@@ -7178,6 +7178,10 @@ impl Npc {
                 // (`NPC.cs:17204`) — the materialize/transform shield; the
                 // adapter flips it with the machine state.
                 | NpcKind::EmpressOfLight
+                // F040 c0859 — the SpikeBall's row (`NPC.cs:9734`) and the
+                // StatueMimic's pair (`NPC.cs:17727-17728`).
+                | NpcKind::SpikeBall
+                | NpcKind::StatueMimic
             ),
             // `NPC.soulDrain` is reset every tick by `BuffFlagsReset`
             // (`NPC.cs:92154`) and re-armed by buff 151.
@@ -7211,9 +7215,12 @@ impl Npc {
                     | NpcKind::CultistBossClone
                     | NpcKind::CultistArcherBlue
                     | NpcKind::CultistArcherWhite
+                    // F040 c0859 — the AncientDoom's row (`NPC.cs:15849`).
+                    | NpcKind::AncientDoom
             ),
             // W4-d40: the `immortal = true` SetDefaults row (`NPC.cs:14602`).
-            immortal: matches!(kind, NpcKind::TargetDummy),
+            // F040 c0859 — StatueMimic 690 (`NPC.cs:17727`).
+            immortal: matches!(kind, NpcKind::TargetDummy | NpcKind::StatueMimic),
             friendly: kind.is_town_resident()
                 || kind == NpcKind::SleepingAngler
                 || kind == NpcKind::OldMan
@@ -7414,6 +7421,9 @@ impl Npc {
                             // fade starts at the ctor (the style-44 arm's
                             // −15/tick block).
                             NpcKind::EyeballFlyingFish => 255,
+                            // F040 c0859 — the AncientDoom's `alpha = 255`
+                            // row (`NPC.cs:15850`).
+                            NpcKind::AncientDoom => 255,
                             _ => 0,
                         }
                     }),
@@ -7509,7 +7519,11 @@ impl Npc {
             ai_light: None,
             can_ghost_heal: !matches!(
                 kind,
-                NpcKind::ForceBubble | NpcKind::MartianTurret | NpcKind::MartianDrone
+                NpcKind::ForceBubble
+                    | NpcKind::MartianTurret
+                    | NpcKind::MartianDrone
+                    // F040 c0859 — the AncientDoom's row (`NPC.cs:15851`).
+                    | NpcKind::AncientDoom
             ),
             pumpking_blade_carrier: None,
             difficulty: 1.0,
@@ -7871,6 +7885,42 @@ impl Npc {
         self.update_style_axis(world, player, dt, rng, dust, dust_ctx, Some(gore));
     }
 
+    /// `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`): the RNG-bearing flicker
+    /// arms for the ported types 160/209/254-260/634/635 each spend ONE
+    /// `Next(28, 42)` here (type 261 FungiSpore keeps its one
+    /// `fungi_spore_light` draw in `ai_050_spore_family` — the same
+    /// `:93655` row, so it is excluded here to avoid a double draw). The
+    /// draw must stay on this stream or the `UpdateNPCs` order desyncs
+    /// (finding 13); the 255 is the `Main.mouseTextColor` stand-in the
+    /// module documents.
+    /// F040 c0863: C# `NPC.cs:93655-93670` gates `(type >= 254 && type
+    /// <= 261) || type == 634 || type == 635`; the band's 0.35 scale and
+    /// 0.1 / 0.3+n/2 / 0.6+n rgb are identical to the 635 arm of
+    /// `cast_flicker_light` (no 160 variation swap), so the ported
+    /// 254-260 (FungiBulb 259 / GiantFungiBulb 260 included) route
+    /// through key 635.
+    fn cast_flicker_lights(&mut self, rng: &mut UnifiedRandom) {
+        let flicker_t = self.kind.cs_id() as i32;
+        let flicker_key = match flicker_t {
+            254..=260 => 635,
+            t => t,
+        };
+        if matches!(flicker_key, 160 | 209 | 634 | 635) {
+            let (fw, fh) = self.size();
+            if let Some(l) = crate::npc_lights_b::cast_flicker_light(
+                flicker_key,
+                self.x,
+                self.y,
+                (fw, fh),
+                self.variation_index,
+                255,
+                rng,
+            ) {
+                self.wants_ai_light.push(l);
+            }
+        }
+    }
+
     /// The ONE canonical aiStyle dispatch (`NPC.AI`, `NPC.cs:19870-41597`):
     /// the `if (this.aiStyle == N)` chain, then the family's kind gate. The
     /// gore seam is optional: [`Npc::update_rng_dust_gore`] threads the
@@ -7889,28 +7939,10 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
         gore: Option<&mut tr_core::gore::GorePool>,
     ) {
-        // `NPC.UpdateNPC_CastLights` (`NPC.cs:90320`) runs BEFORE the AI and
-        // before this preamble's buff block (`:90373`): the RNG-bearing
-        // flicker arms for the ported types 160/209/634/635 each spend ONE
-        // `Next(28, 42)` here (the type-261 FungiSpore keeps its
-        // `fungi_spore_light` call in `ai_050_spore_family`). The draw must
-        // stay on this stream or the `UpdateNPCs` order desyncs (finding 13);
-        // the 255 is the `Main.mouseTextColor` stand-in the module documents.
-        let flicker_t = self.kind.cs_id() as i32;
-        if matches!(flicker_t, 160 | 209 | 634 | 635) {
-            let (fw, fh) = self.size();
-            if let Some(l) = crate::npc_lights_b::cast_flicker_light(
-                flicker_t,
-                self.x,
-                self.y,
-                (fw, fh),
-                self.variation_index,
-                255,
-                rng,
-            ) {
-                self.wants_ai_light.push(l);
-            }
-        }
+        // F040 c0863 — `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`) runs
+        // BEFORE the AI and the preamble's buff block; its RNG-bearing flicker
+        // arms (`:93636-93700`) are isolated here for a direct witness.
+        self.cast_flicker_lights(rng);
         // The shared `NPC.Update` preamble (the aiStyle-75 pooled wrapper
         // runs the same block — the family machine is a POOL step, so the
         // sim calls it directly over `App::npcs`).
@@ -9925,13 +9957,14 @@ impl Npc {
                 // `:59397-59401` — normalize to the 11 speed (`:59214`).
                 let len = (ax * ax + ay * ay).sqrt().max(0.001);
                 let inv = 11.0 / len;
-                // `:59412-59431` — the 81 arrow, 40 dmg. The spawn is the
-                // centre + the aim offset (`:59543-59544`), the velocity
-                // at the speed (`:59592`).
+                // `:59412-59431` — the 81 arrow, 40 dmg. C# spawns at
+                // `chaserPosition2 + (num166, num168)` AFTER the normalize
+                // (`NPC.cs:60234-60235`), i.e. centre + the 11-speed
+                // velocity (`:60090-60092`).
                 self.wants_hostile_shot.push((
                     81u16,
-                    cx + ax,
-                    cy + ay,
+                    cx + ax * inv,
+                    cy + ay * inv,
                     ax * inv,
                     ay * inv,
                     40,
@@ -10722,6 +10755,127 @@ impl Npc {
             // (`NPC.cs:17421`; the style-122 const agrees,
             // `npc_ai_style122.rs:88`).
             NpcKind::PirateGhost => 0.2,
+            // F040 c0867 — the remaining explicit `knockBackResist` rows from
+            // `NPC.SetDefaults` (NPC.cs:8612-17823): every missing kind is
+            // keyed by its vanilla type id (cs_id / WIRE_IDS); 116 kinds the
+            // class default 1f (`:8533`) was swallowing (incl. AncientLight
+            // 522, `:15833`).
+            NpcKind::SpikeBall
+            | NpcKind::LihzahrdCrawler
+            | NpcKind::DuneSplicerHead
+            | NpcKind::DuneSplicerBody
+            | NpcKind::DuneSplicerTail
+            | NpcKind::TombCrawlerHead
+            | NpcKind::TombCrawlerBody
+            | NpcKind::TombCrawlerTail
+            | NpcKind::SolarFlare
+            | NpcKind::SolarGoop
+            | NpcKind::AncientCultistSquidhead
+            | NpcKind::AncientLight
+            | NpcKind::AncientDoom
+            | NpcKind::HallowBoss
+            | NpcKind::QueenSlimeBoss
+            | NpcKind::ChaosBallTim
+            | NpcKind::VileSpitEoW
+            | NpcKind::VileSpitEaterOfWorlds
+            | NpcKind::StatueMimic => 0.0,
+            NpcKind::RockGolem => 0.1,
+            NpcKind::SwampThing => 0.2,
+            NpcKind::BlackRecluse
+            | NpcKind::WallCreeper
+            | NpcKind::WallCreeperWall
+            | NpcKind::AngryTrapper
+            | NpcKind::Cyborg => 0.25,
+            NpcKind::GiantTortoise
+            | NpcKind::IceTortoise
+            | NpcKind::Wolf
+            | NpcKind::Frankenstein
+            | NpcKind::RuneWizard
+            | NpcKind::Herpling
+            | NpcKind::DesertBeast
+            | NpcKind::DemonTaxCollector
+            | NpcKind::WindyBalloon
+            | NpcKind::BoundTownSlimeOld
+            | NpcKind::BoundTownSlimePurple => 0.3,
+            NpcKind::DesertLamiaLight
+            | NpcKind::DesertLamiaDark => 0.35,
+            NpcKind::Vampire
+            | NpcKind::CrimsonAxe
+            | NpcKind::FaceMonster
+            | NpcKind::Nymph
+            | NpcKind::Moth
+            | NpcKind::GiantWalkingAntlion => 0.4,
+            NpcKind::ArmoredViking
+            | NpcKind::Salamander
+            | NpcKind::Salamander2
+            | NpcKind::Salamander3
+            | NpcKind::Salamander4
+            | NpcKind::Salamander5
+            | NpcKind::Salamander6
+            | NpcKind::Salamander7
+            | NpcKind::Salamander8
+            | NpcKind::Salamander9
+            | NpcKind::MossZombie => 0.45,
+            NpcKind::SantaClaus
+            | NpcKind::RedDevil
+            | NpcKind::Truffle
+            | NpcKind::UndeadViking
+            | NpcKind::PigronCorruption
+            | NpcKind::PigronHallow
+            | NpcKind::Crimera
+            | NpcKind::MossHornet
+            | NpcKind::Derpling
+            | NpcKind::Steampunker
+            | NpcKind::PigronCrimson
+            | NpcKind::LostGirl
+            | NpcKind::HeadacheSkeleton
+            | NpcKind::MisassembledSkeleton
+            | NpcKind::PantlessSkeleton
+            | NpcKind::DesertScorpionWalk
+            | NpcKind::DesertScorpionWall
+            | NpcKind::TheBride
+            | NpcKind::MaggotZombie
+            | NpcKind::SporeSkeleton
+            | NpcKind::TownCat
+            | NpcKind::TownDog
+            | NpcKind::TownBunny
+            | NpcKind::TownSlimeBlue
+            | NpcKind::TownSlimeGreen
+            | NpcKind::TownSlimeOld
+            | NpcKind::TownSlimePurple
+            | NpcKind::TownSlimeRainbow
+            | NpcKind::TownSlimeRed
+            | NpcKind::TownSlimeYellow
+            | NpcKind::TownSlimeCopper
+            | NpcKind::Pufferfish
+            | NpcKind::PalworldCattivaDistressed
+            | NpcKind::PalworldFoxsparksDistressed => 0.5,
+            NpcKind::Lavabat
+            | NpcKind::IceElemental
+            | NpcKind::DesertGhoul
+            | NpcKind::DesertGhoulCorruption
+            | NpcKind::DesertGhoulCrimson
+            | NpcKind::DesertGhoulHallow
+            | NpcKind::LibrarianSkeleton => 0.6,
+            NpcKind::GiantFlyingFox => 0.65,
+            NpcKind::FloatyGross
+            | NpcKind::SandSlime
+            | NpcKind::Orca => 0.7,
+            NpcKind::VampireBat
+            | NpcKind::GiantShelly
+            | NpcKind::GiantShelly2 => 0.75,
+            NpcKind::ToxicSludge
+            | NpcKind::IceBat
+            | NpcKind::SporeBat
+            | NpcKind::QueenSlimeMinionPurple
+            | NpcKind::ScarletMacaw
+            | NpcKind::BlueMacaw
+            | NpcKind::Toucan
+            | NpcKind::YellowCockatiel
+            | NpcKind::GrayCockatiel
+            | NpcKind::OwlMimic => 0.8,
+            NpcKind::SnowFlinx => 1.1,
+            NpcKind::GoldenSlime => 1.4,
             // C# `SetDefaults` resets to the class default 1f (`:8533`);
             // only the explicit rows below differ.
             _ => 1.0,
@@ -11427,6 +11581,93 @@ impl Npc {
             // E8 merge: the c10 12-critter defense tail dropped (d40/c8's rows).
             // A04/s065 — the PirateGhost 662's `defense = 22` (`NPC.cs:17417`;
             // the style-122 const agrees, `npc_ai_style122.rs:84`).
+            // F040 c0868 — the remaining explicit `defense` rows from
+            // `NPC.SetDefaults` (NPC.cs:8612-17823): 82 kinds the `_ => 0`
+            // tail was swallowing (SpikeBall 100 `:9727`, StatueMimic 10
+            // `:17733`, TownSlime/TownBunny/TownCat/TownDog 15 `:17347`,
+            // ToxicSludge 18 `:10822`, ...).
+            NpcKind::SporeBat
+            | NpcKind::LibrarianSkeleton => 2,
+            NpcKind::CorruptPenguin => 4,
+            NpcKind::SlimeSpiked
+            | NpcKind::SandSlime
+            | NpcKind::GoldenSlime
+            | NpcKind::ShimmerSlime => 5,
+            NpcKind::Crawdad
+            | NpcKind::Crawdad2
+            | NpcKind::MaggotZombie => 6,
+            NpcKind::MisassembledSkeleton
+            | NpcKind::PantlessSkeleton
+            | NpcKind::TheBride
+            | NpcKind::SporeSkeleton => 8,
+            NpcKind::Salamander
+            | NpcKind::Salamander2
+            | NpcKind::Salamander3
+            | NpcKind::Salamander4
+            | NpcKind::Salamander5
+            | NpcKind::Salamander6
+            | NpcKind::Salamander7
+            | NpcKind::Salamander8
+            | NpcKind::Salamander9
+            | NpcKind::BoundTownSlimeOld
+            | NpcKind::StatueMimic
+            | NpcKind::MossZombie => 10,
+            NpcKind::SnowFlinx
+            | NpcKind::HeadacheSkeleton
+            | NpcKind::GiantShelly
+            | NpcKind::GiantShelly2
+            | NpcKind::TombCrawlerBody => 12,
+            NpcKind::TombCrawlerTail => 14,
+            NpcKind::TownCat
+            | NpcKind::TownDog
+            | NpcKind::TownBunny
+            | NpcKind::TownSlimeBlue
+            | NpcKind::TownSlimeGreen
+            | NpcKind::TownSlimeOld
+            | NpcKind::TownSlimePurple
+            | NpcKind::TownSlimeRainbow
+            | NpcKind::TownSlimeRed
+            | NpcKind::TownSlimeYellow
+            | NpcKind::TownSlimeCopper => 15,
+            NpcKind::Lavabat
+            | NpcKind::PigronCorruption
+            | NpcKind::PigronHallow
+            | NpcKind::PigronCrimson
+            | NpcKind::Nymph
+            | NpcKind::GiantWalkingAntlion => 16,
+            NpcKind::ToxicSludge
+            | NpcKind::Frankenstein
+            | NpcKind::DuneSplicerHead => 18,
+            NpcKind::IceElemental
+            | NpcKind::DemonTaxCollector
+            | NpcKind::Orca => 20,
+            NpcKind::MossHornet => 22,
+            NpcKind::GiantFlyingFox
+            | NpcKind::DesertScorpionWalk
+            | NpcKind::DesertScorpionWall => 24,
+            NpcKind::SwampThing
+            | NpcKind::DesertGhoul
+            | NpcKind::DesertGhoulCorruption
+            | NpcKind::DesertGhoulCrimson
+            | NpcKind::DesertGhoulHallow => 26,
+            NpcKind::IceTortoise
+            | NpcKind::ArmoredViking
+            | NpcKind::Moth
+            | NpcKind::DuneSplicerBody
+            | NpcKind::DesertLamiaLight
+            | NpcKind::DesertLamiaDark => 28,
+            NpcKind::GiantTortoise
+            | NpcKind::LostGirl
+            | NpcKind::LihzahrdCrawler
+            | NpcKind::AncientCultistSquidhead
+            | NpcKind::QueenSlimeMinionPurple => 30,
+            NpcKind::VampireBat => 32,
+            NpcKind::DuneSplicerTail
+            | NpcKind::DesertBeast => 34,
+            NpcKind::RockGolem => 35,
+            NpcKind::BlackRecluse => 40,
+            NpcKind::HallowBoss => 50,
+            NpcKind::SpikeBall => 100,
             NpcKind::PirateGhost => 22,
             _ => 0,
         }
@@ -12073,6 +12314,91 @@ impl Npc {
             | NpcKind::SandsharkCrimson
             | NpcKind::SandsharkHallow => 400.0,
             // E8 merge: the c10 12-critter value tail dropped (d40/c8's rows).
+            // F040 c0869 — the remaining explicit `value` rows from
+            // `NPC.SetDefaults` (NPC.cs:8612-17823): 78 kinds the `_ => 0.0`
+            // tail was swallowing (PinkJellyfish 100 `:9647`, ToxicSludge 400
+            // `:10827`, GiantTortoise 500 `:10982`, LostGirl/Nymph 20000
+            // `:11544`/`:11557`, GoldenSlime 150000 `:17489`, ShimmerSlime
+            // 150 `:17619`, Orca 10000 `:17764`, LibrarianSkeleton 160
+            // `:17778`, VampireBat/Vampire 5000 `:15518`/`:15532`, ...).
+            NpcKind::SlimeSpiked => 40.0,
+            NpcKind::MaggotZombie => 60.0,
+            NpcKind::SandSlime => 75.0,
+            NpcKind::Crimera
+            | NpcKind::SporeBat => 90.0,
+            NpcKind::PinkJellyfish
+            | NpcKind::WallCreeper
+            | NpcKind::WallCreeperWall
+            | NpcKind::SporeSkeleton => 100.0,
+            NpcKind::PantlessSkeleton => 110.0,
+            NpcKind::MisassembledSkeleton
+            | NpcKind::GiantShelly
+            | NpcKind::GiantShelly2
+            | NpcKind::Salamander
+            | NpcKind::Salamander2
+            | NpcKind::Salamander3
+            | NpcKind::Salamander4
+            | NpcKind::Salamander5
+            | NpcKind::Salamander6
+            | NpcKind::Salamander7
+            | NpcKind::Salamander8
+            | NpcKind::Salamander9 => 120.0,
+            NpcKind::HeadacheSkeleton
+            | NpcKind::TombCrawlerHead
+            | NpcKind::TombCrawlerBody
+            | NpcKind::TombCrawlerTail => 130.0,
+            NpcKind::ShimmerSlime => 150.0,
+            NpcKind::LibrarianSkeleton => 160.0,
+            NpcKind::GiantWalkingAntlion => 175.0,
+            NpcKind::UndeadViking
+            | NpcKind::FaceMonster
+            | NpcKind::SnowFlinx => 200.0,
+            NpcKind::IceBat => 250.0,
+            NpcKind::SpikedJungleSlime => 300.0,
+            NpcKind::ToxicSludge
+            | NpcKind::Lavabat
+            | NpcKind::GiantFlyingFox => 400.0,
+            NpcKind::IceTortoise
+            | NpcKind::Herpling => 450.0,
+            NpcKind::GiantTortoise
+            | NpcKind::CorruptPenguin
+            | NpcKind::Derpling
+            | NpcKind::FloatyGross
+            | NpcKind::ArmoredViking
+            | NpcKind::DesertGhoul
+            | NpcKind::DesertGhoulCorruption
+            | NpcKind::DesertGhoulCrimson
+            | NpcKind::DesertGhoulHallow => 500.0,
+            NpcKind::Frankenstein
+            | NpcKind::MossHornet
+            | NpcKind::Moth
+            | NpcKind::DesertLamiaLight
+            | NpcKind::DesertLamiaDark
+            | NpcKind::DesertScorpionWalk
+            | NpcKind::DesertScorpionWall => 600.0,
+            NpcKind::AngryTrapper
+            | NpcKind::LihzahrdCrawler => 650.0,
+            NpcKind::DuneSplicerHead
+            | NpcKind::DuneSplicerBody
+            | NpcKind::DuneSplicerTail => 700.0,
+            NpcKind::DesertBeast => 800.0,
+            NpcKind::Wolf
+            | NpcKind::SwampThing
+            | NpcKind::CrimsonAxe
+            | NpcKind::TheBride => 1000.0,
+            NpcKind::RedDevil => 1200.0,
+            NpcKind::IceElemental => 1500.0,
+            NpcKind::PigronCorruption
+            | NpcKind::PigronHallow
+            | NpcKind::PigronCrimson => 2000.0,
+            NpcKind::VampireBat
+            | NpcKind::Vampire
+            | NpcKind::RuneWizard => 5000.0,
+            NpcKind::Orca => 10_000.0,
+            NpcKind::LostGirl
+            | NpcKind::Nymph => 20_000.0,
+            NpcKind::GoldenSlime => 150_000.0,
+            NpcKind::HallowBoss => 250_000.0,
             NpcKind::Slime => unreachable!(),
             _ => 0.0,
         }
@@ -18644,12 +18970,69 @@ impl Npc {
                 )
             }
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => {
-                // `:63198`'s `localAI[3]` spawn-in rides `caster_counter`;
-                // the strip is the 18-frame humanoid walk.
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 18;
+                // F040 c0889 — `NPC.FindFrame` cases 572/573
+                // (`NPC.cs:68370-68435`): the lit-state row-8 pin
+                // (`ai[0] > 0 && ai[1] == 0`, with the emote-bubble call at
+                // `:68383` — the emote seam is still deferred, see
+                // `npc_findframe_extra12`'s note), the `ai[1] == 1` armed
+                // walk rows 8..15 with its air/backpedal row 17, and the
+                // plain walk rows 0..7 with air/backpedal row 16.
+                if self.ai[0] > 0.0 && self.ai[1] == 0.0 {
+                    // `:68372-68385`.
+                    self.sprite_dir = self.facing;
+                    if self.frame != 8 || self.frame_counter > 2.0 {
+                        self.frame = 8;
+                        self.frame_counter = 0.0;
+                    }
+                    if self.frame_counter == 0.0 {
+                        self.frame_counter = 1.0;
+                        // EmoteBubble.NewBubble(3, new WorldUIAnchor(this), 60)
+                        // (`:68383`) — no NPC-anchored emote seam in the port.
+                    }
+                    // `break`.
+                } else if self.ai[1] == 1.0 {
+                    // `:68387-68412`.
+                    if self.vy == 0.0 {
+                        self.sprite_dir = self.facing;
+                    }
+                    if self.vy != 0.0
+                        || (self.facing == -1 && self.vx > 0.0)
+                        || (self.facing == 1 && self.vx < 0.0)
+                    {
+                        self.frame_counter = 0.0;
+                        self.frame = 17;
+                    } else if self.vx == 0.0 {
+                        self.frame_counter = 0.0;
+                        self.frame = 8;
+                    } else {
+                        self.frame_counter += self.vx.abs();
+                        if self.frame_counter >= 64.0 || self.frame_counter < 0.0 {
+                            self.frame_counter = 0.0;
+                        }
+                        self.frame = (self.frame_counter / 8.0) as u32 + 8;
+                    }
+                } else {
+                    // `:68413-68435` (the fall-through walk: neither the
+                    // lit-pin nor the armed `ai[1] == 1` state).
+                    if self.vy == 0.0 {
+                        self.sprite_dir = self.facing;
+                    }
+                    if self.vy != 0.0
+                        || (self.facing == -1 && self.vx > 0.0)
+                        || (self.facing == 1 && self.vx < 0.0)
+                    {
+                        self.frame_counter = 0.0;
+                        self.frame = 16;
+                    } else if self.vx == 0.0 {
+                        self.frame_counter = 0.0;
+                        self.frame = 0;
+                    } else {
+                        self.frame_counter += self.vx.abs();
+                        if self.frame_counter >= 64.0 || self.frame_counter < 0.0 {
+                            self.frame_counter = 0.0;
+                        }
+                        self.frame = (self.frame_counter / 8.0) as u32;
+                    }
                 }
             }
             // B08: the ogres' raw-cell GRID machine (`NPC.cs:67584-67709`)
@@ -19210,11 +19593,19 @@ impl Npc {
             NpcKind::DD2EterniaCrystal => {
                 self.frame = 0;
             }
-            // The Dark Mage: `NPC.FindFrame` case 564 (`:67998-68420`) —
+            // The Dark Mage: `NPC.FindFrame` case 564 (`NPC.cs:67998-68421`) —
             // the 5x9 grid's pose ladder (idle 0..4, attack 5..12, heal
-            // 13..25, summon 26..40). The v1 walked a 9-row cycle,
-            // sampling only the first column.
-            NpcKind::DD2DarkMage => self.dark_mage_find_frame(),
+            // 13..25, summon 26..40). F040 c0892: route through the verified
+            // extra12 machine (the same one T3 565 rides); the legacy
+            // `dark_mage_find_frame` heal rungs diverged from C#
+            // (`:68114-68237`, 15 rungs at 8*k, reset 14 at 128) and froze
+            // outside ai[1] 0..2 where C# falls through to the hover walk
+            // (`:68411-68419`).
+            NpcKind::DD2DarkMage => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2DarkMageT1,
+                )
+            }
             // The Dutchman: the 1-frame ship strip; its cannons ride the
             // 9-frame strip (`Main.npcFrameCount`).
             NpcKind::FlyingDutchman => {
@@ -24132,12 +24523,12 @@ impl Npc {
     /// `AI()`'s aiStyle-4 block — the Eye of Cthulhu's phase machine
     /// (`NPC.cs:20022-20871`). The state: `ai[0]` the phase (0 the hover,
     /// 1/2 the spins, 3 the final), `ai[1]` the sub-state, `ai[2]` the
-    /// timer, `ai[3]` the dash/servant counter. The expert-mode and
-    /// `getGoodWorld` arms wired here are the spin threshold, the servant
-    /// cadence and the dash speeds (`eoc_fight::{enters_spin_phase,
-    /// servant_due_for, dash_velocity_for}`); the rest of the expert
-    /// sub-state (rage `ai[1]`=3/4/5, the hover accel and the chain
-    /// timers) stays classic.
+    /// timer, `ai[3]` the dash/servant counter. F040 c0903/c0905/c0906:
+    /// the expert/FTW hover speed/accel/timer (`:20143-20201`), the spin's
+    /// expert servant bursts + the every-tick `reflectsProjectiles = false`
+    /// reset (`:20132`, `:20375-20413`), and the phase-3 rage sub-states
+    /// (`flag2`/`flag3`, defense -15/-30, `ai[1]`=3/4/5, `:20024-20038`,
+    /// `:20459-20869`).
     /// The movement integrates directly (`noTileCollide` + `noGravity`).
     ///
     /// W4-d22 (RNG census): the machine draws on the caller's `UpdateNPCs`
@@ -24167,6 +24558,14 @@ impl Npc {
         let good_world = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        // `NPC.cs:20024-20038` — the expert hp gates and the `num4` rage
+        // pause (20, or 10 below 4%).
+        let flag2 = expert && (self.hp as f64) < (self.max_hp as f64) * 0.12;
+        let flag3 = expert && (self.hp as f64) < (self.max_hp as f64) * 0.04;
+        let mut num4 = 20.0f32;
+        if flag3 {
+            num4 = 10.0;
+        }
         // `:19977-19980` — the target re-pick when unset/dead/inactive.
         // The port's single session player is always slot 0; the C#'s
         // TargetClosest scan picks it (the S1-D-3p candidate seam).
@@ -24196,11 +24595,19 @@ impl Npc {
         if self.ai[0] == 3.0 && self.ai[1] == 2.0 && self.ai[2] > 40.0 {
             num7 = 0.08;
         }
-        if self.ai[0] == 3.0 && self.ai[1] == 4.0 && self.ai[2] > 20.0 {
+        if self.ai[0] == 3.0 && self.ai[1] == 4.0 && self.ai[2] > num4 {
             num7 = 0.15;
         }
         if self.ai[0] == 3.0 && self.ai[1] == 5.0 {
             num7 = 0.05;
+        }
+        // `NPC.cs:20080-20087` — expert *1.5, and the 4% rage freezes the
+        // rotation target.
+        if expert {
+            num7 *= 1.5;
+        }
+        if flag3 && expert {
+            num7 = 0.0;
         }
         if self.rotation < num6 {
             if num6 - self.rotation > 3.1415 {
@@ -24232,6 +24639,9 @@ impl Npc {
         crate::eoc_fight::ambient_drip(
             self.x, self.y, w as i32, h, self.vx, rng, dust, dust_ctx, world,
         );
+        // `NPC.cs:20132` — `reflectsProjectiles` resets false every aiStyle-4
+        // tick (F040 c0905/10-a10-043); only the FTW spin arm sets it true.
+        self.reflects_projectiles = false;
         // `NPC.cs:20071-20074`: `Main.IsItDay() | dead` — the climb-away,
         // `velocity.Y -= 0.04f; EncourageDespawn(10)`. The 10-tick window is
         // the C#'s `timeLeft` cap (`:7249-7256`); the sim ticks it down and
@@ -24244,39 +24654,55 @@ impl Npc {
         }
         if self.ai[0] == 0.0 {
             if self.ai[1] == 0.0 {
-                // The hover: 5 speed, 0.04 accel toward 200 px above the
-                // player (`num9`/`num10` classic).
+                // The hover: classic 5 speed / 0.04 accel (`NPC.cs:20143-20144`),
+                // expert 7 / 0.15 (`:20145-20149`), FTW +1 speed / +0.05 accel
+                // (`:20150-20154`), toward 200 px above the player.
+                let mut speed = 5.0f32;
+                let mut accel = 0.04f32;
+                if expert {
+                    accel = 0.15;
+                    speed = 7.0;
+                }
+                if good_world {
+                    accel += 0.05;
+                    speed += 1.0;
+                }
                 let cx = self.x + w * 0.5;
                 let cy = self.y + h * 0.5;
                 let num11 = pcx - cx;
                 let num12 = pcy - 200.0 - cy;
                 let num14 = (num11 * num11 + num12 * num12).sqrt();
-                let num13 = if num14 != 0.0 { 5.0 / num14 } else { 0.0 };
+                let num13 = if num14 != 0.0 { speed / num14 } else { 0.0 };
                 let (dx, dy) = (num11 * num13, num12 * num13);
                 if self.vx < dx {
-                    self.vx += 0.04;
+                    self.vx += accel;
                     if self.vx < 0.0 && dx > 0.0 {
-                        self.vx += 0.04;
+                        self.vx += accel;
                     }
                 } else if self.vx > dx {
-                    self.vx -= 0.04;
+                    self.vx -= accel;
                     if self.vx > 0.0 && dx < 0.0 {
-                        self.vx -= 0.04;
+                        self.vx -= accel;
                     }
                 }
                 if self.vy < dy {
-                    self.vy += 0.04;
+                    self.vy += accel;
                     if self.vy < 0.0 && dy > 0.0 {
-                        self.vy += 0.04;
+                        self.vy += accel;
                     }
                 } else if self.vy > dy {
-                    self.vy -= 0.04;
+                    self.vy -= accel;
                     if self.vy > 0.0 && dy < 0.0 {
-                        self.vy -= 0.04;
+                        self.vy -= accel;
                     }
                 }
                 self.ai[2] += 1.0;
-                if self.ai[2] >= 600.0 {
+                // `:20196-20201` — 600 ticks, expert *0.35 (210).
+                let mut num16 = 600.0f32;
+                if expert {
+                    num16 *= 0.35;
+                }
+                if self.ai[2] >= num16 {
                     self.ai[1] = 1.0;
                     self.ai[2] = 0.0;
                     self.ai[3] = 0.0;
@@ -24417,6 +24843,37 @@ impl Npc {
             if good_world {
                 self.reflects_projectiles = true;
             }
+            // `NPC.cs:20375-20413` (F040 c0905/10-a10-042) — the expert
+            // spin servant burst every `num29` ticks (20; FTW at < 1/3 hp:
+            // 10): two `Next(-200, 200)` rolls (x3 under FTW), the 5-speed
+            // launch, the servant at centre + 10*vel (NPC 5, velocity vel),
+            // then ten type-5 dusts.
+            let num29 = if good_world && self.hp < self.max_hp / 3 {
+                10.0f32
+            } else {
+                20.0f32
+            };
+            if expert && self.ai[1] % num29 == 0.0 {
+                let mut num31 = rng.next_range(-200, 200) as f32;
+                let mut num32 = rng.next_range(-200, 200) as f32;
+                if good_world {
+                    num31 *= 3.0;
+                    num32 *= 3.0;
+                }
+                let num33 = 5.0 / (num31 * num31 + num32 * num32).sqrt();
+                let (vx, vy) = (num31 * num33, num32 * num33);
+                let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+                let (sx, sy) = (cx + vx * 10.0, cy + vy * 10.0);
+                self.wants_servant = Some((sx, sy, vx, vy));
+                crate::eoc_fight::servant_burst_dust(
+                    (sx, sy),
+                    (vx, vy),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
             if self.ai[1] >= crate::eoc_fight::SPIN_TICKS as f32 {
                 if self.ai[3] == 1.0 {
                     self.ai[3] = 0.0;
@@ -24512,16 +24969,29 @@ impl Npc {
             self.integrate_no_tile_collide(world);
             return;
         }
-        // Phase 3: `this.defense = 0` and the faster dash machine (6.8
-        // speed, 130-tick chains; the expert rage sub-states
-        // `ai[1] = 3/4/5` are out with the flag2/flag3 gates).
-        self.defense_override = Some(0);
-        // `:20392-20408` — the final phase's contact damage:
-        // `GetAttackDamage_LerpBetweenFinalValues(23, 18)` remaps the
-        // classic difficulty onto the first value → 23 (the phase 1/2
-        // damage is the `SetDefaults` 15). The master cap is a no-op in
-        // classic.
-        self.damage_override = Some(23);
+        // Phase 3: `NPC.cs:20459-20479` — `defense = 0` (expert: -15 with
+        // flag2, -30 with flag3 and `num38 = 20`), the contact damage
+        // `GetAttackDamage_CappedAtMaster(LerpBetweenFinalValues(23, num38))`,
+        // and the `ai[1] == 0 && flag2` -> `ai[1] = 5` jump.
+        let difficulty = npc_difficulty(world);
+        let num38 = if flag3 { 20.0 } else { 18.0 };
+        let mut phase3_defense = 0;
+        if expert {
+            if flag2 {
+                phase3_defense = -15;
+            }
+            if flag3 {
+                phase3_defense = -30;
+            }
+        }
+        self.defense_override = Some(phase3_defense);
+        let lerp = attack_damage_lerp_skeletron(difficulty, 23.0, num38);
+        // `GetAttackDamage_CappedAtMaster`: `EnemyDamageMultiplier.Sample(
+        // min(difficulty, Master))` is the identity on [Classic, Master].
+        self.damage_override = Some((lerp as f32 * difficulty.min(3.0)) as i32);
+        if self.ai[1] == 0.0 && flag2 {
+            self.ai[1] = 5.0;
+        }
         if self.ai[1] == 0.0 {
             // The hover at 120 px above: 6 speed / 0.07 accel, with the
             // nested expert >400/>600/>800 distance bumps and the
@@ -24578,9 +25048,24 @@ impl Npc {
                 self.ai[1] = 1.0;
                 self.ai[2] = 0.0;
                 self.ai[3] = 0.0;
+                // `:20549-20552` — expert below 35% jumps straight to the
+                // rage aim (`ai[1] = 3`).
+                if expert && (self.hp as f64) < (self.max_hp as f64) * 0.35 {
+                    self.ai[1] = 3.0;
+                }
                 // `:20486-20487` — ClearTarget + netUpdate on the flip.
                 self.target = 255;
                 self.net_update = true;
+            }
+            // `:20556-20563` — expert + flag3: re-target and drop into the
+            // rage aim every hover tick (`ai[3] -= 1000`).
+            if expert && flag3 {
+                let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                crate::npc_target::target_closest(self, world, &[cand], true, 4, 0);
+                self.net_update = true;
+                self.ai[1] = 3.0;
+                self.ai[2] = 0.0;
+                self.ai[3] -= 1000.0;
             }
         } else if self.ai[1] == 1.0 {
             // S1-E-21g — `NPC.cs:20500`: the dash wind-up's case-36 roar
@@ -24636,10 +25121,225 @@ impl Npc {
                 if self.ai[3] >= 3.0 {
                     self.ai[1] = 0.0;
                     self.ai[3] = 0.0;
+                    // `:20635-20639` — expert below 50%: the rage aim with
+                    // the `Next(1, 4)` opening offset.
+                    if expert && (self.hp as f64) < (self.max_hp as f64) * 0.5 {
+                        self.ai[1] = 3.0;
+                        self.ai[3] += rng.next_range(1, 4) as f32;
+                    }
                 } else {
                     self.ai[1] = 1.0;
                 }
             }
+        } else if self.ai[1] == 3.0 {
+            // `NPC.cs:20648-20756` — the expert rage aim: the predictive
+            // lead, the jitter pair(s) and the velocity shuffle at 4%.
+            if self.ai[3] == 4.0 && flag2 && self.y + h * 0.5 > pcy {
+                let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                crate::npc_target::target_closest(self, world, &[cand], true, 4, 0);
+                self.ai[1] = 0.0;
+                self.ai[2] = 0.0;
+                self.ai[3] = 0.0;
+                self.net_update = true;
+            } else {
+                // `Main.netMode != 1` — the host/single-player arm.
+                let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                crate::npc_target::target_closest(self, world, &[cand], true, 4, 0);
+                let mut num50 = 20.0f32;
+                let cx = self.x + w * 0.5;
+                let cy = self.y + h * 0.5;
+                let mut num51 = pcx - cx;
+                let mut num52 = pcy - cy;
+                // `:20665-20674` — `|vx| + |vy|/4` then `+= 10 - itself`
+                // (collapses to 10), clamped 5..15.
+                let mut num53 = player.vx.abs() + player.vy.abs() / 4.0;
+                num53 += 10.0 - num53;
+                if num53 < 5.0 {
+                    num53 = 5.0;
+                }
+                if num53 > 15.0 {
+                    num53 = 15.0;
+                }
+                if self.ai[2] == -1.0 && !flag3 {
+                    num53 *= 4.0;
+                    num50 *= 1.3;
+                }
+                if flag3 {
+                    num53 *= 2.0;
+                }
+                num51 -= player.vx * num53;
+                num52 -= player.vy * num53 / 4.0;
+                num51 *= 1.0 + rng.next_range(-10, 11) as f32 * 0.01;
+                num52 *= 1.0 + rng.next_range(-10, 11) as f32 * 0.01;
+                if flag3 {
+                    num51 *= 1.0 + rng.next_range(-10, 11) as f32 * 0.01;
+                    num52 *= 1.0 + rng.next_range(-10, 11) as f32 * 0.01;
+                }
+                let num54 = (num51 * num51 + num52 * num52).sqrt();
+                let num55 = num54;
+                let num54 = num50 / num54;
+                self.vx = num51 * num54;
+                self.vy = num52 * num54;
+                self.vx += rng.next_range(-20, 21) as f32 * 0.1;
+                self.vy += rng.next_range(-20, 21) as f32 * 0.1;
+                if flag3 {
+                    self.vx += rng.next_range(-50, 51) as f32 * 0.1;
+                    self.vy += rng.next_range(-50, 51) as f32 * 0.1;
+                    let mut num56 = self.vx.abs();
+                    let mut num57 = self.vy.abs();
+                    if cx > pcx {
+                        num57 *= -1.0;
+                    }
+                    if cy > pcy {
+                        num56 *= -1.0;
+                    }
+                    self.vx = num57 + self.vx;
+                    self.vy = num56 + self.vy;
+                    let n = (self.vx * self.vx + self.vy * self.vy).sqrt();
+                    self.vx /= n;
+                    self.vy /= n;
+                    self.vx *= num50;
+                    self.vy *= num50;
+                    self.vx += rng.next_range(-20, 21) as f32 * 0.1;
+                    self.vy += rng.next_range(-20, 21) as f32 * 0.1;
+                } else if num55 < 100.0 {
+                    if self.vx.abs() > self.vy.abs() {
+                        let mut num58 = self.vx.abs();
+                        let mut num59 = self.vy.abs();
+                        if cx > pcx {
+                            num59 *= -1.0;
+                        }
+                        if cy > pcy {
+                            num58 *= -1.0;
+                        }
+                        self.vx = num59;
+                        self.vy = num58;
+                    }
+                } else if self.vx.abs() > self.vy.abs() {
+                    let mut num60 = (self.vx.abs() + self.vy.abs()) / 2.0;
+                    let mut num61 = num60;
+                    if cx > pcx {
+                        num61 *= -1.0;
+                    }
+                    if cy > pcy {
+                        num60 *= -1.0;
+                    }
+                    self.vx = num61;
+                    self.vy = num60;
+                }
+                self.ai[1] = 4.0;
+                self.net_update = true;
+            }
+        } else if self.ai[1] == 4.0 {
+            // `NPC.cs:20758-20811` — the rage dash: the 36 roar on its first
+            // tick, the `num4` (20 / 10) pause with the `< 200` px stall,
+            // the 0.95 damp, then the 5-dash chain.
+            if self.ai[2] == 0.0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::DashRoar(-1),
+                    x: self.x,
+                    y: self.y,
+                });
+            }
+            let num62 = num4;
+            self.ai[2] += 1.0;
+            if self.ai[2] == num62 {
+                let ddx = self.x - player.x;
+                let ddy = self.y - player.y;
+                if (ddx * ddx + ddy * ddy).sqrt() < 200.0 {
+                    self.ai[2] -= 1.0;
+                }
+            }
+            if self.ai[2] >= num62 {
+                self.vx *= 0.95;
+                self.vy *= 0.95;
+                if self.vx > -0.1 && self.vx < 0.1 {
+                    self.vx = 0.0;
+                }
+                if self.vy > -0.1 && self.vy < 0.1 {
+                    self.vy = 0.0;
+                }
+            } else {
+                self.rotation = self.vy.atan2(self.vx) - 1.57;
+            }
+            let num63 = num62 + 13.0;
+            if self.ai[2] >= num63 {
+                self.net_update = true;
+                self.ai[3] += 1.0;
+                self.ai[2] = 0.0;
+                if self.ai[3] >= 5.0 {
+                    self.ai[1] = 0.0;
+                    self.ai[3] = 0.0;
+                    // `:20796-20804` — FTW + line of sight (the C# passes the
+                    // NPC's own width/height for both boxes): the second spin
+                    // with `ai[3] = 1`.
+                    if self.target >= 0
+                        && good_world
+                        && crate::projectile::can_hit(
+                            world, self.x, self.y, w, h, player.x, player.y, w, h,
+                        )
+                    {
+                        self.wants_sound.push(NpcSoundRequest {
+                            cue: NpcSoundCue::Roar(0),
+                            x: self.x,
+                            y: self.y,
+                        });
+                        self.ai[0] = 2.0;
+                        self.ai[1] = 0.0;
+                        self.ai[2] = 0.0;
+                        self.ai[3] = 1.0;
+                        self.net_update = true;
+                    }
+                } else {
+                    self.ai[1] = 3.0;
+                }
+            }
+        } else if self.ai[1] == 5.0 {
+            // `NPC.cs:20812-20865` — the flag2 drop-away: 600 px below the
+            // player at 9 speed / 0.3 accel for 70 ticks, then back to the
+            // rage aim with `ai[2] = -1` and `ai[3] = Next(-3, 1)`.
+            let cx = self.x + w * 0.5;
+            let cy = self.y + h * 0.5;
+            let num67 = pcx - cx;
+            let num68 = pcy + 600.0 - cy;
+            let num69 = (num67 * num67 + num68 * num68).sqrt();
+            let num69 = if num69 != 0.0 { 9.0 / num69 } else { 0.0 };
+            let dx = num67 * num69;
+            let dy = num68 * num69;
+            if self.vx < dx {
+                self.vx += 0.3;
+                if self.vx < 0.0 && dx > 0.0 {
+                    self.vx += 0.3;
+                }
+            } else if self.vx > dx {
+                self.vx -= 0.3;
+                if self.vx > 0.0 && dx < 0.0 {
+                    self.vx -= 0.3;
+                }
+            }
+            if self.vy < dy {
+                self.vy += 0.3;
+                if self.vy < 0.0 && dy > 0.0 {
+                    self.vy += 0.3;
+                }
+            } else if self.vy > dy {
+                self.vy -= 0.3;
+                if self.vy > 0.0 && dy < 0.0 {
+                    self.vy -= 0.3;
+                }
+            }
+            self.ai[2] += 1.0;
+            if self.ai[2] >= 70.0 {
+                let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                crate::npc_target::target_closest(self, world, &[cand], true, 4, 0);
+                self.ai[1] = 3.0;
+                self.ai[2] = -1.0;
+                self.ai[3] = rng.next_range(-3, 1) as f32;
+                self.net_update = true;
+            }
+        }
+        if flag3 && self.ai[1] == 5.0 {
+            self.ai[1] = 3.0;
         }
         self.integrate_no_tile_collide(world);
     }
@@ -28062,78 +28762,6 @@ impl Npc {
         let _ = rng;
     }
 
-    /// `NPC.FindFrame`'s case 564/565 (`NPC.cs:67998-68420`): the Dark
-    /// Mage's 5x9 grid cell ladder. `y3` (the cell index) is the pose:
-    /// idle 0..4, the shadowflame cast 5..12, the heal 13..25, the goblin
-    /// summon 26..40 (the C# writes `this.frame.Y = y3`, which the draw
-    /// decodes as `Frame(5, 9, frame.Y / 9, frame.Y % 9)`).
-    fn dark_mage_find_frame(&mut self) {
-        let mut y3 = self.frame as i32;
-        if self.ai[0] > 0.0 {
-            // `this.spriteDirection = base.direction` on every attack arm.
-            self.sprite_dir = if self.facing >= 0 { 1 } else { -1 };
-            if self.ai[1] == 0.0 {
-                // `:68004-68113` — the shadowflame pose: 5..7 walk, then
-                // 8..12 (the C# `7`-tick checks).
-                if y3 < 5 || y3 > 13 {
-                    self.frame_counter = 0.0;
-                }
-                y3 = 5;
-                self.frame_counter += 1.0;
-                let c = self.frame_counter as i32;
-                if c < 98 {
-                    const SEQ: [i32; 14] =
-                        [5, 6, 7, 5, 6, 7, 5, 6, 7, 8, 9, 10, 11, 12];
-                    y3 = SEQ[(c / 7).clamp(0, 13) as usize];
-                } else {
-                    y3 = 5;
-                    self.frame_counter = 0.0;
-                }
-            } else if self.ai[1] == 1.0 {
-                // `:68114-68237` — the heal pose 13..25.
-                if y3 < 13 || y3 > 25 {
-                    self.frame_counter = 0.0;
-                }
-                y3 = 13;
-                self.frame_counter += 1.0;
-                let c = self.frame_counter as i32;
-                if c < 104 {
-                    y3 = 13 + (c / 8).clamp(0, 12);
-                } else {
-                    y3 = 14;
-                    self.frame_counter = 0.0;
-                }
-            } else if self.ai[1] == 2.0 {
-                // `:68238-68409` — the goblin-summon pose 26..40.
-                if y3 < 26 || y3 > 40 {
-                    self.frame_counter = 0.0;
-                }
-                y3 = 26;
-                self.frame_counter += 1.0;
-                let c = self.frame_counter as i32;
-                if c < 184 {
-                    const SEQ: [i32; 23] = [
-                        26, 27, 28, 29, 26, 27, 28, 29, 26, 27, 28, 29, 30, 31, 32, 33, 34,
-                        35, 36, 37, 38, 39, 40,
-                    ];
-                    y3 = SEQ[(c / 8).clamp(0, 22) as usize];
-                } else {
-                    y3 = 26;
-                    self.frame_counter = 0.0;
-                }
-            }
-        } else {
-            // `:68411-68419` — the idle walk: the 40-tick wrap /8 rows.
-            let speed = (self.vx * self.vx + self.vy * self.vy).sqrt();
-            self.frame_counter += speed * 0.1 + 1.0;
-            if self.frame_counter >= 40.0 || self.frame_counter < 0.0 {
-                self.frame_counter = 0.0;
-            }
-            y3 = (self.frame_counter / 8.0) as i32;
-        }
-        self.frame = y3.max(0) as u32;
-    }
-
     /// `AI_110_Betsy` (`NPC.cs:61850-62150`) — the Old One's Army's
     /// dragon. The v1 machine: phase 0 (the hover-in — the spawn pause),
     /// phase 1 (the approach to the 300/-200 offset past the player with
@@ -28169,8 +28797,9 @@ impl Npc {
             let (dx, dy) = (tx - cx, ty - cy);
             let d = (dx * dx + dy * dy).sqrt().max(1.0);
             let inv = 7.5 / d;
-            self.vx += (dx * inv - self.vx) * 0.45;
-            self.vy += (dy * inv - self.vy) * 0.45;
+            // `NPC.cs:62635-62636` — `DirectionTo(destination) * num7` with
+            // `SimpleFlyMovement(desired, num6)` (7.5 / 0.45), not a lerp.
+            simple_fly_step(&mut self.vx, &mut self.vy, dx * inv, dy * inv, 0.45);
             // `:61902`: `direction = spriteDirection = (Center.X < target.Center.X) ? 1 : -1`.
             self.facing = if cx < pcx { 1 } else { -1 };
             self.sprite_dir = self.facing;
@@ -28346,8 +28975,9 @@ impl Npc {
                 let (dx, dy) = (tx - cx, ty - cy);
                 let d = (dx * dx + dy * dy).sqrt().max(1.0);
                 let inv = 15.0 / d;
-                self.vx += ((dx * inv) - self.vx) * 0.9;
-                self.vy += ((dy * inv) - self.vy) * 0.9;
+                // `NPC.cs:62864-62866` — `SimpleFlyMovement(desired, num6 * 2)`
+                // with `desired = DirectionTo(dest) * num7 * 2` (15 / 0.9).
+                simple_fly_step(&mut self.vx, &mut self.vy, dx * inv, dy * inv, 0.9);
                 // `:62053`: `direction = spriteDirection = (Center.X < target.Center.X) ? 1 : -1`.
                 self.facing = if cx < pcx { 1 } else { -1 };
                 self.sprite_dir = self.facing;
@@ -60705,5 +61335,715 @@ mod w5_npc_stats_tests {
     #[test]
     fn w5_npc_stats_guide_defense_is_30() {
         assert_eq!(bare(NpcKind::Guide).base_defense(), 30);
+    }
+}
+
+#[cfg(test)]
+mod f040_tests {
+    use super::*;
+
+    fn air_world() -> World {
+        World::new("t".into(), 200, 200)
+    }
+
+    fn night_air() -> World {
+        let mut w = air_world();
+        w.day_time = false;
+        w
+    }
+
+    fn player_at(w: &World, x: f32, y: f32) -> Player {
+        let mut p = Player::spawn(w);
+        p.x = x;
+        p.y = y;
+        p
+    }
+
+    /// F040 c0859 — the `SetDefaults` rows the constructor now carries:
+    /// SpikeBall `dontTakeDamage = true` (`NPC.cs:9734`), StatueMimic
+    /// `immortal = true` + `dontTakeDamage = true` (`:17727-17728`),
+    /// AncientDoom `chaseable = false`, `alpha = 255`,
+    /// `canGhostHeal = false` (`:15849-15851`).
+    #[test]
+    fn f040_c0859_spikeball_statue_mimic_ancient_doom_rows() {
+        let spike = Npc::new(NpcKind::SpikeBall, 0.0, 0.0, 1, 0.0);
+        assert!(spike.dont_take_damage, "NPC.cs:9734");
+        let statue = Npc::new(NpcKind::StatueMimic, 0.0, 0.0, 1, 0.0);
+        assert!(statue.immortal, "NPC.cs:17727");
+        assert!(statue.dont_take_damage, "NPC.cs:17728");
+        let doom = Npc::new(NpcKind::AncientDoom, 0.0, 0.0, 1, 0.0);
+        assert!(!doom.chaseable, "NPC.cs:15849");
+        assert_eq!(doom.alpha, 255, "NPC.cs:15850");
+        assert!(!doom.can_ghost_heal, "NPC.cs:15851");
+    }
+
+    /// F040 c0863 — `(type >= 254 && type <= 261) || 634 || 635`
+    /// (`NPC.cs:93655-93670`): FungiBulb 259 / GiantFungiBulb 260 spend one
+    /// `Next(28, 42)` and queue the 0.35-scale (0.1, 0.3+n/2, 0.6+n) light.
+    #[test]
+    fn f040_c0863_fungi_bulbs_cast_the_254_260_flicker_light() {
+        for kind in [NpcKind::FungiBulb, NpcKind::GiantFungiBulb] {
+            let mut n = Npc::new(kind, 160.0, 176.0, 1, 0.0);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = rng.clone();
+            let draw = witness.next_range(28, 42);
+            n.cast_flicker_lights(&mut rng);
+            assert_eq!(rng, witness, "{kind:?}: exactly one Next(28, 42)");
+            let num = draw as f32 * 0.005 + (270 - 255) as f32 / 500.0;
+            let expected = [0.1f32 * 0.35, (0.3 + num / 2.0) * 0.35, (0.6 + num) * 0.35];
+            assert_eq!(n.wants_ai_light.len(), 1, "{kind:?}");
+            let rgb = n.wants_ai_light[0].2;
+            for i in 0..3 {
+                assert!(
+                    (rgb[i] - expected[i]).abs() < 1e-6,
+                    "{kind:?} rgb[{i}]: {rgb:?} vs {expected:?}"
+                );
+            }
+        }
+        // Outside the band: no draw, no light.
+        let mut n = Npc::new(NpcKind::Zombie, 160.0, 176.0, 1, 0.0);
+        let mut rng = UnifiedRandom::new(7);
+        let witness = rng.clone();
+        n.cast_flicker_lights(&mut rng);
+        assert_eq!(rng, witness);
+        assert!(n.wants_ai_light.is_empty());
+    }
+
+    /// F040 c0865 — the 81 arrow spawns at `chaserPosition2 + (num166,
+    /// num168)` after the normalize (`NPC.cs:60234-60235`), i.e. the centre
+    /// plus the 11-speed velocity, not the unscaled aim delta.
+    #[test]
+    fn f040_c0865_cultist_archer_arrow_spawns_centre_plus_velocity() {
+        let w = air_world();
+        let player = player_at(&w, 400.0, 300.0);
+        let mut archer = Npc::new(NpcKind::CultistArcherBlue, 100.0, 100.0, 1, 0.0);
+        archer.target = 0;
+        archer.ai = [0.0, 41.0, 1.0, 0.0];
+        let (aw, ah) = archer.size();
+        let (cx, cy) = (archer.x + aw * 0.5, archer.y + ah * 0.5);
+        let mut rng = UnifiedRandom::new(11);
+        archer.update_cultist_archer(&w, &player, &mut rng);
+        let shot = archer
+            .wants_hostile_shot
+            .iter()
+            .copied()
+            .find(|s| s.0 == 81)
+            .expect("the 81 arrow");
+        assert_eq!(shot.5, 40);
+        assert!((shot.1 - (cx + shot.3)).abs() < 1e-4, "spawn X = centre + velocity");
+        assert!((shot.2 - (cy + shot.4)).abs() < 1e-4, "spawn Y = centre + velocity");
+        let speed = (shot.3 * shot.3 + shot.4 * shot.4).sqrt();
+        assert!((speed - 11.0).abs() < 1e-3, "the 11 speed: {speed}");
+    }
+
+    /// F040 c0889 — `NPC.FindFrame` cases 572/573 (`NPC.cs:68370-68435`):
+    /// the lit row-8 pin, the `ai[1] == 1` rows 8..15 (air/backpedal 17),
+    /// and the plain walk rows 0..7 (air/backpedal 16).
+    #[test]
+    fn f040_c0889_kobold_walker_572_573_frame_machine() {
+        for kind in [NpcKind::DD2KoboldWalkerT2, NpcKind::DD2KoboldWalkerT3] {
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.ai = [1.0, 0.0, 0.0, 0.0];
+            n.frame = 3;
+            n.frame_counter = 0.0;
+            n.facing = 1;
+            n.find_frame();
+            assert_eq!(n.frame, 8, "{kind:?} lit pin row");
+            assert_eq!(n.frame_counter, 1.0, "{kind:?} lit pin counter");
+            assert_eq!(n.sprite_dir, 1, "{kind:?} lit pin facing");
+
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.ai = [1.0, 1.0, 0.0, 0.0];
+            n.frame = 8;
+            n.frame_counter = 0.0;
+            n.vx = 10.0;
+            n.find_frame();
+            assert_eq!(n.frame, 9, "{kind:?} armed walk row");
+            n.vy = 1.0;
+            n.find_frame();
+            assert_eq!(n.frame, 17, "{kind:?} armed air row");
+            n.vy = 0.0;
+            n.vx = 0.0;
+            n.find_frame();
+            assert_eq!(n.frame, 8, "{kind:?} armed idle row");
+            assert_eq!(n.frame_counter, 0.0);
+
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.ai = [0.0, 0.0, 0.0, 0.0];
+            n.frame = 0;
+            n.frame_counter = 0.0;
+            n.vx = 10.0;
+            n.find_frame();
+            assert_eq!(n.frame, 1, "{kind:?} plain walk row");
+            n.vy = 1.0;
+            n.find_frame();
+            assert_eq!(n.frame, 16, "{kind:?} plain air row");
+            n.vy = 0.0;
+            n.vx = 0.0;
+            n.find_frame();
+            assert_eq!(n.frame, 0, "{kind:?} plain idle row");
+            assert_eq!(n.frame_counter, 0.0);
+            n.facing = -1;
+            n.vx = 5.0;
+            n.frame = 0;
+            n.find_frame();
+            assert_eq!(n.frame, 16, "{kind:?} plain backpedal row");
+        }
+    }
+
+    /// F040 c0892 — DD2DarkMage 564 routes through the extra12 machine
+    /// (`NPC.cs:67998-68421`): the heal ladder's 15 rungs at 8*k (row 18 at
+    /// 64, 23 at 104, reset 14 at 128) and the hover-walk fallthrough for
+    /// `ai[1]` outside 0..2.
+    #[test]
+    fn f040_c0892_dark_mage_564_routes_through_extra12() {
+        let mut n = Npc::new(NpcKind::DD2DarkMage, 0.0, 0.0, 1, 0.0);
+        n.ai = [1.0, 1.0, 0.0, 0.0];
+        n.frame = 13;
+        n.frame_counter = 0.0;
+        n.facing = 1;
+        for _ in 0..64 {
+            n.find_frame();
+        }
+        assert_eq!(n.frame, 18, "rung 8 at 64 ticks");
+        for _ in 0..40 {
+            n.find_frame();
+        }
+        assert_eq!(n.frame, 23, "rung 13 at 104 ticks");
+        for _ in 0..24 {
+            n.find_frame();
+        }
+        assert_eq!(n.frame, 14, "reset to 14 at 128 ticks");
+        assert_eq!(n.frame_counter, 0.0);
+
+        let mut n = Npc::new(NpcKind::DD2DarkMage, 0.0, 0.0, 1, 0.0);
+        n.ai = [1.0, 3.0, 0.0, 0.0];
+        n.frame = 10;
+        n.frame_counter = 0.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.find_frame();
+        assert_eq!(n.frame, 0, "hover-walk row 0 (counter 1 / 8)");
+        assert_eq!(n.frame_counter, 1.0);
+    }
+
+    /// F040 c0903 — the Expert / FTW phase-1 hover: accel/velocity 0.15/7
+    /// (+0.05/+1 under FTW) and the 210-tick timer (`NPC.cs:20143-20201`).
+    #[test]
+    fn f040_c0903_eoc_expert_hover_speed_accel_timer() {
+        let mut classic = night_air();
+        classic.game_mode = 0;
+        let mut expert = night_air();
+        expert.game_mode = 1;
+        let mut player = player_at(&classic, 150.0 * TILE_PX, 20.0 * TILE_PX);
+
+        // Classic: 0.04 accel, 599 -> 600 flips.
+        let mut c = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        c.target = 0;
+        c.ai = [0.0, 0.0, 599.0, 0.0];
+        c.update_rng(&classic, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(c.ai[1], 1.0, "classic flips at 600");
+        let mut c = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        c.target = 0;
+        c.ai = [0.0, 0.0, 0.0, 0.0];
+        c.update_rng(&classic, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert!((c.vx - 0.04).abs() < 1e-6, "classic accel 0.04: {}", c.vx);
+
+        // Expert: 0.15 accel, 209 -> 210 flips, 209 does not flip classic.
+        let mut c = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        c.target = 0;
+        c.ai = [0.0, 0.0, 209.0, 0.0];
+        c.update_rng(&classic, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(c.ai[1], 0.0, "classic 209 does not flip");
+        assert_eq!(c.ai[2], 210.0);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        e.target = 0;
+        e.ai = [0.0, 0.0, 209.0, 0.0];
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(e.ai[1], 1.0, "expert flips at 210");
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        e.target = 0;
+        e.ai = [0.0, 0.0, 0.0, 0.0];
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert!((e.vx - 0.15).abs() < 1e-6, "expert accel 0.15: {}", e.vx);
+
+        // FTW expert: accel 0.20.
+        let mut ftw = night_air();
+        ftw.game_mode = 1;
+        ftw.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        e.target = 0;
+        e.ai = [0.0, 0.0, 0.0, 0.0];
+        e.update_rng(&ftw, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert!((e.vx - 0.20).abs() < 1e-6, "FTW expert accel 0.20: {}", e.vx);
+    }
+
+    /// F040 c0905 — the every-tick `reflectsProjectiles = false` reset
+    /// (`NPC.cs:20132`) and the expert spin-phase servant burst
+    /// (`:20375-20413`).
+    #[test]
+    fn f040_c0905_eoc_reflect_reset_and_expert_spin_bursts() {
+        let mut w = night_air();
+        let mut player = player_at(&w, 400.0, 300.0);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.reflects_projectiles = true;
+        e.ai = [0.0, 0.0, 0.0, 0.0];
+        e.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert!(!e.reflects_projectiles, "the flag resets false every tick");
+
+        // Expert spin at ai[1] 19 -> 20: the %20 burst spawns a servant.
+        let mut expert = night_air();
+        expert.game_mode = 1;
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.ai = [1.0, 19.0, 0.0, 0.0];
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(3));
+        assert_eq!(e.ai[1], 20.0);
+        assert!(e.wants_servant.is_some(), "the expert spin burst");
+        // Classic: the same tick spawns nothing.
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.ai = [1.0, 19.0, 0.0, 0.0];
+        e.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(3));
+        assert_eq!(e.ai[1], 20.0);
+        assert!(e.wants_servant.is_none(), "classic has no spin burst");
+    }
+
+    /// F040 c0906 — the expert phase-3 rage sub-states: flag2/flag3 defense
+    /// -15/-30, the expert contact damage, the ai[1] 0 -> 5 jump and the
+    /// `Next(1, 4)` / `Next(-3, 1)` / `Next(-10, 11)` RNG order
+    /// (`NPC.cs:20024-20038`, `:20459-20869`).
+    #[test]
+    fn f040_c0906_eoc_phase3_expert_rage_substates() {
+        let mut expert = night_air();
+        expert.game_mode = 1;
+        let mut player = player_at(&expert, 400.0, 300.0);
+
+        // flag2 (hp < 12%): defense -15, damage 18*2 = 36, ai[1] 0 -> 5.
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.max_hp = 2800;
+        e.hp = 280; // 10%
+        e.ai = [3.0, 0.0, 0.0, 0.0];
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(e.defense_override, Some(-15), "flag2 defense");
+        assert_eq!(e.damage_override, Some(36), "expert 23/18 lerp capped");
+        assert_eq!(e.ai[1], 5.0, "flag2 jump to ai[1] = 5");
+
+        // flag3 (hp < 4%): defense -30, damage 20*2 = 40, end-of-tick 5 -> 3.
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.max_hp = 2800;
+        e.hp = 84; // 3%
+        e.ai = [3.0, 0.0, 0.0, 0.0];
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(e.defense_override, Some(-30), "flag3 defense");
+        assert_eq!(e.damage_override, Some(40), "flag3 23/20 lerp capped");
+        assert_eq!(e.ai[1], 3.0, "flag3 forces the rage aim");
+
+        // ai[1] == 2 chain reset below 50%: Next(1, 4) after the ambient Next(5).
+        let seed = (0..200i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(5) != 0)
+            .expect("a seed with a non-drip tick");
+        let mut witness = UnifiedRandom::new(seed);
+        let _ = witness.next_max(5);
+        let _ = witness.next_range(1, 4);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.max_hp = 2800;
+        e.hp = 1120; // 40%
+        e.ai = [3.0, 2.0, 89.0, 2.0];
+        let mut rng = UnifiedRandom::new(seed);
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(e.ai[1], 3.0, "the <50% reset enters the rage aim");
+        assert!((1.0..=3.0).contains(&e.ai[3]), "ai[3] = Next(1, 4): {}", e.ai[3]);
+        assert_eq!(rng, witness, "the Next(1, 4) draw order");
+
+        // ai[1] == 3 under flag3: the 10-draw flag3 sequence (two +10 pairs,
+        // the -20 pair, the -50 pair, then the second -20 pair).
+        let mut witness = UnifiedRandom::new(seed);
+        let _ = witness.next_max(5);
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-20, 21);
+        let _ = witness.next_range(-20, 21);
+        let _ = witness.next_range(-50, 51);
+        let _ = witness.next_range(-50, 51);
+        let _ = witness.next_range(-20, 21);
+        let _ = witness.next_range(-20, 21);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.max_hp = 2800;
+        e.hp = 84;
+        e.ai = [3.0, 3.0, 0.0, 0.0];
+        let mut rng = UnifiedRandom::new(seed);
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(e.ai[1], 4.0, "the rage aim enters the rage dash");
+        assert_eq!(rng, witness, "the flag3 rage jitter draw order");
+
+        // ai[1] == 4: the first tick queues the case-36 roar; the close-range
+        // stall holds ai[2] at num4 - 1 = 19 (`NPC.cs:20760-20769`). The
+        // player sits 150 px away (inside 200, outside the hitboxes).
+        let mut w = night_air();
+        let mut p2 = player_at(&w, 550.0, 300.0);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 400.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.ai = [3.0, 4.0, 0.0, 0.0];
+        e.update_rng(&w, &mut p2, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert!(
+            e.wants_sound
+                .iter()
+                .any(|s| matches!(s.cue, NpcSoundCue::DashRoar(-1))),
+            "the ai[1] == 4 roar"
+        );
+        assert_eq!(e.ai[2], 1.0);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 400.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.ai = [3.0, 4.0, 19.0, 0.0];
+        e.update_rng(&w, &mut p2, 1.0 / 60.0, &mut UnifiedRandom::new(1));
+        assert_eq!(e.ai[2], 19.0, "the <200 px stall holds ai[2] at 19");
+
+        // ai[1] == 5 exit at 70: Next(-3, 1) after the ambient Next(5).
+        let mut witness = UnifiedRandom::new(seed);
+        let _ = witness.next_max(5);
+        let _ = witness.next_range(-3, 1);
+        let mut e = Npc::new(NpcKind::EyeOfCthulhu, 80.0, 300.0, 1, 0.0);
+        e.target = 0;
+        e.hp = e.max_hp;
+        e.ai = [3.0, 5.0, 69.0, 0.0];
+        let mut rng = UnifiedRandom::new(seed);
+        e.update_rng(&expert, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(e.ai[1], 3.0, "the 70-tick drop-away exits to ai[1] = 3");
+        assert_eq!(e.ai[2], -1.0);
+        assert!((-3.0..=0.0).contains(&e.ai[3]), "ai[3] = Next(-3, 1): {}", e.ai[3]);
+        assert_eq!(rng, witness, "the Next(-3, 1) draw order");
+    }
+
+    /// F040 c0923 — Betsy's simple fly movement on the 0.45 / 0.9 steps
+    /// (`NPC.cs:62635-62636`, `:62864-62866`, `SimpleFlyMovement` at
+    /// `:78350-78384`) instead of the exponential lerp.
+    #[test]
+    fn f040_c0923_betsy_uses_simple_fly_movement() {
+        let w = air_world();
+        let player = player_at(&w, 900.0, 300.0);
+        let mut rng = UnifiedRandom::new(1);
+        // Phase 1: desired velocity +x, vx = -1 -> double step -1 + 0.45 + 0.45.
+        let mut b = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        b.ai = [1.0, 0.0, 1.0, 0.0];
+        b.vx = -1.0;
+        b.vy = 0.0;
+        b.update_betsy(&w, &player, &mut rng);
+        assert!((b.vx - (-0.1)).abs() < 1e-5, "phase 1 double step: {}", b.vx);
+        // Phase 6: speed 15 / step 0.9 -> -1 + 0.9 + 0.9 = 0.8.
+        let mut b = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        b.ai = [6.0, 0.0, 0.0, 0.0];
+        b.vx = -1.0;
+        b.vy = 0.0;
+        b.update_betsy(&w, &player, &mut rng);
+        assert!((b.vx - 0.8).abs() < 1e-5, "phase 6 double step: {}", b.vx);
+    }
+
+    /// F040 c0867/c0868/c0869 — the full `SetDefaults` census for the rows
+    /// added to `knock_back_resist` / `base_defense` / `value`
+    /// (`NPC.cs:8612-17823`).
+    #[test]
+    fn f040_setdefaults_knock_back_defense_value_census() {
+        const KB: &[(NpcKind, f32)] = &[
+        (NpcKind::SpikeBall, 0.0),
+        (NpcKind::LihzahrdCrawler, 0.0),
+        (NpcKind::DuneSplicerHead, 0.0),
+        (NpcKind::DuneSplicerBody, 0.0),
+        (NpcKind::DuneSplicerTail, 0.0),
+        (NpcKind::TombCrawlerHead, 0.0),
+        (NpcKind::TombCrawlerBody, 0.0),
+        (NpcKind::TombCrawlerTail, 0.0),
+        (NpcKind::SolarFlare, 0.0),
+        (NpcKind::SolarGoop, 0.0),
+        (NpcKind::AncientCultistSquidhead, 0.0),
+        (NpcKind::AncientLight, 0.0),
+        (NpcKind::AncientDoom, 0.0),
+        (NpcKind::HallowBoss, 0.0),
+        (NpcKind::QueenSlimeBoss, 0.0),
+        (NpcKind::ChaosBallTim, 0.0),
+        (NpcKind::VileSpitEoW, 0.0),
+        (NpcKind::VileSpitEaterOfWorlds, 0.0),
+        (NpcKind::StatueMimic, 0.0),
+        (NpcKind::RockGolem, 0.1),
+        (NpcKind::SwampThing, 0.2),
+        (NpcKind::BlackRecluse, 0.25),
+        (NpcKind::WallCreeper, 0.25),
+        (NpcKind::WallCreeperWall, 0.25),
+        (NpcKind::AngryTrapper, 0.25),
+        (NpcKind::Cyborg, 0.25),
+        (NpcKind::GiantTortoise, 0.3),
+        (NpcKind::IceTortoise, 0.3),
+        (NpcKind::Wolf, 0.3),
+        (NpcKind::Frankenstein, 0.3),
+        (NpcKind::RuneWizard, 0.3),
+        (NpcKind::Herpling, 0.3),
+        (NpcKind::DesertBeast, 0.3),
+        (NpcKind::DemonTaxCollector, 0.3),
+        (NpcKind::WindyBalloon, 0.3),
+        (NpcKind::BoundTownSlimeOld, 0.3),
+        (NpcKind::BoundTownSlimePurple, 0.3),
+        (NpcKind::DesertLamiaLight, 0.35),
+        (NpcKind::DesertLamiaDark, 0.35),
+        (NpcKind::Vampire, 0.4),
+        (NpcKind::CrimsonAxe, 0.4),
+        (NpcKind::FaceMonster, 0.4),
+        (NpcKind::Nymph, 0.4),
+        (NpcKind::Moth, 0.4),
+        (NpcKind::GiantWalkingAntlion, 0.4),
+        (NpcKind::ArmoredViking, 0.45),
+        (NpcKind::Salamander, 0.45),
+        (NpcKind::Salamander2, 0.45),
+        (NpcKind::Salamander3, 0.45),
+        (NpcKind::Salamander4, 0.45),
+        (NpcKind::Salamander5, 0.45),
+        (NpcKind::Salamander6, 0.45),
+        (NpcKind::Salamander7, 0.45),
+        (NpcKind::Salamander8, 0.45),
+        (NpcKind::Salamander9, 0.45),
+        (NpcKind::MossZombie, 0.45),
+        (NpcKind::SantaClaus, 0.5),
+        (NpcKind::RedDevil, 0.5),
+        (NpcKind::Truffle, 0.5),
+        (NpcKind::UndeadViking, 0.5),
+        (NpcKind::PigronCorruption, 0.5),
+        (NpcKind::PigronHallow, 0.5),
+        (NpcKind::Crimera, 0.5),
+        (NpcKind::MossHornet, 0.5),
+        (NpcKind::Derpling, 0.5),
+        (NpcKind::Steampunker, 0.5),
+        (NpcKind::PigronCrimson, 0.5),
+        (NpcKind::LostGirl, 0.5),
+        (NpcKind::HeadacheSkeleton, 0.5),
+        (NpcKind::MisassembledSkeleton, 0.5),
+        (NpcKind::PantlessSkeleton, 0.5),
+        (NpcKind::DesertScorpionWalk, 0.5),
+        (NpcKind::DesertScorpionWall, 0.5),
+        (NpcKind::TheBride, 0.5),
+        (NpcKind::MaggotZombie, 0.5),
+        (NpcKind::SporeSkeleton, 0.5),
+        (NpcKind::TownCat, 0.5),
+        (NpcKind::TownDog, 0.5),
+        (NpcKind::TownBunny, 0.5),
+        (NpcKind::TownSlimeBlue, 0.5),
+        (NpcKind::TownSlimeGreen, 0.5),
+        (NpcKind::TownSlimeOld, 0.5),
+        (NpcKind::TownSlimePurple, 0.5),
+        (NpcKind::TownSlimeRainbow, 0.5),
+        (NpcKind::TownSlimeRed, 0.5),
+        (NpcKind::TownSlimeYellow, 0.5),
+        (NpcKind::TownSlimeCopper, 0.5),
+        (NpcKind::Pufferfish, 0.5),
+        (NpcKind::PalworldCattivaDistressed, 0.5),
+        (NpcKind::PalworldFoxsparksDistressed, 0.5),
+        (NpcKind::Lavabat, 0.6),
+        (NpcKind::IceElemental, 0.6),
+        (NpcKind::DesertGhoul, 0.6),
+        (NpcKind::DesertGhoulCorruption, 0.6),
+        (NpcKind::DesertGhoulCrimson, 0.6),
+        (NpcKind::DesertGhoulHallow, 0.6),
+        (NpcKind::LibrarianSkeleton, 0.6),
+        (NpcKind::GiantFlyingFox, 0.65),
+        (NpcKind::FloatyGross, 0.7),
+        (NpcKind::SandSlime, 0.7),
+        (NpcKind::Orca, 0.7),
+        (NpcKind::VampireBat, 0.75),
+        (NpcKind::GiantShelly, 0.75),
+        (NpcKind::GiantShelly2, 0.75),
+        (NpcKind::ToxicSludge, 0.8),
+        (NpcKind::IceBat, 0.8),
+        (NpcKind::SporeBat, 0.8),
+        (NpcKind::QueenSlimeMinionPurple, 0.8),
+        (NpcKind::ScarletMacaw, 0.8),
+        (NpcKind::BlueMacaw, 0.8),
+        (NpcKind::Toucan, 0.8),
+        (NpcKind::YellowCockatiel, 0.8),
+        (NpcKind::GrayCockatiel, 0.8),
+        (NpcKind::OwlMimic, 0.8),
+        (NpcKind::SnowFlinx, 1.1),
+        (NpcKind::GoldenSlime, 1.4),
+        ];
+        const DEF: &[(NpcKind, i32)] = &[
+        (NpcKind::SporeBat, 2),
+        (NpcKind::LibrarianSkeleton, 2),
+        (NpcKind::CorruptPenguin, 4),
+        (NpcKind::SlimeSpiked, 5),
+        (NpcKind::SandSlime, 5),
+        (NpcKind::GoldenSlime, 5),
+        (NpcKind::ShimmerSlime, 5),
+        (NpcKind::Crawdad, 6),
+        (NpcKind::Crawdad2, 6),
+        (NpcKind::MaggotZombie, 6),
+        (NpcKind::MisassembledSkeleton, 8),
+        (NpcKind::PantlessSkeleton, 8),
+        (NpcKind::TheBride, 8),
+        (NpcKind::SporeSkeleton, 8),
+        (NpcKind::Salamander, 10),
+        (NpcKind::Salamander2, 10),
+        (NpcKind::Salamander3, 10),
+        (NpcKind::Salamander4, 10),
+        (NpcKind::Salamander5, 10),
+        (NpcKind::Salamander6, 10),
+        (NpcKind::Salamander7, 10),
+        (NpcKind::Salamander8, 10),
+        (NpcKind::Salamander9, 10),
+        (NpcKind::BoundTownSlimeOld, 10),
+        (NpcKind::StatueMimic, 10),
+        (NpcKind::MossZombie, 10),
+        (NpcKind::SnowFlinx, 12),
+        (NpcKind::HeadacheSkeleton, 12),
+        (NpcKind::GiantShelly, 12),
+        (NpcKind::GiantShelly2, 12),
+        (NpcKind::TombCrawlerBody, 12),
+        (NpcKind::TombCrawlerTail, 14),
+        (NpcKind::TownCat, 15),
+        (NpcKind::TownDog, 15),
+        (NpcKind::TownBunny, 15),
+        (NpcKind::TownSlimeBlue, 15),
+        (NpcKind::TownSlimeGreen, 15),
+        (NpcKind::TownSlimeOld, 15),
+        (NpcKind::TownSlimePurple, 15),
+        (NpcKind::TownSlimeRainbow, 15),
+        (NpcKind::TownSlimeRed, 15),
+        (NpcKind::TownSlimeYellow, 15),
+        (NpcKind::TownSlimeCopper, 15),
+        (NpcKind::Lavabat, 16),
+        (NpcKind::PigronCorruption, 16),
+        (NpcKind::PigronHallow, 16),
+        (NpcKind::PigronCrimson, 16),
+        (NpcKind::Nymph, 16),
+        (NpcKind::GiantWalkingAntlion, 16),
+        (NpcKind::ToxicSludge, 18),
+        (NpcKind::Frankenstein, 18),
+        (NpcKind::DuneSplicerHead, 18),
+        (NpcKind::IceElemental, 20),
+        (NpcKind::DemonTaxCollector, 20),
+        (NpcKind::Orca, 20),
+        (NpcKind::MossHornet, 22),
+        (NpcKind::GiantFlyingFox, 24),
+        (NpcKind::DesertScorpionWalk, 24),
+        (NpcKind::DesertScorpionWall, 24),
+        (NpcKind::SwampThing, 26),
+        (NpcKind::DesertGhoul, 26),
+        (NpcKind::DesertGhoulCorruption, 26),
+        (NpcKind::DesertGhoulCrimson, 26),
+        (NpcKind::DesertGhoulHallow, 26),
+        (NpcKind::IceTortoise, 28),
+        (NpcKind::ArmoredViking, 28),
+        (NpcKind::Moth, 28),
+        (NpcKind::DuneSplicerBody, 28),
+        (NpcKind::DesertLamiaLight, 28),
+        (NpcKind::DesertLamiaDark, 28),
+        (NpcKind::GiantTortoise, 30),
+        (NpcKind::LostGirl, 30),
+        (NpcKind::LihzahrdCrawler, 30),
+        (NpcKind::AncientCultistSquidhead, 30),
+        (NpcKind::QueenSlimeMinionPurple, 30),
+        (NpcKind::VampireBat, 32),
+        (NpcKind::DuneSplicerTail, 34),
+        (NpcKind::DesertBeast, 34),
+        (NpcKind::RockGolem, 35),
+        (NpcKind::BlackRecluse, 40),
+        (NpcKind::HallowBoss, 50),
+        (NpcKind::SpikeBall, 100),
+        ];
+        const VAL: &[(NpcKind, f32)] = &[
+        (NpcKind::SlimeSpiked, 40.0),
+        (NpcKind::MaggotZombie, 60.0),
+        (NpcKind::SandSlime, 75.0),
+        (NpcKind::Crimera, 90.0),
+        (NpcKind::SporeBat, 90.0),
+        (NpcKind::PinkJellyfish, 100.0),
+        (NpcKind::WallCreeper, 100.0),
+        (NpcKind::WallCreeperWall, 100.0),
+        (NpcKind::SporeSkeleton, 100.0),
+        (NpcKind::PantlessSkeleton, 110.0),
+        (NpcKind::MisassembledSkeleton, 120.0),
+        (NpcKind::GiantShelly, 120.0),
+        (NpcKind::GiantShelly2, 120.0),
+        (NpcKind::Salamander, 120.0),
+        (NpcKind::Salamander2, 120.0),
+        (NpcKind::Salamander3, 120.0),
+        (NpcKind::Salamander4, 120.0),
+        (NpcKind::Salamander5, 120.0),
+        (NpcKind::Salamander6, 120.0),
+        (NpcKind::Salamander7, 120.0),
+        (NpcKind::Salamander8, 120.0),
+        (NpcKind::Salamander9, 120.0),
+        (NpcKind::HeadacheSkeleton, 130.0),
+        (NpcKind::TombCrawlerHead, 130.0),
+        (NpcKind::TombCrawlerBody, 130.0),
+        (NpcKind::TombCrawlerTail, 130.0),
+        (NpcKind::ShimmerSlime, 150.0),
+        (NpcKind::LibrarianSkeleton, 160.0),
+        (NpcKind::GiantWalkingAntlion, 175.0),
+        (NpcKind::UndeadViking, 200.0),
+        (NpcKind::FaceMonster, 200.0),
+        (NpcKind::SnowFlinx, 200.0),
+        (NpcKind::IceBat, 250.0),
+        (NpcKind::SpikedJungleSlime, 300.0),
+        (NpcKind::ToxicSludge, 400.0),
+        (NpcKind::Lavabat, 400.0),
+        (NpcKind::GiantFlyingFox, 400.0),
+        (NpcKind::IceTortoise, 450.0),
+        (NpcKind::Herpling, 450.0),
+        (NpcKind::GiantTortoise, 500.0),
+        (NpcKind::CorruptPenguin, 500.0),
+        (NpcKind::Derpling, 500.0),
+        (NpcKind::FloatyGross, 500.0),
+        (NpcKind::ArmoredViking, 500.0),
+        (NpcKind::DesertGhoul, 500.0),
+        (NpcKind::DesertGhoulCorruption, 500.0),
+        (NpcKind::DesertGhoulCrimson, 500.0),
+        (NpcKind::DesertGhoulHallow, 500.0),
+        (NpcKind::Frankenstein, 600.0),
+        (NpcKind::MossHornet, 600.0),
+        (NpcKind::Moth, 600.0),
+        (NpcKind::DesertLamiaLight, 600.0),
+        (NpcKind::DesertLamiaDark, 600.0),
+        (NpcKind::DesertScorpionWalk, 600.0),
+        (NpcKind::DesertScorpionWall, 600.0),
+        (NpcKind::AngryTrapper, 650.0),
+        (NpcKind::LihzahrdCrawler, 650.0),
+        (NpcKind::DuneSplicerHead, 700.0),
+        (NpcKind::DuneSplicerBody, 700.0),
+        (NpcKind::DuneSplicerTail, 700.0),
+        (NpcKind::DesertBeast, 800.0),
+        (NpcKind::Wolf, 1000.0),
+        (NpcKind::SwampThing, 1000.0),
+        (NpcKind::CrimsonAxe, 1000.0),
+        (NpcKind::TheBride, 1000.0),
+        (NpcKind::RedDevil, 1200.0),
+        (NpcKind::IceElemental, 1500.0),
+        (NpcKind::PigronCorruption, 2000.0),
+        (NpcKind::PigronHallow, 2000.0),
+        (NpcKind::PigronCrimson, 2000.0),
+        (NpcKind::VampireBat, 5000.0),
+        (NpcKind::Vampire, 5000.0),
+        (NpcKind::RuneWizard, 5000.0),
+        (NpcKind::Orca, 10_000.0),
+        (NpcKind::LostGirl, 20_000.0),
+        (NpcKind::Nymph, 20_000.0),
+        (NpcKind::GoldenSlime, 150_000.0),
+        (NpcKind::HallowBoss, 250_000.0),
+        ];
+        for &(kind, kb) in KB {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.knock_back_resist(), kb, "{kind:?} knockBackResist");
+        }
+        for &(kind, def) in DEF {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.base_defense(), def, "{kind:?} defense");
+        }
+        for &(kind, value) in VAL {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.value(), value, "{kind:?} value");
+        }
     }
 }
