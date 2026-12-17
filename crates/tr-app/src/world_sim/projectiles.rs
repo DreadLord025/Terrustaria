@@ -46,9 +46,16 @@ fn apply_proj_tracked_cue(
                 // death/detonation flips false (the pool cannot hand a
                 // live projectile reference to a `Send` closure). The
                 // `gameMenu` term folds with the focus/pause gate that
-                // freezes the pool.
-                let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-                p.fuse_alive = Some(alive.clone());
+                // freezes the pool. AUDIT a06-397: the atomic starts at the
+                // slot's live `active` (a deferred cue applied to a corpse
+                // must not loop) and `update_projectiles` flips it false on
+                // every death / slot reuse / type change, mirroring
+                // `ProjectileAudioTracker.IsActiveAndInGame` reading the
+                // live slot (`ProjectileAudioTracker.cs:15-27`).
+                let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(p.active));
+                if p.active {
+                    p.fuse_alive = Some(alive.clone());
+                }
                 let id = audio.play_tracked_looped(
                     style,
                     x,
@@ -118,8 +125,13 @@ fn apply_proj_tracked_cue(
             let present = audio.get_active_sound(handle).is_some();
             if !present && vol != 0.0 {
                 if let Some(style) = crate::tracked_sound::TrackedStyle::by_name(style) {
-                    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-                    p.fuse_alive = Some(alive.clone());
+                    // AUDIT a06-397: live `active` seed + the per-step
+                    // death/reuse/type-change reconcile (the BombFuse arm's
+                    // note).
+                    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(p.active));
+                    if p.active {
+                        p.fuse_alive = Some(alive.clone());
+                    }
                     let id = audio.play_tracked_looped(
                         style,
                         x,
@@ -150,6 +162,21 @@ fn apply_proj_tracked_cue(
             }
         }
     }
+}
+
+/// One slot's pre-step snapshot for the tracked-sound reconcile/producers
+/// (AUDIT a06-397/398): the live state before `ProjectilePool::update_dust`
+/// runs, compared against the post-step slot to flip the loop condition and
+/// emit the C#-site cues this file can drive from the pool state.
+struct ProjStepWatch {
+    slot: usize,
+    kind: u16,
+    generation: u16,
+    time_left: i32,
+    center: (f32, f32),
+    in_world: bool,
+    local_ai0: f32,
+    fuse_alive: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Fixed 60 Hz pool stepping. Damage lands through `Npc::hurt`, so the
@@ -725,9 +752,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // state mid-walk; the port clones it into the pool for the tick and
     // writes the resolved clone back after (the strikes' RecordSwing and
     // the cup's scoring run inside the arms). `mouseRightRelease` lags one
-    // frame in the C# (`Main.cs:62458-62465` runs after Draw): the pair
+    // frame in the C# (`Main.cs:53301-53305` runs after Draw): the pair
     // `mouseRight && mouseRightRelease` is therefore the PRESS tick — the
-    // port's `place_down && !place_prev_down` is the same edge.
+    // port feeds the press edge the players phase latched before
+    // `update_editing` refreshes `place_prev_down` (`App::drop_right_edge`,
+    // `frame/world.rs:456-457`; the Wire Kite precedent above).
     let golf_ctx = app.player.as_ref().map(|p| {
         let (cx, cy) = p.center();
         let (bx, by) = p.bottom();
@@ -746,11 +775,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             ),
             mouse_right: app.place_down,
             // The C#'s `mouseRightRelease` lags one frame (the flag
-            // refresh runs after Draw, `Main.cs:62458-62465`), so the
-            // pair's `true && true` is the PRESS tick. The port's
-            // `place_prev_down` is last frame's button state — the
-            // release-lag stand-in.
-            mouse_right_release: !app.place_prev_down,
+            // refresh runs after Draw, `Main.cs:53301-53305`), so the
+            // pair's `true && true` is the PRESS tick. AUDIT a06-420:
+            // `update_editing` has already refreshed `place_prev_down`
+            // this frame (`editing.rs:2681`), so `!app.place_prev_down`
+            // compared the button against ITSELF and could never fire —
+            // feed the players-phase press edge instead (the Wire Kite
+            // fix above, `App::drop_right_edge`).
+            mouse_right_release: app.drop_right_edge,
             player: crate::projectile_ai_golf::GolfClubPlayer {
                 // `player.active` is the slot-in-use flag, NOT liveness —
                 // a dead player's helper keeps charging (the C# kill gate
@@ -791,7 +823,46 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // app.dust` field borrows (the `world_sim/npcs.rs` `dust_spawn_ctx`
     // convention).
     let dust_spawn_ctx = app.spawn_ctx();
+    // AUDIT a06-397/398 - the tracked-sound per-step watch: snapshot the
+    // live slots before each fixed step, reconcile the
+    // `ProjectileAudioTracker` condition and emit the C#-site cues this
+    // file can drive from the pool state after it (the pool dispatch in
+    // `projectile.rs` is outside this file's scope). The cues are applied
+    // at the pass tail below; ZERO gameplay draws.
+    let world_w_px = app.world.width as f32 * 16.0;
+    let world_h_px = app.world.height as f32 * 16.0;
+    let mut pre_step: Vec<ProjStepWatch> = Vec::new();
+    // (slot, generation, cue, x, y): the generation gate at the pass tail
+    // keeps a multi-step frame's death cue off a slot a later step respawned.
+    let mut tracked_cues: Vec<(usize, u16, ProjTrackedCue, f32, f32)> = Vec::new();
     app.projectile_step.tick(dt.min(0.25), |_| {
+        pre_step.clear();
+        {
+            let slots = app.projectiles.slots();
+            for (idx, p) in slots.iter().enumerate() {
+                if !p.active {
+                    continue;
+                }
+                let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
+                let out = style != 3
+                    && (p.pos.x <= 0.0
+                        || p.pos.x + p.w >= world_w_px
+                        || p.pos.y <= 0.0
+                        || p.pos.y + p.h >= world_h_px
+                        || p.pos.x.is_nan()
+                        || p.pos.y.is_nan());
+                pre_step.push(ProjStepWatch {
+                    slot: idx,
+                    kind: p.kind,
+                    generation: p.generation,
+                    time_left: p.time_left,
+                    center: p.center(),
+                    in_world: !out,
+                    local_ai0: p.local_ai[0],
+                    fuse_alive: p.fuse_alive.clone(),
+                });
+            }
+        }
         app.projectiles.update_dust(
             &mut app.world,
             &mut app.npcs,
@@ -808,7 +879,192 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // W4-g83: the tile-kill arms' framing dispatch rides the SAME
             // UpdateProjectiles stream (the active genRand, contract §2).
         );
+        // 1) `ProjectileAudioTracker.IsActiveAndInGame()` reads the LIVE
+        //    slot every ActiveSound.Update (`ProjectileAudioTracker.cs:15-27`):
+        //    `active && type == expectedType`. The atomic fold must flip
+        //    false on death (incl. water / out-of-world kills), a slot reuse
+        //    (generation bump) or a type change, not only on an explicit
+        //    Stop cue. The fresh-arc compare also catches a reset clearing
+        //    `fuse_alive` to None.
+        for e in &pre_step {
+            let Some(arc) = &e.fuse_alive else {
+                continue;
+            };
+            let p = &mut app.projectiles.slots_mut()[e.slot];
+            let same = p.active
+                && p.kind == e.kind
+                && p.generation == e.generation
+                && p.fuse_alive
+                    .as_ref()
+                    .is_some_and(|cur| std::sync::Arc::ptr_eq(cur, arc));
+            if !same {
+                arc.store(false, std::sync::atomic::Ordering::Relaxed);
+                if p.fuse_alive
+                    .as_ref()
+                    .is_some_and(|cur| std::sync::Arc::ptr_eq(cur, arc))
+                {
+                    p.fuse_alive = None;
+                }
+            }
+        }
+        // 2) The C#-site producers this file can drive from the pool state:
+        //    - `AI_016_Bombs` fuse ensure (`Projectile.cs:47757-47763`):
+        //      `GetActiveSound(...) == null && timeLeft > 1 &&
+        //      IsABombWithFuse[type]` (the pre-decrement `timeLeft` is the
+        //      snapshot's; the apply side keeps the GetActiveSound guard).
+        //    - `AI_131_FlameBurstShot` handle-store-and-follow
+        //      (`Projectile.cs:69516-69533`: latch on localAI[0], handle in
+        //      localAI[1]).
+        //    - `AI_138_ExplosiveTrap`'s global tracked play
+        //      (`Projectile.cs:70428`, the cooldown-firing transition).
+        //    - the `Kill()` tails: aiStyle-16 `BombFuseStop`
+        //      (`Projectile.cs:71824-71828`), Jim's Drone `EngineLoopStop`
+        //      (`:72011-72018`), Betsy's fireball/wrath impacts
+        //      (`:72865-72872`). An out-of-world direct deactivate skips
+        //      `Kill()`, so the pre-step position gates those cues.
+        for e in &pre_step {
+            let p = &app.projectiles.slots()[e.slot];
+            let same = p.active && p.kind == e.kind && p.generation == e.generation;
+            if same {
+                if crate::projectile::is_bomb_with_fuse(e.kind) && e.time_left > 1 {
+                    let (x, y) = e.center;
+                    tracked_cues.push((e.slot, e.generation, ProjTrackedCue::BombFuseEnsure, x, y));
+                }
+                if matches!(
+                    e.kind,
+                    crate::projectile::FLAME_BURST_SHOT_1
+                        | crate::projectile::FLAME_BURST_SHOT_2
+                        | crate::projectile::FLAME_BURST_SHOT_3
+                ) {
+                    let play = e.local_ai0 == 0.0 && p.local_ai[0] != 0.0;
+                    let (x, y) = p.center();
+                    tracked_cues.push((
+                        e.slot,
+                        e.generation,
+                        ProjTrackedCue::HandlePlayFollow {
+                            style: "DD2_FlameburstTowerShot",
+                            idx: 1,
+                            play,
+                        },
+                        x,
+                        y,
+                    ));
+                }
+                if matches!(
+                    e.kind,
+                    crate::projectile::EXPLOSIVE_TRAP_1
+                        | crate::projectile::EXPLOSIVE_TRAP_2
+                        | crate::projectile::EXPLOSIVE_TRAP_3
+                ) && e.local_ai0 <= 1.0
+                    && p.local_ai[0] > 3.0
+                {
+                    let (x, y) = p.center();
+                    tracked_cues.push((
+                        e.slot,
+                        e.generation,
+                        ProjTrackedCue::GlobalOneShot("DD2_ExplosiveTrapExplode"),
+                        x,
+                        y,
+                    ));
+                }
+            } else if !p.active && p.generation == e.generation {
+                // The corpse was not overwritten this step: the Kill-tail
+                // cues apply (an out-of-world deactivate never ran Kill).
+                if !e.in_world {
+                    continue;
+                }
+                let (x, y) = e.center;
+                if e.kind == crate::projectile::JIMS_DRONE {
+                    tracked_cues.push((e.slot, e.generation, ProjTrackedCue::EngineLoopStop, x, y));
+                } else if e.kind == crate::projectile::BETSY_FIREBALL {
+                    tracked_cues.push((
+                        e.slot,
+                        e.generation,
+                        ProjTrackedCue::KillOneShot("DD2_BetsyFireballImpact"),
+                        x,
+                        y,
+                    ));
+                } else if e.kind == 711 {
+                    // `type == 711`: `DD2_BetsysWrathShot` (no proj_data row
+                    // yet; hand-built slots still map the Kill-tail cue).
+                    tracked_cues.push((
+                        e.slot,
+                        e.generation,
+                        ProjTrackedCue::KillOneShot("DD2_BetsysWrathImpact"),
+                        x,
+                        y,
+                    ));
+                } else if crate::projectile::proj_data(e.kind)
+                    .is_some_and(|d| d.ai_style == 16)
+                {
+                    tracked_cues.push((e.slot, e.generation, ProjTrackedCue::BombFuseStop, x, y));
+                }
+            }
+        }
+        // A Flameburst shot spawned mid-step into a slot the ascending pool
+        // walk already passed (or one updated in the same step it appeared)
+        // was not in `pre_step`: its latch tick still needs the play cue.
+        for (idx, p) in app.projectiles.slots().iter().enumerate() {
+            if !p.active
+                || !matches!(
+                    p.kind,
+                    crate::projectile::FLAME_BURST_SHOT_1
+                        | crate::projectile::FLAME_BURST_SHOT_2
+                        | crate::projectile::FLAME_BURST_SHOT_3
+                )
+            {
+                continue;
+            }
+            let seen = pre_step
+                .iter()
+                .any(|e| e.slot == idx && e.generation == p.generation);
+            if !seen && p.local_ai[0] != 0.0 {
+                let (x, y) = p.center();
+                tracked_cues.push((
+                    idx,
+                    p.generation,
+                    ProjTrackedCue::HandlePlayFollow {
+                        style: "DD2_FlameburstTowerShot",
+                        idx: 1,
+                        play: true,
+                    },
+                    x,
+                    y,
+                ));
+            }
+        }
     });
+    // AUDIT a06-396 - `wants_tracked` is parked by the AI arms (the
+    // `wants_sound` pattern) but the pool dispatch in `projectile.rs` has no
+    // forwarding arm for it (`pending_proj_tracked` is never pushed): take
+    // it here and apply at the pass tail (the C# plays inline:
+    // `PlayTrackedLoopedSound(RCCar, ...)` `Projectile.cs:38908`/`:38942`,
+    // `JimsDrone` `:41672`, `PlayTrackedSound(DD2_BetsyFireballShot, ...)`
+    // `:57472`, the Phoenix follow `:56730-56750`, the Flameburst follow
+    // `:69516-69533`). ZERO gameplay draws.
+    let mut want_tracked: Vec<(usize, ProjTrackedCue, f32, f32)> = Vec::new();
+    for (idx, p) in app.projectiles.slots_mut().iter_mut().enumerate() {
+        if let Some(cue) = p.wants_tracked.take() {
+            let (x, y) = p.center();
+            want_tracked.push((idx, cue, x, y));
+        }
+    }
+    for (slot, cue, x, y) in want_tracked {
+        apply_proj_tracked_cue(&mut app.audio, app.projectiles.slots_mut(), slot, cue, x, y);
+    }
+    // AUDIT a06-397/398 - apply the per-step synthesized producers in
+    // collection order (the AI-time ensure/follow cues precede the
+    // same-step Kill-tail stops).
+    for (slot, generation, cue, x, y) in tracked_cues.drain(..) {
+        if app
+            .projectiles
+            .slots()
+            .get(slot)
+            .is_some_and(|p| p.generation == generation)
+        {
+            apply_proj_tracked_cue(&mut app.audio, app.projectiles.slots_mut(), slot, cue, x, y);
+        }
+    }
     // `Projectile.cs:54608` — `player.afkCounterForKiting = 0` every tick a
     // bobber lives. C# `AI_061` runs only on the owner's machine
     // (`Update`'s `Main.myPlayer == owner` gate), so the local-owner bobber
@@ -2689,14 +2945,15 @@ mod s1_e_21h_sound_stream_tests {
             })
             .count();
         assert_eq!(sparks, 6, "the six-dust Shatter burst");
-        // The dash: `extraUpdates = 3` — four sub-steps, but the cue
-        // block's gate reads `localAI[0] == 0` and the SAME arm call bumps
-        // the counter after it (`:36845`), so only the FIRST sub-step
-        // rolls Next(100); the drain then adds one case-2 pitch draw for
-        // the common Item20 intent (the roar drains draw nothing). The
+        // The dash: the `localAI[0] == 0` gate (`Projectile.cs:37427-37430`)
+        // rolls `Next(100)` once on the first tick; a taken gate draws the
+        // rare `Next(6)` + `NextFloat` trio (cases 15/36 draw nothing), the
+        // common arm plays `SoundID.Item20` at Center (case 2's `Next(-6, 7)`
+        // is owed but `ai_yoyo_shot` does not queue the cue yet). The
         // 100-px box would trip the out-of-world guard in the 8x8 fixture
-        // world — shrink it (the cue block reads no box state; Center
+        // world - shrink it (the cue block reads no box state; Center
         // reads pos + w/2).
+
         let mut app = flow_app(None, vec![], vec![]);
         app.audio.set_listener(listener(1.0));
         let slot = app
@@ -2714,6 +2971,43 @@ mod s1_e_21h_sound_stream_tests {
                 0.0,
             )
             .expect("a free slot");
+        app.projectiles.slots_mut()[slot].w = 8.0;
+        app.projectiles.slots_mut()[slot].h = 8.0;
+        update_projectiles(&mut app, 1.0 / 60.0);
+        // AUDIT a06-435: the dash arm rolls `Next(100)` once per life
+        // (`localAI[0] == 0`, `Projectile.cs:37427-37430`); the C# common
+        // arm then plays `SoundID.Item20` whose case-2 drain adds ONE
+        // `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`). This tree's
+        // `projectile.rs::ai_yoyo_shot` still models only the roll (its
+        // own cue witness is ignored), so the witness pins the roll until
+        // the Item20 cue lands (the drain draw is the recorded residual).
+        // The seed-0 first roll is 72 (non-zero -> common arm, no rare
+        // `Next(6)`/`NextFloat` trio).
+        let mut witness = UnifiedRandom::new(0);
+        let first = witness.next_range(0, 100);
+        assert_ne!(first, 0, "seed 0 takes the common arm");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            witness,
+            "the first tick's Next(100) roll only"
+        );
+        assert!(
+            app.projectiles.slots()[slot].local_ai[0] > 0.0,
+            "the fade counter advanced off the gate"
+        );
+        for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
+            assert_eq!(
+                *app.rngs.stream(key),
+                UnifiedRandom::new(0),
+                "{} stayed pristine",
+                key.name()
+            );
+        }
+    }
+
     /// S1-E-21h f1 — the `Kill()` death cue's stream contract: a shot that
     /// dies this pass queues its death cue, and the case-2 pitch draw rides
     /// the `UpdateProjectiles` stream ONLY when audible. The Jester's Arrow
@@ -2787,7 +3081,6 @@ mod s1_e_21h_sound_stream_tests {
             );
         }
     }
-
     /// S1-E-21h d75 part 4 — the two new drain routes' stream contract:
     /// the RainbowBoulder trackable `(42, 274)` (d3's hard-bounce cue,
     /// `Projectile.cs:20104`) draws NOTHING (case 42,
@@ -2800,8 +3093,9 @@ mod s1_e_21h_sound_stream_tests {
     /// via ai[1]; the 1047/1106 rows ride d3/d18's pushed tips).
     #[test]
     fn s1_e_21h_d75_p4_the_rainbow_and_foxparks_drain_routes_draw_correctly() {
-        // The trackable: muted refuses draw-free …
+        // The trackable: muted refuses draw-free ...
         let mut app = frost_bolt_app();
+        app.audio.set_listener(listener(0.0));
         let slot = app
             .projectiles
             .slots()
@@ -2810,8 +3104,36 @@ mod s1_e_21h_sound_stream_tests {
             .expect("the carrier");
         app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((42, 274, 32.0, 32.0, 0.0, 1.0));
-        // The death fired once: the second tick draws nothing further.
         update_projectiles(&mut app, 1.0 / 60.0);
+        for key in RngKey::ALL {
+            assert_eq!(
+                *app.rngs.stream(key),
+                UnifiedRandom::new(0),
+                "{} pristine under the muted gate",
+                key.name()
+            );
+        }
+        // ... audible: case 42 draws nothing anywhere.
+        let mut app = frost_bolt_app();
+        app.audio.set_listener(listener(1.0));
+        let slot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active)
+            .expect("the carrier");
+        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
+        app.projectiles.slots_mut()[slot].wants_sound = Some((42, 274, 32.0, 32.0, 0.0, 1.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        for key in RngKey::ALL {
+            assert_eq!(
+                *app.rngs.stream(key),
+                UnifiedRandom::new(0),
+                "{} pristine: the trackable drain draws nothing",
+                key.name()
+            );
+        }
+        // The death fired once: the second tick draws nothing further.
         let witness = app.rngs.stream(RngKey::UpdateProjectiles).clone();
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(
@@ -2819,7 +3141,39 @@ mod s1_e_21h_sound_stream_tests {
             witness,
             "the once-per-death cue draws nothing on tick 2"
         );
+
+        // The FoxparksFlame marker: one case-2 pitch on UpdateProjectiles.
+        let mut app = frost_bolt_app();
+        app.audio.set_listener(listener(1.0));
+        let slot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active)
+            .expect("the carrier");
+        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
+        app.projectiles.slots_mut()[slot].wants_sound = Some((2, -34, 32.0, 32.0, 0.0, 1.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let mut witness = UnifiedRandom::new(0);
+        let _ = witness.next_range(-6, 7);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            witness,
+            "exactly one case-2 pitch draw for the named flame row"
+        );
+        for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
+            assert_eq!(
+                *app.rngs.stream(key),
+                UnifiedRandom::new(0),
+                "{} stayed pristine",
+                key.name()
+            );
+        }
     }
+
 
     /// S1-E-21h f1 fifth batch — the Kill-tail death cue's stream contract:
     /// the Holy Water bottle (69, `:77018` Shatter) dies this pass and queues
@@ -2869,56 +3223,18 @@ mod s1_e_21h_sound_stream_tests {
                 key.name()
             );
         }
-        // … audible: case 42 draws nothing anywhere.
-        let mut app = frost_bolt_app();
-        app.audio.set_listener(listener(1.0));
-        let slot = app
-            .projectiles
-            .slots()
-            .iter()
-            .position(|p| p.active)
-            .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
-        app.projectiles.slots_mut()[slot].wants_sound = Some((42, 274, 32.0, 32.0, 0.0, 1.0));
-        update_projectiles(&mut app, 1.0 / 60.0);
-        for key in RngKey::ALL {
-            assert_eq!(
-                *app.rngs.stream(key),
-                UnifiedRandom::new(0),
-                "{} pristine: the trackable drain draws nothing",
-                key.name()
-            );
-        }
-        // The FoxparksFlame marker: one case-2 pitch on UpdateProjectiles.
-        let mut app = frost_bolt_app();
-        app.audio.set_listener(listener(1.0));
-        let slot = app
-            .projectiles
-            .slots()
-            .iter()
-            .position(|p| p.active)
-            .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
-        app.projectiles.slots_mut()[slot].wants_sound = Some((2, -34, 32.0, 32.0, 0.0, 1.0));
-        update_projectiles(&mut app, 1.0 / 60.0);
-        let mut witness = UnifiedRandom::new(0);
-        let _ = witness.next_range(-6, 7);
-        assert_eq!(
-            *app.rngs.stream(RngKey::UpdateProjectiles),
-            witness,
-            "exactly one case-2 pitch draw for the named flame row"
-        );
-        for key in RngKey::ALL {
-            if key == RngKey::UpdateProjectiles {
-                continue;
-            }
-            assert_eq!(
-                *app.rngs.stream(key),
-                UnifiedRandom::new(0),
-                "{} stayed pristine",
-                key.name()
-            );
-        }
+    }
+
+
+    /// S1-E-21h d75 part 4 - the boulder death and Meowmere bounce drain
+    /// routes' stream contract: the 1054 SpiderBoulder death cue (3, 29),
+    /// the 1055 Ghoulder death cue (4, 6) and the 502 Meowmere star chime
+    /// (37, style) each draw their C# pitch rolls on `UpdateProjectiles`
+    /// only. The intents are parked through the rowed FROST_BOLT carrier
+    /// (`ai[1]` pre-fires its own first-tick latch).
+    #[test]
+    fn s1_e_21h_d75_p4_the_boulder_and_meowmere_drain_routes_draw_correctly() {
+
         // The 1054 SpiderBoulder death cue (3, 29): case 3's ONE
         // `Next(-10, 11)` pitch draw (`LegacySoundPlayer.cs:670`), the
         // GetRandomPitch NextFloat audio-only.
@@ -2984,7 +3300,7 @@ mod s1_e_21h_sound_stream_tests {
         );
     }
 }
-}
+
 
 #[cfg(test)]
 mod w4_c19_ai_light_drain_tests {
@@ -4287,3 +4603,257 @@ mod w4_d80_engine_loop_tests {
     }
 }
 
+
+/// AUDIT a06-396/397/398/435 - the tracked-sound producers/forwarding and the
+/// `ProjectileAudioTracker` reconcile driven from the world-sim pass tail
+/// (the pool dispatch in `projectile.rs` is another file's scope). ZERO
+/// gameplay draws on every cue path (the variation/pitch picks ride the two
+/// audio-only statics).
+#[cfg(test)]
+mod a06_tracked_producer_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::projectile::{
+        BETSY_FIREBALL, BOMB, EXPLOSIVE_TRAP_1, FLAME_BURST_SHOT_1, FROST_BOLT, JIMS_DRONE,
+        ProjTrackedCue,
+    };
+    use tr_core::slot::SlotId;
+
+    fn seed_betsy(app: &mut App) {
+        for cue in [
+            "dd2_betsy_fireball_shot_0",
+            "dd2_betsy_fireball_shot_1",
+            "dd2_betsy_fireball_shot_2",
+            "dd2_betsy_fireball_impact_0",
+            "dd2_betsy_fireball_impact_1",
+            "dd2_betsy_fireball_impact_2",
+        ] {
+            app.audio.test_seed_tracked_cue(cue);
+        }
+    }
+
+    /// a06-398 - `AI_016_Bombs`' fuse ensure (`Projectile.cs:47757-47763`):
+    /// `GetActiveSound(localAI[2]) == null && timeLeft > 1 &&
+    /// IsABombWithFuse[type]`; the stop is the aiStyle-16 Kill tail
+    /// (`:71824-71828`: `GetActiveSound(...)?.Stop(); localAI[2] = 0f`).
+    #[test]
+    fn a06_bomb_fuse_ensure_plays_and_the_kill_tail_stops_it() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.audio.test_seed_tracked_cue("fuse");
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(BOMB, 0, 32.0, 32.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .expect("a free slot");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let id = SlotId::from_float(app.projectiles.slots()[slot].local_ai[2]);
+        assert!(id.is_active(), "the fuse ensure played into localAI[2]");
+        assert!(app.projectiles.slots()[slot].fuse_alive.is_some(), "the tracker atomic armed");
+        let style = crate::tracked_sound::TrackedStyle::by_name("BombFuse").expect("BombFuse");
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "one BombFuse loop");
+        // The ensure holds while the live handle exists (no re-play).
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            SlotId::from_float(app.projectiles.slots()[slot].local_ai[2]),
+            id,
+            "the ensure holds on the live handle"
+        );
+        let alive = app.projectiles.slots()[slot].fuse_alive.clone().expect("atomic armed");
+        // The lifetime kill (timeLeft 1 -> 0) runs the aiStyle-16 Kill tail.
+        app.projectiles.slots_mut()[slot].time_left = 1;
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(!app.projectiles.slots()[slot].active, "the bomb died");
+        assert_eq!(app.projectiles.slots()[slot].local_ai[2], 0.0, "the Kill tail zeroes localAI[2]");
+        assert!(app.projectiles.slots()[slot].fuse_alive.is_none(), "the atomic released");
+        assert!(
+            !alive.load(std::sync::atomic::Ordering::Relaxed),
+            "the tracker condition flipped false"
+        );
+    }
+
+    /// a06-396 - `wants_tracked` is forwarded into the tracked pool (the
+    /// `wants_sound` pattern): the EngineLoop ensure/follow plays into
+    /// `localAI[2]`; a06-397 - the tracker atomic flips false when the slot
+    /// dies through the pool, and a spawn over the corpse starts with no
+    /// stale arc.
+    #[test]
+    fn a06_wants_tracked_is_forwarded_and_the_tracker_flips_on_death() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.audio.test_seed_tracked_cue("rccar");
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(FROST_BOLT, 0, 32.0, 32.0, 0.0, 0.0, 10, 0.0, 0.0, 1.0)
+            .expect("a free slot");
+        app.projectiles.slots_mut()[slot].wants_tracked = Some(ProjTrackedCue::EngineLoop {
+            style: "RCCar",
+            vol: 12.0,
+            pitch: 0.5,
+        });
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(app.projectiles.slots()[slot].wants_tracked, None, "the pass took the cue");
+        let id = SlotId::from_float(app.projectiles.slots()[slot].local_ai[2]);
+        assert!(id.is_active(), "the EngineLoop ensure played into localAI[2]");
+        let alive = app.projectiles.slots()[slot].fuse_alive.clone().expect("atomic armed");
+        let sound = app.audio.get_active_sound(id).expect("the loop is tracked");
+        assert_eq!(sound.volume, 12.0, "the follow volume");
+        assert_eq!(sound.pitch, 0.5, "the follow pitch");
+        assert_eq!(sound.position, app.projectiles.slots()[slot].center(), "the follow center");
+        // Die through the pool: no explicit Stop cue exists for the RC car,
+        // so the tracker reconcile must flip the condition itself.
+        app.projectiles.slots_mut()[slot].time_left = 1;
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(!app.projectiles.slots()[slot].active, "the bolt died");
+        assert!(
+            !alive.load(std::sync::atomic::Ordering::Relaxed),
+            "the tracker condition flipped false on death"
+        );
+        assert!(app.projectiles.slots()[slot].fuse_alive.is_none(), "the atomic released");
+        // A spawn over the freed slot starts with no stale atomic.
+        let reused = app
+            .projectiles
+            .spawn_with_data_ai_owned(BOMB, 0, 32.0, 32.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .expect("a free slot");
+        assert!(app.projectiles.slots()[reused].fuse_alive.is_none(), "reset clears the arc");
+    }
+
+    /// a06-396 + a06-398 - `DD2_BetsyFireballShot` is produced by the 686
+    /// AI arm (`Projectile.cs:57467-57473`, parked in `wants_tracked`) and
+    /// reaches the pool through the forwarding; the 686 death plays the
+    /// Kill-tail impact one-shot (`:72865-72868`).
+    #[test]
+    fn a06_betsy_fireball_shot_and_impact_play_through_the_pass() {
+        let mut app = flow_app(None, vec![], vec![]);
+        seed_betsy(&mut app);
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(BETSY_FIREBALL, 0, 32.0, 32.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .expect("a free slot");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let shot = crate::tracked_sound::TrackedStyle::by_name("DD2_BetsyFireballShot")
+            .expect("DD2_BetsyFireballShot");
+        let impact = crate::tracked_sound::TrackedStyle::by_name("DD2_BetsyFireballImpact")
+            .expect("DD2_BetsyFireballImpact");
+        assert_eq!(app.projectiles.slots()[slot].local_ai[0], 1.0, "the AI latch");
+        assert_eq!(app.projectiles.slots()[slot].wants_tracked, None, "the pass took the cue");
+        assert_eq!(app.audio.tracked_count_for(&shot), 1, "the forward parked the shot");
+        assert_eq!(app.audio.tracked_count_for(&impact), 0, "no impact while alive");
+        // Lifetime kill: the Kill tail plays the impact one-shot.
+        app.projectiles.slots_mut()[slot].time_left = 1;
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(!app.projectiles.slots()[slot].active, "the fireball died");
+        assert_eq!(app.audio.tracked_count_for(&impact), 1, "the 686 Kill tail impact");
+    }
+
+    /// a06-398 - `AI_138_ExplosiveTrap`'s global tracked play
+    /// (`Projectile.cs:70428`: `PlayTrackedSound(SoundID.DD2_ExplosiveTrapExplode)`):
+    /// the trap's `localAI[0]` scan-cooldown transition to the cooldown value
+    /// marks the firing tick; the cue is the GLOBAL overload (no position, no
+    /// attenuation gate).
+    #[test]
+    fn a06_explosive_trap_fire_emits_the_global_one_shot() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 0;
+        for cue in [
+            "dd2_explosive_trap_explode_0",
+            "dd2_explosive_trap_explode_1",
+            "dd2_explosive_trap_explode_2",
+        ] {
+            app.audio.test_seed_tracked_cue(cue);
+        }
+        let mut npc = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 24.0, 24.0, 1, 0.0);
+        npc.max_hp = 40;
+        npc.hp = 40;
+        app.npcs.push(npc);
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(EXPLOSIVE_TRAP_1, 0, 32.0, 32.0, 0.0, 0.0, 10, 0.5, 0.0, 0.0)
+            .expect("a free slot");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let style = crate::tracked_sound::TrackedStyle::by_name("DD2_ExplosiveTrapExplode")
+            .expect("DD2_ExplosiveTrapExplode");
+        assert_eq!(app.projectiles.slots()[slot].local_ai[0], 90.0, "the firing tick sets the 90-tick cooldown");
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "the global explode one-shot");
+        // The cooldown ticks (90 -> 89): no second cue.
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(app.projectiles.slots()[slot].local_ai[0], 89.0);
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "no replay during the cooldown");
+    }
+
+    /// a06-398 - `AI_131_FlameBurstShot`'s one-shot play into `localAI[1]`
+    /// on the `localAI[0] == 0` latch tick, then the per-tick follow
+    /// (`Projectile.cs:69516-69533`).
+    #[test]
+    fn a06_flameburst_handle_play_follow_arms_and_follows() {
+        let mut app = flow_app(None, vec![], vec![]);
+        for cue in [
+            "dd2_flameburst_tower_shot_0",
+            "dd2_flameburst_tower_shot_1",
+            "dd2_flameburst_tower_shot_2",
+        ] {
+            app.audio.test_seed_tracked_cue(cue);
+        }
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(FLAME_BURST_SHOT_1, 0, 32.0, 32.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("a free slot");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let style = crate::tracked_sound::TrackedStyle::by_name("DD2_FlameburstTowerShot")
+            .expect("DD2_FlameburstTowerShot");
+        assert_eq!(app.projectiles.slots()[slot].local_ai[0], 1.0, "the AI latch");
+        let id = SlotId::from_float(app.projectiles.slots()[slot].local_ai[1]);
+        assert!(id.is_active(), "the latch tick played into localAI[1]");
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "one Flameburst play");
+        let sound = app.audio.get_active_sound(id).expect("tracked sound");
+        assert_eq!(sound.position, app.projectiles.slots()[slot].center(), "the follow center");
+        // The follow tick: no second play, the handle holds.
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            SlotId::from_float(app.projectiles.slots()[slot].local_ai[1]),
+            id,
+            "the follow tick keeps the handle"
+        );
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "no second play");
+    }
+
+    /// a06-398 - the Jim's Drone (`1020`) Kill tail's explicit tracked stop
+    /// (`Projectile.cs:72011-72018`: `GetActiveSound(localAI[2])?.Stop()`):
+    /// the handle in `localAI[2]` is KEPT (contrast the bomb fuse's zero
+    /// write) while the tracker atomic flips false and is released.
+    #[test]
+    fn a06_jims_drone_kill_tail_stops_the_engine_loop() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.audio.test_seed_tracked_cue("Drone");
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(JIMS_DRONE, 0, 32.0, 32.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .expect("a free slot");
+        // Arm the loop handle before the pass (the drone's own AI kills it
+        // with no RC transmitter held, so the Kill tail runs this tick).
+        apply_proj_tracked_cue(
+            &mut app.audio,
+            app.projectiles.slots_mut(),
+            slot,
+            ProjTrackedCue::EngineLoop {
+                style: "JimsDrone",
+                vol: 12.0,
+                pitch: 0.0,
+            },
+            40.0,
+            40.0,
+        );
+        let id = SlotId::from_float(app.projectiles.slots()[slot].local_ai[2]);
+        assert!(id.is_active(), "the loop handle armed");
+        let alive = app.projectiles.slots()[slot].fuse_alive.clone().expect("atomic armed");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(!app.projectiles.slots()[slot].active, "the drone died");
+        assert!(
+            !alive.load(std::sync::atomic::Ordering::Relaxed),
+            "the explicit Kill stop flipped the condition false"
+        );
+        assert!(app.projectiles.slots()[slot].fuse_alive.is_none(), "the atomic released");
+        assert_eq!(
+            SlotId::from_float(app.projectiles.slots()[slot].local_ai[2]),
+            id,
+            "the C# keeps the handle on the 1020 Kill stop"
+        );
+    }
+}
