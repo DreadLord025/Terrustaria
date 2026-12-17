@@ -26746,12 +26746,29 @@ impl Npc {
     /// type-specific AI block `NPC.cs:56491-56718`. (S1-D-3b: was mis-routed to
     /// `update_caster` / aiStyle 8.)
     fn update_goblin_summoner(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // F445 c0911 — `NPC.cs:57137-57364` (the type-471 AI) + the
+        // `NPC.UpdateNPC` tail (`:90490-90498`/`:91704-91715`): the per-phase
+        // `noGravity`/`noTileCollide` pair written by the AI decides the
+        // gravity and raw-vs-collided integration here.
+        self.goblin_summoner_ai(world, player, rng);
+        self.axis_band_integrate(world, self.live_no_tile_collide, self.live_no_gravity);
+    }
+
+    /// The type-471 `AI()` block (`NPC.cs:57137-57364`) without the
+    /// `UpdateNPC` movement tail (owned by [`Self::update_goblin_summoner`]).
+    fn goblin_summoner_ai(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (pcx, pcy) = player.center();
         let (cx, cy) = self.center();
+        let def_defense = self.base_defense();
 
         // NPC.cs:56491-56718
         if self.ai[3] < 0.0 {
-            // shadowflame phase (noGravity/noTileCollide in C#)
+            // `NPC.cs:57141-57144` — the shadowflame phase: no knockback, the
+            // 1.1× defense and the noGravity/noTileCollide pair.
+            self.kb_resist_override = Some(0.0);
+            self.defense_override = Some((def_defense as f64 * 1.1) as i32);
+            self.live_no_gravity = true;
+            self.live_no_tile_collide = true;
             if self.vx < 0.0 {
                 self.facing = -1;
             } else if self.vx > 0.0 {
@@ -26860,6 +26877,18 @@ impl Npc {
         // `:56522` — the shadowflame latch clears outside the phase.
         self.local_ai[3] = 0.0;
         self.rotation *= 0.9;
+        // `NPC.cs:57169-57173` — the ground phase restores the scaled 0.35
+        // knockback, the `defDefense` defense and both flags off.
+        self.kb_resist_override = Some(crate::npc_scaling::knockback_scaled(0.35, self.difficulty));
+        self.defense_override = Some(def_defense);
+        self.live_no_gravity = false;
+        self.live_no_tile_collide = false;
+        // `NPC.cs:57175-57179` — the summoning pose (`ai[3] == 1`) is
+        // knockback-immune and gains +10 defense.
+        if (self.ai[3] - 1.0).abs() < f32::EPSILON {
+            self.kb_resist_override = Some(0.0);
+            self.defense_override = Some(def_defense + 10);
+        }
         // aiStyle 3 baseline chase (NPC.cs:15728).
         let dx = pcx - cx;
         if dx.abs() > 8.0 {
@@ -28883,7 +28912,12 @@ impl Npc {
                     ai1: self.slot as f32,
                     scale: None,
                 });
-            } else if self.ai[1] >= 40.0 && (pcx - cx).abs() > 550.0 && self.vx.abs() < 20.0 {
+            }
+            // `NPC.cs:62768-62775` — an INDEPENDENT `if (ai[1] >= num13)`
+            // (`num13 = 40f`, `:62596`): the `== 40` tick also takes the
+            // `Sign(velocity.X) * 0.5` accel right after the ±10 velocity
+            // write above.
+            if self.ai[1] >= 40.0 && (pcx - cx).abs() > 550.0 && self.vx.abs() < 20.0 {
                 self.vx += self.vx.signum() * 0.5;
             }
             if self.ai[1] >= 120.0 {
@@ -29421,12 +29455,19 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
+        // `NPC.cs:63210-63213` — `num9` uses the player's CENTRE X and TOP Y
+        // (`player.position.Y - Center.Y`).
+        let dist = ((pcx - cx).powi(2) + (player.y - cy).powi(2)).sqrt();
+        let confused = self.buffs.find_buff_index(31).is_some();
         if self.ai[2] == 1.0 {
             // `:62499-62539`'s charge: the 0.7 horizontal damping, the
             // 30-tick wind-up, the 575 at the muzzle, the 60-tick release.
             self.ai[1] += 1.0;
             self.vx *= 0.7;
+            // `NPC.cs:63276-63279` — the charge's near-zero X snap.
+            if self.vx > -0.5 && self.vx < 0.5 {
+                self.vx = 0.0;
+            }
             if self.ai[1] >= 30.0 && self.ai[1] < 31.0 {
                 // `:62532-62534`'s shot: 575, 50 (the classic constant of
                 // `GetAttackDamage_ForProjectiles(50, 35)`), the muzzle
@@ -29450,9 +29491,16 @@ impl Npc {
             self.ai[1] += 1.0;
             // `:62545-62550`'s trigger: the grounded charge opens on the
             // 180-tick idle inside the 500-px reach.
-            if self.ai[1] >= 180.0 && dist < 500.0 && self.on_ground {
+            if !confused && self.ai[1] >= 180.0 && dist < 500.0 && self.on_ground {
                 self.ai[1] = 0.0;
                 self.ai[2] = 1.0;
+            } else if self.vy == 0.0
+                && dist < 100.0
+                && self.vx.abs() > 3.0
+                && ((cx < pcx && self.vx > 0.0) || (cx > pcx && self.vx < 0.0))
+            {
+                // `NPC.cs:63301-63304` — the close charge hop.
+                self.vy -= 4.0;
             }
             // `:62694-62702` + `:62717-62739`'s walker: the 10-px cap,
             // the 0.2 accel, the 0.85 turnaround damping.
@@ -29498,7 +29546,18 @@ impl Npc {
         if self.vy == 0.0 {
             self.ai[2] = 0.0;
         }
+        // `NPC.cs:59158-59161` — the airborne `ai[2] == 1` branch's
+        // `TargetClosest(); spriteDirection = -direction;`. The walker call
+        // below is the port's lockstep `sprite_dir = facing` write, so the
+        // inverted sprite is re-applied after it (F445 c0937).
+        let mut flight_flip = false;
         if self.vy != 0.0 && self.ai[2] == 1.0 {
+            flight_flip = true;
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+            if self.facing != 0 {
+                self.sprite_dir = -self.facing;
+            }
             // The flight homing (`:58480-58545`).
             let dx = pcx - self.facing as f32 * 300.0 - cx;
             let dy = (pcy + h * 0.5) - (self.y + h);
@@ -29560,15 +29619,24 @@ impl Npc {
             }
         }
         if self.ai[3] == 30.0 {
-            // `:58595-58620`'s salvo: the 20-px muzzle speed from 30 px
-            // behind the centre, four 577s at 75 (the classic constant of
-            // `GetAttackDamage_ForProjectiles(75, 50)`); only the first
-            // shot is exact.
+            // `:58595-58620`'s salvo: a 20-speed `DirectionTo(player.Center)`
+            // aim from `Center` (`Entity.cs:205-208`), spawned at the 30-px
+            // muzzle `(direction * 30, 2)` (`:59284`), four 577s at 75 (the
+            // classic constant of `GetAttackDamage_ForProjectiles(75, 50)`);
+            // only the first shot is exact.
             self.ai[3] = 31.0;
             let (mx, my) = (cx + self.facing as f32 * 30.0, cy + 2.0);
-            let d = ((pcx - mx).powi(2) + (pcy - my).powi(2)).sqrt().max(0.001);
+            // `NPC.cs:59285-59289` — `vector28 = DirectionTo(player.Center) *
+            // 20` from `Center`, NOT from the muzzle; a zero direction NaNs
+            // into the `direction * 20` fallback.
+            let d = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
+            let (ax, ay) = if d > 0.0 {
+                ((pcx - cx) / d * 20.0, (pcy - cy) / d * 20.0)
+            } else {
+                (self.facing as f32 * 20.0, 0.0)
+            };
             for shot in 0..4 {
-                let (mut vx, mut vy) = ((pcx - mx) / d * 20.0, (pcy - my) / d * 20.0);
+                let (mut vx, mut vy) = (ax, ay);
                 // `:58617`: `RandomVector2(Main.rand, -0.8, 0.8)` is drawn
                 // for EVERY shot (two NextFloat), then scaled by
                 // `(num124 != 0) ? 1 : 0` — shot 0's pair is discarded but
@@ -29600,6 +29668,13 @@ impl Npc {
             GRAVITY,
             MAX_FALL,
         );
+        if flight_flip && self.facing != 0 {
+            // `NPC.cs:59161` — `TargetClosest(); spriteDirection = -direction;`
+            // in the flight branch. The walker just ran the target pick and
+            // its lockstep `sprite_dir = facing` (`npc_ai.rs:619`), so the
+            // C# value is restored here.
+            self.sprite_dir = -self.facing;
+        }
     }
 
     /// `AI`'s aiStyle-106 block (`NPC.cs:40970-41047`) — the Old One's
@@ -44654,6 +44729,13 @@ mod tests {
     /// RUN (code-only mode).
     #[test]
     fn s1_d_3_wire_smallkinds_the_defaults_match_the_csharp_rows() {
+        // F445 c1013: the BlazingWheel's live hitbox is 40x40 — `SetDefaults`
+        // case 72 sets `width = 34; height = 34;` (`NPC.cs:9757-9758`) with
+        // `scale = 1.2f` (`:9770`), and `SetDefaults`'s unconditional
+        // post-scale (`NPC.cs:17854-17855`:
+        // `width = (int)((float)width * scale); height = (int)((float)height * scale);`)
+        // truncates `34f * 1.2f = 40.8f` to 40 on both axes.
+        assert_eq!((34.0f32 * 1.2f32) as i32, 40, "(int)(34f * 1.2f) = 40");
         // (kind, vanilla type, aiStyle, w, h, dmg, def, life, kb, value)
         let rows = [
             (NpcKind::BlazingWheel, 72u16, 21u8, 40.0, 40.0, 24, 100, 100, 0.0f32, 0.0f32),
@@ -44674,8 +44756,9 @@ mod tests {
             assert_eq!(shell.knock_back_resist(), kb, "{kind:?} kb");
             assert_eq!(shell.value(), value, "{kind:?} value");
         }
-        // The BlazingWheel's flag rows (`NPC.cs:9723-9730`): alpha 100,
-        // behindTiles, dontTakeDamage, scale 1.2.
+        // The BlazingWheel's flag rows (`NPC.cs:9754-9771`): alpha 100
+        // (`:9763`), behindTiles (`:9764`), dontTakeDamage (`:9769`),
+        // scale 1.2 (`:9770`).
         let wheel = Npc::new(NpcKind::BlazingWheel, 0.0, 0.0, 1, 0.0);
         assert_eq!(wheel.alpha, 100, "the wheel's alpha row");
         assert!(wheel.behind_tiles, "the wheel draws behind tiles");
@@ -62045,5 +62128,244 @@ mod f040_tests {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             assert_eq!(n.value(), value, "{kind:?} value");
         }
+    }
+}
+
+#[cfg(test)]
+mod f445_tests {
+    use super::*;
+    use tr_core::world::World;
+
+    fn flat_world() -> World {
+        let mut w = World::new("t".into(), 200, 120);
+        for x in 0..200i32 {
+            let i = w.index(x, 70);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn air_world() -> World {
+        let mut w = World::new("t".into(), 200, 120);
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// F445 c0911 — `NPC.cs:57137-57174` + `NPC.UpdateNPC`'s tail
+    /// (`:90490-90498`/`:91704-91715`): the Goblin Summoner's phases write
+    /// knockBackResist/defense/noGravity/noTileCollide and the movement
+    /// integrates with those flags.
+    #[test]
+    fn f445_c0911_goblin_summoner_phase_stats_flags_and_integration() {
+        let w = flat_world();
+        let mut player = Player::spawn(&w);
+        player.x = 120.0 * TILE_PX;
+        player.y = 68.0 * TILE_PX;
+        let (gw, gh) = NpcKind::GoblinSummoner.size();
+        assert_eq!((gw, gh), (18.0, 38.0), "SetDefaults case 471 box (`NPC.cs:15770-15771`)");
+        let probe = Npc::new(NpcKind::GoblinSummoner, 0.0, 0.0, 1, 0.0);
+        assert_eq!(probe.base_defense(), 26, "SetDefaults case 471 defense (`:15774`)");
+
+        // Normal ground phase (`ai[3] >= 0`): 0.35 classic kb, defDefense,
+        // both flags off.
+        let mut n = Npc::new(
+            NpcKind::GoblinSummoner,
+            80.0 * TILE_PX,
+            70.0 * TILE_PX - gh,
+            1,
+            0.0,
+        );
+        n.ai = [0.0; 4];
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.update(&w, &mut player, 1.0 / 60.0);
+        assert!(!n.live_no_gravity && !n.live_no_tile_collide, "ground phase flags");
+        assert_eq!(n.knock_back_resist(), 0.35, "the scaled 0.35 classic kb (`:57169`)");
+        assert_eq!(n.defense(), 26, "defDefense restored (`:57171`)");
+        // Ground phase applies gravity (an air spawn falls).
+        n.x = 80.0 * TILE_PX;
+        n.y = 55.0 * TILE_PX;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.ai = [0.0; 4];
+        n.update(&w, &mut player, 1.0 / 60.0);
+        assert!(n.y > 55.0 * TILE_PX && n.vy > 0.0, "ground phase applies gravity");
+
+        // Summoning pose (`ai[3] == 1`, `NPC.cs:57175-57179`): kb 0, +10 def.
+        n.x = 80.0 * TILE_PX;
+        n.y = 70.0 * TILE_PX - gh;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.ai = [0.0, 0.0, 0.0, 1.0];
+        n.update(&w, &mut player, 1.0 / 60.0);
+        assert_eq!(n.knock_back_resist(), 0.0, "the pose is knockback-immune");
+        assert_eq!(n.defense(), 36, "defDefense + 10");
+
+        // Shadowflame phase (`ai[3] < 0`, `NPC.cs:57141-57144`): kb 0,
+        // `(int)(defDefense * 1.1)` = 28, both flags on, raw move (no gravity).
+        n.x = 80.0 * TILE_PX;
+        n.y = 55.0 * TILE_PX;
+        n.vx = 4.0;
+        n.vy = 0.0;
+        n.facing = 1;
+        n.ai = [0.0, 0.0, 0.0, -2.0];
+        n.update(&w, &mut player, 1.0 / 60.0);
+        assert!(n.live_no_gravity && n.live_no_tile_collide, "shadowflame flags");
+        assert_eq!(n.knock_back_resist(), 0.0, "phase kb 0 (`:57141`)");
+        assert_eq!(n.defense(), (26.0f64 * 1.1) as i32, "(int)(defDefense * 1.1)");
+        assert_eq!(n.defense(), 28);
+        // `ai[3] == -2`: `vy -= 0.2`, `vx *= 0.99`; the raw integration adds
+        // exactly that velocity and no gravity (`:90496-90498`).
+        assert!((n.vx - 3.96).abs() < 1e-4, "vx 4.0 * 0.99, got {}", n.vx);
+        assert!((n.vy + 0.2).abs() < 1e-4, "vy 0 - 0.2, got {}", n.vy);
+        assert!(
+            (n.x - (80.0 * TILE_PX + 3.96)).abs() < 1e-3,
+            "raw x move, got {}",
+            n.x
+        );
+        assert!(
+            (n.y - (55.0 * TILE_PX - 0.2)).abs() < 1e-3,
+            "raw y move, got {}",
+            n.y
+        );
+    }
+
+    /// F445 c0926 — `NPC.cs:62755-62775`: `if (ai[1] == num13)` and
+    /// `if (ai[1] >= num13)` are independent, so the == 40 tick takes the
+    /// `Sign(velocity.X) * 0.5` accel right after the ±10 velocity write.
+    #[test]
+    fn f445_c0926_betsy_phase3_tick40_takes_the_half_accel() {
+        let w = air_world();
+        let mut rng = UnifiedRandom::new(1);
+        let mut n = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        let (bw, _bh) = n.size();
+        let mut player = Player::spawn(&w);
+        // > 550 px to the right: the accel arm is open.
+        player.x = 100.0 + bw * 0.5 + 700.0 - player.width * 0.5;
+        player.y = 100.0 - player.height * 0.5;
+        n.ai = [3.0, 39.0, 0.0, 0.0];
+        n.facing = 1;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.update_betsy(&w, &player, &mut rng);
+        assert_eq!(n.ai[1], 40.0, "the tick advanced to the == 40 tick");
+        assert!((n.vx - 10.5).abs() < 1e-4, "±10 then +0.5 on tick 40, got {}", n.vx);
+
+        // Close to the player `|dx| > 550` fails: the ±10 write stands.
+        let mut close = Player::spawn(&w);
+        close.x = 100.0 + bw * 0.5 + 100.0 - close.width * 0.5;
+        close.y = player.y;
+        let mut n2 = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        n2.ai = [3.0, 39.0, 0.0, 0.0];
+        n2.facing = 1;
+        n2.vx = 0.0;
+        n2.vy = 0.0;
+        n2.update_betsy(&w, &close, &mut rng);
+        assert!((n2.vx - 10.0).abs() < 1e-4, "no accel inside 550 px, got {}", n2.vx);
+    }
+
+    /// F445 c0933 — `NPC.cs:63276-63279` (the charge's |vx| < 0.5 → 0 snap)
+    /// and `:63301-63304` (the grounded |vx| > 3 close-charge `vy -= 4` hop).
+    #[test]
+    fn f445_c0933_nebula_beast_vx_snap_and_close_hop() {
+        let w = air_world();
+        let player = Player::spawn(&w);
+        let mut rng = UnifiedRandom::new(1);
+        let mut n = Npc::new(NpcKind::NebulaBeast, 100.0, 100.0, 1, 0.0);
+        n.ai = [0.0, 0.0, 1.0, 0.0];
+        n.vx = 0.3;
+        n.vy = -5.0;
+        n.update_nebula_beast(&w, &player, &mut rng);
+        assert_eq!(n.ai[1], 1.0);
+        assert_eq!(n.vx, 0.0, "0.3 * 0.7 = 0.21 snaps to 0");
+        // Outside the band the scaled vx stands.
+        let mut n2 = Npc::new(NpcKind::NebulaBeast, 100.0, 100.0, 1, 0.0);
+        n2.ai = [0.0, 0.0, 1.0, 0.0];
+        n2.vx = 2.0;
+        n2.update_nebula_beast(&w, &player, &mut rng);
+        assert!((n2.vx - 1.4).abs() < 1e-5, "2.0 * 0.7 = 1.4, got {}", n2.vx);
+
+        // Close charge hop: grounded, |vx| > 3 and closing within 100 px.
+        let (bw, bh) = NpcKind::NebulaBeast.size();
+        let mut p_close = Player::spawn(&w);
+        p_close.x = 100.0 + bw * 0.5 + 20.0 - p_close.width * 0.5;
+        // `num9` uses the player's TOP Y (`NPC.cs:63212`).
+        p_close.y = 100.0 + bh * 0.5 - 10.0;
+        let mut hop = Npc::new(NpcKind::NebulaBeast, 100.0, 100.0, 1, 0.0);
+        hop.ai = [0.0, 10.0, 0.0, 0.0];
+        hop.vx = 4.0;
+        hop.vy = 0.0;
+        hop.update_nebula_beast(&w, &p_close, &mut rng);
+        assert!(hop.vy < -3.0, "the -4 hop fired (plus gravity), vy={}", hop.vy);
+        // Slow walker: no hop, gravity only.
+        let mut idle = Npc::new(NpcKind::NebulaBeast, 100.0, 100.0, 1, 0.0);
+        idle.ai = [0.0, 10.0, 0.0, 0.0];
+        idle.vx = 2.0;
+        idle.vy = 0.0;
+        idle.update_nebula_beast(&w, &p_close, &mut rng);
+        assert!((-0.5..0.5).contains(&idle.vy), "no hop at |vx| <= 3, vy={}", idle.vy);
+    }
+
+    /// F445 c0936 — `NPC.cs:59284-59303`: the 577 salvo's vector is
+    /// `DirectionTo(player.Center) * 20` from `Center` (`Entity.cs:205-208`);
+    /// the 30-px muzzle is only the spawn point.
+    #[test]
+    fn f445_c0936_storm_diver_salvo_aims_from_center() {
+        let w = air_world();
+        let mut player = Player::spawn(&w);
+        let (rw, rh) = NpcKind::VortexRifleman.size();
+        let mut n = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        n.rifleman_rearmed = true;
+        n.ai = [0.0, 0.0, 0.0, 30.0];
+        n.facing = 1;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let (cx, cy) = (100.0 + rw * 0.5, 100.0 + rh * 0.5);
+        player.x = cx + 100.0 - player.width * 0.5;
+        player.y = cy - player.height * 0.5;
+        let mut rng = UnifiedRandom::new(1);
+        n.update_vortex_rifleman(&w, &player, &mut rng);
+        assert_eq!(n.wants_hostile_shot.len(), 4, "the four-shot salvo");
+        let (mx, my, vx, vy) = {
+            let s = n.wants_hostile_shot[0];
+            (s.1, s.2, s.3, s.4)
+        };
+        assert!((mx - (cx + 30.0)).abs() < 1e-3, "muzzle spawn x, got {mx}");
+        assert!((my - (cy + 2.0)).abs() < 1e-3, "muzzle spawn y, got {my}");
+        assert!((vx - 20.0).abs() < 1e-3, "aim from Center is +20 on X, got {vx}");
+        assert!(vy.abs() < 1e-3, "aim from Center is 0 on Y, got {vy}");
+    }
+
+    /// F445 c0937 — `NPC.cs:59158-59161`: the airborne `ai[2] == 1` branch
+    /// runs `TargetClosest(); spriteDirection = -direction;`.
+    #[test]
+    fn f445_c0937_storm_diver_flight_inverts_sprite() {
+        let w = air_world();
+        let mut player = Player::spawn(&w);
+        player.x = 500.0;
+        player.y = 100.0;
+        let mut rng = UnifiedRandom::new(1);
+        let mut n = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        n.rifleman_rearmed = true;
+        n.ai = [0.0, 0.0, 1.0, 0.0];
+        n.vy = -5.0;
+        n.vx = 0.0;
+        n.facing = 1;
+        n.update_vortex_rifleman(&w, &player, &mut rng);
+        assert_eq!(n.facing, 1, "target is to the right");
+        assert_eq!(n.sprite_dir, -1, "flight spriteDirection = -direction");
+        // Grounded: the walker's sprite rides the facing.
+        let mut g = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        g.rifleman_rearmed = true;
+        g.ai = [0.0, 0.0, 0.0, 0.0];
+        g.vy = 0.0;
+        g.vx = 0.0;
+        g.facing = 1;
+        g.update_vortex_rifleman(&w, &player, &mut rng);
+        assert_eq!(g.sprite_dir, g.facing, "grounded sprite rides facing");
     }
 }
