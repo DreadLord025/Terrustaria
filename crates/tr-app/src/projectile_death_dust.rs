@@ -83,7 +83,7 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::UnifiedRandom;
 use tr_core::World;
 
-use crate::projectile::Projectile;
+use crate::projectile::{Projectile, TRAIL_RING_CAP};
 
 /// `Color.Lerp(a, b, t)` (XNA/FNA): `amount = MathHelper.Clamp(t, 0, 1)`, then
 /// the per-channel `(int)(a + (b - a) * amount)` — the 384/386
@@ -103,6 +103,14 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
 /// rectangle cast.
 fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
+}
+
+/// XNA `Vector2.Normalize` **without** the zero guard — the 523 kick
+/// (`Projectile.cs:74649`): divides by the length, so an exactly-zero input
+/// yields `(NaN, NaN)` (the C# keeps that NaN; `safe_normalize` would zero
+/// it). Distinct from [`safe_normalize_unit_y`] and the walking arms.
+fn xna_normalize(v: Vec2) -> Vec2 {
+    v.normalize()
 }
 
 /// `Utils.SafeNormalize(Vector2.UnitY)` (`Utils.cs:1837-1844`): the default
@@ -532,12 +540,18 @@ pub(crate) struct DeathSnapshot {
     /// (`:54042`), so the gate never fires. The field is read by the witnesses
     /// only (the 12 omission + the 281 damage-neutrality pin).
     pub damage: i32,
-    /// `this.oldPos` (`Projectile.cs:388`, a `[10]` ring) — the trail-death
-    /// arms (931/1039/1047/79/16/34) walk it, breaking on the first ZERO
-    /// entry. The pool arms it via `shift_trailing_history` for the
-    /// `trailing_mode >= 0` kinds; an un trailed kind's ring stays ZERO, so
-    /// its trail loop spawns nothing (the C#'s own "no entry" break).
-    pub old_pos_ring: [Vec2; 10],
+    /// `this.oldPos` (`Projectile.cs:388`) — the per-kind trail ring
+    /// (`TrailCacheLength[type]` deep: 30 for 16/34, 25 for 1047, 60 for 79,
+    /// 20 for 711/686/931/1039, …; `p.trail_len`). The pool fills it via
+    /// `shift_trailing_history` for the `trailing_mode >= 0` kinds; an
+    /// un trailed kind's ring stays ZERO, so its trail loop spawns nothing
+    /// (the C#'s own "no entry" break).
+    pub old_pos_ring: [Vec2; TRAIL_RING_CAP],
+    /// `this.oldPos.Length` after `SetDefaults`' `Array.Resize`
+    /// (`Projectile.cs:718-728`, `ProjectileID.Sets.TrailCacheLength`):
+    /// the death arms walk `0..trail_len` and derive `GetLerpValue` and the
+    /// 0.3/0.65/0.75/0.85 thresholds from it — not from the storage cap.
+    pub trail_len: usize,
 }
 
 impl DeathSnapshot {
@@ -564,7 +578,8 @@ impl DeathSnapshot {
             ai2: p.ai[2],
             wet: p.wet,
             damage: p.damage,
-            old_pos_ring: p.old_pos[..10].try_into().unwrap(),
+            old_pos_ring: p.old_pos,
+            trail_len: p.trail_len,
         }
     }
 }
@@ -610,6 +625,13 @@ fn death_bursts(
         71 => plain_burst(s, dust, rng, ctx, world, 5, 53, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
         // `:76232-76240` — the 179: 5 dust-149, velocity ×0.6.
         179 => plain_burst(s, dust, rng, ctx, world, 5, 149, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
+        // `:78098-78106` — the 183 Beenade: 20× dust-31 at the corpse box,
+        // alpha 100, scale 1.5 (`Dust.NewDust`, velocity ×1 no-op). The 4
+        // gores (`Next(61,64)` + kicks, `:78107-78126`) belong to
+        // `gore_death_arms`'s `bee_gores` and the owner-gated `Next(15,25)`
+        // bee swarm (`:78127-78136`) to its spawn lane; this arm owns the
+        // 20-dust prefix only (a08-071).
+        183 => plain_burst(s, dust, rng, ctx, world, 20, 31, 0.0, 0.0, 100, Color::default(), 1.5, None, false),
         // `:76241-76249` — the 40: 5 dust-36, velocity ×0.6.
         40 => plain_burst(s, dust, rng, ctx, world, 5, 36, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
         // `:76205-76213` — the 109: 5 dust-51 scale 0.6, velocity ×0.6.
@@ -2656,9 +2678,12 @@ fn death_bursts(
             let _ = rng.next_range(-1, 2);
             let _ = rng.next_range(-1, 2);
         }
-        // `:73257-73270` — the 523: 25× dust-256 defaults noGravity,
+        // `:74640-74654` — the 523: 25× dust-256 defaults noGravity,
         // position = (own pos + base.position)/2, vel = Normalize(Next
         // (-100,101) pair)×Next(1,30)×0.1, alpha = the corpse's alpha.
+        // The C# `velocity.Normalize()` (`:74649`) is XNA's unguarded divide
+        // by length (NaN for the 1/40401 zero kick); `Vec2::normalize` keeps
+        // that (`safe_normalize` would map it to zero).
         523 => {
             for _ in 0..25 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 256, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -2666,7 +2691,7 @@ fn death_bursts(
                 d.no_gravity = true;
                 d.position = (d.position + s.pos) / 2.0;
                 let kick = Vec2::new(rng.next_range(-100, 101) as f32, rng.next_range(-100, 101) as f32);
-                d.velocity = safe_normalize(kick) * (rng.next_range(1, 30) as f32 * 0.1);
+                d.velocity = xna_normalize(kick) * (rng.next_range(1, 30) as f32 * 0.1);
                 d.alpha = s.alpha;
             }
         }
@@ -4122,7 +4147,7 @@ fn death_bursts(
             let _ = rng.next_range(-1, 2);
             let _ = rng.next_range(-1, 2);
         }
-        // `:71149-71191` — the 931/1039 fairy-queen/constellation trail:
+        // `:72333-72379` — the 931/1039 fairy-queen/constellation trail:
         // colour GetFairyQueenWeaponsColor (931) / GetConstellationColor
         // (1039) — both hsl((ai1+0.5)%1,1,0.5)×Opacity on the default
         // (non-dev-name) path; one head NextFloat; walk the ring (break on
@@ -4130,6 +4155,16 @@ fn death_bursts(
         // Lerp(0.3,1,lerp); per dust a dust-267 colour vel×=NextFloat×0.8
         // noGravity scale 0.9+NextFloat×1.2 fadeIn NextFloat×1.2×ramp
         // scale×=ramp + a CloneDust (scale/2, fadeIn×0.85, White).
+        //
+        // DOCUMENTED SIMPLIFICATION (a08-034, LOW): the C# 931 call
+        // `GetFairyQueenWeaponsColor()` (`:21685-21693`) routes through
+        // `GetFairyQueenWeaponsColorFull(owner, …)` (`:21695-21889`), whose
+        // dev-name switch (~60 player names: Cenx, Crowno, Artyrian, …)
+        // alters hue/luminance/alpha and has early-return colour lerps.
+        // `DeathSnapshot` carries no owner/player name, so only the default
+        // (non-dev-name) path is ported: hue (ai1+0.5)%1, sat 1, lum 0.5,
+        // ×Opacity, alpha ×1. The 1039 `GetConstellationColor()`
+        // (`:21665-21683`) has no name switch — its default is identical.
         931 | 1039 => {
             let opacity = 1.0 - s.alpha as f32 / 255.0;
             let h = (s.ai1 + 0.5) % 1.0;
@@ -4170,25 +4205,28 @@ fn death_bursts(
                 }
             }
         }
-        // `:71192-71256` / `:71257-71327` — the 1047/79 rainbow trail-ring
+        // `:72380-72450` / `:72451-72528` — the 1047/79 rainbow trail-ring
         // (see `rainbow_trail_ring`). The 79's 128-resize + Damage +
         // restore precedes the dust (the box returns to original).
         1047 | 79 => rainbow_trail_ring(s, dust, rng, ctx, world),
-        // `:71329-71408` — the 16: the 128-resize+Damage+restore; walk the
-        // ring, per entry colour hsl(4/9+NextFloat×2/9,1,0.65), count
-        // Next(1,4) 0.3/0.75 decrements, ramp; per iteration a Next(3)==0
-        // gate → dust-267 (scale NextFloat×0.8, fadeIn NextFloat×1.2×ramp,
-        // vel+=dir×6, CloneDust fadeIn/2) ELSE dust-15 Direct speed −vel×0.2
-        // alpha 100 (a DISCARDED Next(2), noGravity vel×2 += dir×9 scale×=
-        // ramp fadeIn (0.6+NextFloat×0.4)×ramp noLight). Then 20 PAIRS
-        // dust-15 Direct (the first vel=Circular(1,1)×1.5 scale 1.2+
-        // NextFloat×0.5 noLight += vel×0.01 position+=vel×Next(1,16); the
-        // second alpha 100 vel×1.2 noLight += vel×0.01 scale×=0.8+
-        // NextFloat×0.2 position+=vel×Next(1,16)).
+        // `:72529-72622` — the 16: the 128-resize+Damage+restore; walk the
+        // ring (oldPos.Length = 30, `TrailCacheLength[16]`), per entry colour
+        // hsl(4/9+NextFloat×2/9,1,0.65), count Next(1,4), ramp
+        // GetLerpValue(oldPos.Length,0,i), 0.3/0.75 decrements (×oldPos.Length);
+        // per iteration a Next(3)==0 gate → dust-267 (scale NextFloat×0.8,
+        // fadeIn NextFloat×1.2×ramp, vel+=dir×6, CloneDust fadeIn/2) ELSE
+        // dust-15 Direct speed −vel×0.2 alpha 100 (a DISCARDED Next(2),
+        // noGravity vel×2 += dir×9 scale×=ramp fadeIn (0.6+NextFloat×0.4)×
+        // ramp noLight). Then 20 PAIRS dust-15 Direct (the first
+        // vel=Circular(1,1)×1.5 scale 1.2+NextFloat×0.5 noLight += vel×0.01
+        // position+=vel×Next(1,16); the second alpha 100 vel×1.2 noLight
+        // += vel×0.01 scale×=0.8+NextFloat×0.2 position+=vel×Next(1,16)).
         16 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            let trail_len_f = trail_len as f32;
             let mut target = center;
-            for i in 0..10 {
+            for i in 0..trail_len {
                 let ring = s.old_pos_ring[i];
                 if ring == Vec2::ZERO {
                     break;
@@ -4197,12 +4235,12 @@ fn death_bursts(
                 let c = crate::ui::color::hsl_to_rgb(h as f64, 1.0, 0.65, 255);
                 let color = Color::new(c[0], c[1], c[2], c[3]);
                 let mut count = rng.next_range(1, 4);
-                let lerp = crate::projectile::get_lerp_value(10.0, 0.0, i as f32);
+                let lerp = crate::projectile::get_lerp_value(trail_len_f, 0.0, i as f32);
                 let ramp = lerp_f32(0.3, 1.0, lerp);
-                if i as f32 >= 10.0 * 0.3 {
+                if i as f32 >= trail_len_f * 0.3 {
                     count -= 1;
                 }
-                if i as f32 >= 10.0 * 0.75 {
+                if i as f32 >= trail_len_f * 0.75 {
                     count -= 2;
                 }
                 let dir = safe_normalize(target - ring);
@@ -4253,19 +4291,23 @@ fn death_bursts(
                 d.position += d.velocity * rng.next_range(1, 16) as f32;
             }
         }
-        // `:71409-71488` — the 34: the 96-resize+Damage+restore; walk the
-        // ring, per entry colour hsl(NextFloat×1/9,1,0.5), count Next(1,5)
-        // 0.3/0.75 decrements, ramp; per iteration a Next(3)==0 gate →
-        // dust-267 (scale NextFloat×1, fadeIn NextFloat×2, vel+=dir×8,
-        // CloneDust fadeIn/2) ELSE dust-6 Direct speed −vel×0.2 alpha 100
-        // (a Next(2)==0 → noGravity scale×2.5, vel×2 += dir×6 scale×=ramp
-        // noLight). Then 20 PAIRS dust-6 Direct speed −vel×0.2 alpha 100
-        // (the first noGravity vel=Circular(1,1)×6 scale 1.6 fadeIn 1.3+
-        // NextFloat noLight += vel×0.1; the second vel×2 noLight += vel×0.1).
+        // `:72623-72715` — the 34: the 96-resize+Damage+restore; walk the
+        // ring (oldPos.Length = 30, `TrailCacheLength[34]`), per entry colour
+        // hsl(NextFloat×1/9,1,0.5), count Next(1,5), ramp
+        // GetLerpValue(oldPos.Length,0,i), 0.3/0.75 decrements (×oldPos.Length);
+        // per iteration a Next(3)==0 gate → dust-267 (scale NextFloat×1,
+        // fadeIn NextFloat×2, vel+=dir×8, CloneDust fadeIn/2) ELSE dust-6
+        // Direct speed −vel×0.2 alpha 100 (a Next(2)==0 → noGravity scale×2.5,
+        // vel×2 += dir×6 scale×=ramp noLight). Then 20 PAIRS dust-6 Direct
+        // speed −vel×0.2 alpha 100 (the first noGravity vel=Circular(1,1)×6
+        // scale 1.6 fadeIn 1.3+NextFloat noLight += vel×0.1; the second
+        // vel×2 noLight += vel×0.1).
         34 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            let trail_len_f = trail_len as f32;
             let mut target = center;
-            for i in 0..10 {
+            for i in 0..trail_len {
                 let ring = s.old_pos_ring[i];
                 if ring == Vec2::ZERO {
                     break;
@@ -4274,12 +4316,12 @@ fn death_bursts(
                 let c = crate::ui::color::hsl_to_rgb(h as f64, 1.0, 0.5, 255);
                 let color = Color::new(c[0], c[1], c[2], c[3]);
                 let mut count = rng.next_range(1, 5);
-                let lerp = crate::projectile::get_lerp_value(10.0, 0.0, i as f32);
+                let lerp = crate::projectile::get_lerp_value(trail_len_f, 0.0, i as f32);
                 let ramp = lerp_f32(0.3, 1.0, lerp);
-                if i as f32 >= 10.0 * 0.3 {
+                if i as f32 >= trail_len_f * 0.3 {
                     count -= 1;
                 }
-                if i as f32 >= 10.0 * 0.75 {
+                if i as f32 >= trail_len_f * 0.75 {
                     count -= 2;
                 }
                 let dir = safe_normalize(target - ring);
@@ -4329,19 +4371,25 @@ fn death_bursts(
                 d.velocity += s.vel * 0.1;
             }
         }
-        // `:71680-71779` — the 711 DD2 dark-mage flame trail: loop 1 over
-        // oldPos[0,2,4] (i<5 step 2), 2 dust each of SelectRandom(6,55,158)
-        // speed (direction,−2.5) alpha 200 vel×2.4 scale+=NextFloat−0.5,
-        // type 55 → Lerp((128,0,180,128),Gold,NextFloat), noLight. Loop 2
-        // (i=10 step 2 < 10) NEVER runs on the [10] ring. Loop 3 over
-        // oldPos[5..10], a Next(3)!=0 gate → 1 dust-55 alpha 80 vel×0.3 +=
-        // vel×0.5 scale+=NextFloat×0.7−0.5 Lerp(Purple,Black,NextFloat)
-        // noLight. Then 20× Next(3)!=0 → dust-228 noGravity scale 1.25+
-        // NextFloat fadeIn 1.5 vel×6 noLight; 20× Next(3)!=0 → dust-55 the
-        // same + colour (0,0,220,128). The owner-gated 140-resize + Damage
-        // unported. NOTE: no break-on-ZERO — a ZERO entry spawns at (0,0).
+        // `:72912-73017` — the 711 DD2 dark-mage flame trail (oldPos.Length =
+        // 20, `TrailCacheLength[711]`; `TrailingMode[711] = 2`): loop 1 over
+        // i < oldPos.Length/2 step 2 (0,2,4,6,8), 2 dust each of
+        // SelectRandom(6,55,158) speed (direction,−2.5) alpha 200 vel×2.4
+        // scale+=NextFloat−0.5, type 55 → Lerp((128,0,180,128),Gold,NextFloat),
+        // noLight. Loop 2 over i = 10..oldPos.Length step 2 (10,12,14,16,18):
+        // 2 iterations per index, each a Next(3)!=0 gate → dust-55 alpha 120
+        // vel×2.4 scale+=NextFloat×0.7−0.5 Lerp(Purple,Black,NextFloat)
+        // noLight. Loop 3 over i = 5..oldPos.Length: a Next(3)!=0 gate → 1
+        // dust-55 alpha 80 vel×0.3 += vel×0.5 scale+=NextFloat×0.7−0.5
+        // Lerp(Purple,Black,NextFloat) noLight. Then 20× Next(3)!=0 →
+        // dust-228 noGravity scale 1.25+NextFloat fadeIn 1.5 vel×6 noLight;
+        // 20× Next(3)!=0 → dust-55 the same + colour (0,0,220,128). The
+        // owner-gated 140-resize + Damage unported. NOTE: no break-on-ZERO —
+        // a ZERO entry spawns at (0,0) (the ring shift needs
+        // `trailing_mode(711) == 2`).
         711 => {
-            for i in (0..5).step_by(2) {
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            for i in (0..trail_len / 2).step_by(2) {
                 let ring = s.old_pos_ring[i];
                 let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
                 for _ in 0..2 {
@@ -4358,7 +4406,26 @@ fn death_bursts(
                     d.no_light = true;
                 }
             }
-            for i in 5..10 {
+            for i in (10..trail_len).step_by(2) {
+                let ring = s.old_pos_ring[i];
+                let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
+                for _ in 0..2 {
+                    if rng.next_max(3) != 0 {
+                        let dust_type = rng.next_from_slice(&[55]);
+                        let idx = dust.new_dust(rng, ctx, world, pos, s.w, s.h, dust_type, s.direction as f32, -2.5, 0, Color::default(), 1.0);
+                        let d = dust.slot_mut(idx);
+                        d.alpha = 120;
+                        d.velocity *= 2.4;
+                        d.scale += rng.next_float() * 0.7;
+                        d.scale -= 0.5;
+                        if d.dust_type == 55 {
+                            d.color = lerp_color(Color::new(128, 0, 128, 255), Color::new(0, 0, 0, 255), rng.next_float());
+                        }
+                        d.no_light = true;
+                    }
+                }
+            }
+            for i in 5..trail_len {
                 let ring = s.old_pos_ring[i];
                 let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
                 if rng.next_max(3) != 0 {
@@ -4418,16 +4485,21 @@ fn death_bursts(
                 }
             }
         }
-        // `:72781-72848` — the 686: loop 1 over oldPos[0,2,4], 3 dust each
-        // of SelectRandom(6,55,158) speed (direction,−2.5) alpha 200
-        // vel×2.4 scale+=NextFloat−0.5, type 55 → Lerp(Red,Gold,NextFloat)
-        // noLight. Loop 2 (i=10) never runs. Loop 3 over oldPos[5..10], 1
-        // dust-55 alpha 80 vel×0.3 += vel×0.5 scale+=NextFloat×0.7−0.5
-        // Lerp(Purple,Black,NextFloat) noLight (NO Next(3) gate, unlike the
-        // 711). Then 30× dust-228 noGravity scale 1.25+NextFloat fadeIn 1.5
-        // vel×6 noLight (no gate).
+        // `:74118-74200` — the 686 Betsy fireball (oldPos.Length = 20,
+        // `TrailCacheLength[686]`): loop 1 over i < oldPos.Length/2 step 2
+        // (0,2,4,6,8), 3 dust each of SelectRandom(6,55,158) speed
+        // (direction,−2.5) alpha 200 vel×2.4 scale+=NextFloat−0.5, type 55 →
+        // Lerp(Red,Gold,NextFloat) noLight. Loop 2 over i =
+        // 10..oldPos.Length step 2 (10,12,14,16,18): 2 dust-55 each (NO
+        // Next(3) gate) alpha 120 vel×2.4 scale+=NextFloat×0.7−0.5
+        // Lerp(Purple,Black,NextFloat) noLight. Loop 3 over i =
+        // 5..oldPos.Length: 1 dust-55 alpha 80 vel×0.3 += vel×0.5
+        // scale+=NextFloat×0.7−0.5 Lerp(Purple,Black,NextFloat) noLight (NO
+        // Next(3) gate, unlike the 711). Then 30× dust-228 noGravity scale
+        // 1.25+NextFloat fadeIn 1.5 vel×6 noLight (no gate).
         686 => {
-            for i in (0..5).step_by(2) {
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            for i in (0..trail_len / 2).step_by(2) {
                 let ring = s.old_pos_ring[i];
                 let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
                 for _ in 0..3 {
@@ -4444,7 +4516,24 @@ fn death_bursts(
                     d.no_light = true;
                 }
             }
-            for i in 5..10 {
+            for i in (10..trail_len).step_by(2) {
+                let ring = s.old_pos_ring[i];
+                let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
+                for _ in 0..2 {
+                    let dust_type = rng.next_from_slice(&[55]);
+                    let idx = dust.new_dust(rng, ctx, world, pos, s.w, s.h, dust_type, s.direction as f32, -2.5, 0, Color::default(), 1.0);
+                    let d = dust.slot_mut(idx);
+                    d.alpha = 120;
+                    d.velocity *= 2.4;
+                    d.scale += rng.next_float() * 0.7;
+                    d.scale -= 0.5;
+                    if d.dust_type == 55 {
+                        d.color = lerp_color(Color::new(128, 0, 128, 255), Color::new(0, 0, 0, 255), rng.next_float());
+                    }
+                    d.no_light = true;
+                }
+            }
+            for i in 5..trail_len {
                 let ring = s.old_pos_ring[i];
                 let pos = Vec2::new(ring.x as i32 as f32, ring.y as i32 as f32);
                 let dust_type = rng.next_from_slice(&[55]);
@@ -5141,12 +5230,13 @@ fn trail_walk_burst(
     }
 }
 
-/// `Kill()`'s 1047/79 rainbow trail-ring (`:71192-71256` / `:71257-71327`):
-/// one head NextFloat hue base; walk the oldPos ring (break on ZERO), per
-/// entry colour hslToRgb((base+GetLerpValue(10,0,i))%1, 1, 0.65), count
-/// Next(1,4) with the 0.3/0.65/0.85 decrements (−1/−2/−3), scale-ramp
-/// Lerp(0.3,1,lerp); per dust (count iterations, negative → none) a
-/// dust-267 at the ring point colour, vel×=NextFloat×0.8 noGravity scale
+/// `Kill()`'s 1047/79 rainbow trail-ring (`:72380-72450` / `:72451-72528`):
+/// one head NextFloat hue base; walk the oldPos ring (break on ZERO,
+/// `oldPos.Length` = 25 for 1047 / 60 for 79 — `TrailCacheLength`), per
+/// entry colour hslToRgb((base+GetLerpValue(oldPos.Length,0,i))%1, 1, 0.65),
+/// count Next(1,4) with the 0.3/0.65/0.85 decrements (×oldPos.Length) (−1/−2/−3),
+/// scale-ramp Lerp(0.3,1,lerp); per dust (count iterations, negative → none)
+/// a dust-267 at the ring point colour, vel×=NextFloat×0.8 noGravity scale
 /// 0.9+NextFloat×1.2 fadeIn NextFloat×1.2×ramp vel+=dir×6 scale×=ramp
 /// position=Lerp(ring+Size/2, own, lerp), then a CloneDust (scale/2,
 /// fadeIn×0.85, White). Then 14× dust-66 alpha 100 hsl(NextFloat,1,0.5)
@@ -5162,26 +5252,28 @@ fn rainbow_trail_ring(
 ) {
     let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
     let size_half = Vec2::new(s.w as f32 * 0.5, s.h as f32 * 0.5);
+    let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+    let trail_len_f = trail_len as f32;
     let mut target = center;
     let base_hue = rng.next_float();
-    for i in 0..10 {
+    for i in 0..trail_len {
         let ring = s.old_pos_ring[i];
         if ring == Vec2::ZERO {
             break;
         }
-        let lerp = crate::projectile::get_lerp_value(10.0, 0.0, i as f32);
+        let lerp = crate::projectile::get_lerp_value(trail_len_f, 0.0, i as f32);
         let h = (base_hue + lerp) % 1.0;
         let c = crate::ui::color::hsl_to_rgb(h as f64, 1.0, 0.65, 255);
         let color = Color::new(c[0], c[1], c[2], c[3]);
         let mut count = rng.next_range(1, 4);
         let ramp = lerp_f32(0.3, 1.0, lerp);
-        if i as f32 >= 10.0 * 0.3 {
+        if i as f32 >= trail_len_f * 0.3 {
             count -= 1;
         }
-        if i as f32 >= 10.0 * 0.65 {
+        if i as f32 >= trail_len_f * 0.65 {
             count -= 2;
         }
-        if i as f32 >= 10.0 * 0.85 {
+        if i as f32 >= trail_len_f * 0.85 {
             count -= 3;
         }
         let dir = safe_normalize(target - ring);
@@ -5252,7 +5344,8 @@ mod tests {
             ai2: 0.0,
             wet: false,
             damage: 0,
-            old_pos_ring: [Vec2::ZERO; 10],
+            old_pos_ring: [Vec2::ZERO; TRAIL_RING_CAP],
+            trail_len: crate::projectile::trail_cache_length(kind),
         }
     }
 
@@ -7525,11 +7618,12 @@ mod tests {
         }
     }
 
-    /// A snapshot with a filled 10-entry oldPos trail (the trail-death
-    /// arms walk it; the default snap's ZERO ring spawns nothing).
+    /// A snapshot with a filled oldPos trail — `trail_len` entries (the
+    /// per-kind `TrailCacheLength` the arm walks; the default snap's ZERO
+    /// ring spawns nothing on break-on-ZERO arms).
     fn trail_snap(kind: u16) -> DeathSnapshot {
         let mut s = snap(kind);
-        for i in 0..10 {
+        for i in 0..s.trail_len {
             s.old_pos_ring[i] = Vec2::new(100.0 - i as f32 * 4.0, 100.0);
         }
         s
@@ -7620,9 +7714,10 @@ mod tests {
         assert_eq!(rng, rng2);
     }
 
-    /// The 711/686 trails: loop 1 (3 entries × 2/3 dust) + loop 3 (5
-    /// entries, gated/ungated) + the 20/20 or 30 tail. The 636: 2 entries
-    /// × 5 = 10 dust. The 502: one dust-66 per non-ZERO ring entry.
+    /// The 711/686 trails (oldPos.Length 20): loop 1 (5 entries × 2/3
+    /// dust) + loop 2 (5 entries × 2) + loop 3 (15 entries, gated for 711 /
+    /// ungated for 686) + the 20/20 or 30 tail. The 636: 2 entries × 5 =
+    /// 10 dust. The 502: one dust-66 per non-ZERO ring entry.
     #[test]
     fn w4_g65_the_oldpos_trails() {
         let w = world();
@@ -7683,18 +7778,20 @@ mod tests {
         assert!(active[..15].iter().all(|d| d.no_gravity));
     }
 
-    /// The SEAL witness (research/346 §6): the nine documented-deferred
-    /// kinds — 89/91/92/183/655 (cross-seam spawn/split draws) and
+    /// The SEAL witness (research/346 §6): the eight documented-deferred
+    /// kinds — 89/91/92/655 (cross-seam spawn/split draws) and
     /// 868/869/996/1084 (App-frame disco / WorldGen-randomizer state)
     /// — have NO drain arm: each spawns nothing and draws NOTHING through
     /// the drain (the deferred set is stream-inert until its owner lane
     /// ports the prefix ahead of the state-bearing draws, 346 §4). The 949
     /// left this set when its `:72137-72158` arm landed (the dust spawn is
-    /// live, including the id-66 disco colour, a16-tc1-1 follow-up).
+    /// live, including the id-66 disco colour, a16-tc1-1 follow-up), and
+    /// 183 left it when its `:78098-78106` 20× dust-31 prefix landed
+    /// (a08-071; the 4 gores + owner-gated bee swarm stay on their lanes).
     #[test]
     fn w4_g65_seal_the_deferred_kinds_are_inert() {
         let w = world();
-        for kind in [89u16, 91, 92, 183, 655, 868, 869, 996, 1084] {
+        for kind in [89u16, 91, 92, 655, 868, 869, 996, 1084] {
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
             let before = rng.clone();
@@ -7702,6 +7799,99 @@ mod tests {
             assert!(dust.slots().iter().all(|d| !d.active), "kind {kind}");
             assert_eq!(rng, before, "kind {kind} drew on the stream");
         }
+    }
+
+    /// The 183 Beenade (`:78098-78106`): 20× dust-31 at the corpse box,
+    /// alpha 100, scale 1.5 (the default-block 41-step quantum), velocity
+    /// ×1 no-op (the `Dust.NewDust` default block draws on the stream).
+    #[test]
+    fn w4_g65_the_183_beenade_burst() {
+        let w = world();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let before = rng.clone();
+        drain(&[snap(183)], &mut dust, &mut rng, &ctx(), &w);
+        assert_ne!(rng, before, ":78103 — the 20 NewDust default blocks draw");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 20, ":78101 — the 20-iteration loop");
+        assert!(active.iter().all(|d| d.dust_type == 31));
+        assert!(active.iter().all(|d| d.alpha == 100));
+        assert!(active.iter().all(|d| scale_from(d.scale, 1.5)));
+    }
+
+    /// The 523 kick's XNA `Normalize` (`:74649`) is unguarded: a zero kick
+    /// divides by the zero length → NaN (NOT zero, which `safe_normalize`
+    /// would produce); a non-zero kick is unit length.
+    #[test]
+    fn w4_g65_the_523_unguarded_normalize() {
+        let z = xna_normalize(Vec2::ZERO);
+        assert!(z.x.is_nan() && z.y.is_nan(), "XNA Normalize(0) is NaN");
+        assert_eq!(safe_normalize(Vec2::ZERO), Vec2::ZERO, "safe_normalize zeroes");
+        let u = xna_normalize(Vec2::new(3.0, 4.0));
+        assert!((u.length() - 1.0).abs() < 1e-6, "unit length");
+        assert!(u.x > 0.0 && u.y > 0.0, "same direction");
+    }
+
+    /// The full-ring trail arms (a08-024/025/026/027): 16/34 walk 30
+    /// entries, 1047 25 and 79 60 (`TrailCacheLength`), so a ring whose
+    /// entries past index 10 are zero breaks at 10 while the full ring
+    /// keeps walking — the extra entries each draw colour + count on the
+    /// stream, so the RNG states differ and the dust count is not smaller.
+    #[test]
+    fn w4_g65_the_long_trail_rings() {
+        let w = world();
+        for kind in [16u16, 34, 1047, 79] {
+            let full = trail_snap(kind);
+            let mut prefix = trail_snap(kind);
+            for i in 10..prefix.trail_len {
+                prefix.old_pos_ring[i] = Vec2::ZERO;
+            }
+            let mut dust_full = DustPool::new();
+            let mut rng_full = UnifiedRandom::new(7);
+            drain(&[full], &mut dust_full, &mut rng_full, &ctx(), &w);
+            let mut dust_pre = DustPool::new();
+            let mut rng_pre = UnifiedRandom::new(7);
+            drain(&[prefix], &mut dust_pre, &mut rng_pre, &ctx(), &w);
+            let full_n = dust_full.slots().iter().filter(|d| d.active).count();
+            let pre_n = dust_pre.slots().iter().filter(|d| d.active).count();
+            assert_ne!(rng_full, rng_pre, "kind {kind}: ring past index 10 walked");
+            assert!(full_n >= pre_n, "kind {kind}: extra ring entries only add");
+        }
+    }
+
+    /// The 711/686 20-entry ring loops (a08-025/026): 686's loop 1 (5
+    /// entries × 3), loop 2 (5 × 2, alpha 120) and loop 3 (15, alpha 80)
+    /// are all ungated → 15 + 10 + 15 = 40 ring dust plus the 30 dust-228
+    /// tail = 70. 711's loop 1 (5 × 2) is ungated → 10 alpha-200 dust;
+    /// its loop 2 (5 × 2, Next(3) gate) gives ≤ 10 alpha-120 dust-55 and
+    /// its loop 3 (15, Next(3) gate) ≤ 15 alpha-80 dust-55.
+    #[test]
+    fn w4_g65_the_711_686_full_ring() {
+        let w = world();
+        let mut dust = DustPool::new();
+        drain(&[trail_snap(686)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 70, "686: 15 + 10 + 15 ring + 30 tail");
+        assert_eq!(active.iter().filter(|d| d.alpha == 200).count(), 15);
+        let a120: Vec<_> = active.iter().filter(|d| d.alpha == 120).collect();
+        assert_eq!(a120.len(), 10);
+        assert!(a120.iter().all(|d| d.dust_type == 55));
+        let a80: Vec<_> = active.iter().filter(|d| d.alpha == 80).collect();
+        assert_eq!(a80.len(), 15);
+        assert!(a80.iter().all(|d| d.dust_type == 55));
+        assert_eq!(active.iter().filter(|d| d.dust_type == 228).count(), 30);
+
+        let mut dust = DustPool::new();
+        drain(&[trail_snap(711)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.iter().filter(|d| d.alpha == 200).count(), 10, "711 loop 1");
+        let a120: Vec<_> = active.iter().filter(|d| d.alpha == 120).collect();
+        assert!(a120.len() <= 10);
+        assert!(a120.iter().all(|d| d.dust_type == 55));
+        let a80: Vec<_> = active.iter().filter(|d| d.alpha == 80).collect();
+        assert!(a80.len() <= 15);
+        assert!(a80.iter().all(|d| d.dust_type == 55));
+        assert!(active.iter().filter(|d| d.dust_type == 228).count() <= 20);
     }
 
     /// The 949 Torch God fireball kill census (`:72137-72158`): 20 dusts of
