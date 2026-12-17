@@ -436,22 +436,39 @@ fn tree_paint<R: WorldGenRand>(ground_paint: u8, rng: &mut R, generating: bool, 
 /// Next(10)`, both drawn even on the forced-0 end rows, the branch else-arms
 /// with their second `Next(3)`), the neighbour-driven base/forks and the top
 /// `Next(13)` canopy gate. Generic over [`WorldGenRand`] so the worldgen
-/// plants pass draws it on the port's xorshift `Rng` and the runtime growth
-/// on `UnifiedRandom` — the same draw sequence either way.
+/// plants pass draws it on the port's xorshift `Rng` / worldgen
+/// `UnifiedRandom` — the same draw sequence either way.
 ///
 /// `treeHeightAddon`/`ignoreWalls` default to 0/false (every port caller
-/// passes the defaults — the `grow_tree_with_settings` precedent); the
-/// tenthAnniversary paint roll (`:30085-30089`) is gated on
-/// `!isGeneratingOrLoadingWorld`, so it runs only for the runtime callers
-/// that reach [`grow_tree_phase`] with `generating = false` (otherwise the
-/// paint is the ground's `BlockColorAndCoating`). `RangeFrame`
-/// (`:30248`) now runs at the tail through [`reframe_tree_span`]; the
-/// `frame_important[5]` boot bit is set first so the tree cells keep their
-/// explicit frames.
+/// passes the defaults — the `grow_tree_with_settings` precedent). This
+/// wrapper is the WORLDGEN phase (`generating = true`, `isGeneratingOrLoadingWorld`
+/// up): the tenthAnniversary paint roll (`:30085-30089`) is gated on
+/// `!isGeneratingOrLoadingWorld`, so the runtime growth ticks must enter
+/// through [`grow_tree_runtime`] (`generating = false`) instead (otherwise the
+/// paint is the ground's `BlockColorAndCoating`). `RangeFrame` (`:30248`) now
+/// runs at the tail through [`reframe_tree_span`]; the `frame_important[5]`
+/// boot bit is set first so the tree cells keep their explicit frames.
 pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
     // The worldgen plants pass (`isGeneratingOrLoadingWorld`); the C# default
     // args (`treeHeightAddon = 0`, `ignoreWalls = false`).
     grow_tree_phase(world, i, y, 0, false, rng, true)
+}
+
+/// The runtime-phase [`grow_tree`] entry: `generating = false` mirrors
+/// `WorldGen.isGeneratingOrLoadingWorld` being down in the runtime growth
+/// ticks (`WorldGen.cs:75334`/`:75555`/`:75600` call `TryGrowingTreeByType`
+/// outside worldgen), so the tenthAnniversary repaint
+/// `if (Main.tenthAnniversaryWorld && !isGeneratingOrLoadingWorld && …)
+/// cache.Color = (byte)genRand.Next(1, 13);` (`WorldGen.cs:30086-30089`) fires
+/// and its `Next(1, 13)` draw stays on the caller's live `Main.rand` stream.
+#[allow(dead_code)] // runtime call sites in growth.rs/grass.rs/overworld.rs switch here (F056)
+pub(super) fn grow_tree_runtime(
+    world: &mut World,
+    i: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    grow_tree_phase(world, i, y, 0, false, rng, false)
 }
 
 /// The phase-aware [`grow_tree`]: `generating` mirrors
@@ -827,7 +844,11 @@ pub(crate) const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
 /// 30350`, W4-g42 G5 — the mushroom-grass trees the plants pass grows), the
 /// kind-323 palm rides `grow_palm_tree`, the rest the settings profiles.
 /// Generic over [`WorldGenRand`] so the worldgen plants pass dispatches on
-/// the port's xorshift `Rng` and the runtime growth on `UnifiedRandom`.
+/// the port's xorshift `Rng` / worldgen `UnifiedRandom`.
+///
+/// This wrapper is the WORLDGEN phase (`generating = true`); the runtime
+/// growth ticks enter through [`try_growing_tree_by_type_runtime`]
+/// (`generating = false`) so `GrowTree`'s tenthAnniversary paint roll fires.
 pub fn try_growing_tree_by_type<R: WorldGenRand>(
     world: &mut World,
     tree_tile_type: u16,
@@ -837,6 +858,22 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
 ) -> bool {
     // The worldgen plants pass (`isGeneratingOrLoadingWorld`).
     try_growing_tree_by_type_phase(world, tree_tile_type, x, y, 0, false, rng, true)
+}
+
+/// The runtime-phase [`try_growing_tree_by_type`] entry (`generating = false`):
+/// the C# runtime tree rolls `genRand.Next(300) == 0 && TryGrowingTreeByType(5,
+/// i, j)` (`WorldGen.cs:75334`, `:75555`) run with `isGeneratingOrLoadingWorld`
+/// down, so `GrowTree`'s tenthAnniversary repaint and its `Next(1, 13)` draw
+/// (`WorldGen.cs:30086-30089`) fire on the caller's live `Main.rand` stream.
+#[allow(dead_code)] // runtime call sites in growth.rs/overworld.rs/grass.rs switch here (F056)
+pub(super) fn try_growing_tree_by_type_runtime(
+    world: &mut World,
+    tree_tile_type: u16,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    try_growing_tree_by_type_phase(world, tree_tile_type, x, y, 0, false, rng, false)
 }
 
 /// The phase-aware [`try_growing_tree_by_type`]: `generating` rides down into
@@ -1619,6 +1656,70 @@ mod tests {
         assert!(
             !attempt_grow_tree_from_sapling(&mut w3, 100, 209, false, &mut rng3),
             "the jungle-grass 60 ground fails the willow's vanity ground test"
+        );
+    }
+
+    /// F056 / a15-100 (`WorldGen.cs:30086-30089`): the runtime tree roll runs
+    /// with `isGeneratingOrLoadingWorld` down, so `GrowTree`'s tenthAnniversary
+    /// repaint draws `genRand.Next(1, 13)` before the height roll, while the
+    /// public worldgen wrappers keep `generating = true` (no repaint draw).
+    #[test]
+    fn runtime_growth_entries_fire_the_tenth_anniversary_paint_roll() {
+        let seed = 7i32;
+        let mut oracle = UnifiedRandom::new(seed);
+        let expected_paint = (1 + oracle.next_max(12)) as u8;
+        // The direct runtime entry (`growth.rs`/`grass.rs` tree arms).
+        let mut w = world();
+        w.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        for dx in -2i32..=2 {
+            put(&mut w, 100 + dx, 200, 2, 0);
+        }
+        put(&mut w, 100, 199, 20, 0);
+        let mut rng = UnifiedRandom::new(seed);
+        assert!(
+            grow_tree_runtime(&mut w, 100, 199, &mut rng),
+            "the runtime grow_tree entry grows the tree"
+        );
+        assert_eq!(
+            w.tile(100, 199).map(|t| t.paint()),
+            Some(expected_paint),
+            "the runtime entry took the tenthAnniversary repaint draw"
+        );
+        // The dispatch runtime entry (`Next(300)`/`Next(500)`/`Next(250)`
+        // rolls call `TryGrowingTreeByType(5, …)`).
+        let mut w2 = world();
+        w2.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        for dx in -2i32..=2 {
+            put(&mut w2, 100 + dx, 200, 2, 0);
+        }
+        put(&mut w2, 100, 199, 20, 0);
+        let mut rng2 = UnifiedRandom::new(seed);
+        assert!(
+            try_growing_tree_by_type_runtime(&mut w2, 5, 100, 199, &mut rng2),
+            "the runtime dispatch entry grows the tree"
+        );
+        assert_eq!(
+            w2.tile(100, 199).map(|t| t.paint()),
+            Some(expected_paint),
+            "the runtime dispatch entry took the tenthAnniversary repaint draw"
+        );
+        // The worldgen wrapper keeps `generating = true`: the paint stays the
+        // ground's (0) and no repaint draw is spent.
+        let mut w3 = world();
+        w3.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        for dx in -2i32..=2 {
+            put(&mut w3, 100 + dx, 200, 2, 0);
+        }
+        put(&mut w3, 100, 199, 20, 0);
+        let mut rng3 = UnifiedRandom::new(seed);
+        assert!(
+            grow_tree(&mut w3, 100, 199, &mut rng3),
+            "the worldgen wrapper still grows the tree"
+        );
+        assert_eq!(
+            w3.tile(100, 199).map(|t| t.paint()),
+            Some(0),
+            "the worldgen wrapper skips the runtime-only repaint"
         );
     }
 

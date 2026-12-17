@@ -9,10 +9,12 @@
 //!
 //! `PlaceCatTail` is c33's claimed helper on the worldgen side
 //! (`worldgen/ocean.rs::place_cat_tail` over the xorshift `Rng`, fd7fae0e);
-//! this runtime copy rides `UnifiedRandom` and draws nothing itself — the
-//! gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
-//! which is false here. The write tail's `SquareTileFrame(x, num)`
-//! (`:59333`) runs `CheckCatTail` (`:86480` → `:59337`) inline.
+//! this runtime copy rides the caller's live `UnifiedRandom` (`genRand ==
+//! Main.rand`): the write tail's `SquareTileFrame(x, num)` (`:59333`) runs the
+//! 3×3 `TileFrame` walk → `CheckCatTail` (`:86480-86482`) whose
+//! shallow-water/deep-tip tests draw `genRand.Next(4)` (`:59444`/`:59448`).
+//! The gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
+//! which is false here.
 //!
 //! Deviations (ANALYSIS): the `netMode == 2` sends stay the MP layer's job.
 //! The life-fruit odds/scan radius read `Main.expertMode`
@@ -141,14 +143,34 @@ pub(super) fn underground_grass_tail(
     }
 }
 
-/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`), the runtime copy:
-/// the cattail 519 rises from the water column above `(x, j)` — up through
-/// the liquid, back down one, the wall/density/depth gates, the ground-type
-/// frame row, and the write one above the ground. Returns the placed cell
-/// (`(-1, -1)` on refusal). The body draws nothing itself: the gen-time slope
-/// flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`, and the
-/// `SquareTileFrame` tail (`:59333`) rides the legacy gen stream.
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`), the legacy-signature
+/// wrapper: the cattail 519 rises from the water column above `(x, j)` — up
+/// through the liquid, back down one, the wall/density/depth gates, the
+/// ground-type frame row, and the write one above the ground. Returns the
+/// placed cell (`(-1, -1)` on refusal). The body draws nothing itself: the
+/// gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
+/// and the `SquareTileFrame` tail (`:59333`) must ride the caller's live
+/// `genRand` stream — see [`place_cat_tail_with_rng`].
+///
+/// This wrapper keeps the old signature for the current `growth.rs` /
+/// `grass.rs` call sites and uses the pre-fix seed-derived stand-in stream;
+/// callers holding a live `rng` call [`place_cat_tail_with_rng`].
 pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
+    let mut rng = UnifiedRandom::new(world.seed as i32);
+    place_cat_tail_with_rng(world, x, j, &mut rng)
+}
+
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`) on the caller's live
+/// `genRand` stream: the closing `SquareTileFrame(x, num)` (`:59333`) runs the
+/// 3×3 `TileFrame` walk whose `CheckCatTail` (`:86480-86482`) draws
+/// `genRand.Next(4)` (`:59444`/`:59448`) on that same stream (`genRand ==
+/// Main.rand`).
+pub(super) fn place_cat_tail_with_rng(
+    world: &mut World,
+    x: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+) -> (i32, i32) {
     let mut num = j;
     let result = (-1i32, -1i32);
     // `:58633-58636`: the 50-tile margin.
@@ -277,8 +299,8 @@ pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
     // WorldGen.cs:59333: `SquareTileFrame(x, num)` — `TileFrameImportant`
     // case 519 → `CheckCatTail` (WorldGen.cs:86480-86482 → :59337) re-derives
     // the stalk's column and kills it when the water/ground run fails
-    // re-validation.
-    crate::edit::square_tile_frame_gen_legacy(world, x, num);
+    // re-validation; its Next(4) rolls draw the SAME live genRand stream.
+    crate::edit::square_tile_frame_gen(world, x, num, rng);
     (x, num)
 }
 
@@ -348,7 +370,8 @@ mod tests {
             let i = w.index(100, y);
             w.tiles[i].liquid = 255;
         }
-        let (px, py) = place_cat_tail(&mut w, 100, 209);
+        let mut rng = UnifiedRandom::new(7);
+        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng);
         assert_eq!((px, py), (100, 209), "the stalk base sits one above the ground");
         let t = *w.tile(100, 209).unwrap();
         assert_eq!(t.kind, 519);
@@ -358,11 +381,57 @@ mod tests {
         put(&mut w2, 100, 210, 70);
         let i = w2.index(100, 209);
         w2.tiles[i].liquid = 255;
-        assert_eq!(place_cat_tail(&mut w2, 100, 209), (-1, -1), "the shallow column refuses");
+        let mut rng2 = UnifiedRandom::new(7);
+        assert_eq!(
+            place_cat_tail_with_rng(&mut w2, 100, 209, &mut rng2),
+            (-1, -1),
+            "the shallow column refuses"
+        );
         // The dry control: no liquid, no cattail.
         let mut w3 = world();
         put(&mut w3, 100, 210, 70);
-        assert_eq!(place_cat_tail(&mut w3, 100, 209), (-1, -1), "the dry cell refuses");
+        let mut rng3 = UnifiedRandom::new(7);
+        assert_eq!(
+            place_cat_tail_with_rng(&mut w3, 100, 209, &mut rng3),
+            (-1, -1),
+            "the dry cell refuses"
+        );
+    }
+
+    /// F056 / a15-105 (`WorldGen.cs:59333` + `:86480-86482` + `:59444`): the
+    /// closing `SquareTileFrame(x, num)` runs `CheckCatTail`'s shallow-water
+    /// `genRand.Next(4)` on the caller's LIVE stream — not a fresh
+    /// seed-derived `UnifiedRandom` (`genRand == Main.rand`).
+    #[test]
+    fn w4_g42_d4_place_cat_tail_draws_check_cat_tail_on_the_live_rng() {
+        let mut w = world();
+        put(&mut w, 100, 210, 70);
+        for y in 205..=209 {
+            let i = w.index(100, y);
+            w.tiles[i].liquid = 255;
+        }
+        // The stalk's bottom cell holds the shallow-water value (< 127) so
+        // CheckCatTail's first Next(4) condition fires (`:59444`).
+        w.tiles[w.index(100, 209)].liquid = 100;
+        // Pick a seed whose Next(4) is non-zero so the roll does not set the
+        // kill flag (the walk then spends exactly that one draw).
+        let mut seed = 1i32;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(4) != 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut rng = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        let _ = witness.next_max(4);
+        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng);
+        assert_eq!((px, py), (100, 209), "the stalk base sits one above the ground");
+        assert_eq!(
+            rng, witness,
+            "CheckCatTail's Next(4) drew the caller's live stream"
+        );
     }
 
     /// W4-c31 DUP-RECONCILE (research/300, the g42 12j phase-9 sanctioned

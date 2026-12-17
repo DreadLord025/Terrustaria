@@ -11,11 +11,6 @@ use crate::world::World;
 
 /// `LiquidRenderer.CACHE_PADDING`.
 pub const CACHE_PADDING: i32 = 2;
-/// `LiquidRenderer.cs:253` — pass 3 iterates `rectangle.Height - 10` rows. The
-/// rectangle is the draw area plus the 2-row cache padding on each side, so
-/// that covers the first `draw_h - 8` draw-area rows: the bottom EIGHT are
-/// fade targets only (C1-8).
-const BOTTOM_MARGIN: i32 = 10;
 
 const WATERFALL_LENGTH: [i32; 4] = [10, 3, 2, 10];
 
@@ -128,10 +123,10 @@ pub fn build_with_bubbles(
     let ry = y0 - CACHE_PADDING;
     let w = draw_w + CACHE_PADDING * 2;
     // `LiquidRenderer.cs:163` — `rectangle.Height = drawArea.Height + 4`, i.e.
-    // the 2-row cache padding on both sides and NO extra bottom rows. Pass 3's
-    // `rectangle.Height - 10` iteration stays in bounds: it stops 10 padded
-    // rows up, so the draw area's bottom EIGHT rows are fade targets only
-    // (C1-8).
+    // the 2-row cache padding on both sides and NO extra bottom rows. Pass 3
+    // walks the full `rectangle.Height` (`:252-255`), so every padded row is
+    // processed; only the fade cascade is capped at the rectangle's bottom by
+    // `Math.Min(rectangle.Height - n, WATERFALL_LENGTH + 1)` (`:262`).
     let h = draw_h + CACHE_PADDING * 2;
     let len = (w * h) as usize;
     let mut cache = vec![Cache::default(); len];
@@ -222,9 +217,12 @@ pub fn build_with_bubbles(
         }
     }
 
-    // Pass 3: waterfall fade (the original's column pass with a 10 row lead).
+    // Pass 3: waterfall fade — the full-height `rectangle.Height` column walk
+    // (`LiquidRenderer.cs:252-286`). The inner cascade is bounded by
+    // `Math.Min(rectangle.Height - n, WATERFALL_LENGTH[Type] + 1)` (`:262`),
+    // i.e. `min(h - gy - 1, steps)` fade rows.
     for gx in 0..w {
-        for gy in 0..h - BOTTOM_MARGIN {
+        for gy in 0..h {
             let i = index(gx, gy);
             let c = cache[i];
             if c.has_visible_liquid && (!c.is_solid || c.is_half_brick) {
@@ -234,7 +232,7 @@ pub fn build_with_bubbles(
                 let steps = WATERFALL_LENGTH[ty];
                 let drop = 1.0 / (steps + 1) as f32;
                 let mut fade = 1.0f32;
-                for k in 1..=steps {
+                for k in 1..=steps.min(h - gy - 1) {
                     fade -= drop;
                     let j = i + k as usize;
                     if cache[j].is_solid {
@@ -696,9 +694,8 @@ mod tests {
                 set_water(&mut w, x, y);
             }
         }
-        // The area must be tall enough for pass 3 (`Height - 10`,
-        // `LiquidRenderer.cs:253`) to reach the surface row as a source:
-        // `y < y1 - 7`. A 5-row area leaves `h - 10 < 0` and no opacity.
+        // Pass 3's full-height walk (`LiquidRenderer.cs:252-255`) reaches the
+        // surface row as a source, so it takes Opacity = 1.
         let out = build(&w, 2, 2, 8, 13);
         let surface: Vec<_> = out.iter().filter(|d| d.y == 3 && d.visible).collect();
         assert!(!surface.is_empty());
@@ -725,10 +722,7 @@ mod tests {
                 set_water(&mut w, x, y);
             }
         }
-        // Area tall enough for pass 3 to reach row 6 as a source
-        // (`LiquidRenderer.cs:253`: processed rows are `rectangle.Height - 10`
-        // padded rows = the first `draw_h - 8` draw rows, so a source needs
-        // `y < y1 - 7`).
+        // Pass 3's full-height walk reaches row 6 as a source.
         let out = build(&w, 2, 2, 8, 16);
         let mid = out
             .iter()
@@ -895,9 +889,7 @@ mod tests {
                 w.tiles[i].flags |= crate::tile::FLAG_LIQUID_LAVA;
             }
         }
-        // Tall enough for pass 3 (`LiquidRenderer.cs:253`) to reach the lava
-        // rows as sources: a source needs `y < y1 - 7`.
-        let plain = build(&w, 0, 2, 8, 16);
+        let plain = build(&w, 0, 2, 8, 16); // tall enough to keep the pool in-area
         let (recs, bubbles) = build_with_bubbles(&w, 0, 2, 8, 16);
         assert_eq!(recs.len(), plain.len(), "the records are unchanged");
         for (a, b) in recs.iter().zip(plain.iter()) {
@@ -972,13 +964,15 @@ mod tests {
         assert_eq!(d.liquid_type, 1, "the half-brick took the lava Type");
     }
 
-    /// C1-8 (`LiquidRenderer.cs:163`/`:253`): `rectangle.Height =
-    /// drawArea.Height + 4`, pass 3 runs `rectangle.Height - 10` = the first
-    /// `draw_h - 8` draw-area rows, so the last EIGHT draw-area rows are fade
-    /// targets only. The old port allocated +10 rows and gave them
-    /// `Opacity = 1`.
+    /// F056 / c3084 (`LiquidRenderer.cs:252-286`): pass 3 iterates the FULL
+    /// `rectangle.Height` (`for (int n = 0; n < rectangle.Height; n++)`,
+    /// `:254`), so every row — including the draw area's bottom rows — gets
+    /// the `Opacity = 1` / `VisibleType` / `HasVisibleLiquid` update. Only the
+    /// inner fade cascade is capped: `num5 = Math.Min(rectangle.Height - n,
+    /// WATERFALL_LENGTH[Type] + 1)` (`:262`). The old port stopped 10 padded
+    /// rows up and skipped the bottom EIGHT draw-area rows.
     #[test]
-    fn c1_8_the_bottom_eight_rows_are_fade_only() {
+    fn c1_8_the_bottom_rows_run_pass_three_with_a_capped_fade() {
         let mut w = block(10, 10);
         // Only the bottom row of the 7-row draw area holds liquid.
         set_water(&mut w, 2, 6);
@@ -987,7 +981,30 @@ mod tests {
             .iter()
             .find(|d| d.x == 2 && d.y == 6)
             .expect("the bottom water record");
-        assert_eq!(d.opacity, 0.0, "no base Opacity = 1 on the bottom rows");
+        assert_eq!(d.opacity, 1.0, "the bottom row gets the base Opacity = 1");
+        assert_eq!(d.liquid_type, 0, "the bottom row's VisibleType is its Type");
+        assert!(d.has_visible_liquid, "the bottom row stays visible");
+        assert!(d.visible, "the bottom water record is visible");
         assert_eq!(out.len(), 6 * 7, "exactly the draw area's records");
+        // A source one row above the bottom fades the row below without
+        // running past the rectangle's bottom (the `Math.Min` cap).
+        let mut w2 = block(10, 10);
+        set_water(&mut w2, 3, 5);
+        let out2 = build(&w2, 0, 0, 5, 6);
+        let src = out2
+            .iter()
+            .find(|d| d.x == 3 && d.y == 5)
+            .expect("the source record");
+        let below = out2
+            .iter()
+            .find(|d| d.x == 3 && d.y == 6)
+            .expect("the fade target");
+        assert_eq!(src.opacity, 1.0);
+        assert!(
+            (below.opacity - 10.0 / 11.0).abs() < 1e-6,
+            "the row below takes the first water fade step ({})",
+            below.opacity
+        );
+        assert!(below.has_visible_liquid, "the fade target becomes visible");
     }
 }
