@@ -56,7 +56,8 @@
 //!   plus, per taken puff, the six `NewDust` internals of the type-31
 //!   `NewDustPerfect` body (`:38889`/`:38893`, `Dust.cs:177-197`),
 //!   the landing dust's `NextFloat` gate + `NextVector2CircularEdge`
-//!   (`:38439-38447`).
+//!   plus, per taken puff, the six `NewDust` internals of the same
+//!   type-31 `Dust.NewDustPerfect` body (`:39101`, a07-003).
 //! - 208: the release jitter `NextVector2Circular(1,1)` (`:36968`), the
 //!   release burst's 15×(`Next(2)` + `NextVector2Circular(4,2)` +
 //!   `NextFloat`) (`:36984-36994`), the trail's `Next(num11)` gate +
@@ -1220,6 +1221,17 @@ pub(crate) fn ai_remote_control_car(
                         continue;
                     }
                     let _ = next_vector2_circular_edge(rng, 2.5, 1.0);
+                    // a07-003 — `Dust.NewDustPerfect(vector7, 31, value4, 127)`
+                    // (`Projectile.cs:39101`) -> `NewDust` spends the same six
+                    // internals as the wall branch (`Dust.cs:177-197`):
+                    // position `Next(1)`×2, velocity `Next(-20,21)`×2, frame
+                    // `Next(3)`, scale `Next(-20,21)`.
+                    let _ = rng.next_range(0, 1); // position X (`Dust.cs:177`)
+                    let _ = rng.next_range(0, 1); // position Y (`Dust.cs:178`)
+                    let _ = rng.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+                    let _ = rng.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+                    let _ = rng.next_range(0, 3); // frame Y (`Dust.cs:182`)
+                    let _ = rng.next_range(-20, 21); // scale (`Dust.cs:197`)
                 }
             }
         }
@@ -2255,6 +2267,62 @@ mod tests {
             p.wants_tracked,
             Some(crate::projectile::ProjTrackedCue::EngineLoop { style: "RCCar", .. })
         ));
+    }
+
+    /// AI_205 landing dust (a07-003): `Projectile.cs:39091-39101` — on the
+    /// ground with a direction bit held, a drop probe that hits a tile enters
+    /// the 2-puff loop; each puff draws `NextFloat` and, when taken, the
+    /// `NextVector2CircularEdge(2.5, 1)` pair plus the six
+    /// `Dust.NewDustPerfect -> NewDust` internals (`Dust.cs:177-197`). A clear
+    /// drop leaves the stream untouched.
+    #[test]
+    fn w4_d21_the_rc_car_landing_dust_consumes_the_new_dust_internals() {
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.held_item_kind = 5738;
+        pl.control_right = true;
+        let empty = air();
+        let mut w = air();
+        // A solid row under the third drop probe: the probe at pos.y 832
+        // spans 832..858 and crosses row 53 (y 848) -> num21 < 48 -> the
+        // 2-puff landing loop runs.
+        for tx in 8..14 {
+            let i = w.index(tx, 53);
+            w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut took = false;
+        for seed in 0..64u64 {
+            // Clear air: the 3 probes are free (num21 == 48) -> no draws.
+            let mut p = slot(REMOTE_CONTROL_CAR);
+            p.pos = Vec2::new(160.0, 800.0);
+            let mut rng = FastRandom::new(seed);
+            let seed0 = rng.seed;
+            ai_remote_control_car(&mut p, &empty, Some(&pl), &mut rng);
+            assert_eq!(rng.seed, seed0, "no drop hit -> no landing dust draws");
+            // The tile floor: the loop draws the two NextFloat gates, then
+            // per taken puff the NextVector2CircularEdge NextFloat + the six
+            // `Dust.cs:177-197` internals (`:39101` `NewDustPerfect`).
+            let mut q = slot(REMOTE_CONTROL_CAR);
+            q.pos = Vec2::new(160.0, 800.0);
+            let mut rng = FastRandom::new(seed);
+            ai_remote_control_car(&mut q, &w, Some(&pl), &mut rng);
+            let mut exp = FastRandom::new(seed);
+            for _ in 0..2 {
+                if exp.next_float() < 0.66 {
+                    continue;
+                }
+                took = true;
+                let _ = exp.next_float(); // NextVector2CircularEdge(2.5, 1)
+                let _ = exp.next_range(0, 1); // position X (`Dust.cs:177`)
+                let _ = exp.next_range(0, 1); // position Y (`Dust.cs:178`)
+                let _ = exp.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+                let _ = exp.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+                let _ = exp.next_range(0, 3); // frame Y (`Dust.cs:182`)
+                let _ = exp.next_range(-20, 21); // scale (`Dust.cs:197`)
+            }
+            assert_eq!(rng.seed, exp.seed, "seed {seed}: the landing draw stream");
+        }
+        assert!(took, "at least one probe seed takes a landing puff");
     }
 
     /// AI_205: the space-height kill + the wrong-item kill.
