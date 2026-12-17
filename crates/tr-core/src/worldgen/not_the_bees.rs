@@ -21,11 +21,15 @@
 //!   the micro flag — they need no bounds.
 //! - **`PlaceTile`-shaped writes use the port's single-tile idiom**
 //!   (`spider_gem_moss.rs:54`): kind + active + `frame_x/y = -1` (the framer
-//!   recomputes at the pipeline end). The exception is the flower arm
+//!   recomputes at the pipeline end). The exceptions are the flower arm
 //!   (`:60104-60166`, `IsFitToPlaceFlowerIn` / the `Next(13)` thorn rolls /
 //!   the wall style draws): the two plant call sites ride the shared
-//!   `growth::place_flower_tile` so their `genRand` chain matches the C#. The
-//!   larva 231 rides a verbatim `Place3x3` (`:53534-53634`, draw-free).
+//!   `growth::place_flower_tile` so their `genRand` chain matches the C#;
+//!   the type-61 arm (`:60179-60227`, the jungle plant/thorns chain with the
+//!   `Next(16)`/`Next(60)`/`Next(230)`/`Next(15)`/`Next(6)` draws and the
+//!   thorns 69 branch) is ported verbatim in [`place_tile_jungle_plant`] and
+//!   called from `OverGrownDungeon`; the larva 231 rides a verbatim
+//!   `Place3x3` (`:53534-53634`, draw-free).
 //! - **`TileFrame(571)` / `SquareTileFrame` ride the post-pipeline framing
 //!   seam** (the M5-STRUCT-5 idiom) — no in-pass framing.
 //! - **The `tileSolid[379]` window** (`:25394` false / `:25792` true): the
@@ -62,7 +66,7 @@ use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
 use crate::growth::{grow_tree, place_flower_tile, spread_grass, try_growing_tree_by_type};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
-use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
+use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
 use crate::tiledata as td;
 use crate::world::World;
 
@@ -80,6 +84,7 @@ const TILE_EBONSTONE: u16 = 25;
 const TILE_MUD: u16 = 59;
 const TILE_JUNGLE_GRASS: u16 = 60;
 const TILE_JUNGLE_PLANTS: u16 = 61;
+const TILE_JUNGLE_THORNS: u16 = 69;
 const TILE_JUNGLE_VINES: u16 = 62;
 const TILE_JUNGLE_PLANTS2: u16 = 74;
 const TILE_HELLSTONE_BRICK: u16 = 76;
@@ -1119,6 +1124,90 @@ fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) 
     }
 }
 
+/// `WorldGen.PlaceTile(i, j, 61)`'s type-61 arm (`WorldGen.cs:60179-60227`):
+/// the jungle plant / thorns chain. The below-gate (active, slope 0, no
+/// half-brick, ground 60 or 226) skips every draw when it fails; otherwise
+/// the draws run in the C# else-if order — `Next(16)` (thorns 69 above the
+/// surface on non-brick ground), `Next(60)` / `Next(230)` (the bloom frames
+/// 144/162 under `flag2 = j > rockLayer || remix`, forced false on brick),
+/// `Next(15)` (the `Next(3)`/`Next(2)`/`Next(13)` frame band) and the plain
+/// `Next(6) * 18` arm. The `&` conjunctions evaluate their left roll
+/// unconditionally, as in the C#. `SquareTileFrame` rides the deferred
+/// framing seam (the module note).
+fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
+    // The below-gate (`:60181-60183`).
+    let Some(below) = world.tile(i, j + 1).copied() else {
+        return;
+    };
+    if !below.active()
+        || below.slope() != 0
+        || below.half_brick()
+        || (below.kind != TILE_JUNGLE_GRASS && below.kind != TILE_LIHZAHRD_BRICK)
+    {
+        return;
+    }
+    // The type-226 brick arm (`:60184-60188`).
+    let flag = below.kind == TILE_LIHZAHRD_BRICK;
+    // `flag2 = (double)j > Main.rockLayer || Main.remixWorld || remixWorldGen`;
+    // the remix seed stands for the generation-time flag (the
+    // `biome_detail.rs` type-61 arm reads it the same way).
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let mut flag2 = j as f64 > world.rock_layer || remix;
+    if flag {
+        flag2 = false;
+    }
+    // `PlaceTile`'s free-cell `Clear(Tile | TilePaint | Slope)`
+    // (`:60070-60073`): the inactive target's kind/frames/paint/slope reset;
+    // the wall, liquid and wiring survive.
+    if let Some(t) = world.tile_mut(i, j) {
+        if !t.active() {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+            t.flags &= !FLAG_HALF_BRICK;
+        }
+    }
+    // `:60186-60224`: the else-if chain (the left roll of every `&` runs).
+    if rng.range(0, 16) == 0 && j as f64 > world.world_surface && !flag {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = TILE_JUNGLE_THORNS;
+            t.flags |= FLAG_ACTIVE;
+        }
+    } else if rng.range(0, 60) == 0 && flag2 {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = TILE_JUNGLE_PLANTS;
+            t.frame_x = 144;
+            t.flags |= FLAG_ACTIVE;
+        }
+    } else if rng.range(0, 230) == 0 && flag2 {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = TILE_JUNGLE_PLANTS;
+            t.frame_x = 162;
+            t.flags |= FLAG_ACTIVE;
+        }
+    } else if rng.range(0, 15) == 0 && !flag {
+        let fx = if rng.range(0, 3) != 0 {
+            (rng.range(0, 2) * 18 + 108) as i16
+        } else {
+            (rng.range(0, 13) * 18 + 180) as i16
+        };
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = TILE_JUNGLE_PLANTS;
+            t.frame_x = fx;
+            t.flags |= FLAG_ACTIVE;
+        }
+    } else {
+        let fx = (rng.range(0, 6) * 18) as i16;
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = TILE_JUNGLE_PLANTS;
+            t.frame_x = fx;
+            t.flags |= FLAG_ACTIVE;
+        }
+    }
+}
+
 /// `WorldGen.OverGrownDungeon` (`WorldGen.cs:23971-24035`): per-column, a
 /// random dungeon-wall anchor grows jungle grass over the NON-enclosed dungeon
 /// bricks (an open cell above), with a tree/jungle-plant above and a 1-in-3
@@ -1161,7 +1250,10 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool) {
                     t.set_paint(0);
                 }
                 if !active_at(world, j, k - 1) && !grow_tree(world, j, k, rng) {
-                    place_single(world, j, k - 1, TILE_JUNGLE_PLANTS);
+                    // `:24269` — `PlaceTile(j, k - 1, 61, mute: true)`: the
+                    // type-61 arm draws (thorns 69 / bloom frames / plain
+                    // frameX), not a draw-free single-tile write.
+                    place_tile_jungle_plant(world, rng, j, k - 1);
                 }
                 if active_at(world, j, k + 1) || rng.range(0, 3) == 0 {
                     continue;
@@ -1617,5 +1709,79 @@ mod tests {
         };
         let c = crate::worldgen::generate(&classic);
         assert_ne!(a.tiles, c.tiles, "the NTB conversion changes the world");
+    }
+
+    /// `WorldGen.cs:60179-60227` (`PlaceTile(i, j, 61)`): the below-gate
+    /// draws nothing; on jungle grass above the surface and rock layer the
+    /// else-if chain replays exactly (thorns 69, bloom frames 144/162, the
+    /// `Next(15)` frame band and the plain `Next(6) * 18` arm); on the 226
+    /// temple brick `flag` blocks thorns/band and forces `flag2` false, while
+    /// the `&` rolls still draw.
+    #[test]
+    fn place_tile_jungle_plant_replays_the_place_tile_61_chain() {
+        let mut w = air(40, 80, 20.0, 20.0);
+        let mut rng = Rng(9);
+        place_tile_jungle_plant(&mut w, &mut rng, 10, 30);
+        assert_eq!(rng.0, Rng(9).0, "no support -> no draws");
+
+        for ground in [TILE_JUNGLE_GRASS, TILE_LIHZAHRD_BRICK] {
+            let flag = ground == TILE_LIHZAHRD_BRICK;
+            let mut seen_thorns = false;
+            let mut seen_bloom = false;
+            for seed in 0..800u64 {
+                let mut w = air(40, 80, 20.0, 20.0);
+                put(&mut w, 10, 31, ground);
+                let mut rng = Rng(seed);
+                place_tile_jungle_plant(&mut w, &mut rng, 10, 30);
+                let mut replay = Rng(seed);
+                let r16 = replay.range(0, 16);
+                let expected: (u16, i16) = if r16 == 0 && 30 > 20 && !flag {
+                    (TILE_JUNGLE_THORNS, 0)
+                } else {
+                    let r60 = replay.range(0, 60);
+                    if r60 == 0 && !flag {
+                        (TILE_JUNGLE_PLANTS, 144)
+                    } else {
+                        let r230 = replay.range(0, 230);
+                        if r230 == 0 && !flag {
+                            (TILE_JUNGLE_PLANTS, 162)
+                        } else {
+                            let r15 = replay.range(0, 15);
+                            if r15 == 0 && !flag {
+                                if replay.range(0, 3) != 0 {
+                                    (TILE_JUNGLE_PLANTS, (replay.range(0, 2) * 18 + 108) as i16)
+                                } else {
+                                    (TILE_JUNGLE_PLANTS, (replay.range(0, 13) * 18 + 180) as i16)
+                                }
+                            } else {
+                                (TILE_JUNGLE_PLANTS, (replay.range(0, 6) * 18) as i16)
+                            }
+                        }
+                    }
+                };
+                assert_eq!(rng.0, replay.0, "ground {ground} seed {seed}: ledger");
+                let t = w.tile(10, 30).unwrap();
+                assert!(
+                    t.active() && t.kind == expected.0 && t.frame_x == expected.1,
+                    "ground {ground} seed {seed}: got ({},{},{}) want {:?}",
+                    t.active(),
+                    t.kind,
+                    t.frame_x,
+                    expected
+                );
+                if expected.0 == TILE_JUNGLE_THORNS {
+                    seen_thorns = true;
+                }
+                if expected.1 == 144 || expected.1 == 162 {
+                    seen_bloom = true;
+                }
+            }
+            if !flag {
+                assert!(seen_thorns, "the thorns arm never fired");
+                assert!(seen_bloom, "the bloom arms never fired");
+            } else {
+                assert!(!seen_thorns && !seen_bloom, "the brick flag blocks both arms");
+            }
+        }
     }
 }

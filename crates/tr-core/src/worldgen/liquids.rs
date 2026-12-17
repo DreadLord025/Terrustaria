@@ -8,7 +8,7 @@ use super::TILE_DIRT;
 use super::noise::Rng;
 use super::terrain::{Layers, SurfaceMap};
 use crate::liquid::LiquidSystem;
-use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, Tile};
+use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, LiquidKind, Tile};
 use crate::world::World;
 
 /// Depth of the lake floor below the water line: 1 tile at the shore, 6 at the
@@ -140,6 +140,495 @@ pub(crate) fn place_liquids(
     // faithful `Beaches` pass (`WorldGen.cs:14888`) carves the ocean prism
     // and owns the water; the compact flood would double-place it inside
     // the carved columns.
+}
+
+// --- the vanilla Lakes pass (`WorldGen.cs:14624-14766` + `SonOfLakinater`
+// `:81124-81308`) ----------------------------------------------------------
+//
+// c3277 (PARTIAL): the vanilla body is ported below, but it is not wired
+// into `place_liquids` yet because the C# pass also reads
+// `GenVars.mCaveX[..numMCaves]` (`:14668-14675`) and
+// `GenVars.UndergroundDesertLocation` (`:14750`), while the pipeline's
+// `step_liquids` call (`pipeline.rs`) passes only `tunnel_x`/`num_tunnels`.
+// `pass_lakes` takes those anchors explicitly (`LakesAnchors`); wiring needs
+// the `step_liquids` call site updated (pass `&gv.m_cave_x`, `gv.num_m_caves`
+// and `gv.underground_desert`), `terrain.rs`'s deterministic lake-span
+// flattening dropped, and the `world_hash` pins re-pinned. Until then
+// `place_liquids` keeps the deterministic near-spawn lake.
+
+/// `GenVars.lakesBeachAvoidance` (`GenVars.cs:122`, set in `Reset`
+/// `WorldGen.cs:11225-11229`): `beachSandRandomCenter + 20`, where
+/// `beachSandRandomCenter = beachBordersWidth(275) + 5 + 40 = 320`.
+const LAKES_BEACH_AVOIDANCE: i32 = 340;
+
+/// `GenVars.maxLakes` (`GenVars.cs:256`): the Lakes loop stops at
+/// `numLakes >= maxLakes - 1` (49).
+const MAX_LAKES: usize = 50;
+
+/// The `GenVars` anchors the C# `Lakes` pass reads besides the Tunnels
+/// ledger: `mCaveX[..numMCaves]` (`GenVars.cs:228-232`) and
+/// `UndergroundDesertLocation` (`GenVars.cs:138`).
+#[allow(dead_code)] // c3277: awaits the pipeline.rs `step_liquids` wiring
+pub(crate) struct LakesAnchors<'a> {
+    pub(crate) m_cave_x: &'a [i32],
+    pub(crate) num_m_caves: i32,
+    pub(crate) underground_desert: Option<super::desert::Rect>,
+}
+
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70892`): active solid, not
+/// a solid-top platform, flat (slope 0), no half brick, not actuated-inactive;
+/// an out-of-range read is `false` (the C# throws into the `catch`).
+fn solid_tile_lake(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+            && !t.inactive()
+    })
+}
+
+/// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:78530-78537`): the
+/// cell below AND both side cells are `active && tileSolid && !tileSolidTop`,
+/// or already hold full liquid (the islands.rs helper, copied because that
+/// one is private).
+fn will_water_stay_put(world: &World, x: i32, y: i32) -> bool {
+    let held = |px: i32, py: i32| {
+        world.tile(px, py).is_some_and(|t| {
+            (t.active()
+                && crate::tiledata::TILE_SOLID.has(t.kind)
+                && !crate::tiledata::TILE_SOLID_TOP.has(t.kind))
+                || t.liquid == 255
+        })
+    };
+    held(x, y + 1) && held(x - 1, y) && held(x + 1, y)
+}
+
+/// `WallID.Sets.WallTypeToTerrainTileType` (`WallID.cs:101`, the
+/// `CreateUshortSet(0, 40,147, 71,161, 15,59, 86,225, 3,25, 83,203,
+/// 178,367, 180,368)` set): the cleanup.rs helper, copied because that one
+/// is private.
+fn wall_to_terrain_tile(wall: u16) -> u16 {
+    match wall {
+        40 => 147,
+        71 => 161,
+        15 => 59,
+        86 => 225,
+        3 => 25,
+        83 => 203,
+        178 => 367,
+        180 => 368,
+        _ => 0,
+    }
+}
+
+/// `Main.tile[x, y].wall > 0` on an in-bounds cell (out-of-range reads false;
+/// the C# would throw).
+fn wall_positive(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| t.wall > 0)
+}
+
+/// `Utils.Lerp` (`Utils.cs:223-226`): `a + (b - a) * t`.
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// The vanilla `Lakes` pass (`WorldGen.cs:14624-14766`): `Next(3n, 6n)`
+/// lake attempts, the location rolls with the anniversary / centre-band
+/// retries, the `LakeX` (150) / `mCaveX` (100) / `tunnelX` (100) vetoes, the
+/// surface walk + 53 veto, the 50-radius 203/25 scan, the ±20 solid-floor
+/// walk, the 60-radius roof scan, the `>= 0.8` solid-density gate + the
+/// underground-desert rect veto, then `SonOfLakinater(num4, num5)`.
+#[allow(dead_code)] // c3277: awaits the pipeline.rs `step_liquids` wiring
+pub(crate) fn pass_lakes(
+    world: &mut World,
+    rng: &mut Rng,
+    layers: &Layers,
+    width: i32,
+    tunnel_x: &[i32],
+    num_tunnels: i32,
+    anchors: LakesAnchors<'_>,
+) {
+    // `:14626`: `!Skyblock.denyAllGeneration && !SecretSeed.noSurface.Enabled`.
+    if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
+    // Sub-vanilla guard: `Next(lakesBeachAvoidance, width - avoid)` inverts
+    // when `width <= 2 * avoid` (the C# throws); skip before any draw.
+    if width <= LAKES_BEACH_AVOIDANCE * 2 {
+        return;
+    }
+    let height = world.height;
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let dont_starve = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::DONT_STARVE);
+    // `:14628-14630`: `Next((int)(W/4200*3.0), (int)(W/4200*6.0))`.
+    let num = width as f64 / 4200.0;
+    let num2 = rng.range((num * 3.0) as i32, (num * 6.0) as i32);
+    let mut lake_x: Vec<i32> = Vec::new();
+    for _ in 0..num2 {
+        // `:14634-14637`: `numLakes >= maxLakes - 1`.
+        if lake_x.len() >= MAX_LAKES - 1 {
+            break;
+        }
+        let mut num3 = width / 4;
+        while num3 > 0 {
+            let mut flag = false;
+            num3 -= 1;
+            // `:14644-14659`: the location roll + the anniversary/band arms.
+            let mut num4 = rng.range(LAKES_BEACH_AVOIDANCE, width - LAKES_BEACH_AVOIDANCE);
+            if tenth && !remix {
+                num4 = rng.range(
+                    (width as f64 * 0.15) as i32,
+                    (width as f64 * 0.85) as i32,
+                );
+                while dont_starve
+                    && (num4 as f64) > width as f64 * 0.45
+                    && (num4 as f64) < width as f64 * 0.55
+                {
+                    num4 = rng.range(
+                        (width as f64 * 0.15) as i32,
+                        (width as f64 * 0.85) as i32,
+                    );
+                }
+            } else {
+                while (num4 as f64) > width as f64 * 0.45
+                    && (num4 as f64) < width as f64 * 0.55
+                {
+                    num4 = rng.range(LAKES_BEACH_AVOIDANCE, width - LAKES_BEACH_AVOIDANCE);
+                }
+            }
+            // `:14660-14667`: the 150-tile LakeX veto.
+            for &lx in &lake_x {
+                if (num4 - lx).abs() < 150 {
+                    flag = true;
+                    break;
+                }
+            }
+            // `:14668-14675`: the 100-tile mCaveX veto.
+            let mcaves = anchors.num_m_caves.max(0) as usize;
+            for &mx in anchors.m_cave_x.iter().take(mcaves) {
+                if (num4 - mx).abs() < 100 {
+                    flag = true;
+                    break;
+                }
+            }
+            // `:14676-14683`: the 100-tile tunnelX veto.
+            for &tx in tunnel_x.iter().take(num_tunnels.max(0) as usize) {
+                if (num4 - tx).abs() < 100 {
+                    flag = true;
+                    break;
+                }
+            }
+            if flag {
+                continue;
+            }
+            // `:14686-14694`: the surface walk + the 53 (sand) veto.
+            let mut num5 = layers.surface_low as i32 - 20;
+            while !world.tile(num4, num5).is_some_and(|t| t.active()) {
+                num5 += 1;
+                let wall = world.tile(num4, num5).map_or(0, |t| t.wall);
+                if (num5 as f64) >= world.world_surface || wall > 0 {
+                    flag = true;
+                    break;
+                }
+                if num5 >= height {
+                    flag = true;
+                    break;
+                }
+            }
+            if flag {
+                continue;
+            }
+            if world.tile(num4, num5).is_some_and(|t| t.kind == 53) {
+                flag = true;
+            }
+            if flag {
+                continue;
+            }
+            // `:14696-14709`: the 101x101 scan for 203 (crimstone) / 25
+            // (ebonstone). The C# breaks only the inner loop; no draws.
+            let num6 = 50;
+            'scan: for m in (num4 - num6)..=(num4 + num6) {
+                for n in (num5 - num6)..=(num5 + num6) {
+                    if world
+                        .tile(m, n)
+                        .is_some_and(|t| t.kind == 203 || t.kind == 25)
+                    {
+                        flag = true;
+                        break 'scan;
+                    }
+                }
+            }
+            if flag {
+                continue;
+            }
+            // `:14711-14725`: the ±20 solid-floor walk.
+            let num7 = num5;
+            let num6 = 20;
+            while !solid_tile_lake(world, num4 - num6, num5)
+                || !solid_tile_lake(world, num4 + num6, num5)
+            {
+                num5 += 1;
+                if (num5 as f64) > world.world_surface - 50.0 {
+                    flag = true;
+                }
+                if num5 >= height - 1 {
+                    // C# would keep walking past the array; bounded here.
+                    flag = true;
+                    break;
+                }
+            }
+            if flag || num5 - num7 > 10 {
+                continue;
+            }
+            // `:14726-14740`: the 121-wide roof scan at `num5 - 20`.
+            let num6 = 60;
+            let num9 = num5 - 20;
+            for num8 in (num4 - num6)..=(num4 + num6) {
+                if world
+                    .tile(num8, num9)
+                    .is_some_and(|t| t.active() || t.wall > 0)
+                {
+                    flag = true;
+                    break;
+                }
+            }
+            if flag {
+                continue;
+            }
+            // `:14740-14752`: the solid-density gate + desert rect veto.
+            let mut num10 = 0i32;
+            for num11 in (num4 - num6)..=(num4 + num6) {
+                for num12 in num5..=(num5 + num6 * 2) {
+                    if solid_tile_lake(world, num11, num12) {
+                        num10 += 1;
+                    }
+                }
+            }
+            let num13 = (num6 * 2 + 1) * (num6 * 2 + 1);
+            let desert_overlap = anchors.underground_desert.is_some_and(|d| {
+                let rx = num4 - 8;
+                let ry = num5 - 8;
+                rx < d.x + d.w && rx + 16 > d.x && ry < d.y + d.h && ry + 16 > d.y
+            });
+            if (num10 as f64) >= (num13 as f64) * 0.8 && !desert_overlap {
+                son_of_lakinater(world, rng, num4, num5, 1.0, layers.surface_low);
+                lake_x.push(num4);
+                break;
+            }
+        }
+    }
+}
+
+/// `WorldGen.SonOfLakinater(i, j, strengthMultiplier)` (`WorldGen.cs:
+/// 81124-81308`): the RNG-driven lake blob. Draws in C# order: `Next(3)` (the
+/// seed-gated liquid type: shimmer 3 / lava 1), `Next(15, 31) * mult`,
+/// `Next(30, 61)`, `Next(5)` (the 1.3x pair), the drunk 1.3x pair,
+/// `NextDouble() * 0.002`, `Next(4)` + its `Next(-15, 16)`/`Next(-50, 51)` +
+/// second `NextDouble()`, `Next(101) * 0.01`; then per row `Next(11)`
+/// shrinking and per-step `Next(-100, 101)` twice on the drift vector.
+/// `SquareTileFrame` is skipped (`isGeneratingOrLoadingWorld`); the grass
+/// spread rides `growth::spread_grass` (no genRand draws, `WorldGen.cs:
+/// 75978-76090`).
+fn son_of_lakinater(
+    world: &mut World,
+    rng: &mut Rng,
+    i: i32,
+    j: i32,
+    strength_multiplier: f64,
+    world_surface_low: f64,
+) {
+    let width = world.width;
+    let height = world.height;
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let get_good = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `:81142-81155`: the liquid-type roll.
+    let mut liquid_kind = LiquidKind::Water;
+    if rng.range(0, 3) == 0 {
+        if drunk && tenth && remix && !not_the_bees {
+            liquid_kind = LiquidKind::Shimmer;
+        } else if get_good
+            && ((i as f64) < width as f64 * 0.45 || (i as f64) > width as f64 * 0.55)
+        {
+            liquid_kind = LiquidKind::Lava;
+        }
+    }
+    // `:81156-81170`: the size/strength rolls.
+    let mut num = rng.range(15, 31) as f64 * strength_multiplier;
+    let mut num2 = rng.range(30, 61) as f64;
+    if rng.range(0, 5) == 0 {
+        num *= 1.3;
+        num2 *= 1.3;
+    }
+    if drunk {
+        num *= 1.3;
+        num2 *= 1.3;
+    }
+    let mut val_x = i as f64;
+    let mut val_y = j as f64;
+    let mut num3 = rng.next_f64() * 0.002;
+    let mut val2_x;
+    let mut val2_y;
+    if rng.range(0, 4) != 0 {
+        val2_x = rng.range(-15, 16) as f64 * 0.01;
+    } else {
+        val2_x = rng.range(-50, 51) as f64 * 0.01;
+        num3 = rng.next_f64() * 0.004 + 0.001;
+    }
+    val2_y = rng.range(0, 101) as f64 * 0.01;
+    let num5 = num2;
+    while num > 3.0 && num2 > 0.0 {
+        // `:81172-81173`: shrink.
+        num -= rng.range(0, 11) as f64 * 0.1;
+        num2 -= 1.0;
+        // `:81174-81190`: the clamped box.
+        let mut num6 = (val_x - num * 4.0) as i32;
+        let mut num7 = (val_x + num * 4.0) as i32;
+        let mut num8 = (val_y - num * 3.0) as i32;
+        let mut num9 = (val_y + num * 2.0) as i32;
+        if num6 < 0 {
+            num6 = 0;
+        }
+        if num7 > width {
+            num7 = width;
+        }
+        if num8 < 0 {
+            num8 = 0;
+        }
+        if num9 > height {
+            num9 = height;
+        }
+        let num4 = num;
+        for k in num6..num7 {
+            for l in num8..num9 {
+                // `:81192-81201`: the lerped elliptical distance.
+                let mut value = (k as f64 - val_x).abs() * 0.6;
+                let mut value2 = (l as f64 - val_y).abs() * 1.4;
+                let value3 = (k as f64 - val_x).abs() * 0.3;
+                let value4 = (l as f64 - val_y).abs() * 5.0;
+                let ratio = num2 / num5;
+                value = lerp(value, value3, ratio);
+                value2 = lerp(value2, value4, ratio);
+                let num10 = (value * value + value2 * value2).sqrt();
+                let num11 = j + 5;
+                if num10 < num4 * 0.4 {
+                    // `:81202-81217`: the water fill (the two rows under the
+                    // waterline need the stay-put probe), then the carve.
+                    if l >= j {
+                        let stay = if l <= j + 1 {
+                            will_water_stay_put(world, k, l)
+                        } else {
+                            true
+                        };
+                        if stay {
+                            if let Some(t) = world.tile_mut(k, l) {
+                                t.liquid = 255;
+                                t.set_liquid_kind(liquid_kind);
+                            }
+                        }
+                    }
+                    if let Some(t) = world.tile_mut(k, l) {
+                        t.flags &= !FLAG_ACTIVE;
+                    }
+                    let kind = world.tile(k, l).map_or(0, |t| t.kind);
+                    if kind == 59 || kind == 60 {
+                        crate::growth::spread_grass(world, k - 1, l, 59, 60);
+                        crate::growth::spread_grass(world, k + 1, l, 59, 60);
+                        crate::growth::spread_grass(world, k, l + 1, 59, 60);
+                    }
+                } else if l > j + 1
+                    && num10 < num4
+                    && world.tile(k, l).is_some_and(|t| t.liquid == 0)
+                {
+                    // `:81219-81226`: the walled-cell terrain fill.
+                    if (k as f64 - val_x).abs() * 0.8 < num4
+                        && world.tile(k, l).is_some_and(|t| !t.active())
+                        && wall_positive(world, k, l)
+                        && wall_positive(world, k - 1, l)
+                        && wall_positive(world, k + 1, l)
+                        && wall_positive(world, k, l + 1)
+                    {
+                        let wall = world.tile(k, l).map_or(0, |t| t.wall);
+                        let new_kind = wall_to_terrain_tile(wall);
+                        if let Some(t) = world.tile_mut(k, l) {
+                            t.kind = new_kind;
+                            t.flags |= FLAG_ACTIVE;
+                        }
+                    }
+                } else {
+                    // `:81228-81257`: the first-row surface rim carve.
+                    let tile = world.tile(k, l);
+                    if l >= j
+                        || num2 != num5 - 1.0
+                        || !((l as f64) > world_surface_low - 20.0)
+                        || !tile.is_some_and(|t| t.active())
+                        || tile.is_some_and(|t| crate::tiledata::SET_CLOUDS.has(t.kind))
+                    {
+                        continue;
+                    }
+                    let value = (k - i).abs() as f64 * 0.7;
+                    let value2 = (l - num11).abs() as f64 * 1.35;
+                    let num10 = (value * value + value2 * value2).sqrt();
+                    let num12 = num4 * 0.4;
+                    let mut num13 = (k - i).abs() as f64 / (num7 - i) as f64;
+                    num13 = 1.0 - num13;
+                    num13 *= 2.3;
+                    num13 *= num13;
+                    num13 *= num13;
+                    if l < num11
+                        && value < num12 + (l - num11).abs() as f64 * 0.5 * num13
+                    {
+                        if let Some(t) = world.tile_mut(k, l) {
+                            t.flags &= !FLAG_ACTIVE;
+                        }
+                        let kind = world.tile(k, l).map_or(0, |t| t.kind);
+                        if kind == 59 || kind == 60 {
+                            crate::growth::spread_grass(world, k - 1, l, 59, 60);
+                            crate::growth::spread_grass(world, k + 1, l, 59, 60);
+                            crate::growth::spread_grass(world, k, l + 1, 59, 60);
+                        }
+                    }
+                }
+            }
+        }
+        // `:81259-81271`: the drift advance and clamps.
+        val_x += val2_x;
+        val_y += val2_y;
+        val2_x += rng.range(-100, 101) as f64 * num3;
+        val2_y += rng.range(-100, 101) as f64 * 0.01;
+        if val2_x > 1.0 {
+            val2_x = 1.0;
+        }
+        if val2_x < -1.0 {
+            val2_x = -1.0;
+        }
+        if val2_y > 1.0 {
+            val2_y = 1.0;
+        }
+        let num14 = 0.5 * (1.0 - num2 / num5);
+        if val2_y < num14 {
+            val2_y = num14;
+        }
+    }
 }
 
 /// `WorldGen.SolidTile` inside the Waterfalls pass's
@@ -320,7 +809,10 @@ pub(crate) fn settle_liquids_again(
 #[cfg(test)]
 mod tests {
     use super::lake_floor_depth;
-    use super::{pass_waterfalls, place_liquids, Layers, Rng, SurfaceMap};
+    use super::{
+        pass_lakes, pass_waterfalls, place_liquids, son_of_lakinater, LakesAnchors, Layers, Rng,
+        SurfaceMap,
+    };
     use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK};
     use crate::tiledata as td;
     use crate::world::World;
@@ -657,6 +1149,90 @@ mod tests {
                 "case {case}: the gated pass left the surface map alone"
             );
             assert_eq!(rng.0, before_rng, "case {case}: the gated pass draws nothing");
+        }
+    }
+
+    /// c3277: the vanilla `Lakes` pass gate (`WorldGen.cs:14626`) and the
+    /// sub-vanilla width guard skip before any draw; `SonOfLakinater`
+    /// (`:81124-81308`) is deterministic for the same stream and fills the
+    /// cells at/below the lake waterline (never above it).
+    #[test]
+    fn c3277_vanilla_lakes_gate_and_son_of_lakinater() {
+        let (mut world, _map, layers) = lake_carve_fixture();
+        for case in 0..2 {
+            let mut w = world.clone();
+            if case == 0 {
+                w.seeds =
+                    crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::SKYBLOCK);
+            } else {
+                w.micro_seeds = crate::seeds::MicroSeedFlags::from(
+                    crate::seeds::MicroSeedFlags::NO_SURFACE,
+                );
+            }
+            let width = w.width;
+            let mut rng = Rng(0x5EED);
+            pass_lakes(
+                &mut w,
+                &mut rng,
+                &layers,
+                width,
+                &[],
+                0,
+                LakesAnchors {
+                    m_cave_x: &[],
+                    num_m_caves: 0,
+                    underground_desert: None,
+                },
+            );
+            assert_eq!(
+                rng.0,
+                Rng(0x5EED).0,
+                "case {case}: the gated lakes pass draws nothing"
+            );
+        }
+        // A sub-vanilla width (<= 2 * lakesBeachAvoidance) skips before the
+        // `Next(3n, 6n)` roll (the C# `Next(340, width - 340)` would throw).
+        let mut rng = Rng(0x5EED);
+        pass_lakes(
+            &mut world,
+            &mut rng,
+            &layers,
+            512,
+            &[],
+            0,
+            LakesAnchors {
+                m_cave_x: &[],
+                num_m_caves: 0,
+                underground_desert: None,
+            },
+        );
+        assert_eq!(rng.0, Rng(0x5EED).0, "sub-vanilla width draws nothing");
+
+        // `SonOfLakinater` with a strength multiplier of 2.0 guarantees a
+        // first radius >= 29, so (100, 72) sits inside the `l > j + 1` water
+        // arm (`j = 70`).
+        let mut a = World::new("lake".into(), 200, 140);
+        let mut b = a.clone();
+        let mut ra = Rng(0x5EED);
+        let mut rb = Rng(0x5EED);
+        son_of_lakinater(&mut a, &mut ra, 100, 70, 2.0, 40.0);
+        son_of_lakinater(&mut b, &mut rb, 100, 70, 2.0, 40.0);
+        assert_eq!(a.tiles, b.tiles, "deterministic for the same stream");
+        assert_eq!(ra.0, rb.0, "same stream position");
+        assert_ne!(ra.0, Rng(0x5EED).0, "the blob consumes draws");
+        assert_eq!(
+            a.tile(100, 72).unwrap().liquid,
+            255,
+            "the lake fills the cell under the waterline"
+        );
+        for y in 0..70 {
+            for x in 0..200 {
+                assert_eq!(
+                    a.tile(x, y).unwrap().liquid,
+                    0,
+                    "liquid above the waterline at {x},{y}"
+                );
+            }
         }
     }
 

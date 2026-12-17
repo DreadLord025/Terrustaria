@@ -443,13 +443,14 @@ fn invalid_tile_for_piles(world: &World, x: i32, y: i32) -> bool {
 ///   (`InvalidTileForPilesOrSpeleothems`), the altar (26) refuses a
 ///   boulder floor directly, and `SolidTile2` is required.
 ///
-/// The chest arm (88, `:52141-52151`): the C# `Chest.CreateChest` ledger
-/// write + the `netMode == 1` SendData are runtime/chest-lane concerns —
-/// the port's worldgen chest sites ride `structures::place_chest` +
-/// `chest_stock` (the gen-time ledger seam); this wrapper places the
-/// tiles and the ledger stays with the chest lane (documented deviation,
-/// the worldgen chest cap is never hit so the C# gate never refuses).
-/// Frames: `frameX = 54 * style + col * 18`, `frameY = row * 18`.
+/// The chest arm (88, `:52141-52151`): the C# `Chest.CreateChest(x-1, y-1)`
+/// ledger write (the `netMode == 1` SendData is runtime-only). `CreateChest`
+/// (`Chest.cs:586-603`) runs `FindEmptyChest` (`Chest.cs:518-541`: -1 on a
+/// taken coordinate or the 8000-chest `Main.maxChests` cap) then
+/// `CreateWorldChest` (`Chest.cs:100-106`): the chest record starts empty
+/// (`FillWithEmptyInstances`, no loot roll). The port's chest ledger is
+/// `World.chests`; a refusal sets `flag2 = false` and the tiles are not
+/// written. Frames: `frameX = 54 * style + col * 18`, `frameY = row * 18`.
 pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -497,6 +498,12 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             }
         }
     }
+    if kind == 88 && !create_chest(world, x - 1, y - 1) {
+        // `WorldGen.cs:52679-52689`: `if (Chest.CreateChest(x - 1, y - 1) ==
+        // -1) flag2 = false;` — runs after the scan/floor checks and before
+        // the tile write, unconditionally on `type == 88`.
+        flag2 = false;
+    }
     if flag2 {
         let num2 = (54 * style) as i16;
         if one_row {
@@ -530,6 +537,28 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             t.kind = kind;
         }
     }
+}
+
+/// `Chest.CreateChest(X, Y, id: -1)` (`Chest.cs:586-603`) on the port's chest
+/// ledger: `FindEmptyChest` (`Chest.cs:518-541`) returns -1 when a chest
+/// already occupies `(x, y)` or the 8000-slot `Main.maxChests` store is full
+/// (the port's dense `World.chests` list); `CreateWorldChest`
+/// (`Chest.cs:100-106`) then allocates the empty chest (`World.chests.push`).
+fn create_chest(world: &mut World, x: i32, y: i32) -> bool {
+    const MAX_CHESTS: usize = 8000;
+    if world.chests.len() >= MAX_CHESTS {
+        return false;
+    }
+    if world.chests.iter().any(|c| c.x == x && c.y == y) {
+        return false;
+    }
+    world.chests.push(crate::save::ChestRecord {
+        x,
+        y,
+        name: String::new(),
+        slots: Vec::new(),
+    });
+    true
 }
 
 /// `WorldGen.PlaceLogicTiles` (`WorldGen.cs:45309-45338`): the logic
@@ -1873,5 +1902,36 @@ mod tests {
         assert!(!solid_tile_allow_left_slope(&w, 26, 20));
         set(&mut w, 28, 1, 0, true, 0);
         assert!(!solid_tile_allow_right_slope(&w, 28, 20));
+    }
+
+    /// `WorldGen.cs:52679-52689`: `Place3x2` type 88 runs
+    /// `Chest.CreateChest(x - 1, y - 1)` before the tile write — the dresser
+    /// gets its chest record at the top-left `(19, 18)`; a taken coordinate
+    /// (the `FindEmptyChest` duplicate rule) refuses the tiles and adds no
+    /// second record.
+    #[test]
+    fn place_3x2_type_88_registers_the_dresser_chest() {
+        let mut w = floor_world();
+        place_3x2(&mut w, 20, 19, 88, 5);
+        assert_eq!(w.chests.len(), 1, "the dresser created one chest record");
+        assert_eq!((w.chests[0].x, w.chests[0].y), (19, 18));
+        assert!(w.chests[0].slots.is_empty(), "CreateChest starts empty");
+        assert!(w.tile(19, 18).is_some_and(|t| t.active() && t.kind == 88));
+        assert!(w.tile(21, 19).is_some_and(|t| t.active() && t.kind == 88));
+
+        // A chest already recorded at the dresser's top-left blocks it.
+        let mut w2 = floor_world();
+        w2.chests.push(crate::save::ChestRecord {
+            x: 19,
+            y: 18,
+            name: String::new(),
+            slots: Vec::new(),
+        });
+        place_3x2(&mut w2, 20, 19, 88, 5);
+        assert_eq!(w2.chests.len(), 1, "no duplicate chest record");
+        assert!(
+            !w2.tile(19, 18).unwrap().active(),
+            "the refused CreateChest leaves the tiles unwritten"
+        );
     }
 }
