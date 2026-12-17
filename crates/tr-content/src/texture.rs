@@ -101,6 +101,24 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
         };
         let _ = size;
         if mip == 0 {
+            // mip 0's stored byte count must be EXACTLY the surface the format
+            // needs (a trailing/padded buffer must not leak into `pixels`):
+            // Color = width*height*4 RGBA8; DXT1 = 8 bytes per 4x4 block;
+            // DXT3/DXT5 = 16 bytes per 4x4 block.
+            let expected_len = match format {
+                0 => Some((width as usize) * (height as usize) * 4),
+                4 => Some((((width + 3) / 4) as usize) * (((height + 3) / 4) as usize) * 8),
+                5 | 6 => Some((((width + 3) / 4) as usize) * (((height + 3) / 4) as usize) * 16),
+                _ => None,
+            };
+            if let Some(expected_len) = expected_len {
+                if data.len() != expected_len {
+                    bail!(
+                        "mip 0 size {} != expected {expected_len} for format {format} at {width}x{height}",
+                        data.len()
+                    );
+                }
+            }
             pixels = Some(match format {
                 // `SurfaceFormat.Color` stores `XNA Color`, i.e. RGBA8 in memory.
                 0 => data.to_vec(),
@@ -116,4 +134,55 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
         bail!("short pixel buffer: {} bytes for {width}x{height}", pixels.len());
     }
     Ok(RgbaImage { width, height, pixels })
+}
+
+/// AUDIT 3 c2956 (a01-067) — the mip-0 byte count must match the format's
+/// exact surface size (SurfaceFormat.Color width*height*4; DXT block count),
+/// so a padded/trailing buffer is rejected instead of leaking into `pixels`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(format: i32, w: i32, h: i32, mips: i32, mip0: &[u8]) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&format.to_le_bytes());
+        b.extend_from_slice(&w.to_le_bytes());
+        b.extend_from_slice(&h.to_le_bytes());
+        b.extend_from_slice(&mips.to_le_bytes());
+        b.extend_from_slice(&(mip0.len() as i32).to_le_bytes());
+        b.extend_from_slice(mip0);
+        b
+    }
+
+    fn read(bytes: &[u8]) -> Result<RgbaImage> {
+        let mut br = ByteReader::new(bytes);
+        read_texture_with(&mut br, TextureLayout::FormatFirst)
+    }
+
+    #[test]
+    fn color_mip0_size_must_equal_width_height_four() {
+        let ok = payload(0, 2, 2, 1, &[0u8; 16]);
+        let img = read(&ok).expect("exact Color mip 0");
+        assert_eq!(img.pixels.len(), 16);
+        // One trailing byte must not leak into pixels.
+        let long = payload(0, 2, 2, 1, &[0u8; 17]);
+        assert!(read(&long).is_err(), "trailing byte rejected");
+        let short = payload(0, 2, 2, 1, &[0u8; 15]);
+        assert!(read(&short).is_err(), "short buffer rejected");
+    }
+
+    #[test]
+    fn dxt_mip0_size_must_equal_the_block_count_bytes() {
+        // DXT1 4x4: one 8-byte block.
+        assert!(read(&payload(4, 4, 4, 1, &[0u8; 8])).is_ok());
+        assert!(read(&payload(4, 4, 4, 1, &[0u8; 9])).is_err(), "DXT1 trailing byte");
+        // DXT3/DXT5 4x4: one 16-byte block.
+        for format in [5, 6] {
+            assert!(read(&payload(format, 4, 4, 1, &[0u8; 16])).is_ok());
+            assert!(read(&payload(format, 4, 4, 1, &[0u8; 17])).is_err(), "DXT{format} trailing byte");
+        }
+        // A 5x5 DXT1 surface needs 2x2 = 4 blocks = 32 bytes, not 8.
+        assert!(read(&payload(4, 5, 5, 1, &[0u8; 8])).is_err(), "block count, not pixels");
+        assert!(read(&payload(4, 5, 5, 1, &[0u8; 32])).is_ok());
+    }
 }

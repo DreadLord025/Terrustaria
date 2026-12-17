@@ -179,6 +179,25 @@ struct ProjStepWatch {
     fuse_alive: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
+/// `NPC.NewNPC`'s For-the-Worthy gate (`NPC.cs:81729-81741`):
+/// `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46) Type = 614;
+/// if (Type == 62) Type = 66; }`. The `&&` short-circuit draws ONE `Next(3)`
+/// per NewNPC call only when `getGoodWorld` is set, before any remap; the
+/// world-sim spawn drains call this once per newly created NPC on the
+/// `UpdateProjectiles` stream (the C# call sits inside the projectile AI/Kill
+/// under the `Main.cs:17775` swap).
+fn new_npc_ftw_type(ftw: bool, rng: &mut tr_core::UnifiedRandom, npc_type: u16) -> u16 {
+    if ftw && rng.next_max(3) != 0 {
+        match npc_type {
+            46 => 614,
+            62 => 66,
+            other => other,
+        }
+    } else {
+        npc_type
+    }
+}
+
 /// Fixed 60 Hz pool stepping. Damage lands through `Npc::hurt`, so the
 /// knockback chain is shared with melee; the immunity bookkeeping is the
 /// pool's (`localNPCImmunity` / `perIDStaticNPCImmunity` / `NPC.immune`).
@@ -1677,10 +1696,30 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     }
     // `AI_103`'s mark spawn (`Projectile.cs:33467-33475`): the stardust
     // tower's mark resolves into the NPC vec here (the pool can't grow it).
+    let ftw = app.world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     for (kind, x, y, vx, vy) in app.projectiles.drain_mark_spawns() {
-        // The payload is a vanilla NPCID type (402/405/407/427): resolve it in
-        // the NET-id space first (the ritual drain's convention), and DROP an
-        // unknown kind instead of substituting a Slime.
+        // The 579 producer pushes the port-local protocol id
+        // (`NpcKind::VortexAlien.to_u16()` = 128, `projectile.rs:5290`); the C#
+        // `NPC.NewNPC(..., 427)` (`Projectile.cs:34419`) passes the VANILLA
+        // 427, which is the net-id here — 128 is PrimeCannon in the vanilla
+        // space (`WIRE_IDS`), so translate it before the net-id resolution.
+        let kind = if kind == crate::npc::NpcKind::VortexAlien.to_u16() {
+            crate::npc::NpcKind::VortexAlien.cs_id()
+        } else {
+            kind
+        };
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`) rides
+        // the `UpdateProjectiles` stream once per spawn (`Projectile.cs:34419`
+        // /`:34451` /`:34035` / `NPC.cs:81078`'s 614 release).
+        let kind = new_npc_ftw_type(
+            ftw,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            kind,
+        );
+        // The payload is a vanilla NPCID type (402/405/407/427/619/614):
+        // resolve it in the NET-id space first (the ritual drain's
+        // convention), and DROP an unknown kind instead of substituting a
+        // Slime.
         let Some((k, slime)) = crate::npc::kind_from_net_id(kind as i32)
             .or_else(|| crate::npc::NpcKind::from_u16(kind).map(|k| (k, crate::npc::SlimeVariant::Blue)))
         else {
@@ -1710,6 +1749,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // write-back rides the current push index (the saucer host-link
     // convention, `world_sim/npcs.rs`'s carrier pre-pass).
     for (slot, npc_type, x, y) in app.projectiles.drain_ritual_npc_spawns() {
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
+        // one draw per call on the `UpdateProjectiles` stream
+        // (`Projectile.cs:32873`/`:32877`).
+        let npc_type = new_npc_ftw_type(
+            ftw,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            npc_type,
+        );
         // `NPC.NewNPC(..., 454/521, ...)` takes an NPCID TYPE id, so the
         // kind resolves through `from_u16` (the 454/521 rows,
         // `data.rs:1829`/`:2118`, ported from `NPC.cs:15768-15779`); the
@@ -1849,6 +1896,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // style71 machine reads them on its first tick (the sway amplitude
     // and the rise speed).
     for (npc_type, x, y, vx, vy, ai2, ai3) in app.projectiles.drain_shark_spawns() {
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
+        // one draw per shark on the `UpdateProjectiles` stream
+        // (`Projectile.cs:29922`), before the type is matched.
+        let npc_type = new_npc_ftw_type(
+            ftw,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            npc_type,
+        );
         let kind = match npc_type {
             372 => crate::npc::NpcKind::Sharkron,
             373 => crate::npc::NpcKind::Sharkron2,
@@ -2413,6 +2468,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // recorded fold).
     let mut boulder_bees = Vec::new();
     for (kind, x, y, vx, vy) in app.projectiles.drain_boulder_bees() {
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
+        // one draw per bee/creeper on the `UpdateProjectiles` stream
+        // (`Projectile.cs:76663`'s 210/211 volley and `:71733`'s 164/165
+        // spider).
+        let kind = new_npc_ftw_type(
+            ftw,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            kind,
+        );
         let npc_kind = match kind {
             210 => crate::npc::NpcKind::Bee,
             211 => crate::npc::NpcKind::BeeSmall,
@@ -4855,5 +4919,120 @@ mod a06_tracked_producer_tests {
             id,
             "the C# keeps the handle on the 1020 Kill stop"
         );
+    }
+}
+
+/// AUDIT 3 c2890 (a06-437 / a06-446) — the projectile pass-tail NPC spawn
+/// drains vs `NPC.NewNPC`: the 579's VortexAlien payload must resolve to the
+/// vanilla 427 (not PrimeCannon from the protocol 128), and the For-the-Worthy
+/// `Next(3)` gate (`NPC.cs:81731-81741`) must draw once per spawned NPC and
+/// remap 46 -> 614 / 62 -> 66.
+#[cfg(test)]
+mod a06_new_npc_ftw_drain_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::npc::NpcKind;
+    use crate::projectile::CULTIST_RITUAL;
+
+    /// One inert ritual marker at (40, 40) — its aiStyle-89 tick consumes no
+    /// RNG and its one-shot sound cue is identical across the paired runs.
+    fn marker_app() -> (App, usize) {
+        let mut app = flow_app(None, vec![], vec![]);
+        let slot = app
+            .projectiles
+            .spawn_hostile_ai(CULTIST_RITUAL, Vec2::new(40.0, 40.0), Vec2::ZERO, 0, 0.0, 0.0, 0.0)
+            .expect("the 490 row spawns");
+        (app, slot)
+    }
+
+    #[test]
+    fn a06_437_the_579_payload_resolves_to_vortex_alien_not_prime_cannon() {
+        // `Projectile.cs:34419`: `NPC.NewNPC(..., (int)Center.X, (int)Center.Y, 427)`.
+        // The 579 producer pushes `NpcKind::VortexAlien.to_u16()` = 128
+        // (`projectile.rs:5290`); 128 is PrimeCannon in the vanilla net-id
+        // space (`WIRE_IDS`), so only the protocol translation keeps 427.
+        let (mut app, slot) = marker_app();
+        app.projectiles.slots_mut()[slot]
+            .wants_mark_spawn
+            .push((NpcKind::VortexAlien.to_u16(), 60.0, 80.0, 0.0, 0.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let alien = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::VortexAlien)
+            .expect("the 579 mark spawns a VortexAlien (vanilla 427)");
+        assert!(
+            app.npcs.iter().all(|n| n.kind != NpcKind::PrimeCannon),
+            "128 must not resolve to PrimeCannon"
+        );
+        // Bottom = (X, Y) (`NPC.cs:80771`) minus the 40x28 VortexAlien box.
+        assert_eq!((alien.x, alien.y), (40.0, 52.0));
+    }
+
+    #[test]
+    fn a06_446_the_mark_drain_draws_the_ftw_next3_and_remaps_46_to_614() {
+        // Control (non-FTW): one vanilla 405 mark spawn, NO Next(3) draw.
+        let (mut control, slot) = marker_app();
+        control.projectiles.slots_mut()[slot]
+            .wants_mark_spawn
+            .push((405, 60.0, 80.0, 0.0, 0.0));
+        update_projectiles(&mut control, 1.0 / 60.0);
+        assert!(control.npcs.iter().any(|n| n.kind == NpcKind::StardustCellBig));
+        let mut expect = control.rngs.stream(RngKey::UpdateProjectiles).clone();
+        let roll = expect.next_max(3);
+
+        // FTW: `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
+        // Type = 614; ... }` (`NPC.cs:81731-81741`).
+        let (mut ftw, slot) = marker_app();
+        ftw.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        ftw.projectiles.slots_mut()[slot]
+            .wants_mark_spawn
+            .push((46, 60.0, 80.0, 0.0, 0.0));
+        update_projectiles(&mut ftw, 1.0 / 60.0);
+        assert_eq!(
+            *ftw.rngs.stream(RngKey::UpdateProjectiles),
+            expect,
+            "exactly one Next(3) at the mark drain on UpdateProjectiles"
+        );
+        let want = if roll != 0 { NpcKind::ExplosiveBunny } else { NpcKind::Bunny };
+        assert!(
+            ftw.npcs.iter().any(|n| n.kind == want),
+            "roll {roll} -> {want:?}"
+        );
+    }
+
+    #[test]
+    fn a06_446_the_ritual_and_shark_drains_draw_one_ftw_next3_each() {
+        // Control (non-FTW): one ritual 454 spawn + one shark 372 spawn, no gates.
+        let (mut control, slot) = marker_app();
+        control.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((454, 60.0, 80.0));
+        control.projectiles.slots_mut()[slot].wants_shark_spawn =
+            Some((372, 60.0, 80.0, 0.0, 0.0, 0.0, 0.0));
+        update_projectiles(&mut control, 1.0 / 60.0);
+        assert!(control.npcs.iter().any(|n| n.kind == NpcKind::CultistDragonHead));
+        assert!(control.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));
+        let mut expect = control.rngs.stream(RngKey::UpdateProjectiles).clone();
+        let _ = expect.next_max(3); // drain_ritual_npc_spawns
+        let _ = expect.next_max(3); // drain_shark_spawns
+
+        let (mut ftw, slot) = marker_app();
+        ftw.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        ftw.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((454, 60.0, 80.0));
+        ftw.projectiles.slots_mut()[slot].wants_shark_spawn =
+            Some((372, 60.0, 80.0, 0.0, 0.0, 0.0, 0.0));
+        update_projectiles(&mut ftw, 1.0 / 60.0);
+        assert_eq!(
+            *ftw.rngs.stream(RngKey::UpdateProjectiles),
+            expect,
+            "one Next(3) per ritual and shark NewNPC on UpdateProjectiles"
+        );
+        // Neither 454 nor 372 is remapped by the 46/62 arms.
+        assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::CultistDragonHead));
+        assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));
     }
 }
