@@ -942,8 +942,10 @@ pub struct ProbeShot {
 ///   the else arm clears `dontTakeDamage` (`:51143-51146`) and runs the
 ///   plain approach (`flag5` false for 139 — no double-add, `:51045`).
 /// * `:51193-51243` — the laser cadence: `localAI[0]++` every tick
-///   (`+2` more while riding, `justHit` resets), fires at ≥ 120 when the
-///   target exists, the firing-distance rect holds and `CanHit` passes;
+///   (`+2` more while riding, `justHit` resets), fires at ≥ 120 behind the
+///   `Main.netMode != 1` gate (`:51209`, the client keeps its counter and
+///   emits nothing) when the target exists, the firing-distance rect holds
+///   and `CanHit` passes;
 ///   then the tile-light probe and the sprite-aim rotation
 ///   (`atan2(num5, num4)`, +3.14 when the aim points left — `:51234-51243`).
 /// * `:51258-51309` — the collide-bounce block: 139 is on the family list
@@ -980,7 +982,8 @@ pub fn probe_step(
 /// [`probe_step`] with `Main.Difficulty` (`Main.cs:2702-2727`) threaded for
 /// the shot's `GetAttackDamage_ForProjectiles(25f, 22f)` (`NPC.cs:51214`,
 /// `:7086-7089`): 25 on Classic, 22 on Expert. The classic caller keeps
-/// [`probe_step`]'s 1.0.
+/// [`probe_step`]'s 1.0 and the single-player `net_mode` 0; the
+/// net-mode-aware form is [`probe_step_with_net_mode`].
 pub fn probe_step_with_difficulty(
     n: &mut Npc,
     world: &World,
@@ -988,6 +991,24 @@ pub fn probe_step_with_difficulty(
     just_hit: bool,
     ticker: u64,
     difficulty: f32,
+) -> Option<ProbeShot> {
+    probe_step_with_net_mode(n, world, players, just_hit, ticker, difficulty, 0)
+}
+
+/// [`probe_step_with_difficulty`] with `Main.netMode` (`NPC.cs:51209`)
+/// threaded for the fire gate `if (Main.netMode != 1 && localAI[0] >=
+/// num10)`: a client (1) never resets `localAI[0]` and never emits the
+/// shot, while the `localAI[0]++` increment (`:51195`), the `justHit`
+/// reset (`:51200-51203`) and the sprite-aim rotation (`:51234-51243`)
+/// stay unconditional. Single-player / host are 0 / 2 (both pass).
+pub fn probe_step_with_net_mode(
+    n: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    just_hit: bool,
+    ticker: u64,
+    difficulty: f32,
+    net_mode: i32,
 ) -> Option<ProbeShot> {
     // `:50847-50849` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
@@ -1075,8 +1096,11 @@ pub fn probe_step_with_difficulty(
     if just_hit {
         n.local_ai[0] = 0.0;
     }
-    // `:51204-51209` — the 120-tick threshold (360 with the Queen, off).
-    if n.local_ai[0] >= 120.0 {
+    // `:51204-51209` — the 120-tick threshold (360 with the Queen, off)
+    // behind the `Main.netMode != 1` gate: a client leaves the counter
+    // and does not fire (the increment above and the rotation below stay
+    // unconditional, as in the C#).
+    if net_mode != 1 && n.local_ai[0] >= 120.0 {
         n.local_ai[0] = 0.0;
         // `:51212` — `(targetData.Type != None) & flag2` then `CanHit`.
         // The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
@@ -1258,6 +1282,7 @@ pub fn destroyer_family_step_with_difficulty(
         // `base.width / 2` is INTEGER division).
         let spawn_x = (npcs[head].x + (hw as i32 / 2) as f32) as i32 as f32;
         let spawn_y = (npcs[head].y + hh) as i32 as f32;
+        let first_child = npcs.len() as f32;
         let wid = npcs[head].worm_id;
         for j in 0..=count {
             // `:50430-50434` — 136 at j == count, else 135.
@@ -1276,9 +1301,13 @@ pub fn destroyer_family_step_with_difficulty(
             link.ai[3] = head as f32;
             npcs.push(link);
         }
-        // `:50439` — `parent.ai[0] = child` closes the first-tick gate
-        // (any non-zero value; the port stores the first child's index+1).
-        npcs[head].ai[0] = (head + 1) as f32;
+        // `:50435-50439` — `num5 = NewNPC(..., whoAmI)` returns the first
+        // free slot `>= whoAmI` (`:81776-81799`), which in the port's
+        // compacting pool is the first pushed link (the pre-loop
+        // `npcs.len()`), and `Main.npc[num6].ai[0] = num5` writes that
+        // real child slot onto the head (not `head + 1`, which would be a
+        // bystander whenever the head is not the pool's last entry).
+        npcs[head].ai[0] = first_child;
     }
     // 2. The realLife pool (`NPC.cs:82358-82363`): a parked strike pays the
     // carrier and then mirrors the carrier's life/lifeMax onto ONLY the
@@ -1735,6 +1764,31 @@ mod tests {
         assert_eq!(ev2.spawn_segments, None);
     }
 
+    /// `NPC.cs:50435-50439` — `parent.ai[0] = num5` is the first child's
+    /// real slot (the first free slot `>= whoAmI`, `:81776-81799`), not
+    /// `head + 1`: with an unrelated NPC behind the head the pushed links
+    /// start at pool index 2 and the head must point there, not at index
+    /// 1 (the bystander).
+    #[test]
+    fn s1_d_3_s37_the_head_ai0_points_at_the_first_child_slot() {
+        let w = air();
+        let players = [cand(1000.0, 1000.0)];
+        let h = head(500.0, 500.0);
+        let bystander = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        let mut npcs = vec![h, bystander];
+        let mut rng = UnifiedRandom::new(5);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs.len(), 83, "head + bystander + 80 bodies + tail");
+        assert_eq!(npcs[0].ai[0], 2.0, "the first child's real slot (:50439)");
+        assert_eq!(npcs[2].kind, NpcKind::TheDestroyerBody);
+        assert_eq!(npcs[2].seg_index, 1);
+    }
+
     // ---- S1-D-3-wire-destroyer: the wiring witnesses (WRITTEN NOT RUN,
     // code-only mode — no compiler invoked on this branch). ----
 
@@ -1813,6 +1867,36 @@ mod tests {
         n.local_ai[0] = 50.0;
         probe_step(&mut n, &w, &players, true, 0);
         assert_eq!(n.local_ai[0], 0.0);
+    }
+
+    /// `NPC.cs:51209-51211` — `Main.netMode != 1` gates the fire and the
+    /// reset inside it: a client (1) keeps `localAI[0]` climbing past 120
+    /// and emits no shot, while the increment, the `justHit` reset and the
+    /// sprite-aim rotation stay unconditional; the host (2) fires.
+    #[test]
+    fn s1_d_3_wire_the_probe_fire_is_gated_on_net_mode_not_client() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let mut n = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.local_ai[0] = 119.0;
+        // The client tick: the counter reaches 120, no reset, no shot.
+        let out = probe_step_with_net_mode(&mut n, &w, &players, false, 0, 1.0, 1);
+        assert!(out.is_none(), "netMode 1 never fires (:51209)");
+        assert_eq!(n.local_ai[0], 120.0, "the counter keeps climbing on a client");
+        assert_eq!(n.sprite_dir, 1, "the aim rotation runs outside the gate");
+        assert!(n.rotation > 0.0, "the rightward aim sets atan2 (:51237)");
+        // The host tick (netMode 2 != 1): the same counter fires and resets.
+        let shot = probe_step_with_net_mode(&mut n, &w, &players, false, 0, 1.0, 2)
+            .expect("the host fires (:51209)");
+        assert_eq!(n.local_ai[0], 0.0, "the fire resets the counter (:51211)");
+        assert_eq!(shot.proj_type, 84);
+        // justHit still resets on a client (`:51200-51203` before the gate).
+        let mut m = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        m.hp = m.max_hp;
+        m.local_ai[0] = 50.0;
+        probe_step_with_net_mode(&mut m, &w, &players, true, 0, 1.0, 1);
+        assert_eq!(m.local_ai[0], 0.0, "justHit resets outside the netMode gate");
     }
 
     /// `NPC.cs:51417-51434` — the far-chase boost: past 600 px the aligned

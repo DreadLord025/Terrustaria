@@ -17,13 +17,16 @@
 //! The machine (`ai[1]` is the phase):
 //! * `:27628-27629` — damage/defense reset to the `defDamage`/
 //!   `defDefense` rows every tick (the port's `*_override = None`),
-//! * `:27630-27633` — `ai[3] != 0` marks the Mech Queen
-//!   (`NPC.mechQueen = whoAmI`). The port has the flag: the Mechdusa
-//!   spawner writes `ai[3] = <its slot>` (`world_sim/npcs.rs`'s
-//!   `spawn_mech_queen`, `NPC.cs:19800`/`:80672`) and the `FindFrame`
-//!   rows already branch on it (`npc.rs:19758`). `IsMechQueenUp`
-//!   (`:6899-6914`) is "the registered 127 is alive" — the head itself —
-//!   so the step reads `let queen = npc.ai[3] != 0.0` and runs its arms,
+//! * `:27827-27830` — `ai[3] != 0` marks the Mech Queen
+//!   (`NPC.mechQueen = whoAmI`; the spawner writes it,
+//!   `spawn_mech_queen`, `NPC.cs:19800`/`:80672`). The port keeps the
+//!   registration on `Npc::mech_queen_latch` (set by the spawner, the
+//!   wrapper `ai_032_prime_head_family`, and re-armed here on
+//!   `ai[3] != 0`); the `FindFrame` rows already branch on it
+//!   (`npc.rs:19758`). `IsMechQueenUp` (`:6899-6914`) is "the registered
+//!   127 is alive" — the head itself — so the step reads `let queen =
+//!   npc.mech_queen_latch` and runs its arms, which also stays true on
+//!   the slot-0 edge where the spawner writes `ai[3] = 0.0`,
 //! * `:27634` — `reflectsProjectiles = false`: no port field, skip,
 //! * `:27635-27660` — the one-shot init: `ai[0] == 0 && netMode != 1`
 //!   → `TargetClosest`, `ai[0] = 1`, the four `NewNPC` limbs at
@@ -113,10 +116,17 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
     // `:27628-27629` — `damage = defDamage; defense = defDefense`.
     npc.damage_override = None;
     npc.defense_override = None;
-    // `:27630-27634` — the Mech Queen mark (`ai[3] != 0` → `mechQueen =
-    // whoAmI`; the spawner writes it, `spawn_mech_queen`) and the
-    // `reflectsProjectiles = false` write (no port field, skip).
-    let queen = npc.ai[3] != 0.0;
+    // `:27823-27831` — the Mech Queen registration (`ai[3] != 0` →
+    // `mechQueen = whoAmI`; the spawner writes it, `spawn_mech_queen`)
+    // and the `reflectsProjectiles = false` write (no port field, skip).
+    // `IsMechQueenUp` (`:6899-6914`) reads the registration, not `ai[3]`:
+    // the slot-0 head writes `ai[3] = 0.0` yet is the live registered 127
+    // (`mechQueen == 0`), so the port reads `Npc::mech_queen_latch` and
+    // re-arms it on the C#'s own `ai[3] != 0` write.
+    if npc.ai[3] != 0.0 {
+        npc.mech_queen_latch = true;
+    }
+    let queen = npc.mech_queen_latch;
     // `:27635-27660` — the one-shot limb-spawn init.
     if npc.ai[0] == 0.0 && env.net_mode != 1 {
         target_closest(npc, world, players, true, 32, env.ticker);
@@ -647,6 +657,30 @@ mod tests {
         n3.vx = 0.0;
         style32_step(&mut n3, &w, &p2, &env());
         assert!((n3.vx + 0.1).abs() < 1e-6, "the plain band pushes left");
+    }
+
+    /// `:27827-27830` + `:6899-6914` — the queen mark is the registered
+    /// latch (`mechQueen`), not `ai[3] != 0`: a Prime in slot 0 writes
+    /// `ai[3] = 0.0` yet `IsMechQueenUp` is true; a non-zero `ai[3]`
+    /// still re-arms the registration.
+    #[test]
+    fn the_slot_zero_queen_reads_the_registered_latch() {
+        let w = air();
+        let p = [cand(2430.0, 1300.0)];
+        let mut n = head();
+        n.ai[3] = 0.0; // the slot-0 spawner write
+        n.mech_queen_latch = true;
+        n.vx = 15.0;
+        style32_step(&mut n, &w, &p, &env());
+        assert!(
+            (n.rotation - 0.375).abs() < 1e-6,
+            "the latch keeps the queen AngleLerp ({})",
+            n.rotation
+        );
+        let mut n2 = head();
+        n2.ai[3] = 7.0; // any non-zero slot re-arms the registration
+        style32_step(&mut n2, &w, &p, &env());
+        assert!(n2.mech_queen_latch, "ai[3] != 0 → mechQueen = whoAmI (:27829)");
     }
 
     /// `:28037-28056`/`:28125-28128` — the queen's charge ×0.75 and the
