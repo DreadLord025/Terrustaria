@@ -57,8 +57,10 @@ enum LzxBlockType {
 }
 
 /// Seekable byte input over a slice. Stands in for C#'s `BinaryReader` over a
-/// `MemoryStream`; reads past the end yield 0 (they only occur on corrupt
-/// data, where the C# tool would throw `EndOfStreamException`).
+/// `MemoryStream`: reads past the end error (`EndOfStreamException`), except
+/// the documented up-to-2-byte overread of the decoder's 16-bit word fetch
+/// (`LzxDecoder.DecompressBlock`'s `position <= endpos + 2` tolerance), which
+/// is zero-padded.
 pub(crate) struct LzxInput<'a> {
     data: &'a [u8],
     pos: usize,
@@ -74,19 +76,36 @@ impl<'a> LzxInput<'a> {
     fn set_position(&mut self, pos: usize) {
         self.pos = pos;
     }
-    fn read_byte(&mut self) -> u8 {
-        let b = self.data.get(self.pos).copied().unwrap_or(0);
-        self.pos = (self.pos + 1).min(self.data.len());
-        b
+    fn read_byte(&mut self) -> Result<u8> {
+        if let Some(&b) = self.data.get(self.pos) {
+            self.pos += 1;
+            return Ok(b);
+        }
+        // Only the documented 2-byte overread (the 16-bit word fetch while
+        // >= 16 bits are already buffered) is tolerated and zero-padded;
+        // anything further is a truncated payload (`BinaryReader` throws).
+        if self.pos < self.data.len().saturating_add(2) {
+            self.pos += 1;
+            return Ok(0);
+        }
+        bail!("LZX input overread past end of payload at {}", self.pos)
     }
     // BinaryReader.Read(buffer, index, count)
-    fn read_into(&mut self, dst: &mut [u8]) {
-        let n = dst.len().min(self.data.len().saturating_sub(self.pos));
-        dst[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-        for b in &mut dst[n..] {
-            *b = 0;
-        }
-        self.pos += n;
+    fn read_into(&mut self, dst: &mut [u8]) -> Result<()> {
+        let end = self
+            .pos
+            .checked_add(dst.len())
+            .ok_or_else(|| anyhow!("LZX input offset overflow at {}", self.pos))?;
+        let src = self.data.get(self.pos..end).ok_or_else(|| {
+            anyhow!(
+                "unexpected end of LZX input: need {} bytes at {}",
+                dst.len(),
+                self.pos
+            )
+        })?;
+        dst.copy_from_slice(src);
+        self.pos = end;
+        Ok(())
     }
 }
 
@@ -112,8 +131,8 @@ impl<'b, 'a> LzxBuffer<'b, 'a> {
             bail!("LzxBuffer.EnsureBits: bad bit count {bit_count}");
         }
         while self.remaining_bits < bit_count {
-            let lo = self.input.read_byte() as u32;
-            let hi = self.input.read_byte() as u32;
+            let lo = self.input.read_byte()? as u32;
+            let hi = self.input.read_byte()? as u32;
             self.bit_buffer |= ((hi << 8) | lo).wrapping_shl((16 - self.remaining_bits) as u32);
             self.remaining_bits += 16;
         }
@@ -140,11 +159,11 @@ impl<'b, 'a> LzxBuffer<'b, 'a> {
         }
     }
     // direct (non-bit) access to the underlying stream, as C# uses `input.*`
-    fn raw_read_byte(&mut self) -> u8 {
+    fn raw_read_byte(&mut self) -> Result<u8> {
         self.input.read_byte()
     }
-    fn raw_read_into(&mut self, dst: &mut [u8]) {
-        self.input.read_into(dst);
+    fn raw_read_into(&mut self, dst: &mut [u8]) -> Result<()> {
+        self.input.read_into(dst)
     }
     fn position(&self) -> usize {
         self.input.position()
@@ -398,18 +417,18 @@ impl LzxDecoder {
         while input.position() < end_position {
             input.set_position(pos);
 
-            let hi = input.read_byte() as i32;
-            let lo = input.read_byte() as i32;
+            let hi = input.read_byte()? as i32;
+            let lo = input.read_byte()? as i32;
             let mut block_size = (hi << 8) | lo;
             // all blocks by default will output 32Kb of data
             let mut frame_size = 0x8000;
             // ... unless this block is special; its header is identified by a 0xFF byte
             if hi == 0xFF {
                 let hi = lo;
-                let lo = input.read_byte() as i32;
+                let lo = input.read_byte()? as i32;
                 frame_size = (hi << 8) | lo;
-                let hi = input.read_byte() as i32;
-                let lo = input.read_byte() as i32;
+                let hi = input.read_byte()? as i32;
+                let lo = input.read_byte()? as i32;
                 block_size = (hi << 8) | lo;
                 pos += 5;
             } else {
@@ -457,7 +476,7 @@ impl LzxDecoder {
                 if self.block_type == LzxBlockType::Uncompressed {
                     // realign bitstream to word
                     if (self.block_length & 1) == 1 {
-                        buffer.raw_read_byte();
+                        buffer.raw_read_byte()?;
                     }
                     buffer.reset();
                 }
@@ -507,9 +526,9 @@ impl LzxDecoder {
                     if buffer.remaining_bits > 16 {
                         buffer.set_position(buffer.position().wrapping_sub(2)); // and align the bitstream!
                     }
-                    r0 = read_u32_raw(&mut buffer) as i32;
-                    r1 = read_u32_raw(&mut buffer) as i32;
-                    r2 = read_u32_raw(&mut buffer) as i32;
+                    r0 = read_u32_raw(&mut buffer)? as i32;
+                    r1 = read_u32_raw(&mut buffer)? as i32;
+                    r2 = read_u32_raw(&mut buffer)? as i32;
                 } else if self.block_type == LzxBlockType::Invalid {
                     bail!("Unknown block type {:?}", self.block_type);
                 }
@@ -552,7 +571,7 @@ impl LzxDecoder {
                             bail!("(input.position() + this_run) > endpos");
                         }
                         let end = (window_posn + this_run) as usize;
-                        buffer.raw_read_into(&mut self.window[window_posn as usize..end]);
+                        buffer.raw_read_into(&mut self.window[window_posn as usize..end])?;
                         window_posn += this_run;
                     }
                     LzxBlockType::Invalid => bail!("Invalid block type: {:?}", self.block_type),
@@ -743,12 +762,12 @@ impl LzxDecoder {
 }
 
 // reads R0/R1/R2 in uncompressed blocks: 4 raw little-endian bytes each
-fn read_u32_raw(buffer: &mut LzxBuffer) -> u32 {
-    let lo = buffer.raw_read_byte() as u32;
-    let ml = buffer.raw_read_byte() as u32;
-    let mh = buffer.raw_read_byte() as u32;
-    let hi = buffer.raw_read_byte() as u32;
-    lo | ml << 8 | mh << 16 | hi << 24
+fn read_u32_raw(buffer: &mut LzxBuffer) -> Result<u32> {
+    let lo = buffer.raw_read_byte()? as u32;
+    let ml = buffer.raw_read_byte()? as u32;
+    let mh = buffer.raw_read_byte()? as u32;
+    let hi = buffer.raw_read_byte()? as u32;
+    Ok(lo | ml << 8 | mh << 16 | hi << 24)
 }
 
 // LzxDecoder.ReadLengths
@@ -797,4 +816,41 @@ fn read_lengths(pre_tree: &mut HuffTable, lens: &mut [u8], first: usize, last: u
         }
     }
     Ok(())
+}
+
+/// AUDIT 3 c2953 (a01-059) — `LzxInput` EOF must error instead of silently
+/// returning 0 / clamping `pos` (truncated XNB payloads decoded to zeros).
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lzx_input_errors_past_the_documented_two_byte_overread() {
+        let mut input = LzxInput::new(&[0x11, 0x22]);
+        assert_eq!(input.read_byte().unwrap(), 0x11);
+        assert_eq!(input.read_byte().unwrap(), 0x22);
+        // The 16-bit word fetch may overread at most two bytes past the end
+        // (`LzxDecoder.DecompressBlock`'s `position <= endpos + 2` tolerance).
+        assert_eq!(input.read_byte().unwrap(), 0);
+        assert_eq!(input.read_byte().unwrap(), 0);
+        assert!(input.read_byte().is_err(), "a third byte past EOF errors");
+    }
+
+    #[test]
+    fn lzx_input_read_into_errors_on_a_short_payload() {
+        let mut input = LzxInput::new(&[0x11, 0x22, 0x33]);
+        let mut ok = [0u8; 3];
+        input.read_into(&mut ok).unwrap();
+        assert_eq!(ok, [0x11, 0x22, 0x33]);
+        let mut short = [0u8; 2];
+        assert!(input.read_into(&mut short).is_err(), "no zero-fill on short read");
+    }
+
+    #[test]
+    fn truncated_block_errors_instead_of_decoding_zeroes() {
+        // A block header claiming 4 bytes of body with none following: the old
+        // zero-padding reader decoded a block of zero bits to Ok; now the
+        // missing input is an error.
+        assert!(decompress(&[0x00, 0x04], 32).is_err());
+    }
 }
