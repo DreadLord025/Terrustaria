@@ -2386,10 +2386,13 @@ fn zombie_arm_death(
 /// The 83/84/179 cursed weapon death (`NPC.cs:87141-87164`, sites
 /// 362-364): the 20x dust-31 burst (velocity Г—2, noGravity вЂ” the post
 /// writes on the returned slot), then THREE gore-61 spawns at
-/// `(pos.X, pos.Y + height/2 - 10)` with velocity
-/// `(Next(-2,3), Next(-2,3))` вЂ” the argument draws X then Y BEFORE each
-/// NewGore вЂ” then the pool's kicks, then the post `velocity *= 0.5`
-/// (the sentinel included), `this.scale` carried.
+/// `(pos.X, pos.Y + height/2 - 10)` with the NewGore kicks, then the post
+/// `velocity *= 0.5` (the sentinel included), `this.scale` carried. The
+/// velocity argument's six `Next(-2,3)` draws (`1.4.6.2 NPC.cs:88294`/
+/// `:88297`/`:88300`) are owned by the g59 dust arm (`npc_death_dust.rs`'s
+/// `83 | 84 | 179` arm, the `world_sim/npcs.rs` keep-one contract); this
+/// lane does not re-consume them (F191 c1191) and spawns the bodies with
+/// the zero base, so only the kicks apply.
 fn cursed_weapon_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -2424,15 +2427,15 @@ fn cursed_weapon_death(
             d.no_gravity = true;
         }
     }
-    // `:87158-87163` — the three gore-61 sparks.
+    // `:87158-87163` (1.4.6.2 `:88294-88302`) — the three gore-61 sparks.
+    // The `Next(-2,3)` velocity argument draws are the g59 dust arm's
+    // (`npc_death_dust.rs`'s `83 | 84 | 179` arm); re-drawing them here
+    // consumed the stream twice (F191 c1191). Zero velocity base, so only
+    // the NewGore kicks apply, then the post `velocity *= 0.5`.
     let anchor = Vec2::new(npc.x, npc.y + half_i(h) - 10.0);
     let s = npc.scale;
     for _ in 0..3 {
-        // The velocity argument: Next(-2,3) X then Next(-2,3) Y, BEFORE
-        // the NewGore's own kicks.
-        let vx = rng.next_range(-2, 3) as f32;
-        let vy = rng.next_range(-2, 3) as f32;
-        let idx = gore.new_gore(rng, world, anchor, Vec2::new(vx, vy), 61, s);
+        let idx = gore.new_gore(rng, world, anchor, Vec2::ZERO, 61, s);
         gore.slot_mut(idx).velocity *= 0.5;
     }
 }
@@ -8848,11 +8851,13 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the bald zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:87158-87163` вЂ” the cursed weapon's three gore-61 sparks:
-    /// the velocity argument draws Next(-2,3) X then Y BEFORE each
-    /// NewGore, the pool's kicks follow, then the post velocity Г—0.5;
-    /// the 20x dust-31 census runs first (the Г—2/noGravity post writes
-    /// draw nothing).
+    /// 1.4.6.2 `NPC.cs:88294-88302` — the cursed weapon's three gore-61
+    /// sparks: the velocity argument's `Next(-2,3)` X/Y pairs
+    /// (`:88294`/`:88297`/`:88300`) are owned by the g59 dust arm
+    /// (`npc_death_dust.rs`'s `83 | 84 | 179` arm), so this lane draws
+    /// only the NewGore kicks and applies the post `velocity *= 0.5`
+    /// (zero base). The 20x dust-31 census runs first (gated off here —
+    /// the dust lane owns it).
     #[test]
     fn w4_f5d_the_cursed_weapon_sparks_draw_the_velocity_arguments() {
         let w = air();
@@ -8874,14 +8879,13 @@ mod tests {
                 twin_dust(&mut twin, 30, 30);
             }
             for i in 0..3 {
-                let vx = twin.next_range(-2, 3) as f32;
-                let vy = twin.next_range(-2, 3) as f32;
                 let ky = twin.next_range(10, 31) as f32 * 0.1;
                 let kx = twin.next_range(-20, 21) as f32 * 0.1;
-                // The post Г—0.5 applies to the WHOLE velocity (argument
-                // + kicks).
-                assert_eq!(gore.slot(i).velocity.x, (vx + kx) * 0.5);
-                assert_eq!(gore.slot(i).velocity.y, (vy - ky) * 0.5);
+                // The post Г—0.5 applies to the WHOLE velocity (zero base
+                // + the kicks); the six Next(-2,3) argument draws are not
+                // re-consumed here (the g59 arm paid them once).
+                assert_eq!(gore.slot(i).velocity.x, kx * 0.5);
+                assert_eq!(gore.slot(i).velocity.y, (0.0 - ky) * 0.5);
             }
             assert_eq!(rng.peek(), twin.peek(), "weapon {kind} mirrors the C# draws");
         }

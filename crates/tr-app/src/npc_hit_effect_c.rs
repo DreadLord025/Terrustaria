@@ -181,7 +181,7 @@
 //! See docs/ANALYSIS.md "The NPC HitEffect gore table (W4-f10, wave C)".
 #![allow(dead_code)] // wiring deferred (code-only mode) — the strike-path claim is the follow-up round
 
-use crate::npc::Npc;
+use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
 use tr_core::gore::GorePool;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -3677,6 +3677,20 @@ pub fn hit_effect_c(
     world: &World,
 ) -> HitEffectOutcomeC {
     let mut outcome = HitEffectOutcomeC::default();
+    // F191 c1189/c1190 — the port's `cs_id()` bestiary fallback folds
+    // Sharkron2 (373) onto DukeFishron (370) and the Golem parts onto the
+    // body 245; the C# `HitEffect` arms key on the true vanilla `NPC.type`
+    // (`NPC.cs:85317-85339` 372/373; `:86059-86114` 245-249). Restore the
+    // folded kinds' vanilla types for this dispatch (the `npc_lights_b::
+    // cs_type` shape).
+    let npc_type = match npc.kind {
+        NpcKind::Sharkron2 => 373,
+        NpcKind::GolemHead => 246,
+        NpcKind::GolemFistLeft => 247,
+        NpcKind::GolemFistRight => 248,
+        NpcKind::GolemHeadFree => 249,
+        _ => npc_type,
+    };
     // `:82172-82218` — the 551 Betsy arm; this module owns the FLIPPED
     // (`spriteDirection == -1`) death branch only (the non-flipped branch
     // is wave B's).
@@ -3932,9 +3946,12 @@ pub fn hit_effect_c(
         cultist_dragon_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:84207-84228` — the 372/373 Sharkron arm (sites 425-428).
-    if (npc_type == 372 || npc_type == 373) && npc.hp <= 0 {
-        sharkron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
-    }
+    // F191 c1189 — OWNED by `world_sim/npcs.rs::style74_death_feed`
+    // (a04-s121-4, the same C# arm: the 75 dust then the 4 gores). The
+    // 388/418 precedent above: dispatching here too would double every
+    // gore. The `Sharkron2 => 373` normalization above keeps its folded
+    // cs_id 370 from falling into the 370 Duke Fishron arm below; the
+    // `sharkron_death` helper stays for its direct-gore witness.
     // `:84258-84280` — the 370 Duke Fishron arm (sites 429-434).
     if npc_type == 370 && npc.hp <= 0 {
         duke_fishron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
@@ -4033,7 +4050,9 @@ pub fn hit_effect_c(
     // `:84944-84999` — the 245-249 Golem family arm. The 245 body (sites
     // 526-538), the 249 free head (sites 539-545) and the 247/248 fists
     // (sites 546-548) spawn gores; the 246 head spawns a 249 (the roster
-    // seam, no gore — the wiring wave's).
+    // seam in `world_sim/npcs.rs`'s GolemHead death case — no dust, no
+    // gore here, `NPC.cs:86068-86073`). The vanilla types arrive from the
+    // `npc_type` normalization at the head of this function.
     if npc.hp <= 0 {
         if npc_type == 245 {
             golem_body_random_gores(npc, dust, dust_ctx, gore, rng, world, hit_direction);
@@ -6526,5 +6545,71 @@ mod tests {
         n3.hp = 50;
         hit_effect_c(&mut n3, 551, 1.0, 10.0, &mut gore3, &mut dust3, &ctx(), &mut rng, &w);
         assert_eq!(gore3.slots().iter().filter(|g| g.active).count(), 0);
+    }
+
+    /// F191 c1189 — `NPC.cs:85317-85339` (372/373) vs `:85369-85390`
+    /// (370): the Sharkron pair's death arm is owned by
+    /// `world_sim/npcs.rs::style74_death_feed` (the 388/418 precedent);
+    /// `hit_effect_c` must not re-spawn the four gores, and Sharkron2's
+    /// folded cs_id 370 must not fall into the Duke Fishron six-gore arm.
+    #[test]
+    fn f191_the_sharkron_pair_is_owned_by_the_style74_feed() {
+        let w = air();
+        for kind in [NpcKind::Sharkron, NpcKind::Sharkron2] {
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.hp = 0;
+            n.scale = 1.0;
+            let ty = kind.cs_id() as i32;
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(401);
+            hit_effect_c(&mut n, ty, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert_eq!(
+                gore.slots().iter().filter(|g| g.active).count(),
+                0,
+                "the style74 feed owns the 372/373 gores ({kind:?})"
+            );
+            assert_eq!(
+                dust.slots().iter().filter(|d| d.active).count(),
+                0,
+                "the dust lanes own the 75-dust burst ({kind:?})"
+            );
+        }
+    }
+
+    /// F191 c1190 — `NPC.cs:86059-86114`: the 245-249 Golem arm keys on
+    /// the true vanilla type (the port's `cs_id()` folds every part onto
+    /// 245). 246 spawns no dust/gore (the 249 spawn is the roster seam);
+    /// 249/247/248 keep their own arms; only 245 is the 13-gore body.
+    #[test]
+    fn f191_the_golem_parts_use_their_true_vanilla_types() {
+        let w = air();
+        let cases: [(NpcKind, usize, usize, &[i32]); 5] = [
+            (NpcKind::Golem, 13, 50, &[368, 370, 368, 370, 368, 370]),
+            (NpcKind::GolemHead, 0, 0, &[]),
+            (NpcKind::GolemHeadFree, 7, 50, &[368, 370, 368, 370]),
+            (NpcKind::GolemFistLeft, 3, 50, &[369, 371, 370]),
+            (NpcKind::GolemFistRight, 3, 50, &[369, 371, 370]),
+        ];
+        for (kind, want_gores, want_dust, prefix) in cases {
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.hp = 0;
+            n.scale = 1.0;
+            let ty = kind.cs_id() as i32;
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(409);
+            hit_effect_c(&mut n, ty, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            let gores: Vec<i32> = gore
+                .slots()
+                .iter()
+                .filter(|g| g.active)
+                .map(|g| g.gore_type)
+                .collect();
+            assert_eq!(gores.len(), want_gores, "{kind:?}");
+            assert_eq!(&gores[..prefix.len()], prefix, "{kind:?}");
+            let dust_n = dust.slots().iter().filter(|d| d.active).count();
+            assert_eq!(dust_n, want_dust, "{kind:?}");
+        }
     }
 }
