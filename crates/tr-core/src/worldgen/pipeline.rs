@@ -512,12 +512,13 @@ pub(crate) struct GenVars {
     pub(crate) reset_surface: Option<super::bg_rolls::BackgroundStyles>,
     pub(crate) reset_moon: Option<u8>,
     /// The threaded Micro Biomes Rng: the C# runs the whole Micro Biomes
-    /// pass (`WorldGen.cs:20901-21245`) on one `genRand`, so the port threads
+    /// pass (`WorldGen.cs:20901-21421`) on one `genRand`, so the port threads
     /// a single `pass_rng()` instance through the six split steps
     /// (dead man's chests, thin ice, sword shrines, campsites, mining
-    /// explosives, mahogany trees) instead of replaying the stream per step.
-    /// `None` until the first Micro Biomes step runs; each step takes it and
-    /// stores it back advanced.
+    /// explosives, mahogany trees — whose adapter ends with the pass's
+    /// long/standard track runs and lava-trap sweep) instead of replaying the
+    /// stream per step. `None` until the first Micro Biomes step runs; each
+    /// step takes it and stores it back advanced.
     pub(crate) micro_biomes_rng: Option<super::Rng>,
     /// `GenVars.boulderPetsPlaced` (`GenVars.cs`, reset 0 at
     /// `WorldGen.cs:8323`) — the Traps pass's pet-boulder budget counter:
@@ -2151,14 +2152,17 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // `pass_rng()`.
     step!("dye plants", "Dye Plants", step_dye_plants),
     step!("surface flora", "Weeds", step_surface_flora),
-    // The vanilla Micro Biomes slot (`WorldGen.cs:20901-21245`): the six
-    // micro-biome blocks run AFTER the cave-walls pass (`:17711`) — its
-    // `Spread.Wall` sweep would otherwise wipe the mahogany wall-78
-    // interiors — and after the vegetation family, immediately before
-    // Settle Liquids Part 2 (`:21246`). The internal order keeps the C#'s:
+    // The Micro Biomes slot (`WorldGen.cs:20901-21421`): the six
+    // micro-biome blocks — plus the pass's post-mahogany tail (the long /
+    // standard `TrackGenerator` runs and the `placeLavaTrap` sweep, executed
+    // at the end of `step_mahogany_trees`) — run AFTER the cave-walls pass
+    // (`:17711`) — its `Spread.Wall` sweep would otherwise wipe the mahogany
+    // wall-78 interiors — and after the vegetation family, immediately before
+    // Settle Liquids Part 2 (`:21423`). The internal order keeps the C#'s:
     // dead-man's chests (`:20916`), thin ice (`:20941`), sword shrines
-    // (`:20979`), campsites (`:21031`), mining explosives (`:21066`) and the
-    // mahogany block (`:21105`) — pipeline-2010 restored the shrines-before-
+    // (`:20979`), campsites (`:21031`), mining explosives (`:21066`), the
+    // mahogany block (`:21105`), then the tracks (`:21302-21379`) and the
+    // lava traps (`:21381-21415`) — pipeline-2010 restored the shrines-before-
     // campsites pair (pipeline-4247's threaded stream needs it: the C# block
     // order sets the draw words each later site consumes).
     step!("dead man's chests", "Micro Biomes", step_dead_mans_chests),
@@ -5042,7 +5046,7 @@ fn step_mahogany_trees(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
@@ -5073,7 +5077,1079 @@ fn step_mahogany_trees(
         &mut gv.jungle_chest_cycle,
         streams.chest_stock.as_deref_mut(),
     );
+    // `WorldGen.cs:21298-21420`: the Micro Biomes pass continues after the
+    // mahogany block on the SAME `genRand` — the long/standard
+    // `TrackGenerator` runs (`:21302-21379`) and the `placeLavaTrap` sweep
+    // (`:21381-21415`). a19-130. The pass-head `Main.tileSolid[229] = true`
+    // (`:21076`) and the getGood `Main.tileSolid[56] = true` (`:21074`) hold
+    // in the port through the static `TILE_SOLID` table (both bits are on at
+    // boot; C#'s Piles `tileSolid[229] = false` is restored by BeeLarva at
+    // `:21039`, and the getGood end toggle `Main.tileSolid[56] = false` at
+    // `:21419` is immediately restored by the next pass
+    // `SettleLiquidsPart2AndNotTheBees` at `:21427-21430`), so the window
+    // needs no dynamic table poke.
+    run_micro_tracks_and_lava_traps(world, gv, opts, &pass_config, &mut rng);
     gv.micro_biomes_rng = Some(rng);
+}
+
+// --- Micro Biomes tail: TrackGenerator + placeLavaTrap (a19-130) ------------
+
+/// `TrackGenerator` constants (`TrackGenerator.cs:44-57`).
+const TRACK_INVALID_WALLS: [u16; 20] = [
+    7, 94, 95, 8, 98, 99, 9, 96, 97, 3, 83, 68, 62, 78, 87, 86, 42, 74, 27, 149,
+];
+const TRACK_INVALID_TILES: [i32; 42] = [
+    383, 384, 15, 304, 30, 321, 245, 246, 240, 241, 242, 16, 34, 158, 377, 94, 10, 19, 86, 219,
+    484, 190, 664, 665, 41, 43, 44, 226, 237, 711, 712, 713, 714, 715, 716, 379, 314, 141,
+    411, 21, 467, 88,
+];
+
+const TRACK_SLOPE_UP: i8 = -1;
+const TRACK_SLOPE_STRAIGHT: i8 = 0;
+const TRACK_SLOPE_DOWN: i8 = 1;
+const TRACK_MODE_NORMAL: u8 = 0;
+const TRACK_MODE_TUNNEL: u8 = 1;
+
+/// `TrackGenerator.TrackPlacementState` (`TrackGenerator.cs:12-17`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrackPlacementState {
+    Available,
+    Obstructed,
+    Invalid,
+}
+
+/// `TrackGenerator.TrackHistory` (`TrackGenerator.cs:33-42`).
+#[derive(Clone, Copy, Default)]
+struct TrackHistory {
+    x: i16,
+    y: i16,
+    slope: i8,
+    mode: u8,
+}
+
+/// `WorldGen.TrackGenerator` (`TrackGenerator.cs:10-485`) — the Micro Biomes
+/// long/standard track carver. One instance serves both count loops (the C#
+/// `new TrackGenerator()` at `WorldGen.cs:21302`), so `player_height` and
+/// the history arrays persist across `Place` calls.
+struct TrackGenerator {
+    history: [TrackHistory; 4096],
+    rewrite_history: [TrackHistory; 25],
+    x_direction: i32,
+    length: i32,
+    player_height: i32,
+}
+
+impl TrackGenerator {
+    fn new() -> TrackGenerator {
+        TrackGenerator {
+            history: [TrackHistory::default(); 4096],
+            rewrite_history: [TrackHistory::default(); 25],
+            x_direction: 0,
+            length: 0,
+            player_height: 6,
+        }
+    }
+
+    /// `TrackGenerator.Place` (`TrackGenerator.cs:69-82`).
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &mut self,
+        world: &mut World,
+        gv: &GenVars,
+        opts: &GenOptions,
+        rng: &mut Rng,
+        origin: (i32, i32),
+        min_length: i32,
+        max_length: i32,
+    ) -> bool {
+        let Some(origin) = track_find_suitable_origin(world, gv, opts, origin) else {
+            return false;
+        };
+        self.create_track_start(origin, world.width);
+        if !self.find_path(world, gv, opts, min_length, max_length) {
+            return false;
+        }
+        self.place_path(world, rng);
+        true
+    }
+
+    /// `CreateTrackStart` (`TrackGenerator.cs:165-173`).
+    fn create_track_start(&mut self, origin: (i32, i32), width: i32) {
+        self.x_direction = if origin.0 <= width / 2 { 1 } else { -1 };
+        self.length = 1;
+        for i in 0..self.history.len() {
+            self.history[i] = TrackHistory {
+                x: (origin.0 + i as i32 * self.x_direction) as i16,
+                y: (origin.1 + i as i32) as i16,
+                slope: TRACK_SLOPE_DOWN,
+                mode: TRACK_MODE_NORMAL,
+            };
+        }
+    }
+
+    /// `FindPath` (`TrackGenerator.cs:175-210`).
+    fn find_path(
+        &mut self,
+        world: &World,
+        gv: &GenVars,
+        opts: &GenOptions,
+        min_length: i32,
+        max_length: i32,
+    ) -> bool {
+        let mut length = self.length;
+        while self.length < self.history.len() as i32 - 100 {
+            let prev_slope = self.history[(self.length - 1) as usize].slope;
+            let slope = if prev_slope != TRACK_SLOPE_UP {
+                TRACK_SLOPE_DOWN
+            } else {
+                TRACK_SLOPE_STRAIGHT
+            };
+            self.append_to_history(slope, TRACK_MODE_NORMAL);
+            let state = self.try_rewrite_history_to_avoid_tiles(world, gv, opts);
+            if state == TrackPlacementState::Invalid {
+                break;
+            }
+            length = self.length;
+            let mut state2 = state;
+            while state2 != TrackPlacementState::Available {
+                state2 = self.create_tunnel(world, gv, opts);
+                if state2 == TrackPlacementState::Invalid {
+                    break;
+                }
+                length = self.length;
+            }
+            if self.length >= max_length {
+                break;
+            }
+        }
+        self.length = max_length.min(length);
+        if self.length < min_length {
+            return false;
+        }
+        self.smooth_track();
+        self.get_history_segment_placement_state(world, gv, opts, 0, self.length)
+            != TrackPlacementState::Invalid
+    }
+
+    /// `CreateTunnel` (`TrackGenerator.cs:212-256`).
+    fn create_tunnel(
+        &mut self,
+        world: &World,
+        gv: &GenVars,
+        opts: &GenOptions,
+    ) -> TrackPlacementState {
+        let mut track_slope = TRACK_SLOPE_STRAIGHT;
+        let mut num = 10;
+        let mut state = TrackPlacementState::Invalid;
+        let last = self.history[(self.length - 1) as usize];
+        let x = last.x as i32;
+        let y = last.y as i32;
+        for slope2 in [TRACK_SLOPE_UP, TRACK_SLOPE_STRAIGHT, TRACK_SLOPE_DOWN] {
+            let mut state2 = TrackPlacementState::Invalid;
+            let mut i = 1;
+            while i < num {
+                state2 = track_calculate_state_for_location(
+                    world,
+                    gv,
+                    opts,
+                    x + i * self.x_direction,
+                    y + i * slope2 as i32,
+                );
+                match state2 {
+                    TrackPlacementState::Obstructed => {
+                        i += 1;
+                        continue;
+                    }
+                    TrackPlacementState::Invalid => break,
+                    TrackPlacementState::Available => {
+                        track_slope = slope2;
+                        num = i;
+                        state = state2;
+                        break;
+                    }
+                }
+            }
+            if state != TrackPlacementState::Available
+                && state2 == TrackPlacementState::Obstructed
+                && (state != TrackPlacementState::Obstructed
+                    || track_slope != TRACK_SLOPE_STRAIGHT)
+            {
+                track_slope = slope2;
+                num = 10;
+                state = state2;
+            }
+        }
+        if self.length > 0
+            && !track_can_slopes_touch(self.history[(self.length - 1) as usize].slope, track_slope)
+        {
+            self.rewrite_slope_direction(self.length - 1, TRACK_SLOPE_STRAIGHT);
+        }
+        self.history[(self.length - 1) as usize].mode = TRACK_MODE_TUNNEL;
+        for _ in 1..num {
+            self.append_to_history(track_slope, TRACK_MODE_TUNNEL);
+        }
+        state
+    }
+
+    /// `AppendToHistory` (`TrackGenerator.cs:258-263`).
+    fn append_to_history(&mut self, slope: i8, mode: u8) {
+        let prev = self.history[(self.length - 1) as usize];
+        let x = (prev.x as i32 + self.x_direction) as i16;
+        let y = (prev.y as i32 + slope as i32) as i16;
+        self.history[self.length as usize] = TrackHistory { x, y, slope, mode };
+        self.length += 1;
+    }
+
+    /// `TryRewriteHistoryToAvoidTiles` (`TrackGenerator.cs:265-308`).
+    fn try_rewrite_history_to_avoid_tiles(
+        &mut self,
+        world: &World,
+        gv: &GenVars,
+        opts: &GenOptions,
+    ) -> TrackPlacementState {
+        let mut num = self.length - 1;
+        let num2 = self.length.min(self.rewrite_history.len() as i32);
+        for i in 0..num2 {
+            self.rewrite_history[i as usize] = self.history[(num - i) as usize];
+        }
+        while num >= self.length - num2 {
+            if self.history[num as usize].slope == TRACK_SLOPE_DOWN {
+                let state = self.get_history_segment_placement_state(
+                    world,
+                    gv,
+                    opts,
+                    num,
+                    self.length - num,
+                );
+                if state == TrackPlacementState::Available {
+                    return state;
+                }
+                self.rewrite_slope_direction(num, TRACK_SLOPE_STRAIGHT);
+            }
+            num -= 1;
+        }
+        if self.get_history_segment_placement_state(
+            world,
+            gv,
+            opts,
+            num + 1,
+            self.length - (num + 1),
+        ) == TrackPlacementState::Available
+        {
+            return TrackPlacementState::Available;
+        }
+        num = self.length - 1;
+        while num >= self.length - num2 + 1 {
+            if self.history[num as usize].slope == TRACK_SLOPE_STRAIGHT {
+                let state2 = self.get_history_segment_placement_state(
+                    world,
+                    gv,
+                    opts,
+                    self.length - num2,
+                    num2,
+                );
+                if state2 == TrackPlacementState::Available {
+                    return state2;
+                }
+                self.rewrite_slope_direction(num, TRACK_SLOPE_UP);
+            }
+            num -= 1;
+        }
+        for j in 0..num2 {
+            self.history[(self.length - 1 - j) as usize] = self.rewrite_history[j as usize];
+        }
+        self.rewrite_slope_direction(self.length - 1, TRACK_SLOPE_STRAIGHT);
+        self.get_history_segment_placement_state(
+            world,
+            gv,
+            opts,
+            num + 1,
+            self.length - (num + 1),
+        )
+    }
+
+    /// `RewriteSlopeDirection` (`TrackGenerator.cs:310-318`).
+    fn rewrite_slope_direction(&mut self, index: i32, slope: i8) {
+        let num = slope as i32 - self.history[index as usize].slope as i32;
+        self.history[index as usize].slope = slope;
+        for i in index..self.length {
+            self.history[i as usize].y = self.history[i as usize].y.wrapping_add(num as i16);
+        }
+    }
+
+    /// `GetHistorySegmentPlacementState` (`TrackGenerator.cs:320-339`).
+    fn get_history_segment_placement_state(
+        &self,
+        world: &World,
+        gv: &GenVars,
+        opts: &GenOptions,
+        start_index: i32,
+        length: i32,
+    ) -> TrackPlacementState {
+        let mut result = TrackPlacementState::Available;
+        for i in start_index..(start_index + length) {
+            let h = self.history[i as usize];
+            let state =
+                track_calculate_state_for_location(world, gv, opts, h.x as i32, h.y as i32);
+            match state {
+                TrackPlacementState::Invalid => return state,
+                TrackPlacementState::Obstructed => {
+                    if h.mode != TRACK_MODE_TUNNEL {
+                        result = state;
+                    }
+                }
+                TrackPlacementState::Available => {}
+            }
+        }
+        result
+    }
+
+    /// `SmoothTrack` (`TrackGenerator.cs:341-372`).
+    fn smooth_track(&mut self) {
+        let mut num = self.length - 1;
+        let mut flag = false;
+        let mut num2 = self.length - 1;
+        while num2 >= 0 {
+            if flag {
+                num = (num2 + 15).min(num);
+                if self.history[num2 as usize].y >= self.history[num as usize].y {
+                    let mut i = num2 + 1;
+                    while i < self.history.len() as i32
+                        && self.history[i as usize].y > self.history[num2 as usize].y
+                    {
+                        self.history[i as usize].y = self.history[num2 as usize].y;
+                        self.history[i as usize].slope = TRACK_SLOPE_STRAIGHT;
+                        i += 1;
+                    }
+                    if self.history[num2 as usize].y == self.history[num as usize].y {
+                        flag = false;
+                    }
+                }
+            } else if self.history[num2 as usize].y > self.history[num as usize].y {
+                flag = true;
+            } else {
+                num = num2;
+            }
+            num2 -= 1;
+        }
+    }
+
+    /// `PlacePath` (`TrackGenerator.cs:84-163`).
+    fn place_path(&mut self, world: &mut World, rng: &mut Rng) {
+        let mut array = vec![false; self.length as usize];
+        for i in 0..self.length {
+            if rng.range(0, 7) == 0 {
+                self.player_height = rng.range(5, 9);
+            }
+            let h = self.history[i as usize];
+            let hx = h.x as i32;
+            let hy = h.y as i32;
+            for j in 0..self.player_height {
+                for dy in [-1, 0, 1] {
+                    if let Some(t) = world.tile_mut(hx, hy - j + dy) {
+                        if t.wall == 244 {
+                            t.wall = 0;
+                        }
+                    }
+                }
+                if world
+                    .tile(hx, hy - j)
+                    .is_some_and(|t| t.active() && t.kind == 135)
+                {
+                    array[i as usize] = true;
+                }
+                if world.tile(hx, hy - j).map(|t| t.kind) != Some(379) {
+                    // `WorldGen.KillTile(..., noItem: true)` during generation:
+                    // the port's generation strip (the framing cascade rides
+                    // the explicit `WorldUtils.TileFrame` calls below).
+                    super::dungeon_room_content::kill_tile_gen(world, hx, hy - j);
+                }
+            }
+        }
+        for k in 0..self.length {
+            if rng.range(0, 7) == 0 {
+                self.player_height = rng.range(5, 9);
+            }
+            let h = self.history[k as usize];
+            let hx = h.x as i32;
+            let hy = h.y as i32;
+            super::biomes::tile_smooth_slope(world, hx, hy + 1);
+            let keep_top = world
+                .tile(hx, hy - self.player_height)
+                .is_some_and(|t| t.active() && t.kind == 379);
+            if !keep_top {
+                super::biomes::tile_smooth_slope(world, hx, hy - self.player_height);
+            }
+            let wire1 = world.wires.get(hx, hy, crate::wiring::WireColor::Red);
+            let wire2 = world.wires.get(hx, hy, crate::wiring::WireColor::Blue);
+            let wire3 = world.wires.get(hx, hy, crate::wiring::WireColor::Green);
+            let wire4 = world.wires.get(hx, hy, crate::wiring::WireColor::Yellow);
+            if array[k as usize]
+                && k < self.length
+                && k > 0
+                && self.history[(k - 1) as usize].y == h.y
+                && self.history[(k + 1) as usize].y == h.y
+            {
+                track_clear_everything(world, hx, hy);
+                // `PlaceTile(x, y, 314, mute: false, forced: true, -1, 1)`
+                // (`WorldGen.cs:60828-60830` → `Minecart.PlaceTrack` style 1:
+                // the pressure-plate front frame `_firstPressureFrame` 20).
+                track_place_pressure_rail(world, hx, hy);
+            } else {
+                track_reset_to_type(world, hx, hy, 314);
+            }
+            world.wires.set(hx, hy, crate::wiring::WireColor::Red, wire1);
+            world.wires.set(hx, hy, crate::wiring::WireColor::Blue, wire2);
+            world.wires.set(hx, hy, crate::wiring::WireColor::Green, wire3);
+            world.wires.set(hx, hy, crate::wiring::WireColor::Yellow, wire4);
+            if k == 0 {
+                continue;
+            }
+            let prev = self.history[(k - 1) as usize];
+            for l in 0..8 {
+                track_world_utils_tile_frame(world, prev.x as i32, prev.y as i32 - l);
+            }
+            if k == self.length - 1 {
+                for m in 0..self.player_height {
+                    track_world_utils_tile_frame(world, hx, hy - m);
+                }
+            }
+        }
+    }
+}
+
+/// `CanSlopesTouch` (`TrackGenerator.cs:374-381`).
+fn track_can_slopes_touch(left_slope: i8, right_slope: i8) -> bool {
+    if left_slope != right_slope && left_slope != TRACK_SLOPE_STRAIGHT {
+        right_slope == TRACK_SLOPE_STRAIGHT
+    } else {
+        true
+    }
+}
+
+/// `FindSuitableOrigin` (`TrackGenerator.cs:383-396`).
+fn track_find_suitable_origin(
+    world: &World,
+    gv: &GenVars,
+    opts: &GenOptions,
+    mut origin: (i32, i32),
+) -> Option<(i32, i32)> {
+    loop {
+        let state = track_calculate_state_for_location(world, gv, opts, origin.0, origin.1);
+        if state == TrackPlacementState::Obstructed {
+            break;
+        }
+        origin.1 += 1;
+        if state == TrackPlacementState::Invalid {
+            return None;
+        }
+    }
+    origin.1 -= 1;
+    (track_calculate_state_for_location(world, gv, opts, origin.0, origin.1)
+        == TrackPlacementState::Available)
+        .then_some(origin)
+}
+
+/// `CalculateStateForLocation` (`TrackGenerator.cs:398-426`).
+fn track_calculate_state_for_location(
+    world: &World,
+    gv: &GenVars,
+    opts: &GenOptions,
+    x: i32,
+    y: i32,
+) -> TrackPlacementState {
+    for i in 0..6 {
+        if track_is_location_invalid(world, gv, opts, x, y - i) {
+            return TrackPlacementState::Invalid;
+        }
+    }
+    for j in 0..6 {
+        if track_is_minecart_track(world, x, y + j) {
+            return TrackPlacementState::Invalid;
+        }
+    }
+    for k in 0..6 {
+        if super::mini_biomes::solid_tile(world, x, y - k) {
+            return TrackPlacementState::Obstructed;
+        }
+    }
+    if track_is_tile_nearby(world, x, y, 314, 30) {
+        return TrackPlacementState::Invalid;
+    }
+    TrackPlacementState::Available
+}
+
+/// `IsMinecartTrack` (`TrackGenerator.cs:428-435`).
+fn track_is_minecart_track(world: &World, x: i32, y: i32) -> bool {
+    world
+        .tile(x, y)
+        .is_some_and(|t| t.active() && t.kind == 314)
+}
+
+/// `IsTileNearby` (`WorldGen.cs:8810-8832`) with the default stride 1.
+fn track_is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
+    for i in (x - distance)..=(x + distance) {
+        for j in (y - distance)..=(y + distance) {
+            if world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && t.kind == kind)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `IsLocationInvalid` (`TrackGenerator.cs:437-479`).
+fn track_is_location_invalid(
+    world: &World,
+    gv: &GenVars,
+    opts: &GenOptions,
+    x: i32,
+    y: i32,
+) -> bool {
+    let not_the_bees = opts
+        .flags
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let layers = gv.layers();
+    if y > world.height - 200
+        || x < 5
+        || y < layers.world_surface as i32
+        || x > world.width - 5
+    {
+        return true;
+    }
+    let (sx, sy) = gv.shimmer_position.unwrap_or((0, 0));
+    if (x - sx).abs() < 150 / 2 && (y - sy).abs() < 150 / 2 {
+        return true;
+    }
+    if crate::scene::ocean_depths(layers.world_surface, layers.rock_layer, x, world.width, y) {
+        return true;
+    }
+    if micro_in_any_potential_dungeon_bounds(gv, opts, x, y) {
+        return true;
+    }
+    let Some(tile) = world.tile(x, y) else {
+        return true;
+    };
+    let wall = tile.wall;
+    if TRACK_INVALID_WALLS.contains(&wall) && (!not_the_bees || wall != 108) {
+        return true;
+    }
+    let kind = if tile.active() { tile.kind as i32 } else { -1 };
+    if TRACK_INVALID_TILES.contains(&kind) {
+        return true;
+    }
+    for k in -1..=1 {
+        if let Some(nt) = world.tile(x + k, y) {
+            if nt.active()
+                && (nt.kind == 314 || !td::SET_GENERAL_PLACEMENT_TILES.has(nt.kind))
+                && (!not_the_bees || nt.kind != 225)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs`) for
+/// the `dualDungeons`-gated checks: the outer potential rects of both
+/// dungeons (`GenVars.dungeonGenVars`).
+fn micro_in_any_potential_dungeon_bounds(
+    gv: &GenVars,
+    opts: &GenOptions,
+    x: i32,
+    y: i32,
+) -> bool {
+    if !opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+    {
+        return false;
+    }
+    let Some(setup) = gv.dual_dungeons.as_ref() else {
+        return false;
+    };
+    setup.dungeons.iter().any(|d| d.outer.contains(x, y))
+}
+
+/// `WorldGen.RandomWorldPoint(top, right, bottom, left)`
+/// (`WorldGen.cs:27386-27389`): x then y, `Next(left, maxX-right)` then
+/// `Next(top, maxY-bottom)`.
+fn track_random_world_point(
+    rng: &mut Rng,
+    world: &World,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    left: i32,
+) -> (i32, i32) {
+    let x = rng.range(left, world.width - right);
+    let y = rng.range(top, world.height - bottom);
+    (x, y)
+}
+
+/// `WorldGenRange.ScaledMinimum`/`ScaledMaximum` (`WorldGenRange.cs:27-56`),
+/// using the C# `(int)` truncation of `scale * value`.
+fn track_scaled_range(
+    range: &super::config::WorldGenRange,
+    width: i32,
+    height: i32,
+) -> (i32, i32) {
+    use super::config::ScalingMode;
+    let num = match range.scale {
+        ScalingMode::None => 1.0,
+        ScalingMode::WorldArea => (width as f64 * height as f64) / 5040000.0,
+        ScalingMode::WorldWidth => width as f64 / 4200.0,
+    };
+    (
+        (num * range.min as f64) as i32,
+        (num * range.max as f64) as i32,
+    )
+}
+
+/// The Micro Biomes pass tail (`WorldGen.cs:21298-21420`): the long and
+/// standard `TrackGenerator` loops followed by the `placeLavaTrap` sweep, on
+/// the caller's threaded `.micro_biomes_rng` stream.
+fn run_micro_tracks_and_lava_traps(
+    world: &mut World,
+    gv: &GenVars,
+    opts: &GenOptions,
+    pass_config: &ConfigSection,
+    rng: &mut Rng,
+) {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags as F};
+    let error_world = opts.micro_flags.contains(M::ERROR_WORLD);
+    let dual = opts.micro_flags.contains(M::DUAL_DUNGEONS);
+    let width = world.width;
+    let height = world.height;
+    let surface_i = gv.layers().world_surface as i32;
+    // Sub-vanilla guard: `RandomWorldPoint`'s y band `Next(surface,
+    // height - 200)` inverts on test worlds below the real minimum; skip the
+    // tail before any draw (the `pass_mahogany_trees` collapsed-band idiom).
+    if width <= 20 || height - 200 < surface_i {
+        return;
+    }
+    let mut tracks = TrackGenerator::new();
+    // --- long tracks (`WorldGen.cs:21302-21340`) ---------------------------
+    let long_len = pass_config
+        .get_range("LongTrackLength")
+        .map(|r| track_scaled_range(&r, width, height))
+        .unwrap_or((0, 0));
+    let mut num24 = pass_config
+        .get_range("LongTrackCount")
+        .map(|r| r.get_random(rng, width, height))
+        .unwrap_or(0);
+    let mut num25 = width / 2;
+    if error_world {
+        num25 /= 2;
+    }
+    if dual {
+        num24 /= 2;
+    }
+    let mut num26 = 0;
+    let mut num27 = 0;
+    while num27 < num24 {
+        let (ox, oy) = track_random_world_point(rng, world, surface_i, 10, 200, 10);
+        let flag5 = !micro_in_any_potential_dungeon_bounds(gv, opts, ox, oy);
+        if flag5 && tracks.place(world, gv, opts, rng, (ox, oy), long_len.0, long_len.1) {
+            num27 += 1;
+            num26 = 0;
+        } else {
+            num26 += 1;
+            if num26 > num25 {
+                num27 += 1;
+                num26 = 0;
+            }
+        }
+    }
+    // --- standard tracks (`WorldGen.cs:21341-21379`) -----------------------
+    let standard_len = pass_config
+        .get_range("StandardTrackLength")
+        .map(|r| track_scaled_range(&r, width, height))
+        .unwrap_or((0, 0));
+    num24 = pass_config
+        .get_range("StandardTrackCount")
+        .map(|r| r.get_random(rng, width, height))
+        .unwrap_or(0);
+    num26 = 0;
+    if error_world {
+        num24 = (num24 as f64 * 1.5) as i32;
+    }
+    if dual {
+        num24 /= 2;
+    }
+    let mut num29 = 0;
+    while num29 < num24 {
+        let (ox, oy) = track_random_world_point(rng, world, surface_i, 10, 200, 10);
+        let flag6 = !micro_in_any_potential_dungeon_bounds(gv, opts, ox, oy);
+        if flag6
+            && tracks.place(
+                world,
+                gv,
+                opts,
+                rng,
+                (ox, oy),
+                standard_len.0,
+                standard_len.1,
+            )
+        {
+            num29 += 1;
+            num26 = 0;
+        } else {
+            num26 += 1;
+            if num26 > num25 {
+                num29 += 1;
+                num26 = 0;
+            }
+        }
+    }
+    // --- lava traps (`WorldGen.cs:21381-21415`) ----------------------------
+    if !actually_no_traps_for_real(opts.micro_flags) && !opts.flags.contains(F::NOT_THE_BEES) {
+        let num31 = width as f64 * 0.02;
+        let lava_lo = gv.lava_line - 100;
+        let lava_hi = height - 210;
+        // The C# `Next(GenVars.lavaLine - 100, maxTilesY - 210)` band inverts
+        // only on collapsed port test worlds; skip the sweep there instead of
+        // panicking (the same collapsed-band idiom as the track guard above).
+        if width > 400 && lava_lo <= lava_hi {
+            let mut j = 0;
+            while (j as f64) < num31 {
+                for _ in 0..10150 {
+                    let x = rng.range(200, width - 200);
+                    let y = rng.range(lava_lo, lava_hi);
+                    let flag7 = !micro_in_any_potential_dungeon_bounds(gv, opts, x, y);
+                    if flag7 && place_lava_trap(world, x, y) {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+        }
+    }
+}
+
+/// `WorldGen.placeLavaTrap` (`WorldGen.cs:8630-8733`): the lava-lake trap
+/// finder — the full-lava source cell, the 11×11 ≥50 lava box, the solid
+/// floor, the ±20 red-wire veto, the 4..40 rock-ceiling cavity scan, the
+/// pressure-plate `PlaceTile(135, style 7)` and the wire/actuator column.
+fn place_lava_trap(world: &mut World, x: i32, y: i32) -> bool {
+    use crate::tile::{LiquidKind, FLAG_ACTUATOR};
+    use crate::wiring::WireColor;
+    if actually_no_traps_for_real(world.micro_seeds) {
+        return true;
+    }
+    let Some(start) = world.tile(x, y) else {
+        return false;
+    };
+    if start.active() || start.liquid < 255 || start.liquid_kind() != LiquidKind::Lava {
+        return false;
+    }
+    let mut num6 = 0;
+    for i in (x - 5)..=(x + 5) {
+        for j in (y - 5)..=(y + 5) {
+            if world.tile(i, j).is_some_and(|t| {
+                t.liquid_kind() == LiquidKind::Lava && !t.active() && t.liquid == 255
+            }) {
+                num6 += 1;
+            }
+        }
+    }
+    if num6 < 50 {
+        return false;
+    }
+    let mut num7 = y;
+    while !world.tile(x, num7).is_some_and(|t| t.active()) {
+        num7 += 1;
+        if num7 > world.height - 200 {
+            return false;
+        }
+    }
+    let Some(floor) = world.tile(x, num7) else {
+        return false;
+    };
+    if !td::TILE_SOLID.has(floor.kind) || td::TILE_SOLID_TOP.has(floor.kind) {
+        return false;
+    }
+    let num8 = num7;
+    for k in (x - 20)..=(x + 20) {
+        for l in (num7 - 20)..=(num7 + 20) {
+            if world.wires.get(k, l, WireColor::Red) {
+                return false;
+            }
+        }
+    }
+    while world.tile(x, num7).is_some_and(|t| {
+        t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
+    }) {
+        num7 += 1;
+        if num7 > world.height - 200 {
+            return false;
+        }
+    }
+    let Some(above) = world.tile(x, num7 - 1).copied() else {
+        return false;
+    };
+    if matches!(above.kind, 41 | 43 | 44 | 677 | 678 | 679)
+        || above.kind == 225
+        || above.kind == 226
+    {
+        return false;
+    }
+    let num9 = num7;
+    while !world.tile(x, num7).is_some_and(|t| t.active()) {
+        num7 += 1;
+        if num7 > world.height - 200 {
+            return false;
+        }
+        if world.tile(x, num7).is_some_and(|t| t.liquid > 0) {
+            return false;
+        }
+    }
+    let Some(bottom) = world.tile(x, num7) else {
+        return false;
+    };
+    if !td::TILE_SOLID.has(bottom.kind)
+        || td::TILE_SOLID_TOP.has(bottom.kind)
+        || bottom.kind == 162
+    {
+        return false;
+    }
+    let num10 = num7 - 1;
+    if num10 - num8 > 40 {
+        return false;
+    }
+    if num10 - num9 < 4 {
+        return false;
+    }
+    if let Some(t) = world.tile_mut(x, num7) {
+        t.set_slope(0);
+        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+    }
+    // `PlaceTile(x, num10, 135, mute: false, forced: true, -1, 7)`.
+    place_lava_trap_plate(world, x, num10);
+    for m in num8..=num10 {
+        world.wires.set(x, m, WireColor::Red, true);
+        if m < num9 {
+            if let Some(t) = world.tile_mut(x, m) {
+                t.set_slope(0);
+                t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                t.flags |= FLAG_ACTUATOR;
+            }
+        }
+    }
+    true
+}
+
+/// `WorldGen.PlaceTile(x, y, 135, mute: false, forced: true, -1, 7)` —
+/// `Place1x1`'s default arm (`WorldGen.cs:45626-45673`): `InWorld(x,y,2)`,
+/// the `SolidTile2` floor, the empty cell, then active + kind 135 +
+/// `frameY = 18 * 7`, and the `SquareTileFrame` tail (`:60726-60737`).
+fn place_lava_trap_plate(world: &mut World, x: i32, y: i32) {
+    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
+        return;
+    }
+    if world.tile(x, y).is_some_and(|t| t.active()) {
+        return;
+    }
+    let floor_ok = world.tile(x, y + 1).is_some_and(|t| {
+        t.active()
+            && td::TILE_SOLID.has(t.kind)
+            && t.slope() == 0
+            && !t.half_brick()
+            && !t.inactive()
+    });
+    if !floor_ok {
+        return;
+    }
+    let idx = world.index(x, y);
+    if !world.tiles[idx].active() {
+        world.set_invisible_block(x, y, false);
+    }
+    {
+        let t = &mut world.tiles[idx];
+        // The inactive-destination `Clear(Tile | TilePaint | Slope)`
+        // (`WorldGen.cs:60070-60073`).
+        t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        t.set_paint(0);
+        t.set_slope(0);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.flags |= crate::tile::FLAG_ACTIVE;
+        t.kind = 135;
+        t.frame_y = 18 * 7;
+    }
+    world.revision = world.revision.wrapping_add(1);
+    track_square_tile_frame(world, x, y);
+}
+
+/// `WorldGen.SquareTileFrame(i, j, resetFrame: true)` (`WorldGen.cs:81694-
+/// 81705`): the 3×3 `TileFrame` walk, the centre with `resetFrame` and the
+/// ring with the stored frame number.
+const TRACK_SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 0),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+];
+
+fn track_square_tile_frame(world: &mut World, x: i32, y: i32) {
+    for (dx, dy) in TRACK_SQUARE_FRAME_ORDER {
+        track_tile_frame(world, x + dx, y + dy, dx == 0 && dy == 0);
+    }
+}
+
+/// `WorldUtils.TileFrame(x, y, frameNeighbors: true)` (`WorldUtils.cs:
+/// 79-89`): the centre then the four cardinals, each `WorldGen.TileFrame`
+/// with `resetFrame: true`.
+fn track_world_utils_tile_frame(world: &mut World, x: i32, y: i32) {
+    track_tile_frame(world, x, y, true);
+    track_tile_frame(world, x + 1, y, true);
+    track_tile_frame(world, x - 1, y, true);
+    track_tile_frame(world, x, y + 1, true);
+    track_tile_frame(world, x, y - 1, true);
+}
+
+/// `WorldGen.TileFrame(i, j, resetFrame)` (`WorldGen.cs:82837-82896`) — the
+/// single-cell frame used by the track tail. The variant-reset roll follows
+/// the port's framing stream (`world.frame_rng`, ANALYSIS "Edit reframes")
+/// rather than the pass stream; the frame-important 314 dispatch calls the
+/// port's `Minecart.FrameTrack` (`WorldGen.cs:86801-86806`). The other
+/// `TileFrameImportant` checks and the non-solid cactus/vine/table checks
+/// are the standing port framing scope (`framing.rs` reframe helpers).
+fn track_tile_frame(world: &mut World, x: i32, y: i32, reset_frame: bool) {
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        return;
+    }
+    let Some(cell) = world.tile(x, y).copied() else {
+        return;
+    };
+    let idx = world.index(x, y);
+    if !cell.active() {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+            t.set_paint(0);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+        return;
+    }
+    let kind = cell.kind;
+    let important = kind == 314
+        || kind == 135
+        || world
+            .frame_important
+            .get(kind as usize)
+            .copied()
+            .unwrap_or(false);
+    if important {
+        if kind == 314 {
+            let _ = crate::minecart::frame_track(world, x, y, false, false);
+        }
+        return;
+    }
+    let variant = if reset_frame {
+        let rolled = world.frame_rng.next_range(0, 3) as usize;
+        world.set_frame_number(idx, rolled as u8);
+        rolled
+    } else {
+        world.frame_number(idx) as usize
+    };
+    if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
+        let t = &mut world.tiles[idx];
+        t.frame_x = fx;
+        t.frame_y = fy;
+    }
+}
+
+/// `Tile.ClearEverything` (`Tile.cs:229-244`): type/wall/liquid/headers/
+/// frames zeroed; the port's side tables (wires, extras, variants) clear
+/// alongside.
+fn track_clear_everything(world: &mut World, x: i32, y: i32) {
+    if !world.in_bounds(x, y) {
+        return;
+    }
+    let idx = world.index(x, y);
+    world.tiles[idx] = crate::tile::Tile::default();
+    world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
+    for color in [
+        crate::wiring::WireColor::Red,
+        crate::wiring::WireColor::Blue,
+        crate::wiring::WireColor::Green,
+        crate::wiring::WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
+    world.revision = world.revision.wrapping_add(1);
+}
+
+/// `Tile.ResetToType(314)` (`Tile.cs:249-259`): active bit only, headers,
+/// liquid, frames and side tables cleared, the new kind.
+fn track_reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
+    if !world.in_bounds(x, y) {
+        return;
+    }
+    let idx = world.index(x, y);
+    reset_to_type(world, x, y, kind);
+    world.tiles[idx].wall_frame = 0;
+    world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
+    for color in [
+        crate::wiring::WireColor::Red,
+        crate::wiring::WireColor::Blue,
+        crate::wiring::WireColor::Green,
+        crate::wiring::WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
+}
+
+/// `PlaceTile(x, y, 314, mute: false, forced: true, -1, 1)`
+/// (`WorldGen.cs:59939-60890` → the 314 arm `:60828-60830` →
+/// `Minecart.PlaceTrack` style 1: `frameX = _firstPressureFrame`,
+/// `frameY = -1`) with the `SquareTileFrame` active tail.
+fn track_place_pressure_rail(world: &mut World, x: i32, y: i32) -> bool {
+    let Some(prev) = world.tile(x, y).copied() else {
+        return false;
+    };
+    if prev.active() && prev.kind == 488 {
+        return false;
+    }
+    if !prev.active() {
+        // `Tile.Clear(Tile | TilePaint | Slope)` on the empty destination
+        // (`WorldGen.cs:60070-60073`).
+        world.set_invisible_block(x, y, false);
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !(crate::tile::FLAG_ACTIVE
+                | crate::tile::FLAG_HALF_BRICK
+                | crate::tile::FLAG_FULLBRIGHT);
+            t.set_paint(0);
+            t.set_slope(0);
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.flags |= crate::tile::FLAG_ACTIVE;
+        t.kind = 314;
+        t.frame_y = -1;
+        t.frame_x = crate::minecart::FIRST_PRESSURE_FRAME;
+    }
+    if world.frame_important.len() > 314 {
+        world.frame_important[314] = true;
+    }
+    track_square_tile_frame(world, x, y);
+    true
 }
 
 fn step_mushroom_jungle_plants(
@@ -6479,6 +7555,11 @@ pub(crate) fn boot_statics(world: &mut World) {
     // the stored `Place1x1`/`Place2x2` frames. (137/141 already above.)
     world.frame_important[135] = true;
     world.frame_important[138] = true;
+    // The minecart track 314 (`Main.cs:8041`): the Micro Biomes track
+    // generator (a19-130) frames placed tracks through
+    // `TileFrameImportant`'s `Minecart.FrameTrack` arm (`WorldGen.cs:86801-
+    // 86806`), so the bit must be on before the pass runs.
+    world.frame_important[314] = true;
     // a02-SC1-1 (`Main.cs:7993`/`:8013`): the 105 and 349 frame-important
     // bits the boot table was missing.
     world.frame_important[105] = true;
@@ -6989,8 +8070,11 @@ impl GenerationRunner {
     /// the seed flags, the boot statics, the noise, the config, the streams
     /// and the Reset GenVars. No step has applied yet.
     pub fn new(opts: &GenOptions) -> GenerationRunner {
-        let width = opts.width.max(512);
-        let height = opts.height.max(512);
+        // The one-shot entries (`generate_with_progress` /
+        // `generate_with_chest_stock`) build `World::new(name, opts.width,
+        // opts.height)` with no clamp; the runner must match them (a19-152).
+        let width = opts.width;
+        let height = opts.height;
         let mut world = World::new(opts.name.clone(), width, height);
         // A5-3: the seed is live through the whole pass loop (`World::new`
         // defaults it to 0). Keep the resumable runner identical to the
@@ -7001,6 +8085,10 @@ impl GenerationRunner {
         // `WorldGen.crimson` — the world evil type (W4-g69; the one-shot
         // entries set the same field).
         world.crimson = opts.crimson;
+        // W4-f45: `Main.GameMode` (`WorldFile.cs:1240`; the `.wld` flags
+        // block writes it at `WorldFile.cs:1255-1257`) — the creation
+        // difficulty. The one-shot entries stamp the same field (a19-149).
+        world.game_mode = opts.game_mode;
         boot_statics(&mut world);
         let core = StreamCore::new(opts.seed);
         let mut gv = reset_genvars(&core, opts);
@@ -8341,11 +9429,11 @@ mod tests {
             width: 512,
             height: 512,
             seed: 42,
+            game_mode: 1,
             ..Default::default()
         };
         let direct = super::super::generate(&opts);
-        let mut via_pipeline =
-            World::new(opts.name.clone(), opts.width.max(512), opts.height.max(512));
+        let mut via_pipeline = World::new(opts.name.clone(), opts.width, opts.height);
         // Mirror `generate_with_chest_stock`'s boot exactly (A5-3: the seed
         // is live through the pass loop, and the flag fields ride the world).
         via_pipeline.seed = opts.seed;
@@ -8362,6 +9450,15 @@ mod tests {
         for (i, (a, b)) in direct.tiles.iter().zip(&via_pipeline.tiles).enumerate() {
             assert_eq!(a, b, "tile mismatch at index {i}");
         }
+        // a19-149/a19-152: the non-tile boot fields must agree too.
+        assert_eq!(direct.seed, via_pipeline.seed);
+        assert_eq!(direct.seeds, via_pipeline.seeds);
+        assert_eq!(direct.micro_seeds, via_pipeline.micro_seeds);
+        assert_eq!(direct.crimson, via_pipeline.crimson);
+        assert_eq!(direct.game_mode, via_pipeline.game_mode);
+        assert_eq!(direct.game_mode, 1, "the boot stamps opts.game_mode");
+        assert_eq!(direct.width, via_pipeline.width);
+        assert_eq!(direct.height, via_pipeline.height);
         assert_eq!(direct.world_surface, via_pipeline.world_surface);
         assert_eq!(direct.rock_layer, via_pipeline.rock_layer);
         assert_eq!(direct.spawn_x, via_pipeline.spawn_x);
@@ -8384,6 +9481,197 @@ mod tests {
         assert_eq!(direct.desert_bg_style, via_pipeline.desert_bg_style);
         assert_eq!(direct.ocean_bg_style, via_pipeline.ocean_bg_style);
         assert_eq!(direct.frame_important, via_pipeline.frame_important);
+    }
+
+    /// a19-149 / a19-152: `GenerationRunner::new` is the resumable twin of
+    /// `generate_with_chest_stock`'s boot — it must stamp `Main.GameMode`
+    /// (`WorldFile.cs:1240`) and keep the requested `opts.width`/`opts.height`
+    /// unclamped (the one-shot entries build `World::new(name, opts.width,
+    /// opts.height)` with no 512 floor).
+    #[test]
+    fn c3356_the_runner_boot_keeps_game_mode_and_the_requested_size() {
+        let opts = GenOptions {
+            width: 400,
+            height: 300,
+            seed: 7,
+            game_mode: 2,
+            crimson: true,
+            flags: crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::NO_TRAPS),
+            micro_flags: crate::seeds::MicroSeedFlags::from_sum(
+                crate::seeds::MicroSeedFlags::NO_SURFACE,
+            ),
+            ..Default::default()
+        };
+        let runner = GenerationRunner::new(&opts);
+        let world = runner.world();
+        assert_eq!((world.width, world.height), (400, 300));
+        assert_eq!(world.game_mode, 2);
+        assert_eq!(world.seed, 7);
+        assert_eq!(world.crimson, opts.crimson);
+        assert_eq!(world.seeds, opts.flags);
+        assert_eq!(world.micro_seeds, opts.micro_flags);
+    }
+
+    /// a19-130: `WorldGenRange.ScaledMinimum`/`ScaledMaximum` for the track
+    /// length options (`WorldGen.cs:21304`/`:21344`).
+    #[test]
+    fn c3337_track_ranges_scale_like_worldgen_range() {
+        use super::super::config::{ScalingMode, WorldGenRange};
+        let long = WorldGenRange { min: 400, max: 1000, scale: ScalingMode::WorldWidth };
+        assert_eq!(track_scaled_range(&long, 4200, 1200), (400, 1000));
+        assert_eq!(track_scaled_range(&long, 8400, 2400), (800, 2000));
+        let standard = WorldGenRange { min: 4, max: 7, scale: ScalingMode::WorldArea };
+        assert_eq!(track_scaled_range(&standard, 4200, 1200), (4, 7));
+        assert_eq!(track_scaled_range(&standard, 6300, 1800), (9, 15));
+    }
+
+    /// a19-130: the `TrackGenerator` port walks a cave-floor origin down to
+    /// the first solid row (`FindSuitableOrigin`), carves the player-height
+    /// corridor through the rock (`FindPath`/`PlacePath`) and writes the 314
+    /// track cells, preserving the wire bits the C# saves/restores around the
+    /// `ResetToType`/`ClearEverything` + `PlaceTile` cycle.
+    #[test]
+    fn c3337_track_generator_places_a_track_on_the_cave_floor() {
+        let (w, h) = (1200, 600);
+        let mut world = World::new("track".into(), w, h);
+        boot_statics(&mut world);
+        // Surface at row 200, an air cave band (300..=340) under a rock
+        // ceiling, solid rock everywhere else (`world_surface` = 200).
+        for x in 0..w {
+            for y in 200..h {
+                let i = world.index(x, y);
+                if (300..=340).contains(&y) {
+                    world.tiles[i] = crate::tile::Tile::default();
+                } else {
+                    world.tiles[i].kind = 1;
+                    world.tiles[i].flags = crate::tile::FLAG_ACTIVE;
+                    world.tiles[i].wall = 1;
+                }
+            }
+        }
+        let mut gv = GenVars::default();
+        gv.set_layers_for_test(Layers {
+            avg_surface: 200.0,
+            world_surface: 200.0,
+            rock_layer: 300.0,
+            hell_top: 400,
+            surface_low: 190.0,
+            surface_high: 210.0,
+            rock_low: 280.0,
+            rock_high: 320.0,
+        });
+        let opts = GenOptions::default();
+        let mut rng = Rng::from_seed(42);
+        world.wires.set(600, 340, crate::wiring::WireColor::Red, true);
+        let mut generator = TrackGenerator::new();
+        assert!(generator.place(&mut world, &gv, &opts, &mut rng, (600, 305), 20, 30));
+        let tracks = world
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 314)
+            .count();
+        assert!((20..=30).contains(&tracks), "track length {tracks}");
+        let start = world.tile(600, 340).copied().unwrap();
+        assert!(start.active() && start.kind == 314, "origin track cell");
+        assert!(
+            world.wires.get(600, 340, crate::wiring::WireColor::Red),
+            "the wire bit survives the reset/place/restore cycle"
+        );
+        // The path is framed through `Minecart.FrameTrack` (the 314 cells
+        // keep real track frames rather than the raw ResetToType 0/0).
+        assert!(
+            (600..630).any(|x| world
+                .tile(x, 340)
+                .is_some_and(|t| t.active() && t.kind == 314 && t.frame_x >= 0)),
+            "the placed track is framed"
+        );
+    }
+
+    /// a19-130: the `placeLavaTrap` port — the full-lava source cell, the
+    /// 11×11 ≥50-lava box, the solid floor, the ±20 red-wire veto, the 4..40
+    /// cavity scan, the plate 135 style 7 and the red-wire/actuator column.
+    #[test]
+    fn c3337_lava_trap_places_the_plate_and_wire_column() {
+        use crate::tile::LiquidKind;
+        let (w, h) = (1200, 800);
+        let mut world = World::new("lava".into(), w, h);
+        boot_statics(&mut world);
+        for x in 594..=606 {
+            for y in 295..=305 {
+                let i = world.index(x, y);
+                world.tiles[i].liquid = 255;
+                world.tiles[i].set_liquid_kind(LiquidKind::Lava);
+            }
+        }
+        for x in 580..=620 {
+            for y in 310..=330 {
+                let i = world.index(x, y);
+                let solid = (310..=320).contains(&y) || (327..=330).contains(&y);
+                if solid {
+                    world.tiles[i].kind = 1;
+                    world.tiles[i].flags = crate::tile::FLAG_ACTIVE;
+                    world.tiles[i].wall = 1;
+                }
+            }
+        }
+        assert!(place_lava_trap(&mut world, 600, 300));
+        let plate = world.tile(600, 326).copied().unwrap();
+        assert!(plate.active() && plate.kind == 135, "pressure plate");
+        assert_eq!((plate.frame_x, plate.frame_y), (0, 126), "style 7 * 18");
+        for y in 310..=326 {
+            assert!(
+                world.wires.get(600, y, crate::wiring::WireColor::Red),
+                "red wire at y {y}"
+            );
+            let t = world.tile(600, y).copied().unwrap();
+            assert_eq!(t.actuator(), y < 321, "actuator only on the rock (y {y})");
+            assert_eq!(t.slope(), 0);
+            assert!(!t.half_brick());
+        }
+        assert!(!world.wires.get(600, 327, crate::wiring::WireColor::Red));
+        // The placed column's red wire now vetoes the ±20 scan.
+        assert!(!place_lava_trap(&mut world, 600, 300));
+    }
+
+    /// a19-130: the Micro Biomes tail (track counts + lava traps) runs at
+    /// the end of `step_mahogany_trees` on the same threaded
+    /// `micro_biomes_rng` stream.
+    #[test]
+    fn c3337_the_mahogany_step_runs_the_micro_tail_on_the_same_stream() {
+        use crate::seeds::SeedFlags;
+        let (w, h) = (512, 512);
+        let mut world = World::new("micro".into(), w, h);
+        boot_statics(&mut world);
+        let mut gv = GenVars::default();
+        gv.set_layers_for_test(Layers {
+            avg_surface: 150.0,
+            world_surface: 150.0,
+            rock_layer: 280.0,
+            hell_top: 312,
+            surface_low: 120.0,
+            surface_high: 170.0,
+            rock_low: 250.0,
+            rock_high: 300.0,
+        });
+        let opts = GenOptions {
+            width: w,
+            height: h,
+            seed: 7,
+            flags: SeedFlags::from(SeedFlags::NOT_THE_BEES),
+            ..Default::default()
+        };
+        let noise = Noise { seed: opts.seed };
+        let config = WorldGenConfig::parse();
+        let pass_config = config.pass("Micro Biomes");
+        let mut streams = Streams::new(opts.seed);
+        let rng = streams.pass_rng();
+        let before = rng.peek();
+        gv.micro_biomes_rng = Some(rng);
+        step_mahogany_trees(&mut world, &mut gv, &mut streams, &opts, &noise, &pass_config);
+        let after = gv.micro_biomes_rng.clone().expect("stream stored back");
+        // LivingTreeCount + LongTrackCount + StandardTrackCount each consume
+        // a `Next(0, 1)` at 512 width; NOT_THE_BEES skips the lava sweep.
+        assert_ne!(after.peek(), before, "the tail consumed draws");
     }
 
     /// W4-g71 FINAL keep-one: the tail rolls land the style/divider fields, the
