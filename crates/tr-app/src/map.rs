@@ -1365,7 +1365,7 @@ impl WorldMap {
 
     /// Loads the explored tiles from `<world>.map` (`MapHelper.LoadMap`, invoked
     /// at world load). Returns `false` when the file is absent, a release the
-    /// C# ignores (`> 326`), or does not match this world. The whole map
+    /// C# ignores (`> 329`, `WorldMap.cs:197`), or does not match this world. The whole map
     /// texture is re-uploaded on the next `prepare`.
     /// `WorldMap.Load`'s `!Main.mapEnabled` early return (`WorldMap.cs:180-183`)
     /// is enforced by the live callers (`saveglue::load_map`,
@@ -1670,12 +1670,18 @@ impl WorldMap {
 // the file IO, since `flate2` is a `tr-app`-only dependency.
 // ---------------------------------------------------------------------------
 
+/// `WorldMap.cs:197`: the C# reader accepts any `.map` release `num <= 329`
+/// (`if (num <= 329)`, also `MapHelper.cs:3078` writes 329 in 1.4.6.2). The
+/// `tr-core` writer constant [`tr_core::map::MAP_FORMAT_VERSION`] is still 326
+/// (its own follow-up cluster); the app-side loader gate matches the C# bound.
+const MAX_SUPPORTED_MAP_RELEASE: u32 = 329;
+
 /// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`).
 ///
 /// A map loaded from one of the legacy shapes (Version1/compressed/raw
-/// Version2) is rewritten here as v326, so the next save upgrades it in place
-/// (the C# never rewrites on load itself — it marks `loadMap` and the normal
-/// world save does the same upgrade).
+/// Version2) is rewritten here with the current `tr-core` writer header, so
+/// the next save upgrades it in place (the C# never rewrites on load itself —
+/// it marks `loadMap` and the normal world save does the same upgrade).
 ///
 /// `MapHelper.SaveMap`'s `!Main.mapEnabled` gate (`MapHelper.cs:3009`) is
 /// enforced by the live caller (`saveglue::save_map`, `saveglue.rs:1028-1030`);
@@ -1720,8 +1726,8 @@ pub fn save_map_file(
 
 /// The tri-state behind [`load_map_file`]. [`WorldMap::load`] must distinguish
 /// a corrupt/foreign file (C#'s catch arm → `<path>.bad` + `Clear`) from a
-/// release word the C# silently ignores (`WorldMap.cs:196` loads only
-/// `num <= 326`; anything newer does nothing at all).
+/// release word the C# silently ignores (`WorldMap.cs:196-197` loads only
+/// `num <= 329`; anything newer does nothing at all).
 #[derive(Clone, Copy)]
 enum MapLoadOutcome {
     Loaded,
@@ -1754,7 +1760,7 @@ fn load_map_file_outcome(
     let Ok(bytes) = std::fs::read(path) else {
         return Ok(MapLoadOutcome::Rejected);
     };
-    // `WorldMap.cs:193-208`: mask the compressed bit, accept `release <= 326`,
+    // `WorldMap.cs:193-208`: mask the compressed bit, accept `release <= 329`,
     // `<= 91` -> LoadMapVersion1, compressed -> LoadMapVersionCompressed,
     // otherwise LoadMapVersion2. `release < 93` Version2 bodies are raw.
     let Some(first) = bytes.get(0..4) else {
@@ -1763,11 +1769,11 @@ fn load_map_file_outcome(
     let raw = u32::from_le_bytes(first.try_into().unwrap());
     let compressed = raw & tr_core::map::MAP_VERSION_COMPRESSED_FLAG != 0;
     let release = raw & tr_core::map::MAP_VERSION_RELEASE_MASK;
-    // `WorldMap.cs:196`: `if (num <= 326)` guards the whole load block. A newer
+    // `WorldMap.cs:197`: `if (num <= 329)` guards the whole load block. A newer
     // release throws nothing, so the C# neither copies `.bad` nor calls
     // `Clear`; a release 0 is `num <= 91` and falls into `LoadMapVersion1`
-    // (`:202`), it is not "corrupt".
-    if release > tr_core::map::MAP_FORMAT_VERSION {
+    // (`:203`), it is not "corrupt".
+    if release > MAX_SUPPORTED_MAP_RELEASE {
         return Ok(MapLoadOutcome::UnsupportedVersion);
     }
 
@@ -2040,6 +2046,32 @@ mod tests {
 
         let mut loaded = vec![MapTile::default(); original.len()];
         assert!(!load_map_file(&world, &mut loaded, &path).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `WorldMap.cs:194-197` (`if (num <= 329)`): releases 327..=329 are not
+    /// the silent-ignore `UnsupportedVersion` arm; 330 is. A short file with
+    /// only the release word is `Rejected` (corrupt), never
+    /// `UnsupportedVersion` (which skips `.bad`/`Clear`).
+    #[test]
+    fn releases_through_329_are_not_unsupported_versions() {
+        let world = test_world();
+        let dir = unique_dir("release329");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut map = vec![MapTile::default(); 40 * 40];
+        for release in 327u32..=329 {
+            let path = dir.join(format!("r{release}.map"));
+            std::fs::write(&path, release.to_le_bytes()).unwrap();
+            let outcome = load_map_file_outcome(&world, &mut map, &path).unwrap();
+            assert!(
+                !matches!(outcome, MapLoadOutcome::UnsupportedVersion),
+                "release {release} must pass the WorldMap.cs:197 gate"
+            );
+        }
+        let path = dir.join("r330.map");
+        std::fs::write(&path, 330u32.to_le_bytes()).unwrap();
+        let outcome = load_map_file_outcome(&world, &mut map, &path).unwrap();
+        assert!(matches!(outcome, MapLoadOutcome::UnsupportedVersion));
         std::fs::remove_dir_all(&dir).ok();
     }
 

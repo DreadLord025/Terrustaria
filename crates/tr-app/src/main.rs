@@ -972,6 +972,53 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use winit::event_loop::{ControlFlow, EventLoop};
 
+/// The primary monitor's height in physical pixels for the borderless boot
+/// UI-scale pick (`Main.cs:53722-53725`: `Screen.FromPoint(form.Location)
+/// .Bounds.Height`). winit 0.30 exposes monitors only on `ActiveEventLoop` /
+/// `Window`, not on `EventLoop`, so the Windows primary-screen metric is read
+/// directly (the event loop is already created, so winit's Windows
+/// `become_dpi_aware()` has run and the value is in physical pixels). The C#
+/// call site is Windows-only (`Platform.IsWindows`, `Main.cs:68152-68158`).
+#[cfg(windows)]
+fn primary_monitor_height() -> Option<u32> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+    }
+    const SM_CYSCREEN: i32 = 1;
+    // SAFETY: `GetSystemMetrics` takes an integer index and returns the
+    // requested metric; `SM_CYSCREEN` is the primary monitor height.
+    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    (height > 0).then_some(height as u32)
+}
+
+#[cfg(not(windows))]
+fn primary_monitor_height() -> Option<u32> {
+    None
+}
+
+/// The height the boot UI-scale pick reads (`Main.TryPickingDefaultUIScale`,
+/// `Main.cs:4509-4518`). For a borderless boot `SetDisplayMode`'s
+/// `SetDisplayModeAsBorderless` arm (`Main.cs:53717-53726`) consumes
+/// `Main.shouldSetDefaultUIScale` with the monitor bounds height
+/// (`Screen.FromPoint(form.Location).Bounds.Height`) before the saved
+/// `DisplayHeight` call at `:4584`; a windowed boot reads the saved height.
+fn ui_scale_pick_height(settings: &settings::Settings, monitor_height: Option<u32>) -> f32 {
+    if settings.window_borderless {
+        monitor_height
+            .map(|h| h as f32)
+            .unwrap_or(settings.display_height as f32)
+    } else {
+        settings.display_height as f32
+    }
+}
+
+/// The startup culture from the saved `Language` key (`Main.cs:4592-4604`).
+/// The client has no argv language override (see `main`).
+fn boot_culture(settings: &settings::Settings) -> tr_core::localization::GameCulture {
+    tr_core::localization::GameCulture::from_name(&settings.language)
+}
+
 // The `App` lives in `app` (the struct, the event loop, the frame and the
 // startup assembly); `main` only orchestrates the bootstrap steps.
 fn main() -> Result<()> {
@@ -1048,29 +1095,48 @@ fn main() -> Result<()> {
     log::info!("content: {}", content_dir.display());
     let assets_dir = content_dir.join("Images");
 
-    // `LoadSettings`'s `LanguageManager.SetLanguage(text)` (`Main.cs:4345`):
-    // register the shipped resources and apply the saved culture before the
-    // first menu draws. `TR_LANG` mirrors LaunchInitializer's `-lang` flag
-    // (`LaunchInitializer.cs:120` sets the culture ahead of the config read).
+    // `LoadSettings`'s `LanguageManager.SetLanguage(text)` (`Main.cs:4592-4604`):
+    // register the shipped resources and apply the saved `Language` key before
+    // the first menu draws. `TR_LANG` is not consulted: the client has no
+    // `-lang`/`-language` argv arm — `LaunchInitializer.LoadParameters` runs
+    // after `new Main()` (`Program.cs:224,230`) and those arms live only in
+    // `LoadServerParameters` (`LaunchInitializer.cs:122-129`).
     let mut settings = settings::Settings::load();
-    // `Main.cs:5079-5083` — the `slowliquids=1` launch flag raises
-    // `Setting_UseReducedMaxLiquids` (no config.json key; the settings
-    // screens never write it). Applied ahead of `App::new` so the boot
-    // settle's `ReInit` cap (`Liquid.cs:98-101`) sees it.
-    settings.apply_launch_args(&args);
+    // `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1766`, default false) is
+    // raised only by `slowliquids=1` in the dedicated-server config file
+    // (`Main.LoadDedConfig`, `Main.cs:5345-5349`, reached from
+    // `LaunchInitializer.cs:201-205` under `Main.dedServ`). The client argv
+    // never sets it; the port has no DedServ bootstrap, so `args` is not
+    // parsed for it here.
+    //
     // `if (!startFullscreen) { ...; TryPickingDefaultUIScale(currentValue3); }`
     // (`Main.cs:4577-4585`), with the pick landing on the wanted scale
     // (`:4746-4750`): a fresh install — or a config carrying
     // `"ResetDefaultUIScale": true` — replaces the stored `UIScale` with
     // `displayHeight / 1080f * 1.1f`; the `UIScaleMax` clamp stays in
-    // `Settings::applied_ui_scale` (`:2566-2571`).
+    // `Settings::applied_ui_scale` (`:2566-2571`). For a borderless boot the
+    // `SetDisplayMode` arm (`SetDisplayModeAsBorderless`, `Main.cs:53717-53726`)
+    // consumes the flag with the monitor bounds height first, so the saved
+    // `DisplayHeight` pick at `:4584` is a no-op. The event loop is created
+    // here so winit's Windows DPI awareness precedes the monitor metric read.
+    let event_loop = EventLoop::new()?;
     if !settings.fullscreen {
-        let display_height = settings.display_height as f32;
+        let monitor_height = if settings.window_borderless {
+            primary_monitor_height()
+        } else {
+            None
+        };
+        let display_height = ui_scale_pick_height(&settings, monitor_height);
+        let picked = settings.reset_default_ui_scale;
         settings.try_picking_default_ui_scale(display_height);
+        if picked {
+            // `TryPickingDefaultUIScale` persists the pick:
+            // `Configuration.Put("UIScale", newDefaultUIScale);
+            // Configuration.Save();` (`Main.cs:4515-4516`).
+            let _ = settings.save();
+        }
     }
-    let culture = crate::env::lang()
-        .map(|name| tr_core::localization::GameCulture::from_name(&name))
-        .unwrap_or_else(|| tr_core::localization::GameCulture::from_name(&settings.language));
+    let culture = boot_culture(&settings);
     lang::init(culture);
 
     app::log_world_diagnostics(&world);
@@ -1086,7 +1152,6 @@ fn main() -> Result<()> {
 
     app::log_atlas_diagnostics(&atlas, &lookups);
 
-    let event_loop = EventLoop::new()?;
     // The present cadence is the 60 Hz `Main.EndDraw` gate
     // (`Main.cs:63362-63379`), re-armed every turn by `about_to_wait`
     // (`App`'s `ApplicationHandler` impl, `app/loop.rs`); the initial flow only
@@ -1212,3 +1277,49 @@ fn show_crash_dialog(msg: &str) {
 #[cfg(not(all(windows, not(feature = "debug"))))]
 #[allow(dead_code)]
 fn show_crash_dialog(_msg: &str) {}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+
+    #[test]
+    fn boot_ui_scale_pick_uses_the_monitor_height_when_borderless() {
+        let mut s = settings::Settings::default();
+        s.display_height = 900;
+        s.window_borderless = true;
+        assert_eq!(
+            ui_scale_pick_height(&s, Some(1440)),
+            1440.0,
+            "SetDisplayModeAsBorderless picks the monitor bounds height (Main.cs:53725)"
+        );
+        assert_eq!(
+            ui_scale_pick_height(&s, None),
+            900.0,
+            "no monitor query: the saved DisplayHeight stands"
+        );
+        let h = ui_scale_pick_height(&s, Some(1440));
+        s.try_picking_default_ui_scale(h);
+        assert!(!s.reset_default_ui_scale, "the pick clears the flag");
+        assert!((s.ui_scale - 1440.0 / 1080.0 * 1.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn boot_ui_scale_pick_uses_saved_display_height_when_windowed() {
+        let mut s = settings::Settings::default();
+        s.display_height = 900;
+        s.window_borderless = false;
+        assert_eq!(ui_scale_pick_height(&s, Some(1440)), 900.0);
+    }
+
+    #[test]
+    fn boot_culture_comes_from_the_saved_config_language() {
+        let mut s = settings::Settings::default();
+        assert_eq!(boot_culture(&s), tr_core::localization::GameCulture::English);
+        s.language = "ru-RU".into();
+        assert_eq!(
+            boot_culture(&s),
+            tr_core::localization::GameCulture::Russian,
+            "LoadSettings applies configuration.Get(\"Language\", ...) (Main.cs:4593)"
+        );
+    }
+}

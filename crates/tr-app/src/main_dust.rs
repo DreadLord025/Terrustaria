@@ -859,14 +859,18 @@ fn retro_surface_rect(
     Some((surface_y, rect_y))
 }
 
-/// Sites 21-23's draw-call feed — the retro `oldDrawWater` dust sites
-/// (`Main.cs:57747-57803`), reached only when `!Lighting.NotRetro` (Retro /
-/// Trippy, `Main.cs:57519-57522`). The port's liquid draw is the
-/// `LiquidRenderer` record path, so this feed walks the same screen tile
-/// range the C# does and runs ONLY the dust gates (the sprite draw stays on
-/// the record path). `drew_lava` is the C#'s `Main.drewLava` latch
-/// (`:57472` reset per `DrawWaters`, `:57938` set at the pass end): the lava
-/// cells draw once per frame, on the first pass that reaches them.
+/// One `oldDrawWater` pass for a single liquid style (`Main.cs:57553-57938`):
+/// the retro dust sites (`:57747-57803`), reached only when
+/// `!Lighting.NotRetro` (Retro / Trippy, `Main.cs:57519-57522`) and called
+/// once per `DrawWaters` liquid style pass (`Main.cs:59074-59124`). The
+/// port's liquid draw is the `LiquidRenderer` record path, so this pass walks
+/// the same screen tile range the C# does and runs ONLY the dust gates (the
+/// sprite draw stays on the record path). `style` is the pass's `Style`
+/// argument (`oldDrawWater(bg, Style, Alpha)`): water cells take
+/// `num12 = style`, while lava/honey/shimmer keep their fixed 1/11/14.
+/// `drew_lava` is the C#'s `Main.drewLava` latch (`:57472` reset per
+/// `DrawWaters`, `:57938` set at the pass end): the lava/honey cells draw
+/// once per frame, on the first pass that reaches them.
 ///
 /// The walk order is the C#'s row-major (`i` outer, `j` inner, `:57593-57595`);
 /// the RNG draws ride the bare `Main.rand` slot in that order. `bg` selects
@@ -874,15 +878,15 @@ fn retro_surface_rect(
 /// shallow-below cells skip, `:57686`). `allow_misc` is
 /// `FocusHelper.AllowMiscDustEffects` (`!DrawnThisUpdate`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn retro_liquid_dust_feed(
+fn retro_liquid_dust_pass(
     world: &World,
     light: &tr_core::lighting::LightMap,
     brightness: f32,
     camera: Vec2,
     screen: Vec2,
-    _zoom: f32,
     bg: bool,
     allow_misc: bool,
+    style: usize,
     drew_lava: &mut bool,
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
@@ -931,12 +935,20 @@ pub(crate) fn retro_liquid_dust_feed(
             let color = light_color_bytes(light, brightness, j, i);
             let num11 = (256.0 - t.liquid as f32) / 32.0;
             let kind = t.liquid_kind();
-            // `:57609-57653` — the lava/honey/shimmer style + the drewLava gate.
-            // The lava arm (`:57611`) and the style gate (`:57650`) both skip
-            // lava/honey once lava drew; the union is `(lava || honey) && drew`.
+            // `:57609-57653` — the per-cell style `num12`: lava/honey/shimmer
+            // are fixed 1/11/14, a water cell takes the pass's `Style`
+            // (`:57658-57660`). The `(num12 == 1 || num12 == 11) && drewLava`
+            // gate (`:57650`) skips lava/honey (and a water pass whose Style
+            // is 1 or 11) once a pass latched.
             let is_lava = kind == tr_core::tile::LiquidKind::Lava;
             let is_honey = kind == tr_core::tile::LiquidKind::Honey;
-            if (is_lava || is_honey) && *drew_lava {
+            let num12: usize = match kind {
+                tr_core::tile::LiquidKind::Lava => 1,
+                tr_core::tile::LiquidKind::Honey => 11,
+                tr_core::tile::LiquidKind::Shimmer => 14,
+                tr_core::tile::LiquidKind::Water => style,
+            };
+            if (num12 == 1 || num12 == 11) && *drew_lava {
                 continue;
             }
             // The neighbour facts for the rect machinery.
@@ -972,6 +984,117 @@ pub(crate) fn retro_liquid_dust_feed(
     // `:57938` — the pass-end latch: lava drew (or the pass ran), so a later
     // pass this frame skips the lava cells.
     *drew_lava = true;
+}
+
+/// Sites 21-23's `DrawWaters` dust feed (`Main.cs:59074-59124` →
+/// `oldDrawWater`, `Main.cs:59163-59565`): one `oldDrawWater` pass for every
+/// non-current water style with a positive `liquid_alpha` (`waterOnly: true`),
+/// then the current `water_style` pass — mirroring the C# `for (j = 0; j < 15;
+/// j++)` cross-fade loop and the final `DrawLiquid`. `liquid_alpha` is
+/// `Main.liquidAlpha`; the `Alpha` argument only scales the draw colour
+/// (`:59271-59278`), while the dust gates at `:59360-59416` read the raw
+/// `Lighting.GetColor`, so only the pass repetition and `style` matter here.
+/// `DebugOptions.hideWater` returns before any pass (`:59076-59079`), leaving
+/// `drew_lava`/`rng`/`pool` untouched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn retro_liquid_dust_feed_styled(
+    world: &World,
+    light: &tr_core::lighting::LightMap,
+    brightness: f32,
+    camera: Vec2,
+    screen: Vec2,
+    bg: bool,
+    allow_misc: bool,
+    water_style: usize,
+    liquid_alpha: &[f32; 15],
+    drew_lava: &mut bool,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    // `Main.DrawWaters` (`Main.cs:59076-59079`): hideWater returns before
+    // `drewLava = false` and before any `DrawLiquid` pass.
+    if crate::debug_options::hide_water() {
+        return;
+    }
+    // `:59107-59114` — every other water style mid-crossfade gets its own
+    // `oldDrawWater` pass, sharing the one `drewLava` latch.
+    for j in 0..15 {
+        if crate::render::liquids::is_liquid_style_water(j)
+            && liquid_alpha[j] > 0.0
+            && j != water_style
+        {
+            retro_liquid_dust_pass(
+                world,
+                light,
+                brightness,
+                camera,
+                screen,
+                bg,
+                allow_misc,
+                j,
+                drew_lava,
+                rng,
+                pool,
+                ctx,
+            );
+        }
+    }
+    // `:59115` — the current style pass; `flag ? liquidAlpha[style] : 1f`
+    // is a draw-alpha choice the dust gates do not read.
+    retro_liquid_dust_pass(
+        world,
+        light,
+        brightness,
+        camera,
+        screen,
+        bg,
+        allow_misc,
+        water_style,
+        drew_lava,
+        rng,
+        pool,
+        ctx,
+    );
+}
+
+/// The one-pass legacy entry kept for the current `app/frame/draw.rs` caller
+/// until its call sites pass `water_style`/`liquid_alpha` to
+/// [`retro_liquid_dust_feed_styled`] (cross-file: F057 does not own draw.rs);
+/// it uses `oldDrawWater`'s default `Style = 0` (`Main.cs:59163`). It still
+/// honours `DebugOptions.hideWater`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn retro_liquid_dust_feed(
+    world: &World,
+    light: &tr_core::lighting::LightMap,
+    brightness: f32,
+    camera: Vec2,
+    screen: Vec2,
+    _zoom: f32,
+    bg: bool,
+    allow_misc: bool,
+    drew_lava: &mut bool,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    // `oldDrawWater`'s default `Style = 0` with no fading styles: one pass.
+    let liquid_alpha = [0.0f32; 15];
+    retro_liquid_dust_feed_styled(
+        world,
+        light,
+        brightness,
+        camera,
+        screen,
+        bg,
+        allow_misc,
+        0,
+        &liquid_alpha,
+        drew_lava,
+        rng,
+        pool,
+        ctx,
+    );
 }
 
 /// The capture-mode snow cull (`Main.DrawCapture`, `Main.cs:56735-56744`):
@@ -2016,6 +2139,209 @@ mod tests {
         );
         assert_ne!(rng, UnifiedRandom::new(7749), "the lava cell is live without the latch");
         assert!(drew_lava);
+    }
+
+    struct RestoreHideWater(bool);
+    impl Drop for RestoreHideWater {
+        fn drop(&mut self) {
+            if crate::debug_options::hide_water() != self.0 {
+                crate::debug_options::toggle_hide_water();
+            }
+        }
+    }
+
+    /// `Main.DrawWaters` (`Main.cs:59076-59079`): `DebugOptions.hideWater`
+    /// returns before any `oldDrawWater` pass, so the dust feed spends no
+    /// `Main.rand` draws, spawns nothing and leaves `drewLava` untouched.
+    #[test]
+    fn w4_g13_the_retro_feed_honors_debug_options_hide_water() {
+        let mut world = World::new("g13".into(), 64, 64);
+        for k in 6..12 {
+            world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let brightness = tr_core::lighting::GLOBAL_BRIGHTNESS;
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        let mut alpha = [0.0f32; 15];
+        alpha[2] = 1.0;
+
+        let was_hidden = crate::debug_options::hide_water();
+        if !was_hidden {
+            crate::debug_options::toggle_hide_water();
+        }
+        let _restore = RestoreHideWater(was_hidden);
+        assert!(crate::debug_options::hide_water(), "hideWater armed for the test");
+        retro_liquid_dust_feed_styled(
+            &world,
+            &light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            false,
+            true,
+            0,
+            &alpha,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert!(live(&pool).is_empty(), "hideWater suppresses every pass");
+        assert_eq!(rng, UnifiedRandom::new(7749), "no gate roll under hideWater");
+        assert!(!drew_lava, "returns before the pass-end latch write");
+        // The legacy one-pass entry honours the same gate.
+        retro_liquid_dust_feed(
+            &world,
+            &light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+            false,
+            true,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert!(live(&pool).is_empty());
+        assert_eq!(rng, UnifiedRandom::new(7749));
+        assert!(!drew_lava);
+    }
+
+    /// `Main.DrawWaters` (`Main.cs:59107-59115`): every water style with
+    /// `liquidAlpha[j] > 0 && j != waterStyle` gets its own `oldDrawWater`
+    /// pass before the current style, so the dust gates roll once per pass.
+    /// Style 2 fading (`liquidAlpha[2] = 1`) + current style 0 = two passes.
+    #[test]
+    fn w4_g13_the_retro_feed_runs_a_pass_per_fading_water_style() {
+        let mut world = World::new("g13".into(), 64, 64);
+        for k in 6..12 {
+            world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let brightness = tr_core::lighting::GLOBAL_BRIGHTNESS;
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        let mut alpha = [0.0f32; 15];
+        alpha[2] = 1.0;
+        retro_liquid_dust_feed_styled(
+            &world,
+            &light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            false,
+            true,
+            0,
+            &alpha,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert!(drew_lava, "the pass-end latch sets");
+        let mut m = UnifiedRandom::new(7749);
+        let (r, g, b) = light_color_bytes(&light, brightness, 20, 6);
+        let num19 = r.max(g).max(b) as i32 / 30;
+        let mut expected = 0usize;
+        for _ in 0..2 {
+            if m.next_max(20000) < num19 {
+                let _ = mirror_default(&mut m, 43, Vec2::new(320.0, 94.0), 16, 8, 0.0, 0.0, 0.75);
+                expected += 1;
+            }
+        }
+        assert!(expected >= 1, "seed 7749's first pass hits the surface gate");
+        assert_eq!(rng, m, "two passes roll the gate once each");
+        assert_eq!(
+            live(&pool).len(),
+            expected,
+            "the fading-style pass plus the current-style pass"
+        );
+    }
+
+    /// The C# `drewLava` latch (`Main.cs:59222,59262,59558-59564`) is shared
+    /// across all `DrawWaters` style passes: the first pass processes the lava
+    /// cell and latches, the current-style pass skips it.
+    #[test]
+    fn w4_g13_the_retro_feed_shares_one_drew_lava_latch_across_passes() {
+        let mut lava_world = World::new("g13".into(), 64, 64);
+        for k in 6..12 {
+            lava_world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        lava_world
+            .tile_mut(20, 6)
+            .unwrap()
+            .set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+        let lava_light = tr_core::lighting::LightMap::compute(
+            &lava_world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let brightness = tr_core::lighting::GLOBAL_BRIGHTNESS;
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        let mut alpha = [0.0f32; 15];
+        alpha[2] = 1.0;
+        retro_liquid_dust_feed_styled(
+            &lava_world,
+            &lava_light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            false,
+            true,
+            0,
+            &alpha,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        let (mut one_pool, _, one_ctx) = rig();
+        let mut one_rng = UnifiedRandom::new(7749);
+        let mut one_drew = false;
+        retro_liquid_dust_feed(
+            &lava_world,
+            &lava_light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+            false,
+            true,
+            &mut one_drew,
+            &mut one_rng,
+            &mut one_pool,
+            &one_ctx,
+        );
+        assert!(drew_lava && one_drew);
+        assert_eq!(
+            rng, one_rng,
+            "the current-style pass skips the lava cell via the shared latch"
+        );
+        assert_eq!(live(&pool).len(), live(&one_pool).len());
     }
 
     // ---------------------------------------- capture snow-cull witnesses --
