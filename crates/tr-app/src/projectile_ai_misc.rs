@@ -540,7 +540,21 @@ pub(crate) fn celeb2_kill_resize(p: &mut Projectile) {
 /// internals go with the dust pool; a negative count spawns nothing (the
 /// C#'s `num47 < num45` loop). The colour helper draws nothing (module
 /// doc); the `SoundID.Item10` is the sound skip.
-pub(crate) fn fairy_queen_death_draws(rng: &mut dyn DropRng) {
+///
+/// RETIRED from the live draw stream (a07-078 / c1951): C# rolls the
+/// `Projectile.cs:72289-72332` block ONCE per death and the
+/// `projectile_death_dust.rs` `932` arm is now the single live drawer
+/// (explicit draws + `NewDust`/`CloneDust` internals + dust bodies). The
+/// hook call site (`projectile.rs:47942-47944`) still calls this function,
+/// so it is a no-op stub until that call is dropped; the historical
+/// draw-only census is kept in `fairy_queen_death_census`.
+pub(crate) fn fairy_queen_death_draws(_rng: &mut dyn DropRng) {}
+
+/// Historical draw-only witness for the retired hook-side 932 census
+/// (`Projectile.cs:71109-71147`, 1.4.6.2 `:72289-72332`, cited above).
+/// NOT on the live path (a07-078 / c1951) - never call from game flow.
+#[allow(dead_code)] // retired from the live path (a07-078 / c1951)
+pub(crate) fn fairy_queen_death_census(rng: &mut dyn DropRng) {
     let _ = rng.next_float(); // `:71114`
     for step in 0..10 {
         let mut count = rng.next_range(1, 3);
@@ -669,7 +683,21 @@ pub(crate) fn aimed_spell_kill_resize(p: &mut Projectile, side: f32) {
 /// (2 floats), a scale float, a `Next(1, 16)` position draw, then a second
 /// dust's scale float + `Next(1, 16)`. The `CloneDust`/`NewDust` internals go
 /// with the dust pool; a negative count spawns nothing (the C# loop guard).
-pub(crate) fn magic_missile_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
+///
+/// RETIRED from the live draw stream (a07-076 / c1952): C# rolls the
+/// `Projectile.cs:72529-72622` block ONCE per death and the
+/// `projectile_death_dust.rs` `16` arm is now the single live drawer
+/// (explicit draws + `NewDust` internals + dust bodies). The
+/// `aimed_spell_kill` call (`projectile.rs:35570-35575`) still calls this
+/// function, so it is a no-op stub until that call is dropped; the
+/// historical draw-only census is kept in `magic_missile_death_census`.
+pub(crate) fn magic_missile_death_draws(_p: &Projectile, _rng: &mut dyn DropRng) {}
+
+/// Historical draw-only witness for the retired Magic Missile hook-side
+/// census (`Projectile.cs:71340-71407`, 1.4.6.2 `:72529-72622`, cited
+/// above). NOT on the live path (a07-076 / c1952).
+#[allow(dead_code)] // retired from the live path (a07-076 / c1952)
+pub(crate) fn magic_missile_death_census(p: &Projectile, rng: &mut dyn DropRng) {
     // `:71340` — `oldPos.Length` is the slot's per-kind ring depth
     // (`trail_len`), never the 80-slot storage cap (the `projectile.rs`
     // `oldPos.Length == trail_len` rule).
@@ -718,7 +746,21 @@ pub(crate) fn magic_missile_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// rolls nothing) . Then the 20-pair tail (`:71474-71487`): per pair the
 /// first dust's `NextVector2Circular(1, 1)` pair (`:71478`) + its fadeIn
 /// float (`:71480`); the second dust draws none.
-pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
+///
+/// RETIRED from the live draw stream (a07-076 / c1952): C# rolls the
+/// `Projectile.cs:72623-72715` block ONCE per death and the
+/// `projectile_death_dust.rs` `34` arm is now the single live drawer
+/// (explicit draws + `NewDust` internals + dust bodies). The
+/// `aimed_spell_kill` call (`projectile.rs:35570-35575`) still calls this
+/// function, so it is a no-op stub until that call is dropped; the
+/// historical draw-only census is kept in `flamelash_death_census`.
+pub(crate) fn flamelash_death_draws(_p: &Projectile, _rng: &mut dyn DropRng) {}
+
+/// Historical draw-only witness for the retired Flamelash hook-side census
+/// (`Projectile.cs:71420-71488`, 1.4.6.2 `:72623-72715`, cited above).
+/// NOT on the live path (a07-076 / c1952).
+#[allow(dead_code)] // retired from the live path (a07-076 / c1952)
+pub(crate) fn flamelash_death_census(p: &Projectile, rng: &mut dyn DropRng) {
     let depth = p.trail_len.min(p.old_pos.len());
     for step in 0..depth {
         if p.old_pos[step] == Vec2::ZERO {
@@ -763,7 +805,22 @@ pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// — no `Next(3)` gate here (every dust is the 267 branch). Then the 14-dust
 /// tail (`:71320-71326`): one colour `NextFloat` each. The `CloneDust`/
 /// `NewDust` internals go with the dust pool.
-pub(crate) fn rainbow_rod_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
+///
+/// RETIRED from the live draw stream (a07-076 / c1952): C# rolls the
+/// `Projectile.cs:72451-72528` block ONCE per death and the
+/// `projectile_death_dust.rs` `79` arm (`rainbow_trail_ring`) is now the
+/// single live drawer (explicit draws + `NewDust`/`CloneDust` internals +
+/// dust bodies). The `aimed_spell_kill` call (`projectile.rs:35570-35575`)
+/// still calls this function, so it is a no-op stub until that call is
+/// dropped; the historical draw-only census is kept in
+/// `rainbow_rod_death_census`.
+pub(crate) fn rainbow_rod_death_draws(_p: &Projectile, _rng: &mut dyn DropRng) {}
+
+/// Historical draw-only witness for the retired Rainbow Rod hook-side census
+/// (`Projectile.cs:71268-71327`, 1.4.6.2 `:72451-72528`, cited above).
+/// NOT on the live path (a07-076 / c1952).
+#[allow(dead_code)] // retired from the live path (a07-076 / c1952)
+pub(crate) fn rainbow_rod_death_census(p: &Projectile, rng: &mut dyn DropRng) {
     let _ = rng.next_float(); // `:71268` lead hue
     let depth = p.trail_len.min(p.old_pos.len());
     for step in 0..depth {
@@ -860,7 +917,21 @@ pub(crate) fn nebula_blaze_lead_pick(kind: u16, rng: &mut dyn DropRng) {
 /// (`:72521-72524`), the last 15 a `RotatedByRandom` pair + a radius float +
 /// a fadeIn float (`:72527-72529`). Then the 10-iteration tail
 /// (`:72532-72540`): per step a `RotatedByRandom` pair + a fadeIn float.
-pub(crate) fn spirit_flame_death_draws(rng: &mut dyn DropRng) {
+///
+/// RETIRED from the live draw stream (a07-077 / c1953): C# rolls the
+/// `Projectile.cs:73815-73856` block ONCE per death (the `ai[0] >= 0`
+/// gate) and the `projectile_death_dust.rs` `659` arm is now the single
+/// live drawer (explicit draws + `NewDust` internals + dust bodies). The
+/// `nebula_spirit_onyx_kill` call (`projectile.rs:39729-39732`) still calls
+/// this function, so it is a no-op stub until that call is dropped; the
+/// historical draw-only census is kept in `spirit_flame_death_census`.
+pub(crate) fn spirit_flame_death_draws(_rng: &mut dyn DropRng) {}
+
+/// Historical draw-only witness for the retired Spirit Flame hook-side
+/// census (`Projectile.cs:72512-72541`, 1.4.6.2 `:73815-73856`, cited
+/// above). NOT on the live path (a07-077 / c1953).
+#[allow(dead_code)] // retired from the live path (a07-077 / c1953)
+pub(crate) fn spirit_flame_death_census(rng: &mut dyn DropRng) {
     for step in 0..30 {
         let _ = rng.next_float(); // `:72517` scale
         if step < 15 {
@@ -4668,9 +4739,54 @@ mod tests {
     #[test]
     fn s1_d_4_unarmed_the_fairy_death_census() {
         let mut rng = census();
-        fairy_queen_death_draws(&mut rng);
+        fairy_queen_death_census(&mut rng);
         assert_eq!(rng.ranges, vec![(1, 3); 10], "the ten trail steps");
         assert_eq!(rng.floats, 1 + 3 * 3, "the lead + 3 dusts ├Ч 3 floats");
+    }
+
+    /// c1951 / a07-078: the hook-side 932 census is RETIRED - the
+    /// `projectile_death_dust.rs` `932` arm owns the single C#
+    /// `Projectile.cs:72289-72332` roll, so the hook call
+    /// (`projectile.rs:47942-47944`) must spend ZERO draws.
+    #[test]
+    fn c1951_fairy_queen_death_draws_stub_spends_nothing() {
+        let mut rng = census();
+        fairy_queen_death_draws(&mut rng);
+        assert_eq!(rng.floats, 0, "the 932 census is the death-dust lane's");
+        assert!(rng.ranges.is_empty(), "no Next(1, 3) from the retired hook census");
+        assert_eq!(rng.doubles, 0, "no doubles from the retired hook census");
+    }
+
+    /// c1952 / a07-076: the 16/34/79 hook-side censuses are RETIRED - the
+    /// `projectile_death_dust.rs` arms `16`/`34`/`79` own the single C#
+    /// rolls (`Projectile.cs:72529-72622` / `:72623-72715` / `:72451-72528`),
+    /// so the `aimed_spell_kill` calls (`projectile.rs:35570-35575`) must
+    /// spend ZERO draws.
+    #[test]
+    fn c1952_aimed_spell_death_draws_stubs_spend_nothing() {
+        let p16 = proj(16);
+        let p34 = proj(34);
+        let p79 = proj(79);
+        let mut rng = census();
+        magic_missile_death_draws(&p16, &mut rng);
+        flamelash_death_draws(&p34, &mut rng);
+        rainbow_rod_death_draws(&p79, &mut rng);
+        assert_eq!(rng.floats, 0, "no floats from the retired 16/34/79 hook censuses");
+        assert_eq!(rng.doubles, 0, "no doubles from the retired 16/34/79 hook censuses");
+        assert!(rng.ranges.is_empty(), "no ranges from the retired 16/34/79 hook censuses");
+    }
+
+    /// c1953 / a07-077: the 659 hook-side census is RETIRED - the
+    /// `projectile_death_dust.rs` `659` arm owns the single C#
+    /// `Projectile.cs:73815-73856` roll, so `nebula_spirit_onyx_kill`'s call
+    /// (`projectile.rs:39729-39732`) must spend ZERO draws.
+    #[test]
+    fn c1953_spirit_flame_death_draws_stub_spends_nothing() {
+        let mut rng = census();
+        spirit_flame_death_draws(&mut rng);
+        assert_eq!(rng.floats, 0, "the 659 census is the death-dust lane's");
+        assert!(rng.ranges.is_empty(), "no ranges from the retired hook census");
+        assert_eq!(rng.doubles, 0, "no doubles from the retired hook census");
     }
 
     /// The pool death hook: a rocket killed by the tile contact resizes
