@@ -22,10 +22,12 @@
 //! - The per-pass [`LiquidSystem`] instance stands in for the C# statics;
 //!   `ClearPendingLiquid` + the `numLiquid == 0` exit invariant
 //!   (`WorldGenerator.cs:508`) make the instance boundary equivalent.
-//! - `Skyblock.denyAllGeneration` (`:16228`), `SecretSeed.extraLiquid`
-//!   (`:16241-16245`) and the `noTraps` boulder arms
+//! - `Skyblock.denyAllGeneration` (`:16228`) and the `noTraps` boulder arms
 //!   (`Liquid.cs:109-112`/`:139-142`) are special-seed bodies the d107/c30
-//!   lanes own — flag-gated, classic no-ops here. `notTheBees`
+//!   lanes own — flag-gated, classic no-ops here. `extraLiquid`
+//!   (`:16241-16245`, F025 c3366) IS modelled: `DoExtraLiquidAddLiquid`
+//!   (`:1591-1637`) runs after the ocean retype sweep and before
+//!   `NotTheBees` on the same seeded `genRand` stream. `notTheBees`
 //!   (`:16246-16249`) IS modelled: the conversion runs before `QuickWater(3)`
 //!   (see the pass body).
 //! - `GenVars.shimmerPosition` is d102's Shimmer-pass product (unmerged at
@@ -56,6 +58,7 @@
 //! precedent), recorded in 12g.
 
 use crate::liquid::{GenDungeonContext, LiquidSystem};
+use crate::seeds::MicroSeedFlags;
 use crate::tile::{LiquidKind, Tile};
 use crate::world::World;
 
@@ -95,6 +98,18 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
         }
     }
 
+    // `WorldGen.genRand` for the rest of the pass: the extraLiquid sweep
+    // (`:16241-16245`), `NotTheBees` (`:16246-16249`) and the `QuickWater`
+    // top-ups share the one seeded stream in C# order.
+    let mut gen_rng = Rng::from_seed(world.seed);
+    // `WorldGen.cs:16241-16245` — the `extraLiquid` seed's
+    // `DoExtraLiquidAddLiquid()` runs AFTER the ocean retype sweep and
+    // BEFORE `NotTheBees()`; its `genRand` draws continue into the
+    // conversion and `QuickWater`.
+    if world.micro_seeds.contains(MicroSeedFlags::EXTRA_LIQUID) {
+        do_extra_liquid_add_liquid(world, gv, &mut gen_rng, remix);
+    }
+
     // `WorldGen.NotTheBees()` (`:16246-16249`) — the notTheBees seed's
     // whole-world honey conversion runs BEFORE `QuickWater(3)`; the
     // `settle_liquids_again` head (`liquids.rs:308-324`) is the twin. The
@@ -105,7 +120,6 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     // `opts.flags`/`opts.micro_flags`, which `run` stamps 1:1 onto
     // `world.seeds`/`world.micro_seeds` (`pipeline.rs:6848-6849`), so the
     // options shim built here carries them verbatim.
-    let mut gen_rng = Rng::from_seed(world.seed);
     {
         let opts = super::GenOptions {
             seed: world.seed,
@@ -159,6 +173,78 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.world_gen_tiles_ignore_water(false);
     // `Main.tileSolid[484] = false` (`:16303`) — the load-order poke the port's static
     // tables do not model (module doc / desert.rs precedent).
+}
+
+/// `SecretSeed.DoExtraLiquidAddLiquid` (`WorldGen.cs:1591-1637`): the
+/// `extraLiquid` seed floods the 40-tile-margin interior on the pass's
+/// `genRand` stream. `skyblockWorldGen` returns before any draw
+/// (`:1593-1596`). The else-if chain is the C#'s verbatim:
+/// * `wall == 0 && j < worldSurface`: `Next(3) == 0` -> fill (`:1606-1612`);
+/// * `j > UnderworldLayer`: `!remix && Next(4) == 0` -> fill (`:1613-1619`;
+///   the `!remixWorldGen` short-circuit skips the draw on a remix world);
+/// * `wall == 216 || wall == 187`: `Next(3) == 0` -> fill (`:1620-1626`);
+/// * otherwise `Next(3) != 0`: a dry wall-86 cell becomes honey
+///   (`:1629-1632`) and the cell fills (`:1633`).
+pub(crate) fn do_extra_liquid_add_liquid(
+    world: &mut World,
+    gv: &GenVars,
+    rng: &mut Rng,
+    remix: bool,
+) {
+    if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+        return;
+    }
+    let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    let underworld_layer = world.height - 200; // Main.UnderworldLayer (`Main.cs:2790`)
+    let world_surface = world.world_surface;
+    let (width, height) = (world.width, world.height);
+    for i in 40..width - 40 {
+        for j in 40..height - 40 {
+            let idx = world.index(i, j);
+            let wall = world.tiles[idx].wall;
+            if world.tiles[idx].active() || (dual && is_considered_any_dungeon_wall(wall, gv)) {
+                continue;
+            }
+            if wall == 0 && (j as f64) < world_surface {
+                if rng.range(0, 3) == 0 {
+                    world.tiles[idx].liquid = u8::MAX;
+                }
+            } else if j > underworld_layer {
+                if !remix && rng.range(0, 4) == 0 {
+                    world.tiles[idx].liquid = u8::MAX;
+                }
+            } else if wall == 216 || wall == 187 {
+                if rng.range(0, 3) == 0 {
+                    world.tiles[idx].liquid = u8::MAX;
+                }
+            } else if rng.range(0, 3) != 0 {
+                let t = &mut world.tiles[idx];
+                if t.liquid == 0 && wall == 86 {
+                    t.set_liquid_kind(LiquidKind::Honey);
+                }
+                t.liquid = u8::MAX;
+            }
+        }
+    }
+}
+
+/// `DungeonUtils.IsConsideredAnyDungeonWall(wall, allDungeons: true)`
+/// (`GameContent/Generation/Dungeon/DungeonUtils.cs:1870-1892`): the base
+/// `Main.wallDungeon` set plus the dual-dungeon styles' wall extensions.
+/// The port's `DualDungeonSetup.styles` carries the `SnakeStyle` subset
+/// (the brick wall — the same ledger `not_the_bees::skip_on_dual_dungeons`
+/// reads), so the edge/glass wall extensions are not represented.
+fn is_considered_any_dungeon_wall(wall: u16, gv: &GenVars) -> bool {
+    if wall > 0 && super::dungeon_features::is_dungeon_wall(wall) {
+        return true;
+    }
+    gv.dual_dungeons.as_ref().is_some_and(|setup| {
+        setup
+            .styles
+            .iter()
+            .flatten()
+            .any(|s| s.brick_wall == wall)
+    })
 }
 
 /// `WorldGen.LiquidInteractionsCleanup` (`WorldGen.cs:23672-23799`): every
@@ -532,5 +618,165 @@ mod tests {
             classic.tiles, bees.tiles,
             "the notTheBees conversion ran inside the pass"
         );
+    }
+
+    /// F025 c3366 — `SecretSeed.DoExtraLiquidAddLiquid` (`WorldGen.cs:1591-1637`,
+    /// called at `:16241-16245`): every branch's draw, the honey wall-86
+    /// arm, the skyblock early-out and the dual-dungeon wall skip.
+    #[test]
+    fn f025_c3366_extra_liquid_add_liquid_arms() {
+        // An 82x240 world: the 40-margin interior is x 40..42, y 40..200.
+        // Every cell is active except the one cavity under test, so the
+        // sweep visits exactly that cell.
+        fn sealed(wall: u16, cx: i32, cy: i32) -> World {
+            let mut w = World::new("extra".into(), 82, 240);
+            for x in 0..82 {
+                for y in 0..240 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            let i = w.index(cx, cy);
+            w.tiles[i] = Tile { wall, ..Default::default() };
+            w
+        }
+
+        // Surface arm (`wall == 0 && j < worldSurface`): `Next(3) == 0`.
+        let mut w = sealed(0, 40, 40);
+        w.world_surface = 100.0;
+        let mut probe = Rng::from_seed(w.seed);
+        let want = probe.range(0, 3) == 0;
+        let mut rng = Rng::from_seed(w.seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        assert_eq!(
+            w.tiles[w.index(40, 40)].liquid,
+            if want { 255 } else { 0 },
+            "surface wall-0 arm is the Next(3)==0 draw"
+        );
+        assert_eq!(rng, probe, "exactly one Next(3) draw");
+
+        // Underworld arm (`j > UnderworldLayer = 240 - 200 = 40`):
+        // `!remix && Next(4) == 0`.
+        let mut w = sealed(0, 40, 41);
+        w.world_surface = 0.0;
+        let mut probe = Rng::from_seed(w.seed);
+        let want = probe.range(0, 4) == 0;
+        let mut rng = Rng::from_seed(w.seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        assert_eq!(
+            w.tiles[w.index(40, 41)].liquid,
+            if want { 255 } else { 0 },
+            "underworld arm is the Next(4)==0 draw"
+        );
+        assert_eq!(rng, probe, "exactly one Next(4) draw");
+
+        // Remix: `!remixWorldGen` short-circuits the whole test, no draw.
+        let mut w = sealed(0, 40, 41);
+        w.world_surface = 0.0;
+        let before = Rng::from_seed(w.seed);
+        let mut rng = Rng::from_seed(w.seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, true);
+        assert_eq!(w.tiles[w.index(40, 41)].liquid, 0, "remix underworld stays dry");
+        assert_eq!(rng, before, "remix skips the Next(4) draw");
+
+        // Hive-wall 216 arm (j = 40, not > 40): `Next(3) == 0`.
+        let mut w = sealed(216, 40, 40);
+        w.world_surface = 0.0;
+        let mut probe = Rng::from_seed(w.seed);
+        let want = probe.range(0, 3) == 0;
+        let mut rng = Rng::from_seed(w.seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        assert_eq!(
+            w.tiles[w.index(40, 40)].liquid,
+            if want { 255 } else { 0 },
+            "wall-216 arm is the Next(3)==0 draw"
+        );
+
+        // General arm (`Next(3) != 0`): a dry wall-86 cell turns honey.
+        let seed = (0u64..64)
+            .find(|&s| Rng::from_seed(s).range(0, 3) != 0)
+            .expect("a seed with Next(3) != 0");
+        let mut w = sealed(86, 40, 40);
+        w.seed = seed;
+        w.world_surface = 0.0;
+        let mut rng = Rng::from_seed(seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        let t = w.tiles[w.index(40, 40)];
+        assert_eq!(t.liquid, 255, "general arm fills");
+        assert_eq!(t.liquid_kind(), LiquidKind::Honey, "dry wall-86 cell becomes honey");
+
+        // Non-honey general arm: wall 0, j = UnderworldLayer -> water.
+        let mut w = sealed(0, 40, 40);
+        w.seed = seed;
+        w.world_surface = 0.0;
+        let mut rng = Rng::from_seed(seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        let t = w.tiles[w.index(40, 40)];
+        assert_eq!(t.liquid, 255);
+        assert_eq!(t.liquid_kind(), LiquidKind::Water);
+
+        // Skyblock returns before any draw (`:1593-1596`).
+        let mut w = sealed(86, 40, 40);
+        w.seed = seed;
+        w.world_surface = 0.0;
+        w.seeds.insert(crate::seeds::SeedFlags::SKYBLOCK);
+        let before = Rng::from_seed(seed);
+        let mut rng = Rng::from_seed(seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        assert_eq!(w.tiles[w.index(40, 40)].liquid, 0, "skyblock does nothing");
+        assert_eq!(rng, before, "skyblock draws nothing");
+
+        // Dual-dungeon base wall 7 is skipped (`IsConsideredAnyDungeonWall`).
+        let mut w = sealed(7, 40, 40);
+        w.seed = seed;
+        w.world_surface = 0.0;
+        w.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        let before = Rng::from_seed(seed);
+        let mut rng = Rng::from_seed(seed);
+        do_extra_liquid_add_liquid(&mut w, &gv(), &mut rng, false);
+        assert_eq!(w.tiles[w.index(40, 40)].liquid, 0, "dungeon wall skipped");
+        assert_eq!(rng, before, "skipped cell draws nothing");
+    }
+
+    /// F025 c3366 — the pass wiring (`WorldGen.cs:16241-16245`): with
+    /// `EXTRA_LIQUID` the sweep runs after the ocean retype and fills a dry
+    /// wall-86 cavity (as honey); the classic pass leaves it dry.
+    #[test]
+    fn f025_c3366_settle_liquids_runs_the_extra_liquid_sweep() {
+        let build = |extra: bool| {
+            let mut w = World::new("extra-pass".into(), 82, 240);
+            for x in 0..82 {
+                for y in 0..240 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            let i = w.index(40, 40);
+            w.tiles[i] = Tile { wall: 86, ..Default::default() };
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.world_surface = 10.0;
+            w.rock_layer = 15.0;
+            w.compute_column_surface();
+            w.compute_chunks();
+            let seed = (0u64..64)
+                .find(|&s| Rng::from_seed(s).range(0, 3) != 0)
+                .expect("a seed with Next(3) != 0");
+            w.seed = seed;
+            if extra {
+                w.micro_seeds.insert(MicroSeedFlags::EXTRA_LIQUID);
+            }
+            w
+        };
+        let mut classic = build(false);
+        let mut extra = build(true);
+        settle_liquids(&mut classic, &gv(), false);
+        settle_liquids(&mut extra, &gv(), false);
+        let c = classic.tiles[classic.index(40, 40)];
+        assert_eq!(c.liquid, 0, "classic leaves the dry cavity dry");
+        let e = extra.tiles[extra.index(40, 40)];
+        assert_eq!(e.liquid, 255, "extraLiquid filled the cavity");
+        assert_eq!(e.liquid_kind(), LiquidKind::Honey, "wall-86 cavity is honey");
     }
 }

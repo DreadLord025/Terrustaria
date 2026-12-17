@@ -53,13 +53,22 @@ fn item_port(app: &App) -> smart_cursor::ItemPort {
     }
 }
 
-/// `SmartCursorHelper.cs:94-101` — the reach boost: the held item's
-/// `tileBoost` plus the builder `blockRange` for the placing items. The
-/// port carries neither (both are potion/gizmo state), so the boost stays
-/// 0.
+/// `SmartCursorHelper.cs:94-99` — the reach boost: the held item's
+/// `tileBoost` plus the builder `blockRange` for the placing items
+/// (`createWall > 0 || createTile > 0 || tileWand > 0`).
 fn tile_boost(app: &App) -> i32 {
-    let _ = app; // tileBoost/blockRange unported — 0 either way
-    0
+    let held = &app.inventory[app.selected];
+    let def = crate::registry::get(held.kind);
+    let mut num = def.map_or(0, |d| d.tile_boost);
+    let create_tile = crate::registry::place_tile(held.kind).map_or(-1, |t| t as i32);
+    let create_wall = crate::registry::place_wall(held.kind).map_or(-1, |t| t as i32);
+    let tile_wand = def.map_or(-1, |d| d.tile_wand);
+    if create_wall > 0 || create_tile > 0 || tile_wand > 0 {
+        if let Some(p) = app.player.as_ref() {
+            num += p.block_range;
+        }
+    }
+    num
 }
 
 /// `Utils.Clamp(value, 10, maxTiles - 10)` (`Utils.cs:223-231`, the
@@ -482,5 +491,50 @@ mod tests {
             bad_x,
             raw.x
         );
+    }
+
+    /// F025 c2904 — `SmartCursorHelper.cs:94-99`: the smart-cursor reach
+    /// boost is `item.tileBoost` plus `player.blockRange` ONLY for the
+    /// placing items (`createWall > 0 || createTile > 0 || tileWand > 0`).
+    #[test]
+    fn f025_c2904_the_reach_boost_carries_tile_boost_and_block_range() {
+        let mut app = wiring_app();
+        // Torch (createTile 4): a placing item, tileBoost 0 -> the Builder
+        // potion's blockRange (+1) is added.
+        app.player.as_mut().unwrap().block_range = 1;
+        assert_eq!(tile_boost(&app), 1, "torch + blockRange 1");
+        // Wrench 509: tileBoost 20, createTile/createWall/tileWand all -1 ->
+        // the blockRange gate is closed (C# `:95`), so 20 alone.
+        app.inventory[app.selected] = ItemSlot {
+            kind: 509,
+            name: "Wrench",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(tile_boost(&app), 20, "wrench: tileBoost only");
+        // Hive Wand 1129 (tileWand 1124, createTile 225): placing -> adds 1.
+        app.inventory[app.selected] = ItemSlot {
+            kind: 1129,
+            name: "Hive Wand",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(tile_boost(&app), 1, "hive wand + blockRange 1");
+        // Dirt Block 2 is TileID 0: the C# `createTile > 0` test excludes it.
+        app.inventory[app.selected] = ItemSlot {
+            kind: 2,
+            name: "Dirt Block",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(tile_boost(&app), 0, "createTile 0 fails the `> 0` gate");
+        // Iron Pickaxe 1: no tileBoost and no placement -> 0.
+        app.inventory[app.selected] = ItemSlot {
+            kind: 1,
+            name: "Iron Pickaxe",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(tile_boost(&app), 0, "pickaxe: no boost");
     }
 }

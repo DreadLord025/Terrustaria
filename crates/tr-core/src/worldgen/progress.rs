@@ -106,8 +106,6 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
         "dirt-in-stone blobs" => PassMessage::Gen(5),
         // WorldGen.cs:12166.
         "surface caves" => PassMessage::Gen(10),
-        // WorldGen.cs:12275.
-        "wavy caves" => PassMessage::Key("WorldGeneration.WavyCaves"),
         // WorldGen.cs:13127.
         "dirt to mud" => PassMessage::Gen(14),
         // WorldGen.cs:13147 (W4-d102).
@@ -118,7 +116,10 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
         "ores and gems" => PassMessage::Gen(16),
         // WorldGen.cs:13611 (W4-d102).
         "webs" => PassMessage::Gen(17),
-        // WorldGen.cs:13945.
+        // WorldGen.cs:14007-14009 via :14345-14351. The classic table is the
+        // crimson arm (gen[72]) — the resolved-crimson / drunk final message
+        // is `step_message_with_crimson`; `step_message_with_flags` keeps
+        // gen[20] for the drunk flag only.
         "evil" => PassMessage::Gen(72),
         // WorldGen.cs:14560.
         "liquids" => PassMessage::Gen(19),
@@ -288,10 +289,128 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
     classic_step_message(step)
 }
 
+/// The per-pass `if (...)` gates the C# wraps its `progress.Message = ...`
+/// assignment in (`WorldGen.cs` anchors per arm). A closed gate performs no
+/// assignment, so the previous pass's message persists —
+/// [`step_message_with_flags`] returns `None` for it. The `Skyblock`
+/// denyAll/denySome gates are included verbatim even though the pipeline
+/// prunes those passes before `begin_step` (`pipeline.rs:1519-1529`).
+///
+/// F025 c3363 (micro-seed-gated sites) and c3364 (`WavyCaves`,
+/// `CorruptionAndCrimson`); the `SecretSeed.Variations` combinations mirror
+/// `WorldGen.cs:169-191` (`noSurfaceNoFloatingIslands`,
+/// `noSurfaceNoLivingTrees`) and `WorldGen.cs:269-279`
+/// (`actuallyNoTrapsForRealIMeanIt`).
+fn message_gate_closed(
+    step: &str,
+    flags: crate::seeds::SeedFlags,
+    micro_flags: crate::seeds::MicroSeedFlags,
+) -> bool {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags as F};
+    let sky = flags.contains(F::SKYBLOCK);
+    let no_surface = micro_flags.contains(M::NO_SURFACE);
+    let surface_is_desert = micro_flags.contains(M::SURFACE_IS_DESERT);
+    let round_landmasses = micro_flags.contains(M::ROUND_LANDMASSES);
+    match step {
+        // `WorldGen.cs:11560-11562` (DunesAndPyramidLocations).
+        "dunes" => sky || no_surface,
+        // `WorldGen.cs:11616-11618` (OceanSand).
+        "ocean sand" => sky || no_surface,
+        // `WorldGen.cs:11756-11758` (Tunnels).
+        "cave fields" => sky || no_surface || surface_is_desert,
+        // `WorldGen.cs:11822-11825` (MountainCaves).
+        "mount caves" => sky || no_surface || surface_is_desert,
+        // `WorldGen.cs:11896-11898` (DirtWallBackgrounds).
+        "dirt wall backgrounds" => sky || no_surface,
+        // `WorldGen.cs:12204-12206` (SurfaceCaves).
+        "surface caves" => sky || no_surface,
+        // `WorldGen.cs:12314-12316` (WavyCaves): only under Don't Starve.
+        "wavy caves" => sky || !flags.contains(F::DONT_STARVE),
+        // `WorldGen.cs:13932-14351` (CorruptionAndCrimson): the outer
+        // `!Skyblock.denyAllGeneration` wraps both message arms.
+        "evil" => sky,
+        // `WorldGen.cs:14626-14628` (Lakes).
+        "liquids" => sky || no_surface,
+        // `WorldGen.cs:14966-14969` (BeachesAndOceanCleanup).
+        "beaches" => sky || no_surface,
+        // `WorldGen.cs:15211-15213` (GravitatingSandCleanup).
+        "gravitating sand" => sky || round_landmasses,
+        // `WorldGen.cs:15241-15252` (OceanCaves): the outer gate; the
+        // message itself is the per-side draw arm (not a micro-seed gate).
+        "ocean caves" => sky || round_landmasses || no_surface,
+        // `WorldGen.cs:15325-15331` (DirtWallCleanup): the noSurface arm runs
+        // only `DoNoSurfaceFillTheTop` and never writes gen[25].
+        "clean up dirt" => sky || no_surface,
+        // `WorldGen.cs:15564-15566` (LivingTrees) via
+        // `Variations.noSurfaceNoLivingTrees` (`:181-191`).
+        "living trees" => {
+            sky || (no_surface
+                && !micro_flags.contains(M::ERROR_WORLD)
+                && !micro_flags.contains(M::EXTRA_LIVING_TREES))
+        }
+        // `WorldGen.cs:17595-17597` (Moss).
+        "moss" => {
+            sky || micro_flags.contains(M::WORLD_IS_FROZEN)
+                || (flags.contains(F::NOT_THE_BEES)
+                    && !flags.contains(F::REMIX)
+                    && !flags.contains(F::DONT_STARVE))
+        }
+        // `WorldGen.cs:18368-18370`
+        // (SpreadingGrassOnSurfaceSunflowersEvilsOnSurfaceAndLavaCleanup).
+        "spreading grass" => {
+            sky || (flags.contains(F::NOT_THE_BEES)
+                && !flags.contains(F::REMIX)
+                && !flags.contains(F::TENTH_ANNIVERSARY))
+        }
+        // `WorldGen.cs:18788-18795` (Traps): `!denySomeGeneration &&
+        // !actuallyNoTrapsForRealIMeanIt && (!notTheBees || noTraps || remix)`.
+        "traps" => {
+            super::skyblock::deny_some_generation(flags, micro_flags)
+                || super::pipeline::actually_no_traps_for_real(micro_flags)
+                || (flags.contains(F::NOT_THE_BEES)
+                    && !flags.contains(F::NO_TRAPS)
+                    && !flags.contains(F::REMIX))
+        }
+        // `WorldGen.cs:16366-16408` (ShellPilesMarblePilesAndSpikePits): the
+        // whole pass is `!Skyblock.denyAllGeneration && !noSurface` gated.
+        "spike pits" | "shell piles" => sky || no_surface,
+        // `WorldGen.cs:16340-16342` (Oasis).
+        "oasis" => {
+            sky || round_landmasses
+                || no_surface
+                || (flags.contains(F::NOT_THE_BEES) && !flags.contains(F::DONT_STARVE))
+        }
+        // `WorldGen.cs:12989-12993` (FloatingIslands):
+        // `!denyFloatingIslands && !noSurfaceNoFloatingIslands` (`:169-178`).
+        "floating islands" => {
+            super::skyblock::deny_floating_islands(flags, micro_flags)
+                || (no_surface
+                    && !micro_flags.contains(M::ERROR_WORLD)
+                    && !micro_flags.contains(M::EXTRA_FLOATING_ISLANDS))
+        }
+        // `WorldGen.cs:17242-17244` (SurfaceChests).
+        "surface chests" => {
+            super::skyblock::deny_some_generation(flags, micro_flags) || no_surface
+        }
+        // `WorldGen.cs:21489-21491` (CactusPalmTreesAndCoral).
+        "cacti" => sky || no_surface,
+        // `WorldGen.cs:22316-22318` (BrokenTrapCleanup).
+        "remove broken traps" => {
+            flags.contains(F::NO_TRAPS)
+                && !flags.contains(F::TENTH_ANNIVERSARY)
+                && !flags.contains(F::NOT_THE_BEES)
+        }
+        _ => false,
+    }
+}
+
 /// The seed-aware feed (`a01-s55-4`): the special-seed lanes that reassign
-/// `progress.Message` AFTER the pass's classic assignment. Only the steps
-/// whose C# pass has a seed-dependent later write are overridden; every other
-/// step falls through to [`classic_step_message`].
+/// `progress.Message` AFTER the pass's classic assignment, plus the F025
+/// c3363/c3364 micro-seed gates ([`message_gate_closed`] returns `None` when
+/// the C# assignment's `if (...)` is closed so the previous message
+/// persists). Only the steps whose C# pass has a seed-dependent write or gate
+/// are overridden; every other step falls through to
+/// [`classic_step_message`].
 ///
 /// The last assignment wins, so every arm below is the C# pass's FINAL
 /// message for that lane:
@@ -314,7 +433,19 @@ pub fn step_message_with_flags(
     micro_flags: crate::seeds::MicroSeedFlags,
 ) -> Option<PassMessage> {
     use crate::seeds::{MicroSeedFlags, SeedFlags};
+    if message_gate_closed(step, flags, micro_flags) {
+        return None;
+    }
     match step {
+        // `WorldGen.cs:12314-12316` (WavyCaves): only the Don't Starve body
+        // assigns the message (the classic table carries no row: the gate
+        // above already closed every non-Don't-Starve world).
+        "wavy caves" => Some(PassMessage::Key("WorldGeneration.WavyCaves")),
+        // `WorldGen.cs:14345-14351` (CorruptionAndCrimson): `drunkWorldGen`
+        // resets the crimson arm's `flag` to false so the corruption arm's
+        // gen[20] is written LAST; the non-drunk corruption-vs-crimson answer
+        // needs the resolved `crimson` (`step_message_with_crimson`).
+        "evil" if flags.contains(SeedFlags::DRUNK) => Some(PassMessage::Gen(20)),
         "traps" if flags.contains(SeedFlags::NO_TRAPS) => Some(PassMessage::Gen(91)),
         "settle liquids" | "settle liquids again"
             if micro_flags.contains(MicroSeedFlags::EXTRA_LIQUID) =>
@@ -348,6 +479,38 @@ pub fn step_message_with_flags(
         }
         _ => classic_step_message(step),
     }
+}
+
+/// The resolved-evil feed for `CorruptionAndCrimson` (`WorldGen.cs:14001-14351`,
+/// c3364 / a19-157): the C# computes `flag = crimson; if (drunkWorldGen) flag
+/// = true;` (so the crimson arm writes gen[72] first), then
+/// `if (drunkWorldGen) flag = false; if (!flag) progress.Message = gen[20]`
+/// writes the corruption arm LAST. The final text is therefore gen[72] only
+/// when `crimson && !drunk`, and gen[20] when `!crimson || drunk` (including
+/// a drunk crimson world, whose second arm overwrites gen[72]).
+///
+/// `crimson` is the resolved `WorldGen.crimson` (`worldgen_job.rs:175-179`);
+/// [`step_message_with_flags`] cannot resolve it and keeps gen[72] for a
+/// non-drunk world. Every other step delegates there.
+pub fn step_message_with_crimson(
+    step: &str,
+    flags: crate::seeds::SeedFlags,
+    micro_flags: crate::seeds::MicroSeedFlags,
+    crimson: bool,
+) -> Option<PassMessage> {
+    if step == "evil" {
+        if message_gate_closed(step, flags, micro_flags) {
+            return None;
+        }
+        return Some(
+            if crimson && !flags.contains(crate::seeds::SeedFlags::DRUNK) {
+                PassMessage::Gen(72)
+            } else {
+                PassMessage::Gen(20)
+            },
+        );
+    }
+    step_message_with_flags(step, flags, micro_flags)
 }
 
 #[cfg(test)]
@@ -474,6 +637,303 @@ mod tests {
         assert_eq!(
             step_message_with_flags("shell piles", SeedFlags::from(SeedFlags::NOT_THE_BEES), no_micro),
             None
+        );
+    }
+
+    /// F025 c3363 — every micro-seed-gated `progress.Message` site returns
+    /// `None` when its C# gate is closed (the previous message persists), and
+    /// reopens with the exact gate flags.
+    #[test]
+    fn f025_c3363_the_micro_seed_message_gates() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as F};
+        let none = F::none();
+        let no_micro = M::none();
+        let m = |bits: u64| M::from_sum(bits);
+        let f = |bits: u16| F::from(bits);
+
+        // The plain `!Skyblock.denyAllGeneration && !noSurface` arms
+        // (`:11560`, `:11616`, `:11896`, `:12204`, `:14626`, `:14966`,
+        // `:15325`, `:21489`, and `:17242` SurfaceChests).
+        for step in [
+            "dunes",
+            "ocean sand",
+            "dirt wall backgrounds",
+            "surface caves",
+            "liquids",
+            "beaches",
+            "clean up dirt",
+            "cacti",
+            "surface chests",
+        ] {
+            assert!(
+                step_message_with_flags(step, none, no_micro).is_some(),
+                "{step} classic"
+            );
+            assert_eq!(
+                step_message_with_flags(step, none, m(M::NO_SURFACE)),
+                None,
+                "{step} closed by noSurface"
+            );
+        }
+        // `!noSurface && !surfaceIsDesert` (`:11756`, `:11822`).
+        for step in ["cave fields", "mount caves"] {
+            assert!(step_message_with_flags(step, none, no_micro).is_some(), "{step} classic");
+            assert_eq!(
+                step_message_with_flags(step, none, m(M::NO_SURFACE)),
+                None,
+                "{step} noSurface"
+            );
+            assert_eq!(
+                step_message_with_flags(step, none, m(M::SURFACE_IS_DESERT)),
+                None,
+                "{step} surfaceIsDesert"
+            );
+        }
+        // `!roundLandmasses` (`:15211`) and the OceanCaves arm (`:15241`).
+        assert!(step_message_with_flags("gravitating sand", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("gravitating sand", none, m(M::ROUND_LANDMASSES)),
+            None
+        );
+        assert!(step_message_with_flags("ocean caves", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("ocean caves", none, m(M::ROUND_LANDMASSES)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("ocean caves", none, m(M::NO_SURFACE)),
+            None
+        );
+        // `!noSurfaceNoLivingTrees` (`:15564`) = noSurface && !errorWorld &&
+        // !extraLivingTrees (`:181-191`).
+        assert_eq!(
+            step_message_with_flags("living trees", none, m(M::NO_SURFACE)),
+            None
+        );
+        assert!(
+            step_message_with_flags("living trees", none, m(M::NO_SURFACE | M::ERROR_WORLD))
+                .is_some(),
+            "errorWorld makes noSurfaceNoLivingTrees false"
+        );
+        assert!(
+            step_message_with_flags(
+                "living trees",
+                none,
+                m(M::NO_SURFACE | M::EXTRA_LIVING_TREES)
+            )
+            .is_some(),
+            "extraLivingTrees makes noSurfaceNoLivingTrees false"
+        );
+        // `!denyFloatingIslands && !noSurfaceNoFloatingIslands` (`:12989`,
+        // `:169-178`).
+        assert_eq!(
+            step_message_with_flags("floating islands", none, m(M::NO_SURFACE)),
+            None
+        );
+        assert!(
+            step_message_with_flags(
+                "floating islands",
+                none,
+                m(M::NO_SURFACE | M::EXTRA_FLOATING_ISLANDS)
+            )
+            .is_some(),
+            "extraFloatingIslands makes noSurfaceNoFloatingIslands false"
+        );
+        assert_eq!(
+            step_message_with_flags("floating islands", f(F::SKYBLOCK), no_micro),
+            None,
+            "denyFloatingIslands"
+        );
+        assert!(
+            step_message_with_flags(
+                "floating islands",
+                f(F::SKYBLOCK),
+                m(M::EXTRA_FLOATING_ISLANDS)
+            )
+            .is_some(),
+            "extraFloatingIslands reopens the skyblock island gate"
+        );
+        // `!roundLandmasses && !noSurface && (!notTheBees || dontStarve)`
+        // (`:16340-16342`).
+        assert_eq!(
+            step_message_with_flags("oasis", none, m(M::ROUND_LANDMASSES)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("oasis", none, m(M::NO_SURFACE)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("oasis", f(F::NOT_THE_BEES), no_micro),
+            None
+        );
+        assert!(
+            step_message_with_flags("oasis", f(F::NOT_THE_BEES | F::DONT_STARVE), no_micro)
+                .is_some(),
+            "dontStarve reopens the bees oasis arm"
+        );
+        // ShellPiles pass `!noSurface` gate (`:16366`).
+        assert_eq!(
+            step_message_with_flags("shell piles", none, m(M::NO_SURFACE)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("spike pits", none, m(M::NO_SURFACE)),
+            None
+        );
+        // Moss `!worldIsFrozen && (!notTheBees || remix || dontStarve)`
+        // (`:17595-17597`).
+        assert!(step_message_with_flags("moss", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("moss", none, m(M::WORLD_IS_FROZEN)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("moss", f(F::NOT_THE_BEES), no_micro),
+            None
+        );
+        assert!(
+            step_message_with_flags("moss", f(F::NOT_THE_BEES | F::REMIX), no_micro).is_some()
+        );
+        assert!(step_message_with_flags(
+            "moss",
+            f(F::NOT_THE_BEES | F::DONT_STARVE),
+            no_micro
+        )
+        .is_some());
+        // SpreadingGrass `(!notTheBees || remix || tenthAnniversary)`
+        // (`:18368-18370`).
+        assert!(step_message_with_flags("spreading grass", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("spreading grass", f(F::NOT_THE_BEES), no_micro),
+            None
+        );
+        assert!(step_message_with_flags(
+            "spreading grass",
+            f(F::NOT_THE_BEES | F::REMIX),
+            no_micro
+        )
+        .is_some());
+        assert!(step_message_with_flags(
+            "spreading grass",
+            f(F::NOT_THE_BEES | F::TENTH_ANNIVERSARY),
+            no_micro
+        )
+        .is_some());
+        // Traps `:18788`: `!denySomeGeneration &&
+        // !actuallyNoTrapsForRealIMeanIt && (!notTheBees || noTraps || remix)`.
+        assert!(step_message_with_flags("traps", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("traps", f(F::NOT_THE_BEES), no_micro),
+            None
+        );
+        assert!(step_message_with_flags(
+            "traps",
+            f(F::NOT_THE_BEES | F::REMIX),
+            no_micro
+        )
+        .is_some());
+        assert!(step_message_with_flags(
+            "traps",
+            f(F::NOT_THE_BEES | F::NO_TRAPS),
+            no_micro
+        )
+        .is_some());
+        assert_eq!(
+            step_message_with_flags("traps", none, m(M::ACTUALLY_NO_TRAPS)),
+            None,
+            "actuallyNoTraps with < 4 active secret seeds closes the pass"
+        );
+        let crowded = m(M::ACTUALLY_NO_TRAPS
+            | M::NO_SURFACE
+            | M::ERROR_WORLD
+            | M::WORLD_IS_FROZEN);
+        assert_eq!(
+            step_message_with_flags("traps", none, crowded),
+            Some(PassMessage::Gen(34)),
+            "4 active secret seeds make actuallyNoTrapsForRealIMeanIt false"
+        );
+        // BrokenTrapCleanup `(!noTraps || anniversary || notTheBees)`
+        // (`:22316-22318`).
+        assert!(step_message_with_flags("remove broken traps", none, no_micro).is_some());
+        assert_eq!(
+            step_message_with_flags("remove broken traps", f(F::NO_TRAPS), no_micro),
+            None
+        );
+        assert!(step_message_with_flags(
+            "remove broken traps",
+            f(F::NO_TRAPS | F::TENTH_ANNIVERSARY),
+            no_micro
+        )
+        .is_some());
+        assert!(step_message_with_flags(
+            "remove broken traps",
+            f(F::NO_TRAPS | F::NOT_THE_BEES),
+            no_micro
+        )
+        .is_some());
+        // The `!Skyblock.denyAllGeneration` half closes the deny-all arms.
+        for step in ["dunes", "liquids", "oasis", "cacti", "living trees"] {
+            assert_eq!(
+                step_message_with_flags(step, f(F::SKYBLOCK), no_micro),
+                None,
+                "{step} skyblock"
+            );
+        }
+    }
+
+    /// F025 c3364 — `WavyCaves` is a Don't Starve-only body (`WorldGen.cs:
+    /// 12314-12316`) and `CorruptionAndCrimson` writes gen[72] only for
+    /// `crimson && !drunk`, gen[20] for `!crimson || drunk` (`:14001-14351`).
+    #[test]
+    fn f025_c3364_wavy_caves_and_evil_messages() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as F};
+        let none = F::none();
+        let no_micro = M::none();
+        // WavyCaves: no classic row and the classic feed stays silent.
+        assert_eq!(step_message("wavy caves"), None);
+        assert_eq!(step_message_with_flags("wavy caves", none, no_micro), None);
+        assert_eq!(
+            step_message_with_flags("wavy caves", F::from(F::DONT_STARVE), no_micro),
+            Some(PassMessage::Key("WorldGeneration.WavyCaves"))
+        );
+        assert_eq!(
+            step_message_with_flags(
+                "wavy caves",
+                F::from(F::DONT_STARVE | F::SKYBLOCK),
+                no_micro
+            ),
+            None,
+            "the skyblock denyAll gate closes the Don't Starve body"
+        );
+        // CorruptionAndCrimson: `flag = crimson; if (drunk) flag = true;`
+        // then `if (drunk) flag = false; if (!flag) gen[20]`.
+        let evil = |crimson: bool, flags: F| {
+            step_message_with_crimson("evil", flags, no_micro, crimson)
+        };
+        assert_eq!(evil(true, none), Some(PassMessage::Gen(72)));
+        assert_eq!(evil(false, none), Some(PassMessage::Gen(20)));
+        assert_eq!(evil(true, F::from(F::DRUNK)), Some(PassMessage::Gen(20)));
+        assert_eq!(evil(false, F::from(F::DRUNK)), Some(PassMessage::Gen(20)));
+        // The seed-blind feed keeps gen[72] for a non-drunk world and takes
+        // the drunk overwrite.
+        assert_eq!(
+            step_message_with_flags("evil", none, no_micro),
+            Some(PassMessage::Gen(72))
+        );
+        assert_eq!(
+            step_message_with_flags("evil", F::from(F::DRUNK), no_micro),
+            Some(PassMessage::Gen(20))
+        );
+        // Skyblock closes the pass's outer gate.
+        assert_eq!(
+            step_message_with_crimson("evil", F::from(F::SKYBLOCK), no_micro, true),
+            None
+        );
+        // Non-evil steps delegate unchanged.
+        assert_eq!(
+            step_message_with_crimson("liquids", none, no_micro, true),
+            Some(PassMessage::Gen(19))
         );
     }
 }
