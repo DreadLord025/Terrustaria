@@ -65,7 +65,7 @@
 //! sword item drop is the follow-up; the structure-map exclusions are the
 //! per-pass neighbour scans.
 
-use super::structures::place_chest;
+use super::structures::place_chest_kind;
 use crate::tile::{FLAG_ACTIVE, Tile};
 use crate::world::World;
 use std::collections::BTreeSet;
@@ -377,8 +377,14 @@ fn house_builder_materials(
     world: &World,
     house: HouseType,
     rng: &mut super::Rng,
-) -> (u16, u16, i32) {
+) -> (u16, u16, i32, bool) {
     let (mut tile_type, mut wall_type, mut chest_style) = house.materials();
+    // `HouseBuilder.UsesContainers2` (`HouseBuilder.cs:52`): default false;
+    // `DesertHouseBuilder` sets it true before `PotentiallyConvertToSeedHouse`
+    // (`DesertHouseBuilder.cs:25-26`), and the seed-house table flips it per
+    // converted tile type (`HouseBuilder.cs:278/294` true for 562/563,
+    // `:310/326/342/358` false for 229/188/193/197; 145/146 leave it as is).
+    let mut uses_containers2 = house == HouseType::Desert;
     if matches!(
         house,
         HouseType::Wood | HouseType::Desert | HouseType::Ice | HouseType::Jungle
@@ -468,26 +474,31 @@ fn house_builder_materials(
                         tile_type = 562;
                         wall_type = 312;
                         chest_style = 11;
+                        uses_containers2 = true;
                     }
                     563 => {
                         tile_type = 563;
                         wall_type = 313;
                         chest_style = 11;
+                        uses_containers2 = true;
                     }
                     229 => {
                         tile_type = 229;
                         wall_type = 86;
                         chest_style = 29;
+                        uses_containers2 = false;
                     }
                     188 => {
                         tile_type = 188;
                         wall_type = 72;
                         chest_style = 42;
+                        uses_containers2 = false;
                     }
                     193 | 197 => {
                         tile_type = num;
                         wall_type = 76;
                         chest_style = 34;
+                        uses_containers2 = false;
                     }
                     145 => {
                         tile_type = 145;
@@ -533,7 +544,7 @@ fn house_builder_materials(
             wall_type = 346;
         }
     }
-    (tile_type, wall_type, chest_style)
+    (tile_type, wall_type, chest_style, uses_containers2)
 }
 
 /// The seven `CaveHouseBiome` chest chances (`CaveHouseBiome.cs:13-32`), read
@@ -895,17 +906,53 @@ fn age_room(
     }
 }
 
+/// `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70717-70734`) — the
+/// `AddBuriedChest` floor scan's predicate (this file's [`solid_tile`]).
+///
+/// `WorldGen.AddBuriedChest`'s scan (`WorldGen.cs:36305-36379`):
+/// `for (int k = j; k < Main.maxTilesY - 10; k++) { ... if (!SolidTile(i, k))
+/// continue; ... }` — returns the first solid row `num7` at or below `j`.
+fn add_buried_chest_floor(world: &World, x: i32, j: i32) -> Option<i32> {
+    (j..(world.height - 10)).find(|&k| solid_tile(world, x, k))
+}
+
+/// `HouseBuilder.PlaceChests`'s per-pass `(chestTileType, chestStyle)` pair
+/// (`HouseBuilder.cs:678-680`, `:709-711`, `:744-746`): `flag = row >
+/// (int)Main.worldSurface; chestTileType = (flag && UsesContainers2) ? 467 :
+/// 21; chestStyle = flag ? ChestStyle : 0`. `row` is the C# `num`/`num2`/
+/// `num3` (the floor row, the row above the roof, or the sweep origin).
+fn house_chest_kind_style(
+    row: i32,
+    world_surface: f64,
+    chest_style: i32,
+    uses_containers2: bool,
+) -> (u16, i32) {
+    let below_surface = row > world_surface as i32;
+    let kind = if below_surface && uses_containers2 {
+        467
+    } else {
+        21
+    };
+    let style = if below_surface { chest_style } else { 0 };
+    (kind, style)
+}
+
 /// One `place_chest` + stock call (`HouseBuilder.cs:683`, the
-/// `AddBuriedChest` body).
+/// `AddBuriedChest` body). `cx`/`cy` are the C# `PlaceChest(i - 1, num7 - 1)`
+/// arguments (`WorldGen.cs:36622`): `cy` is the 2×2 body's BOTTOM row, so the
+/// port's top-left `place_chest_kind` row is `cy - 1` (`PlaceChestDirect`'s
+/// `y - 1` top row, `:58449-58468`; the anchor floor sits at `cy + 1`).
 fn place_and_stock_chest(
     world: &mut World,
     cx: i32,
     cy: i32,
+    chest_kind: u16,
     style: i32,
     stock: &mut Option<&mut super::chest_stock::ChestStockHook<'_>>,
     rng: &mut super::Rng,
 ) -> bool {
-    if !place_chest(world, cx, cy, style) {
+    let top = cy - 1;
+    if !place_chest_kind(world, cx, top, chest_kind, style) {
         return false;
     }
     super::chest_stock::stock_placed_chest(
@@ -913,9 +960,9 @@ fn place_and_stock_chest(
         stock.as_deref_mut(),
         rng,
         cx,
-        cy,
+        top,
         style,
-        21,
+        chest_kind,
         0,
         false,
     );
@@ -1037,7 +1084,8 @@ fn place_cave_house(
     // (Wood/Desert/Ice/Jungle) and Wood's `PotentiallyConvertToRainbowBrick` /
     // `PotentiallyConvertToRainbowMossBlock` rewrite `TileType`/`WallType`/
     // `ChestStyle` and spend their `genRand` draws here.
-    let (tile_type, wall_type, chest_style) = house_builder_materials(world, house, rng);
+    let (tile_type, wall_type, chest_style, uses_containers2) =
+        house_builder_materials(world, house, rng);
     // `PlaceEmptyRooms` (`HouseBuilder.cs:412-419`): every room's frame
     // (`SetTileKeepWall(TileType)`) and interior
     // (`ClearTile` + `PlaceWall(WallType)`), then the `+8` protected rects
@@ -1073,16 +1121,24 @@ fn place_cave_house(
     }
     let mut placed = false;
     for &room in &rooms {
-        // `room.Y + room.Height - 1` — the room's bottom frame row.
+        // `HouseBuilder.cs:677-680`: `num = room.Height - 1 + room.Y` (the
+        // room's bottom frame row), `flag2 = num > (int)Main.worldSurface`,
+        // `chestTileType = (flag2 && UsesContainers2) ? 467 : 21`, `chestStyle
+        // = flag2 ? ChestStyle : 0`.
         let floor = room.1 + room.3 - 1;
-        let style = if floor > world.world_surface as i32 {
-            chest_style
-        } else {
-            0
-        };
+        let (chest_kind, style) =
+            house_chest_kind_style(floor, world.world_surface, chest_style, uses_containers2);
         for _ in 0..10 {
             let cx = rng.range(2, room.2 - 2) + room.0;
-            if place_and_stock_chest(world, cx - 1, floor - 1, style, &mut stock, rng) {
+            // `HouseBuilder.cs:683`: `AddBuriedChest(cx, floor)` — the core
+            // scans down from `j = floor` for its solid floor `num7`
+            // (`WorldGen.cs:36305-36379`) and calls `PlaceChest(i - 1, num7 -
+            // 1)` (`:36622`), so the helper's row is `num7 - 1`.
+            let Some(found) = add_buried_chest_floor(world, cx, floor) else {
+                continue;
+            };
+            if place_and_stock_chest(world, cx - 1, found - 1, chest_kind, style, &mut stock, rng)
+            {
                 placed = true;
                 break;
             }
@@ -1091,7 +1147,11 @@ fn place_cave_house(
             break;
         }
         for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
-            if place_and_stock_chest(world, cx - 1, floor - 1, style, &mut stock, rng) {
+            let Some(found) = add_buried_chest_floor(world, cx, floor) else {
+                continue;
+            };
+            if place_and_stock_chest(world, cx - 1, found - 1, chest_kind, style, &mut stock, rng)
+            {
                 placed = true;
                 break;
             }
@@ -1101,20 +1161,31 @@ fn place_cave_house(
         }
     }
     if !placed {
-        // `HouseBuilder.cs:690-717`: the second pass re-tries on each room's
-        // CEILING row (`room.Y - 1`) with the same ten-columns-then-linear
-        // order — its own `flag3 = num2 > worldSurface` style pick. The
-        // first pass's failure must therefore spend these draws too.
+        // `HouseBuilder.cs:704-735`: the second pass re-tries on each room's
+        // CEILING row (`num2 = room2.Y - 1`) with the same ten-columns-then-
+        // linear order — its own `flag3 = num2 > worldSurface` kind/style
+        // pick. The first pass's failure must therefore spend these draws
+        // too. `AddBuriedChest(cx, num2)` still scans down (`num7` is the
+        // top frame row when the row above the roof is air) and places at
+        // `num7 - 2` top-left.
         for &room in &rooms {
             let ceil = room.1 - 1;
-            let style = if ceil > world.world_surface as i32 {
-                chest_style
-            } else {
-                0
-            };
+            let (chest_kind, style) =
+                house_chest_kind_style(ceil, world.world_surface, chest_style, uses_containers2);
             for _ in 0..10 {
                 let cx = rng.range(2, room.2 - 2) + room.0;
-                if place_and_stock_chest(world, cx - 1, ceil - 1, style, &mut stock, rng) {
+                let Some(found) = add_buried_chest_floor(world, cx, ceil) else {
+                    continue;
+                };
+                if place_and_stock_chest(
+                    world,
+                    cx - 1,
+                    found - 1,
+                    chest_kind,
+                    style,
+                    &mut stock,
+                    rng,
+                ) {
                     placed = true;
                     break;
                 }
@@ -1123,7 +1194,18 @@ fn place_cave_house(
                 break;
             }
             for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
-                if place_and_stock_chest(world, cx - 1, ceil - 1, style, &mut stock, rng) {
+                let Some(found) = add_buried_chest_floor(world, cx, ceil) else {
+                    continue;
+                };
+                if place_and_stock_chest(
+                    world,
+                    cx - 1,
+                    found - 1,
+                    chest_kind,
+                    style,
+                    &mut stock,
+                    rng,
+                ) {
                     placed = true;
                     break;
                 }
@@ -1137,13 +1219,14 @@ fn place_cave_house(
         for _ in 0..1000 {
             let cx = rng.range(rooms[0].0 - 30, rooms[0].0 + 30);
             let cy = rng.range(rooms[0].1 - 30, rooms[0].1 + 30);
-            let style = if cy > world.world_surface as i32 {
-                chest_style
-            } else {
-                0
-            };
+            let (chest_kind, style) =
+                house_chest_kind_style(cy, world.world_surface, chest_style, uses_containers2);
             if let Some(fy) = find_down_solid(world, cx, cy, 200) {
-                if place_and_stock_chest(world, cx - 1, fy - 1, style, &mut stock, rng) {
+                // `HouseBuilder.cs:747`: `AddBuriedChest(cx, cy)` — `fy` is
+                // its `num7`, so `PlaceChest(i - 1, num7 - 1)`'s bottom row is
+                // `fy - 1`.
+                if place_and_stock_chest(world, cx - 1, fy - 1, chest_kind, style, &mut stock, rng)
+                {
                     break;
                 }
             }
@@ -5849,12 +5932,12 @@ mod tests {
         let mut mirror = Rng(11);
         let _ = mirror.next_f64();
         let mats = house_builder_materials(&classic, HouseType::Wood, &mut rng);
-        assert_eq!(mats, (30, 27, 1), "classic Wood keeps 30/27/1");
+        assert_eq!(mats, (30, 27, 1, false), "classic Wood keeps 30/27/1");
         assert_eq!(rng.0, mirror.0, "one NextFloat draw");
         // Granite/Marble/Mushroom constructors never call the conversions.
         let mut rng = Rng(11);
         let mats = house_builder_materials(&classic, HouseType::Granite, &mut rng);
-        assert_eq!(mats, (369, 181, 50), "Granite keeps its materials");
+        assert_eq!(mats, (369, 181, 50, false), "Granite keeps its materials");
         assert_eq!(rng.0, Rng(11).0, "no draws for Granite");
 
         classic.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
@@ -5919,7 +6002,7 @@ mod tests {
         let _ = mirror.next_f64();
         let r7 = mirror.next_max(7);
         let r2 = mirror.next_max(2);
-        let (tile, wall, _) = house_builder_materials(&w, HouseType::Wood, &mut rng);
+        let (tile, wall, _, _) = house_builder_materials(&w, HouseType::Wood, &mut rng);
         assert_eq!(rng.0, mirror.0, "NextFloat + Next(7) + Next(2)");
         let mut exp_tile = 30;
         let mut exp_wall = 27;
@@ -5947,7 +6030,7 @@ mod tests {
         } else {
             None
         };
-        let (tile, wall, _) = house_builder_materials(&ice, HouseType::Ice, &mut rng);
+        let (tile, wall, _, _) = house_builder_materials(&ice, HouseType::Ice, &mut rng);
         assert_eq!(rng.0, mirror.0, "NextFloat + Next(3) [+ Next(2)]");
         match pick {
             None => assert_eq!((tile, wall), (321, 149)),
@@ -6233,5 +6316,150 @@ mod tests {
         assert_eq!(rng.0, mirror.0, "NextFromList(22) + optional Next(3)");
         let t = w4.tile(10, 29).unwrap();
         assert!(t.active() && t.kind == 3 && t.frame_x == (num2 * 18) as i16);
+    }
+
+    /// c3298: `HouseBuilder.cs:683` calls `AddBuriedChest(cx, num)` which
+    /// calls `PlaceChest(i - 1, num7 - 1)` (`WorldGen.cs:36622`); the C#
+    /// `PlaceChest` body occupies rows `y - 1..y` (`PlaceChestDirect`
+    /// `:58449-58468`), so the port's top-left row is `y - 1` and the anchor
+    /// floor is `y + 1`. Passing the old off-by-one row refuses on the active
+    /// frame; the bottom-row contract places all four cells with the style
+    /// frames.
+    #[test]
+    fn the_house_chest_helper_maps_the_csharp_bottom_row_to_the_top_left() {
+        let mut w = World::new("hc".into(), 60, 60);
+        for x in 10..=20 {
+            let i = w.index(x, 30);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        // `cy = 29` is the C# `num7 - 1` bottom row: body rows 28..=29,
+        // floor anchor row 30.
+        let mut rng = Rng(5);
+        assert!(place_and_stock_chest(
+            &mut w,
+            10,
+            29,
+            21,
+            1,
+            &mut None,
+            &mut rng
+        ));
+        for (dx, dy, fx, fy) in [
+            (0, 28, 36, 0),
+            (1, 28, 54, 0),
+            (0, 29, 36, 18),
+            (1, 29, 54, 18),
+        ] {
+            let t = w.tile(10 + dx, dy).unwrap();
+            assert!(t.active() && t.kind == 21, "chest cell ({dx},{dy})");
+            assert_eq!((t.frame_x, t.frame_y), (fx, fy), "style-1 frame");
+        }
+        assert!(w.tile(10, 30).unwrap().active(), "the floor row stands");
+        // The old call (`cy = 30` = floor row) would put the body over the
+        // active frame row 30 and refuse: the helper takes the bottom row.
+        assert!(!place_and_stock_chest(
+            &mut w,
+            14,
+            30,
+            21,
+            1,
+            &mut None,
+            &mut rng
+        ));
+        // Desert `UsesContainers2` kind 467 with its style 10 frame grid.
+        assert!(place_and_stock_chest(
+            &mut w,
+            16,
+            29,
+            467,
+            10,
+            &mut None,
+            &mut rng
+        ));
+        for (dx, dy, fx, fy) in [
+            (0, 28, 360, 0),
+            (1, 28, 378, 0),
+            (0, 29, 360, 18),
+            (1, 29, 378, 18),
+        ] {
+            let t = w.tile(16 + dx, dy).unwrap();
+            assert!(t.active() && t.kind == 467, "467 chest cell ({dx},{dy})");
+            assert_eq!((t.frame_x, t.frame_y), (fx, fy), "style-10 frame");
+        }
+    }
+
+    /// c3298: `AddBuriedChest`'s downward scan (`WorldGen.cs:36305-36379`):
+    /// `for (k = j; k < Main.maxTilesY - 10; k++) if (!SolidTile(i, k))
+    /// continue;` — the first solid row `num7` at or below `j`, and the
+    /// ceiling pass's `j = room.Y - 1` finds the room's top frame row.
+    #[test]
+    fn the_buried_chest_floor_scan_matches_add_buried_chest() {
+        let mut w = World::new("bf".into(), 80, 120);
+        for x in 10..=30 {
+            for y in 50..=60 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        assert_eq!(add_buried_chest_floor(&w, 20, 40), Some(50));
+        assert_eq!(add_buried_chest_floor(&w, 20, 50), Some(50));
+        assert_eq!(add_buried_chest_floor(&w, 20, 61), None);
+        assert_eq!(add_buried_chest_floor(&w, 20, 120 - 10), None);
+        assert_eq!(add_buried_chest_floor(&w, 20, 200), None);
+        // The ceiling pass: `j = room.Y - 1 = 49` → `num7 = 50` → C#
+        // `PlaceChest(cx - 1, num7 - 1)` bottom row 49 → top-left 48.
+        let found = add_buried_chest_floor(&w, 20, 49).expect("the top frame is the floor");
+        assert_eq!(found, 50);
+        let mut rng = Rng(5);
+        assert!(place_and_stock_chest(
+            &mut w,
+            18,
+            found - 1,
+            21,
+            0,
+            &mut None,
+            &mut rng
+        ));
+        for (x, y) in [(18, 48), (19, 48), (18, 49), (19, 49)] {
+            let t = w.tile(x, y).unwrap();
+            assert!(t.active() && t.kind == 21, "ceiling chest cell ({x},{y})");
+        }
+    }
+
+    /// c3298: `HouseBuilder.PlaceChests`'s `flag`/`UsesContainers2` pair
+    /// (`HouseBuilder.cs:678-680, 709-711, 744-746`): 467 only below the
+    /// surface for the `UsesContainers2` families.
+    #[test]
+    fn the_house_chest_kind_uses_containers_two_below_the_surface() {
+        assert_eq!(house_chest_kind_style(300, 130.0, 10, true), (467, 10));
+        assert_eq!(house_chest_kind_style(100, 130.0, 10, true), (21, 0));
+        assert_eq!(house_chest_kind_style(300, 130.0, 1, false), (21, 1));
+        assert_eq!(house_chest_kind_style(100, 130.0, 1, false), (21, 0));
+        // Desert (`DesertHouseBuilder.cs:25`) starts `UsesContainers2 = true`;
+        // Granite/Ice/Wood never set it.
+        let classic = World::new("mb".into(), 600, 600);
+        let desert = house_builder_materials(&classic, HouseType::Desert, &mut Rng(11));
+        assert_eq!((desert.0, desert.1, desert.2, desert.3), (396, 187, 10, true));
+        let wood = house_builder_materials(&classic, HouseType::Wood, &mut Rng(11));
+        assert_eq!((wood.0, wood.1, wood.2, wood.3), (30, 27, 1, false));
+        // Jungle + notTheBees + tenth: seed 1 rolls NextFloat 0.2487 <= 0.4
+        // and Next(3) = 0 → tile 562 (`UsesContainers2 = true`,
+        // `HouseBuilder.cs:278`); seed 3 rolls Next(3) = 2 → 229
+        // (`UsesContainers2 = false`, `:310`).
+        let mut bees = World::new("mb".into(), 600, 600);
+        bees.seeds
+            .insert(crate::seeds::SeedFlags::NOT_THE_BEES);
+        bees.seeds
+            .insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        assert_eq!(
+            house_builder_materials(&bees, HouseType::Jungle, &mut Rng(1)),
+            (562, 312, 11, true)
+        );
+        assert_eq!(
+            house_builder_materials(&bees, HouseType::Jungle, &mut Rng(3)),
+            (229, 86, 29, false)
+        );
     }
 }
