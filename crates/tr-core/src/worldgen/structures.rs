@@ -1799,11 +1799,12 @@ fn hell_fort(
             if num8 == 0 {
                 num8 = -1;
             }
-            let mut num9 = rng.range(0, 10);
+            let num9 = rng.range(0, 10);
+            // `:33072-33077`: no decrement — `num9` is only the `> 0` gate and
+            // the arm paints until `num6` leaves `[0, 10)`.
             while num9 > 0 && num6 >= 0 && num6 < 10 {
                 rooms[num7][num6 as usize] = true;
                 num6 += num8;
-                num9 -= 1;
             }
         }
         if rng.range(0, 3) == 0 || drunk {
@@ -1821,11 +1822,11 @@ fn hell_fort(
             if num12 == 0 {
                 num12 = -1;
             }
-            let mut num13 = rng.range(0, 10);
+            let num13 = rng.range(0, 10);
+            // `:33099-33104`: same as the first arm — no decrement.
             while num13 > 0 && num10 >= 0 && num10 < 10 {
                 rooms[num11][num10 as usize] = true;
                 num10 += num12;
-                num13 -= 1;
             }
         }
     }
@@ -2735,11 +2736,9 @@ impl TrapSeeds {
             dont_starve: opts.flags.contains(SeedFlags::DONT_STARVE),
             skyblock: opts.flags.contains(SeedFlags::SKYBLOCK),
             poo: opts.micro_flags.contains(MicroSeedFlags::POO_EVERYWHERE),
-            // `noSpiderCaves && !manySpiderCaves`; `manySpiderCaves` has no
-            // micro-seed bit (the `caves.rs:612-619` precedent carries the
-            // `< 4` secret-seed proxy).
-            no_spiders: opts.micro_flags.contains(MicroSeedFlags::NO_SPIDER_CAVES)
-                && crate::seeds::active_secret_seed_count(opts.micro_flags) < 4,
+            // `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`):
+            // `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`.
+            no_spiders: opts.micro_flags.no_spiders(),
         }
     }
 }
@@ -4839,6 +4838,25 @@ mod trap_tests {
         assert_eq!(w.tiles, before);
         assert_eq!(rng2.next_u32(), super::super::Rng(5).next_u32(), "no draw");
     }
+
+    /// c3393: `TrapSeeds.no_spiders` is `SecretSeed.Variations.noSpiders`
+    /// (`WorldGen.cs:305-315`: `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`),
+    /// not the old `< 4` secret-seed proxy.
+    #[test]
+    fn trap_seeds_no_spiders_follows_the_many_spider_caves_veto() {
+        let mut opts = GenOptions::default();
+        assert!(!TrapSeeds::from_opts(&opts).no_spiders, "off by default");
+        opts.micro_flags.insert(MicroSeedFlags::NO_SPIDER_CAVES);
+        assert!(
+            TrapSeeds::from_opts(&opts).no_spiders,
+            "noSpiderCaves alone"
+        );
+        opts.micro_flags.insert(MicroSeedFlags::MANY_SPIDER_CAVES);
+        assert!(
+            !TrapSeeds::from_opts(&opts).no_spiders,
+            "manySpiderCaves vetoes noSpiderCaves (:309-312)"
+        );
+    }
 }
 
 
@@ -6072,54 +6090,47 @@ pub(crate) fn pass_piles_surface_bands(
     }
 
     /// a02-S10-4: the wall-13/14 gate (`WorldGen.cs:18333`) and the `j--`
-    /// seat (`:18338-18339`). A wall-0 column never takes a forge, and every
-    /// placed 77 sits one row above the first active cell.
+    /// seat (`:18338-18339`). Both accepted wall ids place, and every placed
+    /// 77 sits one row above the first active cell.
+    ///
+    /// c3398: the C# gate has no failure counter on the wall-miss arm
+    /// (`while (!flag)` at `:18327-18362` only bumps `num3` on a place
+    /// failure or the catch), so an all-wall-0 world never terminates — in
+    /// C# too. `pass_hellforge` mirrors that loop verbatim and must not be
+    /// fed a wall-0 world; the gate is exercised through its accepting side
+    /// (the wall-13 and wall-14 fixtures).
     #[test]
     fn w4_d104_30_the_hellforge_wall_gate_and_seat() {
-        // A solid hell block with NO hell walls: the gate rejects every
-        // draw, so the pass places nothing.
-        let mut bare = World::new("hf".into(), 400, 600);
-        for x in 0..400 {
-            for y in 500..600 {
-                let i = bare.index(x, y);
-                bare.tiles[i].kind = TILE_HELL_BRICK;
-                bare.tiles[i].flags |= FLAG_ACTIVE;
+        for wall in [13u16, 14u16] {
+            // The wall-13/14 fixture: every 77 sits above an active cell.
+            let mut w = World::new("hf".into(), 400, 600);
+            for x in 100..140 {
+                for y in 400..500 {
+                    let i = w.index(x, y);
+                    w.tiles[i].wall = wall;
+                }
+                for y in 500..600 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = TILE_HELL_BRICK;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                    w.tiles[i].wall = wall;
+                }
             }
-        }
-        let placed = pass_hellforge(&mut bare, &mut crate::worldgen::noise::Rng(7));
-        assert_eq!(placed, 0, "a wall-0 column never takes a forge");
-        assert!(
-            !bare.tiles.iter().any(|t| t.active() && t.kind == TILE_HELLFORGE),
-            "no 77 without the wall-13/14 gate"
-        );
-        // The wall-14 fixture: every 77 sits above an active cell.
-        let mut w = World::new("hf".into(), 400, 600);
-        for x in 100..140 {
-            for y in 400..500 {
-                let i = w.index(x, y);
-                w.tiles[i].wall = 14;
+            let placed = pass_hellforge(&mut w, &mut crate::worldgen::noise::Rng(42));
+            assert!(placed > 0, "the wall-{wall} fixture places ({placed})");
+            for (x, y) in (0..w.width)
+                .flat_map(|x| (0..w.height).map(move |y| (x, y)))
+                .collect::<Vec<_>>()
+            {
+                let Some(t) = w.tile(x, y) else { continue };
+                if !(t.active() && t.kind == TILE_HELLFORGE) {
+                    continue;
+                }
+                assert!(
+                    w.tile(x, y + 1).is_some_and(|b| b.active()),
+                    "the forge at ({x},{y}) seats on the first active cell"
+                );
             }
-            for y in 500..600 {
-                let i = w.index(x, y);
-                w.tiles[i].kind = TILE_HELL_BRICK;
-                w.tiles[i].flags |= FLAG_ACTIVE;
-                w.tiles[i].wall = 14;
-            }
-        }
-        let placed = pass_hellforge(&mut w, &mut crate::worldgen::noise::Rng(42));
-        assert!(placed > 0, "the wall-14 fixture places ({placed})");
-        for (x, y) in (0..w.width)
-            .flat_map(|x| (0..w.height).map(move |y| (x, y)))
-            .collect::<Vec<_>>()
-        {
-            let Some(t) = w.tile(x, y) else { continue };
-            if !(t.active() && t.kind == TILE_HELLFORGE) {
-                continue;
-            }
-            assert!(
-                w.tile(x, y + 1).is_some_and(|b| b.active()),
-                "the forge at ({x},{y}) seats on the first active cell"
-            );
         }
     }
 
