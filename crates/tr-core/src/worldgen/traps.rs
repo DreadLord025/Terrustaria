@@ -398,6 +398,24 @@ fn place_trap(
     if !can_pressure_plate_at(world, x2, num) {
         return false;
     }
+    // `:8989-9001`: a boulder roll whose ±3 box holds a snow block (147,
+    // `TileID.cs:731`) or ice block (161, `:759`) downgrades to the dart trap.
+    if kind_type == 1 {
+        for i in (x2 - 3)..=(x2 + 3) {
+            for j in (num - 3)..=(num + 3) {
+                if world
+                    .tile(i, j)
+                    .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161))
+                {
+                    kind_type = 0;
+                }
+            }
+        }
+    }
+    // `:9002-9005`: skyblock refuses the explosive trap roll before the case.
+    if kind_type == 2 && world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+        return false;
+    }
     match kind_type {
         0 => trap_dart(world, x2, num, floor_wall, rng),
         1 => trap_boulder(world, x2, num, world_surface, boulder_pets, rng),
@@ -484,14 +502,22 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     place_1x1(world, x2, num, 135, plate_style);
     // `:9162`: the dart's niche.
     kill(world, wall_x, num11);
-    // `:9171` via `PlaceTile`'s gate-free 137 branch (`:60347-60351`):
-    // no `SolidTile2` floor / boulder veto (that gate is `Place1x1`'s,
-    // reached only by 135/141). The classic num17 = 0 — the
-    // notTheBees/noTraps arm is the seed lane's.
+    // `:9110` `KillTile` leaves the niche inactive with `frameX = frameY =
+    // -1`; `PlaceTile`'s pre-step (`:60070-60073`) then `Clear(Tile |
+    // TilePaint | Slope)`s an inactive destination (`Tile.cs:744-777`: type
+    // 0, active false, frameX/frameY 0, block paint cleared, slope 0,
+    // halfBrick false), and the 137 arm (`:60347-60352`) writes only
+    // `tile.active(true); tile.type = 137; tile.frameY = 18 * style` (style
+    // `num17 = 0`), leaving frameX 0 for the `num16 == 1` `+18` below
+    // (`:9125-9128`) → 18 on the left wall, 0 on the right.
     if let Some(t) = world.tile_mut(wall_x, num11) {
+        t.set_paint(0);
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+        t.frame_x = 0;
+        t.frame_y = 0;
         t.flags |= FLAG_ACTIVE;
         t.kind = 137;
-        t.frame_y = 0;
     }
     if from_left {
         if let Some(t) = world.tile_mut(wall_x, num11) {
@@ -1128,5 +1154,185 @@ mod tests {
             .iter()
             .any(|&x| (97..=99).any(|y| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 137)));
         assert!(dart, "the wall dart");
+    }
+
+    /// c3423 — `WorldGen.cs:8989-9001`: a type-1 (boulder) roll near a snow
+    /// block 147 or ice block 161 downgrades to the dart (type 0). Without the
+    /// 147/161 cell the same seed takes `trap_boulder`, which refuses this
+    /// open cavern (no 6×4 solid body above) and places nothing.
+    #[test]
+    fn place_trap_downgrades_the_boulder_near_snow_and_ice() {
+        let build = || {
+            let mut w = trap_world();
+            for x in [430, 470] {
+                for y in 95..=101 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            w
+        };
+        let seed = 3u64;
+        let mut probe = Rng(seed);
+        assert_ne!(probe.range(0, 20), 0, "not the 1/20 explosive roll");
+        assert_eq!(probe.range(0, 2), 1, "the boulder type");
+        // Snow block 147 at (448, 96): inside the ±3 scan box around
+        // (450, 99), above the `num - Next(3)` dart rows (97..=99).
+        let mut w = build();
+        let ice = w.index(448, 96);
+        w.tiles[ice].kind = 147;
+        w.tiles[ice].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(seed);
+        let mut pets = 0;
+        assert!(
+            place_trap(&mut w, 450, 98, 90.0, 200.0, 500, (0, 0), &mut pets, &mut rng),
+            "the downgraded dart trap places"
+        );
+        assert!(w.tile(450, 99).is_some_and(|t| t.active() && t.kind == 135), "plate");
+        let mut darts = Vec::new();
+        for x in 420..=480 {
+            for y in 94..=102 {
+                if w.tile(x, y).is_some_and(|t| t.active() && t.kind == 137) {
+                    darts.push((x, y));
+                }
+            }
+        }
+        assert_eq!(darts.len(), 1, "one dart in the wall");
+        let (dx, dy) = darts[0];
+        let t = w.tile(dx, dy).unwrap();
+        assert_eq!(t.frame_y, 0, "dart frameY = 18 * num17 (0)");
+        assert!(
+            (dx == 430 && t.frame_x == 18) || (dx == 470 && t.frame_x == 0),
+            "dart frameX 18 on the left wall, 0 on the right (got x {dx} fx {})",
+            t.frame_x
+        );
+        // Control: the same seed with no 147/161 cell takes the boulder arm,
+        // whose body scan fails in the open air above (row 99 is not solid).
+        let mut control = build();
+        let mut rng = Rng(seed);
+        let mut pets = 0;
+        assert!(!place_trap(
+            &mut control,
+            450,
+            98,
+            90.0,
+            200.0,
+            500,
+            (0, 0),
+            &mut pets,
+            &mut rng
+        ));
+        assert!(
+            control.tiles.iter().all(|t| !(t.active() && matches!(t.kind, 135 | 137))),
+            "no dart trap without the snow/ice downgrade"
+        );
+    }
+
+    /// c3423 — `WorldGen.cs:9002-9005`: `if (skyblockWorldGen && type == 2)
+    /// return false;` — the explosive roll returns right after the single
+    /// `Next(20)` draw on skyblock, while a classic world runs
+    /// `trap_explosive` (places the 141 TNT and 135 plate; the case reports
+    /// false per the shared C# switch tail).
+    #[test]
+    fn place_trap_refuses_the_skyblock_explosive() {
+        let seed = 14u64; // Next(20) == 0 → type 2 (one draw)
+        let mut probe = Rng(seed);
+        assert_eq!(probe.range(0, 20), 0, "the 1/20 explosive roll");
+        // Skyblock: the veto returns before any case draw.
+        let mut sky = trap_world();
+        sky.seeds
+            .insert(crate::seeds::SeedFlags::SKYBLOCK);
+        let mut rng = Rng(seed);
+        let mut pets = 0;
+        assert!(!place_trap(&mut sky, 450, 98, 90.0, 200.0, 500, (0, 0), &mut pets, &mut rng));
+        let mut mirror = Rng(seed);
+        let _ = mirror.range(0, 20);
+        assert_eq!(
+            rng.0, mirror.0,
+            "skyblock returns before trap_explosive's Next(4,7) draws"
+        );
+        assert!(
+            sky.tiles.iter().all(|t| !(t.active() && matches!(t.kind, 135 | 141 | 137))),
+            "no explosive/trap tiles on skyblock"
+        );
+        // Classic: the explosive arm fires (solid floor at y=100.. and the
+        // ±2 box are solid stone in trap_world).
+        let mut classic = trap_world();
+        let mut rng = Rng(seed);
+        let mut pets = 0;
+        assert!(!place_trap(
+            &mut classic,
+            450,
+            98,
+            90.0,
+            200.0,
+            500,
+            (0, 0),
+            &mut pets,
+            &mut rng
+        ));
+        let tnt = (440..=460).any(|x| {
+            (95..=115).any(|y| classic.tile(x, y).is_some_and(|t| t.active() && t.kind == 141))
+        });
+        assert!(tnt, "the classic explosive places its 141");
+        assert!(
+            classic.tile(450, 99).is_some_and(|t| t.active() && t.kind == 135),
+            "the classic plate"
+        );
+        assert_ne!(rng.0, mirror.0, "the classic arm spends trap_explosive's draws");
+    }
+
+    /// c3424 — `WorldGen.cs:9110-9128`: `KillTile` leaves frameX/frameY = -1,
+    /// `PlaceTile(..., 137, ..., num17)`'s pre-step (`:60070-60073`, `Tile.cs:
+    /// 744-752`) resets an inactive cell to frameX/frameY = 0, then the 137
+    /// arm writes only `frameY = 18 * style`; `num16 == 1` (the left wall)
+    /// adds +18. The dart is 18 on the left wall and 0 on the right — never
+    /// 17 from the stale `-1`.
+    #[test]
+    fn the_dart_resets_the_kill_frame_before_the_left_relay() {
+        // Left wall only: the right walk stops at x=452 (distance 2 → flag4
+        // false), the left wall at x=430 (distance 20 → flag3 true).
+        let mut left = trap_world();
+        for (x, rows) in [(430, 95..=101), (452, 94..=101)] {
+            for y in rows {
+                let i = left.index(x, y);
+                left.tiles[i].kind = 1;
+                left.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        assert!(trap_dart(&mut left, 450, 99, 0, &mut Rng(7)), "left dart places");
+        let (lx, ly, lf) = (430..=432)
+            .flat_map(|x| (95..=100).map(move |y| (x, y)))
+            .find_map(|(x, y)| {
+                left.tile(x, y)
+                    .filter(|t| t.active() && t.kind == 137)
+                    .map(|t| (x, y, (t.frame_x, t.frame_y)))
+            })
+            .expect("the left-wall dart");
+        assert_eq!((lx, lf), (430, (18, 0)), "left wall frameX = 0 + 18 at ({lx},{ly})");
+
+        // Right wall only: the left stop at x=448 (distance 2 → flag3 false)
+        // and the wall at x=470 (distance 20 → flag4 true → num16 = -1).
+        let mut right = trap_world();
+        for (x, rows) in [(470, 95..=101), (448, 94..=101)] {
+            for y in rows {
+                let i = right.index(x, y);
+                right.tiles[i].kind = 1;
+                right.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        assert!(trap_dart(&mut right, 450, 99, 0, &mut Rng(11)), "right dart places");
+        let (rx, ry, rf) = (468..=470)
+            .rev()
+            .flat_map(|x| (95..=100).map(move |y| (x, y)))
+            .find_map(|(x, y)| {
+                right
+                    .tile(x, y)
+                    .filter(|t| t.active() && t.kind == 137)
+                    .map(|t| (x, y, (t.frame_x, t.frame_y)))
+            })
+            .expect("the right-wall dart");
+        assert_eq!((rx, rf), (470, (0, 0)), "right wall frameX = 0 at ({rx},{ry})");
     }
 }
