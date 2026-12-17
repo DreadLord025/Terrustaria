@@ -2926,10 +2926,37 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-f50 — the player hurt combat text (`Player.cs:38382`): the
-            // C# draws it BEFORE the retaliate block (`:38401`), so the drain
+            // W4-f50 / F025 c2861 — the Solar Flare hurt blast
+            // (`Player.cs:38658-38674`): the fall/petrify lane's accepted hit
+            // consumed a shield charge and queued the 608 blast; the C#
+            // `ConsumeSolarFlare` → `NewProjectile(608)` → `Kill()` (the
+            // projectile's dust draws) runs BEFORE the hurt combat text
+            // (`:38738`) and the retaliate block (`:38769`), so the drain
+            // rides the `UpdatePlayers` stream ahead of both (the
+            // `Main.cs:17754` swap, the S1-E-21c batch convention).
+            // Deviation 2 threads the dust/gore pools through (disjoint field
+            // borrows: `p` is `app.player`, the pools are `app.dust`/`app.gore`).
+            if let Some((center, damage)) = p.take_solar_blast() {
+                let dolls = p.doll_flags();
+                let luck = p.luck();
+                app.projectiles.solar_flare_blast(
+                    center,
+                    damage,
+                    app.local_id as u8,
+                    &mut app.npcs,
+                    dolls,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    luck,
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                    &mut app.gore,
+                );
+            }
+            // W4-f50 — the player hurt combat text (`Player.cs:38737-38738`):
+            // the C# draws it BEFORE the retaliate block (`:38769`), so the drain
             // spawns it ahead of the retaliate rolls on the `UpdatePlayers`
-            // stream (the mana text above, `:38291`, already drew first).
+            // stream (the mana text above, `:38654`, already drew first).
             if let Some((amount, crit)) = p.take_hurt_text() {
                 let text = amount.to_string();
                 let size = match app.lookups.combat_text_font.as_ref() {
@@ -3020,34 +3047,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // intent (`NPC.cs:89932-89935`/`:89979`) — drain here.
                 npc_buff_drain = true;
             }
-            // W4-f50 — the Solar Flare hurt blast (`Player.cs:38316-38318`):
-            // the fall/petrify lane's accepted hit consumed a shield charge
-            // and queued the 608 blast; the drain rides the `UpdatePlayers`
-            // stream (the `Main.cs:17754` swap), the S1-E-21c batch convention.
-            // Deviation 2 threads the dust/gore pools through (disjoint field
-            // borrows: `p` is `app.player`, the pools are `app.dust`/`app.gore`).
-            if let Some((center, damage)) = p.take_solar_blast() {
-                let dolls = p.doll_flags();
-                let luck = p.luck();
-                app.projectiles.solar_flare_blast(
-                    center,
-                    damage,
-                    app.local_id as u8,
-                    &mut app.npcs,
-                    dolls,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    luck,
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &mut app.gore,
-                );
-            }
             // W4-f50 — the hit-dust loop + football + golf-club hurt drains
-            // (`Player.cs:38527-38553` / `:38255-38280`): the fall/petrify
+            // (`Player.cs:38906-38931` / `:38607`): the fall/petrify
             // lane's accepted hit queued them; the drain rides the
             // `UpdatePlayers` stream (the S1-E-21c batch convention). The
-            // hit-dust draws follow the hurt sound's (`:38525` < `:38527`).
+            // hurt sound (`:38904`) drains first, ahead of the hit-dust loop
+            // (`:38906`).
             // F2-6 / W4-g17 — the dodge visual bursts (`Player.cs:
             // 38060-38160`, `player_gore_c`): the sash (`kind 5`) and ninja
             // (`kind 1`) handlers queued the kind + hit-moment state. The C#
@@ -3078,6 +3083,57 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     _ => {}
                 }
             }
+            // `Player.PlayHurtSound` (`Player.cs:38904`): the hurt cue plays
+            // BEFORE the hit-dust loop (`:38906-38931`) — the C# call order
+            // `PlayHurtSound(); eyeHelper...Blink; if (statLife > 0) { ... Dust.NewDust ... }`
+            // — so its gameplay draws (case 1 Next(3), female Next(3),
+            // Chicken Next(5), NPC Next(-10,11), style Next(-6,7)) drain
+            // AHEAD of `drain_hurt_dust`'s per-tick NextFloat + NewDust draws.
+            // The C# plays the local player's hurt sound non-positionally
+            // (`Player.cs:38951-38954`). W4-e10 ports the WHOLE decision tree
+            // (`:38955-39092`): stoned → voiceOverride → mount → werewolf →
+            // frost/bone armor → DST-world → voiceVariant. Every gameplay draw
+            // rides the `UpdatePlayers` stream (`Player.Hurt` runs under the
+            // `Main.cs:17754` swap), only after the attenuation gate; the
+            // style façades' `GetRandomPitch` NextFloat rides the audio-only
+            // stream.
+            if p.take_hurt_sound().is_some() {
+                let dont_starve = app
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
+                let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+                let voice = p.hurt_voice(dont_starve, remix);
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                match voice {
+                    Some(crate::player::HurtVoice::Stoned) => {
+                        // `:38957` — `PlaySound(0, vector)`, case 0 Dig.
+                        app.audio.play_no_space_sound(-1.0, -1.0, rng);
+                    }
+                    Some(crate::player::HurtVoice::Male(pitch)) => {
+                        app.audio.play_hurt_sound(pitch, rng);
+                    }
+                    Some(crate::player::HurtVoice::Female(pitch)) => {
+                        app.audio.play_female_hurt_sound(pitch, rng);
+                    }
+                    Some(crate::player::HurtVoice::Style(name, pitch)) => {
+                        app.audio.play_voice_style(name, -1.0, -1.0, pitch, rng);
+                    }
+                    Some(crate::player::HurtVoice::Chicken) => {
+                        // `:38981-38988` — the `Next(5) == 0` rare pick.
+                        let name = if rng.next_range(0, 5) == 0 {
+                            "ChickenHurtRare"
+                        } else {
+                            "ChickenHurt"
+                        };
+                        app.audio.play_voice_style(name, -1.0, -1.0, 0.0, rng);
+                    }
+                    Some(crate::player::HurtVoice::Npc(id, style)) => {
+                        app.audio.play_hurt_npc_int(id, style, -1.0, -1.0, rng);
+                    }
+                    None => {}
+                }
+            }
             crate::hurt_modifiers::drain_hurt_dust(
                 p,
                 &mut app.dust,
@@ -3099,54 +3155,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 held,
                 app.local_id as u8,
             );
-            // `Player.PlayHurtSound` (`Player.cs:38525`): the hurt cue plays
-            // at the `Hurt` TAIL — after the cuffs' mana text (`:38291`) and
-            // the retaliate block (`:38401-38517`), so its draw follows
-            // theirs on the stream. The C# plays the local player's hurt
-            // sound non-positionally (`Player.cs:38572`). W4-e10 ports the
-            // WHOLE decision tree (`:38569-38712`): stoned → voiceOverride →
-            // mount → werewolf → frost/bone armor → DST-world → voiceVariant.
-            // Every gameplay draw rides the `UpdatePlayers` stream
-            // (`Player.Hurt` runs under the `Main.cs:17754` swap), only after
-            // the attenuation gate; the style façades' `GetRandomPitch`
-            // NextFloat rides the audio-only stream.
-            if p.take_hurt_sound().is_some() {
-                let dont_starve = app
-                    .world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
-                let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-                let voice = p.hurt_voice(dont_starve, remix);
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                match voice {
-                    Some(crate::player::HurtVoice::Stoned) => {
-                        // `:38578` — `PlaySound(0, vector)`, case 0 Dig.
-                        app.audio.play_no_space_sound(-1.0, -1.0, rng);
-                    }
-                    Some(crate::player::HurtVoice::Male(pitch)) => {
-                        app.audio.play_hurt_sound(pitch, rng);
-                    }
-                    Some(crate::player::HurtVoice::Female(pitch)) => {
-                        app.audio.play_female_hurt_sound(pitch, rng);
-                    }
-                    Some(crate::player::HurtVoice::Style(name, pitch)) => {
-                        app.audio.play_voice_style(name, -1.0, -1.0, pitch, rng);
-                    }
-                    Some(crate::player::HurtVoice::Chicken) => {
-                        // `:38602-38609` — the `Next(5) == 0` rare pick.
-                        let name = if rng.next_range(0, 5) == 0 {
-                            "ChickenHurtRare"
-                        } else {
-                            "ChickenHurt"
-                        };
-                        app.audio.play_voice_style(name, -1.0, -1.0, 0.0, rng);
-                    }
-                    Some(crate::player::HurtVoice::Npc(id, style)) => {
-                        app.audio.play_hurt_npc_int(id, style, -1.0, -1.0, rng);
-                    }
-                    None => {}
-                }
-            }
             if p.take_death_sound().is_some() {
                 // W4-e10 — `Player.PlayDeathSound`'s decision tree
                 // (`Player.cs:38715-38746`), at `base.position` (the
