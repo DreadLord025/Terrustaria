@@ -23,6 +23,8 @@ use tr_core::lighting::{LightMap, LightParams, LightStyle};
 use tr_render::{LayerCamera, RenderTargetFamily, SceneLayer, SpriteRenderer, TargetCompositor};
 
 use crate::capture::{CaptureChunk, CaptureRect, CaptureRenderer, CaptureSettings};
+use crate::render::bg::{push_screen_corners, push_screen_rot};
+use crate::render::sky::{celestial_effect_power, horizon_visibilities, moon_phase_row_uv};
 use crate::render::tiles::{draw_tiles, DrawScratch, TileDrawStats, TileFilter};
 
 /// `CaptureCamera.FRAMEBUFFER_PIXEL_SIZE` (`CaptureCamera.cs:36`).
@@ -174,11 +176,13 @@ pub(crate) struct CaptureWorld<'a> {
 
 /// The GPU capture renderer — `Main.DrawCapture` through the family. Owns
 /// the 2048² framebuffer + the scaled framebuffer (`CaptureCamera.cs:97`,
-/// `:155`); the App's family supplies the seven world layers. The C# swaps
-/// `Main.waterTarget` for the camera's own 2048² one (`:56723`/`:57067`);
-/// the port renders the capture water into the family's water layer at the
-/// chunk camera (the live frame re-renders it next frame — the offscreen
-/// check fires), a documented simplification.
+/// `:155`); `render_chunk` builds a capture-sized 2048² family for the seven
+/// world layers (`RenderTargetFamily::init` with the 2048 layout backbuffer —
+/// see `render_chunk`), because the App's live family is backbuffer-sized.
+/// The C# swaps `Main.waterTarget` for the camera's own 2048² one
+/// (`:56723`/`:57067`); the port renders the capture water into the capture
+/// family's water layer at the chunk camera (the live frame re-renders it
+/// next frame — the offscreen check fires), a documented simplification.
 pub(crate) struct GpuCaptureRenderer<'a> {
     pub gpu: &'a tr_render::Gpu,
     pub renderer: &'a mut SpriteRenderer,
@@ -236,9 +240,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
     ) -> Option<Vec<u8>> {
         let area = chunk.area;
         // `Main.screenWidth/Height = area.Width/Height << 4`,
-        // `screenPosition = area.TopLeft() * 16` (`Main.cs:56698-56700`).
-        let screen = Vec2::new((area.width * 16) as f32, (area.height * 16) as f32);
+        // `screenPosition = area.TopLeft() * 16` (`Main.cs:58303-58305`). The
+        // chunk renders into the 2048² `_frameBuffer` (`CaptureCamera.cs:97`,
+        // `:192-193`) under an identity zoom-1 transform, so the chunk's
+        // top-left pixel lands at the framebuffer origin.
+        let chunk_screen = Vec2::new((area.width * 16) as f32, (area.height * 16) as f32);
         let screen_position = Vec2::new((area.x * 16) as f32, (area.y * 16) as f32);
+        // The port's shader maps `[0, globals.screen]` onto the full target
+        // viewport, so the framebuffer view is the whole 2048² framebuffer
+        // anchored at the chunk top-left (`camera` is that view's centre):
+        // a full 128-tile chunk has `camera == chunk centre`, and a partial
+        // edge chunk is drawn 1:1 from the framebuffer origin like the C#.
+        let screen = Vec2::new(FB as f32, FB as f32);
         let camera = screen_position + screen * 0.5;
         // `Main.liquidAlpha[i] = (i == biome.WaterStyle) ? 1 : 0` (`:56701-
         // 56707`): the C# loop runs `i <= 10` and skips index 1 (the lava slot
@@ -276,6 +289,25 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         let y1 = (area.y + area.height - 1).min(self.cw.world.height - 1);
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, self.cw.params);
 
+        // `Main.DrawCapture`'s `SetBackColor` + atmo chain (`Main.cs:58313-58327`),
+        // shared by the direct background head below and the Background layer.
+        let sky_back = capture_sky_back(&self.cw, settings, area.height);
+        // `Main.player[Main.myPlayer].head` — the effective head-armour slot
+        // (`Main.cs:64648`, the Sunglasses 237 -> 12 sun swap); the capture
+        // reads the live player's slot through the entity snapshot.
+        let player_head_slot = self
+            .entities
+            .as_ref()
+            .map(|e| {
+                let kind = e.armor[0];
+                if kind != 0 {
+                    crate::registry::get(kind).map_or(-1, |d| d.head_slot)
+                } else {
+                    -1
+                }
+            })
+            .unwrap_or(-1);
+
         let fb = self.frame_buffer();
         // `GraphicsDevice.Clear(Transparent)` (`:56756`).
         clear_view(self.gpu, &fb);
@@ -285,6 +317,63 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `camera.BeginDrawCapture()` (`:56724`): the skyTarget bind + clear
         // (`CaptureCamera.cs:223-224`).
         self.family.sky.clear_transparent(&self.gpu.device, &self.gpu.queue);
+        // `Main.DrawCapture`'s `captureBackground` head (`Main.cs:58371-58446`):
+        // `DrawSimpleSurfaceBackground` (the opaque sky gradient / black
+        // backdrop) then `DrawSunAndMoon` draw straight into the 2048²
+        // framebuffer, BEFORE the cached MoonMoon entities (`:58487-58494`)
+        // and the background liquid (`DrawLiquid(bg: true)`, `:58506`). A
+        // direct back-range batch keeps that C# z-order: inside the
+        // Background layer the opaque fill would cover the BackWater
+        // composite (`composite_capture`, below).
+        // PARTIAL (c0038): `DrawStarsInBackground` (`Main.cs:58439-58442` +
+        // the artificial pass `:58514-58533`) needs the live `StarField` pool
+        // (`App.stars`), which `CaptureWorld` does not carry (cross-file).
+        if settings.capture_background {
+            let parked = self.renderer.take_back();
+            self.renderer.begin_back_batch();
+            draw_simple_surface_background(
+                &mut self.renderer,
+                camera,
+                1.0,
+                screen,
+                &self.cw.world,
+                self.cw.sky,
+                screen_position,
+                chunk_screen,
+                sky_back.tint,
+            );
+            // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
+            // worldSurface + 2.0) DrawSunAndMoon(...)`.
+            if screen_position.y / 16.0 < self.cw.world.world_surface as f32 + 2.0 {
+                draw_sun_and_moon_capture(
+                    &mut self.renderer,
+                    camera,
+                    1.0,
+                    screen,
+                    &self.cw.world,
+                    self.cw.sky,
+                    self.cw.world.time,
+                    self.cw.world.day_time,
+                    tr_core::sky::sky_bg_top_y(screen_position.y, self.cw.world.world_surface),
+                    sky_back.atmo,
+                    self.cw.rain_cloud_alpha,
+                    sky_back.mushroom_biome,
+                    self.cw.world.eclipse,
+                    sky_back.sun,
+                    sky_back.moon,
+                    player_head_slot,
+                );
+            }
+            self.renderer.render_back(
+                self.gpu,
+                &fb,
+                camera.to_array(),
+                1.0,
+                self.cw.anim_time,
+                None,
+            );
+            self.renderer.restore_back(parked);
+        }
         // Drive the seven layers through the executor with renderCount 99
         // (`:56728`) — no phase arm; the fresh/shifted targets are partially
         // offscreen so the fixed offscreen order renders them. Disjoint
@@ -318,8 +407,26 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         cw.scratch.leaf_rng_shared = true;
         cw.scratch.leaf_rng =
             Some(tr_core::tile_light::FastRandom::new(0x9E37_79B9_7F4A_7C15));
+        // The chunk renders through a CAPTURE-SIZED family, not the App's live
+        // family: the live layer targets are backbuffer-sized
+        // (`init_target_layout`'s `min(backbuffer, 1920) + 2*osr`), while the
+        // chunk is a 2048² framebuffer (`Main.cs:58303-58305`,
+        // `CaptureCamera.cs:97`). Passing the 2048² chunk size as the layout
+        // backbuffer with the 2048 render-target cap shrinks `offScreenRange`
+        // to 0 (`Main.cs:58175-58181`: `(2048 - 2048) / 2`), so every layer is
+        // `2048 × 2048` and `UpdateContent`'s screen override is the full
+        // 2048² chunk — pixel-for-pixel what `Main.DrawCapture` draws straight
+        // into `_frameBuffer` at zoom 1.
+        let mut capture_family = RenderTargetFamily::init(
+            &gpu.device,
+            gpu.config.format,
+            (FB, FB),
+            true,
+            true,
+            tr_render::RENDER_TARGET_MAX_REACH,
+        );
         tr_render::render_to_targets(
-            self.family,
+            &mut capture_family,
             &gpu.device,
             &gpu.queue,
             true,
@@ -330,10 +437,15 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, settings, area.height, &bg_front, &bg_far,
+                    capture_background, settings, &bg_front, &bg_far,
+                    &sky_back,
                 );
             },
         );
+        // `render_capture_layer` restores `None` at the end of each layer
+        // callback; the direct-to-fb passes below draw against the 2048²
+        // framebuffer and need the matching screen-size override.
+        renderer.set_screen_override(Some([FB as f32, FB as f32]));
         // Composite the layers onto the framebuffer in `DrawCapture` order
         // with the `captureEntities` arms interleaved at their C# sites:
         // background-liquid (`:56895-56901`) → background (`:56921-56926`) →
@@ -375,21 +487,21 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         }
         // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
         // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
         if let Some(ents) = self.entities.as_ref() {
             crate::app::capture_entities::draw_capture_mid_entities(
                 gpu, renderer, &self.cw, ents, camera, screen, &fb, capture_entities,
             );
         }
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
         if capture_entities && self.entities.is_some() {
             crate::app::capture_entities::draw_capture_waterfalls(
                 gpu, renderer, &mut self.cw, camera, screen, &fb, &liquid_alpha,
             );
         }
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
         if capture_entities {
             if let Some(ents) = self.entities.as_mut() {
                 crate::app::capture_entities::draw_capture_entity_tail(
@@ -397,7 +509,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 );
             }
         }
-        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
+        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
         // `Main.cs:58641-58644` — the `if (captureMech) { ... DrawWires(); }`
         // tail: the wire/actuator overlay draws AFTER the foreground liquid and
         // before the readback. `WiresUI.Settings.DrawWires` is unported, so
@@ -429,7 +541,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         self.cw.scratch.leaf_rng = None;
         self.renderer.set_screen_override(None);
         // `UseScaling`: downscale the framebuffer into the scaled buffer
-        // (`CaptureCamera.cs:196-200`) and read it back (`:202`).
+        // (`CaptureCamera.cs:196-200`) and read it back (`:202`). The C#
+        // draws `_frameBuffer` (2048²) into
+        // `Rectangle(0, 0, _scaledFrameBuffer.Width, _scaledFrameBuffer.Height)`
+        // (`:199`, identity matrix = the full texture onto the size² target);
+        // the compositor takes that source-to-destination scale as `zoom`
+        // (`cam = screen / (2*zoom)` puts the quad `[0, FB]` on `[0, size]`).
         if settings.use_scaling && scaled_framebuffer_size > 0 {
             let size = scaled_framebuffer_size as u32;
             let scaled = self.scaled_buffer(size);
@@ -441,8 +558,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 &fb,
                 (FB, FB),
                 [0.0, 0.0],
-                [size as f32 * 0.5, size as f32 * 0.5],
-                1.0,
+                [FB as f32 * 0.5, FB as f32 * 0.5],
+                capture_downscale_zoom(size),
                 [size as f32, size as f32],
                 self.cw.anim_time,
                 wgpu::LoadOp::Load,
@@ -477,7 +594,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
 /// overrides the liquid passes (`Main.cs:56899`/`:57026`); the background
 /// pass renders the surface chains with the capture-only bg-alpha arrays
 /// (the `UpdateBGVisibility_*` override, `:56675-56680`) then the
-/// underground backdrop (`DrawBackground`, `:56924`).
+/// underground backdrop (`DrawBackground`, `:56924`). The opaque
+/// `DrawSimpleSurfaceBackground` fill and `DrawSunAndMoon` are drawn straight
+/// into the framebuffer before this executor (see `render_chunk`).
 #[allow(clippy::too_many_arguments)]
 fn render_capture_layer(
     gpu: &tr_render::Gpu,
@@ -490,11 +609,9 @@ fn render_capture_layer(
     ws: usize,
     capture_background: bool,
     settings: &CaptureSettings,
-    // The CHUNK's tile height — `screenHeight = area.Height << 4` of the
-    // `CameraSpaceEffects` atmo (`Main.cs:58304`/`:58326`).
-    chunk_height: i32,
     bg_front: &[f32; 16],
     bg_far: &[f32; 16],
+    sky_back: &CaptureSkyBack,
 ) {
     let biome = settings.biome;
     renderer.set_screen_override(Some(cam.screen_size));
@@ -562,10 +679,11 @@ fn render_capture_layer(
             if capture_background {
                 let parked = renderer.take_back();
                 renderer.begin_back_batch();
-                // `DrawSimpleSurfaceBackground` + `DrawSurfaceBG`
-                // (`Main.cs:56767`, `:56837`): the surface chains at the
+                // `DrawSurfaceBG` (`Main.cs:58447`): the surface chains at the
                 // chunk camera with the capture-only bg-alpha arrays; no
-                // ambience in the capture (the C# draws none).
+                // ambience in the capture (the C# draws none). The opaque
+                // `DrawSimpleSurfaceBackground` fill and `DrawSunAndMoon`
+                // already landed directly in the framebuffer (`render_chunk`).
                 //
                 // `Main.cs:56682-56683`: the capture forces
                 // `SceneMetrics.HolyTileCount = (BackgroundIndex == 6) ?
@@ -577,88 +695,11 @@ fn render_capture_layer(
                 } else {
                     0
                 };
-                // `Main.cs:56721`: atmo from the live screen centre when
-                // `CameraSpaceEffects` is set, else `settings.Area.Center.Y *
-                // 16` — the FULL capture area's centre, the SAME value for
-                // every chunk. Using the per-chunk camera here made each chunk
-                // of a multi-chunk capture read a different sky colour (seams
-                // in the sky band). `Rectangle.Center.Y` is `Y + Height/2`.
-                let atmo = if settings.camera_space_effects {
-                    // `Main.cs:58299-58326`: the live camera top (`vector.Y`)
-                    // plus `screenHeight / 2`, where `screenHeight = area.Height
-                    // << 4` is the CHUNK's pixel height (`:58304`). The live
-                    // backbuffer-centre atmo only coincides when
-                    // `area.Height*16 == the live screenHeight`.
-                    tr_core::sky::atmosphere_transparency(
-                        cw.live_screen_position_y + (chunk_height * 16 / 2) as f32,
-                        cw.world.world_surface,
-                        cw.world.width,
-                    )
-                } else {
-                    tr_core::sky::atmosphere_transparency(
-                        capture_area_center_y(&settings.area),
-                        cw.world.world_surface,
-                        cw.world.width,
-                    )
-                };
-                // `Main.cs:56709-56722`: the full `SetBackColor` chain with the
-                // CAPTURE biome's tile-colour influences, the live graveyard /
-                // eclipse light / cloud alpha / lightning, then
-                // `ApplyColorOfTheSkiesToTiles` + `UpdateAtmosphereTransparency
-                // ToSkyColor` (the same `atmo` computed above).
-                use crate::capture::TileColorStyle;
-                let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
-                    TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
-                    TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
-                    TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
-                    TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
-                    TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
-                };
-                let back_inputs = tr_core::sky_color::BackColorInputs {
-                    time: cw.world.time,
-                    day: cw.world.day_time,
-                    moon_phase: cw.world.moon_phase,
-                    blood_moon: biome.water_style == 9,
-                    eclipse: cw.world.eclipse,
-                    eclipse_light: cw.eclipse_light,
-                    cloud_alpha: cw.rain_cloud_alpha,
-                    atmo,
-                    graveyard: cw.graveyard_visual_intensity,
-                    corruption,
-                    crimson,
-                    jungle,
-                    mushroom,
-                    lightning: cw.rain_flash,
-                    remix: cw
-                        .world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::REMIX),
-                    dont_starve: cw
-                        .world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
-                    not_retro: true,
-                    in_game_menu_or_server: false,
-                };
-                let mut sky_bytes = tr_core::sky_color::set_back_color(&back_inputs).bg;
-                if !cw
-                    .world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::REMIX)
-                {
-                    crate::render::sky::modify_horizon_light(
-                        &mut sky_bytes,
-                        cw.world.moon_phase,
-                        cw.world.day_time,
-                        cw.world.time,
-                        atmo,
-                        cw.rain_cloud_alpha,
-                        cw.mushroom_influence,
-                        cw.world.eclipse,
-                    );
-                }
-                let tint =
-                    tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo).map(|c| c as f32 / 255.0);
+                // `Main.cs:58314-58327`: the `SetBackColor` + atmo chain
+                // (`capture_sky_back`) — the same values the direct
+                // `DrawSimpleSurfaceBackground`/`DrawSunAndMoon` head used.
+                let atmo = sky_back.atmo;
+                let tint = sky_back.tint;
                 let amb_ctx = crate::ambience::SkyDrawCtx {
                     camera: layer_cam,
                     zoom: 1.0,
@@ -904,6 +945,421 @@ fn composite_capture(
     );
 }
 
+/// The capture's `SetBackColor` + atmo chain (`Main.cs:58313-58327`): the
+/// chunk atmo, the atmo-dimmed `Main.ColorOfTheSkies` tint, the `out sunColor`
+/// / `out moonColor`, and the capture biome's `TileColor == Mushroom` flag
+/// (`num4`). Shared by the direct `DrawSimpleSurfaceBackground`/
+/// `DrawSunAndMoon` head and the Background layer's surface chains.
+struct CaptureSkyBack {
+    atmo: f32,
+    tint: [f32; 3],
+    sun: [u8; 3],
+    moon: [u8; 3],
+    mushroom_biome: f32,
+}
+
+fn capture_sky_back(
+    cw: &CaptureWorld<'_>,
+    settings: &CaptureSettings,
+    chunk_height: i32,
+) -> CaptureSkyBack {
+    let biome = settings.biome;
+    // `Main.cs:56721` / `:58326`: atmo from the live screen centre when
+    // `CameraSpaceEffects` is set, else `settings.Area.Center.Y * 16` — the
+    // FULL capture area's centre, the SAME value for every chunk. Using the
+    // per-chunk camera here made each chunk of a multi-chunk capture read a
+    // different sky colour (seams in the sky band). `Rectangle.Center.Y` is
+    // `Y + Height/2`.
+    let atmo = if settings.camera_space_effects {
+        // `Main.cs:58299-58326`: the live camera top (`vector.Y`) plus
+        // `screenHeight / 2`, where `screenHeight = area.Height << 4` is the
+        // CHUNK's pixel height (`:58304`). The live backbuffer-centre atmo
+        // only coincides when `area.Height*16 == the live screenHeight`.
+        tr_core::sky::atmosphere_transparency(
+            cw.live_screen_position_y + (chunk_height * 16 / 2) as f32,
+            cw.world.world_surface,
+            cw.world.width,
+        )
+    } else {
+        tr_core::sky::atmosphere_transparency(
+            capture_area_center_y(&settings.area),
+            cw.world.world_surface,
+            cw.world.width,
+        )
+    };
+    // `Main.cs:56709-56722` / `:58313-58324`: the full `SetBackColor` chain
+    // with the CAPTURE biome's tile-colour influences, the live graveyard /
+    // eclipse light / cloud alpha / lightning, then
+    // `ApplyColorOfTheSkiesToTiles` + `UpdateAtmosphereTransparencyToSkyColor`
+    // (the same `atmo` computed above).
+    use crate::capture::TileColorStyle;
+    let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
+        TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
+        TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
+        TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
+        TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
+        TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
+    };
+    let back_inputs = tr_core::sky_color::BackColorInputs {
+        time: cw.world.time,
+        day: cw.world.day_time,
+        moon_phase: cw.world.moon_phase,
+        blood_moon: biome.water_style == 9,
+        eclipse: cw.world.eclipse,
+        eclipse_light: cw.eclipse_light,
+        cloud_alpha: cw.rain_cloud_alpha,
+        atmo,
+        graveyard: cw.graveyard_visual_intensity,
+        corruption,
+        crimson,
+        jungle,
+        mushroom,
+        lightning: cw.rain_flash,
+        remix: cw
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::REMIX),
+        dont_starve: cw
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+        not_retro: true,
+        in_game_menu_or_server: false,
+    };
+    let back = tr_core::sky_color::set_back_color(&back_inputs);
+    let mut sky_bytes = back.bg;
+    if !cw
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::REMIX)
+    {
+        crate::render::sky::modify_horizon_light(
+            &mut sky_bytes,
+            cw.world.moon_phase,
+            cw.world.day_time,
+            cw.world.time,
+            atmo,
+            cw.rain_cloud_alpha,
+            cw.mushroom_influence,
+            cw.world.eclipse,
+        );
+    }
+    let tint = tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo).map(|c| c as f32 / 255.0);
+    CaptureSkyBack {
+        atmo,
+        tint,
+        sun: back.sun,
+        moon: back.moon,
+        // `Main.cs:58313`: `num4 = (biome.TileColor == Mushroom).ToInt()`.
+        mushroom_biome: mushroom,
+    }
+}
+
+/// The `UseScaling` downscale's `zoom` (`CaptureCamera.DrawTick`, `:199`):
+/// `_spriteBatch.Draw(_frameBuffer, new Rectangle(0, 0, _scaledFrameBuffer.Width,
+/// _scaledFrameBuffer.Height), Color.White)` under the identity matrix maps the
+/// whole 2048² `_frameBuffer` onto the `size × size` scaled target. The port's
+/// target compositor draws a `(FB, FB)` quad through
+/// `(q - screen/(2*zoom)) * zoom + screen/2` with `screen = size`, so
+/// `zoom = size / FB` maps `[0, FB]` onto `[0, size]`.
+fn capture_downscale_zoom(size: u32) -> f32 {
+    size as f32 / FB as f32
+}
+
+/// `Main.DrawSimpleSurfaceBackground` (`Main.cs:58250-58276`): the capture's
+/// opaque sky backing — the chunk's above-surface region is a vertical lerp
+/// from `ColorOfTheSkies * (53, 43, 243)` to `ColorOfTheSkies * (132, 170, 248)`
+/// (`y / ((worldSurface + 1) * 16)`), the rest of the chunk is solid black.
+/// `area_position` is the chunk's world top-left (`area.X/Y * 16`),
+/// `area_size` its pixel size (`area.Width/Height * 16`), `tint` the
+/// `ColorOfTheSkies` RGB (`CaptureSkyBack::tint`).
+#[allow(clippy::too_many_arguments)]
+fn draw_simple_surface_background(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &tr_core::World,
+    sky: &crate::render::sky::SkyAssets,
+    area_position: Vec2,
+    area_size: Vec2,
+    tint: [f32; 3],
+) {
+    // `Main.cs:58252-58255`
+    let num = (world.world_surface + 1.0) as f32 * 16.0;
+    let num2 = (area_position.y + area_size.y).min(num) - area_position.y;
+    let num3 = area_position.y + num2;
+    let (top, bottom) =
+        simple_surface_background_colors(tint, area_position.y, num3, num);
+    let uv = sky.black_tile.map_or_else(|| r.white_uv(), |t| t.uv);
+    // Chunk top-left in the layer's screen space (the chunk origin is the
+    // framebuffer origin, `origin == 0` for the chunk-anchored capture view).
+    let view_top_left = camera - screen * 0.5 / zoom;
+    let origin = area_position - view_top_left;
+    // `tileBatch.Draw(BlackTile, new Vector4(0, 0, areaWidth, num2), colors)`
+    // (`:58266`): the gradient quad; XNA draws nothing for non-positive height.
+    if num2 > 0.0 {
+        push_screen_corners(
+            r,
+            camera,
+            zoom,
+            screen,
+            [origin.x, origin.y],
+            [area_size.x, num2],
+            uv,
+            [top, top, bottom, bottom],
+        );
+    }
+    let num4 = area_size.y - num2;
+    // `if (num4 > 0f)` black quad at `(0, num2, areaWidth, num4)` (`:58267-58275`).
+    if num4 > 0.0 {
+        push_screen_corners(
+            r,
+            camera,
+            zoom,
+            screen,
+            [origin.x, origin.y + num2],
+            [area_size.x, num4],
+            uv,
+            [[0.0, 0.0, 0.0, 1.0]; 4],
+        );
+    }
+}
+
+/// `DrawSimpleSurfaceBackground`'s two vertex colours (`Main.cs:58256-58265`):
+/// `value = (53, 43, 243) * ColorOfTheSkies`, `value2 = (132, 170, 248) *
+/// ColorOfTheSkies` in `Vector4` space, `Vector4.Lerp` at `y / num` and
+/// `y2 / num`, then `new Color(Vector4)` (clamp + `v * 255` truncation).
+fn simple_surface_background_colors(
+    tint: [f32; 3],
+    y: f32,
+    y2: f32,
+    surface_px: f32,
+) -> ([f32; 4], [f32; 4]) {
+    let value = [
+        53.0 / 255.0 * tint[0],
+        43.0 / 255.0 * tint[1],
+        243.0 / 255.0 * tint[2],
+    ];
+    let value2 = [
+        132.0 / 255.0 * tint[0],
+        170.0 / 255.0 * tint[1],
+        248.0 / 255.0 * tint[2],
+    ];
+    let color = |t: f32| -> [f32; 4] {
+        let v = [
+            value[0] + (value2[0] - value[0]) * t,
+            value[1] + (value2[1] - value[1]) * t,
+            value[2] + (value2[2] - value[2]) * t,
+        ];
+        let b = |c: f32| (c.clamp(0.0, 1.0) * 255.0) as u8 as f32 / 255.0;
+        [b(v[0]), b(v[1]), b(v[2]), 1.0]
+    };
+    (color(y / surface_px), color(y2 / surface_px))
+}
+
+/// `Main.DrawSunAndMoon` (`Main.cs:64562-64743`) at the capture chunk camera —
+/// the same body as the port's `draw_sky` block (`render/sky.rs:1701-1905`)
+/// minus the title-screen arms (the capture is never `gameMenu`;
+/// `menu_visibility_kill` only fires on menu + drunk). The capture passes the
+/// biome's `TileColor == Mushroom` 1/0 as `temp_mushroom_influence`
+/// (`Main.cs:58313,58445`) and the live player's head slot for the Sunglasses
+/// sun swap (`:64648`).
+#[allow(clippy::too_many_arguments)]
+fn draw_sun_and_moon_capture(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &tr_core::World,
+    sky: &crate::render::sky::SkyAssets,
+    clock_time: f64,
+    is_day: bool,
+    bg_top_y: i32,
+    atmo: f32,
+    cloud_alpha: f32,
+    temp_mushroom_influence: f32,
+    eclipse: bool,
+    sun_color: [u8; 3],
+    moon_color: [u8; 3],
+    player_head_slot: i16,
+) {
+    let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
+    if is_day && !remix {
+        // `:64624-64627`: `if ((remixWorld && !gameMenu) || WorldGen.remixWorldGen) return;`
+        if let Some(sun_tex) = sky.sun {
+            let mut body = tr_core::sky::celestial_body(
+                clock_time,
+                tr_core::sky::DAY_LENGTH,
+                bg_top_y,
+                sun_tex.w,
+                screen.x,
+            );
+            // `num5 *= 1.1f` in the day branch (`Main.cs:62914`).
+            body.scale *= 1.1;
+            // `num12 = 1f - tempMushroomInfluence - cloudAlpha * 1.5f * atmo`
+            // (`:62915-62919`).
+            let num12 = (1.0 - temp_mushroom_influence - cloud_alpha * 1.5 * atmo).max(0.0);
+            let byte = |v: f32| (v as i32) as u8;
+            let mut color = [
+                byte(255.0 * num12),
+                byte(sun_color[1] as f32 * num12),
+                byte(sun_color[2] as f32 * num12),
+                byte(255.0 * num12),
+            ];
+            let mut color2 = [
+                byte(sun_color[0] as f32 * num12),
+                byte(sun_color[1] as f32 * num12),
+                byte(sun_color[2] as f32 * num12),
+                byte(sun_color[2] as f32 * num12),
+            ];
+            let mut tex = sun_tex;
+            let mut flag = false;
+            let mut sunglasses = false;
+            if eclipse {
+                if let Some(t) = sky.sun_eclipse {
+                    tex = t;
+                }
+                flag = true;
+            } else {
+                color = [255, 255, 255, 255];
+                if player_head_slot == 12 {
+                    if let Some(t) = sky.sun_sunglasses {
+                        tex = t;
+                    }
+                    sunglasses = true;
+                    flag = true;
+                }
+            }
+            if flag {
+                color2[3] = byte((sun_color[2] as f32 - 60.0) * num12);
+            }
+            let size = [tex.w * body.scale * zoom, tex.h * body.scale * zoom];
+            let to_f = |c: [u8; 4]| c.map(|v| v as f32 / 255.0);
+            push_screen_rot(
+                r, camera, zoom, screen,
+                [body.x, body.y], size, tex.uv, to_f(color), body.rotation,
+            );
+            push_screen_rot(
+                r, camera, zoom, screen,
+                [body.x, body.y], size, tex.uv, to_f(color2), body.rotation,
+            );
+            // `HorizonRenderer.DrawSun` (`Main.cs:64662`,
+            // `NextHorizonRenderer.cs:168-181`): five flare quads at the sun
+            // position, additive (`alpha 0`) and scaled by the celestial power.
+            let (mut sunset, mut sunrise) = horizon_visibilities(
+                clock_time, true, atmo, cloud_alpha, temp_mushroom_influence, eclipse,
+            );
+            let celestial = celestial_effect_power(clock_time, true);
+            sunset *= celestial;
+            sunrise *= celestial;
+            if let Some(f1) = sky.sunflare1 {
+                for (scale, strength) in [(3.0f32, sunset * 0.75), (2.0, sunset * 0.35)] {
+                    push_screen_rot(
+                        r, camera, zoom, screen,
+                        [body.x, body.y],
+                        [f1.w * scale * zoom, f1.h * scale * zoom],
+                        f1.uv,
+                        [strength, strength, strength, 0.0],
+                        0.0,
+                    );
+                }
+            }
+            if let Some(f2) = sky.sunflare2 {
+                for (scale, strength) in [
+                    (2.0f32, sunrise * 0.7 * 0.5),
+                    (1.5, sunrise * 0.3 * 0.5),
+                    (1.0, sunrise * 0.2 * 0.5),
+                ] {
+                    push_screen_rot(
+                        r, camera, zoom, screen,
+                        [body.x, body.y],
+                        [f2.w * scale * zoom, f2.h * scale * zoom],
+                        f2.uv,
+                        [strength, strength, strength, 0.0],
+                        0.0,
+                    );
+                }
+            }
+            // `:62948-62953`: the sunglasses overlay at alpha 100.
+            if sunglasses {
+                if let Some(ov) = sky.sunglasses_overlay {
+                    push_screen_rot(
+                        r, camera, zoom, screen,
+                        [body.x, body.y], size, ov.uv,
+                        [
+                            color[0] as f32 / 255.0,
+                            color[1] as f32 / 255.0,
+                            color[2] as f32 / 255.0,
+                            100.0 / 255.0,
+                        ],
+                        body.rotation,
+                    );
+                }
+            }
+        }
+    }
+    if !is_day {
+        // `num13 = 1f - cloudAlpha * 1.5f * atmo` (`:62957-62961`);
+        // `moonColor *= num13` is XNA's byte multiply (`:62962`), alpha included.
+        let num13 = (1.0 - cloud_alpha * 1.5 * atmo).max(0.0);
+        let mc = moon_color.map(|c| ((c as f32 * num13) as i32) as u8);
+        let mc4 = [
+            mc[0] as f32 / 255.0,
+            mc[1] as f32 / 255.0,
+            mc[2] as f32 / 255.0,
+            ((255.0 * num13) as i32) as f32 / 255.0,
+        ];
+        // The body geometry always uses `Moon[moonType]`'s width (`num6`,
+        // `:62862`) — the event sheets share the 50 px row.
+        let moon_w = sky.moon[world.moon_type.min(8) as usize].map_or(50.0, |m| m.w);
+        let body = tr_core::sky::celestial_body(
+            clock_time,
+            tr_core::sky::NIGHT_LENGTH,
+            bg_top_y,
+            moon_w,
+            screen.x,
+        );
+        // `new Rectangle(0, width * moonPhase, width, width)`: one phase row
+        // (`:62970-62978`); the Smiley is one whole frame rotated
+        // `num9/2 + π` (`:62964-62967`).
+        let phase_row = |m: crate::render::BgTex| moon_phase_row_uv(&m, world.moon_phase);
+        let size = [moon_w * body.scale * zoom, moon_w * body.scale * zoom];
+        if drunk {
+            if let Some(m) = sky.moon_smiley {
+                push_screen_rot(
+                    r, camera, zoom, screen,
+                    [body.x, body.y],
+                    [m.w * body.scale * zoom, m.h * body.scale * zoom],
+                    m.uv,
+                    mc4,
+                    body.rotation / 2.0 + std::f32::consts::PI,
+                );
+            }
+        } else if world.pumpkin_moon {
+            if let Some(m) = sky.moon_pumpkin {
+                push_screen_rot(
+                    r, camera, zoom, screen,
+                    [body.x, body.y], size, phase_row(m), mc4, body.rotation,
+                );
+            }
+        } else if world.snow_moon {
+            if let Some(m) = sky.moon_snow {
+                push_screen_rot(
+                    r, camera, zoom, screen,
+                    [body.x, body.y], size, phase_row(m), mc4, body.rotation,
+                );
+            }
+        } else if let Some(m) = sky.moon[world.moon_type.min(8) as usize] {
+            push_screen_rot(
+                r, camera, zoom, screen,
+                [body.x, body.y], size, phase_row(m), mc4, body.rotation,
+            );
+        }
+    }
+}
+
 /// Clear a view transparent (`GraphicsDevice.Clear(Color.Transparent)`).
 fn clear_view(gpu: &tr_render::Gpu, view: &wgpu::TextureView) {
     let mut enc = gpu
@@ -1020,5 +1476,89 @@ mod tests {
         // `Rectangle.Center.Y = Y + Height/2` = 40 + 64 = 104 tiles.
         assert_eq!(capture_area_center_y(&area), (104 * 16) as f32);
         assert_eq!(capture_area_center_y(&area), 1664.0);
+    }
+
+    /// c0034 — the capture family's layout covers the 2048² chunk: the 2048²
+    /// layout backbuffer with the 2048 render-target cap shrinks
+    /// `offScreenRange` to 0 (`Main.cs:58175-58181`: `(2048 - 2048) / 2`), so
+    /// every layer target is 2048 × 2048 and `UpdateContent`'s screen size
+    /// (`layer_size - 2*osr`) is the full chunk (`Main.cs:58303-58305`,
+    /// `CaptureCamera.cs:97`).
+    #[test]
+    fn c0034_capture_family_layout_covers_the_2048_chunk() {
+        let l = tr_render::init_target_layout(
+            (FB, FB),
+            true,
+            true,
+            tr_render::RENDER_TARGET_MAX_REACH,
+        );
+        assert_eq!(l.layer_size, (FB, FB));
+        assert_eq!(l.offscreen_range, 0);
+        assert_eq!(l.screen_size, (FB, FB));
+        // The layer's overridden camera view (`layer_size - 2*osr`) is the
+        // whole chunk for a full 128-tile chunk at 16 px per tile.
+        assert_eq!(
+            (
+                l.layer_size.0 as i32 - 2 * l.offscreen_range,
+                l.layer_size.1 as i32 - 2 * l.offscreen_range,
+            ),
+            (128 * 16, 128 * 16)
+        );
+    }
+
+    /// c0037 — the `UseScaling` downscale zoom (`CaptureCamera.cs:196-199`):
+    /// `zoom = size / FB` maps the 2048² framebuffer quad `[0, 2048]` onto
+    /// `[0, size]` under the compositor's
+    /// `(q - screen/(2*zoom)) * zoom + screen/2` projection (with
+    /// `screen = size`, so `cam = FB/2`).
+    #[test]
+    fn c0037_capture_downscale_zoom_maps_the_framebuffer_onto_the_scaled_target() {
+        for size in [256u32, 512, 1024, 1536, 2048] {
+            let zoom = capture_downscale_zoom(size);
+            assert!((zoom - size as f32 / FB as f32).abs() < 1e-7);
+            let screen = size as f32;
+            let cam = screen * 0.5 / zoom;
+            assert!(
+                (cam - FB as f32 * 0.5).abs() < 1e-3,
+                "size {size}: cam must sit at FB/2"
+            );
+            let start = (0.0 - cam) * zoom + screen * 0.5;
+            let end = (FB as f32 - cam) * zoom + screen * 0.5;
+            assert!(start.abs() < 1e-3, "size {size}: q=0 -> {start}");
+            assert!((end - screen).abs() < 1e-3, "size {size}: q=FB -> {end}");
+        }
+        assert_eq!(capture_downscale_zoom(FB), 1.0);
+    }
+
+    /// c0038 (a13-082) — `DrawSimpleSurfaceBackground`'s colour pair
+    /// (`Main.cs:58256-58265`): `ColorOfTheSkies*(53,43,243)` at the chunk top
+    /// (`y / num = 0`) and `ColorOfTheSkies*(132,170,248)` at the surface line
+    /// (`y2 / num = 1`), byte-truncated through `new Color(Vector4)`.
+    #[test]
+    fn c0038_simple_surface_background_colors_lerp_and_truncate() {
+        let surface_px = (100.0 + 1.0) * 16.0; // `(worldSurface + 1) * 16`.
+        let (top, bottom) =
+            simple_surface_background_colors([1.0, 1.0, 1.0], 0.0, surface_px, surface_px);
+        let near = |got: f32, byte: f32| (got - byte / 255.0).abs() <= 2.0 / 255.0;
+        assert!(near(top[0], 53.0), "top R {top:?}");
+        assert!(near(top[1], 43.0), "top G {top:?}");
+        assert!(near(top[2], 243.0), "top B {top:?}");
+        assert_eq!(top[3], 1.0);
+        assert!(near(bottom[0], 132.0), "bottom R {bottom:?}");
+        assert!(near(bottom[1], 170.0), "bottom G {bottom:?}");
+        assert!(near(bottom[2], 248.0), "bottom B {bottom:?}");
+        assert_eq!(bottom[3], 1.0);
+        // Midpoint (`y / num = 0.5`): the lerp sits between the endpoints and
+        // stays ordered R < G < B like both ends.
+        let (mid, _) =
+            simple_surface_background_colors([1.0, 1.0, 1.0], surface_px * 0.5, 0.0, surface_px);
+        assert!(near(mid[0], 92.0), "mid R {mid:?}");
+        assert!(near(mid[1], 106.0), "mid G {mid:?}");
+        assert!(near(mid[2], 245.0), "mid B {mid:?}");
+        // `ColorOfTheSkies = black`: both endpoints are black.
+        let (dark_top, dark_bottom) =
+            simple_surface_background_colors([0.0, 0.0, 0.0], 0.0, surface_px, surface_px);
+        assert_eq!(dark_top, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(dark_bottom, [0.0, 0.0, 0.0, 1.0]);
     }
 }
