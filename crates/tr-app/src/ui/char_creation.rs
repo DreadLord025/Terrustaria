@@ -445,12 +445,31 @@ fn player_part_sheet(r: &SpriteRenderer, variant: i32, part: u8) -> Option<BgTex
     )
 }
 
+/// One `TextureAssets.ArmorHead` / `ArmorBodyComposite` / `ArmorLeg` table as
+/// the draw-time [`sheet_tex`] twin of `make_player_assets`'s `sky_tex` tables
+/// (`Initializers/AssetInitializer.cs:163-186`): file number == armor slot,
+/// slot 0 the null asset. `None` when the atlas did not pack the file — the
+/// same silent no-draw the C# has for a missing asset.
+fn variant_armor_sheets(r: &SpriteRenderer, prefix: &str, count: i32) -> Vec<Option<BgTex>> {
+    (0..count)
+        .map(|slot| {
+            if slot == 0 {
+                None
+            } else {
+                sheet_tex(r, &format!("{prefix}_{slot}"))
+            }
+        })
+        .collect()
+}
+
 /// The [`PlayerAssets`] fields `render::entities::draw_player_preview` and the
-/// creation screen's twin draw read, resolved for one skin variant + hairstyle.
-/// Every other field stays `None` (the world draw's armor/accessory seams are
-/// not used by the previews). `pub(crate)` so the character-select card
-/// (`ui/char_select.rs`) can draw an entry's own variant instead of the shared
-/// `Player_0_*` set (K4-3).
+/// creation screen's twin draw read, resolved for one skin variant + hairstyle:
+/// the variant `Players[variant, part]` sheets, the global armor/accessory
+/// tables the preview's armor row draws (`ArmorHead`/`ArmorBodyComposite`/
+/// `ArmorLeg` tagged by the armor slot, `AccBack` for a body's included cape)
+/// and the `Players[variant, 14]` coat piece (`long_coat`). `pub(crate)` so
+/// the character-select card (`ui/char_select.rs`) can draw an entry's own
+/// variant instead of the shared `Player_0_*` set (K4-3).
 pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32) -> PlayerAssets {
     PlayerAssets {
         head: player_part_sheet(r, variant, 0),       // `PlayerTextureID.Head`
@@ -467,6 +486,10 @@ pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32)
         shirt: player_part_sheet(r, variant, 6), // `PlayerTextureID.Shirt`
         arm: player_part_sheet(r, variant, 7),   // `PlayerTextureID.ArmSkin`
         under_arm: player_part_sheet(r, variant, 8), // `PlayerTextureID.ArmUndershirt`
+        // Part 9 is `PlayerTextureID.ArmHand` (`Players[skinVar, 9]`), the
+        // separate front hand a `missingHand` body draws
+        // (`PlayerDrawSet.cs:370-376`, `PlayerDrawLayers.cs:3651,3735`).
+        arm_hand: player_part_sheet(r, variant, 9),
         legs: player_part_sheet(r, variant, 10), // `PlayerTextureID.LegSkin`
         pants: player_part_sheet(r, variant, 11), // `PlayerTextureID.Pants`
         shoes: player_part_sheet(r, variant, 12), // `PlayerTextureID.Shoes`
@@ -476,6 +499,32 @@ pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32)
         // `PlayerHairAlt[hair]`; resolve the selected style's ALT strip here
         // (one lookup) instead of filling all 228 `hair_alt_styles` per frame.
         hair_alt: hair_alt_sheet_name(hair).and_then(|name| sheet_tex(r, &name)),
+        // `TextureAssets.ArmorHead/ArmorBodyComposite/ArmorLeg` are global
+        // (not per-variant); the preview armor row (`UpdatePreviewItems`,
+        // `UICharacterCreation.cs:638-647`) resolves the item's armor slots
+        // against these tables (`draw_character_preview`).
+        armor_head: variant_armor_sheets(r, "Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
+        armor_body: variant_armor_sheets(
+            r,
+            "Armor/Armor",
+            crate::id_tables::ARMOR_BODY_COUNT,
+        ),
+        armor_legs: variant_armor_sheets(r, "Armor_Legs", crate::id_tables::ARMOR_LEGS_COUNT),
+        // `TextureAssets.AccBack[slot]` (`Images/Acc_Back_{slot}`): the
+        // `DrawPlayer_10_BackAcc` sheet a body's included back cape reads
+        // (`ArmorIDs.Body.Sets.IncludedCapeBack`, `ID/ArmorIDs.cs:649-651`).
+        acc_back: std::array::from_fn(|slot| {
+            if slot == 0 {
+                None
+            } else {
+                sheet_tex(r, &format!("Acc_Back_{slot}"))
+            }
+        }),
+        // `TextureAssets.Players[variant, 14]` (`Player_{variant}_14`): the
+        // coat-style variants' (3/7/8) long-coat sheet
+        // (`PlayerDataInitializer.cs:65-75,99-103`;
+        // `DrawPlayer_15_SkinLongCoat`, `PlayerDrawLayers.cs:1779-1791`).
+        long_coat: std::array::from_fn(|v| sheet_tex(r, &format!("Player_{v}_14"))),
         ..Default::default()
     }
 }
@@ -513,6 +562,151 @@ pub fn cloth_style_preview_hair(draft_hair: i32, hair_picked: bool, style: i32) 
     }
 }
 
+/// The preview's effective armor slots after `PlayerFrame`'s three
+/// `SetMatch` passes (`Player.cs:36112-36150`, `SetMatch` `:37516-37759`):
+/// the body slot's legs rewrite (`ArmorSlotRequested = 1`, e.g. The Bride
+/// Dress body 191 -> legs 131, `:37596-37598`), the legs self-match
+/// (`ArmorSlotRequested = 2`, e.g. legs 197 -> 198 on the female body,
+/// `:37714-37718`), then the head 201 gender pair (`:37528-37538`; the
+/// preview has no mount). Returns the `(head, body, legs)` slot ids the
+/// preview draw consumes (`-1` = empty).
+pub fn preview_armor_slots(head: i16, body: i16, legs: i16, female: bool) -> (i16, i16, i16) {
+    let male = !female;
+    let mut legs_out = legs;
+    let body_match = match body {
+        15 => Some(88),
+        36 => Some(89),
+        41 => Some(97),
+        42 => Some(90),
+        58 => Some(91),
+        59 => Some(92),
+        60 => Some(93),
+        61 => Some(94),
+        62 => Some(95),
+        63 => Some(96),
+        77 => Some(121),
+        165 if male => Some(118),
+        165 => Some(99),
+        166 if male => Some(119),
+        166 => Some(100),
+        167 if male => Some(101),
+        167 => Some(102),
+        180 => Some(115),
+        181 => Some(116),
+        183 if male => Some(136),
+        183 => Some(123),
+        191 => Some(131),
+        93 => Some(165),
+        90 => Some(166),
+        88 => Some(168),
+        // `case 81: if (request.Legs == -1 || request.Legs == 0)` (`:37608-37613`).
+        81 if legs == -1 || legs == 0 => Some(169),
+        213 => Some(187),
+        215 => Some(189),
+        219 => Some(196),
+        221 => Some(199),
+        223 => Some(204),
+        231 => Some(214),
+        232 => Some(215),
+        233 => Some(216),
+        241 => Some(229),
+        256 => Some(244),
+        _ => None,
+    };
+    if let Some(rewritten) = body_match {
+        legs_out = rewritten;
+    }
+    let legs_match = match legs_out {
+        83 if male => Some(117),
+        84 if male => Some(120),
+        132 if male => Some(135),
+        57 if male => Some(137),
+        180 if !male => Some(179),
+        184 if !male => Some(183),
+        146 if male => Some(146),
+        146 => Some(147),
+        154 if male => Some(155),
+        154 => Some(154),
+        158 if male => Some(157),
+        191 if !male => Some(192),
+        193 if !male => Some(194),
+        197 if !male => Some(198),
+        203 if !male => Some(202),
+        208 if !male => Some(207),
+        219 if !male => Some(220),
+        232 if !male => Some(233),
+        236 if !male => Some(248),
+        249 if !male => Some(250),
+        _ => None,
+    };
+    if let Some(rewritten) = legs_match {
+        legs_out = rewritten;
+    }
+    let head_out = if head == 201 {
+        if male { 201 } else { 202 }
+    } else {
+        head
+    };
+    (head_out, body, legs_out)
+}
+
+/// `PlayerDrawSet.cs:370-376`: `missingHand` — the body slots whose front
+/// hand is the separate `Players[skinVar, 9]` sheet (`PlayerDrawLayers.cs:
+/// 3651, 3735`). Mirrors `player_layers::missing_hand_for_body` (that file is
+/// outside this job's scope); the list is the source's `body == N || ...`
+/// chain, sorted with duplicates dropped.
+pub fn preview_missing_hand(body: i16) -> bool {
+    matches!(
+        body,
+        10 | 11 | 12 | 13 | 14 | 15 | 16 | 20 | 36 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45
+            | 50 | 52 | 53 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64 | 68 | 74 | 76 | 77 | 78
+            | 81 | 85 | 86 | 87 | 88 | 98 | 99 | 100 | 103 | 104 | 165 | 166 | 167 | 168 | 169
+            | 171 | 180 | 181 | 182 | 183 | 184 | 185 | 186 | 187 | 188 | 189 | 191 | 192 | 196
+            | 197 | 198 | 199 | 202 | 203 | 209 | 210 | 211 | 213
+    )
+}
+
+/// `DrawPlayer_15_SkinLongCoat` (`PlayerDrawLayers.cs:1779-1791`): the
+/// coat/dress cloth styles (`skinVar` 3/7/8) draw `Players[skinVar, 14]` when
+/// no chest armour is worn (`body <= 0 || body >= ArmorIDs.Body.Count`).
+pub fn preview_skin_long_coat_visible(variant: i32, body_armor: i16) -> bool {
+    matches!(variant, 3 | 7 | 8)
+        && (body_armor <= 0 || body_armor >= crate::id_tables::ARMOR_BODY_COUNT as i16)
+}
+
+/// `ArmorIDs.Body.Sets.IncludedCapeBack` / `IncludedCapeBackFemale`
+/// (`ID/ArmorIDs.cs:649-651`) filtered by `PlayerFrame`'s back assignment
+/// (`Player.cs:36167-36187`): the body's included back cape, unless the slot
+/// draws in the backpack layer (`ArmorIDs.cs:1717`: 7-10, 15, 16, 32, 33) or
+/// the tail layer (`:1719`: 18, 19, 21, 25-28). The preview player wears no
+/// accessories, so `Player.back` starts at -1 and the cape takes the slot.
+/// Returns `-1` when the body includes no back-layer cape.
+pub fn preview_included_cape_back(body: i16, female: bool) -> i16 {
+    let slot = match (body, female) {
+        (207, _) => 13,
+        (206, _) => 12,
+        (205, _) => 11,
+        (185, _) => 17,
+        (96, _) => 18,
+        (94, _) => 19,
+        (80, _) => 21,
+        (217, false) => 22,
+        (217, true) => 23,
+        (24, _) => 29,
+        (238, _) => 32,
+        _ => -1,
+    };
+    let hidden_layer = matches!(
+        slot,
+        7 | 8 | 9 | 10 | 15 | 16 | 18 | 19 | 21 | 25 | 26 | 27 | 28 | 32 | 33
+    );
+    if slot == -1 || hidden_layer {
+        -1
+    } else {
+        slot
+    }
+}
+
 /// The composite cells a fresh player's preview reads (`PlayerDrawSet.cs:
 /// 1937-2047`): `(torso, front shoulder, back shoulder, front arm, back arm)`.
 /// `pt3 = (0,0)`, `pt2 = (0,1)`, `pt = (1,1)`; a female shifts those three by
@@ -545,13 +739,30 @@ pub fn hair_head_rect(button: [f32; 4]) -> [f32; 4] {
     [button[0] + 1.0, button[1] + 3.0, 40.0, 56.0]
 }
 
+/// `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4251-4264`) top-left of the
+/// 40x56 player art box for `GetPlayerPosition`'s anchor `pos` (`Player` top-left,
+/// `UICharacter.cs:122-130`) at preview scale `s`: the scale pivots on
+/// `C = Position + Size * (0.5, 1) = pos + (10, 42)` (`Player.cs:56765-56766`
+/// Size 20x42) while XNA places the origin scaled (`origin * scale`), so for
+/// `dataPos = pos + (10, 18)` and `origin = bodyVect = (20, 28)`
+/// (`PlayerDrawSet.cs:1757`) the top-left is
+/// `C + (dataPos - C) * s - origin * s = pos + (10 - 20s, 42 - 52s)`.
+/// At s = 1 it is `pos + (-10, -10)`; at the creation preview's s = 1.5 it is
+/// `pos + (-20, -36)`.
+pub fn preview_body_top_left(pos: [f32; 2], scale: f32) -> [f32; 2] {
+    [pos[0] + 10.0 - 20.0 * scale, pos[1] + 42.0 - 52.0 * scale]
+}
+
 /// `Main.PlayerRenderer.DrawPlayer` in UI space for one skin variant — the
 /// variant-aware twin of `render::entities::draw_player_preview`, which reads
 /// the fixed `Player_0_*` set. Same layer order, tints, scale, anchor and
 /// animation row (`UICharacter.cs:97-130`); `flip` applies the
 /// `SpriteEffects.FlipHorizontally` the C# gets from `drawPlayer.direction`
-/// (`PlayerDrawHeadSet.cs:143-146`). `female` is `!Male`: the composite
-/// torso/shoulder cells sit two rows lower (`PlayerDrawSet.cs:2040-2042`).
+/// (`PlayerDrawHeadSet.cs:143-146`) — only the cloth-style cells mirror
+/// (`PreparePreview_ClothStyle`, `UICharacterCreation.cs:623-628`), the main
+/// preview faces right (`PreparePreview_Main`, `:616-621`). `female` is
+/// `!Male`: the composite torso/shoulder cells sit two rows lower
+/// (`PlayerDrawSet.cs:2040-2042`).
 /// Kept here (rather than extending the shared helper) so
 /// `ui/char_select.rs`'s card path is untouched.
 fn draw_character_preview(
@@ -614,10 +825,13 @@ fn draw_character_preview(
 
     // `Player.armor[0..3]` → `Player.head/body/legs` slot ids
     // (`UpdatePreviewItems`, `UICharacterCreation.cs:637-647`; the C#
-    // `Item.headSlot/bodySlot/legSlot` assignments in `SetDefaults`).
-    let head_armor = crate::registry::get(armor[0]).map_or(-1, |d| d.head_slot);
-    let body_armor = crate::registry::get(armor[1]).map_or(-1, |d| d.body_slot);
-    let leg_armor = crate::registry::get(armor[2]).map_or(-1, |d| d.leg_slot);
+    // `Item.headSlot/bodySlot/legSlot` assignments in `SetDefaults`), then
+    // `PlayerFrame`'s `SetMatch` rewrites (`Player.cs:36112-36150`).
+    let head_item = crate::registry::get(armor[0]).map_or(-1, |d| d.head_slot);
+    let body_item = crate::registry::get(armor[1]).map_or(-1, |d| d.body_slot);
+    let leg_item = crate::registry::get(armor[2]).map_or(-1, |d| d.leg_slot);
+    let (head_armor, body_armor, leg_armor) =
+        preview_armor_slots(head_item, body_item, leg_item, female);
     let armor_head_tex = if head_armor >= 0 {
         assets.armor_head.get(head_armor as usize).copied().flatten()
     } else {
@@ -648,12 +862,11 @@ fn draw_character_preview(
     // under-skin layer.
     let torso_undershirt = player_part_sheet(r, variant, 4);
 
-    // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4121-4133`) scales the
-    // torso draw pair (position `pos + (10, 18)`, `bodyVect` origin `(20, 28)`,
-    // `PlayerDrawSet.cs:1751-1753`) around the UI character scale, giving the
-    // top-left `pos + (10 - 20s, 18 - 28s)` — equal to the old `pos - 10s` at
-    // the card's s = 1.
-    let body_pos = [pos[0] + 10.0 - 20.0 * scale, pos[1] + 18.0 - 28.0 * scale];
+    // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4251-4264`): the
+    // scaled 40x56 art box top-left ([`preview_body_top_left`]); at s = 1 it
+    // equals the old `pos - 10`, at the creation screen's s = 1.5 it is
+    // `pos + (-20, -36)`.
+    let body_pos = preview_body_top_left(pos, scale);
     let size = [40.0 * scale, 56.0 * scale];
     let body = frame_row;
     // `DrawPlayer_12_Skin_Composite`'s `OffsetsPlayerHeadgear - 2` shift
@@ -661,20 +874,14 @@ fn draw_character_preview(
     // legs and head do not.
     let shift = headgear_composite_shift(body) * scale;
     let torso_pos = [body_pos[0], body_pos[1] + shift];
-    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0) are added
-    // to BOTH the position and the origin (`PlayerDrawLayers.cs:1225-1230`,
-    // `:1270-1275`), so at rotation 0 the arm stacks sit on the torso anchor
-    // plus `offset * (1 - s)` under the preview scale (the X sign follows
-    // `FlipHorizontally`, `:4082-4090`).
-    let direction = if flip { -1.0 } else { 1.0 };
-    let back_pos = [
-        torso_pos[0] + 6.0 * direction * (1.0 - scale),
-        torso_pos[1] + 2.0 * (1.0 - scale),
-    ];
-    let front_pos = [
-        torso_pos[0] - 5.0 * direction * (1.0 - scale),
-        torso_pos[1],
-    ];
+    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0)
+    // (`PlayerDrawLayers.cs:4208-4216`, X-mirrored by `direction`) are added
+    // to BOTH the draw position and the origin (`:1267-1272`, `:3702-3705`,
+    // `:1313-1316`), so at rotation 0 they cancel under `ScaleDrawData`
+    // (position scaled around C, origin placed `origin * scale`): the arm
+    // stacks share the torso's top-left at every scale.
+    let back_pos = torso_pos;
+    let front_pos = torso_pos;
     let mut quads = 0;
     // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
     // `backHairDraw` style draws its full 54-px strip BEHIND the body; the
@@ -721,6 +928,26 @@ fn draw_character_preview(
             }
         }
     };
+
+    // `DrawPlayer_10_BackAcc` (`PlayerDrawLayers.cs:590-629`): a chest piece
+    // with an included back cape (`ArmorIDs.Body.Sets.IncludedCapeBack`,
+    // `ID/ArmorIDs.cs:649-651`; `PlayerFrame` assigns it to `Player.back`,
+    // `Player.cs:36167-36187`) draws `AccBack[back]` on the body frame at the
+    // body anchor, after `01_BackHair` and before the skin layers. Color
+    // `colorArmorBody` is white for the preview.
+    let included_back = preview_included_cape_back(body_armor, female);
+    if included_back > 0 {
+        if let Some(tex) = assets
+            .acc_back
+            .get(included_back as usize)
+            .copied()
+            .flatten()
+        {
+            let uv = flip_uv(player_frame_uv(&tex, body), flip);
+            r.push_ui_sprite(body_pos, size, uv, ARMOR_WHITE);
+            quads += 1;
+        }
+    }
 
     // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1211-1257`): the
     // torso skin first, then the leg skin, then the back-arm stack
@@ -854,6 +1081,23 @@ fn draw_character_preview(
             body_pos,
         );
     }
+    // `DrawPlayer_15_SkinLongCoat` (`PlayerDrawLayers.cs:1779-1791`): the
+    // coat/dress cloth styles (skin variants 3/7/8) draw `Players[skinVar, 14]`
+    // with the leg frame and the shirt tint when no chest armour is worn
+    // (`body <= 0 || body >= ArmorIDs.Body.Count`), after the leggings/shoes
+    // and before the torso composite (`LegacyPlayerRenderer.cs:202-208`).
+    if preview_skin_long_coat_visible(variant, body_armor) {
+        if let Some(tex) = assets
+            .long_coat
+            .get(variant as usize)
+            .copied()
+            .flatten()
+        {
+            let uv = flip_uv(player_frame_uv(&tex, body), flip);
+            r.push_ui_sprite(body_pos, size, uv, shirt);
+            quads += 1;
+        }
+    }
     // `DrawPlayer_17_TorsoComposite` (`:1937-1989`): with a chest armour the
     // `Armor/Armor_{n}` composite torso cell replaces the shirt sandwich
     // (`PlayerDrawLayers.cs:1952-1958`); otherwise the shirt is part 4
@@ -985,14 +1229,33 @@ fn draw_character_preview(
     // the preview rows, so `j = 0` emits the front ARM stack first and `j = 1`
     // paints the front SHOULDER stack over it (`:3784-3826`).
     if let Some(tex) = armor_body_tex.as_ref() {
-        part(
-            r,
-            &mut quads,
-            assets.arm.as_ref(),
-            cell_uv(assets.arm.as_ref(), front_arm_cell),
-            skin,
-            front_pos,
-        );
+        // `PlayerDrawLayers.cs:3724-3739` — under a chest armour the skin arm
+        // part 7 (`missingArm`, false only for body 83, `PlayerDrawSet.cs:
+        // 377-385`) and the separate hand part 9 (`missingHand`, `:370-376`)
+        // draw at the front-arm cell before the armour piece; both are gated
+        // by `!hidesTopSkin` (`flag2`, `:3716`) and `!invis`.
+        if !hides_top_skin {
+            if body_armor != 83 {
+                part(
+                    r,
+                    &mut quads,
+                    assets.arm.as_ref(),
+                    cell_uv(assets.arm.as_ref(), front_arm_cell),
+                    skin,
+                    front_pos,
+                );
+            }
+            if preview_missing_hand(body_armor) {
+                part(
+                    r,
+                    &mut quads,
+                    assets.arm_hand.as_ref(),
+                    cell_uv(assets.arm_hand.as_ref(), front_arm_cell),
+                    skin,
+                    front_pos,
+                );
+            }
+        }
         part(
             r,
             &mut quads,
@@ -3866,7 +4129,10 @@ pub fn draw(
         animated_frame_row(time),
         preview_armor,
         &colors,
-        cloth_style_flip(state.draft.skin_variant),
+        // `PreparePreview_Main` always sets `_player.direction = 1`
+        // (`UICharacterCreation.cs:616-621`); only `PreparePreview_ClothStyle`
+        // (`:623-628`) mirrors the female cloth-style cells.
+        false,
         !is_male(state.draft.skin_variant),
         state.draft.hair,
     );
@@ -6393,5 +6659,221 @@ mod tests {
         ));
         assert_eq!(q.voice_variant, 1); // unchanged
         assert_eq!(q.voice_pitch_offset, -0.25);
+    }
+
+    // --- S04: the character-creation preview against C# 1.4.6.2 ---------------
+    // c2429/c2430/c2431/c2432/c2433/c2434/c2437/c2442. Hand-derived from
+    // `PlayerDrawLayers.cs:590-629,1779-1791,3640-3740,4208-4216,4251-4264`,
+    // `Player.cs:36112-36150,36167-36187,37516-37759`,
+    // `PlayerDrawSet.cs:370-385,1756-1757,1795`, `ID/ArmorIDs.cs:649-651,1717-1719`,
+    // `UICharacterCreation.cs:531-648`.
+
+    #[test]
+    fn s04_preview_armor_slots_apply_player_frame_set_match() {
+        // `PlayerFrame` pass 1 (`ArmorSlotRequested = 1`, `Player.cs:36112-36124`)
+        // + pass 2 (`ArmorSlotRequested = 2`, `:36125-36137`):
+        // The Bride Dress body 191 -> legs 131 (`:37596-37598`).
+        assert_eq!(preview_armor_slots(-1, 191, -1, true), (-1, 191, 131));
+        assert_eq!(preview_armor_slots(-1, 191, -1, false), (-1, 191, 131));
+        // `SetMatch`'s body-81 legs rewrite only applies to an empty leg slot
+        // (`:37608-37613`).
+        assert_eq!(preview_armor_slots(-1, 81, -1, false), (-1, 81, 169));
+        assert_eq!(preview_armor_slots(-1, 81, 0, false), (-1, 81, 169));
+        assert_eq!(preview_armor_slots(-1, 81, 5, false), (-1, 81, 5));
+        // Gender branches in the body switch (`:37577-37594`).
+        assert_eq!(preview_armor_slots(-1, 165, -1, false).2, 118);
+        assert_eq!(preview_armor_slots(-1, 165, -1, true).2, 99);
+        assert_eq!(preview_armor_slots(-1, 166, -1, false).2, 119);
+        assert_eq!(preview_armor_slots(-1, 166, -1, true).2, 100);
+        assert_eq!(preview_armor_slots(-1, 167, -1, false).2, 101);
+        assert_eq!(preview_armor_slots(-1, 167, -1, true).2, 102);
+        assert_eq!(preview_armor_slots(-1, 183, -1, false).2, 136);
+        assert_eq!(preview_armor_slots(-1, 183, -1, true).2, 123);
+        // The rest of the body switch (`:37544-37643`).
+        for (body, legs) in [
+            (15, 88),
+            (36, 89),
+            (41, 97),
+            (42, 90),
+            (58, 91),
+            (59, 92),
+            (60, 93),
+            (61, 94),
+            (62, 95),
+            (63, 96),
+            (77, 121),
+            (180, 115),
+            (181, 116),
+            (93, 165),
+            (90, 166),
+            (88, 168),
+            (213, 187),
+            (215, 189),
+            (219, 196),
+            (221, 199),
+            (223, 204),
+            (231, 214),
+            (232, 215),
+            (233, 216),
+            (241, 229),
+            (256, 244),
+        ] {
+            assert_eq!(
+                preview_armor_slots(-1, body, -1, false),
+                (-1, body, legs),
+                "body {body} -> legs {legs}"
+            );
+        }
+        // Pass 2 legs self-match (`:37650-37757`): gender-gated rows.
+        assert_eq!(preview_armor_slots(-1, -1, 83, false).2, 117);
+        assert_eq!(preview_armor_slots(-1, -1, 83, true).2, 83);
+        assert_eq!(preview_armor_slots(-1, -1, 132, false).2, 135);
+        assert_eq!(preview_armor_slots(-1, -1, 146, false).2, 146);
+        assert_eq!(preview_armor_slots(-1, -1, 146, true).2, 147);
+        assert_eq!(preview_armor_slots(-1, -1, 154, false).2, 155);
+        assert_eq!(preview_armor_slots(-1, -1, 154, true).2, 154);
+        assert_eq!(preview_armor_slots(-1, -1, 180, true).2, 179);
+        assert_eq!(preview_armor_slots(-1, -1, 180, false).2, 180);
+        assert_eq!(preview_armor_slots(-1, -1, 191, true).2, 192);
+        assert_eq!(preview_armor_slots(-1, -1, 197, true).2, 198);
+        assert_eq!(preview_armor_slots(-1, -1, 203, true).2, 202);
+        assert_eq!(preview_armor_slots(-1, -1, 208, true).2, 207);
+        assert_eq!(preview_armor_slots(-1, -1, 219, true).2, 220);
+        assert_eq!(preview_armor_slots(-1, -1, 232, true).2, 233);
+        assert_eq!(preview_armor_slots(-1, -1, 236, true).2, 248);
+        assert_eq!(preview_armor_slots(-1, -1, 249, true).2, 250);
+        // Head 201 gender pair (`:37528-37538`; no mount in the preview).
+        assert_eq!(preview_armor_slots(201, -1, -1, false).0, 201);
+        assert_eq!(preview_armor_slots(201, -1, -1, true).0, 202);
+        assert_eq!(preview_armor_slots(15, -1, -1, true).0, 15);
+    }
+
+    #[test]
+    fn s04_preview_armor_items_resolve_to_the_csharp_slots() {
+        // The five live `EquipArmor*` handlers (`UICharacterCreation.cs:531-613`)
+        // fed through `Item` defaults + `PlayerFrame`'s SetMatch passes.
+        let slots = |armor: [u16; 3], female: bool| {
+            let slot_of =
+                |id: u16, f: fn(&crate::itemdata::ItemDef) -> i16| -> i16 {
+                    crate::registry::get(id).map_or(-1, |d| f(d))
+                };
+            preview_armor_slots(
+                slot_of(armor[0], |d| d.head_slot),
+                slot_of(armor[1], |d| d.body_slot),
+                slot_of(armor[2], |d| d.leg_slot),
+                female,
+            )
+        };
+        // None (`:531-535`).
+        assert_eq!(slots([0, 0, 0], false), (-1, -1, -1));
+        // Gold (`:537-546`): items 92/83/79 -> slots 4/4/4.
+        assert_eq!(slots([92, 83, 79], false), (4, 4, 4));
+        // Silver (`:548-557`): items 91/82/78 -> slots 3/3/3.
+        assert_eq!(slots([91, 82, 78], false), (3, 3, 3));
+        // Funeral (`:559-568`): body 220, legs 197 -> 198 on the female body.
+        assert_eq!(slots([4704, 4705, 4706], false), (233, 220, 197));
+        assert_eq!(slots([4704, 4705, 4706], true), (233, 220, 198));
+        // Hallowed (`:570-579`): head 289, body 24 (IncludedCapeBack -> 29),
+        // legs 23.
+        assert_eq!(slots([5660, 551, 552], false), (289, 24, 23));
+        assert_eq!(slots([5660, 551, 552], true), (289, 24, 23));
+        // Formal (`:581-596`): male 15/10/10; female The Bride Dress body 191
+        // -> legs 131 (`Player.cs:37596-37598`).
+        assert_eq!(slots([239, 240, 241], false), (15, 10, 10));
+        assert_eq!(slots([3478, 3479, 0], true), (190, 191, 131));
+        // Swimming (`:598-613`).
+        assert_eq!(slots([237, 3785, 5649], false), (12, 199, 245));
+        assert_eq!(slots([237, 5646, 5647], true), (12, 255, 243));
+    }
+
+    #[test]
+    fn s04_preview_missing_hand_and_long_coat_gates_match_the_source() {
+        // `PlayerDrawSet.cs:370-376`: `missingHand` bodies include the
+        // Tuxedo Shirt 10, The Bride Dress 191 and Lamia Shirt 199; the
+        // Hallowed body 24 and the Bikini body 255 do not.
+        assert!(preview_missing_hand(10));
+        assert!(preview_missing_hand(191));
+        assert!(preview_missing_hand(199));
+        assert!(preview_missing_hand(81));
+        assert!(preview_missing_hand(213));
+        assert!(!preview_missing_hand(0));
+        assert!(!preview_missing_hand(24));
+        assert!(!preview_missing_hand(83));
+        assert!(!preview_missing_hand(255));
+        let slot_of = |id: u16| crate::registry::get(id).map_or(-1, |d| d.body_slot);
+        assert!(preview_missing_hand(slot_of(3785))); // Lamia Shirt -> 199
+        assert!(preview_missing_hand(slot_of(3479))); // The Bride Dress -> 191
+        assert!(!preview_missing_hand(slot_of(551))); // Hallowed Plate Mail -> 24
+        // `DrawPlayer_15_SkinLongCoat` (`PlayerDrawLayers.cs:1779-1791`):
+        // skinVar 3/7/8 with `body <= 0 || body >= ArmorIDs.Body.Count`.
+        for variant in [3, 7, 8] {
+            assert!(preview_skin_long_coat_visible(variant, -1));
+            assert!(preview_skin_long_coat_visible(variant, 0));
+            assert!(preview_skin_long_coat_visible(
+                variant,
+                crate::id_tables::ARMOR_BODY_COUNT as i16
+            ));
+            assert!(!preview_skin_long_coat_visible(variant, 24));
+            assert!(!preview_skin_long_coat_visible(
+                variant,
+                crate::id_tables::ARMOR_BODY_COUNT as i16 - 1
+            ));
+        }
+        for variant in [0, 1, 2, 4, 5, 6, 9] {
+            assert!(!preview_skin_long_coat_visible(variant, -1));
+        }
+        // `PlayerDataInitializer.cs:65-75,99-103`: variants 3/7/8 own part 14.
+        assert_eq!(player_texture_source(3, 14), 3);
+        assert_eq!(player_texture_source(7, 14), 7);
+        assert_eq!(player_texture_source(8, 14), 8);
+    }
+
+    #[test]
+    fn s04_preview_included_cape_back_matches_the_body_sets() {
+        // `ArmorIDs.Body.Sets.IncludedCapeBack` / `IncludedCapeBackFemale`
+        // (`ID/ArmorIDs.cs:649-651`).
+        assert_eq!(preview_included_cape_back(24, false), 29); // Hallowed Plate Mail
+        assert_eq!(preview_included_cape_back(24, true), 29);
+        assert_eq!(preview_included_cape_back(217, false), 22);
+        assert_eq!(preview_included_cape_back(217, true), 23);
+        assert_eq!(preview_included_cape_back(207, false), 13);
+        assert_eq!(preview_included_cape_back(206, true), 12);
+        assert_eq!(preview_included_cape_back(205, false), 11);
+        assert_eq!(preview_included_cape_back(185, true), 17);
+        // Backpack layer (`ArmorIDs.cs:1717`: 32) and tail layer (`:1719`:
+        // 18/19/21) are not `Player.back` -- `PlayerFrame` routes them to
+        // backpack/tail (`Player.cs:36172-36181`).
+        assert_eq!(preview_included_cape_back(238, false), -1);
+        assert_eq!(preview_included_cape_back(96, false), -1);
+        assert_eq!(preview_included_cape_back(94, true), -1);
+        assert_eq!(preview_included_cape_back(80, false), -1);
+        // No cape body (0 / 10 / 191).
+        assert_eq!(preview_included_cape_back(0, false), -1);
+        assert_eq!(preview_included_cape_back(10, false), -1);
+        assert_eq!(preview_included_cape_back(191, true), -1);
+    }
+
+    #[test]
+    fn s04_preview_scale_pivots_on_player_centre_and_origin_scales() {
+        // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4251-4264`):
+        // C = Position + Size * (0.5, 1) = anchor + (10, 42); dataPos =
+        // anchor + (10, 18); origin = bodyVect = (20, 28). Top-left =
+        // C + (dataPos - C) * s - origin * s = anchor + (10 - 20s, 42 - 52s).
+        let anchor = preview_anchor([760.0, 200.0, 80.0, 80.0]);
+        assert_eq!(anchor, [790.0, 219.0]);
+        // s = 1: the old pos + (-10, -10).
+        assert_eq!(preview_body_top_left(anchor, 1.0), [780.0, 209.0]);
+        // s = 1.5 (MakeCharPreview): pos + (-20, -36), NOT the old (-20, -24):
+        // the 12 px lower body_pos bug.
+        assert_eq!(preview_body_top_left(anchor, 1.5), [770.0, 183.0]);
+        assert_eq!(
+            preview_body_top_left(anchor, 1.5)[1],
+            anchor[1] + 42.0 - 52.0 * 1.5
+        );
+        // The old `18 - 28s` formula put the 1.5x body 12 px lower (`-24`).
+        assert_eq!(
+            (preview_body_top_left(anchor, 1.5)[1] - (anchor[1] + 18.0 - 28.0 * 1.5)).abs(),
+            12.0
+        );
     }
 }
