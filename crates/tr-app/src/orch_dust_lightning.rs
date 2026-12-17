@@ -9,17 +9,24 @@
 //! before the pool internals. The particle-pool requests are the
 //! documented renderer skip; their ARGUMENT draws are consumed in order.
 //!
-//! StormLightning's head is the documented renderer seam: the
-//! `StormLightningParticle.Prepare` bolt generation
-//! (`StormLightningParticle.cs:55-77` + `LightningGenerator`) is unported,
-//! so `end_position` (the C#'s `stormLightningParticle.EndPosition`
-//! write-back, `:1038`) is a caller input; the camera punch's NextFloat
-//! (`:1041`) and `Main.NewLightning`'s thunder draws (`Main.cs:66378+`)
-//! are consumed by the caller in order. The per-tick bolt dust
-//! (`StormLightningParticle.cs:180-221`) rides the particle renderer lane.
+//! StormLightning (`:1026-1162`, c1218): the full arm is
+//! [`storm_lightning`] — the `Prepare` bolt generation
+//! (`StormLightningParticle.cs:62-77` over `lightning_generator.rs`), the
+//! `EmitSpawnDust` draws (`:78-135`, including its `Main.rand` internals:
+//! `NewDustPerfect`, `HackFrame(278)` and `CloneDust`), the `!weapon`
+//! camera-punch `NextFloat` + `Main.NewLightning` thunder draws
+//! (`:1041-1047`, `Main.cs:60342-60369`), then [`storm_lightning_dust`] at
+//! the resolved `EndPosition` (`:1038`). The renderer-side particle
+//! (`StormLightningParticles`/`StormLightningDrawer`), the
+//! `PunchCameraModifier`, the sound and the `AddLight` stay outside this
+//! dust lane. `orch_dispatch.rs`'s `STORM_LIGHTNING` arm still calls the
+//! tail with a caller-resolved position (cross-file wiring follow-up).
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
+#![allow(dead_code)] // c1218: storm_lightning(_prepare) awaits the orch_dispatch.rs wiring
+
+use crate::lightning_generator::{Lcg32Random, LightningGenerator};
 use crate::orch_dust::{next_vector2_circular, tile_coords, InvokedPlayer};
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -178,6 +185,280 @@ pub(crate) fn storm_lightning_dust(
         let _vel = next_vector2_circular(rng, 6.0, 3.0);
         num7 += 1.0 / num6;
     }
+}
+
+/// XNA `Vector2.ToRotation` (`(float)Math.Atan2(Y, X)`).
+fn to_rotation(v: Vec2) -> f32 {
+    (v.y as f64).atan2(v.x as f64) as f32
+}
+
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `(float)Math.Cos(f)`,
+/// `(float)Math.Sin(f)` — the double trig cast to f32.
+fn to_rotation_vector2(rot: f32) -> Vec2 {
+    Vec2::new((rot as f64).cos() as f32, (rot as f64).sin() as f32)
+}
+
+/// `MathHelper.WrapAngle` — folds into (-pi, pi] (XNA semantics; the
+/// `npc::angle_lerp` convention). In-range angles return unchanged, exactly
+/// like the C# early return.
+fn wrap_angle(angle: f32) -> f32 {
+    if angle > -std::f32::consts::PI && angle <= std::f32::consts::PI {
+        return angle;
+    }
+    let mut wrapped = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    if wrapped <= -std::f32::consts::PI {
+        wrapped += std::f32::consts::TAU;
+    }
+    wrapped
+}
+
+/// `LightningGenerator.CalcRotations(float[])` (`LightningGenerator.cs:251-274`)
+/// + `SmoothRotations` (`:276-286`): the per-point heading array
+/// `StormLightningParticle.EmitSpawnDust` reads (`:100-104`).
+fn calc_rotations(positions: &[Vec2]) -> Vec<f32> {
+    let mut rotations = vec![0.0f32; positions.len()];
+    if rotations.len() >= 2 {
+        let mut num = 0usize;
+        let mut num2 = to_rotation(positions[0] - positions[1]);
+        rotations[num] = num2;
+        num += 1;
+        while num < rotations.len() - 1 {
+            let num3 = to_rotation(positions[num] - positions[num + 1]);
+            rotations[num] = num2 + wrap_angle(num3 - num2) / 2.0;
+            num += 1;
+            num2 = num3;
+        }
+        rotations[num] = num2;
+        // `SmoothRotations` (`:276-286`).
+        let mut prev = rotations[0];
+        for i in 1..rotations.len() - 1 {
+            let cur = rotations[i];
+            let next = rotations[i + 1];
+            rotations[i] = cur + (wrap_angle(prev - cur) + wrap_angle(next - cur)) / 2.0;
+            prev = cur;
+        }
+    }
+    rotations
+}
+
+/// `LCG32Random.Next(int maxValue)` (`LCG32Random.cs:14-27`):
+/// `Advance()` then `(uint)((ulong)((long)state * (long)maxValue) >> 32)`.
+/// `max_value` is `ceil(positions.Length / 10)` here, so the signed
+/// `(long)` product always fits.
+fn lcg_next(lcg: &mut Lcg32Random, max_value: u32) -> u32 {
+    lcg.state = lcg
+        .state
+        .wrapping_mul(-1856014347i32 as u32)
+        .wrapping_add(1);
+    ((lcg.state as u64 * max_value as u64) >> 32) as u32
+}
+
+/// `StormLightningParticle.EmitSpawnDust` (`StormLightningParticle.cs:78-135`)
+/// for the `Spawn_StormLightning` `Prepare` overload: `AnchorToPlayerHand`
+/// is -1 and `SteadyLight` false (`:62-67`), so `num4 = 10`, `type = 226`,
+/// `num = 1`, `num2 = 0.4`, `num3 = 6`, the anchor block (`:85-94`/`:122-134`)
+/// never runs and `rotations` is never null. The per-hit `lCG32Random` is a
+/// fresh `LCG32Random(seed)` — NOT `Main.rand`; the `Main.rand` draws are
+/// the `Dust.NewDustPerfect`, `HackFrame(278)` (`Main.rand.Next(3)`,
+/// `Dust.cs:305-316`) and `Dust.CloneDust` (`Dust.cs:270-276`) internals.
+#[allow(clippy::too_many_arguments)]
+fn emit_spawn_dust(
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    seed: u32,
+    color: Color,
+    positions: &[Vec2],
+    rotations: &[f32],
+) {
+    let mut lcg = Lcg32Random::new(seed); // `:80`
+    let dust_type = 226; // `:82`
+    let num = 1.0f32; // `:83`
+    let num2 = 0.4f32; // `:84`
+    let num3 = 6.0f32; // `:86`
+    let num4 = 10.0f32; // `:87`
+    let max_value = (positions.len() as f32 / num4).ceil() as i32; // `:95`
+    let end = positions.len().saturating_sub(5);
+    for i in 5..end {
+        // `:96-98` — `lCG32Random.Next(maxValue) == 0`.
+        if lcg_next(&mut lcg, max_value.max(0) as u32) != 0 {
+            continue;
+        }
+        let position = positions[i]; // `:99`
+        // `:100-106` — `rotations != null`, so `velocity =
+        // -rotations[i].ToRotationVector2()`.
+        let velocity = -to_rotation_vector2(rotations[i]);
+        // `:107` — `Dust.NewDustPerfect(position, 226)`.
+        let idx = dust.new_dust_perfect(
+            rng,
+            ctx,
+            world,
+            position,
+            dust_type,
+            None,
+            0,
+            Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.hack_frame(rng, 278); // `:108`
+        d.color = color; // `:109`
+        d.velocity = velocity; // `:110-111`
+        d.velocity *= (3.0 + lcg.next_float() * 6.5) * num; // `:112-113`
+        d.fade_in = 0.0; // `:114`
+        d.scale = num2 + lcg.next_float() * 0.5; // `:115`
+        d.no_gravity = true; // `:116`
+        // `:117-120` — `SteadyLight` is false on this overload.
+        d.position -= d.velocity * num3; // `:121`
+        // `:122-125` — the `AnchorToPlayerHand >= 0` customData arm is skipped.
+        let clone = dust.clone_dust(rng, ctx, world, idx); // `:126`
+        let c = dust.slot_mut(clone);
+        c.velocity *= 0.5; // `:127`
+        c.scale -= 0.3; // `:128`
+        // `:129-134` — the weapon-anchor block is skipped (flag false).
+    }
+}
+
+/// `Main.NewLightning(instant: true, skipSound: true)` (`Main.cs:60342-60369`):
+/// the whole body is gated on `FlashyEffectsWorld && !(shimmerAlpha > 0f)`
+/// (`:60344`); then `rand.Next(3)` (== 0 → `Next(1, 31)`; else `rand.Next(2)`
+/// == 0 → `Next(31, 121)`; else `Next(11, 61)`) and the two `NextFloat()`
+/// draws (`:60346-60360`). The weather-state writes and the sky flash belong
+/// to the rain module; only the stream order is mirrored here.
+fn new_lightning_draws(rng: &mut UnifiedRandom, flashy_effects_world: bool, shimmer_alpha: f32) {
+    if !(flashy_effects_world && !(shimmer_alpha > 0.0)) {
+        return;
+    }
+    if rng.next_max(3) == 0 {
+        let _ = rng.next_range(1, 31);
+    } else if rng.next_max(2) == 0 {
+        let _ = rng.next_range(31, 121);
+    } else {
+        let _ = rng.next_range(11, 61);
+    }
+    rng.next_float();
+    rng.next_float();
+}
+
+/// The `Spawn_StormLightning` front half (`ParticleOrchestrator.cs:1029-1047`):
+/// the `Prepare` bolt generation (`StormLightningParticle.cs:62-77` with the
+/// `LightningStrikeWeapon`/`StormLightning` generator chosen by `weapon`,
+/// `:1035`), the `EmitSpawnDust` draws (`:78-135`), the `!weapon`
+/// camera-punch `Main.rand.NextFloat()` (`:1041`) and the
+/// `Main.NewLightning(instant: true, skipSound: true)` draws (`:1046`).
+/// Returns the bolt's `EndPosition` (`StormLightningParticle.cs:40`). The
+/// renderer-side particle, the `PunchCameraModifier`, the sound and the
+/// `AddLight` stay on the orchestrator's renderer lane.
+#[allow(clippy::too_many_arguments)]
+fn storm_lightning_prepare(
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    target_position: Vec2,
+    seed: u32,
+    color: Color,
+    weapon: bool,
+    flashy_effects_world: bool,
+    shimmer_alpha: f32,
+) -> Vec2 {
+    let generator = if weapon {
+        LightningGenerator::lightning_strike_weapon() // `:1035`
+    } else {
+        LightningGenerator::storm_lightning()
+    };
+    // `:1036-1037` — `Prepare(generator, seed, PositionInWorld, 45, white,
+    // flag ? 12 : 16, DefaultAnim)` -> `_Prepare`: `Generate(bolts, seed,
+    // target, null)` with the default `calcPositions/calcRotations = true`.
+    let mut bolts = Vec::new();
+    let main_bolt = generator.generate(
+        Some(&mut bolts),
+        seed,
+        target_position,
+        Vec2::Y,
+        world,
+        true,
+    );
+    // `StormLightningParticle.cs:72-75` — `EmitSpawnDust(seed, color,
+    // mainBolt)`; the C# `Generate` fills `rotations` for every bolt in
+    // `bolts` (`LightningGenerator.cs:106-112`) and `EmitSpawnDust` reads the
+    // main bolt's.
+    let rotations = calc_rotations(&main_bolt.positions);
+    emit_spawn_dust(
+        rng,
+        dust,
+        ctx,
+        world,
+        seed,
+        color,
+        &main_bolt.positions,
+        &rotations,
+    );
+    let end_position = main_bolt
+        .positions
+        .last()
+        .copied()
+        .unwrap_or(target_position); // `:40` `EndPosition => MainBolt.positions.Last()`
+    if !weapon {
+        // `:1041` — the camera-punch direction draw
+        // (`(Main.rand.NextFloat() * 2π).ToRotationVector2()`).
+        let _angle = rng.next_float();
+        // `:1046` — `Main.NewLightning(instant: true, skipSound: true)`.
+        new_lightning_draws(rng, flashy_effects_world, shimmer_alpha);
+    }
+    end_position
+}
+
+/// The full `Spawn_StormLightning` arm (`ParticleOrchestrator.cs:1026-1162`,
+/// c1218): [`storm_lightning_prepare`] (bolt + `EmitSpawnDust` + the
+/// `!weapon` draws) then the tile-sweep/explosion tail [`storm_lightning_dust`]
+/// at the resolved `EndPosition` (`:1038`).
+///
+/// Cross-file follow-up: `orch_dispatch.rs`'s `STORM_LIGHTNING` arm still
+/// calls [`storm_lightning_dust`] with the caller's pre-resolved
+/// `settings.position`; it should call this function with `settings.position`,
+/// `settings.movement.x as i32 as u32` as the seed and the weather fields
+/// (`flashy_effects_world`, `shimmer_alpha`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn storm_lightning(
+    rng: &mut UnifiedRandom,
+    gen_rng: &mut UnifiedRandom,
+    disco: [u8; 3],
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    position_in_world: Vec2,
+    seed: u32,
+    white: Color,
+    weapon: bool,
+    flashy_effects_world: bool,
+    shimmer_alpha: f32,
+) {
+    let end_position = storm_lightning_prepare(
+        rng,
+        dust,
+        ctx,
+        world,
+        position_in_world,
+        seed,
+        white,
+        weapon,
+        flashy_effects_world,
+        shimmer_alpha,
+    );
+    storm_lightning_dust(
+        rng,
+        gen_rng,
+        disco,
+        dust,
+        ctx,
+        world,
+        end_position,
+        white,
+        weapon,
+    );
 }
 
 /// `SpawnLightningExplosionDust` (`:1164-1239`, sites 1168/1181/1196/
@@ -429,5 +710,182 @@ mod tests {
         assert_eq!(thirty_one.len(), 3, "and three type-31");
         assert!(thirty_one.iter().all(|d| d.no_gravity));
         assert!(six.iter().all(|d| d.no_light_emittance));
+    }
+
+    /// c1218 — `Spawn_StormLightning`'s front half (`ParticleOrchestrator.cs:
+    /// 1029-1047`): `Prepare` bolt generation, `EmitSpawnDust`'s `Main.rand`
+    /// draws (`StormLightningParticle.cs:78-135`), the camera-punch
+    /// `NextFloat` (`:1041`) and the `NewLightning` draws (`:1046`). The
+    /// probe mirrors the C# statement order on its own pool/stream (the
+    /// `w4_d54_lightning_explosion_draws_match_the_oracle` shape).
+    #[test]
+    fn c1218_storm_lightning_prepare_matches_the_csharp_draw_oracle() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let target = Vec2::new(800.0, 800.0);
+        let seed = 77u32;
+        let mut rng = UnifiedRandom::new(54);
+        let mut dust = DustPool::new();
+        let end = storm_lightning_prepare(
+            &mut rng,
+            &mut dust,
+            &ctx,
+            &w,
+            target,
+            seed,
+            Color::WHITE,
+            false,
+            true,
+            0.0,
+        );
+        let main = LightningGenerator::storm_lightning().generate(
+            None,
+            seed,
+            target,
+            Vec2::Y,
+            &w,
+            true,
+        );
+        assert_eq!(
+            end,
+            *main.positions.last().unwrap(),
+            "EndPosition is MainBolt.positions.Last()"
+        );
+        let rotations = calc_rotations(&main.positions);
+        let mut probe = UnifiedRandom::new(54);
+        let mut mirror = DustPool::new();
+        let mut lcg = Lcg32Random::new(seed);
+        let max_value = ((main.positions.len() as f32) / 10.0).ceil() as i32;
+        let mut spawned = 0usize;
+        for i in 5..main.positions.len().saturating_sub(5) {
+            if lcg_next(&mut lcg, max_value as u32) != 0 {
+                continue;
+            }
+            spawned += 1;
+            let vel = -to_rotation_vector2(rotations[i]);
+            let idx = mirror.new_dust_perfect(
+                &mut probe,
+                &ctx,
+                &w,
+                main.positions[i],
+                226,
+                None,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let d = mirror.slot_mut(idx);
+            d.hack_frame(&mut probe, 278);
+            d.velocity = vel;
+            d.velocity *= 3.0 + lcg.next_float() * 6.5;
+            d.scale = 0.4 + lcg.next_float() * 0.5;
+            d.position -= d.velocity * 6.0;
+            let clone = mirror.clone_dust(&mut probe, &ctx, &w, idx);
+            let c = mirror.slot_mut(clone);
+            c.velocity *= 0.5;
+            c.scale -= 0.3;
+        }
+        assert!(spawned > 0, "the seed spawns at least one bolt dust");
+        // `:1041` camera NextFloat + `:1046` NewLightning draws (flashy on).
+        probe.next_float();
+        if probe.next_max(3) == 0 {
+            probe.next_range(1, 31);
+        } else if probe.next_max(2) == 0 {
+            probe.next_range(31, 121);
+        } else {
+            probe.next_range(11, 61);
+        }
+        probe.next_float();
+        probe.next_float();
+        assert_eq!(
+            rng.peek(),
+            probe.peek(),
+            "EmitSpawnDust + camera + NewLightning stream"
+        );
+        let live: Vec<_> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 226)
+            .collect();
+        assert_eq!(live.len(), spawned * 2, "each hit spawns the dust + clone");
+        // HackFrame(278): frame_x = 780; frame_y = 60 + 10*(0..2).
+        assert!(live.iter().all(|d| d.frame_x == 780));
+        assert!(live.iter().all(|d| d.frame_y >= 60 && d.frame_y <= 80));
+        assert!(live.iter().all(|d| d.no_gravity && d.fade_in == 0.0));
+    }
+
+    /// c1218 — `:1035` chooses `LightningStrikeWeapon` for a player-invoked
+    /// bolt (`weapon`) and `StormLightning` otherwise; the storm bolt is the
+    /// longer (1000 vs 750) so their `EndPosition`s differ.
+    #[test]
+    fn c1218_storm_lightning_prepare_picks_the_generator_by_weapon_flag() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let target = Vec2::new(800.0, 800.0);
+        let seed = 91u32;
+        let mut rng = UnifiedRandom::new(54);
+        let mut dust = DustPool::new();
+        let end_storm = storm_lightning_prepare(
+            &mut rng,
+            &mut dust,
+            &ctx,
+            &w,
+            target,
+            seed,
+            Color::WHITE,
+            false,
+            false,
+            0.0,
+        );
+        let end_weapon = storm_lightning_prepare(
+            &mut rng,
+            &mut dust,
+            &ctx,
+            &w,
+            target,
+            seed,
+            Color::WHITE,
+            true,
+            true,
+            0.0,
+        );
+        let storm_bolt =
+            LightningGenerator::storm_lightning().generate(None, seed, target, Vec2::Y, &w, true);
+        let weapon_bolt = LightningGenerator::lightning_strike_weapon().generate(
+            None,
+            seed,
+            target,
+            Vec2::Y,
+            &w,
+            true,
+        );
+        assert_eq!(end_storm, *storm_bolt.positions.last().unwrap());
+        assert_eq!(end_weapon, *weapon_bolt.positions.last().unwrap());
+        assert_ne!(end_storm, end_weapon);
+    }
+
+    /// c1218 — `Main.NewLightning`'s draw gate (`Main.cs:60344`):
+    /// `FlashyEffectsWorld && !(shimmerAlpha > 0f)`.
+    #[test]
+    fn c1218_new_lightning_draws_follow_the_flashy_and_shimmer_gates() {
+        let mut a = UnifiedRandom::new(7);
+        new_lightning_draws(&mut a, false, 0.0);
+        assert_eq!(a.peek(), UnifiedRandom::new(7).peek(), "flashy off: no draws");
+        let mut b = UnifiedRandom::new(7);
+        new_lightning_draws(&mut b, true, 0.01);
+        assert_eq!(b.peek(), UnifiedRandom::new(7).peek(), "shimmer mutes");
+        let mut c = UnifiedRandom::new(7);
+        new_lightning_draws(&mut c, true, 0.0);
+        let mut p = UnifiedRandom::new(7);
+        if p.next_max(3) == 0 {
+            p.next_range(1, 31);
+        } else if p.next_max(2) == 0 {
+            p.next_range(31, 121);
+        } else {
+            p.next_range(11, 61);
+        }
+        p.next_float();
+        p.next_float();
+        assert_eq!(c.peek(), p.peek());
     }
 }

@@ -1,9 +1,12 @@
 //! The `.plr` character file reader/writer тАФ `Player.LoadPlayer`/
-//! `Player.SavePlayer` (`Player.cs:55782`, `:55396`), stamped release **326**
-//! (`InternalSavePlayerFile` writes the literal 326, `Player.cs:54738`).
+//! `Player.SavePlayer` (`Player.cs:55782`, `:55396`), stamped release **329**
+//! (`InternalSavePlayerFile` writes `binaryWriter.Write(329)`,
+//! `Player.cs:55461`).
 //!
 //! **Anchor coordinates.** The `Player.cs:NNNNN` citations in this module are
-//! 1.4.5.8 (release 326) coordinates, the version the port targets.
+//! 1.4.5.8 (release 326) coordinates, the base the cited numbers use; the
+//! port now writes release 329 (the 1.4.6.2 stamp, `Player.cs:55461`) and
+//! reads every release up to 329 (`Player.cs:55812`).
 //! `decompiled/` now holds 1.4.6.2 (release 329): the `Serialize` block sits
 //! ~+723 lower there (54750-54933 -> 55473-55657), the `.plr` envelope
 //! 54734-54742 -> 55457-55465, the `UtcNow` stamp 54909 -> 55632, the
@@ -79,7 +82,7 @@
 //! **W4-f44 verify-sweep.** The full Serialize/Deserialize walk audit
 //! (`docs/research/99-plr-complete-audit.md`) found and fixed: the playtime
 //! gate 138 and the misc < 136 slot-1 skip (both variable inside the accepted
-//! [135, 326] range); the shared `netDefaults`/`stack`/`Prefix` air policy
+//! [135, 329] range); the shared `netDefaults`/`stack`/`Prefix` air policy
 //! (`air_checked_triple`/`air_checked_pair` тАФ an out-of-band id airs id+prefix
 //! while the file's stack rides, the favourited bool rides, and a type-0 slot
 //! with a nonzero prefix byte airs the prefix); and the previously-unmodelled
@@ -120,13 +123,14 @@ const FILE_METADATA_MAGIC: u64 = 0x6369_676F_6C65_72;
 /// wrong type. `FileMetadata.Read(reader, FileType.Player)` (`Player.cs:55806`)
 /// validates exactly this byte.
 const FILE_TYPE_PLAYER: u64 = 3;
-/// The section set this port writes: the current vanilla release **326**
-/// (`Player.InternalSavePlayerFile` writes the literal `326`,
-/// `Player.cs:54738`). S1-J-5 raised this from the old subset's 279; the
+/// The section set this port writes: the current vanilla release **329**
+/// (`Player.InternalSavePlayerFile` writes `binaryWriter.Write(329)`,
+/// `Player.cs:55461`). S1-J-5 raised this from the old subset's 279; the
 /// emitted span is the FULL `Serialize` (`Player.cs:55473-55657`) тАФ the
 /// verify-sweep audit (`docs/research/99-plr-complete-audit.md`) pins every
-/// field's offset.
-const RELEASE: i32 = 326;
+/// field's offset. `Deserialize`'s newest gate is 324 (`Player.cs:55971`,
+/// the dead bool), so releases 325..=329 parse identically.
+const RELEASE: i32 = 329;
 
 /// The release the port's *pre-S1-J-5* subset writer stamped. Those files are
 /// truncated after the inventory and miss `team`/`hideMisc`/the 324 bool, so
@@ -804,20 +808,21 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
                 _ => Err(e),
             }
         }
-        // The port's own S1-J-5 increment-1/2 files are stamped 326 but end
+        // The port's own S1-J-5 increment-1/2 files are stamped 326 (the
+        // release of their day) or 329 (the current stamp) but end
         // early: inc1 at `voidVaultInfo` (`Serialize:54863`), inc2 at
         // `hideInfo` (`:54893`). The C# `Deserialize` would run off the end;
         // retry at each shallower depth so those dev characters still load
         // (port-only shims, same pattern as the 279 one above тАФ see
         // `docs/ANALYSIS.md`).
-        // D3-2: a GENUINE release-326 file can also hit `Truncated` (a damaged
+        // D3-2: a GENUINE release-326/329 file can also hit `Truncated` (a damaged
         // vanilla character cut after `hideInfo`), and a plain version gate
         // cannot tell the two apart. The shim therefore requires a PKCS7
         // envelope at the walk's exact stop ([`envelope_ends_at`]): a chop
         // inside a zero run (a vanilla character cut inside the all-zero buff
         // pairs) cannot produce `n` bytes of value `n`, so it fails honestly
         // and the caller restores `<path>.bak` (D3-3, a15-tw06-3).
-        Err(e @ PlayerFileError::Truncated(_)) if version == RELEASE => {
+        Err(e @ PlayerFileError::Truncated(_)) if version == RELEASE || version == 326 => {
             // Try the DEEPEST recoverable shim first: an inc1 cut (right
             // after `voidVaultInfo`) also satisfies depth 1, so probing depth
             // 1 first would mask every inc2 file (cut after `hideInfo`) as
@@ -860,7 +865,7 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
 /// whenever the cut lands in the all-zero buff pairs — the equality
 /// `tail.len() == zero_pad` holds for every `pos` within 15 bytes of the end,
 /// so it is not evidence of a completed write (a15-plr03-4 / a15-tw06-3). A
-/// release-326 chop therefore cannot satisfy the PKCS7 arm (`n` bytes of value
+/// release-329 chop therefore cannot satisfy the PKCS7 arm (`n` bytes of value
 /// `n`) and is refused. The reader still keeps the pad in place for parsing
 /// (`PaddingMode.None`, `:55797`), exactly like the C#.
 fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
@@ -1010,7 +1015,7 @@ fn air_checked_pair(id: i32, prefix: u8) -> (i32, u8) {
 }
 
 /// The full `Player.Deserialize` walk (`Player.cs:55858-56489`) for a file at
-/// `version` in `[38, 326]`. The C# `release >= 38` wrapper around the
+/// `version` in `[38, 329]`. The C# `release >= 38` wrapper around the
 /// armour/dye/inventory/misc/banks block lives at the caller
 /// (`read_player_bytes`, `if version >= 38`); sub-135 files carry no
 /// FileMetadata. Every field the port does not model is consumed and dropped
@@ -1028,7 +1033,8 @@ fn read_player_fields(
     is_favorite: bool,
     depth: u8,
 ) -> Result<PlayerFile, PlayerFileError> {
-    if version > 326 {
+    // `Player.LoadPlayer` (`Player.cs:55812`): `if (num > 329) { ... LaterVersion ... }`.
+    if version > RELEASE {
         return Err(PlayerFileError::LaterVersion(version));
     }
     // The per-player tail the walk captures as it goes тАФ created up-front so
@@ -1052,7 +1058,7 @@ fn read_player_fields(
         0
     };
     // playTime ticks (`:55874-55881`, gate 138) тАФ W4-f44 ph3 rides them.
-    // The gate can vary inside the accepted [135, 326] range: a genuine
+    // The gate can vary inside the accepted [135, 329] range: a genuine
     // 135..137 file carries NO playtime i64 (`SetPlayTime(TimeSpan.Zero)`),
     // the verify-sweep audit caught the unconditional read desyncing those.
     if version >= 138 {
@@ -2509,7 +2515,7 @@ impl Default for PlayerFileWrite {
     }
 }
 
-/// The `SavePlayer` mirror (`Player.cs:54736-54742`): release 326, the
+/// The `SavePlayer` mirror (`Player.cs:55457-55465`): release 329, the
 /// `FileMetadata`, then the FULL `Serialize` (`Player.cs:55473-55657`) тАФ
 /// S1-J-5 increment 3. Encrypted like `:55396`'s CryptoStream with the
 /// default PKCS7 padding flushed by `FlushFinalBlock` (`:55465`).
@@ -2517,8 +2523,8 @@ pub fn write_player_bytes(file: &PlayerFileWrite) -> Vec<u8> {
     cbc_encrypt(&serialize_plaintext(file))
 }
 
-/// The unencrypted release-326 prologue (`InternalSavePlayerFile:54738-54739`:
-/// the `i32 326` + `FileMetadata`) plus the FULL `Player.Serialize`
+/// The unencrypted release-329 prologue (`InternalSavePlayerFile:55461-55462`:
+/// the `i32 329` + `FileMetadata`) plus the FULL `Player.Serialize`
 /// (`Player.cs:55473-55657`).
 ///
 /// Every field the port does not model is written at its fresh-vanilla default
@@ -2527,7 +2533,7 @@ pub fn write_player_bytes(file: &PlayerFileWrite) -> Vec<u8> {
 /// unmodelled value is the save timestamp ([`PlayerFileWrite::last_saved_binary`]).
 pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     let mut w = Writer::new();
-    w.i32(RELEASE); // `InternalSavePlayerFile:54738` writes the literal 326.
+    w.i32(RELEASE); // `InternalSavePlayerFile:55461` writes `binaryWriter.Write(329)`.
                     // `FileMetadata.Write` (`FileMetadata.cs:22-27`).
     w.u64(FILE_METADATA_MAGIC | (FILE_TYPE_PLAYER << 56));
     w.u32(file.revision); // D3-6: `Write`, not `IncrementAndWrite` (`Player.cs:54739`)
@@ -2615,7 +2621,7 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     }
     // armor[20]: type, prefix, favorited (`:54812-54817`) тАФ no stack. Fresh
     // armor is all `new Item()` (type 0, prefix 0, favorited false); the
-    // favourited bool is unconditional at 326 (reader gate >= 322, `:55313`).
+    // favourited bool is unconditional at 329 (reader gate >= 322, `:55313`).
     // W4-f44 ph2: the caller's slots ride verbatim.
     for (id, prefix, fav) in file.armor {
         w.i32(id);
@@ -3068,7 +3074,7 @@ mod tests {
     /// ZERO-padded to the 16-byte alignment (`padded.resize(aligned, 0)` — the
     /// same shape the 279 writer `5fc50f094` produced).
     /// Only the 279 subset still accepts this shape: the inc1/inc2 shims now
-    /// require a PKCS7 envelope so a vanilla 326 file chopped inside the
+    /// require a PKCS7 envelope so a vanilla release file chopped inside the
     /// all-zero buff run cannot masquerade as one (a15-tw06-3).
     fn cbc_encrypt_legacy(data: &[u8]) -> Vec<u8> {
         let aligned = data.len() - data.len() % 16 + if data.len() % 16 == 0 { 0 } else { 16 };
@@ -3089,6 +3095,22 @@ mod tests {
         out
     }
 
+    /// The C#-written `golden.plr` plaintext (`Player.Serialize` 1.4.6.2 body,
+    /// `Player.cs:55473-55657`), with the 4-byte release prologue normalised
+    /// to the 1.4.6.2 stamp 329 (`InternalSavePlayerFile`,
+    /// `Player.cs:55461` `binaryWriter.Write(329)`).
+    /// `tools/WldFixtureHarness/Program.cs:359` still writes the stale 1.4.5.8
+    /// literal 326 (`w.Write(326)`), so the generated fixture carries 326
+    /// until the harness is updated; `Deserialize`'s newest gate is 324
+    /// (`Player.cs:55971`), so the body is identical for both stamps.
+    fn golden_plaintext() -> Vec<u8> {
+        let mut plain = cbc_decrypt(include_bytes!("../../../assets/test/golden.plr"));
+        if plain.len() >= 4 && i32::from_le_bytes(plain[..4].try_into().unwrap()) == 326 {
+            plain[..4].copy_from_slice(&RELEASE.to_le_bytes());
+        }
+        plain
+    }
+
     // --- S1-J-3: the C#-written .plr fixture reads ----------------------------
     // `assets/test/golden.plr` is written by the REAL decompiled
     // `Player.Serialize` (Player.cs:55473+) through `tools/WldFixtureHarness`,
@@ -3100,7 +3122,10 @@ mod tests {
         let raw = include_bytes!("../../../assets/test/golden.plr");
         let plain = cbc_decrypt(raw);
         let version = i32::from_le_bytes(plain[0..4].try_into().unwrap());
-        assert_eq!(version, 326);
+        // 1.4.6.2 stamps 329 (`Player.cs:55461`); the harness still writes the
+        // stale 326 literal (`Program.cs:359`). Both are accepted (the newest
+        // `Deserialize` gate is 324, `Player.cs:55971`).
+        assert!(version == 326 || version == 329, "fixture release {version}");
         let magic = u64::from_le_bytes(plain[4..12].try_into().unwrap());
         assert_eq!((magic >> 56) & 0xFF, 3, "FileType.Player (FileType.cs:8)");
         let file = read_player_bytes(&plain).expect("the C# .plr fixture must read");
@@ -3157,7 +3182,7 @@ mod tests {
     #[test]
     fn round_trip_through_the_crypto_and_the_sections() {
         // The write -> the read: the name/stats/inventory round-trip through
-        // the AES-CBC layer and the release-326 section walk.
+        // the AES-CBC layer and the release-329 section walk.
         let bytes = write_player_bytes(&sample());
         assert_eq!(bytes.len() % 16, 0, "the CBC padding aligns the file");
         // `read_player_bytes` takes the decrypted body тАФ the CBC layer is
@@ -3181,7 +3206,7 @@ mod tests {
         assert_eq!(
             file.inv_favorites,
             1 << 0 | 1 << 2,
-            "the per-slot favourited bits ride the release-326 inventory walk"
+            "the per-slot favourited bits ride the release-329 inventory walk"
         );
     }
 
@@ -3942,10 +3967,14 @@ mod tests {
     /// a >= 322 one does тАФ the walk must stay aligned either way.
     #[test]
     fn the_armor_and_dye_favorites_are_version_gated() {
-        // The port's own release-326 file carries the 30 favourited bytes.
+        // The port's own release-329 file carries the 30 favourited bytes.
         let bytes = write_player_bytes(&sample());
         let plain = cbc_decrypt(&bytes);
-        assert_eq!(i32::from_le_bytes(plain[..4].try_into().unwrap()), 326);
+        assert_eq!(
+            i32::from_le_bytes(plain[..4].try_into().unwrap()),
+            329,
+            "InternalSavePlayerFile:55461 writes binaryWriter.Write(329)"
+        );
         let file = match read_player_bytes(&plain) {
             Ok(f) => f,
             Err(e) => panic!("read err: {e:?}"),
@@ -4017,7 +4046,7 @@ mod tests {
     fn golden_layout_through_hide_info() {
         let plain = serialize_plaintext(&sample());
         // prologue: i32 release, u64 magic, u32 revision, u64 favorites.
-        assert_eq!(&plain[0..4], &326i32.to_le_bytes()); // `:54738`
+        assert_eq!(&plain[0..4], &329i32.to_le_bytes()); // `Player.cs:55461`
         assert_eq!(
             u64::from_le_bytes(plain[4..12].try_into().unwrap()),
             FILE_METADATA_MAGIC | (FILE_TYPE_PLAYER << 56)
@@ -4211,12 +4240,12 @@ mod tests {
         };
         let plain = serialize_plaintext(&file);
         let fixture_raw = include_bytes!("../../../assets/test/golden.plr");
-        let fixture = cbc_decrypt(fixture_raw);
+        let fixture = golden_plaintext();
         assert_eq!(plain.len(), 3827, "the full Serialize plaintext length");
         assert_eq!(
             plain.as_slice(),
             &fixture[..3827],
-            "the full plaintext matches the C# Serialize"
+            "the full plaintext matches the C# Serialize (release prologue normalised to 329)"
         );
         // The envelope: PKCS7 with n = 16 - 3827 % 16 = 13.
         assert_eq!(
@@ -4226,10 +4255,11 @@ mod tests {
         );
         let written = write_player_bytes(&file);
         assert_eq!(written.len(), fixture_raw.len());
+        let reencrypted = cbc_encrypt(&fixture[..3827]);
         assert_eq!(
             written.as_slice(),
-            &fixture_raw[..],
-            "the encrypted .plr is byte-identical to the C# fixture"
+            reencrypted.as_slice(),
+            "the encrypted .plr is byte-identical to the C# fixture (prologue normalised to 329)"
         );
         // And it reads back through the full Deserialize walk.
         let read = read_player_bytes(&cbc_decrypt(&written)).expect("the full-tail file must read");
@@ -4238,7 +4268,7 @@ mod tests {
         assert_eq!(read.inv_favorites, 1 << 3);
     }
 
-    /// W4-g90: `ateArtisanBread` round-trips through the release-326
+    /// W4-g90: `ateArtisanBread` round-trips through the release-329
     /// sections — the write at `:54779`, the read at `:55245` (gate 256).
     /// The permanent 5326 unlock survives a `.plr` save/load.
     #[test]
@@ -4257,7 +4287,7 @@ mod tests {
     }
 
     /// W4-g90 lane 7: the five shimmer unlocks round-trip through the
-    /// release-326 sections — the writes at `:54781-54786` (the fruit slot
+    /// release-329 sections — the writes at `:54781-54786` (the fruit slot
     /// `:54782` stays the g89 lane's false), the reads at `:55979-55984`
     /// (gate 260). The walk stays aligned: the inventory past the block
     /// reads back unchanged.
@@ -4306,9 +4336,9 @@ mod tests {
         }
     }
 
-    /// The port's own S1-J-5 increment-1 files (release 326, ending at
-    /// `voidVaultInfo`, no buffs tail) still load through the retry in
-    /// `read_player_bytes`.
+    /// The port's own S1-J-5 increment-1 files (stamped 326 or the current
+    /// 329, ending at `voidVaultInfo`, no buffs tail) still load through the
+    /// retry in `read_player_bytes`.
     #[test]
     fn the_increment_one_files_still_load() {
         // The increment-1 layout is the current one minus the final 1425
@@ -4328,9 +4358,9 @@ mod tests {
         assert_eq!(file.life_max, 100);
     }
 
-    /// The port's own S1-J-5 increment-2 files (release 326, ending at
-    /// `hideInfo`, no angler/loadouts tail) still load through the depth-2
-    /// retry in `read_player_bytes`.
+    /// The port's own S1-J-5 increment-2 files (stamped 326 or the current
+    /// 329, ending at `hideInfo`, no angler/loadouts tail) still load
+    /// through the depth-2 retry in `read_player_bytes`.
     #[test]
     fn the_increment_two_files_still_load() {
         // The increment-2 layout is the current one minus the final 1055
@@ -4475,7 +4505,7 @@ mod tests {
         assert_eq!(file.inventory, s.inventory);
         // A non-279 file with the wrong type byte must STILL be rejected.
         let mut w2 = Writer::new();
-        w2.i32(326);
+        w2.i32(329); // the 1.4.6.2 release (`Player.cs:55461`) is also non-279
         w2.u64(FILE_METADATA_MAGIC | (1u64 << 56));
         assert!(matches!(
             read_player_bytes(&w2.into_inner()),
@@ -4707,7 +4737,7 @@ mod tests {
         let plain = serialize_plaintext(&file);
         // D3-2 (review follow-up): `read_player_bytes`'s shim gate requires the
         // ON-DISK envelope, so a bare truncated slice is no longer a file the
-        // walk can accept. A release-326 shim now requires a real PKCS7 pad at
+        // walk can accept. A release-329/326 shim now requires a real PKCS7 pad at
         // the cut (the zero-pad arm is 279-only, a15-tw06-3), so wrap each cut
         // exactly like a current-writer file would end there.
         // inc1: cut after the voidVaultInfo byte (offset 2402).
@@ -4901,8 +4931,12 @@ mod tests {
             last_saved_binary: 0x48DF_4506_E391_C000,
             ..Default::default()
         });
-        let fixture = cbc_decrypt(include_bytes!("../../../assets/test/golden.plr"));
-        assert_eq!(golden.as_slice(), &fixture[..3827]);
+        let fixture = golden_plaintext();
+        assert_eq!(
+            golden.as_slice(),
+            &fixture[..3827],
+            "the golden parity is untouched (release prologue normalised to 329)"
+        );
     }
 
     /// Out-of-range equip ids air WITHOUT desyncing: the C# `netDefaults`
@@ -5502,8 +5536,9 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D3-2 - a genuine vanilla release-326 file whose CIPHERTEXT was chopped
-    /// after `hideInfo` must not be accepted by the inc1/inc2 shim. The old
+    /// D3-2 - a genuine vanilla release file (the current stamp 329; the shim
+    /// also accepts the 326 stamp) whose CIPHERTEXT was chopped after
+    /// `hideInfo` must not be accepted by the inc1/inc2 shim. The old
     /// shim keyed on the version alone, so the last ~1.05 KB of the character
     /// (loadouts/voice/refunds/dialogues/timestamp) silently defaulted; now the
     /// shim needs a completed write envelope at its exact stop (PKCS7 for a
@@ -5649,7 +5684,7 @@ mod tests {
         .unwrap();
         let bak = std::fs::read(backup_path(&path)).unwrap();
         // Corrupt the live character the way a bad disk write does: cut the
-        // modern body mid-header (a port-written-short 326 file — the C# would
+        // modern body mid-header (a port-written-short 329 file — the C# would
         // throw, and the .bak is the recovery net).
         let mut corrupt = serialize_plaintext(&sample());
         corrupt.truncate(100);
