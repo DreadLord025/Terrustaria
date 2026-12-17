@@ -1853,6 +1853,29 @@ fn draw_portrait(
     let Some(sheet) = entry_sheet(lookups, entry) else {
         return;
     };
+    // `DrawNPCDirect_Deerclops` (`Main.cs:26930-27015`): the 1090x1200
+    // sheet is a 5x5 grid of 218x240 cells drawn through
+    // `value.Frame(5, 5, frame.Y / 5, frame.Y % 5, 2, 2)` (the 220x242
+    // rect), anchored on `NPC.Bottom` with `origin = rect.Size() * (0.5, 1)`,
+    // `origin.Y -= 4` and `origin.X = spriteDirection == 1 ? 106 :
+    // rect.Width - 106`. The arm draws with `npcSpriteEffect ^
+    // SpriteEffects.FlipHorizontally`, so the icon's default
+    // `spriteDirection == -1` flips the cell (c2393).
+    if entry.net_id == 668 {
+        let sprite_direction = mods
+            .and_then(|m| m.sprite_direction.or(m.direction))
+            .unwrap_or(-1);
+        let (uv, size, origin) =
+            deerclops_portrait_cell(sheet, lookups.atlas_size, frame, sprite_direction);
+        let uv = crate::render::entities::flip_uv(uv, sprite_direction != 1);
+        let bottom = [x + hit_w * 0.5, y + hit_h];
+        let dst = [
+            bottom[0] - origin[0] * scale,
+            bottom[1] - origin[1] * scale,
+        ];
+        r.push_ui_sprite(dst, [size[0] * scale, size[1] * scale], uv, tint);
+        return;
+    }
     // `NPC.SetFrameSize` (`NPC.cs:67530`, run at the top of `DrawNPCDirect`,
     // `Main.cs:22939`): `frame = new Rectangle(0, 0,
     // TextureAssets.Npc[type].Width(), TextureAssets.Npc[type].Height() /
@@ -1966,6 +1989,39 @@ fn portrait_frames_y(sheet_h: u32, frame_h: f32) -> usize {
     } else {
         1
     }
+}
+
+/// `DrawNPCDirect_Deerclops`'s 5x5 grid cell (`Main.cs:26933-26945`):
+/// `value.Frame(5, 5, frame.Y / 5, frame.Y % 5, 2, 2)` — the sheet's
+/// integer `width/5` x `height/5` cell plus `Utils.Frame`'s +2/+2 padding
+/// (`Utils.cs:1381-1386`) — and its `rect.Size() * (0.5, 1)` origin with
+/// `Y -= 4` and `X = spriteDirection == 1 ? 106 : rect.Width - 106`.
+/// Returns `(uv, rect size, origin)`.
+fn deerclops_portrait_cell(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    frame: usize,
+    sprite_direction: i32,
+) -> ([f32; 4], [f32; 2], [f32; 2]) {
+    let cw = sheet.width / 5;
+    let ch = sheet.height / 5;
+    let fx = (frame / 5) as u32;
+    let fy = (frame % 5) as u32;
+    let x0 = sheet.x + cw * fx;
+    let y0 = sheet.y + ch * fy;
+    let (w, h) = ((cw + 2) as f32, (ch + 2) as f32);
+    let uv = [
+        x0 as f32 / atlas.0 as f32,
+        y0 as f32 / atlas.1 as f32,
+        (x0 + cw + 2) as f32 / atlas.0 as f32,
+        (y0 + ch + 2) as f32 / atlas.1 as f32,
+    ];
+    let origin_x = if sprite_direction == 1 {
+        106.0
+    } else {
+        w - 106.0
+    };
+    (uv, [w, h], [origin_x, h - 4.0])
 }
 
 /// The portrait parameters — the `NpcAssets` table's sizes
@@ -2241,8 +2297,19 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (80.0, 102.0));
             (sheet_i, h, w, h, white)
         }
-        (NpcKind::WallOfFlesh, _) => (sheet_i, 120.0, 120.0, 120.0, white),
-        (NpcKind::TheDestroyer, _) => (sheet_i, 48.0, 48.0, 48.0, white),
+        // `NPC.SetFrameSize` (`NPC.cs:67530`, c2395): the sheet's own width x
+        // integer `height / npcFrameCount` row — WoF 113 142x212 / 2 ->
+        // 142x106, Destroyer 134 50x102 / 1 -> 50x102, Fishron 370
+        // 202x1298 / 8 -> 202x162, Sharkron 372 120x296 / 4 -> 120x74; the
+        // old literals were the SetDefaults hitboxes.
+        (NpcKind::WallOfFlesh, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (142.0, 106.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::TheDestroyer, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (50.0, 102.0));
+            (sheet_i, h, w, h, white)
+        }
         // The segments fold onto the head's entry (never drawn alone);
         // the arms keep the match exhaustive at the SetDefaults boxes.
         (NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail, _) => {
@@ -2253,10 +2320,19 @@ fn portrait_data(
         // bestiary entries; the Hide=true hazards fold onto the boss
         // (never drawn alone) — the arms keep the match exhaustive at
         // the SetDefaults boxes (the destroyer-segment precedent).
-        (NpcKind::DukeFishron, _) => (sheet_i, 150.0, 100.0, 150.0, white),
+        (NpcKind::DukeFishron, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (202.0, 162.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::DetonatingBubble, _) => (sheet_i, 36.0, 36.0, 36.0, white),
-        (NpcKind::Sharkron, _) => (sheet_i, 120.0, 24.0, 120.0, white),
-        (NpcKind::Sharkron2, _) => (sheet_i, 100.0, 24.0, 100.0, white),
+        (NpcKind::Sharkron, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (120.0, 74.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Sharkron2, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (120.0, 74.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::SkeletronPrime, _) => {
             // The Prime's own 6-row NPC_127 strip (`Main.npcFrameCount[127]`
             // = 6, 140x940): the sheet frame, not the 102x80 hitbox.
@@ -2761,20 +2837,19 @@ fn portrait_data(
                 .unwrap_or(30.0);
             (sheet_i, h, 30.0, h, white)
         }
+        // `NPC.SetFrameSize` (`NPC.cs:67530`, c2401): the pirates' frames are
+        // the sheet's own width x `height / npcFrameCount` (212/213 16 rows
+        // -> 40x56 / 60x56; 214-216 20 rows -> 60x60), not the 18x40 box.
         (NpcKind::PirateDeckhand, _)
         | (NpcKind::PirateCaptainsMate, _)
         | (NpcKind::PirateArcher, _)
         | (NpcKind::PirateCorsair, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 16) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 56.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::PirateCaptain, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 20) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (60.0, 60.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::KingSlime, _) => (sheet_i, 120.0, 174.0, 120.0, white),
         // The goblin summoner's 20-frame strip (`Main.npcFrameCount[471]`);
@@ -2786,66 +2861,136 @@ fn portrait_data(
                 .unwrap_or(48.0);
             (sheet_i, h, 38.0, h, white)
         }
-        // The Pumpkin Moon family (`S1-F-13b`): the kinds carry no
-        // bestiary entry yet (Phase 2's render registration lands the
-        // sheets and the entries), so the portrait rests the kind's
-        // `SetDefaults` box — the shape the C#'s `NpcAssets` rows carry
-        // (`NPC.cs:12929-13203`).
-        (NpcKind::Scarecrow1, _)
-        | (NpcKind::Scarecrow2, _)
-        | (NpcKind::Scarecrow3, _)
-        | (NpcKind::Scarecrow4, _)
-        | (NpcKind::Scarecrow5, _)
-        | (NpcKind::Scarecrow6, _)
-        | (NpcKind::Scarecrow7, _)
-        | (NpcKind::Scarecrow8, _)
-        | (NpcKind::Scarecrow9, _)
-        | (NpcKind::Scarecrow10, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::Splinterling, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::HeadlessHorseman, _) => (sheet_i, 70.0, 74.0, 70.0, white),
-        (NpcKind::MourningWood, _) => (sheet_i, 154.0, 164.0, 154.0, white),
-        (NpcKind::Pumpking, _) => (sheet_i, 100.0, 100.0, 100.0, white),
-        (NpcKind::Hellhound, _) => (sheet_i, 30.0, 46.0, 30.0, white),
-        (NpcKind::Poltergeist, _) => (sheet_i, 44.0, 24.0, 44.0, white),
-        // The Frost Moon wave family (`S1-F-13c` slice B): the portrait
-        // rests each kind's `SetDefaults` box (`NPC.cs:13369-13487`) — the
-        // same shape the pumpkin rows above carry.
-        (NpcKind::IceQueen, _) => (sheet_i, 140.0, 130.0, 140.0, white),
-        (NpcKind::SantaNK1, _) => (sheet_i, 140.0, 112.0, 140.0, white),
-        (NpcKind::ElfCopter, _) => (sheet_i, 50.0, 50.0, 50.0, white),
-        (NpcKind::Nutcracker, _) | (NpcKind::NutcrackerSpinning, _) => {
-            (sheet_i, 76.0, 28.0, 76.0, white)
+        // The Pumpkin Moon family (`S1-F-13b`, c2400): `NPC.SetFrameSize`
+        // (`NPC.cs:67530`) draws the sheet's own width x integer
+        // `height / npcFrameCount` row — 305-309 44x420 / 6 -> 44x70,
+        // 310-313 42x840 / 15 -> 42x56, 314 42x870 / 15 -> 42x58 — never
+        // the SetDefaults hitboxes the old literals carried.
+        (NpcKind::Scarecrow1
+        | NpcKind::Scarecrow2
+        | NpcKind::Scarecrow3
+        | NpcKind::Scarecrow4
+        | NpcKind::Scarecrow5, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (44.0, 70.0));
+            (sheet_i, h, w, h, white)
         }
-        (NpcKind::ElfArcher, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::Krampus, _) => (sheet_i, 90.0, 18.0, 90.0, white),
-        (NpcKind::Flocko, _) => (sheet_i, 54.0, 54.0, 54.0, white),
-        // The Frost Moon family, slice A (`S1-F-13c`): the same shape as
-        // the pumpkin arms above — the portrait rests the kind's
-        // `SetDefaults` box (`NPC.cs:13281-13368`): the trio + the
-        // Gingerbread Man the 18x40 humanoid box, the Present Mimic the
-        // 24x24 chest box, the Yeti the 38x78 box and the Everscream the
-        // 172x130 box.
+        (NpcKind::Scarecrow6
+        | NpcKind::Scarecrow7
+        | NpcKind::Scarecrow8
+        | NpcKind::Scarecrow9, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (42.0, 56.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Scarecrow10, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (42.0, 58.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Splinterling, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (36.0, 56.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::HeadlessHorseman, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (116.0, 90.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::MourningWood, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (248.0, 188.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Pumpking, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (102.0, 114.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Hellhound, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (68.0, 44.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Poltergeist, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (72.0, 82.0));
+            (sheet_i, h, w, h, white)
+        }
+        // The Frost Moon wave family (`S1-F-13c` slice B, c2400): the sheet
+        // frame via `NPC.SetFrameSize` (`NPC.cs:67530`) — IceQueen 345
+        // 250x1260 / 6 -> 250x210, SantaNK1 346 126x1440 / 9 -> 126x160,
+        // ElfCopter 347 84x480 / 8 -> 84x60, ElfArcher 350 46x960 / 20 ->
+        // 46x48, Krampus 351 82x1340 / 10 -> 82x134, Flocko 352 58x348 / 6
+        // -> 58x58, the Nutcracker pair 66x98.
+        (NpcKind::IceQueen, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (250.0, 210.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::SantaNK1, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (126.0, 160.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::ElfCopter, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (84.0, 60.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Nutcracker, _) | (NpcKind::NutcrackerSpinning, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (66.0, 98.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::ElfArcher, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Krampus, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (82.0, 134.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Flocko, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (58.0, 58.0));
+            (sheet_i, h, w, h, white)
+        }
+        // The Frost Moon family, slice A (`S1-F-13c`, c2400/c2401): the same
+        // `SetFrameSize` (`NPC.cs:67530`) sheet frames — the Zombie Elf trio
+        // 338-340 46x720 / 15 -> 46x48, PresentMimic 341 32x288 / 6 ->
+        // 32x48, GingerbreadMan 342 36x144 / 3 -> 36x48, Yeti 343 82x900 /
+        // 10 -> 82x90, Everscream 344 240x1900 / 10 -> 240x190.
         (NpcKind::ZombieElf, _)
         | (NpcKind::ZombieElfBeard, _)
-        | (NpcKind::ZombieElfGirl, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::PresentMimic, _) => (sheet_i, 24.0, 24.0, 24.0, white),
-        (NpcKind::GingerbreadMan, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::Yeti, _) => (sheet_i, 78.0, 38.0, 78.0, white),
-        (NpcKind::Everscream, _) => (sheet_i, 130.0, 172.0, 130.0, white),
+        | (NpcKind::ZombieElfGirl, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::PresentMimic, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (32.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::GingerbreadMan, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (36.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Yeti, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (82.0, 90.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Everscream, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (240.0, 190.0));
+            (sheet_i, h, w, h, white)
+        }
         // S1-D-3ff wave A: the portrait rests the kind's `SetDefaults` box
-        // (`npc/data.rs::size`, the C# rows cited there) — the pumpkin/frost
-        // arms' shape.
+        // (`npc/data.rs::size`, the C# rows cited there).
         (NpcKind::MotherSlime | NpcKind::DungeonSlime, _) => (sheet_i, 24.0, 36.0, 24.0, white),
         (NpcKind::LavaSlime | NpcKind::IlluminantSlime | NpcKind::IceSlime | NpcKind::SpikedIceSlime, _) => {
             (sheet_i, 18.0, 24.0, 18.0, white)
         }
         (NpcKind::CorruptSlime | NpcKind::Crimslime, _) => (sheet_i, 30.0, 40.0, 30.0, white),
         (NpcKind::UmbrellaSlime, _) => (sheet_i, 26.0, 38.0, 26.0, white),
+        // `NPC.SetFrameSize` (`NPC.cs:67530`, c2401): the eye variants' 2-row
+        // sheets (190-192 38x48 -> 38x24, 193/194 36x48 -> 36x24) and the
+        // zombie variants' 3-row 34-px sheets (52/200 34x156 -> 34x52,
+        // 53 34x162 -> 34x54, 132 34x126 -> 34x42, 161/186-189/223 34x144
+        // -> 34x48) are drawn at the sheet frame, not the old literals.
         (NpcKind::CataractEye
         | NpcKind::SleepyEye
         | NpcKind::DialatedEye
         | NpcKind::GreenEye
-        | NpcKind::PurpleEye, _) => (sheet_i, 32.0, 30.0, 32.0, white),
+        | NpcKind::PurpleEye, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (38.0, 24.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::DoctorBones
         | NpcKind::TheGroom
         | NpcKind::BaldZombie
@@ -2855,7 +3000,10 @@ fn portrait_data(
         | NpcKind::SwampZombie
         | NpcKind::TwiggyZombie
         | NpcKind::FemaleZombie
-        | NpcKind::ZombieRaincoat, _) => (sheet_i, 40.0, 18.0, 40.0, white),
+        | NpcKind::ZombieRaincoat, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
         // The small-kinds wiring wave (S1-D-3-wire-smallkinds): the four
         // wired kinds' portraits — the sheet's own row height over
         // `Main.npcFrameCount[type]` (72/250 four frames, 288 three, 384
@@ -3016,33 +3164,29 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, fallback);
             (sheet_i, h, w, h, white)
         },
-        // The man-eater family (W4-d23): the portraits rest the sheet's
-        // own row height over `Main.npcFrameCount[type]` (43/56/175 three
-        // frames, 101 five, 259 four, 260 two — `Main.cs:67082`), the
-        // frame width the sheet's own.
-        (NpcKind::ManEater | NpcKind::Snatcher | NpcKind::AngryTrapper, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 3) as f32)
-                .unwrap_or(34.0);
-            (sheet_i, h, 34.0, h, white)
+        // The man-eater family (W4-d23, c2405): `NPC.SetFrameSize`
+        // (`NPC.cs:67530`) — the sheet's own width x `height / 3`
+        // (43/56 52x108 -> 52x36, 175 56x141 -> 56x47), not the 34-px
+        // SetDefaults width.
+        (NpcKind::ManEater | NpcKind::Snatcher, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (52.0, 36.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::AngryTrapper, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (56.0, 47.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Clinger, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 5) as f32)
-                .unwrap_or(34.0);
-            (sheet_i, h, 34.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (62.0, 42.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::FungiBulb, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(24.0);
-            (sheet_i, h, 24.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (28.0, 32.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GiantFungiBulb, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 2) as f32)
-                .unwrap_or(40.0);
-            (sheet_i, h, 40.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 46.0));
+            (sheet_i, h, w, h, white)
         }
         // The aiStyle-9 spit/flare family (W4-d23): the spits rest the
         // single-frame 16x16 sheet (`Main.npcFrameCount[112/666]` = 1);
@@ -3079,16 +3223,12 @@ fn portrait_data(
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::GiantBat | NpcKind::IlluminantBat, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(20.0);
-            (sheet_i, h, 30.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (44.0, 32.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Slimer | NpcKind::QueenSlimeMinionPurple, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(30.0);
-            (sheet_i, h, 44.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (90.0, 42.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::IceBat | NpcKind::Lavabat | NpcKind::VampireBat, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3103,10 +3243,8 @@ fn portrait_data(
             (sheet_i, h, 42.0, h, white)
         }
         (NpcKind::FlyingSnake, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 4) as f32)
-                .unwrap_or(50.0);
-            (sheet_i, h, 38.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (64.0, 62.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Vampire, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3114,17 +3252,25 @@ fn portrait_data(
                 .unwrap_or(40.0);
             (sheet_i, h, 38.0, h, white)
         }
-        // S1-D-3z — the holiday zombies' portrait rests the same 18x40
-        // `SetDefaults` box (`NPC.cs:13035-13036`/`:13206-13207`).
+        // S1-D-3z / c2404 — the holiday zombies' and the blood moon zombie's
+        // packed sheets draw through `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // 319/320/331/332 34x144 / 3 -> 34x48, 321 38x144 / 3 -> 38x48,
+        // 489 40x414 / 9 -> 40x46.
         (NpcKind::ZombieDoctor
         | NpcKind::ZombieSuperman
         | NpcKind::ZombiePixie
         | NpcKind::ZombieXmas
-        | NpcKind::ZombieSweater, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        // S1-D-3z — the blood-moon pair's portrait rests the kind's
-        // `SetDefaults` box: 489 the 18x40 humanoid box (`NPC.cs:14607-
-        // 14608`), 490 the 28x30 flyer box (`:14621-14622`).
-        (NpcKind::BloodZombie, _) => (sheet_i, 40.0, 18.0, 40.0, white),
+        | NpcKind::ZombieSweater, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 48.0));
+            (sheet_i, h, w, h, white)
+        }
+        // S1-D-3z — the blood-moon pair's portrait: 489 the sheet's 40x46
+        // frame (`NPC.cs:67530`), 490 the 28x30 flyer box
+        // (`:14621-14622`).
+        (NpcKind::BloodZombie, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 46.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::Drippler, _) => (sheet_i, 30.0, 28.0, 30.0, white),
         // W4-d34 kinds 1-70: the portrait rests the kind's SetDefaults box /
         // the sheet's own row height (the generic-anchor convention). The
@@ -3321,13 +3467,12 @@ fn portrait_data(
         // sheet's own row height over `Main.npcFrameCount[type]`
         // (`Main.cs:67082`: 546 one frame, 61 six, 69 five, the mummies
         // sixteen, 580 six, 581 nine); the frame width the sheet's own.
-        // W4-d41 — the tumbler's portrait: the single-frame NPC_546
-        // sheet.
+        // W4-d41 / c2404 / c2405 — the tumbler's portrait: the single-frame
+        // NPC_546 sheet (`SetFrameSize`, `NPC.cs:67530`: 42x42), not the
+        // 30x42 SetDefaults hitbox.
         (NpcKind::Tumbleweed, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32)
-                .unwrap_or(30.0);
-            (sheet_i, h, 30.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (42.0, 42.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Vulture, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3369,7 +3514,12 @@ fn portrait_data(
                 .unwrap_or(18.0);
             (sheet_i, h, 38.0, h, white)
         }
-        (NpcKind::PossessedArmor, _) => (sheet_i, 40.0, 18.0, 40.0, white),
+        // c2404 — PossessedArmor's loaded NPC_140 sheet is 40x840 / 15 ->
+        // 40x56 (`NPC.SetFrameSize`, `NPC.cs:67530`), not the 18x40 box.
+        (NpcKind::PossessedArmor, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 56.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::BunnyXmas, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| (s.height / 7) as f32)
@@ -3539,78 +3689,83 @@ fn portrait_data(
                 .unwrap_or(40.0);
             (sheet_i, h, 42.0, h, white)
         }
-        // W4-d37 — the NPCID 211-280 band's portraits: the sheet's own row
-        // height over `Main.npcFrameCount[type]` (the small-kinds wiring
-        // shape), the frame width the sheet's own, the anchor box the kind's
-        // `SetDefaults` box. The three Hide=true folds (230/236/239) ride
-        // their twin's entry kind, so they never reach this match.
+        // W4-d37 / c2405 — the NPCID 211-280 band's portraits follow
+        // `NPC.SetFrameSize` (`NPC.cs:67530`): the sheet's own width x
+        // integer `height / npcFrameCount` row, never the SetDefaults
+        // hitbox width the old literals carried (217-220 34/32/46-px strips,
+        // 221 40x44, 224 40x32, 229 40x56, 231-235 46/44/48-px strips,
+        // 237/238 60x62, 240 68x68, 241 36x30, 242 50x56, 243 78x128,
+        // 244 74x52, 251-260 the 34/42/38/44-px strips, 268 72x86,
+        // 269-280 the 40..52-px 15/16-row strips). The three Hide=true
+        // folds (230/236/239) ride their twin's entry kind, so they never
+        // reach this match.
         (NpcKind::CochinealBeetle | NpcKind::CyanBeetle | NpcKind::LacBeetle | NpcKind::SeaSnail, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 2) as f32).unwrap_or(20.0);
-            (sheet_i, h, 28.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 24.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Squid, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 8) as f32).unwrap_or(26.0);
-            (sheet_i, h, 26.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 44.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::FlyingFish, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(18.0);
-            (sheet_i, h, 32.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 32.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Pirate, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 26) as f32).unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (40.0, 56.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::HornetFatty | NpcKind::HornetHoney | NpcKind::HornetLeafy | NpcKind::HornetSpikey | NpcKind::HornetStingy, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(32.0);
-            (sheet_i, h, 34.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 40.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::JungleCreeperWall | NpcKind::BlackRecluseWall | NpcKind::BloodCrawlerWall, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(36.0);
-            (sheet_i, h, 36.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (60.0, 62.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::BloodFeeder, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 6) as f32).unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (36.0, 30.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::BloodJelly, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 7) as f32).unwrap_or(26.0);
-            (sheet_i, h, 26.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (50.0, 56.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::IceGolem, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 15) as f32).unwrap_or(114.0);
-            (sheet_i, h, 30.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (78.0, 128.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::RainbowSlime, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(42.0);
-            (sheet_i, h, 60.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (74.0, 52.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Eyezor | NpcKind::ZombieMushroom | NpcKind::ZombieMushroomHat, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 48.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Parrot, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 5) as f32).unwrap_or(32.0);
-            (sheet_i, h, 32.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (44.0, 44.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Reaper, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(44.0);
-            (sheet_i, h, 24.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 78.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::FungoFish, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(26.0);
-            (sheet_i, h, 26.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 43.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::AnomuraFungus, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 5) as f32).unwrap_or(34.0);
-            (sheet_i, h, 44.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (54.0, 42.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MushiLadybug, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 6) as f32).unwrap_or(24.0);
-            (sheet_i, h, 30.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 38.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::IchorSticker, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(56.0);
-            (sheet_i, h, 28.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (72.0, 86.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::RustyArmoredBonesAxe
         | NpcKind::RustyArmoredBonesFlail
@@ -3623,12 +3778,12 @@ fn portrait_data(
         | NpcKind::HellArmoredBonesSpikeShield
         | NpcKind::HellArmoredBonesMace
         | NpcKind::HellArmoredBonesSword, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 15) as f32).unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 56.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::BlueArmoredBonesNoPants, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| (s.height / 16) as f32).unwrap_or(40.0);
-            (sheet_i, h, 18.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 62.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
@@ -3641,7 +3796,12 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (26.0, 26.0));
             (sheet_i, h, w, h, white)
         }
-        (NpcKind::LarvaeAntlion, _) => (sheet_i, 18.0, 18.0, 18.0, white),
+        // c2404 — LarvaeAntlion's NPC_582 sheet is 34x144 / 6 -> 34x24
+        // (`NPC.SetFrameSize`, `NPC.cs:67530`), not the 18x18 box.
+        (NpcKind::LarvaeAntlion, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 24.0));
+            (sheet_i, h, w, h, white)
+        }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
         // precedent - the sheets are deferred, the index folds to 0).
@@ -3691,16 +3851,43 @@ fn portrait_data(
         // boxes on their own sheets (the WyvernHead literal-size
         // precedent - the sheets are deferred, the index folds to 0).
         (NpcKind::GoblinShark, _) => (sheet_i, 58.0, 34.0, 58.0, white),
-        (NpcKind::BloodEelHead, _) => (sheet_i, 28.0, 28.0, 28.0, white),
-        (NpcKind::Gnome, _) => (sheet_i, 30.0, 14.0, 30.0, white),
+        // c2404 — the packed blood-moon/desert sheets' `NPC.SetFrameSize`
+        // (`NPC.cs:67530`) frames, not the SetDefaults hitboxes: BloodEelHead
+        // 621 38x74 / 1 -> 38x74, Gnome 624 32x462 / 11 -> 32x42, SeaTurtle
+        // 625 56x360 / 12 -> 56x30, Seahorse/GoldSeahorse 626/627 20x132 /
+        // 6 -> 20x22, Dandelion 628 70x782 / 17 -> 70x46, IceMimic 629
+        // 32x276 / 6 -> 32x46.
+        (NpcKind::BloodEelHead, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (38.0, 74.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Gnome, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (32.0, 42.0));
+            (sheet_i, h, w, h, white)
+        }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
         // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::SeaTurtle, _) => (sheet_i, 20.0, 22.0, 20.0, white),
-        (NpcKind::Seahorse, _) => (sheet_i, 20.0, 16.0, 20.0, white),
-        (NpcKind::GoldSeahorse, _) => (sheet_i, 20.0, 16.0, 20.0, white),
-        (NpcKind::Dandelion, _) => (sheet_i, 40.0, 22.0, 40.0, white),
-        (NpcKind::IceMimic, _) => (sheet_i, 24.0, 24.0, 24.0, white),
+        (NpcKind::SeaTurtle, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (56.0, 30.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Seahorse, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (20.0, 22.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::GoldSeahorse, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (20.0, 22.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Dandelion, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (70.0, 46.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::IceMimic, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (32.0, 46.0));
+            (sheet_i, h, w, h, white)
+        }
         // The Blood Mummy's sheet (NPC_630, 40x896, 16 rows): the 40x56
         // frame, not the 18x40 `SetDefaults` box.
         (NpcKind::BloodMummy, _) => {
@@ -6793,6 +6980,212 @@ fn stat_row(
         assert_eq!(portrait_rows(-1), 2);
         assert_eq!(portrait_rows(-3), 2);
         assert_eq!(portrait_rows(419), 17);
+    }
+
+    /// c2393 — `DrawNPCDirect_Deerclops` (`Main.cs:26930-27015`) draws the
+    /// 1090x1200 NPC_668 sheet as a 5x5 grid: `value.Frame(5, 5,
+    /// frame.Y / 5, frame.Y % 5, 2, 2)` is the 218x240 cell plus
+    /// `Utils.Frame`'s +2/+2 size offset = 220x242; `origin =
+    /// rectangle.Size() * (0.5, 1)`, `origin.Y -= 4`, and `origin.X` is 106
+    /// for `spriteDirection == 1` else `rectangle.Width - 106` (the icon's
+    /// default -1 -> 114).
+    #[test]
+    fn the_deerclops_portrait_uses_the_5x5_grid_cell() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 1090,
+            height: 1200,
+            plain_frame: (0, 0),
+        };
+        let (uv, size, origin) = deerclops_portrait_cell(&sheet, (8192, 8192), 0, -1);
+        assert_eq!(size, [220.0, 242.0]);
+        assert_eq!(origin, [114.0, 238.0]);
+        assert_eq!(uv, [0.0, 0.0, 220.0 / 8192.0, 242.0 / 8192.0]);
+        // Cell 7 is column 1 / row 2 (x 218, y 480); the +1 facing arm uses
+        // origin.X = 106.
+        let (uv, _, origin) = deerclops_portrait_cell(&sheet, (8192, 8192), 7, 1);
+        assert_eq!(origin, [106.0, 238.0]);
+        assert_eq!(
+            uv,
+            [
+                218.0 / 8192.0,
+                480.0 / 8192.0,
+                438.0 / 8192.0,
+                722.0 / 8192.0
+            ]
+        );
+    }
+
+    /// c2395/c2400/c2401/c2404/c2405 — `NPC.SetFrameSize`
+    /// (`NPC.cs:67530`, run at the top of `DrawNPCDirect`, `Main.cs:22939`):
+    /// `frame = new Rectangle(0, 0, TextureAssets.Npc[type].Width(),
+    /// TextureAssets.Npc[type].Height() / Main.npcFrameCount[type])`.
+    /// The sheet dims below are the measured retail `NPC_<id>.xnb` sizes
+    /// and the divisor is `Main.npcFrameCount` (`Main.cs:2047-2119`, via
+    /// `portrait_rows`). The old literals were the `SetDefaults` hitboxes.
+    #[test]
+    fn the_f273_sheet_frame_portraits_follow_set_frame_size() {
+        // (net id, kind, sheet w, sheet h, C# frame w, C# frame h)
+        let rows: &[(i32, NpcKind, u32, u32, f32, f32)] = &[
+            // c2395 — boss / fishron arms
+            (113, NpcKind::WallOfFlesh, 142, 212, 142.0, 106.0),
+            (134, NpcKind::TheDestroyer, 50, 102, 50.0, 102.0),
+            (370, NpcKind::DukeFishron, 202, 1298, 202.0, 162.0),
+            (372, NpcKind::Sharkron, 120, 296, 120.0, 74.0),
+            // c2400 — Pumpkin Moon family
+            (305, NpcKind::Scarecrow1, 44, 420, 44.0, 70.0),
+            (306, NpcKind::Scarecrow2, 44, 420, 44.0, 70.0),
+            (307, NpcKind::Scarecrow3, 44, 420, 44.0, 70.0),
+            (308, NpcKind::Scarecrow4, 44, 420, 44.0, 70.0),
+            (309, NpcKind::Scarecrow5, 44, 420, 44.0, 70.0),
+            (310, NpcKind::Scarecrow6, 42, 840, 42.0, 56.0),
+            (311, NpcKind::Scarecrow7, 42, 840, 42.0, 56.0),
+            (312, NpcKind::Scarecrow8, 42, 840, 42.0, 56.0),
+            (313, NpcKind::Scarecrow9, 42, 840, 42.0, 56.0),
+            (314, NpcKind::Scarecrow10, 42, 870, 42.0, 58.0),
+            (326, NpcKind::Splinterling, 36, 784, 36.0, 56.0),
+            (315, NpcKind::HeadlessHorseman, 116, 990, 116.0, 90.0),
+            (325, NpcKind::MourningWood, 248, 1880, 248.0, 188.0),
+            (327, NpcKind::Pumpking, 102, 1368, 102.0, 114.0),
+            (329, NpcKind::Hellhound, 68, 440, 68.0, 44.0),
+            (330, NpcKind::Poltergeist, 72, 656, 72.0, 82.0),
+            // c2400/c2401 — Frost Moon family
+            (345, NpcKind::IceQueen, 250, 1260, 250.0, 210.0),
+            (346, NpcKind::SantaNK1, 126, 1440, 126.0, 160.0),
+            (347, NpcKind::ElfCopter, 84, 480, 84.0, 60.0),
+            (349, NpcKind::NutcrackerSpinning, 66, 784, 66.0, 98.0),
+            (350, NpcKind::ElfArcher, 46, 960, 46.0, 48.0),
+            (351, NpcKind::Krampus, 82, 1340, 82.0, 134.0),
+            (352, NpcKind::Flocko, 58, 348, 58.0, 58.0),
+            (338, NpcKind::ZombieElf, 46, 720, 46.0, 48.0),
+            (339, NpcKind::ZombieElfBeard, 46, 720, 46.0, 48.0),
+            (340, NpcKind::ZombieElfGirl, 46, 720, 46.0, 48.0),
+            (341, NpcKind::PresentMimic, 32, 288, 32.0, 48.0),
+            (342, NpcKind::GingerbreadMan, 36, 144, 36.0, 48.0),
+            (343, NpcKind::Yeti, 82, 900, 82.0, 90.0),
+            (344, NpcKind::Everscream, 240, 1900, 240.0, 190.0),
+            // c2401 — zombie / pirate / eye arms
+            (52, NpcKind::DoctorBones, 34, 156, 34.0, 52.0),
+            (53, NpcKind::TheGroom, 34, 162, 34.0, 54.0),
+            (132, NpcKind::BaldZombie, 34, 126, 34.0, 42.0),
+            (161, NpcKind::ZombieEskimo, 34, 144, 34.0, 48.0),
+            (186, NpcKind::PincushionZombie, 34, 144, 34.0, 48.0),
+            (187, NpcKind::SlimedZombie, 34, 144, 34.0, 48.0),
+            (188, NpcKind::SwampZombie, 34, 144, 34.0, 48.0),
+            (189, NpcKind::TwiggyZombie, 34, 144, 34.0, 48.0),
+            (200, NpcKind::FemaleZombie, 34, 156, 34.0, 52.0),
+            (223, NpcKind::ZombieRaincoat, 34, 144, 34.0, 48.0),
+            (212, NpcKind::PirateDeckhand, 40, 896, 40.0, 56.0),
+            (213, NpcKind::PirateCaptainsMate, 60, 896, 60.0, 56.0),
+            (214, NpcKind::PirateArcher, 60, 1200, 60.0, 60.0),
+            (215, NpcKind::PirateCorsair, 60, 1200, 60.0, 60.0),
+            (216, NpcKind::PirateCaptain, 60, 1200, 60.0, 60.0),
+            (190, NpcKind::CataractEye, 38, 48, 38.0, 24.0),
+            (191, NpcKind::SleepyEye, 38, 48, 38.0, 24.0),
+            (192, NpcKind::DialatedEye, 38, 48, 38.0, 24.0),
+            (193, NpcKind::GreenEye, 36, 48, 36.0, 24.0),
+            (194, NpcKind::PurpleEye, 36, 48, 36.0, 24.0),
+            // c2404 — literal arms over packed sheets
+            (140, NpcKind::PossessedArmor, 40, 840, 40.0, 56.0),
+            (582, NpcKind::LarvaeAntlion, 34, 144, 34.0, 24.0),
+            (621, NpcKind::BloodEelHead, 38, 74, 38.0, 74.0),
+            (624, NpcKind::Gnome, 32, 462, 32.0, 42.0),
+            (625, NpcKind::SeaTurtle, 56, 360, 56.0, 30.0),
+            (626, NpcKind::Seahorse, 20, 132, 20.0, 22.0),
+            (627, NpcKind::GoldSeahorse, 20, 132, 20.0, 22.0),
+            (628, NpcKind::Dandelion, 70, 782, 70.0, 46.0),
+            (629, NpcKind::IceMimic, 32, 276, 32.0, 46.0),
+            (546, NpcKind::Tumbleweed, 42, 42, 42.0, 42.0),
+            (319, NpcKind::ZombieDoctor, 34, 144, 34.0, 48.0),
+            (320, NpcKind::ZombieSuperman, 34, 144, 34.0, 48.0),
+            (321, NpcKind::ZombiePixie, 38, 144, 38.0, 48.0),
+            (331, NpcKind::ZombieXmas, 34, 144, 34.0, 48.0),
+            (332, NpcKind::ZombieSweater, 34, 144, 34.0, 48.0),
+            (489, NpcKind::BloodZombie, 40, 414, 40.0, 46.0),
+            // c2405 — W4-d37/d41 arms passing the hitbox width
+            (43, NpcKind::ManEater, 52, 108, 52.0, 36.0),
+            (56, NpcKind::Snatcher, 52, 108, 52.0, 36.0),
+            (175, NpcKind::AngryTrapper, 56, 141, 56.0, 47.0),
+            (101, NpcKind::Clinger, 62, 210, 62.0, 42.0),
+            (259, NpcKind::FungiBulb, 28, 128, 28.0, 32.0),
+            (260, NpcKind::GiantFungiBulb, 46, 92, 46.0, 46.0),
+            (93, NpcKind::GiantBat, 44, 128, 44.0, 32.0),
+            (137, NpcKind::IlluminantBat, 44, 128, 44.0, 32.0),
+            (121, NpcKind::Slimer, 90, 168, 90.0, 42.0),
+            (660, NpcKind::QueenSlimeMinionPurple, 90, 168, 90.0, 42.0),
+            (226, NpcKind::FlyingSnake, 64, 248, 64.0, 62.0),
+            (224, NpcKind::FlyingFish, 40, 128, 40.0, 32.0),
+            (229, NpcKind::Pirate, 40, 1456, 40.0, 56.0),
+            (243, NpcKind::IceGolem, 78, 1920, 78.0, 128.0),
+            (244, NpcKind::RainbowSlime, 74, 208, 74.0, 52.0),
+            (268, NpcKind::IchorSticker, 72, 344, 72.0, 86.0),
+            (217, NpcKind::CochinealBeetle, 34, 48, 34.0, 24.0),
+            (218, NpcKind::CyanBeetle, 34, 44, 34.0, 22.0),
+            (219, NpcKind::LacBeetle, 32, 56, 32.0, 28.0),
+            (220, NpcKind::SeaSnail, 46, 56, 46.0, 28.0),
+            (221, NpcKind::Squid, 40, 352, 40.0, 44.0),
+            (231, NpcKind::HornetFatty, 46, 120, 46.0, 40.0),
+            (232, NpcKind::HornetHoney, 44, 114, 44.0, 38.0),
+            (233, NpcKind::HornetLeafy, 44, 144, 44.0, 48.0),
+            (234, NpcKind::HornetSpikey, 46, 126, 46.0, 42.0),
+            (235, NpcKind::HornetStingy, 48, 120, 48.0, 40.0),
+            (237, NpcKind::JungleCreeperWall, 60, 248, 60.0, 62.0),
+            (238, NpcKind::BlackRecluseWall, 60, 248, 60.0, 62.0),
+            (240, NpcKind::BloodCrawlerWall, 68, 272, 68.0, 68.0),
+            (241, NpcKind::BloodFeeder, 36, 180, 36.0, 30.0),
+            (242, NpcKind::BloodJelly, 50, 392, 50.0, 56.0),
+            (251, NpcKind::Eyezor, 34, 144, 34.0, 48.0),
+            (252, NpcKind::Parrot, 44, 220, 44.0, 44.0),
+            (253, NpcKind::Reaper, 34, 234, 34.0, 78.0),
+            (254, NpcKind::ZombieMushroom, 42, 138, 42.0, 46.0),
+            (255, NpcKind::ZombieMushroomHat, 38, 156, 38.0, 52.0),
+            (256, NpcKind::FungoFish, 34, 172, 34.0, 43.0),
+            (257, NpcKind::AnomuraFungus, 54, 210, 54.0, 42.0),
+            (258, NpcKind::MushiLadybug, 46, 228, 46.0, 38.0),
+            (269, NpcKind::RustyArmoredBonesAxe, 46, 842, 46.0, 56.0),
+            (270, NpcKind::RustyArmoredBonesFlail, 46, 842, 46.0, 56.0),
+            (271, NpcKind::RustyArmoredBonesSword, 40, 872, 40.0, 58.0),
+            (272, NpcKind::RustyArmoredBonesSwordNoArmor, 46, 870, 46.0, 58.0),
+            (273, NpcKind::BlueArmoredBones, 40, 840, 40.0, 56.0),
+            (274, NpcKind::BlueArmoredBonesMace, 40, 872, 40.0, 58.0),
+            (275, NpcKind::BlueArmoredBonesNoPants, 46, 992, 46.0, 62.0),
+            (276, NpcKind::BlueArmoredBonesSword, 50, 840, 50.0, 56.0),
+            (277, NpcKind::HellArmoredBones, 50, 842, 50.0, 56.0),
+            (278, NpcKind::HellArmoredBonesSpikeShield, 46, 870, 46.0, 58.0),
+            (279, NpcKind::HellArmoredBonesMace, 52, 870, 52.0, 58.0),
+            (280, NpcKind::HellArmoredBonesSword, 44, 870, 44.0, 58.0),
+        ];
+        let mut lk = full_bestiary_lookups();
+        for &(net, _, w, h, _, _) in rows {
+            let slot = lk
+                .bestiary_sheet_index(net as u16)
+                .unwrap_or_else(|| panic!("net {net} has no sheet slot"));
+            lk.bestiary_npc_sheets[slot] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                plain_frame: (0, 0),
+            });
+        }
+        for &(net, kind, _, _, want_w, want_h) in rows {
+            let entry = crate::bestiary::BestiaryEntryDef {
+                credit_id: "",
+                net_id: net,
+                kind,
+                variant: None,
+                quick_unlock: false,
+                name: "",
+            };
+            let (_sheet_i, frame_h, w, h, tint) = portrait_data(&entry, &lk);
+            assert_eq!(
+                (frame_h, w, h),
+                (want_h, want_w, want_h),
+                "net {net} {kind:?} frame (SetFrameSize)"
+            );
+            assert!(tint.iter().all(|c| c.is_finite()));
+        }
     }
 
 
