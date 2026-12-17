@@ -950,6 +950,19 @@ pub(crate) fn default_materials() -> DefaultMaterials {
     DefaultMaterials
 }
 
+/// The tee-placement mouse world (`Player.cs:50303`: `Main.screenPosition +
+/// new Vector2(Main.mouseX, Main.mouseY)`), where `Main.mouseX/Y` come from
+/// `PlayerInput.SetZoom_MouseInWorld` (`GameInput/PlayerInput.cs:2563-2573`):
+/// `(int)(screen/2 + (origMouse - screen/2) / RenderZoom)` with
+/// `RenderZoom = ForcedMinimumZoom * zoom` (`Main.cs:61999`,
+/// [`crate::app::App::render_zoom`], the same factor `App::mouse_world`
+/// divides by). The `(int)` truncates toward zero in the zoom-space screen
+/// coordinates BEFORE the screen position is added (F444 c1937).
+pub(crate) fn tee_mouse_world(camera: Vec2, mouse_pos: Vec2, screen: Vec2, render_zoom: f32) -> Vec2 {
+    let zoom_space = screen * 0.5 + (mouse_pos - screen * 0.5) / render_zoom;
+    camera + Vec2::new(zoom_space.x as i32 as f32, zoom_space.y as i32 as f32)
+}
+
 /// The App-side tee placement — `Player.TryPlacingAGolfBallNearANearbyTee`
 /// with the player/inventory reads resolved (`Player.cs:49677-49737`):
 /// the reach region off the player's tile ranges, the preferred ball off
@@ -972,10 +985,8 @@ pub(crate) fn try_place_golf_ball_near_tee_app(app: &mut crate::app::App, place_
     let preferred = preferred_golf_ball_from_inventory(app.selected, &app.inventory, &p.equipped);
     let owner = app.local_id as u8;
     let (sw, sh) = app.screen_size();
-    let mouse_world = Vec2::new(
-        app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-        app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-    );
+    let screen = Vec2::new(sw, sh);
+    let mouse_world = tee_mouse_world(app.camera, app.mouse_pos, screen, app.render_zoom(screen));
     let placed = try_place_golf_ball_near_tee(
         &mut app.projectiles,
         &app.world,
@@ -1562,5 +1573,30 @@ mod tests {
         assert_eq!((text, cue, wire), (None, None, None), "the local-owner gate refuses");
         assert!(!other.active, "the unconditional kill");
         assert_eq!(score, 5, "another player's ball scores nothing");
+    }
+
+    /// F444 c1937 — `Player.cs:50303` + `PlayerInput.SetZoom_MouseInWorld`
+    /// (`GameInput/PlayerInput.cs:2563-2573`): the mouse world is
+    /// `screenPosition + (int)(screen/2 + (origMouse - screen/2) / RenderZoom)`
+    /// with `RenderZoom = ForcedMinimumZoom * zoom` (`Main.cs:61999`). The
+    /// old inline formula used the bare `app.zoom` and skipped the `(int)`.
+    #[test]
+    fn the_tee_mouse_world_uses_render_zoom_and_truncates() {
+        // 2560x1440: ForcedMinimumZoom = max(2560/1920, 1440/1200) = 4/3.
+        let rz = crate::app::App::forced_minimum_zoom((2560.0, 1440.0)) * 1.0;
+        assert!((rz - 4.0 / 3.0).abs() < 1e-6, "the floor factor");
+        let screen = Vec2::new(2560.0, 1440.0);
+        let camera = Vec2::new(100.0, 200.0);
+        // 100 px right/below the screen centre → 100 / (4/3) = 75 zoom-space.
+        let world = tee_mouse_world(camera, Vec2::new(1380.0, 820.0), screen, rz);
+        assert!((world.x - (100.0 + 1280.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
+        assert!((world.y - (200.0 + 720.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
+        // The old bare-zoom formula would have returned camera + (100, 100).
+        let old = Vec2::new(camera.x + (1380.0 - 1280.0) / 1.0, camera.y + (820.0 - 720.0) / 1.0);
+        assert_ne!(world, old);
+        // 1 px off-centre / (4/3) = 0.75 → the (int) truncation drops it
+        // before the screen position is added (`PlayerInput.cs:2572-2573`).
+        let world = tee_mouse_world(camera, Vec2::new(1281.0, 721.0), screen, rz);
+        assert_eq!(world, Vec2::new(100.0 + 1280.0, 200.0 + 720.0), "the (int) truncation");
     }
 }

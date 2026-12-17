@@ -414,19 +414,22 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
 ///   `NextVector2CircularEdge(3,3)` (1 float, `Utils.cs:1298-1301`) + the
 ///   radius `NextFloat` (1) + `NewDust`'s 6 internals = 8 draws, 24 total;
 /// * the friendly acquire (`:46319-46338`): the `CanBeChasedBy` validity
-///   drop + the `FindTargetWithLineOfSight(maxRange)` re-acquire, both
-///   stamping `netUpdate`;
-/// * the friendly homing (`:46347-46360`): an in-range NPC pins
-///   `timeLeft >= 10` and aims at its centre ×30; an out-of-range index
-///   spends one extra `timeLeft--`;
+///   drop (`Main.npc.IndexInRange` against the FIXED 201-slot `Main.npc`
+///   array, `Main.cs:1724`; an in-window slot the port's slice lacks is the
+///   default inactive NPC) + the `FindTargetWithLineOfSight(maxRange)`
+///   re-acquire, both stamping `netUpdate`;
+/// * the friendly homing (`:46347-46360`): an in-range NPC (same fixed
+///   201-slot bound) pins `timeLeft >= 10` and aims at its centre ×30 (an
+///   absent in-window slot is the default NPC centre (0,0)); an
+///   out-of-range index spends one extra `timeLeft--`;
 /// * the 931/1039 speed ramp (`:46366-46369`): ×Lerp(0.85, 1,
 ///   GetLerpValue(0, 90, timeLeft)).
 ///
 /// Movement is the dispatch's bounce step ([`fairy_weapon_bounce`],
-/// `HandleMovement` `:18609-18619`'s full-axis −1 reflection on the 4×4
-/// collision box, `GetCollisionParams` `:20037-20041`), NOT the hostile
-/// arm's free integrate. RNG: 24 draws on the 238-tick, ZERO otherwise
-/// (the acquire/homing/ramp roll nothing).
+/// `HandleMovement`'s generic `tileCollide` sweep + `:18609-18619`'s
+/// full-axis −1 reflection on the 4×4 collision box, `GetCollisionParams`
+/// `:20037-20041`), NOT the hostile arm's free integrate. RNG: 24 draws on
+/// the 238-tick, ZERO otherwise (the acquire/homing/ramp roll nothing).
 pub(crate) fn fairy_weapon_tick(
     p: &mut Projectile,
     who_am_i: usize,
@@ -495,7 +498,14 @@ pub(crate) fn fairy_weapon_tick(
     // `:46319-46338` — the friendly acquire (both weapon kinds are friendly).
     let mut num7 = p.ai[0] as i32; // `:46321`
     // `:46322-46327` — IndexInRange && !CanBeChasedBy → drop the target.
-    if num7 >= 0 && (num7 as usize) < npcs.len() && !chaseable(&npcs[num7 as usize]) {
+    // The C# bound is `Main.npc.IndexInRange` (`Utils.cs:2602`) over the
+    // FIXED 201-slot `Main.npc` array (`Main.cs:1724`, `MAIN_NPC_SLOTS`), NOT
+    // the port's populated slice: an in-window slot the slice lacks is the
+    // DEFAULT inactive NPC (`CanBeChasedBy` false), so the target drops.
+    if num7 >= 0
+        && (num7 as usize) < MAIN_NPC_SLOTS
+        && !npcs.get(num7 as usize).is_some_and(chaseable)
+    {
         num7 = -1;
         p.ai[0] = -1.0;
         p.net_update = true;
@@ -514,15 +524,19 @@ pub(crate) fn fairy_weapon_tick(
         let mut value3 = p.vel; // `:46342`
         // `:46343-46346` — the hostile arm: unreachable for the friendly
         // weapon kinds (`hostile = false`), kept out by construction.
-        // `:46347-46360` — the friendly homing.
-        if num9 >= 0 && (num9 as usize) < npcs.len() {
+        // `:46347-46360` — the friendly homing. IndexInRange is the FIXED
+        // 201-slot `Main.npc` bound: an in-window slot the slice lacks is the
+        // DEFAULT NPC (position Zero, size 0×0 → `Center` (0, 0)), so the
+        // life pin still runs and the aim is `DirectionTo((0,0)) * num4`.
+        if num9 >= 0 && (num9 as usize) < MAIN_NPC_SLOTS {
             // `:46351-46354` — pin the life at 10 while a target holds.
             if p.time_left < 10 {
                 p.time_left = 10;
             }
             // `:46355` — aim at the NPC centre ×num4.
             let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-            value3 = safe_normalize(npc_center(&npcs[num9 as usize]) - center) * num4;
+            let target_center = npcs.get(num9 as usize).map(npc_center).unwrap_or(Vec2::ZERO);
+            value3 = safe_normalize(target_center - center) * num4;
         } else {
             // `:46359` — no target: one extra life tick.
             p.time_left -= 1;
@@ -547,26 +561,175 @@ pub(crate) fn fairy_weapon_tick(
 /// (−1×lastVelocity), then `UpdatePosition` integrates (`:20445`). The
 /// collision box is the 4×4 centre inset (`GetCollisionParams`
 /// `:20037-20041`, resizeAnchor 0.5/0.5 → the box centres on the sprite).
-/// The port's probe is the per-axis destination-box stand-in the arrow
-/// arms use (`kill_step`'s shape) — the swept `TileCollision` span is the
-/// recorded approximation; the reflection + integrate order is verbatim.
+/// The tile pass is the C# generic `tileCollide` arm (`:17490-17910`,
+/// `correctSlopeCollision` false): `num2 = clamp(min(4,4),3,16) = 4`; a
+/// velocity longer than 4 sweeps in ≤4-px `Collision.TileCollision` steps
+/// along the safe-normalised direction (the initial full-velocity probe
+/// zeroes the direction's Y when its Y is 0, `:17728-17735`), with
+/// `Collision.SlopeCollision` after every step and again after the
+/// accumulated velocity (`:17759-17861`); a shorter velocity runs one
+/// `TileCollision` + `SlopeCollision` (`:17865-17907`). `flag` (any
+/// slope/velocity change, `:17912-17915`) gates the `if (flag)` chain whose
+/// 931/1039 arm reflects the blocked axes (`:18609-18619`). `UpdatePosition`
+/// then adds the resolved velocity (`:20445`).
 pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
-    let cx = p.pos.x + p.w * 0.5;
-    let cy = p.pos.y + p.h * 0.5;
-    let (bx, by) = (cx - 2.0, cy - 2.0);
     let last = p.vel;
-    let hit_x = crate::player::collides_rect(world, bx + p.vel.x, by, 4.0, 4.0);
-    let hit_y = crate::player::collides_rect(world, bx, by + p.vel.y, 4.0, 4.0);
-    // `:18611-18618` — reflect each blocked axis (the C# tests
-    // `velocity.X != lastVelocity.X` after TileCollision zeroed the axis).
-    if hit_x {
-        p.vel.x = -last.x;
+    let mut position = p.pos;
+    let mut velocity = p.vel;
+    let center = Vec2::new(position.x + p.w * 0.5, position.y + p.h * 0.5);
+    let mut vector = Vec2::new(center.x - 2.0, center.y - 2.0);
+    let w = 4.0f32;
+    let h = 4.0f32;
+    let mut flag = false;
+    let num2 = 4.0f32;
+    if velocity.length() > num2 {
+        // `:17728-17735` — the full-velocity probe + the sweep direction.
+        let probe = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+            true,
+        );
+        let len = velocity.length();
+        let mut dir = velocity / len;
+        if probe.vel[1] == 0.0 {
+            dir.y = 0.0;
+        }
+        // `:17741-17809` — the swept loop.
+        let mut num3 = len;
+        let num4 = num2;
+        let mut zero = Vec2::ZERO;
+        let mut steps = 0;
+        while num3 > 0.0 {
+            steps += 1;
+            if steps > 300 {
+                break;
+            }
+            let mut num6 = num3;
+            if num6 > num4 {
+                num6 = num4;
+            }
+            num3 -= num6;
+            let step = dir * num6;
+            // `:17756-17758` — TileCollision on the 4×4 box.
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [step.x, step.y],
+                w,
+                h,
+                true,
+                true,
+            );
+            let resolved = Vec2::new(tc.vel[0], tc.vel[1]);
+            vector += resolved;
+            velocity = resolved;
+            // `:17761-17800` — the non-137 SlopeCollision arm.
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            let offset = position - vector;
+            let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            if new_vector.x != vector.x
+                || new_vector.y != vector.y
+                || new_vel.x != velocity.x
+                || new_vel.y != velocity.y
+            {
+                flag = true;
+            }
+            vector = new_vector;
+            position = vector + offset;
+            velocity = new_vel;
+            zero += velocity;
+        }
+        // `:17810-17818` — the accumulated velocity + the epsilon snap.
+        velocity = zero;
+        if (velocity.x - last.x).abs() < 0.0001 {
+            velocity.x = last.x;
+        }
+        if (velocity.y - last.y).abs() < 0.0001 {
+            velocity.y = last.y;
+        }
+        // `:17819-17861` — the final SlopeCollision.
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
+    } else {
+        // `:17865-17907` — the short-velocity branch.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+            true,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
     }
-    if hit_y {
-        p.vel.y = -last.y;
+    // `:17912-17915` — the post-collision velocity mismatch flag.
+    if velocity != last {
+        flag = true;
     }
-    // `UpdatePosition` (`:20445`) — the free integrate of the resolved vel.
-    p.pos += p.vel;
+    // `:18609-18619` — the 931/1039 arm inside `if (flag)`: reflect each
+    // blocked axis at −1×last.
+    if flag {
+        if velocity.x != last.x {
+            velocity.x = last.x * -1.0;
+        }
+        if velocity.y != last.y {
+            velocity.y = last.y * -1.0;
+        }
+    }
+    // `UpdatePosition` (`:20445`) — the resolved velocity integrates.
+    p.pos = position + velocity;
+    p.vel = velocity;
 }
 
 /// `AI_179_FairyQueenLance` (`Projectile.cs:45829-45853`) — the ethereal
@@ -1222,10 +1385,14 @@ mod tests {
 
     /// The bounce (`:18609-18619`): a blocked axis reflects at −1×last and
     /// the position integrates the resolved velocity; open air integrates
-    /// straight. The collision box is the 4×4 centre inset (`:20037`).
+    /// straight. The collision box is the 4×4 centre inset (`:20037`);
+    /// `HandleMovement`'s generic tileCollide arm sweeps in ≤4-px
+    /// `TileCollision` steps (`:17728-17861`) / a single step for short
+    /// velocities (`:17865-17907`) with `SlopeCollision` after each, then
+    /// `UpdatePosition` integrates (`:20445`).
     #[test]
     fn w4_d18_the_bounce_reflects_the_blocked_axis() {
-        // Open air: straight integrate.
+        // Open air: straight integrate (the 5.83 speed takes the sweep).
         let w = open_world();
         let mut p = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p.pos = Vec2::new(480.0, 320.0);
@@ -1234,17 +1401,74 @@ mod tests {
         assert_eq!(p.pos, Vec2::new(485.0, 317.0));
         assert_eq!(p.vel, Vec2::new(5.0, -3.0));
         // A solid tile to the right: the X axis reflects, Y keeps.
+        // The 4×4 box is (491,333)-(495,337) — clear of tile (31,20)
+        // = px (496..512, 320..336) — moving +5 the sweep resolves it to the
+        // 1-px wall contact (`:17756-17809`), `last != velocity` sets `flag`
+        // (`:17912-17915`), the 931/1039 arm reflects (`:18612-18613`) and
+        // `UpdatePosition` adds the reflected velocity (`:20445`).
         let mut w2 = open_world();
-        // The 4×4 box centre is (495, 335); place a solid at tile (31, 20)
-        // = px (496..512, 320..336) so the +X destination box overlaps it.
         let i = w2.index(31, 20);
         w2.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w2.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p2 = weapon(CONSTELLATION_STAR);
-        p2.pos = Vec2::new(480.0, 320.0);
+        p2.pos = Vec2::new(478.0, 320.0);
         p2.vel = Vec2::new(5.0, 0.0);
         fairy_weapon_bounce(&mut p2, &w2);
         assert_eq!(p2.vel.x, -5.0, "the X reflection (`:18613`)");
-        assert_eq!(p2.pos.x, 475.0, "integrate the reflected velocity");
+        assert_eq!(p2.pos, Vec2::new(473.0, 320.0), "integrate the reflected velocity (`:20445`)");
+        // The short-velocity branch (`:17865`): |v| = 2 ≤ 4 runs one
+        // TileCollision (resolved X 1.0 at the wall), reflects to −2 and
+        // integrates from the pre-move position.
+        let mut p3 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
+        p3.pos = Vec2::new(478.0, 320.0);
+        p3.vel = Vec2::new(2.0, 0.0);
+        fairy_weapon_bounce(&mut p3, &w2);
+        assert_eq!(p3.vel.x, -2.0, "the short-velocity reflection");
+        assert_eq!(p3.pos, Vec2::new(476.0, 320.0), "no post-reflect sweep overshoot");
+    }
+
+    /// F444 c1930 finding 3 — `Main.npc.IndexInRange` (`:46322`/`:46347`) is
+    /// the fixed 201-slot `Main.npc` array (`Main.cs:1724`), not the port's
+    /// populated slice: an in-window slot the slice lacks is the DEFAULT
+    /// inactive NPC (`CanBeChasedBy` false), so the acquire drops
+    /// the target and re-acquires instead of keeping it; index 201 is the
+    /// out-of-range sentinel.
+    #[test]
+    fn w4_d18_the_friendly_aim_bounds_use_the_fixed_201_npc_slots() {
+        let w = open_world();
+        // Acquire: ai[0] = 5 is in-window (5 < 201) but the slice has only
+        // two slots → the default NPC is not chaseable → drop + re-acquire.
+        let mut p = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
+        p.time_left = 200; // > 180: the swirl phase, no homing
+        p.ai[0] = 5.0;
+        let mut dead = target_at(600.0, 335.0);
+        dead.hp = 0;
+        let npcs = [dead, target_at(700.0, 335.0)];
+        let mut rng = RecordRng::default();
+        fairy_weapon_tick(&mut p, 0, &w, &npcs, &[], &mut rng);
+        assert_eq!(p.ai[0], 1.0, "the absent in-window slot drops and re-acquires");
+        assert!(p.net_update);
+        // Same in-window absent slot with nothing chaseable in the slice:
+        // the drop sets ai[0] = -1 (the old slice-length bound kept 5).
+        let mut p2 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
+        p2.time_left = 200;
+        p2.ai[0] = 5.0;
+        let mut rng2 = RecordRng::default();
+        fairy_weapon_tick(&mut p2, 0, &w, &[], &[], &mut rng2);
+        assert_eq!(p2.ai[0], -1.0, "the drop is -1 (`:46324-46325`)");
+        assert!(p2.net_update);
+        // Out of range (201 ≥ the 201 slots): IndexInRange false → the
+        // acquire does NOT touch ai[0]; the homing `else` spends one
+        // timeLeft tick and the 931/1039 ramp applies to the kept velocity.
+        let mut p3 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
+        p3.vel = Vec2::new(10.0, 0.0);
+        p3.time_left = 100;
+        p3.ai[0] = 201.0;
+        let npcs2 = [target_at(960.0, 315.0)];
+        fairy_weapon_tick(&mut p3, 0, &w, &npcs2, &[], &mut rng2);
+        assert_eq!(p3.ai[0], 201.0, "out-of-range index is left alone");
+        assert_eq!(p3.time_left, 99, "out-of-range index: the extra life tick");
+        let ramp = lerp(0.85, 1.0, get_lerp_value(0.0, 90.0, 100.0));
+        assert!((p3.vel.x - 10.0 * ramp).abs() < 1e-4, "velocity kept, ramp applied");
     }
 }

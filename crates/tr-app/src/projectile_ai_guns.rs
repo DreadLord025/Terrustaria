@@ -47,10 +47,26 @@
 //! `projectile_gun_splash.rs` with the bodies — residual 8.)
 //!
 //! Movement: the rows keep `tileCollide = true`; `HandleMovement`'s
-//! generic arm collides through the 1×1 `GetCollisionParams` box and the
-//! blocked move falls to `position += velocity; Kill()` (`:19851-19852`).
-//! The port's stand-in is the destination-box probe on that 1×1 box (the
-//! `kill_step` shape, the swept-span deviation documented there).
+//! generic arm (`Projectile.cs:17490-17910`, `19869-19873`, `20439-20446`)
+//! collides through the 1×1 `GetCollisionParams` box (`:19892-19896`,
+//! `:20037-20041`) — the swept `TileCollision` pass (`num2 = 3`, ≤3-px
+//! steps) / single short step, `SlopeCollision` after each, the `flag`
+//! fallback `position += velocity; Kill()` and `UpdatePosition`
+//! (`position += velocity`). The pre-F444 destination-box probe (raw
+//! `pos += vel` with no blocked-axis resolution) was replaced by that
+//! shape (F444 c1939).
+//!
+//! F444 c1938: `Kill()` runs `Kill_Inner`'s 358/406/1042 arm INLINE
+//! (`velocity = oldVelocity * 0.2f`, `:75480`/`:75523`/`:75564`) at every
+//! Kill site — the scale death (`:29372`), the NPC scan (`:29417`), the
+//! player scan (`:29430`) and the liquid walk (`:29457`/`:29489`/`:29521`)
+//! — so the remaining arm (gravity `:29539-29543`, the dust bodies
+//! `:29544-29716`, and the movement) reads the 0.2× velocity, as in the C#.
+//! The pool's post-step gun-splash hook (`projectile.rs`, frozen) still
+//! snapshots the post-move `p.pos` and emits the Kill dust after the arm
+//! (F444 c1939 open cross-file part: the hook must snapshot the death-time
+//! `pos` and emit before the arm's dust bodies); the scale-death latch is
+//! restored at exit so the hook's `base * 0.2` lands on the C# value.
 //!
 //! Deliberate skips (ANALYSIS): the `NetMessage.SendData(66)`-
 //! shaped MP tails, `ApplyBuffTo`'s `trap && deadMansSweater` halving
@@ -85,7 +101,25 @@ fn rects_intersect(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32
     bx < ax + aw && ax < bx + bw && by < ay + ah && ay < by + bh
 }
 
-/// `AI()`'s aiStyle-60 arm (`Projectile.cs:28994-29309`). Returns the
+/// `Kill()`'s `!active` head + `Kill_Inner`'s 358/406/1042 arm
+/// (`Projectile.cs:71769-71772`, `:75480`/`:75523`/`:75564`):
+/// `if (!active) return; ... velocity = oldVelocity * 0.2f; timeLeft = 0;
+/// active = false;`. `base` is the C# `oldVelocity` for this Kill (the
+/// style-60 arm never rewrites `velocity` before a non-scale Kill, so the
+/// incoming `p.vel` is the sub-step-start capture; the scale death passes
+/// its own ×5 latch). Applied INLINE (F444 c1938) so the rest of the arm —
+/// gravity (`:29539-29543`), the dust bodies (`:29544-29716`) and the
+/// movement — reads the 0.2× velocity, as the C# does after `Kill()`.
+fn gun_kill(p: &mut Projectile, base: Vec2) {
+    if !p.active {
+        return;
+    }
+    p.vel = base * 0.2;
+    p.time_left = 0;
+    p.active = false;
+}
+
+/// `AI()`'s aiStyle-60 arm (`Projectile.cs:29365-29722`). Returns the
 /// campfire-validate mismatch kills the slime walk produced (the pool
 /// drains them into item spawns). `old_velocity` is NOT read here — the
 /// death kick writes `velocity` itself and the death hook distinguishes
@@ -101,13 +135,22 @@ pub(crate) fn gun_stream_dust(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Vec<tr_core::edit::ObjectDrop> {
     let mut drops = Vec::new();
-    // `:28996-29002` — the scale decay; at <= 0 the ×5 kick, the
-    // oldVelocity latch (the death hook reads the kicked velocity through
-    // the scale marker) and the Kill. NO return — the armed block below
-    // still runs on the dead slot.
+    // `:29367-29373` — the scale decay; at <= 0 the ×5 kick, the
+    // oldVelocity latch (the pool's post-step death hook reads the kicked
+    // value through the `scale <= 0` marker) and the Kill. NO return — the
+    // armed block below still runs on the dead slot.
+    let mut scale_kick: Option<Vec2> = None;
     p.scale -= 0.015;
     if p.scale <= 0.0 {
-        p.vel *= 5.0;
+        // `:29370-29372` — `velocity *= 5; oldVelocity = velocity; Kill();`.
+        // F444 c1938: `Kill_Inner`'s type arm (`:75480`/`:75523`/`:75564`)
+        // writes `velocity = oldVelocity * 0.2f` IMMEDIATELY, so the arm's
+        // gravity/dust/movement read `(5·v)·0.2` (the pre-kick velocity),
+        // not the 5× kick. The kicked latch is kept for the pool hook's
+        // `scale <= 0` marker and restored at exit.
+        let kicked = p.vel * 5.0;
+        scale_kick = Some(kicked);
+        p.vel = kicked * 0.2;
         p.active = false;
         p.time_left = 0;
     }
@@ -132,10 +175,14 @@ pub(crate) fn gun_stream_dust(
                     && rects_intersect(p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, n.size().0, n.size().1)
                 {
                     // flag24 is false for all three kinds — the
-                    // ShimmerTownTransform gate (`:29033`) is dead.
+                    // ShimmerTownTransform gate (`:29033` in the older
+                    // numbering; `:29409-29412` here) is dead.
                     n.buffs.add_buff(buff, duration);
-                    p.active = false;
-                    p.time_left = 0;
+                    // `:29417` — `Kill()` runs inside the loop for EVERY
+                    // intersecting NPC; the `!active` head makes the
+                    // repeats no-ops.
+                    let base = p.vel;
+                    gun_kill(p, base);
                 }
             }
             // `:29044-29054` — the player scan (the 358/406 only): the
@@ -153,8 +200,9 @@ pub(crate) fn gun_stream_dust(
                         )
                     {
                         pl.buffs.add_buff(buff, duration);
-                        p.active = false;
-                        p.time_left = 0;
+                        // `:29430` — `ApplyBuffTo` then `Kill()`.
+                        let base = p.vel;
+                        gun_kill(p, base);
                     }
                 }
             }
@@ -180,8 +228,9 @@ pub(crate) fn gun_stream_dust(
                     let (liquid, active, kind, frame_y) = (t.liquid, t.active(), t.kind, t.frame_y);
                     if liquid > 0 {
                         if bottom > (ty * 16 + (256 - liquid as i32) / 32 * 2) as f32 {
-                            p.active = false;
-                            p.time_left = 0;
+                            // `:29457`/`:29489`/`:29521` — the liquid Kill.
+                            let base = p.vel;
+                            gun_kill(p, base);
                         }
                     } else if active {
                         match buff {
@@ -275,18 +324,182 @@ pub(crate) fn gun_stream_dust(
         // `:29305-29308` — the pre-arm counter.
         p.ai[0] += 1.0;
     }
-    // HandleMovement (`:17015`): the 1×1 centre-box probe
-    // (`GetCollisionParams`, `:19872-19876`), the blocked move's
-    // `position += velocity; Kill()` (`:19851-19852`). Runs on the dead
-    // slot too (the `!active` return sits after, `:17027`).
-    let cx = p.pos.x + p.w * 0.5 - 0.5;
-    let cy = p.pos.y + p.h * 0.5 - 0.5;
-    let hit_x = crate::player::collides_rect(world, cx + p.vel.x, cy, 1.0, 1.0);
-    let hit_y = crate::player::collides_rect(world, cx, cy + p.vel.y, 1.0, 1.0);
-    p.pos += p.vel;
-    if hit_x || hit_y {
-        p.active = false;
-        p.time_left = 0;
+    // `HandleMovement` (`Projectile.cs:17483-19885`) — the aiStyle-60
+    // `tileCollide` arm with the 1×1 centre box (`GetCollisionParams`
+    // `:19892-19896`, `:20037-20041`): `num2 = clamp(min(1,1),3,16) = 3`,
+    // the swept `TileCollision` pass / single short step, `SlopeCollision`
+    // after each, the `flag` fallback `position += velocity; Kill()`
+    // (`:19869-19873`) and `UpdatePosition` (`:20439-20446`). Runs on the
+    // dead slot too (the `!active` return sits after, `:17037`); the
+    // fallback's `Kill()` is a no-op once an AI-time Kill already ran.
+    // F444 c1939: the fallback previously added the RAW velocity and never
+    // zeroed the blocked axis; the TileCollision resolution now clamps the
+    // move before `position += velocity` and the Kill writes
+    // `oldVelocity * 0.2f` (`last * 0.2`, `Kill_Inner` `:75480`).
+    let last = p.vel;
+    let mut position = p.pos;
+    let mut velocity = p.vel;
+    let mut vector = Vec2::new(position.x + p.w * 0.5 - 0.5, position.y + p.h * 0.5 - 0.5);
+    let w = 1.0f32;
+    let h = 1.0f32;
+    let num2 = 3.0f32;
+    let mut flag = false;
+    if velocity.length() > num2 {
+        // `:17728-17735` — the full-velocity probe + sweep direction.
+        let probe = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+            true,
+        );
+        let len = velocity.length();
+        let mut dir = velocity / len;
+        if probe.vel[1] == 0.0 {
+            dir.y = 0.0;
+        }
+        // `:17741-17809` — the swept loop (≤3-px steps).
+        let mut num3 = len;
+        let num4 = num2;
+        let mut zero = Vec2::ZERO;
+        let mut steps = 0;
+        while num3 > 0.0 {
+            steps += 1;
+            if steps > 300 {
+                break;
+            }
+            let mut num6 = num3;
+            if num6 > num4 {
+                num6 = num4;
+            }
+            num3 -= num6;
+            let step = dir * num6;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [step.x, step.y],
+                w,
+                h,
+                true,
+                true,
+            );
+            let resolved = Vec2::new(tc.vel[0], tc.vel[1]);
+            vector += resolved;
+            velocity = resolved;
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            let offset = position - vector;
+            let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            if new_vector.x != vector.x
+                || new_vector.y != vector.y
+                || new_vel.x != velocity.x
+                || new_vel.y != velocity.y
+            {
+                flag = true;
+            }
+            vector = new_vector;
+            position = vector + offset;
+            velocity = new_vel;
+            zero += velocity;
+        }
+        // `:17810-17818` — the accumulated velocity + the epsilon snap.
+        velocity = zero;
+        if (velocity.x - last.x).abs() < 0.0001 {
+            velocity.x = last.x;
+        }
+        if (velocity.y - last.y).abs() < 0.0001 {
+            velocity.y = last.y;
+        }
+        // `:17819-17861` — the final SlopeCollision.
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
+    } else {
+        // `:17865-17907` — the short-velocity branch.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+            true,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
+    }
+    // `:17912-17915` — the post-collision velocity mismatch flag.
+    if velocity != last {
+        flag = true;
+    }
+    // `:18609` chain → the aiStyle-60 fallback `else` (`:19869-19873`):
+    // `position += velocity; Kill();`. `Kill_Inner` reads the sub-step-start
+    // `oldVelocity` (`last`), not the collision-resolved `velocity`.
+    if flag {
+        position += velocity;
+        // `Kill_Inner` rewrites `velocity = oldVelocity * 0.2f` only when
+        // the slot was still active; on an AI-time Kill the `!active` head
+        // makes `Kill()` a no-op and the collision-resolved velocity stands.
+        p.vel = velocity;
+        gun_kill(p, last);
+    } else {
+        p.vel = velocity;
+    }
+    // `UpdatePosition` (`:20445`) — `position += velocity` with the
+    // post-Kill velocity (0.2×oldVelocity after a fresh Kill).
+    p.pos = position + p.vel;
+    // The pool's post-step gun-splash hook (`projectile.rs`, frozen):
+    // `base = if p.scale <= 0 { p.vel } else { old_velocity }; p.vel =
+    // base * 0.2`. On the scale death it expects the ×5-kicked latch, so
+    // restore it here; the hook turns it back into the C# `Kill_Inner`
+    // velocity `(5·v)·0.2`.
+    if let Some(kicked) = scale_kick {
+        p.vel = kicked;
     }
     drops
 }
@@ -397,7 +610,10 @@ mod tests {
     #[test]
     fn w4_d6_the_scale_decays_and_the_death_kicks_the_velocity_x5() {
         // `:28996-29002`: 1.0 − 0.015 per sub-step; at <= 0 the ×5 kick
-        // and the kill. 67 sub-steps land 1.0 − 67·0.015 = −0.005.
+        // and the kill (`Kill_Inner` rewrites velocity = oldVelocity·0.2
+        // inline; the ×5 kick survives only as the pool hook's `scale <= 0`
+        // marker, which `gun_stream_dust` restores at exit). 67 sub-steps
+        // land 1.0 − 67·0.015 = −0.005.
         let mut w = world();
         let mut rng = CensusRng { ranges: Vec::new() };
         let mut p = proj(WATER_GUN);
@@ -409,9 +625,54 @@ mod tests {
         let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
         assert!(!p.active, "the 67th decay crosses zero");
         assert!(p.scale <= 0.0);
-        assert_eq!(p.vel.x, 10.0, "the ×5 death kick");
+        assert_eq!(p.vel.x, 10.0, "the ×5 hook marker (2·5)");
         // The pre-arm counter ran 4 ticks then the accumulator took over.
         assert_eq!(p.ai[0], 4.0, "ai[0]++ while <= 3, then += ai[1] = 0");
+    }
+
+    /// F444 c1938 — `Kill_Inner`'s `velocity = oldVelocity * 0.2f`
+    /// (`Projectile.cs:75480`) runs inline at the NPC-contact Kill
+    /// (`:29417`) BEFORE gravity (`:29539-29543`), the dust bodies and
+    /// `HandleMovement`/`UpdatePosition`: the blob moves 0.4 px, not 2.
+    #[test]
+    fn w4_d6_the_contact_kill_rewrites_velocity_inline() {
+        let mut w = world();
+        let mut rng = CensusRng { ranges: Vec::new() };
+        let mut p = proj(WATER_GUN);
+        p.ai[0] = 4.0;
+        p.ai[1] = 30.0; // ai[0] += 30 → 34 > 30: gravity +0.1 after the Kill
+        p.vel = Vec2::new(2.0, 0.0);
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, p.pos.x, p.pos.y, 1, 0.0);
+        n.max_hp = 40;
+        n.hp = 40;
+        let mut npcs = vec![n];
+        let _ = gun_stream(&mut p, &mut w, &mut npcs, None, 0, &mut rng);
+        assert!(!p.active, "the contact kill");
+        assert!((p.vel.x - 0.4).abs() < 1e-6, "2 · 0.2 (`:75480`)");
+        assert!((p.vel.y - 0.1).abs() < 1e-6, "gravity runs on the 0.2× velocity");
+        assert!((p.pos.x - 1600.4).abs() < 1e-4, "movement integrates 0.4, not 2.0");
+        assert!((p.pos.y - 800.1).abs() < 1e-4, "movement integrates the +0.1 gravity");
+    }
+
+    /// F444 c1938 — the scale death's `velocity *= 5; oldVelocity = velocity;
+    /// Kill()` (`:29370-29372`) is followed inline by `Kill_Inner`'s
+    /// `velocity = oldVelocity * 0.2f` (`:75480`): the rest of the arm moves
+    /// the blob by the pre-kick velocity (`(2·5)·0.2 = 2`), not the 5× kick.
+    #[test]
+    fn w4_d6_the_scale_death_rewrites_velocity_before_the_arm_continues() {
+        let mut w = world();
+        let mut rng = CensusRng { ranges: Vec::new() };
+        let mut p = proj(WATER_GUN);
+        p.ai[0] = 4.0;
+        p.ai[1] = 30.0; // gravity +0.1 after the rewrite
+        p.scale = 0.01; // 0.01 − 0.015 ≤ 0 on this tick
+        p.vel = Vec2::new(2.0, 0.0);
+        let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
+        assert!(!p.active);
+        assert!(p.scale <= 0.0);
+        assert!((p.pos.x - 1602.0).abs() < 1e-4, "moved by (2·5)·0.2 = 2, not the 5× kick");
+        assert!((p.pos.y - 800.1).abs() < 1e-4, "gravity on the post-Kill velocity");
+        assert!((p.vel.x - 10.0).abs() < 1e-5, "the hook's scale-death ×5 marker");
     }
 
     #[test]
@@ -584,22 +845,41 @@ mod tests {
 
     #[test]
     fn w4_d6_the_1x1_collision_probe_kills_on_contact() {
-        // `GetCollisionParams` (`:19872-19876`): the 1×1 centre box. A
-        // solid tile the centre crosses kills; the 18×18 box's edges
-        // alone do not.
+        // `GetCollisionParams` (`:19892-19896`): the 1×1 centre box. The
+        // open-air move integrates (UpdatePosition, `:20445`); a wall tile
+        // at the box's leading edge stops it via TileCollision, sets `flag`
+        // (`:17912-17915`), the fallback runs `position += velocity; Kill()`
+        // (`:19869-19873`) — `Kill()` → `velocity = oldVelocity * 0.2f`
+        // (`:75480`) — and `UpdatePosition` adds the post-Kill velocity.
         let mut w = world();
         let mut rng = CensusRng { ranges: Vec::new() };
         let mut p = proj(WATER_GUN);
         p.vel = Vec2::new(2.0, 0.0);
-        // The centre sits at pos + 9 − 0.5; one step of +2 keeps it in
-        // open air — no kill.
+        // Open air: no collision, the box moves +2.
         let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
         assert!(p.active);
-        // A solid exactly where the centre lands next.
-        let cx = (p.pos.x + p.w * 0.5 - 0.5 + p.vel.x) as i32 / 16;
-        let cy = (p.pos.y + p.h * 0.5 - 0.5) as i32 / 16;
-        put(&mut w, cx, cy, 1, 0, 0);
+        assert_eq!(p.pos.x, 1602.0, "open-air UpdatePosition move");
+        // Place the 1×1 box (x 1614..1615, y 808.5..809.5) so the +2 move
+        // hits tile (101,50) (px x 1616..1632, y 800..816) at its left edge:
+        // TileCollision resolves X to 1.0 (`:2418`), not the raw 2.0.
+        p.pos = Vec2::new(1605.5, 800.0);
+        put(&mut w, 101, 50, 1, 0, 0);
         let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
-        assert!(!p.active, "the 1×1 probe hits");
+        assert!(!p.active, "the 1×1 box hits the wall");
+        assert!((p.vel.x - 0.4).abs() < 1e-6, "Kill sets oldVelocity·0.2 = 0.4");
+        assert_eq!(p.vel.y, 0.0);
+        // position += resolved 1.0 (flag fallback) then += 0.4 (UpdatePosition).
+        assert!((p.pos.x - 1606.9).abs() < 1e-4, "resolved 1.0 + post-Kill 0.4");
+        assert_eq!(p.pos.y, 800.0);
+        // An embedded box (the old test's shape) does NOT collide in the C#
+        // TileCollision (`:2388-2456` has no branch for an interior box) —
+        // the faithful port leaves it moving.
+        let mut w2 = world();
+        let mut p2 = proj(WATER_GUN);
+        p2.vel = Vec2::new(2.0, 0.0);
+        put(&mut w2, 100, 50, 1, 0, 0); // the box centre is inside tile (100,50)
+        let _ = gun_stream(&mut p2, &mut w2, &mut [], None, 0, &mut rng);
+        assert!(p2.active, "an interior start is not a collision (C# branch chain)");
+        assert_eq!(p2.pos.x, 1602.0);
     }
 }
