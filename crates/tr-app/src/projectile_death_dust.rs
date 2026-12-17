@@ -496,11 +496,14 @@ pub(crate) struct DeathSnapshot {
     pub h: i32,
     pub vel: Vec2,
     pub scale: f32,
-    /// `base.oldVelocity` — the 93/323-family death arms read it. The port's
-    /// pool latches `old_velocity` per sub-step; the snapshot takes the slot's
-    /// current velocity as the stand-in (the resting kinds' `oldVelocity ==
-    /// velocity` at death, the special-bullets note). Kinds that need the true
-    /// last-sub-step velocity are deferred to a later commit.
+    /// `base.oldVelocity` — the 93/323-family death arms read it. The C#
+    /// latches `oldVelocity = velocity` at the START of every sub-step
+    /// (`Projectile.cs:16776`). The port's pool holds that value in the
+    /// update loop's local `old_velocity` (`projectile.rs:40341/40361`),
+    /// not on the slot: the snapshot still takes the slot's current
+    /// velocity as the stand-in (a08-023); threading the local through the
+    /// `DeathSnapshot::of` call at `projectile.rs:47198` is a cross-file
+    /// edit (see the report, PARTIAL).
     pub old_vel: Vec2,
     /// `base.ai[1]` — the 346/335/589 colour/type picks read it.
     pub ai1: f32,
@@ -513,9 +516,10 @@ pub(crate) struct DeathSnapshot {
     /// `base.alpha` — the 206 death gate reads it (`alpha < 255`).
     pub alpha: i32,
     /// `base.oldPosition` — the 132/156/343 trail-position arms read it. The
-    /// port's pool latches `old_position` per sub-step; the snapshot takes the
-    /// slot's current position as the stand-in (the resting kinds' oldPosition
-    /// == position at death). Kinds needing the true latch are deferred.
+    /// C# latches `oldPosition = position` after the AI and before
+    /// `HandleMovement` every sub-step (`Projectile.cs:17023`); the pool
+    /// stamps the same latch on the slot (`projectile.rs:46941`) and the
+    /// snapshot reads it here (a08-023).
     pub old_pos: Vec2,
     /// `base.localAI[1]` — the 985 Terraspark death gate reads it
     /// (`localAI[1] != 1f` suppresses the fan).
@@ -571,7 +575,7 @@ impl DeathSnapshot {
             rot: p.rot,
             direction: p.direction,
             alpha: p.alpha,
-            old_pos: p.pos,
+            old_pos: p.old_position,
             local_ai1: p.local_ai[1],
             apprentice_t3: false,
             max_updates: (p.extra_updates + 1) as f32,
@@ -1902,21 +1906,23 @@ fn death_bursts(
                 num += 0.25;
             }
         }
-        // `:70996-71041` — the 985 Terraspark fan (gated localAI[1] != 1):
+        // `:72159-72216` — the 985 Terraspark fan (gated localAI[1] != 1):
         // THREE passes (20/10/10) of dust-107 NewDustPerfect. Per dust:
         // NextFloatDirection → num26 = 1−|dir|, angle = rot + dir×(π/2)×0.9,
         // position = Center + angle.ToRotationVector2()×Remap(NextFloat,0,1,
         // rmin,rmax)×scale − rot.ToRotationVector2()×pull×70×scale; a
         // DISCARDED colour NextFloat; vel = baseVel.RotatedBy(dir×π/4)×0.2×
         // NextFloat, alpha 100 scale 1.4×num26; position −= vel×NextFloat×3;
-        // scale ×= 1−pull. Pass 1 pull=NextFloat rmin/rmax 60/85; pass 2
-        // pull=0.2+NextFloat×0.25 70/85; pass 3 pull=0.5+NextFloat×0.25
-        // 60/75.
+        // scale ×= 1−num. Pass 1 (`:72171-72180`): num=NextFloat, pull=num,
+        // rmin/rmax 60/85; pass 2 (`:72188-72197`): num=NextFloat×0.25,
+        // pull=0.2+num, 70/85; pass 3 (`:72205-72214`): num=NextFloat×0.25,
+        // pull=0.5+num, 60/75 — the SCALE always multiplies by `1 − num`, never
+        // `1 − pull` (a08-050).
         985 => {
             if s.local_ai1 != 1.0 {
                 let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
                 let rot_vec = rotation_vector(s.rot);
-                for (count, rmin, rmax, pull_base, pull_mul) in [
+                for (count, rmin, rmax, pull_base, raw_mul) in [
                     (20, 60.0f32, 85.0f32, 0.0f32, 1.0f32),
                     (10, 70.0, 85.0, 0.2, 0.25),
                     (10, 60.0, 75.0, 0.5, 0.25),
@@ -1926,11 +1932,8 @@ fn death_bursts(
                         let num26 = 1.0 - dir.abs();
                         let angle = s.rot + dir * (std::f32::consts::FRAC_PI_2) * 0.9;
                         let radius = remap_f32(rng.next_float(), 0.0, 1.0, rmin, rmax);
-                        let pull = if pull_base == 0.0 && pull_mul == 1.0 {
-                            rng.next_float()
-                        } else {
-                            pull_base + rng.next_float() * pull_mul
-                        };
+                        let num = rng.next_float() * raw_mul;
+                        let pull = pull_base + num;
                         let mut pos = center + rotation_vector(angle) * radius * s.scale;
                         pos -= rot_vec * pull * 70.0 * s.scale;
                         let _ = rng.next_float(); // the discarded colour lerp
@@ -1938,7 +1941,7 @@ fn death_bursts(
                         let idx = dust.new_dust_perfect(rng, ctx, world, pos, 107, Some(vel), 100, Color::default(), 1.4 * num26);
                         let d = dust.slot_mut(idx);
                         d.position -= d.velocity * rng.next_float() * 3.0;
-                        d.scale *= 1.0 - pull;
+                        d.scale *= 1.0 - num;
                     }
                 }
             }
@@ -2701,17 +2704,19 @@ fn death_bursts(
         521 => {
             crystal_spark_burst(s, dust, rng, ctx, world, 20, 254, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
         }
-        // `:73338-73371` — the 459/709: scale >= 1 → resize 144×144 centred
-        // + counts 7/30/2 gores (else 3/10/0, the ORIGINAL box). 3-or-7×
-        // dust-31 alpha 100 scale 1.5 (gravity ON) + 10-or-30× dust-226
-        // alpha 0 scale 1.5 noGravity vel×1, each position = Center +
-        // (w/2,0).RotatedBy(τ×NextDouble)×NextDouble (the integer w/2);
-        // the gore census count 0-or-2. The 709's owner-gated 1110 pull
-        // (`:73372-73388`) is unported, but its `timeLeft = 30 * Next(2, 6)`
-        // draw (`:73386`) is still consumed.
+        // `:74727-74781` — the 459/709: scale >= 1 → resize 144×144 centred
+        // + 7/30 dust (else 3/10 on the ORIGINAL box). 3-or-7× dust-31 alpha
+        // 100 scale 1.5 (gravity ON) + 10-or-30× dust-226 alpha 0 scale 1.5
+        // noGravity vel×1, each position = Center +
+        // (w/2,0).RotatedBy(τ×NextDouble)×NextDouble (the integer w/2).
+        // The 0-or-2 gores (`:74755-74762`) are `gore_death_arms`'s
+        // CHARGED_BLASTER_ORB | 709 row (`kill_row_gores(2)`), and the 709's
+        // owner-gated 1110 block (`:74763-74781`) is `sky_dragons_fury_kill`'s
+        // (`projectile.rs:39840` carries the `timeLeft = 30 * Next(2, 6)`
+        // draw) — this arm owns the dust loops only (a08-046).
         459 | 709 => {
             let big = s.scale >= 1.0;
-            let (n31, n226, ngore) = if big { (7, 30, 2) } else { (3, 10, 0) };
+            let (n31, n226) = if big { (7, 30) } else { (3, 10) };
             let (pos, w, h, center) = if big {
                 let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
                 (center - Vec2::splat(72.0), 144, 144, center)
@@ -2729,13 +2734,6 @@ fn death_bursts(
                 d.position = double_angle_ring_pos(rng, center, radius);
                 d.no_gravity = true;
                 d.velocity *= 1.0;
-            }
-            // MERGER DROP (346 s2c hunk 22): the 459 gores are g16's
-            // CHARGED_BLASTER_ORB row (scale>=1 count 2) - live body carries
-            // the draws; the 709 is UNROWED in g16, its census stays.
-            if s.kind == 709 {
-                gore_census(rng, ngore, false, false);
-                let _ = rng.next_range(2, 6); // `:73386` — the 1110's 30 * Next(2,6)
             }
         }
         // `:73431-73441` — the 639 moonlord arrow: Next(5,10)× dust-220
@@ -2950,13 +2948,15 @@ fn death_bursts(
                 }
             }
         }
-        // `:74204-74235` — the 589: colour Red / ai1==1 Green / ==2 Purple
+        // `:75681-75709` — the 589: colour Red / ai1==1 Green / ==2 Purple
         // / ==3 Gold / ==4 White, A=100; 30× dust-11 colour defaults vel×=
         // 1+NextFloat; the first 10 noGravity vel×0.5.
+        // (`:75687` `newColor7 = Color.Green` is XNA `(0, 128, 0, 255)`,
+        // not the byte-saturated `(0, 255, 0)`; a08-028.)
         589 => {
             // The C# compares ai[1] == 1f etc. EXACTLY (float equality).
             let mut color = if s.ai1 == 1.0 {
-                Color::new(0, 255, 0, 255)
+                Color::new(0, 128, 0, 255)
             } else if s.ai1 == 2.0 {
                 Color::new(128, 0, 128, 255)
             } else if s.ai1 == 3.0 {
@@ -3627,14 +3627,13 @@ fn death_bursts(
                 d.velocity *= 3.0;
             }
         }
-        // `:76096-76118` — the 712: Next(6,12)× dust-15 at Center 0×0 alpha
+        // `:77726-77754` — the 712: Next(6,12)× dust-15 at Center 0×0 alpha
         // 100 defaults, vel×1.6 Y−− += −baseVel×(NextFloat×2−1)×0.5, scale
         // 1 fadeIn 1.5 noGravity colour (255,255,255,0)×0.3, vel×0.7,
-        // position += vel×5; then 3 gore-Direct 1008 rows (the
-        // NextFloatDirection scale + the kicks, vel×4 body skipped).
-        // NOTE: g16's `kill712_gores` exists for this same site but is not in
-        // `gore_death_arms`; this inline census MUST drop once that is wired
-        // (otherwise the 3 gore rows double-feed ×3).
+        // position += vel×5. The 3 gore-Direct 1008 rows (`:77748-77753`)
+        // are `gore_death_arms`'s `kill712_gores` (projectile.rs:37868-37874)
+        // — live body carries the `NextFloatDirection` + kicks; no census
+        // here (a08-032).
         712 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let count = rng.next_range(6, 12);
@@ -3651,11 +3650,6 @@ fn death_bursts(
                 d.color = Color::new(m[0], m[1], m[2], m[3]);
                 d.velocity *= 0.7;
                 d.position += d.velocity * 5.0;
-            }
-            for _ in 0..3 {
-                let _ = rng.next_float_direction(); // the gore scale
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
             }
         }
         // `:71099-71108` — the 962: 20× dust-16 Perfect at Center +
@@ -3697,22 +3691,17 @@ fn death_bursts(
                 let _ = rng.next_range(-20, 21);
             }
         }
-        // `:76866-76889` — the 1023 Dead Cells barrel: resize 192×192
-        // centred; 8 gore-Direct rows (the Circular(192,192)×0.125 position
-        // — two NextFloat — the 61+Next(3) type, the kicks, the NextFloat
-        // velocity scale); then 40× dust-31 Direct at the resized box,
-        // vel = DirectionTo(own pos).SafeNormalize(Zero)×NextFloat×8. The
-        // ParticleOrchestrator + Damage are unported state.
+        // `:78571-78594` — the 1023 Dead Cells barrel: resize 192×192
+        // centred; then 40× dust-31 Direct at the resized box,
+        // vel = DirectionTo(own pos).SafeNormalize(Zero)×NextFloat×8. The 8
+        // gore-Direct rows (`:78584-78588`: the Circular(192,192)×0.125
+        // position, the 61+Next(3) type, the kicks, the NextFloat velocity)
+        // are `gore_death_arms`'s `barrel_gores` (projectile.rs:37900-37907,
+        // which applies the 192 resize first) — no census here. The
+        // ParticleOrchestrator + Damage are unported state (a08-032).
         1023 => {
             let center = resize_center(s);
             let pos = center - Vec2::splat(96.0);
-            for _ in 0..8 {
-                let _ = next_vector2_circular(rng, 192.0, 192.0);
-                let _ = rng.next_max(3);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-                let _ = rng.next_float();
-            }
             for _ in 0..40 {
                 let idx = dust.new_dust_direct(rng, ctx, world, pos, 192, 192, 31, 0.0, 0.0, 0, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
@@ -3720,11 +3709,13 @@ fn death_bursts(
                 d.velocity = dir * rng.next_float() * 8.0;
             }
         }
-        // `:76890-76943` — the 312: resize 22×22 centred BEFORE the dust;
+        // `:78596-78655` — the 312: resize 22×22 centred BEFORE the dust;
         // 30× dust-31 alpha 100 scale 1.5 vel×1.4; 20 PAIRS dust-6 alpha
-        // 100 (scale 3.5 noGravity vel×7, then scale 1.5 vel×3 GRAVITY);
-        // 2×4 corner gores Next(61,64) + kicks. The 128-resize + Damage
-        // AFTER stay unported.
+        // 100 (scale 3.5 noGravity vel×7, then scale 1.5 vel×3 GRAVITY).
+        // The 2×4 corner gores (`:78621-78648`) are `gore_death_arms`'s
+        // `kill312_gores` (projectile.rs:37914-37921, 22 resize first;
+        // scale-then-signs order) — no census here. The 128-resize +
+        // Damage AFTER stay unported (a08-032).
         312 => {
             let center = resize_center(s);
             let pos = center - Vec2::splat(11.0);
@@ -3739,11 +3730,6 @@ fn death_bursts(
                 d.velocity *= 7.0;
                 let idx = dust.new_dust(rng, ctx, world, pos, 22, 22, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 3.0;
-            }
-            for _ in 0..8 {
-                let _ = rng.next_range(61, 64);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
             }
         }
         // `:77193-77208` — the 936: 20 PAIRS dust-4 alpha 150, each a
@@ -3947,9 +3933,10 @@ fn death_bursts(
         }
         // `:75975-75999` — the 284 PartyBullet: 10× confetti dust
         // Next(139,143) speed −vel×0.3 scale 1.2 + the X/Y nudge ladder +
-        // scale×=1+Next(−30,31)×0.01; 5 gore rows Next(276,283) + the
-        // ladder (scale×=1+Next(−20,21)×0.01). The whole arm was a
-        // documented skip (no state) — reclaimed here.
+        // scale×=1+Next(−30,31)×0.01. The 5-gore confetti row
+        // (`:77611-77623`) is `gore_death_arms`'s `kill284_confetti`
+        // (projectile.rs:37850-37856: type Next(276,283) + the ladder) —
+        // live body carries the draws; no census here (a08-032).
         284 => {
             for _ in 0..10 {
                 let dust_type = rng.next_range(139, 143);
@@ -3963,31 +3950,14 @@ fn death_bursts(
                 d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
                 d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
             }
-            // `:77611-77623` — the 5-gore confetti row: per gore the type
-            // `Next(276,283)`, the `NewGore` kicks `Next(10,31)` Y /
-            // `Next(-20,21)` X (`Gore.cs:1401-1402`), the 2 add + 2 mul
-            // `Next(-50,51)` ladder, the `Next(-20,21)` scale and the two
-            // `Next(-50,51)` nudges = 10 draws/gore, draws-only census (the
-            // gore BODIES stay g16's `kill284_confetti`). If those bodies get
-            // wired into `gore_death_arms`, delete this census with them.
-            for _ in 0..5 {
-                let _ = rng.next_range(276, 283);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-                let _ = rng.next_range(-50, 51);
-                let _ = rng.next_range(-50, 51);
-                let _ = rng.next_range(-50, 51);
-                let _ = rng.next_range(-50, 51);
-                let _ = rng.next_range(-20, 21);
-                let _ = rng.next_range(-50, 51);
-                let _ = rng.next_range(-50, 51);
-            }
         }
         // `:76000-76018` — the 286 ExplodingBullet: 7× dust-31 alpha 100
         // scale 1.5; 3 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3,
-        // then scale 1.5 vel×2 GRAVITY); ONE gore at pos−(10,10)
-        // Next(61,64) + kicks + the Next(−10,11)×0.05 nudges. The AoE
-        // Damage is `exploding_bullet_burst`'s; the dust reclaimed.
+        // then scale 1.5 vel×2 GRAVITY). The ONE gore at pos−(10,10)
+        // (`:77642-77646`: Next(61,64) + kicks + the Next(−10,11)×0.05
+        // nudges) is `gore_death_arms`'s `kill286_gore`
+        // (projectile.rs:37859-37865) — no census here. The AoE Damage is
+        // `exploding_bullet_burst`'s (a08-032).
         286 => {
             for _ in 0..7 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -4000,23 +3970,14 @@ fn death_bursts(
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 2.0;
             }
-            // `:77642` — the ONE gore at pos−(10,10): type `Next(61,64)`, the
-            // `NewGore` kicks `Next(10,31)` Y / `Next(-20,21)` X
-            // (`Gore.cs:1401-1402`), then the two `Next(-10,11)` nudges.
-            // Draws-only census; the body stays g16's `kill286_gore` (delete
-            // this census if that body gets wired into `gore_death_arms`).
-            let _ = rng.next_range(61, 64);
-            let _ = rng.next_range(10, 31);
-            let _ = rng.next_range(-20, 21);
-            let _ = rng.next_range(-10, 11);
-            let _ = rng.next_range(-10, 11);
         }
         // `:76308-76330` — the 41 Hellfire: 10× dust-31 alpha 100 scale
         // 1.5; 5 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then
-        // scale 1.5 vel×2 GRAVITY); 2 gores Next(61,64) + kicks + the
-        // Next(−10,11)×0.1 nudges. The resize + Damage is
-        // `hellfire_kill_resize`'s; the dust/gore reclaimed (the module's
-        // documented skip).
+        // scale 1.5 vel×2 GRAVITY). The TWO gores (`:77976-77985`:
+        // Next(61,64) + kicks + the Next(−10,11)×0.1 nudges) are
+        // `gore_death_arms`'s `kill41_gores` (projectile.rs:37877-37883) —
+        // no census here. The resize + Damage is `hellfire_kill_resize`'s;
+        // the dust reclaimed (a08-032).
         41 => {
             for _ in 0..10 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -4028,19 +3989,6 @@ fn death_bursts(
                 d.velocity *= 3.0;
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 2.0;
-            }
-            // `:77976` — the TWO gores at `position`: per gore type
-            // `Next(61,64)`, the `NewGore` kicks `Next(10,31)` Y /
-            // `Next(-20,21)` X (`Gore.cs:1401-1402`), then the two
-            // `Next(-10,11)` nudges (5 draws/gore). Draws-only census; the
-            // bodies stay g16's `kill41_gores` (delete this census if those
-            // bodies get wired into `gore_death_arms`).
-            for _ in 0..2 {
-                let _ = rng.next_range(61, 64);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-                let _ = rng.next_range(-10, 11);
-                let _ = rng.next_range(-10, 11);
             }
         }
         // `:75684-75712` — the 955: the 12 sparkle ring WITHOUT the
@@ -4100,11 +4048,14 @@ fn death_bursts(
                 c.scale *= 0.3;
             }
         }
-        // `:76944-76963` — the 246 molotov: 10× dust-31 alpha 100 scale
+        // `:78657-78680` — the 246 molotov: 10× dust-31 alpha 100 scale
         // 1.5 vel×0.9; 5 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3,
-        // then scale 1.5 vel×2 GRAVITY); ONE gore Next(61,64) + kicks + the
-        // Next(−1,2) X/Y nudges. The 150-resize + Damage + the owner-gated
-        // 249 spawn burst (`:76973-76985`) stay unported / the spawn lane's.
+        // then scale 1.5 vel×2 GRAVITY). The ONE gore (`:78676-78680`:
+        // Next(61,64) + kicks + the Next(−1,2) X/Y nudges) is
+        // `child_spawn_kill`'s `projectile_gore_l::kill246_gore`
+        // (projectile.rs:36281-36291) — no census here. The 150-resize +
+        // Damage + the owner-gated 249 spawn burst (`:78681-78706`) stay
+        // unported / the spawn lane's (a08-033).
         246 => {
             for _ in 0..10 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -4118,16 +4069,14 @@ fn death_bursts(
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 2.0;
             }
-            let _ = rng.next_range(61, 64);
-            let _ = rng.next_range(10, 31);
-            let _ = rng.next_range(-20, 21);
-            let _ = rng.next_range(-1, 2);
-            let _ = rng.next_range(-1, 2);
         }
-        // `:76987-77006` — the 249 greek fire: 7× dust-31 alpha 100 scale
+        // `:78708-78740` — the 249 greek fire: 7× dust-31 alpha 100 scale
         // 1.5 vel×0.8; 2 PAIRS dust-6 alpha 100 (scale 2.5 noGravity
-        // vel×2.5, then scale 1.5 vel×1.5 GRAVITY); ONE gore Next(61,64) +
-        // kicks + the Next(−1,2) nudges. The 100-resize + Damage unported.
+        // vel×2.5, then scale 1.5 vel×1.5 GRAVITY). The ONE gore
+        // (`:78727-78731`: Next(61,64) + kicks + the Next(−1,2) nudges) is
+        // `child_spawn_kill`'s `projectile_gore_l::kill249_gore`
+        // (projectile.rs:36359-36368) — no census here. The 100-resize +
+        // Damage unported (a08-033).
         249 => {
             for _ in 0..7 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -4141,11 +4090,6 @@ fn death_bursts(
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 1.5;
             }
-            let _ = rng.next_range(61, 64);
-            let _ = rng.next_range(10, 31);
-            let _ = rng.next_range(-20, 21);
-            let _ = rng.next_range(-1, 2);
-            let _ = rng.next_range(-1, 2);
         }
         // `:72333-72379` — the 931/1039 fairy-queen/constellation trail:
         // colour GetFairyQueenWeaponsColor (931) / GetConstellationColor
@@ -5374,6 +5318,19 @@ mod tests {
         (k - q).abs() < 0.02 && (-20.0..=20.0).contains(&q)
     }
 
+    /// a08-023: the snapshot's `old_pos` reads the slot's per-sub-step
+    /// `old_position` latch (`Projectile.cs:17023`, `projectile.rs:46941`),
+    /// not the live post-move `pos`.
+    #[test]
+    fn w4_g65_the_death_snapshot_reads_the_old_position_latch() {
+        let mut p = Projectile::default();
+        p.pos = Vec2::new(120.0, 80.0);
+        p.old_position = Vec2::new(116.0, 82.0);
+        let s = DeathSnapshot::of(&p);
+        assert_eq!(s.pos, Vec2::new(120.0, 80.0));
+        assert_eq!(s.old_pos, Vec2::new(116.0, 82.0));
+    }
+
     /// The plain bursts spawn the C# count of the right dust type at the
     /// corpse position, and the 31/42/39/71/179/40/109 arms carry the
     /// velocity ×0.6 write. With a fresh pool every spawn takes a real slot
@@ -6231,6 +6188,48 @@ mod tests {
         assert!(dust2.slots().iter().all(|d| !d.active));
     }
 
+    /// The 985 fan's pull terms (`Projectile.cs:72171-72180`,
+    /// `:72188-72197`, `:72205-72214`): each pass draws `num = NextFloat ×
+    /// mul`, shifts the position by `base + num` and scales by `1 - num`
+    /// (pass 2 base 0.2/mul 0.25, pass 3 base 0.5/mul 0.25) — the drain must
+    /// match this dust-only replay (a08-050).
+    #[test]
+    fn w4_g65_the_985_pull_scale_uses_the_raw_num() {
+        let w = world();
+        let c = ctx();
+        let s = snap(985);
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        drain(&[s], &mut dust, &mut rng, &c, &w);
+        let mut ref_dust = DustPool::new();
+        let mut ref_rng = UnifiedRandom::new(7);
+        let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+        let rot_vec = rotation_vector(s.rot);
+        for (count, rmin, rmax, pull_base, raw_mul) in [
+            (20, 60.0f32, 85.0f32, 0.0f32, 1.0f32),
+            (10, 70.0, 85.0, 0.2, 0.25),
+            (10, 60.0, 75.0, 0.5, 0.25),
+        ] {
+            for _ in 0..count {
+                let dir = ref_rng.next_float_direction();
+                let num26 = 1.0 - dir.abs();
+                let angle = s.rot + dir * (std::f32::consts::FRAC_PI_2) * 0.9;
+                let radius = remap_f32(ref_rng.next_float(), 0.0, 1.0, rmin, rmax);
+                let num = ref_rng.next_float() * raw_mul;
+                let mut pos = center + rotation_vector(angle) * radius * s.scale;
+                pos -= rot_vec * (pull_base + num) * 70.0 * s.scale;
+                let _ = ref_rng.next_float();
+                let vel = rotated_by(s.vel, dir * (std::f32::consts::FRAC_PI_4)) * 0.2 * ref_rng.next_float();
+                let idx = ref_dust.new_dust_perfect(&mut ref_rng, &c, &w, pos, 107, Some(vel), 100, Color::default(), 1.4 * num26);
+                let d = ref_dust.slot_mut(idx);
+                d.position -= d.velocity * ref_rng.next_float() * 3.0;
+                d.scale *= 1.0 - num;
+            }
+        }
+        assert_eq!(rng, ref_rng);
+        assert_eq!(dust.slots(), ref_dust.slots());
+    }
+
     /// The 710 ballista burst: 2 dust-31 alpha 100 (gravity ON) + 10
     /// dust-6 + 5 dust-31 alpha 0 (all noGravity), every dust inside the
     /// resized 40×40 box centred on the corpse centre.
@@ -6717,6 +6716,30 @@ mod tests {
         }
     }
 
+    /// The 459/709 arms run the same dust ring and nothing else: the 0-or-2
+    /// gores (`Projectile.cs:74755-74762`) are `gore_death_arms`'s
+    /// `kill_row_gores` and the 709's `30 * Next(2, 6)` (`:74777`) is
+    /// `sky_dragons_fury_kill`'s (`projectile.rs:39840`), so both kinds must
+    /// leave the same stream and dust (a08-046).
+    #[test]
+    fn w4_g65_the_459_709_gores_and_timeleft_belong_to_the_gore_lane() {
+        let w = world();
+        for scale in [0.5f32, 1.0] {
+            let mut s459 = snap(459);
+            s459.scale = scale;
+            let mut s709 = snap(709);
+            s709.scale = scale;
+            let mut d459 = DustPool::new();
+            let mut r459 = UnifiedRandom::new(7);
+            drain(&[s459], &mut d459, &mut r459, &ctx(), &w);
+            let mut d709 = DustPool::new();
+            let mut r709 = UnifiedRandom::new(7);
+            drain(&[s709], &mut d709, &mut r709, &ctx(), &w);
+            assert_eq!(r459, r709, "scale {scale}: no gore/Next(2,6) draws in the 709 arm");
+            assert_eq!(d459.slots(), d709.slots(), "scale {scale}");
+        }
+    }
+
     /// The 639/640 moonlord arrow: Next(5,10) dust-220, noGravity scale
     /// 0.5, each position the midpoint of its spawn and the centre.
     #[test]
@@ -6881,6 +6904,14 @@ mod tests {
         assert!(active.iter().all(|d| d.dust_type == 11 && d.color == Color::new(255, 215, 0, 100)));
         assert!(active[..10].iter().all(|d| d.no_gravity));
         assert!(active[10..].iter().all(|d| !d.no_gravity));
+        // `:75685-75688` — ai1 == 1 is XNA `Color.Green` = (0, 128, 0, 255),
+        // A=100 (not the byte-saturated (0, 255, 0)).
+        let mut s = snap(589);
+        s.ai1 = 1.0;
+        let mut dust = DustPool::new();
+        drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert!(active.iter().all(|d| d.color == Color::new(0, 128, 0, 100)));
         // The exact-equality gate: ai1 = 1.5 keeps Red.
         let mut s = snap(589);
         s.ai1 = 1.5;
@@ -7360,8 +7391,8 @@ mod tests {
         }
     }
 
-    /// The 712/962: Next(6,12) dust-15 / 20 dust-16; the 712 gore census
-    /// rides the stream (determinism).
+    /// The 712/962: Next(6,12) dust-15 / 20 dust-16; determinism over the
+    /// dust-only 712 arm (the 3 gores are `gore_death_arms`'s `kill712_gores`).
     #[test]
     fn w4_g65_the_712_962_bursts() {
         let w = world();
@@ -7404,8 +7435,9 @@ mod tests {
         }
     }
 
-    /// The 1023/312: 40 dust-31 / 30 dust-31 + 40 dust-6 = 70; the gore
-    /// censuses ride the stream (determinism).
+    /// The 1023/312: 40 dust-31 / 30 dust-31 + 40 dust-6 = 70; determinism
+    /// over the dust-only arms (the gores are `gore_death_arms`'s
+    /// `barrel_gores` / `kill312_gores`).
     #[test]
     fn w4_g65_the_1023_312_bursts() {
         let w = world();
@@ -7587,6 +7619,56 @@ mod tests {
         assert_eq!(active.iter().filter(|d| d.dust_type == 278).count(), 12);
     }
 
+    /// The 284/286/41 bullet arms no longer census their gores
+    /// (`Projectile.cs:77611-77623`, `:77642-77646`, `:77976-77985` — the
+    /// bodies are `gore_death_arms`'s `kill284_confetti`, `kill286_gore`,
+    /// `kill41_gores`): the stream must match a dust-only replay (a08-032).
+    #[test]
+    fn w4_g65_the_284_286_41_drain_spends_only_the_dust_internals() {
+        let w = world();
+        let c = ctx();
+        for kind in [284u16, 286, 41] {
+            let s = snap(kind);
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(7);
+            drain(&[s], &mut dust, &mut rng, &c, &w);
+            let mut ref_dust = DustPool::new();
+            let mut ref_rng = UnifiedRandom::new(7);
+            match kind {
+                284 => {
+                    for _ in 0..10 {
+                        let dust_type = ref_rng.next_range(139, 143);
+                        let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, dust_type, -s.vel.x * 0.3, -s.vel.y * 0.3, 0, Color::default(), 1.2);
+                        let d = ref_dust.slot_mut(idx);
+                        d.velocity.x += ref_rng.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.y += ref_rng.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.x *= 1.0 + ref_rng.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.y *= 1.0 + ref_rng.next_range(-50, 51) as f32 * 0.01;
+                        d.velocity.x += ref_rng.next_range(-50, 51) as f32 * 0.05;
+                        d.velocity.y += ref_rng.next_range(-50, 51) as f32 * 0.05;
+                        d.scale *= 1.0 + ref_rng.next_range(-30, 31) as f32 * 0.01;
+                    }
+                }
+                _ => {
+                    let (n31, pairs) = if kind == 286 { (7usize, 3usize) } else { (10, 5) };
+                    for _ in 0..n31 {
+                        ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
+                    }
+                    for _ in 0..pairs {
+                        let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 2.5);
+                        let d = ref_dust.slot_mut(idx);
+                        d.no_gravity = true;
+                        d.velocity *= 3.0;
+                        let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
+                        ref_dust.slot_mut(idx).velocity *= 2.0;
+                    }
+                }
+            }
+            assert_eq!(rng, ref_rng, "kind {kind}: the arm spends only the dust internals");
+            assert_eq!(dust.slots(), ref_dust.slots(), "kind {kind}");
+        }
+    }
+
     /// The 1116: 4 dust-306 + 4 clones = 8; the clones White scale×0.3.
     #[test]
     fn w4_g65_the_1116_burst() {
@@ -7599,22 +7681,59 @@ mod tests {
         assert_eq!(active.iter().filter(|d| d.color == Color::WHITE).count(), 4);
     }
 
-    /// The 246/249: 10 + 10 = 20 / 7 + 4 = 11 dust; the gore census rides
-    /// the stream (determinism).
+    /// The 246/249: 10 + 10 = 20 / 7 + 4 = 11 dust. The gores live in
+    /// `child_spawn_kill` (`projectile_gore_l::kill246_gore` / `kill249_gore`,
+    /// `Projectile.cs:78676-78680` / `:78727-78731`), so the drain spends ONLY
+    /// the dust internals — the stream must match a dust-only replay (a08-033).
     #[test]
     fn w4_g65_the_246_249_bursts() {
         let w = world();
+        let c = ctx();
         for (kind, count, thirtyones) in [(246u16, 20, 10), (249, 11, 7)] {
+            let s = snap(kind);
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
-            drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
+            drain(&[s], &mut dust, &mut rng, &c, &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
             assert_eq!(active.len(), count, "kind {kind}");
             assert_eq!(active.iter().filter(|d| d.dust_type == 31).count(), thirtyones);
             let mut dust2 = DustPool::new();
             let mut rng2 = UnifiedRandom::new(7);
-            drain(&[snap(kind)], &mut dust2, &mut rng2, &ctx(), &w);
+            drain(&[s], &mut dust2, &mut rng2, &c, &w);
             assert_eq!(rng, rng2);
+            // Dust-only replay: the 5 gore draws (`Next(61,64)`, the two
+            // NewGore kicks, the two `Next(-1,2)` nudges) are not taken here.
+            let mut ref_dust = DustPool::new();
+            let mut ref_rng = UnifiedRandom::new(7);
+            if kind == 246 {
+                for _ in 0..10 {
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
+                    ref_dust.slot_mut(idx).velocity *= 0.9;
+                }
+                for _ in 0..5 {
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 2.5);
+                    let d = ref_dust.slot_mut(idx);
+                    d.no_gravity = true;
+                    d.velocity *= 3.0;
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
+                    ref_dust.slot_mut(idx).velocity *= 2.0;
+                }
+            } else {
+                for _ in 0..7 {
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 31, 0.0, 0.0, 100, Color::default(), 1.5);
+                    ref_dust.slot_mut(idx).velocity *= 0.8;
+                }
+                for _ in 0..2 {
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 2.5);
+                    let d = ref_dust.slot_mut(idx);
+                    d.no_gravity = true;
+                    d.velocity *= 2.5;
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
+                    ref_dust.slot_mut(idx).velocity *= 1.5;
+                }
+            }
+            assert_eq!(rng, ref_rng, "kind {kind}: the arm spends only the dust internals");
+            assert_eq!(dust.slots(), ref_dust.slots(), "kind {kind}");
         }
     }
 
