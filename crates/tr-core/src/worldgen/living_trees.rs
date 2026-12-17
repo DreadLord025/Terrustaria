@@ -629,8 +629,9 @@ fn grow_living_tree_ctx(
     // abort past `maxTilesY - 30`, then walk up through the solid) and the
     // normal ground gates are skipped; otherwise `SolidTile(i, j + 1)` and
     // the occupied-anchor rejection apply. The ground whitelist `{0, 2, 1, 40}`
-    // or `TileID.Sets.Ore` runs only when neither `errorWorld` nor skyblock is
-    // set (`:28295`).
+    // or `TileID.Sets.Ore`, the not-the-bees 60/59 arm and the
+    // not-the-bees + tenth-anniversary admission (`:28295-28305`) run only
+    // when neither `errorWorld` nor skyblock is set.
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
     let error_world = world
         .micro_seeds
@@ -656,10 +657,28 @@ fn grow_living_tree_ctx(
         }
     }
     let ground_kind = world.tile(i, j + 1).map_or(0, |t| t.kind);
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    // `WorldGen.cs:28295-28305`: the base whitelist `{0, 2, 1, 40}` or
+    // `TileID.Sets.Ore`; `notTheBees` adds the jungle ground kinds 60/59; a
+    // guard hit is otherwise refused unless `notTheBees &&
+    // tenthAnniversaryWorldGen && !drunkWorldGen`, which admits every ground
+    // except the tree family 191/192/383/384.
     let ground_ok = matches!(ground_kind, 0 | 2 | 1 | 40)
-        || crate::tiledata::SET_ORE.has(ground_kind);
+        || crate::tiledata::SET_ORE.has(ground_kind)
+        || (not_the_bees && matches!(ground_kind, 60 | 59));
     if !error_world && !skyblock && !ground_ok {
-        return false;
+        if !not_the_bees || !tenth || drunk {
+            return false;
+        }
+        if matches!(ground_kind, 191 | 192 | 383 | 384) {
+            return false;
+        }
     }
     if j < 150 && !skyblock {
         return false;
@@ -1347,6 +1366,7 @@ fn make_passage(
         .seeds
         .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
     if extra_living {
         // `WorldGen.cs:28878`: `float num7 = Main.maxTilesY / 1200;` — the
         // `int` division truncates BEFORE widening (medium 1800 -> 1, not 1.5).
@@ -1378,20 +1398,33 @@ fn make_passage(
     }
     let mut dungeon_seen = false;
     while num6 > 0 {
-        // `WorldGen.cs:28917`: the Underworld stop draws `Next(15, 31)` on
-        // EVERY row.
-        if num4 > world.height - 200 + rng.range(15, 31) {
-            num6 = 0;
-        }
-        // `WorldGen.cs:28921-28925`: the extraLivingTrees passage abort when the
-        // passage centre comes within 120 px of `GenVars.shimmerPosition`.
-        if extra_living {
-            if let Some((shimmer_x, shimmer_y)) = shimmer_position {
-                let dx = ((minl + minr) / 2 - shimmer_x) as f64;
-                let dy = (num4 - shimmer_y) as f64;
-                if (dx * dx + dy * dy).sqrt() < 120.0 {
-                    num5 = 0;
-                    num6 = 0;
+        // `WorldGen.cs:29203-29225`: the skyblock arm resets the countdown
+        // while the passage stays above the last 20 rows and stops past them;
+        // the Underworld stop and the shimmer abort live in the else arm only.
+        if skyblock {
+            if num4 < world.height - 20 {
+                num6 = 100;
+                num5 = 100;
+            } else {
+                num6 = 0;
+                num5 = 0;
+            }
+        } else {
+            // `WorldGen.cs:28917`: the Underworld stop draws `Next(15, 31)` on
+            // EVERY row.
+            if num4 > world.height - 200 + rng.range(15, 31) {
+                num6 = 0;
+            }
+            // `WorldGen.cs:28921-28925`: the extraLivingTrees passage abort when
+            // the passage centre comes within 120 px of `GenVars.shimmerPosition`.
+            if extra_living {
+                if let Some((shimmer_x, shimmer_y)) = shimmer_position {
+                    let dx = ((minl + minr) / 2 - shimmer_x) as f64;
+                    let dy = (num4 - shimmer_y) as f64;
+                    if (dx * dx + dy * dy).sqrt() < 120.0 {
+                        num5 = 0;
+                        num6 = 0;
+                    }
                 }
             }
         }
@@ -2838,5 +2871,109 @@ mod tests {
                 "seed {seed}: the room ledger (dir {dir}, chairs {chairs})"
             );
         }
+    }
+
+    /// `WorldGen.cs:28295-28305`: the ground whitelist's not-the-bees /
+    /// tenth-anniversary arms. A 60 jungle-grass floor is refused on a classic
+    /// world (drawing nothing), admitted by `notTheBees`; a non-whitelisted
+    /// floor (53 sand) is admitted only by `notTheBees && tenthAnniversary &&
+    /// !drunk`, and the tree family 191 stays refused by the inner arm.
+    #[test]
+    fn ground_whitelist_accepts_not_the_bees_and_tenth_anniversary_arms() {
+        let ground = |kind: u16| {
+            let mut w = grassland(300, 1200);
+            for x in 0..300 {
+                let i = w.index(x, 200);
+                w.tiles[i].kind = kind;
+            }
+            w
+        };
+        let not_bees = crate::seeds::SeedFlags::NOT_THE_BEES;
+        let tenth = crate::seeds::SeedFlags::TENTH_ANNIVERSARY;
+        let drunk_flag = crate::seeds::SeedFlags::DRUNK;
+
+        // 60 / 59: the notTheBees arm.
+        for kind in [60u16, 59] {
+            let mut classic = ground(kind);
+            let mut rng = Rng(1);
+            assert!(
+                !grow_living_tree(&mut classic, &mut rng, 150, 199, false, None),
+                "classic refuses ground {kind}"
+            );
+            assert_eq!(
+                rng.0,
+                Rng(1).0,
+                "the classic ground gate on {kind} draws nothing"
+            );
+            let mut bees = ground(kind);
+            bees.seeds |= not_bees;
+            assert!(
+                grow_living_tree(&mut bees, &mut Rng(1), 150, 199, false, None),
+                "notTheBees admits ground {kind}"
+            );
+        }
+
+        // The inner guard: 53 sand is rejected unless bees + tenth + !drunk.
+        let mut bees_only = ground(53);
+        bees_only.seeds |= not_bees;
+        assert!(!grow_living_tree(&mut bees_only, &mut Rng(1), 150, 199, false, None));
+        let mut bees_tenth = ground(53);
+        bees_tenth.seeds |= not_bees | tenth;
+        assert!(
+            grow_living_tree(&mut bees_tenth, &mut Rng(1), 150, 199, false, None),
+            "notTheBees + tenthAnniversary admits the 53 sand ground"
+        );
+        let mut drunk = ground(53);
+        drunk.seeds |= not_bees | tenth | drunk_flag;
+        assert!(
+            !grow_living_tree(&mut drunk, &mut Rng(1), 150, 199, false, None),
+            "drunkWorldGen closes the tenth-anniversary arm"
+        );
+
+        // 191 living wood is refused by the inner 191/192/383/384 check.
+        let mut wood = ground(TILE_LIVING_WOOD);
+        wood.seeds |= not_bees | tenth;
+        assert!(!grow_living_tree(&mut wood, &mut Rng(1), 150, 199, false, None));
+    }
+
+    /// `WorldGen.cs:29203-29215`: the skyblock arm of
+    /// `GrowLivingTree_MakePassage` keeps the passage descending (resetting
+    /// `num6 = 100; num5 = 100` every row) while above `height - 20`, and
+    /// stops past it; the classic arm stops at the Underworld line
+    /// (`height - 200 + Next(15, 31)`).
+    #[test]
+    fn make_passage_keeps_the_skyblock_descent_arm() {
+        let build = |skyblock: bool| {
+            let mut w = World::new("lt".into(), 80, 400);
+            w.world_surface = 140.0;
+            for y in 0..400 {
+                for x in 0..80 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+                }
+            }
+            if skyblock {
+                w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+            }
+            make_passage(&mut w, &mut Rng(7), 150, 2, 38, 42, false, None, None, None);
+            w
+        };
+        let classic = build(false);
+        let sky = build(true);
+        // Classic stop: 400 - 200 + Next(15, 31) = rows 215..230; row 300 is
+        // untouched stone.
+        assert!(
+            classic.tile(40, 300).unwrap().active(),
+            "the classic passage stops at the Underworld line"
+        );
+        // Skyblock keeps going to height - 19 = 381: row 300 is carved.
+        let t = sky.tile(40, 300).unwrap();
+        assert!(
+            !t.active() && t.wall == WALL_LIVING_WOOD,
+            "the skyblock passage carves row 300 (active {}, wall {})",
+            t.active(),
+            t.wall
+        );
     }
 }
