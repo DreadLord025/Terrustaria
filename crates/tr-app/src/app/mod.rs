@@ -2675,6 +2675,43 @@ fn plr_inventory_slot(kind: i32, stack: i32, prefix: u8) -> ItemSlot {
     }
 }
 
+/// `Player.Deserialize`'s loadout block (`Player.cs:56444-56452`):
+/// `CurrentLoadoutIndex = Utils.Clamp(fileIO.ReadInt32(), 0, Loadouts.Length - 1)`
+/// then each `Loadouts[i].Deserialize` (`EquipmentLoadout.cs:47-61`). The read
+/// `.plr` is the stored-sets owner (`saveglue.rs:990-1009` writes the live
+/// sets back), so the played character's three sets and index land on the live
+/// Player at character load and again in the f44 re-apply. Each slot's
+/// `favorited` bool rebuilds the 30-bit share word (`armor[0..20]` bits 0..20,
+/// `dye[0..10]` bits 20..30, `EquipmentLoadout.cs:31-45`).
+fn apply_file_loadouts(p: &mut crate::player::Player, file: &crate::player_file::PlayerFile) {
+    p.current_loadout_index = file.current_loadout.clamp(0, 2) as usize;
+    p.loadouts = std::array::from_fn(|i| {
+        let l = &file.loadouts[i];
+        let mut out = crate::loadout::EquipmentLoadout::default();
+        for (j, &(kind, stack, prefix, fav)) in l.armor.iter().enumerate() {
+            out.armor[j] = plr_inventory_slot(kind, stack, prefix);
+            out.set_shared(j, fav);
+        }
+        for (j, &(kind, stack, prefix, fav)) in l.dye.iter().enumerate() {
+            out.dye[j] = plr_inventory_slot(kind, stack, prefix);
+            out.set_shared(20 + j, fav);
+        }
+        out.hide = l.hide;
+        out
+    });
+}
+
+/// `NewCraftingUI.Visible`'s boot state (`NewCraftingUI.cs:240`): false — the
+/// panel opens only through the closed grid toggle (`CraftingUI.cs:295-315` →
+/// `NewCraftingUI.cs:918-928`), a station filter (`Player.cs:33611-33615`) or
+/// the guide menu (`Main.cs:41107`); `Player.OpenInventory` (`Player.cs:5074-5084`)
+/// does not open it (`a02-032`). `TR_CRAFT=1` forces it open for fixtures,
+/// `TR_NOCRAFT=1` masks it; an open chest closes it (`OpenChest` →
+/// `NewCraftingUI.Close`, `chest.rs:408`).
+fn boot_crafting_open(chest_open: bool, craft_override: bool, no_craft: bool) -> bool {
+    !chest_open && craft_override && !no_craft
+}
+
 /// `Player.cs:55279-55285`'s `ReadRGB()` colour into the live `[u8; 4]`
 /// fields (XNA `Color` alpha 255).
 fn rgba_from_rgb(rgb: [u8; 3]) -> [u8; 4] {
@@ -5871,6 +5908,9 @@ impl App {
             match crate::player_file::read_player_file(path) {
                 Ok(file) => {
                     p.hydrate_from_file(&file);
+                    // a13-216 — the `.plr` loadout block (`Player.cs:56444-56452`)
+                    // is not part of `hydrate_from_file`'s scope; map it here.
+                    apply_file_loadouts(p, &file);
                     // a20-s06-1: the tax purse rides the CHARACTER file
                     // (`Player.cs:55993` `newPlayer.taxMoney = fileIO.
                     // ReadInt32()` — the read half of `:55511`'s write), while
@@ -5985,6 +6025,16 @@ impl App {
                     if let Some((base, effective)) = saved.mana_max {
                         p.mana_max_base = base;
                         p.mana_max = effective;
+                    }
+                    // a13-217 — `Player.statMana` (`Player.cs:55949`, the
+                    // `:55955-55958` 400 clamp already applied by the reader,
+                    // `persist.rs:668-671`): the sidecar's live pool token,
+                    // clamped to the effective max the pair above set. It
+                    // lands before the `.plr` re-apply at the block tail, so
+                    // a played character ends on the `.plr` statMana while a
+                    // file-less session keeps the saved pool.
+                    if let Some(mana) = saved.mana {
+                        p.mana = mana.clamp(0, p.mana_max.max(0));
                     }
                     p.used_aegis_fruit = saved.used_aegis_fruit;
                     // W4-g89b fold: the Gummy Worm rides the unlock line's
@@ -6127,6 +6177,7 @@ impl App {
                     // longer replaces them.
                     if let Some(file) = loaded_character.as_ref() {
                         p.hydrate_from_file(file);
+                        apply_file_loadouts(p, file);
                         p.hp = saved.hp.clamp(1, p.max_hp);
                     }
                 }
@@ -7332,13 +7383,17 @@ impl App {
             reuse_delay: 0.0,
             pending_item_reuse: false,
             alt_function_use: 0,
-            // The panel ships open with the inventory (`Main.cs:41706-41709`);
-            // `TR_NOCRAFT=1` turns it off and `TR_CRAFT=1` forces it back on
-            // (the `TR_INV` presence pattern). An open chest closes it
-            // (`OpenChest` → `NewCraftingUI.Close`, `chest.rs:408`) — and the
-            // chest panel hides under it (`ChestUI.cs:86`).
-            crafting_open: (!crate::env::no_craft() || crate::env::craft_open())
-                && tr_chest.is_none(),
+            // `NewCraftingUI.Visible` boots false (`NewCraftingUI.cs:240`):
+            // `Player.OpenInventory` does not open the panel, so the first
+            // inventory draw takes the closed pair (`Main.cs:41710-41732`,
+            // `a02-032`). `TR_CRAFT=1` forces it open for fixtures and
+            // `TR_NOCRAFT=1` masks it; an open chest closes it (`OpenChest` →
+            // `NewCraftingUI.Close`, `chest.rs:408`).
+            crafting_open: boot_crafting_open(
+                tr_chest.is_some(),
+                crate::env::craft_open(),
+                crate::env::no_craft(),
+            ),
             // The load-time loot roll (the hoist above), merged with the
             // `TR_CHEST` fixture's own chests (they keep their slots; the roll's
             // anchors append) — the `.trwld` path. A `.wld`'s store is built
@@ -9469,6 +9524,117 @@ pub(crate) mod tr_hooks {
         assert_eq!(app.inventory[3].kind, 0, "no dirt/stone/torch/shuriken");
         assert!(app.inventory[4..].iter().all(|s| s.kind == 0));
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a13-216 — the played `.plr` owns `CurrentLoadoutIndex` + the three
+    /// stored sets (`Player.cs:56444-56452`, `EquipmentLoadout.cs:47-61`):
+    /// `App::new` hydrates them onto the live Player even with no sidecar.
+    #[test]
+    fn the_played_plr_hydrates_the_stored_loadouts_and_index() {
+        let dir = crate::test_world_helpers::test_scratch("plr-loadouts");
+        std::fs::create_dir_all(&dir).unwrap();
+        let plr = dir.join("Loadout.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Loadout".into(),
+            ..Default::default()
+        };
+        file.current_loadout = 2;
+        file.loadouts[2].armor[3] = (908, 1, 65, true); // Lava Waders, warding, shared
+        file.loadouts[2].dye[0] = (1007, 1, 0, false);
+        file.loadouts[2].hide[4] = true;
+        file.loadouts[0].armor[0] = (89, 1, 0, false);
+        crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+
+        let mut world = World::new("plr".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            dir.join("Loadout.trwld"),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(plr.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        let p = app.player.as_ref().expect("the player spawns");
+        assert_eq!(p.current_loadout_index, 2, "CurrentLoadoutIndex (`:56447`)");
+        let l = &p.loadouts[2];
+        assert_eq!(l.armor[3].kind, 908);
+        assert_eq!(l.armor[3].count, 1);
+        assert_eq!(l.armor[3].prefix, 65);
+        assert!(l.is_shared(3), "the slot's favorited bit rides the share word");
+        assert_eq!(l.dye[0].kind, 1007);
+        assert!(l.hide[4]);
+        assert_eq!(p.loadouts[0].armor[0].kind, 89);
+        assert_eq!(p.loadouts[1], crate::loadout::EquipmentLoadout::default());
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a13-217 — the sidecar's `statMana` token is restored for a file-less
+    /// session, clamped to the effective max (`persist.rs:528-531`,
+    /// `Player.cs:55949`, `:55955-55958`).
+    #[test]
+    fn the_sidecar_mana_token_restores_the_live_pool() {
+        let dir = crate::test_world_helpers::test_scratch("sidecar-mana");
+        let world_path = dir.join("Mana.trwld");
+        let mut world = World::new("mana".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let mut p = crate::player::Player::spawn(&world);
+        p.mana_max_base = 60;
+        p.mana_max = 80;
+        p.mana = 150; // token 4, above the effective max -> expects the clamp
+        p.hp = 55;
+        crate::persist::save(
+            &world_path,
+            &p,
+            [(0, 0); 50],
+            0,
+            [0; 3],
+            &[0; 10],
+            &[],
+            0,
+        )
+        .expect("the sidecar writes");
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            world_path,
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        let live = app.player.as_ref().expect("the player spawns");
+        assert_eq!(live.mana_max_base, 60);
+        assert_eq!(live.mana_max, 80);
+        assert_eq!(live.mana, 80, "statMana restored and clamped to mana_max");
+        assert_eq!(live.hp, 55);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a02-032 — `NewCraftingUI.Visible` boots false (`NewCraftingUI.cs:240`);
+    /// the panel opens only from the toggle/station/guide paths, not from
+    /// `Player.OpenInventory` (`Player.cs:5074-5084`).
+    #[test]
+    fn the_crafting_panel_boots_closed() {
+        assert!(!boot_crafting_open(false, false, false), "default boot is closed");
+        assert!(!boot_crafting_open(true, true, false), "an open chest closes it");
+        assert!(!boot_crafting_open(false, true, true), "TR_NOCRAFT masks TR_CRAFT");
+        assert!(boot_crafting_open(false, true, false), "TR_CRAFT opens it");
     }
 
     /// BUG-21 end to end: the select-world Play enters the world (the lobby does

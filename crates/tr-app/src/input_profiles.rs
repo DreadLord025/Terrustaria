@@ -459,6 +459,99 @@ impl PlayerInputProfile {
         serde_json::Value::Object(out)
     }
 
+    /// The same `PlayerInputProfile.Save` object (`PlayerInputProfile.cs:210-236`)
+    /// as a [`PrefJson`] tree: keeps the six `float` settings as `f32`
+    /// (`:217-226` boxes them as `float`, serialized by Newtonsoft at
+    /// `Preferences.cs:135` as `0.3` — `serde_json::Value` would widen them to
+    /// `f64` and print `0.30000001192092896`, c0664). Every key/value pair keeps
+    /// `Save`'s insertion order.
+    fn save_json(&self) -> PrefJson {
+        let settings = PrefJson::Obj(vec![
+            ("Edittable".into(), PrefJson::Bool(self.allow_editing)),
+            (
+                "Gamepad - HotbarRadialHoldTime".into(),
+                PrefJson::Int(i64::from(self.hotbar_radial_hold_time_required)),
+            ),
+            (
+                "Gamepad - LeftThumbstickDeadzoneX".into(),
+                PrefJson::Float(self.left_thumbstick_deadzone_x),
+            ),
+            (
+                "Gamepad - LeftThumbstickDeadzoneY".into(),
+                PrefJson::Float(self.left_thumbstick_deadzone_y),
+            ),
+            (
+                "Gamepad - RightThumbstickDeadzoneX".into(),
+                PrefJson::Float(self.right_thumbstick_deadzone_x),
+            ),
+            (
+                "Gamepad - RightThumbstickDeadzoneY".into(),
+                PrefJson::Float(self.right_thumbstick_deadzone_y),
+            ),
+            (
+                "Gamepad - LeftThumbstickInvertX".into(),
+                PrefJson::Bool(self.left_thumbstick_invert_x),
+            ),
+            (
+                "Gamepad - LeftThumbstickInvertY".into(),
+                PrefJson::Bool(self.left_thumbstick_invert_y),
+            ),
+            (
+                "Gamepad - RightThumbstickInvertX".into(),
+                PrefJson::Bool(self.right_thumbstick_invert_x),
+            ),
+            (
+                "Gamepad - RightThumbstickInvertY".into(),
+                PrefJson::Bool(self.right_thumbstick_invert_y),
+            ),
+            (
+                "Gamepad - TriggersDeadzone".into(),
+                PrefJson::Float(self.triggers_deadzone),
+            ),
+            (
+                "Gamepad - InterfaceDeadzoneX".into(),
+                PrefJson::Float(self.interface_deadzone_x),
+            ),
+            (
+                "Gamepad - PanControl".into(),
+                PrefJson::Int(i64::from(button_control_mode_to_i32(self.pan_control_gamepad))),
+            ),
+            (
+                "Mouse And Keyboard - PanControl".into(),
+                PrefJson::Int(i64::from(button_control_mode_to_i32(self.pan_control_keyboard))),
+            ),
+            (
+                "Gamepad - InventoryMoveCD".into(),
+                PrefJson::Int(i64::from(self.inventory_move_cd)),
+            ),
+        ]);
+        let prefs = |mode: InputMode| {
+            let entries: Vec<(String, PrefJson)> = self
+                .write_preferences(mode)
+                .into_iter()
+                .map(|(trigger, value)| {
+                    let items: Vec<PrefJson> = match value {
+                        serde_json::Value::Array(list) => list
+                            .into_iter()
+                            .filter_map(|v| v.as_str().map(|s| PrefJson::Str(s.to_string())))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    (trigger, PrefJson::Arr(items))
+                })
+                .collect();
+            PrefJson::Obj(entries)
+        };
+        PrefJson::Obj(vec![
+            ("Last Launched Version".into(), PrefJson::Int(329)),
+            ("Settings".into(), settings),
+            ("Mouse And Keyboard".into(), prefs(InputMode::Keyboard)),
+            ("Gamepad".into(), prefs(InputMode::XBoxGamepad)),
+            ("Mouse And Keyboard UI".into(), prefs(InputMode::KeyboardUi)),
+            ("Gamepad UI".into(), prefs(InputMode::XBoxGamepadUi)),
+        ])
+    }
+
     /// `PlayerInputProfile.Load` (`PlayerInputProfile.cs:81-208`): the inverse
     /// of [`Self::save_value`], including the four `Last Launched Version`
     /// re-seeds (`:114-142`). Always returns true, like the C# (`:207`).
@@ -781,6 +874,119 @@ pub const PROFILE_NAMES: [&str; 5] = [
     "Custom",
 ];
 
+/// One JSON value for the hand-rolled Newtonsoft-compatible emitter: the
+/// profile tree is tiny, and `serde_json::Value` cannot carry an `f32`
+/// without widening it to `f64` (c0664).
+enum PrefJson {
+    Bool(bool),
+    Int(i64),
+    Float(f32),
+    Str(String),
+    Arr(Vec<PrefJson>),
+    Obj(Vec<(String, PrefJson)>),
+}
+
+fn push_json_indent(out: &mut String, depth: usize) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
+impl PrefJson {
+    /// `JsonConvert.SerializeObject(data, Formatting.Indented)`
+    /// (`Preferences.cs:52-59`, `:135`): two-space indentation, `\r\n`
+    /// newlines, one array item per line, `": "` name separators. The
+    /// `f32` scalars go through `serde_json::to_string(&f32)` (ryu's shortest
+    /// f32 form: `0.3`, matching Newtonsoft's boxed `float` at
+    /// `PlayerInputProfile.cs:217-226`).
+    fn write_indented(&self, out: &mut String, depth: usize) -> Result<(), serde_json::Error> {
+        match self {
+            Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Self::Int(i) => out.push_str(&i.to_string()),
+            Self::Float(f) => out.push_str(&serde_json::to_string(f)?),
+            Self::Str(s) => out.push_str(&serde_json::to_string(s)?),
+            Self::Obj(entries) => {
+                if entries.is_empty() {
+                    out.push_str("{}");
+                    return Ok(());
+                }
+                out.push_str("{\r\n");
+                for (i, (key, value)) in entries.iter().enumerate() {
+                    push_json_indent(out, depth + 1);
+                    out.push_str(&serde_json::to_string(key)?);
+                    out.push_str(": ");
+                    value.write_indented(out, depth + 1)?;
+                    if i + 1 < entries.len() {
+                        out.push(',');
+                    }
+                    out.push_str("\r\n");
+                }
+                push_json_indent(out, depth);
+                out.push('}');
+            }
+            Self::Arr(items) => {
+                if items.is_empty() {
+                    out.push_str("[]");
+                    return Ok(());
+                }
+                out.push_str("[\r\n");
+                for (i, item) in items.iter().enumerate() {
+                    push_json_indent(out, depth + 1);
+                    item.write_indented(out, depth + 1)?;
+                    if i + 1 < items.len() {
+                        out.push(',');
+                    }
+                    out.push_str("\r\n");
+                }
+                push_json_indent(out, depth);
+                out.push(']');
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `PlayerInput.PrettyPrintProfiles` (`PlayerInput.cs:2051-2070`): moves a
+/// nested object's opening brace onto its own line (keeping the key's
+/// indentation and the `": "` separator), collapses the `WritePreferences`
+/// string arrays to one line with `", "` separators and keeps the `\r\n`
+/// newlines Newtonsoft emitted (`Preferences.cs:135-140` runs the hook on the
+/// serialized text only when `OnProcessText` is set; `PlayerInput.Initialize`
+/// subscribes it at `:728`).
+pub(crate) fn pretty_print_profiles(text: &mut String) {
+    let lines: Vec<String> = text.split("\r\n").map(str::to_string).collect();
+    for line in lines {
+        if line.contains(": {") {
+            let indent = &line[..line.find('"').unwrap_or(0)];
+            let old = format!("{line}\r\n  ");
+            let new = old.replace(": {\r\n  ", &format!(": \r\n{indent}{{\r\n  "));
+            *text = text.replace(&old, &new);
+        }
+    }
+    *text = text.replace("[\r\n        ", "[");
+    *text = text.replace("[\r\n      ", "[");
+    *text = text.replace("\"\r\n      ", "\"");
+    *text = text.replace("\",\r\n        ", "\", ");
+    *text = text.replace("\",\r\n      ", "\", ");
+    *text = text.replace("\r\n    ]", "]");
+}
+
+/// The registry's `PlayerInput.Save` view (`PlayerInput.cs:769-778`):
+/// `Selected Profile` first, then one `PlayerInputProfile.Save` object per
+/// profile.
+impl ProfileRegistry {
+    fn save_json(&self) -> PrefJson {
+        let mut entries = vec![(
+            "Selected Profile".to_string(),
+            PrefJson::Str(self.selected.clone()),
+        )];
+        for profile in &self.profiles {
+            entries.push((profile.name.clone(), profile.save_json()));
+        }
+        PrefJson::Obj(entries)
+    }
+}
+
 /// The registry's file name — `Main.InputProfiles = new Preferences(SavePath +
 /// "/input profiles.json")` (`Main.cs:2003`), a sibling of `config.json`.
 pub const INPUT_PROFILES_FILE_NAME: &str = "input profiles.json";
@@ -948,13 +1154,19 @@ impl ProfileRegistry {
 
     /// The `Preferences`-style `input profiles.json` beside `config.json`
     /// (`Main.cs:2003`, written from `Main.cs:4475` → `PlayerInput.Save`).
-    /// Indented like `IO/Preferences.cs:49-52`.
+    /// Indented like `IO/Preferences.cs:49-61` (`Formatting.Indented`), with the
+    /// C# post-pass `PrettyPrintProfiles` (`PlayerInput.cs:2051-2070`) and
+    /// Newtonsoft's `\r\n` newlines; the float settings serialize as `f32`
+    /// (c0664/c0665).
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = serde_json::to_string_pretty(&self.save_value())
+        let mut text = String::new();
+        self.save_json()
+            .write_indented(&mut text, 0)
             .map_err(std::io::Error::other)?;
+        pretty_print_profiles(&mut text);
         std::fs::write(path, text)
     }
 
@@ -1209,5 +1421,79 @@ mod tests {
         untouched.set_selected_profile("Yoraiz0r's Pick");
         assert!(!untouched.load_value(&serde_json::Value::Object(serde_json::Map::new())));
         assert_eq!(untouched.selected, "Yoraiz0r's Pick");
+    }
+
+    /// c0664 — `PlayerInputProfile.Save` boxes the six settings as `float`
+    /// (`PlayerInputProfile.cs:217-226`), which Newtonsoft prints as the short
+    /// decimal (`0.3`/`0.2`/`0.25`/`0.4`/`0.0`), not the f32→f64 widening
+    /// artifact (`0.30000001192092896`). `save_to` keeps them `f32`.
+    #[test]
+    fn save_to_writes_the_f32_settings_without_f64_widening() {
+        let dir = crate::test_world_helpers::test_scratch("input-profiles-f32");
+        let path = dir.join(INPUT_PROFILES_FILE_NAME);
+        let r = ProfileRegistry::new();
+        r.save_to(&path).expect("the profiles write");
+        let text = std::fs::read_to_string(&path).expect("the profiles read");
+        assert!(
+            text.contains("\"Gamepad - TriggersDeadzone\": 0.3,"),
+            "boxed float 0.3f (`PlayerInputProfile.cs:225`)"
+        );
+        assert!(text.contains("\"Gamepad - InterfaceDeadzoneX\": 0.2,"));
+        assert!(text.contains("\"Gamepad - LeftThumbstickDeadzoneX\": 0.25,"));
+        assert!(text.contains("\"Gamepad - LeftThumbstickDeadzoneY\": 0.4,"));
+        assert!(
+            text.contains("\"Gamepad - RightThumbstickDeadzoneX\": 0.0,"),
+            "Newtonsoft EnsureDecimalPlace keeps 0.0"
+        );
+        assert!(!text.contains("0.30000001192092896"));
+        assert!(!text.contains("0.20000000298023224"));
+        // The round-trip still reads the same f32 values back (`:186-193`).
+        let mut loaded = ProfileRegistry::new();
+        loaded.load_from(&path).expect("the profiles load");
+        assert_eq!(loaded.current().triggers_deadzone, 0.3);
+        assert_eq!(loaded.current().interface_deadzone_x, 0.2);
+        assert_eq!(loaded.current().left_thumbstick_deadzone_x, 0.25);
+        assert_eq!(loaded.current().left_thumbstick_deadzone_y, 0.4);
+        assert_eq!(loaded.current().right_thumbstick_deadzone_x, 0.0);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0665 — `Preferences.Save` runs `PrettyPrintProfiles`
+    /// (`PlayerInput.cs:2051-2070`) on the indented JSON
+    /// (`Preferences.cs:135-140`): nested opening braces move to their own
+    /// line at the key's indentation, arrays collapse to one line with `", "`
+    /// separators, and the newlines stay `\r\n`.
+    #[test]
+    fn save_to_runs_the_pretty_print_profiles_crlf_pipeline() {
+        let dir = crate::test_world_helpers::test_scratch("input-profiles-pretty");
+        let path = dir.join(INPUT_PROFILES_FILE_NAME);
+        let r = ProfileRegistry::new();
+        r.save_to(&path).expect("the profiles write");
+        let text = std::fs::read_to_string(&path).expect("the profiles read");
+        assert!(text.starts_with("{\r\n  \"Selected Profile\": \"Custom\",\r\n"));
+        assert!(
+            text.contains("\"Custom\": \r\n  {\r\n    \"Last Launched Version\": 329,\r\n"),
+            "the profile brace moves to its own line (`PlayerInput.cs:2056-2062`)"
+        );
+        assert!(
+            text.contains("\"Settings\": \r\n    {\r\n      \"Edittable\": true,\r\n"),
+            "the Settings brace keeps the four-space key indent"
+        );
+        assert!(
+            text.contains("\"Mouse And Keyboard\": \r\n    {\r\n      \""),
+            "the preference map uses the same nested-object form"
+        );
+        assert!(
+            text.contains("\"MouseLeft\": [\"Mouse1\", \"Space\"]"),
+            "the array collapses with `\", \"` separators (`:2064-2069`)"
+        );
+        assert!(!text.contains("[\r\n"), "no array keeps its multi-line form");
+        assert!(
+            text.split("\r\n").all(|line| !line.contains('\n')),
+            "every newline is CRLF (the C# split is on `\\r\\n`, `:2053`)"
+        );
+        assert!(!text.ends_with('\n'), "no trailing newline, like File.WriteAllText");
+        assert!(text.ends_with("}\r\n}"), "the outer object closes raw");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }

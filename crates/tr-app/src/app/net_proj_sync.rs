@@ -49,6 +49,18 @@ use crate::projectile::{proj_data, ProjectilePool, MAX_PROJECTILES};
 
 /// `Main.netMode` — 0 single-player, 1 client, 2 host.
 pub(crate) const NET_SP: u8 = 0;
+/// `Main.netMode` host (`Netplay.InitializeServer` `:331`), the role whose
+/// `Main.myPlayer` is 255 on the vanilla server (`Netplay.cs:327`).
+pub(crate) const NET_HOST: u8 = 2;
+
+/// `Projectile.cs:17221`'s sender gate (`owner != Main.myPlayer`) under the
+/// port's listen-host owner model (`netglue.rs:10309-10317`, a14-g23-6): the
+/// host keeps its local player at `local_id` (slot 0) AND sends the C#
+/// server-owned bodies (`owner == 255`, `Main.myPlayer == 255` on the vanilla
+/// server, `Netplay.cs:327`). On a client/SP only `local_id` owns the slot.
+fn owned_locally(owner: u8, local_id: u8, net_mode: u8) -> bool {
+    owner == local_id || (net_mode == NET_HOST && owner == 255)
+}
 
 /// One send intent, in the C#'s emission order. The caller maps `Sync` to
 /// `S2c::Projectile`/`C2s::Projectile` and `Kill` to `ProjectileDead` by its
@@ -212,13 +224,20 @@ impl ProjSync {
     /// The per-update cadence block (`Projectile.cs:17210-17244`), run once
     /// per fixed step **after** the AI pass, in ascending slot order (the
     /// C# `Main.projectile` loop). The block sits inside the sub-step
-    /// `while` (`:16676`), so it runs `1 + extraUpdates` times per tick;
+    /// `while` (`:16710`), so it runs `1 + extraUpdates` times per tick;
     /// per sub-step, in the source's order: `netUpdate = false`
-    /// (`:16772`, head of the sub-step) → owner gate → `netUpdate2`
-    /// promotion → inactive spam reset → the budget gate (`< 60` send /
-    /// cost 5, else park) → the refill decrement. The `netUpdate = false`
-    /// tail (`:17244`) is **outside** the loop and the owner gate — it
-    /// clears every slot's flag every tick, remote ones included.
+    /// (`:16782`, head of the sub-step, BEFORE `AI()` `:16785`) → owner gate
+    /// (`:17221`) → `netUpdate2` promotion → inactive spam reset → the budget
+    /// gate (`< 60` send / cost 5, else park) → the refill decrement. The
+    /// `netUpdate = false` tail (`:17255`) is **outside** the loop and the
+    /// owner gate — it clears every slot's flag every tick, remote ones
+    /// included.
+    ///
+    /// a18-024 note: the port's AI pass has already run (and sets the single
+    /// aggregate pool flag) before this loop, so the C# head-clear + per-
+    /// sub-step AI interleave is a cross-file change in `projectile.rs`'s
+    /// sub-step loop; this function can only apply the budget arithmetic to
+    /// that aggregate flag.
     pub(crate) fn update_cadence(
         &mut self,
         pool: &ProjectilePool,
@@ -226,25 +245,24 @@ impl ProjSync {
         net_mode: u8,
     ) -> Vec<ProjSend> {
         let mut sends = Vec::new();
-        let online = net_mode != NET_SP;
         for slot in 0..MAX_PROJECTILES {
             let p = &pool.slots()[slot];
             // `SendData`'s early return still lets the bookkeeping run in
             // the C# (the fields tick in single-player too); the port keeps
             // the same state motion, minus the sends.
-            if p.active && p.owner == local_id {
+            if p.active && owned_locally(p.owner, local_id, net_mode) {
                 for _ in 0..(1 + p.extra_updates) {
-                    self.cadence_slot(pool, slot, local_id, online, &mut sends);
-                    // `:16772` — the C# clears `netUpdate` at the HEAD of
+                    self.cadence_slot(pool, slot, local_id, net_mode, &mut sends);
+                    // `:16782` — the C# clears `netUpdate` at the HEAD of
                     // each sub-step, BEFORE that sub-step's `AI()` re-arms
                     // it. The port's AI pass ran before this loop, so the
                     // equivalent moment is the end of the sub-step's send
                     // decision: the next sub-step then starts clean and
-                    // cannot re-send the same dirty flag (`:17222-17233`).
+                    // cannot re-send the same dirty flag (`:17225-17244`).
                     self.slots[slot].net_update = false;
                 }
             }
-            // `:17244` — the tail clear, every slot, once per update.
+            // `:17255` — the tail clear, every slot, once per update.
             self.slots[slot].net_update = false;
         }
         sends
@@ -255,16 +273,18 @@ impl ProjSync {
         pool: &ProjectilePool,
         slot: usize,
         local_id: u8,
-        online: bool,
+        net_mode: u8,
         sends: &mut Vec<ProjSend>,
     ) {
         let p = &pool.slots()[slot];
-        // `:17210` — `if (!this.active || this.owner != Main.myPlayer)
+        // `:17221` — `if (!this.active || this.owner != Main.myPlayer)
         // continue;`: a remote or dead slot pays nothing, not even the
-        // spam refill.
-        if !p.active || p.owner != local_id {
+        // spam refill. a18-015: on the host `Main.myPlayer` is 255, so the
+        // server-owned owner-255 bodies pass `owned_locally` too.
+        if !p.active || !owned_locally(p.owner, local_id, net_mode) {
             return;
         }
+        let online = net_mode != NET_SP;
         let sn = &mut self.slots[slot];
         // `:17214-17217` — the parked retry promotes first.
         if sn.net_update2 {
@@ -557,6 +577,32 @@ mod tests {
         assert_eq!(sync.slots[0].net_spam, 4, "the budget still ticks offline");
     }
 
+    /// a18-015 — the host role admits the server-owned `owner == 255` bodies
+    /// (`Main.myPlayer == 255` on the vanilla server, `Netplay.cs:327`) in
+    /// both the outer gate and `cadence_slot`; a client never owns 255 and
+    /// still pays nothing for it.
+    #[test]
+    fn the_update_cadence_host_admits_owner_255_but_client_skips_it() {
+        let pool = pool_with_arrow(255);
+        let mut host_sync = ProjSync::default();
+        host_sync.mark_dirty(0);
+        let sends = host_sync.update_cadence(&pool, 0, NET_HOST);
+        assert_eq!(sends.len(), 1, "the host cadences the server-owned body");
+        assert_eq!(host_sync.slots[0].net_spam, 4, "the budget was spent");
+        assert!(!host_sync.slots[0].net_update, "the tail clears the flag");
+        // Client role (local id 1): owner 255 is not its own.
+        let mut client_sync = ProjSync::default();
+        client_sync.mark_dirty(0);
+        assert!(client_sync.update_cadence(&pool, 1, 1).is_empty());
+        assert_eq!(client_sync.slots[0].net_spam, 0, "a foreign slot pays nothing");
+        assert!(!client_sync.slots[0].net_update);
+        // Host local-owned bodies still pass the same predicate.
+        let local = pool_with_arrow(0);
+        let mut local_sync = ProjSync::default();
+        local_sync.mark_dirty(0);
+        assert_eq!(local_sync.update_cadence(&local, 0, NET_HOST).len(), 1);
+    }
+
     /// The section recheck (`Projectile.cs:17246-17256`): only the skipped,
     /// active players with an active section get the targeted `27`, and the
     /// flag clears on send (`NetMessage.cs:1821-1823`).
@@ -656,14 +702,14 @@ mod tests {
         assert_eq!(sync.slots[0].net_spam, 0);
     }
 
-    /// The block sits inside the sub-step `while` (`Projectile.cs:16676`),
-    /// but the C# clears `netUpdate` at the HEAD of every sub-step
-    /// (`:16772`), so a single dirty flag pays once — not once per
-    /// sub-step. The Musket Ball (14) carries `extraUpdates = 1` in its
-    /// data row, yet the second sub-step starts clean. (The port's AI pass
-    /// ran once before this loop, so the equivalent head-clear is the
-    /// per-sub-step clear in `update_cadence`; only an AI that re-arms per
-    /// sub-step would send twice.)
+    /// The budget block sits inside the sub-step `while` (`Projectile.cs:16710`),
+    /// and the C# clears `netUpdate` at the HEAD of every sub-step (`:16782`)
+    /// before `AI()` (`:16785`) re-arms it — so with `extraUpdates > 0` a
+    /// per-sub-step AI can send `27` more than once per tick (a18-024).
+    /// The port's AI pass runs once before this loop and hands over one
+    /// aggregate flag, so this test still pins the current single-send
+    /// arithmetic; the per-sub-step head-clear + AI interleave is the
+    /// cross-file remainder in `projectile.rs`.
     #[test]
     fn the_update_cadence_runs_per_sub_step() {
         let mut pool = ProjectilePool::new();
