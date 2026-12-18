@@ -1,33 +1,42 @@
 //! The Dryad's Stardew Valley bit (W4-f30, progression 46
 //! INTERDIMENSIONAL_RECYCLING).
 //!
-//! `Main.CanDryadPlayStardewAnimation` (`Main.cs:40449-40457`), the
+//! `Main.CanDryadPlayStardewAnimation` (`Main.cs:41529-41537`), the
 //! `StardewValleyBit` interaction (`NPCInteractions.cs:79-103`, registered
-//! `:517` — LIVE code, not the dead `DryadText_WorldPurityOrStardewValleyBit`
-//! wrapper), `Main.DryadText_Do_StardewValleyBit` (`Main.cs:40280-40295`),
-//! `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19184-19229`) and the chat
+//! `:518` — LIVE code, not the dead `DryadText_WorldPurityOrStardewValleyBit`
+//! wrapper), `Main.DryadText_Do_StardewValleyBit` (`Main.cs:41350-41365`),
+//! `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19232-19278`) and the chat
 //! panel's text override (`NPCChatPanel.OverrideChatTextWithShenanigans`,
-//! `NPCChatPanel.cs:195-213`).
+//! `NPCChatPanel.cs:197-215`).
 //!
 //! The gift: holding the Joja Cola (5275) while talking to the Dryad (20,
 //! not already in the animation state 24) shows the "Purify" button; the
 //! click consumes one cola (`Player.ConsumeItem(5275, reverseOrder: true)`,
-//! `Player.cs:9269-9308`), sets the Dryad to the animation state 24, spawns
+//! `Player.cs:9338-9377`), sets the Dryad to the animation state 24, spawns
 //! the Junimo (projectile 995, aiStyle 192) and fires progression 46.
 //!
-//! Deferred halves (cited, docs/ANALYSIS.md "The Dryad Joja bit (W4-f30)"):
-//! the Junimo's AI_192 fall/opacity animation (`Projectile.cs:41501-41600` —
-//! the projectile spawns and the aiStyle-192 dispatch is a no-op until that
-//! arm lands), the `NetMessage.SendData(144)` client relay (the port's host
-//! path runs `HaveDryadDoStardewAnimation` directly), and the
-//! `DryadPurification` world-status button (the purity report is unported).
+//! Remaining deferred halves (cited, docs/ANALYSIS.md "The Dryad Joja bit (W4-f30)"):
+//! the `NetMessage.SendData(144)` client relay (the port's host path runs
+//! `HaveDryadDoStardewAnimation` directly), and the `DryadPurification`
+//! world-status button (the purity report is unported).
+//!
+//! The Junimo's AI_192 fall/opacity animation is ported and live:
+//! `AI_192_GetJuminoFall` / `AI_192_JuminoAnimation` (`Projectile.cs:42196-42340`)
+//! → `projectile_ai_misc::jumino_fall` / `ai_jumino`, dispatched by
+//! `projectile.rs` aiStyle 192, with the completion gift drained in
+//! `world_sim/projectiles.rs`.
 
 use crate::app::App;
 use crate::npc::{Npc, NpcKind};
 
-/// `Main.CanDryadPlayStardewAnimation` (`Main.cs:40449-40457`): the held
+/// `Main.CanDryadPlayStardewAnimation` (`Main.cs:41529-41537`): the held
 /// item is the Joja Cola (5275), the talk NPC is the Dryad (20) and she is
 /// not already in the animation state 24.
+///
+/// Kind-only form: the C# gate is `!heldItem.IsAir && heldItem.type == 5275`
+/// (`Item.cs:379-389` — `IsAir` is true when `stack <= 0`), so callers that
+/// have the slot must use `can_dryad_play_stardew_animation_slot`; the UI
+/// gates in `clicks.rs` / `frame/draw.rs` still pass the kind alone.
 pub fn can_dryad_play_stardew_animation(held_kind: u16, talk_npc: Option<&Npc>) -> bool {
     match talk_npc {
         Some(n) => n.kind == NpcKind::Dryad && n.ai[0] != 24.0 && held_kind == 5275,
@@ -35,7 +44,18 @@ pub fn can_dryad_play_stardew_animation(held_kind: u16, talk_npc: Option<&Npc>) 
     }
 }
 
-/// `Player.ConsumeItem(5275, reverseOrder: true)` (`Player.cs:9269-9308`):
+/// Slot-aware `Main.CanDryadPlayStardewAnimation` (`Main.cs:41529-41537`):
+/// `!heldItem.IsAir && heldItem.type == 5275` (`Item.cs:379-389`) plus the
+/// Dryad / animation-state gates.
+fn can_dryad_play_stardew_animation_slot(
+    held: Option<&crate::item::ItemSlot>,
+    talk_npc: Option<&Npc>,
+) -> bool {
+    matches!(held, Some(s) if !s.is_air() && s.kind == 5275)
+        && can_dryad_play_stardew_animation(5275, talk_npc)
+}
+
+/// `Player.ConsumeItem(5275, reverseOrder: true)` (`Player.cs:9338-9377`):
 /// one cola off the LAST matching inventory cell (the C# walks 57 → 0; the
 /// port's grid is 0..49, the reverse walk 49..0). A drained cell turns to
 /// air (`SetDefaults(0)`). Returns whether one was consumed. The void-bag
@@ -54,46 +74,53 @@ fn consume_one_cola(inventory: &mut [crate::item::ItemSlot]) -> bool {
     false
 }
 
-/// `Main.DryadText_Do_StardewValleyBit` (`Main.cs:40280-40295`) + the
+/// `Main.DryadText_Do_StardewValleyBit` (`Main.cs:41350-41365`) + the
 /// `StardewValleyBit.Interact` head (`NPCInteractions.cs:97-102`: the
-/// portrait hop + sound 12). Consumes the cola, sets the Dryad's animation
-/// state, spawns the Junimo, prints the thank-you line and fires 46.
-/// Returns whether the gift ran (the caller plays the menu sound + the
-/// portrait hop on a true).
+/// portrait hop `Main.DoNPCPortraitHop` `Main.cs:41755-41758` + sound 12;
+/// the sound stays at the click arm, the hop reset is folded here). Consumes
+/// the cola, sets the Dryad's animation state, spawns the Junimo, prints the
+/// thank-you line and fires 46. Returns whether the gift ran.
 pub fn dryad_do_stardew_valley_bit(app: &mut App) -> bool {
     // The condition re-check (the button only shows while it holds, but the
     // held item / talk NPC may have changed since the draw).
-    let held = app.inventory.get(app.selected).map_or(0, |s| s.kind);
-    let ok = can_dryad_play_stardew_animation(held, app.talk_npc.and_then(|i| app.npcs.get(i)));
+    let ok = {
+        let held = app.inventory.get(app.selected);
+        can_dryad_play_stardew_animation_slot(
+            held,
+            app.talk_npc.and_then(|i| app.npcs.get(i)),
+        )
+    };
     if !ok {
         return false;
     }
-    // `:40282-40283` — the static latches.
+    // `NPCInteractions.cs:99` — `Main.DoNPCPortraitHop` (`Main.cs:41755-41758`).
+    crate::ui::npc_chat::do_npc_portrait_hop(app);
+    // `:41352-41353` — the static latches.
     app.prevent_joja_cola_dialog = true;
     app.reroll_dryad_text = 2;
-    // `:40284` — `Main.LocalPlayer.ConsumeItem(5275, reverseOrder: true)`.
+    // `:41354` — `Main.LocalPlayer.ConsumeItem(5275, reverseOrder: true)`.
     consume_one_cola(&mut app.inventory);
-    // `:40285-40292` — the client relays `144`; the host / single-player
+    // `:41355-41362` — the client relays `144`; the host / single-player
     // runs the animation directly (the port's host path).
     have_dryad_do_stardew_animation(app);
-    // `:40293` — the thank-you line.
+    // `:41363` — the thank-you line.
     app.npc_chat_text = crate::lang::text("StardewTalk.PlayerGivesCola");
-    // `:40294` — progression 46 (INTERDIMENSIONAL_RECYCLING).
+    // `:41364` — progression 46 (INTERDIMENSIONAL_RECYCLING).
     let _ = app.notify_progression_net(46);
     true
 }
 
-/// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19184-19229`): the FIRST live
+/// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19232-19278`): the FIRST live
 /// Dryad enters the animation state 24 (480 ticks), faces right, and the
 /// Junimo (projectile 995) spawns above the ground 100 px to her right.
 pub fn have_dryad_do_stardew_animation(app: &mut App) {
-    // `:19186-19192` — the first active Dryad (the port's `hp > 0` liveness).
+    // `:19234-19240` — the first active Dryad (the port's `hp > 0` liveness).
     let Some(idx) = app.npcs.iter().position(|n| n.hp > 0 && n.kind == NpcKind::Dryad) else {
         return;
     };
     let (nx, ny, nw, nh) = {
         let n = &mut app.npcs[idx];
-        // `:19193-19200` — the state writes.
+        // `:19241-19248` — the state writes.
         n.local_ai[2] = 480.0;
         n.ai[0] = 24.0;
         n.ai[1] = 480.0;
@@ -105,20 +132,20 @@ pub fn have_dryad_do_stardew_animation(app: &mut App) {
         let (w, h) = n.size();
         (n.x, n.y, w, h)
     };
-    // `:19201-19202` — the scan anchor: `Bottom + (100, 0)` in tiles.
+    // `:19249-19250` — the scan anchor: `Bottom + (100, 0)` in tiles.
     let bottom_x = nx + nw * 0.5;
     let bottom_y = ny + nh;
     let anchor_x = bottom_x + 100.0;
     let px = (anchor_x / 16.0) as i32;
     let py = (bottom_y / 16.0) as i32;
-    // `:19203` — `p.Y = Clamp(p.Y - 10, 10, maxTilesY - 10)`.
+    // `:19251` — `p.Y = Clamp(p.Y - 10, 10, maxTilesY - 10)`.
     // Saturating max: tiny test worlds (< 20 rows) would otherwise give
     // max < min and panic; production worlds keep the exact bound.
     let max_y = app.world.height.saturating_sub(10).max(10);
     let mut py = (py - 10).clamp(10, max_y);
     let start_y = py;
     let end_y = py + 15;
-    // `:19206-19219` — the 15-row ground scan; the first solid row stops it
+    // `:19252-19268` — the 15-row ground scan; the first solid row stops it
     // (`flag` true only when that row is the START row).
     let mut flag = false;
     for j in start_y..end_y {
@@ -134,7 +161,7 @@ pub fn have_dryad_do_stardew_animation(app: &mut App) {
             break;
         }
     }
-    // `:19220-19225` — the spawn point: `p.ToWorldCoordinates(8, 0) + (0, -52)`,
+    // `:19269-19274` — the spawn point: `p.ToWorldCoordinates(8, 0) + (0, -52)`,
     // or the anchor itself when the ground was the start row.
     let spawn = if flag {
         glam::Vec2::new(anchor_x, bottom_y)
@@ -142,14 +169,14 @@ pub fn have_dryad_do_stardew_animation(app: &mut App) {
         glam::Vec2::new(px as f32 * 16.0 + 8.0, py as f32 * 16.0)
     };
     let spawn = spawn + glam::Vec2::new(0.0, -52.0);
-    // `:19226` — `Projectile.NewProjectile(..., 995, 0, 0f, Main.myPlayer)`.
+    // `:19275` — `Projectile.NewProjectile(..., 995, 0, 0f, Main.myPlayer)`.
     // The Junimo's 240x104 box centres on the spawn point (the C# X/Y
-    // overload, `Projectile.cs:10862`'s `X - width/2, Y - height/2`).
+    // overload, `Projectile.cs:10943-10944`'s `X - width/2, Y - height/2`).
     let owner = app.local_id as u8;
     if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
         995, owner, spawn.x - 120.0, spawn.y - 52.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
     ) {
-        // `:9446-9457` — the Junimo row: friendly, penetrate -1,
+        // `:9500-9511` — the Junimo row: friendly, penetrate -1,
         // tileCollide false, ignoreWater, timeLeft *= 5.
         let p = &mut app.projectiles.slots_mut()[slot];
         p.friendly = true;
@@ -158,13 +185,13 @@ pub fn have_dryad_do_stardew_animation(app: &mut App) {
     }
 }
 
-/// `NPCChatPanel.OverrideChatTextWithShenanigans` (`NPCChatPanel.cs:195-213`):
+/// `NPCChatPanel.OverrideChatTextWithShenanigans` (`NPCChatPanel.cs:197-215`):
 /// the Dryad's cola text override + the reroll state machine. Runs per draw
 /// while the panel is up. Returns the text to show (the caller writes it back
 /// to `Main.npcChatText` on the reroll arm).
 ///
 /// `talk_npc` is the talk index; `held_kind` the selected item; the Dryad's
-/// `ai[0]` is read off the NPC list. The `GetChat()` reroll (the `:206` arm)
+/// `ai[0]` is read off the NPC list. The `GetChat()` reroll (the `:208` arm)
 /// needs the full chat context — the caller supplies the re-rolled line.
 pub fn override_dryad_chat_text(
     app: &mut App,
@@ -172,15 +199,16 @@ pub fn override_dryad_chat_text(
 ) -> Option<String> {
     let talk = app.talk_npc?;
     let npc = app.npcs.get(talk)?;
-    let can = can_dryad_play_stardew_animation(held_kind, Some(npc));
+    let can = held_kind == 5275
+        && can_dryad_play_stardew_animation_slot(app.inventory.get(app.selected), Some(npc));
     let ai0 = npc.ai[0];
     let is_dryad = npc.kind == NpcKind::Dryad;
     let active = npc.hp > 0;
-    // `:199-202` — the Dryad entered the animation state: 2 → 1.
+    // `:201-204` — the Dryad entered the animation state: 2 → 1.
     if ai0 == 24.0 && app.reroll_dryad_text == 2 {
         app.reroll_dryad_text = 1;
     }
-    // `:203-208` — she left it while the reroll is armed: re-roll to GetChat.
+    // `:205-210` — she left it while the reroll is armed: re-roll to GetChat.
     if can
         && app.reroll_dryad_text == 1
         && ai0 != 24.0
@@ -192,7 +220,7 @@ pub fn override_dryad_chat_text(
         // The caller re-rolls `GetChat()` (the full context lives there).
         return Some(String::new()); // the sentinel: "re-roll needed"
     }
-    // `:209-212` — the holding-cola reminder.
+    // `:211-214` — the holding-cola reminder.
     if can && !app.prevent_joja_cola_dialog {
         return Some(crate::lang::text("StardewTalk.PlayerHasColaAndIsHoldingIt"));
     }
@@ -204,8 +232,11 @@ pub fn give_cola_button_text() -> String {
     crate::lang::text("StardewTalk.GiveColaButtonText")
 }
 
-/// The chat-close reset (`NPC.cs:93772-93773` / `:95303-95304`): the static
-/// latches clear when the conversation ends.
+/// `NPC.GetChat` head (`NPC.cs:95052-95059`, after the `nextDialogue` early
+/// return): the static Joja latches clear on every fresh chat line. The port
+/// also calls this ad-hoc at the chat close (`clicks.rs` close arm and the
+/// `npcs.rs` talk-out-of-range arm) even though `Main.CloseNPCChatOrSign`
+/// (`Main.cs:41760-41772`) does NOT touch them — a port-only reset, not C#.
 pub fn reset_joja_latches(app: &mut App) {
     app.prevent_joja_cola_dialog = false;
     app.reroll_dryad_text = 0;
@@ -231,7 +262,7 @@ mod tests {
         app
     }
 
-    /// `Main.CanDryadPlayStardewAnimation` (`Main.cs:40449-40457`): the cola
+    /// `Main.CanDryadPlayStardewAnimation` (`Main.cs:41529-41537`): the cola
     /// held + the Dryad talk NPC + not already animating.
     #[test]
     fn f30_the_stardew_condition_reads_the_cola_and_the_dryad() {
@@ -249,9 +280,20 @@ mod tests {
         assert!(!can_dryad_play_stardew_animation(5275, Some(&guide)));
         // No talk NPC: no bit.
         assert!(!can_dryad_play_stardew_animation(5275, None));
+        // `Item.IsAir` (`Item.cs:379-389`): type 5275 with stack <= 0 is
+        // air — `!heldItem.IsAir && heldItem.type == 5275` (`Main.cs:41532`)
+        // rejects a zero-stack slot.
+        let aired = crate::item::ItemSlot { kind: 5275, name: "", count: 0, prefix: 0 };
+        assert!(aired.is_air());
+        assert!(!can_dryad_play_stardew_animation_slot(Some(&aired), dryad));
+        let held = crate::item::ItemSlot { kind: 5275, name: "", count: 1, prefix: 0 };
+        assert!(can_dryad_play_stardew_animation_slot(Some(&held), dryad));
+        assert!(!can_dryad_play_stardew_animation_slot(None, dryad));
     }
 
-    /// `Main.DryadText_Do_StardewValleyBit` (`Main.cs:40280-40295`): the gift
+    /// `Main.DryadText_Do_StardewValleyBit` (`Main.cs:41350-41365`) + the
+    /// `StardewValleyBit.Interact` head (`NPCInteractions.cs:97-102`: the
+    /// `Main.DoNPCPortraitHop` reset, `Main.cs:41755-41758`): the gift
     /// consumes one cola, sets the Dryad to state 24, spawns the Junimo (995),
     /// prints the thank-you line and fires 46 (INTERDIMENSIONAL_RECYCLING).
     /// WRITTEN NOT RUN (code-only).
@@ -260,10 +302,16 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = rig();
+        // `NPCInteractions.cs:99` — the Interact head hops the portrait.
+        app.npc_chat_portrait_frame_counter = 37;
         assert!(dryad_do_stardew_valley_bit(&mut app));
+        assert_eq!(
+            app.npc_chat_portrait_frame_counter, 0,
+            "Main.DoNPCPortraitHop (`NPCInteractions.cs:99`)"
+        );
         // One cola consumed (3 → 2).
         assert_eq!(app.inventory[0].count, 2, "ConsumeItem(5275)");
-        // The Dryad entered the animation state 24 (`NPC.cs:19194`).
+        // The Dryad entered the animation state 24 (`NPC.cs:19242`).
         assert_eq!(app.npcs[0].ai[0], 24.0);
         assert_eq!(app.npcs[0].ai[1], 480.0);
         assert_eq!(app.npcs[0].local_ai[2], 480.0);
@@ -284,7 +332,7 @@ mod tests {
         assert!(!dryad_do_stardew_valley_bit(&mut app));
     }
 
-    /// `Player.ConsumeItem(5275, reverseOrder: true)` (`Player.cs:9269-9308`):
+    /// `Player.ConsumeItem(5275, reverseOrder: true)` (`Player.cs:9338-9377`):
     /// the LAST matching cell drains first; a drained cell turns to air.
     #[test]
     fn f30_the_cola_consumes_from_the_last_cell() {
@@ -302,7 +350,7 @@ mod tests {
         assert!(!consume_one_cola(&mut inv), "no cola left");
     }
 
-    /// `NPCChatPanel.OverrideChatTextWithShenanigans` (`NPCChatPanel.cs:195-213`):
+    /// `NPCChatPanel.OverrideChatTextWithShenanigans` (`NPCChatPanel.cs:197-215`):
     /// the holding-cola reminder prints while the bit is available; the
     /// post-gift reroll state machine walks 2 → 1 → 0.
     #[test]
@@ -325,9 +373,45 @@ mod tests {
         assert_eq!(text, Some(String::new()), "the reroll sentinel");
         assert_eq!(app.reroll_dryad_text, 0);
         assert!(app.prevent_joja_cola_dialog);
-        // The close resets both latches.
+        // The port-only ad-hoc close reset (C# `Main.CloseNPCChatOrSign`
+        // `Main.cs:41760-41772` leaves them; `NPC.GetChat` resets at
+        // `NPC.cs:95058-95059`).
         reset_joja_latches(&mut app);
         assert!(!app.prevent_joja_cola_dialog);
         assert_eq!(app.reroll_dryad_text, 0);
+    }
+
+    /// `Main.CanDryadPlayStardewAnimation` (`Main.cs:41531-41535`):
+    /// `!heldItem.IsAir && heldItem.type == 5275`; `Item.IsAir` is true when
+    /// `stack <= 0` (`Item.cs:379-389`). A zero-stack 5275 slot is air — no
+    /// gift, no latches, no animation, no Junimo, no hop, and the chat
+    /// override prints no reminder.
+    #[test]
+    fn f30_the_gift_and_chat_override_refuse_an_aired_cola_slot() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig();
+        app.inventory[0].count = 0; // kind stays 5275, stack 0 => IsAir
+        assert!(app.inventory[0].is_air(), "the slot is air");
+        let counted = can_dryad_play_stardew_animation_slot(
+            app.inventory.get(app.selected),
+            app.talk_npc.and_then(|i| app.npcs.get(i)),
+        );
+        assert!(!counted, "an aired 5275 slot is not a held cola");
+        assert_eq!(
+            override_dryad_chat_text(&mut app, 5275),
+            None,
+            "no cola reminder for an aired slot"
+        );
+        app.npc_chat_portrait_frame_counter = 33;
+        assert!(!dryad_do_stardew_valley_bit(&mut app));
+        assert!(!app.prevent_joja_cola_dialog, "no latch");
+        assert_eq!(app.reroll_dryad_text, 0, "no reroll arm");
+        assert_eq!(app.npcs[0].ai[0], 0.0, "the Dryad stays idle");
+        assert!(
+            !app.projectiles.slots().iter().any(|p| p.active && p.kind == 995),
+            "no Junimo"
+        );
+        assert_eq!(app.npc_chat_portrait_frame_counter, 33, "no hop on the refused gift");
     }
 }
