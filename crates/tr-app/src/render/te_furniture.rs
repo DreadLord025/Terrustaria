@@ -1004,7 +1004,8 @@ pub(crate) struct DollProjEnv {
     pub center: [f32; 2],
     /// `doll.Bottom` — `(position.X + width/2, position.Y + height)`.
     pub bottom: [f32; 2],
-    /// `doll.GetArmPosition()` (`:50595`) — the aiStyle-165 flail anchor.
+    /// `doll.GetArmPosition()` (`Player.cs:51298-51318`) — the aiStyle-165
+    /// flail anchor.
     pub arm_position: [f32; 2],
     /// `doll.bodyFrame.Y / 56` — the body row the on-hand table indexes.
     pub body_frame_row: u32,
@@ -2195,6 +2196,13 @@ fn p_reset_doll(
     let hold_style = misc_def.map_or(0, |d| d.hold_style);
     let item_animation = doll.item_animation;
     let item_animation_max = doll.item_animation_max;
+    // `CanVisuallyHoldItem` (`Player.cs:50891-50933`): the petting/pulley/
+    // spectating refusals have no doll input, but the mount and holdStyle-4
+    // gates do — `Mount.CanVisuallyHoldItem` (`Mount.cs:6651-6658`,
+    // `MountID.Sets.DontHoldItems` = 55/56/61, `MountID.cs:29`) and
+    // `holdStyle == 4` while mounted or with `velocity.Y != 0`
+    // (`:50897-50919`).
+    let mount_active = p.mount.is_active();
     p.frame_inputs = crate::player::FrameInputs {
         use_style,
         use_turn: misc_def.is_some_and(|d| d.use_turn),
@@ -2203,9 +2211,9 @@ fn p_reset_doll(
         use_style_blocks_frames: !matches!(use_style, 10 | 14 | 15),
         item_type: misc.map_or(0, |i| i.kind as i32),
         hold_style: hold_style as i32,
-        // `CanVisuallyHoldItem` (`Player.cs:50196-50237`): the petting/rope
-        // refusals have no doll input.
-        can_visually_hold: misc_def.is_some(),
+        can_visually_hold: misc_def.is_some()
+            && !(mount_active && crate::mount::dont_hold_items(p.mount.kind()))
+            && !(hold_style == 4 && (p.vy != 0.0 || mount_active)),
         // `AnimatePlayerAndGetItemFrame` (`Player.cs:43372-43380`): the raw
         // itemAnimation decides the use vs hold composite arms.
         swing_active: item_animation > 0,
@@ -2467,14 +2475,15 @@ fn doll_layers_at(
                     let (mcx, mcy) = base.mounted_center();
                     let (ccx, ccy) = base.center();
                     let (bcx, bcy) = base.bottom();
-                    let env = DollProjEnv {
+                    let mut env = DollProjEnv {
                         direction: doll.direction,
                         mounted_center: [mcx, mcy],
                         center: [ccx, ccy],
                         bottom: [bcx, bcy],
-                        // No previewed kind reads the flail anchor (aiStyle
-                        // 165 is unrowed here); the stock doll's arm sits on
-                        // the mounted centre.
+                        // `Projectile.cs:23327` — `Center =
+                        // doll.GetArmPosition() + ...`; resolved below by
+                        // [`doll_hand_position`] (`Player.cs:51298-51318`),
+                        // which does not read this field.
                         arm_position: [mcx, mcy],
                         body_frame_row: base.body_frame,
                         grav_dir: 1.0,
@@ -2483,6 +2492,9 @@ fn doll_layers_at(
                         sitting: doll.sitting,
                         seat_y_offset: base.seat_y_offset,
                     };
+                    // `Player.GetArmPosition` (`Player.cs:51298-51318`): the
+                    // flail's anchor is the on-hand point, not MountedCenter.
+                    env.arm_position = doll_hand_position(&env);
                     let weapon_scale = misc.as_ref().map_or_else(
                         || 1.0,
                         |i| {
@@ -3657,5 +3669,80 @@ mod tests {
         // The held misc item never becomes a mount.
         equip[8] = None;
         assert_eq!(display_doll_mount(&equip), -1);
+    }
+
+    #[test]
+    fn the_doll_can_visually_hold_mirrors_the_mount_and_hold_style_4_gates() {
+        // `Player.CanVisuallyHoldItem` (`Player.cs:50891-50933`):
+        // `mount.CanVisuallyHoldItem` refuses the DontHoldItems mounts
+        // (55/56/61, `Mount.cs:6651-6658`, `MountID.cs:29`); holdStyle 4
+        // (`DefaultToGolfClub`, Golf Club Iron 4039) also refuses while
+        // mounted or with `velocity.Y != 0` (`:50897-50919`).
+        let (w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let equip: [Option<TeItem>; 9] = Default::default();
+        let dye: [Option<TeItem>; 9] = Default::default();
+        let standing = display_doll_draw(0, 0, -1, None, 20.0, 42.0, 10, 20);
+        let jumping = display_doll_draw(2, 0, -1, None, 20.0, 42.0, 10, 20);
+        let golf = item(4039);
+        assert_eq!(crate::item::hold_style(4039), 4, "Golf Club Iron holdStyle 4");
+        let plain = item(1);
+        let mut p = Player::spawn(&w);
+        // Unmounted standing: both hold.
+        p_reset_doll(&mut p, &standing, Some(&golf), &equip, &dye, &w);
+        assert!(p.frame_inputs.can_visually_hold);
+        p_reset_doll(&mut p, &standing, Some(&plain), &equip, &dye, &w);
+        assert!(p.frame_inputs.can_visually_hold);
+        // holdStyle 4 refuses while the doll is jumping (`velocity.Y == 1`).
+        p_reset_doll(&mut p, &jumping, Some(&golf), &equip, &dye, &w);
+        assert!(!p.frame_inputs.can_visually_hold);
+        p_reset_doll(&mut p, &jumping, Some(&plain), &equip, &dye, &w);
+        assert!(p.frame_inputs.can_visually_hold);
+        // Mounted on a non-DontHoldItems mount (Slimy Saddle 3): holdStyle 4
+        // refuses, other items still hold.
+        assert!(p.set_mount(3, false));
+        let mounted = display_doll_draw(0, 0, 3, None, 20.0, 42.0, 10, 20);
+        p_reset_doll(&mut p, &mounted, Some(&golf), &equip, &dye, &w);
+        assert!(!p.frame_inputs.can_visually_hold);
+        p_reset_doll(&mut p, &mounted, Some(&plain), &equip, &dye, &w);
+        assert!(p.frame_inputs.can_visually_hold);
+        // Rat 55 is in DontHoldItems: no item is visually held, regardless
+        // of its holdStyle.
+        assert!(p.set_mount(55, false));
+        let rat = display_doll_draw(0, 0, 55, None, 20.0, 42.0, 10, 20);
+        p_reset_doll(&mut p, &rat, Some(&plain), &equip, &dye, &w);
+        assert!(!p.frame_inputs.can_visually_hold);
+        p_reset_doll(&mut p, &rat, Some(&golf), &equip, &dye, &w);
+        assert!(!p.frame_inputs.can_visually_hold);
+    }
+
+    #[test]
+    fn the_flail_preview_anchors_on_get_arm_position() {
+        // `Projectile.cs:23327` — `Center = doll.GetArmPosition() +
+        // velocity * (ai[0] - 1f)`; `Player.GetArmPosition`
+        // (`Player.cs:51298-51318`) is the on-hand point, not MountedCenter.
+        let left = doll_env(-1);
+        // row 0 onhand (6,19)*2 mirrored (40-12 = 28) minus (10,7) →
+        // (18,31); MountedCenter (176,341) - (10,21) + (18,31) = (184,351).
+        assert_eq!(doll_hand_position(&left), [184.0, 351.0]);
+        let right = doll_env(1);
+        // Unmirrored (12,38) - (10,7) → (2,31);
+        // (176,341) - (10,21) + (2,31) = (168,351).
+        assert_eq!(doll_hand_position(&right), [168.0, 351.0]);
+        let d = DollProjDefaults {
+            w: 18.0, h: 18.0, ai_style: 165, scale: 1.0, alpha: 0, draw_layer: 7,
+        };
+        // Production fills `arm_position` from `doll_hand_position(&env)`.
+        let mut env = left;
+        env.arm_position = doll_hand_position(&env);
+        let out = ai_display_doll(1, &d, &env, &use1(), 10.0, 1.0).unwrap();
+        // direction -1, aim 0 → spin (-1,0); (184,351) + 11*(-1,0).
+        assert_eq!(out.center, [173.0, 351.0]);
+        assert_eq!(out.sprite_direction, -1);
+        let mut env = right;
+        env.arm_position = doll_hand_position(&env);
+        let out = ai_display_doll(1, &d, &env, &use1(), 10.0, 1.0).unwrap();
+        // direction 1, aim 0 → spin (1,0); (168,351) + 11*(1,0).
+        assert_eq!(out.center, [179.0, 351.0]);
+        assert_eq!(out.sprite_direction, 1);
     }
 }
