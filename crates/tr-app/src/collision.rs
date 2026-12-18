@@ -51,9 +51,12 @@ fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// Vanilla scans up to `maxTilesY - 40`, the row where the underworld boundary
-/// starts. Worlds smaller than that have no boundary, so the margin only applies
-/// once a world is tall enough to own one.
+/// Vanilla scans up to `maxTilesY - 40` — `Collision.cs:2317-2318` clamps both
+/// scan rows unconditionally, as do `:1813-1814`, `:2852-2854` and `StepUp`'s
+/// guard `:3661`. DELIBERATE PORT DEVIATION: real worlds are at least 1200
+/// rows tall (small is 4200x1200), so every vanilla world takes the C# clamp;
+/// the synthetic worlds of 400 rows or fewer used by collision tests have no
+/// underworld, so they keep the full height for their floors to be scanned.
 fn scan_bottom(world: &World) -> i32 {
     if world.height > 400 {
         world.height - 40
@@ -996,7 +999,11 @@ pub fn step_down(
     let vx = pos[0] + vel[0];
     let num = (vx / TILE_PX) as i32;
     let num2 = ((vx + width) / TILE_PX) as i32;
-    let num3 = ((pos[1] + height) / TILE_PX).floor() as i32;
+    // `:3581-3585`: the C# floor-snaps `vector.Y` to the 16-px row, then
+    // `(vector.Y + height + 4f) / 16f` is truncated toward zero — for
+    // `q = floor((pos.Y + height) / 16)` a negative `q` gives `q + 1`.
+    let snapped_y = ((pos[1] + height) / TILE_PX).floor() * TILE_PX - height;
+    let num3 = ((snapped_y + height + 4.0) / TILE_PX) as i32;
     let num4 = height as i32 / 16 + if height as i32 % 16 != 0 { 1 } else { 0 };
     let mut num5 = (num3 + num4) as f32 * TILE_PX;
     let num6 = world.height as f32 - 42.0;
@@ -1249,7 +1256,7 @@ fn float_intersect(
 /// `continue` the scan, so they never set it), the item the broken plate
 /// dropped (the C#'s `WorldGen.KillTile` drop, which the app spawns) and the
 /// switch tiles that fired, so the caller can send `59 HitSwitch`
-/// (`Collision.cs:3304`, `:3318`, `:3324`, `:3347`).
+/// (`Collision.cs:3317`, `:3331`, `:3337`, `:3360`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SwitchOutcome {
     pub hit: bool,
@@ -1260,14 +1267,14 @@ pub struct SwitchOutcome {
     pub switches: Vec<(i32, i32)>,
 }
 
-/// `Collision.SwitchTiles` (`Collision.cs:3227-3360`): the entity→switch
+/// `Collision.SwitchTiles` (`Collision.cs:3240-3373`): the entity→switch
 /// bridge — the pressure plates (135), the land mine (210), the geyser trap
 /// (443) and the projectile pressure pad (442).
 ///
 /// The scan is the C#'s: the ±1-margin box around the entity, the four
 /// switch kinds, the type-442 projectile-pad branch (the four frame rects,
-/// `objType == 4` only, `:3266-3307`) and the "the entity moved onto it"
-/// test (`:3310`): the entity's box must reach the tile's `y + 12` line and
+/// `objType == 4` only, `:3279-3320`) and the "the entity moved onto it"
+/// test (`:3323`): the entity's box must reach the tile's `y + 12` line and
 /// its old box must not have been over it.
 ///
 /// `obj_type` is the C#'s: 1 = the NPC, 2 = the NPC's other call, 3 = the
@@ -1297,7 +1304,7 @@ pub fn switch_tiles(
     num3 = num3.max(0);
     num4 = num4.min(world.height - 40);
     // The `59` send sites sit on every `HitSwitch` that does not return
-    // (`Collision.cs:3318`, `:3324`), so the scan accumulates them.
+    // (`Collision.cs:3331`, `:3337`), so the scan accumulates them.
     let mut switches: Vec<(i32, i32)> = Vec::new();
     for i in num..num2 {
         for j in num3..num4 {
@@ -1313,7 +1320,7 @@ pub fn switch_tiles(
             let mut flag = false;
             if kind == 442 {
                 if obj_type == 4 {
-                    // `:3270-3300`: the four projectile-pad frames' rects.
+                    // `:3283-3313`: the four projectile-pad frames' rects.
                     let (r1x, r1y, r1w, r1h) = match t.frame_x / 22 {
                         0 => (i as f32 * 16.0, j as f32 * 16.0 + 6.0, 16.0, 10.0),
                         1 => (i as f32 * 16.0, j as f32 * 16.0, 16.0, 10.0),
@@ -1329,14 +1336,15 @@ pub fn switch_tiles(
                         r1x, r1y, r1w, r1h, old_pos_x, old_pos_y, width as f32, height as f32,
                     ) {
                         wiring.hit_switch(world, i, j);
+                        switches.push((i, j)); // `^:3317`
                         return SwitchOutcome {
                             hit: true,
-                            switches: vec![(i, j)],
+                            switches,
                             ..Default::default()
                         };
                     }
                 }
-                // The pad never takes the general path below (`:3308-3310`).
+                // The pad never takes the general path below (`:3321-3323`).
                 flag = true;
             }
             if flag
@@ -1352,24 +1360,24 @@ pub fn switch_tiles(
                 continue;
             }
             match kind {
-                // The land mine explodes through the switch (`:3314-3319`).
+                // The land mine explodes through the switch (`:3329-3332`).
                 210 => {
                     wiring.hit_switch(world, i, j);
-                    switches.push((i, j)); // `^:3318`
+                    switches.push((i, j)); // `^:3331`
                     continue;
                 }
                 // The geyser trap only answers the player and the NPCs
-                // (`:3320-3326`).
+                // (`:3333-3339`).
                 443 => {
                     if obj_type == 1 || obj_type == 5 {
                         wiring.hit_switch(world, i, j);
-                        switches.push((i, j)); // `^:3324`
+                        switches.push((i, j)); // `^:3337`
                     }
                     continue;
                 }
                 _ => {}
             }
-            // `:3328-3337`: the pressure plate's frame row picks who may
+            // `:3341-3350`: the pressure plate's frame row picks who may
             // trigger it — the rows 2/3/4/6/7 answer only the player, and row
             // 5 answers nobody.
             let num5 = t.frame_y / 18;
@@ -1384,14 +1392,14 @@ pub fn switch_tiles(
                 continue;
             }
             wiring.hit_switch(world, i, j);
-            switches.push((i, j)); // `^:3347`
+            switches.push((i, j)); // `^:3360`
             let mut outcome = SwitchOutcome {
                 hit: true,
                 switches,
                 ..Default::default()
             };
             if num5 == 7 {
-                // `:3348-3352`: the row-7 plate breaks under the touch. The
+                // `:3361-3368`: the row-7 plate breaks under the touch. The
                 // C#'s `WorldGen.KillTile` drops the plate's item - the port's
                 // core has no item pool, so the drop travels back to the app.
                 let frame_y = world.tile(i, j).map_or(0, |t| t.frame_y);
@@ -1558,10 +1566,10 @@ pub fn sticky_tiles(
 // ---------------------------------------------------------------------------
 // Conveyor belts (S1-E-13e): `Collision.BuildTileContacts` +
 // `Collision.ApplyConveyorBeltMovementToVelocity` +
-// `Collision.StepConveyorBelt` (`Collision.cs:2135-2290`, `:3918-4188`,
-// `:4190-4320`) and the three geometry helpers they lean on
-// (`Collision.GetEntityEdgeTiles` `:3866-3916`, `Collision.CheckAABBvLineCollision2`
-// `:263-271`, `Utils.RectangleLineCollision` `Utils.cs:1894-1918`).
+// `Collision.StepConveyorBelt` (`Collision.cs:2140-2297`, `:3934-4213`,
+// `:4215-4349`) and the three geometry helpers they lean on
+// (`Collision.GetEntityEdgeTiles` `:3882-3932`, `Collision.CheckAABBvLineCollision2`
+// `:265-273`, `Utils.RectangleLineCollision` `Utils.cs:2004-2027`).
 // ---------------------------------------------------------------------------
 
 /// `Collision.TileContactSide` (`Collision.cs:11-19`). The variant order is
@@ -1588,7 +1596,7 @@ pub struct TileContact {
     pub kind: u16,
 }
 
-/// `Collision.BuildTileContacts` (`Collision.cs:2135-2290`).
+/// `Collision.BuildTileContacts` (`Collision.cs:2140-2297`).
 ///
 /// The entity box is the C#'s `Width`/`Height`; the source's own `+1`/`+3`
 /// margins, the `0.1f` touch epsilon and the slope-triangle arms are ported
@@ -1600,11 +1608,11 @@ pub fn build_tile_contacts(
     height: i32,
     contacts: &mut Vec<TileContact>,
 ) {
-    // `:2137-2138`: `Position.X = (int)Position.X` - truncation, not rounding.
+    // `:2142-2143`: `Position.X = (int)Position.X` - truncation, not rounding.
     let pos_x = pos[0] as i32 as f32;
     let pos_y = pos[1] as i32 as f32;
     contacts.clear();
-    // `:2140-2147`: the scan window and its clamps.
+    // `:2145-2152`: the scan window and its clamps.
     let value = ((pos_x - 1.0) / 16.0) as i32 - 1;
     let value2 = ((pos_x + 1.0 + width as f32) / 16.0) as i32 + 1;
     let value3 = ((pos_y - 1.0) / 16.0) as i32 - 1;
@@ -1612,18 +1620,18 @@ pub fn build_tile_contacts(
     let num = value.clamp(0, world.width - 1);
     let value2 = value2.clamp(0, world.width - 1);
     let bottom = scan_bottom(world);
-    // `:2146-2147`: both rows clamp to `maxTilesY - 40` (no extra `-1`).
+    // `:2151-2152`: both rows clamp to `maxTilesY - 40` (no extra `-1`).
     let value3 = value3.clamp(0, bottom);
     let value4 = value4.clamp(0, bottom);
     for i in num..value2 {
         for j in value3..value4 {
-            // `:2153-2157`: null / inactive / actuated are skipped.
+            // `:2158-2162`: null / inactive / actuated are skipped.
             let Some(t) = world.tile(i, j) else { continue };
             if !t.active() || t.inactive() {
                 continue;
             }
             let kind = t.kind;
-            // `:2159-2167`: the solid gate, with the solid-top `frameY == 0` arm.
+            // `:2163-2168`: the solid gate, with the solid-top `frameY == 0` arm.
             let mut flag = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
             if (kind as usize) < td::TILE_COUNT && td::TILE_SOLID_TOP.has(kind) && t.frame_y == 0 {
                 flag = true;
@@ -1639,7 +1647,7 @@ pub fn build_tile_contacts(
                 num2 -= 8;
             }
             let b = t.slope() as i32;
-            // `:2177-2184`: the two vertical faces.
+            // `:2182-2191`: the two vertical faces.
             if (pos_x - (vx + 16.0)).abs() < 0.1
                 && pos_y + height as f32 > vy
                 && pos_y < vy + num2 as f32
@@ -1674,15 +1682,15 @@ pub fn build_tile_contacts(
                     kind,
                 });
             }
-            // `:2185-2188`: the vertical zone, or nothing below.
+            // `:2192-2195`: the vertical zone, or nothing below.
             if !(pos_y + 3.0 + height as f32 > vy) || !(pos_y - 1.0 < vy + num2 as f32) {
                 continue;
             }
             if pos_x + width as f32 > vx && pos_x < vx + 16.0 {
-                // `:2191`: the horizontal overlap, floored.
+                // `:2198`: the horizontal overlap, floored.
                 let num3 =
                     ((pos_x + width as f32).min(vx + 16.0) - pos_x.max(vx) + 0.5).max(1.0) as i32;
-                // `:2192-2258`: the per-slope top/bottom arms.
+                // `:2199-2265`: the per-slope top/bottom arms.
                 match b {
                     0 => {
                         if (pos_y - (vy + num2 as f32)).abs() < 0.1 {
@@ -1803,7 +1811,7 @@ pub fn build_tile_contacts(
                     _ => {}
                 }
             } else {
-                // `:2260-2287`: the corner arms - the box hangs off the side.
+                // `:2267-2294`: the corner arms - the box hangs off the side.
                 if !(pos_x + 3.0 + width as f32 > vx)
                     || !(pos_x - 3.0 < vx + 16.0)
                     || !(pos_y < vy)
@@ -1865,7 +1873,7 @@ fn conveyor_direction(kind: u16) -> i32 {
     }
 }
 
-/// `Collision.ApplyConveyorBeltMovementToVelocity` (`Collision.cs:3918-4188`):
+/// `Collision.ApplyConveyorBeltMovementToVelocity` (`Collision.cs:3934-4213`):
 /// the belt contacts pull the drop's velocity toward the belt's ±2.5 px/tick
 /// ramp and snap it onto the belt line. Returns the C#'s `flag` (whether a
 /// belt grabbed it).
@@ -1895,7 +1903,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
     let mut side2 = TileContactSide::Top;
     let mut zero = [0.0f32, 0.0f32];
     let mut flag3 = false;
-    // `:3930-3932`: `flag4` is *overwritten* by each Top/Bottom contact (last
+    // `:3947`, `:3964`/`:3969`: `flag4` is *overwritten* by each Top/Bottom contact (last
     // one wins), so it starts false and is assigned, never OR'd.
     let mut flag4 = false;
     let mut flag5 = false;
@@ -1918,7 +1926,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
                 flag5 = true;
                 zero[0] += num3 as f32 * c.overlap as f32;
                 flag4 = num3 != 0;
-                // `:3954-3972`: the neighbour above decides the wall snap.
+                // `:3970-3988`: the neighbour above decides the wall snap.
                 if c.slope == 1 {
                     if ((c.x * 16) as f32) < pos[0] {
                         if let Some(t3) = world.tile(c.x, c.y - 1) {
@@ -1969,7 +1977,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
             }
         }
     }
-    // `:4012-4063`: the magnitude clamps. The `zero.Y < 0` arm's inner test is
+    // `:4028-4079`: the magnitude clamps. The `zero.Y < 0` arm's inner test is
     // `zero.Y < 8f`, which is always true for a negative value - a real vanilla
     // quirk, ported as written.
     if zero[0] < 0.0 {
@@ -1998,7 +2006,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
     }
     if zero[1] == 0.0 {
         if vel[1] < 0.11 && side != TileContactSide::Top && !flag5 {
-            // `:4072-4101`: the corner lift - snap onto the belt's top edge.
+            // `:4084-4122`: the corner lift - snap onto the belt's top edge.
             let dx = if side == TileContactSide::BottomLeft {
                 Some(-1.25f32)
             } else if side == TileContactSide::BottomRight {
@@ -2021,7 +2029,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
                 zero[0] = if vx < 0.0 { -2.5 } else { 2.5 };
             }
         } else if vel[1] < 0.3 && !flag5 {
-            // `:4103-4131`: the side snap onto a belt's face.
+            // `:4123-4156`: the side snap onto a belt's face.
             match side2 {
                 TileContactSide::BottomRight => {
                     if vel[0] <= 0.75 && vel[0] >= -2.5 && !flag3 {
@@ -2049,7 +2057,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
         }
     }
     flag |= flag4 | flag3;
-    // `:4134-4149`: the ramp. `* 6f / 60f` keeps the source's two-step float
+    // `:4158-4174`: the ramp. `* 6f / 60f` keeps the source's two-step float
     // rounding rather than folding it to `* 0.1`.
     if zero[1] < 0.0 {
         vel[1] = (vel[1] + zero[1] * 6.0 / 60.0).max(zero[1]);
@@ -2062,7 +2070,7 @@ pub fn apply_conveyor_belt_movement_to_velocity(
     if zero[0] > 0.0 && vel[0] < zero[0] {
         vel[0] = (vel[0] + zero[0] * 6.0 / 60.0).min(zero[0]);
     }
-    // `:4150-4185`: the slope-quarter wall snaps.
+    // `:4175-4210`: the slope-quarter wall snaps.
     if num != -1 && vel[0] > 0.0 {
         let num7 = contacts[num as usize].x * 16 + (16 - height / 2).max(0);
         let right = pos[0] + width as f32;
@@ -2089,12 +2097,12 @@ pub fn apply_conveyor_belt_movement_to_velocity(
     flag
 }
 
-/// `Utils.Between` (`Utils.cs:1718-1725`): the inclusive box test.
+/// `Utils.Between` (`Utils.cs:1798-1805`): the inclusive box test.
 fn between(v: [f32; 2], min: [f32; 2], max: [f32; 2]) -> bool {
     v[0] >= min[0] && v[0] <= max[0] && v[1] >= min[1] && v[1] <= max[1]
 }
 
-/// `Vector2.ClosestPointOnLine` (`Utils.cs:1860-1873`).
+/// `Vector2.ClosestPointOnLine` (`Utils.cs:1956-1971`).
 fn closest_point_on_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     let value = [p[0] - a[0], p[1] - a[1]];
     let v = [b[0] - a[0], b[1] - a[1]];
@@ -2109,7 +2117,7 @@ fn closest_point_on_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] + v[0] * num2, a[1] + v[1] * num2]
 }
 
-/// `Utils.RectangleLineCollision` (`Utils.cs:1894-1918`).
+/// `Utils.RectangleLineCollision` (`Utils.cs:2004-2027`).
 ///
 /// The source builds four closest points but the loop tests `array[0]` every
 /// iteration - a vanilla bug that makes the other three dead. Ported as
@@ -2132,20 +2140,24 @@ fn rectangle_line_collision(
     between(a0, rect_tl, v)
 }
 
-/// `Collision.CheckAABBvAABBCollision` (`Collision.cs:184-191`).
+/// `Collision.CheckAABBvAABBCollision` (`Collision.cs:186-193`).
 fn check_aabb_v_aabb(p1: [f32; 2], d1: [f32; 2], p2: [f32; 2], d2: [f32; 2]) -> bool {
     p1[0] < p2[0] + d2[0] && p1[1] < p2[1] + d2[1] && p1[0] + d1[0] > p2[0] && p1[1] + d1[1] > p2[1]
 }
 
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`): the cosine and sine are
+/// `(float)Math.Cos(radians)` / `(float)Math.Sin(radians)` on the double
+/// angle, then the products stay f32.
 fn rotate(v: [f32; 2], rad: f32) -> [f32; 2] {
-    let (s, c) = rad.sin_cos();
+    let r = rad as f64;
+    let (s, c) = (r.sin() as f32, r.cos() as f32);
     [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
 }
 
-/// `Collision.CheckAABBvLineCollision` (`Collision.cs:273-369`) at the
+/// `Collision.CheckAABBvLineCollision` (`Collision.cs:275-371`) at the
 /// caller's line width (the `…2` wrapper passes `0.0001f`; the Moon Lord
 /// turret laser's `Colliding` arm passes `30f * scale`,
-/// `Projectile.cs:15947-15949`).
+/// `Projectile.cs:15963-15965`).
 pub(crate) fn check_aabb_v_line_collision(
     aabb_pos: [f32; 2],
     aabb_dim: [f32; 2],
@@ -2179,7 +2191,7 @@ pub(crate) fn check_aabb_v_line_collision(
     let sp3 = [sp[0], v[1]];
     let v2 = [line_end[0] - line_start[0], line_end[1] - line_start[1]];
     let num2 = (v2[0] * v2[0] + v2[1] * v2[1]).sqrt();
-    let num3 = v2[1].atan2(v2[0]);
+    let num3 = (v2[1] as f64).atan2(v2[0] as f64) as f32;
     let arr = [
         rotate(v, -num3),
         rotate(sp3, -num3),
@@ -2233,7 +2245,7 @@ pub(crate) fn check_aabb_v_line_collision(
     result
 }
 
-/// `Collision.CheckAABBvLineCollision2` (`Collision.cs:263-271`).
+/// `Collision.CheckAABBvLineCollision2` (`Collision.cs:265-273`).
 fn check_aabb_v_line_collision2(
     aabb_pos: [f32; 2],
     aabb_dim: [f32; 2],
@@ -2247,7 +2259,7 @@ fn check_aabb_v_line_collision2(
     true
 }
 
-/// `Collision.GetEntityEdgeTiles` (`Collision.cs:3866-3916`): the ring of tile
+/// `Collision.GetEntityEdgeTiles` (`Collision.cs:3882-3932`): the ring of tile
 /// coordinates the box's edges sit in. The `% 16 == 0` nudges keep a flush edge
 /// from landing in the next tile along.
 fn get_entity_edge_tiles(
@@ -2299,7 +2311,7 @@ fn get_entity_edge_tiles(
     p
 }
 
-/// `Collision.StepConveyorBelt` (`Collision.cs:4190-4320`) for a Player: the
+/// `Collision.StepConveyorBelt` (`Collision.cs:4215-4349`) for a Player: the
 /// belt under the feet walks the body along it.
 ///
 /// `pos` is the box top-left and is mutated in place; the C#'s
@@ -2320,7 +2332,7 @@ pub fn step_conveyor_belt_player(
     pulley: bool,
     on_track: bool,
 ) {
-    // `:4192-4202`: the Player guards and the 5 px shrink.
+    // `:4217-4227`: the Player guards and the 5 px shrink.
     if gfx_off_y.abs() > 2.0 || grappling || pulley {
         return;
     }
@@ -2330,12 +2342,12 @@ pub fn step_conveyor_belt_player(
     let mut num = 0i32;
     let mut num2 = 0i32;
     let mut flag = false;
-    // `:4206`: the row the on-track skip compares against.
+    // `:4231`: the row the on-track skip compares against.
     let num3 = pos[1] as i32 + height;
     let edges = get_entity_edge_tiles(*pos, width, height, false, false, true, true);
     let vector = 0.0001f32;
     for (px, py) in edges {
-        // `:4223`: out of world, or the cart rides over the belt.
+        // `:4248`: out of world, or the cart rides over the belt.
         if !world.in_bounds(px, py) || (on_track && py < num3) {
             continue;
         }
@@ -2347,7 +2359,7 @@ pub fn step_conveyor_belt_player(
         if num4 == 0 {
             continue;
         }
-        // `:4237-4268`: the belt's top line (lineStart→lineEnd, the physical
+        // `:4262-4293`: the belt's top line (lineStart→lineEnd, the physical
         // surface) and its offset twin (lineStart2→lineEnd2, 8 px up on a
         // half brick).
         let mut ls = [0.0f32; 2];
@@ -2411,7 +2423,7 @@ pub fn step_conveyor_belt_player(
         if num5 != 0 {
             flag = true;
             num += num4 * num5 * grav_dir as i32;
-            // `:4282-4289`: the slope sides also push along the tile edge
+            // `:4307-4314`: the slope sides also push along the tile edge
             // (`leftSlope` = 2|4, `rightSlope` = 1|3).
             let s = t.slope();
             if s == 2 || s == 4 {
@@ -2422,7 +2434,7 @@ pub fn step_conveyor_belt_player(
             }
         }
     }
-    // `:4292-4296`: the height comes back before the movement probes.
+    // `:4317-4321`: the height comes back before the movement probes.
     pos[1] -= 5.0;
     let height = full_height;
     if !flag {
@@ -2431,7 +2443,7 @@ pub fn step_conveyor_belt_player(
     if num != 0 {
         let num = num.signum();
         let num2 = num2.signum();
-        // `:4309-4312`: the diagonal step, then the fall probe.
+        // `:4332-4340`: the diagonal step, then the fall probe.
         let dir = [num as f32 * grav_dir, num2 as f32];
         let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
         let vel = [dir[0] / len * 2.5, dir[1] / len * 2.5];
@@ -2452,13 +2464,13 @@ pub fn step_conveyor_belt_player(
     }
 }
 
-/// `Collision.noSlopeCollision` (`Collision.cs:2033-2133`): `TileCollision`
+/// `Collision.noSlopeCollision` (`Collision.cs:2038-2138`): `TileCollision`
 /// with the slope gates removed — the caller is on a slope and must not have
 /// the ramp refuse the wall. The up arm keeps the `+0.01`, the down arm has no
-/// `gravDir` nudge (`:2088` vs `:2124`).
+/// `gravDir` nudge (`:2093` vs `:2129`).
 // ponytail: its caller is `NPC.Collision_MoveBlazingWheel`
-// (`NPC.cs:92775-92783`), ported by `npc_ai_style21.rs` (the snail family's
-// `Collision_MoveSnailOnSlopes` uses `SlopeCollision` instead, `:92704-92721`).
+// (`NPC.cs:94058-94066`), ported by `npc_ai_style21.rs` (the snail family's
+// `Collision_MoveSnailOnSlopes` uses `SlopeCollision` instead, `:93987-94004`).
 #[allow(dead_code)]
 pub fn no_slope_collision(
     world: &World,
@@ -2477,7 +2489,7 @@ pub fn no_slope_collision(
     let mut num2 = -1i32;
     let mut num3 = -1i32;
     let mut num4 = -1i32;
-    // `:2041-2052`: the scan window and the four clamps.
+    // `:2046-2057`: the scan window and the four clamps.
     let cx0 = ((pos[0] / TILE_PX) as i32 - 1).clamp(0, world.width - 1);
     let cx1 = (((pos[0] + width) / TILE_PX) as i32 + 2).clamp(0, world.width - 1);
     let bottom = scan_bottom(world);
@@ -2489,7 +2501,7 @@ pub fn no_slope_collision(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            // `:2059`: the solid gate — no slope test and NO `inActive()` term
+            // `:2064`: the solid gate — no slope test and NO `inActive()` term
             // (an actuated block still stops the blazing wheel).
             let flag = (t.kind as usize) < td::TILE_COUNT
                 && (td::TILE_SOLID.has(t.kind)
@@ -2561,12 +2573,12 @@ pub fn no_slope_collision(
     }
 }
 
-/// `Collision.AdvancedTileCollision` (`Collision.cs:4422-4566`): the sandshark
-/// rule set — slope gates kept, `forcedIgnoredTiles` skipped (`:4449`), the
-/// neighbour-slope exemption on the side arms (`:4514-4518`, `:4534-4538`) and
-/// the `gravDir`-dependent `0.01` nudges (`:4507`, `:4557`).
+/// `Collision.AdvancedTileCollision` (`Collision.cs:4453-4597`): the sandshark
+/// rule set — slope gates kept, `forcedIgnoredTiles` skipped (`:4480`), the
+/// neighbour-slope exemption on the side arms (`:4545-4549`, `:4565-4569`) and
+/// the `gravDir`-dependent `0.01` nudges (`:4538`, `:4588`).
 // ponytail: its only caller is `NPC.Collision_MoveSandshark`
-// (`NPC.cs:92732`), and the sandshark family is not ported yet.
+// (`NPC.cs:94015`), and the sandshark family is not ported yet.
 #[allow(dead_code)]
 pub fn advanced_tile_collision(
     world: &World,
@@ -2598,7 +2610,7 @@ pub fn advanced_tile_collision(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            // `:4449`: the ignored-set skip sits in the same conjunct as the
+            // `:4480`: the ignored-set skip sits in the same conjunct as the
             // solid gate.
             if forced_ignored.has(t.kind) || !solid(&t) {
                 continue;
@@ -2645,7 +2657,7 @@ pub fn advanced_tile_collision(
             let solid_top = td::TILE_SOLID_TOP.has(t.kind);
             if pos[1] + height <= ry {
                 down = true;
-                // `:4497-4508`: the roof arm, minus the `!flag` slope guard's
+                // `:4528-4539`: the roof arm, minus the `!flag` slope guard's
                 // own `gravDir == -1` nudge.
                 if (!(solid_top && fall_through) || !((vel[1] <= 1.0) | fall2)) && num6 > ry {
                     num3 = i;
@@ -2659,7 +2671,7 @@ pub fn advanced_tile_collision(
                     }
                 }
             } else if pos[0] + width <= rx && !solid_top {
-                // `:4514-4530`: skip when the left neighbour is a right-hand ramp.
+                // `:4545-4561`: skip when the left neighbour is a right-hand ramp.
                 let ls = world.tile(i - 1, j).map(|t| t.slope()).unwrap_or(0);
                 if ls != 2 && ls != 4 {
                     num = i;
@@ -2672,7 +2684,7 @@ pub fn advanced_tile_collision(
                     }
                 }
             } else if pos[0] >= rx + TILE_PX && !solid_top {
-                // `:4534-4550`: skip when the right neighbour is a left ramp.
+                // `:4565-4581`: skip when the right neighbour is a left ramp.
                 let rs = world.tile(i + 1, j).map(|t| t.slope()).unwrap_or(0);
                 if rs != 1 && rs != 3 {
                     num = i;
@@ -2702,16 +2714,16 @@ pub fn advanced_tile_collision(
     }
 }
 
-/// `Collision.HitTiles` (`Collision.cs:3063-3108`) / `HitTilesInACircle`
-/// (`:3016-3061`): the swept box's solid overlap, inclusive on both ends
+/// `Collision.HitTiles` (`Collision.cs:3076-3121`) / `HitTilesInACircle`
+/// (`:3029-3074`): the swept box's solid overlap, inclusive on both ends
 /// (unlike `TileCollision`'s strict comparisons). The C# answers every hit
 /// with `WorldGen.KillTile(fail: true, effectOnly: true)`, which returns at
-/// `WorldGen.cs:63704-63707` after the dust loop — no tile is removed. The
+/// `WorldGen.cs:64333-64336` after the dust loop — no tile is removed. The
 /// port has no tile-dust layer, so the scan returns the hit cells and
 /// [`tile_dust_amount`] supplies the counts the C# would spawn.
 ///
 /// `circle` is the `HitTilesInACircle` arm: the centre-distance gate
-/// `(Width + Height) / 4` at `:3054`.
+/// `(Width + Height) / 4` at `:3067`.
 fn hit_tiles_scan(
     world: &World,
     pos: [f32; 2],
@@ -2725,7 +2737,7 @@ fn hit_tiles_scan(
     let mut num2 = ((pos[0] + width as f32) / TILE_PX) as i32 + 2;
     let mut num3 = (pos[1] / TILE_PX) as i32 - 1;
     let mut num4 = ((pos[1] + height as f32) / TILE_PX) as i32 + 2;
-    // `:3023-3038` / `:3070-3085`: the four clamps — note `num2` clamps to
+    // `:3036-3051` / `:3083-3098`: the four clamps — note `num2` clamps to
     // `maxTilesX`, not `maxTilesX - 1`.
     if num < 0 {
         num = 0;
@@ -2749,7 +2761,7 @@ fn hit_tiles_scan(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            // `:3044`/`:3091`: active, not actuated, solid or a platform top.
+            // `:3057`/`:3104`: active, not actuated, solid or a platform top.
             if !t.active()
                 || t.flags & tr_core::tile::FLAG_INACTIVE != 0
                 || !(td::TILE_SOLID.has(t.kind)
@@ -2783,7 +2795,7 @@ fn hit_tiles_scan(
     hits
 }
 
-/// `Collision.HitTiles` (`Collision.cs:3063-3108`).
+/// `Collision.HitTiles` (`Collision.cs:3076-3121`).
 // ponytail: the ~30 `Projectile.cs` call sites have no generic
 // projectile-to-tile seam in the port (ANALYSIS, E-13).
 #[allow(dead_code)]
@@ -2797,7 +2809,7 @@ pub fn hit_tiles(
     hit_tiles_scan(world, pos, vel, width, height, false)
 }
 
-/// `Collision.HitTilesInACircle` (`Collision.cs:3016-3061`).
+/// `Collision.HitTilesInACircle` (`Collision.cs:3029-3074`).
 #[allow(dead_code)]
 pub fn hit_tiles_in_a_circle(
     world: &World,
@@ -2809,15 +2821,15 @@ pub fn hit_tiles_in_a_circle(
     hit_tiles_scan(world, pos, vel, width, height, true)
 }
 
-/// `WorldGen.KillTile_GetTileDustAmount` (`WorldGen.cs:66597-66685`): the dust
+/// `WorldGen.KillTile_GetTileDustAmount` (`WorldGen.cs:67235-67323`): the dust
 /// count `KillTile` spawns for a hit cell, which is the whole observable effect
 /// of `HitTiles`'s `effectOnly: true` call.
 #[allow(dead_code)]
 pub fn tile_dust_amount(kind: u16, fail: bool, frame_x: i16) -> i32 {
     match kind {
-        // `:66607-66611`
+        // `:67245-67249`
         654 | 630 | 631 => 0,
-        // `:66612-66617`
+        // `:67250-67255`
         231 => {
             if fail {
                 3
@@ -2825,16 +2837,16 @@ pub fn tile_dust_amount(kind: u16, fail: bool, frame_x: i16) -> i32 {
                 6
             }
         }
-        // `:66618-66621`
+        // `:67256-67259`
         481 | 482 | 483 => 3,
-        // `:66622-66625`
+        // `:67260-67263`
         541 => 1,
         549 => 2,
-        // `:66626-66663`: the whole no-dust list.
+        // `:67264-67301`: the whole no-dust list.
         125 | 138 | 172 | 287 | 300 | 301 | 302 | 303 | 304 | 305 | 306 | 307 | 308 | 354 | 355 | 373
         | 374 | 375 | 376 | 461 | 484 | 499 | 564 | 565 | 593 | 594 | 617 | 664 | 665 | 699 | 709 | 711
         | 712 | 713 | 714 | 715 | 716 => 0,
-        // `:66664-66673`
+        // `:67302-67311`
         534 | 536 | 539 | 625 | 627 => {
             if fail {
                 3
@@ -2842,7 +2854,7 @@ pub fn tile_dust_amount(kind: u16, fail: bool, frame_x: i16) -> i32 {
                 5
             }
         }
-        // `:66674-66683`: the gem tree's frame decides.
+        // `:67312-67321`: the gem tree's frame decides.
         184 => {
             if frame_x / 22 >= 5 {
                 5
@@ -2852,7 +2864,7 @@ pub fn tile_dust_amount(kind: u16, fail: bool, frame_x: i16) -> i32 {
                 10
             }
         }
-        // `:66601-66606`
+        // `:67239-67244`
         _ => {
             if fail {
                 3
@@ -2863,15 +2875,15 @@ pub fn tile_dust_amount(kind: u16, fail: bool, frame_x: i16) -> i32 {
     }
 }
 
-/// `Collision.AnyWallOfTypeOnLine` (`Collision.cs:973-1135`, W4-g89f): the
+/// `Collision.AnyWallOfTypeOnLine` (`Collision.cs:975-1137`, W4-g89f): the
 /// Bresenham-style two-axis substep walk from (x1,y1) to (x2,y2) testing
-/// `HitSpecificWallSubstep` (`:1137-1144` — `tile.wall == wallId`) at every
+/// `HitSpecificWallSubstep` (`:1139-1146` — `tile.wall == wallId`) at every
 /// visited cell. The endpoint clamps are the C#'s verbatim (`x` into
 /// `[1, maxTilesX-1]`, `y` into `[1, maxTilesY-40]` — NO small-world escape,
 /// unlike `scan_bottom`); the `try/catch`'s out-of-bounds `false` folds to
-/// the `world.tile` Option (a null tile returns false, `:1118-1121`).
+/// the `world.tile` Option (a null tile returns false, `:1120-1123`).
 /// The rod-of-discord/harmony use arm reads it for the temple wall 350
-/// (`Player.cs:45498`).
+/// (`Player.cs:45972`).
 pub fn any_wall_of_type_on_line(
     world: &World,
     x1: i32,
@@ -2880,18 +2892,18 @@ pub fn any_wall_of_type_on_line(
     y2: i32,
     wall_id: u16,
 ) -> bool {
-    // `:975-1010` — the endpoint clamps.
+    // `:977-1012` — the endpoint clamps.
     let mut num = x1.clamp(1, world.width - 1);
     let mut num2 = y1.clamp(1, world.height - 40);
     let num3 = x2.clamp(1, world.width - 1);
     let num4 = y2.clamp(1, world.height - 40);
-    // `:1011-1016` — the axis spans; a zero-length line never hits.
+    // `:1013-1018` — the axis spans; a zero-length line never hits.
     let num5 = (num - num3).abs() as f32;
     let num6 = (num2 - num4).abs() as f32;
     if num5 == 0.0 && num6 == 0.0 {
         return false;
     }
-    // `:1017-1037` — the per-axis step accumulators.
+    // `:1019-1039` — the per-axis step accumulators.
     let (mut num7, mut num8) = (1.0f32, 1.0f32);
     if num5 == 0.0 || num6 == 0.0 {
         if num5 == 0.0 {
@@ -2907,7 +2919,7 @@ pub fn any_wall_of_type_on_line(
     }
     let mut num9 = 0.0f32;
     let mut num10 = 0.0f32;
-    // `:1040-1044` — the starting axis: 2 (x-substeps) when y1 < y2, else 1.
+    // `:1042-1046` — the starting axis: 2 (x-substeps) when y1 < y2, else 1.
     let mut num11 = if num2 < num4 { 2 } else { 1 };
     let mut num12 = num5 as i32;
     let mut num13 = num6 as i32;
@@ -2915,11 +2927,11 @@ pub fn any_wall_of_type_on_line(
     let num15 = (num4 - num2).signum();
     let mut flag = false;
     let mut flag2 = false;
-    // `:1051-1134` — the do/while walk (the catch → false is the tile Option).
+    // `:1053-1136` — the do/while walk (the catch → false is the tile Option).
     loop {
         match num11 {
             2 => {
-                // `:1057-1086` — the x-substep batch.
+                // `:1059-1088` — the x-substep batch.
                 num9 += num7;
                 let num17 = num9 as i32;
                 num9 -= num17 as f32;
@@ -2945,7 +2957,7 @@ pub fn any_wall_of_type_on_line(
                 }
             }
             1 => {
-                // `:1087-1116` — the y-substep batch.
+                // `:1089-1118` — the y-substep batch.
                 num10 += num8;
                 let num16 = num10 as i32;
                 num10 -= num16 as f32;
@@ -2972,7 +2984,7 @@ pub fn any_wall_of_type_on_line(
             }
             _ => {}
         }
-        // `:1118-1126` — the post-batch cell test.
+        // `:1120-1128` — the post-batch cell test.
         let Some(t) = world.tile(num, num2) else {
             return false;
         };
@@ -3003,9 +3015,9 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// W4-g89f — `AnyWallOfTypeOnLine` (`Collision.cs:973-1135`): a wall
+    /// W4-g89f — `AnyWallOfTypeOnLine` (`Collision.cs:975-1137`): a wall
     /// on the walked line hits, a wall off it does not; the zero-length
-    /// line never hits (`:1013-1016`); the endpoint clamps keep the walk
+    /// line never hits (`:1015-1018`); the endpoint clamps keep the walk
     /// in bounds (the y clamp is `maxTilesY - 40`, no small-world escape).
     #[test]
     fn w4_g89f_the_wall_line_walk_hits_only_walls_on_the_line() {
@@ -3017,7 +3029,7 @@ mod tests {
         assert!(!any_wall_of_type_on_line(&w, 5, 11, 20, 11, 350), "a parallel line misses");
         assert!(!any_wall_of_type_on_line(&w, 5, 10, 20, 10, 87), "a different wall id misses");
         // The zero-length line never hits even ON the wall cell.
-        assert!(!any_wall_of_type_on_line(&w, 12, 10, 12, 10, 350), "zero-length (`:1013`)");
+        assert!(!any_wall_of_type_on_line(&w, 12, 10, 12, 10, 350), "zero-length (`:1015`)");
         // A diagonal line (5,5)→(20,20) passes (12,12), not (12,10).
         assert!(!any_wall_of_type_on_line(&w, 5, 5, 20, 20, 350), "the diagonal misses");
         let i = w.index(12, 12);
@@ -3030,7 +3042,7 @@ mod tests {
         assert!(any_wall_of_type_on_line(&w, 10, 5, 10, 60, 350), "the clamped endpoint walks");
     }
 
-    /// The head probe's geometry (`Collision.cs:1385-1400`): the 10x12 box
+    /// The head probe's geometry (`Collision.cs:1385-1402`): the 10x12 box
     /// at the player's head (the gravity -1 case).
     fn head_probe(pos_x: f32, pos_y: f32) -> (f32, f32) {
         let width = 20;
@@ -3048,7 +3060,7 @@ mod tests {
         w.tiles[i].set_liquid_kind(kind);
     }
 
-    /// `Collision.DrownCollision` (`:1383-1432`): the head under the water
+    /// `Collision.DrownCollision` (`:1385-1435`): the head under the water
     /// drowns, the head above it does not.
     #[test]
     fn the_drown_probe_tests_the_head_only() {
@@ -3072,7 +3084,7 @@ mod tests {
         assert_eq!(vy, 113.0);
     }
 
-    /// `Collision.IsWorldPointSolid` (`:1434-1491`) — the aiStyle-92
+    /// `Collision.IsWorldPointSolid` (`:1437-1494`) — the aiStyle-92
     /// clouds' wall probe (the W4-d19/d10 keep-one survivor, the shared
     /// copy). Full block closed-box, half-brick bottom 8, slope
     /// triangles, the platform + planter-380 exclusion, the actuated /
@@ -3088,7 +3100,7 @@ mod tests {
         assert!(is_world_point_solid(&w, 168.0, 168.0, true));
         assert!(is_world_point_solid(&w, 160.0, 160.0, true), "closed edges");
         assert!(!is_world_point_solid(&w, 159.9, 168.0, true));
-        // The half brick: only the bottom 8 px (`:1459-1464`).
+        // The half brick: only the bottom 8 px (`:1462-1467`).
         w.tiles[ti].flags |= FLAG_HALF_BRICK;
         assert!(!is_world_point_solid(&w, 168.0, 164.0, true), "the top half is open");
         assert!(is_world_point_solid(&w, 168.0, 172.0, true));
@@ -3098,11 +3110,11 @@ mod tests {
         assert!(is_world_point_solid(&w, 162.0, 170.0, true), "y%16 ≥ x%16");
         assert!(!is_world_point_solid(&w, 170.0, 162.0, true));
         w.tiles[ti].set_slope(0);
-        // Actuated tiles are walk-through (`:1442`).
+        // Actuated tiles are walk-through (`:1445`).
         w.tiles[ti].flags |= FLAG_INACTIVE;
         assert!(!is_world_point_solid(&w, 168.0, 168.0, true));
         w.tiles[ti].flags &= !FLAG_INACTIVE;
-        // The platform exclusion (`:1446`): kind 19 platform + the 380
+        // The platform exclusion (`:1449`): kind 19 platform + the 380
         // planter box refuse under treatPlatformsAsNonSolid, count solid
         // without it.
         put(&mut w, 12, 10, 19);
@@ -3111,8 +3123,8 @@ mod tests {
         put(&mut w, 13, 10, 380);
         assert!(!is_world_point_solid(&w, 216.0, 168.0, true));
         // The leaf-block 192: the LIVE tileSolid read. The runtime table is
-        // TRUE — `Piles` overwrites the SmoothWorld clear (`WorldGen.cs:19447`;
-        // `Main.cs:10258`), matching the generated `TILE_SOLID` row.
+        // TRUE — `Piles` overwrites the SmoothWorld clear (`WorldGen.cs:19609`;
+        // `Main.cs:10544`), matching the generated `TILE_SOLID` row.
         put(&mut w, 14, 10, 192);
         assert!(is_world_point_solid(&w, 232.0, 168.0, true), "192 is solid at runtime");
         // The fluff-1 bounds: column 0 / row 0 refuse even when solid.
@@ -3126,7 +3138,7 @@ mod tests {
         assert!(!is_world_point_solid(&w, -17.0, 168.0, true));
     }
 
-    /// The liquid's surface offset (`:1421-1423`): a half-full tile only
+    /// The liquid's surface offset (`:1423-1425`): a half-full tile only
     /// drowns when the head reaches its lower half.
     #[test]
     fn the_drown_probe_follows_the_liquid_surface() {
@@ -3146,7 +3158,7 @@ mod tests {
         );
     }
 
-    /// The liquid kinds (`:1416`): the lava and the shimmer do not drown, the
+    /// The liquid kinds (`:1418`): the lava and the shimmer do not drown, the
     /// honey does.
     #[test]
     fn only_the_water_and_the_honey_drown() {
@@ -3167,7 +3179,7 @@ mod tests {
         }
     }
 
-    /// The solid-floor exclusion (`:1409`/`:1416`): the water inside a solid
+    /// The solid-floor exclusion (`:1411`/`:1418`): the water inside a solid
     /// block on the gravity-side row does not drown — unless the sloped
     /// blocks count as solid (`includeSlopes`).
     ///
@@ -3208,7 +3220,7 @@ mod tests {
         );
     }
 
-    /// The switch-tile bridge (`Collision.cs:3227-3360`): a world with one
+    /// The switch-tile bridge (`Collision.cs:3240-3373`): a world with one
     /// switch tile of the given kind and frame row.
     fn switch_world(kind: u16, frame_y: i16) -> World {
         let mut w = world();
@@ -3220,7 +3232,7 @@ mod tests {
     }
 
     /// The player walks onto the pressure plate: the switch trips
-    /// (`Collision.cs:3310`'s "moved onto it" test).
+    /// (`Collision.cs:3323`'s "moved onto it" test).
     #[test]
     fn the_player_walking_onto_a_pressure_plate_trips_it() {
         let mut w = switch_world(135, 0);
@@ -3232,7 +3244,7 @@ mod tests {
     }
 
     /// The player who already stands on the plate does not re-trip it
-    /// (`Collision.cs:3310`'s old-position arm).
+    /// (`Collision.cs:3323`'s old-position arm).
     #[test]
     fn standing_on_the_plate_does_not_trip_it_again() {
         let mut w = switch_world(135, 0);
@@ -3242,7 +3254,7 @@ mod tests {
     }
 
     /// The pressure plate's frame row picks who may trigger it
-    /// (`Collision.cs:3328-3337`): the rows 2/3/4/6/7 answer only the
+    /// (`Collision.cs:3341-3350`): the rows 2/3/4/6/7 answer only the
     /// player, and row 5 answers nobody.
     #[test]
     fn the_plate_rows_pick_who_may_trigger_them() {
@@ -3268,7 +3280,7 @@ mod tests {
         );
     }
 
-    /// The NPC's call site (`NPC.cs:90504`, the `objType` 2 call): the
+    /// The NPC's call site (`NPC.cs:91743`, the `objType` 2 call): the
     /// row-0 plate answers every entity.
     #[test]
     fn the_npc_call_trips_the_row_zero_plate() {
@@ -3281,14 +3293,14 @@ mod tests {
     }
 
     /// The land mine (210) answers every entity and explodes through the
-    /// switch (`Collision.cs:3314-3319` → `Wiring.HitSwitch` → the mine's
+    /// switch (`Collision.cs:3327-3332` → `Wiring.HitSwitch` → the mine's
     /// shot).
     #[test]
     fn the_land_mine_explodes_when_an_entity_reaches_it() {
         let mut w = switch_world(210, 0);
         let mut wiring = tr_core::wiring::Wiring::new();
         let outcome = switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 5, &mut tr_core::UnifiedRandom::new(0));
-        // The C#'s mine arm `continue`s the scan (`Collision.cs:3319`), so the
+        // The C#'s mine arm `continue`s the scan (`Collision.cs:3332`), so the
         // scan's answer stays false — only the pressure plates consume it.
         assert!(!outcome.hit, "the mine does not consume the scan");
         let shots = wiring.take_device_shots();
@@ -3297,7 +3309,7 @@ mod tests {
     }
 
     /// The geyser trap (443) answers the player and the NPCs only
-    /// (`Collision.cs:3320-3326`).
+    /// (`Collision.cs:3333-3339`).
     #[test]
     fn the_geyser_trap_answers_the_player_only() {
         let mut w = switch_world(443, 0);
@@ -3323,12 +3335,12 @@ mod tests {
         );
     }
 
-    /// `Collision.GetWaterLine` (`:1498-1544`): the surface height of the
+    /// `Collision.GetWaterLine` (`:1501-1547`): the surface height of the
     /// column, read from the four rows around the query.
     #[test]
     fn the_water_line_reads_the_column_surface() {
         // `get_water_line` refuses anything within 10 cells of a world border
-        // (`WorldGen.InWorld(X, Y, 10)`, `Collision.cs:1501`), so keep the column
+        // (`WorldGen.InWorld(X, Y, 10)`, `Collision.cs:1504`), so keep the column
         // in row 10..53 (the fixture is 64 tall).
         let mut w = world();
         put_water(&mut w, 10, 15, 255, tr_core::tile::LiquidKind::Water);
@@ -3344,7 +3356,7 @@ mod tests {
         assert_eq!(get_water_line(&w, 10, 15), Some(248.0));
     }
 
-    /// `Collision.GetWaterLineIterate` (`:1551-1570`): the walk up to the
+    /// `Collision.GetWaterLineIterate` (`:1554-1573`): the walk up to the
     /// column's surface.
     #[test]
     fn the_iterated_water_line_walks_up_the_column() {
@@ -3356,6 +3368,98 @@ mod tests {
         assert_eq!(get_water_line_iterate(&w, 10, 6), Some(80.0));
         assert_eq!(get_water_line_iterate(&w, 10, 5), Some(80.0));
         assert_eq!(get_water_line_iterate(&w, 10, 7), None, "a dry column");
+    }
+
+    /// `scan_bottom` follows the C# `maxTilesY - 40` clamp
+    /// (`Collision.cs:2317-2318`) for every world over 400 rows; the short
+    /// synthetic test worlds keep their full height (documented deviation).
+    #[test]
+    fn the_scan_bottom_follows_the_csharp_for_real_world_heights() {
+        let w = world(); // 64 tall synthetic world
+        assert_eq!(scan_bottom(&w), 64, "short synthetic worlds keep full height");
+        let tall = World::new("t".into(), 64, 500);
+        assert_eq!(scan_bottom(&tall), 460, "the C# maxTilesY - 40 clamp");
+    }
+
+    /// `Collision.StepDown` (`Collision.cs:3581-3585`): `vector.Y` is
+    /// floor-snapped to the 16-px row, then `(int)((vector.Y + height + 4f) /
+    /// 16f)` truncates toward zero. For `position.Y + height < 0` the `+4f`
+    /// leaves a negative fraction that truncates to 0 (floor `-1` -> 0), so
+    /// row 0/1 is scanned and the feet can catch a solid tile at row 1.
+    #[test]
+    fn step_down_snaps_negative_feet_like_the_csharp() {
+        let mut w = world();
+        put(&mut w, 1, 1, 1);
+        let mut pos = [16.0f32, -42.5]; // pos.Y + height = -0.5
+        let mut vel = [0.0f32, 0.0];
+        let mut step_speed = 0.0f32;
+        let mut gfx_off_y = 0.0f32;
+        step_down(
+            &mut w,
+            &mut pos,
+            &mut vel,
+            20.0,
+            42.0,
+            &mut step_speed,
+            &mut gfx_off_y,
+            false,
+        );
+        assert_eq!(pos[1], 16.0 - 42.0, "the snapped scan reaches row 1");
+        assert_eq!(step_speed, 2.5);
+        assert_eq!(gfx_off_y, -16.5);
+    }
+
+    /// The 442 projectile pad returns `true` after the scan's earlier 210/443
+    /// hits, but each earlier hit already sent `59`
+    /// (`Collision.cs:3329-3332`, `:3314-3318`): the pad hit must keep the
+    /// accumulated switch list instead of returning a fresh `vec![(i, j)]`.
+    #[test]
+    fn the_pad_hit_keeps_the_scans_earlier_switch_hits() {
+        let mut w = world();
+        put(&mut w, 10, 20, 210);
+        put(&mut w, 11, 20, 442);
+        let mut wiring = tr_core::wiring::Wiring::new();
+        let outcome = switch_tiles(
+            &mut wiring,
+            &mut w,
+            168.0,
+            300.0,
+            168.0,
+            280.0,
+            20,
+            42,
+            4,
+            &mut tr_core::UnifiedRandom::new(0),
+        );
+        assert!(outcome.hit, "the pad consumes the scan");
+        assert_eq!(
+            outcome.switches,
+            vec![(10, 20), (11, 20)],
+            "the mine's 59 send survives the pad hit"
+        );
+    }
+
+    /// `Collision.CheckAABBvLineCollision` (`Collision.cs:310`) and
+    /// `Utils.RotatedBy` (`Utils.cs:1744-1753`): `Atan2` and the rotation's
+    /// `Cos`/`Sin` are evaluated in double, then narrowed to f32.
+    #[test]
+    fn rotate_evaluates_trig_in_double() {
+        let rad = 1.234_567f32;
+        let r = rad as f64;
+        let (s, c) = (r.sin() as f32, r.cos() as f32);
+        let v = [2.5f32, -1.25];
+        assert_eq!(
+            rotate(v, rad),
+            [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
+        );
+        let hit = check_aabb_v_line_collision(
+            [0.0, 0.0],
+            [10.0, 10.0],
+            [2.0, -5.0],
+            [2.0, 5.0],
+            0.5,
+        );
+        assert!(hit, "a vertical chord through the box is still hit");
     }
 
     #[test]
