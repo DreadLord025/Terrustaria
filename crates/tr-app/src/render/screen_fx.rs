@@ -6,19 +6,22 @@
 //! The update halves live in `tr_core::scene::SceneState` (pure state
 //! machines); these are the draw halves. Sources:
 //! `ScreenObstruction.cs:48-68`, `ScreenDarkness.cs:36-50`,
-//! `MoonlordDeathDrama.cs:195-225`, `Main.cs:57196-57275` (the shield),
-//! `Main.cs:35297-35313` (the sparkle), `Main.cs:64275-64324` (the rings),
-//! `NextHorizonRenderer.cs:363-533` + `LensFlareElement.cs:28-50` (the flare),
-//! plus the `Main.Draw` order at `Main.cs:62217` (`DrawBack`, right after the
-//! scene overlays) and `Main.cs:62316-62324` (the rings, the shield, the flare,
+//! `MoonlordDeathDrama.cs:198-229`, `Main.cs:58802-58884` (the shield),
+//! `Main.cs:36248-36264` (the sparkle), `Main.cs:66038-66087` (the rings),
+//! `NextHorizonRenderer.cs:368-541` + `LensFlareElement.cs:28-53` (the flare),
+//! plus the `Main.Draw` order at `Main.cs:63922` (`DrawBack`, right after the
+//! scene overlays) and `Main.cs:64021-64029` (the rings, the shield, the flare,
 //! `DrawFront`, `DrawWhite`, `Draw` — after the projectiles and the wires).
 //!
 //! Deviations (recorded in `docs/ANALYSIS.md`): `TextureAssets.MagicPixel` is
 //! the renderer's built-in `white_uv` quad; the `MoonlordPiece` light average
 //! reads the port's `LightMap` rather than `Lighting.GetColor`; the lens
-//! flare's `GameShaders.Misc["LensFlare"]` sun-occlusion pixel mask and the
-//! `LensFlareElement` advanced-shadow offset have no port (the flare draws at
-//! full temporal intensity, shadow offset 0).
+//! flare's `GameShaders.Misc["LensFlare"]` sun-occlusion pixel mask
+//! (`HorizonHelper.UpdateSunVisibility`, a render-target downsample + 1×1
+//! Alpha8 readback) has no source in the single-pass renderer, so the flare
+//! draws at full temporal intensity (`sun_visibility_alpha` +
+//! `draw_lens_flare_with_visibility` are the in-file seam; the `LensFlareElement`
+//! advanced-shadow offset is ported).
 
 use glam::Vec2;
 
@@ -71,10 +74,10 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
     [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
 }
 
-/// `Main.OurFavoriteColor` (`Main.cs:66748`): `new Color(255, 231, 69)`.
+/// `Main.OurFavoriteColor` (`Main.cs:892`): `new Color(255, 231, 69)`.
 const OUR_FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
 
-/// `Player.PaladinsShieldRange` (`Player.cs:844`, set `:57100`): 800 px.
+/// `Player.PaladinsShieldRange` (`Player.cs:830`): 800 px.
 const PALADINS_SHIELD_RANGE: f32 = 800.0;
 
 /// `Utils.Remap` (`Utils.cs:345-348`), always clamped: `Lerp(toMin, toMax,
@@ -91,13 +94,13 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// The `TextureAssets.MagicPixel` full-screen quad every effect uses:
 /// `new Rectangle(-2, -2, screenWidth + 4, screenHeight + 4)`
-/// (`ScreenDarkness.cs:40`, `:48`; `MoonlordDeathDrama.cs:223`).
+/// (`ScreenDarkness.cs:40`, `:48`; `MoonlordDeathDrama.cs:227`).
 fn full_screen(r: &mut SpriteRenderer, screen: Vec2, color: [f32; 4]) {
     r.push_fx_rect([-2.0, -2.0], [screen.x + 4.0, screen.y + 4.0], color);
 }
 
 /// `ScreenDarkness.DrawBack` (`ScreenDarkness.cs:36-42`): a plain black wash
-/// drawn before the world (`Main.cs:62217`).
+/// drawn before the world (`Main.cs:63922`).
 pub(crate) fn draw_darkness_back(r: &mut SpriteRenderer, screen: Vec2, state: &SceneState) {
     if state.screen_darkness != 0.0 {
         full_screen(r, screen, black(state.screen_darkness));
@@ -117,7 +120,7 @@ pub(crate) fn draw_darkness_front(r: &mut SpriteRenderer, screen: Vec2, state: &
     }
 }
 
-/// `MoonlordDeathDrama.DrawWhite`'s tint (`MoonlordDeathDrama.cs:223`):
+/// `MoonlordDeathDrama.DrawWhite`'s tint (`MoonlordDeathDrama.cs:226`):
 /// `Color.White * MoonlordDeathDrama.whitening`. XNA's `Color * float` scales
 /// **every** channel with a byte truncation, so `Color.White * w` is
 /// `((byte)(255w), (byte)(255w), (byte)(255w), (byte)(255w))` — not a full
@@ -130,12 +133,56 @@ fn white_flash_tint(whitening: f32) -> [f32; 4] {
     tint(scale_color([255, 255, 255, 255], whitening))
 }
 
-/// `MoonlordDeathDrama.DrawWhite` (`MoonlordDeathDrama.cs:219-225`): the
+/// `MoonlordDeathDrama.DrawWhite` (`MoonlordDeathDrama.cs:222-229`): the
 /// death-drama flash, a white quad at `whitening` alpha.
 pub(crate) fn draw_white(r: &mut SpriteRenderer, screen: Vec2, state: &SceneState) {
     if state.moonlord_whitening != 0.0 {
         full_screen(r, screen, white_flash_tint(state.moonlord_whitening));
     }
+}
+
+/// `ScreenObstruction.Draw`'s integer rect (`ScreenObstruction.cs:53-57`)
+/// recovered from the caller's framebuffer-space `player_rect`:
+/// `getRect()` truncates the player's world position (`Player.cs:42518-42521`),
+/// `Inflate` and `Offset` run in whole world pixels. The C# `Main.screenPosition`
+/// is integer-truncated (`Main.cs:64357-64358`), and the caller's `draw_cam`
+/// folds the ROUNDED `SpriteViewMatrix.Translation` = `Utils.Round(screen/2 -
+/// screen/2/zoom)` (`SpriteViewMatrix.cs:151`); undoing `fb = (rel -
+/// translation) * zoom` with that same rounded translation recovers
+/// `p - screenPosition`, so the truncation lands on `(int)p -
+/// (int)screenPosition` exactly for x. The caller still fuses `gfxOffY` into
+/// `player_rect[1]` with `p.y`, so the C# separate `(int)p.y` +
+/// `(int)gfxOffY` truncation of y needs the raw player Y + `gfxOffY` from the
+/// caller (cross-file, `app/frame/draw.rs`).
+fn obstruction_rect_from_fb(
+    player_rect: [f32; 4],
+    screen: Vec2,
+    zoom: f32,
+    sheet_width: i32,
+) -> ([i32; 4], [f32; 2]) {
+    let inv = 1.0 / zoom;
+    let half = [screen.x * 0.5, screen.y * 0.5];
+    // `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:151`):
+    // `translation = Utils.Round(screen/2 - screen/2/zoom)` (banker's
+    // rounding — `Utils.Round` is `Math.Round`).
+    let translation = [
+        (half[0] - half[0] / zoom).round_ties_even(),
+        (half[1] - half[1] / zoom).round_ties_even(),
+    ];
+    let num2 = 10i32;
+    // `.Width`/`.Height` are whole world pixels (the caller scaled them).
+    let mut w = (player_rect[2] * inv).round() as i32;
+    let mut h = (player_rect[3] * inv).round() as i32;
+    // `rect.Inflate((num - Width) / 2, (num - Height) / 2 + num2 / 2)` — C#
+    // integer division truncates toward zero, exactly like Rust's `/`.
+    let inflate_x = (sheet_width - w) / 2;
+    let inflate_y = (sheet_width - h) / 2 + num2 / 2;
+    // `rect.Offset(-(int)screenPosition.X, … - num2)`: `(int)` truncates.
+    let x = (player_rect[0] * inv + translation[0]) as i32 - inflate_x;
+    let y = (player_rect[1] * inv + translation[1]) as i32 - inflate_y - num2;
+    w += inflate_x * 2;
+    h += inflate_y * 2;
+    ([x, y, w, h], translation)
 }
 
 /// `ScreenObstruction.Draw` (`ScreenObstruction.cs:48-68`): the `Extra[49]`
@@ -162,35 +209,23 @@ pub(crate) fn draw_obstruction(
         return;
     };
     let color = black(amount);
-    // `:54-57`: the C# works on an integer `Rectangle` throughout —
+    // `:55-57`: the C# works on an integer `Rectangle` throughout —
     // `getRect()` is whole world pixels, `Rectangle.Inflate` divides with
     // integer truncation, and `Rectangle.Offset` uses the truncated
     // `(int)Main.screenPosition` / `(int)gfxOffY`. The caller hands the rect
     // over in framebuffer pixels (already multiplied by `zoom`), so undo the
-    // transform to pre-zoom screen pixels, run the C# integer steps, then put
-    // the integer rect back under `Main.Transform`:
-    // `fb = (screen_px - pivot) * zoom`, with `pivot = screen/2 * (1 - 1/zoom)`
-    // the term the caller folded into its `screen/2` centring.
-    let inv = 1.0 / zoom;
-    let pivot = [screen.x * 0.5 * (1.0 - inv), screen.y * 0.5 * (1.0 - inv)];
+    // transform with the rounded `SpriteViewMatrix.Translation`, run the C#
+    // integer steps, then put the integer rect back under the same transform
+    // (`Main.Transform` maps `x` to `(x - translation) * zoom`).
     let num = sheet.width as i32;
-    let num2 = 10i32;
-    // `.Width`/`.Height` are whole world pixels (the caller scaled them).
-    let mut w = (player_rect[2] * inv).round() as i32;
-    let mut h = (player_rect[3] * inv).round() as i32;
-    // `rect.Inflate((num - Width) / 2, (num - Height) / 2 + num2 / 2)` — C#
-    // integer division truncates toward zero, exactly like Rust's `/`.
-    let inflate_x = (num - w) / 2;
-    let inflate_y = (num - h) / 2 + num2 / 2;
-    // `rect.Offset(-(int)screenPosition.X, … - num2)`: `(int)` truncates.
-    let mut x = (player_rect[0] * inv + pivot[0]) as i32 - inflate_x;
-    let mut y = (player_rect[1] * inv + pivot[1]) as i32 - inflate_y - num2;
-    w += inflate_x * 2;
-    h += inflate_y * 2;
-    let (left, top) = ((x as f32 - pivot[0]) * zoom, (y as f32 - pivot[1]) * zoom);
+    let ([x, y, w, h], translation) = obstruction_rect_from_fb(player_rect, screen, zoom, num);
+    let (left, top) = (
+        (x as f32 - translation[0]) * zoom,
+        (y as f32 - translation[1]) * zoom,
+    );
     let (right, bottom) = (
-        ((x + w) as f32 - pivot[0]) * zoom,
-        ((y + h) as f32 - pivot[1]) * zoom,
+        ((x + w) as f32 - translation[0]) * zoom,
+        ((y + h) as f32 - translation[1]) * zoom,
     );
     let (w, h) = (right - left, bottom - top);
     // `:58-61` — `Rectangle.Union` of two 1×1 rects. The union's right/bottom is
@@ -216,7 +251,7 @@ pub(crate) fn draw_obstruction(
     r.push_fx_sprite_rot([left, top], [w, h], uv, color, 0.0);
 }
 
-/// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:65-84`): the mean of the
+/// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:67-86`): the mean of the
 /// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
 /// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
 /// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
@@ -240,7 +275,16 @@ fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
     [q(sum[0] / num), q(sum[1] / num), q(sum[2] / num)]
 }
 
-/// `MoonlordDeathDrama.DrawPieces` (`MoonlordDeathDrama.cs:195-205`): the flung
+/// `MoonlordPiece.Draw`/`MoonlordExplosion.Draw` (`MoonlordDeathDrama.cs:59`,
+/// `:134`): `spriteBatch.Draw(texture, _position - Main.screenPosition, …)`
+/// under `Main.Transform` — the world-range `push_sprite_origin_rot`
+/// convention's pre-rotation top-left `position − origin`, with the subpixel
+/// position retained (no whole-screen-pixel snap).
+fn moonlord_top_left(position: [f32; 2], origin: [f32; 2]) -> [f32; 2] {
+    [position[0] - origin[0], position[1] - origin[1]]
+}
+
+/// `MoonlordDeathDrama.DrawPieces` (`MoonlordDeathDrama.cs:198-208`): the flung
 /// body parts, filtered by `InDrawRange`.
 pub(crate) fn draw_moonlord_pieces(
     r: &mut SpriteRenderer,
@@ -265,14 +309,13 @@ pub(crate) fn draw_moonlord_pieces(
         let (w, h) = (sheet.width as f32, sheet.height as f32);
         let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
         let c = piece_light(light, piece.position);
-        let snapped =
-            crate::render::entities::snap_to_screen_pub(piece.position, camera, zoom, screen);
-        // `MoonlordPiece.Draw` (`:55-58`): the sheet's own size, the piece's
-        // rotation about `_origin`. World-buffer units: the pre-rotation
+        // `MoonlordPiece.Draw` (`:56-60`): the sheet's own size, the piece's
+        // rotation about `_origin`, at the raw `_position - Main.screenPosition`
+        // under `Main.Transform`. World-buffer units: the pre-rotation
         // top-left and the sheet-size origin are world pixels, not scaled.
         let o = piece.origin;
         r.push_sprite_origin_rot(
-            [snapped[0] - o[0], snapped[1] - o[1]],
+            moonlord_top_left(piece.position, o),
             [w, h],
             uv,
             [c[0], c[1], c[2], 1.0],
@@ -282,7 +325,7 @@ pub(crate) fn draw_moonlord_pieces(
     }
 }
 
-/// `MoonlordDeathDrama.DrawExplosions` (`MoonlordDeathDrama.cs:207-217`): the
+/// `MoonlordDeathDrama.DrawExplosions` (`MoonlordDeathDrama.cs:210-220`): the
 /// 7-frame blasts at the flat `(255,255,255,127)` colour, `Frame(1, 7)` grid.
 pub(crate) fn draw_moonlord_explosions(
     r: &mut SpriteRenderer,
@@ -310,14 +353,13 @@ pub(crate) fn draw_moonlord_explosions(
             fw,
             fh,
         );
-        let snapped =
-            crate::render::entities::snap_to_screen_pub(blast.position, camera, zoom, screen);
-        // `MoonlordExplosion.Draw` (`:129-132`): `origin = frame.Size()/2`,
+        // `MoonlordExplosion.Draw` (`:131-135`): `origin = frame.Size()/2`,
         // scale 1 — world-buffer units, so no zoom on size/origin and the
-        // pre-rotation top-left is `snapped - origin`.
+        // pre-rotation top-left is `_position - origin` at the raw subpixel
+        // `_position - Main.screenPosition`.
         let o = [fw as f32 * 0.5, fh as f32 * 0.5];
         r.push_sprite_origin_rot(
-            [snapped[0] - o[0], snapped[1] - o[1]],
+            moonlord_top_left(blast.position, o),
             [fw as f32, fh as f32],
             uv,
             blast.light(),
@@ -327,7 +369,7 @@ pub(crate) fn draw_moonlord_explosions(
     }
 }
 
-/// `Main.DrawInfernoRings`' animation step (`Main.cs:64288-64312`): advance
+/// `Main.DrawInfernoRings`' animation step (`Main.cs:66051-66074`): advance
 /// the scale/rotation counters (only while `allow_emit`), pick the breathing
 /// scale `num` (reset to 0.8 at 1) and wrap the rotation at ±2π. Returns
 /// `(num, rot)`; the counters are mutated in place like the C# fields.
@@ -354,7 +396,7 @@ fn inferno_ring_step(scale: &mut f32, rot: &mut f32, allow_emit: bool) -> (f32, 
     (num, *rot)
 }
 
-/// `Main.DrawInfernoRings`' per-ring terms (`Main.cs:64313-64321`): the ring
+/// `Main.DrawInfernoRings`' per-ring terms (`Main.cs:66076-66085`): the ring
 /// scale `num4` (wrapped down by 0.2 above 1) and the brightness `num5`
 /// (`Lerp(0.8, 0, |num4 - 0.9| * 10)`).
 fn inferno_ring_terms(num: f32, j: i32) -> (f32, f32) {
@@ -478,7 +520,7 @@ pub(crate) fn draw_inferno_rings(
     player.flame_ring_rot = emitters[0].rot;
 }
 
-/// `Main.DrawPrettyStarSparkle` (`Main.cs:35297-35313`): the four-point star
+/// `Main.DrawPrettyStarSparkle` (`Main.cs:36248-36264`): the four-point star
 /// glint the paladin-shield boundary plants on the defended player. Four
 /// `Extra[98]` quads — two at `drawColor * 0.5` and two at `shineColor *
 /// opacity * 0.5` (alpha forced 0, additive), crossed at 0 and π/2, the second
@@ -507,25 +549,25 @@ fn draw_pretty_star_sparkle(
     };
     let (sw, sh) = (sheet.width as f32 * zoom, sheet.height as f32 * zoom);
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    // `Main.cs:35302`: XNA's `origin = Texture.Size()/2` is SCALED with the
+    // `Main.cs:36253`: XNA's `origin = Texture.Size()/2` is SCALED with the
     // sprite (`pivot = origin * scale`), so each quad's final-pixel origin is
     // `size * 0.5` (J6-3).
-    // `:35300-35301`: shineColor * opacity * 0.5, alpha forced 0 (additive).
+    // `:36251-36252`: shineColor * opacity * 0.5, alpha forced 0 (additive).
     let mut color = scale_color(scale_color(shine_color, opacity), 0.5);
     color[3] = 0;
-    // `:35303`: drawColor * 0.5.
+    // `:36254`: drawColor * 0.5.
     let color2 = scale_color(draw_color, 0.5);
-    // `:35304`: the fade window product.
+    // `:36255`: the fade window product.
     let num = tr_core::scene::get_lerp_value(fade_in_start, fade_in_end, flare_counter, true)
         * tr_core::scene::get_lerp_value(fade_out_end, fade_out_start, flare_counter, true);
-    // `:35305-35306`: the two axis scales.
+    // `:36256-36257`: the two axis scales.
     let vector = [fatness[0] * 0.5 * num, scale[0] * num];
     let vector2 = [fatness[1] * 0.5 * num, scale[1] * num];
-    // `:35307-35308`: both colours fade by num.
+    // `:36258-36259`: both colours fade by num.
     let color = tint(scale_color(color, num));
     let color2 = tint(scale_color(color2, num));
     let half_pi = std::f32::consts::FRAC_PI_2;
-    // `:35309-35312`: the four crossed quads.
+    // `:36260-36263`: the four crossed quads.
     let quad = |r: &mut SpriteRenderer, c: [f32; 4], rot: f32, s: [f32; 2]| {
         let size = [sw * s[0], sh * s[1]];
         r.push_fx_sprite_origin_rot(drawpos, size, uv, c, rot, [size[0] * 0.5, size[1] * 0.5]);
@@ -536,7 +578,7 @@ fn draw_pretty_star_sparkle(
     quad(r, color2, rotation, [vector2[0] * 0.6, vector2[1] * 0.6]);
 }
 
-/// One peer the `DrawPaladinsShield` loops read (`Main.cs:57205-57231`): the
+/// One peer the `DrawPaladinsShield` loops read (`Main.cs:58811-58837`): the
 /// fields `CanDefendWithPaladinsShield` + `MountedCenter` need. W4-d70
 /// DOC-SWEEP: the peers are the `PlayerNet` snapshots (team/dead ride the
 /// `13`/`12`/`45` wires, the shield flag re-derives from the synced
@@ -553,7 +595,7 @@ pub(crate) struct PaladinPeer {
 }
 
 impl PaladinPeer {
-    /// `Player.CanDefendWithPaladinsShield` (`Player.cs:38188-38195`) for a
+    /// `Player.CanDefendWithPaladinsShield` (`Player.cs:38540-38547`) for a
     /// peer: active (the snapshot exists), alive, shield-bearing, matching
     /// non-zero team, above 25% life.
     fn can_defend(&self, other_team: i32) -> bool {
@@ -565,7 +607,7 @@ impl PaladinPeer {
     }
 }
 
-/// `Main.DrawPaladinsShield` (`Main.cs:57196-57232`): the two boundary loops.
+/// `Main.DrawPaladinsShield` (`Main.cs:58802-58838`): the two boundary loops.
 /// The local player's shield reaches out to same-team shield-bearing peers
 /// (`hasPaladinShield`), and a `defendedByPaladin` local player is reached by
 /// peers who can defend. Single-player has no peers, so both loops no-op.
@@ -578,7 +620,7 @@ pub(crate) fn draw_paladins_shield(
     zoom: f32,
     screen: Vec2,
 ) {
-    // `:57199-57202`: a dead local player draws nothing.
+    // `:58805-58808`: a dead local player draws nothing.
     if local.dead {
         return;
     }
@@ -590,7 +632,7 @@ pub(crate) fn draw_paladins_shield(
             (p[1] - camera.y) * zoom + screen.y * 0.5,
         ]
     };
-    // `:57203-57216`: the local shield defends each qualifying peer.
+    // `:58809-58822`: the local shield defends each qualifying peer.
     if local.has_paladin_shield {
         for peer in peers {
             if !peer.dead && local.can_defend_with_paladins_shield(peer.team) {
@@ -604,7 +646,7 @@ pub(crate) fn draw_paladins_shield(
             }
         }
     }
-    // `:57217-57231`: a defended local player is reached by defending peers.
+    // `:58823-58837`: a defended local player is reached by defending peers.
     if !local.defended_by_paladin {
         return;
     }
@@ -621,7 +663,7 @@ pub(crate) fn draw_paladins_shield(
     }
 }
 
-/// `Main.DrawPaladinsShieldBoundary` (`Main.cs:57234-57275`): the arc of
+/// `Main.DrawPaladinsShieldBoundary` (`Main.cs:58840-58884`): the arc of
 /// `Extra[98]` sprites around the defender, the sparkle on the defended, and
 /// the Paladin's Shield item (938) glint. `from`/`to` are screen pixels.
 fn draw_paladins_shield_boundary(
@@ -634,7 +676,7 @@ fn draw_paladins_shield_boundary(
     let Some(sheet) = lookups.extra_98 else {
         return;
     };
-    // `:57236-57241`: the distance remap gates the whole boundary.
+    // `:58842-58848`: the distance remap gates the whole boundary.
     let dx = to[0] - from[0];
     let dy = to[1] - from[1];
     let num = (dx * dx + dy * dy).sqrt();
@@ -652,7 +694,7 @@ fn draw_paladins_shield_boundary(
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
     let num6 = 0.33f32;
     let num7 = if flag { 0.5 } else { 0.25 };
-    // `:57251-57258`: the favourite-coloured arc, scale (0.5, 1.5).
+    // `:58857-58864`: the favourite-coloured arc, scale (0.5, 1.5).
     let arc_color = tint(scale_color(scale_color(OUR_FAVORITE_COLOR, num6), num3));
     let mut num8 = -0.01f32;
     while num8 <= 0.01 {
@@ -670,7 +712,7 @@ fn draw_paladins_shield_boundary(
         );
         num8 += 0.005;
     }
-    // `:57259-57263`: the white arc, scale (0.5, 1.5) * 0.5.
+    // `:58865-58870`: the white arc, scale (0.5, 1.5) * 0.5.
     let white = [255u8, 255, 255, 255];
     let white_color = tint(scale_color(scale_color(scale_color(white, num3), num6), num7));
     let mut num10 = -0.01f32;
@@ -689,7 +731,7 @@ fn draw_paladins_shield_boundary(
         );
         num10 += 0.005;
     }
-    // `:57264`: the sparkle on the defended player.
+    // `:58871-58873`: the sparkle on the defended player.
     let draw_color = scale_color(scale_color(white, num2), num7);
     draw_pretty_star_sparkle(
         r,
@@ -708,7 +750,7 @@ fn draw_paladins_shield_boundary(
         [1.0, 1.0],
         zoom,
     );
-    // `:57265-57273`: the Paladin's Shield item (938) glint.
+    // `:58874-58882`: the Paladin's Shield item (938) glint.
     if let Some(item) = lookups.item_icons.get(&938) {
         let mut color3 = OUR_FAVORITE_COLOR;
         color3[3] = 200;
@@ -722,7 +764,7 @@ fn draw_paladins_shield_boundary(
         let iw = item.width as f32 * zoom;
         let ih = item.height as f32 * zoom;
         let k = if flag { 1.5 } else { 1.0 };
-        // `Main.cs:57272`: scale `k`, so the XNA pivot is `Texture.Size()/2 * k`.
+        // `Main.cs:58881`: scale `k`, so the XNA pivot is `Texture.Size()/2 * k`.
         r.push_fx_sprite_origin_rot(
             [to[0] + vector2[0], to[1] + vector2[1]],
             [iw * k, ih * k],
@@ -769,7 +811,7 @@ fn safe_normalize(v: [f32; 2], default: [f32; 2]) -> [f32; 2] {
 /// `Dot(v.SafeNormalize(UnitX), (sun - center).SafeNormalize(-UnitY)) *
 /// v.Length()`. W4-d70 DOC-SWEEP: the trail is ported
 /// (`Player::update_advanced_shadows`); the offset shifts the flare chain
-/// along the sun axis by `-0.0002 * num` of the lerp fraction (`:42`).
+/// along the sun axis by `-0.0002 * num` of the lerp fraction (`:43`).
 fn lens_shadow_offset(player: &Player, sun: [f32; 2], center: [f32; 2]) -> f32 {
     let newest = player.get_advanced_shadow(0);
     let oldest = player.get_advanced_shadow(4.min(player.available_advanced_shadows_count - 1));
@@ -780,7 +822,7 @@ fn lens_shadow_offset(player: &Player, sun: [f32; 2], center: [f32; 2]) -> f32 {
     (v_unit[0] * sun_dir[0] + v_unit[1] * sun_dir[1]) * v_len
 }
 
-/// `LensFlareElement.Draw` (`LensFlareElement.cs:28-50`): the repeated flare
+/// `LensFlareElement.Draw` (`LensFlareElement.cs:28-53`): the repeated flare
 /// sprites lerped from the sun toward the screen centre, shifted by the
 /// advanced-shadow offset (`:34-37`, `lens_shadow_offset`).
 #[allow(clippy::too_many_arguments)]
@@ -794,6 +836,7 @@ fn draw_lens_element(
     screen_position_y: f32,
     zoom: f32,
     shadow_offset: f32,
+    sun_visibility: f32,
 ) {
     if intensity == 0.0 {
         return;
@@ -803,40 +846,74 @@ fn draw_lens_element(
     };
     let (sw, sh) = (sheet.width as f32 * zoom, sheet.height as f32 * zoom);
     let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    // `:48`: `origin = Texture.Size()/2` in XNA, scaled by `scale` per element
+    // `:51`: `origin = Texture.Size()/2` in XNA, scaled by `scale` per element
     // (J6-3); the final-pixel pivot is therefore `size * 0.5`.
-    // `:43`: `(screenCenter - sunPosition).ToRotation()`.
+    // `:46`: `(screenCenter - sunPosition).ToRotation()`.
     let base_rot = (center[1] - sun[1]).atan2(center[0] - sun[0]);
     for i in 0..e.repeat_times {
         let fi = i as f32;
         let scale = e.scale_start + e.scale_over_index * fi;
         // `:41`: `Color * (1 + IntensityOverIndex * i) * intensity`.
         let c = scale_color(scale_color(e.color, 1.0 + e.intensity_over_index * fi), intensity);
-        // `:42`: the lerp fraction, `(d + num * -0.0002f) % 1f * 2f`.
+        // `:42-45`: the lerp fraction, `(d + num * -0.0002f) % 1f * 2f`.
         let frac =
             (e.distance_start + e.distance_along_index * fi + shadow_offset * -0.0002) % 1.0 * 2.0;
         let position = [
             sun[0] + (center[0] - sun[0]) * frac,
             sun[1] + (center[1] - sun[1]) * frac,
         ];
-        // `:43-47`: the rotation, plus the screen-Y drift when unrotated.
+        // `:46-50`: the rotation, plus the screen-Y drift when unrotated.
         let mut rot = base_rot + e.rotation;
         if e.rotation == 0.0 {
             rot += screen_position_y * 0.001;
         }
         let size = [sw * scale, sh * scale];
+        // `:51` + `NextHorizonRenderer.cs:382-384`: the LensFlare misc shader
+        // multiplies the tint by the 1×1 `SunVisibilityPixelTexture` alpha.
         r.push_fx_sprite_origin_rot(
             position,
             size,
             uv,
-            tint(c),
+            lens_tint(c, sun_visibility),
             rot,
             [size[0] * 0.5, size[1] * 0.5],
         );
     }
 }
 
-/// `NextHorizonRenderer.DrawSunsetFlare` (`NextHorizonRenderer.cs:401-465`):
+/// `HorizonHelper.UpdateSunVisibility`'s 1×1 `_pixelTarget` value
+/// (`HorizonHelper.cs:46-80`): `_tinyTarget` is the 64×64 point-sampled frame
+/// alpha of the `128 * RenderZoom` square around the sun (`:61-69`), and the
+/// final pass draws it into the white-cleared 1×1 target with
+/// `_horizonBlendState` (`AlphaSourceBlend = Zero`,
+/// `AlphaDestinationBlend = InverseSourceAlpha`, `:21-27`, `:71-75`), i.e.
+/// `alpha = 1 - mean(alpha)` (1 = open sky, 0 = fully occluded). `samples`
+/// are the `_tinyTarget` Alpha8 texels; the rendered `screenTarget` source
+/// that fills them is cross-file (`app/frame/draw.rs` + a `tr-render` readback).
+#[allow(dead_code)]
+fn sun_visibility_alpha(samples: &[u8]) -> f32 {
+    if samples.is_empty() {
+        return 1.0;
+    }
+    let sum: u32 = samples.iter().map(|&a| a as u32).sum();
+    1.0 - (sum as f32 / samples.len() as f32) / 255.0
+}
+
+/// The `GameShaders.Misc["LensFlare"]` Image1 term
+/// (`NextHorizonRenderer.cs:382-384`): the shader multiplies the drawn float
+/// tint by the 1×1 sun-visibility alpha, after the XNA `Color * float` byte
+/// quantisation the C# draw call already applied (`LensFlareElement.cs:41`).
+fn lens_tint(c: [u8; 4], sun_visibility: f32) -> [f32; 4] {
+    let t = tint(c);
+    [
+        t[0] * sun_visibility,
+        t[1] * sun_visibility,
+        t[2] * sun_visibility,
+        t[3] * sun_visibility,
+    ]
+}
+
+/// `NextHorizonRenderer.DrawSunsetFlare` (`NextHorizonRenderer.cs:410-474`):
 /// the seven sunset elements, in order.
 #[allow(clippy::too_many_arguments)]
 fn draw_sunset_flare(
@@ -848,33 +925,34 @@ fn draw_sunset_flare(
     screen_position_y: f32,
     zoom: f32,
     shadow_offset: f32,
+    sun_visibility: f32,
 ) {
     if intensity <= 0.01 {
         return;
     }
     let amber = scale_color([43, 32, 0, 0], 120.0 / 255.0);
     let elements = [
-        // `:407-415`: blurry point ×3.
+        // `:416-424`: blurry point ×3.
         LensElement { tex: 0, repeat_times: 3, scale_start: 0.3, scale_over_index: -0.04, distance_start: 0.33, distance_along_index: 0.05, color: amber, intensity_over_index: -0.125, rotation: 0.0 },
-        // `:417-425`: sharp point ×3.
+        // `:426-434`: sharp point ×3.
         LensElement { tex: 1, repeat_times: 3, scale_start: 0.3, scale_over_index: 0.04, distance_start: 0.03, distance_along_index: 0.05, color: amber, intensity_over_index: -0.125, rotation: 0.0 },
-        // `:427-432`: blurry point ×1, red.
+        // `:436-441`: blurry point ×1, red.
         LensElement { tex: 0, repeat_times: 1, scale_start: 0.3, scale_over_index: 0.0, distance_start: 0.41, distance_along_index: 0.0, color: scale_color([255, 0, 65, 0], 30.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:434-439`: bokeh ×1, white.
+        // `:443-448`: bokeh ×1, white.
         LensElement { tex: 2, repeat_times: 1, scale_start: 0.3, scale_over_index: 0.0, distance_start: 0.475, distance_along_index: 0.0, color: scale_color([255, 255, 255, 0], 40.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:441-448`: bokeh ×6.
+        // `:450-457`: bokeh ×6.
         LensElement { tex: 2, repeat_times: 6, scale_start: 0.24, scale_over_index: -0.04, distance_start: 0.225, distance_along_index: 0.04, color: scale_color([255, 255, 255, 0], 20.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:450-455`: blurry point ×1, orange.
+        // `:459-464`: blurry point ×1, orange.
         LensElement { tex: 0, repeat_times: 1, scale_start: 1.0, scale_over_index: 0.0, distance_start: 0.6, distance_along_index: 0.0, color: scale_color([255, 157, 0, 0], 40.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:457-463`: spectra ×1, rotated π.
+        // `:466-472`: spectra ×1, rotated π.
         LensElement { tex: 3, repeat_times: 1, scale_start: 0.4, scale_over_index: 0.0, distance_start: 0.65, distance_along_index: 0.0, color: scale_color([255, 255, 255, 0], 10.0 / 255.0), intensity_over_index: 0.0, rotation: std::f32::consts::PI },
     ];
     for e in &elements {
-        draw_lens_element(r, lookups, e, sun, center, intensity, screen_position_y, zoom, shadow_offset);
+        draw_lens_element(r, lookups, e, sun, center, intensity, screen_position_y, zoom, shadow_offset, sun_visibility);
     }
 }
 
-/// `NextHorizonRenderer.DrawSunriseFlare` (`NextHorizonRenderer.cs:467-532`):
+/// `NextHorizonRenderer.DrawSunriseFlare` (`NextHorizonRenderer.cs:476-541`):
 /// the seven sunrise elements, in order.
 #[allow(clippy::too_many_arguments)]
 fn draw_sunrise_flare(
@@ -886,35 +964,37 @@ fn draw_sunrise_flare(
     screen_position_y: f32,
     zoom: f32,
     shadow_offset: f32,
+    sun_visibility: f32,
 ) {
     if intensity <= 0.01 {
         return;
     }
     let teal = scale_color([0, 32, 43, 0], 120.0 / 255.0);
     let elements = [
-        // `:473-481`: sharp point ×3.
+        // `:482-490`: sharp point ×3.
         LensElement { tex: 1, repeat_times: 3, scale_start: 0.3, scale_over_index: -0.04, distance_start: 0.33, distance_along_index: 0.05, color: teal, intensity_over_index: -0.125, rotation: 0.0 },
-        // `:483-491`: sharp point ×3.
+        // `:492-500`: sharp point ×3.
         LensElement { tex: 1, repeat_times: 3, scale_start: 0.3, scale_over_index: 0.04, distance_start: 0.03, distance_along_index: 0.05, color: teal, intensity_over_index: -0.125, rotation: 0.0 },
-        // `:493-498`: blurry point ×1, violet.
+        // `:502-507`: blurry point ×1, violet.
         LensElement { tex: 0, repeat_times: 1, scale_start: 0.3, scale_over_index: 0.0, distance_start: 0.41, distance_along_index: 0.0, color: scale_color([65, 0, 255, 0], 30.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:500-506`: bokeh ×1, rotated 0.01.
+        // `:509-515`: bokeh ×1, rotated 0.01.
         LensElement { tex: 2, repeat_times: 1, scale_start: 0.3, scale_over_index: 0.0, distance_start: 0.525, distance_along_index: 0.0, color: scale_color([255, 255, 255, 0], 40.0 / 255.0), intensity_over_index: 0.0, rotation: 0.01 },
-        // `:508-515`: bokeh ×6.
+        // `:517-524`: bokeh ×6.
         LensElement { tex: 2, repeat_times: 6, scale_start: 0.24, scale_over_index: -0.04, distance_start: 0.225, distance_along_index: 0.04, color: scale_color([255, 255, 255, 0], 20.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:517-522`: blurry point ×1, blue.
+        // `:526-531`: blurry point ×1, blue.
         LensElement { tex: 0, repeat_times: 1, scale_start: 1.0, scale_over_index: 0.0, distance_start: 0.6, distance_along_index: 0.0, color: scale_color([0, 157, 255, 0], 40.0 / 255.0), intensity_over_index: 0.0, rotation: 0.0 },
-        // `:524-530`: spectra ×1, rotated π.
+        // `:533-539`: spectra ×1, rotated π.
         LensElement { tex: 3, repeat_times: 1, scale_start: 0.38, scale_over_index: 0.0, distance_start: 0.65, distance_along_index: 0.0, color: scale_color([255, 255, 255, 0], 10.0 / 255.0), intensity_over_index: 0.0, rotation: std::f32::consts::PI },
     ];
     for e in &elements {
-        draw_lens_element(r, lookups, e, sun, center, intensity, screen_position_y, zoom, shadow_offset);
+        draw_lens_element(r, lookups, e, sun, center, intensity, screen_position_y, zoom, shadow_offset, sun_visibility);
     }
 }
 
-/// `NextHorizonRenderer.AdjustIntensity` (`NextHorizonRenderer.cs:388-399`):
-/// the temporal × celestial intensity, cubed, with the sun-scorch override.
-/// `sunScorchCounter` has no port (0), so the override never fires.
+/// `NextHorizonRenderer.AdjustIntensity` (`NextHorizonRenderer.cs:393-408`):
+/// the temporal × celestial intensity, cubed, with the sun-scorch override
+/// (`:398-406`; the counter is the ported vampire chain's
+/// `Player::sun_scorch_counter`).
 fn adjust_flare_intensity(temporal: f32, celestial: f32, sun_scorch_counter: i32) -> f32 {
     let mut num = temporal * celestial;
     num *= num * num;
@@ -925,17 +1005,20 @@ fn adjust_flare_intensity(temporal: f32, celestial: f32, sun_scorch_counter: i32
     num
 }
 
-/// `NextHorizonRenderer.GetVisibilities` (`NextHorizonRenderer.cs:196-234`):
-/// `(sunset, sunrise, celestial)`. `SmoothedMushroomLightInfluence` has no
-/// port (0); the eclipse zeroes both temporal visibilities.
+/// `NextHorizonRenderer.GetVisibilities` (`NextHorizonRenderer.cs:199-239`):
+/// `(sunset, sunrise, celestial)`. `SmoothedMushroomLightInfluence` is a
+/// parameter (`:208`); the eclipse zeroes both temporal visibilities
+/// (`:224-228`) and the drunk-world menu zeroes them at the tail (`:235-238`).
 fn flare_visibilities(
     time: f32,
     day_time: bool,
     atmo: f32,
     cloud_alpha: f32,
-    // `Main.SmoothedMushroomLightInfluence` (`NextHorizonRenderer.cs:203`).
+    // `Main.SmoothedMushroomLightInfluence` (`NextHorizonRenderer.cs:208`).
     mushroom: f32,
     eclipse: bool,
+    game_menu: bool,
+    drunk_world_gen: bool,
 ) -> (f32, f32, f32) {
     let celestial = if day_time {
         remap(time, 0.0, 3600.0, 0.0, 1.0) * remap(time, 52200.0, 54000.0, 1.0, 0.0)
@@ -943,7 +1026,7 @@ fn flare_visibilities(
         remap(time, 0.0, 3600.0, 0.0, 1.0) * remap(time, 30600.0, 32400.0, 1.0, 0.0)
     };
     let num2 = 1.0 - cloud_alpha;
-    // `NextHorizonRenderer.cs:203`: `* (1 - SmoothedMushroomLightInfluence)` —
+    // `NextHorizonRenderer.cs:208`: `* (1 - SmoothedMushroomLightInfluence)` —
     // the mushroom field kills the flare just like it kills the horizon sheet
     // (`sky.rs::horizon_visibilities` already had this term).
     let num = atmo * (num2 * num2) * (1.0 - mushroom);
@@ -962,19 +1045,46 @@ fn flare_visibilities(
         sunrise = 0.0;
         sunset = 0.0;
     }
+    // `:235-238`: `if (Main.gameMenu && WorldGen.drunkWorldGen) {
+    // sunsetVisibility = (sunriseVisibility = 0f); }` —
+    // `celestialVisibility` is untouched.
+    if game_menu && drunk_world_gen {
+        sunset = 0.0;
+        sunrise = 0.0;
+    }
     (sunset, sunrise, celestial)
 }
 
-/// `Main.DrawLensFlare` (`Main.cs:62509-62514`) →
-/// `NextHorizonRenderer.DrawLensFlare` (`NextHorizonRenderer.cs:363-386`): the
+/// `GetCelestialBodyPosition` (`NextHorizonRenderer.cs:363-366`): the sky
+/// body the surface pass draws, in DEVICE px. `DrawSunAndMoon` computes it in
+/// the background pass' LOGICAL px (`SceneArea` total width =
+/// `screen.x / bg_zoom`, `PlayerInput.cs:2585-2586`) and the background matrix
+/// scales it by `bg_zoom` (`Main.cs:63703,63738-63739`); the fx range is
+/// device px. `sunModY`/`moonModY` are 0 outside the title screen.
+fn flare_sun(
+    screen: Vec2,
+    bg_zoom: f32,
+    time: f64,
+    period: f64,
+    bg_top_y: i32,
+    tex_w: f32,
+) -> [f32; 2] {
+    let body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, screen.x / bg_zoom);
+    [body.x * bg_zoom, body.y * bg_zoom]
+}
+
+/// `Main.DrawLensFlare` (`Main.cs:64220-64225`) →
+/// `NextHorizonRenderer.DrawLensFlare` (`NextHorizonRenderer.cs:368-391`): the
 /// sunrise/sunset lens-flare chains, drawn under the background zoom
 /// (`PlayerInput.SetZoom_Background`). The `ShouldDrawSurfaceBackground` gate
 /// (remix/drunk seeds, fullscreen map) and `HorizonHelper.SunVisibilityEnabled`
-/// (the sun-occlusion pixel target) are passed in by the caller; the occlusion
-/// mask itself has no port, so the flare draws at full temporal intensity.
+/// (the sun-occlusion pixel target) are passed in by the caller; the GPU mask
+/// source itself (`HorizonHelper.UpdateSunVisibility`) has no port, so this
+/// wrapper keeps the flare at visibility 1 —
+/// [`draw_lens_flare_with_visibility`] is the seam for the readback.
 /// W4-d70 DOC-SWEEP: `player` feeds the advanced-shadow offset
 /// (`LensFlareElement.cs:34-37`) and the sun-scorch override
-/// (`AdjustIntensity` `:392-397`); `None` (TR_NOPLAYER) keeps both at 0.
+/// (`AdjustIntensity` `:398-406`); `None` (TR_NOPLAYER) keeps both at 0.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_lens_flare(
     r: &mut SpriteRenderer,
@@ -991,6 +1101,46 @@ pub(crate) fn draw_lens_flare(
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
 ) {
+    draw_lens_flare_with_visibility(
+        r,
+        lookups,
+        world,
+        player,
+        camera,
+        bg_zoom,
+        screen,
+        atmo,
+        cloud_alpha,
+        mushroom,
+        should_draw_surface_bg,
+        sun_visibility_enabled,
+        1.0,
+    );
+}
+
+/// [`draw_lens_flare`] with the 1×1 `HorizonHelper.SunVisibilityPixelTexture`
+/// alpha (`sun_visibility_alpha`, 0 = sun occluded, 1 = open sky): the
+/// `LensFlare` misc shader's Image1 term (`NextHorizonRenderer.cs:382-384`).
+/// Cross-file seam: `app/frame/draw.rs` must compute the mask from the
+/// rendered `screenTarget` and pass it here (the port's single-pass renderer
+/// has no readback in this module).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_lens_flare_with_visibility(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    world: &tr_core::World,
+    player: Option<&Player>,
+    camera: Vec2,
+    bg_zoom: f32,
+    screen: Vec2,
+    atmo: f32,
+    cloud_alpha: f32,
+    // `Main.SmoothedMushroomLightInfluence` (J6-11).
+    mushroom: f32,
+    should_draw_surface_bg: bool,
+    sun_visibility_enabled: bool,
+    sun_visibility: f32,
+) {
     if !should_draw_surface_bg || !sun_visibility_enabled {
         return;
     }
@@ -1001,17 +1151,18 @@ pub(crate) fn draw_lens_flare(
         cloud_alpha,
         mushroom,
         world.eclipse,
+        // In-world draw only (`draw.rs`): `Main.gameMenu` is false, so the
+        // `:235-238` drunk-menu kill is inert here exactly as in the C#.
+        false,
+        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
     );
     let sun_scorch = player.map_or(0, |p| p.sun_scorch_counter);
     let sunrise_intensity = adjust_flare_intensity(sunrise_vis, celestial_vis, sun_scorch);
     let sunset_intensity = adjust_flare_intensity(sunset_vis, celestial_vis, sun_scorch);
-    // `:373`: both below 0.01 → nothing.
+    // `:378`: both below 0.01 → nothing.
     if sunrise_intensity <= 0.01 && sunset_intensity <= 0.01 {
         return;
     }
-    // `GetCelestialBodyPosition` (`:358-361`): `LastCelestialBodyPosition *
-    // ScreenSize` — the sun/moon centre the sky pass drew, in background-zoom
-    // screen pixels. `sunModY`/`moonModY` are 0 outside the title screen.
     // The sky-body anchor stays in the BACKGROUND pass' space
     // (`focus - screen/(2*bgZoom)`).
     let view_top = camera.y - screen.y * 0.5 / bg_zoom;
@@ -1021,19 +1172,38 @@ pub(crate) fn draw_lens_flare(
     } else {
         (tr_core::sky::NIGHT_LENGTH, 50.0)
     };
-    let body = tr_core::sky::celestial_body(world.time, period, bg_top_y, tex_w, screen.x);
-    let sun = [body.x, body.y];
+    let sun = flare_sun(screen, bg_zoom, world.time, period, bg_top_y, tex_w);
     let center = [screen.x * 0.5, screen.y * 0.5];
-    // `:46`: the screen-Y drift uses the RESTORED `Main.screenPosition.Y`
-    // (`Main.cs:62111`), the unscaled view top-left `focus - screen/2`
-    // (`PlayerFocusedScreenPosition`, `Main.cs:62568`) — NOT the bg-shifted
-    // `bg_zoom` variant used for `bg_top_y` (J6-10).
+    // `LensFlareElement.cs:47-49`: the screen-Y drift uses the RESTORED
+    // `Main.screenPosition.Y` (`Main.cs:63816`), the unscaled view top-left
+    // `focus - screen/2` (`PlayerFocusedScreenPosition`, `Main.cs:64278-64281`)
+    // — NOT the bg-shifted `bg_zoom` variant used for `bg_top_y` (J6-10).
     let screen_position_y = camera.y - screen.y * 0.5;
     // `LensFlareElement.cs:34-37`: the advanced-shadow offset (0 without a
     // local player — the C# reads `Main.LocalPlayer`, always present in game).
     let shadow_offset = player.map_or(0.0, |p| lens_shadow_offset(p, sun, center));
-    draw_sunrise_flare(r, lookups, sun, center, sunrise_intensity, screen_position_y, bg_zoom, shadow_offset);
-    draw_sunset_flare(r, lookups, sun, center, sunset_intensity, screen_position_y, bg_zoom, shadow_offset);
+    draw_sunrise_flare(
+        r,
+        lookups,
+        sun,
+        center,
+        sunrise_intensity,
+        screen_position_y,
+        bg_zoom,
+        shadow_offset,
+        sun_visibility,
+    );
+    draw_sunset_flare(
+        r,
+        lookups,
+        sun,
+        center,
+        sunset_intensity,
+        screen_position_y,
+        bg_zoom,
+        shadow_offset,
+        sun_visibility,
+    );
 }
 
 #[cfg(test)]
@@ -1056,7 +1226,61 @@ mod tests {
         assert_eq!(y, 106.0, "200 - 84 - 10");
     }
 
-    /// J6-1: `Color.White * w` scales all four channels (`MoonlordDeathDrama.cs:223`).
+    /// `ScreenObstruction.cs:53-57` + `SpriteViewMatrix.cs:151`: the C# rect
+    /// works in whole world pixels under `Main.Transform`, whose translation
+    /// is the ROUNDED `Utils.Round(screen/2 - screen/2/zoom)`. The caller's
+    /// `draw_cam` folds that rounded translation, so the inverse must use it
+    /// too: with the old unrounded pivot the x of a 1.5× frame truncates one
+    /// pixel low.
+    #[test]
+    fn the_obstruction_rect_undoes_the_rounded_view_translation() {
+        let screen = glam::Vec2::new(2560.0, 1440.0);
+        let zoom = 1.5f32;
+        let half = screen * 0.5;
+        let translation = [
+            (half.x - half.x / zoom).round_ties_even(),
+            (half.y - half.y / zoom).round_ties_even(),
+        ];
+        assert_eq!(translation, [427.0, 240.0]);
+        // `draw_cam_for` (`draw.rs`): screenPosition (100, 200) + translation
+        // + (screen/2)/zoom; the player at (110, 210) is rel (10, 10).
+        let screen_pos = [100.0f32, 200.0];
+        let cam = [
+            screen_pos[0] + translation[0] + half.x / zoom,
+            screen_pos[1] + translation[1] + half.y / zoom,
+        ];
+        let px = 110.0f32;
+        let py = 210.0f32;
+        let sx = (px - cam[0]) * zoom + half.x;
+        let sy = (py - cam[1]) * zoom + half.y;
+        let (rect, tr) =
+            obstruction_rect_from_fb([sx, sy, 20.0 * zoom, 42.0 * zoom], screen, zoom, 200);
+        assert_eq!(tr, translation);
+        // x: trunc(110 - 100) - (200 - 20)/2 = 10 - 90 = -80.
+        // y: trunc(210 - 200) - ((200 - 42)/2 + 5) - 10 = 10 - 84 - 10 = -84.
+        assert_eq!(rect, [-80, -84, 200, 210]);
+        // The old unrounded pivot truncated `sx/zoom + pivot` to 9.
+        let inv = 1.0 / zoom;
+        let pivot = [half.x * (1.0 - inv), half.y * (1.0 - inv)];
+        assert_eq!((sx * inv + pivot[0]) as i32, 9);
+    }
+
+    /// `MoonlordDeathDrama.cs:59,134`: `_position - Main.screenPosition` under
+    /// `Main.Transform` — the world draw keeps the fractional position (no
+    /// `snap_to_screen` round to a whole screen pixel).
+    #[test]
+    fn the_moonlord_draw_keeps_the_subpixel_position() {
+        assert_eq!(
+            moonlord_top_left([100.25, 200.75], [64.0, 150.0]),
+            [36.25, 50.75]
+        );
+        assert_eq!(
+            moonlord_top_left([300.5, 400.25], [60.0, 30.0]),
+            [240.5, 370.25]
+        );
+    }
+
+    /// J6-1: `Color.White * w` scales all four channels (`MoonlordDeathDrama.cs:226`).
     /// XNA's `Color * float` truncates each byte product (`(int)(255 * w)`), so
     /// at `w = 0.5` it is byte 127, not a float 0.5. Under the premultiplied
     /// `(One, OneMinusSrcAlpha)` blend the quad must be `(c, c, c, c)`:
@@ -1085,7 +1309,7 @@ mod tests {
 mod w4_d70_screen_effect_tests {
     use super::*;
 
-    /// `Main.cs:64290-64300`: the scale advances 0.004/draw and resets to 0.8
+    /// `Main.cs:66051-66063`: the scale advances 0.004/draw and resets to 0.8
     /// once it reaches 1; below 1 it is the scale itself.
     #[test]
     fn the_inferno_scale_breathes_and_resets_at_one() {
@@ -1101,8 +1325,9 @@ mod w4_d70_screen_effect_tests {
         assert!((num - 0.504).abs() < 1e-6);
     }
 
-    /// `Main.cs:64288/64301`: the counters only advance while `allow_emit`
-    /// (`FocusHelper.AllowPlayerToEmitEffects`); a blocked frame holds them.
+    /// `Main.cs:66051-66054, 66064-66067`: the counters only advance while
+    /// `allow_emit` (`FocusHelper.AllowPlayerToEmitEffects`); a blocked frame
+    /// holds them.
     #[test]
     fn the_inferno_counters_freeze_when_emit_is_blocked() {
         let mut scale = 0.5f32;
@@ -1114,7 +1339,7 @@ mod w4_d70_screen_effect_tests {
         assert!((r - 1.0).abs() < 1e-6);
     }
 
-    /// `Main.cs:64305-64312`: the rotation wraps at ±2π.
+    /// `Main.cs:66068-66075`: the rotation wraps at ±2π.
     #[test]
     fn the_inferno_rotation_wraps_at_tau() {
         let tau = std::f32::consts::TAU;
@@ -1129,7 +1354,7 @@ mod w4_d70_screen_effect_tests {
         assert!((r - (-tau + 0.06)).abs() < 1e-4, "{r}");
     }
 
-    /// `Main.cs:64315-64320`: ring j's scale wraps down by 0.2 above 1, and the
+    /// `Main.cs:66076-66083`: ring j's scale wraps down by 0.2 above 1, and the
     /// brightness peaks at num4 = 0.9 (`Lerp(0.8, 0, |num4-0.9|*10)`).
     #[test]
     fn the_inferno_ring_terms_wrap_and_peak_at_nine_tenths() {
@@ -1147,7 +1372,7 @@ mod w4_d70_screen_effect_tests {
         assert!((b_off - 0.16).abs() < 1e-5, "{b_off}");
     }
 
-    /// `Main.cs:57236-57242`: the boundary gate —
+    /// `Main.cs:58842-58848`: the boundary gate —
     /// `Remap(|dist - range|, range*0.15, 0, 0, 1)`. At the range itself the
     /// fade is 1; at 15% of the range away it is 0 (the boundary vanishes).
     #[test]
@@ -1164,7 +1389,7 @@ mod w4_d70_screen_effect_tests {
         assert!((half - 0.5).abs() < 1e-6);
     }
 
-    /// `Player.cs:38188-38195`: the defend gate — alive, shield, matching
+    /// `Player.cs:38540-38547`: the defend gate — alive, shield, matching
     /// non-zero team, above 25% life (strict >).
     #[test]
     fn the_paladin_peer_defend_gate_matches_can_defend() {
@@ -1193,7 +1418,7 @@ mod w4_d70_screen_effect_tests {
         assert!(!no_shield.can_defend(1));
     }
 
-    /// `Main.cs:35304`: the sparkle fade —
+    /// `Main.cs:36255`: the sparkle fade —
     /// `GetLerpValue(0,1,t,clamped) * GetLerpValue(2,1,t,clamped)`. At t=0 the
     /// fade-in is 0; at t=1 both are 1; at t=2 the fade-out is 0.
     #[test]
@@ -1208,42 +1433,58 @@ mod w4_d70_screen_effect_tests {
         assert!((fade(0.5) - 0.5).abs() < 1e-6, "fade-in half, fade-out full");
     }
 
-    /// `NextHorizonRenderer.cs:196-234`: at night both temporal visibilities
+    /// `NextHorizonRenderer.cs:199-239`: at night both temporal visibilities
     /// are 0; an eclipse zeroes the day ones too.
     #[test]
     fn the_flare_visibilities_are_zero_at_night_and_in_eclipse() {
-        let (sunset, sunrise, _) = flare_visibilities(16000.0, false, 1.0, 0.0, 0.0, false);
+        let (sunset, sunrise, _) = flare_visibilities(16000.0, false, 1.0, 0.0, 0.0, false, false, false);
         assert_eq!(sunset, 0.0);
         assert_eq!(sunrise, 0.0);
-        let (sunset, sunrise, _) = flare_visibilities(5000.0, true, 1.0, 0.0, 0.0, true);
+        let (sunset, sunrise, _) = flare_visibilities(5000.0, true, 1.0, 0.0, 0.0, true, false, false);
         assert_eq!(sunset, 0.0);
         assert_eq!(sunrise, 0.0);
     }
 
-    /// `NextHorizonRenderer.cs:215`: the sunrise visibility ramps in over
+    /// `NextHorizonRenderer.cs:235-238`: `Main.gameMenu && WorldGen.drunkWorldGen`
+    /// zeroes both temporal visibilities (the celestial power is untouched);
+    /// either flag alone leaves the ordinary windows.
+    #[test]
+    fn the_flare_visibilities_zero_on_the_drunk_world_menu() {
+        let (sunset, sunrise, celestial) =
+            flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false, true, true);
+        assert_eq!(sunset, 0.0, "drunk menu zeroes the sunset wash");
+        assert_eq!(sunrise, 0.0, "drunk menu zeroes the sunrise wash");
+        assert!((celestial - 1.0).abs() < 1e-6, "celestial untouched: {celestial}");
+        let (sunset, _, _) = flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false, true, false);
+        assert!((sunset - 0.5).abs() < 1e-4, "menu without drunk keeps the wash: {sunset}");
+        let (_, sunrise, _) = flare_visibilities(1350.0, true, 1.0, 0.0, 0.0, false, false, true);
+        assert!((sunrise - 0.5).abs() < 1e-4, "drunk without menu keeps the wash: {sunrise}");
+    }
+
+    /// `NextHorizonRenderer.cs:215-220`: the sunrise visibility ramps in over
     /// 0..2700 and out over 3600..10800. At t=1350 (half the rise) with full
     /// atmo and no cloud it is 0.5; past 10800 it is 0.
     #[test]
     fn the_sunrise_visibility_ramps_in_and_out() {
-        let (_, sunrise, _) = flare_visibilities(1350.0, true, 1.0, 0.0, 0.0, false);
+        let (_, sunrise, _) = flare_visibilities(1350.0, true, 1.0, 0.0, 0.0, false, false, false);
         assert!((sunrise - 0.5).abs() < 1e-4, "{sunrise}");
-        let (_, sunrise, _) = flare_visibilities(12000.0, true, 1.0, 0.0, 0.0, false);
+        let (_, sunrise, _) = flare_visibilities(12000.0, true, 1.0, 0.0, 0.0, false, false, false);
         assert_eq!(sunrise, 0.0);
     }
 
-    /// `NextHorizonRenderer.cs:216-218`: the sunset visibility ramps in over
+    /// `NextHorizonRenderer.cs:221-223`: the sunset visibility ramps in over
     /// 43200..50400 and out (squared) over 50400..54000. At t=52200 (half the
     /// fall) it is `1 * 0.5 * 0.5 = 0.25`.
     #[test]
     fn the_sunset_visibility_falls_squared() {
-        let (sunset, _, _) = flare_visibilities(52200.0, true, 1.0, 0.0, 0.0, false);
+        let (sunset, _, _) = flare_visibilities(52200.0, true, 1.0, 0.0, 0.0, false, false, false);
         assert!((sunset - 0.25).abs() < 1e-4, "{sunset}");
-        let (sunset, _, _) = flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false);
+        let (sunset, _, _) = flare_visibilities(46800.0, true, 1.0, 0.0, 0.0, false, false, false);
         // Half the rise (0.5) × full fall (1) = 0.5.
         assert!((sunset - 0.5).abs() < 1e-4, "{sunset}");
     }
 
-    /// `NextHorizonRenderer.cs:388-399`: the intensity is `(temporal *
+    /// `NextHorizonRenderer.cs:393-408`: the intensity is `(temporal *
     /// celestial)^3`; the sun-scorch override (counter > 0) replaces it.
     #[test]
     fn the_flare_intensity_cubes_the_product() {
@@ -1255,17 +1496,65 @@ mod w4_d70_screen_effect_tests {
         assert!((i - 3.75).abs() < 1e-5, "{i}");
     }
 
-    /// `NextHorizonRenderer.cs:311-321`: the celestial power ramps in over
+    /// `NextHorizonRenderer.cs:315-325`: the celestial power ramps in over
     /// 0..3600 and out over 52200..54000 (day). At noon (27000) it is 1.
     #[test]
     fn the_celestial_power_is_full_at_midday() {
-        let (_, _, celestial) = flare_visibilities(27000.0, true, 1.0, 0.0, 0.0, false);
+        let (_, _, celestial) = flare_visibilities(27000.0, true, 1.0, 0.0, 0.0, false, false, false);
         assert!((celestial - 1.0).abs() < 1e-6, "{celestial}");
-        let (_, _, celestial) = flare_visibilities(0.0, true, 1.0, 0.0, 0.0, false);
+        let (_, _, celestial) = flare_visibilities(0.0, true, 1.0, 0.0, 0.0, false, false, false);
         assert_eq!(celestial, 0.0);
     }
 
-    /// `Main.cs:57250/57272`: the inside-range flag picks the brighter arc
+    /// `NextHorizonRenderer.cs:363-366` + `Main.cs:63703,63738-63739`:
+    /// `GetCelestialBodyPosition` is computed in the background pass' LOGICAL
+    /// px (`screen.x / bg_zoom`) and scaled to device px by the background
+    /// matrix. The pre-fix call passed the physical `screen.x` and left the
+    /// body unscaled, shifting the anchor at 1440p+ zoom.
+    #[test]
+    fn the_flare_sun_uses_the_logical_background_width() {
+        let screen = glam::Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 1.5f32;
+        let sun = flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0);
+        // logical total_width = 2560/1.5 = 1706.667; noon x = (0.5 *
+        // (1706.667 + 228)) as i32 - 114 = 853 → device 853 * 1.5 = 1279.5;
+        // y = 180 logical → 270 device.
+        assert!((sun[0] - 1279.5).abs() < 1e-3, "{sun:?}");
+        assert!((sun[1] - 270.0).abs() < 1e-3, "{sun:?}");
+        // The old physical-width call returned 1280 logical px unscaled.
+        let raw =
+            tr_core::sky::celestial_body(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen.x);
+        assert_eq!(raw.x, 1280.0);
+    }
+
+    /// `HorizonHelper.cs:21-27,57-75`: the white-cleared 1×1 `_pixelTarget`
+    /// blends the 64×64 `_tinyTarget` with `AlphaSourceBlend = Zero` /
+    /// `AlphaDestinationBlend = InverseSourceAlpha`, i.e. `1 - mean(alpha)`.
+    #[test]
+    fn the_sun_visibility_alpha_is_one_minus_the_mean_alpha() {
+        assert_eq!(sun_visibility_alpha(&[]), 1.0, "no mask = fully visible");
+        assert_eq!(sun_visibility_alpha(&[0; 4]), 1.0, "transparent frame alpha = open sky");
+        assert_eq!(sun_visibility_alpha(&[255; 4]), 0.0, "opaque frame alpha = occluded");
+        let half = sun_visibility_alpha(&[0, 0, 255, 255]);
+        assert!((half - 0.5).abs() < 1e-6, "{half}");
+    }
+
+    /// `NextHorizonRenderer.cs:382-384` + `LensFlareElement.cs:41`: the
+    /// `LensFlare` misc shader multiplies the byte-quantised element tint by
+    /// the 1×1 sun-visibility alpha (all four channels).
+    #[test]
+    fn the_lens_flare_tint_scales_by_the_sun_visibility() {
+        let full = lens_tint([120, 60, 30, 0], 1.0);
+        assert_eq!(full, [120.0 / 255.0, 60.0 / 255.0, 30.0 / 255.0, 0.0]);
+        let half = lens_tint([120, 60, 30, 0], 0.5);
+        assert_eq!(half, [full[0] * 0.5, full[1] * 0.5, full[2] * 0.5, 0.0]);
+        assert_eq!(lens_tint([255, 255, 255, 255], 0.0), [0.0; 4]);
+        // Byte quantisation precedes the shader term: 255 * 0.5 = 127.
+        let q = lens_tint(scale_color([255, 255, 255, 255], 0.5), 0.5);
+        assert!((q[0] - (127.0 / 255.0) * 0.5).abs() < 1e-7);
+    }
+
+    /// `Main.cs:58856,58881`: the inside-range flag picks the brighter arc
     /// (0.5 vs 0.25) and the larger item glint (1.5 vs 1.0).
     #[test]
     fn the_paladin_inside_flag_picks_the_brighter_terms() {
@@ -1314,7 +1603,7 @@ mod w4_d70_screen_effect_tests {
         assert!(lens_shadow_offset(&q, sun, center).abs() < 1e-4);
     }
 
-    /// W4-d70 DOC-SWEEP — `Player.cs:4328-4345`: the ring caps at 60, the
+    /// W4-d70 DOC-SWEEP — `Player.cs:4306-4333`: the ring caps at 60, the
     /// index clamps at the count, and the reset clears only the count.
     #[test]
     fn the_advanced_shadow_ring_caps_and_resets() {
