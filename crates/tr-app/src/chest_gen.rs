@@ -35,7 +35,13 @@
 //! (vampire/errorWorld/rainbow/tenthAnniversary, `SecretSeed`/`Main`
 //! statics the port does not generate), the tenth-anniversary/FTW variants
 //! of the ported arms (the remix ice/surface weapon swaps are honoured,
-//! `:36076`/`:36729`). A7-20 + W5-chest-order: the family mains
+//! `:36076`/`:36729`). F369 c0551: the desert/ice getGoodWorld
+//! `if (getGoodWorldGen && genRand.Next(num) == 0) num10 = 52;` override
+//! (`:36460-36463`/`:36500-36503`, `num = 15` or 45 on a tenth-anniversary
+//! world, `:36300-36304`) is modelled behind `ChestStock`'s `get_good` /
+//! `anniversary` flags — `ChestSiteEvent` (tr-core) carries neither yet, so
+//! the production hook keeps them false until that cross-file wiring lands
+//! (F369 report, c0551 PARTIAL). A7-20 + W5-chest-order: the family mains
 //! (desert/ice/hell/style-15) are picked and prefixed BEFORE the band rows,
 //! exactly as the C# assigns `num10` before the band dispatch; the caller's
 //! preset main takes the same `Prefix(-1)` before the band, and the family
@@ -80,8 +86,10 @@ const DESERT_DEPTH_DIVISOR: i32 = 7;
 /// on two zeros (1/9) and the SandstorminaBottle 857 / FlyingCarpet 934
 /// otherwise (`Main.tenthAnniversaryWorld`'s `0 → 1` rides M5-SEED-1).
 const PYRAMID_CHEST: [u16; 3] = [848, 857, 934];
-/// The Pharaoh'sRobe 866 — `flag11`'s companion row, written into slot 1
-/// right after the mask's slot 0 (`:36234-36239`).
+/// The Pharaoh'sRobe 866 — the surface arm's `switch (num10)` `case 848`
+/// companion (`WorldGen.cs:36650-36655`), written into slot 1 right after
+/// the mask's slot 0 (`Main.tenthAnniversaryWorld & flag11` repeats the
+/// pair at `:36683-36687`, a seed-flavour lane out of scope).
 const PHARAOHS_ROBE: u16 = 866;
 
 /// `flag2`'s main table (`:36075`): the ice family's seven items.
@@ -229,23 +237,66 @@ fn deep_desert_chest(height: i32, y: i32) -> bool {
     deep_desert_chest_bounds(height, 0, y)
 }
 
+/// `AddBuriedChest`'s getGoodWorld rarity denominator (`:36300-36304`):
+/// `int num = 15; if (tenthAnniversaryWorldGen) num *= 3;` — the
+/// `genRand.Next(num) == 0 → num10 = 52` roll after each family table pick
+/// (`:36460-36463` desert, `:36500-36503` ice; F369 c0551).
+const GET_GOOD_DENOMINATOR: u64 = 15;
+/// The getGoodWorld override item (`:36462`/`:36502`: `num10 = 52`).
+const GET_GOOD_ITEM: u16 = 52;
+
+/// The getGoodWorld override (`:36460-36463`/`:36500-36503`):
+/// `if (getGoodWorldGen && genRand.Next(num) == 0) num10 = 52;`. The
+/// `Next(num)` draw ALWAYS runs on a getGoodWorld (`num = 15`, tripled on a
+/// tenth-anniversary world, `:36300-36304`) and replaces the pick on 0.
+/// F369 c0551: the two flags come from `ChestStock` (`get_good` /
+/// `anniversary`) — `ChestSiteEvent` (tr-core `chest_stock.rs`) carries
+/// neither yet, so the production hook keeps them false until that
+/// cross-file wiring lands (see the module doc).
+fn apply_get_good_override(
+    rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+    item: u16,
+    get_good: bool,
+    anniversary: bool,
+) -> u16 {
+    if !get_good {
+        return item;
+    }
+    let num = GET_GOOD_DENOMINATOR * if anniversary { 3 } else { 1 };
+    if next(rng, num) == 0 {
+        GET_GOOD_ITEM
+    } else {
+        item
+    }
+}
+
 /// The `flag3` arm's main pick (`:36043`): `Utils.SelectRandom` over the
-/// shallow four, or the deep three when `flag20` holds (`:36041`).
-fn desert_chest_main(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, deep: bool) -> u16 {
+/// shallow four, or the deep three when `flag20` holds (`:36041`), then the
+/// getGoodWorld override (`:36460-36463`).
+fn desert_chest_main(
+    rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+    deep: bool,
+    get_good: bool,
+    anniversary: bool,
+) -> u16 {
     let table: &[u16] = if deep {
         &DESERT_CHEST_DEEP
     } else {
         &DESERT_CHEST_SHALLOW
     };
-    table[next(rng, table.len() as u64) as usize]
+    let item = table[next(rng, table.len() as u64) as usize];
+    apply_get_good_override(rng, item, get_good, anniversary)
 }
 
 /// `flag2`'s main pick (`:36064-36099`): the seven-item table, the remix
-/// `1319 → 725` swap (`:36076-36079`), then the 1/20 Extractinator override,
-/// in the C# order.
+/// `1319 → 725` swap (`:36076-36079`), then the 1/20 Extractinator override
+/// (`:36080-36083`), then the getGoodWorld override (`:36500-36503`), in
+/// the C# order.
 fn ice_chest_main(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
     remix: bool,
+    get_good: bool,
+    anniversary: bool,
 ) -> u16 {
     let mut item = ICE_CHEST[next(rng, ICE_CHEST.len() as u64) as usize];
     if remix && item == ICE_CHEST_REMIX {
@@ -256,7 +307,7 @@ fn ice_chest_main(
     if next(rng, ICE_EXTRACTINATOR_ODDS) == 0 {
         item = EXTRACTINATOR;
     }
-    item
+    apply_get_good_override(rng, item, get_good, anniversary)
 }
 
 /// The hell family's main is resolved by the placement core
@@ -1166,6 +1217,8 @@ fn stock_chest(
     genned_shadow_key: &mut bool,
     genned_ram_rune: &mut bool,
     remix: bool,
+    get_good: bool,
+    anniversary: bool,
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
 ) -> Vec<Row> {
     let ctx = ev.ctx;
@@ -1227,14 +1280,23 @@ fn stock_chest(
     let flag11 = chest_kind == 21
         && chest_style != 0
         && PYRAMID_CHEST.contains(&main_item);
-    // `flag12` (`:36176-36196`): `chestTileType == 21 && (num9 == 13 ||
-    // num10 ∈ {159, 65, 158, 2219})`. The remix retype (`:36179-36194`)
+    // `flag12` (`:36588-36612`): `chestTileType == 21 && (num9 == 13 ||
+    // num10 ∈ {159, 65, 158, 2219})`. The remix retype (`:36595-36611`)
     // flips a kind-21 chest to crimson-43 wood or corrupt-467/style-3
     // AFTER the flag is set, and the flag survives it. F024 c0556: the
     // retyped disjunct is gated on the remix flag and the sky main, so a
     // classic (non-remix) 467/style-3/159 chest is NOT flag12 (the C#
     // requires kind 21). `159/65/158/2219` are exclusively the IslandHouse
-    // cycle's mains.
+    // cycle's mains. F369 c0564: the 467 disjunct models the remix corrupt
+    // retype's product — the core writes kind 467 / style 3 from the
+    // pre-retype kind-21 chest (`:36608-36609`, the only C# path that
+    // writes that pair) and that post-retype pair is what rides
+    // `ChestSiteEvent` (`islands.rs` passes `p.style`/`p.kind`). The exact
+    // C# gate is the PRE-retype `chestTileType == 21` (`:36592`): a direct
+    // 467/style-3/sky-main event is still accepted by the inference where
+    // C# would not set flag12. Carrying the resolved flag12 (or the
+    // pre-retype kind) needs a `ChestSiteEvent` field in tr-core — not
+    // F369's file (c0564 PARTIAL, see the report).
     let sky_main = SKY_ISLAND_CHEST.contains(&main_item);
     let flag12 = match chest_kind {
         21 => chest_style == 13 || sky_main,
@@ -1379,10 +1441,12 @@ fn stock_chest(
             picked = Some(desert_chest_main(
                 rng,
                 deep_desert_chest_bounds(ctx.desert_hive_high, ctx.desert_hive_low, y),
+                get_good,
+                anniversary,
             ));
         }
         if flag2 {
-            picked = Some(ice_chest_main(rng, remix));
+            picked = Some(ice_chest_main(rng, remix, get_good, anniversary));
         }
         // The hell main rides the event's `main_item` (above); the synthetic
         // mainless hell event keeps the 939 fallback.
@@ -1487,20 +1551,30 @@ fn stock_chest(
         // its C# companions. The prefix was already rolled above.
         let mut main_rows = 0usize;
         if let Some(row) = main_row {
+            let main_kind = row.kind;
             rows.insert(0, row);
             main_rows += 1;
-            if flag11 && main_item == 848 {
-                // `flag11`'s companion (`:36236-36239`) — slot 1, right after
-                // the mask's slot 0; the C# writes it with no `Prefix(-1)`.
-                rows.insert(1, Row::plain(PHARAOHS_ROBE));
-                main_rows += 1;
-            }
-            // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
-            // carries the LeafWand 933 companion (surface slot 1 / mid slot 0),
-            // gated on the main id alone (not the jungle neighbourhood).
-            if main_item == 832 && !(ctx.dungeon && raw_style != 0) {
-                let slot = if band == Band::Surface { 1 } else { 0 };
-                rows.insert(slot, Row::plain(933));
+            // The `num10 > 0` companions belong to the ARM's own shape, not to
+            // `flag11` (F369 c0560/c0561; the old gate read `flag11` for the
+            // 848 case and ran the 832 case on every band):
+            //   surface `:36650-36660`: `switch (num10)` — `case 848` writes
+            //     the Pharaoh'sRobe 866 at slot 1 (`:36652-36655`), `case 832`
+            //     writes the LeafWand 933 at slot 1 (`:36656-36659`), both
+            //     right after the main with no `Prefix(-1)`;
+            //   mid `:36923-36927`: `if (num10 == 832)` writes the LeafWand
+            //     933 BEFORE the main (slot 0); there is no 848 case there;
+            //   deep/deepest: neither `num10 > 0` arm has a companion case.
+            if band == Band::Surface {
+                if main_kind == 848 {
+                    rows.insert(1, Row::plain(PHARAOHS_ROBE));
+                    main_rows += 1;
+                }
+                if main_kind == 832 && !(ctx.dungeon && raw_style != 0) {
+                    rows.insert(1, Row::plain(933));
+                    main_rows += 1;
+                }
+            } else if band == Band::Mid && main_kind == 832 && !(ctx.dungeon && raw_style != 0) {
+                rows.insert(0, Row::plain(933));
                 main_rows += 1;
             }
         }
@@ -1556,6 +1630,16 @@ pub(crate) struct ChestStock {
     /// IceBow swap, the surface 3069 → 517 pick, the deep flag24 lava-charm
     /// window (`:37299-37302`) and the dungeon style-2 2623 (`:36233-36240`).
     remix: bool,
+    /// `Main.getGoodWorld` (`getGoodWorldGen`) and `Main.tenthAnniversaryWorld`
+    /// (`tenthAnniversaryWorldGen`) — the `AddBuriedChest` getGoodWorld gate
+    /// (`:36460`/`:36500`; `num = 15`, tripled on the anniversary world,
+    /// `:36300-36304`; F369 c0551). `ChestSiteEvent` (tr-core `chest_stock.rs`)
+    /// carries neither yet, so `new` keeps both false and the production hook
+    /// takes no extra `Next(num)` draw until the cross-file wiring lands
+    /// (`buried_chest.rs`'s `ChestSeedFlags` already resolves them from
+    /// `SeedFlags::FOR_THE_WORTHY` / `TENTH_ANNIVERSARY`).
+    get_good: bool,
+    anniversary: bool,
 }
 
 impl ChestStock {
@@ -1566,7 +1650,19 @@ impl ChestStock {
             genned_shadow_key: false,
             genned_ram_rune: false,
             remix,
+            get_good: false,
+            anniversary: false,
         }
+    }
+
+    /// F369 c0551 test seam: sets the getGoodWorld / tenth-anniversary world
+    /// flags a `ChestSiteEvent` field would carry (the production `new` keeps
+    /// them false — see the field doc).
+    #[cfg(test)]
+    fn with_world_flags(mut self, get_good: bool, anniversary: bool) -> Self {
+        self.get_good = get_good;
+        self.anniversary = anniversary;
+        self
     }
 
     /// One event = one stocked chest. The rows become the chest's slots
@@ -1584,6 +1680,8 @@ impl ChestStock {
             &mut self.genned_shadow_key,
             &mut self.genned_ram_rune,
             self.remix,
+            self.get_good,
+            self.anniversary,
             rng,
         );
         rows.into_iter()
@@ -1759,13 +1857,17 @@ pub(crate) fn improve_all_chest_contents(chests: &mut [WorldChest], rng: &mut dy
     }
 }
 
-/// `GiveItemGoodPrefixes` (`WorldGen.cs:24736-24758`): the accessory / melee /
-/// ranged / magic / summon arms in the C# order. W4-e15: the flags ride the
-/// CORRECTED `registry::item` row (the lunar chainsaws 2773/2778/2783/3463 are
-/// zero rows in the generated table — `melee = false` — while the C# sets
-/// `melee = true`, `Item.cs:26502`; the raw read skipped their melee arm), and
-/// the melee arm reads the C#'s own `Item.melee` FIELD (`:24742`), not the
-/// damage class — machine-diffed identical across all 6 197 generated rows.
+/// `GiveItemGoodPrefixes` (`WorldGen.cs:25007-25029`): the accessory / melee /
+/// ranged / magic / summon arms in the C# order, each reading the LIVE
+/// `Item` row. F054 follow-up (F519): the lunar chainsaws 2773/2778/2783/3463
+/// are `ItemID.Sets.Deprecated` ids, so `Item.SetDefaults` ends with
+/// `if (type > 0 && type < ItemID.Count && ItemID.Sets.Deprecated[type])
+/// { TurnToAir(); }` (`Item.cs:41112-41115`; `TurnToAir` re-runs
+/// `SetDefaults(0)`, `Item.cs:42076-42082`), and the sweep sees the id-0 air
+/// row (`accessory = melee = false`) — no arm runs, no draw is taken. The
+/// old `ITEM_CORRECTIONS` melee resurrection was removed in F054; this reads
+/// `registry::item` verbatim. The melee arm is the C#'s own `Item.melee`
+/// FIELD (`:25013`), not the damage class.
 fn give_item_good_prefixes(slot: &mut ItemSlot, rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
     let def = match crate::registry::item(slot.kind) {
         Some(d) => d,
@@ -1788,14 +1890,33 @@ fn give_item_good_prefixes(slot: &mut ItemSlot, rng: &mut dyn tr_core::worldgen:
     }
 }
 
-/// `PrefixItemFromOptions` (`:24760-24778`): try the option list in the
-/// `Next(count)` order — the first prefix the item actually takes wins, and
-/// the original prefix is restored when none does.
+/// `PrefixItemFromOptions` (`WorldGen.cs:25031-25051`): try the option list
+/// in the `Next(list.Count)` order — the first prefix the item actually takes
+/// wins, and the tail replays `item.Prefix(prefix)`.
+///
+/// F369 c0563: the C# works on the LIVE item. `item.Prefix(-3)` is the
+/// `CanHavePrefixes` gate (no draw, `Item.cs:513-516`), then each
+/// `item.Prefix(num)` (`Item.cs:498-618`) applies the exact id or — when
+/// `TryGetPrefixStatMultipliersForItem` rejects it — re-rolls a random prefix
+/// with the natural `Next(4)` gate + `RollAPrefix`'s table draw, and
+/// `item.prefix == num` is the success test. The tail `item.Prefix(prefix)`
+/// (`:25050`) is the same call: with the original `prefix == 0` it returns
+/// false at `Item.cs:505-508` WITHOUT clearing the prefix the last failed try
+/// left on the item; a non-zero original re-enters the exact-id `Prefix`
+/// path (`Item.cs:522-568`: no draw when its multipliers still apply, the
+/// rejection re-roll otherwise).
+///
+/// Port note: the slot stores only the prefix id (`ItemSlot::prefix`) and the
+/// stats are derived from the kind's registry defaults
+/// (`prefix::prefixed_stats`), so `Item.Prefix` is modelled by
+/// `prefix::roll_prefix(kind, want, rng)`, which mirrors the C# roll /
+/// rejection / retry loop draw for draw. The C# live-item stat COMPOUNDING
+/// across repeated `Prefix` calls on one item (and its `Invariant.Assert`
+/// `prefix == 0`, `Item.cs:569`) is not modelled — the recorded prefix id is.
 fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
     let prefix = slot.prefix;
-    // `item.Prefix(-3)` is the `CanHavePrefixes` gate (the port's roll returns
-    // 0 for both a rejection and the no-op mode, so the gate reads the
-    // itemdata directly).
+    // `item.Prefix(-3)` (`Item.cs:513-516`): the `CanHavePrefixes` gate —
+    // true without a draw when the kind has a rollable table.
     if prefix::rollable_prefixes(slot.kind).is_none() {
         return;
     }
@@ -1803,6 +1924,8 @@ fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn 
     while !list.is_empty() {
         let index = (next(rng, list.len() as u64)) as usize;
         let num = list[index];
+        // `item.Prefix(num)` (`:25043`): the exact id applies, or is rejected
+        // into the random re-roll; `slot.prefix` takes the rolled id.
         let rolled = prefix::roll_prefix(slot.kind, num as i32, rng);
         slot.prefix = rolled;
         if rolled == num {
@@ -1810,7 +1933,12 @@ fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn 
         }
         list.remove(index);
     }
-    slot.prefix = prefix;
+    // `item.Prefix(prefix)` (`:25050`): `Item.cs:505-508` returns false for
+    // want == 0 and leaves the prefix the last failed try rolled in place; a
+    // non-zero original runs the exact-id path (F369 c0563).
+    if prefix != 0 {
+        slot.prefix = prefix::roll_prefix(slot.kind, prefix as i32, rng);
+    }
 }
 
 /// Merges the generation-time roll with a pre-seeded store (the `TR_CHEST`
@@ -1952,21 +2080,36 @@ mod tests {
         }
     }
 
-    /// W4-e15: `GiveItemGoodPrefixes`'s melee arm reads the CORRECTED row —
-    /// the lunar chainsaws (2773/2778/2783/3463) are zero rows in the
-    /// generated table (`melee = false`, damage −1) but the C# sets
-    /// `melee = true` (`Item.cs:26502`, the 2778/2783/3463 arms re-run
-    /// `SetDefaults3(2773)`), transcribed in `ITEM_CORRECTIONS`. The raw-row
-    /// read skipped their melee arm entirely (zero draws); the corrected
-    /// read runs the {81, 59, 57} try-loop. The witness replays the exact
-    /// `Next(3)` pick on a twin stream — a skipped arm fails the state
-    /// equality, not just the landing set.
+    /// F054 follow-up (F519): `GiveItemGoodPrefixes` (`WorldGen.cs:25007-25029`)
+    /// reads the LIVE `Item` row, and the lunar chainsaws 2773/2778/2783/3463
+    /// are `ItemID.Sets.Deprecated` ids: `Item.SetDefaults` ends with
+    /// `if (type > 0 && type < ItemID.Count && ItemID.Sets.Deprecated[type])
+    /// { TurnToAir(); }` (`Item.cs:41112-41115`, and `TurnToAir` re-runs
+    /// `SetDefaults(0)`, `Item.cs:42076-42082`), so the sweep sees the id-0
+    /// air row (`accessory = melee = false`): no arm runs and no draw is
+    /// taken. The old W4-e15 body pinned the `ITEM_CORRECTIONS` melee
+    /// resurrection (removed in F054); this re-pin asserts the air-row
+    /// behaviour — the slot keeps prefix 0 and the stream is untouched.
+    /// (Historical name kept so the report/follow-up references resolve.)
     #[test]
     fn w4_e15_the_good_prefix_sweep_reads_the_corrected_melee_flag() {
-        assert!(!crate::itemdata::ITEMS[2773].melee, "the raw row is a zero row");
-        assert!(crate::registry::item(2773).unwrap().melee, "the correction sets melee");
         let good = [81u16, 59, 57];
         for kind in [2773u16, 2778, 2783, 3463] {
+            assert!(
+                !crate::itemdata::ITEMS[kind as usize].melee,
+                "the generated row is a zero row"
+            );
+            let row = crate::registry::item(kind).expect("the generated row exists");
+            assert!(
+                !row.accessory && !row.melee,
+                "deprecated {kind}: the air row sets accessory = melee = false"
+            );
+            assert!(
+                !prefix::in_set(prefix::GUNS_BOWS, kind)
+                    && !prefix::in_set(prefix::MAGIC, kind)
+                    && !prefix::in_set(prefix::SUMMON, kind),
+                "deprecated {kind}: no ranged/magic/summon arm either"
+            );
             let mut chests = vec![WorldChest {
                 tile: (10, 10),
                 slots: vec![ItemSlot { kind, name: "", count: 1, prefix: 0 }],
@@ -1975,16 +2118,88 @@ mod tests {
                 ..Default::default()
             }];
             let mut rng = tr_core::UnifiedRandom::new(0x5EED);
-            let mut twin = tr_core::UnifiedRandom::new(0x5EED);
+            let untouched = tr_core::UnifiedRandom::new(0x5EED);
             improve_all_chest_contents(&mut chests, &mut rng);
-            // The melee arm is the ONLY arm these kinds take (not accessory,
-            // not in the guns/magic/summon sets): one `Next(3)` option pick,
-            // then the exact-id `Prefix(num)` applies with no draw (damage
-            // 80 / kb 4 keep every melee-table id visible).
-            let pick = good[twin.next_max(3) as usize];
-            assert_eq!(chests[0].slots[0].prefix, pick, "chainsaw {kind}");
-            assert_eq!(rng.peek(), twin.peek(), "chainsaw {kind}: exactly one Next(3)");
+            assert_eq!(
+                chests[0].slots[0].prefix, 0,
+                "deprecated {kind}: no prefix arm fires"
+            );
+            assert!(!good.contains(&chests[0].slots[0].prefix));
+            assert_eq!(
+                rng.peek(),
+                untouched.peek(),
+                "deprecated {kind}: the air row draws nothing"
+            );
         }
+    }
+
+    /// F369 c0563: `PrefixItemFromOptions`'s tail is `item.Prefix(prefix)`
+    /// (`WorldGen.cs:25050`), NOT an unconditional restore:
+    /// - original prefix 0: `Item.Prefix(0)` returns false at `Item.cs:505-508`
+    ///   without clearing the prefix the last failed `Prefix(num)` rolled, so
+    ///   the slot keeps that rolled prefix;
+    /// - a non-zero original: `Prefix(prefix)` re-enters the exact-id path —
+    ///   the same id back with no draw when its multipliers still apply.
+    /// Wooden Hammer 196 (damage 2, kb 5.5) rejects all three melee options
+    /// (2 × 1.15 / 2 × 1.18 round back to 2 → `TryGet...` false), so the loop
+    /// runs to the tail; prefix 38 (kb ×1.15, no damage change) applies.
+    #[test]
+    fn the_good_prefix_tail_replays_item_prefix_semantics() {
+        let kind = 196u16;
+        let good = [81u16, 59, 57];
+        let mut non_zero_tail = 0u32;
+        for seed in 1u64..40 {
+            for original in [0u16, 38u16] {
+                // The twin replays the C# loop: Next(list.Count) pick,
+                // item.Prefix(num) (roll_prefix), stop on `item.prefix == num`;
+                // the tail is item.Prefix(prefix) — a no-op for prefix 0.
+                let mut twin = tr_core::UnifiedRandom::new(seed as i32);
+                let mut list = good.to_vec();
+                let mut expected = original;
+                let mut succeeded = false;
+                while !list.is_empty() {
+                    let index = twin.next_max(list.len() as i32) as usize;
+                    let num = list[index];
+                    let rolled = prefix::roll_prefix(kind, num as i32, &mut twin);
+                    expected = rolled;
+                    if rolled == num {
+                        succeeded = true;
+                        break;
+                    }
+                    list.remove(index);
+                }
+                if !succeeded && original != 0 {
+                    expected = prefix::roll_prefix(kind, original as i32, &mut twin);
+                }
+                let mut slot = ItemSlot {
+                    kind,
+                    name: "",
+                    count: 1,
+                    prefix: original,
+                };
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                prefix_item_from_options(&mut slot, &good, &mut rng);
+                assert_eq!(slot.prefix, expected, "seed {seed}, original {original}");
+                assert_eq!(
+                    rng.peek(),
+                    twin.peek(),
+                    "seed {seed}, original {original}: the same draws"
+                );
+                if original == 0 && slot.prefix != 0 {
+                    non_zero_tail += 1;
+                }
+                if original != 0 && !succeeded {
+                    assert_eq!(
+                        slot.prefix, original,
+                        "a valid original prefix restores ({seed})"
+                    );
+                }
+            }
+        }
+        assert!(
+            non_zero_tail > 0,
+            "a prefix-0 item keeps the random prefix the failed try rolled"
+        );
     }
 
     /// `ImproveAllChestContents` (`:24716-24731`): the anniversary world's
@@ -2835,18 +3050,26 @@ mod tests {
 
         // The Cloud stack lands in BOTH blocks on a skyware anchor.
         // W4-c33d: flag12 is style/main based — the kind-21 style-13 chest
-        // needs no wall at all; the 467 half is the remix corrupt retype's
-        // product (the core sets kind 467/style 3 and the flag stays set),
-        // so the driver carries the sky main 159 through it.
+        // needs no wall at all. F369 c0564: the 467/style-3/159 half is the
+        // REMIX-RETYPE PRODUCT the core writes (`buried_chest.rs:423-437`
+        // mirrors `WorldGen.cs:36595-36611`: the pre-retype kind-21 chest is
+        // retyped to corrupt 467/style 3 — crimson keeps kind 21/style 43 —
+        // and flag12 was already set at `:36594`), and `islands.rs` hands the
+        // POST-retype `p.style`/`p.kind` to `stock_placed_chest`. The event
+        // therefore carries the retyped pair, and this loop asserts that
+        // post-retype state.
+        // Residual (PARTIAL): the exact C# gate is the PRE-retype
+        // `chestTileType == 21` (`:36592`) — a synthetic direct
+        // 467/style-3/sky-main event is still accepted here where C# would
+        // not set flag12; carrying the resolved flag12 (or the pre-retype
+        // kind) needs a `ChestSiteEvent` field in tr-core (not F369's file,
+        // see the report). The classic (non-remix) negative below pins the
+        // part the inference can see.
         let mut w = rig();
         put_chest(&mut w, 100, 198);
-        // F024 c0556: the 467/style-3/159 half is the remix corrupt retype's
-        // product — on a classic (non-remix) world the C# requires
-        // `chestTileType == 21` for flag12, so a classic 467/3/159 chest is
-        // NOT flag12.
         for (kind, style, main, remix) in [
-            (21u16, 13i32, 0u16, false),
-            (467, 3, 159, true),
+            (21u16, 13i32, 0u16, false), // classic style-13 sky chest
+            (467, 3, 159, true),         // remix corrupt retype (core's p.kind/p.style)
         ] {
             let mut stock = ChestStock::new(3, remix);
             let mut rng = tr_core::UnifiedRandom::new(3);
@@ -2856,6 +3079,19 @@ mod tests {
                 "the Cloud stack lands on the kind-{kind} block"
             );
         }
+        // F369 c0564: the remix CRIMSON retype keeps kind 21 with style 43
+        // (`WorldGen.cs:36602-36605`); flag12 was already set at `:36594`
+        // and the `21` arm still sees the sky main -> the same flag12 tail.
+        let mut stock = ChestStock::new(3, true);
+        let mut rng = tr_core::UnifiedRandom::new(3);
+        let crimson = stock_chest_at(&mut stock, &w, 100, 198, false, 43, 21, 159, &mut rng);
+        assert!(
+            crimson.iter().any(|r| r.kind == 751),
+            "the crimson retype (21/43/159) keeps flag12: {:?}",
+            crimson.iter().map(|r| r.kind).collect::<Vec<_>>()
+        );
+        // F024 c0556: a classic (non-remix) world has no retype, so a
+        // 467/style-3/159 chest there is NOT flag12 (the C# needs kind 21).
         let classic_467 = (1u64..200)
             .filter(|&seed| {
                 let mut stock = ChestStock::new(seed, false);
@@ -2961,6 +3197,77 @@ mod tests {
         }
         assert!(mask_with_robe > 0, "the mask+robe pair lands");
         assert!(pair_without_mask > 0, "and the 857/934 arms dominate");
+    }
+
+    /// F369 c0560/c0561: the `num10 > 0` companions follow the ARM's own
+    /// shape (`WorldGen.cs:36650-36660` surface `switch (num10)` /
+    /// `:36923-36927` mid `if (num10 == 832)`), not `flag11` and not every
+    /// band:
+    /// - a kind-21 STYLE-0 plain-wood chest with the pyramid main 848 still
+    ///   takes the surface arm (`flag`) and the `case 848` Pharaoh'sRobe 866
+    ///   at slot 1 even though `flag11` is false (`num9 != 0` fails);
+    /// - the 832 main carries the LeafWand 933 in the surface (slot 1) and
+    ///   mid (slot 0) arms only — the deep/deepest `num10 > 0` arms have no
+    ///   832 case (`WorldGen.cs:37221-37260`, `:37582-37620`).
+    #[test]
+    fn the_num10_companions_follow_the_band_arm() {
+        // Surface plain-wood chest (style 0, main 848): band Surface, flag11
+        // false -> the surface arm's `case 848` still writes 866 at slot 1.
+        let mut w = rig();
+        put_chest(&mut w, 100, 198);
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let rows = stock_chest_at(&mut stock, &w, 100, 198, false, 0, 21, 848, &mut rng);
+        assert_eq!(rows[0].kind, 848, "the preset main leads slot 0");
+        assert_eq!(
+            rows[1].kind,
+            PHARAOHS_ROBE,
+            "the style-0 surface arm still runs the 848 switch: {:?}",
+            rows.iter().map(|r| r.kind).collect::<Vec<_>>()
+        );
+
+        // Surface 832 (living-tree style 12 + wall 244): 933 at slot 1.
+        let mut wt = rig();
+        for dx in -2i32..=0 {
+            for dy in -2i32..=0 {
+                let i = wt.index(100 + dx, 197 + dy);
+                wt.tiles[i].wall = 244;
+            }
+        }
+        put_chest(&mut wt, 100, 198);
+        let i = wt.index(100, 199);
+        wt.tiles[i].wall = 244;
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let rows = stock_chest_at(&mut stock, &wt, 100, 198, false, 12, 21, 832, &mut rng);
+        assert_eq!(rows[0].kind, 832, "the 832 main leads slot 0");
+        assert_eq!(rows[1].kind, 933, "surface arm: the LeafWand rides slot 1");
+
+        // Mid 832 (deep_rig: worldSurface 200, rockLayer 300; floor 299):
+        // 933 at slot 0, the main at slot 1.
+        let mut wm = deep_rig();
+        put_chest(&mut wm, 100, 297);
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let rows = stock_chest_at(&mut stock, &wm, 100, 297, false, 0, 21, 832, &mut rng);
+        assert_eq!(rows[0].kind, 933, "mid arm: the LeafWand rides slot 0");
+        assert_eq!(rows[1].kind, 832, "the 832 main follows at slot 1");
+
+        // Deep (floor 342) and Deepest (floor 360): no 832 companion case in
+        // the C# deep/deepest `num10 > 0` arms.
+        for y in [340i32, 358i32] {
+            let mut wd = deep_rig();
+            put_chest(&mut wd, 100, y);
+            let mut stock = ChestStock::new(42, false);
+            let mut rng = tr_core::UnifiedRandom::new(42);
+            let rows = stock_chest_at(&mut stock, &wd, 100, y, false, 0, 21, 832, &mut rng);
+            assert_eq!(rows[0].kind, 832, "deep arm: the main leads slot 0 (y={y})");
+            assert!(
+                !rows.iter().any(|r| r.kind == 933),
+                "no LeafWand in the deep/deepest arm (y={y}): {:?}",
+                rows.iter().map(|r| r.kind).collect::<Vec<_>>()
+            );
+        }
     }
 
     /// W4-c33 sweep: `flag11` (`:36172-36175`) forces the SURFACE arm at any
@@ -3128,6 +3435,145 @@ mod tests {
             })
             .count();
         assert_eq!(zero_hits, 0, "a main-0 style-13 chest rolls no wings");
+    }
+
+    /// F369 c0551: the getGoodWorld override — `if (getGoodWorldGen &&
+    /// genRand.Next(num) == 0) num10 = 52;` after the desert (`:36460-36463`)
+    /// and ice (`:36500-36503`) table picks, with `num = 15` or 45 on a
+    /// tenth-anniversary world (`:36300-36304`). The draw ALWAYS runs on a
+    /// getGoodWorld (a non-zero roll keeps the table pick and still consumes
+    /// one `Next(num)`); a zero swaps the pick for 52. The production
+    /// `ChestStock::new` keeps the flags false until `ChestSiteEvent` carries
+    /// them (PARTIAL, cross-file).
+    #[test]
+    fn the_get_good_override_rolls_after_the_desert_and_ice_picks() {
+        use tr_core::worldgen::chest_stock::WorldGenRand;
+        /// Scripted stream: `max - 1` on every draw except `zero_at` (0).
+        struct Script {
+            log: Vec<i32>,
+            calls: usize,
+            zero_at: Option<usize>,
+        }
+        impl WorldGenRand for Script {
+            fn next(&mut self, max: i32) -> i32 {
+                self.log.push(max);
+                let n = self.calls;
+                self.calls += 1;
+                if Some(n) == self.zero_at {
+                    0
+                } else {
+                    (max - 1).max(0)
+                }
+            }
+            fn range(&mut self, lo: i32, hi: i32) -> i32 {
+                self.next(hi - lo) + lo
+            }
+        }
+        let script = |zero_at: Option<usize>| Script {
+            log: Vec::new(),
+            calls: 0,
+            zero_at,
+        };
+
+        // `:36043` + `:36460-36463`: shallow pick Next(4), deep pick Next(3);
+        // the getGood draw is Next(15) (`:36300-36304`), 0 → 52.
+        let mut r = script(None);
+        assert_eq!(
+            desert_chest_main(&mut r, false, false, false),
+            DESERT_CHEST_SHALLOW[3]
+        );
+        assert_eq!(r.log, vec![4], "no getGood draw on a plain world");
+        let mut r = script(Some(1));
+        assert_eq!(
+            desert_chest_main(&mut r, false, true, false),
+            GET_GOOD_ITEM,
+            "Next(15) == 0 → 52"
+        );
+        assert_eq!(r.log, vec![4, 15], "one Next(15) after the pick");
+        let mut r = script(Some(1));
+        assert_eq!(
+            desert_chest_main(&mut r, false, true, true),
+            GET_GOOD_ITEM,
+            "Next(45) == 0 → 52"
+        );
+        assert_eq!(r.log, vec![4, 45], "tenth-anniversary num = 15 * 3");
+        let mut r = script(None);
+        assert_eq!(
+            desert_chest_main(&mut r, false, true, false),
+            DESERT_CHEST_SHALLOW[3],
+            "a non-zero Next(15) keeps the table pick"
+        );
+        assert_eq!(r.log, vec![4, 15], "the draw still runs");
+        let mut r = script(None);
+        assert_eq!(
+            desert_chest_main(&mut r, true, true, false),
+            DESERT_CHEST_DEEP[2]
+        );
+        assert_eq!(r.log, vec![3, 15], "deep desert: Next(3) pick then Next(15)");
+
+        // `:36491` + `:36496` + `:36500-36503`: ice draws Next(7), the 1/20
+        // Extractinator Next(20), then the getGood Next(15).
+        let mut r = script(None);
+        assert_eq!(ice_chest_main(&mut r, false, false, false), ICE_CHEST[6]);
+        assert_eq!(r.log, vec![7, 20], "plain ice: table + Extractinator");
+        let mut r = script(Some(2));
+        assert_eq!(
+            ice_chest_main(&mut r, false, true, false),
+            GET_GOOD_ITEM,
+            "Next(15) == 0 → 52"
+        );
+        assert_eq!(
+            r.log,
+            vec![7, 20, 15],
+            "the getGood draw follows the Extractinator"
+        );
+        let mut r = script(Some(2));
+        assert_eq!(ice_chest_main(&mut r, false, true, true), GET_GOOD_ITEM);
+        assert_eq!(r.log, vec![7, 20, 45]);
+        let mut r = script(None);
+        assert_eq!(
+            ice_chest_main(&mut r, false, true, false),
+            ICE_CHEST[6],
+            "a non-zero Next(15) keeps the ice pick"
+        );
+        assert_eq!(r.log, vec![7, 20, 15]);
+
+        // End to end through the delivery driver: the getGood flag adds the
+        // Next(15) override to the desert family pick (slot 0 == 52 on
+        // ~1/15 of the streams; never without the flag).
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 50.0;
+        w.rock_layer = 300.0;
+        w.seed = 42;
+        for dx in -2i32..=0 {
+            for dy in -2i32..=0 {
+                let i = w.index(100 + dx, 100 + dy);
+                w.tiles[i].wall = 216;
+            }
+        }
+        put_chest(&mut w, 100, 100);
+        let hits = |get_good: bool| -> usize {
+            (1u64..400)
+                .filter(|&seed| {
+                    let mut stock = ChestStock::new(seed, false)
+                        .with_world_flags(get_good, false);
+                    let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                    stock_chest_at(&mut stock, &w, 100, 100, false, 0, 21, 0, &mut rng)
+                        .first()
+                        .is_some_and(|r| r.kind == GET_GOOD_ITEM)
+                })
+                .count()
+        };
+        assert_eq!(hits(false), 0, "no getGood flag -> never 52");
+        let good_hits = hits(true);
+        assert!(
+            good_hits > 0,
+            "a getGoodWorld desert chest rolls the 1-in-15 52 ({good_hits}/399)"
+        );
+        assert!(
+            good_hits < 80,
+            "and only on the 1/15 zero ({good_hits}/399)"
+        );
     }
 
     /// `flag3`'s underground-desert arm (`:36023-36047`): the shallow four
