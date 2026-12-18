@@ -2940,7 +2940,9 @@ pub struct AddNpcBuff {
 
 /// `msg 54 NPCBuffs`'s body (`NetMessage.cs:1024-1039`): the NPC slot then the
 /// `(buff, time)` pairs as `ushort`s, terminated by a zero buff id
-/// (`MessageBuffer.cs:2584-2589`).
+/// (`MessageBuffer.cs:2659-2674`). The C# writes into `NPC.buffType[20]`
+/// (`NPC.cs:6205-6209`), so at most `NPC_MAX_BUFFS` pairs decode; a longer
+/// run drops the frame rather than truncating it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NpcBuffs {
     pub npc: i16,
@@ -3310,7 +3312,9 @@ pub struct PlaceObject {
 
 /// `msg 72 TravelMerchantItems`'s body (`NetMessage.cs:1134-1141`): the
 /// `Main.travelShop` array — `Main.TravelShopMaxSlots = 40` (`Main.cs:67029`)
-/// `short` item types (`MessageBuffer.cs:3118-3126`).
+/// `short` item types (`MessageBuffer.cs:3118-3126`). The wire is a fixed
+/// 40-entry array: the encoder writes exactly `TRAVEL_SHOP_MAX_SLOTS`
+/// shorts and pads a shorter `items` vector with zeros (AUDIT 18/a18-215).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TravelShop {
     pub items: Vec<i16>,
@@ -5945,7 +5949,16 @@ impl C2s {
                 value: r.i16()?,
                 style: r.u8()?,
             }),
-            // `MessageBuffer.cs:1301-1306`: byte, short, short, byte.
+            // `MessageBuffer.cs:1351-1358`: action, x and y are read for
+            // every `19` frame; the 4th byte (`direction`) is read only
+            // inside `WorldGen.InWorld(x, y, 3)`. The writer nevertheless
+            // always emits it (`NetMessage.cs:543-548`), and the codec has
+            // no world for `InWorld`, so the wire byte is always consumed
+            // here; the `InWorld` gate lives in the apply layer (`net_apply`
+            // `host_door_toggle`/`client_door_toggle`). Deliberate deviation
+            // (AUDIT 18/a18-213): only a truncated 3-byte frame with an
+            // out-of-world tile (impossible from the C# writer) is dropped
+            // here where the C# would skip the byte and its switch.
             id::DOOR_TOGGLE => Self::DoorToggle(DoorToggle {
                 action: r.u8()?,
                 x: r.i16()?,
@@ -6265,13 +6278,14 @@ impl C2s {
             // the short slot ids, the byte smartStack flag.
             id::QUICK_STACK_CHESTS => {
                 let n = r.i32()?;
-                if n < 0 {
+                // `QuickStacking.cs:204,310-323`: `ReadNetInventory` writes
+                // `slotsScratch[400]` without a bound, so a count above 400
+                // throws `IndexOutOfRangeException` and `NetMessage.cs:2676-2679`
+                // drops the frame. Refuse it here (AUDIT 18/a18-231).
+                if !(0..=400).contains(&n) {
                     return None;
                 }
-                // `QuickStacking.cs:308-321` uses a fixed 400-entry array;
-                // never pre-allocate from the untrusted wire count (a hostile
-                // `i32` would request a multi-GiB `Vec`).
-                let mut slots = Vec::with_capacity((n as usize).min(400));
+                let mut slots = Vec::with_capacity(n as usize);
                 for _ in 0..n {
                     slots.push(r.i16()?);
                 }
@@ -7008,8 +7022,11 @@ impl S2c {
             Self::NpcHouse(h) => w.i16(h.npc).i16(h.home_x).i16(h.home_y).u8(h.status),
             Self::TravelShop(s) => {
                 let mut w = w;
-                for item in &s.items {
-                    w = w.i16(*item);
+                // `NetMessage.cs:1144-1151`: always `Main.TravelShopMaxSlots`
+                // (40) shorts, independent of `items.len()`; a short vector
+                // pads with 0 (AUDIT 18/a18-215).
+                for i in 0..TRAVEL_SHOP_MAX_SLOTS {
+                    w = w.i16(s.items.get(i).copied().unwrap_or(0));
                 }
                 w
             }
@@ -7545,6 +7562,13 @@ impl S2c {
                     if id == 0 {
                         break;
                     }
+                    // `NPC.cs:6205-6209`: `buffType`/`buffTime` are
+                    // `new int[NPC.maxBuffs]` with `maxBuffs = 20`; the 21st
+                    // pair throws out of `MessageBuffer.cs:2659-2671` and
+                    // the frame is dropped, never applied (AUDIT 18/a18-204).
+                    if buffs.len() >= crate::npc_buffs::NPC_MAX_BUFFS {
+                        return None;
+                    }
                     buffs.push((id, r.u16()?));
                 }
                 Self::NpcBuffs(NpcBuffs { npc, buffs })
@@ -7596,6 +7620,10 @@ impl S2c {
                 x: r.i16()?,
                 y: r.i16()?,
             }),
+            // `MessageBuffer.cs:1351-1358` / `NetMessage.cs:543-548`: same
+            // conditional 4th byte as the C2s arm above; the codec always
+            // consumes the writer-required direction byte and the relayed
+            // apply layer carries the `InWorld(x, y, 3)` gate.
             id::DOOR_TOGGLE => Self::DoorToggle(DoorToggle {
                 action: r.u8()?,
                 x: r.i16()?,
@@ -7934,13 +7962,26 @@ impl S2c {
             // `MessageBuffer.cs:3248-3253` — byte id + ReadSingle stealth.
             // `MessageBuffer.cs:3444-3447`: (short)npc, (int)value, two
             // ReadSingles (the writer's number3/number4 are floats).
-            // `MessageBuffer.cs:3278-3291`: int id, bool present; the
-            // networkSend record rides the rest of the body when present.
+            // `MessageBuffer.cs:3366-3386`: int id, bool present; absent
+            // removes the entity, present calls `TileEntity.Read` on the
+            // remainder (`:3382`). A present flag with an EMPTY record throws
+            // in `Read` and `NetMessage.cs:2676-2679` drops the frame — it
+            // must never alias the removal shape (AUDIT 18/a18-222).
             id::TILE_ENTITY_SHARING => {
                 let id = r.i32()?;
                 let present = r.bool()?;
-                let record = if present { r.rest()?.to_vec() } else { Vec::new() };
-                Self::TileEntitySharing(TileEntitySharing { id, record })
+                if !present {
+                    Self::TileEntitySharing(TileEntitySharing { id, record: Vec::new() })
+                } else {
+                    let record = r.rest()?;
+                    if record.is_empty() {
+                        return None;
+                    }
+                    Self::TileEntitySharing(TileEntitySharing {
+                        id,
+                        record: record.to_vec(),
+                    })
+                }
             }
             // `MessageBuffer.cs:3306-3376` — the gated inner-stat reads.
             id::ITEM_TWEAKER => Self::ItemTweaker(ItemTweaker::read_from(r)?),
@@ -8219,6 +8260,54 @@ pub struct TileRecord {
 }
 
 impl TileRecord {
+    /// `Tile.isTheSameAs` (`Tile.cs:155-200`): the C# compressor's RLE
+    /// equality (`NetMessage.cs:2036`). `wall_frame` is render-only state
+    /// (`bTileHeader2`/low `bTileHeader3`) and never compared; `kind` only
+    /// when active; `frame_x/frame_y` only for an active frame-important
+    /// kind (`Main.tileFrameImportant`, the same static table
+    /// `write_into`/`read_record` use); `liquid_kind` only while `liquid != 0`
+    /// (`bTileHeader` is skipped in the `liquid == 0` arm, `Tile.cs:180-194`).
+    fn is_the_same_as(&self, other: &TileRecord) -> bool {
+        // `sTileHeader` (`Tile.cs:161-164`): active, colour, inActive, the
+        // three wires, half-brick, actuator, slope, fullbrightWall.
+        if self.active != other.active
+            || self.paint != other.paint
+            || self.inactive != other.inactive
+            || self.wires != other.wires
+            || self.half_brick != other.half_brick
+            || self.slope != other.slope
+            || self.actuator != other.actuator
+            || self.fullbright_wall != other.fullbright_wall
+        {
+            return false;
+        }
+        if self.active {
+            if self.kind != other.kind {
+                return false;
+            }
+            if tr_core::tileobject::frame_important(self.kind)
+                && (self.frame_x != other.frame_x || self.frame_y != other.frame_y)
+            {
+                return false;
+            }
+        }
+        if self.wall != other.wall || self.liquid != other.liquid {
+            return false;
+        }
+        // `wallColor()` is always compared; `bTileHeader`'s liquid bits only
+        // when there is liquid; `wire4` is already in `wires`.
+        if self.wall_paint != other.wall_paint {
+            return false;
+        }
+        if self.liquid != 0 && self.liquid_kind != other.liquid_kind {
+            return false;
+        }
+        self.invisible_block == other.invisible_block
+            && self.invisible_wall == other.invisible_wall
+            && self.fullbright_block == other.fullbright_block
+            && self.fullbright_wall == other.fullbright_wall
+    }
+
     /// `b` (the always-present flag byte, `NetMessage.cs:1944`).
     fn flags_b(&self) -> u8 {
         let mut b = 0u8;
@@ -8459,15 +8548,19 @@ impl TileBlock {
         inner.extend_from_slice(&self.w.to_le_bytes());
         inner.extend_from_slice(&self.h.to_le_bytes());
         // The run-length batching: a run continues while the next record is
-        // identical and its kind is batchable (`NetMessage.cs:1921-1947`).
+        // `isTheSameAs` the run head AND the CANDIDATE tile's type is
+        // batchable (`tile2.isTheSameAs(tile) && AllowsSaveCompressionBatching
+        // [tile2.type]`, `NetMessage.cs:2036`; AUDIT 18/a18-216/a18-270).
         let mut i = 0usize;
         while i < self.records.len() {
             let rec = self.records[i];
             let mut run = 1usize;
-            if !NO_BATCH.contains(&rec.kind) {
-                while i + run < self.records.len() && self.records[i + run] == rec {
-                    run += 1;
+            while i + run < self.records.len() {
+                let next = &self.records[i + run];
+                if !next.is_the_same_as(&rec) || NO_BATCH.contains(&next.kind) {
+                    break;
                 }
+                run += 1;
             }
             rec.write_into(&mut inner, (run - 1) as u32);
             i += run;
@@ -8673,7 +8766,15 @@ fn read_record(b: &mut NetReader) -> Option<(TileRecord, u8)> {
     }
     if b0 & 0x18 != 0 {
         rec.liquid = b.u8()?;
-        rec.liquid_kind = ((b0 & 0x18) >> 3) - 1 + if b3 & 0x80 != 0 { 3 } else { 0 };
+        // `NetMessage.cs:2460-2479`: the shimmer marker (`b2 & 0x80`, the
+        // port's `b3`) is checked FIRST and overrides the b5 code; otherwise
+        // b5 1/2/3 map to water/lava/honey (0/1/2). Adding 3 to the b5
+        // value could yield 4/5 (AUDIT 18/a18-282).
+        rec.liquid_kind = if b3 & 0x80 != 0 {
+            3
+        } else {
+            ((b0 & 0x18) >> 3) - 1
+        };
     }
     if b3 & 0x40 != 0 {
         rec.wall |= (b.u8()? as u16) << 8;
@@ -9024,13 +9125,20 @@ pub struct ProjectileState {
 impl ProjectileState {
     fn flags1(&self) -> u8 {
         let mut b = 0u8;
-        if self.ai0.is_some() {
+        // `NetMessage.cs:792-794,813-816`: each ai slot rides only when its
+        // value is `!= 0f`, and flags1 bit 2 is set only when the second
+        // flag byte (`bitsByte31`) is non-zero — again by VALUE, not by
+        // `Option::is_some` (AUDIT 18/a18-220).
+        let ai0 = self.ai0.is_some_and(|v| v != 0.0);
+        let ai1 = self.ai1.is_some_and(|v| v != 0.0);
+        let ai2 = self.ai2.is_some_and(|v| v != 0.0);
+        if ai0 {
             b |= 0x01;
         }
-        if self.ai1.is_some() {
+        if ai1 {
             b |= 0x02;
         }
-        if self.ai2.is_some() || self.update_active_only || self.force_new {
+        if ai2 || self.update_active_only || self.force_new {
             b |= 0x04;
         }
         if self.banner_id != 0 {
@@ -9050,10 +9158,10 @@ impl ProjectileState {
 
     fn write_to(&self, w: NetWriter) -> NetWriter {
         // The second flag byte (`bitsByte31`, `NetMessage.cs:790-796`): ai2
-        // presence plus the two spawn flags. Written only when non-zero, and
-        // flags1 bit 2 says whether it rides (`:813-821`).
+        // presence (`ai[2] != 0f`) plus the two spawn flags. Written only
+        // when non-zero, and flags1 bit 2 says whether it rides (`:813-821`).
         let mut f2 = 0u8;
-        if self.ai2.is_some() {
+        if self.ai2.is_some_and(|v| v != 0.0) {
             f2 |= 0x01;
         }
         if self.update_active_only {
@@ -9073,10 +9181,11 @@ impl ProjectileState {
         if f2 != 0 {
             w = w.bitsbyte(BitsByte(f2));
         }
-        if let Some(v) = self.ai0 {
+        // `NetMessage.cs:822-849`: a zero ai value never rides (bit unset).
+        if let Some(v) = self.ai0.filter(|&v| v != 0.0) {
             w = w.f32(v);
         }
-        if let Some(v) = self.ai1 {
+        if let Some(v) = self.ai1.filter(|&v| v != 0.0) {
             w = w.f32(v);
         }
         if self.banner_id != 0 {
@@ -9091,7 +9200,7 @@ impl ProjectileState {
         if self.original_damage != 0 {
             w = w.i16(self.original_damage);
         }
-        if let Some(v) = self.ai2 {
+        if let Some(v) = self.ai2.filter(|&v| v != 0.0) {
             w = w.f32(v);
         }
         w
@@ -9146,6 +9255,7 @@ pub struct NpcStrike {
     /// The wire value is `hitDirection + 1`; `0xFF` wraps to 0 for the -1
     /// sentinel (`NetMessage.cs:847`).
     pub hit_direction: i8,
+    /// `MessageBuffer.cs:1872`: `b15 == 1` — any other byte is non-crit.
     pub crit: bool,
 }
 
@@ -9165,7 +9275,9 @@ impl NpcStrike {
         let damage = r.i16()?;
         let knock_back = r.f32()?;
         let hit_direction = (r.u8()? as i8).wrapping_sub(1);
-        let crit = r.bool()?;
+        // `MessageBuffer.cs:1852,1872`: the crit flag is `b15 == 1`, not a
+        // non-zero truthiness test (AUDIT 18/a18-214).
+        let crit = r.u8()? == 1;
         Some(Self {
             npc,
             generation,
@@ -10700,6 +10812,108 @@ mod tests {
         assert!(S2c::TileBlock(Box::new(huge)).encode().is_empty());
     }
 
+    /// AUDIT 18/a18-216 / a18-270: the `10` RLE run follows
+    /// `Tile.isTheSameAs` (`Tile.cs:155-200`) plus the candidate-tile
+    /// `AllowsSaveCompressionBatching` gate (`NetMessage.cs:2036`).
+    #[test]
+    fn tile_block_rle_matches_tile_is_the_same_as() {
+        use flate2::read::DeflateDecoder;
+        use std::io::Read;
+
+        let base = blank_tile_record();
+        let pack = |records: Vec<TileRecord>| -> Vec<u8> {
+            TileBlock {
+                x: 0,
+                y: 0,
+                w: records.len() as i16,
+                h: 1,
+                records,
+                chests: Vec::new(),
+                signs: Vec::new(),
+                tile_entities: Vec::new(),
+            }
+            .frame()
+        };
+        // Counts the records the compressor actually emitted by inflating
+        // the deflate body (one record per run; repeats ride the `b` byte).
+        let run_count = |frame: &[u8]| -> usize {
+            let mut inner = Vec::new();
+            DeflateDecoder::new(&frame[3..])
+                .read_to_end(&mut inner)
+                .expect("inflate");
+            let mut r = NetReader::new(&inner);
+            let _ = (r.i32().expect("x"), r.i32().expect("y"));
+            let w = r.i16().expect("w") as usize;
+            let h = r.i16().expect("h") as usize;
+            let mut produced = 0usize;
+            let mut runs = 0usize;
+            while produced < w * h {
+                let (_rec, b0) = read_record(&mut r).expect("record");
+                let repeat = match (b0 & 0xC0) >> 6 {
+                    0 => 0,
+                    1 => r.u8().expect("repeat8") as usize,
+                    _ => r.u16().expect("repeat16") as usize,
+                };
+                runs += 1;
+                produced += repeat + 1;
+            }
+            runs
+        };
+
+        // `wall_frame` is render-only (`bTileHeader2`/`bTileHeader3`): varying
+        // it never splits a run (`Tile.cs:155-200` ignores it).
+        let walled = |wall_frame: u8| TileRecord { wall: 2, wall_frame, ..base };
+        assert!(walled(1).is_the_same_as(&walled(9)));
+        assert_eq!(run_count(&pack(vec![walled(1), walled(9), walled(3)])), 1);
+
+        // Inactive tiles ignore `kind` (`Tile.cs:165-175`).
+        let off = |kind: u16| TileRecord { active: false, kind, ..base };
+        assert!(off(3).is_the_same_as(&off(4)));
+        assert_eq!(run_count(&pack(vec![off(3), off(4)])), 1);
+
+        // No liquid: `liquid_kind` is skipped with `bTileHeader`
+        // (`Tile.cs:180-190`).
+        let dry = |liquid_kind: u8| TileRecord { liquid: 0, liquid_kind, ..base };
+        assert!(dry(0).is_the_same_as(&dry(2)));
+        assert_eq!(run_count(&pack(vec![dry(0), dry(2)])), 1);
+        // With liquid the kind is compared and both kinds round-trip.
+        let wet = |liquid_kind: u8| TileRecord { liquid: 100, liquid_kind, ..base };
+        assert!(!wet(0).is_the_same_as(&wet(1)));
+        assert_eq!(run_count(&pack(vec![wet(0), wet(1)])), 2);
+
+        // Active non-frame-important kinds ignore frameX/frameY; the
+        // frame-important 21 (chest) compares them.
+        let plain = |fx: i16| TileRecord { active: true, kind: 1, frame_x: fx, ..base };
+        assert!(plain(0).is_the_same_as(&plain(36)));
+        assert_eq!(run_count(&pack(vec![plain(0), plain(36)])), 1);
+        let chest = |fx: i16| TileRecord {
+            active: true,
+            kind: 21,
+            frame_important: true,
+            frame_x: fx,
+            ..base
+        };
+        assert!(!chest(0).is_the_same_as(&chest(36)));
+        assert_eq!(run_count(&pack(vec![chest(0), chest(36)])), 2);
+
+        // `AllowsSaveCompressionBatching[tile2.type]` (`NetMessage.cs:2036`)
+        // gates on the CANDIDATE tile: a non-batchable kind starts its own
+        // run, and even an inactive candidate's kind is still read there
+        // (`Tile.isTheSameAs` ignores type when inactive, the table does not).
+        let nb = |kind: u16| TileRecord { active: false, kind, ..base };
+        assert_eq!(run_count(&pack(vec![nb(520), nb(520)])), 2);
+        assert_eq!(
+            run_count(&pack(vec![nb(520), nb(1)])),
+            1,
+            "candidate 1 is batchable"
+        );
+        assert_eq!(
+            run_count(&pack(vec![nb(1), nb(520)])),
+            2,
+            "candidate 520 is not batchable"
+        );
+    }
+
     /// AUDIT 18/a18-100: `TileBlock::decode_from` bounds the deflate
     /// expansion — a tiny bomb blob must be rejected (`None`), not allocated
     /// into gigabytes. The C# `DecompressTileBlock` reads the stream
@@ -11019,6 +11233,20 @@ mod tests {
             let back = tile_record_round_trip(rec);
             assert_eq!(back.liquid_kind, kind, "liquid kind {kind} round trip");
             assert_eq!(back.liquid, 200);
+        }
+        // AUDIT 18/a18-282: shimmer overrides the b5 liquid code
+        // (`NetMessage.cs:2460-2479`); a hostile b5=3 + shimmer stays
+        // shimmer (3), never 5. Bytes: b0 = nested bit + 0x18, b2 = 0x01,
+        // b3 = 0x80 (shimmer), then the liquid amount.
+        let (shimmer, _) = read_record(&mut NetReader::new(&[0x19, 0x01, 0x80, 100]))
+            .expect("shimmer record");
+        assert_eq!(shimmer.liquid, 100);
+        assert_eq!(shimmer.liquid_kind, 3, "shimmer wins over the b5 code");
+        // The plain codes: water 0x08 → 0, lava 0x10 → 1, honey 0x18 → 2.
+        for (b0, kind) in [(0x08u8, 0u8), (0x10, 1), (0x18, 2)] {
+            let (rec, _) = read_record(&mut NetReader::new(&[b0, 100])).expect("liquid record");
+            assert_eq!(rec.liquid, 100);
+            assert_eq!(rec.liquid_kind, kind, "b5 code 0x{b0:02x}");
         }
     }
 
@@ -11405,6 +11633,10 @@ mod tests {
                 team: 0,
                 dead: false,
             })),
+            // Kind 4 = EyeOfCthulhu (`NPC.cs:8710`, max 2800 HP). The fixture
+            // must use the kind's real `SetDefaults` lifeMax: decode re-derives
+            // it (`MessageBuffer.cs:1667,1711`), so a mismatched value would
+            // only pass through a width-bucket collision (AUDIT 18/a18-219).
             S2c::NpcInfo(Box::new(NpcInfo {
                 slot: 3,
                 generation: 2,
@@ -11421,7 +11653,7 @@ mod tests {
                 sprite_right: true,
                 life_full: false,
                 hp: 40,
-                life_max: 2000,
+                life_max: 2800,
                 ai: [0.0; 4],
                 spawned_from_statue: false,
                 difficulty: 1.0,
@@ -11578,6 +11810,16 @@ mod tests {
             let frame = msg.encode();
             assert_eq!(u16::from_le_bytes([frame[0], frame[1]]), frame.len() as u16);
             let back = S2c::decode(frame[2], &mut NetReader::new(&frame[3..])).expect("decode");
+            // `MessageBuffer.cs:1667,1711`: `SetDefaults(netID)` re-derives
+            // `lifeMax` from the wire kind, so assert the decoded field rather
+            // than relying on a re-encode width-bucket collision (AUDIT
+            // 18/a18-219; `NPC.cs:8710`).
+            if let S2c::NpcInfo(n) = &back {
+                let expect = crate::npc::kind_from_wire_id(n.kind)
+                    .map(|k| k.max_hp())
+                    .unwrap_or(1);
+                assert_eq!(n.life_max, expect, "lifeMax follows the wire kind");
+            }
             assert_eq!(back.encode(), frame);
         }
     }
@@ -11991,6 +12233,16 @@ mod tests {
         }
         // A truncated shop (39 slots) must not decode.
         assert!(S2c::decode(72, &mut NetReader::new(&body[..78])).is_none());
+        // The C# writer always emits the fixed 40-entry `Main.travelShop`
+        // array (`NetMessage.cs:1144-1151`): a short vector pads with
+        // zeros, never a shorter frame (AUDIT 18/a18-215).
+        let short = TravelShop {
+            items: vec![11, 22],
+        };
+        let sf = S2c::TravelShop(short).encode();
+        assert_eq!(sf.len(), 3 + 2 * TRAVEL_SHOP_MAX_SLOTS);
+        assert_eq!(&sf[3..7], &[11, 0, 22, 0]);
+        assert!(sf[7..].iter().all(|&b| b == 0), "trailing slots are zero");
     }
 
     #[test]
@@ -12419,6 +12671,24 @@ mod tests {
         let bf = S2c::Projectile(Box::new(bare)).encode();
         assert_eq!(bf.len(), 3 + 4 + 16 + 2 + 1);
         assert_eq!(bf[3 + 22], 0);
+        // `NetMessage.cs:792-794,813-816`: presence is `ai[i] != 0f`, so a
+        // `Some(0.0)` sets no flag bit, writes no value and no flags2 byte
+        // (AUDIT 18/a18-220).
+        let zero_ai = ProjectileState {
+            ai0: Some(0.0),
+            ai1: Some(0.0),
+            ai2: Some(0.0),
+            ..bare
+        };
+        let zf = S2c::Projectile(Box::new(zero_ai)).encode();
+        assert_eq!(zf.len(), 3 + 4 + 16 + 2 + 1);
+        assert_eq!(zf[3 + 22], 0, "Some(0.0) sets no flag bit");
+        assert_eq!(
+            S2c::decode(zf[2], &mut NetReader::new(&zf[3..]))
+                .expect("decode")
+                .encode(),
+            zf
+        );
     }
 
     #[test]
@@ -12453,6 +12723,10 @@ mod tests {
         let kf = C2s::NpcStrike(kill).encode();
         assert_eq!(&kf[5..7], &(-1i16).to_le_bytes());
         assert_eq!(NpcStrike::read_from(&mut NetReader::new(&kf[3..])).unwrap().damage, -1);
+        // `MessageBuffer.cs:1872` tests `b15 == 1`: byte 2 is NOT a crit.
+        let mut b2 = f[3..].to_vec();
+        *b2.last_mut().unwrap() = 2;
+        assert!(!NpcStrike::read_from(&mut NetReader::new(&b2)).unwrap().crit);
     }
 
     #[test]
@@ -14266,6 +14540,24 @@ mod tests {
         let g = C2s::DoorToggle(gate).encode();
         assert_eq!(g[3], 5);
         assert_eq!(*g.last().unwrap(), 0);
+        // The C# writer always emits the 4th byte (`NetMessage.cs:543-548`),
+        // so a real sender's frame round-trips even with an out-of-world
+        // tile; the C# reader's `InWorld` gate (`MessageBuffer.cs:1356-1358`)
+        // only skips consuming the byte there (AUDIT 18/a18-213).
+        let far = DoorToggle {
+            action: 0,
+            x: i16::MAX,
+            y: i16::MIN,
+            direction: 1,
+        };
+        let ff = C2s::DoorToggle(far).encode();
+        assert!(
+            matches!(
+                C2s::decode(ff[2], &mut NetReader::new(&ff[3..])),
+                Some(C2s::DoorToggle(d)) if d == far
+            ),
+            "the writer's unconditional 4th byte round-trips"
+        );
     }
 
     #[test]
@@ -16293,6 +16585,13 @@ mod tests {
             S2c::TileEntitySharing(d) => assert_eq!(d, gone),
             other => panic!("expected 86, got {:?}", other.msg_id()),
         }
+        // `present = true` with an EMPTY record is a dropped frame, never
+        // a removal: the C# calls `TileEntity.Read` (`MessageBuffer.cs:3382`),
+        // which throws on the empty stream and `NetMessage.cs:2676-2679`
+        // swallows the exception (AUDIT 18/a18-222).
+        let mut hostile = 7i32.to_le_bytes().to_vec();
+        hostile.push(1);
+        assert!(S2c::decode(86, &mut NetReader::new(&hostile)).is_none());
     }
 
     /// `87 TileEntityPlacement` (`NetMessage.cs:1227-1231`): short x, short
@@ -17293,6 +17592,28 @@ mod tests {
             S2c::QuickStackBlocked(d) => assert_eq!(d, b),
             other => panic!("expected 85, got {:?}", other.msg_id()),
         }
+        // `QuickStacking.cs:204,314-315`: the scratch array is 400 slots;
+        // a 401-slot request throws there and the frame is dropped
+        // (`NetMessage.cs:2676-2679`) — never decoded (AUDIT 18/a18-231).
+        let mut over = 401i32.to_le_bytes().to_vec();
+        for i in 0..401i16 {
+            over.extend_from_slice(&i.to_le_bytes());
+        }
+        over.push(0);
+        assert!(C2s::decode(85, &mut NetReader::new(&over)).is_none());
+        // The 400-slot boundary itself is accepted.
+        let mut fits = 400i32.to_le_bytes().to_vec();
+        for i in 0..400i16 {
+            fits.extend_from_slice(&i.to_le_bytes());
+        }
+        fits.push(0);
+        match C2s::decode(85, &mut NetReader::new(&fits)).expect("400 slots decode") {
+            C2s::QuickStackRequest(d) => {
+                assert_eq!(d.slots.len(), 400);
+                assert_eq!(d.slots[399], 399);
+            }
+            other => panic!("expected 85, got {:?}", other.msg_id()),
+        }
         // An empty list round-trips (count 0, no tail).
         let empty = QuickStackBlocked { chests: vec![] };
         let f = S2c::QuickStackBlocked(empty.clone()).encode();
@@ -17301,6 +17622,38 @@ mod tests {
             S2c::QuickStackBlocked(d) => assert_eq!(d, empty),
             other => panic!("expected 85, got {:?}", other.msg_id()),
         }
+    }
+
+    /// `MessageBuffer.cs:2659-2674` writes into `NPC.buffType[20]`
+    /// (`NPC.cs:6205`): `NPC.maxBuffs = 20` pairs decode; a 21st pair throws
+    /// there and drops the frame, never truncates it (AUDIT 18/a18-204).
+    #[test]
+    fn npc_buffs_decode_caps_at_npc_max_buffs() {
+        use crate::npc_buffs::NPC_MAX_BUFFS;
+        let frame = |pairs: usize| {
+            let mut body = 9i16.to_le_bytes().to_vec();
+            for i in 0..pairs {
+                body.extend_from_slice(&((i + 1) as u16).to_le_bytes());
+                body.extend_from_slice(&300u16.to_le_bytes());
+            }
+            body.extend_from_slice(&0u16.to_le_bytes());
+            body
+        };
+        match S2c::decode(id::NPC_BUFFS, &mut NetReader::new(&frame(NPC_MAX_BUFFS)))
+            .expect("20 pairs decode")
+        {
+            S2c::NpcBuffs(b) => {
+                assert_eq!(b.npc, 9);
+                assert_eq!(b.buffs.len(), NPC_MAX_BUFFS);
+                assert_eq!(b.buffs[0], (1, 300));
+                assert_eq!(b.buffs[NPC_MAX_BUFFS - 1], (20, 300));
+            }
+            other => panic!("expected 54, got {:?}", other.msg_id()),
+        }
+        assert!(
+            S2c::decode(id::NPC_BUFFS, &mut NetReader::new(&frame(NPC_MAX_BUFFS + 1))).is_none(),
+            "21 pairs throw in C# and drop the frame"
+        );
     }
 
     /// `94 DevCommands` (`NetMessage.cs:1327-1332`): string command, int
@@ -20017,13 +20370,15 @@ pub struct PlayerStealth {
 /// true)`: the type byte, the position shorts and the extra data, NO id
 /// (`TileEntity.cs:188-197`'s network half). The reader removes the entity
 /// when absent and re-adds it under the leading id when present
-/// (`MessageBuffer.cs:3272-3293`). The record rides as raw bytes — the
+/// (`MessageBuffer.cs:3366-3386`). The record rides as raw bytes — the
 /// per-kind shape is `tr_core::tile_entities::TileEntity::read_net`.
+/// `record.is_empty()` therefore means "present == false / remove"; a
+/// present flag with an empty record is refused at decode (AUDIT 18/a18-222).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileEntitySharing {
     pub id: i32,
     /// The `networkSend: true` record (type byte + position + extra data);
-    /// empty when `present` is false.
+    /// empty only for the absent/removal shape.
     pub record: Vec<u8>,
 }
 
