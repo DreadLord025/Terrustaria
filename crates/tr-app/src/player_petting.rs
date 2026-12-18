@@ -1,8 +1,8 @@
 //! W4-g10 lane 3 FINAL — the PETTING interaction: `PlayerPettingInfo`
 //! (`GameContent/PlayerPettingInfo.cs:5-77`) + `NPC.GetPettingInfo`
-//! (`NPC.cs:80858-80892`) + `Player.PetAnimal`/`PetMount`/`StopPettingAnimal`/
-//! `UpdatePettingAnimal` (`Player.cs:33339-33490`) + the
-//! `ItemCheck_ApplyHoldStyle` petting arm (`:50243-50269`).
+//! (`NPC.cs:81837-81871`) + `Player.PetAnimal`/`PetMount`/`StopPettingAnimal`/
+//! `UpdatePettingAnimal` (`Player.cs:33657-33810`) + the
+//! `ItemCheck_ApplyHoldStyle` petting arm (`:50935-50966`).
 //!
 //! The e10 deferred host: the player-sounds wave recorded "petting has no
 //! field" at five sites (`player.rs`'s StopVanityActions folds, the
@@ -14,24 +14,26 @@
 //! Census (the Lead's pet-pet-animation / heart-particle / sound question):
 //! * **animation**: the ONLY petting pose is the composite BACK arm's
 //!   14-tick pat cycle (`miscCounter % 14 / 7`: ThreeQuarters ↔ Full,
-//!   `Player.cs:50257-50268`) — rotation `-2π·0.3·direction` (small pets
+//!   `Player.cs:50942-50965`) — rotation `-2π·0.3·direction` (small pets
 //!   0.2), or `-2π·0.36·direction` on the Chillemt mounts 62-65
-//!   (`:50245-50253`). The pet NPC itself has NO petting FindFrame state
+//!   (`:50940-50950`). The pet NPC itself has NO petting FindFrame state
 //!   (the town machine's idle poses are independent); the held item hides
-//!   for holdStyles 4/5/6 (`CanVisuallyHoldItem` `:50204`/`:50225-50232`).
+//!   for holdStyles 4/5/6 (`CanVisuallyHoldItem` `:50897-50927`).
 //! * **heart particle**: the heart is the Pal-projectile EMOTE bubble
-//!   (`Main.cs:34270-34275`: `EmoteBubble.DrawTemporaryBubble(0, 60,
-//!   localAI[0], proj)` — emote 0 = `EmoteID.EmotionLove`,
-//!   `EmoteBubble.cs:189-197`), drawn while `petting.proj == whoAmI` and
+//!   (`Main.cs:35141-35148`: `EmoteBubble.DrawTemporaryBubble(spriteBatch,
+//!   0, 60, (int)proj.localAI[0], proj)` when `petting.proj == proj.whoAmI`
+//!   — emote 0 = `EmoteID.EmotionLove`, `EmoteID.cs:163`,
+//!   `EmoteBubble.cs:151-159`), drawn while `petting.proj == whoAmI` and
 //!   `1 < localAI[0] < 60`. The TOWN-PET path draws NO particle at all
-//!   (`PetAnimal` `:33358-33399` has no dust/gore/emote call) — the
+//!   (`PetAnimal` `:33677-33719` has no dust/gore/emote call) — the
 //!   PetExchange smoke burst is the exchange's, not the petting's.
 //! * **sound**: `PetMount` plays `SoundID.PalChilletJoy` for mount types
-//!   62-65 (`:33352-33355`, the `(uint)(type - 62) <= 3` gate);
+//!   62-65 (`:33671-33674`, the `(uint)(type - 62) <= 3` gate);
 //!   `PetAnimal` on an NPC plays NOTHING. The Pal Digtoise's joy cue
-//!   (`Projectile.cs:38517`) is the projectile path's, out of this lane.
+//!   (`Projectile.cs:39171`) is the projectile path's, out of this lane.
 //! * **achievement**: `AchievementsHelper.HandleSpecialEvent(player, 21)`
-//!   → `PET_THE_PET`/`Do` (`AchievementsHelper.cs:358-360`), local player
+//!   → `PET_THE_PET`/`Do`
+//!   (`GameContent/Achievements/AchievementsHelper.cs:358-360`), local player
 //!   only (`:284-287`), on BOTH PetAnimal and PetMount success.
 //!
 //! RNG census: the whole petting chain draws NOTHING — no `Main.rand` slot
@@ -143,7 +145,7 @@ impl PettingInfo {
         }
     }
 
-    /// `TryGetTarget`'s NPC arm (`PlayerPettingInfo.cs:56-63`): the slot's
+    /// `TryGetTarget`'s NPC arm (`PlayerPettingInfo.cs:56-64`): the slot's
     /// NPC must be active AND still the same type. The port's liveness is
     /// the hp (the `npc_chat.rs` convention); the type check is the kind's
     /// vanilla id. Returns the target's bottom + the offset (the snap
@@ -162,9 +164,30 @@ impl PettingInfo {
             n.y + h + self.offset_from_pet.1,
         ))
     }
+
+    /// `TryGetTarget`'s projectile arm (`PlayerPettingInfo.cs:70-75`): the
+    /// slot's projectile must be active AND still the same type; returns
+    /// `target.Bottom` (`Entity.cs:122-127`: `position.X + width/2`,
+    /// `position.Y + height`) — the raw snap point before the offset.
+    /// Resolved live from the pool by
+    /// [`Player::update_petting_animal_pooled`] (c1482).
+    #[allow(dead_code)] // caller wiring in player.rs is the cross-file c1482 follow-up
+    pub fn proj_snap_point(
+        &self,
+        projectiles: &[crate::projectile::Projectile],
+    ) -> Option<(f32, f32)> {
+        if self.proj < 0 {
+            return None;
+        }
+        let p = projectiles.get(self.proj as usize)?;
+        if !p.active || i32::from(p.kind) != self.kind {
+            return None;
+        }
+        Some((p.pos.x + p.w * 0.5, p.pos.y + p.h))
+    }
 }
 
-/// `NPC.GetPettingInfo` (`NPC.cs:80858-80892`): the side pick
+/// `NPC.GetPettingInfo` (`NPC.cs:81837-81871`): the side pick
 /// (`Center.X > player.Center.X` → the player stands LEFT of the pet,
 /// offset `-num·num2`), the per-type distance ladder and the small flag.
 /// The default arm (num2 36, not small) is unreachable for the eleven
@@ -173,7 +196,7 @@ impl PettingInfo {
 pub fn get_petting_info(npc: &Npc, slot: i32, player_center_x: f32) -> PettingInfo {
     let (cx, _) = npc.center();
     let num = if cx > player_center_x { 1 } else { -1 };
-    // `:80861-80890` — the switch. 638 (the dog) keeps the default 36/not
+    // `:81839-81870` — the switch. 638 (the dog) keeps the default 36/not
     // small; 637 → 28, 656 → 24, 670/678/679/680/681/683 → 26, 682 → 22,
     // 684 → 20, all small.
     let (num2, small) = match npc.kind {
@@ -201,22 +224,22 @@ pub fn get_petting_info(npc: &Npc, slot: i32, player_center_x: f32) -> PettingIn
 /// (the `pending_*` convention; the Player has no achievement manager).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetAnimalOutcome {
-    /// The snap landed: `PET_THE_PET` fires (`Player.cs:33395-33398`).
+    /// The snap landed: `PET_THE_PET` fires (`Player.cs:33715-33718`).
     Started,
-    /// The repeat click at the same spot stopped the petting (`:33373-33377`).
+    /// The repeat click at the same spot stopped the petting (`:33693-33697`).
     Stopped,
     /// A gate refused (no target / no snap / no floor) — nothing changed.
     Refused,
 }
 
 impl Player {
-    /// `Player.StopPettingAnimal` (`Player.cs:33465-33468`).
+    /// `Player.StopPettingAnimal` (`Player.cs:33785-33788`).
     pub fn stop_petting_animal(&mut self) {
         self.petting.is_petting = false;
     }
 
 
-    /// `Player.PetAnimal` (`Player.cs:33358-33399`): the target gate, the
+    /// `Player.PetAnimal` (`Player.cs:33677-33719`): the target gate, the
     /// floor-snapped bottom (`(target.Bottom + offset).Floor()`), the
     /// `CanSnapToPosition` + `SolidTileAllowBottomSlope` gates, the repeat
     /// click's stop, the vanity/hook/mount teardown, the snap + facing +
@@ -228,16 +251,16 @@ impl Player {
     /// `PlayerPettingInfo.cs:70-75` — the caller checks slot active + same
     /// type; `None` = no live proj target). The NPC arm keeps
     /// `npc_snap_point`; the mount arm keeps the player's own bottom.
-    /// The facing change rides [`Self::change_dir`] (`:33390`), not a
+    /// The facing change rides [`Self::change_dir`] (`:33710`), not a
     /// bare assign.
     ///
     /// Deviations (recorded): `CanSnapToPosition` rides the port's
-    /// `can_snap_to` (`player.rs:6363-6451` — the `Collision.CanHit` reach
-    /// half `:6390-6410` plus the `TryAllowingSnappingToPosition`
-    /// (`:6457`) and sideways-retry (`:6410-6448`) ladders are ported, not
+    /// `can_snap_to` (`player.rs:6514-6608` — the `Collision.CanHit` reach
+    /// half `:6547-6607` plus the `TryAllowingSnappingToPosition`
+    /// (`:6610-6665`) and sideways-retry (`:6566-6605`) ladders are ported, not
     /// stand-ins); `RemoveAllGrapplingHooks` rides the
     /// `release_grappling_hooks` request (the pool drain owns the hooks);
-    /// `gravDir` is always 1 in the port so the `:33392` write is a no-op.
+    /// `gravDir` is always 1 in the port so the `:33712` write is a no-op.
     pub fn pet_animal(
         &mut self,
         world: &World,
@@ -245,7 +268,7 @@ impl Player {
         info: PettingInfo,
         proj_bottom: Option<(f32, f32)>,
     ) -> PetAnimalOutcome {
-        // `:33360-33363` — TryGetTarget; the mount arm (target null) keeps
+        // `:33679-33682` — TryGetTarget; the mount arm (target null) keeps
         // the player's own bottom, the NPC/proj arms snap to the target.
         let mut bottom = (self.x + self.width * 0.5, self.y + self.height);
         if !info.mount {
@@ -262,9 +285,9 @@ impl Player {
             let Some(snap) = target_bottom else {
                 return PetAnimalOutcome::Refused;
             };
-            // `:33367` — `.Floor()` (both components).
+            // `:33686` — `.Floor()` (both components).
             bottom = (snap.0.floor(), snap.1.floor());
-            // `:33368` — CanSnapToPosition(offset) + the floor tile.
+            // `:33688` — CanSnapToPosition(offset) + the floor tile.
             let offset = (bottom.0 - (self.x + self.width * 0.5), bottom.1 - (self.y + self.height));
             if !self.can_snap_to(world, offset.0, offset.1)
                 || !crate::projectile_ai026_c::solid_tile_allow_bottom_slope(
@@ -276,13 +299,13 @@ impl Player {
                 return PetAnimalOutcome::Refused;
             }
         }
-        // `:33373-33377` — the repeat click at the same bottom stops.
+        // `:33693-33697` — the repeat click at the same bottom stops.
         let own_bottom = (self.x + self.width * 0.5, self.y + self.height);
         if self.petting.is_petting && own_bottom == bottom {
             self.stop_petting_animal();
             return PetAnimalOutcome::Stopped;
         }
-        // `:33378-33383` — StopVanityActions + RemoveAllGrapplingHooks +
+        // `:33698-33703` — StopVanityActions + RemoveAllGrapplingHooks +
         // the non-mount petting dismounts an active mount.
         self.stop_petting_animal();
         self.sit_up();
@@ -292,7 +315,7 @@ impl Player {
         if !info.mount && self.mount.is_active() {
             let _ = self.try_dismount(world);
         }
-        // `:33384-33392` — the snap, the facing (sign of -offset.X, the
+        // `:33704-33712` — the snap, the facing (sign of -offset.X, the
         // player's own direction when 0), velocity zero, gravDir 1.
         self.x = bottom.0 - self.width * 0.5;
         self.y = bottom.1 - self.height;
@@ -300,20 +323,20 @@ impl Player {
         if num == 0 {
             num = self.facing;
         }
-        // `:33390` — ChangeDir (S2/K4: the pulley-2 reposition + the
+        // `:33710` — ChangeDir (S2/K4: the pulley-2 reposition + the
         // composite/itemRotation mirrors), NOT the bare facing assign.
         self.change_dir(world, num);
         self.vx = 0.0;
         self.vy = 0.0;
-        // `:33393-33394` — the latch.
+        // `:33713-33714` — the latch.
         self.petting = info;
         self.petting.is_petting = true;
-        // `:33395-33398` — the local-player achievement (the port is SP).
+        // `:33715-33718` — the local-player achievement (the port is SP).
         self.pending_pet_achievement = true;
         PetAnimalOutcome::Started
     }
 
-    /// `Player.PetMount` (`Player.cs:33339-33356`): already petting → stop;
+    /// `Player.PetMount` (`Player.cs:33657-33675`): already petting → stop;
     /// else latch + the achievement + the Chillemt joy cue (types 62-65,
     /// the `(uint)(type - 62) <= 3` gate). Returns true when the joy cue
     /// should play (the caller drains it — the `pending_chillet_sound`
@@ -325,13 +348,13 @@ impl Player {
         }
         self.petting = info;
         self.petting.is_petting = true;
-        // `:33348-33351` — the local-player achievement (the port is SP).
+        // `:33666-33669` — the local-player achievement (the port is SP).
         self.pending_pet_achievement = true;
-        // `:33352-33355` — the unsigned-range gate: 62..=65.
+        // `:33671-33674` — the unsigned-range gate: 62..=65.
         (self.petting.kind - 62) as u32 <= 3
     }
 
-    /// `Player.UpdatePettingAnimal` (`Player.cs:33470-33490`): the per-tick
+    /// `Player.UpdatePettingAnimal` (`Player.cs:33790-33810`): the per-tick
     /// stop gates — the target gone/swapped, the talk latch moved off the
     /// petted NPC, the bottom drifted > 2 px from the snap point, any
     /// movement control / pulley / a non-mount petting while mounted / the
@@ -355,7 +378,7 @@ impl Player {
         if !self.petting.is_petting {
             return;
         }
-        // `:33476` — TryGetTarget + the talk gate + the 2 px drift.
+        // `:33796` — TryGetTarget + the talk gate + the 2 px drift.
         let is_proj = !self.petting.mount && self.petting.proj >= 0;
         let snap = if self.petting.mount {
             // The mount arm's target is null → the drift check is skipped
@@ -379,7 +402,7 @@ impl Player {
                 }
             }
         };
-        // The talk gate is NPC-only (`target is NPC`, `:33476`).
+        // The talk gate is NPC-only (`target is NPC`, `:33796`).
         if !self.petting.mount && !is_proj {
             let talk_matches = talk_npc.is_some_and(|t| t as i32 == self.petting.npc);
             if !talk_matches {
@@ -396,7 +419,7 @@ impl Player {
                 return;
             }
         }
-        // `:33481-33489` — the control/facing exit mask.
+        // `:33801-33809` — the control/facing exit mask.
         let mut num = math_sign(0.0 - self.petting.offset_from_pet.0);
         if self.petting.mount {
             num = self.facing;
@@ -413,10 +436,36 @@ impl Player {
             self.stop_petting_animal();
         }
     }
+
+    /// c1482 (F219 partial): the per-tick projectile `TryGetTarget` feed.
+    /// C# `UpdatePettingAnimal` (`Player.cs:33796`) resolves the live target
+    /// from `Main.projectile[petting.proj]` every tick. This refreshes
+    /// [`Self::petting_target_bottom`] from `projectiles` (the proj arm of
+    /// `PlayerPettingInfo.TryGetTarget`, `PlayerPettingInfo.cs:70-75`) and
+    /// runs [`Self::update_petting_animal`]. The `player.rs` caller
+    /// (`update_with_grapple_pooled`, `player.rs:13571`/`:13614`) must pass
+    /// its `Option<&ProjectilePool>` — cross-file wiring pending.
+    #[allow(dead_code)] // caller wiring in player.rs is the cross-file c1482 follow-up
+    pub fn update_petting_animal_pooled(
+        &mut self,
+        npcs: &[Npc],
+        talk_npc: Option<usize>,
+        projectiles: Option<&[crate::projectile::Projectile]>,
+    ) {
+        if let Some(slots) = projectiles {
+            let target = if self.petting.is_petting && self.petting.proj >= 0 {
+                self.petting.proj_snap_point(slots)
+            } else {
+                None
+            };
+            self.petting_target_bottom = target;
+        }
+        self.update_petting_animal(npcs, talk_npc, self.petting_target_bottom);
+    }
 }
 
 /// The `ItemCheck_ApplyHoldStyle` petting arm's back-arm pose
-/// (`Player.cs:50243-50269`): the 14-tick pat cycle
+/// (`Player.cs:50935-50966`): the 14-tick pat cycle
 /// (`miscCounter % 14 / 7` — 0 → ThreeQuarters, 1 → Full), the rotation
 /// `-2π·k·direction` with k = 0.36 on the Chillemt mounts 62-65, else 0.3
 /// (0.2 for small pets). Pure so the frame feed and the witness share it.
@@ -484,7 +533,7 @@ mod tests {
         Npc::new(NpcKind::TownCat, x, 480.0 - 20.0, 1, 0.0)
     }
 
-    /// `NPC.cs:80860-80891` — the side pick + the per-kind ladder.
+    /// `NPC.cs:81839-81870` — the side pick + the per-kind ladder.
     #[test]
     fn w4_g10_get_petting_info_picks_the_side_and_the_ladder() {
         let cat = cat_at(24.0 * 16.0);
@@ -522,7 +571,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:33358-33399` — the snap: the player's bottom lands on
+    /// `Player.cs:33677-33719` — the snap: the player's bottom lands on
     /// `(cat.Bottom + offset).Floor()`, the facing flips toward the pet,
     /// the velocity zeroes, the latch sets, the achievement queues.
     #[test]
@@ -546,7 +595,7 @@ mod tests {
         assert!(!p.take_pet_achievement(), "the queue drains once");
     }
 
-    /// `Player.cs:33373-33377` — the repeat click at the same bottom stops.
+    /// `Player.cs:33693-33697` — the repeat click at the same bottom stops.
     #[test]
     fn w4_g10_the_repeat_click_stops_the_petting() {
         let w = floor_world();
@@ -561,7 +610,7 @@ mod tests {
         assert!(!p.take_pet_achievement(), "no achievement on the stop");
     }
 
-    /// `Player.cs:33360-33363` — a gone/swapped target refuses.
+    /// `Player.cs:33679-33682` — a gone/swapped target refuses.
     #[test]
     fn w4_g10_a_gone_target_refuses() {
         let w = floor_world();
@@ -576,7 +625,7 @@ mod tests {
         assert_eq!(p.pet_animal(&w, &[], info, None), PetAnimalOutcome::Refused);
     }
 
-    /// `Player.cs:33470-33490` — the per-tick stop gates: the talk latch
+    /// `Player.cs:33790-33810` — the per-tick stop gates: the talk latch
     /// moving off the pet, a movement control, the facing flip.
     #[test]
     fn w4_g10_update_petting_stops_on_talk_move_and_controls() {
@@ -608,7 +657,7 @@ mod tests {
         assert!(!p.petting.is_petting, "the dead target stops it");
     }
 
-    /// `Player.cs:33476` — the > 2 px drift stops the petting.
+    /// `Player.cs:33796` — the > 2 px drift stops the petting.
     #[test]
     fn w4_g10_the_two_pixel_drift_stops_the_petting() {
         let w = floor_world();
@@ -622,7 +671,7 @@ mod tests {
         assert!(!p.petting.is_petting, "the drift stops it");
     }
 
-    /// `Player.cs:33339-33356` — PetMount: the toggle, the 62-65 joy gate,
+    /// `Player.cs:33657-33675` — PetMount: the toggle, the 62-65 joy gate,
     /// the achievement on the fresh latch only.
     #[test]
     fn w4_g10_pet_mount_toggles_and_gates_the_joy_cue() {
@@ -653,7 +702,7 @@ mod tests {
         assert!(p.take_petting_joy_sound().is_none(), "66 is outside the gate");
     }
 
-    /// `Mount.cs:6163-6166` — the dismount stops the MOUNT petting only.
+    /// `Mount.cs:6236-6239` — the dismount stops the MOUNT petting only.
     #[test]
     fn w4_g10_the_dismount_stops_only_the_mount_petting() {
         let w = floor_world();
@@ -676,7 +725,7 @@ mod tests {
         assert!(p.petting.is_petting, "the NPC petting survives the dismount");
     }
 
-    /// `Player.cs:50243-50269` — the pat arm: the 14-tick cycle, the
+    /// `Player.cs:50935-50966` — the pat arm: the 14-tick cycle, the
     /// 0.3/0.2/0.36 rotation picks, the direction mirror.
     #[test]
     fn w4_g10_the_pat_arm_cycles_and_picks_the_rotation() {
@@ -704,7 +753,7 @@ mod tests {
     }
 
     /// The full tick wires `update_petting_animal` at the C# site
-    /// (`Player.cs:26124`): a control press inside `update_with_grapple`
+    /// (`Player.cs:26308`): a control press inside `update_with_grapple`
     /// stops the petting on the same tick.
     #[test]
     fn w4_g10_the_tick_runs_the_petting_stop_gates() {
@@ -726,7 +775,7 @@ mod tests {
             true,
         );
         assert!(p.petting.is_petting, "the calm tick keeps the petting");
-        // A jump press stops it (controlJump, `:33486`).
+        // A jump press stops it (controlJump, `:33806`).
         p.update_with_grapple(
             &w,
             PlayerInput { jump: true, ..Default::default() },
@@ -771,7 +820,7 @@ mod tests {
         // A digtoise-like proj bottom on the floor at (400, 480), offset -48
         // → 352. (`Player.PetAnimal`'s gate is
         // `SolidTileAllowBottomSlope((int)vector.X / 16, (int)vector.Y / 16)`,
-        // `Player.cs:33368` — the tile AT the snapped bottom must be solid,
+        // `Player.cs:33688` — the tile AT the snapped bottom must be solid,
         // so the target bottom sits on the floor top 30*16, not 470.)
         let info = PettingInfo::from_projectile(0, 1098, (-48.0, 0.0), true);
         assert_eq!(
@@ -790,7 +839,7 @@ mod tests {
         assert_eq!(p.petting.proj, 0);
     }
 
-    /// S2/K4 — `change_dir` (`Player.cs:42091-42116`): the same-dir no-op,
+    /// S2/K4 — `change_dir` (`Player.cs:42491-42516`): the same-dir no-op,
     /// the composite/itemRotation mirrors, the pulley-2 tile-centre
     /// reposition + the SolidCollision refusal.
     #[test]
@@ -890,5 +939,48 @@ mod tests {
         // The mount arm: offset Zero → num 0 → the own direction stands.
         assert_eq!(p.pet_animal(&w, &[], info, None), PetAnimalOutcome::Started);
         assert_eq!(p.facing, -1, "offset 0 keeps the player's direction");
+    }
+
+    /// c1482 — the proj-lane `TryGetTarget` (`PlayerPettingInfo.cs:70-75`):
+    /// `PetAnimal`/`UpdatePettingAnimal` resolve the live projectile from the
+    /// pool (active AND same type) to its `Bottom`; a dead/swapped slot
+    /// returns None and stops the petting, while a live pool keeps it ticking.
+    #[test]
+    fn c1482_proj_petting_target_resolves_from_the_projectile_pool() {
+        use crate::projectile::ProjectilePool;
+        use glam::Vec2;
+        let w = floor_world();
+        let mut pool = ProjectilePool::new();
+        {
+            let q = &mut pool.slots_mut()[0];
+            q.active = true;
+            q.kind = 1098;
+            q.pos = Vec2::new(376.0, 460.0);
+            q.w = 48.0;
+            q.h = 20.0;
+        }
+        let info = PettingInfo::from_projectile(0, 1098, (-48.0, 0.0), true);
+        let target = info.proj_snap_point(pool.slots());
+        // `target.Bottom` = (376 + 48/2, 460 + 20) = (400, 480).
+        assert_eq!(target, Some((400.0, 480.0)));
+        let mut p = resting_player(&w);
+        assert_eq!(
+            p.pet_animal(&w, &[], info, target),
+            PetAnimalOutcome::Started
+        );
+        let _ = p.take_pet_achievement();
+        // The live pool feed keeps the petting through the pooled wrapper.
+        p.update_petting_animal_pooled(&[], None, Some(pool.slots()));
+        assert!(p.petting.is_petting, "live proj keeps the proj petting");
+        assert_eq!(p.petting_target_bottom, Some((400.0, 480.0)));
+        // A swapped type is TryGetTarget false → stop.
+        pool.slots_mut()[0].kind = 1123;
+        assert_eq!(info.proj_snap_point(pool.slots()), None);
+        p.update_petting_animal_pooled(&[], None, Some(pool.slots()));
+        assert!(!p.petting.is_petting, "a swapped type stops the proj petting");
+        // An inactive slot is TryGetTarget false too.
+        pool.slots_mut()[0].kind = 1098;
+        pool.slots_mut()[0].active = false;
+        assert_eq!(info.proj_snap_point(pool.slots()), None);
     }
 }

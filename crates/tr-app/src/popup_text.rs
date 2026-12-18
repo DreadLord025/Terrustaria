@@ -94,9 +94,12 @@ pub struct PopupText {
     /// `coinValue` (`:50`) — the copper total, `AddToCoinValue` capped at
     /// 9_999_999_999 (`:502-506`).
     pub coin_value: i64,
-    /// `expert` (`:54`) — `Item.expert`; the port's item table carries no
-    /// expert flag (no prefixable item is expert-only), so spawns pass
-    /// false (documented in ANALYSIS).
+    /// `expert` (`:54`) — `Item.expert` (`Item.cs:131`), copied by
+    /// `PrepareEffects` (`PopupText.cs:401`). The port's `ItemDef.expert`
+    /// carries the flag (`itemdata.rs:172`; true for expert accessories such
+    /// as Worm Scarf), and pickups thread it through `ItemPopup.expert`. The
+    /// reforge caller in `app/mod.rs` still passes `false` (cross-file
+    /// follow-up recorded in the F219 report).
     pub expert: bool,
     /// `master` (`:56`) — `newItem.rare == -13` (`PrepareEffects`, `:397-400`).
     pub master: bool,
@@ -688,6 +691,21 @@ fn lerp_half(a: [u8; 4], b: [u8; 4]) -> [f32; 4] {
     [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2]), c(a[3], b[3])]
 }
 
+/// `PopupText.DrawItemTextPopups`' fill tint (`PopupText.cs:952`):
+/// `popupText.color * num2 * popupText.alpha * num6` is left-associative,
+/// and XNA `Color * float` truncates every channel at each step
+/// (`ui/color.rs:136-145`), so the three multiplies must stay separate.
+fn popup_fill_color(color: [u8; 4], num2: f32, alpha: f32, num6: f32) -> [f32; 4] {
+    let c = crate::ui::color::mul(
+        crate::ui::color::mul(
+            crate::ui::color::mul(color, num2),
+            alpha,
+        ),
+        num6,
+    );
+    crate::ui::color::tint(c)
+}
+
 /// `PopupText.DrawItemTextPopups(scaleTarget)` (`PopupText.cs:775-983`),
 /// non-effect path. The C# draws inside the world-zoom batch with
 /// `TargetScale = UIScale / RenderZoom` (`:88`), so the effective glyph
@@ -759,9 +777,8 @@ pub fn draw(
                 }
                 _ => fill = true,
             }
-            // `:938` — the fill colour: `color * num2 * alpha * num6`.
-            let fill_color =
-                crate::ui::color::tint(crate::ui::color::mul(t.color, num2 * t.alpha * num6));
+            // `:952` — the fill colour: `color * num2 * alpha * num6`.
+            let fill_color = popup_fill_color(t.color, num2, t.alpha, num6);
             // `:941-945` — the shadow is black with the scaled alpha byte.
             let shadow = [0.0, 0.0, 0.0, num5 / 255.0];
             let colored = color != [0, 0, 0, 0];
@@ -1492,5 +1509,54 @@ mod tests {
         assert!(t.master, "rare == -13 (`:397-400`)");
         assert!(t.expert, "newItem.expert (`:401`)");
         assert_eq!(t.color, [255, 255, 255, 255]);
+    }
+
+    /// c1487 — `PrepareEffects` copies `newItem.expert` (`PopupText.cs:401`)
+    /// and `Update` recolours an expert popup to the disco colour (`:663-670`).
+    /// `spawn_reforge` already threads the flag through `spawn_reforge(...,
+    /// expert, ...)`; the `app/mod.rs` caller still passes `false` (cross-file
+    /// follow-up recorded in the F219 report).
+    #[test]
+    fn c1487_reforge_spawn_preserves_the_expert_flag() {
+        let mut pool = Pool::default();
+        let i = spawn_reforge(
+            &mut pool,
+            false,
+            "Worm Scarf",
+            1,
+            [0.0, 0.0],
+            [255; 4],
+            false,
+            true,
+            [10.0, 10.0],
+            10_000.0,
+        )
+        .expect("slot");
+        assert!(pool.texts[i].expert, "spawn_reforge copies `expert`");
+        let mut e = env();
+        e.disco = [1, 2, 3];
+        update_all(&mut pool, 1.0, e, &sizes());
+        assert_eq!(
+            pool.texts[i].color,
+            [1, 2, 3, 225],
+            "expert popup recolours to Main.DiscoR/G/B (`:663-670`)"
+        );
+    }
+
+    /// c1488 — `PopupText.cs:952`: `color * num2 * alpha * num6` is
+    /// left-associative with a truncating XNA `Color * float` at every step;
+    /// the single-product tint would give 126 here instead of 125.
+    #[test]
+    fn c1488_fill_colour_truncates_at_each_multiply() {
+        assert_eq!(
+            popup_fill_color([255; 4], 0.5, 0.99, 1.0),
+            crate::ui::color::tint([125; 4]),
+            "255*0.5=127, 127*0.99=125 (one product: 126)"
+        );
+        // A non-truncating step matches the single product.
+        assert_eq!(
+            popup_fill_color([200, 100, 50, 255], 0.5, 1.0, 1.0),
+            crate::ui::color::tint([100, 50, 25, 127])
+        );
     }
 }
