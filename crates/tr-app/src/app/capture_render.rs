@@ -290,7 +290,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, self.cw.params);
 
         // `Main.DrawCapture`'s `SetBackColor` + atmo chain (`Main.cs:58313-58327`),
-        // shared by the direct background head below and the Background layer.
+        // shared by the direct `captureBackground` head below and the lens
+        // flare tail (`Main.atmo`).
         let sky_back = capture_sky_back(&self.cw, settings, area.height);
         // `Main.player[Main.myPlayer].head` — the effective head-armour slot
         // (`Main.cs:64648`, the Sunglasses 237 -> 12 sun swap); the capture
@@ -307,6 +308,36 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 }
             })
             .unwrap_or(-1);
+        // The biome background-index override (`Main.cs:56675-56680`):
+        // fresh zeroed arrays + `UpdateBGVisibility_*(bgIndex, 1f)` —
+        // front[bgIndex] = 1, the far layer(s) per the style switch. The
+        // live frame's arrays are untouched (the port passes them as
+        // arguments — the C# save/restore equivalent). Built before the
+        // `captureBackground` head: `DrawSurfaceBG` (`:58447`) runs there,
+        // directly into the framebuffer.
+        let mut bg_front = [0.0f32; 16];
+        let mut bg_far = [0.0f32; 16];
+        crate::biome::advance_bg_alphas(
+            &mut bg_front,
+            &mut bg_far,
+            settings.biome.background_index,
+            self.cw.world.jungle_bg_style as i32,
+            self.cw.world.hallow_bg_style as i32,
+            &self.cw.world.desert_bg_set(),
+            1.0,
+        );
+        // `Main.cs:56682-56683` + `:58287-58288`: the capture forces
+        // `SceneMetrics.HolyTileCount = (BackgroundIndex == 6) ?
+        // HallowTileMax : 0`, so the hallow capture shows the
+        // `Background_18/19` pair (and no other biome does). One value for
+        // the whole capture — the surface chains (`:58447`) and the
+        // underground backdrop (`:58537`) both read it.
+        let mut capture_metrics = self.cw.metrics.clone();
+        capture_metrics.holy_tile_count = if settings.biome.background_index == 6 {
+            tr_core::scene::thresholds::HALLOW_TILE_MAX
+        } else {
+            0
+        };
 
         let fb = self.frame_buffer();
         // `GraphicsDevice.Clear(Transparent)` (`:56756`).
@@ -317,14 +348,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `camera.BeginDrawCapture()` (`:56724`): the skyTarget bind + clear
         // (`CaptureCamera.cs:223-224`).
         self.family.sky.clear_transparent(&self.gpu.device, &self.gpu.queue);
-        // `Main.DrawCapture`'s `captureBackground` head (`Main.cs:58371-58446`):
+        // `Main.DrawCapture`'s `captureBackground` head (`Main.cs:58371-58486`):
         // `DrawSimpleSurfaceBackground` (the opaque sky gradient / black
-        // backdrop) then `DrawSunAndMoon` draw straight into the 2048²
-        // framebuffer, BEFORE the cached MoonMoon entities (`:58487-58494`)
-        // and the background liquid (`DrawLiquid(bg: true)`, `:58506`). A
-        // direct back-range batch keeps that C# z-order: inside the
-        // Background layer the opaque fill would cover the BackWater
-        // composite (`composite_capture`, below).
+        // backdrop), `DrawSunAndMoon`, `DrawSurfaceBG` (`:58447`) and
+        // `DrawUnderworldBackground` (`:58450` / `:58472`) all draw straight
+        // into the 2048² framebuffer, BEFORE the cached MoonMoon entities
+        // (`:58487-58494`), the background liquid (`DrawLiquid(bg: true)`,
+        // `:58506`) and the underground backdrop (`DrawBackground`,
+        // `:58537`). A direct back-range batch keeps that C# z-order:
+        // `DrawSurfaceBG` was previously emitted inside the `Background`
+        // layer target and composited AFTER MoonMoon and `BackWater` (c0035
+        // order inversion). Only the underground backdrop stays in the
+        // `Background` layer composite.
         // PARTIAL (c0038): `DrawStarsInBackground` (`Main.cs:58439-58442` +
         // the artificial pass `:58514-58533`) needs the live `StarField` pool
         // (`App.stars`), which `CaptureWorld` does not carry (cross-file).
@@ -364,6 +399,110 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     player_head_slot,
                 );
             }
+            // `Main.cs:58447` — `DrawSurfaceBG(spriteBatchBeginner,
+            // verticalParallaxOverride)` at the chunk camera with the
+            // capture-only bg-alpha arrays. No ambience in the capture (the
+            // C# draws none); `DrawSimpleSurfaceBackground`/`DrawSunAndMoon`
+            // already landed earlier in this same batch.
+            let atmo = sky_back.atmo;
+            let tint = sky_back.tint;
+            let amb_ctx = crate::ambience::SkyDrawCtx {
+                camera,
+                zoom: 1.0,
+                screen,
+                color_of_the_skies: tint,
+                atmo,
+                bg_alpha_front: &bg_front,
+                // `Main.BackgroundEnabled` (`Main.cs:61025`, the live
+                // static `DrawSurfaceBG` reads) — the hellbat ambience
+                // gate; `DrawCapture` never resets it.
+                background_enabled: self.cw.background_enabled,
+                world_surface: self.cw.world.world_surface,
+            };
+            let mut amb_last = f32::INFINITY;
+            // `Main.worldSurface * 16` — the same surface pixel line the
+            // live frame hands `draw_sky` (`TILE_PX` in sky.rs).
+            let surface_px = self.cw.world.world_surface as f32 * 16.0;
+            let mut hell_bottom = 0.0;
+            crate::render::sky::draw_surface_bg(
+                &mut self.renderer,
+                camera,
+                1.0,
+                screen,
+                self.cw.world,
+                self.cw.sky,
+                self.cw.cloud_field,
+                surface_px,
+                tint,
+                atmo,
+                false,
+                None,
+                self.cw.event_skies,
+                self.cw.forest_hills,
+                self.cw.flash_power,
+                None,
+                0.0,
+                &*self.cw.light,
+                0.0,
+                &mut hell_bottom,
+                &capture_metrics,
+                &mut *self.cw.ug_back,
+                0.0,
+                self.cw.lantern_sky,
+                self.cw.anim_time % 3600.0,
+                &bg_front,
+                &bg_far,
+                tint,
+                0.0,
+                // `Main.cs:61025`: `DrawSurfaceBG` reads the LIVE
+                // `Main.BackgroundEnabled` (`if (BackgroundEnabled)` at
+                // `:61025`, `:61119`, `:61185`, `:61200`); `DrawCapture`
+                // never resets it, so the capture honours the Backgrounds
+                // toggle like the live frame (`frame/draw.rs`).
+                self.cw.background_enabled,
+                self.cw.anim_time,
+                self.cw.counter,
+                self.cw.mouse_text_color,
+                &[],
+                &*self.cw.lookups,
+                &amb_ctx,
+                &mut amb_last,
+                // J5-13/J5 capture: the C# `DrawCapture` reads the LIVE
+                // `Main.GameZoomTarget`/`Main.time`/`Main.dayTime`/
+                // `Main.cloudAlpha`/`SmoothedMushroomLightInfluence`/
+                // `Main.eclipse` — it does not zero them.
+                self.cw.game_zoom,
+                self.cw.world.time,
+                self.cw.world.day_time,
+                self.cw.rain_cloud_alpha,
+                self.cw.mushroom_influence,
+                self.cw.world.eclipse,
+                self.cw.graveyard_visual_intensity,
+                self.cw.wind.speed_current,
+                self.cw.world.day_rate(),
+                self.cw.allow_sky_movement,
+                // The capture renders a world, never the menu backdrop.
+                false,
+            );
+            // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
+            // parallax stack right after `DrawSurfaceBG`, still inside the
+            // captureBackground head (before MoonMoon / background liquid).
+            // `:56840` hands the LIVE `GameZoomTarget` to the stack's push-up.
+            crate::render::sky::draw_underworld_background(
+                &mut self.renderer,
+                camera,
+                // The background head renders at zoom 1 ...
+                1.0,
+                // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
+                // the hell stack's push-up (`Main.cs:56840`).
+                self.cw.game_zoom,
+                screen,
+                self.cw.world,
+                self.cw.sky,
+                self.cw.anim_time % 3600.0,
+                self.cw.flash_power[12],
+                true,
+            );
             self.renderer.render_back(
                 self.gpu,
                 &fb,
@@ -384,22 +523,6 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         let cw = &mut self.cw;
         let capture_background = settings.capture_background;
         let anim_time = cw.anim_time;
-        // The biome background-index override (`Main.cs:56675-56680`):
-        // fresh zeroed arrays + `UpdateBGVisibility_*(bgIndex, 1f)` —
-        // front[bgIndex] = 1, the far layer(s) per the style switch. The
-        // live frame's arrays are untouched (the port passes them as
-        // arguments — the C# save/restore equivalent).
-        let mut bg_front = [0.0f32; 16];
-        let mut bg_far = [0.0f32; 16];
-        crate::biome::advance_bg_alphas(
-            &mut bg_front,
-            &mut bg_far,
-            settings.biome.background_index,
-            cw.world.jungle_bg_style as i32,
-            cw.world.hallow_bg_style as i32,
-            &cw.world.desert_bg_set(),
-            1.0,
-        );
         // GATE RNG fix: one leaf-roll stream per chunk render — the C#
         // `DrawCapture`'s `DrawTiles` calls share the live `TileDrawing._rand`
         // (`TileDrawing.cs:104`); the port pins the chunk's stream to the
@@ -437,8 +560,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, settings, &bg_front, &bg_far,
-                    &sky_back,
+                    capture_background, settings,
                 );
             },
         );
@@ -535,6 +657,82 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             );
             renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
         }
+        // `Main.cs:58663-58672` — the `captureBackground &&
+        // settings.CameraSpaceEffects` lens-flare tail: after `DrawWires`
+        // (`:58643`) and before `camera.EndDrawCapture` (`:58679`) the C#
+        // restores the live `LastCelestialBodyPosition` / `screenPosition`
+        // and runs `HorizonRenderer.DrawLensFlare()`. The port's flare rides
+        // the screen-space `fx` range through the same `draw_lens_flare`
+        // call the live frame makes (`frame/draw.rs`), with the live screen
+        // size, the snapped background zoom (`BackgroundViewMatrix.
+        // RenderZoom`, `:58665-58666`) and the live view top
+        // (`CaptureWorld::live_screen_position_y`, the C# `vector.Y` at
+        // `:58669`), then renders the fx range straight into the 2048²
+        // framebuffer at the origin (the C# live background transform).
+        if settings.capture_background && settings.camera_space_effects {
+            let live_screen = Vec2::new(
+                self.gpu.config.width as f32,
+                self.gpu.config.height as f32,
+            );
+            let bg_zoom = capture_background_zoom(live_screen);
+            // `Main.screenPosition.Y` at the flare is the live `vector`
+            // (`:58299`/`:58669`); `draw_lens_flare` derives both the
+            // background view top (`camera.y - screen.y * 0.5 / bg_zoom`)
+            // and the unscaled `screenPosition.Y` from `camera.y`.
+            let lens_camera = Vec2::new(
+                live_screen.x * 0.5,
+                self.cw.live_screen_position_y + live_screen.y * 0.5,
+            );
+            let remix = self
+                .cw
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::REMIX);
+            let drunk = self
+                .cw
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::DRUNK);
+            // `Main.ShouldDrawSurfaceBackground` (`Main.cs:61306-61320`,
+            // the live frame's `map_fullscreen` arm has no capture-world
+            // input: the capture never reads `Main.mapFullscreen`).
+            let should_draw_surface_bg = !remix && !(remix && drunk);
+            let not_retro = !matches!(
+                self.cw.style.mode,
+                tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+            );
+            let player = self.entities.as_ref().and_then(|e| e.player);
+            // The capture runs at the `DoDraw` head before the live frame's
+            // `begin_frame`: park the live `fx` sprites so only the flare
+            // renders into this chunk.
+            let parked_fx = std::mem::take(&mut self.renderer.fx);
+            crate::render::screen_fx::draw_lens_flare(
+                &mut *self.renderer,
+                &*self.cw.lookups,
+                &self.cw.world,
+                player,
+                lens_camera,
+                bg_zoom,
+                live_screen,
+                sky_back.atmo,
+                self.cw.rain_cloud_alpha,
+                self.cw.mushroom_influence,
+                should_draw_surface_bg,
+                // `Main.cs:58290` forces `ForegroundSunlightEffects =
+                // settings.CameraSpaceEffects` for the capture; the sun
+                // occlusion target is unported (always up to date), the
+                // live call's `settings.foreground_sunlight` stand-in.
+                settings.camera_space_effects && not_retro,
+            );
+            self.renderer.render_fx_only(
+                gpu,
+                &fb,
+                camera.to_array(),
+                1.0,
+                anim_time,
+            );
+            self.renderer.fx = parked_fx;
+        }
         // GATE RNG fix: the chunk's stream is consumed; restore the fused
         // per-call re-seed semantics for whatever draws next.
         self.cw.scratch.leaf_rng_shared = false;
@@ -591,12 +789,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
 
 /// One capture layer callback — the chunk-camera variant of the frame
 /// path's [`crate::app::layer_targets`] callbacks. The biome's water style
-/// overrides the liquid passes (`Main.cs:56899`/`:57026`); the background
-/// pass renders the surface chains with the capture-only bg-alpha arrays
-/// (the `UpdateBGVisibility_*` override, `:56675-56680`) then the
-/// underground backdrop (`DrawBackground`, `:56924`). The opaque
-/// `DrawSimpleSurfaceBackground` fill and `DrawSunAndMoon` are drawn straight
-/// into the framebuffer before this executor (see `render_chunk`).
+/// overrides the liquid passes (`Main.cs:56899`/`:57026`); the `Background`
+/// layer carries only the underground backdrop (`DrawBackground`,
+/// `Main.cs:58537`), because the `captureBackground` head
+/// (`DrawSimpleSurfaceBackground`, `DrawSunAndMoon`, `DrawSurfaceBG`,
+/// `DrawUnderworldBackground`, `:58371-58486`) draws straight into the
+/// framebuffer before this executor (see `render_chunk`).
 #[allow(clippy::too_many_arguments)]
 fn render_capture_layer(
     gpu: &tr_render::Gpu,
@@ -609,9 +807,6 @@ fn render_capture_layer(
     ws: usize,
     capture_background: bool,
     settings: &CaptureSettings,
-    bg_front: &[f32; 16],
-    bg_far: &[f32; 16],
-    sky_back: &CaptureSkyBack,
 ) {
     let biome = settings.biome;
     renderer.set_screen_override(Some(cam.screen_size));
@@ -679,11 +874,12 @@ fn render_capture_layer(
             if capture_background {
                 let parked = renderer.take_back();
                 renderer.begin_back_batch();
-                // `DrawSurfaceBG` (`Main.cs:58447`): the surface chains at the
-                // chunk camera with the capture-only bg-alpha arrays; no
-                // ambience in the capture (the C# draws none). The opaque
-                // `DrawSimpleSurfaceBackground` fill and `DrawSunAndMoon`
-                // already landed directly in the framebuffer (`render_chunk`).
+                // `DrawBackground()` (`Main.cs:58537`): the underground
+                // backdrop only, composited after the background liquid
+                // (`DrawLiquid(bg: true)`, `:58506`) and before `DrawWalls`
+                // (`:58540`). The `DrawSurfaceBG` + `DrawUnderworldBackground`
+                // head (`:58447-58473`) runs directly into the framebuffer
+                // before MoonMoon and the background liquid now (c0035).
                 //
                 // `Main.cs:56682-56683`: the capture forces
                 // `SceneMetrics.HolyTileCount = (BackgroundIndex == 6) ?
@@ -695,114 +891,9 @@ fn render_capture_layer(
                 } else {
                     0
                 };
-                // `Main.cs:58314-58327`: the `SetBackColor` + atmo chain
-                // (`capture_sky_back`) — the same values the direct
-                // `DrawSimpleSurfaceBackground`/`DrawSunAndMoon` head used.
-                let atmo = sky_back.atmo;
-                let tint = sky_back.tint;
-                let amb_ctx = crate::ambience::SkyDrawCtx {
-                    camera: layer_cam,
-                    zoom: 1.0,
-                    screen: layer_screen,
-                    color_of_the_skies: tint,
-                    atmo,
-                    bg_alpha_front: bg_front,
-                    // `Main.BackgroundEnabled` (`Main.cs:61025`, the live
-                    // static `DrawSurfaceBG` reads) — the hellbat ambience
-                    // gate; `DrawCapture` never resets it.
-                    background_enabled: cw.background_enabled,
-                    world_surface: cw.world.world_surface,
-                };
-                let mut amb_last = f32::INFINITY;
-                // `Main.worldSurface * 16` — the same surface pixel line the
-                // live frame hands `draw_sky` (`TILE_PX` in sky.rs).
-                let surface_px = cw.world.world_surface as f32 * 16.0;
                 // `Main.hellBlackBoxBottom`: the capture threads the same
-                // live-ish floor line into the surface chains and the
-                // underground backdrop below.
+                // live-ish floor line into the underground backdrop.
                 let mut hell_bottom = 0.0;
-                crate::render::sky::draw_surface_bg(
-                    renderer,
-                    layer_cam,
-                    1.0,
-                    layer_screen,
-                    cw.world,
-                    cw.sky,
-                    cw.cloud_field,
-                    surface_px,
-                    tint,
-                    atmo,
-                    false,
-                    None,
-                    cw.event_skies,
-                    cw.forest_hills,
-                    cw.flash_power,
-                    None,
-                    0.0,
-                    &*cw.light,
-                    0.0,
-                    &mut hell_bottom,
-                    &capture_metrics,
-                    &mut *cw.ug_back,
-                    0.0,
-                    cw.lantern_sky,
-                    cw.anim_time % 3600.0,
-                    bg_front,
-                    bg_far,
-                    tint,
-                    0.0,
-                    // `Main.cs:61025`: `DrawSurfaceBG` reads the LIVE
-                    // `Main.BackgroundEnabled` (`if (BackgroundEnabled)` at
-                    // `:61025`, `:61119`, `:61185`, `:61200`); `DrawCapture`
-                    // never resets it, so the capture honours the Backgrounds
-                    // toggle like the live frame (`frame/draw.rs`).
-                    cw.background_enabled,
-                    cw.anim_time,
-                    cw.counter,
-                    cw.mouse_text_color,
-                    &[],
-                    &*cw.lookups,
-                    &amb_ctx,
-                    &mut amb_last,
-                    // J5-13/J5 capture: the C# `DrawCapture` reads the LIVE
-                    // `Main.GameZoomTarget`/`Main.time`/`Main.dayTime`/
-                    // `Main.cloudAlpha`/`SmoothedMushroomLightInfluence`/
-                    // `Main.eclipse` — it does not zero them.
-                    cw.game_zoom,
-                    cw.world.time,
-                    cw.world.day_time,
-                    cw.rain_cloud_alpha,
-                    cw.mushroom_influence,
-                    cw.world.eclipse,
-                    cw.graveyard_visual_intensity,
-                    cw.wind.speed_current,
-                    cw.world.day_rate(),
-                    cw.allow_sky_movement,
-                    // The capture renders a world, never the menu backdrop.
-                    false,
-                );
-                // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
-                // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`
-                // arm), BEFORE the `captureBackground` pass' `DrawBackground`
-                // (`:56924`). After J5-1 `draw_surface_bg` no longer submits it,
-                // so the capture must call it explicitly.
-                crate::render::sky::draw_underworld_background(
-                    renderer,
-                    layer_cam,
-                    // The background pass renders at zoom 1 ...
-                    1.0,
-                    // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
-                    // the hell stack's push-up (`Main.cs:56840`).
-                    cw.game_zoom,
-                    layer_screen,
-                    cw.world,
-                    cw.sky,
-                    cw.anim_time % 3600.0,
-                    cw.flash_power[12],
-                    true,
-                );
-                // `DrawBackground()` (`Main.cs:56924`): the underground
-                // backdrop under the surface chains.
                 // W4-g72 closeout delta 64d §2: the 10→14-arg append —
                 // the `TR_SHOW_INVISIBLE` env pin (the bg wall gate reads
                 // the same pin as the tile flag), the frame's scene
@@ -830,6 +921,15 @@ fn render_capture_layer(
 /// `captureEntities` arms draw through [`crate::app::capture_entities`] at
 /// their C# composite sites (`Main.cs:56876-57017`), not through the tile
 /// pass (the C# `DrawCapture` calls `DrawTiles` without entities too).
+///
+/// PARTIAL/BLOCKED (c0039): the C# capture passes
+/// `waterStyleOverride = bloodMoon ? 9 : biome.WaterStyle` to both
+/// `DrawTiles` calls (`Main.cs:58567`, `:58574`, `:58599`), which
+/// `DrawTile_LiquidBehindTile` applies before drawing (`TileDrawing.cs:4048-
+/// 4055`). `render::tiles::draw_tiles` has no override parameter (it derives
+/// the style from `world`/`metrics`/`bg_style` + the `TR_WATER_STYLE` pin at
+/// `tiles.rs:924-934`), so the capture cannot thread it from this file — the
+/// fix needs the `tiles.rs` signature plus its other call sites.
 #[allow(clippy::too_many_arguments)]
 fn draw_capture_tiles(
     renderer: &mut SpriteRenderer,
@@ -949,7 +1049,7 @@ fn composite_capture(
 /// chunk atmo, the atmo-dimmed `Main.ColorOfTheSkies` tint, the `out sunColor`
 /// / `out moonColor`, and the capture biome's `TileColor == Mushroom` flag
 /// (`num4`). Shared by the direct `DrawSimpleSurfaceBackground`/
-/// `DrawSunAndMoon` head and the Background layer's surface chains.
+/// `DrawSunAndMoon`/`DrawSurfaceBG` head and the lens-flare tail.
 struct CaptureSkyBack {
     atmo: f32,
     tint: [f32; 3],
@@ -1064,6 +1164,17 @@ fn capture_sky_back(
 /// `zoom = size / FB` maps `[0, FB]` onto `[0, size]`.
 fn capture_downscale_zoom(size: u32) -> f32 {
     size as f32 / FB as f32
+}
+
+/// `BackgroundViewMatrix.RenderZoom.X` (`SpriteViewMatrix.cs:149-153`,
+/// `Main.cs:61998`): `ForcedMinimumZoom` snapped to 1/128 with banker's
+/// rounding. The capture lens-flare tail (`Main.cs:58665-58666`) sizes its
+/// background space with this zoom (`num6/num7 = (int)(screenWidth/Height *
+/// 1 / RenderZoom.X)`), and the live background transform scales the flare
+/// sprites by it.
+fn capture_background_zoom(screen: Vec2) -> f32 {
+    let zoom = crate::app::App::forced_minimum_zoom((screen.x, screen.y));
+    (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
 }
 
 /// `Main.DrawSimpleSurfaceBackground` (`Main.cs:58250-58276`): the capture's
@@ -1560,5 +1671,99 @@ mod tests {
             simple_surface_background_colors([0.0, 0.0, 0.0], 0.0, surface_px, surface_px);
         assert_eq!(dark_top, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(dark_bottom, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// c0035 (a13-084) — `Main.DrawCapture` draws the `captureBackground`
+    /// head (`DrawSimpleSurfaceBackground` `:58374`, `DrawSunAndMoon`
+    /// `:58445`, `DrawSurfaceBG` `:58447`, `DrawUnderworldBackground`
+    /// `:58448-58472`) straight into the framebuffer BEFORE the MoonMoon
+    /// entities (`:58492`), `DrawLiquid(bg: true)` (`:58506`) and
+    /// `DrawBackground` (`:58537`). Putting `DrawSurfaceBG` in the
+    /// `Background` layer composite inverted that order (it painted over
+    /// MoonMoon and the background liquid).
+    #[test]
+    fn c0035_surface_background_precedes_moonmoon_and_background_liquid() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let pos = |needle: &str| {
+            chunk
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing {needle}"))
+        };
+        let simple = pos("draw_simple_surface_background(");
+        let sun = pos("draw_sun_and_moon_capture(");
+        let surface = pos("draw_surface_bg(");
+        let underworld = pos("draw_underworld_background(");
+        let moonmoon = pos("NpcDrawPass::MoonMoon");
+        let backwater = pos("SceneLayer::BackWater);");
+        let background = pos("SceneLayer::Background);");
+        assert!(simple < sun && sun < surface, "captureBackground head order");
+        assert!(surface < underworld, "DrawUnderworldBackground follows DrawSurfaceBG");
+        assert!(
+            underworld < moonmoon,
+            "surface bg + underworld background must precede MoonMoon (c0035)"
+        );
+        assert!(moonmoon < backwater, "MoonMoon precedes DrawLiquid(bg: true)");
+        assert!(
+            backwater < background,
+            "BackWater composite precedes the Background composite"
+        );
+        // The Background layer carries only the underground backdrop.
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()
+            ..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(
+            layer.contains(&concat!("crate::render::bg::draw_background", "(")),
+            "Background layer still submits DrawBackground"
+        );
+        assert!(
+            !layer.contains("draw_surface_bg"),
+            "DrawSurfaceBG must not sit in the Background layer (c0035)"
+        );
+        assert!(
+            !layer.contains("draw_underworld_background"),
+            "DrawUnderworldBackground must not sit in the Background layer"
+        );
+    }
+
+    /// c0036 (a13-085) — `Main.DrawCapture` draws the lens flare at
+    /// `:58663-58672` (`captureBackground && settings.CameraSpaceEffects`,
+    /// after `DrawWires` `:58643`) before the `EndDrawCapture` readback. The
+    /// capture must call `draw_lens_flare` after the wire overlay, render the
+    /// fx range into the framebuffer, and only then downscale/read back.
+    #[test]
+    fn c0036_capture_draws_the_lens_flare_after_wires_before_downscale() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let pos = |needle: &str| chunk.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+        let flare = pos("draw_lens_flare(");
+        let wires = pos("draw_wires(");
+        let fx_only = pos("render_fx_only(");
+        let scaling = pos("if settings.use_scaling && scaled_framebuffer_size > 0");
+        assert!(
+            wires < flare,
+            "the lens flare runs after DrawWires (Main.cs:58643/58670)"
+        );
+        assert!(flare < fx_only, "the flare fx range renders into the fb");
+        assert!(
+            fx_only < scaling,
+            "the lens flare lands before the downscale/readback"
+        );
+        assert!(
+            chunk.contains("if settings.capture_background && settings.camera_space_effects {"),
+            "the lens flare is gated on captureBackground && CameraSpaceEffects"
+        );
+    }
+
+    /// c0036 helper — `BackgroundViewMatrix.RenderZoom` snap
+    /// (`SpriteViewMatrix.cs:149-153`): `ForcedMinimumZoom` rounded to 1/128
+    /// with banker's rounding (`Main.cs:61998`). `Main.DrawCapture` sizes the
+    /// lens-flare background space with this zoom (`Main.cs:58665-58666`).
+    #[test]
+    fn c0036_capture_background_zoom_snaps_to_128ths() {
+        assert_eq!(capture_background_zoom(Vec2::new(1280.0, 720.0)), 1.0);
+        assert_eq!(capture_background_zoom(Vec2::new(1920.0, 1200.0)), 1.0);
+        // 2560/1920 = 1.33333... -> 170.667 -> 171/128 = 1.3359375.
+        let wide = capture_background_zoom(Vec2::new(2560.0, 1440.0));
+        assert!((wide - 171.0 / 128.0).abs() < 1e-6, "wide {wide}");
     }
 }
