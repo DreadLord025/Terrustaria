@@ -188,55 +188,126 @@ impl Default for AccessorySlots {
     }
 }
 
-/// `Player.UpdateVisibleAccessories` (`Player.cs:36753-36833`) +
-/// `UpdateVisibleAccessory` (`:36869-37001`): the LAST visible slot wins per
-/// family. The functional loop skips a hidden slot entirely (`:36790-36793`);
-/// the vanity loop (13..20) has no hide gate (`:36795-36805`). `back` clears
-/// `front` when it draws in the cape layer (`:36899-36901`) and a sitting
-/// player hides the back (`:36907-36910`).
+/// `Player.UpdateVisibleAccessories` (`Player.cs:37092-37173`) +
+/// `UpdateVisibleAccessory` (`:37209-...`): the LAST visible slot wins per
+/// family. The functional loop skips a hidden slot entirely (`:37129`); the
+/// vanity loop (13..20) has no hide gate (`:37134-37143`). `back` clears
+/// `front` when it draws in the cape layer (`:37237-37241`) and a sitting
+/// player hides the back (`:37247-37250`). The `c*` dye caches are NOT part
+/// of this pass: `UpdateDyes`/`UpdateItemDye` (`:9674-9826`) fold them over
+/// every unlocked armor row independently of `ItemIsVisuallyIncompatible`
+/// (which only gates the slot ids here, `:37117`/`:37139`).
 pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> AccessorySlots {
     let mut out = AccessorySlots::default();
-    let mut apply = |kind: u16, dye: u16, hidden_functional: bool, out: &mut AccessorySlots| {
-        let Some(item) = crate::registry::get(kind) else {
-            return;
-        };
-        // `Player.cs:36778-36781` + `:36802-36805`: a visually incompatible
-        // item contributes no slot (and no dye) at all.
-        if item_is_visually_incompatible(player, item) {
-            return;
-        }
-        // `UpdateItemDye`'s hidden-functional early-return (`:9628-9631`):
-        // the slot keeps its art but not its dye.
-        let c = if hidden_functional {
-            0
-        } else {
-            crate::dye::shader_id_for(dye)
-        };
+    // `UpdateItemDye` (`Player.cs:9685-9826`) for the tracked `c*` caches:
+    // the last non-air row that passes the hidden-functional early return
+    // (`:9691-9700`) overwrites its family's cache, whether or not the item
+    // is visually incompatible.
+    fn fold_dyes(
+        out: &mut AccessorySlots,
+        kind: u16,
+        item: &crate::registry::ItemDef,
+        c: u32,
+    ) {
         if item.hand_on_slot > 0 {
-            out.hand_on = item.hand_on_slot;
             out.c_hand_on = c;
         }
         if item.hand_off_slot > 0 {
-            out.hand_off = item.hand_off_slot;
             out.c_hand_off = c;
         }
         if item.back_slot > 0 {
             if crate::id_tables::back_draw_in_backpack(item.back_slot) {
-                out.backpack = item.back_slot;
                 out.c_backpack = c;
             } else if crate::id_tables::back_draw_in_tail(item.back_slot) {
-                out.tail = item.back_slot;
                 out.c_tail = c;
             } else {
-                out.back = item.back_slot;
                 out.c_back = c;
+            }
+        }
+        if item.front_slot > 0 {
+            out.c_front = c;
+        }
+        if item.shoe_slot > 0 {
+            out.c_shoe = c;
+        }
+        if item.waist_slot > 0 {
+            out.c_waist = c;
+        }
+        if item.shield_slot > 0 {
+            out.c_shield = c;
+        }
+        if item.face_slot > 0 {
+            match crate::id_tables::face_slot_layer(item.face_slot as i32) {
+                crate::id_tables::FaceSlotLayer::FaceHead => out.c_face_head = c,
+                crate::id_tables::FaceSlotLayer::FaceMask => out.c_face_mask = c,
+                crate::id_tables::FaceSlotLayer::Face => out.c_face = c,
+                crate::id_tables::FaceSlotLayer::FaceFlower => out.c_face_flower = c,
+            }
+        }
+        // `:9822-9825`: item 5587 folds the carried coat 251's dye cache.
+        if kind == 5587 {
+            out.c_coat = c;
+        }
+        if item.balloon_slot > 0 {
+            out.c_balloon = c;
+        }
+    }
+    // `:9674-9681`: `UpdateDyes` walks the 20 armor slots in order (the
+    // functional 3..10 then the vanity 13..20; the port's arrays mirror
+    // C#'s 0..10 / 10..20 rows) and calls `UpdateItemDye` on each non-air
+    // unlocked row. The only early return is the hidden-functional gate
+    // (`:9691-9700`: `!num && flag`), whose `num` carve-outs (wingSlot > 0
+    // or type 934/4341/5126/4563/1987) own no tracked cache.
+    for i in 3..10usize {
+        if !player.is_item_slot_unlocked_and_usable(i) || player.equipped[i] == 0 {
+            continue;
+        }
+        if let Some(item) = crate::registry::get(player.equipped[i]) {
+            let carve_out = item.wing_slot > 0
+                || matches!(player.equipped[i], 934 | 4341 | 5126 | 4563 | 1987);
+            if !player.hide_visible_accessory[i] || carve_out {
+                let c = crate::dye::shader_id_for(player.dye_slots[i]);
+                fold_dyes(&mut out, player.equipped[i], item, c);
+            }
+        }
+    }
+    for j in 13..20usize {
+        if !player.is_item_slot_unlocked_and_usable(j) || player.equipped[j] == 0 {
+            continue;
+        }
+        if let Some(item) = crate::registry::get(player.equipped[j]) {
+            let c = crate::dye::shader_id_for(player.dye_slots[j - 10]);
+            fold_dyes(&mut out, player.equipped[j], item, c);
+        }
+    }
+    // `UpdateVisibleAccessories` (`:37117`/`:37139`) + `UpdateVisibleAccessory`
+    // (`:37209`): the visible slot ids. A visually incompatible item keeps
+    // its folded dye cache but exposes no slot id.
+    let mut apply = |kind: u16, out: &mut AccessorySlots| {
+        let Some(item) = crate::registry::get(kind) else {
+            return;
+        };
+        if item_is_visually_incompatible(player, item) {
+            return;
+        }
+        if item.hand_on_slot > 0 {
+            out.hand_on = item.hand_on_slot;
+        }
+        if item.hand_off_slot > 0 {
+            out.hand_off = item.hand_off_slot;
+        }
+        if item.back_slot > 0 {
+            if crate::id_tables::back_draw_in_backpack(item.back_slot) {
+                out.backpack = item.back_slot;
+            } else if crate::id_tables::back_draw_in_tail(item.back_slot) {
+                out.tail = item.back_slot;
+            } else {
+                out.back = item.back_slot;
                 out.front = -1;
-                out.c_front = 0;
             }
         }
         if item.front_slot > 0 {
             out.front = item.front_slot;
-            out.c_front = c;
         }
         if item.shoe_slot > 0 {
             let mut shoe = item.shoe_slot;
@@ -247,45 +318,27 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
                 }
             }
             out.shoe = shoe;
-            out.c_shoe = c;
         }
         if item.waist_slot > 0 {
             out.waist = item.waist_slot;
-            out.c_waist = c;
         }
         if item.face_slot > 0 {
             match crate::id_tables::face_slot_layer(item.face_slot as i32) {
-                crate::id_tables::FaceSlotLayer::FaceHead => {
-                    out.face_head = item.face_slot;
-                    out.c_face_head = c;
-                }
-                crate::id_tables::FaceSlotLayer::FaceMask => {
-                    out.face_mask = item.face_slot;
-                    out.c_face_mask = c;
-                }
-                crate::id_tables::FaceSlotLayer::Face => {
-                    out.face = item.face_slot;
-                    out.c_face = c;
-                }
+                crate::id_tables::FaceSlotLayer::FaceHead => out.face_head = item.face_slot,
+                crate::id_tables::FaceSlotLayer::FaceMask => out.face_mask = item.face_slot,
+                crate::id_tables::FaceSlotLayer::Face => out.face = item.face_slot,
                 // `Player.cs:37283`: `faceFlower = item.faceSlot` — the
                 // face-flower family (Nature's Gift, the Roses, Arcane
                 // Flower) is its own slot, drawn by `22_FaceAcc` (`:2849-2859`).
-                crate::id_tables::FaceSlotLayer::FaceFlower => {
-                    out.face_flower = item.face_slot;
-                    out.c_face_flower = c;
-                }
+                crate::id_tables::FaceSlotLayer::FaceFlower => out.face_flower = item.face_slot,
             }
         }
-        // `:36997-37000`: item 5587 arms the carried coat 251.
+        // `:37337-37340`: item 5587 arms the carried coat 251.
         if kind == 5587 {
             out.coat = 251;
-            out.c_coat = c;
         }
-        // `UpdateItemDye`'s `shieldSlot` arm (`:9680-9682`): the `cShield`
-        // cache the shield layer stamps (`PlayerDrawLayers.cs:2988`).
         if item.shield_slot > 0 {
             out.shield = item.shield_slot;
-            out.c_shield = c;
         }
         if item.balloon_slot > 0 {
             if crate::id_tables::balloon_draws_in_front(item.balloon_slot) {
@@ -299,19 +352,17 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if !player.is_item_slot_unlocked_and_usable(i) {
             continue;
         }
-        if player.hide_visible_accessory[i] {
+        if player.hide_visible_accessory[i] || player.equipped[i] == 0 {
             continue;
         }
-        if player.equipped[i] != 0 {
-            apply(player.equipped[i], player.dye_slots[i], false, &mut out);
-        }
+        apply(player.equipped[i], &mut out);
     }
     for j in 13..20usize {
         if !player.is_item_slot_unlocked_and_usable(j) {
             continue;
         }
         if player.equipped[j] != 0 {
-            apply(player.equipped[j], player.dye_slots[j - 10], false, &mut out);
+            apply(player.equipped[j], &mut out);
         }
     }
     // `Player.cs:9658` + `:9674-9696`: `cShieldFallback`. `UpdateDye` walks the
@@ -370,9 +421,10 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         out.shield = 9;
         out.c_shield = 0;
     }
+    // `Player.cs:37247-37250`: the sitting arm clears only `back`; the cBack
+    // cache comes from `UpdateDyes` (`:9674-9681`), not the visible pass.
     if player.sitting {
         out.back = -1;
-        out.c_back = 0;
     }
     out
 }
@@ -1197,16 +1249,18 @@ const SHOWS_SHOULDERS_WHILE_JUMPING: [i16; 34] = [
     187, 190, 194, 197, 198, 201, 204, 226, 227, 229, 239, 259,
 ];
 
-/// `PlayerDrawSet.cs:1933-1937` + `:1984-1987`: `flag` is
-/// `ArmorIDs.Body.Sets.showsShouldersWhileJumping[body]`, and on body row 5 an
+/// `PlayerDrawSet.cs:1933-1937` + `:1984-1987`: `flag` starts true and is
+/// only overwritten when `drawPlayer.body > 0` (`:1940-1943`), so body slot 0
+/// (and any negative slot) keeps the default-true flag; on body row 5 an
 /// armor that does NOT show its shoulders while jumping raises
-/// `hideCompositeShoulders` (`:1932` clears the flag). The coat / front-arm
-/// arms that raise it on every row live in [`hide_composite_shoulders_with`].
-/// The vanilla then skips the shoulder pieces (`PlayerDrawLayers.cs:1307` the
-/// back shoulder, `:3624` the front shoulder). Row 5 is the falling pose, so a
-/// worn chest armor loses its shoulders on every fall.
+/// `hideCompositeShoulders` (`:1990-1993` clears the flag). The coat /
+/// front-arm arms that raise it on every row live in
+/// [`hide_composite_shoulders_with`]. The vanilla then skips the shoulder
+/// pieces (`PlayerDrawLayers.cs:1307` the back shoulder, `:3624` the front
+/// shoulder). Row 5 is the falling pose, so a worn chest armor loses its
+/// shoulders on every fall.
 pub(crate) fn hide_composite_shoulders(body_frame: u32, body_armor: i16) -> bool {
-    if body_frame != 5 || body_armor < 0 {
+    if body_frame != 5 || body_armor <= 0 {
         return false;
     }
     !SHOWS_SHOULDERS_WHILE_JUMPING.contains(&body_armor)
@@ -1561,7 +1615,10 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     // (rows, anchor, crop2, tint) per style. The default arm
     // (`:897-961`) is rows 4 at `vector + (-9,2)` tinted `colorArmorBody`.
     let (rows, anchor, crop2, mut color) = match s.wings {
-        // `:651-680` — the Flame Wings' 7-row band at (-9,26).
+        // `:651-680` — the Flame Wings' 7-row band at (-9,26). The 7
+        // `ItemFlame[1866]` trail sprites (`:682-698`) are not drawn: the port
+        // has no `ItemFlame` sheet in `PlayerAssets` and no `itemFlamePos` /
+        // `grappling` on `PlayerCompositeState` (cross-file; F492 partial).
         22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0], false, body_color(s)),
         // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop,
         // `Color.Lerp(colorArmorBody, White, 1)` = white (+ the `Extra[38]`
@@ -1582,14 +1639,18 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 100.0 / 255.0 * stealth2,
             ],
         ),
-        // `:744-759` — Luna: 8 rows at (0, 6/8) with the -4 x pull,
+        // `:773-787` — Luna: 8 rows at `(0, 8/6)` with the -4 x pull,
         // `GetLunaGlowColor` ≈ (255,255,255,100)·[0.85..1] (no miscCounter
-        // in the port — see ANALYSIS).
+        // in the port — see ANALYSIS). `:780` anchors on `Position` (which
+        // includes `gfxOffY`, `LegacyPlayerRenderer.cs:457/468`):
+        // `base[1]` is `Position.Y + 21`, so the C#'
+        // `Position.Y + height - bodyFrame.Height/2 + vector7` is
+        // `base[1] - 7 + vector7`.
         51 => (
             8,
             [
                 base[0] - 4.0 * dir,
-                s.origin[1] + 24.0 + if s.grav_dir < 0.0 { 8.0 } else { 6.0 },
+                base[1] - 7.0 + if s.grav_dir < 0.0 { 8.0 } else { 6.0 },
             ],
             true,
             [0.9, 0.9, 0.9, 100.0 / 255.0 * 0.9],
@@ -1937,34 +1998,85 @@ pub(crate) fn hair_draw_offset(hair: i32, hat_hair: bool, facing: f32) -> [f32; 
     [0.0, 0.0]
 }
 
-/// `Player.GetHelmetDrawOffset` (`Player.cs:4643-4684`): the per-head helmet
-/// nudge (`Directions` = `(direction, gravDir)`; gravDir is 1 here). The
-/// face-head / mount addons stay unported (no port inputs).
+/// `Player.GetHelmetDrawOffset(minimap: true)` (`Player.cs:4643-4684`) minus
+/// the mount addon: the per-head helmet nudge (`Directions` = `(direction,
+/// gravDir)`; gravDir is 1 here — the preview caller adds the face-head
+/// addon itself via `entities.rs`'s `map_helmet_face_head_addon`).
 pub(crate) fn helmet_draw_offset(head: i16, hair: i32, facing: f32) -> [f32; 2] {
+    helmet_draw_offset_full(head, hair, -1, -1, facing, 1.0)
+}
+
+/// `Player.GetHelmetDrawOffset` (`Player.cs:4643-4684`): the head 270/268/
+/// 222/272/275 nudge plus `GetHelmetOffsetAddonFromFaceHead` (`:4686-4731`)
+/// and `GetHelmetOffsetAddonFromMount` (`:4733-4820`, mount 54 only). Every
+/// component is multiplied by `Directions = (direction, gravDir)`.
+pub(crate) fn helmet_draw_offset_full(
+    head: i16,
+    hair: i32,
+    face_head: i16,
+    mount_id: i32,
+    facing: f32,
+    grav_dir: f32,
+) -> [f32; 2] {
     let dir = if facing < 0.0 { -1.0 } else { 1.0 };
-    match head {
+    let grav = if grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let mut off = match head {
         270 => {
-            let mut off = [-10.0 * dir, 0.0];
+            let mut o = [-10.0 * dir, 0.0];
             if dir < 0.0 {
-                off[0] -= 2.0;
+                o[0] -= 2.0;
             }
-            off
+            o
         }
-        268 => [0.0, -6.0],
+        268 => [0.0, -6.0 * grav],
         222 => {
             let y = if matches!(hair, 15 | 76 | 108) { 4.0 } else { 0.0 };
-            [0.0, y]
+            [0.0, y * grav]
         }
         272 => {
             if matches!(hair, 15 | 76 | 108) {
-                [0.0, 4.0]
+                [0.0, 4.0 * grav]
             } else {
                 [0.0, 0.0]
             }
         }
-        275 => [0.0, -4.0],
+        275 => [0.0, -4.0 * grav],
         _ => [0.0, 0.0],
+    };
+    // `:4686-4731`: the face-head addon (slots 10..13 and their AltFaceHead
+    // twins 15..18).
+    if matches!(face_head, 10 | 11 | 12 | 13 | 15 | 16 | 17 | 18) {
+        let add = match head {
+            16 | 21 | 24 | 65 | 67 | 94 | 95 | 96 | 159 | 222 | 231 | 250 => [2.0 * dir, 0.0],
+            59 | 64 | 106 | 138 | 181 | 220 => [0.0, -2.0 * grav],
+            26 | 51 | 60 | 81 | 289 => [2.0 * dir, -2.0 * grav],
+            97 => [-2.0 * dir, 0.0],
+            117 => [-4.0 * dir, 0.0],
+            _ => [0.0, 0.0],
+        };
+        off[0] += add[0];
+        off[1] += add[1];
     }
+    // `:4733-4820`: the mount addon (mount 54 only).
+    if mount_id == 54 {
+        let add = match head {
+            13 | 15 | 16 | 59 | 60 | 63 | 64 | 81 | 126 | 231 | 279 => [0.0, -2.0 * grav],
+            2 | 5 | 10 | 12 | 25 | 84 | 85 | 116 | 117 | 138 | 141 | 143 | 160 | 178 | 183 | 191
+            | 194 | 197 | 217 | 218 | 233 | 245 | 265 | 274 | 277 => [-2.0 * dir, 0.0],
+            163 | 228 | 229 | 235 => [-2.0 * dir, 2.0 * grav],
+            222 | 242 | 243 | 244 => [0.0, 2.0 * grav],
+            73 | 91 | 227 | 280 => [-2.0 * dir, -2.0 * grav],
+            195 => [-4.0 * dir, -2.0 * grav],
+            241 => [-4.0 * dir, -14.0 * grav],
+            272 => [-4.0 * dir, 4.0 * grav],
+            203 => [0.0, -4.0 * grav],
+            267 => [-2.0 * dir, -4.0 * grav],
+            _ => [0.0, 0.0],
+        };
+        off[0] += add[0];
+        off[1] += add[1];
+    }
+    off
 }
 
 /// [`push_part`] for the two layers the C# crops: the hair (`Height -= 2`) and
@@ -2919,15 +3031,30 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `Player.cs:36322-36328`: a `UseAltFaceHeadDraw` helmet remaps the
     // face-head slot through `AltFaceHead` before the draw reads it.
     let face_head = alt_face_head(s.head_armor, s.face_head);
-    // `Player.cs:4643-4684`: the helmet nudge also rides both faceMask draws
-    // (`PlayerDrawLayers.cs:2139` and `:2836`).
-    let helmet_off = helmet_draw_offset(s.head_armor, s.hair_style, s.facing);
+    // `Player.cs:4643-4684`: the helmet nudge (base + face-head + mount-54
+    // addons) also rides both faceMask draws (`PlayerDrawLayers.cs:2139` and
+    // `:2836`).
+    let helmet_off = helmet_draw_offset_full(
+        s.head_armor,
+        s.hair_style,
+        face_head,
+        s.mount.map_or(-1, |m| m.id),
+        s.facing,
+        s.grav_dir,
+    );
+    // `PlayerDrawLayers.cs:2579-2614`: on the Velociraptor (mount 54,
+    // `mountHandlesHeadDraw`) `DrawPlayer_21_Head_TheFace` takes the FIRST
+    // branch — eyelid + under-hair face only; the faceHead arm (`:2592`) and
+    // the skin head/eyes arm (`:2615`) are unreachable, so `faceHead` never
+    // draws on mount 54.
+    let mount_head = mount_handles_head(s);
     // `:2526-2531`: the faceHead accessory draws at the head anchor under the
     // helmet, unless a HidesHead head is worn.
     // `:2592-2614`: `DrawPlayer_21_Head_TheFace` is an if/else-if chain — the
     // faceHead arm REPLACES the skin head/eye chain (`Players[skinVar, 0..2]`,
     // `:2617-2625`); only the no-faceHead arm (`:2615-2639`) draws them.
-    let has_face_head = !hides_face
+    let has_face_head = !mount_head
+        && !hides_face
         && face_head > 0
         && (face_head as i32) < crate::id_tables::ARMOR_FACE_COUNT;
     if has_face_head {
@@ -2990,16 +3117,25 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         tint(s.light_head, s.eye_color),
     );
     // `:2554` — the eyelid strip rides right after the eyes (inside the
-    // no-faceHead arm only, `:2625`).
-    if !hides_face && !has_face_head {
+    // no-faceHead arm only, `:2625`); on mount 54 the mount branch draws it
+    // first (`:2581-2583`) regardless of `HidesHead` or `faceHead`.
+    if mount_head || (!hides_face && !has_face_head) {
         if let Some(eye) = eyelid_layer(s, a) {
             out.push(eye);
         }
     }
     // `:2633-2638`: the skin-head arm also draws the `DrawInFaceUnderHairLayer`
     // face (the Blindfold, slot 5) after the eyes/eyelid — the faceHead arm
-    // above is its only other home (`:2598-2613`).
-    if !hides_face && !s.invis && !has_face_head && face_draws_under_hair(s.face) && s.face > 0 {
+    // above is its only other home (`:2598-2613`). On mount 54 the mount
+    // branch (`:2585`) gates the same slot on `CanDrawOnVelociraptorMount[face]`.
+    let under_hair_face = face_draws_under_hair(s.face)
+        && s.face > 0
+        && if mount_head {
+            crate::id_tables::can_draw_face_on_velociraptor(s.face)
+        } else {
+            !hides_face && !s.invis && !has_face_head
+        };
+    if under_hair_face {
         push_part(
             &mut out,
             PlayerPart::FaceAcc,
@@ -3012,11 +3148,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     }
     // `:2069-2084` — the face mask drawn UNDER the hair for the
     // `DrawFaceMaskUnderHeadLayer` heads (the `22_FaceAcc` arm handles the
-    // rest).
+    // rest). `:2131-2134` gates it on `CanDrawOnVelociraptorMount[faceMask]`
+    // on mount 54.
     if !hides_face
         && s.face_mask > 0
         && (s.face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && crate::id_tables::draw_face_mask_under_head(s.head_armor)
+        && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
     {
         let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
         let off = face_draw_offset(s.face_mask, s.head_armor, s.facing, s.grav_dir);
@@ -3152,6 +3290,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     if s.face > 0
         && (s.face as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && !face_draws_under_hair(s.face)
+        && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face))
         && (s.face != 23 || s.head_armor != 287)
     {
         push_part(
@@ -3171,6 +3310,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         && (s.face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && !crate::id_tables::draw_face_mask_under_head(s.head_armor)
         && !crate::id_tables::prevent_face_mask_draw(s.head_armor)
+        && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
     {
         let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
         let off = face_draw_offset(s.face_mask, s.head_armor, s.facing, s.grav_dir);
@@ -3195,6 +3335,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     if s.face_flower > 0
         && (s.face_flower as i32) < crate::id_tables::ARMOR_FACE_COUNT
         && !crate::id_tables::prevent_face_flower_draw(s.head_armor)
+        && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face_flower))
     {
         let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
         let off = face_draw_offset(s.face_flower, s.head_armor, s.facing, s.grav_dir);
@@ -7035,7 +7176,10 @@ fn front_acc_shimmer_strips(
 /// `DrawPlayer_21_Head_TheFace_Eyelid` (`:2571-2599`): the
 /// `Players[skinVar, 15]` 3-frame blink strip under the head's face.
 fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
-    if s.invis {
+    // The non-mount arm sits inside `else if (!invis && !flag)`
+    // (`PlayerDrawLayers.cs:2615-2625`); the mount branch (`:2579-2590`) has
+    // no `invis` guard and draws the lid unconditionally (`:2581-2583`).
+    if s.invis && !mount_handles_head(s) {
         return None;
     }
     let tex = a.eyelid?;
@@ -7430,22 +7574,31 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 PlayerPart::Helmet => {
                     s.head_armor > 0 && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
                 }
-                // `:2074-2077`/`:2519`: the face accessories with the same set.
+                // Each face part checks its own slot against
+                // `CanDrawOnVelociraptorMount` (`PlayerDrawLayers.cs:2585` the
+                // head-layer under-hair face, `:2809` face, `:2825` faceMask,
+                // `:2845` faceFlower in `22_FaceAcc`). A `FaceHead` never
+                // draws on mount 54 (`:2592` is the else-if the mount branch
+                // skips).
                 PlayerPart::FaceAcc => {
-                    (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
-                        || (s.face_head > 0
-                            && crate::id_tables::can_draw_face_on_velociraptor(s.face_head))
-                        || (s.face_flower > 0
-                            && crate::id_tables::can_draw_face_on_velociraptor(s.face_flower))
+                    s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face)
                 }
                 PlayerPart::FaceFlower => {
                     s.face_flower > 0
                         && crate::id_tables::can_draw_face_on_velociraptor(s.face_flower)
                 }
-                PlayerPart::FaceHead | PlayerPart::FaceMask => {
-                    (s.face_mask > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
-                        || (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
+                PlayerPart::FaceMask => {
+                    s.face_mask > 0
+                        && crate::id_tables::can_draw_face_on_velociraptor(s.face_mask)
                 }
+                PlayerPart::FaceHead => false,
+                // `DrawPlayer_01_3_BackHead` (`:319-332`) and
+                // `DrawPlayer_24_Pulley` (`:3034-3055`) both draw with
+                // `colorArmorHead`, which
+                // `hideEntirePlayerExceptHelmetsAndFaceAccessories`
+                // (`PlayerDrawSet.cs:1689-1693`) never blanks — both stay
+                // visible on mount 54.
+                PlayerPart::BackHead | PlayerPart::Pulley => true,
                 // `PlayerDrawSet.cs:1811` `mountDrawsEyelid` keeps the eyelid.
                 PlayerPart::Eyelid => true,
                 _ => false,
@@ -8683,6 +8836,10 @@ mod tests {
         assert!(hide_composite_shoulders(5, 1));
         assert!(!hide_composite_shoulders(0, 1));
         assert!(!hide_composite_shoulders(5, -1));
+        // `PlayerDrawSet.cs:1939-1943`: `flag` starts true and is only set
+        // from `showsShouldersWhileJumping` when `body > 0`, so body slot 0
+        // keeps the flag and `case 5` (`:1990-1993`) does not hide shoulders.
+        assert!(!hide_composite_shoulders(5, 0));
         let (a, s) = armored();
         let s5 = PlayerCompositeState { body_frame: 5, ..s };
         let body = body_layers(&s5, &a);
@@ -12405,5 +12562,188 @@ mod w5_player_visual_tests {
             "{:?}",
             g.pos
         );
+    }
+
+    /// a16-129 (c2147) — `Player.cs:9674-9681` + `:9685-9826`: `UpdateDyes`
+    /// folds the `c*` caches in `UpdateItemDye` over all 20 rows with no
+    /// `ItemIsVisuallyIncompatible` gate; compatibility only decides the
+    /// visible slot ids (`:37117`/`:37139`).
+    #[test]
+    fn a16_c2147_dye_caches_fold_for_visually_incompatible_items() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        // Slot 3: Feral Claws (211 → handOn 5 / handOff 9), visible.
+        assert_eq!(crate::registry::get(211).unwrap().hand_on_slot, 5);
+        assert_eq!(crate::registry::get(211).unwrap().hand_off_slot, 9);
+        // Slot 4: Ankh Shield (1613 → shield 4), rejected as visually
+        // incompatible with a composite back arm (`:37177-37180`).
+        assert_eq!(crate::registry::get(1613).unwrap().shield_slot, 4);
+        p.equipped[3] = 211;
+        p.dye_slots[3] = 1007; // Red Dye
+        p.equipped[4] = 1613;
+        p.dye_slots[4] = 1038; // Bright Red Dye
+        p.composite_back.enabled = true;
+        let out = visible_accessory_slots(&p);
+        assert_eq!(out.hand_on, 5, "the visible row keeps its slot id");
+        assert_eq!(out.hand_off, 9);
+        assert_eq!(out.shield, -1, "the incompatible row exposes no slot id");
+        assert_eq!(
+            out.c_shield,
+            crate::dye::shader_id_for(1038),
+            "UpdateItemDye still folds the incompatible row's dye"
+        );
+        assert_ne!(
+            out.c_shield,
+            crate::dye::shader_id_for(1007),
+            "the shield cache takes the later row's dye, not the earlier one"
+        );
+        // A hidden functional row hits UpdateItemDye's early return before
+        // the caches (`:9691-9700`); it exposes no slot id and no dye.
+        p.hide_visible_accessory[3] = true;
+        let hidden = visible_accessory_slots(&p);
+        assert_eq!(hidden.hand_on, -1);
+        assert_eq!(hidden.c_hand_on, 0);
+    }
+
+    /// a16-131 (c2152) — `PlayerDrawLayers.cs:773-787`: Luna's anchor is
+    /// `Position + (width/2, height - bodyFrame.Height/2) + (0, 8/6) - 4·dir`,
+    /// and `Position` carries `gfxOffY` (`LegacyPlayerRenderer.cs:457/468`).
+    #[test]
+    fn a16_c2152_luna_wing_anchor_includes_gfx_off_y() {
+        let mut a = base_assets();
+        a.wings = vec![None; 52];
+        a.wings[51] = tex(360.0, 224.0); // 8 rows of 28
+        let mut s = base();
+        s.wings = 51;
+        s.gfx_off_y = 5.0;
+        let out = wing_layers(&s, &a);
+        assert_eq!(out.len(), 1);
+        // base = origin + gfx + (20, 31) = (110, 226); anchor x = 110 - 4 =
+        // 106, anchor y = 226 - 7 + 6 = 225 (the pre-fix arm read raw origin
+        // and dropped gfxOffY); crop2 origin = (179, 13).
+        assert_eq!(out[0].size, [358.0, 26.0]);
+        assert!((out[0].pos[0] - (106.0 - 179.0)).abs() < 1e-4, "{:?}", out[0].pos);
+        assert!((out[0].pos[1] - (225.0 - 13.0)).abs() < 1e-4, "{:?}", out[0].pos);
+        // gravDir −1 takes the +8 arm.
+        s.grav_dir = -1.0;
+        let grav = wing_layers(&s, &a);
+        assert!((grav[0].pos[1] - (227.0 - 13.0)).abs() < 1e-4, "{:?}", grav[0].pos);
+    }
+
+    /// a16-132 (c2153) — `Player.cs:4643-4684`: GetHelmetDrawOffset adds
+    /// `GetHelmetOffsetAddonFromFaceHead` (`:4686-4731`) and, when not the
+    /// minimap, `GetHelmetOffsetAddonFromMount` (`:4733-4820` for mount 54).
+    #[test]
+    fn a16_c2153_helmet_draw_offset_includes_face_head_and_mount_addons() {
+        // Base head 268: (0, -6) * Directions.
+        assert_eq!(helmet_draw_offset_full(268, 0, -1, -1, 1.0, 1.0), [0.0, -6.0]);
+        assert_eq!(helmet_draw_offset_full(268, 0, -1, -1, 1.0, -1.0), [0.0, 6.0]);
+        // Face-head addon: faceHead 10 with head 16 -> (2, 0) * Directions.
+        assert_eq!(helmet_draw_offset_full(16, 0, 10, -1, 1.0, 1.0), [2.0, 0.0]);
+        assert_eq!(helmet_draw_offset_full(16, 0, 10, -1, -1.0, 1.0), [-2.0, 0.0]);
+        // Mount 54 head 222 -> (0, 2) * Directions, plus the faceHead-10
+        // (2, 0) addon and base (0, 4) from hair 15 -> (2, 6).
+        assert_eq!(helmet_draw_offset_full(222, 15, 10, 54, 1.0, 1.0), [2.0, 6.0]);
+        assert_eq!(helmet_draw_offset_full(222, 15, 10, 54, 1.0, -1.0), [2.0, -6.0]);
+        // Mount 54 head 241 -> (-4, -14) * Directions; not on mount 55.
+        assert_eq!(helmet_draw_offset_full(241, 0, -1, 54, 1.0, 1.0), [-4.0, -14.0]);
+        assert_eq!(helmet_draw_offset_full(241, 0, -1, 55, 1.0, 1.0), [0.0, 0.0]);
+        // Head 270 base at direction −1: (-10,0)*dir then X -= 2.
+        assert_eq!(helmet_draw_offset(270, 0, -1.0), [8.0, 0.0]);
+    }
+
+    /// a16-057/a16-144 (c2180) — `PlayerDrawLayers.cs:2579-2611`,
+    /// `:2809`/`:2825`/`:2845`, `PlayerDrawSet.cs:1689-1693`: on mount 54
+    /// `DrawPlayer_21_Head_TheFace` takes the mount branch (eyelid + gated
+    /// under-hair face only — `FaceHead` never draws), each face layer checks
+    /// its OWN slot against `CanDrawOnVelociraptorMount`, and BackHead /
+    /// Pulley keep drawing with `colorArmorHead`.
+    #[test]
+    fn a16_c2180_mount_54_keep_mask_uses_the_own_face_slot() {
+        let mut a = base_assets();
+        a.eyelid = tex(40.0, 168.0);
+        a.pulley = tex(24.0, 48.0);
+        for slot in [1usize, 4, 5, 7, 10, 22] {
+            a.acc_face[slot] = tex(40.0, 1120.0);
+        }
+        a.armor_head = (0..293)
+            .map(|i| if i == 242 || i == 246 { tex(40.0, 1120.0) } else { None })
+            .collect();
+        let mount54 = MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        };
+        let visible = |l: &LayerSprite| l.color != [0.0, 0.0, 0.0, 0.0];
+        // Case A: face 7 (allowed), faceHead 10, faceMask 22 (not allowed),
+        // helmet 242 (allowed, with its 246 back head), pulley.
+        let mut s = base();
+        s.origin = [100.0, 200.0];
+        s.mount = Some(mount54);
+        s.head_armor = 242;
+        s.face = 7;
+        s.face_head = 10;
+        s.face_mask = 22;
+        s.pulley = true;
+        let out = assemble_layers(&s, &a);
+        assert!(
+            !out.iter()
+                .any(|l| l.part == PlayerPart::FaceHead && visible(l)),
+            "FaceHead never draws on mount 54"
+        );
+        assert!(
+            !out.iter()
+                .any(|l| l.part == PlayerPart::FaceMask && visible(l)),
+            "faceMask 22 is not in CanDrawOnVelociraptorMount"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::FaceAcc && visible(l)),
+            "face 7 is allowed"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::Eyelid && visible(l)),
+            "mountDrawsEyelid draws the lid"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::Helmet && visible(l)),
+            "helmet 242 is allowed"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::BackHead && visible(l)),
+            "01_3_BackHead draws with colorArmorHead"
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::Pulley && visible(l)),
+            "24_Pulley draws with colorArmorHead"
+        );
+        // Case B: under-hair Blindfold (5, not allowed) + allowed faceFlower
+        // (1): the Blindfold stays hidden; the flower draws.
+        let mut sb = base();
+        sb.origin = [100.0, 200.0];
+        sb.mount = Some(mount54);
+        sb.face = 5;
+        sb.face_flower = 1;
+        let outb = assemble_layers(&sb, &a);
+        assert!(
+            !outb
+                .iter()
+                .any(|l| l.part == PlayerPart::FaceAcc && visible(l)),
+            "Blindfold 5 is not allowed on mount 54"
+        );
+        assert!(
+            outb.iter()
+                .any(|l| l.part == PlayerPart::FaceFlower && visible(l)),
+            "faceFlower 1 is allowed"
+        );
+        assert!(outb
+            .iter()
+            .any(|l| l.part == PlayerPart::Eyelid && visible(l)));
     }
 }
