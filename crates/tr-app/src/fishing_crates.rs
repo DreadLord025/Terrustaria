@@ -58,7 +58,7 @@
 
 #![allow(dead_code)] // seam guard; the clicks.rs dispatch is live (app/clicks.rs:3715-3724)
 
-use crate::boss_bags::{BagGrant, quick_spawn, range};
+use crate::boss_bags::{GrantSink, quick_spawn, range};
 use crate::prefix::PrefixRandom;
 
 /// The world scalars the crate trees read.
@@ -116,12 +116,16 @@ pub fn is_hardmode_crate(kind: u16) -> bool {
 
 /// `Player.OpenFishingCrate(int crateItemID)` (`Player.cs:8028-9250`).
 /// The three base crates return from their own arms; the rest run the
-/// shared while-loop + tails. Grants push in `QuickSpawnItem` order.
-pub fn open_fishing_crate<R: PrefixRandom + ?Sized>(
+/// shared while-loop + tails. Grants reach `out.grant` INLINE in
+/// `QuickSpawnItem` order (`Player.cs:7174-7178`), so a `GrantSink` that
+/// deposits + chimes (like `open_boss_bag`'s `BagFillSink`) interleaves the
+/// sound-7 pitch draw `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:725`)
+/// between the crate rolls; a plain `Vec<BagGrant>` still collects them.
+pub fn open_fishing_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     crate_kind: u16,
     env: &CrateEnv,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     let flag = is_hardmode_crate(crate_kind); // `:8031`
     match crate_kind {
@@ -138,7 +142,11 @@ pub fn open_fishing_crate<R: PrefixRandom + ?Sized>(
 /// The Wooden crate (`Player.cs:8034-8262`): the retry-until-granted
 /// while-loop (one accessory/coin/ore/potion chain per pass), then the
 /// 1/3 healing-potion + 1/3 bait tails.
-fn wooden_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec<BagGrant>) {
+fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
+    flag: bool,
+    rng: &mut R,
+    out: &mut S,
+) {
     let mut flag3 = true; // `:8037`
     while flag3 {
         // `:8040-8044` — hardmode-only 1/200 Enchanted Sundial.
@@ -232,7 +240,11 @@ fn wooden_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec
 }
 
 /// The Iron crate (`Player.cs:8263-8441`).
-fn iron_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec<BagGrant>) {
+fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
+    flag: bool,
+    rng: &mut R,
+    out: &mut S,
+) {
     let mut flag4 = true; // `:8266`
     while flag4 {
         // `:8269-8273` — hardmode-only 1/60 Enchanted Sundial.
@@ -312,7 +324,11 @@ fn iron_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec<B
 }
 
 /// The Golden crate (`Player.cs:8442-8593`).
-fn golden_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec<BagGrant>) {
+fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
+    flag: bool,
+    rng: &mut R,
+    out: &mut S,
+) {
     let mut flag2 = true; // `:8445`
     while flag2 {
         // `:8448-8452` — hardmode-only 1/20 Enchanted Sundial.
@@ -393,12 +409,12 @@ fn golden_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec
 /// then the shared coins/bars/ores every pass. One pass always grants
 /// (the coin/bar/ore chains each clear `flag5`), but the loop shape is
 /// kept verbatim — the arms' gate order IS the draw order.
-fn shared_crate_loop<R: PrefixRandom + ?Sized>(
+fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     crate_kind: u16,
     flag: bool,
     env: &CrateEnv,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     let max_value = 1; // `:8595`
     let lava = crate_kind == 4877 || crate_kind == 4878;
@@ -574,12 +590,12 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized>(
 /// The shared crate tails (`Player.cs:8915-9249`): the potion/bait
 /// rolls, then the per-biome tails in the C#'s if order, then the
 /// hardmode corrupt/crimson/hallowed souls tail.
-fn shared_crate_tails<R: PrefixRandom + ?Sized>(
+fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     crate_kind: u16,
     flag: bool,
     env: &CrateEnv,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     // `:8915-8941` — the 1/4 potion tail: 6-way pick, 2-4.
     if rng.next_max(4) == 0 {
@@ -715,6 +731,7 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boss_bags::BagGrant;
     use std::collections::VecDeque;
     use tr_core::UnifiedRandom;
 
@@ -759,6 +776,52 @@ mod tests {
             stack: stack as u32,
             prefix,
         });
+    }
+
+    /// A sink that mimics `GetItem`'s deposit chime (`SoundEngine.PlaySound(7)`
+    /// -> `LegacySoundPlayer.cs:725` `Main.rand.Next(-10, 11)`): one
+    /// `next_max(21)` draw per grant, at the grant point. On the
+    /// `UnifiedRandom` seam `next_range(-10, 11)` and `next_max(21)` consume
+    /// the same single sample, so the ScriptRng census below sees the chime.
+    struct ChimeScriptSink {
+        out: Vec<BagGrant>,
+        chimes: Vec<i32>,
+    }
+    impl crate::boss_bags::GrantSink<ScriptRng> for ChimeScriptSink {
+        fn grant(&mut self, grant: BagGrant, rng: &mut ScriptRng) {
+            self.chimes.push(rng.next_max(21));
+            self.out.push(grant);
+        }
+    }
+
+    #[test]
+    fn c0634_the_grant_sink_interleaves_the_chime_draw_with_the_crate_rolls() {
+        // `Player.cs:7174-7178` `QuickSpawnItem` -> `GetOrDropItem` ->
+        // `GetItem` plays sound 7 per accepted grant immediately, so each
+        // chime pitch draw (`LegacySoundPlayer.cs:725`, `Next(-10, 11)`) sits
+        // right after that grant's prefix draw and BEFORE the next crate roll.
+        // The all-zero wooden crate: 7 grants, each followed by its chime.
+        let mut rng = ScriptRng::new(&[]);
+        let mut sink = ChimeScriptSink {
+            out: Vec::new(),
+            chimes: Vec::new(),
+        };
+        open_fishing_crate(2334, &CrateEnv::default(), &mut rng, &mut sink);
+        assert_eq!(items(&sink.out), vec![3200, 285, 73, 12, 288, 28, 2675]);
+        assert_eq!(sink.chimes.len(), sink.out.len(), "one chime per grant");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                40, 4, 21, // 3200: gate + prefix roll + chime
+                20, 6, 4, 21, // 285: gate + pick + prefix roll + chime
+                7, 3, 5, 21, // 73: gate + gold pick + stack + chime
+                7, 4, 2, 12, 21, // 12: gate + bar pick + hardmode gate + stack + chime
+                7, 10, 3, 21, // 288: gate + potion pick + stack + chime
+                3, 2, 11, 21, // 28: gate + pick + stack + chime
+                3, 3, 4, 21, // 2675: gate + pick + stack + chime
+            ],
+            "the chime draws sit between the crate rolls, not after the open"
+        );
     }
 
     #[test]

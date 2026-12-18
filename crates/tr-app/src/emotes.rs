@@ -551,7 +551,15 @@ impl EmoteSystem {
 
 impl EmoteSystem {
     /// `EmoteBubble.NewBubble` (`:116-131`) + `MakeLocalPlayerEmote`'s
-    /// 360-tick arm (`:284`): a bubble on the local player.
+    /// 360-tick arm (`:284`): a bubble on the local player. The host/SP local
+    /// slot is 0, so `(kind 1, index 0)` is `new WorldUIAnchor(Main.LocalPlayer)`
+    /// for those modes (`new_bubble_on` takes the explicit slot for the net
+    /// path). A CLIENT must not call this — `NewBubble` returns -1 at
+    /// `netMode == 1` (`:80-85`) and `MakeLocalPlayerEmote`/`EmojiCommand`/
+    /// `RockPaperScissorsCommand` send message `120` instead
+    /// (`EmoteBubble.cs:223-237`, `EmojiCommand.cs:76-86`,
+    /// `RockPaperScissorsCommand.cs:20-28`); the caller must route through
+    /// `C2s::Emoji` and the host's `120` arm (c0620).
     pub fn new_bubble(&mut self, emote: i32) {
         self.new_bubble_on(emote, 1, 0, 0);
     }
@@ -732,15 +740,30 @@ pub fn resolve(arg: &str) -> Option<i32> {
     if let Ok(id) = arg.trim().parse::<i32>() {
         return (0..EMOTE_COUNT).contains(&id).then_some(id);
     }
-    let lower = arg.to_ascii_lowercase();
-    EMOTE_NAMES
-        .iter()
-        .find(|(_, name)| {
-            crate::lang::text(&format!("EmojiName.{name}"))
-                .to_ascii_lowercase()
-                == lower
-        })
-        .map(|(id, _)| *id)
+    // `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`):
+    // `text = text.ToLower(); if (!(text == Value)) return text == EnglishValue;
+    // return true;` — ONLY the argument is lower-cased; the row's `Value` and
+    // `EnglishValue` are compared verbatim.
+    let lower = arg.to_lowercase();
+    for (id, name) in EMOTE_NAMES.iter() {
+        let key = format!("EmojiName.{name}");
+        // `EmojiCommand.Initialize` (`EmojiCommand.cs:23-30`) skips
+        // `LocalizedText.Empty`; a key the active culture lacks is not in
+        // `_byName`. `lang::text` answers the bare key for a missing row
+        // (`LanguageManager.GetTextValue`), so gate on `exists` first.
+        if !crate::lang::exists(&key) {
+            continue;
+        }
+        let value = crate::lang::text(&key);
+        if value == lower {
+            return Some(*id);
+        }
+        // F064 hand-off: the C# falls back to `EnglishValue` here
+        // (`text == EnglishValue`). `lang.rs` exposes no EnglishValue
+        // accessor yet; add e.g. `lang::english_text(key)` and compare
+        // `lower` against it (see report).
+    }
+    None
 }
 
 /// `UIEmotesMenu.GetEmotesBosses`' seasonal tail (`UIEmotesMenu.cs:250-
@@ -903,17 +926,53 @@ mod tests {
 
     #[test]
     fn the_resolver_takes_ids_and_names() {
+        // The row lookup reads the process-global language manager, which a
+        // nextest process starts empty; load English under the shared lock
+        // (the `lang.rs` test convention).
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         assert_eq!(resolve("4"), Some(4));
         assert_eq!(resolve("150"), Some(150));
         assert_eq!(resolve("151"), None);
-        // `EmojiCommand.cs:36-50` keys `_byName` on `Lang.GetEmojiName(i)` and
-        // `EqualsCommand` compares that LOCALIZED text case-insensitively —
-        // not the raw `EmotionLove` const name (that is the alias key).
+        // `EmojiCommand.cs:25-30` keys `_byName` on `Lang.GetEmojiName(i)` and
+        // `LocalizedText.cs:176-184` `EqualsCommand` lower-cases the INPUT and
+        // compares the row's `Value` verbatim — not the raw `EmotionLove`
+        // const name (that is the alias key).
         let love = crate::lang::text("EmojiName.EmotionLove");
         assert_eq!(resolve(&love), Some(0));
         assert_eq!(resolve(&love.to_ascii_uppercase()), Some(0));
         assert_eq!(resolve("EmotionLove"), None, "the const name is not the display text");
         assert_eq!(resolve("nope"), None);
+        // `lang::text` answers a missing row's key as its own placeholder;
+        // `EmojiCommand.cs:25-29` excludes `LocalizedText.Empty`, and the
+        // case-sensitive comparison rejects the key form either way.
+        assert_eq!(resolve("EmojiName.EmotionLove"), None);
+        assert_eq!(resolve("emojiname.emotionlove"), None);
+    }
+
+    #[test]
+    fn c0621_ru_locale_matches_the_localized_value_not_a_lowercased_copy() {
+        // `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`) compares
+        // `text.ToLower()` against the localized `Value` verbatim; in ru-RU
+        // `EmojiName.EmotionLove` is "сердце", so the localized name resolves
+        // while the active-culture row is what `_byName` carries.
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        crate::lang::set_language(tr_core::localization::GameCulture::Russian);
+        let love = crate::lang::text("EmojiName.EmotionLove");
+        let present = crate::lang::exists("EmojiName.EmotionLove");
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
+        assert!(present, "ru-RU carries EmojiName.EmotionLove");
+        assert_eq!(resolve(&love), Some(0), "the localized Value matches");
+        assert_eq!(
+            resolve(&love.to_uppercase()),
+            Some(0),
+            "the argument is lower-cased (C# `text.ToLower()`), not the stored Value"
+        );
     }
 
     // S1-E-26 wave B — the bubble frame-selection math, verified against
