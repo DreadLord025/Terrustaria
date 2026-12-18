@@ -631,15 +631,25 @@ impl ManageControlsState {
         true
     }
 
-    /// `PlayerInput.CheckRebindingProcessKeyboard` (`PlayerInput.cs:1634-1682`)
-    /// over the port's one-key bind model: a key already on the trigger
-    /// toggles OFF (`:1646-1649`), otherwise the list is replaced with it
-    /// (`:1652`). The listening latch clears, then `FixDerpedRebinds` (`:1677`)
-    /// keeps MouseLeft/MouseRight/Inventory bound.
+    /// `PlayerInput.CheckRebindingProcessKeyboard` (`PlayerInput.cs:1655-1704`,
+    /// its Keyboard arm `:1662-1679`) over the port's one-key bind model: a key
+    /// already on the trigger toggles OFF (`:1667-1670`), otherwise the list is
+    /// replaced with it (`:1673`). Only `Keyboard`/`KeyboardUI` rows accept a
+    /// keyboard key (`:1662`/`:1680`); a gamepad row is rebound by
+    /// `CheckRebindingProcessGamepad` (`:1610-1653`), so a keyboard key leaves
+    /// its listener armed. The listening latch clears on acceptance, then
+    /// `FixDerpedRebinds` (`:1698`) keeps MouseLeft/MouseRight/Inventory bound.
     pub fn bind_key(&mut self, key: &str) {
-        let Some((bind, mode)) = self.listening.take() else {
+        let Some((bind, mode)) = self.listening else {
             return;
         };
+        // `PlayerInput.cs:1662`/`:1680`: the keyboard path has no gamepad
+        // branch — a gamepad-mode listener is not completed by a keyboard key
+        // (`CheckRebindingProcessGamepad`, `:1610-1653`, owns those rows).
+        if !matches!(mode, InputMode::Keyboard | InputMode::KeyboardUi) {
+            return;
+        }
+        self.listening = None;
         let Some(slot) = mode.slot() else {
             return;
         };
@@ -648,16 +658,16 @@ impl ManageControlsState {
             .entry(bind.to_string())
             .or_default();
         if let Some(pos) = list.iter().position(|k| k == key) {
-            list.remove(pos); // `:1646-1649`
+            list.remove(pos); // `:1667-1670`
         } else {
-            *list = vec![key.to_string()]; // `:1652`
+            *list = vec![key.to_string()]; // `:1673`
         }
         self.last_bound = Some((bind, mode));
         self.fix_derped_rebinds();
     }
 
     /// `CheckRebindingProcessKeyboard` writes the live
-    /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1646-1652`) —
+    /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1667-1673`) —
     /// the table `Processkey` reads immediately — only for the ONE rebound
     /// trigger and ONLY when the row's mode is `InputMode.Keyboard`
     /// (`:1662-1679`); a `KeyboardUI` row writes `InputModes[KeyboardUI]`
@@ -803,8 +813,10 @@ impl ManageControlsState {
     }
 
     /// `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and the locked
-    /// slider row's `:84-90` write: while the left button is held, the latched
-    /// handle/bar value re-derives from the pointer every frame.
+    /// slider row's `:94-100` write: while the left button is held, the latched
+    /// handle/bar value re-derives from the pointer every frame. A slider row's
+    /// `_SlideKeyboardAction` runs only once `rightLock == _sliderIDInPage`
+    /// (`:97`), i.e. the held frame after the press that latched it.
     pub fn drag(&mut self, screen: Vec2, mouse: Vec2, mouse_left: bool) {
         if !mouse_left {
             self.release_drag();
@@ -825,8 +837,9 @@ impl ManageControlsState {
             return;
         }
         let Some(bind) = self.slider_lock else { return };
-        // `UIKeybindingSliderItem.cs:87`: the held-pointer write requires
-        // `AllowEditing`; the lock itself is still acquired.
+        // `UIKeybindingSliderItem.cs:97`: the held-pointer write requires
+        // `MouseLeft` (the caller's `mouse_left`), `AllowEditing` and
+        // `rightLock == _sliderIDInPage` (the lock latched by the press).
         if !self.registry.current().allow_editing {
             return;
         }
@@ -1585,9 +1598,37 @@ fn row_text_color(hovering: bool, listening: bool) -> [f32; 4] {
     crate::ui::color::tint(c)
 }
 
+/// `ChatManager.LayoutSnippets`'s normal-snippet word wrap
+/// (`ChatManager.cs:151-174` → `DynamicSpriteFont.CreateWrappedText`): the
+/// row elements always pass `maxWidth = dimensions.Width + 1` to
+/// `ChatManager.DrawColorCodedStringWithShadow` (`UIKeybindingListItem.cs:48`,
+/// `:67`, `:86`; `UIKeybindingToggleListItem.cs:51`;
+/// `UIKeybindingSliderItem.cs:61`, `:88`; `UIKeybindingCycleListItem.cs:40`,
+/// `:46`; `UIKeybindingSimpleListItem.cs:26`, `:39`), which selects the snippet
+/// path (`ChatManager.cs:338-354`) and wraps the plain run at `maxWidth / scale`
+/// in font space from `pos.X = 0` (`:153`). The port has no chat-tag parsing in
+/// these rows, so the whole label is that one normal snippet.
+fn wrap_item_text(
+    lookups: &crate::assets::Lookups,
+    text: &str,
+    scale: f32,
+    max_width: f32,
+) -> String {
+    if max_width < 0.0 || scale <= 0.0 {
+        return text.to_string();
+    }
+    crate::ui::text_wrap::create_wrapped_text(
+        lookups.item_font.as_ref(),
+        text,
+        max_width / scale,
+        crate::lang::active_culture(),
+    )
+}
+
 /// The item-stack font pass with `ChatManager.DrawColorCodedStringWithShadow`'s
 /// four-way shadow (`UIKeybindingListItem.cs:58`/`:76`, default `spread = 2`,
-/// `ChatManager.cs:333-343`): ±2 px black passes, then the colour.
+/// `ChatManager.cs:333-343`): ±2 px black passes, then the colour. `max_width`
+/// is the C# `num2 = dimensions.Width + 1` the row passes to the draw.
 fn item_text(
     r: &mut tr_render::SpriteRenderer,
     lookups: &crate::assets::Lookups,
@@ -1595,8 +1636,10 @@ fn item_text(
     y: f32,
     scale: f32,
     color: [f32; 4],
+    max_width: f32,
     text: &str,
 ) {
+    let wrapped = wrap_item_text(lookups, text, scale, max_width);
     crate::ui::text::draw_border_string(
         r,
         lookups,
@@ -1606,7 +1649,7 @@ fn item_text(
         scale,
         &[[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]],
         color,
-        text,
+        &wrapped,
     );
 }
 
@@ -1700,16 +1743,21 @@ pub fn row_text(state: &ManageControlsState, bind: &str, mode: InputMode) -> (St
 }
 
 /// The value fraction a slider row draws (`UIKeybindingSliderItem`'s
-/// `_GetValue`, `:452-618`).
+/// `_GetValue`, `:452-618`). The six deadzone getters return the raw profile
+/// fields with no clamp (`UIManageControls.cs:458-504`), which go straight to
+/// `IngameOptions.DrawValueBar(sb, 1f, _GetStatusFunction(), num2)`
+/// (`UIKeybindingSliderItem.cs:93`) and the knob `num2 + 167f * scale * perc`
+/// (`IngameOptions.cs:1594`); `PlayerInputProfile.Load` reads them unclamped
+/// (`PlayerInputProfile.cs:148-192`).
 pub fn row_slider_value(state: &ManageControlsState, bind: &str) -> Option<f32> {
     let k = state.registry.current();
     match bind {
-        "sp3" => Some(k.triggers_deadzone.clamp(0.0, 1.0)),
-        "sp4" => Some(k.interface_deadzone_x.clamp(0.0, 1.0)),
-        "sp5" => Some(k.left_thumbstick_deadzone_x.clamp(0.0, 1.0)),
-        "sp6" => Some(k.left_thumbstick_deadzone_y.clamp(0.0, 1.0)),
-        "sp7" => Some(k.right_thumbstick_deadzone_x.clamp(0.0, 1.0)),
-        "sp8" => Some(k.right_thumbstick_deadzone_y.clamp(0.0, 1.0)),
+        "sp3" => Some(k.triggers_deadzone),
+        "sp4" => Some(k.interface_deadzone_x),
+        "sp5" => Some(k.left_thumbstick_deadzone_x),
+        "sp6" => Some(k.left_thumbstick_deadzone_y),
+        "sp7" => Some(k.right_thumbstick_deadzone_x),
+        "sp8" => Some(k.right_thumbstick_deadzone_y),
         "sp18" => Some(state.radial_hold_fraction()),
         "sp19" => Some(state.inventory_move_fraction()),
         _ => None,
@@ -2041,6 +2089,7 @@ fn draw_simple_button(
         rect[1] + 2.0 + 6.0,
         ROW_TEXT_SCALE,
         crate::ui::color::tint(colour),
+        rect[2] + 1.0,
         label,
     );
 }
@@ -2179,6 +2228,7 @@ fn draw_row(
             rect[1] + 2.0 + 6.0,
             ROW_TEXT_SCALE,
             title_colour,
+            rect[2],
             &title,
         );
     }
@@ -2195,6 +2245,7 @@ fn draw_row(
                 rect[1] + 2.0 + 6.0,
                 ROW_TEXT_SCALE,
                 title_colour,
+                rect[2],
                 &title,
             );
         }
@@ -2261,6 +2312,7 @@ fn draw_row(
                 rect[1] + 2.0 + 6.0 + shift,
                 ROW_TEXT_SCALE,
                 value_colour,
+                rect[2],
                 &value,
             );
         }
@@ -2281,12 +2333,24 @@ pub fn click_screen(
         return Some(ControlsAction::Back);
     }
     // `UIElement.GetElementAt` scans children in reverse append order
-    // (`UIElement.cs:324-338`); `_uilist` is appended after the tabs
-    // (`UIManageControls.cs:143-247`) and its inner list answers
-    // `ContainsPoint` true (`UIList.cs:14-19`), so a click inside the list rect
-    // belongs to the list branch — including the 34 px band where the tab
-    // strip overlaps it (F7). The tabs therefore only answer outside the list.
+    // (`UIElement.cs:330-344`). `UIManageControls` appends the tab buttons
+    // first (`:148-215`), then `_buttonStyle`/`_buttonProfile` (`:216-235`),
+    // then `_uilist` (`:236-242`), so `_buttonProfile` > `_buttonStyle` > tabs.
+    // On a narrow screenshot (inner width < ~526 px) the glyph button overlaps
+    // the gameplay/menu tabs and must win. `_uilist` is appended after the
+    // tabs and its inner list answers `ContainsPoint` true (`UIList.cs:14-19`),
+    // so a click inside the list rect belongs to the list branch — including
+    // the 34 px band where the tab strip overlaps it (F7). The tabs therefore
+    // only answer outside the list.
     let in_list = crate::ui::in_rect(mouse, l.list);
+    if !in_list && crate::ui::in_rect(mouse, l.profile) {
+        state.click_profile();
+        return None;
+    }
+    if !in_list && crate::ui::in_rect(mouse, l.glyph) {
+        state.click_glyph_style();
+        return None;
+    }
     if !in_list && crate::ui::in_rect(mouse, l.keyboard) {
         state.click_keyboard_tab();
         return None;
@@ -2301,14 +2365,6 @@ pub fn click_screen(
     }
     if !in_list && crate::ui::in_rect(mouse, l.menu) {
         state.click_menu_tab();
-        return None;
-    }
-    if !in_list && crate::ui::in_rect(mouse, l.glyph) {
-        state.click_glyph_style();
-        return None;
-    }
-    if !in_list && crate::ui::in_rect(mouse, l.profile) {
-        state.click_profile();
         return None;
     }
     // The scrollbar's track/handle jump (`UIScrollbar.LeftMouseDown`, `:126-149`).
@@ -2367,33 +2423,25 @@ pub fn click_screen(
                 state.click_pan_cycle(row.bind);
             }
             RowAction::Slider => {
-                // `UIKeybindingSliderItem.cs:82`: the value bar's centre is
+                // `UIKeybindingSliderItem.cs:91`: the value bar's centre is
                 // `(X + W - 10, Y + 10 + 6)`; `DrawValueBar` centres it.
-                let (bar, hit) = crate::ui::sliders::value_bar_rects_at(
+                let (_, hit) = crate::ui::sliders::value_bar_rects_at(
                     row.rect[0] + row.rect[2] - 10.0,
                     row.rect[1] + 10.0 + 6.0,
                     1.0,
                 );
-                // `IngameOptions.inBar` (`:84`): only a press inside the bar's
-                // inflated hit rect grabs the lock — a click on the row's title
-                // must not teleport the value.
+                // `IngameOptions.inBar` (`UIKeybindingSliderItem.cs:94`): only a
+                // press inside the bar's inflated hit rect grabs the lock — a
+                // click on the row's title must not teleport the value.
                 if !crate::ui::in_rect(mouse, hit) {
                     return None;
                 }
-                let value = crate::ui::sliders::value_bar_value(bar, mouse.x);
-                // `UIKeybindingSliderItem.cs:87`: the value write needs
-                // `AllowEditing`; `:83-95` still acquires `rightLock`.
-                if state.registry.current().allow_editing {
-                    match row.bind {
-                        "sp18" => state.set_radial_hold_fraction(value),
-                        "sp19" => state.set_inventory_move_fraction(value),
-                        sp => {
-                            state.set_deadzone_slider(sp, value);
-                        }
-                    }
-                }
-                // `:84-95`: the in-bar press grabs `rightLock`, so the value
-                // keeps following the pointer while the button is held.
+                // `UIKeybindingSliderItem.cs:94-105`: the press frame only
+                // arms `rightLock` (`rightHover = _sliderIDInPage`, then
+                // `rightLock = rightHover` while it was -1); the value write
+                // (`_SlideKeyboardAction(obj)`, `:97-100`) requires
+                // `rightLock == _sliderIDInPage`, so it starts on the next
+                // held frame (`Self::drag`).
                 state.slider_lock = Some(row.bind);
             }
             // `UIKeybindingListItem.OnClickMethod` (`:28-41`) arms
@@ -2937,6 +2985,129 @@ mod tests {
         assert_eq!(s.listening, None);
     }
 
+    /// c2520 (`PlayerInput.cs:1610-1704`): `CheckRebindingProcessKeyboard`
+    /// completes only `InputMode.Keyboard` (`:1662`) and `KeyboardUI` (`:1680`)
+    /// rows; gamepad rows are handled by `CheckRebindingProcessGamepad`
+    /// (`:1610-1653`), so a keyboard key leaves their listener armed and the
+    /// profile tables untouched.
+    #[test]
+    fn c2520_keyboard_keys_do_not_bind_gamepad_rows() {
+        let mut s = ManageControlsState::new();
+        let keyboard_jump = s
+            .registry
+            .current()
+            .keys(InputMode::Keyboard, "Jump")
+            .to_vec();
+        let gamepad_jump = s
+            .registry
+            .current()
+            .keys(InputMode::XBoxGamepad, "Jump")
+            .to_vec();
+        let gamepad_ui_jump = s
+            .registry
+            .current()
+            .keys(InputMode::XBoxGamepadUi, "Jump")
+            .to_vec();
+        for (mode, seeded) in [
+            (InputMode::XBoxGamepad, &gamepad_jump),
+            (InputMode::XBoxGamepadUi, &gamepad_ui_jump),
+        ] {
+            assert!(s.begin_bind("Jump", mode));
+            s.bind_key("X");
+            assert_eq!(
+                s.listening,
+                Some(("Jump", mode)),
+                "gamepad listener stays armed (`:1662` has no gamepad arm)"
+            );
+            assert_eq!(
+                s.registry.current().keys(mode, "Jump"),
+                seeded.as_slice(),
+                "the gamepad table is not overwritten by a keyboard key"
+            );
+            assert_eq!(
+                s.registry.current().keys(InputMode::Keyboard, "Jump"),
+                keyboard_jump.as_slice()
+            );
+            assert_eq!(s.last_bound, None);
+            s.listening = None;
+        }
+    }
+
+    /// c2522 (`UIManageControls.cs:458-504`, `UIKeybindingSliderItem.cs:93`):
+    /// sp3..sp8 return the raw profile fields — no `MathHelper.Clamp` — and
+    /// `DrawValueBar` places the knob at `num2 + 167f * scale * perc`
+    /// (`IngameOptions.cs:1594`) from that raw value.
+    #[test]
+    fn c2522_deadzone_sliders_report_raw_profile_values() {
+        let mut s = ManageControlsState::new();
+        {
+            let k = s.registry.current_mut();
+            k.triggers_deadzone = 1.25;
+            k.interface_deadzone_x = -0.25;
+            k.left_thumbstick_deadzone_x = 1.5;
+            k.left_thumbstick_deadzone_y = 0.95;
+            k.right_thumbstick_deadzone_x = 0.0;
+            k.right_thumbstick_deadzone_y = 0.05;
+        }
+        assert_eq!(row_slider_value(&s, "sp3"), Some(1.25));
+        assert_eq!(row_slider_value(&s, "sp4"), Some(-0.25));
+        assert_eq!(row_slider_value(&s, "sp5"), Some(1.5));
+        assert_eq!(row_slider_value(&s, "sp6"), Some(0.95));
+        assert_eq!(row_slider_value(&s, "sp7"), Some(0.0));
+        assert_eq!(row_slider_value(&s, "sp8"), Some(0.05));
+    }
+
+    /// c2523 (`UIKeybindingListItem.cs:48`, `:67`, `:86`;
+    /// `ChatManager.cs:338-354`): the row's `maxWidth = dimensions.Width + 1`
+    /// selects the snippet path, whose `LayoutSnippets` wraps the normal run
+    /// through `CreateWrappedText` at `maxWidth / scale` font px (`:153`).
+    #[test]
+    fn c2523_row_text_wraps_at_width_plus_one() {
+        let lookups = crate::assets::Lookups::default();
+        assert_eq!(
+            wrap_item_text(&lookups, "Jump", ROW_TEXT_SCALE, 81.0),
+            "Jump",
+            "a label that fits is unchanged"
+        );
+        let wrapped = wrap_item_text(&lookups, "alpha beta gamma delta", ROW_TEXT_SCALE, 81.0);
+        assert!(wrapped.contains('\n'), "over-wide label wraps: {wrapped:?}");
+        assert!(wrapped.starts_with("alpha"), "{wrapped:?}");
+        assert_eq!(
+            wrap_item_text(&lookups, "alpha beta gamma delta", ROW_TEXT_SCALE, -1.0),
+            "alpha beta gamma delta",
+            "the -1 default skips wrapping"
+        );
+    }
+
+    /// c2524 (`UIManageControls.cs:216-235`, `UIElement.cs:330-344`):
+    /// `_buttonStyle`/`_buttonProfile` are appended after the tabs and before
+    /// `_uilist`, so the reverse `GetElementAt` scan hits the glyph plate
+    /// first where a narrow inner width makes it overlap the gameplay tab.
+    #[test]
+    fn c2524_glyph_button_wins_over_tabs_when_they_overlap() {
+        let mut s = ManageControlsState::new();
+        s.on_activate(false);
+        // 80% of 600 = 480 outer, minus 2*12 padding = 456 inner: the glyph
+        // plate (inner.x + 136..236) overlaps the gameplay tab (172..206).
+        let screen = Vec2::new(600.0, 600.0);
+        let l = layout(screen, &s);
+        let overlap_l = l.glyph[0].max(l.gameplay[0]);
+        let overlap_r = (l.glyph[0] + l.glyph[2]).min(l.gameplay[0] + l.gameplay[2]);
+        assert!(
+            overlap_l < overlap_r,
+            "test geometry must overlap: glyph={:?} gameplay={:?}",
+            l.glyph,
+            l.gameplay
+        );
+        let p = Vec2::new((overlap_l + overlap_r) * 0.5, l.glyph[1] + 15.0);
+        assert!(crate::ui::in_rect(p, l.gameplay) && crate::ui::in_rect(p, l.glyph));
+        let before_style = s.glyph_style;
+        let before_mode = s.active_mode();
+        assert_eq!(click_screen(&mut s, screen, p), None);
+        assert_ne!(s.glyph_style, before_style, "the glyph button owns the overlap");
+        assert_eq!(s.active_mode(), before_mode, "the gameplay tab was not clicked");
+    }
+
     /// The map group writes the live map table: `bindings4`'s six rows edit
     /// `InputModes[Keyboard].KeyStatus` (`PlayerInput.cs:1673`) — the same
     /// profile `Processkey` reads (`PlayerInput.cs:1539`) — so the port must
@@ -3101,9 +3272,12 @@ mod tests {
         assert!(s.scroll > 0.0);
     }
 
-    /// `UIKeybindingSliderItem.cs:84-95`: a press in the bar grabs the row's
-    /// lock; the held pointer then rewrites the value every move (the drag
-    /// semantics the slider previously lacked).
+    /// `UIKeybindingSliderItem.cs:48-51`, `:94-105`: a press in the bar only
+    /// latches `rightLock` (`rightHover = _sliderIDInPage`, then
+    /// `rightLock = rightHover` while it was -1). The write
+    /// (`_SlideKeyboardAction(obj)`) sits behind `rightLock == _sliderIDInPage`
+    /// (`:97`), so the press frame does not write; the held frame that follows
+    /// rewrites the value every move.
     #[test]
     fn the_slider_row_drags_after_the_press() {
         let mut s = ManageControlsState::new();
@@ -3127,8 +3301,16 @@ mod tests {
             1.0,
         );
         let press = Vec2::new(bar[0] + bar[2] * 0.25, bar[1] + bar[3] * 0.5);
+        let seeded = s.registry.current().triggers_deadzone;
         click_screen(&mut s, screen, press);
         assert_eq!(s.slider_lock, Some("sp3"));
+        assert_eq!(
+            s.registry.current().triggers_deadzone,
+            seeded,
+            "the press frame only latches rightLock (`:97-105`)"
+        );
+        // The next held frame has `rightLock == _sliderIDInPage` and writes.
+        s.drag(screen, press, true);
         assert!((s.registry.current().triggers_deadzone - 0.25).abs() < 0.02);
         s.drag(screen, Vec2::new(bar[0] + bar[2] * 0.8, press.y), true);
         assert!((s.registry.current().triggers_deadzone - 0.8).abs() < 0.02);
