@@ -43,8 +43,9 @@ pub struct BackColorInputs {
     /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
     /// `Main.bloodMoon` instead (`DontStarveSeed.cs:45`), so the live snapshot is
     /// built as a [`WorldBackColorInputs`] that carries both. The player-shader
-    /// term is not sourced yet (that subsystem is unported), so [`inputs_from`]
-    /// ORs only the first two.
+    /// term is `Player.ApplyShader`'s item-4054 arm (`Player.cs:14335-14356`,
+    /// called at `:14308`/`:14879` and reset at `:18568`): that player field
+    /// is unported, so [`inputs_from`] ORs only the first two terms.
     pub blood_moon: bool,
     pub eclipse: bool,
     /// The previous frame's `Main.eclipseLight`.
@@ -446,10 +447,38 @@ pub fn atmo_dim_sky(bg: [u8; 3], atmo: f32) -> [u8; 3] {
     bg.map(|c| b(c as f32 * atmo))
 }
 
+/// `Main.cs:63642-63646`: in the menu / dedicated-server frame
+/// (`gameMenu || netMode == 2`) `Main.Draw` pins `bgDelay = 1000` and
+/// overwrites `SceneMetrics.EvilTileCount` with
+/// `(int)(bgAlphaFrontLayer[1] * (float)SceneMetrics.CorruptionTileMax)`
+/// before `SetBackColor` reads
+/// `CorruptionBiomeInfluence = EvilTileCount / CorruptionTileMax`
+/// (`Main.cs:63678`; `CorruptionTileMax = 1000`, `SceneMetrics.cs:28`).
+/// The C# `(int)` cast truncates the product toward zero.
+pub fn menu_server_corruption(bg_alpha_front_1: f32) -> f32 {
+    (bg_alpha_front_1 * 1000.0) as i32 as f32 / 1000.0
+}
+
+/// Apply the `Main.cs:63642-63646` menu/server `EvilTileCount` overwrite to
+/// a snapshot built by [`inputs_from`]: when `in_game_menu_or_server` is set,
+/// `corruption` is re-derived from `bgAlphaFrontLayer[1]` via
+/// [`menu_server_corruption`]. The matching `bgDelay = 1000` pin
+/// (`Main.cs:63644`) is app-side (`App::bg_delay`).
+pub fn apply_menu_server_corruption(inputs: &mut WorldBackColorInputs, bg_alpha_front_1: f32) {
+    if inputs.inputs.in_game_menu_or_server {
+        inputs.inputs.corruption = menu_server_corruption(bg_alpha_front_1);
+    }
+}
+
 /// The `InfoToSetBackColor` snapshot from the live world/scene state
 /// (`Main.cs:63675-63685`). `time` is the caller's (quantised) clock.
 /// `blood_moon` is the composite `info.BloodMoonActive`; `main_blood_moon`
 /// keeps `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
+///
+/// The menu/server `EvilTileCount` overwrite (`Main.cs:63642-63646`) reads
+/// `Main.bgAlphaFrontLayer[1]`, which is app-side: a caller holding it runs
+/// [`apply_menu_server_corruption`] on the returned snapshot (and pins its
+/// `bg_delay` to 1000).
 pub fn inputs_from(
     world: &World,
     metrics: &crate::scene::SceneMetrics,
@@ -470,6 +499,10 @@ pub fn inputs_from(
             time,
             day,
             moon_phase: world.moon_phase,
+            // `Player.cs:14335-14356` (`ApplyShader` case 4054) /
+            // `Player.cs:18568` (reset): `LocalPlayer.bloodMoonMonolithShader`
+            // (`Main.cs:63683`) has no port field yet, so only the two
+            // world-side terms are ORed here.
             blood_moon: world.blood_moon || metrics.blood_moon_monolith,
             eclipse: world.eclipse,
             eclipse_light,
@@ -537,6 +570,31 @@ mod tests {
         i.time = 27000.0;
         i.in_game_menu_or_server = true;
         assert_eq!(set_back_color(&i).bg, [255, 255, 255]);
+    }
+
+    #[test]
+    fn menu_server_corruption_reads_the_front_layer_alpha() {
+        // `Main.cs:63642-63646`: in the menu / dedicated server
+        // `SceneMetrics.EvilTileCount = (int)(bgAlphaFrontLayer[1] * 1000)`,
+        // and `:63678` divides it back by `CorruptionTileMax` (1000,
+        // `SceneMetrics.cs:28`) — the `(int)` cast truncates to 1/1000 steps.
+        assert_eq!(menu_server_corruption(0.4567), 0.456);
+        assert_eq!(menu_server_corruption(1.0), 1.0);
+        assert_eq!(menu_server_corruption(0.0), 0.0);
+        // The overwrite only fires in the menu/server state; in-world the
+        // scanned evil-tile influence stands.
+        let mut inputs = WorldBackColorInputs {
+            inputs: base(),
+            main_blood_moon: false,
+        };
+        inputs.inputs.in_game_menu_or_server = true;
+        inputs.inputs.corruption = 0.9;
+        apply_menu_server_corruption(&mut inputs, 0.25);
+        assert_eq!(inputs.inputs.corruption, 0.25);
+        inputs.inputs.in_game_menu_or_server = false;
+        inputs.inputs.corruption = 0.9;
+        apply_menu_server_corruption(&mut inputs, 0.25);
+        assert_eq!(inputs.inputs.corruption, 0.9);
     }
 
     #[test]

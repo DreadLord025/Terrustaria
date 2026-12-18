@@ -326,7 +326,7 @@ fn is_lava(t: &Tile) -> bool {
 /// an occupied tile (unless `ignoreTiles`) and must not stand inside an
 /// active player's or NPC's hitbox. tr-core carries no entity store — the
 /// port checks the holding player's box from [`Lookup`] (the app is
-/// single-player, the same precedent as `step_boulders` :931-940); the
+/// single-player; the same single-player default as [`step_boulders`]); the
 /// other players / NPCs arms wait on the app-side wiring.
 fn collision_empty_tile(w: &crate::World, l: &Lookup, i: i32, j: i32, ignore_tiles: bool) -> bool {
     if !ignore_tiles && w.tile(i, j).is_some_and(Tile::active) {
@@ -792,13 +792,54 @@ pub fn step_pigronata(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
-/// `SmartCursorHelper.Step_Boulders` (`:890-967`): the held boulder item
+/// A player's hitbox for the `Step_Boulders` veto: the C#
+/// `player.Hitbox` (`new Rectangle((int)player.position.X,
+/// (int)player.position.Y, player.width, player.height)`) of one **active,
+/// living** entry of `Main.player[0..255)` (`SmartCursorHelper.cs:941-949`).
+/// The app is single-player, so [`step_boulders`] feeds the holding player;
+/// a caller holding the full player array passes every active living box to
+/// [`step_boulders_with_players`].
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerHitbox {
+    pub position: (f32, f32),
+    pub width: i32,
+    pub height: i32,
+}
+
+impl PlayerHitbox {
+    /// `Rectangle.Intersects`: the C# truncates the position to `(int)` when
+    /// it builds `Player.Hitbox`, and the far edge is exclusive.
+    fn intersects(&self, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
+        let (px, py) = (self.position.0 as i32, self.position.1 as i32);
+        px < rx + rw && rx < px + self.width && py < ry + rh && ry < py + self.height
+    }
+}
+
+/// `SmartCursorHelper.Step_Boulders` (`:895-967`): the held boulder item
 /// (`createTile ∈ TileID.Sets.Boulders`) re-points at the closest spot whose
 /// 2-wide base row is flat solid-or-table and whose 2x2 box above it is
-/// clear. The C# also refuses a spot whose 2x2 box intersects any active
-/// player's hitbox; the port tests the holding player from [`Lookup`] (the
-/// app is single-player, so that is the same set).
+/// clear. The C# also refuses a spot whose 2x2 box intersects any active,
+/// living player's hitbox (`Main.player[0..255)`); this single-player entry
+/// feeds only the holding player from [`Lookup`] (see
+/// [`step_boulders_with_players`] for the full player list).
 pub fn step_boulders(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
+    let holding = PlayerHitbox {
+        position: l.player_position,
+        width: l.player_width,
+        height: l.player_height,
+    };
+    step_boulders_with_players(w, l, &[holding], fx, fy)
+}
+
+/// [`step_boulders`] with the `Main.player[0..255)` list: `players` is every
+/// active, living player's hitbox (`SmartCursorHelper.cs:941-949`).
+pub fn step_boulders_with_players(
+    w: &crate::World,
+    l: &Lookup,
+    players: &[PlayerHitbox],
+    fx: i32,
+    fy: i32,
+) -> Option<(i32, i32)> {
     // `:892` — the placement-tile gate (`TileID.Sets.Boulders`).
     let create = l.item.create_tile;
     if create < 0
@@ -842,12 +883,12 @@ pub fn step_boulders(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(
                     }
                 }
             }
-            // `:931-940` — the player-hitbox veto
-            // (`Rectangle(i * 16, j * 16 - 16, 32, 32)` vs `player.Hitbox`).
-            let (px, py) = (l.player_position.0 as i32, l.player_position.1 as i32);
+            // `:936-949` — the player-hitbox veto: the 32x32 box
+            // (`Rectangle(i * 16, j * 16 - 16, 32, 32)`) against EVERY
+            // active, living player's `Hitbox` (`Main.player[0..255)`); the
+            // first intersection vetoes the cell.
             let (rx, ry) = (i * 16, j * 16 - 16);
-            if px < rx + 32 && rx < px + l.player_width && py < ry + 32 && ry < py + l.player_height
-            {
+            if players.iter().any(|p| p.intersects(rx, ry, 32, 32)) {
                 ok = false;
             }
             if ok {
@@ -5706,5 +5747,55 @@ mod tests {
         // The limit caps the range (the Simple setting's TileReachLimit).
         let (lx, ly, hx, hy) = reachable_rect((560.0, 656.0), 20, 42, 30);
         assert_eq!((lx, ly, hx, hy), (0, 8, 71, 76));
+    }
+
+    #[test]
+    fn c3146_step_boulders_vetoes_against_every_active_living_player() {
+        // `SmartCursorHelper.cs:936-949`: the 32x32 placement box
+        // (`Rectangle(i * 16, j * 16 - 16, 32, 32)`) is refused when ANY
+        // active, living player's `Hitbox` intersects it
+        // (`Main.player[0..255)`), not only the holding player's.
+        let mut world = bare();
+        // The 2-wide solid base under the candidate (30, 18).
+        put(&mut world, 30, 19, 1);
+        put(&mut world, 31, 19, 1);
+        // Boulder create_tile 138 ∈ TileID.Sets.Boulders; the holding player
+        // sits below the box (the `lookup()` default position).
+        let l = lookup(placeable(1311, 138), mouse_at(30, 18));
+        let holding = PlayerHitbox {
+            position: l.player_position,
+            width: l.player_width,
+            height: l.player_height,
+        };
+        assert_eq!(
+            step_boulders_with_players(&world, &l, &[holding], -1, -1),
+            Some((30, 18)),
+            "the free 2x2 box is the boulder target"
+        );
+        // A second active living player standing inside the box vetoes it.
+        let intruder = PlayerHitbox {
+            position: (31.0 * 16.0, 17.0 * 16.0),
+            width: 20,
+            height: 42,
+        };
+        assert_eq!(
+            step_boulders_with_players(&world, &l, &[holding, intruder], -1, -1),
+            None,
+            "any active living player's hitbox vetoes the spot"
+        );
+        // A player whose box only touches the far edge (x = 512 = rx + 32)
+        // does not intersect (`Rectangle.Intersects` is strict on the edge).
+        let bystander = PlayerHitbox {
+            position: (32.0 * 16.0, 17.0 * 16.0),
+            width: 20,
+            height: 42,
+        };
+        assert_eq!(
+            step_boulders_with_players(&world, &l, &[holding, bystander], -1, -1),
+            Some((30, 18)),
+            "the far-edge bystander does not veto"
+        );
+        // The single-player wrapper checks the holding player only.
+        assert_eq!(step_boulders(&world, &l, -1, -1), Some((30, 18)));
     }
 }

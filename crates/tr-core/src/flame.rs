@@ -1001,10 +1001,13 @@ pub fn glow_quads(
             let m = env.mouse_text_color as f32 / 255.0;
             let mut color = [m, m, m, 0.0];
             if n == 0 {
-                // `color5 *= 0.75f` (byte truncation; the port multiplies the
-                // normalized floats — at most 1/255 per channel apart).
+                // `color5 *= 0.75f` (`TileDrawing.cs:3507-3511`): XNA's
+                // `Color * float` multiplies each byte and truncates
+                // (`(byte)(value.R * 0.75f)`), so quantise through 0..255
+                // before renormalising — with mouseTextColor 225 that is
+                // 168/255, not 168.75/255.
                 for c in color.iter_mut() {
-                    *c *= 0.75;
+                    *c = ((*c * 255.0 * 0.75) as i32 as f32) / 255.0;
                 }
             }
             out.push(GlowQuad {
@@ -1485,9 +1488,11 @@ mod tests {
         let e = env();
         assert!(glow_quads(658, 10, 10, 18, 0, &dd, &e).is_empty(), "middle column");
         assert!(glow_quads(658, 10, 10, 0, 18, &dd, &e).is_empty(), "middle row");
-        // Top-left cell → row `num136 == 0` → the tint scales by 0.75
-        // (rgb only — the alpha started at 0).
-        let m = 225.0f32 / 255.0 * 0.75;
+        // Top-left cell → row `num136 == 0` → `color5 *= 0.75f`
+        // (`TileDrawing.cs:3507-3511`): XNA's byte multiply truncates
+        // 225 * 0.75 = 168.75 to the byte 168, so the normalised tint is
+        // 168/255 (rgb only — the alpha started at 0).
+        let m = 168.0f32 / 255.0;
         let q = glow_quads(658, 10, 10, 0, 0, &dd, &e);
         assert_eq!(q.len(), 1);
         assert_eq!(q[0].sheet, GlowSheet::GlowMask(334));
