@@ -1,7 +1,7 @@
 //! The grappling hook: `Projectile.AI_007_GrapplingHooks`
-//! (`Projectile.cs:52565-52866`), `Player.QuickGrapple`
-//! (`Player.cs:6296-6478`) and `Player.GrappleMovement`
-//! (`Player.cs:22613-22740`).
+//! (`Projectile.cs:53466-53778`), `Player.QuickGrapple`
+//! (`Player.cs:6282-6468`) and `Player.GrappleMovement`
+//! (`Player.cs:22780-22907`).
 //!
 //! The vanilla hooks are aiStyle-7 projectiles owned by the player; the port
 //! keeps the (single) hook as this module's state instead of the app's
@@ -10,7 +10,7 @@
 //! previous one (the vanilla `num7 = 1` recycle path).
 //!
 //! The fire trigger is the `hook` input edge (the vanilla `controlHook`
-//! quick-grapple, `Player.cs:27480-27492`); the aim is the mouse world
+//! quick-grapple, `Player.cs:27670-27681`); the aim is the mouse world
 //! position (the vanilla fires toward `Main.mouseX/Y`), falling back to the
 //! facing when the aim is degenerate. `TR_HOOK=<type>` selects the hook
 //! (13 = the Hook, 32 = Ivy Whip, 315 = Bat Hook, ...); the granting items
@@ -25,16 +25,16 @@ use glam::Vec2;
 use crate::projectile::{SKELETRON_HAND, SQUIRREL_HOOK, STATIC_HOOK, TRACK_HOOK};
 use tr_core::World;
 
-/// The per-type table (`Projectile.cs:52646-52665` max distances,
-/// `:52787-52842` retract speeds, `Player.cs:22832-22846` pull speeds).
+/// The per-type table (`Projectile.cs:53550-53569` max distances,
+/// `:53699-53754` retract speeds, `Player.cs:23002-23020` pull speeds).
 pub(crate) struct HookSpec {
-    /// `Projectile.cs:52646-52665`: the max flight distance in pixels.
+    /// `Projectile.cs:53550-53569`: the max flight distance in pixels.
     pub max_distance: f32,
-    /// `Projectile.cs:52787-52842`: the retract speed in px/tick.
+    /// `Projectile.cs:53699-53754`: the retract speed in px/tick.
     pub retract_speed: f32,
-    /// `Player.cs:22832-22846`: the pull speed cap in px/tick.
+    /// `Player.cs:23002-23020`: the pull speed cap in px/tick.
     pub pull_speed: f32,
-    /// `Projectile.cs:52719-52741`: the count of attached hooks after which the
+    /// `Projectile.cs:53624-53667`: the count of attached hooks after which the
     /// oldest dies. 3 is the source's default; 165 → 8, 646-649 → 4, 256/372 → 2,
     /// 73/74/652 → 1.
     pub max_attached: usize,
@@ -60,7 +60,7 @@ pub(crate) fn hook_spec(hook_type: i32) -> HookSpec {
         372 => (400.0, 11.0, 11.0, 2),
         396 => (300.0, 11.0, 11.0, 3),
         446 => (500.0, 20.0, 11.0, 3),
-        // `:22832-22851` — the Thorn Hook (487) is the only one of the four
+        // `:23002-23024` — the Thorn Hook (487) is the only one of the four
         // with its own 12 pull cap; the other three share the 11 default.
         486 => (480.0, 18.0, 11.0, 3),
         487 => (480.0, 18.0, 12.0, 3),
@@ -68,15 +68,15 @@ pub(crate) fn hook_spec(hook_type: i32) -> HookSpec {
         646..=649 => (550.0, 24.0, 16.0, 4),
         652 => (600.0, 24.0, 11.0, 1),
         753 => (420.0, 15.0, 11.0, 3),
-        // `:52648` — the Squirrel Hook's 300 px flight cap (its own row).
+        // `:53550` — the Squirrel Hook's 300 px flight cap (its own row).
         865 => (300.0, 11.0, 11.0, 3),
         935 => (500.0, 11.0, 11.0, 3),
-        // `:52648`'s distance table has NO Track Hook (403) row, so its Fly
+        // `:53550`'s distance table has NO Track Hook (403) row, so its Fly
         // state never flips to Retract on distance — it latches the rail it
-        // spawns on (`LaunchMinecartHook`, `Player.cs:33553-33559`). The
+        // spawns on (`LaunchMinecartHook`, `Player.cs:33873-33880`). The
         // retract/pull/attach defaults (11/11/3) still apply.
         403 => (f32::INFINITY, 11.0, 11.0, 3),
-        // Any other aiStyle-7 type is absent from `:52648`'s `num3 > N` chain
+        // Any other aiStyle-7 type is absent from `:53550`'s `num3 > N` chain
         // too, so it never distance-retracts either (only the hard 2500 cap
         // below kills it). Hook (13) has its own 300 row above.
         _ => (f32::INFINITY, 11.0, 11.0, 3),
@@ -89,9 +89,9 @@ pub(crate) fn hook_spec(hook_type: i32) -> HookSpec {
     }
 }
 
-/// `Projectile.AI_007_GrapplingHooks` (`Projectile.cs:52565-52866`) run on one
+/// `Projectile.AI_007_GrapplingHooks` (`Projectile.cs:53466-53778`) run on one
 /// pool slot: the state machine writes the slot, and the caller integrates the
-/// position (`UpdatePosition` `:20433-20475`) exactly like the vanilla engine.
+/// position (`UpdatePosition` `:20454-20467`) exactly like the vanilla engine.
 ///
 /// Returns what the tick leaves for the caller — the attached center (the pull
 /// input) and whether the hook died. The multi-hook bookkeeping
@@ -105,15 +105,15 @@ pub(crate) struct HookTick {
     /// owner) — the caller drops it from any registration.
     pub dead: bool,
     /// The state flipped to Attached on THIS tick — the one moment
-    /// `AI_007`'s attach-cap recycle (`:52719-52741`) runs.
+    /// `AI_007`'s attach-cap recycle (`:53624-53667`) runs.
     pub latched: bool,
-    /// The 1/16 cracked-brick break (`Projectile.cs:52586-52595`): the tile
+    /// The 1/16 cracked-brick break (`Projectile.cs:53487-53497`): the tile
     /// under the hook's center, for the pool to fully `KillTile` (it owns
     /// `&mut World`).
     pub crack: Option<(i32, i32)>,
     /// The tile latched on THIS tick — the pool runs the latch's
     /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` dust there
-    /// (`Projectile.cs:52756`, the effect-only fail puff).
+    /// (`Projectile.cs:53668`, the effect-only fail puff).
     pub latch_tile: Option<(i32, i32)>,
 }
 
@@ -139,7 +139,7 @@ impl HookTick {
 }
 
 /// `Projectile.AI_007_GrapplingHooks_CanTileBeLatchedOnTo`
-/// (`Projectile.cs:52868-52879`): `nactive()` and (solid, or tile 314, or a
+/// (`Projectile.cs:53780-53791`): `nactive()` and (solid, or tile 314, or a
 /// tree trunk / the cactus for the Squirrel Hook 865). The `403` guard is the
 /// source's first line — without it the TrackHook would latch any solid tile.
 pub(crate) fn can_latch(
@@ -161,8 +161,8 @@ pub(crate) fn can_latch(
     if hook_type == TRACK_HOOK && t.kind != tr_core::smart_cursor::TRACK_TILE {
         return false;
     }
-    // `Player.IsBlacklistedForGrappling` (`Player.cs:6205-6208`) — the tile the
-    // hook already crossed is refused (`Projectile.cs:52699`).
+    // `Player.IsBlacklistedForGrappling` (`Player.cs:6191-6194`) — the tile the
+    // hook already crossed is refused (`Projectile.cs:53611`).
     if blacklisted.contains(&(x, y)) {
         return false;
     }
@@ -172,10 +172,10 @@ pub(crate) fn can_latch(
         || (hook_type == SQUIRREL_HOOK && t.kind == 323)
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70132`): an active, fully
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`): an active, fully
 /// solid tile — not a solid-top, not a half brick, no slope and not inactive.
 /// Out of world the C# array read throws into the catch → `false`
-/// (`:70128-70131`); the null-tile arm (`:70115-70118`, returns `true`) is
+/// (`:70889-70892`); the null-tile arm (`:70876-70879`, returns `true`) is
 /// unreachable in the port — `World::tile` yields a default (inactive, type 0)
 /// tile in bounds, which the active gate below already rejects.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -190,15 +190,15 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `Player.UpdateBlacklistedTilesForGrappling` (`Player.cs:6210-6248`): the
+/// `Player.UpdateBlacklistedTilesForGrappling` (`Player.cs:6196-6234`): the
 /// tiles the hook may not latch on.
 ///
 /// For every attached hook the 3x3 around its centre contributes the
-/// **non-solid** tiles (`:6220-6229`) — the hook must not re-latch on the air
+/// **non-solid** tiles (`:6206-6215`) — the hook must not re-latch on the air
 /// it crossed — and, when the hook sits on a minecart track or a platform,
-/// the 5x5 around it contributes the track and platform tiles (`:6230-6246`).
+/// the 5x5 around it contributes the track and platform tiles (`:6216-6232`).
 ///
-/// The C# keeps them in a `HashSet<Point>` (`Player.cs:6202`); the port keeps
+/// The C# keeps them in a `HashSet<Point>` (`Player.cs:3016`); the port keeps
 /// the unique list.
 pub(crate) fn blacklisted_tiles(world: &World, attached: &[(i32, i32)]) -> Vec<(i32, i32)> {
     let mut out: Vec<(i32, i32)> = Vec::new();
@@ -208,7 +208,7 @@ pub(crate) fn blacklisted_tiles(world: &World, attached: &[(i32, i32)]) -> Vec<(
         }
     };
     for &(px, py) in attached {
-        // `:6220-6229` — the 3x3 around the hook: the non-solid tiles.
+        // `:6206-6215` — the 3x3 around the hook: the non-solid tiles.
         for j in -1..=1 {
             for k in -1..=1 {
                 let (x, y) = (px + j, py + k);
@@ -217,10 +217,10 @@ pub(crate) fn blacklisted_tiles(world: &World, attached: &[(i32, i32)]) -> Vec<(
                 }
             }
         }
-        // `:6230-6246` — on a track or a platform: the 5x5 around it, the
+        // `:6216-6232` — on a track or a platform: the 5x5 around it, the
         // track and platform tiles only. `Framing.GetTileSafely` returns a
         // fresh (inactive, type 0) tile out of world / for null, so the test
-        // reads `tile.type` with NO active gate (`:6231`/`:6241`).
+        // reads `tile.type` with NO active gate (`:6217`/`:6227`).
         let on_track_or_platform = world.tile(px, py).is_some_and(|t| {
             t.kind == tr_core::smart_cursor::TRACK_TILE
                 || tr_core::tiledata::SET_PLATFORMS.has(t.kind)
@@ -243,11 +243,11 @@ pub(crate) fn blacklisted_tiles(world: &World, attached: &[(i32, i32)]) -> Vec<(
     out
 }
 
-/// `Player.DoQueenSlimeHookTeleport` (`Player.cs:22742-22755`): the Queen
+/// `Player.DoQueenSlimeHookTeleport` (`Player.cs:22909-22924`): the Queen
 /// Slime's hook (935) drags the player to the hook in 150 tile-collision steps
 /// of 12 px each, then the style-10 teleport lands.
 ///
-/// The C#'s `TileCollision` (`Player.cs:23593-23601`) uses
+/// The C#'s `TileCollision` (`Player.cs:23768-23777`) uses
 /// `height - 10` while `onTrack` and the player's `gravDir`; the port keeps
 /// `gravDir = 1` (no gravity potion), so only the track reduction is threaded
 /// here. The collision returns the new position; the port's collision returns
@@ -260,7 +260,7 @@ pub(crate) fn queen_slime_hook_teleport(
     on_track: bool,
 ) -> Vec2 {
     let mut vector = position;
-    // `:23595-23599` — `int num = height; if (this.onTrack) num -= 10;`.
+    // `:23770-23774` — `int num = height; if (this.onTrack) num -= 10;`.
     let collision_height = if on_track { size.y - 10.0 } else { size.y };
     for _ in 0..150 {
         // `(vector + Size / 2).DirectionTo(target).SafeNormalize(Vector2.Zero) * 12f`
@@ -279,13 +279,13 @@ pub(crate) fn queen_slime_hook_teleport(
     vector
 }
 
-/// `Main.projHook` (`Main.cs:6620-6624`): the aiStyle-7 projectiles — the
+/// `Main.projHook` (`Main.cs:6905-6908`): the aiStyle-7 projectiles — the
 /// grappling hooks an item's `shoot` can point at.
 pub(crate) fn is_hook_projectile(kind: u16) -> bool {
     crate::projectile::proj_data(kind).is_some_and(|d| d.ai_style == 7)
 }
 
-/// `Player.QuickGrapple_GetItemToUse` (`Player.cs:6481-6500`): the grapple
+/// `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`): the grapple
 /// slot (the misc-equip 4) first, then the inventory — the first item whose
 /// `shoot` is a grappling hook. Returns the hook kind.
 ///
@@ -301,7 +301,7 @@ pub(crate) fn quick_grapple_item(
 
 /// S1-E-21f — [`quick_grapple_item`] with the granting ITEM kind alongside
 /// the hook projectile: `QuickGrapple` plays `item.UseSound` at `position`
-/// (`Player.cs:6408`) — the hook item's own use-sound row (the vanilla
+/// (`Player.cs:6395`) — the hook item's own use-sound row (the vanilla
 /// Grappling Hook 84 → `SoundID.Item1`, style index 126), not a fixed cue.
 pub(crate) fn quick_grapple_item_kind(
     misc_equips: &[crate::item::ItemSlot],
@@ -311,17 +311,17 @@ pub(crate) fn quick_grapple_item_kind(
         let shoot = crate::itemdata::ITEMS.get(slot.kind as usize)?.projectile?;
         is_hook_projectile(shoot).then_some((slot.kind, shoot))
     };
-    // `:6484-6487` — the grapple misc-equip slot wins.
+    // `:6473-6476` — the grapple misc-equip slot wins.
     if let Some(slot) = misc_equips.get(4) {
         if let Some(found) = pick(slot) {
             return Some(found);
         }
     }
-    // `:6490-6497` — the inventory scan.
+    // `:6479-6486` — the inventory scan.
     inventory.iter().find_map(pick)
 }
 
-/// `Vector2.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)vec >> 4` — the
+/// `Vector2.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec >> 4` — the
 /// int truncation then the arithmetic shift, NO clamp. The callers apply the
 /// C#'s own bounds (the crack gate `> 0 && < maxTiles`, the latch scan's
 /// `[0, maxTiles]` clamp).
@@ -329,9 +329,9 @@ pub(crate) fn tile_coord(px: f32) -> i32 {
     (px as i32) >> 4
 }
 
-/// `QuickGrapple`'s two fire-time budgets (`Player.cs:6344-6378`): `num6` is
-/// the cap on **in-flight** hooks (the gate `:6399`), `num7` the total count
-/// that recycles the oldest (`:6396`). They are the source's own two tables and
+/// `QuickGrapple`'s two fire-time budgets (`Player.cs:6353-6385`): `num6` is
+/// the cap on **in-flight** hooks (the gate `:6385-6386`), `num7` the total count
+/// that recycles the oldest (`:6403-6405`). They are the source's own two tables and
 /// they disagree for 73/74, 652 and 372 — ported verbatim, not reconciled.
 pub(crate) struct FireBudget {
     /// `num6` — the in-flight cap (`Math.Max(1, num6 − num5)`).
@@ -355,20 +355,20 @@ pub(crate) fn fire_budget(shoot: u16) -> FireBudget {
     FireBudget { in_flight, total }
 }
 
-/// The `:6399` gate — the fire is refused once the in-flight count reaches
+/// The `:6385-6386` gate — the fire is refused once the in-flight count reaches
 /// `Math.Max(1, num6 − num5)` (`num5` = the attached count).
 pub(crate) fn fire_allowed(in_flight: usize, attached: usize, shoot: u16) -> bool {
     let b = fire_budget(shoot);
     (in_flight as i32) < (1).max(b.in_flight - attached as i32)
 }
 
-/// The `:6396` recycle — the oldest hook dies once the total reaches `num7`.
+/// The `:6403-6405` recycle — the oldest hook dies once the total reaches `num7`.
 pub(crate) fn recycles_oldest(in_flight: usize, attached: usize, shoot: u16) -> bool {
     let b = fire_budget(shoot);
     in_flight + attached >= b.total as usize
 }
 
-/// The Lunar Hook's kind cycle (`Player.cs:6425-6456`): the item 3572 walks
+/// The Lunar Hook's kind cycle (`Player.cs:6417-6446`): the item 3572 walks
 /// 646 → 647 → 648 → 649 → 646 by the **highest** `timeLeft` of the in-flight
 /// set, with no hook out starting at Solar again.
 pub(crate) fn next_lunar_kind(highest_time_left_kind: Option<u16>) -> u16 {
@@ -381,7 +381,7 @@ pub(crate) fn next_lunar_kind(highest_time_left_kind: Option<u16>) -> u16 {
     }
 }
 
-/// The Dual Hook's colour swap (`:6420-6424`): a blue head already out means
+/// The Dual Hook's colour swap (`:6407-6416`): a blue head already out means
 /// the new shot is the red one.
 pub(crate) fn dual_next_kind(blue_out: bool) -> u16 {
     if blue_out {
@@ -391,7 +391,7 @@ pub(crate) fn dual_next_kind(blue_out: bool) -> u16 {
     }
 }
 
-/// The tile visual hitbox (`WorldGen.GetTileVisualHitbox` `:66577-66595`):
+/// The tile visual hitbox (`WorldGen.GetTileVisualHitbox` `:67214-67233`):
 /// tile 323's `frameY` shift and a half-brick's top half. Returns the center
 /// the latch pins the hook to.
 fn latch_center(world: &World, tx: i32, ty: i32) -> Vec2 {
@@ -408,17 +408,17 @@ fn latch_center(world: &World, tx: i32, ty: i32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// What `GrappleMovement` needs from the pull (`Player.cs:22613-22740`).
+/// What `GrappleMovement` needs from the pull (`Player.cs:22780-22907`).
 pub(crate) struct HookPull {
     /// The velocity that replaces the player's.
     pub vel: Vec2,
-    /// `preferredPlayerDirectionToSet` (`:22670-22676`) — only the Squirrel
+    /// `preferredPlayerDirectionToSet` (`:22862-22865`) — only the Squirrel
     /// Hook sets it; `ChangeDir` reads it when the pull's X is exactly 0.
     pub dir: Option<i32>,
 }
 
 /// The direction/steering stick, normalized as the C# reads the controls
-/// (`Player.cs:22769`/`:22800`): `(right − left, (down − up) * gravDir)`.
+/// (`Player.cs:22944`/`:22961`): `(right − left, (down − up) * gravDir)`.
 /// The port is upright-only, so `gravDir` is 1.
 pub(crate) fn steering_stick(left: bool, right: bool, up: bool, down: bool) -> Vec2 {
     Vec2::new(
@@ -428,7 +428,7 @@ pub(crate) fn steering_stick(left: bool, right: bool, up: bool, down: bool) -> V
     )
 }
 
-/// `Player.GetGrapplingForces` (`Player.cs:22757-22856`): the pull is the vector
+/// `Player.GetGrapplingForces` (`Player.cs:22926-23025`): the pull is the vector
 /// from the player's center to the (steering-adjusted) average of every
 /// registered hook's center, clamped to the pull speed of `grappling[0]`'s type.
 ///
@@ -454,7 +454,7 @@ pub(crate) fn grapple_pull(
     };
     let mut sum = Vec2::ZERO;
     let mut dir = None;
-    // `:22764-22768` — `num3` is the count of hooks that are attached AND
+    // `:22931-22941` — `num3` is the count of hooks that are attached AND
     // have a non-NaN position; a NaN center is skipped from BOTH the sum and
     // the denominator (B3).
     let mut count = 0usize;
@@ -462,18 +462,24 @@ pub(crate) fn grapple_pull(
         if center.x.is_nan() || center.y.is_nan() {
             continue;
         }
-        let contribution = match kind {
+        // `:22939-22940` — the hook's center goes into the running sums FIRST;
+        // the per-type correction below is its own add on top, matching the
+        // C# `(prev + center) + extra` association (not `prev + (center + extra)`).
+        sum += *center;
+        match kind {
             446 => {
-                // `:22777-22788` — the control direction, scaled by 100, added
+                // `:22942-22958` — the control direction, scaled by 100, added
                 // to the vector from the hook, then normalized against the
                 // pull. A NaN direction falls back to -UnitY.
                 let vec = (player_center - *center + stick * 100.0).normalize_or(-Vec2::Y);
-                *center + vec * 200.0
+                sum += vec * 200.0;
             }
             652 => {
-                // `:22789-22802` — the projection of the held direction onto
+                // `:22959-22976` — the projection of the held direction onto
                 // the hook→player line, doubled by 6, and zeroed when it
-                // fights the hook and the line is 600 px or longer.
+                // fights the hook and the line is 600 px or longer. The C#
+                // adds `0f - vector3.X + value.X * num5` — the exact cancel
+                // pair `player_center - center` plus the scaled projection.
                 let line = *center - player_center;
                 let unit = line.normalize_or(Vec2::ZERO);
                 let mut value = Vec2::ZERO;
@@ -484,31 +490,31 @@ pub(crate) fn grapple_pull(
                 if value.dot(line) < 0.0 && line.length() >= 600.0 {
                     slack = 0.0;
                 }
-                player_center + value * slack
+                sum += -line + value * slack;
             }
             865 => {
-                // `:22803-22812` — 28 px behind the hook's snapped rotation.
+                // `:22977-22987` — 28 px behind the hook's snapped rotation.
                 let fwd = (Vec2::from_angle(*rot - std::f32::consts::PI * 0.5)).normalize_or(Vec2::Y);
-                *center - fwd * 28.0
+                let back = -fwd * 28.0;
+                sum += back;
             }
-            _ => *center,
-        };
+            _ => {}
+        }
         if *kind == 865 && fwd_x(*rot) != 0.0 {
             dir = Some(fwd_x(*rot).signum() as i32);
         }
-        sum += contribution;
         count += 1;
     }
-    // `:22764` / `:22822` — `num3 == 0` keeps the player's velocity.
+    // `:22931` / `:22989` — `num3 == 0` keeps the player's velocity.
     if count == 0 {
         return None;
     }
     let avg = sum / count as f32;
     let to_hook = avg - player_center;
     let dist = to_hook.length();
-    // `:22832-22851` — the cap switches on `grappling[0]`'s type.
+    // `:23002-23024` — the cap switches on `grappling[0]`'s type.
     let pull_speed = hook_spec_id(first_kind).pull_speed;
-    // `:22852-22855` — `num10 = (num8 > num9) ? num9/num8 : 1f`, then both
+    // `:23021-23024` — `num10 = (num8 > num9) ? num9/num8 : 1f`, then both
     // components scale. No epsilon: at exactly zero distance the factor is 1
     // and the (zero) vector stays zero; the C# never divides by zero here
     // because the `> num9` guard (num9 >= 11) short-circuits the small case.
@@ -522,41 +528,41 @@ pub(crate) fn grapple_pull(
 fn fwd_x(rot: f32) -> f32 {
     Vec2::from_angle(rot - std::f32::consts::PI * 0.5).x
 }
-/// The `AI_007` per-type tables (`Projectile.cs:52646-52665` max distances,
-/// `:52787-52842` retract speeds, `Player.cs:22832-22851` pull speeds), read
+/// The `AI_007` per-type tables (`Projectile.cs:53550-53569` max distances,
+/// `:53699-53754` retract speeds, `Player.cs:23002-23024` pull speeds), read
 /// off the slot's `ProjectileID`.
 pub(crate) fn hook_spec_id(hook_type: u16) -> HookSpec {
     hook_spec(hook_type as i32)
 }
 
-/// `Projectile.AI_007_GrapplingHooks` (`Projectile.cs:52565-52866`) on one
+/// `Projectile.AI_007_GrapplingHooks` (`Projectile.cs:53466-53778`) on one
 /// pool slot, in the source's own statement order. The caller integrates the
-/// position for the flying/retracting states (`UpdatePosition` `:20433-20475`
+/// position for the flying/retracting states (`UpdatePosition` `:20454-20467`
 /// early-returns while attached, `aiStyle == 7 && ai[0] == 2`); this arm does
 /// the integration itself so the latch pin and the no-move-while-attached hold.
 ///
 /// `owner_dead` is the C#'s `Main.player[owner].dead || .CCed` kill gate
-/// (`:52567`) — the caller folds both in.
+/// (`:53468`) — the caller folds both in.
 pub(crate) fn ai_hook(
     slot: &mut crate::projectile::Projectile,
     world: &World,
     player_center: Vec2,
     owner_dead: bool,
     // The slot's owner is this machine's player — the C#'s `myPlayer` gates on
-    // the cracked-brick break (`:52583`) and the whole tile-attach body
-    // (`:52708`).
+    // the cracked-brick break (`:53485`) and the whole tile-attach body
+    // (`:53620`).
     local_owner: bool,
     // The pass's roll stream (`Main.rand` = the active `UpdateProjectiles`
-    // swap, `Main.cs:17775-17777`); `None` keeps the off-machine callers
+    // swap, `Main.cs:18055-18058`); `None` keeps the off-machine callers
     // draw-free, like the C#'s `myPlayer` gate.
     rng: Option<&mut dyn tr_core::loot::DropRng>,
-    // `Player._blackListedTileCoordsForGrappling` (`Player.cs:6202`) — the
+    // `Player._blackListedTileCoordsForGrappling` (`Player.cs:3016`) — the
     // tiles this owner's hooks may not latch on. The FLY scan reads it
-    // (`:52699`); the attached re-validation does NOT (`:52852`).
+    // (`:53611`); the attached re-validation does NOT (`:53764`).
     blacklisted: &[(i32, i32)],
 ) -> HookTick {
     let center = slot.pos + Vec2::new(slot.w * 0.5, slot.h * 0.5);
-    // `:52567-52571` — a dead OR CCed owner kills the hook.
+    // `:53468-53472` — a dead OR CCed owner kills the hook.
     if owner_dead {
         return HookTick {
             attached: None,
@@ -568,20 +574,20 @@ pub(crate) fn ai_hook(
     }
     let delta = player_center - center;
     let dist = delta.length();
-    // `:52577` — the rotation toward the player: `atan2(dy,dx) - 1.57f` (the
+    // `:53478` — the rotation toward the player: `atan2(dy,dx) - 1.57f` (the
     // source's literal 1.57, NOT pi/2).
     slot.rot = delta.y.atan2(delta.x) - 1.57;
-    // `:52578-52582` — the Squirrel Hook snaps to a quarter turn while
+    // `:53479-53484` — the Squirrel Hook snaps to a quarter turn while
     // attached: `(int)Math.Round(rot / (pi/2)) * (pi/2)` — C# banker's round.
     if slot.ai[0] == 2.0 && slot.kind == SQUIRREL_HOOK {
         let q = std::f32::consts::PI * 0.5;
         slot.rot = tr_core::damage::round_bankers((slot.rot / q) as f64) as f32 * q;
     }
-    // `:52583-52595` — the local player's hook breaks the cracked-brick tile
+    // `:53485-53497` — the local player's hook breaks the cracked-brick tile
     // under its center on `Main.rand.Next(16) == 0`. This runs BEFORE the
     // 2500 cap (the source order), drawn ONLY when the C# `&&` chain reaches
     // it (the `nactive() && CrackedBricks` test short-circuits the roll). The
-    // roll rides the `UpdateProjectiles` stream (`Main.cs:17775-17777`).
+    // roll rides the `UpdateProjectiles` stream (`Main.cs:18055-18058`).
     let mut crack = None;
     if local_owner {
         if let Some(rng) = rng {
@@ -589,7 +595,7 @@ pub(crate) fn ai_hook(
             let ty = (center.y / 16.0) as i32;
             if tx > 0 && ty > 0 && tx < world.width && ty < world.height {
                 let broken = world.tile(tx, ty).is_some_and(|t| {
-                    // `Tile.nactive()` — active and not actuated (`:52587`).
+                    // `Tile.nactive()` — active and not actuated (`:53489`).
                     t.active()
                         && !t.inactive()
                         && tr_core::tiledata::SET_CRACKED_BRICKS.has(t.kind)
@@ -600,25 +606,17 @@ pub(crate) fn ai_hook(
             }
         }
     }
-    // `:52596-52599` — the hard range cap, every state. The C# `Kill()` does
-    // NOT return; the rest of the AI still runs on the dead slot, but the
-    // caller drops it, so the port returns the dead tick here (no observable
-    // state survives the kill).
-    if dist > 2500.0 {
-        return HookTick {
-            attached: None,
-            dead: true,
-            latched: false,
-            crack,
-            latch_tile: None,
-        };
-    }
-    // `:52600-52603` — the Skeletron Hand (256) re-aims its rotation with the
+    // `:53498-53501` — the hard range cap, every state. The C# `Kill()` is
+    // void and does NOT return: the rest of the AI still runs on the dead
+    // slot (the 256 re-aim, the 652 frame, the state arm and its writes), so
+    // the port flips `killed` and keeps going; every return below carries it.
+    let killed = dist > 2500.0;
+    // `:53502-53505` — the Skeletron Hand (256) re-aims its rotation with the
     // source's own `+3.9250002f` offset (after the cap).
     if slot.kind == SKELETRON_HAND {
         slot.rot = delta.y.atan2(delta.x) + 3.9250002;
     }
-    // `:52615-52622` — the Static Hook (652) advances its frame every 7 ticks:
+    // `:53517-53524` — the Static Hook (652) advances its frame every 7 ticks:
     // `++frameCounter >= 7` resets the counter and steps `frame` modulo
     // `projFrames[652]` (= 6). RNG-free.
     if slot.kind == STATIC_HOOK {
@@ -635,31 +633,32 @@ pub(crate) fn ai_hook(
     let spec = hook_spec_id(slot.kind);
     match slot.ai[0] as i32 {
         0 => {
-            // `:52646-52662` — past the per-type distance the hook retracts.
+            // `:53550-53569` — past the per-type distance the hook retracts.
             if dist > spec.max_distance {
                 slot.ai[0] = 1.0;
             }
-            // `:52663-52785` — the latch scan runs UNCONDITIONALLY inside the
+            // `:53570-53697` — the latch scan runs UNCONDITIONALLY inside the
             // Fly block, even on the tick the distance just flipped `ai[0]`
             // to 1 (the source does not re-gate on the state). The 10x10 box
             // at `Center - (5,5)` over the x-major tile range, first match
             // wins.
             let a = center - Vec2::new(5.0, 5.0);
-            // `:52665-52686` — `point = (Center-21).ToTileCoordinates()` and
-            // `point2 = (Center+37).ToTileCoordinates()` (`Utils.cs:1809`:
-            // `(int)vec >> 4`, NO clamp), then `num7/num9` clamp UP to 0 and
-            // `num8/num10` clamp DOWN to `maxTiles` (NOT maxTiles-1). The loops
-            // are `i < num8` / `j < num10` (EXCLUSIVE upper). `World::tile`
-            // rejects anything past the edge, so the last in-bounds column
-            // (maxTiles-1) is still scanned.
+            // `:53570-53593` — `point = ((Center - (5,5)) - 16).ToTileCoordinates()`
+            // and `point2 = ((Center + (5,5)) + 32).ToTileCoordinates()`
+            // (`Utils.cs:1893`: `(int)vec >> 4`, NO clamp), then `num7/num9`
+            // clamp UP to 0 and `num8/num10` clamp DOWN to `maxTiles` (NOT
+            // maxTiles-1). The loops are `i < num8` / `j < num10` (EXCLUSIVE
+            // upper). `World::tile` rejects anything past the edge, so the last
+            // in-bounds column (maxTiles-1) is still scanned.
+            let b = center + Vec2::new(5.0, 5.0);
             let x0 = tile_coord(a.x - 16.0).max(0);
-            let x1 = tile_coord(a.x + 42.0).min(world.width);
+            let x1 = tile_coord(b.x + 32.0).min(world.width);
             let y0 = tile_coord(a.y - 16.0).max(0);
-            let y1 = tile_coord(a.y + 42.0).min(world.height);
+            let y1 = tile_coord(b.y + 32.0).min(world.height);
             for i in x0..x1 {
                 for j in y0..y1 {
                     let tile = Vec2::new(i as f32 * 16.0, j as f32 * 16.0);
-                    // `:52699` — the overlap test: the 10x10 box at `a`
+                    // `:53606-53614` — the overlap test: the 10x10 box at `a`
                     // against the 16x16 tile, then the latch + blacklist gate.
                     if !(a.x + 10.0 > tile.x && a.x < tile.x + 16.0)
                         || !(a.y + 10.0 > tile.y && a.y < tile.y + 16.0)
@@ -669,7 +668,7 @@ pub(crate) fn ai_hook(
                     if !can_latch(slot.kind, world, i, j, blacklisted) {
                         continue;
                     }
-                    // `:52708` — the tile-attach body is the local owner's
+                    // `:53620` — the tile-attach body is the local owner's
                     // only: the C# registers the slot in `grapCount` and then
                     // `if (Main.myPlayer != this.owner) { continue; }` before
                     // the recycle / dig cue / attach writes. A remote-owned
@@ -678,7 +677,7 @@ pub(crate) fn ai_hook(
                     if !local_owner {
                         continue;
                     }
-                    // `:52758-52768` — latch: the velocity zeroes, the state
+                    // `:53670-53680` — latch: the velocity zeroes, the state
                     // moves to Attached, the position centres on the tile
                     // (`i*16+8 - width/2`), then `GetTileVisualHitbox`'s center
                     // overrides it (323's frameY / the half brick), the damage
@@ -687,7 +686,7 @@ pub(crate) fn ai_hook(
                     slot.ai[0] = 2.0;
                     slot.pos = latch_center(world, i, j) - Vec2::new(slot.w * 0.5, slot.h * 0.5);
                     slot.damage = 0;
-                    // `:52757` — `SoundEngine.PlaySound(0, i*16, j*16)`: the
+                    // `:53669` — `SoundEngine.PlaySound(0, i*16, j*16)`: the
                     // case-0 dig cue (Next(3) variation + Next(-10,11) pitch on
                     // the UpdateProjectiles stream, attenuation-gated). The
                     // slot parks the intent; the pool drains it (the E-21h
@@ -699,16 +698,17 @@ pub(crate) fn ai_hook(
                         crack,
                     );
                     // The pool runs the attach's effect-only `KillTile` puff
-                    // (`:52756`) at this exact cell (B1).
+                    // (`:53668`) at this exact cell (B1).
                     tick.latch_tile = Some((i, j));
+                    tick.dead = killed;
                     return tick;
                 }
             }
         }
         1 => {
-            // `:52787-52842` — the retract velocity is the unit vector toward
+            // `:53699-53754` — the retract velocity is the unit vector toward
             // the player scaled by the per-type speed. The `< 24f` reach kills
-            // (`:52834-52837`); the C# `Kill()` does not return, so the
+            // (`:53746-53749`); the C# `Kill()` does not return, so the
             // velocity write still lands on the dead slot — unobservable.
             if dist < 24.0 {
                 return HookTick {
@@ -721,31 +721,37 @@ pub(crate) fn ai_hook(
             }
             slot.vel = delta * (spec.retract_speed / dist);
         }
-        _ => {
-            // `:52844-52864` — attached: the latch re-validation reads
-            // `CanTileBeLatchedOnTo` ONLY (no blacklist, `:52852`). The tile's
+        2 => {
+            // `:53756-53777` — attached: the latch re-validation reads
+            // `CanTileBeLatchedOnTo` ONLY (no blacklist, `:53764`). The tile's
             // absence or unsolidifying sends it back to Retract.
             let tx = tile_coord(slot.center().0);
             let ty = tile_coord(slot.center().1);
             if !can_latch(slot.kind, world, tx, ty, &[]) {
                 slot.ai[0] = 1.0;
             } else {
-                return HookTick::attached_at(
+                let mut tick = HookTick::attached_at(
                     Vec2::new(slot.center().0, slot.center().1),
                     false,
                     crack,
                 );
+                tick.dead = killed;
+                return tick;
             }
         }
+        // `:53756` — the C# guards the attached arm with `ai[0] == 2f`; any
+        // other state value does nothing (and keeps the plain integration).
+        _ => {}
     }
-    // `UpdatePosition` (`:20445`): `position += velocity` for the flying and
+    // `UpdatePosition` (`:20466`): `position += velocity` for the flying and
     // retracting states (the attached state returned above). S1-P-i57 swap
     // point 5 (the hook mirror): `wet_velocity` — the aiStyle-7 `ai[0] == 2`
-    // latch is skip-listed (`:20435`), the flying/retracting states integrate
-    // `wet ? wetVelocity : velocity` (`:20441`); dry byte-identical.
+    // latch is skip-listed (`:20456`), the flying/retracting states integrate
+    // `wet ? wetVelocity : velocity` (`:20460-20467`); dry byte-identical.
     slot.pos += crate::projectile_wet::wet_velocity(slot, world);
     let mut tick = HookTick::alive();
     tick.crack = crack;
+    tick.dead = killed;
     tick
 }
 
@@ -753,10 +759,10 @@ pub(crate) fn ai_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projectile::{HOOK, SKELETRON_HAND, SQUIRREL_HOOK, TRACK_HOOK};
+    use crate::projectile::{HOOK, SKELETRON_HAND, SQUIRREL_HOOK, STATIC_HOOK, TRACK_HOOK};
     use crate::test_world_helpers::ground;
 
-    /// S1-L-10b — `Player.DoQueenSlimeHookTeleport` (`Player.cs:22742-22755`):
+    /// S1-L-10b — `Player.DoQueenSlimeHookTeleport` (`Player.cs:22909-22924`):
     /// the player is dragged to the hook in 150 steps of 12 px.
     #[test]
     fn the_queen_slime_hook_drags_the_player_to_the_hook() {
@@ -775,7 +781,7 @@ mod tests {
     }
 
     /// S1-L-10a — `Player.UpdateBlacklistedTilesForGrappling`
-    /// (`Player.cs:6210-6248`): the non-solid 3x3 around an attached hook and
+    /// (`Player.cs:6196-6234`): the non-solid 3x3 around an attached hook and
     /// the track/platform 5x5 when the hook sits on one.
     #[test]
     fn the_latch_blacklist_covers_the_air_and_the_track() {
@@ -807,7 +813,7 @@ mod tests {
     }
 
     /// S1-L-10a — the blacklist gate in the latch scan
-    /// (`Projectile.cs:52699` → `Player.IsBlacklistedForGrappling`).
+    /// (`Projectile.cs:53611` → `Player.IsBlacklistedForGrappling`).
     #[test]
     fn a_blacklisted_tile_is_refused() {
         let w = ground();
@@ -817,7 +823,7 @@ mod tests {
         assert!(!can_latch(HOOK, &w, 50, 120, &[(50, 120)]));
     }
 
-    /// S1-L-10a — `Player.QuickGrapple_GetItemToUse` (`Player.cs:6481-6500`):
+    /// S1-L-10a — `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`):
     /// the grapple misc-equip slot wins, then the inventory; a non-hook item
     /// is skipped.
     #[test]
@@ -876,7 +882,7 @@ mod tests {
         Vec2::new(x, y)
     }
 
-    // `Projectile.cs:52565-52866` — the three states in their order: the
+    // `Projectile.cs:53466-53778` — the three states in their order: the
     // per-type distance flips Fly to Retract, the retract velocity points at
     // the player at the per-type speed, and the `< 24f` reach kills it.
     #[test]
@@ -905,7 +911,7 @@ mod tests {
         assert!(h.ai[0] == 1.0, "still retracting at the end");
     }
 
-    // `:52666-52790` — the scan is the 10x10 box at `Center - (5,5)` over the
+    // `:53570-53697` — the scan is the 10x10 box at `Center - (5,5)` over the
     // x-major tile range, first match wins, and the position pins (no further
     // integration) once attached.
     #[test]
@@ -922,7 +928,7 @@ mod tests {
         // Close enough that the Fly state survives the tick (the 300 px trigger
         // would flip it to Retract before the scan).
         let pc = player(40.0 * 16.0, 61.0 * 16.0 - 240.0);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "latched");
         assert_eq!(h.ai[0], 2.0, "attached state");
@@ -939,7 +945,7 @@ mod tests {
         assert_eq!(h.pos, frozen, "no integration while attached");
     }
 
-    // `:52868-52879` — the TrackHook's first guard: it latches ONLY tile 314.
+    // `:53780-53791` — the TrackHook's first guard: it latches ONLY tile 314.
     #[test]
     fn dw_2_3_the_track_hook_latches_only_tracks() {
         let mut w = ground();
@@ -951,13 +957,13 @@ mod tests {
         assert!(t.attached.is_none(), "stone is not a track");
         // Now the track tile at the same spot.
         put(&mut w, 40, 62, tr_core::smart_cursor::TRACK_TILE);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the track latches");
     }
 
-    // `:52874-52877` — the Squirrel Hook (865) also latches the tree trunks
-    // (`TileID.Sets.IsATreeTrunk`, `TileID.cs:487`) and the cactus (323).
+    // `:53790` — the Squirrel Hook (865) also latches the tree trunks
+    // (`TileID.Sets.IsATreeTrunk`, `TileID.cs:161`) and the cactus (323).
     #[test]
     fn dw_2_4_the_squirrel_hook_latches_a_trunk_the_hook_refuses() {
         let mut w = ground();
@@ -971,14 +977,14 @@ mod tests {
         );
         let mut squirrel = hook(SQUIRREL_HOOK, 40.0 * 16.0, 62.0 * 16.0);
         squirrel.vel = Vec2::new(0.0, 1.0);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         assert!(
             ai_hook(&mut squirrel, &w, pc, false, true, None, &[]).attached.is_some(),
             "the Squirrel Hook latches it"
         );
     }
 
-    // `:52844-52858` — the attached re-validation: the tile's removal or
+    // `:53756-53777` — the attached re-validation: the tile's removal or
     // unsolidifying sends the hook back to Retract; an absent tile never
     // latches in the first place.
     #[test]
@@ -988,8 +994,8 @@ mod tests {
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         h.vel = Vec2::new(0.0, 1.0);
         let pc = player(40.0 * 16.0, 80.0 * 16.0);
-        // The initial latch is the local owner's (`Projectile.cs:52708`); the
-        // attached re-validation below is not owner-gated (`:52852`).
+        // The initial latch is the local owner's (`Projectile.cs:53620`); the
+        // attached re-validation below is not owner-gated (`:53764`).
         assert!(ai_hook(&mut h, &w, pc, false, true, None, &[]).attached.is_some());
         // Break the tile.
         let i = w.index(40, 62);
@@ -1003,7 +1009,7 @@ mod tests {
         assert!(ai_hook(&mut far, &w, pc, false, false, None, &[]).attached.is_none());
     }
 
-    // `:52594-52596` the hard cap and `:52572-52574` the owner-death kill.
+    // `:53498-53501` the hard cap and `:53468-53472` the owner-death kill.
     #[test]
     fn dw_2_6_the_range_cap_and_the_owner_death_kill_the_hook() {
         let w = ground();
@@ -1025,7 +1031,51 @@ mod tests {
         assert!(ai_hook(&mut live, &w, player(10.0, 0.0), true, false, None, &[]).dead, "a dead owner kills");
     }
 
-    // The rotation (`:52576-52581`) — the Squirrel Hook's steering reads it, so
+    // `:53498-53501` — the C# `Kill()` is void: after the >2500 px cap the rest
+    // of the AI still runs on the dead slot (the 256 re-aim, the 652 frame
+    // tick, the Fly distance flip), and only then does the tick end.
+    #[test]
+    fn dw_2_9_the_range_cap_kills_but_the_tick_continues() {
+        let w = ground();
+        // A Hook past 2500 px still flips Fly → Retract on its 300 px row.
+        let mut h = hook(HOOK, 0.0, 0.0);
+        let pc = player(2600.0, 0.0);
+        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        assert!(t.dead, ">2500 px kills the hook");
+        assert_eq!(h.ai[0], 1.0, "the Fly distance check still ran after Kill()");
+        // The Skeletron Hand's +3.9250002 re-aim (`:53502-53505`) runs too.
+        let mut hand = hook(SKELETRON_HAND, 0.0, 0.0);
+        let t = ai_hook(&mut hand, &w, player(2600.0, 0.0), false, false, None, &[]);
+        assert!(t.dead);
+        let expect = 0.0f32.atan2(2600.0) + 3.9250002;
+        assert!((hand.rot - expect).abs() < 1e-5, "the 256 re-aim ran: {}", hand.rot);
+        // The Static Hook's frame counter (`:53517-53524`) advances on the
+        // killed tick as well.
+        let mut st = hook(STATIC_HOOK, 0.0, 0.0);
+        let t = ai_hook(&mut st, &w, player(2600.0, 0.0), false, false, None, &[]);
+        assert!(t.dead);
+        assert_eq!(st.frame_counter, 1, "the 652 frame counter advanced");
+    }
+
+    // `:53756` — the attached arm is guarded by `ai[0] == 2f`; any other state
+    // value is a no-op (the old `_` arm re-validated the tile as if attached).
+    #[test]
+    fn dw_2_10_an_unknown_state_is_a_no_op() {
+        let w = ground();
+        let mut h = hook(HOOK, 40.0 * 16.0, 60.0 * 16.0);
+        h.ai[0] = 3.0;
+        h.vel = Vec2::new(1.0, 0.0);
+        let before = h.pos;
+        let pc = player(40.0 * 16.0, 60.0 * 16.0 - 100.0);
+        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        assert!(!t.dead);
+        assert_eq!(h.ai[0], 3.0, "the unknown state is left alone");
+        assert!(t.attached.is_none(), "no attached re-validation");
+        // The plain UpdatePosition integration still runs.
+        assert!(h.pos.x > before.x, "position integrates: {:?}", h.pos);
+    }
+
+    // The rotation (`:53478-53484`) — the Squirrel Hook's steering reads it, so
     // it snaps to a quarter turn while attached and does not while flying.
     #[test]
     fn dw_2_8_the_squirrel_rotation_snaps_only_while_attached() {
@@ -1041,7 +1091,7 @@ mod tests {
         att.pos = Vec2::ZERO;
         ai_hook(&mut att, &w, pc, false, false, None, &[]);
         assert!(snapped(att.rot), "attached snaps to a quarter turn");
-        // `:52600-52603` — 256's rotation is `atan2(dy,dx) + 3.9250002f` (the
+        // `:53502-53505` — 256's rotation is `atan2(dy,dx) + 3.9250002f` (the
         // source's own offset, applied after the cap).
         let mut hand = hook(SKELETRON_HAND, 0.0, 0.0);
         ai_hook(&mut hand, &w, pc, false, false, None, &[]);
@@ -1051,7 +1101,7 @@ mod tests {
 
     // The end-of-phase state is behaviourally green: a hook spawned through the
     // pool flies, latches, and the attached center drives the pull
-    // (`GrappleMovement`, `Player.cs:22757-22856`). This is the bridge the
+    // (`GrappleMovement`, `Player.cs:22926-23025`). This is the bridge the
     // multi-hook phase replaces.
     #[test]
     fn dw_2_7_a_pool_spawned_hook_flies_latches_and_drives_the_pull() {
@@ -1089,7 +1139,7 @@ mod tests {
         }
         let c = latched.expect("the hook latches");
         // The pull vector points at the attached center and is capped at 11 —
-        // read through `grapple_pull` (`GetGrapplingForces`, `:22757-22856`).
+        // read through `grapple_pull` (`GetGrapplingForces`, `:22926-23025`).
         let pull = grapple_pull(&[(HOOK, c, 0.0)], center, Vec2::ZERO).expect("a pull");
         assert!((pull.vel.length() - 11.0).abs() < 1e-3, "the pull is capped at 11");
         assert!(pull.vel.dot(c - center) > 0.0, "the pull points at the hook");
@@ -1129,7 +1179,7 @@ mod hook_multi_tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
     }
 
-    // `Player.cs:6399` — the gate reads the IN-FLIGHT count (`ai[0] != 2`), so
+    // `Player.cs:6385-6386` — the gate reads the IN-FLIGHT count (`ai[0] != 2`), so
     // 8 hooks still flying refuse the 9th shot; 8 latched ones do not.
     #[test]
     fn dw_3_1_the_web_slinger_gate_counts_in_flight_hooks() {
@@ -1156,7 +1206,7 @@ mod hook_multi_tests {
         assert!(fire_allowed(flight, attached, WEB_SLINGER_HOOK), "the gate opens");
     }
 
-    // `Player.cs:6425-6456` — the Lunar cycle walks 646→647→648→649→646 by the
+    // `Player.cs:6417-6446` — the Lunar cycle walks 646→647→648→649→646 by the
     // highest-`timeLeft` in-flight kind; `num6 = 4` allows four.
     #[test]
     fn dw_3_2_the_lunar_cycle_and_the_static_caps() {
@@ -1196,7 +1246,7 @@ mod hook_multi_tests {
         assert_eq!(sp.hook_counts(0).1, 1, "one stays latched (num14 = 1)");
     }
 
-    // `Player.cs:6353-6357` — the Fish Hook's two tables disagree (`num6 = 3`,
+    // `Player.cs:6353-6354` — the Fish Hook's two tables disagree (`num6 = 3`,
     // `num14 = 2`): three may fly, two may latch, the third latch recycles.
     #[test]
     fn dw_3_3_the_fish_hooks_disagreeing_tables() {
@@ -1218,7 +1268,7 @@ mod hook_multi_tests {
         assert_eq!(a, 2, "num14 = 2 keeps two latched (saw {f}/{a})");
     }
 
-    // `Player.cs:6420-6424` — the Dual Hook's colour swap, and the asymmetry the
+    // `Player.cs:6407-6416` — the Dual Hook's colour swap, and the asymmetry the
     // source carries: only 73 is special-cased, so 74 keeps the default budget.
     #[test]
     fn dw_3_7_the_dual_hook_colour_and_its_asymmetry() {
@@ -1271,7 +1321,7 @@ mod hook_multi_tests {
         assert_eq!(n, 2, "the count follows the live set");
     }
 
-    // `Player.cs:22613-22740`: the pull averages every registered hook and the
+    // `Player.cs:22780-22907`: the pull averages every registered hook and the
     // cap comes from `grappling[0]`'s type — a mixed pair uses the first's.
     #[test]
     fn dw_4_3_the_pull_averages_them_and_caps_on_the_first() {
@@ -1292,7 +1342,7 @@ mod hook_multi_tests {
         assert!(grapple_pull(&[], Vec2::ZERO, Vec2::ZERO).is_none());
     }
 
-    // `RemoveAllGrapplingHooks` (`Player.cs:33562-33566`): the jump-off kills
+    // `RemoveAllGrapplingHooks` (`Player.cs:33882-33886`): the jump-off kills
     // this owner's aiStyle-7 slots and nothing else.
     #[test]
     fn dw_3_6_the_remove_all_kills_only_the_owners_hooks() {
@@ -1320,14 +1370,14 @@ mod hook_multi_tests {
 mod hook_steering_tests {
     use super::*;
 
-    // `:22803-22812` — the Squirrel Hook's rotation anchors the average 28 px
+    // `:22977-22987` — the Squirrel Hook's rotation anchors the average 28 px
     // behind it and sets the preferred direction; a zero X keeps the direction.
     #[test]
     fn dw_4_2_the_squirrel_anchor_and_the_anti_gravity_steering() {
-        // 865: the rotation half a turn gives forward = (-1, 0); the anchor sits
-        // 28 px to the right of the hook, and `dir` is -1.
-        // A quarter-turn rotation gives forward = (0.707, 0.707); the anchor
-        // sits 28 px along it, and the direction follows its x.
+        // 865: forward = (rotation - PI/2).ToRotationVector2() — at rot = PI
+        // that is (0, 1) and at rot = PI/2 it is (1, 0). The test's rot = 0.75*PI
+        // gives rotation - PI/2 = PI/4, so forward = (0.707, 0.707): the anchor
+        // sits 28 px behind it and `dir` = sign(forward.x) = +1.
         let rot = std::f32::consts::PI * 0.75;
         let pull = grapple_pull(
             &[(865, Vec2::new(40.0, 0.0), rot)],
@@ -1339,7 +1389,7 @@ mod hook_steering_tests {
         assert_eq!(pull.dir, Some(1), "the direction follows the forward x");
     }
 
-    // `:22777-22788` — the AntiGravity Hook adds the held control direction
+    // `:22942-22958` — the AntiGravity Hook adds the held control direction
     // (scaled by 100) to the hook→player vector and then 200 px along its
     // normalized result; a NaN falls back to -UnitY.
     #[test]
@@ -1359,7 +1409,7 @@ mod hook_steering_tests {
         assert!((pull.vel.length() - 11.0).abs() < 1e-3);
     }
 
-    // `:22789-22802` — the Static Hook's slack: along the hook→player line,
+    // `:22959-22976` — the Static Hook's slack: along the hook→player line,
     // scaled by 6, and zeroed when it fights the hook and the line is 600+ px.
     #[test]
     fn dw_4_2_the_static_slack_zeroes_when_it_fights() {
@@ -1401,6 +1451,26 @@ mod hook_steering_tests {
         .expect("a pull");
         assert!(near.vel.x > 0.0, "the slack keeps a positive pull");
     }
+
+    // `:22939-22976` — the running sum adds the hook center first and the 652
+    // correction `0f - vector3.X + value.X * num5` as its own add: the C#
+    // association is `(prev + center) + extra`, not `prev + (center + extra)`.
+    // At a 2^24-scale center the two orders differ by several ulps.
+    #[test]
+    fn dw_4_2_the_static_hook_sum_is_associated_like_the_csharp() {
+        let center = Vec2::new(16_777_216.0, 16_777_216.0);
+        let pc = Vec2::new(0.5, 0.5);
+        let stick = Vec2::new(1.0, 0.0);
+        let pull = grapple_pull(&[(652, center, 0.0)], pc, stick).expect("a pull");
+        // sum = (0 + center) + (-line + value*slack) = (3, 3) exactly, so the
+        // pull is (3, 3) - (0.5, 0.5) = (2.5, 2.5); the old
+        // `center + (pc - center + value*slack)` grouping gave (3, 3).
+        assert!(
+            (pull.vel - Vec2::new(2.5, 2.5)).length() < 1e-3,
+            "the C# sum association: {:?}",
+            pull.vel
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1428,7 +1498,7 @@ mod crack_tests {
         p
     }
 
-    /// `:52586-52595` — 1/16 of the local player's hook ticks break the
+    /// `:53487-53497` — 1/16 of the local player's hook ticks break the
     /// cracked-brick tile under its center, and the roll is deterministic on the
     /// documented stream. The gate is off for a non-local owner.
     #[test]
@@ -1478,7 +1548,7 @@ mod crack_tests {
         assert_eq!(seed2, pristine, "the gated roll never drew");
     }
 
-    /// `:22845-22847` — no registered hook carries the caller's velocity through
+    /// `:22989-22994` — no registered hook carries the caller's velocity through
     /// rather than pulling.
     #[test]
     fn dw_4_5_no_hooks_carries_the_velocity() {
@@ -1488,11 +1558,11 @@ mod crack_tests {
     /// The four corrected constants, pinned against the cited lines.
     #[test]
     fn dw_4_1_the_four_corrected_constants() {
-        // `:52646-52665` — 256 SkeletronHand 425 (the source's own row, previously
+        // `:53550-53569` — 256 SkeletronHand 425 (the source's own row, previously
         // inherited as the 300 default) and 935 QueenSlimeHook 500.
         assert_eq!(hook_spec(256).max_distance, 425.0);
         assert_eq!(hook_spec(935).max_distance, 500.0);
-        // `:22832-22851` — the Thorn Hook 487's cap 12 and the Lunar four's 16.
+        // `:23002-23024` — the Thorn Hook 487's cap 12 and the Lunar four's 16.
         assert_eq!(hook_spec(487).pull_speed, 12.0);
         for k in 646..=649 {
             assert_eq!(hook_spec(k).pull_speed, 16.0, "Lunar {k}");
@@ -1528,7 +1598,7 @@ mod i39_census_tests {
     }
 
     /// `Tile.nactive()` (`Tile.cs:240-247`) — an ACTUATED solid tile is not
-    /// latchable: `can_latch` refuses it (`Projectile.cs:52870`).
+    /// latchable: `can_latch` refuses it (`Projectile.cs:53782`).
     #[test]
     fn i39_an_actuated_tile_is_not_latchable() {
         let mut w = ground();
@@ -1540,7 +1610,7 @@ mod i39_census_tests {
         assert!(!can_latch(HOOK, &w, 40, 62, &[]), "actuated solid refuses");
     }
 
-    /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) — the blacklist's 3x3
+    /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — the blacklist's 3x3
     /// adds the NON-solid cells. A hook in the open air (default inactive tiles)
     /// blacklists that air; the solid ground row stays latchable. The port's
     /// `World::tile` yields a default tile in bounds (the C# null arm is
@@ -1559,7 +1629,7 @@ mod i39_census_tests {
         assert!(!on_ground.contains(&(41, 121)), "the solid ground row stays latchable");
     }
 
-    /// `:52577` — the rotation uses the source's literal `1.57f`, NOT pi/2.
+    /// `:53478` — the rotation uses the source's literal `1.57f`, NOT pi/2.
     #[test]
     fn i39_the_rotation_constant_is_1_57() {
         let w = ground();
@@ -1569,7 +1639,7 @@ mod i39_census_tests {
         assert!((h.rot - (-1.57)).abs() < 1e-6, "rot = atan2 - 1.57: {}", h.rot);
     }
 
-    /// `:52578-52582` — the Squirrel snap is C# `Math.Round` (banker's): a
+    /// `:53479-53484` — the Squirrel snap is C# `Math.Round` (banker's): a
     /// half-quarter-turn rounds to EVEN, not away from zero. The player at
     /// (100,100) gives atan2 = π/4, so rot = π/4 − 1.57 ≈ −0.7846 and
     /// rot/(π/2) ≈ −0.4995 → rounds to 0 (the snap zeroes the rotation).
@@ -1582,7 +1652,7 @@ mod i39_census_tests {
         h.ai[0] = 2.0;
         h.pos = Vec2::ZERO;
         ai_hook(&mut h, &w, pc, false, false, None, &[]);
-        // The snap is C# `Math.Round` (`:52578-52582`), i.e. banker's: at
+        // The snap is C# `Math.Round` (`:53479-53484`), i.e. banker's: at
         // (100,100) the quotient is −0.4995, which rounds to 0 and zeroes rot.
         // Assert the concrete value rather than re-running `round_bankers`.
         assert_eq!(h.rot, 0.0, "the snap zeroes this rotation");
@@ -1593,7 +1663,7 @@ mod i39_census_tests {
         assert_eq!(tr_core::damage::round_bankers(1.5), 2);
     }
 
-    /// `:52600-52603` — the Skeletron Hand (256) rotation is `atan2 + 3.9250002f`.
+    /// `:53502-53505` — the Skeletron Hand (256) rotation is `atan2 + 3.9250002f`.
     #[test]
     fn i39_the_skeletron_hand_rotation_offset() {
         let w = ground();
@@ -1604,7 +1674,7 @@ mod i39_census_tests {
         assert!((h.rot - expect).abs() < 1e-5, "the +3.9250002 offset: {}", h.rot);
     }
 
-    /// `:52615-52622` — the Static Hook (652) steps its frame every 7 ticks,
+    /// `:53517-53524` — the Static Hook (652) steps its frame every 7 ticks,
     /// modulo `projFrames[652]` (= 6). RNG-free.
     #[test]
     fn i39_the_static_hook_frame_advances_every_7() {
@@ -1625,7 +1695,7 @@ mod i39_census_tests {
         assert_eq!(h.frame, 0, "the frame wraps modulo 6");
     }
 
-    /// `:52646-52785` — the latch scan runs on the SAME tick the distance flips
+    /// `:53550-53697` — the latch scan runs on the SAME tick the distance flips
     /// Fly→Retract (the source does not re-gate on the state). A hook just past
     /// its range that overlaps a latchable tile attaches immediately.
     #[test]
@@ -1636,13 +1706,13 @@ mod i39_census_tests {
         // tile at (40,62): the distance flips ai[0]→1, but the scan still latches.
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         let pc = Vec2::new(40.0 * 16.0, 62.0 * 16.0 - 301.0);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the flip tick still scans and latches");
         assert_eq!(h.ai[0], 2.0);
     }
 
-    /// `:52852` — the attached re-validation reads `CanTileBeLatchedOnTo` with
+    /// `:53764` — the attached re-validation reads `CanTileBeLatchedOnTo` with
     /// NO blacklist: a blacklisted tile the hook already sits on stays attached.
     #[test]
     fn i39_the_attached_revalidation_ignores_the_blacklist() {
@@ -1658,7 +1728,7 @@ mod i39_census_tests {
         assert_eq!(h.ai[0], 2.0);
     }
 
-    /// `:22852-22855` — the pull cap has NO epsilon: at a tiny non-zero distance
+    /// `:23021-23024` — the pull cap has NO epsilon: at a tiny non-zero distance
     /// the factor is 1 (dist <= pull_speed), so the velocity is the raw vector.
     #[test]
     fn i39_the_pull_cap_has_no_epsilon() {
@@ -1669,7 +1739,7 @@ mod i39_census_tests {
         assert!((p.vel.x - 0.0005).abs() < 1e-7);
     }
 
-    /// `:52648` — the Track Hook (403) has NO distance row: its Fly state never
+    /// `:53550` — the Track Hook (403) has NO distance row: its Fly state never
     /// retracts on distance (it latches the rail it spawns on).
     #[test]
     fn i39_the_track_hook_has_no_distance_cap() {
@@ -1683,7 +1753,7 @@ mod i39_census_tests {
         assert_eq!(h.ai[0], 0.0, "the Track Hook never distance-retracts");
     }
 
-    /// `:52757` — the latch queues the case-0 dig cue (`PlaySound(0, i*16, j*16)`)
+    /// `:53669` — the latch queues the case-0 dig cue (`PlaySound(0, i*16, j*16)`)
     /// on the slot's `wants_sound` intent (the pool drains it on UpdateProjectiles).
     #[test]
     fn i39_the_latch_queues_the_dig_cue() {
@@ -1691,7 +1761,7 @@ mod i39_census_tests {
         put(&mut w, 40, 62, 1);
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         let pc = Vec2::new(40.0 * 16.0, 62.0 * 16.0 - 100.0);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some());
         let (id, _style, x, y, _pitch, _vol) = h.wants_sound.expect("the dig cue");
@@ -1699,7 +1769,7 @@ mod i39_census_tests {
         assert_eq!((x, y), (40.0 * 16.0, 62.0 * 16.0), "at the tile origin");
     }
 
-    /// W3-i39 retry — `Utils.cs:1809`: `ToTileCoordinates` is `(int)vec >> 4`
+    /// W3-i39 retry — `Utils.cs:1893`: `ToTileCoordinates` is `(int)vec >> 4`
     /// (int truncation then arithmetic shift, NO clamp). The scan bounds clamp
     /// the UPPER to `maxTiles` (not `maxTiles-1`), so the last in-bounds column
     /// is still scanned. A hook near the right edge latches the edge column.
@@ -1715,13 +1785,13 @@ mod i39_census_tests {
         // the exclusive loop stop at 198 and miss the edge tile.
         let mut h = hook(HOOK, 199.0 * 16.0 + 8.0, 62.0 * 16.0 + 8.0);
         let pc = Vec2::new(199.0 * 16.0 + 8.0, 62.0 * 16.0 + 8.0 - 100.0);
-        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        // The tile-attach body is the local owner's (`Projectile.cs:53620`).
         let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the edge column latches");
         assert_eq!(h.ai[0], 2.0);
     }
 
-    /// W3-i39 retry — `tile_coord` matches `ToTileCoordinates` (`Utils.cs:1809`):
+    /// W3-i39 retry — `tile_coord` matches `ToTileCoordinates` (`Utils.cs:1893`):
     /// `(int)vec >> 4`. For a negative coordinate the int truncates toward zero
     /// then the arithmetic shift floors — e.g. -1 → 0 >> 4 = -1 (not 0).
     #[test]
