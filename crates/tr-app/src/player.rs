@@ -3012,8 +3012,8 @@ pub struct Player {
     /// Storm strike gate. The OnHit arm sets 10; `Player.Update`
     /// (`:24622-24624`) decrements it per tick while positive.
     pub titanium_storm_cooldown: i32,
-    /// `Player.insanityShadowCooldown` (`Player.cs:1180-ish`): the Bone Helm
-    /// (5100) hallucination timer. `SpawnHallucination` (`:14049-14077`)
+    /// `Player.insanityShadowCooldown` (`Player.cs:1092`): the Bone Helm
+    /// (5100) hallucination timer. `SpawnHallucination` (`:14136-14164`)
     /// decrements it (clamped 0..100), bails while positive, then re-rolls
     /// `Main.rand.Next(20, 101)`. NOT cleared by `ResetEffects`. F4-15.
     pub insanity_shadow_cooldown: i32,
@@ -11357,11 +11357,13 @@ impl Player {
     /// `Player.RotatedRelativePoint(pos)` (`Player.cs:4212-4239`) with the
     /// default arguments - the full-rotation pivot every held-item anchor and
     /// the minion home spot ride. The pose arms (`:4228-4237`) add the stored
-    /// sleeping/sitting offsets after the rotation: the sleep base offset is
-    /// the `SetOffsetbyBed` table mirror to the facing plus the `-2 *
-    /// direction` rows (the `render/entities.rs` interpretation of
-    /// `GetSleepingOffsetInfo`), the sitting pair is the already-mirrored
-    /// `seat_pos_offset` + the `seatAdjustment` drop.
+    /// sleeping/sitting offsets after the rotation: the sleep offset is
+    /// `visualOffsetOfBedBase * Directions` (`PlayerSleepingHelper.cs:33-43`)
+    /// — the `SetOffsetbyBed` table with the X half mirrored to the facing —
+    /// plus `(0, sleepingIndex * gravDir * -4)` (the SP port keeps `gravDir`
+    /// 1 and `sleepingIndex` 0, zero, matching `render/entities.rs`); the
+    /// sitting pair is the already-mirrored `seat_pos_offset` + the
+    /// `seatAdjustment` drop.
     pub fn rotated_relative_point(&self, pos: Vec2, push_from_origin_hack: i32) -> Vec2 {
         let num = if self.sleeping { 0.0 } else { self.full_rotation };
         // `base.Bottom + (0, gfxOffY)`.
@@ -11373,12 +11375,15 @@ impl Player {
             Vec2::new(0.0, -num2) + Vec2::new(0.0, num2).rotate(Vec2::from_angle(num));
         let mut p = pos + Vec2::new(0.0, self.gfx_off_y);
         p = vector + (p - vector).rotate(Vec2::from_angle(num)) + vector2;
-        // `:4228-4231` - `sleeping.GetSleepingOffsetInfo`: the `-2 * direction`
-        // row plus the `visualOffsetOfBedBase` (X mirrored to the facing).
+        // `:4228-4231` - `sleeping.GetSleepingOffsetInfo`
+        // (`PlayerSleepingHelper.cs:33-43`): `visualOffsetOfBedBase * Directions`
+        // (the X half mirrored to the facing) plus `(0, sleepingIndex * gravDir *
+        // -4)`, which is zero in the single-player port (`render/entities.rs`
+        // `sleeping_pos_offset`). No `-2 * direction` term exists in the C#.
         if self.sleeping {
             let off = crate::render::player_layers::bed_visual_offset(self.sleeping_style);
             let dir = self.facing as f32;
-            p += Vec2::new(dir * (-2.0 + off[0]), off[1]);
+            p += Vec2::new(dir * off[0], off[1]);
         }
         // `:4233-4236` - `sitting.GetSittingOffsetInfo`: `posOffset` (already
         // facing-mirrored by `sit_down`) + `(0, seatAdjustment)`.
@@ -11475,14 +11480,25 @@ impl Player {
 
 
 
-    /// `Player.GrantArmorBenefits` (`Player.cs:13189-14134`), called from
-    /// `UpdateEquips`' armor loop (`:13002-13013`). F4-7 moved this fold out
+    /// `Player.GrantArmorBenefits` (`Player.cs:13189-14038`), called per slot
+    /// from `UpdateEquips`' armor loop (`:13002-13013`): the per-slot
+    /// `if (effectiveArmor.accessory) GrantPrefixBenefits(effectiveArmor)`
+    /// (`:13007-13010`) runs BEFORE `GrantArmorBenefits(effectiveArmor)`
+    /// (`:13011`), and the Bone Helm 5100 row
+    /// (`if (armorPiece.type == 5100) SpawnHallucination(armorPiece);`,
+    /// `:13331-13334`) fires inside this loop. F4-7 moved this fold out
     /// of the `ResetEffects` block: the C# runs `UpdateEquips` (`:25814`)
     /// AFTER `UpdateBuffs` (`:25747`), so per-piece `statDefense`/damage/
     /// moveSpeed land after the Sunflower (146) `moveSpeed *= 1.1` arm and do
     /// not inherit its multiplier. F4-14/F4-15 add the four missing grant
     /// rows (Flower/Fairy Boots, Moon Lord Legs, Djinn's Curse, Floating Tube).
-    fn grant_armor_benefits(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    fn grant_armor_benefits(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        projectiles: Option<&mut ProjectilePool>,
+        npcs: &[Npc],
+    ) {
         // `GrantArmorBenefits` (' armor/accessory rows, `Player.cs:13207`):
         // every equipped wearable's `Item.defense` — the three armor slots AND
         // the seven functional accessory slots (Shackle +1, Cobalt Shield +1,
@@ -11523,9 +11539,13 @@ impl Player {
             if !can_grant {
                 continue;
             }
-            if let Some(def) = crate::registry::get(kind) {
-                self.stat_defense += def.defense as i32;
+            // `Player.cs:13007-13010`: `if (effectiveArmor.accessory)
+            // GrantPrefixBenefits(effectiveArmor);` — interleaved per slot
+            // BEFORE that slot's `GrantArmorBenefits` (`:13011`).
+            if def.accessory {
+                crate::prefix::grant_prefix_benefits(effective.prefix, self);
             }
+            self.stat_defense += def.defense as i32;
             // `GrantArmorBenefits`' `shieldSlot > 0` row (`Player.cs:13209-
             // 13212`): any equipped shield arms `hasRaisableShield`. The
             // registry carries the data (`ItemDef.shield_slot`, filled from
@@ -11571,7 +11591,7 @@ impl Player {
                 self.night_vision = true;
             }
             // The piece's own damage/crit/speed row (`GrantArmorBenefits`'
-            // `switch (armorPiece.type)`, `Player.cs:13213-14041`).
+            // `switch (armorPiece.type)`, `Player.cs:13213-14037`).
             if let Some(piece) = tr_core::armor_sets::armor_stats(kind) {
                 self.melee_damage += piece.melee_damage;
                 self.ranged_damage += piece.ranged_damage;
@@ -11612,6 +11632,15 @@ impl Player {
             // 5591-5593 (the Lava Angler set) each +5 fishing skill.
             if matches!(kind, 2367 | 2368 | 2369 | 5591 | 5592 | 5593) {
                 self.fishing_skill += 5;
+            }
+            // `GrantArmorBenefits`' Bone Helm 5100 row (`Player.cs:13331-13334`):
+            // `if (armorPiece.type == 5100) SpawnHallucination(armorPiece);` —
+            // inside the per-slot loop (after the gates and the piece rows), so
+            // its RNG draw interleaves with the flower-boots rows of the slots.
+            if kind == 5100 {
+                if let Some(pool) = projectiles.as_deref_mut() {
+                    self.spawn_hallucination(pool, npcs, world, rng);
+                }
             }
             // W4-c46 — `GrantArmorBenefits`' Diving Helmet row
             // (`Player.cs:13335-13338`): the head piece 268 arms
@@ -11825,34 +11854,35 @@ impl Player {
         );
     }
 
-    fn update_equips(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-        // F4-7 — `GrantArmorBenefits` at its C# `UpdateEquips` slot (`:12919-
-        // 12930`), after `UpdateBuffs` and before the functional accessory
-        // pass + movement.
-        self.grant_armor_benefits(world, rng);
-        // `Player.cs:12894-12897` (`UpdateEquips` head): a held Trident (277)
+    fn update_equips(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        projectiles: Option<&mut ProjectilePool>,
+        npcs: &[Npc],
+    ) {
+        // F4-7 — `GrantArmorBenefits` at its C# `UpdateEquips` slot: the
+        // `for (int k = 0; k < 10; k++)` armor loop (`Player.cs:13002-13013`,
+        // per-slot `GrantPrefixBenefits` + `GrantArmorBenefits`), after
+        // `UpdateBuffs` and before the functional accessory pass + movement.
+        self.grant_armor_benefits(world, rng, projectiles, npcs);
+        // `Player.cs:12977-12980` (`UpdateEquips` head): a held Trident (277)
         // sets `trident` unless a cart mount is active; the wet dispatch reads
-        // it (`:28192`) and `ResetEffects` cleared it (`:18421`).
+        // it (`:28402`) and `ResetEffects` cleared it (`:18522`).
         if self.held_item_kind == 277
             && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()))
         {
             self.trident = true;
         }
+        // `Player.cs:13029-13035`: the separate functional pass over 3..9 for
+        // EVERY unlocked slot — the C# calls `ApplyEquipFunctional(m,
+        // GetEffectiveArmor(m))` with no `accessory`/kind filter; the helper
+        // early-returns only on `expertOnly && !expertMode` (`:14463-14466`).
         for m in 3..10 {
             if !self.is_item_slot_unlocked_and_usable(m) {
                 continue;
             }
-            // `Player.cs:13009`/`:13033`: both the prefix grant and
-            // `ApplyEquipFunctional` read `GetEffectiveArmor(m)`.
-            let (effective, _) = self.get_effective_armor(m);
-            let kind = effective.kind;
-            if kind == 0 {
-                continue;
-            }
-            if !crate::registry::get(kind).is_some_and(|d| d.accessory) {
-                continue;
-            }
-            crate::prefix::grant_prefix_benefits(effective.prefix, self);
+            let kind = self.get_effective_armor(m).0.kind;
             // W4-c14 doc-sweep - `ApplyEquipFunctional`'s visible-boot half
             // (`Player.cs:14471-14473`): `UpdateBootVisualEffects` runs only
             // when the slot is NOT hidden (the helper is called in
@@ -11886,7 +11916,7 @@ impl Player {
         // slots 13..20): `ApplyEquipVanity(n, GetEffectiveArmor(n))`'s
         // counterweight row (`:14309-14312`): a social 3309-3314 maps to
         // `vanityCounterWeight = 556 + type - 3309` — the spawn lane's
-        // visual override (`Counterweight` `:12402-12405`). Draw-free;
+        // visual override (`Counterweight` `:12477-12481`). Draw-free;
         // the loop's other rows (info accs / shaders ...) are unported
         // families. The C# `type >= 3309 && currentItem.type <= 3314` reads
         // the same field twice — kept as one range test. The item read is
@@ -11900,18 +11930,19 @@ impl Player {
                 self.vanity_counter_weight = 556 + kind as i32 - 3309;
         }
         }
-        // `UpdateEquips`' luck tail (`Player.cs:13050-13069`, W4-e26): the
+        // `UpdateEquips`' luck tail (`Player.cs:13136-13155`, W4-e26): the
         // five flags in the C#'s order — clover +0.03, wilted clover −0.1,
         // raven feather −0.1, horseshoe +0.05, lucky coin +0.05 — each ONCE
         // (`Main.myPlayer`-only in the C# — the port's single player; two
         // carriers of one family still add once). The flags are boolean
         // ORs, so the f32 adds run in the source order for bit-identical
         // accumulation.
-        // `RefreshInfoAccsFromItemType` (`Player.cs:12722-12734`): the
+        // `RefreshInfoAccsFromItemType` (`Player.cs:12806-12816`): the
         // carried-inventory scan arms the three clover/feather flags the
-        // tail reads (`ResetEffects` cleared them at `:18762-18766`). The
+        // tail reads (`ResetEffects` cleared them at `:18863-18867`). The
         // world-sim fills `carried_kinds` with the live inventory + coin +
-        // ammo kinds (`world_sim/player.rs`, `:12900-12914`).
+        // ammo kinds (`world_sim/player.rs`; the C# scan is
+        // `Player.cs:12983-12997`).
         for &kind in &self.carried_kinds {
             match kind {
                 5574 => self.has_luck_lucky_clover = true,
@@ -11921,16 +11952,16 @@ impl Player {
             }
         }
         if self.has_luck_lucky_clover {
-            self.luck_state.equipment_based_luck_bonus += 0.03; // `:13050-13053`
+            self.luck_state.equipment_based_luck_bonus += 0.03; // `:13136-13139`
         }
         if self.has_luck_wilted_clover {
-            self.luck_state.equipment_based_luck_bonus -= 0.1; // `:13054-13057`
+            self.luck_state.equipment_based_luck_bonus -= 0.1; // `:13140-13143`
         }
         if self.has_luck_raven_feather {
-            self.luck_state.equipment_based_luck_bonus -= 0.1; // `:13058-13061`
+            self.luck_state.equipment_based_luck_bonus -= 0.1; // `:13144-13147`
         }
         if self.has_luck_lucky_horseshoe {
-            self.luck_state.equipment_based_luck_bonus += 0.05; // `:13062-13065`
+            self.luck_state.equipment_based_luck_bonus += 0.05; // `:13148-13151`
         }
         // W4-c14 doc-sweep - `UpdateEquips`' vanity-accessory loop
         // (`Player.cs:13095-13101` -> `ApplyEquipVanity` `:14286-14333` ->
@@ -11953,10 +11984,11 @@ impl Player {
             }
             self.update_boot_visual_effects(kind);
         }
-        // W4-c14 doc-sweep - `Player.cs:13165-13177`: the Red's Leggings 668
+        // W4-c14 doc-sweep - `Player.cs:13167-13177`: the Red's Leggings 668
         // in the leg armour slot (2) OR its vanity slot (12) sets the visual
         // rocket tier 6 (the bee-costume rocket cue, Item24 cadence 15). Both
-        // checks read `GetEffectiveArmor` (`:13174`: `num5 = 2`, `slot2 = 12`).
+        // checks read `GetEffectiveArmor` (`:13174`, `num5 = 2` at `:13167`,
+        // `slot2 = 10 + num5` at `:13168`).
         // This runs AFTER the accessory loops, so it wins like the C#.
         if self.get_effective_armor(2).0.kind == 668
             || self.get_effective_armor(12).0.kind == 668
@@ -12012,15 +12044,15 @@ impl Player {
                 self.voice_override = voice;
             }
         }
-        // `UpdateEquips`' luck tail (`Player.cs:13066-13069`): ONE +0.05
+        // `UpdateEquips`' luck tail (`Player.cs:13152-13155`): ONE +0.05
         // `equipmentBasedLuckBonus` add when `hasLuck_LuckyCoin` (the flag
         // the Lucky Coin family arms — 855/3034/3035; two rings still add
         // 0.05 once). The clover/horseshoe/raven-feather adds above are the
-        // `:13050-13065` siblings.
+        // `:13136-13151` siblings.
         if self.has_lucky_coin {
-            self.luck_state.equipment_based_luck_bonus += 0.05; // `:13066-13069`
+            self.luck_state.equipment_based_luck_bonus += 0.05; // `:13152-13155`
         }
-        // `UpdateEquips`' held-Bouncing-Shield row (`Player.cs:13075-13078`):
+        // `UpdateEquips`' held-Bouncing-Shield row (`Player.cs:13161-13164`):
         // `HeldItem.type == 4760 && ownedProjectileCounts[866] < 1` arms
         // `hasRaisableShield` — the shield in hand IS raisable until its
         // thrown projectile is live. `held_item_kind` is the pre-tick
@@ -12031,23 +12063,23 @@ impl Player {
         {
             self.has_raisable_shield = true;
         }
-        // `Player.UpdateEquips`' tail (`Player.cs:13097-13100`):
+        // `Player.UpdateEquips`' tail (`Player.cs:13183-13186`):
         // `mount.UpdateAfterEquips(this)` — the Velociraptor's selective-fly
-        // permission (`Mount.cs:2989-2997`, the empress-brooch refill reads
+        // permission (`Mount.cs:2995-3009`, the empress-brooch refill reads
         // `empressBrooch` + `wingTimeMax`) and the Rat's wall-slide grants
-        // (`:2998-3033`).
+        // (`:3010-3046`).
         if self.mount.is_active() {
             self.mount.update_selective_flight(
                 self.wings_logic,
                 self.empress_brooch,
                 self.wing_time_max,
             );
-            // `:3002-3003` — the Rat (55) grants a spiked-boot level and
+            // `:3014-3015` — the Rat (55) grants a spiked-boot level and
             // centres the full rotation on the (shrunk) body.
             if self.mount.kind() == 55 {
                 self.spiked_boots += 1;
                 self.full_rotation_origin = (self.width / 2.0, self.height / 2.0);
-                // `:3004-3033` — the slide-direction rotation lerp. The
+                // `:3016-3045` — the slide-direction rotation lerp. The
                 // port's `slide_dir` rides the slope collision's writes.
                 let half_pi = std::f32::consts::FRAC_PI_2;
                 if self.slide_dir >= 1 {
@@ -12073,9 +12105,9 @@ impl Player {
         }
     }
 
-    /// `Player.CancelAllBootRunVisualEffects` (`Player.cs:36664-36671`):
+    /// `Player.CancelAllBootRunVisualEffects` (`Player.cs:37003-37010`):
     /// the five run-trail flags clear together; the granting boot re-sets
-    /// its own below it (`UpdateBootVisualEffects`, `:36704-36751`).
+    /// its own below it (`UpdateBootVisualEffects`, `:37043-37090`).
     fn cancel_boot_run_visuals(&mut self) {
         self.sail_dash = false;
         self.cold_dash = false;
@@ -12134,9 +12166,9 @@ impl Player {
 
     /// W4-e10 — `Item.voiceSlot` for the voice-override accessories
     /// (`Item.cs`'s `DefaultToVoiceOverrideAccessory` callers): the Whoopie
-    /// Cushion 215 → 19 (`:4049`), the Cowbell 5484 → 5 (`:43216`), the
-    /// Chicken Feet 5485 → 6 (`:43220`), the animal voices 5499-5509 →
-    /// `7 + type - 5499` (`:43362`) and the Fairy 5534 → 18 (`:43618`).
+    /// Cushion 215 → 19 (`:3624`), the Cowbell 5484 → 5 (`:36562`), the
+    /// Chicken Feet 5485 → 6 (`:36566`), the animal voices 5499-5509 →
+    /// `7 + type - 5499` (`:36686`) and the Fairy 5534 → 18 (`:36900`).
     fn voice_slot_of(kind: u16) -> Option<i32> {
         match kind {
             215 => Some(19),
@@ -12160,7 +12192,7 @@ impl Player {
         if let Some(tier) = Self::boot_visual_tier(kind) {
             self.vanity_rocket_boots = tier;
         }
-        // `:37045-37088` — the cancel rows: 54, 405/898, 4874, 1862, 5000,
+        // `:37045-37089` — the cancel rows: 54, 405/898, 4874, 1862, 5000,
         // 3200/3990, 1579, 4055, 3993. Rust Boots 128 sets its tier only.
         if matches!(
             kind,
@@ -12204,7 +12236,7 @@ impl Player {
         // 1301/3015) are deleted from the match below, so nothing grants
         // twice. The family kinds are disjoint from every remaining arm
         // (the C# rows are independent per-type `if`s, `Player.cs:14461-
-        // 16080`), so claiming them before the match is order-identical.
+        // 16079`), so claiming them before the match is order-identical.
         if crate::accessory_combat::apply_combat_accessory(kind, self) {
             return;
         }
@@ -12544,19 +12576,25 @@ impl Player {
                 self.extra_fall += 10;
                 self.spiked_boots += 2;
             }
-            // The Fairy Boots (`:14418-14421`): the Spectre row (6f + tier 2).
+            // The Fairy Boots (`Player.cs:14511-14514`): the Spectre row
+            // (`accRunSpeed = 6f; rocketBoots = (vanityRocketBoots = 2);`).
             3993 => {
                 self.acc_run_speed = 6.0;
                 self.rocket_boots = 2;
+                self.vanity_rocket_boots = 2; // `:14513` (`rocketBoots = (vanityRocketBoots = 2)`)
             }
-            // The Sand Boots (`:14422-14425`): 6f plus the desert-run flag
+            // The Sand Boots (`Player.cs:14515-14518`): 6f plus the desert-run flag
             // (the sand-floor 1.75x rides the floor-modifier chain).
             4055 => {
                 self.acc_run_speed = 6.0;
                 self.desert_boots = true;
             }
-            // The Rocket Boots (`:15021-15024` - `rocketBoots = 1`).
-            128 => self.rocket_boots = 1,
+            // The Rocket Boots (`Player.cs:15121-15124` -
+            // `rocketBoots = (vanityRocketBoots = 1)`).
+            128 => {
+                self.rocket_boots = 1;
+                self.vanity_rocket_boots = 1; // `:15123` (`rocketBoots = (vanityRocketBoots = 1)`)
+            }
             // W4-c46 — the Flipper (`Player.cs:15101-15104`): `accFlipper`.
             187 => self.acc_flipper = true,
             // W4-c46 — the Diving Gear family (`:15198-15202` 394,
@@ -12579,19 +12617,21 @@ impl Player {
             // (The dedup union `3994 | 3995` arm that used to sit here was
             // unreachable — the exact `3994`/`3995` arms above match first —
             // so it was deleted as behaviour-neutral.)
-            // The Spectre Boots (`:15219-15223` - tier 2).
+            // The Spectre Boots (`Player.cs:15320-15324` - tier 2).
             405 => {
                 self.acc_run_speed = 6.0;
                 self.rocket_boots = 2;
+                self.vanity_rocket_boots = 2; // `:15323` (`rocketBoots = (vanityRocketBoots = 2)`)
             }
-            // The Lightning Boots (`:15376-15380` - tier 2, 6.75 speed,
+            // The Lightning Boots (`Player.cs:15478-15483` - tier 2, 6.75 speed,
             // +8% move).
             898 => {
                 self.acc_run_speed = 6.75;
                 self.rocket_boots = 2;
+                self.vanity_rocket_boots = 2; // `:15481` (`rocketBoots = (vanityRocketBoots = 2)`)
                 self.move_speed += 0.08;
             }
-            // The Frostspark Boots (`:15382-15388` - tier 3 and the ice
+            // The Frostspark Boots (`Player.cs:15484-15490` - tier 3 and the ice
             // skates).
             1862 => {
                 self.acc_run_speed = 6.75;
@@ -12600,7 +12640,7 @@ impl Player {
                 self.move_speed += 0.08;
                 self.ice_skate = true;
             }
-            // The Terraspark Boots (`:15390-15396` - tier 4).
+            // The Terraspark Boots (`Player.cs:15491-15497` - tier 4).
             5000 => {
                 self.acc_run_speed = 6.75;
                 self.rocket_boots = 4;
@@ -12614,7 +12654,7 @@ impl Player {
                 self.lava_max += 420;
                 self.lava_rose = true;
             }
-            // The Hellfire Treads (`:15397-15401` - tier 5, 6f).
+            // The Hellfire Treads (`Player.cs:15498-15502` - tier 5, 6f).
             4874 => {
                 self.acc_run_speed = 6.0;
                 self.rocket_boots = 5;
@@ -15816,21 +15856,17 @@ impl Player {
         self.beetle_offense = false;
         self.set_solar = false;
         self.accessory_life_regen = 0;
-        // F4-15 (a08-p26-2) - `GrantArmorBenefits`' Bone Helm 5100 row
-        // (`:13245-13248`): `SpawnHallucination(item)` fires INSIDE the
-        // armor-slot loop, i.e. BEFORE the functional accessory pass and its
-        // counterweight rolls. It needs the NPC roster + the pool, so it runs
-        // here, immediately before `update_equips` (which heads with
-        // `grant_armor_benefits`, then the slots 3..10 functional loop) to
-        // keep that draw order.
-        if self.equipped[..10].contains(&5100) {
-            if let Some(pool) = projectiles.as_deref_mut() {
-                self.spawn_hallucination(pool, npcs, world, rng);
-            }
-        }
-        // `UpdateEquips`' second loop (`Player.cs:12946-12952`): the functional
+        // F4-15 (a08-p26-2) / c1270 - `GrantArmorBenefits`' Bone Helm 5100 row
+        // (`Player.cs:13331-13334`): `if (armorPiece.type == 5100)
+        // SpawnHallucination(armorPiece);` fires INSIDE the per-slot armor loop
+        // (`UpdateEquips` `:13002-13013`), gated by the effective-armor,
+        // unlocked/usable, expert-only and `CanItemGrantBenefits` checks and
+        // interleaved with the earlier slots' flower-boots RNG. It now runs
+        // inside `grant_armor_benefits` (reached through `update_equips` below)
+        // with the pool + NPC roster threaded in.
+        // `UpdateEquips`' second loop (`Player.cs:13029-13035`): the functional
         // accessory pass over the slots 3..10, gated per slot - the seam below.
-        self.update_equips(world, rng);
+        self.update_equips(world, rng, projectiles.as_deref_mut(), npcs);
         // a08-ad01-4 — `Player.cs:13029-13035`: the C# writes the
         // `BUFF_IMMUNITY_ROWS` rows inside `ApplyEquipFunctional`, whose only
         // entry is this `for (m = 3; m < 10; m++) if
@@ -35161,7 +35197,7 @@ mod tests {
         // (the sim's `UpdateProjectileCaches` seam supplies it).
         p.has_raisable_shield = false;
         p.owned_projectile_counts[866] = 1;
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert!(!p.has_raisable_shield, "the thrown shield is out");
         // The clear re-folds without any source.
         p.held_item_kind = 0;
@@ -39166,21 +39202,21 @@ mod tests {
         // The functional equip rows set both tiers equal.
         let mut p = Player::spawn(&w);
         p.equipped[3] = 128; // Rocket Boots -> tier 1
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(p.rocket_boots, 1);
         assert_eq!(p.vanity_rocket_boots, 1, "the equip row sets both equal");
         p.equipped[3] = 4874; // Hellfire Treads -> tier 5
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(p.vanity_rocket_boots, 5);
         // The Red's Leggings 668 (leg slot 2) sets tier 6 AFTER the loops.
         p.equipped[2] = 668;
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(p.vanity_rocket_boots, 6, "the bee-costume tier 6");
         assert_eq!(p.rocket_boots, 5, "the gameplay tier is untouched");
         // The social slot (13) re-derives the visual tier (no hide gate).
         let mut p = Player::spawn(&w);
         p.equipped[13] = 1862; // Frostspark in the vanity slot -> tier 3
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(p.vanity_rocket_boots, 3, "the vanity pass re-derives");
         assert_eq!(p.rocket_boots, 0, "no functional grant from the social slot");
         // The cue reads the VANITY tier: the Red's Leggings 668 sets tier 6
@@ -39227,13 +39263,13 @@ mod tests {
         p.vy = 0.0;
         p.misc_counter = 0;
         p.hide_visible_accessory[3] = true;
-        p.update_equips(&w, &mut rng);
+        p.update_equips(&w, &mut rng, None, &[]);
         assert!(
             p.take_flame_waders().is_empty(),
             "hidden functional boots: no flames (:15275)"
         );
         p.hide_visible_accessory[3] = false;
-        p.update_equips(&w, &mut rng);
+        p.update_equips(&w, &mut rng, None, &[]);
         assert!(
             !p.take_flame_waders().is_empty(),
             "visible functional boots: flames (:15277)"
@@ -39244,7 +39280,7 @@ mod tests {
         q.vx = 2.0;
         q.vy = 0.0;
         q.misc_counter = 0;
-        q.update_equips(&w, &mut rng);
+        q.update_equips(&w, &mut rng, None, &[]);
         assert!(
             !q.take_flame_waders().is_empty(),
             "vanity 4822 queues flames (:14320)"
@@ -39254,7 +39290,7 @@ mod tests {
         r.vx = 2.0;
         r.vy = 0.0;
         r.misc_counter = 0;
-        r.update_equips(&w, &mut rng);
+        r.update_equips(&w, &mut rng, None, &[]);
         assert!(
             !r.take_flame_waders().is_empty(),
             "vanity 4874 queues flames (:14320)"
@@ -42160,14 +42196,14 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.equipped[3] = 3366;
         let mut rng = DodgeRng::with_rolls(&[0]);
-        p.update_equips(&w, &mut rng);
+        p.update_equips(&w, &mut rng, None, &[]);
         assert_eq!(p.counter_weight, 1079);
         assert_eq!(rng.draws, vec![(0, 7)], "ONE draw on the pink arm");
         // The colour arm: Next(7) = 1, Next(6) = 3 → 559, two draws.
         let mut p2 = Player::spawn(&w);
         p2.equipped[3] = 5541;
         let mut rng2 = DodgeRng::with_rolls(&[1, 3]);
-        p2.update_equips(&w, &mut rng2);
+        p2.update_equips(&w, &mut rng2, None, &[]);
         assert_eq!(p2.counter_weight, 559);
         assert_eq!(rng2.draws, vec![(0, 7), (0, 6)], "the C# operand order");
         assert!(p2.yoyo_glove && p2.yoyo_string && p2.magic_string, "5541 grants all");
@@ -42177,7 +42213,7 @@ mod tests {
         p3.equipped[3] = 3366;
         p3.equipped[4] = 5541;
         let mut rng3 = DodgeRng::with_rolls(&[0]);
-        p3.update_equips(&w, &mut rng3);
+        p3.update_equips(&w, &mut rng3, None, &[]);
         assert_eq!(p3.counter_weight, 1079);
         assert_eq!(rng3.draws, vec![(0, 7)], "the second bag skips the roll");
         assert!(p3.magic_string, "the second bag still grants magicString");
@@ -42195,19 +42231,19 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.equipped[3] = 5547;
         let mut rng = DodgeRng::with_rolls(&[]);
-        p.update_equips(&w, &mut rng);
+        p.update_equips(&w, &mut rng, None, &[]);
         assert_eq!(p.counter_weight, 1079, "the Strung Counterweight pin");
         assert!(rng.draws.is_empty(), "the pin draws nothing");
         assert!(!p.yoyo_glove, "5547 is no glove");
         // The Red Counterweight 3313 → 560.
         let mut p2 = Player::spawn(&w);
         p2.equipped[3] = 3313;
-        p2.update_equips(&w, &mut DodgeRng::with_rolls(&[]));
+        p2.update_equips(&w, &mut DodgeRng::with_rolls(&[]), None, &[]);
         assert_eq!(p2.counter_weight, 560);
         // The glove alone.
         let mut p3 = Player::spawn(&w);
         p3.equipped[3] = 3334;
-        p3.update_equips(&w, &mut DodgeRng::with_rolls(&[]));
+        p3.update_equips(&w, &mut DodgeRng::with_rolls(&[]), None, &[]);
         assert!(p3.yoyo_glove);
         assert_eq!(p3.counter_weight, 0, "the glove rolls no kind");
         assert!(!p3.yoyo_string, "the glove grants no string");
@@ -42215,7 +42251,7 @@ mod tests {
         let mut p4 = Player::spawn(&w);
         p4.equipped[3] = 5547;
         p4.equipped[13] = 3310;
-        p4.update_equips(&w, &mut DodgeRng::with_rolls(&[]));
+        p4.update_equips(&w, &mut DodgeRng::with_rolls(&[]), None, &[]);
         assert_eq!(p4.counter_weight, 1079);
         assert_eq!(p4.vanity_counter_weight, 557, "the vanity override");
     }
@@ -42235,12 +42271,12 @@ mod tests {
         // worn wings (1866, slot 22) re-derive the budget from the slot.
         assert!(p.set_mount(54, false));
         p.equipped[4] = 1866;
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         let budget = p.wing_time_max;
         assert!(budget > 0, "the worn wings set the budget");
         p.mount.reset_flight_time(0.0, budget);
         p.mount.flight();
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(p.mount.fly_time(), budget, "the brooch refills the raptor");
         // Unequipped: the flag clears and the refill stops (the wing slot
         // still holds the budget; only the brooch flag went away). The tail
@@ -42250,7 +42286,7 @@ mod tests {
         assert!(!p.empress_brooch);
         p.mount.reset_flight_time(0.0, p.wing_time_max);
         p.mount.flight();
-        p.update_equips(&w, &mut tr_core::UnifiedRandom::default());
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
         assert_eq!(
             p.mount.fly_time(),
             p.wing_time_max - 1,
@@ -49756,6 +49792,192 @@ mod audit3_f342_tests {
             } else {
                 assert_eq!(p.performing_jump, None, "Cloud is cleared (:36994)");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod audit3_f512_tests {
+    use super::tests::ground_world;
+    use super::*;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    /// c1265 — `Player.RotatedRelativePoint`'s sleeping arm
+    /// (`Player.cs:4228-4231`) adds `sleeping.GetSleepingOffsetInfo`
+    /// (`PlayerSleepingHelper.cs:33-43`): `visualOffsetOfBedBase * Directions`
+    /// (X mirrored to the facing) + `(0, sleepingIndex * gravDir * -4)`
+    /// (zero in the SP port). There is NO `-2 * direction` term.
+    #[test]
+    fn audit3_c1265_rotated_relative_point_sleeping_offset_mirrors_bed_table_only() {
+        let w = ground_world();
+        let run = |sleeping: bool, facing: i32, style: u32| {
+            let mut p = Player::spawn(&w);
+            p.x = 100.0;
+            p.y = 200.0;
+            p.facing = facing;
+            p.sleeping = sleeping;
+            p.sleeping_style = style;
+            p.full_rotation = 0.0;
+            p.rotated_relative_point(Vec2::new(150.0, 180.0), 0)
+        };
+        let base_r = run(false, 1, 0);
+        let sleep_r = run(true, 1, 0); // style 0 default row (-9, 1)
+        let d = sleep_r - base_r;
+        assert!(
+            (d.x + 9.0).abs() < 1e-4 && (d.y - 1.0).abs() < 1e-4,
+            "facing 1 adds the bed row (-9, 1), not (-11, 1): {d:?}"
+        );
+        let base_l = run(false, -1, 0);
+        let sleep_l = run(true, -1, 0);
+        let dl = sleep_l - base_l;
+        assert!(
+            (dl.x - 9.0).abs() < 1e-4 && (dl.y - 1.0).abs() < 1e-4,
+            "facing -1 mirrors X only: {dl:?}"
+        );
+        // A styled bed takes its own `SetOffsetbyBed` row (style 8 -> (-11, 1)).
+        let styled_base = run(false, 1, 8);
+        let styled = run(true, 1, 8);
+        let ds = styled - styled_base;
+        assert!(
+            (ds.x + 11.0).abs() < 1e-4 && (ds.y - 1.0).abs() < 1e-4,
+            "style 8 adds (-11, 1): {ds:?}"
+        );
+    }
+
+    /// c1267/c1272 — `Player.UpdateEquips` (`Player.cs:13002-13013`,
+    /// `:13029-13035`): the armor loop runs per-slot `GrantPrefixBenefits`
+    /// (when accessory) then `GrantArmorBenefits` for slots 0..9, and only
+    /// THEN the separate `ApplyEquipFunctional` pass over 3..9. The old port
+    /// ran every armor benefit first and interleaved prefix+functional per
+    /// slot, changing the f32 accumulation order.
+    #[test]
+    fn audit3_c1267_prefix_runs_in_the_armor_loop_before_the_functional_pass() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.move_speed = 0.0;
+        // Slot 3: Lightning Boots 898 (functional `moveSpeed += 0.08f`) with
+        // prefix 74 (`moveSpeed += 0.02f`); slot 4: Ancient Chisel 4056 with
+        // prefix 74 (`moveSpeed += 0.02f`).
+        p.equipped[3] = 898;
+        p.equipped_prefix[3] = 74;
+        p.equipped[4] = 4056;
+        p.equipped_prefix[4] = 74;
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
+        // C# order: prefix slot3, prefix slot4 (armor loop), then functional
+        // slot3 898. The old interleaved order summed 0.02 + 0.08 + 0.02.
+        let expected = 0.0_f32 + 0.02 + 0.02 + 0.08;
+        assert_eq!(
+            p.move_speed, expected,
+            "prefixes accumulate in the armor loop before the functional add"
+        );
+        assert_ne!(
+            p.move_speed,
+            0.0_f32 + 0.02 + 0.08 + 0.02,
+            "the old interleaved f32 order is a different value"
+        );
+        assert_eq!(p.acc_run_speed, 6.75, "898 functional still runs");
+        assert_eq!(p.rocket_boots, 2);
+        assert_eq!(p.vanity_rocket_boots, 2, "898 sets both tiers (:15481)");
+        assert!(p.chisel_speed, "4056 functional granted");
+    }
+
+    /// c1272 — `Player.UpdateEquips` (`Player.cs:13029-13035`) calls
+    /// `ApplyEquipFunctional(m, GetEffectiveArmor(m))` for every unlocked slot
+    /// with NO `item.accessory` check. 6170 (Timer Crit) is non-accessory in
+    /// the item table, so `CanItemGrantBenefits` skips its armor row but the
+    /// functional switch (`case 6170: accTimerCrit = true;`, `:14590-14592`)
+    /// still runs when it sits in an accessory slot.
+    #[test]
+    fn audit3_c1272_functional_pass_runs_for_non_accessory_items() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(
+            !crate::registry::get(6170).is_some_and(|d| d.accessory),
+            "6170 is non-accessory in the item table"
+        );
+        p.equipped[3] = 6170;
+        p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
+        assert!(p.acc_timer_crit, "ApplyEquipFunctional is unconditional (:13033)");
+    }
+
+    struct RecRng {
+        ranges: Vec<(i32, i32)>,
+    }
+    impl tr_core::loot::DropRng for RecRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    /// c1270 — the Bone Helm 5100 `SpawnHallucination` row sits INSIDE
+    /// `GrantArmorBenefits`' per-slot loop (`Player.cs:13331-13334`, under the
+    /// `:13002-13013` gates): a flower-boots row on an earlier slot draws its
+    /// RNG first, and a 5100 in a slot that fails `CanItemGrantBenefits`
+    /// (head slot 0, no `headSlot`) never fires.
+    #[test]
+    fn audit3_c1270_hallucination_fires_inside_the_gated_armor_slot_loop() {
+        // Slot 3 Flower Boots 3017 draws for its grass flower; slot 4 Bone
+        // Helm 5100 draws for the hallucination cooldown — in slot order.
+        let mut w = ground_world();
+        let idx = w.index(10, 60);
+        w.tiles[idx] = Tile {
+            kind: 2,
+            ..Default::default()
+        };
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 160.0;
+        p.y = 60.0 * 16.0 - p.height;
+        p.vx = 2.0;
+        p.vy = 0.0;
+        p.misc_counter = 0;
+        p.equipped[3] = 3017;
+        p.equipped[4] = 5100;
+        p.pending_flower_placements.clear();
+        let mut pool = ProjectilePool::new();
+        let mut rng = RecRng { ranges: Vec::new() };
+        p.update_equips(&w, &mut rng, Some(&mut pool), &[]);
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 22), (20, 101)],
+            "flower boots slot 3 draws before the Bone Helm slot 4 hallucination"
+        );
+
+        // The raw head-slot 5100 is NOT an accessory grant (CanItemGrantBenefits
+        // slot 0 checks headSlot > -1; 5100 has headSlot -1): no call, no draw.
+        let w = ground_world();
+        let mut q = Player::spawn(&w);
+        q.equipped[0] = 5100;
+        q.insanity_shadow_cooldown = 0;
+        let mut pool_q = ProjectilePool::new();
+        let mut rng_q = RecRng { ranges: Vec::new() };
+        q.update_equips(&w, &mut rng_q, Some(&mut pool_q), &[]);
+        assert!(rng_q.ranges.is_empty(), "gated out at slot 0 — no draw");
+        assert_eq!(q.insanity_shadow_cooldown, 0, "SpawnHallucination never ran");
+    }
+
+    /// c1279 — `rocketBoots = (vanityRocketBoots = N)` in the item branches
+    /// (`Player.cs:14513` 3993, `:15123` 128, `:15323` 405, `:15481` 898):
+    /// the vanity tier is written alongside the gameplay tier even when the
+    /// functional slot is hidden (`hideVisibleAccessory` only skips the
+    /// `UpdateBootVisualEffects` head, `:14471-14473`).
+    #[test]
+    fn audit3_c1279_hidden_boot_rows_set_vanity_rocket_boots() {
+        let w = ground_world();
+        for (kind, tier) in [(128u16, 1i32), (405, 2), (898, 2), (3993, 2)] {
+            let mut p = Player::spawn(&w);
+            p.equipped[3] = kind;
+            p.hide_visible_accessory[3] = true;
+            p.update_equips(&w, &mut tr_core::UnifiedRandom::default(), None, &[]);
+            assert_eq!(p.rocket_boots, tier, "kind {kind} rocketBoots");
+            assert_eq!(
+                p.vanity_rocket_boots, tier,
+                "kind {kind} sets vanityRocketBoots in its item branch"
+            );
         }
     }
 }
