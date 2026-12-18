@@ -215,6 +215,15 @@ fn crim_ids(world: &World) -> (u16, u16) {
 
 // --- the pass ----------------------------------------------------------------
 
+/// `WorldGen.oceanLevel` (`WorldGen.cs:4351`): `(Main.worldSurface +
+/// Main.rockLayer) / 2 + 40`. Reads the genuine `Main.worldSurface`
+/// (`world.world_surface`); the noSurface seed only rebinds the pass-local
+/// `num2` to `Main.rockLayer` (`:13940-13947`) and leaves `Main.worldSurface`
+/// at its `TerrainPass.cs:206-210` value.
+fn ocean_level(world: &World, rock_layer: f64) -> f64 {
+    (world.world_surface + rock_layer) / 2.0 + 40.0
+}
+
 /// `CorruptionAndCrimson` (`WorldGen.cs:13930-14623`). The prologue scans the
 /// jungle/snow extents, then `num10 = maxTilesX * 0.00045` biomes are placed
 /// by the shared centre/band retry; the crimson branch walks `CrimStart` and
@@ -331,19 +340,22 @@ pub(crate) fn corruption_and_crimson_with_desert(
     // `for (int k = 0; (double)k < num10; k++)` — a fractional bound still
     // runs the ceil count.
     let count = num10.ceil() as i32;
-    // D14: vanilla's centre draw `Next(num8, maxTilesX - num8)` throws on
-    // widths where the range is empty (`UnifiedRandom.cs:120-122`) — vanilla
-    // cannot generate these worlds; the port skips deterministically with no
-    // draws.
-    if world.width - num8 <= num8 {
+    // D14: vanilla's centre draw `Next(num8, maxTilesX - num8)` throws only
+    // when `min > max` (`UnifiedRandom.cs:123-126`). `min == max` is valid:
+    // `Next` draws one `Sample()` and returns `min` (`:127-131`), which
+    // `Rng::range` reproduces (`noise.rs` -> `next_range`). Only a strictly
+    // empty range (width < 2 * num8) skips the pass with no draws.
+    if world.width - num8 < num8 {
         return;
     }
     // `WorldGen.heartPos`/`heartCount` (`:11237`, `:86970`) — the pass-local
     // vector is behaviour-equal (D21): the pass is the only producer
     // (`CrimVein`) and consumer (`CrimPlaceHearts`).
     let mut hearts: Vec<(i32, i32)> = Vec::new();
-    // `WorldGen.oceanLevel` (`:4351`): `(worldSurface + rockLayer) / 2 + 40`.
-    let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
+    // `WorldGen.oceanLevel` (`:4351`): `(Main.worldSurface + Main.rockLayer)
+    // / 2 + 40` — `Main.worldSurface`, not the pass-local `num2` that the
+    // noSurface seed rebinds to `Main.rockLayer` (`:13940-13947`).
+    let ocean_level = ocean_level(world, rock_layer);
     if flag {
         // --- the crimson branch (`:14007-14344`); the drunk `flag = true`
         // (`:14002-14006`) runs it even on a corruption-flavoured world ---
@@ -4452,6 +4464,10 @@ mod tests {
                     set_active(world, num36, num37, true);
                     num37 += 1;
                 } else {
+                    // The C# body is empty here (an unprotected tile spins the
+                    // loop forever); the port breaks instead of hanging — the
+                    // state needs an inactive tile on a dungeon wall inside the
+                    // crimson shell, which the band retry keeps 100+ tiles away.
                     break;
                 }
             }
@@ -4621,5 +4637,48 @@ mod tests {
             );
         }
         assert_eq!(impl_rng.0, rep.0, "the final stream state");
+    }
+
+    /// c3267 (a19-053) — D14: `genRand.Next(num8, num8)` is valid in C#
+    /// (`UnifiedRandom.cs:121-133`: one `Sample()` draw, returns `min`); the
+    /// width guard must only skip the strictly empty range (`max < min`).
+    /// A 2000-wide tenth-anniversary world has `num8 = 1000` so
+    /// `maxTilesX - num8 == num8`: the guard lets the pass reach the centre
+    /// draw, whereas the old `<=` returned before drawing anything.
+    #[test]
+    fn d14_width_guard_allows_min_equal_max_centre_draw() {
+        let (mut world, surface, rock) = flat_world(60, 2000, 300);
+        world.seeds = crate::seeds::SeedFlags::from(
+            crate::seeds::SeedFlags::TENTH_ANNIVERSARY,
+        );
+        let seed = 0xD14u64;
+        let mut rng = Rng(seed);
+        corruption_and_crimson(
+            &mut world,
+            &mut rng,
+            surface,
+            surface + 10.0,
+            rock,
+            1900,
+            false,
+        );
+        assert_ne!(
+            rng.0,
+            Rng(seed).0,
+            "the min == max centre draw must run (one Sample per band try)"
+        );
+    }
+
+    /// c3267 (a19-054) — `WorldGen.oceanLevel` (`WorldGen.cs:4351`) reads
+    /// `Main.worldSurface`, NOT the pass-local `num2` that the noSurface seed
+    /// rebinds to `Main.rockLayer` (`:13940-13947`). Under noSurface
+    /// `Main.worldSurface` is 25.0 (`TerrainPass.cs:206-210`).
+    #[test]
+    fn d14_ocean_level_uses_main_world_surface() {
+        let (mut world, _surface, rock) = flat_world(60, 1000, 300);
+        world.world_surface = 25.0;
+        let level = ocean_level(&world, rock);
+        assert_eq!(level, (25.0 + rock) / 2.0 + 40.0);
+        assert_ne!(level, (rock + rock) / 2.0 + 40.0);
     }
 }

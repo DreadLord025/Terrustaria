@@ -82,6 +82,16 @@ impl Rect {
         }
     }
 
+    /// `Rectangle.Intersects` — XNA's strict-edge AABB test: no requirement
+    /// that either rect has non-zero width/height (`value.X < X + Width &&
+    /// X < value.X + value.Width && value.Y < Y + Height && Y < value.Y +
+    /// value.Height`). Distinct from [`Rect::intersect`], which returns
+    /// `Empty` for a zero-area overlap.
+    #[allow(dead_code)] // wired by the living_trees.rs caller follow-up (cross-file)
+    pub fn intersects(a: Rect, b: Rect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
     /// `Rectangle.Inflate(int, int)` — grow by the amount on every side;
     /// XNA clamps a negative resulting width/height to 0.
     pub fn inflate(&self, h: i32, v: i32) -> Rect {
@@ -219,6 +229,17 @@ impl DungeonBounds {
         }
     }
 
+    /// `DungeonBounds.Intersects(Rectangle)` (`:193-200`) — false until a
+    /// hitbox exists, then XNA `Rectangle.Intersects` ([`Rect::intersects`]);
+    /// a zero-width clamped hitbox still intersects a rect it lies inside.
+    #[allow(dead_code)] // wired by the living_trees.rs caller follow-up (cross-file)
+    pub fn intersects(&self, rect: Rect) -> bool {
+        match self.hitbox {
+            Some(h) => Rect::intersects(h, rect),
+            None => false,
+        }
+    }
+
     /// `ContainsWithFluff(int, int, int)` (`:145-157`) — fluff 0 delegates
     /// to `Contains`; otherwise the hitbox is inflated by the fluff.
     pub fn contains_with_fluff(&self, x: i32, y: i32, fluff: i32) -> bool {
@@ -304,5 +325,39 @@ mod tests {
         assert_eq!(Rect::intersect(inflated, clip), clip);
         // Disjoint -> Empty.
         assert_eq!(Rect::intersect(a, b), Rect::EMPTY);
+    }
+
+    /// XNA `Rectangle.Intersects` has no positive-area requirement, so a
+    /// zero-width hitbox strictly inside a rect still overlaps it — the case
+    /// `Rect::intersect(..) != Rect::EMPTY` loses. `DungeonBounds.Intersects`
+    /// delegates to it only once a hitbox exists (`DungeonBounds.cs:193-200`).
+    #[test]
+    fn c3254_xna_intersects_accepts_zero_area_rects() {
+        let outer = Rect::new(100, 200, 50, 50);
+        let zero_w = Rect::new(120, 210, 0, 10);
+        let zero_h = Rect::new(110, 220, 10, 0);
+        assert!(Rect::intersects(outer, zero_w));
+        assert!(Rect::intersects(zero_w, outer));
+        assert!(Rect::intersects(outer, zero_h));
+        // Shared edge is not an overlap (strict `<` on both sides).
+        assert!(!Rect::intersects(outer, Rect::new(150, 200, 10, 10)));
+        // The old Intersect/Empty substitute disagrees on the zero-width case.
+        assert_eq!(Rect::intersect(outer, zero_w), Rect::EMPTY);
+        // A clamped degenerate hitbox (width 0 at the world margin: `Left =
+        // max-10` makes `CalculateHitbox`'s `Right = Left+1` clamp back,
+        // `:190-205`/`:310-322`) still intersects its containing rect.
+        let mut d = DungeonBounds::new(4200, 1200);
+        d.set_left(4190);
+        d.set_right(4190);
+        d.set_top(200);
+        d.set_bottom(300);
+        d.calculate_hitbox();
+        assert_eq!(d.right(), 4190);
+        assert_eq!(d.hitbox().width, 0, "left == max-10 clamp keeps width 0");
+        assert!(d.intersects(Rect::new(4180, 190, 20, 30)));
+        assert!(!d.intersects(Rect::new(4190, 190, 20, 30)), "x=4190 is the right edge");
+        // No hitbox -> false even for an overlapping rect.
+        let none = DungeonBounds::new(4200, 1200);
+        assert!(!none.intersects(outer));
     }
 }
