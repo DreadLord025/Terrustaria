@@ -1610,14 +1610,27 @@ fn angler_quest_chat(app: &mut App, turn_in: bool) -> String {
 /// `Prefix(-1)`), so the overflow carries prefix 0 and draws NO prefix roll
 /// (`Item.cs:49730`); only `Item.NewItem`'s two integer scatter draws fire
 /// (`:49749-49750`).
-fn spawn_gift_overflow(app: &mut App, kind: u16, stack: u32) {
+fn spawn_gift_overflow(app: &mut App, kind: u16, stack: u32, from_global: bool) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
     let (cx, cy) = p.center();
-    let rng = app.rngs.stream(RngKey::UpdatePlayers);
-    let vx = rng.next_range(-30, 31) as f32 * 0.1;
-    let vy = rng.next_range(-40, -15) as f32 * 0.1;
+    let (vx, vy) = {
+        // `Item.NewItem`'s two integer scatter rolls (`:49749-49750`) ride
+        // the caller's `Main.rand`: the Angler turn-in runs under the player
+        // item-use swap (`UpdatePlayers`), while the Dye Trader's
+        // `NPCChatPanel` interaction runs in Draw on the bare global stream
+        // (`Player.cs:57478`).
+        let rng: &mut UnifiedRandom = if from_global {
+            app.rngs.global()
+        } else {
+            app.rngs.stream(RngKey::UpdatePlayers)
+        };
+        (
+            rng.next_range(-30, 31) as f32 * 0.1,
+            rng.next_range(-40, -15) as f32 * 0.1,
+        )
+    };
     app.items.push(ItemDrop::new(kind, stack, 0, cx, cy, vx, vy, 0.0));
 }
 
@@ -1710,7 +1723,7 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
         if pending > 0 {
             // The overflow carries prefix 0 (no roll) — the gift was built
             // through `SetDefaults`, not `Prefix(-1)` (`Player.cs:7176-7180`).
-            spawn_gift_overflow(app, line.item, pending);
+            spawn_gift_overflow(app, line.item, pending, false);
         }
     }
 }
@@ -1753,8 +1766,9 @@ pub(crate) fn dye_trader_turn_in(app: &mut App, dye_trader_idx: usize) -> bool {
     }
     // `:40019` — `Lang.DyeTraderQuestChat(gotDye)` (`Lang.cs:300-304`): a
     // random line from the HasPlant/NoPlant sub-category. The draw rides the
-    // bare global stream (the talk/turn-in handlers run outside every
-    // SwapRandom block, the S1-A-10 contract). `Lang.CreateDialogFilter`'s
+    // same bare global stream as the reward pick above (the talk/turn-in
+    // handlers run outside every SwapRandom block, the S1-A-10 contract —
+    // `NPCChatPanel.Draw` → `Interact()`). `Lang.CreateDialogFilter`'s
     // default `checkConditions: true` (`Lang.cs:422-425`) excludes conditional
     // rows whose gate fails.
     let prefix = if got_dye {
@@ -1770,13 +1784,14 @@ pub(crate) fn dye_trader_turn_in(app: &mut App, dye_trader_idx: usize) -> bool {
     got_dye
 }
 
-/// The dye reward spawn (`Player.GetDyeTraderReward`, `Player.cs:57436-57483`):
+/// The dye reward spawn (`Player.GetDyeTraderReward`, `Player.cs:57436-57504`):
 /// the 14-dye base pool, the hard-mode additions gated on the mech/Plantera/
-/// Martian/Moon Lord latches, ONE `Main.rand.Next(list.Count)` pick, then a
-/// stack-6 `QuickSpawnItem(..., GiftRecieved)` — inventory first, overflow at
-/// the PLAYER's centre (`Player.cs:7187-7200`). The roll rides the
-/// `UpdatePlayers` stream (the turn-in is the player's item-use interaction
-/// under the `Main.cs:17754` swap — the Angler reward's convention).
+/// Martian/Moon Lord latches, ONE `Main.rand.Next(list.Count)` pick
+/// (`:57478`), then a stack-6 `QuickSpawnItem(..., GiftRecieved)` —
+/// inventory first, overflow at the PLAYER's centre (`Player.cs:7187-7200`).
+/// `NPCChatPanel.Draw` → `Interact()` runs in Draw outside every
+/// `SwapRandom` block, so the pick AND the `Item.NewItem` overflow scatter
+/// ride the bare global `Main.rand` (`rngs.global()`), not `UpdatePlayers`.
 fn give_dye_trader_reward(app: &mut App, _dye_trader_idx: usize) {
     // `:56688-56692` — the base list, in the C#'s initializer order.
     let mut list: Vec<u16> = vec![
@@ -1799,19 +1814,17 @@ fn give_dye_trader_reward(app: &mut App, _dye_trader_idx: usize) {
             list.push(3024); // `:56724`
         }
     }
-    // `:56727` — the pick on the turn-in's `UpdatePlayers` stream.
-    let pick = app
-        .rngs
-        .stream(RngKey::UpdatePlayers)
-        .next_max(list.len() as i32) as usize;
+    // `:56727` — the pick on the bare global `Main.rand` (`:57478`), drawn
+    // BEFORE `QuickSpawnItem` and the quest-chat line (`Lang.cs:300-304`).
+    let pick = app.rngs.global().next_max(list.len() as i32) as usize;
     let kind = list[pick];
     // `:56728-56731` — `SetDefaults(num)`, `stack = 6`, the gift spawn. The
     // dyes are non-prefixable (`Item.GetRollablePrefixes` — no dye row), and
     // the overflow spawn draws only the two integer scatter rolls on the
-    // same `UpdatePlayers` stream.
+    // same global stream.
     let pending = app.fill_pickup(kind, 0, 6);
     if pending > 0 {
-        spawn_gift_overflow(app, kind, pending);
+        spawn_gift_overflow(app, kind, pending, true);
     }
 }
 
@@ -8945,6 +8958,64 @@ fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> boo
     }
 }
 
+/// `NPC.CheckActive`'s `flag2` deactivation rule (`NPC.cs:78857-78950`): an
+/// unexpired NPC (`timeLeft > 0`) with no active player inside its
+/// `sWidth*2.1 x sHeight*2.1` active-range rectangle and not a boss / switch
+/// keep-alive kind is deactivated (`if (!flag2 && Main.netMode != 1)
+/// active = false;`, `:78947-78950`). The port's `Npc::tick_despawn`
+/// (`npc.rs:6411-6531`) computes the same flag and discards it (`let _ =
+/// keep_alive;`), so this caller-side pass in the sim's CheckActive loop
+/// completes the branch by zeroing the timer (the retain's
+/// `despawn_expired()` cull). The float rectangle tests mirror
+/// `tick_despawn`'s own (the C# truncates the rectangle origin to int).
+fn active_range_flag2(
+    n: &Npc,
+    players: Option<&[(f32, f32, f32, f32)]>,
+    day_time: bool,
+) -> bool {
+    let type_id = crate::npc::wire_net_id(n.kind) as i32;
+    let (cx, cy) = n.center();
+    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
+    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
+    let active_left = cx - active_range_x;
+    let active_top = cy - active_range_y;
+    let active_right = cx + active_range_x;
+    let active_bottom = cy + active_range_y;
+    let mut flag2 = false;
+    if let Some(players) = players {
+        for &(px, py, pw, ph) in players {
+            // `:77911-77914` - `rectangle.Intersects(player.Hitbox)`.
+            if px + pw > active_left
+                && px < active_right
+                && py + ph > active_top
+                && py < active_bottom
+            {
+                flag2 = true;
+            }
+            // `:77939-77942` - `if (this.boss) flag2 = true;`.
+            if n.boss {
+                flag2 = true;
+            }
+            // `:77943-77980` - the switch keep-alive set.
+            match type_id {
+                7 | 10 | 13 | 35 | 36 | 39 | 87 | 127..=131 | 392..=394 | 491 | 492 => {
+                    flag2 = true;
+                }
+                399 => {
+                    flag2 = true;
+                }
+                583..=585 => {
+                    if !day_time && n.ai[2] == 0.0 {
+                        flag2 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    flag2
+}
+
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // F-08: `Main.UpdateWorld_SpawnNPCs` (`Main.cs:18041`) runs
     // BEFORE `UpdateWorld_NPCs` (`:18049`). The ambient spawn now opens
@@ -12488,8 +12559,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .iter()
         .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 548);
     let day_time = app.world.day_time;
+    let net_mode = crate::bug_net::app_net_mode(app);
     for n in app.npcs.iter_mut() {
         n.tick_despawn(Some(&player_hitboxes), found_134, found_548, day_time);
+        // `NPC.cs:78942-78950`: `timeLeft--; if (timeLeft <= 0) flag2 =
+        // false; if (!flag2 && Main.netMode != 1) active = false;`. The
+        // inner `tick_despawn` discards its keep-alive flag, so the sim
+        // completes the unexpired-window case here (the retain below drops
+        // the zeroed timer as `despawn_expired()`).
+        if net_mode != 1 && n.despawn_timer > 0 {
+            let type_id = crate::npc::wire_net_id(n.kind) as i32;
+            let early_return = (type_id == 690 && n.ai[0] == 0.0)
+                || n.kind.is_town_npc_like()
+                || n.doesnt_despawn_to_inactivity(found_134, found_548)
+                || type_id == 668;
+            if !early_return && !active_range_flag2(n, Some(&player_hitboxes), day_time) {
+                n.despawn_timer = 0;
+            }
+        }
     }
     // I5-6 — `NPC.CheckActive`'s deactivate block (`NPC.cs:77991-78004`)
     // is the ONLY `CacheEnemy` call site (`:78002`): a carrier that times
@@ -13092,6 +13179,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // halves; each gore lane gates only its dust on `dust_lane_owns`, so
         // one C# statement keeps one draw.
         death_hit_effect_dispatch(app, npc, hit_head);
+        // `NPC.HitEffect`'s type-398 arm (`NPC.cs:83720-83723`): the core's
+        // death ride (`AI_077`, `:41906-41911` — `life = 0; HitEffect(0, 1337.0);
+        // checkDead();`) draws `Main.rand.Next(100)` for `ThrowPieces` here,
+        // BEFORE `checkDead`/`NPCLoot`'s loot rolls on the UpdateNPCs stream.
+        if npc.kind == NpcKind::MoonLordCore
+            && !npc.moon_despawn_kill
+            && !npc.wants_moon_parts_clear
+        {
+            let (cx, cy) = npc.center();
+            let seed = app.rngs.stream(RngKey::UpdateNpcs).next_max(100);
+            app.scene_state.throw_pieces([cx, cy], seed);
+        }
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
         // faithful case-4 path (S1-E-21 wave C): the volume arms + the
@@ -14486,6 +14585,29 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             cursed_flames.push(shot);
         }
     }
+    // `NPC.GetAttackDamage_ForProjectiles(22f, 17.6f)` (`NPC.cs:22928`):
+    // `(int)Utils.Remap(NPC.difficulty, Classic 1, Expert 2, 22, 17.6)` —
+    // the difficulty is `Main.Difficulty` (`Main.cs:2702-2727`), the same
+    // creative-override / GameMode / For-the-Worthy expression as the
+    // Destroyer family's (`:5384-5405`).
+    let difficulty = app
+        .game_mode_difficulty_override
+        .unwrap_or(match app.world.game_mode {
+            1 => 2.0,
+            2 => 3.0,
+            _ => 1.0,
+        })
+        + if app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            1.0
+        } else {
+            0.0
+        };
+    let cursed_flame_damage =
+        crate::npc_ai_style37::attack_damage_for_projectiles(difficulty, 22.0, 17.6);
     for shot in cursed_flames {
         // The C#'s `NewProjectile` stores the passed centre point as the
         // projectile centre (`Projectile.cs:10876-10877`); the port's
@@ -14496,7 +14618,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             crate::projectile::CURSED_FLAME,
             Vec2::new(sx, sy),
             Vec2::new(shot.vx, shot.vy),
-            22,
+            cursed_flame_damage,
             0.0,
             300,
             0.0,
@@ -14603,21 +14725,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 _ => continue,
             };
             let (w, h) = kind.size();
-            // `NewNPC` sets no direction — the ctor default
-            // `Entity.direction = 1` (`Entity.cs:20`) rides; the port's
-            // `Npc::new` facing argument carries it (`spriteDirection`
-            // stays the ctor's -1, `NPC.cs:6515`). `Start` is the C#'s
-            // slot-search start (`GetAvailableNPCSlot`, `:80796`) — the
-            // port's compacting pool appends instead (the established
-            // spawn convention); `ai0` rides the request.
+            // `NPC.NewNPC` leaves the fresh `NPC()` ctor's `direction = 0;
+            // oldDirection = 0` (`NPC.cs:8390-8394`) — no SetDefaults arm
+            // writes direction — so the port's `facing` argument carries 0
+            // (`spriteDirection` stays the ctor's -1, `NPC.cs:6515`).
+            // `NewNPC` also stamps `timeLeft = (int)(activeTime * 1.25)`
+            // = 937 (`NPC.cs:81751`, `activeTime = 750` `:95186`).
+            // `Start` is the C#'s slot-search start (`GetAvailableNPCSlot`,
+            // `:80796`) — the port's compacting pool appends instead (the
+            // established spawn convention); `ai0` rides the request.
             let mut child = Npc::new(
                 kind,
                 req.x as f32 - w * 0.5,
                 req.y as f32 - h,
-                1,
+                0,
                 0.0,
             );
             child.hp = child.max_hp;
+            child.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             child.ai[0] = req.ai0;
             if let Some(vx) = req.vx {
                 // `Main.npc[num345].velocity.X = direction * 8`
@@ -14651,19 +14776,33 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     }
 
     // The probe's escape resolve (`AI()`'s aiStyle-80 phase-2 arm,
-    // `NPC.cs:36594-36599`: `Main.StartInvasion(4); active = false;`) —
-    // the invasion starts and the probe leaves (no loot either way; the
-    // vanilla registers no drops for the probe). The qualifying-player
-    // count is 1 (the single-player port).
+    // `NPC.cs:36998-37009`: `Main.StartInvasion(4); active = false;`) —
+    // the invasion starts only when at least one active player has
+    // `statLifeMax >= 200` (`Main.StartInvasion`, `Main.cs:66264-66283`);
+    // the probe leaves even when the qualifying count is zero (no loot
+    // either way; the vanilla registers no drops for the probe).
     if app
         .npcs
         .iter()
         .any(|n| n.hp > 0 && n.kind == NpcKind::MartianProbe && n.wants_martian_invasion)
     {
+        // `Main.StartInvasion`'s scan (`Main.cs:66264-66271`): the local
+        // player's `statLifeMax` is the port's `life_max_base`; a peer's
+        // synced `max_hp` is the only life cap the snapshot carries.
+        let qualifying_players = i32::from(
+            app.player
+                .as_ref()
+                .is_some_and(|p| p.life_max_base >= 200),
+        ) + app
+            .remote_players
+            .values()
+            .filter(|p| p.max_hp >= 200)
+            .count() as i32;
         // `NPC.AI` runs inside `UpdateNPCs` (`Main.cs:18047-18049`), so the
         // type-4 body's side roll (absent — type 4 telegraphs from spawn)
-        // rides that stream.
-        start_invasion_in(app, 1, 4, Some(RngKey::UpdateNpcs));
+        // rides that stream. A zero qualifying count returns before any draw
+        // (`start_invasion`, `:948`).
+        start_invasion_in(app, qualifying_players, 4, Some(RngKey::UpdateNpcs));
         app.npcs
             .retain(|n| !(n.kind == NpcKind::MartianProbe && n.wants_martian_invasion));
     }
@@ -14671,8 +14810,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // The aiStyle-75 riders' carrier spawn (`NPC.cs:35508-35514` /
     // `:35525-35531` — the 390's 391 Scutlix and the 416's 415 Drakomire):
     // the module's `spawn_carrier` request carries the truncated centre;
-    // `NewNPC` places `Bottom = (X, Y)` (`NPC.cs:81749`) and seeds
-    // `timeLeft = activeTime * 1.25` (`:80772`, 750). The C# writes
+    // `NewNPC` places `Bottom = (X, Y)` (`NPC.cs:81749`), leaves direction 0
+    // (`NPC.cs:8390-8394`) and seeds `timeLeft = (int)(activeTime * 1.25)`
+    // = 937 (`:81751`, `activeTime = 750` `:95186`). The C# writes
     // `ai[0] = NewNPC(...)` synchronously and rides the SAME tick; the
     // port allocates after the tick (the module's documented one-tick
     // fold) — the carrier-link pre-pass re-derives the slot-aligned
@@ -14686,9 +14826,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 _ => continue,
             };
             let (cw, ch) = kind.size();
-            let mut c = Npc::new(kind, x - cw * 0.5, y - ch, 1, 0.0);
+            let mut c = Npc::new(kind, x - cw * 0.5, y - ch, 0, 0.0);
             c.hp = c.max_hp;
-            c.despawn_timer = 750; // NewNPC's activeTime * 1.25 (:80772)
+            c.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             new_carriers.push(c);
         }
     }
@@ -14719,7 +14859,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::ForceBubble,
                 cx as i32 as f32 - bw * 0.5,
                 cy as i32 as f32 - bh,
-                1,
+                0,
                 0.0,
             );
             b.hp = b.max_hp;
@@ -14775,7 +14915,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 };
                 let (sw, sh) = NpcKind::Slime.size();
                 let (sw, sh) = (sw * scale, sh * scale);
-                let mut s = Npc::new(NpcKind::Slime, x - sw * 0.5, y - sh, 1, 0.0);
+                let mut s = Npc::new(NpcKind::Slime, x - sw * 0.5, y - sh, 0, 0.0);
                 s.slime = slime_variant;
                 s.max_hp = stats.life;
                 s.hp = stats.life;
@@ -14881,7 +15021,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     NpcKind::PumpkingBlade,
                     cx as i32 as f32 - bw * 0.5,
                     cy as i32 as f32 - bh,
-                    1,
+                    0,
                     0.0,
                 );
                 b.hp = b.max_hp;
@@ -14919,10 +15059,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     NpcKind::SolarFlare,
                     fx as i32 as f32 - fw * 0.5,
                     fy as i32 as f32 - fh,
-                    1,
+                    0,
                     0.0,
                 );
                 f.hp = f.max_hp;
+                f.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
                 f.uid = next;
                 next += 1;
                 f.net_update = true;
@@ -14934,10 +15075,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     NpcKind::SolarGoop,
                     gx as i32 as f32 - gw * 0.5,
                     gy as i32 as f32 - gh,
-                    1,
+                    0,
                     0.0,
                 );
                 g.hp = g.max_hp;
+                g.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
                 g.vx = gvx;
                 g.vy = gvy;
                 g.uid = next;
@@ -15184,10 +15326,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::MartianSaucerTurret,
                 tx,
                 ty,
-                seat as i32,
+                0,
                 0.0,
             );
             t.hp = t.max_hp;
+            t.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             t.ai[1] = seat as f32;
             crew.push(t);
             let (nw, nh) = NpcKind::MartianSaucerCannon.size();
@@ -15197,10 +15340,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::MartianSaucerCannon,
                 nx,
                 ny,
-                seat as i32,
+                0,
                 0.0,
             );
             c.hp = c.max_hp;
+            c.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             c.ai[1] = seat as f32;
             crew.push(c);
         }
@@ -15213,6 +15357,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             0.0,
         );
         shell.hp = shell.max_hp;
+        shell.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
         crew.push(shell);
         for m in crew.iter_mut() {
             m.carrier_x = ccx;
@@ -15220,8 +15365,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         spawned_crew.push(crew);
     }
-    // The Dutchman's cannon crew (`AI_093`'s init arm): the 4 cannons
-    // 492 at the ship's centre + seat*40 - 150 with the seat `ai[1]`.
+    // The Dutchman's cannon crew (`AI_093`'s init arm, `NPC.cs:39287-39294`):
+    // the 4 cannons 492 at the ship's centre + seat*40 - 150 with the seat
+    // `ai[1]`, `ai[2] = 0`, the `60 * seat` reload-offset `ai[3]`
+    // (`NewNPC` trailing args: `ai0 = whoAmI`, `ai1 = seat`, `ai2 = 0f`,
+    // `ai3 = 60 * seat`), a `TargetClosest(faceTarget: false)`, the 600-tick
+    // `timeLeft` override and `netUpdate = true`. `NewNPC` leaves direction 0
+    // (`NPC.cs:8390-8394`).
+    let dutch_targets: Vec<crate::npc_target::TargetCandidate> = app
+        .player
+        .as_ref()
+        .map(|p| {
+            vec![crate::npc_target::session_candidate_for(
+                p,
+                NpcKind::FlyingDutchmanCannon,
+            )]
+        })
+        .unwrap_or_default();
+    let world_ref = &app.world;
     for n in app.npcs.iter_mut() {
         if n.kind != NpcKind::FlyingDutchman || !n.wants_dutchman_crew {
             continue;
@@ -15236,11 +15397,27 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::FlyingDutchmanCannon,
                 dcx + (seat as f32) * 40.0 - 150.0,
                 dcy,
-                seat as i32,
+                0,
                 0.0,
             );
             c.hp = c.max_hp;
             c.ai[1] = seat as f32;
+            c.ai[2] = 0.0;
+            c.ai[3] = 60.0 * seat as f32;
+            // `NPC.cs:39290` — `Main.npc[num1356].TargetClosest(faceTarget: false)`.
+            if !dutch_targets.is_empty() {
+                crate::npc_target::target_closest(
+                    &mut c,
+                    world_ref,
+                    &dutch_targets,
+                    false,
+                    75,
+                    0,
+                );
+            }
+            // `NPC.cs:39291` — `Main.npc[num1356].timeLeft = 600`.
+            c.despawn_timer = 600;
+            c.net_update = true;
             c.carrier_x = dcx;
             c.carrier_y = dcy;
             crew.push(c);
@@ -15282,10 +15459,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::MoonLordHand,
                 hx,
                 hy,
-                seat as i32,
+                0,
                 0.0,
             );
             hand.hp = hand.max_hp;
+            hand.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             hand.ai[2] = seat as f32;
             hand.ai[3] = core_uid as f32;
             hand.uid = next_uid;
@@ -15307,6 +15485,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             0.0,
         );
         head.hp = head.max_hp;
+        head.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
         head.ai[3] = core_uid as f32;
         head.uid = next_uid;
         next_uid += 1;
@@ -15375,10 +15554,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 NpcKind::MoonLordLeechBlob,
                 (pcx as i32) as f32 - bw * 0.5,
                 (pcy as i32) as f32 - bh,
-                1,
+                0,
                 0.0,
             );
             clot.hp = clot.max_hp;
+            clot.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             clot.ai[0] = head_i as f32 + 1.0;
             // `:42785` — `ai[1] = projectile.key` (the pool's stable key).
             clot.ai[1] = app.projectiles.key_of(j) as f32;
@@ -15472,15 +15652,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // RequestLight ramps (the core's spawn/teleport/drama/despawn, the DD2
     // crystal's win/loss scenes) and the crash drama's AddExplosion spots;
     // the SceneState owns the whitening fade + the blast list. The
-    // explosion's frame-speed draw rides the shared `Main.rand` stream
-    // (`NPC.cs:41364` → `AddExplosion` `:242`), the light requests draw
-    // nothing. Both drain in NPC slot order, like the C#'s array walk.
+    // explosion's frame-speed draw (`AddExplosion` `:246`'s `Main.rand.Next(2, 4)`)
+    // rides the `UpdateNPCs` swap stream (`NPC.cs:41364` is inside `AI_077`),
+    // the light requests draw nothing. Both drain in NPC slot order, like
+    // the C#'s array walk.
     for n in app.npcs.iter_mut() {
         for (light, sx, sy) in n.wants_drama_light.drain(..) {
             app.scene_state.request_light(light, [sx, sy]);
         }
         for (sx, sy) in n.wants_drama_explosion.drain(..) {
-            app.scene_state.add_explosion([sx, sy], app.rngs.global());
+            // `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:244-247`):
+            // `Main.rand.Next(2, 4)` — the crash drama runs inside `AI_077`
+            // (`NPC.cs:41364`), i.e. on the UpdateNPCs swap stream, not the
+            // bare global stream.
+            app.scene_state
+                .add_explosion([sx, sy], app.rngs.stream(RngKey::UpdateNpcs));
         }
     }
     // The Dutchman's pirate-drop resolve (`AI_093`'s `Next(300)` arm):
@@ -15500,13 +15686,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         if let Some((kind, dx, dy)) = n.wants_dutchman_drop.take() {
             let (pw, ph) = kind.size();
-            let mut p = Npc::new(kind, dx - pw * 0.5, dy - ph, 1, 0.0);
+            // `NewNPC(GetSpawnSourceForNPCFromNPCAI(), (int)vector191.X,
+            // (int)vector191.Y, ...)` (`NPC.cs:39319`): the position truncates
+            // BEFORE the `Bottom = (X, Y)` anchor, and direction stays 0
+            // (`:8390-8394`).
+            let mut p = Npc::new(
+                kind,
+                (dx as i32) as f32 - pw * 0.5,
+                (dy as i32) as f32 - ph,
+                0,
+                0.0,
+            );
             p.hp = p.max_hp;
+            p.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             // `NPC.NewNPC`'s getGoodWorld Next(3) (`NPC.cs:81731`) precedes
             // the velocity jitter (`:39320`, the port's next_float below).
             ftw_new_npc_draw(drop_rng, dutch_ftw);
             p.vx = (drop_rng.next_float() - 0.5) * 5.0 + n.vx;
-            // `new Vector2(jitter, -8.01f) + base.velocity` (`:38898`).
+            // `new Vector2(jitter, -8.01f) + base.velocity` (`:39320`).
             p.vy = -8.01 + n.vy;
             // `Main.npc[n].timeLeft = 600` (`:38899`).
             p.despawn_timer = 600;
@@ -15651,6 +15848,49 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     }
 }
 
+    // `NPC.moneyPing` (`NPC.cs:91316-91337`): the positioned case-38 cue and
+    // the 20-dust burst on the `SpawnNPC` stream (the `NPC.SpawnNPC` swap
+    // `Main.cs:18039-18042`; `RevengeManager.CheckRespawns` runs inside it,
+    // `NPC.cs:81151`). The dust tier keys on the marker's `_coinsValue`
+    // (`nPC.extraValue` was assigned before the call, `:202`/`:211`).
+    fn revenge_respawn_money_ping(app: &mut App, pos: Vec2, extra_value: u64) {
+        let dust_type = if extra_value >= 1_000_000 {
+            247
+        } else if extra_value >= 10_000 {
+            246
+        } else if extra_value >= 100 {
+            245
+        } else {
+            244
+        };
+        app.audio
+            .play_coin_ping(pos.x, pos.y, app.rngs.stream(RngKey::SpawnNpc));
+        let ctx = app.spawn_ctx();
+        let dust_pos = Vec2::new(pos.x - 1.0, pos.y - 2.0);
+        for _ in 0..20 {
+            let idx = {
+                let rng = app.rngs.stream(RngKey::SpawnNpc);
+                app.dust.new_dust(
+                    rng,
+                    &ctx,
+                    &app.world,
+                    dust_pos,
+                    10,
+                    14,
+                    dust_type,
+                    0.0,
+                    0.0,
+                    254,
+                    tr_core::particles::Color::default(),
+                    0.25,
+                )
+            };
+            if idx != tr_core::particles::DUST_SENTINEL {
+                app.dust.slot_mut(idx).velocity *= 0.2;
+            }
+        }
+    }
+
     // `CheckRespawns` (:391-457, called from the spawn pass `NPC.cs:81151`):
     // - `:404` — only `player.active && !player.dead` builds the box list;
     //   an empty list returns at `:409`.
@@ -15731,6 +15971,12 @@ fn check_respawns(app: &mut App) {
             carrier.hp =
                 (carrier.max_hp as f32 * m.hp_percent.max(0.5)) as i32;
             carrier.hp = carrier.hp.max(1);
+            // `RevengeMarker.SpawnEnemy` (`CoinLossRevengeSystem.cs:207-212`):
+            // in single-player (`Main.netMode == 0`) the fresh carrier pings
+            // its coins at the marker location (`moneyPing`, `NPC.cs:91316`).
+            if crate::bug_net::app_net_mode(app) == 0 {
+                revenge_respawn_money_ping(app, m.location, m.coins_value);
+            }
             carriers.push(carrier);
             // `:455` — spawned markers are dropped.
         }
@@ -17630,6 +17876,44 @@ fn clear_tower_flag_at_arm(app: &mut App, kind: NpcKind) {
     }
 }
 
+/// `NPC.CreateBrickBoxForWallOfFlesh` (`NPC.cs:79993-80019`): the brick
+/// collar of `num3 = width / 2 / 16 + 1` tiles around the wall's centre —
+/// the border ring writes Crimson 347 / Corruption 140 into every inactive
+/// cell, and EVERY cell of the square clears its lava/liquid and re-frames
+/// (`WorldGen.SquareTileFrame(i, j)`; the C# `netMode == 2` tile-square
+/// broadcast has no port analogue on the single-player host path).
+fn create_brick_box_for_wall_of_flesh(app: &mut App, npc: &Npc) {
+    let (w, h) = npc.size();
+    // `(int)(position.X + (float)(width / 2)) / 16` and its Y twin: the
+    // integer `width / 2` cast to float, then the truncated sum / 16.
+    let num = ((npc.x + (w as i32 / 2) as f32) as i32) / 16;
+    let num2 = ((npc.y + (h as i32 / 2) as f32) as i32) / 16;
+    let num3 = (w as i32) / 2 / 16 + 1;
+    let brick: u16 = if app.world.crimson { 347 } else { 140 };
+    for i in (num - num3)..=(num + num3) {
+        for j in (num2 - num3)..=(num2 + num3) {
+            let border =
+                i == num - num3 || i == num + num3 || j == num2 - num3 || j == num2 + num3;
+            if let Some(t) = app.world.tile_mut(i, j) {
+                if border && !t.active() {
+                    t.kind = brick;
+                    t.flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+                // `Main.tile[i, j].lava(false); Main.tile[i, j].liquid = 0;`
+                t.clear_liquid_kind();
+                t.liquid = 0;
+            }
+            let _ = tr_core::edit::square_tile_frame_default(
+                &mut app.world,
+                i,
+                j,
+                app.rngs.stream(RngKey::UpdateNpcs),
+            );
+        }
+    }
+    app.world_key = None;
+}
+
 /// `NPC.DoDeathEvents`' type switch (`NPC.cs:79205-79504`), per NPC in
 /// the C#'s case order - the ported arms only (the unported kinds' rows
 /// are documented skips). The DD2 crystal rows (`:80197-80235`) run
@@ -17671,21 +17955,37 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 npc.release_owner as f32 + 1.0,
             );
         }
-        // `NPC.cs:79207-79209` - case 216: the Pirate Captain's death
+        // `NPC.cs:80317-80322` - case 22: the Guide dying in lava calls
+        // `SpawnWOF(position)` (`Collision.LavaCollision(position, width,
+        // height)` gated; `NPC.SpawnWOF`, `:81290-81369`).
+        NpcKind::Guide => {
+            let (w, h) = npc.size();
+            if crate::player::lava_collision(&app.world, npc.x, npc.y, w, h) {
+                spawn_wof_at(app, Vec2::new(npc.x, npc.y));
+            }
+        }
+        // `NPC.cs:80164-80166` - case 216: the Pirate Captain's death
         // spawns the Pirate Ghost 662 at his position (SpawnBoss takes the
         // bottom-centre; `NewNPC`'s `Bottom = (X, Y)`).
         NpcKind::PirateCaptain => {
             let (w, h) = NpcKind::PirateGhost.size();
+            // `NPC.SpawnBoss((int)position.X, (int)position.Y, 662, target)`
+            // (`NPC.cs:80165`, `:81655`): the int-truncated top-left feeds
+            // `NewNPC`'s `Bottom = (X, Y)`, and the fresh `NPC()` ctor
+            // leaves direction 0 (`:8390-8394`).
             let mut ghost = Npc::new(
                 NpcKind::PirateGhost,
-                npc.x - w * 0.5,
-                npc.y - h,
-                1,
+                (npc.x as i32) as f32 - w * 0.5,
+                (npc.y as i32) as f32 - h,
+                0,
                 0.0,
             );
             ghost.hp = ghost.max_hp;
-            // `NPC.SpawnBoss(..., 662, this.target)` (`NPC.cs:79208`).
+            // `NPC.SpawnBoss(..., 662, this.target)` (`NPC.cs:79208`): the
+            // stock 937 window is multiplied by 20 (`:81665`) and type 662
+            // is silent in the announcement switch (`:81690`).
             ghost.target = npc.target;
+            crate::spawner::stamp_boss_spawn(&mut ghost, &mut app.chat, 662);
             app.npcs.push(ghost);
         }
         // `:79210-79238` - the moon-event bosses (327/325/344/345/346):
@@ -17831,13 +18131,6 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                     10,
                     !was_down,
                 );
-                // W4-d70 - `NPC.HitEffect`'s 398 arm (`:82679-82682`): the
-                // drama's end flings the four body pieces, seeded by
-                // `Main.rand.Next(100)` on the death pass's UpdateNPCs
-                // stream.
-                let (cx, cy) = npc.center();
-                let seed = app.rngs.stream(RngKey::UpdateNpcs).next_max(100);
-                app.scene_state.throw_pieces([cx, cy], seed);
             }
         }
         // `:79405-79421` - case 50: the King's flag + the slime-rain stop
@@ -17934,15 +18227,17 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
         | NpcKind::BrainOfCthulhu => {
             if npc.boss {
                 let was_down = app.world.downed_eow;
-                if app.world.world_surface > 50.0 {
-                    if !was_down {
-                        app.world.spawn_meteor = true;
-                    } else {
-                        app.world.spawn_meteor = tr_core::worldgen::meteor::boss_death_roll(
+                if app.world.world_surface > 50.0
+                    && (!was_down
+                        || tr_core::worldgen::meteor::boss_death_roll(
                             app.rngs.stream(RngKey::UpdateNpcs),
                             true,
-                        );
-                    }
+                        ))
+                {
+                    // `NPC.cs:80410-80413`: `if (Main.isThereAWorldSurface &&
+                    // (!downedBoss2 || Main.rand.Next(2) == 0)) WorldGen.spawnMeteor = true;`
+                    // — the failed 1/2 roll must not overwrite the latch.
+                    app.world.spawn_meteor = true;
                 }
                 // `NPC.cs:79449-79452`: the unlock is the computed
                 // `WorldGen.Skyblock.lowTiles` (`WorldGen.cs:3210-3218`), not
@@ -17982,11 +18277,16 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                 try_plantera_bulb_on_mech_clear(app);
             }
         }
-        // `:79480-79492` - case 113: `WorldGen.StartHardmode()` + ITS_HARD
-        // (progression 9) on the `!hardMode` edge, then event 19's arm.
+        // `:79480-79492` - case 113: `CreateBrickBoxForWallOfFlesh()` then
+        // `WorldGen.StartHardmode()` + ITS_HARD (progression 9) on the
+        // `!hardMode` edge, then event 19's arm.
         NpcKind::WallOfFlesh => {
             let was_down = app.world.hard_mode;
-            // `WorldGen.StartHardmode()` (`NPC.cs:80437-80449`): the early
+            // `NPC.cs:80437-80449`: the brick box at the wall's centre
+            // (`CreateBrickBoxForWallOfFlesh`, `:79993-80019`) runs BEFORE
+            // `WorldGen.StartHardmode()`.
+            create_brick_box_for_wall_of_flesh(app, npc);
+            // `WorldGen.StartHardmode()` (`NPC.cs:80442`): the early
             // return, the switch, `initializeHardMode`, `Lang.misc[15]` and
             // progression 9 all live in `growth::start_hardmode`.
             let _ = crate::world_sim::growth::start_hardmode(app);
@@ -20166,8 +20466,8 @@ mod tests {
     /// the plant scan + decrement, the case-24 Chat cue (`:40016`, draw-free),
     /// the stack-6 dye reward at the trader's centre, the HasPlant line. An
     /// empty hand plays only the MenuTick + the NoPlant line (no Chat, no
-    /// reward). The reward pick + spawn ride `UpdatePlayers`; the quest-text
-    /// draw rides the bare global stream.
+    /// reward). The reward pick + overflow scatter AND the quest-text draw
+    /// ride the bare global `Main.rand` (`Player.cs:57478`, `Lang.cs:300-304`).
     #[test]
     fn w4_d79_the_dye_trader_turn_in_trades_a_plant_for_a_dye() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -20244,13 +20544,14 @@ mod tests {
     }
 
     /// W4-d79 — the dye reward's RNG order: ONE `Next(list.Count)` pick on
-    /// `UpdatePlayers` (`Player.cs:56727`); the dye stack then fills the
-    /// inventory via `GetOrDropItem` (no spawn draws — only an overflow
-    /// `RequestNewItem` would draw the velocity pair). The Chat cue
-    /// (`:40016`) and the MenuTick draw nothing; the quest-text draw rides
-    /// the bare global stream, NOT `UpdatePlayers`.
+    /// the bare global `Main.rand` (`Player.cs:57478` — `NPCChatPanel.Draw`
+    /// → `Interact()` runs in Draw outside every `SwapRandom` block), then
+    /// the overflow scatter on the SAME global stream (`Item.NewItem`,
+    /// `Player.cs:7195-7203`), then the quest-text draw (`Lang.cs:300-304`).
+    /// `UpdatePlayers` is untouched. The Chat cue (`:40016`) and the MenuTick
+    /// draw nothing.
     #[test]
-    fn w4_d79_the_dye_reward_draws_ride_update_players_in_order() {
+    fn w4_d79_the_dye_reward_draws_ride_the_bare_global_stream() {
         use tr_core::unified_random::UnifiedRandom;
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
@@ -20273,20 +20574,28 @@ mod tests {
         d.hp = d.max_hp;
         app.npcs.push(d);
         let seed = 0x0D7E_5152i32;
-        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        let up_seed = 0x0157_EA51i32;
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(up_seed);
+        *app.rngs.global() = UnifiedRandom::new(seed);
+        let up_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         let mut witness = UnifiedRandom::new(seed);
         let pick = witness.next_max(14); // the base pool's count (`:56727`)
+        let line_count =
+            crate::lang::dialog_prefix_keys("DyeTraderSpecialText.HasPlant", true).len() as i32;
+        let _ = witness.next_max(line_count); // the quest-text line (`Lang.cs:300-304`)
         // No spawn draws: the stack fills an inventory slot (`GetOrDropItem`,
-        // `Player.cs:7195-7203`), so only the pick is spent.
-        let global_before = app.rngs.global().peek();
+        // `Player.cs:7195-7203`), so pick + line are the only draws.
         assert!(dye_trader_turn_in(&mut app, 0));
         assert_eq!(
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
-            witness.peek(),
-            "exactly the pick, in the C# order"
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            up_before,
+            "the reward never touches the UpdatePlayers stream"
         );
-        // The quest-text draw consumed the bare global stream (one Next).
-        assert_ne!(app.rngs.global().peek(), global_before, "the line drew");
+        assert_eq!(
+            *app.rngs.global(),
+            witness,
+            "exactly the pick then the quest line on the bare global stream"
+        );
         let base = [
             3560u16, 3028, 3041, 3040, 3025, 3190, 3027, 3026, 3554, 3553, 3555, 2872, 3534,
             2871,
@@ -20297,6 +20606,53 @@ mod tests {
             .find(|s| s.kind != 0 && s.kind != 3386)
             .expect("the dye filled a slot");
         assert_eq!(dye.kind, base[pick as usize]);
+
+        // Full inventory: the stack overflows to the player's centre and
+        // `Item.NewItem`'s scatter pair follows the pick on the global stream.
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let world = app.world.clone();
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 32.0;
+        player.y = 100.0;
+        app.player = Some(player);
+        app.world = world;
+        app.world.hard_mode = false;
+        for slot in app.inventory.iter_mut() {
+            *slot = crate::item::ItemSlot {
+                kind: 1,
+                name: "Dirt Block",
+                count: 1,
+                prefix: 0,
+            };
+        }
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 3386,
+            name: "Strange Plant",
+            count: 2,
+            prefix: 0,
+        };
+        let mut d = Npc::new(NpcKind::DyeTrader, 32.0, 100.0, 1, 0.0);
+        d.hp = d.max_hp;
+        app.npcs.push(d);
+        *app.rngs.global() = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        let pick = witness.next_max(14);
+        let vx = witness.next_range(-30, 31) as f32 * 0.1;
+        let vy = witness.next_range(-40, -15) as f32 * 0.1;
+        let _ = witness.next_max(line_count);
+        assert!(dye_trader_turn_in(&mut app, 0));
+        assert_eq!(app.items.len(), 1, "the full inventory overflowed");
+        assert_eq!(app.items[0].kind, base[pick as usize]);
+        assert_eq!(
+            app.items[0].vel,
+            Vec2::new(vx, vy),
+            "the scatter pair follows the pick on the global stream"
+        );
+        assert_eq!(
+            *app.rngs.global(),
+            witness,
+            "pick, overflow scatter, then the quest line"
+        );
     }
 
     /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`): the
@@ -22983,11 +23339,31 @@ mod probe_tests {
 
     #[test]
     fn the_probe_escape_starts_the_martian_invasion_and_leaves() {
-        // The phase-2 arm (`:36594-36599`): the 180-tick timer fires
-        // `StartInvasion(4); active = false` — the sim resolves the
-        // invasion (the 160+40x type-4 army) and removes the probe; the
-        // defeat flag stays unset (the invasion only started).
-        let (mut app, mut player) = app_with_player();
+        // The phase-2 arm (`NPC.cs:36998-37009`): the 180-tick timer fires
+        // `StartInvasion(4); active = false` — the sim resolves the invasion
+        // (the 160+40x type-4 army) and removes the probe; the defeat flag
+        // stays unset (the invasion only started). `Main.StartInvasion`
+        // (`Main.cs:66264-66275`) only counts active players with
+        // `statLifeMax >= 200` (the port's `life_max_base`): a 100-HP player
+        // starts no invasion, but the probe still leaves.
+        let (mut app, _player) = app_with_player();
+        let mut n = Npc::new(NpcKind::MartianProbe, 145.0 * TILE_PX, 1800.0, 0, 0.0);
+        n.hp = n.max_hp;
+        n.ai[0] = 2.0;
+        n.ai[1] = 179.0;
+        app.npcs.push(n);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.world.invasion_type, 0,
+            "a 100-HP player is not a qualifying player"
+        );
+        assert!(
+            !app.npcs.iter().any(|m| m.kind == NpcKind::MartianProbe),
+            "the probe left even without a qualifying player"
+        );
+
+        let (mut app, _player) = app_with_player();
+        app.player.as_mut().expect("the local player").life_max_base = 200;
         let mut n = Npc::new(NpcKind::MartianProbe, 145.0 * TILE_PX, 1800.0, 0, 0.0);
         n.hp = n.max_hp;
         n.ai[0] = 2.0;
@@ -25477,10 +25853,15 @@ mod dd2_goblin_tests {
         n.ai[1] = 1.0;
         player.x = 160.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
-        for _ in 0..61 {
+        // `NPC.cs:64215-64236`: `if (ai[1] > 0f) ai[1]--; if (!(ai[1] <= 0f))
+        // break; ai[1] = 60f; ... life += num48;` — the heal lands on tick 1
+        // and tick 61 (F047 c0968).
+        for _ in 0..60 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(n.hp, 325, "the 60-tick heal (25 = 500/20)");
+        n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.hp, 350, "the tick-61 heal (C# heals on tick 1 and 61)");
     }
     #[test]
     fn the_eternia_crystal_shields_then_opens() {
@@ -39149,12 +39530,19 @@ mod i_tail_tests {
         assert!(app.npcs.iter().any(|n| n.kind == NpcKind::Zombie));
     }
 
-    /// I5-7 - the natural spawner stamps `NewNPC`'s 937 window; off-screen
-    /// the `CheckActive` tick drains it and the retain drops the NPC, while
-    /// a raw `Npc::new` internal part (`-1`) never ticks.
+    /// I5-7 - the natural spawner stamps `NewNPC`'s 937 window; an active
+    /// player inside the ±4032 active-range band (but outside the screen
+    /// rect that refreshes `timeLeft`) keeps C#'s `flag2` true through a
+    /// 937-tick drain and the retain drops the NPC on the 937th tick, while
+    /// a raw `Npc::new` internal part (`-1`) never ticks. (The off-screen
+    /// `flag2 == false` immediate cull is `c2849`'s witness in
+    /// `f094_audit3_tests`.)
     #[test]
     fn i5_7_the_natural_spawn_window_drains_to_the_cull() {
-        let far = [(0.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        // Zombie centre (9009, 120): active range x 4977..9041, screen rect
+        // x 8031..9987 — the player at (6000, 100) is inside the band and
+        // outside the refresh rect (`NPC.cs:78858-78859`).
+        let far = [(6000.0f32, 100.0f32, 20.0f32, 42.0f32)];
         let mut n = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         n.stamp_new_npc_window();
         for _ in 0..(Npc::NEW_NPC_TIME_LEFT - 1) {
@@ -40226,5 +40614,389 @@ mod f197_audit3_tests {
         app3.world.dd2_spawn_hold = 0;
         report_invasion_kill(&mut app3, NpcKind::DD2GoblinT1);
         assert_eq!(app3.world.dd2_wave_kills, 2.0, "expert band worth 2");
+    }
+}
+
+/// AUDIT 3 — job F094 witnesses (written, not run: the fixer phase forbids
+/// cargo). Covers every cluster fixed in this job: c2835, c2836, c2837,
+/// c2839, c2840, c2842, c2845, c2846, c2849.
+#[cfg(test)]
+mod f094_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::player::Player;
+
+    fn flat_world(w: i32, h: i32, surface: f64) -> World {
+        let mut world = World::new("t".into(), w, h);
+        world.world_surface = surface;
+        world
+    }
+
+    fn app_with_flat_player(world: World, px: f32, py: f32) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world;
+        let mut player = Player::spawn(&app.world);
+        player.x = px;
+        player.y = py;
+        app.player = Some(player);
+        app
+    }
+
+    // ---- c2835: Clinger CursedFlame damage is difficulty-scaled ----
+    #[test]
+    fn c2835_clinger_cursed_flame_damage_scales_with_difficulty() {
+        for (game_mode, expect) in [(0i32, 22i32), (1, 17)] {
+            let world = flat_world(300, 200, 100.0);
+            let mut app = app_with_flat_player(world, 150.0 * TILE_PX, 118.0 * TILE_PX);
+            app.npc_timer = 10.0;
+            app.world.game_mode = game_mode;
+            let mut z = Npc::new(
+                NpcKind::Zombie,
+                150.0 * TILE_PX + 40.0,
+                118.0 * TILE_PX,
+                1,
+                0.0,
+            );
+            z.hp = z.max_hp;
+            z.wants_cursed_flame = Some(crate::npc_ai_style13::CursedFlameShot {
+                x: 150.0 * TILE_PX,
+                y: 118.0 * TILE_PX,
+                vx: 1.0,
+                vy: 0.0,
+            });
+            app.npcs.push(z);
+            update_npcs(&mut app, 1.0 / 60.0);
+            let shot = app
+                .projectiles
+                .slots()
+                .iter()
+                .find(|p| p.active && p.kind == crate::projectile::CURSED_FLAME)
+                .expect("the cursed flame spawned");
+            assert_eq!(
+                shot.damage, expect,
+                "GetAttackDamage_ForProjectiles(22, 17.6) at game_mode {game_mode} (NPC.cs:22928)"
+            );
+        }
+    }
+
+    // ---- c2836: NewNPC drains stamp 937 + direction 0 ----
+    #[test]
+    fn c2836_new_npc_drain_stamps_937_and_direction_zero() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.npc_timer = 10.0;
+        let mut z = Npc::new(NpcKind::Zombie, 150.0, 150.0, 1, 0.0);
+        z.hp = z.max_hp;
+        z.wants_solar_goop = Some((200.0, 300.0, 1.0, -2.0));
+        app.npcs.push(z);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let goop = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::SolarGoop)
+            .expect("the goop drained");
+        assert_eq!(
+            goop.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "NPC.NewNPC's timeLeft = 937 (NPC.cs:81751)"
+        );
+        assert_eq!(goop.facing, 0, "NPC() ctor direction = 0 (NPC.cs:8390-8394)");
+        assert_eq!(goop.old_direction, 0);
+    }
+
+    // ---- c2839: Dutchman cannons carry ai3 stagger, TargetClosest, 600 ----
+    #[test]
+    fn c2839_dutchman_cannons_carry_stagger_target_and_600_timer() {
+        let world = flat_world(300, 200, 100.0);
+        let mut app = app_with_flat_player(world, 150.0 * TILE_PX, 118.0 * TILE_PX);
+        app.npc_timer = 10.0;
+        let mut ship = Npc::new(
+            NpcKind::FlyingDutchman,
+            150.0 * TILE_PX,
+            100.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        ship.hp = ship.max_hp;
+        // Bypass the AI_093 init latch (`wants_scutlix` already true) and
+        // keep the ship alive with the crew request pending.
+        ship.wants_scutlix = true;
+        ship.wants_dutchman_crew = true;
+        app.npcs.push(ship);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let cannons: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::FlyingDutchmanCannon)
+            .collect();
+        assert_eq!(cannons.len(), 4, "the four 492 cannons spawned");
+        for (seat, c) in cannons.iter().enumerate() {
+            assert_eq!(c.facing, 0, "NewNPC leaves direction 0 (NPC.cs:8390-8394)");
+            assert_eq!(c.ai[1], seat as f32, "ai[1] = seat");
+            assert_eq!(c.ai[2], 0.0, "ai[2] = 0f");
+            assert_eq!(c.ai[3], 60.0 * seat as f32, "ai[3] = 60 * seat");
+            assert_eq!(c.despawn_timer, 600, "timeLeft = 600 (NPC.cs:39291)");
+            assert_eq!(c.target, 0, "TargetClosest(faceTarget: false) ran");
+        }
+    }
+
+    // ---- c2840: AddExplosion draws on UpdateNPCs; Dutchman drop truncation ----
+    #[test]
+    fn c2840_drama_explosion_draws_on_the_update_npcs_stream() {
+        let src = include_str!("npcs.rs");
+        let pos = src
+            .find("add_explosion([sx, sy], app.rngs.stream(RngKey::UpdateNpcs))")
+            .expect("the explosion drain uses the UpdateNPCs stream");
+        let negative = src
+            .find("add_explosion([sx, sy], app.rngs.global())")
+            .unwrap_or(usize::MAX);
+        assert_ne!(pos, usize::MAX);
+        assert!(
+            negative == usize::MAX || pos < negative,
+            "MoonlordDeathDrama.AddExplosion's Next(2, 4) rides UpdateNPCs (MoonlordDeathDrama.cs:246)"
+        );
+    }
+
+    #[test]
+    fn c2840_dutchman_drop_position_is_truncated() {
+        let world = flat_world(300, 200, 100.0);
+        let mut app = app_with_flat_player(world, 150.0 * TILE_PX, 118.0 * TILE_PX);
+        app.npc_timer = 10.0;
+        // Seed the UpdateNPCs stream so the ship's `Next(300)` misses and the
+        // pre-set drop request is not overwritten by the AI.
+        let seed = (0..1000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(300) != 0)
+            .expect("a seed whose Next(300) misses");
+        *app.rngs.stream(RngKey::UpdateNpcs) = UnifiedRandom::new(seed);
+        let mut ship = Npc::new(
+            NpcKind::FlyingDutchman,
+            150.0 * TILE_PX,
+            100.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        ship.hp = ship.max_hp;
+        ship.wants_scutlix = true;
+        ship.wants_dutchman_crew = true;
+        ship.wants_dutchman_drop = Some((NpcKind::PirateDeckhand, 100.75, 200.5));
+        app.npcs.push(ship);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let drop = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::PirateDeckhand)
+            .expect("the pirate drop spawned");
+        let (pw, ph) = NpcKind::PirateDeckhand.size();
+        assert_eq!(
+            (drop.x, drop.y),
+            (100.0 - pw * 0.5, 200.0 - ph),
+            "(int)vector191.X/Y before Bottom = (X, Y) (NPC.cs:39319)"
+        );
+        assert_eq!(drop.despawn_timer, 600, "timeLeft = 600 (NPC.cs:39322)");
+        assert_eq!(drop.facing, 0);
+    }
+
+    // ---- c2842: revenge respawn moneyPing cue + 20 dust on SpawnNPC ----
+    #[test]
+    fn c2842_revenge_respawn_money_ping_plays_cue_and_dust() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        let (pcx, pcy) = app.player.as_ref().expect("player").center();
+        app.revenge_tick = 100;
+        let expiration_tick = app.revenge_tick + 1000;
+        app.revenge_markers.push(crate::revenge::RevengeMarker {
+            location: Vec2::new(pcx, pcy),
+            kind: NpcKind::Slime,
+            npc_type: 1,
+            npc_ai_style: 1,
+            hp_percent: 1.0,
+            base_value: 0.0,
+            coins_value: 500,
+            expiration_tick,
+            unique_id: 1,
+            force_expire: false,
+            spawned_from_statue: false,
+            respawn_locked: false,
+        });
+        let spawn_before = app.rngs.stream(RngKey::SpawnNpc).clone();
+        let played_before = app.audio.played_count();
+        check_respawns(&mut app);
+        assert!(app.revenge_markers.is_empty(), "the marker respawned");
+        let carrier = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Slime)
+            .expect("the carrier spawned");
+        assert_eq!(carrier.extra_value, 500);
+        assert_eq!(carrier.despawn_timer, Npc::NEW_NPC_TIME_LEFT + 3600);
+        assert!(
+            app.audio.played_count() > played_before,
+            "moneyPing's SoundEngine 38 cue played (NPC.cs:91318)"
+        );
+        assert_ne!(
+            *app.rngs.stream(RngKey::SpawnNpc),
+            spawn_before,
+            "moneyPing's draws ride the SpawnNPC stream"
+        );
+        let dust: Vec<_> = app.dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(dust.len(), 20, "20 Dust.NewDust (NPC.cs:91332-91336)");
+        assert!(dust.iter().all(|d| d.dust_type == 245), "the 500-coin tier is 245");
+    }
+
+    // ---- c2845: Guide lava -> WoF, brick collar, ghost SpawnBoss stamp,
+    //      EoW meteor latch, core ThrowPieces pre-loot order ----
+    #[test]
+    fn c2845_guide_dying_in_lava_spawns_the_wall_of_flesh() {
+        let mut world = flat_world(300, 300, 100.0);
+        for tx in 149..155 {
+            for ty in 149..155 {
+                if let Some(t) = world.tile_mut(tx, ty) {
+                    t.liquid = 255;
+                    t.set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+                }
+            }
+        }
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        let mut guide = Npc::new(NpcKind::Guide, 150.0 * TILE_PX, 150.0 * TILE_PX, 1, 0.0);
+        guide.hp = guide.max_hp;
+        do_death_events_switch(&mut app, &guide);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::WallOfFlesh),
+            "case 22: LavaCollision -> SpawnWOF(position) (NPC.cs:80317-80322)"
+        );
+    }
+
+    #[test]
+    fn c2845_wof_death_builds_the_brick_collar() {
+        for (crimson, expect) in [(true, 347u16), (false, 140u16)] {
+            let mut world = flat_world(300, 300, 100.0);
+            world.crimson = crimson;
+            let wof = Npc::new(
+                NpcKind::WallOfFlesh,
+                100.0 * TILE_PX,
+                100.0 * TILE_PX,
+                1,
+                0.0,
+            );
+            let (w, h) = wof.size();
+            let cx_tile = ((wof.x + (w as i32 / 2) as f32) as i32) / 16;
+            let cy_tile = ((wof.y + (h as i32 / 2) as f32) as i32) / 16;
+            let r = (w as i32) / 2 / 16 + 1;
+            let mut app = app_with_flat_player(world, 50.0 * TILE_PX, 50.0 * TILE_PX);
+            // Interior lava cell is cleared; the border ring is bricked.
+            {
+                let idx = app.world.index(cx_tile, cy_tile);
+                app.world.tiles[idx].liquid = 255;
+                app.world.tiles[idx].set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+            }
+            create_brick_box_for_wall_of_flesh(&mut app, &wof);
+            let left = app.world.tile(cx_tile - r, cy_tile).expect("left border");
+            assert_eq!(left.kind, expect, "crimson {crimson}");
+            assert!(left.active(), "the border block is active");
+            let corner = app
+                .world
+                .tile(cx_tile + r, cy_tile + r)
+                .expect("corner border");
+            assert_eq!(corner.kind, expect);
+            let middle = app.world.tile(cx_tile, cy_tile).expect("interior");
+            assert_eq!(middle.liquid, 0, "the square clears the liquid");
+            assert_ne!(middle.kind, expect, "interior cells are not bricked");
+        }
+    }
+
+    #[test]
+    fn c2845_pirate_captain_ghost_gets_the_boss_window_and_truncates() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        let mut cap = Npc::new(NpcKind::PirateCaptain, 100.75, 200.5, 1, 0.0);
+        cap.hp = cap.max_hp;
+        cap.target = 0;
+        do_death_events_switch(&mut app, &cap);
+        let ghost = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::PirateGhost)
+            .expect("the ghost spawned");
+        let (w, h) = NpcKind::PirateGhost.size();
+        assert_eq!((ghost.x, ghost.y), (100.0 - w * 0.5, 200.0 - h));
+        assert_eq!(
+            ghost.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT * 20,
+            "SpawnBoss's timeLeft *= 20 (NPC.cs:81665)"
+        );
+        assert_eq!(ghost.facing, 0);
+        assert_eq!(ghost.target, 0);
+    }
+
+    #[test]
+    fn c2845_eow_meteor_latch_is_not_overwritten_by_a_failed_roll() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.world.downed_eow = true;
+        app.world.spawn_meteor = true;
+        let seed = (0..10_000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(2) == 1)
+            .expect("a seed whose Next(2) fails the 1/2 roll");
+        *app.rngs.stream(RngKey::UpdateNpcs) = UnifiedRandom::new(seed);
+        let mut head = Npc::new(NpcKind::EaterOfWorldsHead, 100.0, 100.0, 1, 0.0);
+        head.hp = head.max_hp;
+        head.boss = true;
+        do_death_events_switch(&mut app, &head);
+        assert!(
+            app.world.spawn_meteor,
+            "the failed 1/2 roll must not overwrite spawnMeteor (NPC.cs:80410-80413)"
+        );
+        assert!(app.world.downed_eow);
+    }
+
+    #[test]
+    fn c2845_core_throw_pieces_draw_precedes_loot() {
+        let src = include_str!("npcs.rs");
+        let throw_pos = src
+            .find("app.scene_state.throw_pieces([cx, cy], seed);")
+            .expect("the core throw");
+        let loot_pos = src
+            .find("let value_zeroed = match spawn_loot(app, loot_npc)")
+            .expect("the NPCLoot gate");
+        assert!(
+            throw_pos < loot_pos,
+            "HitEffect(0, 1337)'s Next(100)/ThrowPieces precedes NPCLoot (NPC.cs:41908-41910, 83720-83723)"
+        );
+    }
+
+    // ---- c2849: CheckActive deactivates off-range NewNPCs on tick 1 ----
+    #[test]
+    fn c2849_offscreen_new_npc_culls_and_active_band_keeps_flag2() {
+        let world = flat_world(700, 300, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.npc_timer = 10.0;
+        let mut off = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
+        off.hp = off.max_hp;
+        off.stamp_new_npc_window();
+        app.npcs.push(off);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::Zombie),
+            "the off-range zombie deactivated on tick 1 (NPC.cs:78947-78950)"
+        );
+
+        // A player inside the ±4032 active band but outside the screen
+        // refresh rect keeps `flag2` true; the NPC stays with its timer
+        // decremented (`tick_despawn`).
+        let world = flat_world(700, 300, 100.0);
+        let mut app = app_with_flat_player(world, 6000.0, 100.0);
+        app.npc_timer = 10.0;
+        let mut kept = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
+        kept.hp = kept.max_hp;
+        kept.stamp_new_npc_window();
+        app.npcs.push(kept);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let live = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Zombie)
+            .expect("the active-band zombie survives");
+        assert_eq!(live.despawn_timer, Npc::NEW_NPC_TIME_LEFT - 1);
     }
 }
