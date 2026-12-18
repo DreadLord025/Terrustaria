@@ -54,10 +54,14 @@
 //! calls. SKIPPED with their layers: the
 //! `ParticleOrchestrator.RequestParticleSpawn` bodies (the shadowbeam
 //! precedent `projectile.rs:8543` — the port has no particle orchestration,
-//! `app/netmodules.rs:448`; their SETTINGS draws stay), `Collision.HitTiles`
-//! (effect-only dust, `Collision.cs:3103`), `Lighting.AddLight`/`CastLightOpen`
-//! and the sounds (parked on `wants_sound`; the death cues push straight
-//! into `pending_proj_sounds`). SOUND LAYER (the W4-d3 SEAL, research/331
+//! `app/netmodules.rs:448`; their SETTINGS draws stay), `Lighting.AddLight`/
+//! `CastLightOpen` and the sounds (parked on `wants_sound`; the death cues
+//! push straight into `pending_proj_sounds`). `Collision.HitTiles`
+//! (`Collision.cs:3076-3121`) is ported as [`hit_tiles_dust`] at its bounce
+//! sites (`Projectile.cs:18977`/`:18996`/`:19012`/`:19085`/`:19108`/`:19196`/
+//! `:19259`/`:19288`/`:20123`): the `KillTile(fail: true, effectOnly: true)`
+//! dust loop (`WorldGen.cs:64328-64336`) draws/spawns on the passed stream +
+//! `frame_rng` mirror. SOUND LAYER (the W4-d3 SEAL, research/331
 //! §2): the id-3 `(3,29)` / id-4 `(4,6)` / id-42 `(42,274)` routes are
 //! SIBLING-CUED — d75 (`task/W4-d75-proj-sounds-1` `20b2cea61`) lands the
 //! drain arms (`play_npc_hit_sound`/`play_npc_death_style` + the
@@ -604,6 +608,7 @@ fn rainbow_check_bounce(
     npcs: &[Npc],
     player: Option<&Player>,
     rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
     local_owner: u8,
     spam_survives: bool,
     dust: &mut DustPool,
@@ -643,7 +648,12 @@ fn rainbow_check_bounce(
     }
     if hard {
         p.local_ai[1] += 1.0;
-        // HitTiles (effect-only dust) skipped; SoundID.RainbowBoulder.
+        // `Projectile.cs:20123` — `Collision.HitTiles(position, velocity,
+        // width, height)` then `SoundEngine.PlaySound(SoundID.RainbowBoulder,
+        // ...)`: the HitTiles dust loop runs on the post-bounce velocity.
+        hit_tiles_dust(
+            world, p.pos, p.vel, p.w as i32, p.h as i32, rng, gen_rng, dust, dust_ctx,
+        );
         p.wants_sound = Some((42, 274, p.pos.x, p.pos.y, 0.0, 1.0));
     }
     if bounced {
@@ -1092,6 +1102,58 @@ fn kill_tile_dust(
     }
 }
 
+/// `Collision.HitTiles(position, velocity, width, height)`
+/// (`Collision.cs:3076-3121`): the swept-box solid scan
+/// ([`crate::collision::hit_tiles`]) then, per hit cell,
+/// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)`
+/// (`Collision.cs:3116`). `KillTile`'s `CheckTileBreakability == 2` refusal
+/// returns before the dust loop (`WorldGen.cs:64165-64173`); otherwise the
+/// effectOnly path is the dust loop (`:64328-64336`) on the `fail: true`
+/// amount — the draws (`Main.rand` internals + the `genRand` type ladder)
+/// and the dust bodies run through [`kill_tile_dust`].
+#[allow(clippy::too_many_arguments)]
+fn hit_tiles_dust(
+    world: &World,
+    pos: Vec2,
+    vel: Vec2,
+    width: i32,
+    height: i32,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    for (x, y) in crate::collision::hit_tiles(world, [pos.x, pos.y], [vel.x, vel.y], width, height) {
+        if tr_core::edit::check_tile_breakability(world, x, y) == 2 {
+            continue;
+        }
+        let Some(tile) = world.tile(x, y).copied() else {
+            continue;
+        };
+        kill_tile_dust(x, y, &tile, true, rng, gen_rng, dust, dust_ctx, world);
+    }
+}
+
+/// The bounce ladder's `Collision.HitTiles(position, velocity, width,
+/// height)` + `SoundEngine.PlaySound(0, (int)position.X, (int)position.Y)`
+/// pair (`Projectile.cs:18977-18978`/`:18996-18997`/`:19012-19013`/
+/// `:19085-19086`/`:19108-19109`/`:19196-19197`/`:19288-19289`): the
+/// HitTiles dust loop runs BEFORE the caller rewrites velocity (so it reads
+/// the collision-resolved `p.vel`). The 1048 Poulder's `:19259` HitTiles +
+/// Item177 pair runs inline in its own arm (its sound id is not 0).
+#[allow(clippy::too_many_arguments)]
+fn dig(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    hit_tiles_dust(world, p.pos, p.vel, p.w as i32, p.h as i32, rng, gen_rng, dust, dust_ctx);
+    p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
+}
+
 /// `WorldGen.KillTile(x, y)` (`WorldGen.cs:63517`) for one boulder-cut cell
 /// (`Projectile.cs:17955`/`:17993`), in C# order: the dust loop
 /// (`:64328-64332`, amount 0 for 484, 3 per 481-483 cell) then the full
@@ -1248,7 +1310,9 @@ fn tile_cut_prologue(
 /// blocked move (`flag`, the `:17896-17904` velocity/slope change). Returns
 /// the 727's spike requests (the pool resolves them with the corpse lift).
 /// `dust`/`dust_ctx` carry the movement-dust bodies (the 1053's `:18947-18956`
-/// 10×2 burst and the 1048's `:19242-19246` 10-dust ring — this task's sites).
+/// 10×2 burst and the 1048's `:19242-19246` 10-dust ring — this task's sites);
+/// `gen_rng` is the `WorldGen.genRand` mirror (`world.frame_rng` snapshot)
+/// for the `Collision.HitTiles` dust loop.
 #[allow(clippy::too_many_arguments)]
 fn bounce_ladder(
     p: &mut Projectile,
@@ -1257,15 +1321,13 @@ fn bounce_ladder(
     npcs: &[Npc],
     player: Option<&Player>,
     rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
     local_owner: u8,
     spam_survives: bool,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) -> Vec<SpikeSpawn> {
     let mut spikes = Vec::new();
-    let dig = |p: &mut Projectile| {
-        p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
-    };
     match p.kind {
         // `:18941-18986` — the 1055/99/1005/1014/1053/1057 group.
         GHOULDER | BOULDER | MINI_BOULDER | LIFE_CRYSTAL_BOULDER | LAVA_BOULDER
@@ -1298,7 +1360,7 @@ fn bounce_ladder(
                         d.velocity.y -= 2.0;
                     }
                 }
-                dig(p);
+                dig(p, world, rng, gen_rng, dust, dust_ctx);
                 p.vel.y = -last.y * 0.2;
                 if p.kind == GHOULDER {
                     p.ai[1] = 1.0;
@@ -1310,7 +1372,7 @@ fn bounce_ladder(
                 if p.kind == GHOULDER {
                     if p.ai[1] != 1.0 {
                         p.ai[1] = 1.0;
-                        dig(p);
+                        dig(p, world, rng, gen_rng, dust, dust_ctx);
                     }
                 } else {
                     p.kill_now();
@@ -1321,7 +1383,7 @@ fn bounce_ladder(
         MOON_BOULDER => {
             if p.vel.y != last.y {
                 if last.y > 4.0 {
-                    dig(p);
+                    dig(p, world, rng, gen_rng, dust, dust_ctx);
                     p.vel.y = -last.y * 0.9;
                 } else if last.y > 0.0 {
                     p.local_ai[1] = 999.0;
@@ -1355,7 +1417,7 @@ fn bounce_ladder(
             }
             if hard {
                 p.local_ai[1] += 1.0;
-                dig(p);
+                dig(p, world, rng, gen_rng, dust, dust_ctx);
             }
             if p.vel.length() < 0.1 && p.local_ai[0] > 50.0 {
                 p.kill_now();
@@ -1367,13 +1429,14 @@ fn bounce_ladder(
         // `:19078-19081` — the 1047 smart bounce.
         RAINBOW_BOULDER => {
             rainbow_check_bounce(
-                p, last, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+                p, last, world, npcs, player, rng, gen_rng, local_owner, spam_survives, dust,
+                dust_ctx,
             );
         }
         // `:19082-19125` — the 727 RollingCactus.
         ROLLING_CACTUS => {
             if p.vel.y != last.y && last.y > 5.0 {
-                dig(p);
+                dig(p, world, rng, gen_rng, dust, dust_ctx);
                 p.vel.y = -last.y * 0.65;
                 spikes.extend(cactus_spike_burst(p, rng, local_owner));
             }
@@ -1403,7 +1466,7 @@ fn bounce_ladder(
                 p.vel.x = -last.x * fx;
             }
             if hard {
-                dig(p);
+                dig(p, world, rng, gen_rng, dust, dust_ctx);
             }
             if p.vel.length() < 0.1 && p.local_ai[0] > 50.0 {
                 p.kill_now();
@@ -1433,6 +1496,11 @@ fn bounce_ladder(
             }
             if hard {
                 p.local_ai[1] += 3.0;
+                // `:19259` — `Collision.HitTiles(position, velocity, width,
+                // height)` before the Item177 cue and the 10-dust ring.
+                hit_tiles_dust(
+                    world, p.pos, p.vel, p.w as i32, p.h as i32, rng, gen_rng, dust, dust_ctx,
+                );
                 p.wants_sound = Some((2, 177, p.pos.x, p.pos.y, 0.0, 1.0));
                 // `:19242-19246` — 10 dust (this task's movement site): each a
                 // NextVector2FromRectangle(Hitbox) pair (2 floats) THEN the
@@ -1468,7 +1536,7 @@ fn bounce_ladder(
         // `:19265-19277` — the 655 BeeHive.
         BEE_HIVE => {
             if p.vel.y != last.y && last.y > 5.0 {
-                dig(p);
+                dig(p, world, rng, gen_rng, dust, dust_ctx);
                 p.vel.y = -last.y * 0.2;
             }
             if p.vel.x != last.x {
@@ -1737,9 +1805,15 @@ fn boulder_movement(
         if blocked {
             // `:17910-17984` — the tile-cut prologue, then the ladder.
             tile_cut_prologue(p, world, rng, local_owner, dust, dust_ctx);
+            // `Collision.HitTiles`'s `KillTile` dust loop reads the
+            // `WorldGen.genRand` mirror: snapshot/write back like the
+            // prologue above (the `editing::break_tile` convention).
+            let mut gen_rng = world.frame_rng.clone();
             spikes = bounce_ladder(
-                p, last, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+                p, last, world, npcs, player, rng, &mut gen_rng, local_owner, spam_survives,
+                dust, dust_ctx,
             );
+            world.frame_rng = gen_rng;
         }
     }
     // `UpdatePosition` (`:20433-20446`) — the wet/dry integrate. The C#
@@ -2774,7 +2848,7 @@ mod tests {
         let mut p = proj(BOULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
         p.vel = Vec2::new(2.0, 0.0);
-        p.ai[0] = 1.0; // skip the wall-nudge ladder
+        p.ai[0] = 1.0; // vel.X != 0 skips the ladder (Projectile.cs:26534)
         let mut rng = ScriptRng::new(&[], &[]);
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
         assert_eq!(p.ai[0], 1.0, ":26336");
@@ -2834,7 +2908,8 @@ mod tests {
         p.vel = Vec2::new(0.0, 0.0); // the collision zeroed both axes
         let last = Vec2::new(6.0, 6.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        let spikes = bounce_ladder(&mut p, last, &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        let mut gen = tr_core::UnifiedRandom::new(0);
+        let spikes = bounce_ladder(&mut p, last, &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         assert!(spikes.is_empty());
         assert!((p.vel.x + 5.7).abs() < 1e-6, "-6 × 0.95");
         assert!((p.vel.y + 5.7).abs() < 1e-6);
@@ -2844,7 +2919,7 @@ mod tests {
         let mut q = proj(BOUNCY_BOULDER);
         q.vel = Vec2::ZERO;
         let mut rng2 = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut q, Vec2::new(0.4, 0.4), &w, &[], None, &mut rng2, 0, true, &mut dust, &c);
+        bounce_ladder(&mut q, Vec2::new(0.4, 0.4), &w, &[], None, &mut rng2, &mut gen, 0, true, &mut dust, &c);
         assert!((q.vel.x + 0.04).abs() < 1e-6);
         assert_eq!(q.local_ai[1], 0.0);
         // The bounce budget (`:19073-19076`).
@@ -2852,7 +2927,7 @@ mod tests {
         r.local_ai[1] = 21.0;
         r.vel = Vec2::ZERO;
         let mut rng3 = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut r, Vec2::new(6.0, 0.0), &w, &[], None, &mut rng3, 0, true, &mut dust, &c);
+        bounce_ladder(&mut r, Vec2::new(6.0, 0.0), &w, &[], None, &mut rng3, &mut gen, 0, true, &mut dust, &c);
         assert!(!r.active, "localAI[1] > 20 kills");
     }
 
@@ -2866,23 +2941,24 @@ mod tests {
         let mut p = proj(MOON_BOULDER);
         p.vel = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut p, Vec2::new(0.0, 5.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        let mut gen = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 5.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         assert!((p.vel.y + 4.5).abs() < 1e-6, "-5 × 0.9");
         let mut q = proj(MOON_BOULDER);
         q.vel = Vec2::new(0.0, 0.0);
-        bounce_ladder(&mut q, Vec2::new(0.0, 2.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        bounce_ladder(&mut q, Vec2::new(0.0, 2.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         assert_eq!(q.local_ai[1], 999.0, "the soft-landing pin");
         // Four X bounces at ×−0.75, the fifth kills.
         let mut r = proj(MOON_BOULDER);
         r.vel = Vec2::new(0.0, 0.0);
         for i in 0..4 {
             r.vel.x = 0.0;
-            bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+            bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
             assert!(r.active, "bounce {i}");
             assert_eq!(r.local_ai[1], (i + 1) as f32);
         }
         r.vel.x = 0.0;
-        bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         assert!(!r.active, "the fifth X hit kills");
     }
 
@@ -2926,7 +3002,8 @@ mod tests {
         p.pos = Vec2::new(1600.0, 1600.0);
         p.vel = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        let mut gen = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         assert_eq!(p.ai[1], 1.0, "the bounce arms the flight");
         assert!((p.vel.y + 1.2).abs() < 1e-6, "-6 × 0.2");
         // The chase: the player directly right, overlapping X → chase.
@@ -3348,12 +3425,19 @@ mod tests {
         let c = ctx();
         let mut p = proj(LAVA_BOULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
-        p.ai[0] = 1.0; // skip the wall-nudge ladder
+        p.vel = Vec2::ZERO;
+        // `Projectile.cs:26534` — the wall-nudge ladder is gated on
+        // `this.ai[0] != 0f`: a zero `ai[0]` skips it (a 1.0 would enter).
+        p.ai[0] = 0.0;
         let mut dust = DustPool::new();
         let mut rng = tr_core::UnifiedRandom::new(31);
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(31);
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
+        // The skipped ladder leaves X at zero; only the `:26380-26394`
+        // gravity (+0.3 Y) lands, and the `:26336` latch sets ai[0] = 1.
+        assert_eq!(p.vel, Vec2::new(0.0, 0.3), "ai[0] == 0 skips the wall-nudge ladder");
+        assert_eq!(p.ai[0], 1.0, "the first-tick latch");
         // The mirror: the three gates + their bodies (the 1053 arm draws
         // nothing else — the cobweb/rainbow blocks are other kinds).
         if mirror.next_max(3) == 0 {
@@ -3395,7 +3479,8 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(37);
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(37);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        let mut gen = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         let anchor = Vec2::new(1600.0, 1608.0);
         for _ in 0..10 {
             let idx = mpool.new_dust(&mut mirror, &c, &w, anchor, 31, 23, 6, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -3435,7 +3520,8 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(41);
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(41);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, 0, true, &mut dust, &c);
+        let mut gen = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
         // The post-bounce velocity: −6 × 0.75 = −4.5 Y (the 0.75 band).
         let bv = Vec2::new(0.0, -4.5);
         for _ in 0..10 {
@@ -3460,6 +3546,64 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next_range(0, 1000), mirror.next_max(1000));
         }
+    }
+
+    /// c1915/a07-104 — the bounce ladder's `Collision.HitTiles`
+    /// (`Collision.cs:3076-3121`; called at `Projectile.cs:18977` etc.) runs
+    /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` per swept solid
+    /// cell (`Collision.cs:3116`), whose dust loop (`WorldGen.cs:64328-64336`)
+    /// spawns the `fail: true` amount (3, `WorldGen.cs:67239-67244`) of the
+    /// tile's type-ladder dust (`WorldGen.cs:66786-66789` → type 1 for stone)
+    /// on the passed stream. An empty world draws nothing; a solid cell
+    /// outside the swept `position + velocity` box (`Collision.cs:3114`) is
+    /// not hit.
+    #[test]
+    fn w4_d3_the_bounce_hit_tiles_dust_loop() {
+        let c = ctx();
+        let mut w = world();
+        // The 99 Boulder at (1600, 1600), 31×31, with a zero bounce velocity:
+        // HitTiles' vector = position + velocity = (1600, 1600), so the
+        // inclusive overlap (`Collision.cs:3114`) reaches tile 100 (box
+        // 1600..1616) but not tile 102 (1632 > 1631).
+        for tx in [100i32, 102] {
+            let idx = w.index(tx, 100);
+            w.tiles[idx].kind = 1;
+            w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = proj(BOULDER);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        p.vel = Vec2::new(0.0, 0.0);
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(53);
+        let mut gen = tr_core::UnifiedRandom::new(59);
+        bounce_ladder(
+            &mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true,
+            &mut dust, &c,
+        );
+        assert!((p.vel.y + 1.2).abs() < 1e-6, "the bounce still runs");
+        let act: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
+        assert_eq!(act.len(), 3, "3 fail-amount dust for the one swept cell");
+        for &i in &act {
+            assert_eq!(dust.slot(i).dust_type, 1, "kind-1 stone ladder type");
+        }
+        // The HitTiles dust internals advanced the UpdateProjectiles stream;
+        // kind 1's ladder draws nothing from the genRand mirror.
+        assert_ne!(rng, tr_core::UnifiedRandom::new(53), "rng advanced");
+        assert_eq!(gen, tr_core::UnifiedRandom::new(59), "no genRand draw for kind 1");
+        // The empty-world control: no hit cell → no dust, no draw.
+        let empty = world();
+        let mut p2 = proj(BOULDER);
+        p2.pos = Vec2::new(1600.0, 1600.0);
+        p2.vel = Vec2::new(0.0, 0.0);
+        let mut dust2 = DustPool::new();
+        let mut rng2 = tr_core::UnifiedRandom::new(53);
+        let mut gen2 = tr_core::UnifiedRandom::new(59);
+        bounce_ladder(
+            &mut p2, Vec2::new(0.0, 6.0), &empty, &[], None, &mut rng2, &mut gen2, 0, true,
+            &mut dust2, &c,
+        );
+        assert_eq!(rng2, tr_core::UnifiedRandom::new(53), "no draw without a hit");
+        assert_eq!((0..6000).filter(|&i| dust2.slot(i).active).count(), 0);
     }
 
     /// The 1053 lava death gore (`:74898-74913`): four gores, each the
