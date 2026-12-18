@@ -84,8 +84,9 @@ pub(crate) struct UnderworldLayerPlan {
     pub src: [i32; 4],
     /// `num3` — the draw scale (1.3, or 0.5 for texture 4).
     pub scale: f32,
-    /// `num2` — the parallax divisor `layerTextureIndex * 2 + 3`; the depth
-    /// tracker boundary is `1 / (1/num2)` = `num2` (`Main.cs:54232`).
+    /// `1f / vector.X` where `vector = new Vector2(1f / num2)` — the
+    /// `DrawToDepth` boundary (`Main.cs:54152-54153`, `:54232`). For layer 2
+    /// (`num2 = 7f`) the double f32 reciprocal is 6.9999995f, not 7f.
     pub depth: f32,
     /// `num10` — the scaled tile width (`num3 * value2.Width`).
     pub tile_w: f32,
@@ -251,10 +252,15 @@ pub(crate) fn underworld_layer_plan(
     } else {
         None
     };
+    // Main.cs:54232: `SkyManager.Instance.DrawToDepth(spriteBatch, 1f /
+    // vector.X)` — the boundary is the reciprocal of the stored `1f / num2`
+    // parallax factor, NOT `num2` itself (in f32 they differ by 1 ulp for
+    // layer 2: 1f / (1f / 7f) = 6.9999995f vs 7f).
+    let depth = 1.0 / vector;
     UnderworldLayerPlan {
         src,
         scale: num3,
-        depth: num2,
+        depth,
         tile_w: num10,
         first_index: num11,
         last_index: num11 + 4 + num12,
@@ -305,12 +311,19 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_depth_ladder_is_two_per_layer_plus_three() {
-        // Main.cs:54152-54153 + :54232: DrawToDepth(1/vector.X) = num2.
+        // Main.cs:54152-54153 + :54232: `Vector2 vector = new Vector2(1f /
+        // num2); DrawToDepth(spriteBatch, 1f / vector.X)` — the double f32
+        // reciprocal, which for layer 2 (num2 = 7f) is 6.9999995f, not 7f
+        // (1/7f = 0x3E124925, 1/(1/7f) = 0x40DFFFFF).
         let (so, sp, sc) = scene();
         for layer in 0..5 {
             let p = underworld_layer_plan(layer, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
-            assert_eq!(p.depth, (layer * 2 + 3) as f32);
+            let num2 = (layer * 2) as f32 + 3.0;
+            assert_eq!(p.depth, 1.0f32 / (1.0f32 / num2));
         }
+        let p2 = underworld_layer_plan(2, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
+        assert_eq!(p2.depth.to_bits(), 0x40DF_FFFF);
+        assert_ne!(p2.depth, 7.0f32, "the double reciprocal is 1 ulp below 7f");
     }
 
     #[test]

@@ -1,41 +1,41 @@
-//! The wire overlay — `Main.DrawWires` (`Main.cs:58218-58701`): the
+//! The wire overlay — `Main.DrawWires` (`Main.cs:59845-60309`): the
 //! four-colour `WireNew` quads per wire-carrying tile, the neighbour-mask
 //! source rects, the multi-colour overlap dimming (`color * (1 / num7)`) and
 //! the 6 px inset strips where two colours share a tile, plus the actuator
-//! plate (`TextureAssets.Actuator`, `:58643-58658`).
+//! plate (`TextureAssets.Actuator`, `:60270-60286`).
 //!
 //! Visibility (S1-P-i34): the overlay is gated by `WiresUI.Settings.DrawWires`
 //! (`WiresUI.cs:27-45`) — a held mech tool draws it, else the Mechanical Lens /
 //! Wire Kite (`InfoAccMechShowWires`) draws it while `builderAccStatus[8] == 0`;
 //! the no-traps seed hides it until Skeletron falls. `WiresUI.Settings.HideWires`
 //! (`:47-57`, the Actuation Rod 3620 in hand) suppresses the wire colours and
-//! halves the actuator plate (`num = 0.5f`, `Main.cs:58224-58229`). The
-//! mechanic-accessory `builderAccStatus` channels (`Main.cs:58235-58243`) pick
+//! halves the actuator plate (`num = 0.5f`, `Main.cs:59851-59856`). The
+//! mechanic-accessory `builderAccStatus` channels (`Main.cs:59857-59870`) pick
 //! each colour's tint: 0 = White (bright), 1 = the light colour, 2 = ×0.5
 //! (faded), 3 = Transparent (hidden). [`wire_view`] resolves all of this; the
 //! caller draws only when it returns `Some`.
 //!
 //! S1-W4-g81 (the verbatim draw census): the tints ride the XNA BYTE maths —
 //! `Lighting.GetColor`'s `(int)(light * GlobalBrightness * 255)` byte clamp
-//! (`Lighting.cs:216-242`), `color *= 0.5f`'s per-channel truncation
-//! (`Main.cs:58324`) and `color * (1f / num7)`'s float scale on the bytes
-//! (`:58405`); XNA's `Color * float` scales the ALPHA too (255 → 127 at ×0.5),
+//! (`Lighting.cs:222-250`), `color *= 0.5f`'s per-channel truncation
+//! (`Main.cs:59951`) and `color * (1f / num7)`'s float scale on the bytes
+//! (`:60032`); XNA's `Color * float` scales the ALPHA too (255 → 127 at ×0.5),
 //! so the faded channel and the overlap dim draw semi-transparent. The
 //! overlap strips draw at the channel-tinted colour BEFORE the `1/num7` dim
-//! (`:58410`), which the earlier float port wrongly dimmed too.
+//! (`:60037`), which the earlier float port wrongly dimmed too.
 //! `Lighting.Brightness` (`Lighting.cs:118-122`) gates the actuator
 //! plate — the RAW light mean × GlobalBrightness, not the per-mode shade.
 //! The tile-423 LightSeaGreen range rectangle (`DrawWiresSpecialTiles`,
-//! `:58660-58672`) is ported through `Utils.DrawRectangle`/`DrawLine`
-//! (`Utils.cs:2619-2625`/`:2689-2702`); the port has no placeable 423 yet
+//! `:60287-60307`) is ported through `Utils.DrawRectangle`/`DrawLine`
+//! (`Utils.cs:2781-2787`/`:2851-2864`); the port has no placeable 423 yet
 //! but `.wld` worlds carry them (`tile_entities.rs` knows the sensor).
 //! `Player.CanShowWireStuffHere` keeps the pre-Golem temple guard — the
 //! dual-dungeons temple-wall-style veto then wall 87 (`Player.cs:47439-47458`)
-//! — it gates ONLY the wire colours (`:58266`);
-//! the actuator plate (`:58643`) and the 423 collection (`:58660`) sit
+//! — it gates ONLY the wire colours (`:59893`);
+//! the actuator plate (`:60270`) and the 423 collection (`:60287`) sit
 //! outside it and draw inside the temple too. The per-colour strip
 //! side-claims use the port's unified `claimed` walk; the red arm claims its
-//! sides BEFORE the transparency test (`Main.cs:58291-58314` vs `:58330`) and
+//! sides BEFORE the transparency test (`Main.cs:59922-59941` vs `:59957`) and
 //! the later colours only on draw, matching the C# (`wires.rs`'s `ci == 0`
 //! arm).
 //! The per-mode `LightStyle::shade` transforms (White/Retro/Trippy) are NOT
@@ -51,7 +51,7 @@ use tr_core::{TILE_PX, World};
 use tr_render::sprite::SpriteRenderer;
 
 /// The resolved wire-overlay visibility for one frame — the inputs
-/// `Main.DrawWires` reads off the local player (`Main.cs:58224-58243`) and
+/// `Main.DrawWires` reads off the local player (`Main.cs:59851-59870`) and
 /// `WiresUI.Settings` (`WiresUI.cs:27-57`). `None` from [`wire_view`] means the
 /// overlay must not draw at all.
 pub(crate) struct WireView {
@@ -60,13 +60,13 @@ pub(crate) struct WireView {
     pub hide_wires: bool,
     /// The per-channel `builderAccStatus` tint selectors, in `DrawWires`' order
     /// `num2..num6`: red[4], blue[5], green[6], yellow[7], actuator[9]
-    /// (`Main.cs:58238-58242`). 0 = White, 1 = light colour, 2 = ×0.5,
+    /// (`Main.cs:59865-59869`). 0 = White, 1 = light colour, 2 = ×0.5,
     /// 3 = Transparent. Defaults to all-1 (normal) without the lens.
     pub channels: [i32; 5],
 }
 
 /// `WiresUI.Settings.DrawWires` (`WiresUI.cs:27-45`) + `HideWires` (`:47-57`)
-/// + the `builderAccStatus` channels (`Main.cs:58235-58243`). Returns `None`
+/// + the `builderAccStatus` channels (`Main.cs:59857-59870`). Returns `None`
 /// when the overlay must not draw. `held_mech` is `Item.mech` of the held item;
 /// `held_is_air` is `Item.IsAir` (`Item.cs:385-395`: type ≤ 0 or stack ≤ 0).
 pub(crate) fn wire_view(
@@ -97,7 +97,7 @@ pub(crate) fn wire_view(
     }
     // `WiresUI.cs:47-57` — `HideWires` is the Actuation Rod in hand (non-air).
     let hide_wires = !held_is_air && held_kind == 3620;
-    // `Main.cs:58230-58243` — the channels default to 1 (normal); the lens
+    // `Main.cs:59857-59870` — the channels default to 1 (normal); the lens
     // overrides them with the saved toggle states.
     let channels = if info_acc_mech_show_wires {
         [
@@ -116,12 +116,12 @@ pub(crate) fn wire_view(
     })
 }
 
-/// `Lighting.GetColor(int x, int y)` (`Lighting.cs:216-242`): the RAW engine
+/// `Lighting.GetColor(int x, int y)` (`Lighting.cs:222-250`): the RAW engine
 /// light sample as XNA bytes — `(int)(light * GlobalBrightness * 255)` per
-/// channel, clamped at 255 (`:228-239`), alpha 255 (`:240`'s `-16777216`).
+/// channel, clamped at 255 (`:234-245`), alpha 255 (`:248`'s `-16777216`).
 /// No `LightStyle::shade` transforms: the C# draws these bytes in every light
 /// mode. Light samples are non-negative, so the C#'s missing low clamp cannot
-/// bite. The `Main.gameMenu` white branch (`:218-221`) never runs in-world.
+/// bite. The `Main.gameMenu` white branch (`:224-227`) never runs in-world.
 fn light_color_bytes(l: [f32; 3], global_brightness: f32) -> [u8; 4] {
     let num = global_brightness * 255.0;
     [
@@ -134,13 +134,13 @@ fn light_color_bytes(l: [f32; 3], global_brightness: f32) -> [u8; 4] {
 
 /// `Lighting.Brightness(int x, int y)` (`Lighting.cs:118-122`):
 /// `GlobalBrightness * (X + Y + Z) / 3f` on the RAW engine sample — the
-/// actuator plate's draw gate (`Main.cs:58643`).
+/// actuator plate's draw gate (`Main.cs:60270`).
 fn lighting_brightness(l: [f32; 3], global_brightness: f32) -> f32 {
     global_brightness * (l[0] + l[1] + l[2]) / 3.0
 }
 
-/// The per-channel tint switch (`Main.cs:58318-58329` and the colour twins,
-/// the actuator `:58646-58657`) on XNA bytes: 0 → White, 2 → `color *= 0.5f`
+/// The per-channel tint switch (`Main.cs:59945-59956` and the colour twins,
+/// the actuator `:60273-60284`) on XNA bytes: 0 → White, 2 → `color *= 0.5f`
 /// (XNA's `Color * float` truncates EVERY channel incl. alpha — 255 → 127),
 /// 3 → Transparent (the caller skips the draw), 1/default → unchanged.
 /// Returns `false` for Transparent (the wire is hidden and `num7` must
@@ -159,8 +159,8 @@ fn channel_tint(c: &mut [u8; 4], channel: i32) -> bool {
     true
 }
 
-/// XNA's `Color * float` (`color * (1f / num7)`, `Main.cs:58405`; the
-/// actuator's `color5 * num`, `:58658`): `(int)(byte * scale)` per channel
+/// XNA's `Color * float` (`color * (1f / num7)`, `Main.cs:60032`; the
+/// actuator's `color5 * num`, `:60285`): `(int)(byte * scale)` per channel
 /// INCLUDING alpha, normalised back to `[0, 1]` for the instance tint (the
 /// WGSL multiplies the sRGB bytes in gamma space, S1-G-4).
 fn scale_color(c: [u8; 4], scale: f32) -> [f32; 4] {
@@ -173,11 +173,11 @@ fn scale_color(c: [u8; 4], scale: f32) -> [f32; 4] {
 }
 
 /// One wire colour's two draw tints: the main quad at `color * (1f / num7)`
-/// (`Main.cs:58405` and the colour twins; the red quad `:58336` draws the
+/// (`Main.cs:60032` and the colour twins; the red quad `:59963` draws the
 /// unscaled colour — at `num7 == 1` the scale is the identity) and the
-/// overlap strips at the channel-tinted colour BEFORE the dim (`:58410`).
+/// overlap strips at the channel-tinted colour BEFORE the dim (`:60037`).
 /// `None` = Transparent: the caller refunds `num7` and draws nothing
-/// (`:58330-58333`).
+/// (`:59957-59960`).
 fn wire_tint(
     l: [f32; 3],
     global_brightness: f32,
@@ -191,7 +191,7 @@ fn wire_tint(
     Some((scale_color(c, 1.0 / num7), scale_color(c, 1.0)))
 }
 
-/// `Main.DrawWires`'s source-rect mask arithmetic (`Main.cs:58279-58296`):
+/// `Main.DrawWires`'s source-rect mask arithmetic (`Main.cs:59921-59941`):
 /// a same-colour neighbour above adds 18, right 36, down 72, left 144 — the
 /// `WireNew` sheet's 16 px mask columns, `(num8 + row)` the colour's 18 px
 /// row.
@@ -212,7 +212,7 @@ pub(crate) fn wire_mask(has: [bool; 4]) -> i32 {
     m
 }
 
-/// The junction-box column offset `num8` (`Main.cs:58268-58290`): the 424
+/// The junction-box column offset `num8` (`Main.cs:59895-59917`): the 424
 /// junction box's `frameX / 18` picks column 72/144/216, the 445 actuated
 /// junction box pins 72, everything else 0.
 fn junction_offset(t: &tr_core::tile::Tile) -> f32 {
@@ -237,7 +237,7 @@ fn junction_offset(t: &tr_core::tile::Tile) -> f32 {
 /// The four overlap-strip draws in the C#'s order — up (`flag8`, rect
 /// `(18, value.Y, 16, 6)`), down (`flag9`, `(72, value.Y + 10, 16, 6)` at
 /// `+10y`), right (`flag7`, `(46, value.Y, 6, 16)` at `+10x`), left (`flag6`,
-/// `(144, value.Y, 6, 16)`) — `Main.cs:58406-58437` and the colour twins.
+/// `(144, value.Y, 6, 16)`) — `Main.cs:60037-60061` and the colour twins.
 /// Each row: the side index into `[up, right, down, left]`, the source rect
 /// (x, y-offset, w, h) and the tile-local draw offset.
 const STRIPS: [(usize, f32, f32, f32, f32, f32, f32); 4] = [
@@ -248,11 +248,11 @@ const STRIPS: [(usize, f32, f32, f32, f32, f32, f32); 4] = [
 ];
 
 /// `DrawWires`'s per-tile walk over the visible range. The four colour arms
-/// (`Main.cs:58264-58653`) share the state: `flag2..flag5` are the
+/// (`Main.cs:59918-60268`) share the state: `flag2..flag5` are the
 /// earlier-colour side claims (up/right/down/left) and `num7` counts the
 /// drawn colours, dimming the later ones by `1 / num7`. The actuator plate
 /// and the 423 collection sit OUTSIDE the `flag && CanShowWireStuffHere`
-/// guard (`:58643`/`:58660` vs `:58266`).
+/// guard (`:60270`/`:60287` vs `:59893`).
 pub(crate) fn draw_wires(
     r: &mut SpriteRenderer,
     world: &World,
@@ -263,7 +263,7 @@ pub(crate) fn draw_wires(
     screen: Vec2,
     view: &WireView,
 ) {
-    // `Main.cs:58246-58249` — `TileDrawing.GetScreenDrawArea(useOffscreenRange:
+    // `Main.cs:59873-59876` — `TileDrawing.GetScreenDrawArea(useOffscreenRange:
     // false, …)` (`TileDrawing.cs:6549-6573`): the `(int)` truncation, `-1` on
     // the first index and `+2` X / `+5` Y on the last (the extra rows are where
     // the 423 sensors (82x162 rect) reach in), then the four 4-tile world-edge
@@ -290,7 +290,7 @@ pub(crate) fn draw_wires(
     let y0 = area.first_tile_y;
     let y1 = area.last_tile_y;
 
-    // `Main.cs:58224-58229`: `flag = !HideWires` gates the wire colours;
+    // `Main.cs:59851-59856`: `flag = !HideWires` gates the wire colours;
     // `num` halves the actuator plate while the rod is held.
     let draw_wire_colours = !view.hide_wires;
     let actuator_scale = if view.hide_wires { 0.5 } else { 1.0 };
@@ -305,7 +305,7 @@ pub(crate) fn draw_wires(
         (WireColor::Green, 36.0, 2),
         (WireColor::Yellow, 54.0, 3),
     ];
-    // `this.DrawWiresSpecialTiles` (`Main.cs:58223`/`:58660-58672`): the
+    // `this.DrawWiresSpecialTiles` (`Main.cs:2683`/`:60287-60307`): the
     // 423 sensors collected during the walk, drawn after the whole loop.
     let mut special_tiles: Vec<(i32, i32)> = Vec::new();
     for ty in y0..y1 {
@@ -313,7 +313,7 @@ pub(crate) fn draw_wires(
             let Some(t) = world.tile(tx, ty) else {
                 continue;
             };
-            // `Main.cs:58266`: the wire colours draw only when `flag` rides
+            // `Main.cs:59893`: the wire colours draw only when `flag` rides
             // (`HideWires` off) and the tile passes `CanShowWireStuffHere`.
             if draw_wire_colours && can_show_wire_stuff_here(world, tx, ty) {
                 let num8 = junction_offset(t);
@@ -346,15 +346,15 @@ pub(crate) fn draw_wires(
                         overlap = true;
                     }
                     // The byte tint pair: the main quad dimmed by `1/num7`,
-                    // the strips at the pre-dim colour (`Main.cs:58405-58410`).
+                    // the strips at the pre-dim colour (`Main.cs:60032-60037`).
                     // Transparent hides the wire and gives its `num7` back.
                     let Some((main_c, strip_c)) =
                         wire_tint(light.get(tx, ty), gb, view.channels[ch], num7)
                     else {
                         num7 -= 1.0;
-                        // `Main.cs:58291-58314`: the RED arm claims its sides
+                        // `Main.cs:59922-59941`: the RED arm claims its sides
                         // (flag4/3/5/2) BEFORE the `Color.Transparent` test
-                        // (`:58330`), so a transparent red channel still
+                        // (`:59957`), so a transparent red channel still
                         // suppresses the later colours' strips on that side.
                         if ci == 0 {
                             for (k, s) in sides.iter().enumerate() {
@@ -376,7 +376,7 @@ pub(crate) fn draw_wires(
                             0,
                         );
                     }
-                    // The 6 px inset strips (`Main.cs:58406-58437` and the
+                    // The 6 px inset strips (`Main.cs:60037-60061` and the
                     // colour twins): every side this colour claims that no
                     // earlier colour claimed draws a narrow strip at the
                     // channel-tinted colour (no `1/num7` dim).
@@ -400,7 +400,7 @@ pub(crate) fn draw_wires(
                     }
                 }
             }
-            // The actuator plate (`Main.cs:58643-58658`): a full-tile quad on
+            // The actuator plate (`Main.cs:60270-60286`): a full-tile quad on
             // every actuator-carrying tile with `Lighting.Brightness > 0` OR
             // a Bright channel (`num6 == 0`). The channel tint applies, then
             // `* num` (the rod's ×0.5, alpha included). Unlike the wires this
@@ -426,14 +426,14 @@ pub(crate) fn draw_wires(
                     }
                 }
             }
-            // `Main.cs:58660-58663`: the 423 sensor's row-2 frame collects
+            // `Main.cs:60287-60294`: the 423 sensor's row-2 frame collects
             // into `DrawWiresSpecialTiles` — outside the visibility guard.
             if t.active() && t.kind == 423 && t.frame_y == 36 {
                 special_tiles.push((tx, ty));
             }
         }
     }
-    // `Main.cs:58666-58673`: after the walk, every collected 423 draws its
+    // `Main.cs:60297-60307`: after the walk, every collected 423 draws its
     // LightSeaGreen range rectangle through `Utils.DrawRectangle`.
     for (tx, ty) in special_tiles {
         let (start, end) = special_tile_rect(tx, ty);
@@ -472,10 +472,10 @@ fn can_show_wire_stuff_here(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// XNA `Color.LightSeaGreen` — `(32, 178, 170, 255)`, the 423 range
-/// rectangle's colour (`Main.cs:58671`).
+/// rectangle's colour (`Main.cs:60305`).
 const LIGHT_SEA_GREEN: [f32; 4] = [32.0 / 255.0, 178.0 / 255.0, 170.0 / 255.0, 1.0];
 
-/// The 423 sensor's range rectangle corners (`Main.cs:58671`):
+/// The 423 sensor's range rectangle corners (`Main.cs:60303-60305`):
 /// start `(j*16 - 32 - 1, i*16 - 160 - 1)`, end `(j*16 + 48 + 1, i*16 + 1)`
 /// — an 82×162 px box reaching 10 tiles up and 2 tiles sideways.
 fn special_tile_rect(tx: i32, ty: i32) -> (Vec2, Vec2) {
@@ -487,7 +487,7 @@ fn special_tile_rect(tx: i32, ty: i32) -> (Vec2, Vec2) {
     )
 }
 
-/// `Utils.DrawLine`'s segment plan (`Utils.cs:2689-2702`): `num2 =
+/// `Utils.DrawLine`'s segment plan (`Utils.cs:2851-2864`): `num2 =
 /// Math.Min(5, (int)distance)` segments, collapsed to ONE when
 /// `colorStart == colorEnd`; segment `i` draws at `Lerp(start, end, i/num2)`
 /// with `Lerp(colorStart, colorEnd, (i+0.5)/num2)`, rotated by
@@ -527,7 +527,7 @@ fn line_segments(
     out
 }
 
-/// `Utils.DrawLine` (`Utils.cs:2689-2702`): the segment plan above pushed
+/// `Utils.DrawLine` (`Utils.cs:2851-2864`): the segment plan above pushed
 /// through the port's solid-white pixel block (no `BlackTile` sheet — the
 /// `ui/crafting.rs` precedent). XNA's origin `(0, 8)` is in SOURCE-texture
 /// pixels and rides the scale `(num/num2/16, width/16)`, so the destination
@@ -550,7 +550,7 @@ fn draw_line(
     }
 }
 
-/// `Utils.DrawRectangle` (`Utils.cs:2619-2625`): four `DrawLine` calls —
+/// `Utils.DrawRectangle` (`Utils.cs:2781-2787`): four `DrawLine` calls —
 /// start→bottom-left (left edge), start→top-right (top edge), end→bottom-left
 /// (bottom edge), end→top-right (right edge), in that order.
 fn draw_rectangle(
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn the_wire_mask_arithmetic_is_verbatim() {
-        // `Main.cs:58279-58296`: up +18, right +36, down +72, left +144.
+        // `Main.cs:59921-59941`: up +18, right +36, down +72, left +144.
         assert_eq!(wire_mask([false; 4]), 0, "the isolated cell");
         assert_eq!(wire_mask([true, false, false, false]), 18, "up");
         assert_eq!(wire_mask([false, true, false, false]), 36, "right");
@@ -634,14 +634,14 @@ mod tests {
         assert_eq!(v.channels, [2, 0, 0, 0, 2]);
     }
 
-    /// `Lighting.GetColor` (`Lighting.cs:216-242`): the byte truncation and
+    /// `Lighting.GetColor` (`Lighting.cs:222-250`): the byte truncation and
     /// the 255 clamp on the RAW sample × GlobalBrightness, alpha 255.
     #[test]
     fn the_light_bytes_truncate_and_clamp_like_get_color() {
         // 0.333 × 1.2 × 255 = 101.898 → 101 (truncation, not rounding).
         let c = light_color_bytes([0.333, 0.5, 1.0], 1.2);
         assert_eq!(c, [101, 153, 255, 255]);
-        // Above 1.0 the product clamps at 255 (`:228-239`), never wraps.
+        // Above 1.0 the product clamps at 255 (`:234-245`), never wraps.
         let hot = light_color_bytes([2.0, 1.5, 0.0], 1.2);
         assert_eq!(hot, [255, 255, 0, 255]);
         // The blind drop: GlobalBrightness 1.0 (`Lighting.cs:112-115`).
@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(blind, [127, 127, 127, 255], "(int)(0.5*255) = 127");
     }
 
-    /// The per-channel tint switch on bytes (`Main.cs:58318-58329`):
+    /// The per-channel tint switch on bytes (`Main.cs:59945-59956`):
     /// 0 → White, 2 → ×0.5 with per-channel truncation INCLUDING alpha
     /// (XNA `Color * float`), 3 → Transparent (hidden), 1 → unchanged.
     #[test]
@@ -671,7 +671,7 @@ mod tests {
         assert!(!channel_tint(&mut odd, 3), "Transparent hides the wire");
     }
 
-    /// The overlap dim is a BYTE scale (`Main.cs:58405`): `(int)(b * (1/num7))`
+    /// The overlap dim is a BYTE scale (`Main.cs:60032`): `(int)(b * (1/num7))`
     /// per channel incl. alpha — 255/2 = 127, not 127.5.
     #[test]
     fn the_overlap_dim_truncates_the_bytes_including_alpha() {
@@ -690,7 +690,7 @@ mod tests {
     }
 
     /// The strips draw at the channel-tinted colour BEFORE the `1/num7` dim
-    /// (`Main.cs:58405` vs `:58410`): on a shared tile the main quad is
+    /// (`Main.cs:60032` vs `:60037`): on a shared tile the main quad is
     /// dimmed but the strip keeps the full tint (alpha included).
     #[test]
     fn the_strip_colour_escapes_the_overlap_dim() {
@@ -704,7 +704,7 @@ mod tests {
         let (main2, strip2) = wire_tint(l, 1.2, 2, 2.0).unwrap();
         assert_eq!(strip2, [76.0 / 255.0, 76.0 / 255.0, 76.0 / 255.0, 127.0 / 255.0]);
         assert_eq!(main2, [38.0 / 255.0, 38.0 / 255.0, 38.0 / 255.0, 63.0 / 255.0]);
-        // Transparent: no draw, the caller refunds num7 (`:58330-58333`).
+        // Transparent: no draw, the caller refunds num7 (`:59957-59960`).
         assert!(wire_tint(l, 1.2, 3, 1.0).is_none());
         // Bright: White on both, the dim still bites the main quad.
         let (m3, s3) = wire_tint(l, 1.2, 0, 2.0).unwrap();
@@ -713,7 +713,7 @@ mod tests {
     }
 
     /// `Lighting.Brightness` (`Lighting.cs:118-122`): the RAW mean ×
-    /// GlobalBrightness — the actuator gate (`Main.cs:58643`).
+    /// GlobalBrightness — the actuator gate (`Main.cs:60270`).
     #[test]
     fn the_actuator_gate_reads_the_raw_brightness_mean() {
         assert_eq!(lighting_brightness([0.0, 0.0, 0.0], 1.2), 0.0);
@@ -722,7 +722,7 @@ mod tests {
         assert!((b - 1.2 * 1.8 / 3.0).abs() < 1e-6);
     }
 
-    /// The 424/445 junction-box column offsets (`Main.cs:58268-58290`):
+    /// The 424/445 junction-box column offsets (`Main.cs:59895-59917`):
     /// `frameX / 18` picks 72/144/216 on the 424 box, the 445 pins 72.
     #[test]
     fn the_junction_box_offsets_match_the_frame_rows() {
@@ -749,8 +749,8 @@ mod tests {
     /// `Player.CanShowWireStuffHere` (`Player.cs:47439-47458`): wall 87
     /// hides the wire colours until Golem falls, and in a dual-dungeons world
     /// the temple-wall style veto (87/92/42/24) runs before it; the actuator
-    /// plate and the 423 rect sit OUTSIDE the guard (`Main.cs:58643`/`:58660`
-    /// vs `:58266`).
+    /// plate and the 423 rect sit OUTSIDE the guard (`Main.cs:60270`/`:60287`
+    /// vs `:59893`).
     #[test]
     fn the_temple_wall_gates_only_the_wire_colours() {
         use tr_core::tile::FLAG_ACTIVE;
@@ -761,7 +761,7 @@ mod tests {
         assert!(!can_show_wire_stuff_here(&world, 2, 2), "pre-Golem temple");
         world.downed_golem = true;
         assert!(can_show_wire_stuff_here(&world, 2, 2), "post-Golem opens");
-        // The 423 collection predicate (`Main.cs:58660`) reads the tile
+        // The 423 collection predicate (`Main.cs:60287`) reads the tile
         // directly — no CanShowWireStuffHere — so a temple sensor collects.
         let t = world.tile_mut(3, 3).unwrap();
         t.wall = 87;
@@ -818,7 +818,7 @@ mod tests {
         assert_eq!(STRIPS[3], (3, 144.0, 0.0, 6.0, 16.0, 0.0, 0.0), "left");
     }
 
-    /// The 423 range rectangle corners (`Main.cs:58671`): the ±1 px outset,
+    /// The 423 range rectangle corners (`Main.cs:60303-60305`): the ±1 px outset,
     /// the 32/48 px side reach and the 160 px upward reach.
     #[test]
     fn the_sensor_range_rect_corners_are_verbatim() {
@@ -828,7 +828,7 @@ mod tests {
         assert_eq!(end - start, Vec2::new(82.0, 162.0));
     }
 
-    /// `Utils.DrawLine` (`Utils.cs:2689-2702`): equal colours collapse to
+    /// `Utils.DrawLine` (`Utils.cs:2851-2864`): equal colours collapse to
     /// ONE full-length segment at `start`; the gradient path caps at 5
     /// segments with the `(i+0.5)/num2` colour lerp.
     #[test]
