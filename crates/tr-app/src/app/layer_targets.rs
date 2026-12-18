@@ -186,12 +186,13 @@ pub(crate) fn render_layer_targets(
     frame.scratch.leaf_rng = Some(tr_core::tile_light::FastRandom::new(
         frame.sparkle_seed ^ 0x9E37_79B9_7F4A_7C15,
     ));
-    // `Main.Camera.Center` / `Camera.ScaledSize` (`Camera.cs:14,50`): the
-    // port's camera is the view centre, the backbuffer the unscaled size
-    // (the zoom-1 layer path — the GameViewMatrix translation is 0 at the
-    // port's forced-minimum-zoom floor).
+    // `Main.Camera.Center` / `Camera.ScaledSize` (`Camera.cs:12-14`): the
+    // port's camera is the view centre; `ScaledSize = UnscaledSize -
+    // GameViewMatrix.Translation * 2`, with the rounded world-zoom
+    // `Translation` (`SpriteViewMatrix.cs:149-151`; `frame.zoom` is the
+    // already-snapped `world_zoom`).
     let camera_center = [frame.camera.x, frame.camera.y];
-    let camera_scaled_size = [frame.screen.x, frame.screen.y];
+    let camera_scaled_size = scaled_view_size(frame.screen, frame.zoom);
     // Park the frame's world range while the layer callbacks render their
     // own batches into the same slot (the C# keeps one spriteBatch per
     // callback, `Main.cs:57374-57384`).
@@ -666,6 +667,21 @@ fn draw_direct_screen(
     );
 }
 
+/// `Graphics/Camera.cs:14` — `Camera.ScaledSize`:
+/// `UnscaledSize - GameViewMatrix.Translation * 2`, where
+/// `SpriteViewMatrix.Translation = Utils.Round(V/2 - V/(2*zoom))`
+/// (`SpriteViewMatrix.cs:149-151`, banker's rounding). `zoom` is the frame's
+/// already-snapped `world_zoom` (`app/frame/draw.rs:1394`).
+fn scaled_view_size(screen: Vec2, zoom: f32) -> [f32; 2] {
+    let half = screen * 0.5;
+    let translation = Vec2::new(
+        (half.x - half.x / zoom).round_ties_even(),
+        (half.y - half.y / zoom).round_ties_even(),
+    );
+    let scaled = screen - translation * 2.0;
+    [scaled.x, scaled.y]
+}
+
 /// The visible tile rect for a layer camera — `draw_tiles`'s own view-rect
 /// math, reused for the wall/liquid callbacks that walk the cells directly.
 fn view_rect(world: &World, camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
@@ -917,6 +933,33 @@ mod tests {
             .find("renderer.render_world_only(")
             .expect("composite_water flushes the deferred wire overlay");
         assert!(draw < wires, "DrawWires runs after the waterTarget composite");
+        // c0182: the ScreenBehindNonSolid direct-screen block carries the
+        // Moonlord drama state (`render/tiles.rs` emits DrawPieces/
+        // DrawExplosions under that filter, `Main.cs:64994-64995`).
+        let pass = &src[src.find("fn draw_tile_pass").unwrap()
+            ..src.find("fn scaled_view_size").unwrap_or(src.len())];
+        assert!(pass.contains("Some(frame.scene_state)"));
+    }
+
+    /// c0178 — `Camera.ScaledSize` (`Camera.cs:14`) subtracts twice the
+    /// rounded world-zoom `Translation` (`SpriteViewMatrix.cs:149-151`), not
+    /// the raw unscaled screen: zoom 1 leaves the screen, zoom 2 halves it.
+    #[test]
+    fn the_camera_scaled_size_uses_the_world_zoom_translation() {
+        assert_eq!(
+            scaled_view_size(Vec2::new(1280.0, 720.0), 1.0),
+            [1280.0, 720.0]
+        );
+        assert_eq!(
+            scaled_view_size(Vec2::new(1280.0, 720.0), 2.0),
+            [640.0, 360.0]
+        );
+        // zoom 1.5: round(640 - 640/1.5) = 213, round(360 - 360/1.5) = 120
+        // → (1280 - 426, 720 - 240).
+        assert_eq!(
+            scaled_view_size(Vec2::new(1280.0, 720.0), 1.5),
+            [854.0, 480.0]
+        );
     }
 
     /// a13-093: the page-grid inverse maps a page-local uv back to the
