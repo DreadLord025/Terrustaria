@@ -631,7 +631,19 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     // write (it runs BEFORE this seam on the press tick, so a mouse-aim
     // overwrite here would clobber the jittered angle). The C# `ItemDraw`
     // reads `itemRotation` only — `ApplyItemAnimation` never touches it.
-    if app.swing_style != 13 {
+    // c2677 — the useStyle-5 `itemRotation` is likewise written only inside
+    // `ItemCheck_Shoot` (`Player.cs:47847-47873`, from the final num4/num5)
+    // and held between shots; the only use-start write the C# has is the
+    // `item.shoot == 0` zero (`:43149-43152`).
+    if app.swing_style == 5 {
+        if registry::projectile(held_kind).is_none() {
+            let (facing, full_rotation) = app
+                .player
+                .as_ref()
+                .map_or((1, 0.0), |p| (p.facing, p.full_rotation));
+            app.swing_aim = swing_aim_for_item_rotation(0.0, facing, full_rotation);
+        }
+    } else if app.swing_style != 13 {
         app.swing_aim = (mouse_world - Vec2::new(cx, cy))
             .y
             .atan2((mouse_world - Vec2::new(cx, cy)).x);
@@ -684,6 +696,19 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     // tail). The 155 Muramasa / 5097 BatBat latches are the other
     // `ItemCheck_OwnerOnlyCode` arms — their procs are the player-lane
     // follow-ups, not this lane.
+}
+
+/// The inverse of [`crate::player::item_rotation_for_aim`]: the raw aim
+/// angle `a` whose `item_rotation_for_aim(a, facing, full_rotation)` equals
+/// the C# `Player.itemRotation` value (`atan2(aimY * direction, aimX *
+/// direction) - fullRotation`, `Player.cs:47869`). Used to keep the port's
+/// `App.swing_aim` source (which `player.rs` folds into `frame_inputs.
+/// item_rotation` every frame) on the C# stored rotation between shots
+/// (c2677).
+fn swing_aim_for_item_rotation(rotation: f32, facing: i32, full_rotation: f32) -> f32 {
+    let d = if facing < 0 { -1.0 } else { 1.0 };
+    let b = rotation + full_rotation;
+    (b.sin() * d).atan2(b.cos() * d)
 }
 
 /// `Player.ItemCheck_OwnerOnlyCode`'s on-hit spawn latches
@@ -1378,11 +1403,28 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
     if live {
         return true;
     }
+    // `ItemCheck_Shoot`'s `flag4` gate (`Player.cs:43956`, `:43980`):
+    // `(itemAnimation > 0 && ItemTimeIsZero) & flag`. The `use_attempt` call
+    // site carries the `flag`/use-start terms (`flag`'s buffered-change and
+    // pending-inventory vetoes, `itemAnimation == 0` press edge); this seam
+    // owns the `ItemTimeIsZero` leg (the head `itemTime` decay has already
+    // run this tick, so the post-decrement zero test is `item_time <= 0`).
+    // `itemAnimation > 0` holds from the same-tick `start_use_timers` arm
+    // below (`swing = max - 1 > 0`, the C# `ItemCheck_StartActualUse` ->
+    // `:43224` decrement order). A re-press while the action cadence is
+    // still counting refuses instead of re-spawning the drill early (c2670).
+    if app.item_time > 0.0 {
+        return false;
+    }
     // The spawn mirrors the generic `Item.shoot` firing (`ItemCheck_Shoot`,
     // `Player.cs:47056+`): the aim normalized to `shootSpeed` (the melee
-    // `speed /= meleeSpeed`, `:47061-47063`), the player-centre origin, the
-    // class-multiplied damage and the item knockback. The drill projectile
-    // is a held tool — its damage rides the same `weaponDamage` chain.
+    // `speed /= meleeSpeed`, `:47061-47063`), the `RotatedRelativePoint(
+    // MountedCenter)` origin (`:47693`, the stationary-player fold = the
+    // centre — no `+dir * 10` lead; aiStyle 20 pins `position` to the centre
+    // anyway, `Projectile.cs:25826-25827`), the class-multiplied damage and
+    // the item knockback through `GetWeaponKnockback` (`:47646`). The drill
+    // projectile is a held tool — its damage rides the same `weaponDamage`
+    // chain.
     let Some(p) = app.player.as_ref() else {
         return false;
     };
@@ -1396,6 +1438,10 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
         .map_or((def.damage, def.shoot_speed, def.knock_back), |s| {
             (s.damage, s.shoot_speed, s.knock_back)
         });
+    // `KnockBack = GetWeaponKnockback(sItem, KnockBack)` (`Player.cs:47646`
+    // -> `:54010-54033`): the melee `kbGlove` x2 and the `kbBuff` x1.5
+    // multipliers (plus summon/ranged terms; drills are melee channel tools).
+    let fx_kb = p.weapon_knockback(def, fx_kb);
     let speed = if class == registry::DamageClass::Melee {
         fx_spd / p.melee_speed(held.kind)
     } else {
@@ -1404,7 +1450,7 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
     // `GetWeaponDamage` (`Player.cs:53421-53429`): `(int)((float)damage *
     // multiplier + 5E-06f)` — the epsilon rides the cast.
     let raw = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
-    let spawn = Vec2::new(pcx, pcy) + dir * 10.0;
+    let spawn = Vec2::new(pcx, pcy);
     let slot = app.projectiles.spawn_with_data_ai(
         proj,
         spawn.x,
@@ -1440,6 +1486,26 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
     app.attack_cd = 0.0;
     if let Some(p) = app.player.as_mut() {
         p.melee_npc_hit_cooldown.clear();
+    }
+    // `Player.cs:47847-47873` (c2677) — the drill/chainsaw useStyle is 5:
+    // `ItemCheck_Shoot` writes `itemRotation = atan2(num5 * direction, num4
+    // * direction) - fullRotation` from the shot aim before the generic tail
+    // spawns the projectile, and the value is held until the aiStyle-20
+    // machine takes over (its per-tick rewrite, `Projectile.cs:25831-25836`,
+    // is mirrored in `drill_holding` in `item_use_arms`).
+    if def.use_style == 5 {
+        let (facing, full_rotation) = app
+            .player
+            .as_ref()
+            .map_or((1, 0.0), |p| (p.facing, p.full_rotation));
+        let rotation =
+            crate::player::item_rotation_for_aim_xy(dir.x, dir.y, facing, full_rotation);
+        app.swing_aim = swing_aim_for_item_rotation(rotation, facing, full_rotation);
+        if let Some(p) = app.player.as_mut() {
+            p.item_rotation = rotation;
+            p.frame_inputs.item_rotation = rotation;
+            p.frame_inputs.aim_relative = rotation * facing as f32;
+        }
     }
     app.tool_time = ONE_TICK_SECS;
     true
@@ -2058,6 +2124,31 @@ fn try_pounding_tile_tick(
                     ty as f32 * TILE_PX,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
+                // `WorldGen.KillTile(i, j, fail: true)` runs the dust loop
+                // (`WorldGen.cs:64328-64332`) BEFORE the fail return
+                // (`:64364-64365`); type 314 has its own arm spawning three
+                // dust 213 with the `genRand.Next(-2, 3)` speed pair and the
+                // `genRand.Next(0, 51)` fadeIn draw (`:69877-69883`). Order:
+                // cue (`:64186`) -> dust -> `SquareTileFrame`. Mirrors
+                // `hammer_tile_hit`'s sub-100 fail arm (c2674).
+                if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+                    let ctx = app.spawn_ctx();
+                    let mut gen_rng = app.world.frame_rng.clone();
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::world_dust_tile::tile_break_burst(
+                        rng,
+                        &mut gen_rng,
+                        app.disco,
+                        &mut app.dust,
+                        &ctx,
+                        &app.world,
+                        tx,
+                        ty,
+                        &t,
+                        true,
+                    );
+                    app.world.frame_rng = gen_rng;
+                }
                 let _ = edit::square_tile_frame_default(
                     &mut app.world,
                     tx,
@@ -2510,6 +2601,193 @@ fn last_ammo_shot_damage() -> i32 {
     AMMO_SHOT_DAMAGE.with(|v| v.get())
 }
 
+/// `Player.TryingToUseItem`'s tail (`Player.cs:24498-24517` → `:24516`
+/// `return ItemCheck_CanUse(HeldItem, ignoreCursed: true);` →
+/// `ItemCheck_CanUse` `:52676-52678` → `ItemCheck_CheckCanUse_Inner`
+/// `:52702-52981`). `ignoreCursed: true` sets `flag3 = true`
+/// (`:52801-52809`), so the `noItems` lock never refuses here. The
+/// mana-payment leg (`:52886-52889` → `CheckManaPredictWithoutUse`
+/// `:53210-53235`) always passes under the shipped `DebugOptions.ManaV2`
+/// (`:53217-53220`). The port-reachable terms of the ladder are mirrored
+/// below; the unported sets (`wireOperationsCooldown`, `603` CE, the paint
+/// 1071/1072/1543/1544 inventory scan, `HasAProjectileThatHasAUsabilityCheck`,
+/// `ShootsOnUseRelease`, the dirt rod 17, `ItemID.Sets.DelaysDeploying`
+/// style checks) have no port state and fold open. Mirrors the same
+/// `CheckCanUse_Inner` terms already used by the use-start gates in
+/// [`update_editing`] (pending inventory, Demon Heart, pulley, Wire Kite
+/// tool mode, drones, DD2 sentry gates, wet fire, tile wand, boomerang
+/// stack limits, potion/silence, day/zone/event/boss gates, SummonItemCheck,
+/// extractinator, mount and `HasAmmo`) — c2680.
+fn trying_to_use_can_use(app: &App, held: ItemSlot, tx: i32, ty: i32, world_pos: Vec2) -> bool {
+    // `:52704-52707` — pending inventory actions refuse every use.
+    if !app.mouse_item.is_air() {
+        return false;
+    }
+    let Some(def) = registry::get(held.kind) else {
+        return false;
+    };
+    let Some(p) = app.player.as_ref() else {
+        return false;
+    };
+    // `:52711-52714` — the Demon Heart needs an unused expert accessory slot.
+    if held.kind == 3335 && (p.extra_accessory || !p.buffs.expert_mode) {
+        return false;
+    }
+    // `:52715-52722` — rope-mounted players refuse fishing poles and kites.
+    if p.pulley && (def.fishing_pole > 0 || kites::is_kite(held.kind)) {
+        return false;
+    }
+    // `:52723-52726` — the Wire Kite needs a placement channel selected.
+    if held.kind == 3611
+        && app.wire_tool_mode
+            & (tr_core::smart_cursor::multi_tool_mode::RED
+                | tr_core::smart_cursor::multi_tool_mode::GREEN
+                | tr_core::smart_cursor::multi_tool_mode::BLUE
+                | tr_core::smart_cursor::multi_tool_mode::YELLOW
+                | tr_core::smart_cursor::multi_tool_mode::ACTUATOR)
+            == 0
+    {
+        return false;
+    }
+    // `:52727-52734` — the drone controllers refuse while their drone lives.
+    if let Some(shoot) = registry::projectile(held.kind) {
+        if matches!(held.kind, 5451 | 5738)
+            && p.owned_projectile_counts[usize::from(shoot)] > 0
+        {
+            return false;
+        }
+        // `:52739-52772` — the DD2 sentry gates (crystal payment lock,
+        // downed tier / ongoing, overlap, solid resting spot; `sentry.rs`).
+        if tr_core::dd2::is_dd2_turret(shoot) {
+            let (cx, cy) = p.center();
+            let downed_any = app.world.dd2_downed_t1
+                || app.world.dd2_downed_t2
+                || app.world.dd2_downed_t3;
+            if !sentry::dd2_sentry_can_use(
+                &app.world,
+                &app.projectiles,
+                &app.inventory,
+                &app.equip,
+                held.kind,
+                shoot,
+                world_pos,
+                Vec2::new(cx, cy),
+                p.facing,
+                app.world.dd2_event_ongoing,
+                downed_any,
+            ) {
+                return false;
+            }
+        }
+    }
+    // `:52773-52776` — wet (non-lava) players refuse the fire spells.
+    if (p.wet || p.honey_wet || p.shimmer_wet)
+        && !p.lava_wet
+        && matches!(registry::projectile(held.kind), Some(85 | 15 | 34 | 1122))
+    {
+        return false;
+    }
+    // `:52810-52822` — a tile wand needs its wand tile somewhere in the pack.
+    if def.tile_wand > 0 {
+        let wand = def.tile_wand as u16;
+        let has_wand = app
+            .inventory
+            .iter()
+            .chain(app.equip.coins.iter())
+            .chain(app.equip.ammo.iter())
+            .any(|s| s.count > 0 && s.kind == wand);
+        if !has_wand {
+            return false;
+        }
+    }
+    // `:52823-52877` — the single-flight / Light Disc boomerang stack limits.
+    if let Some(shoot) = registry::projectile(held.kind) {
+        let limit = match shoot {
+            crate::projectile::LIGHT_DISC => Some(6usize),
+            crate::projectile::ENCHANTED_BOOMERANG
+            | crate::projectile::WOODEN_BOOMERANG
+            | crate::projectile::ICE_BOOMERANG => Some(1),
+            1059..=1072 | 1074 | 1075 | 1076 | 1101 | 1102 => Some(1),
+            _ => None,
+        };
+        if let Some(limit) = limit {
+            let in_flight = app
+                .projectiles
+                .slots()
+                .iter()
+                .filter(|q| q.active && q.owner == app.local_id as u8 && q.kind == shoot)
+                .count();
+            if in_flight >= limit {
+                return false;
+            }
+        }
+    }
+    // `:52878-52881` — Potion Sickness refuses potions.
+    if crate::potions::potion_use_blocked(p, def) {
+        return false;
+    }
+    // `:52882-52885` — Silenced refuses every mana-paying item.
+    if def.mana > 0 && p.silence {
+        return false;
+    }
+    // `:52894-52945` — the day / biome / event / boss-live use-start gates.
+    let is_it_day = !app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+        && app.world.day_time;
+    match held.kind {
+        43 | 544 | 556 | 557 if is_it_day => return false,
+        70 if !app.scene_metrics.zone_corrupt => return false,
+        1133 if !app.scene_metrics.zone_jungle => return false,
+        5120 if !app.scene_metrics.zone_snow => return false,
+        1844 | 1958
+            if app.world.day_time
+                || app.world.pumpkin_moon
+                || app.world.snow_moon
+                || app.world.dd2_event_ongoing =>
+        {
+            return false;
+        }
+        2767 if !app.world.day_time || app.world.eclipse || !app.world.hard_mode => {
+            return false;
+        }
+        4271 if app.world.day_time || app.world.blood_moon => return false,
+        3601
+            if !app.world.downed_golem
+                || !app.world.hard_mode
+                || crate::world_sim::npcs::any_danger(app)
+                || crate::world_sim::lunar::anyone_near_cultists(app) =>
+        {
+            return false;
+        }
+        _ => {}
+    }
+    if !summon_item_check(app, held.kind) {
+        return false;
+    }
+    // `:52946-52953` — the extractinator consumables need an active
+    // extractinator tile under the cursor.
+    if tr_core::extract::chlorophyte_extractinator_consumable(held.kind) {
+        let over_extractinator = app
+            .world
+            .tile(tx, ty)
+            .is_some_and(|t| t.active() && (t.kind == 642 || t.kind == 219));
+        if !over_extractinator {
+            return false;
+        }
+    }
+    // `:52973-52976` — a mount item whose mount cannot be mounted refuses.
+    if let Some(m) = crate::mount::mount_type_of_item(held.kind) {
+        if !p.can_mount(&app.world, m) {
+            return false;
+        }
+    }
+    // `:52977-52980` — `HasAmmo`: an ammo user with no matching stack refuses.
+    let use_ammo = shooter_use_ammo(held.kind);
+    if use_ammo > 0 && !crate::ammo::has_ammo(&app.inventory, &app.equip, use_ammo) {
+        return false;
+    }
+    true
+}
+
 pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // Rebuild the `Chest.CanDestroyChest` snapshot (the fixed-step head built
     // one before the world phases; this covers the direct-call test rigs and
@@ -2745,19 +3023,15 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
-    // `Player.itemRotation`'s per-tick update for the aimed styles (useStyle
-    // 5 reads the mouse; `ItemCheck`'s shoot block, `Player.cs:47349-47376`).
-    if app.swing > 0.0 && app.swing_style == 5 {
-        let (sw, sh) = app.screen_size();
-        let mouse_world = app.mouse_world(Vec2::new(sw, sh));
-        let (cx, cy) = app
-            .player
-            .as_ref()
-            .map(|p| p.center())
-            .unwrap_or((app.camera.x, app.camera.y));
-        let d = mouse_world - Vec2::new(cx, cy);
-        app.swing_aim = d.y.atan2(d.x);
-    }
+    // c2677 — `Player.itemRotation` for useStyle 5 is written ONLY inside
+    // `ItemCheck_Shoot` from the final aim vector (`Player.cs:47847-47873`,
+    // `atan2(num5 * direction, num4 * direction) - fullRotation`) and held
+    // between shots; `ItemCheck` has no per-tick recompute from the raw
+    // mouse-centre angle (the old block here did that and diverged from the
+    // C# between shots). The shoot paths in `fire_non_ammo_shot`, the
+    // bow/gun launches and the drill channel start now write `swing_aim`
+    // (and the aiStyle-20 projectile refresh below), and the 5065 sparkle
+    // arm reads that stored value.
     // `Player.cs:51137-51172` - the Princess Weapon (5065) use-time sparkle,
     // the tail of `ItemCheck_ApplyUseStyle`'s useStyle-5 arm (F3-9). The
     // caller already ran the `:42814` itemAnimation decay, so `ticks_of
@@ -3010,6 +3284,256 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if crate::recall_teleport::recall_item_check(app, app.mine_released) {
         return;
     }
+    // c2679 — the cursor/map/minimap snapshot and the `ItemCheck_OwnerOnlyCode`
+    // mid-swing arms are hoisted ABOVE the map/minimap/cursor early returns.
+    // In the C# the fullscreen map / minimap hover / HUD only zero
+    // `controlUseItem` (`Player.cs:24977-24978`, `MinimapFrame.cs:164`,
+    // `mouseInterface`); `ItemCheck` still reaches
+    // `ItemCheck_OwnerOnlyCode` (`:43262-43265`), whose permanent / boss /
+    // event arms run while `!JustDroppedAnItem && IsAllowedToHoldItems` and
+    // gate on `itemAnimation > 0 && ItemTimeIsZero` alone (`:44182`,
+    // `:44352`, `:45780`, `:45952`). Only the use START keeps the press-edge
+    // + UI/cursor suppression (`:43143`).
+    let map_open = app.map.as_ref().is_some_and(|m| m.open);
+    let minimap_hover = app.minimap_hover.is_some();
+    let m = app.mouse_pos;
+    let hud_top = screen.y - 96.0;
+    let cursor_blocked = m.x < 0.0
+        || m.y < 0.0
+        || m.x > screen.x
+        || m.y > screen.y
+        || (m.y > hud_top && m.x < 300.0)
+        || (app.debug && m.x < 780.0 && m.y < 340.0);
+    let ui_blocked = map_open || minimap_hover || cursor_blocked;
+    // The use-start press edge (`:43143` `controlUseItem && releaseUseItem
+    // && itemAnimation == 0`) with the UI states' `controlUseItem = false`.
+    let press_edge_ok = app.mine_released && !ui_blocked;
+    // W4-g87 — the permanent power-up use arms this lane owns
+    // (`ItemCheck_OwnerOnlyCode`, `Player.cs:43598-43599` + `:43606`): the
+    // Demon Heart (3335, `:43598`), the Minecart Powerup (5289, `:43599`)
+    // and the Pet Licenses (4829/4830/4910, `:43606`). Same shared machine
+    // as g88's fruit/crystals (the recall-machine shape: the use START on
+    // the press edge, the grant at ItemTimeIsZero inside the swing, one use
+    // per press — autoReuse false). The sibling lanes wire the Life Crystal
+    // (`:43595`, g88), the Life Fruit (`:43596`, g88), the Mana Crystal
+    // (`:43597`, g88), the Torch God (`:43600`, f33), the Artisan Loaf
+    // (`:43601`, g90), the Combat Book (`:43604`, g89/g90) and the Peddler's
+    // Satchel (`:43605`, g90) at their own C#-order slots; the merge keeps
+    // the full `:43595-43607` ladder. A started use consumes the tick.
+    // c2679: `press_edge_ok` carries the old map/minimap/cursor suppression
+    // for the START only — the mid-swing grant legs ignore it.
+    if permanent_upgrades::demon_heart_item_check(app, press_edge_ok) {
+        return;
+    }
+    if permanent_upgrades::minecart_powerup_item_check(app, press_edge_ok) {
+        return;
+    }
+    // W4-f33 — the Torch God's Favor permanent upgrade
+    // (`ItemCheck_UseTorchGodsFavor`, `Player.cs:45226-45243`, the `:43600`
+    // permanent-item seam — after the recall arms, BEFORE the boss spawners
+    // `:43603`, the C# `ItemCheck_OwnerOnlyCode` order). A started use
+    // consumes the tick.
+    if crate::torch_god_favor_use::torch_gods_favor_item_check(app, press_edge_ok) {
+        return;
+    }
+    // W4-a6 — `ItemCheck_TryDestroyingDrones` (`Player.cs:45245-45272`):
+    // runs every tick and never consumes it (the kill is not a use).
+    crate::powerups::drone_destroy_check(app);
+    // W4-a6 — the single-seam permanent consumable machine
+    // (`ItemCheck_UseLifeCrystal`/`UseManaCrystal` and siblings,
+    // `Player.cs:45192-45423`, the full `:43595-43607` ladder). g87's three
+    // `permanent_upgrades` arms dedup onto this shape (research/263 §6.5),
+    // but the lane-specific arms below stay as the g88 keep-one wiring.
+    if crate::powerups::powerup_item_check(app, press_edge_ok) {
+        return;
+    }
+    // W4-g88 — the Life Crystal permanent upgrade (`ItemCheck_UseLifeCrystal`,
+    // `Player.cs:45306-45320`, the `:43595` slot BEFORE the fruit). The
+    // < 400 statLifeMax gate, +20/+20/+20, HealEffect(20),
+    // HandleSpecialEvent(0) — the vanilla no-op. The crystal machine ignores
+    // `press_edge` and reads `app.mine_released` itself, so the UI/cursor
+    // start suppression rides the call gate (`swing > 0` keeps the mid-swing
+    // grant alive behind the map/HUD).
+    if (app.swing > 0.0 || !ui_blocked)
+        && crate::crystals::life_crystal_item_check(app, press_edge_ok)
+    {
+        return;
+    }
+    // W4-g88 — the Life Fruit permanent upgrade (`ItemCheck_UseLifeFruit`,
+    // `Player.cs:45290-45304`, the `:43596` slot between the Life Crystal
+    // and the Mana Crystal). Press edge starts the HoldUp swing, the grant
+    // fires at ItemTimeIsZero inside it, one fruit per press.
+    if crate::life_fruit::life_fruit_item_check(app, press_edge_ok) {
+        return;
+    }
+    // W4-g88 — the Mana Crystal permanent upgrade (`ItemCheck_UseManaCrystal`,
+    // `Player.cs:45274-45288`, the `:43597` slot AFTER the fruit). The
+    // < 200 statManaMax gate, +20/+20/+20, ManaEffect(20) via the queue,
+    // HandleSpecialEvent(1) → STAR_POWER + the TOPPED_OFF 500/200 check.
+    if (app.swing > 0.0 || !ui_blocked)
+        && crate::crystals::mana_crystal_item_check(app, press_edge_ok)
+    {
+        return;
+    }
+    if permanent_upgrades::pet_license_item_check(app, press_edge_ok) {
+        return;
+    }
+    // The boss spawners (`Player.ItemCheck_UseBossSpawners`,
+    // `Player.cs:43751-43900`) and the event items (`ItemCheck_UseEventItems`,
+    // `:43921-44055`) fire MID-SWING: their gate is `ItemTimeIsZero &&
+    // itemAnimation > 0` (`:43753`, `:43923` etc.) — the use START
+    // (`ApplyItemAnimation`) already ran on the press tick, the summon fires
+    // on the first action tick inside the animation and `ApplyItemTime`
+    // re-arms the cadence. The port starts the swing here on the press edge
+    // and fires the summon when `item_time` hits zero inside the running
+    // swing. A REFUSED summon (day gate, living boss) keeps re-checking each
+    // action tick — the C# gate never consumes the tick on a refusal — so the
+    // early return only covers the "not an action tick yet" wait.
+    // c2679 — the arms no longer depend on `app.mine_down` /
+    // `!mouse_interface` once the swing is live: the C# `ItemCheck_OwnerOnlyCode`
+    // runs the ladder behind the map/minimap/HUD and with the button released
+    // (only the START is press/UI-gated). The start keeps the old
+    // `mine_down && !mouse_interface && !ui_blocked` gate; the action arms
+    // run on `itemAnimation > 0 && ItemTimeIsZero`.
+    {
+        let held = app.inventory[app.selected];
+        let is_summon = matches!(
+            held.kind,
+            43 | 361 | 602 | 1844 | 1958 | 3601 | 1315 | 70 | 560 | 1133 | 1331 | 544 | 556
+                | 557 | 4988 | 5120 | 5334 | 2767 | 4271 | 29 | 109 | 1291 | 5043
+            // W4-f49 — the Arcane Crystal 5339 (`ItemCheck_UseShimmerPermanentItems`
+            // `Player.cs:45399-45404`): the same `ItemTimeIsZero && itemAnimation > 0`
+            // mid-swing gate as the boss spawners (`:43607` calls it inside
+            // `ItemCheck_OwnerOnlyCode`'s per-tick arm).
+            | 5339
+        );
+        if is_summon && held.count > 0 {
+            if app.mine_down
+                && !app.mouse_interface_now()
+                && !ui_blocked
+                && app.attack_cd <= 0.0
+                && app.reuse_delay <= 0.0
+                && app.mine_released
+            {
+                start_use_timers(app, held);
+                // The summon fires on the START tick itself: the C# gate is
+                // `ItemTimeIsZero && itemAnimation > 0` (`Player.cs:43753`),
+                // and `StartActualUse` leaves `itemTime` at 0 while the
+                // animation is full — so the first action tick IS the press
+                // tick (`ItemAnimationJustStarted`, `:4066`). The head decay
+                // already ran on the prior zero state, so `item_time` stays 0
+                // here and the summon arms below fire this tick.
+                app.item_time = 0.0;
+            }
+            if (app.swing <= 0.0 || app.item_time > 0.0)
+                && app.mine_down
+                && !app.mouse_interface_now()
+            {
+                // Not an action tick yet — the summon waits; the tick is
+                // consumed so no other use arm fires under it (the old
+                // pressed/UI-free gate, kept for the non-action ticks).
+                return;
+            }
+        }
+        // `itemAnimation > 0 && ItemTimeIsZero` (the C# mid-swing gate).
+        if held.count > 0 && app.swing > 0.0 && app.item_time <= 0.0 {
+            if held.kind == 43 && use_suspicious_looking_eye(app) {
+                return;
+            }
+            // The event items ride the same tick (`ItemCheck_UseEventItems`,
+            // `Player.cs:43920-43940`): the Goblin Battle Standard 361 starts
+            // the invasion through `CanStartInvasion(1, ignoreDelay: true)`.
+            if held.kind == 361 && use_goblin_battle_standard(app) {
+                return;
+            }
+            // `ItemCheck_UseBossSpawners`' Frost Legion arm (`Player.cs:43941-43956`):
+            // the Snow Globe 602 — `CanStartInvasion(2, ignoreDelay: true)`, the
+            // roar, then `invasionDelay = 0; StartInvasion(2)` while no invasion
+            // is active.
+            if held.kind == 602 && use_snow_globe(app) {
+                return;
+            }
+            // `ItemCheck_UseEventItems`' moon arms (`Player.cs:43974-43985`,
+            // `:44041-44052`): the Pumpkin Moon Medallion 1844 → `startPumpkinMoon`,
+            // the Naughty Present 1958 → `startSnowMoon` — the
+            // `!dayTime && !pumpkinMoon && !snowMoon && !DD2Event.Ongoing` gates,
+            // the `ApplyItemTime` re-arm and `SoundEngine.PlaySound(15, ...)`. The
+            // C#'s mid-swing `ItemTimeIsZero && itemAnimation > 0` precondition
+            // rides the summon gate above; the `Main.NewText` row is UI — out.
+            if held.kind == 1844 && use_pumpkin_moon_medallion(app) {
+                return;
+            }
+            if held.kind == 1958 && use_naughty_present(app) {
+                return;
+            }
+            // W4-e10 — the Solar Tablet 2767 / Blood Moon Starter 4271
+            // (`Player.cs:43988-44027`): the day/eclipse and night/blood-moon
+            // gates, the roar BEFORE the action re-arm, the event flag and
+            // the chat row.
+            if held.kind == 2767 && use_solar_tablet(app) {
+                return;
+            }
+            // W4-c36 — `ItemCheck_UseEventItems`' Blood Moon Starter arm
+            // (`Player.cs:44009-44027`): the 4271 use at night with no blood moon
+            // fires progression 4 (no shipped row listens — the faithful no-op
+            // wire), raises the flag, bumps an empty moon phase to 5 and pays
+            // the stack. The `Main.NewText` row rides the chat broadcast.
+            if held.kind == 4271 && use_blood_moon_starter(app) {
+                return;
+            }
+            // W4-c36 — the permanent power-ups (`ItemCheck_UseManaCrystal`
+            // `Player.cs:45274-45288`, `ItemCheck_UseLifeFruit` `:45290-45304`,
+            // `ItemCheck_UseLifeCrystal` `:45306-45320`): the same mid-swing
+            // `ItemTimeIsZero && itemAnimation > 0` gate, the stat grant + the
+            // HealEffect/ManaEffect text + the HandleSpecialEvent hook.
+            if matches!(held.kind, 29 | 109 | 1291) && use_permanent_powerup(app) {
+                return;
+            }
+            // W4-c36 — the Torch God's Favor (`ItemCheck_UseTorchGodsFavor`,
+            // `Player.cs:45226-45242`): the 5043 use while locked unlocks the
+            // biome torches and fires HandleSpecialEvent(24) →
+            // GAIN_TORCH_GODS_FAVOR ("Use").
+            if held.kind == 5043 && use_torch_gods_favor(app) {
+                return;
+            }
+            // `ItemCheck_UseBossSpawners`' Celestial Sigil arm (`Player.cs`:
+            // 44028-44034`): the 3601 use gates on `downedGolemBoss && hardMode
+            // && !AnyDanger && !AnyoneNearCultists` and calls
+            // `WorldGen.StartImpendingDoom(720)` — the countdown's item value
+            // (`NPC.cs:6037`).
+            if held.kind == 3601 && use_celestial_sigil(app) {
+                return;
+            }
+            // `ItemCheck_UseBossSpawners`' Pirate Invasion arm
+            // (`Player.cs:43957-43971`): the Pirate Map 1315 — the
+            // `CanStartInvasion(3, ignoreDelay: true)` gate, the roar, then
+            // `invasionDelay = 0; StartInvasion(3)` while no invasion is
+            // active.
+            if held.kind == 1315 && use_pirate_map(app) {
+                return;
+            }
+            // The Etherian Crystal 3828 has NO item-use arm: `Player.cs` uses it
+            // only in `TileInteractionsUse`'s type-466 branch (`:32423-32444`,
+            // the right-click on the Eternia Crystal Stand), ported at
+            // `world_sim/editing/doors.rs::interact_tile` via
+            // `use_etherian_crystal_at`. A held-item arm here would summon on a
+            // plain left-click, which vanilla does not do.
+            // `ItemCheck_UseBossSpawners`' pre-hardmode summons
+            // (`Player.cs:43751-43900`): the Worm Food 70, the Slime Crown
+            // 560, the Abeemination 1133, the Bloody Spine 1331 (the eye 43
+            // keeps its own fn above).
+            if use_boss_summon_item(app) {
+                return;
+            }
+            // W4-f49 — the Arcane Crystal 5339 (`ItemCheck_UseShimmerPermanentItems`,
+            // `Player.cs:45399-45404`): `ApplyItemTime` + `usedArcaneCrystal = true`,
+            // the ONE-TIME permanent the regen engine reads (delay −0.05/tick
+            // `:19430-19433`, regen +max/50 `:19453-19456` — W4-d117's read arms).
+            if held.kind == 5339 && use_arcane_crystal(app) {
+                return;
+            }
+        }
+    }
     // `Player.cs:24798-24807`: while the map is fullscreen `controlUseItem`/
     // `controlUseTile` are cleared, so no mining, placing or attacking happens
     // behind it; the left button drags the map instead (`update_map_input`).
@@ -3038,14 +3562,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // early return precedes the countdowns, `Player.cs:42598-42603`) — the
     // gate's channel-drop + itemAnimation zeroing folded into it there
     // (ONE CCed head, the resync keep-one).
-    let m = app.mouse_pos;
-    let hud_top = screen.y - 96.0;
-    let cursor_blocked = m.x < 0.0
-        || m.y < 0.0
-        || m.x > screen.x
-        || m.y > screen.y
-        || (m.y > hud_top && m.x < 300.0)
-        || (app.debug && m.x < 780.0 && m.y < 340.0);
     // S1-P-i05 — the useStyle-3 (Thrust) use-start + stab sweep
     // (`Player.cs:43644-43686`). The C#'s melee-hit block runs EVERY tick
     // while `itemAnimation > 0`, independent of the cursor — only the
@@ -3059,207 +3575,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.mine_target = None;
         app.mine_timer = 0.0;
         return;
-    }
-    // W4-g87 — the permanent power-up use arms this lane owns
-    // (`ItemCheck_OwnerOnlyCode`, `Player.cs:43598-43599` + `:43606`): the
-    // Demon Heart (3335, `:43598`), the Minecart Powerup (5289, `:43599`)
-    // and the Pet Licenses (4829/4830/4910, `:43606`). Same shared machine
-    // as g88's fruit/crystals (the recall-machine shape: the use START on
-    // the press edge, the grant at ItemTimeIsZero inside the swing, one use
-    // per press — autoReuse false). The sibling lanes wire the Life Crystal
-    // (`:43595`, g88), the Life Fruit (`:43596`, g88), the Mana Crystal
-    // (`:43597`, g88), the Torch God (`:43600`, f33), the Artisan Loaf
-    // (`:43601`, g90), the Combat Book (`:43604`, g89/g90) and the Peddler's
-    // Satchel (`:43605`, g90) at their own C#-order slots; the merge keeps
-    // the full `:43595-43607` ladder. A started use consumes the tick.
-    if permanent_upgrades::demon_heart_item_check(app, app.mine_released) {
-        return;
-    }
-    if permanent_upgrades::minecart_powerup_item_check(app, app.mine_released) {
-        return;
-    }
-    // W4-f33 — the Torch God's Favor permanent upgrade
-    // (`ItemCheck_UseTorchGodsFavor`, `Player.cs:45226-45243`, the `:43600`
-    // permanent-item seam — after the recall arms, BEFORE the boss spawners
-    // `:43603`, the C# `ItemCheck_OwnerOnlyCode` order). A started use
-    // consumes the tick.
-    if crate::torch_god_favor_use::torch_gods_favor_item_check(
-        app,
-        app.mine_released,
-    ) {
-        return;
-    }
-    // W4-a6 — `ItemCheck_TryDestroyingDrones` (`Player.cs:45245-45272`):
-    // runs every tick and never consumes it (the kill is not a use).
-    crate::powerups::drone_destroy_check(app);
-    // W4-a6 — the single-seam permanent consumable machine
-    // (`ItemCheck_UseLifeCrystal`/`UseManaCrystal` and siblings,
-    // `Player.cs:45192-45423`, the full `:43595-43607` ladder). g87's three
-    // `permanent_upgrades` arms dedup onto this shape (research/263 §6.5),
-    // but the lane-specific arms below stay as the g88 keep-one wiring.
-    if crate::powerups::powerup_item_check(app, app.mine_released) {
-        return;
-    }
-    // W4-g88 — the Life Crystal permanent upgrade (`ItemCheck_UseLifeCrystal`,
-    // `Player.cs:45306-45320`, the `:43595` slot BEFORE the fruit). The
-    // < 400 statLifeMax gate, +20/+20/+20, HealEffect(20),
-    // HandleSpecialEvent(0) — the vanilla no-op.
-    if crate::crystals::life_crystal_item_check(app, app.mine_released) {
-        return;
-    }
-    // W4-g88 — the Life Fruit permanent upgrade (`ItemCheck_UseLifeFruit`,
-    // `Player.cs:45290-45304`, the `:43596` slot between the Life Crystal
-    // and the Mana Crystal). Press edge starts the HoldUp swing, the grant
-    // fires at ItemTimeIsZero inside it, one fruit per press.
-    if crate::life_fruit::life_fruit_item_check(app, app.mine_released) {
-        return;
-    }
-    // W4-g88 — the Mana Crystal permanent upgrade (`ItemCheck_UseManaCrystal`,
-    // `Player.cs:45274-45288`, the `:43597` slot AFTER the fruit). The
-    // < 200 statManaMax gate, +20/+20/+20, ManaEffect(20) via the queue,
-    // HandleSpecialEvent(1) → STAR_POWER + the TOPPED_OFF 500/200 check.
-    if crate::crystals::mana_crystal_item_check(app, app.mine_released) {
-        return;
-    }
-    if permanent_upgrades::pet_license_item_check(app, app.mine_released) {
-        return;
-    }
-    // The boss spawners (`Player.ItemCheck_UseBossSpawners`,
-    // `Player.cs:43751-43900`) and the event items (`ItemCheck_UseEventItems`,
-    // `:43921-44055`) fire MID-SWING: their gate is `ItemTimeIsZero &&
-    // itemAnimation > 0` (`:43753`, `:43923` etc.) — the use START
-    // (`ApplyItemAnimation`) already ran on the press tick, the summon fires
-    // on the first action tick inside the animation and `ApplyItemTime`
-    // re-arms the cadence. The port starts the swing here on the press edge
-    // and fires the summon when `item_time` hits zero inside the running
-    // swing. A REFUSED summon (day gate, living boss) keeps re-checking each
-    // action tick — the C# gate never consumes the tick on a refusal — so the
-    // early return only covers the "not an action tick yet" wait.
-    if app.mine_down && !app.mouse_interface_now() {
-        let held = app.inventory[app.selected];
-        let is_summon = matches!(
-            held.kind,
-            43 | 361 | 602 | 1844 | 1958 | 3601 | 1315 | 70 | 560 | 1133 | 1331 | 544 | 556
-                | 557 | 4988 | 5120 | 5334 | 2767 | 4271 | 29 | 109 | 1291 | 5043
-            // W4-f49 — the Arcane Crystal 5339 (`ItemCheck_UseShimmerPermanentItems`
-            // `Player.cs:45399-45404`): the same `ItemTimeIsZero && itemAnimation > 0`
-            // mid-swing gate as the boss spawners (`:43607` calls it inside
-            // `ItemCheck_OwnerOnlyCode`'s per-tick arm).
-            | 5339
-        );
-        if is_summon && held.count > 0 {
-            if app.attack_cd <= 0.0 && app.reuse_delay <= 0.0 && app.mine_released {
-                start_use_timers(app, held);
-                // The summon fires on the START tick itself: the C# gate is
-                // `ItemTimeIsZero && itemAnimation > 0` (`Player.cs:43753`),
-                // and `StartActualUse` leaves `itemTime` at 0 while the
-                // animation is full — so the first action tick IS the press
-                // tick (`ItemAnimationJustStarted`, `:4066`). The head decay
-                // already ran on the prior zero state, so `item_time` stays 0
-                // here and the summon arms below fire this tick.
-                app.item_time = 0.0;
-            }
-            if app.swing <= 0.0 || app.item_time > 0.0 {
-                // Not an action tick yet — the summon waits; the tick is
-                // consumed so no other use arm fires under it.
-                return;
-            }
-        }
-        if held.kind == 43 && held.count > 0 && use_suspicious_looking_eye(app) {
-            return;
-        }
-        // The event items ride the same tick (`ItemCheck_UseEventItems`,
-        // `Player.cs:43920-43940`): the Goblin Battle Standard 361 starts
-        // the invasion through `CanStartInvasion(1, ignoreDelay: true)`.
-        if held.kind == 361 && held.count > 0 && use_goblin_battle_standard(app) {
-            return;
-        }
-        // `ItemCheck_UseBossSpawners`' Frost Legion arm (`Player.cs:43941-43956`):
-        // the Snow Globe 602 — `CanStartInvasion(2, ignoreDelay: true)`, the
-        // roar, then `invasionDelay = 0; StartInvasion(2)` while no invasion
-        // is active.
-        if held.kind == 602 && held.count > 0 && use_snow_globe(app) {
-            return;
-        }
-        // `ItemCheck_UseEventItems`' moon arms (`Player.cs:43974-43985`,
-        // `:44041-44052`): the Pumpkin Moon Medallion 1844 → `startPumpkinMoon`,
-        // the Naughty Present 1958 → `startSnowMoon` — the
-        // `!dayTime && !pumpkinMoon && !snowMoon && !DD2Event.Ongoing` gates,
-        // the `ApplyItemTime` re-arm and `SoundEngine.PlaySound(15, ...)`. The
-        // C#'s mid-swing `ItemTimeIsZero && itemAnimation > 0` precondition
-        // rides the summon gate above; the `Main.NewText` row is UI — out.
-        if held.kind == 1844 && held.count > 0 && use_pumpkin_moon_medallion(app) {
-            return;
-        }
-        if held.kind == 1958 && held.count > 0 && use_naughty_present(app) {
-            return;
-        }
-        // W4-e10 — the Solar Tablet 2767 / Blood Moon Starter 4271
-        // (`Player.cs:43988-44027`): the day/eclipse and night/blood-moon
-        // gates, the roar BEFORE the action re-arm, the event flag and
-        // the chat row.
-        if held.kind == 2767 && held.count > 0 && use_solar_tablet(app) {
-            return;
-        }
-        // W4-c36 — `ItemCheck_UseEventItems`' Blood Moon Starter arm
-        // (`Player.cs:44009-44027`): the 4271 use at night with no blood moon
-        // fires progression 4 (no shipped row listens — the faithful no-op
-        // wire), raises the flag, bumps an empty moon phase to 5 and pays
-        // the stack. The `Main.NewText` row rides the chat broadcast.
-        if held.kind == 4271 && held.count > 0 && use_blood_moon_starter(app) {
-            return;
-        }
-        // W4-c36 — the permanent power-ups (`ItemCheck_UseManaCrystal`
-        // `Player.cs:45274-45288`, `ItemCheck_UseLifeFruit` `:45290-45304`,
-        // `ItemCheck_UseLifeCrystal` `:45306-45320`): the same mid-swing
-        // `ItemTimeIsZero && itemAnimation > 0` gate, the stat grant + the
-        // HealEffect/ManaEffect text + the HandleSpecialEvent hook.
-        if matches!(held.kind, 29 | 109 | 1291) && held.count > 0 && use_permanent_powerup(app) {
-            return;
-        }
-        // W4-c36 — the Torch God's Favor (`ItemCheck_UseTorchGodsFavor`,
-        // `Player.cs:45226-45242`): the 5043 use while locked unlocks the
-        // biome torches and fires HandleSpecialEvent(24) →
-        // GAIN_TORCH_GODS_FAVOR ("Use").
-        if held.kind == 5043 && held.count > 0 && use_torch_gods_favor(app) {
-            return;
-        }
-        // `ItemCheck_UseBossSpawners`' Celestial Sigil arm (`Player.cs`:
-        // 44028-44034`): the 3601 use gates on `downedGolemBoss && hardMode
-        // && !AnyDanger && !AnyoneNearCultists` and calls
-        // `WorldGen.StartImpendingDoom(720)` — the countdown's item value
-        // (`NPC.cs:6037`).
-        if held.kind == 3601 && held.count > 0 && use_celestial_sigil(app) {
-            return;
-        }
-        // `ItemCheck_UseBossSpawners`' Pirate Invasion arm
-        // (`Player.cs:43957-43971`): the Pirate Map 1315 — the
-        // `CanStartInvasion(3, ignoreDelay: true)` gate, the roar, then
-        // `invasionDelay = 0; StartInvasion(3)` while no invasion is
-        // active.
-        if held.kind == 1315 && held.count > 0 && use_pirate_map(app) {
-            return;
-        }
-        // The Etherian Crystal 3828 has NO item-use arm: `Player.cs` uses it
-        // only in `TileInteractionsUse`'s type-466 branch (`:32423-32444`,
-        // the right-click on the Eternia Crystal Stand), ported at
-        // `world_sim/editing/doors.rs::interact_tile` via
-        // `use_etherian_crystal_at`. A held-item arm here would summon on a
-        // plain left-click, which vanilla does not do.
-        // `ItemCheck_UseBossSpawners`' pre-hardmode summons
-        // (`Player.cs:43751-43900`): the Worm Food 70, the Slime Crown
-        // 560, the Abeemination 1133, the Bloody Spine 1331 (the eye 43
-        // keeps its own fn above).
-        if held.count > 0 && use_boss_summon_item(app) {
-            return;
-        }
-        // W4-f49 — the Arcane Crystal 5339 (`ItemCheck_UseShimmerPermanentItems`,
-        // `Player.cs:45399-45404`): `ApplyItemTime` + `usedArcaneCrystal = true`,
-        // the ONE-TIME permanent the regen engine reads (delay −0.05/tick
-        // `:19430-19433`, regen +max/50 `:19453-19456` — W4-d117's read arms).
-        if held.kind == 5339 && held.count > 0 && use_arcane_crystal(app) {
-            return;
-        }
     }
     let world_pos = app.mouse_world(screen);
     // S1-P-i36 — the bug net's catch arm (`Player.ItemCheck`'s
@@ -3533,11 +3848,17 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // reads `ignoreCursed: true`, so the transformation mounts' `noItems`
     // lock never blocks the dismount itself — it runs BEFORE the use-start
     // refusal below, exactly like the C# order.
+    // c2680 — the C# tail is `return ItemCheck_CanUse(HeldItem,
+    // ignoreCursed: true)` (`Player.cs:24516` → `:52676-52678` →
+    // `ItemCheck_CheckCanUse_Inner` `:52702-52981`); `trying_to_use_can_use`
+    // carries the port-reachable can-use terms (`ignoreCursed: true` keeps
+    // only the `noItems` bypass, `:52801-52809`).
     let trying_to_use_item = app.mine_down
         && !app.mouse_interface_now()
         && held.count > 0
         && crate::item::use_style(held.kind) != 0
-        && (app.swing > 0.0 || app.mine_released);
+        && (app.swing > 0.0 || app.mine_released)
+        && trying_to_use_can_use(app, held, tx, ty, world_pos);
     if trying_to_use_item {
         if let Some(p) = app.player.as_mut() {
             if p.mount.is_active()
@@ -5232,6 +5553,38 @@ fn fire_non_ammo_shot(
     if held.kind != 3611 {
         if let Some(pl) = app.player.as_mut() {
             pl.change_dir(&app.world, boomerang_facing);
+        }
+    }
+    // `Player.cs:47847-47873` — the useStyle-5 `itemRotation` write inside
+    // `ItemCheck_Shoot` (c2677): `itemRotation = atan2(num5 * direction,
+    // num4 * direction) - fullRotation`, from the final prepared aim vector
+    // `shot` (the C# `num4/num5` after `num4 *= num6; num5 *= num6`,
+    // `:47804-47805`). The 3029/4381 bow hands live in `bow_launch::fire`;
+    // the Spirit Flame 3779 pins 0 (`:47863-47866`). `itemRotation` is held
+    // between shots — no per-tick mouse recompute. The written value also
+    // lands on `Player.item_rotation`/`frame_inputs` like the bow launch
+    // writes; `swing_aim` stays the raw-angle source for `player.rs`'s
+    // per-frame `item_rotation_for_aim(app.swing_aim, ..)` derivation.
+    if def.use_style == 5 {
+        let (facing, full_rotation) = app
+            .player
+            .as_ref()
+            .map_or((1, 0.0), |p| (p.facing, p.full_rotation));
+        let rotation = if held.kind == 3779 {
+            0.0
+        } else {
+            crate::player::item_rotation_for_aim_xy(
+                shot.x,
+                shot.y,
+                facing,
+                full_rotation,
+            )
+        };
+        app.swing_aim = swing_aim_for_item_rotation(rotation, facing, full_rotation);
+        if let Some(p) = app.player.as_mut() {
+            p.item_rotation = rotation;
+            p.frame_inputs.item_rotation = rotation;
+            p.frame_inputs.aim_relative = rotation * facing as f32;
         }
     }
     if boomerang_use {
@@ -8103,6 +8456,21 @@ fn item_use_arms(
     if drill_holding {
         app.swing = 2.0 * ONE_TICK_SECS;
         app.swing_max = 3.0 * ONE_TICK_SECS;
+        // `Projectile.cs:25831-25836` (aiStyle 20, c2677): the drill/chainsaw
+        // projectile rewrites `player.itemRotation = atan2(velocity.Y *
+        // direction, velocity.X * direction)` every held tick, and its
+        // velocity aims at the cursor from the hand (`:25789-25807`). The
+        // port's `ai_drill` has no player write-back, so refresh the
+        // useStyle-5 `swing_aim` source here from the same aim vector.
+        let aim = app.player.as_ref().map(|p| {
+            let (cx, cy) = p.center();
+            world_pos - Vec2::new(cx, cy)
+        });
+        if let Some(d) = aim {
+            if d != Vec2::ZERO && !d.is_nan() {
+                app.swing_aim = d.y.atan2(d.x);
+            }
+        }
     }
     if !app.mouse_interface_now() && is_mining_tool {
         // S1-P-i31 — the hammer interaction (`ItemCheck_UseMiningTools`,
@@ -8790,6 +9158,20 @@ fn item_use_arms(
                 anim_max_ticks,
                 remaining_anim_ticks,
             );
+            // c2677 — `Player.cs:47847-47873`: the bow launch already wrote
+            // the C# `itemRotation` (the 3029/4381 `-1000` arms, the 3779
+            // zero and the generic `atan2(num5*dir, num4*dir) - fullRotation`)
+            // onto `Player.item_rotation`/`frame_inputs`; mirror it back into
+            // `swing_aim` so the per-frame `player.rs` derivation does not
+            // overwrite it with the stale pre-shot value on the next tick.
+            if crate::item::use_style(held.kind) == 5 {
+                let aim = app.player.as_ref().map(|p| {
+                    swing_aim_for_item_rotation(p.item_rotation, p.facing, p.full_rotation)
+                });
+                if let Some(aim) = aim {
+                    app.swing_aim = aim;
+                }
+            }
         } else if crate::gun_launch::is_bullet_shooter(held_use_ammo) {
             // S1-P-i14 — the gun launch: the SAME shared geometry the bow half
             // uses (the `RotatedRelativePoint(MountedCenter)` anchor, the
@@ -8827,6 +9209,44 @@ fn item_use_arms(
                 remaining_anim_ticks,
                 scale,
             );
+            // c2677 — `Player.cs:47847-47873`: the gun `ItemCheck_Shoot`
+            // writes `itemRotation` from num4/num5 = MouseWorld - pointPosition
+            // BEFORE the per-gun spread arms. The frame geometry lives inside
+            // `gun_launch::fire`; rebuild its `pointPosition`/aim here (the
+            // Chain Gun/Gatligator aim jitter at `:47799-47803` is not
+            // observable outside the launcher and folds into the LOW bucket).
+            // The zero aim takes the launcher's `(direction, 0)` fallback.
+            if crate::item::use_style(held.kind) == 5 {
+                let shot_rot = app.player.as_ref().map(|p| {
+                    let (mcx, mcy) = p.mounted_center();
+                    let point = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+                    let aim = world_pos - point;
+                    let aim = if aim == Vec2::ZERO || aim.is_nan() {
+                        Vec2::new(p.facing as f32, 0.0)
+                    } else {
+                        aim
+                    };
+                    let rotation = crate::player::item_rotation_for_aim_xy(
+                        aim.x,
+                        aim.y,
+                        p.facing,
+                        p.full_rotation,
+                    );
+                    (
+                        rotation,
+                        swing_aim_for_item_rotation(rotation, p.facing, p.full_rotation),
+                        p.facing,
+                    )
+                });
+                if let Some((rotation, aim, facing)) = shot_rot {
+                    app.swing_aim = aim;
+                    if let Some(p) = app.player.as_mut() {
+                        p.item_rotation = rotation;
+                        p.frame_inputs.item_rotation = rotation;
+                        p.frame_inputs.aim_relative = rotation * facing as f32;
+                    }
+                }
+            }
         } else {
             // The remaining non-arrow, non-bullet shooters (the rocket
             // launchers + the Celebration Mk2 3930, the dart guns, the
@@ -37870,5 +38290,340 @@ mod f297_editing_tests {
             -1,
             "Dot((-1,0), aim-right) < 0 -> ChangeDir(-1) (:47700-47722)"
         );
+    }
+
+    /// c2670/c2671 — `Player.cs:43956`/`:43980` (`flag4` gate) and `:47646`/
+    /// `:47693` (`GetWeaponKnockback` + `RotatedRelativePoint(MountedCenter)`
+    /// spawn): a drill press inside the action cadence (`itemTime > 0`)
+    /// spawns no projectile; a clean press spawns at the player centre (no
+    /// `+dir*10`) with the knockback scaled by the melee `kbGlove` x2 and the
+    /// `kbBuff` x1.5 (`:54016-54023`).
+    #[test]
+    fn c2670_c2671_drill_spawn_is_itemtime_gated_and_carries_weapon_knockback() {
+        let mut app = pick_world_at(1, 30, 260);
+        app.inventory[app.selected].kind = 385; // Cobalt Drill: pick 110, shoot 59, melee kb 0.5
+        let base_kb = registry::get(385).unwrap().knock_back;
+        // `ItemTimeIsZero` leg of flag4: a press while itemTime still counts
+        // refuses the spawn.
+        app.item_time = 2.0 * ONE_TICK_SECS;
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        app.mine_released = true;
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(
+            !app.projectiles.slots().iter().any(|p| p.active && p.kind == 59),
+            "itemTime > 0 refuses the drill spawn (flag4 ItemTimeIsZero)"
+        );
+        // Clean press with kbGlove + kbBuff: spawn at the player centre,
+        // knockback 0.5 * 2 * 1.5 = 1.5.
+        app.item_time = 0.0;
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        app.mine_released = true;
+        {
+            let p = app.player.as_mut().unwrap();
+            p.kb_glove = true;
+            p.kb_buff = true;
+        }
+        let (pcx, pcy) = app.player.as_ref().unwrap().center();
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        let drill = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == 59)
+            .expect("the clean press spawns the drill");
+        assert!(
+            (drill.pos - Vec2::new(pcx, pcy)).length() < 1e-4,
+            "spawn at RotatedRelativePoint(MountedCenter) (no dir*10): {:?} vs {:?}",
+            drill.pos,
+            (pcx, pcy)
+        );
+        assert!(
+            (drill.knock_back - base_kb * 2.0 * 1.5).abs() < 1e-5,
+            "GetWeaponKnockback: kbGlove x2, kbBuff x1.5 ({} vs {})",
+            drill.knock_back,
+            base_kb * 3.0
+        );
+    }
+
+    /// c2674 — `Minecart.cs:1178-1181` → `WorldGen.KillTile(i, j, fail:
+    /// true)`: the fail dust loop (`WorldGen.cs:64328-64332`) runs before the
+    /// fail return (`:64364-64365`) and type 314 has its own arm spawning
+    /// three dust 213 with `genRand.Next(-2, 3)` x2 and `fadeIn = scale + 1 +
+    /// 0.01 * genRand.Next(0, 51)` (`:69877-69883`).
+    #[test]
+    fn c2674_track_fail_kill_puffs_three_213_dusts_with_genrand_draws() {
+        let mut w = World::new("t".into(), 64, 800);
+        for (x, front) in [(30i32, 1i16), (29, 1)] {
+            let i = w.index(x, 260);
+            w.tiles[i] = Tile { kind: 314, frame_x: front, frame_y: -1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.compute_column_surface();
+        let mut app = mining_app(w, 30, 260);
+        app.pound_release = true;
+        let held = ItemSlot {
+            kind: 3505, // the Copper Hammer
+            name: crate::registry::name(3505),
+            count: 1,
+            prefix: 0,
+        };
+        let id = app.hit_tile.hit_object(30, 260, tr_core::hit_tile::TILE);
+        let _ = app.hit_tile.add_damage(id, 100, true);
+        let gen_before = app.world.frame_rng.clone();
+        let mut can_hit_walls = true;
+        try_pounding_tile_tick(&mut app, 30, 260, id, &mut can_hit_walls, held);
+        assert_eq!(app.world.tile(30, 260).unwrap().frame_x, 3, "the pound lands 1 -> 3");
+        let dusts: Vec<_> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 213)
+            .collect();
+        assert_eq!(dusts.len(), 3, "fail:true 314 dust amount 3");
+        for d in &dusts {
+            assert!(d.no_gravity, "314 arm noGravity (WorldGen.cs:69880)");
+            assert!(
+                d.fade_in >= d.scale + 1.0 && d.fade_in <= d.scale + 1.51,
+                "fadeIn = scale + 1 + 0.01*Next(0,51): {} vs {}",
+                d.fade_in,
+                d.scale
+            );
+        }
+        let mut expected = gen_before;
+        for _ in 0..3 {
+            let _ = expected.next_range(-2, 3);
+            let _ = expected.next_range(-2, 3);
+            let _ = expected.next_range(0, 51);
+        }
+        assert_eq!(
+            app.world.frame_rng.peek(),
+            expected.peek(),
+            "the 314 arm spends genRand.Next(-2,3)x2 + Next(0,51) per puff"
+        );
+    }
+
+    /// c2677 — `Player.cs:47847-47873`: the useStyle-5 `itemRotation` is
+    /// written only inside `ItemCheck_Shoot` from the final shoot vector and
+    /// held between shots (the 5065 sparkle reads it, `:51860-51862`); the
+    /// old per-tick mouse-centre recompute is gone.
+    #[test]
+    fn c2677_usestyle5_item_rotation_comes_from_the_shot_and_holds_between_shots() {
+        let mut app = pick_world_at(1, 30, 260);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 5065,
+            name: crate::registry::name(5065),
+            count: 1,
+            prefix: 0,
+        };
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        app.mine_released = true;
+        let (pcx, pcy) = app.player.as_ref().unwrap().center();
+        let mouse_world = app.mouse_world(MINE_SCREEN);
+        let want = (mouse_world.y - pcy).atan2(mouse_world.x - pcx);
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(app.swing > 0.0, "the 5065 swing is live");
+        assert!(
+            (app.swing_aim - want).abs() < 1e-4,
+            "swing_aim = the shoot vector angle: {} vs {}",
+            app.swing_aim,
+            want
+        );
+        let fired = app.swing_aim;
+        // Move the cursor far away and tick the still-running swing: the C#
+        // holds itemRotation between shots.
+        app.mouse_pos = Vec2::new(MINE_SCREEN.x * 0.5 + 220.0, MINE_SCREEN.y * 0.5 - 260.0);
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(
+            (app.swing_aim - fired).abs() < 1e-6,
+            "no per-tick mouse recompute: {} vs {}",
+            app.swing_aim,
+            fired
+        );
+    }
+
+    /// c2679 — `Player.cs:24977-24978`/`:43264`/`:44182`: the map/minimap/HUD
+    /// states only zero `controlUseItem`; `ItemCheck` still reaches
+    /// `ItemCheck_OwnerOnlyCode` and the boss/event/permanent arms fire on
+    /// `ItemTimeIsZero && itemAnimation > 0` alone (released button included).
+    #[test]
+    fn c2679_mid_swing_boss_summon_fires_with_button_released() {
+        let mut app = pick_world_at(1, 30, 260);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 560, // Slime Crown (ungated)
+            name: crate::registry::name(560),
+            count: 1,
+            prefix: 0,
+        };
+        app.mine_down = false;
+        app.mine_prev_down = false;
+        app.mine_released = false;
+        app.swing = 10.0 * ONE_TICK_SECS;
+        app.swing_max = 20.0 * ONE_TICK_SECS;
+        app.item_time = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::KingSlime),
+            "the mid-swing boss spawner fires without controlUseItem (:44182)"
+        );
+        assert_eq!(app.inventory[app.selected].count, 0, "the crown is consumed");
+        // Control 1: no live swing in the same released state starts nothing.
+        let mut idle = pick_world_at(1, 30, 260);
+        idle.inventory[idle.selected] = ItemSlot {
+            kind: 560,
+            name: crate::registry::name(560),
+            count: 1,
+            prefix: 0,
+        };
+        idle.mine_down = false;
+        idle.mine_prev_down = false;
+        idle.mine_released = false;
+        idle.swing = 0.0;
+        idle.item_time = 0.0;
+        idle.attack_cd = 0.0;
+        idle.reuse_delay = 0.0;
+        update_editing(&mut idle, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(idle.npcs.is_empty(), "no swing -> no use start (:43143)");
+        // Control 2: map open + press edge -> the use START is suppressed
+        // (controlUseItem zeroed, `:24977-24978`).
+        let mut blocked = pick_world_at(1, 30, 260);
+        blocked.inventory[blocked.selected] = ItemSlot {
+            kind: 560,
+            name: crate::registry::name(560),
+            count: 1,
+            prefix: 0,
+        };
+        let mut map = crate::map::WorldMap::new(&blocked.world);
+        map.open = true;
+        blocked.map = Some(map);
+        blocked.mine_down = true;
+        blocked.mine_prev_down = false;
+        blocked.mine_released = true;
+        update_editing(&mut blocked, ONE_TICK_SECS, MINE_SCREEN);
+        assert!(blocked.npcs.is_empty(), "map open suppresses the start (:24977)");
+        assert_eq!(blocked.inventory[blocked.selected].count, 1, "stack untouched");
+    }
+
+    /// c2680 — `TryingToUseItem`'s `ItemCheck_CanUse(HeldItem, ignoreCursed:
+    /// true)` tail (`Player.cs:24516`, `:52702-52981`): the can-use terms
+    /// refuse the early-dismount predicate — pending inventory, HasAmmo,
+    /// wet fire, Silenced, extractinator, day/summon gates.
+    #[test]
+    fn c2680_trying_to_use_can_use_mirrors_the_check_can_use_terms() {
+        let mut app = pick_world_at(1, 30, 260);
+        let at = Vec2::new(488.0, 4168.0);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 95, // Flintlock Pistol (useAmmo 97)
+            name: crate::registry::name(95),
+            count: 1,
+            prefix: 0,
+        };
+        let held = app.inventory[app.selected];
+        assert!(
+            !trying_to_use_can_use(&app, held, 30, 260, at),
+            "no ammo: HasAmmo refuses (:52977-52980)"
+        );
+        app.mouse_item = ItemSlot {
+            kind: 2,
+            name: crate::registry::name(2),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(
+            !trying_to_use_can_use(&app, held, 30, 260, at),
+            "pending inventory actions refuse (:52704-52707)"
+        );
+        app.mouse_item = crate::item::EMPTY_SLOT;
+        app.inventory[1] = ItemSlot {
+            kind: 97, // Musket Ball (ammo 97)
+            name: crate::registry::name(97),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(
+            trying_to_use_can_use(&app, held, 30, 260, at),
+            "ammo present -> Pistol can use"
+        );
+        // Wet (non-lava) player refuses the fire spells (:52773-52776).
+        let flame = ItemSlot {
+            kind: 218, // Flamelash (shoot 34)
+            name: crate::registry::name(218),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(trying_to_use_can_use(&app, flame, 30, 260, at));
+        app.player.as_mut().unwrap().wet = true;
+        assert!(
+            !trying_to_use_can_use(&app, flame, 30, 260, at),
+            "wet fire spell refuses"
+        );
+        app.player.as_mut().unwrap().lava_wet = true;
+        assert!(
+            trying_to_use_can_use(&app, flame, 30, 260, at),
+            "lavaWet keeps the fire spell usable"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.wet = false;
+            p.lava_wet = false;
+            p.silence = true;
+        }
+        // Silenced refuses every mana-paying item (:52882-52885).
+        let princess = ItemSlot {
+            kind: 5065, // Princess Weapon: magic, mana 18
+            name: crate::registry::name(5065),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(
+            !trying_to_use_can_use(&app, princess, 30, 260, at),
+            "silence refuses mana items"
+        );
+        app.player.as_mut().unwrap().silence = false;
+        assert!(
+            trying_to_use_can_use(&app, princess, 30, 260, at),
+            "ManaV2 pay leg folds open (:53217-53220)"
+        );
+        // Extractinator consumables need an active 642/219 tile (:52946-52953).
+        let scale = ItemSlot {
+            kind: 86, // Shadow Scale (chlorophyteExtractinatorConsumable)
+            name: crate::registry::name(86),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(
+            !trying_to_use_can_use(&app, scale, 30, 260, at),
+            "no extractinator tile: refuses"
+        );
+        {
+            let t = app.world.tile_mut(30, 260).unwrap();
+            t.kind = 219;
+            t.flags |= FLAG_ACTIVE;
+        }
+        assert!(
+            trying_to_use_can_use(&app, scale, 30, 260, at),
+            "active extractinator under the cursor allows the use"
+        );
+        // Summon day gate: the eye 43 refuses in daylight (:52894-52897).
+        let eye = ItemSlot {
+            kind: 43,
+            name: crate::registry::name(43),
+            count: 1,
+            prefix: 0,
+        };
+        app.world.day_time = true;
+        assert!(!trying_to_use_can_use(&app, eye, 30, 260, at));
+        app.world.day_time = false;
+        assert!(trying_to_use_can_use(&app, eye, 30, 260, at));
     }
 }
