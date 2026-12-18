@@ -20,11 +20,14 @@ use crate::player::Player;
 /// at gate time (`Collision.cs:1366-1377`); the flood never moves entities
 /// itself (the teleport events drain AFTER the step), so a per-entry
 /// snapshot is order-identical. The dead-player gate (`:1368`) filters the
-/// local player; the port has no ghost flag (`player.rs` note). The NPC
-/// box is `Npc::size()` (the live override — King Slime's hp-scaled body,
-/// the `Rectangle((int)position.X, …, width, height)` truth). MP peers
-/// join with their `PlayerNet` position (`hp > 0` stands in for the C#
-/// `active && !dead` — `PlayerNet` carries no dead flag, ANALYSIS note).
+/// local player; the port has no ghost flag (`player.rs` note). The local
+/// player box is the live `Player.width`/`height` (`Entity.Hitbox`,
+/// `Entity.cs:171-176`; resized by mounts/`ResizeHitbox`,
+/// `Player.cs:29450-29464`). The NPC box is `Npc::size()` (the live override
+/// — King Slime's hp-scaled body, the `Rectangle((int)position.X, …,
+/// width, height)` truth). MP peers join with their `PlayerNet` position
+/// (`hp > 0` stands in for the C# `active && !dead` — `PlayerNet` carries
+/// no dead/size fields, ANALYSIS note).
 pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
     app.wiring.set_entity_boxes(boxes);
@@ -39,7 +42,7 @@ pub(crate) fn collect_entity_boxes(
 ) -> Vec<(f32, f32, f32, f32)> {
     let mut boxes = Vec::new();
     if let Some(p) = player.filter(|p| !p.dead) {
-        boxes.push((p.x, p.y, crate::player::WIDTH, p.height));
+        boxes.push((p.x, p.y, p.width, p.height));
     }
     for n in npcs {
         let (w, h) = n.size();
@@ -495,6 +498,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
             app.liquids.wake_around(&mut app.world, rng, px, py, 1);
         }
+        // c2930 known gap (cross-file: `tr-core/src/wiring.rs` must tag the
+        // requests with their wire-hit sequence or pre-roll in the core): the
+        // deferred `Wiring.rand` draws below (ceiling spiky ball, fountain
+        // `419 + Next(4)`) drain trap-then-shot, while the C# draws them
+        // inside `HitWireSingle` in wire-hit order together with the core
+        // draws (`Wiring.cs:1546`, `Wiring.cs:2030-2031`).
         // The trap emissions (`HitWireSingle`'s case 137): the spear's
         // proximity cap reads the pool, so the drain splits it from the
         // direct shots.
@@ -556,6 +565,11 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     let uy1 = (oy + 48).min((ey as f32 + eh) as i32);
                     ux1 >= ux0 && uy1 >= uy0
                 };
+                // c2928 known gap (cross-file: `tr-core/src/wiring.rs` must
+                // snapshot `block_player_teleportation` into the event when
+                // `teleport()` queues it): the core's `logic_gate_pass`
+                // (`Wiring.cs:714-717`) resets the flag before this drain, so
+                // the C# `Wiring.cs:3225` guard is not observable here yet.
                 if !player_done && !app.wiring.block_player_teleportation() {
                     // W4-g11 union-exec: queue ONLY (the move defers to the
                     // replay so the Entry effect reads the true OLD box — the
@@ -566,7 +580,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     if let Some(p) = &mut app.player {
                         let px = p.x;
                         let py = p.y;
-                        if !p.dead && hits(px, py, crate::player::WIDTH, crate::player::HEIGHT) {
+                        // `TeleporterHitboxIntersects` reads `Main.player[j].Hitbox`
+                        // (`Wiring.cs:3229`), the live `width`/`height` (`Entity.cs:171-176`),
+                        // not the default constants.
+                        let pw = p.width;
+                        let ph = p.height;
+                        if !p.dead && hits(px, py, pw, ph) {
                             player_done = true;
                             p.queue_teleport_effect(px + dx, py + dy, 0, 0);
                             if let Some((ox2, oy2, nx, ny, style, e2, ei, mult)) =
@@ -899,6 +918,8 @@ fn statue_npc(npc_id: i16, x: i32, y: i32) -> Option<Npc> {
         55 => NpcKind::Goldfish,
         58 => NpcKind::Piranha,
         65 => NpcKind::Shark,
+        // Style 66 (`Wiring.cs:2288-2290`: `num145 = 82`, `NPCID.Wraith`).
+        82 => NpcKind::Wraith,
         // The style-28 `Utils.SelectRandom({74,297,298})` trio
         // (`Wiring.cs:2354`): `NPCID.Bird`/`BirdBlue`/`BirdRed`
         // (`NPCID.cs:10825/11271/11273`).
@@ -2032,13 +2053,45 @@ mod tests {
     }
 
     #[test]
-    fn dw_4_3_the_unrostered_statue_kinds_drop() {
-        // The roster gap: a style whose C# id has no ported kind emits its
-        // request and the app drops it (the ANALYSIS subset note) — no NPC,
-        // no panic.
+    fn dw_4_3_the_wraith_statue_spawns_npc_82() {
+        // `Wiring.cs:2288-2290`: style 66 → `num145 = 82` (`NPCID.Wraith`);
+        // `Wiring.cs:2341-2346`: `CheckMech(30) && NPC.MechSpawn(num142,
+        // num143, 82)` → `NPC.NewNPC(..., num142, num143, 82)`. The first
+        // table's anchor (`num142 = num139*16+16`, `num143 = (num138+3)*16`,
+        // `:2221-2222`) is the bottom-center, with no second-table −12 offset.
         let mut app = app_with(105, 66 * 36, 0); // style 66 → the Wraith (82)
         trip_and_tick(&mut app);
-        assert!(app.npcs.is_empty(), "the unported kind drops");
+        assert_eq!(app.npcs.len(), 1, "the Wraith spawns");
+        let npc = &app.npcs[0];
+        assert_eq!(npc.kind, NpcKind::Wraith);
+        assert_eq!(npc.kind.cs_id(), 82);
+        let (w, h) = npc.kind.size();
+        let anchor_x = 10.0 * 16.0 + 16.0;
+        let anchor_y = (20.0 + 3.0) * 16.0;
+        assert!(
+            (npc.x - (anchor_x - w * 0.5)).abs() < 0.01,
+            "bottom-center x: {} vs {}",
+            npc.x,
+            anchor_x - w * 0.5
+        );
+        assert!(
+            (npc.y - (anchor_y - h)).abs() < 0.01,
+            "bottom-center y: {} vs {}",
+            npc.y,
+            anchor_y - h
+        );
+        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+    }
+
+    #[test]
+    fn dw_4_3_a_truly_unrostered_statue_kind_still_drops() {
+        // The roster gap: a style whose C# id has no ported kind emits its
+        // request and the app drops it (the ANALYSIS subset note) — no NPC,
+        // no panic. Style 60's first-table id is 148 (`Wiring.cs:2268-2270`),
+        // which has no `statue_npc` row.
+        let mut app = app_with(105, 60 * 36, 0);
+        trip_and_tick(&mut app);
+        assert!(app.npcs.is_empty(), "an unported kind still drops");
     }
 
     #[test]
@@ -2492,6 +2545,60 @@ mod tests {
             players_before,
             "the player stream stayed untouched"
         );
+    }
+
+    /// c2928 — the §8.1 stamp copies the live `Player.width`/`height`
+    /// (`Entity.Hitbox`, `Entity.cs:171-176`; resized by mounts/`ResizeHitbox`,
+    /// `Player.cs:29450-29464`), not the default `WIDTH`/`HEIGHT` constants.
+    #[test]
+    fn c2928_the_entity_stamp_uses_the_live_player_size() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 100.0;
+        p.y = 200.0;
+        p.width = 14.0;
+        p.height = 52.0;
+        app.player = Some(p);
+        let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
+        assert_eq!(
+            boxes,
+            vec![(100.0, 200.0, 14.0, 52.0)],
+            "the stamp copies the live width/height"
+        );
+    }
+
+    /// c2928 — `Wiring.Teleport` tests `Main.player[j].Hitbox`
+    /// (`Wiring.cs:3229`), the live `width`/`height` (`Entity.cs:171-176`).
+    /// A 4-px-wide player at x=150 misses pad A's box `[160, 208)`; the old
+    /// constant `WIDTH` (20) would have hit and moved it.
+    #[test]
+    fn c2928_the_teleporter_uses_the_live_player_size() {
+        let pad_pair = ((10.0f32, 20.0f32), (30.0f32, 24.0f32));
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 150.0;
+        p.y = 278.0;
+        p.width = 4.0;
+        p.height = 42.0;
+        app.player = Some(p);
+        app.wiring.push_teleport_event_for_test(pad_pair);
+        update_wiring(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            (p.x, p.y),
+            (150.0, 278.0),
+            "the live 4-px box misses pad A"
+        );
+        assert_eq!(p.teleport_time, 0.0, "no teleport was queued");
+        // The same top-left with a 12-px live width reaches pad A's box
+        // (`150 + 12 >= 160`) and teleports by the pad delta (+320, +64).
+        app.player.as_mut().unwrap().width = 12.0;
+        app.wiring.push_teleport_event_for_test(pad_pair);
+        update_wiring(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (470.0, 342.0), "the live box hits the pad");
+        assert_eq!(p.teleport_time, 1.0);
     }
 
     #[test]
