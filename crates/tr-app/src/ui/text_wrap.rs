@@ -20,11 +20,27 @@
 
 use tr_core::localization::GameCulture;
 
-use crate::assets::UiFont;
+use crate::assets::{FontGlyph, UiFont};
+
+/// The two UTF-16 code units the walker compares literally (C# `char`
+/// constants `'\n'` / `'\r'`).
+const LF: u16 = b'\n' as u16;
+const CR: u16 = b'\r' as u16;
+
+/// `DynamicSpriteFont.GetCharacterData(char)` (`DynamicSpriteFont.cs:267-270`):
+/// a UTF-16 code unit looks up its BMP scalar; a lone surrogate (the two
+/// units a non-BMP scalar splits into, `text[i]` in ReLogic) misses the table
+/// and maps to the default glyph (`self.fallback`).
+fn glyph_for_unit(font: Option<&UiFont>, u: u16) -> Option<&FontGlyph> {
+    let f = font?;
+    char::from_u32(u as u32)
+        .and_then(|c| f.glyphs.get(&c))
+        .or_else(|| f.glyphs.get(&f.fallback))
+}
 
 /// `GlyphMetrics.KernedWidth` (`GlyphMetrics.cs:13`): X+Y+Z.
-fn kerned_width(font: Option<&UiFont>, c: char) -> f32 {
-    match font.and_then(|f| f.glyph(c)) {
+fn kerned_width(font: Option<&UiFont>, u: u16) -> f32 {
+    match glyph_for_unit(font, u) {
         Some(g) => g.kerning[0] + g.kerning[1] + g.kerning[2],
         None => 8.0,
     }
@@ -32,8 +48,8 @@ fn kerned_width(font: Option<&UiFont>, c: char) -> f32 {
 
 /// `GlyphMetrics.KernedWidthOnNewLine` (`GlyphMetrics.cs:15`):
 /// `max(0, X) + Y + Z`.
-fn kerned_width_new_line(font: Option<&UiFont>, c: char) -> f32 {
-    match font.and_then(|f| f.glyph(c)) {
+fn kerned_width_new_line(font: Option<&UiFont>, u: u16) -> f32 {
+    match glyph_for_unit(font, u) {
         Some(g) => g.kerning[0].max(0.0) + g.kerning[1] + g.kerning[2],
         None => 8.0,
     }
@@ -55,9 +71,10 @@ fn breaks_between_most_glyphs(culture: GameCulture) -> bool {
 }
 
 /// `StringReaderWrapExtension.IsIgnoredCharacter` (`:53-60`): control
-/// characters below ' ' except '\n'.
-fn is_ignored(c: char) -> bool {
-    c < ' ' && c != '\n'
+/// characters below ' ' except '\n'. UTF-16 code units: a surrogate is
+/// `> ' '`, i.e. a Word unit like any non-control `char`.
+fn is_ignored(u: u16) -> bool {
+    u < b' ' as u16 && u != LF
 }
 
 /// `StringReaderWrapExtension.GetModeForCharacter` (`:79-97`) — the four
@@ -70,15 +87,21 @@ enum ScanMode {
     None,
 }
 
-fn mode_for(c: char) -> ScanMode {
-    if is_ignored(c) {
+fn mode_for(u: u16) -> ScanMode {
+    if is_ignored(u) {
         return ScanMode::None;
     }
-    match c {
-        '\n' => ScanMode::NewLine,
-        ' ' | '\u{2009}' | '\u{200a}' | '\u{200b}' => ScanMode::Space,
+    match u {
+        LF => ScanMode::NewLine,
+        0x20 | 0x2009 | 0x200A | 0x200B => ScanMode::Space,
         _ => ScanMode::Word,
     }
+}
+
+/// Membership in a BMP `char` set for one UTF-16 code unit (a surrogate is
+/// never a member of the C# `string.Contains(char)` tables).
+fn contains_unit(set: &str, u: u16) -> bool {
+    char::from_u32(u as u32).is_some_and(|c| set.contains(c))
 }
 
 /// `InvalidCharactersForLineStart` (`StringReaderWrapExtension.cs:32`) —
@@ -98,30 +121,31 @@ const WORD_TERMINATORS: &str = "！，。、：？";
 /// Chinese branch.
 const NUMERIC: &str = "0123456789,.";
 
-/// `StringReaderWrapExtension.CanBreakBetween` (`:62-77`).
-fn can_break_between(prev: char, next: char, culture: GameCulture) -> bool {
+/// `StringReaderWrapExtension.CanBreakBetween` (`:62-77`) over UTF-16 code
+/// units (`char` in C# is one code unit).
+fn can_break_between(prev: u16, next: u16, culture: GameCulture) -> bool {
     if breaks_between_most_glyphs(culture) {
-        if NUMERIC.contains(prev) && NUMERIC.contains(next) {
+        if contains_unit(NUMERIC, prev) && contains_unit(NUMERIC, next) {
             return false;
         }
-        if !INVALID_LINE_END.contains(prev) {
-            return !INVALID_LINE_START.contains(next);
+        if !contains_unit(INVALID_LINE_END, prev) {
+            return !contains_unit(INVALID_LINE_START, next);
         }
         return false;
     }
-    WORD_TERMINATORS.contains(prev)
+    contains_unit(WORD_TERMINATORS, prev)
 }
 
 /// `StringReaderWrapExtension.ReadUntilBreakable` (`:99-131`): consume the
 /// next non-breaking token — a run of one scan mode, split further where
 /// `CanBreakBetween` allows. Ignored characters are skipped mid-scan; the
 /// caller handles '\n' itself (the `Peek() == 10` arm, `Build` `:157-161`).
-fn read_until_breakable(chars: &[char], pos: &mut usize, culture: GameCulture) -> String {
-    let mut out = String::new();
+fn read_until_breakable(chars: &[u16], pos: &mut usize, culture: GameCulture) -> Vec<u16> {
+    let mut out = Vec::new();
     let mut c = chars[*pos];
     let mut mode = ScanMode::None;
     // `reader.Peek() > 0` (`:104`): a NUL ends the scan like the stream end.
-    while *pos < chars.len() && chars[*pos] != '\0' {
+    while *pos < chars.len() && chars[*pos] != 0 {
         if is_ignored(chars[*pos]) {
             *pos += 1;
             continue;
@@ -151,27 +175,27 @@ fn read_until_breakable(chars: &[char], pos: &mut usize, culture: GameCulture) -
 /// the token's plain width (spacing between every char), its first-char
 /// new-line width delta, and the all-spaces flag.
 struct NonBreakingText {
-    text: String,
+    text: Vec<u16>,
     width: f32,
     width_on_new_line: f32,
     is_whitespace: bool,
 }
 
 impl NonBreakingText {
-    fn new(font: Option<&UiFont>, text: String) -> Self {
+    fn new(font: Option<&UiFont>, text: Vec<u16>) -> Self {
         let mut width = 0.0;
         let mut delta = 0.0;
         let mut is_whitespace = true;
         let spacing = char_spacing(font);
-        for (i, c) in text.chars().enumerate() {
+        for (i, u) in text.iter().copied().enumerate() {
             if i == 0 {
                 // `:33` — KernedWidthOnNewLine − KernedWidth.
-                delta = kerned_width_new_line(font, c) - kerned_width(font, c);
+                delta = kerned_width_new_line(font, u) - kerned_width(font, u);
             } else {
                 width += spacing;
             }
-            width += kerned_width(font, c);
-            if c != ' ' {
+            width += kerned_width(font, u);
+            if u != b' ' as u16 {
                 is_whitespace = false;
             }
         }
@@ -191,8 +215,8 @@ struct WrappedTextBuilder<'a> {
     font: Option<&'a UiFont>,
     culture: GameCulture,
     max_width: f32,
-    completed: String,
-    working: Vec<char>,
+    completed: Vec<u16>,
+    working: Vec<u16>,
     working_width: f32,
     first_line: bool,
 }
@@ -203,7 +227,7 @@ impl<'a> WrappedTextBuilder<'a> {
             font,
             culture,
             max_width,
-            completed: String::new(),
+            completed: Vec::new(),
             working: Vec::new(),
             working_width: 0.0,
             first_line: true,
@@ -213,10 +237,10 @@ impl<'a> WrappedTextBuilder<'a> {
     /// `CommitWorkingLine` (`:73-83`).
     fn commit_working_line(&mut self) {
         if !self.first_line {
-            self.completed.push('\n');
+            self.completed.push(LF);
         }
         self.working_width = 0.0;
-        self.completed.extend(self.working.iter());
+        self.completed.extend(self.working.iter().copied());
         self.working.clear();
         self.first_line = false;
     }
@@ -240,14 +264,14 @@ impl<'a> WrappedTextBuilder<'a> {
             token.width_on_new_line
         };
         if num <= self.max_width {
-            self.working.extend(token.text.chars());
+            self.working.extend(token.text.iter().copied());
             self.working_width = num;
             return;
         }
         self.finish_partial_line();
         if !token.is_whitespace {
             if token.width_on_new_line <= self.max_width {
-                self.working.extend(token.text.chars());
+                self.working.extend(token.text.iter().copied());
                 self.working_width = token.width_on_new_line;
             } else {
                 self.append_with_hard_breaks(&token.text);
@@ -255,14 +279,14 @@ impl<'a> WrappedTextBuilder<'a> {
         }
     }
 
-    /// `AppendWithHardBreaks` (`:117-149`): char-by-char for a word wider
+    /// `AppendWithHardBreaks` (`:117-149`): unit-by-unit for a word wider
     /// than the whole line. Non-Chinese cultures hyphenate: push back
-    /// trailing chars until the line + '-' fits (keeping >1 char), append
-    /// '-', commit, and retry the pushed-back char (`i--` twice).
-    fn append_with_hard_breaks(&mut self, text: &str) {
-        let chars: Vec<char> = text.chars().collect();
+    /// trailing units until the line + '-' fits (keeping >1 unit), append
+    /// '-', commit, and retry the pushed-back unit (`i--` twice).
+    fn append_with_hard_breaks(&mut self, text: &[u16]) {
+        let chars: Vec<u16> = text.to_vec();
         let spacing = char_spacing(self.font);
-        let hyphen_w = kerned_width(self.font, '-');
+        let hyphen_w = kerned_width(self.font, b'-' as u16);
         // The C#'s `i` is a signed int — the two `i--` push-backs can take
         // it to −1 before the loop's `i++` re-reads char 0; the port keeps
         // the signed walk (a usize would underflow on the narrow-glyph
@@ -286,7 +310,7 @@ impl<'a> WrappedTextBuilder<'a> {
                     self.working.pop();
                     i -= 1;
                 }
-                self.working.push('-');
+                self.working.push(b'-' as u16);
                 self.finish_partial_line();
                 i -= 1;
             } else {
@@ -300,12 +324,17 @@ impl<'a> WrappedTextBuilder<'a> {
 
     /// `Build` (`:151-170`): '\n' commits the working line, everything else
     /// flows through `ReadUntilBreakable` tokens.
+    ///
+    /// The walk is over UTF-16 code units (`text[i]` in `WrappedTextBuilder`)
+    /// like C#; a lone surrogate at a Chinese break would be unpaired in the
+    /// C# `StringBuilder`, while Rust `String` must stay valid UTF-8, so the
+    /// final decode substitutes U+FFFD for an unpaired half.
     fn build(mut self, text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
+        let chars: Vec<u16> = text.encode_utf16().collect();
         let mut pos = 0usize;
         // `stringReader.Peek() > 0` (`:155`): NUL ends the build too.
-        while pos < chars.len() && chars[pos] != '\0' {
-            if chars[pos] == '\n' {
+        while pos < chars.len() && chars[pos] != 0 {
+            if chars[pos] == LF {
                 pos += 1;
                 self.commit_working_line();
             } else {
@@ -314,7 +343,7 @@ impl<'a> WrappedTextBuilder<'a> {
             }
         }
         self.commit_working_line();
-        self.completed
+        String::from_utf16_lossy(&self.completed)
     }
 }
 
@@ -356,28 +385,29 @@ pub(crate) fn wordwrap_string(
 /// `DynamicSpriteFont.MeasureString(text)` (`DynamicSpriteFont.cs:272-318`):
 /// the full multi-line box — max line width, `LineSpacing` per row, the
 /// per-line glyph `Padding.Height` floor (`:311`). The port's [`FontGlyph`]
-/// keeps only the pad ORIGIN (`assets.rs:1519-1520`), so the height floor
+/// keeps only the pad ORIGIN (`assets.rs:3550-3563`), so the height floor
 /// falls back to the glyph's drawn height `h` — a recorded approximation
-/// (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"). Empty text
-/// measures (0, 0) (`:274-277`).
+/// (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"); F379/c2600
+/// needs the full `Padding` rect from `assets.rs::build_ui_font`, which is
+/// outside this job's files. Empty text measures (0, 0) (`:274-277`).
 pub(crate) fn measure_string(font: Option<&UiFont>, text: &str) -> (f32, f32) {
     if text.is_empty() {
         return (0.0, 0.0);
     }
     let Some(f) = font else {
-        // The bitmap fallback: 8 px/char, 8 px rows (the `panel_lines`
+        // The bitmap fallback: 8 px/unit, 8 px rows (the `panel_lines`
         // stand-in). Newlines split rows like the retail measure.
         let mut max_w = 0.0f32;
         let mut lines = 1usize;
         let mut cur = 0.0f32;
-        for c in text.chars() {
-            match c {
-                '\n' => {
+        for u in text.encode_utf16() {
+            match u {
+                LF => {
                     max_w = max_w.max(cur);
                     cur = 0.0;
                     lines += 1;
                 }
-                '\r' => {}
+                CR => {}
                 _ => cur += 8.0,
             }
         }
@@ -386,7 +416,8 @@ pub(crate) fn measure_string(font: Option<&UiFont>, text: &str) -> (f32, f32) {
     measure_retail(f, text)
 }
 
-/// The retail-sheet walk of [`measure_string`] — the `:278-317` loop.
+/// The retail-sheet walk of [`measure_string`] — the `:278-317` loop over
+/// UTF-16 code units (`text[i]` in C#).
 fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
     let mut x = 0.0f32;
     let mut y = f.line_spacing;
@@ -394,9 +425,9 @@ fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
     let mut newlines = 0usize;
     let mut z = 0.0f32;
     let mut first = true;
-    for c in text.chars() {
-        match c {
-            '\n' => {
+    for u in text.encode_utf16() {
+        match u {
+            LF => {
                 max_w = max_w.max(x + z.max(0.0));
                 z = 0.0;
                 x = 0.0;
@@ -405,10 +436,10 @@ fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
                 newlines += 1;
                 continue;
             }
-            '\r' => continue,
+            CR => continue,
             _ => {}
         }
-        let Some(g) = f.glyph(c) else { continue };
+        let Some(g) = glyph_for_unit(Some(f), u) else { continue };
         // The drawing twin (`text.rs::font_width`): the first glyph's
         // left bearing is clamped (`KernedWidthOnNewLine`), later glyphs
         // carry the previous glyph's `z` and use the raw bearing
@@ -422,8 +453,9 @@ fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
         x += bearing + g.kerning[1];
         z = g.kerning[2];
         // `:311` — `zero.Y = max(zero.Y, Padding.Height)`; the port's
-        // `FontGlyph` keeps only the pad ORIGIN (`assets.rs:1519`), so the
-        // drawn height `h` stands in (ANALYSIS "Overhead chat + text wrap").
+        // `FontGlyph` keeps only the pad ORIGIN (`assets.rs:3557-3558`), so
+        // the drawn height `h` stands in (ANALYSIS "Overhead chat + text
+        // wrap") — c2600 is BLOCKED on the `assets.rs` field.
         y = y.max(g.h);
         first = false;
     }
@@ -567,6 +599,22 @@ mod tests {
         assert_eq!(
             create_wrapped_text(None, "unchanged text", 0.0, GameCulture::English),
             "unchanged text"
+        );
+    }
+
+    /// c2599 — ReLogic walks UTF-16 code units (`WrappedTextBuilder.cs:28-44`
+    /// `text[i]`; `DynamicSpriteFont.cs:274,284`), so a non-BMP scalar is TWO
+    /// fallback glyphs (its surrogate pair), not one `char`. U+1F600 is
+    /// D83D DE00: both units miss the table and take the `'?'` fallback.
+    #[test]
+    fn non_bmp_scalars_count_as_two_utf16_units() {
+        let f = flat_font();
+        assert_eq!(measure_string(Some(&f), "😀"), (16.0, 16.0));
+        // Two 8 px units fill a 16 px line exactly; the space token is
+        // dropped once the line is full, so the pair stays intact per row.
+        assert_eq!(
+            create_wrapped_text(Some(&f), "😀 😀", 16.0, GameCulture::English),
+            "😀\n😀"
         );
     }
 }
