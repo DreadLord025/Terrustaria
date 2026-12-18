@@ -52,8 +52,8 @@
 //! `Next(2)`, with no `sway_enabled` gate on the roll.
 //!
 //! `WorldGen.genRand` appears only inside `KillTile_MakeTileDust`
-//! (`WorldGen.cs:67032` passim) — the rubble arm's spawn body is the
-//! d54 (dust-sites-world) seam, deferred wholesale below.
+//! (`WorldGen.cs:67032` passim) — the rubble arm calls it from a
+//! `world.frame_rng` clone (the `render/tiles.rs` orb-pass mirror).
 //!
 //! ## Deferred seams (dependency notes)
 //!
@@ -62,15 +62,14 @@
 //!   per-type colour table (`tr_core::dust_table`, S1-E-2 landed), so
 //!   the two lanes do not collide.
 //! * **d54 (dust-sites-world)** — `WorldGen.KillTile_MakeTileDust`
-//!   (`WorldGen.cs:66687-68600+`) is a ~2000-line type table with its
-//!   own `Main.rand`/`genRand` draws. The rubble gate block
-//!   (`:6901-6951`) is ported here verbatim (its three `_rand` draws
-//!   included); the per-dust spawn body is returned as a
-//!   [`RubbleDustPlan`] (count + the surface `flag4` scale cut) for the
-//!   d54 wiring. Skipping the body is NOT stream-neutral: each
-//!   `KillTile_MakeTileDust` call draws on `Main.rand` (the `NewDust`
-//!   internals) and some types on `genRand` — the census is recorded
-//!   here so the wiring can replay it.
+//!   (`WorldGen.cs:66687-69169`) is a ~2000-line type table with its own
+//!   `Main.rand`/`genRand` draws; it is ported at
+//!   `tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`. The rubble
+//!   gate (`TileDrawing.cs:7035-7085`) runs its `count` calls INLINE
+//!   (`:7071-7084`, before the `if (!flag) return` at `:7086`) with the
+//!   post-spawn `position.Y += 8` / `velocity *= 0.1` / (`small`)
+//!   `scale -= 0.3` writes; `Main.rand` is the `main_rand` parameter and
+//!   `WorldGen.genRand` is a `world.frame_rng` clone local to the gate.
 //! * **d56/d57 (tile-draw animated / TE furniture)** —
 //!   `EmitLiquidDrops` (`:7594-7674`, the drip gores under stalactites)
 //!   is called from `CacheSpecialDraws` (`:693`), NOT from
@@ -219,29 +218,16 @@ pub struct ParticleRequest {
     pub movement: Vec2,
 }
 
-/// The rubble arm's deferred spawn body (`:6937-6950`): `count`
+/// The rubble arm's spawn body (`TileDrawing.cs:7071-7084`): `count`
 /// `WorldGen.KillTile_MakeTileDust(i, j, tileCache)` calls, each followed
 /// by `position.Y += 8`, `velocity *= 0.1` and (when `small`)
-/// `scale -= 0.3`. The d54 seam owns the body + its `Main.rand`/`genRand`
-/// draws (module docs).
+/// `scale -= 0.3`. The body now runs INLINE in the `!flag3` branch
+/// (before the `if (!flag) return` at `:7086`), so the C# `Main.rand`
+/// draw order is kept.
 ///
-/// **The replay is mandatory and stream-ordered.** The C# runs those
-/// `count` bodies inline on every emitting frame, so a consumer that drops
-/// the plan (or shortens `count`) desyncs both streams — the plan is not
-/// optional decoration. `KillTile_MakeTileDust` is ported at
-/// `tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`; replay it in
-/// `count` order, each with the same `(i, j, tile)` and the described
-/// post-spawn adjustments.
-///
-/// **Consumer (verified 2026-12-13):** the replay is landed — it is the
-/// `render/tiles.rs:1954-1974` arm of the d54 drain, running the `count`
-/// bodies with the three post-writes above. It fires after this battery
-/// returns, i.e. after the 238/139 arms, whereas the C# body sits inside
-/// the gate itself (`TileDrawing.cs:7071-7084`, before the `if (!flag)
-/// return` at `:7086`); the body's `Main.rand`/`genRand` draws therefore
-/// land late by that window. Moving the replay to its C# position needs a
-/// `gen_rng` parameter on [`draw_tiles_emit_particles`] — a `render/tiles.rs`
-/// call-site edit, not one this module can make alone.
+/// **Legacy shape:** kept only because `EmitOut::rubble_dust` is still a
+/// field read by `render/tiles.rs`; `draw_tiles_emit_particles` never
+/// fills it (`None`), and the old deferred drain is a no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RubbleDustPlan {
     pub count: i32,
@@ -252,6 +238,7 @@ pub struct RubbleDustPlan {
 #[derive(Default, Debug)]
 pub struct EmitOut {
     pub particles: Vec<ParticleRequest>,
+    /// Always `None` — the rubble dust spawns inline (see [`RubbleDustPlan`]).
     pub rubble_dust: Option<RubbleDustPlan>,
 }
 
@@ -662,10 +649,32 @@ pub fn draw_tiles_emit_particles(
             }
         }
         if !flag3 {
-            out.rubble_dust = Some(RubbleDustPlan {
-                count: num8,
-                small: flag4,
-            });
+            // `TileDrawing.cs:7071-7084` — the `count` spawn bodies run
+            // INLINE, before the `if (!flag) return` (`:7086`) and before
+            // the 238/139 arms: each `WorldGen.KillTile_MakeTileDust(i, j,
+            // tileCache)` call draws its `Main.rand` (`main_rand`) and
+            // `WorldGen.genRand` (`world.frame_rng` mirror) rolls in place,
+            // then the three post-spawn writes land.
+            let mut gen_rng = world.frame_rng.clone();
+            for _ in 0..num8 {
+                let idx = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+                    i,
+                    j,
+                    tile,
+                    (ctx.disco[0], ctx.disco[1], ctx.disco[2]),
+                    main_rand,
+                    &mut gen_rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+                let d = dust.slot_mut(idx);
+                d.position.y += 8.0;
+                d.velocity *= 0.1;
+                if flag4 {
+                    d.scale -= 0.3;
+                }
+            }
         }
     }
     // :6952-6955 — the IsVisible early return.
@@ -2004,20 +2013,36 @@ mod tests {
         assert_eq!(out.particles[0].kind, 53);
     }
 
-    /// `:6901-6951` — the rubble gate: above the surface the Next(10)
-    /// arm cuts the count to 2 and arms the scale cut; the wall gate
-    /// draws Next(2) only for a wind-blocking wall.
+    /// `TileDrawing.cs:7035-7085` — the rubble gate: above the surface the
+    /// Next(10) arm cuts the count to 2 and arms the scale cut; the wall
+    /// gate draws Next(2) only for a wind-blocking wall. The `count` dust
+    /// bodies spawn INLINE (`:7071-7084`), not via a deferred plan.
     #[test]
-    fn the_rubble_gate_plans_the_count_and_the_surface_cut() {
+    fn the_rubble_gate_spawns_the_count_and_the_surface_cut() {
         let mut w = world();
         w.world_surface = 100.0;
         put(&mut w, 50, 50, 1, 0, 0); // dirt, above the surface
         // N1200 pass, N10 -> 0 (surface arm: count 2, small), the
         // walkable-below probe fails (air), wall 0 allows wind (no N2).
         let mut rand = ScriptRand::new().with(&[0, 0]);
-        let (out, _, _, _) = run(&w, 50, 50, &ctx(), &mut rand, 1);
+        let (out, dust, _, _) = run(&w, 50, 50, &ctx(), &mut rand, 1);
         assert_eq!(rand.log, vec!["N1200", "N10"]);
-        assert_eq!(out.rubble_dust, Some(RubbleDustPlan { count: 2, small: true }));
+        assert!(out.rubble_dust.is_none(), "no deferred plan — the spawn is inline");
+        let active: Vec<_> = dust
+            .slots()
+            .iter()
+            .take(tr_core::particles::DUST_SENTINEL)
+            .filter(|d| d.active)
+            .collect();
+        assert_eq!(active.len(), 2, "two KillTile_MakeTileDust bodies inline");
+        for d in active {
+            // The three post-writes (`:7077-7082`): `position.Y += 8`,
+            // `velocity *= 0.1`, and the surface `scale -= 0.3`.
+            assert!(d.position.y >= 812.0 && d.position.y < 832.0, "position.Y += 8");
+            assert!(d.velocity.x.abs() <= 0.2 + 1e-4);
+            assert!(d.velocity.y.abs() <= 0.2 + 1e-4);
+            assert!(d.scale >= 0.5 - 1e-4 && d.scale <= 0.9 + 1e-4, "the surface scale cut");
+        }
         // Below the surface: no N10; a wind-blocking wall draws N2.
         let mut w = world();
         w.world_surface = 10.0;
@@ -2025,9 +2050,20 @@ mod tests {
         let idx = w.index(50, 50);
         w.tiles[idx].wall = 1; // stone wall blocks wind
         let mut rand = ScriptRand::new().with(&[0, 1]); // N1200, N2 -> 1 (count 2)
-        let (out, _, _, _) = run(&w, 50, 50, &ctx(), &mut rand, 1);
+        let (out, dust, _, _) = run(&w, 50, 50, &ctx(), &mut rand, 1);
         assert_eq!(rand.log, vec!["N1200", "N2"]);
-        assert_eq!(out.rubble_dust, Some(RubbleDustPlan { count: 2, small: false }));
+        assert!(out.rubble_dust.is_none());
+        let active: Vec<_> = dust
+            .slots()
+            .iter()
+            .take(tr_core::particles::DUST_SENTINEL)
+            .filter(|d| d.active)
+            .collect();
+        assert_eq!(active.len(), 2);
+        for d in active {
+            // No surface cut below ground: 1.0 ± 0.2.
+            assert!(d.scale >= 0.8 - 1e-4 && d.scale <= 1.2 + 1e-4);
+        }
     }
 
     /// `:7413-7432` — the shine arm: the dark-light return precedes

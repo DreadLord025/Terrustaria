@@ -1,6 +1,6 @@
 //! The tag-damage system — `Player.TagEffectStack` and its per-NPC state
 //! (`Terraria/GameContent/Items/TagEffectStack.cs`, `TagEffectState.cs`), the
-//! tagged-hit math (`Projectile.cs:12919-12933`, `TagDamageChanges.cs`) and
+//! tagged-hit math (`Projectile.cs:12876-12888`, `TagDamageChanges.cs`) and
 //! the vanilla tag table's consumers (`ItemID.cs:1473-1580`).
 //!
 //! The marks ride the *player*, like the C#: a whip hit tags the NPC in the
@@ -360,10 +360,11 @@ impl TagEffectStack {
     }
 }
 
-/// The `Projectile.cs:12924` line, applied to one hit: the tag's flat add
-/// through the type's `SummonTagDamageMultiplier`, the extra flat, then the
-/// total multiplier. `crit` comes back `Some` when the tag forced a crit
-/// (`WhipTagEffect.cs:69-72`).
+/// The `Projectile.cs:12881-12883` lines, applied to one hit: the tag's base
+/// add (with `bonusTagDamage`) through the type's `SummonTagDamageMultiplier`
+/// truncated to int, the extra flat, then the total multiplier cast to int.
+/// `crit` comes back `Some` when the tag forced a crit
+/// (`WhipTagEffect.cs:62-70`).
 pub fn apply_tag_damage(
     base: i32,
     changes: &tr_core::whip::TagDamageChanges,
@@ -373,12 +374,15 @@ pub fn apply_tag_damage(
     if !changes.add_projectile_tag_damage {
         return base;
     }
-    let inner = (changes.highest_added_base_damage as f32
-        + (changes.added_base_damage - changes.highest_added_base_damage) as f32 * 1.0
-        + bonus_tag_damage as f32)
-        * tr_core::whip::summon_tag_damage_multiplier(proj_kind);
-    ((base + inner as i32 + changes.added_flat_damage) as f32 * changes.total_damage_multiplier)
-        as i32
+    // `Projectile.cs:12881-12883`:
+    //   num15 += (int)((float)(changes.AddedBaseDamage + bonusTagDamage)
+    //       * ProjectileID.Sets.SummonTagDamageMultiplier[type]);
+    //   num15 += changes.AddedFlatDamage;
+    //   num15 = (int)((float)num15 * changes.TotalDamageMultiplier);
+    let tag_add = ((changes.added_base_damage + bonus_tag_damage) as f32
+        * tr_core::whip::summon_tag_damage_multiplier(proj_kind)) as i32;
+    let num15 = base + tag_add + changes.added_flat_damage;
+    (num15 as f32 * changes.total_damage_multiplier) as i32
 }
 
 #[cfg(test)]
@@ -497,10 +501,9 @@ mod tests {
         s.try_apply_tag_to_npc(4672, 7, NpcKind::Zombie);
         let mut changes = tr_core::whip::TagDamageChanges::none();
         s.modify_hit(7, 4672, &mut changes, &mut FixedRoll(50));
-        // The BlandWhip's TagDamage 4, the highest tracking, no crit at 50.
+        // The BlandWhip's TagDamage 4, no crit at 50.
         assert!(changes.add_projectile_tag_damage);
         assert_eq!(changes.added_base_damage, 4);
-        assert_eq!(changes.highest_added_base_damage, 4);
         assert_eq!(apply_tag_damage(100, &changes, 0, 1), 104);
         // An untagged NPC takes nothing.
         let mut none = tr_core::whip::TagDamageChanges::none();
@@ -523,6 +526,24 @@ mod tests {
         assert_eq!(fc_changes.total_damage_multiplier, 2.75);
         fc.on_hit(7, 4912, 1);
         assert!(!fc.can_proc(4912, 7), "the Firecracker consumes");
+    }
+
+    /// `Projectile.cs:12881-12883` — the tag add goes through
+    /// `SummonTagDamageMultiplier[type]` (truncated to int), the flat add
+    /// lands raw, then the total multiplier scales as int.
+    #[test]
+    fn the_tag_damage_math_matches_the_projectile_cs_order() {
+        let mut changes = tr_core::whip::TagDamageChanges::none();
+        changes.add_projectile_tag_damage = true;
+        changes.added_base_damage = 10;
+        changes.added_flat_damage = 20;
+        changes.total_damage_multiplier = 2.0;
+        // (int)((10 + 0) * 1.0) = 10; 100 + 10 + 20 = 130; 130 * 2.0 = 260.
+        assert_eq!(apply_tag_damage(100, &changes, 0, 1), 260);
+        // bonusTagDamage rides the multiplier too: 10 + 5 = 15.
+        assert_eq!(apply_tag_damage(100, &changes, 5, 1), 270);
+        // Smolstar (864): 0.669f; (int)(10 * 0.669) = 6; 126 * 2.0 = 252.
+        assert_eq!(apply_tag_damage(100, &changes, 0, 864), 252);
     }
 
     struct FixedRoll(i32);

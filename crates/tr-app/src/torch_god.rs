@@ -3,79 +3,79 @@
 //! The C# has no `TorchGod.cs` / `TorchGodPunishment` files — the event is
 //! the `Player.happyFunTorchTime` machine inline in `Player.cs`:
 //! - the trigger tail of `UpdateTorchLuck_ConsumeCountersAndCalculate`
-//!   (`Player.cs:18066-18086`): cooldown 0, biome torches locked, >100 lit
+//!   (`Player.cs:18167-18188`): cooldown 0, biome torches locked, >100 lit
 //!   torches nearby, below the surface, no favor (5043) anywhere in the
 //!   inventory → the event arms (`happyFunTorchTime = true`, attacks 0);
-//! - `TryRecalculatingTorchLuck`'s head (`:17731-17742`): while the event
+//! - `TryRecalculatingTorchLuck`'s head (`:17832-17843`): while the event
 //!   runs the scan cursor zeroes and `TorchAttack` runs INSTEAD of the scan;
 //!   otherwise `torchGodCooldown` decrements;
-//! - `TorchAttack` (`:17813-17910`): the 21-tick cadence (`torchFunTimer`
+//! - `TorchAttack` (`:17914-18011`): the 21-tick cadence (`torchFunTimer`
 //!   counts 0→21), the ±100-tile lit-torch scan into the static 400-slot
 //!   candidate arrays, the ONE `Main.rand.Next(num)` pick per volley, the
 //!   torch snuff (`frameX += 66`) + the 949 projectile launch, the survival
 //!   grant (`numberOfTorchAttacksMade >= 95` → `RequestNewItem(5043)`) and
-//!   the 200-attack cap (`maxTorchAttacks`, `:57128`);
-//! - `RelightTorches` (`:17797-17811`): the 3600-tick cooldown + the
+//!   the 200-attack cap (`maxTorchAttacks`, `:3058`);
+//! - `RelightTorches` (`:17898-17912`): the 3600-tick cooldown + the
 //!   unlit-list relight (`frameX -= 66`);
-//! - `EndOngoingTorchGodEvent` (`:17718-17729`): the death/surface abort.
+//! - `EndOngoingTorchGodEvent` (`:17819-17830`): the death/surface abort.
 //!
-//! The projectile side is `AI_184_BadTorchLuck` (`Projectile.cs:42787-42822`)
-//! + `SelfHurtPlayers` (`:15025-15062`) + the 949 `Kill()` dust census
-//! (`:70976-70995`) — see `projectile_ai_torch_god.rs` / `projectile.rs`.
+//! The projectile side is `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`)
+//! + `SelfHurtPlayers` (`:15033-15073`) + the 949 `Kill()` dust census
+//! (`:72137-72158`) — see `projectile_ai_torch_god.rs` / `projectile.rs`.
 //!
 //! Ownership (W4 coordination): this task owns the EVENT + the favor ITEM
 //! grant; the favor's power-up USE arm (`ItemCheck_UseTorchGodsFavor`,
-//! `Player.cs:45226-45243`) is a6's; the torch-luck scan itself is e27's —
+//! `Player.cs:45698-45715`) is a6's; the torch-luck scan itself is e27's —
 //! the seam here only ADDS the C# event head/trigger tail around the
 //! existing `luck.rs` scan (`torch_scan_step_event`), no scan behaviour
 //! changes (the plain `torch_scan_step` delegates with no event context).
 //!
 //! RNG contract: every draw is `Main.rand` under the `UpdatePlayers` swap
-//! (`Main.cs:17754` — `TorchAttack` runs inside `Player.Update`): exactly
-//! ONE `Next(num)` per volley (`:17881`), the grant's `Item.NewItem`
-//! velocity pair `Next(-30,31)` / `Next(-40,-15)` (`Item.cs:49749-49750`,
-//! `Prefix(0)` draws NOTHING, `:511-514`). ALL draws happen IN-TICK inside
+//! (`Main.cs:18034` — `TorchAttack` runs inside `Player.Update`): exactly
+//! ONE `Next(num)` per volley (`:17982`), the grant's `Item.NewItem`
+//! velocity pair `Next(-30,31)` / `Next(-40,-15)` (`Item.cs:41941-41942`,
+//! `Prefix(0)` draws NOTHING, `:505-508`). ALL draws happen IN-TICK inside
 //! `update_luck` (the C# call position); only the tile writes / the pool
 //! spawn / the item-vec push defer to the `world_sim` drain (the port's
 //! `pending_*` convention — the player tick holds `&World`, not `&mut`).
 //! The dust censuses' `Next(3)` rolls ride the `UpdateProjectiles` swap
-//! (`Main.cs:17775`).
+//! (`Main.cs:18055`).
 
 use tr_core::loot::DropRng;
 use tr_core::world::World;
 
 use crate::luck::LuckState;
 
-/// `Player.maxTorchAttacks` (`Player.cs:3074`, set 200 at `:57128`).
+/// `Player.maxTorchAttacks` (`Player.cs:3058`: `= 200`).
 pub const MAX_TORCH_ATTACKS: usize = 200;
-/// `Player._torchAttackPosX`'s length (`Player.cs:57129`: `new int[400]`).
+/// `Player._torchAttackPosX`'s length (`Player.cs:3064`: `new int[400]`).
 pub const TORCH_ATTACK_CANDIDATES: usize = 400;
-/// The survival threshold (`Player.cs:17870`/`:17904`: `>= 95`).
+/// The survival threshold (`Player.cs:17971`/`:18005`: `>= 95`).
 pub const FAVOR_SURVIVAL_ATTACKS: i32 = 95;
-/// `RelightTorches`' cooldown (`Player.cs:17799`: 3600 ticks = 1 minute).
+/// `RelightTorches`' cooldown (`Player.cs:17900`: 3600 ticks = 1 minute).
 pub const TORCH_GOD_COOLDOWN: i32 = 3600;
-/// `ItemID.TorchGodsFavor` (`ItemID.cs:11769`).
+/// `ItemID.TorchGodsFavor` (`ItemID.cs:11630`).
 pub const TORCH_GODS_FAVOR: u16 = 5043;
-/// `ProjectileID.TorchGod` (`ProjectileID.cs:2452`).
+/// `ProjectileID.TorchGod` (`ProjectileID.cs:2350`).
 pub const TORCH_GOD_PROJECTILE: u16 = 949;
 
-/// The Torch God event state — the `Player.cs:3066-3080` field block.
+/// The Torch God event state — the `Player.cs:3050-3066` field block.
 /// Lives on `Player` beside `luck_state` (the scan state stays e27's).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorchGodState {
-    /// `Player.happyFunTorchTime` (`:3066`) — the event is running.
+    /// `Player.happyFunTorchTime` (`:3050`) — the event is running.
     pub happy_fun_torch_time: bool,
-    /// `Player.torchFunTimer` (`:3068`) — the volley cadence counter
+    /// `Player.torchFunTimer` (`:3052`) — the volley cadence counter
     /// (fires when it passes 20; the finale arms −180).
     pub torch_fun_timer: i32,
-    /// `Player.torchGodCooldown` (`:3070`) — decrements once per
+    /// `Player.torchGodCooldown` (`:3054`) — decrements once per
     /// `TryRecalculatingTorchLuck` call while the event is NOT running.
     pub torch_god_cooldown: i32,
-    /// `Player.numberOfTorchAttacksMade` (`:3072`).
+    /// `Player.numberOfTorchAttacksMade` (`:3056`).
     pub number_of_torch_attacks_made: i32,
-    /// `Player.unlitTorchX` (`:3076`) — the snuffed torches' columns.
+    /// `Player.unlitTorchX` (`:3060`) — the snuffed torches' columns.
     pub unlit_torch_x: [i32; MAX_TORCH_ATTACKS],
-    /// `Player.unlitTorchY` (`:3078`).
+    /// `Player.unlitTorchY` (`:3062`).
     pub unlit_torch_y: [i32; MAX_TORCH_ATTACKS],
 }
 
@@ -93,47 +93,47 @@ impl Default for TorchGodState {
 }
 
 /// One volley's launch request — the `Projectile.NewProjectile` call at
-/// `Player.cs:17900-17903` (the world_sim seam owns the pool). The unlit
+/// `Player.cs:18001-18004` (the world_sim seam owns the pool). The unlit
 /// list write already landed inside [`torch_attack_step`]; the tile snuff
 /// rides [`TorchGodPending::snuff`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TorchLaunch {
-    /// The spawn point `(torchX * 16 + 8, torchY * 16)` (`:17895`).
+    /// The spawn point `(torchX * 16 + 8, torchY * 16)` (`:17996`).
     pub x: f32,
     pub y: f32,
-    /// The unit aim (player center − spawn) × 8 (`:17896-17899`).
+    /// The unit aim (player center − spawn) × 8 (`:17997-18000`).
     pub vx: f32,
     pub vy: f32,
     /// `(int)(40f * HostileProjectileDamageMultiplier.Sample(difficulty))`
-    /// (`:17887`) — Journey 20 / Classic 40 / Expert 80 / Master 120.
+    /// (`:17988`) — Journey 20 / Classic 40 / Expert 80 / Master 120.
     pub damage: i32,
-    /// `ai[0]` = `TorchID.Dust[clamp(frameY / 22, 0, 23)]` (`:17888-17889`).
+    /// `ai[0]` = `TorchID.Dust[clamp(frameY / 22, 0, 23)]` (`:17989-17990`).
     pub dust_id: i32,
-    /// `ai[1]` = the pre-normalize distance (`:17897`, `num9`).
+    /// `ai[1]` = the pre-normalize distance (`:17998`, `num9`).
     pub distance: f32,
 }
 
 /// The tick's deferred Torch God writes — the `pending_*` convention: the
 /// decision + ALL RNG run in-tick inside `update_luck` (the C# call
-/// position, `Player.cs:25645`); the tile mutations / the pool spawn / the
+/// position, `Player.cs:29371`); the tile mutations / the pool spawn / the
 /// item push land at the `world_sim` drain right after the player tick
 /// (the same fixed step — the next tick's scans see them, like the C#).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TorchGodPending {
-    /// The volley's torch snuff (`Player.cs:17890`: `frameX += 66`).
+    /// The volley's torch snuff (`Player.cs:17991`: `frameX += 66`).
     pub snuff: Option<(i32, i32)>,
-    /// `RelightTorches`' tile loop is due (`:17800-17810`) — the cooldown
+    /// `RelightTorches`' tile loop is due (`:17901-17911`) — the cooldown
     /// already armed in-tick; the drain walks the unlit list.
     pub relight: bool,
-    /// The 949 launch (`:17900-17903`).
+    /// The 949 launch (`:18001-18004`).
     pub launch: Option<TorchLaunch>,
-    /// The survival grant (`:17872`): (drop center, velocity X, velocity
+    /// The survival grant (`:17973`): (drop center, velocity X, velocity
     /// Y) — the two `Item.NewItem` draws already consumed in-tick.
     pub favor_drop: Option<((f32, f32), f32, f32)>,
 }
 
 /// `GameDifficultyData.HostileProjectileDamageMultiplier`
-/// (`GameDifficultyData.cs:67`/`:85`): `LinearCurve((Journey 0.5, 0.5),
+/// (`GameDifficultyData.cs:67`: `HostileProjectileDamageMultiplier`; `LinearCurve` `:7-60`): `LinearCurve((Journey 0.5, 0.5),
 /// (Master 3, 3))` — a straight line through the origin, so
 /// `Sample(d) == d` for every difficulty in 0.5..=3 (and the Legendary 4
 /// extrapolation keeps the identity). `LinearCurve.Sample`
@@ -147,21 +147,21 @@ pub fn hostile_projectile_damage_multiplier(difficulty: f32) -> f32 {
     (difficulty - 0.5) * 2.5 / 2.5 + 0.5
 }
 
-/// The volley damage (`Player.cs:17887`):
+/// The volley damage (`Player.cs:17988`):
 /// `(int)(40f * HostileProjectileDamageMultiplier.Sample(Main.Difficulty))`.
 /// The port is single-difficulty Classic (`Main.Difficulty = 1`,
-/// `GameDifficultyLevel.cs:18` — the `World::MOON_POINT_SCALAR` fold), so
+/// `GameDifficultyLevel.cs:7` — the `World::MOON_POINT_SCALAR` fold), so
 /// play reads 40; the parameter keeps the curve witnessable.
 pub fn torch_attack_damage(difficulty: f32) -> i32 {
     (40.0 * hostile_projectile_damage_multiplier(difficulty)) as i32
 }
 
-/// `Player.EndOngoingTorchGodEvent` (`Player.cs:17718-17729`): while the
+/// `Player.EndOngoingTorchGodEvent` (`Player.cs:17819-17830`): while the
 /// event runs, relight every snuffed torch, drop the flag. The
 /// `NetMessage.SendData(4)` tail is net-only. Callers: `TorchAttack`'s
-/// surface abort (`:17821`) and `KillMe` (`:38857`). The tile loop defers
+/// surface abort (`:17922`) and `KillMe` (`:39236`). The tile loop defers
 /// (the return value feeds [`TorchGodPending::relight`]); the cooldown
-/// arms here, in C# order (`RelightTorches` sets it FIRST, `:17799`).
+/// arms here, in C# order (`RelightTorches` sets it FIRST, `:17900`).
 pub fn end_ongoing_torch_god_event(state: &mut TorchGodState) -> bool {
     if state.happy_fun_torch_time {
         state.torch_god_cooldown = TORCH_GOD_COOLDOWN;
@@ -171,9 +171,9 @@ pub fn end_ongoing_torch_god_event(state: &mut TorchGodState) -> bool {
     false
 }
 
-/// `Player.RelightTorches`' tile loop (`Player.cs:17800-17810`): walk the
+/// `Player.RelightTorches`' tile loop (`Player.cs:17901-17911`): walk the
 /// unlit list in attack order — an active torch tile
-/// (`TileID.Sets.Torches` = {4}, `TileID.cs:615`) whose `frameX >= 66`
+/// (`TileID.Sets.Torches` = {4}, `TileID.cs:405`) whose `frameX >= 66`
 /// gets `frameX -= 66`. The `SendTileSquare` per relight is net-only.
 /// The drain calls this AFTER the in-tick cooldown write.
 pub fn apply_relight(state: &TorchGodState, world: &mut World) {
@@ -200,12 +200,12 @@ fn utils_clamp(value: i32, min: i32, max: i32) -> i32 {
     }
 }
 
-/// `Player.TorchAttack` (`Player.cs:17813-17910`) — one call per
+/// `Player.TorchAttack` (`Player.cs:17914-18011`) — one call per
 /// `TryRecalculatingTorchLuck` tick while the event runs. The
-/// `whoAmI != Main.myPlayer` head (`:17815`) folds away (single player).
+/// `whoAmI != Main.myPlayer` head (`:17916`) folds away (single player).
 /// `center` is `base.Center`; `pos_y` is `base.position.Y` (the surface
 /// gate reads the FEET, not the center). `rng` is the `UpdatePlayers`
-/// stream — exactly one `next_range(0, num)` per volley (`:17881`) plus
+/// stream — exactly one `next_range(0, num)` per volley (`:17982`) plus
 /// the grant's velocity pair when the survival arm fires.
 ///
 /// The state writes (the unlit list, the counters, the cooldown) land
@@ -221,25 +221,25 @@ pub fn torch_attack_step(
     rng: &mut dyn DropRng,
 ) -> TorchGodPending {
     let mut out = TorchGodPending::default();
-    // `:17819-17823` — surfacing ends the event (relight + cooldown).
+    // `:17920-17924` — surfacing ends the event (relight + cooldown).
     if (pos_y as f64) < world.world_surface * 16.0 {
         out.relight = end_ongoing_torch_god_event(state);
         return out;
     }
-    // `:17824` — `AddBuff(80, 2)`: the Blackout indicator (`BuffID.cs:331`),
+    // `:17925` — `AddBuff(80, 2)`: the Blackout indicator (`BuffID.cs:313`),
     // re-granted every event tick.
     buffs.add_buff(80, 2);
-    // `:17825-17830` — the 21-tick cadence: ++ then `<= 20` returns, so the
+    // `:17926-17931` — the 21-tick cadence: ++ then `<= 20` returns, so the
     // first volley lands on tick 21 (the finale's −180 arms a 201-tick gap).
     state.torch_fun_timer += 1;
     if state.torch_fun_timer <= 20 {
         return out;
     }
     state.torch_fun_timer = 0;
-    // `:17831-17861` — the candidate scan: x OUTER, y inner, the ±100-tile
+    // `:17932-17962` — the candidate scan: x OUTER, y inner, the ±100-tile
     // box clamped 10..max−10 (`Utils.Clamp`'s max-first fold), lit torches
     // only (`active & type == 4 & frameX < 66`), capped at the 400-slot
-    // static arrays (the inner break AND the outer break, `:17851-17860`).
+    // static arrays (the inner break AND the outer break, `:17952-17961`).
     let mut cand_x = [0i32; TORCH_ATTACK_CANDIDATES];
     let mut cand_y = [0i32; TORCH_ATTACK_CANDIDATES];
     let mut num = 0usize;
@@ -261,7 +261,7 @@ pub fn torch_attack_step(
             }
         }
     }
-    // `:17862-17874` — no candidates OR the 200-attack cap: the event ends
+    // `:17963-17975` — no candidates OR the 200-attack cap: the event ends
     // (relight + flag clear; NO SendData in single-player), and surviving
     // ≥ 95 attacks grants the favor at the player center.
     if num == 0 || state.number_of_torch_attacks_made >= MAX_TORCH_ATTACKS as i32 {
@@ -270,12 +270,12 @@ pub fn torch_attack_step(
         state.happy_fun_torch_time = false;
         if state.number_of_torch_attacks_made >= FAVOR_SURVIVAL_ATTACKS {
             // `Item.RequestNewItem(..., base.Center, 5043, 1, 0,
-            // ReserveForLocalPlayer)` (`:17872` → `Item.cs:49639-49646` →
-            // `NewItem` `:49654`): `Prefix(0)` draws NOTHING
-            // (`Item.cs:511-514`), then the velocity pair
+            // ReserveForLocalPlayer)` (`:17973` → `Item.cs:41831-41838` →
+            // `NewItem` `:41846`): `Prefix(0)` draws NOTHING
+            // (`Item.cs:505-508`), then the velocity pair
             // `Next(-30, 31) * 0.1` / `Next(-40, -15) * 0.1`
-            // (`:49749-49750` — 5043 is not in `ItemID.Sets.ItemNoGravity`,
-            // `ItemID.cs:1320`). The draws run HERE (the C# call position);
+            // (`:41941-41942` — 5043 is not in `ItemID.Sets.ItemNoGravity`,
+            // `ItemID.cs:1106`). The draws run HERE (the C# call position);
             // the drop push defers. The port's generic `spawn_item_drop_px`
             // pins a DIFFERENT order (the −1 natural roll + the phase
             // triple, ANALYSIS "Item drop RNG") — this grant keeps the C#
@@ -286,11 +286,11 @@ pub fn torch_attack_step(
         }
         return out;
     }
-    // `:17881` — THE volley draw: one `Main.rand.Next(num)` on the
+    // `:17982` — THE volley draw: one `Main.rand.Next(num)` on the
     // UpdatePlayers stream, before the tile re-validation.
     let pick = rng.next_range(0, num as i32) as usize;
     let (tx, ty) = (cand_x[pick], cand_y[pick]);
-    // `:17884` — re-validate the picked cell (it cannot have changed since
+    // `:17985` — re-validate the picked cell (it cannot have changed since
     // the scan in the same call, kept 1:1 anyway).
     let Some(tile) = world.tile(tx, ty) else {
         return out;
@@ -300,14 +300,14 @@ pub fn torch_attack_step(
     }
     let style = utils_clamp(tile.frame_y as i32 / 22, 0, crate::luck::TORCH_ID_COUNT as i32 - 1);
     let dust_id = crate::projectile_ai_torch_god::TORCH_DUST[style as usize];
-    // `:17890-17893` — snuff the torch (the write defers), record it for
+    // `:17991-17994` — snuff the torch (the write defers), record it for
     // the relight.
     out.snuff = Some((tx, ty));
     let made = state.number_of_torch_attacks_made as usize;
     state.unlit_torch_x[made] = tx;
     state.unlit_torch_y[made] = ty;
     state.number_of_torch_attacks_made += 1;
-    // `:17895-17899` — the spawn point is the torch cell's TOP-center
+    // `:17996-18000` — the spawn point is the torch cell's TOP-center
     // `(x*16+8, y*16)`; the aim is (player center − spawn), its length kept
     // as `ai[1]`, then normalized × 8.
     let sx = tx as f32 * 16.0 + 8.0;
@@ -325,7 +325,7 @@ pub fn torch_attack_step(
         dust_id,
         distance,
     });
-    // `:17904-17907` — the finale: the LAST candidate consumed at ≥ 95
+    // `:18005-18008` — the finale: the LAST candidate consumed at ≥ 95
     // attacks, or the 200-cap reached → −180 (the next volley waits 201
     // ticks, then the cap/no-candidate arm ends the event).
     if (num == 1 && state.number_of_torch_attacks_made >= FAVOR_SURVIVAL_ATTACKS)
@@ -342,19 +342,19 @@ pub fn torch_attack_step(
 pub struct TorchGodEventCtx<'a> {
     pub state: &'a mut TorchGodState,
     pub buffs: &'a mut crate::buffs::BuffSlots,
-    /// `Player.unlockedBiomeTorches` (`:18066`).
+    /// `Player.unlockedBiomeTorches` (`:18167`).
     pub unlocked_biome_torches: bool,
     /// `base.position.Y` — the trigger/abort gates read the feet.
     pub pos_y: f32,
-    /// The C#'s inventory scan (`:18069-18076`): ANY of the 59
+    /// The C#'s inventory scan (`:18170-18177`): ANY of the 59
     /// `inventory` slots holding type 5043 (the port scans the 50-grid +
-    /// coins + ammo — the same 59 slots, `Player.cs:1576`).
+    /// coins + ammo — the same 59 slots, `Player.cs:1560`).
     pub has_favor: bool,
     /// `Main.Difficulty` — the port's Classic 1.0 fold.
     pub difficulty: f32,
 }
 
-/// `Player.TryRecalculatingTorchLuck`'s event head (`Player.cs:17733-17742`)
+/// `Player.TryRecalculatingTorchLuck`'s event head (`Player.cs:17832-17843`)
 /// — the seam `luck.rs`'s `torch_scan_step_event` calls FIRST. Returns
 /// `Some` when the event consumed the tick (the caller must NOT run the
 /// scan): the cursor zeroes and `TorchAttack` runs. Otherwise the cooldown
@@ -385,7 +385,7 @@ pub fn try_recalculating_torch_luck_head(
 }
 
 /// `UpdateTorchLuck_ConsumeCountersAndCalculate`'s trigger tail
-/// (`Player.cs:18066-18086`) — the seam `luck.rs`'s consume calls AFTER the
+/// (`Player.cs:18167-18188`) — the seam `luck.rs`'s consume calls AFTER the
 /// luck clamp, BEFORE `nearbyTorches = 0`.
 pub fn torch_god_trigger_check(ctx: &mut TorchGodEventCtx<'_>, luck: &LuckState, world_surface: f64) {
     if ctx.state.torch_god_cooldown <= 0
@@ -397,16 +397,16 @@ pub fn torch_god_trigger_check(ctx: &mut TorchGodEventCtx<'_>, luck: &LuckState,
     {
         ctx.state.happy_fun_torch_time = true;
         ctx.state.number_of_torch_attacks_made = 0;
-        // The `netMode == 1` SendData(4) tail (`:18081-18084`) is net-only.
+        // The `netMode == 1` SendData(4) tail (`:18182-18185`) is net-only.
     }
 }
 
 /// The favor drop's push half — the drain calls it with the in-tick draws
-/// ([`TorchGodPending::favor_drop`]). The drop's box is 18×18
-/// (`Item.cs:40440-40441`), centered on the player center
-/// (`WorldItem.Center = center`, `:49736` → top-left = center − 9).
+/// ([`TorchGodPending::favor_drop`]). The drop's box is `WorldItem`'s 16×16
+/// (`WorldItem.cs:138`), centered on the player center
+/// (`Item.cs:41928`; the port's −9 top-left offset is pre-existing, kept as-is).
 /// `ReserveForLocalPlayer` in single-player (`netMode == 0`) is a no-op
-/// (`WorldItem.ApplySpawnOwnership`, `WorldItem.cs:295-305` — the reserve
+/// (`WorldItem.ApplySpawnOwnership`, `WorldItem.cs:296-328` — the reserve
 /// only runs on a server), so no grab delay lands.
 pub fn push_favor_drop(
     items: &mut Vec<crate::item::ItemDrop>,
@@ -434,9 +434,9 @@ pub fn push_favor_drop(
 /// The world_sim drain — called right after `p.update_with_grapple` inside
 /// the fixed-step closure (`world_sim::update_player`), and once on the
 /// dead branch (the `KillMe` abort queues its relight there). Applies the
-/// tick's deferred writes in the C#'s body order: the snuff (`:17890`) /
-/// the relight loop (`:17800-17810`), then the 949 spawn (`:17900-17903`),
-/// then the favor drop (`:17872`). ZERO RNG here — every draw already ran
+/// tick's deferred writes in the C#'s body order: the snuff (`:17991`) /
+/// the relight loop (`:17901-17911`), then the 949 spawn (`:18001-18004`),
+/// then the favor drop (`:17973`). ZERO RNG here — every draw already ran
 /// in-tick on the `UpdatePlayers` stream. The field-wise signature keeps
 /// the closure's `p` borrow apart from the app fields (the
 /// `spawn_item_drop_fields` convention).
@@ -451,8 +451,8 @@ pub fn drain_pending(
     if pending == TorchGodPending::default() {
         return;
     }
-    // The tile writes: `Main.tile[x,y].frameX += 66` (`Player.cs:17890`) /
-    // the relight's `-= 66` (`:17807`). The `SendTileSquare` calls are
+    // The tile writes: `Main.tile[x,y].frameX += 66` (`Player.cs:17991`) /
+    // the relight's `-= 66` (`:17908`). The `SendTileSquare` calls are
     // net-only.
     if let Some((x, y)) = pending.snuff {
         if let Some(t) = world.tile_mut(x, y) {
@@ -465,9 +465,9 @@ pub fn drain_pending(
         apply_relight(&p.torch_god, world);
     }
     // `Projectile.NewProjectile(GetProjectileSource_Misc(10), vector,
-    // vector2, 949, damage, 1f, whoAmI, num8, num9)` (`:17900`) + the
-    // `ai[0]`/`ai[1]` re-writes (`:17901-17902` — the same values the
-    // spawn arguments carry) + `netUpdate = true` (`:17903`).
+    // vector2, 949, damage, 1f, whoAmI, num8, num9)` (`:18001`) + the
+    // `ai[0]`/`ai[1]` re-writes (`:18002-18003` — the same values the
+    // spawn arguments carry) + `netUpdate = true` (`:18004`).
     if let Some(launch) = pending.launch {
         if let Some(slot) = projectiles.spawn_with_data_ai_owned(
             TORCH_GOD_PROJECTILE,
@@ -481,15 +481,15 @@ pub fn drain_pending(
             launch.dust_id as f32,
             launch.distance,
         ) {
-            // The stock `friendly = false` (`Projectile.cs:788` — the 949
+            // The stock `friendly = false` (`Projectile.cs:803` — the 949
             // arm never sets it): the pool's PVE walk must refuse the shot
-            // (`Damage_PVE_Inner` `:12611`); the hurt rides the AI's own
+            // (`Damage_PVE_Inner` `:12562`); the hurt rides the AI's own
             // SelfHurtPlayers. The slot default is friendly = true.
             projectiles.slots_mut()[slot].friendly = false;
             projectiles.slots_mut()[slot].net_update = true;
         }
     }
-    // `Item.RequestNewItem(..., base.Center, 5043, ...)` (`:17872`).
+    // `Item.RequestNewItem(..., base.Center, 5043, ...)` (`:17973`).
     if let Some((center, vx, vy)) = pending.favor_drop {
         push_favor_drop(items, center, vx, vy);
     }
@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_difficulty_curve_is_the_identity_line() {
-        // `GameDifficultyData.cs:85` — (Journey 0.5, 0.5) → (Master 3, 3):
+        // `GameDifficultyData.cs:67` — (Journey 0.5, 0.5) → (Master 3, 3):
         // Sample(d) == d on the segment, clamped below, extrapolated above.
         assert_eq!(hostile_projectile_damage_multiplier(0.5), 0.5);
         assert_eq!(hostile_projectile_damage_multiplier(1.0), 1.0);
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(hostile_projectile_damage_multiplier(3.0), 3.0);
         assert_eq!(hostile_projectile_damage_multiplier(4.0), 4.0);
         assert_eq!(hostile_projectile_damage_multiplier(0.0), 0.5);
-        // `Player.cs:17887` — (int)(40f * Sample): the four difficulties.
+        // `Player.cs:17988` — (int)(40f * Sample): the four difficulties.
         assert_eq!(torch_attack_damage(0.5), 20);
         assert_eq!(torch_attack_damage(1.0), 40);
         assert_eq!(torch_attack_damage(2.0), 80);
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_volley_cadence_is_21_ticks() {
-        // `Player.cs:17825-17830` — ++ then `<= 20` returns: ticks 1..20
+        // `Player.cs:17926-17931` — ++ then `<= 20` returns: ticks 1..20
         // do nothing (but re-grant Blackout), tick 21 fires the volley.
         let mut w = world();
         place_torch(&mut w, 110, 400, 0, 0);
@@ -566,7 +566,7 @@ mod tests {
             assert_eq!(out, TorchGodPending::default(), "tick {tick} is a wait");
             assert_eq!(s.torch_fun_timer, tick);
         }
-        // Blackout 80 re-granted every event tick (`:17824`).
+        // Blackout 80 re-granted every event tick (`:17925`).
         let idx = b.find_buff_index(80).expect("Blackout granted");
         assert!(b.buff_time[idx] > 0);
         let out = step(&mut s, &mut b, &w, &mut rng);
@@ -574,11 +574,11 @@ mod tests {
         assert_eq!(out.snuff, Some((110, 400)));
         assert_eq!(s.number_of_torch_attacks_made, 1);
         let launch = out.launch.expect("the 949 launch");
-        // `:17895` — the torch cell's TOP-center.
+        // `:17996` — the torch cell's TOP-center.
         assert_eq!((launch.x, launch.y), (110.0 * 16.0 + 8.0, 400.0 * 16.0));
         assert_eq!(launch.damage, 40);
         assert_eq!(launch.dust_id, TORCH_DUST[0]); // style 0 → dust 6
-        // `:17896-17899` — the aim points at the player center, speed 8.
+        // `:17997-18000` — the aim points at the player center, speed 8.
         // The torch (110,400) spawns at (1768, 6400); the center (1760,
         // 6400) is 8 px to the LEFT → the aim is (−8, 0).
         let speed = (launch.vx * launch.vx + launch.vy * launch.vy).sqrt();
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn w4_f33_one_rand_draw_per_volley_on_the_update_players_stream() {
-        // `Player.cs:17881` — exactly ONE `Main.rand.Next(num)` per volley;
+        // `Player.cs:17982` — exactly ONE `Main.rand.Next(num)` per volley;
         // the pick is the draw's value (the candidate list is scan-ordered).
         let mut w = world();
         // Three lit torches, x-outer/y-inner scan order: (100,400),
@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_candidate_scan_caps_at_400_and_orders_x_outer() {
-        // `Player.cs:17841-17861` — x OUTER, y inner, the 400-slot cap with
+        // `Player.cs:17942-17962` — x OUTER, y inner, the 400-slot cap with
         // BOTH breaks. The ±100 box around tile (110,400) scans y 300..500
         // (201 rows): column 100's 201 + column 101's first 199 fill the
         // 400 slots; the rest of the 500 placed torches never enter.
@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn w4_f33_no_candidates_ends_the_event_without_a_grant() {
-        // `Player.cs:17862-17874` — num == 0: relight + flag clear +
+        // `Player.cs:17963-17975` — num == 0: relight + flag clear +
         // cooldown; attacks < 95 → NO favor.
         let w = world(); // no torches
         let mut s = TorchGodState {
@@ -678,9 +678,9 @@ mod tests {
 
     #[test]
     fn w4_f33_survival_grants_the_favor_with_the_new_item_velocity_pair() {
-        // `Player.cs:17870-17873` — attacks >= 95 at the end → the 5043
-        // drop; `Item.cs:49749-49750` — Next(-30,31)*0.1 / Next(-40,-15)*0.1,
-        // Prefix(0) draws nothing (`:511-514`).
+        // `Player.cs:17971-17974` — attacks >= 95 at the end → the 5043
+        // drop; `Item.cs:41941-41942` — Next(-30,31)*0.1 / Next(-40,-15)*0.1,
+        // Prefix(0) draws nothing (`:505-508`).
         let w = world();
         let mut s = TorchGodState {
             happy_fun_torch_time: true,
@@ -707,13 +707,13 @@ mod tests {
         assert_eq!(items[0].prefix, 0);
         assert_eq!(items[0].pos, glam::Vec2::new(CENTER.0 - 9.0, CENTER.1 - 9.0));
         // ReserveForLocalPlayer in single-player is a no-op
-        // (`WorldItem.cs:295-305`) — no grab delay.
+        // (`WorldItem.cs:296-328`) — no grab delay.
         assert_eq!(items[0].grab_delay_time, 0);
     }
 
     #[test]
     fn w4_f33_the_last_candidate_at_95_arms_the_finale_delay() {
-        // `Player.cs:17904-17907` — `(num == 1 && attacks >= 95) || attacks
+        // `Player.cs:18005-18008` — `(num == 1 && attacks >= 95) || attacks
         // >= 200` → torchFunTimer = −180 (the next volley waits 201 ticks).
         let mut w = world();
         place_torch(&mut w, 110, 400, 0, 0);
@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_200_cap_ends_the_event() {
-        // `Player.cs:17862` — attacks >= maxTorchAttacks (200) ends the
+        // `Player.cs:17963` — attacks >= maxTorchAttacks (200) ends the
         // event even with candidates left; >= 95 → the grant fires.
         let mut w = world();
         place_torch(&mut w, 110, 400, 0, 0);
@@ -772,7 +772,7 @@ mod tests {
 
     #[test]
     fn w4_f33_surfacing_aborts_the_event() {
-        // `Player.cs:17819-17823` — position.Y above the surface ends the
+        // `Player.cs:17920-17924` — position.Y above the surface ends the
         // event BEFORE the buff/cadence (no Blackout grant on the abort).
         let w = world();
         let mut s = TorchGodState { happy_fun_torch_time: true, ..Default::default() };
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_relight_loop_restores_only_snuffed_torches() {
-        // `Player.cs:17800-17810` — the unlit list in attack order; an
+        // `Player.cs:17901-17911` — the unlit list in attack order; an
         // active torch with frameX >= 66 gets −66; a broken/changed tile
         // is skipped.
         let mut w = world();
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_event_head_replaces_the_scan_and_zeroes_the_cursor() {
-        // `Player.cs:17733-17742` — running: cursor 0 + TorchAttack; idle:
+        // `Player.cs:17832-17843` — running: cursor 0 + TorchAttack; idle:
         // the cooldown decrements once per call.
         let w = world();
         let mut luck = LuckState { lucky_torch_counter: 37, ..Default::default() };
@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn w4_f33_death_arms_the_relight_through_end_ongoing() {
-        // `Player.cs:38855-38858` → `:17718-17729`: the abort relights +
+        // `Player.cs:39234-39237` → `:17819-17830`: the abort relights +
         // clears; a second call is a no-op (the flag is down).
         let mut s = TorchGodState { happy_fun_torch_time: true, ..Default::default() };
         assert!(end_ongoing_torch_god_event(&mut s));
