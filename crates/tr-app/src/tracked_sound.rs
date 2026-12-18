@@ -17,8 +17,12 @@
 //! Engine deviations (ANALYSIS, S1-E-23): the per-frame re-pan of
 //! `DetermineIntendedVolume` (`ActiveSound.cs:148`) reaches the PLAYING
 //! source through shared atomic gains (the liquid-loop `PannedShared`
-//! shape) rather than XNA's `SoundEffectInstance.Pan`; the headless seam
-//! (no sink) keeps only the creation-time value, and
+//! shape) rather than XNA's `SoundEffectInstance.Pan`. The per-frame
+//! `Sound.Pitch = Pitch` (`:136-138`) rides `rodio::Sink::set_speed`
+//! (`2^pitch`, the same playback-rate meaning as XNA's pitch): the
+//! creation buffer is already resampled by the style's rolled pitch
+//! (`audio.rs:5489-5494`), so the sink carries only the delta against
+//! that baked pitch. The headless seam (no sink) applies neither, and
 //! `SoundInstanceGarbageCollector` maps to nothing (rodio drops its
 //! finished sources).
 
@@ -137,7 +141,7 @@ pub type LoopedPlayCondition = Box<dyn Fn() -> bool + Send>;
 /// its style, its live position/volume override, the instance pitch and the
 /// engine sink. The engine (`audio.rs`) builds it with the initial gain
 /// already applied (`:85`'s `Volume = DetermineIntendedVolume()`); the
-/// per-frame [`ActiveSound::update`] keeps the volume live.
+/// per-frame [`ActiveSound::update`] keeps the volume, pan and pitch live.
 pub struct ActiveSound {
     /// `ActiveSound.IsGlobal` (`:11`): a global play skips the attenuation
     /// and the pan (`:145-150`).
@@ -148,8 +152,11 @@ pub struct ActiveSound {
     /// `ActiveSound.Volume` (`:15`): the caller's override the per-frame
     /// update multiplies in (`SceneState.cs:229-235`'s split).
     pub volume: f32,
-    /// `ActiveSound.Pitch` (`:17`): the instance pitch, baked at play
-    /// (`:83-84`'s `Pitch += Style.GetRandomPitch()`).
+    /// `ActiveSound.Pitch` (`:17`): the instance pitch — seeded with the
+    /// creation roll (`:83-84`'s `Pitch += Style.GetRandomPitch()`), then
+    /// live: callers overwrite it every tick (`Projectile.cs:38916/38950/
+    /// 41680`, the RC-car / Jim's-drone engine loops) and `update` applies
+    /// it (`:138`'s `Sound.Pitch = Pitch`).
     pub pitch: f32,
     /// `ActiveSound.Condition` (`:19`) — the looped play's stop condition.
     pub condition: Option<LoopedPlayCondition>,
@@ -169,6 +176,12 @@ pub struct ActiveSound {
     /// `DetermineIntendedVolume` rewrites `Sound.Pan` every `Update`,
     /// `:136-138`); this field keeps the creation value for the engine seam.
     pan: f32,
+    /// The pitch baked into the creation buffer's resample (`audio.rs:5489`
+    /// re-steps the PCM by `2^pitch.clamp(-1, 1)` once). [`ActiveSound::update`]
+    /// scales the sink's playback rate by the remaining ratio, so the
+    /// effective pitch is always the absolute `self.pitch` — the C#
+    /// `Sound.Pitch = Pitch` write (`:138`).
+    base_pitch: f32,
     /// The live stereo gains of the playing source (`:148`) — the same
     /// `Arc<AtomicU32>` handle the liquid loops use, read per sample by the
     /// audio thread. `None` headless (no sink).
@@ -182,6 +195,21 @@ pub struct ActiveSound {
     /// addressable slot alive for the ensure/follow witnesses.
     #[cfg(test)]
     test_keep_alive: bool,
+}
+
+/// XNA `SoundEffectInstance.Pitch` (octaves) as a playback-rate factor:
+/// `2^pitch`, clamped to XNA's `-1..1` range — the same clamp the creation
+/// resample applies (`audio.rs:5489`).
+fn pitch_rate(pitch: f32) -> f32 {
+    2.0f32.powf(pitch.clamp(-1.0, 1.0))
+}
+
+/// The live `Sound.Pitch = Pitch` (`ActiveSound.cs:138`) sink rate. The
+/// creation buffer already carries `base_pitch` (`audio.rs:5489-5494`
+/// resampled the PCM by `pitch_rate(base_pitch)`), so the sink scales by the
+/// ratio that makes the effective pitch the absolute `pitch`.
+fn pitch_sink_speed(pitch: f32, base_pitch: f32) -> f32 {
+    pitch_rate(pitch) / pitch_rate(base_pitch)
 }
 
 impl ActiveSound {
@@ -210,6 +238,7 @@ impl ActiveSound {
             sound,
             paused: false,
             pan,
+            base_pitch: pitch.clamp(-1.0, 1.0),
             pan_gains: None,
             #[cfg(test)]
             test_playing: false,
@@ -241,16 +270,25 @@ impl ActiveSound {
         }
     }
 
-    /// `ActiveSound.Pause`/`Resume` (`:111-125`).
+    /// `ActiveSound.Pause` (`:111-117`): only a Playing instance pauses
+    /// (`Sound != null && Sound.State == SoundState.Playing`; a paused,
+    /// stopped or headless sound is a no-op).
     pub fn pause(&mut self) {
+        if !self.is_playing() {
+            return;
+        }
         self.paused = true;
         if let Some(sink) = &self.sound {
             sink.pause();
         }
     }
 
-    /// The `Resume` half (`:117-125`).
+    /// `ActiveSound.Resume` (`:119-125`): only a Paused instance resumes
+    /// (`Sound != null && Sound.State == SoundState.Paused`).
     pub fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
         self.paused = false;
         if let Some(sink) = &self.sound {
             sink.play();
@@ -258,10 +296,11 @@ impl ActiveSound {
     }
 
     /// `ActiveSound.Update` (`:127-140`): the loop condition stops the sound
-    /// outright, then the intended volume re-applies (`:136-138`'s
-    /// `Sound.Volume = volume; Sound.Pitch = this.Pitch` — the pitch is
-    /// baked here, the volume is live). `music_volume` is `Main.musicVolume`
-    /// (the `SoundType.Music` arm's live slider, `:160-162`).
+    /// outright, then `Sound.Volume = volume; Sound.Pitch = Pitch`
+    /// (`:136-138`) re-applies both every frame — the volume live on the
+    /// sink, the pitch as the sink's playback rate against the creation
+    /// resample (`base_pitch`). `music_volume` is `Main.musicVolume` (the
+    /// `SoundType.Music` arm's live slider, `:160-162`).
     pub fn update(&mut self, listener: &Listener, music_volume: f32) {
         if let Some(condition) = &self.condition {
             if !condition() {
@@ -272,6 +311,10 @@ impl ActiveSound {
         let gain = self.determine_intended_volume(listener, music_volume);
         if let Some(sink) = &self.sound {
             sink.set_volume(gain);
+            // `:138` — `Sound.Pitch = Pitch`: XNA's instance pitch is a
+            // playback-rate factor (`2^pitch`); rodio 0.20's `Sink::set_speed`
+            // updates the playing source's rate live (periodic accessor).
+            sink.set_speed(pitch_sink_speed(self.pitch, self.base_pitch));
         }
         // `:147-148` — the live pan, `Sound.Pan = Clamp(vector.X /
         // (MaxWorldViewSize.X * 0.5), -1, 1)` against the current camera
@@ -625,5 +668,111 @@ mod tests {
             "dd2_betsy_wind_attack",
             "one variation keeps the base name"
         );
+    }
+
+    fn quiet_listener() -> Listener {
+        Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        }
+    }
+
+    /// `ActiveSound.cs:136-138` — `Sound.Pitch = Pitch` every frame: the
+    /// update drives the playing sink's playback rate (`2^pitch`). A live
+    /// overwrite (the RC-car / Jim's-drone engine loops, `Projectile.cs:38916`
+    /// /`:38950` /`:41680`) reaches the sink on the next update.
+    #[test]
+    fn the_live_pitch_sets_the_sink_speed() {
+        let mut active = sound(strong_style(), SoundPlayOverrides::default());
+        active.pitch = 0.25;
+        let (sink, _output) = rodio::Sink::new_idle();
+        active.attach_sink(sink);
+        let listener = quiet_listener();
+        active.update(&listener, 1.0);
+        let speed = active.sound.as_ref().unwrap().speed();
+        assert!(
+            (speed - 2.0f32.powf(0.25)).abs() < 1e-6,
+            "the live pitch reaches the sink: speed {speed}"
+        );
+        // The caller rewrites Pitch every tick (absolute XNA write, not +=).
+        active.pitch = -0.5;
+        active.update(&listener, 1.0);
+        let speed = active.sound.as_ref().unwrap().speed();
+        assert!(
+            (speed - 2.0f32.powf(-0.5)).abs() < 1e-6,
+            "the overwrite replaces the rate: speed {speed}"
+        );
+        // Pitch 0 is the normal rate; XNA clamps to ±1 octave.
+        active.pitch = 0.0;
+        active.update(&listener, 1.0);
+        assert!((active.sound.as_ref().unwrap().speed() - 1.0).abs() < 1e-6);
+        active.pitch = 5.0;
+        active.update(&listener, 1.0);
+        assert!((active.sound.as_ref().unwrap().speed() - 2.0).abs() < 1e-6);
+    }
+
+    /// `ActiveSound.cs:83-84` + `:138` — the creation roll is already
+    /// resampled into the buffer by `audio.rs:5489-5494`; the creation
+    /// `Update()` therefore sets rate 1 (no double pitch), and a later
+    /// absolute `Pitch = 0` write compensates the baked roll.
+    #[test]
+    fn the_creation_pitch_is_not_double_applied() {
+        let mut active = ActiveSound::new(
+            strong_style(),
+            (0.0, 0.0),
+            true,
+            SoundPlayOverrides::default(),
+            None,
+            None,
+            0.0,
+            0.1,
+        );
+        let (sink, _output) = rodio::Sink::new_idle();
+        active.attach_sink(sink);
+        let listener = quiet_listener();
+        active.update(&listener, 1.0);
+        let speed = active.sound.as_ref().unwrap().speed();
+        assert!(
+            (speed - 1.0).abs() < 1e-6,
+            "the baked creation pitch is not re-applied: speed {speed}"
+        );
+        active.pitch = 0.0;
+        active.update(&listener, 1.0);
+        let speed = active.sound.as_ref().unwrap().speed();
+        assert!(
+            (speed - 2.0f32.powf(-0.1)).abs() < 1e-6,
+            "Pitch = 0 cancels the baked 0.1 roll: speed {speed}"
+        );
+    }
+
+    /// `ActiveSound.Pause`/`Resume` (`ActiveSound.cs:111-125`): Pause only a
+    /// Playing instance (`Sound != null && State == Playing`), Resume only a
+    /// Paused one (`State == Paused`).
+    #[test]
+    fn the_pause_resume_pair_guards_the_sound_state() {
+        // Headless (Sound == null): both are no-ops.
+        let mut s = sound(strong_style(), SoundPlayOverrides::default());
+        s.pause();
+        assert!(!s.paused, "Pause needs a playing instance");
+        s.resume();
+        assert!(!s.paused, "Resume needs a paused instance");
+        // A Playing instance pauses; a second Pause is a no-op.
+        s.set_test_playing(true);
+        assert!(s.is_playing());
+        s.pause();
+        assert!(s.paused);
+        assert!(!s.is_playing(), "paused is not Playing");
+        s.resume();
+        assert!(!s.paused);
+        assert!(s.is_playing(), "Resume restores Playing");
+        // Resume on a playing sound is a no-op (stays playing).
+        s.resume();
+        assert!(!s.paused);
+        assert!(s.is_playing());
     }
 }

@@ -851,8 +851,10 @@ pub(crate) fn unspawn_homeless_npc(
     if player_in_rect(hitbox, safe_range_rect(tx, ty)) {
         return;
     }
-    // `:5152-5155`: the departure broadcast + deactivation.
-    let name = npcs[num].kind.name().to_string();
+    // `:5152`: `NetworkText.FromKey(Lang.misc[35].Key, Main.npc[num].GetFullNetName())`
+    // — the given name + type title while named, else `TypeName`
+    // (`NPC.cs:6760-6770`/`:7383-7390`).
+    let name = crate::npc_names::full_name(&npcs[num]);
     crate::chat::broadcast_death_text(
         chat,
         &crate::lang::text_args("LegacyMisc.35", &[name]),
@@ -1400,6 +1402,10 @@ mod tests {
     /// player in the safe-range box vetoes the departure. ZERO draws.
     #[test]
     fn the_homeless_departure_is_the_safe_range_veto() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut npcs = vec![guide(None)];
         npcs[0].homeless_despawn = true;
         let mut chat = crate::chat::ChatMonitor::default();
@@ -1407,6 +1413,23 @@ mod tests {
         unspawn_homeless_npc(&mut npcs, None, &mut chat);
         assert!(npcs.is_empty(), "the homeless NPC departed");
         assert_eq!(chat.messages.len(), 1, "the Lang.misc[35] broadcast");
+        // `:5152`: `Main.npc[num].GetFullNetName()` — a named Guide departs
+        // under "{given} the Guide", not the bare type name (`:7383-7390`).
+        let mut named = guide(None);
+        named.given_name = "Andrew".into();
+        named.homeless_despawn = true;
+        let expected = crate::npc_names::full_name(&named);
+        assert!(expected.contains(" the Guide"), "full name: {expected}");
+        let mut npcs = vec![named];
+        let mut chat = crate::chat::ChatMonitor::default();
+        unspawn_homeless_npc(&mut npcs, None, &mut chat);
+        assert_eq!(chat.messages.len(), 1);
+        assert!(
+            chat.messages[0].text.contains(&expected),
+            "the departure carries GetFullNetName (`:5152`): {:?}",
+            chat.messages[0].text
+        );
+        assert_eq!(chat.messages[0].color, crate::chat::COLOR_NPC_TRAVEL);
         // A housed homelessDespawn NPC only clears the flag (`:5129-5133`).
         let mut housed = guide(Some((65, 106)));
         housed.homeless_despawn = true;
