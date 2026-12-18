@@ -438,6 +438,14 @@ impl Rain {
         self.rain_time
     }
 
+    /// `Main.IsRainingForever` (`Main.cs:3256`): `rainTime >= 5184000`.
+    /// Derived from the saved `rainTime` (`restore_saved`; the year-long
+    /// `rainsForAYear` save keeps its timer, `WorldFile.FixEndlessRainWorlds`,
+    /// `WorldFile.cs:3334`), not a separate field.
+    pub(crate) fn is_raining_forever(&self) -> bool {
+        self.rain_time >= 5_184_000
+    }
+
     /// The world tick's per-step copy of `FreezeRainPower.Enabled`
     /// (`Main.cs:66702`/`:66730` read the manager live).
     pub(crate) fn set_freeze_rain(&mut self, frozen: bool) {
@@ -1158,8 +1166,9 @@ impl Rain {
 
     /// `Main.StartRain` (`Main.cs:66478-66546`). The `instant`/`strengthOverride`
     /// params default to the C# values (the scheduler's callers never pass
-    /// them; the rain power's slider does — `CreativePowers.cs:1328`) and
-    /// `IsRainingForever` has no save field — both cited inline. `player_luck`
+    /// them; the rain power's slider does — `CreativePowers.cs:1328`), and
+    /// `IsRainingForever` derives from `rain_time` (`Main.cs:3256`) — both
+    /// cited inline. `player_luck`
     /// is `GetPlayerWithHighestLuck().luck` (`Player.cs:18213-18229` — the
     /// port's single player; a fresh `Player()` with luck 0 when none).
     pub(crate) fn start_rain(&mut self, world: &mut World, remix_world: bool, player_luck: f32) {
@@ -1300,9 +1309,11 @@ impl Rain {
         if event_range(&mut ev, self, 0, 5) == 0 {
             num5 += 0.2;
         }
-        // `Main.cs:66540-66543`: `IsRainingForever` has no save field — the
-        // assignment always runs (the C# gate is skipped, cited).
-        self.rain_time = (num4 as f32 * num5) as i32; // `:66542` `(int)((float)num4 * num5)`
+        // `Main.cs:66540-66543`: `if (!IsRainingForever) rainTime = ...` — a
+        // forever-rain world (`rainTime >= 5184000`, `:3256`) keeps its timer.
+        if !self.is_raining_forever() {
+            self.rain_time = (num4 as f32 * num5) as i32; // `:66542` `(int)((float)num4 * num5)`
+        }
         {
             // `:66544` — the single `ChangeRain` tail. Callers without a live
             // cloud snapshot (the test hook and the power path) pass the
@@ -1400,8 +1411,9 @@ impl Rain {
                 event_range(&mut ev, self, 5, 41) as f32 * 0.01
             }
         };
-        // `Main.cs:66567-66570`: the `IsRainingForever` `max(val, 0.1f)` floor —
-        // no save field, skipped (cited).
+        // `Main.cs:66567-66570`: the `IsRainingForever` floor —
+        // `val = Math.Max(val, 0.1f)`.
+        let val = if self.is_raining_forever() { val.max(0.1) } else { val };
         self.target = val; // `:66571` `Main.maxRaining = val`
     }
 
@@ -1433,28 +1445,38 @@ impl Rain {
     /// `StopRain` clears `Main.coinRain` in EVERY arm (`Main.cs:66470`), so
     /// the instant path clears `World.coin_rain` too (F2).
     pub(crate) fn stop_rain_instant(&mut self, world: &mut World) {
-        self.stop_rain_with(true);
-        world.coin_rain = 0; // `:66470`
+        if self.stop_rain_with(true) {
+            world.coin_rain = 0; // `:66470`
+        }
     }
 
-    fn stop_rain_with(&mut self, instant: bool) {
+    /// `Main.StopRain`'s body (`Main.cs:66465-66475`): the whole arm sits
+    /// behind `if (!IsRainingForever)` (`:66465`), so a forever-rain world
+    /// (`rainTime >= 5184000`, `:3256`) never clears. Returns whether the
+    /// clear ran — the caller's `coinRain = 0` is inside the same gate.
+    fn stop_rain_with(&mut self, instant: bool) -> bool {
+        if self.is_raining_forever() {
+            return false; // `:66465` `if (!IsRainingForever)`
+        }
         self.rain_time = 0; // `:66467`
         self.raining = false; // `:66468`
         self.target = 0.0; // `:66469` `Main.maxRaining = 0f`
-        // `:66470` `Main.coinRain = 0` — never stored (see `start_rain`).
         // `:66471-66474`: the `instant` arm snaps `cloudAlpha` to `maxRaining`.
         if instant {
             self.intensity = self.target;
         }
+        true
     }
 
     /// `Main.StopRain` (`Main.cs:66463-66476`): the event clears and
     /// `cloudAlpha` decays through the visual ramp. Runs the canonical
     /// `stop_rain_with(false)` ramp AND clears `World.coin_rain` (`:66470`,
-    /// W4-f45) - the union's two bodies merged.
+    /// W4-f45) - the union's two bodies merged. A forever rain (`:66465`)
+    /// leaves both the event and `coinRain` untouched.
     pub(crate) fn stop_rain(&mut self, world: &mut World) {
-        self.stop_rain_with(false);
-        world.coin_rain = 0; // `:66470` `Main.coinRain = 0` (W4-f45)
+        if self.stop_rain_with(false) {
+            world.coin_rain = 0; // `:66470` `Main.coinRain = 0` (W4-f45)
+        }
     }
 
     /// Takes a batch of `WaterfallManager.TrySparkling` spawns (world pixels).
@@ -3246,6 +3268,77 @@ mod tests {
         rain.intensity = 0.5;
         rain.stop_rain(&mut w);
         assert_eq!(rain.intensity, 0.5, "the ramp owns the decay, not StopRain");
+    }
+
+    /// c2044 — `Main.StopRain` (`Main.cs:66465-66475`) wraps its whole body
+    /// (including `coinRain = 0`) in `if (!IsRainingForever)`, and
+    /// `Main.IsRainingForever` is `rainTime >= 5184000` (`Main.cs:3256`,
+    /// derived from the saved/restored rain timer): a forever-rain world
+    /// (`rainsForAYear`) cannot be stopped, by either arm.
+    #[test]
+    fn c2044_stop_rain_ignores_a_forever_rain() {
+        let mut w = rain_world();
+        w.coin_rain = 123;
+        let mut rain = Rain::with_forced(7, None, false);
+        rain.raining = true;
+        rain.target = 0.8;
+        rain.intensity = 0.4;
+        rain.rain_time = 5_184_000;
+        assert!(rain.is_raining_forever(), "the exact boundary is a year");
+        rain.stop_rain(&mut w);
+        assert!(rain.is_raining(), "StopRain is a no-op while IsRainingForever");
+        assert_eq!(rain.rain_time, 5_184_000, "rainTime untouched (`:66467`)");
+        assert_eq!(rain.max_raining(), 0.8, "maxRaining untouched (`:66469`)");
+        assert_eq!(rain.intensity, 0.4, "cloudAlpha untouched");
+        assert_eq!(w.coin_rain, 123, "coinRain untouched (`:66470`)");
+        // The instant arm shares the same `!IsRainingForever` gate.
+        rain.stop_rain_instant(&mut w);
+        assert!(rain.is_raining(), "the instant arm is gated too");
+        assert_eq!(rain.intensity, 0.4, "the instant snap did not run");
+        assert_eq!(w.coin_rain, 123, "coinRain untouched on the instant arm");
+        // One tick below the boundary stops normally (`:66467-66470`).
+        rain.rain_time = 5_183_999;
+        assert!(!rain.is_raining_forever());
+        rain.stop_rain_instant(&mut w);
+        assert!(!rain.is_raining());
+        assert_eq!(rain.rain_time, 0);
+        assert_eq!(rain.intensity, 0.0, "instant snaps cloudAlpha to maxRaining 0");
+        assert_eq!(w.coin_rain, 0);
+    }
+
+    /// c2044 — the other two `Main.IsRainingForever` sites: `StartRain`'s
+    /// `if (!IsRainingForever) rainTime = ...` (`Main.cs:66540-66543`) keeps
+    /// the saved timer, and `ChangeRain`'s `val = Math.Max(val, 0.1f)`
+    /// (`:66567-66570`) floors the forever-rain strength.
+    #[test]
+    fn c2044_start_rain_and_change_rain_honour_is_raining_forever() {
+        let mut w = rain_world();
+        let mut rain = Rain::with_forced(7, None, false);
+        rain.rain_time = 5_184_000;
+        rain.start_rain(&mut w, false, 0.0);
+        assert!(rain.is_raining(), "raining = true (`:66545`)");
+        assert_eq!(rain.rain_time, 5_184_000, "StartRain keeps the forever timer (`:66540`)");
+
+        // Find a seed whose ChangeRain band-3 draw falls below the 0.1
+        // floor: the non-forever twin reports the raw value, the forever
+        // sky floors it to exactly 0.1.
+        let mut below = None;
+        for seed in 0..1000i32 {
+            let mut raw = tr_core::UnifiedRandom::new(seed);
+            let mut plain = Rain::with_forced(0, None, false);
+            plain.change_rain_live_named(Some(&mut raw), 0.0, 0);
+            if plain.max_raining() < 0.1 {
+                below = Some((seed, plain.max_raining()));
+                break;
+            }
+        }
+        let (seed, raw_val) = below.expect("a band-3 seed draws below 0.1");
+        assert!(raw_val < 0.1);
+        let mut floored = Rain::with_forced(0, None, false);
+        floored.rain_time = 5_184_000;
+        let mut raw = tr_core::UnifiedRandom::new(seed);
+        floored.change_rain_live_named(Some(&mut raw), 0.0, 0);
+        assert_eq!(floored.max_raining(), 0.1, "Math.Max(val, 0.1f) (`:66569`)");
     }
 
     #[test]

@@ -56,9 +56,33 @@
 //! - `FocusHelper.PauseSkies` (`:115`) — the port's update rides the same
 //!   step-gated ambience phase, so the pause is the phase gate itself.
 //! - the `gameMenu` draw-clear (`:156-164`) — the port's sky pass only runs
-//!   in-world; the menu never draws it (the front-flow owns the menu).
+//!   in-world; the front branch of `app/frame/draw.rs` calls
+//!   [`LanternSky::menu_clear`] instead.
 //! - `SpriteEffects.None` / the centred origin — `push_screen_rot` rotates
 //!   about the centre, the C#'s `origin = sourceRect.Size() / 2`.
+//!
+//! `_activeSkies` lifecycle (c2132): in C# the single `LanternSky` instance
+//! (created once at `ScreenEffectInitializer.cs:74`) enters the manager's
+//! `_activeSkies` on the first `Activate` (`SkyManager.cs:86-90`) and
+//! `Update` has NO `_active` gate — it runs every `SkyManager.Update` tick
+//! and re-arms `_active = true` at the tail (`LanternSky.cs:151`);
+//! `SkyManager.Update` only drops a sky whose `IsActive()` is false AFTER
+//! `Update` (`SkyManager.cs:33-44`), so after the first Activate the sky
+//! never leaves the list. The next `Activate` therefore takes
+//! `if (_active) GenerateLanterns(onlyMissing: true)` (`:258-262`) and does
+//! NOT reallocate `_lanterns` (`:85-87`). The port keeps the same
+//! `listed`/`active` split inside this module (see [`LanternSky::listed`]):
+//! an unactivated sky is not ticked, while a sky already in the list keeps
+//! ticking (and re-arms `active`) after the menu clear, and its next
+//! `activate` fills only the missing lanterns into the SAME vec.
+//!
+//! Residual cross-file deviation (PARTIAL c2132): the C# object lives for
+//! the whole process, so the first lantern night's `_lanterns` length,
+//! `_random` stream and `_opacity` survive world changes; the port builds a
+//! fresh `LanternSky::new(world_seed)` on every world load (`app/mod.rs`,
+//! `app/flow.rs`) and rebuilds the App on menu→world, which resets the vec
+//! length/opacity/stream. Fixing that needs those callers (and an
+//! ANALYSIS.md note), outside this file's mandate.
 
 use glam::Vec2;
 use tr_core::UnifiedRandom;
@@ -97,8 +121,16 @@ impl Lantern {
 
 /// `LanternSky : CustomSky` (`LanternSky.cs:11-282`).
 pub(crate) struct LanternSky {
-    /// `_active` (`:61`) — set true by `Update`, false by the menu clear.
+    /// `_active` (`:61`) — set true by `Update` (`:151`) and the fresh
+    /// `Activate` arm (`:266`), cleared by the menu clear (`:158`) and
+    /// `Reset` (`:283`).
     active: bool,
+    /// `SkyManager._activeSkies` membership (`SkyManager.cs:13,86-90`): the
+    /// sky joins the list on its first `Activate` and stays there (its
+    /// `Update` always re-arms `_active = true`, `LanternSky.cs:151`), so
+    /// the manager ticks it even after the menu clear. Cleared only by
+    /// [`LanternSky::reset`] (`SkyManager.Reset` clears the list).
+    listed: bool,
     /// `_leaving` (`:63`) — the deactivate latch: lanterns that rise past
     /// 300 fade out instead of resetting.
     leaving: bool,
@@ -121,6 +153,7 @@ impl LanternSky {
     pub(crate) fn new(world_seed: u64) -> Self {
         Self {
             active: false,
+            listed: false,
             leaving: false,
             opacity: 0.0,
             lanterns: Vec::new(),
@@ -140,6 +173,9 @@ impl LanternSky {
             self.active = true;
             self.leaving = false;
         }
+        // `SkyManager.OnActivate` (`SkyManager.cs:86-90`): the sky enters
+        // `_activeSkies` (and stays there — see `listed`).
+        self.listed = true;
     }
 
     /// `Deactivate` (`LanternSky.cs:268-271`): the leaving latch.
@@ -147,9 +183,12 @@ impl LanternSky {
         self.leaving = true;
     }
 
-    /// `Reset` (`LanternSky.cs:278-281`): the world-load clear.
+    /// `Reset` (`LanternSky.cs:278-281`) + `SkyManager.Reset`
+    /// (`SkyManager.cs:15-22`): `_active = false` and the sky leaves
+    /// `_activeSkies`.
     pub(crate) fn reset(&mut self) {
         self.active = false;
+        self.listed = false;
     }
 
     /// `Draw`'s menu clear (`LanternSky.cs:156-164`): on a front screen the
@@ -218,13 +257,14 @@ impl LanternSky {
     /// `LanternNight.LanternsUp`, `wind` is `Main.windSpeedCurrent`.
     pub(crate) fn update(&mut self, lanterns_up: bool, wind: f32, max_tiles_x: i32, world_surface: f64) {
         // `SkyManager.Update` walks `_activeSkies` only (`SkyManager.cs:33-44`):
-        // an unactivated sky is never ticked, so the FIRST `Activate` sees
-        // `_active == false` (`LanternSky.cs:258`) and allocates the array
-        // (`:87`). The port ticks the phase unconditionally, so the manager's
-        // list gate lives here — otherwise `update`'s `:151` tail arms
-        // `active` before the first activate and `generate_lanterns(true)`
-        // meets the empty vec (a17-lan-01-1).
-        if !self.active {
+        // an unactivated sky is never in the list and not ticked, so the FIRST
+        // `Activate` sees `_active == false` (`LanternSky.cs:258`) and allocates
+        // the array (`:87`) (a17-lan-01-1). Once listed, `Update` has NO
+        // `_active` gate (`LanternSky.cs:113-152`) and its `:151` tail always
+        // re-arms `_active = true`, so the sky never leaves `_activeSkies`
+        // (c2132: the manager removes only when `IsActive()` is false AFTER
+        // `Update`, `SkyManager.cs:39-41`).
+        if !self.listed {
             return;
         }
         // `:119`: the opacity walks ±0.01 toward the lanterns-up direction.
@@ -548,8 +588,9 @@ mod tests {
         }];
         sky.lanterns_drawing = 1;
         // `Update` ticks ACTIVE skies only (the manager's `_activeSkies`, the
-        // port's `update` gate): arm the latch by hand, since this witness
-        // builds the array without `activate`.
+        // port's `listed` latch): arm the list membership by hand, since this
+        // witness builds the array without `activate`.
+        sky.listed = true;
         sky.active = true;
         // wind = 0.4: X drift = (0.1+0.4)*2*0.5*(1.5)/2.5 = 0.5*2*0.5*0.6 = 0.3.
         sky.update(true, 0.4, 800, 400.0);
@@ -577,7 +618,8 @@ mod tests {
             active: true,
         }];
         calm.lanterns_drawing = 1;
-        calm.active = true; // the `_activeSkies` gate (see the arm above)
+        calm.listed = true; // the `_activeSkies` gate (see the arm above)
+        calm.active = true;
         calm.update(true, 0.0, 800, 400.0);
         assert!(
             (calm.lanterns[0].position.x - 0.12).abs() < 1e-5,
@@ -648,31 +690,59 @@ mod tests {
         assert!((sky.opacity - 0.01).abs() < 1e-6, "the walk resumes when active");
     }
 
-    /// a17-lan-01-3 — `Draw`'s menu clear (`LanternSky.cs:156-164`): on a
-    /// front screen the sky clears `_active`/`_leaving` and every lantern's
-    /// `Active`. A later activate rebuilds from scratch (`:265`).
+    /// a17-lan-01-3 + c2132 — `Draw`'s menu clear (`LanternSky.cs:156-164`):
+    /// on a front screen the sky clears `_active`/`_leaving` and every
+    /// lantern's `Active`. In C# that does NOT leave `_activeSkies`:
+    /// `Update` has no `_active` gate and its `:151` tail re-arms
+    /// `_active = true`, so the next `Activate` takes the `if (_active)`
+    /// branch (`:258-262`) and calls `GenerateLanterns(onlyMissing: true)`
+    /// (`:85-87`) — the existing `_lanterns` vec is kept, never reallocated,
+    /// and `_opacity`/`_random` carry over.
     #[test]
     fn a17_lan_01_3_menu_clear_drops_the_sky_and_its_lanterns() {
         let mut sky = LanternSky::new(0);
         sky.activate(800, 1200, 5000.0, 720.0, 400.0);
         sky.deactivate();
-        assert!(sky.active && sky.leaving);
+        assert!(sky.active && sky.leaving && sky.listed);
         sky.menu_clear();
         assert!(!sky.active, "`_active = false` (`:158`)");
         assert!(!sky.leaving, "`_leaving = false` (`:159`)");
         assert!(sky.lanterns.iter().all(|l| !l.active), "every lantern off (`:160-163`)");
-        // The cleared sky is not ticked (the `_activeSkies` gate).
+        // Still in `_activeSkies` (`listed`): the next tick runs (no `_active`
+        // gate in `Update`, `:113-152`), walks the opacity and re-arms
+        // `_active = true` at `:151`.
         let opacity = sky.opacity;
         sky.update(true, 0.0, 800, 400.0);
-        assert_eq!(sky.opacity, opacity);
-        // Re-activation allocates the full array again.
-        sky.activate(800, 1200, 5000.0, 720.0, 400.0);
-        assert_eq!(sky.lanterns.len(), 300);
-        assert!(sky.lanterns.iter().all(|l| l.active));
+        assert!((sky.opacity - (opacity + 0.01).min(1.0)).abs() < 1e-6, "Update still ticks");
+        assert!(sky.active, "the `:151` tail re-arms `_active`");
+        // Re-activation takes `GenerateLanterns(onlyMissing: true)` (`:261`):
+        // no reallocation even when the new world height differs (400 ≠ 300),
+        // every missing lantern is refilled into the SAME vec.
+        sky.menu_clear();
+        sky.update(true, 0.0, 800, 400.0);
+        assert_eq!(sky.lanterns.len(), 300, "onlyMissing does not reallocate (`:85-87`)");
+        // An already-active lantern is skipped by the onlyMissing fill
+        // (`:91`): pin one active lantern and check its position survives.
+        sky.lanterns[1].active = true;
+        sky.lanterns[1].position = Vec2::new(123.0, 456.0);
+        sky.activate(800, 1600, 5000.0, 720.0, 400.0);
+        assert_eq!(sky.lanterns.len(), 300, "a 1600-tall world would be 400 fresh");
+        assert!(sky.active && !sky.leaving);
+        assert!(sky.lanterns.iter().all(|l| l.active), "the missing lanterns refilled");
+        assert_eq!(sky.lanterns[1].position, Vec2::new(123.0, 456.0), "the active lantern was kept");
         // Idempotent while already down (`:156`'s `_active` guard).
         sky.menu_clear();
         sky.menu_clear();
         assert!(!sky.active);
         assert!(sky.lanterns.iter().all(|l| !l.active));
+        // `Reset` (`:281` + `SkyManager.Reset` `:15-22`) drops the list
+        // membership: an update no longer ticks until the next activate,
+        // which then takes the fresh allocating branch (`:265`).
+        sky.reset();
+        assert!(!sky.active && !sky.listed);
+        sky.update(true, 0.0, 800, 400.0);
+        assert!(!sky.active, "a reset sky is out of `_activeSkies`");
+        sky.activate(800, 1600, 5000.0, 720.0, 400.0);
+        assert_eq!(sky.lanterns.len(), 400, "fresh activate reallocates `:87`");
     }
 }
