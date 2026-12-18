@@ -531,7 +531,7 @@ impl App {
                 .claimable_pairs()
                 .map(|(banner, count)| save::BannerClaimable { banner, count })
                 .collect();
-            // `NPCKillsTracker.Save` (`NPCKillsTracker.cs:59-70`): the bestiary
+            // `NPCKillsTracker.Save` (`NPCKillsTracker.cs:60-71`): the bestiary
             // kill counts ride the world file's section 10 in vanilla; the port
             // had them on the `.trplayer` sidecar, whose line stays written
             // below for builds that read it (the back-compat fallback).
@@ -544,7 +544,7 @@ impl App {
                     kills,
                 })
                 .collect();
-            // `SaveNPCs`'s block B (`WorldFile.cs:1740-1762`): the live town
+            // `SaveNPCs`'s block B (`WorldFile.cs:1740-1763`): the live town
             // NPCs — the kind, the given name, the pixel position, the
             // homelessness and the home tile. The shimmered-town block A
             // (`WorldFile.cs:1731-1739`) IS modelled by the `.wld` codec
@@ -712,7 +712,8 @@ impl App {
         crate::chest::destroy_invalid_anchors(&mut self.world_chests, &self.world);
         data.chests = crate::chest::to_wld(&self.world_chests);
         data.signs = tr_core::wld::sections::signs::from_world(&self.world);
-        // `SaveNPCs:1703-1749` over the live NPCs, in `Main.npc` order.
+        // `SaveNPCs` (`WorldFile.cs:1729-1776`, block B `:1740-1763`) over the
+        // live NPCs, in `Main.npc` order.
         data.npcs = crate::npc::to_wld(&self.npcs);
         data.npcs.shimmered = self.shimmered_npcs.to_wld_indices();
         data.tile_entities = tr_core::wld::sections::tile_entities::from_world(&self.world);
@@ -1117,7 +1118,7 @@ impl App {
 
     /// `WorldGen.SaveAndQuit` (`WorldGen.cs:6647-6665`) + its
     /// `SaveAndQuitCallBack` (`WorldGen.cs:6610-6633`), run synchronously —
-    /// the Settings window's Save & Exit row (`IngameOptions.cs:296-305`:
+    /// the Settings window's Save & Exit row (`IngameOptions.cs:307-317`:
     /// `Close()` + `Main.menuMode = 10` + `Main.gameMenu = true` +
     /// `WorldGen.SaveAndQuit()`). The C# queues the callback on the thread
     /// pool behind the mode-10 "saving" screen; the port saves inline and
@@ -1319,22 +1320,22 @@ impl App {
         }
     }
 
-    /// `MapHelper.SaveMap` (`MapHelper.cs:3007`): write `<world>.map` next to the
-    /// world. Gated on `Main.mapEnabled` (`MapHelper.cs:3009`).
+    /// `MapHelper.SaveMap` (`MapHelper.cs:3031`): write `<world>.map` next to the
+    /// world. Gated on `Main.mapEnabled` (`MapHelper.cs:3033`).
     ///
     /// D4-A1: the vanilla path is per-player — `InternalSaveMap`
-    /// (`MapHelper.cs:3033-3038`) takes `playerPath[..-4]` (the `.plr` stem),
+    /// (`MapHelper.cs:3054-3064`) takes `playerPath[..-4]` (the `.plr` stem,
     /// `TryCreatingDirectory`s it, and writes
     /// `<that folder>/ActiveWorldFileData.MapFileName.map`. The port used to
     /// always write `<world>.map` beside the `.trwld`, so a retail-named world
     /// never produced the per-player file the C# load side reads first. The
     /// world-adjacent sidecar stays the fallback when no `.plr` is parked
     /// (`play_player == None`).
-    /// `MapHelper.SaveMap` (`MapHelper.cs:3007`): write the explored map into
+    /// `MapHelper.SaveMap` (`MapHelper.cs:3031`): write the explored map into
     /// the ACTIVE player's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:
-    /// 233-242` — K5-7), falling back to the legacy `<world>.map` beside the
+    /// 234-243` — K5-7), falling back to the legacy `<world>.map` beside the
     /// `.trwld` only when no player is selected. Gated on `Main.mapEnabled`
-    /// (`MapHelper.cs:3009`).
+    /// (`MapHelper.cs:3033`).
     pub(crate) fn save_map(&self) {
         if !self.settings.map_enabled {
             return;
@@ -1342,7 +1343,7 @@ impl App {
         let Some(map) = self.map.as_ref() else { return };
         match self.play_player.as_deref() {
             Some(player) => {
-                // D4-A1: `InternalSaveMap` (`MapHelper.cs:3033-3038`):
+                // D4-A1: `InternalSaveMap` (`MapHelper.cs:3054-3064`):
                 // `playerPath[..-4]` (the `.plr` stem folder) +
                 // `ActiveWorldFileData.MapFileName.map`.
                 let folder = player.with_extension("");
@@ -1384,7 +1385,7 @@ impl App {
             return;
         }
         let Some(m) = self.map.as_mut() else { return };
-        // D4-A2 / K5-7: `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) reads
+        // D4-A2 / K5-7: `WorldMap.TryGetMapPath` (`WorldMap.cs:234-243`) reads
         // the map from the ACTIVE PLAYER's folder under the C#
         // `WorldFileData.MapFileName` (numeric `WorldId`, or the `UniqueId`
         // GUID for `UseGuidAsMapName` worlds, with the `<WorldId>.map`
@@ -2080,7 +2081,7 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D4-A2 - `WorldMap.Load`/`TryGetMapPath` (`WorldMap.cs:184-242`): the
+    /// D4-A2 - `WorldMap.Load`/`TryGetMapPath` (`WorldMap.cs:177-243`): the
     /// port now attempts the vanilla per-player `.map`, not only its own
     /// world-adjacent sidecar for `.trwld` worlds.
     #[test]
@@ -2120,7 +2121,7 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D4-A1 - `MapHelper.InternalSaveMap` (`MapHelper.cs:3033-3038`): the
+    /// D4-A1 - `MapHelper.InternalSaveMap` (`MapHelper.cs:3054-3064`): the
     /// save side writes the vanilla per-player `.map`
     /// (`playerPath[..-4]/MapFileName.map`), not only the world-adjacent
     /// `<world>.map` sidecar.
@@ -2542,10 +2543,18 @@ mod chest_save_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// DW-2.2: the anchor cull — the vanilla `LoadChests`/`FixAgainstExploits`
-    /// validity sweep. A record whose `(x, y)` is not an active `BasicChest`
-    /// tile of kind 21/467 (`TileID.cs:570`) in the loaded world is dropped,
-    /// name and slots with it.
+    /// DW-2.2: the anchor cull — a deliberate port defensive deviation, NOT a
+    /// vanilla check. C# 1.4.6.2 `LoadChests` (`WorldFile.cs:2754-2839`) only
+    /// reads x/y/name/maxItems and the slots and drops duplicate `(x, y)`
+    /// records (`:2815-2830`) — it never reads the tile under the anchor;
+    /// `FixAgainstExploits` (`WorldFile.cs:1890-1926`) runs only
+    /// `Chest.FixLoadedData` (`Chest.cs:3698-3705`, `Item.FixAgainstExploit`
+    /// per slot) and the NPC room checks. The port's
+    /// `chest_gen::store_from_records` (F9, see its fn doc) drops a record
+    /// whose `(x, y)` is not an active `Main.tileContainer` tile
+    /// (`Main.cs:10362-10366`: kinds 21/467/88/470/475; `TileID.Sets.BasicChest`
+    /// is only {21, 467}, `TileID.cs:315`) in the loaded world, name and slots
+    /// with it. This test pins that deliberate deviation.
     #[test]
     fn dw_2_2_a_record_with_a_missing_anchor_is_dropped() {
         let (ax, ay) = (55, 197);
@@ -3262,7 +3271,7 @@ mod chest_save_tests {
     }
 
     /// DW-2.5: the town roster's save → load round-trip through the App path —
-    /// `SaveNPCs`'s block-B records (`WorldFile.cs:1740-1762`) restore the
+    /// `SaveNPCs`'s block-B records (`WorldFile.cs:1740-1763`) restore the
     /// town NPC with its given name, its home and its position, and a fresh
     /// world (no records) keeps the vanilla-gen Guide arrival.
     #[test]
@@ -3614,8 +3623,8 @@ mod chest_save_tests {
     /// statement (`Player.cs:55423`) is the ONLY external `Save()` call site
     /// in the C# (the others are the manager's own completion/Clear paths).
     /// The port's `save_and_quit` funnels through `save_world`
-    /// (`WorldGen.cs:6616-6622`'s `Player.SavePlayer` + `WorldFile.SaveWorld`
-    /// pair), so the quit route writes the achievements file too.
+    /// (`WorldGen.cs:6610-6633`'s `Player.SavePlayer` `:6616` + `WorldFile.SaveWorld`
+    /// `:6621` pair), so the quit route writes the achievements file too.
     ///
     /// The partial-progress witness is the fishing "Finish" ladder, NOT an
     /// `NpcKilled` id: every NPC id on `SLAYER_OF_WORLDS` also closes its own
@@ -3664,7 +3673,7 @@ mod chest_save_tests {
         assert!(!row("SUPREME_HELPER_MINION").completed);
         crate::test_world_helpers::remove_scratch(&dir);
     }
-    /// W4-g47 — the world-load settle hook (`WorldFile.cs:751-776`) rides
+    /// W4-g47 — the world-load settle hook (`WorldFile.cs:746-776`) rides
     /// `App::new` (the shared boot + `swap_world` construction). A suspended
     /// water blob settles to the floor through the real constructor, and the
     /// load context drops back to the runtime state. Written, NOT run
