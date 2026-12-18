@@ -181,8 +181,10 @@ pub fn leaf_shot_step(
     ctx: &SpawnCtx,
     local_owner: u8,
 ) {
-    // `:28193` — the velocity-facing spin (+π: the sheet faces down-left).
-    p.rot = p.vel.y.atan2(p.vel.x) + 3.14;
+    // `:28193` — the velocity-facing spin (+π: the sheet faces down-left):
+    // `rotation = (float)Math.Atan2(velocity.Y, velocity.X) + 3.14f` — the
+    // double atan2 cast to f32, then the f32 add.
+    p.rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 + 3.14;
     // `:28194-28207` — the one-shot cue (the −1 latch never re-arms: the
     // generic decrement only runs while positive, `:16778-16780`).
     if p.sound_delay == 0 && p.kind == CRYSTAL_LEAF_SHOT {
@@ -303,6 +305,11 @@ mod tests {
         let mut p = shot(Vec2::new(0.0, -12.0));
         leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
         assert!((p.rot - (3.14 - std::f32::consts::FRAC_PI_2)).abs() < 1e-5);
+        // c1971 — `(float)Math.Atan2(4.0, 3.0) + 3.14f` (double atan2 cast).
+        let want = (4.0f64).atan2(3.0f64) as f32 + 3.14;
+        let mut p = shot(Vec2::new(3.0, 4.0));
+        leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
+        assert_eq!(p.rot.to_bits(), want.to_bits(), "double atan2 cast to f32");
     }
 
     /// `:28194-28207` — the first tick latches soundDelay −1, queues the
