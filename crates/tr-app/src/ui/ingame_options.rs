@@ -933,6 +933,35 @@ pub fn borderless_available() -> bool {
     cfg!(windows)
 }
 
+/// c2489 — whether [`sync_display`] reads the monitor bounds instead of the
+/// saved pending pair: any non-exclusive winit fullscreen (the older borderless
+/// model, `Fullscreen::Borderless` with persisted `Fullscreen=false`) and the
+/// live decoration-free borderless form (`FormBorderStyle.None`,
+/// `Main.cs:68139`'s `screenBorderless` arm / `:68256`).
+fn reads_borderless_pending(winit_fullscreen: bool, exclusive: bool, decorated: bool) -> bool {
+    if winit_fullscreen {
+        !exclusive
+    } else {
+        !decorated
+    }
+}
+
+/// c2489 — `SetDisplayModeAsBorderless`'s monitor bounds
+/// (`Main.cs:53722-53724`) through `SetDisplayMode`'s borderless arm: the
+/// proportional clamp (`Main.cs:68160-68171`), the even mask and the 800x600
+/// floor (`:68219-68222`).
+fn borderless_pending_size(monitor: (u32, u32), max_screen: (u32, u32)) -> (u32, u32) {
+    let (w, h) = clamp_proportional(
+        monitor.0.min(i32::MAX as u32) as i32,
+        monitor.1.min(i32::MAX as u32) as i32,
+        max_screen,
+    );
+    (
+        (w & !1).max(MODE_MIN_W as i32) as u32,
+        (h & !1).max(MODE_MIN_H as i32) as u32,
+    )
+}
+
 /// Refresh the cached [`DisplayState`] from the live window and write it back
 /// into [`Settings`] — `Main.SaveSettings` reads `graphics.IsFullScreen`,
 /// `screenBorderless` and `PreferredBackBufferWidth/Height` (`Main.cs:4111-4129`),
@@ -948,6 +977,7 @@ pub fn sync_display(app: &mut crate::app::App) {
     let size = window.inner_size();
     let winit_fullscreen = window.fullscreen();
     let maximized = window.is_maximized();
+    let decorated = window.is_decorated();
     let persisted = (
         app.settings.display_width.max(1) as u32,
         app.settings.display_height.max(1) as u32,
@@ -962,14 +992,39 @@ pub fn sync_display(app: &mut crate::app::App) {
     // comes from the persisted `settings.fullscreen` (updated by
     // [`toggle_fullscreen`]/[`apply_display`]).
     let exclusive = live_exclusive_fullscreen(winit_fullscreen.is_some(), app.settings.fullscreen);
+    // c2489: the borderless form reads the monitor bounds, not the stale
+    // pending pair — the same source `SetDisplayModeAsBorderless`
+    // (`Main.cs:53717-53727`) passes into `SetDisplayMode` (`:68248-68249`).
+    let borderless_bounds = if reads_borderless_pending(
+        winit_fullscreen.is_some(),
+        exclusive,
+        decorated,
+    ) {
+        // `Screen.FromPoint(form.Location).Bounds`: the current monitor (the
+        // primary monitor as the boot fallback), or the client rect when no
+        // monitor handle exists.
+        let monitor = window
+            .current_monitor()
+            .or_else(|| window.primary_monitor())
+            .map(|m| {
+                let s = m.size();
+                (s.width, s.height)
+            })
+            .unwrap_or((size.width, size.height));
+        Some((monitor, max_screen_size(app, window)))
+    } else {
+        None
+    };
     let d = &mut app.ingame_options.display;
     d.fullscreen = exclusive;
     if winit_fullscreen.is_some() {
-        // `PendingResolutionWidth/Height` outlive a world load; the port's
-        // `ingame_options` is rebuilt by `App::new`, so the persisted block is
-        // the surviving source while fullscreen (exclusive or borderless).
-        d.width = persisted.0;
-        d.height = persisted.1;
+        if exclusive {
+            // `PendingResolutionWidth/Height` outlive a world load; the port's
+            // `ingame_options` is rebuilt by `App::new`, so the persisted block
+            // is the surviving source while exclusive fullscreen.
+            d.width = persisted.0;
+            d.height = persisted.1;
+        }
         d.borderless = persisted_borderless;
     }
     // `Main.screenBorderless` is a separate persisted flag (`Main.cs:4113`),
@@ -979,18 +1034,28 @@ pub fn sync_display(app: &mut crate::app::App) {
     // windowed borderless preference); windowed reads the real form style
     // (`FormBorderStyle.None`, `Main.cs:66281`/`:66404-66412`).
     if winit_fullscreen.is_none() {
-        d.borderless = live_borderless(false, window.is_decorated(), d.borderless);
+        d.borderless = live_borderless(false, decorated, d.borderless);
     }
-    // The pending resolution only tracks the decorated *windowed* size (the C#
-    // keeps `PendingResolutionWidth/Height` while fullscreen). A borderless
-    // form covers the monitor (`SetDisplayModeAsBorderless`, `Main.cs:53717-53727`),
-    // so its client rect is the monitor bounds — the chosen pending pair stays
-    // the restore size for leaving borderless (c2494, `DisplayState`'s model).
-    if winit_fullscreen.is_none()
-        && window.is_decorated()
+    if let Some((monitor, max_screen)) = borderless_bounds {
+        // c2489 — the C# borderless arm replaces `width`/`height` with the
+        // monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:53722-53724`),
+        // clamps them proportionally (`:68160-68171`), masks them even and
+        // floors at 800x600 (`:68219-68222`), then stores
+        // `PendingResolutionWidth/Height = screenWidth/Height` (`:68248-68249`)
+        // and `SaveSettings` persists `PreferredBackBufferWidth/Height`
+        // (`:4387-4401`).
+        if monitor.0 > 0 && monitor.1 > 0 {
+            let (w, h) = borderless_pending_size(monitor, max_screen);
+            d.width = w;
+            d.height = h;
+        }
+    } else if winit_fullscreen.is_none()
+        && decorated
         && size.width > 0
         && size.height > 0
     {
+        // The plain decorated *windowed* size — `PendingResolutionWidth/Height`
+        // only tracks it; exclusive fullscreen keeps the persisted pair above.
         d.width = size.width;
         d.height = size.height;
     }
@@ -2916,11 +2981,32 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     }
     // Anywhere else on the padded panel is swallowed — this is the vanilla's
     // `mouseInterface` zone (`IngameOptions._GUIHover`, `:128-129`/`:135-138`).
-    // Off the panel the window does **not** close: `IngameOptions.Close` has no
-    // click-outside caller (only the six rows `:259-301`, the Settings button
-    // `Main.cs:45535` and `Player.cs:4994`/`:17284`), so the press is left
-    // un-consumed for the world/UI router (K3-2).
-    contains(mouse, panel_rect(screen))
+    // Off the panel the window does **not** close on a bare click:
+    // `IngameOptions.Close` has no click-outside caller (only the six rows
+    // `:259-301`, the Settings button `Main.cs:46750-46765` and
+    // `Player.cs:4994`/`:17284`), so the press is left un-consumed for the
+    // world/UI router (K3-2).
+    if contains(mouse, panel_rect(screen)) {
+        return true;
+    }
+    // `IngameOptions.Draw` closes with `Main.DrawInterface_29_SettingsButton()`
+    // (`IngameOptions.cs:1458`): while `ingameOptionsWindow` is set its
+    // `clickAction` is `IngameOptions.Close` (`Main.cs:46759-46762`). The hit
+    // test runs only outside the `_GUIHover` panel (`!LocalPlayer.mouseInterface`,
+    // `Main.cs:46821` — the panel press was swallowed just above), and the
+    // press arm resets `mouseOver = false; scale = 0.8f` before the action
+    // (`:46831-46846`).
+    if app.ingame_options.button_layout.hit(mouse) {
+        app.ingame_options.button_scale = BUTTON_SCALE_MIN;
+        app.ingame_options.button_mouse_over = false;
+        app.ingame_options.close();
+        // `IngameOptions.Close`'s `Main.SaveSettings()` (`IngameOptions.cs:109`).
+        let _ = app.settings.save();
+        // `SoundEngine.PlaySound(11)` (`IngameOptions.cs:106`).
+        app.audio.play_menu("Menu_Close");
+        return true;
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -3307,6 +3393,12 @@ pub fn draw_options(
             _ => {}
         }
     }
+    // `IngameOptions.Draw`'s tail (`IngameOptions.cs:1458`):
+    // `Main.DrawInterface_29_SettingsButton()` draws the Settings button while
+    // the options window is up (layer 11 aborts `DrawInterface` before layer
+    // 29, `Main.cs:46160-46173`), with `clickAction = IngameOptions.Close`
+    // (`Main.cs:46759-46762`); [`click`] runs the matching hit test.
+    draw_settings_button(r, lookups, &options.button_layout, options.button_scale);
 }
 
 /// The colour bar's blip gradient — the `DelegateMethods.ColorLerp_HSL_*`
@@ -3605,6 +3697,55 @@ mod tests {
         let r = panel_rect(screen);
         assert!(click(&mut app, screen, Vec2::new(r[0] + 2.0, r[1] + 2.0)));
         assert!(app.ingame_options.open);
+    }
+
+    /// c2497 (a04-133) — while the options window is open the Settings button
+    /// is drawn by `IngameOptions.Draw`'s tail (`IngameOptions.cs:1458`) and a
+    /// click on it runs `IngameOptions.Close` (`Main.cs:46759-46762`,
+    /// `:46821-46846`), resetting `mouseOver = false; scale = 0.8f` before the
+    /// close; the panel's own `_GUIHover` zone still swallows presses first.
+    #[test]
+    fn c2497_settings_button_closes_the_open_options_window() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open = true;
+        let screen = Vec2::new(1600.0, 900.0);
+        let layout = button_layout(
+            screen,
+            0.0,
+            false,
+            true,
+            0,
+            false,
+            measure_button(&app.lookups),
+        );
+        app.ingame_options.button_layout = layout;
+        app.ingame_options.button_scale = BUTTON_SCALE_MAX;
+        app.ingame_options.button_mouse_over = true;
+        // A point in the live part of the box (`posY - h/2 < y < posY + h/2 - 10`,
+        // `Main.cs:46821`).
+        let mouse = Vec2::new(layout.pos[0], layout.pos[1] - 2.0);
+        assert!(app.ingame_options.button_layout.hit(mouse));
+        assert!(click(&mut app, screen, mouse), "the button takes the press");
+        assert!(
+            !app.ingame_options.open,
+            "`clickAction = IngameOptions.Close` (`Main.cs:46761`)"
+        );
+        assert_eq!(
+            app.ingame_options.button_scale, BUTTON_SCALE_MIN,
+            "`scale = 0.8f` (`Main.cs:46834`)"
+        );
+        assert!(!app.ingame_options.button_mouse_over, "`mouseOver = false`");
+        // A press inside the padded panel is swallowed by the `_GUIHover`
+        // zone and never reaches the button (`!LocalPlayer.mouseInterface`,
+        // `Main.cs:46821`).
+        app.ingame_options.open = true;
+        let r = panel_rect(screen);
+        assert!(click(&mut app, screen, Vec2::new(r[0] + 2.0, r[1] + 2.0)));
+        assert!(app.ingame_options.open, "the panel press does not close");
     }
 
     /// The left pitch is `(480 - 100) / (num7 + 1) = 380 / 8 = 47.5` —
@@ -5039,6 +5180,53 @@ mod tests {
                 app.ingame_options.display.width,
                 app.ingame_options.display.height
             ),
+            (800, 600)
+        );
+    }
+
+    /// c2489 (a04-128) — `sync_display` reads the borderless pending pair from
+    /// the monitor bounds (`SetDisplayModeAsBorderless` + `SetDisplayMode`,
+    /// `Main.cs:53717-53727`, `:68160-68171`, `:68219-68222`, `:68248-68249`,
+    /// persisted by `SaveSettings` `:4387-4401`), not the stale saved pair,
+    /// while exclusive fullscreen keeps the persisted pair.
+    #[test]
+    fn c2489_borderless_pending_pair_follows_the_monitor_bounds() {
+        // Detection: a non-exclusive winit fullscreen (the older borderless
+        // model) and the decoration-free windowed borderless form read the
+        // monitor; exclusive fullscreen and a decorated window do not.
+        assert!(reads_borderless_pending(true, false, true));
+        assert!(reads_borderless_pending(true, false, false));
+        assert!(!reads_borderless_pending(true, true, false));
+        assert!(reads_borderless_pending(false, false, false));
+        assert!(!reads_borderless_pending(false, false, true));
+        // Monitor bounds through the `SetDisplayMode` clamp: proportional cap
+        // (`:68160-68171`), even mask and 800x600 floor (`:68219-68222`).
+        assert_eq!(
+            borderless_pending_size((1920, 1080), (1920, 1200)),
+            (1920, 1080)
+        );
+        assert_eq!(
+            borderless_pending_size((2560, 1600), (1920, 1200)),
+            (1920, 1200)
+        );
+        assert_eq!(
+            borderless_pending_size((3840, 2160), (1920, 1200)),
+            (1920, 1080)
+        );
+        assert_eq!(
+            borderless_pending_size((3840, 2160), (4096, 4096)),
+            (3840, 2160)
+        );
+        assert_eq!(
+            borderless_pending_size((5120, 2880), (4096, 4096)),
+            (4096, 2304)
+        );
+        assert_eq!(
+            borderless_pending_size((1001, 701), (4096, 4096)),
+            (1000, 700)
+        );
+        assert_eq!(
+            borderless_pending_size((400, 300), (4096, 4096)),
             (800, 600)
         );
     }
