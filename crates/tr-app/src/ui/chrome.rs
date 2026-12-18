@@ -331,6 +331,19 @@ fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
     Vec2::new(x - 10.0 - 47.0 - 47.0 - 14.0, y + back_height * 0.5)
 }
 
+/// `Main.cs:43266` (`legendaryModeColor = Color.LimeGreen`, `Main.cs:990`):
+/// `Color.Lerp(legendaryModeColor, legendaryModeColor * 0.8f, sin)`. `Color *
+/// float` scales ALL four channels before its byte cast (`A = (byte)(255 *
+/// 0.8f) = 204`) and `Color.Lerp` clamps the amount and lerps every channel —
+/// alpha included (`ui::color::lerp`) — so the pulse swings the alpha between
+/// 255 (`sin <= 0`) and 204 (`sin = 1`) as well as the RGB, instead of a
+/// pinned 1.0. Returns the normalised renderer tint.
+fn legendary_defense_tint(t: f32) -> [f32; 4] {
+    let lime = [50, 205, 50, 255]; // `Color.LimeGreen`
+    let dim = [40, 164, 40, 204]; // `lime * 0.8f` (every channel truncated)
+    super::color::tint(super::color::lerp(lime, dim, t.clamp(0.0, 1.0)))
+}
+
 /// `Main.DrawDefenseCounter` (`Main.cs:42108`): the `Extra_58` shield
 /// `Frame(3, 2, num)` centred on its origin at `scale`, the difficulty tint
 /// (`Frame(3, 2, num, 1)` overlay, `:42126-42155`), and the defence number
@@ -396,15 +409,8 @@ pub fn draw_defense_counter(
     }
     if difficulty >= 4.0 {
         num = 2;
-        // `Color.Lerp(legendaryModeColor, legendaryModeColor * 0.8f, sin)`.
-        let lime = [50.0 / 255.0, 205.0 / 255.0, 50.0 / 255.0, 1.0];
         let t = ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin();
-        color = [
-            lime[0] + (lime[0] * 0.8 - lime[0]) * t,
-            lime[1] + (lime[1] * 0.8 - lime[1]) * t,
-            lime[2] + (lime[2] * 0.8 - lime[2]) * t,
-            1.0,
-        ];
+        color = legendary_defense_tint(t);
     }
     if num == 0 || defense == 0 {
         color = [0.0; 4]; // `:42143-42146`
@@ -426,9 +432,10 @@ pub fn draw_defense_counter(
             WHITE,
         );
         // `:42152-42155`: the tinted second pass while the colour is not
-        // `Color.Transparent`. After `color *= fade` every opaque colour keeps
-        // a positive alpha (`fade` is 0.4..=1) and `Color.Transparent` is all
-        // zero, so the alpha test is the C# inequality — a black-but-opaque
+        // `Color.Transparent`. After `color *= fade` every non-transparent
+        // colour keeps a positive alpha (the legendary pulse's lerped alpha is
+        // at least 204/255 and `fade` is 0.4..=1) and `Color.Transparent` is
+        // all zero, so the alpha test is the C# inequality — a black-but-opaque
         // tint still draws (the old RGB sum test skipped it).
         if color[3] > 0.0 {
             let f = frame(rect, lookups.atlas_size, 3, 2, num, 1);
@@ -816,6 +823,13 @@ fn hotbar_lock_y(push_side_tools_up: bool) -> f32 {
 /// (`:42487`). The hover-edge tick (`DoStatefulTickSound(ref hotbarLockMouseOver,
 /// flag)`, `:42515`) is returned for the caller to play (the audio borrow stays
 /// with the chest panel during the draw). `hb_locked` is `Player.hbLocked`.
+///
+/// On hover the C# also claims `player[myPlayer].mouseInterface = true`
+/// (`:43627`), calls `MouseText(Lang.inter[5/6].Value, 0, 0)` (`:43628-43635`,
+/// the label from [`hotbar_lock_hover_text`]) and sets `mouseText = true`
+/// (`:43636`); wiring the label into the pending-mouse-text pass and the
+/// `mouseText`/`mouseInterface` frame claims is the caller's half (`ui/mod.rs`,
+/// cross-file — F590 c2458).
 pub fn draw_hotbar_lock(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -843,6 +857,20 @@ pub fn draw_hotbar_lock(
     }
     // `DoStatefulTickSound(ref hotbarLockMouseOver, flag)` (`:42515` → `:3244`).
     stateful_tick(hover, hovered)
+}
+
+/// `Main.DrawHotbarLockIcon`'s hover label (`Main.cs:43628-43635`): inside the
+/// hover block (`flag`, `:43624`) the C# sets
+/// `player[myPlayer].mouseInterface = true` (`:43627`), then
+/// `if (!player[myPlayer].hbLocked) MouseText(Lang.inter[5].Value, 0, 0);
+/// else MouseText(Lang.inter[6].Value, 0, 0);` and `mouseText = true`
+/// (`:43636`). `Lang.inter[5]` is "Hotbar unlocked", `[6]` "Hotbar locked"
+/// (`LegacyInterface.5/6`, `Terraria.Localization.Content.en-US.Legacy.json`).
+/// `None` off-hover; the caller prints it through
+/// `tooltip::draw_mouse_text` (pending-mouse-text layer) and folds it into the
+/// frame's `mouseText` / `mouseInterface` claims (F590 c2458).
+pub fn hotbar_lock_hover_text(hovered: bool, hb_locked: bool) -> Option<String> {
+    hovered.then(|| crate::lang::inter(if hb_locked { 6 } else { 5 }))
 }
 
 /// `Main.DoStatefulTickSound(ref bool flag, bool state)`
@@ -1122,28 +1150,38 @@ pub fn draw_map_style_icons(
     map_style_hover_tick((hover >= 0).then_some(hover as usize))
 }
 
-/// The fullscreen map's close button (`Main.DrawMap`, `Main.cs:56016-56035`):
-/// `num85 = 10`, `num86 = screenHeight - 40`, then `-= 15` while
-/// `Main.showFrameRate` (`:56018-56021`). The source runs this block AFTER
-/// `PlayerInput.SetZoom_UI()` under `Main.UIScaleMatrix` (`:56012-56013`), so
-/// `screen` is the LOGICAL (`physical / Main.UIScale`) screen and the returned
-/// position is logical. K10-6r / K10-28.
+/// The fullscreen map's close button (`Main.DrawMap`, `Main.cs:57548-57556`):
+/// `int num87 = 10; int num88 = screenHeight - 40; if (showFrameRate) num88 -=
+/// 15;` (`:57548-57553`). The block runs after `PlayerInput.SetZoom_UI()`
+/// (`:57545` → `PlayerInput.cs:2537-2540,2579-2587`), which sets the INT
+/// `Main.screenHeight = (int)((float)_originalScreenHeight * (1f / Main.UIScale))`
+/// (`PlayerInput.cs:2586`), so the `- 40` / `-= 15` subtraction is integer
+/// math on the truncated logical screen height. The click path
+/// (`app/clicks.rs`) passes the untruncated `physical / scale`, so truncate
+/// here exactly like the `(int)` cast (K10-6r / K10-28).
 pub fn fullmap_close_button_pos(screen: Vec2, show_frame_rate: bool) -> [f32; 2] {
-    let mut y = screen.y - 40.0;
+    let mut y = screen.y as i32 - 40;
     if show_frame_rate {
-        y -= 15.0;
+        y -= 15;
     }
-    [10.0, y]
+    [10.0, y as f32]
 }
 
-/// `Main.cs:56024-56027`: the fullscreen close button's inclusive 32x30 hover
-/// test — shared by the draw (`app/frame/draw.rs`) and click
-/// (`app/clicks.rs`) paths so the two cannot drift.
+/// `Main.cs:57556`: the fullscreen close button's inclusive 32x30 hover test —
+/// shared by the draw (`app/frame/draw.rs`) and click
+/// (`app/clicks.rs`) paths so the two cannot drift. The C# compares the INT
+/// `Main.mouseX`/`mouseY` (truncated by `PlayerInput.SetZoom_Scaled`,
+/// `PlayerInput.cs:2583-2584`) against the integer box `mouseX >= num87 &&
+/// mouseX <= num87 + 32 && mouseY >= num88 && mouseY <= num88 + 30`, so the
+/// continuous logical pointer is truncated first (the F4 convention used by
+/// `draw_hotbar_lock` / `hotbar_lock_hit`).
 pub fn fullmap_close_hover(pos: [f32; 2], mouse: Vec2) -> bool {
-    mouse.x >= pos[0]
-        && mouse.x <= pos[0] + MAP_ICON_HIT[0]
-        && mouse.y >= pos[1]
-        && mouse.y <= pos[1] + MAP_ICON_HIT[1]
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    let (x, y) = (pos[0] as i32, pos[1] as i32);
+    mx >= x
+        && mx <= x + MAP_ICON_HIT[0] as i32
+        && my >= y
+        && my <= y + MAP_ICON_HIT[1] as i32
 }
 
 /// `Main.cs:56024-56035`: the hover flips the sheet to `MapIcon[4]` (`Map_4`,
@@ -1189,17 +1227,30 @@ pub fn draw_fullmap_close_button(
 mod tests {
     use super::*;
 
-    /// W4-e18 residual census (+ K10-6r/K10-28): the fullscreen close button's
-    /// geometry (`Main.cs:56016-56024`). `num85 = 10`,
-    /// `num86 = screenHeight - 40`; `showFrameRate` subtracts another 15.
-    /// The hover box is the inclusive 32x30.
+    /// W4-e18 residual census (+ K10-6r/K10-28, F590 c2459): the fullscreen
+    /// close button's geometry (`Main.cs:57548-57556`). `int num87 = 10; int
+    /// num88 = screenHeight - 40;` (`:57548-57549`) on the INT logical
+    /// `screenHeight` produced by `SetZoom_UI` (`PlayerInput.cs:2537-2540`,
+    /// `:2586`); `showFrameRate` subtracts another 15 (`:57550-57553`).
+    /// The hover test compares the INT `mouseX`/`mouseY` against the inclusive
+    /// 32x30 box (`:57556`), so the pointer truncates first.
     #[test]
     fn w4_e18_fullmap_close_button_pos_and_hover_box() {
         let screen = Vec2::new(1600.0, 900.0);
         assert_eq!(fullmap_close_button_pos(screen, false), [10.0, 860.0]);
         assert_eq!(fullmap_close_button_pos(screen, true), [10.0, 845.0]);
+        // `screenHeight` is an int before `- 40` (`PlayerInput.cs:2586`):
+        // 899.9 truncates to 899 → 859 (and 844 with the FPS shift).
+        assert_eq!(
+            fullmap_close_button_pos(Vec2::new(1600.0, 899.9), false),
+            [10.0, 859.0]
+        );
+        assert_eq!(
+            fullmap_close_button_pos(Vec2::new(1600.0, 899.9), true),
+            [10.0, 844.0]
+        );
         let [x, y] = fullmap_close_button_pos(screen, false);
-        // The four corners are inside (inclusive, `:56024`) — through the same
+        // The four corners are inside (inclusive, `:57556`) — through the same
         // predicate the draw/click paths use.
         for p in [
             Vec2::new(x, y),
@@ -1212,11 +1263,26 @@ mod tests {
                 "{p:?} is inside the close-button box"
             );
         }
-        // One pixel past any edge is outside the inclusive 32x30 box.
+        // `Main.cs:57556` reads the INT `Main.mouseX`/`mouseY` (`(int)` cast in
+        // `PlayerInput.cs:2583-2584`), so fractional pointers truncate INTO the
+        // box: 42.99 → 42 = x + 32 and 890.99 → 890 = y + 30 stay inside.
+        for inside in [
+            Vec2::new(x + 32.99, y + 15.0),
+            Vec2::new(x + 15.0, y + 30.99),
+        ] {
+            assert!(
+                fullmap_close_hover([x, y], inside),
+                "{inside:?} truncates inside the close-button box"
+            );
+        }
+        // The first integer past any edge is outside the inclusive 32x30 box;
+        // low-side fractions truncate down out of the box too.
         for outside in [
-            Vec2::new(x + 32.01, y + 15.0),
+            Vec2::new(x + 33.0, y + 15.0),
+            Vec2::new(x - 1.0, y + 15.0),
+            Vec2::new(x + 15.0, y + 31.0),
+            Vec2::new(x + 15.0, y - 1.0),
             Vec2::new(x - 0.01, y + 15.0),
-            Vec2::new(x + 15.0, y + 30.01),
             Vec2::new(x + 15.0, y - 0.01),
         ] {
             assert!(
@@ -1224,6 +1290,34 @@ mod tests {
                 "{outside:?} is outside the close-button box"
             );
         }
+    }
+
+    /// c2457 (`Main.cs:43266`, `:43272`, `:990`): the Legendary shield tint is
+    /// `Color.Lerp(legendaryModeColor, legendaryModeColor * 0.8f, sin)` with
+    /// `legendaryModeColor = Color.LimeGreen` `(50, 205, 50, 255)`.
+    /// `Color * 0.8f` scales ALL four channels (`A = (byte)(255 * 0.8f) = 204`)
+    /// and `Color.Lerp` clamps the amount and lerps every byte channel, alpha
+    /// included — so the alpha pulses 255 → 204 → 255 instead of staying 1.0;
+    /// the shared `color *= fade` (`:43272`) scales it again afterwards.
+    #[test]
+    fn c2457_legendary_shield_tint_lerps_alpha_too() {
+        let lime = [50.0 / 255.0, 205.0 / 255.0, 50.0 / 255.0, 1.0];
+        let dim = [40.0 / 255.0, 164.0 / 255.0, 40.0 / 255.0, 204.0 / 255.0];
+        // sin = 0 → the undimmed LimeGreen (alpha 1.0).
+        assert_eq!(legendary_defense_tint(0.0), lime);
+        // sin = 1 → `lime * 0.8f`, alpha (byte)(255 * 0.8f) = 204.
+        assert_eq!(legendary_defense_tint(1.0), dim);
+        // sin = 0.5 → byte truncation: A 255 + (204 - 255) * 0.5 = 229.5 → 229,
+        // G 205 + (164 - 205) * 0.5 = 184.5 → 184.
+        assert_eq!(
+            legendary_defense_tint(0.5),
+            [45.0 / 255.0, 184.0 / 255.0, 45.0 / 255.0, 229.0 / 255.0]
+        );
+        // Negative sine: XNA `Color.Lerp` clamps the amount to 0 → full lime,
+        // matching the C# rather than wrapping the byte past 255.
+        assert_eq!(legendary_defense_tint(-1.0), lime);
+        // The alpha is no longer the pinned 1.0 the overlay drew before.
+        assert_ne!(legendary_defense_tint(1.0)[3], 1.0);
     }
 
     /// W4-e18 (written, not run - code-only): `Main.cs:56022-56027,56035` —
@@ -1667,6 +1761,22 @@ mod tests {
         assert!(!hover);
         // Re-enter ticks again.
         assert!(stateful_tick(&mut hover, true));
+    }
+
+    /// c2458 (`Main.cs:43628-43635`): on hover `DrawHotbarLockIcon` calls
+    /// `MouseText(Lang.inter[5].Value, 0, 0)` while `!player[myPlayer].hbLocked`
+    /// ("Hotbar unlocked") and `Lang.inter[6].Value` while locked ("Hotbar
+    /// locked"); off-hover no label is queued. The two labels are distinct
+    /// `LegacyInterface.5/6` rows (`en-US.Legacy.json`).
+    #[test]
+    fn c2458_hotbar_lock_hover_label_follows_the_lock_state() {
+        assert_eq!(hotbar_lock_hover_text(false, false), None);
+        assert_eq!(hotbar_lock_hover_text(false, true), None);
+        let unlocked = hotbar_lock_hover_text(true, false);
+        let locked = hotbar_lock_hover_text(true, true);
+        assert_eq!(unlocked, Some(crate::lang::inter(5)));
+        assert_eq!(locked, Some(crate::lang::inter(6)));
+        assert_ne!(unlocked, locked, "Inter[5] and Inter[6] are distinct rows");
     }
 
     #[test]
