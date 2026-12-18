@@ -9307,6 +9307,15 @@ impl NpcStrike {
 // Transport — the game-thread-facing queues
 // ===========================================================================
 
+/// Upper bound on the server's decoded-event queue (in events). The C#
+/// server only issues another `AsyncReceive` while its per-client
+/// 131070-byte read buffer has room (`MessageBuffer.cs:32-38`) — the
+/// `ReadBufferFull` gate (`RemoteClient.cs:67,301-304`). The fixed receive
+/// window back-pressures the peer instead of buffering without limit; the
+/// port's reader blocks on this bounded channel once the game loop falls
+/// behind, so the TCP window closes instead (AUDIT 18/a18-102).
+const EVENT_QUEUE_CAPACITY: usize = 256;
+
 /// Events the host's game loop consumes: raw messages, to be gated and
 /// dispatched by `netglue`'s state tables (the `GetData` logic — the reader
 /// threads stay I/O-only so the states are never read/written concurrently).
@@ -9452,12 +9461,54 @@ pub struct Slot {
 }
 
 type Slots = Arc<Mutex<HashMap<u32, Slot>>>;
+type Clients = Arc<Mutex<HashMap<u32, Arc<Outbox>>>>;
+
+/// Expected to be held in the lock order `slots` -> `clients` (the accept
+/// registration, the reader teardown and `sweep_timeouts` all follow it).
+/// Removes `id`'s slot and releases its map entries for a peer whose reader
+/// has exited. Only the reader that still owns the `clients` entry
+/// (`Arc::ptr_eq`) may tear the slot down: a timed-out slot is already out
+/// of `slots` while its outbox is still in `clients`, and once both are
+/// clear the accept loop may reuse the id — an old reader must not delete
+/// the new peer's slot or emit a stale `Closed` (AUDIT 18/a18-083).
+///
+/// When a live slot is removed the `clients` entry is kept as a tombstone
+/// until [`finish_release`] runs after the `Closed` event is queued, so the
+/// accept loop cannot hand the id to a new peer ahead of that event.
+fn release_client(
+    slots: &Slots,
+    clients: &Clients,
+    id: u32,
+    out_reader: &Arc<Outbox>,
+) -> bool {
+    let mut s = slots.lock().expect("net slots lock");
+    let mut c = clients.lock().expect("net clients lock");
+    if !c.get(&id).is_some_and(|o| Arc::ptr_eq(o, out_reader)) {
+        return false;
+    }
+    let had_slot = s.remove(&id).is_some();
+    if !had_slot {
+        // A timeout sweep already removed the slot and reported the id
+        // (`sweep_timeouts`): release the id now, emit no duplicate Closed.
+        c.remove(&id);
+    }
+    had_slot
+}
+
+/// Drops the tombstone left by [`release_client`] after the old peer's
+/// `Closed` event has been queued in the server's event channel.
+fn finish_release(clients: &Clients, id: u32, out_reader: &Arc<Outbox>) {
+    let mut c = clients.lock().expect("net clients lock");
+    if c.get(&id).is_some_and(|o| Arc::ptr_eq(o, out_reader)) {
+        c.remove(&id);
+    }
+}
 
 /// Host side: the listener, the per-peer slots and the senders map.
 pub struct Server {
     pub events: Receiver<ServerEvent>,
     slots: Slots,
-    clients: Arc<Mutex<HashMap<u32, Arc<Outbox>>>>,
+    clients: Clients,
     addr: String,
     password: String,
     /// A second handle on the listening socket so [`Drop`] can release the
@@ -9484,8 +9535,8 @@ impl Server {
         } else {
             bound.to_string()
         };
-        let (tx, rx) = mpsc::channel();
-        let clients: Arc<Mutex<HashMap<u32, Arc<Outbox>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = mpsc::sync_channel::<ServerEvent>(EVENT_QUEUE_CAPACITY);
+        let clients: Clients = Arc::new(Mutex::new(HashMap::new()));
         let slots: Slots = Arc::new(Mutex::new(HashMap::new()));
         let clients_accept = clients.clone();
         let slots_accept = slots.clone();
@@ -9528,26 +9579,51 @@ impl Server {
                     break;
                 }
                 let _ = stream.set_nodelay(true);
+                // The peer's remote IP — `DoesPlayerSlotCountAsAHost`'s
+                // `IsLocalHost` input (`NetMessage.cs:2880`, W4-g51 id-139).
+                let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
+                let outbox = Arc::new(Outbox::new());
                 // The accept-time server-full kick (`Netplay.cs:179-190`,
                 // `KickClient` `:193-215`) - pre-writing the disconnect
                 // before the slot exists. The reason is the localised
                 // `CLI.ServerIsFull` text (`Netplay.cs:261`), AUDIT a14-n17-9.
+                //
+                // An id is free only when BOTH maps are clear: the sweep
+                // removes the slot before the peer's reader has dropped
+                // its outbox, and re-using such an id would let the old
+                // reader delete the new peer's queue (AUDIT a14-n17-3).
+                // Allocate and register while holding both locks (in the
+                // slots -> clients order) so the reader teardown and the
+                // id check see each other atomically (AUDIT 18/a18-083).
                 let id = {
-                    // An id is free only when BOTH maps are clear: the sweep
-                    // removes the slot before the peer's reader has dropped
-                    // its outbox, and re-using such an id would let the old
-                    // reader delete the new peer's queue (AUDIT a14-n17-3).
-                    let taken_slots: Vec<u32> = slots_accept
-                        .lock()
-                        .map(|s| s.keys().copied().collect())
-                        .unwrap_or_default();
-                    let taken_outboxes: Vec<u32> = clients_accept
-                        .lock()
-                        .map(|c| c.keys().copied().collect())
-                        .unwrap_or_default();
-                    (FIRST_CLIENT_ID..=LAST_CLIENT_ID).find(|id| {
-                        !taken_slots.contains(id) && !taken_outboxes.contains(id)
-                    })
+                    let mut slots_guard = slots_accept.lock().expect("net slots lock");
+                    let mut clients_guard = clients_accept.lock().expect("net clients lock");
+                    let free = (FIRST_CLIENT_ID..=LAST_CLIENT_ID).find(|id| {
+                        !slots_guard.contains_key(id) && !clients_guard.contains_key(id)
+                    });
+                    if let Some(id) = free {
+                        clients_guard.insert(id, outbox.clone());
+                        slots_guard.insert(
+                            id,
+                            Slot {
+                                state: slot_state::FRESH,
+                                name: String::new(),
+                                last_seen: Instant::now(),
+                                inventory: HashMap::new(),
+                                sections: Vec::new(),
+                                sections_w: 0,
+                                unlocked_biome_torches: false,
+                                using_biome_torches: false,
+                                happy_fun_torch_time: false,
+                                peer_ip,
+                                broadcast: false,
+                                section_check_time: Vec::new(),
+                                ate_artisan_bread: false,
+                                shimmer_unlocks: [false; 7],
+                            },
+                        );
+                    }
+                    free
                 };
                 let Some(id) = id else {
                     let frame =
@@ -9557,40 +9633,17 @@ impl Server {
                     let _ = w.shutdown(std::net::Shutdown::Both);
                     continue;
                 };
-                // The peer's remote IP — `DoesPlayerSlotCountAsAHost`'s
-                // `IsLocalHost` input (`NetMessage.cs:2880`, W4-g51 id-139).
-                let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
-                let outbox = Arc::new(Outbox::new());
-                clients_accept
-                    .lock()
-                    .expect("net clients lock")
-                    .insert(id, outbox.clone());
-                slots_accept.lock().expect("net slots lock").insert(
-                    id,
-                    Slot {
-                        state: slot_state::FRESH,
-                        name: String::new(),
-                        last_seen: Instant::now(),
-                        inventory: HashMap::new(),
-                        sections: Vec::new(),
-                        sections_w: 0,
-                        unlocked_biome_torches: false,
-                        using_biome_torches: false,
-                        happy_fun_torch_time: false,
-                        peer_ip,
-                        broadcast: false,
-                        section_check_time: Vec::new(),
-                        ate_artisan_bread: false,
-                        shimmer_unlocks: [false; 7],
-                    },
-                );
                 let Ok(mut reader) = stream.try_clone() else {
                     // Roll the half-made slot back: with the clone failed
                     // there is no reader/writer pair, and a slot with no
                     // threads is a phantom the peer's queue keeps filling
                     // (AUDIT a14-n17-11).
-                    clients_accept.lock().expect("net clients lock").remove(&id);
-                    slots_accept.lock().expect("net slots lock").remove(&id);
+                    {
+                        let mut s = slots_accept.lock().expect("net slots lock");
+                        let mut c = clients_accept.lock().expect("net clients lock");
+                        c.remove(&id);
+                        s.remove(&id);
+                    }
                     let mut w = stream;
                     let _ = w.shutdown(std::net::Shutdown::Both);
                     continue;
@@ -9605,9 +9658,16 @@ impl Server {
                         break;
                     };
                     if write_frame(&mut writer, &frame).is_err() {
+                        // The peer's socket failed: release the reader
+                        // clone too and close the outbox — the C#
+                        // `SendCallback` catch calls `CloseConnection()`
+                        // (`TcpSocket.cs:123-131`, AUDIT 18/a18-103).
+                        out.close();
+                        let _ = writer.shutdown(std::net::Shutdown::Both);
                         break;
                     }
                     if close {
+                        out.close();
                         let _ = writer.shutdown(std::net::Shutdown::Both);
                         break;
                     }
@@ -9654,9 +9714,15 @@ impl Server {
                     // thread is parked on this outbox and would otherwise
                     // hold the only live fd forever (AUDIT a14-n18-1).
                     out_reader.close();
-                    clients.lock().expect("net clients lock").remove(&id);
-                    slots.lock().expect("net slots lock").remove(&id);
-                    let _ = tx.send(ServerEvent::Closed { id });
+                    // Removes `slots` first, then releases `clients` only
+                    // after the `Closed` event is queued, matching the C#
+                    // `RemoteClient.Reset` full teardown before the slot is
+                    // Free (`RemoteClient.cs:255-280`, `Netplay.cs:852-862`,
+                    // AUDIT 18/a18-083).
+                    if release_client(&slots, &clients, id, &out_reader) {
+                        let _ = tx.send(ServerEvent::Closed { id });
+                        finish_release(&clients, id, &out_reader);
+                    }
                 });
             }
         });
@@ -9932,7 +9998,7 @@ impl Server {
         };
         // Snapshot the eligible ids under the slots lock, then push under the
         // clients lock — never both at once (the accept/reader threads take
-        // them in the other order).
+        // them as slots -> clients, without nesting against this method).
         let eligible: Vec<u32> = self
             .slots
             .lock()
@@ -10066,7 +10132,11 @@ impl Server {
     /// reader that has not exited yet (AUDIT a14-n17-3).
     pub fn sweep_timeouts(&self) -> Vec<u32> {
         let mut dead = Vec::new();
+        let mut closing: Vec<Arc<Outbox>> = Vec::new();
         if let Ok(mut s) = self.slots.lock() {
+            // Same slots -> clients lock order as the accept registration
+            // and the reader teardown.
+            let c = self.clients.lock().ok();
             let now = Instant::now();
             let ids: Vec<u32> = s.keys().copied().collect();
             for id in ids {
@@ -10081,22 +10151,23 @@ impl Server {
                 if timed_out {
                     s.remove(&id);
                     dead.push(id);
+                    // Capture the outbox now: once the slot is gone the
+                    // old reader can finish and its id be reused, so a
+                    // later lookup by id could close the NEW peer's queue
+                    // (AUDIT 18/a18-083).
+                    if let Some(o) = c.as_ref().and_then(|c| c.get(&id)) {
+                        closing.push(Arc::clone(o));
+                    }
                 }
             }
         }
-        for id in &dead {
-            self.close_slot(*id);
-        }
-        dead
-    }
-
-    /// Releases a slot's socket with no packet: the outbox's writer wakes, the
-    /// socket shuts down and both peer threads exit. No `2 Disconnect` is
-    /// written (the C# timeout path sends none, `Main.cs:66434-66437`).
-    fn close_slot(&self, id: u32) {
-        if let Some(o) = self.outbox(id) {
+        // Releases the socket with no packet: the outbox's writer wakes, the
+        // socket shuts down and both peer threads exit. No `2 Disconnect` is
+        // written (the C# timeout path sends none, `Main.cs:66434-66437`).
+        for o in closing {
             o.close();
         }
+        dead
     }
 
     /// Allocates (or resizes) a slot's section latch grid for a world of the
@@ -10321,9 +10392,15 @@ impl Client {
                     break;
                 };
                 if write_frame(&mut writer, &frame).is_err() {
+                    // Same teardown as the server writer: close the outbox
+                    // and wake the reader clone (`TcpSocket.cs:123-131`,
+                    // AUDIT 18/a18-103).
+                    out_writer.close();
+                    let _ = writer.shutdown(std::net::Shutdown::Both);
                     break;
                 }
                 if close {
+                    out_writer.close();
                     let _ = writer.shutdown(std::net::Shutdown::Both);
                     break;
                 }
@@ -21370,5 +21447,127 @@ mod w3_codec_wiring_pins {
         assert_eq!(src.matches(angler_dec).count(), 1);
         // The const alias stays declared for the wire id.
         assert!(src.contains(concat!("pub const TEAM_CHANGE", "_UI: u8 = TEAM_CHANGE_FROM_UI;")));
+    }
+
+    fn test_slot() -> Slot {
+        Slot {
+            state: slot_state::FRESH,
+            name: String::new(),
+            last_seen: Instant::now(),
+            inventory: HashMap::new(),
+            sections: Vec::new(),
+            sections_w: 0,
+            unlocked_biome_torches: false,
+            using_biome_torches: false,
+            happy_fun_torch_time: false,
+            peer_ip: None,
+            broadcast: false,
+            section_check_time: Vec::new(),
+            ate_artisan_bread: false,
+            shimmer_unlocks: [false; 7],
+        }
+    }
+
+    /// `Netplay.FindNextOpenClientSlot` (`Netplay.cs:852-862`) — the C#
+    /// frees a slot only after `RemoteClient.Reset()` closes the socket,
+    /// waits out `_isReading`, clears the buffers and sets `Status = Free`
+    /// (`RemoteClient.cs:255-280`). The port's reader teardown removes the
+    /// slot only when the outbox is still its own (`Arc::ptr_eq`), removes
+    /// `slots` before `clients`, and keeps the outbox as a tombstone until
+    /// the `Closed` event is queued (AUDIT 18/a18-083).
+    #[test]
+    fn w4_c0840_release_client_ignores_a_reallocated_id() {
+        let slots: Slots = Arc::new(Mutex::new(HashMap::new()));
+        let clients: Clients = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = mpsc::sync_channel::<ServerEvent>(4);
+        let old = Arc::new(Outbox::new());
+        let new = Arc::new(Outbox::new());
+
+        // The timeout sweep removed the old slot; the old outbox is still
+        // in `clients`. The old reader exits: it clears its own outbox and
+        // emits NO Closed (the sweep already returned the id).
+        slots.lock().unwrap().insert(1, test_slot());
+        clients.lock().unwrap().insert(1, old.clone());
+        slots.lock().unwrap().remove(&1);
+        assert!(!release_client(&slots, &clients, 1, &old));
+        assert!(clients.lock().unwrap().is_empty(), "the old outbox is gone");
+        assert!(slots.lock().unwrap().is_empty());
+        assert!(rx.try_recv().is_err(), "the sweep owns the Closed report");
+
+        // Normal peer EOF: the reader removes the slot, keeps the outbox
+        // tombstone while it queues Closed, then releases the id.
+        slots.lock().unwrap().insert(1, test_slot());
+        clients.lock().unwrap().insert(1, old.clone());
+        assert!(release_client(&slots, &clients, 1, &old));
+        assert!(slots.lock().unwrap().get(&1).is_none(), "slot removed first");
+        assert!(
+            clients
+                .lock()
+                .unwrap()
+                .get(&1)
+                .is_some_and(|o| Arc::ptr_eq(o, &old)),
+            "the outbox entry stays as a tombstone until Closed is queued"
+        );
+        let _ = tx.send(ServerEvent::Closed { id: 1 });
+        finish_release(&clients, 1, &old);
+        assert!(clients.lock().unwrap().is_empty(), "the id is free after the send");
+
+        // A stale reader holding the old outbox must not delete a NEW
+        // peer's slot/outbox that reused the id.
+        slots.lock().unwrap().insert(1, test_slot());
+        clients.lock().unwrap().insert(1, new.clone());
+        assert!(!release_client(&slots, &clients, 1, &old));
+        assert!(matches!(rx.try_recv(), Ok(ServerEvent::Closed { id: 1 })));
+        assert!(rx.try_recv().is_err(), "no stale Closed for the new peer");
+        assert!(slots.lock().unwrap().contains_key(&1), "the new slot survives");
+        assert!(clients.lock().unwrap().contains_key(&1), "the new outbox survives");
+    }
+
+    /// The C# server issues one receive only while the per-client buffer
+    /// has room (`RemoteClient.ReadBufferFull`, `RemoteClient.cs:67,301-304`:
+    /// `ReadBufferFull => RemainingReadBufferLength < ReadBuffer.Length`;
+    /// `MessageBuffer.cs:32-38`'s 131070-byte `readBuffer` vs the 1024-byte
+    /// socket buffer). The port's bounded event queue makes the reader
+    /// block once the game loop falls behind instead of growing without
+    /// limit (AUDIT 18/a18-102).
+    #[test]
+    fn w4_c0840_reader_blocks_when_the_event_queue_is_full() {
+        let server = Server::start(0, String::new()).expect("the loopback server");
+        let addr = server.addr().to_string();
+        let mut sock = TcpStream::connect(&addr).expect("connect");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while server.client_count() < 1 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the peer is registered");
+        let frame = C2s::Ping.encode();
+        let sent = EVENT_QUEUE_CAPACITY + 8;
+        for _ in 0..sent {
+            write_frame(&mut sock, &frame).expect("write frame");
+        }
+        // Wait for the reader to fill the bound and block in `send`.
+        thread::sleep(Duration::from_millis(300));
+        let mut got = 0usize;
+        let mut saw_frame = false;
+        while let Ok(ev) = server.events.try_recv() {
+            got += 1;
+            if matches!(ev, ServerEvent::Frame { id: 1, msg: C2s::Ping }) {
+                saw_frame = true;
+            }
+        }
+        assert_eq!(got, EVENT_QUEUE_CAPACITY, "the reader stopped at the bound");
+        assert!(saw_frame, "the queued events are the peer's pings");
+        // Draining the queue lets the blocked reader deliver the tail.
+        let tail_deadline = Instant::now() + Duration::from_secs(5);
+        while got < sent && Instant::now() < tail_deadline {
+            if server
+                .events
+                .recv_timeout(Duration::from_millis(100))
+                .is_ok()
+            {
+                got += 1;
+            }
+        }
+        assert_eq!(got, sent, "every frame arrives once the queue drains");
     }
 }
