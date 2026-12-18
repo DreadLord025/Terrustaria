@@ -88,8 +88,9 @@
 //! (`:77646-77650`, the INTEGER rect-centre compare). `GetTargetData`
 //! (`:6901-6912`) then reads the player or the +300 NPC slot; an
 //! invalid target returns `default` — the (0,0) aim. The port models
-//! the whole search over the env slices (the tank-pet steal is inert,
-//! the `session_candidate` convention).
+//! the whole search over the env slices (the tank-pet steal reads
+//! `TargetCandidate::tank_pet`, which the single-player
+//! `session_candidate` leaves `None` until the pet system fills it).
 //!
 //! ## RNG order (by construction)
 //!
@@ -137,12 +138,20 @@ pub struct LightningBugDefaults {
     pub no_tile_collide: bool,
     pub npc_slots: f32,
     pub lava_immune: bool,
+    /// `LazySetLiquidMovementDD2` (`NPC.cs:16591`, `:18138-18144`): the
+    /// DD2 preset writes water/lava/honey/shimmer movement speed = 1f,
+    /// overriding the stock 0.5/0.5/0.25/0.375 (`NPC.cs:6029-6035`).
+    pub water_movement_speed: f32,
+    pub lava_movement_speed: f32,
+    pub honey_movement_speed: f32,
+    pub shimmer_movement_speed: f32,
     pub net_always: bool,
 }
 
-/// `NPC.cs:16536-16553` — `else if (this.type == 578)`.
-/// `LazySetLiquidMovementDD2` is the liquid-movement preset the
-/// wiring owns (the DD2 family convention).
+/// `NPC.cs:16576-16593` — `else if (type == 578)`. The
+/// `LazySetLiquidMovementDD2()` call at `:16591` sets all four liquid
+/// movement speeds to 1f (`:18138-18144`); the row carries the effective
+/// post-call values (the wiring has no per-kind liquid-speed table yet).
 pub const LIGHTNING_BUG: LightningBugDefaults = LightningBugDefaults {
     width: 30,
     height: 24,
@@ -157,6 +166,10 @@ pub const LIGHTNING_BUG: LightningBugDefaults = LightningBugDefaults {
     no_tile_collide: true,
     npc_slots: 0.0,
     lava_immune: true,
+    water_movement_speed: 1.0,
+    lava_movement_speed: 1.0,
+    honey_movement_speed: 1.0,
+    shimmer_movement_speed: 1.0,
     net_always: true,
 };
 
@@ -260,10 +273,10 @@ fn solid_tile_strict(world: &World, x: i32, y: i32) -> bool {
 
 /// `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`)
 /// over the env slices: the 200-px player search (Distance − aggro,
-/// the +1000 no-aggro penalty at direction 0; the tank-pet steal is
-/// inert — `session_candidate` passes None) versus the OnlyCrystal
-/// 548 scan (DistanceSquared). Writes `target`/`targetRect` and faces
-/// via `ShouldFaceTarget` + `FaceTarget`. RNG-free.
+/// the +1000 no-aggro penalty at direction 0, the tank-pet steal at
+/// `NPCUtils.cs:244-256`) versus the OnlyCrystal 548 scan
+/// (DistanceSquared). Writes `target`/`targetRect` and faces via
+/// `ShouldFaceTarget` + `FaceTarget`. RNG-free.
 fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
@@ -282,15 +295,19 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
         }
     }
     // `NPCUtils.cs:221-257` — the player scan (the 200-px filter, the
-    // aggro offset, the direction-0 no-aggro penalty).
+    // aggro offset, the direction-0 no-aggro penalty, the tank pet).
     let mut tank_adj = f32::MAX;
     let mut tank_dist = f32::MAX;
     let mut nearest_tank: i32 = -1;
+    let mut tank_rect: (i32, i32, i32, i32) = (0, 0, 0, 0);
+    let mut tank_is_pet = false;
     for (j, p) in env.players.iter().enumerate() {
         if !p.active || p.dead || p.ghost {
             continue;
         }
-        let c = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+        // `Entity.Center` (`Entity.cs:50-55`): `position + (float)size / 2f`
+        // — the FLOAT halving, not integer `width / 2`.
+        let c = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         let d = distance(center, c);
         if d > 200.0 {
             continue; // OnlyPlayersInCertainDistance (NPCUtils.cs:24-27)
@@ -303,12 +320,47 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
             nearest_tank = j as i32;
             tank_adj = adj;
             tank_dist = d;
+            tank_rect = (p.x as i32, p.y as i32, p.width, p.height);
+            tank_is_pet = false;
         }
-        // The tank-pet steal (`:244-256`) is inert — the port's
-        // candidates carry no pet (the session_candidate convention).
+        // `NPCUtils.cs:244-256` — the tank-pet steal: the pet's centre
+        // (Distance − 200) competes while under 200 and hit-visible from
+        // the searcher centre; the owner slot stays the target index and
+        // the hitbox/distance become the PET's (`NPCUtils.cs:92-98`).
+        if let Some(pet) = p.tank_pet {
+            if !p.npc_type_no_aggro {
+                let pc = Vec2::new(
+                    pet.x + pet.width as f32 / 2.0,
+                    pet.y + pet.height as f32 / 2.0,
+                );
+                let pd = distance(center, pc);
+                let padj = pd - 200.0;
+                if padj < tank_adj
+                    && padj < 200.0
+                    && crate::projectile::can_hit(
+                        env.world,
+                        center.x,
+                        center.y,
+                        0.0,
+                        0.0,
+                        pc.x,
+                        pc.y,
+                        0.0,
+                        0.0,
+                    )
+                {
+                    nearest_tank = j as i32;
+                    tank_adj = padj;
+                    tank_dist = pd;
+                    tank_rect = (pet.x as i32, pet.y as i32, pet.width, pet.height);
+                    tank_is_pet = true;
+                }
+            }
+        }
     }
     // `TargetSearchResults` ctor (`NPCUtils.cs:144-175`): the crystal
-    // wins only on the STRICT `<`.
+    // wins only on the STRICT `<`; the tank arm's hitbox is the player
+    // or the pet (`NearestTargetHitbox`, `NPCUtils.cs:92-98`).
     let npc_dist = (npc_dist_sq as f64).sqrt() as f32;
     let (target, rect, is_npc) = if nearest_npc != -1 && nearest_tank != -1 {
         if npc_dist < tank_adj {
@@ -319,12 +371,7 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
                 true,
             )
         } else {
-            let p = &env.players[nearest_tank as usize];
-            (
-                nearest_tank,
-                (p.x as i32, p.y as i32, p.width, p.height),
-                false,
-            )
+            (nearest_tank, tank_rect, false)
         }
     } else if nearest_npc != -1 {
         let n = &env.neighbors[nearest_npc as usize];
@@ -334,21 +381,16 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
             true,
         )
     } else if nearest_tank != -1 {
-        let p = &env.players[nearest_tank as usize];
-        (
-            nearest_tank,
-            (p.x as i32, p.y as i32, p.width, p.height),
-            false,
-        )
+        (nearest_tank, tank_rect, false)
     } else {
         return; // FoundTarget false — nothing writes.
     };
     npc.target = target;
     npc.target_rect = rect;
-    // `ShouldFaceTarget` (`NPC.cs:77607-77644`): the NPC target always
-    // faces; the player arm runs the dead/no-aggro gate + the stealth
-    // distance rule.
-    let face = if is_npc {
+    // `ShouldFaceTarget` (`NPC.cs:78560-78597`): the NPC and TankPet
+    // target types always face (`:78569-78571`); the Player arm runs the
+    // dead/no-aggro gate + the stealth distance rule.
+    let face = if is_npc || tank_is_pet {
         true
     } else {
         let p = &env.players[nearest_tank as usize];
@@ -394,7 +436,7 @@ fn target_center(npc: &Npc, env: &Style111Env<'_>) -> Vec2 {
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
         let p = &env.players[npc.target as usize];
         if p.active && !p.dead && !p.ghost {
-            return Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+            return Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         }
     }
     Vec2::ZERO
@@ -477,9 +519,10 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
             }
         }
         if env.rng.next_max(80) == 0 {
-            // ONE NextFloat angle, then the two perfect dusts.
+            // ONE NextFloat angle, then the two perfect dusts:
+            // `Utils.ToRotationVector2` (`:67106`) is double cos/sin.
             let a = env.rng.next_float() * (std::f32::consts::PI * 2.0);
-            let spin = Vec2::new(a.cos(), a.sin());
+            let spin = crate::orchestrator_dust::to_rotation_vector2(a);
             let c = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
             let i1 = env.dust.new_dust_perfect(
                 env.rng,
@@ -759,6 +802,16 @@ mod tests {
         assert_eq!(d.knock_back_resist, 0.8);
         assert!(d.no_gravity && d.no_tile_collide && d.lava_immune && d.net_always);
         assert_eq!(d.npc_slots, 0.0);
+        assert_eq!(
+            (
+                d.water_movement_speed,
+                d.lava_movement_speed,
+                d.honey_movement_speed,
+                d.shimmer_movement_speed
+            ),
+            (1.0, 1.0, 1.0, 1.0),
+            "LazySetLiquidMovementDD2 (NPC.cs:16591, :18138-18144) overrides stock 0.5/0.5/0.25/0.375"
+        );
         assert_eq!(LIGHTNING_BUG_FRAME_COUNT, 4);
     }
 
@@ -838,6 +891,105 @@ mod tests {
         };
         let _ = style111_step(&mut n, 578, &mut env);
         assert_eq!(n.target, 301);
+    }
+
+    /// `Entity.cs:50-55` — `Center` is `position + (float)size / 2f`:
+    /// odd boxes keep the .5, which moves both the 200-px player filter
+    /// and the `GetTargetData` centre. Integer halving would turn the
+    /// 21×43 player at (-95, 90) into centre (-85, 111) — distance
+    /// sqrt(200² + 1²) > 200, filtered — instead of (-84.5, 111.5),
+    /// distance sqrt(199.5² + 0.5²) ≈ 199.50, accepted.
+    #[test]
+    fn c1080_the_player_centre_is_float_halved() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let mut p = cand(-95.0, 90.0);
+        p.width = 21;
+        p.height = 43;
+        let players = [p];
+        let neighbors: [BugNeighbor; 0] = [];
+        let mut rng = UnifiedRandom::new(111);
+        let mut n = bug(100.0, 100.0);
+        n.local_ai[1] = 60.0;
+        let mut env = Style111Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+        };
+        let _ = style111_step(&mut n, 578, &mut env);
+        assert_eq!(n.target, 0, "the float centre passes the 200-px filter");
+        assert_eq!(n.target_rect, (-95, 90, 21, 43));
+        assert_eq!(target_center(&n, &env), Vec2::new(-84.5, 111.5));
+    }
+
+    /// `NPCUtils.cs:244-256` — the tank-pet steal: the pet's centre
+    /// (distance − 200) competes against the player's adjusted distance
+    /// while under 200 and `Collision.CanHit(position, 0, 0, centre, 0, 0)`;
+    /// the owner slot stays the target index, the hitbox and the stored
+    /// distance become the pet's (`NPCUtils.cs:92-98`), and
+    /// `ShouldFaceTarget` always faces a TankPet (`NPC.cs:78569-78571`).
+    /// `npcTypeNoAggro` gates the steal (`NPCUtils.cs:244`).
+    #[test]
+    fn c1080_the_tank_pet_steals_the_target() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let pet = crate::npc_target::TankPet {
+            index: 7,
+            x: 120.0,
+            y: 100.0,
+            width: 20,
+            height: 24,
+        };
+        // The bug centre is (115, 112). The player centre is (210, 121):
+        // distance 95.42; the pet centre is (130, 112): distance 15,
+        // adjusted −185, so the pet steals.
+        let mut p = cand(200.0, 100.0);
+        p.tank_pet = Some(pet);
+        let players = [p];
+        let neighbors: [BugNeighbor; 0] = [];
+        let mut rng = UnifiedRandom::new(111);
+        let mut n = bug(100.0, 100.0);
+        n.local_ai[1] = 60.0;
+        let mut env = Style111Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+        };
+        let _ = style111_step(&mut n, 578, &mut env);
+        assert_eq!(n.target, 0, "the owner player slot, not the projectile");
+        assert_eq!(n.target_rect, (120, 100, 20, 24), "the pet hitbox");
+        // The aim still reads the player (`GetTargetData` ignores the tank
+        // pet by default, `NPC.cs:6932-6942`).
+        assert_eq!(target_center(&n, &env), Vec2::new(210.0, 121.0));
+        // `npcTypeNoAggro` blocks the steal: the player hitbox stays.
+        let mut p = cand(200.0, 100.0);
+        p.npc_type_no_aggro = true;
+        p.tank_pet = Some(pet);
+        let players = [p];
+        let mut n = bug(100.0, 100.0);
+        n.local_ai[1] = 60.0;
+        let mut env = Style111Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+        };
+        let _ = style111_step(&mut n, 578, &mut env);
+        assert_eq!(n.target, 0);
+        assert_eq!(n.target_rect, (200, 100, 20, 42), "no steal when no-aggro");
     }
 
     /// `:66298-66319` — the separation: a same-type neighbour inside
@@ -939,6 +1091,55 @@ mod tests {
         let out = style111_step(&mut n, 578, &mut env);
         assert!(out.shot.is_none());
         assert_eq!(n.local_ai[0], 4.0, "no charge tick on the client");
+    }
+
+    /// `NPC.cs:67106` — the spark spin is `(Main.rand.NextFloat() *
+    /// ((float)Math.PI * 2f)).ToRotationVector2()`, and
+    /// `Utils.ToRotationVector2(this float f)` is
+    /// `new Vector2((float)Math.Cos(f), (float)Math.Sin(f))` — cos/sin in
+    /// double, cast to f32. Both perfect dusts are re-seeded with the
+    /// SAME spin; the second one is scaled ×1.5 and lands on the menu
+    /// sentinel slot (`DUST_SENTINEL`), which is where the test reads it.
+    #[test]
+    fn c1082_the_spark_spin_is_double_cos_sin() {
+        // Find a seed whose first two head draws hit Next(80) == 0; the
+        // stream before the spark gate is Next(15), Next(80).
+        let mut hit = None;
+        for seed in 0..10000i32 {
+            let mut oracle = UnifiedRandom::new(seed);
+            oracle.next_max(15);
+            if oracle.next_max(80) == 0 {
+                let a = oracle.next_float() * (std::f32::consts::PI * 2.0);
+                hit = Some((seed, a));
+                break;
+            }
+        }
+        let (seed, a) = hit.expect("no seed in 0..10000 hits Next(80) == 0");
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let players = [cand(100000.0, 100000.0)];
+        let neighbors: [BugNeighbor; 0] = [];
+        let mut rng = UnifiedRandom::new(seed);
+        let mut n = bug(100.0, 100.0);
+        n.local_ai[1] = 60.0;
+        let mut env = Style111Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+        };
+        let _ = style111_step(&mut n, 578, &mut env);
+        let want = Vec2::new(
+            ((a as f64).cos() as f32) * 1.5,
+            ((a as f64).sin() as f32) * 1.5,
+        );
+        let got = pool.slot(tr_core::particles::DUST_SENTINEL).velocity;
+        assert_eq!(got.x.to_bits(), want.x.to_bits(), "spin x @seed {seed}");
+        assert_eq!(got.y.to_bits(), want.y.to_bits(), "spin y @seed {seed}");
     }
 
     /// `:66368-66392` — the lift tail: the target above lifts -0.2
