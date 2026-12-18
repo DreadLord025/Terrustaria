@@ -338,11 +338,22 @@ fn write_world_flavour(w: &mut Writer, world: &World) {
     }
 }
 
-/// `SaveWorldFlags:1250-1251`: the creation time and the last-played time as
-/// `DateTime.ToBinary` longs.
+/// `SaveWorldFlags:1250-1251` / `:1267-1268`: the creation time and the
+/// last-played time as `DateTime.ToBinary` longs.
+///
+/// c3204 contract: C# writes `writer.Write(DateTime.UtcNow.ToBinary())` for
+/// LastPlayed at save time (`WorldFile.cs:1268`); the port keeps this writer a
+/// pure function of [`World`] for deterministic section bytes and requires
+/// every save entry point to stamp `world.last_played =
+/// crate::clock::utc_now_binary()` before `wld::to_bytes`/`wld::save` — the
+/// App saveglue (`app/saveglue.rs`), the `.trwld` rename re-save
+/// (`ui/save_list.rs`), world creation (`ui/world_creation.rs`) and the
+/// worldgen job (`app/worldgen_job.rs`) all do. The field is therefore the
+/// save-time `DateTime.UtcNow.ToBinary()` word, never a stale loaded stamp.
 fn write_times(w: &mut Writer, world: &World) {
     w.u64(world.creation_time as u64); // CreationTime (`DateTime.ToBinary`)
-    w.u64(world.last_played as u64); // LastPlayed (`DateTime.UtcNow.ToBinary`)
+    // LastPlayed (`DateTime.UtcNow.ToBinary`, pre-stamped by the save path).
+    w.u64(world.last_played as u64);
 }
 
 /// `SaveWorldFlags:1282-1298`: the boss flags. `downedBoss1/2/3` are the Eye,
@@ -1103,5 +1114,37 @@ mod tests {
             w.seed_text, "noSpiderCaves|pumpkinseason|bring a towel|x",
             "no noSpiderCaves token resolved"
         );
+    }
+
+    /// c3204 (a20-110) — `SaveWorldFlags` writes LastPlayed as
+    /// `DateTime.UtcNow.ToBinary()` at save time (`WorldFile.cs:1268`). The
+    /// section writer is pure over `World`, so the save-time clock is the
+    /// caller's pre-stamp (`crate::clock::utc_now_binary()`, the Utc
+    /// `ToBinary` bit set — `clock.rs:42-50`); this pins the time block layout
+    /// and the stamped-word round trip.
+    #[test]
+    fn c3204_last_played_writes_the_prestamped_utc_clock_contract() {
+        let mut world = World::new("Clock".into(), 8, 6);
+        world.creation_time = crate::clock::to_binary_utc(639_305_568_000_000_000);
+        world.last_played = crate::clock::utc_now_binary();
+        assert!(world.last_played > crate::clock::TICKS_AT_UNIX_EPOCH);
+        assert_ne!(
+            world.last_played & 0x4000_0000_0000_0000,
+            0,
+            "DateTime.UtcNow.ToBinary() carries the Utc kind bit (:1268)"
+        );
+        let mut w = crate::binio::Writer::new();
+        write_times(&mut w, &world);
+        let bytes = w.into_inner();
+        assert_eq!(bytes.len(), 16, "two ToBinary longs");
+        assert_eq!(&bytes[0..8], &(world.creation_time as u64).to_le_bytes());
+        assert_eq!(
+            &bytes[8..16],
+            &(world.last_played as u64).to_le_bytes(),
+            "the pre-stamped save-time clock is the LastPlayed word"
+        );
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        let back = parse(&buf).expect("parses");
+        assert_eq!(back.last_played, world.last_played);
     }
 }

@@ -16179,6 +16179,38 @@ mod tests {
         assert_eq!(d.item, Some(3537));
     }
 
+    /// c2998 (a15-033) — `WorldGen.Check2xX` (`WorldGen.cs:38418-38640`) reads
+    /// `frameX`/`frameY` from the LEFT-column anchor `Main.tile[num, j]`
+    /// (`:38424-38432` folds the trigger column into `num`; `:38462-38463`
+    /// reads the frame there) and the 105 statue drop uses those values
+    /// (`frameX / 36`, `frameY / 54 % 3`, `:38584-38588`). A right-column
+    /// trigger with a different frame must resolve from the left cell: anchor
+    /// frameX 72 (style 2) + frameY 108 (band 2) → `2 + 2 * 55 = 112`, not the
+    /// trigger cell's `18 / 36 = 0` → `110`.
+    #[test]
+    fn audit3_f619_c2998_check_2xx_uses_the_left_column_frame_for_the_drop() {
+        let mut w = object_world();
+        for l in 0..3i16 {
+            let fy = 108 + l * 18;
+            set_object_cell(&mut w, 10, 17 + i32::from(l), 105, 72, fy);
+            // The right column carries a mismatched frameX (18), which both
+            // breaks the integrity scan and would poison a trigger-cell read.
+            set_object_cell(&mut w, 11, 17 + i32::from(l), 105, 18, fy);
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan = check_object(&mut w, 11, 17, &mut rng(), false, &|_, _| false)
+            .expect("the mismatched statue breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!(d.tile_kind, 105);
+        assert_eq!(d.x, 10, "the drop origin is the folded left column (:38424-38432)");
+        assert_eq!(
+            d.style, 112,
+            "left-column frameX/36 + band*55 (:38462-38463, :38584-38588)"
+        );
+        assert_eq!(d.item, None, "105 resolves its item app-side (StatueStyleToItem)");
+    }
+
     /// c2995 / a15-031: the palm canopy roll is drawn inline from the active
     /// genRand stream (`WorldGen.cs:54939-54942`), not deferred app-side.
     #[test]
