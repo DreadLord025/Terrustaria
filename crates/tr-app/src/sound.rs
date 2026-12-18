@@ -5,15 +5,14 @@
 //! `decompiled/Terraria/Audio/LegacySoundPlayer.cs` line by line — the C# line
 //! numbers are quoted on every rule that is not self-evident.
 
-/// `LegacySoundPlayer.SoundAttenuationDistance`, set in the static constructor
-/// (`LegacySoundPlayer.cs:1466`).
+/// `LegacySoundPlayer.SoundAttenuationDistance` (`LegacySoundPlayer.cs:160`).
 pub const SOUND_ATTENUATION_DISTANCE: f32 = 2500.0;
 
 /// `Main.MaxWorldViewSize.X` (`Main.cs:758`/`:762`); the pan denominator is half of it
 /// (`LegacySoundPlayer.cs:395`).
 pub const MAX_WORLD_VIEW_WIDTH: f32 = 1920.0;
 
-/// `LegacySoundPlayer.DoesSoundScaleWithAmbientVolume` (`LegacySoundPlayer.cs:1440`).
+/// `LegacySoundPlayer.DoesSoundScaleWithAmbientVolume` (`LegacySoundPlayer.cs:1451`).
 ///
 /// These sounds are ambience (wind, rain, critters, thunder, …) and follow
 /// `Main.ambientVolume` instead of `Main.soundVolume`.
@@ -62,7 +61,7 @@ pub struct Listener {
 
 /// `Main.Ambience`'s per-loop tick (`Main.cs:13739-13782`) + the
 /// `LegacySoundPlayer` case-34/35 volume math (`:376-397` attenuation walk,
-/// `:419-422` ambient scaling, `:1249-1307` strength/50 × the 0.2/0.65
+/// `:419-422` ambient scaling, `:1256-1319` strength/50 × the 0.2/0.65
 /// multiplier × `(1 - shimmerAlpha)`).
 ///
 /// `strength <= 0` re-plays at the CAMERA CENTRE with strength 0 — the
@@ -130,7 +129,7 @@ pub fn liquid_ambience(
     };
     // `:419-422`: the ambience slider, QuietAmbientSounds and gameMenu.
     let atten = atten * ambient_volume * if quiet_or_menu { 0.0 } else { 1.0 };
-    // `:1251-1256` / `:1281-1286`: strength/50 clamped to 1, the per-channel
+    // `:1258-1265` / `:1290-1297`: strength/50 clamped to 1, the per-channel
     // multiplier, the shimmer mute.
     let strength_factor = (ps as f32 / 50.0).min(1.0);
     let volume = atten * strength_factor * mult * (1.0 - shimmer_alpha);
@@ -215,7 +214,7 @@ pub fn play_sound(
         return None;
     }
 
-    // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1411`).
+    // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1422`).
     volume *= volume_scale;
     if volume > 1.0 {
         volume = 1.0;
@@ -230,14 +229,17 @@ pub fn play_sound(
 /// `LegacySoundStyle.WithVolumePerceived` (`LegacySoundStyle.cs:70-75`): the
 /// style's stored volume becomes `volume ^ 1.6608999967575073` — the
 /// "perceived loudness" power the C# bakes into the three quiet styles
-/// (`SoundID.cs:1497`'s `Item113_Quiet` = `2/3`, `:1584`'s `MysticBloom` =
-/// `0.65`, `:1587`'s `ArcSurge` = `0.4`; S1-E-24).
+/// (`SoundID.cs:642`'s `Item113_Quiet` = `2/3`, `:816`'s `MysticBloom` =
+/// `0.65`, `:822`'s `ArcSurge` = `0.4`; S1-E-24).
 pub fn perceived_volume(volume: f32) -> f32 {
-    volume.powf(1.660_899_996_757_507_3)
+    // `float num = 1.6609f; float volume2 = (float)Math.Pow(volume, num);`
+    // (`LegacySoundStyle.cs:72-73`): both float32 operands widen to double for
+    // the pow and the result is cast once to float - not `f32::powf`.
+    (volume as f64).powf(1.660_899_996_757_507_3) as f32
 }
 
 /// The three `WithVolumePerceived` styles' baked volumes
-/// (`SoundID.cs:1497`/`:1584`/`:1587`) — the display table the styles read.
+/// (`SoundID.cs:642`/`:816`/`:822`) — the display table the styles read.
 pub fn perceived_volume_styles() -> Vec<(&'static str, f32, f32)> {
     vec![
         // (const name, the perceived argument, the baked style volume)
@@ -648,10 +650,10 @@ pub fn roar_case15(style: i32, slot_playing: bool) -> Option<(usize, f32)> {
 }
 
 /// One `LegacySoundPlayer.PlaySound` case-36 (the dash roar) play's
-/// decisions (`LegacySoundPlayer.cs:1309-1325`, S1-E-21 wave G): the
+/// decisions (`LegacySoundPlayer.cs:1320-1335`, S1-E-21 wave G): the
 /// Style IS the `SoundRoar` slot, `-1` maps to slot 0 with `Pitch += 0.6`
-/// (`:1312-1315`/`:1319-1322`). Unlike case 15 there is NO playing guard —
-/// the slot's instance is overwritten outright (`:1316`) — and NO
+/// (`:1323-1326`/`:1330-1333`). Unlike case 15 there is NO playing guard —
+/// the slot's instance is overwritten outright (`:1327`) — and NO
 /// `Main.rand` draw. Returns `(slot, pitch)`.
 pub fn roar_case36(style: i32) -> (usize, f32) {
     if style == -1 {
@@ -824,10 +826,30 @@ fn s1_e_24_the_worldgen_and_server_guards_mute_the_positioned_walk() {
 
 #[test]
 fn s1_e_24_the_perceived_volume_is_the_16609_power() {
-    // `Math.Pow(volume, 1.6608999967575073)` (`LegacySoundStyle.cs:75`).
+    // `Math.Pow(volume, 1.6608999967575073)` (`LegacySoundStyle.cs:72-73`).
     assert!((perceived_volume(2.0 / 3.0) - (2.0f32 / 3.0).powf(1.660_899_996_757_507_3)).abs() < 1e-7);
     assert!((perceived_volume(0.65) - 0.65f32.powf(1.660_899_996_757_507_3)).abs() < 1e-7);
     assert!((perceived_volume(0.4) - 0.4f32.powf(1.660_899_996_757_507_3)).abs() < 1e-7);
+    // C# `float num = 1.6609f; float volume2 = (float)Math.Pow(volume, num);`
+    // (`LegacySoundStyle.cs:72-73`): the two float32 operands widen to double
+    // and the pow result is cast once to float (c2316). These are the exact
+    // C# bits, not the f64 `**` operand the generator used before the fix.
+    assert_eq!(perceived_volume(2.0f32 / 3.0).to_bits(), 0x3f02_8c46);
+    assert_eq!(perceived_volume(0.65f32).to_bits(), 0x3efa_5825);
+    assert_eq!(perceived_volume(0.4f32).to_bits(), 0x3e5f_8b0d);
+    // `soundid.rs:272`/`:359`/`:362` bake the same three float32 volumes
+    // (`Item113_Quiet` and `MysticBloom` were 1 ULP off before c2316).
+    for (name, want) in [
+        ("Item113_Quiet", 0x3f02_8c46u32),
+        ("MysticBloom", 0x3efa_5825),
+        ("ArcSurge", 0x3e5f_8b0d),
+    ] {
+        let row = crate::soundid::SOUND_STYLES
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(row.volume.to_bits(), want, "{name}");
+    }
     // The styles table carries the three quiet styles with their baked volumes.
     for (name, arg, baked) in perceived_volume_styles() {
         assert!((baked - perceived_volume(arg)).abs() < 1e-7, "{name}");
@@ -841,7 +863,7 @@ fn s1_e_24_the_perceived_volume_is_the_16609_power() {
 
 /// `Main.cs:13748-13757`: a positive-strength tick plays case 34 at the
 /// triple with `(int)` truncation and the strength/50 × 0.2 math
-/// (`LegacySoundPlayer.cs:1251-1256`).
+/// (`LegacySoundPlayer.cs:1256-1265`).
 #[test]
 fn liquid_ambience_plays_the_triple_with_int_truncation() {
     // strength 25.9 → (int) 25 → 0.5; dist 1250 → atten 0.5;
@@ -890,7 +912,7 @@ fn liquid_ambience_out_of_range_leaves_the_loop_untouched() {
     assert!(liquid_ambience(50.0, 2499.0, 0.0, 0.2, (0.0, 0.0), 1.0, false, 0.0).is_some());
 }
 
-/// `LegacySoundPlayer.cs:419-422` + `:1256`: the ambient slider scales, the
+/// `LegacySoundPlayer.cs:419-422` + `:1265`/`:1297`: the ambient slider scales, the
 /// menu/quiet state zeroes, and `(1 - shimmerAlpha)` mutes the loops while
 /// the player is shimmering.
 #[test]
@@ -1161,7 +1183,7 @@ fn s1_e_21g_roar_case15_remaps_style4_and_guards_the_slot() {
 }
 
 /// S1-E-21g — case 36's Style-is-slot mapping
-/// (`LegacySoundPlayer.cs:1309-1325`): `-1` → slot 0 with `Pitch += 0.6`,
+/// (`LegacySoundPlayer.cs:1320-1335`): `-1` → slot 0 with `Pitch += 0.6`,
 /// any other Style keeps its slot at pitch 0; NO guard, NO draws.
 #[test]
 fn s1_e_21g_roar_case36_maps_the_dash_styles() {
@@ -1251,7 +1273,7 @@ fn s1_e_21f_splash_case19_guards_and_tweaks_per_style() {
     }
 }
 
-/// S1-E-21f — case 38 (`LegacySoundPlayer.cs:1337-1350`): the starGame
+/// S1-E-21f — case 38 (`LegacySoundPlayer.cs:1348-1361`): the starGame
 /// ×0.15 cut, then TWO draws in order — `Next(5)` slot, then
 /// `Next(-40, 41) * 0.002` pitch.
 #[test]
