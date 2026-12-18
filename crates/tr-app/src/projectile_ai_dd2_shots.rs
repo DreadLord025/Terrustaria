@@ -234,25 +234,28 @@ mod tests {
         p
     }
 
-    /// The rows carry the census slices (`Projectile.cs:7461-7473` /
-    /// `:7508-7520`).
+    /// The rows carry the census slices (`Projectile.cs:7505-7517` /
+    /// `:7552-7564`). F617 c1927: the 709 `melee = true` (`:7558`) is live
+    /// through `MONK_STAFF_T3_ALT_SHOT` (== 709) in `projectile/data.rs`'s
+    /// melee `matches!`, so the witness pins it; the stale 1.4.6.2 line
+    /// numbers of both rows are re-anchored here.
     #[test]
     fn w4_d80_the_dd2_shot_rows() {
         let d = proj_data(PHANTOM_PHOENIX).unwrap();
-        assert_eq!(d.ai_style, 1);
-        assert_eq!((d.w, d.h), (66.0, 66.0), "`:7463-7464`");
+        assert_eq!(d.ai_style, 1, "`:7509`");
+        assert_eq!((d.w, d.h), (66.0, 66.0), "`:7507-7508`");
         assert_eq!(d.time_left, 120, "`:7512`");
-        assert_eq!(d.penetrate, -1, "`:7471`");
-        assert!(d.uses_local_immunity, "`:7470`");
-        assert_eq!(d.local_hit_cooldown, 10, "`:7472`");
-        assert!(d.ranged, "`:7469`");
+        assert_eq!(d.penetrate, -1, "`:7515`");
+        assert!(d.uses_local_immunity, "`:7514`");
+        assert_eq!(d.local_hit_cooldown, 10, "`:7516`");
+        assert!(d.ranged, "`:7513`");
         let d = proj_data(SKY_DRAGONS_FURY_SHOT).unwrap();
-        assert_eq!(d.ai_style, 1);
-        assert_eq!((d.w, d.h), (12.0, 12.0), "`:7510-7511`");
-        assert_eq!(d.extra_updates, 1, "`:7517`");
-        assert!(d.melee, "`:7514`");
-        assert!(d.ignore_water, "`:7516`");
-        assert!((d.scale - 0.6).abs() < 1e-6, "`:7519`");
+        assert_eq!(d.ai_style, 1, "`:7556`");
+        assert_eq!((d.w, d.h), (12.0, 12.0), "`:7554-7555`");
+        assert_eq!(d.extra_updates, 1, "`:7561`");
+        assert!(d.melee, "`:7558`");
+        assert!(d.ignore_water, "`:7560`");
+        assert!((d.scale - 0.6).abs() < 1e-6, "`:7563`");
     }
 
     /// The 706 one-shot latch: the first tick queues the play

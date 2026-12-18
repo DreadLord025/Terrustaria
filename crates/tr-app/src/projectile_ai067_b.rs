@@ -56,8 +56,7 @@ use tr_core::loot::DropRng;
 use crate::player::Player;
 use crate::projectile::{
     BOULDER_PET, COMPANION_CUBE, CRIMSON_HEART, DIRTIEST_BLOCK, RAINBOW_BOULDER_PET, Projectile,
-    angle_lerp, angle_towards, csign, get_lerp_value, proj_frames, safe_normalize, solid_collision,
-    wrap_angle,
+    angle_lerp, angle_towards, csign, get_lerp_value, proj_frames, solid_collision, wrap_angle,
 };
 
 /// The pets' idle home spot (`Projectile.cs:50317-50337`): the 500 stands
@@ -263,7 +262,10 @@ impl Projectile {
                     if self.vel == Vec2::ZERO {
                         self.vel = Vec2::new(0.0, -1.0);
                     }
-                    self.vel = safe_normalize(self.vel) * num18;
+                    // `:50678` `velocity.SafeNormalize(Vector2.Zero) * num19`:
+                    // the exact XNA `Vector2.Normalize` sequence (f32 sum,
+                    // double `Math.Sqrt`, f32 reciprocal — F617 c1893).
+                    self.vel = crate::bow_launch::safe_normalize(self.vel, Vec2::ZERO) * num18;
                 }
             } else {
                 // `:50681-50733` — far: steer at the owner. The 1090's
@@ -271,7 +273,10 @@ impl Projectile {
                 // replaces the per-axis accel: TWO NextDouble draws
                 // (Utils.cs:1697-1700), the bounce particle skipped.
                 if self.kind == RAINBOW_BOULDER_PET {
-                    let aim = safe_normalize(spinninpoint) * num18;
+                    // `:50683-50684` `spinninpoint.Normalize() *
+                    // num19` — the exact XNA sequence (F617 c1893;
+                    // `num21 >= 60` keeps the vector non-zero here).
+                    let aim = crate::bow_launch::safe_normalize(spinninpoint, Vec2::ZERO) * num18;
                     let a = rng.next_double() * 0.5235987901687622
                         - rng.next_double() * 0.5235987901687622;
                     self.vel = crate::bow_launch::rotated_by(aim, a);
@@ -279,7 +284,7 @@ impl Projectile {
                         self.local_ai[0] = 1.0;
                     }
                 } else {
-                let aim = safe_normalize(spinninpoint) * num18;
+                let aim = crate::bow_launch::safe_normalize(spinninpoint, Vec2::ZERO) * num18;
                 if self.vel.x < aim.x {
                     self.vel.x += num17;
                     if self.vel.x < 0.0 {
@@ -1163,6 +1168,61 @@ mod s1_d_4b_12_tests {
         let _ = oracle.next_double();
         assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly two draws");
         assert_eq!(proj.local_ai[0], 1.0, "the bounce-particle latch");
+    }
+
+    /// F617 c1893 — the pet home steering uses XNA's exact
+    /// `Vector2.Normalize` sequence (`:50678` `SafeNormalize(Vector2.Zero)`,
+    /// `:50683-50684` `spinninpoint.Normalize() * num19`): f32 sum, double
+    /// `Math.Sqrt`, f32 reciprocal — not glam's f32 sqrt (`projectile::
+    /// safe_normalize`). Both arms pin the exact bits.
+    #[test]
+    fn f617_c1893_the_pet_steering_uses_the_exact_xna_normalize() {
+        let w = world();
+        let mut p = player(&w);
+        p.vx = 0.0;
+        p.vy = 0.0;
+        p.misc_counter = 1; // odd -> no shimmer draw
+        let (cx, cy) = p.center();
+        // Far arm: place the 32x32 pet so spinninpoint = (500, 137)
+        // (non-axis-aligned, num21 > 350 -> the 1090's RotatedByRandom arm).
+        let spin = Vec2::new(500.0, 137.0);
+        let mut proj = pet(
+            RAINBOW_BOULDER_PET,
+            32.0,
+            32.0,
+            Vec2::new(cx - spin.x - 16.0, cy - spin.y - 16.0),
+        );
+        proj.ai[0] = 1.0;
+        let mut rng = tr_core::UnifiedRandom::new(1090);
+        let mut oracle = tr_core::UnifiedRandom::new(1090);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None);
+        let a = oracle.next_double() * 0.5235987901687622
+            - oracle.next_double() * 0.5235987901687622;
+        let inv = 1.0 / ((spin.x * spin.x + spin.y * spin.y) as f64).sqrt() as f32;
+        let aim = Vec2::new(spin.x * inv, spin.y * inv) * 18.0;
+        let want = crate::bow_launch::rotated_by(aim, a);
+        assert_eq!(
+            (proj.vel.x.to_bits(), proj.vel.y.to_bits()),
+            (want.x.to_bits(), want.y.to_bits()),
+            "spinninpoint.Normalize() * 18 (:50683-50684)"
+        );
+        // Close arm: `velocity.SafeNormalize(Vector2.Zero) * num18` when the
+        // speed is below 18 (:50678); num18 = 18 (the 1090 floor).
+        let (cx, cy) = p.center();
+        let mut close = pet(RAINBOW_BOULDER_PET, 32.0, 32.0, Vec2::new(cx - 16.0, cy + 40.0));
+        close.ai[0] = 1.0;
+        close.vel = Vec2::new(3.0, 4.0); // length 5 < 18
+        let mut rng2 = tr_core::UnifiedRandom::new(7);
+        close.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng2, None);
+        let inv = 1.0 / ((3.0f32 * 3.0 + 4.0f32 * 4.0) as f64).sqrt() as f32;
+        assert_eq!(
+            (close.vel.x.to_bits(), close.vel.y.to_bits()),
+            (
+                (3.0f32 * inv * 18.0).to_bits(),
+                (4.0f32 * inv * 18.0).to_bits()
+            ),
+            "velocity.SafeNormalize(Vector2.Zero) * 18 (:50678)"
+        );
     }
 
     /// W4-d7 F3 — the Companion Cube's bite (`:50423-50427`): `Hurt(ByOther(6),
