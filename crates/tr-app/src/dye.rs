@@ -48,10 +48,14 @@ pub(crate) struct DyeEntry {
     pub(crate) color: [f32; 3],
     /// `UseSecondaryColor(r, g, b)`.
     pub(crate) secondary: [f32; 3],
-    /// `UseSaturation(s)` — recorded for fidelity; the port folds it away on
-    /// the CPU because it changes nothing: every binding either uses the 1.0
-    /// default or a color that is already fully saturated (pinned by
-    /// `tests::vanilla_dye_colors_are_saturated`).
+    /// `UseSaturation(s)` — recorded for fidelity. The C# setter stores it in
+    /// `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:172-176`) and the
+    /// HLSL pass consumes it (`DyeInitializer.cs:16-19`, `:29-41` 1.2/1.3,
+    /// `:52-79` 1.2/1.5). The port folds it away on the CPU — an UNVERIFIED
+    /// approximation (c0619): `lerp(gray, col, s)` with s > 1 is not the
+    /// identity even on saturated colors, and
+    /// `tests::vanilla_dye_colors_are_saturated` only checks the bindings'
+    /// input colors, not the fold's pixel equality.
     pub(crate) saturation: f32,
 }
 
@@ -883,7 +887,9 @@ static PARAMS: std::sync::OnceLock<Vec<DyeParamGpu>> = std::sync::OnceLock::new(
 
 /// The deduped parameter slots: index `i` is the per-instance dye value
 /// `i + 1` (0 stays "no dye"). Two bindings share a slot when their core and
-/// both colors agree after the saturation fold.
+/// both colors agree; the saturation is not carried in the GPU row yet — the
+/// documented unverified approximation (c0619; the `sprite.wgsl`/`DyeParam`
+/// follow-up would add `uSaturation`).
 fn build_params() -> Vec<DyeParamGpu> {
     let mut out: Vec<DyeParamGpu> = Vec::new();
     for e in registry() {
@@ -905,8 +911,11 @@ fn build_params() -> Vec<DyeParamGpu> {
     out
 }
 
-/// The entry's `UseColor` — the saturation folds away (a no-op on every
-/// vanilla color; pinned by `tests::vanilla_dye_colors_are_saturated`).
+/// The entry's `UseColor`. The saturation is DROPPED here: the port never
+/// sends C#'s `_uSaturation` to the GPU (`ArmorShaderData.cs:172-176` feeds
+/// the unavailable HLSL pass) — a documented unverified approximation
+/// (c0619). `vanilla_dye_colors_are_saturated` only checks the input colors'
+/// HSL saturation, not that `UseSaturation(1.2/1.3/1.5)` is the identity.
 fn dye_color(e: &DyeEntry) -> [f32; 4] {
     let [r, g, b] = e.color;
     [r, g, b, 1.0]
@@ -1023,11 +1032,14 @@ mod tests {
         );
     }
 
-    /// DW-1.3 (dirty): the saturation fold is a no-op on the whole registry —
-    /// for every binding either the color is already fully saturated or its
-    /// `UseSaturation` is the 1.0 default (the only S<1 colors are the brown
-    /// bright variants, bound with the default saturation), so the port can
-    /// drop the uniform without a pixel change.
+    /// DW-1.3 (dirty): registry sanity ONLY — every binding with a
+    /// non-default `UseSaturation` has HSL-saturated input colors (the only
+    /// S<1 colors are the brown bright variants, bound with the default
+    /// saturation). This does NOT prove the CPU saturation fold is a no-op:
+    /// C# `UseSaturation` (`ArmorShaderData.cs:172-176`) feeds the missing
+    /// HLSL pass, and `lerp(gray, col, 1.2/1.3/1.5)` is not the identity on
+    /// saturated colors (c0619). The port keeps the fold as a documented
+    /// unverified approximation until the shader receives `_uSaturation`.
     #[test]
     fn vanilla_dye_colors_are_saturated() {
         let saturated = |c: [f32; 3]| {
@@ -1057,6 +1069,25 @@ mod tests {
                 e.secondary
             );
         }
+    }
+
+    /// c0619: the raw `UseSaturation` values stay recorded verbatim for the
+    /// future GPU parameter (`DyeInitializer.cs:29` red 1.2, `:40` pink 1.3,
+    /// `:54-56` gradient 1.2/1.5; 3526 keeps `ArmorShaderData.cs:14`'s 1.0).
+    #[test]
+    fn saturation_values_are_recorded_for_the_gpu_follow_up() {
+        let sat = |item: u16| {
+            registry()
+                .iter()
+                .find(|e| e.item == item)
+                .unwrap()
+                .saturation
+        };
+        assert_eq!(sat(1007), 1.2);
+        assert_eq!(sat(1018), 1.3);
+        assert_eq!(sat(1031), 1.2);
+        assert_eq!(sat(1032), 1.5);
+        assert_eq!(sat(3526), 1.0);
     }
 
     /// The uniform table stays inside the buffer cap and keeps its contract:

@@ -11,19 +11,19 @@
 //! (W4-g34) — and from wave B's animator `drawdata_anim.rs` and wave C's
 //! cages/chests `drawdata_furniture.rs`):
 //!
-//! - `719` RainbowCloud      — `Main.GlobalTimeWrappedHourly` (TileDrawing.cs:4562-4570)
-//! - `579` RockGolemHead     — `Main.LocalPlayer.Center.X` (TileDrawing.cs:5104-5130)
+//! - `719` RainbowCloud      — `Main.GlobalTimeWrappedHourly` (TileDrawing.cs:4608-4616)
+//! - `579` RockGolemHead     — `Main.LocalPlayer.Center.X` (TileDrawing.cs:5189-5215)
 //! - `453` SillyBalloonTile / `456` PartyBundleOfBalloonTile —
-//!   `Main.tileFrameCounter` hard cycles (TileDrawing.cs:5412-5417)
-//! - `507|508` StarryGlassBlocks — `Main.tileFrameCounter` (TileDrawing.cs:6007-6013)
-//! - `541` EchoBlock         — `_shouldShowInvisibleBlocks` (TileDrawing.cs:6004-6006)
-//! - `485` AntlionLarva      — `Main.tileFrameCounter` (TileDrawing.cs:4727-4730)
-//! - `489` PinWheel          — `InAPlaceWithWind` + counter (TileDrawing.cs:4731-4741)
-//! - `490` WeatherVane       — wind + `Main.weatherVaneBobframe` (TileDrawing.cs:4742-4818)
-//! - `493` GolfCupFlag       — wind tiers + counter (TileDrawing.cs:5231-5257)
+//!   `Main.tileFrameCounter` hard cycles (TileDrawing.cs:5504-5524)
+//! - `507|508` StarryGlassBlocks — `Main.tileFrameCounter` (TileDrawing.cs:6117-6124)
+//! - `541` EchoBlock         — `_shouldShowInvisibleBlocks` (TileDrawing.cs:6114-6116)
+//! - `485` AntlionLarva      — `Main.tileFrameCounter` (TileDrawing.cs:4785-4796)
+//! - `489` PinWheel          — `InAPlaceWithWind` + counter (TileDrawing.cs:4797-4811)
+//! - `490` WeatherVane       — wind + `Main.weatherVaneBobframe` (TileDrawing.cs:4812-4891)
+//! - `493` GolfCupFlag       — wind tiers + counter (TileDrawing.cs:5316-5348)
 //! - `428` WeightedPressurePlate — `PressurePlateHelper.PressurePlatesPressed`
-//!   (TileDrawing.cs:5605-5611)
-//! - `455` PartyMonolith     — `BirthdayParty.PartyIsUp` (TileDrawing.cs:5397-5408)
+//!   (TileDrawing.cs:5713-5719)
+//! - `455` PartyMonolith     — `BirthdayParty.PartyIsUp` (TileDrawing.cs:5489-5500)
 //! - `349` MushroomStatue, `593|594` Volcanoes, `441|468` FakeContainers —
 //!   the `Animation.GetTemporaryFrame` probe (TileDrawing.cs:5423-5448,
 //!   5552-5595; Animation.cs:186-196). The probe reads the
@@ -48,7 +48,7 @@
 //!   `weather_vane_bobframe` as an input; WIRED since S1-G-1f — the
 //!   production caller (`render/tiles.rs::draw_tiles`) feeds the
 //!   `TileAnimator` state (`drawdata_anim.rs`), ticked by
-//!   `App::animate_tiles_phase` (`Main.cs:17150`).
+//!   `App::animate_tiles_phase` (`Main.cs:18796`).
 //! - `Animation.GetTemporaryFrame` reads `Animation._temporaryAnimations`
 //!   (Animation.cs:186-196). The registry itself is ported below as
 //!   [`TemporaryAnimations`] (`Animation.cs` `SetDefaults`/`NewTemporaryAnimation`/
@@ -78,19 +78,19 @@ use tr_core::world::World;
 /// wiring reference). `Default` is the neutral vanilla t=0 state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CaseInputs {
-    /// `Main.weatherVaneBobframe` (Main.cs:2237; fed from the wired
+    /// `Main.weatherVaneBobframe` (Main.cs:2419; fed from the wired
     /// `TileAnimator` since S1-G-1f).
     pub weather_vane_bobframe: i32,
     /// `Main.LocalPlayer.Center.X` (`player.x + width/2`); `None` = no
     /// local player (menu frames — the 579 deviation above).
     pub player_center_x: Option<f32>,
     /// `TileDrawing._shouldShowInvisibleBlocks`
-    /// (`Main.ShouldShowInvisibleBlocksAndWalls`, TileDrawing.cs:379).
+    /// (`Main.ShouldShowInvisibleBlocksAndWalls`, TileDrawing.cs:384).
     pub show_invisible_blocks: bool,
     /// `BirthdayParty.PartyIsUp` (BirthdayParty.cs:25-32).
     pub party_is_up: bool,
     /// `Main.GlobalTimeWrappedHourly` — `TotalGameTime.TotalSeconds % 3600`
-    /// (Main.cs:16836).
+    /// (Main.cs:17111).
     pub global_time_wrapped_hourly: f32,
 }
 
@@ -313,7 +313,7 @@ pub fn case_draw_data_with_temporary_animations(
     let mut data = base;
     match kind {
         // `case 719` — RainbowCloud: the 14-step clock cycle walks a 4x4
-        // block grid, 288 px columns / 270 px rows (TileDrawing.cs:4562-4570).
+        // block grid, 288 px columns / 270 px rows (TileDrawing.cs:4608-4616).
         // C# `addFrX/addFrY +=` on top of the `tileFrame * 38` default.
         719 => {
             let n24 = (x + y + (env.inputs.global_time_wrapped_hourly * 15.0) as i32) % 14;
@@ -323,11 +323,14 @@ pub fn case_draw_data_with_temporary_animations(
             data.add_fr_y = (data.add_fr_y as i32 + 270 * n26) as i16;
         }
         // `case 579` — RockGolemHead: 20x20, raised 2 px; the eye row flips
-        // to face the player (TileDrawing.cs:5104-5130).
+        // to face the player (TileDrawing.cs:5189-5215: `tileWidth = 20;
+        // tileHeight = 20; tileTop -= 2`). `top = -2` re-states the C#
+        // `tileTop -= 2` as its absolute 0 - 2 result so the later static
+        // `drawdata.rs` 579 arm does not subtract 2 twice (c2975, cross-file).
         579 => {
             data.width = 20;
             data.height = 20;
-            data.top -= 2;
+            data.top = -2;
             let flag2 = env
                 .inputs
                 .player_center_x
@@ -339,34 +342,34 @@ pub fn case_draw_data_with_temporary_animations(
             }
         }
         // `case 453` — SillyBalloonTile: 3-row hard cycle off the counter
-        // plus the cell's sheet-relative position (TileDrawing.cs:5412-5414).
+        // plus the cell's sheet-relative position (TileDrawing.cs:5504-5513).
         453 => {
             data.add_fr_y = ((counter / 20 + (y - fy / 18 + x)) % 3 * 54) as i16;
         }
         // `case 456` — PartyBundleOfBalloonTile: 4-row cycle, both axes
-        // sheet-relative (TileDrawing.cs:5415-5417).
+        // sheet-relative (TileDrawing.cs:5514-5524).
         456 => {
             data.add_fr_y = ((counter / 20 + (y - fy / 18 + (x - fx / 18))) % 4 * 54) as i16;
         }
         // `case 507 / 508` — StarryGlassBlocks: the 8-step twinkle band,
-        // `num = 20` (TileDrawing.cs:6007-6013).
+        // `num = 20` (TileDrawing.cs:6117-6124).
         507 | 508 => {
             let num = 20;
             data.add_fr_y = (90 * ((counter + x * 11 + y * 27) % (num * 8) / num)) as i16;
         }
         // `case 541` — EchoBlock: the hidden row unless invisible blocks
-        // are shown (TileDrawing.cs:6004-6006).
+        // are shown (TileDrawing.cs:6114-6116).
         541 => {
             data.add_fr_y = if !env.inputs.show_invisible_blocks { 90 } else { 0 };
         }
         // `case 485` — AntlionLarva: top 2 (static arm), the 4-row cycle
-        // (TileDrawing.cs:4727-4730).
+        // (TileDrawing.cs:4785-4796).
         485 => {
             data.top = 2;
             data.add_fr_y = ((counter / 5 + (y - fy / 18 + (x - fx / 18))) % 4 * 36) as i16;
         }
         // `case 489` — PinWheel: top 2; spins only in a wind-blown place
-        // (TileDrawing.cs:4731-4741). Outside wind the C# leaves addFrY at
+        // (TileDrawing.cs:4797-4811). Outside wind the C# leaves addFrY at
         // the `tileFrame * 38` default — `base` already carries it.
         489 => {
             data.top = 2;
@@ -377,7 +380,7 @@ pub fn case_draw_data_with_temporary_animations(
             }
         }
         // `case 490` — WeatherVane: top 2; the bob table by wind strength
-        // (TileDrawing.cs:4742-4818). `num12 = flag ? tileFrame : 0`, the
+        // (TileDrawing.cs:4812-4891). `num12 = flag ? tileFrame : 0`, the
         // bob adds, negative wraps +12, `% 12 * 36`.
         490 => {
             data.top = 2;
@@ -388,7 +391,7 @@ pub fn case_draw_data_with_temporary_animations(
             let mut n13 = 0;
             if flag {
                 // The two `Main.weatherVaneBobframe` switch tables
-                // (:4752-4778 strong wind, :4782-4808 calm); a bobframe
+                // (:4824-4850 strong wind, :4854-4880 calm); a bobframe
                 // outside 0..=7 matches no arm (n13 stays 0).
                 let strong = env.wind.speed_current.abs() > 0.5;
                 n13 = match env.inputs.weather_vane_bobframe {
@@ -435,7 +438,7 @@ pub fn case_draw_data_with_temporary_animations(
         }
         // `case 493` — GolfCupFlag: the flag waves only on frame row 0 and
         // only in wind; two speed tiers, direction picks the row side
-        // (TileDrawing.cs:5231-5257). Below 0.1 wind the C# leaves addFrY
+        // (TileDrawing.cs:5316-5348). Below 0.1 wind the C# leaves addFrY
         // at the default — `base` carries it.
         493 => {
             if fy == 0 {
@@ -444,7 +447,7 @@ pub fn case_draw_data_with_temporary_animations(
                 let n6 = y - fy / 18;
                 let n7 = x - fx / 18;
                 // C# probes `InAPlaceWithWind(x, num6, 1, 1)` — the RAW x,
-                // not num7 (:5238).
+                // not num7 (:5323).
                 if !env.wind.in_a_place_with_wind(env.world, x, n6, 1, 1) {
                     n5 = 0.0;
                 }
@@ -469,14 +472,14 @@ pub fn case_draw_data_with_temporary_animations(
             data.top = 2;
         }
         // `case 428` — WeightedPressurePlate: top += 4 is the static arm's;
-        // a pressed plate shifts one 18 px column (TileDrawing.cs:5605-5611).
+        // a pressed plate shifts one 18 px column (TileDrawing.cs:5713-5719).
         428 => {
             if env.wiring.plate_is_pressed(x, y) {
                 data.add_fr_x += 18;
             }
         }
         // `case 455` — PartyMonolith: the extra row only while the party is
-        // up (TileDrawing.cs:5397-5408).
+        // up (TileDrawing.cs:5489-5500).
         455 => {
             data.top = 2;
             let mut n31 = 1 + tile_frame;
@@ -503,7 +506,7 @@ pub fn case_draw_data_with_temporary_animations(
         // `tileFrameY` rewrite (`TileDrawing.cs:5434-5448`) probes
         // `(x - tileFrameX % 36 / 18, y - tileFrameY % 38 / 18)` and writes
         // `tileFrameY = 38 * frameData + tileFrameY % 38`. Slice A still owns
-        // these ids' SECOND-switch glow rows (:6294-6311).
+        // these ids' SECOND-switch glow rows (:6417-6434).
         441 | 468 => {
             let num59 = fx % 36;
             let num60 = fy % 38;
@@ -688,7 +691,7 @@ mod tests {
 
     #[test]
     fn case_719_rainbow_cloud_clock_grid() {
-        // TileDrawing.cs:4562-4570: n24 = (x + y + (int)(time*15)) % 14.
+        // TileDrawing.cs:4608-4616: n24 = (x + y + (int)(time*15)) % 14.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -714,7 +717,8 @@ mod tests {
 
     #[test]
     fn case_579_golem_head_faces_the_player() {
-        // TileDrawing.cs:5104-5130: flag2 = (x*16+8) > Center.X.
+        // TileDrawing.cs:5189-5215: flag2 = (x*16+8) > Center.X; tileTop =
+        // default 0 - 2 = -2, width/height 20.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -739,7 +743,7 @@ mod tests {
 
     #[test]
     fn cases_453_456_balloon_counter_cycles() {
-        // TileDrawing.cs:5412-5417.
+        // TileDrawing.cs:5504-5524.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -755,7 +759,7 @@ mod tests {
 
     #[test]
     fn cases_507_508_starry_glass_twinkle() {
-        // TileDrawing.cs:6007-6013: 90 * ((counter + x*11 + y*27) % 160 / 20).
+        // TileDrawing.cs:6117-6124: 90 * ((counter + x*11 + y*27) % 160 / 20).
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -773,7 +777,7 @@ mod tests {
 
     #[test]
     fn case_541_echo_block_invisible_row() {
-        // TileDrawing.cs:6004-6006.
+        // TileDrawing.cs:6114-6116.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -787,7 +791,7 @@ mod tests {
 
     #[test]
     fn case_485_antlion_larva_cycle() {
-        // TileDrawing.cs:4727-4730: (counter/5 + (y - fy/18 + (x - fx/18))) % 4 * 36.
+        // TileDrawing.cs:4785-4796: (counter/5 + (y - fy/18 + (x - fx/18))) % 4 * 36.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -800,7 +804,7 @@ mod tests {
 
     #[test]
     fn case_489_pinwheel_needs_wind_place() {
-        // TileDrawing.cs:4731-4741.
+        // TileDrawing.cs:4797-4811.
         let mut w = world();
         let mut wind = wind();
         let wiring = Wiring::new();
@@ -822,7 +826,7 @@ mod tests {
 
     #[test]
     fn case_490_weather_vane_bob_tables() {
-        // TileDrawing.cs:4742-4818.
+        // TileDrawing.cs:4812-4891.
         let w = world();
         let mut wind = wind();
         let wiring = Wiring::new();
@@ -855,7 +859,7 @@ mod tests {
 
     #[test]
     fn case_493_golf_flag_wind_tiers() {
-        // TileDrawing.cs:5231-5257.
+        // TileDrawing.cs:5316-5348.
         let w = world();
         let mut wind = wind();
         let wiring = Wiring::new();
@@ -888,7 +892,7 @@ mod tests {
 
     #[test]
     fn case_428_pressed_plate_shifts_a_column() {
-        // TileDrawing.cs:5605-5611.
+        // TileDrawing.cs:5713-5719.
         let mut w = world();
         let wind = wind();
         let mut wiring = Wiring::new();
@@ -906,7 +910,7 @@ mod tests {
 
     #[test]
     fn case_455_party_monolith_row() {
-        // TileDrawing.cs:5397-5408.
+        // TileDrawing.cs:5489-5500.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
