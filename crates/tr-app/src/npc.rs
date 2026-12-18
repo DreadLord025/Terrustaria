@@ -9506,10 +9506,12 @@ impl Npc {
         // resolves against the live world (`NPC.cs:72807-72815`); every
         // other kind rides the world-free hook unchanged.
         // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns
-        // (IceBat/Lavabat; a no-op for every other kind) ride the same
-        // `UpdateNPCs` stream and pool as the frame machine. This is the
-        // LIVE tail; `find_frame_dust` is the separate (style-75) seam.
+        // (IceBat/Lavabat; a no-op for every other kind) and the Meteor
+        // Head's case-23 dust (`:74955-74961`) ride the same `UpdateNPCs`
+        // stream and pool as the frame machine. This is the LIVE tail;
+        // `find_frame_dust` is the separate (style-75) seam.
         self.find_frame_bat_dust(rng, dust, dust_ctx, world);
+        self.find_frame_meteor_dust(rng, dust, dust_ctx, world);
         let prev_frame = self.frame;
         self.find_frame_world_player(world, player, rng);
         // F204 c0888 — `NPC.cs:68794-68846`: the DD2 Kobold Flyers' FindFrame
@@ -9608,6 +9610,46 @@ impl Npc {
             d.velocity *= 0.2;
             d.no_light = true;
         }
+    }
+
+    /// `FindFrame`'s case-23 dust (`NPC.cs:74955-74961`) for the Meteor Head
+    /// (23): one type-6 dust every tick at `position - velocity` over the
+    /// `width x height` box, initial velocity `(vx*0.2, vy*0.2)`, alpha 100,
+    /// scale 2, then `noGravity = true` and the dust's velocity scaled by
+    /// 0.3 (the C# scales the DUST's velocity, not the NPC's). Runs BEFORE
+    /// the frame machine (the C# order, inside case 23's top) on the caller's
+    /// `UpdateNPCs` stream/pool. A no-op for every other kind; the
+    /// `Dust.NewDust` internals (incl. the type-6 tweak at `Dust.cs:216`) ride
+    /// [`tr_core::particles::DustPool::new_dust`] verbatim.
+    fn find_frame_meteor_dust(
+        &self,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        world: &World,
+    ) {
+        if self.kind != NpcKind::MeteorHead {
+            return;
+        }
+        let (w, h) = self.size();
+        let idx = dust.new_dust(
+            rng,
+            dust_ctx,
+            world,
+            Vec2::new(self.x - self.vx, self.y - self.vy),
+            w as i32,
+            h as i32,
+            6,
+            self.vx * 0.2,
+            self.vy * 0.2,
+            100,
+            tr_core::particles::Color::default(),
+            2.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        // `Main.dust[num142].velocity.X *= 0.3f; ... .Y *= 0.3f;`.
+        d.velocity *= 0.3;
     }
 
     /// `FindFrame`'s case 574/575 dust block (`NPC.cs:68794-68846`) for the
@@ -9740,6 +9782,9 @@ impl Npc {
         // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns,
         // before the frame machine (which draws nothing for these kinds).
         self.find_frame_bat_dust(rng, dust, dust_ctx, world);
+        // `NPC.cs:74955-74961` — the Meteor Head's case-23 dust, before the
+        // counter advance (a no-op for every other kind).
+        self.find_frame_meteor_dust(rng, dust, dust_ctx, world);
         let prev_frame = self.frame;
         self.find_frame_with_rng(rng);
         self.find_frame_kobold_flyer_dust(world, rng, dust, dust_ctx, prev_frame);
@@ -17121,7 +17166,7 @@ impl Npc {
                 self.update_dd2_skeleton(world, player, rng, dust, dust_ctx, g)
             }
             // The Dark Mage: aiStyle 109's cast machine.
-            NpcKind::DD2DarkMage => self.update_dark_mage(world, player, rng),
+            NpcKind::DD2DarkMage => self.update_dark_mage(world, player, rng, dust, dust_ctx),
             // Betsy: aiStyle 110's phase machine.
             NpcKind::DD2Betsy => self.update_betsy(world, player, rng),
             // The WitherBeast: aiStyle 107's aura/self-heal machine.
@@ -17144,7 +17189,7 @@ impl Npc {
                 };
                 self.update_diving_flyer(world, player, rng, g)
             }
-            NpcKind::DD2DarkMageT3 => self.update_dark_mage(world, player, rng),
+            NpcKind::DD2DarkMageT3 => self.update_dark_mage(world, player, rng, dust, dust_ctx),
             NpcKind::DD2WitherBeastT3 => self.update_wither_beast_t3(world, player, rng),
             NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => self.update_drakin(world, player, rng),
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => {
@@ -20508,7 +20553,11 @@ impl Npc {
             // Case 49 — Cave Bat (`AI_014_Bats`): the plain flap over the
             // 5-frame strip (`Main.npcFrameCount[49] = 5`, `Main.cs:67082`).
             // The hovers: the plain flap cycles (`Main.npcFrameCount[6] = 2`,
-            // `[23] = 2`, `Main.cs:67082`).
+            // `[23] = 2`, `Main.cs:67082`). The Meteor Head's case-23 dust
+            // (`NPC.cs:74955-74961`, one type-6 at `position - velocity` with
+            // velocity*0.2, noGravity, scale 2, then dust velocity *= 0.3)
+            // runs BEFORE this counter advance — it rides the dust seam
+            // (`find_frame_meteor_dust`), like the bat group's dust.
             NpcKind::EaterOfSouls | NpcKind::MeteorHead => {
                 self.frame_counter += 1.0;
                 if self.frame_counter >= 8.0 {
@@ -21014,15 +21063,18 @@ impl Npc {
                 self.frame = row;
             }
             NpcKind::SkeletronPrime => {
-                // `case 127` (`NPC.cs:74498-74538`): the head's 6-row strip
+                // `case 127` (`NPC.cs:75446-75486`): the head's 6-row strip
                 // (`Main.npcFrameCount[127]` = 6, `Main.cs:67082` — the v1's
                 // comment claimed 1 and left the arm empty, so the sheet
                 // pinned its 0th row forever). The hover phase (`ai[1] == 0`)
                 // alternates rows 0 and 1 every 12 ticks; every other phase
-                // holds the wide row 2. The Mech-Queen variant
-                // (`ai[3] != 0` — `NPC.cs:27630-27633`'s registration, the
-                // port never sets it yet) alternates rows 3/4 and pins 5.
-                let mech_queen = self.ai[3] != 0.0;
+                // holds the wide row 2. The Mech-Queen variant keys on the
+                // global `IsMechQueenUp` (`NPC.cs:6899-6914` — the `mechQueen`
+                // slot points at an active 127), NEVER on `ai[3]` (which holds
+                // the slot index and is 0.0 for slot 0); the port's
+                // `mech_queen_latch` carries that latch (a04-s092-1) and
+                // alternates rows 3/4, pinning 5 on the non-hover phases.
+                let mech_queen = self.mech_queen_latch;
                 if self.ai[1] == 0.0 {
                     self.frame_counter += 1.0;
                     if self.frame_counter >= 12.0 {
@@ -24782,9 +24834,13 @@ impl Npc {
                 | NpcKind::LightMummy
                 | NpcKind::WalkingAntlion
         );
+        // `Main.IsItDay()` (`Main.cs:64539-64546`) is always false under
+        // `remixWorld` — the REMIX conjunct matches the shared helper
+        // (`npc_ai::fighters_not_discouraged`, `npc_ai.rs:521`).
+        let is_it_day = world.day_time && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
         let discouraged = !desert_fighter
             && !world.eclipse
-            && world.day_time
+            && is_it_day
             && !self.spawned_from_statue
             && !((self.y as f64) > world.world_surface * 16.0)
             && !self.target_zone_graveyard;
@@ -24825,14 +24881,15 @@ impl Npc {
             //
             // `:57377-57380` — the daytime flee-despawn gate:
             // `IsItDay() && position.Y / 16 < worldSurface && type != 624
-            // && type != 631` → `EncourageDespawn(10)`. The zombie family is
+            // && type != 631` → `EncourageDespawn(10)` (and `IsItDay()` is
+            // false on remixWorld, `Main.cs:64539-64546`). The zombie family is
             // never 624/631. NOTE the boundary is `<` on the TILE coordinate
             // (`position.Y / 16`), distinct from the chase gate's `>` on
             // pixels (`:60302`). This REPLACES the port's invented daylight
             // "burn" (`hp -= 6`/sec) — the C# has no such damage; the zombie
             // leaves via the 10-tick `timeLeft` window (`:7249-7256`,
             // `:77986-77996`), which `world_sim/npcs.rs` ticks and culls.
-            if world.day_time && (self.y as f64 / 16.0) < world.world_surface {
+            if is_it_day && (self.y as f64 / 16.0) < world.world_surface {
                 self.encourage_despawn(10);
             }
             // `:57381-57397` — the wander-flip: grounded and stopped, the
@@ -26325,11 +26382,16 @@ impl Npc {
             if num9 != self.scale || flag {
                 // `:43378-43379` — `(int)(98f * scale)` / `(int)(92f * scale)`:
                 // the C# truncates the box to whole pixels (K-4 int class).
-                let new_w = (98.0 * num9) as i32 as f32;
-                let new_h = (92.0 * num9) as i32 as f32;
-                // The C#'s recentre (`:43375-43381`): the bottom-centre stays
-                // put (`position += (width/2, height)` then `-= (new/2, new)`).
-                self.x += w * 0.5 - new_w * 0.5;
+                let new_w_i = (98.0 * num9) as i32;
+                let new_h_i = (92.0 * num9) as i32;
+                let new_w = new_w_i as f32;
+                let new_h = new_h_i as f32;
+                // The C#'s recentre (`:43869-43875`): the bottom-centre stays
+                // put (`position += (width/2, height)` then `-= (new/2, new)`),
+                // and `width / 2` is INTEGER division — the X delta is
+                // `floor(width/2) - floor(newWidth/2)` (0.5 px drift on
+                // mixed-parity boxes if done in f32).
+                self.x += ((w as i32) / 2) as f32 - (new_w_i / 2) as f32;
                 self.y += h - new_h;
                 self.scale = num9;
                 self.size_override = Some((new_w, new_h));
@@ -29403,9 +29465,17 @@ impl Npc {
     /// scan and `TargetClosestOldOnesInvasion`'s `OnlyCrystal` filter need
     /// the NPC list this method cannot see — the player arm is modelled.
     /// `GetAttackDamage_ScaledByDifficulty` runs classic. The tracked sounds
-    /// (portal spawn, summon, heal) and the portal dust ride the audio/dust
-    /// passes.
-    fn update_dark_mage(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// (portal spawn, summon, heal) ride the audio pass; the portal
+    /// materialize dust (type 27) is emitted here on the `UpdateNPCs` stream
+    /// (`:66801-66819`).
+    fn update_dark_mage(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // The type-564/565 variant block (`:65813-65827`).
         self.rotation = self.vx * 0.04;
         self.sprite_dir = if self.facing > 0 { 1 } else { -1 };
@@ -29478,25 +29548,36 @@ impl Npc {
             if self.ai[1] == 1.0 && matches!(self.ai[0], 40.0 | 48.0 | 56.0) {
                 let tx = ((cx + self.facing as f32 * 240.0) / TILE_PX) as i32;
                 let ty = (cy / TILE_PX) as i32;
-                for i in 0..50 {
-                    let y = ty + i;
-                    // `Conditions.IsSolid`'s `WorldGen.InWorld(x, y, 10)`.
-                    if y >= world.height - 10 {
-                        break;
-                    }
-                    let solid = world
-                        .tile(tx, y)
-                        .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
-                    if solid {
-                        self.wants_hostile_shot.push((
-                            674u16,
-                            tx as f32 * TILE_PX + 8.0,
-                            y as f32 * TILE_PX,
-                            0.0,
-                            0.0,
-                            0,
-                        ));
-                        break;
+                // `Conditions.IsSolid` (`Conditions.cs:84-96` — `:66719`,
+                // `:66721`) requires `WorldGen.InWorld(x, y, 10)`
+                // (`WorldGen.cs:9640-9647`): x in [10, maxTilesX-10) and
+                // y in [10, maxTilesY-10). `Searches.Down(50)`
+                // (`Searches.cs:60-69`) walks the whole 50-tile column, so an
+                // x outside the band finds nothing at all and a start above
+                // row 10 skips the top rows before testing.
+                if tx >= 10 && tx < world.width - 10 {
+                    for i in 0..50 {
+                        let y = ty + i;
+                        if y < 10 {
+                            continue;
+                        }
+                        if y >= world.height - 10 {
+                            break;
+                        }
+                        let solid = world
+                            .tile(tx, y)
+                            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+                        if solid {
+                            self.wants_hostile_shot.push((
+                                674u16,
+                                tx as f32 * TILE_PX + 8.0,
+                                y as f32 * TILE_PX,
+                                0.0,
+                                0.0,
+                                0,
+                            ));
+                            break;
+                        }
                     }
                 }
             }
@@ -29545,6 +29626,41 @@ impl Npc {
         if self.caster_counter < 60 {
             self.caster_counter += 1;
             self.alpha = self.alpha.saturating_sub(5);
+            // `:66801-66819` — the materialize dust: `num15 = (int)localAI[3]
+            // / 10` rolls of `Main.rand.Next(5)` per tick (types 564/565 never
+            // take the 576/577 `maxValue = 1` row), each hit spawning a
+            // type-27 `Dust.NewDustDirect(position, width, height, 27,
+            // velocity.X * 1f, 0f, 100)` and then `scale = 0.55`,
+            // `fadeIn = 0.7`, `velocity *= 0.1f * num16`
+            // (`num16 = Size.Length() / 2f / 20f`) and `velocity += velocity`.
+            let num15 = self.caster_counter / 10;
+            // `Size.Length()` = `(float)Math.Sqrt(X * X + Y * Y)`: the f32
+            // product, the f64 square root, then the f32 cast.
+            let len = ((w * w + h * h) as f64).sqrt() as f32;
+            let num16 = (len / 2.0) / 20.0;
+            for _ in 0..num15 {
+                if rng.next_max(5) == 0 {
+                    let idx = dust.new_dust_direct(
+                        rng,
+                        dust_ctx,
+                        world,
+                        Vec2::new(self.x, self.y),
+                        w as i32,
+                        h as i32,
+                        27,
+                        self.vx,
+                        0.0,
+                        100,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let d = dust.slot_mut(idx);
+                    d.scale = 0.55;
+                    d.fade_in = 0.7;
+                    d.velocity *= 0.1 * num16;
+                    d.velocity += Vec2::new(self.vx, self.vy);
+                }
+            }
         }
         // `:65964-65967` — the C# zeroes `localAI[2]` again on `justHit`; the
         // type-564/565 block above already zeroes it every tick, so the
@@ -29742,7 +29858,6 @@ impl Npc {
         } else {
             self.y = ny;
         }
-        let _ = rng;
     }
 
     /// `AI_110_Betsy` (`NPC.cs:61850-62150`) — the Old One's Army's
@@ -51556,9 +51671,10 @@ mod tests {
 
     #[test]
     fn the_prime_head_cycles_its_rows_and_the_phase_pins_the_wide_row() {
-        // `case 127` (`NPC.cs:74498-74538`): the hover alternates rows 0/1
+        // `case 127` (`NPC.cs:75446-75486`): the hover alternates rows 0/1
         // every 12 ticks, the enraged/day phases hold the wide row 2, and
-        // the Mech-Queen variant (`ai[3] != 0`) alternates 3/4 and pins 5.
+        // the Mech-Queen variant (`IsMechQueenUp`, `NPC.cs:6899-6914` — the
+        // port's `mech_queen_latch`, not `ai[3]`) alternates 3/4 and pins 5.
         let mut h = bare(NpcKind::SkeletronPrime);
         h.ai[1] = 0.0;
         for _ in 0..11 {
@@ -51580,9 +51696,11 @@ mod tests {
             h.find_frame();
             assert_eq!(h.frame, 2, "and resets the counter");
         }
-        // The Mech-Queen rows.
+        // The Mech-Queen rows (`IsMechQueenUp` = `mech_queen_latch`; `ai[3]`
+        // alone must NOT select them: slot 0 stores ai[3] = 0.0).
         h.ai[1] = 0.0;
-        h.ai[3] = 1.0;
+        h.ai[3] = 0.0;
+        h.mech_queen_latch = true;
         h.frame = 3;
         for _ in 0..12 {
             h.find_frame();
@@ -51595,6 +51713,13 @@ mod tests {
         h.ai[1] = 1.0;
         h.find_frame();
         assert_eq!(h.frame, 5, "the queen's phase pin is row 5");
+        // A non-queen head holding ai[3] != 0 keeps the plain rows.
+        let mut n = bare(NpcKind::SkeletronPrime);
+        n.mech_queen_latch = false;
+        n.ai[3] = 7.0;
+        n.ai[1] = 1.0;
+        n.find_frame();
+        assert_eq!(n.frame, 2, "ai[3] != 0 without the latch is not queen-up");
     }
 
     #[test]
@@ -53594,7 +53719,7 @@ mod dark_mage_tests {
         let player = Player::spawn(&w);
         let mut mage = Npc::new(NpcKind::DD2DarkMage, 64.0, 64.0, 0, 0.0);
         mage.ai[0] = -1.0;
-        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         assert_eq!(mage.ai[0], 0.0);
         // `localAI[3] == 0` sets alpha = 255, then the same tick's
         // fade (`localAI[3] < 60`) takes 5 off it.
@@ -53602,7 +53727,7 @@ mod dark_mage_tests {
         assert_eq!(mage.alpha, 250);
         // After 60 ticks the fade stops at zero, fully visible.
         for _ in 0..59 {
-            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         }
         assert_eq!(mage.caster_counter, 60);
         assert_eq!(mage.alpha, 0);
@@ -53622,7 +53747,7 @@ mod dark_mage_tests {
         mage.ai[1] = 0.0;
         mage.vx = 10.0;
         mage.vy = 10.0;
-        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         // The cast arm also closes `ai[0]` to zero and rolls `ai[1]` on.
         assert_eq!(mage.ai[0], -20.0, "the `prior == 0` short rest");
         assert_eq!(mage.ai[1], 1.0);
@@ -53642,7 +53767,7 @@ mod dark_mage_tests {
         mage.caster_counter = 60;
         mage.ai[0] = -300.0;
         for _ in 0..20 {
-            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         }
         assert!((mage.vy - 0.22).abs() < 1e-6, "{}", mage.vy);
         assert!(mage.y > 600.0, "the fall carried: {}", mage.y);
@@ -53660,7 +53785,7 @@ mod dark_mage_tests {
         mage.ai[0] = -300.0;
         for _ in 0..20 {
             mage.facing = 1;
-            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+            mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         }
         assert!((mage.vx - 0.5).abs() < 1e-6, "{}", mage.vx);
     }
@@ -53677,7 +53802,7 @@ mod dark_mage_tests {
         mage.caster_counter = 60;
         mage.ai[0] = 33.0;
         mage.ai[1] = 0.0;
-        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         // `ai[0]` decremented to the 32 window inside the same tick.
         let shot = mage
             .wants_hostile_shot
@@ -53704,11 +53829,11 @@ mod dark_mage_tests {
         mage.caster_counter = 60;
         mage.ai[0] = 0.0;
         mage.ai[1] = 0.0;
-        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         assert_eq!(mage.ai[0], 0.0, "the far shadowflame round never armed");
         // Inside the reach with a clear line: it arms the 97 window.
         player.x = 900.0;
-        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0));
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         assert_eq!(mage.ai[0], 97.0, "the in-reach round armed");
     }
 }
@@ -70486,5 +70611,297 @@ mod f617_tests {
         assert_eq!(c.wants_item_drop.len(), 1);
         assert_eq!(c.wants_item_drop[0].item_type, 5663);
         assert!(c.wants_ai_light.is_empty(), "695 emits no light (:43503)");
+    }
+}
+
+#[cfg(test)]
+mod f334_tests {
+    //! AUDIT 3 F334 — the 6 LOW clusters of `crates/tr-app/src/npc.rs`
+    //! (C# 1.4.6.2 citations on each fix).
+    use super::*;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    fn dust_world() -> World {
+        let mut w = World::new("f334".into(), 300, 200);
+        w.day_time = false;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// c0895 — `NPC.cs:74955-74961`: case 23 (Meteor Head) spawns Dust 6
+    /// every tick BEFORE the frameCounter advance: at `position - velocity`,
+    /// box `width x height`, velocity `(vx*0.2, vy*0.2)`, alpha 100, scale 2,
+    /// `noGravity = true`, then the dust's velocity `*= 0.3f`.
+    #[test]
+    fn f334_c0895_meteor_head_find_frame_spawns_dust_6() {
+        let w = dust_world();
+        let ctx = permissive_dust_ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let (mw, mh) = NpcKind::MeteorHead.size();
+        let mut m = Npc::new(NpcKind::MeteorHead, 100.0, 120.0, 1, 0.0);
+        m.vx = 2.5;
+        m.vy = -1.5;
+        m.frame = 0;
+        m.frame_counter = 0.0;
+
+        // Mirror of the C# dust call on a fresh stream/pool (before the
+        // frame machine; FindFrame for type 23 draws nothing else).
+        let mut mirror_rng = UnifiedRandom::new(11);
+        let mut mirror_pool = tr_core::particles::DustPool::new();
+        let mi = mirror_pool.new_dust(
+            &mut mirror_rng,
+            &ctx,
+            &w,
+            Vec2::new(100.0 - 2.5, 120.0 - (-1.5)),
+            mw as i32,
+            mh as i32,
+            6,
+            2.5 * 0.2,
+            -1.5 * 0.2,
+            100,
+            tr_core::particles::Color::default(),
+            2.0,
+        );
+        {
+            let md = mirror_pool.slot_mut(mi);
+            md.no_gravity = true;
+            md.velocity *= 0.3;
+        }
+
+        let mut rng = UnifiedRandom::new(11);
+        let mut dust = tr_core::particles::DustPool::new();
+        m.find_frame_dust(&w, &mut rng, &mut dust, &ctx, &mut gore);
+
+        assert_eq!(m.frame_counter, 1.0, "the counter ticks after the dust");
+        assert_eq!(rng, mirror_rng, "the dust draws match the C# stream");
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 1, "one type-6 dust per tick");
+        let d = live[0];
+        let md = mirror_pool.slot(mi);
+        assert_eq!(d.dust_type, 6, "type 6 `:74957`");
+        assert_eq!(d.alpha, 100, "alpha 100 `:74957`");
+        assert!(d.no_gravity, "noGravity `:74958`");
+        assert_eq!(d.position, md.position, "position = position - velocity + jitter");
+        assert_eq!(d.velocity, md.velocity, "velocity = (v*0.2 + jitter) * 0.3");
+        assert_eq!(d.scale, md.scale, "scale 2 * Next(-20,21) * 0.7 (type-6 tweak)");
+        assert!(d.position.x >= 100.0 - 2.5 + 4.0 && d.position.x < 100.0 - 2.5 + mw);
+        assert!(d.position.y >= 120.0 + 1.5 + 4.0 && d.position.y < 120.0 + 1.5 + mh);
+
+        // The Eater of Souls shares the frame arm but spawns no case-23 dust.
+        let mut e = Npc::new(NpcKind::EaterOfSouls, 100.0, 120.0, 1, 0.0);
+        let mut rng_e = UnifiedRandom::new(11);
+        let before_e = rng_e.clone();
+        let mut dust_e = tr_core::particles::DustPool::new();
+        e.find_frame_dust(&w, &mut rng_e, &mut dust_e, &ctx, &mut gore);
+        assert_eq!(rng_e, before_e, "no case-23 dust for the Eater");
+        assert_eq!(dust_e.slots().iter().filter(|d| d.active).count(), 0);
+    }
+
+    /// c0899 — `Main.IsItDay()` (`Main.cs:64539-64546`) is false on
+    /// remixWorld, so the zombie's discourage gate (`NPC.cs:60997`) and the
+    /// day flee-despawn (`NPC.cs:58055`) must not fire there.
+    #[test]
+    fn f334_c0899_remix_world_disables_zombie_day_discourage_and_despawn() {
+        let mut w = World::new("f334".into(), 64, 64);
+        w.world_surface = 40.0;
+        w.day_time = true;
+        let mut p = Player::spawn(&w);
+        p.x = 30.0 * TILE_PX;
+        p.y = 20.0 * TILE_PX;
+        let z0 = {
+            let mut z = Npc::new(NpcKind::Zombie, 20.0 * TILE_PX, 20.0 * TILE_PX - 40.0, 1, 0.0);
+            z.facing = 1;
+            z.vx = 0.0;
+            z.vy = 0.0;
+            z.ai = [0.0; 4];
+            z
+        };
+        // Non-remix control: daytime above the surface arms EncourageDespawn(10).
+        let mut ctrl = z0.clone();
+        let mut rng0 = UnifiedRandom::new(1);
+        ctrl.update_zombie(&w, &mut p, 1.0 / 60.0, &mut rng0);
+        assert_eq!(ctrl.despawn_timer, 10, "control: non-remix day despawns");
+        // Remix: IsItDay() is false -> the chase gate runs, no EncourageDespawn.
+        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::REMIX);
+        let mut z = z0;
+        let mut rng = UnifiedRandom::new(1);
+        z.update_zombie(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(
+            z.despawn_timer, -1,
+            "remix: IsItDay() false, no EncourageDespawn(10)"
+        );
+    }
+
+    /// c0908 — `NPC.cs:43869-43875`: the King Slime rescale recentres with
+    /// C# integer `width / 2` halves, so the X delta is
+    /// `floor(w/2) - floor(w'/2)` (no 0.5 px f32 drift on mixed parity).
+    #[test]
+    fn f334_c0908_king_slime_rescale_uses_integer_width_halves() {
+        let w = World::new("f334".into(), 64, 64);
+        let mut player = Player::spawn(&w);
+        player.x = 220.0;
+        player.y = 200.0;
+        let mut k = Npc::new(NpcKind::KingSlime, 200.0, 300.0, 0, 0.0);
+        k.hp = k.max_hp / 4; // 500/2000: num9 = 0.25*0.5 + 0.75 = 0.875
+        let mut rng = UnifiedRandom::new(12345);
+        k.update_king_slime(&w, &mut player, &mut rng);
+        assert_eq!(NpcKind::KingSlime.size(), (122.0, 115.0), "the SetDefaults box");
+        assert_eq!((98.0f32 * 0.875) as i32, 85, "the new box width is odd");
+        assert_eq!(k.size_override, Some((85.0, 80.0)), "the truncated box");
+        // width 122 -> 85: floor(122/2) - floor(85/2) = 61 - 42 = +19 (the
+        // f32 halves gave +18.5). vx is 0, so X keeps the rescale delta.
+        assert_eq!(k.x, 219.0, "integer width/2 recentre");
+    }
+
+    /// c0920 — `Conditions.IsSolid` (`Conditions.cs:84-96`) requires
+    /// `WorldGen.InWorld(x, y, 10)` (`WorldGen.cs:9640-9647`): the Dark
+    /// Mage's 50-tile `Searches.Down(50)` heal column rejects tiles with
+    /// x < 10 / x >= width-10 / y < 10 / y >= height-10 (`NPC.cs:66719`).
+    #[test]
+    fn f334_c0920_dark_mage_heal_search_respects_inworld_10() {
+        let (mw, mh) = NpcKind::DD2DarkMage.size();
+        let ctx_base = tr_core::World::new("f334".into(), 64, 64);
+        let player = Player::spawn(&ctx_base);
+        let run = |solid: &[(i32, i32)], tx: i32, ty: i32| -> Vec<(u16, f32, f32, f32, f32, i32)> {
+            let mut w = World::new("f334".into(), 64, 64);
+            for &(sx, sy) in solid {
+                let i = w.index(sx, sy);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            w.compute_column_surface();
+            w.compute_chunks();
+            let cx = tx as f32 * TILE_PX + 8.0 - 240.0; // facing 1: tx = (cx + 240)/16
+            let cy = ty as f32 * TILE_PX + 8.0;
+            let mut m = Npc::new(NpcKind::DD2DarkMage, cx - mw * 0.5, cy - mh * 0.5, 1, 0.0);
+            m.caster_counter = 60; // skip the materialize rolls
+            m.ai = [41.0, 1.0, 0.0, 0.0]; // ai[0] decrements to 40 -> the heal window
+            let mut rng = UnifiedRandom::new(7);
+            let mut dust = tr_core::particles::DustPool::new();
+            let ctx = permissive_dust_ctx(&w);
+            m.update_dark_mage(&w, &player, &mut rng, &mut dust, &ctx);
+            m.wants_hostile_shot
+        };
+        // In range: the solid tile at (20, 25) is found and spawns the 674.
+        let hits = run(&[(20, 25)], 20, 10);
+        assert_eq!(hits.len(), 1, "the in-world solid is found");
+        assert_eq!(hits[0].0, 674, "the heal marker");
+        assert_eq!((hits[0].1, hits[0].2), (20.0 * TILE_PX + 8.0, 25.0 * TILE_PX));
+        // x < 10 and x >= width - 10: InWorld false for every row.
+        assert!(run(&[(5, 25)], 5, 10).is_empty(), "x = 5 is outside InWorld(x,y,10)");
+        assert!(run(&[(60, 25)], 60, 10).is_empty(), "x = 60 is outside InWorld(x,y,10)");
+        // y < 10: the top band is skipped, not accepted.
+        assert!(run(&[(20, 9)], 20, 5).is_empty(), "y = 9 is outside InWorld(x,y,10)");
+        // y >= height - 10: the column stops before the bottom band.
+        assert!(run(&[(20, 60)], 20, 55).is_empty(), "y = 60 is outside InWorld(x,y,10)");
+    }
+
+    /// c0921 — `NPC.cs:66793-66819`: the Dark Mage materialize draws
+    /// `Main.rand.Next(5)` `(int)localAI[3] / 10` times per tick while
+    /// `localAI[3] < 60` (1 roll at counter 10, 6 rolls at counter 60 —
+    /// 156 draws over the 60 ticks), each hit spawning a type-27 dust
+    /// (`scale = 0.55`, `fadeIn = 0.7`, `velocity *= 0.1 * num16`,
+    /// `velocity += velocity`).
+    #[test]
+    fn f334_c0921_dark_mage_materialize_rolls_next5_and_spawns_dust_27() {
+        let w = dust_world();
+        let ctx = permissive_dust_ctx(&w);
+        let player = Player::spawn(&w);
+        let (mw, mh) = NpcKind::DD2DarkMage.size();
+
+        // Counter 9 -> 10: exactly ONE Next(5) roll. Pick a seed that misses.
+        let miss_seed = (0..500i32)
+            .find(|s| UnifiedRandom::new(*s).next_max(5) != 0)
+            .unwrap();
+        let mut m = Npc::new(NpcKind::DD2DarkMage, 100.0, 100.0, 1, 0.0);
+        m.caster_counter = 9;
+        m.alpha = 255;
+        let mut rng = UnifiedRandom::new(miss_seed);
+        let mut witness = UnifiedRandom::new(miss_seed);
+        let _ = witness.next_max(5);
+        let mut dust = tr_core::particles::DustPool::new();
+        m.update_dark_mage(&w, &player, &mut rng, &mut dust, &ctx);
+        assert_eq!(m.caster_counter, 10, "the counter increments");
+        assert_eq!(rng, witness, "one Next(5) roll at localAI[3] = 10");
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "a missed roll spawns no dust"
+        );
+
+        // A hit (Next(5) == 0) spawns the type-27 dust: mirror the stream.
+        let hit_seed = (0..500i32)
+            .find(|s| UnifiedRandom::new(*s).next_max(5) == 0)
+            .unwrap();
+        let mut h = Npc::new(NpcKind::DD2DarkMage, 100.0, 100.0, 1, 0.0);
+        h.vx = 1.5;
+        h.vy = -0.5;
+        h.caster_counter = 9;
+        h.alpha = 255;
+        let mut rng_h = UnifiedRandom::new(hit_seed);
+        let mut dust_h = tr_core::particles::DustPool::new();
+        h.update_dark_mage(&w, &player, &mut rng_h, &mut dust_h, &ctx);
+        let live: Vec<_> = dust_h.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 1, "the hit spawns one dust 27");
+        let d = live[0];
+        assert_eq!(d.dust_type, 27, "type 27 `:66813`");
+        assert_eq!(d.alpha, 100, "alpha 100 `:66813`");
+        assert_eq!(d.scale, 0.55, "scale 0.55 `:66814`");
+        assert_eq!(d.fade_in, 0.7, "fadeIn 0.7 `:66815`");
+        let len = ((mw * mw + mh * mh) as f64).sqrt() as f32;
+        let num16 = (len / 2.0) / 20.0;
+        let mut wr = UnifiedRandom::new(hit_seed);
+        let mut wp = tr_core::particles::DustPool::new();
+        let _ = wr.next_max(5);
+        let wi = wp.new_dust_direct(
+            &mut wr,
+            &ctx,
+            &w,
+            Vec2::new(100.0, 100.0),
+            mw as i32,
+            mh as i32,
+            27,
+            1.5,
+            0.0,
+            100,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        {
+            let wd = wp.slot_mut(wi);
+            wd.scale = 0.55;
+            wd.fade_in = 0.7;
+            wd.velocity *= 0.1 * num16;
+            wd.velocity += Vec2::new(1.5, -0.5);
+        }
+        assert_eq!(rng_h, wr, "the hit's NewDustDirect stream matches");
+        let wd = wp.slot(wi);
+        assert_eq!(d.position, wd.position);
+        assert_eq!(d.velocity, wd.velocity);
+
+        // Counter 59 -> 60: SIX Next(5) rolls (`(int)60 / 10`).
+        let six_seed = (0..5000i32)
+            .find(|s| {
+                let mut r = UnifiedRandom::new(*s);
+                (0..6).all(|_| r.next_max(5) != 0)
+            })
+            .unwrap();
+        let mut six = Npc::new(NpcKind::DD2DarkMage, 100.0, 100.0, 1, 0.0);
+        six.caster_counter = 59;
+        six.alpha = 5;
+        let mut rng6 = UnifiedRandom::new(six_seed);
+        let mut witness6 = UnifiedRandom::new(six_seed);
+        for _ in 0..6 {
+            let _ = witness6.next_max(5);
+        }
+        let mut dust6 = tr_core::particles::DustPool::new();
+        six.update_dark_mage(&w, &player, &mut rng6, &mut dust6, &ctx);
+        assert_eq!(six.caster_counter, 60);
+        assert_eq!(rng6, witness6, "six Next(5) rolls at localAI[3] = 60");
+        assert_eq!(dust6.slots().iter().filter(|d| d.active).count(), 0);
     }
 }
