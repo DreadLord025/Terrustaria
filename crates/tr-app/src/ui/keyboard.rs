@@ -15,12 +15,17 @@
 //! false, so the *visible* screen is `outerLayer2` (the 0.72 Silver-text
 //! Submit/Cancel pair) with the textbox and label shifted down 50 px
 //! (`:716-725`). The layer swap lives **inside `if (Main.gameMenu)`**
-//! (`:682`): while a sign/chest is edited in-game the block is skipped and
-//! `outerLayer1` stays appended (the `IngameFancyUI` path, `:86-156`). Both
-//! layers are ported: the grid is pure geometry ([`key_rect`]), and the
-//! effective layer is [`grid_visible`] — `show_gamepad_hints` for the
-//! front-end screens (`TR_VK_GRID=1` is the debug override for screenshots),
-//! forced on for the in-game sign/chest contexts.
+//! (`UIVirtualKeyboard.cs:759-804`, 1.4.6.2): while a sign/chest is edited
+//! in-game the block is skipped and `outerLayer1` stays the only appended
+//! layer (the `IngameFancyUI` path, `:86-156`), while `UpdateOffsetDown`
+//! (`:903-918`) slides the whole state by `OffsetDown`: `9999` on desktop
+//! in-game (`Main.cs:42921-42927`, `NPCChatPanel.cs:178-188`), which puts the
+//! grid off-screen. Both layers are ported: the grid is pure geometry
+//! ([`key_rect`]), and the effective layer is [`grid_visible`] —
+//! `show_gamepad_hints` for the front-end screens (`TR_VK_GRID=1` is the
+//! debug override for screenshots), kept on for the in-game sign/chest
+//! contexts (they never swap to `outerLayer2`) with [`offset_down`] carrying
+//! the vertical slide.
 //!
 //! Input: the on-screen keys type through [`type_char`] (the `TypeText`
 //! handler, `:517-533` — it auto-unlatches a seeded Shift), while the physical
@@ -163,15 +168,40 @@ impl Context {
     }
 }
 
-/// `UIVirtualKeyboard.ShouldShowKeyboard` (`:675-678`) + the `Main.gameMenu`
-/// gate around the outer-layer swap (`:680-727`): in the menu the visible
-/// layer follows `PlayerInput.SettingsForUI.ShowGamepadHints`; while editing
-/// a sign/chest in-game the swap block is skipped entirely, so `outerLayer1`
-/// (the 50-key grid) stays appended and visible regardless of the hint
-/// setting. `TR_VK_GRID` (`show_gamepad_hints`) remains the debug override
-/// for the front-end screens.
+/// `UIVirtualKeyboard.ShouldShowKeyboard` (`:752-755`, 1.4.6.2) + the
+/// `Main.gameMenu` gate around the outer-layer swap (`:759-804`): in the
+/// menu the visible layer follows
+/// `PlayerInput.SettingsForUI.ShowGamepadHints`; while editing a sign/chest
+/// in-game the swap block is skipped entirely, so `outerLayer1` (the 50-key
+/// grid) stays the only appended layer regardless of the hint setting. The
+/// slide off-screen on desktop is not a layer swap — it is [`offset_down`]
+/// (`UpdateOffsetDown`, `:903-918`). `TR_VK_GRID` (`show_gamepad_hints`)
+/// remains the debug override for the front-end screens.
 fn grid_visible(show_gamepad_hints: bool, context: Context) -> bool {
     show_gamepad_hints || context.in_game()
+}
+
+/// `UIVirtualKeyboard.OffsetDown` (`UIVirtualKeyboard.cs:94`, 1.4.6.2) as
+/// `UpdateOffsetDown` applies it (`:903-918`): `Top.Pixels` converges to the
+/// static (`:915`), so the entire state — the outer layer, its keys and the
+/// Submit/Cancel pair — slides vertically. In the menu the static stays 0
+/// (`:190` ctor reset, `:820` after each frame). While a sign/chest is
+/// edited in-game the callers set it every frame:
+///   * chest HUD pass (`Main.cs:42921-42927`): `9999` when
+///     `!PlayerInput.UsingGamepad`, else `0`;
+///   * sign dialogue (`NPCChatPanel.cs:178-188`): `9999` on desktop, else
+///     `120 + AmountOfLines * 30 + 30 - 235 = AmountOfLines * 30 - 85`.
+/// The port does not track `UsingGamepad` separately from
+/// `show_gamepad_hints`, and `AmountOfLines` (the chat panel's wrapped-line
+/// cache) is not a layout input, so this models the desktop in-game arm
+/// (`9999`, the c2514 always-visible grid bug) and the chest gamepad arm
+/// (`0`); the sign gamepad line offset stays unmodelled (0).
+fn offset_down(show_gamepad_hints: bool, context: Context) -> f32 {
+    if context.in_game() && !show_gamepad_hints {
+        9999.0
+    } else {
+        0.0
+    }
 }
 
 /// `_textBox.HideSelf` (`UIVirtualKeyboard.cs:905`, `UITextBox.cs:82-85`):
@@ -223,12 +253,18 @@ pub enum KeyState {
     Symbol,
 }
 
-/// The live keyboard state: the `_textBox` string plus the `_keyState` the
-/// label tables hang off (`:82`, `:535-583`).
+/// The live keyboard state: the `_textBox` string, its caret plus the
+/// `_keyState` the label tables hang off (`:82`, `:535-583`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyboardState {
     /// `Text` (`:110-121`) — the `_textBox.Text` the box renders.
     pub text: String,
+    /// `UITextBox._cursor` (`UITextBox.cs:11`, 1.4.6.2): a **UTF-16 code-unit**
+    /// caret. `DrawSelf` pins it to `Text.Length` every drawn frame (`:86`),
+    /// after the `HideSelf` early return (`:82-85`); `SetText` only clamps
+    /// (`_cursor = Math.Min(Text.Length, _cursor)`, `:48`) and `Write`
+    /// advances it by the inserted `text.Length` past that clamp (`:41`).
+    pub cursor: usize,
     /// `_keyState` (`:82`).
     pub key_state: KeyState,
     /// `_maxLength` (`UITextBox.cs:17`) — from the [`Request`].
@@ -248,20 +284,41 @@ pub struct KeyboardState {
 }
 
 impl KeyboardState {
-    /// The ctor tail (`:429-433`): the text trims to the max length
-    /// (`SetText` → `Utils.TrimUserString` in UTF-16 code units,
-    /// `UITextBox.cs:64-68`), and an empty result seeds `KeyState.Shift`.
+    /// The ctor tail (`UIVirtualKeyboard.cs:456-464`, 1.4.6.2): the text
+    /// trims to the max length (`SetText` → `Utils.TrimUserString` in UTF-16
+    /// code units, `UITextBox.cs:44-49`), and an empty result seeds
+    /// `KeyState.Shift` (`:458-461`).
+    ///
+    /// c2515: C#'s ctor leaves `_cursor` at 0 (`UITextBox.cs:11`, `:48`) and
+    /// only a drawn, non-hidden `DrawSelf` pins it to `Text.Length` (`:86`).
+    /// The port seeds the caret at the trimmed UTF-16 end — the state the
+    /// live box is in once it has drawn its first frame, before any on-screen
+    /// `Write` can fire (`UIVirtualKeyboard.cs:604`, `:528`). The only
+    /// unpinned C# caret is the `HideSelf` desktop in-game box (`:82-85`),
+    /// whose grid is off-screen (`OffsetDown = 9999`, [`offset_down`]);
+    /// [`KeyboardState::pin_cursor`] re-pins on every drawn visible frame.
     pub fn new(request: &Request) -> Self {
         let text = trim_user_string_utf16(&request.initial, request.max_length);
         let seeded = text.is_empty();
+        let cursor = text.encode_utf16().count();
         Self {
             text,
+            cursor,
             key_state: if seeded { KeyState::Shift } else { KeyState::Default },
             max_length: request.max_length,
             frame_count: 0,
             repeat: BackspaceRepeat::default(),
             backspace_held: false,
         }
+    }
+
+    /// `UITextBox.DrawSelf`'s caret pin (`UITextBox.cs:82-86`, 1.4.6.2):
+    /// `_cursor = Text.Length` (UTF-16 code units) every drawn frame, AFTER
+    /// the `HideSelf` early return (`:82-85`) — a hidden box never pins.
+    /// Called at the head of [`draw`]'s live-textbox block and after the
+    /// port's physical edit pass ([`KeyboardState::get_input_text`]).
+    pub fn pin_cursor(&mut self) {
+        self.cursor = self.text.encode_utf16().count();
     }
 
     /// `Main.GetInputText` (`Main.cs:20290-20395`) over the live keyboard
@@ -281,22 +338,36 @@ impl KeyboardState {
         // `SetText` caps by `text.Length`, i.e. UTF-16 code units (K8-23):
         // the field binding counts the same unit, so this re-cap is a no-op
         // for the plain path but keeps the keyboard's own string length-bound.
-        self.text = trim_user_string_utf16(&field.text, self.max_length);
+        // `Text = text` lands through `SetText`, which clamps the caret to
+        // `Text.Length` (`UITextBox.cs:48`); the port's edit pass runs
+        // outside `DrawSelf`'s pin (`:86`), so the pin is applied here too
+        // and the caret lands at the edited string's UTF-16 end (c2515).
+        self.set_text(&field.text);
+        self.pin_cursor();
         self.backspace_held = keys.backspace;
         result.text = self.text.clone();
         (result, copy_out)
     }
 
-    /// `SetText(TrimUserString(...))` (`UITextBox.cs:44-49`) — the caller's
-    /// edited string landing without the `Write` append.
+    /// `SetText(TrimUserString(...))` (`UITextBox.cs:44-49`, 1.4.6.2) — the
+    /// caller's edited string landing without the `Write` insert:
+    /// `Utils.TrimUserString` to `_maxLength`, then
+    /// `_cursor = Math.Min(Text.Length, _cursor)` (`:48`).
     pub fn set_text(&mut self, text: &str) {
         self.text = trim_user_string_utf16(text, self.max_length);
+        self.cursor = self.cursor.min(self.text.encode_utf16().count());
     }
 
-    /// `UITextBox.Backspace` (`UITextBox.cs:76-81`) through the backspace
-    /// key's handler (`:392-397`): pop the last character; empty is a no-op.
+    /// `UITextBox.Backspace` (`UITextBox.cs:56-62`, 1.4.6.2) through the
+    /// on-screen backspace key's handler (`UIVirtualKeyboard.cs:420-425`):
+    /// a no-op at caret 0 (`:58`), else `SetText(Utils.TrimLastCharacter(Text))`
+    /// — the C# trims the string's tail regardless of where the caret sits,
+    /// then `SetText` clamps the caret (`:48`).
     pub fn backspace(&mut self) {
-        self.text.pop();
+        if self.cursor != 0 {
+            let trimmed = trim_last_character(&self.text);
+            self.set_text(&trimmed);
+        }
     }
 
     /// `CycleSymbols` (`:933-950`): Default -> Shift -> Symbol -> Default.
@@ -333,15 +404,46 @@ pub fn type_char(state: &mut KeyboardState, c: char) {
     }
 }
 
-/// The no-unlatch write: `_textBox.Write` (`UITextBox.cs:57-61`) as the
-/// space bar's `PressSpace` calls it (`:491-502`) and as the physical
-/// keyboard's `this.Text = text` lands (`:778-788`) — neither path touches
-/// `KeyState`. `SetText` re-trims to the max length (`UITextBox.cs:64-68`).
+/// The no-unlatch write: `_textBox.Write` (`UITextBox.cs:38-42`, 1.4.6.2) as
+/// the space bar's `PressSpace` (`UIVirtualKeyboard.cs:528`), the letter
+/// keys' `TypeText` (`:604`) and the static `Write` (`:1099`) call it, and as
+/// the port's physical-keyboard text/Enter/paste routes land — none of them
+/// touches `KeyState`. `Write` inserts at the tracked UTF-16 caret
+/// (`Text.Insert(_cursor, text)`), `SetText` re-trims to the max length and
+/// clamps the caret (`:46-48`), then the caret advances past that clamp
+/// (`_cursor += text.Length`, `:41`). The caret is pinned to the end only
+/// where `DrawSelf` pins it (`:86`), which skips while `HideSelf` (`:82-85`),
+/// so an unpinned caret inserts mid-string / at the front exactly like the C#
+/// (c2515).
 pub fn write_str(state: &mut KeyboardState, s: &str) {
-    // `SetText` caps by `text.Length`, i.e. UTF-16 code units (K8-23).
-    let mut combined = state.text.clone();
-    combined.push_str(s);
-    state.text = trim_user_string_utf16(&combined, state.max_length);
+    let joined = insert_at_utf16(&state.text, state.cursor, s);
+    state.set_text(&joined);
+    state.cursor += s.encode_utf16().count();
+}
+
+/// `Text.Insert(_cursor, text)` in UTF-16 code units: clamp the caret to the
+/// string defensively (C# `string.Insert` throws `ArgumentOutOfRangeException`
+/// past the end; the port clamps, matching the `TextField::write` binding) and
+/// snap a caret parked inside a surrogate pair to the pair's start so the
+/// result stays valid UTF-16/UTF-8.
+fn insert_at_utf16(text: &str, cursor: usize, s: &str) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let ins: Vec<u16> = s.encode_utf16().collect();
+    let mut at = cursor.min(units.len());
+    // `string.Insert` never splits a surrogate pair; a cursor parked
+    // between a high and a low surrogate snaps to the pair's start (the
+    // `text_box.rs` guard, kept with the unit switch).
+    if at > 0
+        && at < units.len()
+        && (0xD800..=0xDBFF).contains(&units[at - 1])
+        && (0xDC00..=0xDFFF).contains(&units[at])
+    {
+        at -= 1;
+    }
+    let mut joined = units[..at].to_vec();
+    joined.extend_from_slice(&ins);
+    joined.extend_from_slice(&units[at..]);
+    String::from_utf16_lossy(&joined)
 }
 
 /// `UITextBox.DrawSelf`'s ticker (`UITextBox.cs:99-108`): increment the
@@ -352,9 +454,9 @@ pub(crate) fn tick_caret(frame_count: &mut u32) -> bool {
     *frame_count <= 20
 }
 
-/// `Utils.TrimUserString` (`Utils.cs:2839-2850`) over **UTF-16 code units**
-/// (`string.Length`): truncate to `length`, backing off one unit when that
-/// would split a surrogate pair. The `KeyboardState` half of K8-23.
+/// `Utils.TrimUserString` (`Utils.cs:3002-3013`, 1.4.6.2) over **UTF-16 code
+/// units** (`string.Length`): truncate to `length`, backing off one unit when
+/// that would split a surrogate pair. The `KeyboardState` half of K8-23.
 fn trim_user_string_utf16(s: &str, length: usize) -> String {
     super::search_bar::trim_user_string(s, length)
 }
@@ -418,29 +520,15 @@ impl TextField {
         Self { text, cursor, max_length }
     }
 
-    /// `Write` (`UITextBox.cs:38-42`): `SetText(Text.Insert(_cursor, text))`
-    /// first — so the insert trims to the max length and the caret clamps —
-    /// then `_cursor += text.Length` **past** that clamp (`:40` then `:41`).
-    /// A write past the cap swallows the overflow exactly like the C#
-    /// (insert first, trim after) and leaves the caret past the text end.
+    /// `Write` (`UITextBox.cs:38-42`, 1.4.6.2):
+    /// `SetText(Text.Insert(_cursor, text))` first — so the insert trims to
+    /// the max length and the caret clamps — then `_cursor += text.Length`
+    /// **past** that clamp (`:40` then `:41`). A write past the cap swallows
+    /// the overflow exactly like the C# (insert first, trim after) and leaves
+    /// the caret past the text end.
     pub fn write(&mut self, s: &str) {
-        let units: Vec<u16> = self.text.encode_utf16().collect();
-        let ins: Vec<u16> = s.encode_utf16().collect();
-        let mut at = self.cursor.min(units.len());
-        // `string.Insert` never splits a surrogate pair; a cursor parked
-        // between a high and a low surrogate snaps to the pair's start (the
-        // `text_box.rs` guard, kept with the unit switch).
-        if at > 0
-            && at < units.len()
-            && (0xD800..=0xDBFF).contains(&units[at - 1])
-            && (0xDC00..=0xDFFF).contains(&units[at])
-        {
-            at -= 1;
-        }
-        let mut joined = units[..at].to_vec();
-        joined.extend_from_slice(&ins);
-        joined.extend_from_slice(&units[at..]);
-        self.set_text(&String::from_utf16_lossy(&joined));
+        let joined = insert_at_utf16(&self.text, self.cursor, s);
+        self.set_text(&joined);
         self.cursor += Self::utf16_len(s);
     }
 
@@ -484,9 +572,9 @@ impl TextField {
     }
 }
 
-/// `Utils.TrimUserString` (`Utils.cs:2839-2850`): cap to `length` **UTF-16
-/// code units** (`string.Length`), dropping a dangling high surrogate at the
-/// cut — the same unit `UITextBox.SetText` caps by (`UITextBox.cs:44-49`).
+/// `Utils.TrimUserString` (`Utils.cs:3002-3013`, 1.4.6.2): cap to `length`
+/// **UTF-16 code units** (`string.Length`), dropping a dangling high surrogate
+/// at the cut — the same unit `UITextBox.SetText` caps by (`UITextBox.cs:44-49`).
 /// Delegates to the shared unit-based helper; the [`TextField`] caret also counts
 /// UTF-16 code units now (`TextField::set_text` clamps against the same unit).
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
@@ -494,8 +582,13 @@ pub fn trim_user_string(s: &str, length: usize) -> String {
     super::search_bar::trim_user_string(s, length)
 }
 
-/// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`):
+/// `Utils.TrimLastCharacter` (`Utils.cs:3015-3018`, 1.4.6.2):
 /// `TrimUserString(s, s.Length - 1)` in UTF-16 code units — an emoji costs two.
+/// For `s == ""` the C# computes `TrimUserString("", -1)` → `s.Substring(0, -1)`
+/// (`Utils.cs:3012`) and throws `ArgumentOutOfRangeException`; every C# caller
+/// guards the empty input (`Main.cs:20388`'s `text.Length > 0`,
+/// `UITextBox.cs:58`'s `_cursor != 0`). The shared Rust helper keeps the
+/// saturating defensive no-op for `""` — documented divergence (c2517).
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub fn trim_last_character(s: &str) -> String {
     super::search_bar::trim_last_character(s)
@@ -824,11 +917,15 @@ pub struct Layout {
 /// `DrawSelf` keeps alive (`:684-726`): with it, `outerLayer1` and the
 /// textbox/label sit at their unshifted pixel tops; without it, `outerLayer2`
 /// and the `+50` shift (`:716-725`). `context` feeds the sign offset
-/// `num3 = -5000 * _editingSign.ToInt()` (`:176`) and forces the grid layer
-/// on for the in-game sign/chest keyboards (the `Main.gameMenu` gate, `:682`):
-/// the sign context parks the textbox/label far off-screen — the sign text
+/// `num3 = -5000 * _editingSign.ToInt()` (`UIVirtualKeyboard.cs:203`, 1.4.6.2)
+/// and keeps `outerLayer1` appended for the in-game sign/chest keyboards (the
+/// `Main.gameMenu` gate, `UIVirtualKeyboard.cs:759`). [`offset_down`] then
+/// slides every resolved rect by `OffsetDown` (`:903-918`) — `9999` on
+/// desktop in-game (`Main.cs:42921-42927`, `NPCChatPanel.cs:178-188`), which
+/// puts the whole keyboard including the grid below the screen; the sign
+/// context additionally parks the textbox/label by `-5000` — the sign text
 /// edits in the `NPCChatPanel` dialog instead (`IngameFancyUI.Draw`'s
-/// `GUIChatDraw`, `:212-215`), so the keyboard shows only its key layer.
+/// `GUIChatDraw`, `:212-215`).
 pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layout {
     layout_with_widths(screen, show_gamepad_hints, context, 0.0, 0.0)
 }
@@ -851,7 +948,14 @@ pub fn layout_with_widths(
     let grid = grid_visible(show_gamepad_hints, context);
     // `num3` (`:176`) — -5000 for the sign context, 0 otherwise.
     let sign_offset = if context.editing_sign() { -5000.0 } else { 0.0 };
-    let root = super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]); // `UIState.cs:9-11`
+    // `Top.Pixels += num2` (`UIVirtualKeyboard.cs:915`, 1.4.6.2): the
+    // in-game callers drive `OffsetDown` every frame (`Main.cs:42921-42927`,
+    // `NPCChatPanel.cs:178-188`) and `UpdateOffsetDown` slides the whole
+    // state — children included — by it. Resolve every rect off the shifted
+    // root so the desktop in-game keyboard sits 9999 px below the screen.
+    let offset = offset_down(show_gamepad_hints, context);
+    let mut root = super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]); // `UIState.cs:9-11`
+    root[1] += offset;
     // `outerLayer1` == `outerLayer2` — the identical initializer (`:180-195`).
     let layer = uistate::resolve(
         root,
@@ -1183,9 +1287,12 @@ pub fn bottom_row(context: Context, can_restore: bool) -> ([usize; 3], Option<[u
 /// (Review Focus 2). The visible layer's buttons only: `outerLayer1`'s grid
 /// and bottom row plus the small Submit/Cancel pair while [`grid_visible`]
 /// holds (`:684-704`), just the big pair of `outerLayer2` otherwise
-/// (`:705-726`; the in-game sign/chest contexts force the grid). `can_restore`
-/// is the sign/chest cancel cache's non-empty state (`CanRestore`, `:504-515`)
-/// — it re-shapes the bottom row exactly as the draw does.
+/// (`:705-726`). The in-game contexts keep `outerLayer1`, but on desktop
+/// [`layout`] shifts every rect 9999 px down via [`offset_down`]
+/// (`Main.cs:42921-42927`, `NPCChatPanel.cs:180-187`), so no on-screen point
+/// hits a key or the Submit/Cancel pair (c2514). `can_restore` is the
+/// sign/chest cancel cache's non-empty state (`CanRestore`, `:504-515`) — it
+/// re-shapes the bottom row exactly as the draw does.
 pub fn click_at(
     state: &KeyboardState,
     l: &Layout,
@@ -1406,13 +1513,16 @@ pub fn draw(
     // the `ChestUI.DrawName` arm in `app/frame/draw.rs`) and the sign text in
     // the `npc_chat` dialog (`IngameFancyUI.Draw`, `:212-215`; the
     // `KeyboardTail::SignEdit` arm). A gamepad keeps the box visible.
-    // The label shares the gate because the source's desktop in-game keyboard
-    // is shifted off-screen as a whole (`OffsetDown = 9999` for
-    // `!PlayerInput.UsingGamepad`, `Main.cs:42921-42927`), which the port
-    // does not model — blanking its label matches the visible result. The key
-    // layer stays on purpose: [`grid_visible`] forces it for the in-game
-    // contexts so the mouse can still type (the port's input surface).
+    // The desktop in-game whole-state shift is modelled in [`layout`]:
+    // `OffsetDown = 9999` (`Main.cs:42921-42927`, `NPCChatPanel.cs:180-187`)
+    // slides the key layer off-screen too, so this hide is the `HideSelf`
+    // early return on top of an already off-screen box.
     if !live_text_hidden(show_gamepad_hints, request.context) {
+        // `UITextBox.DrawSelf` (`UITextBox.cs:80-86`, 1.4.6.2): the live box
+        // pins `_cursor = Text.Length` every drawn frame, AFTER the
+        // `HideSelf` early return (`:82-85`) — a hidden box never reaches the
+        // pin (c2515).
+        state.pin_cursor();
         // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
         // transparent panel (`:211-212`) so only the text shows, centred, with
         // the caret.
@@ -1425,12 +1535,12 @@ pub fn draw(
             &state.text,
             text_tint,
         );
-        // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
-        // (`:86`), the blink is the per-textbox `_frameCount` (`:99-108`), the
-        // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
-        // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
-        // opens, not the global App frame. A hidden box skips the tick exactly
-        // like the `HideSelf` early return.
+        // The caret (`UITextBox.cs:96-108`): `_cursor` was just pinned to
+        // `Text.Length` (`:86`), the blink is the per-textbox `_frameCount`
+        // (`:99-108`), the offset `+6 - 8*scale` x and `+2*scale` y from the
+        // text position. `_frameCount++` then `%= 40` (K8-22) — start at 0
+        // when the keyboard opens, not the global App frame. A hidden box
+        // skips the pin and the tick exactly like the `HideSelf` early return.
         if tick_caret(&mut state.frame_count) {
             let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
             let text_w = large_text_width(r, lookups, &state.text);
@@ -1932,6 +2042,105 @@ mod tests {
         assert_eq!(state.text, "abcdefgh");
     }
 
+    /// c2515 (a04-146) — `UITextBox.Write` (`UITextBox.cs:38-42`, 1.4.6.2):
+    /// `SetText(Text.Insert(_cursor, text))` then `_cursor += text.Length`.
+    /// `_cursor = Text.Length` only happens in `DrawSelf` (`:86`), which
+    /// early-returns while `HideSelf` (`:82-85`), so the caret can sit
+    /// anywhere (the C# ctor's `SetText` leaves 0, `:48`; a hidden box never
+    /// pins). `write_str` inserts at the tracked UTF-16 caret instead of
+    /// always appending.
+    #[test]
+    fn write_str_inserts_at_the_cursor_like_uit_textbox_write() {
+        let req = |initial: &str, max_length| Request {
+            label: String::new(),
+            initial: initial.into(),
+            allow_empty: true,
+            max_length,
+            context: Context::Text,
+        };
+        // Seeded at the trimmed end (the first drawn frame's pin): appends.
+        let mut s = KeyboardState::new(&req("ac", 20));
+        assert_eq!(s.cursor, 2);
+        // An unpinned / moved caret inserts in the middle.
+        s.cursor = 1;
+        write_str(&mut s, "b");
+        assert_eq!(s.text, "abc");
+        assert_eq!(s.cursor, 2, "`_cursor += text.Length` (`:41`)");
+        // Caret 0 (the C# ctor's `_cursor = 0`, `:11`/`:48` — the hidden box
+        // never pins): insert at the front.
+        s.cursor = 0;
+        write_str(&mut s, "X");
+        assert_eq!(s.text, "Xabc");
+        assert_eq!(s.cursor, 1);
+        // Write past the cap: the insert is trimmed by `SetText` (`:46-48`),
+        // then `_cursor += text.Length` steps past the clamp (`:41`).
+        let mut full = KeyboardState::new(&req("abcd", 4));
+        full.write_str("XY");
+        assert_eq!(full.text, "abcd");
+        assert_eq!(full.cursor, 6, "clamp to 4 then += 2");
+        // The next insert clamps the out-of-range caret to the end
+        // defensively (C# `string.Insert` would throw); the trim still holds.
+        full.write_str("z");
+        assert_eq!(full.text, "abcd");
+        assert_eq!(full.cursor, 5);
+        // UTF-16 units: an astral char costs two, and a caret between its
+        // halves snaps to the pair's start.
+        let mut emoji = KeyboardState::new(&req("😀", 4));
+        assert_eq!(emoji.cursor, 2);
+        emoji.cursor = 1;
+        write_str(&mut emoji, "x");
+        assert_eq!(emoji.text, "x😀");
+        assert_eq!(emoji.cursor, 2);
+    }
+
+    /// c2515 — the caret model around `write_str`: `KeyboardState::new`
+    /// seeds the trimmed UTF-16 end (the state the box reaches on the first
+    /// visible `DrawSelf` pin, `UITextBox.cs:86`), [`KeyboardState::pin_cursor`]
+    /// is that pin, `SetText` clamps (`:48`) and `Backspace` is a no-op at
+    /// caret 0 (`:56-62`).
+    #[test]
+    fn keyboard_state_cursor_pin_clamp_and_backspace() {
+        let req = |initial: &str, max_length| Request {
+            label: String::new(),
+            initial: initial.into(),
+            allow_empty: true,
+            max_length,
+            context: Context::Text,
+        };
+        // `new` seeds the trimmed end in UTF-16 units (an astral char = 2).
+        let mut s = KeyboardState::new(&req("a😀", 20));
+        assert_eq!(s.cursor, 3);
+        s.cursor = 0;
+        s.pin_cursor();
+        assert_eq!(s.cursor, 3, "`_cursor = Text.Length` (`UITextBox.cs:86`)");
+        // `SetText` clamps to Text.Length, never grows (`:48`).
+        s.set_text("ab");
+        assert_eq!(s.cursor, 2);
+        s.set_text("abcdef");
+        assert_eq!(s.cursor, 2, "min(len, cursor) keeps the smaller");
+        // `Backspace` is a no-op at caret 0 (`:58`) and trims the tail after.
+        s.cursor = 0;
+        s.set_text("ab");
+        s.cursor = 0;
+        s.backspace();
+        assert_eq!(s.text, "ab", "caret 0 is a no-op");
+        s.pin_cursor();
+        s.backspace();
+        assert_eq!(s.text, "a");
+        assert_eq!(s.cursor, 1);
+        // `Main.GetInputText` + `Text = text` (`UIVirtualKeyboard.cs:859`)
+        // lands through `SetText` and the port's edit pass pins the caret at
+        // the edited string's UTF-16 end.
+        let mut typed = KeyboardState::new(&req("ab", 20));
+        let keys = InputKeys { typed: vec!['c' as u32], ..Default::default() };
+        let (res, _) = typed.get_input_text(&keys, "", false);
+        assert_eq!(res.text, "abc");
+        assert_eq!(typed.cursor, 3, "the edit pass pins after SetText");
+        write_str(&mut typed, "d");
+        assert_eq!(typed.text, "abcd");
+        assert_eq!(typed.cursor, 4);
+    }
+
     #[test]
     fn toggle_key_state_cycles_default_shift_symbol() {
         // `CycleSymbols` (`:933-950`).
@@ -2091,13 +2300,22 @@ mod tests {
 
     #[test]
     fn trim_helpers_match_utils() {
-        // `Utils.TrimUserString` (`Utils.cs:2839-2850`) /
-        // `TrimLastCharacter` (`:2852-2855`).
+        // `Utils.TrimUserString` (`Utils.cs:3002-3013`, 1.4.6.2) /
+        // `TrimLastCharacter` (`:3015-3018`): `TrimUserString(s, s.Length - 1)`
+        // in UTF-16 units — an emoji costs two (`s[length-1]` high surrogate
+        // backs off, `:3008-3011`).
         assert_eq!(trim_user_string("abc", 5), "abc");
         assert_eq!(trim_user_string("abc", 2), "ab");
         assert_eq!(trim_user_string("abc", 0), "");
         assert_eq!(trim_last_character("abc"), "ab");
-        assert_eq!(trim_last_character(""), "");
+        assert_eq!(trim_last_character("a😀"), "a");
+        // c2517 (a04-148): for `s == ""` C# computes `TrimUserString("", -1)`
+        // -> `s.Substring(0, -1)` (`Utils.cs:3012`) and throws
+        // `ArgumentOutOfRangeException`. Every C# caller guards the empty
+        // input (`Main.cs:20388`'s `text.Length > 0`, `UITextBox.cs:58`'s
+        // `_cursor != 0`). The Rust helper keeps the saturating defensive
+        // no-op (`search_bar::trim_last_character`), so only non-empty inputs
+        // are pinned here (documented divergence).
     }
 
     /// `Utils.TrimUserString` counts **UTF-16 code units** (`string.Length`),
@@ -2465,33 +2683,98 @@ mod tests {
         assert_eq!(PANEL_BG, [16, 23, 48, 178]);
     }
 
-    /// W4-f22 — `num3 = -5000 * _editingSign.ToInt()` (`UIVirtualKeyboard.cs:
-    /// 176`): the sign context parks the textbox and label 5000 px above
-    /// their normal tops (the text edits in the NPCChatPanel dialog instead,
-    /// `IngameFancyUI.cs:212-215`); the key layer itself does not move.
-    /// K8-3 — the in-game contexts skip the `Main.gameMenu` swap (`:682`),
-    /// so they keep `outerLayer1`'s unshifted tops and the small pair even
-    /// with `show_gamepad_hints == false`.
+    /// W4-f22 + c2514 — `num3 = -5000 * _editingSign.ToInt()`
+    /// (`UIVirtualKeyboard.cs:203`, 1.4.6.2) parks the sign textbox and label
+    /// 5000 px above their normal tops (the text edits in the NPCChatPanel
+    /// dialog instead, `IngameFancyUI.cs:212-215`). The in-game contexts skip
+    /// the `Main.gameMenu` swap (`UIVirtualKeyboard.cs:759-804`), so they keep
+    /// `outerLayer1` (`outerLayer2` is never appended in-game), and
+    /// `UpdateOffsetDown` (`:903-918`) slides the whole state down by
+    /// `OffsetDown`: `Main.cs:42921-42927` sets `9999` on desktop
+    /// (`!PlayerInput.UsingGamepad`), `NPCChatPanel.cs:178-188` sets `9999`
+    /// for the sign dialogue on desktop and keeps the chat-line offset on a
+    /// gamepad.
     #[test]
     fn sign_context_parks_the_textbox_and_label_offscreen() {
         let t = layout(SCREEN, false, Context::Text);
         let s = layout(SCREEN, false, Context::Sign);
-        assert_eq!(s.textbox[1], 210.0 - 5000.0, "unshifted in-game top");
-        assert_eq!(s.label[1], 179.0 - 5000.0);
+        // Desktop in-game OffsetDown = 9999 (`Main.cs:42921-42927`): every
+        // resolved rect — layer, keys, textbox, label, pair — moves down.
+        assert_eq!(s.layer, [t.layer[0], t.layer[1] + 9999.0, t.layer[2], t.layer[3]]);
+        assert_eq!(s.panel, [t.panel[0], t.panel[1] + 9999.0, t.panel[2], t.panel[3]]);
+        assert_eq!(
+            s.textbox[1],
+            210.0 - 5000.0 + 9999.0,
+            "unshifted in-game top + the sign park + OffsetDown"
+        );
+        assert_eq!(s.label[1], 179.0 - 5000.0 + 9999.0);
         assert_eq!(s.textbox[0], t.textbox[0], "the x/width/height stay");
         assert_eq!(s.textbox[3], t.textbox[3]);
-        assert_eq!(s.layer, t.layer, "the key layer does not move");
-        assert_eq!(s.panel, t.panel);
-        assert_eq!(s.grid_origin, t.grid_origin);
-        // The `TR_VK_GRID` override lands on the same in-game layer.
+        assert_eq!(s.grid_origin, [t.grid_origin[0], t.grid_origin[1] + 9999.0]);
+        // Gamepad (`show_gamepad_hints == true`): OffsetDown 0 for the sign
+        // (the chat-line offset is not modelled), textbox/label still parked.
         let g = layout(SCREEN, true, Context::Sign);
-        assert_eq!(s, g);
-        // The chest context is in-game too: no +50 shift, small pair.
+        assert_eq!(g.layer, t.layer, "the key layer does not move (OffsetDown 0)");
+        assert_eq!(g.panel, t.panel);
+        assert_eq!(g.grid_origin, t.grid_origin);
+        assert_eq!(g.textbox[1], 210.0 - 5000.0);
+        assert_eq!(g.label[1], 179.0 - 5000.0);
+        // The chest context is in-game too: no +50 shift, small pair, and
+        // the desktop OffsetDown 9999 on the whole state.
         let c = layout(SCREEN, false, Context::Chest);
-        assert_eq!(c.textbox[1], 210.0);
-        assert_eq!(c.label[1], 179.0);
-        assert_eq!(c.submit, g.submit, "outerLayer1's small pair, not outerLayer2");
-        assert_eq!(c.cancel, g.cancel);
+        assert_eq!(c.textbox[1], 210.0 + 9999.0);
+        assert_eq!(c.label[1], 179.0 + 9999.0);
+        assert_eq!(
+            c.submit,
+            [g.submit[0], g.submit[1] + 9999.0, g.submit[2], g.submit[3]],
+            "outerLayer1's small pair, shifted by OffsetDown"
+        );
+        assert_eq!(c.cancel, [g.cancel[0], g.cancel[1] + 9999.0, g.cancel[2], g.cancel[3]]);
+    }
+
+    /// c2514 (a04-147) — on desktop in-game the keyboard sits `9999` px below
+    /// the screen (`OffsetDown = 9999`, `Main.cs:42921-42927`;
+    /// `NPCChatPanel.cs:180-187`), so no on-screen point hits a grid key, the
+    /// Submit/Cancel pair or the hover census. A gamepad (`hints = true`)
+    /// keeps the grid live at OffsetDown 0 (chest; sign offset unmodelled).
+    #[test]
+    fn in_game_desktop_keyboard_is_click_dead_off_screen() {
+        let state = KeyboardState::new(&Request {
+            label: String::new(),
+            initial: "x".into(),
+            allow_empty: false,
+            max_length: 20,
+            context: Context::Sign,
+        });
+        let centre = |rect: [f32; 4]| Vec2::new(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        let text_layout = layout(SCREEN, false, Context::Text);
+        for context in [Context::Sign, Context::Chest] {
+            let off = layout(SCREEN, false, context);
+            // The pre-c2514 on-screen key/pair spots are dead now.
+            for point in [
+                centre(key_rect(text_layout.grid_origin, 0, 0, 1)),
+                centre(key_rect(text_layout.grid_origin, 2, 4, 6)),
+                centre(text_layout.submit),
+                centre(text_layout.cancel),
+            ] {
+                assert_eq!(
+                    click_at(&state, &off, false, point, context, false),
+                    Click::None
+                );
+                assert_eq!(hover_element(&off, point), None);
+            }
+            // A gamepad / TR_VK_GRID layer keeps the grid live.
+            let on = layout(SCREEN, true, context);
+            assert_eq!(
+                click_at(&state, &on, true, centre(key_rect(on.grid_origin, 0, 0, 1)), context, false),
+                Click::Char('1')
+            );
+            assert_eq!(
+                click_at(&state, &on, true, centre(on.submit), context, false),
+                Click::Submit
+            );
+            assert_eq!(hover_element(&on, centre(on.submit)), Some(0));
+        }
     }
 
     /// W4-f22 — `TextIsValidForSubmit` (`:615-626`): the `_editingSign` gate
