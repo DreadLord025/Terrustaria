@@ -3784,31 +3784,31 @@ mod tests {
         world.unlocked_party_girl = true;
         world.unlocked_princess = true;
         // Gate V3 (S1-P-i35): the two newly-owned flag bytes — the combat
-        // book (WorldFile.cs:1379, v204) and the red slime unlock
-        // (`:1413`, v261) — ride the round-trip at non-default values.
+        // book (WorldFile.cs:1397, v204) and the red slime unlock
+        // (`:1430`, v261) — ride the round-trip at non-default values.
         world.combat_book_was_used = true;
         world.unlocked_slime_red_spawn = true;
-        // W4-a6: the combat book vol.2 byte (WorldFile.cs:1407, v259) and
-        // the peddler's satchel byte (`:1408`, v260).
+        // W4-a6: the combat book vol.2 byte (WorldFile.cs:1424, v259) and
+        // the peddler's satchel byte (`:1425`, v260).
         world.combat_book_volume_two_was_used = true;
         world.peddlers_satchel_was_used = true;
-        // W4-a6: the three bought-pet bytes (WorldFile.cs:1392-1394, v217).
-        // W4-g87: the three town-pet license flags (WorldFile.cs:1392-1394,
+        // W4-a6: the three bought-pet bytes (WorldFile.cs:1409-1411, v217).
+        // W4-g87: the three town-pet license flags (WorldFile.cs:1409-1411,
         // v217) ride the round-trip at non-default values.
         world.bought_cat = true;
         world.bought_dog = true;
         world.bought_bunny = true;
-        // W4-d124: the DD2 tier flags (`DD2Event.Save`, `DD2Event.cs:151-156`)
+        // W4-d124: the DD2 tier flags (`DD2Event.Save`, `DD2Event.cs:152-157`)
         // ride the round-trip in an ALTERNATING pattern — an adjacent byte
         // swap (T1/T2 or T2/T3) breaks the assert, so the offsets are pinned.
         world.dd2_downed_t1 = true;
         world.dd2_downed_t2 = false;
         world.dd2_downed_t3 = true;
-        // W4-g15 lane 5: the copper slime unlock (`WorldFile.cs:1415`, v261)
+        // W4-g15 lane 5: the copper slime unlock (`WorldFile.cs:1432`, v261)
         // rides the round-trip too, in the alternating run below.
         world.unlocked_slime_old_spawn = false;
-        // W4-f43b: the six-flag slime widening (WorldFile.cs:1398 + :1409-
-        // 1415, v250/v261) — green/old/purple/rainbow/red/yellow/copper ride
+        // W4-f43b: the seven-flag slime widening (WorldFile.cs:1415 + :1426-
+        // 1432, v250/v261) — green/old/purple/rainbow/red/yellow/copper ride
         // the round-trip as an ALTERNATING run (1,0,1,0,1,0,1): a run of
         // identical bytes cannot see an adjacent swap inside it.
         world.unlocked_slime_blue_spawn = true;
@@ -3849,11 +3849,11 @@ mod tests {
                 | crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS
                 | crate::seeds::MicroSeedFlags::MORE_LIGHTNING,
         );
-        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`) ride the
+        // The nine world-flavour seeds (`SaveWorldFlags:1258-1266`) ride the
         // same alternating pattern (drunk/get-good/tenth/dont-starve/bees/
         // remix/no-traps/zenith/skyblock = 1,0,1,0,1,0,1,0,1). REMIX stays
         // clear so the pre-267 drunk+remix zenith inference
-        // (`LoadWorldFlags:2020`) cannot fire.
+        // (`LoadWorldFlags:2040-2047`) cannot fire.
         world.seeds = crate::seeds::SeedFlags::none();
         for flag in [
             crate::seeds::SeedFlags::DRUNK,
@@ -3916,7 +3916,7 @@ mod tests {
         world.unlocked_slime_purple_spawn = true;
         world.unlocked_slime_yellow_spawn = false;
         world.unlocked_slime_copper_spawn = true;
-        // W4-g89e: the vol-two book flag (WorldFile.cs:1407, v259) rides
+        // W4-g89e: the vol-two book flag (WorldFile.cs:1424, v259) rides
         // the round-trip at a non-default value too.
         world.combat_book_volume_two_was_used = true;
         // W4-g90 lane 7: the satchel flag rides the round-trip too.
@@ -4237,18 +4237,18 @@ mod tests {
             "{context}: peddlersSatchelWasUsed"
         );
         // W4-a6: the three bought-pet bytes.
-        // W4-g87: the three town-pet license flags (WorldFile.cs:1392-1394).
+        // W4-g87: the three town-pet license flags (WorldFile.cs:1409-1411).
         assert_eq!(got.bought_cat, want.bought_cat, "{context}: boughtCat");
         assert_eq!(got.bought_dog, want.bought_dog, "{context}: boughtDog");
         assert_eq!(got.bought_bunny, want.bought_bunny, "{context}: boughtBunny");
-        // W4-d124: `DD2Event.Load` (`DD2Event.cs:158-170`) — the three
-        // downed-tier flags (`Save` `:151-156`).
+        // W4-d124: `DD2Event.Load` (`DD2Event.cs:159-171`) — the three
+        // downed-tier flags (`Save` `:152-157`).
         assert_eq!(got.dd2_downed_t1, want.dd2_downed_t1, "{context}: DownedInvasionT1");
         assert_eq!(got.dd2_downed_t2, want.dd2_downed_t2, "{context}: DownedInvasionT2");
         assert_eq!(got.dd2_downed_t3, want.dd2_downed_t3, "{context}: DownedInvasionT3");
         // W4-g15 lane 5: the copper slime unlock byte.
         // W4-g51 id-140: the old/copper slime unlock bytes.
-        // W4-f43b: the six-flag slime widening (the rainbow/red pair ride
+        // W4-f43b: the seven-flag slime widening (the rainbow/red pair ride
         // the Gate-V3 rows above).
         // W4-g71: the three new setBG style bytes (slots 3/6/7).
         assert_eq!(got.snow_bg_style, want.snow_bg_style, "{context}: snowBG");
@@ -4277,7 +4277,7 @@ mod tests {
                 "{context}: the {name} secret-seed byte"
             );
         }
-        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`): the
+        // The nine world-flavour seeds (`SaveWorldFlags:1258-1266`): the
         // bitmask itself, so the byte order inside the run is pinned.
         assert_eq!(got.seeds, want.seeds, "{context}: the nine world seeds");
         assert_eq!(
@@ -4452,7 +4452,7 @@ mod tests {
         let mut b = Vec::new();
         let z = |b: &mut Vec<u8>, n: usize| b.resize(b.len() + n, 0);
         b.extend_from_slice(&(world.game_mode).to_le_bytes()); // GameMode (W4-f45)
-        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`,
+        // The nine world-flavour seeds (`SaveWorldFlags:1258-1266`,
         // `WorldFile.cs:2012-2051` read gates) in C# order — `World.seeds`
         // owns them (M5-SEED), so the table must carry the world's values.
         for flag in [
@@ -4478,7 +4478,7 @@ mod tests {
         tail[0] = u8::from(world.blood_moon);
         tail[1] = u8::from(world.eclipse);
         // W4-f45: the dungeon anchor + crimson flavour at tail 2..11
-        // (`WorldFile.cs:1279-1281`, after bloodMoon/eclipse).
+        // (`WorldFile.cs:1296-1298`, after bloodMoon/eclipse).
         tail[2..6].copy_from_slice(&world.dungeon_x.to_le_bytes());
         tail[6..10].copy_from_slice(&world.dungeon_y.to_le_bytes());
         tail[10] = u8::from(world.crimson);
@@ -4489,7 +4489,7 @@ mod tests {
         let nceleb = world.party_celebrants.len();
         let d = 4 * nceleb;
         // The hardmode trio at tail offset 76 (2+8+1+11+7+8+1+20+8+1+9 bytes
-        // of flags before it) — `SaveWorldFlags:1315-1317`.
+        // of flags before it) — `SaveWorldFlags:1332-1334`.
         let mut at = 76;
         for v in [
             world.ore_tiers.cobalt,
@@ -4504,12 +4504,12 @@ mod tests {
         // savedWizard/savedMech sit in the 7-byte savedGoblin..downedPirates
         // run that starts at 22 (2+8+1+11): goblin@22, wizard@23, mech@24.
         tail[23] = u8::from(world.saved_wizard); // savedWizard (`:1311`)
-        tail[24] = u8::from(world.saved_mech); // savedMech (`:1295`)
+        tail[24] = u8::from(world.saved_mech); // savedMech (`:1312`)
         // The OLDER owned flags the writer also emits (DW-2.2's set) — the
         // table must carry the world's values for every owned field, not
         // just the S1-J-3b close set.
-        // The 11-byte downed run at 11 (`SaveWorldFlags:1283-1293`), incl.
-        // the derived downedMechBossAny (`:1290`).
+        // The 11-byte downed run at 11 (`SaveWorldFlags:1299-1309`), incl.
+        // the derived downedMechBossAny (`:1306`).
         for (i, v) in [
             world.downed_eoc,
             world.downed_eow,
@@ -4518,7 +4518,7 @@ mod tests {
             world.downed_mech_boss1,
             world.downed_mech_boss2,
             world.downed_mech_boss3,
-            world.downed_mech_boss_any, // the stored byte (`:1289`, D5-8)
+            world.downed_mech_boss_any, // the stored byte (`:1306`, D5-8)
             world.downed_plant_boss,
             world.downed_golem,
             world.downed_slime_king,
@@ -4528,35 +4528,35 @@ mod tests {
         {
             tail[11 + i] = u8::from(v);
         }
-        tail[22] = u8::from(world.saved_goblin); // savedGoblin (`:1293`)
+        tail[22] = u8::from(world.saved_goblin); // savedGoblin (`:1310`)
         // W4-g69: `WorldGen.crimson` at tail offset 10 (2+8 — after the
-        // event pair and the dungeon anchor, `SaveWorldFlags:1281`).
+        // event pair and the dungeon anchor, `SaveWorldFlags:1298`).
         tail[10] = u8::from(world.crimson);
-        tail[25] = u8::from(world.downed_goblins); // downedGoblins (`:1296`)
-        tail[26] = u8::from(world.downed_clown); // downedClown (`:1297`, W4-f45)
-        tail[27] = u8::from(world.downed_frost); // downedFrost (`:1297`)
-        tail[28] = u8::from(world.downed_pirates); // downedPirates (`:1298`)
-        // The orbs/meteor/counts/hardmode block at 29..36 (`:1299-1305`).
+        tail[25] = u8::from(world.downed_goblins); // downedGoblins (`:1313`)
+        tail[26] = u8::from(world.downed_clown); // downedClown (`:1314`, W4-f45)
+        tail[27] = u8::from(world.downed_frost); // downedFrost (`:1315`)
+        tail[28] = u8::from(world.downed_pirates); // downedPirates (`:1316`)
+        // The orbs/meteor/counts/hardmode block at 29..36 (`:1317-1321`).
         tail[29] = u8::from(world.shadow_orb_smashed);
         tail[30] = u8::from(world.spawn_meteor);
         tail[31] = world.shadow_orb_count as u8; // C# truncates to a byte
         tail[32..36].copy_from_slice(&world.altars_smashed.to_le_bytes());
         tail[36] = u8::from(world.hard_mode);
-        // W4-f45: afterPartyOfDoom at tail 37 (`WorldFile.cs:1305`, v257+).
+        // W4-f45: afterPartyOfDoom at tail 37 (`WorldFile.cs:1322`, v257+).
         tail[37] = u8::from(world.after_party_of_doom);
-        // The invasion block at 38..57 + slime rain + sundial (`:1306-1312`).
+        // The invasion block at 38..57 + slime rain + sundial (`:1323-1328`).
         tail[38..42].copy_from_slice(&world.invasion_delay.to_le_bytes());
         tail[42..46].copy_from_slice(&world.invasion_size.to_le_bytes());
         tail[46..50].copy_from_slice(&world.invasion_type.to_le_bytes());
         tail[50..58].copy_from_slice(&world.invasion_x.to_le_bytes());
         tail[58..66].copy_from_slice(&world.slime_rain_time.to_le_bytes());
         tail[66] = world.sundial_cooldown;
-        // The rain snapshot at 67..75 (`SetTempToOngoing:1057-1059`).
+        // The rain snapshot at 67..75 (`SetTempToOngoing:1073-1075`).
         tail[67] = u8::from(world.raining);
         tail[68..72].copy_from_slice(&world.rain_time.to_le_bytes());
         tail[72..76].copy_from_slice(&world.max_raining.to_le_bytes());
         // The owned background styles inside setBG 0..7 at 88..95
-        // (`:1318-1325`): W4-g71 wiring — treeBG1@88, corrupt@89, jungle@90,
+        // (`:1335-1342`): W4-g71 wiring — treeBG1@88, corrupt@89, jungle@90,
         // snow@91, hallow@92, crimson@93, desert@94, ocean@95.
         tail[88] = world.forest_bg_styles[0];
         tail[89] = world.corrupt_bg_style;
@@ -4573,16 +4573,16 @@ mod tests {
         tail[102..106].copy_from_slice(&world.wind_speed_target.to_le_bytes());
         // savedAngler..savedGolfer follow the 4-byte angler-list count at
         // 106..110 (88 trio-end + 8 setBG + 10 clouds/wind = 106).
-        tail[110] = u8::from(world.saved_angler); // savedAngler (`:1334`)
-        tail[111..115].copy_from_slice(&(world.angler_quest as i32).to_le_bytes()); // anglerQuest (`:1335`)
-        tail[115] = u8::from(world.saved_stylist); // savedStylist (`:1336`)
-        tail[116] = u8::from(world.saved_tax_collector); // savedTaxCollector (`:1337`)
-        tail[117] = u8::from(world.saved_golfer); // savedGolfer (`:1338`)
-        tail[118..122].copy_from_slice(&world.invasion_size_start.to_le_bytes()); // (`:1339`)
-        // W4-f45: the cultist delay at 122..126 (`:1340`).
+        tail[110] = u8::from(world.saved_angler); // savedAngler (`:1351`)
+        tail[111..115].copy_from_slice(&(world.angler_quest as i32).to_le_bytes()); // anglerQuest (`:1352`)
+        tail[115] = u8::from(world.saved_stylist); // savedStylist (`:1353`)
+        tail[116] = u8::from(world.saved_tax_collector); // savedTaxCollector (`:1354`)
+        tail[117] = u8::from(world.saved_golfer); // savedGolfer (`:1355`)
+        tail[118..122].copy_from_slice(&world.invasion_size_start.to_le_bytes()); // (`:1356`)
+        // W4-f45: the cultist delay at 122..126 (`:1357`).
         tail[122..126].copy_from_slice(&world.cultist_delay.to_le_bytes());
         // W4-f45 Ph4: the banner kill array — the i16 count at 126..128, then
-        // 293 i32s at 128..1300 (`BannerSystem.Save`, `:1341`). The dense
+        // 293 i32s at 128..1300 (`BannerSystem.Save`, `:1358`). The dense
         // entries carry the world's tally; the claimable array stays zero.
         for (i, &kills) in world.banner_kill_counts.iter().enumerate().take(293) {
             let at = 128 + 4 * i;
@@ -4597,13 +4597,13 @@ mod tests {
         }
         // The event bosses past the banner arrays (which end at 1888):
         // dawn@1888, fishron@1889, martians@1890, cultist@1891, moonlord@1892.
-        tail[1891] = u8::from(world.downed_ancient_cultist); // downedAncientCultist (`:1345`)
-        tail[1892] = u8::from(world.downed_moon_lord); // downedMoonlord (`:1346`)
-        tail[1888] = u8::from(world.fast_forward_to_dawn); // fastForwardTimeToDawn (`:1342`)
-        // S1-D-3 W-9: downedFishron is World-owned now (`:1343`).
+        tail[1891] = u8::from(world.downed_ancient_cultist); // downedAncientCultist (`:1362`)
+        tail[1892] = u8::from(world.downed_moon_lord); // downedMoonlord (`:1363`)
+        tail[1888] = u8::from(world.fast_forward_to_dawn); // fastForwardTimeToDawn (`:1359`)
+        // S1-D-3 W-9: downedFishron is World-owned now (`:1360`).
         tail[1889] = u8::from(world.downed_fishron); // downedFishron
-        tail[1890] = u8::from(world.downed_martians); // downedMartians (`:1344`)
-        // W4-f45: the five seasonal bosses at 1893..1897 (`:1347-1351`).
+        tail[1890] = u8::from(world.downed_martians); // downedMartians (`:1361`)
+        // W4-f45: the five seasonal bosses at 1893..1897 (`:1364-1368`).
         tail[1893] = u8::from(world.downed_halloween_king);
         tail[1894] = u8::from(world.downed_halloween_tree);
         tail[1895] = u8::from(world.downed_christmas_ice_queen);
@@ -4612,28 +4612,28 @@ mod tests {
         // The four tower downeds + four actives + the apocalypse phase, after
         // the five seasonal bosses (1893..1897): 1898..1906.
         // W4-f39: the five seasonal moon-boss downeds are World-owned now
-        // (`WorldFile.cs:1347-1351`): king@1893, tree@1894, iceQueen@1895,
+        // (`WorldFile.cs:1364-1368`): king@1893, tree@1894, iceQueen@1895,
         // santank@1896, christmasTree@1897.
         tail[1893] = u8::from(world.downed_halloween_king);
         tail[1894] = u8::from(world.downed_halloween_tree);
         tail[1895] = u8::from(world.downed_christmas_ice_queen);
         tail[1896] = u8::from(world.downed_christmas_santank);
         tail[1897] = u8::from(world.downed_christmas_tree);
-        tail[1898] = u8::from(world.downed_tower_solar); // (`:1352`)
-        tail[1899] = u8::from(world.downed_tower_vortex); // (`:1353`)
-        tail[1900] = u8::from(world.downed_tower_nebula); // (`:1354`)
-        tail[1901] = u8::from(world.downed_tower_stardust); // (`:1355`)
-        tail[1902] = u8::from(world.tower_active_solar); // (`:1356`)
-        tail[1903] = u8::from(world.tower_active_vortex); // (`:1357`)
-        tail[1904] = u8::from(world.tower_active_nebula); // (`:1358`)
-        tail[1905] = u8::from(world.tower_active_stardust); // (`:1359`)
-        tail[1906] = u8::from(world.lunar_apocalypse_is_up); // (`:1360`)
+        tail[1898] = u8::from(world.downed_tower_solar); // (`:1369`)
+        tail[1899] = u8::from(world.downed_tower_vortex); // (`:1370`)
+        tail[1900] = u8::from(world.downed_tower_nebula); // (`:1371`)
+        tail[1901] = u8::from(world.downed_tower_stardust); // (`:1372`)
+        tail[1902] = u8::from(world.tower_active_solar); // (`:1373`)
+        tail[1903] = u8::from(world.tower_active_vortex); // (`:1374`)
+        tail[1904] = u8::from(world.tower_active_nebula); // (`:1375`)
+        tail[1905] = u8::from(world.tower_active_stardust); // (`:1376`)
+        tail[1906] = u8::from(world.lunar_apocalypse_is_up); // (`:1377`)
         // W4-f45: the party snapshot at 1907..1917 (manual/genuine/cooldown +
         // the celebrant count), then the counted slot list.
-        tail[1907] = u8::from(world.party_manual); // (`:1361`)
-        tail[1908] = u8::from(world.party_genuine); // (`:1362`)
-        tail[1909..1913].copy_from_slice(&world.party_cooldown.to_le_bytes()); // (`:1363`)
-        tail[1913..1917].copy_from_slice(&(nceleb as i32).to_le_bytes()); // (`:1364`)
+        tail[1907] = u8::from(world.party_manual); // (`:1378`)
+        tail[1908] = u8::from(world.party_genuine); // (`:1379`)
+        tail[1909..1913].copy_from_slice(&world.party_cooldown.to_le_bytes()); // (`:1380`)
+        tail[1913..1917].copy_from_slice(&(nceleb as i32).to_le_bytes()); // (`:1381`)
         // Insert the celebrant slots after the count (the fixture's empty list
         // contributes none); every later field shifts by `d`.
         let mut celeb_bytes = Vec::with_capacity(d);
@@ -4641,23 +4641,23 @@ mod tests {
             celeb_bytes.extend_from_slice(&slot.to_le_bytes());
         }
         tail.splice(1917..1917, celeb_bytes);
-        // W4-f45: savedBartender is the DD2 block's first byte (`:1373`), at
+        // W4-f45: savedBartender is the DD2 block's first byte (`:1390`), at
         // 1930 + d (sandstorm 1917..1930).
         tail[1930 + d] = u8::from(world.saved_bartender);
-        // combatBookWasUsed (`WorldFile.cs:1379`) at 1939 + d (gate V3, i35).
+        // combatBookWasUsed (`WorldFile.cs:1397`) at 1939 + d (gate V3, i35).
         tail[1939 + d] = u8::from(world.combat_book_was_used);
-        // W4-f45: the lantern night snapshot at 1940..1947 + d (`:1381-1384`).
+        // W4-f45: the lantern night snapshot at 1940..1946 + d (`:1398-1401`).
         tail[1940 + d..1944 + d].copy_from_slice(&world.lantern_night_cooldown.to_le_bytes());
         tail[1944 + d] = u8::from(world.lantern_night_genuine);
         tail[1945 + d] = u8::from(world.lantern_night_manual);
         tail[1946 + d] = u8::from(world.lantern_night_next_night_is_genuine);
         // W4-c44/D5-4: the 13 tree-top `_variations` i32s at 1951 + d
-        // (`TreeTopsInfo.Save:47-52`, right after the i32 count at 1947 + d).
+        // (`TreeTopsInfo.Save:44-48`, right after the i32 count at 1947 + d).
         for (i, &variation) in world.tree_tops.iter().enumerate() {
             let at = 1951 + d + 4 * i;
             tail[at..at + 4].copy_from_slice(&i32::from(variation).to_le_bytes());
         }
-        // The pre-hardmode quartet at 2005 + d (`SaveWorldFlags:1388-1391`).
+        // The pre-hardmode quartet at 2005 + d (`SaveWorldFlags:1405-1408`).
         let mut at = 2005 + d;
         for v in [
             world.ore_tiers.copper,
@@ -4669,31 +4669,31 @@ mod tests {
             at += 4;
         }
         // W4-f39: the force-today pair at base 2003/2004 (right after the
-        // 56-byte tree-top table; `WorldFile.cs:1386-1387`).
+        // 56-byte tree-top table; `WorldFile.cs:1403-1404`).
         tail[2003 + d] = u8::from(world.force_halloween_for_today);
         tail[2004 + d] = u8::from(world.force_xmas_for_today);
-        // W4-f45: the pet-license trio at base 2021..2023 (`:1392-1394`, v217+).
+        // W4-f45: the pet-license trio at base 2021..2023 (`:1409-1411`, v217+).
         tail[2021 + d] = u8::from(world.bought_cat);
         tail[2022 + d] = u8::from(world.bought_dog);
         tail[2023 + d] = u8::from(world.bought_bunny);
         // The post-1.4 bosses: empress@2024, queen@2025, deerclops@2026.
-        tail[2024 + d] = u8::from(world.downed_empress_of_light); // (`:1395`, W4-d125)
-        tail[2025 + d] = u8::from(world.downed_queen_slime); // (`:1396`)
-        tail[2026 + d] = u8::from(world.downed_deerclops); // downedDeerclops (`:1397`)
+        tail[2024 + d] = u8::from(world.downed_empress_of_light); // (`:1412`, W4-d125)
+        tail[2025 + d] = u8::from(world.downed_queen_slime); // (`:1413`)
+        tail[2026 + d] = u8::from(world.downed_deerclops); // downedDeerclops (`:1414`)
         // The unlocks: slimeBlue@2027, merchant@2028 .. princess@2035.
-        tail[2027 + d] = u8::from(world.unlocked_slime_blue_spawn); // (`:1398`)
-        tail[2028 + d] = u8::from(world.unlocked_merchant_spawn); // (`:1399`)
-        tail[2029 + d] = u8::from(world.unlocked_demolitionist_spawn); // (`:1400`)
-        tail[2030 + d] = u8::from(world.unlocked_party_girl); // (`:1401`)
-        tail[2031 + d] = u8::from(world.unlocked_dye_trader_spawn); // (`:1402`)
-        tail[2032 + d] = u8::from(world.unlocked_truffle_spawn); // (`:1403`)
-        tail[2033 + d] = u8::from(world.unlocked_arms_dealer_spawn); // (`:1404`)
-        tail[2034 + d] = u8::from(world.unlocked_nurse_spawn); // (`:1405`)
-        tail[2035 + d] = u8::from(world.unlocked_princess); // (`:1406`)
-        // W4-f45: the booster pair at 2036/2037 (`:1407-1408`, v259/260).
+        tail[2027 + d] = u8::from(world.unlocked_slime_blue_spawn); // (`:1415`)
+        tail[2028 + d] = u8::from(world.unlocked_merchant_spawn); // (`:1416`)
+        tail[2029 + d] = u8::from(world.unlocked_demolitionist_spawn); // (`:1417`)
+        tail[2030 + d] = u8::from(world.unlocked_party_girl); // (`:1418`)
+        tail[2031 + d] = u8::from(world.unlocked_dye_trader_spawn); // (`:1419`)
+        tail[2032 + d] = u8::from(world.unlocked_truffle_spawn); // (`:1420`)
+        tail[2033 + d] = u8::from(world.unlocked_arms_dealer_spawn); // (`:1421`)
+        tail[2034 + d] = u8::from(world.unlocked_nurse_spawn); // (`:1422`)
+        tail[2035 + d] = u8::from(world.unlocked_princess); // (`:1423`)
+        // W4-f45: the booster pair at 2036/2037 (`:1424-1425`, v259/260).
         tail[2036 + d] = u8::from(world.combat_book_volume_two_was_used);
         tail[2037 + d] = u8::from(world.peddlers_satchel_was_used);
-        // The seven slime-colour unlocks at 2038..2045 (`:1409-1415`).
+        // The seven slime-colour unlocks at 2038..2045 (`:1426-1432`).
         tail[2038 + d] = u8::from(world.unlocked_slime_green_spawn);
         tail[2039 + d] = u8::from(world.unlocked_slime_old_spawn);
         tail[2040 + d] = u8::from(world.unlocked_slime_purple_spawn);
@@ -4702,37 +4702,37 @@ mod tests {
         tail[2043 + d] = u8::from(world.unlocked_slime_yellow_spawn);
         tail[2044 + d] = u8::from(world.unlocked_slime_copper_spawn);
         // W4-g71/W4-d124: the five remaining BG styles at base 1934..1938
-        // (`:1374-1378`) and the DD2 tier flags at base 1931..1933
-        // (`DD2Event.cs:153-155`), at their `+d` positions. combatBookWasUsed
+        // (`:1392-1396`) and the DD2 tier flags at base 1931..1933
+        // (`DD2Event.cs:154-156`), at their `+d` positions. combatBookWasUsed
         // @1939 and the lantern snapshot @1940..1946 are patched above.
         tail[1931 + d] = u8::from(world.dd2_downed_t1); // DownedInvasionT1
         tail[1932 + d] = u8::from(world.dd2_downed_t2); // DownedInvasionT2
         tail[1933 + d] = u8::from(world.dd2_downed_t3); // DownedInvasionT3
-        tail[1934 + d] = world.mushroom_bg_style; // setBG(8) (`:1375`)
-        tail[1935 + d] = world.underworld_bg_style; // setBG(9) (`:1374`)
-        tail[1936 + d] = world.forest_bg_styles[1]; // treeBG2 (`:1376`)
-        tail[1937 + d] = world.forest_bg_styles[2]; // treeBG3 (`:1377`)
-        tail[1938 + d] = world.forest_bg_styles[3]; // treeBG4 (`:1378`)
-        // The moondial pair at base 2045/2046 (`:1416-1417`).
+        tail[1934 + d] = world.mushroom_bg_style; // setBG(8) (`:1392`)
+        tail[1935 + d] = world.underworld_bg_style; // setBG(9) (`:1393`)
+        tail[1936 + d] = world.forest_bg_styles[1]; // treeBG2 (`:1394`)
+        tail[1937 + d] = world.forest_bg_styles[2]; // treeBG3 (`:1395`)
+        tail[1938 + d] = world.forest_bg_styles[3]; // treeBG4 (`:1396`)
+        // The moondial pair at base 2045/2046 (`:1433-1434`).
         tail[2045 + d] = u8::from(world.fast_forward_to_dusk); // fastForwardTimeToDusk
         tail[2046 + d] = world.moondial_cooldown; // moondialCooldown
         // The eight secret-seed bytes — the `InitializeSecretSeeds` mirrors of
-        // `World.micro_seeds` (`WorldGen.cs:553-587`) — and the starfall pair.
+        // `World.micro_seeds` (`WorldGen.cs:536-574`) — and the starfall pair.
         let ms = world.micro_seeds;
-        tail[2047 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN)); // forceHalloweenForever (`:1418`)
-        tail[2048 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS)); // forceXMasForever (`:1419`)
-        tail[2049 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::VAMPIRISM)); // vampireSeed (`:1420`)
-        tail[2050 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::WORLD_IS_INFECTED)); // infectedSeed (`:1421`)
-        tail[2051 + d..2055 + d].copy_from_slice(&world.meteor_shower_count.to_le_bytes()); // `:1422`
-        tail[2055 + d..2059 + d].copy_from_slice(&world.coin_rain.to_le_bytes()); // `:1423`
-        tail[2059 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)); // teamBasedSpawnsSeed (`:1424`)
+        tail[2047 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN)); // forceHalloweenForever (`:1435`)
+        tail[2048 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS)); // forceXMasForever (`:1436`)
+        tail[2049 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::VAMPIRISM)); // vampireSeed (`:1437`)
+        tail[2050 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::WORLD_IS_INFECTED)); // infectedSeed (`:1438`)
+        tail[2051 + d..2055 + d].copy_from_slice(&world.meteor_shower_count.to_le_bytes()); // `:1439`
+        tail[2055 + d..2059 + d].copy_from_slice(&world.coin_rain.to_le_bytes()); // `:1440`
+        tail[2059 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)); // teamBasedSpawnsSeed (`:1441`)
         // The extra-spawn list: the count byte at base 2060, then `4 * n` pair
         // bytes inserted before the remaining seed bytes (base 2061..2063).
-        tail[2061 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:1426`)
-        tail[2062 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:1427`)
-        tail[2063 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:1428`)
+        tail[2061 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:1443`)
+        tail[2062 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:1444`)
+        tail[2063 + d] = u8::from(ms.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:1445`)
         let nspawn = world.extra_spawn_points.len();
-        tail[2060 + d] = nspawn as u8; // extraSpawnPoints.Length (`:1425`)
+        tail[2060 + d] = nspawn as u8; // extraSpawnPoints.Length (`:1442`)
         let mut spawn_bytes = Vec::with_capacity(4 * nspawn);
         for &(x, y) in &world.extra_spawn_points {
             spawn_bytes.extend_from_slice(&x.to_le_bytes());
@@ -4740,7 +4740,7 @@ mod tests {
         }
         tail.splice(2061 + d..2061 + d, spawn_bytes);
         // `SaveWorldFlags:1446` writes `Main.noSpidersSeed` after the seed
-        // bytes and before the manifest (`:1429`): the tail's second-to-last
+        // bytes and before the manifest (`:1447`): the tail's second-to-last
         // byte (the empty manifest is the last). The extra-spawn splice above
         // shifts it by `4 * nspawn`, so address it from the end.
         let tail_len = tail.len();
@@ -5148,11 +5148,11 @@ mod tests {
     #[test]
     fn s1_j_2_world_header_identity_roundtrips_in_wld() {
         // `IO/WorldFile.cs`: `SaveWorldHeader` writes generator version/UniqueId/
-        // WorldId (`:1225-1227`), `SaveWorldFlags` writes LastPlayed
-        // (`DateTime.UtcNow.ToBinary`, `:1251`), footer writes WorldId (`:1782`),
+        // WorldId (`:1242-1244`), `SaveWorldFlags` writes LastPlayed
+        // (`DateTime.UtcNow.ToBinary`, `:1268`), footer writes WorldId (`:1782`),
         // and `LoadWorld_Version2`/`LoadWorldFlags` read them back.
         let mut world = World::new("HeaderId".into(), 8, 6);
-        world.generator_version = 1400159338497u64; // `CreateMetadata:603`
+        world.generator_version = WORLD_GENERATOR_VERSION; // `CreateMetadata:607`
         world.unique_id = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
         world.world_id = 0x1234_5678;
         world.last_played = 638000000000000000i64; // arbitrary DateTime.ToBinary-like ticks
@@ -5165,7 +5165,7 @@ mod tests {
         let gen_at = 167 + 9 + 2;
         assert_eq!(
             &buf[gen_at..gen_at + 8],
-            &1400159338497u64.to_le_bytes(),
+            &WORLD_GENERATOR_VERSION.to_le_bytes(),
             "generator version"
         );
         assert_eq!(
@@ -5307,7 +5307,7 @@ mod tests {
     fn s1_j_1_the_rle_run_breaks_when_the_wire_state_differs() {
         // `Tile.isTheSameAs:161` compares the whole `sTileHeader`, and the
         // wire bits live in it — so two tiles that differ only by a wire are
-        // **not** batched (`WorldFile.cs:1577`).
+        // **not** batched (`WorldFile.cs:1603-1608`).
         let mut world = World::new("a".into(), 1, 3);
         for y in 0..3 {
             let idx = world.index(0, y);
@@ -5373,8 +5373,8 @@ mod tests {
 
     // --- round-trip lane: save -> load keeps everything the port models ------
     //
-    // `SaveWorld_Version2:1150-1168` assembles the sections in C# order and
-    // `LoadWorld_Version2:1760-1851` walks them back; these four tests are the
+    // `SaveWorld_Version2:1167-1185` assembles the sections in C# order and
+    // `LoadWorld_Version2:1786-1879` walks them back; these four tests are the
     // whole-file contract rather than one section's codec: the tile grid, the
     // header/flags metadata, the eight payload sections, and the weather-event
     // snapshot (the newest slice).
@@ -5405,7 +5405,7 @@ mod tests {
             }
         }
         // Tile paint + wall paint (`b3` 0x08 / 0x10). The wall paint rides the
-        // `if (tile.wall != 0)` arm (`SaveWorldTiles:1478-1486`), so the cell
+        // `if (tile.wall != 0)` arm (`SaveWorldTiles:1500-1511`), so the cell
         // needs a wall for it to reach the file.
         let i = world.index(0, 0);
         world.tiles[i].set_paint(7);
@@ -5576,7 +5576,7 @@ mod tests {
         assert_eq!(back.generator_version, world.generator_version);
         assert_eq!(back.unique_id, world.unique_id);
         assert_eq!(back.world_id, world.world_id);
-        // `SaveWorldFlags:1270-1271`: the spawn column and row (`spawnTileX/Y`).
+        // `SaveWorldFlags:1287-1288`: the spawn column and row (`spawnTileX/Y`).
         assert_eq!(back.spawn_x, world.spawn_x);
         assert_eq!(back.spawn_y, world.spawn_y);
         assert_eq!(back.time, world.time);
@@ -5610,9 +5610,9 @@ mod tests {
         assert_eq!(back.shadow_orb_smashed, world.shadow_orb_smashed);
     }
 
-    /// D1-2: the header's seed text (`WorldFile.cs:1224` write / `:1958-1960`
+    /// D1-2: the header's seed text (`WorldFile.cs:1241` write / `:1984`
     /// read) is stored verbatim and `World.seed` derives from it exactly as
-    /// `WorldFileData.SetSeed`/`TranslateSeed` does (`WorldFileData.cs:384-397`):
+    /// `WorldFileData.SetSeed`/`TranslateSeed` does (`WorldFileData.cs:383-400`):
     /// `int.TryParse` + `Math.Abs` (`int.MinValue` -> `int.MaxValue`), else
     /// CRC-32 of the *raw* text. A decimal outside the i32 range is therefore
     /// CRC-32, not its u64 value. A re-save must keep the text — the old port
@@ -5658,7 +5658,7 @@ mod tests {
         let buf = to_bytes(&numeric, &SectionData::default(), 1).expect("writes");
         assert_eq!(parse(&buf).unwrap().seed_text, "424242");
         // An *empty* text that really came from a `.wld` (`SetSeedToEmpty`, or
-        // the pre-179 load arm `WorldFile.cs:219-224`) is written back as empty,
+        // the pre-179 load arm `WorldFile.cs:223-227`) is written back as empty,
         // not rewritten to `"0"`.
         let mut empty = World::new("EmptyText".into(), 8, 6);
         empty.set_seed_text("");
@@ -5752,10 +5752,10 @@ mod tests {
     #[test]
     fn wld_roundtrip_every_section_identical() {
         // The eight payload sections, both directions, in one file:
-        // `SaveChests:1606` (3), `SaveSigns:1678` (4), `SaveNPCs:1703` (5),
-        // `SaveTileEntities:3302` (6), `SaveWeightedPressurePlates:3359` (7),
-        // `SaveTownManager:3385` (8), `SaveBestiary:3396` (9),
-        // `SaveCreativePowers:3412` (10).
+        // `SaveChests:1632` (3), `SaveSigns:1704` (4), `SaveNPCs:1729` (5),
+        // `SaveTileEntities:3364` (6), `SaveWeightedPressurePlates:3421` (7),
+        // `SaveTownManager:3447` (8), `SaveBestiary:3458` (9),
+        // `SaveCreativePowers:3474` (10).
         let mut world = World::new("Sections".into(), 8, 6);
         // A saveable world carries `Main.tileFrameImportant` — the compiled
         // table the loader mirrors (`WorldFile.cs:1187-1223`/`:1955-1974`). A bare
@@ -5792,11 +5792,11 @@ mod tests {
 
     #[test]
     fn wld_roundtrip_weather_snapshot() {
-        // `SaveWorldFlags:1312-1314` writes the rain snapshot
-        // (`_tempRaining`/`_tempRainTime`/`_tempMaxRain`) and `:1369-1372` the
-        // sandstorm one (`_tempSandstorm*`); `SetTempToOngoing:1053-1059`
+        // `SaveWorldFlags:1329-1331` writes the rain snapshot
+        // (`_tempRaining`/`_tempRainTime`/`_tempMaxRain`) and `:1386-1389` the
+        // sandstorm one (`_tempSandstorm*`); `SetTempToOngoing:1073-1075`
         // snapshots the live state into them before the write and
-        // `SetOngoingToTemps:159-172` restores it on load. Both events are
+        // `SetOngoingToTemps:160-162` restores it on load. Both events are
         // ported (`App.rain`, `scene::Sandstorm`), so both must round-trip.
         let mut world = World::new("Weather".into(), 8, 6);
         world.raining = true;
@@ -5908,7 +5908,7 @@ mod tests {
         assert_eq!(loaded.version, 326);
         // S1-J-3b: the closed header fields — the pinned creation clock, the
         // file's spawn row (`LoadWorldFlags:2095`, no derivation) and the
-        // seven ore tiers (`:2131-2133`/`:2344-2347`).
+        // seven ore tiers (`:2157-2159`/`:2370-2373`).
         assert_eq!(w.creation_time, 5250991586427387904);
         assert_eq!(w.last_played, 5250991586427387904);
         assert_eq!(w.spawn_y, 18);
@@ -6169,7 +6169,7 @@ mod tests {
         // C# bodies, not shim setters — 50 `BannerSystem.AddNPCKillBy(102, 0)`
         // kills (BannerSystem.cs:231-278: NPCtoBanner(102)=1, the milestone
         // divisor KillsToBanner[BannerToItem(1)=1615]=50), the TreeTopsInfo
-        // Save->Load round-trip (TreeTopsInfo.cs:47-68) and the real
+        // Save->Load round-trip (TreeTopsInfo.cs:42-63) and the real
         // WorldManifest.Serialize JSON. This test walks the fixture's flags
         // block in SaveWorldFlags order and pins those four payloads against
         // the port's own banner tables (tr_core::bestiary) and the C# shapes.
@@ -6177,7 +6177,7 @@ mod tests {
         assert_eq!(banner, 1, "NPCtoBanner(AnglerFish) — BannerSystem.cs:407-408");
         assert_eq!(crate::bestiary::banner_to_npc(banner), 102);
         let needed = crate::bestiary::kills_needed_for(102);
-        assert_eq!(needed, 50, "the default KillsToBanner — ItemID.cs:1303");
+        assert_eq!(needed, 50, "the default KillsToBanner — ItemID.cs:1072");
         let f = section_bodies(GOLDEN_WLD);
         let mut r = crate::binio::Reader::new(f[1]);
         // world head (SaveWorldHeader)
@@ -6185,7 +6185,7 @@ mod tests {
         for _ in 0..16 { r.u8(); }
         r.i32();
         for _ in 0..6 { r.i32(); }
-        // flags up to BannerSystem.Save (WorldFile.cs:1238-1341)
+        // flags up to BannerSystem.Save (WorldFile.cs:1255-1358)
         r.i32(); // GameMode
         for _ in 0..9 { r.boolean(); } // the secret-seed flags
         r.u64(); r.u64(); // CreationTime, LastPlayed
@@ -6224,7 +6224,7 @@ mod tests {
             let expected = if i == banner { 1u16 } else { 0 };
             assert_eq!(r.u16().unwrap(), expected, "claimable[{i}]");
         }
-        // flags between the banners and TreeTops.Save (WorldFile.cs:1342-1385)
+        // flags between the banners and TreeTops.Save (WorldFile.cs:1359-1401)
         r.boolean(); // fastForwardTimeToDawn
         for _ in 0..18 { r.boolean(); } // event bosses + towers + apocalypse
         r.boolean(); r.boolean(); r.i32(); // party manual/genuine/cooldown
@@ -6238,12 +6238,12 @@ mod tests {
         r.i32(); r.boolean(); r.boolean(); r.boolean(); // lantern night
         // TreeTopsInfo.Save: 13 variations, only area 0 set (the fixture's
         // Save->Load round-trip kept variation 2).
-        assert_eq!(r.i32().unwrap(), 13, "_variations.Length — TreeTopsInfo.cs:49");
+        assert_eq!(r.i32().unwrap(), 13, "_variations.Length — TreeTopsInfo.cs:44");
         for i in 0..13 {
             let expected = if i == 0 { 2 } else { 0 };
             assert_eq!(r.i32().unwrap(), expected, "treeTop[{i}]");
         }
-        // the tail (WorldFile.cs:1386-1430)
+        // the tail (WorldFile.cs:1403-1447)
         r.boolean(); r.boolean(); // forceHalloween/XMasToday
         r.i32(); r.i32(); r.i32(); r.i32(); // the classic ore quartet
         for _ in 0..3 { r.boolean(); } // bought pets
@@ -6260,7 +6260,7 @@ mod tests {
         for _ in 0..spawns { r.i16(); r.i16(); }
         r.boolean(); r.boolean(); r.boolean(); // dualDungeons/lightning seeds
         // WorldGen.Manifest.Serialize — the REAL Newtonsoft JSON of an empty
-        // manifest (WorldManifest.cs:51-54; the null-field shape).
+        // manifest (WorldManifest.cs:50-53; the null-field shape).
         assert_eq!(
             r.cs_string().unwrap(),
             "{\"GenPassResults\":[],\"Version\":null,\"GitSHA\":null,\"FinalHash\":null}",
@@ -6271,7 +6271,7 @@ mod tests {
 
     #[test]
     fn s1_j_3b_check_saved_ore_tiers_rederives_the_quartet_from_the_tiles() {
-        // `WorldFile.cs:794-849`: any -1 quartet member triggers the tile
+        // `WorldFile.cs:810-865`: any -1 quartet member triggers the tile
         // count; per pair the classic metal wins only on a STRICTLY greater
         // count (`num > num2`), a tie lands the alternate. All four pairs
         // re-derive together even when only one member was -1.
@@ -6293,7 +6293,7 @@ mod tests {
             world.tiles[i].flags |= FLAG_ACTIVE;
         }
         // An INACTIVE copper tile does not count (`CountTileTypesInWorld`'s
-        // `!tile.active()` continue, `WorldGen.cs:86892-86895`).
+        // `!tile.active()` continue, `WorldGen.cs:88489-88491`).
         let inactive = world.index(3, 4);
         world.tiles[inactive].kind = 7;
         check_saved_ore_tiers(&mut world);
@@ -6305,7 +6305,7 @@ mod tests {
         assert_eq!(world.ore_tiers.cobalt, 107);
         assert_eq!(world.ore_tiers.mythril, 108);
         assert_eq!(world.ore_tiers.adamantite, 111);
-        // A fully-set quartet is a no-op (`:796-799`'s early return) even when
+        // A fully-set quartet is a no-op (`:812-815`'s early return) even when
         // the tiles would say otherwise.
         world.ore_tiers.copper = 166;
         check_saved_ore_tiers(&mut world);
@@ -6314,9 +6314,9 @@ mod tests {
 
     #[test]
     fn s1_j_3b_a_pre_216_wld_resets_and_rederives_the_ore_tiers() {
-        // `LoadWorldFlags:2349-2354`: below 216 the quartet is not in the file
+        // `LoadWorldFlags:2368-2381`: below 216 the quartet is not in the file
         // and resets to -1; the post-load `CheckSavedOreTiers`
-        // (`WorldFile.cs:730`) then re-derives it from the tiles. The v150
+        // (`WorldFile.cs:746`) then re-derives it from the tiles. The v150
         // synthetic fixture carries no ore tiles, so every pair ties and all
         // four alternates land. v150 carries seven sections (tile entities
         // exist from 116; pressure plates only from 170).
@@ -6376,8 +6376,8 @@ mod tests {
 
     #[test]
     fn w4_g79_pre_258_illuminant_paint_converts_to_the_glow_coatings() {
-        // `WorldFile.cs:2807-2825` via `LoadWorld_LastMinuteFixes`
-        // (`:1881-1888`, `version < 258`): tile paint 31 on an ACTIVE tile
+        // `WorldFile.cs:2841-2860` via `LoadWorld_LastMinuteFixes`
+        // (`:1883-1886`, `version < 258`): tile paint 31 on an ACTIVE tile
         // becomes paint 0 + fullbrightBlock; wall paint 31 becomes 0 +
         // fullbrightWall with NO active gate. Records (the `tile_section`
         // encoding): col 0 = active stone painted 31, wall 5 painted 31
@@ -6442,7 +6442,7 @@ mod tests {
 
     #[test]
     fn w4_g79_a_258_plus_file_does_not_convert_paint_31() {
-        // The gate is `WorldFile._versionNumber < 258` (`:1856`): a modern
+        // The gate is `WorldFile._versionNumber < 258` (`:1883`): a modern
         // file's records load verbatim even if a foreign writer stored 31.
         let mut tiles = Vec::new();
         tiles.extend_from_slice(&[0x03, 0x01, 0x08, 1, 31]);
@@ -6562,35 +6562,35 @@ mod tests {
     fn s1_j_3b_the_newly_owned_flags_land_at_their_csharp_byte_offsets() {
         // The byte-layout contract for the S1-J-3b close set: patch each
         // newly-owned flag into the independent `flags_tail` table at its C#
-        // offset (`SaveWorldFlags:1294-1406`), then the reader must land every
+        // offset (`SaveWorldFlags:1311-1423`), then the reader must land every
         // value in its World field. The offsets are the running sum of the
         // field widths — the same ones `expected_flags_block` pins for the
         // writer, here checked against the reader.
         let mut data = fixture();
         let tail_at = tail_offset_in_synthetic(&data, VER);
         let patch = |data: &mut Vec<u8>, off: usize, v: u8| data[tail_at + off] = v;
-        // W4-g69: WorldGen.crimson at tail 10 (`LoadWorldFlags:2080`).
+        // W4-g69: WorldGen.crimson at tail 10 (`LoadWorldFlags:2106`).
         patch(&mut data, 10, 1);
         patch(&mut data, 23, 1); // savedWizard (`:1311`)
-        patch(&mut data, 24, 1); // savedMech (`:1295`)
-        patch(&mut data, 110, 1); // savedAngler (`:1334`)
-        data[tail_at + 111..tail_at + 115].copy_from_slice(&17i32.to_le_bytes()); // anglerQuest (`:1335`)
-        patch(&mut data, 115, 1); // savedStylist (`:1336`)
-        patch(&mut data, 116, 1); // savedTaxCollector (`:1337`)
-        patch(&mut data, 117, 1); // savedGolfer (`:1338`)
-        patch(&mut data, 1891, 1); // downedAncientCultist (`:1345`)
-        patch(&mut data, 1892, 1); // downedMoonlord (`:1346`)
+        patch(&mut data, 24, 1); // savedMech (`:1312`)
+        patch(&mut data, 110, 1); // savedAngler (`:1351`)
+        data[tail_at + 111..tail_at + 115].copy_from_slice(&17i32.to_le_bytes()); // anglerQuest (`:1352`)
+        patch(&mut data, 115, 1); // savedStylist (`:1353`)
+        patch(&mut data, 116, 1); // savedTaxCollector (`:1354`)
+        patch(&mut data, 117, 1); // savedGolfer (`:1355`)
+        patch(&mut data, 1891, 1); // downedAncientCultist (`:1362`)
+        patch(&mut data, 1892, 1); // downedMoonlord (`:1363`)
         for off in 1898..=1901 {
-            patch(&mut data, off, 1); // downedTower{Solar,Vortex,Nebula,Stardust} (`:1352-1355`)
+            patch(&mut data, off, 1); // downedTower{Solar,Vortex,Nebula,Stardust} (`:1369-1372`)
         }
         for off in 1902..=1905 {
-            patch(&mut data, off, 1); // TowerActive{Solar,Vortex,Nebula,Stardust} (`:1356-1359`)
+            patch(&mut data, off, 1); // TowerActive{Solar,Vortex,Nebula,Stardust} (`:1373-1376`)
         }
-        patch(&mut data, 1906, 1); // LunarApocalypseIsUp (`:1360`)
-        patch(&mut data, 2024, 1); // downedEmpressOfLight (`:1395`, W4-d125)
-        patch(&mut data, 2025, 1); // downedQueenSlime (`:1396`)
-        patch(&mut data, 2030, 1); // unlockedPartyGirlSpawn (`:1401`)
-        patch(&mut data, 2035, 1); // unlockedPrincessSpawn (`:1406`)
+        patch(&mut data, 1906, 1); // LunarApocalypseIsUp (`:1377`)
+        patch(&mut data, 2024, 1); // downedEmpressOfLight (`:1412`, W4-d125)
+        patch(&mut data, 2025, 1); // downedQueenSlime (`:1413`)
+        patch(&mut data, 2030, 1); // unlockedPartyGirlSpawn (`:1418`)
+        patch(&mut data, 2035, 1); // unlockedPrincessSpawn (`:1423`)
         let w = parse(&data).expect("the patched fixture parses");
         assert!(w.crimson, "WorldGen.crimson at tail 10");
         assert!(w.saved_wizard, "savedWizard at tail 23");
@@ -6683,8 +6683,8 @@ mod tests {
 
     #[test]
     fn s1_j_3b_active_towers_restore_their_shields_on_load() {
-        // `LoadWorldFlags:2235-2250`: an active tower comes back at
-        // `ShieldStrengthTowerMax` (`NPC.cs:6795-6806` — the normal power,
+        // `LoadWorldFlags:2261-2276`: an active tower comes back at
+        // `ShieldStrengthTowerMax` (`NPC.cs:6826-6837` — the normal power,
         // halved once the Moon Lord is downed). The `.wld` does not serialize
         // the shield strengths, so the restore is the only source.
         let mut data = fixture();
@@ -6710,10 +6710,10 @@ mod tests {
 
     #[test]
     fn s1_j_3b_the_saved_npc_and_unlock_gates_follow_the_csharp() {
-        // The C# read gates (`LoadWorldFlags`): savedAngler @99 (`:2161`),
-        // anglerQuest @101 (`:2166`), savedStylist @104 (`:2171`),
-        // savedTaxCollector @129 (`:2174`), savedGolfer @201 (`:2178`),
-        // downedQueenSlime @223 (`:2371`), the eight unlocks @251 (`:2396-2403`).
+        // The C# read gates (`LoadWorldFlags`): savedAngler @99 (`:2187`),
+        // anglerQuest @101 (`:2192`), savedStylist @104 (`:2197`),
+        // savedTaxCollector @129 (`:2200`), savedGolfer @201 (`:2204`),
+        // downedQueenSlime @223 (`:2396-2397`), the eight unlocks @251 (`:2422-2429`).
         // Below a gate the field keeps its fresh-world default.
         // v98: the block ends at the angler-list count (`flags_tail` < 99).
         let w = parse(&synthetic_file(98, &[2, 144], 160, 6)).expect("v98 loads");
@@ -6765,7 +6765,7 @@ mod tests {
 
     /// Gate V3 (S1-P-i35) — the two newly-owned flag bytes follow their C#
     /// version gates (`WorldFile.LoadWorldFlags`): `combatBookWasUsed` reads
-    /// from v204 (`:2233`), `unlockedSlimeRedSpawn` from v261 (`:2404-2410`).
+    /// from v204 (`:2339-2342`), `unlockedSlimeRedSpawn` from v261 (`:2458-2467`).
     /// Below a gate the field keeps its fresh-world false; at/above it the
     /// byte lands. Offsets derive from `flags_tail(version)`'s own width, so
     /// the check is independent of the v326 layout.
@@ -6792,8 +6792,8 @@ mod tests {
         assert!(w.peddlers_satchel_was_used, "peddlersSatchelWasUsed reads from 260 (W4-a6)");
         let w = parse(&synthetic_file(259, &[2, 144], 160, 11)).expect("v259 loads");
         assert!(!w.peddlers_satchel_was_used, "below 260: the satchel stays false");
-        // W4-a6: the bought-pet trio reads from v217 (WorldFile.cs:2358-
-        // 2363) — the LAST three tail bytes at 217 (the post-1.4 bosses
+        // W4-a6: the bought-pet trio reads from v217 (WorldFile.cs:2382-
+        // 2393) — the LAST three tail bytes at 217 (the post-1.4 bosses
         // need 223). Below the gate they stay false.
         let w = parse(&synthetic_file(216, &[2, 144], 160, 10)).expect("v216 loads");
         assert!(!w.bought_cat, "below 217: boughtCat stays false");
@@ -6818,7 +6818,7 @@ mod tests {
         data260[tail_at260 + flags_tail(260).len() - 1] = 1; // peddlersSatchelWasUsed
         let w = parse(&data260).expect("v260 loads");
         assert!(!w.unlocked_slime_red_spawn, "below 261: red slime stays false");
-        // W4-g90 lane 7: the satchel byte now LANDS (v260, `:2405`); the
+        // W4-g90 lane 7: the satchel byte now LANDS (v260, `:2450`); the
         // book-two byte ahead of it stays 0.
         assert!(w.peddlers_satchel_was_used, "peddlersSatchelWasUsed reads from 260");
         assert!(!w.combat_book_volume_two_was_used, "the book-two byte stays 0");
@@ -6863,7 +6863,7 @@ mod tests {
         let w = parse(&data).expect("v261 loads");
         assert!(w.unlocked_slime_copper_spawn, "unlockedSlimeCopperSpawn reads from 261");
         assert!(!w.unlocked_slime_old_spawn, "the old byte stays 0");
-        // W4-f43b: the six-flag widening — green leads the v261 run (7 from
+        // W4-f43b: the seven-flag widening — green leads the v261 run (7 from
         // the tail end), copper closes it (the LAST byte); the blue byte
         // reads from its own v250 gate (the LAST tail byte at 250).
         let end = flags_tail(261).len();
@@ -6918,20 +6918,20 @@ mod tests {
     }
 
     /// W4-f45 — the downed-flag census lands at its C# byte offsets and
-    /// follows the C# read gates. downedClown is ungated (`:2099`), the five
-    /// seasonal bosses read from 131 (`:2217-2221`), downedEmpressOfLight
-    /// from 223 (`:2370`). Written, NOT run (code-only mode).
+    /// follows the C# read gates. downedClown is ungated (`:2125`), the five
+    /// seasonal bosses read from 131 (`:2243-2247`), downedEmpressOfLight
+    /// from 223 (`:2396`). Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_downed_census_lands_at_the_csharp_offsets_and_gates() {
         // v326: patch each census byte into the independent `flags_tail`
         // table and read it back through the real reader.
         let mut data = fixture();
         let tail_at = tail_offset_in_synthetic(&data, VER);
-        data[tail_at + 26] = 1; // downedClown (`:1297`)
+        data[tail_at + 26] = 1; // downedClown (`:1314`)
         for off in 1893..=1897 {
-            data[tail_at + off] = 1; // the five seasonal bosses (`:1347-1351`)
+            data[tail_at + off] = 1; // the five seasonal bosses (`:1364-1368`)
         }
-        data[tail_at + 2024] = 1; // downedEmpressOfLight (`:1395`)
+        data[tail_at + 2024] = 1; // downedEmpressOfLight (`:1412`)
         let w = parse(&data).expect("the patched fixture parses");
         assert!(w.downed_clown, "downedClown at tail 26");
         assert!(w.downed_halloween_king, "downedHalloweenKing at tail 1893");
@@ -6989,9 +6989,9 @@ mod tests {
     }
 
     /// W4-f45 — the eight secret-seed bytes are the `InitializeSecretSeeds`
-    /// mirrors of `World.micro_seeds` (`WorldGen.cs:553-587`): each byte
+    /// mirrors of `World.micro_seeds` (`WorldGen.cs:536-574`): each byte
     /// lands its bit at its C# tail offset and follows its read gate
-    /// (`LoadWorldFlags:2462-2510`). Written, NOT run (code-only mode).
+    /// (`LoadWorldFlags:2488-2537`). Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_secret_seed_bytes_mirror_the_micro_seed_bits() {
         use crate::seeds::MicroSeedFlags as MS;
@@ -7097,7 +7097,7 @@ mod tests {
     /// W4-f45 Ph3 — the event snapshots (cultist delay, party quad + celebrant
     /// list, lantern quad), the wind target, savedBartender and the dungeon
     /// anchor / crimson flavour land at their C# offsets; the restored
-    /// invasion/cultist/banner read gates (`LoadWorldFlags:2180-2208`) walk
+    /// invasion/cultist/banner read gates (`LoadWorldFlags:2206-2233`) walk
     /// the old-version blocks correctly. Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_event_snapshots_and_flavour_land_and_the_old_gates_walk() {
@@ -7319,9 +7319,9 @@ mod tests {
     }
 
     /// W4-f45 — `Main.GameMode` lands at the flags block's first field and
-    /// follows the C# read gates: the i32 from 209 (`:1985`), the expert bool
-    /// from 112 (`:2031`), the v208 master byte (`:2037-2040`), classic below
-    /// 112 (`:2035`). Written, NOT run (code-only mode).
+    /// follows the C# read gates: the i32 from 209 (`:2009-2011`), the expert bool
+    /// from 112 (`:2055-2057`), the v208 master byte (`:2063-2066`), classic below
+    /// 112 (`:2059-2061`). Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_game_mode_lands_at_the_csharp_offsets_and_gates() {
         let flags_start = flags_start_in_synthetic;
@@ -7892,10 +7892,10 @@ mod tests {
     }
 
     /// W4-g89e — `combatBookVolumeTwoWasUsed` follows its v259 gate
-    /// (`WorldFile.cs:2416-2423`): below 259 the byte does not exist and the
+    /// (`WorldFile.cs:2442-2449`): below 259 the byte does not exist and the
     /// field keeps false; at 259 it is the LAST byte of the tail (the
     /// satchel needs 260). The writer pins it at tail 2036 (princess@2035+1,
-    /// `:1407`).
+    /// `:1424`).
     #[test]
     fn w4_g89e_the_combat_book_vol_two_flag_follows_its_version_gate() {
         // v258: the vol-two byte does not exist yet.
@@ -8211,4 +8211,80 @@ mod tests {
         assert_eq!(world.extras_at(idx), 0x40, "only the Echo coat clears");
         assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
     }
+
+    /// F363 / a20-090..a20-097: the shard's C# anchors name the restored
+    /// 1.4.6.2 tree (WorldFile.cs SaveWorldFlags 1255-1448, LoadWorldFlags
+    /// 2007-2545, SetTempToOngoing 1056-1082, TreeTopsInfo.cs 42-63). Locks
+    /// the corrected line numbers so a 1.4.5.8-era anchor cannot drift back.
+    #[test]
+    fn f363_the_shard_anchors_are_pinned_to_the_restored_tree() {
+        let src = include_str!("mod.rs");
+        // Stop before this test so the anchor literals below cannot satisfy
+        // their own `contains` checks.
+        let src = &src[..src
+            .find("fn f363_the_shard_anchors_are_pinned_to_the_restored_tree")
+            .expect("the lock test is in this file")];
+        for anchor in [
+            "WorldFile.cs:1397",
+            "WorldFile.cs:1424",
+            "WorldFile.cs:1425",
+            "WorldFile.cs:1409-1411",
+            ":1430",
+            "WorldFile.cs:1432",
+            ":1426-1432",
+            "seven-flag slime widening",
+            "SaveWorldFlags:1258-1266",
+            "LoadWorldFlags:2040-2047",
+            "DD2Event.cs:152-157",
+            "DD2Event.cs:159-171",
+            "WorldFile.cs:1255-1358",
+            "LoadWorldFlags:2261-2276",
+            "LoadWorldFlags:2106",
+            "SaveWorldFlags:1287-1288",
+            "SaveWorldFlags:1329-1331",
+            ":1386-1389",
+            "SetTempToOngoing:1073-1075",
+            "SetOngoingToTemps:160-162",
+            "SaveChests:1632",
+            "SaveSigns:1704",
+            "SaveNPCs:1729",
+            "SaveTileEntities:3364",
+            "SaveWeightedPressurePlates:3421",
+            "SaveTownManager:3447",
+            "SaveBestiary:3458",
+            "SaveCreativePowers:3474",
+            "TreeTopsInfo.cs:42-63",
+            "TreeTopsInfo.cs:44",
+            "ItemID.cs:1072",
+            "WorldFile.cs:810-865",
+            "WorldGen.cs:88489-88491",
+            "WorldFile.cs:2841-2860",
+            "WorldGen.cs:536-574",
+            "WorldManifest.cs:50-53",
+            "NPC.cs:6826-6837",
+            "CreateMetadata:607",
+            "SaveWorldTiles:1450-1630",
+            "LoadWorldTiles:2547-2752",
+            ":2157-2159",
+            ":2370-2373",
+        ] {
+            assert!(src.contains(anchor), "1.4.6.2 anchor missing: {anchor}");
+        }
+        for stale in [
+            ["SaveWorldFlags:", "1240-1249"],
+            ["LoadWorldFlags:", "2020"],
+            ["WorldFile.cs:", "1379"],
+            ["DD2Event.cs:", "151-156"],
+            ["DD2Event.cs:", "158-170"],
+            ["SetTempToOngoing:", "1057-1059"],
+            ["SaveWorldFlags:", "1315-1317"],
+            ["TreeTopsInfo.cs:", "47-68"],
+            ["ItemID.cs:", "1303"],
+            ["WorldFile.cs:", "1238-1341"],
+        ] {
+            let stale = stale.concat();
+            assert!(!src.contains(stale.as_str()), "stale 1.4.5.8 anchor returned: {stale}");
+        }
+    }
+
 }
