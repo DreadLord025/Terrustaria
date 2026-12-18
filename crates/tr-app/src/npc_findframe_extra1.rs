@@ -45,12 +45,49 @@
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-e13 FindFrame
 //! extra-1"): the humanoid group's town `ai[0]` pose zones
-//! (`NPC.cs:69541-70403` — the sit/attack/emote poses; only the
-//! `ai[0] == 5` rest row (`:69858-69866`) and the 3/4 talk table
-//! (`:70095-70194`) are ported, the `npc_findframe_mid1.rs` precedent
-//! for the rest — the skipped zones carry `Main.rand` draws at
-//! `:69823`/`:69831`/`:69840` that the skip keeps off every stream),
-//! and the case-group
+//! (`NPC.cs:69541-70403`) are only partially ported: the `ai[0] == 5`
+//! rest row (`:69858-69866`) and the 3/4 talk table (`:70095-70194`) are
+//! carried; the remaining zones are skipped because this model is an
+//! RNG-free pure machine and the C# zones draw `Main.rand` / spawn
+//! dust, gore and emote bubbles (`docs/ANALYSIS.md` carries the same
+//! skip; the full list follows). Missing rows and their C# draws:
+//! - `ai[0] == 23` (`:69541-69558`): rows num60-5 / num60-4; `ai[1] < 6`
+//!   pins num60-5.
+//! - `ai[0]` 20-22 (`:69559-69796`): for 142 (not a town slime and not
+//!   637/638/656) every per-type arm breaks, so the row simply holds.
+//! - `ai[0] == 2` (`:69797-69815`): small talk 0 -> num60-1 at
+//!   `frameCounter >= 40`, back to 0 at `>= 5`.
+//! - `ai[0] == 11` (`:69816-69857`): Tax Collector grumble rows;
+//!   RNG/dust: `Main.rand.Next(4)` (`:69823`), `3 + num66` type-216 dusts
+//!   (`:69826`), `Main.rand.Next(30)` (`:69831`), gore
+//!   `Main.rand.Next(580, 583)` (`:69833`), `Main.rand.Next(20)` reset
+//!   (`:69840`), `EmoteBubble.NewBubble(89, ...)` (`:69850`).
+//! - `ai[0] == 6` (`:69867-69899`): party-talk rows (num60-5 / num60-4
+//!   bands over 300 ticks); on the num60-5 -> num60-4 edge eight
+//!   `Main.rand.Next(139, 143)` dusts (`:69884`, dust `:69885`) and
+//!   `Main.rand.NextFloat()` scales (`:69891`).
+//! - `ai[0] == 7 || 19` (`:69900-69940`): player-facing blink rows
+//!   (0 / num60-2); `EmoteBubble` 112 at 16 and 60 at 160.
+//! - `ai[0] == 9` (`:69941-69962`): `ai[1]`-gated rows 0 / num60-5 /
+//!   num60-4.
+//! - `ai[0] == 18` (`:69963-69996`): rows num60-1 / num60-2.
+//! - `ai[0] == 10 || 13` (`:69997-70017`): rows num60..num60+3.
+//! - `ai[0] == 15` (`:70018-70043`): attack swing rows num60..num60+3
+//!   from `ai[1] / AttackTime[type]` (`AttackTime[142] = 34`).
+//! - `ai[0] == 25` (`:70044-70047`): row 1.
+//! - `ai[0] == 12` (`:70048-70060`): shooting row
+//!   `num60 + GetShootingFrame(ai[2])` (`:67314-67333`).
+//! - `ai[0] == 14 || 24` (`:70061-70089`): 12-tick alternating rows
+//!   num60 / num60+1; `EmoteBubble` 87 at 60 and 3 at 150, row 0 at
+//!   `>= 240` (24).
+//! - `ai[0] == 1001` (`:70090-70094`): row num60-1, counter 0.
+//! - `CanTalk` `ai[0] == 16 || 17` (`:70195-70403`): gossip rows
+//!   (num60-5 / num60-4 / 0 over 420 ticks); RNG: the partner
+//!   gossip-selection loop `Main.rand.Next(2)` (up to 100 draws,
+//!   `:70319-70340`), `Utils.SelectRandom<int>(Main.rand, 38, 37, 36)`
+//!   (`:70351`), and `EmoteBubble.NewBubble` at 40/100/160
+//!   (`:70395-70396`).
+//! Also skipped: the case-group
 //! siblings outside this wave's 15 (the eye group's 23/169/317/318/660,
 //! the floater group's 253/316/634/662/664, the penguin group's
 //! 168/470 — d47 owns 168, the humanoid list's many later-wave ids).
@@ -208,8 +245,8 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction` and the
-/// `ai` slots (the humanoid arm's future town pose zones — not read
-/// today, the zones are a documented skip).
+/// `ai` slots (the humanoid arm reads `ai[0]` for the 5 rest and 3/4
+/// talk poses; the other town pose zones are a documented skip).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -319,8 +356,10 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
         // row 1 (142 is NOT in the `:70562` pin list). The `ai[0] == 5`
         // rest row (`:69858-69866`) and the 3/4 talk table
         // (`:70095-70194`, `AttackFrameCount[142]` = 4) are ported; the
-        // other town pose zones (`:69541-70403`) are the documented
-        // skip.
+        // other town pose zones (`:69541-70403`: 23, 20-22, 2, 11, 6,
+        // 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001 and 16/17) are the
+        // documented skip in the module header (rows and RNG/dust/emote
+        // draws).
         FindFrameExtra1Kind::SantaClaus => {
             humanoid_frame_extra1(s, i, kind.frame_count(), 9, 4, false);
         }
@@ -488,7 +527,10 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
 /// (`num111` = 6) over rows 2..count-1-extra (`num112` = row 2, the
 /// wrap at `npcFrameCount - num59`, `:70496-70499`), and the airborne
 /// row 1 → pin-0 tail (`:70557-70565`). The other town `ai[0]` pose
-/// zones (`:69541-70403`) are a documented skip (see the header).
+/// zones (`:69541-70403`: 23, 20-22, 2, 11, 6, 7/19, 9, 18, 10/13,
+/// 15, 25, 12, 14/24, 1001 and the 16/17 gossip table) are a documented
+/// skip — see the header for the missing rows and their `Main.rand` /
+/// dust / gore / emote draws.
 fn humanoid_frame_extra1(
     s: &mut FrameState,
     i: &FrameInput,

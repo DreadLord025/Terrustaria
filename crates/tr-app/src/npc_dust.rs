@@ -963,13 +963,12 @@ pub fn king_slime_body_drip(
 /// 24529`). The caller's machine runs the `Next(2) == 0` gate EVERY tick
 /// the body is airborne (the `flag29` ground check returned false); on a
 /// pass ONE type-32 `NewDust((x-4, y+height-8), width+8, 24, 32, 0,
-/// vy/2)`; post `velocity.X *= 0.4`, `velocity.Y *= -1`, then a SECOND
-/// `Next(2) == 0` gate adds noGravity + scale += 0.2. `gate`/`boost` are
-/// the already-drawn results — the gate draws stay at the machine's C#
-/// position even on the dust-free entries. STAGED.
+/// vy/2)`; post `velocity.X *= 0.4`, `velocity.Y *= -1`, then the SECOND
+/// `Next(2) == 0` gate (`NPC.cs:24673`, drawn here AFTER `NewDust`'s
+/// internal rolls) adds noGravity + scale += 0.2. `gate` is the caller's
+/// already-drawn outer result. STAGED.
 pub fn antlion_fall_drip(
     gate: bool,
-    boost: bool,
     x: f32,
     y: f32,
     width: i32,
@@ -990,7 +989,7 @@ pub fn antlion_fall_drip(
     let d = dust.slot_mut(idx);
     d.velocity.x *= 0.4;
     d.velocity.y *= -1.0;
-    if boost {
+    if rng.next_max(2) == 0 {
         d.no_gravity = true;
         d.scale += 0.2;
     }
@@ -1137,13 +1136,13 @@ pub fn shadowflame_apparition_spawn_ring(
 /// Site 37307 — the Shadowflame Apparition's fade drip (the second half
 /// of the 37289/37307 pair). `count` is the FLOAT bound `(1 -
 /// localAI[0]/120) * 20` AFTER the increment; the loop runs while
-/// `(float)i < count`. Each iteration gates `Next(5)==0`; on a pass ONE
-/// type-27 box dust, post alpha 100, velocity *= 0.3, velocity +=
-/// (vx,vy)*0.75, noGravity. `gates` are the already-drawn Next(5) results
-/// (one per iteration, in order). STAGED.
+/// `(float)i < count`. Each iteration draws `Next(5)==0` (`NPC.cs:37709`)
+/// immediately before that iteration's NewDust, so iteration k+1's gate
+/// follows iteration k's NewDust rolls; on a pass ONE type-27 box dust,
+/// post alpha 100, velocity *= 0.3, velocity += (vx,vy)*0.75, noGravity.
+/// STAGED.
 pub fn shadowflame_apparition_fade_drip(
     count: f32,
-    gates: &[bool],
     x: f32,
     y: f32,
     width: i32,
@@ -1156,9 +1155,8 @@ pub fn shadowflame_apparition_fade_drip(
     world: &World,
 ) {
     let mut i = 0.0f32;
-    let mut g = 0;
     while i < count {
-        if gates.get(g).copied().unwrap_or(false) {
+        if rng.next_max(5) == 0 {
             let idx = dust.new_dust(
                 rng, ctx, world, Vec2::new(x, y), width, height, 27,
                 0.0, 0.0, 0, Color::default(), 1.0,
@@ -1169,7 +1167,6 @@ pub fn shadowflame_apparition_fade_drip(
             d.velocity += Vec2::new(vx, vy) * 0.75;
             d.no_gravity = true;
         }
-        g += 1;
         i += 1.0;
     }
 }
@@ -1867,22 +1864,30 @@ mod tests {
     }
 
     /// W4-e2 batch 6 — site 24520: the Antlion fall-drip. A failed gate
-    /// spawns nothing (the machine already drew the Next(2)); a passed
-    /// gate spawns ONE type-32 at (x-4, y+height-8), box (width+8, 24),
-    /// speedY vy/2; post velocity.X *= 0.4, velocity.Y *= -1, then the
-    /// boost gate adds noGravity + scale += 0.2. Mirrored pool internals.
+    /// spawns nothing and draws nothing (the machine already drew the outer
+    /// Next(2)); a passed gate spawns ONE type-32 at (x-4, y+height-8), box
+    /// (width+8, 24), speedY vy/2; post velocity.X *= 0.4, velocity.Y *= -1,
+    /// THEN the inner `Next(2) == 0` (`NPC.cs:24673`) — drawn AFTER NewDust's
+    /// internal rolls — adds noGravity + scale += 0.2. Mirrored pool internals.
     #[test]
     fn w4_e2_antlion_fall_drip_gates_and_chains() {
         let w = world();
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(151);
-        antlion_fall_drip(false, false, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
+        let mut probe = UnifiedRandom::new(151);
+        antlion_fall_drip(false, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
         assert!(active(&pool).is_empty(), "the failed gate spawns nothing");
-        // The passed gate + boost: mirror the pool internals.
+        assert_eq!(
+            rng.next_range(0, 1000),
+            probe.next_range(0, 1000),
+            "the failed gate consumes no RNG inside the drip body"
+        );
+        // The passed gate: mirror the pool internals, then the internal
+        // Next(2) AFTER the NewDust rolls (NPC.cs:24670-24678).
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(151);
-        antlion_fall_drip(true, true, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
+        antlion_fall_drip(true, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
         let idx = mpool.new_dust(
             &mut mirror, &c, &w, Vec2::new(500.0 - 4.0, 500.0 + 30.0 - 8.0),
             30 + 8, 24, 32, 0.0, -2.0 / 2.0, 0, Color::default(), 1.0,
@@ -1890,11 +1895,13 @@ mod tests {
         let d = mpool.slot_mut(idx);
         d.velocity.x *= 0.4;
         d.velocity.y *= -1.0;
-        d.no_gravity = true;
-        d.scale += 0.2;
+        if mirror.next_max(2) == 0 {
+            d.no_gravity = true;
+            d.scale += 0.2;
+        }
         assert_eq!(active(&pool).len(), 1);
         assert_eq!(pool.slot(0).dust_type, 32);
-        assert!(pool.slot(0).no_gravity);
+        assert_eq!(pool.slot(0).no_gravity, mpool.slot(0).no_gravity);
         assert_eq!(pool.slot(0).position, mpool.slot(0).position);
         assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
         assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
@@ -2065,10 +2072,11 @@ mod tests {
 
     /// W4-e2 batch 6 — site 37307: the Shadowflame Apparition's fade drip.
     /// The FLOAT bound `(1 - localAI[0]/120) * 20` drives the loop; each
-    /// iteration gates Next(5)==0 (the caller draws them in order). The
-    /// witness passes a mixed gate slice and mirrors the passed spawns'
-    /// pool internals + the post chain (alpha 100, velocity *= 0.3,
-    /// velocity += (vx,vy)*0.75, noGravity).
+    /// iteration draws `Next(5)==0` IMMEDIATELY before that iteration's
+    /// NewDust (`NPC.cs:37707-37721`), so the next gate follows the previous
+    /// iteration's dust internals. The mirror replays the C# loop and pins
+    /// the passed spawns' pool internals + the post chain (alpha 100,
+    /// velocity *= 0.3, velocity += (vx,vy)*0.75, noGravity).
     #[test]
     fn w4_e2_shadowflame_apparition_fade_drip_float_bound() {
         let w = world();
@@ -2080,15 +2088,13 @@ mod tests {
         // localAI[0] = 60 after the increment -> bound = (1 - 60/120)*20 = 10.
         let count = (1.0 - 60.0f32 / 120.0) * 20.0;
         assert_eq!(count, 10.0);
-        // 10 gates: indices 0, 3, 7 pass (the Next(5)==0 hits).
-        let gates = [true, false, false, true, false, false, false, true, false, false];
         shadowflame_apparition_fade_drip(
-            count, &gates, 900.0, 900.0, 40, 24, 1.5, -0.5,
+            count, 900.0, 900.0, 40, 24, 1.5, -0.5,
             &mut rng, &mut pool, &c, &w,
         );
         let mut spawned = 0;
-        for &g in gates.iter() {
-            if g {
+        for _ in 0..10 {
+            if mirror.next_max(5) == 0 {
                 let idx = mpool.new_dust(
                     &mut mirror, &c, &w, Vec2::new(900.0, 900.0), 40, 24, 27,
                     0.0, 0.0, 0, Color::default(), 1.0,
@@ -2102,7 +2108,7 @@ mod tests {
             }
         }
         assert_eq!(active(&pool).len(), spawned);
-        assert_eq!(spawned, 3);
+        assert_eq!(active(&mpool).len(), spawned);
         let live = active(&pool);
         let mlive = active(&mpool);
         for (&i, &j) in live.iter().zip(mlive.iter()) {
