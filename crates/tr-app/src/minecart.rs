@@ -1,15 +1,15 @@
 //! Minecart tracks — the static rail state machine `Minecart.TrackCollision`
-//! (`Minecart.cs:562-941`), the 36-frame track decode `Minecart.Initialize`
+//! (`Minecart.cs:562-956`), the 36-frame track decode `Minecart.Initialize`
 //! (`Minecart.cs:103-547`) and the query helpers `GetOnTrack` (`:1215-1258`),
-//! `OnTrack` (`:1243-1253`), `TrackRotation` (`:1255-1265`) and
-//! `GetMagnetPosition` (`:1290-1294`).
+//! `OnTrack` (`:1260-1270`), `TrackRotation` (`:1272-1282`) and
+//! `GetMagnetPosition` (`:1307-1311`).
 //!
 //! Pure module: reads the world and mutates only the position / velocity /
 //! last-boost the caller passes in. Player integration (riding, boost apply,
 //! dismount) is Phase 2 of M2-PHYS-7; wheel sparks + sounds Phase 3; track
 //! placement (`FrameTrack` non-pound + the hammer pound) landed with the
 //! research-71 §3b.4 follow-up. The mounted player is 20×52
-//! (`Mount.SetAsMinecart`, `Mount.cs:2747-2799`) and every function below is
+//! (`Mount.SetAsMinecart`, `Mount.cs:2752-2804`) and every function below is
 //! calibrated against the default `Minecart.Customization` (`Minecart.cs:29-34`).
 //!
 //! Phase 2 consumed the ride contract (the Player tick slots call
@@ -20,12 +20,13 @@
 //! W4-f6 final 4 — the unclaimed track-side dust (research/198, renamed
 //! 67→198 round-1): the four
 //! non-base `MinecartDust` delegates (`DelegateMethods.Minecart.SparksFart`
-//! :328 / `SparksTerraFart` :348 / `SparksMech` :373 / `SparksMeow` :394, the
+//! :329 / `SparksTerraFart` :349 / `SparksMech` :374 / `SparksMeow` :395, the
 //! 51/53/11/33 cart rows) ride the SAME `wheel_sparks` queue → `spawn_spark`
 //! drain seam as the base 213 (the row's delegate picks the body at queue
 //! time; the TerraFart 50% branch rolls BEFORE the side/speed rolls). The
-//! tick + draw cover 260/211/107 beside the 213. `SpawnFartCloud` (:271, the
-//! fart carts' 3-gore cloud + the 53-only 15-dust tail) is wired through the
+//! tick + draw cover 260/211/107 beside the 213. `SpawnFartCloud`
+//! (`DelegateMethods.cs:259`, the fart carts' 3-gore cloud + the 53-only
+//! 15-dust tail) is wired through the
 //! fart sound delegates (c14) — they queue a `FartCloudRequest` that the sim
 //! drain replays inline. The f11/e20 lanes are device-wiring (Wiring.cs), no
 //! claim here.
@@ -35,7 +36,7 @@ use tr_core::World;
 use tr_core::tile::FLAG_INACTIVE;
 
 /// `Player.defaultGravity` (`Player.cs:2494`) — read by the open-end release
-/// (`Minecart.cs:907`) and the landing-effect gate (`Minecart.cs:809`).
+/// (`Minecart.cs:919-923`) and the landing-effect gate (`Minecart.cs:820`).
 const DEFAULT_GRAVITY: f32 = 0.4;
 
 /// `Minecart.Customization` (`Minecart.cs:21-35`). The vanilla game re-defaults
@@ -88,20 +89,20 @@ pub(crate) const FLAG_BOOST_RIGHT: u8 = 1 << 5;
 pub(crate) const BOOSTER_SPEED: f32 = 4.0;
 
 /// The `TrackCollision` result — the C# `BitsByte` flags (`Minecart.cs:47-57`,
-/// filled at :589-940) plus the landing event the C# fired through
-/// `delegatesData` (`Minecart.cs:809-813`, landing sound + 10 sparks). The
+/// filled at :589-955) plus the landing event the C# fired through
+/// `delegatesData` (`Minecart.cs:820-828`, landing sound + 10 sparks). The
 /// condition is internal march state (gated on the C# `flag9` stickiness) and
 /// is not re-derivable by callers, so Phase 3 wires the effects from this flag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TrackFlags {
     /// The C# `BitsByte` bits 0-5.
     pub bits: u8,
-    /// `Minecart.cs:809-813` — fell onto a rail from a real fall this call.
+    /// `Minecart.cs:820-828` — fell onto a rail from a real fall this call.
     pub landing: bool,
 }
 
 impl TrackFlags {
-    /// `result[0]` — the final state rides a rail (`Minecart.cs:936-939`).
+    /// `result[0]` — the final state rides a rail (`Minecart.cs:951-954`).
     pub(crate) fn on_track(&self) -> bool {
         self.bits & FLAG_ON_TRACK != 0
     }
@@ -109,19 +110,19 @@ impl TrackFlags {
     pub(crate) fn bouncy_bumper(&self) -> bool {
         self.bits & FLAG_BOUNCY_BUMPER != 0
     }
-    /// `result[2]` — left the rail through a ramp end (`Minecart.cs:911`).
+    /// `result[2]` — left the rail through a ramp end (`Minecart.cs:926`).
     pub(crate) fn used_ramp(&self) -> bool {
         self.bits & FLAG_USED_RAMP != 0
     }
-    /// `result[3]` — crossed a pressure track (`Minecart.cs:816/:828`).
+    /// `result[3]` — crossed a pressure track (`Minecart.cs:831/:843`).
     pub(crate) fn hit_switch(&self) -> bool {
         self.bits & FLAG_HIT_SWITCH != 0
     }
-    /// `result[4]` — passed a left-boosting booster tile (`Minecart.cs:840`).
+    /// `result[4]` — passed a left-boosting booster tile (`Minecart.cs:855`).
     pub(crate) fn boost_left(&self) -> bool {
         self.bits & FLAG_BOOST_LEFT != 0
     }
-    /// `result[5]` — passed a right-boosting booster tile (`Minecart.cs:844`).
+    /// `result[5]` — passed a right-boosting booster tile (`Minecart.cs:859`).
     pub(crate) fn boost_right(&self) -> bool {
         self.bits & FLAG_BOOST_RIGHT != 0
     }
@@ -313,23 +314,24 @@ fn is_track_tile(tile: &tr_core::Tile) -> bool {
 /// whose FRONT frame is 20 or 21 — the two unpressed pressure-track fronts
 /// (`_trackType` 1 spans frames 20-23, but the pressed variants 22/23 do NOT
 /// count). The null-tile arm is the caller's `Option` (a missing tile is
-/// `false`). Sole consumer: `WorldGen.IsItATrigger` (`WorldGen.cs:26817-
-/// 26820`) inside the `ClearBrokenTraps` walk (`:26840-26958`, the
-/// `BrokenTrapCleanup` worldgen pass `:22121-22140`). That pass IS ported now
+/// `false`). Sole consumer: `WorldGen.IsItATrigger` (`WorldGen.cs:27080-
+/// 27098`) inside the `ClearAllBrokenTraps` walk (`:27100-27113`) and
+/// `ClearBrokenTraps` (`:27115-27233`); the `BrokenTrapCleanup` worldgen pass
+/// is `:22314-22334`. That pass IS ported now
 /// (`tr_core::worldgen::cleanup::remove_broken_traps`), but tr-core cannot
 /// depend on tr-app, so it re-implements the 314 test inline in
 /// `cleanup.rs::is_it_a_trigger` (`t.kind == 314 && frame_x 20|21`, exactly
 /// this body). This helper therefore stays a tr-app-side duplicate with no
 /// remaining production caller; the 314 arm there sets `frameX = 1` instead of
-/// killing (`:26948-26951`). NOT the ride's pressure trip — that reads
-/// `TrackCollision`'s flag3 over the whole type-1 range (`Minecart.cs:809-813`
-/// region).
+/// killing (`:27223-27226`). NOT the ride's pressure trip — that reads
+/// `TrackCollision`'s flag3 over the whole type-1 range
+/// (`Minecart.cs:829-832/:841-844` region).
 #[allow(dead_code)] // superseded: cleanup.rs::is_it_a_trigger inlines the 314 test
 pub(crate) fn is_pressure_plate(tile: Option<&tr_core::Tile>) -> bool {
     tile.is_some_and(|t| t.active() && t.kind == 314 && (t.frame_x == 20 || t.frame_x == 21))
 }
 
-/// `Minecart.GetMagnetPosition` (`Minecart.cs:1290-1294`) with the default
+/// `Minecart.GetMagnetPosition` (`Minecart.cs:1307-1311`) with the default
 /// settings: `position + (width/2 − 25, height/2) + (25, 26)`. For the mounted
 /// 20×52 body the two halves cancel to the exact bottom-center.
 pub(crate) fn magnet_position(position: Vec2, width: i32, height: i32) -> Vec2 {
@@ -342,21 +344,23 @@ pub(crate) fn magnet_position(position: Vec2, width: i32, height: i32) -> Vec2 {
         + settings.magnet_offset
 }
 
-/// `Minecart.TrackCollision` (`Minecart.cs:562-941`): the ride state machine.
+/// `Minecart.TrackCollision` (`Minecart.cs:562-956`): the ride state machine.
 ///
 /// Marches the bottom-center magnet point along the velocity in ≤ 2 px steps,
 /// following rails, corners, ramps and bumpers, and returns the flag byte.
 /// Mutations (the C# `ref` parameters): `position.Y` snaps onto the final rail
-/// line, rounded to 2 decimals (`Minecart.cs:934-935`); `position.X` moves
-/// only in the bouncy-bumper rewind (`Minecart.cs:917`, pitfall §10.3 — X
+/// line, rounded to 2 decimals (`Minecart.cs:949-950`); `position.X` moves
+/// only in the bouncy-bumper rewind (`Minecart.cs:932`, pitfall §10.3 — X
 /// integration is the caller's job); `velocity` is rewritten by the
 /// bumper/ramp/open-end/stop paths; `last_boost` (tile coords, `(0,0)` = none)
 /// is set passing a booster and cleared when the march ends on a different
-/// tile (`Minecart.cs:832-847`, `:894-897`).
+/// tile (`Minecart.cs:847-862`, `:909-912`).
 ///
-/// Out-of-range indices behave like the C#'s unchecked `IndexOutOfRange`:
-/// a track frame id outside 0..35 (or a negative magnet X, whose tile lookup
-/// dies first in C#) panics on the table index.
+/// Out-of-range indices: a track frame id outside 0..35 panics on the table
+/// index like the C# `_tileHeight[frameX]`. A negative magnet X differs: the
+/// C# `Main.tile[x, y]` (`Minecart.cs:627`) throws `IndexOutOfRangeException`,
+/// while the port's bounded `world.tile` returns `None`, so `riding_tile`
+/// stays false and the march continues (documented divergence).
 pub(crate) fn track_collision(
     world: &World,
     position: &mut Vec2,
@@ -416,8 +420,9 @@ pub(crate) fn track_collision(
     loop {
         // `num5`/`num6`/`num7` — tile X, tile Y and the 2 px sub-column
         // (`Minecart.cs:592-594`). For X ≥ 0 the sub-column is bounded 0..7 by
-        // construction; a negative X dies at the tile lookup below (as the
-        // C#'s raw `Tile[,]` access does).
+        // construction; a negative X reaches `world.tile` below, which returns
+        // `None` (off-track, march continues) where the C# raw `Tile[,]` access
+        // at `Minecart.cs:627` throws `IndexOutOfRangeException`.
         let column = (march.x / 16.0) as i32;
         let mut row = (march.y / 16.0) as i32;
         let sub = (march.x as i32 % 16) / 2;
@@ -438,7 +443,7 @@ pub(crate) fn track_collision(
         {
             let (front, back) = tile_frames.expect("an On* state implies a current track tile");
             // `num8` — the ridden rail: the front rail unless OnBack
-            // (`FrontTrack`/`BackTrack`, `Minecart.cs:602`, `:1632-1650`).
+            // (`FrontTrack`/`BackTrack`, `Minecart.cs:602`, `:1650-1668`).
             let rail = if state != TrackState::OnBack {
                 front as usize
             } else {
@@ -487,7 +492,7 @@ pub(crate) fn track_collision(
             // (`Minecart.cs:640`); an out-of-range frame id panics like the
             // C#'s unchecked index.
             match TRACK_FRAMES[front].tile_height[sub as usize] {
-                // −4 open end (`Minecart.cs:643-658`).
+                // −4 open end (`Minecart.cs:643-659`).
                 -4 => {
                     if state == TrackState::OnFront {
                         if track_only {
@@ -620,13 +625,13 @@ pub(crate) fn track_collision(
             }
         }
 
-        // The transition resolution (`Minecart.cs:744-822`) — same tile, state
+        // The transition resolution (`Minecart.cs:744-838`) — same tile, state
         // changed, and the sub-column moved or the cart is descending.
         if !tile_changed {
             if state != new_state {
                 let mut sticky = false; // `flag9`
                 if sub_moved || march_dir.y > 0.0 {
-                    // The demotion ladder + sticky On* mapping (`:751-794`).
+                    // The demotion ladder + sticky On* mapping (`:751-806`).
                     match state {
                         TrackState::AboveTrack => {
                             new_state = match new_state {
@@ -655,7 +660,7 @@ pub(crate) fn track_collision(
                             sticky = true;
                         }
                         TrackState::OnTrack => {
-                            // The between-rails ambiguity (`:787-794`): the
+                            // The between-rails ambiguity (`:787-805`): the
                             // follow flags pick the rail to keep riding.
                             let (front, back) = tile_frames.expect("OnTrack implies a track tile");
                             let front_h = TRACK_FRAMES[front as usize].tile_height[sub as usize];
@@ -678,7 +683,7 @@ pub(crate) fn track_collision(
                         _ => {}
                     }
                     // `num17` — the frame the resolved state rides
-                    // (`Minecart.cs:796-806`).
+                    // (`Minecart.cs:807-817`).
                     let ridden = match new_state {
                         TrackState::OnTrack | TrackState::OnFront => {
                             Some(tile_frames.expect("riding state implies a tile").0)
@@ -690,7 +695,7 @@ pub(crate) fn track_collision(
                     };
                     if let Some(rail) = ridden {
                         let rail = rail as usize;
-                        // The landing effect gate (`:809-813`): a real fall
+                        // The landing effect gate (`:820-828`): a real fall
                         // (faster than gravity, the origin at least one row
                         // above) fired the C# sound + 10-spark delegates.
                         if !sticky
@@ -699,11 +704,11 @@ pub(crate) fn track_collision(
                         {
                             result.landing = true;
                         }
-                        // The pressure trip from above (`:814-817`).
+                        // The pressure trip from above (`:829-832`).
                         if state == TrackState::AboveFront && TRACK_FRAMES[rail].track_type == 1 {
                             hit_switch = true;
                         }
-                        // The snap (`:818-819`).
+                        // The snap (`:833-834`).
                         march_dir.y = 0.0;
                         march.y =
                             row as f32 * 16.0 + TRACK_FRAMES[rail].tile_height[sub as usize] as f32;
@@ -714,7 +719,7 @@ pub(crate) fn track_collision(
             new_state,
             TrackState::OnFront | TrackState::OnBack | TrackState::OnTrack
         ) {
-            // Tile changed while already riding (`:824-831`): the pressure
+            // Tile changed while already riding (`:839-846`): the pressure
             // check and a level march direction.
             if riding_tile {
                 let front = tile_frames.expect("riding_tile implies a tile").0 as usize;
@@ -725,7 +730,7 @@ pub(crate) fn track_collision(
             march_dir.y = 0.0;
         }
 
-        // The boost detection (`Minecart.cs:832-847`): finishing a step on the
+        // The boost detection (`Minecart.cs:847-862`): finishing a step on the
         // front rail of a booster tile with no pending boost marks the tile.
         if new_state == TrackState::OnFront {
             let front = tile_frames.expect("OnFront implies a tile").0 as usize;
@@ -739,13 +744,13 @@ pub(crate) fn track_collision(
             }
         }
 
-        // Bookkeeping (`Minecart.cs:848-851`).
+        // Bookkeeping (`Minecart.cs:863-866`).
         sub_column = sub;
         state = new_state;
         tile_x = column;
         tile_y = row;
 
-        // The 2 px march step (`Minecart.cs:852-892`).
+        // The 2 px march step (`Minecart.cs:867-907`).
         if speed_left > 0.0 {
             let rem_x = march.x % 2.0;
             let rem_y = march.y % 2.0;
@@ -763,11 +768,11 @@ pub(crate) fn track_collision(
             }
             if dist_x == 3.0 && dist_y == 3.0 {
                 // A levelled direction with speed left: stop without the
-                // last-boost clear (`Minecart.cs:874-877`).
+                // last-boost clear (`Minecart.cs:889-892`).
                 break;
             }
             // `num23`/`num24`/`num25` — the step distance; a zero component
-            // divides to ±∞ and loses the min() (`Minecart.cs:878-880`).
+            // divides to ±∞ and loses the min() (`Minecart.cs:893-895`).
             let step_x = (dist_x / march_dir.x).abs();
             let step_y = (dist_y / march_dir.y).abs();
             let step = step_x.min(step_y);
@@ -782,27 +787,27 @@ pub(crate) fn track_collision(
             continue;
         }
         // The march ended on a tile — drop a pending boost that belongs to a
-        // different tile (`Minecart.cs:894-897`).
+        // different tile (`Minecart.cs:909-912`).
         if *last_boost != (tile_x, tile_y) {
             *last_boost = (0, 0);
         }
         break;
     }
 
-    // The final resolve (`Minecart.cs:900-940`).
+    // The final resolve (`Minecart.cs:915-954`).
     if hit_switch {
         result.bits |= FLAG_HIT_SWITCH;
     }
     if open_end {
         // Left through an open end: keep the travelled X, drop into gravity
-        // (`Minecart.cs:904-908`).
+        // (`Minecart.cs:919-923`).
         velocity.x = march.x - magnet_start.x;
         velocity.y = DEFAULT_GRAVITY;
     } else if used_ramp {
         result.bits |= FLAG_USED_RAMP;
         *velocity = ramp_velocity;
     } else if result.bouncy_bumper() {
-        // The bouncy rewind is the only X move (`Minecart.cs:914-922`).
+        // The bouncy rewind is the only X move (`Minecart.cs:929-937`).
         velocity.x = -velocity.x;
         position.x = march.x - settings.magnet_offset.x - anchor.x - velocity.x;
         if march_dir.y == 0.0 {
@@ -816,10 +821,10 @@ pub(crate) fn track_collision(
             velocity.y = 0.0;
         }
     }
-    // The Y snap, rounded to 2 decimals (`Minecart.cs:934-935`).
+    // The Y snap, rounded to 2 decimals (`Minecart.cs:949-950`).
     position.y += march.y - magnet_start.y - velocity.y;
     position.y = round_y_snap(position.y);
-    // `result[0]` iff the final state rides a rail (`Minecart.cs:936-939`;
+    // `result[0]` iff the final state rides a rail (`Minecart.cs:951-954`;
     // the C# `(uint)(trackState - 5) <= 1` is OnFront/OnBack).
     if matches!(
         state,
@@ -830,7 +835,7 @@ pub(crate) fn track_collision(
     result
 }
 
-/// `Math.Round(Position.Y, 2)` (`Minecart.cs:935`) — C# banker's rounding to
+/// `Math.Round(Position.Y, 2)` (`Minecart.cs:950`) — C# banker's rounding to
 /// two decimals (`MidpointRounding.ToEven`); Rust's `f32::round` is
 /// half-away-from-zero and has no digit form. Same emulation shape as
 /// `tr_core::damage::round_bankers`.
@@ -850,8 +855,8 @@ fn round_y_snap(y: f32) -> f32 {
     (rounded / 100.0) as f32
 }
 
-/// `Minecart.OnTrack` (`Minecart.cs:1243-1253`): is the magnet point's tile a
-/// track tile. The C# checks only the tile type (`:1248-1252` — no
+/// `Minecart.OnTrack` (`Minecart.cs:1260-1270`): is the magnet point's tile a
+/// track tile. The C# checks only the tile type (`:1265-1269` — no
 /// `nactive()`), so an actuated-off track still counts.
 pub(crate) fn on_track(world: &World, position: Vec2, width: i32, height: i32) -> bool {
     let magnet = magnet_position(position, width, height);
@@ -885,11 +890,11 @@ pub(crate) fn get_on_track(
         (height / 2) as f32,
     );
     let mut magnet = *position + anchor + settings.magnet_offset;
-    // The sub-column under the magnet (`Minecart.cs:1209`).
+    // The sub-column under the magnet (`Minecart.cs:1224`).
     let start_sub = (magnet.x as i32 % 16) / 2;
     let frame = tile.frame_x as usize;
     // Scan forward then backward for the first sub-column with a real rail
-    // surface (height ≥ 0; the sentinels are negative, `:1210-1232`).
+    // surface (height ≥ 0; the sentinels are negative, `:1227-1247`).
     let mut found = -1i32;
     let mut rail_y = 0i32;
     for sub in start_sub..8 {
@@ -911,14 +916,14 @@ pub(crate) fn get_on_track(
     if found == -1 {
         return false;
     }
-    // The snap onto the found sub-column (`Minecart.cs:1237-1240`).
+    // The snap onto the found sub-column (`Minecart.cs:1252-1256`).
     magnet.x = tile_x as f32 * 16.0 + found as f32 * 2.0;
     magnet.y = tile_y as f32 * 16.0 + rail_y as f32;
     *position = magnet - settings.magnet_offset - anchor;
     true
 }
 
-/// `Minecart.GetWheelsPositions` (`Minecart.cs:1267-1279`): probe the two
+/// `Minecart.GetWheelsPositions` (`Minecart.cs:1284-1296`): probe the two
 /// wheel points (±`WheelOffset.X`) with trackOnly `TrackCollision` passes and
 /// add the residual velocity each probe kept.
 fn get_wheels_positions(
@@ -931,7 +936,7 @@ fn get_wheels_positions(
 ) -> (Vec2, Vec2) {
     let settings = MinecartSettings::default();
     let mut last_boost = (0, 0);
-    // The left wheel (`Minecart.cs:1273-1275`).
+    // The left wheel (`Minecart.cs:1290-1292`).
     let mut left = position;
     let mut velocity = settings.wheel_offset * Vec2::new(-1.0, 1.0);
     track_collision(
@@ -947,7 +952,7 @@ fn get_wheels_positions(
         true,
     );
     left += velocity;
-    // The right wheel (`Minecart.cs:1276-1278`).
+    // The right wheel (`Minecart.cs:1293-1295`).
     let mut right = position;
     let mut velocity = settings.wheel_offset;
     track_collision(
@@ -966,7 +971,7 @@ fn get_wheels_positions(
     (left, right)
 }
 
-/// `Minecart.TrackRotation` (`Minecart.cs:1255-1265`): the rail slope through
+/// `Minecart.TrackRotation` (`Minecart.cs:1272-1282`): the rail slope through
 /// the two wheel probes. Returns `(gfx_off_y, rotation)` — the C# writes
 /// `rotation` by ref and returns the Y correction.
 pub(crate) fn track_rotation(
@@ -1643,8 +1648,8 @@ fn tick_with_light(
     };
     let mut sand = 0;
     let mut snow = 0;
-    // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:428`) rides
-    // `update_dust`; the type-76 arm's `++` (`:1747`) accumulates here and
+    // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:435-437`) rides
+    // `update_dust`; the type-76 arm's `++` (`:1822`) accumulates here and
     // lands on the pool after the pass (the snowfall budget reads it).
     pool.update_dust_spawning(
         &tr_core::particles::UpdateCtx {
@@ -1675,7 +1680,7 @@ fn tick_with_light(
             tr_core::dust_physics::type_chain(d, rng, &mut env)
         },
     );
-    // `Dust.SandStormCount` (`:1791`) + `Main.snowDust` (`:1747`): the head
+    // `Dust.SandStormCount` (`:1866`) + `Main.snowDust` (`:1822`): the head
     // resets zeroed both, so the post-pass landing is the exact count (the
     // snowfall budget reads `pool.snow_dust`, `Main.cs:13057`).
     pool.sand_storm_count += sand;
@@ -1877,7 +1882,7 @@ pub(crate) fn wheel_sparks(
     variant: SparkVariant,
 ) {
     // `:1642-1643` — `Position + (Width/2 − TextureWidth/2, Height/2) +
-    // MagnetOffset`, the same arithmetic as `GetMagnetPosition` (`:1290-1294`).
+    // MagnetOffset`, the same arithmetic as `GetMagnetPosition` (`:1307-1311`).
     let at = magnet_position(position, width, height);
     for _ in 0..spark_count {
         // The TerraFart branch pick (`DelegateMethods.cs:350`) draws FIRST;
@@ -1999,7 +2004,7 @@ pub(crate) fn rolling_wheel_sparks(
     }
 }
 
-/// `DelegateMethods.Minecart.LandingSound` (`DelegateMethods.cs:248-251`):
+/// `DelegateMethods.Minecart.LandingSound` (`DelegateMethods.cs:249-252`):
 /// Item53 at `(int)Position + (Width/2, Height/2)`.
 pub(crate) fn minecart_landing_sound(
     sounds: &mut Vec<CartCue>,
@@ -2014,7 +2019,7 @@ pub(crate) fn minecart_landing_sound(
     });
 }
 
-/// `DelegateMethods.Minecart.BumperSound` (`DelegateMethods.cs:253-256`):
+/// `DelegateMethods.Minecart.BumperSound` (`DelegateMethods.cs:254-257`):
 /// Item56, same position rule.
 pub(crate) fn minecart_bumper_sound(
     sounds: &mut Vec<CartCue>,
@@ -2030,9 +2035,9 @@ pub(crate) fn minecart_bumper_sound(
 }
 
 /// One `DelegateMethods.Minecart.SpawnFartCloud` request queued by the fart
-/// sound delegates (`:308-326`) and drained by `world_sim/player.rs` where the
+/// sound delegates (`:309-327`) and drained by `world_sim/player.rs` where the
 /// gore/dust pools + the `UpdatePlayers` stream live. `use_delay` is the
-/// bumper arm's `:321-326` default (`true`); jump/landing pass `false`
+/// bumper arm's `:322-327` default (`true`); jump/landing pass `false`
 /// (`:312`/`:319`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FartCloudRequest {
@@ -2045,7 +2050,7 @@ pub(crate) struct FartCloudRequest {
 }
 
 /// W4-c14 - `DelegateMethods.Minecart.BumperSoundFart`
-/// (`DelegateMethods.cs:321-326`, `Mount.cs:1100`/`:1108`): Item16 THEN
+/// (`DelegateMethods.cs:322-327`, `Mount.cs:1105`/`:1113`): Item16 THEN
 /// Item56 - two plays in the C# order, both at the centre rule; then
 /// `SpawnFartCloud(..., useDelay: true)` (`:326`).
 pub(crate) fn minecart_bumper_sound_fart(
@@ -2079,8 +2084,8 @@ pub(crate) fn minecart_bumper_sound_fart(
     });
 }
 
-/// W4-c14 - `Mount.MeowcartLandingSound` (`Mount.cs:659-662`, the Meowmere
-/// cart 33's delegate `:1014`): legacy id 37 style 5 at the centre rule.
+/// W4-c14 - `Mount.MeowcartLandingSound` (`Mount.cs:664-667`, the Meowmere
+/// cart 33's delegate `:1018`): legacy id 37 style 5 at the centre rule.
 /// The cue name routes the drain to `Audio::play_meowcart_sound` (the
 /// case-37 slot pick, NOT an Item-style play).
 pub(crate) fn meowcart_landing_sound(
@@ -2096,7 +2101,7 @@ pub(crate) fn meowcart_landing_sound(
     });
 }
 
-/// W4-c14 - `Mount.MeowcartBumperSound` (`Mount.cs:664-667`, `:1015`):
+/// W4-c14 - `Mount.MeowcartBumperSound` (`Mount.cs:669-672`, `:1019`):
 /// legacy id 37 style 3, same position rule.
 pub(crate) fn meowcart_bumper_sound(
     sounds: &mut Vec<CartCue>,
@@ -2112,10 +2117,10 @@ pub(crate) fn meowcart_bumper_sound(
 }
 
 /// W4-c14 - `DelegateMethods.Minecart.JumpingSoundFart`
-/// (`DelegateMethods.cs:308-312`, the Fart/Terra-Fart carts' delegate,
-/// `Mount.cs:1102`/`:1110`): Item16 at the same centre rule, then
+/// (`DelegateMethods.cs:309-313`, the Fart/Terra-Fart carts' delegate,
+/// `Mount.cs:1107`/`:1115`): Item16 at the same centre rule, then
 /// `SpawnFartCloud(..., useDelay: false)` (`:312`). The base cart's
-/// `JumpingSound` is EMPTY (`:244-246`) - only the fart carts play.
+/// `JumpingSound` is EMPTY (`:245-247`) - only the fart carts play.
 pub(crate) fn minecart_jumping_sound_fart(
     sounds: &mut Vec<CartCue>,
     clouds: &mut Vec<FartCloudRequest>,
@@ -2141,7 +2146,7 @@ pub(crate) fn minecart_jumping_sound_fart(
 }
 
 /// W4-c14 - `DelegateMethods.Minecart.LandingSoundFart`
-/// (`DelegateMethods.cs:314-319`, `Mount.cs:1101`/`:1109`): Item16 THEN
+/// (`DelegateMethods.cs:315-320`, `Mount.cs:1106`/`:1114`): Item16 THEN
 /// Item53 - two plays in the C# order, both at the centre rule; then
 /// `SpawnFartCloud(..., useDelay: false)` (`:319`).
 pub(crate) fn minecart_landing_sound_fart(
@@ -2222,7 +2227,7 @@ fn track_switch_options(mask: u32) -> Option<&'static [i32]> {
         .as_deref()
 }
 
-/// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1170-1198`): the
+/// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1185-1213`): the
 /// 6-bit mask of the surrounding 314 tracks — left column (x−1) rows y−1/y/y+1
 /// are bits 1/2/4, right column (x+1) are bits 8/16/32. The C# tests
 /// `type == 314` without an activity check.
@@ -2238,7 +2243,7 @@ fn nearby_track_mask(world: &World, i: i32, j: i32) -> u32 {
     mask
 }
 
-/// `Minecart._firstPressureFrame` (`Minecart.cs:519-527`): the first frame whose
+/// `Minecart._firstPressureFrame` (`Minecart.cs:519-531`): the first frame whose
 /// `_trackType` is 1 (pressure) — frame 20 in the table.
 fn first_pressure_frame() -> i32 {
     TRACK_FRAMES
@@ -2247,28 +2252,28 @@ fn first_pressure_frame() -> i32 {
         .map_or(-1, |f| f as i32)
 }
 
-/// `Minecart.FrameTrack(i, j, pound, mute)` (`Minecart.cs:943-1168`) — the
+/// `Minecart.FrameTrack(i, j, pound, mute)` (`Minecart.cs:958-1183`) — the
 /// FULL body (research-71 §3b.4 follow-up): the pound switch-cycle branch
-/// (`:1040-1108`), the non-pound placement-refit branch (`:976-1038`), the
-/// no-options reset (`:966-975`) and the `flag4` change census (`:1110-1142`)
-/// + write tail (`:1143-1162`). Returns `(reframed, fail_kill)`: `reframed`
+/// (`:1055-1123`), the non-pound placement-refit branch (`:991-1053`), the
+/// no-options reset (`:981-990`) and the `flag4` change census (`:1125-1157`)
+/// + write tail (`:1158-1177`). Returns `(reframed, fail_kill)`: `reframed`
 /// is the C# `bool`; `fail_kill` is the `(pound & flag4) && !mute` condition
-/// of `:1163-1166` — the C# calls `WorldGen.KillTile(i, j, fail: true)` there,
-/// whose 314 slice is the Item52 cue (`WorldGen.cs:66531-66533`) + the
-/// `SquareTileFrame` wake (`:63735`); the port hands the condition to the app
+/// of `:1178-1181` — the C# calls `WorldGen.KillTile(i, j, fail: true)` there,
+/// whose 314 slice is the Item52 cue (`WorldGen.cs:67168-67170`) + the
+/// `SquareTileFrame` wake (`:64364`); the port hands the condition to the app
 /// caller (the sound/cascade seam lives app-side, the `edit::hammer`
 /// precedent). Callers: the wiring flip (`pound: true, mute: true`,
-/// `Minecart.cs:1315`), the hammer pound (`pound: true`, mute FALSE —
-/// `Player.cs:46058`) and the placement refit (`pound: false`,
+/// `Minecart.cs:1332`), the hammer pound (`pound: true`, mute FALSE —
+/// `Player.cs:46535`) and the placement refit (`pound: false`,
 /// `WorldGen.cs:86803`, `TileFrameImportant` case 314).
 ///
-/// The null-options arm (`:966-975`) is C#-defensive: every one of the 64
+/// The null-options arm (`:981-990`) is C#-defensive: every one of the 64
 /// masks has a fitting frame (each single-bit mask matches a dead-end ramp),
 /// so `_trackSwitchOptions[mask]` is never null — kept verbatim, pinned total
 /// by the table witness.
 fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (bool, bool) {
-    // `:955-958`: `mute && tile.type != 314` → false. (The C# null-tile arm
-    // `:950-954` allocates a fresh tile; the port's out-of-world read refuses.)
+    // `:970-973`: `mute && tile.type != 314` → false. (The C# null-tile arm
+    // `:964-969` allocates a fresh tile; the port's out-of-world read refuses.)
     let Some(tile) = world.tile(i, j).copied() else {
         return (false, false);
     };
@@ -2278,7 +2283,7 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
     let options = match track_switch_options(nearby_track_mask(world, i, j)) {
         Some(o) => o,
         None => {
-            // `:966-975`: a null option list — pound refuses; the placement
+            // `:981-990`: a null option list — pound refuses; the placement
             // path resets the front/back to the lone-piece frames (0, −1).
             if pound {
                 return (false, false);
@@ -2290,8 +2295,8 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
             return (false, false);
         }
     };
-    let front = i32::from(tile.frame_x); // `tile.FrontTrack()` (`:1632-1635`)
-    let back = i32::from(tile.frame_y); // `tile.BackTrack()` (`:1642-1645`)
+    let front = i32::from(tile.frame_x); // `tile.FrontTrack()` (`:1650-1653`)
+    let back = i32::from(tile.frame_y); // `tile.BackTrack()` (`:1660-1663`)
     let front_type = if front >= 0 && (front as usize) < TRACK_FRAMES.len() {
         i32::from(TRACK_FRAMES[front as usize].track_type)
     } else {
@@ -2301,16 +2306,16 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
         let d = &TRACK_FRAMES[f as usize];
         d.left_connection == -1 || d.right_connection == -1
     };
-    // `:963-964`: the chosen front/back indices in the option list (−1 = absent).
+    // `:978-979`: the chosen front/back indices in the option list (−1 = absent).
     let mut num4: i32 = -1;
     let mut num5: i32 = -1;
     if !pound {
-        // `:976-1038` — the placement refit: find the current front's index
+        // `:991-1053` — the placement refit: find the current front's index
         // (`num4`, `flag` = it is a dead end) and the first same-type dead-end
         // (`num6`) / through (`num7`) options; a through option WINS over a
-        // dead-end front (`:1017-1023`), else the front keeps or falls back to
+        // dead-end front (`:1032-1038`), else the front keeps or falls back to
         // the first dead end — pressure/booster fronts without a same-type
-        // option refuse (`:1028-1034`).
+        // option refuse (`:1043-1049`).
         let mut num6: i32 = -1;
         let mut num7: i32 = -1;
         let mut flag = false;
@@ -2340,7 +2345,7 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
             }
         }
         if num7 != -1 {
-            // `:1019` — the C# bitwise `|` on bools (both sides effect-free).
+            // `:1034` — the C# bitwise `|` on bools (both sides effect-free).
             if (num4 == -1) | flag {
                 num4 = num7;
             }
@@ -2355,12 +2360,12 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
             num5 = -1;
         }
     } else {
-        // `:1042-1052`: the front/back indices in the option list.
+        // `:1057-1067`: the front/back indices in the option list.
         for (l, &opt) in options.iter().enumerate() {
             if front == opt { num4 = l as i32; }
             if back == opt { num5 = l as i32; }
         }
-        // `:1053-1068`: count the same-type options — through (both sides
+        // `:1068-1083`: count the same-type options — through (both sides
         // connected) vs dead-end (either side −1).
         let mut through = 0;
         let mut dead_end = 0;
@@ -2369,26 +2374,29 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
                 if is_dead_end(opt) { dead_end += 1; } else { through += 1; }
             }
         }
-        // `:1069-1072`: fewer than two of either kind → no flip.
+        // `:1084-1087`: fewer than two of either kind → no flip.
         if through < 2 && dead_end < 2 {
             return (false, false);
         }
-        let flag2 = through == 0; // `:1073`: only dead-ends remain.
+        let flag2 = through == 0; // `:1088`: only dead-ends remain.
         let mut flag3 = false;
-        // `:1075-1090`: with through options, advance the BACK index past the
+        // `:1090-1105`: with through options, advance the BACK index past the
         // current front to the next through option with a different connection.
-        // The C# reads `array[num4]` here; a front frame absent from the option
-        // list leaves `num4 == -1` and the C# throws `IndexOutOfRangeException`
-        // (the module's out-of-range convention — NOT f11's `.max(0)` clamp,
-        // research-71 §3b.4).
+        // The C# reads `array[num4]` only in the comparison at `:1100`; a front
+        // frame absent from the option list leaves `num4 == -1` and throws
+        // `IndexOutOfRangeException` there, but an immediately exhausted back
+        // scan (`num5` was the last index) breaks at `:1095-1099` first and
+        // reaches the front shift (`:1106-1123`) with `num4 == -1`, which
+        // succeeds in C#. The guard therefore sits INSIDE the loop after the
+        // break (c0773). (NOT f11's `.max(0)` clamp, research-71 §3b.4.)
         if !flag2 {
-            assert!(num4 >= 0, "FrameTrack: front frame absent from the switch options (C# IndexOutOfRange)");
             while !flag3 {
                 num5 += 1;
                 if num5 >= options.len() as i32 {
                     num5 = -1;
                     break;
                 }
+                assert!(num4 >= 0, "FrameTrack: front frame absent from the switch options (C# IndexOutOfRange)");
                 let cand = options[num5 as usize];
                 let cur = options[num4 as usize];
                 let cd = &TRACK_FRAMES[cand as usize];
@@ -2403,7 +2411,7 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
                 }
             }
         }
-        // `:1091-1108`: otherwise advance the FRONT index to the next same-type
+        // `:1106-1123`: otherwise advance the FRONT index to the next same-type
         // option whose dead-end-ness matches `flag2` (wrapping once).
         if !flag3 {
             loop {
@@ -2430,7 +2438,7 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
             }
         }
     }
-    // `:1110-1142` — `flag4`: did the front/back CHANGE? (the fail-tile gate).
+    // `:1125-1157` — `flag4`: did the front/back CHANGE? (the fail-tile gate).
     let new_front = if num4 == -2 {
         first_pressure_frame()
     } else if num4 == -1 {
@@ -2440,37 +2448,37 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
     };
     let new_back = if num5 == -1 { -1 } else { options[num5 as usize] };
     let flag4 = front != new_front || back != new_back;
-    // `:1143-1162`: write the new front/back frames.
+    // `:1158-1177`: write the new front/back frames.
     if let Some(t) = world.tile_mut(i, j) {
         t.frame_x = new_front as i16;
         t.frame_y = new_back as i16;
     }
-    // `:1163-1166`: `(pound & flag4) && !mute` → KillTile(fail: true) — the
+    // `:1178-1181`: `(pound & flag4) && !mute` → KillTile(fail: true) — the
     // app caller runs the 314 fail slice (the Item52 cue + the SquareTileFrame
     // wake + the case-314 non-pound refit, `WorldGen.cs:86801-86805`).
     (true, pound && flag4 && !mute)
 }
 
 /// The wiring caller's slice — `FrameTrack(pound: true, mute: true)`
-/// (`Minecart.cs:1315`, `FlipSwitchTrack` case 2): the fail-kill tail is
+/// (`Minecart.cs:1332`, `FlipSwitchTrack` case 2): the fail-kill tail is
 /// mute-suppressed, so only the C# bool matters.
 fn frame_track_pound(world: &mut World, i: i32, j: i32) -> bool {
     frame_track(world, i, j, true, true).0
 }
 
 /// The hammer caller's slice — `FrameTrack(x, y, pound: true)` with mute
-/// FALSE (`Player.cs:46058`, `ItemCheck_UseMiningTools_TryPoundingTile`'s
+/// FALSE (`Player.cs:46535`, `ItemCheck_UseMiningTools_TryPoundingTile`'s
 /// 314 arm). Returns the `fail_kill` condition: the app runs the
 /// `KillTile(fail: true)` 314 slice when true (the C# bool itself only feeds
-/// the `netMode == 1` SendData, `:46058-46061` — SP-discarded).
+/// the `netMode == 1` SendData, `:46535-46539` — SP-discarded).
 pub(crate) fn frame_track_hammer(world: &mut World, i: i32, j: i32) -> bool {
     frame_track(world, i, j, true, false).1
 }
 
 /// The placement/framing caller's slice — `FrameTrack(i, j, pound: false)`
 /// (`WorldGen.cs:86803`, `TileFrameImportant` case 314, reached from
-/// `PlaceTile`'s `SquareTileFrame` tail `:60261` and the fail-kill wake
-/// `:63735`): refit the front to the neighbourhood, preferring a through
+/// `PlaceTile`'s `SquareTileFrame` tail `:60858` and the fail-kill wake
+/// `:64364`): refit the front to the neighbourhood, preferring a through
 /// connection. The C# bool is unused at the call site; `HandleRopeEndFraming`
 /// (`:86804`) is the rope-framing seam (unported — the rope draw module reads
 /// the frames live).
@@ -2478,15 +2486,15 @@ pub(crate) fn frame_track_place(world: &mut World, i: i32, j: i32) {
     let _ = frame_track(world, i, j, false, false);
 }
 
-/// The `SquareTileFrame` wake's case-314 slice (`WorldGen.cs:80185-80196` →
+/// The `SquareTileFrame` wake's case-314 slice (`WorldGen.cs:81694-81705` →
 /// `TileFrame` → `TileFrameImportant` case 314 `:86801-86805`): the 3×3
 /// neighbourhood walk refits EVERY active track through
-/// `FrameTrack(pound: false)` — the placement tail (`PlaceTile` `:60261`)
-/// and the hammer fail-kill wake (`KillTile(fail)` `:63735`) both reach it.
+/// `FrameTrack(pound: false)` — the placement tail (`PlaceTile` `:60858`)
+/// and the hammer fail-kill wake (`KillTile(fail)` `:64364`) both reach it.
 /// The port's `reframe_area` skips frame-important kinds, so this app seam
 /// carries the 314 arm (the `SQUARE_FRAME_ORDER` row-major walk, self last
 /// of its row — the refit is order-independent per cell: each reads the
-/// neighbours' KINDS only, `GetNearbyTilesSetLookupIndex` `:1170-1198`).
+/// neighbours' KINDS only, `GetNearbyTilesSetLookupIndex` `:1185-1213`).
 /// `HandleRopeEndFraming` (`:86804`) is the rope-framing half — unported
 /// (the rope draw module reads the frames live).
 pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
@@ -2496,7 +2504,7 @@ pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
         (1, -1), (1, 0), (1, 1),
     ] {
         let (cx, cy) = (x + dx, y + dy);
-        // `TileFrame`'s 5-tile edge guard (`WorldGen.cs:81330`).
+        // `TileFrame`'s 5-tile edge guard (`WorldGen.cs:82839`).
         if cx <= 5 || cy <= 5 || cx >= world.width - 5 || cy >= world.height - 5 {
             continue;
         }
@@ -2506,7 +2514,7 @@ pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `Minecart.GetTrackItem` (`Minecart.cs:1508-1517`): the item a track piece
+/// `Minecart.GetTrackItem` (`Minecart.cs:1525-1534`): the item a track piece
 /// drops when broken — `_trackType[frameX]` 0 → 2340 (Minecart Track),
 /// 1 → 2492 (Pressure Track), 2 → 2739 (Booster Track), else 0. The C#
 /// indexes `frameX` UNGUARDED (a −1 front throws); the port's out-of-range
@@ -2525,12 +2533,12 @@ pub(crate) fn track_item(frame_x: i16) -> u16 {
     }
 }
 
-/// `Minecart.FlipSwitchTrack` (`Minecart.cs:1296-1319`): the wired switch-track
-/// flip (`HitWireSingle` case 314, `Wiring.cs:1744-1748`). A normal track
+/// `Minecart.FlipSwitchTrack` (`Minecart.cs:1313-1336`): the wired switch-track
+/// flip (`HitWireSingle` case 314, `Wiring.cs:1748-1753`). A normal track
 /// (`_trackType` 0) swaps its front/back frames when a back exists; a booster
 /// (`_trackType` 2) re-frames through `FrameTrack(pound, mute)`; a pressure
 /// track (1) is a no-op. `FrontTrack`/`BackTrack` are `frameX`/`frameY`
-/// (`Minecart.cs:1632-1650`).
+/// (`Minecart.cs:1650-1668`).
 pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) {
     let Some(tile) = world.tile(i, j).copied() else {
         return;
@@ -2558,10 +2566,10 @@ pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) {
         _ => {}
     }
 }
-/// `DelegateMethods.Minecart.SpawnFartCloud` (`DelegateMethods.cs:258-306`) —
+/// `DelegateMethods.Minecart.SpawnFartCloud` (`DelegateMethods.cs:259-307`) —
 /// the fart carts' (51/53) cloud visual. The three fart sound delegates
-/// (`JumpingSoundFart` :308-312 / `LandingSoundFart` :314-319 / `BumperSoundFart`
-/// :321-326) queue a [`FartCloudRequest`] after their cues; `world_sim/player.rs`
+/// (`JumpingSoundFart` :309-313 / `LandingSoundFart` :315-320 / `BumperSoundFart`
+/// :322-327) queue a [`FartCloudRequest`] after their cues; `world_sim/player.rs`
 /// drains it into this fn on the `UpdatePlayers` stream. `delay` is
 /// `Player.fartKartCloudDelay` (`Player.cs:1598`, max 20 `:1600`, decremented
 /// per track-rider tick at `:28292`). All rolls ride the caller's
@@ -2685,7 +2693,7 @@ mod tests {
 
     #[test]
     fn flip_switch_track_swaps_a_normal_tracks_front_and_back() {
-        // `Minecart.cs:1306-1313`: a normal track (type 0) with a back frame
+        // `Minecart.cs:1323-1330`: a normal track (type 0) with a back frame
         // swaps front/back. Frame 1 (straight) front, frame 5 back.
         let mut w = track_world();
         place_track(&mut w, 10, 10, 1, 5);
@@ -2700,7 +2708,7 @@ mod tests {
 
     #[test]
     fn flip_switch_track_no_back_is_a_no_op() {
-        // `Minecart.cs:1307`: `BackTrack() != -1` gates the swap — a lone
+        // `Minecart.cs:1324`: `BackTrack() != -1` gates the swap — a lone
         // normal track (back −1) does not flip.
         let mut w = track_world();
         place_track(&mut w, 10, 10, 1, -1);
@@ -2711,7 +2719,7 @@ mod tests {
 
     #[test]
     fn flip_switch_track_pressure_is_a_no_op() {
-        // `Minecart.cs:1304-1318`: only types 0 and 2 act; a pressure track
+        // `Minecart.cs:1321-1335`: only types 0 and 2 act; a pressure track
         // (type 1, frame 21) is untouched.
         let mut w = track_world();
         place_track(&mut w, 10, 10, 21, -1);
@@ -2751,12 +2759,12 @@ mod tests {
 
     #[test]
     fn flip_switch_track_booster_reframes_to_the_next_option() {
-        // `Minecart.cs:1314-1317`: a booster (type 2) re-frames through
+        // `Minecart.cs:1331-1334`: a booster (type 2) re-frames through
         // `FrameTrack(pound, mute)`. A straight booster (frame 30) flanked by
         // straight tracks left/right (mask 18) fits the through options
         // {1, 30, 31} among others; the two boosters 30/31 share connections,
-        // so the back-index search (`:1075-1090`) finds no different-connection
-        // candidate and the front wraps (`:1091-1108`) to the next same-type
+        // so the back-index search (`:1090-1105`) finds no different-connection
+        // candidate and the front wraps (`:1106-1123`) to the next same-type
         // through option — frame 31. The back stays −1.
         let mut w = track_world();
         place_track(&mut w, 10, 10, 30, -1);
@@ -2770,14 +2778,14 @@ mod tests {
         assert_eq!(w.tile(10, 10).unwrap().frame_x, 30);
     }
 
-    /// Research-71 §3b.4 — the hammer pound (`Player.cs:46058`,
+    /// Research-71 §3b.4 — the hammer pound (`Player.cs:46535`,
     /// `FrameTrack(pound: true)` mute FALSE): a straight end with ONE left
     /// neighbour (mask 2, options {3, 15, 23, 25}) pounds into the first
     /// same-type dead end — frame 3 — and reports the fail-kill condition
-    /// (`Minecart.cs:1163-1166`); the bumper then cycles 3 → 15 → 25 → 3
-    /// (the front-index wrap, `:1091-1108`). The wake's non-pound refit
+    /// (`Minecart.cs:1178-1181`); the bumper then cycles 3 → 15 → 25 → 3
+    /// (the front-index wrap, `:1106-1123`). The wake's non-pound refit
     /// (`WorldGen.cs:86803`) keeps each dead end (no through option fits
-    /// mask 2 — `num7 == -1`, `:1024-1038`).
+    /// mask 2 — `num7 == -1`, `:1039-1053`).
     #[test]
     fn dw_e20_the_hammer_pound_cycles_the_dead_end_bumpers() {
         let mut w = track_world();
@@ -2796,11 +2804,32 @@ mod tests {
         assert_eq!(w.tile(10, 10).unwrap().frame_y, -1, "no back through the cycle");
     }
 
+    /// c0773 — the pound back-scan can exhaust immediately (`num5` was the
+    /// last option index, `Minecart.cs:1094-1099` sets `num5 = -1` and
+    /// breaks) while the front frame is absent from the option list
+    /// (`num4 == -1`); the C# then enters the front shift (`:1106-1123`)
+    /// without ever reading `array[num4]` and succeeds — it must not panic.
+    /// Mask 18 (left + right straight neighbours) options are
+    /// `[1,2,3,14,15,21,22,23,24,25,30,31]`: front 0 is absent, back 31 is
+    /// the last option; the shift lands on the first same-type through
+    /// option, frame 1, and clears the back.
+    #[test]
+    fn c0773_pound_with_absent_front_and_last_back_shifts_to_the_first_option() {
+        let mut w = track_world();
+        place_track(&mut w, 9, 10, 1, -1);
+        place_track(&mut w, 10, 10, 0, 31);
+        place_track(&mut w, 11, 10, 1, -1);
+        assert!(frame_track_hammer(&mut w, 10, 10), "the shift is a front change");
+        let t = w.tile(10, 10).unwrap();
+        assert_eq!(t.frame_x, 1, "C# num4 = 0 → array[0] = 1");
+        assert_eq!(t.frame_y, -1, "the exhausted back scan clears the back");
+    }
+
     /// Research-71 §3b.4 — the placement refit (`FrameTrack(pound: false)`,
-    /// `Minecart.cs:976-1038`): a dead-end front BETWEEN two rails (mask 18)
-    /// prefers the through option (`num7`, `:1017-1023`) — bumper 3 refits to
+    /// `Minecart.cs:991-1053`): a dead-end front BETWEEN two rails (mask 18)
+    /// prefers the through option (`num7`, `:1032-1038`) — bumper 3 refits to
     /// the straight 1; the pound on that straight wraps the front to ITSELF
-    /// (the only same-type through option, `:1091-1108`) — `flag4` false, NO
+    /// (the only same-type through option, `:1106-1123`) — `flag4` false, NO
     /// fail-kill, the frame unchanged.
     #[test]
     fn dw_e20_the_refit_prefers_through_and_the_lone_straight_refuses() {
@@ -2828,7 +2857,7 @@ mod tests {
 
     /// Research-71 §3b.4 — the option table is TOTAL: every one of the 64
     /// masks has a fitting frame (each single-bit mask matches a dead-end
-    /// ramp), so the C# null-array reset (`Minecart.cs:966-975`) is
+    /// ramp), so the C# null-array reset (`Minecart.cs:981-990`) is
     /// unreachable defensive code — ported verbatim, pinned here.
     #[test]
     fn dw_e20_the_switch_options_table_is_total_over_all_64_masks() {
@@ -2838,7 +2867,7 @@ mod tests {
     }
 
     /// Research-71 §6 census — `Minecart.GetTrackItem`
-    /// (`Minecart.cs:1508-1517`): the break drop follows the FRONT frame's
+    /// (`Minecart.cs:1525-1534`): the break drop follows the FRONT frame's
     /// type — the straight/bumper family (0/1/3/15/25) → 2340, the pressure
     /// frames (20-23) → 2492, the boosters (30-35) → 2739; an unframed −1
     /// front drops nothing (the port's guarded read; the C# would throw).
@@ -2857,11 +2886,11 @@ mod tests {
     }
 
     /// Research-71 §6 census — the placement wake
-    /// (`WorldGen.cs:60261` → `:86801-86805`): `refit_tracks_around` refits
+    /// (`WorldGen.cs:60858` → `:86801-86805`): `refit_tracks_around` refits
     /// the placed −1 front AND its neighbours. A fresh piece between two
     /// straights takes the through frame 1; the left neighbour's open-end
     /// front (15, right −1) re-fits to the straight 1 against the new
-    /// right-side rail (the through preference, `Minecart.cs:1017-1023`).
+    /// right-side rail (the through preference, `Minecart.cs:1032-1038`).
     /// The outer supports (8/12) sit OUTSIDE the 3×3 walk and keep their
     /// frames — they give the inner neighbours their two-sided masks (18).
     #[test]
@@ -2921,7 +2950,7 @@ mod tests {
     /// `w4_f11_the_lookup_index_masks_the_six_track_neighbours`, re-pointed
     /// at the kept e20 `nearby_track_mask`; carried from the c42 union tree
     /// at the batch-H merge — the witness union keeps c42's pins).
-    /// `Minecart.cs:1170-1198`: the six-neighbour mask, `kind == 314` with
+    /// `Minecart.cs:1185-1213`: the six-neighbour mask, `kind == 314` with
     /// NO activity gate. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f11_the_lookup_index_masks_the_six_track_neighbours() {
@@ -2948,9 +2977,10 @@ mod tests {
     }
 
     /// One ride tick in the Phase-2 call order: `TrackCollision` first (it
-    /// snaps Y and rewrites the velocity, `Player.cs:28093-28161`), then the
+    /// snaps Y and rewrites the velocity, called at `Player.cs:28315` inside
+    /// the `num109` wet/honey velocity scale `:28312`/`:28316`), then the
     /// caller integrates `position += velocity` (the X move happens here,
-    /// `Player.cs:23589` — pitfall §10.3).
+    /// `DryCollision` `Player.cs:23765` — pitfall §10.3).
     fn ride_tick(
         w: &World,
         position: &mut Vec2,
@@ -3087,7 +3117,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// DW-1.2, pitfall §10.3 — the snap touches only Y; X stays for the later
-    /// integration (`Minecart.cs:934-935` moves Y, nothing else moves X).
+    /// integration (`Minecart.cs:949-950` moves Y, nothing else moves X).
     #[test]
     fn x_is_never_moved_by_track_collision() {
         let mut w = track_world();
@@ -3117,7 +3147,7 @@ mod tests {
     }
 
     /// DW-1.2 — the boost bits: a left booster sets bit 4 and marks
-    /// `last_boost` with the tile (`Minecart.cs:832-847`).
+    /// `last_boost` with the tile (`Minecart.cs:847-862`).
     #[test]
     fn boost_left_and_right_flags_fire_on_booster_tiles() {
         let mut w = track_world();
@@ -3140,7 +3170,7 @@ mod tests {
         assert!(!flags.boost_left());
         assert_eq!(last_boost, (45, 20));
         // Ride off the tile — the pending boost clears when the march ends on
-        // a different tile (`Minecart.cs:894-897`). The booster spans
+        // a different tile (`Minecart.cs:909-912`). The booster spans
         // x 720..735, so the 2 px/tick ride needs several ticks to leave it.
         for _ in 0..10 {
             ride_tick(&w, &mut position, &mut velocity, &mut last_boost);
@@ -3149,7 +3179,7 @@ mod tests {
     }
 
     /// DW-1.2 — riding over a pressure track trips the switch flag once per
-    /// pass (`Minecart.cs:826-829` on the tile change; `:814-817` covers the
+    /// pass (`Minecart.cs:841-844` on the tile change; `:829-832` covers the
     /// from-above case).
     #[test]
     fn riding_over_pressure_trips_the_switch_flag() {
@@ -3226,7 +3256,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// DW-1.3 — `OnTrack` checks only the tile type under the magnet
-    /// (`Minecart.cs:1243-1253`): no `nactive()`, so an actuated-off track
+    /// (`Minecart.cs:1260-1270`): no `nactive()`, so an actuated-off track
     /// still counts; dirt or nothing does not.
     #[test]
     fn on_track_checks_the_tile_under_the_magnet() {
@@ -3251,7 +3281,7 @@ mod tests {
             CART_H
         ));
         // An inactive (actuated-off) track still counts — the C# reads only
-        // `tile.type` (`Minecart.cs:1248-1252`).
+        // `tile.type` (`Minecart.cs:1265-1269`).
         place_track(&mut w, 42, 20, 1, 1);
         let i = w.index(42, 20);
         w.tiles[i].flags &= !FLAG_ACTIVE;
@@ -3265,7 +3295,7 @@ mod tests {
 
     /// DW-1.3 — `GetOnTrack` snaps the bottom-center magnet onto the nearest
     /// valid front-rail sub-column, forward first then backward
-    /// (`Minecart.cs:1200-1241`).
+    /// (`Minecart.cs:1215-1258`).
     #[test]
     fn get_on_track_snaps_onto_the_nearest_valid_sub_column() {
         let mut w = track_world();
@@ -3294,7 +3324,7 @@ mod tests {
     }
 
     /// DW-1.3 — `TrackRotation` measures the rail slope through the two
-    /// trackOnly wheel probes (`Minecart.cs:1255-1279`): flat rails give
+    /// trackOnly wheel probes (`Minecart.cs:1272-1296`): flat rails give
     /// rotation 0 and no correction; a rising corner gives a negative
     /// (upward-slope) angle and a matching gfx offset.
     #[test]
@@ -3336,8 +3366,8 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// DW-1.4 — a straight run holds the rail: the magnet rides the 6 px line,
-    /// X is the only motion and `velocity.Y` stays zero (`Minecart.cs:818`,
-    /// `:929-932`).
+    /// X is the only motion and `velocity.Y` stays zero (`Minecart.cs:833-834`,
+    /// `:944-947`).
     #[test]
     fn straight_run_holds_the_rail() {
         let mut w = track_world();
@@ -3359,7 +3389,7 @@ mod tests {
     /// DW-1.4 — a corner switches the axis of travel: straight right into a
     /// frame-5 corner (right=2) then frame-8 diagonals — the march stays
     /// riding while the row steps down one tile per column
-    /// (`Minecart.cs:600-614` corner step + `:818-819` snap).
+    /// (`Minecart.cs:600-614` corner step + `:833-834` snap).
     #[test]
     fn corner_switches_the_axis_of_travel() {
         let mut w = track_world();
@@ -3419,7 +3449,7 @@ mod tests {
             "the 45° launch: {}",
             velocity.y
         );
-        // The Y snap compensates the upcoming launch (`Minecart.cs:934-935`):
+        // The Y snap compensates the upcoming launch (`Minecart.cs:949-950`):
         // position.Y += marchΔ − velocity.Y = −2 + 2.828… → +0.83.
         assert!((position.y - start.y - 0.83).abs() < 1e-4);
     }
@@ -3455,7 +3485,7 @@ mod tests {
     /// DW-1.4 — a bouncy bumper (−2) rewinds the magnet to the sub-column's
     /// right edge and flips the velocity: bit 1 set, `velocity.X` negated and
     /// `position.X` moved (the §10.3 exception, `Minecart.cs:669-691`,
-    /// `:914-922`).
+    /// `:929-937`).
     #[test]
     fn bouncy_bumper_rewinds_and_flips_vx() {
         let mut w = track_world();
@@ -3479,7 +3509,7 @@ mod tests {
                 // (offset 12 of tile 33 = x 540) and then marches on with the
                 // leftover 1.75 px of speed, ending at x 541.75; the
                 // pre-compensated position integrates back onto it
-                // (`Minecart.cs:682-690`, `:917`).
+                // (`Minecart.cs:682-690`, `:932`).
                 assert_eq!(magnet_of(position).x, 541.75);
                 assert_eq!(velocity.y, 0.0);
             }
@@ -3489,7 +3519,7 @@ mod tests {
 
     /// DW-1.4 — an open end (−4) releases the cart into a fall: bit 0 clear,
     /// `velocity.X` becomes the travelled distance and `velocity.Y` the
-    /// default gravity (`Minecart.cs:643-658`, `:904-908`).
+    /// default gravity (`Minecart.cs:643-659`, `:919-923`).
     #[test]
     fn open_end_releases_into_a_fall() {
         let mut w = track_world();
@@ -3509,7 +3539,7 @@ mod tests {
                 assert_eq!(velocity.x, -6.0, "the travelled X");
                 assert_eq!(velocity.y, DEFAULT_GRAVITY, "the fall speed");
                 // The Y snap pre-compensated the new fall speed
-                // (`Minecart.cs:934-935`).
+                // (`Minecart.cs:949-950`).
                 assert!((velocity.y - 0.4).abs() < 1e-6);
                 break;
             }
@@ -3537,7 +3567,7 @@ mod tests {
 
     /// DW-1.4 — the boost fires once per booster tile: passing marks
     /// `last_boost`, lingering on the tile never re-boosts, and leaving clears
-    /// the mark (`Minecart.cs:832-847`, `:894-897`).
+    /// the mark (`Minecart.cs:847-862`, `:909-912`).
     #[test]
     fn boost_fires_once_per_booster_tile() {
         let mut w = track_world();
@@ -3598,9 +3628,9 @@ mod tests {
     /// DW-1.4 dirty — the sub-column index `(int)X % 16 / 2`
     /// (`Minecart.cs:594`) is structurally bounded to 0..7 for every
     /// reachable magnet X: riding across a tile at every 1 px offset decodes
-    /// without a panic. (A negative X dies at the C#'s raw `Tile[,]` lookup
-    /// first — `Main.cs:66984` — which the port mirrors as an out-of-bounds
-    /// `None` → non-track.)
+    /// without a panic. (A negative X dies at the C# `Main.tile[x, y]` lookup
+    /// first — `Minecart.cs:627` — which the port mirrors as a bounded
+    /// `world.tile` `None` → non-track.)
     #[test]
     fn sub_column_index_stays_in_bounds_across_the_tile() {
         let mut w = track_world();
@@ -3629,7 +3659,7 @@ mod tests {
 
     /// P1 dirty — a track run interrupted mid-march (a missing tile in the
     /// row) reads as NoTrack while over the gap and re-lands on the far side
-    /// without a landing event (`Minecart.cs:633` flag, `:744-831` branches).
+    /// without a landing event (`Minecart.cs:633` flag, `:744-838` branches).
     #[test]
     fn missing_tile_mid_march_reads_as_notrack() {
         let mut w = track_world();
@@ -3667,7 +3697,7 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// The landing flag needs a real fall: faster than gravity and the fall
-    /// origin at least one row above (`Minecart.cs:809-813`).
+    /// origin at least one row above (`Minecart.cs:820-828`).
     #[test]
     fn landing_flag_needs_falling_speed_and_a_real_fall_origin() {
         let mut w = track_world();
@@ -3720,7 +3750,7 @@ mod tests {
         assert!(flags.on_track());
     }
 
-    /// The `followDown`/`followUp` ambiguity (`Minecart.cs:787-794`): riding a
+    /// The `followDown`/`followUp` ambiguity (`Minecart.cs:787-805`): riding a
     /// two-rail tile whose rails diverge — `followDown` keeps the lower rail,
     /// `followUp` the upper rail; the snap lands on the chosen rail's height.
     #[test]
@@ -3766,7 +3796,7 @@ mod tests {
         );
         assert!(flags.on_track());
         assert_eq!(magnet_of(position).y, 20.0 * 16.0 + 6.0);
-        // Neither: the front rail by default (`Minecart.cs:791`).
+        // Neither: the front rail by default (`Minecart.cs:799-802`).
         let mut position = start;
         let mut velocity = Vec2::new(2.0, 0.0);
         let flags = track_collision(
@@ -3787,7 +3817,7 @@ mod tests {
 
     /// The trackOnly probes (the wheel queries) stop at sentinels without the
     /// gameplay effects: no flip on a bouncy tile, no fall on an open end
-    /// (`Minecart.cs:646-657`, `:674-681`).
+    /// (`Minecart.cs:643-658`, `:674-681`).
     #[test]
     fn track_only_probes_stop_at_sentinels_without_effects() {
         let mut w = track_world();
@@ -3833,7 +3863,7 @@ mod tests {
         assert_eq!(velocity.y, 0.0, "the probe never falls");
     }
 
-    /// The banker's Y snap (`Minecart.cs:935`): scaled midpoints round to
+    /// The banker's Y snap (`Minecart.cs:950`): scaled midpoints round to
     /// even, like every other C# `Math.Round` port in this repo. True
     /// midpoints need an exactly-representable value ×100 ending in .5 — odd
     /// eighths — while a literal like 1.135 is stored just below the midpoint
@@ -3948,9 +3978,9 @@ mod tests {
 
     /// DW-3.1 (repointed to the pool, S1-E-1 phase 2) — one spark reproduces
     /// the `DelegateMethods.Minecart.Sparks` spawn math
-    /// (`DelegateMethods.cs:223-242`): the emitter's request rolls (the ±13
+    /// (`DelegateMethods.cs:224-243`): the emitter's request rolls (the ±13
     /// side offset, the two `Next(-2,3)` speed args) then the pool's verbatim
-    /// `NewDust` block (`Dust.cs:159-191`) and the delegate arms on the same
+    /// `NewDust` block (`Dust.cs:160-200`) and the delegate arms on the same
     /// stream — the +4/−4 px box/lift pair, the upward velocity recipe, the
     /// sheet row and the scale/fadeIn bands, the 2-in-3 gravity flip, and
     /// exact stream replay.
@@ -3968,15 +3998,15 @@ mod tests {
             assert!(idx != tr_core::particles::DUST_SENTINEL, "spawned");
             let d = pool.slot(idx);
             // The position: `mag ± (13cos, 13sin) + (4, 4)` then `pos.Y -= 4`
-            // — the +4/−4 cancel in Y (`:225` + `Dust.cs:159-160` + `:233`).
+            // — the +4/−4 cancel in Y (`:226` + `Dust.cs:177-178` + `:234`).
             // The 1×1 box clamps to 5, so both jitters roll `Next(1)` —
-            // always 0 (`Dust.cs:159-160`).
+            // always 0 (`Dust.cs:160-178`).
             let off = d.position - mag;
             let side_x = if off.x > 4.0 { 13.0 * cos } else { -13.0 * cos };
             assert!((off.x - 4.0 - side_x).abs() < 1e-3, "side x: {}", off.x);
             assert!((off.y.abs() - 13.0 * sin).abs() < 1e-3, "side y: {}", off.y);
-            // The velocity recipe (`:230-232` over the `NewDust` starts
-            // (`Dust.cs:161-162` — ±2.0 each plus the ±2 speed args) scaled
+            // The velocity recipe (`:231-233` over the `NewDust` starts
+            // (`Dust.cs:179-180` — ±2.0 each plus the ±2 speed args) scaled
             // by 0.15..0.5, then the X scale 0.25..1 and the Y lift 1.5..3):
             // vel.Y ∈ [−5, 0.5], vel.X ∈ [−2, 2].
             assert!(
@@ -3985,15 +4015,15 @@ mod tests {
                 d.velocity.y
             );
             assert!(d.velocity.x.abs() <= 2.0 + 1e-3, "vel.x {}", d.velocity.x);
-            // The sheet row (`Dust.cs:164`) and the scale/fadeIn bands
-            // (`Dust.cs:190-191`, `:228`): the pool's per-100 shift puts
+            // The sheet row (`Dust.cs:181-193`) and the scale/fadeIn bands
+            // (`Dust.cs:197-198`, `:229`): the pool's per-100 shift puts
             // type 213 at frame_x 130, frame_y 60 + 10*row.
             let row = (d.frame_y - 60) / 10;
             assert!((0..=2).contains(&row), "row {}", row);
             assert_eq!(d.frame_x, 130);
             assert!(d.scale >= 0.8 * 0.6 - 1e-4 && d.scale <= 1.2 + 1e-4);
             assert!((1.8..=2.7).contains(&d.fade_in), "fade {}", d.fade_in);
-            // `:234-241`: 2-in-3 the spark gains gravity.
+            // `:235-242`: 2-in-3 the spark gains gravity.
             if d.no_gravity {
                 weightless += 1;
             }
@@ -4021,7 +4051,7 @@ mod tests {
 
     /// DW-3.1 (repointed) — `Minecart.WheelSparks` (`Minecart.cs:1640-1648`)
     /// lands every spark on the magnet point (the `:1642` formula - the same
-    /// arithmetic as `GetMagnetPosition`, `:1290-1294`) and emits exactly
+    /// arithmetic as `GetMagnetPosition`, `:1307-1311`) and emits exactly
     /// `spark_count` requests, which the pool spawn places at `at ± 13 + 4`.
     #[test]
     fn wheel_sparks_lands_on_the_magnet_point_with_the_requested_count() {
@@ -4081,9 +4111,9 @@ mod tests {
 
     /// DW-3.1 (repointed) — the pool tick runs the type-213
     /// `Dust.UpdateDust` arms in the C# source order: the generic gravity
-    /// fall (`Dust.cs:1819-1829`), the X drag (`:2071-2072`), the rotation
-    /// (`:744` + `:2080`), the fadeIn ramp (`:2083-2124`) and the noGravity
-    /// damp (`:2335-2341`).
+    /// fall (`Dust.cs:1894-1904`), the X drag (`:2146-2149`), the rotation
+    /// (`:2154-2157`), the fadeIn ramp (`:2158-2195`), the fade-done
+    /// burn-out (`:2196-2206`) and the noGravity damp (`:2412-2419`).
     #[test]
     fn sparks_ai_runs_the_type_213_update() {
         let cam = Vec2::ZERO;
@@ -4108,11 +4138,11 @@ mod tests {
         assert!((p.scale - 0.8).abs() < 1e-6, "the fade-done shrink −0.2");
         // The weightless spark with a live fadeIn: the ramp climbs 0.1/tick
         // until it passes `fadeIn`, which stands down, and the generic gravity
-        // tail ALSO runs — the 213 arm is a standalone statement of the C#'s
-        // first ladder (between the `:477` move and the fresh chain head at
-        // `:2127`), so it does not exclude the second chain's final
-        // `else if (type != 304 && noGravity)` tail (`Dust.cs:2335`): the
-        // ×0.92 damp and the fadeIn-gated −0.04 ride every tick.
+        // tail ALSO runs — the 213 arm is standalone statements (the move at
+        // `:485`; the ramp at `:2183-2186`, burn-out at `:2198-2201`), so it
+        // does not exclude the final `else if (type != 304 && noGravity)` tail
+        // (`Dust.cs:2412-2419`): the ×0.92 damp and the fadeIn-gated −0.04
+        // ride every tick.
         let mut pool = tr_core::particles::DustPool::new();
         spark_slot(&mut pool, 0, 100.0, |d| {
             d.velocity = Vec2::new(2.0, 1.0);
@@ -4139,7 +4169,7 @@ mod tests {
         );
     }
 
-    /// The type-213 deaths (`Dust.cs:447-449`, `:2343-2345`, `:2393-2395` —
+    /// The type-213 deaths (`Dust.cs:449-452`, `:2420-2423`, `:2465-2468` —
     /// the scale floor is 0.1 with the pool-pressure nibbles pinned to 0).
     #[test]
     fn the_type_213_ai_dies_below_the_view_and_at_the_scale_floor() {
@@ -4172,11 +4202,11 @@ mod tests {
 
     /// DW-2.1/2.3 — the sparks tick is the shared `Dust.UpdateDust` loop with
     /// the 213 chain arms as the hook: the shared head moves the slot first
-    /// (`Dust.cs:477`), the 213 arm runs (the fall, the drag, the burn-out),
-    /// and the generic gravity tail runs alongside it — the 213 arm is a
-    /// FIRST-ladder statement and so does not suppress the second chain's
-    /// final `else if (type != 304 && noGravity)` tail (`:2335`, `:2330-2336`).
-    /// `dCount` lands at 0 (the dead recompute).
+    /// (`Dust.cs:485`), the 213 arm runs (the fall `:1894-1904`, the drag
+    /// `:2146-2149`, the burn-out `:2198-2201`), and the generic gravity tail
+    /// runs alongside it — the 213 arms are standalone statements and so do
+    /// not suppress the final `else if (type != 304 && noGravity)` tail
+    /// (`:2412-2419`). `dCount` lands at 0 (the dead recompute).
     #[test]
     fn s1_e_3_the_sparks_tick_rides_the_shared_update_dust_loop() {
         let world = World::new("spark".into(), 8, 8);
@@ -4222,10 +4252,9 @@ mod tests {
         assert!((p.scale - 0.8).abs() < 1e-6, "the burn-out −0.2 (fadeIn 0 at the tick head)");
         assert_eq!(pool.d_count, 0.0, "one active slot, then the dead recompute");
         // The no-gravity spark proves the tail runs alongside the arm: the
-        // 213 arms are standalone statements of the C#'s first ladder (they
-        // sit between the `:477` move and the fresh chain head at `:2127`),
-        // so they do not exclude the second chain's final
-        // `else if (type != 304 && noGravity)` tail (`Dust.cs:2335`).
+        // 213 arms are standalone statements (the move `:485`, ramp
+        // `:2183-2186`, burn-out `:2198-2201`), so they do not exclude the
+        // final `else if (type != 304 && noGravity)` tail (`Dust.cs:2412-2419`).
         {
             let d = pool.slot_mut(idx);
             d.no_gravity = true;
@@ -4250,10 +4279,10 @@ mod tests {
 
     /// W4-d50 WIRING — the live tick's chain feeds the counters and the
     /// pre_move shrink/lift rides the skeleton: a 76 flake bumps
-    /// `pool.snow_dust` (the d54 `84eb739b` env-delta hunk, `Dust.cs:1747`
-    /// + the `:428` head reset), a 268 speck bumps `pool.sand_storm_count`
-    /// (`:1791`), and a 299 spark takes the `:470-471` ×0.96 / −0.01 BEFORE
-    /// the `:477` move (the g13-canonical 35 increment stays single: a 35
+    /// `pool.snow_dust` (the d54 `84eb739b` env-delta hunk, `Dust.cs:1822`
+    /// + the `:435-437` head reset), a 268 speck bumps `pool.sand_storm_count`
+    /// (`:1866`), and a 299 spark takes the `:476-479` ×0.96 / −0.01 BEFORE
+    /// the `:485` move (the g13-canonical 35 increment stays single: a 35
     /// slot counts exactly one).
     #[test]
     fn w4_d50_the_wired_tick_lands_the_snow_sand_deltas_and_the_pre_move() {
@@ -4272,22 +4301,22 @@ mod tests {
         mk(&mut pool, 1, 268);
         mk(&mut pool, 2, 299);
         mk(&mut pool, 3, 35);
-        pool.snow_dust = 9; // the head reset must zero it (`:428`)
+        pool.snow_dust = 9; // the head reset must zero it (`:435-437`)
         pool.sand_storm_count = 9;
         tick(&mut pool, &mut tr7(), 6000, Vec2::ZERO, Vec2::new(1600.0, 900.0), 1.0, &world, 0.0, true);
         assert_eq!(pool.snow_dust, 1, "one live 76 — the env delta lands post-pass");
         assert_eq!(pool.sand_storm_count, 1, "one live 268 — SandStormCount++");
         assert_eq!(pool.lava_bubbles, 1, "one live 35 — the canonical inline increment, ONCE");
         // The 299 pre_move ran BEFORE the move: scale ×0.96 then the chain's
-        // generic burn-out −0.01 (`:2127`); vy lifted −0.01 then the generic
-        // gravity fall +0.1 (`:1827`).
+        // generic burn-out −0.01 (`:2204`); vy lifted −0.01 then the generic
+        // gravity fall +0.1 (`:1902`).
         let d = pool.slot(2);
-        assert!((d.scale - (0.96 - 0.01)).abs() < 1e-5, "the :470 shrink precedes the burn-out");
-        assert!((d.velocity.y - (-0.01 + 0.1)).abs() < 1e-5, "the :471 lift precedes the fall");
+        assert!((d.scale - (0.96 - 0.01)).abs() < 1e-5, "the :478 shrink precedes the burn-out");
+        assert!((d.velocity.y - (-0.01 + 0.1)).abs() < 1e-5, "the :479 lift precedes the fall");
     }
 
     /// DW-2.3 (the sparks half) — a paused or menu ctx refuses the spawn: the
-    /// pool's guard chain (`Dust.cs:77-96`) gates it; the delegate's
+    /// pool's guard chain (`Dust.cs:78-101`) gates it; the delegate's
     /// post-spawn arms still roll onto the refused sentinel (`Main.dust[6000]`),
     /// which never becomes a live slot.
     #[test]
@@ -4389,7 +4418,7 @@ mod tests {
     }
 
     /// DW-2.1 — the stand-in's 500-spark cap retires: the pool pressure
-    /// governs (the C# 6000-slot scan + the bands, `Dust.cs:103-152`).
+    /// governs (the C# 6000-slot scan + the bands, `Dust.cs:110-155`).
     #[test]
     fn s1_e_1_the_500_cap_retires_and_pool_pressure_governs() {
         let world = World::new("spark".into(), 8, 8);
@@ -4444,7 +4473,7 @@ mod tests {
     /// delegate's 5; the stand-in drew the same 11 inline), a crossed band
     /// adds exactly the one conditional `Next(4)` roll, and a band refusal
     /// leaves the delegate's 5 rolling (the C# writes `Main.dust[6000]`
-    /// blindly, `Dust.cs:79`).
+    /// blindly, `Dust.cs:80`).
     #[test]
     fn s1_e_1_the_pool_rolls_are_the_only_new_spark_draws() {
         let world = World::new("spark".into(), 8, 8);
@@ -4496,7 +4525,7 @@ mod tests {
     }
 
     /// DW-3.2 — the threshold chain (`Player.cs:19986-20017`, mirrored at
-    /// `:19931-19959`): three 50% rolls above 0.66·max, two 2-in-3 rolls in
+    /// `:20039-20074`): three 50% rolls above 0.66·max, two 2-in-3 rolls in
     /// the middle band, one guaranteed below — each accepted roll one spark,
     /// and Item55 queued once per call regardless of the rolls.
     #[test]
@@ -4910,7 +4939,7 @@ mod tests {
         }
     }
 
-    /// The cue positions (`DelegateMethods.cs:248-256`): `(int)Position +
+    /// The cue positions (`DelegateMethods.cs:249-257`): `(int)Position +
     /// (Width/2, Height/2)` - C# int casts truncate toward zero.
     #[test]
     fn landing_and_bumper_sounds_carry_the_c_sharp_positions() {
@@ -4925,7 +4954,7 @@ mod tests {
         assert_eq!(sounds[1].y, 26.0);
     }
 
-    /// W4-c14 - the Meowcart delegates (`Mount.cs:659-667`): the landing
+    /// W4-c14 - the Meowcart delegates (`Mount.cs:664-672`): the landing
     /// and bumper queue their own case-37 cue names (NOT Item-style names)
     /// at the truncated centre; the drain routes them to the case-37 play.
     #[test]
@@ -4939,7 +4968,7 @@ mod tests {
         assert_eq!((sounds[1].x, sounds[1].y), (10.0, 26.0));
     }
 
-    /// W4-c14 - the fart carts' delegates (`DelegateMethods.cs:308-326`):
+    /// W4-c14 - the fart carts' delegates (`DelegateMethods.cs:309-327`):
     /// the jump plays ONE Item16; the landing plays Item16 THEN Item53 and
     /// the bumper Item16 THEN Item56, in the C# order, all at the same
     /// truncated centre.
@@ -4978,8 +5007,8 @@ mod tests {
             51,
         );
         assert_eq!(sounds.len(), 2);
-        assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:316`)");
-        assert_eq!(sounds[1].cue, "Item_53", "then the landing (`:317`)");
+        assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:317`)");
+        assert_eq!(sounds[1].cue, "Item_53", "then the landing (`:318`)");
         assert_eq!((sounds[0].x, sounds[0].y), (110.0, 234.0));
         assert_eq!((sounds[1].x, sounds[1].y), (110.0, 234.0));
         assert_eq!(clouds.len(), 1, "landing queues one cloud");
@@ -4996,8 +5025,8 @@ mod tests {
             51,
         );
         assert_eq!(sounds.len(), 2);
-        assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:323`)");
-        assert_eq!(sounds[1].cue, "Item_56", "then the bumper (`:324`)");
+        assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:324`)");
+        assert_eq!(sounds[1].cue, "Item_56", "then the bumper (`:325`)");
         assert_eq!((sounds[0].x, sounds[0].y), (110.0, 234.0));
         assert_eq!((sounds[1].x, sounds[1].y), (110.0, 234.0));
         assert_eq!(clouds.len(), 1, "bumper queues one cloud");
@@ -5005,8 +5034,8 @@ mod tests {
     }
     // -- W4-f6 final 4: the unclaimed track-side spark variants ---------------
     // `DelegateMethods.Minecart.SparksFart/SparksTerraFart/SparksMech/SparksMeow`
-    // (the 51/53/11/33 cart rows' `MinecartDust` delegates, `Mount.cs:1099`/
-    // `:1107`/`:1487`/`:1013`). The base `Sparks` (213) keeps its own witnesses
+    // (the 51/53/11/33 cart rows' `MinecartDust` delegates, `Mount.cs:1104`/
+    // `:1112`/`:1492`/`:1018`). The base `Sparks` (213) keeps its own witnesses
     // above; these pin the four variant bodies + the queue-time TerraFart branch.
 
     /// The row→delegate map (`Mount.cs` registrations): 51 Fart, 53 TerraFart,
@@ -5023,7 +5052,7 @@ mod tests {
         }
     }
 
-    /// `SparksMech` (`DelegateMethods.cs:376-391`): dust 260, the 213 body with
+    /// `SparksMech` (`DelegateMethods.cs:374-393`): dust 260, the 213 body with
     /// a `+0.5` fadeIn band (vs the 213 `+1`). Same 11 drain rolls as the 213.
     #[test]
     fn w4_f6_mech_spark_is_dust_260_with_the_half_fade_band() {
@@ -5048,7 +5077,7 @@ mod tests {
         let d = pool.slot(idx);
         assert_eq!(d.dust_type, 260);
         // fadeIn = spawn_scale + 0.5 + 0.01*Next(0,51), assigned BEFORE the
-        // 1-in-3 ×0.6 gravity shrink (`:378` then `:384-391`), so the band is
+        // 1-in-3 ×0.6 gravity shrink (`:379` then `:385-392`), so the band is
         // absolute [1.3, 2.2] (spawn scale 0.8..1.2), strictly below the 213's
         // [1.8, 2.7].
         assert!(d.fade_in >= 1.3 - 1e-4 && d.fade_in <= 2.2 + 1e-4);
@@ -5059,12 +5088,12 @@ mod tests {
         }
         assert_eq!(counting.draws, 11, "the same 6 pool + 5 delegate rolls");
         // The 260 sheet cell: x = 10*260 − 2000 = 600, y = 60 + 10*row (two
-        // per-100 shifts, `Dust.cs:180-186`).
+        // per-100 shifts, `Dust.cs:187-193`).
         assert_eq!(d.frame_x, 600);
         assert!((60..=80).contains(&d.frame_y) && d.frame_y % 10 == 0);
     }
 
-    /// `SparksFart` (`DelegateMethods.cs:330-345`): dust 211, alpha 50 base +
+    /// `SparksFart` (`DelegateMethods.cs:329-347`): dust 211, alpha 50 base +
     /// two independent 50% `+25` bumps, scale 0.8, `noLight = true`, the
     /// `Next(3) == 0` gravity pick, NO fadeIn band. 12 drain rolls (6 pool +
     /// 2 alpha + 1 gravity + 3 velocity).
@@ -5101,7 +5130,7 @@ mod tests {
         assert_eq!(d.frame_x, 110);
     }
 
-    /// `SparksTerraFart`'s green arm (`DelegateMethods.cs:355-370`): dust 107,
+    /// `SparksTerraFart`'s green arm (`DelegateMethods.cs:356-371`): dust 107,
     /// alpha 100, scale 0.8, the green→white lerp colour, `noLightEmittance`,
     /// the gravity pick. 13 drain rolls (1 colour NextFloat + 6 pool + 2 alpha
     /// + 1 gravity + 3 velocity).
@@ -5140,7 +5169,7 @@ mod tests {
         assert_eq!(d.frame_x, 70);
     }
 
-    /// The TerraFart 50% branch (`DelegateMethods.cs:350`) rolls at QUEUE time,
+    /// The TerraFart 50% branch (`DelegateMethods.cs:351`) rolls at QUEUE time,
     /// BEFORE the side offset + speed rolls: the branch pick is the first draw,
     /// then the chosen body's side/speeds. A seed whose first `Next(2)` is 0
     /// takes the Fart (211) arm; otherwise the green (107) arm.
@@ -5243,7 +5272,7 @@ mod tests {
         assert!((p.scale - 0.99).abs() < 1e-6, "107 generic fade −0.01");
     }
 
-    /// The 211 solid-kill (`Dust.cs:729-732`): a `noLight` 211 over a solid tile
+    /// The 211 solid-kill (`Dust.cs:772-775`): a `noLight` 211 over a solid tile
     /// deactivates; without `noLight` it survives. (The world is 64×64 — the
     /// `SolidCollision` port clamps to `maxTilesY - 40`.)
     #[test]
@@ -5281,7 +5310,7 @@ mod tests {
         assert!(pool.slot(0).active, "without noLight the 211 survives");
     }
 
-    /// `SpawnFartCloud` (`DelegateMethods.cs:258-306`) — the 51 cart's cloud:
+    /// `SpawnFartCloud` (`DelegateMethods.cs:259-307`) — the 51 cart's cloud:
     /// three 435-437 gores at the `(Width/2 − 18, Height − 16)` anchor with
     /// the (0, −10, +10) X offsets and the −4 Y lift, the ×0.2/+carry/Y×0.75
     /// post-writes, the 20-tick delay gate, NO dust tail (53-only). The gore
@@ -5301,6 +5330,16 @@ mod tests {
             pos, 20, 52, Vec2::new(5.0, 0.0), 51, &mut delay, true,
         );
         assert_eq!(delay, 20, "the useDelay arm re-arms the 20-tick gate");
+        // c0783 — the stream: each gore costs exactly 3 draws (`Gore.cs:1401-1402`:
+        // Next(10,31) then Next(-20,21)) after the `Next(435,438)` type pick
+        // (`DelegateMethods.cs:277`/`:281`/`:285`) — 3 × 3 = 9 total, no tail.
+        let mut twin = tr_core::UnifiedRandom::new(7);
+        for _ in 0..3 {
+            let _ = twin.next_range(435, 438);
+            let _ = twin.next_range(10, 31);
+            let _ = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "3 gores × 3 rolls = 9 draws");
         let live: Vec<_> = gore.slots()[..tr_core::gore::GORE_SENTINEL]
             .iter()
             .filter(|g| g.active)
@@ -5336,9 +5375,16 @@ mod tests {
             3,
             "the useDelay:false arm fires despite the gate"
         );
+        let mut twin2 = tr_core::UnifiedRandom::new(7);
+        for _ in 0..3 {
+            let _ = twin2.next_range(435, 438);
+            let _ = twin2.next_range(10, 31);
+            let _ = twin2.next_range(-20, 21);
+        }
+        assert_eq!(rng2.peek(), twin2.peek(), "the second cloud repeats the 9 gore rolls");
     }
 
-    /// `SpawnFartCloud`'s Terra-Fart tail (`DelegateMethods.cs:288-305`): the
+    /// `SpawnFartCloud`'s Terra-Fart tail (`DelegateMethods.cs:289-306`): the
     /// 53 cart adds 15 type-107 dusts at `(Width/2, Height+10)` ± the 30×16
     /// float box, alpha 100, scale 0.6, the green lerp colour, fadeIn
     /// 0.2..0.3, `noLightEmittance`, the `Next(3)==0` gravity pick.
@@ -5355,6 +5401,35 @@ mod tests {
             Vec2::new(300.0, 300.0), 20, 52, Vec2::ZERO, 53, &mut delay, false,
         );
         assert_eq!(live_type(&dust, 107), 15, "the 53 tail's 15 dusts");
+        // c0783 — the full stream order/count: 3 gores × 3 draws (`Gore.cs:1401-1402`)
+        // + 15 dusts × 14 draws = 219. Per dust the C# order is 3 NextFloats (px,
+        // py, colour `DelegateMethods.cs:296`), the 6 NewDust defaults rolls
+        // (`Dust.cs:177-178` position, `:179-180` velocity, `:182` frame,
+        // `:197` scale), the 3 velocity rolls (`DelegateMethods.cs:297-299`),
+        // the fadeIn NextFloat (`:302`) and the gravity Next(3) (`:303`).
+        let mut twin = tr_core::UnifiedRandom::new(7);
+        for _ in 0..3 {
+            let _ = twin.next_range(435, 438);
+            let _ = twin.next_range(10, 31);
+            let _ = twin.next_range(-20, 21);
+        }
+        for _ in 0..15 {
+            let _ = twin.next_float(); // px
+            let _ = twin.next_float(); // py
+            let _ = twin.next_float(); // colour
+            let _ = twin.next_max(1); // NewDust position X (`Next(5 - 4)`)
+            let _ = twin.next_max(1); // NewDust position Y
+            let _ = twin.next_range(-20, 21); // velocity X
+            let _ = twin.next_range(-20, 21); // velocity Y
+            let _ = twin.next_max(3); // frame row
+            let _ = twin.next_range(-20, 21); // scale
+            let _ = twin.next_range(15, 51); // velocity *
+            let _ = twin.next_range(25, 101); // velocity.X *
+            let _ = twin.next_range(15, 31); // velocity.Y -=
+            let _ = twin.next_float(); // fadeIn
+            let _ = twin.next_max(3); // gravity pick
+        }
+        assert_eq!(rng.peek(), twin.peek(), "3 × 3 gore + 15 × 14 tail = 219 draws");
         // The tail anchor: (300 + 10, 300 + 62) = (310, 362); the box spans
         // X ±30, Y −16..0 (the pool's perfect-position overwrite is exact).
         for d in dust.slots()[..tr_core::particles::DUST_SENTINEL].iter().filter(|d| d.active) {
