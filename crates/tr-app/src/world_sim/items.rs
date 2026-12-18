@@ -1168,7 +1168,15 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
             }
+            // `WorldItem.UpdateItem` calls `TryGrantingMakeAWishSet` (`:423-426`)
+            // BEFORE its end-of-update `grabDelayTime--` (`:450-453`), so the
+            // grant reads the pre-decrement delay. `ItemDrop::update` folds
+            // the decrement in (`item.rs:2124-2126`); restore the captured
+            // pre value for the rest of the tick and apply the one-tick
+            // decrement to every live drop after the grant pass (below).
+            let grab_delay_pre = drop.grab_delay_time;
             drop.update(world, step);
+            drop.grab_delay_time = grab_delay_pre;
             // Doc-sweep lane 36 — the splash arms (`WorldItem.cs:886-954`
             // Doc-sweep lane 36 - the splash arms (`WorldItem.cs:886-954`
             // entry / `:965-1033` exit) run INSIDE MoveInWorld in the C#;
@@ -1398,8 +1406,19 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // desert platinum coin grants once; the grant is draw-free so the scan
     // order does not move any RNG stream). A platinum coin in WATER never
     // rides the shimmer ramp (`shimmerWet` refuses), so the two passes are
-    // disjoint on the grant's input.
+    // disjoint on the grant's input. The drops still carry their pre-decrement
+    // `grabDelayTime` here (see the physics-loop snapshot above), matching
+    // `WorldItem.cs:423-426` running before `:450-453`.
     try_granting_make_a_wish_set(app);
+    // The deferred `WorldItem.cs:450-453` decrement: one tick off every live
+    // drop's grab delay, AFTER `TryGrantingMakeAWishSet` read the pre-decrement
+    // value (`:602`). Removed drops are already gone; the freshly spawned
+    // shimmered pieces start at 0, so the clamp is a no-op for them.
+    for drop in app.items.iter_mut() {
+        if drop.grab_delay_time > 0 {
+            drop.grab_delay_time -= 1;
+        }
+    }
 }
 
 /// `WorldItem.TryGrantingMakeAWishSet` (`WorldItem.cs:590-610`, W4-g15
@@ -1431,7 +1450,10 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
 /// inside `UpdateItem`); a granted coin is consumed and its five pieces are
 /// appended, so the scan walks the ORIGINAL length only (the pieces are
 /// kind != 74 and never re-grant). The grant is draw-free, so the scan order
-/// moves no RNG stream.
+/// moves no RNG stream. The `grabDelayTime > 0` gate (`WorldItem.cs:602`) must
+/// read the value BEFORE `UpdateItem`'s end-of-tick decrement (`:450-453`):
+/// `update_items` snapshots `grab_delay_time` before `drop.update` and defers
+/// the decrement until after this pass (c2792).
 fn try_granting_make_a_wish_set(app: &mut App) {
     // The desert zone + a live player are the shared gates (`:594-595`);
     // capture them once (they cannot change during the scan).
@@ -3346,6 +3368,93 @@ mod make_a_wish_tests {
         app.items.push(coin);
         try_granting_make_a_wish_set(&mut app);
         assert!(app.items.iter().any(|it| it.kind == 74), "non-desert refuses");
+    }
+
+    /// A 100x100 desert world with a water pool at rows 40-41, columns 30-33;
+    /// the player stands far away. Large enough that the 20-tile fluff
+    /// `CheckInWorld` gate keeps the coin alive across `update_items`.
+    fn wish_update_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = tr_core::world::World::new("desert".into(), 100, 100);
+        for x in 30..34 {
+            for y in 40..42 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+                w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Water);
+            }
+        }
+        w.compute_column_surface();
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 5.0 * TILE_PX;
+        player.y = 10.0 * TILE_PX;
+        app.player = Some(player);
+        app.scene_metrics.zone_desert = true;
+        app
+    }
+
+    /// c2792 — `WorldItem.UpdateItem` calls `TryGrantingMakeAWishSet`
+    /// (`WorldItem.cs:423-426`) BEFORE `grabDelayTime--` (`WorldItem.cs:450-453`),
+    /// so a coin on its LAST delay tick (`grab_delay_time == 1` pre-decrement)
+    /// still grants. `update_items` snapshots the pre value around
+    /// `drop.update` and defers the decrement to the end of the tick.
+    #[test]
+    fn c2792_the_expiry_tick_grants_before_the_grab_delay_decrement() {
+        let mut app = wish_update_app();
+        let mut coin = ItemDrop::new(74, 1, 0, 30.0 * TILE_PX, 40.0 * TILE_PX, 0.0, 0.0, 0.0);
+        coin.wet = true;
+        coin.apply_grab_delay(0); // a player drop, named-player delay
+        coin.grab_delay_time = 1; // the last tick with grabDelayTime > 0
+        app.items.push(coin);
+        // A dry, delayed control drop (kind 71) for the deferred decrement.
+        let mut control = ItemDrop::new(71, 1, 0, 25.0 * TILE_PX, 25.0 * TILE_PX, 0.0, 0.0, 0.0);
+        control.apply_grab_delay(0);
+        control.grab_delay_time = 5;
+        app.items.push(control);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.items.iter().any(|it| it.kind == 74),
+            "pre-decrement grabDelayTime == 1 grants (`WorldItem.cs:602`)"
+        );
+        let pieces = app
+            .items
+            .iter()
+            .filter(|it| matches!(it.kind, 5655 | 5656 | 5657 | 5658 | 5661))
+            .count();
+        assert_eq!(pieces, 5, "the five Heroicis pieces spawned");
+        let survivor = app
+            .items
+            .iter()
+            .find(|it| it.kind == 71)
+            .expect("the dry control survives");
+        assert_eq!(
+            survivor.grab_delay_time, 4,
+            "the deferred WorldItem.cs:450-453 decrement applied once"
+        );
+    }
+
+    /// c2792 control — the grant gate is `grabDelayTime > 0`
+    /// (`WorldItem.cs:602`): a coin whose delay already reached 0 (named-player
+    /// flag still set) must NOT grant.
+    #[test]
+    fn c2792_zero_grab_delay_does_not_grant() {
+        let mut app = wish_update_app();
+        let mut coin = ItemDrop::new(74, 1, 0, 30.0 * TILE_PX, 40.0 * TILE_PX, 0.0, 0.0, 0.0);
+        coin.wet = true;
+        coin.apply_grab_delay(0);
+        coin.grab_delay_time = 0; // delay already spent; named-player flag stays
+        app.items.push(coin);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(
+            app.items.iter().any(|it| it.kind == 74),
+            "grabDelayTime == 0 refuses (`WorldItem.cs:602`)"
+        );
+        assert!(
+            !app.items
+                .iter()
+                .any(|it| matches!(it.kind, 5655 | 5656 | 5657 | 5658 | 5661)),
+            "no pieces spawn"
+        );
     }
 }
 

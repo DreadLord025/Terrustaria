@@ -51,6 +51,13 @@ pub fn trigger_lunar_apocalypse(
     let width = world.width;
     let span = width / 5;
     let shield_max = npcs::tower_shield_max(world);
+    // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`):
+    // `if (Main.getGoodWorld && Main.rand.Next(3) != 0)` draws once per
+    // spawn. `TriggerLunarApocalypse` runs from `NPC.checkDead` under the
+    // `UpdateNPCs` swap, so the caller's `rng` is that stream.
+    let get_good_world = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // The draw-out (`:86630-86634`): `list[Main.rand.Next(list.Count)]`
     // per slot.
     let mut pool: Vec<NpcKind> = TOWER_ORDER.to_vec();
@@ -117,6 +124,13 @@ pub fn trigger_lunar_apocalypse(
         let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
         n.hp = n.max_hp;
         npcs.push(n);
+        // `NPC.cs:81731-81741` — the `NewNPC` For-the-Worthy variant roll, in
+        // the C# order right after this tower's placement draws (`Npc::new`
+        // and the push are draw-free). The non-zero substitution arm
+        // (`Type 46 -> 614`, `62 -> 66`) has no tower/core member.
+        if get_good_world {
+            let _ = rng.next_max(3);
+        }
     }
     // `:86686-86688`'s flag writes.
     world.tower_active_solar = true;
@@ -291,6 +305,18 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     // desynced the stream from tick one. Both stay unset: the AI's own
     // latch arms the phase in the C#'s order.
     app.npcs.push(core);
+    // `NPC.cs:81731-81741` — `NewNPC`'s For-the-Worthy variant roll. The
+    // countdown spawn runs inside `Main.UpdateTime` under
+    // `Main.SwapRandom("UpdateTime")` (`Main.cs:18075-18078`, `:66825-66832`),
+    // so the `Next(3)` rides the UpdateTime stream here, before the
+    // announcement tail (draw-free).
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = app.rngs.stream(crate::app::RngKey::UpdateTime).next_max(3);
+    }
     // `:80561` — the `NewNPC` case-398 arm broadcasts `Announcement.HasAwoken`
     // over `Enemies.MoonLord` in `ChatColors.BossOrEvent` (this is separate
     // from `SpawnBoss`'s switch, where 398 is silent). The boss must not
@@ -563,5 +589,94 @@ mod tests {
         );
         assert_eq!(app.chat.messages.len(), before, "no awoken line");
         assert_eq!(app.world.moon_lord_countdown, 0, "the countdown is spent");
+    }
+
+    /// c2796 — `NPC.cs:81731-81741`: `NPC.NewNPC` rolls
+    /// `Main.getGoodWorld && Main.rand.Next(3)` once per spawn.
+    /// `TriggerLunarApocalypse` runs from `NPC.checkDead` under the
+    /// `UpdateNPCs` swap, so each of the four tower spawns pays one draw on
+    /// the caller's stream, in C# order (after that tower's placement draws).
+    #[test]
+    fn c2796_ftw_tower_spawns_draw_next_3_in_order() {
+        let mut world = World::new("t".into(), 200, 200);
+        world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut npcs = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
+        assert_eq!(npcs.len(), 4, "four towers");
+        // Replay the C# draw order for this 200x200 world: the no-surface arm
+        // (worldSurface 50) draws jitter + both y ranges, no players lets the
+        // first attempt succeed, then `NewNPC` draws Next(3).
+        let mut expected = UnifiedRandom::new(7);
+        for pool_len in [4, 3, 2, 1] {
+            let _ = expected.next_max(pool_len);
+        }
+        for _ in 0..4 {
+            let _ = expected.next_range(-100, 101);
+            let _ = expected.next_range(50, 50);
+            let _ = expected.next_range(90, 90);
+            let _ = expected.next_max(3);
+        }
+        assert_eq!(rng, expected, "one Next(3) per tower spawn (NPC.cs:81731)");
+
+        // Control: without FOR_THE_WORTHY no extra Next(3) is drawn.
+        let mut world = World::new("t".into(), 200, 200);
+        let mut npcs = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat);
+        assert_eq!(npcs.len(), 4, "four towers");
+        let mut expected = UnifiedRandom::new(7);
+        for pool_len in [4, 3, 2, 1] {
+            let _ = expected.next_max(pool_len);
+        }
+        for _ in 0..4 {
+            let _ = expected.next_range(-100, 101);
+            let _ = expected.next_range(50, 50);
+            let _ = expected.next_range(90, 90);
+        }
+        assert_eq!(rng, expected, "no getGoodWorld draw outside FTW");
+    }
+
+    /// c2796 — the Moon Lord core spawn (`NPC.SpawnOnPlayer` -> `NewNPC`,
+    /// `Main.cs:66825-66832`) pays the For-the-Worthy `Next(3)` on the
+    /// `UpdateTime` stream (`Main.UpdateTime` runs under
+    /// `Main.SwapRandom("UpdateTime")`, `Main.cs:18075-18078`).
+    #[test]
+    fn c2796_ftw_core_spawn_draws_next_3_on_update_time() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        let mut expected = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let _ = expected.next_max(3);
+        update_moon_lord_countdown(&mut app);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::MoonLordCore),
+            "the core spawned"
+        );
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            expected,
+            "one Next(3) on UpdateTime (NPC.cs:81731)"
+        );
+
+        // Control: a non-FTW world draws nothing on the UpdateTime stream.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        let expected = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        update_moon_lord_countdown(&mut app);
+        assert!(app.npcs.iter().any(|n| n.kind == NpcKind::MoonLordCore));
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            expected,
+            "no getGoodWorld draw outside FOR_THE_WORTHY"
+        );
     }
 }

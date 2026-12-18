@@ -57,9 +57,26 @@ pub(crate) fn update_waterfalls(app: &mut App, dt: f32) {
     app.waterfall_step.cap_backlog();
 }
 
-/// `Main.cs:61841`: `waterfallManager.FindWaterfalls(instantBGTransitionCounter
-/// == 10)` once per drawn frame, after the draw-time camera update.
+/// `Main.cs:63543-63545`: `if (!gameMenu && !onlyDrawFancyUI)
+/// waterfallManager.FindWaterfalls(...)`. `gameMenu` is the menu/front regime
+/// (`menu.is_some() || front.is_some()`), except the in-world chest-rename and
+/// sign-edit keyboards, which are `IngameFancyUI` (`Main.editChest`/`editSign`)
+/// and keep `gameMenu == false`. `Main.onlyDrawFancyUI` is set ONLY by
+/// `UIWorldGenDebug.showMap` (`UIWorldGenDebug.cs:1433`/`:1470`); the port's
+/// worldgen-debug overlay rides the front `WorldLoad` screen, already behind
+/// `front.is_some()`, so the `gameMenu` gate covers it.
+fn draw_scan_allowed(app: &App) -> bool {
+    app.menu.is_none()
+        && (app.front.is_none() || app.chest_editing() || app.sign_editing())
+}
+
+/// `Main.cs:63543-63545`: `waterfallManager.FindWaterfalls(instantBGTransitionCounter
+/// == 10)` once per drawn frame, after the draw-time camera update, gated on
+/// `!gameMenu && !onlyDrawFancyUI`.
 pub(crate) fn find_waterfalls_at_draw(app: &mut App, screen: Vec2, forced: bool) {
+    if !draw_scan_allowed(app) {
+        return;
+    }
     // `WaterfallManager.cs:119-122`: the scan rectangle truncates the raw
     // unscaled `Main.screenPosition`/screen size (`(int)` casts, no zoom
     // divide, no floor/ceil); the `-1`/`+2` margins live inside
@@ -71,8 +88,48 @@ pub(crate) fn find_waterfalls_at_draw(app: &mut App, screen: Vec2, forced: bool)
         screen.x,
         screen.y,
     );
-    // `Main.cs:61841`: `FindWaterfalls(Main.instantBGTransitionCounter == 10)`;
+    // `Main.cs:63545`: `FindWaterfalls(Main.instantBGTransitionCounter == 10)`;
     // the forced flag is sampled by the caller before `DrawBG`'s counter
     // decrement (`update_bg_visibility`).
     app.waterfall.find_waterfalls(&app.world, view, forced);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::flow::FrontScreen;
+    use tr_core::world::World;
+
+    fn waterfall_world() -> World {
+        let mut w = World::new("wf".into(), 40, 40);
+        let i = w.index(10, 10);
+        w.tiles[i].kind = 196;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        w
+    }
+
+    /// c2795 — `Main.cs:63543-63545`: the draw-time `FindWaterfalls` runs
+    /// only outside `gameMenu`/`onlyDrawFancyUI`. In-world frames scan; menu
+    /// and front-end frames (including the world-load debug overlay) skip the
+    /// call entirely (`forced` does not bypass the gate).
+    #[test]
+    fn c2795_find_waterfalls_is_gated_behind_game_menu() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = waterfall_world();
+        assert!(draw_scan_allowed(&app), "in-world frame scans");
+        find_waterfalls_at_draw(&mut app, Vec2::new(640.0, 480.0), true);
+        assert_eq!(app.waterfall.count(), 1, "the 196 fall is found in-world");
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = waterfall_world();
+        app.front = Some(FrontScreen::CharSelect);
+        assert!(!draw_scan_allowed(&app), "front screen is gameMenu");
+        find_waterfalls_at_draw(&mut app, Vec2::new(640.0, 480.0), true);
+        assert_eq!(
+            app.waterfall.count(),
+            0,
+            "the front end never runs FindWaterfalls (Main.cs:63543)"
+        );
+    }
 }
