@@ -729,10 +729,12 @@ impl Default for GenVars {
             // The C# resets the treasure counter to 0 (`WorldGen.cs:11250`).
             num_ocean_cave_treasure: 0,
             ocean_cave_treasure: [(0, 0); 2],
-            // The C# zero-inits the seed-flag GenVars (`WorldGen.cs:11157-11160`)
-            // and derives `flipInfections` from the seed flags; the port
-            // computes both in `run`'s Reset stand-in.
-            crimson_left: false,
+            // The C# static initializer sets `crimsonLeft = true`
+            // (`GenVars.cs:280`); `Reset` overwrites it from its `Next(2)`
+            // coin (`WorldGen.cs:11242-11248`, replayed by `reset_genvars`).
+            // `flipInfections` derives from the seed flags in the Reset
+            // stand-in (c3336).
+            crimson_left: true,
             flip_infections: false,
             // `GenVars.numLarva` resets to 0 (`WorldGen.cs:11245`).
             larva: Vec::new(),
@@ -1509,24 +1511,39 @@ pub(crate) const DUAL_DUNGEON_DISABLED_PASSES: [&str; 12] = [
     "Shimmer",                 // GenPassNameID.Shimmer             "Shimmer"
 ];
 
-/// Is `vanilla` one of the passes the special seeds disable? Two arms:
+/// The C# `DisablePassesForSpecialSeeds` set (`WorldGen.cs:22691-22707`):
+/// only the `dualDungeons` micro-seed sets `pass.Enabled = false`. The
+/// generator's `Skipped` arm (`WorldGenerator.cs:488-497`) returns before
+/// `Start`/`End`, so a disabled pass neither applies nor banks weight.
+/// The skyblock gates are pass-BODY checks (`WorldGen.cs:3084-3100`), so the
+/// worldgen loop treats them separately (c3355).
+fn pass_disabled_by_dual_dungeons(
+    vanilla: &str,
+    flags: crate::seeds::MicroSeedFlags,
+) -> bool {
+    flags.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+        && DUAL_DUNGEON_DISABLED_PASSES.contains(&vanilla)
+}
+
+/// Is `vanilla` in the combined special-seed pruning table? Two arms:
 /// the micro-seed bit `SecretSeed.dualDungeons` (`WorldGen.cs:22691-22707`,
 /// the gate at `:22693` and the name list at `:22702`, the port's
 /// [`crate::seeds::MicroSeedFlags::DUAL_DUNGEONS`]) prunes the
 /// twelve-name table; the classic `SeedFlags::SKYBLOCK` arm (W4-f24 A1)
 /// prunes the `denyAllGeneration`/`denySomeGeneration` pass bodies
 /// (`WorldGen.cs:3086-3103`, the `skyblock` module's census).
+/// NOTE (c3355): the worldgen loop itself uses
+/// [`pass_disabled_by_dual_dungeons`] for the C# `Skipped` arm and skips the
+/// skyblock-gated bodies after their `RunPass` weight bookends
+/// (`WorldGenerator.cs:500`/`:509`); this combined predicate remains for
+/// the UI descriptor and its witnesses.
 pub fn pass_disabled_by_special_seeds(
     vanilla: &str,
     flags: crate::seeds::MicroSeedFlags,
     classic: crate::seeds::SeedFlags,
 ) -> bool {
-    if flags.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
-        && DUAL_DUNGEON_DISABLED_PASSES.contains(&vanilla)
-    {
-        return true;
-    }
-    super::skyblock::skyblock_prunes(vanilla, classic, flags)
+    pass_disabled_by_dual_dungeons(vanilla, flags)
+        || super::skyblock::skyblock_prunes(vanilla, classic, flags)
 }
 
 /// `Skyblock.denyAllGeneration` (`WorldGen.cs:3084`): the skyblock world
@@ -2358,16 +2375,22 @@ fn step_constant_lava_layer(
     }
 }
 
-/// `WorldGen.FinalSeedCleanup` (`WorldGen.cs:684-734`): the 5-tile-margin
-/// sweep that re-seats unsupported `TileID.Sets.Falling` tiles. For the
-/// ordinary solids this sweep meets, `CanKillTile` is true, so the C#
-/// `(!tile2.active() || CanKillTile(i, j-1)) && tile3.active() &&
-/// !CanKillTile(i, j+1)` test reduces to the `else` arm: the cell BELOW is
-/// reset to the hardened equivalent (`224→147`, `53/495→397`, `112→398`,
-/// `234→399`, `116→402`, default 1). The container (`CanKillTile == false`)
-/// corner is not modelled. The paint/coat arms (`FinalSeedCleanup_Paint`) are
-/// seed-gated and unported here.
-fn final_seed_cleanup(world: &mut World) {
+/// `WorldGen.FinalSeedCleanup` (`WorldGen.cs:682-734`): the 5-tile-margin
+/// sweep that re-seats unsupported `TileID.Sets.Falling` tiles. Every arm of
+/// the C# switch is ported (c3338): when the cell above is empty or
+/// breakable and the cell below is active and unkillable
+/// (`CanKillTile(i, j+1) == false`), the falling tile itself is reset
+/// (`tile.ResetToType`, `:719-724`); otherwise the cell BELOW is reset to the
+/// hardened equivalent (`224→147`, `53/495→397`, `112→398`, `234→399`,
+/// `116→402`, default 1). Both arms call `FinalSeedCleanup_Paint(i, j)`
+/// (`:736-758`), and the else arm's `coatEverythingEcho` tail rewrites the
+/// reset cell's coatings (`:727-731`).
+fn final_seed_cleanup(
+    world: &mut World,
+    rng: &mut Rng,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags as M;
     let margin = 5;
     for x in margin..world.width - margin {
         for y in margin..world.height - margin {
@@ -2390,8 +2413,287 @@ fn final_seed_cleanup(world: &mut World) {
                 116 => 402,
                 _ => 1,
             };
+            // `WorldGen.cs:719`: `(!tile2.active() || CanKillTile(i, j - 1))
+            // && tile3.active() && !CanKillTile(i, j + 1)`.
+            let above_clear = !world.tile(x, y - 1).is_some_and(|t| t.active())
+                || crate::edit::can_kill_tile(world, x, y - 1, |_, _| false);
+            let below_unkillable = world.tile(x, y + 1).is_some_and(|t| t.active())
+                && !crate::edit::can_kill_tile(world, x, y + 1, |_, _| false);
+            if above_clear && below_unkillable {
+                // `WorldGen.cs:721-723`: reset the falling tile itself and
+                // paint `(i, j)`.
+                reset_to_type(world, x, y, target);
+                final_seed_cleanup_paint(world, x, y, rng, micro);
+                continue;
+            }
+            // `WorldGen.cs:725-731`: reset the cell below, paint `(i, j)`
+            // (the C# passes the falling cell's coordinates), then the
+            // echo-coat tail on the reset cell.
             reset_to_type(world, x, y + 1, target);
+            final_seed_cleanup_paint(world, x, y, rng, micro);
+            if !world.invisible_block(x, y + 1) && micro.contains(M::COAT_EVERYTHING_ECHO) {
+                if let Some(t) = world.tile_mut(x, y + 1) {
+                    t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+                }
+                world.set_invisible_block(x, y + 1, true);
+            }
         }
+    }
+}
+
+/// `WorldGen.FinalSeedCleanup_Paint` (`WorldGen.cs:736-758`): the four
+/// seed-gated single-tile painters, in C# order, plus the error-world echo
+/// removal.
+fn final_seed_cleanup_paint(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut Rng,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags as M;
+    if micro.contains(M::COAT_EVERYTHING_ECHO) {
+        coat_everything_echo_single_tile(world, x, y, micro);
+        if micro.contains(M::ERROR_WORLD) {
+            coat_everything_echo_error_removal(world, x, y);
+        }
+    }
+    if micro.contains(M::COAT_EVERYTHING_ILLUMINANT) {
+        coat_everything_illuminant_single_tile(world, x, y, rng, micro);
+    }
+    if micro.contains(M::PAINT_EVERYTHING_GRAY) {
+        paint_everything_gray_single_tile(world, x, y, micro);
+    }
+    if micro.contains(M::PAINT_EVERYTHING_NEGATIVE) {
+        paint_everything_negative_single_tile(world, x, y, micro);
+    }
+}
+
+/// `Variations.coatEverythingEchoJustSomeThings` (`WorldGen.cs:129-139`).
+fn echo_just_some_things(micro: crate::seeds::MicroSeedFlags) -> bool {
+    micro.contains(crate::seeds::MicroSeedFlags::COAT_EVERYTHING_ECHO)
+        && crate::seeds::active_secret_seed_count(micro) >= 4
+}
+
+/// `Variations.coatEverythingJustInnerBlocks` (`WorldGen.cs:113-127`).
+fn coat_just_inner_blocks(micro: crate::seeds::MicroSeedFlags) -> bool {
+    use crate::seeds::MicroSeedFlags as M;
+    micro.contains(M::COAT_EVERYTHING_ECHO)
+        && !echo_just_some_things(micro)
+        && (micro.contains(M::PAINT_EVERYTHING_GRAY)
+            || micro.contains(M::PAINT_EVERYTHING_NEGATIVE)
+            || crate::seeds::active_secret_seed_count(micro) >= 3)
+}
+
+/// `Variations.coatEverythingIlluminantJustSomeThings` (`WorldGen.cs:153-167`).
+fn illuminant_just_some_things(micro: crate::seeds::MicroSeedFlags) -> bool {
+    use crate::seeds::MicroSeedFlags as M;
+    if !micro.contains(M::COAT_EVERYTHING_ECHO) {
+        return false;
+    }
+    if crate::seeds::active_secret_seed_count(micro) < 3
+        && !micro.contains(M::PAINT_EVERYTHING_GRAY)
+    {
+        micro.contains(M::PAINT_EVERYTHING_NEGATIVE)
+    } else {
+        true
+    }
+}
+
+/// `Variations.coatEverythingIlluminantJustRandomSpots` (`WorldGen.cs:141-151`).
+fn illuminant_just_random_spots(micro: crate::seeds::MicroSeedFlags) -> bool {
+    !illuminant_just_some_things(micro)
+        && micro.contains(crate::seeds::MicroSeedFlags::COAT_EVERYTHING_ECHO)
+}
+
+/// `WorldGen.DoCoatEverythingEcho_SingleTile` (`WorldGen.cs:924-965`).
+fn coat_everything_echo_single_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags as M;
+    let error = micro.contains(M::ERROR_WORLD);
+    if echo_just_some_things(micro) {
+        let kind = world.tile(x, y).map_or(0, |t| t.kind);
+        // `TileID.Sets.Boulders` minus 665/711 (`WorldGen.cs:932`).
+        let boulder = td::SET_BOULDERS.has(kind) && kind != 665 && kind != 711;
+        if matches!(kind, 48 | 232 | 137 | 141 | 135 | 443) || boulder {
+            world.set_invisible_block(x, y, true);
+        }
+    } else if coat_just_inner_blocks(micro) {
+        let mut enclosed = true;
+        for i in x - 1..=x + 1 {
+            for j in y - 1..=y + 1 {
+                // `WorldGen.cs:944`: SolidTile3 (`nactive && solid && !solidTop`).
+                if !spawn_solid3(world, i, j) {
+                    enclosed = false;
+                }
+            }
+        }
+        if enclosed {
+            world.set_invisible_block(x, y, true);
+            world.set_invisible_wall(x, y, true);
+        }
+        if !error {
+            world.set_invisible_wall(x, y, true);
+        }
+    } else {
+        world.set_invisible_block(x, y, true);
+        world.set_invisible_wall(x, y, true);
+    }
+}
+
+/// `WorldGen.DoCoatEverythingEcho_ErrorRemoval` (`WorldGen.cs:967-982`).
+fn coat_everything_echo_error_removal(world: &mut World, x: i32, y: i32) {
+    if world.invisible_block(x, y) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !crate::tile::FLAG_ACTIVE;
+        }
+    }
+    if world.invisible_wall(x, y) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.wall = 0;
+        }
+    }
+    if spawn_solid3(world, x, y) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.wall = 0;
+        }
+    }
+}
+
+/// `WorldGen.DoCoatEverythingIlluminant_SingleTile` (`WorldGen.cs:996-1023`).
+fn coat_everything_illuminant_single_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut Rng,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    if illuminant_just_some_things(micro) {
+        let kind = world.tile(x, y).map_or(0, |t| t.kind);
+        if matches!(kind, 12 | 665 | 639) {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags |= crate::tile::FLAG_FULLBRIGHT;
+            }
+        }
+    } else if illuminant_just_random_spots(micro) {
+        // `genRand.Next(2) == 0` (`WorldGen.cs:1010`): `genRand` is the
+        // pass's `Main.rand` (`WorldGen.cs:4349`), i.e. the FinalCleanup
+        // stream (`fc_rng`) in the port.
+        if rng.range(0, 2) == 0 {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags |= crate::tile::FLAG_FULLBRIGHT;
+            }
+            world.set_fullbright_wall(x, y, true);
+            world.set_invisible_block(x, y, false);
+            world.set_invisible_wall(x, y, false);
+        }
+    } else {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags |= crate::tile::FLAG_FULLBRIGHT;
+        }
+        world.set_fullbright_wall(x, y, true);
+    }
+}
+
+/// `WorldGen.DoPaintEverythingGray_SingleTile` (`WorldGen.cs:778-799`).
+fn paint_everything_gray_single_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags as M;
+    // `Variations.paintEverythingGrayUseWhite` (`:73-83`) /
+    // `paintEverythingGrayJustTreasure` (`:61-71`).
+    let paint = if micro.contains(M::WORLD_IS_FROZEN) { 26u8 } else { 27u8 };
+    let treasure =
+        micro.contains(M::PAINT_EVERYTHING_GRAY) && crate::seeds::active_secret_seed_count(micro) >= 4;
+    if treasure {
+        let kind = world.tile(x, y).map_or(0, |t| t.kind);
+        if td::SET_ORE.has(kind) || td::SET_GEMS.has(kind) || kind == 178 {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.set_paint(paint);
+            }
+        }
+    } else {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.set_paint(paint);
+        }
+        world.set_wall_paint(x, y, paint);
+    }
+}
+
+/// `WorldGen.DoPaintEverythingNegative_SingleTile` (`WorldGen.cs:819-880`).
+fn paint_everything_negative_single_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    micro: crate::seeds::MicroSeedFlags,
+) {
+    use crate::seeds::MicroSeedFlags as M;
+    // `Variations.paintEverythingNegativeJustSomeThings` (`:101-111`).
+    let some = micro.contains(M::PAINT_EVERYTHING_NEGATIVE)
+        && crate::seeds::active_secret_seed_count(micro) >= 4;
+    if some {
+        let kind = world.tile(x, y).map_or(0, |t| t.kind);
+        let wall = world.tile(x, y).map_or(0, |t| t.wall);
+        let paint = |world: &mut World, x: i32, y: i32| {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.set_paint(30);
+            }
+        };
+        if super::micro_surface::TILE_DUNGEON.contains(&kind) {
+            paint(world, x, y);
+        }
+        if td::SET_CRACKED_BRICKS.has(kind) {
+            paint(world, x, y);
+        }
+        if matches!(wall, 7 | 8 | 9 | 94..=99) {
+            world.set_wall_paint(x, y, 30);
+            if kind == 19 {
+                paint(world, x, y);
+            }
+        }
+        if td::SET_CLOUDS.has(kind) {
+            paint(world, x, y);
+        }
+        if wall == 73 {
+            world.set_wall_paint(x, y, 30);
+        }
+        if matches!(kind, 192 | 384) {
+            paint(world, x, y);
+            let below = world.tile(x, y + 1).map_or(0, |t| t.kind);
+            if matches!(below, 52 | 382 | 62) {
+                let mut i = y + 1;
+                while i < world.height
+                    && world.tile(x, i).is_some_and(|t| t.active())
+                    && matches!(world.tile(x, i).map_or(0, |t| t.kind), 52 | 382 | 62)
+                {
+                    paint(world, x, i);
+                    i += 1;
+                }
+            }
+            let above = world.tile(x, y - 1).map_or(0, |t| t.kind);
+            if matches!(above, 186 | 187) {
+                paint(world, x, y - 1);
+                let above2 = world.tile(x, y - 2).map_or(0, |t| t.kind);
+                if matches!(above2, 186 | 187) {
+                    paint(world, x, y - 2);
+                }
+            }
+        }
+        if wall == 60 {
+            world.set_wall_paint(x, y, 30);
+        }
+    } else {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.set_paint(30);
+        }
+        world.set_wall_paint(x, y, 30);
     }
 }
 
@@ -2399,15 +2701,21 @@ fn final_seed_cleanup(world: &mut World) {
 /// header/slope/paint cleared, the new kind, 0/0 frames.
 fn reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
     let idx = world.index(x, y);
-    let t = &mut world.tiles[idx];
-    t.liquid = 0;
-    t.clear_liquid_kind();
-    t.flags = crate::tile::FLAG_ACTIVE;
-    t.set_slope(0);
-    t.set_paint(0);
-    t.kind = kind;
-    t.frame_x = 0;
-    t.frame_y = 0;
+    {
+        let t = &mut world.tiles[idx];
+        t.liquid = 0;
+        t.clear_liquid_kind();
+        t.flags = crate::tile::FLAG_ACTIVE;
+        t.set_slope(0);
+        t.set_paint(0);
+        t.kind = kind;
+        t.frame_x = 0;
+        t.frame_y = 0;
+    }
+    // `bTileHeader = bTileHeader2 = bTileHeader3 = 0` (`Tile.cs:253-255`):
+    // the wall paint and the Echo/Glow coating bits live in `World::extras`
+    // in the port, so clear them with the headers (c3338).
+    world.set_extras_at(idx, 0);
 }
 
 /// The vanilla `GenerateWorld` tail (`WorldGen.cs:22621-22645`): the seed
@@ -2524,8 +2832,10 @@ fn step_seed_finish(
     // `WorldGen.cs:679`: `FinalizeSecretSeeds` ends with an UNCONDITIONAL
     // `FinalSeedCleanup()` (a01-s23-1), called from the FinalCleanup body for
     // every world. It walks the map at a 5-tile margin and re-seats the cell
-    // below every unsupported `TileID.Sets.Falling` tile.
-    final_seed_cleanup(world);
+    // below every unsupported `TileID.Sets.Falling` tile (or the falling tile
+    // itself above an active unkillable cell), then runs
+    // `FinalSeedCleanup_Paint` (c3338) on the same FinalCleanup stream.
+    final_seed_cleanup(world, &mut fc_rng, opts.micro_flags);
     // `WorldGen.cs:22468-22471`: the tenth-anniversary paint tail
     // (`FinishTenthAnniversaryWorldPaintTreesAndMushrooms` = `PaintTheTrees` +
     // `PaintTheMushrooms`, `:24231-24235`), between `FinalizeSecretSeeds` and
@@ -3929,17 +4239,19 @@ fn step_mushroom(
 /// its two vanilla rows — the call order and streams are unchanged.
 fn step_marble(
     world: &mut World,
-    gv: &mut GenVars,
+    _gv: &mut GenVars,
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    biomes::pass_marble(
-        world,
-        gv.layers().rock_layer,
-        &mut streams.pass_rng(),
-    );
+    // `WorldGen.cs:12841`: `(int)GenVars.rockLayer` is the RAW running rock
+    // line (`world.rock_raw`, `TerrainPass.cs:232`: `GenVars.rockLayer = num4`),
+    // NOT the /6-snapped `Main.rockLayer` (`gv.layers().rock_layer`,
+    // `TerrainPass.cs:211-213`). The old argument passed the snapped value
+    // (c3343).
+    let rock_layer = world.rock_raw;
+    biomes::pass_marble(world, rock_layer, &mut streams.pass_rng());
 }
 
 /// The vanilla Granite slot (`WorldGen.cs:12839-12926`): the pressure-sim
@@ -3956,9 +4268,12 @@ fn step_granite(
     // `GenVars.lavaLine` (the Terrain step's `TerrainPass.cs:211-236` pair)
     // feeds `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:177`).
     let lava_line = gv.lava_line;
+    // `WorldGen.cs:12926`: `(int)GenVars.rockLayer` is the RAW running rock
+    // line (`world.rock_raw`), not the snapped `Main.rockLayer` (`c3343`).
+    let rock_layer = world.rock_raw;
     biomes::pass_granite(
         world,
-        gv.layers().rock_layer,
+        rock_layer,
         lava_line,
         &mut streams.pass_rng(),
     );
@@ -4360,6 +4675,24 @@ fn step_dither_snake(
         dither_snake::apply_dither_snake_pass(world, &mut rng, width, &dungeons, safe);
 }
 
+/// The drunk-dungeon start-row pin (`WorldGen.cs:14874-14877`; the dual loop
+/// repeats it at `:14924-14927`):
+/// `if (drunkWorldGen && !SecretSeed.noSurface.Enabled) j = (int)Main.worldSurface + 70;`
+/// The noSurface guard must stay, otherwise a drunk+noSurface world overwrites
+/// the entrance anchor `dungeon::dungeon_start_row` chose (c3345;
+/// `dungeon.rs:1566-1572`).
+fn dungeon_y_anchor(world: &World, entrance_y: i32) -> i32 {
+    if world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && !world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        world.world_surface as i32 + 70
+    } else {
+        entrance_y
+    }
+}
+
 fn step_dungeon(
     world: &mut World,
     gv: &mut GenVars,
@@ -4431,13 +4764,11 @@ fn step_dungeon(
     // first open dungeon tile the `UpdateWorld` scan finds
     // (`WorldGen.cs:72471-72489`); the port's generator knows its entrance
     // anchor directly, so it stamps that. The drunk arm keeps the
-    // `worldSurface + 70` pin (`dungeon.rs`'s `dungeon_start_row`).
+    // `worldSurface + 70` pin (`dungeon.rs`'s `dungeon_start_row`), guarded by
+    // `!noSurface` as in C# (c3345).
     world.dungeon_x = entrance_x;
-    world.dungeon_y = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
-        world.world_surface as i32 + 70
-    } else {
-        entrance_y
-    };
+    let dungeon_y = dungeon_y_anchor(world, entrance_y);
+    world.dungeon_y = dungeon_y;
     // `WorldGen.cs:14939`: `LavaLayerCaverer()` runs at THIS pass's tail, so
     // its corridor draws continue the dungeon walk's `genRand` (already
     // advanced by the Setup prefix + `MakeDungeon`). Carry the stream to
@@ -8888,14 +9219,16 @@ pub(crate) fn reset_genvars_for_test(opts: &GenOptions) -> GenVars {
 }
 
 /// `GenerateWorld`'s TotalWeight (`WorldGenerator.cs:426`) — the sum over the
-/// enabled passes; the port sums the executed steps' weights (disabled steps
-/// never run, `:488-495`'s Skipped arm).
+/// enabled passes; the port sums the executed steps' weights. Only the C#
+/// `Disable()`d passes (dualDungeons, `WorldGen.cs:22691-22707`) and the
+/// never-registered conditional passes are excluded: the skyblock gates are
+/// pass-body checks (`WorldGen.cs:3084-3100`), so those passes stay Enabled
+/// and bank their weight (c3355).
 fn total_weight(opts: &GenOptions) -> f64 {
     EXECUTED_PIPELINE
         .iter()
-
         .filter(|s| {
-            !pass_disabled_by_special_seeds(s.vanilla, opts.micro_flags, opts.flags)
+            !pass_disabled_by_dual_dungeons(s.vanilla, opts.micro_flags)
                 && !pass_registration_gate_closed_for(s.vanilla, opts.micro_flags, opts.flags)
                 && !jungle_registration_gate_closed(s.vanilla, opts.flags)
         })
@@ -8921,8 +9254,10 @@ fn apply_step(
     // `DisablePassesForSpecialSeeds` (`WorldGen.cs:22691-22707`): a disabled
     // pass returns a `Skipped` result without applying — no tiles and no
     // draws from its stream. The port's steps own their streams, so a
-    // skipped step is simply not called.
-    if pass_disabled_by_special_seeds(step.vanilla, opts.micro_flags, opts.flags) {
+    // skipped step is simply not called. c3355: only the dualDungeons
+    // `Disable()`d set takes this early return; the skyblock gates are
+    // pass-body checks and stay Enabled (bookends below).
+    if pass_disabled_by_dual_dungeons(step.vanilla, opts.micro_flags) {
         log::debug!("worldgen pass '{}' skipped (special seeds)", step.name);
         return false;
     }
@@ -8961,7 +9296,15 @@ fn apply_step(
         step.vanilla
     };
     let pass_config = config.pass(config_key);
-    (step.f)(world, gv, streams, opts, noise, &pass_config);
+    // c3355: the skyblock gates (`Skyblock.denyAllGeneration` /
+    // `denySomeGeneration`, `WorldGen.cs:3084-3100`) are pass-BODY checks —
+    // the C# pass stays Enabled, its `RunPass` bookends fire
+    // (`WorldGenerator.cs:500`/`:509`) and its weight is banked, while the
+    // body no-ops. Skip the adapter call here (no tiles, no draws) instead
+    // of taking the `Skipped` early return above.
+    if !super::skyblock::skyblock_prunes(step.vanilla, opts.flags, opts.micro_flags) {
+        (step.f)(world, gv, streams, opts, noise, &pass_config);
+    }
     if let Some(h) = streams.progress.as_mut() {
         h.end_step();
     }
@@ -9145,22 +9488,28 @@ impl GenerationRunner {
             self.finished = Some(GenStep::Aborted);
             return GenStep::Aborted;
         }
-        // Skip disabled passes without consuming a frame (the C#'s Skipped
-        // arm applies no tiles and draws no RNG, `:488-495`); a
-        // gate-closed pass was never registered at all (`:14753`).
+        // Skip C#-`Disabled` passes without consuming a frame (the `Skipped`
+        // arm applies no tiles and draws no RNG, `:488-495`), and the
+        // never-registered conditional passes (`:14753`, `:12464-12467`).
+        // c3355: a skyblock body-gated pass stays Enabled in C# and still
+        // fires its progress bookend, so it is NOT folded here — `apply_step`
+        // runs it as a no-op step. c3357: the skyblock `Jungle` registration
+        // gate must fold like the other two gates.
         while self.cursor < EXECUTED_PIPELINE.len()
-            && (pass_disabled_by_special_seeds(
+            && (pass_disabled_by_dual_dungeons(
                 EXECUTED_PIPELINE[self.cursor].vanilla,
                 self.opts.micro_flags,
-                self.opts.flags,
             ) || pass_registration_gate_closed_for(
                 EXECUTED_PIPELINE[self.cursor].vanilla,
                 self.opts.micro_flags,
                 self.opts.flags,
+            ) || jungle_registration_gate_closed(
+                EXECUTED_PIPELINE[self.cursor].vanilla,
+                self.opts.flags,
             ))
         {
             log::debug!(
-                "worldgen pass '{}' skipped (special seeds)",
+                "worldgen pass '{}' skipped (disabled or not registered)",
                 EXECUTED_PIPELINE[self.cursor].name
             );
             self.cursor += 1;
@@ -12001,5 +12350,209 @@ mod tests {
             "underworld liquid becomes lava"
         );
         assert!(!world.tiles[b56].active(), "underworld 56 deactivates");
+    }
+
+    /// c3336 (`a19-129`): `GenVars::default()` mirrors the C# static
+    /// initializer `public static bool crimsonLeft = true;` (`GenVars.cs:280`);
+    /// `reset_genvars` still overwrites it from the Reset `Next(2)` coin
+    /// (`WorldGen.cs:11242-11248`).
+    #[test]
+    fn c3336_genvars_default_crimson_left_is_true() {
+        assert!(GenVars::default().crimson_left);
+    }
+
+    /// c3338 (`a19-131`): `FinalSeedCleanup` (`WorldGen.cs:682-734`) resets
+    /// the falling tile itself when the cell below is active and unkillable
+    /// (`!CanKillTile(i, j+1)`), otherwise resets the cell below; both arms
+    /// call `FinalSeedCleanup_Paint(i, j)` (`:736-758`), and the else arm
+    /// keeps the `coatEverythingEcho` tail (`:727-731`).
+    #[test]
+    fn c3338_final_seed_cleanup_can_kill_tile_arm_and_paint() {
+        use crate::seeds::MicroSeedFlags as M;
+        let put = |w: &mut World, x: i32, y: i32, kind: u16, wall: u16, active: bool| {
+            let i = w.index(x, y);
+            w.tiles[i].kind = kind;
+            w.tiles[i].wall = wall;
+            w.tiles[i].flags = if active { crate::tile::FLAG_ACTIVE } else { 0 };
+        };
+        // Arm 1: falling 53 above an active wall-350 cell (`CanKillTile` false);
+        // the falling tile itself resets and the cell below is untouched.
+        let mut w = World::new("f".into(), 32, 32);
+        put(&mut w, 10, 10, 53, 0, true);
+        put(&mut w, 10, 11, 4, 350, true);
+        put(&mut w, 10, 9, 0, 0, false);
+        let mut rng = Rng::from_seed(7);
+        final_seed_cleanup(&mut w, &mut rng, M::none());
+        assert_eq!(w.tile(10, 10).unwrap().kind, 397, "falling tile resets");
+        assert_eq!(w.tile(10, 11).unwrap().kind, 4, "unkillable below untouched");
+        // Arm 2 (classic): below empty -> the cell below resets.
+        let mut w = World::new("f".into(), 32, 32);
+        put(&mut w, 10, 10, 53, 0, true);
+        final_seed_cleanup(&mut w, &mut rng, M::none());
+        assert_eq!(w.tile(10, 10).unwrap().kind, 53);
+        assert_eq!(w.tile(10, 11).unwrap().kind, 397);
+        // Echo coating: `FinalSeedCleanup_Paint(i, j)` coats `(i, j)` and the
+        // else-arm tail coats the reset cell `(i, j+1)`.
+        let mut w = World::new("f".into(), 32, 32);
+        put(&mut w, 10, 10, 53, 0, true);
+        final_seed_cleanup(&mut w, &mut rng, M::from(M::COAT_EVERYTHING_ECHO));
+        assert_eq!(w.tile(10, 11).unwrap().kind, 397);
+        assert!(w.invisible_block(10, 10), "paint coat on (i, j)");
+        assert!(w.invisible_block(10, 11), "echo tail on the reset cell");
+        // Gray single-tile paint: 27 on the tile and the wall (count < 4).
+        let mut w = World::new("f".into(), 32, 32);
+        put(&mut w, 10, 10, 53, 0, true);
+        final_seed_cleanup(&mut w, &mut rng, M::from(M::PAINT_EVERYTHING_GRAY));
+        assert_eq!(w.tile(10, 10).unwrap().paint(), 27);
+        assert_eq!(w.wall_paint(10, 10), 27);
+    }
+
+    /// c3338: `Tile.ResetToType` zeroes `bTileHeader`/`bTileHeader3`
+    /// (`Tile.cs:253-255`), which in the port are `World::extras` (wall
+    /// paint + the Echo/Glow coatings).
+    #[test]
+    fn c3338_reset_to_type_clears_wall_paint_and_coatings() {
+        let mut w = World::new("r".into(), 16, 16);
+        w.set_wall_paint(5, 5, 27);
+        w.set_invisible_block(5, 5, true);
+        w.set_invisible_wall(5, 5, true);
+        w.set_fullbright_wall(5, 5, true);
+        w.tile_mut(5, 5).unwrap().set_paint(30);
+        reset_to_type(&mut w, 5, 5, 1);
+        let t = w.tile(5, 5).unwrap();
+        assert_eq!(t.kind, 1);
+        assert!(t.active());
+        assert_eq!(t.paint(), 0);
+        assert_eq!(w.wall_paint(5, 5), 0);
+        assert!(!w.invisible_block(5, 5));
+        assert!(!w.invisible_wall(5, 5));
+        assert!(!w.fullbright_wall(5, 5));
+    }
+
+    /// c3345 (`a19-138`): the drunk dungeon_y pin carries the C#
+    /// `!SecretSeed.noSurface.Enabled` guard (`WorldGen.cs:14874-14877`,
+    /// `:14924-14927`).
+    #[test]
+    fn c3345_dungeon_y_pin_respects_no_surface() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+        let mut w = World::new("d".into(), 100, 100);
+        w.world_surface = 60.0;
+        assert_eq!(dungeon_y_anchor(&w, 123), 123, "classic keeps the entrance");
+        w.seeds = SF::from(SF::DRUNK);
+        assert_eq!(dungeon_y_anchor(&w, 123), 130, "drunk pins worldSurface + 70");
+        w.micro_seeds = M::from(M::NO_SURFACE);
+        assert_eq!(dungeon_y_anchor(&w, 123), 123, "noSurface opts out");
+    }
+
+    /// c3355 (`a19-148`): `GenerateWorld` sums `TotalWeight` over every
+    /// `Enabled` pass (`WorldGenerator.cs:426`); the skyblock gates are
+    /// pass-body checks (`WorldGen.cs:3084-3100`), never `Disable()`d, so
+    /// those passes stay weighted and still fire the `RunPass` bookends
+    /// (`:500`/`:509`) while their body no-ops.
+    #[test]
+    fn c3355_skyblock_body_gated_passes_stay_weighted_and_bracketed() {
+        use crate::seeds::SeedFlags;
+        struct Rec(Vec<(String, f64)>);
+        impl GenProgressHook for Rec {
+            fn begin_generation(&mut self, _total: f64) {}
+            fn begin_step(&mut self, name: &str, weight: f64) {
+                self.0.push((name.to_string(), weight));
+            }
+            fn end_step(&mut self) {}
+            fn should_abort(&self) -> bool {
+                false
+            }
+        }
+        let base = GenOptions {
+            width: 1024,
+            height: 512,
+            seed: 42,
+            ..Default::default()
+        };
+        let sky = GenOptions {
+            flags: SeedFlags::from(SeedFlags::SKYBLOCK),
+            ..base.clone()
+        };
+        // Skyblock drops only the unregistered classic Jungle pass from the
+        // ledger; the body-gated passes stay counted.
+        let want = total_weight(&base) - step_weight("Jungle");
+        assert!(
+            (total_weight(&sky) - want).abs() < 1e-9,
+            "skyblock total {} vs classic-less-jungle {}",
+            total_weight(&sky),
+            want
+        );
+        // The denyAll passes' weights are part of the total.
+        let denied: f64 = super::super::skyblock::SKYBLOCK_DENY_ALL_PASSES
+            .iter()
+            .filter_map(|n| {
+                EXECUTED_PIPELINE
+                    .iter()
+                    .find(|s| s.vanilla == *n)
+                    .map(|s| step_weight(s.vanilla))
+            })
+            .sum();
+        assert!(total_weight(&sky) >= denied - 1e-9);
+        // A body-gated pass (`Dunes`) still fires its bookend and returns
+        // applied; the body no-ops without touching the world.
+        let step = EXECUTED_PIPELINE
+            .iter()
+            .find(|s| s.vanilla == "Dunes")
+            .expect("the Dunes row exists");
+        let mut world = World::new("sky".into(), 64, 64);
+        let mut gv = GenVars::default();
+        let mut hook = Rec(Vec::new());
+        let config = WorldGenConfig::parse();
+        let noise = Noise { seed: sky.seed };
+        let applied = {
+            let mut streams = Streams {
+                seed: sky.seed,
+                chest_stock: None,
+                progress: Some(&mut hook),
+            };
+            apply_step(step, &mut world, &mut gv, &mut streams, &sky, &noise, &config)
+        };
+        assert!(applied, "body-gated step is Enabled (not Skipped)");
+        assert_eq!(hook.0.len(), 1);
+        assert_eq!(hook.0[0].0, "dunes");
+        assert!((hook.0[0].1 - step_weight("Dunes")).abs() < 1e-12);
+    }
+
+    /// c3357 (`a19-151`): `advance()`'s skip loop uses the same three-gate
+    /// predicate as `total_weight`/`apply_step` — the classic `Jungle` pass
+    /// is never registered on a skyblock world (`WorldGen.cs:12464-12467`),
+    /// so the runner folds it into one advance instead of spending an empty
+    /// `Running` step on it. A body-gated pass (Enabled in C#) still costs
+    /// exactly one advance.
+    #[test]
+    fn c3357_advance_skips_the_unregistered_skyblock_jungle_step() {
+        use crate::seeds::SeedFlags;
+        let opts = GenOptions {
+            width: 512,
+            height: 512,
+            seed: 42,
+            flags: SeedFlags::from(SeedFlags::SKYBLOCK),
+            ..Default::default()
+        };
+        let jungle_idx = EXECUTED_PIPELINE
+            .iter()
+            .position(|s| s.vanilla == "Jungle")
+            .expect("the Jungle row exists");
+        let mut runner = GenerationRunner::new(&opts);
+        runner.cursor = jungle_idx;
+        assert_eq!(runner.advance(None, None), GenStep::Running);
+        assert_eq!(
+            runner.steps_done(),
+            jungle_idx + 2,
+            "Jungle folded into the same advance; Mud Caves To Grass applied"
+        );
+        let dunes_idx = EXECUTED_PIPELINE
+            .iter()
+            .position(|s| s.vanilla == "Dunes")
+            .expect("the Dunes row exists");
+        let mut runner = GenerationRunner::new(&opts);
+        runner.cursor = dunes_idx;
+        assert_eq!(runner.advance(None, None), GenStep::Running);
+        assert_eq!(runner.steps_done(), dunes_idx + 1);
     }
 }
