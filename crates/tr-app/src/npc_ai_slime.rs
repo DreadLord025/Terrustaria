@@ -751,10 +751,13 @@ fn sqrt_f32(x: f32, y: f32) -> f32 {
 }
 
 /// `GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f, 20f)`
-/// (`NPC.cs:7091-7094`): classic 15, expert 17, master 20 — the port models
-/// classic/expert only.
-fn attack_damage_multi_lerp(expert: bool) -> i32 {
-    if expert {
+/// (`NPC.cs:7091-7094`): `(int)Utils.MultiLerp(GetLerpValue(Classic,
+/// Master, difficulty, clamped: true), 15, 17, 20)` — classic 15,
+/// expert 17, master 20 (Master implies Expert, so `master` wins).
+fn attack_damage_multi_lerp(expert: bool, master: bool) -> i32 {
+    if master {
+        20
+    } else if expert {
         17
     } else {
         15
@@ -991,6 +994,11 @@ pub fn ai_001_slimes(
     let wi = w as i32;
     let hi = h as i32;
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    // `Main.masterMode` (`Main.cs:2897`) — the world difficulty row
+    // (`npc_master_mode(world)`), the third `MultiLerp` input of the
+    // 658/659 shooters (`GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f,
+    // 20f)`, `NPC.cs:7091-7094`, called `:62010`/`:62045`/`:62094`).
+    let master_mode = crate::npc::npc_master_mode(world);
 
     // :61038-61050 — the 75-lantern (W4-04 B2/F3). Runs BEFORE the item
     // init, in source order: the light every tick; the `Next(12)` gate and,
@@ -1243,8 +1251,11 @@ pub fn ai_001_slimes(
             }
             150 => {
                 // :61508-61524 — the Web Slime's `Next(120)` gate; the
-                // `PlaceTile(51)` body needs the world edit seam.
-                let _web_gate = rng.next_max(120) == 0;
+                // `PlaceTile(51)` body needs the world edit seam. The roll
+                // is server-side only (`Main.netMode != 1`, :61511).
+                if ctx.net_mode != 1 {
+                    let _web_gate = rng.next_max(120) == 0;
+                }
             }
             3086 => {
                 // :61525-61530 — the Granite Slime.
@@ -1734,7 +1745,7 @@ pub fn ai_001_slimes(
                                 vx,
                                 vy,
                                 kind: 920,
-                                damage: attack_damage_multi_lerp(ctx.expert_mode),
+                                damage: attack_damage_multi_lerp(ctx.expert_mode, master_mode),
                                 knockback: 0.0,
                             });
                             npc.local_ai[0] = 25.0;
@@ -1766,7 +1777,7 @@ pub fn ai_001_slimes(
                             vx: num40 * scale,
                             vy: n41 * scale,
                             kind: 920,
-                            damage: attack_damage_multi_lerp(ctx.expert_mode),
+                            damage: attack_damage_multi_lerp(ctx.expert_mode, master_mode),
                             knockback: 0.0,
                         });
                     }
@@ -1813,7 +1824,7 @@ pub fn ai_001_slimes(
                             vx: num45 * scale,
                             vy: n46 * scale,
                             kind: 921,
-                            damage: attack_damage_multi_lerp(ctx.expert_mode),
+                            damage: attack_damage_multi_lerp(ctx.expert_mode, master_mode),
                             knockback: 0.0,
                         });
                     }
@@ -2814,12 +2825,47 @@ mod tests {
         }
     }
 
+    /// a04-s045-6 — SandSlime (537) is in `SlimeCanContainItems` and its
+    /// `SetDefaults` row sets `value = 75f` (`NPC.cs:15910`), so the
+    /// `value > 0f` gate (`NPC.cs:61051`) passes: with `noFossils` and a
+    /// `Next(5) == 0` hit the type-537 arm (`:61121-61127`) latches 3347.
+    /// Without `noFossils` the arm short-circuits and draws NOTHING (the
+    /// latch still takes `ai[1] = -1`, `netUpdate = true`).
+    #[test]
+    fn a04_s045_6_sand_slime_no_fossils_latches_3347() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        let seed = (0..100_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(5) == 0)
+            .expect("a Next(5) hit seed");
+        let mut n = fresh_slime(NpcKind::SandSlime);
+        assert!(slime_can_contain_items(cs_type(&n)), "537 is in the set");
+        assert_eq!(n.value(), 75.0, "SandSlime value = 75f (NPC.cs:15910)");
+        // noFossils false: the `&&` short-circuits — zero draws, -1 latch.
+        let mut rng = UnifiedRandom::new(seed);
+        let mirror = rng.clone();
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], -1.0, "checked/empty latch (:61053)");
+        assert!(n.net_update, "netUpdate (:61270)");
+        assert_eq!(rng, mirror, "noFossils false draws nothing");
+        // noFossils true + Next(5) == 0: the 3347 arm fires.
+        ctx.no_fossils = true;
+        let mut n = fresh_slime(NpcKind::SandSlime);
+        let mut rng = UnifiedRandom::new(seed);
+        let mut mirror = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], 3347.0, ":61123-61126 type-537 arm");
+        assert!(n.net_update, "netUpdate (:61270)");
+        let _ = mirror.next_max(5);
+        assert_eq!(rng, mirror, "exactly one Next(5) draw");
+    }
+
     /// a04-s045-6 — the `value > 0` half of the init gate (`NPC.cs:61051`):
-    /// a `SlimeCanContainItems` body whose `value()` reads 0 must refuse the
-    /// chain with ZERO draws and leave `ai[1] == 0` / `netUpdate` clear.
-    /// SandSlime (537) is in the set but has no row in the port's `value()`
-    /// table (it falls through to `_ => 0.0`), so it pins this term; every
-    /// other gate witness uses `NpcKind::Slime` (value 25).
+    /// no `SlimeCanContainItems` row has value 0 in C# (SandSlime is 75f at
+    /// `:15910`), so pin the term with a synthetic `value_override = 0.0`:
+    /// the chain must refuse with ZERO draws and leave `ai[1] == 0` /
+    /// `netUpdate` clear.
     #[test]
     fn a04_s045_6_the_init_gate_refuses_a_zero_value_body() {
         let w = day_world();
@@ -2827,7 +2873,8 @@ mod tests {
         let ctx = ctx_classic(&players);
         let mut n = fresh_slime(NpcKind::SandSlime);
         assert!(slime_can_contain_items(cs_type(&n)), "537 is in the set");
-        assert_eq!(n.value(), 0.0, "the port's value table has no 537 row");
+        n.value_override = Some(0.0);
+        assert_eq!(n.value(), 0.0, "the synthetic zero value");
         let mut rng = UnifiedRandom::new(42);
         let mirror = rng.clone();
         init_slime_item(&mut n, &w, &ctx, &mut rng);
@@ -3174,5 +3221,101 @@ mod tests {
         let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(n.local_ai[2], 90.0, "held at 90");
         assert!(!n.friendly, "the latch cleared friendly at 90");
+    }
+
+    /// c1071 — `GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f, 20f)`
+    /// (`NPC.cs:7091-7094`): classic 15, expert 17, master 20 (Master
+    /// implies Expert, so `master` wins).
+    #[test]
+    fn c1071_attack_damage_multi_lerp_maps_the_three_tiers() {
+        assert_eq!(attack_damage_multi_lerp(false, false), 15);
+        assert_eq!(attack_damage_multi_lerp(true, false), 17);
+        assert_eq!(attack_damage_multi_lerp(true, true), 20);
+        assert_eq!(attack_damage_multi_lerp(false, true), 20);
+    }
+
+    /// c1071 — the 658 Blue Queen Slime minion's three-spike fan reads
+    /// `GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f, 20f)`
+    /// (`NPC.cs:62010`): in Master (`Main.Difficulty == Master`, `:62010` is
+    /// inside the `Main.expertMode` fan) the 920 spikes carry 20, not 17.
+    #[test]
+    fn c1071_master_mode_658_fan_hits_for_twenty() {
+        let mut w = day_world();
+        w.game_mode = 2; // Master (`Main.Difficulty >= Master`)
+        let players = [cand(220.0, 16.0)]; // ~58 px: inside 500/550
+        let mut ctx = ctx_classic(&players);
+        ctx.expert_mode = true; // `Main.expertMode` is true in Master
+        let mut n = slime(NpcKind::QueenSlimeMinionBlue);
+        n.ai[0] = -50.0;
+        n.vy = 0.0;
+        n.target = 0;
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = rng.clone();
+        let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(fx.shots.len(), 3, "the three-spike fan (:61995)");
+        assert!(
+            fx.shots.iter().all(|s| s.kind == 920 && s.damage == 20),
+            "Master 920 damage = 20f lerp (:62010-62011): {:?}",
+            fx.shots.iter().map(|s| s.damage).collect::<Vec<_>>()
+        );
+        assert_eq!(n.local_ai[0], 25.0, "(:62012)");
+        for _ in 0..9 {
+            let _ = mirror.next_range(-50, 51); // 3 spikes × 3 draws
+        }
+        assert_eq!(rng, mirror, "exactly the nine fan jitter draws");
+    }
+
+    /// c1071 — the 659 Pink Queen Slime minion's classic-shaped lob always
+    /// passes through `GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f,
+    /// 20f)` (`NPC.cs:62094`): in Master the 921 damage is 20 (and the
+    /// expert cooldown is 30, `:62090-62093`).
+    #[test]
+    fn c1071_master_mode_659_lob_hits_for_twenty() {
+        let mut w = day_world();
+        w.game_mode = 2;
+        let players = [cand(220.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.expert_mode = true;
+        let mut n = slime(NpcKind::QueenSlimeMinionPink);
+        n.ai[0] = -50.0;
+        n.vy = 0.0;
+        n.target = 0;
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = rng.clone();
+        let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(fx.shots.len(), 1, "the single 921 lob (:62046)");
+        assert_eq!(fx.shots[0].kind, 921);
+        assert_eq!(fx.shots[0].damage, 20, "Master 921 damage = 20");
+        assert_eq!(n.local_ai[0], 30.0, "expert cooldown 30 (:62092)");
+        let _ = mirror.next_range(0, 200); // the lob Y jitter (:62075)
+        assert_eq!(rng, mirror, "one Next(0, 200)");
+    }
+
+    /// c1074 — the Web Slime `ai[1] == 150` gate is server-only:
+    /// `if (Main.netMode != 1 && Main.rand.Next(120) == 0)`
+    /// (`NPC.cs:61511`). A client (netMode 1) must not consume the Next(120)
+    /// draw at all; the server draws exactly one.
+    #[test]
+    fn c1074_web_slime_gate_draws_only_on_the_server() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players); // net_mode 0
+        let mut n = slime(NpcKind::Slime);
+        n.ai[0] = -50.0;
+        n.ai[1] = 150.0; // content row 150 = Web Slime (:61508)
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = rng.clone();
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        let _ = mirror.next_max(120);
+        assert_eq!(rng, mirror, "netMode 0 draws Next(120) (:61511)");
+        let mut client = ctx_classic(&players);
+        client.net_mode = 1;
+        let mut n = slime(NpcKind::Slime);
+        n.ai[0] = -50.0;
+        n.ai[1] = 150.0;
+        let mut rng = UnifiedRandom::new(42);
+        let mirror = rng.clone();
+        let _ = ai_001_slimes(&mut n, &w, &client, &mut rng);
+        assert_eq!(rng, mirror, "netMode 1 skips the Next(120) entirely");
     }
 }
