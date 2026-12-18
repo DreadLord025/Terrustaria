@@ -323,8 +323,15 @@ fn merge_excluded(me: i32, other: i32) -> bool {
         // `td::merges` with the wrong arity, and the 60/211 pair with the
         // wrong framed tile (`ResolveMy` takes the literal `59`, not the
         // `case` id), so they are kept out of the eight-slot directed pass and
-        // re-applied on the sides only: `WorldGen.cs:83504` (59 <- Dirt, below
-        // the rock layer), `:83508` (211 <- 60), `:83516` (60 <- 211).
+        // re-applied by hand: `WorldGen.cs:83497` (59 <- JungleSpecial
+        // frametest), `:83500` (59 <- Dirt frametest above the rock layer) and
+        // `:83504` (59 <- Dirt 4-ref sides below the rock layer) in the `59`
+        // arm of `generic_merge_chain`; `:83508` (211 <- 60) in that arm's
+        // `211` case; `:83516` (60 <- 211) in `grass_frame_of`'s `num == 60`
+        // side fold. Excluding 211 here drops the spurious `59 -> 211` row
+        // (it exists only because `ResolveMy` read the literal `59` of the
+        // `60 <- 211` call) so the frametest, not the directed pass, decides
+        // the sides (`:82452-82502`).
         59 => matches!(other, 0 | 668 | 211),
         _ => false,
     }
@@ -1567,6 +1574,27 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
     [up, down, left, right, dir[4], dir[5], dir[6], dir[7]]
 }
 
+/// The blend-all pair of `TileFrameCosmetic` (`WorldGen.cs:83242-83249`):
+/// `BlockMergesWithMergeAllBlock` folds the `tileBlendAll` neighbours (marble
+/// 357) into itself and vice versa. In the C# the pair runs BEFORE the
+/// grass-family gate at `:83696`, so [`frame_of_variant`] applies it before
+/// branching to [`grass_frame_of`], and [`neighbour_merge_flag`] applies it to
+/// the neighbour it re-frames.
+fn blend_all_merge(n: &mut [i32; 8], me: u16, num: i32) {
+    // `WorldGen.cs:83242-83245` — any solid non-rope tile whose kind is in
+    // `BlockMergesWithMergeAllBlock` folds a `tileBlendAll` neighbour (marble
+    // 357) into itself. The port previously only carried the `:83246` arm, so
+    // 357 next to stone kept an open frame.
+    if !td::TILE_ROPE.has(me) && td::MERGES_WITH_ALL.has(me) {
+        merge(n, num, |v| td::TILE_BLEND_ALL.has(v));
+    }
+    // `WorldGen.cs:83246-83249` — the forward direction (`tileBlendAll` folds
+    // `BlockMergesWithMergeAllBlock`); C# has no `tileRope` guard here.
+    if td::TILE_BLEND_ALL.has(me) {
+        merge(n, num, |v| td::MERGES_WITH_ALL.has(v));
+    }
+}
+
 /// The generic (non-grass) merge chain of `WorldGen.TileFrameCosmetic`
 /// (`WorldGen.cs:81731-82175`, `:83242-83694`): the set-based folds, the
 /// per-type `-2` marker arms and the `TileMergeAttemptFrametest` arms, in C#
@@ -1584,18 +1612,10 @@ fn generic_merge_chain(
     // (B1-ORDER, `WorldGen.cs:81516-81561`); nothing re-applies it here.
 
     // Set-based merge families, in the same order as the original.
-    // `WorldGen.cs:81731-81734` — the reverse blend-all direction: any solid
-    // non-rope tile whose kind is in `BlockMergesWithMergeAllBlock` folds a
-    // `tileBlendAll` neighbour (marble 357) into itself. The port previously
-    // only carried the `:81735` arm, so 357 next to stone kept an open frame.
-    if !td::TILE_ROPE.has(me) && td::MERGES_WITH_ALL.has(me) {
-        merge(&mut n, num, |v| td::TILE_BLEND_ALL.has(v));
-    }
-    // `WorldGen.cs:81735-81738` — the forward direction (`tileBlendAll` folds
-    // `BlockMergesWithMergeAllBlock`); C# has no `tileRope` guard here.
-    if td::TILE_BLEND_ALL.has(me) {
-        merge(&mut n, num, |v| td::MERGES_WITH_ALL.has(v));
-    }
+    // The blend-all pair (`WorldGen.cs:83242-83249`) already ran in
+    // `frame_of_variant` before this chain (and in `neighbour_merge_flag`
+    // before its call), matching the C# order (`:83242` precedes the grass
+    // gate at `:83696`).
     if td::SET_FORCED_DIRT_MERGING.has(me) {
         merge(&mut n, num, |v| td::SET_DIRT.has(v));
     }
@@ -1923,6 +1943,7 @@ fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize) -> bool {
         return false;
     }
     let mut n = merge_slots(world, nx, ny, &t, me, num);
+    blend_all_merge(&mut n, me, num);
     n = generic_merge_chain(world, nx, ny, me, num, n);
     if !(td::TILE_MERGE_DIRT.has(me) || td::SET_CHECKS_FOR_MERGE.has(me)) {
         return false;
@@ -2166,7 +2187,13 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     let me = framing_type(tile.kind);
     let num = me as i32;
 
-    let n = merge_slots(world, x, y, tile, me, num);
+    let mut n = merge_slots(world, x, y, tile, me, num);
+
+    // `WorldGen.cs:83242-83249` — the blend-all pair runs before the grass
+    // gate (`:83696`), so a marble 357 neighbour folds into a grass-family
+    // tile before its chains compare neighbour types (c3026). For the generic
+    // path this is the same position as the old top of `generic_merge_chain`.
+    blend_all_merge(&mut n, me, num);
 
     // The grass family branches off here with the neighbour types the directed
     // phase left (`WorldGen.cs:82184`): its chains compare against the bare
@@ -2190,7 +2217,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         };
         return Some(grass_frame_of(x, y, num, variant, &mut nb));
     }
-    let mut n = generic_merge_chain(world, x, y, me, num, n);
+    n = generic_merge_chain(world, x, y, me, num, n);
 
     // The variant is the caller's stored `frameNumber` (`WorldGen.cs:81705-81729`).
     // The `Main.tileLargeFrames` overrides REPLACE it with a fixed per-position
@@ -2371,14 +2398,13 @@ pub fn frame_world(world: &mut World) -> usize {
                 // One roll stream per row: the port's stand-in for the C#'s
                 // `WorldGen.genRand.Next(0, 3)` draws interleaved with worldgen
                 // (`WorldGen.cs:81705-81709` — vanilla frames incrementally, the
-                // port frames in this one pass). Seeding by band alone made every
-                // row of a band replay the same sequence, so the variant was a
-                // function of x only (visible striping — F7); the row offset keeps
-                // the rows distinct. Deviation recorded in `docs/ANALYSIS.md`.
+                // port frames in this one pass). The seed is the ABSOLUTE row
+                // `y`: a band-only seed replayed one sequence per band (F7), and
+                // the old `(y0 / BAND) + row_i` offset collided across bands
+                // (`band + r == (band + 1) + (r - 1)`, rows 127 apart — c3028).
+                // Deviation recorded in `docs/ANALYSIS.md`.
                 let mut rng = crate::unified_random::UnifiedRandom::new(
-                    (world.seed as i32)
-                        .wrapping_add((y0 / BAND) as i32)
-                        .wrapping_add(row_i as i32),
+                    (world.seed as i32).wrapping_add(y),
                 );
                 for x in 1..w - 1 {
                     let t = &world.tiles[y as usize * w + x];
@@ -2628,7 +2654,7 @@ pub fn wall_frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<
 /// with the stored variants (the `TileFrame`/`WallFrame` calls at `:80180-80208`
 /// default to `resetFrame: false`). The square stays a superset of the C#
 /// 3×3 ring; the edit callers pass radius 1-4, while the desert `CleanupArea`
-/// pass uses [`reframe_rect`] for its non-square hive rectangle.
+/// pass uses [`reframe_rect_cross`] for its non-square hive rectangle.
 pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
     let r = radius.max(1);
     reframe_area_inner(
@@ -2709,13 +2735,16 @@ pub fn reframe_rect(
     reframe_area_inner(world, x0, y0, x1, y1, None, reset, true, true, true)
 }
 
-/// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` (`WorldUtils.cs:79-89`)
-/// plus the `SquareWallFrame` centre (`DesertBiome.cs:59-69`): every cell runs
-/// its own wall reset and FIVE `WorldGen.TileFrame(resetFrame: true)` visits —
-/// the centre and its four cardinals — so the C# re-rolls a shared cell once
+/// `DesertBiome.CleanupArea` (`DesertBiome.cs:55-70`): the walked rectangle runs
+/// `for (i = Left-20; i < Right+20; i++) for (j = Top-20; j < Bottom+20; j++)`
+/// — x OUTER, y INNER — and per cell `WorldGen.SquareWallFrame(i, j)`
+/// (`WorldGen.cs:81707-81717`: nine `Framing.WallFrame` calls, reset only at
+/// the centre) followed by `WorldUtils.TileFrame(i, j, frameNeighbors: true)`
+/// (`WorldUtils.cs:79-89`: five `WorldGen.TileFrame(resetFrame: true)` visits —
+/// the centre and its four cardinals). So the C# re-rolls a shared cell once
 /// per visiting neighbour and frames a one-cell ring outside the walked rect.
-/// Audit a01-s39-3: a bulk [`reframe_rect`] rolls a single variant per cell,
-/// so the draw count (and the ring) did not match the reference.
+/// c3029: the loop was y-outer/x-inner and the wall half only framed the centre
+/// cell instead of the full 3×3 `SquareWallFrame`.
 pub fn reframe_rect_cross(
     world: &mut World,
     x0: i32,
@@ -2724,15 +2753,28 @@ pub fn reframe_rect_cross(
     y1: i32,
 ) -> Vec<crate::torch::TorchKill> {
     let mut torch_kills = Vec::new();
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            // `DesertBiome.cs:62` — `i > 0 && i < maxTilesX - 1`, likewise j.
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            // `DesertBiome.cs:64` — `i > 0 && i < maxTilesX - 1`, likewise j.
             if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
                 continue;
             }
-            // `:63` — `WorldGen.SquareWallFrame(i, j)` (the centre wall reset).
-            reframe_area_inner(world, x, y, x, y, Some((x, y)), true, false, true, false);
-            // `:64` — `WorldUtils.TileFrame(i, j, frameNeighbors: true)`.
+            // `:66` — `WorldGen.SquareWallFrame(i, j)` (`WorldGen.cs:81707-81717`):
+            // the centre cell resets its wall variant and the eight ring cells
+            // re-frame from their stored variants.
+            reframe_area_inner(
+                world,
+                x - 1,
+                y - 1,
+                x + 1,
+                y + 1,
+                Some((x, y)),
+                true,
+                false,
+                true,
+                false,
+            );
+            // `:67` — `WorldUtils.TileFrame(i, j, frameNeighbors: true)`.
             for (cx, cy) in [(x, y), (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
                 torch_kills.extend(reframe_area_inner(
                     world,
@@ -2786,8 +2828,15 @@ fn reframe_area_inner(
     let important = world.frame_important.clone();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
-    for y in y0.max(1)..=y1.min(world.height - 2) {
-        for x in x0.max(1)..=x1.min(world.width - 2) {
+    // `WorldGen.SquareTileFrame` / `SquareWallFrame` (`WorldGen.cs:81694-81718`)
+    // walk their 3×3 x-OUTER, y-inner: `(i-1,j-1), (i-1,j), (i-1,j+1), (i,j-1),
+    // (i,j), (i,j+1), (i+1,j-1), (i+1,j), (i+1,j+1)`. The port looped y-outer
+    // until c3030, which reversed the order-sensitive `frame_rng` draws and
+    // neighbour `frameY` reads.
+    let (xa, xb) = (x0.max(1), x1.min(world.width - 2));
+    let (ya, yb) = (y0.max(1), y1.min(world.height - 2));
+    for x in xa..=xb {
+        for y in ya..=yb {
             let Some(t) = world.tile(x, y) else {
                 continue;
             };
@@ -3003,9 +3052,9 @@ pub fn frame_walls(world: &mut World) -> usize {
     // C4: wall frames depend only on the wall ids of the four neighbours (and the
     // tile's own variant). Same banded-parallel scheme as `frame_world`, with one
     // roll stream per ROW standing in for the C#'s `genRand` interleave
-    // (`Framing.cs:389-395` — the reset arm). A band-only seed replayed the same
-    // sequence on every row (F7); the row offset keeps them distinct. Deviation
-    // recorded in ANALYSIS.md.
+    // (`Framing.cs:389-395` — the reset arm). Like `frame_world`, the seed is
+    // the ABSOLUTE row `y` so rows 127 apart no longer replay the same stream
+    // (c3028). Deviation recorded in ANALYSIS.md.
     const BAND: usize = 128;
     let mut band = Vec::new();
     let mut framed = 0usize;
@@ -3020,9 +3069,7 @@ pub fn frame_walls(world: &mut World) -> usize {
             band.par_chunks_mut(w).enumerate().for_each(|(row_i, row)| {
                 let y = y0 + row_i;
                 let mut rng = crate::unified_random::UnifiedRandom::new(
-                    (world.seed as i32)
-                        .wrapping_add((y0 / BAND) as i32)
-                        .wrapping_add(row_i as i32),
+                    (world.seed as i32).wrapping_add(y as i32),
                 );
                 for x in 1..w - 1 {
                     let i = y * w + x;
@@ -4239,5 +4286,241 @@ mod tests {
         // 397's right stays open (-1): no `-2` table row matches.
         assert!(!neighbour_merge_flag(&w, 10, 9, 1));
         assert_eq!(frame_of_variant(&w, 10, 10, 0), Some((162, 54)));
+    }
+
+    /// c3023 — `TileFrameCosmetic` `case 59` (`WorldGen.cs:83491-83506`): the
+    /// JungleSpecial (`:83497`, `TileID.cs:301` = {226, 225, 211}) and Dirt
+    /// (`:83500`, `TileID.cs:285` = {0, 668}) frametest arms. `merge_excluded`
+    /// keeps 211 out of the directed pass (the generated `59 -> 211` row only
+    /// exists because `ResolveMy` read the literal `59` of the `60 <- 211`
+    /// 4-ref call at `:83516`); the frametest folds corners unconditionally
+    /// (`:82486-82501`) and sides only when the 211 neighbour's own `-2`
+    /// table sets the flag (`:84930-85752`).
+    #[test]
+    fn c3023_the_mud_jungle_special_and_dirt_frametests() {
+        // A lone 211 above the mud: its open-side `-2` row (`over` the `-2`
+        // down slot) sets `mergeDown` (`:85696-85714`), so the side merges
+        // exactly like a mud neighbour above.
+        let mut lone211 = World::new("t".into(), 21, 21);
+        solid(&mut lone211, 10, 10, 59);
+        solid(&mut lone211, 10, 9, 211);
+        let mut mud_above = World::new("t".into(), 21, 21);
+        solid(&mut mud_above, 10, 10, 59);
+        solid(&mut mud_above, 10, 9, 59);
+        assert_eq!(
+            frame_of_variant(&lone211, 10, 10, 0),
+            frame_of_variant(&mud_above, 10, 10, 0),
+            "a lone 211 above the mud flags the side"
+        );
+
+        // With a second mud left of the 211 no `-2` row matches (down=-2,
+        // left=-2, up=right=-1) -> the flag stays false and the side stays
+        // open, equal to the air-above control (same diagonal mud, no 211).
+        let mut blocked = World::new("t".into(), 21, 21);
+        solid(&mut blocked, 10, 10, 59);
+        solid(&mut blocked, 10, 9, 211);
+        solid(&mut blocked, 9, 9, 59);
+        let mut open = World::new("t".into(), 21, 21);
+        solid(&mut open, 10, 10, 59);
+        solid(&mut open, 9, 9, 59);
+        assert_eq!(
+            frame_of_variant(&blocked, 10, 10, 0),
+            frame_of_variant(&open, 10, 10, 0),
+            "an un-flagged 211 side stays open"
+        );
+
+        // Corner 211 folds unconditionally (`:82486-82501`) regardless of the
+        // neighbour's frame: a diagonal 211 matches the diagonal-mud control.
+        let mut diag211 = World::new("t".into(), 21, 21);
+        solid(&mut diag211, 10, 10, 59);
+        solid(&mut diag211, 9, 9, 211);
+        let mut diag59 = World::new("t".into(), 21, 21);
+        solid(&mut diag59, 10, 10, 59);
+        solid(&mut diag59, 9, 9, 59);
+        assert_eq!(
+            frame_of_variant(&diag211, 10, 10, 0),
+            frame_of_variant(&diag59, 10, 10, 0),
+            "a diagonal 211 corner folds unconditionally"
+        );
+
+        // Above the rock layer (`j < rockLayer`) the Dirt arm is the frametest
+        // (`:83500`): 0/668 merge like mud.
+        let mut dirt_above = World::new("t".into(), 21, 21);
+        dirt_above.rock_layer = 100.0;
+        solid(&mut dirt_above, 10, 10, 59);
+        solid(&mut dirt_above, 10, 9, 0);
+        let mut dirt_control = World::new("t".into(), 21, 21);
+        dirt_control.rock_layer = 100.0;
+        solid(&mut dirt_control, 10, 10, 59);
+        solid(&mut dirt_control, 10, 9, 59);
+        assert_eq!(
+            frame_of_variant(&dirt_above, 10, 10, 0),
+            frame_of_variant(&dirt_control, 10, 10, 0),
+            "59 <- Dirt above the rock layer"
+        );
+    }
+
+    /// c3026 — `WorldGen.cs:83242-83249`: the blend-all pair runs before the
+    /// grass-family gate (`:83696`). Marble 357 is the only `tileBlendAll`
+    /// id, so a grass-family tile next to 357 frames as if the neighbour were
+    /// the grass id itself. (Every grass id is also `Main.tileBrick`, so the
+    /// directed tileBrick fold already covered 357; the arm now keeps the
+    /// C# order.)
+    #[test]
+    fn c3026_grass_family_folds_the_blend_all_marble_neighbour() {
+        let mut with_marble = World::new("t".into(), 21, 21);
+        solid(&mut with_marble, 10, 10, 2);
+        solid(&mut with_marble, 10, 9, 357);
+        let mut with_grass = World::new("t".into(), 21, 21);
+        solid(&mut with_grass, 10, 10, 2);
+        solid(&mut with_grass, 10, 9, 2);
+        assert_eq!(
+            frame_of_variant(&with_marble, 10, 10, 0),
+            frame_of_variant(&with_grass, 10, 10, 0),
+            "the marble 357 neighbour folds into the grass id"
+        );
+    }
+
+    /// c3028 — the full-world passes seed each row stream from the ABSOLUTE
+    /// row `y`; the old `(y0 / BAND) + row_i` offset made rows 127 apart
+    /// (`1 + 128*b + r` vs `1 + 128*(b+1) + (r-1)`) replay the same stream.
+    #[test]
+    fn c3028_row_seeds_use_the_absolute_row() {
+        const W: usize = 32;
+        let mut w = World::new("t".into(), W as i32, 160);
+        w.seed = 0xC3028;
+        for x in 1..W - 1 {
+            solid(&mut w, x as i32, 11, 1);
+            solid(&mut w, x as i32, 138, 1);
+        }
+        frame_world(&mut w);
+        let row = |w: &World, y: usize| -> Vec<u8> {
+            (1..W - 1).map(|x| w.frame_number(y * W + x)).collect()
+        };
+        assert_ne!(
+            row(&w, 11),
+            row(&w, 138),
+            "tile rows 127 apart must not replay one stream"
+        );
+
+        let mut walls = World::new("t".into(), W as i32, 160);
+        walls.seed = 0xC3028;
+        for y in 11..=138 {
+            for x in 1..W - 1 {
+                walls.tiles[y * W + x].wall = 2;
+            }
+        }
+        frame_walls(&mut walls);
+        let wall_row = |w: &World, y: usize| -> Vec<u8> {
+            (1..W - 1).map(|x| w.wall_frame_number(y * W + x)).collect()
+        };
+        assert_ne!(
+            wall_row(&walls, 11),
+            wall_row(&walls, 138),
+            "wall rows 127 apart must not replay one stream"
+        );
+    }
+
+    /// c3029 — `DesertBiome.CleanupArea` (`DesertBiome.cs:59-68`): x-outer /
+    /// y-inner rectangle walk, each cell `SquareWallFrame(i, j)` then
+    /// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` (five reset rolls).
+    #[test]
+    fn c3029_cleanup_area_walks_x_outer_and_rolls_the_five_visits() {
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 1..23 {
+            for x in 1..23 {
+                solid(&mut w, x, y, 1);
+            }
+        }
+        w.seed = 0x3029_51A7;
+        w.seed_frame_rng();
+        let mut expected = vec![0u8; 24 * 24];
+        {
+            let mut rng = crate::unified_random::UnifiedRandom::new(w.seed as i32);
+            for x in 8..=9i32 {
+                for y in 8..=9i32 {
+                    for (cx, cy) in [
+                        (x, y),
+                        (x + 1, y),
+                        (x - 1, y),
+                        (x, y + 1),
+                        (x, y - 1),
+                    ] {
+                        expected[cy as usize * 24 + cx as usize] = rng.next_range(0, 3) as u8;
+                    }
+                }
+            }
+        }
+        reframe_rect_cross(&mut w, 8, 8, 9, 9);
+        for y in 0..24 {
+            for x in 0..24 {
+                let idx = y * 24 + x;
+                assert_eq!(
+                    w.frame_number(idx),
+                    expected[idx],
+                    "variant at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    /// c3029 — `SquareWallFrame(i, j)` (`WorldGen.cs:81707-81717`) frames all
+    /// NINE walls (centre reset, ring stored variants), not just the centre.
+    #[test]
+    fn c3029_square_wall_frame_covers_the_three_by_three_ring() {
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 1..23 {
+            for x in 1..23 {
+                w.tiles[y * 24 + x].wall = 2;
+            }
+        }
+        w.seed_frame_rng();
+        reframe_rect_cross(&mut w, 8, 8, 8, 8);
+        // Ring cell (7,7): full mask 15 + centerWallFrameLookup[1][1] = 16,
+        // stored variant 0 -> WALL_FRAMES[16][0] = (6, 1).
+        let tl = *w.tile(7, 7).unwrap();
+        assert_eq!((tl.wall_col(), tl.wall_row()), (6, 1), "top-left ring wall");
+        // Ring cell (7,8): mask 15 + [1][2] = 19 -> WALL_FRAMES[19][0] = (11, 0).
+        let l = *w.tile(7, 8).unwrap();
+        assert_eq!((l.wall_col(), l.wall_row()), (11, 0), "left ring wall");
+        // Ring cell (9,9): mask 15 + [0][0] = 17 -> WALL_FRAMES[17][0] = (6, 2).
+        let br = *w.tile(9, 9).unwrap();
+        assert_eq!((br.wall_col(), br.wall_row()), (6, 2), "bottom-right ring wall");
+        // The centre re-rolled its variant: mask 15 -> WALL_FRAMES[15][v].
+        let idx = 8 * 24 + 8;
+        let v = w.wall_frame_number(idx) as usize;
+        let c = *w.tile(8, 8).unwrap();
+        assert_eq!((c.wall_col(), c.wall_row()), WALL_FRAMES[15][v]);
+    }
+
+    /// c3030 — `SquareTileFrame`/`SquareWallFrame` (`WorldGen.cs:81694-81718`)
+    /// run their 3×3 x-outer, y-inner; `reframe_area_inner` walked y-outer.
+    #[test]
+    fn c3030_square_frame_walks_x_outer_y_inner() {
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 1..23 {
+            for x in 1..23 {
+                solid(&mut w, x, y, 1);
+            }
+        }
+        w.seed = 0x3030_51A7;
+        w.seed_frame_rng();
+        reframe_rect(&mut w, 8, 8, 10, 10, true);
+        let mut rng = crate::unified_random::UnifiedRandom::new(w.seed as i32);
+        let mut expected = vec![0u8; 24 * 24];
+        for x in 8..=10usize {
+            for y in 8..=10usize {
+                expected[y * 24 + x] = rng.next_range(0, 3) as u8;
+            }
+        }
+        for x in 8..=10usize {
+            for y in 8..=10usize {
+                assert_eq!(
+                    w.frame_number(y * 24 + x),
+                    expected[y * 24 + x],
+                    "variant at ({x},{y})"
+                );
+            }
+        }
     }
 }
