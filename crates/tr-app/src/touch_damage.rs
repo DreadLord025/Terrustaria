@@ -1,6 +1,6 @@
-//! Contact damage from tiles — `Collision.HurtTiles` (`Collision.cs:3115-3204`),
-//! `Collision.CanTileHurt` (`:3206-3225`), `Player.GetHurtTile`
-//! (`Player.cs:28954-28975`) and `Player.ApplyTouchDamage` (`:28977-29019`).
+//! Contact damage from tiles — `Collision.HurtTiles` (`Collision.cs:3128-3217`),
+//! `Collision.CanTileHurt` (`:3219-3238`), `Player.GetHurtTile`
+//! (`Player.cs:29193-29214`) and `Player.ApplyTouchDamage` (`:29216-29262`).
 //!
 //! This is the hazard half of the dungeon's spikes: `worldgen::dungeon_features`
 //! now paints `TileID.Spike` runs on the floors and ceilings, and this module is
@@ -9,17 +9,22 @@
 //! suffocation and the thorns that break under a touch.
 //!
 //! Ported: the four `TileID.Sets` tables the C# reads
-//! (`TileID.cs:605-609` — `TouchDamageDestroyTile`, `Suffocate`,
+//! (`TileID.cs:385-393` — `TouchDamageDestroyTile`, `Suffocate`,
 //! `TouchDamageHot`, `TouchDamageBleeding` and the `TouchDamageImmediate`
 //! value table, all generated into `tr-core/src/tiledata/sets.rs`), the box
 //! scan with its half-brick, slope and suffocate-shrink exemptions, the `Hurt`
 //! call with the rolled damage, the burning/bleeding/suffocation buffs and the
 //! destroy-on-touch arm.
 //!
-//! Deviations: `Player.TouchedTiles` (the movement-traced fallback in
-//! `GetHurtTile`) is not modelled — the port's hurt-tile scan covers the same
-//! box with the source's own ±1 margin. The C#'s `!Player.shimmering` gate
-//! around the whole pass (`Player.cs:27608-27615`) lives at the caller
+//! Deviations: `Player.GetHurtTile`'s `TouchedTiles` fallback
+//! (`Player.cs:29200-29212`) is not ported — the port's hurt-tile scan covers
+//! the same box with the source's own ±1 margin. The C# fills
+//! `TouchedTiles` in `Player.UpdateTouchingTiles` (`Player.cs:57815-57846`);
+//! the port's `player.rs::update_touching_tiles_at` (`:25936`) maintains the
+//! same list but the field is private to `player.rs` (no accessor), so the
+//! fallback loop needs a cross-file change (`player.rs` accessor) — tracked
+//! for F467 c2370. The C#'s `!Player.shimmering` gate
+//! around the whole pass (`Player.cs:27802-27808`) lives at the caller
 //! (`world_sim/player.rs`), which skips `apply_touch_damage` for a shimmering
 //! player. M4-HAZARD-1 closed the
 //! `ImmunityCooldownID.TileContactDamage` collapse: the lane rides its own
@@ -41,18 +46,18 @@ pub const SPIKE: u16 = 48;
 /// `TileID.WoodenSpike` — the blue dungeon's spike.
 pub const WOODEN_SPIKE: u16 = 232;
 
-/// `BuffID.Burning` (`BuffID.cs:307`) — the hot-tile debuff
-/// (`Player.ApplyTouchDamage`, `Player.cs:28987-28989`).
+/// `BuffID.Burning` (`BuffID.cs:287`) — the hot-tile debuff
+/// (`Player.ApplyTouchDamage`, `Player.cs:29230-29233`).
 pub const BUFF_BURNING: i32 = 67;
-/// `BuffID.Bleeding` (`BuffID.cs:231`) — the spike debuff
-/// (`Player.cs:28991-28993`).
+/// `BuffID.Bleeding` (`BuffID.cs:213`) — the spike debuff
+/// (`Player.cs:29234-29237`).
 pub const BUFF_BLEEDING: i32 = 30;
-/// `BuffID.Suffocation` (`BuffID.cs:305`) — the sand debuff
-/// (`Player.cs:29004`).
+/// `BuffID.Suffocation` (`BuffID.cs:289`) — the sand debuff
+/// (`Player.cs:29247`).
 pub const BUFF_SUFFOCATION: i32 = 68;
 
 /// `TileID.Sets.TouchDamageImmediate[type]`, 0 for everything else
-/// (`TileID.cs:609` — the generated value table in
+/// (`TileID.cs:393` — the generated value table in
 /// `tr-core/src/tiledata/sets.rs`).
 pub fn touch_damage_immediate(kind: u16) -> i32 {
     let i = kind as usize;
@@ -71,11 +76,11 @@ pub struct HurtTile {
     pub y: i32,
 }
 
-/// `Collision.CanTileHurt` (`Collision.cs:3206-3225`): `Tile 230` only on a
+/// `Collision.CanTileHurt` (`Collision.cs:3219-3238`): `Tile 230` only on a
 /// good world, `Tile 80` (the cactus) only on a Don't Starve world, then the
 /// four set tables. `fire_walk` is the C#'s `player.fireWalk` — the hot arm
 /// is skipped when the player walks on fire (`player == null || !player.fireWalk`,
-/// `:3220`); the granters ride `accessory_defense.rs` (S1-C-12 wave C).
+/// `:3233`); the granters ride `accessory_defense.rs` (S1-C-12 wave C).
 pub fn can_tile_hurt(kind: u16, good_world: bool, dont_starve: bool, fire_walk: bool) -> bool {
     if kind == 230 && !good_world {
         return false;
@@ -105,12 +110,12 @@ fn right_slope(t: &Tile) -> bool {
     matches!(t.slope(), 1 | 3)
 }
 
-/// `Collision.HurtTiles` (`Collision.cs:3115-3204`): the ±1-margin box scan,
+/// `Collision.HurtTiles` (`Collision.cs:3128-3217`): the ±1-margin box scan,
 /// skipping actuated tiles, half-brick tiles' upper half, and the sloped
 /// tiles whose open corner the box does not actually reach (`num7 == 2`). The
 /// suffocating tiles shrink the box by two pixels on every side
-/// (`num6 = 2`, `:3155-3159`) and are skipped outright when they are sloped
-/// (`:3164-3169`).
+/// (`num6 = 2`, `:3168-3172`) and are skipped outright when they are sloped
+/// (`:3179-3182`).
 pub fn hurt_tiles(
     world: &World,
     pos_x: f32,
@@ -142,7 +147,7 @@ pub fn hurt_tiles(
                 th -= 8.0;
             }
             let tile_x = i as f32 * 16.0;
-            // `:3155-3159`: the suffocating tiles pull the box in by two
+            // `:3168-3172`: the suffocating tiles pull the box in by two
             // pixels — the sand only suffocates when the player is properly
             // inside it.
             let num6 = if SET_SUFFOCATE.has(t.kind) { 2.0f32 } else { 0.0f32 };
@@ -156,7 +161,7 @@ pub fn hurt_tiles(
             }
             if t.slope() > 0 {
                 if num6 > 0.0 {
-                    continue; // `:3164-3169`
+                    continue; // `:3179-3182`
                 }
                 let mut num7 = 0;
                 if right_slope(t) && pos_x > tile_x {
@@ -186,7 +191,7 @@ pub fn hurt_tiles(
 }
 
 /// The outcome of one touch-damage pass (`Player.ApplyTouchDamage`,
-/// `Player.cs:28977-29019`).
+/// `Player.cs:29216-29262`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TouchDamageOutcome {
     /// The hurt tile the scan found (`Player.GetHurtTile`).
@@ -198,14 +203,14 @@ pub struct TouchDamageOutcome {
     pub destroyed: Option<(i32, i32, Option<u16>)>,
 }
 
-/// `Player.GetHurtTile` + `Player.ApplyTouchDamage` (`Player.cs:28954-29019`)
+/// `Player.GetHurtTile` + `Player.ApplyTouchDamage` (`Player.cs:29193-29262`)
 /// for the live player: find the damaging tile under the box and land its
 /// rolled damage, then the follow-up buffs and the destroy-on-touch arm.
 /// `hitDirection` is 0 (the C# passes 0 from `ApplyTouchDamage`,
-/// `Player.cs:28981`), so `Hurt`'s knockback block (`:38519-38524`) is dead:
+/// `Player.cs:29223`), so `Hurt`'s knockback block (`:38898-38903`) is dead:
 /// the port passes `knock_back = false`.
 ///
-/// The C#'s arms, in order (`Player.cs:28979-29018`): the immediate damage
+/// The C#'s arms, in order (`Player.cs:29218-29261`): the immediate damage
 /// (only when `TouchDamageImmediate[tileId] > 0`); the burning and bleeding
 /// buffs when the hit did *not* land (the C#'s `flag` is set when `Hurt`
 /// returned 0, i.e. the hit was swallowed); the suffocation counter; and the
@@ -223,10 +228,10 @@ pub fn apply_touch_damage(
     let dont_starve = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
-    // `player.fireWalk` (`Player.cs:1878`): the ObsidianSkin buff (1) arms it
-    // per tick (`UpdateBuffs`, `:9878` — S1-E-7 wave A) and the Obsidian Skull
+    // `player.fireWalk` (`Player.cs:1862`): the ObsidianSkin buff (1) arms it
+    // per tick (`UpdateBuffs`, `:9950-9953` — S1-E-7 wave A) and the Obsidian Skull
     // family grants it (`accessory_defense.rs`, S1-C-12 wave C); either skips
-    // the hot arm (`Collision.cs:3220`).
+    // the hot arm (`Collision.cs:3233`).
     let fire_walk = player.fire_walk;
     let Some(hit) = hurt_tiles(
         world,
@@ -245,30 +250,30 @@ pub fn apply_touch_damage(
         ..Default::default()
     };
     // The hurt's rolls (the damage variance and the dodge) ride the caller's
-    // stage stream — `Player.cs:28982`'s `Main.rand`, here the `UpdatePlayers`
-    // swap (`Player.cs:27608-27614`, `Main.cs:17754`).
-    // `:28980-28984`: the immediate damage, and the C#'s `flag` — set when
+    // stage stream — `Player.cs:29222`'s `Main.rand`, here the `UpdatePlayers`
+    // swap (`Player.cs:27802-27808`, `Main.cs:18034`).
+    // `:29219-29227`: the immediate damage, and the C#'s `flag` — set when
     // `Hurt` dealt nothing (the hit was swallowed by an immunity).
     let raw = touch_damage_immediate(hit.kind);
     if raw > 0 {
         // `Main.DamageVar(num, 0f - this.luck)` — damage taken negates the
-        // luck (`Player.cs:28982`).
+        // luck (`Player.cs:29222`).
         let dmg = tr_core::damage::damage_var(rng, raw as f32, -player.luck());
         let cx = player.x + width as f32 * 0.5;
         // The same stream feeds the hurt's dodge rolls; `dodgeable` keeps
         // `Hurt`'s default `true` — the hazard tiles pass no `dodgeable`
-        // override in the C# (`Player.cs:28982-29019`'s call chain), so a black
+        // override in the C# (`Player.cs:29216-29262`'s call chain), so a black
         // belt eats spike damage (research S1-C-1 §1.4).
         // `Crit: false` and the `ImmunityCooldownID.TileContactDamage` counter
-        // (`Player.cs:28981`) — M4-HAZARD-1: the tile lane gates/re-arms on
+        // (`Player.cs:29223`) — M4-HAZARD-1: the tile lane gates/re-arms on
         // its OWN `hurt_cooldowns` slot (spikes hit through the General
         // i-frames, once per 40-tick tile window). TileContactDamage is NOT
-        // in `Sets.Retaliate` (`ImmunityCooldownID.cs:49`), so the
+        // in `Sets.Retaliate` (`ImmunityCooldownID.cs:29`, id `:50`), so the
         // counter-based retaliate gate never queues (vanilla spike hits
         // never retaliate).
-        // `hitDirection: 0` (`Player.cs:28981`) — `knock_back = false` kills
-        // `Hurt`'s 4.5/-3.5 pop (`:38519-38524`) and the ±1 hurt-dust
-        // direction (`:38530-38536`), keeping the tile hit in place.
+        // `hitDirection: 0` (`Player.cs:29223`) — `knock_back = false` kills
+        // `Hurt`'s 4.5/-3.5 pop (`:38898-38903`) and the ±1 hurt-dust
+        // direction (`:38909-38933`), keeping the tile hit in place.
         outcome.damaged = player.hurt_inner(
             dmg,
             cx,
@@ -282,7 +287,7 @@ pub fn apply_touch_damage(
     }
     let flag = raw > 0 && !outcome.damaged;
     if !flag {
-        // `:28986-28994`: the hot tiles burn and the spikes bleed — but only
+        // `:29228-29238`: the hot tiles burn and the spikes bleed — but only
         // when the hit was not swallowed.
         if SET_TOUCH_DAMAGE_HOT.has(hit.kind) {
             player.buffs.add_buff(BUFF_BURNING, 20);
@@ -292,7 +297,7 @@ pub fn apply_touch_damage(
             player.buffs.add_buff(BUFF_BLEEDING, duration);
         }
     }
-    // `:28996-29010`: the suffocating tiles (the sands) count the ticks the
+    // `:29239-29253`: the suffocating tiles (the sands) count the ticks the
     // player stays in them and suffocate from the sixth tick on. The counter
     // only resets when another hurt tile is touched — the C#'s quirk, kept.
     if SET_SUFFOCATE.has(hit.kind) {
@@ -304,7 +309,7 @@ pub fn apply_touch_damage(
     } else {
         player.suffocate_delay = 0;
     }
-    // `:29011-29018`: the thorns break under a touch (`WorldGen.KillTile`).
+    // `:29254-29261`: the thorns break under a touch (`WorldGen.KillTile`).
     if SET_TOUCH_DAMAGE_DESTROY_TILE.has(hit.kind) {
         let frame_y = world.tile(hit.x, hit.y).map_or(0, |t| t.frame_y);
         let dropped = crate::registry::tile_drop(hit.kind, frame_y);
@@ -330,7 +335,7 @@ mod tests {
         w
     }
 
-    /// The table is the C#'s (`TileID.cs:609`), spikes included.
+    /// The table is the C#'s (`TileID.cs:393`), spikes included.
     #[test]
     fn the_touch_damage_table_matches_the_vanilla_set() {
         assert_eq!(touch_damage_immediate(48), 60, "wooden spikes hurt 60");
@@ -338,7 +343,7 @@ mod tests {
         assert_eq!(touch_damage_immediate(484), 25);
         assert_eq!(touch_damage_immediate(41), 0, "a dungeon brick is harmless");
         // `CreateIntSet(0, 32, 10, 69, 17, 80, 6, 352, 10, 655, 100, 48, 60,
-        // 232, 80, 484, 25, 750, 70)` (`TileID.cs:609`) — the nine damaging
+        // 232, 80, 484, 25, 750, 70)` (`TileID.cs:393`) — the nine damaging
         // tiles.
         let damaging: Vec<u16> = (0..tr_core::tiledata::TILE_COUNT as u16)
             .filter(|k| touch_damage_immediate(*k) > 0)
@@ -346,7 +351,7 @@ mod tests {
         assert_eq!(damaging, vec![32, 48, 69, 80, 232, 352, 484, 655, 750]);
     }
 
-    /// The four set tables the C# reads (`TileID.cs:605-609`) — the generated
+    /// The four set tables the C# reads (`TileID.cs:385-393`) — the generated
     /// bitsets carry the vanilla members.
     #[test]
     fn the_four_vanilla_sets_carry_their_members() {
@@ -373,8 +378,8 @@ mod tests {
         assert!(!SET_TOUCH_DAMAGE_BLEEDING.has(69), "the thorns do not bleed");
     }
 
-    /// `CanTileHurt`'s two world gates (`Collision.cs:3208-3215`) and its four
-    /// set arms (`:3216-3224`).
+    /// `CanTileHurt`'s two world gates (`Collision.cs:3221-3228`) and its four
+    /// set arms (`:3229-3236`).
     #[test]
     fn the_world_gates_close_two_tiles() {
         assert!(!can_tile_hurt(230, false, false, false), "tile 230 needs a good world");
@@ -387,7 +392,7 @@ mod tests {
         assert!(can_tile_hurt(48, false, false, false), "spikes always hurt");
     }
 
-    /// The set arms of `CanTileHurt` (`:3216-3224`): the hot tiles need the
+    /// The set arms of `CanTileHurt` (`:3229-3236`): the hot tiles need the
     /// fire walk to be harmless, the sands and the bleeding tiles always hurt.
     #[test]
     fn the_set_arms_of_can_tile_hurt_fire() {
@@ -406,7 +411,7 @@ mod tests {
         assert!(!can_tile_hurt(41, false, false, false));
     }
 
-    /// The suffocate shrink (`Collision.cs:3155-3163`): a box that only
+    /// The suffocate shrink (`Collision.cs:3168-3172`): a box that only
     /// clips the sand's edge does not report it.
     #[test]
     fn the_sand_shrinks_the_box_by_two_pixels() {
@@ -448,7 +453,7 @@ mod tests {
         );
     }
 
-    /// A player box touching a spike tile reports it (`HurtTiles`, `:3115`).
+    /// A player box touching a spike tile reports it (`HurtTiles`, `:3128`).
     #[test]
     fn the_player_box_finds_the_spike_it_stands_on() {
         // A 3x3 spike block at (10..13, 30..33); the player's feet at y=30*16.
@@ -472,7 +477,7 @@ mod tests {
             false,
         );
         // The ±1 margin means the leftmost touched column is reported first —
-        // the C# scan order (`Collision.cs:3138-3141`).
+        // the C# scan order (`Collision.cs:3151-3154`).
         assert_eq!(
             hit,
             Some(HurtTile {
@@ -484,7 +489,7 @@ mod tests {
     }
 
     /// An ordinary brick never reports, and neither does an actuated spike
-    /// (`!tile.inActive()`, `:3143`).
+    /// (`!tile.inActive()`, `:3156`).
     #[test]
     fn bricks_and_actuated_spikes_do_not_hurt() {
         let w = world_with(41, 11, 30);
@@ -536,7 +541,7 @@ mod tests {
         assert!(!again.damaged, "one hit per immunity window");
     }
 
-    /// The bleeding arm (`Player.cs:28991-28993`): the spikes bleed for
+    /// The bleeding arm (`Player.cs:29234-29237`): the spikes bleed for
     /// 600-1200 ticks when the hit lands.
     #[test]
     fn a_spike_bleeds_the_player() {
@@ -552,7 +557,7 @@ mod tests {
         assert!((600..1200).contains(&time), "600..1200 ticks, got {time}");
     }
 
-    /// The burning arm (`Player.cs:28987-28989`): the hellstone burns the
+    /// The burning arm (`Player.cs:29230-29233`): the hellstone burns the
     /// player for 20 ticks — it carries no immediate damage, so the arm fires
     /// on the very first tick.
     #[test]
@@ -569,7 +574,7 @@ mod tests {
         assert_eq!(p.buffs.buff_time[burn.unwrap()], 20);
     }
 
-    /// The suffocation arm (`Player.cs:28996-29010`): the fifth tick in the
+    /// The suffocation arm (`Player.cs:29239-29253`): the fifth tick in the
     /// sand still counts, the sixth suffocates.
     #[test]
     fn the_sand_suffocates_after_five_ticks() {
@@ -593,7 +598,7 @@ mod tests {
         );
     }
 
-    /// The destroy-on-touch arm (`Player.cs:29011-29018`): the thorns break
+    /// The destroy-on-touch arm (`Player.cs:29254-29261`): the thorns break
     /// under a touch, and they drop nothing.
     #[test]
     fn a_touch_breaks_the_thorns() {
@@ -611,10 +616,10 @@ mod tests {
     }
 
     /// W4-d115 wiring round (M4-HAZARD-1, WRITTEN NOT RUN) — the tile lane
-    /// rides its OWN counter (`Player.cs:28981`'s
+    /// rides its OWN counter (`Player.cs:29223`'s
     /// `cooldownCounter: ImmunityCooldownID.TileContactDamage`): a spike
     /// hit lands THROUGH the General i-frames, re-arms slot 0 with the
-    /// 40-tick num7 (`:38391-38393`), and the second touch inside that
+    /// 40-tick num10 (`:38743-38761`), and the second touch inside that
     /// window is swallowed — while the General pair stays untouched.
     #[test]
     fn w4_d115_m4_hazard_the_spike_lane_lands_through_the_general_iframes() {
@@ -635,19 +640,19 @@ mod tests {
         assert_eq!(
             p.hurt_cooldowns[crate::id_tables::IMMUNITY_TILE_CONTACT_DAMAGE as usize],
             40,
-            "num7 = 40 on the lane's own slot (:38391-38393)"
+            "num10 = 40 on the lane's own slot (:38743-38761)"
         );
         assert_eq!(p.immune_time, 600, "the General window untouched");
         assert!(p.immune);
-        // The bleeding arm fires on the landed hit (`:28991-28993`).
+        // The bleeding arm fires on the landed hit (`:29234-29237`).
         assert!(p.buffs.find_buff_index(BUFF_BLEEDING).is_some());
         // The second touch inside the tile window is swallowed — and the
-        // bleeding arm does not re-fire (the C# `flag`, `:28983-28985`).
+        // bleeding arm does not re-fire (the C# `flag`, `:29223-29227`).
         let hp1 = p.hp;
         let again = apply_touch_damage(&mut w, &mut p, &mut rng, 20, 42);
         assert!(!again.damaged, "one hit per tile window");
         assert_eq!(p.hp, hp1);
-        // The counter decays one per tick (`UpdateImmunity` :18887-18893);
+        // The counter decays one per tick (`UpdateImmunity` :18988-18994);
         // at expiry the spike lands again.
         for _ in 0..40 {
             p.update_immunity();

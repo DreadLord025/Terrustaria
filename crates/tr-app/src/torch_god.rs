@@ -133,18 +133,24 @@ pub struct TorchGodPending {
 }
 
 /// `GameDifficultyData.HostileProjectileDamageMultiplier`
-/// (`GameDifficultyData.cs:67`: `HostileProjectileDamageMultiplier`; `LinearCurve` `:7-60`): `LinearCurve((Journey 0.5, 0.5),
+/// (`GameDifficultyData.cs:67`: `HostileProjectileDamageMultiplier`; `LinearCurve` `:7-61`): `LinearCurve((Journey 0.5, 0.5),
 /// (Master 3, 3))` — a straight line through the origin, so
-/// `Sample(d) == d` for every difficulty in 0.5..=3 (and the Legendary 4
-/// extrapolation keeps the identity). `LinearCurve.Sample`
-/// (`GameDifficultyData.cs:35-55`) clamps below the first key (0.5) and
-/// extrapolates past the last with the same segment slope (1).
+/// `Sample(d) == d` for every difficulty in 0.5..=3. `LinearCurve.Sample`
+/// (`GameDifficultyData.cs:35-55`) clamps BELOW the first key (0.5) and, at
+/// or above the last key (3.0), returns the last key's output (3.0): the
+/// loop stops with `key == key2 == (3, 3)`, so `num == 0f` returns
+/// `key.output` (`:50-53`) — it does NOT extrapolate above Master
+/// (`Sample(4.0) == 3.0`; NaN takes the same last-key fold).
 pub fn hostile_projectile_damage_multiplier(difficulty: f32) -> f32 {
     if difficulty <= 0.5 {
         return 0.5;
     }
-    // (value − 0.5) * (3 − 0.5) / (3 − 0.5) + 0.5 — the C#'s f32 arithmetic.
-    (difficulty - 0.5) * 2.5 / 2.5 + 0.5
+    if difficulty <= 3.0 {
+        // (value − 0.5) * (3 − 0.5) / (3 − 0.5) + 0.5 — the C#'s f32 arithmetic.
+        return (difficulty - 0.5) * 2.5 / 2.5 + 0.5;
+    }
+    // `:50-53` — above Master `key == key2 == (3, 3)`, `num == 0f` → 3.0.
+    3.0
 }
 
 /// The volley damage (`Player.cs:17988`):
@@ -403,27 +409,44 @@ pub fn torch_god_trigger_check(ctx: &mut TorchGodEventCtx<'_>, luck: &LuckState,
 
 /// The favor drop's push half — the drain calls it with the in-tick draws
 /// ([`TorchGodPending::favor_drop`]). The drop's box is `WorldItem`'s 16×16
-/// (`WorldItem.cs:138`), centered on the player center
-/// (`Item.cs:41928`; the port's −9 top-left offset is pre-existing, kept as-is).
-/// `ReserveForLocalPlayer` in single-player (`netMode == 0`) is a no-op
-/// (`WorldItem.ApplySpawnOwnership`, `WorldItem.cs:296-328` — the reserve
-/// only runs on a server), so no grab delay lands.
+/// (`WorldItem.cs:138`), and `worldItem.Center = center` (`Item.cs:41928`,
+/// the `Entity.Center` setter `Entity.cs:56-59`) puts the top-left at
+/// `center - SIZE/2` (8.0). `NewItem` also runs `worldItem.wet =
+/// Collision.WetCollision(worldItem.position, width, height)`
+/// (`Item.cs:41929`) and, for `ReserveForLocalPlayer`, sets
+/// `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` = 100
+/// (`Item.cs:41949-41952`). `ApplySpawnOwnership`'s `ReserveForLocalPlayer`
+/// arm does nothing in single-player (`netMode == 0`;
+/// `WorldItem.cs:304-314`), so `grabDelayTime` stays 0 — the enemy-grab
+/// clock still lands.
 pub fn push_favor_drop(
     items: &mut Vec<crate::item::ItemDrop>,
+    world: &tr_core::World,
     center: (f32, f32),
     vx: f32,
     vy: f32,
 ) {
-    let drop = crate::item::ItemDrop::new(
+    let half = crate::item::SIZE * 0.5;
+    let mut drop = crate::item::ItemDrop::new(
         TORCH_GODS_FAVOR,
         1,
         0,
-        center.0 - 9.0,
-        center.1 - 9.0,
+        center.0 - half,
+        center.1 - half,
         vx,
         vy,
         0.0,
     );
+    // `Item.cs:41929` — wet probe after `Center` is assigned (16×16 box).
+    drop.wet = crate::player::wet_collision(
+        world,
+        drop.pos.x,
+        drop.pos.y,
+        crate::item::SIZE,
+        crate::item::SIZE,
+    );
+    // `Item.cs:41949-41952` — ReserveForLocalPlayer sets the monster-grab clock.
+    drop.apply_enemy_grab_delay();
     items.push(drop);
     // The port's 300-drop overflow guard (the `spawn_item_drop_px` tail).
     if items.len() > 300 {
@@ -491,7 +514,7 @@ pub fn drain_pending(
     }
     // `Item.RequestNewItem(..., base.Center, 5043, ...)` (`:17973`).
     if let Some((center, vx, vy)) = pending.favor_drop {
-        push_favor_drop(items, center, vx, vy);
+        push_favor_drop(items, world, center, vx, vy);
     }
 }
 
@@ -538,18 +561,21 @@ mod tests {
     #[test]
     fn w4_f33_the_difficulty_curve_is_the_identity_line() {
         // `GameDifficultyData.cs:67` — (Journey 0.5, 0.5) → (Master 3, 3):
-        // Sample(d) == d on the segment, clamped below, extrapolated above.
+        // Sample(d) == d on the segment, clamped onto the first/last key
+        // outside 0.5..=3 (`LinearCurve.Sample` `:50-53` — NO extrapolation
+        // above Master: `Sample(4.0) == 3.0`).
         assert_eq!(hostile_projectile_damage_multiplier(0.5), 0.5);
         assert_eq!(hostile_projectile_damage_multiplier(1.0), 1.0);
         assert_eq!(hostile_projectile_damage_multiplier(2.0), 2.0);
         assert_eq!(hostile_projectile_damage_multiplier(3.0), 3.0);
-        assert_eq!(hostile_projectile_damage_multiplier(4.0), 4.0);
+        assert_eq!(hostile_projectile_damage_multiplier(4.0), 3.0);
         assert_eq!(hostile_projectile_damage_multiplier(0.0), 0.5);
         // `Player.cs:17988` — (int)(40f * Sample): the four difficulties.
         assert_eq!(torch_attack_damage(0.5), 20);
         assert_eq!(torch_attack_damage(1.0), 40);
         assert_eq!(torch_attack_damage(2.0), 80);
         assert_eq!(torch_attack_damage(3.0), 120);
+        assert_eq!(torch_attack_damage(4.0), 120, "above Master stays capped");
     }
 
     #[test]
@@ -698,17 +724,33 @@ mod tests {
         let out = step(&mut s, &mut b, &w, &mut rng);
         assert_eq!(out.favor_drop, Some((CENTER, vx, vy)));
         assert_eq!(rng, expect, "exactly the two NewItem draws");
-        // The push half: an 18×18 box centered on the player center.
+        // The push half: a 16×16 box centered on the player center (`-8`),
+        // the `Item.cs:41929` wet probe and the `:41949-41952` enemy clock.
         let mut items = Vec::new();
-        push_favor_drop(&mut items, CENTER, vx, vy);
+        push_favor_drop(&mut items, &w, CENTER, vx, vy);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, TORCH_GODS_FAVOR);
         assert_eq!(items[0].count, 1);
         assert_eq!(items[0].prefix, 0);
-        assert_eq!(items[0].pos, glam::Vec2::new(CENTER.0 - 9.0, CENTER.1 - 9.0));
-        // ReserveForLocalPlayer in single-player is a no-op
-        // (`WorldItem.cs:296-328`) — no grab delay.
+        assert_eq!(
+            items[0].pos,
+            glam::Vec2::new(
+                CENTER.0 - crate::item::SIZE * 0.5,
+                CENTER.1 - crate::item::SIZE * 0.5
+            )
+        );
+        assert_eq!(
+            items[0].pos,
+            glam::Vec2::new(CENTER.0 - 8.0, CENTER.1 - 8.0),
+            "WorldItem 16x16: Center = position + (8, 8) (Entity.cs:58)"
+        );
+        // `Item.cs:41949-41952` — ReserveForLocalPlayer sets enemyGrabDelayTime 100.
+        assert_eq!(items[0].enemy_grab_delay_time, 100);
+        // `WorldItem.cs:304-314` — ApplySpawnOwnership is a no-op in SP, so
+        // grabDelayTime stays 0.
         assert_eq!(items[0].grab_delay_time, 0);
+        // `Item.cs:41929` — wet probed at the 16x16 box in the dry test world.
+        assert!(!items[0].wet);
     }
 
     #[test]
