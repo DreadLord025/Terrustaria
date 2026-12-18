@@ -271,9 +271,10 @@ pub(crate) fn draw_debug(
     }
 }
 
-/// The player snapshot the debug window reads (Phase 1 of the debug-window
-/// plan). A copy out of [`Player`] so the formatter stays a pure function and
-/// learns nothing about the entity type.
+/// The player snapshot the debug window reads (Phase 1 of the UNWIRED
+/// debug-window prototype — no frame caller). A copy out of [`Player`] so the
+/// formatter stays a pure function and learns nothing about the entity type.
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DebugPlayer {
     pub x: f32,
@@ -290,6 +291,7 @@ pub(crate) struct DebugPlayer {
     pub buffs: usize,
 }
 
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 impl DebugPlayer {
     pub(crate) fn from_player(p: &Player) -> Self {
         Self {
@@ -309,7 +311,9 @@ impl DebugPlayer {
     }
 }
 
-/// The tile under the cursor, snapshotted by the frame hook.
+/// The tile under the cursor, in the shape the unwired Phase-1 debug window
+/// expects (no frame hook snapshots it yet — see [`DebugWindowInput`]).
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DebugTile {
     pub x: i32,
@@ -326,6 +330,13 @@ pub(crate) struct DebugTile {
 /// Everything the always-shown debug window paints. Phase 1 covers the static
 /// values only (frame timing, player, the tile under the cursor, entity
 /// counts); the world/biome rows are Phases 2-3.
+///
+/// UNWIRED port-only prototype: nothing in the frame path builds this or calls
+/// [`draw_debug_window`] (Phase 1 is dead relative to the frame). C# has no
+/// counterpart yet — `Main.DrawInterface_37_DebugStuff` is an empty stub
+/// (`Main.cs:46416-46418`) — so the block stays `#[allow(dead_code)]` until a
+/// follow-up wiring task connects it under an explicit port-only flag.
+#[allow(dead_code)] // unwired Phase-1 prototype: no frame caller
 pub(crate) struct DebugWindowInput {
     pub screen: Vec2,
     pub camera: Vec2,
@@ -346,17 +357,23 @@ pub(crate) struct DebugWindowInput {
 
 /// The tile coordinates under a screen-space pointer, unclamped (so an
 /// off-world cursor reads as an empty tile rather than the edge row).
+///
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`):
+/// `new Point((int)vec.X >> 4, (int)vec.Y >> 4)` — the float→int cast
+/// truncates toward zero BEFORE the arithmetic shift, so `-0.5` is column 0
+/// and `-16.5` is column -1 (not `floor(-0.5/16) = -1` / `floor(-16.5/16) = -2`).
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 pub(crate) fn cursor_tile(mouse: Vec2, screen: Vec2, camera: Vec2, zoom: f32) -> (i32, i32) {
     let world_x = camera.x + (mouse.x - screen.x * 0.5) / zoom.max(f32::EPSILON);
     let world_y = camera.y + (mouse.y - screen.y * 0.5) / zoom.max(f32::EPSILON);
-    // Floor (not truncate) to match the game's `(int)v >> 4` tile index
-    // (`Utils.cs:1807-1810`), so a cursor off the left/top edge reads a
-    // negative (off-world) column instead of the world's edge row.
-    ((world_x / TILE_PX).floor() as i32, (world_y / TILE_PX).floor() as i32)
+    ((world_x as i32) >> 4, (world_y as i32) >> 4)
 }
 
 /// Builds the debug window's text rows. Pure — no GPU, no `App` — so the
 /// formatting is unit-testable; [`draw_debug_window`] only lays the rows out.
+/// Part of the UNWIRED Phase-1 prototype (no frame caller; see
+/// [`DebugWindowInput`]).
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 pub(crate) fn format_debug_lines(i: &DebugWindowInput) -> Vec<(String, [f32; 4])> {
     let avg = if i.history.is_empty() {
         0.0
@@ -452,6 +469,10 @@ pub(crate) fn format_debug_lines(i: &DebugWindowInput) -> Vec<(String, [f32; 4])
 
 /// Paints the debug window at the top-left. Phase 1 only lays out the rows
 /// from [`format_debug_lines`]; the draw call itself stays GPU-only.
+///
+/// UNWIRED port-only prototype: no frame caller yet (`DebugWindowInput`); the
+/// C# `DrawInterface_37_DebugStuff` is an empty stub (`Main.cs:46416-46418`).
+#[allow(dead_code)] // unwired Phase-1 prototype; see [`DebugWindowInput`]
 pub(crate) fn draw_debug_window(r: &mut SpriteRenderer, i: &DebugWindowInput) {
     let lines = format_debug_lines(i);
     let scale = 1.0;
@@ -593,6 +614,24 @@ mod tests {
         let (x2, y2) = cursor_tile(mouse, screen, camera, 2.0);
         assert!(x2 < x1, "zoom 2 must cover less distance ({x2} vs {x1})");
         assert!(y2 < y1, "zoom 2 must cover less distance ({y2} vs {y1})");
+    }
+
+    /// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4` —
+    /// the cast truncates toward zero BEFORE the arithmetic shift, so a
+    /// negative cursor just past a tile boundary does not floor into the
+    /// previous tile (`-0.5` -> 0, `-16.5` -> -1, `-17` -> -2).
+    #[test]
+    fn cursor_tile_truncates_toward_zero_before_the_shift() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let camera = Vec2::new(0.0, 0.0);
+        let (x, _) = cursor_tile(Vec2::new(960.0 - 0.5, 540.0), screen, camera, 1.0);
+        assert_eq!(x, 0, "world_x = -0.5 truncates to 0 (floor would be -1)");
+        let (x, _) = cursor_tile(Vec2::new(960.0 - 16.5, 540.0), screen, camera, 1.0);
+        assert_eq!(x, -1, "world_x = -16.5 truncates to -16, >> 4 = -1");
+        let (x, _) = cursor_tile(Vec2::new(960.0 - 17.0, 540.0), screen, camera, 1.0);
+        assert_eq!(x, -2, "world_x = -17 >> 4 floors to -2");
+        let (x, _) = cursor_tile(Vec2::new(960.0 + 17.9, 540.0), screen, camera, 1.0);
+        assert_eq!(x, 1, "world_x = 17.9 truncates to 17, >> 4 = 1");
     }
 
     /// Everything in the header and the counter row is present, and the

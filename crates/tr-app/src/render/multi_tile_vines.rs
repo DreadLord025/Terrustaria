@@ -515,6 +515,16 @@ pub(crate) fn draw_vine_cell(
     quads
 }
 
+/// `item.scale` of the jar's TE item (`TileDrawing.cs:9784`
+/// `ItemSlot.DrawItemIcon(item, ..., item.scale, ...)`). The TE read path
+/// (`TEDeadCellsDisplayJar.ReadExtraData`/`TryPlacing`) runs `item.Prefix`,
+/// and `Item.Prefix` multiplies `scale *= size` (`Item.cs:577`), so the
+/// registry row alone misses the prefix's size multiplier — `TeItem.prefix`
+/// carries the wire prefix. Pure so the multiplier is witnessable without a GPU.
+fn jar_item_scale(it: tr_core::tile_entities::TeItem) -> f32 {
+    crate::prefix::prefixed_stats(it.kind, it.prefix as u16).map_or(1.0, |s| s.scale)
+}
+
 /// The 698 jar's lid rows + item icon (`TileDrawing.cs:9520-9584`). The TE
 /// lookup is at the ANCHOR (`:9520`); the jar texture draws three stacked
 /// rects (base, +46, +92), the bottom two carrying rarity-derived colours.
@@ -646,10 +656,11 @@ fn draw_dead_cells_jar(
             tint[2] + (1.0 - tint[2]) * 0.5,
         ];
         if let Some((iuv, iw, ih)) = lookups.item_icon(it.kind) {
-            // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2966-2975`): the
+            // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2972-2987`): the
             // longest side clamped to `sizeLimit` before the item scale, then
-            // the 5669 pet item's fixed half-scale override (F8).
-            let scale = crate::registry::get(it.kind).map_or(1.0, |d| d.scale);
+            // the 5669 pet item's fixed half-scale override (F8). `scale` is
+            // the prefixed `item.scale` (`jar_item_scale`, `Item.cs:577`).
+            let scale = jar_item_scale(it);
             let longest = iw.max(ih);
             let mut limit = if longest > num10 { num10 / longest } else { 1.0 };
             // `if (item.type == 5669 && sizeLimit == 20f) num = 0.5f;`
@@ -660,7 +671,13 @@ fn draw_dead_cells_jar(
             }
             let s = scale * limit;
             let (w, h) = (iw * s, ih * s);
-            r.push_ui_sprite(
+            // `TileDrawing.cs:9784` → `ItemSlot.DrawItemIcon` →
+            // `spriteBatch.Draw(value, screenPositionForItemCenter, frame,
+            // color * itemFade, 0f, origin, finalDrawScale * num, effects, 0f)`
+            // (`ItemSlot.cs:2888`): the world `SpriteBatch` under
+            // `Main.Transform` (`TileDrawing.cs:424-436`), so the icon belongs
+            // in the world range (not the screen-space UI range).
+            r.push_sprite(
                 [center[0] - w * 0.5, center[1] - h * 0.5], [w, h], iuv,
                 [env[0], env[1], env[2], 1.0],
             );
@@ -901,5 +918,48 @@ mod tests {
         let fj_bot = vine_sway(&wind, &fj, 10, 21, 10, 20, 1, 2, 0, 0.0);
         assert!(!fj_top.fairy_660);
         assert!(fj_bot.fairy_660);
+    }
+
+    // a16-003 witness — the 698 jar item icon draws in the WORLD sprite
+    // range (`TileDrawing.cs:9784` → `ItemSlot.DrawItemIcon` →
+    // `spriteBatch.Draw` at `ItemSlot.cs:2888` under `Main.Transform`,
+    // `TileDrawing.cs:424-436`), never through the screen-space UI range.
+    #[test]
+    fn a16_jar_item_icon_uses_the_world_range() {
+        let src = include_str!("multi_tile_vines.rs");
+        let start = src
+            .find("fn draw_dead_cells_jar(")
+            .expect("draw_dead_cells_jar definition");
+        let end = src[start..]
+            .find("\n#[cfg(test)]")
+            .expect("end of draw_dead_cells_jar");
+        let body = &src[start..start + end];
+        assert!(
+            body.contains("r.push_sprite("),
+            "the jar item icon must push into the world range"
+        );
+        assert!(
+            !body.contains("push_ui_sprite"),
+            "the jar item icon must not push into the screen-space UI range"
+        );
+    }
+
+    // a16-125 witness — the 698 jar's `item.scale` carries the TeItem prefix
+    // multiplier: `TEDeadCellsDisplayJar.ReadExtraData`/`TryPlacing` call
+    // `item.Prefix(prefix)` and `Item.Prefix` multiplies `scale *= size`
+    // (`Item.cs:577`), which `TileDrawing.cs:9784` passes to `DrawItemIcon`.
+    #[test]
+    fn a16_jar_item_scale_carries_the_prefix_size_multiplier() {
+        use tr_core::tile_entities::TeItem;
+        let base = crate::registry::get(1).map_or(1.0, |d| d.scale);
+        let plain = TeItem { kind: 1, prefix: 0, stack: 1 };
+        let large = TeItem { kind: 1, prefix: 1, stack: 1 };
+        let massive = TeItem { kind: 1, prefix: 2, stack: 1 };
+        assert_eq!(jar_item_scale(plain), base);
+        // Prefix 1 "Large" is size ×1.12, prefix 2 "Massive" ×1.18
+        // (`Item.cs:709-1078` switch, mirrored in `prefix::Multipliers`).
+        assert!((jar_item_scale(large) - base * 1.12).abs() < 1e-6);
+        assert!((jar_item_scale(massive) - base * 1.18).abs() < 1e-6);
+        assert!(jar_item_scale(large) > base);
     }
 }
