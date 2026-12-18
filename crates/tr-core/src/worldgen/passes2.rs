@@ -16,6 +16,12 @@
 
 use super::noise::Rng;
 use super::tile_runner::{tile_runner, TileRunnerOpts};
+use super::dungeon_bounds::DungeonBounds;
+use super::dungeon_genvars::create_potential_dungeon_bounds;
+use super::dungeon_room_content::{
+    is_considered_dungeon_tile, is_considered_dungeon_wall, DungeonTileSets, CAVERN, CORRUPTION,
+    CRIMSON, DESERT, HALLOW, JUNGLE, SNOW, TEMPLE,
+};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::FLAG_ACTIVE;
 use crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION;
@@ -266,6 +272,91 @@ const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10606`) — the dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
+/// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state
+/// (`WorldGen.cs:81677-81684`): the outer potential-bounds rects of both
+/// dungeons (`DungeonUtils.InAnyPotentialDungeonBounds`) and the
+/// `allDungeons: true` tile/wall sets (`GenVars.dungeonGenVars`).
+///
+/// The rects are rebuilt from the world flags + layer anchors, the exact
+/// inputs `setup_dual_dungeons` feeds `CreatePotentialDungeonBounds` (one
+/// left, one right). The two `DungeonTileSets` are the fixed
+/// `DungeonGenerationStyles` quads (`DungeonCrawler.cs:111-128`: dungeon 0
+/// = [Cavern, evil, Jungle, current], dungeon 1 = [Snow, Desert, Hallow,
+/// Temple]); the rolled `current` style contributes only base-set ids
+/// (`TileID` 41/43/44, `WallID` 7/8/9 and the cracked bricks 481-483), so
+/// omitting that row is membership-identical (`DungeonTileSets::build`
+/// already carries the base `MAIN_TILE_DUNGEON`/`DUNGEON_WALLS` rows).
+struct DualDungeonVeto {
+    sets: [DungeonTileSets; 2],
+    outer: [DungeonBounds; 2],
+}
+
+impl DualDungeonVeto {
+    fn for_world(world: &World) -> Option<Self> {
+        if !world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS) {
+            return None;
+        }
+        let entrance_underground = world.seeds.contains(SeedFlags::DRUNK)
+            || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+        let bounds = |left: bool| {
+            let (_inner, outer) = create_potential_dungeon_bounds(
+                world.width,
+                world.height,
+                world.world_surface,
+                world.surface_high,
+                world.height - 200,
+                left,
+                entrance_underground,
+            );
+            outer
+        };
+        let evil = if world.crimson { CRIMSON } else { CORRUPTION };
+        let sets = [
+            DungeonTileSets::build(&[CAVERN, evil, JUNGLE], true),
+            DungeonTileSets::build(&[SNOW, DESERT, HALLOW, TEMPLE], true),
+        ];
+        Some(DualDungeonVeto {
+            sets,
+            outer: [bounds(true), bounds(false)],
+        })
+    }
+
+    /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2141-2154`).
+    fn in_any_potential_dungeon_bounds(&self, x: i32, y: i32) -> bool {
+        self.outer.iter().any(|b| b.contains(x, y))
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonTile(type, allDungeons: true)`
+    /// (`DungeonUtils.cs:1851-1872`).
+    fn is_considered_dungeon_tile(&self, kind: u16) -> bool {
+        is_considered_dungeon_tile(&self.sets, 0, kind, true)
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonWall(wall, allDungeons: true)`
+    /// (`DungeonUtils.cs:1936-1957`).
+    fn is_considered_dungeon_wall(&self, wall: u16) -> bool {
+        is_considered_dungeon_wall(&self.sets, 0, wall, true)
+    }
+}
+
+/// `WorldGen.CanBeClearedDuringGeneration(tileType, x, y)`
+/// (`WorldGen.cs:81677-81684`) with `isGeneratingOrLoadingWorld` true and
+/// `skipDualDungeonCheck` false: on a dual-dungeons world a dungeon tile
+/// inside either potential dungeon's outer bounds is never clearable.
+fn can_be_cleared_during_generation(
+    dual: Option<&DualDungeonVeto>,
+    kind: u16,
+    x: i32,
+    y: i32,
+) -> bool {
+    if let Some(dual) = dual {
+        if dual.in_any_potential_dungeon_bounds(x, y) && dual.is_considered_dungeon_tile(kind) {
+            return false;
+        }
+    }
+    SET_CAN_BE_CLEARED_DURING_GENERATION.has(kind)
+}
+
 /// The Mountain Caves pass (`MountainCaveOpenings`,
 /// `WorldGen.cs:11820-11893`): per `GenVars.mCaveX/mCaveY` anchor, a
 /// `CaveOpenater` surface-opening walk then a recursive `Cavinator` with
@@ -280,16 +371,18 @@ pub(crate) fn pass_mountain_caves(
     m_cave_y: &[i32; 30],
     rng: &mut Rng,
 ) {
+    let dual = DualDungeonVeto::for_world(world);
+    let dual = dual.as_ref();
     for i in 0..num_m_caves {
         let x = m_cave_x[i as usize];
         let y = m_cave_y[i as usize];
-        cave_openater(world, rng, x, y);
+        cave_openater(world, rng, x, y, dual);
         let steps = rng.range(40, 50);
-        cavinator(world, rng, x, y, steps, rock_layer);
+        cavinator(world, rng, x, y, steps, rock_layer, dual);
     }
 }
 
-/// `WorldGen.CaveOpenater` (`WorldGen.cs:80085-80166`): the horizontal
+/// `WorldGen.CaveOpenater` (`WorldGen.cs:81576-81675`): the horizontal
 /// opening walk. The direction rolls `Next(2)` then the 9-in-10
 /// world-half override (`Next(10) != 0` → away from the centre... toward
 /// the nearer edge: `i < maxTilesX/2 ? 1 : -1`). The 100-step budget
@@ -299,7 +392,13 @@ pub(crate) fn pass_mountain_caves(
 /// The port reads `wall == 0` literally: the mountain cells carry wall 2
 /// in both engines (vanilla's Dirt Wall Backgrounds, the port's baseline
 /// + the same pass), so the sky boundary stops the walk identically.
-fn cave_openater(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
+fn cave_openater(
+    world: &mut World,
+    rng: &mut Rng,
+    i: i32,
+    j: i32,
+    dual: Option<&DualDungeonVeto>,
+) {
     let num = rng.range(7, 12) as f64;
     let mut num3 = 1;
     if rng.range(0, 2) == 0 {
@@ -315,7 +414,8 @@ fn cave_openater(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
         let t = world.tile(cx as i32, cy as i32);
         let stop = t.is_some_and(|t| {
             t.wall == 0
-                || (t.active() && !SET_CAN_BE_CLEARED_DURING_GENERATION.has(t.kind))
+                || (t.active()
+                    && !can_be_cleared_during_generation(dual, t.kind, cx as i32, cy as i32))
         });
         if stop {
             budget = 0;
@@ -336,7 +436,7 @@ fn cave_openater(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
                 let dy = (l as f64 - cy).abs();
                 let clearable = world
                     .tile(k, l)
-                    .is_some_and(|t| SET_CAN_BE_CLEARED_DURING_GENERATION.has(t.kind));
+                    .is_some_and(|t| can_be_cleared_during_generation(dual, t.kind, k, l));
                 if (dx * dx + dy * dy).sqrt() < num2 * 0.4 && clearable {
                     if let Some(t) = world.tile_mut(k, l) {
                         t.flags &= !FLAG_ACTIVE;
@@ -353,18 +453,26 @@ fn cave_openater(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
     }
 }
 
-/// `WorldGen.Cavinator` (`WorldGen.cs:79984-80083`): the recursive cave
+/// `WorldGen.Cavinator` (`WorldGen.cs:81462-81574`): the recursive cave
 /// blob walker. Per segment: `Next(7, 15)` radius, `Next(2)` direction,
 /// `Next(20, 40)` step budget, `Next(10, 20) * 0.01` downward velocity;
 /// per iteration the `Next(80, 120)` radius wobble, the disc carve with
-/// the dungeon veto (a dungeon brick/wall inside the disc zeroes the
-/// budget and breaks BOTH loops mid-disc) and the sand/non-clearable
+/// the dualDungeons veto (`:81524-81528`, before the static dungeon test)
+/// and the dungeon veto (a dungeon brick/wall inside the disc zeroes the
+/// budget and breaks BOTH loops mid-disc), then the bounds-aware
+/// `CanBeClearedDuringGeneration` (`:81534`, `:81677-81684`) / sand-53
 /// skip; the velocity drifts `Next(-10, 11) * 0.05` with the direction ±
 /// 0.5 X clamp and the [0, 2] Y clamp. The recursion fires while
-/// `steps > 0` and the walker is above `rockLayer + 50`. The
-/// dualDungeons bounds veto (`:80033`) is not modelled (no dual-dungeon
-/// bounds in the port — the `ocean.rs` precedent).
-fn cavinator(world: &mut World, rng: &mut Rng, i: i32, j: i32, steps: i32, rock_layer: f64) {
+/// `steps > 0` and the walker is above `rockLayer + 50`.
+fn cavinator(
+    world: &mut World,
+    rng: &mut Rng,
+    i: i32,
+    j: i32,
+    steps: i32,
+    rock_layer: f64,
+    dual: Option<&DualDungeonVeto>,
+) {
     let num = rng.range(7, 15) as f64;
     let mut num3 = 1;
     if rng.range(0, 2) == 0 {
@@ -391,7 +499,18 @@ fn cavinator(world: &mut World, rng: &mut Rng, i: i32, j: i32, steps: i32, rock_
                 let dy = (l as f64 - cy).abs();
                 if (dx * dx + dy * dy).sqrt() < num2 * 0.4 {
                     let Some(t) = world.tile(k, l) else { continue };
-                    // The dungeon veto (`:80038-80042`).
+                    // The dualDungeons veto (`WorldGen.cs:81524-81528`): any
+                    // considered dungeon tile (active) or dungeon wall of
+                    // EITHER dungeon zeroes the budget before the static test.
+                    if let Some(dual) = dual {
+                        if (t.active() && dual.is_considered_dungeon_tile(t.kind))
+                            || dual.is_considered_dungeon_wall(t.wall)
+                        {
+                            budget = 0;
+                            break 'disc;
+                        }
+                    }
+                    // The dungeon veto (`:81529-81533`).
                     if (t.active() && TILE_DUNGEON.contains(&t.kind))
                         || WALL_DUNGEON.contains(&t.wall)
                     {
@@ -399,7 +518,8 @@ fn cavinator(world: &mut World, rng: &mut Rng, i: i32, j: i32, steps: i32, rock_
                         break 'disc;
                     }
                     if t.active()
-                        && (!SET_CAN_BE_CLEARED_DURING_GENERATION.has(t.kind) || t.kind == 53)
+                        && (!can_be_cleared_during_generation(dual, t.kind, k, l)
+                            || t.kind == 53)
                     {
                         continue;
                     }
@@ -423,7 +543,7 @@ fn cavinator(world: &mut World, rng: &mut Rng, i: i32, j: i32, steps: i32, rock_
         vy = vy.clamp(0.0, 2.0);
     }
     if steps > 0 && ((cy as i32) as f64) < rock_layer + 50.0 {
-        cavinator(world, rng, cx as i32, cy as i32, steps - 1, rock_layer);
+        cavinator(world, rng, cx as i32, cy as i32, steps - 1, rock_layer, dual);
     }
 }
 
@@ -1054,6 +1174,84 @@ mod tests {
         for y in 100..w.height {
             assert!(w.tile(320, y).unwrap().active(), "dungeon brick carved");
         }
+    }
+
+    /// c3335 (`WorldGen.cs:81524-81528`, `:81677-81684`): on a dualDungeons
+    /// world the Cavinator vetoes ANY considered dungeon tile/wall of either
+    /// dungeon (`allDungeons: true`) and `CanBeClearedDuringGeneration`
+    /// refuses dungeon tiles inside the potential dungeon bounds.
+    #[test]
+    fn dual_dungeons_veto_blocks_mountain_caves_dungeon_tiles() {
+        let mut w = stone_world(600, 600);
+        w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS);
+        w.surface_high = 120.0;
+        let veto = DualDungeonVeto::for_world(&w).expect("the dual world builds the veto");
+        // `CreatePotentialDungeonBounds`: left [30, 270), right [330, 570),
+        // rows [110, 390) on this 600×600 canvas.
+        assert!(veto.in_any_potential_dungeon_bounds(200, 200), "left dungeon");
+        assert!(veto.in_any_potential_dungeon_bounds(400, 200), "right dungeon");
+        assert!(!veto.in_any_potential_dungeon_bounds(300, 200), "centre gap");
+        assert!(!veto.in_any_potential_dungeon_bounds(200, 400), "below the bottom");
+        // Cavern brick 38 is an all-dungeons tile AND in the classic
+        // clearable set, so only the dual-dungeon bounds rule refuses it.
+        assert!(SET_CAN_BE_CLEARED_DURING_GENERATION.has(38));
+        assert!(veto.is_considered_dungeon_tile(38), "Cavern brick is dungeon");
+        assert!(veto.is_considered_dungeon_tile(161), "Snow brick is dungeon");
+        assert!(!veto.is_considered_dungeon_tile(1), "plain stone is not");
+        assert!(veto.is_considered_dungeon_wall(349), "Cavern wall is dungeon");
+        assert!(veto.is_considered_dungeon_wall(64), "Jungle wall is dungeon");
+        assert!(!veto.is_considered_dungeon_wall(2), "dirt wall is not");
+        assert!(
+            !can_be_cleared_during_generation(Some(&veto), 38, 200, 200),
+            "in-bounds dungeon tile is not clearable"
+        );
+        assert!(
+            can_be_cleared_during_generation(Some(&veto), 38, 300, 200),
+            "outside the bounds it stays clearable"
+        );
+        assert!(
+            can_be_cleared_during_generation(Some(&veto), 1, 200, 200),
+            "plain stone in bounds stays clearable"
+        );
+        assert!(DualDungeonVeto::for_world(&stone_world(600, 600)).is_none());
+    }
+
+    #[test]
+    fn dual_dungeons_veto_keeps_mountain_caves_off_style_bricks() {
+        let build = |dual: bool| {
+            let mut w = stone_world(600, 600);
+            if dual {
+                w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS);
+            }
+            w.surface_high = 120.0;
+            for x in 0..w.width {
+                for y in 100..w.height {
+                    let i = w.index(x, y);
+                    w.tiles[i].wall = 2;
+                }
+            }
+            // Cavern brick + wall at the anchor, inside the right dungeon's
+            // potential bounds (350 ∈ [330, 570), 150 ∈ [110, 390)).
+            let i = w.index(350, 150);
+            w.tiles[i].kind = 38;
+            w.tiles[i].wall = 349;
+            let mut xs = [0i32; 30];
+            let mut ys = [0i32; 30];
+            xs[0] = 350;
+            ys[0] = 150;
+            pass_mountain_caves(&mut w, 120.0, 1, &xs, &ys, &mut Rng(0xCAFE));
+            w
+        };
+        let dual = build(true);
+        assert!(
+            dual.tile(350, 150).unwrap().active(),
+            "the dual veto keeps the style brick in place"
+        );
+        let plain = build(false);
+        assert!(
+            !plain.tile(350, 150).unwrap().active(),
+            "without dualDungeons the walker carves the brick"
+        );
     }
 
     /// A2-2 ledger: the six per-type blob counts at the vanilla small-world

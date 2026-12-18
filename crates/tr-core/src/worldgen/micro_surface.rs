@@ -613,9 +613,20 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
         } else {
             opts.crimson
         };
+        // `Convert(i2, j2, ...)` (`WorldGen.cs:55641`) gates every cell on
+        // `InWorld(i2, j2, 1)`; `DoWorldIsInfected`'s raw loops (`:2036-2060`)
+        // still visit the one-cell map margin, which the cell body skips.
+        if x < 1 || x >= world.width - 1 {
+            continue;
+        }
         for y in y0..world.height {
+            if y < 1 || y >= world.height - 1 {
+                continue;
+            }
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
+            let frame_y = world.tile(x, y).map_or(0, |t| t.frame_y as i32);
+            let active = active_at(world, x, y);
             let tiles = !matches!(kind, 60 | 109 | 117 | 164 | 116 | 403 | 402);
             let walls = !matches!(wall, 64 | 204 | 205 | 206 | 207 | 70 | 265 | 28 | 219 | 222);
             // `conversionType` starts at 1 (corruption) and only becomes 4 (crimson)
@@ -623,14 +634,39 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
             // `spread::convert_tile`/`convert_wall` take the CORRUPTION flag, so the
             // crimson boolean must be complemented.
             if tiles {
-                if let Some(new) = spread::convert_tile(kind, !crimson) {
-                    set_kind(world, x, y, new);
+                // `WorldGen.cs:55692-55695` (case 4, crimson) / `:55853-55856`
+                // (case 1, corruption): the `type == 4 && TileID.Sets.Conversion.Torch`
+                // arm is the FIRST tile arm — a convertible torch style restyles to
+                // 19 / 18 via `Convert_ActuallyConvertTorch` (`:56841-56852`) before
+                // the stone ladder. The style set is `TileID.cs:42-79`.
+                let style = frame_y / 22;
+                if active
+                    && kind == 4
+                    && matches!(style, 0 | 9 | 16 | 18 | 19 | 20 | 21 | 22)
+                {
+                    let new_style: i16 = if crimson { 19 } else { 18 };
+                    if style != i32::from(new_style) {
+                        if let Some(t) = world.tile_mut(x, y) {
+                            t.frame_y = new_style * 22;
+                        }
+                        crate::framing::reframe_tiles_area(world, x, y, 1, true);
+                    }
+                } else if let Some(new) = spread::convert_tile(kind, !crimson) {
+                    // `Convert_ActuallyConvertTile` (`WorldGen.cs:56868`): the
+                    // re-type is gated on `theTile.active() && theTile.type != newType`.
+                    if active && kind != new {
+                        set_kind(world, x, y, new);
+                    }
                 }
             }
             if walls {
                 if let Some(new) = spread::convert_wall(wall, !crimson) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.wall = new;
+                    // `Convert_ActuallyConvertWall` (`WorldGen.cs:56885`):
+                    // `theTile.wall != 0 && theTile.wall != newType`.
+                    if wall != 0 && wall != new {
+                        if let Some(t) = world.tile_mut(x, y) {
+                            t.wall = new;
+                        }
                     }
                 }
             }
@@ -1117,5 +1153,63 @@ mod tests {
             distinguished,
             "some seed must distinguish the first and second Reset draws"
         );
+    }
+
+    /// c3292: `DoWorldIsInfected`'s `Convert` cell (`WorldGen.cs:55639-55660`).
+    /// The torch arm is the FIRST tile arm (`:55692-55695` crimson 19 /
+    /// `:55853-55856` corruption 18), `Convert_ActuallyConvertTile` only
+    /// re-types ACTIVE cells (`:56868`), and the cell rejects the one-cell
+    /// `InWorld(i2, j2, 1)` margin (`:55641`).
+    #[test]
+    fn world_is_infected_restyles_torches_and_skips_inactive_and_margin() {
+        let mk = |crimson: bool| {
+            let mut w = World::new("t".into(), 16, 24);
+            w.world_surface = 5.0;
+            w.rock_layer = 12.0;
+            // A torch is tileFrameImportant (the post-convert re-frame must
+            // not take the connected-frame path over it) and needs its
+            // standing support (`CheckTorch`).
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.frame_important[4] = true;
+            put(&mut w, 7, 12, 4, 0, true); // active torch, style 0
+            put(&mut w, 7, 13, 1, 0, true); // the torch's standing support
+            put(&mut w, 4, 12, 1, 1, true); // active stone + stone wall
+            put(&mut w, 6, 12, 1, 0, false); // inactive stone: never re-typed
+            put(&mut w, 0, 12, 1, 1, true); // InWorld margin x == 0
+            put(&mut w, 15, 12, 1, 1, true); // InWorld margin x == width-1
+            put(&mut w, 8, 23, 1, 0, true); // InWorld margin y == height-1
+            let opts = GenOptions {
+                width: 16,
+                height: 24,
+                crimson,
+                ..Default::default()
+            };
+            let mut rng = super::super::Rng(7);
+            world_is_infected(&mut w, &mut rng, MicroSeedFlags::none(), &opts);
+            w
+        };
+        let corrupt = mk(false);
+        assert_eq!(
+            corrupt.tile(7, 12).unwrap().frame_y,
+            18 * 22,
+            "corruption torch -> style 18"
+        );
+        assert_eq!(corrupt.tile(4, 12).unwrap().kind, 25, "active stone -> ebonstone");
+        assert_eq!(corrupt.tile(4, 12).unwrap().wall, 3, "stone wall -> ebonstone wall");
+        assert_eq!(corrupt.tile(6, 12).unwrap().kind, 1, "inactive cell untouched");
+        assert_eq!(corrupt.tile(0, 12).unwrap().kind, 1, "margin x=0 untouched");
+        assert_eq!(corrupt.tile(0, 12).unwrap().wall, 1, "margin wall untouched");
+        assert_eq!(corrupt.tile(15, 12).unwrap().kind, 1, "margin x=width-1 untouched");
+        assert_eq!(corrupt.tile(8, 23).unwrap().kind, 1, "margin y=height-1 untouched");
+
+        let crimson = mk(true);
+        assert_eq!(
+            crimson.tile(7, 12).unwrap().frame_y,
+            19 * 22,
+            "crimson torch -> style 19"
+        );
+        assert_eq!(crimson.tile(4, 12).unwrap().kind, 203, "active stone -> crimstone");
+        assert_eq!(crimson.tile(4, 12).unwrap().wall, 83, "stone wall -> crimstone wall");
+        assert_eq!(crimson.tile(6, 12).unwrap().kind, 1, "inactive cell untouched");
     }
 }

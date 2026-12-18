@@ -1223,9 +1223,11 @@ mod tests {
     #[test]
     fn the_micro_biomes_place_the_content() {
         // The 4200-world carries the cave houses (the wood frames 27 + the
-        // platforms 19 + the chests), the campsites (the tents 196-199),
-        // the spike pits (the stone blobs in the jungle) and the sword
-        // shrines (the real sword tile 187, breaks into the item 989).
+        // platforms 19 + the chests), the campsites (the wall family 196-199
+        // — `WallID.DirtUnsafe1..4` = 196..199 placed by `PlaceWall(type)`,
+        // `CampsiteBiome.cs:36,68-69`; tiles 196-199 are unrelated ids), the
+        // spike pits (the stone blobs in the jungle) and the sword shrines
+        // (the real sword tile 187, breaks into the item 989).
         let w = generate(&GenOptions {
             seed: 44,
             ..Default::default()
@@ -1248,10 +1250,16 @@ mod tests {
         // check, recalibrated to 30.
         assert!(count(30) > 30, "the cabin wood frames ({})", count(30));
         assert!(count(19) > 5, "the cabin platforms ({})", count(19));
-        assert!(
-            count(196) + count(197) + count(198) + count(199) > 30,
-            "the tents"
-        );
+        // `CampsiteBiome.cs:36`: `ushort type = (byte)(196 + WorldGen.genRand.Next(4));`
+        // feeds only `PlaceWall(type)` (`:68-69`) — WallID.DirtUnsafe1..4 =
+        // 196..199 (`WallID.cs:461-467`), not tiles. The decor tiles are
+        // `PlaceTile(..., 332)` (`:85`), 186 (`:92`) and 215 (`:98-102`).
+        let campsite_walls = w
+            .tiles
+            .iter()
+            .filter(|t| (196..=199).contains(&t.wall))
+            .count();
+        assert!(campsite_walls > 0, "the campsite walls 196-199 ({campsite_walls})");
         // The sword-shrine threshold recalibrated 2 → 1 for the M5-BIOME
         // batch review: the corrected JunglePass RNG order (the tunnel
         // side-branch direction, `JunglePass.cs:156-160`; the finishing gem

@@ -389,7 +389,9 @@ const SMALL_HOLES_BEACH_AVOIDANCE: i32 = 340;
 /// point through the beach + spawn-middle rejection loop. The
 /// tenth-anniversary arm's `while` condition (`:12027`) is the C#'s
 /// verbatim `x < 0.2·w && x > 0.8·w` — unsatisfiable, so the loop never
-/// re-rolls; kept as the literal condition here (never true). Remix
+/// re-rolls; kept as the literal condition here (never true). Both depth
+/// arms read `GenVars.worldSurface` (the running last-column surface), not
+/// `Main.worldSurface`. Remix
 /// shrinks the runners below the rock line (×0.8/×0.9 small, ×0.7/×0.9
 /// large). Draw order per pair: `Next(5)` → x → y → rejections → strength
 /// → steps → runner ledger → x → y → rejections → strength → steps →
@@ -404,7 +406,12 @@ pub(crate) fn pass_small_holes(
     let flags = world.seeds;
     let remix = flags.contains(SeedFlags::REMIX);
     let anniversary = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
-    let world_surface = layers.world_surface;
+    // `GenVars.worldSurface` (`TerrainPass.cs:235`: the last column's running
+    // surface) — NOT `Main.worldSurface` (`(int)(num6 + 25.0)`,
+    // `TerrainPass.cs:206`), which is `layers.world_surface`. Both rejection
+    // arms below read the GenVars value (`WorldGen.cs:12065`, `:12073`,
+    // `:12089`).
+    let gen_world_surface = gv.world_surface_running;
     let surface_high = layers.surface_high;
     let rock_layer = layers.rock_layer;
     let count = ((width * height) as f64 * 0.0015) as i32;
@@ -418,13 +425,13 @@ pub(crate) fn pass_small_holes(
             // The C#'s unsatisfiable condition, verbatim (`:12027`).
             while (x as f64) < width as f64 * 0.2
                 && (x as f64) > width as f64 * 0.8
-                && (y as f64) < world_surface
+                && (y as f64) < gen_world_surface
             {
                 x = rng.range(0, width);
                 y = rng.range(surface_high as i32, height);
             }
         } else {
-            while small_holes_rejected(x, y, width, surface_high, world_surface) {
+            while small_holes_rejected(x, y, width, surface_high, gen_world_surface) {
                 x = rng.range(0, width);
                 y = rng.range(surface_high as i32, height);
             }
@@ -439,7 +446,7 @@ pub(crate) fn pass_small_holes(
         // --- the large runner (`:12049-12063`) ---
         let mut x = rng.range(0, width);
         let mut y = rng.range(surface_high as i32, height);
-        while small_holes_rejected(x, y, width, surface_high, world_surface) {
+        while small_holes_rejected(x, y, width, surface_high, gen_world_surface) {
             x = rng.range(0, width);
             y = rng.range(surface_high as i32, height);
         }
@@ -455,13 +462,19 @@ pub(crate) fn pass_small_holes(
 
 /// The Small Holes rejection gate (`WorldGen.cs:12035`, `:12051`): the
 /// beach margins above `worldSurfaceHigh`, or the spawn middle
-/// `(0.45, 0.55)` above `worldSurface` (strict inequalities here).
-fn small_holes_rejected(x: i32, y: i32, width: i32, surface_high: f64, world_surface: f64) -> bool {
+/// `(0.45, 0.55)` above `GenVars.worldSurface` (strict inequalities here).
+fn small_holes_rejected(
+    x: i32,
+    y: i32,
+    width: i32,
+    surface_high: f64,
+    gen_world_surface: f64,
+) -> bool {
     ((x < SMALL_HOLES_BEACH_AVOIDANCE || x > width - SMALL_HOLES_BEACH_AVOIDANCE)
         && (y as f64) < surface_high)
         || ((x as f64) > width as f64 * 0.45
             && (x as f64) < width as f64 * 0.55
-            && (y as f64) < world_surface)
+            && (y as f64) < gen_world_surface)
 }
 
 /// One `TileRunner(type)` dig with the depth anchors the -2 water fill
@@ -496,14 +509,14 @@ fn dig(
     );
 }
 
-/// The `Dirt Layer Caves` pass (`WorldGen.cs:12067-12106`): `area * 3E-05`
+/// The `Dirt Layer Caves` pass (`WorldGen.cs:12105-12145`): `area * 3E-05`
 /// big worms (remix ×2 count) through the dirt band
 /// `[worldSurfaceLow, rockLayerHigh + 1)`, strength `Next(5, 15)`, steps
 /// `Next(30, 200)` (remix ×1.1 / ×1.9), the `Next(6) == 0` water lottery.
 /// The rejection loop mirrors Small Holes' but the spawn middle is
-/// INCLUSIVE here (`>= 0.45·w && <= 0.55·w`, `:12090`) and the depth
+/// INCLUSIVE here (`>= 0.45·w && <= 0.55·w`, `:12129`) and the depth
 /// comparison uses `Main.worldSurface`. The whole loop body is gated on
-/// `rockLayerHigh <= maxTilesY` (`:12081`) — true on every real world.
+/// `rockLayerHigh <= maxTilesY` (`:12120`) — true on every real world.
 /// Draw order per worm: `Next(6)` → x → y → rejections → strength → steps.
 pub(crate) fn pass_dirt_layer_caves(
     world: &mut World,
@@ -527,7 +540,9 @@ pub(crate) fn pass_dirt_layer_caves(
         let kind = if rng.range(0, 6) == 0 { -2 } else { -1 };
         let mut x = rng.range(0, width);
         let mut y = rng.range(layers.surface_low as i32, rock_high as i32 + 1);
-        // The rejection gate (`:12090`) — the middle terms are inclusive.
+        // The rejection gate (`:12129`) — the middle terms are inclusive.
+        // The depth comparison is `Main.worldSurface` (`layers.world_surface`)
+        // here, unlike Small Holes' `GenVars.worldSurface`.
         let rejected = |x: i32, y: i32| {
             ((x < SMALL_HOLES_BEACH_AVOIDANCE || x > width - SMALL_HOLES_BEACH_AVOIDANCE)
                 && (y as f64) < surface_high)
@@ -549,13 +564,14 @@ pub(crate) fn pass_dirt_layer_caves(
     }
 }
 
-/// The `Rock Layer Caves` pass (`WorldGen.cs:12107-12161`):
+/// The `Rock Layer Caves` pass (`WorldGen.cs:12146-12201`):
 /// `area * 0.00013` deep worms (remix ×1.1 count) below `rockLayerHigh`,
 /// strength `Next(6, 20)`, steps `Next(50, 300)` (remix ×0.7 both), the
 /// `Next(10) == 0` water lottery. NOTE the draw order: the C# rolls
-/// strength and steps BEFORE the runner's x/y (`:12127-12134` — they are
-/// computed into locals first, the coordinates are inline arguments).
-/// The remix-only second loop (`:12137-12159`, the paired horizontal
+/// strength and steps BEFORE the runner's x/y (`:12167-12168` strength/steps,
+/// `:12174` the seeding TileRunner — they are computed into locals first, the
+/// coordinates are inline arguments).
+/// The remix-only second loop (`:12177-12199`, the paired horizontal
 /// `noYChange` diggers) ports with its verbatim five-draw head: type
 /// lottery → strength `Next(7, 26)` → steps `Next(50, 200)` → speedX
 /// `Next(100, 221) * 0.1` → speedY `Next(-10, 11) * 0.02` → x → y, then
@@ -575,10 +591,10 @@ pub(crate) fn pass_rock_layer_caves(
     }
     for _ in 0..count {
         if rock_high > height as f64 {
-            continue; // `:12120` — the gate wraps the draws too
+            continue; // `:12160` — the gate wraps the draws too
         }
         let kind = if rng.range(0, 10) == 0 { -2 } else { -1 };
-        // Strength/steps BEFORE the coordinates (`:12127-12134`).
+        // Strength/steps BEFORE the coordinates (`:12167-12168`).
         let mut strength = rng.range(6, 20);
         let mut steps = rng.range(50, 300);
         if remix {
@@ -590,7 +606,7 @@ pub(crate) fn pass_rock_layer_caves(
         dig(world, rng, x, y, strength, steps, kind, layers, gv);
     }
     if remix {
-        // The paired horizontal diggers (`:12137-12159`).
+        // The paired horizontal diggers (`:12177-12199`).
         let count2 = ((width * height) as f64 * 0.00013 * 0.4) as i32;
         for _ in 0..count2 {
             if rock_high > height as f64 {
@@ -919,12 +935,20 @@ mod tests {
         };
         let tiles = run();
         assert_eq!(tiles, run());
-        let air = tiles.iter().filter(|t| !t.active()).count();
+        // Restrict the air count to the underground band: rows 0..100 are
+        // already inactive in `flat_world` (only `surface..height` are set
+        // active), so a whole-world count would pass even with a no-op pass.
+        let w = 1000usize;
+        let air = tiles
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| !t.active() && (i / w) >= 100)
+            .count();
         assert!(air > 100, "12 long worms open {air} cells");
     }
 
     /// Rock Layer Caves: the deep worms SEED below `rockLayerHigh`
-    /// (`WorldGen.cs:12134`) and are deterministic (a == b). The worms may
+    /// (`WorldGen.cs:12174`) and are deterministic (a == b). The worms may
     /// drift up to ±1 tile/step, so the assertion is on the deep air, not
     /// an absolute ceiling. The 1200×600 canvas gives 93 worms.
     #[test]
@@ -947,5 +971,33 @@ mod tests {
             .filter(|(i, t)| !t.active() && (i / w) >= 180)
             .count();
         assert!(deep_air > 100, "the deep worms open {deep_air} cells");
+    }
+
+    /// c3333: Small Holes' middle-window rejection reads `GenVars.worldSurface`
+    /// (`WorldGen.cs:12073`, `:12089`) — the port's `gv.world_surface_running`
+    /// — NOT `Main.worldSurface` (`layers.world_surface`). With the two
+    /// surfaces separated the pass must consume the GenVars value, so two
+    /// runs that differ only in `world_surface_running` must diverge.
+    #[test]
+    fn small_holes_rejection_uses_genvars_world_surface() {
+        let run = |gen_world_surface: f64| {
+            let (w, h) = (1000, 400);
+            let mut world = flat_world(w, h, 100);
+            let mut gv = GenVars::default();
+            gv.water_line = 200;
+            gv.lava_line = 300;
+            gv.world_surface_running = gen_world_surface;
+            pass_small_holes(&mut world, &mut Rng(0x5301), &layers_for(100, h), &gv);
+            world.tiles
+        };
+        // layers_for(100, 400).world_surface == 105; the middle window only
+        // rejects rows below GenVars.worldSurface.
+        let shallow = run(105.0);
+        let deep = run(200.0);
+        assert_ne!(shallow, deep, "GenVars.worldSurface must drive the rejection");
+        // The helper itself: (x in (45%, 55%), y in [105, 200)) only rejects
+        // at the deeper GenVars surface.
+        assert!(!small_holes_rejected(500, 150, 1000, 122.0, 105.0));
+        assert!(small_holes_rejected(500, 150, 1000, 122.0, 200.0));
     }
 }
