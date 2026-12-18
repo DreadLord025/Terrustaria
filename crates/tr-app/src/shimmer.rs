@@ -394,6 +394,20 @@ pub(crate) fn shimmer_effect(app: &mut App, center: Vec2, rng_key: crate::app::R
     }
 }
 
+/// `ItemID.Sets.OverflowProtectionTimeOffset` (`ItemID.cs:94`) — the
+/// `timeSinceItemSpawned` seed `Item.NewItem` writes at spawn (`Item.cs:41944`).
+/// Mirrors the private `world_sim::items::overflow_protection_offset`; kinds
+/// outside the set keep 0.
+fn overflow_protection_offset(kind: u16) -> i32 {
+    match kind {
+        2 | 172 | 593 => 200,
+        3 | 61 | 836 | 409 | 3271 | 3277 | 3339 | 3276 | 3272 | 3274 | 3275 | 3338 => 150,
+        664 | 834 | 833 | 835 | 169 | 370 | 1246 | 408 | 176 | 3087 | 3066 => 100,
+        424 | 1103 => 50,
+        _ => 0,
+    }
+}
+
 /// `WorldItem.SpawnShimmeredItem` (static, `WorldItem.cs:628-637`):
 /// `Item.RequestNewItem(source, center, type, stack, prefix 0,
 /// ownership None, velocity (itemNumber * (itemNumber % 2 * 2 - 1), 0))`
@@ -425,6 +439,9 @@ pub(crate) fn spawn_shimmered_item(
         0.0,
         0.0,
     );
+    // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset[type]`
+    // runs before the modifier (`:41953`).
+    drop.age_ticks = overflow_protection_offset(item_type);
     // The modifier (`:632-635`).
     drop.shimmer_time = 1.0;
     drop.shimmered = true;
@@ -771,6 +788,8 @@ fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
         // roll (a stream deviation).
         let vx = (n as i32 * (n as i32 % 2 * 2 - 1)) as f32;
         let mut drop = ItemDrop::new(kind, count, 0, 0.0, 0.0, vx, 0.0, 0.0);
+        // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset[type]`.
+        drop.age_ticks = overflow_protection_offset(kind);
         // `worldItem.Center = center` (`Item.cs:49736`) — the box centres on
         // the source drop's centre.
         drop.pos = center - Vec2::splat(SIZE_PX * 0.5);
@@ -1250,5 +1269,58 @@ mod tests {
             resolve_shimmer(&legacy, 5092, 1, 0),
             ShimmerOutcome::Decraft { recipe_index: 90, amount: 1 }
         );
+    }
+
+    /// c2295: `Item.NewItem` writes `timeSinceItemSpawned =
+    /// OverflowProtectionTimeOffset[type]` (`Item.cs:41944`). The shimmer
+    /// spawns ride `Item.RequestNewItem` (`WorldItem.cs:638-648`) and the
+    /// decraft loop, so both seed the drop age instead of leaving 0.
+    #[test]
+    fn shimmer_spawns_seed_the_overflow_protection_age() {
+        // `ItemID.cs:94` — the offset table.
+        assert_eq!(overflow_protection_offset(2), 200);
+        assert_eq!(overflow_protection_offset(172), 200);
+        assert_eq!(overflow_protection_offset(593), 200);
+        assert_eq!(overflow_protection_offset(3), 150);
+        assert_eq!(overflow_protection_offset(61), 150);
+        assert_eq!(overflow_protection_offset(3271), 150);
+        assert_eq!(overflow_protection_offset(664), 100);
+        assert_eq!(overflow_protection_offset(3087), 100);
+        assert_eq!(overflow_protection_offset(424), 50);
+        assert_eq!(overflow_protection_offset(1103), 50);
+        assert_eq!(overflow_protection_offset(12), 0);
+
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.items.clear();
+        // The NPC-drain / shared `SpawnShimmeredItem` path: Dirt (2 → 200).
+        spawn_shimmered_item(
+            &mut app,
+            Vec2::new(100.0, 100.0),
+            0,
+            2,
+            1,
+            crate::app::RngKey::UpdateItems,
+        );
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].kind, 2);
+        assert_eq!(app.items[0].age_ticks, 200, "`Item.cs:41944` dirt offset");
+
+        // The `apply_decraft` spawn loop: recipe 623 (Stone Slab) refunds
+        // Stone Block (3 → 150).
+        app.items.clear();
+        let mut src = ItemDrop::new(2119, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        src.shimmer_time = 1.0;
+        app.items.push(src);
+        let recipe = crate::craft::RECIPES
+            .iter()
+            .position(|r| r.create == (2119, 1) && r.required.iter().any(|q| q.item == 3))
+            .expect("Stone Slab recipe");
+        apply_decraft(&mut app, 0, recipe, 1);
+        let spawned = app
+            .items
+            .iter()
+            .find(|d| d.kind == 3)
+            .expect("Stone Block refund spawned");
+        assert_eq!(spawned.age_ticks, 150, "`Item.cs:41944` stone offset");
     }
 }

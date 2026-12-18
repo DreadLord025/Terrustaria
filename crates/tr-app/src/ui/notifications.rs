@@ -252,13 +252,16 @@ pub fn draw(
             // measure times the anchor (the `draw_anchored_text` convention).
             // `DrawBorderString` -> `DrawColorCodedStringWithShadow` draws the
             // four ±1.5 px `ChatManager.ShadowDirections` passes (`Utils.cs:
-            // 2510-2518`, `ChatManager.cs:333-344`), not one `(+1, +1)` corner.
+            // 2510-2518`, `ChatManager.cs:333-344`), not one `(+1, +1)` corner,
+            // and its shadow is `baseColor.MultiplyRGBA(Color.Black)` =
+            // `(0, 0, 0, baseColor.A)` (`ChatManager.cs:335`), so the border
+            // fades with the title opacity like the text (`InGamePopups.cs:110`).
             let mtc = mouse_text_color;
             let title_color = color::mul([mtc, mtc, mtc / 5, mtc], opacity);
             let t_scale = num * 0.9;
             let w = text::hud_text_width(r, lookups, &popup.title, 1.0);
             let h = text::line_height(lookups);
-            text::draw_border_string(
+            text::draw_border_string_faded(
                 r,
                 lookups,
                 text::BorderFont::Ui,

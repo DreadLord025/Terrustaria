@@ -143,6 +143,11 @@ impl SlimeSky {
     /// `World.slime_rain` edge, so the first `update` does not re-generate
     /// with the live camera. Called from the world-install glue in
     /// `app/mod.rs` right after `StartSlimeRain(announce: false)` (a17-slm-01-7).
+    /// c2306: the caller invokes it only when `start_slime_rain_announce`
+    /// returned `true` — `StartSlimeRain`'s early returns (`Main.cs:66580-66583`,
+    /// `:66597-66600`) skip `SkyManager.Instance.Activate("Slime")`, which sits
+    /// only in the `netMode == 0` success arm (`:66607-66609`); the
+    /// `app/mod.rs` load tail branches on the bool (c0228).
     pub(crate) fn activate_from_load(&mut self, ctx: &SlimeSkyCtx) {
         self.generate(ctx);
         self.active = true;
