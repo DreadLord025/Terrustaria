@@ -97,7 +97,11 @@ pub struct LightMap {
     /// (the map export) read this pair AS-IS. `ExportToMiniMap`'s `+28 / -56`
     /// is applied to `_activeProcessedArea` (the already 28-inflated scan
     /// rect from `ProcessScan`, `:117`), so it collapses to this rect — the
-    /// map consumer must NOT inset it a second time.
+    /// map consumer must NOT inset it a second time. Zeroed (`Rectangle.Empty`)
+    /// while the map holds a legacy presentation (`present_legacy`): the legacy
+    /// engine has no `_activeProcessedArea` and exports to the map from
+    /// `LegacyLighting.TryUpdatingMapWithLight` (`LegacyLighting.cs:371-433`)
+    /// with its own `_requestedRect*`, not through `ExportToMiniMap`.
     pub visible_x0: i32,
     pub visible_y0: i32,
     pub visible_w: i32,
@@ -197,6 +201,15 @@ impl LightMap {
     /// touching the modern compute path. The legacy engine owns its own RNG
     /// streams and state; a later `compute_into` recomputes the modern result
     /// byte-identically (the cache key is invalidated here).
+    ///
+    /// C# `Present` swaps BOTH the light map and the processed area
+    /// (`LightingEngine.cs:138-142`). The legacy engine has no
+    /// `_activeProcessedArea` / `ExportToMiniMap`: its map export is
+    /// `TryUpdatingMapWithLight` (`LegacyLighting.cs:371-433`), which uses its
+    /// own `_requestedRect*` and sets `Main.updateMap` itself. The modern
+    /// `visible_*` export rect is therefore cleared to `Rectangle.Empty`
+    /// (`LightingEngine.cs:242`) so a stale rect from an earlier Color-mode
+    /// `compute_into` can never be read as the legacy frame's visible area.
     pub(super) fn present_legacy(
         &mut self,
         x0: i32,
@@ -210,6 +223,10 @@ impl LightMap {
         self.y0 = y0;
         self.w = w;
         self.h = h;
+        self.visible_x0 = 0;
+        self.visible_y0 = 0;
+        self.visible_w = 0;
+        self.visible_h = 0;
         self.colors = colors;
         self.lit_tiles = lit_tiles;
         self.cache_key = None;
@@ -270,6 +287,8 @@ impl LightMap {
 
     /// `Lighting.GetCornerColors`: each corner averages this tile with its two
     /// orthogonal neighbours and the diagonal between them. Ordered TL, TR, BL, BR.
+    /// The sum keeps the C# addition order `(orth1 + diagonal + orth2 + center)`
+    /// (`Lighting.cs:310`, `:328`, `:346`, `:364`) so the f32 rounding matches.
     /// The original clamps after applying `GlobalBrightness`; the draw pass does
     /// that once it has run the value through the light style.
     pub fn corner4(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
@@ -284,9 +303,9 @@ impl LightMap {
         let down_right = self.get(x + 1, y + 1);
         let avg = |a: [f32; 3], b: [f32; 3], d: [f32; 3]| {
             [
-                (c[0] + a[0] + b[0] + d[0]) * 0.25,
-                (c[1] + a[1] + b[1] + d[1]) * 0.25,
-                (c[2] + a[2] + b[2] + d[2]) * 0.25,
+                (a[0] + d[0] + b[0] + c[0]) * 0.25,
+                (a[1] + d[1] + b[1] + c[1]) * 0.25,
+                (a[2] + d[2] + b[2] + c[2]) * 0.25,
             ]
         };
         [
@@ -1064,6 +1083,79 @@ mod tests {
         assert!(s[5][0] < s[4][0] && s[5][0] > right[0], "right edge {s:?}");
     }
 
+    /// c3070: C# `Present` swaps BOTH the light map and the processed area
+    /// (`LightingEngine.cs:138-142`); the legacy engine has no
+    /// `_activeProcessedArea`/`ExportToMiniMap` and exports to the map from
+    /// `LegacyLighting.TryUpdatingMapWithLight` (`LegacyLighting.cs:371-433`).
+    /// Presenting a legacy frame must clear the modern export rect so a stale
+    /// `visible_*` from the previous Color-mode compute cannot be read as it.
+    #[test]
+    fn present_legacy_zeroes_the_visible_export_rect() {
+        let mut w = World::new("t".into(), 64, 100);
+        w.world_surface = 10.0;
+        let mut map = LightMap::compute(&w, 20, 4, 30, 8, &LightParams::default());
+        assert_eq!(
+            (
+                map.visible_x0,
+                map.visible_y0,
+                map.visible_w,
+                map.visible_h
+            ),
+            (20, 4, 11, 5)
+        );
+        let gen = map.generation;
+        map.present_legacy(5, 6, 12, 10, vec![[0.5; 3]; 120], 7);
+        assert_eq!(
+            (
+                map.visible_x0,
+                map.visible_y0,
+                map.visible_w,
+                map.visible_h
+            ),
+            (0, 0, 0, 0),
+            "legacy presentation must clear the modern export rect"
+        );
+        assert_eq!((map.x0, map.y0, map.w, map.h), (5, 6, 12, 10));
+        assert_eq!(map.colors.len(), 120);
+        assert_eq!(map.lit_tiles, 7);
+        assert!(map.cache_key.is_none());
+        assert_eq!(map.generation, gen.wrapping_add(1));
+    }
+
+    /// c3071: `Lighting.GetCornerColors` sums each corner in the order
+    /// `(orth1 + diagonal + orth2 + center)` (`Lighting.cs:310`, `:328`, `:346`,
+    /// `:364`). For these f32 inputs the old `(center + orth1 + orth2 + diagonal)`
+    /// association rounds to `0x3ea59583`, one ULP above the C# order's
+    /// `0x3ea59582`.
+    #[test]
+    fn corner4_sums_each_corner_in_the_csharp_order() {
+        let mut lm = LightMap::new();
+        lm.x0 = 10;
+        lm.y0 = 10;
+        lm.w = 3;
+        lm.h = 3;
+        lm.colors = vec![[0.25; 3]; 9];
+        // Center `c` (index 4), up (index 1), left (index 3), up_left (index 0).
+        let c = f32::from_bits(0x3dfe_7fa3); // ~0.124266885
+        let up = f32::from_bits(0x3edd_a9d3); // ~0.432936281
+        let left = f32::from_bits(0x3f0f_e460); // ~0.562078476
+        let up_left = f32::from_bits(0x3e32_871e); // ~0.174343556
+        lm.colors[4] = [c; 3];
+        lm.colors[1] = [up; 3];
+        lm.colors[3] = [left; 3];
+        lm.colors[0] = [up_left; 3];
+        let corners = lm.corner4(11, 11);
+        // C# TopLeft (`Lighting.cs:310`): `color2 + color6 + color4 + color`
+        // = up + up_left + left + center, averaged by 0.25 here.
+        let expected = (up + up_left + left + c) * 0.25;
+        assert_eq!(expected.to_bits(), 0x3ea5_9582);
+        assert_eq!(
+            corners[0][0].to_bits(),
+            expected.to_bits(),
+            "TopLeft must add up + up_left + left + center in C# order"
+        );
+    }
+
     #[test]
     fn panning_within_the_margin_reuses_the_cache() {
         let mut w = World::new("t".into(), 256, 256);
@@ -1123,19 +1215,40 @@ mod tests {
     #[test]
     fn water_jitter_uses_fastrandom_with_modifier_next_98_100() {
         // `LightMap.cs:223`: `(float)_random.WithModifier((ulong)i).Next(98, 100) / 100f` (S1-A-6).
+        //
+        // `(i, seed after WithModifier(i), seed after Next(98,100), Next result, jitter)`,
+        // computed independently from the C# `FastRandom` (`FastRandom.cs:27-30`,
+        // `:42-51`, `:63-83`) for the `FastRandom(0)` stream:
+        //   WithModifier(i) = new FastRandom(NextSeed(i) ^ 0)
+        //   Next(98, 100)   = Next(2) + 98, and since 2 is a power of two that is
+        //                     ((2L * (seed >> 17)) >> 31) + 98
+        // The literal columns are NOT derived from `with_modifier_u64`/`next_range`,
+        // so a shared bug in those helpers cannot make this witness pass.
+        let cases: [(usize, u64, u64, i32, f32); 8] = [
+            (0, 11, 277363943098, 98, 0.98),
+            (1, 25_214_903_928, 206_026_503_483_683, 99, 0.99),
+            (2, 50_429_807_845, 130_300_666_313_612, 98, 0.98),
+            (17, 428_653_366_600, 120_313_015_605_171, 98, 0.98),
+            (255, 6_429_800_498_846, 111_962_278_610_257, 98, 0.98),
+            (1024, 25_820_061_611_019, 144_113_673_931_450, 99, 0.99),
+            (65535, 245_083_844_647_326, 274_327_785_626_705, 99, 0.99),
+            (1_000_000, 163_630_989_751_627, 220_516_690_858_746, 99, 0.99),
+        ];
         let rng = FastRandom::new(0);
-        for i in [0usize, 1, 2, 17, 255, 1024, 65535, 1_000_000] {
+        for (i, seed_after_modifier, seed_after_next, next_result, expected) in cases {
+            let mut modified = rng.with_modifier_u64(i as u64);
+            assert_eq!(
+                modified.seed, seed_after_modifier,
+                "WithModifier({i}) seed after modifier"
+            );
+            let drawn = modified.next_range(98, 100);
+            assert_eq!(
+                modified.seed, seed_after_next,
+                "Next(98,100) seed after the 31-bit draw for {i}"
+            );
+            assert_eq!(drawn, next_result, "Next(98,100) for index {i}");
             let j = blur::water_jitter(&rng, i);
-            assert!(
-                (j - 0.98).abs() < 1e-6 || (j - 0.99).abs() < 1e-6,
-                "index {i} produced {j}, expected 0.98 or 0.99"
-            );
-            let mut expected_rng = rng.with_modifier_u64(i as u64);
-            let expected = expected_rng.next_range(98, 100) as f32 / 100.0;
-            assert!(
-                (j - expected).abs() < 1e-6,
-                "index {i}: got {j}, expected {expected} from WithModifier/Next(98,100)"
-            );
+            assert_eq!(j, expected, "water_jitter({i})");
         }
         // Must differ from the pre-S1-A-6 hash range (0.985..0.999 in 0.001 steps).
         assert_ne!(
