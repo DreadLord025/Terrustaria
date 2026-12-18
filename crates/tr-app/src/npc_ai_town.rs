@@ -516,28 +516,40 @@ pub struct TownKindStats {
     pub def_defense: i32,
 }
 
-/// `Main.Difficulty` (`Main.cs:2702-2728`) sampled through
+/// `Main.Difficulty` (`Main.cs:2901-2927`) sampled through
 /// `GameDifficultyData.TownNPCDamageMultiplier`
-/// (`DataStructures/GameDifficultyData.cs:88`; the `LinearCurve.Sample`
+/// (`DataStructures/GameDifficultyData.cs:73`; the `LinearCurve.Sample`
 /// walk at `:35-55`): Journey (0.5) -> 2, Classic (1) -> 1, Expert (2) ->
 /// 1.5, Legendary (4) -> 2, interpolated linearly. `World::game_mode` is
 /// `Main.GameMode` (0 Classic / 1 Expert / 2 Master / 3 Journey);
-/// `Main.Difficulty` special-cases only modes 1 and 2, so a Journey world
-/// reads Classic here (the Journey difficulty slider is unported), and
-/// `Main.getGoodWorld` (`WorldGen.cs:11118` — the For-the-Worthy seed,
-/// `SeedFlags::FOR_THE_WORTHY`) adds 1 to the level.
+/// `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`, written by
+/// `UpdateCreativeGameModeOverride` `:17569-17580` from
+/// `DifficultySliderPower.StrengthMultiplierToGiveNPCs`) takes precedence
+/// over the GameMode row, and `Main.getGoodWorld` (the For-the-Worthy
+/// seed, `SeedFlags::FOR_THE_WORTHY`) adds 1 to the level (`:2920-2923`).
 fn town_npc_damage_multiplier(world: &World) -> f32 {
-    let mut difficulty = 1.0_f32; // GameDifficultyLevel.Classic (`GameDifficultyLevel.cs:18`)
-    if world.game_mode == 1 {
-        difficulty = 2.0; // GameDifficultyLevel.Expert (`:19`)
-    } else if world.game_mode == 2 {
-        difficulty = 3.0; // GameDifficultyLevel.Master (`:20`)
-    }
+    town_npc_damage_multiplier_with_override(world, None)
+}
+
+/// The Journey-slider-aware `Main.Difficulty` sample: `difficulty_override`
+/// is `App::game_mode_difficulty_override` (`Main._gameModeDifficultyOverride`,
+/// `Some` only in a Journey world with the difficulty slider power unlocked).
+/// Without the override a Journey world reads Classic (the C# special-cases
+/// only GameMode 1 and 2).
+pub fn town_npc_damage_multiplier_with_override(
+    world: &World,
+    difficulty_override: Option<f32>,
+) -> f32 {
+    let mut difficulty = difficulty_override.unwrap_or(match world.game_mode {
+        1 => 2.0, // GameDifficultyLevel.Expert
+        2 => 3.0, // GameDifficultyLevel.Master
+        _ => 1.0, // GameDifficultyLevel.Classic (Journey without the slider)
+    });
     if world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
     {
-        difficulty += 1.0; // `Main.getGoodWorld` (`Main.cs:2721-2724`)
+        difficulty += 1.0; // `Main.getGoodWorld` (`Main.cs:2920-2923`)
     }
     // `TownNPCDamageMultiplier.Sample(difficulty)` — the C# `LinearCurve`
     // (input, output) keys in ascending order (`GameDifficultyData.cs:35-55`).
@@ -640,6 +652,18 @@ pub struct TownNpcView {
     pub immune_to_me: bool,
 }
 
+/// `(Bottom + Vector2.UnitY * -2f).ToTileCoordinates()` — the C#
+/// `Utils.ToTileCoordinates(Point)` (`Utils.cs:1891-1894`):
+/// `new Point((int)vec.X >> 4, (int)vec.Y >> 4)`. The cast truncates
+/// toward zero, then the arithmetic shift floors, so negative pixel
+/// coordinates map to negative tiles (unlike a `/ 16` truncation).
+fn bottom_to_tile(x: f32, width: f32, y: f32, height: f32) -> (i32, i32) {
+    (
+        ((x + width / 2.0) as i32) >> 4,
+        ((y + height - 2.0) as i32) >> 4,
+    )
+}
+
 impl TownNpcView {
     /// Stamps a live `Main.npc[]` slot into the read-only view the arm
     /// scans (I8-2 / I6-5: the danger/chatter/occupancy/melee loops read
@@ -693,12 +717,9 @@ impl TownNpcView {
         ((ox - cx) * (ox - cx) + (oy - cy) * (oy - cy)).sqrt()
     }
     /// The `(Bottom + (0,-2)).ToTileCoordinates()` sit probe
-    /// (`NPC.cs:53467`).
+    /// (`NPC.cs:53467`/`:53494`).
     fn sit_tile(&self) -> (i32, i32) {
-        (
-            (self.x + self.width / 2.0) as i32 / 16,
-            (self.y + self.height - 2.0) as i32 / 16,
-        )
+        bottom_to_tile(self.x, self.width, self.y, self.height)
     }
     /// `NPC.CanBeChasedBy` (`NPC.cs:90030-90041`) — the stock
     /// `LetProjectilesAimAtTargetDummies = false` path.
@@ -736,12 +757,12 @@ pub struct TownEnv<'a> {
     pub combat_book_two: bool,
     /// `BirthdayParty.PartyIsUp` (`NPC.cs:55923`).
     pub party_up: bool,
-    /// `WorldGen.Skyblock.lowTiles` (`NPC.cs:53752`) — the port has no
-    /// skyblock worlds; carried for the shape.
+    /// `WorldGen.Skyblock.lowTiles` (`NPC.cs:53752`) — the live
+    /// `World::skyblock_low_tiles` (computed by `scan_skyblock_low_tiles`).
     pub skyblock_low_tiles: bool,
     /// `Main.infectedSeed` (`NPC.cs:53745`) — the getfixedboi Dryad.
     pub infected_seed: bool,
-    /// `Main.onlyShimmerOceanWorlds` (`NPC.cs:53585`).
+    /// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`, `NPC.cs:53585`).
     pub only_shimmer_ocean: bool,
     /// `Main.xMas` (`NPC.cs:53771`).
     pub x_mas: bool,
@@ -863,10 +884,10 @@ impl TownEnvFlags {
             storming: false,
             net_mode: 0,
             expert_mode,
-            // `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >=
-            // Master`. The port's world difficulty is `World::game_mode`
-            // (0 Classic / 1 Expert / 2 Master / 3 Journey).
-            master_mode: world.game_mode == 2,
+            // `Main.masterMode` (`Main.cs:2897`): `Main.Difficulty >=
+            // Master` — the GameMode row (Expert 2 / Master 3) + the
+            // For-the-Worthy +1, so Expert+FTW reads Master too.
+            master_mode: crate::npc::npc_master_mode(world),
             dungeon_x: world.dungeon_x,
             dungeon_y: world.dungeon_y,
             combat_book: world.combat_book_was_used,
@@ -875,11 +896,16 @@ impl TownEnvFlags {
             // (`world_events`), outside this `&World` builder — the live
             // feeder overrides it; b3 reads `Npc::town_party_up`.
             party_up: false,
-            skyblock_low_tiles: false,
+            // `WorldGen.Skyblock.lowTiles` (`NPC.cs:53752`) — the live
+            // `World::skyblock_low_tiles`.
+            skyblock_low_tiles: world.skyblock_low_tiles,
             infected_seed: world
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
-            only_shimmer_ocean: false,
+            // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): the
+            // runtime flag test over `World.seeds` (drunk + anniversary,
+            // not remix/zenith/not-the-bees).
+            only_shimmer_ocean: crate::audio::shimmer_ocean_generation(world.seeds),
             // `Main.xMas` (`Main.cs:609`): the resolved season flag.
             x_mas: world.xmas,
             town_damage_multiplier: town_npc_damage_multiplier(world),
@@ -902,6 +928,21 @@ impl TownEnvFlags {
             downed_golem: world.downed_golem,
             downed_cultist: world.downed_ancient_cultist,
         }
+    }
+
+    /// `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`): rebuild
+    /// `town_damage_multiplier` with the Journey difficulty-slider value.
+    /// The live feeder (`world_sim/npcs.rs`) must call this after
+    /// `from_world` with `app.game_mode_difficulty_override`; the in-file
+    /// `TownEnvFlags` builder has no `App` handle.
+    pub fn with_difficulty_override(
+        mut self,
+        world: &World,
+        difficulty_override: Option<f32>,
+    ) -> Self {
+        self.town_damage_multiplier =
+            town_npc_damage_multiplier_with_override(world, difficulty_override);
+        self
     }
 
     /// Lend the borrowed [`TownEnv`] view for ONE NPC's tick: the world
@@ -1461,6 +1502,15 @@ pub(crate) fn step_down(world: &World, npc: &mut Npc) {
     npc.vy = vel[1];
 }
 
+/// `Collision.StepUp`'s support-tile X probe (`Collision.cs:3654`):
+/// `(int)((vector.X + (float)(width / 2) + (float)((width / 2 + 1) * num)) / 16f)`
+/// with the C# int `width` — both halves are integer division before the
+/// float adds.
+fn step_up_probe_tile_x(pos_x: f32, width: f32, num: i32) -> i32 {
+    let half = (width as i32 / 2) as f32;
+    ((pos_x + half + (half + 1.0) * num as f32) / TILE_PX) as i32
+}
+
 /// `Collision.StepUp(..., gravDir: 1, holdsMatching: flag23,
 /// specialChecksMode: 1)` (`NPC.cs:54590`). The shared
 /// `collision::step_up` ports the mode-0 shape; the town call's mode 1
@@ -1480,7 +1530,7 @@ pub(crate) fn town_step_up(world: &World, npc: &mut Npc, holds_matching: bool) {
     // The support tile the shared StepUp probes (`Collision.cs:3640-3650`).
     let num = if npc.vx < 0.0 { -1 } else if npc.vx > 0.0 { 1 } else { 0 };
     let vx = npc.x + npc.vx;
-    let probe_x = ((vx + w * 0.5 + (w * 0.5 + 1.0) * num as f32) / TILE_PX) as i32;
+    let probe_x = step_up_probe_tile_x(vx, w, num);
     let probe_y = ((npc.y + h - 1.0) / TILE_PX) as i32;
     let ignored = tile_at(world, probe_x, probe_y).is_some_and(|t| ignored_by_npc_step_up(t.kind));
     let mut pos = [npc.x, npc.y];
@@ -1691,7 +1741,9 @@ pub fn try_forcing_sitting(
         flag &= tile.kind != 15 || !(1080..=1098).contains(&i32::from(tile.frame_y));
     }
     let (w, h) = npc.size();
-    let my_seat = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
+    // `Point point = (Bottom + Vector2.UnitY * -2f).ToTileCoordinates();`
+    // (`NPC.cs:53494`) — the same arithmetic-shift conversion as `sit_tile`.
+    let my_seat = bottom_to_tile(npc.x, w, npc.y, h);
     if flag {
         for (_, other) in env_npcs {
             if other.active && other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == my_seat {
@@ -1744,7 +1796,9 @@ pub fn teleport_to_home(
         if net_id == 37 || !solid_tiles(world, num - 1, num + 1, home_floor_y - 3, home_floor_y - 1) {
             npc.vx = 0.0;
             npc.vy = 0.0;
-            npc.x = num as f32 * 16.0 + 8.0 - w / 2.0;
+            // `position.X = num * 16 + 8 - width / 2;` (`NPC.cs:56296`) —
+            // `width` is the C# int, so the half is integer division.
+            npc.x = num as f32 * 16.0 + 8.0 - (w as i32 / 2) as f32;
             npc.y = (home_floor_y as f32 * 16.0 - h) - 0.1;
             npc.net_update = true;
             try_forcing_sitting(world, npc, env_npcs, home_floor_x, home_floor_y, rng);
@@ -1780,13 +1834,31 @@ pub fn get_walk_prediction(
         keepwalking = !body_line_avoids(world, npc.x, npc.y, w, h);
         if !keepwalking {
             // The hitbox inflated ±20 in X; a stationary friendly NPC
-            // intersecting it keeps the walk going.
-            let hitbox = (npc.x - 20.0, npc.y, w + 40.0, h);
+            // intersecting it keeps the walk going. `NPC.cs:56321-56326`
+            // builds it from the INTEGER `Rectangle Hitbox = new Rectangle(
+            // (int)position.X, (int)position.Y, width, height)`
+            // (`Entity.cs:171-176`), then `hitbox.X -= 20; hitbox.Width +=
+            // 40;` and `hitbox.Intersects(Main.npc[i].Hitbox)` against the
+            // other NPC's truncated hitbox.
+            let hitbox = (
+                (npc.x as i32 - 20) as f32,
+                npc.y as i32 as f32,
+                w + 40.0,
+                h,
+            );
             for (_, other) in env_npcs {
                 if other.active
                     && other.friendly
                     && other.vx == 0.0
-                    && rect_intersects(hitbox, (other.x, other.y, other.width, other.height))
+                    && rect_intersects(
+                        hitbox,
+                        (
+                            other.x as i32 as f32,
+                            other.y as i32 as f32,
+                            (other.width as i32) as f32,
+                            (other.height as i32) as f32,
+                        ),
+                    )
                 {
                     keepwalking = true;
                     break;
@@ -1976,13 +2048,18 @@ pub fn town_stat_bonuses(
     // The `defDefense = 99999` half is seeded into `stats` by the caller
     // (`town_npc_ai`, before this ladder) because the C# writes the
     // persistent field there; this tick's `defense` was computed at
-    // `:53615` from the pre-block base, matching the C#'s lag.
+    // `:53615` from the pre-block base, matching the C#'s lag. Residual:
+    // the C# field starts from the kind row on the FIRST infected tick;
+    // the port has no persistent per-NPC `defDefense`, so the seeded
+    // base is 99999 from the first tick (cross-file `Npc` field needed).
     if env.infected_seed && net_id == 20 {
         npc.hp = npc.max_hp;
         npc.immortal = true;
     }
-    // `:53752-53759` — the skyblock fold.
-    if env.net_mode != 1 && env.skyblock_low_tiles {
+    // `:53752-53759` — the skyblock fold. `WorldGen.Skyblock.lowTiles` is
+    // a world fact: `World::skyblock_low_tiles` is the canonical source
+    // (the `env.skyblock_low_tiles` mirror ORed in keeps synthetic envs).
+    if env.net_mode != 1 && (env.skyblock_low_tiles || env.world.skyblock_low_tiles) {
         if num3 > 1.0 {
             num3 = (num3 + 1.0) / 2.0;
         }
@@ -2534,7 +2611,13 @@ pub fn town_npc_ai(
     if net_id == 441 && npc.given_name == "Andrew" {
         stats.def_defense = 200;
     }
-    if env.only_shimmer_ocean && net_id == 680 && npc.given_name == "Slimefors" {
+    // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`) is a live
+    // world-seed flag test; the `World.seeds` read is the canonical
+    // source and the env mirror is ORed in for synthetic envs.
+    if (env.only_shimmer_ocean || crate::audio::shimmer_ocean_generation(env.world.seeds))
+        && net_id == 680
+        && npc.given_name == "Slimefors"
+    {
         npc.hp = npc.max_hp;
         stats.def_defense = 99999;
     }
@@ -6225,5 +6308,204 @@ mod tests {
             !worldgen_solid_tile(&w, 64, 120),
             "kind {platform} is solid-top"
         );
+    }
+
+    /// c1138 — `Main.Difficulty` (`Main.cs:2901-2927`) takes the Journey
+    /// slider's `_gameModeDifficultyOverride` when set (`:2908-2911`), else
+    /// the GameMode row, then the For-the-Worthy +1; the curve is
+    /// `TownNPCDamageMultiplier` (`GameDifficultyData.cs:73`).
+    #[test]
+    fn s1_d_3_town_damage_multiplier_honors_journey_override() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground();
+        w.game_mode = 3; // Journey
+        assert!(
+            (town_npc_damage_multiplier(&w) - 1.0).abs() < 1e-5,
+            "Journey without the override reads Classic"
+        );
+        assert!((town_npc_damage_multiplier_with_override(&w, Some(0.5)) - 2.0).abs() < 1e-5);
+        assert!((town_npc_damage_multiplier_with_override(&w, Some(1.0)) - 1.0).abs() < 1e-5);
+        assert!((town_npc_damage_multiplier_with_override(&w, Some(2.0)) - 1.5).abs() < 1e-5);
+        assert!((town_npc_damage_multiplier_with_override(&w, Some(3.0)) - 1.75).abs() < 1e-5);
+        // For-the-Worthy adds +1 level after the override / GameMode row.
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        assert!((town_npc_damage_multiplier_with_override(&w, Some(1.0)) - 1.5).abs() < 1e-5);
+        // `Main.masterMode` with the override is App-side; the env-flag
+        // hook rebuilds the multiplier from the same formula.
+        let flags = TownEnvFlags::from_world(&w, false).with_difficulty_override(&w, Some(1.0));
+        assert!((flags.town_damage_multiplier - 1.5).abs() < 1e-5);
+    }
+
+    /// c1139 — `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`) is
+    /// `new Point((int)vec.X >> 4, (int)vec.Y >> 4)`: the cast truncates
+    /// toward zero and the arithmetic shift floors, so a negative pixel
+    /// position maps to tile −1 (the old `/ 16` truncation gave 0).
+    #[test]
+    fn s1_d_3_town_sit_tile_uses_arithmetic_shift() {
+        // 960 + 18/2 = 969 → 60; 1920 − 40 + 40 − 2 = 1918 → 119.
+        let n = guide(960.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        let v = TownNpcView::from_live(&n);
+        assert_eq!(v.sit_tile(), (60, 119));
+        assert_eq!(
+            bottom_to_tile(960.0, 18.0, 120.0 * 16.0 - 40.0, 40.0),
+            (60, 119)
+        );
+        // Negative pixel coordinates: (−20 + 9) = −11 → −1;
+        // (−50 + 40 − 2) = −12 → −1. The old truncation gave (0, 0).
+        let neg = TownNpcView::from_live(&Npc::new(NpcKind::Guide, -20.0, -50.0, 1, 0.0));
+        assert_eq!(neg.sit_tile(), (-1, -1));
+        assert_eq!(bottom_to_tile(-20.0, 18.0, -50.0, 40.0), (-1, -1));
+    }
+
+    /// c1140 — `TownEnvFlags::from_world` carries the live world facts:
+    /// `Main.masterMode` = Difficulty >= Master (Expert+FTW is level 3,
+    /// `Main.cs:2897`/`:2901-2927`), `WorldGen.Skyblock.lowTiles`
+    /// (`World::skyblock_low_tiles`, `NPC.cs:53752`) and
+    /// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`).
+    #[test]
+    fn s1_d_3_town_from_world_derives_master_skyblock_and_shimmer_ocean() {
+        use tr_core::seeds::SeedFlags;
+        let mut w = ground();
+        // Master mode: GameMode 1 (Expert) + FTW = Difficulty 3 → Master.
+        w.game_mode = 1;
+        assert!(!TownEnvFlags::from_world(&w, false).master_mode);
+        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        assert!(
+            TownEnvFlags::from_world(&w, false).master_mode,
+            "Expert+FTW reads Master"
+        );
+        w.seeds = SeedFlags::none();
+        w.game_mode = 2;
+        assert!(TownEnvFlags::from_world(&w, false).master_mode, "GameMode 2");
+        w.game_mode = 3;
+        assert!(
+            !TownEnvFlags::from_world(&w, false).master_mode,
+            "Journey reads Classic"
+        );
+        // skyblock_low_tiles mirrors the World census and drives the fold.
+        w.skyblock_low_tiles = true;
+        let flags = TownEnvFlags::from_world(&w, false);
+        assert!(flags.skyblock_low_tiles);
+        let env = flags.env(&w, &[], &[], false);
+        let mut n = guide(0.0, 0.0, None);
+        let (num2, num3) = town_stat_bonuses(&mut n, guide_stats(), &env, false, false);
+        assert!((num2 - 1.5).abs() < 1e-5, "num2 1 + 0.5");
+        assert!((num3 - 1.5).abs() < 1e-5, "num3 (2+1)/2");
+        // The npc.rs arm env literal still sets the mirror false; the
+        // canonical World flag drives the fold on its own.
+        let mut env2 = env;
+        env2.skyblock_low_tiles = false;
+        let mut n2 = guide(0.0, 0.0, None);
+        let (num2b, num3b) = town_stat_bonuses(&mut n2, guide_stats(), &env2, false, false);
+        assert!((num2b - 1.5).abs() < 1e-5);
+        assert!((num3b - 1.5).abs() < 1e-5);
+        drop(env2);
+        // only_shimmer_ocean: drunk + anniversary, not remix/zenith/not-the-bees.
+        w.skyblock_low_tiles = false;
+        w.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
+        assert!(TownEnvFlags::from_world(&w, false).only_shimmer_ocean);
+        w.seeds = SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::REMIX,
+        );
+        assert!(
+            !TownEnvFlags::from_world(&w, false).only_shimmer_ocean,
+            "remix off"
+        );
+        w.seeds = SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::ZENITH,
+        );
+        assert!(
+            !TownEnvFlags::from_world(&w, false).only_shimmer_ocean,
+            "zenith off"
+        );
+        w.seeds = SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::NOT_THE_BEES,
+        );
+        assert!(
+            !TownEnvFlags::from_world(&w, false).only_shimmer_ocean,
+            "not-the-bees off"
+        );
+        w.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
+        let flags2 = TownEnvFlags::from_world(&w, false);
+        let env_shimmer = flags2.env(&w, &[], &[], false);
+        assert!(env_shimmer.only_shimmer_ocean);
+    }
+
+    /// c1142 — `Collision.StepUp`'s probe (`Collision.cs:3654`) uses the
+    /// C# int `width / 2` and `(width / 2 + 1) * num`, not `w * 0.5`.
+    #[test]
+    fn s1_d_3_town_step_up_probe_uses_integer_half_width() {
+        // An odd width: 19/2 = 9 (the float w*0.5 = 9.5 gave tile 7 here).
+        assert_eq!(step_up_probe_tile_x(92.0, 19.0, 1), 6);
+        assert_eq!(step_up_probe_tile_x(92.0, 19.0, -1), 5);
+        assert_eq!(step_up_probe_tile_x(92.0, 19.0, 0), 6);
+        // Even width: 18/2 = 9, same as before.
+        assert_eq!(step_up_probe_tile_x(92.0, 18.0, 1), 6);
+        // The C# `(int)` cast truncates toward zero for negative sums.
+        assert_eq!(step_up_probe_tile_x(-16.0, 18.0, 0), 0);
+    }
+
+    /// c1144 — `AI_007_TownEntities_TeleportToHome` (`NPC.cs:56296`)
+    /// divides the C# int width (`num * 16 + 8 - width / 2`), and
+    /// `AI_007_TownEntities_GetWalkPrediction` (`NPC.cs:56321-56326`)
+    /// inflates and tests INTEGER `Rectangle` hitboxes (both origins
+    /// truncated from the float positions, `Entity.cs:171-176`).
+    #[test]
+    fn s1_d_3_town_integer_width_and_hitbox_rects() {
+        let w = ground();
+        // Odd width 19: 19/2 = 9 → x = 60*16 + 8 − 9 = 959 (float 958.5).
+        let mut odd = guide(10.0 * 16.0, 10.0 * 16.0, Some((60, 120)));
+        odd.size_override = Some((19.0, 40.0));
+        let mut rng = UnifiedRandom::new(1);
+        assert!(teleport_to_home(&w, &mut odd, &[], 60, 120, &mut rng));
+        assert_eq!(odd.x, 60.0 * 16.0 + 8.0 - 9.0, "int width / 2");
+        assert_eq!(odd.y, 120.0 * 16.0 - 40.0 - 0.1);
+        // The walk prediction crowd test: the Guide at x = 960.9 has the
+        // truncated Hitbox X = 960 → inflated x 940..998. A stationary
+        // friendly NPC at 998.6 truncates to 998..1016: no integer
+        // intersection (the old float rect 940.9..998.9 DID intersect).
+        let n = guide(960.9, 100.0 * 16.0, Some((60, 120)));
+        let other = TownNpcView {
+            net_id: 17,
+            active: true,
+            x: 998.6,
+            y: 100.0 * 16.0,
+            width: 18.0,
+            height: 40.0,
+            vx: 0.0,
+            vy: 0.0,
+            ai: [0.0; 4],
+            wet: false,
+            friendly: true,
+            damage: 0,
+            stinky: false,
+            chaseable: true,
+            dont_take_damage: false,
+            immortal: false,
+            no_tile_collide: false,
+            life: 250,
+            life_max: 250,
+            town_ai7: true,
+            can_be_talked_to: true,
+            close_door: false,
+            has_buff_165: false,
+            immune_to_me: true,
+        };
+        assert!(
+            rect_intersects(
+                (960.9 - 20.0, 1600.0, 58.0, 40.0),
+                (998.6, 1600.0, 18.0, 40.0)
+            ),
+            "the float rects would intersect"
+        );
+        let (keep0, _) =
+            get_walk_prediction(&w, &n, &[(1usize, other)], 60, 60, false, false, 61, 119);
+        assert!(!keep0, "no integer intersection at the 998 boundary");
+        // One pixel left: 997.6 truncates to 997..1015, overlapping 940..998.
+        let mut tv = other;
+        tv.x = 997.6;
+        let (keep1, _) =
+            get_walk_prediction(&w, &n, &[(1usize, tv)], 60, 60, false, false, 61, 119);
+        assert!(keep1, "the truncated hitbox intersects at 997");
     }
 }
