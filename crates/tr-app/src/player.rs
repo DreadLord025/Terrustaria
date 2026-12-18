@@ -2711,6 +2711,12 @@ pub struct Player {
     /// and the day/night Sun/Moon Stones set it, and the one block below adds
     /// the whole stat bundle (`:12988-13003`).
     pub sky_stone_effects: bool,
+    /// `Player.dd2Accessory` (`Player.cs:810`): armed by the four DD2 sentry
+    /// accessories (3810/3809/3812/3811, `ApplyEquipFunctional`
+    /// `:14467-14470`); the `UpdateEquips` post-loop row (`:13090-13094`)
+    /// adds `minionDamage += 0.1f` and `maxTurrets++`. `ResetEffects` clears
+    /// it (`:18585`).
+    pub dd2_accessory: bool,
     /// `Player.endurance` (`Player.cs:1138`): the fraction of incoming damage
     /// the player shrugs off — `Hurt` applies `(int)((1 - endurance) * damage)`
     /// (`:38304`) after the defense reduction. `ResetEffects` zeroes it
@@ -5907,6 +5913,7 @@ impl Player {
             cactus_thorns: false,
             turtle_thorns: false,
             sky_stone_effects: false,
+            dd2_accessory: false,
             endurance: 0.0,
             mana: 20,
             mana_cost: 1.0,
@@ -6654,12 +6661,12 @@ impl Player {
         ok
     }
 
-    /// `PlayerSittingHelper.SitDown` (`GameContent/PlayerSittingHelper.cs:104-142`): the
+    /// `PlayerSittingHelper.SitDown` (`GameContent/PlayerSittingHelper.cs:104-143`): the
     /// snap box is validated (`CanSnapToPosition`, `:110`), a repeat click
-    /// at the same seat stands up (`:119-123`), then the bottom snaps to
-    /// the seat, the facing flips to the seat's, the velocity zeroes and
-    /// the seat offset stores (`:130-137`). The grapple/mount teardown
-    /// stands in for `RemoveAllGrapplingHooks`/`mount.TryDismount`.
+    /// at the same seat stands up (`:120-124`), then `StopVanityActions`
+    /// (`:125`), the grapple teardown (`:126`), `mount.TryDismount`
+    /// (`:127-130`), the bottom snap to the seat, the facing flip to the
+    /// seat's, the velocity zeroes and the seat offset stores (`:131-137`).
     pub fn sit_down(
         &mut self,
         world: &World,
@@ -6685,6 +6692,14 @@ impl Player {
         self.sit_up();
         self.stop_sleeping();
         self.grappling_active = false;
+        // `:127-130` — `if (player.mount.Active) player.mount.TryDismount(player);`.
+        // `TryDismount` gates on `CanDismountWithResult` (the CCed 55/56/61
+        // refusal and the 20x42 shrink probe), so a refused dismount keeps the
+        // mount while the seat snap below still runs (the C# sets `Bottom`
+        // unconditionally after the call).
+        if self.mount.is_active() {
+            let _ = self.try_dismount(world);
+        }
         self.x = seat_x - self.width * 0.5;
         self.y = seat_y - self.height;
         // `:133` — `player.ChangeDir(targetDirection)` (the composite /
@@ -6819,17 +6834,22 @@ impl Player {
     /// `PlayerSleepingHelper.UpdateState` (`GameContent/PlayerSleepingHelper.cs:85-138`).
     /// `item_in_use` is the caller's `player.itemAnimation > 0`; the
     /// `danger_near` gate rides the M2-DEATH-2 stand-in (false — the port
-    /// has no `DangerThatPreventsOtherDangers` members), and the eclipse
-    /// arm (`:55-58`) waits for the hardmode state.
+    /// has no `DangerThatPreventsOtherDangers` members). The eclipse arm
+    /// (`:55-58`) reads the live `World.eclipse` event flag.
     pub fn update_sleeping(&mut self, world: &World, item_in_use: bool, danger_near: bool) {
         if !self.sleeping {
             self.sleep_time = 0;
             return;
         }
         self.sleep_time += 1;
-        // `DoesPlayerHaveReasonToActUpInBed` (`:45-64`): the danger/blood
-        // moon/item checks only reset the fully-asleep counter.
-        if danger_near || (world.blood_moon && !world.day_time) || item_in_use {
+        // `DoesPlayerHaveReasonToActUpInBed` (`:45-64`): the danger / blood
+        // moon / eclipse / item checks only reset the fully-asleep counter.
+        // `:51-54` `bloodMoon && !dayTime`; `:55-58` `eclipse && dayTime`.
+        if danger_near
+            || (world.blood_moon && !world.day_time)
+            || (world.eclipse && world.day_time)
+            || item_in_use
+        {
             self.sleep_time = 0;
         }
         let bx = self.x + self.width * 0.5;
@@ -6843,10 +6863,12 @@ impl Player {
             self.stop_sleeping();
             return;
         };
-        // `:103-106`: the exit mask (`controlUp` rides the port's merged
-        // jump binding; `pulley` is the rope stand-up gate).
+        // `:103-106`: the exit mask (`controlUp` is its own input channel,
+        // `control_up = input.up` and `control_jump = input.jump`; `pulley`
+        // is the rope stand-up gate).
         if self.control_left
             || self.control_right
+            || self.control_up
             || self.control_jump
             || self.control_down
             || self.pulley
@@ -7666,12 +7688,13 @@ impl Player {
 
     /// `PlayerSittingHelper.UpdateSitting` (`GameContent/PlayerSittingHelper.cs:50-87`):
     /// the seat tile re-decodes through `GetSittingTargetInfo` (`:56-61`),
-    /// any control input / the mount / a facing mismatch stands up
-    /// (`:62-65`), and the seat offset refreshes (`:84-85`). The 2-per-tile
-    /// seat stack (`Main.sittingManager`, `:66-69`) and the Skeletron-hat
-    /// bench easter egg (`:74-83`) are the multiplayer/NPC sides — SP no-op /
-    /// not ported. (`controlUp` rides the port's merged jump binding —
-    /// W/ArrowUp feed `control_jump`.)
+    /// any control input (`controlLeft || controlRight || controlUp ||
+    /// controlDown || controlJump || pulley`) / the mount / a facing mismatch
+    /// stands up (`:62-65`), and the seat offset refreshes (`:84-85`). The
+    /// 2-per-tile seat stack (`Main.sittingManager`, `:66-69`) and the
+    /// Skeletron-hat bench easter egg (`:74-83`) are the multiplayer/NPC
+    /// sides — SP no-op / not ported (`control_up` is its own input channel,
+    /// `input.up`, never merged into `control_jump`).
     pub fn update_sitting(&mut self, world: &World) {
         if !self.sitting {
             return;
@@ -7688,10 +7711,14 @@ impl Player {
             self.sit_up();
             return;
         };
+        // `:62` — `controlLeft || controlRight || controlUp || controlDown ||
+        // controlJump || pulley || mount.Active || targetDirection != direction`.
         if self.control_left
             || self.control_right
+            || self.control_up
             || self.control_jump
             || self.control_down
+            || self.pulley
             || self.cart_mounted
             || self.mount.is_active()
             || target_direction != self.facing
@@ -9636,8 +9663,9 @@ impl Player {
     /// Beetle Shell's per-tick bonus — `beetleOffense = true`, the damage-orb
     /// decay (`beetleCounter -= 3 + beetleCountdown/20`, `beetleCountdown++`)
     /// and the 98-100 buff ladder by the counter's tier (400/1600/5200). The
-    /// melee-hit `beetleCounter += num2` feed (`:44111-44115`) is the melee
-    /// lane's (unported here — the counter only decays). W4-f50.
+    /// melee-hit `beetleCounter += num2` feed (`:44543-44547` PvP /
+    /// `:44913-44915` PvE) lives in [`Self::beetle_on_melee_hit`]; its caller
+    /// hookup in the melee lanes is still pending (F083 PARTIAL).
     pub fn apply_set_bonus_beetle_damage(&mut self) {
         let mut num = 0;
         self.beetle_offense = true;
@@ -9681,6 +9709,23 @@ impl Player {
         }
     }
 
+    /// `Player.ApplyNPCOnHitEffects` (`Player.cs:44913-44917`) +
+    /// `Player.ItemCheck_MeleeHitPVP` (`Player.cs:44543-44547`): the Beetle
+    /// Shell's melee-hit feed —
+    /// `if (beetleOffense & flag) { beetleCounter += dmgDone; beetleCountdown = 0; }`.
+    /// `dmg_done` is the `NPC.StrikeNPC` / `Player.Hurt` return value; the
+    /// PvE arm gates on `flag = !npc.immortal` (`:44895-44899`), the PvP arm
+    /// has no flag (`victim_blocked = false`). The player-side feed is ready
+    /// here; the caller hookup in the melee lanes (`world_sim/editing.rs::
+    /// resolve_melee_strike`, out of this file's scope) is still pending
+    /// (F083 PARTIAL).
+    #[allow(dead_code)] // called from tests now; the melee-lane caller is cross-file
+    pub(crate) fn beetle_on_melee_hit(&mut self, dmg_done: i32, victim_blocked: bool) {
+        if self.beetle_offense && !victim_blocked {
+            self.beetle_counter += dmg_done as f32;
+            self.beetle_countdown = 0;
+        }
+    }
 
     /// `Player.UpdateArmorSets_Always_Solar` (`Player.cs:16358-16364`): the
     /// counter zero when the set is not worn. W4-f50.
@@ -10857,10 +10902,13 @@ impl Player {
     /// `(DamageDealt, DamageReceived)` when the NPC's banner stands in the
     /// scene window, `None` otherwise. Reads the per-tick
     /// `npc_banner_buff` snapshot (`Player.SceneMetrics.NPCBannerBuff`,
-    /// `:44197-44199`); the strength is the per-banner `BannerEffect` Classic
-    /// sample — `1.5/0.75` for the default `BannerEffect(1f)`, `1.1/0.9167`
-    /// for the DD2 `Reduced` (0.2) banners (`ItemID.cs:23-31,44,1301-1302`,
-    /// [`tr_core::bestiary::banner_effect_classic`]).
+    /// `:44197-44199`); the C# returns the raw per-banner
+    /// `ItemID.Sets.BannerStrength` effect (`:20628-20637`) which each
+    /// consumer samples with `Main.Difficulty` (`:20584-20587`,
+    /// `:31682-31685`, `:44745-44748`, `Projectile.cs:14834-14837`), so the
+    /// sample here follows `buffs.expert_mode` through
+    /// [`tr_core::bestiary::banner_effect`]: Classic `1.5/0.75` (DD2 `Reduced`
+    /// `1.1/0.9167`), Expert `2.0/0.5` (DD2 `1.2/0.8333`).
     /// W4-g4 P1 (the W4-d22 reconcile fold).
     pub fn banner_buff_for_npc(&self, net_id: i32) -> Option<(f32, f32)> {
         let banner = tr_core::bestiary::npc_to_banner(net_id);
@@ -10871,7 +10919,7 @@ impl Player {
             .get(banner as usize)
             .copied()
             .filter(|b| *b)
-            .map(|_| tr_core::bestiary::banner_effect_classic(banner))
+            .map(|_| tr_core::bestiary::banner_effect(banner, self.buffs.expert_mode))
     }
 
     /// S1-P-i35 — `Player.GetFishingConditions` (`Player.cs:42176-42206`)
@@ -11225,6 +11273,11 @@ impl Player {
             if kind == 4404 {
                 self.can_float_in_water = true;
             }
+            // `GrantArmorBenefits` `:13395-13398` — `if (armorPiece.type ==
+            // 3109 || armorPiece.type == 4008) nightVision = true;`.
+            if matches!(kind, 3109 | 4008) {
+                self.night_vision = true;
+            }
             // The piece's own damage/crit/speed row (`GrantArmorBenefits`'
             // `switch (armorPiece.type)`, `Player.cs:13126-13950`).
             if let Some(piece) = tr_core::armor_sets::armor_stats(kind) {
@@ -11253,6 +11306,15 @@ impl Player {
                 // duplicate; the set half stays in the `set_stats` block below.
                 self.whip_use_time_multiplier *= piece.whip_use_time_mult;
             }
+            // `GrantArmorBenefits`' aggro rows (`Player.cs:13839-13842` Turtle
+            // 1316/1317/1318 +250; `:13856-13863` Beetle 2199/2202 +250 and
+            // 2201 +400; `:13969-13987` Solar Flare 2763/2764/2765 +300).
+            self.aggro += match kind {
+                1316 | 1317 | 1318 | 2199 | 2202 => 250,
+                2201 => 400,
+                2763 | 2764 | 2765 => 300,
+                _ => 0,
+            };
             // S1-P-i35 — `GrantArmorBenefits`' Angler pieces
             // (`Player.cs:13447-13450`): 2367-2369 (the Angler set) and
             // 5591-5593 (the Lava Angler set) each +5 fishing skill.
@@ -11506,24 +11568,34 @@ impl Player {
             // below is unconditional (the C# switch sits outside the gate).
             self.apply_equip_functional(m, kind, world, rng);
         }
-        // `Player.cs:13032-13035`: the ONE chisel fold after the accessory
+        // `Player.cs:13118-13121`: the ONE chisel fold after the accessory
         // loop — both 4056 and 5126 only set the boolean.
         if self.chisel_speed {
             self.pick_speed_bonus += 0.25;
         }
-        // W4-d10 — `UpdateEquips`' vanity loop (`Player.cs:13009-13015`,
-        // slots 13..20): `ApplyEquipVanity`'s counterweight row
-        // (`:14220-14223`): a social 3309-3314 maps to
+        // `Player.cs:13090-13094` — the DD2 accessory post-loop row:
+        // `if (dd2Accessory) { minionDamage += 0.1f; maxTurrets++; }`. The
+        // four DD2 accessories (3810/3809/3812/3811) arm `dd2_accessory` in
+        // `apply_equip_functional` (`:14467-14470`); `ResetEffects` clears it
+        // (`:18585`).
+        if self.dd2_accessory {
+            self.minion_damage += 0.1;
+            self.max_turrets += 1;
+        }
+        // W4-d10 — `UpdateEquips`' vanity loop (`Player.cs:13095-13101`,
+        // slots 13..20): `ApplyEquipVanity(n, GetEffectiveArmor(n))`'s
+        // counterweight row (`:14309-14312`): a social 3309-3314 maps to
         // `vanityCounterWeight = 556 + type - 3309` — the spawn lane's
         // visual override (`Counterweight` `:12402-12405`). Draw-free;
-        // the loop's other rows (info accs / shaders / werewolf) are
-        // unported families. The C# `type >= 3309 && currentItem.type
-        // <= 3314` reads the same field twice — kept as one range test.
+        // the loop's other rows (info accs / shaders ...) are unported
+        // families. The C# `type >= 3309 && currentItem.type <= 3314` reads
+        // the same field twice — kept as one range test. The item read is
+        // `GetEffectiveArmor(n)` (`:5687-5707`), like the C# call site.
         for n in 13..20 {
             if !self.is_item_slot_unlocked_and_usable(n) {
                 continue;
             }
-            let kind = self.equipped[n];
+            let kind = self.get_effective_armor(n).0.kind;
             if (3309..=3314).contains(&kind) {
                 self.vanity_counter_weight = 556 + kind as i32 - 3309;
         }
@@ -11561,32 +11633,35 @@ impl Player {
             self.luck_state.equipment_based_luck_bonus += 0.05; // `:13062-13065`
         }
         // W4-c14 doc-sweep - `UpdateEquips`' vanity-accessory loop
-        // (`Player.cs:13009-13015` -> `ApplyEquipVanity` `:14197` ->
-        // `UpdateBootVisualEffects` `:14323`): the slots 13..20 run the ONE
-        // boot-visual switch (tier + the CancelAllBootRunVisualEffects clears
-        // + the five run flags), exactly like the C# `ApplyEquipVanity` call —
-        // no hide gate on this loop.
+        // (`Player.cs:13095-13101` -> `ApplyEquipVanity` `:14286-14333` ->
+        // `UpdateBootVisualEffects` `:14323` / `Player.cs:37043-37090`): the
+        // slots 13..20 run the ONE boot-visual switch (tier + the
+        // CancelAllBootRunVisualEffects clears + the five run flags), exactly
+        // like the C# `ApplyEquipVanity` call — no hide gate on this loop.
         for n in 13..20 {
             if !self.is_item_slot_unlocked_and_usable(n) {
                 continue;
             }
-            self.update_boot_visual_effects(self.equipped[n]);
+            let kind = self.get_effective_armor(n).0.kind;
+            self.update_boot_visual_effects(kind);
         }
-        // W4-c14 doc-sweep - `Player.cs:13088-13091`: the Red's Leggings 668
+        // W4-c14 doc-sweep - `Player.cs:13165-13177`: the Red's Leggings 668
         // in the leg armour slot (2) OR its vanity slot (12) sets the visual
-        // rocket tier 6 (the bee-costume rocket cue, Item24 cadence 15).
-        // `GetEffectiveArmor` collapses to `equipped[slot]` (no loadouts).
+        // rocket tier 6 (the bee-costume rocket cue, Item24 cadence 15). Both
+        // checks read `GetEffectiveArmor` (`:13174`: `num5 = 2`, `slot2 = 12`).
         // This runs AFTER the accessory loops, so it wins like the C#.
-        if self.equipped[2] == 668 || self.equipped[12] == 668 {
+        if self.get_effective_armor(2).0.kind == 668
+            || self.get_effective_armor(12).0.kind == 668
+        {
             self.vanity_rocket_boots = 6;
         }
         // The luck tail's last flag (W4-e26 supersedes c14's subset note):
         // ONE +0.05 `equipmentBasedLuckBonus` add when `hasLuck_LuckyCoin` —
         // the flag the Lucky Coin family arms (855/3034/3035); two rings
         // still add 0.05 once.
-        // W4-g78 — `UpdateEquips`' vanity loop (`Player.cs:13009-13015` →
-        // `ApplyEquipVanity` `:14286-14330`): the Echo-sight row — a
-        // vanity-worn Echo Monolith (5345, case `:14215-14217`) grants
+        // W4-g78 — `UpdateEquips`' vanity loop (`Player.cs:13095-13101` →
+        // `ApplyEquipVanity` `:14286-14333`): the Echo-sight row — a
+        // vanity-worn Echo Monolith (5345, case `:14304-14306`) grants
         // `CanSeeInvisibleBlocks` — and the wolf-force row
         // (`:14294-14298`, a08-p28-4). No `accessory` gate: the C# calls
         // `ApplyEquipVanity` for every usable slot, and the case matches the
@@ -11595,29 +11670,38 @@ impl Player {
         // `hideVisibleAccessory[itemSlot]` — routing these slots through
         // `apply_equip_functional` would index the length-10 array at 13..19
         // (a panic every tick) and would grant cosmetic wings for flight.
+        // The item read is `GetEffectiveArmor(n)` (`:5687-5707`), like the C#
+        // call site (`:13099`).
         for n in 13..20 {
             if !self.is_item_slot_unlocked_and_usable(n) {
                 continue;
             }
+            let kind = self.get_effective_armor(n).0.kind;
             // `UpdateVisibleAccessory`'s vanity rows (`Player.cs:37134-37144`
             // -> `:37309-37312`): the Jim's Drone Visor 5452's vanity case
             // (`ApplyEquipVanity` `:14301-14303`) and the Yoraiz0r's Spell
             // 3580 eye rank (`itemSlot - 2`, no hide gate on this column).
-            if self.equipped[n] == 5452 {
+            if kind == 5452 {
                 self.remote_vision_for_drone = true;
             }
-            if self.equipped[n] == 3580 {
+            if kind == 3580 {
                 self.yoraiz0r_eye = n as i32 - 2;
             }
-            if self.equipped[n] == 5345 {
+            if kind == 5345 {
                 self.can_see_invisible_blocks = true;
             }
             // a08-p28-4 — `ApplyEquipVanity` `:14294-14298` (the ONLY writer
             // of forceWerewolf): Moon Charm 861 / Celestial Shell 3110 /
             // Wolf Shell 485 force the werewolf look.
-            if matches!(self.equipped[n], 861 | 3110 | 485) {
+            if matches!(kind, 861 | 3110 | 485) {
                 self.hide_wolf = false;
                 self.force_werewolf = true;
+            }
+            // `ApplyEquipVanity` `:14325-14328` — `if (currentItem.voiceSlot
+            // != 0) voiceOverride = currentItem.voiceSlot;` (the same
+            // `voiceSlot` table the functional path reads, `:14475-14478`).
+            if let Some(voice) = Self::voice_slot_of(kind) {
+                self.voice_override = voice;
             }
         }
         // `UpdateEquips`' luck tail (`Player.cs:13066-13069`): ONE +0.05
@@ -11691,10 +11775,10 @@ impl Player {
         self.fairy_boots = false;
         self.hellfire_treads = false;
 
-        }    /// W4-e10 — `Player.ApplyArmorSoundAndDustChanges` (`Player.cs:38167-
-    /// 38186`): the effective armor SLOT ids (vanity 10/11/12 over armor
-    /// 0/1/2), the werewolf look override, then the Necro/Frost set flags.
-    /// `GetEffectiveArmor(k)` collapses to `equipped[k]` (no loadouts).
+        }    /// W4-e10 — `Player.ApplyArmorSoundAndDustChanges` (`Player.cs:38519-
+    /// 38538`): the effective armor SLOT ids (vanity 10/11/12 over armor
+    /// 0/1/2, each through `GetEffectiveArmor` `:5687-5707`), the werewolf
+    /// look override, then the Necro/Frost set flags.
     pub fn apply_armor_sound_and_dust_changes(&mut self) {
         let slot_of = |kind: u16, which: u8| -> i32 {
             crate::registry::get(kind).map_or(-1, |d| match which {
@@ -11703,24 +11787,37 @@ impl Player {
                 _ => i32::from(d.leg_slot),
             })
         };
-        // `:38169-38171` — the vanity slot wins when it carries a piece.
-        let vanity_head = slot_of(self.equipped[10], 0);
-        let vanity_body = slot_of(self.equipped[11], 1);
-        let vanity_legs = slot_of(self.equipped[12], 2);
-        let mut head = if vanity_head >= 0 { vanity_head } else { slot_of(self.equipped[0], 0) };
-        let mut body = if vanity_body >= 0 { vanity_body } else { slot_of(self.equipped[1], 1) };
-        let mut legs = if vanity_legs >= 0 { vanity_legs } else { slot_of(self.equipped[2], 2) };
-        // `:38172-38177` — the werewolf look override.
+        // `:38521-38523` — `GetEffectiveArmor(10/11/12).headSlot/bodySlot/
+        // legSlot >= 0 ? that : GetEffectiveArmor(0/1/2).…`
+        let vanity_head = slot_of(self.get_effective_armor(10).0.kind, 0);
+        let vanity_body = slot_of(self.get_effective_armor(11).0.kind, 1);
+        let vanity_legs = slot_of(self.get_effective_armor(12).0.kind, 2);
+        let mut head = if vanity_head >= 0 {
+            vanity_head
+        } else {
+            slot_of(self.get_effective_armor(0).0.kind, 0)
+        };
+        let mut body = if vanity_body >= 0 {
+            vanity_body
+        } else {
+            slot_of(self.get_effective_armor(1).0.kind, 1)
+        };
+        let mut legs = if vanity_legs >= 0 {
+            vanity_legs
+        } else {
+            slot_of(self.get_effective_armor(2).0.kind, 2)
+        };
+        // `:38524-38529` — the werewolf look override.
         if (self.were_wolf || self.force_werewolf) && !self.hide_wolf {
             legs = 20;
             body = 21;
             head = 38;
         }
-        // `:38178-38181` — the Necro set (head 75|7, body 7, legs 7).
+        // `:38530-38533` — the Necro set (head 75|7, body 7, legs 7).
         if (head == 75 || head == 7) && body == 7 && legs == 7 {
             self.bone_armor = true;
         }
-        // `:38182-38185` — the Frost set (body 27, head 46, legs 26) is an
+        // `:38534-38537` — the Frost set (body 27, head 46, legs 26) is an
         // INDEPENDENT `if`; nesting it in the Necro arm made it unreachable.
         if body == 27 && head == 46 && legs == 26 {
             self.frost_armor = true;
@@ -11782,35 +11879,46 @@ impl Player {
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
+        // `Player.cs:14463-14466` — `if (currentItem.expertOnly &&
+        // !Main.expertMode) return;` (`Main.expertMode` is `buffs.expert_mode`).
+        if crate::registry::get(kind).is_some_and(|d| d.expert_only) && !self.buffs.expert_mode {
+            return;
+        }
+        // `Player.cs:14467-14470` — the four DD2 sentry accessories arm
+        // `dd2Accessory` (consumed by the `UpdateEquips` post-loop row,
+        // `:13090-13094`).
+        if matches!(kind, 3810 | 3809 | 3812 | 3811) {
+            self.dd2_accessory = true;
+        }
         // S1-C-12 wave E — the combat/damage family has ONE grant path:
         // `accessory_combat::apply_combat_accessory` claims its kinds here
         // and the former inline arms (489/490/491/2998/935/897/936/1343/
         // 1301/3015) are deleted from the match below, so nothing grants
         // twice. The family kinds are disjoint from every remaining arm
-        // (the C# rows are independent per-type `if`s, `Player.cs:14368-
-        // 15450`), so claiming them before the match is order-identical.
+        // (the C# rows are independent per-type `if`s, `Player.cs:14461-
+        // 16080`), so claiming them before the match is order-identical.
         if crate::accessory_combat::apply_combat_accessory(kind, self) {
             return;
         }
-        // W4-e10 — the `!hideVisibleAccessory[itemSlot]` head (`:14378-
-        // 14390`): the boot LOOK tier (`UpdateBootVisualEffects`), the voice
-        // override (`:14382-14385`) and the wolf-force pair (`:14205-14208`,
+        // W4-e10 — the `!hideVisibleAccessory[itemSlot]` head (`:14471-
+        // 14483`): the boot LOOK tier (`UpdateBootVisualEffects`), the voice
+        // override (`:14475-14478`) and the wolf-force pair (`:14294-14298`,
         // the `ApplyEquipVanity` head the functional path mirrors).
         if !self.hide_visible_accessory[item_slot] {
             self.update_boot_visual_effects(kind);
             if let Some(voice) = Self::voice_slot_of(kind) {
                 self.voice_override = voice;
             }
-            // The wolf-force pair (`:14205-14208`) is `ApplyEquipVanity`, not
+            // The wolf-force pair (`:14294-14298`) is `ApplyEquipVanity`, not
             // the functional path — granted by the 13..19 loop below
             // (a08-p28-4).
         }
-        // `ApplyEquipFunctional`'s mana stat switch (`Player.cs:14922-14935`,
+        // `ApplyEquipFunctional`'s mana stat switch (`Player.cs:15015-15035`,
         // a `switch` INDEPENDENT of the per-type `if` chain the match below
         // ports — both run per slot): the Band of Starpower 111 and the
         // cuffs 1595/2221 add +40 `statManaMax2`; the Mana Regeneration Band
         // 982, the Restoration Shield 6188 and the Mystic Arts Sash 6189 add
-        // +40 AND `manaRegenBonus += 60` (`:14933`).
+        // +40 AND `manaRegenBonus += 60` (`:15031-15032`).
         match kind {
             111 | 1595 | 2221 => self.mana_max += 40,
             982 | 6188 | 6189 => {
@@ -11828,9 +11936,9 @@ impl Player {
             self.yoraiz0r_eye = item_slot as i32 - 2;
         }
         match kind {
-            // S1-P-i29 — the Ancient Chisel (`Player.cs:14396-14398`): sets
+            // S1-P-i29 — the Ancient Chisel (`Player.cs:14489-14491`): sets
             // `chiselSpeed`; `UpdateEquips` folds the single `pickSpeed
-            // -= 0.25f` once after the accessory loop (`:13032-13035`).
+            // -= 0.25f` once after the accessory loop (`:13118-13121`).
             4056 => self.chisel_speed = true,
             // `:14486-14488` — the Dead Cells Ram Rune 5465 grants the
             // down-dash only as an EQUIPPED accessory (`case 5465:
@@ -11848,8 +11956,8 @@ impl Player {
             // `:15560-15563` — the Jim's Drone Visor 5452 sets
             // `remoteVisionForDrone` (also the vanity case `:14301-14303`).
             5452 => self.remote_vision_for_drone = true,
-            // W4-g15 lane 5 — the Treasure Magnet 5010 (`Player.cs:14551-
-            // 14553`): the bare `treasureMagnet` flag, the +150 grab-range
+            // W4-g15 lane 5 — the Treasure Magnet 5010 (`Player.cs:14644-14646`):
+            // the bare `treasureMagnet` flag, the +150 grab-range
             // add (`GetItemGrabRange` `:35149-35152`).
             5010 => self.treasure_magnet = true,
             // The Hand Of Creation 5126: the chisel flag PLUS the
@@ -11872,12 +11980,12 @@ impl Player {
                 self.portable_stool_visual_y_offset = 26;
                 self.portable_stool_map_y_offset = 26;
             }
-            // W4-g78 — `ApplyEquipFunctional` case 4409 (`Player.cs:14548-
-            // 14550`): the Spectre Goggles grant `CanSeeInvisibleBlocks`
+            // W4-g78 — `ApplyEquipFunctional` case 4409 (`Player.cs:14641-
+            // 14643`): the Spectre Goggles grant `CanSeeInvisibleBlocks`
             // (the Echo-sight half of `Main.ShouldShowInvisibleBlocksAndWalls`,
             // `Main.cs:58027`). `ResetEffects` clears it (`:18742`).
             4409 => self.can_see_invisible_blocks = true,
-            // `Player.cs:15424-15427` — the Toolbelt (407): `blockRange++`.
+            // `Player.cs:15525-15527` — the Toolbelt (407): `blockRange++`.
             // The equipped accessory raises the placement/tool reach the
             // paint tools and the tile/wall routes read (W4-g79).
             407 => self.block_range += 1,
@@ -12260,10 +12368,10 @@ impl Player {
             }
             // The damage/crit accessories OUTSIDE the combat family
             // (`ApplyEquipFunctional`): the Sniper Scope's +10 ranged
-            // crit/+10% ranged damage (1858, `Player.cs:14907-14911`),
+            // crit/+10% ranged damage (1858, `Player.cs:15000-15004`),
             // the Celestial Emblem's +15% magic + `manaMagnet` (2220,
-            // `:14944-14948`, S1-P-i52), the minion
-            // emblems +15%/+10% (1167/1864/1845, `:15315-15330` — their
+            // `:15044-15048`, S1-P-i52), the minion
+            // emblems +15%/+10% (1167/1864/1845, `:15416-15431` — their
             // `minionKB += 2f` halves have no live consumer yet, the
             // `maxMinions++` budget rides `grant_summon_caps`) and the
             // Empress Brooch's +7.5% move (4989). The class emblems
@@ -12305,10 +12413,10 @@ impl Player {
             }
             2220 => {
                 self.magic_damage += 0.15;
-                // `:14946`: the Celestial Emblem's `manaMagnet` (S1-P-i52).
+                // `:15046`: the Celestial Emblem's `manaMagnet` (S1-P-i52).
                 self.mana_magnet = true;
             }
-            // The Celestial Magnet 2219 (`Player.cs:14940-14943`): the bare
+            // The Celestial Magnet 2219 (`Player.cs:15040-15043`): the bare
             // `manaMagnet` flag (S1-P-i52).
             2219 => self.mana_magnet = true,
             1167 => self.minion_damage += 0.15,
@@ -13915,6 +14023,9 @@ impl Player {
         // `Player.cs:18581` — `accTimerCrit = false`; the CHARGE persists
         // (the C# never clears `accTimerCritCharge` in `ResetEffects`).
         self.acc_timer_crit = false;
+        // `Player.cs:18585` — `dd2Accessory = false`; the DD2 accessory rows
+        // in `apply_equip_functional` re-arm it per tick.
+        self.dd2_accessory = false;
         self.crimson_regen = false;
         // W4-d6 residual — `ResetEffects`' Spectre pair (`Player.cs:18723-
         // 18724`): the `armor_sets.rs` seam re-grants them per tick.
@@ -41088,6 +41199,325 @@ mod tests {
             "the invalid spawn area queues Spawn_ForceClearArea"
         );
         assert_eq!(q.y, 40.0 * TILE_PX - HEIGHT, "the blocked scan keeps the raw cell");
+    }
+
+    // ---- AUDIT 3 F083: player.rs MED clusters -------------------------------
+
+    /// audit3 c1244 — `PlayerSittingHelper.SitDown` (`GameContent/PlayerSittingHelper.cs:127-130`):
+    /// `if (player.mount.Active) player.mount.TryDismount(player);` runs after
+    /// the vanity/grapple teardown and before the seat snap.
+    #[test]
+    fn audit3_f083_sit_down_dismounts_a_live_mount() {
+        let mut w = sit_world();
+        let i = w.index(10, 19);
+        w.tiles[i] = Tile {
+            kind: 15,
+            frame_y: 18,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(10, false), "the mount equips");
+        assert!(p.mount.is_active());
+        // Bottom exactly on the seat so `CanSnapToPosition` sees zero offset.
+        p.x = 162.0 - p.width * 0.5;
+        p.y = 320.0 - p.height;
+        p.sit_down(&w, 162.0, 320.0, -1, (0.0, 0.0));
+        assert!(!p.mount.is_active(), "SitDown dismounts the live mount (:127-130)");
+        assert!(p.sitting, "the seat snap still runs after the dismount");
+        assert_eq!(p.y, 320.0 - p.height, "Bottom snaps to the seat (:131)");
+    }
+
+    /// audit3 c1245 — `PlayerSleepingHelper.DoesPlayerHaveReasonToActUpInBed`
+    /// (`GameContent/PlayerSleepingHelper.cs:55-58`): `if (Main.eclipse &&
+    /// Main.dayTime) return true;` resets `timeSleeping` (`:93-96`).
+    #[test]
+    fn audit3_f083_sleeping_resets_on_a_daytime_eclipse() {
+        let mut w = sit_world();
+        let bed = w.index(10, 19);
+        w.tiles[bed] = Tile {
+            kind: 79,
+            frame_y: 18,
+            ..Default::default()
+        };
+        w.tiles[bed].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 158.0;
+        p.y = 278.0;
+        p.sleep_down(&w, 168.0, 320.0, -1, 0);
+        assert!(p.sleeping);
+        w.day_time = true;
+        w.eclipse = false;
+        p.update_sleeping(&w, false, false);
+        assert_eq!(p.sleep_time, 1, "quiet tick climbs");
+        w.eclipse = true;
+        p.update_sleeping(&w, false, false);
+        assert_eq!(p.sleep_time, 0, "eclipse && dayTime resets (:55-58)");
+        assert!(p.sleeping, "the eclipse only resets the counter");
+        // Night-time eclipse does not match `Main.eclipse && Main.dayTime`.
+        w.day_time = false;
+        p.update_sleeping(&w, false, false);
+        assert_eq!(p.sleep_time, 1, "night eclipse leaves the counter alone");
+    }
+
+    /// audit3 c1246 — `PlayerSleepingHelper.UpdateState`
+    /// (`GameContent/PlayerSleepingHelper.cs:103-106`): `controlUp` is its own
+    /// channel in the wake mask (not merged into `controlJump`).
+    #[test]
+    fn audit3_f083_sleeping_wakes_on_control_up() {
+        let mut w = sit_world();
+        let bed = w.index(10, 19);
+        w.tiles[bed] = Tile {
+            kind: 79,
+            frame_y: 18,
+            ..Default::default()
+        };
+        w.tiles[bed].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 158.0;
+        p.y = 278.0;
+        p.sleep_down(&w, 168.0, 320.0, -1, 0);
+        assert!(p.sleeping);
+        p.control_up = true;
+        p.update_sleeping(&w, false, false);
+        assert!(!p.sleeping, "controlUp wakes the sleeper (:103)");
+        assert_eq!(p.sleep_time, 0);
+    }
+
+    /// audit3 c1249 — `PlayerSittingHelper.UpdateSitting`
+    /// (`GameContent/PlayerSittingHelper.cs:62-65`): the exit mask includes
+    /// both `controlUp` and `pulley`.
+    #[test]
+    fn audit3_f083_sitting_exits_on_control_up_and_pulley() {
+        let mut w = sit_world();
+        let i = w.index(10, 19);
+        w.tiles[i] = Tile {
+            kind: 15,
+            frame_y: 18,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = Player::spawn(&w);
+        p.x = 152.0;
+        p.y = 278.0;
+        p.sit_down(&w, 162.0, 320.0, -1, (0.0, 0.0));
+        assert!(p.sitting);
+        p.control_up = true;
+        p.update_sitting(&w);
+        assert!(!p.sitting, "controlUp stands the sitter up (:62)");
+        p.control_up = false;
+        p.sit_down(&w, 162.0, 320.0, -1, (0.0, 0.0));
+        assert!(p.sitting);
+        p.pulley = true;
+        p.update_sitting(&w);
+        assert!(!p.sitting, "pulley stands the sitter up (:62)");
+    }
+
+    /// audit3 c1259 — the Beetle Shell melee-hit feed:
+    /// `if (beetleOffense & flag) { beetleCounter += dmgDone; beetleCountdown = 0; }`
+    /// (`Player.cs:44543-44547` PvP, `:44913-44917` PvE with `flag = !npc.immortal`).
+    #[test]
+    fn audit3_f083_beetle_shell_feeds_the_counter_on_melee_hit() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.beetle_offense = true;
+        p.beetle_counter = 10.0;
+        p.beetle_countdown = 7;
+        p.beetle_on_melee_hit(100, false);
+        assert_eq!(p.beetle_counter, 110.0, "beetleCounter += dmgDone");
+        assert_eq!(p.beetle_countdown, 0, "beetleCountdown = 0");
+        // A blocked victim (`flag == false`, e.g. immortal NPC) does not feed.
+        p.beetle_counter = 110.0;
+        p.beetle_countdown = 3;
+        p.beetle_on_melee_hit(50, true);
+        assert_eq!(p.beetle_counter, 110.0, "flag false skips the feed");
+        assert_eq!(p.beetle_countdown, 3);
+        // Without the Shell set armed nothing feeds.
+        let mut q = Player::spawn(&w);
+        q.beetle_on_melee_hit(50, false);
+        assert_eq!(q.beetle_counter, 0.0, "beetleOffense gate");
+    }
+
+    /// audit3 c1264 — `Player.GetBannerBuffEffect` (`Player.cs:20628-20637`)
+    /// returns the raw `BannerStrength` effect, sampled at `Main.Difficulty` by
+    /// the consumers (`:20584-20586`, `:44745-44748`): Classic 1.5/0.75
+    /// (DD2 1.1/0.9167), Expert 2.0/0.5 (DD2 1.2/0.8333).
+    #[test]
+    fn audit3_f083_banner_buff_for_npc_samples_the_players_difficulty() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        // npc 1 -> banner 69 (normal, item 1683); npc 3 -> banner 257 (DD2,
+        // item 3837, Reduced 0.2).
+        p.npc_banner_buff[69] = true;
+        p.npc_banner_buff[257] = true;
+        p.buffs.expert_mode = false;
+        let (d, r) = p.banner_buff_for_npc(1).expect("normal banner");
+        assert!((d - 1.5).abs() < 1e-6 && (r - 0.75).abs() < 1e-6, "classic 1.5/0.75");
+        let (dd, dr) = p.banner_buff_for_npc(3).expect("DD2 banner");
+        assert!(
+            (dd - 1.1).abs() < 1e-6 && (dr - 0.916_666_7).abs() < 1e-5,
+            "classic DD2 1.1/0.9167"
+        );
+        p.buffs.expert_mode = true;
+        let (d2, r2) = p.banner_buff_for_npc(1).expect("normal banner expert");
+        assert!((d2 - 2.0).abs() < 1e-6 && (r2 - 0.5).abs() < 1e-6, "expert 2.0/0.5");
+        let (dd2, dr2) = p.banner_buff_for_npc(3).expect("DD2 banner expert");
+        assert!(
+            (dd2 - 1.2).abs() < 1e-6 && (dr2 - 0.833_333_3).abs() < 1e-5,
+            "expert DD2 1.2/0.8333"
+        );
+        // A banner the player does not have stays None (`:20631`).
+        assert!(p.banner_buff_for_npc(2).is_none());
+    }
+
+    /// audit3 c1268 / c1269 — `GrantArmorBenefits`' aggro rows
+    /// (`Player.cs:13839-13842` Turtle, `:13856-13863` Beetle, `:13969-13987`
+    /// Solar Flare) and the `nightVision` row (`:13395-13398`: 3109/4008).
+    #[test]
+    fn audit3_f083_armor_aggro_rows_and_night_vision_helmets() {
+        let w = ground_world();
+        // Turtle 1316/1317/1318 each +250.
+        let mut p = Player::spawn(&w);
+        p.equipped[0] = 1316;
+        p.equipped[1] = 1317;
+        p.equipped[2] = 1318;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.aggro, 750, "Turtle 1316/1317/1318 +250 each");
+        // Beetle 2199/2202 +250, 2201 +400.
+        let mut b = Player::spawn(&w);
+        b.equipped[0] = 2199;
+        b.equipped[1] = 2201;
+        b.equipped[2] = 2202;
+        b.update(&w, PlayerInput::default());
+        assert_eq!(b.aggro, 900, "Beetle 250 + 400 + 250");
+        // Solar Flare 2763/2764/2765 each +300.
+        let mut s = Player::spawn(&w);
+        s.equipped[0] = 2763;
+        s.equipped[1] = 2764;
+        s.equipped[2] = 2765;
+        s.update(&w, PlayerInput::default());
+        assert_eq!(s.aggro, 900, "Solar Flare +300 each");
+        // nightVision: 3109 and 4008 (`:13395-13398`); ResetEffects clears it.
+        for kind in [3109u16, 4008] {
+            let mut n = Player::spawn(&w);
+            n.equipped[0] = kind;
+            n.update(&w, PlayerInput::default());
+            assert!(n.night_vision, "kind {kind} grants nightVision");
+            n.equipped[0] = 0;
+            n.update(&w, PlayerInput::default());
+            assert!(!n.night_vision, "ResetEffects clears nightVision");
+        }
+    }
+
+    /// audit3 c1273 / c1274 — `UpdateEquips`' vanity loop
+    /// (`Player.cs:13095-13101`) calls `ApplyEquipVanity(n, GetEffectiveArmor(n))`,
+    /// so the counterweight (`:14309-14312`), Echo Monolith (`:14304-14306`),
+    /// drone visor (`:14301-14303`), `voiceOverride` (`:14325-14328`),
+    /// Yoraiz0r eye (`:37134-37144`) and the Red's Leggings 668 row (`:13174`)
+    /// all read the shared loadout item, not the air live slot.
+    #[test]
+    fn audit3_f083_vanity_loops_read_shared_effective_armor() {
+        let w = ground_world();
+        let slot = |kind: u16| ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: 1,
+            prefix: 0,
+        };
+        let mut p = Player::spawn(&w);
+        p.loadouts[0].armor[12] = slot(668); // Red's Leggings (vanity legs)
+        p.loadouts[0].set_shared(12, true);
+        p.loadouts[0].armor[13] = slot(5452); // drone visor
+        p.loadouts[0].set_shared(13, true);
+        p.loadouts[0].armor[14] = slot(5345); // Echo Monolith
+        p.loadouts[0].set_shared(14, true);
+        p.loadouts[0].armor[15] = slot(3310); // Blue Counterweight
+        p.loadouts[0].set_shared(15, true);
+        p.loadouts[0].armor[16] = slot(5484); // Cowbell -> voiceSlot 5
+        p.loadouts[0].set_shared(16, true);
+        p.loadouts[0].armor[17] = slot(3580); // Yoraiz0r's Spell -> eye n-2
+        p.loadouts[0].set_shared(17, true);
+        // The live `equipped` cache stays air: every grant must come from
+        // GetEffectiveArmor's shared-loadout arm (`:5687-5707`).
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.vanity_rocket_boots, 6, "shared vanity 668 (:13174)");
+        assert!(p.remote_vision_for_drone, "shared vanity 5452");
+        assert!(p.can_see_invisible_blocks, "shared vanity 5345");
+        assert_eq!(p.vanity_counter_weight, 557, "shared vanity 3310");
+        assert_eq!(p.voice_override, 5, "shared vanity Cowbell voiceSlot");
+        assert_eq!(p.yoraiz0r_eye, 15, "shared vanity 3580 eye rank 17-2");
+        // Unshare: the next tick's ResetEffects + loops drop every grant.
+        for n in 12..=17 {
+            p.loadouts[0].set_shared(n, false);
+        }
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.vanity_rocket_boots, 0);
+        assert!(!p.remote_vision_for_drone);
+        assert!(!p.can_see_invisible_blocks);
+        assert_eq!(p.vanity_counter_weight, 0);
+        assert_eq!(p.voice_override, 0);
+        assert_eq!(p.yoraiz0r_eye, 0);
+    }
+
+    /// audit3 c1275 — `ApplyArmorSoundAndDustChanges` (`Player.cs:38519-38538`)
+    /// reads vanity 10/11/12 and armor 0/1/2 through `GetEffectiveArmor`.
+    #[test]
+    fn audit3_f083_armor_sound_dust_reads_shared_effective_armor() {
+        let w = ground_world();
+        let slot = |kind: u16| ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: 1,
+            prefix: 0,
+        };
+        // Frost (684/685/686: head 46 / body 27 / legs 26) shared in armor 0..2.
+        let mut p = Player::spawn(&w);
+        p.loadouts[0].armor[0] = slot(684);
+        p.loadouts[0].set_shared(0, true);
+        p.loadouts[0].armor[1] = slot(685);
+        p.loadouts[0].set_shared(1, true);
+        p.loadouts[0].armor[2] = slot(686);
+        p.loadouts[0].set_shared(2, true);
+        p.update(&w, PlayerInput::default());
+        assert!(p.frost_armor, "shared Frost set arms frostArmor (:38534-38537)");
+        assert!(!p.bone_armor);
+        // Necro (151/152/153: 7/7/7) shared in vanity 10..12; vanity wins.
+        let mut q = Player::spawn(&w);
+        q.loadouts[0].armor[10] = slot(151);
+        q.loadouts[0].set_shared(10, true);
+        q.loadouts[0].armor[11] = slot(152);
+        q.loadouts[0].set_shared(11, true);
+        q.loadouts[0].armor[12] = slot(153);
+        q.loadouts[0].set_shared(12, true);
+        q.update(&w, PlayerInput::default());
+        assert!(q.bone_armor, "shared vanity Necro arms boneArmor (:38530-38533)");
+        assert!(!q.frost_armor);
+    }
+
+    /// audit3 c1276 — the four DD2 sentry accessories arm `dd2Accessory`
+    /// (`Player.cs:14467-14470`); the `UpdateEquips` post-loop row
+    /// (`:13090-13094`) adds `minionDamage += 0.1f` and `maxTurrets++`;
+    /// `ResetEffects` clears it (`:18585`).
+    #[test]
+    fn audit3_f083_dd2_accessories_add_minion_damage_and_a_turret() {
+        let w = ground_world();
+        let base = player_with_accessory(0);
+        for kind in [3810u16, 3809, 3812, 3811] {
+            let p = player_with_accessory(kind);
+            assert!(
+                (p.minion_damage - (base.minion_damage + 0.1)).abs() < 1e-6,
+                "kind {kind}: minionDamage += 0.1f"
+            );
+            assert_eq!(p.max_turrets, base.max_turrets + 1, "kind {kind}: maxTurrets++");
+            assert!(p.dd2_accessory, "kind {kind} arms dd2Accessory");
+        }
+        // Unequipped: ResetEffects clears the flag and the post-loop row.
+        let mut q = player_with_accessory(3810);
+        q.equipped[3] = 0;
+        q.update(&w, PlayerInput::default());
+        assert!(!q.dd2_accessory);
+        assert!((q.minion_damage - base.minion_damage).abs() < 1e-6);
+        assert_eq!(q.max_turrets, base.max_turrets);
     }
 }
 
