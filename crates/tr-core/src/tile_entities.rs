@@ -77,6 +77,13 @@ impl TeItem {
         let kind = net_defaults_kind(r.i16()?);
         let prefix = r.u8()?;
         let stack = r.i16()? as u16;
+        // `ReadExtraData` runs `item.Prefix(prefix)` on the item after
+        // `item.netDefaults(type)` (`TEItemFrame.cs:50-51`): `Prefix(0)`
+        // returns false at once and a type-0 item has no rollable prefixes
+        // (`CanHavePrefixes` → `GetRollablePrefixes() == null`,
+        // `Item.cs:487-490`, `:1096-1132`), so a type clamped to air keeps
+        // the `ResetStats` prefix 0 instead of the wire byte.
+        let prefix = if kind == 0 { 0 } else { prefix };
         Some(Self {
             kind,
             prefix,
@@ -93,7 +100,11 @@ impl TeItem {
 /// `TEDisplayDoll.cs:243/255/266/274`). The C# switch is NOT linear: `-1..=-18`
 /// map 3521..3504, `-19..=-24` map 3764..3769, `-25..=-48` map 3503..3480. An
 /// id below `-48` matches no case, so the item stays at its default (type 0).
+/// A non-negative id goes through `SetDefaults(type)`: an id at or past
+/// `ItemID.Count` (`6196`, `ItemID.cs:13936`) is forced to air (`type = 0`,
+/// `Item.cs:40861-40864`), the same clamped 0.
 fn net_defaults_kind(kind: i16) -> u16 {
+    const ITEM_ID_COUNT: u16 = 6196; // `ItemID.Count` (`ItemID.cs:13936`)
     const NEGATIVE: [u16; 48] = [
         // -1 .. -18
         3521, 3520, 3519, 3518, 3517, 3516, 3515, 3514, 3513, 3512, 3511, 3510, 3509, 3508, 3507,
@@ -109,6 +120,8 @@ fn net_defaults_kind(kind: i16) -> u16 {
         } else {
             0
         }
+    } else if (kind as u16) >= ITEM_ID_COUNT {
+        0
     } else {
         kind as u16
     }
@@ -841,7 +854,11 @@ impl TileEntities {
             // (`TELogicSensor.cs:46-49`, `:277-281`): `TileEntity.Place` runs
             // `OnPlaced` after the insert (`TileEntity.cs:105-106`), so the
             // placed sensor's check type and initial `On` come from the anchor
-            // tile's `frameY / 18`, not the ctor's `None`.
+            // tile's `frameY / 18`, not the ctor's `None`. `place` only holds
+            // `&World`, so it derives `On` with no player boxes and cannot
+            // write the LED/tile frames; `figure_check_state` is the
+            // `OnPlaced`-complete half for a placement path that owns the
+            // whole `&mut World`.
             TeKind::LogicSensor => {
                 let (x32, y32) = (x as i32, y as i32);
                 let check = world
@@ -918,11 +935,16 @@ impl TileEntities {
     /// lifted for the W4-g51 TE apply arms.
     pub fn add_net(&mut self, entity: TileEntity) -> bool {
         let id = entity.id;
-        // One ceiling for both books: the save loader drops a record past
-        // [`MAX_TILE_ENTITIES`] the same way `read_all` does, so an id that
-        // the wire accepts cannot trip the loader (`add_net` was once looser
-        // at `1_000_000`, inside that ceiling).
-        if id as usize >= MAX_TILE_ENTITIES {
+        // The C# keys `ByID` on the id in a dictionary (`TileEntity.cs:21`)
+        // and stores any id in O(1); the port's `by_id` is a vector indexed
+        // by id, so a forced id pads the book up to its slot. The save
+        // ceiling [`MAX_TILE_ENTITIES`] is far too generous for a remote
+        // id: one `86` packet with id 1_048_575 would synthesize ~1M
+        // tombstones (≈170 MB). Network ids stay under the tighter
+        // [`MAX_NET_TILE_ENTITY_ID`], which also keeps `add_net` inside the
+        // save loader's ceiling (`read_all` keeps the wider bound for the
+        // port's own saves).
+        if id as usize >= MAX_NET_TILE_ENTITY_ID {
             return false;
         }
         while self.by_id.len() <= id as usize {
@@ -1122,13 +1144,24 @@ impl TileEntities {
 /// The ceiling on the books' slots — a guard so a corrupt id band cannot make
 /// [`TileEntities::read_all`] synthesize slots without end (the C# keys
 /// `ByID` by id in a dictionary and needs no such bound; the port's `by_id`
-/// is a vector indexed by id). Shared with [`TileEntities::add_net`], so the
-/// `86` wire and the save loader agree on the bound.
+/// is a vector indexed by id).
 /// `MaxEntitiesPerChunk = 1000`
 /// (`TileEntity.cs:14`) is the vanilla per-chunk hint — the largest vanilla
 /// world (8400x2400 = 525 chunks) tops out near 525k ids, so this sits above
 /// any real world's entity count.
 const MAX_TILE_ENTITIES: usize = 1 << 20;
+
+/// The `86` sharing / `10` trailer forced-id ceiling for
+/// [`TileEntities::add_net`]. The wire is remote input and the port's
+/// `by_id` is a dense vector indexed by id, so one packet with an id near
+/// [`MAX_TILE_ENTITIES`] would pad ~1M tombstones (≈170 MB). A server's
+/// `AssignNewID` counter (`TileEntity.cs:39-42`) starts from the loaded
+/// book's count (a `.wld` load reassigns ids sequentially,
+/// `WorldFile.cs:3323-3324`) and grows only with placements; 65 536 slots
+/// (≈11 MB worst case) sits far above any real world's book while bounding
+/// a single packet's padding. `read_all` keeps the wider
+/// [`MAX_TILE_ENTITIES`] bound for the port's own `.trwld` saves.
+const MAX_NET_TILE_ENTITY_ID: usize = 1 << 16;
 
 /// The cleared `ByID` slot an id with no live entity leaves behind — the shape
 /// [`TileEntities::remove_at`] leaves: the id stays reserved, the payload is
@@ -1363,9 +1396,10 @@ pub fn update_logic_sensors(
         out
     };
     for (x, y, check, on, counted, id) in entities {
-        // `TELogicSensor.Update`'s switch has no `None` arm (`:109-132`): a
-        // `None` sensor does nothing.
-        if check == SENSOR_NONE {
+        // `TELogicSensor.Update`'s switch has no arm for `None` nor for an
+        // unknown save byte (`:109-132`, the switch has no `default`): a
+        // sensor whose check is not one of Day..Liquid does nothing.
+        if check > SENSOR_LIQUID {
             continue;
         }
         let mut counted = counted;
@@ -1437,19 +1471,19 @@ pub fn update_logic_sensors(
             trips.push(((x, y), check == SENSOR_PLAYER_ABOVE));
         }
     }
-    // `UpdateEndInternal` (`:96-103`): the `Kill`s collected during the scan
-    // are removed after it.
-    for id in doomed {
-        world.tile_entities.remove_by_id(id);
-    }
-    // `UpdateEndInternal` (`:135-152`): the trips fire after the scan; the
-    // PlayerAbove trips block the teleporter iteration for their hit.
+    // `UpdateEndInternal` (`:82-104`): the trips fire first (`:85-95`, the
+    // PlayerAbove trips setting `blockPlayerTeleportationForOneIteration`
+    // for their hit), then the `Kill`s collected during the scan are
+    // removed (`:96-103`).
     for ((tx, ty), player_above) in trips {
         if player_above {
             wiring.set_block_player_teleportation(true);
         }
         wiring.hit_switch(world, tx as i32, ty as i32);
         wiring.set_block_player_teleportation(false);
+    }
+    for id in doomed {
+        world.tile_entities.remove_by_id(id);
     }
 }
 
@@ -1488,6 +1522,50 @@ pub fn figure_sensor_state(
         counted: 0,
     };
     state
+}
+
+/// `TELogicSensor.OnPlaced` → `FigureCheckState` → `FigureCheckType` +
+/// `GetFrame` (`TELogicSensor.cs:46-49`, `:277-313`) over the world: the
+/// check type rides the anchor tile's `frameY / 18` (0..=6 → Day..Liquid,
+/// else `None`), the initial `On` comes from `FigureCheckType`'s `GetState`
+/// with the live player boxes (every liquid kind starts `false`;
+/// `PlayerAbove` reads the boxes; `None` is `false`), `GetFrame` writes the
+/// LED `frameX = On ? 18 : 0` and the check's `frameY` row (default 0), and
+/// the sensor entity stores the same state. `TileEntities::place` only holds
+/// `&World`, so the placement paths that own a `&mut World` call this after
+/// the insert to be `OnPlaced`-complete.
+pub fn figure_check_state(
+    world: &mut World,
+    x: i16,
+    y: i16,
+    player_boxes: &[(i32, i32, i32, i32)],
+    day_time: bool,
+) -> bool {
+    let Some(t) = world.tile(x as i32, y as i32) else {
+        return false;
+    };
+    let check = sensor_check_from_frame(t.frame_y);
+    let on = figure_check_state_on(x as i32, y as i32, check, player_boxes, day_time);
+    // `GetFrame` (`:283-313`): `frameX = On ? 18 : 0`, `frameY` is the
+    // check's row (`default: 0` for `None`).
+    if let Some(t) = world.tile_mut(x as i32, y as i32) {
+        t.frame_x = if on { 18 } else { 0 };
+        t.frame_y = if check == SENSOR_NONE {
+            0
+        } else {
+            check as i16 * 18
+        };
+    }
+    if let Some(e) = world.tile_entities.get_at_mut(x, y) {
+        if e.kind == TeKind::LogicSensor {
+            e.data = TeData::Logic {
+                check,
+                on,
+                counted: 0,
+            };
+        }
+    }
+    on
 }
 
 /// `TETrainingDummy.Update` (`TETrainingDummy.cs:43-75`): the tied NPC is
@@ -1789,6 +1867,39 @@ mod tests {
         assert!(book.remove_by_id(5).is_none());
     }
 
+    /// One `86` packet must not pad the dense book up to the save ceiling:
+    /// `add_net` refuses an id at or past [`MAX_NET_TILE_ENTITY_ID`] without
+    /// touching either book (the C# dictionary would store it in O(1),
+    /// `TileEntity.cs:82`).
+    #[test]
+    fn add_net_refuses_an_id_past_the_network_ceiling() {
+        let mut book = TileEntities::default();
+        let huge = TileEntity {
+            id: MAX_NET_TILE_ENTITY_ID as u32,
+            x: 10,
+            y: 10,
+            kind: TeKind::ItemFrame,
+            data: TeData::Item(None),
+        };
+        assert!(!book.add_net(huge));
+        assert_eq!(book.next_id(), 0);
+        assert_eq!(book.live_entities().count(), 0);
+        assert!(book.get_by_id(MAX_NET_TILE_ENTITY_ID as u32).is_none());
+        // A normal forced id still lands and pads only its small gap.
+        let ok = TileEntity {
+            id: 3,
+            x: 10,
+            y: 10,
+            kind: TeKind::ItemFrame,
+            data: TeData::Item(None),
+        };
+        assert!(book.add_net(ok));
+        assert_eq!(book.get_at(10, 10).map(|e| e.id), Some(3));
+        assert_eq!(book.next_id(), 4);
+        // The save loader keeps its own wider ceiling.
+        assert!(MAX_NET_TILE_ENTITY_ID < MAX_TILE_ENTITIES);
+    }
+
     #[test]
     fn item_frame_validity_checks_the_frames() {
         let mut w = world_with_frame();
@@ -2011,6 +2122,64 @@ mod tests {
         let mut w = Writer::new();
         hat_rack_write(&items, &[None, None], &mut w);
         assert_eq!(w.into_inner(), [0u8], "no bit, no triple");
+    }
+
+    #[test]
+    fn an_item_type_past_item_id_count_clamps_to_air() {
+        // `TEItemFrame.ReadExtraData` → `item.netDefaults(type)` →
+        // `SetDefaults` (`Item.cs:40853-40878`): `type >= ItemID.Count`
+        // (`6196`, `ItemID.cs:13936`) is forced to `type = 0`; the wire
+        // `item.Prefix(prefix)` then leaves the prefix 0 on a type-0 item
+        // (`CanHavePrefixes` → `GetRollablePrefixes() == null`,
+        // `Item.cs:487-490`, `:1096-1132`), and the wire stack is assigned
+        // afterwards (`TEItemFrame.cs:52`).
+        let mut w = Writer::new();
+        w.i16(6196);
+        w.u8(42);
+        w.i16(5);
+        let item = TeItem::read(&mut Reader::new(&w.into_inner())).expect("triple");
+        assert_eq!(
+            item,
+            TeItem {
+                kind: 0,
+                prefix: 0,
+                stack: 5
+            },
+            "ItemID.Count (6196) is the first air id"
+        );
+        assert!(item.is_air());
+        assert!(!item.is_zero(), "the wire stack still rides the triple");
+        // The last valid id stays (6195 < Count).
+        let mut w = Writer::new();
+        w.i16(6195);
+        w.u8(0);
+        w.i16(5);
+        let item = TeItem::read(&mut Reader::new(&w.into_inner())).expect("triple");
+        assert_eq!(item.kind, 6195);
+        // A wire type below the negative switch table matches no
+        // `netDefaults` case, so the fresh item stays type 0 / prefix 0.
+        let mut w = Writer::new();
+        w.i16(-49);
+        w.u8(7);
+        w.i16(1);
+        let item = TeItem::read(&mut Reader::new(&w.into_inner())).expect("triple");
+        assert_eq!(
+            item,
+            TeItem {
+                kind: 0,
+                prefix: 0,
+                stack: 1
+            }
+        );
+        // A mapped negative id (-1 → 3521, `Item.cs:1212-1214`) keeps the
+        // wire prefix (the port does not validate prefixes).
+        let mut w = Writer::new();
+        w.i16(-1);
+        w.u8(7);
+        w.i16(1);
+        let item = TeItem::read(&mut Reader::new(&w.into_inner())).expect("triple");
+        assert_eq!(item.kind, 3521);
+        assert_eq!(item.prefix, 7);
     }
 
     /// One valid anchor tile per kind the save layout covers, each entity
@@ -2607,6 +2776,110 @@ mod behaviour_tests {
     }
 
     #[test]
+    fn figure_check_state_writes_the_led_and_live_player_state() {
+        // `TELogicSensor.OnPlaced` → `FigureCheckState` → `FigureCheckType`
+        // + `GetFrame` (`TELogicSensor.cs:46-49`, `:277-313`): the check
+        // type rides `frameY / 18`, `On` reads the live player boxes, and
+        // the LED is written `frameX = On ? 18 : 0`.
+        let mut w = World::new("t".into(), 64, 64);
+        let i = w.index(10, 20);
+        w.tiles[i] = Tile {
+            kind: 423,
+            frame_y: SENSOR_PLAYER_ABOVE as i16 * 18,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut tes = std::mem::take(&mut w.tile_entities);
+        assert!(tes.place(&w, TeKind::LogicSensor, 10, 20).is_some());
+        w.tile_entities = tes;
+        // `place` derived with no player boxes: Off, LED untouched.
+        assert!(matches!(
+            w.tile_entities.get_at(10, 20).unwrap().data,
+            TeData::Logic {
+                check: SENSOR_PLAYER_ABOVE,
+                on: false,
+                ..
+            }
+        ));
+        assert_eq!(w.tile(10, 20).unwrap().frame_x, 0);
+        // A player in the 82×162 box above the sensor starts it On.
+        let player = (10 * 16, 20 * 16 - 150, 20, 42);
+        let on = figure_check_state(&mut w, 10, 20, &[player], true);
+        assert!(on);
+        assert_eq!(w.tile(10, 20).unwrap().frame_x, 18, "the LED is On");
+        assert_eq!(w.tile(10, 20).unwrap().frame_y, 36);
+        assert_eq!(
+            w.tile_entities.get_at(10, 20).unwrap().data,
+            TeData::Logic {
+                check: SENSOR_PLAYER_ABOVE,
+                on: true,
+                counted: 0
+            }
+        );
+        // No players: the state falls back Off and the LED clears.
+        assert!(!figure_check_state(&mut w, 10, 20, &[], true));
+        assert_eq!(w.tile(10, 20).unwrap().frame_x, 0);
+        // A Day sensor placed in daylight starts On with the LED lit and
+        // keeps its `frameY` row 0 (`GetFrame` `:288-290`).
+        let j = w.index(30, 20);
+        w.tiles[j] = Tile {
+            kind: 423,
+            ..Default::default()
+        };
+        w.tiles[j].flags |= FLAG_ACTIVE;
+        let mut tes = std::mem::take(&mut w.tile_entities);
+        assert!(tes.place(&w, TeKind::LogicSensor, 30, 20).is_some());
+        w.tile_entities = tes;
+        assert!(figure_check_state(&mut w, 30, 20, &[], true));
+        assert_eq!(w.tile(30, 20).unwrap().frame_x, 18);
+        assert_eq!(w.tile(30, 20).unwrap().frame_y, 0);
+        assert_eq!(
+            w.tile_entities.get_at(30, 20).unwrap().data,
+            TeData::Logic {
+                check: SENSOR_DAY,
+                on: true,
+                counted: 0
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_logic_check_byte_is_a_no_op() {
+        // `TELogicSensor.Update`'s switch has no `default` arm (`:109-132`):
+        // a corrupt save enum byte (8..=254, kept verbatim by
+        // `sensor_check_from_wire`, `:390-397`) does nothing — no state
+        // fall, no LED rewrite, no `ChangeState`, no trip, no `Kill`.
+        let mut w = world_with_sensor(SENSOR_NIGHT);
+        let i = w.index(10, 20);
+        w.tiles[i].frame_x = 18; // the saved LED is On
+        assert_eq!(sensor_check_from_wire(8), 8);
+        w.tile_entities.get_at_mut(10, 20).unwrap().data = TeData::Logic {
+            check: sensor_check_from_wire(8),
+            on: true,
+            counted: 0,
+        };
+        let mut wiring = crate::wiring::Wiring::new();
+        update_logic_sensors(&mut w, &mut wiring, true, &[]);
+        assert!(
+            wiring.take_switch_clicks().is_empty(),
+            "an unknown check must not trip the wire"
+        );
+        assert_eq!(
+            w.tile(10, 20).unwrap().frame_x,
+            18,
+            "the LED is untouched"
+        );
+        assert_eq!(
+            w.tile_entities.get_at(10, 20).unwrap().data,
+            TeData::Logic {
+                check: 8,
+                on: true,
+                counted: 0
+            }
+        );
+    }
+
+    #[test]
     fn the_sanity_kill_pulses_the_wire_before_the_teardown() {
         // `TELogicSensor.Kill` (`:338-379`): a lit PlayerAbove sensor whose
         // anchor cell is no longer tile 423 pulses `Wiring.HitSwitch` once
@@ -2638,6 +2911,67 @@ mod behaviour_tests {
             w.tile_entities.get_at(10, 20).is_none(),
             "the sensor is removed after its pulse"
         );
+    }
+
+    #[test]
+    fn update_end_fires_trips_before_removing_doomed_sensors() {
+        // `TELogicSensor.UpdateEndInternal` (`:82-104`): the `tripPoints`
+        // `HitSwitch` pass (`:85-95`) runs before the
+        // `markedIDsForRemoval` pass (`:96-103`), so a sensor doomed in the
+        // same scan does not cut the tripping sensor's wire off.
+        let mut w = World::new("t".into(), 64, 64);
+        for (x, y, check) in [
+            (10i16, 20i16, SENSOR_PLAYER_ABOVE),
+            (30, 20, SENSOR_DAY),
+        ] {
+            let i = w.index(x as i32, y as i32);
+            w.tiles[i] = Tile {
+                kind: 423,
+                frame_y: check as i16 * 18,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities.place_unchecked(TeKind::LogicSensor, x, y);
+        }
+        // Sensor A (10,20) is lit and loses its anchor tile: the scan's
+        // `SanityCheck` kills it (`:315-323`, `:338-379`) and queues its id.
+        w.tile_entities.get_at_mut(10, 20).unwrap().data = TeData::Logic {
+            check: SENSOR_PLAYER_ABOVE,
+            on: true,
+            counted: 0,
+        };
+        let ia = w.index(10, 20);
+        w.tiles[ia] = Tile {
+            kind: 135,
+            ..Default::default()
+        };
+        w.tiles[ia].flags |= FLAG_ACTIVE;
+        // Sensor B (30,20) is a Day sensor saved Off while it is day: this
+        // scan's change trips its wire in `UpdateEndInternal`.
+        w.tile_entities.get_at_mut(30, 20).unwrap().data = TeData::Logic {
+            check: SENSOR_DAY,
+            on: false,
+            counted: 0,
+        };
+        let mut wiring = crate::wiring::Wiring::new();
+        update_logic_sensors(&mut w, &mut wiring, true, &[]);
+        assert_eq!(
+            wiring.take_switch_clicks(),
+            vec![(10 * 16, 20 * 16), (30 * 16, 20 * 16)],
+            "the Kill pulse and the trip both fire"
+        );
+        assert!(
+            w.tile_entities.get_at(10, 20).is_none(),
+            "the doomed sensor is removed after the trips"
+        );
+        assert!(matches!(
+            w.tile_entities.get_at(30, 20).unwrap().data,
+            TeData::Logic {
+                check: SENSOR_DAY,
+                on: true,
+                ..
+            }
+        ));
     }
 
     #[test]
