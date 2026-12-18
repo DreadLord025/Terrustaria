@@ -22,8 +22,10 @@
 //! container indices); the `-5` Closed-Void-Bag (item 5325) guard
 //! (`NearbyChests.cs:119-130`) reads the player's carried-kind snapshot. The
 //! container-projectile half (`NearbyChests.cs:44-60`; projectile types
-//! 525/960 -> -2, 734 -> -5) stays unported — it needs the projectile pool,
-//! which this scan does not carry (c0584).
+//! 525/960 -> -2, 734 -> -5) is ported in
+//! [`chests_in_range_with_projectiles`] (c0585) with the same `-5`
+//! Closed-Void-Bag guard; the App's craft callers still pass the tile-only
+//! [`chests_in_range`] wrapper (cross-file wiring pending).
 
 use std::collections::HashMap;
 
@@ -452,6 +454,24 @@ pub(crate) const COUNTS_AS_WATER: [u16; 2] = [172, 207];
 /// source. `CraftingUI._lastFilter` carries the clicked station's filter
 /// into `Recipe.UpdateRecipeList` through `CraftingUI.RecipeFilterHack`
 /// (`CraftingUI.cs:112-121`, `Recipe.cs:244`).
+///
+/// `TileBasedRecipeFilter` (`NewCraftingUI.cs:90-132`) stores `tileType`
+/// AND `tileStyle`: `GetWindowDescription` (`:102-106`) resolves the
+/// map-legend name through `MapHelper.TileToLookup(tileType, tileStyle)`
+/// and `Matches` (`:124-131`) compares both. The style is
+/// `MapHelper.GetTileBaseOption(x, y, type, Main.tile[x, y], ref baseOption)`
+/// (`MapHelper.cs:2085-3029`, ported as `tr_core::map::get_tile_base_option`;
+/// `Player.cs:33632-33640`). The port still carries `tile` only: adding a
+/// `style` field breaks the enum patterns/literals in `ui/crafting.rs`
+/// (`:452`, `:2906`), `app/clicks.rs` (`:2287`, `:12483`, `:13546`, `:13877`)
+/// and `world_sim/editing/doors.rs` (`:3301`), and the resolver needs the
+/// clicked tile's frame - so the style identity/title stays PARTIAL (c0583,
+/// cross-file).
+///
+/// `TileBasedRecipeFilter.CanRemainOpen` (`:110-113`,
+/// `Main.LocalPlayer.adjTile[tileType]`) is ported at
+/// `app/clicks.rs::crafting_filter_can_remain_open` (`:2237-2266`) and
+/// enforced on the panel's update seam (`:2285-2295`) - already fixed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CraftingFilter {
     /// `CraftStationRecipeFilter` (`NewCraftingUI.cs:132-169`): the clicked
@@ -503,6 +523,9 @@ fn station_accepts(clicked: u16, required: u16) -> bool {
 /// `CountsAsWaterForCrafting` tiles get the water filter, and the
 /// `TileID.Sets.DoesNotOpenCraftingMenuOnInteract` pair (215, 207 —
 /// `TileID.cs:552`) opens nothing.
+/// (The C# passes `(myX, myY)` and computes `baseOption` through
+/// `MapHelper.GetTileBaseOption` for the filter's `tileStyle` - c0583; the
+/// tile-only signature stays until the cross-file `style` field lands.)
 pub(crate) fn get_crafting_filter_for_tile(kind: u16) -> Option<CraftingFilter> {
     if matches!(kind, 215 | 207) {
         return None;
@@ -753,33 +776,66 @@ fn bank_available(player: &Player, container: i32) -> bool {
     container != -5 || !player.carried_kinds.contains(&5325)
 }
 
-/// The open container, the Void Bag and the tile chests whose center is
-/// within [`CHEST_RANGE_PX`] of the player's hitbox top-left
-/// (`GetChestsInRangeOf(player.position)`, `Recipe.cs:395`), in the C#'s addition order
-/// (`CollectItemsFromChests`, `:375-401`): the open container (`:377-380`,
-/// independent of the nearby toggle — a world chest store index `>= 0`, or
-/// the bank container index `-2..=-5` of `Player.chest`), then the Void
-/// Bag's `bank4` (`:382-385`, `-5`), then the nearby bank tiles
-/// (`GetBanksInRangeOf`, `-2..=-5`, see [`bank_tile_container`]), then the
-/// nearby world chests in raster order (the vanilla iterates `Main.chest[]`'s
-/// instance order; the port has no instance registry — the deviation is
-/// recorded in `docs/ANALYSIS.md`).
+/// `Projectile.TryGetContainerIndex` (`Projectile.cs:80567-80581`): the
+/// Money Trough and the Chester (525 / 960) answer the Piggy Bank `-2`, the
+/// Void Lens (734) answers the Void Vault `-5`; everything else is `None`
+/// (`containerIndex = -1`, the `ContainerIndexToPlayerBank` default arm).
+fn projectile_container_index(kind: u16) -> Option<i32> {
+    match kind {
+        525 | 960 => Some(-2),
+        734 => Some(-5),
+        _ => None,
+    }
+}
+
+/// The open container, the Void Bag and the nearby chest/bank sources in the
+/// C#'s addition order (`CollectItemsFromChests`, `Recipe.cs:375-401`): the
+/// open container (`:377-380`, independent of the nearby toggle - a world
+/// chest store index `>= 0`, or the bank container index `-2..=-5` of
+/// `Player.chest`), then the Void Bag's `bank4` (`:382-385`, `-5`), then the
+/// nearby banks (`GetBanksInRangeOf`, `-2..=-5`: the container projectiles
+/// 525/960 -> -2, 734 -> -5 first, then the bank tiles, see
+/// [`bank_tile_container`]), then the nearby world chests (`GetChestsInRangeOf`
+/// over `player.position`, within [`CHEST_RANGE_PX`] of the hitbox top-left)
+/// in raster order (the vanilla iterates `Main.chest[]`'s instance order; the
+/// port has no instance registry - the deviation is recorded in
+/// `docs/ANALYSIS.md`).
 /// The negative container indices resolve through
 /// [`crate::bank::bank_for_chest`] in [`collect_owned`]/[`try_craft`].
-/// `NearbyChests.GetBanksInRangeOf`'s container-projectile half
-/// (`NearbyChests.cs:44-60`: projectile types 525/960 -> -2, 734 -> -5) stays
-/// unported: this scan has no projectile pool. The `-5` Closed-Void-Bag
-/// item-5325 guard (`NearbyChests.cs:119-130`) rides [`bank_available`] over
-/// the player's carried-kind snapshot.
+/// The `-5` Closed-Void-Bag item-5325 guard (`NearbyChests.cs:119-130`)
+/// rides [`bank_available`] over the player's carried-kind snapshot.
 /// The `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
-/// chests and the chest another player is browsing — single-player: a chest
+/// chests and the chest another player is browsing - single-player: a chest
 /// other than the local player's own open one (`Chest.IsPlayerInChest`,
 /// `Chest.cs:178-188`, the port's `chest::is_locked_or_in_use` with
 /// `player.chest`).
+///
+/// This wrapper is the tile-only form the App's craft call sites still use
+/// (`app/clicks.rs`); the container-projectile half of
+/// `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:44-60`, c0585) lives in
+/// [`chests_in_range_with_projectiles`], which takes the projectiles slice.
 pub(crate) fn chests_in_range(
     world: &World,
     player: &Player,
     chests: &[WorldChest],
+    from_nearby: bool,
+    use_void_bag: bool,
+) -> Vec<i32> {
+    chests_in_range_with_projectiles(world, player, chests, &[], from_nearby, use_void_bag)
+}
+
+/// [`chests_in_range`] plus the live projectile slots: `NearbyChests.cs:44-60`
+/// scans `Main.projectile[0..1000]` for the container projectiles
+/// (`Projectile.TryGetContainerIndex`, `Projectile.cs:80567-80581`: 525/960
+/// -> -2, 734 -> -5) whose `Hitbox.ClosestPointInRect(player.Center)`
+/// `ToTileCoordinates` falls in the `(range / 16 + 2)`-tile rect;
+/// `ContainerIndexToPlayerBank` applies the `-5` guard and the entry is
+/// deduped against the containers already added (`Recipe.cs:390`).
+pub(crate) fn chests_in_range_with_projectiles(
+    world: &World,
+    player: &Player,
+    chests: &[WorldChest],
+    projectiles: &[crate::projectile::Projectile],
     from_nearby: bool,
     use_void_bag: bool,
 ) -> Vec<i32> {
@@ -813,6 +869,60 @@ pub(crate) fn chests_in_range(
     let bank_reach = (CHEST_RANGE_PX / 16.0 + 2.0) as i32;
     let bcx = (pcx as i32) >> 4;
     let bcy = (pcy as i32) >> 4;
+    // `NearbyChests.cs:44-60`: the container projectiles first. Each live
+    // slot's `Hitbox` (`Entity.cs:171-176`: `(int)position.X/Y`, width,
+    // height) clamps `player.Center` through `Utils.ClosestPointInRect`
+    // (`Utils.cs:1645-1665`); the clamped point's `ToTileCoordinates`
+    // (`:1891-1894`: `(int)X >> 4`) must sit in `rectangle`
+    // (`:41-43`, `Rectangle.Contains` inclusive both ends), then
+    // `ContainerIndexToPlayerBank` (`:105-134`) and `!scratch.Contains(bank)`
+    // (`:55`) gate the add. The rectangle test is the same tile loop below.
+    for proj in projectiles {
+        if !proj.active {
+            continue;
+        }
+        let Some(container) = projectile_container_index(proj.kind) else {
+            continue;
+        };
+        // `Entity.Hitbox` (`Entity.cs:171-176`): integer top-left, int width
+        // and height - the truncation toward zero, as in `as i32`.
+        let left = (proj.pos.x as i32) as f32;
+        let top = (proj.pos.y as i32) as f32;
+        let right = left + proj.w;
+        let bottom = top + proj.h;
+        // `ClosestPointInRect` (`Utils.cs:1645-1665`): the two sequential
+        // clamps per axis (no `f32::clamp`, so an inverted rect behaves as
+        // the source).
+        let mut qx = pcx;
+        if qx < left {
+            qx = left;
+        }
+        if qx > right {
+            qx = right;
+        }
+        let mut qy = pcy;
+        if qy < top {
+            qy = top;
+        }
+        if qy > bottom {
+            qy = bottom;
+        }
+        let tx = (qx as i32) >> 4;
+        let ty = (qy as i32) >> 4;
+        if tx < bcx - bank_reach
+            || tx > bcx + bank_reach
+            || ty < bcy - bank_reach
+            || ty > bcy + bank_reach
+        {
+            continue;
+        }
+        if !bank_available(player, container) {
+            continue;
+        }
+        if !out.contains(&container) {
+            out.push(container);
+        }
+    }
     for i in bcx - bank_reach..=bcx + bank_reach {
         for j in bcy - bank_reach..=bcy + bank_reach {
             let Some(t) = world.tile(i, j) else { continue };
@@ -944,6 +1054,15 @@ pub(crate) fn meets_environment(recipe: &Recipe, adj: &Adjacent, zones: &Zones) 
 /// Demon Altar 26 in a crimson world, else 0 (`:16738-16749`). The port
 /// folds the `TileCountsAs` chains into `stations`; each listed station is
 /// checked in order, the same walk `meets_environment` gates on.
+///
+/// c0586: test-only until the UI consumer lands. The C# caller is
+/// `NewCraftingUI.HandleCraftSlot` (`NewCraftingUI.cs:528-531`) ->
+/// `GetReasonForRecipeNotAvailable` (`:534-543`) ->
+/// `_missingRequirementsTooltipText` -> `AddTooltipLines` (`:545-553`); the
+/// port's tooltip seam (`ui/tooltip.rs:305/349/757-758`) carries
+/// `crafting_missing_reason: Option<String>` initialised `None` with no
+/// producer yet (cross-file: `app/clicks.rs` / `ui/tooltip.rs`).
+#[cfg(test)]
 pub(crate) fn missing_environment(
     recipe: &Recipe,
     adj: &Adjacent,
@@ -984,6 +1103,10 @@ pub(crate) fn missing_environment(
 /// `NewCraftingUI.GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:530-539`):
 /// the environment list joined with ", " behind `Lang.inter[22]`
 /// ("Required objects:"), else `GameUI.NotEnoughMaterials`.
+///
+/// c0586: test-only (see `missing_environment`) until the unavailable-recipe
+/// hover seam fills `crafting_missing_reason` (`ui/tooltip.rs:305`).
+#[cfg(test)]
 pub(crate) fn reason_not_available(
     recipe: &Recipe,
     adj: &Adjacent,
@@ -1007,6 +1130,11 @@ pub(crate) fn reason_not_available(
 /// `_recipeListLookup`), so the seam takes the reason precomputed by the
 /// caller and appends it after the shop lines (`Main.cs:20363-20366`).
 /// `hover_is_air` covers the `!hoverItem.IsAir` half of the `:543` gate.
+/// c0586: the production caller (`ui/tooltip.rs:757-758`) still reads
+/// `ctx.crafting_missing_reason`, which nothing fills (`:349` initialises
+/// `None`) - the hovered-unavailable-recipe producer (`HandleCraftSlot`
+/// `:528-531`) is unported, so the row is dead in play until that cross-file
+/// wiring lands.
 pub(crate) fn add_crafting_tooltip_lines(
     reason: Option<&str>,
     hover_is_air: bool,
@@ -1070,10 +1198,12 @@ pub(crate) fn available_item_count(req: &Requirement, owned: &HashMap<u16, u32>)
 
 /// The panel's recipe list — `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`):
 /// the guide-item branch replaces the whole list with the recipes naming the
-/// held item (`CollectGuideRecipes`, `:262-284`); otherwise the station
-/// filter (`CraftingUI.RecipeFilterHack`) gates first, then environment ×
-/// enough-ingredients. The port's older "any ingredient present" partial
-/// list is gone; the classic pane shows craftable rows only.
+/// held item (`CollectGuideRecipes`, `:262-284`) only when the guide item is
+/// not air (`!Main.guideItem.IsAir && Main.guideItem.Name != ""`, `:235`); an
+/// air guide item (`Some(0)`, c0589) falls through to the normal list.
+/// Otherwise the station filter (`CraftingUI.RecipeFilterHack`) gates first,
+/// then environment × enough-ingredients. The port's older "any ingredient
+/// present" partial list is gone; the classic pane shows craftable rows only.
 pub(crate) fn available(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
@@ -1117,9 +1247,14 @@ pub(crate) fn available_with_gates(
     guide_item: Option<u16>,
     gates: &Gates,
 ) -> Vec<usize> {
-    // `:237-241`: a guide item replaces the whole list — the recipes naming
-    // it among their requirements, no environment or ingredient gate.
-    if let Some(guide) = guide_item {
+    // `:237-241`: a non-air guide item replaces the whole list — the recipes
+    // naming it among their requirements, no environment or ingredient gate.
+    // An AIR guide item (`Some(0)`, c0589) fails `!Main.guideItem.IsAir`
+    // (`:235`) and takes the normal list below; the `Name != ""` half is
+    // always true for a registry item. The "0 rows" arm is
+    // `NewCraftingUI.GetNumRecipes` (`NewCraftingUI.cs:254-262`), ported as
+    // [`num_recipes_to_display`] — display-level, not a list builder.
+    if let Some(guide) = guide_item.filter(|&g| g != 0) {
         return collect_guide_recipes(guide);
     }
     let owned = collect_owned(inv, equip, chests, banks, in_range);
@@ -1169,7 +1304,8 @@ pub(crate) fn try_refocusing_recipe(available: &[usize], old_recipe: usize, focu
 
 /// `Recipe.CollectGuideRecipes` (`Recipe.cs:262-284`): every recipe with a
 /// requirement matching the guide item — the groups match their members
-/// (`RequiredItemEntry.Matches`).
+/// (`RequiredItemEntry.Matches`). The caller filters the air guide item
+/// (`Some(0)`, c0589); the `0` guard stays for direct callers.
 fn collect_guide_recipes(guide_item: u16) -> Vec<usize> {
     if guide_item == 0 {
         return Vec::new();
@@ -1180,6 +1316,24 @@ fn collect_guide_recipes(guide_item: u16) -> Vec<usize> {
         .filter(|(_, r)| r.required.iter().any(|req| req.matches(guide_item)))
         .map(|(i, _)| i)
         .collect()
+}
+
+/// `NewCraftingUI.GetNumRecipes` (`NewCraftingUI.cs:254-262`): the row count
+/// `UpdateContents` iterates (`:600-617`). While the guide-craft menu is open
+/// with an air `guideItem` it answers 0 for DISPLAY only; the underlying
+/// `Recipe.UpdateRecipeList` (`Recipe.cs:235-241`) still builds the normal
+/// list for an air guide item (c0589).
+#[allow(dead_code)] // the UI draw pass (`app/clicks.rs`) still reads the raw list (cross-file)
+pub(crate) fn num_recipes_to_display(
+    num_available: usize,
+    in_guide_menu: bool,
+    guide_item_air: bool,
+) -> usize {
+    if in_guide_menu && guide_item_air {
+        0
+    } else {
+        num_available
+    }
 }
 
 /// Total count of one item kind across the whole inventory.
@@ -1741,9 +1895,10 @@ mod tests {
         assert_eq!(iron_helm.required[0].stack, 15);
         let gold_greaves = recipe_by_create(79);
         assert_eq!(gold_greaves.required[0].stack, 25);
-        // The full generated table.
+        // The full generated table: 3603 rows (`tools/gen_recipes.py`,
+        // c0587 - exact pin, not a lower bound).
         let total = RECIPES.len();
-        assert!(total >= 2700, "the full table ({total})");
+        assert_eq!(total, 3603, "the full table");
     }
 
     #[test]
@@ -1788,7 +1943,10 @@ mod tests {
             // create ids are NOT unique - only the row count is pinned.
             seen.push(r.create.0);
         }
-        assert!(seen.len() >= 2700, "the full table ({})", seen.len());
+        // The generated table carries exactly 3603 rows (`recipes_gen.rs`,
+        // `tools/gen_recipes.py`); pin the count exactly so a dropped row
+        // group (up to the old >= 2700 slack, c0587) fails the test.
+        assert_eq!(seen.len(), 3603, "the full table");
     }
 
     #[test]
@@ -2144,6 +2302,73 @@ mod tests {
         // A different carried item (the Void Bag 4131) does not gate it.
         p.carried_kinds = vec![4131];
         assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4, -5]);
+    }
+
+    /// c0585 - `NearbyChests.GetBanksInRangeOf`'s container-projectile arm
+    /// (`NearbyChests.cs:44-60`; `Projectile.TryGetContainerIndex`,
+    /// `Projectile.cs:80567-80581`): a live Money Trough / Chester (525 / 960)
+    /// answers the Piggy Bank `-2`, a Void Lens (734) the Void Vault `-5`,
+    /// when the projectile Hitbox's closest point to `player.Center`
+    /// (`Utils.ClosestPointInRect` + `ToTileCoordinates`) lands in the
+    /// `(600/16 + 2)`-tile rect; the `-5` Closed-Void-Bag 5325 guard
+    /// (`NearbyChests.cs:119-130`) applies and duplicates are dropped.
+    #[test]
+    fn the_container_projectiles_in_range_answer_the_bank_indices() {
+        use crate::projectile::Projectile;
+        let w = World::new("t".into(), 120, 120);
+        let mut p = Player::spawn(&w);
+        p.x = 40.0 * 16.0;
+        p.y = 40.0 * 16.0;
+        let proj = |kind: u16, x: f32, y: f32| Projectile {
+            active: true,
+            kind,
+            pos: glam::Vec2::new(x, y),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        // The Money Trough (525), the Chester (960) and the Void Lens (734)
+        // at the player's tile: the two -2 projectiles dedupe.
+        let near = [
+            proj(525, 45.0 * 16.0, 45.0 * 16.0),
+            proj(960, 46.0 * 16.0, 46.0 * 16.0),
+            proj(734, 41.0 * 16.0, 41.0 * 16.0),
+        ];
+        assert_eq!(
+            chests_in_range_with_projectiles(&w, &p, &[], &near, true, false),
+            [-2, -5]
+        );
+        // A closed Void Bag (5325) hides the Void Lens' -5 entry only.
+        p.carried_kinds = vec![5325];
+        assert_eq!(
+            chests_in_range_with_projectiles(&w, &p, &[], &near, true, false),
+            [-2]
+        );
+        p.carried_kinds.clear();
+        // Out-of-rect (beyond the 39-tile rect), inactive and non-container
+        // projectiles contribute nothing.
+        let far = proj(525, 200.0 * 16.0, 200.0 * 16.0);
+        let mut dead = proj(734, 41.0 * 16.0, 41.0 * 16.0);
+        dead.active = false;
+        let other = proj(1, 41.0 * 16.0, 41.0 * 16.0);
+        assert!(
+            chests_in_range_with_projectiles(&w, &p, &[], &[far, dead, other], true, false)
+                .is_empty()
+        );
+        // The open bank container is added first and the projectile arm
+        // dedupes against it (`Recipe.cs:377-394`).
+        p.chest = -2;
+        assert_eq!(
+            chests_in_range_with_projectiles(&w, &p, &[], &near, true, false),
+            [-2, -5]
+        );
+        // The nearby toggle off: no projectile scan at all
+        // (`Recipe.cs:386-402`, `CraftFromNearbyChests`).
+        p.chest = -1;
+        assert!(
+            chests_in_range_with_projectiles(&w, &p, &[], &near, false, false).is_empty(),
+            "the projectile bank arm is inside the nearby toggle"
+        );
     }
 
     #[test]
@@ -3336,37 +3561,54 @@ mod tests {
 
     #[test]
     fn the_water_source_click_filters_the_liquid_recipes() {
-        // `WaterSourceRecipeFilter.Accepts` (`NewCraftingUI.cs:178-185`):
-        // only the `needWater` rows survive — and the environment gate still
-        // demands the adjacency the C#'s
-        // `PlayerMeetsEnvironmentConditions` reads (the clicked sink IS the
-        // water source, `adjWater = true`).
+        // `WaterSourceRecipeFilter.Accepts` (`NewCraftingUI.cs:180-187`):
+        // `if (!recipe.DoesNotNeedTileOrLiquid) return recipe.needWater;
+        // return true;` - the `needWater` rows AND the hand recipes (no
+        // station, no liquid) survive the filter. The environment gate still
+        // demands the adjacency the C# `PlayerMeetsEnvironmentConditions`
+        // reads (the clicked sink IS the water source, `adjWater = true`).
         let mut inv = [crate::item::EMPTY_SLOT; INV];
-        // The glowing mushroom's water-anchored row (126 <- 31,
-        // `need_water: true`).
+        // Bottled Water (126 <- 1 Bottle 31, `need_water: true`) plus a hand
+        // row's ingredients (Torch 8 <- 1 Gel 23 + 1 Wood 9, no station and
+        // no liquid: `DoesNotNeedTileOrLiquid`, c0588).
         inv[0] = ItemSlot { kind: 31, count: 10, ..crate::item::EMPTY_SLOT };
+        inv[1] = ItemSlot { kind: 23, count: 10, ..crate::item::EMPTY_SLOT };
+        inv[2] = ItemSlot { kind: 9, count: 10, ..crate::item::EMPTY_SLOT };
         let mut adj = test_adj(&[]);
         adj.water = true;
         let zones = Zones::default();
         let f = CraftingFilter::WaterSource { tile: 172 };
         let av = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, Some(&f), None);
         assert!(!av.is_empty(), "the water recipes exist");
+        let water_row = row_with_create(126);
+        let hand_row = row_with_create(8);
+        assert!(av.contains(&water_row), "the needWater row survives");
+        assert!(av.contains(&hand_row), "a DoesNotNeedTileOrLiquid hand row survives");
         for &i in &av {
-            assert!(RECIPES[i].need_water, "row {i} is a needWater row");
+            let r = &RECIPES[i];
+            let hand = r.stations.is_empty() && !r.need_water && !r.need_honey && !r.need_lava;
+            assert!(r.need_water || hand, "row {i}: needWater rows or hand recipes only");
         }
-        // Without the water adjacency the same rows fail the environment
-        // gate (`PlayerMeetsEnvironmentConditions`, `Recipe.cs:247`).
+        // Without the water adjacency the water rows fail the environment
+        // gate (`PlayerMeetsEnvironmentConditions`, `Recipe.cs:252`); the
+        // hand rows stay (the torch needs no water).
         let adj_off = test_adj(&[]);
         let av_dry = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj_off, &zones, Some(&f), None);
-        assert!(av_dry.is_empty(), "no water adjacency - no water recipes");
+        assert!(!av_dry.contains(&water_row), "no water adjacency - the water row drops");
+        assert!(av_dry.contains(&hand_row), "the hand row needs no water");
+        for &i in &av_dry {
+            let r = &RECIPES[i];
+            let hand = r.stations.is_empty() && !r.need_water && !r.need_honey && !r.need_lava;
+            assert!(hand, "the dry list holds only hand rows, row {i}");
+        }
     }
 
     #[test]
     fn the_guide_item_replaces_the_available_list() {
-        // `Recipe.UpdateRecipeList`'s branch (`Recipe.cs:237-241`) +
-        // `CollectGuideRecipes` (`:262-284`): with a guide item up, the list
-        // is exactly the recipes naming it — no environment or ingredient
-        // gate, and the groups match their members.
+        // `Recipe.UpdateRecipeList`'s branch (`Recipe.cs:235-241`) +
+        // `CollectGuideRecipes` (`:262-284`): with a non-air guide item up,
+        // the list is exactly the recipes naming it - no environment or
+        // ingredient gate, and the groups match their members.
         let inv = [crate::item::EMPTY_SLOT; INV];
         let adj = test_adj(&[]);
         let zones = Zones::default();
@@ -3377,10 +3619,23 @@ mod tests {
             .iter()
             .all(|&i| RECIPES[i].required.iter().any(|q| q.matches(170))),
             "every row names the guide item");
-        // The C#'s `Main.InGuideCraftMenu && guideItem.IsAir` arm
-        // (`NewCraftingUI.cs:256-258`) yields an empty list.
-        let air = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(0));
-        assert!(air.is_empty());
+        // An AIR guide item (`Some(0)`, c0589) fails `!Main.guideItem.IsAir`
+        // (`Recipe.cs:235`) and takes the NORMAL branch: with a non-empty
+        // inventory the list is the ordinary available list. The C#'s "0 rows"
+        // arm is `NewCraftingUI.GetNumRecipes` (`NewCraftingUI.cs:254-262`),
+        // which only truncates what `UpdateContents` iterates (display).
+        let stocked = inv_with(&[(23, 5), (9, 5)]);
+        let torch_row = row_with_create(8);
+        let normal = available(&stocked, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, None);
+        assert!(normal.contains(&torch_row), "the fixture craft is available");
+        let air = available(&stocked, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(0));
+        assert_eq!(air, normal, "an air guide item falls through to the normal list");
+        assert!(!air.is_empty(), "the normal list is non-empty for this fixture");
+        // `GetNumRecipes` (`NewCraftingUI.cs:256-260`): the InGuideCraftMenu &&
+        // guideItem.IsAir arm answers 0 rows for display only.
+        assert_eq!(num_recipes_to_display(air.len(), true, true), 0);
+        assert_eq!(num_recipes_to_display(air.len(), true, false), air.len());
+        assert_eq!(num_recipes_to_display(air.len(), false, true), air.len());
     }
 
     #[test]
@@ -3401,6 +3656,39 @@ mod tests {
         );
         assert_eq!(get_crafting_filter_for_tile(207), None, "the fountain is excluded");
         assert_eq!(get_crafting_filter_for_tile(5), None, "a tree is not a station");
+    }
+
+    /// c0583 - the tile-style source for `TileBasedRecipeFilter`:
+    /// `Player.GetCraftingFilterForTile` (`Player.cs:33632-33640`) computes
+    /// `baseOption` with `MapHelper.GetTileBaseOption` (`MapHelper.cs:2085-3029`),
+    /// whose station splits are: tile 26/695 `frameX >= 54` -> 1
+    /// (`MapHelper.cs:2379-2389`), tile 133 `frameX >= 52` -> 1
+    /// (`:2456-2465`), tile 134 `frameX >= 28` -> 1 (`:2466-2475`). The port's
+    /// style source is `tr_core::map::get_tile_base_option`; the
+    /// `CraftingFilter` field itself is still tile-only (cross-file, see the
+    /// enum doc).
+    #[test]
+    fn c0583_the_tile_style_source_splits_the_csharp_stations() {
+        let w = World::new("t".into(), 20, 20);
+        let style = |kind: u16, frame_x: i16| {
+            let tile = tr_core::tile::Tile {
+                kind,
+                frame_x,
+                ..Default::default()
+            };
+            tr_core::map::get_tile_base_option(5, 5, kind, &tile, &w)
+        };
+        // Tile 26 / 695: `frameX >= 54`.
+        assert_eq!(style(26, 0), 0);
+        assert_eq!(style(26, 53), 0);
+        assert_eq!(style(26, 54), 1);
+        assert_eq!(style(695, 54), 1);
+        // Tile 133: `frameX < 52` -> 0, else 1.
+        assert_eq!(style(133, 51), 0);
+        assert_eq!(style(133, 52), 1);
+        // Tile 134: `frameX < 28` -> 0, else 1.
+        assert_eq!(style(134, 27), 0);
+        assert_eq!(style(134, 28), 1);
     }
 
     /// The 50-slot inventory with `count` of `kind` in the first slot.
