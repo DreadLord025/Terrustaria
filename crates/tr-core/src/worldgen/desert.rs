@@ -594,6 +594,14 @@ fn attempt_claim(
     }
 }
 
+/// `SecretSeed.Variations.surfaceIsDesertSwapDesertAndSnowBiomes`
+/// (`WorldGen.cs:293-303`): `surfaceIsDesert.Enabled ? noSurface.Enabled :
+/// false` — BOTH micro-seed bits, not `surfaceIsDesert` alone.
+fn surface_is_desert_swap(micro: MicroSeedFlags) -> bool {
+    micro.contains(MicroSeedFlags::SURFACE_IS_DESERT)
+        && micro.contains(MicroSeedFlags::NO_SURFACE)
+}
+
 /// `DesertHive.PlaceClustersArea` (`DesertHive.cs:224-381`): the metaball carve
 /// — the summed inverse-square cluster density decides the concentric shells.
 /// Returns the carved bounds (`UpdateDesertHiveBounds`, `WorldGen.cs:10989`)
@@ -622,9 +630,10 @@ fn place_clusters_area_gen(
     // `!remix || !(j > rockLayer + genRand.Next(-1, 2)) || swap`. The draw
     // happens once per evaluated cell on a remix world (operator
     // short-circuit), and `swap` is
-    // `surfaceIsDesertSwapDesertAndSnowBiomes` (`:286`).
+    // `surfaceIsDesertSwapDesertAndSnowBiomes` (`:286`, `WorldGen.cs:293-303`:
+    // `surfaceIsDesert && noSurface`).
     let remix = world.seeds.contains(SeedFlags::REMIX);
-    let swap = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_DESERT);
+    let swap = surface_is_desert_swap(world.micro_seeds);
     let rock_layer = world.rock_layer;
     let remix_gate = |j: i32, rng: &mut Rng| -> bool {
         !remix || !((j as f64) > rock_layer + rng.range(-1, 2) as f64) || swap
@@ -1088,8 +1097,10 @@ pub(crate) fn full_desert(
             add_tile_variance(world, &desc, rng, rock_layer);
             cleanup_area(world, desc.hive);
             // `WorldGen.cs:12526-12541`: on a remix world (unless
-            // `surfaceIsDesert`), re-sand exposed 396/397/53 runs upward.
-            let swap = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_DESERT);
+            // `surfaceIsDesertSwapDesertAndSnowBiomes` — surfaceIsDesert &&
+            // noSurface, `WorldGen.cs:293-303`), re-sand exposed 396/397/53
+            // runs upward.
+            let swap = surface_is_desert_swap(world.micro_seeds);
             if world.seeds.contains(SeedFlags::REMIX) && !swap {
                 for i in 50..world.width - 50 {
                     let start = world.rock_layer as i32 + rng.range(-1, 2);
@@ -1456,5 +1467,21 @@ mod tests {
             assert_eq!(ta.wall, tb.wall, "the walk repaints no wall");
             assert_eq!(ta.liquid, tb.liquid, "the walk moves no liquid");
         }
+    }
+
+    /// c3242/c3243: `surfaceIsDesertSwapDesertAndSnowBiomes`
+    /// (`WorldGen.cs:293-303`) requires BOTH micro-seed bits —
+    /// `surfaceIsDesert` alone must not open the swap gate
+    /// (`DesertHive.cs:316` / `WorldGen.cs:12574`).
+    #[test]
+    fn surface_is_desert_swap_requires_both_micro_flags() {
+        use crate::seeds::MicroSeedFlags as M;
+        let both = M::from_sum(M::SURFACE_IS_DESERT | M::NO_SURFACE);
+        let desert = M::from_sum(M::SURFACE_IS_DESERT);
+        let no_surface = M::from_sum(M::NO_SURFACE);
+        assert!(surface_is_desert_swap(both), "surfaceIsDesert && noSurface");
+        assert!(!surface_is_desert_swap(desert), "surfaceIsDesert alone");
+        assert!(!surface_is_desert_swap(no_surface), "noSurface alone");
+        assert!(!surface_is_desert_swap(M::none()), "classic");
     }
 }

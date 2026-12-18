@@ -7,9 +7,14 @@
 //! `:16867`) and the `NotTheBees()` transform (`:16875`) are unported seed
 //! transforms (the port's other pass heads skip them the same way); the
 //! `Main.starGame` multiplier (`:16883`) is an unported mode; the
-//! `tileSolid[56] = false` (getGoodWorld, `:16871`) and `tileSolid[225] =
-//! false` (`:16958`) boot-table toggles are not modelled — the port's boot
-//! table stands (the `mini_biomes.rs::solid_tile2` deferral precedent).
+//! `tileSolid[225] = false` boot-table toggle (`:16958`) is not modelled —
+//! the port's boot table stands (the `mini_biomes.rs::solid_tile2` deferral
+//! precedent). The For the Worthy `Main.tileSolid[56] = false` toggle
+//! (`:16869-16872`, restored at MicroBiomes `:21072-21075`) IS modelled where
+//! this pass reads it: `add_crystal` treats obsidian (56) as non-solid in the
+//! floor/support scans under `SeedFlags::FOR_THE_WORTHY`. The rest of the
+//! pass window (downstream passes up to MicroBiomes) is per-pass state in
+//! their own modules.
 //! The skyblock sparsity arm IS carried: `AddLifeCrystal`/`AddManaCrystal`
 //! reject a site within 50 tiles of an existing crystal (`:32245`/`:32314`)
 //! and the retry budget is 10 (`:16887-16891`).
@@ -72,10 +77,17 @@ fn any_shimmer(world: &World, x: i32, y: i32) -> bool {
 /// dungeon-wall veto at the floor, the two-solid support cells below (which
 /// flatten their slope/half-brick), and the four frame writes (18 px grid).
 fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> bool {
+    // `WorldGen.cs:16869-16872` — the For the Worthy pass-head
+    // `Main.tileSolid[56] = false` (restored at MicroBiomes `:21072-21075`):
+    // obsidian reads non-solid for the floor/support `tileSolid` scans.
+    let ftw = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+    let tile_solid = |kind: u16| TILE_SOLID.has(kind) && !(ftw && kind == 56);
     for k in j..world.height {
         let floor_solid = world
             .tile(i, k)
-            .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind));
+            .is_some_and(|t| t.active() && tile_solid(t.kind));
         if !floor_solid {
             continue;
         }
@@ -108,7 +120,7 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
             let supported = nactive(world, sx, num + 1)
                 && world
                     .tile(sx, num + 1)
-                    .is_some_and(|t| TILE_SOLID.has(t.kind));
+                    .is_some_and(|t| tile_solid(t.kind));
             if !supported {
                 return false;
             }
@@ -314,5 +326,37 @@ mod tests {
         pass_life_crystals(&mut world, 20.0, 100.0, false, false, true, false, &mut Rng(seed));
         let mana = world.tiles.iter().filter(|t| t.active() && t.kind == 639).count();
         assert!(mana >= 4, "the mana arm places a 2×2 ({mana})");
+    }
+
+    /// c3240: the For the Worthy `Main.tileSolid[56] = false`
+    /// (`WorldGen.cs:16869-16872`) makes obsidian non-solid in
+    /// `AddLifeCrystal`'s floor (`:32226`) and support (`:32251-32258`) scans.
+    #[test]
+    fn add_life_crystal_ftw_treats_obsidian_as_non_solid() {
+        use crate::seeds::SeedFlags;
+        // Support cell: the left support (49, 64) is obsidian; under FTW it
+        // fails `Main.tileSolid[56]` so the crystal is refused.
+        let mut plain = pocket_world();
+        plain.tiles[plain.index(49, 64)].kind = 56;
+        assert!(add_crystal(&mut plain, 50, 60, 12, false), "obsidian is solid on a classic world");
+        let mut ftw = pocket_world();
+        ftw.tiles[ftw.index(49, 64)].kind = 56;
+        ftw.seeds |= SeedFlags::from(SeedFlags::FOR_THE_WORTHY);
+        assert!(!add_crystal(&mut ftw, 50, 60, 12, false), "FTW support cell 56 is non-solid");
+
+        // Floor cell: the column floor (50, 64) is obsidian. Classic places on
+        // it; FTW skips it, the next floor is row 65 and the active obsidian in
+        // the 2×2 box (`EmptyTileCheck`, `:32237`) refuses the site.
+        let mut plain = pocket_world();
+        plain.tiles[plain.index(50, 64)].kind = 56;
+        assert!(add_crystal(&mut plain, 50, 60, 12, false), "classic floor scan stops on 56");
+        let mut ftw = pocket_world();
+        ftw.tiles[ftw.index(50, 64)].kind = 56;
+        ftw.seeds |= SeedFlags::from(SeedFlags::FOR_THE_WORTHY);
+        assert!(!add_crystal(&mut ftw, 50, 60, 12, false), "FTW floor scan skips 56");
+        assert!(
+            !ftw.tile(50, 63).is_some_and(|t| t.active() && t.kind == 12),
+            "no crystal placed through the obsidian"
+        );
     }
 }
