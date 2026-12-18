@@ -2838,6 +2838,28 @@ pub(crate) fn texture_net_id(kind: NpcKind) -> u16 {
         // out here - the wyvern-segment precedent.
         NpcKind::EmpressOfLight => 636,
         NpcKind::PrismaticLacewing => 661,
+        // F460 c2089 (a16-020) — the worm segments' and Golem parts' bestiary
+        // credits fold onto the head/body (`try_entry_for_npc`), but their
+        // DRAW sheets are each kind's own `TextureAssets.Npc[type]`
+        // (`NPCID.cs:11085-11101`, `:11305-11309`, `:11563-11569`; the
+        // fishron-hazard precedent). Without these rows the wildcard returned
+        // the folded head id (7/10/13/117/245) and drew the foreign sheet.
+        NpcKind::DevourerBody => 8,
+        NpcKind::DevourerTail => 9,
+        NpcKind::GiantWormBody => 11,
+        NpcKind::GiantWormTail => 12,
+        NpcKind::EaterOfWorldsBody => 14,
+        NpcKind::EaterOfWorldsTail => 15,
+        NpcKind::LeechBody => 118,
+        NpcKind::LeechTail => 119,
+        NpcKind::GolemHead => 246,
+        NpcKind::GolemFistLeft => 247,
+        NpcKind::GolemFistRight => 248,
+        NpcKind::GolemHeadFree => 249,
+        // `NPCID.OwlMimic = 689` (`NPCID.cs:12449`): the credit folds onto the
+        // Owl (`try_entry_for_npc`), the draw sheet is NPC_689 (the dedicated
+        // draw arm already reads 689).
+        NpcKind::OwlMimic => 689,
         _ => kind.net_id() as u16,
     }
 }
@@ -4446,6 +4468,20 @@ fn held_item_quad(lookups: &assets::Lookups, kind: u16) -> Option<([f32; 4], [f3
         .map(|f| (f.uv, [16.0, 16.0]))
 }
 
+/// The top-left [`push_layers`] hands the renderer: an unrotated layer snaps
+/// to the whole screen pixel — dyed or not, because the C# player layers cast
+/// the screen-space position to `int` before stamping the dye shader
+/// (`PlayerDrawLayers.cs:2617-2618`: `new Vector2((int)(...))` +
+/// `drawData.shader = drawinfo.skinDyePacked`) — while a rotated layer keeps
+/// its sub-pixel pivot (the same split as the undyed path).
+fn layer_top_left(s: &LayerSprite, camera: Vec2, zoom: f32, screen: Vec2) -> [f32; 2] {
+    if s.rotation == 0.0 {
+        snap_to_screen(s.pos, camera, zoom, screen)
+    } else {
+        s.pos
+    }
+}
+
 /// Pushes a builder's sprite list. Unrotated sprites snap their top-left to an
 /// integer screen pixel (the entity-snapping invariant); the rotated held item
 /// keeps its sub-pixel pivot like the old arc pass. Returns the quad count.
@@ -4458,19 +4494,16 @@ pub(crate) fn push_layers(
 ) -> u32 {
     let mut quads = 0;
     for s in layers {
+        let pos = layer_top_left(s, camera, zoom, screen);
         if s.dye != 0 {
             // `DrawData.shader` ≠ 0 — the layer draws through its dye pass
-            // (`PlayerDrawHelper.SetShaderForData`, `PlayerDrawHelper.cs:29-60`).
-            r.push_sprite_dye(s.pos, s.size, s.uv, s.color, s.rotation, s.dye);
+            // (`PlayerDrawHelper.SetShaderForData`, `PlayerDrawHelper.cs:29-60`)
+            // at the same snapped (or rotated) top-left as the plain path.
+            r.push_sprite_dye(pos, s.size, s.uv, s.color, s.rotation, s.dye);
         } else if s.rotation != 0.0 {
-            r.push_sprite_rot(s.pos, s.size, s.uv, s.color, s.rotation);
+            r.push_sprite_rot(pos, s.size, s.uv, s.color, s.rotation);
         } else {
-            r.push_sprite(
-                snap_to_screen(s.pos, camera, zoom, screen),
-                s.size,
-                s.uv,
-                s.color,
-            );
+            r.push_sprite(pos, s.size, s.uv, s.color);
         }
         quads += 1;
     }
@@ -4619,11 +4652,55 @@ fn visible_wings_for_draw(p: &Player) -> i32 {
     p.visible_wings()
 }
 
-/// The composite layer set [`draw_player`] pushes — split out so the
-/// dodge-afterimage pass (W4-d115 wiring round) can tint the whole set
-/// with the ghost alpha (`GetImmuneAlphaPure`'s `alphaReduction`,
-/// `Player.cs:54184-54196`) before pushing, exactly like the C#
-/// `BoringSetup` multiplies each layer colour by the shadow factor.
+/// `PlayerDrawSet.cs:318-347`: the seated flag plus the `GetSittingOffsetInfo`
+/// pair (`posOffset`, `seatYOffset`). The C# sets `isSitting` from
+/// `drawPlayer.sitting.isSitting`, then force-enables it for mounts 17
+/// (`GolfCartSomebodySaveMe`), 23 (`WitchBroom`) and 45 (`SpookyWood`)
+/// (`:327-338`) WITHOUT re-running the helper, so `posOffset`/`seatYOffset`
+/// stay zero in the mount-only case.
+fn sitting_draw_state(player: &Player) -> (bool, [f32; 2], i32) {
+    let is_sitting = player.sitting
+        || (player.mount.is_active()
+            && player.mount.data().is_some_and(|d| matches!(d.id, 17 | 23 | 45)));
+    if player.sitting {
+        (
+            is_sitting,
+            [player.seat_pos_offset.0, player.seat_pos_offset.1],
+            player.seat_y_offset,
+        )
+    } else {
+        (is_sitting, [0.0, 0.0], 0)
+    }
+}
+
+/// `PlayerSleepingHelper.GetSleepingOffsetInfo`
+/// (`PlayerSleepingHelper.cs:33-43`): `visualOffsetOfBedBase * Directions`
+/// plus `(0, sleepingIndex * gravDir * -4)`. `Directions` is
+/// `(direction, gravDir)`; the port's `gravDir` is 1.0 and the single-player
+/// sleeping manager always yields `sleepingIndex == 0` (`Main.sleepingManager`
+/// is the multiplayer registry — the `update_sleeping` SP no-op), so the
+/// second term is zero.
+fn sleeping_pos_offset(player: &Player) -> [f32; 2] {
+    let off = super::player_layers::bed_visual_offset(player.sleeping_style);
+    [off[0] * player.facing as f32, off[1]]
+}
+
+/// `PlayerDrawSet.cs:352-357` + `PlayerDrawLayers.cs:4222`: the sleep pose
+/// rotates about `drawinfo.Position - Main.screenPosition + rotationOrigin`.
+/// `Position` already carries the sleeping `posOffset2` (`:356`), the
+/// `gfxOffY` handed in by `LegacyPlayerRenderer.cs:475`, and `rotationOrigin`
+/// is `player.Size / 2` (`:354`, stored in `full_rotation_origin`).
+fn sleeping_rotation_pivot(player: &Player, sleep_pos_offset: [f32; 2]) -> [f32; 2] {
+    [
+        player.x + player.full_rotation_origin.0 + sleep_pos_offset[0],
+        player.y + player.full_rotation_origin.1 + player.gfx_off_y + sleep_pos_offset[1],
+    ]
+}
+
+/// The composite layer set [`draw_player`] pushes. The live player's
+/// `PlayerDrawSet.shadow` is the F-1 `ShouldNotDraw` stand-in
+/// (`player_layers::draw_shadow_for`); the dodge/armour ghost copies use
+/// [`player_draw_layers_with_shadow`] with their `DrawPlayer` shadow argument.
 pub(crate) fn player_draw_layers(
     assets: &PlayerAssets,
     lookups: &assets::Lookups,
@@ -4633,6 +4710,34 @@ pub(crate) fn player_draw_layers(
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
+) -> Vec<LayerSprite> {
+    // F-1 — `Player.ShouldNotDraw` (`Player.cs:4006-4015`): an invisible player
+    // with `itemAnimation == 0` draws nothing (shadow 1 = alpha 0).
+    let swing = held.map_or(0.0, |(_, s, _)| s);
+    let shadow = super::player_layers::draw_shadow_for(player.invis, swing);
+    player_draw_layers_with_shadow(
+        assets, lookups, player, held, armor, light, style, anim_time, shadow,
+    )
+}
+
+/// [`player_draw_layers`] with an explicit `PlayerDrawSet.shadow`
+/// (`PlayerDrawSet.cs:281`). The C# threads the `DrawPlayer` shadow argument
+/// into `BoringSetup` (`LegacyPlayerRenderer.cs:142`) for the ghost copies
+/// (`:296`, `:457`, `:471`, the dodge/armour afterimages): it tints every
+/// layer colour through `GetImmuneAlpha*` (`PlayerDrawSet.cs:441-455`) AND
+/// the shadow-only layers early-return on `shadow != 0` / `shadow == 0`
+/// (`PlayerDrawLayers.cs:248,262,282,351,389,682,2675,3132,4053,4159`).
+#[allow(clippy::too_many_arguments)]
+fn player_draw_layers_with_shadow(
+    assets: &PlayerAssets,
+    lookups: &assets::Lookups,
+    player: &Player,
+    held: Option<(u16, f32, u16)>,
+    armor: ArmorKinds,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    shadow: f32,
 ) -> Vec<LayerSprite> {
     // F6-24: body/armour tint = `Lighting.GetColorClamped` (no ×1.2); hair and
     // the held item use `GetColor` (with `GlobalBrightness`, `Lighting.cs:109-
@@ -4654,22 +4759,12 @@ pub(crate) fn player_draw_layers(
     let leg_armor = registry::get(legs_kind).map_or(-1, |d| d.leg_slot);
     // `PlayerDrawSet.cs:318-347`: the seated/sleeping draw inputs — the
     // seat posOffset (`GetSittingOffsetInfo`, stack index 0 in SP) with the
-    // torso drop, and the sleep base offset (`GetSleepingOffsetInfo`'s
+    // torso drop, plus the mounts 17/23/45 `isSitting` forcing (`:327-338`),
+    // and the sleep base offset (`GetSleepingOffsetInfo`'s
     // `SetOffsetbyBed` value mirrored to the facing).
-    let (seat_pos_offset, seat_y_offset) = if player.sitting {
-        (
-            [player.seat_pos_offset.0, player.seat_pos_offset.1],
-            player.seat_y_offset,
-        )
-    } else {
-        ([0.0, 0.0], 0)
-    };
+    let (sitting, seat_pos_offset, seat_y_offset) = sitting_draw_state(player);
     let (sleep_pos_offset, full_rotation) = if player.sleeping {
-        let off = super::player_layers::bed_visual_offset(player.sleeping_style);
-        (
-            [off[0] * player.facing as f32, off[1]],
-            player.full_rotation,
-        )
+        (sleeping_pos_offset(player), player.full_rotation)
     } else {
         ([0.0, 0.0], 0.0)
     };
@@ -4909,7 +5004,7 @@ pub(crate) fn player_draw_layers(
         c_mount: mount_shader,
         c_minecart: player.c_minecart,
         c_wings: player.c_wings,
-        sitting: player.sitting,
+        sitting,
         seat_y_offset,
         sleeping: player.sleeping,
         full_rotation,
@@ -4966,9 +5061,9 @@ pub(crate) fn player_draw_layers(
         // (the draw pass's `anim_time % 3600` convention).
         global_time: anim_time % 3600.0,
         cart_mounted: player.cart_mounted,
-        // F-1 — `Player.ShouldNotDraw` (`Player.cs:4006-4015`): an invisible
-        // player with `itemAnimation == 0` draws nothing (shadow 1 = alpha 0).
-        shadow: super::player_layers::draw_shadow_for(player.invis, swing),
+        // The `PlayerDrawSet.shadow` argument: the F-1 invis stand-in for the
+        // live copy; the ghost copies pass the `DrawPlayer` shadow value.
+        shadow,
         misc_counter: player.misc_counter,
         velocity_y: player.vy,
         carpet_frame: player.carpet_frame,
@@ -5005,10 +5100,7 @@ pub(crate) fn player_draw_layers(
     // sleeping pose rotates the whole set around `fullRotationOrigin`
     // (`PlayerSleepingHelper.cs:74` sets it to the hitbox centre).
     if state.sleeping && state.full_rotation != 0.0 {
-        let pivot = [
-            player.x + player.full_rotation_origin.0,
-            player.y + player.full_rotation_origin.1 + player.gfx_off_y,
-        ];
+        let pivot = sleeping_rotation_pivot(player, sleep_pos_offset);
         super::player_layers::apply_player_rotation(&mut layers, pivot, state.full_rotation);
     }
     layers
@@ -5037,9 +5129,15 @@ fn armor_effect_ghosts(
     let slot = |kind: u16, f: fn(&crate::registry::ItemDef) -> i16| {
         registry::get(kind).map_or(-1, f)
     };
-    let head = slot(armor[0], |d| d.head_slot);
-    let body = slot(armor[1], |d| d.body_slot);
-    let legs = slot(armor[2], |d| d.leg_slot);
+    // `Player.cs:36103-36105` + `:36283`: `SetArmorEffectVisuals` reads
+    // `drawPlayer.head/body/legs`, which `PlayerFrame` sets from the VISIBLE
+    // slots (`GetEffectiveArmor(10..12)` first, then `0..2`). Resolve the
+    // same visible trio here so a vanity/functional split gates the effects
+    // like the C# (the functional `armor` argument alone is wrong).
+    let [head_kind, body_kind, legs_kind] = super::player_layers::visible_armor_kinds(player, armor);
+    let head = slot(head_kind, |d| d.head_slot);
+    let body = slot(body_kind, |d| d.body_slot);
+    let legs = slot(legs_kind, |d| d.leg_slot);
     let mut flags = (false, false, false, false, false);
     let mut set = |out: bool, forb: bool, shadow: bool, lokis: bool, subtle: bool| {
         flags.0 |= out;
@@ -5235,6 +5333,21 @@ fn armor_effect_ghosts(
     out_ghosts
 }
 
+/// `DrawPlayer_26_SolarShield` (`:3132`), `DrawPlayer_36_CTG` (`:4053`) and
+/// `DrawPlayer_37_BeetleBuff` (`:4132`) all early-return when
+/// `drawinfo.shadow != 0`. The CTG/solar layer builders in `player_layers`
+/// already check `s.shadow`; `beetle_orb_layers` does not, so the ghost copy
+/// filters these parts explicitly. Kept as a helper so the ghost filter is
+/// testable without a renderer.
+fn retain_ghost_layer(part: super::player_layers::PlayerPart) -> bool {
+    !matches!(
+        part,
+        super::player_layers::PlayerPart::BeetleOrb
+            | super::player_layers::PlayerPart::Ctg
+            | super::player_layers::PlayerPart::SolarShield
+    )
+}
+
 /// (`LegacyPlayerRenderer.cs:433-467`): the shadow-dodge pair and the
 /// brain-of-confusion ring draw BEFORE the main copy (`:468-475`), each a
 /// full `DrawPlayer` at `position + netOffset + offset` with the ghost
@@ -5298,47 +5411,68 @@ pub(crate) fn draw_dodge_afterimages(
     }
     let mut quads = 0;
     for g in ghosts {
-        // `GetImmuneAlphaPure`'s factor (`:54186-54190`): the base
-        // `(255 - immuneAlpha)/255` is 1 (the blink visual is unported)
-        // and `alphaReduction > 0` multiplies `1 - shadow`.
-        let factor = if g.shadow > 0.0 { 1.0 - g.shadow } else { 1.0 };
         let mut copy = player.clone();
         copy.x += g.offset.x;
         copy.y += g.offset.y;
-        // The ghost is a full DrawPlayer at the offset position — the
-        // composite assembly runs unchanged (its light sample re-reads
-        // the GHOST tile, `PlayerDrawSet.cs:440-454`); the tint factor
-        // lands on every layer colour before the push (the C# multiplies
-        // each layer's colour inside BoringSetup).
+        // The ghost is a full `DrawPlayer` at the offset position with the
+        // ghost's shadow as the `DrawPlayer` shadow argument
+        // (`LegacyPlayerRenderer.cs:296/457/459/471`: `0.5+0.2j`, the
+        // brain-ring lerp, the armour `0.5+0.2n`/saw fades). The composite
+        // assembly runs unchanged: its shadow-gated layers early-return on
+        // `shadow != 0`/`== 0` (`PlayerDrawLayers.cs:248,262,282,351,389,
+        // 682,2675,3132,4053,4159`) and `assemble_layers`'s `apply_shadow`
+        // applies `GetImmuneAlphaPure`'s `1 - shadow` to every layer colour
+        // (`PlayerDrawSet.cs:441-455`), so no separate manual tint is needed.
         // `PlayerDrawLayers.cs:3089`/`:4009`: `shadow != 0` suppresses the
-        // held item and the Beetle orbs, so the ghost copies pass an empty
-        // hand and drop the orb layers.
-        let mut layers = player_draw_layers(
-            assets, lookups, &copy, None, armor, light, style, anim_time,
+        // held item, so the ghost copies pass an empty hand.
+        let mut layers = player_draw_layers_with_shadow(
+            assets, lookups, &copy, None, armor, light, style, anim_time, g.shadow,
         );
-        // `PlayerDrawLayers.cs:4053` (`DrawPlayer_36_CTG` returns on
-        // `shadow != 0f`) and `:3132` (`DrawPlayer_26_SolarShield` draws only
-        // at `shadow == 0f`) suppress those layers in every ghost copy — the
-        // dodge/armour ghosts pass `shadow` 0.5..0.9. The port's state only
-        // carries `draw_shadow_for(invis, swing)` (= 0 here), so the layers
-        // must be dropped by tag instead.
-        layers.retain(|l| {
-            !matches!(
-                l.part,
-                super::player_layers::PlayerPart::BeetleOrb
-                    | super::player_layers::PlayerPart::Ctg
-                    | super::player_layers::PlayerPart::SolarShield
-            )
-        });
-        for l in &mut layers {
-            l.color[0] *= factor;
-            l.color[1] *= factor;
-            l.color[2] *= factor;
-            l.color[3] *= factor;
-        }
+        // `DrawPlayer_36_CTG` (`:4053`), `DrawPlayer_26_SolarShield` (`:3132`)
+        // and `DrawPlayer_37_BeetleBuff` (`:4132`) all early-return on
+        // `shadow != 0`. The CTG/solar builders already check `s.shadow`; the
+        // Beetle orb builder does not (its own file), so the retain is the
+        // portable expression of the `:4132` gate.
+        layers.retain(|l| retain_ghost_layer(l.part));
         quads += push_layers(r, &layers, camera, zoom, screen);
     }
     quads
+}
+
+/// `LegacyPlayerRenderer.DrawGhost` (`LegacyPlayerRenderer.cs:525-526`):
+/// `GetImmuneAlpha(Lighting.GetColor(tx, ty, new Color(mtc/2 + 100, ...)), shadow)`
+/// followed by the `immuneAlpha.A *= 1 - Math.Max(0.5, shadow - 0.5)` cut.
+/// The 3-arg `Lighting.GetColor` returns
+/// `new Color(engineColor * oldColor.ToVector3())` (`Lighting.cs:208`):
+/// `ToVector3` drops the old alpha and the `Color(Vector3)` ctor sets
+/// `A = 255`, so the `mouseTextColor` base multiplies RGB ONLY;
+/// `GetImmuneAlpha` (`Player.cs:54879-54901`) then scales all four channels
+/// by `num = (255 - immuneAlpha) / 255` (`* (1 - shadow)` when
+/// `alphaReduction > 0`).
+fn ghost_color(
+    light: [f32; 3],
+    mouse_text_color: u8,
+    immune_alpha: i32,
+    shadow: f32,
+) -> [f32; 4] {
+    let base = (mouse_text_color / 2).saturating_add(100) as f32 / 255.0;
+    let scale = if immune_alpha > 125 {
+        0.0
+    } else {
+        let mut s = (255 - immune_alpha) as f32 / 255.0;
+        if shadow > 0.0 {
+            s *= 1.0 - shadow;
+        }
+        s
+    };
+    // `immuneAlpha.A = (byte)((float)(int)immuneAlpha.A * (1f - Math.Max(0.5f, shadow - 0.5f)))`.
+    let a = scale * (1.0 - (shadow - 0.5).max(0.5));
+    [
+        light[0] * base * scale,
+        light[1] * base * scale,
+        light[2] * base * scale,
+        a,
+    ]
 }
 
 /// `LegacyPlayerRenderer.DrawGhost` (`:514-524`) + `DrawPlayerFull`'s ghost
@@ -5384,27 +5518,13 @@ pub(crate) fn draw_ghost(
     // hence `shade_plain` (F2).
     let (cx, cy) = player.center();
     let (tx, ty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
-    let base = (mouse_text_color / 2).saturating_add(100) as f32 / 255.0;
     let l = style.shade_plain(light.get(tx, ty), tx, ty, anim_time);
-    let tint = [l[0] * base, l[1] * base, l[2] * base, base];
-    // `GetImmuneAlpha`: the immuneAlpha scale, transparent past 125.
-    let immune_scale = if player.immune_alpha > 125 {
-        0.0
-    } else {
-        (255 - player.immune_alpha) as f32 / 255.0
-    };
     let mut quads = 0;
     let mut push = |pos: [f32; 2], shadow: f32| {
-        let mut scale = immune_scale;
-        if shadow > 0.0 {
-            scale *= 1.0 - shadow;
-        }
-        // The DrawGhost alpha cut (`:519`): `A *= 1 - max(0.5, shadow - 0.5)`.
-        let a = tint[3] * scale * (1.0 - (shadow - 0.5).max(0.5));
-        if a <= 0.0 {
+        let color = ghost_color(l, mouse_text_color, player.immune_alpha, shadow);
+        if color[3] <= 0.0 {
             return;
         }
-        let color = [tint[0] * scale, tint[1] * scale, tint[2] * scale, a];
         // The XNA centre-origin draw: top-left = (int)(pos + frame/2) - frame/2.
         let tl = [
             (pos[0] + fw * 0.5).trunc() - fw * 0.5,
@@ -12950,5 +13070,330 @@ mod hide_layer_tests {
         assert_eq!(empress_remix_scan_center(&list), Some(expected));
         let no_empress = vec![mk(Zombie, 4), mk(Golem, 5)];
         assert_eq!(empress_remix_scan_center(&no_empress), None);
+    }
+}
+
+/// F460 — rendered-behaviour witnesses for the six `entities.rs` clusters.
+#[cfg(test)]
+mod f460_tests {
+    use super::super::player_layers::PlayerPart;
+    use super::*;
+    use tr_core::lighting::LightMode;
+
+    fn world() -> tr_core::World {
+        tr_core::World::new("f460".into(), 200, 800)
+    }
+
+    fn tex() -> Option<BgTex> {
+        Some(BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 16.0,
+            h: 16.0,
+        })
+    }
+
+    /// c2089 (a16-020) — every bestiary-credit fold in `try_entry_for_npc`
+    /// still draws its OWN `TextureAssets.Npc[type]` sheet (`NPCID.cs`
+    /// constants: `:11085-11101`, `:11305-11309`, `:11563-11569`, `:12449`):
+    /// the wildcard `kind.net_id()` returned the folded head (7/10/13/117/
+    /// 245...), so each fold-input kind maps to its own `NPC_<id>`.
+    #[test]
+    fn f460_every_folded_kind_keeps_its_own_texture_sheet() {
+        use NpcKind::*;
+        let folded: &[(NpcKind, u16)] = &[
+            (DevourerBody, 8),
+            (DevourerTail, 9),
+            (GiantWormBody, 11),
+            (GiantWormTail, 12),
+            (BoneSerpentBody, 40),
+            (BoneSerpentTail, 41),
+            (EaterOfWorldsBody, 14),
+            (EaterOfWorldsTail, 15),
+            (TheDestroyerBody, 135),
+            (TheDestroyerTail, 136),
+            (LeechBody, 118),
+            (LeechTail, 119),
+            (WyvernLegs, 88),
+            (WyvernBody, 89),
+            (WyvernBody2, 90),
+            (WyvernBody3, 91),
+            (WyvernTail, 92),
+            (VileSpit, 112),
+            (DiggerBody, 96),
+            (DiggerTail, 97),
+            (SeekerBody, 99),
+            (SeekerTail, 100),
+            (GolemHead, 246),
+            (GolemFistLeft, 247),
+            (GolemFistRight, 248),
+            (GolemHeadFree, 249),
+            (DetonatingBubble, 371),
+            (Sharkron2, 373),
+            (GoldfishWalker, 230),
+            (JungleCreeper, 236),
+            (BloodCrawler, 239),
+            (ArmedZombie, 430),
+            (ArmedZombieEskimo, 431),
+            (ArmedZombiePincussion, 432),
+            (ArmedZombieSlimed, 433),
+            (ArmedZombieSwamp, 434),
+            (ArmedZombieTwiggy, 435),
+            (ArmedZombieCenx, 436),
+            (BoneThrowingSkeleton, 449),
+            (CultistDragonBody1, 455),
+            (CultistDragonBody2, 456),
+            (CultistDragonBody3, 457),
+            (CultistDragonBody4, 458),
+            (CultistDragonTail, 459),
+            (MothronEgg, 478),
+            (BartenderUnconscious, 579),
+            (ArmedTorchZombie, 591),
+            (GoldGoldfishWalker, 593),
+            (Seagull2, 603),
+            (Grebe2, 609),
+            (BloodEelBody, 622),
+            (BloodEelTail, 623),
+            (Duck2, 363),
+            (DuckWhite2, 365),
+            (TruffleWormDigger, 375),
+            (CultistArcherWhite, 380),
+            (LihzahrdCrawler, 199),
+            (BlackRecluse, 163),
+            (Crawdad2, 495),
+            (GiantShelly2, 497),
+            (Salamander, 498),
+            (Salamander3, 500),
+            (Salamander4, 501),
+            (Salamander5, 502),
+            (Salamander6, 503),
+            (Salamander7, 504),
+            (Salamander8, 505),
+            (Salamander9, 506),
+            (BoneThrowingSkeleton2, 450),
+            (BoneThrowingSkeleton3, 451),
+            (BoneThrowingSkeleton4, 452),
+            (OwlMimic, 689),
+        ];
+        for &(kind, own) in folded {
+            assert_eq!(
+                texture_net_id(kind),
+                own,
+                "{kind:?} draws its own NPC_{own}"
+            );
+        }
+        // The credit fold itself is unchanged: only the DRAW sheet is fixed.
+        assert_eq!(GolemHead.net_id(), 245);
+        assert_eq!(GolemFistRight.net_id(), 245);
+        assert_eq!(DevourerBody.net_id(), 7);
+        assert_eq!(LeechTail.net_id(), 117);
+    }
+
+    /// c2091 (a16-073) — `PlayerDrawLayers.cs:2617-2618`: dyed and undyed
+    /// layers both use the integer-cast screen position when unrotated, so
+    /// the dye branch snaps too; rotated layers keep their sub-pixel pivot.
+    #[test]
+    fn f460_dyed_unrotated_layer_snaps_to_screen_pixels() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let cam = Vec2::new(1000.37, 2000.61);
+        let zoom = 1.5;
+        let base = LayerSprite {
+            part: PlayerPart::Head,
+            pos: [1234.567, 2345.891],
+            size: [40.0, 56.0],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            color: [1.0, 1.0, 1.0, 1.0],
+            rotation: 0.0,
+            dye: 5,
+        };
+        let snapped = layer_top_left(&base, cam, zoom, screen);
+        assert_eq!(snapped, snap_to_screen(base.pos, cam, zoom, screen));
+        assert_ne!(snapped, base.pos, "fractional world position must snap");
+        let sx = (snapped[0] - cam.x) * zoom + screen.x * 0.5;
+        let sy = (snapped[1] - cam.y) * zoom + screen.y * 0.5;
+        assert!((sx - sx.round()).abs() < 1e-3 && (sy - sy.round()).abs() < 1e-3);
+        // Rotated (dyed) layers keep their pivot, like the undyed path.
+        let rotated = LayerSprite {
+            rotation: 0.3,
+            ..base
+        };
+        assert_eq!(layer_top_left(&rotated, cam, zoom, screen), rotated.pos);
+    }
+
+    /// c2092 (a16-021, a16-022) — `PlayerDrawSet.cs:318-338` forces `isSitting`
+    /// for mounts 17/23/45 with the seat offsets left zero; `:352-357` +
+    /// `PlayerDrawLayers.cs:4222` rotate the sleep pose about
+    /// `Position + rotationOrigin`, where `Position` includes the sleeping
+    /// `posOffset2` (`PlayerSleepingHelper.cs:37`).
+    #[test]
+    fn f460_mount_sitting_and_sleep_rotation_pivot_match_the_draw_set() {
+        let w = world();
+        let p = Player::spawn(&w);
+        assert_eq!(sitting_draw_state(&p), (false, [0.0, 0.0], 0));
+        for id in [17, 23, 45] {
+            let mut m = p.clone();
+            assert!(m.set_mount(id, false), "mount {id} equips");
+            assert_eq!(
+                sitting_draw_state(&m),
+                (true, [0.0, 0.0], 0),
+                "mount {id} forces isSitting without seat offsets (PlayerDrawSet.cs:327-338)"
+            );
+        }
+        let mut other = p.clone();
+        assert!(other.set_mount(0, false), "Rudolph equips");
+        assert_eq!(sitting_draw_state(&other), (false, [0.0, 0.0], 0));
+        // Chair sitting keeps its GetSittingOffsetInfo pair.
+        let mut chair = p.clone();
+        chair.sitting = true;
+        chair.seat_pos_offset = (3.0, -2.0);
+        chair.seat_y_offset = -4;
+        assert_eq!(sitting_draw_state(&chair), (true, [3.0, -2.0], -4));
+
+        // Sleep offset: the SetOffsetbyBed row mirrored to the facing.
+        let mut s = Player::spawn(&w);
+        s.sleeping = true;
+        s.sleeping_style = 15; // [-7, -3]
+        s.facing = 1;
+        assert_eq!(sleeping_pos_offset(&s), [-7.0, -3.0]);
+        s.facing = -1;
+        assert_eq!(sleeping_pos_offset(&s), [7.0, -3.0]);
+        // Pivot = (position + gfxOffY + posOffset2) + Size/2.
+        s.x = 100.0;
+        s.y = 200.0;
+        s.gfx_off_y = 5.0;
+        s.full_rotation_origin = (10.0, 21.0);
+        let off = sleeping_pos_offset(&s);
+        assert_eq!(off, [7.0, -3.0]);
+        assert_eq!(sleeping_rotation_pivot(&s, off), [117.0, 223.0]);
+    }
+
+    /// c2095 (a16-023) — `Player.cs:36103-36105` + `:36283`:
+    /// `SetArmorEffectVisuals` reads the visible `head/body/legs`, which take
+    /// the social/vanity slots first; the functional-only argument must not
+    /// hide a vanity set's ghosts.
+    #[test]
+    fn f460_armor_effect_ghosts_follow_the_visible_armor_slots() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        p.stealth = 1.0;
+        // Functional Shadow set -> 3 trail ghosts (head/body/legs slots 5).
+        assert_eq!(armor_effect_ghosts(&p, [102, 101, 100], 0.0, 9).len(), 3);
+        // Empty functional slots -> no ghosts...
+        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        // ...but the SAME set in the vanity slots still arms the effect.
+        p.equipped[10] = 102; // Shadow Helmet (head slot 5)
+        p.equipped[11] = 101; // Shadow Scalemail (body slot 5)
+        p.equipped[12] = 100; // Shadow Greaves (legs slot 5)
+        let vanity = armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9);
+        assert_eq!(
+            vanity.len(),
+            3,
+            "visible/vanity set arms the shadow trails (Player.cs:36103)"
+        );
+    }
+
+    /// c2097 (a16-025) — the ghost copies pass the `DrawPlayer` shadow into
+    /// the draw set (`LegacyPlayerRenderer.cs:296/457/471`), so the
+    /// shadow-gated layers drop and every colour is scaled by `1 - shadow`
+    /// (`PlayerDrawSet.cs:441-455`); the CTG/solar/beetle early-returns are
+    /// the same `shadow != 0` gates (`PlayerDrawLayers.cs:3132/4053/4132`).
+    #[test]
+    fn f460_ghost_shadow_drops_the_shadow_gated_layers() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        p.portable_stool_in_use = true;
+        p.electrified = true;
+        p.set_forbidden = true;
+        p.webbed = true;
+        p.vy = 1.0;
+        p.eyebrella_cloud = true;
+        p.solar_shields = 1;
+        p.owned_large_gems = 1;
+        p.beetle_offense = true;
+        p.beetle_orbs = 1;
+        p.misc_counter = 0;
+        let a = PlayerAssets {
+            portable_stool: tex(),
+            electrified: tex(),
+            forbidden_ring: tex(),
+            forbidden_glow: tex(),
+            webbed_back: tex(),
+            webbed_front: tex(),
+            eyebrella_cloud: tex(),
+            solar_shields: [tex(), None, None],
+            gems: [tex(), None, None, None, None, None, None],
+            beetle_orb: tex(),
+            ..Default::default()
+        };
+        let lookups = crate::assets::Lookups::default();
+        let light = LightMap::new();
+        let style = LightStyle::for_mode(LightMode::Color);
+        let live = player_draw_layers_with_shadow(
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0,
+        );
+        let live_parts: Vec<PlayerPart> = live.iter().map(|l| l.part).collect();
+        for part in [
+            PlayerPart::PortableStool,
+            PlayerPart::ElectrifiedBack,
+            PlayerPart::ForbiddenRing,
+            PlayerPart::WebbedBack,
+            PlayerPart::Eyebrella,
+            PlayerPart::SolarShield,
+            PlayerPart::Ctg,
+            PlayerPart::BeetleOrb,
+        ] {
+            assert!(live_parts.contains(&part), "shadow 0 keeps {part:?}");
+        }
+        let ghost = player_draw_layers_with_shadow(
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.5,
+        );
+        let ghost_parts: Vec<PlayerPart> = ghost.iter().map(|l| l.part).collect();
+        for part in [
+            PlayerPart::PortableStool,
+            PlayerPart::ElectrifiedBack,
+            PlayerPart::ForbiddenRing,
+            PlayerPart::WebbedBack,
+            PlayerPart::Eyebrella,
+            PlayerPart::SolarShield,
+            PlayerPart::Ctg,
+        ] {
+            assert!(!ghost_parts.contains(&part), "shadow 0.5 drops {part:?}");
+        }
+        // BeetleOrb is dropped by the ghost filter (BeetleBuff's :4132 gate).
+        assert!(!retain_ghost_layer(PlayerPart::BeetleOrb));
+        assert!(!retain_ghost_layer(PlayerPart::Ctg));
+        assert!(!retain_ghost_layer(PlayerPart::SolarShield));
+        assert!(retain_ghost_layer(PlayerPart::Head));
+    }
+
+    /// c2098 (a16-026) — `LegacyPlayerRenderer.DrawGhost`
+    /// (`LegacyPlayerRenderer.cs:525-526`): the `mouseTextColor` base scales
+    /// RGB only (`Lighting.GetColor`'s `ToVector3` drops the old alpha and
+    /// the `Color(Vector3)` ctor sets A = 255), so the ghost alpha is the
+    /// immune/shadow factor times the `1 - Math.Max(0.5, shadow - 0.5)` cut.
+    #[test]
+    fn f460_ghost_alpha_does_not_scale_by_mouse_text_base() {
+        let light = [0.8, 0.6, 0.4];
+        let mtc = 200u8;
+        let base = (mtc / 2 + 100) as f32 / 255.0; // 200/255
+        // Body copy (shadow 0, immune 0): A = 1 * 1 * 0.5, RGB = light*base.
+        let body = ghost_color(light, mtc, 0, 0.0);
+        assert!((body[0] - light[0] * base).abs() < 1e-6);
+        assert!((body[1] - light[1] * base).abs() < 1e-6);
+        assert!((body[2] - light[2] * base).abs() < 1e-6);
+        assert!(
+            (body[3] - 0.5).abs() < 1e-6,
+            "A must not carry the mtc base: {}",
+            body[3]
+        );
+        // Trail copy (shadow 0.5, immune 0): num = 0.5, cut = 0.5 -> A = 0.25.
+        let trail = ghost_color(light, mtc, 0, 0.5);
+        assert!((trail[0] - light[0] * base * 0.5).abs() < 1e-6);
+        assert!((trail[3] - 0.25).abs() < 1e-6, "trail A {}", trail[3]);
+        // immuneAlpha > 125 is fully transparent.
+        let t = ghost_color(light, mtc, 130, 0.0);
+        assert_eq!(t, [0.0, 0.0, 0.0, 0.0]);
+        // immuneAlpha 51: num = 204/255, body cut 0.5.
+        let immune = ghost_color(light, mtc, 51, 0.0);
+        assert!((immune[3] - (204.0 / 255.0) * 0.5).abs() < 1e-6);
     }
 }
