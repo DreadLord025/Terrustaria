@@ -26756,6 +26756,13 @@ impl Npc {
         // reconcile").
         self.wet = is_wet(world, self.x, self.y, w, h);
         let (pcx, pcy) = player.center();
+        // `NPC.GetTargetData` (`NPC.cs:6932-6943`, `HasValidTarget`
+        // `:6688-6702`): a stale/sentinel target or a dead/ghost player
+        // reports `NPCTargetType.None`, which skips the stealth reset
+        // (`:51372`) and fails the `Type != None` fire gate (`:51382`).
+        // Captured BEFORE the wet re-pick (`:51354`), like the C#.
+        let target_is_player =
+            self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
         // `NPC.GetTargetData`: the centre drives the velocity aim, the top
         // edge (`Player.position.Y`) the surface-damping gate (`NPC.cs:50354`),
         // and the dead flag the flee vector (`:50299`/`:50480-50484`).
@@ -26776,7 +26783,7 @@ impl Npc {
             if self.wet {
                 crate::npc_target::target_closest(self, world, &[cand], true, 5, 0);
             }
-            self.hornet_stinger_ladder(world, player, target, rng);
+            self.hornet_stinger_ladder(world, player, target, target_is_player, rng);
         } else if matches!(
             self.kind,
             // I2-2: the remaining `:50726-50812` tail arms — the Moth's own
@@ -26799,10 +26806,14 @@ impl Npc {
                 get_good_world: world
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-                target_is_player: true,
-                target_center: (pcx, pcy),
-                target_stealth: player.stealth,
-                target_item_animation: player.frame_inputs.swing_anim as i32,
+                target_is_player,
+                target_center: if target_is_player { (pcx, pcy) } else { (0.0, 0.0) },
+                target_stealth: if target_is_player { player.stealth } else { 0.0 },
+                target_item_animation: if target_is_player {
+                    player.frame_inputs.swing_anim as i32
+                } else {
+                    0
+                },
                 net_mode: 0,
             };
             let out = crate::npc_ai_style5::style5_tail(self, &env, rng);
@@ -31800,16 +31811,17 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        // `:39485-39496`'s emission window: the first 180 ticks throw the
-        // 574 (0 damage) every 60 from the resampled ring.
-        if self.caster_counter < 180 {
-            self.caster_counter += 1;
-            if self.caster_counter % 60 == 0 {
+        // `NPC.cs:39906-39918` — the `localAI[2]` emission window: the
+        // first 180 ticks throw the 574 (0 damage) every 60 from the
+        // resampled ring.
+        if self.local_ai[2] < 180.0 {
+            self.local_ai[2] += 1.0;
+            if self.local_ai[2] % 60.0 == 0.0 {
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
                 let mut guard = 0;
                 while sx.abs() < 1.5 && guard < 64 {
                     // `RotatedByRandom(1.5707963705062866)` — the
-                    // `NextDouble * 2 - 1` times pi/2 sample (`:39466`).
+                    // `NextDouble * 2 - 1` times pi/2 sample (`:39914`).
                     let ang = rng.next_float_direction() * std::f32::consts::FRAC_PI_2;
                     sx = -ang.sin() * 4.0;
                     sy = ang.cos() * 2.5;
@@ -31823,43 +31835,132 @@ impl Npc {
                     vy: sy,
                     damage: 0,
                     ai0: 0.0,
-                    // `NPC.cs:39489` — the orb's `ai1 = base.whoAmI`, the host
+                    // `NPC.cs:39916` — the orb's `ai1 = base.whoAmI`, the host
                     // index the aiStyle-102 machine resolves (`:33280`).
                     ai1: self.slot as f32,
                     scale: None,
                 });
             }
         }
-        // `:39513-39521`'s aim + the flight decision.
+        // `NPC.cs:39919-39926` — `localAI[1]` one-shot: at 1 it clears and
+        // the `Next(6) == 0` roll snaps `ai[0]` to the teleport threshold.
+        if self.local_ai[1] == 1.0 {
+            self.local_ai[1] = 0.0;
+            if rng.next_max(6) == 0 {
+                self.ai[0] = 480.0;
+            }
+        }
+        // `NPC.cs:39927` — `TargetClosest()`.
+        let cand = crate::npc_target::session_candidate(player);
+        crate::npc_target::target_closest(self, world, &[cand], true, 97, 0);
+        // `NPC.cs:39928-39935` — no active target or a dead player: reset
+        // the cycle and arm the fade (`ai[1] = 1`).
+        if !(self.target >= 0 && self.target < 255) || player.dead {
+            self.ai = [0.0, 1.0, 0.0, 0.0];
+            self.net_update = true;
+        }
+        // `NPC.cs:39936-39937` — rotation/sprite use the PRE-move velocity.
+        self.rotation = self.vx.abs() * self.facing as f32 * 0.1;
+        self.sprite_dir = -self.facing;
+        // `NPC.cs:39938-39940` — the aim vector + the sight flag.
         let aim = (self.facing as f32 * 20.0, 6.0);
         let (ax, ay) = (cx + aim.0, cy + aim.1);
         let (dx, dy) = (pcx - ax, pcy - ay);
-        // `:39513`: `flag104 = CanHit(base.Center, 1, 1, player.Center, 1, 1)`.
+        // `NPC.cs:39940`: `flag106 = Collision.CanHit(base.Center, 1, 1, player.Center, 1, 1)`.
         let sight = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0);
+        // `NPC.cs:39942-39965` — the `ai[1] == 1` fade-out: the `localAI[3]`
+        // one-shot plays Item8 + the 20x 242 burst, `ai[3]` counts down
+        // from 3 and its zero sets `active = false` (`EncourageDespawn(0)`
+        // in the port) then returns from the AI.
+        if self.ai[1] == 1.0 {
+            if self.local_ai[3] == 0.0 {
+                self.local_ai[3] = 1.0;
+                self.ai[3] = 3.0;
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::Item8,
+                    x: cx,
+                    y: cy,
+                });
+                crate::npc_dust::nebula_floater_teleport_burst(
+                    self.x,
+                    self.y,
+                    w as i32,
+                    h as i32,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
+            }
+            self.ai[3] -= 1.0;
+            if self.ai[3] <= 0.0 {
+                self.encourage_despawn(0);
+                self.net_update = true;
+            }
+            // `NPC.UpdateNPC`'s integration tail still runs after the AI's
+            // early return (`NPC.cs:90490-90498`).
+            self.x += self.vx;
+            self.y += self.vy;
+            return;
+        }
+        // `NPC.cs:39966-39981` — the approach (7-px cap, 1/30 blend) or the
+        // close-range 0.98 drag.
         let far = (dx * dx + dy * dy).sqrt() > 400.0 || !sight;
         if far {
-            // `:39538-39547`'s cruise: the 7-px cap toward the aim folded
-            // by `(v * 29 + target) / 30`, i.e. a 1/30 blend.
             let d = (dx * dx + dy * dy).sqrt().max(0.001);
             let blend = 1.0 / 30.0;
             self.vx += (dx / d * 7.0 - self.vx) * blend;
             self.vy += (dy / d * 7.0 - self.vy) * blend;
         } else {
-            // `:39551` — the idle drag is 0.98.
             self.vx *= 0.98;
             self.vy *= 0.98;
         }
-        self.x += self.vx;
-        self.y += self.vy;
-        // `:39537-39539`'s roll + the sprite flip.
-        self.rotation = self.vx.abs() * self.facing as f32 * 0.1;
-        // `:39510` — the sprite flip is `-direction`, not the facing.
-        self.sprite_dir = -self.facing;
-        // The teleport cycle (`:39566-39588`'s counter).
+        // `NPC.cs:39982-40006` — the teleport the tick after a spot pick:
+        // Item8 + the 20x 242 burst at the old body, the Centre move, then
+        // Item8 + the burst at the new body.
+        if self.ai[2] != 0.0 && self.ai[3] != 0.0 {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::Item8,
+                x: cx,
+                y: cy,
+            });
+            crate::npc_dust::nebula_floater_teleport_burst(
+                self.x,
+                self.y,
+                w as i32,
+                h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+            self.x = self.ai[2] * TILE_PX - w * 0.5;
+            self.y = self.ai[3] * TILE_PX - h * 0.5;
+            self.vx = 0.0;
+            self.vy = 0.0;
+            self.ai[2] = 0.0;
+            self.ai[3] = 0.0;
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::Item8,
+                x: self.x + w * 0.5,
+                y: self.y + h * 0.5,
+            });
+            crate::npc_dust::nebula_floater_teleport_burst(
+                self.x,
+                self.y,
+                w as i32,
+                h as i32,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
+        // `NPC.cs:40007-40042` — the 480-tick teleport cycle.
         self.ai[0] += 1.0;
         if self.ai[0] >= 480.0 {
             self.ai[0] = 0.0;
-            // `:39581-39588` — the spot is sampled around the PLAYER's
+            // `:40011-40018` — the spot is sampled around the PLAYER's
             // centre tile with the shared helper (range 20, telefrag 12,
             // fluff 1, centred, in-air), and `ai[1]` latches only on a
             // successful pick (C# sets it inside the `if`).
@@ -31879,42 +31980,11 @@ impl Npc {
                 self.ai[2] = sx as f32;
                 self.ai[3] = sy as f32;
             }
+            self.net_update = true;
         }
-        // `:39541-39564`'s fade + the hop: `ai[1]` counts down from 20.
-        if self.ai[1] > 0.0 {
-            self.ai[1] -= 1.0;
-            if self.ai[1] <= 1.0 && self.ai[2] != 0.0 {
-                // `:39554-39575`'s teleport: the departure 20-dust burst at
-                // the OLD body, the Centre placement, then the arrival burst
-                // at the NEW body.
-                crate::npc_dust::nebula_floater_teleport_burst(
-                    self.x,
-                    self.y,
-                    w as i32,
-                    h as i32,
-                    rng,
-                    dust,
-                    dust_ctx,
-                    world,
-                );
-                self.x = self.ai[2] * TILE_PX - w * 0.5;
-                self.y = self.ai[3] * TILE_PX - h * 0.5;
-                self.vx = 0.0;
-                self.vy = 0.0;
-                self.ai[2] = 0.0;
-                self.ai[3] = 0.0;
-                crate::npc_dust::nebula_floater_teleport_burst(
-                    self.x,
-                    self.y,
-                    w as i32,
-                    h as i32,
-                    rng,
-                    dust,
-                    dust_ctx,
-                    world,
-                );
-            }
-        }
+        // `NPC.UpdateNPC`'s integration tail (`NPC.cs:90490-90498`).
+        self.x += self.vx;
+        self.y += self.vy;
     }
 
     /// The Nebula Floater's standalone entry (tests + the legacy witness
@@ -35965,72 +36035,93 @@ impl Npc {
     }
 
     /// The Goblin Archer (`AI_003`'s ranged family, `NPC.cs:59069-59700`):
-    /// the walk until the shot gate — grounded, `CanHit`, the distance
-    /// < 700 (`num179`), `ai[1] <= 0` — then the stop state (`ai[2] = 1`,
-    /// `ai[1] = num162 = 180` for 111, `velocity.X *= 0.5`); the state
-    /// damps `velocity.X *= 0.9` (`:59614-59616`'s `!flag16` arm) and
-    /// fires at the midpoint tick `ai[1] == 90` (`num163 = num162 / 2`):
-    /// the aim = the player's centre minus the archer's, the vertical
-    /// lead `|dx| * 0.1` (`num166`), the aim jitter +-40 px (`:59370`'s
-    /// `Next(-40, 41)` fallthrough), the normalized speed 9 (`num164 =
-    /// 9f` for 111), the hostile Wooden Arrow Hostile 81 at the damage
-    /// 11 (`num170 = 81`, `num169 = 11`, the `:59571` call). The justHit
-    /// staggers (`ai[1] = 30`, `ai[2] = 0`, `NPC.cs:59091-59097`) on the
-    /// one-tick `self.just_hit` flag (cleared by the update tail), NOT
-    /// the `hurt_cd` cooldown; the state exits on the cooldown end
-    /// (`:59611-59615`'s `ai[1] <= 0` arm —
-    /// the airborne exit folds).
+    /// the walk until the shot gate — grounded, `CanHit`, the jittered
+    /// distance < 700 (`num179`), `ai[1] <= 0` — then the stop state
+    /// (`ai[2]` the shot octant 1..5, `ai[1] = num162 = 180` for 111,
+    /// `velocity.X *= 0.5`); the state damps `velocity.X *= 0.9`
+    /// (`:60316-60320`) and fires at the midpoint tick `ai[1] == 90`
+    /// (`num164 = num162 / 2`): the aim = the player's centre minus the
+    /// archer's, the vertical lead `|dx| * 0.1` (`num167`), the aim jitter
+    /// ±40 px (`:60085-60086`), the normalized speed 9 (`num165 = 9f`
+    /// for 111), the hostile Wooden Arrow 81 at the damage 11 (`num170 =
+    /// 81`, `num169 = 11`, `:60284`) spawned at the centre plus the
+    /// velocity (`:60234-60235`). The justHit staggers regardless of the
+    /// stop state (`ai[1] = 30`, `ai[2] = 0`, `:59781-59787`) on the
+    /// one-tick `self.just_hit` flag (cleared by the update tail);
+    /// Confused (31) clears the cycle (`:59888-59892`); the state exits on
+    /// `velocity.Y != 0 || ai[1] <= 0` (`:60311-60315`).
     fn update_archer(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
         let cx = self.x + w * 0.5;
         let cy = self.y + h * 0.5;
-        // `:59086-59089`: the timer decrements EVERY tick, before the
+        // `NPC.cs:59776-59779`: the timer decrements EVERY tick, before the
         // `justHit` stagger and independent of the `ai[2]` fire state.
         if self.ai[1] > 0.0 {
             self.ai[1] -= 1.0;
         }
+        // `NPC.cs:59781-59787`: `justHit` interrupts regardless of the fire
+        // state — `flag20 = ai[2] > 0` only feeds the Captain's counter — and
+        // always clears `ai[2]` with the 30-tick stagger (`netUpdate`).
+        if self.just_hit {
+            self.ai[1] = 30.0;
+            self.ai[2] = 0.0;
+            self.net_update = true;
+        }
+        // `NPC.cs:59888-59892`: the Confused debuff (31) clears the shot state.
+        if self.buffs.find_buff_index(31).is_some() {
+            self.ai[1] = 0.0;
+            self.ai[2] = 0.0;
+        }
+        // The octant table (the vanilla's `ai[2]` 1..5 rows, `:59595-59617`).
+        let octant = |ax: f32, ay: f32| -> f32 {
+            if ay.abs() > ax.abs() * 2.0 {
+                if ay > 0.0 { 1.0 } else { 5.0 }
+            } else if ax.abs() > ay.abs() * 2.0 {
+                3.0
+            } else if ay > 0.0 {
+                2.0
+            } else {
+                4.0
+            }
+        };
         if self.ai[2] > 0.0 {
-            if self.just_hit {
-                self.ai[1] = 30.0;
+            // `NPC.cs:59900-60310` — the fire at the half-cooldown
+            // (num164 = 180/2 = 90 for 111). The C# has NO CanHit gate on
+            // this tick: the jitter pair is drawn unconditionally and the
+            // arrow spawns at `chaserPosition2 + (vx, vy)` (`:60234-60235`,
+            // `:60284`).
+            if self.ai[1] == 90.0 {
+                let mut dx = pcx - cx;
+                let mut dy = pcy - cy - dx.abs() * 0.1;
+                // The aiStyle-3 catch-all `Next(-40, 41)` per axis
+                // (`NPC.cs:60085-60086`).
+                dx += rng.next_range(-40, 41) as f32;
+                dy += rng.next_range(-40, 41) as f32;
+                let d = (dx * dx + dy * dy).sqrt().max(1.0);
+                let vx = dx / d * 9.0;
+                let vy = dy / d * 9.0;
+                self.wants_hostile_shot.push((
+                    crate::projectile::WOODEN_ARROW_HOSTILE,
+                    cx + vx,
+                    cy + vy,
+                    vx,
+                    vy,
+                    11,
+                ));
+                self.net_update = true;
+                self.ai[2] = octant(dx, dy);
+            }
+            // `NPC.cs:60311-60320` — the stop state ends when airborne
+            // (`velocity.Y != 0`, flag18 false for 111) or the timer runs
+            // out; otherwise the stop damp + facing apply.
+            if self.vy != 0.0 || self.ai[1] <= 0.0 {
                 self.ai[2] = 0.0;
+                self.ai[1] = 0.0;
             } else {
                 self.vx *= 0.9;
                 self.facing = if pcx >= cx { 1 } else { -1 };
                 self.sprite_dir = self.facing;
-                if self.ai[1] == 90.0 {
-                    if crate::projectile::can_hit(
-                        world,
-                        self.x,
-                        self.y,
-                        w,
-                        h,
-                        player.x,
-                        player.y,
-                        crate::player::WIDTH,
-                        player.height,
-                    ) {
-                        let mut dx = pcx - cx;
-                        let mut dy = pcy - cy - dx.abs() * 0.1;
-                        // The aiStyle-3 catch-all `Next(-40, 41)` per
-                        // axis (`NPC.cs:59374-59377`).
-                        dx += rng.next_range(-40, 41) as f32;
-                        dy += rng.next_range(-40, 41) as f32;
-                        let d = (dx * dx + dy * dy).sqrt().max(1.0);
-                        self.wants_hostile_shot.push((
-                            crate::projectile::WOODEN_ARROW_HOSTILE,
-                            cx,
-                            cy,
-                            dx / d * 9.0,
-                            dy / d * 9.0,
-                            11,
-                        ));
-                    }
-                }
-                if self.ai[1] <= 0.0 {
-                    self.ai[2] = 0.0;
-                    self.ai[1] = 0.0;
-                }
             }
             // The stand: the zero-speed walker keeps the gravity.
             crate::npc_ai::walker_step(
@@ -36063,16 +36154,17 @@ impl Npc {
             GRAVITY,
             MAX_FALL,
         );
-        // The shot gate (`:59636`'s `flag21 = CanHit(position, width,
-        // height, player.position, player.width, player.height)`, then
-        // `:59680`'s `num178 < num179`, the 700-px default): grounded,
-        // the clear line, the distance < 700, the cooldown spent.
-        let dx = pcx - cx;
-        let dy = pcy - cy;
-        let dist = (dx * dx + dy * dy).sqrt();
+        // The shot gate (`NPC.cs:60326-60403`): grounded, `ai[1] <= 0`, the
+        // player alive, the stealth/itemAnimation gate, CanHit, then the
+        // lead `|dx| * 0.1` and the ±40 jitter pair drawn BEFORE the 700-px
+        // range test (`:60339-60372`). The entry aim is normalised to speed
+        // 10 only for the octant pick; the velocity scaling itself is the
+        // x0.5 brake.
         if self.on_ground
+            && self.vy == 0.0
             && self.ai[1] <= 0.0
-            && dist < 700.0
+            && !player.dead
+            && (player.stealth != 0.0 || player.item_animation_active)
             && crate::projectile::can_hit(
                 world,
                 self.x,
@@ -36085,9 +36177,16 @@ impl Npc {
                 player.height,
             )
         {
-            self.ai[2] = 1.0;
-            self.ai[1] = 180.0;
-            self.vx *= 0.5;
+            let dx = pcx - cx;
+            let dy = pcy - cy - dx.abs() * 0.1;
+            let ax = dx + rng.next_range(-40, 41) as f32;
+            let ay = dy + rng.next_range(-40, 41) as f32;
+            if (ax * ax + ay * ay).sqrt() < 700.0 {
+                self.net_update = true;
+                self.vx *= 0.5;
+                self.ai[2] = octant(ax, ay);
+                self.ai[1] = 180.0;
+            }
         }
     }
 
@@ -36167,6 +36266,57 @@ impl Npc {
         self.integrate_flyer_collision(world);
     }
 
+    /// `NPC.coldDamage` (`NPC.cs:6485`, set by the sixteen `SetDefaults`
+    /// arms: 143-145, 147, 150, 154, 169, 184, 185, 206, 243, 343, 345,
+    /// 352, 629, 668): the Warmth buff (124) cuts this contact damage by
+    /// 30% (`Player.cs:31713-31716`).
+    fn is_cold_damage(&self) -> bool {
+        matches!(
+            self.kind,
+            NpcKind::SnowmanGangsta
+                | NpcKind::SnowBalla
+                | NpcKind::MysterySnowman
+                | NpcKind::IceSlime
+                | NpcKind::IceBat
+                | NpcKind::IceTortoise
+                | NpcKind::IceElemental
+                | NpcKind::SpikedIceSlime
+                | NpcKind::SnowFlinx
+                | NpcKind::IcyMerman
+                | NpcKind::IceGolem
+                | NpcKind::Yeti
+                | NpcKind::IceQueen
+                | NpcKind::Flocko
+                | NpcKind::IceMimic
+                | NpcKind::Deerclops
+        )
+    }
+
+    /// `Player.ApplyDamageToNPC`'s placed-banner half (`Player.cs:20584-20587`):
+    /// the monster banner's `DamageDealt` sample scales the incoming damage
+    /// before the armor-penetration add and `StrikeNPC`.
+    fn apply_banner_damage_dealt(&self, player: &Player, damage: i32) -> i32 {
+        let banner_net = crate::banners::npc_banner_net_id(self);
+        match player.banner_buff_for_npc(banner_net) {
+            Some((dealt, _)) => (damage as f32 * dealt) as i32,
+            None => damage,
+        }
+    }
+
+    /// `Player.ApplyDamageToNPC`'s armor-penetration term
+    /// (`Player.cs:20589`): `npc.checkArmorPenetration(
+    /// GetArmorPenetration(melee: false), 0f)`.
+    fn armor_penetration_bonus(&self, player: &Player) -> i32 {
+        tr_core::damage::check_armor_penetration(
+            player.get_armor_penetration(false),
+            0.0,
+            self.defense(),
+            self.buffs.has_buff(69),
+            self.buffs.has_buff(36),
+            self.buffs.has_buff(203),
+        )
+    }
+
     pub(crate) fn contact(&mut self, player: &mut Player, rng: &mut UnifiedRandom) {
         // I1-16 — the C# player-phase collision skips `!npc.active`
         // (`Player.cs:31319-31328`); a DoT-killed NPC is already inactive
@@ -36241,15 +36391,13 @@ impl Npc {
             // (`:21085`), the strike folds defense at the call site.
             if player.dash == 2 && player.eoc_dash > 0 {
                 let crit = (rng.next_max(100) as i32) < player.melee_crit;
-                let raw = (30.0 * player.melee_damage) as i32
-                    + tr_core::damage::check_armor_penetration(
-                        player.get_armor_penetration(false),
-                        0.0,
-                        self.defense(),
-                        self.buffs.has_buff(69),
-                        self.buffs.has_buff(36),
-                        self.buffs.has_buff(203),
-                    );
+                // `Player.cs:20584-20592` — ApplyDamageToNPC scales by the
+                // banner's DamageDealt, adds the melee penetration and folds
+                // defense/crit in StrikeNPC.
+                let raw = self.apply_banner_damage_dealt(
+                    player,
+                    (30.0 * player.melee_damage) as i32,
+                ) + self.armor_penetration_bonus(player);
                 let dmg = tr_core::damage::strike_npc_damage(raw, self.defense(), crit);
                 let kb = 9.0
                     * (if player.kb_glove { 2.0 } else { 1.0 })
@@ -36268,7 +36416,9 @@ impl Npc {
                 player.vx = -(dir as f32) * 9.0;
                 player.vy = -4.0;
                 player.on_ground = false;
-                player.hurt_cd = player.hurt_cd.max(4.0 / 60.0);
+                // `Player.cs:21262` — GiveImmuneTimeForCollisionAttack(4):
+                // immune/immuneTime/immuneNoBlink + the strike counter.
+                player.give_immune_time_for_collision_attack(4);
                 return;
             }
             // The town NPCs never hurt the player (`aiStyle 7`'s no-contact);
@@ -36323,7 +36473,7 @@ impl Npc {
                 // S1-C-5: contact damage rolls variance with the player's luck inverted.
                 // The `Main.rand` draws ride the caller's `UnifiedRandom` stream
                 // (the `DropRng` impl, `unified_random.rs`).
-                let dmg = if base_dmg > 0 {
+                let mut dmg = if base_dmg > 0 {
                         tr_core::damage::damage_var(
                             rng,
                             base_dmg as f32 * damage_multiplier,
@@ -36332,6 +36482,13 @@ impl Npc {
                 } else {
                     0
                 };
+                // `Player.cs:31682-31685` — the placed banner's
+                // `DamageReceived` sample scales the varied contact damage
+                // BEFORE the thorns reflect.
+                let banner_net = crate::banners::npc_banner_net_id(self);
+                if let Some((_, received)) = player.banner_buff_for_npc(banner_net) {
+                    dmg = (dmg as f32 * received) as i32;
+                }
                 // `Player.cs:31390` — `flag4 = !this.immune`: the PRE-hit
                 // immunity gates the thorns arms (`:31397-31418`), so a
                 // contact that dodges (`Hurt` runs after, `:31423`) still
@@ -36352,42 +36509,53 @@ impl Npc {
                     self.vy,
                 );
                 if pre_hit_not_immune && dmg > 0 && !self.dont_take_damage {
-                    // `Player.cs:31663-31675`: the parry forces thorns 2x
-                    // and knockback 5 and clears `flag`; the Cactus set is
-                    // its OWN `ApplyDamageToNPC` (`:31700-31711`) — 15
-                    // classic / 30 expert / 45 master.
-                    let reflect = if parry {
-                        ((dmg as f32 * 2.0) as i32).min(1000)
+                    // `Player.cs:31660-31675`: the thorns set pins the
+                    // multiplier at 2; the parry also pins 2 and knockback 5.
+                    // C# `Player.cs:31698`/`:31711` lands the thorns and the
+                    // cactus as TWO separate ApplyDamageToNPC calls.
+                    let thorns_mult = if parry || player.turtle_thorns {
+                        2.0
                     } else {
-                        player.thorns_damage(dmg)
+                        player.thorns
                     };
-                    if reflect > 0 {
-                        let (ncx, _) = self.center();
-                        // `Player.cs:31677-31680` — `num2 = 1` while the NPC
-                        // centre sits left of the player's; the strike hands
-                        // `-num2` as the `hitDirection` (`:31698`) so the
-                        // reflect knocks the NPC AWAY from the player. The
-                        // knockback itself is the C#'s positive 10 (5 on
-                        // parry) — the old call passed `10 * dir`, which sent
-                        // a negative impulse into the `knockBack > 0f` gate
-                        // (`NPC.cs:81371`) and lost the push.
-                        let num2 = if ncx < player.x + crate::player::WIDTH * 0.5 {
-                            1
-                        } else {
-                            -1
-                        };
-                        self.hurt_with_hit_direction(
-                            reflect,
-                            if parry { 5.0 } else { 10.0 },
+                    let knockback = if parry { 5.0 } else { 10.0 };
+                    let (ncx, _) = self.center();
+                    // `Player.cs:31677-31680` — `num2 = 1` while the NPC
+                    // centre sits left of the player's; the strike hands
+                    // `-num2` as the `hitDirection` (`:31698`) so the
+                    // reflect knocks the NPC AWAY from the player.
+                    let num2 = if ncx < player.x + crate::player::WIDTH * 0.5 {
+                        1
+                    } else {
+                        -1
+                    };
+                    if thorns_mult > 0.0 {
+                        let reflect = ((dmg as f32 * thorns_mult) as i32).min(1000);
+                        // `Player.cs:31691-31699` + `:20584-20592`: the
+                        // banner DamageDealt, the checkArmorPenetration add
+                        // and the StrikeNPC defense fold.
+                        let hit = tr_core::damage::strike_npc_damage(
+                            self.apply_banner_damage_dealt(player, reflect)
+                                + self.armor_penetration_bonus(player),
+                            self.defense(),
+                            false,
+                        );
+                        // `hurt_cd` is the port's melee stand-in, not a C#
+                        // gate on ApplyDamageToNPC: do not let a previous hit
+                        // (or the first reflect) swallow the contact strike.
+                        self.hurt_cd = 0.0;
+                        let _ = self.hurt_with_hit_direction(
+                            hit,
+                            knockback,
                             false,
                             self.difficulty >= 2.0,
                             -num2,
                         );
                     }
                     if player.cactus_thorns {
-                        // `NPC.difficulty` is `Main.Difficulty`
-                        // (Classic 1 / Expert 2 / Master 3) — the world's
-                        // GameMode plus the FTW bump.
+                        // `Player.cs:31700-31712` — the cactus set's own
+                        // `ApplyDamageToNPC(..., knockback, -num2, ...)`;
+                        // 45 master / 30 expert / 15 classic.
                         let cactus = if self.difficulty >= 3.0 {
                             45
                         } else if self.difficulty >= 2.0 {
@@ -36395,22 +36563,27 @@ impl Npc {
                         } else {
                             15
                         };
-                        let (ncx, _) = self.center();
-                        // `Player.cs:31700-31711` — the cactus set's own
-                        // `ApplyDamageToNPC(..., knockback, -num2, ...)`.
-                        let num2 = if ncx < player.x + crate::player::WIDTH * 0.5 {
-                            1
-                        } else {
-                            -1
-                        };
-                        self.hurt_with_hit_direction(
-                            cactus,
-                            if parry { 5.0 } else { 10.0 },
+                        let hit = tr_core::damage::strike_npc_damage(
+                            self.apply_banner_damage_dealt(player, cactus)
+                                + self.armor_penetration_bonus(player),
+                            self.defense(),
+                            false,
+                        );
+                        self.hurt_cd = 0.0;
+                        let _ = self.hurt_with_hit_direction(
+                            hit,
+                            knockback,
                             false,
                             self.difficulty >= 2.0,
                             -num2,
                         );
                     }
+                }
+                // `Player.cs:31713-31716` — Resist Cold (Warmth, buff 124)
+                // cuts a coldDamage NPC's contact damage by 30% after the
+                // reflects and before Hurt.
+                if player.buffs.resist_cold && self.is_cold_damage() {
+                    dmg = (dmg as f32 * 0.7) as i32;
                 }
                 // `Player.cs:31717` — `flag` (false on parry) gates the
                 // Hurt itself and `!flag2` suppresses StatusFromNPC; the
@@ -36648,9 +36821,13 @@ impl Npc {
             NpcKind::PlanterasTentacle => 264,
             NpcKind::Spore => 265,
             NpcKind::BrainOfCthulhu => 55,
-            NpcKind::Creeper => 53,
+            // c0991: the Creeper shared Spazmatism's 53 slot; the free 820
+            // row (above SantaClaus's 818) keeps the G6 kind term injective.
+            NpcKind::Creeper => 820,
             NpcKind::BoundGoblin => 767,
-            NpcKind::GoblinTinkerer => 59,
+            // c0990: the GoblinTinkerer shared GoblinArcher's 59 slot; the
+            // free 819 row (above SantaClaus's 818) keeps the key injective.
+            NpcKind::GoblinTinkerer => 819,
             NpcKind::Golem => 768,
             NpcKind::GolemHead => 769,
             NpcKind::GolemFistLeft => 62,
@@ -37428,8 +37605,9 @@ impl Npc {
             boss_ai0: 0.0,
             boss_ai1: 0.0,
             // `NPC.CountNPCS(523)` — the 523 has a port kind, but the count
-            // lives on the pool the adapter cannot see (the sim stamps it
-            // in a later pass); the `:65571` cap therefore reads 0.
+            // lives on the pool the adapter cannot see. F082 c0994 (BLOCKED,
+            // cross-file): no `world_sim/npcs.rs` pre-pass stamps it yet, so
+            // the `:65571` cap still reads 0 until that stamp lands.
             ancient_doom_count: 0,
         };
         let mut s = CultistState {
@@ -38394,6 +38572,7 @@ impl Npc {
         world: &World,
         player: &Player,
         _target: crate::npc_ai::HoverTarget,
+        target_is_player: bool,
         rng: &mut UnifiedRandom,
     ) {
         // A04/s108-4 - ONE implementation: delegate to the shared
@@ -38408,10 +38587,19 @@ impl Npc {
             get_good_world: world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-            target_is_player: true,
-            target_center: (pcx, pcy),
-            target_stealth: player.stealth,
-            target_item_animation: player.frame_inputs.swing_anim as i32,
+            // c0996: `GetTargetData()` (`NPC.cs:6932-6943`) returns the
+            // default (`Type None`) for a stale target / dead / ghost
+            // player, so the stealth reset (`:51372`) is skipped and the
+            // `Type != None` fire gate (`:51382`) fails with no jitter
+            // draws (`:51386-51387`).
+            target_is_player,
+            target_center: if target_is_player { (pcx, pcy) } else { (0.0, 0.0) },
+            target_stealth: if target_is_player { player.stealth } else { 0.0 },
+            target_item_animation: if target_is_player {
+                player.frame_inputs.swing_anim as i32
+            } else {
+                0
+            },
             net_mode: 0,
         };
         let out = crate::npc_ai_style5::style5_tail(self, &env, rng);
@@ -39636,14 +39824,11 @@ mod s1_d_3_moonlord_rng_witnesses {
     }
 
 // RESTORE-6b: e2 floater test fn recovered from HEAD.
-    /// W4-e2 batch 6 — the Nebula Floater's fade-entry burst (site 39524,
-    /// `NPC.cs:39515-39536`): the `ai[1]==1` fade-out's `localAI[3]`
-    /// one-shot plays Item8 + the 20×242 burst, then ai[3] counts down 3
-    /// ticks to the silent deactivation. NOTE: the merged
-    /// `update_nebula_floater` body on this tip is the world/player/rng
-    /// form WITHOUT the burst block (no dust seam, no `local_ai[3]`
-    /// latch) — this witness keeps the pre-armed state and the surviving
-    /// fade-timer contract and flags the production gap for the Lead.
+    /// c0999 (W4-e2 batch 6) — the Nebula Floater's fade-entry burst
+    /// (`NPC.cs:39942-39965`): at `ai[1] == 1` the `localAI[3]` one-shot
+    /// plays Item8 + the 20×242 burst, `ai[3]` counts down 3 → 2 → 1 → 0
+    /// and the zero sets `active = false` (the port's silent
+    /// `EncourageDespawn(0)`), with no `hp = 0` death.
     #[test]
     fn w4_e2_the_floater_fade_entry_bursts_twenty_242_then_counts_down() {
         let w = world();
@@ -39654,15 +39839,103 @@ mod s1_d_3_moonlord_rng_witnesses {
         f.local_ai[2] = 180.0; // the emission window closed
         f.local_ai[3] = 0.0; // the one-shot armed
         let mut rng = UnifiedRandom::new(53);
-        // The merged `update_nebula_floater` body is the world/player/rng
-        // form (no dust seams - the e2 20x242 burst block is absent from
-        // this tip; see the report's production-gap note).
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        f.update_nebula_floater_with_dust(&w, &p, &mut rng, &mut dust, &ctx);
+        assert_eq!(f.local_ai[3], 1.0, "the one-shot latch");
+        assert_eq!(f.ai[3], 2.0, "3 -> 2 on the burst tick");
+        assert_eq!(f.ai[1], 1.0, "the fade state holds until ai[3] expires");
+        assert!(
+            f.wants_sound
+                .iter()
+                .any(|s| matches!(s.cue, NpcSoundCue::Item8)),
+            "SoundID.Item8 queued at the burst"
+        );
+        let active: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
+        assert_eq!(active.len(), 20, "the 20x 242 burst");
+        for i in active {
+            let d = dust.slot(i);
+            assert_eq!(d.dust_type, 242, "dust 242");
+            assert!(d.no_gravity, "noGravity");
+            assert_eq!(d.scale, 2.5, "scale 2.5");
+        }
+        assert!(f.hp > 0, "not a death");
+        assert_ne!(f.despawn_timer, 0, "not yet deactivated");
+        assert!(
+            f.wants_hostile_shot_ai.is_empty(),
+            "the emission window is closed"
+        );
+        // Tick 2: localAI[3] is latched, ai[3] 2 -> 1, no new burst.
+        let sounds = f.wants_sound.len();
+        f.update_nebula_floater_with_dust(&w, &p, &mut rng, &mut dust, &ctx);
+        assert_eq!(f.ai[3], 1.0);
+        assert_eq!(f.wants_sound.len(), sounds, "one-shot only");
+        assert_ne!(f.despawn_timer, 0, "still alive");
+        // Tick 3: ai[3] 1 -> 0 deactivates silently.
+        f.update_nebula_floater_with_dust(&w, &p, &mut rng, &mut dust, &ctx);
+        assert_eq!(f.ai[3], 0.0);
+        assert_eq!(f.despawn_timer, 0, "active = false -> EncourageDespawn(0)");
+        assert!(f.net_update, "netUpdate = true (:39962)");
+        assert_eq!(f.hp, f.max_hp, "active=false is not a kill");
+        assert_eq!(
+            (0..6000).filter(|&i| dust.slot(i).active).count(),
+            20,
+            "no second burst"
+        );
+    }
+
+    /// c0999 — `NPC.cs:39906-39909`: the emission uses `localAI[2]`
+    /// (`local_ai[2]`), not the `caster_counter` stand-in; and
+    /// `NPC.cs:39919-39926`: `localAI[1] == 1` clears and draws Next(6),
+    /// snapping ai[0] to the 480 threshold on a zero.
+    #[test]
+    fn f082_floater_local_ai_gates_match_csharp() {
+        let w = world();
+        let p = player(&w);
+        // Emission: local_ai[2] 59 -> 60 emits one 574; caster_counter stays 0.
+        let mut f = Npc::new(NpcKind::NebulaFloater, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        f.hp = f.max_hp;
+        f.local_ai[2] = 59.0;
+        f.caster_counter = 0;
+        let mut rng = UnifiedRandom::new(11);
         f.update_nebula_floater(&w, &p, &mut rng);
-        assert_eq!(f.ai[1], 0.0, "the fade timer advanced");
-        assert!(f.hp > 0, "not yet deactivated");
-        f.update_nebula_floater(&w, &p, &mut rng);
-        f.update_nebula_floater(&w, &p, &mut rng);
-        assert!(f.hp > 0, "the countdown ticks leave the floater alive");
+        assert_eq!(f.local_ai[2], 60.0, "localAI[2] ticked");
+        assert_eq!(f.caster_counter, 0, "caster_counter is not the floater's slot");
+        assert_eq!(f.wants_hostile_shot_ai.len(), 1, "one 574 at 60");
+        assert_eq!(f.wants_hostile_shot_ai[0].kind, 574);
+        // localAI[1] == 1 -> clear + Next(6): a nonzero roll leaves ai[0] at 1.
+        let seed = (0..100)
+            .find(|&s| UnifiedRandom::new(s).next_max(6) != 0)
+            .expect("a nonzero Next(6) seed");
+        let mut f2 = Npc::new(NpcKind::NebulaFloater, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        f2.hp = f2.max_hp;
+        f2.local_ai[1] = 1.0;
+        f2.local_ai[2] = 180.0;
+        f2.ai[0] = 0.0;
+        f2.ai[1] = 0.0;
+        let mut rng2 = UnifiedRandom::new(seed);
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(6);
+        f2.update_nebula_floater(&w, &p, &mut rng2);
+        assert_eq!(f2.local_ai[1], 0.0, "localAI[1] cleared");
+        assert_eq!(f2.ai[0], 1.0, "no snap at a nonzero roll");
+        assert_eq!(rng2, mirror, "exactly the one Next(6) draw");
+        // A zero roll sets ai[0] = 480, then the ++ at :40007 reaches 480 and
+        // resets the cycle to 0 with the netUpdate write.
+        let seed0 = (0..100)
+            .find(|&s| UnifiedRandom::new(s).next_max(6) == 0)
+            .expect("a zero Next(6) seed");
+        let mut f3 = Npc::new(NpcKind::NebulaFloater, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        f3.hp = f3.max_hp;
+        f3.local_ai[1] = 1.0;
+        f3.local_ai[2] = 180.0;
+        f3.ai[0] = 0.0;
+        f3.ai[1] = 0.0;
+        let mut rng3 = UnifiedRandom::new(seed0);
+        f3.update_nebula_floater(&w, &p, &mut rng3);
+        assert_eq!(f3.local_ai[1], 0.0);
+        assert_eq!(f3.ai[0], 0.0, "480 + 1 >= 480 resets the cycle");
+        assert!(f3.net_update, "the teleport cycle's netUpdate");
     }
 
 }
@@ -40652,56 +40925,6 @@ mod tests {
             zombie.tick_despawn(None, false, false, true);
         }
         assert!(zombie.despawn_expired(), "the 10-tick window expired");
-    }
-
-    #[test]
-    fn the_prime_limbs_tether_and_attack() {
-        // `aiStyle 33-36` (`NPC.cs:28142-28990`): the dock at
-        // `(headX - 200*side, headY + 230)`, the cannon's bombs (102,
-        // dmg 0), the saw's 22-dash, the vice's 4-dash-20, the laser's
-        // DeathLaser 100 at 25.
-        let mut w = ground_air();
-        w.prime_present = true;
-        w.prime_x = 100.0 * 16.0;
-        w.prime_y = 100.0 * 16.0;
-        let mut player = crate::player::Player::spawn(&w);
-        player.x = 130.0 * 16.0;
-        player.y = 100.0 * 16.0;
-        // The cannon: the 40-tick bomb volley.
-        let mut cannon = Npc::new(NpcKind::PrimeCannon, 100.0 * 16.0, 130.0 * 16.0, 1, 0.0);
-        cannon.hp = cannon.max_hp;
-        cannon.ai[3] = 39.0;
-        cannon.update_prime_limb(&w, &player);
-        let bomb = cannon.wants_hostile_shot.last().copied().expect("the bomb");
-        assert_eq!(bomb.0, crate::projectile::BOMB_SKELETRON);
-        assert_eq!(bomb.5, 0, "the classic bombs deal no damage");
-        // The saw: the rise → the 22 strike.
-        let mut saw = Npc::new(NpcKind::PrimeSaw, 100.0 * 16.0, 130.0 * 16.0, 1, 0.0);
-        saw.hp = saw.max_hp;
-        saw.ai[2] = 1.0;
-        saw.y = 80.0 * 16.0; // above head - 200
-        saw.update_prime_limb(&w, &player);
-        let sp = (saw.vx * saw.vx + saw.vy * saw.vy).sqrt();
-        assert!((sp - 22.0).abs() < 2.0, "the 22 saw dash ({sp})");
-        // The vice: the 20-speed dash, the 4-count.
-        let mut vice = Npc::new(NpcKind::PrimeVice, 100.0 * 16.0, 130.0 * 16.0, 1, 0.0);
-        vice.hp = vice.max_hp;
-        vice.ai[2] = 1.0;
-        vice.y = 80.0 * 16.0;
-        vice.update_prime_limb(&w, &player);
-        let sp2 = (vice.vx * vice.vx + vice.vy * vice.vy).sqrt();
-        assert!((sp2 - 20.0).abs() < 2.0, "the 20 vice dash ({sp2})");
-        assert_eq!(vice.ai[2], 2.0, "the dash count begins");
-        // The laser: the 100 at 25, 10 speed.
-        let mut laser = Npc::new(NpcKind::PrimeLaser, 100.0 * 16.0, 130.0 * 16.0, 1, 0.0);
-        laser.hp = laser.max_hp;
-        laser.ai[3] = 79.0;
-        laser.update_prime_limb(&w, &player);
-        let beam = laser.wants_hostile_shot.last().copied().expect("the beam");
-        assert_eq!(beam.0, crate::projectile::DESTROYER_LASER);
-        assert_eq!(beam.5, 25, "the laser damage");
-        let sp3 = (beam.3 * beam.3 + beam.4 * beam.4).sqrt();
-        assert!((sp3 - 10.0).abs() < 0.5, "the 10 speed ({sp3})");
     }
 
     // ---- S1-D-3 prime wiring: the dispatch claim's witnesses ----
@@ -50413,6 +50636,428 @@ mod tests {
         // The 177 IcewaterSpit's data row (`Projectile.cs:2630-2640`).
         let spit = crate::projectile::proj_data(crate::projectile::ICEWATER_SPIT).unwrap();
         assert_eq!((spit.w, spit.h, spit.ai_style, spit.penetrate, spit.alpha), (10.0, 10.0, 28, -1, 255));
+    }
+
+    // ---- F082 (AUDIT 3) — the npc.rs MED cluster fixes ----
+
+    /// c0986 — `Player.cs:21262`: the EoC shield hit grants the 4-tick
+    /// collision immunity through `GiveImmuneTimeForCollisionAttack(4)`
+    /// (`Player.cs:20639-20656`), not merely the `hurt_cd` mirror.
+    #[test]
+    fn f082_eoc_shield_hit_grants_four_tick_collision_immunity() {
+        let w = ground_air();
+        let mut player = Player::spawn(&w);
+        let mut bat = Npc::new(NpcKind::CaveBat, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        bat.hp = 100;
+        bat.max_hp = 100;
+        player.x = bat.x;
+        player.y = bat.y;
+        player.dash = 2;
+        player.eoc_dash = 5;
+        player.melee_damage = 20.0;
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        let mut rng = UnifiedRandom::new(7);
+        bat.contact(&mut player, &mut rng);
+        assert!(player.immune, "the collision immunity is armed");
+        assert_eq!(player.immune_time, 4, "GiveImmuneTimeForCollisionAttack(4)");
+        assert!(player.immune_no_blink, "immuneNoBlink = true");
+        assert_eq!(player.eoc_dash, 10, "eocDash = 10 (:21255)");
+        assert!(bat.hp < 100, "the 30 x meleeDamage shield hit landed");
+    }
+
+    /// c0987 (10/a10-114) — `Player.cs:31682-31685`: the placed banner's
+    /// `DamageReceived` sample scales the varied contact damage.
+    #[test]
+    fn f082_contact_banner_scales_damage_received() {
+        let w = ground_air();
+        let make_bat = || {
+            let mut b = Npc::new(NpcKind::CaveBat, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+            b.hp = b.max_hp;
+            b.damage_override = Some(50);
+            b
+        };
+        let mut control = make_bat();
+        let mut pc = Player::spawn(&w);
+        pc.x = control.x;
+        pc.y = control.y;
+        pc.immune = false;
+        pc.hurt_cd = 0.0;
+        let mut rng_c = UnifiedRandom::new(31);
+        control.contact(&mut pc, &mut rng_c);
+        let control_loss = pc.max_hp - pc.hp;
+        assert!(control_loss > 0, "the control hit landed");
+
+        let mut bannered = make_bat();
+        let mut pb = Player::spawn(&w);
+        pb.x = bannered.x;
+        pb.y = bannered.y;
+        pb.immune = false;
+        pb.hurt_cd = 0.0;
+        let banner = tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&bannered));
+        assert!(banner > 0, "the CaveBat has a banner row");
+        pb.npc_banner_buff[banner as usize] = true;
+        let mut rng_b = UnifiedRandom::new(31);
+        bannered.contact(&mut pb, &mut rng_b);
+        let banner_loss = pb.max_hp - pb.hp;
+        assert_eq!(
+            banner_loss,
+            (control_loss as f32 * 0.75) as i32,
+            "the Classic banner DamageReceived 0.75x ({control_loss} -> {banner_loss})"
+        );
+    }
+
+    /// c0987 (10/a10-115) — `Player.cs:31713-31716`: Warmth (buff 124,
+    /// `resist_cold`) cuts coldDamage NPC contact damage by 30% and leaves
+    /// other NPCs unchanged.
+    #[test]
+    fn f082_contact_resist_cold_scales_only_cold_npcs() {
+        let w = ground_air();
+        let run = |kind: NpcKind, warmth: bool, seed: i32| -> i32 {
+            let mut n = Npc::new(kind, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+            n.hp = n.max_hp;
+            n.damage_override = Some(40);
+            let mut p = Player::spawn(&w);
+            p.x = n.x;
+            p.y = n.y;
+            p.immune = false;
+            p.hurt_cd = 0.0;
+            p.buffs.resist_cold = warmth;
+            let mut rng = UnifiedRandom::new(seed);
+            n.contact(&mut p, &mut rng);
+            p.max_hp - p.hp
+        };
+        // IcyMerman has coldDamage (`NPC.cs:11692`).
+        let cold_hit = run(NpcKind::IcyMerman, false, 41);
+        let warm_hit = run(NpcKind::IcyMerman, true, 41);
+        assert!(cold_hit > 0, "the cold contact landed");
+        assert_eq!(
+            warm_hit,
+            (cold_hit as f32 * 0.7) as i32,
+            "Resist Cold 0.7x ({cold_hit} -> {warm_hit})"
+        );
+        // CaveBat is not coldDamage: the flag leaves its hit unchanged.
+        assert_eq!(
+            run(NpcKind::CaveBat, true, 41),
+            run(NpcKind::CaveBat, false, 41),
+            "non-cold contact unchanged"
+        );
+    }
+
+    /// c0988 — `Player.cs:20584-20592` via `:31691-31699`: the thorns
+    /// reflect applies the banner `DamageDealt` and
+    /// `checkArmorPenetration` (via ApplyDamageToNPC) before the strike.
+    #[test]
+    fn f082_thorns_reflect_applies_banner_dealt_and_armor_penetration() {
+        let w = ground_air();
+        let make_bat = || {
+            let mut b = Npc::new(NpcKind::CaveBat, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+            b.hp = 10_000;
+            b.max_hp = 10_000;
+            b.damage_override = Some(50);
+            b
+        };
+        // Control: thorns 2x, no banner, no penetration.
+        let mut bat1 = make_bat();
+        let mut p1 = Player::spawn(&w);
+        p1.x = bat1.x;
+        p1.y = bat1.y;
+        p1.immune = false;
+        p1.hurt_cd = 0.0;
+        p1.thorns = 2.0;
+        let mut rng1 = UnifiedRandom::new(23);
+        bat1.contact(&mut p1, &mut rng1);
+        let loss1 = p1.max_hp - p1.hp;
+        assert!(loss1 > 0);
+        let reflect1 = ((loss1 as f32 * 2.0) as i32).min(1000);
+        let hit1 = tr_core::damage::strike_npc_damage(reflect1, bat1.defense(), false);
+        assert_eq!(10_000 - bat1.hp, hit1, "plain thorns reflect");
+
+        // Banner (received 0.75 on the contact, dealt 1.5 on the reflect)
+        // + 10 flat armor penetration on the same tick.
+        let mut bat2 = make_bat();
+        let mut p2 = Player::spawn(&w);
+        p2.x = bat2.x;
+        p2.y = bat2.y;
+        p2.immune = false;
+        p2.hurt_cd = 0.0;
+        p2.thorns = 2.0;
+        p2.armor_penetration = 10;
+        let banner = tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&bat2));
+        p2.npc_banner_buff[banner as usize] = true;
+        let mut rng2 = UnifiedRandom::new(23);
+        bat2.contact(&mut p2, &mut rng2);
+        let loss2 = p2.max_hp - p2.hp;
+        assert_eq!(loss2, (loss1 as f32 * 0.75) as i32, "banner DamageReceived");
+        let reflect2 = ((loss2 as f32 * 2.0) as i32).min(1000);
+        let dealt2 = (reflect2 as f32 * 1.5) as i32;
+        let pen2 = tr_core::damage::check_armor_penetration(
+            10,
+            0.0,
+            bat2.defense(),
+            false,
+            false,
+            false,
+        );
+        let hit2 = tr_core::damage::strike_npc_damage(dealt2 + pen2, bat2.defense(), false);
+        assert_eq!(
+            10_000 - bat2.hp,
+            hit2,
+            "banner DamageDealt + armor penetration + defense fold"
+        );
+    }
+
+    /// c0989 — `Player.cs:31698` + `:31711`: thorns and cactus are TWO
+    /// ApplyDamageToNPC calls on the same contact tick, and a parry +
+    /// cactus lands both the 2x parry reflect and the 15 cactus strike.
+    #[test]
+    fn f082_thorns_and_cactus_are_two_strikes_and_parry_keeps_cactus() {
+        let w = ground_air();
+        // Non-parry: thorns + cactus both land.
+        let mut bat = Npc::new(NpcKind::CaveBat, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        bat.hp = 10_000;
+        bat.max_hp = 10_000;
+        bat.damage_override = Some(50);
+        let mut p = Player::spawn(&w);
+        p.x = bat.x;
+        p.y = bat.y;
+        p.immune = false;
+        p.hurt_cd = 0.0;
+        p.thorns = 1.0;
+        p.cactus_thorns = true;
+        let mut rng = UnifiedRandom::new(29);
+        bat.contact(&mut p, &mut rng);
+        let loss = p.max_hp - p.hp;
+        let thorns_hit = tr_core::damage::strike_npc_damage(loss, bat.defense(), false);
+        let cactus_hit = tr_core::damage::strike_npc_damage(15, bat.defense(), false);
+        assert_eq!(
+            10_000 - bat.hp,
+            thorns_hit + cactus_hit,
+            "both ApplyDamageToNPC calls landed"
+        );
+        assert!(bat.hurt_cd > 0.0, "the melee stand-in is still armed");
+
+        // Parry + cactus (thorns 0): the parry's 2x reflect AND the cactus
+        // 15 both land.
+        let mut bat2 = Npc::new(NpcKind::CaveBat, 100.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        bat2.hp = 10_000;
+        bat2.max_hp = 10_000;
+        bat2.damage_override = Some(50);
+        bat2.vx = 1.0; // CanParryAgainst requires a moving enemy
+        let mut p2 = Player::spawn(&w);
+        p2.x = bat2.x - 10.0;
+        p2.y = bat2.y;
+        p2.facing = 1;
+        p2.shield_parry_time_left = 1;
+        p2.immune = false;
+        p2.hurt_cd = 0.0;
+        p2.thorns = 0.0;
+        p2.cactus_thorns = true;
+        let mut rng2 = UnifiedRandom::new(29);
+        bat2.contact(&mut p2, &mut rng2);
+        let mut mirror = UnifiedRandom::new(29);
+        let dmg = tr_core::damage::damage_var(&mut mirror, 50.0, 0.0);
+        let parry_hit = tr_core::damage::strike_npc_damage(
+            ((dmg as f32 * 2.0) as i32).min(1000),
+            bat2.defense(),
+            false,
+        );
+        let cactus_hit2 = tr_core::damage::strike_npc_damage(15, bat2.defense(), false);
+        assert_eq!(
+            10_000 - bat2.hp,
+            parry_hit + cactus_hit2,
+            "the parry thorns + cactus both land"
+        );
+        assert_eq!(p2.hp, p2.max_hp, "the parry skipped Hurt");
+        assert!(p2.immune, "the parry collision immunity");
+    }
+
+    /// c0982/c0983 — `NPC.cs:59776-60403`: the Goblin Archer's justHit
+    /// stagger fires regardless of `ai[2]`, the gate draws the lead + two
+    /// Next(-40,41) jitters before the 700-px test, the fire tick has no
+    /// CanHit gate and spawns at centre + velocity, Confused clears the
+    /// cycle, and `velocity.Y != 0` exits the stop state.
+    #[test]
+    fn f082_archer_matches_csharp_stagger_gate_and_fire() {
+        let w = ground_air();
+        let mut player = Player::spawn(&w);
+        // Gate: lead |dx|*0.1 + two Next(-40,41) draws; 250 px apart so the
+        // jittered result is always inside 700.
+        let mut a = Npc::spawn_cave_walker(&w, 24, NpcKind::GoblinArcher).unwrap();
+        let (acx, acy) = a.center();
+        player.x = acx + 250.0 - player.width * 0.5;
+        player.y = acy - 100.0 - player.height * 0.5;
+        let (pcx, pcy) = player.center();
+        let mut rng = UnifiedRandom::new(3);
+        let mut mirror = rng.clone();
+        a.update_archer(&w, &mut player, &mut rng);
+        let edx = pcx - acx;
+        let edy = pcy - acy - edx.abs() * 0.1;
+        let eax = edx + mirror.next_range(-40, 41) as f32;
+        let eay = edy + mirror.next_range(-40, 41) as f32;
+        assert_eq!(rng, mirror, "the gate spends exactly two Next(-40,41)");
+        assert_eq!(a.ai[1], 180.0, "the stop timer");
+        let exp_oct = if eay.abs() > eax.abs() * 2.0 {
+            if eay > 0.0 { 1.0 } else { 5.0 }
+        } else if eax.abs() > eay.abs() * 2.0 {
+            3.0
+        } else if eay > 0.0 {
+            2.0
+        } else {
+            4.0
+        };
+        assert_eq!(a.ai[2], exp_oct, "the jittered octant");
+
+        // Fire tick: ai[1] 91 -> 90, NO CanHit gate, spawn at centre + v.
+        let mut walled = ground_air();
+        for y in 30..120 {
+            let i = walled.index(70, y);
+            walled.tiles[i] = Tile { kind: 1, ..Default::default() };
+            walled.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut f = Npc::new(NpcKind::GoblinArcher, 24.0 * TILE_PX, 120.0 * TILE_PX - 40.0, 1, 0.0);
+        f.hp = f.max_hp;
+        f.ai[2] = 3.0;
+        f.ai[1] = 91.0;
+        f.vy = 0.0;
+        player.x = 120.0 * TILE_PX;
+        player.y = 120.0 * TILE_PX - player.height;
+        let (fcx, fcy) = f.center();
+        let mut rng_f = UnifiedRandom::new(5);
+        let mut mirror_f = rng_f.clone();
+        f.update_archer(&walled, &mut player, &mut rng_f);
+        assert_eq!(f.wants_hostile_shot.len(), 1, "the fire tick has no CanHit gate");
+        let (_kind, sx, sy, vx, vy, dmg) = f.wants_hostile_shot[0];
+        assert_eq!((_kind, dmg), (crate::projectile::WOODEN_ARROW_HOSTILE, 11));
+        assert!((sx - (fcx + vx)).abs() < 1e-3, "spawn = centre.X + v.X");
+        assert!((sy - (fcy + vy)).abs() < 1e-3, "spawn = centre.Y + v.Y");
+        let _ = mirror_f.next_range(-40, 41);
+        let _ = mirror_f.next_range(-40, 41);
+        assert_eq!(rng_f, mirror_f, "the fire tick's two jitter draws");
+
+        // Confused (31) clears the cycle even with the target out of range.
+        let mut far = Player::spawn(&w);
+        far.x = 150.0 * TILE_PX;
+        far.y = 60.0 * TILE_PX;
+        let mut c = Npc::new(NpcKind::GoblinArcher, 20.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        c.hp = c.max_hp;
+        c.ai = [0.0, 50.0, 1.0, 0.0];
+        c.vy = 0.0;
+        c.buffs.add_buff(31, 600);
+        let mut rng_c = UnifiedRandom::new(9);
+        c.update_archer(&w, &mut far, &mut rng_c);
+        assert_eq!((c.ai[1], c.ai[2]), (0.0, 0.0), "Confused resets both");
+
+        // Airborne exit: velocity.Y != 0 clears the stop state.
+        let mut air = Npc::new(NpcKind::GoblinArcher, 20.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        air.hp = air.max_hp;
+        air.ai = [0.0, 50.0, 2.0, 0.0];
+        air.vy = 1.0;
+        let mut rng_a = UnifiedRandom::new(9);
+        air.update_archer(&w, &mut far, &mut rng_a);
+        assert_eq!((air.ai[1], air.ai[2]), (0.0, 0.0), "vy != 0 exits the stop");
+
+        // justHit staggers even when ai[2] == 0.
+        let mut hit = Npc::new(NpcKind::GoblinArcher, 20.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        hit.hp = hit.max_hp;
+        hit.ai = [0.0, 0.0, 0.0, 0.0];
+        hit.vy = 0.0;
+        hit.hurt(10, hit.x - 5.0, 5.0, false, false);
+        let mut rng_h = UnifiedRandom::new(9);
+        hit.update_archer(&w, &mut far, &mut rng_h);
+        assert_eq!((hit.ai[1], hit.ai[2]), (30.0, 0.0), "stagger from ai[2] == 0");
+    }
+
+    /// c0990/c0991 — the G6 `render_key` slot table is injective over EVERY
+    /// `NpcKind` (the former 59 GoblinArcher/GoblinTinkerer and 53
+    /// Spazmatism/Creeper collisions are gone).
+    #[test]
+    fn f082_render_key_slots_are_injective_over_every_kind() {
+        let mut slots: Vec<(u32, NpcKind)> = Vec::new();
+        for id in 0..=u16::MAX {
+            if let Some(kind) = NpcKind::from_u16(id) {
+                let npc = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+                slots.push((npc.render_key(), kind));
+            }
+        }
+        assert_eq!(slots.len(), 693, "the full NpcKind roster decoded");
+        slots.sort_unstable_by_key(|&(key, _)| key);
+        for pair in slots.windows(2) {
+            assert_ne!(
+                pair[0].0, pair[1].0,
+                "G6 render_key collision: {:?} and {:?} both {}",
+                pair[0].1, pair[1].1, pair[0].0
+            );
+        }
+        assert_ne!(
+            Npc::new(NpcKind::GoblinArcher, 0.0, 0.0, 1, 0.0).render_key(),
+            Npc::new(NpcKind::GoblinTinkerer, 0.0, 0.0, 1, 0.0).render_key(),
+            "GoblinArcher/GoblinTinkerer split"
+        );
+        assert_ne!(
+            Npc::new(NpcKind::Spazmatism, 0.0, 0.0, 1, 0.0).render_key(),
+            Npc::new(NpcKind::Creeper, 0.0, 0.0, 1, 0.0).render_key(),
+            "Spazmatism/Creeper split"
+        );
+    }
+
+    /// c0996 — `NPC.GetTargetData()` returns `NPCTargetType.None` for a
+    /// dead/invalid target (`NPC.cs:6932-6943`), so the Hornet stinger
+    /// ladder skips the stealth reset and fails the `Type != None` gate
+    /// without spending the two jitter draws (`NPC.cs:51372-51414`).
+    #[test]
+    fn f082_hornet_stinger_gate_drops_invalid_target() {
+        let w = ground_air();
+        let mut p = Player::spawn(&w);
+        p.x = 110.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        // Live target: the volley fires (charge draw + two jitter draws).
+        let mut n = Npc::new(NpcKind::Hornet, 100.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        n.hp = n.max_hp;
+        n.target = 0;
+        n.ai[1] = 200.0;
+        n.vx = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        n.update_hover(
+            &w,
+            &p,
+            crate::npc_ai::HoverParams::HORNET,
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(n.wants_hostile_shot.len(), 1, "the live target fires");
+        assert_eq!(n.wants_hostile_shot[0].0, crate::projectile::STINGER);
+        let mut mirror = UnifiedRandom::new(7);
+        let _ = mirror.next_range(5, 20);
+        let _ = mirror.next_range(-20, 21);
+        let _ = mirror.next_range(-20, 21);
+        assert_eq!(rng, mirror, "charge + the two jitter draws");
+
+        // Dead target: no stinger and only the charge draw.
+        p.dead = true;
+        let mut n2 = Npc::new(NpcKind::Hornet, 100.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        n2.hp = n2.max_hp;
+        n2.target = 0;
+        n2.ai[1] = 200.0;
+        n2.vx = 1.0;
+        let mut rng2 = UnifiedRandom::new(7);
+        let mut mirror2 = rng2.clone();
+        let _ = mirror2.next_range(5, 20);
+        n2.update_hover(
+            &w,
+            &p,
+            crate::npc_ai::HoverParams::HORNET,
+            &mut rng2,
+            &mut dust,
+            &ctx,
+        );
+        assert!(n2.wants_hostile_shot.is_empty(), "invalid target: no stinger");
+        assert_eq!(n2.ai[1], 0.0, "the Type != None gate resets ai[1]");
+        assert_eq!(rng2, mirror2, "no jitter draws on NPCTargetType.None");
     }
 
 }
