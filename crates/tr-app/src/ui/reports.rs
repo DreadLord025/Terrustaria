@@ -435,8 +435,44 @@ pub fn wheel_target(screen: Vec2, mouse: Vec2, view_h: f32, content_h: f32) -> b
 const PANEL_BG: [u8; 4] = [26, 34, 63, 204];
 /// The log highlight — `Color.LightGray * 0.5f` (`:102`).
 const LOG_HIGHLIGHT: [u8; 4] = [105, 105, 105, 127];
-/// The empty-log message tint — `Color.Gray` (`:158`).
-const GRAY: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
+/// The empty-log message tint — `Color.Gray` (`:158`), XNA
+/// `new Color(128, 128, 128, 255)` (128/255 = 0.50196, not 0.5).
+const GRAY: [f32; 4] = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
+
+/// `UIText.DrawSelf`'s block origin (`UIText.cs:154`):
+/// `position.X += (innerDimensions.Width - textSize.X) * TextOriginX`, with
+/// `textSize.X` the widest line (`ChatManager.GetStringSize`,
+/// `ChatManager.cs:191-200`). The empty message is `TextOriginX = 0.5`
+/// (`UIReportsPage.cs:158`), so every wrapped line starts at one block x;
+/// the report rows are `TextOriginX = 0` (`:173`).
+pub fn block_origin_x(list: &[f32; 4], empty: bool, block_w: f32) -> f32 {
+    if empty {
+        list[0] + (empty_wrap_w(list) - block_w) * 0.5
+    } else {
+        list[0]
+    }
+}
+
+/// `UIScrollbar.DrawSelf`'s handle alpha (`UIScrollbar.cs:114-123`):
+/// `Color.White * ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`.
+/// The hover half is recomputed from the pointer every frame
+/// (`_isHoveringOverHandle = handleRectangle.Contains((int)mouse)`, `:117`).
+/// The reports bar is `new UIScrollbar()` — the default **Blue** theme
+/// (`Images/UI/Scrollbar`, `:56-66`; `UIReportsPage.cs:119`).
+fn scrollbar_handle_alpha(
+    bar: [f32; 4],
+    view: f32,
+    max_view: f32,
+    scroll: f32,
+    mouse: Vec2,
+) -> f32 {
+    let (hovering, _) = panel::scrollbar_hover_tick(bar, view, max_view, scroll, mouse, false);
+    if hovering {
+        1.0
+    } else {
+        0.85
+    }
+}
 
 /// `UIReportsPage.Draw` (the port draws over the front-end backdrop —
 /// the state is a `Main.MenuUI` screen, `Main.cs:52361-52362`).
@@ -538,15 +574,21 @@ pub fn draw_screen(
             let tint = if rows.is_empty() { GRAY } else { [1.0; 4] };
             // `TextOriginX = 0.5` for the empty message (`:157`), 0 for
             // the reports (`:171`); the small-font draw lifts 2*scale
-            // (`UIText.cs:138`).
+            // (`UIText.cs:138`). `textSize.X` is the widest line
+            // (`ChatManager.GetStringSize`, `ChatManager.cs:191-200`), so
+            // the block origin is computed once and every wrapped line
+            // draws from it (`UIText.cs:154`).
+            let x = if rows.is_empty() {
+                let block_w = lines
+                    .iter()
+                    .map(|line| text::hud_text_width(r, lookups, line, 1.0))
+                    .fold(0.0_f32, f32::max);
+                block_origin_x(&list, true, block_w)
+            } else {
+                block_origin_x(&list, false, 0.0)
+            };
             let mut line_y = y;
             for line in lines {
-                let lw = text::hud_text_width(r, lookups, line, 1.0);
-                let x = if rows.is_empty() {
-                    list[0] + (empty_wrap_w(&list) - lw) * 0.5
-                } else {
-                    list[0]
-                };
                 text::border_string(r, lookups, x, line_y - 2.0, tint, line);
                 line_y += text::line_height(lookups);
             }
@@ -574,8 +616,23 @@ pub fn draw_screen(
     }
     r.pop_clip();
 
+    // The attached `UIScrollbar` (`UIReportsPage.cs:119-124`): the ctor
+    // default is the **Blue** theme (`Images/UI/Scrollbar`,
+    // `UIScrollbar.cs:56-66`) and `DrawSelf` brightens the handle to
+    // `Color.White * 1f` while hovered or dragged, else 0.85 (`:122-123`).
     if attached {
-        panel::draw_scrollbar(r, lookups, scrollbar_rect(&log), log[3], content, scroll, false);
+        let bar = scrollbar_rect(&log);
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            bar,
+            log[3],
+            content,
+            scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            scrollbar_handle_alpha(bar, log[3], content, scroll, mouse),
+        );
     }
 
     // The Back panel (`UI.Back`, 0.7 large, the faded pair, `:125-134`).
@@ -854,5 +911,60 @@ mod tests {
         assert_eq!(reports.len(), 1000, "the cap holds");
         assert_eq!(reports[0].text, "r1", "the front dropped");
         assert_eq!(reports[999].text, "overflow");
+    }
+
+    /// c2558 — `TextColor = Color.Gray` (`UIReportsPage.cs:159`) is XNA
+    /// `new Color(128, 128, 128, 255)` = 128/255 per channel, not 0.5
+    /// (siblings encode 128.0/255.0, `achievements.rs:188-190`).
+    #[test]
+    fn the_initial_message_tint_is_xna_color_gray() {
+        assert_eq!(GRAY[0], 128.0 / 255.0);
+        assert_eq!(GRAY[1], 128.0 / 255.0);
+        assert_eq!(GRAY[2], 128.0 / 255.0);
+        assert_eq!(GRAY[3], 1.0);
+        assert_ne!(GRAY[0], 0.5);
+    }
+
+    /// c2559 — `UIText.DrawSelf` (`UIText.cs:154`) offsets ONE block x by
+    /// `(innerDimensions.Width - textSize.X) * TextOriginX` where
+    /// `textSize.X` is the widest line (`ChatManager.GetStringSize`,
+    /// `ChatManager.cs:191-200`); every wrapped line draws from that x.
+    #[test]
+    fn the_initial_message_centres_the_block_not_each_line() {
+        let list = [567.0, 280.0, 466.0, 496.0];
+        // inner width = empty_wrap_w = 446; a 100 px widest line centres
+        // the whole block: 567 + (446 - 100) * 0.5 = 740.
+        assert_eq!(block_origin_x(&list, true, 100.0), 740.0);
+        // A full-width line pins the block to the inner left edge.
+        assert_eq!(block_origin_x(&list, true, 446.0), 567.0);
+        // The reports' `TextOriginX = 0` (`:173`) never shifts.
+        assert_eq!(block_origin_x(&list, false, 100.0), 567.0);
+    }
+
+    /// c2560 — the attached reports bar is the default Blue `UIScrollbar`
+    /// (`UIReportsPage.cs:119`; `UIScrollbar.cs:56-66`) whose handle alpha is
+    /// `White * ((_isDragging || _isHoveringOverHandle) ? 1 : 0.85)`
+    /// (`:122-123`); the hover latch is `handleRectangle.Contains((int)mouse)`
+    /// (`:117`).
+    #[test]
+    fn the_reports_scrollbar_handle_brightens_on_hover() {
+        let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
+        let bar = scrollbar_rect(&log);
+        // view 496 / max 1000 at pos 0: handle y = (285 - 3) = 282,
+        // h = (int)(486 * 496 / 1000) + 7 = 248 -> [282, 530).
+        let handle = panel::scrollbar_handle_at(bar, log[3], 1000.0, 0.0);
+        assert_eq!(handle, [1018.0, 282.0, 20.0, 248.0]);
+        assert_eq!(
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 300.0)),
+            1.0
+        );
+        assert_eq!(
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 600.0)),
+            0.85
+        );
+        assert_eq!(
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(700.0, 300.0)),
+            0.85
+        );
     }
 }
