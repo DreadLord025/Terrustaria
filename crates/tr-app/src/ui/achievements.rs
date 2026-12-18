@@ -27,7 +27,7 @@ use tr_render::SpriteRenderer;
 
 use super::text;
 use super::uistate::{self, Style};
-use crate::achievements::{Achievement, AchievementManager, Category};
+use crate::achievements::{Achievement, AchievementManager, Category, CondKind, Tracker};
 use crate::assets::Lookups;
 use crate::lang;
 
@@ -130,6 +130,37 @@ pub fn tracker_bar_colors(hovered: bool) -> ([u8; 4], [u8; 4], [u8; 4]) {
     let track = dim([255, 255, 255, 255]); // `:144-148`
     let blip = [fill[0], fill[1], fill[2], 127]; // alpha 0.5 (`:149`)
     (track, fill, blip)
+}
+
+/// `UIAchievementListItem.GetTrackerValues` (`UIAchievementListItem.cs:207-225`)
+/// as the progress bar consumes it: `(readout_value, readout_max,
+/// progress_value, progress_max)`. For `TrackerType.Float` the C# returns
+/// `(decimal)achievementTracker2.Value, (decimal)achievementTracker2.MaxValue`
+/// (`:219-223`), so `progress = (float)(Item1 / Item2)` (`:140`) keeps the
+/// fraction while `text2` truncates `(int)Item1`/`(int)Item2` (`:137`). The
+/// port stores a `CustomFloat` condition as its whole value plus the
+/// remainder `frac` (`achievements.rs:141-145`), so the float pair is
+/// `value as f32 + frac` over `max as f32`.
+pub fn tracker_ui_values(a: &Achievement) -> Option<(i32, i32, f32, f32)> {
+    match a.tracker {
+        Some(Tracker::ConditionsCompleted) => {
+            let done = a.conditions.iter().filter(|c| c.completed).count();
+            let total = a.conditions.len();
+            Some((done as i32, total as i32, done as f32, total as f32))
+        }
+        Some(Tracker::FromCondition(name)) => a
+            .conditions
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| {
+                let value_f = match c.kind {
+                    CondKind::CustomFloat(..) => c.value as f32 + c.frac,
+                    _ => c.value as f32,
+                };
+                (c.value, c.max, value_f, c.max as f32)
+            }),
+        None => None,
+    }
 }
 
 /// `UIAchievementListItem._iconSize` = 64 (`_iconSize`).
@@ -294,6 +325,25 @@ pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
         w,
         50.0,
     ]
+}
+
+/// The Back panel's `Recalculate` result: the `Width(-10, 0.5)` hint
+/// ([`back_rect`]) clamped up to `UITextPanel.SetText`'s `MinWidth`
+/// (`_textSize.X + PaddingLeft + PaddingRight`, `UITextPanel.cs:133`, through
+/// [`uistate::text_panel_rect`]) and then centred by `HAlign 0.5` on the
+/// FINAL width (`result.X += parentDimensions.Width * HAlign - result.Width *
+/// HAlign`, `UIElement.cs:321-325`) — clamp first, align after, unlike the
+/// hint-based [`back_rect`]. `ContainsPoint` reads the same `_dimensions`
+/// (`UIElement.cs:360-362`).
+pub fn back_panel_rect(
+    panel: &[f32; 4],
+    style: &uistate::TextPanelStyle,
+    text_w: f32,
+) -> [f32; 4] {
+    let mut rect = uistate::text_panel_rect(style, text_w, back_rect(panel));
+    // `HAlign = 0.5f` (`UIAchievementsMenu.cs:67`).
+    rect[0] = panel[0] + panel[2] * 0.5 - rect[2] * 0.5;
+    rect
 }
 
 /// The title panel — `UITextPanel("UI.Achievements", 1f, large: true)` with
@@ -462,7 +512,12 @@ pub fn category_at(panel: &[f32; 4], mouse: Vec2) -> Option<usize> {
         .position(|r| in_rect(*r, mouse))
 }
 
-/// The Back panel under the pointer.
+/// The Back panel's hint-box hit (`UIElement.ContainsPoint` uses the
+/// recalculated `_dimensions`, `UIElement.cs:360-362`; the label metrics that
+/// drive `MinWidth` live in `draw_back` — see [`back_panel_rect`]). For every
+/// shipped `UI.Back` label the `MinWidth` stays below the half-width hint, so
+/// the final box equals this rect; the click callers (`app/clicks.rs`) hold
+/// no font metrics and keep the hint box.
 pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
     in_rect(back_rect(panel), mouse)
 }
@@ -488,14 +543,45 @@ pub fn desc_key(name: &str) -> String {
     format!("Achievements.{name}_Description")
 }
 
-/// The scrolling category-filtered list — `InitializePage`'s body rebuilt
-/// for the draw, with the same `CompareTo` order the `UIList` applies.
-pub fn visible_rows(manager: &AchievementManager, categories: &[bool; 4]) -> Vec<usize> {
-    manager
-        .sorted_indices()
-        .into_iter()
+/// `UIList.UpdateOrder`'s retained `_items` order (`UIList.cs:147-158`,
+/// `_items.Sort(SortMethod)`) — `UIAchievementListItem.CompareTo`
+/// (`UIAchievementListItem.cs:262-277`): completed rows first, then the
+/// registration id. The C# sorts only on `Add`/`Remove`/`OnActivate`/
+/// `FilterList` (`UIList.cs:86,93`; `UIAchievementsMenu.cs:74-80,163-175,190`)
+/// and never in `Draw`/`RecalculateChildren` (`UIList.cs:118-130,179-186`);
+/// `CompareTo` reads `IsCompleted` at sort time, so a completion while the
+/// menu is open does not reorder the rows until the next rebuild. Snapshot
+/// this once on open and on `FilterList` (cross-file state seam pending:
+/// `App` in `app/flow.rs`, `app/clicks.rs`, `app/frame/draw.rs`).
+pub fn sorted_row_snapshot(manager: &AchievementManager) -> Vec<usize> {
+    manager.sorted_indices()
+}
+
+/// The visible rows in a snapshotted [`sorted_row_snapshot`] order — the
+/// filter half of `FilterList` (`UIAchievementsMenu.cs:163-175`: `Clear`
+/// then re-`Add` each enabled row, every `Add` calling `UpdateOrder`). The
+/// order is total (completed, id), so filtering the snapshot keeps the same
+/// order as re-sorting the enabled subset.
+pub fn visible_rows_from_order(
+    order: &[usize],
+    manager: &AchievementManager,
+    categories: &[bool; 4],
+) -> Vec<usize> {
+    order
+        .iter()
+        .copied()
         .filter(|&i| filter_visible(categories, manager.list[i].category))
         .collect()
+}
+
+/// The scrolling category-filtered list — `InitializePage`'s body rebuilt
+/// for the draw, with the same `CompareTo` order the `UIList` applies.
+/// Stateless: it re-sorts on every call, whereas the C# sorts `_items` only
+/// in `UIList.UpdateOrder` (`UIList.cs:147-158`; `Add`/`Remove`/`OnActivate`/
+/// `FilterList`, `UIAchievementsMenu.cs:190`). Use [`sorted_row_snapshot`] /
+/// [`visible_rows_from_order`] for the C# snapshot semantics (c2379).
+pub fn visible_rows(manager: &AchievementManager, categories: &[bool; 4]) -> Vec<usize> {
+    visible_rows_from_order(&sorted_row_snapshot(manager), manager, categories)
 }
 
 /// `UIAchievementsMenu.Draw` (no black backdrop - the C# state draws over the
@@ -543,7 +629,12 @@ pub fn draw_screen(
     // order, are the `UIList` (`:56`), the `UIScrollbar` (`:86`) and the
     // category strip (`:102`) — then the title (`:62`), then the Back panel
     // (`:72`).
-    draw_list(r, lookups, &panel, manager, categories, scroll, mouse);
+    // The visible rows are computed once per frame — the list and the
+    // scrollbar share the same `visible_rows` result (was twice: `draw_list`
+    // and the content probe below). The C# retains the sorted list;
+    // `visible_rows` is the stateless form (c2379, see `sorted_row_snapshot`).
+    let rows = visible_rows(manager, categories);
+    draw_list(r, lookups, &panel, manager, &rows, scroll, mouse);
     // The `UIScrollbar` panel child (`UIAchievementsMenu.cs:81-87`): appended
     // unconditionally and `AutoHide` defaults false (`UIScrollbar.cs:29`), so
     // `DrawSelf` (`:103-124`) draws even when the list cannot scroll — the
@@ -551,7 +642,7 @@ pub fn draw_screen(
     // `SetView` `:74`). The view pair is what `UIList.UpdateScrollbar` fed it
     // (`UIList.cs:130-137`): the list's inner height over the content total.
     let list = list_rect(&panel);
-    let content = list_content_height(visible_rows(manager, categories).len());
+    let content = list_content_height(rows.len());
     let alpha = if dragging || handle_hover { 1.0 } else { 0.85 };
     // The ctor is `new UIScrollbar()` (`UIAchievementsMenu.cs:81`), so the
     // theme is the default **Blue** (`Images/UI/Scrollbar`,
@@ -790,7 +881,6 @@ fn draw_back(
     mouse: Vec2,
     faded: bool,
 ) {
-    let rect = back_rect(panel);
     let label = lang::text(BACK_KEY);
     let mut style = super::cards::fat_button_style();
     // UIPanel's default is *0.7 (`UIPanel.cs:20`); *0.8 is the FadedMouseOut
@@ -808,14 +898,15 @@ fn draw_back(
     // `MinHeight = (32 if large) * scale + Padding*2` (`UITextPanel.cs:132-134`);
     // `Recalculate` clamps the `Width(-10, 0.5)` hint into that range
     // (`UIElement.cs:311-316`, `MaxWidth` is the container's fill width, which
-    // the hint can never exceed). The label metrics are only available here, so
-    // the layout hint grows to the drawn box through `text_panel_rect`.
-    let rect = uistate::text_panel_rect(&style, text_w, rect);
+    // the hint can never exceed) and THEN applies `HAlign 0.5` to the final
+    // width (`UIElement.cs:325`). The label metrics are only available here, so
+    // `back_panel_rect` performs both steps (c2380).
+    let rect = back_panel_rect(panel, &style, text_w);
     // `FadedMouseOver` paints `(73, 94, 171)` with the fat-button hover
-    // border; the draw helper's hover flag carries the same pair. The hover
-    // latch (and `back_hit`'s click box) stays the layout-hint rect, so hover
-    // and click agree; the `MinWidth` growth is latent for every shipped
-    // `UI.Back` value (it never reaches half the container's width).
+    // border; the draw helper's hover flag rides `IsMouseHovering`, i.e. the
+    // recalculated `_dimensions` (`UIElement.cs:360-362`) — the same rect the
+    // layout pass centred. The click callers (`app/clicks.rs`) still use the
+    // hint-based `back_hit`, which agrees for every shipped `UI.Back` label.
     super::uistate::draw_text_panel(
         r,
         lookups,
@@ -823,7 +914,7 @@ fn draw_back(
         &style,
         &label,
         text_w,
-        back_hit(panel, mouse),
+        in_rect(rect, mouse),
     );
 }
 
@@ -838,16 +929,14 @@ fn draw_list(
     lookups: &Lookups,
     panel: &[f32; 4],
     manager: &AchievementManager,
-    // The batch-M gate: the filter toggles, not the precomputed row list —
-    // the body recomputes `visible_rows(manager, categories)` and the caller
-    // passes `categories` in this slot. The batch-P `rows` binding was a
-    // stale splice (the union's E0425 source).
-    categories: &[bool; 4],
+    // The visible rows, computed once by `draw_screen` (`visible_rows`) and
+    // shared with the scrollbar's content height — the batch-M splice that
+    // passed `categories` here is gone with the second per-frame sort (c2379).
+    rows: &[usize],
     scroll: f32,
     mouse: Vec2,
 ) {
     let list = list_rect(panel);
-    let rows = visible_rows(manager, categories);
     // `UIInnerList.DrawChildren` (`UIList.cs:21-32`): every row whose box
     // AABB-overlaps the list rect draws WHOLE (`Collision.CheckAABBvAABBCollision`,
     // `Collision.cs:184-191`); the `UIList`'s `OverflowHidden` scissor
@@ -1003,9 +1092,20 @@ fn draw_row(
     // (`flag = (Item1 != 0 || Item2 != 0) && _locked`, `:93-98`). The anchor
     // is `vector4` AFTER the name walk (`:133`): the name origin + num2 on X
     // (the `:125` `-= 17` cancels the second `+= 17`), +1 on Y.
-    if let Some((value, max)) = a.tracker_values() {
-        if locked && (value != 0 || max != 0) {
-            draw_progress(r, lookups, cat_x + 4.0 + text_w, cat_y + 1.0, value, max, name_color, hover);
+    if let Some((value, max, value_f, max_f)) = tracker_ui_values(a) {
+        if locked && (value_f != 0.0 || max_f != 0.0) {
+            draw_progress(
+                r,
+                lookups,
+                cat_x + 4.0 + text_w,
+                cat_y + 1.0,
+                value,
+                max,
+                value_f,
+                max_f,
+                name_color,
+                hover,
+            );
         }
     }
 }
@@ -1196,11 +1296,16 @@ fn draw_progress(
     anchor_y: f32,
     value: i32,
     max: i32,
+    value_f: f32,
+    max_f: f32,
     name_color: [f32; 4],
     hover: bool,
 ) {
-    let progress = if max != 0 {
-        value as f32 / max as f32
+    // `float progress = (float)(trackerValues.Item1 / trackerValues.Item2)`
+    // (`:140`): the un-truncated pair — `CustomFloat`'s remainder included
+    // (`:219-223`); only the readout below truncates (`:137`).
+    let progress = if max_f != 0.0 {
+        value_f / max_f
     } else {
         0.0
     };
@@ -1545,6 +1650,31 @@ mod tests {
         assert_eq!(back[0] + back[2] * 0.5, p[0] + p[2] * 0.5);
     }
 
+    /// c2380: `UITextPanel.SetText` sets `MinWidth = _textSize.X +
+    /// PaddingLeft + PaddingRight` (`UITextPanel.cs:133`); `Recalculate`
+    /// clamps the `Width(-10, 0.5)` hint up to it and only THEN applies
+    /// `HAlign 0.5` to the final width (`UIElement.cs:321-325`), and
+    /// `ContainsPoint` reads that same `_dimensions` (`:360-362`).
+    #[test]
+    fn the_back_panel_recentres_on_its_min_width_growth() {
+        let p = panel_rect(screen(), true);
+        let style = super::super::cards::fat_button_style();
+        let hint = back_rect(&p);
+        // The shipped `UI.Back` label stays under the half-width hint
+        // (`60 * 0.7 + 24 = 66 < 440`): no shift, `back_hit` agrees.
+        assert_eq!(back_panel_rect(&p, &style, 60.0), hint);
+        // A wide label grows the panel to `text_w * 0.7 + 2 * 12` and the
+        // layout recentres X on the FINAL width around the container's centre.
+        let grown = back_panel_rect(&p, &style, 600.0);
+        assert_eq!(grown[2], 600.0 * 0.7 + 24.0);
+        assert_eq!(grown[0], hint[0] - (grown[2] - hint[2]) * 0.5);
+        assert_eq!(grown[0] + grown[2] * 0.5, p[0] + p[2] * 0.5);
+        assert_eq!((grown[1], grown[3]), (hint[1], hint[3]));
+        // The grown box is the hover/click box: its left overhang hovers.
+        assert!(in_rect(grown, Vec2::new(hint[0] - 1.0, hint[1] + 5.0)));
+        assert!(!in_rect(hint, Vec2::new(hint[0] - 1.0, hint[1] + 5.0)));
+    }
+
     #[test]
     fn the_filter_keeps_only_the_toggled_categories() {
         let all = [true; 4];
@@ -1636,6 +1766,39 @@ mod tests {
         assert_eq!((fill, rest), (80.0, 0.0));
     }
 
+    /// c2381: `GetTrackerValues` returns the float `Value`/`MaxValue` as
+    /// decimals for `TrackerType.Float` (`UIAchievementListItem.cs:219-223`),
+    /// so `progress = (float)(Item1 / Item2)` (`:140`) keeps the fraction
+    /// while only the readout `(int)`-truncates (`:137`).
+    #[test]
+    fn the_float_tracker_progress_keeps_the_fraction() {
+        let mut m = AchievementManager::registry();
+        // `CustomFloatCondition` stores 2500.75 as value 2500 + frac 0.75
+        // (`achievements.rs:411-414`).
+        let _ = m.notify_custom_float("Pay", 2500.75);
+        let a = m.list.iter().find(|a| a.name == "FREQUENT_FLYER").unwrap();
+        let (value, max, value_f, max_f) = tracker_ui_values(a).unwrap();
+        // Readout text: `(int)trackerValues.Item1 + "/" + (int)Item2` (`:137`).
+        assert_eq!((value, max), (2500, 10000));
+        // Progress: the un-truncated float pair (`:219-223`, `:140`) — the
+        // old `value as f32 / max as f32` dropped the 0.75.
+        assert_eq!(value_f, 2500.75);
+        assert_eq!(max_f, 10000.0);
+        assert_ne!(value_f / max_f, 2500.0 / 10000.0);
+        assert!((value_f / max_f - 0.250075).abs() < 1e-6);
+        // Integer tracker (`Cond::Int("Pick", 10000)`): no fraction.
+        let _ = m.notify_custom_int("Pick", 7);
+        let a = m.list.iter().find(|a| a.name == "BULLDOZER").unwrap();
+        assert_eq!(tracker_ui_values(a), Some((7, 10000, 7.0, 10000.0)));
+        // `ConditionsCompletedTracker`: the completed count over the total.
+        let _ = m.notify(crate::achievements::CondKind::NpcKilled(125));
+        let a = m.list.iter().find(|a| a.name == "BUCKETS_OF_BOLTS").unwrap();
+        assert_eq!(tracker_ui_values(a), Some((1, 3, 1.0, 3.0)));
+        // A row without a tracker keeps the `(0, 0)` no-bar arm.
+        let a = m.list.iter().find(|a| a.name == "SICK_THROW").unwrap();
+        assert_eq!(tracker_ui_values(a), None);
+    }
+
     #[test]
     fn the_tracker_colors_dim_by_a_quarter_when_idle() {
         // `:139-148`: Lerp(c, Black, 0.25) — (100,255,100) -> (75,191,75),
@@ -1653,6 +1816,41 @@ mod tests {
         assert_eq!(track, [191, 191, 191, 255]);
         assert_eq!(fill, [75, 191, 75, 255]);
         assert_eq!(blip, [75, 191, 75, 127]);
+    }
+
+    /// c2379: `UIList.UpdateOrder` sorts the retained `_items` only on
+    /// `Add`/`Remove`/`OnActivate`/`FilterList` (`UIList.cs:147-158`,
+    /// `UIAchievementsMenu.cs:74-80,163-175,190`), and `CompareTo` reads
+    /// `IsCompleted` at that moment (`UIAchievementListItem.cs:262-277`): a
+    /// row completed while the menu is open keeps its snapshotted slot until
+    /// the next rebuild.
+    #[test]
+    fn the_order_is_snapshotted_until_the_next_rebuild() {
+        let mut m = AchievementManager::registry();
+        let order = sorted_row_snapshot(&m);
+        let rows = visible_rows_from_order(&order, &m, &[true; 4]);
+        assert_eq!(m.list[rows[0]].name, "TIMBER");
+        let eye_at = rows
+            .iter()
+            .position(|&i| m.list[i].name == "EYE_ON_YOU")
+            .unwrap();
+        // Complete EYE_ON_YOU while the list stays open (no UpdateOrder).
+        let _ = m.notify(crate::achievements::CondKind::NpcKilled(4));
+        let open_rows = visible_rows_from_order(&order, &m, &[true; 4]);
+        assert_eq!(open_rows, rows, "the open list must not re-sort on completion");
+        assert_eq!(m.list[open_rows[eye_at]].name, "EYE_ON_YOU");
+        assert_eq!(m.list[open_rows[0]].name, "TIMBER");
+        // The next rebuild (FilterList's Clear+Add / OnActivate's
+        // UpdateOrder) re-sorts with the new completed flag: EYE_ON_YOU leads.
+        let rebuilt =
+            visible_rows_from_order(&sorted_row_snapshot(&m), &m, &[true; 4]);
+        assert_eq!(m.list[rebuilt[0]].name, "EYE_ON_YOU");
+        // Filtering keeps the snapshot order and drops disabled categories.
+        let slayers = visible_rows_from_order(&order, &m, &[true, false, false, false]);
+        assert_eq!(slayers.len(), 32);
+        assert!(slayers
+            .iter()
+            .all(|&i| m.list[i].category == Category::Slayer));
     }
 
     #[test]
