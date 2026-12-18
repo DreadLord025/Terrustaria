@@ -10,12 +10,16 @@
 //! The PvP twin (`:10239-10263`) is single-player dead code (`hostile`
 //! defaults false, no second player) — the `!hostile` early-out is kept.
 //!
-//! RNG census: the scan itself draws NOTHING. The strike's combat-text
-//! placement (`CombatText.NewText`, `NPC.cs:81250-81264`) draws on the
-//! caller's `UpdatePlayers` stream BEFORE the life write; the `HitEffect`
-//! probe roll (`NPC.cs:81488`) then the `HitSound` pitch
-//! (`NPC.cs:81544-81553`) draw after — the caller drains the returned strike
-//! requests onto the probe / audio seams in that order.
+//! RNG census: the scan draws only on the damage tick — the Stardust Cell
+//! `OnHit` branch (`Player.cs:6936-6953`) rolls `Next(2)` / `Next(4)` on the
+//! caller's `UpdatePlayers` stream after titanium/dodge/regen and BEFORE the
+//! strike's combat-text placement (`CombatText.NewText`, `NPC.cs:81250-81264`,
+//! two draws); the `HitEffect` probe roll (`NPC.cs:82480`) then the `HitSound`
+//! pitch (`NPC.cs:82543-82546`) draw after — the caller drains the returned
+//! strike requests onto the probe / audio seams in that order. KNOWN GAP
+//! (F130 c0518): the `Vec` drain runs after the whole scan, so with 2+
+//! struck NPCs all texts precede all probes/sounds; per-NPC interleaving
+//! needs the cross-file event drain in `world_sim/player.rs`.
 //!
 //! Code-only worker: witnesses WRITTEN, NOT RUN (no cargo/tests/graphify).
 
@@ -144,39 +148,114 @@ pub fn inferno_aura_scan(
         // (`:10235`) — the `:20437-20461` core, RNG-exact:
         //   1. the banner buff scales the damage (`:20439-20442`),
         //   2. `OnHit` (`:20443`) — the ported families run below, before the
-        //      armour-pen add, in the melee lane's exact order
-        //      (`world_sim/editing.rs:14535-14565`): the dodge grant, the
-        //      Titanium Storm spawn (908), the Orichalcum petal and the
-        //      Crystal Leaf. The pool + `&mut Player` are the scan's own
+        //      armour-pen add, in `Player.OnHit`'s exact order
+        //      (`Player.cs:6918-6976`): the Titanium Storm arm, the dodge +
+        //      regen grants, the Stardust Cell shot and the petal/crystal-leaf
+        //      pair. The pool + `&mut Player` are the scan's own
         //      arguments (a08-bia01-1),
         //   3. `checkArmorPenetration(GetArmorPenetration(melee: false), 0f)`
         //      (`:20444`) — the ichor/broken-armor/Betsy bonuses join the
         //      player's flat pen,
         //   4. `StrikeNPC` (`:20447`) — the combat text BEFORE the life
         //      write (`NPC.cs:81250-81264`), then the defence line + pool.
+        let me = 0u8; // `Main.myPlayer` folds to 0 in the single-player port
+        let expert = p.buffs.expert_mode;
         let mut dmg = base_damage;
-        if let Some((dealt, _)) = crate::banners::banner_buff_for(metrics, net_id) {
+        // `GetBannerBuffEffect(npc, out effect)` (`Player.cs:20483-20492`,
+        // `:20623-20637`) + `effect.DamageDealt.Sample(Main.Difficulty)`
+        // (`:20584-20587`): the per-banner `NPCBannerBuff` snapshot gates
+        // the buff, then the strength pair samples the difficulty curve —
+        // Classic `1.5/0.75` (DD2 `1.1/0.9167`), Expert/Master `2.0/0.5`
+        // (DD2 `1.2/0.8333`) via `tr_core::bestiary::banner_effect`.
+        let banner = tr_core::bestiary::npc_to_banner(net_id);
+        if banner > 0
+            && metrics
+                .npc_banner_buff
+                .get(banner as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
             dmg = (dmg as f32 * dealt) as i32;
         }
         // `Player.cs:20443` — `OnHit(npc.Center.X, npc.Center.Y, npc)` between
         // the banner scale and `checkArmorPenetration`, called
         // UNCONDITIONALLY by `ApplyDamageToNPC` (`:20588`; the `life > 5`
         // guard belongs to the melee `PlayerAttack` copy at `:44843`, not
-        // here). The scan already skipped dead NPCs. Its draws (the petal's
-        // `Next(screenHeight)` + two jitters + the scale) ride the caller's
-        // stream, so they precede the strike exactly like the melee lane's.
+        // here). The scan already skipped dead NPCs. Its draws (the Stardust
+        // Cell's `Next(2)` / `Next(4)` and the petal's `Next(screenHeight)` +
+        // two jitters + the scale) ride the caller's stream, so they precede
+        // the strike exactly like the melee lane's.
         if npcs[idx].hp > 0 {
             let victim_chaseable = crate::projectile::chaseable(&npcs[idx]);
             let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
             let victim_blocked =
                 npcs[idx].spawned_from_statue || npcs[idx].kind.net_id() == 488;
-            p.on_hit_dodge_grant();
+            // `:6918-6927` — Titanium Storm FIRST (before the dodge/regen
+            // grants): the `flag` is the statue / Target Dummy 488 or a
+            // live cooldown (`titaniumStormCooldown > 0`).
             let cooldown_blocked = p.titanium_storm_cooldown > 0;
             if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
                 let (cx, cy) = p.center();
                 projectiles.spawn_with_data_ai_owned(
                     908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
                 );
+            }
+            // `:6928-6935` — Hallowed dodge (59) then Palladium regen (58).
+            p.on_hit_dodge_grant();
+            // `:6936-6953` — Stardust Cell: every active owned 613 off
+            // cooldown rolls `Next(2)`; on 0 it fires a 614 at the victim
+            // (`damage / 3`, direction 20 px/tick) and re-arms
+            // `localAI[1] = 30 + Next(4) * 10`.
+            if p.stardust_minion {
+                let who_am_i = idx as f32;
+                for i in 0..projectiles.slots().len() {
+                    let fire = {
+                        let pr = &projectiles.slots()[i];
+                        pr.active
+                            && pr.owner == me
+                            && pr.kind == crate::projectile::STARDUST_CELL
+                            && !(pr.local_ai[1] > 0.0)
+                            && rng.next_range(0, 2) == 0
+                    };
+                    if !fire {
+                        continue;
+                    }
+                    let (px, py, owner, shot_damage) = {
+                        let pr = &projectiles.slots()[i];
+                        (
+                            pr.pos.x + pr.w * 0.5,
+                            pr.pos.y + pr.h * 0.5,
+                            pr.owner,
+                            pr.damage / 3,
+                        )
+                    };
+                    let mut vector = Vec2::new(ncx - px, ncy - py);
+                    if vector.length() > 0.0 {
+                        vector = vector.normalize();
+                    }
+                    vector *= 20.0;
+                    let (hw, hh) = crate::projectile::proj_data(
+                        crate::projectile::STARDUST_CELL_MINION_SHOT,
+                    )
+                    .map_or((8.0, 8.0), |d| (d.w * 0.5, d.h * 0.5));
+                    projectiles.spawn_with_data_ai_owned(
+                        crate::projectile::STARDUST_CELL_MINION_SHOT,
+                        owner,
+                        px - hw,
+                        py - hh,
+                        vector.x,
+                        vector.y,
+                        shot_damage,
+                        0.0,
+                        0.0,
+                        who_am_i,
+                    );
+                    projectiles.set_local_ai1(
+                        i,
+                        30.0 + rng.next_range(0, 4) as f32 * 10.0,
+                    );
+                }
             }
             projectiles.petal_on_hit(p, ncx, ncy, rng);
             projectiles.crystal_leaf_on_hit(p, ncx, ncy, victim_chaseable, victim_vel);
@@ -241,8 +320,6 @@ pub fn inferno_aura_scan(
         // `npc.immune[whoAmI]` alone (only `PlayerAttack`/`TryHittingNPC`/
         // `CollideWithNPCs` write it) — so the pre-strike value is restored
         // after the hit (`just_hit` and the dust stay, `hurt_cd` does not).
-        let me = 0u8; // `Main.myPlayer` folds to 0 in the single-player port
-        let expert = p.buffs.expert_mode;
         let prev_hurt_cd = npcs[idx].hurt_cd;
         let landed = Npc::strike_projectile_with_hit_direction(
             npcs,
@@ -536,5 +613,178 @@ mod tests {
         assert_eq!(rng, pristine, "the debuff-only pass draws nothing");
         inferno_aura_scan(&mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
         assert_ne!(rng, pristine, "the strike's combat text draws");
+    }
+
+    /// F130 c0514 / a05-090 — `Player.ApplyDamageToNPC` (`Player.cs:20584-20587`)
+    /// scales the banner bonus with `effect.DamageDealt.Sample(Main.Difficulty)`,
+    /// not the Classic key: the normal banner deals 1.5x on Classic and 2.0x
+    /// on Expert/Master (`ItemID.cs:23-31`, the `LinearCurve` keys Classic/Expert).
+    #[test]
+    fn w4_f12_inferno_banner_scales_with_difficulty() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let mut m = metrics();
+        let banner = tr_core::bestiary::npc_to_banner(3); // Zombie net id 3
+        assert_eq!(banner, 87, "the zombie banner index");
+        m.npc_banner_buff[banner as usize] = true;
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let hp0 = npcs[0].hp;
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &m, &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 27, "classic banner 1.5x: 20*1.5 - 6/2 = 27");
+        p.buffs.expert_mode = true;
+        npcs[0].hp = hp0;
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &m, &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 37, "expert banner 2.0x: 20*2 - 6/2 = 37");
+    }
+
+    /// F130 c0515 / a05-094 — `Player.OnHit` (`Player.cs:6918-6945`) runs the
+    /// Titanium Storm arm (306) BEFORE the Hallowed dodge (59) and Palladium
+    /// regen (58) grants; the buff-slot order witnesses the call order.
+    #[test]
+    fn w4_f12_inferno_on_hit_titanium_precedes_dodge_and_regen() {
+        let mut p = player();
+        p.inferno = true;
+        p.on_hit_titanium_storm = true;
+        p.on_hit_dodge = true;
+        p.on_hit_regen = true;
+        let (cx, cy) = p.center();
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(
+            p.buffs.active_types(),
+            vec![306, 59, 58],
+            "C# OnHit order: Titanium Storm :6918, dodge :6928, regen :6932"
+        );
+    }
+
+    /// F130 c0515 / a05-092 — `Player.OnHit`'s stardustMinion arm
+    /// (`Player.cs:6936-6953`): every active owned 613 off cooldown rolls
+    /// `Next(2)`; on 0 it fires a 614 at the victim (`damage / 3`, direction
+    /// 20 px/tick, `ai1 = victim.whoAmI`) and re-arms
+    /// `localAI[1] = 30 + Next(4) * 10`.
+    #[test]
+    fn w4_f12_inferno_on_hit_stardust_cell_fires_the_614() {
+        let p0 = player();
+        let (cx, cy) = p0.center();
+        let mut fired_seed = None;
+        for seed in 0..64i32 {
+            let mut p = player();
+            p.inferno = true;
+            p.stardust_minion = true;
+            let mut npcs = vec![zombie_at(cx + 30.0, cy + 30.0)];
+            let mut pool = crate::projectile::ProjectilePool::new();
+            let cell = pool
+                .spawn_with_data_ai_owned(
+                    crate::projectile::STARDUST_CELL,
+                    0,
+                    cx - 12.0,
+                    cy - 12.0,
+                    0.0,
+                    0.0,
+                    90,
+                    0.0,
+                    0.0,
+                    0.0,
+                )
+                .expect("the 613 cell spawns");
+            let mut texts = Vec::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let strikes = inferno_aura_scan(
+                &mut p, &mut pool, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            );
+            assert_eq!(strikes.len(), 1);
+            let Some(shot) = pool
+                .slots()
+                .iter()
+                .find(|s| s.active && s.kind == crate::projectile::STARDUST_CELL_MINION_SHOT)
+            else {
+                continue;
+            };
+            fired_seed = Some(seed);
+            let mut check = UnifiedRandom::new(seed);
+            assert_eq!(check.next_range(0, 2), 0, "the branch only fires on Next(2) == 0");
+            let n4 = check.next_range(0, 4);
+            assert_eq!(
+                pool.slots()[cell].local_ai[1],
+                30.0 + n4 as f32 * 10.0,
+                "localAI[1] = 30 + Next(4) * 10"
+            );
+            assert_eq!(shot.owner, 0);
+            assert_eq!(shot.ai[0], 0.0);
+            assert_eq!(shot.ai[1], 0.0, "victim.whoAmI = NPC slot 0");
+            assert_eq!(shot.damage, 30, "projectile.damage / 3 = 90 / 3");
+            assert!((shot.pos.x - (cx - 8.0)).abs() < 1e-3, "centred 16x16 box: {:?}", shot.pos);
+            assert!((shot.pos.y - (cy - 8.0)).abs() < 1e-3, "centred 16x16 box: {:?}", shot.pos);
+            let len = shot.vel.length();
+            assert!((len - 20.0).abs() < 1e-3, "direction length 20: {len}");
+            assert!(shot.vel.x > 0.0 && shot.vel.y > 0.0, "aims at the victim: {:?}", shot.vel);
+            break;
+        }
+        let seed = fired_seed.expect("some seed draws Next(2) == 0");
+        // The same seed with the summon flag cleared fires nothing.
+        let mut p = player();
+        p.inferno = true;
+        let mut npcs = vec![zombie_at(cx + 30.0, cy + 30.0)];
+        let mut pool = crate::projectile::ProjectilePool::new();
+        pool.spawn_with_data_ai_owned(
+            crate::projectile::STARDUST_CELL, 0, cx - 12.0, cy - 12.0, 0.0, 0.0, 90, 0.0, 0.0, 0.0,
+        );
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(seed);
+        inferno_aura_scan(&mut p, &mut pool, &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|s| s.active && s.kind == crate::projectile::STARDUST_CELL_MINION_SHOT),
+            "stardustMinion=false skips the branch"
+        );
+        // A cell on cooldown (localAI[1] > 0) short-circuits BEFORE Next(2):
+        // the stream stays identical to a scan with no cell.
+        let mut p_a = player();
+        p_a.inferno = true;
+        p_a.stardust_minion = true;
+        let mut npcs_a = vec![zombie_at(cx + 30.0, cy + 30.0)];
+        let mut pool_a = crate::projectile::ProjectilePool::new();
+        let cell = pool_a
+            .spawn_with_data_ai_owned(
+                crate::projectile::STARDUST_CELL, 0, cx - 12.0, cy - 12.0, 0.0, 0.0, 90, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        pool_a.slots_mut()[cell].local_ai[1] = 5.0;
+        let mut texts_a = Vec::new();
+        let mut rng_a = UnifiedRandom::new(seed);
+        inferno_aura_scan(&mut p_a, &mut pool_a, &mut npcs_a, true, &metrics(), &mut rng_a, &mut texts_a, None);
+        assert!(
+            !pool_a
+                .slots()
+                .iter()
+                .any(|s| s.active && s.kind == crate::projectile::STARDUST_CELL_MINION_SHOT),
+            "the cooldown suppresses the shot"
+        );
+        assert_eq!(pool_a.slots()[cell].local_ai[1], 5.0, "the cooldown is untouched");
+        let mut p_b = player();
+        p_b.inferno = true;
+        p_b.stardust_minion = true;
+        let mut npcs_b = vec![zombie_at(cx + 30.0, cy + 30.0)];
+        let mut pool_b = crate::projectile::ProjectilePool::new();
+        let mut texts_b = Vec::new();
+        let mut rng_b = UnifiedRandom::new(seed);
+        inferno_aura_scan(&mut p_b, &mut pool_b, &mut npcs_b, true, &metrics(), &mut rng_b, &mut texts_b, None);
+        assert_eq!(rng_a, rng_b, "localAI[1] > 0 skips Next(2) without drawing");
     }
 }
