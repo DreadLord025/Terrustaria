@@ -68,6 +68,9 @@ pub const NAME_LEN: usize = 20;
 /// the handshake set; the entity/tile ids (10 TileBlock, 13 PlayerState,
 /// 21 ItemDrop, 23 NPCInfo, …) land with M6-NET-2/3.
 pub mod id {
+    /// `0 NeverCalled` (`MessageID.cs:7`) — the table's sentinel start id; no
+    /// writer or reader arm ever uses it (AUDIT 18/a18-196, 199, 200).
+    pub const NEVER_CALLED: u8 = 0;
     pub const CONNECT: u8 = 1; // MessageBuffer.cs:184-214 — client→server version string
     pub const DISCONNECT: u8 = 2; // MessageBuffer.cs:215-222 — server→client reason
     pub const PLAYER_ID: u8 = 3; // MessageBuffer.cs:225-283
@@ -97,7 +100,7 @@ pub mod id {
     pub const INITIAL_SPAWN: u8 = 49;
     /// `154 Ping` (`MessageID.cs:322`): the RTT round trip -
     /// `Ping.Update` sends it every 250 ms, the server echoes it straight back
-    /// (`MessageBuffer.cs:4419-4428`). Note the port used NetModule 2 for this
+    /// (`MessageBuffer.cs:4525-4534`). Note the port used NetModule 2 for this
     /// before; module 2 is `NetPingModule`, the *map* ping relay.
     pub const PING: u8 = 154;
     pub const CHEST_OPEN_REQUEST: u8 = 31; // MessageBuffer.cs:1868-1895
@@ -114,7 +117,7 @@ pub mod id {
     pub const ADD_NPC_BUFF: u8 = 53; // MessageBuffer.cs:2565-2575 / NetMessage.cs:1019-1022
     pub const NPC_BUFFS: u8 = 54; // MessageBuffer.cs:2577-2593 / NetMessage.cs:1024-1039
     pub const HIT_SWITCH: u8 = 59; // MessageBuffer.cs:2682-2693 / NetMessage.cs:1063-1066
-    /// `19 ToggleDoorState` (`MessageID.cs:60` — W4-f11 seam 8.2): the
+    /// `19 ToggleDoorState` (`MessageID.cs:47` — W4-f11 seam 8.2): the
     /// wiring arms' door/gate/trapdoor echo (`Wiring.cs:1450`/`:1458`/
     /// `:1465`/`:1480`/`:1485` → `NetMessage.cs:537-542`,
     /// `MessageBuffer.cs:1299-1334`). KEEP-ONE-BY-UNION: g48's
@@ -291,8 +294,9 @@ pub mod id {
     /// `[Old]`), no writer arm; the reader's ignore group
     /// (`MessageBuffer.cs:4483-4490`, with 15/25/26/44/67/93).
     pub const UNUSED_83: u8 = 83;
-    /// `93 SocialHandshake` (W4-g50, S1-I-4): deprecated (`MessageID.cs:200`),
-    /// no writer arm; the reader's ignore group (`MessageBuffer.cs:4483-4490`).
+    /// `93 SocialHandshake` (W4-g50, S1-I-4): `MessageID.cs:200` carries NO
+    /// `[Old]` attribute (it is not marked deprecated), no writer arm; the
+    /// reader's ignore group (`MessageBuffer.cs:4483-4490`).
     /// Alias of `SOCIAL_HANDSHAKE` — one wire id, two port names; the decode
     /// arm returns the canonical `SocialHandshake` variant.
     pub const UNUSED_93: u8 = SOCIAL_HANDSHAKE;
@@ -319,11 +323,13 @@ pub mod id {
     // keep-one dedupe at the g48 merge, d96/d98 both landed them.)
     pub const ITEM_DEAD: u8 = 151; // NetMessage.cs:671-674 / MessageBuffer.cs:1537-1550
     pub const NPC_INFO: u8 = 23; // NetMessage.cs:686-748 / MessageBuffer.cs:1563-1704
-    /// `70 CatchNPC` (S1-P-i36): one `(short)` npc slot — the client's bug
+    /// `70 BugCatching` (`MessageID.cs:153`; the send site is
+    /// `NPC.CatchNPC`, S1-P-i36): one `(short)` npc slot — the client's bug
     /// net caught it (`NPC.cs:79904`); the host converts
     /// (`MessageBuffer.cs:3102-3110`, `NetMessage.cs:1125-1127`).
     pub const CATCH_NPC: u8 = 70;
-    /// `71 ReleaseNPC` (S1-P-i36): `(int)x, (int)y, (short)type, (byte)style`
+    /// `71 BugReleasing` (`MessageID.cs:155`; the send site is
+    /// `NPC.ReleaseNPC`, S1-P-i36): `(int)x, (int)y, (short)type, (byte)style`
     /// — a client released a captured critter (`NPC.cs:80111`); the host
     /// spawns (`MessageBuffer.cs:3112-3117`, `NetMessage.cs:1128-1133`).
     pub const RELEASE_NPC: u8 = 71;
@@ -408,7 +414,7 @@ pub mod id {
     /// unported town-slime kinds.
     pub const MISC_EVENT_VALUES: u8 = 140;
     pub const PROJECTILE_TRACKERS: u8 = 142; // MessageID.cs:298 / NetMessage.cs:1603-1610 / MessageBuffer.cs:4282-4297
-    pub const SYNC_LOADOUT: u8 = 147; // MessageID.cs:308 / NetMessage.cs:1624-1628 / MessageBuffer.cs:4328-4343
+    pub const SYNC_LOADOUT: u8 = 147; // MessageID.cs:308 / NetMessage.cs:1660-1664 / MessageBuffer.cs:4434-4449
     /// `157 TeamChangeFromUI` (`MessageID.cs:328`) — the writer shares 45's
     /// case (`NetMessage.cs:970-974`) so the body is the same `TeamChange`;
     /// the reader adds the team-spawn tail (`MessageBuffer.cs:2355-2363`:
@@ -496,18 +502,18 @@ pub mod id {
     pub const TILE_EDIT: u8 = 17;
     /// `11 TileFrameSection` (`MessageID.cs:29-30`) — marked deprecated and
     /// never sent (`grep SendData(11` = 0 sites), but `GetData` still reads
-    /// it at `netMode == 1` (`MessageBuffer.cs:895-900` →
+    /// it at `netMode == 1` (`MessageBuffer.cs:942-947` →
     /// `WorldGen.SectionTileFrame`, `WorldGen.cs:80343`): four `short`s.
     pub const TILE_FRAME_SECTION: u8 = 11;
     pub const TILE_PICKING: u8 = 125; // MessageID.cs:264 / NetMessage.cs:1509-1514 / MessageBuffer.cs:4023-4042
     /// `158 ExtraSpawnSectionLoaded` (`MessageID.cs:330`) — the team-swap
     /// respawn after the extra spawn section streamed in
-    /// (`NetMessage.cs:1659-1661`; reader `MessageBuffer.cs:4450-4456`
+    /// (`NetMessage.cs:1695-1697`; reader `MessageBuffer.cs:4556-4562`
     /// calls `Spawn(PlayerSpawnContext.TeamSwap)`).
     pub const EXTRA_SPAWN_LOADED: u8 = 158;
     /// `159 RequestSection` (`MessageID.cs:332`) — the client asks for a
-    /// section (`NetMessage.cs:1662-1665` writes `short`s; the reader reads
-    /// `ushort`s, `MessageBuffer.cs:4457-4462` → `SendSection`). The port
+    /// section (`NetMessage.cs:1698-1701` writes `short`s; the reader reads
+    /// `ushort`s, `MessageBuffer.cs:4563-4570` → `SendSection`). The port
     /// streams unrequested (`host_stream_sections`); this is the body for
     /// the on-request path.
     pub const SECTION_REQUEST: u8 = 159;
@@ -558,8 +564,8 @@ pub mod id {
     pub const NPC_DEBUFF_DAMAGE: u8 = 153;
     /// `162 DamageNPCAck` (`MessageID.cs:338`) — NO body: `SendData` has no
     /// case 162, the frame is the bare id; the host fires it at the HEAD of
-    /// the `28` strike arm (`MessageBuffer.cs:1768-1771`) and the client
-    /// pops `NPC.pendingDamages[0]` (`MessageBuffer.cs:1819-1824`,
+    /// the `28` strike arm (`MessageBuffer.cs:1843-1846`) and the client
+    /// pops `NPC.pendingDamages[0]` (`MessageBuffer.cs:1894-1899`,
     /// `NPC.AckDamage`, `NPC.cs:90703-90713`).
     pub const NPC_STRIKE_ACK: u8 = 162;
     // ---- W4-c27: the entity-state ids (apply/relay arms land with them) ----
@@ -794,16 +800,16 @@ pub mod id {
     /// `useSoundPitch`). Client send: `Player.cs:51692`. Both directions.
     pub const ITEM_USE_SOUND: u8 = 152;
     /// `160 ItemPosition` (`MessageID.cs:334`) — writer
-    /// `NetMessage.cs:1666-1672` (`(short)slot + WriteVector2(position)`),
-    /// reader `MessageBuffer.cs:4463-4470` (`netMode != 2` → the position
+    /// `NetMessage.cs:1702-1708` (`(short)slot + WriteVector2(position)`),
+    /// reader `MessageBuffer.cs:4571-4578` (`netMode != 2` → the position
     /// snap). Host send: the section item sweep
     /// (`WorldItem.SyncItemsInSection`, `WorldItem.cs:1864`). S2c-only.
     pub const ITEM_POSITION: u8 = 160;
     /// `161 HostToken` (`MessageID.cs:336`) — writer
-    /// `NetMessage.cs:1673-1675` (`text.ToString()` — a plain string),
-    /// reader `MessageBuffer.cs:4471-4476` (host-only:
+    /// `NetMessage.cs:1709-1711` (`text.ToString()` — a plain string),
+    /// reader `MessageBuffer.cs:4579-4584` (host-only:
     /// `player.host = HostToken non-empty && == text`). Client send: the
-    /// join push when `Netplay.HostToken` is set (`MessageBuffer.cs:275`).
+    /// join push when `Netplay.HostToken` is set (`MessageBuffer.cs:298-301`).
     /// Gate-whitelisted pre-spawn (`:165`). C2s-only.
     pub const HOST_TOKEN: u8 = 161;
     /// `164 PlayerPlatformInfo` (`MessageID.cs:342`) — writer
@@ -817,8 +823,9 @@ pub mod id {
     pub const PLAYER_PLATFORM_INFO: u8 = 164;
     /// `165 CustomServerAck` (`MessageID.cs:344`) — writer
     /// `NetMessage.cs:1712-1713` (`Write7BitEncodedInt(number)`), reader
-    /// `MessageBuffer.cs:4585-4593` (a host relays it, `TrySendData(165)`;
-    /// only the custom-server handshake sends it).
+    /// `MessageBuffer.cs:4585-4593`: only a client (`Main.netMode == 1`)
+    /// relays it back with `TrySendData(165)`; a host reads and drops it.
+    /// Only the custom-server handshake sends it.
     pub const CUSTOM_SERVER_ACK: u8 = 165;
     /// `163 ServerInfo` (`MessageID.cs:340`) — server-only writer
     /// `NetMessage.cs:1715-1757` (the listen port, world name, hostname,
@@ -868,8 +875,8 @@ pub mod id {
     /// bodyless. W4-g51 FINAL.
     pub const REQUEST_QUEST_EFFECT: u8 = 144;
     /// `149 DeadCellsDisplayJarTryPlacing` (`MessageID.cs:312`) — the exact
-    /// 89 body (`NetMessage.cs:1629-1638`, reader
-    /// `MessageBuffer.cs:4344-4360`, host-only
+    /// 89 body (`NetMessage.cs:1665-1674`, reader
+    /// `MessageBuffer.cs:4450-4466`, host-only
     /// `TEDeadCellsDisplayJar.TryPlacing`). Client send:
     /// `TEDeadCellsDisplayJar.cs:150`. C2s-only. W4-g51 FINAL.
     pub const DEAD_CELLS_JAR_TRY_PLACING: u8 = 149;
@@ -1048,7 +1055,7 @@ impl NetText {
             // (`NetworkText.cs:158-166`).
             2 => crate::lang::text_args(&s, &subs),
             // `Mode.Formattable` → `string.Format(_text, subs)`
-            // (`NetworkText.cs:143-151`).
+            // (`NetworkText.cs:140-145`).
             1 => format_mode_text(&s, &subs),
             // `Mode.Literal` and anything unknown: the text as sent.
             _ => s,
@@ -1057,56 +1064,12 @@ impl NetText {
     }
 }
 
-/// `string.Format`'s common case (`NetworkText.cs:145`): `{0}`..`{n}` are
-/// replaced by the substitutions, `{{`/`}}` unescape, an out-of-range or
-/// non-numeric placeholder is kept verbatim.
+/// `Mode.Formattable` → `string.Format(_text, _substitutions)`
+/// (`Localization/NetworkText.cs:140-145`): the shared `string.Format` clone
+/// (`tr_core::localization::format_net`) — `{index[,alignment][:spec]}`
+/// placeholders and the `{{`/`}}` escapes (AUDIT 18/a18-202).
 fn format_mode_text(template: &str, subs: &[String]) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut chars = template.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '}' {
-            // A `}}` escape; a lone `}` stays.
-            if chars.peek() == Some(&'}') {
-                chars.next();
-            }
-            out.push('}');
-            continue;
-        }
-        if c != '{' {
-            out.push(c);
-            continue;
-        }
-        if chars.peek() == Some(&'{') {
-            chars.next();
-            out.push('{');
-            continue;
-        }
-        let mut idx = String::new();
-        let mut closed = false;
-        for c2 in chars.by_ref() {
-            if c2 == '}' {
-                closed = true;
-                break;
-            }
-            idx.push(c2);
-        }
-        match idx
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| subs.get(i))
-            .filter(|_| closed)
-        {
-            Some(v) => out.push_str(v),
-            None => {
-                out.push('{');
-                out.push_str(&idx);
-                if closed {
-                    out.push('}');
-                }
-            }
-        }
-    }
-    out
+    tr_core::localization::format_net(template, subs)
 }
 
 /// `132 PlayLegacySound`'s `NetSoundInfo` (`NetMessage.cs:21-52`): the
@@ -1373,16 +1336,24 @@ impl<'a> NetReader<'a> {
     pub fn rest(&mut self) -> Option<&'a [u8]> {
         self.take(self.remaining())
     }
+    /// `Utils.Read7BitEncodedInt` (`Utils.cs:1453-1472`): four 7-bit groups,
+    /// then a fifth byte that must be `<= 15` (`if (b > 15) throw
+    /// FormatException("Bad 7bit encoded int")`) — otherwise the int is
+    /// malformed (`None`). AUDIT 18/a18-203.
     fn read_u7(&mut self) -> Option<u32> {
         let mut v: u32 = 0;
-        for shift in 0..5 {
+        for shift in 0..4 {
             let b = self.u8()?;
             v |= ((b & 0x7F) as u32) << (shift * 7);
             if b & 0x80 == 0 {
                 return Some(v);
             }
         }
-        None
+        let b = self.u8()?;
+        if b > 15 {
+            return None;
+        }
+        Some(v | ((b as u32) << 28))
     }
 }
 
@@ -1429,28 +1400,29 @@ fn write_frame(w: &mut impl Write, frame: &[u8]) -> std::io::Result<()> {
 }
 
 /// Reads one framed packet and strips the length header, so the returned
-/// payload starts at the id byte. `len < 3` is a *skipped* frame, not a
-/// connection error: the C# `CheckBytes` throws inside its own try
-/// (`NetMessage.cs:2619`, the `Invalid packet` throw at `:2664-2666`), the
-/// catch only logs (`Invariant.Assert(false)`, `:2688-2693`) and the buffer
-/// resets (`num2 = 0; num = 0;`, `:2694-2701`) — the connection keeps
-/// running. This returns `Ok(None)` for such a frame and `Err` only for a
-/// real I/O failure (AUDIT a14-n02-3).
-fn read_frame(r: &mut impl Read) -> std::io::Result<Option<Vec<u8>>> {
+/// payload starts at the id byte. A `len < 3` header is a corrupted stream:
+/// the C# `CheckBytes` throws `Invalid packet. Message size too small`
+/// inside its try (`NetMessage.cs:2664-2667`), the catch logs
+/// (`Invariant.Assert(false)`, `:2688-2693`) and resets the whole buffer
+/// (`num2 = 0; num = 0;` → `totalData = 0`, `:2694-2701`) — the frame cannot
+/// be resynchronised two bytes later, so this returns an `InvalidData` I/O
+/// error and the reader thread drops the connection instead of parsing the
+/// remaining bytes as fresh headers (AUDIT 18/a18-268).
+fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     let mut len = [0u8; 2];
     r.read_exact(&mut len)?;
     let len = u16::from_le_bytes(len) as usize;
     if len < MIN_PACKET {
-        // The two length bytes are already consumed; a sub-3 frame has no
-        // body, so the next read starts at a fresh header (the C# buffer
-        // reset).
-        return Ok(None);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid packet. Message size too small",
+        ));
     }
     // The length covers the whole packet (the two length bytes included), so
     // only `len - 2` more bytes follow on the wire.
     let mut buf = vec![0u8; len - 2];
     r.read_exact(&mut buf)?;
-    Ok(Some(buf))
+    Ok(buf)
 }
 
 // ===========================================================================
@@ -1723,8 +1695,12 @@ pub struct PlayerNet {
 impl Default for PlayerNet {
     /// The field defaults the C# player ctor carries for the synced subset
     /// (`Player.cs:1562`'s `stealth = 1f`, `:3008`'s -1 attack target, the
-    /// ctor's `statLife = statLifeMax = 100`, `statManaMax = 20` and
-    /// `direction = 1`); everything else stays zeroed (AUDIT a14-n04-2).
+    /// ctor's `statLife = statLifeMax = 100`, `statManaMax = 20`,
+    /// `direction = 1`, and `SpawnX = SpawnY = -1` at `Player.cs:2460-2462`);
+    /// everything else stays zeroed (AUDIT a14-n04-2). AUDIT 18/a18-201:
+    /// spawn_x/spawn_y are -1, not 0, so an unset spawn fails the
+    /// `spawn_x >= 0 && spawn_y >= 0` guard in netglue instead of snapping
+    /// the peer to tile (0, 0).
     fn default() -> Self {
         Self {
             id: 0,
@@ -1751,8 +1727,8 @@ impl Default for PlayerNet {
             pet_small: false,
             hostile: false,
             team: 0,
-            spawn_x: 0,
-            spawn_y: 0,
+            spawn_x: -1,
+            spawn_y: -1,
             respawn_timer: 0,
             deaths_pve: 0,
             deaths_pvp: 0,
@@ -1816,15 +1792,17 @@ impl PlayerNet {
 
     /// `Player.hasPaladinShield` for a remote peer, derived from its synced
     /// inventory: a worn Paladin's/Frozen/Hero shield (938/3997/3998,
-    /// `ApplyEquipFunctional` `Player.cs:15348-15353`) in a functional slot
+    /// `ApplyEquipFunctional` `Player.cs:15449-15454`) in a functional slot
     /// (3..10, the `UpdateEquips` loop `:12946-12952`) while above 25% life.
-    /// Two documented deviations: the C# gates on `statLifeMax2`
-    /// (`Player.cs:15351` — the equipment-boosted max), but only
-    /// `statLifeMax` is synced (`16 PlayerLife`), so `max_hp` is the closest
-    /// available value; and the C# calls `IsItemSlotUnlockedAndUsable(m)`
-    /// before each functional slot, which the port cannot model from the
-    /// synced inventory. The port also does not simulate remote equips, so
-    /// the flag is re-derived from the `5 PlayerInventory` copies.
+    /// Accepted deviation (AUDIT 18/a18-218): the C# gate is
+    /// `if ((float)statLife > (float)statLifeMax2 * 0.25f)` (`Player.cs:15452`),
+    /// where `statLifeMax2` includes equipment/buff bonuses, but only
+    /// `statLifeMax` is synced (`16 PlayerLife`, `NetMessage.cs:525-529`,
+    /// `MessageBuffer.cs:1157-1162`), so `max_hp` is the closest available
+    /// value. The C# also calls `IsItemSlotUnlockedAndUsable(m)` before each
+    /// functional slot, which the port cannot model from the synced
+    /// inventory. The port does not simulate remote equips, so the flag is
+    /// re-derived from the `5 PlayerInventory` copies.
     pub fn paladin_shield(&self) -> bool {
         if !(self.hp as f32 > self.max_hp as f32 * 0.25) {
             return false;
@@ -1847,7 +1825,10 @@ impl PlayerNet {
 /// `max_hp` (4) + `team` (4) + `dead` (1) = 22 port-only bytes are the
 /// two-client extension — the C# derives them from each peer's local
 /// simulation, which the port does not run for remote players (deviation in
-/// `docs/ANALYSIS.md`).
+/// `docs/ANALYSIS.md`). A vanilla 1.4.6.2 `13` ends at the camera tail
+/// (`NetMessage.cs:511-514`, `MessageBuffer.cs:1103-1111`); the extension
+/// is therefore optional on read and defaults when absent (AUDIT
+/// 18/a18-013).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerState {
     pub player_id: u8,
@@ -1964,13 +1945,24 @@ impl PlayerState {
         } else {
             (0.0, 0.0)
         };
-        let on_ground = r.bool()?;
-        let leg_frame = r.u32()?;
-        let body_frame = r.u32()?;
-        let hp = r.i32()?;
-        let max_hp = r.i32()?;
-        let team = r.i32()?;
-        let dead = r.bool()?;
+        // The 22-byte render extension is port-only: a vanilla 1.4.6.2 `13`
+        // ends at the camera tail (`NetMessage.cs:511-514`,
+        // `MessageBuffer.cs:1103-1111`), so an absent tail defaults the
+        // fields instead of dropping the packet (AUDIT 18/a18-013). A
+        // partial tail fails the reads below and drops the frame.
+        let (on_ground, leg_frame, body_frame, hp, max_hp, team, dead) = if r.remaining() == 0 {
+            (false, 0, 0, 0, 0, 0, false)
+        } else {
+            (
+                r.bool()?,
+                r.u32()?,
+                r.u32()?,
+                r.i32()?,
+                r.i32()?,
+                r.i32()?,
+                r.bool()?,
+            )
+        };
         Some(Self {
             player_id,
             flags_a,
@@ -3589,8 +3581,10 @@ pub struct PlayerHurtV2 {
     pub reason: PlayerDeathReason,
     pub damage: i16,
     /// The wire value is `hitDirection + 1` (`NetMessage.cs:1443`); -1 rides
-    /// as 0, +1 as 2. Stored un-offset like `NpcStrike.hit_direction`.
-    pub hit_direction: i8,
+    /// as 0, +1 as 2. The reader is `int num38 = reader.ReadByte() - 1`
+    /// (`MessageBuffer.cs:3976`) — a full-width int (-1..=254), not an `i8`
+    /// wrap, so a byte >= 129 keeps its value (200 → 199). AUDIT 18/a18-206.
+    pub hit_direction: i16,
     pub crit: bool,
     pub pvp: bool,
     /// The `dodgeable` argument of `SendPlayerHurt` (bit 2; `true` by
@@ -3620,7 +3614,7 @@ impl PlayerHurtV2 {
         let player_id = r.u8()?;
         let reason = PlayerDeathReason::read_from(r)?;
         let damage = r.i16()?;
-        let hit_direction = (r.u8()? as i8).wrapping_sub(1);
+        let hit_direction = (r.u8()? as i16) - 1;
         let b = r.bitsbyte()?;
         let cooldown_counter = r.i8()?;
         Some(Self {
@@ -3649,8 +3643,10 @@ pub struct PlayerDeathV2 {
     pub reason: PlayerDeathReason,
     pub damage: i16,
     /// The wire value is `hitDirection + 1` (`NetMessage.cs:1451`); -1 rides
-    /// as 0, +1 as 2. Stored un-offset like `PlayerHurtV2.hit_direction`.
-    pub hit_direction: i8,
+    /// as 0, +1 as 2. The reader is `int num29 = reader.ReadByte() - 1`
+    /// (`MessageBuffer.cs:3999`) — a full-width int (-1..=254), not an `i8`
+    /// wrap (AUDIT 18/a18-206).
+    pub hit_direction: i16,
     pub pvp: bool,
 }
 
@@ -3669,7 +3665,7 @@ impl PlayerDeathV2 {
         let player_id = r.u8()?;
         let reason = PlayerDeathReason::read_from(r)?;
         let damage = r.i16()?;
-        let hit_direction = (r.u8()? as i8).wrapping_sub(1);
+        let hit_direction = (r.u8()? as i16) - 1;
         let b = r.bitsbyte()?;
         Some(Self {
             player_id,
@@ -4293,14 +4289,15 @@ pub enum C2s {
     /// `28 NPCStrike` — this client's hit on an NPC (`NPC.StrikeNPC`'s
     /// `fromNet: false` send, `NPC.cs:81218`).
     NpcStrike(NpcStrike),
-    /// `70 CatchNPC` — this client's bug net caught the NPC in the host's
-    /// slot (`NPC.CatchNPC`'s `netMode == 1` arm, `NPC.cs:79901-79905`).
+    /// `70 BugCatching` (`MessageID.cs:153`) — this client's bug net caught
+    /// the NPC in the host's slot (`NPC.CatchNPC`'s `netMode == 1` arm,
+    /// `NPC.cs:79901-79905`).
     CatchNpc {
         npc: i16,
     },
-    /// `71 ReleaseNPC` — this client released a captured critter at the
-    /// world point (`NPC.ReleaseNPC`'s `netMode == 1` arm,
-    /// `NPC.cs:80109-80112`).
+    /// `71 BugReleasing` (`MessageID.cs:155`) — this client released a
+    /// captured critter at the world point (`NPC.ReleaseNPC`'s
+    /// `netMode == 1` arm, `NPC.cs:80109-80112`).
     ReleaseNpc {
         x: i32,
         y: i32,
@@ -4945,8 +4942,8 @@ pub enum S2c {
     /// `83 Unused83` — deprecated (`MessageID.cs:179-180`), no body; the
     /// reader's ignore group (`MessageBuffer.cs:4483-4490`; W4-g50).
     Unused83,
-    /// `93 SocialHandshake` — deprecated (`MessageID.cs:200`), no body; the
-    /// reader's ignore group (`MessageBuffer.cs:4483-4490`; W4-g50).
+    /// `93 SocialHandshake` — no `[Old]` attribute (`MessageID.cs:200`), no
+    /// body; the reader's ignore group (`MessageBuffer.cs:4483-4490`; W4-g50).
     Unused93,
     /// `85 QuickStackChests` — the host's blocked-chest list answer
     /// (`QuickStacking.WriteBlockedChestList`, `QuickStacking.cs:323-330`;
@@ -9143,34 +9140,44 @@ pub enum ClientEvent {
 /// `KickClient`'s pre-written full buffer, `:193-215`), plus a `closed` flag
 /// that releases the socket with no packet at all (`Outbox::close`).
 struct Outbox {
-    queue: Mutex<VecDeque<(Vec<u8>, bool)>>,
+    queue: Mutex<OutboxState>,
     cv: Condvar,
+}
+
+/// One peer's outbox state under a single lock: the frame queue plus the
+/// `closed` flag. Keeping both under the same mutex closes the lost-wakeup
+/// window between `pop`'s empty check and its `Condvar::wait` (AUDIT
+/// 18/a18-014).
+struct OutboxState {
+    frames: VecDeque<(Vec<u8>, bool)>,
     /// Set by [`Outbox::close`]; the writer shuts the socket down as soon as
     /// the queue drains (AUDIT a14-n18-1).
-    closed: Mutex<bool>,
+    closed: bool,
 }
 
 impl Outbox {
     fn new() -> Self {
         Self {
-            queue: Mutex::new(VecDeque::new()),
+            queue: Mutex::new(OutboxState {
+                frames: VecDeque::new(),
+                closed: false,
+            }),
             cv: Condvar::new(),
-            closed: Mutex::new(false),
         }
     }
     fn push(&self, frame: Vec<u8>, close: bool) {
         if let Ok(mut q) = self.queue.lock() {
-            q.push_back((frame, close));
+            q.frames.push_back((frame, close));
         }
         self.cv.notify_one();
     }
     fn pop(&self) -> Option<(Vec<u8>, bool)> {
         let mut q = self.queue.lock().expect("net outbox lock");
         loop {
-            if let Some(f) = q.pop_front() {
+            if let Some(f) = q.frames.pop_front() {
                 return Some(f);
             }
-            if *self.closed.lock().expect("net outbox close lock") {
+            if q.closed {
                 return None;
             }
             q = self.cv.wait(q).expect("net outbox lock");
@@ -9180,11 +9187,13 @@ impl Outbox {
     /// the socket down and exits — the C# `Socket.Close()`
     /// (`Netplay.cs:798-805`, `RemoteClient.cs:255-264`). AUDIT a14-n18-1: a
     /// peer-initiated close used to leave the writer thread and its fd alive
-    /// forever.
+    /// forever. AUDIT 18/a18-014: the flag is set under the queue's own mutex
+    /// and `notify_all` follows, so a `pop` between its empty check and
+    /// `Condvar::wait` cannot miss the wakeup.
     fn close(&self) {
-        if let Ok(mut c) = self.closed.lock() {
-            *c = true;
-        }
+        let mut q = self.queue.lock().expect("net outbox lock");
+        q.closed = true;
+        drop(q);
         self.cv.notify_all();
     }
 }
@@ -9396,14 +9405,10 @@ impl Server {
                 thread::spawn(move || {
                     loop {
                         let frame = match read_frame(&mut reader) {
-                            Ok(Some(f)) => f,
-                            // A sub-3-byte frame: the C# `CheckBytes` only
-                            // resets its buffer and keeps the connection
-                            // (`NetMessage.cs:2664-2701`), AUDIT a14-n02-3.
-                            Ok(None) => {
-                                log::warn!("net: skipped a sub-3-byte frame from slot {id}");
-                                continue;
-                            }
+                            Ok(f) => f,
+                            // A sub-3 length is a corrupted stream: the C#
+                            // `CheckBytes` resets the whole buffer
+                            // (`NetMessage.cs:2664-2701`), AUDIT 18/a18-268.
                             Err(_) => break,
                         };
                         slots
@@ -10054,14 +10059,10 @@ impl Client {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || loop {
             let frame = match read_frame(&mut reader) {
-                Ok(Some(f)) => f,
-                // A sub-3-byte frame: the C# `CheckBytes` logs and resets its
-                // buffer, keeping the connection (`NetMessage.cs:2664-2701`),
-                // AUDIT a14-n02-3.
-                Ok(None) => {
-                    log::warn!("net: skipped a sub-3-byte frame from host");
-                    continue;
-                }
+                Ok(f) => f,
+                // A sub-3 length is a corrupted stream: the C# `CheckBytes`
+                // resets the whole buffer (`NetMessage.cs:2664-2701`),
+                // AUDIT 18/a18-268.
                 Err(_) => {
                     let _ = tx.send(ClientEvent::Closed);
                     break;
@@ -10114,10 +10115,15 @@ mod tests {
     use super::*;
 
     /// W4-d70 DOC-SWEEP — `PlayerNet::paladin_shield`: the shield flag
-    /// re-derives from the synced armour block (`Player.cs:15348-15353`'s
-    /// 938/3997/3998 + quarter-life gate, the `UpdateEquips` 3..10 loop).
+    /// re-derives from the synced armour block (`Player.cs:15449-15454`:
+    /// `if (currentItem.type == 938 || currentItem.type == 3997 ||
+    /// currentItem.type == 3998) { noKnockback = true; if ((float)statLife >
+    /// (float)statLifeMax2 * 0.25f) { hasPaladinShield = true; ... } }`, the
+    /// `UpdateEquips` 3..10 loop). Accepted approximation (AUDIT
+    /// 18/a18-218): the port only has the synced `statLifeMax` (`16
+    /// PlayerLife`), so `max_hp` stands in for `statLifeMax2`.
     #[test]
-    fn the_paladin_shield_derives_from_the_synced_armour() {
+    fn the_paladin_shield_approximates_stat_life_max_2_with_synced_max_hp() {
         let mut p = PlayerNet {
             hp: 200,
             max_hp: 400,
@@ -10148,7 +10154,8 @@ mod tests {
             },
         );
         assert!(p.paladin_shield());
-        // At exactly 25% life the strict > refuses (Player.cs:15351).
+        // At exactly 25% life the strict > refuses
+        // (`(float)statLife > (float)statLifeMax2 * 0.25f`, Player.cs:15452).
         p.hp = 100;
         assert!(!p.paladin_shield(), "hp == max/4 is not above it");
         // A non-functional armour slot (head, slot 0) does not grant.
@@ -10165,6 +10172,15 @@ mod tests {
             },
         );
         assert!(!p.paladin_shield(), "the head slot is not functional");
+    }
+
+    /// `Player.SpawnX`/`SpawnY` default to -1 (`Player.cs:2460-2462`), so an
+    /// unset peer spawn fails `spawn_x >= 0 && spawn_y >= 0` in netglue
+    /// instead of snapping to tile (0, 0) (AUDIT 18/a18-201).
+    #[test]
+    fn player_net_default_spawn_is_unset() {
+        let p = PlayerNet::default();
+        assert_eq!((p.spawn_x, p.spawn_y), (-1, -1));
     }
 
     /// W4-d70 DOC-SWEEP — the `13` extension's team/dead fields round-trip.
@@ -11352,13 +11368,74 @@ mod tests {
         }
     }
 
-    /// AUDIT a14-n02-3: a sub-3-byte frame is skipped (`Ok(None)`), not a
-    /// connection error — the C# `CheckBytes` only logs and resets its buffer
-    /// (`NetMessage.cs:2664-2701`).
+    /// `CheckBytes` rejects a sub-3 length: it throws `Invalid packet. Message
+    /// size too small` (`NetMessage.cs:2664-2667`), the catch resets
+    /// `num2 = 0; num = 0` (`:2688-2693`) and `totalData` becomes 0
+    /// (`:2694-2701`) — the whole buffered stream is discarded (AUDIT
+    /// 18/a18-268).
     #[test]
-    fn short_packet_is_skipped_not_fatal() {
+    fn short_packet_is_rejected_as_a_framing_error() {
         let mut cursor = std::io::Cursor::new(2u16.to_le_bytes());
-        assert_eq!(read_frame(&mut cursor).expect("io ok"), None);
+        let err = read_frame(&mut cursor).expect_err("a sub-3 length is a framing error");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    /// `Utils.Read7BitEncodedInt` (`Utils.cs:1453-1472`): after four 7-bit
+    /// bytes the fifth must be `<= 15` (`if (b > 15) throw FormatException`);
+    /// the old reader shifted `b & 0x7F` and silently dropped the top bits
+    /// (AUDIT 18/a18-203).
+    #[test]
+    fn read_u7_rejects_a_fifth_byte_above_15() {
+        let max_bytes = [0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+        let mut max = NetReader::new(&max_bytes);
+        assert_eq!(max.u7(), Some(u32::MAX));
+        let too_big_bytes = [0x80, 0x80, 0x80, 0x80, 0x10];
+        let mut too_big = NetReader::new(&too_big_bytes);
+        assert_eq!(too_big.u7(), None, "16 > 15 is a malformed 7-bit int");
+        let high_bit_bytes = [0x80, 0x80, 0x80, 0x80, 0x80];
+        let mut high_bit = NetReader::new(&high_bit_bytes);
+        assert_eq!(high_bit.u7(), None);
+        let small_bytes = [0xE5, 0x8E, 0x26];
+        let mut small = NetReader::new(&small_bytes);
+        assert_eq!(small.u7(), Some(624_485));
+    }
+
+    /// `Mode.Formattable` uses the shared `string.Format` clone
+    /// (`Localization/NetworkText.cs:140-145`): alignment `{0,5}` and numeric
+    /// specs `{0:N0}` (AUDIT 18/a18-202).
+    #[test]
+    fn formattable_network_text_handles_alignment_and_specs() {
+        let subs = vec!["42".to_string(), "1234".to_string()];
+        assert_eq!(format_mode_text("[{0,5}] {1:N0}", &subs), "[   42] 1,234");
+        assert_eq!(format_mode_text("{{0}} {9}", &subs), "{0} {9}");
+    }
+
+    /// `Outbox::close` sets the closed flag under the queue's own mutex and
+    /// notifies, so a writer parked in `pop` wakes instead of sleeping forever
+    /// (AUDIT 18/a18-014; the C# closes the socket synchronously,
+    /// `RemoteClient.cs:255-264`).
+    #[test]
+    fn outbox_close_wakes_the_writer_and_drains_first() {
+        let out = Outbox::new();
+        out.push(vec![1, 2, 3], false);
+        out.close();
+        assert_eq!(out.pop(), Some((vec![1, 2, 3], false)));
+        assert_eq!(out.pop(), None);
+
+        let out = Arc::new(Outbox::new());
+        let waiter = out.clone();
+        let (tx, rx) = mpsc::channel();
+        let h = thread::spawn(move || {
+            let _ = tx.send(waiter.pop());
+        });
+        thread::sleep(Duration::from_millis(10));
+        out.close();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2))
+                .expect("close wakes the blocked writer"),
+            None
+        );
+        h.join().expect("waiter thread");
     }
 
     /// AUDIT a14-n01-3: `GetData` drops every frame whose id reaches
@@ -11372,6 +11449,7 @@ mod tests {
         assert_eq!(id::TILE_EDIT, 17);
         assert_eq!(id::ITEM_DEAD, 151);
         assert_eq!(id::MESSAGE_ID_COUNT, 166);
+        assert_eq!(id::NEVER_CALLED, 0, "MessageID.NeverCalled (MessageID.cs:7)");
         assert_eq!(
             S2c::Joined {
                 id: 3,
@@ -14126,8 +14204,8 @@ mod tests {
         sock.set_read_timeout(Some(std::time::Duration::from_millis(150)))
             .unwrap();
         let mut ids = Vec::new();
-        // A timeout is an `Err`; a skipped short frame is `Ok(None)`.
-        while let Ok(Some(f)) = read_frame(sock) {
+        // A timeout is an `Err`; a malformed length is an `Err` too.
+        while let Ok(f) = read_frame(sock) {
             ids.push(f[0]);
         }
         ids
@@ -15453,6 +15531,44 @@ mod tests {
         }
     }
 
+    /// A vanilla 1.4.6.2 `13 PlayerControls` ends at the camera tail
+    /// (`NetMessage.cs:511-514`, reader `MessageBuffer.cs:1103-1111`): the
+    /// port's 22-byte render extension is absent and must default the
+    /// extension fields instead of dropping the packet (AUDIT 18/a18-013).
+    #[test]
+    fn player_state_decodes_a_vanilla_csharp_13_body() {
+        let mut body = vec![3, 0, 0, 0, 0, 2];
+        body.extend_from_slice(&64.0f32.to_le_bytes());
+        body.extend_from_slice(&96.0f32.to_le_bytes());
+        let ps = match C2s::decode(13, &mut NetReader::new(&body)).expect("vanilla 13 decodes") {
+            C2s::PlayerState(ps) => ps,
+            other => panic!("expected 13, got {:?}", other.msg_id()),
+        };
+        assert_eq!((ps.player_id, ps.selected_item), (3, 2));
+        assert_eq!((ps.x, ps.y), (64.0, 96.0));
+        assert!(!ps.on_ground);
+        assert_eq!((ps.leg_frame, ps.body_frame), (0, 0));
+        assert_eq!((ps.hp, ps.max_hp, ps.team, ps.dead), (0, 0, 0, false));
+
+        // With the camera Vector2 (flags_d bit 5) but still no extension.
+        let mut body2 = vec![3, 0, 0, 0, 0b0010_0000, 2];
+        for v in [64.0f32, 96.0, 50.0, 60.0] {
+            body2.extend_from_slice(&v.to_le_bytes());
+        }
+        match S2c::decode(13, &mut NetReader::new(&body2)).expect("camera tail decodes") {
+            S2c::PlayerState(ps) => {
+                assert_eq!(ps.camera_target, (50.0, 60.0));
+                assert_eq!((ps.hp, ps.max_hp, ps.team, ps.dead), (0, 0, 0, false));
+            }
+            other => panic!("expected 13, got {:?}", other.msg_id()),
+        }
+
+        // A partial extension tail is a truncated body and drops the frame.
+        let mut body3 = body.clone();
+        body3.push(1);
+        assert!(C2s::decode(13, &mut NetReader::new(&body3)).is_none());
+    }
+
     /// `4 SyncPlayer`'s difficulty bits (`NetMessage.cs:166-179`): 1 → bit 0,
     /// 2 → bit 1, 3 → bit **3**; bit 2 is `extraAccessory`. The reader maps
     /// them back the same way (`MessageBuffer.cs:323-341`).
@@ -16673,6 +16789,35 @@ mod tests {
         assert_eq!(&f[3..], &body);
         match S2c::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode") {
             S2c::PlayerDeathV2(back) => assert_eq!(back, d),
+            other => panic!("expected 118, got {:?}", other.msg_id()),
+        }
+    }
+
+    /// The `117`/`118` direction byte is `ReadByte() - 1` as an `int` in the
+    /// C# (`MessageBuffer.cs:3976` for 117, `:3999` for 118): a byte >= 129
+    /// keeps its value (200 → 199), unlike an `i8` wrap (-57) (AUDIT
+    /// 18/a18-206).
+    #[test]
+    fn player_hurt_and_death_v2_decode_direction_as_csharp_int() {
+        let mut body = vec![1, 0];
+        body.extend_from_slice(&5i16.to_le_bytes());
+        body.push(200); // direction byte
+        body.push(0); // bits
+        body.push(0); // cooldown sbyte
+        match C2s::decode(117, &mut NetReader::new(&body)).expect("117") {
+            C2s::PlayerHurtV2(h) => {
+                assert_eq!(h.hit_direction, 199, "200 - 1 = 199");
+                // Re-encode: player + reason flag + damage + dir at body[4].
+                assert_eq!(C2s::PlayerHurtV2(h).encode()[3 + 4], 200);
+            }
+            other => panic!("expected 117, got {:?}", other.msg_id()),
+        }
+        let mut body = vec![2, 0];
+        body.extend_from_slice(&7i16.to_le_bytes());
+        body.push(200);
+        body.push(0);
+        match S2c::decode(118, &mut NetReader::new(&body)).expect("118") {
+            S2c::PlayerDeathV2(d) => assert_eq!(d.hit_direction, 199),
             other => panic!("expected 118, got {:?}", other.msg_id()),
         }
     }
