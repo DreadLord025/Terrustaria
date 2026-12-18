@@ -451,13 +451,16 @@ mod tests {
     #[test]
     fn s1_e_7f_hunger_tail_expires_332_into_333_with_emote_147() {
         // The missing PER-TICK call site: a 332 at time 2 expires on its
-        // own (no drink involved) — 333 granted at 18000, emote 147.
+        // own (no drink involved) — AddBuff(333, 18000) lands in slot 0 (the
+        // fed cleanup compacts the 332 away), then `:12198` zeroes the
+        // ORIGINAL loop index 0, so the new 333 keeps its type with time 0
+        // (F205 c1491, `Player.cs:12192-12199`); emote 147.
         let mut slots = BuffSlots::default();
         slots.add_buff(332, 2);
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, false, false);
-        let i = slots.find_buff_index(333).expect("the expiry ladder runs");
-        assert_eq!(slots.buff_time[i], 18_000, ":12192");
+        assert_eq!(slots.buff_type[0], 333, ":12192");
+        assert_eq!(slots.buff_time[0], 0, ":12198");
         assert!(slots.find_buff_index(332).is_none(), "the fed cleanup took it");
         assert_eq!(e.emotes, vec![147], ":12194");
         assert_eq!(e.hungry_sounds, 0, "the sound is the 333 expiry only");
@@ -465,12 +468,15 @@ mod tests {
 
     #[test]
     fn s1_e_7f_hunger_tail_expires_333_into_334_with_emote_148_and_sound() {
+        // F205 c1491: `AddBuff(334, 5)` lands in slot 0 (the fed cleanup
+        // compacts the 333 away), then `:12218` zeroes the ORIGINAL loop
+        // index 0 — the new 334 keeps its type with buff_time 0.
         let mut slots = BuffSlots::default();
         slots.add_buff(333, 2);
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, false, false);
-        let i = slots.find_buff_index(334).expect("333 → 334");
-        assert_eq!(slots.buff_time[i], 5, ":12207/:12211 both arms 5");
+        assert_eq!(slots.buff_type[0], 334, "333 → 334");
+        assert_eq!(slots.buff_time[0], 0, ":12218");
         assert_eq!(e.emotes, vec![148], ":12213");
         assert_eq!(e.hungry_sounds, 1, ":12214 SoundID.Hungry");
     }

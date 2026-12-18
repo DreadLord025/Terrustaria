@@ -1564,9 +1564,12 @@ mod tests {
             assert!(set_defaults_no_enchantment_visuals(k), "kind {k}");
         }
         assert!(!set_defaults_no_enchantment_visuals(604));
-        for k in [12u16, 346, 658, 1078, 1091, 1092] {
+        for k in [346u16, 658, 1078, 1091, 1092] {
             assert!(set_defaults_hostile(k), "kind {k}");
         }
+        // F455 c1855: kind 12 is hostile only under `Main.remixWorld`
+        // (`Projectile.cs:944-947`), so the kind-only predicate is false.
+        assert!(!set_defaults_hostile(12));
         assert!(!set_defaults_hostile(604));
         assert!(!set_defaults_hostile(342));
     }

@@ -22,7 +22,7 @@
 //!   `velocity.Y += 0.2f` EVERY tick, the alpha/scale pulse on `localAI[0]`.
 //! * **350 Missile** (`:55130-55163`) — aiStyle 1, `flag3` FALSE
 //!   (`:55987`): `alpha -= 100` clamp 0, the `ai[1]` latch (`:55158-55162`,
-//!   `SoundID.Item42` skipped). The two dust rolls (`:55141-55156`, the
+//!   queues `SoundID.Item42` (2, 42); `SoundID.cs:498`). The two dust rolls (`:55141-55156`, the
 //!   `Next(3)`/`Next(10)`/`Next(4)`/`Next(5)` draws) are SKIPPED — the
 //!   FLAMING_WOOD 325 precedent (`projectile_ai001_a.rs`, the identical
 //!   `:55175-55189` arm); they ride the `UpdateProjectiles` stream, not
@@ -288,7 +288,8 @@ fn missile(
             rng, dust, dust_ctx, world,
         );
     }
-    // `:55158-55162` — the `ai[1]` latch (`SoundID.Item42` skipped).
+    // `:55158-55162` — the `ai[1]` latch + SoundID.Item42 play (legacy id-2
+    // style 42, `SoundID.cs:498`).
     if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
         p.wants_sound = Some((2, 42, p.pos.x, p.pos.y, 0.0, 1.0));

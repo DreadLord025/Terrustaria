@@ -448,7 +448,8 @@ pub(crate) fn step(
     // light (`:55171`, skipped), the two dust rolls at alpha == 0
     // (`Main.rand.Next(3)` / `Next(4)` + their inner `Next(10)`/`Next(5)`
     // draws, `:55175-55189`, SKIPPED — zero RNG in the aiStyle-1 pool),
-    // the ai[1] sound latch (Item42 skipped).
+    // the ai[1] sound latch (Item42 is played by slice A — F519 c1881;
+    // this slice-B step is kind-disjoint for 325).
     if p.kind == FLAMING_WOOD {
         p.alpha -= 100;
         if p.alpha < 0 {
@@ -456,7 +457,8 @@ pub(crate) fn step(
         }
         if p.ai[1] == 0.0 {
             p.ai[1] = 1.0;
-            // SoundID.Item42 (`:55194`) — skipped.
+            // SoundID.Item42 (`:55194`, legacy id-2 style 42, SoundID.cs:498)
+            // is queued by the live slice-A arm (projectile_ai001_a.rs).
         }
     }
     // `:55209-55330` — the ai[1] == 0 sound-latch else-if chain. The

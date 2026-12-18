@@ -11824,6 +11824,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     if let Some((dx, dy)) = n.pending_dummy_deactivate.take() {
                         tr_core::tile_entities::set_dummy_npc(world, dx, dy, -1);
                     }
+                    // F506 c0977 — the For The Worthy Golem torch sweep
+                    // (`NPC.cs:19619-19636` body, `:19444-19461` fist dash):
+                    // the AI queued the matched active torch cells; clear
+                    // them here with the mutable world.
+                    if !n.wants_torch_clear.is_empty() {
+                        for (tx, ty) in n.wants_torch_clear.drain(..) {
+                            if let Some(t) = world.tile_mut(tx, ty) {
+                                if t.active()
+                                    && tr_core::tiledata::SET_TORCHES.has(t.kind)
+                                {
+                                    t.flags &= !tr_core::tile::FLAG_ACTIVE;
+                                }
+                            }
+                        }
+                    }
                     // S1-D-3 W-1 — the WoF statics write-back, right after
                     // the wall's own update (the C# mutates the statics
                     // inside the arm, `NPC.cs:25815`/`:25758-25842`, so
@@ -26367,10 +26382,16 @@ mod crystal_summon_tests {
             }
         }
         w.compute_column_surface();
-        // The stand at tile (150, 119) with a centered frame.
-        let i = w.index(150, 119);
-        w.tiles[i].kind = 466;
-        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // The stand column at tiles (150, 119..122), frames 0/18/36/54: the
+        // bottom row (150, 122, frameY 54) is what `SummonCrystalDirect`
+        // re-reads (F357 c2746, `Player.cs:32706-32719`, `DD2Event.cs:589-596`).
+        for (dy, fy) in [(0i32, 0i16), (1, 18), (2, 36), (3, 54)] {
+            let i = w.index(150, 119 + dy);
+            w.tiles[i].kind = 466;
+            w.tiles[i].frame_x = 0;
+            w.tiles[i].frame_y = fy;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         app.world = w;
         app
     }

@@ -51662,8 +51662,9 @@ mod s1_e_21h_sound_tests {
             crate::projectile_ai001_a::ai001_slice_a(&mut p, &w, None, &[], &[]);
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per life");
         }
-        // The Flaming Wood's Item42 trackable is DEFERRED вЂ” the latch
-        // rides without a cue (the D3 trackable pool).
+        // Projectile.cs:56140-56144: Item42 is the legacy id-2 style 42
+        // (SoundID.cs:498), queued at base.position like the other
+        // first-tick latches.
         let mut p = Projectile {
             active: true,
             kind: FLAMING_WOOD,
@@ -51674,7 +51675,14 @@ mod s1_e_21h_sound_tests {
         };
         crate::projectile_ai001_a::ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.ai[1], 1.0);
-        assert_eq!(p.wants_sound, None, "the Item42 trackable is deferred");
+        assert_eq!(
+            p.wants_sound,
+            Some((2, 42, 48.0, 48.0, 0.0, 1.0)),
+            "the Item42 cue queues at the play-time position"
+        );
+        p.wants_sound = None;
+        crate::projectile_ai001_a::ai001_slice_a(&mut p, &w, None, &[], &[]);
+        assert_eq!(p.wants_sound, None, "one Item42 cue per life");
     }
 
     /// The cooldown families: the boomerang whoosh re-arms 8 Г—
