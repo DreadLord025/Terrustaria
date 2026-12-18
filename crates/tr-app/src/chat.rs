@@ -60,57 +60,172 @@ pub fn name_tag(name: &str) -> String {
     format!("[n:{}]", name.replace('[', "\\[").replace(']', "\\]"))
 }
 
+/// The en-US `ChatCommand.*` prefixes (`en-US.Game.json:205-220`, with the
+/// `LegacyMultiplayer.6/8/21` copy commands expanded: `/playing`, `/roll`,
+/// `/players`) — the `LocalizedText.EnglishValue` half of
+/// `LocalizedText.ParseCommandPrefix` (`LocalizedText.cs:186-193`).
+/// `(ChatCommandAttribute name, key, en-US value)` in
+/// `ChatInitializer.cs:19-29` registration order; the `_0`/`_1` twins come
+/// from `AddCommand`'s `FindAll` prefix scan (`ChatCommandProcessor.cs:31-38`).
+const EN_COMMAND_PREFIXES: [(&str, &str, &str); 14] = [
+    ("Party", "ChatCommand.Party", "/p"),
+    ("Roll", "ChatCommand.Roll", "/roll"),
+    ("Emote", "ChatCommand.Emote", "/me"),
+    ("Playing", "ChatCommand.Playing_0", "/playing"),
+    ("Playing", "ChatCommand.Playing_1", "/players"),
+    ("RPS", "ChatCommand.RPS", "/rps"),
+    ("Emoji", "ChatCommand.Emoji_0", "/emoji"),
+    ("Emoji", "ChatCommand.Emoji_1", "/e"),
+    ("Help", "ChatCommand.Help", "/help"),
+    ("Death", "ChatCommand.Death", "/death"),
+    ("PVPDeath", "ChatCommand.PVPDeath", "/pvpdeath"),
+    ("AllDeath", "ChatCommand.AllDeath", "/alldeath"),
+    ("AllPVPDeath", "ChatCommand.AllPVPDeath", "/allpvpdeath"),
+    ("BossDamage", "ChatCommand.BossDamage", "/bossdamage"),
+];
+
+/// The en-US `EmojiName.<const>` display values keyed by `EmoteID` id (the
+/// `EMOTE_NAMES` order, `emotes.rs:19-170`): the `EnglishValue` of the
+/// `EmojiCommand.<const>` aliases (`EmojiCommand.cs:33-40`). `LocalizedText`
+/// records `EnglishValue` only through a load under the default culture
+/// (`LocalizedText.cs:60-63`), which the `lang` accessors do not expose, so
+/// the shipped en-US table rides here.
+const EN_EMOJI_NAMES: [&str; 151] = [
+    "heart", "angry", "cry", "alert", "rain", "lightning",
+    "rainbow", "ring", "poison", "burn", "silent", "curse",
+    "bee", "slime", "tree", "laugh", "fear", "music",
+    "bloodmoon", "eclipse", "pumpkinmoon", "frostmoon", "sky", "surface",
+    "jungle", "crimson", "corruption", "hallow", "desert", "beach",
+    "rockbiome", "lavabiome", "snow", "scissorswins", "rockwins", "paperwins",
+    "scissors", "rock", "paper", "eoc", "eow", "boc",
+    "queenbee", "skeletron", "wof", "destroyer", "skeletronprime", "twins",
+    "plantera", "golem", "fishron", "kingslime", "cultist", "moonlord",
+    "mourningwood", "pumpking", "everscream", "icequeen", "santank", "pirateship",
+    "martianship", "zombie", "bunny", "butterfly", "goblin", "deadeye",
+    "snowman", "spider", "bird", "mouse", "goldfish", "martian",
+    "skeleton", "lifepotion", "manapotion", "soup", "cookedfish", "ale",
+    "sword", "fishingrod", "bugnet", "dynamite", "minishark", "cog",
+    "tombstone", "goldpile", "diamondring", "confused", "kiss", "sleep",
+    "pickaxe", "run", "kicking", "fight", "hungry", "sunny",
+    "cloudy", "storming", "blizzard", "meteor", "fire", "merchant",
+    "nurse", "armsdealer", "dryad", "guide", "oldman", "demo",
+    "clothier", "tinkerer", "wizard", "mechanic", "santa", "truffle",
+    "steampunker", "dyetrader", "partygirl", "cyborg", "painter", "witchdoctor",
+    "pirate", "stylist", "travelingmerchant", "angler", "skeletonmerchant", "taxcollector",
+    "present", "balloon", "cake", "partyhat", "bartender", "beer",
+    "defendermedal", "oldonesarmy", "sad", "mad", "happy", "wink",
+    "scowl", "silly", "golfer", "zoologist", "zoologistfox", "eol",
+    "queenslime", "princess", "peckish", "hunger", "starving", "lucy",
+    "deerclops",
+];
+
+/// The active-culture `Language.GetText(key).Value`, falling back to the
+/// shipped en-US row when no locale files are loaded (the key would
+/// otherwise read as itself, `LanguageManager.GetTextValue`).
+fn localized_or(key: &str, english: &str) -> String {
+    if crate::lang::exists(key) {
+        crate::lang::text(key)
+    } else {
+        english.to_string()
+    }
+}
+
+/// `Utils.ParseCommandPrefix` (`Utils.cs:2983-3000`): case-insensitive
+/// (`CultureInfo.InvariantCulture`) prefix match, then end-of-string or
+/// exactly one space; the remainder is everything after that single space
+/// (extra spaces stay).
+fn parse_command_prefix(text: &str, prefix: &str) -> Option<String> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let mut end = text.len();
+    let mut chars = text.char_indices();
+    for p in prefix.chars() {
+        let Some((i, c)) = chars.next() else {
+            return None;
+        };
+        if !c.to_lowercase().eq(p.to_lowercase()) {
+            return None;
+        }
+        end = i + c.len_utf8();
+    }
+    if end == text.len() {
+        return Some(String::new());
+    }
+    if !text[end..].starts_with(' ') {
+        return None;
+    }
+    Some(text[end + 1..].to_string())
+}
+
+/// `LocalizedText.ParseCommandPrefix` (`LocalizedText.cs:186-193`): the
+/// active-culture `Value` first, then the `EnglishValue`.
+fn parse_localized_prefix(text: &str, localized: &str, english: &str) -> Option<String> {
+    parse_command_prefix(text, localized).or_else(|| parse_command_prefix(text, english))
+}
+
 /// `ChatCommandProcessor.CreateOutgoingMessage` (`ChatCommandProcessor.cs:82-97`):
 /// map the typed line to the C# command name (its `ChatCommand("…")`
-/// attribute) and the command's remainder. No prefix matches => the default
-/// `Say` carries the whole line verbatim (`ChatMessage(string)` sets
-/// `CommandId = Say`, `ChatMessage.cs:16-21`). The client sends this pair so
-/// the host dispatches by id instead of re-parsing raw text (F2).
+/// attribute) and the command's remainder. Every registered `ChatCommand.*`
+/// prefix is matched in the active culture AND through its en-US
+/// `EnglishValue` (`LocalizedText.ParseCommandPrefix`), so `/в hi`,
+/// `/помощь`, `/игроки`, `/э heart` resolve in a Russian locale and `/p`,
+/// `/help`, `/players`, `/e` still do in every culture. No prefix matches =>
+/// the default `Say` carries the whole line verbatim (`ChatMessage(string)`
+/// sets `CommandId = Say`, `ChatMessage.cs:16-21`). The client sends this
+/// pair so the host dispatches by id instead of re-parsing raw text (F2).
 pub fn outgoing_command(raw: &str) -> (String, String) {
-    let Some(command) = raw.strip_prefix('/') else {
-        return ("Say".to_string(), raw.to_string());
-    };
-    // `Utils.ParseCommandPrefix` (`Utils.cs:2820-2837`): the prefix must be
-    // followed by end-of-string or exactly one space; the remainder is
-    // everything after that single space (extra spaces stay). Matching is
-    // case-insensitive (`LocalizedText.ParseCommandPrefix`, `:186-193`).
-    let (name, rest) = match command.split_once(' ') {
-        Some((n, r)) => (n, r),
-        None => (command, ""),
-    };
-    // The en-US prefixes (`Content.en-US.Game.json:205-220`) keyed to the
-    // `ChatCommand` attribute names (`Say` has no prefix — it is the default,
-    // so `/say`, `/party`, `/emote` do **not** match, K8-9).
-    let command_name = match name.to_ascii_lowercase().as_str() {
-        "p" => "Party",
-        "roll" => "Roll",
-        "rps" => "RPS",
-        "me" => "Emote",
-        "e" | "emoji" => "Emoji",
-        "help" => "Help",
-        "playing" | "players" => "Playing",
-        "death" => "Death",
-        "pvpdeath" => "PVPDeath",
-        "alldeath" => "AllDeath",
-        "allpvpdeath" => "AllPVPDeath",
-        "bossdamage" => "BossDamage",
-        _ => {
-            // `EmojiCommand.PrepareAliases` (`EmojiCommand.cs:33-40`):
-            // every emote registers `ChatCommand.Emoji_1 + " " +
-            // EmojiName.<const>` under the localized `EmojiCommand.<const>`
-            // alias (`/heart`, `/angry`, …; `en-US.Game.json:243-272`). The
-            // alias value is `/` + the localized `EmojiName`, so the same
-            // resolver the `/e` argument uses recognises it. A numeric token
-            // is not an alias (`/4` falls through to Say).
-            if name.chars().any(|c| c.is_alphabetic()) {
-                if let Some(id) = crate::emotes::resolve(name) {
-                    return ("Emoji".to_string(), crate::lang::emoji_name(id));
-                }
-            }
-            return ("Say".to_string(), raw.to_string());
+    for (name, key, english) in EN_COMMAND_PREFIXES {
+        let localized = localized_or(key, english);
+        if let Some(rest) = parse_localized_prefix(raw, &localized, english) {
+            return (name.to_string(), rest);
         }
-    };
-    (command_name.to_string(), rest.to_string())
+    }
+    // `_aliases` (`EmojiCommand.PrepareAliases`, `EmojiCommand.cs:33-40`):
+    // `Language.GetText("EmojiCommand." + EmoteID name)` with a resolver
+    // answering `"{ChatCommand.Emoji_1} {EmojiName.<const>}"` in the active
+    // culture. `CreateOutgoingMessage` re-parses that string (`:92-95`), so
+    // a match is the `Emoji` command with the localized `EmojiName.<const>`
+    // remainder. The alias key exists in every shipped Game.json; its Value
+    // is the copy-expanded `"/" + localized EmojiName`, its EnglishValue
+    // `"/" + en-US EmojiName`.
+    for (id, name) in crate::emotes::EMOTE_NAMES {
+        let key = format!("EmojiCommand.{name}");
+        let english_raw = EN_EMOJI_NAMES.get(id as usize).copied().unwrap_or("");
+        let localized = if crate::lang::exists(&key) {
+            crate::lang::text(&key)
+        } else {
+            String::new()
+        };
+        let matched = (!localized.is_empty()
+            && parse_command_prefix(raw, &localized).is_some())
+            || (!english_raw.is_empty()
+                && parse_command_prefix(raw, &format!("/{english_raw}")).is_some());
+        if matched {
+            // `Language.GetTextValue("EmojiName." + name)` of the alias fn.
+            return (
+                "Emoji".to_string(),
+                crate::lang::text(&format!("EmojiName.{name}")),
+            );
+        }
+    }
+    ("Say".to_string(), raw.to_string())
+}
+
+/// `EmojiCommand.ProcessOutgoingMessage`'s argument lookup
+/// (`EmojiCommand.cs:53-75`): the `int.TryParse` arm and the localized
+/// `EmojiName.<const>` `Value` match live in [`crate::emotes::resolve`];
+/// `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`) also accepts
+/// the en-US `EnglishValue`, so `/э heart` still resolves in a Russian
+/// locale.
+fn resolve_emoji_argument(arg: &str) -> Option<i32> {
+    crate::emotes::resolve(arg).or_else(|| {
+        let lower = arg.to_ascii_lowercase();
+        EN_EMOJI_NAMES
+            .iter()
+            .position(|name| !name.is_empty() && *name == lower.as_str())
+            .map(|i| i as i32)
+    })
 }
 
 /// `ChatCommandProcessor.CreateOutgoingMessage`'s `ProcessOutgoingMessage`
@@ -719,8 +834,26 @@ fn layout_snippets(
     max_lines: usize,
     culture: tr_core::localization::GameCulture,
 ) -> Vec<Vec<ChatSpan>> {
+    // `ChatManager.LayoutSnippets` (`ChatManager.cs:130-179`) yields
+    // `(line, pos)` positioned snippets; `Utils.WordwrapStringSmart`
+    // (`Utils.cs:854-868`) materializes a row lazily the first time a snippet
+    // lands on `item.Line >= rows.len()`, capping at `max_lines`. `line`
+    // therefore advances on every '\n' (`pos.X = 0`, `ChatManager.cs:170-173`)
+    // without creating a row: a trailing '\n' leaves no empty tail row, and
+    // the next span starts on the following line (c0535).
     let mut rows: Vec<Vec<ChatSpan>> = vec![Vec::new()];
+    let mut line = 0usize;
     let mut x = 0.0f32;
+    let push_on_line = |rows: &mut Vec<Vec<ChatSpan>>, line: usize, piece: ChatSpan| -> bool {
+        while line >= rows.len() {
+            if rows.len() == max_lines {
+                return false;
+            }
+            rows.push(Vec::new());
+        }
+        rows[line].push(piece);
+        true
+    };
     for span in spans {
         // `ItemTagHandler`'s `UniqueDraw` is a 24 px icon box; the port has
         // no chat item slot draw here and renders the `[AffixName]` text
@@ -733,13 +866,13 @@ fn layout_snippets(
         };
         if let Some(size) = atomic {
             if max_width > 0.0 && x + size > max_width {
-                if rows.len() == max_lines {
-                    return rows;
-                }
-                rows.push(Vec::new());
+                // `pos.X = 0f; pos.Y += …; line++` (`ChatManager.cs:142-147`).
+                line += 1;
                 x = 0.0;
             }
-            rows.last_mut().unwrap().push(span.clone());
+            if !push_on_line(&mut rows, line, span.clone()) {
+                return rows;
+            }
             x += size;
             continue;
         }
@@ -755,25 +888,27 @@ fn layout_snippets(
                 if !head.is_empty() {
                     let mut piece = span.clone();
                     piece.text = head.to_string();
-                    rows.last_mut().unwrap().push(piece);
+                    if !push_on_line(&mut rows, line, piece) {
+                        return rows;
+                    }
                     x += crate::ui::text_wrap::measure_string(font, head).0;
                 }
-                if tail.is_empty() {
-                    // A trailing '\n' closes the working line; the C# walk
-                    // does not add an extra empty row (`:151-171`).
-                    break;
-                }
-                if rows.len() == max_lines {
-                    return rows;
-                }
-                rows.push(Vec::new());
+                // `pos.X = 0f; pos.Y += …; line++; num = sep + 1` (`:170-173`):
+                // the newline always advances the line, even when the tail is
+                // empty; the row is materialized only when a span lands on it.
+                line += 1;
                 x = 0.0;
                 rest = tail.to_string();
+                if rest.is_empty() {
+                    break;
+                }
             } else {
                 if !wrapped.is_empty() {
                     let mut piece = span.clone();
                     piece.text = wrapped.clone();
-                    rows.last_mut().unwrap().push(piece);
+                    if !push_on_line(&mut rows, line, piece) {
+                        return rows;
+                    }
                     x += crate::ui::text_wrap::measure_string(font, &wrapped).0;
                 }
                 break;
@@ -1409,7 +1544,7 @@ impl ChatMonitor {
                 if player.is_some_and(|p| p.dead) {
                     return;
                 }
-                if let Some(id) = crate::emotes::resolve(text.trim()) {
+                if let Some(id) = resolve_emoji_argument(text.trim()) {
                     emotes.new_bubble(id);
                 }
             }
@@ -1604,6 +1739,84 @@ mod tests {
         assert_eq!(outgoing_command("/say hi"), ("Say".into(), "/say hi".into()));
         // An unknown slash command also keeps the whole line.
         assert_eq!(outgoing_command("/nope x"), ("Say".into(), "/nope x".into()));
+    }
+
+    /// c0532 — `LocalizedText.ParseCommandPrefix` (`LocalizedText.cs:186-193`)
+    /// + `ChatCommandProcessor.CreateOutgoingMessage` (`:82-97`): the active
+    /// culture's `ChatCommand.*` prefixes AND their en-US `EnglishValue`s
+    /// both route, case-insensitively (`Utils.ParseCommandPrefix`,
+    /// `Utils.cs:2983-3000`), and the emoji aliases (`EmojiCommand.cs:33-40`)
+    /// accept the localized and English `EmojiName` rows.
+    #[test]
+    fn localized_and_english_command_prefixes_route_in_a_russian_locale() {
+        struct RestoreEnglish;
+        impl Drop for RestoreEnglish {
+            fn drop(&mut self) {
+                crate::lang::init(tr_core::localization::GameCulture::English);
+            }
+        }
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        let _restore = RestoreEnglish;
+        // `ru-RU.Game.json:205-220` + `ru-RU.Legacy.json:826,836,838`.
+        assert_eq!(
+            outgoing_command("/в привет"),
+            ("Party".into(), "привет".into())
+        );
+        // Case-insensitive (`Utils.cs:2986` `StartsWith(..., ignoreCase: true)`).
+        assert_eq!(
+            outgoing_command("/В привет"),
+            ("Party".into(), "привет".into())
+        );
+        assert_eq!(outgoing_command("/ПОМОЩЬ"), ("Help".into(), "".into()));
+        assert_eq!(outgoing_command("/я машет"), ("Emote".into(), "машет".into()));
+        assert_eq!(outgoing_command("/э heart"), ("Emoji".into(), "heart".into()));
+        assert_eq!(outgoing_command("/помощь"), ("Help".into(), "".into()));
+        assert_eq!(outgoing_command("/игроки"), ("Playing".into(), "".into()));
+        // `ChatInitializer.cs:19-20` registers Party (`/в`) before
+        // ListPlayersCommand: `ParseCommandPrefix("/в игре", "/в")` matches
+        // Party with the remainder "игре" — the `/в игре` row is shadowed.
+        assert_eq!(outgoing_command("/в игре"), ("Party".into(), "игре".into()));
+        assert_eq!(outgoing_command("/жребий"), ("Roll".into(), "".into()));
+        // The English `EnglishValue` half still routes in ru-RU.
+        assert_eq!(outgoing_command("/p hi"), ("Party".into(), "hi".into()));
+        assert_eq!(outgoing_command("/HELP"), ("Help".into(), "".into()));
+        assert_eq!(outgoing_command("/heart"), ("Emoji".into(), "сердце".into()));
+        // `Utils.ParseCommandPrefix` needs end-of-string or exactly one
+        // space; extra spaces stay in the remainder.
+        assert_eq!(outgoing_command("/p  two"), ("Party".into(), " two".into()));
+        assert_eq!(outgoing_command("/px"), ("Say".into(), "/px".into()));
+        // `/э heart`'s English emoji name resolves through `EqualsCommand`
+        // (`LocalizedText.cs:176-184`), alongside the localized name.
+        assert_eq!(resolve_emoji_argument("heart"), Some(0));
+        assert_eq!(resolve_emoji_argument("сердце"), Some(0));
+    }
+
+    /// c0535 — `ChatManager.LayoutSnippets` (`ChatManager.cs:153-174`) +
+    /// `Utils.WordwrapStringSmart` (`Utils.cs:854-868`): every '\n' advances
+    /// the line (`pos.X = 0; line++`) and the next row materializes only when
+    /// a snippet lands on it. A span ending in '\n' must leave the next span
+    /// on the next row (not glued), and a trailing '\n' on the last span must
+    /// not add an empty tail row.
+    #[test]
+    fn a_trailing_newline_in_a_span_starts_the_next_span_on_a_new_row() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("abc\n[c/FF0000:def]", COLOR_DEATH);
+        chat.prepare_wrap(None, 400);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        // `GetSnippetWithInversedIndex`: bottom-up, row 0 is the last line.
+        assert_eq!(rows[0].text, "def");
+        assert_eq!(rows[0].spans[0].color, [255, 0, 0]);
+        assert_eq!(rows[1].text, "abc");
+        assert_eq!(rows[1].spans[0].color, COLOR_DEATH);
+        // The last span's trailing '\n' leaves no empty tail row.
+        let mut lone = ChatMonitor::default();
+        lone.new_text("abc\n", COLOR_DEATH);
+        lone.prepare_wrap(None, 400);
+        assert_eq!(lone.messages[0].line_count(), 1);
+        assert_eq!(lone.visible_lines(true).next().unwrap().text, "abc");
     }
 
     /// F3: `NameTagHandler.GenerateTag` escapes the brackets the receiver's
