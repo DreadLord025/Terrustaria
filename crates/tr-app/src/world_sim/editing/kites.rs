@@ -314,9 +314,12 @@ pub(crate) fn kite_anchor_place_hook(app: &mut App, tx: i32, ty: i32, item_type:
 
 /// The LMB launch (`ItemCheck_Shoot`'s generic tail `Player.cs:49437` —
 /// the kite kinds carry no per-item arm; the spawn point is
-/// `RotatedRelativePoint(MountedCenter)` `:47196`, the aim normalized to
-/// `shootSpeed` `:47277-47307`, damage `GetWeaponDamage` (the rows are
-/// −1 — the kite is a marker, not a shot), knockback `GetWeaponKnockback`).
+/// `RotatedRelativePoint(MountedCenter)` `:47196`, the facing flip
+/// `Dot(UnitX.RotatedBy(fullRotation), normalize(MouseWorld - pointPosition))`
+/// → `ChangeDir(±1)` `:47700-47722`, the aim normalized to `shootSpeed`
+/// `:47277-47307` with the zero/NaN fallback along the ALREADY-flipped
+/// `direction` `:47789-47794`, damage `GetWeaponDamage` (the rows are −1 —
+/// the kite is a marker, not a shot), knockback `GetWeaponKnockback`).
 /// The happy-windy-day achievement (`:49458-49461`,
 /// `AchievementsHelper.cs:319-321` → FLY_A_KITE_ON_A_WINDY_DAY "Use")
 /// fires on the spawn tick. Returns whether the launch fired.
@@ -330,28 +333,42 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
     if kite_use_refused(app, held) {
         return false;
     }
-    let (spawn, raw, kb, shot) = {
+    let fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
+    let (dmg, spd, kb) = fx.map_or(
+        (def.damage, def.shoot_speed, def.knock_back),
+        |s| (s.damage, s.shoot_speed, s.knock_back),
+    );
+    // c2777 — `ItemCheck_Shoot`'s shared launch frame: the aim dot sets the
+    // facing FIRST (`Player.cs:47700-47722`; `dot > 0` → 1 else −1, so a
+    // zero/NaN dot lands on −1), then a zero/NaN aim fires along that
+    // flipped `direction` at `speed` (`:47789-47794`). No kite item is the
+    // type-3611 exclusion (`KITE_ITEMS` has no 3611), so the flip is
+    // unconditional here.
+    let Some((frame, _)) = crate::bow_launch::launch_frame(app, world_pos, spd, None) else {
+        return false;
+    };
+    let (raw, kb) = {
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        let (mcx, mcy) = p.mounted_center();
-        let spawn = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
-        let mut dir = (world_pos - spawn).normalize_or_zero();
-        if dir == Vec2::ZERO {
-            // `:47291-47296` — a zero/NaN aim sets `num4 = direction;
-            // num5 = 0; num6 = speed`, i.e. the shot still fires straight
-            // along the facing. The old early-return fired nothing, which
-            // contradicted the source (C5-5).
-            dir = Vec2::new(p.facing as f32, 0.0);
-        }
-        let fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
-        let (dmg, spd, kb) = fx.map_or(
-            (def.damage, def.shoot_speed, def.knock_back),
-            |s| (s.damage, s.shoot_speed, s.knock_back),
-        );
-        let raw = dmg as f32 * p.weapon_damage_multiplier(def.class);
-        let kb = p.weapon_knockback(def, kb);
-        (spawn, raw, kb, dir * spd)
+        (
+            dmg as f32 * p.weapon_damage_multiplier(def.class),
+            p.weapon_knockback(def, kb),
+        )
+    };
+    let spawn = frame.spawn;
+    let shot = frame.vel;
+    // c2778 — `Player.cs:50003-50006`: `if (projToShoot == 826) ai12 =
+    // Main.rand.Next(3);` → `Projectile.ai[1]`, which `AI_160_Kites`'s
+    // `case 826: frame = (int)ai[1]` (`Projectile.cs:49522-49523`) reads.
+    // The draw rides the `UpdatePlayers` stream (`ItemCheck` under the
+    // `Main.cs:17754` swap) before the spawn; every other kite keeps 0.
+    let ai1 = if proj == 826 {
+        app.rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 3) as f32
+    } else {
+        0.0
     };
     let windy = app.wind.happy_windy_day;
     // `Projectile.NewProjectile` (`Projectile.cs:10876-10877`): `position =
@@ -362,7 +379,7 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
         .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
     let slot = app.projectiles.spawn_with_data_ai_owned(
         proj, app.local_id as u8, spawn.x - half_w, spawn.y - half_h, shot.x, shot.y,
-        raw as i32, kb, 0.0, 0.0,
+        raw as i32, kb, 0.0, ai1,
     );
     if slot.is_some() && windy {
         // `Player.cs:49458-49460` -> `AchievementsHelper.HandleSpecialEvent(17)`
@@ -786,21 +803,27 @@ mod w4_d16_kite_use_tests {
         assert_eq!((pl.afk_counter, pl.afk_counter_for_kiting), (0, 0), "the afk resets");
     }
 
-    /// C5-5 (`Player.cs:47291-47296`): a zero/NaN aim falls back to
-    /// `num4 = direction; num5 = 0; num6 = speed` and STILL fires; the old
-    /// port returned early and spawned nothing.
+    /// C5-5 + c2777 (`Player.cs:47700-47722`, `:47789-47794`): the aim dot
+    /// runs BEFORE the fallback — a zero aim (`dot == 0`) takes the
+    /// `else` arm `ChangeDir(-1)`, so the player faces −1 and the shot runs
+    /// along the FLIPPED facing at shootSpeed 8.
     #[test]
-    fn c5_5_a_zero_aim_fires_along_the_facing() {
+    fn c5_5_a_zero_aim_fires_along_the_flipped_facing() {
         let mut app = kite_app(4367);
+        assert_eq!(app.player.as_ref().unwrap().facing, 1, "the rig starts facing right");
         let (mcx, mcy) = app.player.as_ref().unwrap().mounted_center();
         let spawn = app
             .player
             .as_ref()
             .unwrap()
             .rotated_relative_point(Vec2::new(mcx, mcy), 0);
-        let facing = app.player.as_ref().unwrap().facing;
         let held = app.inventory[app.selected];
         assert!(kite_launch(&mut app, held, spawn), "the zero aim still fires");
+        assert_eq!(
+            app.player.as_ref().unwrap().facing,
+            -1,
+            "dot 0 takes the ChangeDir(-1) arm (Player.cs:47714-47721)"
+        );
         let live: Vec<_> = app
             .projectiles
             .slots()
@@ -809,9 +832,92 @@ mod w4_d16_kite_use_tests {
             .collect();
         assert_eq!(live.len(), 1);
         assert!(
-            (live[0].vel - Vec2::new(facing as f32 * 8.0, 0.0)).length() < 1e-3,
-            "the shot runs along the facing at shootSpeed 8"
+            (live[0].vel - Vec2::new(-8.0, 0.0)).length() < 1e-3,
+            "the shot runs along the flipped facing at shootSpeed 8"
         );
+    }
+
+    /// c2777 — the aim dot flips the facing both ways (`ChangeDir(±1)`,
+    /// `Player.cs:47714-47721`): aiming right from a left-facing player
+    /// sets +1; aiming left from a right-facing player sets −1.
+    #[test]
+    fn c2777_the_aim_dot_flips_the_facing_before_the_shot() {
+        let mut app = kite_app(4367);
+        app.player.as_mut().unwrap().facing = -1;
+        let (mcx, mcy) = app.player.as_ref().unwrap().mounted_center();
+        let spawn = app
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let held = app.inventory[app.selected];
+        assert!(kite_launch(&mut app, held, spawn + Vec2::new(80.0, 0.0)));
+        assert_eq!(app.player.as_ref().unwrap().facing, 1, "aim right → direction 1");
+        let mut app2 = kite_app(4367);
+        assert_eq!(app2.player.as_ref().unwrap().facing, 1);
+        let (mcx2, mcy2) = app2.player.as_ref().unwrap().mounted_center();
+        let spawn2 = app2
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx2, mcy2), 0);
+        let held2 = app2.inventory[app2.selected];
+        assert!(kite_launch(&mut app2, held2, spawn2 + Vec2::new(-80.0, 0.0)));
+        assert_eq!(app2.player.as_ref().unwrap().facing, -1, "aim left → direction -1");
+    }
+
+    /// c2778 (`Player.cs:50003-50006`): `if (projToShoot == 826) ai12 =
+    /// Main.rand.Next(3);` → `Projectile.ai[1]`, read by `AI_160_Kites`'s
+    /// `case 826: frame = (int)ai[1]` (`Projectile.cs:49522-49523`). The
+    /// Kite Pigron (item 4613 → 826) spends ONE `UpdatePlayers` draw; the
+    /// other kites leave `ai[1] = 0` and draw nothing.
+    #[test]
+    fn c2778_the_pigron_kite_draws_ai1() {
+        let mut app = kite_app(4613);
+        let (mcx, mcy) = app.player.as_ref().unwrap().mounted_center();
+        let spawn = app
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx, mcy), 0);
+        let held = app.inventory[app.selected];
+        let before = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .peek();
+        assert!(kite_launch(&mut app, held, spawn + Vec2::new(80.0, 0.0)));
+        assert_ne!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
+            before,
+            "the Next(3) draw advanced the UpdatePlayers stream"
+        );
+        let live = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == 826)
+            .expect("the 826 kite");
+        assert!(
+            (0.0..=2.0).contains(&live.ai[1]) && live.ai[1] == live.ai[1].floor(),
+            "ai[1] is the integer Next(3) frame pick, got {}",
+            live.ai[1]
+        );
+        let mut app2 = kite_app(4367);
+        let (mcx2, mcy2) = app2.player.as_ref().unwrap().mounted_center();
+        let spawn2 = app2
+            .player
+            .as_ref()
+            .unwrap()
+            .rotated_relative_point(Vec2::new(mcx2, mcy2), 0);
+        let held2 = app2.inventory[app2.selected];
+        assert!(kite_launch(&mut app2, held2, spawn2 + Vec2::new(80.0, 0.0)));
+        let live2 = app2
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.kind == 766)
+            .expect("the 766 kite");
+        assert_eq!(live2.ai[1], 0.0, "no draw for the other kites");
     }
 
     /// C5-6 (`Projectile.cs:10876-10877`): `NewProjectile` recentres by half
