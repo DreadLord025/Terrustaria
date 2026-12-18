@@ -674,9 +674,13 @@ pub struct TileEntities {
 }
 
 impl TileEntities {
-    /// The placed entities in id order (the update walks).
+    /// The placed entities in id order (the update walks). Tombstoned slots
+    /// are skipped, matching the C# books: `TileEntity.Remove` deletes the
+    /// entry from `ByID` (`TileEntity.cs:126`) and the pylon list walks
+    /// `ByPosition.Values` (`TeleportPylonsSystem.cs:64-75`), so no reader
+    /// ever sees a removed entity.
     pub fn entities(&self) -> impl Iterator<Item = &TileEntity> {
-        self.by_id.iter()
+        self.live_entities()
     }
 
     /// The mutable entity by its id (the state pokes).
@@ -2739,6 +2743,39 @@ mod save_load_tests {
         let ids: Vec<u32> = books.live_entities().map(|e| e.id).collect();
         assert_eq!(ids, vec![0, 2], "the tombstoned slot drops out");
         assert_eq!(books.next_id(), 3, "the counter keeps its place");
+    }
+
+    #[test]
+    fn entities_walk_skips_tombstones() {
+        // `TileEntity.Remove` drops the entry from `ByID` (`TileEntity.cs:126`)
+        // and the pylon scan walks `ByPosition.Values`
+        // (`TeleportPylonsSystem.cs:64-75`): every book reader sees only live
+        // entities, while the port's dense `by_id` keeps a tombstone slot.
+        let mut books = TileEntities::default();
+        let pylon = books.place_unchecked(TeKind::TeleportationPylon, 1, 1);
+        let dummy = books.place_unchecked(TeKind::TrainingDummy, 2, 2);
+        let frame = books.place_unchecked(TeKind::ItemFrame, 3, 3);
+        assert_eq!(
+            books.entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![pylon, dummy, frame]
+        );
+        books.remove_at(2, 2);
+        assert_eq!(
+            books.entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![pylon, frame],
+            "remove_at's tombstone drops out of entities()"
+        );
+        assert!(books.remove_by_id(pylon).is_some());
+        assert_eq!(
+            books.entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![frame],
+            "remove_by_id's tombstone drops out of entities()"
+        );
+        assert_eq!(
+            books.entities().map(|e| e.id).collect::<Vec<_>>(),
+            books.live_entities().map(|e| e.id).collect::<Vec<_>>(),
+            "entities() and live_entities() walk the same membership"
+        );
     }
 
     #[test]

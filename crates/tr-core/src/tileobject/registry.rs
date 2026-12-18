@@ -27192,10 +27192,13 @@ pub static FRAME_IMPORTANT: [bool; TILE_COUNT] = [
     true, true,
 ];
 
-/// `WorldGen.KillTile_GetItemDrops`' empty case group (`WorldGen.cs:66384-66725`,
-/// the 342 labels closed by a bare `break;`): these kinds drop nothing per-cell —
-/// their loot rides the `Check*` cascade record / the pot event / the RNG rolls.
-/// The `cell_drops` gate (the wooden slice used `def_for_tile(...).is_some()`).
+/// `WorldGen.KillTile_GetItemDrops`' zero-drop set: the 342 empty top-level
+/// case labels closed by a bare `break;` (`WorldGen.cs:66384-66725`, the
+/// group ending at `:66726`) plus the kinds the per-cell switch
+/// (`:64619-66727`) has no case for at all (751-753): `dropItem` stays 0
+/// (`:64595`), so they drop nothing per-cell. Their loot rides the `Check*`
+/// cascade record / the pot event / the RNG rolls. The `cell_drops` gate
+/// (the wooden slice used `def_for_tile(...).is_some()`).
 pub static KILL_TILE_NO_CELL_DROP: [bool; TILE_COUNT] = [
     false, false, false, false, false, false, false, false, false, false, true, true, true, false, true, true,
     true, true, true, false, true, true, false, false, false, false, true, true, true, true, false, true,
@@ -27243,6 +27246,6 @@ pub static KILL_TILE_NO_CELL_DROP: [bool; TILE_COUNT] = [
     false, false, false, false, false, false, true, true, true, false, true, true, false, false, true, false,
     true, true, true, false, false, true, true, true, true, true, true, true, true, false, false, false,
     true, true, false, true, true, true, false, false, false, false, false, false, false, true, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true,
+    true, true,
 ];
