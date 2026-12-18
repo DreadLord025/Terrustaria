@@ -87,6 +87,15 @@ pub(crate) fn npc_buffs_of(npc: &crate::npc::Npc) -> Vec<(u16, u16)> {
         .collect()
 }
 
+/// `NPC.NewNPCInstanceInSlot`'s generation bump (`NPC.cs:81715-81719`):
+/// `generation = (byte)(prev + 1); if (generation == 0) generation++;` — the
+/// wire byte 0 is reserved (the client assert `NPC.cs:81711`, a18-255).
+fn next_npc_generation(prev: u32) -> u32 {
+    let next = (prev as u8).wrapping_add(1);
+    let next = if next == 0 { 1 } else { next };
+    u32::from(next)
+}
+
 /// `NetMessage.cs:1731-1744`'s host-name selection: `Dns.GetHostName()`
 /// (the catch arm yields `"localhost"`), and a `"localhost"` result is
 /// replaced by `Environment.MachineName`. The port has no DNS resolver; the
@@ -178,7 +187,7 @@ impl SectionStream<'_> {
                     let g = self
                         .net_npc_gen
                         .get(&(slot as u32))
-                        .map(|(_, g)| g.wrapping_add(1))
+                        .map(|(_, g)| next_npc_generation(*g))
                         .unwrap_or(1);
                     (true, g)
                 }
@@ -611,7 +620,7 @@ impl App {
                 _ => self.world.unlocked_slime_blue_spawn = true,
             }
             self.announce_world(server, crate::lang::text(text_key), crate::chat::COLOR_WORLD);
-            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info()))); // `TrySendData(7)`
+            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced()))); // `TrySendData(7)`
             return;
         }
         // `NPC.cs:81892-81896`: the resident pet exchange. `RerollVariation`
@@ -978,7 +987,7 @@ impl App {
                 if server.state(id) == slot_state::CONNECTED {
                     server.set_state(id, slot_state::WORLD_REQUESTED);
                 }
-                let info = self.world_info();
+                let info = self.world_info_synced();
                 server.send(id, &S2c::WorldInfo(Box::new(info)));
                 self.send_invasion_sync(server, id);
             }
@@ -1004,7 +1013,7 @@ impl App {
                             |(x, y)| format!("{x},{y}")
                         )
                     );
-                    server.send(id, &S2c::WorldInfo(Box::new(self.world_info())));
+                    server.send(id, &S2c::WorldInfo(Box::new(self.world_info_synced())));
                     // `MessageBuffer.cs:854-857`: the 2тЖТ3 transition is guarded
                     // on the pre-spawn state, so a re-request does not regress
                     // an in-world slot.
@@ -2159,7 +2168,7 @@ impl App {
                             crate::chat::COLOR_WORLD,
                         );
                         self.world.combat_book_volume_two_was_used = true;
-                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     }
                     // `Misc.PeddlersSatchelUsed` (`:2931-2935`): world chat
                     // line, flag, `TrySendData(7)` re-push.
@@ -2170,7 +2179,7 @@ impl App {
                             crate::chat::COLOR_WORLD,
                         );
                         self.world.peddlers_satchel_was_used = true;
-                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     }
                     -19 => {
                         // `:2858-2861`: the Slime Rain.
@@ -2735,7 +2744,7 @@ impl App {
                         if self.world.sundial_cooldown == 0 {
                             self.world.fast_forward_to_dawn = true;
                             self.world.sundial_cooldown = 8;
-                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
                     }
                     // `:2587-2589` BigMimicSpawnSmoke (`NPC.cs:78447-78468`):
@@ -2778,7 +2787,7 @@ impl App {
                         if self.world.moondial_cooldown == 0 {
                             self.world.fast_forward_to_dusk = true;
                             self.world.moondial_cooldown = 8;
-                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
                     }
                     // `:2603-2609` тАФ `NPC.freeCake = false` + the relay with
@@ -3041,7 +3050,7 @@ impl App {
                 let now_up = crate::world_events::party_is_up(&self.world_events);
                 if was_up != now_up {
                     // `SendData(7)` тАФ the full world header re-push.
-                    server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+                    server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     if now_up {
                         // `NotifyProgressionEvent(25)` тАФ the 98 fan-out.
                         let _ = self.notify_progression_net(25);
@@ -3221,7 +3230,7 @@ impl App {
                         return; // `:4097-4100` тАФ already unlocked
                     }
                     self.world.unlocked_slime_red_spawn = true; // `:4101`
-                    let info = self.world_info();
+                    let info = self.world_info_synced();
                     server.broadcast(&S2c::WorldInfo(Box::new(info))); // `:4102`
                 }
                 let x = f.tile_x as i32 * 16; // `:4104`
@@ -3346,7 +3355,7 @@ impl App {
                             return; // `:19169`
                         }
                         self.world.unlocked_slime_copper_spawn = true; // `:19171`
-                        let info = self.world_info();
+                        let info = self.world_info_synced();
                         server.broadcast(&S2c::WorldInfo(Box::new(info))); // `:19172`
                         // `Transform(684)` (`:19173`) + the TownSlimeTransform
                         // particle (`:19174-19179`) park with the kind.
@@ -3359,7 +3368,7 @@ impl App {
                             return; // `:19145` тАФ BoundTownSlimeOld only
                         }
                         self.world.unlocked_slime_old_spawn = true; // `:19147`
-                        let info = self.world_info();
+                        let info = self.world_info_synced();
                         server.broadcast(&S2c::WorldInfo(Box::new(info))); // `:19148`
                         // `Transform(679)` (`:19149`) + the particle park.
                     }
@@ -3917,7 +3926,7 @@ impl App {
             module: crate::app::netmodules::module_id::TEXT,
             body: sm.encode(),
         });
-        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
         // `Main.ReportInvasionProgress(0, 1, 3, 1)` (`:283`) тАФ the host's own
         // progress bar state (`Main.cs:47687-47694`).
         self.invasion_progress = 0;
@@ -6147,7 +6156,7 @@ impl App {
                     let g = self
                         .net_npc_gen
                         .get(&(slot as u32))
-                        .map(|(_, g)| g.wrapping_add(1))
+                        .map(|(_, g)| next_npc_generation(*g))
                         .unwrap_or(1);
                     (true, g)
                 }
@@ -10023,6 +10032,11 @@ impl App {
                 // `MessageBuffer.cs:4556-4562`: the subject re-runs
                 // `Spawn(TeamSwap)`; the position/velocity/offset resets are
                 // reachable without the unported team-spawn seed (a14-g19-11).
+                // The `!flag` Spawn resets the peer snapshot models: `dead =
+                // false` (`Player.cs:37961`), `SetTalkNPC(-1)` (`:37996`), and
+                // the non-pvpDeath/non-ReviveFromDeath `immuneTime = 60`
+                // (`:38013-38016`; `immune`/`deadTime`/`wet`/`fallStart` have
+                // no peer-snapshot home — a18-139).
                 let fallback = self.net_peer_spawn_pos();
                 let Some(p) = self.remote_players.get_mut(&(player_id as u32)) else {
                     return;
@@ -10039,6 +10053,8 @@ impl App {
                 p.off_x = 0.0;
                 p.off_y = 0.0;
                 p.dead = false;
+                p.talk_npc = None; // `Player.cs:37996` — `SetTalkNPC(-1)`
+                p.immune_time = 60; // `Player.cs:38015` — TeamSwap iframes
             }
             // `case 162`'s client half (`MessageBuffer.cs:1819-1824`):
             // `NPC.AckDamage` pops `NPC.pendingDamages[0]` FIFO
@@ -10222,19 +10238,51 @@ impl App {
                         }
                     }
                 }
-                // kind 0's `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1722`,
-                // `MessageBuffer.cs:4421-4423`): the Item176 cue plus the
-                // 20-dust burst at the wire position, through the ported
-                // `item_dust::shimmer_effect` (a14-g20-5).
+                // kind 0's `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1721`,
+                // `MessageBuffer.cs:4416-4423`): the Item176 cue plus the
+                // 20-dust burst at the wire position. Case 146 runs OUTSIDE
+                // every `SwapRandom`, so the C# draws the bare `Main.rand` —
+                // the port's `rngs.global()` stand-in (a18-137).
+                // `shimmer.rs`'s `shimmer_effect` takes a stage `RngKey` for
+                // the item/NPC callers, so this arm mirrors its body on the
+                // global stream.
                 net::ShimmerAction::Effect { x, y } => {
-                    // `WorldItem.ShimmerEffect` — the shipped burst. The
-                    // `item_dust` copy is `#[cfg(test)]`-only; `shimmer.rs`
-                    // owns the production path.
-                    crate::shimmer::shimmer_effect(
-                        self,
-                        Vec2::new(x, y),
-                        crate::app::RngKey::UpdateItems,
-                    );
+                    let center = Vec2::new(x, y);
+                    let idx = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.name == "Item176")
+                        .expect("Item176 is in the generated style table") as u16;
+                    let sx = center.x as i32 as f32;
+                    let sy = center.y as i32 as f32;
+                    let rng = self.rngs.global();
+                    self.audio.play_use_sound(idx, sx, sy, 0.0, rng);
+                    let ctx = self.spawn_ctx();
+                    let rng = self.rngs.global();
+                    for _ in 0..20 {
+                        // `Dust.NewDust(shimmerPositon, 1, 1, 309)` — the 1x1 box.
+                        let i = self.dust.new_dust(
+                            rng,
+                            &ctx,
+                            &self.world,
+                            center,
+                            1,
+                            1,
+                            309,
+                            0.0,
+                            0.0,
+                            0,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = self.dust.slot_mut(i);
+                        d.scale *= 1.2;
+                        d.color = match rng.next_max(6) {
+                            0 => tr_core::particles::Color { r: 255, g: 255, b: 210, a: 255 },
+                            1 => tr_core::particles::Color { r: 190, g: 245, b: 255, a: 255 },
+                            2 => tr_core::particles::Color { r: 255, g: 150, b: 255, a: 255 },
+                            _ => tr_core::particles::Color { r: 190, g: 175, b: 255, a: 255 },
+                        };
+                    }
                 }
                 net::ShimmerAction::Unknown(_) => {}
             },
@@ -10687,8 +10735,14 @@ impl App {
     /// the maxRaining change `:64952-64958`): host-only, the LIVE header to
     /// every broadcast-open slot. SP/client: a no-op (the C# gates on
     /// `netMode == 2`).
-    pub(crate) fn net_world_repush(&self) {
+    pub(crate) fn net_world_repush(&mut self) {
         if let NetRole::Host(server) = &self.net {
+            // `NetMessage.cs:282-285`: the `7` writer zeroes `Main.maxRaining`
+            // when the rain event is off (a18-279); field-split so the
+            // `&self.net` borrow (`server`) holds.
+            if !self.rain.is_raining() {
+                self.world.max_raining = 0.0;
+            }
             let info = self.world_info();
             server.broadcast(&S2c::WorldInfo(Box::new(info)));
         }
@@ -11326,6 +11380,19 @@ impl App {
         }
     }
 
+    /// The `7 WorldInfo` writer with the C# writer's side effect
+    /// (`NetMessage.cs:282-285`, a18-279): when the rain event is off the LIVE
+    /// `Main.maxRaining` (`App.world.max_raining`) is zeroed before the header
+    /// serialises the float. Use this from `&mut self` sites outside a
+    /// `self.net` borrow; the two in-borrow sites (`net_world_repush`,
+    /// `net_tick`'s 3600-tick push) repeat the two-line write field-split.
+    fn world_info_synced(&mut self) -> net::WorldInfo {
+        if !self.rain.is_raining() {
+            self.world.max_raining = 0.0;
+        }
+        self.world_info()
+    }
+
     /// Builds the `7 WorldInfo` body from the live world (`App.world`).
     /// W4-g52 audit тАФ the port-owned fields are filled (the re-pushes at
     /// `Main.cs:64560`/`:65361`/`:65409`/`:64359` carry the LIVE flags).
@@ -11909,8 +11976,9 @@ impl App {
     /// 10 Hz broadcast. Runs once per fixed step (the C# `NPC.UpdateNPC` tail,
     /// `NPC.cs:90513` тЖТ `UpdateNetworkCode`, `:90583-90631`), in slot order,
     /// host-only. It fills `net_npc_outbox` with the decision layer's `NpcSend`s
-    /// (tagged by the stable uid so the 10 Hz drain survives Vec compaction) and
-    /// queues despawn `23`s for uids that left the list.
+    /// (tagged by the stable uid so the drain survives Vec compaction; drained
+    /// on the same 60 Hz step by `drain_npc_outbox`, a18-144) and queues
+    /// despawn `23`s for uids that left the list.
     ///
     /// Producer wiring: the port's AI arms already set `Npc.net_update`
     /// (`npc_target.rs:535`, `npc_ai_caster.rs`, тАж). Until the full C# netUpdate
@@ -11991,7 +12059,7 @@ impl App {
                     let g = self
                         .net_npc_gen
                         .get(&(slot as u32))
-                        .map(|(_, g)| g.wrapping_add(1))
+                        .map(|(_, g)| next_npc_generation(*g))
                         .unwrap_or(1);
                     (true, g)
                 }
@@ -12327,12 +12395,34 @@ impl App {
         }
     }
 
+    /// a18-144: per-step host drain of the `npc_sync_cadence` outbox (the C#
+    /// `SendData(23)` reads the live `Main.npc` at the call, `NetMessage.cs:
+    /// 694-769`; the old 10 Hz drain rebuilt every queued body from the LAST
+    /// `net_npc_last_info`, collapsing a boss's four packets into one body).
+    /// Swaps the role out so the `&self` flush does not fight the `self.net`
+    /// borrow (the `drain_proj_outbox` precedent).
+    fn drain_npc_outbox(&mut self) {
+        if self.net_npc_outbox.is_empty() && self.net_npc_despawns.is_empty() {
+            return;
+        }
+        let outbox = std::mem::take(&mut self.net_npc_outbox);
+        let despawns = std::mem::take(&mut self.net_npc_despawns);
+        let role = std::mem::replace(&mut self.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            self.flush_npc_outbox(server, outbox, despawns);
+        }
+        self.net = role;
+    }
+
     /// S1-I-4d: drain the NPC outbox + despawns through the existing `23`/`60`
     /// wires (host). The decision layer already did the per-client section
-    /// culling, so each `State` is targeted; the body is rebuilt from the last
-    /// cadence snapshot (the uid survives Vec compaction). Takes `&self` + the
-    /// already-extracted outboxes so it can run inside the `match &self.net`
-    /// borrow (the caller `mem::take`s them first).
+    /// culling, so each `State` is targeted; a18-144: the outbox is drained on
+    /// the SAME 60 Hz cadence step that filled it (`drain_npc_outbox`), so the
+    /// body rebuilt from `net_npc_last_info` is that step's snapshot — the
+    /// C# serialises `Main.npc` at the `SendData(23)` call (`NetMessage.cs:694-
+    /// 769`). Takes `&self` + the already-extracted outboxes so it can run
+    /// inside the `match &self.net` borrow (the caller `mem::take`s them
+    /// first).
     fn flush_npc_outbox(
         &self,
         server: &net::Server,
@@ -12529,11 +12619,14 @@ impl App {
     }
 
     /// The 10 Hz state tick: the player snapshot, the world-item cadence
-    /// (wave A) and the OUTBOX DRAINS of the NPC/projectile decision layers
-    /// (S1-I-4d). The NPC `23` / projectile `27`/`29` sends are produced at
-    /// 60 Hz by `npc_sync_cadence` / `proj_sync_cadence` below (the C#'s
-    /// per-NPC / per-projectile `netSpam` gates, `NPC.cs:90583-90631` /
-    /// `Projectile.cs:17210-17244`) тАФ NOT by a whole-set broadcast here.
+    /// (wave A) and the projectile outbox drain (S1-I-4d). The NPC `23` /
+    /// projectile `27`/`29` sends are produced at 60 Hz by
+    /// `npc_sync_cadence` / `proj_sync_cadence` below (the C#'s per-NPC /
+    /// per-projectile `netSpam` gates, `NPC.cs:90583-90631` /
+    /// `Projectile.cs:17210-17244`) тАФ NOT by a whole-set broadcast here. The
+    /// NPC outbox drains on its own 60 Hz step (`drain_npc_outbox`, a18-144);
+    /// the 10 Hz block below keeps a fallback drain for entries queued outside
+    /// `net_tick` (tests).
     pub(crate) fn net_tick(&mut self, dt: f32) {
         if matches!(self.net, NetRole::Off) {
             return;
@@ -12563,14 +12656,19 @@ impl App {
         // simulation cadence (`NPC.cs:90513`, `Projectile.cs:17210`), NOT the
         // 10 Hz send tick. Step them once per accumulated fixed step here so
         // both the real frame loop and the net-only test pump drive them; the
-        // outboxes they fill drain on the 10 Hz tick below. Cap the burst like
-        // `FixedStepper` so a long stall does not run away.
+        // NPC outbox drains on its own step (a18-144), the projectile outbox
+        // still on the 10 Hz tick below. Cap the burst like `FixedStepper` so
+        // a long stall does not run away.
         self.net_sync_cadence_timer += dt;
         let mut steps = 0;
         while self.net_sync_cadence_timer >= 1.0 / 60.0 && steps < 8 {
             self.net_sync_cadence_timer -= 1.0 / 60.0;
             self.host_check_sections();
             self.npc_sync_cadence();
+            // a18-144: the `23` bodies serialise `Main.npc` at the `SendData`
+            // moment (`NetMessage.cs:694-769`), so drain each 60 Hz step's
+            // outbox here, before the next step overwrites `net_npc_last_info`.
+            self.drain_npc_outbox();
             self.proj_sync_cadence();
             // W4-c28: the client's player-state cadence runs on the same
             // 60 Hz step (`Player.Update` тЖТ `TrySyncingInput`,
@@ -12727,6 +12825,12 @@ impl App {
                     // W4-g52 audit тАФ `Main.UpdateServer`'s 3600-tick header
                     // re-push (`Main.cs:64557-64561`): the LIVE `7 WorldInfo`
                     // (the flags/events the 205 Time pair does not carry).
+                    // `NetMessage.cs:282-285`: the writer zeroes `Main.maxRaining`
+                    // when `!raining` (a18-279); field-split so the `&self.net`
+                    // borrow (`server`) holds.
+                    if !self.rain.is_raining() {
+                        self.world.max_raining = 0.0;
+                    }
                     let info = self.world_info();
                     server.broadcast(&S2c::WorldInfo(Box::new(info)));
                 }
@@ -31757,6 +31861,164 @@ mod f316_fix_tests {
         assert_eq!(
             client_app.remote_players.get(&7).unwrap().reuse_delay, 18,
             "the client's 41 reader stores reuseDelay too"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f317_fix_tests {
+    use super::handshake_tests::in_world_pair;
+    use super::*;
+
+    /// Deliver one synthetic server frame to the client without the wire.
+    fn client_frame(client_app: &mut App, msg: S2c) {
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.client_event(client, net::ClientEvent::Frame(msg));
+        }
+        client_app.net = role;
+    }
+
+    // c0311 (a18-139): `158 ExtraSpawnLoaded` runs `Player.Spawn(TeamSwap)`
+    // (`MessageBuffer.cs:4556-4562`, `Player.cs:37882-38058`): the port applied
+    // only the position/velocity/offset resets. The `!flag` Spawn block also
+    // sets `dead = false` (`:37961`), `SetTalkNPC(-1)` (`:37996`) and
+    // `immuneTime = 60` (`:38015`), and `immunity`/`deadTime`/`wet` are not on
+    // the peer snapshot.
+    #[test]
+    fn f317_c0311_extra_spawn_loaded_does_the_team_swap_spawn_resets() {
+        let (_host_app, mut client_app) = in_world_pair();
+        let mut peer = net::PlayerNet {
+            id: 5,
+            spawn_x: 4,
+            spawn_y: 5,
+            ..Default::default()
+        };
+        peer.talk_npc = Some(3);
+        peer.dead = true;
+        peer.immune_time = 77;
+        peer.x = 999.0;
+        peer.y = 999.0;
+        peer.vx = 3.0;
+        peer.vy = 4.0;
+        peer.off_x = 1.0;
+        peer.off_y = 2.0;
+        client_app.remote_players.insert(5, peer);
+        client_frame(
+            &mut client_app,
+            S2c::ExtraSpawnLoaded { player_id: 5 },
+        );
+        let p = client_app.remote_players.get(&5).expect("peer snapshot");
+        assert_eq!(p.talk_npc, None, "SetTalkNPC(-1) (Player.cs:37996)");
+        assert!(!p.dead, "dead = false (Player.cs:37961)");
+        assert_eq!(p.immune_time, 60, "TeamSwap immuneTime = 60 (Player.cs:38015)");
+        assert_eq!(p.x, 4.0 * TILE_PX + 8.0 - player::WIDTH * 0.5);
+        assert_eq!(p.y, 5.0 * TILE_PX - player::HEIGHT);
+        assert_eq!((p.vx, p.vy), (0.0, 0.0));
+        assert_eq!((p.off_x, p.off_y), (0.0, 0.0));
+    }
+
+    // c0312 (a18-137): `146 ShimmerAction` kind 0 runs `WorldItem.ShimmerEffect`
+    // (`MessageBuffer.cs:4416-4423`, `WorldItem.cs:1693-1721`) outside every
+    // `SwapRandom`, so the C# draws the bare `Main.rand` (the port's
+    // `rngs.global()` stand-in); the `UpdateItems` stage stream must not move.
+    #[test]
+    fn f317_c0312_shimmer_effect_draws_the_global_stream_not_update_items() {
+        let (_host_app, mut client_app) = in_world_pair();
+        let stage_pre = client_app
+            .rngs
+            .stream(crate::app::RngKey::UpdateItems)
+            .clone();
+        let global_pre = client_app.rngs.global().clone();
+        client_frame(
+            &mut client_app,
+            S2c::ShimmerAction(net::ShimmerAction::Effect { x: 100.0, y: 100.0 }),
+        );
+        assert_ne!(
+            *client_app.rngs.global(),
+            global_pre,
+            "146 kind 0 draws the bare Main.rand stand-in (WorldItem.cs:1700-1720)"
+        );
+        assert_eq!(
+            *client_app.rngs.stream(crate::app::RngKey::UpdateItems),
+            stage_pre,
+            "the UpdateItems stage stream stays untouched"
+        );
+    }
+
+    // c0315 (a18-279): the `7 WorldInfo` writer zeroes `Main.maxRaining` when
+    // `!Main.raining` before writing the float (`NetMessage.cs:282-286`).
+    #[test]
+    fn f317_c0315_world_info_zeroes_local_max_raining_when_not_raining() {
+        let (mut host_app, _client_app) = in_world_pair();
+        host_app.rain.restore_saved(false, 0, 0.5);
+        host_app.world.max_raining = 0.5;
+        assert!(!host_app.rain.is_raining());
+        let info = host_app.world_info_synced();
+        assert_eq!(info.max_raining, 0.0);
+        assert_eq!(
+            host_app.world.max_raining, 0.0,
+            "Main.maxRaining = 0f side effect (NetMessage.cs:282-285)"
+        );
+        // A live rain event keeps the ramped strength on both.
+        host_app.rain.restore_saved(true, 1000, 0.75);
+        host_app.world.max_raining = 0.75;
+        let info = host_app.world_info_synced();
+        assert_eq!(info.max_raining, 0.75);
+        assert_eq!(host_app.world.max_raining, 0.75);
+    }
+
+    // c0317 (a18-255): `NPC.NewNPCInstanceInSlot` bumps
+    // `generation = (byte)(prev + 1); if (generation == 0) generation++;`
+    // (`NPC.cs:81715-81719`); the wire byte 0 is reserved (`:81711`).
+    #[test]
+    fn f317_c0317_npc_generation_bump_skips_zero() {
+        assert_eq!(next_npc_generation(0), 1);
+        assert_eq!(next_npc_generation(1), 2);
+        assert_eq!(next_npc_generation(254), 255);
+        assert_eq!(
+            next_npc_generation(255),
+            1,
+            "a 255 -> 0 wrap bumps to 1 (NPC.cs:81716-81719)"
+        );
+        let (mut host_app, _client_app) = in_world_pair();
+        host_app
+            .npcs
+            .push(crate::npc::Npc::spawn_slime_sky(100.0, 100.0, crate::npc::SlimeVariant::Blue));
+        // A stale uid at generation 255 forces the bump path in the cadence.
+        host_app.net_npc_gen.insert(0, (999, 255));
+        host_app.npc_sync_cadence();
+        let (_, gen) = host_app.net_npc_gen.get(&0).copied().expect("gen entry");
+        assert_eq!(gen, 1, "the wire generation never wraps to 0");
+    }
+
+    // c0322 (a18-144): the C# `SendData(23)` serialises `Main.npc` at the call
+    // (`NetMessage.cs:694-769`); four moving 60 Hz ticks of a boss deliver four
+    // distinct bodies instead of the old 10 Hz drain rebuilding all of them
+    // from the last `net_npc_last_info`.
+    #[test]
+    fn f317_c0322_npc_outbox_drains_each_60hz_step_with_the_live_body() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        host_app
+            .npcs
+            .push(crate::npc::Npc::spawn_slime_sky(100.0, 100.0, crate::npc::SlimeVariant::Blue));
+        host_app.net_timer = 0.0;
+        host_app.net_sync_cadence_timer = 0.0;
+        let mut seen = Vec::new();
+        for tick in 0..4 {
+            host_app.npcs[0].x = 100.0 + tick as f32 * 10.0;
+            host_app.net_tick(1.0 / 60.0);
+            client_app.net_tick(1.0 / 60.0);
+            host_app.poll_net();
+            client_app.poll_net();
+            seen.push(client_app.net_npcs.get(&0).map(|n| n.x));
+        }
+        assert_eq!(
+            seen.iter()
+                .map(|p| p.map(|x| x.round() as i32))
+                .collect::<Vec<_>>(),
+            vec![Some(100), Some(110), Some(120), Some(130)],
+            "each 60 Hz cadence step drains its own body (NetMessage.cs:694-769)"
         );
     }
 }
