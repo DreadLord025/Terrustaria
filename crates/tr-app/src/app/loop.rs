@@ -4362,7 +4362,7 @@ mod tests {
         // in reverse push order.
         let before = chat.messages.clone();
         chat.new_text("first", crate::chat::COLOR_DEATH);
-        chat.new_text("second".into(), crate::chat::COLOR_DEATH);
+        chat.new_text("second", crate::chat::COLOR_DEATH);
         assert_eq!(chat_lines_inserted(&before, &chat.messages), 2);
         assert_eq!(chat.messages[0].text, "second");
         assert_eq!(chat.messages[1].text, "first");
