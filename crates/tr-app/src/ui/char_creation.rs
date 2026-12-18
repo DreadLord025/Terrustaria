@@ -3201,8 +3201,10 @@ pub fn voice_pitch_update(
 /// (`_alreadyHovered`, `:134-142` — the highlight flag IS the latch input)
 /// and the held drag plays 12 once per spell (`_soundedUsage`, `:83-92`,
 /// re-arming on release). Runs after [`hsl_sliders_update`] with its
-/// highlight answer; returns the number of 12s to play (0..=2 — a hover
-/// enter and a drag start can coincide on one bar, the C# plays both).
+/// highlight answer; returns the number of 12s to play. A lock suppresses the
+/// other bars (`GetUsageLevel` 2 -> `UIColoredSlider.cs:61-64`, `:139-143`)
+/// and the latch frame defers the usage tick (`:87-90`, `:104-107`), so the
+/// live draw path plays at most one tick per frame.
 pub fn hsl_slider_cues(state: &mut CreationState, highlight: [bool; 3], mouse_down: bool) -> u32 {
     let mut cues = 0;
     // The pending latch of the pass just run (`UIColoredSlider.cs:104-107`):
@@ -5872,14 +5874,43 @@ mod tests {
         s.hsl_grab = 0;
         assert_eq!(hsl_slider_cues(&mut s, [false, false, false], false), 0);
         assert_eq!(hsl_slider_cues(&mut s, [true, false, false], false), 1);
-        // A hover enter and a drag start on DIFFERENT bars in one frame
-        // play both (the C# runs each bar's DrawSelf independently). Bar 1
-        // was already hovered (its hover latch is set); the drag starts now.
+        // A locked bar suppresses its peers: `GetUsageLevel` is 2 while another
+        // bar holds `CurrentLockedSlider` (`UISliderBase.cs:17-29`), so
+        // `DrawSelf` clears `flag2` (`UIColoredSlider.cs:61-64`) and
+        // `DrawValueBar` clears `flag` (`:139-143`). On the live path only the
+        // locked bar can be highlighted/aimed, so hovering bar 0 while bar 1
+        // is locked (`hsl_grab = 2`) emits no hover cue on bar 0 and no
+        // drag/usage cue before the locked frame. Expecting 2 from a hand-fed
+        // `[true, true, false]` would pin an unreachable state.
+        let l = layout(SCREEN, 40.0);
+        let (_, hit1) = hsl_slider_rects(l.hsl_sliders[1][0], l.hsl_sliders[1][1]);
+        let on1 = Vec2::new(hit1[0] + hit1[2] * 0.5, hit1[1] + 1.0);
         let mut s = CreationState::new();
         s.category = 3;
-        s.hsl_hovered[1] = true;
-        s.hsl_grab = 2;
-        assert_eq!(hsl_slider_cues(&mut s, [true, true, false], true), 2);
+        // Latch frame on bar 1: only the aimed bar lights; the hover enter
+        // ticks once and the usage tick waits (`:87-90`, `:104-107`).
+        let h = hsl_sliders_update(&l, &mut s, on1, true);
+        assert_eq!(h, [false, true, false]);
+        assert_eq!(s.hsl_grab, 2);
+        assert_eq!(hsl_slider_cues(&mut s, h, true), 1);
+        // Locked frame: the first usage tick fires, holding it is silent.
+        let h = hsl_sliders_update(&l, &mut s, on1, true);
+        assert_eq!(h, [false, true, false]);
+        assert_eq!(hsl_slider_cues(&mut s, h, true), 1);
+        assert_eq!(hsl_slider_cues(&mut s, h, true), 0);
+        // Pointer moved onto bar 0 while still held: bar 0 stays usageLevel 2
+        // (`:61-64`, `:139-143`), so no highlight and no hover cue.
+        let (_, hit0) = hsl_slider_rects(l.hsl_sliders[0][0], l.hsl_sliders[0][1]);
+        let on0 = Vec2::new(hit0[0] + hit0[2] * 0.5, hit0[1] + 1.0);
+        let h = hsl_sliders_update(&l, &mut s, on0, true);
+        assert_eq!(h, [false, true, false]);
+        assert_eq!(hsl_slider_cues(&mut s, h, true), 0);
+        // Release clears the lock (`:50-52`); the bare hover on bar 0 takes
+        // over and re-arms the hover tick (`:143-151`).
+        let h = hsl_sliders_update(&l, &mut s, on0, false);
+        assert_eq!(h, [true, false, false]);
+        assert_eq!(s.hsl_grab, 0);
+        assert_eq!(hsl_slider_cues(&mut s, h, false), 1);
     }
 
     /// W4-g22 DOC-SWEEP witness — the census-only 888 sites: the seven
