@@ -1049,6 +1049,42 @@ fn dim(c: [u8; 4], opacity: f32) -> [u8; 4] {
     [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
 }
 
+/// `UIText._textSize.Y = (large ? 32f : 16f) * _textScale` (`UIText.cs:187`):
+/// a non-wrapped `UIText`'s layout box is the fixed 16 px (small) / 32 px
+/// (large) text height — also its `MinHeight` (`:190`) — not the 29 px
+/// `Mouse_Text` line spacing the wrapped `ChatManager.GetStringSize` returns.
+fn non_wrapped_text_height(scale: f32, large: bool) -> f32 {
+    if large { 32.0 * scale } else { 16.0 * scale }
+}
+
+/// `UIText.DrawSelf` (`UIText.cs:156-159`): the default `_shadowColor =
+/// Color.Black` (`:25`) scaled by the text alpha (`:156`) rides
+/// `ChatManager.DrawColorCodedStringShadow(..., spread: 1.5f)` — the four
+/// `ShadowDirections` passes (`ChatManager.cs:204-207, 376-382`) — then the
+/// colour pass. `BORDER_STRING_SHADOW` is the same four-way ±1.5 ring with
+/// the alpha-faded shadow colour (`draw_border_string_faded`).
+fn draw_ui_text(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color_bytes: [u8; 4],
+    label: &str,
+) {
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        x,
+        y,
+        scale,
+        &text::BORDER_STRING_SHADOW,
+        color::tint(color_bytes),
+        label,
+    );
+}
+
 /// Draw one `GroupOptionButton` (`GroupOptionButton.cs:210-251`): the
 /// `PanelGrayscale` base, the optional `CategoryPanelHighlight` selection
 /// border (inset `InnerHighlightRim = 7`), the hovered `CategoryPanelBorder`,
@@ -1113,15 +1149,18 @@ fn draw_group_option(
     if let Some((label, h_align, text_color)) = label {
         let scale = 1.0;
         let w = text::hud_text_width(r, lookups, label, scale);
-        let lh = text::line_height(lookups) * scale;
-        // `GroupOptionButton.cs:136-144` + `UIText.cs:84/154`: HAlign 1
-        // (publicity) puts the 16 px-reduced box at the right edge, so the
-        // glyph centre is the button centre + 8; the tag grid's 0.5 equals
-        // the button centre.
+        // The `GroupOptionButton` title is a child non-wrapped `UIText`
+        // (`GroupOptionButton.cs:136-144`), so its VAlign 0.5 box is the
+        // fixed 16 * scale height (`UIText.cs:187,190`), not the 29 px line
+        // spacing: y = rect.y + (h - 16) * 0.5 - 2.
+        let lh = non_wrapped_text_height(scale, false);
+        // `UIText.cs:84/154`: HAlign 1 (publicity) puts the 16 px-reduced box
+        // at the right edge, so the glyph centre is the button centre + 8;
+        // the tag grid's 0.5 equals the button centre.
         let x = group_option_title_x(rect, h_align, w);
-        // `UIText.DrawSelf` (`UIText.cs:130-139`).
+        // `UIText.DrawSelf` (`UIText.cs:130-139,156-159`).
         let y = rect[1] + (rect[3] - lh) * 0.5 - 2.0 * scale;
-        text::hud_text(r, lookups, x, y, scale, color::tint(text_color), label);
+        draw_ui_text(r, lookups, x, y, scale, text_color, label);
     }
 }
 
@@ -1158,11 +1197,31 @@ fn draw_form_button(
     );
 }
 
+/// The VAlign-1 wrapped `UIText`'s inner top (`UIText.cs:179-190` +
+/// `UIElement.cs:321-326`): `InternalSetText` adds `WrappedTextBottomPadding`
+/// (ctor default 20, `UIText.cs:87`) * scale to the laid-out block and sets
+/// `MinHeight = _textSize.Y + PaddingTop + PaddingBottom` (`:189`); a
+/// `Height (0, 1)` box clamps up to that minimum (`UIElement.cs:321-322`)
+/// and the VAlign-1 alignment (`:326`) puts its bottom at the parent's
+/// bottom, so a taller-than-parent block grows UP. Returns the box top plus
+/// PaddingTop (the `DrawSelf` pen origin before the small-font lift).
+fn wrapped_bottom_y0(
+    rect: [f32; 4],
+    padding: [f32; 4],
+    scale: f32,
+    lines: usize,
+    lh: f32,
+) -> f32 {
+    let box_h = (lines as f32 * lh + 20.0 * scale + padding[1] + padding[3]).max(rect[3]);
+    rect[1] + rect[3] - box_h + padding[1]
+}
+
 /// Draw a wrapped text block at `scale` inside `rect`'s padding (`UIText.
-/// IsWrapped`, `UIText.cs:126-194`): the text is measured at the available
-/// width, one `line_height * scale` per row, lifted by `2*scale`.
-/// `bottom_anchor` models the VAlign-1 `UIText` (the description strip,
-/// `AWorkshopPublishInfoState.cs:573-579`): when the block exceeds the box it
+/// IsWrapped`, `UIText.cs:126-194`): the text is wrapped by the shared
+/// `WrappedTextBuilder`, one `line_height * scale` per row, each row with the
+/// `UIText` four-way shadow, lifted by `2*scale`. `bottom_anchor` models the
+/// VAlign-1 `UIText` (the description strip, `AWorkshopPublishInfoState.cs:
+/// 573-579`): when the block + `WrappedTextBottomPadding` exceeds the box it
 /// grows UP instead of overflowing down. The disclaimer's `UIText` is
 /// VAlign 0 (`:237`) and keeps the top start.
 fn draw_wrapped(
@@ -1176,41 +1235,47 @@ fn draw_wrapped(
     bottom_anchor: bool,
 ) {
     let inner = uistate::inner(rect, padding);
+    // `ChatManager.LayoutSnippets(font, snippets, scale, width)`
+    // (`ChatManager.cs:153`) passes the inner width in screen px and
+    // `CreateWrappedText` divides it by the text scale for the unscaled
+    // builder (`UIText.cs:179`, `DynamicSpriteFont.cs:326`).
     let wrapped = crate::ui::text_wrap::create_wrapped_text(
         lookups.ui_font.as_ref(),
         text_in,
-        inner[2],
+        if scale > 0.0 { inner[2] / scale } else { inner[2] },
         crate::lang::active_culture(),
     );
+    // `ChatManager.LayoutSnippets` (`ChatManager.cs:154-174`): a zero-length
+    // '\n' run emits no snippet (`if (num2 > 0)`), so trailing empty
+    // paragraphs add neither a row nor height, while an interior empty row
+    // still advances `pos.Y` (kept).
+    let mut rows: Vec<&str> = wrapped.split('\n').collect();
+    while rows.last().is_some_and(|line| line.is_empty()) {
+        rows.pop();
+    }
     // `UIText.DrawSelf` (`UIText.cs:154`): `position.X += (innerW -
     // textSize.X) * TextOriginX` with the ctor default 0.5 — the wrapped
     // block's max line width is centred, its lines stay left-aligned
     // relative to each other.
-    let max_w = wrapped
-        .split('\n')
+    let max_w = rows
+        .iter()
         .map(|line| text::hud_text_width(r, lookups, line, scale))
         .fold(0.0f32, f32::max);
     let x = inner[0] + (inner[2] - max_w) * 0.5;
     let lh = text::line_height(lookups) * scale;
-    // `UIText.InternalSetText` sets `MinHeight = _textSize.Y + PaddingTop +
-    // PaddingBottom` (`UIText.cs:181-190`) and the layout pass clamps Height
-    // up to it (`UIElement.cs:317-326`) before the VAlign-1 shift: a block
-    // taller than the strip grows UP, its last line staying at the strip's
-    // bottom. ≤3-line en-US descriptions are unaffected (the term is 0).
-    let lines = wrapped.split('\n').count() as f32;
     let y0 = if bottom_anchor {
-        inner[1] - (lines * lh - inner[3]).max(0.0)
+        wrapped_bottom_y0(rect, padding, scale, rows.len(), lh)
     } else {
         inner[1]
     };
-    for (i, line) in wrapped.split('\n').enumerate() {
-        text::hud_text(
+    for (i, line) in rows.iter().enumerate() {
+        draw_ui_text(
             r,
             lookups,
             x,
             y0 + i as f32 * lh - 2.0 * scale,
             scale,
-            color::tint(color_bytes),
+            color_bytes,
             line,
         );
     }
@@ -1359,9 +1424,12 @@ pub fn draw_form(
                 }
                 let title = crate::lang::text("Workshop.PreviewImagePathTitle");
                 let title_w = text::hud_text_width(r, lookups, &title, 1.0);
-                let lh = text::line_height(lookups);
+                // The title and value are child non-wrapped `UIText`s
+                // (`UICharacterNameButton.cs:50-70`), VAlign 0.5 with the
+                // fixed 16 px box (`UIText.cs:187`), not the 29 px spacing.
+                let lh = non_wrapped_text_height(1.0, false);
                 let ty = plate[1] + (plate[3] - lh) * 0.5 - 2.0;
-                text::hud_text(r, lookups, plate[0] + 10.0, ty, 1.0, [1.0; 4], &title);
+                draw_ui_text(r, lookups, plate[0] + 10.0, ty, 1.0, [255; 4], &title);
                 let empty = crate::lang::text("Workshop.PreviewImagePathEmpty");
                 // `SetContents` treats `IsNullOrEmpty` as empty
                 // (`UICharacterNameButton.cs:85-98`): a prettified path of ""
@@ -1374,13 +1442,13 @@ pub fn draw_form(
                     [128, 128, 128, 255]
                 };
                 let contents = contents.unwrap_or(empty);
-                text::hud_text(
+                draw_ui_text(
                     r,
                     lookups,
                     plate[0] + title_w + 20.0,
                     ty,
                     1.0,
-                    color::tint(value_color),
+                    value_color,
                     &contents,
                 );
             }
@@ -1472,11 +1540,14 @@ pub fn draw_form(
         [147, 147, 147, 178],
     );
     let desc = crate::lang::text(&state.description_key);
+    // `AddDescriptionPanel` (`AWorkshopPublishInfoState.cs:573-580`): only
+    // PaddingLeft/Right/Top = 4 are set; `PaddingBottom` stays the
+    // `UIElement` default 0 (`UIElement.cs:57`).
     draw_wrapped(
         r,
         lookups,
         l.description,
-        [4.0, 4.0, 4.0, 4.0],
+        [4.0, 4.0, 4.0, 0.0],
         &desc,
         0.85,
         [255; 4],
@@ -1539,14 +1610,15 @@ fn draw_category_plate(
     let title = crate::lang::text(title_key);
     let w = text::hud_text_width(r, lookups, &title, 1.0);
     // `UIText.DrawSelf` (`UIText.cs:154`, `TextOriginX = 0.5`): the title is
-    // centred in the plate's padded 100 % width (`:457-469`).
-    text::hud_text(
+    // centred in the plate's padded 100 % width (`:457-469`), with the
+    // `UIText` shadow (`UIText.cs:156-159`).
+    draw_ui_text(
         r,
         lookups,
         rect[0] + (rect[2] - w) * 0.5,
         rect[1] + 5.0 + 6.0 - 2.0,
         1.0,
-        [1.0; 4],
+        [255; 4],
         &title,
     );
 }
@@ -2000,5 +2072,44 @@ mod tests {
         let l = form_layout(Vec2::new(1600.0, 900.0), 4);
         wheel(&l, &mut short, Vec2::new(600.0, 400.0), -1);
         assert_eq!(short.scroll, 0.0);
+    }
+
+    /// c2610 — a non-wrapped `UIText`'s box is `(large ? 32 : 16) * scale`
+    /// (`UIText.cs:187`), not the 29 px `Mouse_Text` line spacing: the
+    /// GroupOptionButton title centres against 16 px (34 px button → y = 7)
+    /// and the 80 px preview plate's captions against 16 px (y = 30).
+    #[test]
+    fn non_wrapped_text_box_is_sixteen_pixels_not_the_line_spacing() {
+        assert_eq!(non_wrapped_text_height(1.0, false), 16.0);
+        assert!((non_wrapped_text_height(0.85, false) - 13.6).abs() < 1e-6);
+        assert_eq!(non_wrapped_text_height(1.0, true), 32.0);
+        let button = [0.0, 0.0, 184.733_3, 34.0];
+        let lh = non_wrapped_text_height(1.0, false);
+        let y = button[1] + (button[3] - lh) * 0.5 - 2.0;
+        assert_eq!(y, 7.0, "the 16 px box: (34-16)/2 - 2 (`UIText.cs:187,138`)");
+        let plate = [0.0, 0.0, 400.0, 80.0];
+        let ty = plate[1] + (plate[3] - lh) * 0.5 - 2.0;
+        assert_eq!(ty, 30.0, "the 16 px box in the 80 px preview plate");
+    }
+
+    /// c2611 — the description strip (`AWorkshopPublishInfoState.cs:558-581`)
+    /// sets Padding 4/4/4 and leaves PaddingBottom at the `UIElement` default
+    /// 0; the wrapped `UIText` adds `WrappedTextBottomPadding` 20 * 0.85 =
+    /// 17 (`UIText.cs:87,183`) and `MinHeight` also carries PaddingTop 4.
+    /// The 2-line en-US block (2 * 29 * 0.85 = 49.3) is 49.3 + 17 + 4 =
+    /// 70.3 > 64, so the VAlign-1 box grows UP: y0 = 726 + 64 - 70.3 + 4 =
+    /// 723.7, first line pen 722.0 (vs the old 726 + 4 = 730 top).
+    #[test]
+    fn description_strip_grows_up_with_the_wrapped_bottom_padding() {
+        let plate = [512.0, 726.0, 576.0, 64.0];
+        let padding = [4.0, 4.0, 4.0, 0.0];
+        let lh = 29.0 * 0.85;
+        let y0 = wrapped_bottom_y0(plate, padding, 0.85, 2, lh);
+        assert!((y0 - 723.7).abs() < 1e-3, "y0 = {y0}");
+        let pen = y0 - 2.0 * 0.85;
+        assert!((pen - 722.0).abs() < 1e-3, "first-line pen = {pen}");
+        // One line (24.65 + 21 = 45.65 < 64) keeps the parent height: the
+        // box stays 64 tall, y0 = 726 + 4.
+        assert_eq!(wrapped_bottom_y0(plate, padding, 0.85, 1, lh), 730.0);
     }
 }

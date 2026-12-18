@@ -187,12 +187,23 @@ pub fn option_rect(list: &[f32; 4], i: usize) -> [f32; 4] {
     [x, list[1] + row as f32 * ROW_PITCH + 3.0, BUTTON, BUTTON]
 }
 
-/// Whether the secret-seed button shows (`RefreshSecretSeedButton`'s
-/// flag, `:166`): a tracked interface seed, an entered text or a parked
-/// text. The port's tracker is the draft's own lists (no settings
-/// persistence — documented deviation).
+/// Whether the secret-seed button shows (`RefreshSecretSeedButton`'s flag,
+/// `UIWorldCreationAdvanced.cs:167`):
+/// `SecretSeedsTracker.SeedsForInterface.Count > 0 || HasEnteredSpecialSeed
+/// || HasDisabledSecretSeed`. `tracked` is the persisted tracker snapshot
+/// (`Settings::secret_seeds`, the same list `SecretSeedsState::tracked`
+/// mirrors in `app/mod.rs`).
+pub fn secret_button_shows_with_tracker(draft: &NewWorldDraft, tracked: &[String]) -> bool {
+    !tracked.is_empty()
+        || draft.has_entered_special_seed()
+        || draft.has_disabled_secret_seed()
+}
+
+/// [`secret_button_shows_with_tracker`] without the persisted tracker
+/// snapshot (the pre-existing call shape; the live `flow.rs` call sites must
+/// pass `app.settings.secret_seeds` — cross-file follow-up).
 pub fn secret_button_shows(draft: &NewWorldDraft) -> bool {
-    draft.has_entered_special_seed() || draft.has_disabled_secret_seed()
+    secret_button_shows_with_tracker(draft, &[])
 }
 
 /// The secret-seed button's rect (`:169-178`): the cell after the last
@@ -239,22 +250,31 @@ pub fn hover_description(
     let list = list_rect(&info);
     for i in 0..OPTION_TABLE.len() {
         if in_rect(mouse, option_rect(&list, i)) {
+            // OnMouseOver of the element: `ShowOptionDescription`
+            // (`UIWorldCreationAdvanced.cs:201-204`) sets its title; the
+            // latch records that an element is hovered so the later
+            // MouseOut (`ClearOptionDescription`, `:191/:275/:425/:439` ->
+            // `:397-400`) flips the fallback title.
+            latch.description_title(true);
             return (lang::text(&title_key(i)), lang::text(&description_key(i)));
         }
     }
     if secret_shows && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
+        latch.description_title(true);
         return (
             lang::text("UI.WorldDescriptionSecretSeeds_Title"),
             joined_seeds.to_string(),
         );
     }
     if in_rect(mouse, seed_plate_rect(&info)) {
+        latch.description_title(true);
         return (
             lang::text("UI.WorldDescriptionDefault_Title"),
             lang::text("UI.WorldDescriptionSeed"),
         );
     }
     if in_rect(mouse, random_rect(&info)) {
+        latch.description_title(true);
         return (
             // `Language.GetText(Description.Key + "_Title")` (`:373`):
             // `UI.WorldCreationRandomizeSeedDescription_Title` = "Randomize"
@@ -394,6 +414,18 @@ pub enum Click {
 
 /// The click table over the live geometry.
 pub fn click_at(draft: &NewWorldDraft, screen: Vec2, mouse: Vec2) -> Click {
+    click_at_with_tracker(draft, &[], screen, mouse)
+}
+
+/// [`click_at`] with the persisted `SecretSeedsTracker` snapshot
+/// (`Settings::secret_seeds`): the secret cell hits whenever the C#
+/// `RefreshSecretSeedButton` flag is true (`UIWorldCreationAdvanced.cs:167`).
+pub fn click_at_with_tracker(
+    draft: &NewWorldDraft,
+    tracked: &[String],
+    screen: Vec2,
+    mouse: Vec2,
+) -> Click {
     let root = root_rect(screen);
     if in_rect(mouse, apply_rect(&root)) {
         return Click::Apply;
@@ -412,7 +444,9 @@ pub fn click_at(draft: &NewWorldDraft, screen: Vec2, mouse: Vec2) -> Click {
             return Click::Option(i);
         }
     }
-    if secret_button_shows(draft) && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
+    if secret_button_shows_with_tracker(draft, tracked)
+        && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len()))
+    {
         return Click::SecretSeeds;
     }
     Click::None
@@ -435,6 +469,22 @@ pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     draft: &mut NewWorldDraft,
+    screen: Vec2,
+    mouse: Vec2,
+    glitch: EverythingGlitch,
+) {
+    draw_screen_with_tracker(r, lookups, draft, &[], screen, mouse, glitch);
+}
+
+/// [`draw_screen`] with the persisted `SecretSeedsTracker` snapshot
+/// (`Settings::secret_seeds`): the secret cell and its hover description
+/// follow the C# `SeedsForInterface.Count > 0` term
+/// (`UIWorldCreationAdvanced.cs:167`).
+pub fn draw_screen_with_tracker(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    draft: &mut NewWorldDraft,
+    tracked: &[String],
     screen: Vec2,
     mouse: Vec2,
     glitch: EverythingGlitch,
@@ -494,7 +544,8 @@ pub fn draw_screen(
     }
     // The secret-seed button (`RefreshSecretSeedButton`): the
     // `Seed_Secret` icon, selected = HasEnteredSpecialSeed.
-    if secret_button_shows(draft) {
+    let secret_shows = secret_button_shows_with_tracker(draft, tracked);
+    if secret_shows {
         let rect = secret_rect(&list, OPTION_TABLE.len());
         draw_seed_button(
             r,
@@ -544,7 +595,6 @@ pub fn draw_screen(
             |s| text::hud_text_width(r, lookups, s, 1.0),
         )
     };
-    let secret_shows = secret_button_shows(draft);
     let (title, body) =
         hover_description(secret_shows, &root, mouse, &joined, &mut draft.advanced_hover);
     // `UIText.DrawSelf` (`UIText.cs:131-155`): the title is non-large, so it
@@ -1007,5 +1057,67 @@ mod tests {
         );
         assert_eq!(latch.description_title(false), "UI.WorldDescriptionDefault_Title");
         assert_eq!(latch.description_title(true), "UI.WorldDescriptionDefault_Title");
+    }
+
+    /// c2621 — `hover_description` must feed the latch's "element hovered"
+    /// half on every hovered branch, so the first hover→idle transition runs
+    /// `ClearOptionDescription`'s title swap (`UIWorldCreationAdvanced.cs:
+    /// 397-400`): `UI.WorldDescriptionDefault` at the ctor (`:326`), then
+    /// `UI.WorldDescriptionDefault_Title` from the first mouse-out on.
+    #[test]
+    fn the_description_title_flips_after_hover_then_idle() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let info = info_rect(&panel_rect(&root));
+        let list = list_rect(&info);
+        let opt0 = option_rect(&list, 0);
+        let over_opt0 = Vec2::new(opt0[0] + 30.0, opt0[1] + 30.0);
+        let idle = Vec2::new(0.0, 0.0);
+        let mut latch = HoverLatch::default();
+        // Idle from the start: the ctor title stays.
+        let (title, body) = hover_description(false, &root, idle, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionDefault"));
+        // Hover an option: its title key (and the latch sees the hover).
+        let (title, body) = hover_description(false, &root, over_opt0, "-", &mut latch);
+        assert_eq!(title, lang::text(&title_key(0)));
+        assert_eq!(body, lang::text(&description_key(0)));
+        // First hover-out: ClearOptionDescription swaps the fallback title.
+        let (title, body) = hover_description(false, &root, idle, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionDefault"));
+        assert!(latch.description_defaulted);
+        // A later hover→idle keeps it (`:399` sets it every mouse-out).
+        let _ = hover_description(false, &root, over_opt0, "-", &mut latch);
+        let (title, _) = hover_description(false, &root, idle, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+    }
+
+    /// c2619 — `RefreshSecretSeedButton`'s flag is
+    /// `SecretSeedsTracker.SeedsForInterface.Count > 0 || HasEnteredSpecialSeed
+    /// || HasDisabledSecretSeed` (`UIWorldCreationAdvanced.cs:167`): a saved
+    /// tracker snapshot shows the secret cell even with an empty draft, and
+    /// the click table gates on the same flag.
+    #[test]
+    fn the_secret_button_shows_for_a_saved_tracker_snapshot() {
+        let draft = NewWorldDraft::new(0, 0);
+        assert!(!secret_button_shows(&draft));
+        let tracked = vec!["pumpkinseason".to_string()];
+        assert!(secret_button_shows_with_tracker(&draft, &tracked));
+        assert!(!secret_button_shows_with_tracker(&draft, &[]));
+        // The secret cell resolves only with the tracker snapshot present.
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let info = info_rect(&panel_rect(&root));
+        let list = list_rect(&info);
+        let cell = secret_rect(&list, OPTION_TABLE.len());
+        let mouse = Vec2::new(cell[0] + 30.0, cell[1] + 30.0);
+        assert_eq!(click_at_with_tracker(&draft, &tracked, screen, mouse), Click::SecretSeeds);
+        assert_eq!(click_at(&draft, screen, mouse), Click::None);
+        // An entered seed keeps the old draft-only path alive.
+        let mut entered = draft.clone();
+        entered.add_seed_from_seedmenu("pumpkinseason");
+        assert!(secret_button_shows(&entered));
+        assert_eq!(click_at(&entered, screen, mouse), Click::SecretSeeds);
     }
 }
