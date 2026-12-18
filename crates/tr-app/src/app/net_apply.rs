@@ -376,6 +376,110 @@ fn wall_break_fail(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
     app.world_key = None;
 }
 
+/// The `17` reader's fail-arm entry into `WorldGen.KillTile(x, y, fail: true)`
+/// (`MessageBuffer.cs:1211`/`:1237`/`:1307`) with the C# `KillTile` entry
+/// gate (`WorldGen.cs:64165-64173`): `CheckTileBreakability` runs BEFORE the
+/// fail tick, so a `2` (locked-door support, container support, …) returns
+/// without any effect — no cue, no dust, no conversions, no re-frame
+/// (a18-020). The non-fail arms already pass through `replicated_break`'s own
+/// gate.
+fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
+    if edit::check_tile_breakability(&app.world, x, y) == 2 {
+        return; // `:64170-64173`
+    }
+    crate::world_sim::editing::replicated_break_fail(app, x, y, spawn_dust);
+}
+
+/// The `17` kind 7/14/23 client tail — `WorldGen.PoundTile`/`SlopeTile`'s
+/// `KillTile(i, j, fail: true, effectOnly: true)` dust (`WorldGen.cs:82289`,
+/// `:82330`, amount/type table `:64328-64336`), the int-overload
+/// `PlaySound(0, i*16, j*16)` (`:82291`/`:82331` — attenuation gate first,
+/// then the case-0 `Next(3)` + `Next(-10,11)` on the bare global stream,
+/// `LegacySoundPlayer.cs:386-389`, `:440-452`) and `SquareTileFrame`
+/// (`:82292`/`:82332`). Client only: the host (`netMode == 2`) refuses the
+/// dust (`Dust.cs:94-97`) and the sound (`LegacySoundPlayer.cs:386-388`)
+/// before any draw, so its arms keep only the core write + re-frame.
+fn client_slope_pound_tail(app: &mut App, x: i32, y: i32) {
+    let tile = app.world.tile(x, y).copied().unwrap_or_default();
+    // `:64165-64173` CheckTileBreakability gate and `:64324-64327` (470/475
+    // return with `fail` before the dust).
+    if !matches!(tile.kind, 470 | 475)
+        && edit::check_tile_breakability(&app.world, x, y) != 2
+    {
+        let ctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.global();
+        crate::world_dust_tile::tile_break_burst(
+            rng,
+            &mut gen_rng,
+            app.disco,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+            x,
+            y,
+            &tile,
+            true,
+        );
+        app.world.frame_rng = gen_rng;
+    }
+    app.audio.play_place_sound(
+        (0, 1),
+        x as f32 * TILE_PX,
+        y as f32 * TILE_PX,
+        app.rngs.global(),
+    );
+    let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
+    app.world_key = None;
+}
+
+/// The `17` kind-22 `WorldGen.ReplaceWall(x, y, num152)`
+/// (`MessageBuffer.cs:1269-1272`, `WorldGen.cs:63139-63165`): the core
+/// [`edit::replace_wall`] write plus the tail the old arm dropped — the ten
+/// `KillWall_MakeWallDust` puffs (`:63154-63158`), `KillWall_PlaySounds`
+/// (`:63159`) and `KillWall_DropItems` (`:63160`). `host` gates the split:
+/// the host spawns the old wall's item (`KillWall_GetItemDrops`); the client
+/// draws the dust (`Dust.NewDust` refuses at `netMode == 2`, `Dust.cs:94-97`)
+/// and plays the cue (the host's `PlaySound` returns null at `netMode == 2`,
+/// `LegacySoundPlayer.cs:386-389`). Both ride the reader's bare `Main.rand`
+/// stream (`Main.cs:16895`).
+fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
+    let Some(old) = edit::replace_wall(&mut app.world, x, y, target) else {
+        return;
+    };
+    if host {
+        let id = edit::kill_wall_drop(old);
+        if id > 0 {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, 1, x, y);
+        }
+    } else {
+        let ctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.global();
+        crate::world_dust_wall::wall_break_burst(
+            rng,
+            &mut gen_rng,
+            app.disco,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+            x,
+            y,
+            old,
+            10,
+        );
+        app.world.frame_rng = gen_rng;
+        app.audio.play_wall_break_sound(
+            edit::kill_wall_sound(old),
+            x as f32 * TILE_PX,
+            y as f32 * TILE_PX,
+            app.rngs.global(),
+        );
+    }
+    app.world_key = None;
+}
+
 /// The `17 TileManipulation` reader (`MessageBuffer.cs:1119-1288`) — the
 /// host's apply + relay. `id` is the sender (`this.whoAmI`); the spam
 /// counters (`:1141-1146`) are dormant (`Netplay.SpamCheck` defaults false,
@@ -417,7 +521,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             if !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, false, true);
             } else {
-                crate::world_sim::editing::replicated_break_fail(app, x, y, false);
+                replicated_break_fail_checked(app, x, y, false);
             }
         }
         1 => {
@@ -473,7 +577,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             if !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, true, true);
             } else {
-                crate::world_sim::editing::replicated_break_fail(app, x, y, false);
+                replicated_break_fail_checked(app, x, y, false);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -497,8 +601,11 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 edit::kill_wire(&mut app.world, x, y, color)
             };
             if changed {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+                // `WorldGen.PlaceWire`/`KillWire` (`WorldGen.cs:58115`/
+                // `:58126`): `SoundEngine.PlaySound(0, i*16, j*16)`. The
+                // host (`netMode == 2`) refuses in the legacy player before
+                // any draw (`LegacySoundPlayer.cs:386-389`), so no cue runs
+                // here.
                 if !place {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 530, 1, x, y);
@@ -512,8 +619,6 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             // `WorldGen.PoundTile(x, y)` (`:1197`) — the half-brick toggle.
             let holds = holds_items(&app.world_chests);
             if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                 app.world_key = None;
             }
         }
@@ -525,8 +630,10 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 edit::kill_actuator(&mut app.world, x, y)
             };
             if changed {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+                // `WorldGen.PlaceActuator`/`KillActuator`
+                // (`WorldGen.cs:58011`/`:58036`): the host's
+                // `PlaySound(0, …)` refuses at `netMode == 2`
+                // (`LegacySoundPlayer.cs:386-389`).
                 if e.kind == 9 {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 849, 1, x, y);
@@ -539,8 +646,6 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             // `WorldGen.SlopeTile(x, y, num152)` (`:1225`).
             let holds = holds_items(&app.world_chests);
             if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                 app.world_key = None;
             }
         }
@@ -582,7 +687,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 if !fail {
                     crate::world_sim::editing::replicated_break(app, x, y, false, true);
                 } else {
-                    crate::world_sim::editing::replicated_break_fail(app, x, y, false);
+                    replicated_break_fail_checked(app, x, y, false);
                 }
                 let still = app
                     .world
@@ -605,15 +710,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         }
         22 => {
             // `WorldGen.ReplaceWall(x, y, (ushort)num152)` (`:1269`).
-            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value as u16) {
-                app.audio.play_wall_break_sound(
-                    edit::kill_wall_sound(old),
-                    x as f32 * TILE_PX,
-                    y as f32 * TILE_PX,
-                    app.rngs.global(),
-                );
-                app.world_key = None;
-            }
+            replace_wall_net(app, x, y, e.value as u16, true);
         }
         23 => {
             // `:1271-1275` — the slope-set pound: `CanPoundTile` gates, then
@@ -625,8 +722,6 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 }
                 let holds = holds_items(&app.world_chests);
                 if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
-                    app.audio
-                        .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                     app.world_key = None;
                 }
             }
@@ -690,7 +785,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 // fail arm too: the cue, the 3-dust burst, the grass/brick
                 // conversions and the re-frame (a14-p01-4 / a14-g19-2). The
                 // crack book clears only on `!flag23` (`:1212-1215`).
-                crate::world_sim::editing::replicated_break_fail(app, x, y, true);
+                replicated_break_fail_checked(app, x, y, true);
             }
         }
         1 => {
@@ -729,7 +824,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
             } else {
                 // The fail tick: cue + dust + conversions (a14-p01-4).
-                crate::world_sim::editing::replicated_break_fail(app, x, y, true);
+                replicated_break_fail_checked(app, x, y, true);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -750,8 +845,18 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 edit::kill_wire(&mut app.world, x, y, color)
             };
             if changed {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+                // `WorldGen.PlaceWire`/`KillWire` (`WorldGen.cs:58115`/
+                // `:58126`): the int-overload `PlaySound(0, i*16, j*16)` —
+                // attenuation gate, then case 0's `Next(3)` variation pick +
+                // `Next(-10, 11) * 0.01` pitch on the bare global stream
+                // (`LegacySoundPlayer.cs:440-452`; the reader runs outside
+                // every SwapRandom, S1-E-21i).
+                app.audio.play_place_sound(
+                    (0, 1),
+                    x as f32 * TILE_PX,
+                    y as f32 * TILE_PX,
+                    app.rngs.global(),
+                );
                 // The client's KillWire drops nothing (`netMode != 1` gate,
                 // `WorldGen.cs:58128`) but still emits the five puffs
                 // (`:58132-58135`).
@@ -762,11 +867,15 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         7 => {
+            // `WorldGen.PoundTile(x, y)` (`:1197`): the half-brick toggle then
+            // the `KillTile(fail: true, effectOnly: true)` dust, the Dig 0 cue
+            // and `SquareTileFrame` (`WorldGen.cs:82314-82347`).
             let holds = holds_items(&app.world_chests);
-            if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
-                app.world_key = None;
+            if edit::can_pound_tile(&app.world, x, y, false, holds) {
+                if let Some(t) = app.world.tile_mut(x, y) {
+                    t.flags ^= tr_core::tile::FLAG_HALF_BRICK;
+                }
+                client_slope_pound_tail(app, x, y);
             }
         }
         8 | 9 => {
@@ -776,8 +885,17 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 edit::kill_actuator(&mut app.world, x, y)
             };
             if changed {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+                // `WorldGen.PlaceActuator`/`KillActuator`
+                // (`WorldGen.cs:58011`/`:58036`): the int-overload
+                // `PlaySound(0, i*16, j*16)` (case-0 `Next(3)` +
+                // `Next(-10, 11)` on the bare global stream,
+                // `LegacySoundPlayer.cs:440-452`).
+                app.audio.play_place_sound(
+                    (0, 1),
+                    x as f32 * TILE_PX,
+                    y as f32 * TILE_PX,
+                    app.rngs.global(),
+                );
                 if e.kind == 9 {
                     // `KillActuator`'s five type-50 puffs (`WorldGen.cs:58032-58035`).
                     wire_kill_dust(app, x, y);
@@ -786,11 +904,16 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         14 => {
+            // `WorldGen.SlopeTile(x, y, num152)` (`:1225`): `halfBrick(false)`
+            // + `slope(num152)`, then the fail-dust / Dig 0 / `SquareTileFrame`
+            // tail (`WorldGen.cs:82277-82312`).
             let holds = holds_items(&app.world_chests);
-            if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
-                app.audio
-                    .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
-                app.world_key = None;
+            if edit::can_pound_tile(&app.world, x, y, false, holds) {
+                if let Some(t) = app.world.tile_mut(x, y) {
+                    t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                    t.set_slope(e.value as u8);
+                }
+                client_slope_pound_tail(app, x, y);
             }
         }
         15 => {
@@ -823,32 +946,30 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 if !fail {
                     crate::world_sim::editing::replicated_break(app, x, y, true, false);
                 } else {
-                    crate::world_sim::editing::replicated_break_fail(app, x, y, true);
+                    replicated_break_fail_checked(app, x, y, true);
                 }
             }
         }
         22 => {
-            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value as u16) {
-                app.audio.play_wall_break_sound(
-                    edit::kill_wall_sound(old),
-                    x as f32 * TILE_PX,
-                    y as f32 * TILE_PX,
-                    app.rngs.global(),
-                );
-                app.world_key = None;
-            }
+            // `WorldGen.ReplaceWall(x, y, (ushort)num152)` (`:1269`) — the
+            // client draws the ten wall puffs and plays the old wall's cue
+            // (`WorldGen.cs:63154-63160`), no drop (the loot arrives as `21`).
+            replace_wall_net(app, x, y, e.value as u16, false);
         }
         23 => {
+            // `:1271-1275` — the slope-set pound: `CanPoundTile` gates, then
+            // `slope(num152)` + `PoundTile` (`WorldGen.cs:82314-82347`).
             let holds = holds_items(&app.world_chests);
             if edit::can_pound_tile(&app.world, x, y, false, holds) {
                 if let Some(t) = app.world.tile_mut(x, y) {
                     t.set_slope(e.value as u8);
                 }
                 let holds = holds_items(&app.world_chests);
-                if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
-                    app.audio
-                        .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
-                    app.world_key = None;
+                if edit::can_pound_tile(&app.world, x, y, false, holds) {
+                    if let Some(t) = app.world.tile_mut(x, y) {
+                        t.flags ^= tr_core::tile::FLAG_HALF_BRICK;
+                    }
+                    client_slope_pound_tail(app, x, y);
                 }
             }
         }
@@ -1045,12 +1166,28 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32) {
 }
 
 /// The door seams' object drops (`edit::ObjectDrop` → `registry::tile_drop`,
-/// the `doors.rs` `interaction_events` shape) on the bare global stream.
+/// the `doors.rs` `interaction_events` shape) on the bare global stream. The
+/// record's own item override wins (`d.item`, the sunflower 63 / TE drops /
+/// the Life Fruit 1291) over the registry lookup, and the spawn uses the
+/// C# `Item.NewItem` rect centre [`edit::ObjectDrop::spawn_center_px`]
+/// (`WorldGen.cs:64577-64591`; the same resolution as
+/// `world_sim/editing.rs::break_drop_events`).
 fn spawn_object_drops(app: &mut App, drops: Vec<edit::ObjectDrop>) {
     for d in drops {
-        if let Some(id) = crate::registry::object_drop(d.tile_kind, d.style) {
+        if let Some(id) = d
+            .item
+            .map(|item| item as u16)
+            .or_else(|| crate::registry::object_drop(d.tile_kind, d.style))
+        {
             let rng = app.rngs.global();
-            crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, 1, d.x, d.y);
+            let (px, py) = d.spawn_center_px();
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                id,
+                1,
+                Vec2::new(px, py),
+            );
         }
     }
 }
@@ -1286,15 +1423,45 @@ pub(crate) fn host_talk_npc(app: &mut App, server: &net::Server, id: u32, npc: i
     if let Some(p) = app.remote_players.get_mut(&id) {
         p.talk_npc = if npc >= 0 { Some(npc) } else { None };
     }
-    // `Player.SetTalkNPC`'s `netMode != 1` bestiary arm (`Player.cs:4379-
-    // 4382`): the host registers the chat start with the NPC's credit.
-    if npc >= 0 {
-        if let Some(n) = app.npcs.get(npc as usize) {
-            let entry = crate::bestiary::try_entry_for_npc(n.kind, n.slime);
-            if let Some(entry) = entry {
-                app.bestiary.set_was_chat_with_directly(entry.credit_id);
+    // `Player.SetTalkNPC`'s `netMode != 1` bestiary arm (`Player.cs:4367-
+    // 4370`): `Main.BestiaryTracker.Chats.RegisterChatStartWith(nPC)`
+    // (`NPCWasChatWithTracker.cs:21-30`) — the set add is gated on the
+    // first-time edge (`bool flag = !_chattedWithPlayer.Contains(...)`), the
+    // add runs `TryGrantingBestiary100PercentAchievement` (`:32-41`), and the
+    // host (`netMode == 2`) broadcasts `NetBestiaryModule.SerializeChat(npc
+    // .netID)` only on that edge (`:26-29`, the module-4 Chat body: u8 2 +
+    // i16 net id, `NetBestiaryModule.cs:35-42`).
+    let chat_entry = if npc >= 0 {
+        let entry = app
+            .npcs
+            .get(npc as usize)
+            .and_then(|n| crate::bestiary::try_entry_for_npc(n.kind, n.slime));
+        if let Some(entry) = entry {
+            let newly = !app.bestiary.was_chat_with(entry.credit_id);
+            app.bestiary.set_was_chat_with_directly(entry.credit_id);
+            if newly {
+                let _ = app.try_grant_bestiary_100_net();
+                Some(entry)
+            } else {
+                None
             }
+        } else {
+            None
         }
+    } else {
+        None
+    };
+    if let Some(entry) = chat_entry {
+        let body = crate::app::netmodules::BestiaryKill {
+            kind: 2,
+            npc_net_id: entry.net_id as i16,
+            kill_count: 0,
+        }
+        .encode();
+        server.broadcast(&S2c::NetModule {
+            module: crate::app::netmodules::module_id::BESTIARY,
+            body,
+        });
     }
     server.broadcast_except(
         &S2c::TalkNpc(net::TalkNpc {
@@ -1526,6 +1693,25 @@ fn replace_tile_apply(
         && !s.contains(SeedFlags::REMIX)
         && !s.contains(SeedFlags::NOT_THE_BEES)
         && !s.contains(SeedFlags::DONT_STARVE);
+    // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)`
+    // (`WorldGen.cs:63263-63270`) captures its `tileCache` at entry: snapshot
+    // the two candidate cells BEFORE `replace_tile_commit` clears/overwrites
+    // them — the post-commit tile no longer carries the pre-kill frames the
+    // drop tables read (`KillTile_GetItemDrops`' `tileCache`, `:63964`).
+    let pre_kill_extra = |ex: i32, ey: i32| -> Option<crate::world_sim::editing::HitCell> {
+        app.world
+            .tile(ex, ey)
+            .filter(|t| t.active())
+            .map(|t| crate::world_sim::editing::HitCell {
+                x: ex,
+                y: ey,
+                kind: t.kind,
+                frame_x: t.frame_x,
+                frame_y: t.frame_y,
+            })
+    };
+    let extra_up = pre_kill_extra(ax, ay - 1);
+    let extra_down = pre_kill_extra(ax, ay + 1);
     let holds = holds_items(&app.world_chests);
     edit::replace_tile_commit(
         &mut app.world,
@@ -1537,22 +1723,62 @@ fn replace_tile_apply(
         tenth_plain,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
     );
-    // The `ReplaceTile_EliminateNaturalExtras` kills' object-drop records —
-    // `replace_tile_commit` collects them into `plan.drops` AND the kills
-    // into `plan.kills`: the C# `KillTile(x, y±1)` there runs
-    // `KillTile_DropItems` on the host (`netMode != 1`,
-    // `WorldGen.cs:64489-64492`) plus its cue table. The client discards the
-    // drops (the loot arrives as `21`).
+    // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)` are FULL kills:
+    // on the host (`netMode != 1`) they run `KillTile_DropBait` +
+    // `KillTile_DropItems` and the cascade's per-cell drops (`WorldGen.cs:
+    // 64489-64493`, `:64577-64591`) — the hit cell's `cell_drops`, the nested
+    // `cell_kills`, herbs, piles, pots and the object records. Resolve each
+    // `plan.kills` record through `break_drop_events` with its pre-kill
+    // `HitCell` (a18-021); `plan.drops` is the `kill.object_drops` subset that
+    // `break_drop_events` already resolves at the rect centre, so the old
+    // object-only `spawn_object_drops(plan.drops)` would double-spawn it. The
+    // client discards the drops (the loot arrives as `21`).
     if host {
-        spawn_object_drops(app, std::mem::take(&mut plan.drops));
+        let ctx = crate::world_sim::editing::drop_ctx(app);
+        for (kx, ky, kill) in &plan.kills {
+            let hit = if *kx == ax && *ky == ay - 1 {
+                extra_up
+            } else if *kx == ax && *ky == ay + 1 {
+                extra_down
+            } else {
+                None
+            };
+            let (drops, _portals) = crate::world_sim::editing::break_drop_events(
+                kill,
+                &app.world,
+                hit,
+                false,
+                0,
+                app.rngs.global(),
+                &ctx,
+            );
+            for (id, count, px, py) in drops {
+                let rng = app.rngs.global();
+                crate::world_sim::items::spawn_item_drop_px(
+                    &mut app.items,
+                    rng,
+                    id,
+                    count,
+                    Vec2::new(px, py),
+                );
+            }
+        }
     }
     // `ReplaceTile_EliminateNaturalExtras`'s `KillTile` cue tables
     // (`KillTile_PlaySounds`, `fail: false`) — the same per-case dispatcher
     // `block_swap.rs::play_kill_sounds` runs, at each killed cell on the
     // `UpdatePlayers` stream (the kills precede the write in C#;
-    // `WorldGen.cs:62649-62662`).
+    // `WorldGen.cs:62649-62662`). The pre-kill `frame_x` feeds the cue's
+    // style table.
     for (kx, ky, kill) in &plan.kills {
-        let sounds = edit::kill_tile_sound(kill.kind, 0, false);
+        let frame_x = if *kx == ax && *ky == ay - 1 {
+            extra_up.map_or(0, |h| h.frame_x)
+        } else if *kx == ax && *ky == ay + 1 {
+            extra_down.map_or(0, |h| h.frame_x)
+        } else {
+            0
+        };
+        let sounds = edit::kill_tile_sound(kill.kind, frame_x, false);
         let (px, py) = (*kx as f32 * TILE_PX, *ky as f32 * TILE_PX);
         for cue in [sounds.primary, sounds.extra, sounds.shatter]
             .into_iter()
@@ -1637,5 +1863,432 @@ mod tests {
             "Dust.cs:94-97 refuses on netMode 2"
         );
         assert_eq!(host.audio.played_count(), before_host_played + 1);
+    }
+
+    /// a18-020 — the `17` fail arms (`kind` 0/4/20 with `value == 1`) go
+    /// through `WorldGen.KillTile(x, y, fail: true)`, which runs
+    /// `CheckTileBreakability` BEFORE the fail tick (`WorldGen.cs:64165-
+    /// 64173`): `2` returns with no cue, no dust, no conversion and no
+    /// re-frame. A locked golden door under the target refuses (2).
+    #[test]
+    fn a18_020_fail_arms_gate_check_tile_breakability() {
+        fn refused_fixture() -> App {
+            let mut app = flow_app(None, vec![], vec![]);
+            let idx = app.world.index(4, 3);
+            app.world.tiles[idx] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+            let below = app.world.index(4, 4);
+            app.world.tiles[below] = tr_core::Tile {
+                kind: 10,
+                frame_y: 600, // the golden locked-door band (594..=646)
+                ..Default::default()
+            };
+            app.world.tiles[below].flags |= tr_core::tile::FLAG_ACTIVE;
+            app
+        }
+        for kind in [0u8, 4, 20] {
+            let mut app = refused_fixture();
+            assert_eq!(
+                edit::check_tile_breakability(&app.world, 4, 3),
+                2,
+                "the locked door below refuses the kill"
+            );
+            let rng_before = app.rngs.global().peek();
+            let played_before = app.audio.played_count();
+            let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+            client_tile_edit(
+                &mut app,
+                net::TileEdit {
+                    kind,
+                    x: 4,
+                    y: 3,
+                    value: 1,
+                    style: 0,
+                },
+            );
+            assert_eq!(
+                app.rngs.global().peek(),
+                rng_before,
+                "kind {kind}: no Main.rand draw on the refused fail tick"
+            );
+            assert_eq!(
+                app.audio.played_count(),
+                played_before,
+                "kind {kind}: no cue on the refused fail tick"
+            );
+            assert_eq!(
+                app.dust.slots().iter().filter(|d| d.active).count(),
+                dust_before,
+                "kind {kind}: no dust on the refused fail tick"
+            );
+            assert!(
+                app.world
+                    .tile(4, 3)
+                    .is_some_and(|t| t.active() && t.kind == 1),
+                "kind {kind}: the cell stays standing"
+            );
+        }
+        // Host arm too: the section-unsent latch forces `fail` and the gate
+        // still refuses (`netMode == 2` would also cull the dust).
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut app = refused_fixture();
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        host_tile_edit(
+            &mut app,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 0,
+                x: 4,
+                y: 3,
+                value: 1,
+                style: 0,
+            },
+        );
+        assert_eq!(app.rngs.global().peek(), rng_before);
+        assert_eq!(app.audio.played_count(), played_before);
+        assert!(app.world.tile(4, 3).is_some_and(|t| t.active() && t.kind == 1));
+    }
+
+    /// a18-017 / a18-107 — the `17` wire/actuator/slope arms play the
+    /// int-overload `PlaySound(0, i*16, j*16)` (case 0: `Next(3)` variation +
+    /// `Next(-10,11) * 0.01` pitch on the bare global stream,
+    /// `LegacySoundPlayer.cs:440-452`); the host (`netMode == 2`) refuses
+    /// before any draw (`:386-389`). Kind 14/7/23 on the client also run the
+    /// `KillTile(fail: true, effectOnly: true)` hammer dust
+    /// (`WorldGen.cs:82289`/`:82330`) before the cue and the re-frame.
+    #[test]
+    fn a18_017_wire_slope_and_pound_use_the_dig_cue_and_hammer_dust() {
+        // Client wire place (kind 5): the Dig cue draws twice and counts.
+        let mut app = flow_app(None, vec![], vec![]);
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 5,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert!(
+            app.world
+                .wires
+                .get(4, 3, tr_core::wiring::WireColor::Red),
+            "the wire landed"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "PlaySound(0) played once"
+        );
+        assert_ne!(
+            app.rngs.global().peek(),
+            rng_before,
+            "case 0 consumed Next(3)+Next(-10,11) on the global stream"
+        );
+        // Client slope (kind 14): the tile slopes, 3 fail-dust puffs spawn,
+        // the Dig cue plays and the global stream advanced.
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 14,
+                x: 4,
+                y: 3,
+                value: 1,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.slope()),
+            Some(1),
+            "SlopeTile wrote the slope"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 3,
+            "KillTile(fail:true, effectOnly:true) spawned 3 dust puffs"
+        );
+        assert_eq!(app.audio.played_count(), played_before + 1);
+        assert_ne!(app.rngs.global().peek(), rng_before);
+        // Client pound (kind 7): the half-brick toggles + 3 dust puffs.
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 7,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert!(
+            app.world.tile(4, 3).is_some_and(|t| t.half_brick()),
+            "PoundTile toggled the half-brick"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 3
+        );
+        // Host wire (netMode == 2): the cue is refused before any draw.
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut host = flow_app(None, vec![], vec![]);
+        let rng_before = host.rngs.global().peek();
+        let played_before = host.audio.played_count();
+        host_tile_edit(
+            &mut host,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 5,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert!(host.world.wires.get(4, 3, tr_core::wiring::WireColor::Red));
+        assert_eq!(host.audio.played_count(), played_before, "host plays no cue");
+        assert_eq!(host.rngs.global().peek(), rng_before, "host draws nothing");
+    }
+
+    /// a18-019 — `17` kind 22 (`WorldGen.ReplaceWall`, `MessageBuffer.cs:
+    /// 1321`) runs the ten `KillWall_MakeWallDust` puffs and the old wall's
+    /// cue (`WorldGen.cs:63154-63159`) on the client and drops the old wall's
+    /// `KillWall_GetItemDrops` item (`:63160`) on the host.
+    #[test]
+    fn a18_019_replace_wall_dusts_and_drops_the_old_wall() {
+        // Client: wall 1 -> 2, ten puffs + the cue, no drop.
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 1;
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 22,
+                x: 4,
+                y: 3,
+                value: 2,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.wall),
+            Some(2),
+            "the wall was replaced"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 10,
+            "ReplaceWall's ten KillWall_MakeWallDust puffs"
+        );
+        assert_eq!(app.audio.played_count(), played_before + 1, "the old wall cue");
+        assert_ne!(app.rngs.global().peek(), rng_before);
+        assert!(
+            app.items.is_empty(),
+            "the client spawns no wall drop (loot arrives as 21)"
+        );
+        // Host: wall 1 -> 2, the `KillWall_GetItemDrops(1) == 26` drop, no dust.
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut host = flow_app(None, vec![], vec![]);
+        let host_idx = host.world.index(4, 3);
+        host.world.tiles[host_idx].wall = 1;
+        let dust_before = host.dust.slots().iter().filter(|d| d.active).count();
+        host_tile_edit(
+            &mut host,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 22,
+                x: 4,
+                y: 3,
+                value: 2,
+                style: 0,
+            },
+        );
+        assert_eq!(host.world.tile(4, 3).map(|t| t.wall), Some(2));
+        assert!(
+            host.items.iter().any(|d| d.kind == 26),
+            "KillWall_DropItems(1) -> item 26"
+        );
+        assert_eq!(
+            host.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "Dust.cs:94-97 refuses on the host"
+        );
+    }
+
+    /// a18-090 — `spawn_object_drops` honors the record's `item` override
+    /// over the registry lookup and spawns at the C# `Item.NewItem` rect
+    /// centre (`ObjectDrop::spawn_center_px`) rather than the tile top-left.
+    #[test]
+    fn a18_090_object_drops_honor_item_and_rect_centre() {
+        let mut app = flow_app(None, vec![], vec![]);
+        spawn_object_drops(
+            &mut app,
+            vec![
+                edit::ObjectDrop {
+                    tile_kind: 10, // door: 16x16 rect -> centre +8
+                    style: 0,
+                    x: 4,
+                    y: 3,
+                    item: None,
+                },
+                edit::ObjectDrop {
+                    tile_kind: 236, // Life Fruit: item override 1291
+                    style: 0,
+                    x: 4,
+                    y: 4,
+                    item: Some(1291),
+                },
+            ],
+        );
+        assert_eq!(app.items.len(), 2, "one drop per object record");
+        let door = app
+            .items
+            .iter()
+            .find(|d| d.kind == 25)
+            .expect("door 10 style 0 drops item 25");
+        let (cx, cy) = edit::ObjectDrop {
+            tile_kind: 10,
+            style: 0,
+            x: 4,
+            y: 3,
+            item: None,
+        }
+        .spawn_center_px();
+        assert_eq!(
+            (cx, cy),
+            (4.0 * tr_core::TILE_PX + 8.0, 3.0 * tr_core::TILE_PX + 8.0)
+        );
+        assert!(
+            (door.pos.x - cx).abs() <= 1.0 && (door.pos.y - cy).abs() <= 1.0,
+            "the door drop lands at the rect centre, not the tile top-left: {:?}",
+            door.pos
+        );
+        let fruit = app
+            .items
+            .iter()
+            .find(|d| d.kind == 1291)
+            .expect("the record's item override wins over object_drop(236)");
+        let (fx, fy) = edit::ObjectDrop {
+            tile_kind: 236,
+            style: 0,
+            x: 4,
+            y: 4,
+            item: Some(1291),
+        }
+        .spawn_center_px();
+        assert!(
+            (fruit.pos.x - fx).abs() <= 1.0 && (fruit.pos.y - fy).abs() <= 1.0,
+            "the Life Fruit drop lands at the rect centre: {:?}",
+            fruit.pos
+        );
+    }
+
+    /// a18-022 — `host_talk_npc` registers the chat start on the first-time
+    /// edge and broadcasts `NetBestiaryModule.SerializeChat` (module 4,
+    /// kind 2 = `u8 2 + i16 net id`, `NetBestiaryModule.cs:35-42`); the
+    /// completion achievement hook rides the same add (`NPCWasChatWithTracker
+    /// .cs:21-41`).
+    #[test]
+    fn a18_022_talk_npc_registers_and_builds_the_chat_body() {
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.clear();
+        app.npcs
+            .push(crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 100.0, 1, 0.0));
+        assert!(!app.bestiary.was_chat_with("Guide"));
+        host_talk_npc(&mut app, &server, 1, 0);
+        assert!(
+            app.bestiary.was_chat_with("Guide"),
+            "the chat start registered on the host"
+        );
+        let entry = crate::bestiary::try_entry_for_npc(app.npcs[0].kind, app.npcs[0].slime)
+            .expect("the Guide has a bestiary entry");
+        let body = crate::app::netmodules::BestiaryKill {
+            kind: 2,
+            npc_net_id: entry.net_id as i16,
+            kill_count: 0,
+        }
+        .encode();
+        assert_eq!(body.len(), 3, "SerializeChat = u8 2 + i16 net id");
+        assert_eq!(body[0], 2, "BestiaryUnlockType.Chat");
+        assert_eq!(
+            i16::from_le_bytes([body[1], body[2]]),
+            entry.net_id as i16,
+            "the NPC net id"
+        );
+        // A second talk keeps the registered state (no double add).
+        host_talk_npc(&mut app, &server, 1, 0);
+        assert!(app.bestiary.was_chat_with("Guide"));
+    }
+
+    /// a18-021 — `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)`
+    /// runs the full `KillTile_DropItems` on the host (`WorldGen.cs:63263-
+    /// 63270`, `:64489-64493`): the hit cell's `cell_drops` resolve through
+    /// `break_drop_events` with the pre-kill `HitCell`. A grass tuft (3,
+    /// `frameX == 144`) above the replaced cell drops Mushroom 5.
+    #[test]
+    fn a18_021_replace_tile_extras_resolve_the_full_cell_drops() {
+        let mut app = flow_app(None, vec![], vec![]);
+        // Target cell (4, 4): stone 1 -> wood 30.
+        let target = app.world.index(4, 4);
+        app.world.tiles[target] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[target].flags |= tr_core::tile::FLAG_ACTIVE;
+        // Extra above (4, 3): the mushroom-variant grass tuft.
+        let extra = app.world.index(4, 3);
+        app.world.tiles[extra] = tr_core::Tile {
+            kind: 3,
+            frame_x: 144,
+            ..Default::default()
+        };
+        app.world.tiles[extra].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(
+            replace_tile_apply(&mut app, None, 4, 4, 30, 0, true),
+            "the replacement ran"
+        );
+        assert!(
+            app.world.tile(4, 4).is_some_and(|t| t.active() && t.kind == 30),
+            "the stone became wood"
+        );
+        assert!(
+            !app.world.tile(4, 3).is_some_and(|t| t.active()),
+            "the natural extra above was killed"
+        );
+        assert!(
+            app.items.iter().any(|d| d.kind == 5),
+            "KillTile_DropItems on the grass tuft dropped Mushroom 5 (pre-kill frameX 144)"
+        );
     }
 }
