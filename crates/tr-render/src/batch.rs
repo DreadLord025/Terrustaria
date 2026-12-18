@@ -41,29 +41,42 @@
 //!    — nondeterministic in the vanilla itself. The port keys by
 //!    `(LayerStack, Texture)` always, the collision-free reading.
 
-/// `TileDrawing`'s layer constants (`TileDrawing.cs:791-794`).
+/// `TileDrawing`'s layer constants (`TileDrawing.cs:797-800`).
 pub const LAYER_LIQUID_BEHIND_TILES: u32 = 0;
 pub const LAYER_BEHIND_TILES: u32 = 1;
 pub const LAYER_TILES: u32 = 2;
 pub const LAYER_OVER_TILES: u32 = 3;
 
-/// `WaterfallManager`'s own pass-local layers (`WaterfallManager.cs:1178-1179`):
+/// `WaterfallManager`'s own pass-local layers (`WaterfallManager.cs:70-72`):
 /// its `Begin`/`End` is a separate `TileBatch` pass, so these restart at 0.
 pub const WATERFALL_LAYER_RAIN: u32 = 0;
 pub const WATERFALL_LAYER_FALLS: u32 = 1;
 
 /// `TileBatch.SetLayer` (`TileBatch.cs:235-242`): `layer < 2^24`, stack a byte.
+/// The C# throws `ArgumentOutOfRangeException("Max Layer Exceeded")` for
+/// `layer >= 16777216` in every build; the port panics unconditionally so a
+/// release build cannot silently truncate the high bits.
 pub fn layer_stack(layer: u32, stack: u8) -> u32 {
-    debug_assert!(layer < 1 << 24, "Max Layer Exceeded");
+    assert!(layer < 1 << 24, "Max Layer Exceeded");
     (layer << 8) | stack as u32
 }
 
-/// `LayerBatch.SortKey` (`TileBatch.cs:49`): `(LayerStack << 16) | textureId`.
-/// `texture_id` is the batch texture's first-use ordinal (u16 in the C#; the
-/// port's sheet ids are u32, so the composition is widened to u64 — same
-/// lexicographic `(layer, stack, texture)` order).
+/// `LayerBatch.SortKey` (`TileBatch.cs:49`): `((ulong)LayerStack << 16) | Texture`.
+/// `Texture` is a `ushort` (`TileBatch.cs:39`, assigned in `CreateBatch`,
+/// `:513-521`), so the C# layout is texture in bits 0..15, `LayerStack` in
+/// bits 16..47 (bits 48..63 stay free for `sprite.rs`'s pass epoch). The
+/// port's stable per-sheet ids are `u32`, so an id above `u16::MAX` is
+/// rejected instead of spilling into the layer bits.
+///
+/// `texture_id` is the batch texture's 1-based stable sheet id (see
+/// deviation 1 above and [`crate::sprite::SpriteRenderer::sheet_batch_id`]).
+///
+/// # Panics
+/// Panics when `texture_id > u16::MAX`.
 pub fn sort_key(layer_stack: u32, texture_id: u32) -> u64 {
-    ((layer_stack as u64) << 16) | texture_id as u64
+    let texture = u16::try_from(texture_id)
+        .expect("TileBatch texture id exceeds the 16-bit Texture field");
+    ((layer_stack as u64) << 16) | texture as u64
 }
 
 /// The armed-layer state between draws — `TileBatch.GetNextSpriteIndex`'s
@@ -175,6 +188,33 @@ mod tests {
         // Stack breaks ties inside a layer before the texture id does
         // (glow stack 1 over every stack-0 tile of the same layer).
         assert!(sort_key(layer_stack(2, 1), 0) > sort_key(layer_stack(2, 0), u16::MAX as u32));
+    }
+
+    #[test]
+    fn sort_key_keeps_the_16_bit_texture_slot() {
+        // TileBatch.cs:39,49 — Texture is a ushort: bits 0..15, LayerStack above.
+        assert_eq!(sort_key(0x200, u16::MAX as u32), 0x0200_FFFF);
+    }
+
+    #[test]
+    #[should_panic(expected = "16-bit Texture field")]
+    fn sort_key_rejects_a_texture_id_that_does_not_fit_the_ushort_slot() {
+        // A texture id >= 65536 must not spill into the LayerStack bits.
+        let _ = sort_key(layer_stack(LAYER_TILES, 0), 1 << 16);
+    }
+
+    #[test]
+    fn layer_stack_accepts_the_largest_valid_layer() {
+        // TileBatch.cs:237-241 — layer < 16777216, stack a byte.
+        assert_eq!(layer_stack((1 << 24) - 1, 0xFF), u32::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "Max Layer Exceeded")]
+    fn layer_stack_rejects_a_layer_at_2_pow_24() {
+        // TileBatch.cs:237-240 — SetLayer throws in every build; a release
+        // build must panic too instead of truncating the high bits.
+        let _ = layer_stack(1 << 24, 0);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The UI scissor stack — the port of XNA's `GraphicsDevice.ScissorRectangle`
-//! as `UIElement.Draw` drives it (`Terraria/UI/UIElement.cs:222-237`).
+//! as `UIElement.Draw` drives it (`Terraria/UI/UIElement.cs:226-241`).
 //!
 //! The C# swaps the device's scissor rect for the duration of a
 //! `DrawChildren` call and restores the previous one afterwards:
@@ -7,18 +7,18 @@
 //! ```text
 //! if (overflowHidden) {
 //!     Rectangle clippingRectangle = this.GetClippingRectangle(spriteBatch);
-//!     spriteBatch.GraphicsDevice.ScissorRectangle = clippingRectangle;   // :225-227
+//!     spriteBatch.GraphicsDevice.ScissorRectangle = clippingRectangle;   // :229-230
 //!     ...
 //! }
-//! this.DrawChildren(spriteBatch);                                        // :230
+//! this.DrawChildren(spriteBatch);                                        // :234
 //! if (overflowHidden) {
-//!     spriteBatch.GraphicsDevice.ScissorRectangle = scissorRectangle;     // :233-235
+//!     spriteBatch.GraphicsDevice.ScissorRectangle = scissorRectangle;     // :238
 //!     ...
 //! }
 //! ```
 //!
 //! and `GetClippingRectangle` intersects its own rect with the *current*
-//! rectangle before setting it (`:265-268`), so nested `OverflowHidden`
+//! rectangle before setting it (`:269-274`), so nested `OverflowHidden`
 //! elements clip to the intersection — exactly [`ClipStack::push`].
 //!
 //! The port's renderer batches every screen-space sprite into one instanced
@@ -42,7 +42,8 @@ pub const NO_CLIP: Rect = [
 ];
 
 /// The intersection of two `[x, y, w, h]` rects (`GetClippingRectangle`'s
-/// `Utils.Clamp` chain, `:265-268`). Touching or disjoint rects give a zero-size
+/// current-scissor intersection, `:269-274`; the screen `Utils.Clamp` chain is
+/// `:265-268`). Touching or disjoint rects give a zero-size
 /// rect, which clips everything — the C# can produce the same rectangle (the
 /// clamp chain never inverts it).
 pub fn intersect(a: Rect, b: Rect) -> Rect {
@@ -55,7 +56,7 @@ pub fn intersect(a: Rect, b: Rect) -> Rect {
 
 /// `GraphicsDevice.ScissorRectangle` as a stack: [`push`](Self::push) replaces
 /// the current rect with its intersection (the `GetClippingRectangle` rule),
-/// [`pop`](Self::pop) restores the enclosing one (`:233-235`).
+/// [`pop`](Self::pop) restores the enclosing one (`:238`).
 #[derive(Clone, Debug)]
 pub struct ClipStack {
     stack: Vec<Rect>,
@@ -82,13 +83,13 @@ impl ClipStack {
     }
 
     /// `GraphicsDevice.ScissorRectangle = GetClippingRectangle(...)` — the new
-    /// rect is the intersection with the enclosing one (`:265-268`).
+    /// rect is the intersection with the enclosing one (`:269-274`).
     pub fn push(&mut self, rect: Rect) {
         self.stack.push(self.current);
         self.current = intersect(self.current, rect);
     }
 
-    /// `GraphicsDevice.ScissorRectangle = scissorRectangle` (`:234`) — restores
+    /// `GraphicsDevice.ScissorRectangle = scissorRectangle` (`:238`) — restores
     /// the rect saved by the matching [`push`](Self::push). A `pop` without a
     /// `push` is a no-op (the C# always pairs them).
     pub fn pop(&mut self) {
@@ -138,7 +139,7 @@ mod tests {
     #[test]
     fn a_nested_push_intersects_with_the_enclosing_rect() {
         // `GetClippingRectangle` intersects with the current device rect
-        // (`UIElement.cs:265-268`), so a child can only ever shrink the visible
+        // (`UIElement.cs:269-274`), so a child can only ever shrink the visible
         // area — never widen it.
         let mut stack = ClipStack::new();
         stack.push([100.0, 200.0, 300.0, 150.0]); // 100..400 x 200..350
@@ -160,7 +161,7 @@ mod tests {
 
     #[test]
     fn the_intersection_never_goes_negative() {
-        // The C# clamp chain (`:261-268`) pins width/height at 0; an inverted
+        // The C# clamp chain (`:265-268`) pins width/height at 0; an inverted
         // rect would make the shader's comparisons clip the wrong half.
         assert_eq!(intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]), [20.0, 20.0, 0.0, 0.0]);
     }
