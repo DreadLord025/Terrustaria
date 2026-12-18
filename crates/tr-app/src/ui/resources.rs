@@ -122,6 +122,121 @@ pub fn draw(
     );
 }
 
+/// `ClassicPlayerResourcesDisplaySet.TryToHover`'s hit result (`:184-205`):
+/// the hovered resource bar whose `CommonResourceBarMethods.Draw*MouseOver`
+/// prints `stat/max`.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResourceHover {
+    Life,
+    Mana,
+}
+
+/// `ClassicPlayerResourcesDisplaySet.TryToHover` (`:184-205`): the heart row
+/// hitbox (`X 500+anchor .. 500+num+anchor`, `Y 32 .. 32+Heart.Height()+num2`
+/// with `num = 26*statLifeMax2/(int)UIDisplay_LifePerHeart`, overridden to
+/// `num = 260, num2 = 26` when `statLifeMax2 > 200`) then the mana star box
+/// (`X 762+anchor .. 786+anchor`, `Y 30 .. 30+28*statManaMax2/20`), both
+/// strict on every edge. `anchor = screenWidth - 800` (`:28`).
+///
+/// Not wired: `ui/mod.rs`'s `DrawMouseOver` tail is outside this file's
+/// ownership (F229 c2569 cross-file).
+#[allow(dead_code)]
+pub(crate) fn resource_hover_at(
+    mouse: Vec2,
+    screen_w: f32,
+    p: &Player,
+    heart_h: f32,
+) -> Option<ResourceHover> {
+    let anchor = screen_w - 800.0;
+    // `int num = 26 * localPlayer.statLifeMax2 / (int)UIDisplay_LifePerHeart;`
+    // (`:188`): `UIDisplay_LifePerHeart` is the last `DrawLife` layout value.
+    let per_heart = life_heart_layout(p.max_hp, p.stat_life_max2).0 as i32;
+    let mut num = if per_heart != 0 {
+        26 * p.stat_life_max2 / per_heart
+    } else {
+        0
+    };
+    let mut num2 = 0;
+    if p.stat_life_max2 > 200 {
+        num = 260;
+        num2 += 26;
+    }
+    // `:195`: `mouseScreen.X > 500 + anchor && < 500 + num + anchor &&
+    // Y > 32f && Y < 32 + Heart.Height() + num2`.
+    if mouse.x > 500.0 + anchor
+        && mouse.x < 500.0 + num as f32 + anchor
+        && mouse.y > 32.0
+        && mouse.y < 32.0 + heart_h + num2 as f32
+    {
+        return Some(ResourceHover::Life);
+    }
+    // `:199-201`: `num = 24; num2 = 28 * statManaMax2 / UIDisplay_ManaPerStar;
+    // X 762+anchor .. 762+num+anchor; Y 30 .. 30+num2`.
+    let num = 24;
+    let num2 = 28 * p.mana_max / MANA_PER_STAR;
+    if mouse.x > 762.0 + anchor
+        && mouse.x < 762.0 + num as f32 + anchor
+        && mouse.y > 30.0
+        && mouse.y < 30.0 + num2 as f32
+    {
+        return Some(ResourceHover::Mana);
+    }
+    None
+}
+
+/// `CommonResourceBarMethods.DrawLifeMouseOver` (`:11`) /
+/// `DrawManaMouseOver` (`:23`): `statLife/statLifeMax2` or
+/// `statMana/statManaMax2`. The port's `draw_mana` reads `(p.mana, p.mana_max)`
+/// as `statMana/statManaMax2` (`player_mana`, `Player.cs:1930-1932`).
+#[allow(dead_code)]
+pub(crate) fn resource_hover_text(p: &Player, which: ResourceHover) -> String {
+    match which {
+        ResourceHover::Life => format!("{}/{}", p.hp, p.stat_life_max2),
+        ResourceHover::Mana => format!("{}/{}", p.mana, p.mana_max),
+    }
+}
+
+/// `CommonResourceBarMethods.DrawLifeMouseOver`/`DrawManaMouseOver`
+/// (`CommonResourceBarMethods.cs:5-27`) via `Main.DrawMouseOver`'s
+/// `ResourceSetsManager.TryToHoverOverResources()` (`Main.cs:44010-44013`):
+/// under the `!Main.mouseText` gate it clears the cursor item icon
+/// (`cursorItemIconEnabled = false`), prints the value through
+/// `MouseTextHackZoom` and raises `Main.mouseText`. The caller must apply the
+/// `!LocalPlayer.ghost && LocalPlayer.spectating < 0` gate
+/// (`Main.cs:44010`) and fold the returned `true` into the port's mouse-text /
+/// cursor-icon suppression bookkeeping.
+///
+/// Not wired: `ui/mod.rs`'s `DrawMouseOver` tail is outside this file's
+/// ownership (F229 c2569 cross-file).
+#[allow(dead_code)]
+pub(crate) fn try_to_hover(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    screen: Vec2,
+    player: &Player,
+    pulse: UiPulse,
+    mouse_text: bool,
+) -> bool {
+    // `if (!Main.mouseText)` (`CommonResourceBarMethods.cs:7`, `:19`).
+    if mouse_text {
+        return false;
+    }
+    let heart_h = lookups
+        .ui_heart
+        .as_ref()
+        .map_or(22.0, |s| s.height as f32); // `TextureAssets.Heart.Height()`
+    let Some(which) = resource_hover_at(mouse, screen.x, player, heart_h) else {
+        return false;
+    };
+    let text = resource_hover_text(player, which);
+    // `Main.instance.MouseTextHackZoom(text)` — the plain `MouseTextInner`
+    // arm (no box), the same printer as `tooltip::draw_mouse_text`.
+    crate::ui::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
+    true
+}
+
 /// `ClassicPlayerResourcesDisplaySet.cs:44-48`: `num2 = (statLifeMax - 400) /
 /// 5`, floored at 0 — the number of gold `Heart2` draws at the head of the
 /// heart row (`:112-119`). Integer division truncates toward zero exactly
@@ -751,11 +866,165 @@ fn mouse_text_color(rare: i32) -> [f32; 4] {
     }
 }
 
-/// `MouseText_DrawBuffTooltip` (`Main.cs:21345-21489`) + the `MouseTextInner`
-/// plain-text tail (`:20218-20319`), via the shared block printer. The C# draws
-/// the tooltip string below the name (`:20221` before the name at `:20319`),
-/// both at `Main.mouseTextColor`; the banner names then follow in the green
-/// `(80, 255, 120)` tint (`:21478`) through [`draw_banner_columns`].
+/// `MouseTextInner`'s plain-text origin before clamping (`Main.cs:20482-20497`):
+/// `mouse + 14`, `ThickMouse` `+6/+6`, carried item `+34` X. The C# `X`/`Y` are
+/// ints (`mouseX + 14`), so the integer mouse pixel is used.
+fn buff_mouse_text_origin(mouse: Vec2, thick_mouse: bool, holding_item: bool) -> (f32, f32) {
+    let mut x = mouse.x as i32 + 14;
+    let mut y = mouse.y as i32 + 14;
+    if thick_mouse {
+        x += 6;
+        y += 6;
+    }
+    if holding_item {
+        x += 34;
+    }
+    (x as f32, y as f32)
+}
+
+/// The `MouseText_DrawBuffTooltip` (`Main.cs:21763-21827`) + `MouseTextInner`
+/// tail geometry for a buff hover: the 24/4-clamped tooltip/banner origin
+/// (`num = 220`, `num2 = 72`), the pre-clamp-Y column count (`num5`), the
+/// ellipsis banner ordinal (`num3`) and the 40-clamped name origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BuffTooltipLayout {
+    /// `X` after the `:21820-21823` clamp (tooltip + banners origin).
+    pub x: f32,
+    /// `Y` after the `:21824-21827` clamp.
+    pub y: f32,
+    /// `num5 = (int)(screenHeight - Y - 24 - 72) / 20`, floored at 1 — read
+    /// from the PRE-clamp `Y` (`:21774-21778`).
+    pub rows_per_column: usize,
+    /// `num3`: the 1-based banner ordinal that overflows the screen and is
+    /// drawn as `UI.Ellipsis` (`:21801`, `:21874-21878`).
+    pub ellipsis_at: Option<usize>,
+    /// `X` after `MouseTextInner`'s 40 px clamp (`:20527-20530`), applied to
+    /// the already tooltip-clamped `X`.
+    pub name_x: f32,
+    /// `Y` after `MouseTextInner`'s 40 px clamp (`:20531-20534`).
+    pub name_y: f32,
+}
+
+/// `MouseText_DrawBuffTooltip`'s full layout (`Main.cs:21763-21827`) plus the
+/// `MouseTextInner` name clamp (`:20514-20535`). `name_size` is
+/// `MeasureString(buffName)` (`mouseTextSize`), `desc_size` is
+/// `MeasureString(buffTooltip)` (`vector`), `banner_sizes` the measured owned
+/// banner names in `HasNPCBannerBuff` order (only non-empty under
+/// `bannerMouseOver`, i.e. the Monster Banner 147).
+pub(crate) fn buff_tooltip_layout(
+    mouse: Vec2,
+    name_size: (f32, f32),
+    desc_size: (f32, f32),
+    banner_sizes: &[(f32, f32)],
+    screen: Vec2,
+    thick_mouse: bool,
+    holding_item: bool,
+) -> BuffTooltipLayout {
+    let (x0, y0) = buff_mouse_text_origin(mouse, thick_mouse, holding_item);
+    // `:21774-21778`: `num5` reads the PRE-clamp `Y`.
+    let rows = (((screen.y - y0 - 24.0 - 72.0) as i32) / 20).max(1) as usize;
+    // `:21771-21773` + `:21804`: `zero` is the component max over the
+    // description size, the name size and every banner's measured extents
+    // relative to `p = (X, Y)`.
+    let mut zero_x = desc_size.0.max(name_size.0);
+    let mut zero_y = desc_size.1.max(name_size.1);
+    let mut ellipsis_at = None;
+    for (n, &(bw, bh)) in banner_sizes.iter().enumerate() {
+        let num6 = n + 1;
+        // `:21792-21798`: `num10 = num6 / num5`; `num7 = X + 220*num10`,
+        // `num8 = Y + (int)bannerH + num6*20 + 10 - num5*20*num10`.
+        let col = num6 / rows;
+        let num7 = x0 + 220.0 * col as f32;
+        let num8 = y0 + (bh as i32 as f32) + num6 as f32 * 20.0 + 10.0
+            - rows as f32 * 20.0 * col as f32;
+        // `:21799-21803`: the overflow test is on `num6 / num5` (the column
+        // ordinal, so it trips on the last row of the previous column); the
+        // failing banner is not added to `list` and becomes `num3`.
+        if num7 - 24.0 - 220.0 > screen.x {
+            ellipsis_at = Some(num6);
+            break;
+        }
+        // `:21804`: `new Vector2(num7, num8) + vector2 - p`.
+        zero_x = zero_x.max(num7 + bw - x0);
+        zero_y = zero_y.max(num8 + bh - y0);
+    }
+    // `:21820-21823`: the 24 px X clamp; `:21824-21827`: the 4 px Y clamp.
+    let mut x = x0;
+    let mut y = y0;
+    if x + zero_x + 24.0 > screen.x {
+        x = (screen.x - zero_x - 24.0) as i32 as f32;
+    }
+    if y + zero_y + 4.0 > screen.y {
+        y = (screen.y - zero_y - 4.0) as i32 as f32;
+    }
+    // `:20514-20535`: `MouseTextInner` then clamps the (mutated) name origin
+    // by the 40 px margin against the name size only.
+    let mut name_x = x;
+    let mut name_y = y;
+    if name_x + name_size.0 + 40.0 > screen.x {
+        name_x = (screen.x - name_size.0 - 40.0) as i32 as f32;
+    }
+    if name_y + name_size.1 + 40.0 > screen.y {
+        name_y = (screen.y - name_size.1 - 40.0) as i32 as f32;
+    }
+    BuffTooltipLayout {
+        x,
+        y,
+        rows_per_column: rows,
+        ellipsis_at,
+        name_x,
+        name_y,
+    }
+}
+
+/// One banner row's draw origin (`Main.cs:21868-21872`): 1-based ordinal `n`
+/// (`num13`), `col = (n - 1) / rows`, `x = X + 220*col`,
+/// `y = Y + nameH + n*20 + 10 - rows*20*col`.
+pub(crate) fn buff_banner_pos(x: f32, y: f32, name_h: f32, rows: usize, n: usize) -> (f32, f32) {
+    let rows = rows.max(1);
+    let col = (n - 1) / rows;
+    (
+        x + 220.0 * col as f32,
+        y + name_h + n as f32 * 20.0 + 10.0 - rows as f32 * 20.0 * col as f32,
+    )
+}
+
+/// XNA `Color * float` byte truncation (`(byte)(c * 255 * tint)`), the
+/// `draw_mouse_text_block` colour cadence (`tooltip.rs:972-977`).
+fn buff_tinted(color: [f32; 4], tint: f32) -> [f32; 4] {
+    [
+        (color[0] * 255.0 * tint) as u8 as f32 / 255.0,
+        (color[1] * 255.0 * tint) as u8 as f32 / 255.0,
+        (color[2] * 255.0 * tint) as u8 as f32 / 255.0,
+        tint,
+    ]
+}
+
+/// The 4-way black spread plus main line shared by `ChatManager.
+/// DrawColorCodedStringWithShadow` (the `draw_mouse_text_block` look) and
+/// `MouseText_DrawBuffTooltip`'s explicit 5-pass loop (`Main.cs:21828-21852`,
+/// `:21866-21902`): `X±2`/`Y±2` black then the tinted line.
+fn buff_shadowed_line(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    tint: f32,
+    color: [f32; 4],
+    text: &str,
+) {
+    for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+        hud_text(r, lookups, x + dir.0, y + dir.1, 1.0, [0.0, 0.0, 0.0, tint], text);
+    }
+    hud_text(r, lookups, x, y, 1.0, color, text);
+}
+
+/// `MouseText_DrawBuffTooltip` (`Main.cs:21763-21908`) + the `MouseTextInner`
+/// name (`:20514-20610`): the description sits at `Y + nameH` under the
+/// description/name/banner 24/4 clamp, the owned banner names follow in the
+/// green `(80, 255, 120)` tint on the `num5`-row column grid (with the
+/// `UI.Ellipsis` entry on the overflowing ordinal `num3`), and the buff name
+/// is drawn last at its 40 px-clamped origin in the rarity colour.
 pub(crate) fn draw_buff_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -767,68 +1036,63 @@ pub(crate) fn draw_buff_hover(
     pulse: UiPulse,
     banner_names: Vec<String>,
 ) {
-    let mut lines = vec![(name.to_string(), mouse_text_color(rarity))];
-    if !tooltip.is_empty() {
-        lines.push((tooltip.to_string(), [1.0, 1.0, 1.0, 1.0]));
-    }
-    crate::ui::tooltip::draw_mouse_text_block(r, lookups, mouse, &lines, screen, pulse);
-    if banner_names.is_empty() {
+    let name_color = mouse_text_color(rarity);
+    // `MouseTextInner` only calls `MouseText_DrawBuffTooltip` when
+    // `info.buffTooltip != null && info.buffTooltip != ""` (`:20510`); with no
+    // description the name goes straight through the plain 40/40 arm.
+    if tooltip.is_empty() {
+        crate::ui::tooltip::draw_mouse_text_block(
+            r,
+            lookups,
+            mouse,
+            &[(name.to_string(), name_color)],
+            screen,
+            pulse,
+        );
         return;
     }
-    draw_banner_columns(r, lookups, mouse, &lines, screen, pulse, &banner_names);
-}
-
-/// The banner half of `MouseText_DrawBuffTooltip` (`Main.cs:21360-21388`, drawn by
-/// the `:21438-21488` loop): the owned banner names are a `num5`-row column grid,
-/// `num = 220` px between columns (`:21348`), each row 20 px and the first row
-/// `+10` below the tooltip text. The port used to append them as plain stacked
-/// lines, so a banner collection longer than one screen height overflowed.
-///
-/// `num5 = (int)(screenHeight - Y - 24 - 72) / 20`, floored at 1 (`:21355-21359`);
-/// a column that would leave the screen ends the list (`:21380-21384`). The
-/// ellipsis entry the C# draws there is not reproduced (no matching row).
-fn draw_banner_columns(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    mouse: Vec2,
-    lines: &[(String, [f32; 4])],
-    screen: Vec2,
-    pulse: UiPulse,
-    banner_names: &[String],
-) {
-    // The origin `draw_mouse_text_block` computed for the same `lines`.
     let lh = super::text::line_height(lookups);
-    let mut w = 0.0f32;
-    for (text, _) in lines {
-        w = w.max(hud_text_width(r, lookups, text, 1.0));
-    }
-    let (tx, ty) = crate::ui::tooltip::mouse_text_layout(
+    let name_size = (hud_text_width(r, lookups, name, 1.0), lh);
+    let desc_size = (hud_text_width(r, lookups, tooltip, 1.0), lh);
+    let banner_sizes: Vec<(f32, f32)> = banner_names
+        .iter()
+        .map(|b| (hud_text_width(r, lookups, b, 1.0), lh))
+        .collect();
+    let layout = buff_tooltip_layout(
         mouse,
-        w,
-        lh * lines.len() as f32,
+        name_size,
+        desc_size,
+        &banner_sizes,
         screen,
         pulse.thick_mouse,
         pulse.holding_item,
     );
-    let rows_per_column = (((screen.y - ty - 96.0) as i32) / 20).max(1) as usize;
     let t = pulse.text;
-    // `(byte)(80f*num17), 255*num17, (byte)(120f*num17)` (`:21477-21478`).
-    let color = [80.0 / 255.0 * t, t, 120.0 / 255.0 * t, t];
-    for (n, banner) in banner_names.iter().enumerate() {
-        // The C# `num13`/`num16` are 1-based; `num16 = (num13 - 1) / num5`.
-        let num6 = n + 1;
-        let col = (num6 - 1) / rows_per_column;
-        let x = tx + 220.0 * col as f32;
-        if x - 244.0 > screen.x {
-            break;
+    let white = buff_tinted([1.0, 1.0, 1.0, 1.0], t);
+    // `:21828-21852`: the description string at `(X, Y + mouseTextSize.Y)`.
+    buff_shadowed_line(r, lookups, layout.x, layout.y + name_size.1, t, white, tooltip);
+    if !banner_names.is_empty() {
+        // `:21857-21907`: the banners, green `(80, 255, 120)`, same origin.
+        let color = [80.0 / 255.0 * t, t, 120.0 / 255.0 * t, t];
+        for (n, banner) in banner_names.iter().enumerate() {
+            let num13 = n + 1;
+            let (x, y) =
+                buff_banner_pos(layout.x, layout.y, name_size.1, layout.rows_per_column, num13);
+            let (text, stop) = if layout.ellipsis_at == Some(num13) {
+                (crate::lang::text("UI.Ellipsis"), true)
+            } else {
+                (banner.clone(), false)
+            };
+            buff_shadowed_line(r, lookups, x, y, t, color, &text);
+            if stop {
+                break;
+            }
         }
-        let y = ty + lh + num6 as f32 * 20.0 + 10.0
-            - rows_per_column as f32 * 20.0 * col as f32;
-        for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
-            hud_text(r, lookups, x + dir.0, y + dir.1, 1.0, [0.0, 0.0, 0.0, t], banner);
-        }
-        hud_text(r, lookups, x, y, 1.0, color, banner);
     }
+    // `:20527-20534` clamps the name after the tooltip clamp; `:20610` draws
+    // it through `DrawColorCodedStringWithShadow`.
+    let name_color = buff_tinted(name_color, t);
+    buff_shadowed_line(r, lookups, layout.name_x, layout.name_y, t, name_color, name);
 }
 
 /// `Main.DrawBuffIcon`'s icon-text selection (`Main.cs:43316-43324`): the
@@ -946,8 +1210,13 @@ pub(crate) fn draw_buff_icon(
     if let Some(text) = buff_icon_text(player, i, vampire_seed) {
         hud_item_text(r, lookups, x, y + h, 0.8, [a, a, a, a], &text);
     }
-    // The hover + the right-click removal (`:44474-44499`). The C#'s
-    // `!PlayerInput.IgnoreMouseInterface` gate has no port counterpart.
+    // The hover + the right-click removal (`:44474-44499`). The C#
+    // `!PlayerInput.IgnoreMouseInterface` gate (`:44474`) and the
+    // `player[myPlayer].mouseInterface = true` claim (`:44489`) have no
+    // parameter/field in this helper yet: `buff_hud_slot_at` below models the
+    // HUD row's hit test and the gate, while the `ui/mod.rs` /
+    // `ui/inventory.rs` call sites and `App::mouse_interface_now` are outside
+    // this file's ownership (F229 c2573 cross-file).
     // `ui::in_rect_strict` is the same open-on-every-edge comparison
     // (`:44474`'s strict `<`/`>` on all four sides) — the shared seam,
     // not a private copy.
@@ -968,6 +1237,54 @@ pub(crate) fn draw_buff_icon(
         buff_alpha[i] = 0.4;
     }
     hovered
+}
+
+/// `Main.DrawBuffIcon`'s hover test for the HUD buff row
+/// (`Main.cs:44474-44495`) over `DrawInterface_Resources_Buffs`'s packed grid
+/// (`Main.cs:44347-44368`, [`buff_slot_pos`]): every occupied slot's
+/// `[x, y, w, h]` tested strictly (`mouseX > x && mouseX < x + w && mouseY > y
+/// && mouseY < y + h`, `:44474`), returning the hovered slot. The icon size is
+/// `TextureAssets.Buff[num]` (`lookups.buff_icons`), 32 px for the port's
+/// placeholder box (`draw_buff_icon`).
+///
+/// `ignore_mouse_interface` is `PlayerInput.IgnoreMouseInterface`
+/// (`PlayerInput.cs:406-413` = `LocalPlayer.UsingOrReusingItem &&
+/// !UsingGamepad && !Main.gamePaused`): while an item is being used the C#
+/// hover block (`:44474-44495`, including the right-click cancel and the
+/// `:44489` `player.mouseInterface = true`) is skipped.
+///
+/// Not wired: `ui/mod.rs` / `app/clicks.rs::mouse_interface_now` are outside
+/// this file's ownership (F229 c2573 cross-file). `App::mouse_interface_now`
+/// should call this in the `!inventory_open` arm (claiming the mouse so world
+/// use/mine cannot leak through the icon) with the same pointer the draw pass
+/// feeds `draw_buffs`; `ui/mod.rs` should pass the gate into the HUD draw.
+#[allow(dead_code)]
+pub(crate) fn buff_hud_slot_at(
+    mouse: Vec2,
+    player: &Player,
+    lookups: &assets::Lookups,
+    ignore_mouse_interface: bool,
+) -> Option<usize> {
+    if ignore_mouse_interface {
+        return None;
+    }
+    let mut num3 = 0usize;
+    for i in 0..crate::buffs::MAX_BUFFS {
+        let bt = player.buffs.buff_type[i];
+        if bt == 0 {
+            continue;
+        }
+        let [x, y] = buff_slot_pos(num3);
+        num3 += 1;
+        let (w, h) = lookups
+            .buff_icons
+            .get(&(bt as u16))
+            .map_or((32.0, 32.0), |rect| (rect.width as f32, rect.height as f32));
+        if crate::ui::in_rect_strict(mouse, [x, y, w, h]) {
+            return Some(i);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1446,6 +1763,209 @@ mod s1_e_6_tests {
             assert!(crate::buffs::is_melee_buff(b), "flask {b}");
         }
         assert!(!crate::buffs::is_melee_buff(72), "72 is Midas, not a flask (BuffID.cs:315; Tipsy is 25, :221)");
+    }
+}
+
+#[cfg(test)]
+mod f229_tests {
+    use super::*;
+
+    /// F229 c2569 — `ClassicPlayerResourcesDisplaySet.TryToHover` (`:184-205`):
+    /// heart box `500+anchor .. 500+num+anchor`, `32 .. 32+Heart.H+num2`,
+    /// mana box `762+anchor .. 786+anchor`, `30 .. 30+28*manaMax2/20`, strict
+    /// on every edge; `statLifeMax2 > 200` forces `num = 260, num2 = 26`.
+    #[test]
+    fn c2569_resource_hover_hitboxes_follow_try_to_hover() {
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        p.max_hp = 100;
+        p.stat_life_max2 = 100;
+        p.hp = 73;
+        p.mana = 40;
+        p.mana_max = 60;
+        let screen_w = 1600.0; // anchor = screenWidth - 800 = 800
+        // 100 HP: perHeart 20, num = 26*100/20 = 130 -> x 1300..1430;
+        // y 32..32+22 = 54.
+        assert_eq!(
+            resource_hover_at(Vec2::new(1301.0, 40.0), screen_w, &p, 22.0),
+            Some(ResourceHover::Life)
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1300.0, 40.0), screen_w, &p, 22.0),
+            None,
+            "heart left edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1301.0, 32.0), screen_w, &p, 22.0),
+            None,
+            "heart top edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1430.0, 40.0), screen_w, &p, 22.0),
+            None,
+            "heart right edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1301.0, 54.0), screen_w, &p, 22.0),
+            None,
+            "heart bottom edge is open"
+        );
+        // Mana: num2 = 28*60/20 = 84 -> x 1562..1586, y 30..114.
+        assert_eq!(
+            resource_hover_at(Vec2::new(1562.1, 30.1), screen_w, &p, 22.0),
+            Some(ResourceHover::Mana)
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1585.9, 113.9), screen_w, &p, 22.0),
+            Some(ResourceHover::Mana)
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1562.0, 50.0), screen_w, &p, 22.0),
+            None,
+            "mana left edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1586.0, 50.0), screen_w, &p, 22.0),
+            None,
+            "mana right edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1570.0, 30.0), screen_w, &p, 22.0),
+            None,
+            "mana top edge is open"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1570.0, 114.0), screen_w, &p, 22.0),
+            None,
+            "mana bottom edge is open"
+        );
+        // >200 HP: num = 260 overrides the `26*500/25 = 520` formula and
+        // num2 += 26 -> x 1300..1560, y 32..32+22+26 = 80.
+        p.max_hp = 500;
+        p.stat_life_max2 = 500;
+        assert_eq!(
+            resource_hover_at(Vec2::new(1559.0, 79.0), screen_w, &p, 22.0),
+            Some(ResourceHover::Life)
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1561.0, 40.0), screen_w, &p, 22.0),
+            None,
+            "the 260 cap replaces 26*statLifeMax2/perHeart (left of the mana box)"
+        );
+        assert_eq!(
+            resource_hover_at(Vec2::new(1301.0, 80.0), screen_w, &p, 22.0),
+            None,
+            "the >200 second row adds 26 to the y span"
+        );
+        // `CommonResourceBarMethods.cs:11` / `:23` text.
+        assert_eq!(resource_hover_text(&p, ResourceHover::Life), "73/500");
+        assert_eq!(resource_hover_text(&p, ResourceHover::Mana), "40/60");
+    }
+
+    /// F229 c2573 — the HUD buff row hit test (`Main.cs:44347-44368`,
+    /// `:44474-44495`): strict edges on the 32 px icon rects at
+    /// [`buff_slot_pos`], packed over occupied slots only, gated out by
+    /// `PlayerInput.IgnoreMouseInterface` (`:44474`).
+    #[test]
+    fn c2573_buff_hud_slot_hit_is_strict_and_respects_ignore_mouse_interface() {
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        let lookups = assets::Lookups::default();
+        // Empty row: nothing hoverable.
+        assert_eq!(buff_hud_slot_at(Vec2::new(40.0, 80.0), &p, &lookups, false), None);
+        p.buffs.buff_type[0] = 1;
+        p.buffs.buff_type[1] = 5;
+        // Slot 0 at (32, 76) 32x32: open on every edge (`:44474` strict).
+        assert_eq!(buff_hud_slot_at(Vec2::new(40.0, 80.0), &p, &lookups, false), Some(0));
+        assert_eq!(buff_hud_slot_at(Vec2::new(32.0, 80.0), &p, &lookups, false), None);
+        assert_eq!(buff_hud_slot_at(Vec2::new(40.0, 76.0), &p, &lookups, false), None);
+        assert_eq!(buff_hud_slot_at(Vec2::new(64.0, 80.0), &p, &lookups, false), None);
+        assert_eq!(buff_hud_slot_at(Vec2::new(40.0, 108.0), &p, &lookups, false), None);
+        // Slot 1 sits one 38 px pitch over at (70, 76); the gap is dead.
+        assert_eq!(buff_hud_slot_at(Vec2::new(80.0, 80.0), &p, &lookups, false), Some(1));
+        assert_eq!(buff_hud_slot_at(Vec2::new(66.0, 80.0), &p, &lookups, false), None);
+        // `PlayerInput.IgnoreMouseInterface` (`:44474`): using an item skips
+        // the whole hover block (no claim, no raise, no cancel).
+        assert_eq!(buff_hud_slot_at(Vec2::new(40.0, 80.0), &p, &lookups, true), None);
+    }
+
+    /// F229 c2571 — `MouseText_DrawBuffTooltip`'s 24/4 clamp for the
+    /// tooltip/banners plus `MouseTextInner`'s 40 px name clamp
+    /// (`Main.cs:21820-21827`, `:20514-20535`).
+    #[test]
+    fn c2571_buff_tooltip_clamps_24_4_then_the_name_40() {
+        let screen = Vec2::new(800.0, 600.0);
+        let mouse = Vec2::new(780.0, 576.0); // origin = (794, 590)
+        let layout = buff_tooltip_layout(
+            mouse,
+            (40.0, 20.0), // name `mouseTextSize`
+            (45.0, 20.0), // description `MeasureString(buffString)`
+            &[],
+            screen,
+            false,
+            false,
+        );
+        // rows from the PRE-clamp Y = 590: (600 - 590 - 96) / 20 -> max 1.
+        assert_eq!(layout.rows_per_column, 1);
+        // X: 794 + 45 + 24 > 800 -> X = 800 - 45 - 24 = 731.
+        // Y: 590 + 20 + 4 > 600 -> Y = 600 - 20 - 4 = 576.
+        assert_eq!((layout.x, layout.y), (731.0, 576.0));
+        assert_eq!(layout.ellipsis_at, None);
+        // Name: 731 + 40 + 40 > 800 -> 720; 576 + 20 + 40 > 600 -> 540.
+        assert_eq!((layout.name_x, layout.name_y), (720.0, 540.0));
+    }
+
+    /// F229 c2571 — `num5` is computed from the PRE-clamp Y
+    /// (`Main.cs:21774`): a tall description that pushes Y up must not shrink
+    /// the banner column height.
+    #[test]
+    fn c2571_rows_per_column_reads_the_pre_clamp_y() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let mouse = Vec2::new(100.0, 850.0); // origin = (114, 864)
+        let layout = buff_tooltip_layout(
+            mouse,
+            (40.0, 20.0),
+            (300.0, 200.0),
+            &[],
+            screen,
+            false,
+            false,
+        );
+        // Pre-clamp Y = 864: (900 - 864 - 96) / 20 = -3 -> 1.
+        // Clamped Y would have given (900 - 696 - 96) / 20 = 5.
+        assert_eq!(layout.rows_per_column, 1);
+        assert_eq!((layout.x, layout.y), (114.0, 696.0));
+    }
+
+    /// F229 c2572 — the banner overflow test is on `col = num6 / num5`
+    /// (`Main.cs:21792-21803`), the failing ordinal becomes `num3` and draws
+    /// `UI.Ellipsis` at `(num13 - 1) / num5` (`:21870-21878`).
+    #[test]
+    fn c2572_banner_overflow_breaks_on_floor_n_over_rows_and_marks_ellipsis() {
+        let screen = Vec2::new(800.0, 200.0);
+        let mouse = Vec2::new(100.0, 100.0); // origin = (114, 114)
+        let banners = [(50.0f32, 20.0f32); 5];
+        let layout = buff_tooltip_layout(
+            mouse,
+            (40.0, 20.0),
+            (45.0, 20.0),
+            &banners,
+            screen,
+            false,
+            false,
+        );
+        // rows = (200 - 114 - 96) / 20 -> max 1.
+        assert_eq!(layout.rows_per_column, 1);
+        // The check uses num6 / 1: n=1..4 pass (n=4 num7 = 114+880 = 994,
+        // 994-244 = 750 <= 800); n=5 num7 = 1214, 1214-244 = 970 > 800 ->
+        // num3 = 5. The old (num6 - 1) / rows break fired at n=6 with no
+        // ellipsis.
+        assert_eq!(layout.ellipsis_at, Some(5));
+        // zero.X = 994 + 50 - 114 = 930 -> X = 800 - 930 - 24 = -154.
+        assert_eq!((layout.x, layout.y), (-154.0, 114.0));
+        // The ellipsis row draws at num13=5, col = (5 - 1) / 1 = 4:
+        // x = -154 + 220*4 = 726; y = 114 + 20 + 5*20 + 10 - 1*20*4 = 164.
+        assert_eq!(buff_banner_pos(layout.x, layout.y, 20.0, 1, 5), (726.0, 164.0));
     }
 }
 
