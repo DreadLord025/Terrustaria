@@ -3619,7 +3619,8 @@ fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// the fallen-log pass runs: the gen-time existing-log veto (`:59942`),
 /// the empty/non-solid entry (`:59970` тАФ `Main.tileSolid[488]` is false,
 /// so the entry always passes), the inactive-cell `Clear(Tile|TilePaint|
-/// Slope)` (`:60070-60073`), the `Place3x2` dispatch (`:60485-60488`), and
+/// Slope)` (`:60070-60073`), the active-cell `ResetsHalfBrickPlacementAttempt`
+/// arm (`:60074-60079`, c3410), the `Place3x2` dispatch (`:60485-60488`), and
 /// the post-dispatch success flag (`:60852-60859`). The `SquareTileFrame`
 /// re-frame rides the port's post-pipeline seam (the d106 convention).
 /// Returns the C# `result` тАФ whether the centre cell ended active.
@@ -3651,6 +3652,25 @@ fn place_tile_fallen_log(world: &mut World, x: i32, y: i32) -> bool {
             c.flags &= !FLAG_HALF_BRICK;
         }
         world.set_invisible_block(x, y, false);
+    } else if td::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(488)
+        && !world
+            .frame_important
+            .get(t.kind as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        // `:60074-60079`: `else if (TileID.Sets.ResetsHalfBrickPlacementAttempt[num]
+        // && (!tile.active() || !Main.tileFrameImportant[tile.type]))` —
+        // inside the else arm `tile.active()` is true, so the condition is
+        // `ResetsHalfBrickPlacementAttempt[488] && !tileFrameImportant[t.kind]`.
+        // 488 is default-true in the set (`TileID.cs:181`, not in its
+        // exception list) and the reset runs BEFORE `Place3x2`, so it clears
+        // the half-brick + both frame fields on an active target cell.
+        if let Some(c) = world.tile_mut(x, y) {
+            c.flags &= !FLAG_HALF_BRICK;
+            c.frame_y = 0;
+            c.frame_x = 0;
+        }
     }
     place_3x2(world, x, y, 488, 0);
     // `:60852-60859`: `result = tile.active()` тАФ `TruncatesWalls[488]` is
@@ -3789,6 +3809,71 @@ mod fallen_log_tests {
         let before = w.tiles.clone();
         assert!(!place_tile_fallen_log(&mut w, 30, 29));
         assert_eq!(w.tiles, before);
+    }
+
+    /// c3410 (`a19-208`): `PlaceTile(488)`'s active-cell arm
+    /// (`WorldGen.cs:60074-60079`):
+    /// `else if (TileID.Sets.ResetsHalfBrickPlacementAttempt[num] &&
+    /// (!tile.active() || !Main.tileFrameImportant[tile.type])) {
+    /// tile.halfBrick(false); tile.frameY = 0; tile.frameX = 0; }`.
+    /// 488 is default-true in `ResetsHalfBrickPlacementAttempt`
+    /// (`TileID.cs:181`, not in its exception list), so an ACTIVE,
+    /// non-frame-important target cell loses its half-brick + frames before
+    /// `Place3x2`; a frame-important target keeps them.
+    #[test]
+    fn c3410_place_tile_fallen_log_resets_half_brick_on_an_active_target() {
+        // An active, non-frame-important target with a stale half-brick and
+        // frames. `Place3x2` vetoes on the active target cell itself
+        // (`WorldGen.cs:52630-52633`), so the log never lands and the reset is
+        // the observable write (the pass result reads the still-active cell,
+        // `:60852-60859`).
+        let mut w = seat_world();
+        let i = w.index(30, 29);
+        w.tiles[i] = Tile {
+            kind: 2,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK,
+            frame_x: 44,
+            frame_y: 66,
+            ..Default::default()
+        };
+        assert!(place_tile_fallen_log(&mut w, 30, 29), "the cell stays active");
+        let t = w.tile(30, 29).unwrap();
+        assert_eq!(t.kind, 2, "the vetoed Place3x2 leaves the kind");
+        assert!(!t.half_brick(), "the half-brick reset (`:60076`)");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "frameX/frameY reset (`:60077-60078`)");
+
+        // A frame-important active target (`Main.tileFrameImportant[kind]`)
+        // does NOT take the reset arm.
+        let mut w = seat_world();
+        w.frame_important[10] = true;
+        let i = w.index(30, 29);
+        w.tiles[i] = Tile {
+            kind: 10,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK,
+            frame_x: 44,
+            frame_y: 66,
+            ..Default::default()
+        };
+        assert!(place_tile_fallen_log(&mut w, 30, 29), "the cell stays active");
+        let t = w.tile(30, 29).unwrap();
+        assert_eq!(t.kind, 10);
+        assert!(t.half_brick(), "a frame-important target keeps its half-brick");
+        assert_eq!((t.frame_x, t.frame_y), (44, 66), "and its frames");
+
+        // The inactive-cell arm still clears and places the log as before.
+        let mut w = seat_world();
+        let i = w.index(30, 29);
+        w.tiles[i] = Tile {
+            flags: FLAG_HALF_BRICK,
+            frame_x: 44,
+            frame_y: 66,
+            ..Default::default()
+        };
+        assert!(place_tile_fallen_log(&mut w, 30, 29));
+        let t = w.tile(30, 29).unwrap();
+        assert_eq!(t.kind, 488);
+        assert!(!t.half_brick(), "the Clear arm drops the half-brick");
+        assert_eq!((t.frame_x, t.frame_y), (18, 18), "the 3x2 centre frames");
     }
 
     /// W4-g38 C1: the pass gates тАФ skyblock's `denySomeGeneration`
