@@ -48,9 +48,15 @@
 //!   velocity jitter + child spawns, 160/162, 168, 41/44, the 34/35/152 wet
 //!   `Next(2)`/`Next(-10,10)`) are d50's physics column — the light itself is
 //!   RNG-free in every arm, so the feed takes no draws.
-//! * **`customData` is dropped** (`particles.rs`'s `Dust` record): the 226
-//!   `customData is Color` second light (`:2347-2354`) cannot fire and is
-//!   absent wholesale; the Player/NPC follower halves (43 `:1518-1522`, 267
+//! * **`customData` is dropped** (`particles.rs`'s `Dust` record). The 226
+//!   `customData is Color` second light (`Dust.cs:2347-2354`) is emulated
+//!   from the spawn colour: every C# spawner that sets `customData = dust.color`
+//!   (`ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216`)
+//!   stores the same value in `dust.color`, and the ported spawner
+//!   (`orch_dust_lightning.rs::lightning_explosion_dust`) writes the custom
+//!   colour there too — [`dust_chain_extra_light`] emits the `:2352` light
+//!   from `d.color` (the same proxy the draw pass uses, `dust_draw.rs`). The
+//!   Player/NPC follower halves (43 `:1518-1522`, 267
 //!   `:1675-1679`, 219-223 `:2316-2320`, 226 `:2342-2346`, 272 `:2400-2404`) are position
 //!   mutations, not lights — d50's column.
 //! * **The 35 wet-arm alpha kill** (`:2037-2040`, `alpha > 255 → scale = 0`):
@@ -119,7 +125,7 @@
 //! | 47 | `:2299` | 221 | (0.3, 0.5, 1), num82 | `!noLight` |
 //! | 48 | `:2303` | 222 | (0.9, 0.9, 0.3), num82 | `!noLight` |
 //! | 49 | `:2331` | 226 | (0.2, 0.7, 1), num83 = scale cap 1 | `!noLight` |
-//! | 50 | `:2352` | 226 | customData Color — ABSENT (field dropped) | `customData is Color` |
+//! | 50 | `:2352` | 226 | color/255 * num114 (`dust.color` proxy for `customData is Color`) | `!noLightEmittance` + colour proxy |
 //! | 51 | `:2376` | 331 | color/255 * num84, num84 = scale cap 1 | `!noLightEmittance` |
 //! | 52 | `:2389` | 272 | (0.5, 0.2, 0.8), num85 = scale cap 1 | `!noLight` |
 //!
@@ -132,7 +138,7 @@
 
 use glam::Vec2;
 use tr_core::lighting::{LightMap, LightParams};
-use tr_core::particles::{DUST_SENTINEL, Dust, DustPool};
+use tr_core::particles::{Color, DUST_SENTINEL, Dust, DustPool};
 use tr_core::tile_light::torch_color;
 
 use crate::entity_lights::{EntityLights, XAnchor, tile_x, tile_y};
@@ -542,8 +548,9 @@ pub(crate) fn dust_chain_light(
             }
         }
         // `:2322-2331` — 226: num83 = post-ramp scale cap 1, (0.2, 0.7, 1).
-        // Gate `!noLight`. The customData Color second light (`:2352`) is
-        // absent (field dropped, module docs).
+        // Gate `!noLight`. The second `AddLight` on the same arm
+        // (`Dust.cs:2347-2354`, `:2352`, the `customData is Color` branch) is
+        // emitted by [`dust_chain_extra_light`] right after this primary.
         226 => {
             if d.no_light {
                 return None; // `:2329`
@@ -585,6 +592,45 @@ pub(crate) fn dust_chain_light(
     ))
 }
 
+/// The ONE extra light that follows a SECOND-chain arm's primary: the 226
+/// `customData is Color` second `AddLight` (`Dust.cs:2347-2354`, `:2352`).
+/// `Dust` carries no `customData` field (`particles.rs`), so the colour rides
+/// the `d.color` proxy (the C# spawners that set `customData = dust.color` —
+/// `ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216` —
+/// write the same value into `dust.color`; the ported spawner
+/// `orch_dust_lightning.rs::lightning_explosion_dust` writes the custom colour
+/// into `d.color` too, and a default all-zero colour is the no-customData case
+/// whose `:2352` light would be zero anyway). The `:2350` gate is
+/// `!noLightEmittance` ONLY — `noLight` gates the `:2331` primary, not this
+/// light (`Dust.cs:2329-2333` vs `:2350`). `num114` is the same capped scale
+/// snapshot as the primary arm, and the anchor is the stored position.
+pub(crate) fn dust_chain_extra_light(
+    d: &Dust,
+    env: &ChainLightEnv<'_>,
+) -> Option<(i32, i32, [f32; 3])> {
+    if d.dust_type != 226 {
+        return None;
+    }
+    if d.no_light_emittance {
+        return None; // `:2350`
+    }
+    if d.color == Color::default() {
+        return None; // no `customData is Color` proxy value
+    }
+    let n = cap(light_scale(d, env), 1.0); // `:2324-2327`
+    let pos = light_position(d, env);
+    Some((
+        tile_x(pos, 0.0, XAnchor::Center),
+        tile_y(pos, 0.0, XAnchor::Center),
+        [
+            // `:2352` — `num114 * (float)(int)color3.R / 255f` (left-to-right).
+            n * d.color.r as f32 / 255.0,
+            n * d.color.g as f32 / 255.0,
+            n * d.color.b as f32 / 255.0,
+        ],
+    ))
+}
+
 /// The SECOND-chain feed: walk the pool in `Main.dust` slot order
 /// (`Dust.cs:431`) and append every active dust's contribution to the shared
 /// [`EntityLights`] pair, immediately after the FIRST-ladder feed
@@ -601,6 +647,11 @@ pub(crate) fn feed_dust_chain_lights(
             continue;
         }
         if let Some((x, y, rgb)) = dust_chain_light(d, p, env) {
+            lights.add(x, y, rgb);
+        }
+        // `:2352` — the 226 second light, in C# source order after the arm's
+        // `:2331` primary.
+        if let Some((x, y, rgb)) = dust_chain_extra_light(d, env) {
             lights.add(x, y, rgb);
         }
     }
@@ -645,6 +696,10 @@ mod tests {
 
     fn light(d: &Dust) -> Option<(i32, i32, [f32; 3])> {
         with_env(|env| dust_chain_light(d, &params(), env))
+    }
+
+    fn extra_light(d: &Dust) -> Option<(i32, i32, [f32; 3])> {
+        with_env(|env| dust_chain_extra_light(d, env))
     }
 
     #[test]
@@ -1168,8 +1223,10 @@ mod tests {
         // 223 shares the arm, NO branch — dark.
         assert!(light(&dust(223, 1.0, Vec2::ZERO)).is_none());
         // 226 (`:2331`): (0.2, 0.7, 1), gate !noLight. The customData Color
-        // second light is absent (field dropped).
+        // second light rides [`dust_chain_extra_light`] (the `d.color` proxy;
+        // a default colour emits nothing).
         assert_eq!(light(&dust(226, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.2, n * 0.7, n]);
+        assert!(extra_light(&dust(226, 1.0, Vec2::ZERO)).is_none());
         // 272 (`:2389`): (0.5, 0.2, 0.8), gate !noLight.
         assert_eq!(light(&dust(272, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.5, n * 0.2, n * 0.8]);
         let mut d = dust(272, 1.0, Vec2::ZERO);
@@ -1345,11 +1402,10 @@ mod tests {
 
     /// SEAL census witness (research/308 §3, the 94/94 AddLight census):
     /// every SECOND-chain C# `Lighting.AddLight` line (`Dust.cs`, the 52-line
-    /// register below from a fresh `Select-String` at the SEAL round) either
-    /// emits from [`dust_chain_light`] or is the ONE cited drop (`:2352`,
-    /// the 226 customData-Color second light — d54 G5 CORRECTED it LIVE via
-    /// ParticleOrchestrator.cs:1171/1184/1199; the port's field-drop absence
-    /// is a cited gap, not an uncounted site). WRITTEN NOT RUN.
+    /// register below from a fresh `Select-String` at the SEAL round) emits
+    /// from [`dust_chain_light`] — the 226 second light at `:2352` from
+    /// [`dust_chain_extra_light`] (its `customData is Color` colour rides the
+    /// `dust.color` proxy, see the module docs). WRITTEN NOT RUN.
     #[test]
     fn w4_g13_seal_the_52_line_census_covers_every_addlight_site() {
         // (C# line, representative type) pairs in file order — the module-doc
@@ -1401,38 +1457,83 @@ mod tests {
             52,
             "Dust.cs:1135-2389 holds the 52 SECOND-chain AddLight sites"
         );
-        // Every site except the :2352 customData drop must emit with its
-        // gates open (bright ambient, dry player at rest, wet probe true).
+        // Every site must emit with its gates open (bright ambient, dry
+        // player at rest, wet probe true). The 226 `:2352` second light is
+        // emitted by [`dust_chain_extra_light`] from the non-default spawn
+        // colour (the `customData is Color` proxy).
         let mut emitting = 0;
-        let mut gaps = 0;
         for (line, ty) in sites {
             let mut d = dust(ty, 0.5, Vec2::new(32.0, 32.0));
-            d.color = tr_core::particles::Color::new(255, 255, 255, 255);
+            d.color = Color::new(255, 255, 255, 255);
             if line == 1971 {
                 d.no_gravity = true; // the ng arm; :2069 rides the wet replay
             }
             if line == 2352 {
-                // d54 G5 EXPECTED GAP (tracked, not passing): the 226
-                // `customData is Color` second light (`Dust.cs:2347-2352`) is
-                // absent because the Dust record carries no customData colour.
-                // Counted as a gap so a future port has to delete this arm.
-                gaps += 1;
+                assert!(
+                    extra_light(&d).is_some(),
+                    "site :2352 type 226 customData-colour second light must emit"
+                );
+                emitting += 1;
                 continue;
             }
             assert!(light(&d).is_some(), "site :{line} type {ty} must emit");
             emitting += 1;
         }
         assert_eq!(
-            (emitting, gaps),
-            (51, 1),
-            "52 sites = 51 emitting + the ONE d54 G5 customData gap (:2352)"
+            emitting, 52,
+            "52 sites = 52 emitting (the :2352 second light rides dust_chain_extra_light)"
         );
-        // The 226 emits ONLY the :2331 tint — the :2352 second light is
-        // absent wholesale (no customData field, particles.rs; the d54 G5
-        // reconstruction contract reads d.color at the merger).
+        // With the default spawn colour the 226 emits ONLY the :2331 tint;
+        // the `:2352` second light needs the customData-colour proxy.
         let d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         let got = light(&d).unwrap();
         let n = 0.5f32; // the POST-chain scale read verbatim
         assert_eq!(got.2, [n * 0.2, n * 0.7, n], "the :2331 tint ONLY");
+        assert!(extra_light(&d).is_none(), "no customData Colour -> no :2352");
+        // A coloured 226 (SpawnLightningExplosionDust: `color = customColor`,
+        // `customData = dust.color`): the `:2352` light is `num114 * color/255`,
+        // gated by `!noLightEmittance` only — `noLight` mutes the primary only.
+        let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        d.color = Color::new(200, 100, 50, 255);
+        d.no_light = true;
+        assert!(light(&d).is_none(), "noLight mutes the :2331 primary");
+        let extra = extra_light(&d).unwrap();
+        assert_eq!((extra.0, extra.1), (2, 2));
+        assert_eq!(
+            extra.2,
+            [
+                n * 200.0f32 / 255.0,
+                n * 100.0f32 / 255.0,
+                n * 50.0f32 / 255.0,
+            ]
+        );
+        d.no_light_emittance = true;
+        assert!(extra_light(&d).is_none(), "noLightEmittance mutes :2352");
+    }
+
+    #[test]
+    fn the_226_second_light_reaches_the_feed_after_the_primary() {
+        // `Dust.cs:2331` then `:2352` in source order: the feed appends the
+        // `:2331` primary first and the `:2352` customData-Colour light second.
+        let mut pool = DustPool::new();
+        let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        d.color = Color::new(255, 255, 255, 255);
+        *pool.slot_mut(0) = d;
+        let mut lights = EntityLights::default();
+        with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));
+        lights.end_frame();
+        let vis = lights.visible();
+        assert_eq!(vis.len(), 2);
+        let n = 0.5f32;
+        assert_eq!(vis[0].rgb, [n * 0.2, n * 0.7, n], "the :2331 primary first");
+        assert_eq!(vis[1].rgb, [n, n, n], "then the :2352 colour light");
+        assert_eq!((vis[1].x, vis[1].y), (2, 2));
+        // A default-colour 226 emits the primary only (no customData proxy).
+        let mut pool = DustPool::new();
+        *pool.slot_mut(0) = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        let mut lights = EntityLights::default();
+        with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 1, "primary only");
     }
 }
