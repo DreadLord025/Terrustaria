@@ -330,11 +330,16 @@ impl Atlas {
             );
             // F4: `plan_pages`' defensive oversize fallback registers a sheet
             // wider than the page at `(0,0)`. Clamp the pixel copy (and the
-            // rect below) to the columns that fit the page row, so it can
-            // neither bleed into the next row nor run past the last page.
-            // Retail sheets always fit (`w <= bin_width`), so `copy_w` is
-            // `img.width` there and this is a no-op on the content path.
-            let copy_w = plan.page_width.saturating_sub(local_x).min(img.width);
+            // rect below) to the columns that fit the page row with the
+            // right PAD border intact (`page_width - local_x - PAD`), so it
+            // can neither bleed into the next row nor run past the last page
+            // nor consume the padding margin. Retail sheets always fit
+            // (`w <= bin_width`), so `copy_w` is `img.width` there and this
+            // is a no-op on the content path.
+            let copy_w = plan
+                .page_width
+                .saturating_sub(local_x.saturating_add(PAD))
+                .min(img.width);
             let page_base = page as usize * page_stride;
             for row_px in 0..img.height as usize {
                 let src = row_px * img.width as usize * 4;
@@ -1175,6 +1180,46 @@ mod tests {
         // No rect crosses its page's bottom edge (the skyline flushed first).
         for (&(_, h), &(_, _, y)) in rects.iter().zip(&plan.placements) {
             assert!(y + h <= plan.page_height, "rect crosses a page edge");
+        }
+    }
+
+    /// c3431 — the `plan_pages` defensive oversize fallback lands the sheet
+    /// at bin `(0, 0)` → page-local `(PAD, PAD)`; the pixel copy and rect
+    /// clamp to `page_width - PAD` (the right PAD border stays clear), not
+    /// `page_width`, so the fallback never consumes the padding margin.
+    #[test]
+    fn oversize_sheet_fallback_keeps_the_right_pad_border() {
+        let images = vec![sheet("Huge", 200, 4, 3), sheet("Small", 8, 8, 5)];
+        let atlas = Atlas::build_ref(&images, 64);
+        let huge = atlas.sheet("Huge").expect("oversize sheet registered");
+        let lx = huge.x % atlas.page_width;
+        let ly = huge.y % atlas.page_height;
+        assert_eq!((lx, ly), (PAD, PAD), "fallback lands at the page origin");
+        assert_eq!(huge.height, 4);
+        assert_eq!(
+            huge.width,
+            atlas.page_width - PAD - lx,
+            "the copy stops PAD pixels before the page edge"
+        );
+        assert!(lx + huge.width <= atlas.page_width - PAD);
+        for row in 0..huge.height as usize {
+            let src = row * images[0].width as usize * 4;
+            let dst = atlas.sample_offset(huge, 0, row as u32);
+            assert_eq!(
+                &atlas.pixels[dst..dst + huge.width as usize * 4],
+                &images[0].rgba[src..src + huge.width as usize * 4],
+                "row {row} copies the source's leading columns"
+            );
+        }
+        // The right PAD columns of every copied page row stay untouched.
+        for row_px in 0..huge.height as usize {
+            let row_start = atlas.sample_offset(huge, 0, row_px as u32);
+            let tail = row_start + huge.width as usize * 4;
+            let row_end = row_start + (atlas.page_width as usize - lx as usize) * 4;
+            assert!(
+                atlas.pixels[tail..row_end].iter().all(|&b| b == 0),
+                "the right PAD columns of copied page row {row_px} stay clear"
+            );
         }
     }
 }
