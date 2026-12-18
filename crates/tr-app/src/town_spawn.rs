@@ -33,17 +33,24 @@
 //!   inside `Main.UpdateTime` under the `UpdateTime` swap, `Main.cs:18075`):
 //!   the cadence roll `Next(27000/dayRate)` (`Main.cs:66896`, caller), the
 //!   house pick `Next(num2)` (`:5001`), up to 30 roofline picks
-//!   `Next(minValue, num4+1)` (`:5021`, first accepted pick breaks), and the
-//!   chat-variant `Next(6)` (`:5108`). The gates, the roofline walks, the
-//!   surface spiral and `QuickFindHome` draw NOTHING. Full homeless arm:
-//!   1 + k (1 <= k <= 30) + 1 draws, plus the caller's cadence roll.
+//!   `Next(minValue, num4+1)` (`:5021`, first accepted pick breaks), the
+//!   `NewNPC` naming (`:5093` → `GiveTownUniqueDataToNPCsThatNeedIt`,
+//!   `NPC.cs:81821-81830`: two draws for a legacy-profile town type, three
+//!   for the license pets; the `:4973` retry `SpawnTownNPC` names on the
+//!   same stream), and the chat-variant `Next(6)` (`:5108`). The gates, the
+//!   roofline walks, the surface spiral and `QuickFindHome` draw NOTHING.
+//!   Full homeless arm: 1 + k (1 <= k <= 30) + n (naming) + 1 draws, plus
+//!   the caller's cadence roll.
 //! * `UnspawnHomelessNPC`: ZERO draws.
-//! * `SpawnTownNPC`: ZERO draws of its own. `NewNPC`'s naming
-//!   (`GiveTownUniqueDataToNPCsThatNeedIt`, `NPC.cs:81818-81835`) draws on
-//!   `WorldGen.genRand` (== the active swapped `Main.rand`) + the profile
-//!   variation on `Main.rand` — the W4-f43b tail helper owns that seam for
-//!   the walker arrival (`town_arrival_pets::spawn_town_tail_unique_data`);
-//!   the f38 `npc_names::give_town_unique_data` stays for the starter-Guide /
+//! * `SpawnTownNPC`: the `NewNPC` naming draws (`GiveTownUniqueDataToNPCsThatNeedIt`,
+//!   `NPC.cs:81818-81835`) ride the ACTIVE stage stream — the walker drain
+//!   (`:75710`, `TrySpawningTownNPC`) sits inside
+//!   `SwapRandom("UpdateWorldGen")` (`Main.cs:18082-18085`), the
+//!   `SpawnHomelessNPC` retry (`:4973`) in `Main.UpdateTime`
+//!   (`Main.cs:18075`). `TownSpawnNameDraw` carries the resolved stream + the
+//!   shimmer table into the W4-f43b tail helper
+//!   (`town_arrival_pets::spawn_town_tail_unique_data`); the f38
+//!   `npc_names::give_town_unique_data` stays for the starter-Guide /
 //!   rescue / travelling-merchant seams.
 //!   `NewNPC`'s `getGoodWorld` `Next(3)` gate (`NPC.cs:81731`) is
 //!   constants-off (no zenith-seed `NewNPC` path ported).
@@ -311,7 +318,9 @@ pub(crate) struct TownSpawnDrain {
 /// `:75710`, deferred to the `UpdateWorldGen` slot because the tr-core
 /// walkers have no NPC store. The `tileSolid[379]` window
 /// (`:75708-75711`) needs no toggle — the generated `TILE_SOLID` base table
-/// already carries 379.
+/// already carries 379. The call sits inside `SwapRandom("UpdateWorldGen")`
+/// (`Main.cs:18082-18085`), so the `NewNPC` naming draws (`:5467`) resolve
+/// the seam on `RngKey::UpdateWorldGen`, not `UpdateTime` (F278 c2374).
 pub(crate) fn drain_town_spawn_requests(
     requests: &[(i32, i32)],
     world: &mut World,
@@ -332,6 +341,16 @@ pub(crate) fn drain_town_spawn_requests(
         // `:75710`: `WorldGen.SpawnTownNPC(x, y)` — the default
         // `canSpawnNewTownNPC: true`.
         let before = npcs.len();
+        // The walker drain runs inside `SwapRandom("UpdateWorldGen")`
+        // (`Main.cs:18082-18085`): `NewNPC`'s naming (`:5467`) debits the
+        // `UpdateWorldGen` stream, not `UpdateTime` (F278 c2374).
+        let mut seam = naming.as_mut().map(|n| {
+            let shimmered = n.shimmered;
+            TownSpawnNameDraw {
+                rng: n.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                shimmered: Some(shimmered),
+            }
+        });
         let out = spawn_town_npc(
             world,
             npcs,
@@ -344,7 +363,7 @@ pub(crate) fn drain_town_spawn_requests(
             player,
             unlocked_truffle_spawn,
             chat,
-            naming.as_mut().map(|n| &mut **n),
+            seam.as_mut(),
         );
         match out {
             TownNpcSpawnResult::Successful => {
@@ -494,10 +513,11 @@ fn homeless_surface_scan(
 /// `NPC.NewNPC(source, X, Y, type, 1)`'s town placement
 /// (`NPC.cs:81729-81751`): `Bottom = (X, Y)` — the port's top-left is
 /// `(X - width/2, Y - height)`. The naming seam
-/// (`GiveTownUniqueDataToNPCsThatNeedIt`) is applied by the caller
-/// (`spawn_town_npc`); this helper keeps `given_name` empty. The
-/// `BlockedTooManyNPCs` slot cap has no port analogue (the live list is a
-/// Vec, not the fixed 200-slot array) — the push always succeeds.
+/// (`GiveTownUniqueDataToNPCsThatNeedIt`) is applied by the callers
+/// (`spawn_town_npc` and the `spawn_homeless_npc` edge arrival); this helper
+/// keeps `given_name` empty. The `BlockedTooManyNPCs` slot cap has no port
+/// analogue (the live list is a Vec, not the fixed 200-slot array) — the
+/// push always succeeds.
 fn new_town_npc(kind: NpcKind, bottom_x: i32, bottom_y: i32) -> Npc {
     let (w, h) = kind.size();
     let mut n = Npc::new(
@@ -516,9 +536,25 @@ fn new_town_npc(kind: NpcKind, bottom_x: i32, bottom_y: i32) -> Npc {
 /// `App`) threads the named RNG streams + the shimmer table so a natural
 /// arrival names himself and announces the FULL name (`:5484`); the pure
 /// room-scan callers pass `None` and keep the empty name.
+///
+/// Constructed by `world_sim/growth.rs` (the walker drain's `UpdateWorldGen`
+/// slot); the drain resolves it into a [`TownSpawnNameDraw`] on the
+/// `UpdateWorldGen` stream, while `spawn_homeless_npc` builds its own seam on
+/// the `UpdateTime` stream it already receives (`Main.cs:18075`).
 pub(crate) struct TownSpawnNaming<'a> {
     pub rngs: &'a mut crate::app::rng::NamedRngs,
     pub shimmered: &'a crate::town::ShimmeredTownNpcs,
+}
+
+/// The per-call `GiveTownUniqueDataToNPCsThatNeedIt` seam: the active stage
+/// RNG the name/variation draws debit (`WorldGen.genRand` aliases the active
+/// `Main.rand`, `WorldGen.cs:4445`) and the `ShimmeredTownNPCs` table
+/// (`NPC.cs:81826-81829`). `shimmered: None` = the table is not reachable
+/// from the call site, so only the post-roll `variation = 1` override is
+/// skipped — the name/variation draws are identical.
+pub(crate) struct TownSpawnNameDraw<'a> {
+    rng: &'a mut UnifiedRandom,
+    shimmered: Option<&'a crate::town::ShimmeredTownNpcs>,
 }
 
 /// The full `WorldGen.SpawnTownNPC(x, y, canSpawnNewTownNPC = true)`
@@ -544,7 +580,7 @@ pub(crate) fn spawn_town_npc(
     player: Option<(f32, f32, f32, f32)>,
     unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
-    mut naming: Option<&mut TownSpawnNaming<'_>>,
+    mut naming: Option<&mut TownSpawnNameDraw<'_>>,
 ) -> TownNpcSpawnResult {
     // `:5319-5326`: the house-wall pick arms the sticky flag; a clear flag
     // blocks. The C# reads `Main.wallHouse[wall]` DIRECTLY here — since the
@@ -733,13 +769,16 @@ pub(crate) fn spawn_town_npc(
         }
         // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
         // (`NPC.cs:81748`/`:81818-81835`): the given name + variation, under
-        // the active `Main.rand` — the walker drain threads the named streams.
+        // the active stage stream the seam carries (`UpdateWorldGen` for the
+        // walker drain, `UpdateTime` for the `SpawnHomelessNPC` retry).
         if let Some(naming) = naming {
-            let shimmered = naming.shimmered.is_shimmered(kind.net_id());
+            let shimmered = naming
+                .shimmered
+                .is_some_and(|table| table.is_shimmered(kind.net_id()));
             crate::town_arrival_pets::spawn_town_tail_unique_data(
                 &mut n,
                 shimmered,
-                naming.rngs.stream(crate::app::RngKey::UpdateTime),
+                &mut *naming.rng,
             );
         }
         // `:5484`: `GetFullNetName` (I8-4 moved the arrival here; the walker
@@ -822,6 +861,26 @@ pub(crate) fn unspawn_homeless_npc(
     npcs.remove(num);
 }
 
+/// `WorldGen.cs:5108-5111`'s chat roll + announcement on the type-0 arm: a
+/// relocation inside the `:4973` retry zeroed `prioritizedTownNPCType`
+/// (`:5369`), and `:4973` returns only on `Successful`, so the C# still draws
+/// `Main.rand.Next(6)` (`:5108`) and broadcasts
+/// `Announcement.HomelessArrived_{num16}` with `Main.npc[num15].GetFullNetName()`
+/// (`:5111`) — for type 0 that is `Lang.GetNPCName(0)` =
+/// `LocalizedText.Empty` (`Lang.cs:180-189`, key/value "").
+fn broadcast_type_zero_homeless_arrival(
+    rng: &mut UnifiedRandom,
+    chat: &mut crate::chat::ChatMonitor,
+) {
+    let num16 = rng.next_max(6);
+    let key = format!("Announcement.HomelessArrived_{num16}");
+    crate::chat::broadcast_death_text(
+        chat,
+        &crate::lang::text_args(&key, &[String::new()]),
+        crate::chat::COLOR_NPC_TRAVEL,
+    );
+}
+
 /// `WorldGen.SpawnHomelessNPC` (`WorldGen.cs:4943-5112`) — the field-level
 /// driver (the `UpdateTime` cadence roll is the CALLER's, `Main.cs:66896`;
 /// `rng` is the `UpdateTime` stream). Gates: eclipse / night / a started
@@ -834,6 +893,17 @@ pub(crate) fn unspawn_homeless_npc(
 /// `homelessDespawn`, one `QuickFindHome`, and the `Next(6)` chat variant.
 /// Returns the NO_HOBO (8) count — the caller fires the progression events
 /// (the `notify_progression_net` &mut App seam).
+///
+/// Naming (F278 c2375/c2376): both `NewNPC` sites — the `:4973` retry
+/// `SpawnTownNPC` (`:5467`) and the edge arrival (`:5093`) — run inside
+/// `Main.UpdateTime` (`Main.cs:66898`/`:18075`), so their
+/// `GiveTownUniqueDataToNPCsThatNeedIt` draws (`NPC.cs:81821-81830`) debit
+/// `rng` (the `UpdateTime` stream) in C# order: the retry's draws inside
+/// `SpawnTownNPC`, the edge arrival's right after `NewNPC`, both before the
+/// `:5108` `Next(6)`. The `ShimmeredTownNPCs` table (`NPC.cs:81826-81829`)
+/// is not reachable from this signature (the `weather.rs:839` call site
+/// would pass it) — the post-roll `variation = 1` override is the one piece
+/// skipped; the name/variation RNG draws are exact.
 ///
 /// Port model note: `Npc.home` conflates homeless + homeTile — the arrival's
 /// anchor tiles are consumed by the immediate `QuickFindHome` and not
@@ -883,22 +953,30 @@ pub(crate) fn spawn_homeless_npc(
     let hitbox = player.map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
     // `:4969-4982`: the LastFoundHouse retry (the tileSolid[379] window is
     // the base table state — no toggle). A Successful result arms the
-    // timeout and returns; every other result falls through.
+    // timeout and returns; every other result falls through. The retry runs
+    // in `Main.UpdateTime` (`Main.cs:66898`/`:18075`), so its `NewNPC`
+    // naming (`:5467`) draws from the `UpdateTime` stream handed in as `rng`.
     let (lx, ly) = statics.last_found_house;
-    let retry = spawn_town_npc(
-        world,
-        npcs,
-        rooms,
-        arrival,
-        statics,
-        lx,
-        ly,
-        true,
-        hitbox,
-        world.unlocked_truffle_spawn,
-        chat,
-        None,
-    );
+    let retry = {
+        let mut naming = TownSpawnNameDraw {
+            rng: &mut *rng,
+            shimmered: None,
+        };
+        spawn_town_npc(
+            world,
+            npcs,
+            rooms,
+            arrival,
+            statics,
+            lx,
+            ly,
+            true,
+            hitbox,
+            world.unlocked_truffle_spawn,
+            chat,
+            Some(&mut naming),
+        )
+    };
     if retry == TownNpcSpawnResult::Successful {
         statics.homeless_spawn_timeout = 54000;
         return nohobo + 1;
@@ -906,13 +984,12 @@ pub(crate) fn spawn_homeless_npc(
     if retry == TownNpcSpawnResult::RelocatedHomeless {
         nohobo += 1;
     }
-    // The C# reads `WorldGen.prioritizedTownNPCType` LIVE at the NewNPC
-    // (`:5093`) — a relocation inside the retry zeroed it (`:5369`); the
-    // type-0 spawn that would follow is an unmodelled kind, so the faithful
-    // reading is "no kind to arrive".
-    let Some(prioritized) = arrival.prioritized else {
-        return nohobo;
-    };
+    // C# `:4973` returns ONLY on `Successful`: every other result — including
+    // the relocation, which zeroed `prioritizedTownNPCType` at `:5369` —
+    // falls through `:4984-5111`. The home pick, the roofline picks, the
+    // `Next(6)` roll and the broadcast therefore run for the type-0 case too;
+    // the port reads the live slot here, mirroring C#.
+    let prioritized = arrival.prioritized;
     // `:4984-4996`: the housed residents' home tiles (37 excluded, the
     // C#'s array walk; the port keeps the live-list order).
     let homes: Vec<(i32, i32)> = npcs
@@ -933,9 +1010,25 @@ pub(crate) fn spawn_homeless_npc(
     best_x = roofline_pick(best_x, min_x, max_x, rng);
     // `:5039-5091`: the surface spiral.
     let (num8, num9) = homeless_surface_scan(world, best_x, best_y, hitbox);
+    // `:5093`: `NPC.NewNPC(..., prioritizedTownNPCType, 1)` — after a
+    // relocation the C# passes type 0 (an unmodelled record: `SetDefaults(0)`
+    // is a nameless `townNPC=false` NPC with no `NpcKind` in the port,
+    // `kind_from_net_id(0) == None`). The port keeps the `:5108` `Next(6)`
+    // draw and the HomelessArrived broadcast with the empty type name
+    // (`Lang.GetNPCName(0)` is `LocalizedText.Empty`), and skips only the
+    // unrepresentable record / `QuickFindHome` (zero draws).
+    let Some(prioritized) = prioritized else {
+        broadcast_type_zero_homeless_arrival(rng, chat);
+        return nohobo;
+    };
     // `:5093-5107`: NewNPC, the home tiles, homeless + homelessDespawn, the
     // facing. The port's home Option: the anchor feeds QuickFindHome below.
     let mut n = new_town_npc(prioritized, num8 * 16, num9 * 16);
+    // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81748`/
+    // `:81818-81835`): the name + variation draws ride the active
+    // `UpdateTime` stream (`Main.cs:18075`; `WorldGen.genRand` aliases
+    // `Main.rand`, `WorldGen.cs:4445`) before the `:5108` `Next(6)`.
+    crate::town_arrival_pets::spawn_town_tail_unique_data(&mut n, false, &mut *rng);
     n.homeless_despawn = true;
     if num8 < best_x {
         n.facing = 1;
@@ -967,7 +1060,9 @@ pub(crate) fn spawn_homeless_npc(
     } else {
         "Announcement.HasArrived".to_string()
     };
-    let name = prioritized.name().to_string();
+    // `:5111`: `Main.npc[num15].GetFullNetName()` — the given name + type
+    // title while named, else `TypeName` (`NPC.cs:7383-7390`).
+    let name = crate::npc_names::full_name(&npcs[idx]);
     crate::chat::broadcast_death_text(
         chat,
         &crate::lang::text_args(&key, &[name]),
@@ -1086,10 +1181,17 @@ mod tests {
     }
 
     /// `WorldGen.cs:5001-5111`'s RNG census: the full edge-arrival arm draws
-    /// the house pick (1), k roofline picks (1 <= k <= 30) and the chat
-    /// variant (1) — the twin replays the exact stream prefix.
+    /// the house pick (1), k roofline picks (1 <= k <= 30), the `NewNPC`
+    /// naming (`:5093` → `GiveTownUniqueDataToNPCsThatNeedIt`: the Merchant's
+    /// `getNewNPCName` draw + the legacy profile's `GetNameForVariant`
+    /// re-name = 2, `NPC.cs:81823-81825`) and the chat variant (1) — the twin
+    /// replays the exact stream prefix on `UpdateTime`.
     #[test]
     fn the_edge_arrival_draws_pick_plus_roofline_plus_chat() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut h = Harness::new();
         h.world.day_time = true;
         h.statics.homeless_spawn_timeout = 0;
@@ -1100,8 +1202,28 @@ mod tests {
         let arrival = &h.npcs[1];
         assert_eq!(arrival.kind, NpcKind::Merchant);
         assert!(arrival.homeless_despawn || arrival.home.is_some());
+        assert!(
+            !arrival.given_name.is_empty(),
+            "the edge arrival names himself (`NPC.cs:81823`)"
+        );
+        // `:5111`: `GetFullNetName()` — the given name + type title.
+        let full = crate::npc_names::full_name(arrival);
+        assert!(
+            full.contains(" the Merchant"),
+            "the full name rides the announcement: {full}"
+        );
+        assert!(
+            h.chat
+                .messages
+                .iter()
+                .any(|m| m.text.contains(&full)
+                    && m.color == crate::chat::COLOR_NPC_TRAVEL),
+            "the arrival broadcast carries GetFullNetName (`:5111`): {:?}",
+            h.chat.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
         // Twin: replay the census on a fresh stream — 1 house pick, the
-        // roofline picks until the first accepted one, 1 chat roll.
+        // roofline picks until the first accepted one, the 2 naming draws,
+        // 1 chat roll.
         let mut twin = UnifiedRandom::new(42);
         let _ = twin.next_max(1); // Next(num2), one resident home
         let (min_x, max_x) = roofline_span(&h.world, 65, 106);
@@ -1118,11 +1240,159 @@ mod tests {
                 break;
             }
         }
+        // `NPC.cs:81823-81825`: `getNewNPCName(17)` then the legacy profile's
+        // `GetNameForVariant` re-name — two `MerchantNames` draws.
+        let names = crate::lang::category_size("MerchantNames") as i32;
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(names);
         let _ = twin.next_max(6);
         assert_eq!(
             h.rng, twin,
-            "exactly 1 + k + 1 draws on the UpdateTime stream"
+            "exactly 1 + k + 2 naming + 1 draws on the UpdateTime stream"
         );
+    }
+
+    /// F278 c2374 — the walker drain's `NewNPC` naming debits the
+    /// `UpdateWorldGen` stream (`TrySpawningTownNPC` → `SpawnTownNPC` runs
+    /// inside `SwapRandom("UpdateWorldGen")`, `Main.cs:18082-18085`), NOT
+    /// `UpdateTime`; the Guide's two `GuideNames` draws are the whole debit.
+    #[test]
+    fn the_walker_drain_names_on_the_update_world_gen_stream() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::Guide);
+        state.set_can_spawn(NpcKind::Guide);
+        let mut statics = TownSpawnStatics::default();
+        let mut chat = crate::chat::ChatMonitor::default();
+        let seed = 42;
+        let mut rngs = crate::app::NamedRngs::new(seed);
+        let shimmered = crate::town::ShimmeredTownNpcs::new();
+        let mut naming = TownSpawnNaming {
+            rngs: &mut rngs,
+            shimmered: &shimmered,
+        };
+        let drained = drain_town_spawn_requests(
+            &[(65, 105)],
+            &mut w,
+            &mut npcs,
+            &mut rooms,
+            &mut state,
+            &mut statics,
+            None,
+            false,
+            &mut chat,
+            Some(&mut naming),
+        );
+        assert_eq!(drained.nohobo, 1);
+        assert_eq!(drained.arrivals, vec![NpcKind::Guide]);
+        assert!(!npcs[0].given_name.is_empty(), "the Guide names himself");
+        // `UpdateTime` untouched (not even lazily created); the naming draws
+        // land on `UpdateWorldGen`: two `GuideNames` draws.
+        assert!(
+            !rngs.is_created(crate::app::RngKey::UpdateTime),
+            "the walker naming must not create/debit the UpdateTime stream"
+        );
+        let mut twin = UnifiedRandom::new(seed);
+        let names = crate::lang::category_size("GuideNames") as i32;
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(names);
+        assert_eq!(
+            *rngs.stream(crate::app::RngKey::UpdateWorldGen),
+            twin,
+            "exactly two GuideNames draws on the UpdateWorldGen stream"
+        );
+    }
+
+    /// F278 c2375 (a11-046) — a `Successful` `LastFoundHouse` retry
+    /// (`WorldGen.cs:4973`) names the arrival on the caller's `UpdateTime`
+    /// stream (`Main.cs:66898`/`:18075`) and announces the FULL name
+    /// (`:5484`); the Merchant's two `MerchantNames` draws are the whole
+    /// retry debit.
+    #[test]
+    fn the_homeless_retry_names_on_the_update_time_stream() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut h = Harness::new();
+        build_furnished_room(&mut h.world, 60, 100, 12, 9);
+        h.world.day_time = true;
+        h.statics.homeless_spawn_timeout = 0;
+        h.statics.last_found_house = (65, 105);
+        h.arrival.prioritized = Some(NpcKind::Merchant);
+        h.arrival.set_can_spawn(NpcKind::Merchant);
+        h.npcs.push(guide(Some((20, 20))));
+        let ret = h.spawn();
+        assert_eq!(ret, 1, "the Successful retry counts one NO_HOBO");
+        assert_eq!(h.statics.homeless_spawn_timeout, 54000, "the timeout armed");
+        let merchant = h
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Merchant)
+            .expect("the retry arrival");
+        assert!(
+            !merchant.given_name.is_empty(),
+            "the retry arrival names himself (`:5467`)"
+        );
+        let expected = crate::lang::text_args(
+            "Announcement.HasArrived",
+            &[crate::npc_names::full_name(merchant)],
+        );
+        assert!(
+            h.chat
+                .messages
+                .iter()
+                .any(|m| m.text == expected && m.color == crate::chat::COLOR_NPC_TRAVEL),
+            "the HasArrived broadcast carries GetFullNetName (`:5484`): {:?}",
+            h.chat.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+        // Twin: exactly the two naming draws on the UpdateTime stream.
+        let mut twin = UnifiedRandom::new(42);
+        let names = crate::lang::category_size("MerchantNames") as i32;
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(names);
+        assert_eq!(
+            h.rng, twin,
+            "the retry naming debits UpdateTime: 2 MerchantNames draws"
+        );
+    }
+
+    /// F278 c2375 (a11-049) — the type-0 arm of the C# `:4984-5111`
+    /// fall-through (a relocation inside the `:4973` retry zeroes
+    /// `prioritizedTownNPCType`, `:5369`): the `:5108` `Next(6)` draw and the
+    /// `:5111` `HomelessArrived_{n}` broadcast with the empty type name
+    /// (`Lang.GetNPCName(0)` is `LocalizedText.Empty`). The arm sits behind
+    /// the `:4962-4968` gate (any live NPC of the prioritized type returns
+    /// before the retry), so the tail is exercised directly.
+    #[test]
+    fn the_type_zero_homeless_tail_draws_next6_and_broadcasts() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut rng = UnifiedRandom::new(42);
+        let mut chat = crate::chat::ChatMonitor::default();
+        broadcast_type_zero_homeless_arrival(&mut rng, &mut chat);
+        let mut twin = UnifiedRandom::new(42);
+        let num16 = twin.next_max(6);
+        assert_eq!(rng, twin, "one Next(6) draw (`:5108`)");
+        let expected = crate::lang::text_args(
+            &format!("Announcement.HomelessArrived_{num16}"),
+            &[String::new()],
+        );
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(
+            chat.messages[0].text, expected,
+            "GetFullNetName of type 0 is the empty type name (`:5111`)"
+        );
+        assert_eq!(chat.messages[0].color, crate::chat::COLOR_NPC_TRAVEL);
     }
 
     /// `WorldGen.cs:5114-5157`: the first homelessDespawn NPC departs at
