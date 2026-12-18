@@ -1066,19 +1066,26 @@ pub(crate) struct App {
     pub(crate) autosave: f32,
     /// Stack carried on the cursor while the inventory is open (`Main.mouseItem`).
     pub(crate) mouse_item: ItemSlot,
-    /// `Player.releaseQuickMana` (`Player.cs:1768`): the quick-mana press
-    /// latch (S1-P-i37). `Player.Update` (`:24834-24845`) fires `QuickMana`
-    /// only while the latch stands (the key's press edge), then drops it
-    /// until the key releases. Starts false — the first held tick counts as
-    /// the edge. (The QuickHeal twin `releaseQuickHeal` `:1770` is the i54
-    /// hotbar worker's `quick_heal_prev` — not duplicated here.)
+    /// `Player.releaseQuickMana` (`Player.cs:1752`): the quick-mana press
+    /// latch (S1-P-i37). `Player.Update` (`:25012-25023`) fires `QuickMana`
+    /// only while the latch stands (`if (releaseQuickMana) { QuickMana(); }
+    /// releaseQuickMana = false;`) and re-arms it on an unheld tick (`else
+    /// releaseQuickMana = true;`). The C# latch starts false (`Player.cs:1752`,
+    /// a fresh `Player` is not ready to fire until an unheld tick has set it);
+    /// this Rust field holds the INVERSE — the key's previous-tick state
+    /// (false = ready), read as `mana_key && !app.quick_mana_prev` in
+    /// `world_sim/player.rs:1017`. `App::new` seeds false (ready, matching the
+    /// C# latch after any unheld tick), so a key held on the very first tick
+    /// fires here where a fresh C# `Player` would not. (The QuickHeal twin
+    /// `releaseQuickHeal` `Player.cs:1754` is `quick_heal_prev` below.)
     pub(crate) quick_mana_prev: bool,
-    /// The B-key (`Main.cBuff`) press latch (W4-a5), the `quick_mana_prev`
-    /// precedent: `TriggersSet.CopyInto` (`TriggersSet.cs:801-804`) calls
-    /// `Player.QuickBuff` on the QuickBuff trigger under
-    /// `PlayerInput.Triggers.Current` — the port fires it on the key's
-    /// press EDGE (the two-frame latch), not every held tick. Starts
-    /// false — the first held tick counts as the edge.
+    /// Vestigial: the B-key (`Main.cBuff`) latch. `TriggersSet.CopyInto`
+    /// (`TriggersSet.cs:801-804`) calls `Player.QuickBuff` on the QuickBuff
+    /// trigger: `if (QuickBuff) { p.QuickBuff(); }` — that is every held tick,
+    /// NOT a press edge (`world_sim/player.rs:1022-1035` calls
+    /// `potions::quick_buff` while the key is held and never reads this field).
+    /// Kept only because `app/flow.rs:6906`'s struct literal still initialises
+    /// it; remove both together once that cross-file literal is updated.
     pub(crate) quick_buff_prev: bool,
     /// `Main.mouseNPCIndex` (`Main.cs:751`, default −1): the `Main.npc[]`
     /// slot whose head rides the cursor for a housing relocation; −1 with
@@ -1450,12 +1457,18 @@ pub(crate) struct App {
     pub(crate) keybinds: [String; crate::input_map::BIND_COUNT],
     /// `Main.cMapStyle`..`Main.cMapAlphaDown` (`Main.cs:67190-67195`).
     pub(crate) map_binds: [String; crate::input_map::MAP_BIND_COUNT],
-    /// The `controlMount` press edge's previous state (`Player.cs:24888`'s
-    /// `releaseMount` latch). An `App` field rather than a `static` so two
-    /// headless apps in one test process cannot share it.
+    /// The `controlMount` press edge's previous state (`Player.releaseMount`,
+    /// `Player.cs:25064-25075`: fire `QuickMount()` while the latch stands,
+    /// clear it on the held tick, re-arm it on the release tick). The C#
+    /// latch defaults false (not ready); this Rust field is its inverse (the
+    /// key's last-tick state, false = ready, read as `key && !mount_prev` in
+    /// `world_sim/player.rs:1127`). An `App` field rather than a `static` so
+    /// two headless apps in one test process cannot share it.
     pub(crate) mount_prev: bool,
-    /// `Player.releaseQuickHeal` (`Player.cs:1770`): the quick-heal press
-    /// edge latch (`:24822-24833`), the per-player twin of `mount_prev`.
+    /// `Player.releaseQuickHeal` (`Player.cs:1754`): the quick-heal press
+    /// edge (`:25000-25011`), the per-player twin of `mount_prev` (same
+    /// inverted latch: C# defaults false = not ready; Rust false = ready,
+    /// read as `key && !quick_heal_prev` in `world_sim/player.rs:1098`).
     pub(crate) quick_heal_prev: bool,
     /// `Main.gamePaused` (`Main.cs:645`): the world-sim freeze written by the
     /// two pause sources — the focus arm (`Main.cs:17138`) and the in-game
@@ -3259,36 +3272,63 @@ impl App {
         }
     }
 
-    /// `Main.UpdateViewZoomKeys` (`Main.cs:16801-16815`): ViewZoomIn/Out adjust
-    /// `GameZoomTarget` by 0.02 per update while held, clamped to 1.0..2.0.
-    /// Port uses default keys OemPlus/OemMinus (`KeyCode::Equal`/`Minus`);
-    /// skipped while `Main.inFancyUI` (the in-game overlays) is open.
+    /// `Main.UpdateViewZoomKeys` (`Main.cs:17076-17090`): the `ViewZoomIn`/
+    /// `ViewZoomOut` triggers adjust `GameZoomTarget` by 0.02 per update while
+    /// held, clamped to 1.0..2.0. The triggers are the active input profile's
+    /// `Keyboard` binds (`PlayerInput.Triggers.Current`, resolved from
+    /// `CurrentProfile.KeyStatus`; default `OemPlus`/`OemMinus`,
+    /// `PlayerInput.cs:2088-2127` / `input_profiles.rs` `KB`) — not fixed keys.
+    /// Skipped while `Main.inFancyUI` is open: the in-game overlays, plus the
+    /// Keybinds panel (`IngameFancyUI.OpenKeybinds` sets `inFancyUI`,
+    /// `IngameFancyUI.cs:59-62`; the port hosts it as
+    /// `ingame_options.controls_open`).
     pub(crate) fn update_view_zoom_keys(&mut self) {
         // S1-B-5: TR_ZOOM pins the zoom for screenshots and must not be moved
         // by key input (and must not widen the vanilla 1.0..2.0 clamp).
         if self.zoom_pinned {
             return;
         }
-        // `Main.cs:16803`: `if (!Main.inFancyUI)`. `inFancyUI` is the in-game
+        // `Main.cs:16803`: `if (!inFancyUI)`. `inFancyUI` is the in-game
         // overlays only (`IngameFancyUI.cs:77`/`:133`: bestiary,
         // achievements, keybinds, hair, chest/sign editors). The title/front
         // screens are `gameMenu`, where `inFancyUI` stays false and the zoom
         // keys DO run (`DoUpdate_HandleInput` precedes the gameMenu return,
         // `:17166-17172`); the port's keyboard fronts carry both editors.
+        // `ingame_options.controls_open` is the port's stand-in for
+        // `IngameFancyUI.OpenKeybinds`' `inFancyUI = true`.
         if self.achievements_open
             || self.bestiary_open
             || self.hair_window
             || self.chest_editing()
             || self.sign_editing()
+            || self.ingame_options.controls_open
         {
             return;
         }
+        let (zoom_in_binds, zoom_out_binds) = {
+            let profile = self.ingame_options.controls.registry.current();
+            (
+                profile
+                    .keys(crate::input_profiles::InputMode::Keyboard, "ViewZoomIn")
+                    .to_vec(),
+                profile
+                    .keys(crate::input_profiles::InputMode::Keyboard, "ViewZoomOut")
+                    .to_vec(),
+            )
+        };
+        let held = |binds: &[String]| {
+            binds.iter().any(|name| {
+                crate::input_map::parse_key(name).is_some_and(|k| self.keys.contains(&k))
+            })
+        };
+        let zoom_in = held(&zoom_in_binds);
+        let zoom_out = held(&zoom_out_binds);
         let mut changed = false;
-        if self.keys.contains(&KeyCode::Equal) {
+        if zoom_in {
             self.zoom = (self.zoom + 0.02).clamp(1.0, 2.0);
             changed = true;
         }
-        if self.keys.contains(&KeyCode::Minus) {
+        if zoom_out {
             self.zoom = (self.zoom - 0.02).clamp(1.0, 2.0);
             changed = true;
         }
@@ -3328,16 +3368,23 @@ impl App {
         Self::forced_minimum_zoom((screen.x, screen.y)) * self.zoom
     }
 
-    /// `Main.MouseWorld` (`Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
-    /// `PlayerInput.cs:2528-2542`): the world point under the pointer.
+    /// `Main.MouseWorld` (`Main.cs:2946-2957`) over `PlayerInput.SetZoom_MouseInWorld`
+    /// (`PlayerInput.cs:2563-2577`): the world point under the pointer.
     ///
     /// The world draw maps `world -> (world - camera) * RenderZoom + screen/2`
     /// (`app/frame/draw.rs`, `world_zoom`; `Main.cs:61999`), so the inverse
     /// divides by `RenderZoom = ForcedMinimumZoom * zoom`, **not** the bare
     /// `GameZoomTarget` the old call sites used — at a 2560x1440/4K backbuffer
     /// the bare zoom tile drifted from the cursor by the floor factor (B04).
+    /// `SetZoom_MouseInWorld` stores `Main.mouseX/mouseY` as `(int)` of
+    /// `screen/2 + (mouse - screen/2) / RenderZoom` (`:2571-2573`), and
+    /// `MouseWorld` adds `screenPosition` (`camera - screen/2`, `:2950`), so
+    /// the zoomed offset is truncated to whole pixels before the camera add.
     pub(crate) fn mouse_world(&self, screen: Vec2) -> Vec2 {
-        self.camera + (self.mouse_pos - screen * 0.5) / self.render_zoom(screen)
+        let half = screen * 0.5;
+        let scaled = half + (self.mouse_pos - half) / self.render_zoom(screen);
+        let truncated = Vec2::new((scaled.x as i32) as f32, (scaled.y as i32) as f32);
+        self.camera - half + truncated
     }
 
     /// `Main.DoUpdate_AnimateDiscoRGB`: step the shared disco-ball colour cycle.
@@ -3939,8 +3986,11 @@ impl App {
         // (`Main.LocalPlayer.Center`), `noStack: true`. VISUAL only: the
         // spawn draws no `Main.rand` (`PopupText.cs:194-412`), so the i45
         // tail below keeps its exact draw order. The `showItemText` gate
-        // (`PopupText.cs:196-199`) rides `settings.pickup_text`.
-        if self.settings.pickup_text {
+        // (`PopupText.cs:196-199`) rides `settings.pickup_text`, and the
+        // server arm returns -1 (`if (Main.netMode == 2) return -1;`,
+        // `PopupText.cs:204-207`): the listen-server `NetRole::Host` is
+        // netMode 2, so it never spawns the popup (c0209).
+        if self.settings.pickup_text && !matches!(self.net, NetRole::Host(_)) {
             let name = crate::lang::prefixed_item_name(kind, prefix);
             let stack = self.reforge_slot.count.max(1) as i32;
             let display = crate::popup_text::display_text(&name, stack);
@@ -4220,45 +4270,39 @@ impl App {
     }
 
     /// The reforge menu's per-frame head (`Main.DrawInventory`'s inline block,
-    /// `Main.cs:41557-41578`): the button's hover-scale animation and the
-    /// unhovered cooldown clear, then the force-close gate. Runs every frame
-    /// the menu is open (the C# block sits in `DrawInventory`, which runs
-    /// whenever `playerInventory`). The hover latch (`mouse_reforge`) is
-    /// resolved here from the button hit box (`:41649-41666`, the C# sets it
-    /// in the draw block every frame); the scale ramps +0.02/frame toward 1
-    /// while hovered, −0.02 toward 1 while not (`:41561-41572`), and an
-    /// unhovered button clears the cooldown (`:41568`). The force-close
-    /// (`:41574-41578`) fires when a chest opens, the shop closes (the port's
-    /// collapsed `talkNPC == -1`/`npcShop != 0` pair — the menu rides beside
-    /// the Tinkerer shop), or the crafting panel opens.
+    /// `Main.cs:42650-42671`): the hover-scale animation and the unhovered
+    /// cooldown clear, then the force-close gate, then the hover latch update.
+    /// Runs every frame the menu is open (the C# block sits in `DrawInventory`,
+    /// which runs whenever `playerInventory`). The scale/cooldown step reads
+    /// the STORED previous-frame `mouse_reforge` latch (`Main.cs:42652-42666`)
+    /// and runs before the force-close gate and regardless of the slot kind;
+    /// the hover latch is then resolved from the button hit box
+    /// (`:42735-42760`, only while `reforgeItem.type > 0`): the scale ramps
+    /// +0.02/frame toward 1 while hovered, −0.02 toward 1 while not
+    /// (`:42654-42665`), and an unhovered button clears the cooldown
+    /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens,
+    /// the shop closes (the port's collapsed `talkNPC == -1`/`npcShop != 0`
+    /// pair — the menu rides beside the Tinkerer shop), or the crafting panel
+    /// opens.
     pub(crate) fn update_reforge_menu(&mut self) {
         if !self.in_reforge_menu {
             return;
         }
-        // `:41559-41666` — the hover latch + scale/cooldown block runs ONLY
-        // while the reforge slot holds an item (`if (Main.reforgeItem.type >
-        // 0)`, `:41584`). The empty slot leaves `Main.mouseReforge`
-        // untouched (`else { text = Lang.inter[20] }`), so a re-hover after
-        // removing the item must not replay the sound 12.
-        if self.reforge_slot.kind > 0 {
-            let hovered = crate::ui::inventory::reforge_button_hit(self.hud_pointer());
-            if hovered && !self.mouse_reforge {
-                crate::chest::play_menu_sound(self, 12); // `:41652-41655`
+        // `Main.cs:42652-42666` — the scale/cooldown step runs FIRST, from the
+        // PREVIOUS frame's `mouseReforge` latch, every frame `InReforgeMenu`
+        // holds (the empty-slot `else { text = Lang.inter[20] }` at `:42762`
+        // skips only the hover-arm below, not this step).
+        if self.mouse_reforge {
+            if self.reforge_scale < 1.0 {
+                self.reforge_scale += 0.02;
             }
-            self.mouse_reforge = hovered;
-            // `:41559-41572` — the hover-scale animation + the unhovered clear.
-            if self.mouse_reforge {
-                if self.reforge_scale < 1.0 {
-                    self.reforge_scale += 0.02;
-                }
-            } else {
-                self.reforge_cooldown = 0; // `:41568`
-                if self.reforge_scale > 1.0 {
-                    self.reforge_scale -= 0.02;
-                }
+        } else {
+            self.reforge_cooldown = 0; // `:42661`
+            if self.reforge_scale > 1.0 {
+                self.reforge_scale -= 0.02;
             }
         }
-        // `:41574-41578` — the force-close gate. The C# closes on
+        // `:42667-42671` — the force-close gate. The C# closes on
         // `chest != -1 || npcShop != 0 || talkNPC == -1 || InGuideCraftMenu`.
         // The port collapses the Tinkerer's chat-button entry into the
         // shop-open (the recorded #9 deviation — `world_sim/npcs.rs:971`
@@ -4275,6 +4319,19 @@ impl App {
             self.in_reforge_menu = false;
             self.mouse_reforge = false;
             self.return_reforge_slot(); // `dropItemCheck` (`Player.cs:5123-5127`)
+            return; // the C#'s `else` arm (`:42672`) is skipped
+        }
+        // `:42735-42760` — the hover latch update runs only while the reforge
+        // slot holds an item (`if (Main.reforgeItem.type > 0)`, `:42761`). The
+        // empty slot leaves `Main.mouseReforge` untouched (`else { text =
+        // Lang.inter[20] }`, `:42762-42765`), so a re-hover after removing the
+        // item must not replay the sound 12.
+        if self.reforge_slot.kind > 0 {
+            let hovered = crate::ui::inventory::reforge_button_hit(self.hud_pointer());
+            if hovered && !self.mouse_reforge {
+                crate::chest::play_menu_sound(self, 12); // `:42746-42749`
+            }
+            self.mouse_reforge = hovered;
         }
     }
 
@@ -4628,8 +4685,9 @@ impl App {
     ///   the wheel scroll routes through the pointer machine's wheel event
     ///   (S1-H-4, event-driven); `dropItemCheck` runs with a freshly computed
     ///   edge ([`Self::over_ui_hud_slot`]) because the players phase's latch
-    ///   is step-gated on paused frames. The tile-target/sign arms are the
-    ///   other cross-file halves below.
+    ///   is step-gated on paused frames. This block precedes `ChestChangeEvents`
+    ///   exactly like the C# (`:17643-17648` before `:17685`). The tile-target/
+    ///   sign arms are the other cross-file halves below.
     /// - `head/body/legs` from `GetEffectiveArmor` (`:17649-17666`): draw-driven
     ///   here — `Player::update_frames`/`render_key` recompute the display rows
     ///   from the equip slots at draw time.
@@ -4647,21 +4705,23 @@ impl App {
     ///   time — live). The frozen-target half is a recorded deviation
     ///   (Phase-3 ANALYSIS).
     pub(crate) fn do_update_while_paused(&mut self) {
-        // `:17685`: `ChestChangeEvents()` — edge-detected on
-        // `player.chest`/`lastChest`, so a paused open/close still fires the
-        // glow-clear and the big-mimic summon check.
-        crate::chest::chest_change_events(self);
-        // `:17643-17648`: `playerInventory` → `dropItemCheck`. The players
-        // phase's edge latch (frame/world.rs) is step-gated while paused, so
-        // recompute the same `mouseRightRelease && !mouseInterface` edge here
-        // and refresh the latch, else a right-click over the live world could
-        // never throw the cursor stack while a paused inventory is open.
+        // `:17643-17648`: `playerInventory` → `RefreshInfoAccs`/
+        // `DoScrollingInInventory`/`dropItemCheck`, BEFORE `ChestChangeEvents`
+        // (`:17685`, below). The players phase's edge latch (frame/world.rs) is
+        // step-gated while paused, so recompute the same
+        // `mouseRightRelease && !mouseInterface` edge here and refresh the
+        // latch, else a right-click over the live world could never throw the
+        // cursor stack while a paused inventory is open.
         if self.inventory_open {
             let right_click_drop =
                 self.place_down && !self.place_prev_down && !self.over_ui_hud_slot();
             self.place_prev_down = self.place_down;
             crate::world_sim::items::drop_item_check(self, right_click_drop);
         }
+        // `:17685`: `ChestChangeEvents()` — edge-detected on
+        // `player.chest`/`lastChest`, so a paused open/close still fires the
+        // glow-clear and the big-mimic summon check.
+        crate::chest::chest_change_events(self);
     }
 
     /// `player.mouseInterface`'s stand-in (`Player.cs:5142`, `:5147`): the
@@ -4686,35 +4746,21 @@ impl App {
     /// (`client_install_world`'s tail is the twin) — exactly one of `front`/`menu`
     /// is ever live (`Review Focus 1`), and in-game neither is.
     pub(crate) fn enter_loaded_world(&mut self) {
-        // W4-f39: `WorldFile.LoadWorld`'s season checks (`WorldFile.cs:651-652`
+        // W4-f39: `WorldFile.LoadWorld`'s season checks (`IO/WorldFile.cs:655-656`
         // — `Main.checkXMas()` then `Main.checkHalloween()` at the load head):
-        // the resolved flags re-derive from the wall-clock date + the saved
-        // force flags (the `*Forever` micro seeds, the `*ForToday` pair the
-        // `.wld` carries). Draw-free; the date is the runtime seam.
+        // the resolved flags re-derive from the wall-clock date only.
         //
-        // a17-seas-01-1: the C# runs the pair at the load HEAD
-        // (`WorldFile.cs:655-656`), BEFORE `LoadWorldFlags` reads the saved
-        // `forceXMasForToday`/`forceHalloweenForToday` (`:2360-2361`,
-        // `:2490-2491`) — so the entry derive sees the fresh-process default
-        // `false`, never the loaded force byte; the saved flags apply at the
-        // next dawn re-derive only.
+        // a17-seas-01-1 + c0213: the C# runs the pair at the load HEAD
+        // (`IO/WorldFile.cs:655-656`), BEFORE `clearWorld` zeroes the force
+        // flags (`WorldGen.cs:6925-6927`), BEFORE `LoadWorldFlags` reads the
+        // saved `forceXMasForToday`/`forceHalloweenForToday` (`:2360-2361`) and
+        // the `forceHalloweenForever`/`forceXMasForever` pair (`:2490-2491`).
+        // On a fresh process both `*Forever` statics are still `false`, so the
+        // entry derive must NOT OR in the loaded world's endless micro seeds
+        // here; the saved flags apply at the next dawn re-derive only.
         let (month, day) = tr_core::season::now_month_day();
-        self.world.xmas = tr_core::season::check_xmas(
-            month,
-            day,
-            false,
-            self.world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
-        );
-        self.world.halloween = tr_core::season::check_halloween(
-            month,
-            day,
-            false,
-            self.world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
-        );
+        self.world.xmas = tr_core::season::check_xmas(month, day, false, false);
+        self.world.halloween = tr_core::season::check_halloween(month, day, false, false);
         // variants_87 — `ItemVariants`' conditions are live reads of the world
         // flags (`ItemVariants.cs:112-117`); the registry's variant table is
         // keyed by this flag set, so the loaded world re-installs it here. This
@@ -5299,13 +5345,31 @@ impl App {
             KeyboardTail::WorldRename => {
                 // `UIWorldListItem.OnFinishedSettingName` (`:427-432`):
                 // `Main.menuMode = 10` + `_data.Rename` -> `WorldGen.RenameWorld`
-                // (`WorldGen.cs:6721-6753`); the rename callback's `menuMode = 6`
-                // (`WorldFileData.cs:448-451`) reopens the world select — the
+                // (`WorldGen.cs:6667-6699`); the rename callback's `menuMode = 6`
+                // (`IO/WorldFileData.cs:448-451`) reopens the world select — the
                 // port's world file keeps its stem (the vanilla
                 // `GetWorldPathFromName` move is the cloud path's, `:433`), so
                 // the re-list re-reads the rewritten header.
+                //
+                // `RenameWorldCallBack` (`WorldGen.cs:6681-6689`): on
+                // `loadFailed` the callback is NOT invoked, so the callback's
+                // sound 10 (`GetRenameCallback`, `IO/WorldFileData.cs:473-479`)
+                // does not play — only the `InternalSubmit` cue above. The
+                // `rename_world_entry` seam signals a failed write by setting
+                // `front_hint` and keeps the card's old name; probe that before
+                // deciding to play the callback cue (c0215).
+                let hint_before = self.front_hint.take();
                 self.rename_world_entry(rename_index, &name);
-                self.audio.play("Menu_Open"); // `GetRenameCallback:473` — sound 10
+                let failed = self.front_hint.is_some();
+                let renamed = !failed
+                    && rename_index
+                        .is_some_and(|i| self.worlds.get(i).is_some_and(|w| w.name == name));
+                if !failed {
+                    self.front_hint = hint_before;
+                }
+                if renamed {
+                    self.audio.play("Menu_Open"); // `GetRenameCallback:473` — sound 10
+                }
                 self.enter_front(back.expect("the rename tail is built with a back screen"));
             }
             KeyboardTail::Name => {
@@ -5408,7 +5472,12 @@ impl App {
                     let enabled_texts = draft.secret_texts.clone();
                     let mut tracked = false;
                     for text in enabled_texts {
-                        tracked |= self.settings.track_secret_seed(&text);
+                        // `AddSeedToTrack` stores `seed.TextThatWasUsedToUnlock`
+                        // (`SecretSeedsTracker.cs:51`), the regex-sanitized input
+                        // `CheckInputForSecretSeed` sets (`WorldGen.cs:505-506`),
+                        // not the raw typed text (c0217).
+                        let unlock_text = secret_seed_unlock_text(&text);
+                        tracked |= self.settings.track_secret_seed(&unlock_text);
                     }
                     if tracked {
                         if let Err(e) = self.settings.save() {
@@ -5560,16 +5629,23 @@ impl App {
     /// The physical Backspace while the search bar writes —
     /// `Utils.TrimLastCharacter` through the same contents path
     /// (`UITextBox.Backspace:56-62`, the tail-drop form).
+    /// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) is a no-op on a
+    /// same-string write and only fires `OnContentsChanged` inside the `if`
+    /// (`:69`, `:84-87`), so Backspace on an empty box neither rebuilds the
+    /// contents nor deselects the entry (c0218).
     pub(crate) fn bestiary_search_backspace(&mut self) {
-        let contents = {
+        let changed = {
             let bar = &mut self.bestiary_ui.search;
             if !bar.bar.is_writing_text {
                 return;
             }
             let next = crate::ui::search_bar::trim_last_character(&bar.bar.actual_contents);
-            bar.set_contents(&next, false);
-            bar.search_string.clone()
+            bar.set_contents(&next, false)
         };
+        if !changed {
+            return; // `:69` same-string no-op -> no `:84-87` OnContentsChanged
+        }
+        let contents = self.bestiary_ui.search.search_string.clone();
         let (sw, sh) = self.hud_screen_size();
         self.bestiary_ui
             .on_search_changed(&contents, &self.bestiary, Vec2::new(sw, sh));
@@ -5630,8 +5706,23 @@ impl App {
     /// fires the submit (`:763-766`); `CanSubmit` is `ValidateText`'s cached
     /// `TextIsValidForSubmit` (`:108-145`, `:585-626`), so an invalid text
     /// keeps the keyboard open, exactly like the dead Submit click. The chest
-    /// context is always valid (`:615-626`'s `_editingChest` gate).
+    /// context is always valid (`:615-626`'s `_editingChest` gate) and takes
+    /// the direct arm: `if (_editingChest && Main.inputTextEnter) {
+    /// ChestUI.RenameChestSubmit(player); IngameFancyUI.Close(); return; }`
+    /// (`UIVirtualKeyboard.cs:834-838`) bypasses `Submit`/`InternalSubmit`, so
+    /// the submit sound 10 (`:975`) does NOT play — only
+    /// `RenameChestSubmit`'s sound 12 (`ChestUI.cs:838`, c0219).
     pub(crate) fn keyboard_enter(&mut self) {
+        let chest_text = match self.front.as_ref() {
+            Some(FrontScreen::Keyboard(session)) if session.tail == KeyboardTail::ChestRename => {
+                Some(session.state.text.clone())
+            }
+            _ => None,
+        };
+        if let Some(text) = chest_text {
+            crate::chest::rename_submit(self, &text);
+            return;
+        }
         let valid = match self.front.as_ref() {
             Some(FrontScreen::Keyboard(session)) => ui::keyboard::text_valid_for(
                 &session.state.text,
@@ -5678,14 +5769,13 @@ impl App {
         // (`WorldFile.cs:1977`) BEFORE `LoadWorldFlags` reads the event temps
         // back (`SetOngoingToTemps`, `:173-176`) — the clear-then-restore
         // order. The port's restore rides `App::new` below (f45's from_wld
-        // block), so the clear runs here, ahead of it; a clear in
-        // `enter_loaded_world` (AFTER the rebuild) would clobber the
-        // restored lantern quad. The fresh `App::new` builds
-        // `WorldEvents`/`LanternSky` from defaults anyway — this pins the
-        // order for any future restore-onto-self path. The failed-load
-        // early return above leaves the current world untouched.
-        crate::world_events::world_clear(&mut self.world_events);
-        self.lantern_sky.reset();
+        // block), so the clear runs immediately ahead of that rebuild; a clear
+        // in `enter_loaded_world` (AFTER the rebuild) would clobber the
+        // restored lantern quad. c0220: the clear/reset used to run before the
+        // fallible `content_dir()` / atlas-build steps, so a failed swap wiped
+        // the live world's events and lantern sky; it now waits until every
+        // fallible step has succeeded, leaving the current world untouched on
+        // any `Err` (`WorldGen.cs:6711-6759`'s `loadFailed` arm).
         let content = assets::content_dir().context("no retail Content directory")?;
         let mut static_cache = self.static_sheets.take();
         let mut fonts_cache = self.fonts_cache.take();
@@ -5773,6 +5863,12 @@ impl App {
         );
         let carried_tile_step =
             std::mem::replace(&mut self.tile_anim_step, FixedStepper::new(1.0 / 60.0, 8));
+        // The clear-then-restore order now that every fallible step has
+        // succeeded: the C# `WorldGen.clearWorld()` runs ahead of the restore
+        // `App::new`'s from_wld block performs, and a failed swap returned
+        // above without touching either half (c0220).
+        crate::world_events::world_clear(&mut self.world_events);
+        self.lantern_sky.reset();
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
@@ -8092,6 +8188,16 @@ impl App {
         }
         app
     }
+}
+
+/// `SecretSeed.CheckInputForSecretSeed`'s `TextThatWasUsedToUnlock`
+/// (`WorldGen.cs:505-506`): `Regex.Replace(worldSeed, "[^a-zA-Z0-9 ]+", "")`
+/// — the sanitized unlock string `SecretSeedsTracker.AddSeedToTrack` stores
+/// (`SecretSeedsTracker.cs:51`, c0217).
+fn secret_seed_unlock_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect()
 }
 
 /// `WorldGen.Reset`'s seed-flag word for the menu-music ladder
@@ -11981,6 +12087,400 @@ mod f092_audit3_tests {
             "a started rain activates the slime sky"
         );
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+}
+
+/// Audit 3 F212 tests (c0205-c0220).
+#[cfg(test)]
+mod f212_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn reforge_ready_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.coins = 100_000;
+        app.shop_npc = Some(0);
+        app.inventory_open = true;
+        app.in_reforge_menu = true;
+        app.reforge_slot = ItemSlot {
+            kind: 1, // the Iron Pickaxe
+            name: "Iron Pickaxe",
+            count: 1,
+            prefix: 0,
+        };
+        app
+    }
+
+    /// c0205: `Main.UpdateViewZoomKeys` reads `Triggers.Current.ViewZoomIn/Out`
+    /// (`Main.cs:17081-17088`), resolved from the active profile's Keyboard
+    /// binds (default `OemPlus`/`OemMinus`, `PlayerInput.cs:2088-2127`), and
+    /// skips while `inFancyUI` — which `IngameFancyUI.OpenKeybinds` sets
+    /// (`IngameFancyUI.cs:59-62`; the port's `controls_open` panel).
+    #[test]
+    fn c0205_view_zoom_keys_resolve_the_profile_binds_and_controls_gate() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.zoom = 1.0;
+        app.keys.insert(KeyCode::Equal); // `key_name` -> "OemPlus"
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.02).abs() < 1e-6, "default ViewZoomIn OemPlus");
+        app.keys.clear();
+        app.keys.insert(KeyCode::Minus); // `key_name` -> "OemMinus"
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.0).abs() < 1e-6, "default ViewZoomOut OemMinus");
+        // Rebind `ViewZoomIn` in the active profile: the old key goes dead and
+        // the new key fires.
+        app.ingame_options
+            .controls
+            .registry
+            .current_mut()
+            .input_modes[0]
+            .insert("ViewZoomIn".into(), vec!["PageUp".into()]);
+        app.keys.clear();
+        app.keys.insert(KeyCode::Equal);
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.0).abs() < 1e-6, "Equal is free after the rebind");
+        app.keys.clear();
+        app.keys.insert(KeyCode::PageUp);
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.02).abs() < 1e-6, "the profile ViewZoomIn moved");
+        // The Keybinds panel is the port's `inFancyUI` state.
+        app.ingame_options.controls_open = true;
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.02).abs() < 1e-6, "controls_open suppresses the zoom keys");
+    }
+
+    /// c0206: `PlayerInput.SetZoom_MouseInWorld` stores `Main.mouseX/Y` as
+    /// `(int)(screen/2 + offset / RenderZoom)` (`PlayerInput.cs:2571-2573`)
+    /// and `Main.MouseWorld` adds `screenPosition` (`Main.cs:2950`).
+    #[test]
+    fn c0206_mouse_world_truncates_the_zoomed_offset_to_int() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.camera = Vec2::new(100.0, 200.0);
+        app.zoom = 1.0;
+        let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom stays 1.0
+        app.mouse_pos = Vec2::new(640.0 + 10.7, 360.0 + 5.4);
+        // vector6 = (640, 360) + (10.7, 5.4) = (650.7, 365.4) -> int (650, 365);
+        // screenPosition + that = (100 - 640 + 650, 200 - 360 + 365).
+        assert_eq!(app.mouse_world(screen), Vec2::new(110.0, 205.0));
+    }
+
+    /// c0209: `PopupText.NewText` returns -1 when `Main.netMode == 2`
+    /// (`PopupText.cs:204-207`); the listen-server Host is netMode 2.
+    #[test]
+    fn c0209_reforge_reveal_popup_is_suppressed_on_the_host() {
+        let mut sp = reforge_ready_app();
+        sp.reforge_click();
+        assert!(
+            sp.popup_texts.texts.iter().any(|t| t.active),
+            "single-player spawns the reveal popup"
+        );
+        let mut host = reforge_ready_app();
+        host.net = NetRole::Host(
+            crate::net::Server::start(0, String::new()).expect("ephemeral bind"),
+        );
+        host.reforge_click();
+        assert_ne!(host.reforge_slot.prefix, 0, "the roll still ran");
+        assert!(
+            host.popup_texts.texts.iter().all(|t| !t.active),
+            "netMode == 2 returns -1 (PopupText.cs:204-207)"
+        );
+    }
+
+    /// c0210: `Main.cs:42652-42666` runs the reforge scale/cooldown step from
+    /// the PREVIOUS frame's `mouseReforge`, before the force-close gate and
+    /// regardless of `reforgeItem.type > 0`; the hover latch updates later
+    /// (`:42735-42760`). NOTE: the flow.rs witness
+    /// `the_reforge_hover_scale_and_unhovered_cooldown_clear` pins the old
+    /// same-frame order and needs the two-frame update (cross-file).
+    #[test]
+    fn c0210_reforge_scale_and_cooldown_use_the_previous_frame_hover() {
+        let mut app = reforge_ready_app();
+        app.reforge_scale = 0.8;
+        app.reforge_cooldown = 30;
+        // Frame 1: previous latch false, unhovered -> cooldown cleared, scale 0.8.
+        app.mouse_pos = Vec2::new(500.0, 500.0);
+        app.update_reforge_menu();
+        assert!(!app.mouse_reforge);
+        assert_eq!(app.reforge_cooldown, 0, "the unhovered button clears it");
+        assert_eq!(app.reforge_scale, 0.8);
+        // Frame 2: hovered. The latch arms, but this frame's scale/cooldown step
+        // still read the previous false latch (no ramp; cooldown cleared).
+        app.mouse_pos = Vec2::new(120.0, 310.0);
+        app.reforge_cooldown = 30;
+        app.update_reforge_menu();
+        assert!(app.mouse_reforge, "the hover latch armed from the hit box");
+        assert_eq!(app.reforge_cooldown, 0, "frame 2 still reads prev=false");
+        assert_eq!(app.reforge_scale, 0.8, "no ramp on the latch-arm frame");
+        // Frame 3: previous latch true -> scale ramps, cooldown kept.
+        app.reforge_cooldown = 30;
+        app.update_reforge_menu();
+        assert!((app.reforge_scale - 0.82).abs() < 1e-6, "+0.02 toward 1");
+        assert_eq!(app.reforge_cooldown, 30, "hovered keeps the cooldown");
+        // Empty slot: the scale/cooldown step still runs from the stored latch
+        // and the latch itself is left untouched (`:42761-42765`).
+        app.reforge_slot = EMPTY_SLOT;
+        app.reforge_scale = 0.8;
+        app.reforge_cooldown = 30;
+        app.mouse_reforge = true;
+        app.update_reforge_menu();
+        assert!(
+            (app.reforge_scale - 0.82).abs() < 1e-6,
+            "empty slot still ramps on the previous latch"
+        );
+        assert_eq!(app.reforge_cooldown, 30, "hovered prev latch keeps the cooldown");
+        assert!(app.mouse_reforge, "empty slot leaves the latch untouched");
+    }
+
+    /// c0211: `Main.cs:17643-17648` (`playerInventory` -> `dropItemCheck`)
+    /// precedes `Main.cs:17685` (`ChestChangeEvents`).
+    #[test]
+    fn c0211_paused_update_runs_the_drop_before_chest_change_events() {
+        let src = include_str!("mod.rs");
+        let hook = format!("pub(crate) fn {}", "do_update_while_paused");
+        let start = src.find(&hook).expect("the paused hook");
+        let tail = &src[start..];
+        let drop_at = tail.find("drop_item_check(self").expect("dropItemCheck");
+        let chest_at = tail
+            .find("chest_change_events(self)")
+            .expect("ChestChangeEvents");
+        assert!(
+            drop_at < chest_at,
+            "the playerInventory block precedes ChestChangeEvents (Main.cs:17647 vs :17685)"
+        );
+        // Both halves still fire on a paused frame.
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut p = Player::spawn(&app.world);
+        p.chest = 0;
+        p.last_chest = -1;
+        app.player = Some(p);
+        app.inventory_open = true;
+        app.do_update_while_paused();
+        assert!(app.slot_glow.force_clear_chest, "the chest open edge fired");
+        assert_eq!(app.player.as_ref().unwrap().last_chest, 0);
+    }
+
+    /// c0213: `WorldFile.LoadWorld` runs `checkXMas`/`checkHalloween` at the
+    /// head (`IO/WorldFile.cs:655-656`) before `clearWorld` (`WorldGen.cs:6925-6927`)
+    /// and before `LoadWorldFlags` reads the seed forever flags (`:2490-2491`).
+    #[test]
+    fn c0213_world_entry_season_flags_ignore_the_unread_endless_seeds() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut flags = tr_core::seeds::MicroSeedFlags::none();
+        flags.insert(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS);
+        flags.insert(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
+        app.world.micro_seeds = flags;
+        app.world.xmas = true;
+        app.world.halloween = true;
+        app.enter_loaded_world();
+        let (month, day) = tr_core::season::now_month_day();
+        assert_eq!(
+            app.world.xmas,
+            tr_core::season::check_xmas(month, day, false, false),
+            "load-head forceXMasForever is false (WorldGen.cs:6927)"
+        );
+        assert_eq!(
+            app.world.halloween,
+            tr_core::season::check_halloween(month, day, false, false),
+            "load-head forceHalloweenForever is false (WorldGen.cs:6927)"
+        );
+        assert!(
+            app.world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
+            "the seed stays on the world for the dawn re-derive"
+        );
+    }
+
+    /// c0215: `RenameWorldCallBack` skips the callback on `loadFailed`
+    /// (`WorldGen.cs:6681-6689`), so the callback's sound 10
+    /// (`IO/WorldFileData.cs:473-479`) does not play.
+    #[test]
+    fn c0215_failed_world_rename_skips_the_callback_cue() {
+        let dir = crate::test_world_helpers::test_scratch("f212-world-rename");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut entry = ui::save_list::WorldEntry::default();
+        entry.name = "W1".into();
+        entry.valid = true;
+        entry.path = Some(dir.join("missing.trwld")); // unreadable -> rename fails
+        let request = ui::keyboard::Request {
+            label: ui::keyboard::enter_world_name(),
+            initial: "W1".into(),
+            allow_empty: true,
+            max_length: 27,
+            context: ui::keyboard::Context::Text,
+        };
+        let state = ui::keyboard::KeyboardState::new(&request);
+        let mut app = flow_app(
+            Some(FrontScreen::Keyboard(Box::new(KeyboardSession {
+                request,
+                state,
+                back: Some(FrontScreen::WorldSelect),
+                tail: KeyboardTail::WorldRename,
+                rename_index: Some(0),
+            }))),
+            vec![],
+            vec![entry],
+        );
+        app.keyboard_character('Z');
+        let before = app.audio.played_count();
+        app.keyboard_submit();
+        assert_eq!(
+            app.front,
+            Some(FrontScreen::WorldSelect),
+            "the world select still reopens"
+        );
+        assert!(
+            app.front_hint
+                .as_deref()
+                .is_some_and(|h| h.contains("renaming failed")),
+            "the failed write sets the notice"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "only InternalSubmit's 10; the callback's 10 is skipped on loadFailed (WorldGen.cs:6681-6688)"
+        );
+        assert!(
+            app.newly_generated_world.is_none(),
+            "no RenameWorldCallBack stamp on a failed rename"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0217: `SecretSeedsTracker.AddSeedToTrack` stores
+    /// `seed.TextThatWasUsedToUnlock` (`SecretSeedsTracker.cs:51`), set by
+    /// `CheckInputForSecretSeed` as `Regex.Replace(worldSeed, "[^a-zA-Z0-9 ]+", "")`
+    /// (`WorldGen.cs:505-506`).
+    #[test]
+    fn c0217_secret_seed_tracker_stores_the_sanitized_unlock_text() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(
+            super::secret_seed_unlock_text("Pumpkin Season!"),
+            "Pumpkin Season"
+        );
+        let mut app = flow_app(
+            Some(FrontScreen::WorldCreation(
+                ui::world_creation::NewWorldDraft::new(0, 0),
+            )),
+            vec![],
+            vec![],
+        );
+        app.audio.insert_test_cue("menu_accept");
+        let back = app.front.take();
+        app.open_keyboard_with_tail(
+            ui::keyboard::Request {
+                label: ui::keyboard::enter_seed(),
+                initial: String::new(),
+                allow_empty: true,
+                max_length: usize::MAX,
+                context: ui::keyboard::Context::Text,
+            },
+            back,
+            KeyboardTail::WorldSeed,
+        );
+        for c in "Pumpkin Season!".chars() {
+            app.keyboard_character(c);
+        }
+        app.keyboard_submit();
+        assert_eq!(
+            app.settings.secret_seeds,
+            ["Pumpkin Season"],
+            "AddSeedToTrack stores TextThatWasUsedToUnlock (WorldGen.cs:505-506)"
+        );
+    }
+
+    /// c0218: `UISearchBar.SetContents` is a no-op on a same-string write
+    /// (`UISearchBar.cs:69`), so `OnContentsChanged` (`:84-87`) — and the
+    /// bestiary's `DeselectEntryButton` (`UIBestiaryTest.cs:342`) — does not
+    /// run for Backspace on an empty box.
+    #[test]
+    fn c0218_empty_bestiary_backspace_keeps_the_selected_entry() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.bestiary_open = true;
+        app.bestiary_ui.search.bar.is_writing_text = true;
+        app.bestiary_selected = Some(5);
+        app.bestiary_search_backspace();
+        assert_eq!(
+            app.bestiary_selected,
+            Some(5),
+            "SetContents('') is a no-op: no OnContentsChanged, no deselect"
+        );
+        assert_eq!(app.bestiary_ui.search.bar.actual_contents, "");
+        // A real backspace still rebuilds and deselects.
+        app.bestiary_ui.search.bar.actual_contents = "ab".into();
+        app.bestiary_ui.search.search_string = "ab".into();
+        app.bestiary_search_backspace();
+        assert_eq!(app.bestiary_ui.search.search_string, "a");
+        assert_eq!(app.bestiary_selected, None, "a changed query clears the selection");
+    }
+
+    /// c0219: `UIVirtualKeyboard.DrawSelf:834-838` sends the chest rename's
+    /// Enter straight to `ChestUI.RenameChestSubmit` + `IngameFancyUI.Close`,
+    /// bypassing `InternalSubmit` (`:975`'s sound 10).
+    #[test]
+    fn c0219_chest_rename_enter_skips_the_internal_submit_cue() {
+        let request = ui::keyboard::Request {
+            label: ui::keyboard::enter_new_name(),
+            initial: String::new(),
+            allow_empty: false,
+            max_length: 20,
+            context: ui::keyboard::Context::Chest,
+        };
+        let state = ui::keyboard::KeyboardState::new(&request);
+        let mut app = flow_app(
+            Some(FrontScreen::Keyboard(Box::new(KeyboardSession {
+                request,
+                state,
+                back: None,
+                tail: KeyboardTail::ChestRename,
+                rename_index: None,
+            }))),
+            vec![],
+            vec![],
+        );
+        for c in "Renamed".chars() {
+            app.keyboard_character(c);
+        }
+        let before = app.audio.played_count();
+        app.keyboard_enter();
+        assert_eq!(app.front, None, "Enter closes the chest rename");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "only RenameChestSubmit's sound 12 (ChestUI.cs:838); InternalSubmit's 10 is bypassed"
+        );
+    }
+
+    /// c0220: `swap_world` must not clear `world_events`/`lantern_sky` before
+    /// its fallible steps: the C# `LoadWorld` failure path
+    /// (`WorldGen.cs:6711-6759`) leaves the current world untouched.
+    #[test]
+    fn c0220_failed_swap_leaves_world_events_and_lantern_sky_untouched() {
+        let src = include_str!("mod.rs");
+        let hook = format!("pub(crate) fn {}", "swap_world");
+        let start = src.find(&hook).expect("swap_world");
+        let body = &src[start..];
+        let build_at = body
+            .find("build_atlas_reusing_static")
+            .expect("the atlas build");
+        let clear_at = body.find("world_events::world_clear").expect("world_clear");
+        let reset_at = body.find("lantern_sky.reset()").expect("lantern reset");
+        let assign_at = body.find("*self = App::new(").expect("the rebuild");
+        assert!(
+            build_at < clear_at && clear_at < reset_at && reset_at < assign_at,
+            "the clear runs after the fallible atlas build and before App::new"
+        );
+        // The load-failure path preserves both halves.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_events.manual_lanterns = true;
+        app.world_events.manual_party = true;
+        let err = app
+            .swap_world(std::path::Path::new("nowhere-f212.trwld"))
+            .expect_err("the missing world fails");
+        assert!(!err.to_string().is_empty());
+        assert!(app.world_events.manual_lanterns, "manual lanterns survive");
+        assert!(app.world_events.manual_party, "manual party survives");
     }
 }
 
