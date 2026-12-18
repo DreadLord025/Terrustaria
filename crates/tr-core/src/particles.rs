@@ -473,6 +473,14 @@ impl DustPool {
             // cull reads the live `Dust.dCount` and its spawn block draws at
             // this stream position, not after the pass.
             if let Some((spawn_ctx, world)) = children {
+                // `Dust.cs:441` — `Dust dust = Main.dust[i]` is a REFERENCE:
+                // the body's writes so far (including the `scale > 10` /
+                // ChildSafety deactivation) are already on the slot, so the
+                // inline `NewDust` scan can reuse the deactivated slot `i`.
+                // Publish the local copy before draining so the scan sees the
+                // same live record the C# does.
+                self.slots[i] = dust;
+                let mut reused_self = false;
                 for s in child_requests.drain(..) {
                     // `Dust.dCount` is the running per-pass counter at the
                     // `:440` increment (the cull margin's input).
@@ -500,6 +508,17 @@ impl DustPool {
                         child.no_gravity = true;
                         child.scale = s.scale;
                     }
+                    if idx == i {
+                        reused_self = true;
+                    }
+                }
+                if reused_self {
+                    // The child took slot `i` while the C# local `dust` still
+                    // aliases `Main.dust[i]`: the tail below runs on the live
+                    // child record instead of the stale parent copy
+                    // (`Dust.cs:441`, `:270-286`), so the clone is not
+                    // overwritten by the write-back.
+                    dust = self.slots[i];
                 }
             }
             if !matched && dust.dust_type != 304 && dust.no_gravity {
@@ -889,6 +908,15 @@ impl DustPool {
             Color::default(),
             1.0,
         );
+        // `Dust.cs:277-291` — `obj = Main.dust[num]` aliases `rf` (a
+        // reference to `Main.dust[dustIndex]`) when `NewDust` returns the
+        // source slot itself (`num == dustIndex`, e.g. an inactive source
+        // that is the first free slot). Every copy assignment is then a
+        // self-assignment no-op, so the fresh active clone survives — the
+        // snapshot below would overwrite it with the stale record.
+        if num == dust_index {
+            return num;
+        }
         {
             // The sentinel has no slot on a scratch pool; skip the
             // unobservable copy instead of panicking (`Dust.cs:270-286`).
@@ -2641,5 +2669,83 @@ pub(crate) mod tests {
         let _ = &mut d2;
         tick(&mut pool2, &mut rng2, &t);
         assert!(pool2.slot(3).first_frame, "disabled: the arm is skipped");
+    }
+
+    /// c3115 part 1 — `Dust.CloneDust(Dust rf)` (`Dust.cs:270-293`): `rf` is
+    /// a reference to `Main.dust[dustIndex]`. When `NewDust` returns the
+    /// source slot itself (`num == dustIndex`, an inactive source that is the
+    /// first free slot), `obj = Main.dust[num]` aliases `rf` and every copy
+    /// assignment is a self-assignment no-op: the fresh active clone
+    /// survives. The old snapshot copy overwrote it with the stale inactive
+    /// record.
+    #[test]
+    fn c3115_clone_dust_self_slot_keeps_the_fresh_clone() {
+        let world = world();
+        let mut pool = new_pool();
+        fill_active(&mut pool, 7);
+        {
+            let rf = pool.slot_mut(7);
+            rf.active = false;
+            rf.position = Vec2::new(50.0, 60.0);
+            rf.velocity = Vec2::new(0.0, 0.0);
+            rf.dust_type = 60;
+        }
+        let mut rng = UnifiedRandom::new(42);
+        let num = pool.clone_dust(&mut rng, &ctx(6000), &world, 7);
+        assert_eq!(num, 7, "NewDust's first free slot is the source slot");
+        let obj = pool.slot(7);
+        assert!(
+            obj.active,
+            "the fresh active clone survives (C# self-assignments, Dust.cs:277-291)"
+        );
+        assert_eq!(obj.dust_type, 60);
+        assert_eq!(obj.dust_index, 7);
+    }
+
+    /// c3115 part 2 — `Dust.UpdateDust`'s inline child `NewDust`
+    /// (`Dust.cs:441`, `:1084-1089`): the local `dust` is a reference to
+    /// `Main.dust[i]`, so the `scale > 10` deactivation is already on the
+    /// slot when the child spawn scans; the child lands in slot `i`, and the
+    /// tail (`:2335-2391`) runs on the live child. The old local copy both
+    /// hid the deactivation from the scan and overwrote the child at
+    /// write-back.
+    #[test]
+    fn c3115_spawning_child_reuses_the_deactivated_parent_slot() {
+        let mut pool = new_pool();
+        let mut rng = UnifiedRandom::new(42);
+        let world = world();
+        let sc = ctx(6000);
+        {
+            let s = pool.slot_mut(0);
+            s.active = true;
+            s.dust_type = 60;
+            s.scale = 11.0; // `scale > 10` -> `active = false` before the arm
+            s.position = Vec2::new(100.0, 200.0);
+            s.velocity = Vec2::new(0.0, 0.0);
+        }
+        let t = uctx(6000);
+        pool.update_dust_spawning(&t, &mut rng, &sc, &world, |_d, _r, kids| {
+            kids.push(crate::dust_physics::DustChildSpawn {
+                position: Vec2::new(100.0, 200.0),
+                width: 10,
+                height: 10,
+                dust_type: 60,
+                scale: 1.0,
+            });
+            false
+        });
+        let child = pool.slot(0);
+        assert!(
+            child.active,
+            "the child reclaimed the deactivated parent slot `i` (Dust.cs:441)"
+        );
+        assert_eq!(child.dust_type, 60);
+        assert!(child.no_gravity, "the child post-write (`:1086-1088`)");
+        assert!(
+            (child.scale - 0.96).abs() < 1e-6,
+            "the tail ran on the live child: scale 1.0 - 0.04 = {}",
+            child.scale
+        );
+        assert!(!pool.slot(1).active, "no child landed in the next slot");
     }
 }

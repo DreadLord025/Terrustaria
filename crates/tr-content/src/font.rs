@@ -339,16 +339,13 @@ fn read_vector3_list(d: &[u8], p: &mut usize, count: usize) -> Result<(Vec<[f32;
 mod tests {
     use super::*;
 
-    fn content_dir() -> Option<std::path::PathBuf> {
-        std::env::var_os("TR_CONTENT").map(std::path::PathBuf::from)
-    }
-
     /// The shipped-format pins for all five retail fonts (page counts, glyph
     /// totals, the `'*'` default char, full-payload consumption — a parse error
     /// fails the walk before the pin checks run).
     #[test]
+    #[ignore = "requires TR_CONTENT"]
     fn decodes_the_ui_fonts() {
-        let Some(dir) = content_dir() else { return };
+        let dir = crate::content_root();
         for (name, pages, glyphs, line) in [
             ("Mouse_Text", 159usize, 38636usize, 29i32),
             ("Item_Stack", 159, 38636, 24),
@@ -381,8 +378,9 @@ mod tests {
     /// need: Latin + Greek on page 0, Cyrillic and the CJK ideographs on later
     /// pages, full Hangul at the end.
     #[test]
+    #[ignore = "requires TR_CONTENT"]
     fn covers_the_scripts_the_localizations_use() {
-        let Some(dir) = content_dir() else { return };
+        let dir = crate::content_root();
         let font = load_font(dir.join("Fonts/Mouse_Text.xnb")).expect("Mouse_Text");
         let mut all = String::new();
         for page in &font.pages {
@@ -413,8 +411,9 @@ mod tests {
     /// Page-0 glyph metrics for a few known chars, pinned from the retail
     /// `Mouse_Text` (the exact `Rectangle`/`Padding`/`Kerning` rows).
     #[test]
+    #[ignore = "requires TR_CONTENT"]
     fn pins_page0_metrics() {
-        let Some(dir) = content_dir() else { return };
+        let dir = crate::content_root();
         let font = load_font(dir.join("Fonts/Mouse_Text.xnb")).expect("Mouse_Text");
         let page = &font.pages[0];
         for ch in ['A', 'a', '1', ' ', '.'] {

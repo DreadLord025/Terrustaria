@@ -982,16 +982,26 @@ pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32 {
     micro.count()
 }
 
-/// `TryApplyingCopiedSeed`'s seed-text grammar (`WorldFileData.cs:219-274`,
-/// `:292-308`): the seed text is `[secret|secret|...|]<base seed text>` (the
-/// classic `serializedSeedsSum` rides its own field, not the text). Returns
-/// the micro flags, the classic flags of the *base* text and the base seed
-/// text itself. `TryParseSecretSeed` (`:292-308`) walks the `|`-separated
-/// leading segments and STOPS at the first one `CheckInputForSecretSeed`
-/// rejects, without consuming it, so the base is everything from that segment
-/// on; a text with no `|` is entirely base. The four leading `.`-separated
-/// paste values (size/difficulty/evil/sum) stay the UI's job (a documented
-/// deviation since M5-SEED-1).
+/// `TryApplyingCopiedSeed`'s final-seed grammar (`WorldFileData.cs:219-274`,
+/// `:292-308`): the joined seed text is `[secret|secret|...|]<base seed text>`
+/// (the classic `serializedSeedsSum` rides its own field, not the text).
+/// Returns the micro flags, the classic flags and the base seed text itself.
+/// `TryParseSecretSeed` (`:292-308`) walks the `|`-separated leading segments
+/// and STOPS at the first one `CheckInputForSecretSeed` rejects, without
+/// consuming it, so the base is everything from that segment on; a text with
+/// no `|` is entirely base. The four leading `.`-separated paste values
+/// (size/difficulty/evil/sum) stay the UI's job (a documented deviation since
+/// M5-SEED-1).
+///
+/// c3140: the classic flags are NEVER derived from the base text here.
+/// `TryApplyingCopiedSeed` sets the classic options exclusively from `value4`
+/// via `EnableSeedOptions(value4)` (`WorldFileData.cs:247-250`, `:269`, which
+/// the UI already turned into the draft's live `WorldGenerationOptions` state),
+/// and `GetOptionFromSeedText` only runs on the raw non-copied text
+/// (`UIWorldCreation.cs:830-839`, where a match marks `_isSpecialSeedText` and
+/// replaces the seed with a random base at `:987-990`). The second tuple slot
+/// is therefore always `SeedFlags::none()`; callers take the classic flags from
+/// the option toggles/sum.
 pub fn resolve_seed_text(seed_text: &str) -> (MicroSeedFlags, SeedFlags, String) {
     let mut flags = MicroSeedFlags::none();
     let mut rest = seed_text;
@@ -1002,7 +1012,7 @@ pub fn resolve_seed_text(seed_text: &str) -> (MicroSeedFlags, SeedFlags, String)
         flags.insert(bit_for_id(id));
         rest = &rest[p + 1..];
     }
-    (flags, SeedFlags::from_seed_text(rest), rest.to_string())
+    (flags, SeedFlags::none(), rest.to_string())
 }
 
 #[cfg(test)]
@@ -1066,10 +1076,17 @@ mod micro_tests {
         assert!(micro.contains(MicroSeedFlags::NO_SPIDER_CAVES));
         assert_eq!(classic, SeedFlags::none());
         assert_eq!(base, "12345");
-        // A plain text resolves the classic options only.
+        // c3140 — the base text never re-derives classic options:
+        // `TryApplyingCopiedSeed` sets them from `value4` only
+        // (`EnableSeedOptions(value4)`, `WorldFileData.cs:247-250`, `:269`);
+        // the base `processedSeed` is never passed to `GetOptionFromSeedText`.
+        // A pasted `1.1.1.0.for the worthy` therefore enables NO classic
+        // option (`EnableSeedOptions(0)` leaves only Normal), and a plain
+        // `for the worthy` reaches `GetOptionFromSeedText` only as the raw UI
+        // text (`UIWorldCreation.cs:833`).
         let (micro, classic, base) = resolve_seed_text("for the worthy");
         assert_eq!(micro, MicroSeedFlags::none());
-        assert_eq!(classic, SeedFlags::from(SeedFlags::FOR_THE_WORTHY));
+        assert_eq!(classic, SeedFlags::none());
         assert_eq!(base, "for the worthy");
     }
 
