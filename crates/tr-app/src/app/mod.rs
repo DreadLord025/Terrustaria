@@ -2838,13 +2838,7 @@ impl App {
         if crate::env::mouse_pin().is_some() {
             self.mouse_pos
         } else {
-            // `Main.mouseX/Y = (int)(_originalMouse * scale)` — the int cast
-            // is part of the vanilla state (`PlayerInput.cs:2583-2586`).
-            let s = self.hud_ui_scale();
-            Vec2::new(
-                (self.mouse_pos.x / s) as i32 as f32,
-                (self.mouse_pos.y / s) as i32 as f32,
-            )
+            hud_scaled_pointer(self.mouse_pos, self.hud_ui_scale())
         }
     }
 
@@ -2867,7 +2861,15 @@ impl App {
     /// `ItemSlot.cs:4622-4652`), falling back to `Main.EquipPageSelected`. Run
     /// once per frame from `frame()` so the auto-jump is undone as soon as the
     /// cursor stack empties.
+    ///
+    /// `DrawInterface_27_Inventory`'s closed arm (`Main.cs:46892-46893`): with
+    /// the inventory closed `EquipPage = 0` and `DrawInventory` (so
+    /// `DrawPageIcons`' tail) does not run; `EquipPageSelected` persists.
     pub(crate) fn resolve_equip_page(&mut self) {
+        if !self.inventory_open {
+            self.equip_page = 0;
+            return;
+        }
         let forced = crate::ui::chrome::select_equip_page(
             self.mouse_item.kind,
             self.mouse_item.count,
@@ -3000,7 +3002,12 @@ impl App {
             let live = self
                 .npcs
                 .get(self.mouse_npc_index as usize)
-                .is_some_and(|n| n.kind.net_id() == self.mouse_npc_type);
+                .is_some_and(|n| {
+                    // `if (!nPC.active || nPC.type != mouseNPCType)`
+                    // (`Main.cs:46374`); the port roster keeps dead NPCs with
+                    // `hp == 0` (`NPC.active` is `hp > 0`).
+                    n.hp > 0 && n.kind.net_id() == self.mouse_npc_type
+                });
             if !live {
                 // `SetMouseNPC_ToHousingQuery()` (`Main.cs:3182-3185`).
                 self.mouse_npc_index = -1;
@@ -3190,8 +3197,13 @@ impl App {
                 m.overlay_alpha = map::map_key_alpha(m.overlay_alpha, false);
             }
             // `Main.cs:55550-55566`: RenderZoom = ForcedMinimumZoom *
-            // Clamp(GameZoomTarget, 1, 2) (`:61999`, the port's `zoom`).
-            let render_zoom = Self::forced_minimum_zoom((sw, sh)) * self.zoom;
+            // Clamp(GameZoomTarget, 1, 2) (`:61999`, the port's `zoom`), and
+            // `GameViewMatrix.RenderZoom.X` is the 1/128-quantized
+            // `ZoomMatrix.M11` (`SpriteViewMatrix.cs:98`, `:149-154`:
+            // `Utils.Round(_zoom / (1/128)) * (1/128)`; c0231).
+            let raw_zoom = Self::forced_minimum_zoom((sw, sh)) * self.zoom;
+            let render_zoom =
+                (raw_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
             m.overlay_scale =
                 map::overlay_scale_clamp(sw, self.world.width, render_zoom, m.overlay_scale);
             m.overlay_alpha = map::map_alpha_clamp(m.overlay_alpha);
@@ -3347,22 +3359,21 @@ impl App {
         // draft here was one screen too early and missed the loading screen.
         let (menu_flags, menu_micro_flags) = match self.front.as_ref() {
             Some(FrontScreen::WorldLoad(state)) => {
-                let mut bits = 0u16;
-                if state.flags.drunk_world_gen {
-                    bits |= tr_core::seeds::SeedFlags::DRUNK;
-                }
-                if state.flags.not_the_bees {
-                    bits |= tr_core::seeds::SeedFlags::NOT_THE_BEES;
-                }
-                if state.flags.tenth_anniversary_world_gen {
-                    bits |= tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY;
-                }
+                // `WorldGen.Reset`'s seed statics (`WorldGen.cs:11141-11149`)
+                // include `remixWorldGen` and `everythingWorldGen`/
+                // `Main.zenithWorld`, which the audio ladder reads
+                // (`Main.cs:12463-12485`). `WorldLoadFlags` carries only the
+                // loading-screen message booleans, so take the running job's
+                // full resolved `SeedFlags` and OR the display flags as the
+                // no-job fallback.
+                let job_flags = self.world_gen_job.as_ref().map(|j| j.seed_flags);
+                let flags = menu_seed_flags(&state.flags, job_flags);
                 let micro = self
                     .world_gen_job
                     .as_ref()
                     .map(|j| j.micro_flags)
                     .unwrap_or_default();
-                (tr_core::seeds::SeedFlags::from(bits), micro)
+                (flags, micro)
             }
             _ => (
                 tr_core::seeds::SeedFlags::default(),
@@ -3509,7 +3520,7 @@ impl App {
     /// `backgroundLayerTransitionSpeed = 0.05` per drawn frame, so a full
     /// transition takes 20 frames once the delay elapses.
     pub(crate) fn update_bg_visibility(&mut self) {
-        let preferred = self.preferred_bg_style();
+        let mut preferred = self.preferred_bg_style();
         // `Main.cs:63988-63999` — the `bgDelay` prelude runs EVERY draw,
         // including the instant-transition frames: `if (bgDelay < 0)
         // bgDelay++ else if (preferred != bgStyle) HandleBackgroundTransition
@@ -3539,14 +3550,52 @@ impl App {
         if !menu_open {
             self.bg_instant = instant;
         }
-        let speed = if self.bg_instant > 0 {
+        // `Main.cs:65727-65762` — the `gameMenu` background override:
+        // `backgroundLayerTransitionSpeed = 0.02f`; `!dayTime` forces style 1
+        // (night), else not-the-bees (non-remix) style 3, else 0; the drunk
+        // family then overrides the drawn style (shimmer-ocean 6, vampire 8,
+        // not-the-bees 3, plain drunk 9). `preferredBGStyleForPlayer = bgStyle`
+        // is only consumed by the instant arm below, which stays gated off in
+        // the menu.
+        if menu_open {
+            use tr_core::seeds::{MicroSeedFlags, SeedFlags};
+            let seeds = self.world.seeds;
+            let remix = seeds.contains(SeedFlags::REMIX);
+            let not_the_bees = seeds.contains(SeedFlags::NOT_THE_BEES);
+            self.bg_style = if !self.world.day_time {
+                1
+            } else if not_the_bees && !remix {
+                3
+            } else {
+                0
+            };
+            preferred = self.bg_style;
+            if seeds.contains(SeedFlags::DRUNK) {
+                self.bg_style = if crate::audio::shimmer_ocean_generation(seeds) {
+                    6
+                } else if self
+                    .world
+                    .micro_seeds
+                    .contains(MicroSeedFlags::VAMPIRISM)
+                {
+                    8
+                } else if not_the_bees {
+                    3
+                } else {
+                    9
+                };
+            }
+        }
+        let speed = if menu_open {
+            0.02 // `Main.backgroundLayerTransitionSpeed` (`:65729`)
+        } else if self.bg_instant > 0 {
             // `Main.cs:64039-64044`: `instantBGTransitionCounter > 0` →
             // decrement, adopt the loaded biome immediately, speed 1.
             self.bg_instant -= 1;
             self.bg_style = preferred;
             1.0
         } else {
-            0.05 // `Main.backgroundLayerTransitionSpeed`
+            0.05 // `Main.backgroundLayerTransitionSpeed` (`:65714`)
         };
         advance_bg_alphas(
             &mut self.bg_alpha_front,
@@ -4611,38 +4660,20 @@ impl App {
         }
     }
 
-    /// `player.mouseInterface`'s stand-in (`Player.cs:5147`): the pointer is
-    /// over a drawn container surface — the grid/closed hotbar, the coin/ammo
-    /// rows, the equipment columns or the trash cell. Shared by the unpaused
+    /// `player.mouseInterface`'s stand-in (`Player.cs:5142`, `:5147`): the
+    /// cursor-stack drop gate reads `!mouseInterface`, and the port's
+    /// per-frame claim is [`Self::mouse_interface_now`] — the whole inventory
+    /// grid rect (`Main.cs:42104-42107`), hotbar, coin/ammo rows, shop grid,
+    /// housing strip (`:43148-43155`), equip columns/tabs, bestiary/emote
+    /// buttons (`:43526-43528`, `:43581-43583`), Sort/QuickStack buttons,
+    /// crafting/chest panels and Journey chrome. Shared by the unpaused
     /// `players_phase` latch (`frame/world.rs`) and [`Self::do_update_while_paused`]
     /// (`Main.cs:17643`).
     pub(crate) fn over_ui_hud_slot(&self) -> bool {
-        self.slot_at_mouse().is_some()
-            || self.coin_ammo_at_mouse().is_some()
-            // S1-W4-g81 residuals — the wiring radial's petal hover writes
-            // `player.mouseInterface = true` (`WiresUI.cs:499`).
-            || self.wires_radial.hovering
-            || (self.inventory_open && {
-                let (sw, sh) = self.hud_screen_size();
-                let screen = Vec2::new(sw, sh);
-                let m_h = self.main_m_h();
-                let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
-                let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
-                    self.open_container(),
-                    self.shop_npc.is_some(),
-                    self.crafting_open,
-                );
-                ui::inventory::equip_cell_at(
-                    self.hud_pointer(),
-                    screen,
-                    m_h,
-                    self.equip_page,
-                    cell,
-                    ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
-                )
-                .is_some()
-                    || ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
-            })
+        // S1-W4-g81 residual — the wiring radial's petal hover writes
+        // `player.mouseInterface = true` (`WiresUI.cs:499`); not yet in the
+        // shared set, keep it here.
+        self.mouse_interface_now() || self.wires_radial.hovering
     }
 
     /// The "the world is live now" state that both world-install paths end on:
@@ -4793,9 +4824,9 @@ impl App {
     /// player's `hostile`/`team` and `Main.teamCooldown`.
     ///
     /// `Main.netMode` is the port's [`App::is_client`]; `teamBasedSpawnsSeed`
-    /// (`Main.cs:351`) is not ported (no team-based spawn seeds until the
-    /// M5-seed rows), so the single-player arm reads `false` — with it off the
-    /// vanilla hides the team cells outside a multiplayer client anyway.
+    /// (`Main.cs:351`) is the `MicroSeedFlags::TEAM_BASED_SPAWNS` micro seed
+    /// (`WorldGen.cs:546-549` → `Main.teamBasedSpawnsSeed`): `ShouldTeamSelectDraw`
+    /// (`Main.cs:3123-3133`) is `true` in a client or when the seed is enabled.
     pub(crate) fn pvp_icon_state(&self) -> crate::ui::chrome::PvpIconState {
         // `TR_PVP=1` opens the vanilla netsplit gates for screenshots (see
         // [`crate::env::pvp_icons`]); the game rule stays `Main.netMode == 1`.
@@ -4830,9 +4861,13 @@ impl App {
         };
         crate::ui::chrome::PvpIconState {
             pvp_draw,
-            // `Main.cs:2911-2919`: `ShouldTeamSelectDraw` — always inside the
-            // PVP gate, else the team-based-spawns seed (not ported: false).
-            team_select_draw: pvp_draw,
+            // `Main.cs:3123-3133`: `ShouldTeamSelectDraw` — always inside the
+            // PVP gate, else `teamBasedSpawnsSeed` (`WorldGen.cs:546-549`).
+            team_select_draw: pvp_draw
+                || self
+                    .world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS),
             hide,
             hostile,
             team,
@@ -5329,23 +5364,33 @@ impl App {
                         // [`NewWorldDraft::resolve_seed_option_from_text`].
                         if draft.resolve_seed_option_from_text() {
                             self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
-                        } else if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some()
-                        {
-                            // `CheckInputForSecretSeed` (`:836-842`): a lone
-                            // secret text (no copy prefix) enables it and plays
-                            // the tracked cue once.
-                            self.audio
-                                .play_tracked_global(crate::audio::menu_accept_style());
                         }
-                        // A new micro seed joins the entered list,
-                        // `EnableSecretSeedOptions` re-enables the parked
-                        // texts, then `ClearSeedText` (`:887`) blanks the box.
-                        if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some()
-                            && !draft.secret_texts.contains(&draft.seed)
+                        // `OnFinishedSettingSeed`'s secret arm (`:840-892`):
+                        // `CheckInputForSecretSeed` resolves the seed by
+                        // NORMALISED id (`TryGet`), and the add + enable run
+                        // only while that `SecretSeed` is not enabled
+                        // (`!secretSeed.Enabled`, `:842`; `SecretSeed.Enable`
+                        // plays the seed's sound only when it newly enables,
+                        // `WorldGen.cs:510-525`). `ClearSeedText()` (`:891`,
+                        // `:517-522`) runs for EVERY valid secret input: the
+                        // box empties and `_isSpecialSeedText = false`.
+                        if let Some(secret_id) =
+                            tr_core::seeds::check_input_for_secret_seed(&draft.seed)
                         {
-                            let text = draft.seed.clone();
-                            draft.secret_texts.push(text);
-                            draft.enable_secret_seed_options(true);
+                            let already_enabled = draft
+                                .secret_texts
+                                .iter()
+                                .any(|text| {
+                                    tr_core::seeds::check_input_for_secret_seed(text)
+                                        == Some(secret_id)
+                                });
+                            if !already_enabled {
+                                let text = draft.seed.clone();
+                                draft.secret_texts.push(text);
+                                draft.enable_secret_seed_options(true);
+                                self.audio
+                                    .play_tracked_global(crate::audio::menu_accept_style());
+                            }
                             draft.seed.clear();
                             draft.is_special_seed_text = false;
                         }
@@ -5994,15 +6039,18 @@ impl App {
                 *slot = plr_inventory_slot(kind, stack, prefix);
             }
         }
-        if world_path.extension().is_some_and(|e| e == "trwld") {
+        if is_native_trwld(&world_path) {
             // a15-persist01-1/02-7 — the player state sidecar is
             // character-scoped: the active `.plr` folder keys it
             // (`Player.cs:55440-55471`); the world-adjacent file is only the
-            // file-less (no parked character) fallback.
-            let saved_state = play_player
-                .as_deref()
-                .and_then(|plr| persist::load_for_player(&world_path, plr))
-                .or_else(|| persist::load(&world_path));
+            // file-less (no parked character) fallback. A played character
+            // whose per-character sidecar is missing must not inherit the
+            // world-adjacent file-less session state (the C# keeps the whole
+            // player state in the `.plr`, `Player.cs:55943-55950`; c0221).
+            let saved_state = match play_player.as_deref() {
+                Some(plr) => persist::load_for_player(&world_path, plr),
+                None => persist::load(&world_path),
+            };
             if let Some(saved) = saved_state {
                 if let Some(p) = player.as_mut() {
                     if !player::collides_player(&world, saved.x, saved.y) {
@@ -6191,10 +6239,10 @@ impl App {
             // contract is in ANALYSIS). A fresh world (no sidecar) keeps the
             // all-false default. a15-persist01-2 — keyed on the active `.plr`
             // like the player state, never the shared world file.
-            let vault_favs = play_player
-                .as_deref()
-                .and_then(|plr| persist::load_vault_favorites_for_player(&world_path, plr))
-                .or_else(|| persist::load_vault_favorites(&world_path));
+            let vault_favs = match play_player.as_deref() {
+                Some(plr) => persist::load_vault_favorites_for_player(&world_path, plr),
+                None => persist::load_vault_favorites(&world_path),
+            };
             if let Some(favs) = vault_favs {
                 if let Some(p) = player.as_mut() {
                     p.vault_favorites = favs;
@@ -7919,28 +7967,35 @@ impl App {
             // `StartSlimeRain(announce: false)` (`WorldFile.cs:783-786`): a
             // mid-rain save must NOT re-arm the 420-tick warning
             // (`Main.cs:66610-66614` sits inside `if (announce)`; a20-s11-2).
-            crate::world_sim::weather::start_slime_rain_announce(
+            let started = crate::world_sim::weather::start_slime_rain_announce(
                 &mut app.world,
                 raining,
                 false,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
             );
-            // a17-slm-01-7 — `StartSlimeRain`'s `Activate("Slime")` inside the
-            // load tail (`WorldFile.cs:783-786`): `GenerateSlimes` runs at the
-            // load edge instead of the first in-world update, and `was_up =
-            // true` consumes the edge so `ambience_phase` does not regenerate
-            // with the live camera. The context is the install-time camera —
-            // the C# menu-time `Main.screenPosition` is not retained in
-            // `App::new` (recorded residual in the report).
-            let (_, sh) = app.screen_size();
-            let slime_ctx = crate::slime_sky::SlimeSkyCtx {
-                screen_position_y: app.camera.y - sh * 0.5,
-                screen_height: sh,
-                max_tiles_x: app.world.width,
-                max_tiles_y: app.world.height,
-                world_surface: app.world.world_surface,
-            };
-            app.slime_sky.activate_from_load(&slime_ctx);
+            // `StartSlimeRain`'s early returns (`Main.cs:66580-66583`,
+            // `:66597-66600`) skip `SkyManager.Instance.Activate("Slime")`
+            // (`:66609`): activate the slime sky only when the rain actually
+            // started (c0228).
+            if started {
+                // a17-slm-01-7 — `StartSlimeRain`'s `Activate("Slime")` inside
+                // the load tail (`WorldFile.cs:783-786`): `GenerateSlimes` runs
+                // at the load edge instead of the first in-world update, and
+                // `was_up = true` consumes the edge so `ambience_phase` does
+                // not regenerate with the live camera. The context is the
+                // install-time camera — the C# menu-time `Main.screenPosition`
+                // is not retained in `App::new` (recorded residual in the
+                // report).
+                let (_, sh) = app.screen_size();
+                let slime_ctx = crate::slime_sky::SlimeSkyCtx {
+                    screen_position_y: app.camera.y - sh * 0.5,
+                    screen_height: sh,
+                    max_tiles_x: app.world.width,
+                    max_tiles_y: app.world.height,
+                    world_surface: app.world.world_surface,
+                };
+                app.slime_sky.activate_from_load(&slime_ctx);
+            }
         }
         // The world-load liquid settle (`IO/WorldFile.cs:733-764`): the C#
         // runs `QuickWater` + `WaterCheck` + the `quickSettle` drain + a final
@@ -8033,6 +8088,49 @@ impl App {
         }
         app
     }
+}
+
+/// `WorldGen.Reset`'s seed-flag word for the menu-music ladder
+/// (`WorldGen.cs:11141-11149`, `Main.cs:12463-12497`): the running job's
+/// resolved `SeedFlags` (REMIX/ZENITH included), OR'd with the loading
+/// screen's display booleans for the no-job fallback.
+fn menu_seed_flags(
+    flags: &ui::world_load::WorldLoadFlags,
+    job: Option<tr_core::seeds::SeedFlags>,
+) -> tr_core::seeds::SeedFlags {
+    use tr_core::seeds::SeedFlags;
+    let mut bits = job.map_or(0, |f| f.bits());
+    if flags.drunk_world_gen {
+        bits |= SeedFlags::DRUNK;
+    }
+    if flags.not_the_bees {
+        bits |= SeedFlags::NOT_THE_BEES;
+    }
+    if flags.tenth_anniversary_world_gen {
+        bits |= SeedFlags::TENTH_ANNIVERSARY;
+    }
+    if flags.zenith_world {
+        bits |= SeedFlags::ZENITH;
+    }
+    if flags.get_good_world_gen {
+        bits |= SeedFlags::FOR_THE_WORTHY;
+    }
+    if flags.no_traps_world_gen {
+        bits |= SeedFlags::NO_TRAPS;
+    }
+    SeedFlags::from(bits)
+}
+
+/// `PlayerInput`'s zoomed HUD pointer (`PlayerInput.cs:1426-1427`, `:2537-2539`,
+/// `:2579-2584`): `MouseX = (int)(MouseInfo.X * RawMouseScale.X)` is an `int`
+/// field, then `SetZoom_UI` -> `SetZoom_Scaled(1f / Main.UIScale)` writes
+/// `Main.mouseX = (int)((float)_originalMouseX * scale)`. The `RawMouseScale`
+/// product is truncated before the reciprocal multiply (`c0201`).
+fn hud_scaled_pointer(mouse_pos: Vec2, ui_scale: f32) -> Vec2 {
+    let inv = 1.0 / ui_scale;
+    let x = mouse_pos.x.trunc() * inv;
+    let y = mouse_pos.y.trunc() * inv;
+    Vec2::new(x as i32 as f32, y as i32 as f32)
 }
 
 /// Whether `path` is the port's own world format (`.trwld`) — the one whose
@@ -9262,7 +9360,7 @@ pub(crate) fn latest_own_world() -> Option<PathBuf> {
     let entries = std::fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_trwld = path.extension().is_some_and(|e| e == "trwld") && path.is_file();
+        let is_trwld = is_native_trwld(&path) && path.is_file();
         if !is_trwld {
             continue;
         }
@@ -11394,11 +11492,17 @@ mod w4_f46_minimap_zoom_key_tests {
         app.keys.insert(KeyCode::PageUp);
         app.update_minimap_zoom_keys();
         assert!((app.map.as_ref().unwrap().overlay_alpha - (0.35 + 0.015)).abs() < 1e-6);
-        // The scale ceiling: 16 * RenderZoom = 16 * ForcedMinimumZoom *
-        // zoom (`Main.cs:55555-55557` + `:61999`), left-to-right like the
-        // clamp fn's `16.0 * render_zoom`.
+        // The scale ceiling: 16 * RenderZoom = 16 * quantized(ForcedMinimumZoom
+        // * zoom) (`Main.cs:57073-57075` + `:55555-55557` + `:61999`; the
+        // `SpriteViewMatrix.cs:98`, `:149-154` 1/128 quantization). Use a
+        // non-grid zoom so the quantization is observable: 1.02 * 128 = 130.56
+        // -> 131/128 -> cap 16.375 (not 16.32).
+        app.zoom = 1.02;
         let (sw, sh) = app.screen_size();
-        let cap = 16.0 * App::forced_minimum_zoom((sw, sh)) * app.zoom;
+        let raw_zoom = App::forced_minimum_zoom((sw, sh)) * app.zoom;
+        let q = (raw_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+        let cap = 16.0 * q;
+        assert!((cap - 16.375).abs() < 1e-6, "1.02 -> 131/128 -> 16.375");
         app.keys.clear();
         app.keys.insert(KeyCode::NumpadAdd);
         for _ in 0..300 {
@@ -11453,5 +11557,425 @@ mod w4_g70_forest_style_tests {
         app.camera = Vec2::new(900.0 * TILE_PX, 0.0);
         app.scene_metrics.zone_snow = true;
         assert_eq!(app.preferred_bg_style(), 7);
+    }
+}
+
+/// F092 — the AUDIT 3 fixed-behaviour witnesses for `app/mod.rs` (c0201,
+/// c0202, c0203, c0207, c0208, c0212, c0214, c0216, c0221, c0228, c0231).
+#[cfg(test)]
+mod f092_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// c0201: `PlayerInput.MouseX = (int)(MouseInfo.X * RawMouseScale.X)`
+    /// (`PlayerInput.cs:1426-1427`) is an int, then `SetZoom_UI`
+    /// (`:2537-2539`) -> `SetZoom_Scaled(1f / Main.UIScale)` multiplies that
+    /// int by the reciprocal and casts `(int)` (`:2579-2584`).
+    #[test]
+    fn c0201_hud_pointer_truncates_before_the_ui_scale() {
+        assert_eq!(
+            super::hud_scaled_pointer(Vec2::new(100.9, 50.9), 1.2),
+            Vec2::new(83.0, 41.0),
+            "100.9 truncates to 100 before 100 * (1/1.2) = 83.33 -> 83"
+        );
+        assert_eq!(
+            super::hud_scaled_pointer(Vec2::new(72.0, 36.0), 1.2),
+            Vec2::new(60.0, 30.0),
+            "C# multiplies by 1/UIScale: 72 * (1f/1.2f) = 60"
+        );
+    }
+
+    /// c0202: `DrawInterface_27_Inventory`'s `!playerInventory` arm sets
+    /// `EquipPage = 0` (`Main.cs:46892-46893`) and skips `DrawPageIcons`.
+    #[test]
+    fn c0202_closed_inventory_resets_equip_page() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.equip_page_selected = crate::ui::inventory::EQUIP_PAGE_MISC;
+        app.resolve_equip_page();
+        assert_eq!(app.equip_page, crate::ui::inventory::EQUIP_PAGE_MISC);
+        app.inventory_open = false;
+        app.resolve_equip_page();
+        assert_eq!(app.equip_page, 0, "closed inventory resets EquipPage");
+        assert_eq!(
+            app.equip_page_selected,
+            crate::ui::inventory::EQUIP_PAGE_MISC,
+            "EquipPageSelected persists"
+        );
+        app.inventory_open = true;
+        app.resolve_equip_page();
+        assert_eq!(app.equip_page, crate::ui::inventory::EQUIP_PAGE_MISC);
+    }
+
+    /// c0203: `if (!nPC.active || nPC.type != mouseNPCType)`
+    /// (`Main.cs:46374`); the port's NPC active is `hp > 0`.
+    #[test]
+    fn c0203_dead_mouse_npc_downgrades_to_housing_query() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 80.0, 80.0, 1, 0.0);
+        guide.hp = guide.max_hp;
+        app.npcs.push(guide);
+        app.mouse_npc_index = 0;
+        app.mouse_npc_type = app.npcs[0].kind.net_id();
+        app.refresh_mouse_npc();
+        assert_eq!(app.mouse_npc_index, 0, "a live head stays");
+        app.npcs[0].hp = 0;
+        app.refresh_mouse_npc();
+        assert_eq!(
+            (app.mouse_npc_index, app.mouse_npc_type),
+            (-1, 0),
+            "a dead NPC downgrades to the housing query"
+        );
+    }
+
+    /// c0207: the menu-music seed word carries REMIX/ZENITH
+    /// (`WorldGen.cs:11141-11149`, `Main.cs:12463-12485`).
+    #[test]
+    fn c0207_menu_music_carries_remix_and_zenith() {
+        use tr_core::seeds::SeedFlags;
+        let flags = ui::world_load::WorldLoadFlags::default();
+        let job = SeedFlags::from(SeedFlags::REMIX | SeedFlags::ZENITH | SeedFlags::DRUNK);
+        let got = super::menu_seed_flags(&flags, Some(job));
+        assert!(got.contains(SeedFlags::REMIX));
+        assert!(got.contains(SeedFlags::ZENITH));
+        assert!(got.contains(SeedFlags::DRUNK));
+        // No job: the loading screen's display booleans are the fallback.
+        let state = ui::world_load::WorldLoadFlags {
+            drunk_world_gen: true,
+            not_the_bees: true,
+            tenth_anniversary_world_gen: true,
+            zenith_world: true,
+            ..Default::default()
+        };
+        let fallback = super::menu_seed_flags(&state, None);
+        assert!(fallback.contains(SeedFlags::DRUNK));
+        assert!(fallback.contains(SeedFlags::NOT_THE_BEES));
+        assert!(fallback.contains(SeedFlags::TENTH_ANNIVERSARY));
+        assert!(fallback.contains(SeedFlags::ZENITH));
+        assert!(!fallback.contains(SeedFlags::REMIX));
+    }
+
+    /// c0208: `Main.cs:65727-65762` — the `gameMenu` background-style override
+    /// and the 0.02f transition speed (the camera-order half is cross-file:
+    /// `frame/world.rs`).
+    #[test]
+    fn c0208_game_menu_bg_style_override() {
+        use tr_core::seeds::{MicroSeedFlags, SeedFlags};
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        app.world.day_time = true;
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 0, "daytime menu -> style 0");
+        assert!(
+            (app.bg_alpha_front[0] - 0.02).abs() < 1e-6,
+            "menu speed 0.02f (`Main.cs:65729`)"
+        );
+        app.world.day_time = false;
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 1, "night menu -> style 1");
+        app.world.day_time = true;
+        app.world.seeds = SeedFlags::from(SeedFlags::NOT_THE_BEES);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 3, "not-the-bees non-remix -> 3");
+        app.world.seeds = SeedFlags::from(SeedFlags::NOT_THE_BEES | SeedFlags::REMIX);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 0, "remix cancels the bees style");
+        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 9, "plain drunk -> 9");
+        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 6, "onlyShimmerOceanWorldsGeneration -> 6");
+        app.world.seeds = SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::REMIX,
+        );
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 9, "remix blocks shimmer ocean -> drunk 9");
+        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
+        app.world.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::VAMPIRISM);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 8, "vampireSeed -> 8");
+        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::NOT_THE_BEES);
+        app.world.micro_seeds = MicroSeedFlags::none();
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 3, "drunk + WorldGen.notTheBees -> 3");
+    }
+
+    /// c0212: `over_ui_hud_slot` reads the shared `mouse_interface_now`
+    /// surfaces — the housing strip (`Main.cs:43148-43155`) is outside both
+    /// the grid rect and the slot cells yet blocks the cursor drop
+    /// (`Player.cs:5142`).
+    #[test]
+    fn c0212_housing_strip_claims_mouse_interface() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.equip_page = 1;
+        let (sw, sh) = app.hud_screen_size();
+        let top = ui::inventory::equip_page_base_y(
+            sh,
+            app.main_m_h(),
+            ui::inventory::ExtraAccessoryShow::of(app.player.as_ref()),
+        );
+        app.mouse_pos = Vec2::new(sw - 92.0 + 10.0, top + 10.0);
+        assert!(app.slot_at_mouse().is_none(), "not an inventory slot");
+        assert!(
+            app.over_ui_hud_slot(),
+            "housing strip blocks the right-click drop"
+        );
+    }
+
+    /// c0214: `ShouldTeamSelectDraw` = `ShouldPVPDraw` or
+    /// `teamBasedSpawnsSeed` (`Main.cs:3123-3133`).
+    #[test]
+    fn c0214_team_select_draw_follows_team_based_spawns_seed() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.pvp_icons_forced = false;
+        assert!(!app.is_client());
+        assert!(!app.pvp_icon_state().team_select_draw);
+        app.world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        assert!(
+            app.pvp_icon_state().team_select_draw,
+            "teamBasedSpawnsSeed alone draws the team cells"
+        );
+    }
+
+    fn submit_seed_text(app: &mut App, text: &str) {
+        let back = app.front.take();
+        app.open_keyboard_with_tail(
+            ui::keyboard::Request {
+                label: ui::keyboard::enter_seed(),
+                initial: String::new(),
+                allow_empty: true,
+                max_length: usize::MAX,
+                context: ui::keyboard::Context::Text,
+            },
+            back,
+            KeyboardTail::WorldSeed,
+        );
+        for c in text.chars() {
+            app.keyboard_character(c);
+        }
+        app.keyboard_submit();
+    }
+
+    /// c0216: `OnFinishedSettingSeed` (`UIWorldCreation.cs:840-892`) enables
+    /// a secret seed only while `!secretSeed.Enabled`, matching by the
+    /// normalised seed identity, and `ClearSeedText()` (`:891`, `:517-522`)
+    /// runs for every valid secret input.
+    #[test]
+    fn c0216_secret_seed_resubmit_dedupes_by_id_and_always_clears() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = flow_app(
+            Some(FrontScreen::WorldCreation(
+                ui::world_creation::NewWorldDraft::new(0, 0),
+            )),
+            vec![],
+            vec![],
+        );
+        app.audio.insert_test_cue("menu_accept");
+        let style = crate::audio::menu_accept_style();
+        submit_seed_text(&mut app, "pumpkinseason");
+        let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
+            panic!("the creator returns");
+        };
+        assert_eq!(draft.secret_texts, ["pumpkinseason"], "newly enabled seed joins");
+        assert!(
+            draft.seed.is_empty(),
+            "ClearSeedText blanks the box (`UIWorldCreation.cs:891`)"
+        );
+        assert!(!draft.is_special_seed_text, "ClearSeedText clears _isSpecialSeedText");
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "Enable plays the cue once");
+        // Re-submit with a different spelling: the normalised id is the same
+        // (`TryGet`), so `!secretSeed.Enabled` skips add + sound.
+        submit_seed_text(&mut app, "Pumpkin Season");
+        let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
+            panic!("the creator returns");
+        };
+        assert_eq!(
+            draft.secret_texts, ["pumpkinseason"],
+            "no duplicate entry by raw text"
+        );
+        assert!(
+            draft.seed.is_empty(),
+            "ClearSeedText still runs for an already-enabled seed"
+        );
+        assert_eq!(app.audio.tracked_count_for(&style), 1, "no second enable cue");
+        assert!(
+            draft.finish_seed_text("W").starts_with("pumpkinseason|"),
+            "the joined seed keeps the enabled entry, not the retyped text"
+        );
+    }
+
+    /// c0221: the `.trwld` gate is case-insensitive (`is_native_trwld`), and
+    /// a played character whose per-character sidecar is missing does not
+    /// inherit the world-adjacent `.trplayer` (C# keeps the whole player
+    /// state in the `.plr`, `Player.cs:55943-55950`, `:55440-55471`).
+    #[test]
+    fn c0221_uppercase_trwld_restores_sidecar_and_played_plr_ignores_world_sidecar() {
+        assert!(is_native_trwld(std::path::Path::new("Worlds/Upper.TRWLD")));
+        assert!(!is_native_trwld(std::path::Path::new("Worlds/Retail.wld")));
+        let dir = crate::test_world_helpers::test_scratch("f092-c0221");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // File-less session with an uppercase extension: the sidecar restores.
+        let world_path = dir.join("Upper.TRWLD");
+        let mut world = World::new("upper".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let mut p = crate::player::Player::spawn(&world);
+        p.hp = 55;
+        crate::persist::save(
+            &world_path,
+            &p,
+            [(0, 0); 50],
+            0,
+            [0; 3],
+            &[0; 10],
+            &[],
+            0,
+        )
+        .unwrap();
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            world_path,
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().hp,
+            55,
+            "uppercase .TRWLD still restores the sidecar"
+        );
+
+        // Played character + world-adjacent sidecar: no leak.
+        let dir2 = dir.join("played");
+        std::fs::create_dir_all(&dir2).unwrap();
+        let plr = dir2.join("Hero.plr");
+        let file = crate::player_file::PlayerFileWrite {
+            name: "Hero".into(),
+            life: 300,
+            life_max: 300,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&plr, &file).unwrap();
+        let world2_path = dir2.join("World.trwld");
+        let mut world2 = World::new("played".into(), 200, 300);
+        world2.world_surface = 200.0;
+        world2.rock_layer = 240.0;
+        world2.seed = 42;
+        world2.compute_column_surface();
+        let mut p2 = crate::player::Player::spawn(&world2);
+        p2.hp = 55;
+        crate::persist::save(
+            &world2_path,
+            &p2,
+            [(0, 0); 50],
+            999,
+            [0; 3],
+            &[0; 10],
+            &[],
+            0,
+        )
+        .unwrap();
+        let app2 = App::new(
+            settings::Settings::default(),
+            world2,
+            WorldSections::native(save::WorldSide::default()),
+            world2_path,
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(plr.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        let live = app2.player.as_ref().unwrap();
+        assert_eq!(
+            live.hp, 300,
+            "the played .plr keeps its life; the world-adjacent sidecar is not read"
+        );
+        assert_eq!(
+            app2.coins, 0,
+            "coins from the world-adjacent sidecar do not leak"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0221: `latest_own_world` accepts an uppercase `.TRWLD` too.
+    #[test]
+    fn c0221_latest_own_world_accepts_uppercase_trwld() {
+        let dir = std::env::temp_dir().join(format!("tr-latest-upper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let worlds = dir.join("Documents/My Games/Terrustaria/Worlds");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let path = worlds.join("Upper.TRWLD");
+        std::fs::write(&path, b"x").unwrap();
+        let picked = crate::app::tr_hooks::with_pin(
+            "USERPROFILE",
+            dir.to_str().unwrap(),
+            latest_own_world,
+        );
+        assert_eq!(picked.as_deref(), Some(path.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn slime_load_app(dir: &std::path::Path, name: &str, seeds: tr_core::seeds::SeedFlags) -> App {
+        let mut world = World::new("slime".into(), 32, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        world.seeds = seeds;
+        world.slime_rain_time = 30_000.0;
+        App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            dir.join(name),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        )
+    }
+
+    /// c0228: `StartSlimeRain`'s early returns (`Main.cs:66580-66583`,
+    /// `:66597-66600`) skip `SkyManager.Instance.Activate("Slime")`
+    /// (`:66609`).
+    #[test]
+    fn c0228_slime_sky_activates_only_when_start_slime_rain_started() {
+        use tr_core::seeds::SeedFlags;
+        let dir = crate::test_world_helpers::test_scratch("f092-c0228");
+        std::fs::create_dir_all(&dir).unwrap();
+        let remix = slime_load_app(&dir, "remix.trwld", SeedFlags::from(SeedFlags::REMIX));
+        assert!(
+            !remix.slime_sky.is_active(),
+            "remix load must not activate the slime sky"
+        );
+        let plain = slime_load_app(&dir, "plain.trwld", SeedFlags::none());
+        assert!(plain.world.slime_rain, "the load tail started the rain");
+        assert!(
+            plain.slime_sky.is_active(),
+            "a started rain activates the slime sky"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }
