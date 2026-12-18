@@ -2,31 +2,31 @@
 //! (`Player.StickyMovement`'s `StickyDust`, `recall_teleport::new_dust`). The
 //! player tick only knows WHERE a burst goes and snapshots the box/velocity at
 //! the C# moment; this module replays each `Dust.NewDust` on the shared
-//! `UpdatePlayers` stream (`Main.SwapRandom`, `Main.cs:17755-17757`) in exact
+//! `UpdatePlayers` stream (`Main.SwapRandom`, `Main.cs:18034-18037`) in exact
 //! C# draw order, then applies the per-site post-arms. One draw = one stream
 //! step; no new streams (S1-A-10). The pool is the App's `particles::DustPool`
 //! (`Main.dust`), so the pressure bands / default block / ChildSafety / per-type
-//! tweaks all ride `DustPool::new_dust` verbatim (`Dust.cs:75-256`).
+//! tweaks all ride `DustPool::new_dust` verbatim (`Dust.cs:76-263`).
 //!
 //! W4-d51 scope: the extra-jump chain (`Player.JumpMovement`,
-//! `Player.cs:20818-21012`), the `DashMovement` lane (`:21259-21512`) and the
-//! fast-run trail (`SpawnFastRunParticles`, `:20217-20298`). The regen lanes
+//! `Player.cs:20676-21192`), the `DashMovement` lane (`:21194-21701`) and the
+//! fast-run trail (`SpawnFastRunParticles`, `:20336-20430`). The regen lanes
 //! land in later batches of the same task. The `Gore.NewGore` bodies of the
-//! Fart / Santank / Cloud arms (`:20855-20863`, `:20989-20993`, `:21013-21021`)
+//! Fart / Santank / Cloud arms (`:21015-21023`, `:21149-21153`, `:21173-21181`)
 //! are the gore lane's (W4-d55) and live in `player_gore_a` (their duplicate
 //! arms here were removed — keep-one); the Tabi dash-start pair
-//! (`:21427-21434`) is the gore lane's too: `player_gore_b::dash_launch_gores`
+//! (`:21589-21596`) is the gore lane's too: `player_gore_b::dash_launch_gores`
 //! replays its type roll and `NewGore`'s two velocity kicks (no-op on a refused
 //! spawn), so the shared `UpdatePlayers` stream stays in sync.
 //!
 //! `gravDir` is the vanilla `1f` (the port has no gravity flip, the
-//! `sticky_movement` convention, `Player.cs:1956`), so the `gravDir == -1`
+//! `sticky_movement` convention, `Player.cs:1940`), so the `gravDir == -1`
 //! height/offset folds collapse to their `+1` arms.
 //!
-//! W4-f3 scope (third batch, `Player.cs:21654-27933`): the `DoubleJumpVisuals`
-//! per-tick trail (`:21892-22021`), the petrify-transition burst (`:25226-25233`)
-//! and the `CheckDrowning` bubble (`:23283-23316`). The `Gore.NewGore` body of
-//! the Sandstorm visual arm (`:21922`) is the gore lane's (W4-d55); its RNG
+//! W4-f3 scope (third batch, `Player.cs:21770-28134`): the `DoubleJumpVisuals`
+//! per-tick trail (`:22057-22186`), the petrify-transition burst (`:25406-25413`)
+//! and the `CheckDrowning` bubble (`:23454-23487`). The `Gore.NewGore` body of
+//! the Sandstorm visual arm (`:22087`) is the gore lane's (W4-d55); its RNG
 //! argument draws are replayed here like the other gore siblings.
 
 use crate::app::App;
@@ -34,7 +34,7 @@ use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust
 use glam::Vec2;
 use tr_core::particles::Color;
 
-/// F8-6 — `Player.cs:21257`'s `float num18 = base.height / 42;` is INT
+/// F8-6 — `Player.cs:21417`'s `float num18 = base.height / 42;` is INT
 /// division (both operands are `int`) widened to float. Float division shifts
 /// the box/offset maths for non-standard (mount) heights (34 → C# 0 vs float
 /// 0.81).
@@ -44,7 +44,7 @@ fn dash_num18(height: f32) -> f32 {
 }
 
 /// F8-7 — the C# `(float)(base.width / 2)` / `(float)(base.height / 2)`
-/// halves are INTEGER halves (`Player.cs:20252`, `:27047`, `:27247`); a
+/// halves are INTEGER halves (`Player.cs:20383`, `:27233`, `:27247`); a
 /// float half drifts 0.5 px on odd (mount) sizes.
 #[inline]
 fn int_half(v: f32) -> f32 {
@@ -102,18 +102,18 @@ pub(crate) fn nd(
 }
 
 /// Drain the extra-jump chain's dust burst (`Player.JumpMovement`,
-/// `Player.cs:20818-21012`). Called right after the chain's `PlaySound(16)` /
+/// `Player.cs:20676-21192`). Called right after the chain's `PlaySound(16)` /
 /// Item-16 drain so the sound-then-dust order matches the source. Sandstorm /
 /// Blizzard play no dust (sound only). The snapshot in [`JumpDust`] is taken
 /// AFTER the ascent-velocity write, exactly as the C# reads `base.velocity`.
 ///
 /// W4-d51 keep-one: the Fart / Santank / Cloud arms have their own live lane
 /// (`player_gore_a::*_jump_gores`, wired at `world_sim/player.rs:3124-3175`,
-/// `Player.cs:20849-21021`); their duplicate arms here were removed so the
+/// `Player.cs:21009-21181`); their duplicate arms here were removed so the
 /// witnesses cannot validate a dead copy.
 pub(crate) fn drain_jump_dust(app: &mut App, b: JumpDust) {
     match b.kind {
-        // `:20787-20806`: Sandstorm / Blizzard — sound only, no dust.
+        // `:20947-20966`: Sandstorm / Blizzard — sound only, no dust.
         ExtraJump::Sandstorm | ExtraJump::Blizzard => {}
         ExtraJump::Sail => sail(app, &b),
         ExtraJump::Unicorn => ring(app, &b, RingTy::Unicorn),
@@ -126,7 +126,7 @@ pub(crate) fn drain_jump_dust(app: &mut App, b: JumpDust) {
     }
 }
 
-/// `:20818-20836` — the Sail's 30 type-253 puffs. Per dust: the six default
+/// `:20978-20996` — the Sail's 30 type-253 puffs. Per dust: the six default
 /// draws, then `velocity.X ± Next(30,71)*0.1` (even/odd), `velocity.Y +=
 /// Next(-10,31)*0.1`, `noGravity`, `scale += Next(-10,41)*0.01`,
 /// `velocity *= scale*0.7`, then the DEAD `vector` draws `Next(-100,101)`×2 +
@@ -158,7 +158,7 @@ fn sail(app: &mut App, b: &JumpDust) {
         d.no_gravity = true;
         d.scale += rng.next_range(-10, 41) as f32 * 0.01;
         d.velocity *= d.scale * 0.7;
-        // The dead `vector` local (`:20833-20835`): three draws, no effect.
+        // The dead `vector` local (`:20993-20995`): three draws, no effect.
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_max(81);
@@ -174,7 +174,7 @@ enum RingTy {
     Basilisk,
 }
 
-/// `:20874-20891` (Unicorn) / `:20902-20919` (Goat) / `:20930-20947`
+/// `:21025-21052` (Unicorn) / `:21053-21080` (Goat) / `:21081-21108`
 /// (Basilisk) — the 5×14 mount ring. One `NextFloat` for the ring phase
 /// (`num12 = 2π*NextFloat`) BEFORE the loop, then per dust: the type roll
 /// (Unicorn only), the six default draws, then `scale = 1 + NextFloat*0.8` and
@@ -210,7 +210,7 @@ fn ring(app: &mut App, b: &JumpDust, ty: RingTy) {
     }
 }
 
-/// Drain the `DashMovement` dust burst (`Player.cs:21259-21512`). The active
+/// Drain the `DashMovement` dust burst (`Player.cs:21194-21701`). The active
 /// trail (`dashDelay < 0`) runs the per-tick arms; the start branch runs the
 /// launch burst. The dash-2 loops are `for (…; m < 0; …)` in the source —
 /// dead, zero draws. The dash-4 (Ascents) arm has no granter in the port yet
@@ -239,10 +239,10 @@ pub(crate) fn drain_dash_dust(app: &mut App, b: DashDust) {
 }
 
 /// `DelegateMethods.Mount.BatDashDust` / `PixieDashDust`
-/// (`DelegateMethods.cs:150-188`, identical bodies; `Mount.cs:2422`/`:2485`
+/// (`DelegateMethods.cs:151-189`, identical bodies; `Mount.cs:2427`/`:2490`
 /// arm them on mounts 56/61): even iterations deactivate the slot, odd ones
 /// re-roll the position inside the player hitbox
-/// (`Utils.NextVector2FromRectangle`, `Utils.cs:1256-1259` — two NextFloat
+/// (`Utils.NextVector2FromRectangle`, `Utils.cs:1283-1286` — two NextFloat
 /// draws) and shrink the scale ×0.75.
 fn mount_dash_adjust(app: &mut App, b: &DashDust, idx: usize, i: i32) {
     if b.mount != 56 && b.mount != 61 {
@@ -255,7 +255,7 @@ fn mount_dash_adjust(app: &mut App, b: &DashDust, idx: usize, i: i32) {
     }
     // `Entity.Hitbox` (`Entity.cs:175`) truncates the origin per axis
     // (`new Rectangle((int)position.X, (int)position.Y, width, height)`);
-    // `NextVector2FromRectangle` (`Utils.cs:1258`) offsets from that origin.
+    // `NextVector2FromRectangle` (`Utils.cs:1285`) offsets from that origin.
     let px = (b.x as i32 as f32) + rng.next_float() * b.width;
     let py = (b.y as i32 as f32) + rng.next_float() * b.height;
     let d = app.dust.slot_mut(idx);
@@ -263,12 +263,12 @@ fn mount_dash_adjust(app: &mut App, b: &DashDust, idx: usize, i: i32) {
     d.scale *= 0.75;
 }
 
-/// `:21259-21270` — the Tabi trail: 2 type-31 puffs. `num18 = height/42`
+/// `:21419-21430` — the Tabi trail: 2 type-31 puffs. `num18 = height/42`
 /// scales the box; airborne (`vy != 0`) spawns at the mid-body with the full
 /// box height, grounded at the feet with half. Post: `velocity *= 0.1`,
 /// `scale *= 1 + Next(20)*0.01`, then the mount delegate.
 fn dash_trail_tabi(app: &mut App, b: &DashDust) {
-    // `:21257` — `float num18 = base.height / 42;` is INT division (both
+    // `:21417` — `float num18 = base.height / 42;` is INT division (both
     // operands are ints) widened to float. F8-6.
     let num18 = dash_num18(b.height);
     let num19 = 4.0 * num18;
@@ -288,12 +288,12 @@ fn dash_trail_tabi(app: &mut App, b: &DashDust) {
     }
 }
 
-/// `:21286-21302` — the Solar trail: 4 type-6 puffs at `(x, y + 4*num18)`,
+/// `:21446-21462` — the Solar trail: 4 type-6 puffs at `(x, y + 4*num18)`,
 /// box `width × (height - 8*num18)`. Post: `velocity *= 0.1`, the scale roll,
 /// `noGravity`, and a `Next(2) == 0` fadeIn 0.5. The type-6 tweak chain
-/// (`Dust.cs:214-220`) rides inside `new_dust`.
+/// (`Dust.cs:221-226`) rides inside `new_dust`.
 fn dash_trail_solar(app: &mut App, b: &DashDust) {
-    // `:21257` — INT `height / 42` (F8-6).
+    // `:21417` — INT `height / 42` (F8-6).
     let num18 = dash_num18(b.height);
     let num25 = 4.0 * num18;
     let num26 = (8.0 * num18) as i32;
@@ -322,12 +322,12 @@ fn dash_trail_solar(app: &mut App, b: &DashDust) {
     }
 }
 
-/// `:21328-21343` — the Vortex trail: 2 puffs, type rolled per puff from
-/// `{68, 69, 70}` (`NextFromList`, `Utils.cs:1213`), the Tabi box shape,
+/// `:21488-21503` — the Vortex trail: 2 puffs, type rolled per puff from
+/// `{68, 69, 70}` (`NextFromList`, `Utils.cs:1240`), the Tabi box shape,
 /// scale 1. Post: `velocity *= 0.2`, the scale roll, `fadeIn = 0.5 +
 /// Next(20)*0.01`, `noGravity`.
 fn dash_trail_vortex(app: &mut App, b: &DashDust) {
-    // `:21257` — INT `height / 42` (F8-6).
+    // `:21417` — INT `height / 42` (F8-6).
     let num18 = dash_num18(b.height);
     let num32 = 4.0 * num18;
     let num33 = (16.0 * num18) as i32;
@@ -359,7 +359,7 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// `:21344-21372` — the Chillet trail: the direction-flip abort is the tick's
+/// `:21504-21532` — the Chillet trail: the direction-flip abort is the tick's
 /// (it queues nothing); the surviving arm feeds the centre light
 /// (`Lighting.AddLight`, no draws — the `entity_lights` convention) and spawns
 /// 8 type-306 puffs at `(x + direction*80, y + 12)`, box `width × (height-20)`.
@@ -367,8 +367,8 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
 /// Next(20)*0.01`, `noGravity`, `velocity.X += direction*1.5`, then the
 /// `NextFloat` colour cube-lerp toward White (the warm base on mounts 63/65).
 fn dash_trail_chillet(app: &mut App, b: &DashDust) {
-    // `:21354` — the mount-type colour pick; `Lighting.AddLight(Vector2, …)`
-    // truncates the centre per axis (`Lighting.cs:140-143`).
+    // `:21514` — the mount-type colour pick; `Lighting.AddLight(Vector2, …)`
+    // truncates the centre per axis (`Lighting.cs:144-147`).
     let warm = b.mount == 63 || b.mount == 65;
     let rgb = if warm { [0.6, 0.3, 0.1] } else { [0.5, 0.1, 0.6] };
     let cx = b.x + b.width * 0.5;
@@ -406,7 +406,7 @@ fn dash_trail_chillet(app: &mut App, b: &DashDust) {
     }
 }
 
-/// The dash-start burst's shared post-arms (`:21422-21425`, `:21477-21480`):
+/// The dash-start burst's shared post-arms (`:21584-21587`, `:21639-21642`):
 /// the ±5 position jitter (two draws), `velocity *= 0.2`, the scale roll.
 fn start_jitter(app: &mut App, idx: usize) {
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -417,8 +417,8 @@ fn start_jitter(app: &mut App, idx: usize) {
     d.scale *= 1.0 + rng.next_max(20) as f32 * 0.01;
 }
 
-/// `:21419-21426` — the Tabi start: 20 type-31 puffs over the whole body box,
-/// scale 2. Then the two type-31 gore siblings (`:21427-21434`): type
+/// `:21581-21588` — the Tabi start: 20 type-31 puffs over the whole body box,
+/// scale 2. Then the two type-31 gore siblings (`:21589-21596`): type
 /// `Next(61,64)` + the two `NewGore` kicks + the two `Next(-50,51)` velocity
 /// post-writes per gore; the gore bodies are deferred.
 ///
@@ -443,14 +443,14 @@ fn dash_start_tabi(app: &mut App, b: &DashDust) {
     }
     for _ in 0..2 {
         gore_type_draws(app, 61, 64);
-        // `:21428-21429` — `velocity.X/Y = Next(-50,51) * 0.01` post-writes.
+        // `:21590-21591` — `velocity.X/Y = Next(-50,51) * 0.01` post-writes.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let _ = rng.next_range(-50, 51);
         let _ = rng.next_range(-50, 51);
     }
 }
 
-/// `:21474-21484` — the Solar start: 20 type-6 puffs, the Tabi shape plus
+/// `:21636-21646` — the Solar start: 20 type-6 puffs, the Tabi shape plus
 /// `noGravity` and a flat `fadeIn = 0.5` (no draws beyond the jitter).
 fn dash_start_solar(app: &mut App, b: &DashDust) {
     for _ in 0..20 {
@@ -473,7 +473,7 @@ fn dash_start_solar(app: &mut App, b: &DashDust) {
     }
 }
 
-/// `:21500-21510` — the Vortex start: 20 puffs, type rolled per puff from
+/// `:21662-21673` — the Vortex start: 20 puffs, type rolled per puff from
 /// `{68, 69, 70}`, scale 1.5. Post: the ±5 jitter, then the velocity REPLACED
 /// by `base.DirectionTo(dust.position) * 2` (`Entity.cs:205-208` — the
 /// centre-relative normalise), the scale roll, `fadeIn = 0.5 + Next(20)*0.01`,
@@ -514,7 +514,7 @@ fn dash_start_vortex(app: &mut App, b: &DashDust) {
 }
 
 /// Drain the fast-run trail (`Player.SpawnFastRunParticles`,
-/// `Player.cs:20217-20298`). The tick picked the arm and snapshotted the
+/// `Player.cs:20336-20430`). The tick picked the arm and snapshotted the
 /// box/velocity; the foot-line offset is `y + height` (the gravDir == -1
 /// fold collapses to 0). Called right after the footstep sound drain so the
 /// sound-then-dust order matches the source.
@@ -536,7 +536,7 @@ fn foot_pos(b: &FastRunDust) -> Vec2 {
     Vec2::new(b.x - 4.0, b.y + b.height)
 }
 
-/// `:20217-20225` — wings-3 / rocket-6: two type-186 puffs, alpha 50, scale
+/// `:20348-20356` — wings-3 / rocket-6: two type-186 puffs, alpha 50, scale
 /// 1.5; the first's velocity ×0.025, the second's ×0.2.
 fn fast_run_wings_rocket(app: &mut App, b: &FastRunDust) {
     for fold in [0.025f32, 0.2] {
@@ -556,7 +556,7 @@ fn fast_run_wings_rocket(app: &mut App, b: &FastRunDust) {
     }
 }
 
-/// `:20226-20240` — sailDash: four type-253 puffs over the whole body box at
+/// `:20357-20371` — sailDash: four type-253 puffs over the whole body box at
 /// `(x-4, y)`, alpha 100, scale 1.5. Post: `noGravity`, velocity ×0.2 per
 /// axis, `scale += Next(-5,3)*0.1`, then the DEAD `vector` draws
 /// (`Next(-100,101)`×2 + `Next(81)` — normalised/scaled, never read).
@@ -586,7 +586,7 @@ fn fast_run_sail(app: &mut App, b: &FastRunDust) {
     }
 }
 
-/// `:20241-20247` — desertDash: one type-32 `NewDustDirect` at the foot line,
+/// `:20372-20378` — desertDash: one type-32 `NewDustDirect` at the foot line,
 /// default alpha/scale. Post: velocity ×0.2, `velocity.Y -= gravDir*2`
 /// (gravDir 1 → −2). The Direct wrapper zeroes a NaN velocity (never here).
 fn fast_run_desert(app: &mut App, b: &FastRunDust) {
@@ -611,13 +611,13 @@ fn fast_run_desert(app: &mut App, b: &FastRunDust) {
     d.velocity.y -= 2.0;
 }
 
-/// `:20248-20260` — coldDash: two type-76 puffs, alpha 0, scale 1.35. The
+/// `:20379-20391` — coldDash: two type-76 puffs, alpha 0, scale 1.35. The
 /// first spawns at `(x, y+height+gfxOffY)` box `width/2 × 6`, the second at
 /// `(x+width/2, …)`. Post: `scale *= 1 + Next(20,40)*0.01`, `noGravity`,
 /// `noLight`, velocity ×0.001 then `velocity.Y -= 0.003`.
 fn fast_run_cold(app: &mut App, b: &FastRunDust) {
     for j in 0..2 {
-        // `:20252` — `(float)(base.width / 2)`: an INTEGER half (F8-7).
+        // `:20383` — `(float)(base.width / 2)`: an INTEGER half (F8-7).
         let px = if j != 0 {
             b.x + int_half(b.width)
         } else {
@@ -645,7 +645,7 @@ fn fast_run_cold(app: &mut App, b: &FastRunDust) {
     }
 }
 
-/// `:20261-20282` — fairyBoots: ONE type roll from `{61,61,61,242,64,63}`
+/// `:20392-20413` — fairyBoots: ONE type roll from `{61,61,61,242,64,63}`
 /// (`NextFromList`, `Next(6)`) before the loop, then two puffs (k=1 scale 1.5,
 /// k=2 scale 1.0), alpha 0. Post: velocity ×1.5; on k=2 `position += velocity`;
 /// `noGravity`, `noLightEmittance`.
@@ -678,7 +678,7 @@ fn fast_run_fairy(app: &mut App, b: &FastRunDust) {
     }
 }
 
-/// `:20283-20291` — hellfireTreads: one type-6 puff, alpha 50, scale 2. Post:
+/// `:20414-20422` — hellfireTreads: one type-6 puff, alpha 50, scale 2. Post:
 /// `velocity.X *= 0.2`, `velocity.Y = -1.5 - NextFloat*0.5`, `fadeIn = 0.5`,
 /// `noGravity`. The type-6 tweak chain rides inside `new_dust`.
 fn fast_run_hellfire(app: &mut App, b: &FastRunDust) {
@@ -702,7 +702,7 @@ fn fast_run_hellfire(app: &mut App, b: &FastRunDust) {
     d.no_gravity = true;
 }
 
-/// `:20292-20298` — the plain foot puff: one type-16, alpha 50, scale 1.5.
+/// `:20423-20429` — the plain foot puff: one type-16, alpha 50, scale 1.5.
 /// Post: velocity ×0.2 per axis.
 fn fast_run_plain(app: &mut App, b: &FastRunDust) {
     let idx = nd(
@@ -722,11 +722,11 @@ fn fast_run_plain(app: &mut App, b: &FastRunDust) {
     d.velocity.y *= 0.2;
 }
 
-// ---- W4-f3: the DoubleJumpVisuals per-tick trail (`Player.cs:21892-22021`) --
+// ---- W4-f3: the DoubleJumpVisuals per-tick trail (`Player.cs:22057-22186`) --
 
-/// Drain the `DoubleJumpVisuals` dust trail (`Player.cs:21892-22021`). Called
+/// Drain the `DoubleJumpVisuals` dust trail (`Player.cs:22057-22186`). Called
 /// after the dash dust on the `UpdatePlayers` stream (the C# runs
-/// `DoubleJumpVisuals` at `:26767`, right after `DashMovement` `:26757`). The
+/// `DoubleJumpVisuals` at `:26952`, right after `DashMovement` `:26942`). The
 /// tick snapshotted the box/velocity/jump-counter at the C# read moment; each
 /// arm replays its `Dust.NewDust` chain in source order. The performing flag is
 /// the single active arm (the C#'s `isPerformingJump_*` flags are mutually
@@ -744,7 +744,7 @@ pub(crate) fn drain_double_jump_dust(app: &mut App, b: DoubleJumpDust) {
     }
 }
 
-/// `:21894-21904` — the Cloud's one type-16 puff, box `(width+8)×4` at
+/// `:22059-22069` — the Cloud's one type-16 puff, box `(width+8)×4` at
 /// `(x-4, y+height)`, speed `(-vx*0.5, vy*0.5)`, alpha 100, scale 1.5. Post:
 /// the Fart-style velocity arms (no RNG).
 fn dj_cloud(app: &mut App, b: &DoubleJumpDust) {
@@ -766,7 +766,7 @@ fn dj_cloud(app: &mut App, b: &DoubleJumpDust) {
     d.velocity.y = d.velocity.y * 0.5 - b.vy * 0.3;
 }
 
-/// `:21905-21926` — the Sandstorm's 3 type-124 puffs, box `width×32` at
+/// `:22070-22091` — the Sandstorm's 3 type-124 puffs, box `width×32` at
 /// `(x, y+height/2)`, speed `(vx*0.3, vy*0.3)`, alpha 150, scale `1*num4`
 /// where `num4 = (jump/75 + 1)/2`. Post: `velocity *= 0.5*num4`,
 /// `fadeIn = 1.5*num4`. The `Gore.NewGore` sibling (`:22085-22090`, the
@@ -775,7 +775,7 @@ fn dj_cloud(app: &mut App, b: &DoubleJumpDust) {
 /// on this stream.
 fn dj_sandstorm(app: &mut App, b: &DoubleJumpDust) {
     let num4 = (b.jump as f32 / 75.0 + 1.0) / 2.0;
-    // `:21915`: `(float)(num3 / 2)` — INTEGER half (the wall-corner class;
+    // `:22080`: `(float)(num3 / 2)` — INTEGER half (the wall-corner class;
     // gravDir 1 so num3 = height). KEEP-E1's int form (W4-f3 seal).
     let pos = Vec2::new(b.x, b.y + int_half(b.height));
     for _ in 0..3 {
@@ -801,7 +801,7 @@ fn dj_sandstorm(app: &mut App, b: &DoubleJumpDust) {
     // `(-vx, -vy)`, type `Next(220, 223)`, scale `num4`; then
     // `velocity = velocity * 0.3f * num4` and `alpha = 100` (a08-pd02-1).
     // Routing through `GorePool::new_gore` also spends the two `NewGore`
-    // velocity kicks (`Gore.cs:1327-1328`), so the draw count/order is
+    // velocity kicks (`Gore.cs:1401-1402`), so the draw count/order is
     // unchanged (the pre-fix replay drew only the two kicks).
     if b.sandstorm_gore_gate {
         let ty = app
@@ -823,7 +823,7 @@ fn dj_sandstorm(app: &mut App, b: &DoubleJumpDust) {
     }
 }
 
-/// `:21927-21938` — the Fart's one type-188 puff, the Cloud shape plus a final
+/// `:22092-22103` — the Fart's one type-188 puff, the Cloud shape plus a final
 /// `velocity *= 0.5` (no RNG).
 fn dj_fart(app: &mut App, b: &DoubleJumpDust) {
     let pos = Vec2::new(b.x - 4.0, b.y + b.height);
@@ -845,7 +845,7 @@ fn dj_fart(app: &mut App, b: &DoubleJumpDust) {
     d.velocity *= 0.5;
 }
 
-/// `:21939-21947` — the Unicorn's one puff of a rolled type
+/// `:22104-22112` — the Unicorn's one puff of a rolled type
 /// (`SelectRandom(176,177,179)` — a `Next(3)` BEFORE the `NewDust` internals),
 /// box `width×height` at `position`. Post: `velocity = Zero`, `noGravity`,
 /// `scale = 0.5 + NextFloat*0.8`, `fadeIn = 1 + NextFloat*2`.

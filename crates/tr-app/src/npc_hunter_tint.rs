@@ -276,10 +276,12 @@ pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
         c = buff_color(c, num, num2, num3, a); // `:91096-91101`
     }
     if f.dripping_sparkle_slime {
-        // `:91102-91105` — NOTE: no `num2 *= …`/`num3 *= …` accumulator
-        // write; the arm passes `num2 * 0.75f, num3 * 0.85f` DIRECTLY (the
-        // running multipliers stay unchanged for the hunter floor below).
-        c = buff_color(c, num, num2 * 0.75, num3 * 0.85, a);
+        // `NPC.cs:92360-92365`: `num3 *= 0.85f; num2 *= 0.75f;` mutate the
+        // running accumulators BEFORE the `buffColor` call, exactly like
+        // the C# (the products stay in the accumulators for later arms).
+        num3 *= 0.85;
+        num2 *= 0.75;
+        c = buff_color(c, num, num2, num3, a);
     }
     if f.ichor {
         c = [255, 255, 0, 255]; // `:91106-91109`
@@ -480,6 +482,49 @@ mod tests {
         assert_eq!(
             npc_color_tinted_by_buffs([0, 0, 0, 255], &friendly),
             [50, 255, 50, 255]
+        );
+    }
+
+    /// c1204 — `NPC.cs:92360-92365`: the drippingSparkleSlime arm mutates
+    /// the running accumulators (`num3 *= 0.85f; num2 *= 0.75f;`) before
+    /// `buffColor(npcColor, num, num2, num3, a)`:
+    /// `if (drippingSparkleSlime) { num3 *= 0.85f; num2 *= 0.75f;
+    /// npcColor = buffColor(npcColor, num, num2, num3, a); }`.
+    /// `buffColor` truncates each channel: 200*0.75f32 = 150 exact,
+    /// 200*0.85f32 = 170.000005 -> 170; 255*0.85f32 = 216.75 -> 216.
+    /// A later arm (the hunter floor) applies after the truncated colour.
+    #[test]
+    fn c1204_dripping_sparkle_slime_accumulates_before_later_arms() {
+        let sparkle_only = NpcTintFlags {
+            can_display_buffs: true,
+            dripping_sparkle_slime: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            npc_color_tinted_by_buffs([200, 200, 200, 255], &sparkle_only),
+            [200, 150, 170, 255]
+        );
+        assert_eq!(
+            npc_color_tinted_by_buffs([100, 100, 255, 255], &sparkle_only),
+            [100, 75, 216, 255]
+        );
+        // Combined with a later arm: the hostile hunter floor
+        // (`:92370-92399`) takes `max` with (255,50,50) AFTER the sparkle
+        // arm's truncation.
+        let hostile = NpcTintFlags {
+            hunter_active: true,
+            life_max_gt_1: true,
+            ..sparkle_only
+        };
+        assert_eq!(
+            npc_color_tinted_by_buffs([200, 200, 200, 255], &hostile),
+            [255, 150, 170, 255]
+        );
+        // And ichor (`:92366-92369`) still REPLACES the sparkle colour.
+        let ichor = NpcTintFlags { ichor: true, ..sparkle_only };
+        assert_eq!(
+            npc_color_tinted_by_buffs([200, 200, 200, 255], &ichor),
+            [255, 255, 0, 255]
         );
     }
 
