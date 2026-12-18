@@ -59,6 +59,14 @@ pub fn block_below_makes_sand_fall(world: &World, x: i32, y: i32) -> bool {
     if !below.active() || below.flags & crate::tile::FLAG_INACTIVE != 0 {
         return true;
     }
+    // AUDIT 3 c3016 — `Main.tile[i, j + 2]` (`WorldGen.cs:88197`) past the
+    // last row throws `IndexOutOfRange`, swallowed by the `TileFrame`
+    // try/catch (`:82894-82896`) so no sandfall spawns. Refuse instead of
+    // reading the out-of-world cell as a plain "not nactive" (`false`). The
+    // C# only reads `j + 2` after the `!tile.nactive()` arm above returned.
+    if y + 2 >= world.height {
+        return false;
+    }
     let two_below = world
         .tile(x, y + 2)
         .is_some_and(|t| t.active() && t.flags & crate::tile::FLAG_INACTIVE == 0);
@@ -522,5 +530,41 @@ mod tests {
         assert!(server_fall_duplicate(&probes, 10, 20, 31, 0));
         // No active matching slot: no duplicate, spawn proceeds.
         assert!(!server_fall_duplicate(&[], 10, 20, 31, 0));
+    }
+
+    /// AUDIT 3 c3016 — `WorldGen.BlockBelowMakesSandFall` (`WorldGen.cs:88181-
+    /// 88206`): the cell two below (`:88197` `Main.tile[i, j + 2]`) past the
+    /// last row throws `IndexOutOfRange`, swallowed by the `TileFrame`
+    /// try/catch (`:82894-82896`) so no sandfall spawns. The out-of-world
+    /// `Option` read must refuse instead of treating the missing cell as a
+    /// plain "not nactive" (which returned true over a non-solid below).
+    #[test]
+    fn c3016_two_below_outside_the_world_refuses_the_sand_fall() {
+        let mut w = world(); // 64x64
+        put(&mut w, 10, 62, 53); // sand on the second-to-last row
+        put(&mut w, 10, 63, 4); // non-solid active torch below
+        assert!(
+            !block_below_makes_sand_fall(&w, 10, 62),
+            "j + 2 = 64 is outside the world: the C# read throws"
+        );
+        assert!(
+            check_falling(&w, 10, 62).is_none(),
+            "no sandfall spawns at the bottom edge"
+        );
+        // In-bounds control: the same non-solid below one row up has both
+        // cells inside the world; two-below is the active torch (nactive), so
+        // `!nactive` is false and the tile is not 165 — no fall.
+        put(&mut w, 10, 61, 53);
+        put(&mut w, 10, 62, 4);
+        assert!(!block_below_makes_sand_fall(&w, 10, 61));
+        // The `!tile.nactive()` arm (`:88193-88196`) still answers true
+        // BEFORE the `j + 2` read: an inactive cell below falls at the edge.
+        put(&mut w, 10, 62, 53);
+        w.tiles[w.index(10, 63)].kind = 0;
+        w.tiles[w.index(10, 63)].flags &= !FLAG_ACTIVE;
+        assert!(block_below_makes_sand_fall(&w, 10, 62));
+        assert!(check_falling(&w, 10, 62).is_some());
+        // The early `j >= maxTilesY - 1` arm still refuses the last row.
+        assert!(!block_below_makes_sand_fall(&w, 10, 63));
     }
 }

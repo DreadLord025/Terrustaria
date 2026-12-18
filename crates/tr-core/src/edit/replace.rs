@@ -32,7 +32,12 @@ pub struct ReplaceOutcome {
     /// The moved top-left anchor (`MoveReplaceTileAnchor`).
     pub x: i32,
     pub y: i32,
-    /// The ORIGINAL cell (the C# `tileSafely` reference тАФ kind/frames for
+    /// The ORIGINAL clicked cell (the C# `tileSafely` location): the single
+    /// arm mutates THIS cell, while the chest/dresser/campfire area arms
+    /// write from the moved anchor (`WorldGen.cs:63187`/`:63217-63257`).
+    pub origin_x: i32,
+    pub origin_y: i32,
+    /// The ORIGINAL cell (the C# `tileSafely` reference — kind/frames for
     /// the dust/sound/drop tails and the campfire frameY offset).
     pub old: Tile,
     /// The `EliminateNaturalExtras` kills' object-drop records тАФ the
@@ -256,29 +261,37 @@ fn rainbow_paint_id(x: i32, y: i32, wiggly: bool) -> u8 {
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Single`
-/// (`WorldGen.cs:62607-62647`): the extras clear, the kind swap, the
+/// (`WorldGen.cs:63217-63257`): the extras clear, the kind swap, the
 /// platform/planter/torch style rows, the paint clear, the slope/half
-/// flatten (`CanPoundTile` gate + the platformтЖТplatform exemption), the
+/// flatten (`CanPoundTile` gate + the platform→platform exemption), the
 /// sand seed paints and the truncates-walls / tile reframes.
+///
+/// AUDIT 3 c3011 — the cell split: `(ox, oy)` is the ORIGINAL clicked
+/// `tileSafely` cell the arm mutates (`:63220-63251`), `(ax, ay)` is the
+/// moved anchor (`topLeftX`/`topLeftY`) passed to `CanPoundTile` (`:63231`),
+/// `GetRainbowPaintIDForPosition` (`:63245`) and the `SquareWallFrame` /
+/// `SquareTileFrame` tails (`:63254`/`:63256`).
 fn do_actual_replacement_single(
     world: &mut World,
     target: u16,
     style: i32,
-    x: i32,
-    y: i32,
+    ox: i32,
+    oy: i32,
+    ax: i32,
+    ay: i32,
     chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
     rainbow_sand: bool,
     tenth_anniversary_plain: bool,
 ) {
-    // `:62609` тАФ `EliminateNaturalExtras` runs in `replace_tile_commit`
+    // `:62609` — `EliminateNaturalExtras` runs in `replace_tile_commit`
     // ahead of this call (the records collect into the plan there).
-    let Some(old) = world.tile(x, y).copied() else {
+    let Some(old) = world.tile(ox, oy).copied() else {
         return;
     };
     let old_kind = old.kind;
-    if let Some(t) = world.tile_mut(x, y) {
+    if let Some(t) = world.tile_mut(ox, oy) {
         t.kind = target;
-        // `:62612-62619` тАФ the style rows.
+        // `:62612-62619` — the style rows.
         if td::SET_PLATFORMS.has(target) || target == 380 {
             t.frame_y = (style * 18) as i16;
         }
@@ -286,44 +299,47 @@ fn do_actual_replacement_single(
             t.frame_y = (style * 22) as i16;
         }
     }
-    clear_block_paint_and_coating(world, x, y);
-    // `:62621-62630` тАФ the flatten gate.
-    let mut flag = !can_pound_tile(world, x, y, false, chest_holds_items);
+    clear_block_paint_and_coating(world, ox, oy);
+    // `:62621-62630` — the flatten gate (`CanPoundTile(topLeftX, topLeftY)`).
+    let mut flag = !can_pound_tile(world, ax, ay, false, chest_holds_items);
     if td::SET_PLATFORMS.has(old_kind) && td::SET_PLATFORMS.has(target) {
         flag = false;
     }
     if flag {
-        if let Some(t) = world.tile_mut(x, y) {
+        if let Some(t) = world.tile_mut(ox, oy) {
             t.set_slope(0);
             t.flags &= !crate::tile::FLAG_HALF_BRICK;
         }
     }
-    // `:62631-62641` тАФ the sand paints. `RainbowSandAndBlackSandWalls` =
+    // `:62631-62641` — the sand paints. `RainbowSandAndBlackSandWalls` =
     // `Main.onlyShimmerOceanWorlds` (`SpecialSeedFeatures.cs:93`, the
-    // drunk+tenth !remix !zenith !bees combo тАФ `Main.cs:2674-2684`) and
+    // drunk+tenth !remix !zenith !bees combo — `Main.cs:2674-2684`) and
     // `tenthAnniversaryWorld && !remix && !notTheBees && !dontStarve` ride
-    // the caller's precomputed flags (the world's seed tables).
+    // the caller's precomputed flags (the world's seed tables). The rainbow
+    // colour reads the ANCHOR position (`GetRainbowPaintIDForPosition(
+    // topLeftX, topLeftY, wiggly: true)`) and paints the clicked cell.
     if matches!(target, 53 | 396 | 397) {
         if rainbow_sand {
-            let paint = rainbow_paint_id(x, y, true);
-            if let Some(t) = world.tile_mut(x, y) {
+            let paint = rainbow_paint_id(ax, ay, true);
+            if let Some(t) = world.tile_mut(ox, oy) {
                 t.set_paint(paint);
             }
         } else if tenth_anniversary_plain {
-            if let Some(t) = world.tile_mut(x, y) {
+            if let Some(t) = world.tile_mut(ox, oy) {
                 t.set_paint(7);
             }
         }
     }
-    touch(world, x, y);
-    // `:62642-62645` тАФ the truncates-walls membership change re-frames the
-    // WALL square only (`SquareWallFrame`, `:63254`; the port's
-    // `reframe_walls_area` тАФ no tile pass).
+    touch(world, ox, oy);
+    // `:62642-62645` — the truncates-walls membership change re-frames the
+    // WALL square only (`SquareWallFrame(topLeftX, topLeftY)`, `:63254`; the
+    // port's `reframe_walls_area` — no tile pass).
     if td::SET_TRUNCATES_WALLS.has(target) != td::SET_TRUNCATES_WALLS.has(old_kind) {
-        framing::reframe_walls_area(world, x, y, 1, true);
+        framing::reframe_walls_area(world, ax, ay, 1, true);
     }
-    // `:62646` тАФ `SquareTileFrame(x, y)` тАФ tile-only (`reframe_tiles_area`).
-    framing::reframe_tiles_area(world, x, y, 1, true);
+    // `:62646` — `SquareTileFrame(topLeftX, topLeftY)` — tile-only
+    // (`reframe_tiles_area`), anchored on the moved top-left.
+    framing::reframe_tiles_area(world, ax, ay, 1, true);
 }
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
@@ -354,7 +370,15 @@ pub fn replace_tile_prepare(
     }
     let (mut ax, mut ay) = (x, y);
     move_replace_tile_anchor(&mut ax, &mut ay, target, &old);
-    Some(ReplaceOutcome { x: ax, y: ay, old, drops: Vec::new(), kills: Vec::new() })
+    Some(ReplaceOutcome {
+        x: ax,
+        y: ay,
+        origin_x: x,
+        origin_y: y,
+        old,
+        drops: Vec::new(),
+        kills: Vec::new(),
+    })
 }
 
 /// The write phase тАФ `ReplaceTile_DoActualReplacement`
@@ -399,6 +423,8 @@ pub fn replace_tile_commit(
             world,
             target,
             style,
+            plan.origin_x,
+            plan.origin_y,
             ax,
             ay,
             chest_holds_items,
@@ -501,7 +527,7 @@ pub fn replace_tile_write(
         // kills' cascades see the OLD cell still standing. The chest/
         // dresser/campfire area writes never call it.
         let extras_kills = eliminate_natural_extras_kills(world, ax, ay, rng);
-        replace_single(world, target, style, ax, ay, chest_holds);
+        replace_single(world, target, style, x, y, ax, ay, chest_holds);
         return Some(Replaced {
             anchor_x: ax,
             anchor_y: ay,
@@ -578,11 +604,15 @@ fn replace_area(
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Single`
-/// (`WorldGen.cs:62607-62647`).
+/// (`WorldGen.cs:63217-63257`). `(ox, oy)` is the original clicked cell
+/// (`tileSafely`), `(ax, ay)` the moved anchor (see
+/// [`do_actual_replacement_single`]).
 fn replace_single(
     world: &mut World,
     target: u16,
     style: i32,
+    ox: i32,
+    oy: i32,
     ax: i32,
     ay: i32,
     chest_holds: impl Fn(i32, i32) -> bool + Copy,
@@ -606,6 +636,8 @@ fn replace_single(
         world,
         target,
         style,
+        ox,
+        oy,
         ax,
         ay,
         chest_holds,
@@ -753,5 +785,76 @@ mod tests {
         let t = w.tile(10, 19).unwrap();
         assert_eq!(t.slope(), 1, "the platform pair keeps the slope");
         assert_eq!(t.frame_y, 18, "the style frame wrote");
+    }
+
+    /// AUDIT 3 c3011 — `WorldGen.ReplaceTile_DoActualReplacement_Single`
+    /// (`WorldGen.cs:63217-63257`): the single arm mutates the ORIGINAL
+    /// clicked cell `tileSafely` (`:63169`), while `CanPoundTile(topLeftX,
+    /// topLeftY)` (`:63231`), `SquareWallFrame(topLeftX, topLeftY)` (`:63254`)
+    /// and `SquareTileFrame(topLeftX, topLeftY)` (`:63256`) read the moved
+    /// anchor. A 3×2 dresser clicked on its bottom-right cell (12, 19)
+    /// (`frameX 36, frameY 18` → anchor (10, 18), `MoveReplaceTileAnchor`
+    /// `:63296-63313`): only the clicked cell takes the new kind, the anchor
+    /// cell is untouched, and the framing rings centre on the anchor.
+    #[test]
+    fn c3011_single_replacement_mutates_the_clicked_cell_and_frames_the_anchor() {
+        let mut w = world();
+        // Anchor (10, 18): a planter box 380 — a mechanism kind that
+        // `CanPoundTile` refuses (`WorldGen.cs:82218-82229`), so the flatten
+        // gate fires; it also carries the wall whose 3×3 ring is reframed.
+        let ai = w.index(10, 18);
+        w.tiles[ai] = Tile {
+            kind: 380,
+            ..Default::default()
+        };
+        w.tiles[ai].flags |= FLAG_ACTIVE;
+        w.tiles[ai].wall = 4;
+        // The clicked cell (12, 19): the old dresser cell, with slope +
+        // half-brick to observe the flatten.
+        let oi = w.index(12, 19);
+        w.tiles[oi] = Tile {
+            kind: 88,
+            frame_x: 36,
+            frame_y: 18,
+            ..Default::default()
+        };
+        w.tiles[oi].flags |= FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK;
+        w.tiles[oi].set_slope(1);
+        // Anchor-ring cell (9, 19): stale frames, non-frame-important; only
+        // the anchor-centred SquareTileFrame visits it.
+        let ri = w.index(9, 19);
+        w.tiles[ri] = Tile {
+            kind: 1,
+            frame_x: 999,
+            frame_y: 999,
+            ..Default::default()
+        };
+        w.tiles[ri].flags |= FLAG_ACTIVE;
+        // Anchor-ring cell (9, 18): wall-less painted wall; the anchor-centred
+        // SquareWallFrame's Framing.WallFrame head clears it (`Framing.cs:328-342`).
+        w.set_wall_paint(9, 18, 9);
+        // Target 54 (`TruncatesWalls`, `TileID.cs:365`) flips the wall-frame
+        // gate against the old 88.
+        do_actual_replacement_single(&mut w, 54, 0, 12, 19, 10, 18, |_, _| false, false, false);
+        // The clicked cell took the new kind; the anchor cell is untouched.
+        let o = *w.tile(12, 19).unwrap();
+        assert_eq!(o.kind, 54, "the clicked tileSafely cell is the mutated one");
+        assert_eq!(
+            w.tile(10, 18).unwrap().kind,
+            380,
+            "the anchor cell keeps its tile"
+        );
+        // CanPoundTile(anchor) refused (kind 380), so the flatten fired on
+        // the clicked cell.
+        assert_eq!(o.slope(), 0, "anchor CanPoundTile refusal flattens");
+        assert!(!o.half_brick(), "half-brick flattened");
+        // The anchor-centred tile/wall reframes ran: (9, 19) was re-framed
+        // and the wall-less wall paint at (9, 18) was cleared.
+        assert_ne!(
+            w.tile(9, 19).unwrap().frame_x,
+            999,
+            "SquareTileFrame(anchor) re-framed the ring cell"
+        );
+        assert_eq!(w.wall_paint(9, 18), 0, "SquareWallFrame(anchor) cleared it");
     }
 }
