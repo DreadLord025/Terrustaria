@@ -765,9 +765,112 @@ fn attack_damage_multi_lerp(expert: bool, master: bool) -> i32 {
 }
 
 /// `Collision.CanHit(this, Main.player[target])` for the content rows
-/// (`NPC.cs:61403`/`:61433`): the NPC's own box against the candidate's.
+/// (`NPC.cs:61403`): the NPC's own box against the candidate's.
 fn slime_can_hit(world: &World, x: f32, y: f32, w: f32, h: f32, p: &TargetCandidate) -> bool {
     crate::projectile::can_hit(world, x, y, w, h, p.x, p.y, p.width as f32, p.height as f32)
+}
+
+/// `DelegateMethods.NotSolidOrPlatforms(x, y)` (`DelegateMethods.cs:840-856`)
+/// — the delegate `Collision.CanHitWithCheck` runs on every walked cell for
+/// the ore slimes' under-player hover (`NPC.cs:61433`). A missing tile is
+/// handled by the caller (`false`); an inactive tile passes; an active tile
+/// passes only when it is neither `tileSolid` nor a
+/// `TileID.Sets.Platforms` platform.
+fn not_solid_or_platforms(t: &tr_core::tile::Tile) -> bool {
+    if !t.active() {
+        return true;
+    }
+    if tr_core::tiledata::TILE_SOLID.has(t.kind)
+        || tr_core::tiledata::SET_PLATFORMS.has(t.kind)
+    {
+        return false;
+    }
+    true
+}
+
+/// `Collision.CanHitWithCheck(this, Main.player[target],
+/// DelegateMethods.NotSolidOrPlatforms)` (`Collision.cs:492-588`,
+/// `NPC.cs:61433`) — the ore slimes' under-player hover gate. The walk
+/// mirrors [`slime_can_hit`]'s `Collision.CanHit` (`Collision.cs:388-480`:
+/// the float anchor formula, the same clamps, the same two-tile flank test
+/// `:551`/`:567`) but ends each cell with the delegate (`:581`) instead of
+/// `CanHit`'s `tileSolidTop`-allowing `while` exit (`:473`): an active
+/// non-actuated full-solid non-top cell stops at `:576`, and the delegate
+/// rejects any remaining active `tileSolid`/platform cell.
+fn slime_can_hit_with_check(
+    world: &World,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    p: &TargetCandidate,
+) -> bool {
+    // `:494-497` — `(int)((pos + Width / 2) / 16f)`: the INTEGER half-width
+    // widened to float, then the f32 divide truncated toward zero.
+    let mut ax = ((x + (w as i32 / 2) as f32) / 16.0) as i32;
+    let mut ay = ((y + (h as i32 / 2) as f32) / 16.0) as i32;
+    let bx = ((p.x + (p.width / 2) as f32) / 16.0) as i32;
+    let by = ((p.y + (p.height / 2) as f32) / 16.0) as i32;
+    // `:498-529` — the clamps (`maxTilesY - 40` underworld cap; `.max(1)`
+    // keeps tiny test worlds panic-free like the shared `can_hit`).
+    let right = (world.width - 1).max(1);
+    let bottom = (world.height - 40).max(1);
+    ax = ax.clamp(1, right);
+    bx = bx.clamp(1, right);
+    ay = ay.clamp(1, bottom);
+    by = by.clamp(1, bottom);
+    // `:551`/`:567` — the flank test's full solid (the
+    // `projectile::full_solid` conjunction: active, not actuated,
+    // `tileSolid`, not `tileSolidTop`, no slope, no half-brick).
+    let full_solid = |t: &tr_core::tile::Tile| {
+        !t.inactive()
+            && t.active()
+            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && t.slope() == 0
+            && !t.half_brick()
+    };
+    loop {
+        if ax == bx && ay == by {
+            return true;
+        }
+        if (ax - bx).abs() > (ay - by).abs() {
+            ax += if ax >= bx { -1 } else { 1 };
+            let (a, b) = (world.tile(ax, ay - 1), world.tile(ax, ay + 1));
+            let (Some(a), Some(b)) = (a, b) else {
+                return false;
+            };
+            if full_solid(a) && full_solid(b) {
+                return false;
+            }
+        } else {
+            ay += if ay >= by { -1 } else { 1 };
+            let (a, b) = (world.tile(ax - 1, ay), world.tile(ax + 1, ay));
+            let (Some(a), Some(b)) = (a, b) else {
+                return false;
+            };
+            if full_solid(a) && full_solid(b) {
+                return false;
+            }
+        }
+        // `:572-579` — a null cell or an active non-actuated full-solid
+        // non-top cell stops the walk.
+        let Some(step) = world.tile(ax, ay) else {
+            return false;
+        };
+        if !step.inactive()
+            && step.active()
+            && tr_core::tiledata::TILE_SOLID.has(step.kind)
+            && !tr_core::tiledata::TILE_SOLID_TOP.has(step.kind)
+        {
+            return false;
+        }
+        // `:581` — `while (check(num, num2))`; a false delegate result
+        // falls through to the `return false` at `:582`.
+        if !not_solid_or_platforms(step) {
+            return false;
+        }
+    }
 }
 
 /// XNA/FNA `Vector2.Normalize()` — `num = 1f / (float)Math.Sqrt(X*X+Y*Y);
@@ -1191,14 +1294,15 @@ pub fn ai_001_slimes(
                 }
                 // :61433-61454 — under the player: flag2 = true, direction 0,
                 // `vx *= 0.5`, hover; otherwise the gravity rows. The C#
-                // `CanHitWithCheck(NotSolidOrPlatforms)` is approximated with
-                // the shared `can_hit` (the port has one CanHit shape).
+                // `CanHitWithCheck(NotSolidOrPlatforms)` is the dedicated
+                // port below (not the plain `CanHit` of [`slime_can_hit`],
+                // whose solid-top/platform arm differs).
                 let mut hover = false;
                 if let Some(p) = target_of(npc, ctx.players) {
                     hover = npc.y + h < p.y
                         && npc.x + w >= p.x
                         && npc.x <= p.x + p.width as f32
-                        && slime_can_hit(world, npc.x, npc.y, w, h, p);
+                        && slime_can_hit_with_check(world, npc.x, npc.y, w, h, p);
                 }
                 if hover {
                     flag2 = true;
@@ -3317,5 +3421,48 @@ mod tests {
         let mirror = rng.clone();
         let _ = ai_001_slimes(&mut n, &w, &client, &mut rng);
         assert_eq!(rng, mirror, "netMode 1 skips the Next(120) entirely");
+    }
+
+    /// c1073 (`NPC.cs:61433`, `Collision.cs:492-588`,
+    /// `DelegateMethods.cs:840-856`) — the ore slimes' under-player hover is
+    /// gated by `Collision.CanHitWithCheck(this, Main.player[target],
+    /// DelegateMethods.NotSolidOrPlatforms)`, not the plain `Collision.CanHit`
+    /// of [`slime_can_hit`]. A wood-platform cell (tile 19: `tileSolid` +
+    /// `tileSolidTop` + `TileID.Sets.Platforms` in the generated tables) in
+    /// the line passes plain `CanHit` (the `tileSolidTop` `while` arm) but
+    /// blocks the `NotSolidOrPlatforms` check (active solid/platform → false).
+    #[test]
+    fn c1073_ore_slime_hover_uses_can_hit_with_check_not_solid_or_platforms() {
+        let mut w = air(); // 200 x 120, all air
+        let i = w.index(10, 5);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 19,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let p = cand(192.0, 60.0); // centre tile (12, 5)
+        // NPC box (80, 80, 16, 16) → centre tile (5, 5): the walk runs
+        // row 5 and crosses the platform cell at column 10.
+        assert!(
+            slime_can_hit(&w, 80.0, 80.0, 16.0, 16.0, &p),
+            "plain CanHit walks over the solid-top platform cell"
+        );
+        assert!(
+            !slime_can_hit_with_check(&w, 80.0, 80.0, 16.0, 16.0, &p),
+            "CanHitWithCheck(NotSolidOrPlatforms) stops on the platform"
+        );
+        // The delegate itself: active solid/platform false; flips to true
+        // when the tile is inactive (`!active()`) or non-solid non-platform.
+        let active_platform = w.tiles[i];
+        assert!(!not_solid_or_platforms(&active_platform));
+        let mut inactive_platform = active_platform;
+        inactive_platform.flags &= !tr_core::tile::FLAG_ACTIVE;
+        assert!(not_solid_or_platforms(&inactive_platform), "!active() passes");
+        let mut non_solid = active_platform;
+        non_solid.kind = 2; // non-solid, non-platform
+        assert!(not_solid_or_platforms(&non_solid));
+        // Clearing the platform restores the checked sight line.
+        w.tiles[i] = tr_core::tile::Tile::default();
+        assert!(slime_can_hit_with_check(&w, 80.0, 80.0, 16.0, 16.0, &p));
     }
 }

@@ -110,6 +110,15 @@
 //!    269)` IN-STEP (the same default block plus the type-269 tweak's
 //!    `Next(-10, 6)`), then a `RandomVector2(-2, 2)` (TWO `NextDouble`).
 //!
+//! ORDERING DEVIATION (c1070, a09-031): the C# `list2` is rebuilt from the
+//! live `Main.projectile[0..1000]` in SLOT order after the volley
+//! (`Projectile.NewProjectile` fills the first free slot, `:40699`, then
+//! `:40711-40719` scans) — a pre-existing 658 in a lower free slot precedes
+//! the fresh marks. This module only receives centre pairs and appends the
+//! fresh volley after the caller's snapshot (see the `:40711-40718` note in
+//! [`sand_elemental_step`]); the live `npc_ai_style102::style102_step`
+//! carries the same documented deviation (a09-040).
+//!
 //! `TargetClosest` draws nothing. The 658 projectile's own AI is the
 //! projectile family's obligation (out of scope — the spawn request
 //! rides [`SandElementalOutcome::sandnados`]).
@@ -469,8 +478,21 @@ pub(crate) fn sand_elemental_step(
                 let down = Vec2::new(0.0, 1500.0);
                 // `:40711-40718`: the C# rebuilds `list2` from the LIVE
                 // projectile pool AFTER the volley, so the 658s spawned
-                // this very tick are already in the trail list. Append
-                // this tick's requests to the caller's pool snapshot.
+                // this very tick are already in the trail list. ORDERING
+                // DEVIATION (c1070, a09-031): C# spawns via
+                // `Projectile.NewProjectile` into the first FREE
+                // `Main.projectile` slots (`:40699`) and then scans slots
+                // 0..999 in slot order (`:40712-40718`), so a pre-existing
+                // 658 in a lower free slot precedes the fresh marks. This
+                // pure module only sees centre pairs with no slot indices
+                // and appends the volley after the caller's snapshot. The
+                // per-tornado count `num1479` (2/3/4, `:40733-40741`) is
+                // geometry-dependent, so the order decides which arc takes
+                // which jitter draws (the draw COUNT is unchanged). The
+                // live arm `npc_ai_style102::style102_step` carries the
+                // same documented deviation (a09-040); fixing the interleave
+                // needs the caller to carry slot indices — this module is
+                // the dead duplicate pending retirement (a04-s049-4).
                 let new_centers: Vec<(f32, f32)> =
                     out.sandnados.iter().map(|s| (s.x, s.y)).collect();
                 for &(tx, ty) in sandnado_centers.iter().chain(new_centers.iter()) {
