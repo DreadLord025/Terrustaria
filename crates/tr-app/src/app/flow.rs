@@ -929,6 +929,31 @@ fn world_load_tick_cursor(app: &mut App) {
     }
 }
 
+/// `UIWorldGenDebug`'s own progress bar/message (`UIWorldGenDebug.cs:874-900`):
+/// a fresh `UIGenProgressBar` at `Top = 20` (`:878-885`) plus a `UIHeader` at
+/// its default `Top = 0` (`:886-892`), fed from
+/// `WorldGenerator.CurrentGenerationProgress` — `Message`, or `UI.Canceling`
+/// while `QueuedAbort` (`:895-900`). The secret-seed message overrides and the
+/// null-progress hide belong to `UIWorldLoad.DrawSelf` only, so the flags keep
+/// just the two that shape the header colour (`UIHeader.cs:54-57`).
+fn worldgen_debug_progress_state(
+    state: &ui::world_load::WorldLoadState,
+) -> ui::world_load::WorldLoadState {
+    let mut dbg = ui::world_load::WorldLoadState::new();
+    dbg.bar_top = 20.0; // `:882` `Top = StyleDimension.FromPixels(20f)`
+    dbg.message_top = 0.0; // `UIHeader` default `Top` (`:886-892`)
+    dbg.progress = state.progress.clone();
+    dbg.queued_abort = state.queued_abort;
+    dbg.evil_crimson = state.evil_crimson;
+    dbg.random_evil = state.random_evil;
+    dbg.flags = ui::world_load::WorldLoadFlags {
+        tenth_anniversary_world_gen: state.flags.tenth_anniversary_world_gen,
+        zenith_world: state.flags.zenith_world,
+        ..Default::default()
+    };
+    dbg
+}
+
 /// `UIWorldListItem.PlayGame`'s gate (`UIWorldListItem.cs:360-385`): a Play
 /// click (button press or `OnLeftDoubleClick`) enters only for a valid world
 /// that passes `TryMovingToRejectionMenuIfNeeded`. An invalid world's click is
@@ -1057,7 +1082,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 // both on the bare-`Main.rand` stand-in (the front end runs
                 // outside every world swap).
                 if cues.menu_tick {
-                    d.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                    d.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
                 }
                 if cues.preview {
                     drain_voice_preview(d.audio, d.rng_global, &state.draft);
@@ -1073,7 +1098,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.front_mouse_down,
                 );
                 for _ in 0..hsl_cues {
-                    d.audio.play("Menu_Tick");
+                    d.audio.play_menu("Menu_Tick");
                 }
             }
             FrontScreen::WorldCreation(draft) => {
@@ -1129,22 +1154,18 @@ impl FrontScreenBehaviours for FrontScreen {
                 // message. The live job's snapshot/flags ride the App (the
                 // `WorldGenerator.Current*` statics); the draw reads them
                 // through the state the frame updated (`update_world_load`).
-                ui::world_load::draw(
-                    d.renderer,
-                    d.lookups,
-                    state,
-                    d.screen,
-                );
-                // `UIWorldGenDebug.Open()` (`UIWorldLoad.cs:50-53`) REPLACES the
-                // state in the C# (`UIWorldGenDebug.cs:847-851`
-                // `SetState(new UIWorldGenDebug())`), so the vanilla draws only
-                // the debug screen — including its own `progressBar`/
-                // `progressMessage` (`:878-896`). The port's overlay still sits
-                // over the loading screen: making the two draws exclusive needs
-                // `ui/worldgen_debug.rs` to paint that bar + message first.
-                // The driver reads the live job's per-step feed; the scroll
-                // rides `App.front_scroll`.
+                //
+                // `UIWorldLoad.Update`'s F5 arm (`UIWorldLoad.cs:50-53`) calls
+                // `UIWorldGenDebug.Open()`, whose `SetState(new UIWorldGenDebug())`
+                // (`UIWorldGenDebug.cs:847-852`) REPLACES the state: the two
+                // screens are mutually exclusive. The debug state appends its own
+                // `progressBar`/`progressMessage` (`:878-896`: Top 20, message
+                // `Message`/`UI.Canceling`) and draws its pass list after them.
+                // The driver reads the live job's per-step feed; the scroll rides
+                // `App.front_scroll`.
                 if d.worldgen_debug_open {
+                    let mut dbg = worldgen_debug_progress_state(state);
+                    ui::world_load::draw(d.renderer, d.lookups, &mut dbg, d.screen);
                     if let Some(feed) = d.worldgen_debug.as_ref() {
                         ui::worldgen_debug::draw(
                             d.renderer,
@@ -1156,6 +1177,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         );
                     }
                 } else {
+                    ui::world_load::draw(d.renderer, d.lookups, state, d.screen);
                     // The cursor's per-frame chase, before its draw:
                     // `UIWorldLoad.UpdateGamepadSquiggle` (`UIWorldLoad.cs:122-127`)
                     // feeds the link point and `UILinkPointNavigator.Update`
@@ -1562,11 +1584,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::char_creation::Click::Name => Nav::Name(state.clone()),
                         ui::char_creation::Click::Create => Nav::Create(state.clone()),
                         ui::char_creation::Click::Back => Nav::Back(state.clone()),
-                        // `Click_CopyHex` (`:1331-1335`): the live
-                        // `_hslHexText` readout to the clipboard.
+                        // `Click_CopyHex` (`:1358-1362`): the live
+                        // `_hslHexText` readout to the clipboard — the text is
+                        // `UpdateHexText(ScaledHslToRgb(_currentColorHSL))`
+                        // (`:1885`, `:1150`, `:1372`, `:1810`), not the stored
+                        // RGB bytes (the HSL round-trip can differ by a channel).
                         ui::char_creation::Click::CopyHex => {
                             let hex = ui::char_creation::hex_text(
-                                state.draft.color_of(state.category).unwrap_or([255; 4]),
+                                ui::char_creation::hsl_to_rgb_scaled(state.color_hsl),
                             );
                             ui::clipboard::set_text(&hex);
                             Nav::None
@@ -1626,7 +1651,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 // `EquipArmorNone` instead when a preview set
                                 // is live; otherwise one Menu_Tick (`:1288`)
                                 // and `UpdateSelectedGender` (`:1290`).
-                                app.audio.play("Menu_Tick"); // `:1504` -> `:1288`
+                                app.audio.play_menu("Menu_Tick"); // `:1504` -> `:1288`
                                 if state.male_armor != [0; 3] {
                                     state.male_armor = [0; 3];
                                     state.female_armor = [0; 3];
@@ -1659,7 +1684,7 @@ impl FrontScreenBehaviours for FrontScreen {
                             // latch folds the two requests into one play).
                             state.male_armor = [0; 3];
                             state.female_armor = [0; 3];
-                            app.audio.play("Menu_Tick"); // `:1288`
+                            app.audio.play_menu("Menu_Tick"); // `:1288`
                             let _ = ui::char_creation::randomize_player_voice_tail(state);
                             voice_preview = ui::char_creation::play_voice_preview(state);
                             Nav::None
@@ -1771,14 +1796,16 @@ impl FrontScreenBehaviours for FrontScreen {
                         return None;
                     };
                     match click {
-                        // `ClickRandomizeName` (`:497-503`): the port's
-                        // `AssignRandomWorldName` stand-in re-derives the
-                        // name (`:1002-1025`'s composition tables have no
-                        // localization port — documented).
+                        // `ClickRandomizeName` (`:497-503`) -> `AssignRandomWorldName`
+                        // (`:1007-1028`): every `Language.SelectRandom(...)` draw is
+                        // `(random ?? Main.rand).Next(num)` (`LanguageManager.cs:414`),
+                        // so the live arm draws from the shared global stream (the
+                        // front-end bare-`Main.rand` stand-in); only a `TR_SHOT`
+                        // capture pins the deterministic seed.
                         ui::world_creation::Click::RandomName => {
                             match pinned_world_name_rng(world_count) {
                                 Some(mut rng) => draft.assign_random_world_name_with(&mut rng),
-                                None => draft.assign_random_world_name(world_count),
+                                None => draft.assign_random_world_name_with(app.rngs.global()),
                             }
                         }
                         // `ClickSizeOption`/`ClickDifficultyOption`/
@@ -2033,7 +2060,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     | ui::keyboard::Click::Symbol
                     | ui::keyboard::Click::Space
                     | ui::keyboard::Click::Backspace => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                     }
                     _ => {}
                 }
@@ -2064,14 +2091,14 @@ impl FrontScreenBehaviours for FrontScreen {
                     // The sign newline key (`:462-467`): sound 12 +
                     // `_textBox.Write("\n")` — no Shift unlatch, no submit.
                     ui::keyboard::Click::Newline => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         ui::keyboard::write_str(&mut session.state, "\n");
                     }
                     // The restore key (`:476-484`): sound 12 +
                     // `RestoreCanceledInput(1)` — the cache returns to the
                     // box and empties (the row rebuilds without it).
                     ui::keyboard::Click::Restore => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         crate::signs::restore_canceled_sign_input(app);
                     }
                     // The backspace key pops (`:392-397`).
@@ -2091,7 +2118,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                     }
                     // `_cancelAction` (`:319-323`, `:385-389`).
-                    ui::keyboard::Click::Cancel => app.keyboard_cancel(),
+                    ui::keyboard::Click::Cancel => front_keyboard_cancel(app),
                     ui::keyboard::Click::None => {}
                 }
                 None
@@ -2142,7 +2169,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // (`UIWorldCreationAdvanced.cs:406-419`,
                         // `GroupOptionButton.cs:253-256`). The handler itself
                         // is silent.
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         let seed = app.rngs.global().next().to_string();
                         if let Some(FrontScreen::WorldCreationAdvanced(draft)) = app.front.as_mut() {
                             draft.seed = seed;
@@ -2156,7 +2183,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // L2-2 — `OpenSeedInputMenu` plays 10 itself
                     // (`UIWorldCreation.cs:702-708`).
                     ui::world_creation_advanced::Click::Seed => {
-                        app.audio.play("Menu_Open");
+                        app.audio.play_menu("Menu_Open");
                         let Some(front) = app.front.clone() else {
                             return None;
                         };
@@ -2177,7 +2204,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // Enabled cascades; sound 12 (`GroupOptionButton.
                     // LeftMouseDown`, `:253-257`).
                     ui::world_creation_advanced::Click::Option(i) => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         if let Some(FrontScreen::WorldCreationAdvanced(draft)) = app.front.as_mut() {
                             draft.toggle_seed_option(tr_core::seeds::OPTION_TABLE[i].id);
                         }
@@ -2226,7 +2253,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 match click {
                     // `ClickSecretSeed` (`:219-236`): the toggle + sound 12.
                     ui::secret_seeds_list::Click::Row(i) => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         let row = rows[i].clone();
                         // `WorldGen.SecretSeed.Enable(seed, playSound: true)`
                         // (`WorldGen.cs:527-541`) plays `SoundID.MenuAccept`
@@ -2291,7 +2318,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // ApplyListChanges (the enabled-only list becomes the
                         // active one, `AssetSourceController.cs:38-63` — the
                         // port stores it in the config), Main.SaveSettings.
-                        app.audio.play("Menu_Close");
+                        app.audio.play_menu("Menu_Close");
                         commit_resource_pack_selection(app);
                         Some(FlowClick::PackSelectionBack)
                     }
@@ -2302,7 +2329,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // 58-63`). `open_resource_packs_folder` creates the
                         // folder (`TryCreatingDirectory`) and fire-and-forgets
                         // the OS shell open (`Utils.cs:1160-1179`).
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         if let Err(e) = ui::resource_packs::open_resource_packs_folder() {
                             log::warn!("opening the resource-pack folder failed: {e}");
                         }
@@ -2311,7 +2338,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     ui::resource_packs::Click::Enable(i) | ui::resource_packs::Click::Disable(i) => {
                         // The toggle (`:198-205`): sound 12, flip IsEnabled,
                         // SetResourcePackAsTopPriority, PopulatePackList.
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         state.packs.packs[i].is_enabled = !state.packs.packs[i].is_enabled;
                         state.packs.set_top_priority(i);
                         state.populate();
@@ -2323,14 +2350,14 @@ impl FrontScreenBehaviours for FrontScreen {
                     ui::resource_packs::Click::Info(i) => {
                         // `Click_Info` (`:263-270`): sound 10, the info
                         // screen opens over the parked selection screen.
-                        app.audio.play("Menu_Open");
+                        app.audio.play_menu("Menu_Open");
                         Some(FlowClick::PackInfo(i))
                     }
                     ui::resource_packs::Click::OrderUp(i) => {
                         // `CreateOffsetButton(-1)` (`:148-164`): sound 12;
                         // the dead-end gate (`:131`, SortingOrder == 0)
                         // plays the cue without moving.
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         if state.packs.packs[i].sorting_order != 0 {
                             state.packs.offset_priority(i, -1);
                             state.populate();
@@ -2341,7 +2368,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     ui::resource_packs::Click::OrderDown(i) => {
                         // `CreateOffsetButton(1)`: the bottom-end gate
                         // (`:131`, SortingOrder == count - 1).
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         if state.packs.packs[i].sorting_order != state.enabled().len() as i32 - 1 {
                             state.packs.offset_priority(i, 1);
                             state.populate();
@@ -2390,7 +2417,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 && (id - ui::workshop_publish::ROW_BASE) % 2
                                     == ui::workshop_publish::PART_ACTION
                         }) {
-                            app.audio.play("Menu_Tick");
+                            app.audio.play_menu("Menu_Tick");
                         }
                         // `PublishButtonClick_ImportResourcePackToLocalFiles`
                         // (`:125-131`): open the publish-info form over this
@@ -2440,7 +2467,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 && (id - ui::workshop_publish::ROW_BASE) % 2
                                     == ui::workshop_publish::PART_ACTION
                         }) {
-                            app.audio.play("Menu_Tick");
+                            app.audio.play_menu("Menu_Tick");
                         }
                         // `PublishButtonClick_ImportWorldToLocalFiles`
                         // (`:73-79`): open the publish-info form (silent). K9-6.
@@ -2486,7 +2513,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                         let name = entry.name.clone();
                         let parked = (**state).clone();
-                        app.audio.play("Menu_Open");
+                        app.audio.play_menu("Menu_Open");
                         app.open_keyboard_with_tail(
                             ui::keyboard::Request {
                                 label: crate::lang::text("Workshop.EnterNewNameForImportedWorld"),
@@ -2522,7 +2549,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // is live (`reports.rs`); `open_reports` parks the hub
                         // as its Back target exactly like `OpenReportsMenu`
                         // parks the live `UIState`. K9-5.
-                        app.audio.play("Menu_Open");
+                        app.audio.play_menu("Menu_Open");
                         app.issue_indicator.hide();
                         app.open_reports();
                         None
@@ -2567,7 +2594,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         Some(FlowClick::WorkshopPublishInfoPublish)
                     }
                     Some(ui::workshop_publish_info::FormClick::Preview) => {
-                        app.audio.play("Menu_Open");
+                        app.audio.play_menu("Menu_Open");
                         // `OpenFileDialogueToSelectPreviewImage` (`:680-691`)
                         // is the excluded native picker: a null result changes
                         // nothing (`:686`), so the data machine keeps its
@@ -2576,14 +2603,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         None
                     }
                     Some(ui::workshop_publish_info::FormClick::Publicity(i)) => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         state.click_publicity(
                             ui::workshop_publish_info::PUBLICITY_OPTIONS[i].0,
                         );
                         None
                     }
                     Some(ui::workshop_publish_info::FormClick::Tag(i)) => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         state.click_tag(i);
                         None
                     }
@@ -2592,7 +2619,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // `LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`)
                     // still plays on the click.
                     Some(ui::workshop_publish_info::FormClick::Disclaimer) => {
-                        app.audio.play("Menu_Tick");
+                        app.audio.play_menu("Menu_Tick");
                         None
                     }
                     None => None,
@@ -2634,7 +2661,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 // keyboard cancels on the rebindable Inventory trigger as well
                 // as the literal `Main.inputTextEscape` Escape (F3/B7).
                 if back {
-                    app.keyboard_cancel();
+                    front_keyboard_cancel(app);
                     return;
                 }
                 // The printable-text append lives ONLY in
@@ -2643,7 +2670,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 // unreachable for printable input and lacked that gate (F4).
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Backspace) => app.keyboard_backspace(),
-                    PhysicalKey::Code(KeyCode::Escape) => app.keyboard_cancel(),
+                    PhysicalKey::Code(KeyCode::Escape) => front_keyboard_cancel(app),
                     PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
                         if app.sign_editing() {
                             app.keyboard_character('\n'); // `:751-754`
@@ -2703,13 +2730,13 @@ impl FrontScreenBehaviours for FrontScreen {
             // and sets `Main.menuMode = 0` (F2).
             FrontScreen::Reports(_) => {
                 if back {
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::FrontBackToMain);
                 }
             }
             FrontScreen::WorldCreationAdvanced(_) => {
                 if back {
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     if let Some(front) = app.front.clone() {
                         app.apply_front_flow(front, FlowClick::WorldAdvancedBack);
                     }
@@ -2717,7 +2744,7 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             FrontScreen::SecretSeedsList(_) => {
                 if back {
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     if let Some(front) = app.front.clone() {
                         app.apply_front_flow(front, FlowClick::SecretSeedsBack);
                     }
@@ -2729,7 +2756,7 @@ impl FrontScreenBehaviours for FrontScreen {
             FrontScreen::CharSelect => {
                 if back {
                     // `UICharacterSelect.GoBackClick` (`:116-120`): 11 + mode 0.
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::CharBack);
                 }
             }
@@ -2737,7 +2764,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 if back {
                     // `UIWorldSelect.GoBackClick` (`:118-122`): 11 + mode
                     // 1/12 (the multiplayer split rides `apply_front_flow`).
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::WorldBack);
                 }
             }
@@ -2745,7 +2772,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 if back {
                     // `GoBack` (`UIWorldCreation.cs:670-674`): 11 + the world
                     // select (no discard confirm on this screen).
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::WorldCreateBack);
                 }
             }
@@ -2767,9 +2794,9 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                     }
                     if reset {
-                        app.audio.play("Menu_Tick"); // `:2370` sound 12
+                        app.audio.play_menu("Menu_Tick"); // `:2370` sound 12
                     } else if go_back {
-                        app.audio.play("Menu_Close"); // `GoBack`, `:1212`
+                        app.audio.play_menu("Menu_Close"); // `GoBack`, `:1212`
                         let state = match app.front.as_ref() {
                             Some(FrontScreen::CharCreation(s)) => Some(s.clone()),
                             _ => None,
@@ -2799,7 +2826,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // ApplyListChanges (the enabled-only list becomes the
                     // active one) and Main.SaveSettings, then the hub /
                     // `menuMode 0` target.
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     commit_resource_pack_selection(app);
                     app.apply_front_flow(self.clone(), FlowClick::PackSelectionBack);
                 }
@@ -2810,7 +2837,7 @@ impl FrontScreenBehaviours for FrontScreen {
             // sound 11 + `Main.menuMode = 0`, not the silent click hop (F1/B2).
             FrontScreen::ResourcePackInfo(_) => {
                 if back {
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::FrontBackToMain);
                 }
             }
@@ -2820,7 +2847,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // only when a previous state is parked (`:338`); a null
                     // target closes to mode 0 silently.
                     if state.back.is_some() {
-                        app.audio.play("Menu_Close");
+                        app.audio.play_menu("Menu_Close");
                     }
                     app.apply_front_flow(self.clone(), FlowClick::WorkshopHubBack);
                 }
@@ -2831,7 +2858,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 if back {
                     // The three lists' `HandleBackButtonUsage` (`:109-113`
                     // and twins): 11 + the parked hub.
-                    app.audio.play("Menu_Close");
+                    app.audio.play_menu("Menu_Close");
                     app.apply_front_flow(self.clone(), FlowClick::WorkshopListBack);
                 }
             }
@@ -2944,6 +2971,66 @@ fn front_keyboard_shortcut(app: &mut App, code: KeyCode) -> bool {
     false
 }
 
+/// The virtual keyboard's cancel (`UIVirtualKeyboard.Cancel`,
+/// `UIVirtualKeyboard.cs:1084-1091`): play 11, then run the session's
+/// `_cancelAction`. The card lists' `GoBackHere` (`UICharacterListItem.cs:
+/// 214-216`, `UIWorldListItem.cs:426-429`) restores the screen silently, but
+/// the workshop import list's `GoBackHere` (`UIWorkshopImportWorldListItem.cs:
+/// 117-122`) plays `SoundEngine.PlaySound(11)` a SECOND time before restoring
+/// `_ownerState` — so `KeyboardTail::WorldImport` plays two 11s.
+fn front_keyboard_cancel(app: &mut App) {
+    let world_import = matches!(
+        app.front.as_ref(),
+        Some(FrontScreen::Keyboard(session)) if session.tail == KeyboardTail::WorldImport
+    );
+    app.keyboard_cancel();
+    if world_import {
+        app.audio.play_menu("Menu_Close"); // `UIWorkshopImportWorldListItem.cs:119`
+    }
+}
+
+// The flat-table screens' element identities (`front_hit`). `UserInterface.
+// HandleClick` (`UserInterface.cs:247-255`) fires a click only when the pressed
+// element's `ContainsPoint` is true on release; one shared id per screen would
+// let a press on A released over B activate B, so every control gets its own.
+const RP_BACK_ID: u32 = 4002;
+const RP_OPEN_FOLDER_ID: u32 = 4003;
+const RP_ROW_BASE: u32 = 10000;
+const WCA_BASE: u32 = 4300;
+const WCA_OPTION_BASE: u32 = 4310;
+const WCA_SECRET_SEEDS: u32 = 4330;
+const SECRET_SEEDS_APPLY: u32 = 4400;
+const SECRET_SEEDS_ROW_BASE: u32 = 4410;
+
+/// `ui::resource_packs::Click` -> the front-element id (`front_hit`).
+fn resource_pack_click_id(click: ui::resource_packs::Click) -> Option<u32> {
+    use ui::resource_packs::Click;
+    Some(match click {
+        Click::None => return None,
+        Click::Back => RP_BACK_ID,
+        Click::OpenFolder => RP_OPEN_FOLDER_ID,
+        // One id per store row and action (`UIResourcePack`'s toggle/info/
+        // order buttons, `UIResourcePackSelectionMenu.cs:68-119`/`:176-261`).
+        Click::Enable(i) | Click::Disable(i) => RP_ROW_BASE + i as u32 * 4,
+        Click::Info(i) => RP_ROW_BASE + i as u32 * 4 + 1,
+        Click::OrderUp(i) => RP_ROW_BASE + i as u32 * 4 + 2,
+        Click::OrderDown(i) => RP_ROW_BASE + i as u32 * 4 + 3,
+    })
+}
+
+/// `ui::world_creation_advanced::Click` -> the front-element id (`front_hit`).
+fn world_creation_advanced_click_id(click: ui::world_creation_advanced::Click) -> Option<u32> {
+    use ui::world_creation_advanced::Click;
+    Some(match click {
+        Click::None => return None,
+        Click::Apply => WCA_BASE,
+        Click::Randomize => WCA_BASE + 1,
+        Click::Seed => WCA_BASE + 2,
+        Click::Option(i) => WCA_OPTION_BASE + i as u32,
+        Click::SecretSeeds => WCA_SECRET_SEEDS,
+    })
+}
+
 /// Whether the pointer sits on an attached `UIScrollbar`'s handle
 /// (`UIScrollbar.cs:113-120`'s `handleRectangle.Contains(new Point((int)mouse.X,
 /// (int)mouse.Y))`) — the hover identity `front_hit` feeds so the DrawSelf 12
@@ -3007,7 +3094,11 @@ impl App {
     }
 
     /// The secret-seeds list's wheel (`UIList.ScrollWheel` through the
-    /// attach-on-overflow scrollbar, `Recalculate` `:343-361`).
+    /// attach-on-overflow scrollbar, `Recalculate` `:343-361`). The attached
+    /// `UIScrollbar` is a sibling of `_worldList` (`:358-360`) with no
+    /// `ScrollWheel` override (`UIScrollbar.cs`): `UIElement.ScrollWheel`
+    /// (`UIElement.cs:542-551`) bubbles to `_containerPanel`, so a notch over
+    /// the bar never reaches the list — only the list's own rect scrolls.
     pub(crate) fn secret_seeds_wheel(&mut self, delta: i32) -> bool {
         if !matches!(self.front, Some(FrontScreen::SecretSeedsList(_))) {
             return false;
@@ -3027,7 +3118,9 @@ impl App {
         let panel = ui::secret_seeds_list::panel_rect(&root);
         let inner = ui::secret_seeds_list::list_container_inner(&panel);
         let content = ui::secret_seeds_list::content_height(rows);
-        if ui::secret_seeds_list::wheel_target(screen, mouse, rows) {
+        let attached = content > inner[3];
+        let list = ui::secret_seeds_list::list_rect(&inner, attached);
+        if crate::ui::in_rect(mouse, list) {
             state.scroll = ui::char_select::scroll_wheel(state.scroll, delta, inner[3], content);
         }
         true
@@ -3299,6 +3392,12 @@ impl App {
         if self.front_pack_scrollbar_press() {
             return true;
         }
+        if self.front_reports_scrollbar_press() {
+            return true;
+        }
+        if self.front_secret_seeds_scrollbar_press() {
+            return true;
+        }
         let Some((cards, header)) = self.front_list() else {
             return false;
         };
@@ -3403,6 +3502,12 @@ impl App {
         if self.front_pack_scrollbar_drag(offset) {
             return;
         }
+        if self.front_reports_scrollbar_drag(offset) {
+            return;
+        }
+        if self.front_secret_seeds_scrollbar_drag(offset) {
+            return;
+        }
         let Some((cards, header)) = self.front_list() else {
             return;
         };
@@ -3456,6 +3561,166 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-145`) for
+    /// `UIReportsPage`'s attached bar (`UIReportsPage.cs:119-124`): the bar is
+    /// appended to the log container on overflow (`Recalculate`, `:200-204`)
+    /// and is a sibling of the `UIList`; the press grabs the handle or jumps
+    /// the track, and the same press must not reach the Back panel.
+    fn front_reports_scrollbar_press(&mut self) -> bool {
+        if !matches!(self.front, Some(FrontScreen::Reports(_))) {
+            return false;
+        }
+        let (sw, sh) = self.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let mouse = self.front_pointer();
+        let container = ui::reports::container_rect(screen);
+        let panel = ui::reports::panel_rect(&container);
+        let log = ui::reports::log_rect(&panel);
+        let press = {
+            let Some(FrontScreen::Reports(state)) = self.front.as_ref() else {
+                return false;
+            };
+            let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+            let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+            if !attached {
+                None
+            } else {
+                let bar = ui::reports::scrollbar_rect(&log);
+                if !crate::ui::in_rect(mouse, bar) {
+                    None
+                } else {
+                    let handle =
+                        ui::panel::scrollbar_handle_at(bar, log[3], content, state.scroll);
+                    if crate::ui::in_rect(mouse, handle) {
+                        // `:134-135` — the grab keeps the pointer's offset in
+                        // the handle.
+                        Some((state.scroll, Some(mouse.y - handle[1])))
+                    } else {
+                        // `:137-141` — the track press centres the handle
+                        // under the pointer.
+                        Some((
+                            ui::panel::scrollbar_jump_value(
+                                bar, log[3], content, handle[3], mouse.y,
+                            ),
+                            None,
+                        ))
+                    }
+                }
+            }
+        };
+        let Some((scroll, drag)) = press else {
+            return false;
+        };
+        let Some(FrontScreen::Reports(state)) = self.front.as_mut() else {
+            return false;
+        };
+        state.scroll = scroll;
+        self.front_scroll_drag = drag;
+        true
+    }
+
+    /// The drag frame for `UIReportsPage`'s latched bar
+    /// (`UIScrollbar.DrawSelf`'s `_isDragging` arm, `UIScrollbar.cs:109-112`).
+    fn front_reports_scrollbar_drag(&mut self, offset: f32) -> bool {
+        if !matches!(self.front, Some(FrontScreen::Reports(_))) {
+            return false;
+        }
+        let (sw, sh) = self.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let mouse_y = self.front_pointer().y;
+        let container = ui::reports::container_rect(screen);
+        let panel = ui::reports::panel_rect(&container);
+        let log = ui::reports::log_rect(&panel);
+        let Some(FrontScreen::Reports(state)) = self.front.as_mut() else {
+            return false;
+        };
+        let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+        let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+        if !attached {
+            return false;
+        }
+        state.scroll = ui::panel::scrollbar_drag_value(
+            ui::reports::scrollbar_rect(&log),
+            log[3],
+            content,
+            offset,
+            mouse_y,
+        );
+        true
+    }
+
+    /// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-145`) for
+    /// `UIWorldCreationAdvancedSecretSeedsList`'s attached bar: `Recalculate`
+    /// appends it to `_containerPanel` on overflow (`:358-360`) and
+    /// `_worldList`'s `SetScrollbar` feeds it the list's view/content
+    /// (`UIList.cs:130-137`).
+    fn front_secret_seeds_scrollbar_press(&mut self) -> bool {
+        if !matches!(self.front, Some(FrontScreen::SecretSeedsList(_))) {
+            return false;
+        }
+        let (sw, sh) = self.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let mouse = self.front_pointer();
+        let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() else {
+            return false;
+        };
+        let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+            &state.draft,
+            &state.tracked,
+        )
+        .len();
+        let root = ui::secret_seeds_list::root_rect(screen);
+        let panel = ui::secret_seeds_list::panel_rect(&root);
+        let inner = ui::secret_seeds_list::list_container_inner(&panel);
+        let content = ui::secret_seeds_list::content_height(rows);
+        if content <= inner[3] {
+            return false;
+        }
+        let bar = ui::secret_seeds_list::scrollbar_rect(&inner);
+        if !crate::ui::in_rect(mouse, bar) {
+            return false;
+        }
+        let handle = ui::panel::scrollbar_handle_at(bar, inner[3], content, state.scroll);
+        if crate::ui::in_rect(mouse, handle) {
+            self.front_scroll_drag = Some(mouse.y - handle[1]);
+        } else {
+            state.scroll =
+                ui::panel::scrollbar_jump_value(bar, inner[3], content, handle[3], mouse.y);
+            self.front_scroll_drag = None;
+        }
+        true
+    }
+
+    /// The drag frame for the secret-seeds list's latched bar
+    /// (`UIScrollbar.DrawSelf`'s `_isDragging` arm, `UIScrollbar.cs:109-112`).
+    fn front_secret_seeds_scrollbar_drag(&mut self, offset: f32) -> bool {
+        if !matches!(self.front, Some(FrontScreen::SecretSeedsList(_))) {
+            return false;
+        }
+        let (sw, sh) = self.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let mouse_y = self.front_pointer().y;
+        let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() else {
+            return false;
+        };
+        let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+            &state.draft,
+            &state.tracked,
+        )
+        .len();
+        let root = ui::secret_seeds_list::root_rect(screen);
+        let panel = ui::secret_seeds_list::panel_rect(&root);
+        let inner = ui::secret_seeds_list::list_container_inner(&panel);
+        let content = ui::secret_seeds_list::content_height(rows);
+        if content <= inner[3] {
+            return false;
+        }
+        let bar = ui::secret_seeds_list::scrollbar_rect(&inner);
+        state.scroll =
+            ui::panel::scrollbar_drag_value(bar, inner[3], content, offset, mouse_y);
+        true
     }
 
     /// `UIList.ScrollWheel` for the workshop list screens' single list
@@ -3900,7 +4165,7 @@ impl App {
                     divider_h,
                     mouse,
                 );
-                (!matches!(click, ui::resource_packs::Click::None)).then_some(4002)
+                resource_pack_click_id(click)
             }
             FrontScreen::WorldCreationAdvanced(draft) => {
                 let click = ui::world_creation_advanced::click_at(
@@ -3908,7 +4173,7 @@ impl App {
                     screen,
                     self.front_pointer(),
                 );
-                (!matches!(click, ui::world_creation_advanced::Click::None)).then_some(4003)
+                world_creation_advanced_click_id(click)
             }
             FrontScreen::SecretSeedsList(state) => {
                 // The same tracker-merged row set the draw and the click use
@@ -3921,16 +4186,34 @@ impl App {
                 let root = ui::secret_seeds_list::root_rect(screen);
                 let panel = ui::secret_seeds_list::panel_rect(&root);
                 let inner = ui::secret_seeds_list::list_container_inner(&panel);
-                let attached =
-                    ui::secret_seeds_list::content_height(rows.len()) > inner[3];
+                let content = ui::secret_seeds_list::content_height(rows.len());
+                let attached = content > inner[3];
+                let mouse = self.front_pointer();
+                // The attached bar is a `_containerPanel` sibling appended
+                // after `_worldList` (`Recalculate`, `:358-360`); its handle
+                // owns the hover identity (`UIScrollbar.cs:113-120`, B2).
+                if attached {
+                    let bar = ui::secret_seeds_list::scrollbar_rect(&inner);
+                    let handle =
+                        ui::panel::scrollbar_handle_at(bar, inner[3], content, state.scroll);
+                    if crate::ui::in_rect(mouse, handle) {
+                        return Some(ui::select_hit::SCROLLBAR);
+                    }
+                }
                 let click = ui::secret_seeds_list::click_at(
                     screen,
-                    self.front_pointer(),
+                    mouse,
                     rows.len(),
                     state.scroll,
                     attached,
                 );
-                (!matches!(click, ui::secret_seeds_list::Click::None)).then_some(4004)
+                match click {
+                    ui::secret_seeds_list::Click::Row(i) => {
+                        Some(SECRET_SEEDS_ROW_BASE + i as u32)
+                    }
+                    ui::secret_seeds_list::Click::Apply => Some(SECRET_SEEDS_APPLY),
+                    ui::secret_seeds_list::Click::None => None,
+                }
             }
             _ => None,
         }
@@ -4016,6 +4299,17 @@ impl App {
                         let overlay_base =
                             ui::select_hit::CARD_BASE + cards as u32 * ui::select_hit::PARTS;
                         if cards > 0 && hit >= overlay_base && hit < overlay_base + cards as u32 {
+                            return false;
+                        }
+                        // The played/newly status icons (`UIWorldListItem.cs:173-200`)
+                        // are plain `UIImage`s whose handlers only swap the hover
+                        // label (`HasPlayedMouseOver`/`NewlyGeneratedMouseOver`,
+                        // `:311-319`): no sound on the enter edge.
+                        let status_base = ui::world_select::played_icon_id(0, cards);
+                        if cards > 0
+                            && hit >= status_base
+                            && hit < status_base + cards as u32 * 2
+                        {
                             return false;
                         }
                     }
@@ -5128,7 +5422,7 @@ pub(crate) mod front_flow_tests {
             let hit = app.front_hit();
             if hit != app.front_hover_hit {
                 if hit.is_some() {
-                    app.audio.play("Menu_Tick");
+                    app.audio.play_menu("Menu_Tick");
                 }
                 app.front_hover_hit = hit;
             }
@@ -5309,7 +5603,7 @@ pub(crate) mod front_flow_tests {
         let before = app.audio.played_count();
         if hit != app.front_hover_hit {
             if hit.is_some_and(|h| app.front_hit_sounds(h)) {
-                app.audio.play("Menu_Tick");
+                app.audio.play_menu("Menu_Tick");
             }
             app.front_hover_hit = hit;
         }
@@ -8109,18 +8403,29 @@ pub(crate) mod front_flow_tests {
             panic!("the creator stays live");
         };
         assert_eq!(state.draft.difficulty, 2, "the Hardcore row");
-        // The Clothing menu: a cloth-style button maps through
-        // `_validClothStyles` and auto-assigns the hair (`:630-637`).
-        click_creation(&mut app, l.cloth_buttons[0]);
+        // `Click_ClothStyles` (`UICharacterCreation.cs:1277-1284`) appends
+        // `_clothStylesContainer` only when the Clothing category is selected;
+        // while CharInfo is live the cloth buttons are not in the element tree.
+        click_creation(&mut app, l.categories[1]);
         let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
             panic!("the creator stays live");
         };
-        assert_eq!(state.draft.skin_variant, 0);
+        assert_eq!(state.category, 1, "the Clothing category");
+        // `_validClothStyles[5] == 9` (`:58`); `Click_CharClothStyle`
+        // (`:1304-1318`) writes `_player.skinVariant = clothStyleId`, and the
+        // untouched hair takes the `_defaultHairstylesForClothStyle` entry
+        // `{ 9, 68 }` (`:60-72`, `TryAutoAssigningHair` `:630-636`).
+        click_creation(&mut app, l.cloth_buttons[5]);
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
+        assert_eq!(state.draft.skin_variant, 9);
         assert_eq!(
             state.draft.hair,
-            ui::char_creation::default_hairstyle_for_cloth_style(0).unwrap_or_default(),
+            ui::char_creation::default_hairstyle_for_cloth_style(9).unwrap_or_default(),
             "the untouched hair auto-assigns"
         );
+        assert_eq!(state.draft.hair, 68);
         // Category 4 (Eye) switches the picker (`Click_ColorPicker`).
         click_creation(&mut app, l.categories[4]);
         let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
@@ -8427,13 +8732,20 @@ pub(crate) mod front_flow_tests {
     }
 
     #[test]
-    fn host_and_play_world_play_parks_the_password_before_any_load() {
-        // `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:368-375`): with
-        // `menuMultiplayer`/`menuServer` set the world Play only sets the
-        // active data + `menuMode = 30`; it does NOT call `WorldGen.playWorld`.
-        // The load is `Main.HostAndPlay` (`Main.cs:51972-52018`) — after the
-        // password submit. Strict order: character -> world -> password ->
-        // load/enter.
+    fn host_and_play_world_play_parks_the_password_page_accepted_deviation() {
+        // Accepted deviation (a13-042). Vanilla `UIWorldListItem.PlayGame`
+        // (`UIWorldListItem.cs:369-372`) calls `Main.OpenMPHost()`
+        // (`Main.cs:53767-53773`: `menuMode = 888`, clears
+        // `Netplay.ServerPassword`, `MenuUI.SetState(_multiplayerHost)` =
+        // `UIMultiplayerHostOptions`). That screen's `HostClick` calls
+        // `Main.HostAndPlay()` directly (`UIMultiplayerHostOptions.cs:511-514`)
+        // and its password row opens the optional `UIVirtualKeyboard`
+        // (`Click_Password`, `:548-554`). The port does not model
+        // `UIMultiplayerHostOptions`; `WorldPlay` opens the legacy
+        // `menuMode = 30` HostPassword page as the host-options stand-in (one
+        // optional password field whose Accept runs `HostAndPlay`). The pin
+        // below documents the substituted flow: the selection page loads
+        // nothing, the world parks on `host_world`, and the password page opens.
         let path = std::path::PathBuf::from("host-world.trwld");
         let world = ui::save_list::WorldEntry {
             name: "Host World".into(),
@@ -8450,26 +8762,26 @@ pub(crate) mod front_flow_tests {
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldPlay(0));
         assert!(
             app.play_world.is_none(),
-            "the selection page must not load the world before the password (`:368-375` has no playWorld)"
+            "accepted deviation: the HostPassword stand-in must not load the world before its submit"
         );
         assert_eq!(
             app.host_world.as_deref(),
             Some(path.as_path()),
-            "the selected world waits for the password submit"
+            "the selected world waits for the HostPassword stand-in's submit"
         );
-        assert!(app.host_pending, "the password stage is live");
+        assert!(app.host_pending, "the HostPassword stand-in is pending");
         assert!(
             app.front.is_none(),
-            "the world select closes onto the password page"
+            "the world select closes onto the HostPassword stand-in"
         );
         assert_eq!(
             app.menu.as_ref().map(|m| m.page),
             Some(menu::Page::HostPassword),
-            "`menuMode = 30` (`UIWorldListItem.cs:372`)"
+            "accepted deviation: menuMode 30 HostPassword stands in for UIMultiplayerHostOptions (vanilla OpenMPHost, Main.cs:53767-53773)"
         );
 
         // A plain single-player Play keeps the immediate launch arm
-        // (`:376-381`): `WorldGen.playWorld()`, no password page, no park.
+        // (`:374-375`): `WorldGen.playWorld()`, no password page, no park.
         let world = ui::save_list::WorldEntry {
             name: "Solo".into(),
             difficulty: 0,
@@ -9391,5 +9703,220 @@ pub(crate) mod front_flow_tests {
             !key.contains("event.text"),
             "the dead text append must not ride front.key"
         );
+    }
+
+    /// a13-112 - the `UIWorldGenDebug` state is a replacement screen
+    /// (`UIWorldLoad.cs:50-53`, `UIWorldGenDebug.cs:847-852`), not the
+    /// `UIWorldLoad` overlay: its progress bar/message are the ctor's own
+    /// (`:878-896`: bar `Top = 20`, header default `Top = 0`, message
+    /// `Message`/`UI.Canceling`) without the loading screen's secret-seed
+    /// message overrides.
+    #[test]
+    fn worldgen_debug_progress_state_is_the_debug_screens_own_bar() {
+        let mut state = ui::world_load::WorldLoadState::new();
+        state.bar_top = 320.0;
+        state.message_top = 250.0;
+        state.queued_abort = true;
+        state.evil_crimson = true;
+        state.flags.not_the_bees = true;
+        state.flags.get_good_world_gen = true;
+        state.flags.tenth_anniversary_world_gen = true;
+        state.flags.zenith_world = true;
+        let dbg = worldgen_debug_progress_state(&state);
+        assert_eq!(dbg.bar_top, 20.0, "`Top = FromPixels(20f)` (`:882`)");
+        assert_eq!(dbg.message_top, 0.0, "UIHeader default Top (`:886-892`)");
+        assert!(dbg.queued_abort, "UI.Canceling arm (`:897-900`)");
+        assert!(dbg.evil_crimson, "bar colour input");
+        assert!(dbg.progress.is_none(), "progress mirror");
+        assert!(dbg.flags.tenth_anniversary_world_gen && dbg.flags.zenith_world);
+        assert!(
+            !dbg.flags.not_the_bees && !dbg.flags.get_good_world_gen,
+            "the secret-seed message overrides belong to UIWorldLoad only"
+        );
+    }
+
+    /// a13-134 (flow.rs half) - the played/newly status icons are hit-testable
+    /// `UIImage`s with label-only hover handlers (`UIWorldListItem.cs:173-200`,
+    /// `:311-319`), so their hover edge is silent (no `FadedMouseOver` 12).
+    #[test]
+    fn world_select_status_icon_hover_ids_are_silent() {
+        let worlds: Vec<_> = (0..6).map(|_| world_entry("W")).collect();
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], worlds);
+        let cards = app.worlds.len();
+        assert_eq!(cards, 6);
+        // For six cards the status block starts at 39; the old generic
+        // `part != PART_BODY` rule read 39 -> PART_PLAY and ticked.
+        let played = ui::world_select::played_icon_id(0, cards);
+        let newly = ui::world_select::newly_generated_id(0, cards);
+        assert_eq!(played, 39);
+        assert!(!app.front_hit_sounds(played));
+        assert!(!app.front_hit_sounds(newly));
+        for i in 0..cards {
+            assert!(!app.front_hit_sounds(ui::world_select::played_icon_id(i, cards)));
+            assert!(!app.front_hit_sounds(ui::world_select::newly_generated_id(i, cards)));
+        }
+        // The real card buttons still sound.
+        assert!(app.front_hit_sounds(ui::select_hit::card_part(0, ui::select_hit::PART_PLAY)));
+    }
+
+    /// a13-131 - `UIReportsPage`'s attached bar handles `UIScrollbar.LeftMouseDown`
+    /// (`UIScrollbar.cs:126-145`): a track press jumps the view, a handle grab
+    /// latches `_isDragging` and the drag frame follows the pointer (`:109-112`).
+    #[test]
+    fn reports_scrollbar_track_and_handle_presses_scroll_the_log() {
+        let reports: Vec<ui::reports::Report> = (0..12)
+            .map(|i| ui::reports::Report::new(format!("report {i}")))
+            .collect();
+        let state = ReportsState {
+            reports,
+            scroll: 0.0,
+            back_front: None,
+            back_page: None,
+            back_faded: false,
+        };
+        let mut app = flow_app(Some(FrontScreen::Reports(Box::new(state))), vec![], vec![]);
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let container = ui::reports::container_rect(screen);
+        let panel = ui::reports::panel_rect(&container);
+        let log = ui::reports::log_rect(&panel);
+        let (attached, content) = {
+            let Some(FrontScreen::Reports(state)) = app.front.as_ref() else {
+                panic!("the reports page stays live");
+            };
+            let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+            ui::reports::log_content(&log, &rows, &app.lookups)
+        };
+        assert!(attached, "twelve rows overflow the log; the bar attaches");
+        let bar = ui::reports::scrollbar_rect(&log);
+        let handle = ui::panel::scrollbar_handle_at(bar, log[3], content, 0.0);
+        // Track press below the handle: `:137-141` centres the handle there.
+        app.mouse_pos = Vec2::new(bar[0] + 10.0, bar[1] + log[3] - 4.0);
+        assert!(!crate::ui::in_rect(app.mouse_pos, handle), "off the handle");
+        assert!(app.front_scrollbar_press(), "the bar takes the press");
+        assert!(app.front_scroll_drag.is_none(), "a track press does not drag");
+        let Some(FrontScreen::Reports(state)) = app.front.as_ref() else {
+            panic!("the reports page stays live");
+        };
+        assert!(state.scroll > 0.0, "the track jump moved the view");
+        // Handle grab: `:134-135` latches the offset, `:109-112` drags.
+        if let Some(FrontScreen::Reports(state)) = app.front.as_mut() {
+            state.scroll = 0.0;
+        }
+        let handle = ui::panel::scrollbar_handle_at(bar, log[3], content, 0.0);
+        app.mouse_pos = centre(handle);
+        assert!(app.front_scrollbar_press(), "the handle takes the press");
+        assert!(app.front_scroll_drag.is_some(), "the grab latches the drag");
+        app.mouse_pos.y += 30.0;
+        app.front_scrollbar_drag();
+        let Some(FrontScreen::Reports(state)) = app.front.as_ref() else {
+            panic!("the reports page stays live");
+        };
+        assert!(state.scroll > 0.0, "the drag moved the view");
+    }
+
+    /// a13-132 - the flat-table screens (resource packs, Advanced tab, secret
+    /// seeds list) give every control its own element id so a press on A
+    /// released over B is cancelled (`UserInterface.cs:247-255`), and the
+    /// secret-seeds handle owns the scrollbar id.
+    #[test]
+    fn flat_front_screens_use_distinct_element_ids() {
+        let (sw, sh) = (1280.0, 720.0);
+        let screen = Vec2::new(sw, sh);
+        // WorldCreationAdvanced: option cells + Apply have distinct ids.
+        let mut app = flow_app(
+            Some(FrontScreen::WorldCreationAdvanced(
+                ui::world_creation::NewWorldDraft::new(0, 0),
+            )),
+            vec![],
+            vec![],
+        );
+        let root = ui::world_creation_advanced::root_rect(screen);
+        let info = ui::world_creation_advanced::info_rect(
+            &ui::world_creation_advanced::panel_rect(&root),
+        );
+        let list = ui::world_creation_advanced::list_rect(&info);
+        app.mouse_pos = centre(ui::world_creation_advanced::option_rect(&list, 0));
+        assert_eq!(app.front_hit(), Some(WCA_OPTION_BASE));
+        app.mouse_pos = centre(ui::world_creation_advanced::option_rect(&list, 1));
+        assert_eq!(app.front_hit(), Some(WCA_OPTION_BASE + 1));
+        app.mouse_pos = centre(ui::world_creation_advanced::apply_rect(&root));
+        assert_eq!(app.front_hit(), Some(WCA_BASE));
+        // SecretSeedsList: Apply vs the first row.
+        let mut draft = ui::world_creation::NewWorldDraft::new(0, 0);
+        draft.add_seed_from_seedmenu("pumpkinseason");
+        let mut app = flow_app(
+            Some(FrontScreen::SecretSeedsList(Box::new(SecretSeedsState {
+                draft,
+                scroll: 0.0,
+                tracked: Vec::new(),
+            }))),
+            vec![],
+            vec![],
+        );
+        let root = ui::secret_seeds_list::root_rect(screen);
+        app.mouse_pos = centre(ui::secret_seeds_list::apply_rect(&root));
+        assert_eq!(app.front_hit(), Some(SECRET_SEEDS_APPLY));
+        let panel = ui::secret_seeds_list::panel_rect(&root);
+        let inner = ui::secret_seeds_list::list_container_inner(&panel);
+        let list = ui::secret_seeds_list::list_rect(&inner, false);
+        app.mouse_pos = centre(ui::secret_seeds_list::row_rect(&list, 0));
+        assert_eq!(app.front_hit(), Some(SECRET_SEEDS_ROW_BASE));
+        // ResourcePackSelection: Back vs Open Folder.
+        let mut app = flow_app(
+            Some(FrontScreen::ResourcePackSelection(Box::new(
+                ui::resource_packs::PackSelectionState::new(),
+            ))),
+            vec![],
+            vec![],
+        );
+        let l = ui::resource_packs::layout(screen, 0.0);
+        app.mouse_pos = centre(l.back);
+        assert_eq!(app.front_hit(), Some(RP_BACK_ID));
+        app.mouse_pos = centre(l.open_folder);
+        assert_eq!(app.front_hit(), Some(RP_OPEN_FOLDER_ID));
+    }
+
+    /// a13-141 - `UIWorkshopImportWorldListItem.GoBackHere` plays 11 a second
+    /// time after `UIVirtualKeyboard.Cancel`'s own 11
+    /// (`UIVirtualKeyboard.cs:1084-1091`, `UIWorkshopImportWorldListItem.cs:
+    /// 117-122`).
+    #[test]
+    fn world_import_keyboard_cancel_plays_both_menu_closes() {
+        let request = ui::keyboard::Request {
+            label: "Workshop.EnterNewNameForImportedWorld".into(),
+            initial: "World".into(),
+            allow_empty: true,
+            max_length: 27,
+            context: ui::keyboard::Context::Text,
+        };
+        let state = ui::keyboard::KeyboardState::new(&request);
+        let mut app = flow_app(
+            Some(FrontScreen::Keyboard(Box::new(KeyboardSession {
+                request,
+                state,
+                back: Some(FrontScreen::WorkshopImportWorlds(Box::new(
+                    ui::workshop_publish::ImportWorldsState::default(),
+                ))),
+                tail: KeyboardTail::WorldImport,
+                rename_index: None,
+            }))),
+            vec![],
+            vec![],
+        );
+        let (sw, sh) = app.screen_size();
+        let l = ui::keyboard::layout(Vec2::new(sw, sh), false, ui::keyboard::Context::Text);
+        app.mouse_pos = centre(l.cancel);
+        let before = app.audio.played_count();
+        app.handle_front_click();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "Cancel's 11 + GoBackHere's 11"
+        );
+        assert!(matches!(
+            app.front,
+            Some(FrontScreen::WorkshopImportWorlds(_))
+        ));
     }
 }
