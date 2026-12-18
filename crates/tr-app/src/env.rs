@@ -19,7 +19,8 @@
 //! set/remove their flags between cases: [`sundial_pin`]/[`moondial_pin`]
 //! (`set_var`/`remove_var` in `app/mod.rs`'s DW-1.6 pair, serialized by its
 //! `ENV_LOCK`), [`light_mode`] (`app/settings_ui.rs`), [`shot_set`] (a flow
-//! test's late `TR_SHOT` pin, `app/flow.rs`), and the parser-backed
+//! test's late `TR_SHOT` pin, `app/flow.rs`; [`deterministic_pointer_park`]
+//! derives from it and stays live too), and the parser-backed
 //! [`place_ops`]/[`dev_place_list`]/[`toggle_ops`]/[`tile_ops`] (`with_pin`
 //! in `app/mod.rs`) each re-read the environment on every call — a `OnceLock`
 //! on any of them would make the second test observe the first one's value.
@@ -1255,9 +1256,12 @@ pub(crate) fn mouse_pin() -> Option<Vec2> {
 /// runs of the same command produce SHA256-equal screenshots no matter where
 /// the desktop mouse happens to be. The pointer is harness input, not scene
 /// content; an explicit `TR_MOUSE` still wins (the cursor/tooltip shots).
+/// **Live read** (c0631 / a13-194): `shot_set` is live so a flow test's late
+/// `TR_SHOT` pin is seen; caching the derived bool latched the first
+/// `App::new`'s `false` and left a later pinned run with `mouse_pos =
+/// Vec2::ZERO` instead of the (-64, -64) park.
 pub(crate) fn deterministic_pointer_park() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| shot_set() && mouse_pin().is_none())
+    shot_set() && mouse_pin().is_none()
 }
 
 /// `TR_SHOT` is set — a capture is pending, so the front-end flow skips the
@@ -1276,8 +1280,8 @@ pin_bool! {
     "TR_BOSS"
 }
 
-/// `TR_BOSS=<boss>`: the boss fixture name (`golem`, `deerclops[,ai0]`, else
-/// the King Slime stand-in).
+/// `TR_BOSS=<boss>`: the boss fixture name (`golem`, `deerclops[,ai0]`,
+/// `prime`, else the King Slime stand-in).
 pub(crate) fn boss_mode() -> String {
     static V: OnceLock<String> = OnceLock::new();
     V.get_or_init(|| std::env::var("TR_BOSS").unwrap_or_default())
@@ -1424,5 +1428,33 @@ mod tests {
         assert_eq!(parse_day_override("abc"), None);
         assert_eq!(parse_day_override("NaN"), None);
         assert!(parse_day_override("0.5").is_some());
+    }
+
+    #[test]
+    fn c0631_deterministic_pointer_park_reads_tr_shot_live() {
+        // c0631 / a13-194: `deterministic_pointer_park` latched the first
+        // `shot_set()` answer in a `OnceLock<bool>`, while `shot_set` is a
+        // live read for a flow test's late `TR_SHOT` pin (a19-env-2-3). An
+        // `App::new` built before that pin then kept `mouse_pos = Vec2::ZERO`
+        // instead of (-64, -64) and `app/loop.rs` accepted real CursorMoved.
+        let _env = crate::app::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = std::env::var_os("TR_SHOT");
+        // Edition 2024: env mutation is `unsafe` (a parallel reader could
+        // observe a half-update); the ENV_LOCK above is that serialization.
+        unsafe { std::env::remove_var("TR_SHOT") };
+        let unset = deterministic_pointer_park();
+        unsafe { std::env::set_var("TR_SHOT", "1") };
+        let pinned = deterministic_pointer_park();
+        match previous {
+            Some(v) => unsafe { std::env::set_var("TR_SHOT", v) },
+            None => unsafe { std::env::remove_var("TR_SHOT") },
+        }
+
+        assert!(!unset, "no TR_SHOT: the pointer is never parked");
+        assert_eq!(
+            pinned,
+            mouse_pin().is_none(),
+            "a late TR_SHOT pin parks the pointer iff TR_MOUSE is unset"
+        );
     }
 }
