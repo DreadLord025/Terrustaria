@@ -5,10 +5,12 @@
 //! The screen's nested element halves landed in the census lane
 //! (`ui/worldgen_debug_elements.rs` — `PassState`, the colour machine, the
 //! title/description builders, the icon factories; `ui/worldgen_pass_icons.rs`
-//! — the 108-row `passIcons` table + `get_step_icon`). This is the DRIVER the
-//! 4-point contract (research/126 §5) parked: it feeds `PassState` per executed
-//! step from the live generation job, looks the icon up through
-//! `pipeline::pass_name_id` → `get_step_icon`, and paints the pass list.
+//! - the 108-row `passIcons` table + `get_pass_icon`). This is the DRIVER the
+//! 4-point contract (research/126 §5) parked: it feeds `PassState` per
+//! registered vanilla pass (`Controller.Passes`, `UIWorldGenDebug.cs:1055-1065`)
+//! from the live generation job, names the rows with the canonical
+//! `GenPassNameID` strings (`pass.Name`, `:458`), looks the icon up through
+//! `get_pass_icon`, and paints the pass list.
 //!
 //! Scope (the d85 dev-screens co-lane owns the full `UIWorldGenDebug` screen):
 //! the port lands the driver as an OVERLAY over `FrontScreen::WorldLoad`, not
@@ -113,94 +115,151 @@ pub(crate) fn content_height(rows: usize) -> f32 {
     rows as f32 * ROW_HEIGHT
 }
 
-/// Rows in `0..=index` that append no `GenPassResult` and so never bump
-/// `completed_steps` (`end_step`): a special-seed-disabled row
-/// (`pass_disabled_by_special_seeds`, evaluated with the job's REAL
-/// `MicroSeedFlags`/`SeedFlags`) and the two conditional registrations
-/// (`pass_registration_gate_closed_for`'s dither snake, `WorldGen.cs:14823-14826`,
-/// and `jungle_registration_gate_closed`, `:12464-12467` — a classic world never
-/// registers the snake, a skyblock world neither). Counting through the row
-/// itself keeps its own marker correct (a01-s16-3).
-fn skipped_through(steps: &[ExecutedStep], index: usize, feed: &DebugFeed) -> usize {
-    let end = (index + 1).min(steps.len());
-    steps[..end]
+/// One `GenPassList` row — `UIWorldGenDebug.cs:1055-1065` walks
+/// `Controller.Passes`, so each row is one REGISTERED vanilla pass named by
+/// its canonical `GenPassNameID` string (`GenPass.Name` / `Step::vanilla`,
+/// `UIWorldGenDebug.cs:458`). The port's executed pipeline splits some
+/// vanilla passes across several steps (Terrain ×2, Shell Piles ×2,
+/// Micro Biomes ×6) and carries port-only steps (`vanilla == ""`): the split
+/// steps collapse into their one pass row and the port-only steps draw no
+/// row. Registration-gated passes (`WorldGen.cs:14823-14826`,
+/// `:12464-12467`, `:11543-11550`) exist only when registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PassRow {
+    /// The canonical `GenPassNameID` name (`Step::vanilla`, `pass.Name`).
+    pub name: &'static str,
+    /// First executed step running this pass.
+    pub first_step: usize,
+    /// Last executed step running this pass.
+    pub last_step: usize,
+    /// `GenPass.Enabled` — false when the special-seed table disabled it.
+    pub enabled: bool,
+}
+
+/// Whether `pass` is registered into `Controller.Passes` for this world
+/// (`WorldGen.AddPasses`, `WorldGen.cs:11536-22689`): the conditional sites
+/// are the skyblock slot (`:11543-11550`), the classic Jungle
+/// (`:12464-12467`) and the dual-dungeons dither snake (`:14823-14826`).
+fn pass_registered(step: &ExecutedStep, feed: &DebugFeed) -> bool {
+    if step.vanilla.is_empty() {
+        return false;
+    }
+    if tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
+        step.vanilla,
+        feed.micro_flags,
+        feed.classic_flags,
+    ) {
+        return false;
+    }
+    if tr_core::worldgen::pipeline::jungle_registration_gate_closed(
+        step.vanilla,
+        feed.classic_flags,
+    ) {
+        return false;
+    }
+    if step.vanilla == "Skyblock"
+        && !feed
+            .classic_flags
+            .contains(tr_core::seeds::SeedFlags::SKYBLOCK)
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether the pipeline actually applies this executed step (`apply_step`,
+/// `pipeline.rs:7936-7958`): port-only steps always run; a registered pass
+/// step is skipped (no `begin_step`/`end_step` hook, no `GenPassResult`
+/// count) when the special-seed table disabled the pass or a registration
+/// gate closed it.
+fn step_applies(step: &ExecutedStep, feed: &DebugFeed) -> bool {
+    !tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
+        step.vanilla,
+        feed.micro_flags,
+        feed.classic_flags,
+    ) && !tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
+        step.vanilla,
+        feed.micro_flags,
+        feed.classic_flags,
+    ) && !tr_core::worldgen::pipeline::jungle_registration_gate_closed(
+        step.vanilla,
+        feed.classic_flags,
+    )
+}
+
+/// The `Controller.Passes` rows derived from the executed pipeline: one per
+/// registered vanilla pass, in execution order, collapsing the split steps
+/// and hiding the port-only ones. C#'s list is built once from
+/// `Controller.Passes` (`UIWorldGenDebug.cs:1055-1065`).
+pub(crate) fn pass_rows(feed: &DebugFeed) -> Vec<PassRow> {
+    let mut rows: Vec<PassRow> = Vec::new();
+    for (idx, step) in feed.steps.iter().enumerate() {
+        if !pass_registered(step, feed) {
+            continue;
+        }
+        if let Some(row) = rows.iter_mut().find(|r| r.name == step.vanilla) {
+            row.last_step = idx;
+        } else {
+            rows.push(PassRow {
+                name: step.vanilla,
+                first_step: idx,
+                last_step: idx,
+                enabled: !tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
+                    step.vanilla,
+                    feed.micro_flags,
+                    feed.classic_flags,
+                ),
+            });
+        }
+    }
+    rows
+}
+
+/// Applied executed steps through `index` inclusive (the `completed_steps`
+/// basis: `end_step` bumps only for applied steps, while C#'s
+/// `GenPassResults.Count` counts one result per registered pass including a
+/// disabled pass's `Skipped` result, `WorldGenerator.cs:488-509`).
+fn applied_through(feed: &DebugFeed, index: usize) -> usize {
+    let end = (index + 1).min(feed.steps.len());
+    feed.steps[..end]
         .iter()
-        .filter(|s| {
-            !s.enabled
-                || tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
-                    s.vanilla,
-                    feed.micro_flags,
-                    feed.classic_flags,
-                )
-                || tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
-                    s.vanilla,
-                    feed.micro_flags,
-                    feed.classic_flags,
-                )
-                || tr_core::worldgen::pipeline::jungle_registration_gate_closed(
-                    s.vanilla,
-                    feed.classic_flags,
-                )
-        })
+        .filter(|s| step_applies(s, feed))
         .count()
 }
 
-/// `GenPassElement`'s state for one executed step (`UIWorldGenDebug.cs:239-271`):
-/// `IsRunning` = `Controller.CurrentPass == Pass` (`:241`), `HasCompleted` =
-/// `GenPassResults.Count > Index` (`:243`), `Skipped` = the result's flag
-/// (`:245-255`). `IsHighlighted`/`CurrentTargetPass` are the controller's
-/// alt-click highlight / pause target — both off in the read-only driver (no
-/// controller actions, d86 scope).
+/// `GenPassElement`'s state for one `Controller.Passes` row
+/// (`UIWorldGenDebug.cs:239-271`): `IsRunning` = `Controller.CurrentPass ==
+/// Pass` (`:241`, the port's current executed step mapped through
+/// `pass_name_id`), `HasCompleted` = `GenPassResults.Count > Index` (`:243`),
+/// `Skipped` = the result's flag (`:245-255`), `Enabled` = `GenPass.Enabled`.
 ///
-/// Skipped-row alignment: the C# `HasCompleted` compares the result count to the
-/// pass's registered-list `Index`. Two kinds of row append NO `GenPassResult` and
-/// so never bump `completed_steps` (the `end_step` count): a
-/// special-seed-disabled pass (`DisablePassesForSpecialSeeds`, which the C#
-/// appends as `Skipped=true` WITHOUT the `Start`/`End` bookends,
-/// `WorldGenerator.cs:488-495`) and the conditionally-registered `Dual Dungeons
-/// Dither Snake` (`pass_registration_gate_closed`, `WorldGen.cs:14823-14826` — a
-/// CLASSIC world never `AddGenerationPass`es it). Comparing `completed_steps` to
-/// the raw row index lags the marker one row after every such step, so
-/// `skipped_through` adds those rows back and the classic world's dither-snake
-/// gap no longer shifts every later row.
-///
-/// `Skipped` (`:245-255`) reads the completed row's result flag: `RunPass`
-/// returns `{Skipped=true}` for every `!pass.Enabled` (`WorldGenerator.cs:488-497`),
-/// so a row whose pass the special-seed table disabled draws `Skipped`/DarkGreen
-/// once the run reaches it (before that it stays `Disabled`, matching the C#
-/// `if (HasCompleted)` guard).
-///
-/// Residual (dual-dungeons worlds): the feed does not carry the registration
-/// gate, so the dither snake is treated as unregistered on every world. On a
-/// DUAL_DUNGEONS world the pass IS registered and does increment
-/// `completed_steps`, so the boundary around that one row can read completed one
-/// step early.
-pub(crate) fn pass_state(
-    step: &ExecutedStep,
-    index: usize,
-    feed: &DebugFeed,
-    search: &str,
-) -> PassState {
-    // `HasCompleted` (`:243`): the aligned result count past this row.
-    let completed = feed.completed_steps + skipped_through(&feed.steps, index, feed) > index;
+/// Completion: a disabled pass returns a `Skipped` result without
+/// `begin_step`/`end_step` in the port (`pipeline.rs:7946-7949`), so its row
+/// completes once the applied steps ahead of it have completed; an enabled
+/// split pass completes when its last executed step completed. `IsHighlighted`
+/// / `CurrentTargetPass` are the controller's alt-click highlight / pause
+/// target — both off in the read-only driver (d86 scope).
+pub(crate) fn pass_state(row: &PassRow, feed: &DebugFeed, search: &str) -> PassState {
+    let probe = if row.enabled { row.last_step } else { row.first_step };
+    let completed = applied_through(feed, probe) <= feed.completed_steps;
+    let running =
+        tr_core::worldgen::pipeline::pass_name_id(&feed.current_step) == Some(row.name);
     PassState {
-        running: !feed.current_step.is_empty() && feed.current_step == step.name,
+        running,
         completed,
-        // `Skipped` (`:245-255`): the result's flag, false before completion.
-        skipped: !step.enabled && completed,
-        enabled: step.enabled,
+        skipped: !row.enabled && completed,
+        enabled: row.enabled,
         highlighted: false,
         is_target: false,
-        matches_search: elements::matches_search(step.name, search),
+        matches_search: elements::matches_search(row.name, search),
     }
 }
 
 /// The pass row's icon spec — `GetPassIcon` (`UIWorldGenDebug.cs:414-425`)
-/// through the executed-step name mapping (`pipeline::pass_name_id` →
-/// `get_step_icon`, the W4-f23 deviation fix). A port-only step (no vanilla
-/// pass) takes the bestiary-64 fallback.
-pub(crate) fn step_icon(step: &ExecutedStep) -> IconSpec {
-    worldgen_pass_icons::get_step_icon(step.name)
+/// keyed on the canonical `GenPass.Name` (`GenPassNameID` string); an
+/// unmapped name takes the bestiary-64 fallback.
+pub(crate) fn pass_icon(pass_name: &str) -> IconSpec {
+    worldgen_pass_icons::get_pass_icon(pass_name)
 }
 
 /// The icon's draw rect inside a row — `AddIcon` (`UIWorldGenDebug.cs:427-439`):
@@ -228,11 +287,24 @@ pub(crate) fn icon_rect(spec: IconSpec, tex_size: [i32; 2]) -> [f32; 4] {
     ]
 }
 
+/// `UIPanel`'s default colours (`UIPanel.cs:18-20`): `BorderColor =
+/// Color.Black`, `BackgroundColor = new Color(63, 82, 151) * 0.7f` (XNA
+/// `Color * float` truncates every channel, alpha included). The scroll panel
+/// (`UIWorldGenDebug.cs:1012-1024`) leaves both at the defaults — no
+/// `ShiftBlueToCyanTheme` and no crafting-panel border tint.
+pub(crate) fn default_panel_colors() -> ([f32; 4], [f32; 4]) {
+    (
+        color::tint(color::mul([63, 82, 151, 255], 0.7)),
+        color::tint([0, 0, 0, 255]),
+    )
+}
+
 /// The overlay draw — `UIWorldGenDebug.DrawChildren` (`:1422-1428`) over the
-/// loading screen: the pass-list rows in execution order, each a `UIPanel`
-/// (`pass_panel_colors`) with its icon, index and name (`pass_text_color`),
-/// lifted by the scroll position and clipped to the list rect. The hovered
-/// row publishes its title/description tooltip (`TooltipElement`, `:41-56`).
+/// loading screen: the `Controller.Passes` rows in execution order, each a
+/// `UIPanel` (`pass_panel_colors`) with its icon, index and canonical name
+/// (`pass_text_color`), lifted by the scroll position and clipped to the list
+/// rect. The hovered row publishes its title/description tooltip
+/// (`TooltipElement`, `:41-56`).
 ///
 /// `scroll` is the live `UIScrollbar.ViewPosition`; `mouse` feeds the hover.
 /// The drunk-world RNG arms are NOT drawn here (the RNG-order rule).
@@ -245,21 +317,20 @@ pub(crate) fn draw(
     mouse: Vec2,
 ) {
     let l = layout(screen);
-    let rows = feed.steps.len();
-    let content_h = content_height(rows);
+    let rows = pass_rows(feed);
+    let content_h = content_height(rows.len());
     let scroll = super::char_select::clamp_scroll(scroll, l.list[3], content_h);
 
     // The scroll panel's background (`UIPanel`, `:1012-1024`) — the default
-    // panel colour the port's crafting panel also uses.
-    let bg = color::tint(color::mul(color::shift_blue_to_cyan([63, 82, 151, 255]), 0.7));
-    let border = color::tint(color::mul(color::shift_blue_to_cyan([89, 116, 213, 255]), 0.7));
+    // panel colours (`UIPanel.cs:18-20`), unshifted.
+    let (bg, border) = default_panel_colors();
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.list, bg);
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.list, border);
 
     // The rows, clipped to the list (`UIList`'s OverflowHidden, `UIList.cs:59`).
     r.push_clip(l.list);
     let mut hovered: Option<(String, String)> = None;
-    for (i, step) in feed.steps.iter().enumerate() {
+    for (i, pass_row) in rows.iter().enumerate() {
         let y = l.list[1] + i as f32 * ROW_HEIGHT - scroll;
         // Cull rows outside the list (the straddling rows draw clipped).
         if y + ROW_HEIGHT < l.list[1] || y > l.list[1] + l.list[3] {
@@ -268,7 +339,7 @@ pub(crate) fn draw(
         // `GenPassElement.Width = -4f` (`:1059`): each row is the GenPassList
         // width minus 4.
         let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
-        let state = pass_state(step, i, feed, "");
+        let state = pass_state(pass_row, feed, "");
         let is_hover = in_rect(mouse, row);
         let (row_bg, row_border) = elements::pass_panel_colors(&state, is_hover);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row, color::tint(row_bg));
@@ -276,7 +347,7 @@ pub(crate) fn draw(
 
         // The icon (`AddIcon`, `:427-439`) — the bestiary tags sheet for the
         // bestiary specs; the item specs fall back to the item icon.
-        let spec = step_icon(step);
+        let spec = pass_icon(pass_row.name);
         draw_icon(r, lookups, spec, [row[0], row[1]]);
 
         // The index (`UIText(this.Index.ToString(), 0.5f)`, Left 2, Top 2,
@@ -288,13 +359,13 @@ pub(crate) fn draw(
         let ix = row[0] + ROW_PADDING_LEFT;
         let iy = row[1] + 2.0;
         hud_text(r, lookups, ix + 2.0, iy + 2.0, 0.5, text_col, &i.to_string());
-        hud_text(r, lookups, ix + 32.0, iy + 4.0, 1.0, text_col, step.name);
+        hud_text(r, lookups, ix + 32.0, iy + 4.0, 1.0, text_col, pass_row.name);
 
         if is_hover {
             // `TooltipElement` (`:41-56`): the title + description publish
             // while the row is hovered. `CanSubmitActions` is false (the
             // read-only driver has no paused controller, d86 scope).
-            let title = elements::pass_title(step.name, &state);
+            let title = elements::pass_title(pass_row.name, &state);
             let desc = elements::pass_description(&state, false, false);
             hovered = Some((title, desc));
         }
@@ -479,71 +550,174 @@ fn draw_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_core::seeds::MicroSeedFlags;
+    use tr_core::seeds::{MicroSeedFlags, SeedFlags};
 
     fn feed() -> DebugFeed {
+        feed_with(SeedFlags::none(), MicroSeedFlags::none())
+    }
+
+    fn feed_with(classic_flags: SeedFlags, micro_flags: MicroSeedFlags) -> DebugFeed {
         DebugFeed {
-            steps: tr_core::worldgen::pipeline::executed_steps(MicroSeedFlags::none()),
+            steps: tr_core::worldgen::pipeline::executed_steps(micro_flags),
             current_step: String::new(),
             completed_steps: 0,
-            micro_flags: MicroSeedFlags::none(),
-            classic_flags: tr_core::seeds::SeedFlags::none(),
+            micro_flags,
+            classic_flags,
         }
     }
 
-    /// The 4-point contract's point 2: the pass list feeds `PassState` per
-    /// executed step — running marks the current step, completed marks every
-    /// step before the result count, the icon lookup rides the name mapping.
+    /// c2634 — `UIPanel`'s default `BackgroundColor`/`BorderColor`
+    /// (`UIPanel.cs:18-20`): `new Color(63, 82, 151) * 0.7f` truncates every
+    /// channel (`[44, 57, 105, 178]`) and pure `Color.Black` — the scroll
+    /// panel neither shifts blue→cyan nor uses the crafting border.
+    #[test]
+    fn c2634_the_scroll_panel_uses_the_uipanel_defaults() {
+        let (bg, border) = default_panel_colors();
+        assert_eq!(bg, color::tint([44, 57, 105, 178]));
+        assert_eq!(border, color::tint([0, 0, 0, 255]));
+    }
+
+    /// c2635 — the pass-list rows are `Controller.Passes`
+    /// (`UIWorldGenDebug.cs:1055-1065`), one per registered vanilla pass with
+    /// the canonical `GenPassNameID` string (`:458`): port-only and split
+    /// steps vanish, and registration-gated rows follow the world flags.
+    #[test]
+    fn c2635_the_rows_are_the_registered_canonical_passes() {
+        let f = feed();
+        let rows = pass_rows(&f);
+        // A classic world registers the 106 unconditional AddPasses sites.
+        assert_eq!(rows.len(), 106);
+        let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
+        assert_eq!(names[0], "Terrain", "Terrain is the first AddPasses site");
+        for (i, name) in names.iter().enumerate() {
+            assert!(!names[..i].contains(name), "one row per pass ({name} duplicated)");
+        }
+        // Port-only and split step names are not rows.
+        for port_only in [
+            "terrain height map",
+            "terrain fill",
+            "plan biome spans",
+            "constant lava layer",
+            "hell forts",
+            "seed finish",
+            "world tail",
+            "spike pits",
+            "micro biomes",
+        ] {
+            assert!(
+                !names.contains(&port_only),
+                "'{port_only}' is not a GenPassNameID row"
+            );
+        }
+        // Split vanilla passes collapse into their one canonical row.
+        for pass in ["Terrain", "Shell Piles", "Micro Biomes"] {
+            assert_eq!(names.iter().filter(|n| **n == pass).count(), 1, "{pass}");
+        }
+        assert_eq!(rows[0].first_step, 0);
+        assert_eq!(rows[0].last_step, 1, "Terrain = height map + fill");
+        // Gate-closed registrations are hidden on a classic world.
+        assert!(names.contains(&"Jungle"));
+        assert!(!names.contains(&"Skyblock"), "skyblockWorldGen false");
+        assert!(!names.contains(&"Dual Dungeons Dither Snake"));
+        // Skyblock world: the Skyblock slot registers, the classic Jungle
+        // registration is closed, the dither snake needs !denyAllGeneration.
+        let sky = feed_with(SeedFlags::from(SeedFlags::SKYBLOCK), MicroSeedFlags::none());
+        let sky_rows = pass_rows(&sky);
+        let sky_names: Vec<&str> = sky_rows.iter().map(|r| r.name).collect();
+        assert_eq!(sky_rows.len(), 106);
+        assert!(sky_names.contains(&"Skyblock"));
+        assert!(!sky_names.contains(&"Jungle"));
+        assert!(!sky_names.contains(&"Dual Dungeons Dither Snake"));
+        // Dual-dungeons classic world registers the dither snake.
+        let dual = feed_with(
+            SeedFlags::none(),
+            MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
+        );
+        let dual_names: Vec<&str> = pass_rows(&dual).iter().map(|r| r.name).collect();
+        assert_eq!(dual_names.len(), 107);
+        assert!(dual_names.contains(&"Dual Dungeons Dither Snake"));
+    }
+
+    /// The pass-state machine over the canonical rows: `IsRunning` maps the
+    /// current executed step through `pass_name_id`; `HasCompleted` waits for
+    /// the whole split pass; a disabled row shows Skipped once reached.
     #[test]
     fn the_pass_state_tracks_the_live_job() {
         let mut f = feed();
-        assert!(!f.steps.is_empty(), "the executed pipeline has steps");
+        let rows = pass_rows(&f);
+        let terrain = rows[0];
+        assert_eq!(terrain.name, "Terrain");
         // Before any step: nothing running, nothing completed.
-        let s0 = pass_state(&f.steps[0], 0, &f, "");
+        let s0 = pass_state(&terrain, &f, "");
         assert!(!s0.running && !s0.completed);
-        // The first step runs.
+        // The first split step runs: the Terrain row is running.
         f.current_step = f.steps[0].name.to_string();
-        let s0 = pass_state(&f.steps[0], 0, &f, "");
+        let s0 = pass_state(&terrain, &f, "");
         assert!(s0.running, "CurrentPass == Pass (`:241`)");
         assert!(!s0.completed);
-        // Two steps completed: rows 0 and 1 completed, row 2 not.
-        f.current_step = f.steps[2].name.to_string();
+        // Between the two Terrain steps the pass is still running/incomplete.
+        f.completed_steps = 1;
+        f.current_step = f.steps[1].name.to_string();
+        let s0 = pass_state(&terrain, &f, "");
+        assert!(s0.running && !s0.completed, "split pass waits for its last step");
+        // Both Terrain steps completed; the port-only `plan biome spans` step
+        // runs no row and Terrain is completed.
         f.completed_steps = 2;
-        assert!(pass_state(&f.steps[0], 0, &f, "").completed);
-        assert!(pass_state(&f.steps[1], 1, &f, "").completed);
-        let s2 = pass_state(&f.steps[2], 2, &f, "");
-        assert!(!s2.completed && s2.running);
+        f.current_step = f.steps[2].name.to_string();
+        let s0 = pass_state(&terrain, &f, "");
+        assert!(s0.completed && !s0.running, "port-only step runs no row");
+        // The next registered row (Dunes) completes only after its prefix.
+        let dunes = *rows.iter().find(|r| r.name == "Dunes").unwrap();
+        assert!(!pass_state(&dunes, &f, "").completed);
+        f.completed_steps = 4; // through the skyblock no-op step ahead of Dunes
+        assert!(!pass_state(&dunes, &f, "").completed);
+        f.completed_steps = 5; // Dunes itself ended
+        assert!(pass_state(&dunes, &f, "").completed);
+        // Disabled rows: special-seed pruned passes stay in the list and
+        // report Skipped once the run reaches them (`:245-255`).
+        let sky = feed_with(SeedFlags::from(SeedFlags::SKYBLOCK), MicroSeedFlags::none());
+        let sky_rows = pass_rows(&sky);
+        let dunes_sky = *sky_rows.iter().find(|r| r.name == "Dunes").unwrap();
+        assert!(!dunes_sky.enabled, "skyblock denyAll prunes Dunes");
+        let mut sky = sky;
+        let before = pass_state(&dunes_sky, &sky, "");
+        assert!(!before.completed && !before.skipped);
+        // Skyblock: steps 0,1 (Terrain), 2 (plan spans), 3 (Skyblock) apply
+        // before the pruned Dunes step.
+        sky.completed_steps = 4;
+        let reached = pass_state(&dunes_sky, &sky, "");
+        assert!(!reached.enabled && reached.completed && reached.skipped);
     }
 
-    /// The 4-point contract's point 2 (icon half): every named executed step
-    /// looks its icon up through `pass_name_id` → `get_step_icon`; a port-only
-    /// step (vanilla == "") takes the bestiary-64 fallback (`:426`).
+    /// Every row resolves its icon through `GetPassIcon(pass.Name)`
+    /// (`UIWorldGenDebug.cs:414-425`): the table keys are the canonical
+    /// `GenPassNameID` strings, never the port display names.
     #[test]
-    fn every_executed_step_resolves_an_icon() {
+    fn every_pass_row_resolves_a_canonical_icon() {
         let f = feed();
-        for step in &f.steps {
-            let spec = step_icon(step);
-            if step.vanilla.is_empty() {
-                assert_eq!(spec, IconSpec::Bestiary(64), "port-only step fallback");
-            } else {
-                // The named step's icon is the table's row for its GenPassNameID
-                // key (or the fallback if the table has no row — both are the
-                // C#'s `GetPassIcon` arms).
-                assert_eq!(spec, worldgen_pass_icons::get_pass_icon(step.vanilla));
-            }
+        // `GetPassIcon` keys on the `GenPassNameID` string (`:414-425`).
+        assert_eq!(pass_icon("Terrain"), IconSpec::Bestiary(1));
+        for row in pass_rows(&f) {
+            assert!(
+                worldgen_pass_icons::PASS_ICONS
+                    .iter()
+                    .any(|(name, _)| *name == row.name),
+                "'{}' is not a GenPassNameID icon key",
+                row.name
+            );
+            assert_eq!(pass_icon(row.name), worldgen_pass_icons::get_pass_icon(row.name));
         }
     }
 
     /// The search filter (`MatchesSearch`, `:1370-1377`): whitespace matches
-    /// all, a substring narrows, case-insensitive.
+    /// all, a substring narrows, case-insensitive, over `pass.Name`.
     #[test]
     fn the_search_filter_dims_non_matching_rows() {
         let f = feed();
-        let terrain = f.steps.iter().find(|s| s.name == "terrain fill").unwrap();
-        let idx = f.steps.iter().position(|s| s.name == "terrain fill").unwrap();
-        assert!(pass_state(terrain, idx, &f, "  ").matches_search);
-        assert!(pass_state(terrain, idx, &f, " TERRAIN ").matches_search);
-        assert!(!pass_state(terrain, idx, &f, "lava").matches_search);
+        let terrain = *pass_rows(&f).iter().find(|r| r.name == "Terrain").unwrap();
+        assert!(pass_state(&terrain, &f, "  ").matches_search);
+        assert!(pass_state(&terrain, &f, " TERRAIN ").matches_search);
+        assert!(!pass_state(&terrain, &f, "lava").matches_search);
     }
 
     /// The row geometry: 32 px tall, the content height sums the rows, the
@@ -551,10 +725,11 @@ mod tests {
     #[test]
     fn the_row_geometry_and_scroll_clamp() {
         let f = feed();
+        let rows = pass_rows(&f);
         let l = layout(Vec2::new(1600.0, 900.0));
-        let ch = content_height(f.steps.len());
-        assert_eq!(ch, f.steps.len() as f32 * 32.0);
-        assert!(ch > l.list[3], "the full pipeline scrolls");
+        let ch = content_height(rows.len());
+        assert_eq!(ch, rows.len() as f32 * 32.0);
+        assert!(ch > l.list[3], "the full pass list scrolls");
         assert_eq!(crate::ui::char_select::clamp_scroll(99999.0, l.list[3], ch), ch - l.list[3]);
         assert_eq!(crate::ui::char_select::clamp_scroll(-5.0, l.list[3], ch), 0.0);
     }

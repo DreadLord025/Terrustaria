@@ -122,6 +122,23 @@ pub(crate) fn lens_in_interaction_range(p: &crate::player::Player, proj: &Projec
     (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
 }
 
+/// The world-space mouse point `TryInteractingWithVoidLens`
+/// (`Main.cs:38716-38717`) reads: `MouseScreen` is scaled by `1 / RenderZoom`
+/// and truncated to ints in `PlayerInput.SetZoom_MouseInWorld`
+/// (`GameInput/PlayerInput.cs:2563-2573`), with `RenderZoom =
+/// ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` (`Main.cs:61999`), then
+/// the hitbox test's `v.ToPoint()` truncates again after `screenPosition`.
+/// `ui::world_hover::mouse_world_point` is that exact two-step truncation;
+/// the old inline `app.zoom` division ignored `ForcedMinimumZoom` (c2642).
+fn lens_mouse_world(app: &App, screen: Vec2) -> Vec2 {
+    crate::ui::world_hover::mouse_world_point(
+        app.mouse_pos,
+        app.camera,
+        app.render_zoom(screen),
+        screen,
+    )
+}
+
 /// `Main.TryInteractingWithVoidLens` (`Main.cs:37673-37745`) — the
 /// draw-time interaction gate. Returns the selection mode (0 none / 1
 /// hoverable-but-not-hovered — the smart-cursor arm's answer the port
@@ -152,7 +169,7 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
     // (the gravDir −1 mirror has no port) → the world mouse point; the
     // hitbox `Contains` is the `(int)`-truncated point test.
     let (sw, sh) = app.screen_size();
-    let world_mouse = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+    let world_mouse = lens_mouse_world(app, Vec2::new(sw, sh));
     let mx = world_mouse.x as i32;
     let my = world_mouse.y as i32;
     let hovered = mx >= proj.pos.x as i32
@@ -256,7 +273,7 @@ pub(crate) fn hovering_lens(app: &App) -> bool {
     // No dead-player gate: `Main.HoveringAnInteractable` (`Main.cs:2861-2870`)
     // has none, so a hovering dead player still answers (F5).
     let (sw, sh) = app.screen_size();
-    let world_mouse = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+    let world_mouse = lens_mouse_world(app, Vec2::new(sw, sh));
     let mx = world_mouse.x as i32;
     let my = world_mouse.y as i32;
     for proj in app.projectiles.slots() {
@@ -381,10 +398,37 @@ mod tests {
     }
 
     /// Point the mouse at a world position (the camera-relative screen
-    /// mapping `try_interacting` inverts).
+    /// mapping `try_interacting` inverts, through the render zoom).
     fn aim(app: &mut App, world: Vec2) {
         let (sw, sh) = app.screen_size();
-        app.mouse_pos = (world - app.camera) * app.zoom + Vec2::new(sw * 0.5, sh * 0.5);
+        let screen = Vec2::new(sw, sh);
+        let rz = app.render_zoom(screen);
+        app.mouse_pos = (world - app.camera) * rz + screen * 0.5;
+    }
+
+    /// c2642 — `Main.TryInteractingWithVoidLens` (`Main.cs:38716-38717`)
+    /// reads `MouseWorld` through `PlayerInput.SetZoom_MouseInWorld`
+    /// (`GameInput/PlayerInput.cs:2563-2573`): `RenderZoom = ForcedMinimumZoom *
+    /// Clamp(GameZoomTarget, 1, 2)` (`Main.cs:61999`), not the bare
+    /// `GameZoomTarget` `app.zoom`. At 2560×1440 the forced floor is 4/3.
+    #[test]
+    fn c2642_the_lens_hover_uses_render_zoom_and_csharp_truncation() {
+        let mut app = lens_app();
+        app.camera = Vec2::new(100.0, 200.0);
+        app.zoom = 1.0;
+        // 2560x1440: ForcedMinimumZoom = max(2560/1920, 1440/1200) = 4/3.
+        let screen = Vec2::new(2560.0, 1440.0);
+        app.mouse_pos = Vec2::new(1380.0, 820.0); // +100 px from centre
+        let world = lens_mouse_world(&app, screen);
+        // offset 100 / (4/3) = 75 -> (175, 275); bare app.zoom gives (200, 300).
+        assert!(
+            (world.x - 175.0).abs() < 1e-4 && (world.y - 275.0).abs() < 1e-4,
+            "{world:?}"
+        );
+        assert_ne!(world, Vec2::new(200.0, 300.0), "bare app.zoom is not RenderZoom");
+        // The zoom-space truncation: 1 px off-centre / (4/3) = 0.75 -> 0.
+        app.mouse_pos = Vec2::new(1281.0, 721.0);
+        assert_eq!(lens_mouse_world(&app, screen), Vec2::new(100.0, 200.0));
     }
 
     /// `ProjectileKey.Pack`/unpack (`ProjectileKey.cs:16-31`): the bit
