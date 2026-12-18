@@ -145,11 +145,13 @@ mod s1_f_8_tests {
         assert!(MERGES_WITH_ALL.has(255), "gemspark merges with all");
         assert!(MERGES_WITH_ALL.has(727), "team block merges with all");
         assert!(!MERGES_WITH_ALL.has(435), "solid-top team platform does not");
-        // The obsidian-kill table is the `tileLavaDeath` snapshot taken BEFORE
-        // the 435-439 loop (`Main.cs:8549-8555` precedes `:10272-10281`).
+        // The obsidian-kill table is the `tileLavaDeath` snapshot taken in
+        // Data2 (`Main.cs:8549-8555`), AFTER `Initialize_TileAndNPCData1`
+        // (`Main.cs:6894-6895`) ran the 435-439 team-platform loop
+        // (`Main.cs:10272-10281`), so the copy carries 435 (F071 c3165).
         assert!(
-            !TILE_OBSIDIAN_KILL.has(435),
-            "the obsidian copy predates the team-platform loop"
+            TILE_OBSIDIAN_KILL.has(435),
+            "Data1 runs before Data2's snapshot"
         );
     }
 }

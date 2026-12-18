@@ -53,6 +53,13 @@ fn main() {
         // with spaces around the separators (`a.rs | fn x | feature`) would
         // otherwise search for " fn x " and report the row missing forever.
         let marker = marker.trim();
+        // AUDIT 3 c2944 (a13-225): an empty marker makes `text.contains("")`
+        // always true, so the row can never catch a loss of its flags. Reject
+        // it as malformed exactly like `crates/tr-app/tests/main_anchors.rs`.
+        if marker.is_empty() {
+            missing.push(format!("malformed anchors.txt row (empty marker): {line}"));
+            continue;
+        }
         let file = root.join(path.trim());
         println!("cargo:rerun-if-changed={}", file.display());
         match std::fs::read_to_string(&file) {

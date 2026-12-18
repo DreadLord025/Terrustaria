@@ -364,6 +364,12 @@ mod tests {
         // *does* move `LastTimeDown` forward (`:241`), so the window is measured
         // from the most recent press of either element.
         assert_eq!(press(&mut machine, 1200.0, BACK), Some(PointerEvent::Down));
+        // Release outside BACK (the pointer is over card 0): the bare MouseUp,
+        // not a click — `LastClicked` stays card 0 and `LastTimeDown` stays the
+        // 1200 press, so the 550 ms window below is measured from it
+        // (`UserInterface.cs:236/:241/:250-255`; a second press without this
+        // release is a no-op edge).
+        assert_eq!(release(&mut machine, 1250.0, CARD_0), Some(PointerEvent::Up));
         // 550 ms past that press: outside the window, card 0 is a MouseDown.
         assert_eq!(press(&mut machine, 1750.0, CARD_0), Some(PointerEvent::Down));
         // A fresh click then a same-element press inside the window doubles.

@@ -4418,11 +4418,20 @@ mod tests {
                 crate::tiledata::TILE_LAVA_DEATH.has(id),
                 "team platform {id} tileLavaDeath (:9993)"
             );
-            // `TILE_OBSIDIAN_KILL` is the `:8263-8269` snapshot taken BEFORE
-            // the team-platform loop, so it stays without 435..=439.
+            // `TILE_OBSIDIAN_KILL` is the Data2 snapshot taken AFTER Data1's
+            // 435-439 team-platform loop (`Main.cs:6894-6895`, `:8549-8555`,
+            // `:10272-10281`), so the copy carries 435..=439 (F071 c3165).
+            assert!(
+                crate::tiledata::TILE_OBSIDIAN_KILL.has(id),
+                "Data1 runs before Data2's snapshot"
+            );
+        }
+        // The 13 Data2 `tileLavaDeath` writes AFTER the snapshot
+        // (`Main.cs:8586-8671`) are not in the obsidian copy.
+        for id in [386, 387, 388, 389, 395, 405, 406, 452, 454, 457, 471, 494, 520] {
             assert!(
                 !crate::tiledata::TILE_OBSIDIAN_KILL.has(id),
-                "the obsidian copy predates the loop"
+                "post-snapshot lava-kill write {id} stays out of the copy (Main.cs:8586-8671)"
             );
         }
     }

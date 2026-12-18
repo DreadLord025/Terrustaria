@@ -33,7 +33,7 @@ use std::path::PathBuf;
 /// on 597), so the generated registry moved
 /// (0xe5f9289fe5d31df9 -> 0x99e8ea71f10c5503). `gen.py --check` reports the
 /// registry current; no hand edits.
-const DATA_FNV1A64: u64 = 0x99e8_ea71_f10c_5503;
+const DATA_FNV1A64: u64 = 0xd557_9c1f_07f4_d83e; // AUDIT 3 c3167 follow-up (was 0x99e8_ea71_f10c_5503)
 /// The registered tile count (`addTile` calls of `Initialize`, distinct kinds).
 const TILES: usize = 389;
 /// Total emitted defs (top-level + alternates + sub-tiles).

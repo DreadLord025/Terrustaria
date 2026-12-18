@@ -349,6 +349,10 @@ mod tests {
     fn fist(kind: NpcKind, x: f32, y: f32) -> Npc {
         let mut n = Npc::new(kind, x, y, 1, 0.0);
         n.hp = n.max_hp;
+        // F335 c1012: `Npc::new` mirrors `SetDefaults` `alpha = 255`
+        // (`NPC.cs:12244`) for the Golem Fists; the movement fixtures start
+        // fully faded in (the fade test sets 255 itself).
+        n.alpha = 0;
         n
     }
 
