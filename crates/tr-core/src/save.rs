@@ -19,8 +19,9 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// v2 added `moon_type`/`moon_phase`; v1 files still load with 0/0. v3 added
 /// the sparse paint/coating extras; v4 appended the two dial cooldown bytes;
 /// v5 appended the bed spawn (the vanilla keeps it in the *player* file's
-/// `spX/spY` arrays, `Player.cs:54877-54888` — the port's single-player world
-/// save carries it world-side, `World::bed_spawn`); v6 appended the world
+/// `spX/spY` arrays, `Player.cs:55607-55608` — read back `:56331-56332` — the
+/// port's single-player world save carries it world-side, `World::bed_spawn`);
+/// v6 appended the world
 /// flags block (the C# `SaveWorldFlags` progression subset, `WorldFile.cs:1255-1448`),
 /// the wire side table and the tile entities (`SaveTileEntities`, `WorldFile.cs:3364`)
 /// and the world chests (`SaveChests`, `WorldFile.cs:1632-1702`). The v6 tail on this
@@ -66,7 +67,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// The 107-byte batch-M layout **never shipped**: every v18 file on disk
 /// carries the 115-byte head, so `VERSION` 24 does not need a separate
 /// sentinel to tell the two shapes apart.
-/// v18 also appended `Main.dungeonX/dungeonY` (`Main.cs:1115-1117`, the C#'s
+/// v18 also appended `Main.dungeonX/dungeonY` (`Main.cs:1214-1216`, the C#'s
 /// flags block `WorldFile.cs:1296-1297`) — the dungeon entrance anchor the
 /// Plantera bulb event reads (W4-c31 jungle residuals); a pre-v18 file loads
 /// 0/0. v18 appended the packed framing variants (`World::variants`, the
@@ -79,11 +80,11 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// re-rolling. A pre-v18 file loads with the `World::new` zeros and re-rolls.
 /// v19 appended `World.game_mode` (`Main.GameMode` — `SaveWorldFlags` writes
 /// it first, `WorldFile.cs:1255-1257`, and `LoadWorldFlags` reads it back,
-/// `:1985`) to the fixed header after the size block; a pre-v19 file reads as
+/// `WorldFile.cs:2011`) to the fixed header after the size block; a pre-v19 file reads as
 /// 0/Classic, which is exactly what the port used to hard-code (K5-1).
 /// v20 appended the per-world Journey powers (`IPersistentPerWorldContent`
 /// `SaveToWorld`/`LoadFromWorld` — the `.wld`'s section 11,
-/// `WorldFile.SaveCreativePowers:3412`): freeze-time/freeze-rain/freeze-wind/
+/// `WorldFile.SaveCreativePowers:3474`): freeze-time/freeze-rain/freeze-wind/
 /// stop-biome-spread toggles, the time-rate and difficulty sliders. The
 /// `.trwld` save path used to drop them (only the `.wld` wrote the section),
 /// so a reload reset every per-world power; a pre-v20 file loads none
@@ -92,7 +93,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `anglerWhoFinishedToday` count+names plus the port's SP-collapsed
 /// `anglerQuestFinished`/`anglerQuestTurnedIn` booleans, D5-1). The `.wld`
 /// recovers the finished flag by deriving it from the name list after
-/// `LoadWorld` (`WorldGen.cs:6833-6836`); the port-native file had no list at
+/// `LoadWorld` (`WorldGen.cs:6779-6782`); the port-native file had no list at
 /// all, so a reload of a port world forgot today's hand-in. A pre-v21 file
 /// loads the empty/false set (the pre-section vanilla arm, and the `App::new`
 /// derive still runs for whichever list it has).
@@ -183,7 +184,7 @@ pub struct WorldSide {
     pub banner_claimable: Vec<BannerClaimable>,
     pub bestiary: Vec<BestiaryKill>,
     pub npcs: Vec<NpcRecord>,
-    /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`) — seven `i32` metal
+    /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3221-3236`) — seven `i32` metal
     /// tiers; `None` for a file written before v11, whose World carries the
     /// static defaults (the C#'s own reset arm, `WorldFile.cs:2376-2381`).
     pub ore_tiers: Option<[i32; 7]>,
@@ -211,7 +212,7 @@ pub struct NpcRecord {
     /// vanilla record carries the netID; the port-native file keeps its own
     /// identity, and the town roster's ids round-trip through the same table.
     pub kind: u16,
-    /// `NPC.GivenName` (`NPC.cs:6497`); empty = the kind's static name.
+    /// `NPC.GivenName` (`NPC.cs:6786-6796`); empty = the kind's static name.
     pub given_name: String,
     /// The pixel position (`NPC.position.X/Y`, the f32 pair).
     pub x: f32,
@@ -303,28 +304,65 @@ pub fn default_world_dir() -> Option<PathBuf> {
 }
 
 /// The C# `-savedirectory <path>` launch parameter (`Program.cs:188`,
-/// `LaunchParameters["-savedirectory"]`): the first wins, matching
-/// `Utils.ParseArguements`. Both the space-separated and `=` forms are read.
+/// `LaunchParameters["-savedirectory"]`). Parsing mirrors `Utils.ParseArguements`
+/// (`Utils.cs:178-214`): a token starting with `-`/`+` opens a key, every
+/// following non-empty, non-key token is appended to that key's value joined by
+/// single spaces, and the key is stored lower-cased. The `=` form is **not** a
+/// key/value separator in the C# (the whole token becomes a different key), and
+/// a key with no value maps to the empty string. A duplicate key throws in the
+/// C# `Dictionary.Add`; the port keeps the first occurrence rather than aborting
+/// the shell.
 fn savedirectory_override() -> Option<PathBuf> {
-    use std::ffi::OsStr;
-    let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        if arg.as_os_str() == OsStr::new("-savedirectory") {
-            return args.next().map(PathBuf::from);
-        }
-        if let Some(path) = arg
-            .to_str()
-            .and_then(|s| s.strip_prefix("-savedirectory="))
-        {
-            return Some(PathBuf::from(path));
+    savedirectory_from_args(std::env::args_os().skip(1))
+}
+
+/// The testable core of [`savedirectory_override`]: `Utils.ParseArguements`
+/// (`Utils.cs:178-214`) followed by the `Program.cs:188` lookup.
+fn savedirectory_from_args<I>(args: I) -> Option<PathBuf>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    use std::ffi::{OsStr, OsString};
+
+    fn commit(key: &str, value: &OsStr, out: &mut Option<PathBuf>) {
+        // `Utils.cs:193`/`:210`: `dictionary.Add(text.ToLower(), text2)`.
+        if key.to_lowercase() == "-savedirectory" && out.is_none() {
+            *out = Some(PathBuf::from(value.to_os_string()));
         }
     }
-    None
+
+    let mut savedirectory = None;
+    let mut key: Option<String> = None;
+    let mut value = OsString::new();
+    for arg in args {
+        if arg.is_empty() {
+            continue; // `Utils.cs:185-188`: empty arguments are skipped.
+        }
+        // `Utils.cs:189`: a token beginning with `-` or `+` starts a new key.
+        let is_key = matches!(arg.to_string_lossy().chars().next(), Some('-' | '+'));
+        if is_key {
+            if let Some(prev) = key.take() {
+                commit(&prev, value.as_os_str(), &mut savedirectory);
+            }
+            value.clear();
+            key = Some(arg.to_string_lossy().into_owned());
+        } else {
+            // `Utils.cs:199-206`: concatenate the value tokens with one space.
+            if !value.is_empty() {
+                value.push(" ");
+            }
+            value.push(arg);
+        }
+    }
+    if let Some(prev) = key {
+        commit(&prev, value.as_os_str(), &mut savedirectory);
+    }
+    savedirectory
 }
 
 /// The C# `Environment.GetFolderPath(Environment.SpecialFolder.Personal)` that
 /// `ReLogic.OS.Windows.PathService.GetStoragePath` combines with "My Games"
-/// (`PathService.cs:10-13`, `Program.cs:186`) — the shell's Documents Known
+/// (`PathService.cs:10-13`, `Program.cs:188`) — the shell's Documents Known
 /// Folder, so a redirected (OneDrive) `Documents` resolves the same way in
 /// vanilla and the port. A `USERPROFILE` that names a different profile than
 /// the shell's (a test/portable pin) wins over the Known Folder, which would
@@ -456,13 +494,14 @@ fn world_file_stem(name: &str) -> String {
 /// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
 /// `CONOUT$`, `COM1`..`COM9`, `LPT1`..`LPT9` — the ASCII digits plus the
 /// superscript `¹`/`²`/`³` forms Win32 also reserves). **Port deviation**, not
-/// a C# port: the `Main.GetWorldPathFromName` `\\.\` guard
-/// (`Main.cs:5118-5121`) never fires for the world path — the stem is always
-/// joined onto the absolute `Main.WorldPath` with a `.wld` extension, and
-/// `Path.GetFullPath` returns a normal path for `<dir>\CON.wld` (only a bare
-/// `CON`/`NUL` becomes `\\.\`). Vanilla therefore writes `CON.wld`; on Windows
-/// that name is the console device, so the port appends `_` to keep
-/// `File::create`/`rename` writing a real file (`CON` -> `CON_.trwld`).
+/// a C# port: the `Main.GetWorldPathFromName`/`GetPlayerPathFromName` `\\.\`
+/// guards (`Main.cs:5118-5121` / `:5091-5094`) never fire — the stem is
+/// always joined onto the absolute `Main.WorldPath`/`PlayerPath` with a
+/// `.wld`/`.plr` extension, and `Path.GetFullPath` returns a normal path for
+/// `<dir>\CON.wld` (only a bare `CON`/`NUL` becomes `\\.\`). Vanilla therefore
+/// writes `CON.wld`/`CON.plr`; on Windows that name is the console device, so
+/// the port appends `_` to keep `File::create`/`rename` writing a real file
+/// (`CON` -> `CON_.trwld`/`CON_.plr`), applied uniformly to both stems.
 /// Recorded in ANALYSIS "World path naming".
 fn is_reserved_device_name(stem: &str) -> bool {
     let trimmed = stem.trim_end();
@@ -488,10 +527,11 @@ fn is_reserved_device_name(stem: &str) -> bool {
     chars.next().is_none() && matches!(d, '1'..='9' | '¹' | '²' | '³')
 }
 
-/// `Main.GetWorldPathFromName` (`Main.cs:5107-5131`): sanitize the display
+/// `Main.GetWorldPathFromName` (`Main.cs:5107-5132`): sanitize the display
 /// name into a file stem ([`world_file_stem`]), append `_` when the stem is a
-/// reserved Windows device name (a port deviation — [`is_reserved_device_name`];
-/// the C# `\\.\` guard never fires for `<WorldPath>\<stem>.wld`), then — when
+/// reserved Windows device name (the documented port deviation —
+/// [`is_reserved_device_name`]; the C# `\\.\` guard at `:5118-5121` never
+/// fires for `<WorldPath>\<stem>.wld`), then — when
 /// `<stem>.trwld` already exists — walk `num = 2, 3, …` until
 /// `<stem><num>.trwld` is free and append the number after the whole stem
 /// (`text += num`, so `World` → `World2` → `World3`, with no separator). The
@@ -697,7 +737,7 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     }
 }
 
-/// `Main.PlayerPath` (`Main.cs:67065-67075`): `SavePath/Players` — the
+/// `Main.PlayerPath` (`Main.cs:1997`): `SavePath/Players` — the
 /// `Worlds` dir's parent joined with `Players` (`Terrustaria/Players`).
 pub fn default_players_dir() -> Option<PathBuf> {
     Some(default_world_dir()?.parent()?.join("Players"))
@@ -748,12 +788,15 @@ pub fn player_path_for_name(name: &str) -> Option<PathBuf> {
 /// the first gap (a `Zealot.plr` + `Zealot3.plr` directory takes `Zealot2`),
 /// because the C# `while` stops at the first missing number.
 ///
-/// The C#'s `\\\\.\\` device-path guard (`:5091-5094`) has no Rust analogue
-/// here: [`default_players_dir`] is always a normal absolute directory, so
-/// `Path.GetFullPath` never yields the `\\.\` prefix (the guard is dead in the
-/// C# too). Unlike the world path, [`player_path_in_dir`] deliberately does
-/// not apply [`is_reserved_device_name`]: a character named `CON`/`NUL`/
-/// `COM1` degrades exactly like vanilla. The existence test is the OS's own
+/// The C#'s `\\.\` device-path guard (`:5091-5094`) never fires for
+/// `<PlayerPath>\<name>.plr` either: [`default_players_dir`] is always a
+/// normal absolute directory and `Path.GetFullPath` returns a normal path
+/// once the `.plr` extension is appended (dead in the C# too), so vanilla
+/// would use `CON.plr`. The port applies the same documented Windows safety
+/// deviation as [`world_path_in_dir`] ([`is_reserved_device_name`]:
+/// `CON`/`NUL`/`COM1` get `_` appended before the existence walk), keeping
+/// the two path families consistent (ANALYSIS "World path naming"). The
+/// existence test is the OS's own
 /// (`FileUtilities.Exists` → `File.Exists`), so duplicate detection keeps the
 /// platform's case rules — case-insensitive on Windows (`Zealot.plr` collides
 /// with `zealot`), case-sensitive elsewhere, exactly like the vanilla on each
@@ -767,6 +810,9 @@ pub fn default_player_path(name: &str) -> Option<PathBuf> {
 /// testable without touching `USERPROFILE`.
 fn player_path_in_dir(dir: &Path, name: &str) -> PathBuf {
     let mut stem = player_file_stem(name);
+    if is_reserved_device_name(&stem) {
+        stem.push('_');
+    }
     // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:5095`).
     if dir.join(format!("{stem}.plr")).exists() {
         let mut num = 2;
@@ -807,7 +853,7 @@ pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
     // `rename` still installs it over the exact target.
     let seq = SAVE_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("trwld.{}.{seq}.tmp", std::process::id()));
-    // The C# `InternalSaveWorld` (`WorldFile.cs:916-963`) writes the file and
+    // The C# `InternalSaveWorld` (`WorldFile.cs:924-980`) writes the file and
     // then reads it back before rotating the `.bak` chain; the port writes a
     // temp file and renames it over the target. Three durability details the
     // C# gets from `FileUtilities`/the filesystem are explicit here: the
@@ -910,7 +956,8 @@ fn write_world_at(
     w.write_all(&world.height.to_le_bytes())?;
     // v19: `Main.GameMode` — `SaveWorldFlags` writes it as the first flags
     // field (`WorldFile.cs:1255-1257`) and `LoadWorldFlags` reads it back
-    // (`:1985`). A pre-v19 `.trwld` has no such byte and loads as 0/Classic
+    // (`WorldFile.cs:2011`). A pre-v19 `.trwld` has no such byte and loads as
+    // 0/Classic
     // (K5-1: the card's difficulty and the Journey join gate read it).
     w.write_all(&world.game_mode.to_le_bytes())?;
     // v22: the listing flags the world-select cards read without the tile body
@@ -998,9 +1045,12 @@ fn write_world_at(
         w.write_all(&[byte])?;
     }
     // v4: the dial cooldowns (`Main.sundialCooldown`/`Main.moondialCooldown`,
-    // `Main.cs:2161`/`:2165`); 0..=8 each. The fast-forward flags stay
-    // runtime-only — the C# `.wld` has written `fastForwardTimeToDusk` since
-    // v264, but the request is transient by nature.
+    // `Main.cs:2161`/`:2165`); 0..=8 each. The two fast-forward flags are
+    // NOT runtime-only: the C# `.wld` writes `Main.fastForwardTimeToDawn`
+    // (`WorldFile.cs:1359`) and `Main.fastForwardTimeToDusk` (`:1433`) in the
+    // flags block, and the port persists them in the v23 world tail
+    // (`write_flags_v23` below; the C# load reads them at `:2234`/`:2480`,
+    // with the pre-264 dusk reset to false at `:2485`).
     w.write_all(&[world.sundial_cooldown, world.moondial_cooldown])?;
     // v5: the bed spawn (`ChangeSpawn`'s cell — the CheckSpawn-validated
     // ground cell under the bed, `Player.cs:54635-54660`).
@@ -1032,8 +1082,15 @@ fn write_world_at(
     let mut sec = crate::binio::Writer::new();
     world.tile_entities.write_all(&mut sec);
     w.write_all(&sec.into_inner())?;
-    // v7: the world chests — `SaveChests`'s shape (`WorldFile.cs:1632-1702`):
-    // a u32 count, then per chest the anchor, the name and the slots.
+    // v7: the world chests — a port-native layout carrying `SaveChests`'s
+    // logical fields (`WorldFile.cs:1632-1702`): a u32 count, then per chest
+    // the anchor (i32 x/y), the name (the file's u32-length UTF-8 string
+    // convention) and the slot count (u32, the port's sparse length where
+    // the C# writes `chest.maxItems` at `:1680`). Each slot is the C# stack
+    // (`(short)item.stack`, `:1693`) widened to i32, then the u16 item kind
+    // (C# `int32`, `:1696`) and the u8 prefix (`:1697`) while the stack is
+    // positive; an empty slot is a four-byte i32 zero (C# writes a two-byte
+    // `(short)0`, `:1686`).
     let chests = &side.chests;
     w.write_all(&(chests.len() as u32).to_le_bytes())?;
     for chest in chests {
@@ -1274,7 +1331,7 @@ fn write_world_at(
     w.write_all(&world.creation_time.to_le_bytes())?; // [99..107]
     w.write_all(&world.last_played.to_le_bytes())?; // [107..115]
     // W4-d109 / batch-B (the save half of S1-A-3): the dungeon entrance
-    // anchor (`Main.cs:1115-1117`, `WorldFile.cs:1296-1297`) and the packed
+    // anchor (`Main.cs:1214-1216`, `WorldFile.cs:1296-1297`) and the packed
     // framing-variants block ride AFTER group4's SEALED 115-byte head. They
     // do NOT touch the [50..60] v18 tail seats (crimson [50] + moon quintet
     // [51..56] + pet license [57..60]) — no byte is double-booked.
@@ -1298,7 +1355,7 @@ fn write_world_at(
         w.write_all(&c.count.to_le_bytes())?;
     }
     // v20: the per-world Journey powers — the C#'s section 11
-    // (`WorldFile.SaveCreativePowers:3412` / `CreativePowerManager
+    // (`WorldFile.SaveCreativePowers:3474` / `CreativePowerManager
     // .SaveToWorld:125-137`). Port-native shape: a u32 count, then per record
     // the registration-order id (u16), a payload-kind byte (0 = `bool`,
     // 1 = `f32`) and the *derived* value the state owner carries (the `.wld`
@@ -1321,7 +1378,7 @@ fn write_world_at(
     // `anglerWhoFinishedToday.Count` i32 then a string each) plus the port's
     // SP collapse of `Main.anglerQuestFinished`/the hand-in bool. The `.wld`
     // re-derives `anglerQuestFinished` from the list after `LoadWorld`
-    // (`WorldGen.cs:6833-6836`); a `.trwld` had no list, so the hand-in reset
+    // (`WorldGen.cs:6779-6782`); a `.trwld` had no list, so the hand-in reset
     // on every reload of a port-native world. The string shape follows the
     // file's convention (u32 byte length + UTF-8, like the chest names).
     w.write_all(&(world.angler_who_finished_today.len() as u32).to_le_bytes())?;
@@ -1412,9 +1469,13 @@ fn write_flags_v23(w: &mut impl Write, world: &World, version: u32) -> Result<()
             world.party_celebrants.len()
         );
     }
-    if world.extra_spawn_points.len() > 1 << 16 {
+    // The C# `ExtraSpawnPointManager.Write` writes the count as one byte
+    // (`ExtraSpawnPointManager.cs:451`, read back at `:439`), so 255 is the
+    // largest list the C# codec can carry; the port-native v23 block keeps a
+    // `u32` count (see the writer below) but caps it at the same 255.
+    if world.extra_spawn_points.len() > 255 {
         bail!(
-            "extra spawn point count {} exceeds the 65536 read cap",
+            "extra spawn point count {} exceeds the 255 C# byte cap",
             world.extra_spawn_points.len()
         );
     }
@@ -1477,13 +1538,24 @@ fn write_flags_v23(w: &mut impl Write, world: &World, version: u32) -> Result<()
     ])?;
     b.write_all(&world.meteor_shower_count.to_le_bytes())?; // `:1439`
     b.write_all(&world.coin_rain.to_le_bytes())?; // `:1440`
+    // Port-native shape for the extra spawn points: a `u32` count then
+    // `(i16, i16)` pairs. The C# `ExtraSpawnPointManager.Write`
+    // (`ExtraSpawnPointManager.cs:449-457`) writes a `byte` count and
+    // `(short)` pairs; the count width is a recorded port deviation (the
+    // v23..v26 files on disk share this layout; the cap is held to 255).
     b.write_all(&(world.extra_spawn_points.len() as u32).to_le_bytes())?;
     for &(x, y) in &world.extra_spawn_points {
         b.write_all(&x.to_le_bytes())?; // `ExtraSpawnPointManager.Write`
         b.write_all(&y.to_le_bytes())?;
     }
+    // Port-native shape for `WorldGen.TreeTops`: thirteen raw `i32` values.
+    // The C# `TreeTopsInfo.Save` (`TreeTopsInfo.cs:42-49`) prefixes the
+    // `_variations.Length` count (`writer.Write(_variations.Length)`, `:44`)
+    // before the thirteen `writer.Write(_variations[i])` values, and `Load`
+    // (`:58-62`) reads that count first; the port-native v23 tail omits the
+    // prefix (recorded deviation — v23..v26 files on disk share this layout).
     for v in world.tree_tops {
-        b.write_all(&(v as i32).to_le_bytes())?; // `TreeTopsInfo.Save`
+        b.write_all(&(v as i32).to_le_bytes())?;
     }
     b.write_all(&[u8::from(world.downed_mech_boss_any)])?; // `:1306` (D5-8)
     // The seasonal force flags (`:1403-1404`) and the `WorldGen.Manifest`
@@ -1823,7 +1895,9 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.crimson = crimstone > ebonstone;
     }
     if version >= 3 {
-        let count = r.u32()? as usize;
+        // Signed max(0), like the other section counters: a corrupt negative
+        // count is zero records rather than a ~4e9-iteration loop.
+        let count = (r.u32()? as i32).max(0) as usize;
         for _ in 0..count {
             let idx = r.u32()? as usize;
             let byte = r.u8()?;
@@ -1901,7 +1975,13 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         side.npcs = read_npcs_v10(&mut r, version)?;
     }
     // v11: the saved ore tiers; a pre-v11 file leaves them at the World's
-    // defaults (the C#'s reset arm).
+    // static defaults (`WorldGen.SavedOreTiers` initialisers,
+    // `WorldGen.cs:3221-3236`, re-applied at the generation setup
+    // `:11293-11296`). This is
+    // a port deviation: the C# pre-216 arm resets Copper..Gold to -1
+    // (`WorldFile.cs:2376-2381`) and `LoadWorld` then runs
+    // `CheckSavedOreTiers` (`:746` / `:810-864`) to re-derive them from the
+    // tile counts before the world goes live.
     if version >= 11 {
         if r.u8()? != 0 {
             let mut tiers = [0i32; 7];
@@ -1927,7 +2007,11 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     // v13: the signs and the weighted pressure plates.
     if version >= 13 {
-        let count = r.u32()? as usize;
+        // C# `LoadSigns` reads a signed `short` (`WorldFile.cs:2864`) and
+        // loops `for (i = 0; i < num; i++)` (`:2866`); a negative count is
+        // zero records. The port-native count is u32, so read it signed and
+        // clamp at 0 instead of looping ~4e9 times.
+        let count = (r.u32()? as i32).max(0) as usize;
         world.signs = Vec::with_capacity(count.min(4096));
         // `LoadSigns` (`WorldFile.cs:2871-2883`) keeps a record only when its
         // anchor is an active `Main.tileSign` tile, and the duplicate pass
@@ -1952,7 +2036,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
             }
             world.signs.push(crate::wld::sections::WldSign { text, x, y });
         }
-        let count = r.u32()? as usize;
+        let count = (r.u32()? as i32).max(0) as usize;
         world.pressure_plates = Vec::with_capacity(count.min(65536));
         for _ in 0..count {
             world
@@ -2084,7 +2168,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     // v21: the Angler's per-day state (see the writer's citation). A pre-v21
     // file keeps the empty/false set — the `World::new` defaults — and
-    // `App::new`'s `WorldGen.cs:6833-6836` derive still runs on its list.
+    // `App::new`'s `WorldGen.cs:6779-6782` derive still runs on its list.
     if version >= 21 {
         world.angler_who_finished_today = read_angler_v21(&mut r)?;
         world.angler_quest_finished = r.u8()? != 0;
@@ -2158,7 +2242,11 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result
     world.party_manual = r.u8()? != 0;
     world.party_genuine = r.u8()? != 0;
     world.party_cooldown = r.i32()?;
-    let celebrants = r.u32()? as usize;
+    // `WorldFile.cs:2289-2294`: the C# reads a signed `int` and loops
+    // `for (int i = 0; i < num2; i++)`; a negative count (a corrupt
+    // `0xFFFF_FFFF` u32 in the port-native stream) is zero records, not a
+    // bail or a 4e9-iteration loop.
+    let celebrants = (r.u32()? as i32).max(0) as usize;
     if celebrants > 1 << 16 {
         bail!("bad party celebrant count {celebrants}");
     }
@@ -2181,19 +2269,27 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result
     world.downed_deerclops = r.u8()? != 0;
     world.meteor_shower_count = r.i32()?;
     world.coin_rain = r.i32()?;
-    let extra = r.u32()? as usize;
+    // Port-native u32 count (the C# `ExtraSpawnPointManager.Read` reads one
+    // byte, `ExtraSpawnPointManager.cs:439`): a signed negative count is
+    // zero records like the C# loop, and the 255 cap is the largest count
+    // the C# byte counter can represent.
+    let extra = (r.u32()? as i32).max(0) as usize;
     world.extra_spawn_points.clear();
-    if extra > 1 << 16 {
+    if extra > 255 {
         bail!("bad extra spawn point count {extra}");
     }
     for _ in 0..extra {
         world.extra_spawn_points.push((r.i16()?, r.i16()?));
     }
     for variation in &mut world.tree_tops {
-        // `TreeTopsInfo.Load` reads C# `int`s (`TreeTopsInfo.cs:45`); the
-        // port's variants are `u8`, so range-check rather than truncate.
+        // `WorldGen.TreeTops.Load` reads C# `int`s (`TreeTopsInfo.cs:58-62`,
+        // `_variations` is `int[13]` at `:40`) with no range check. The port
+        // stores `u8` (`World.tree_tops`), so clamp instead of aborting the
+        // whole world parse on an out-of-range value (recorded deviation;
+        // the C# `TreeTopsInfo.Save` also writes an `int32` count prefix at
+        // `:44` that this port-native block omits — see the writer).
         let v = r.i32()?;
-        *variation = u8::try_from(v).map_err(|_| anyhow!("tree-top variation {v} out of range"))?;
+        *variation = v.clamp(0, 255) as u8;
     }
     world.downed_mech_boss_any = r.u8()? != 0;
     world.force_halloween_for_today = r.u8()? != 0;
@@ -2226,7 +2322,7 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result
 /// The v21 Angler reader — the name list half of the exact inverse of the v21
 /// write (`WorldFile.cs:1346-1350`'s count + strings).
 fn read_angler_v21(r: &mut Reader<'_>) -> Result<Vec<String>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut names = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         let len = r.u32()? as usize;
@@ -2243,7 +2339,7 @@ fn read_creative_powers_v20(
     r: &mut Reader<'_>,
 ) -> Result<crate::wld::sections::creative_powers::WldCreativePowers> {
     use crate::wld::sections::creative_powers::{WldCreativePowers, WldCreativeValue};
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut records = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let id = r.u16()?;
@@ -2260,7 +2356,7 @@ fn read_creative_powers_v20(
 
 /// The v18 banner-claimable reader — the exact inverse of the v18 write.
 fn read_banner_claimable_v18(r: &mut Reader<'_>) -> Result<Vec<BannerClaimable>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let banner = r.i32()?;
@@ -2272,7 +2368,7 @@ fn read_banner_claimable_v18(r: &mut Reader<'_>) -> Result<Vec<BannerClaimable>>
 
 /// The v8 banners reader — the exact inverse of the v8 write.
 fn read_banners_v8(r: &mut Reader<'_>) -> Result<Vec<BannerKill>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let banner = r.i32()?;
@@ -2284,7 +2380,7 @@ fn read_banners_v8(r: &mut Reader<'_>) -> Result<Vec<BannerKill>> {
 
 /// The v9 bestiary reader — the exact inverse of the v9 write.
 fn read_bestiary_v9(r: &mut Reader<'_>) -> Result<Vec<BestiaryKill>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let id_len = r.u32()? as usize;
@@ -2304,7 +2400,7 @@ fn read_bestiary_v9(r: &mut Reader<'_>) -> Result<Vec<BestiaryKill>> {
 /// v26 widens it to the C# full `int32`; a pre-v26 record carries the
 /// original single clamped byte.
 fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         let kind = r.u16()?;
@@ -2333,7 +2429,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
 
 /// The v7 chests reader — the exact inverse of the v7 write.
 fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
-    let count = r.u32()? as usize;
+    let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(8192));
     // `LoadChests` (`WorldFile.cs:2815-2830`) drops a later chest whose anchor
     // repeats an earlier one (`Chest.RemoveChest`), keeping the first — the
@@ -3498,10 +3594,11 @@ mod tests {
 
     #[test]
     fn dw_2_2_the_chests_round_trip_in_v7() {
-        // DW-2.2: the v7 tail carries `SaveChests`'s shape (`WorldFile.cs:1632-1702`)
-        // — the anchor, the name (the effective one, renamed or default) and the
-        // slots, including interior airs (the implicit-air compression) and the
-        // prefixed items.
+        // DW-2.2: the v7 tail carries `SaveChests`'s logical fields
+        // (`WorldFile.cs:1632-1702`) in a port-native layout — the anchor, the
+        // name (the effective one, renamed or default) and the slots,
+        // including interior airs (the implicit-air compression) and the
+        // prefixed items; the exact bytes are pinned at the end of the test.
         let mut w = World::new("Test".into(), 64, 48);
         let chests = vec![
             ChestRecord {
@@ -3543,6 +3640,42 @@ mod tests {
         let (back, side) = parse(&buf).unwrap();
         let back_chests = side.chests;
         assert_eq!(back_chests, chests);
+
+        // Pin the exact port-native v7 chests bytes (the old witness only
+        // checked the self-round-trip). Layout: u32 chest count; per chest
+        // i32 x, i32 y, u32 name length + UTF-8, u32 slot count; per slot
+        // i32 stack, then u16 kind + u8 prefix when the stack is non-zero.
+        // Differences from the C# `SaveChests` (`WorldFile.cs:1669-1699`):
+        // the stack is a widened i32 vs `(short)` (`:1693`), the kind is a
+        // u16 vs `int32` (`:1696`), an empty slot is 4 B vs `(short)0`
+        // (`:1686`), and the count is the store's slot list vs `chest.maxItems`.
+        let name = b"Gold Chest";
+        let at = buf
+            .windows(name.len())
+            .position(|w| w == name)
+            .expect("the chest name rides the v7 section");
+        let mut head = Vec::new();
+        head.extend_from_slice(&2u32.to_le_bytes());
+        head.extend_from_slice(&12i32.to_le_bytes());
+        head.extend_from_slice(&7i32.to_le_bytes());
+        head.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        assert_eq!(&buf[at - head.len()..at], &head[..]);
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&3u32.to_le_bytes()); // slots count
+        tail.extend_from_slice(&35i32.to_le_bytes()); // stack
+        tail.extend_from_slice(&19u16.to_le_bytes()); // item kind
+        tail.push(0); // prefix
+        tail.extend_from_slice(&0i32.to_le_bytes()); // interior air: i32 0
+        tail.extend_from_slice(&1i32.to_le_bytes());
+        tail.extend_from_slice(&1541u16.to_le_bytes());
+        tail.push(81);
+        // Second chest: anchor (40, 9), empty name, no slots.
+        tail.extend_from_slice(&40i32.to_le_bytes());
+        tail.extend_from_slice(&9i32.to_le_bytes());
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        let after = at + name.len();
+        assert_eq!(&buf[after..after + tail.len()], &tail[..]);
     }
 
     #[test]
@@ -3929,7 +4062,10 @@ mod tests {
         // DW-2.5: the v10 tail carries `SaveNPCs`'s block-B record shape
         // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
         // position, the homeless flag and the home tile — the vanilla's
-        // per-world town roster (the port's internal kind ids).
+        // per-world town roster (the port's internal kind ids). The variation
+        // index is the full `int32` the C# writes (`WorldFile.cs:1758`; v26
+        // matched that width, c3123), so the fixtures use a non-zero value
+        // and one above 255 instead of the all-zero default.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
             chests: Vec::new(),
@@ -3944,7 +4080,7 @@ mod tests {
                     homeless: false,
                     home_x: 6,
                     home_y: 7,
-                    variation_index: 0,
+                    variation_index: 7,
                 },
                 NpcRecord {
                     kind: 17, // the Merchant
@@ -3954,7 +4090,7 @@ mod tests {
                     homeless: true,
                     home_x: -1,
                     home_y: -1,
-                    variation_index: 0,
+                    variation_index: 300,
                 },
             ],
             banner_claimable: Vec::new(),
@@ -4121,7 +4257,7 @@ mod tests {
     #[test]
     fn dw_2_6_the_ore_tiers_round_trip_in_v11() {
         // DW-2.6: the v11 tail carries `WorldGen.SavedOreTiers`
-        // (`WorldGen.cs:3283-3297`) — the seven i32 tiers in the field order,
+        // (`WorldGen.cs:3221-3236`) — the seven i32 tiers in the field order,
         // including the -1 hardmode sentinels and the alternate-metal flips
         // (the tin/lead/tungsten/platinum kinds).
         let mut w = World::new("Test".into(), 32, 32);
@@ -4148,8 +4284,15 @@ mod tests {
     #[test]
     fn dw_2_6_a_v10_payload_loads_default_tiers() {
         // DW-2.6: a v10 payload (the version field patched) carries no ore
-        // section — the World keeps the static defaults (the C#'s reset arm,
-        // `WorldFile.cs:2376-2381`), which is exactly the pre-fix state.
+        // section — the World keeps the `World::new` static defaults
+        // (`WorldGen.SavedOreTiers` initialisers, `WorldGen.cs:3221-3236`,
+        // re-applied by the generation setup `:11293-11296`). This is a port
+        // deviation for the pre-v11 `.trwld` arm: the C# pre-216 reset arm
+        // sets Copper..Gold to -1 (`WorldFile.cs:2376-2381`), not 7/6/9/8,
+        // and `LoadWorld` then runs `CheckSavedOreTiers` (`:746`, `:810-864`)
+        // to re-derive the four metals from the tile counts. The app-side
+        // witness `saveglue::tests::dw_2_6_a_v10_world_starts_at_the_static_defaults`
+        // pins the current static-default behaviour until that re-derive lands.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
             chests: Vec::new(),
@@ -4214,7 +4357,9 @@ mod tests {
     fn the_five_surface_bg_styles_round_trip() {
         // `SaveWorldFlags` writes `WorldGen.corruptBG`/`jungleBG`/`hallowBG`/
         // `crimsonBG` at `WorldFile.cs:1336-1340` and `mushroomBG` at `:1392`;
-        // `LoadWorldFlags` reads them back at `:2211-2218` and `:2219-2221`.
+        // `LoadWorldFlags` reads them back at `WorldFile.cs:2160-2167`
+        // (`setBG` slots 0..7), `:2313` (slot 8), `:2321` (slot 9) and
+        // `:2329-2331` (slots 10..12).
         let mut w = World::new("Test".into(), 32, 32);
         w.corrupt_bg_style = 3;
         w.jungle_bg_style = 4;
@@ -4396,8 +4541,24 @@ mod tests {
         write_world_at(&mut buf, &w, &WorldSide::default(), 23).unwrap();
         let v18 = v18_tail_len(&buf);
         assert!(v18 > 0, "a v23 file carries the dense variants block");
+        // `downgrade(17)` peels the v23 tail and the v22 header/tail and
+        // patches the version, but leaves every v18+ section in the stream.
+        // Cut them so the buffer genuinely ends at the v17 fishron byte (the
+        // w4_g70/w4_g71 arithmetic, applied after the downgrade has already
+        // removed the v22/v23 tails): the 115-byte v18 head, the 8-byte
+        // dungeon pair, the dense variants block and the claimable / creative
+        // / angler trailers. The old code cut only `v18`, slicing into the
+        // variants block and leaving the v18 head/dungeon in the fixture.
         downgrade(&mut buf, 17);
-        buf.truncate(buf.len().saturating_sub(v18));
+        buf.truncate(
+            buf.len()
+                - (v18
+                    + EMPTY_ANGLER_TRAILER
+                    + EMPTY_CREATIVE_TRAILER
+                    + EMPTY_CLAIMABLE_TRAILER
+                    + 8
+                    + 115),
+        );
         let (back, _) = parse(&buf).unwrap();
         assert!(!back.variants_from_save, "a pre-v18 file re-rolls");
         assert!(back.variants.iter().all(|&v| v == 0), "the zeros of World::new");
@@ -4484,6 +4645,100 @@ mod tests {
         assert_eq!(player_path_in_dir(&dir, "a*b/c:d"), dir.join("a_b-c-d.plr"));
         assert_eq!(player_path_in_dir(&dir, "Big Guy"), dir.join("Big_Guy.plr"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The player-path half of the documented Windows device-name deviation
+    /// (ANALYSIS "World path naming"), applied uniformly with the world path:
+    /// the C# `GetPlayerPathFromName` guard (`Main.cs:5091-5094`) is equally
+    /// dead for an absolute `<PlayerPath>\<name>.plr`, so vanilla would use
+    /// `CON.plr`; the port appends `_` to keep the console device untouched.
+    #[test]
+    fn get_player_path_escapes_reserved_device_names() {
+        let dir = player_path_scratch("player-device");
+        for (name, expected) in [
+            ("CON", "CON_.plr"),
+            ("nul", "nul_.plr"),
+            ("AUX", "AUX_.plr"),
+            ("PRN", "PRN_.plr"),
+            ("COM1", "COM1_.plr"),
+            ("lpt9", "lpt9_.plr"),
+            ("COM0", "COM0.plr"),
+            ("Console", "Console.plr"),
+        ] {
+            assert_eq!(file_name(&player_path_in_dir(&dir, name)), expected, "{name}");
+        }
+        touch(&dir, "CON_.plr");
+        assert_eq!(file_name(&player_path_in_dir(&dir, "CON")), "CON_2.plr");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn os_args(args: &[&str]) -> Vec<std::ffi::OsString> {
+        args.iter()
+            .map(|s| std::ffi::OsString::from(*s))
+            .collect()
+    }
+
+    /// c3119 — `-savedirectory` parsing mirrors `Utils.ParseArguements`
+    /// (`Utils.cs:178-214`) + `Program.cs:188`: lower-cased keys, values
+    /// joined from every following non-key token with a single space, no `=`
+    /// key/value form, a `-flag` never taken as the value, and a key with no
+    /// value mapping to "" (`ContainsKey` is still true).
+    #[test]
+    fn savedirectory_follows_parse_arguements() {
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-savedirectory", "C:\\games"])),
+            Some(PathBuf::from("C:\\games"))
+        );
+        // `Utils.cs:193`,`:210` lower-case the key.
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-SaveDirectory", "D:\\Worlds"])),
+            Some(PathBuf::from("D:\\Worlds"))
+        );
+        // `Utils.cs:199-206`: every non-key token is appended with a space,
+        // so an unquoted path with spaces survives.
+        assert_eq!(
+            savedirectory_from_args(os_args(&[
+                "-savedirectory",
+                "C:\\My",
+                "Games",
+                "Terraria"
+            ])),
+            Some(PathBuf::from("C:\\My Games Terraria"))
+        );
+        // No `=` form in the C#: the whole token is just a different key.
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-savedirectory=C:\\x"])),
+            None
+        );
+        assert_eq!(
+            savedirectory_from_args(os_args(&[
+                "-savedirectory=C:\\x",
+                "-savedirectory",
+                "C:\\y"
+            ])),
+            Some(PathBuf::from("C:\\y"))
+        );
+        // A following `-flag` opens the next key instead of becoming the
+        // value; `Program.cs:188` still sees the key with `""`.
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-savedirectory", "-console"])),
+            Some(PathBuf::new())
+        );
+        // Empty argv entries are skipped (`Utils.cs:185-188`).
+        assert_eq!(
+            savedirectory_from_args(os_args(&["", "-savedirectory", "", "C:\\x"])),
+            Some(PathBuf::from("C:\\x"))
+        );
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-console", "-savedirectory", "E:\\w"])),
+            Some(PathBuf::from("E:\\w"))
+        );
+        // Duplicate keys throw in the C# `Dictionary.Add`; the port keeps
+        // the first (documented on `savedirectory_override`).
+        assert_eq!(
+            savedirectory_from_args(os_args(&["-savedirectory", "A", "-savedirectory", "B"])),
+            Some(PathBuf::from("A"))
+        );
     }
 
     /// A taken name walks `2, 3, 4, …` (`:5097-5102`): the second character
@@ -4583,9 +4838,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `Main.GetWorldPathFromName`'s `\\.\` guard (`Main.cs:5118-5121`): a
-    /// reserved Windows device name gets `_` appended, so `CON` is not the
-    /// console device. Case-insensitive, `CON.txt` already lost its dot.
+    /// Windows reserved-device safety deviation (the port's documented
+    /// departure from `Main.GetWorldPathFromName`, `Main.cs:5107-5132`): the
+    /// C# `\\.\` guard (`:5118-5121`) never fires for an absolute
+    /// `<WorldPath>\<stem>.wld` (only a bare `CON`/`NUL` becomes `\\.\`), so
+    /// 1.4.6.2 itself would return `CON.wld`. The port instead appends `_` via
+    /// [`is_reserved_device_name`] so a reserved stem is not the console
+    /// device on Windows; the same rule is applied to player stems
+    /// (`player_path_in_dir`). Case-insensitive; `CON.txt` already lost its dot.
     #[test]
     fn get_world_path_escapes_reserved_device_names() {
         let dir = player_path_scratch("world-device");
@@ -4727,7 +4987,7 @@ mod tests {
     /// (the C#'s count + name list, `WorldFile.cs:1346-1350`) plus the port's
     /// SP-collapsed `anglerQuestFinished`/`anglerQuestTurnedIn` booleans
     /// survive a reload of a port-native world; a pre-v21 file loads the
-    /// empty/false set (and `App::new`'s `WorldGen.cs:6833-6836` derive still
+    /// empty/false set (and `App::new`'s `WorldGen.cs:6779-6782` derive still
     /// runs on whatever list the file carries).
     #[test]
     fn d5_1_the_angler_daily_state_round_trips_in_v21() {
@@ -4928,6 +5188,88 @@ mod tests {
         assert!(!old.force_halloween_for_today);
         assert!(!old.force_xmas_for_today);
         assert!(old.manifest_json.is_empty());
+    }
+
+    /// c3124/c3127 — the v23 tail's port-native shape and C#-style clamping:
+    /// out-of-range tree-top values clamp to 0..=255 instead of aborting the
+    /// whole world parse (the C# `TreeTopsInfo.Load` reads any int,
+    /// `TreeTopsInfo.cs:58-62`), and a payload with more than the 255 extra
+    /// spawn points the C# byte counter can carry (`ExtraSpawnPointManager.cs:
+    /// 451`) is refused by the writer.
+    #[test]
+    fn c3124_c3127_tree_tops_clamp_and_extra_spawn_points_cap() {
+        let mut w = World::new("TreeTops".into(), 16, 12);
+        w.tree_tops = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let pattern: Vec<u8> = w
+            .tree_tops
+            .iter()
+            .flat_map(|&v| (v as i32).to_le_bytes())
+            .collect();
+        let at = buf
+            .windows(pattern.len())
+            .position(|b| b == pattern.as_slice())
+            .expect("the port-native tree-top block");
+        // The C# accepts any int; the port stores u8, so 300 clamps to 255
+        // and -5 clamps to 0 (the old `u8::try_from` bailed the whole load).
+        buf[at..at + 4].copy_from_slice(&300i32.to_le_bytes());
+        buf[at + 4..at + 8].copy_from_slice(&(-5i32).to_le_bytes());
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.tree_tops[0], 255, "300 clamps to the u8 ceiling");
+        assert_eq!(back.tree_tops[1], 0, "-5 clamps to 0");
+        assert_eq!(&back.tree_tops[2..], &w.tree_tops[2..]);
+
+        let mut over = World::new("TooMany".into(), 16, 12);
+        over.extra_spawn_points = (0..256i16).map(|i| (i, 0i16)).collect::<Vec<_>>();
+        let mut out = Vec::new();
+        assert!(
+            write_world(&mut out, &over, &WorldSide::default()).is_err(),
+            "256 extra spawn points exceed the 255 C# byte cap"
+        );
+    }
+
+    /// c3126 — negative section/tail counts are zero records, like the C#
+    /// signed loops (`LoadSigns:2864-2866` short, `LoadNPCs:2922-2923` int
+    /// `while (num-- > 0)`, `LoadWorldFlags:2289-2294` int): the old
+    /// `u32 as usize` counters looped ~4e9 times / bailed the load.
+    #[test]
+    fn c3126_negative_counts_load_as_empty() {
+        let neg = [0xFFu8; 4];
+        let mut r = Reader::new(&neg);
+        assert!(read_banners_v8(&mut r).unwrap().is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_bestiary_v9(&mut r).unwrap().is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_npcs_v10(&mut r, VERSION).unwrap().is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_chests_v7(&mut r).unwrap().is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_angler_v21(&mut r).unwrap().is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_creative_powers_v20(&mut r).unwrap().records.is_empty());
+        let mut r = Reader::new(&neg);
+        assert!(read_banner_claimable_v18(&mut r).unwrap().is_empty());
+
+        // The v23 tail's inline party/extra counters (the old bail!s).
+        let mut w = World::new("Neg".into(), 16, 12);
+        w.party_cooldown = 0x1357_9BDF;
+        w.coin_rain = 0x2468_ACE0;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        for marker in [0x1357_9BDFi32, 0x2468_ACE0i32] {
+            let pat = marker.to_le_bytes();
+            let at = buf
+                .windows(pat.len())
+                .position(|b| b == pat.as_slice())
+                .unwrap_or_else(|| panic!("marker {marker:#x} in the v23 tail"));
+            buf[at + 4..at + 8].copy_from_slice(&neg);
+        }
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.party_cooldown, 0x1357_9BDF);
+        assert!(back.party_celebrants.is_empty());
+        assert_eq!(back.coin_rain, 0x2468_ACE0);
+        assert!(back.extra_spawn_points.is_empty());
     }
 
     #[test]
