@@ -577,15 +577,23 @@ pub struct BackspaceRepeat {
 
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 impl BackspaceRepeat {
-    /// One frame of `:20369-20387`: while Backspace stays held, the rate
-    /// decays 0.05/frame (floored at 0) and a repeat fires when the counter
-    /// runs out, reloading it with `Math.Round(rate)` — .NET's default is
-    /// banker's rounding (`MidpointRounding.ToEven`). Released resets 7/15.
-    /// Returns `flag` — the repeat-fire bit the backspace gate ORs with the
-    /// press edge (`:20388`).
+    /// One frame of `:20369-20387` with no IME composition (`step_ime(held,
+    /// held_old, false)`).
     pub fn step(&mut self, held: bool, held_old: bool) -> bool {
+        self.step_ime(held, held_old, false)
+    }
+
+    /// One frame of `Main.cs:20369-20387`: while Backspace stays held **and**
+    /// `!imeCompositionActive`, the rate decays 0.05/frame (floored at 0) and
+    /// a repeat fires when the counter runs out, reloading it with
+    /// `Math.Round(rate)` — .NET's default is banker's rounding
+    /// (`MidpointRounding.ToEven`). The C# gate is part of the `if`
+    /// condition, so an active IME composition takes the `else` arm: rate 7 /
+    /// count 15 and no fire. Released resets 7/15 too. Returns `flag` — the
+    /// repeat-fire bit the backspace gate ORs with the press edge (`:20388`).
+    pub fn step_ime(&mut self, held: bool, held_old: bool, ime_composition: bool) -> bool {
         let mut fire = false;
-        if held && held_old {
+        if held && held_old && !ime_composition {
             self.rate -= 0.05;
             if self.rate < 0.0 {
                 self.rate = 0.0;
@@ -639,6 +647,12 @@ fn round_to_even(v: f32) -> i32 {
 /// (search 50, chest 20), so the pass lands through [`TextField::set_text`].
 /// Returns the flags+text and, when a copy/cut fired, the string to write to
 /// the OS clipboard (`Platform.Get<IClipboard>().Value = oldString`).
+///
+/// The Backspace trim is snippet-aware: `Main.cs:20390-20391` parses the line
+/// with `ChatManager.ParseMessage` and drops the last snippet's whole
+/// `TextOriginal` when it carries `DeleteWhole` (`[i:…]` / `[g:…]` tags),
+/// else `Utils.TrimLastCharacter` — see [`crate::chat::delete_last_token`].
+/// This wrapper passes `ime_composition = false` (no active IME composition).
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub fn get_input_text(
     field: &mut TextField,
@@ -646,6 +660,27 @@ pub fn get_input_text(
     repeat: &mut BackspaceRepeat,
     clipboard: &str,
     allow_multi_line: bool,
+) -> (InputTextResult, Option<String>) {
+    get_input_text_with_ime(field, keys, repeat, clipboard, allow_multi_line, false)
+}
+
+/// [`get_input_text`] with the `Main.imeCompositionActive` snapshot
+/// (`Main.cs:20369`, `:20388`, assigned after the pass at `:20393` from
+/// `Platform.Get<IImeService>().CompositionString`). While `ime_composition`
+/// holds, the held-Backspace machine takes its reset arm (rate 7 / count 15,
+/// no fire) and the press-edge term is suppressed, so neither the edge nor a
+/// repeat trims the text under an active composition window. The caller passes
+/// the value as the C# static holds it at the pass head (the previous frame's
+/// composition state); the App's winit IME feed is not wired yet, so
+/// [`get_input_text`] keeps the `false` default (c2516 a04-144, partial).
+#[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
+pub fn get_input_text_with_ime(
+    field: &mut TextField,
+    keys: &InputKeys,
+    repeat: &mut BackspaceRepeat,
+    clipboard: &str,
+    allow_multi_line: bool,
+    ime_composition: bool,
 ) -> (InputTextResult, Option<String>) {
     let old_string = field.text.clone();
     let mut text = old_string.clone();
@@ -695,14 +730,19 @@ pub fn get_input_text(
         }
     }
     text += &new_keys; // `:20086`
-    // The Backspace machine (`:20369-20387`) then the trim gate (`:20388`):
-    // the press edge OR the repeat fire, and only a non-empty string trims.
-    // The `ChatManager.ParseMessage` snippet arm (`:20110-20111`) is chat
-    // markup ([i:...] etc.) — none of the text-field consumers produce it, so
-    // the plain `TrimLastCharacter` arm is the live one (documented).
-    let fire = repeat.step(keys.backspace, keys.backspace_old);
-    if ((keys.backspace && !keys.backspace_old) || fire) && !text.is_empty() {
-        text = trim_last_character(&text);
+    // The Backspace machine (`Main.cs:20369-20387`) then the trim gate
+    // (`:20388-20392`): the press edge OR the repeat fire, and only a
+    // non-empty string trims. Both the repeat arm (`:20369`'s
+    // `!imeCompositionActive`) and the press-edge term (`:20388`) are gated
+    // by the IME composition snapshot. The trim parses the live line as
+    // `ChatManager.ParseMessage` and drops the last snippet's whole
+    // `TextOriginal` when it carries `DeleteWhole` (`:20390-20391`, the item
+    // `[i:…]` / glyph `[g:…]` tags), else trims one character — the virtual
+    // keyboard's SYMBOL table can type `[`, `]` and `:`, so the snippet arm
+    // is reachable there (c2516).
+    let fire = repeat.step_ime(keys.backspace, keys.backspace_old, ime_composition);
+    if ((keys.backspace && !keys.backspace_old && !ime_composition) || fire) && !text.is_empty() {
+        crate::chat::delete_last_token(&mut text);
     }
     // The consumers' `SetText` cap (`UITextBox.cs:44-49` via
     // `UISearchBar.SetContents` `:80-81` / the keyboard's `this.Text = text`
@@ -2249,6 +2289,73 @@ mod tests {
         let mut f = TextField::new("", 20);
         let (res, _) = get_input_text(&mut f, &keys, &mut r, "a\nb", true);
         assert_eq!(res.text, "a\nb");
+    }
+
+    /// c2516 (a04-145) — `Main.cs:20388-20392`: Backspace parses the line as
+    /// `ChatManager.ParseMessage` and drops the whole `TextOriginal` when the
+    /// last snippet carries `DeleteWhole` (`[i:…]`/`[g:…]`), else trims one
+    /// character. Reachable from the virtual keyboard: the on-screen SYMBOL
+    /// table carries `[`, `]` and `:`.
+    #[test]
+    fn get_input_text_backspace_drops_a_whole_delete_whole_tag() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let keys = InputKeys { backspace: true, ..Default::default() };
+        // The item `[i:2]` tag trims as a unit (`ItemTagHandler.cs:24-26`).
+        let mut f = TextField::new("name [i:2]", 50);
+        let mut r = BackspaceRepeat::default();
+        let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
+        assert_eq!(res.text, "name ", "the whole item tag is one token");
+        // A glyph tag goes the same way; a plain tail still trims one char.
+        let mut f = TextField::new("a[g:0]", 50);
+        let mut r = BackspaceRepeat::default();
+        let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
+        assert_eq!(res.text, "a");
+        let mut f = TextField::new("abc", 50);
+        let mut r = BackspaceRepeat::default();
+        let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
+        assert_eq!(res.text, "ab");
+        // A tag that is not at the tail is not a snippet boundary: the plain
+        // trailing char trims instead of the tag.
+        let mut f = TextField::new("[i:2]ab", 50);
+        let mut r = BackspaceRepeat::default();
+        let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
+        assert_eq!(res.text, "[i:2]a");
+    }
+
+    /// c2516 (a04-144) — `Main.cs:20369`/`:20388`: `imeCompositionActive`
+    /// gates both the held-Backspace repeat arm (the C# falls into the `else`
+    /// reset: rate 7 / count 15, no fire) and the press-edge trim.
+    #[test]
+    fn get_input_text_ime_composition_gates_backspace() {
+        let mut f = TextField::new("abc", 20);
+        let mut r = BackspaceRepeat::default();
+        let press = InputKeys { backspace: true, ..Default::default() };
+        // IME active: the press edge does not trim and the machine resets
+        // (`Main.cs:20369-20387` else arm, `:20388` `!imeCompositionActive`).
+        let (res, _) = get_input_text_with_ime(&mut f, &press, &mut r, "", false, true);
+        assert_eq!(res.text, "abc");
+        // Held frames under the active composition never fire either.
+        let held = InputKeys {
+            backspace: true,
+            backspace_old: true,
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            let (res, _) = get_input_text_with_ime(&mut f, &held, &mut r, "", false, true);
+            assert_eq!(res.text, "abc");
+        }
+        // Composition ends: the press edge trims again.
+        let (res, _) = get_input_text(&mut f, &press, &mut r, "", false);
+        assert_eq!(res.text, "ab");
+        // The machine restarted at the 15-frame seed, so the 16th held frame
+        // is the first repeat fire (`:20376-20381`).
+        for _ in 0..15 {
+            let (res, _) = get_input_text(&mut f, &held, &mut r, "", false);
+            assert_eq!(res.text, "ab");
+        }
+        let (res, _) = get_input_text(&mut f, &held, &mut r, "", false);
+        assert_eq!(res.text, "a");
     }
 
     // --- SEAL witnesses (W4-c25 retire, research/281) — WRITTEN NOT RUN.

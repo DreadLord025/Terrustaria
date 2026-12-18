@@ -1333,11 +1333,32 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
     }
 }
 
-/// `Main.cs:64995-65003`'s tax pump: while a Tax Collector is alive the
-/// player's `taxTimer` counts the dayRate iterations and every
-/// `Player.taxRate` (3600) ticks collects the taxes.
-pub(crate) fn update_taxes(world: &mut tr_core::World, day_rate: i32) {
-    if !world.tax_collector {
+/// `Main.cs:66833-66841` (1.4.6.2)'s tax pump: while a Tax Collector is alive
+/// the player's `taxTimer` counts the dayRate iterations and every
+/// `Player.taxRate` (3600) ticks collects the taxes:
+///
+/// ```csharp
+/// if (NPC.taxCollector && netMode != 2 && !gameMenu)
+/// {
+///     Main.player[myPlayer].taxTimer += dayRate;
+///     if (Main.player[myPlayer].taxTimer >= Player.taxRate)
+///     {
+///         Main.player[myPlayer].taxTimer -= Player.taxRate;
+///         Main.player[myPlayer].CollectTaxes();
+///     }
+/// }
+/// ```
+///
+/// A multiplayer host (`netMode == 2`) and the game menu never run the pump;
+/// single-player (`netMode == 0`) and clients (`netMode == 1`) do. `is_host`
+/// is `netMode == 2`, `game_menu` is `Main.gameMenu`.
+pub(crate) fn update_taxes_for(
+    world: &mut tr_core::World,
+    day_rate: i32,
+    is_host: bool,
+    game_menu: bool,
+) {
+    if is_host || game_menu || !world.tax_collector {
         return;
     }
     world.tax_timer += day_rate;
@@ -1346,6 +1367,16 @@ pub(crate) fn update_taxes(world: &mut tr_core::World, day_rate: i32) {
     }
     world.tax_timer -= crate::world_sim::npcs::TAX_RATE;
     collect_taxes(world);
+}
+
+/// The pre-gate call shape (`world.tax_collector` only) kept for the existing
+/// callers (`app/frame/world.rs:905`, `world_sim/npcs.rs` tests): c2662
+/// PARTIAL — the live site must switch to [`update_taxes_for`] with
+/// `is_host = matches!(self.net, NetRole::Host(_))` and `game_menu = false`
+/// (the time phase only runs in-game). Until then the host arm still runs the
+/// pump unconditionally.
+pub(crate) fn update_taxes(world: &mut tr_core::World, day_rate: i32) {
+    update_taxes_for(world, day_rate, false, false);
 }
 
 /// `Player.CollectTaxes` (`Player.cs:24305-24331`): 50 copper per housed,
@@ -2024,6 +2055,38 @@ mod tests {
         w.tax_payers = 100;
         collect_taxes(&mut w);
         assert_eq!(w.tax_money, crate::world_sim::npcs::TAX_CAP);
+    }
+
+    /// c2662 — `Main.cs:66833-66841` (1.4.6.2): the tax pump is
+    /// `if (NPC.taxCollector && netMode != 2 && !gameMenu)`. A host
+    /// (`netMode == 2`) and the game menu never accrue or collect;
+    /// single-player (`netMode == 0`) and clients (`netMode == 1`) still do.
+    #[test]
+    fn c2662_the_tax_pump_skips_the_host_and_the_game_menu() {
+        // Host (`netMode == 2`): no accrual, no collection.
+        let mut host = World::new("t".into(), 8, 8);
+        host.tax_collector = true;
+        host.tax_payers = 1;
+        host.tax_timer = crate::world_sim::npcs::TAX_RATE - 1;
+        update_taxes_for(&mut host, 1, true, false);
+        assert_eq!(host.tax_timer, crate::world_sim::npcs::TAX_RATE - 1);
+        assert_eq!(host.tax_money, 0);
+        // `!gameMenu`: the menu skips the pump the same way.
+        let mut menu = World::new("t".into(), 8, 8);
+        menu.tax_collector = true;
+        menu.tax_payers = 1;
+        menu.tax_timer = crate::world_sim::npcs::TAX_RATE - 1;
+        update_taxes_for(&mut menu, 1, false, true);
+        assert_eq!(menu.tax_timer, crate::world_sim::npcs::TAX_RATE - 1);
+        assert_eq!(menu.tax_money, 0);
+        // Single-player / client: accrues to taxRate, wraps and collects.
+        let mut sp = World::new("t".into(), 8, 8);
+        sp.tax_collector = true;
+        sp.tax_payers = 1;
+        sp.tax_timer = crate::world_sim::npcs::TAX_RATE - 1;
+        update_taxes_for(&mut sp, 1, false, false);
+        assert_eq!(sp.tax_timer, 0);
+        assert_eq!(sp.tax_money, 50);
     }
 
 

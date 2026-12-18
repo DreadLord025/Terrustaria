@@ -681,16 +681,40 @@ pub fn list_players(
     out
 }
 
-/// `Main.EraseWorld` (`Main.cs:4796-4813`; the mode-9 Yes branch calls it,
-/// `Main.cs:49681-49683`): moves the `.wld` and its `.bak`/`.bak2..9` files to
-/// the recycle bin inside a `try { ... } catch { }` (`Main.cs:4798-4814`) — a
-/// locked file never aborts the remaining moves and the error is swallowed.
-/// Deliberate deviations: the port has no recycle bin, and it additionally
-/// removes `<path>.trplayer`, `<path>.map` and its own `<path>.trfav` favourite
-/// stand-in (`persist.rs:19-28`). Vanilla leaves the `.map`/`.trplayer` alone;
-/// the port's `.trfav` is the per-file replacement for the central
-/// `LocalFavoriteData`, so dropping it with the world prevents a same-named
-/// replacement from inheriting the star and the blocked delete click (K5-13).
+/// `Main.EraseWorld` (`Main.cs:5056-5078`; 1.4.6.2 — the mode-9 Yes branch
+/// calls it): when `!IsCloudSave` it moves only `Path`, `Path + ".bak"` and
+/// `Path + ".bak2"`..`".bak9"` to the recycle bin inside a `try { ... } catch
+/// { }` (`:5058-5078`) — a locked file never aborts the remaining moves and
+/// the error is swallowed:
+///
+/// ```csharp
+/// if (!WorldList[i].IsCloudSave)
+/// {
+///     Platform.Get<IPathService>().MoveToRecycleBin(WorldList[i].Path);
+///     Platform.Get<IPathService>().MoveToRecycleBin(WorldList[i].Path + ".bak");
+///     for (int j = 2; j <= 9; j++)
+///         Platform.Get<IPathService>().MoveToRecycleBin(WorldList[i].Path + ".bak" + j);
+/// }
+/// ```
+///
+/// Deliberate deviations (documented; the port has no recycle bin and no
+/// cloud arm — erases delete outright): besides the vanilla set below,
+/// `erase_world` also removes `<path>.trplayer`, `<path>.map` and its own
+/// `<path>.trfav` favourite stand-in. Vanilla leaves both `.trplayer` and
+/// `.map` alone (c2579):
+///   * `<path>.trplayer` is the port's live-session sidecar (`persist.rs:1-6`,
+///     versioned text beside the `.trwld`; vanilla keeps the live player in
+///     `.plr`/memory only). Removing it with the world stops a same-named
+///     replacement world from inheriting the erased world's live character
+///     state (the counterpart of the `.trfav` K5-13 rule).
+///   * `<path>.map` is the orphan shared map (vanilla keys `.map` per player,
+///     `WorldMap.cs:234-243`; the plan-ordered drop recorded in
+///     `docs/ANALYSIS.md`'s world-metadata deviations bullet).
+///   * `<path>.trfav` is the per-file replacement for the central
+///     `LocalFavoriteData`, so dropping it with the world prevents a
+///     same-named replacement from inheriting the star and the blocked delete
+///     click (K5-13).
+///
 /// Missing files are ignored and every per-file error is swallowed, matching
 /// the source's catch; the `Result` stays for the callers, which still see
 /// `Ok(())` unless they choose differently later.
@@ -1743,12 +1767,20 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `Main.EraseWorld` (`Main.cs:5056-5078`, 1.4.6.2) recycles only the
+    /// world file, `.bak` and `.bak2..9`; it never touches `<path>.trplayer`
+    /// or `<path>.map`. Port deviation witness (c2579): the port deletes
+    /// outright and also drops its own `.trplayer` live-session sidecar, the
+    /// orphan shared `.map` and the per-file `.trfav` star stand-in — all
+    /// deliberate deviations documented on [`erase_world`].
     #[test]
     fn erase_world_removes_the_world_and_its_sidecars() {
         let dir = temp_dir("tr-savelist-erase");
         let world = dir.join("gone.trwld");
         write_world(&world, "Gone", 64, 48);
+        // Port-only live-session sidecar (`persist.rs`), vanilla leaves none.
         std::fs::write(dir.join("gone.trplayer"), b"3\n1 1 100\n").unwrap();
+        // The orphan shared map (vanilla keys maps per player).
         std::fs::write(dir.join("gone.map"), b"").unwrap();
         std::fs::write(dir.join("gone.trfav"), b"").unwrap();
         // `Main.cs:5063-5067`: the `.bak` and `.bak2..9` rotation siblings.
@@ -1761,6 +1793,8 @@ mod tests {
         assert!(!dir.join("gone.trwld.bak").exists());
         assert!(!dir.join("gone.trwld.bak2").exists());
         assert!(!dir.join("gone.trwld.bak9").exists());
+        // Port deviation (c2579): the `.trplayer` live-session sidecar goes
+        // with the world so a same-named replacement cannot inherit it.
         assert!(!dir.join("gone.trplayer").exists());
         assert!(!dir.join("gone.map").exists());
         // K5-13: the port's `<stem>.trfav` stands in for the central
