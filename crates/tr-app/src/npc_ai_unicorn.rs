@@ -223,17 +223,23 @@ pub(crate) fn unicorn_step_with_dust(
                 let py = cy + unit.1 * 40.0 * radial;
                 let vy = rng.next_float_direction() * 3.0;
                 // `Damage: this.GetAttackDamage_ForProjectiles(40f, 30f)`
-                // (`NPC.cs:7052-7055`): the classic 40 (the port runs
-                // classic difficulty — the same fold as the NebulaBeast's
-                // 50, `npc.rs`'s `update_nebula_beast`). KnockBack 0,
-                // `ai0 = num3` (the target slot).
+                // (`NPC.cs:63164` + `:7086-7089`): the clamped
+                // `Utils.Remap(difficulty, Classic, Expert, 40, 30)` —
+                // Classic 40, Expert/Master (and FTW) 30 via
+                // `npc.rs::npc_difficulty`. KnockBack 0, `ai0 = num3`
+                // (the target slot).
+                let damage = crate::npc_ai_style37::attack_damage_for_projectiles(
+                    crate::npc::npc_difficulty(world),
+                    40.0,
+                    30.0,
+                );
                 npc.wants_hostile_shot_ai.push(HostileShotAi {
                     kind: HORSEMAN_PUMPKIN,
                     x: px,
                     y: py,
                     vx: npc.vx,
                     vy,
-                    damage: 40,
+                    damage,
                     ai0: npc.target as f32,
                     ai1: 0.0,
                     // S1-D-4 W-10 union point 5: the SetDefaults scale
@@ -673,13 +679,43 @@ pub(crate) fn unicorn_step_with_dust(
     // body started this tick at (not the end-of-tick value, which would make
     // the frozen-x gate always true).
     npc.unicorn_stuck_x = npc.x;
-    let nx = npc.x + npc.vx;
+    // `NPC.cs:93808-93814` — `Collision_WaterCollision` re-probes at the
+    // pre-move position and latches honey/shimmer while wet (`:94347-
+    // 94358`), clearing both only when dry; the gravity above read the
+    // previous tick's latch (the `integrate_flyer_collision` re-probe,
+    // `npc.rs:7739-7743`).
+    let (wet, honey_wet, shimmer_wet) =
+        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
+    npc.wet = wet;
+    if wet {
+        npc.honey_wet = npc.honey_wet || honey_wet;
+        npc.shimmer_wet = npc.shimmer_wet || shimmer_wet;
+    } else {
+        npc.honey_wet = false;
+        npc.shimmer_wet = false;
+    }
+    // `NPC.cs:93828-93845` + `Collision_MoveWhileWet` (`:94068-94088`):
+    // a wet body integrates `velocity * Slowdown` — shimmer 0.375,
+    // honey 0.25, water/lava 0.5 (`:6029-6035`) — with the velocity
+    // itself unchanged; the dry path integrates at full speed.
+    let wet_slow = if npc.wet {
+        if npc.shimmer_wet {
+            0.375
+        } else if npc.honey_wet {
+            0.25
+        } else {
+            0.5
+        }
+    } else {
+        1.0
+    };
+    let nx = npc.x + npc.vx * wet_slow;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
     } else {
         npc.vx = 0.0;
     }
-    let ny = npc.y + npc.vy;
+    let ny = npc.y + npc.vy * wet_slow;
     if !crate::player::collides_rect(world, npc.x, ny, w, h) {
         npc.y = ny;
         npc.on_ground = false;
@@ -1384,5 +1420,70 @@ mod tests {
         assert_eq!(m.ai[3], 30.0, "the gate pins ai[3] to the window");
         assert_eq!(m.despawn_timer, 10, "the gate arms despawn 10");
         assert_eq!(m.facing, 1, "the gate restores the direction");
+    }
+
+    /// `NPC.cs:63164` + `:7086-7089` — the pumpkin lob damage is
+    /// `GetAttackDamage_ForProjectiles(40, 30)`: Classic 40, Expert 30,
+    /// Master (clamped to the expert value) 30.
+    #[test]
+    fn s1_f_13b2_the_horseman_lob_damage_follows_the_difficulty_remap() {
+        let mut w = ground();
+        let p = player_at(&w, 150.0, 95.0);
+        for (game_mode, want) in [(0i32, 40i32), (1, 30), (2, 30)] {
+            w.game_mode = game_mode;
+            let mut n = grounded(NpcKind::HeadlessHorseman, &w, 60.0, 1);
+            n.target = 0;
+            n.frame = 0; // the gallop dust band stays shut
+            n.local_ai[0] = 480.0; // the fire tick
+            n.wants_hostile_shot_ai.clear();
+            let mut rng = UnifiedRandom::new(42);
+            unicorn_step(&mut n, &w, &p, &mut rng);
+            assert_eq!(n.wants_hostile_shot_ai.len(), 1, "the lob fired");
+            assert_eq!(
+                n.wants_hostile_shot_ai[0].damage, want,
+                "game_mode {game_mode}: GetAttackDamage(40, 30)"
+            );
+        }
+    }
+
+    /// `NPC.cs:93828-93845` + `Collision_MoveWhileWet` (`:94068-94088`):
+    /// the movement tail applies the per-liquid speed to the displacement
+    /// (water/lava 0.5, honey 0.25, shimmer 0.375) and leaves the
+    /// velocity unchanged; dry movement stays at 1.0.
+    #[test]
+    fn s1_f_13b2_the_movement_tail_applies_the_wet_slow_factor() {
+        let base = ground();
+        let p = player_at(&base, 150.0, 95.0);
+        for (liquid, want) in [
+            (None, 1.0f32),
+            (Some(tr_core::tile::LiquidKind::Water), 0.5),
+            (Some(tr_core::tile::LiquidKind::Honey), 0.25),
+            (Some(tr_core::tile::LiquidKind::Shimmer), 0.375),
+        ] {
+            let mut w = ground();
+            if let Some(lk) = liquid {
+                // Fill the body's column neighbourhood so `wet_collision`
+                // (the centred 10 × h/2 probe) hits the liquid cell.
+                for ty in 90..100 {
+                    for tx in 50..75 {
+                        let i = w.index(tx, ty);
+                        w.tiles[i].liquid = 255;
+                        w.tiles[i].set_liquid_kind(lk);
+                    }
+                }
+            }
+            let mut rng = UnifiedRandom::new(0);
+            let mut n = grounded(NpcKind::Hellhound, &w, 60.0, 1);
+            n.vx = 1.0;
+            let x0 = n.x;
+            unicorn_step(&mut n, &w, &p, &mut rng);
+            assert_eq!(n.wet, liquid.is_some(), "{liquid:?}: the tail re-probed wet");
+            let dx = n.x - x0;
+            assert!(
+                (dx - n.vx * want).abs() < 1e-4,
+                "{liquid:?}: dx {dx} != vx {} * {want}",
+                n.vx
+            );
+        }
     }
 }

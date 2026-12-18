@@ -52,6 +52,11 @@
 //!   — the sim's transform drain owns the defaults swap + the
 //!   bottom-anchored reposition (`npc.rs::transform_to_kind`).
 //! * `Main.expertMode` rides [`Style89Env::expert`].
+//! * `Main.netMode != 1` (the pre-hatch wiggle gate, `:38799`) rides
+//!   [`style89_step_net`]: a `net_mode == 1` client skips the wiggle
+//!   block (and its three draws). [`style89_step`] is the existing
+//!   single-player wrapper (`net_mode = 0`) kept for the axis caller
+//!   until the `net_mode` field is threaded through `npc.rs`.
 //!
 //! See docs/ANALYSIS.md "The Mothron Egg (W4-d32 aiStyle-89, code-only)".
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
@@ -110,7 +115,22 @@ pub struct Style89Outcome {
 /// One fixed step of the aiStyle-89 arm (`NPC.cs:38769-38811`), in
 /// C# order. `npc` is the egg (type 478). The caller owns the
 /// gravity integration and drains the transform request.
+///
+/// Single-player wrapper (`Main.netMode = 0`): the axis caller
+/// (`npc.rs::axis_style89`) has no net-mode input yet; use
+/// [`style89_step_net`] to pass the real `Main.netMode`.
 pub fn style89_step(npc: &mut Npc, env: &mut Style89Env<'_>) -> Style89Outcome {
+    style89_step_net(npc, env, 0)
+}
+
+/// [`style89_step`] with `Main.netMode`: the pre-hatch wiggle is gated
+/// by `Main.netMode != 1` (`NPC.cs:38799`), so a multiplayer client
+/// (`net_mode == 1`) skips the wiggle block and its three draws.
+pub fn style89_step_net(
+    npc: &mut Npc,
+    env: &mut Style89Env<'_>,
+    net_mode: u8,
+) -> Style89Outcome {
     let mut out = Style89Outcome::default();
     // `:38771-38780` — the roll damping.
     if npc.vy == 0.0 {
@@ -139,7 +159,8 @@ pub fn style89_step(npc: &mut Npc, env: &mut Style89Env<'_>) -> Style89Outcome {
     // `:38799-38810` — the pre-hatch wiggle (the f64 comparisons). On the
     // hatch tick C# `Transform` has already zeroed `ai[0]` (`:82091-82094`), so
     // the `ai[0] >= 675` gate is false: skip the wiggle, no RNG drawn.
-    if !hatched
+    if net_mode != 1
+        && !hatched
         && npc.vy == 0.0
         && (npc.vx.abs() as f64) < 0.2
         && (npc.ai[0] as f64) >= num1255 as f64 * 0.75
@@ -298,5 +319,38 @@ mod tests {
         }
         assert_eq!(rng.peek(), UnifiedRandom::new(89).peek(), "no draws");
         assert_eq!(n.ai[0], 600.0);
+    }
+
+    /// `NPC.cs:38799` — `Main.netMode != 1` gates the pre-hatch wiggle:
+    /// a client (`net_mode == 1`) still runs the roll damping + clock
+    /// but skips the wiggle block and draws no RNG; the host (`net_mode
+    /// == 0`) on the same state takes the gate draw.
+    #[test]
+    fn w4_d32_s89_the_client_skips_the_wiggle() {
+        let mut rng = UnifiedRandom::new(478);
+        let mut n = egg(100.0, 100.0);
+        n.ai[0] = 674.0; // the bump makes 675 = 900 × 0.75 exactly
+        n.vx = 0.1;
+        n.vy = 0.0;
+        let mut e = Style89Env { expert: false, rng: &mut rng };
+        let _ = style89_step_net(&mut n, &mut e, 1);
+        assert_eq!(n.vx, 0.1f32 * 0.9f32, "the roll damping still runs");
+        assert_eq!(n.vy, 0.0, "the client leaves vy untouched");
+        assert_eq!(rng.peek(), UnifiedRandom::new(478).peek(), "no draws on the client");
+        // The host path still takes the wiggle gate draw.
+        let mut rng2 = UnifiedRandom::new(478);
+        let mut n2 = egg(100.0, 100.0);
+        n2.ai[0] = 674.0;
+        n2.vx = 0.1;
+        n2.vy = 0.0;
+        let mut e2 = Style89Env { expert: false, rng: &mut rng2 };
+        let _ = style89_step_net(&mut n2, &mut e2, 0);
+        let mut oracle = UnifiedRandom::new(478);
+        let gate = oracle.next_range(-10, 120);
+        if (gate as f32) < 0.0 {
+            let _ = oracle.next_range(20, 40);
+            let _ = oracle.next_range(-20, 20);
+        }
+        assert_eq!(rng2.peek(), oracle.peek(), "the host draws the wiggle gate");
     }
 }

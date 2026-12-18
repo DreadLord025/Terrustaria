@@ -1319,10 +1319,19 @@ pub(crate) fn solid_tiles_versatile(world: &World, x0: i32, x1: i32, y0: i32, y1
     solid_tiles(world, x0, x1, y0, y1)
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs`'s `SolidTile(int, int)`):
-/// the tile is active, not actuated, solid-or-solid-top.
+/// `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70891`): a
+/// missing tile reads true; otherwise active, not actuated, `tileSolid`,
+/// NOT `tileSolidTop` (platforms), not a half-brick and unsloped
+/// (`noDoors` is false at the callers here).
 fn worldgen_solid_tile(world: &World, x: i32, y: i32) -> bool {
-    tile_at(world, x, y).is_some_and(|t| nactive(t) && (raw_solid(t.kind) || raw_solid_top(t.kind)))
+    let Some(t) = tile_at(world, x, y) else {
+        return true; // `if (Main.tile[i, j] == null) return true;` (:70876-70878)
+    };
+    nactive(t)
+        && raw_solid(t.kind)
+        && !raw_solid_top(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
 }
 
 /// `NPC.SolidOrSlopedTileOrPlatform` (`NPC.cs:53398-53405`):
@@ -6180,5 +6189,41 @@ mod tests {
         assert_eq!(n_b3.defense_override, Some(30 + 8 + 2));
         assert!((f2 - b2 - 0.25).abs() < 1e-5, "one +0.25 num2 row");
         assert!((f3 - b3v * 0.8).abs() < 1e-5, "one ×0.8 num3 row");
+    }
+
+    /// `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70891`):
+    /// absent/OOB reads true; `active && tileSolid && !tileSolidTop &&
+    /// !halfBrick && slope == 0 && !inActive` (:70880) is the whole test.
+    #[test]
+    fn s1_d_3_town_worldgen_solid_tile_matches_the_csharp_predicate() {
+        let mut w = ground();
+        // Out of bounds: the C# `Main.tile[i, j] == null` branch is true.
+        assert!(worldgen_solid_tile(&w, -1, 0), "OOB reads solid");
+        // The ground() stone floor at row 120 is solid.
+        assert!(worldgen_solid_tile(&w, 60, 120));
+        // Air (inactive): false.
+        assert!(!worldgen_solid_tile(&w, 60, 110));
+        // Actuated (inActive) solid tile: false.
+        let i = w.index(61, 120);
+        w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
+        assert!(!worldgen_solid_tile(&w, 61, 120));
+        // Half-brick solid tile: false (`!halfBrick()`).
+        let i = w.index(62, 120);
+        w.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+        assert!(!worldgen_solid_tile(&w, 62, 120));
+        // Sloped solid tile: false (`slope() == 0`).
+        let i = w.index(63, 120);
+        w.tiles[i].set_slope(1);
+        assert!(!worldgen_solid_tile(&w, 63, 120));
+        // Solid-top platform: false (`!TileSolidTop[type]`).
+        let platform = (0..tr_core::tiledata::TILE_COUNT as u16)
+            .find(|&k| raw_solid_top(k) && raw_solid(k))
+            .expect("a solid-top tile kind exists");
+        let i = w.index(64, 120);
+        w.tiles[i].kind = platform;
+        assert!(
+            !worldgen_solid_tile(&w, 64, 120),
+            "kind {platform} is solid-top"
+        );
     }
 }
