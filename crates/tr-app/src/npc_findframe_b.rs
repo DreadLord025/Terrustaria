@@ -522,16 +522,25 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             } else {
                 s.sprite_dir = if i.vx < 0.0 { -1 } else { 1 };
-                s.counter += i.vx.abs() * 0.4;
+                // `NPC.cs:75304-75313`: C# `frameCounter` is a `double`
+                // (`:6499`) and `Math.Abs(velocity.X) * 0.4f` is the f32
+                // product widened to double before the add. Keep the add,
+                // the `> 8.0` threshold and the `-= 8.0` remainder in f64 so
+                // the rounding matches C# (AUDIT-3 c1171); the model field is
+                // still f32, so the stored tick boundary can round (full f64
+                // state needs `Npc.frame_counter` in npc.rs).
+                let next = s.counter as f64 + (i.vx.abs() * 0.4f32) as f64;
                 if row == 10 || row == 11 {
                     row = 12;
                     s.counter = 0.0;
-                } else if s.counter > 8.0 {
-                    s.counter -= 8.0;
+                } else if next > 8.0 {
+                    s.counter = (next - 8.0) as f32;
                     row += 1;
                     if row > 9 {
                         row = 3;
                     }
+                } else {
+                    s.counter = next as f32;
                 }
             }
             s.row = row;
@@ -1043,8 +1052,12 @@ mod tests {
         // Landing from the air row: row 12, counter reset.
         find_frame_b(FindFrameKind::Wolf, &mut s, &input(3.0, 0.0));
         assert_eq!((s.row, s.counter, s.sprite_dir), (12, 0.0, 1));
-        // The run at vx 4: 1.6 a tick, the 6th tick steps (9.6 > 8) and
-        // keeps the 1.6 remainder; row 12 > 9 wraps to 3 on the step.
+        // The run at vx 4: the C# `frameCounter` is a `double` (`NPC.cs:6499`)
+        // and `Math.Abs(velocity.X) * 0.4f` is the f32 product
+        // `1.600000023841858` widened to double (`:75304`). After five ticks
+        // the double counter is 8.00000011920929 > 8.0, so row 4 lands on
+        // tick 5 and the `-= 8.0` remainder (`:75310-75313`) is 2^-23; after
+        // six ticks the counter is 1.6000001430511475 (the exact f32 stored).
         let run = input(4.0, 0.0);
         let mut s = FrameState { row: 3, ..Default::default() };
         let mut rows = Vec::new();
@@ -1052,10 +1065,8 @@ mod tests {
             find_frame_b(FindFrameKind::Wolf, &mut s, &run);
             rows.push(s.row);
         }
-        assert_eq!(rows, [3, 3, 3, 3, 3, 4]);
-        // The C# keeps the remainder (`-= 8`): 6 × 1.6f = 9.599999f,
-        // minus 8 = 1.5999994f — the exact f32 the vanilla carries.
-        assert_eq!(s.counter, 1.6f32 * 6.0 - 8.0);
+        assert_eq!(rows, [3, 3, 3, 3, 4, 4]);
+        assert_eq!(s.counter, 1.6000001430511475);
         // The run wrap: row 9 + one step → 3.
         let mut s = FrameState { row: 9, counter: 7.0, ..Default::default() };
         find_frame_b(FindFrameKind::Wolf, &mut s, &run);

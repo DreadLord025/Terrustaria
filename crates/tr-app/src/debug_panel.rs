@@ -1052,7 +1052,12 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                 }
                 None => None,
             };
-            let mut king = placed.unwrap_or_else(|| Npc::new(kind, x_px, y_px, 1, 0.0));
+            let mut king = placed.unwrap_or_else(|| {
+                // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the tile
+                // anchor `(x*16+8, y*16)` is the bottom-centre.
+                let (w, h) = kind.size();
+                Npc::new(kind, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0)
+            });
             king.hp = king.max_hp;
             spawned.push(king);
         }
@@ -1076,9 +1081,36 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // (`NPC.cs:19517-19525`; the port's `wants_sphere` pushes in
             // `npc.rs`). Hand-building the parts here duplicated every one of
             // them — two heads and four fists after one tick.
-            let mut body = Npc::new(NpcKind::Golem, x_px, y_px, 1, 0.0);
+            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): bottom-centre
+            // anchor, so top-left is `(x*16+8 - w/2, y*16 - h)`.
+            let (w, h) = kind.size();
+            let mut body = Npc::new(NpcKind::Golem, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0);
             body.hp = body.max_hp;
             spawned.push(body);
+        }
+        NpcKind::MoonLordCore => {
+            // `NPC.SpawnOnPlayer`'s case 398 (`NPC.cs:81533-81540`):
+            // `NewNPC(GetBossSpawnSource(plr), (int)Center.X,
+            // (int)Center.Y - 150, 398)` lays the core's bottom-centre at the
+            // player's centre minus 150 px (`:81749`), then broadcasts
+            // `Announcement.HasAwoken` over `Enemies.MoonLord` (`:81538`)
+            // — the `SpawnBoss` switch keeps 398 silent (`:81688`), so the
+            // announcement rides the stamp tail below.
+            let (cx, cy) = app
+                .player
+                .as_ref()
+                .map(|p| p.center())
+                .unwrap_or((x_px, y_px));
+            let (w, h) = kind.size();
+            let mut core = Npc::new(
+                kind,
+                (cx as i32) as f32 - w * 0.5,
+                (cy as i32) as f32 - 150.0 - h,
+                1,
+                0.0,
+            );
+            core.hp = core.max_hp;
+            spawned.push(core);
         }
         _ => {
             // Every other row (the progression bosses, the event and invasion
@@ -1086,7 +1118,11 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // `Npc::new` carries the `SetDefaults` row (`boss` flag, HP,
             // box) and the AI spawns any parts itself (Moon Lord core →
             // head/hands, Moon Lord = `Main.cs:64992`'s type-398 spawn).
-            let mut b = Npc::new(kind, x_px, y_px, 1, 0.0);
+            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the tile anchor
+            // `(x*16+8, y*16)` is the bottom-centre, so the top-left is
+            // `(x*16+8 - w/2, y*16 - h)` (the `spawn_on_player` convention).
+            let (w, h) = kind.size();
+            let mut b = Npc::new(kind, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0);
             b.hp = b.max_hp;
             spawned.push(b);
         }
@@ -1096,6 +1132,36 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
     // included). The root is `spawned[0]`; AI-spawned parts inherit nothing.
     if let Some(root) = spawned.first_mut() {
         crate::spawner::stamp_boss_spawn(root, &mut app.chat, npc_type);
+        // `NPC.SpawnOnPlayer`'s direct-`NewNPC` arms 245/370/398 (`NPC.cs:81504`,
+        // `:81526`, `:81537`) never reach `SpawnBoss`'s `timeLeft *= 20`
+        // (`:81665`): the `NewNPC` stock `(int)(activeTime * 1.25)` = 937
+        // (`:81751`) stands (the `spawn_on_player` tail does the same).
+        if matches!(npc_type, 245 | 370 | 398) {
+            root.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
+        }
+        // `NPC.NewNPC` stamps `targetSetFrame = Main.EverLastingTicker`
+        // (`NPC.cs:81761`) and `target = Target` (`:81760`, default 255).
+        // `SpawnBoss` passes `targetPlayerIndex` (`:81655`) and the 245 arm
+        // sets the summoner itself (`:81505`); the 370/398 direct arms pass
+        // no Target and keep the 255 sentinel.
+        root.target_set_frame = app.frame_count;
+        if !matches!(npc_type, 370 | 398) {
+            root.target = app.local_id as i32;
+        }
+        if npc_type == 398 {
+            // `NPC.cs:81538` — the case-398 arm's own announcement
+            // (`Announcement.HasAwoken` over `Enemies.MoonLord`, BossOrEvent);
+            // the shared switch lists 398 as silent (`:81688`).
+            let text = crate::lang::text_args(
+                "Announcement.HasAwoken",
+                &[crate::lang::text("Enemies.MoonLord")],
+            );
+            crate::chat::broadcast_death_text(
+                &mut app.chat,
+                &text,
+                crate::chat::COLOR_BOSS_OR_EVENT,
+            );
+        }
     }
     app.npcs.extend(spawned);
 }
@@ -1849,6 +1915,130 @@ mod tests {
                 app.npcs[before..].iter().all(|n| n.hp > 0),
                 "row {row} ({name}) spawned a corpse: {spawned:?}"
             );
+        }
+    }
+
+    /// AUDIT-3 c0604 — `NPC.SpawnOnPlayer`'s direct-`NewNPC` arms (245/370/398)
+    /// never take `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:81665`): `NewNPC`'s
+    /// stock `(int)(activeTime * 1.25)` = 937 (`:81751`) stands, while the
+    /// generic `SpawnBoss` rows get the ×20. `NewNPC` also stamps
+    /// `targetSetFrame = Main.EverLastingTicker` (`:81761`) and `target = Target`
+    /// (`:81760`): 245 sets the summoner (`:81505`), `SpawnBoss` passes
+    /// `targetPlayerIndex` (`:81655`), and the direct 370/398 arms keep the
+    /// default 255.
+    #[test]
+    fn the_boss_rows_mirror_the_new_npc_time_left_and_target_stamps() {
+        for (kind, direct) in [
+            (NpcKind::Golem, true),         // 245 `NPC.cs:81504`
+            (NpcKind::DukeFishron, true),   // 370 `:81526`
+            (NpcKind::MoonLordCore, true),  // 398 `:81537`
+            (NpcKind::EyeOfCthulhu, false), // generic `SpawnBoss` `:81655`
+            (NpcKind::QueenBee, false),
+        ] {
+            let mut app = flow_app();
+            app.player = Some(crate::player::Player::spawn(&app.world));
+            app.frame_count = 4242;
+            app.debug_panel.open = true;
+            app.debug_panel.tab = Tab::Bosses;
+            let row = BOSS_LIST
+                .iter()
+                .position(|(k, _, _)| *k == kind)
+                .unwrap_or_else(|| panic!("{kind:?} row"));
+            let before = app.npcs.len();
+            apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+            let root = &app.npcs[before];
+            assert_eq!(root.kind, kind);
+            assert_eq!(
+                root.despawn_timer,
+                if direct {
+                    Npc::NEW_NPC_TIME_LEFT
+                } else {
+                    Npc::NEW_NPC_TIME_LEFT * 20
+                },
+                "{kind:?}: direct-NewNPC arms keep 937, SpawnBoss rows ×20"
+            );
+            assert_eq!(root.target_set_frame, 4242, "{kind:?}: targetSetFrame");
+            let want_target = if matches!(kind, NpcKind::DukeFishron | NpcKind::MoonLordCore) {
+                255
+            } else {
+                app.local_id as i32
+            };
+            assert_eq!(root.target, want_target, "{kind:?}: target");
+        }
+    }
+
+    /// AUDIT-3 c0604 — the Moon Lord row is `SpawnOnPlayer`'s case 398
+    /// (`NPC.cs:81533-81540`): `NewNPC` at `((int)Center.X,
+    /// (int)Center.Y - 150)` with the `Bottom = (X, Y)` anchor (`:81749`) and
+    /// the `Announcement.HasAwoken` / `Enemies.MoonLord` broadcast (`:81538`).
+    #[test]
+    fn the_moon_lord_row_places_at_center_minus_150_and_announces() {
+        let mut app = flow_app();
+        let player = crate::player::Player::spawn(&app.world);
+        let (cx, cy) = player.center();
+        app.player = Some(player);
+        app.debug_panel.open = true;
+        app.debug_panel.tab = Tab::Bosses;
+        let row = BOSS_LIST
+            .iter()
+            .position(|(k, _, _)| *k == NpcKind::MoonLordCore)
+            .expect("the Moon Lord row");
+        let chat_before = app.chat.messages.len();
+        apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+        let root = app.npcs.last().expect("the Moon Lord core");
+        assert_eq!(root.kind, NpcKind::MoonLordCore);
+        let (w, h) = NpcKind::MoonLordCore.size();
+        assert_eq!(
+            root.x,
+            (cx as i32) as f32 - w * 0.5,
+            "NewNPC Bottom anchor X"
+        );
+        assert_eq!(
+            root.y,
+            (cy as i32) as f32 - 150.0 - h,
+            "NewNPC Bottom anchor Y = Center.Y - 150 - height"
+        );
+        assert_eq!(app.chat.messages.len(), chat_before + 1, "one announcement");
+        let want = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::text("Enemies.MoonLord")],
+        );
+        assert_eq!(
+            app.chat.messages.last().unwrap().text,
+            want,
+            "the case-398 Enemies.MoonLord announcement (NPC.cs:81538)"
+        );
+    }
+
+    /// AUDIT-3 c0604 — every F3 boss row uses `NewNPC`'s `Bottom = (X, Y)`
+    /// anchor (`NPC.cs:81608-81610`, `:81749`). The debug tile anchor is
+    /// `(x*16+8, y*16)`, so the stored top-left is
+    /// `(x*16+8 - w/2, y*16 - h)` — not the tile's top-left.
+    #[test]
+    fn the_boss_rows_use_the_new_npc_bottom_anchor() {
+        for kind in [NpcKind::EyeOfCthulhu, NpcKind::Golem] {
+            let mut app = flow_app();
+            let player = crate::player::Player::spawn(&app.world);
+            let (px, py) = (player.x, player.y);
+            app.player = Some(player);
+            app.debug_panel.open = true;
+            app.debug_panel.tab = Tab::Bosses;
+            let row = BOSS_LIST
+                .iter()
+                .position(|(k, _, _)| *k == kind)
+                .unwrap_or_else(|| panic!("{kind:?} row"));
+            let before = app.npcs.len();
+            apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+            let root = &app.npcs[before];
+            let x = ((px / TILE_PX) as i32 + 12).clamp(2, app.world.width - 3);
+            let y = ((py / TILE_PX) as i32 - 12).clamp(2, app.world.height - 3);
+            let (w, h) = kind.size();
+            assert_eq!(
+                root.x,
+                x as f32 * TILE_PX + 8.0 - w * 0.5,
+                "{kind:?}: bottom-centre X"
+            );
+            assert_eq!(root.y, y as f32 * TILE_PX - h, "{kind:?}: bottom-centre Y");
         }
     }
 
