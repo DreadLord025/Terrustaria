@@ -131,10 +131,13 @@
 //!   RNG census. `Main.hslToRgb` is the byte-quantised
 //!   `tile_light::hsl_to_rgb`; the `Color * 0.5f` multiplies are XNA's
 //!   byte truncation (`(byte)(255f * 0.5f) = 127`, alpha included).
-//! * `Main.tileSolid[type]` is the RUNTIME table (the style64
-//!   precedent): `TILE_SOLID` minus the living-tree leaves 192
-//!   (`WorldGen.cs:15714`). Platforms (`tileSolidTop`) do not bounce;
-//!   liquid does, down-scan only (`:45026`).
+//! * `Main.tileSolid[type]` is the RUNTIME table (the style64 precedent):
+//!   the generated `TILE_SOLID` verbatim. `SmoothWorld` clears the
+//!   living-tree leaves 192 (`WorldGen.cs:16708`), but the later `Piles`
+//!   pass restores them (`WorldGen.cs:19609`, `Main.tileSolid[192] = true`)
+//!   and `Main.cs:10544` sets it too, so 192 IS solid at runtime.
+//!   Platforms (`tileSolidTop`) do not bounce; liquid does, down-scan
+//!   only (`:45026`).
 //! * The normalize divides are f64 `Math.Sqrt` over an INT sum cast
 //!   to f32 BEFORE the divide (`:44998`/`:45008`); NO zero guard —
 //!   the C# NaN/Inf pass-through is kept (the style64 trap).
@@ -224,10 +227,13 @@ pub struct Ai65Effects {
     pub opacity: f32,
 }
 
-/// `Main.tileSolid[type]` — the RUNTIME table (the style64 precedent:
-/// `WorldGen.cs:15714` clears the living-tree leaves 192 after gen).
+/// `Main.tileSolid[type]` — the RUNTIME table: the generated `TILE_SOLID`
+/// verbatim (the style64 precedent). `SmoothWorld` clears the living-tree
+/// leaves (`WorldGen.cs:16708`, `tileSolid[192] = false`) but the later
+/// `Piles` pass restores them (`WorldGen.cs:19609`, `tileSolid[192] = true`;
+/// also `Main.cs:10544`), so 192 IS solid at runtime.
 fn tile_solid_runtime(kind: u16) -> bool {
-    TILE_SOLID.has(kind) && kind != 192
+    TILE_SOLID.has(kind)
 }
 
 /// `Tile.nactive()` (`Tile.cs:240-247`): active AND not actuated-off.
@@ -1220,6 +1226,34 @@ mod tests {
         assert_eq!(crate::bug_net::catch_item(356, 8.0), 2001);
         assert_eq!(crate::bug_net::catch_item(653, 0.0), 4845, "NPC.cs:17263");
         assert_eq!(crate::bug_net::catch_item(661, 0.0), 4961, "NPC.cs:17364");
+    }
+
+    /// Audit 3 c1121 — `Main.tileSolid[192]` (living-tree leaves) is true
+    /// at runtime: `SmoothWorld` clears it (`WorldGen.cs:16708`) but the
+    /// `Piles` pass restores it (`WorldGen.cs:19609`) and `Main.cs:10544`
+    /// also sets it; the style-64 twin uses `TILE_SOLID` verbatim. The
+    /// down-scan must treat a 192 tile as a blocking solid.
+    #[test]
+    fn audit3_c1121_living_tree_leaves_192_are_solid_at_runtime() {
+        assert!(TILE_SOLID.has(192), "generated table bit 192");
+        assert!(tile_solid_runtime(192), "192 is solid at runtime");
+        assert!(!tile_solid_runtime(0), "air is not solid");
+        let mut w = air();
+        solid(&mut w, 100, 100);
+        w.tile_mut(100, 100).unwrap().kind = 192;
+        let players = [cand(1620.0, 1500.0)];
+        let mut n = fly(1595.0, 1595.0);
+        n.ai[0] = 0.0;
+        n.ai[1] = 2.0; // a positive aim
+        n.vy = 1.0; // falling
+        let mut rng = UnifiedRandom::new(3);
+        ai_065_butterflies(
+            BUTTERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng,
+            &mut DustPool::new(), &spawn_ctx(),
+        );
+        let blended = (1.0f32 * 59.0 + 2.0) / 60.0;
+        assert_eq!(n.vy, blended * 0.9, "the 192 tile damps the fall (:45021)");
+        assert_eq!(n.ai[1], -2.0, "the 192 tile flips the aim (:45024)");
     }
 
     /// The RNG-free idle: a fully-latched butterfly with live timers,

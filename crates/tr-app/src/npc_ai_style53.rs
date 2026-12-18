@@ -140,9 +140,14 @@ pub struct Ai53Ctx<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them (the
     /// `npc_target.rs` seam).
     pub players: &'a [TargetCandidate],
-    /// `NPC.plantBoss` (`NPC.cs:6127`) — the live Plantera's slot, or −1.
-    /// `OnSpawn` sets it (`:8416-8419`), `checkDead`/`SetDefaults` clear
-    /// it to −1 (`:8391-8394`, `:95175`).
+    /// `NPC.plantBoss` (`NPC.cs:6141`) — the live Plantera's slot, or −1.
+    /// C# sets it in `OnSpawn` (`:8456-8459`) / Plantera's arm (`:32007`)
+    /// and clears it ONLY in `ResetNPCSlotData` when the slot is reused
+    /// (`:8429-8432`, called from `NewNPCInstanceInSlot` `:81725`) — NOT in
+    /// `checkDead`, so a dead Plantera keeps `plantBoss >= 0` with
+    /// `Main.npc[plantBoss].active == false` until slot reuse (audit 3
+    /// c1119; the live caller `world_sim/npcs.rs::update_plantera_minions`
+    /// still resolves `plant_boss` as `hp > 0` → -1, the cross-file gap).
     pub plant_boss: i32,
     /// `Main.npc[NPC.plantBoss]` — the hp-band reads (`:32279-32289`).
     /// `None` when `plant_boss < 0` (the arm returns before reading it);
