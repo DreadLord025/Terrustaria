@@ -37,25 +37,21 @@ const CANT_TAKE_LUNCH_MONEY: &[u16] = &[
 /// (`WorldItem.GetPickedUpByMonsters_Special`, `WorldItem.cs:1105`).
 const CAN_CONVERT_COPPER_SLIME: &[u16] = &[1, 302, 335, 336, 333, 334];
 
-/// `WorldItem.GetPickedUpByMonsters_Special` (`WorldItem.cs:1086-1116`,
-/// W4-g15 lane 5): the first convertible hostile NPC whose hitbox intersects
-/// the drop's consumes it and raises `unlockedSlimeCopperSpawn`. The C#
-/// `break`s on the first match (`:1109`); the `NPC.TransformCopperSlime`
-/// (`NPC.cs:19160-19182`) target (684 TownSlimeCopper) has no NpcKind row
-/// (the town-slime family is unported), so the port raises the flag and
-/// leaves the NPC — the documented roster-gap shape (the
-/// `spawn_shimmer_release` precedent: the accounting runs, the spawn waits
-/// for the roster). The `TownSlimeTransform` particle broadcast is the
-/// orchestrator lane's. Returns true when the drop was consumed
-/// (`TurnToAirAndSync`, `:1114`). RNG-free.
+/// `WorldItem.GetPickedUpByMonsters_Special` (`WorldItem.cs:1098-1128`):
+/// the first convertible hostile NPC whose hitbox intersects the drop's
+/// consumes it and triggers `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`)
+/// on that slot. The C# `break`s on the first match (`:1121`) — the port
+/// returns the first matching index (the caller runs the transform inline on
+/// the host/SP and sends the `140` request on a client). `None` when no
+/// convertible NPC overlaps, so the drop is not consumed. RNG-free scan.
 /// The disjoint-borrow shape (the `DustSink` convention): the scan reads the
-/// NPC list only; the caller raises `world.unlocked_slime_copper_spawn`
-/// post-tick (the closure holds `world = &app.world`).
-fn copper_slime_pickup(npcs: &[crate::npc::Npc], drop: &ItemDrop) -> bool {
+/// NPC list only; the caller's post-tick pass sets the unlock flag + the `7`
+/// re-push (the closure holds `world = &app.world`).
+fn copper_slime_pickup(npcs: &[crate::npc::Npc], drop: &ItemDrop) -> Option<usize> {
     let (dx0, dy0) = (drop.pos.x as i32, drop.pos.y as i32);
     let dsz = crate::item::SIZE as i32;
     // `:1102-1110` — the first intersecting convertible NPC wins.
-    npcs.iter().any(|n| {
+    npcs.iter().position(|n| {
         let (nw, nh) = n.size();
         n.hp > 0
             && CAN_CONVERT_COPPER_SLIME.contains(&n.kind.cs_id())
@@ -230,6 +226,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let bottom_world = app.world.height as f32 * TILE_PX;
     let world = &app.world;
     let player = &mut app.player;
+    // `Main.expertMode` — the port's `buffs.expert_mode` mirror; gates the
+    // revenge coin-suck (`WorldItem.cs:417-420`).
+    let expert_mode = player.as_ref().is_some_and(|p| p.buffs.expert_mode);
     let items = &mut app.items;
     let coins = &mut app.coins;
     let inventory = &mut app.inventory;
@@ -240,11 +239,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // The splash arms draw `Main.rand` under the `UpdateItems` swap, so
     // the RNG borrows stay per-call inside the step closure.
     let mut voodoo: Option<(Vec2, u32)> = None;
-    // W4-g15 lane 5 — the copper-slime unlock latch: the flag write rides
-    // the post-tick pass (the closure holds the world borrow); the latch
-    // makes a second coin this tick see the lock the C#'s in-loop write
-    // would show.
-    let mut copper_unlocked = false;
+    // W4-g15 lane 5 — the copper-slime unlock latch: the world flag write +
+    // the `7` re-push (and the client's `140` request) ride the post-tick
+    // pass (the closure holds the world borrow); the latch carries the
+    // converted NPC slot and makes a second sword this tick see the lock the
+    // C#'s in-loop flag write would show.
+    let mut copper_slime: Option<usize> = None;
     // The drops whose shimmer ramp crossed 0.9 this step (the post-pass apply).
     let mut shimmer_due: Vec<u32> = Vec::new();
     // W4-g15 — the dust spawn ctx captured ONCE per tick, before the items
@@ -272,6 +272,26 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let has_world_surface = app.world.world_surface > 50.0;
     let day_rate = app.world.day_rate();
     app.item_step.tick(dt.min(0.25), |step| {
+        // `Item.NewItem` (`Item.cs:41929`) seeds
+        // `wet = Collision.WetCollision(...)` at spawn, BEFORE the first
+        // `WorldItem.UpdateItem` reads the gravity ladder
+        // (`WorldItem.cs:388-405`). The world-less spawn seams
+        // (`spawn_item_drop*`, `spawn_nebula_pickup`) cannot probe there; a
+        // fresh drop (`ItemDrop::new` starts `age = 0.0`, `update` advances
+        // it) is still at its spawn position on its first pass, so seed the
+        // flag here — the C# spawn-time write. Explicit `wet = true` spawns
+        // (the shimmered pieces) keep their value.
+        for drop in items.iter_mut() {
+            if drop.age == 0.0 && !drop.wet {
+                drop.wet = crate::player::wet_collision(
+                    world,
+                    drop.pos.x,
+                    drop.pos.y,
+                    crate::item::SIZE,
+                    crate::item::SIZE,
+                );
+            }
+        }
         // --- `Player.GrabItems` (`Player.cs:34905-34976`, S1-P-i47) ---------
         // The C# runs it from `Player.Update` (`:27428`) BEFORE the item
         // physics (`Main.cs:17754`'s UpdatePlayers swap precedes `:18024`'s
@@ -324,9 +344,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let pc = Vec2::new(pl.center().0, pl.center().1);
             let (mana, mana_max) = (pl.mana, pl.mana_max);
             let vault_enabled = pl.void_vault_enabled;
-            // `Main.expertMode` — the port's `buffs.expert_mode` mirror;
-            // gates the revenge coin-suck (`WorldItem.cs:408-411`).
-            let expert_mode = pl.buffs.expert_mode;
             let flags = crate::item::GrabFlags {
                 gold_ring: pl.gold_ring,
                 mana_magnet: pl.mana_magnet,
@@ -541,108 +558,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
                 if registry::is_coin(kind) {
-                    // S1-P-i50 — the revenge pickup arm
-                    // (`WorldItem.GetPickedUpByMonsters_Money`,
-                    // `WorldItem.cs:1118-1201`): EXPERT-ONLY (`:408-410` —
-                    // `Main.expertMode && this.IsACoin`), a nearby hostile
-                    // NPC (`lifeMax > 5`, not friendly/immortal/
-                    // dontTakeDamage/statue-spawned, not
-                    // `NPCID.Sets.CantTakeLunchMoney`, `:1124`) whose
-                    // hitbox intersects the drop's sucks 50-75% of the
-                    // stack into `extraValue` while the CARRIER's
-                    // `extraValue < value && extraValue + value <
-                    // 999000000` (`realLife` redirect, `:1143-1155`).
-                    // W4-g15 lane 5 — the `:405` gate row also applies:
-                    // `enemyGrabDelayTime == 0 && playerIndexTheItemIsReservedFor
-                    // == Main.myPlayer`. The port runs the revenge arm at the
-                    // pickup (the standing coin-wallet deviation, ANALYSIS
-                    // S1-P-i50), so the reservation is the grab gate's own
-                    // `reserved_elsewhere` (already checked above); the
-                    // enemy-delay clock gates the monster suck too.
-                    let mut drop = items[i].clone();
-                    if expert_mode && drop.enemy_grab_delay_time == 0 {
-                        // The C# walks Main.npc in index order and processes
-                        // EVERY intersecting NPC (no break, `:1121-1200`);
-                        // the port's compacted list keeps the same order.
-                        let (dx0, dy0) = (drop.pos.x as i32, drop.pos.y as i32);
-                        let dsz = crate::item::SIZE as i32;
-                        let mut n_idx = 0;
-                        while n_idx < app.npcs.len() && drop.count > 0 {
-                            // `:1128,1142` — the C# recomputes the budget
-                            // `num = this.stack * num2` from the CURRENT
-                            // remaining stack each NPC (B3), so the gate below
-                            // sees the post-share remainder.
-                            let coin_copper = registry::coin_value(kind) * drop.count as u64;
-                            let eligible = {
-                                let n = &app.npcs[n_idx];
-                                let (nw, nh) = n.size();
-                                // `:1124`'s gate row + `:1155`'s rectangle
-                                // intersection (truncated int boxes).
-                                n.max_hp > 5
-                                    && !n.friendly
-                                    && !n.immortal
-                                    && !n.dont_take_damage
-                                    && !n.spawned_from_statue
-                                    && !CANT_TAKE_LUNCH_MONEY.contains(&n.kind.cs_id())
-                                    && dx0 < (n.x as i32) + nw as i32
-                                    && dx0 + dsz > n.x as i32
-                                    && dy0 < (n.y as i32) + nh as i32
-                                    && dy0 + dsz > n.y as i32
-                            };
-                            if eligible {
-                                // `:1143-1154` — the realLife redirect: the
-                                // carrier's extraValue is the budget and the
-                                // deposit target (`Npc::carrier_index`, the
-                                // port's stable worm_id/seg_index link).
-                                let target = crate::npc::Npc::carrier_index(&app.npcs, n_idx)
-                                    .unwrap_or(n_idx);
-                                let extra = app.npcs[target].extra_value;
-                                // `:1155` — the f32 compares, widened exactly.
-                                if (extra as f32) < coin_copper as f32
-                                    && (extra as f32 + coin_copper as f32) < 999_000_000.0
-                                {
-                                    // `num5 = Main.rand.Next(50, 76) * 0.01f`
-                                    // + the copper (71) `Next(51)` and silver
-                                    // (72) `Next(26)` extras, clamped at 1f;
-                                    // `num6 = (int)(stack * num5)` clamped
-                                    // 1..stack (`WorldItem.cs:1157-1178`). NO
-                                    // count==1 short-circuit — a 1-stack draws
-                                    // the same pair. The draws ride the
-                                    // `UpdateItems` stream (`Main.cs:18024`).
-                                    let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
-                                    let mut num5 = rng.next_range(50, 76) as f32 * 0.01;
-                                    if kind == 71 {
-                                        num5 += rng.next_max(51) as f32 * 0.01;
-                                    }
-                                    if kind == 72 {
-                                        num5 += rng.next_max(26) as f32 * 0.01;
-                                    }
-                                    num5 = num5.min(1.0);
-                                    let share =
-                                        ((drop.count as f32 * num5) as u32).clamp(1, drop.count);
-                                    let picked = registry::coin_value(kind) * share as u64;
-                                    app.npcs[target].extra_value += picked;
-                                    drop.count -= share;
-                                    // S1-E-21f — `NPC.moneyPing` (`NPC.cs:
-                                    // 90052-90054`, `WorldItem.cs:1189`):
-                                    // `PlaySound(38, base.position)` at the
-                                    // DROP's top-left, right after the share
-                                    // draws on the same `UpdateItems` stream.
-                                    audio.play_coin_ping(
-                                        drop.pos.x,
-                                        drop.pos.y,
-                                        app.rngs.stream(crate::app::RngKey::UpdateItems),
-                                    );
-                                }
-                            }
-                            n_idx += 1;
-                        }
-                        if drop.count == 0 {
-                            // `:1195-1198` — `TurnToAir`.
-                            items.swap_remove(i);
-                            continue;
-                        }
-                    }
                     // S1-P-i50 — the coin routing: `Player.GetItem`'s isACoin
                     // arm (`Player.cs:39330-39344`) fills the coin slots 50-53
                     // first (occupied merges ascending, then empty fills
@@ -654,6 +569,14 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     // the `App.coins` purse stays a mirror for the
                     // shop/death/save lanes (the recorded deviation, ANALYSIS
                     // S1-P-i50).
+                    //
+                    // The `GetPickedUpByMonsters_Money` revenge suck runs in
+                    // the item-physics half (`WorldItem.UpdateItem`
+                    // `:417-420`), AFTER `Player.GrabItems` (`Main.cs:18036`
+                    // UpdatePlayers precedes `:18061` UpdateItems), so an
+                    // overlapping coin is taken by the player here and never
+                    // reaches the monster arm.
+                    let drop = items[i].clone();
                     let mut remaining = drop.count;
                     let cap = registry::max_stack(kind);
                     // The purse mirror credits what the INVENTORY stacks take
@@ -1052,27 +975,57 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 );
             }
             // W4-g15 lane 5 — `GetPickedUpByMonsters_Special`
-            // (`WorldItem.cs:405-407`, `:1086-1116`): a dropped Copper
+            // (`WorldItem.cs:414-416`, `:1098-1128`): a dropped Copper
             // Shortsword (89) / Chain Knife (3507) touching a convertible
             // hostile NPC while the Copper Town Slime is locked is consumed
-            // and raises the unlock flag. The C# gate (`:405`) is
-            // `enemyGrabDelayTime == 0 && playerIndexTheItemIsReservedFor ==
-            // Main.myPlayer`; the reservation is `reserved_elsewhere`. The
-            // NPC-side `TransformCopperSlime` (684) is the roster gap — the
-            // flag is the observable half (the `spawn_shimmer_release`
-            // precedent). The flag write rides the post-tick pass (the
-            // closure holds `world = &app.world`); `copper_unlocked` carries
-            // the first-grant latch so a second coin this tick sees the lock
-            // the C#'s in-loop flag write would show.
+            // and drives `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`) on
+            // the first matching slot: `unlockedSlimeCopperSpawn = true`,
+            // `NetMessage.SendData(7)`, `nPC.Transform(684)`, then the
+            // `TownSlimeTransform` particle (`UniqueInfoPiece = 1`,
+            // `ParticleOrchestrator.cs:2410-2424` → `CopperSlimeEffect`).
+            // The C# gate (`:414`) is `enemyGrabDelayTime == 0 &&
+            // playerIndexTheItemIsReservedFor == Main.myPlayer`; the
+            // reservation is `reserved_elsewhere`. The host/SP branch runs
+            // the transform + particle inline on the `UpdateItems` stream
+            // (`Main.cs:18059-18062`); a client only sends the `140` kind-1
+            // request (`:19210-19212`). The unlock flag + the `7` re-push
+            // ride the post-tick pass (the closure holds `world =
+            // &app.world`); `copper_slime` carries the first-grant latch so
+            // a second sword this tick sees the lock the C#'s in-loop flag
+            // write would show.
             if !was_grabbed
                 && (drop.kind == 89 || drop.kind == 3507)
                 && !reserved_elsewhere
                 && drop.enemy_grab_delay_time == 0
-                && !copper_unlocked
+                && copper_slime.is_none()
                 && !app.world.unlocked_slime_copper_spawn
             {
-                if copper_slime_pickup(&app.npcs, &drop) {
-                    copper_unlocked = true;
+                if let Some(slot) = copper_slime_pickup(&app.npcs, &drop) {
+                    copper_slime = Some(slot);
+                    if net_mode != 1 {
+                        if let Some(p) = player.as_ref() {
+                            app.npcs[slot].transform_to_kind(
+                                world,
+                                p,
+                                crate::npc::NpcKind::TownSlimeCopper,
+                            );
+                            // `NPC.TransformCopperSlime` (`NPC.cs:19222-19227`)
+                            // reads `nPC.Center` AFTER the transform and
+                            // broadcasts `TownSlimeTransform` with
+                            // `UniqueInfoPiece = 1`; the synchronous
+                            // `BroadcastParticleSpawn` runs on `Main.rand` =
+                            // the `UpdateItems` swap here.
+                            let (cx, cy) = app.npcs[slot].center();
+                            crate::orch_dust_town::copper_slime_effect(
+                                app.rngs.stream(crate::app::RngKey::UpdateItems),
+                                &mut app.dust,
+                                &dust_ctx,
+                                world,
+                                Vec2::new(cx, cy),
+                                Vec2::ZERO,
+                            );
+                        }
+                    }
                     items.swap_remove(i);
                     continue;
                 }
@@ -1109,6 +1062,111 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             if !was_grabbed && drop.shimmered {
                 drop.repulsion_brake = crate::item::ItemDrop::repel_shimmered(items, i);
                 drop.vel.x = items[i].vel.x;
+            }
+            // S1-P-i50 — `GetPickedUpByMonsters_Money`
+            // (`WorldItem.cs:417-420`, `:1130-1219`): EXPERT-ONLY
+            // (`Main.expertMode && IsACoin`), a nearby hostile NPC
+            // (`lifeMax > 5`, not friendly/immortal/dontTakeDamage/
+            // statue-spawned, not `NPCID.Sets.CantTakeLunchMoney`,
+            // `:1136`) whose hitbox intersects the drop's sucks 50-75% of
+            // the stack into `extraValue` while the CARRIER's
+            // `extraValue < value && extraValue + value < 999000000`
+            // (`realLife` redirect, `:1155-1167`). The C# runs the arm in
+            // `UpdateItem`'s `!beingGrabbed` branch (`:406-421`), AFTER
+            // `Player.GrabItems` (`Main.cs:18036` UpdatePlayers precedes
+            // `:18061` UpdateItems), so a coin overlapping the player was
+            // already picked up in the grab pass. The reservation gate is
+            // `playerIndexTheItemIsReservedFor == Main.myPlayer`
+            // (`reserved_elsewhere`) and the enemy-delay clock:
+            // `enemyGrabDelayTime == 0`.
+            if !was_grabbed
+                && expert_mode
+                && !reserved_elsewhere
+                && drop.enemy_grab_delay_time == 0
+                && registry::is_coin(drop.kind)
+            {
+                let kind = drop.kind;
+                // The C# walks Main.npc in index order and processes EVERY
+                // intersecting NPC (no break, `:1133-1218`); the port's
+                // compacted list keeps the same order.
+                let (dx0, dy0) = (drop.pos.x as i32, drop.pos.y as i32);
+                let dsz = crate::item::SIZE as i32;
+                let mut n_idx = 0;
+                while n_idx < app.npcs.len() && drop.count > 0 {
+                    // `:1140,1154` — the C# recomputes the budget
+                    // `num = this.stack * num2` from the CURRENT remaining
+                    // stack each NPC (B3), so the gate below sees the
+                    // post-share remainder.
+                    let coin_copper = registry::coin_value(kind) * drop.count as u64;
+                    let eligible = {
+                        let n = &app.npcs[n_idx];
+                        let (nw, nh) = n.size();
+                        // `:1136`'s gate row + `:1171-1172`'s rectangle
+                        // intersection (truncated int boxes).
+                        n.max_hp > 5
+                            && !n.friendly
+                            && !n.immortal
+                            && !n.dont_take_damage
+                            && !n.spawned_from_statue
+                            && !CANT_TAKE_LUNCH_MONEY.contains(&n.kind.cs_id())
+                            && dx0 < (n.x as i32) + nw as i32
+                            && dx0 + dsz > n.x as i32
+                            && dy0 < (n.y as i32) + nh as i32
+                            && dy0 + dsz > n.y as i32
+                    };
+                    if eligible {
+                        // `:1155-1167` — the realLife redirect: the
+                        // carrier's extraValue is the budget and the
+                        // deposit target (`Npc::carrier_index`, the port's
+                        // stable worm_id/seg_index link).
+                        let target = crate::npc::Npc::carrier_index(&app.npcs, n_idx)
+                            .unwrap_or(n_idx);
+                        let extra = app.npcs[target].extra_value;
+                        // `:1167` — the f32 compares, widened exactly.
+                        if (extra as f32) < coin_copper as f32
+                            && (extra as f32 + coin_copper as f32) < 999_000_000.0
+                        {
+                            // `num5 = Main.rand.Next(50, 76) * 0.01f` + the
+                            // copper (71) `Next(51)` and silver (72)
+                            // `Next(26)` extras, clamped at 1f;
+                            // `num6 = (int)(stack * num5)` clamped 1..stack
+                            // (`WorldItem.cs:1174-1195`). NO count==1
+                            // short-circuit — a 1-stack draws the same pair.
+                            // The draws ride the `UpdateItems` stream
+                            // (`Main.cs:18059-18062`).
+                            let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+                            let mut num5 = rng.next_range(50, 76) as f32 * 0.01;
+                            if kind == 71 {
+                                num5 += rng.next_max(51) as f32 * 0.01;
+                            }
+                            if kind == 72 {
+                                num5 += rng.next_max(26) as f32 * 0.01;
+                            }
+                            num5 = num5.min(1.0);
+                            let share =
+                                ((drop.count as f32 * num5) as u32).clamp(1, drop.count);
+                            let picked = registry::coin_value(kind) * share as u64;
+                            app.npcs[target].extra_value += picked;
+                            drop.count -= share;
+                            // S1-E-21f — `NPC.moneyPing` (`NPC.cs:90052-90054`,
+                            // `WorldItem.cs:1206`): `PlaySound(38,
+                            // base.position)` at the DROP's top-left, right
+                            // after the share draws on the same `UpdateItems`
+                            // stream.
+                            audio.play_coin_ping(
+                                drop.pos.x,
+                                drop.pos.y,
+                                app.rngs.stream(crate::app::RngKey::UpdateItems),
+                            );
+                        }
+                    }
+                    n_idx += 1;
+                }
+                if drop.count == 0 {
+                    // `:1212-1215` — `TurnToAir` (then `SyncItem`).
+                    items.swap_remove(i);
+                    continue;
+                }
             }
             drop.update(world, step);
             // Doc-sweep lane 36 — the splash arms (`WorldItem.cs:886-954`
@@ -1308,11 +1366,19 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         }
     });
     app.item_step.cap_backlog();
-    // W4-g15 lane 5 — the copper-slime unlock flag (`NPC.cs:19171`): the
-    // scan consumed the coin(s) inside the closure; the world write lands
-    // here (the `Transform(684)` target is the town-slime roster gap).
-    if copper_unlocked {
-        app.world.unlocked_slime_copper_spawn = true;
+    // W4-g15 lane 5 — `NPC.TransformCopperSlime`'s unlock + `7 WorldData`
+    // re-push (`NPC.cs:19210-19221`): the host/SP half sets the world flag
+    // here (the closure holds the `world` borrow) and broadcasts the `7`
+    // header; a client only sends the `140` kind-1 request (`:19210-19212`)
+    // and waits for the host's `7`/transform update. The transform (684) and
+    // the `TownSlimeTransform` particle ran inline in the host/SP branch.
+    if let Some(slot) = copper_slime {
+        if net_mode == 1 {
+            app.send_town_slime_transform(slot, 1);
+        } else {
+            app.world.unlocked_slime_copper_spawn = true;
+            app.net_world_repush();
+        }
     }
     // The voodoo sacrifice resolves after the items borrow drops (the
     // spawn/kill pass takes `app` wholesale).
@@ -2204,6 +2270,11 @@ mod shimmer_tests {
             0.0,
         );
         d.vel = Vec2::ZERO;
+        // A pre-existing dry drop parked in place (not an `Item.NewItem`
+        // spawn, which seeds `wet` at `Item.cs:41929`): `age > 0` keeps the
+        // first-pass spawn wet seed from pre-wetting it, so the entry splash
+        // arms through `MoveInWorld`'s probe as the witnesses expect.
+        d.age = 1.0;
         d
     }
 
@@ -2819,11 +2890,13 @@ mod spawn_rng_tests {
     }
 
     /// The revenge coin-suck's faithful share shape
-    /// (`WorldItem.cs:1157-1178`): `Next(50, 76) * 0.01f` plus the copper (71)
+    /// (`WorldItem.cs:1174-1195`): `Next(50, 76) * 0.01f` plus the copper (71)
     /// `Next(51)` and silver (72) `Next(26)` extras on the `UpdateItems`
     /// stream — a copper stack spends exactly two draws. S1-P-i50: the arm
-    /// is EXPERT-ONLY (`WorldItem.cs:408-410`), so the fixture arms
-    /// `buffs.expert_mode`; the classic-mode twin draws nothing.
+    /// is EXPERT-ONLY (`WorldItem.cs:417-420`), so the fixture arms
+    /// `buffs.expert_mode`; the classic-mode twin draws nothing. c2794 — the
+    /// coin sits OUTSIDE the player's grab rectangle so it is still in the
+    /// world when the item-physics half runs the monster arm.
     #[test]
     fn the_revenge_share_draws_next_50_76_plus_the_coin_extras() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -2831,14 +2904,25 @@ mod spawn_rng_tests {
         w.compute_column_surface();
         app.world = w;
         let mut player = Player::spawn(&app.world);
-        player.buffs.expert_mode = true; // `Main.expertMode` (`:408`)
+        player.buffs.expert_mode = true; // `Main.expertMode` (`:417`)
         app.player = Some(player);
         let (px, py) = app.player.as_ref().unwrap().center();
-        // A copper coin stack at the player's feet (the pickup magnet range).
-        let mut drop = ItemDrop::new(71, 10, 0, px, py, 0.0, 0.0, 0.0);
+        // A copper coin stack 200 px right of the player — clear of the
+        // 42 px grab rectangle (`get_item_grab_range`), so the grab pass
+        // leaves it for `GetPickedUpByMonsters_Money`.
+        let mut drop = ItemDrop::new(
+            71,
+            10,
+            0,
+            px + 200.0 - crate::item::SIZE * 0.5,
+            py - crate::item::SIZE * 0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
         drop.age = 1.0;
         // A hostile NPC straddling the drop's box (lifeMax > 5, not
-        // friendly/immortal/statue-spawned, hitbox intersection `:1155`):
+        // friendly/immortal/statue-spawned, hitbox intersection `:1171`):
         // its center pinned to the drop's.
         let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
         zombie.hp = zombie.max_hp;
@@ -2870,15 +2954,24 @@ mod spawn_rng_tests {
             expect,
             "the share pair + the ping pair when sucked, else draw-free"
         );
-        // The classic-mode twin: the arm never runs (`:408`'s expert gate),
-        // the whole stack rides the player pickup, zero revenge draws.
+        // The classic-mode twin: the arm never runs (`:417`'s expert gate),
+        // zero revenge draws.
         let mut app = flow_app(None, vec![], vec![]);
         let mut w = crate::test_world_helpers::ground();
         w.compute_column_surface();
         app.world = w;
         app.player = Some(Player::spawn(&app.world)); // expert_mode false
         let (px, py) = app.player.as_ref().unwrap().center();
-        let mut drop = ItemDrop::new(71, 10, 0, px, py, 0.0, 0.0, 0.0);
+        let mut drop = ItemDrop::new(
+            71,
+            10,
+            0,
+            px + 200.0 - crate::item::SIZE * 0.5,
+            py - crate::item::SIZE * 0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
         drop.age = 1.0;
         let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
         zombie.hp = zombie.max_hp;
@@ -2895,6 +2988,60 @@ mod spawn_rng_tests {
             *app.rngs.stream(RngKey::UpdateItems),
             UnifiedRandom::new(4242),
             "the classic-mode revenge arm is draw-free"
+        );
+    }
+
+    /// c2794 — `Player.GrabItems` runs inside `UpdatePlayers`
+    /// (`Main.cs:18034-18037`, `Player.cs:27612-27615`) BEFORE
+    /// `UpdateWorld_Items` (`Main.cs:18059-18062`), so a coin overlapping
+    /// the player is taken by `PickupItem` (`Player.cs:35249-35254`) and is
+    /// gone before `WorldItem.UpdateItem`'s expert
+    /// `GetPickedUpByMonsters_Money` (`WorldItem.cs:417-420`, `:1130-1219`)
+    /// can run: the monster never steals a coin the player touches.
+    #[test]
+    fn a_coin_at_the_player_is_picked_up_before_the_monster_revenge_arm() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = crate::test_world_helpers::ground();
+        w.compute_column_surface();
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.buffs.expert_mode = true;
+        app.player = Some(player);
+        let (px, py) = app.player.as_ref().unwrap().center();
+        let mut drop = ItemDrop::new(
+            71,
+            10,
+            0,
+            px - crate::item::SIZE * 0.5,
+            py - crate::item::SIZE * 0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
+        drop.age = 1.0;
+        let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        zombie.hp = zombie.max_hp;
+        let (zw, zh) = zombie.size();
+        let dc = drop.center();
+        zombie.x = dc.x - zw * 0.5;
+        zombie.y = dc.y - zh * 0.5;
+        app.npcs.push(zombie);
+        app.items.push(drop);
+        *app.rngs.stream(RngKey::UpdateItems) = UnifiedRandom::new(4242);
+        update_items(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.npcs[0].extra_value, 0,
+            "the player grabbed the coin first (`Player.cs:35249-35254`)"
+        );
+        assert!(app.items.is_empty(), "the coin left the world");
+        assert!(
+            app.equip.coins.iter().any(|s| s.kind == 71 && s.count == 10),
+            "the player picked the coin up"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateItems),
+            UnifiedRandom::new(4242),
+            "no revenge draws: the coin was gone before the monster arm"
         );
     }
 }
@@ -3367,6 +3514,80 @@ mod fill_bucket_tests {
 }
 
 #[cfg(test)]
+mod wet_seed_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::player::Player;
+    use tr_core::tile::{LiquidKind, Tile};
+    use tr_core::world::World;
+
+    /// A 100x100 world with a stone floor at row 60 and a water pool at rows
+    /// 58-59; the player stands far left so the grab pass never takes the
+    /// drop parked at tile (30, 58).
+    fn water_world() -> App {
+        let mut w = World::new("wet".into(), 100, 100);
+        for x in 0..100 {
+            let i = w.index(x, 60);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            for y in 58..=59 {
+                let j = w.index(x, y);
+                w.tiles[j] = Tile::default();
+                w.tiles[j].set_liquid_kind(LiquidKind::Water);
+                w.tiles[j].liquid = 255;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 9.0 * TILE_PX;
+        player.y = 57.0 * TILE_PX;
+        app.player = Some(player);
+        app.camera = Vec2::new(30.0 * TILE_PX, 58.0 * TILE_PX);
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app
+    }
+
+    /// c2793 — `Item.NewItem` (`Item.cs:41929`) seeds
+    /// `worldItem.wet = Collision.WetCollision(...)` at spawn, BEFORE the
+    /// first `WorldItem.UpdateItem` reads the gravity ladder
+    /// (`WorldItem.cs:388-405`). A drop spawned straight into water through
+    /// the world-less `spawn_item_drop_px` seam is wet on its first tick:
+    /// the wet gravity arm applies at once and there is no phantom entry
+    /// splash (`WorldItem.cs:891-898` requires `!wet`), so `wetCount` stays
+    /// 0 and the `UpdateItems` stream is untouched (kind 2 is draw-free).
+    #[test]
+    fn a_spawn_seeds_wet_before_the_first_update_tick() {
+        let mut app = water_world();
+        let mut spawn_rng = tr_core::UnifiedRandom::new(777);
+        // Box at tile (30, 58) — inside the 2-row water pool.
+        spawn_item_drop_px(
+            &mut app.items,
+            &mut spawn_rng,
+            2,
+            1,
+            Vec2::new(30.0 * TILE_PX, 58.0 * TILE_PX),
+        );
+        assert!(!app.items[0].wet, "the world-less spawn leaves wet false");
+        *app.rngs.stream(RngKey::UpdateItems) = tr_core::UnifiedRandom::new(4242);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items[0].wet, "the spawn-time wet seed (`Item.cs:41929`)");
+        assert_eq!(app.items[0].wet_count, 0, "no phantom entry splash cooldown");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateItems),
+            tr_core::UnifiedRandom::new(4242),
+            "no entry splash draw on the first tick"
+        );
+    }
+}
+
+#[cfg(test)]
 mod copper_slime_tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
@@ -3390,39 +3611,81 @@ mod copper_slime_tests {
         app
     }
 
-    /// `GetPickedUpByMonsters_Special` (`WorldItem.cs:1086-1116`): a Copper
-    /// Shortsword (89) overlapping the Blue Slime consumes the drop and
-    /// raises the unlock flag; the NPC stays (the 684 transform is the
-    /// roster gap). A second drop does NOT re-grant (the flag gates).
+    /// `GetPickedUpByMonsters_Special` (`WorldItem.cs:1098-1128`) +
+    /// `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`): a Copper Shortsword
+    /// (89) overlapping the Blue Slime is consumed, the unlock flag rises and
+    /// the first matching NPC becomes TownSlimeCopper (684) with the
+    /// `TownSlimeTransform` particle (`UniqueInfoPiece = 1`). The Chain Knife
+    /// (3507) is the other kind; a non-convertible NPC (a Zombie, kind 3)
+    /// refuses.
     #[test]
     fn w4_g15_a_copper_shortsword_on_a_blue_slime_raises_the_unlock() {
         let mut app = slime_app();
         // The drop's box overlaps the slime's (both at tile 50).
         let d = ItemDrop::new(89, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
         assert!(!app.world.unlocked_slime_copper_spawn);
-        assert!(copper_slime_pickup(&app.npcs, &d), "the convertible slime consumed it");
-        // The flag write is the caller's post-tick step (the closure holds
-        // the world borrow); the helper is the scan only.
-        app.world.unlocked_slime_copper_spawn = true;
+        assert_eq!(
+            copper_slime_pickup(&app.npcs, &d),
+            Some(0),
+            "the first convertible slime"
+        );
+        // The full tick consumes the drop, raises the flag and runs
+        // `Transform(684)` (`NPC.cs:19221`) + the copper particle
+        // (`NPC.cs:19222-19227`, `UniqueInfoPiece = 1`).
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(50.0 * TILE_PX, 50.0 * TILE_PX);
+        app.items.push(d);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "the drop was consumed (`TurnToAirAndSync`)");
         assert!(app.world.unlocked_slime_copper_spawn, "the flag raised");
-        assert_eq!(app.npcs.len(), 1, "the NPC stays (the 684 roster gap)");
+        assert_eq!(app.npcs.len(), 1, "no NPC added");
+        assert_eq!(
+            app.npcs[0].kind,
+            NpcKind::TownSlimeCopper,
+            "`Transform(684)` (`NPC.cs:19221`)"
+        );
+        assert!(
+            app.dust.slots().iter().any(|d| d.active && d.dust_type == 43),
+            "the TownSlimeTransform copper particle (UniqueInfoPiece = 1)"
+        );
+        // A second drop does NOT re-grant (the flag gates).
+        app.items.push(ItemDrop::new(
+            3507,
+            1,
+            0,
+            50.0 * TILE_PX,
+            50.0 * TILE_PX,
+            0.0,
+            0.0,
+            0.0,
+        ));
+        update_items(&mut app, 1.0 / 60.0);
+        assert_eq!(app.items.len(), 1, "no second grant once unlocked");
         // The Chain Knife (3507) is the other kind; a non-convertible NPC
         // (a Zombie, kind 3) refuses.
         let mut app = slime_app();
         app.npcs[0].kind = NpcKind::Zombie;
         let d = ItemDrop::new(3507, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
-        assert!(!copper_slime_pickup(&app.npcs, &d), "a zombie is not convertible");
+        assert_eq!(
+            copper_slime_pickup(&app.npcs, &d),
+            None,
+            "a zombie is not convertible"
+        );
         assert!(!app.world.unlocked_slime_copper_spawn);
         // A drop far from the slime refuses (no hitbox overlap).
         let app = slime_app();
         let d = ItemDrop::new(89, 1, 0, 80.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
-        assert!(!copper_slime_pickup(&app.npcs, &d), "no overlap refuses");
+        assert_eq!(
+            copper_slime_pickup(&app.npcs, &d),
+            None,
+            "no overlap refuses"
+        );
     }
 
     /// W4-g15 lane 5 — the `enemyGrabDelayTime` clock (`WorldItem.cs:28`,
     /// `:449-452`): the named-player ownership arm sets it to 100
     /// (`Item.cs:49757-49760`), it decrements per update, and the monster
-    /// grab gate (`:405`) refuses while it is positive. The all-players 255
+    /// grab gate (`WorldItem.cs:414`) refuses while it is positive. The all-players 255
     /// arm does NOT set it.
     #[test]
     fn w4_g15_the_enemy_grab_delay_clock_gates_the_monster_pickup() {
@@ -3437,7 +3700,7 @@ mod copper_slime_tests {
         assert_eq!(d.enemy_grab_delay_time, 99, "the clock decrements");
         // The gate: a positive clock refuses the monster pickup even with
         // an overlapping convertible slime — the gate is the update_items
-        // `:405` row (the scan helper itself does not read the clock).
+        // `WorldItem.cs:414` row (the scan helper itself does not read the clock).
         let mut app = slime_app();
         let mut coin = ItemDrop::new(89, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
         coin.enemy_grab_delay_time = 50;
