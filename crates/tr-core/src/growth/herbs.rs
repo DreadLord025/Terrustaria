@@ -105,17 +105,30 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     }
 }
 
-/// `GrowAlch` (`WorldGen.cs:45777-45890`): the herb lifecycle. The stages
+/// `GrowAlch` (`WorldGen.cs:46218-46340`): the herb lifecycle. The stages
 /// ride `frameX` (0/18/36/72/90/108) and the bloom target 83; the mature 84
 /// blooms back; the liquid kill keeps only the matching stage.
-pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: bool, rng: &mut UnifiedRandom) {
+///
+/// The liquid kill runs `KillTile(x, y)` with `noItem = false`
+/// (`WorldGen.cs:46229`), so its drop record must reach the caller's
+/// `growth_kills` queue: `Some(TileKill)` is the returned record (the caller
+/// pushes it; `None` = no kill record). The growth.rs call sites still
+/// discard the return (not assigned to F308; see report).
+pub fn grow_alch(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    day_time: bool,
+    raining: bool,
+    rng: &mut UnifiedRandom,
+) -> Option<crate::edit::TileKill> {
     let Some(t) = world.tile(x, y) else {
-        return;
+        return None;
     };
     if !t.active() {
-        return;
+        return None;
     }
-    // `:45784-45796`: the liquid kill — the wrong liquid for the stage
+    // `:46224-46235`: the liquid kill — the wrong liquid for the stage
     // destroys the herb (the lava keeps only the stage-5 cactus-stem shape).
     if t.liquid > 0 {
         let stage = t.frame_x / 18;
@@ -125,8 +138,9 @@ pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: boo
         if !keep {
             // W4-g83: the kill cascade's framing dispatch rides the caller's
             // ACTIVE genRand stream (the growth tick's UpdateWorldGen).
-            crate::edit::kill_tile(world, x, y, false, rng);
-            return;
+            // `GrowAlch`'s `KillTile(x, y)` uses the default `noItem = false`,
+            // so the record carries the drowned herb's drops.
+            return crate::edit::kill_tile(world, x, y, false, rng);
         }
     }
     if t.kind == 82 {
@@ -164,7 +178,7 @@ pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: boo
             // 82→83 branch ends with `SquareTileFrame` (C2-11).
             let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
         }
-        return;
+        return None;
     }
     // `:45868-45889`: the stage-3 flash (`frameX == 36`, 2 of 3 rolls skip).
     // The C# else-if chain: the `Next(3)` draws on EVERY frame-36 cell (a 0
@@ -197,6 +211,7 @@ pub fn grow_alch(world: &mut World, x: i32, y: i32, day_time: bool, raining: boo
         }
         let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
     }
+    None
 }
 
 
@@ -372,11 +387,16 @@ mod tests {
         let i = w.index(30, 90);
         w.tiles[i].liquid = 200;
         let mut rng = UnifiedRandom::new(1);
-        grow_alch(&mut w, 30, 90, true, false, &mut rng);
+        let kill = grow_alch(&mut w, 30, 90, true, false, &mut rng);
         assert!(
             w.tile(30, 90).unwrap().flags & FLAG_ACTIVE == 0,
             "the water on the stage-0 herb kills it"
         );
+        // c3054: `GrowAlch`'s `KillTile(x, y)` (`WorldGen.cs:46229`, default
+        // `noItem = false`) returns its drop record through `growth_kills`.
+        let kill = kill.expect("the drowned herb's TileKill record is surfaced");
+        assert_eq!(kill.kind, 82, "the record names the killed herb kind");
+        assert!(!kill.survived, "the herb really died");
         // The keep matrix (`WorldGen.cs:46227`): lava keeps only `frameX/18
         // == 5` (frameX 90); water (liquidType 0) keeps `frameX/18 == 1`
         // (18) and `== 4` (72). Use kind 83 so the surviving herb is
@@ -395,12 +415,17 @@ mod tests {
                 w.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Lava);
             }
             let mut rng = UnifiedRandom::new(1);
-            grow_alch(&mut w, 30, 90, false, false, &mut rng);
+            let kill = grow_alch(&mut w, 30, 90, false, false, &mut rng);
             let t = w.tile(30, 90).unwrap();
             assert_eq!(
                 t.flags & FLAG_ACTIVE != 0,
                 keep,
                 "frameX {frame_x} lava {lava}: keep {keep}"
+            );
+            assert_eq!(
+                kill.is_some(),
+                !keep,
+                "frameX {frame_x} lava {lava}: the kill record exists only on the drowned arm"
             );
             if keep {
                 assert_eq!(t.kind, 83, "the kept herb's kind is unchanged");

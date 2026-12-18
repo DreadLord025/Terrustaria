@@ -16,7 +16,7 @@
 //! precedent). `WorldGen.expertMode` is single-difficulty normal (the port
 //! precedent): the underground life-fruit odds stay 40 and its scan radius 60.
 
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
 use crate::UnifiedRandom;
 use crate::world::World;
 
@@ -307,19 +307,36 @@ pub(crate) fn place_flower_tile(
 
 /// The plant cell write (`PlaceTile`'s `tile.active(true); tile.type = num;
 /// tile.frameX = …`): the dispatcher's free-above gate proved the cell
-/// inactive, so the C# `:60070-60073` `Clear(Tile | TilePaint | Slope)` ran
-/// first — the frames/paint/slope reset, the wall and liquid survive.
+/// inactive, so the C# `WorldGen.cs:60070-60073` `Clear(Tile | TilePaint |
+/// Slope)` runs first — the block paint, Glow (`fullbrightBlock`), Echo
+/// (`invisibleBlock`), slope and halfBrick reset while the wall (with its
+/// paint and wall coatings), liquid and wiring survive.
+///
+/// No `frame_important[kind]` write: `Main.tileFrameImportant` is the static
+/// boot table (`Main.cs:1530`, never assigned outside `Main.cs`); the
+/// `boot_statics` mirror sets the true kinds (3/24/61/110/201/637/...), and
+/// the thorn kinds 32/352/69 are `false` in the registry table.
 pub(super) fn write_plant(world: &mut World, i: i32, j: i32, kind: u16, frame_x: i16) {
     let idx = world.index(i, j);
-    world.tiles[idx].flags |= FLAG_ACTIVE;
-    world.tiles[idx].kind = kind;
-    world.tiles[idx].frame_x = frame_x;
-    world.tiles[idx].frame_y = 0;
-    world.tiles[idx].meta = 0;
-    if world.frame_important.len() <= kind as usize {
-        world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+    // `Clear(Tile)`: active(false)/type 0/frameX 0/frameY 0 — then the write
+    // below sets active(true)/kind/frameX/frameY 0.
+    // `Clear(TilePaint)`: `ClearBlockPaintAndCoating` — color(0),
+    // fullbrightBlock(false), invisibleBlock(false). The wall bits in
+    // `extras` (0x1F wall paint, 0x40 invisibleWall, 0x80 fullbrightWall)
+    // survive; only the block Echo bit 0x20 is cleared.
+    // `Clear(Slope)`: slope(0) + halfBrick(false). `meta = 0` zeroes the
+    // slope and paint together.
+    let tile = &mut world.tiles[idx];
+    tile.flags |= FLAG_ACTIVE;
+    tile.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+    tile.kind = kind;
+    tile.frame_x = frame_x;
+    tile.frame_y = 0;
+    tile.meta = 0;
+    let extras = world.extras_at(idx);
+    if extras & 0x20 != 0 {
+        world.set_extras_at(idx, extras & !0x20);
     }
-    world.frame_important[kind as usize] = true;
 }
 
 /// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58820-58840`): the soil
@@ -832,5 +849,72 @@ mod tests {
             let _s2 = witnessl.next_max(12);
         }
         assert_eq!(rngl, witnessl, "the actuated kind-60 under deep liquid still grows");
+    }
+
+    /// c3055 (`15/a15-098`): `write_plant` must not mark the placed kind
+    /// frame-important. `Main.tileFrameImportant` (`Main.cs:1530`) is a
+    /// static table; the thorn kinds 32 (flower 24 conversion), 352 (201
+    /// conversion) and 69 (jungle 61 thorn) are `false` there
+    /// (`tileobject::FRAME_IMPORTANT`), so the per-world mirror stays false.
+    #[test]
+    fn c3055_write_plant_does_not_mark_thorns_frame_important() {
+        let mut w = world();
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        for (x, kind) in [(100i32, 32u16), (101, 352), (102, 69), (103, 61)] {
+            write_plant(&mut w, x, 200, kind, 0);
+            assert!(
+                !w.frame_important[kind as usize],
+                "write_plant must not flip frame_important[{kind}]"
+            );
+        }
+        // The C# PlaceTile never mutates the static table at all, so a fresh
+        // world keeps the table's exact length and zeros.
+        assert_eq!(w.frame_important.len(), crate::tiledata::TILE_COUNT);
+        assert!(w.frame_important.iter().all(|&b| !b));
+    }
+
+    /// c3055 (`15/a15-099`): `WorldGen.cs:60070-60073` runs
+    /// `Clear(Tile | TilePaint | Slope)` on the inactive target before the
+    /// write. TilePaint clears the block color + Glow (`fullbrightBlock`) +
+    /// Echo (`invisibleBlock`); Slope clears slope + halfBrick; the wall
+    /// (and its paint/wall coatings), liquid and wiring survive.
+    #[test]
+    fn c3055_write_plant_clears_block_paint_slope_halfbrick_and_coatings() {
+        let mut w = world();
+        let idx = w.index(100, 200);
+        w.tiles[idx] = Tile {
+            kind: 0,
+            wall: 42,
+            frame_x: 111,
+            frame_y: 222,
+            liquid: 128,
+            flags: FLAG_FULLBRIGHT | FLAG_HALF_BRICK,
+            meta: 0,
+            wall_frame: 0,
+            ..Default::default()
+        };
+        w.tiles[idx].set_paint(7);
+        w.tiles[idx].set_slope(2);
+        w.tiles[idx].set_wall_frame(3, 2);
+        // Wall paint 5 + block Echo 0x20 + wall Echo 0x40 + wall Glow 0x80.
+        w.set_extras_at(idx, 0x05 | 0x20 | 0x40 | 0x80);
+
+        write_plant(&mut w, 100, 200, 3, 144);
+
+        let t = *w.tile(100, 200).unwrap();
+        assert!(t.active(), "the plant is active");
+        assert_eq!(t.kind, 3);
+        assert_eq!((t.frame_x, t.frame_y), (144, 0));
+        assert_eq!(t.meta, 0, "TilePaint color 0 + Slope slope 0");
+        assert!(!t.half_brick(), "Clear(Slope): halfBrick(false)");
+        assert!(!t.fullbright_block(), "Clear(TilePaint): fullbrightBlock(false)");
+        assert!(!w.invisible_block(100, 200), "Clear(TilePaint): Echo block coating cleared");
+        // The wall, its paint/coatings and the liquid survive.
+        assert_eq!(t.wall, 42, "Clear(Tile|TilePaint|Slope) leaves the wall");
+        assert_eq!((t.wall_col(), t.wall_row()), (3, 2), "wall frame survives");
+        assert_eq!(w.wall_paint(100, 200), 5, "wall paint survives");
+        assert!(w.invisible_wall(100, 200), "wall Echo coating survives");
+        assert!(w.fullbright_wall(100, 200), "wall Glow coating survives");
+        assert_eq!(t.liquid, 128, "liquid survives");
     }
 }

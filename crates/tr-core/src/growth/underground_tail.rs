@@ -19,8 +19,9 @@
 //! Deviations (ANALYSIS): the `netMode == 2` sends stay the MP layer's job.
 //! The life-fruit odds/scan radius read `Main.expertMode`
 //! (`World.game_mode` 1|2 plus the `getGoodWorld` bump — `Main.cs:2899`,
-//! `:2901-2925`), and the bulb/fruit `SquareTileFrame` re-frames run inline
-//! (`WorldGen.cs:75272-75274`, `:75304-75305`).
+//! `:2901-2925`), and the bulb/fruit `SquareTileFrame` re-frames
+//! (`WorldGen.cs:75272-75274`, `:75304-75305`) ride the caller's live
+//! `genRand` stream (`square_tile_frame_gen`).
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
@@ -80,17 +81,19 @@ pub(super) fn underground_grass_tail(
                     super::jungle::place_jungle_plant(world, i, min_j, 238, 0, 0, true);
                     // `:75272-75274`: frame the bulb and its neighbours —
                     // `SquareTileFrame(238)` → `CheckJunglePlant` re-derives
-                    // the 2×2 patch (and would summon Plantera on a break).
-                    crate::edit::square_tile_frame_gen_legacy(world, i, min_j);
-                    crate::edit::square_tile_frame_gen_legacy(world, i + 2, min_j);
-                    crate::edit::square_tile_frame_gen_legacy(world, i - 1, min_j);
+                    // the 2×2 patch (and would summon Plantera on a break);
+                    // the reframe rides the caller's live `genRand` stream.
+                    crate::edit::square_tile_frame_gen(world, i, min_j, rng);
+                    crate::edit::square_tile_frame_gen(world, i + 2, min_j, rng);
+                    crate::edit::square_tile_frame_gen(world, i - 1, min_j, rng);
                 }
             }
             // `:74449-74480`: the life fruit 236 — hardmode + any mech down
             // + Next(40) (Next(30) expert), the ±60 (±50 expert) scan (step
             // 2), the Next(3) style. A taken arm BREAKS — no rose below.
-            let any_mech =
-                world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3;
+            // `:75282`: `NPC.downedMechBossAny` — the stored any-mech byte,
+            // NOT the OR of the three per-boss flags.
+            let any_mech = world.downed_mech_boss_any();
             // `:75281`: `Main.expertMode ? 30 : 40`; `Main.expertMode` is
             // `Difficulty >= Expert` — game mode 1/2, or classic +1 on the
             // For-the-worthy seed (`Main.cs:2899`, `:2901-2925`).
@@ -126,9 +129,10 @@ pub(super) fn underground_grass_tail(
                         true,
                     );
                     // `:75304-75305`: the fruit's reframes (`CheckJunglePlant`
-                    // re-validates the 2×2 patch; a break drops item 1291).
-                    crate::edit::square_tile_frame_gen_legacy(world, i, min_j);
-                    crate::edit::square_tile_frame_gen_legacy(world, i + 1, min_j + 1);
+                    // re-validates the 2×2 patch; a break drops item 1291) on
+                    // the caller's live `genRand` stream.
+                    crate::edit::square_tile_frame_gen(world, i, min_j, rng);
+                    crate::edit::square_tile_frame_gen(world, i + 1, min_j + 1, rng);
                 }
                 return;
             }
@@ -479,7 +483,9 @@ mod tests {
         let mut w = world();
         put(&mut w, 100, 200, 60);
         w.hard_mode = true;
-        w.downed_mech_boss1 = true; // any-mech, not all-three
+        // `NPC.downedMechBossAny` (`WorldGen.cs:75282`) is the stored byte,
+        // not the OR of the per-boss flags.
+        w.downed_mech_boss_any = true;
         // A life fruit already inside the ±60 box → the scan refuses the
         // placement, but the Next(40) + Next(3)-less walk still BREAKS (no
         // rose draws).
@@ -509,5 +515,51 @@ mod tests {
             assert_eq!(rng, witness, "seed {seed}: the miss falls to the rose");
         }
         assert!(pinned, "some stream hits both gates");
+    }
+
+    /// c3061 (`15/a15-106`): the life-fruit arm's any-mech gate reads the
+    /// stored `NPC.downedMechBossAny` byte (`WorldGen.cs:75282`), not the OR
+    /// of `downedMechBoss1/2/3` (the separate C# statics, `:6431-6433`).
+    /// With all three per-boss flags set but the stored byte false, the
+    /// `Next(40)` odds draw is skipped and the walk falls straight to the
+    /// rose's `Next(8)`/`Next(12)`.
+    #[test]
+    fn c3061_life_fruit_reads_the_stored_any_mech_byte_not_the_three_flags() {
+        let mut w = world();
+        put(&mut w, 100, 200, 60);
+        w.hard_mode = true;
+        w.downed_mech_boss1 = true;
+        w.downed_mech_boss2 = true;
+        w.downed_mech_boss3 = true;
+        // `downed_mech_boss_any` stays false — the stored byte.
+        let mut pinned = false;
+        for seed in 1i32..2000 {
+            // Probe first so the run cannot take the bulb arm (Next(60) == 0):
+            // Next(25) == 0 lets the tail continue, Next(60) != 0 misses the
+            // bulb.
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(25) != 0 || probe.next_max(60) == 0 {
+                continue;
+            }
+            let mut rng = UnifiedRandom::new(seed);
+            let mut witness = UnifiedRandom::new(seed);
+            underground_grass_tail(&mut w, 100, 200, 199, 60, false, &mut rng);
+            assert_eq!(witness.next_max(25), 0);
+            assert_ne!(witness.next_max(60), 0, "the bulb gate missed");
+            // NO Next(40): the fruit arm reads the stored Any byte (false).
+            let _style3 = witness.next_max(8);
+            let _style2 = witness.next_max(12);
+            assert_eq!(
+                rng, witness,
+                "seed {seed}: no fruit odds draw when the stored Any byte is false"
+            );
+            assert!(
+                !w.tile(100, 199).is_some_and(|t| t.active()),
+                "no life fruit / rose placed on the bare fixture"
+            );
+            pinned = true;
+            break;
+        }
+        assert!(pinned, "some seed passes Next(25) and misses Next(60)");
     }
 }

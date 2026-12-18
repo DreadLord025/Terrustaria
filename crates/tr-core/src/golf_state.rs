@@ -58,6 +58,21 @@ pub struct GolfBall {
     pub local_ai1: f32,
 }
 
+/// The live-projectile writes `GolfState.ResetGolfBall` (`GolfState.cs:162-172`)
+/// performs on `lastHitBall`: tr-core has no projectile pool, so the caller
+/// applies these to the live slot before the next `GetLastHitBall` re-read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GolfBallReset {
+    /// `lastHitBall.position = _lastSwingPosition` (`:167`).
+    pub position: Vec2,
+    /// `lastHitBall.velocity = Vector2.Zero` (`:168`).
+    pub velocity: Vec2,
+    /// `lastHitBall.ai[1]++` — the incremented hit counter (`:169`).
+    pub ai1: f32,
+    /// `lastHitBall.netUpdate2 = true` (`:170`).
+    pub net_update2: bool,
+}
+
 /// `GolfBallTrackRecord.cs:6-33` - the hit history and its distance score.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GolfBallTrackRecord {
@@ -309,19 +324,33 @@ impl GolfState {
         }
     }
 
-    /// `:161-172` - return the ball to the swing point unless it is already
-    /// within 1 px of it. Returns `true` when the ball was moved, which is the
-    /// caller's cue to bump `ai[1]`/`netUpdate2` (the C# writes the live
-    /// projectile).
-    pub fn reset_golf_ball(&mut self, live_ball: Option<&GolfBall>, my_player: i32) -> bool {
-        let Some(ball) = self.get_last_hit_ball(live_ball, my_player) else {
-            return false;
-        };
+    /// `GolfState.ResetGolfBall()` (`GolfState.cs:162-172`), called from
+    /// `Player.ItemCheck` when the held item is the Golf Whistle 4095 and
+    /// `itemAnimation == 2` (`Player.cs:44022-44025`): return the ball to the
+    /// swing point unless it is already within 1 px of it.
+    ///
+    /// The C# writes the live `Projectile` (`position`, `velocity`, `ai[1]++`,
+    /// `netUpdate2`); the returned [`GolfBallReset`] carries those writes for
+    /// the caller's pool slot. `None` = the C# no-op (no last ball / within
+    /// 1 px). `_lastRecordedSwingCount` advances to the incremented `ai[1]`.
+    pub fn reset_golf_ball(
+        &mut self,
+        live_ball: Option<&GolfBall>,
+        my_player: i32,
+    ) -> Option<GolfBallReset> {
+        let ball = self.get_last_hit_ball(live_ball, my_player)?;
         if (ball.position - self.last_swing_position).length() < 1.0 {
-            return false;
+            return None;
         }
-        self.last_recorded_swing_count = ball.ai1 as i32 + 1;
-        true
+        // `:169,:171` - `lastHitBall.ai[1]++; _lastRecordedSwingCount = (int)lastHitBall.ai[1];`
+        let ai1 = ball.ai1 + 1.0;
+        self.last_recorded_swing_count = ai1 as i32;
+        Some(GolfBallReset {
+            position: self.last_swing_position,
+            velocity: Vec2::ZERO,
+            ai1,
+            net_update2: true,
+        })
     }
 
     /// The position the last swing was taken from (`:22`, `:85`).
@@ -518,7 +547,7 @@ mod tests {
 
     #[test]
     fn the_ball_returns_to_the_swing_point_unless_already_there() {
-        // `:161-172` - the 1 px tolerance.
+        // `GolfState.cs:162-172` - the 1 px tolerance and the live writes.
         let mut s = GolfState::new();
         let b = ball(9, Vec2::new(100.0, 100.0));
         s.record_swing(&b);
@@ -527,12 +556,31 @@ mod tests {
         // Within 1 px: no reset.
         let mut near = b;
         near.position = Vec2::new(100.5, 100.0);
-        assert!(!s.reset_golf_ball(Some(&near), 0));
+        assert!(s.reset_golf_ball(Some(&near), 0).is_none());
 
-        // Further away: reset, and the swing count advances.
+        // Further away: reset, the four C# writes surface and the swing
+        // count advances to the incremented `ai[1]` (`:167-171`).
         let mut far = b;
         far.position = Vec2::new(300.0, 100.0);
-        assert!(s.reset_golf_ball(Some(&far), 0));
+        let reset = s
+            .reset_golf_ball(Some(&far), 0)
+            .expect("the far ball resets");
+        assert_eq!(
+            reset.position,
+            Vec2::new(100.0, 100.0),
+            "position = _lastSwingPosition"
+        );
+        assert_eq!(reset.velocity, Vec2::ZERO, "velocity = Vector2.Zero");
+        assert_eq!(reset.ai1, 2.0, "ai[1]++");
+        assert!(reset.net_update2, "netUpdate2 = true");
+        assert_eq!(
+            s.last_recorded_swing_count, 2,
+            "_lastRecordedSwingCount = (int)ai[1]"
+        );
+        // Once the caller applies the ai[1] write, the next live read
+        // accepts the ball again (`:102-109`).
+        far.ai1 = reset.ai1;
+        assert!(s.last_hit_ball_for_draw(Some(&far), 0).is_some());
     }
 
     #[test]
