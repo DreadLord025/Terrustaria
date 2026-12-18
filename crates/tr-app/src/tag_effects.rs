@@ -74,6 +74,12 @@ pub struct TagEffectStack {
     max_tag_effects: usize,
     /// `Player.tagEffectDuration` (`Player.cs:1206`; the default 1f).
     tag_effect_duration: f32,
+    /// `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`) buff
+    /// ids of the effects `Deactivate`d by [`Self::limit_active`]
+    /// (`TagEffectStack.cs:33-40` -> `TagEffectState.cs:56-60`). The local
+    /// player drains these with [`Self::take_evicted_buff_ids`] and calls
+    /// `player.buffs.clear_buff(id)` (`Player.ClearBuff`).
+    evicted_buff_ids: Vec<i32>,
 }
 
 impl Default for TagEffectStack {
@@ -83,6 +89,7 @@ impl Default for TagEffectStack {
             active: 0,
             max_tag_effects: MAX_TAG_EFFECTS_DEFAULT,
             tag_effect_duration: TAG_EFFECT_DURATION_DEFAULT,
+            evicted_buff_ids: Vec::new(),
         }
     }
 }
@@ -140,13 +147,36 @@ impl TagEffectStack {
     }
 
     /// `LimitActiveEffects` (`:33-40`): the tail (oldest) effects deactivate
-    /// until `active <= limit`.
+    /// until `active <= limit`. `Deactivate()` (`TagEffectState.cs:56-60`)
+    /// runs `_effect.OnRemovedFromPlayer(_owner)` — the base
+    /// `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`) calls
+    /// `player.ClearBuff(PlayerBuffId)` under `player == Main.LocalPlayer` —
+    /// so the evicted `player_buff_id`s queue in `evicted_buff_ids`.
     fn limit_active(&mut self, limit: usize) {
         let limit = limit.min(MAX_EFFECTS);
         while self.active > limit {
             self.active -= 1;
-            self.states[self.active] = None;
+            if let Some(state) = self.states[self.active].take() {
+                let buff_id = state.effect.player_buff_id;
+                if buff_id > 0 {
+                    self.evicted_buff_ids.push(buff_id);
+                }
+            }
         }
+    }
+
+    /// Drains the `PlayerBuffId`s of the effects deactivated since the last
+    /// call (`WhipTagEffect.OnRemovedFromPlayer`, `WhipTagEffect.cs:37-43`).
+    /// The owning local player clears each with
+    /// `player.buffs.clear_buff(id)` (`Player.ClearBuff`, `Player.cs:5474`).
+    ///
+    /// Cross-file wiring pending (see the F473 report): `projectile.rs`
+    /// after `try_apply_tag_to_npc` (`:33934`) and `player.rs` after
+    /// `update_tick` (`:13400`) must drain this; until then an evicted tag
+    /// effect's buff is not removed in production.
+    #[allow(dead_code)]
+    pub fn take_evicted_buff_ids(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.evicted_buff_ids)
     }
 
     /// `TrySetActiveEffect` (`:42-58`): a known effect moves to the front; a
@@ -259,7 +289,11 @@ impl TagEffectStack {
         }
     }
 
-    /// `Player.ResetNPCSlotData` (`Player.cs:44208`) — the spawn-time clear.
+    /// `TagEffectStack.ResetNPCSlotData` (`TagEffectStack.cs:123-129`) via
+    /// `Player.ResetNPCSlotData` (`Player.cs:44641-44648`) — the spawn-time
+    /// clear. Cross-file wiring pending (F473 report): the port has no
+    /// production caller yet; NPC slot allocation / `ClearAll` equivalents
+    /// live in `world_sim/npcs.rs` (`update_npcs`/spawn) and must call this.
     pub fn reset_npc_slot(&mut self, npc_index: usize) {
         for s in self.states[..self.active].iter_mut().flatten() {
             s.reset_npc_slot(npc_index);
@@ -544,6 +578,44 @@ mod tests {
         assert_eq!(apply_tag_damage(100, &changes, 5, 1), 270);
         // Smolstar (864): 0.669f; (int)(10 * 0.669) = 6; 126 * 2.0 = 252.
         assert_eq!(apply_tag_damage(100, &changes, 0, 864), 252);
+    }
+
+    /// c2351 — `TagEffectStack.LimitActiveEffects` (`TagEffectStack.cs:33-40`)
+    /// calls `Deactivate()` on the evicted state and
+    /// `TagEffectState.Deactivate` (`TagEffectState.cs:56-60`) calls
+    /// `_effect.OnRemovedFromPlayer(_owner)`; the base
+    /// `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`) does
+    /// `player.ClearBuff(PlayerBuffId)`. The evicted buff ids queue for the
+    /// local player to clear; a buff-less effect (4672, `PlayerBuffId = 0`)
+    /// queues nothing and a same-tag re-apply is not an eviction.
+    #[test]
+    fn the_eviction_collects_the_removed_effects_buff_id() {
+        let mut s = stack();
+        // SwordWhip 4678: PlayerBuffId 308 (`ItemID.cs:1311-1400`).
+        s.try_apply_tag_to_npc(4678, 0, NpcKind::Zombie);
+        assert!(s.take_evicted_buff_ids().is_empty(), "nothing evicted yet");
+        // The default cap is 1: ThornWhip 4913 (PlayerBuffId 314) evicts it.
+        s.try_apply_tag_to_npc(4913, 0, NpcKind::Zombie);
+        assert_eq!(s.active_types(), vec![4913]);
+        assert_eq!(s.take_evicted_buff_ids(), vec![308], "Deactivate -> ClearBuff(308)");
+        assert!(s.take_evicted_buff_ids().is_empty(), "the drain empties the queue");
+
+        // Re-applying the active tag is not an eviction.
+        s.try_apply_tag_to_npc(4913, 0, NpcKind::Zombie);
+        assert!(s.take_evicted_buff_ids().is_empty());
+
+        // `Update`'s `LimitActiveEffects(_owner.maxTagEffects)` path
+        // (`TagEffectStack.cs:131-138`) when the cap drops to 0.
+        s.set_player_caps(0, 1.0);
+        s.update_tick();
+        assert!(s.active_types().is_empty(), "cap 0 deactivates the state");
+        assert_eq!(s.take_evicted_buff_ids(), vec![314]);
+
+        // A PlayerBuffId-0 effect (BlandWhip 4672) queues nothing.
+        let mut zero = stack();
+        zero.try_apply_tag_to_npc(4672, 0, NpcKind::Zombie);
+        zero.try_apply_tag_to_npc(4678, 0, NpcKind::Zombie);
+        assert!(zero.take_evicted_buff_ids().is_empty());
     }
 
     struct FixedRoll(i32);

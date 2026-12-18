@@ -1055,12 +1055,15 @@ mod tests {
             assert_eq!(rng.log, expected);
             assert_eq!(npc.teleport_time, 0.0, "0.001 − 0.005 floors at 0");
         }
-        // Style 4 at time 0.5: −0.02 first → gate bound 48; tail →
-        // 0.475. The dust colour keeps alpha 66 (no overwrite).
+        // Style 4 at time 1.0: −0.02 first → 0.98 → the gate bound is 98;
+        // seed 61's first Next(100) is 59 (<= 98), so the gate ALWAYS opens
+        // and the dust assertions below run unconditionally (the old time
+        // 0.5 gave a bound of 48 < 59 and the assertions were dead). The
+        // dust colour keeps alpha 66 (no overwrite). Tail → 0.975.
         {
             let mut npc = Npc::new(NpcKind::Creeper, 100.0, 100.0, 1, 0.0);
             npc.size_override = Some((20.0, 20.0));
-            npc.teleport_time = 0.5;
+            npc.teleport_time = 1.0;
             npc.teleport_style_id = 4;
             npc.last_portal_color_index = 1;
             let mut dust = DustPool::new();
@@ -1074,18 +1077,22 @@ mod tests {
                 play_sound: &mut |_, _, _, _| {},
             };
             update_npc_teleport_visuals(&mut env, &mut npc, 0.0);
+            // `:93474-93475` — the roll against `100 * (time - 0.02)`.
             let gate = UnifiedRandom::new(61).next_max(100);
+            assert_eq!(gate, 59, "seed 61's first Next(100)");
+            assert!(
+                (gate as f32) <= 100.0 * (1.0f32 - 0.02),
+                "the gate opens unconditionally at time 1.0"
+            );
             let mut expected = vec![Draw::Max(100)];
-            if (gate as f32) <= 48.0 {
-                expected.extend(dust_block(20, 20));
-                let d = dust.slot(0);
-                assert_eq!(d.dust_type, 263);
-                assert_eq!(d.color.a, 66, "the fade keeps the portal alpha");
-                assert_eq!(d.scale, 1.2);
-                assert_eq!(d.fade_in, 0.4);
-            }
+            expected.extend(dust_block(20, 20));
+            let d = dust.slot(0);
+            assert_eq!(d.dust_type, 263);
+            assert_eq!(d.color.a, 66, "the fade keeps the portal alpha");
+            assert_eq!(d.scale, 1.2);
+            assert_eq!(d.fade_in, 0.4);
             assert_eq!(rng.log, expected);
-            assert_eq!(npc.teleport_time, 0.5 - 0.02 - 0.005);
+            assert_eq!(npc.teleport_time, 1.0 - 0.02 - 0.005);
         }
         // Style 13: instant clear, zero draws, the tail keeps 0.
         {

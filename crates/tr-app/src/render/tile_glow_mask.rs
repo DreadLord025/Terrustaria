@@ -23,7 +23,8 @@
 //!   Threading the real opacity through the `GlowMaskInput` builder in
 //!   `render/tiles.rs` waits on the Noir filter reader (cross-file).
 //! * The 633 arm's `tileDrawInfo.finalColor` rides the caller's
-//!   `final_light` output (the `GetFinalLight` chain), not a second copy.
+//!   `final_light` output (the single `GetFinalLight` pass), never a second
+//!   `final_light` application.
 
 use tr_core::drawdata::TileDrawData;
 use tr_core::tiledata::SET_HAS_SLOPE_FRAMES;
@@ -435,20 +436,30 @@ pub(crate) fn glow_mask_plan_with_noir(
         }
         // `:1295-1307` — the Noir monolith overlay: `Filters.Scene["Noir"]`
         // `Opacity > 0` AND `tileFrameX % 36 == 0` AND `tileFrameY == 54`
-        // draws ONE `drawTexture.Frame()` quad at `vector + (16, 24)` tinted
+        // draws ONE `drawTexture.Frame()` quad at `position = vector +
+        // (16, 24)` with `origin = Frame().Center.ToVector2()`, tinted
         // `new Color(255, 255, 255, 100) * opacity` (XNA scales all four
         // channels), mirrored when `tileFrameX >= 36`; `flag3 = true` always
-        // suppresses the normal glow. `drawTexture` is already the swapped
-        // `Glow_{371}` sheet here, so `Frame()` is `[0, 0, width, height]`.
+        // suppresses the normal glow. `drawTexture` is the swapped
+        // `Glow_{371}` sheet: `Frame()` is the whole 128x48 sheet and its
+        // `Center` is `(64, 24)`. `TileBatch.FillVertexBuffer`
+        // (`TileBatch.cs:638-651`) puts the top-left at
+        // `Destination + (corner - Origin/SourceSize) * DestSize`, i.e.
+        // `vector + (16, 24) - (64, 24) = vector + (-48, 0)`.
         // The tile pass carries no scene-filter opacity, so the caller feeds
         // `0.0` and nothing draws (module header `:19-26`).
         725 => {
             if noir_opacity > 0.0 && input.frame_x % 36 == 0 && input.frame_y == 54 {
+                // `Images/Glow_371` is 128x48 (`TextureAssets.GlowMask[371]`);
+                // `Frame()` returns the full texture rect and
+                // `Frame().Center` is `(64, 24)`.
+                const FRAME: [i32; 4] = [0, 0, 128, 48];
+                let center = [FRAME[2] as f32 / 2.0, FRAME[3] as f32 / 2.0];
                 plan.quads[plan.count as usize] = GlowMaskQuad {
                     sheet,
-                    src: [0, 0, input.width as i32, input.height as i32],
+                    src: FRAME,
                     color: xna_scale_color([255, 255, 255, 100], noir_opacity),
-                    offset: [16.0, 24.0],
+                    offset: [16.0 - center[0], 24.0 - center[1]],
                     flip: input.frame_x >= 36,
                 };
                 plan.count += 1;
@@ -620,39 +631,32 @@ pub(crate) fn draw_glow_mask(
 /// The `GetFinalLight` colour the 633 arm reads (`TileDrawing.cs:1019`). Only
 /// 633 consumes it; every other arm keeps the white default.
 ///
-/// `shimmer_alpha` is the caller's `LightParams::shimmer_alpha` — the
-/// `Main.liquidAlpha[13]` census field (the scanner's blue-boost feed), which
-/// is 0 in every production `LightParams`. It is NOT `Main.shimmerAlpha`
-/// (`TileDrawing.cs:4406`, the `SceneState::shimmer_alpha` ramp), which the
-/// tile pass does not carry: 633 therefore cannot take the shimmer-shine
-/// branch yet (recorded deviation, ANALYSIS "The J1 wire-up").
+/// `TileDrawing.cs:1028` computes `tileDrawInfo.finalColor = GetFinalLight(...)`
+/// exactly once and the 633 arm (`:1199-1200`) only does
+/// `Color.Lerp(Color.White, tileDrawInfo.finalColor, 0.75f)`. The caller
+/// (`render/tiles.rs`) already hands in `cell_light`'s `final` bytes, which IS
+/// that single `GetFinalLight` result; running `final_light` again here would
+/// ghost an actuated (inactive) cell twice (`act(act(c))` = 0.16c instead of
+/// the C# 0.4c).
+///
+/// `shimmer_alpha` / `frame_*` stay in the signature for the `render/tiles.rs`
+/// call site; the single `GetFinalLight` pass already consumed them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn final_color_for(
     kind: u16,
-    frame_x: i16,
-    frame_y: i16,
+    _frame_x: i16,
+    _frame_y: i16,
     light: [u8; 4],
-    fullbright_block: bool,
-    inactive: bool,
-    mouse_text_color: u8,
-    shimmer_alpha: f32,
+    _fullbright_block: bool,
+    _inactive: bool,
+    _mouse_text_color: u8,
+    _shimmer_alpha: f32,
 ) -> [u8; 4] {
     if kind != 633 {
         return [255, 255, 255, 255];
     }
-    tr_render::animated_tiles::final_light(
-        kind,
-        frame_x,
-        frame_y,
-        light,
-        [255, 255, 255, 255],
-        fullbright_block,
-        inactive,
-        tr_core::tiledata::TILE_SOLID.has(kind),
-        mouse_text_color,
-        shimmer_alpha,
-        [0.0; 3],
-    )
+    // `tileDrawInfo.finalColor` (`:1019`), already through `GetFinalLight`.
+    light
 }
 
 /// `TileDrawData`'s effective frame (the `GetTileDrawData` override wins).
@@ -727,8 +731,12 @@ mod tests {
         assert_eq!(plan.count, 1, "the overlay quad, and no normal glow");
         let q = plan.quads()[0];
         assert_eq!(q.sheet, GlowMaskSheet::Glow(371));
-        assert_eq!(q.src, [0, 0, 16, 16], "drawTexture.Frame()");
-        assert_eq!(q.offset, [16.0, 24.0]);
+        // `Glow_371` is 128x48: `drawTexture.Frame()` is the whole sheet and
+        // its `Center` is (64, 24). The C# `position` is `vector + (16, 24)`
+        // with that origin, so the top-left is `vector + (-48, 0)`
+        // (`TileBatch.cs:638-651`).
+        assert_eq!(q.src, [0, 0, 128, 48], "drawTexture.Frame()");
+        assert_eq!(q.offset, [-48.0, 0.0]);
         // `new Color(255, 255, 255, 100) * 0.5f` scales all four channels.
         assert_eq!(q.color, [127, 127, 127, 50]);
         assert!(!q.flip, "frameX 0 is the unmirrored half");
@@ -738,6 +746,32 @@ mod tests {
         assert_eq!(
             glow_mask_plan_with_noir(&input(725, 72, 54), 1.0).quads()[0].color,
             [255, 255, 255, 100]
+        );
+    }
+
+    /// c2227 — `TileDrawing.cs:1019`/`:1028` runs `GetFinalLight` once; the
+    /// 633 arm (`:1199-1200`) only lerps the single
+    /// `tileDrawInfo.finalColor`. `final_color_for` must pass the caller's
+    /// final bytes through verbatim - re-running `final_light` would ghost an
+    /// actuated (inactive) cell twice (`act(act(c))` = 0.16c vs C# 0.4c).
+    #[test]
+    fn the_633_final_colour_is_not_ghosted_twice() {
+        // An actuated cell's already-ghosted final bytes: actColor(255, 200,
+        // 100) = (0.4 * c) truncated = (102, 80, 40).
+        let final_bytes = [102, 80, 40, 255];
+        assert_eq!(
+            final_color_for(633, 0, 0, final_bytes, false, true, 225, 0.0),
+            final_bytes,
+            "the caller's GetFinalLight result stays single-applied"
+        );
+        // A fullbright actuated cell's final bytes (actColor(White)) also
+        // pass straight through.
+        let fb = [102, 102, 102, 255];
+        assert_eq!(final_color_for(633, 0, 0, fb, true, true, 225, 0.0), fb);
+        // Every other kind keeps the white default.
+        assert_eq!(
+            final_color_for(1, 0, 0, final_bytes, false, true, 225, 0.0),
+            [255, 255, 255, 255]
         );
     }
 
