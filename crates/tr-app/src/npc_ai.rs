@@ -146,20 +146,37 @@ fn solid_no_platforms(world: &World, x: i32, y: i32) -> bool {
             || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
 }
 
-/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70189`): an
-/// active solid-or-solidTop tile whose top is not a slope (the gap-leap
-/// floor test). Out-of-world/null → `true` (the same quirk); the
-/// `tr-core` helper is `pub(crate)` to its own crate, hence the twin.
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
+/// `frameX / 18` column inside the 0-7 / 12-16 ranges (and 25-26) is a
+/// proper platform top. The tr-core twin (`torch.rs:69-75`) is
+/// `pub(crate)` to its own crate, hence the app-side copy (same as
+/// `npc_ai_fighter_scan.rs::platform_proper_top_frame`).
+fn platform_proper_top_frame(frame_x: i16) -> bool {
+    let n = frame_x as i32 / 18;
+    if (n < 0 || n > 7) && (n < 12 || n > 16) {
+        return n >= 25 && n <= 26;
+    }
+    true
+}
+
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`): an
+/// active, solid-or-solidTop, non-halfBrick, non-actuated tile whose top
+/// is not a slope — EXCEPT a platform with a proper top frame, which
+/// still counts as solid (`!topSlope() || (Platforms && PlatformProperTopFrame)`,
+/// `:70941`; the gap-leap floor test). Out-of-world/null → `true` (the
+/// same quirk); the `tr-core` helper is `pub(crate)` to its own crate,
+/// hence the twin.
 fn solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     let active = t.active() && !t.inactive();
-    let slope = t.slope();
     active
         && (tr_core::tiledata::TILE_SOLID.has(t.kind)
             || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
-        && !(slope == 1 || slope == 2)
+        && (!t.top_slope()
+            || (tr_core::tiledata::SET_PLATFORMS.has(t.kind)
+                && platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
 }
 
@@ -320,15 +337,18 @@ fn fighter_can_be_busy_with_action(id: u16) -> bool {
 /// of the chase gate in both [`walker_step_ladder`] and
 /// [`walker_step_fighter`] (behind the `:58053` `!(ai[2] > 0f) ||
 /// !CanBeBusyWithAction(type)` guard, [`fighter_can_be_busy_with_action`]).
-/// By day above the surface it arms
+/// By day above the surface (`Main.IsItDay()` = `!remixWorld && dayTime`,
+/// `Main.cs:64539-64546`) it arms
 /// `EncourageDespawn(10)` (`:58055-58058`), then runs the stationary
 /// `ai[0]` two-tick facing flip (`:58059-58075`) and the
 /// `direction == 0 → 1` fixup (`:58076-58079`).
 fn fighter_discouraged_wander(npc: &mut Npc, world: &World) {
     let id = npc.kind.cs_id();
     // `:58055` — `Main.IsItDay() && position.Y / 16f < worldSurface &&
-    // type != 624 && type != 631`.
+    // type != 624 && type != 631`. `Main.IsItDay()` (`Main.cs:64539-64546`)
+    // is `!remixWorld && dayTime`, so a Remix day never arms the despawn.
     if world.day_time
+        && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
         && (npc.y as f64) / 16.0 < world.world_surface
         && id != 624
         && id != 631
@@ -2333,6 +2353,117 @@ mod tests {
         assert_eq!(ladder_idle.ai[0], 1.0);
     }
 
+    /// c1043 — `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`)
+    /// keeps a top-sloped PLATFORM solid when its frame is a proper top frame
+    /// (`!tile.topSlope() || (TileID.Sets.Platforms[tile.type] &&
+    /// PlatformProperTopFrame(tile.frameX))`, `:70941`). A sloped platform
+    /// with a non-proper frame (e.g. frameX 144 -> n=8) still fails, and a
+    /// sloped non-platform solid block stays non-solid for the test.
+    #[test]
+    fn c1043_solid_allow_bottom_slope_keeps_sloped_platforms() {
+        let mut w = World::new("t".into(), 32, 32);
+        let put = |w: &mut World, x: i32, y: i32, kind: u16, frame_x: i16, slope: u8| {
+            let mut t = Tile {
+                kind,
+                frame_x,
+                ..Default::default()
+            };
+            t.flags |= FLAG_ACTIVE;
+            t.set_slope(slope);
+            let i = w.index(x, y);
+            w.tiles[i] = t;
+        };
+        // Wood platform (19, `SET_PLATFORMS`), top slope, proper top frames
+        // 0..=7 / 12..=16 (frameX / 18) and 25..=26.
+        for (x, frame_x) in [(1, 0), (2, 12 * 18), (3, 16 * 18), (4, 25 * 18)] {
+            put(&mut w, x, 1, 19, frame_x, 1);
+            assert!(
+                solid_allow_bottom_slope(&w, x, 1),
+                "sloped platform frameX {frame_x} is a proper top frame (:70941)"
+            );
+        }
+        // Non-proper top frames: 8..=11, 17..=24, >=27.
+        for (x, frame_x) in [(1, 8 * 18), (2, 17 * 18), (3, 27 * 18)] {
+            put(&mut w, x, 2, 19, frame_x, 1);
+            assert!(
+                !solid_allow_bottom_slope(&w, x, 2),
+                "sloped platform frameX {frame_x} is not a proper top frame"
+            );
+        }
+        // Slope 2 is a top slope too; flat platform always passes.
+        put(&mut w, 1, 3, 19, 0, 2);
+        assert!(solid_allow_bottom_slope(&w, 1, 3));
+        put(&mut w, 2, 3, 19, 0, 0);
+        assert!(solid_allow_bottom_slope(&w, 2, 3));
+        // A sloped solid block (dirt, 1) is not a platform: topSlope fails.
+        put(&mut w, 3, 3, 1, 0, 1);
+        assert!(!solid_allow_bottom_slope(&w, 3, 3));
+        // halfBrick fails the `:70941` arm even on a proper-frame platform.
+        put(&mut w, 4, 3, 19, 0, 1);
+        let i = w.index(4, 3);
+        w.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+        assert!(!solid_allow_bottom_slope(&w, 4, 3));
+    }
+
+    /// c1044 — `NPC.cs:58055` uses `Main.IsItDay()`, which is
+    /// `!remixWorld && dayTime` (`Main.cs:64539-64546`): a Remix day above
+    /// the surface must NOT arm `EncourageDespawn(10)`. The wander arm is
+    /// reached with `ai[3] >= 60` (the chase gate `:58014` is false).
+    #[test]
+    fn c1044_the_discouraged_despawn_uses_the_is_it_day_remix_rule() {
+        let mut w = ground(); // day
+        w.world_surface = 130.0; // the NPC at y ~1880 is above the surface
+        let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
+        let params = WalkerParams {
+            speed: 1.5,
+            jump: -6.2,
+            aggro_x: 0.0,
+            aggro_y: 0.0,
+        };
+        let make = || {
+            let mut n = Npc::new(NpcKind::Skeleton, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
+            n.on_ground = true;
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.ai[3] = 60.0; // `:58014` `ai[3] < num58` fails -> wander arm
+            n
+        };
+        // Stock day: the day gate holds — EncourageDespawn(10).
+        let mut stock = make();
+        walker_step_fighter(&mut stock, &w, &player, params, 0.4, 8.0);
+        assert_eq!(stock.despawn_timer, 10, "stock day `:58057`");
+        assert_eq!(stock.ai[0], 1.0, "the wander counter advances");
+        // Remix day: `Main.IsItDay()` is false (`:64541-64544`) — no despawn.
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut remix = make();
+        walker_step_fighter(&mut remix, &w, &player, params, 0.4, 8.0);
+        assert_eq!(remix.despawn_timer, -1, "remixWorld is never day");
+        assert_eq!(remix.ai[0], 1.0, "the wander arm still runs");
+        assert_eq!(remix.target, 255, "no selection ran");
+        // The ladder entry shares the same arm.
+        let mut ladder = make();
+        walker_step_ladder(
+            &mut ladder,
+            &w,
+            60.0 * 16.0,
+            119.0 * 16.0,
+            params,
+            0.4,
+            8.0,
+            false,
+        );
+        assert_eq!(ladder.despawn_timer, -1);
+        assert_eq!(ladder.ai[0], 1.0);
+        // Night (stock world) fails the day term too.
+        let mut wn = ground();
+        wn.day_time = false;
+        wn.world_surface = 130.0;
+        let mut night = make();
+        walker_step_fighter(&mut night, &wn, &player, params, 0.4, 8.0);
+        assert_eq!(night.despawn_timer, -1);
+        assert_eq!(night.ai[0], 1.0);
+    }
+
     // a04-s003-2 — 1.4.6.2 re-base: `AI_005_EaterOfSouls` is
     // `NPC.cs:50841-51521`; the pre-1.4.6.2 numbers used in this section
     // are ~+598 off. Mapping: num/num2 table 50899-50980, 8-px snap
@@ -3152,6 +3283,23 @@ mod tests {
         assert!(bounce(NpcKind::Hornet, HoverParams::HORNET) < 0.0, "42 bounces");
         assert!(bounce(NpcKind::Parrot, HoverParams::PARROT) > 0.0, "252 does not bounce");
     }
+
+    /// c1049 — `TownWeaponParams::attack_time` carries C# `num79`
+    /// (`NPC.cs:55630`, the idle/cooldown base), NOT `NPCID.Sets.AttackTime`
+    /// (`NPCID.cs:4851`): e.g. Dye Trader 207 is num79 = 12 (`:55655`) vs
+    /// AttackTime[207] = 15, Tax Collector 441 is 9 (`:55663`) vs 15, Stylist
+    /// 353 is 15 (`:55676`) vs 12, a town pet is 15 (`:55684`) vs -1.
+    #[test]
+    fn c1049_town_weapon_params_num79_is_not_attack_time() {
+        assert_eq!(TownWeaponParams::DYE_TRADER.attack_time, 12);
+        assert_eq!(crate::npc_ai_town::attack_time(207), 15);
+        assert_eq!(TownWeaponParams::TAX_COLLECTOR.attack_time, 9);
+        assert_eq!(crate::npc_ai_town::attack_time(441), 15);
+        assert_eq!(TownWeaponParams::STYLIST.attack_time, 15);
+        assert_eq!(crate::npc_ai_town::attack_time(353), 12);
+        assert_eq!(TownWeaponParams::TOWN_PET.attack_time, 15);
+        assert_eq!(crate::npc_ai_town::attack_time(637), -1);
+    }
 }
 
 /// `AI_007_TownEntities`'s melee weapon presets (`NPC.cs:55628-55688`, the
@@ -3161,8 +3309,17 @@ mod tests {
 /// The C# locals are `num80` (the swing damage, later scaled by
 /// `GetAttackDamage_ForTownNPC((float)num80 * num2)`, `:55688`), `num81`
 /// (the swing knockback), `num82`/`num83` (the swing's item width and
-/// height, which `NPC.GetSwingStats` takes), `num79` (the attack time,
-/// `NPCID.Sets.AttackTime[type]`) and `maxValue4` (the cooldown roll width).
+/// height, which `NPC.GetSwingStats` takes), `num79` (declared `:55630`,
+/// the idle/cooldown base set at `:55655`/`:55663`/`:55676`/`:55684` and
+/// used ONLY as the cooldown base at `:55750`
+/// `ai[1] = num79 + Main.rand.Next(maxValue4)` and `:55752`
+/// `num79 / 2 + Main.rand.Next(maxValue4)`) and `maxValue4` (the cooldown
+/// roll width).
+///
+/// `num79` is NOT `NPCID.Sets.AttackTime[type]` (`NPCID.cs:4851`): that is
+/// a separate table (207->15, 441->15, 353->12) read for the head-state
+/// reset `:55632`, the swing length `:55693-55700` and the re-arm `:55725`
+/// — ported separately as `npc_ai_town.rs::attack_time(net_id)`.
 /// a04-s003-4: the pre-audit doc named num78/num79 for damage/knockback and
 /// num80/num81 for the size — corrected; the Tax Collector's
 /// `GivenName == "Andrew"` ×2 damage/knockback easter egg (`:55666-55670`)
@@ -3177,7 +3334,10 @@ pub struct TownWeaponParams {
     pub width: i32,
     /// `num83` — the swing's item height (`GetSwingStats`'s `itemHeight`).
     pub height: i32,
-    /// `num79` — the attack time (`NPCID.Sets.AttackTime[type]`).
+    /// `num79` — the idle/cooldown base (`NPC.cs:55630`, values at
+    /// `:55655`/`:55663`/`:55676`/`:55684`); NOT `NPCID.Sets.AttackTime`.
+    /// The historical field name `attack_time` is kept for the cross-module
+    /// reads (`npc_ai_town.rs::town_attack_melee`).
     pub attack_time: i32,
     /// `maxValue4` — the idle/cooldown roll width (`Next(maxValue4)`).
     pub cd_rand: i32,
@@ -3185,7 +3345,8 @@ pub struct TownWeaponParams {
 
 impl TownWeaponParams {
     /// The Dye Trader's exotic scimitar (`NPC.cs:55651-55658`): the damage 11,
-    /// the knockback 4.25 and the 32x32 scimitar, attack time 12 / roll 6.
+    /// the knockback 4.25 and the 32x32 scimitar, `num79` cooldown base 12
+    /// (`:55655`) / `maxValue4` roll 6 (`:55656`).
     pub const DYE_TRADER: Self = Self {
         damage: 11,
         knockback: 4.25,
@@ -3195,7 +3356,8 @@ impl TownWeaponParams {
         cd_rand: 6,
     };
     /// The Tax Collector's cane (`NPC.cs:55659-55671`): the damage 9, the
-    /// knockback 3.5 and the 28x28 cane, attack time 9 / roll 3.
+    /// knockback 3.5 and the 28x28 cane, `num79` cooldown base 9 (`:55663`)
+    /// / `maxValue4` roll 3 (`:55664`).
     pub const TAX_COLLECTOR: Self = Self {
         damage: 9,
         knockback: 3.5,
@@ -3205,7 +3367,8 @@ impl TownWeaponParams {
         cd_rand: 3,
     };
     /// The Stylist's scissors (`NPC.cs:55672-55679`): the damage 10, the
-    /// knockback 5 and the 32x32 scissors, attack time 15 / roll 8.
+    /// knockback 5 and the 32x32 scissors, `num79` cooldown base 15
+    /// (`:55676`) / `maxValue4` roll 8 (`:55677`).
     pub const STYLIST: Self = Self {
         damage: 10,
         knockback: 5.0,
@@ -3215,7 +3378,8 @@ impl TownWeaponParams {
         cd_rand: 8,
     };
     /// The town pets' shared row (`NPC.cs:55680-55687`): the damage 10, the
-    /// knockback 3 and the 32x32 claw, attack time 15 / roll 8.
+    /// knockback 3 and the 32x32 claw, `num79` cooldown base 15 (`:55684`) /
+    /// `maxValue4` roll 8 (`:55685`).
     pub const TOWN_PET: Self = Self {
         damage: 10,
         knockback: 3.0,
