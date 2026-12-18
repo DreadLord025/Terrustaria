@@ -1721,8 +1721,10 @@ fn place_door_at(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed
 }
 
 /// `WorldGen.PlaceTile(i, j, 10, ...)`'s case-10 dispatch
-/// (`WorldGen.cs:59868-59886`): pick the doorway above or below the anchor
-/// row (`PlaceDoor(i, j-1)` / `PlaceDoor(i, j+1)`).
+/// (`WorldGen.cs:60466-60479`): pick the doorway above or below the anchor
+/// row (`PlaceDoor(i, j-1)` / `PlaceDoor(i, j+1)`) and run
+/// `SquareTileFrame(i, j)` after it in both arms — the C# ignores
+/// `PlaceDoor`'s bool and frames unconditionally (`:60469`/`:60478`).
 fn place_door(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed) -> bool {
     if !in_world(world, i, j - 3, 0) || !in_world(world, i, j + 3, 0) {
         return false;
@@ -1733,7 +1735,11 @@ fn place_door(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed) -
         && active(world, i, j - 3)
         && solid_kind(j - 3)
     {
-        return place_door_at(world, i, j - 1, style, r);
+        let placed = place_door_at(world, i, j - 1, style, r);
+        // `WorldGen.cs:60469` — `SquareTileFrame(i, j)` right after
+        // `PlaceDoor(i, j - 1, ...)`.
+        crate::edit::square_tile_frame_gen_legacy(world, i, j);
+        return placed;
     }
     if active(world, i, j + 1)
         || active(world, i, j + 2)
@@ -1742,7 +1748,10 @@ fn place_door(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed) -
     {
         return false;
     }
-    place_door_at(world, i, j + 1, style, r)
+    let placed = place_door_at(world, i, j + 1, style, r);
+    // `WorldGen.cs:60478` — the same `SquareTileFrame(i, j)`.
+    crate::edit::square_tile_frame_gen_legacy(world, i, j);
+    placed
 }
 
 /// `DungeonGlobalDoors.Doors` (`DungeonGlobalDoors.cs:24-365`): a door in
@@ -2137,10 +2146,18 @@ fn can_generate_feature_area(
     entrance: Option<(i32, i32, i32, i32)>,
     entrance_type: DungeonEntranceType,
 ) -> bool {
-    // `DungeonData.CanGenerateFeatureInArea` (`DungeonData.cs:109-122`): the
-    // inclusive `fluff` box, each cell through `CanGenerateFeatureAt`.
-    for i in (x - fluff)..=(x + fluff) {
-        for j in (y - fluff)..=(y + fluff) {
+    // `DungeonData.CanGenerateFeatureInArea` (`DungeonData.cs:92-122`): the
+    // fluff box goes through `DungeonBounds.SetBounds`, whose setters clamp
+    // each edge to `[10, max - 10]` (`DungeonBounds.cs:53-99`) and whose
+    // `CalculateHitbox` bumps a degenerate width/height by 1
+    // (`:326-338`). The hitbox loop is inclusive on both edges
+    // (`Left <= i <= Right`, `Top <= j <= Bottom`) — note `Rectangle.Right`
+    // is `X + Width`.
+    let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
+    bounds.set_bounds(x - fluff, y - fluff, x + fluff, y + fluff);
+    let hb = bounds.hitbox();
+    for i in hb.left()..=hb.right() {
+        for j in hb.top()..=hb.bottom() {
             if !fp.can_generate_at_feature(world, i, j, feature, entrance, entrance_type) {
                 return false;
             }
@@ -3181,14 +3198,25 @@ pub fn generate_dungeon_with_setup(
             let inner = rng.0;
             r.restore_inner(inner);
         }
-        // `:503` — Banners.
+        // `:503` — Banners. `DungeonGlobalBanners` reads
+        // `data.CanGenerateFeatureAt` (the pit-trap bounds veto) and
+        // `GetStyleForWall` over `genVars.dungeonGenerationStyles`, so the
+        // scoped entry carries `style_list` (the dual quad) + `trap_bounds`
+        // instead of the empty-gate 6-arg wrapper (c3259/c3260/c3261 live
+        // wiring). `rugged_room_bounds` stays empty: `DungeonRoomRecord` does
+        // not record the room kind yet (cross-file residual).
         const BANNER_STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
-        super::dungeon_features::place_banners(
+        super::dungeon_features::place_banners_scoped(
             world,
             &fp_light,
             styles.wall_variants,
             BANNER_STYLES,
             1.0,
+            &super::dungeon_features::BannerGate {
+                styles: style_list,
+                feature_bounds: &trap_bounds,
+                rugged_room_bounds: &[],
+            },
             r,
         );
     }
@@ -3469,14 +3497,30 @@ fn generate_entrance_hall(
                 }
             }
         }
-        // The wall writes over the shell's inner rect (`:188-205`): half-open,
+        // The wall writes over the shell's inner rect (`:289-308`): half-open,
         // and a cell whose wall is already a dungeon wall keeps it (the C#
         // `flag3` arm; the port has no per-room protection records, so the
         // existing-wall test stands in for the `Walls`-protection check).
+        // `:301-305` — `WorldGen.paintWall(m, n, 0, broadCast: false,
+        // paintEffects: false)` clears the wall paint before `ChangeWallType`.
+        // The C# brick pass above called `ChangeTileType(resetTile: true)` ->
+        // `ClearEverything()`, which zeroes `bTileHeader` (wall color
+        // included, `Tile.cs:110-121`) for the `tile.wall == 0` cells
+        // `paintWall` skips (`WorldGen.cs:44671-44674`); the port's wall paint
+        // lives in `World.extras`, untouched by `Tile::default()`, so clear it
+        // for every written cell (no-op when already 0).
         for m in (bx0 + 1)..(bx1 - 1) {
             for n2 in (by0 + 1)..(by1 - 1) {
-                let Some(t) = world.tile_mut(m, n2) else { continue };
-                if !super::dungeon_features::is_dungeon_wall(t.wall) {
+                let Some(existing) = world.tile(m, n2).map(|t| t.wall) else {
+                    continue;
+                };
+                if super::dungeon_features::is_dungeon_wall(existing) {
+                    continue;
+                }
+                if world.wall_paint(m, n2) != 0 {
+                    world.set_wall_paint(m, n2, 0);
+                }
+                if let Some(t) = world.tile_mut(m, n2) {
                     t.wall = wall;
                 }
             }
@@ -3731,11 +3775,25 @@ fn legacy_entrance_hall(
                 }
             }
         }
-        // `:289-308` — the wall fill inside the shell.
+        // `:289-308` — the wall fill inside the shell. `:303` —
+        // `WorldGen.paintWall(m, n, 0, broadCast: false, paintEffects: false)`
+        // clears the wall paint before `ChangeWallType` (see the same note in
+        // `generate_entrance_hall`: `ClearEverything` zeroes the C#
+        // `bTileHeader` wall color for `tile.wall == 0`, `Tile.cs:110-121`,
+        // while the port's wall paint rides `World.extras`, so clear it for
+        // every written cell).
         for m in (x_lo + 1)..(x_hi - 1) {
             for n2 in (y_lo + 1)..(y_hi - 1) {
-                let Some(t) = world.tile_mut(m, n2) else { continue };
-                if !super::dungeon_features::is_dungeon_wall(t.wall) {
+                let Some(existing) = world.tile(m, n2).map(|t| t.wall) else {
+                    continue;
+                };
+                if super::dungeon_features::is_dungeon_wall(existing) {
+                    continue;
+                }
+                if world.wall_paint(m, n2) != 0 {
+                    world.set_wall_paint(m, n2, 0);
+                }
+                if let Some(t) = world.tile_mut(m, n2) {
                     t.wall = wall;
                 }
             }
@@ -5910,5 +5968,217 @@ mod tests {
             end.1
         );
         assert!(end.1 > 100.0, "the entry does not snap to entrancePos");
+    }
+
+    /// c3245 / a19-031: `WorldGen.PlaceTile(i, j, 10, ...)`
+    /// (`WorldGen.cs:60466-60479`) calls `SquareTileFrame(i, j)` right after
+    /// `PlaceDoor` in both arms (`:60469`/`:60478`; the C# ignores
+    /// `PlaceDoor`'s bool). The witness plants a stale inactive cell inside
+    /// the 3x3 square — `TileFrame`'s inactive head clears
+    /// half-brick/fullbright/paint/slope (`WorldGen.cs:81338-81351`).
+    #[test]
+    fn c3245_place_door_runs_square_tile_frame_in_both_branches() {
+        let set = |w: &mut World, x: i32, y: i32, kind: u16| {
+            let idx = w.index(x, y);
+            let t = &mut w.tiles[idx];
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+        };
+        let (i, j) = (30, 30);
+
+        // First arm: `!active(j-1) && !active(j-2) && active(j-3) &&
+        // solid(j-3)` -> `PlaceDoor(i, j-1)` writes rows j-2..j; the solid
+        // ceiling (j-3) and floor (j+1) keep `CheckDoorClosed` happy.
+        let mut w = flat_world(60, 60, 60);
+        set(&mut w, i, j - 3, 41);
+        set(&mut w, i, j + 1, 1);
+        {
+            let idx = w.index(i - 1, j);
+            let t = &mut w.tiles[idx];
+            t.set_slope(2);
+            t.set_paint(5);
+            t.flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        }
+        let mut r = HallSeed::new(0xD00D);
+        assert!(place_door(&mut w, i, j, 13, &mut r), "first arm places the door");
+        for row in -2..=0 {
+            let t = w.tile(i, j + row).unwrap();
+            assert!(t.active() && t.kind == 10, "door row {}", j + row);
+        }
+        assert_eq!(w.tile(i, j - 2).unwrap().frame_y, 702, "top row frameY");
+        assert_eq!(w.tile(i, j - 1).unwrap().frame_y, 720, "middle row frameY");
+        assert_eq!(w.tile(i, j).unwrap().frame_y, 738, "bottom row frameY");
+        let stale = w.tile(i - 1, j).unwrap();
+        assert_eq!(stale.slope(), 0, "SquareTileFrame cleared the stale slope");
+        assert_eq!(stale.paint(), 0, "SquareTileFrame cleared the stale paint");
+        assert!(!stale.half_brick(), "SquareTileFrame cleared the half brick");
+        assert!(
+            !stale.fullbright_block(),
+            "SquareTileFrame cleared the fullbright bit"
+        );
+
+        // Second arm: the active cell at j-1 disables the first arm;
+        // `!active(j+1) && !active(j+2) && active(j+3) && solid(j+3)` passes
+        // -> `PlaceDoor(i, j+1)` writes rows j..j+2, then
+        // `SquareTileFrame(i, j)` clears a stale inactive cell at (i+1, j).
+        let mut w2 = flat_world(60, 60, 60);
+        set(&mut w2, i, j - 1, 41);
+        set(&mut w2, i, j + 3, 1);
+        {
+            let idx = w2.index(i + 1, j);
+            let t = &mut w2.tiles[idx];
+            t.set_slope(3);
+            t.set_paint(7);
+            t.flags |= FLAG_HALF_BRICK;
+        }
+        let mut r2 = HallSeed::new(0xBEEF);
+        assert!(place_door(&mut w2, i, j, 13, &mut r2), "second arm places the door");
+        for row in 0..=2 {
+            let t = w2.tile(i, j + row).unwrap();
+            assert!(t.active() && t.kind == 10, "door row {}", j + row);
+        }
+        assert_eq!(w2.tile(i, j).unwrap().frame_y, 702, "second arm top frameY");
+        let stale2 = w2.tile(i + 1, j).unwrap();
+        assert_eq!(stale2.slope(), 0, "SquareTileFrame ran on the second arm");
+        assert_eq!(stale2.paint(), 0, "paint cleared on the second arm");
+        assert!(!stale2.half_brick(), "half brick cleared on the second arm");
+    }
+
+    /// c3246 / a19-030: `DungeonData.CanGenerateFeatureInArea`
+    /// (`DungeonData.cs:92-122`) builds a `DungeonBounds`, whose setters clamp
+    /// each edge to `[10, max - 10]` (`DungeonBounds.cs:53-99`), bumps a
+    /// degenerate hitbox (`:326-338`), then iterates `Left..=Right` and
+    /// `Top..=Bottom` (`DungeonData.cs:111-119`).
+    #[test]
+    fn c3246_can_generate_feature_area_clamps_like_dungeon_bounds() {
+        let w = flat_world(100, 100, 100);
+        let fp = super::super::dungeon_features::DungeonFootprint {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 100,
+            wall: 7,
+            cracked: 481,
+        };
+        let kind = super::super::dungeon_features::FeatureKind::BasicChests;
+        let ok = |w: &World, x: i32, y: i32| {
+            can_generate_feature_area(w, &fp, x, y, 5, kind, None, DungeonEntranceType::Legacy)
+        };
+        // Raw x range 4..=14 reaches x = 4, outside `WorldGen.InWorld(x, y, 5)`
+        // (`DungeonData.cs:126`) -> the unclamped loop refuses. `Left` clamps
+        // to 10 (`DungeonBounds.cs:61`) -> the hitbox 10..=14 passes.
+        assert!(ok(&w, 9, 50), "left edge clamps to 10");
+        // Raw y range 4..=14 at the top edge: `Top` clamps to 10.
+        assert!(ok(&w, 50, 9), "top edge clamps to 10");
+        // Raw x range 85..=95 reaches x = 95 (`width - 5`, outside the margin):
+        // `Right` clamps to 90 and `CalculateHitbox`'s `Right <= Left` bump
+        // clamps back to 90 (width 0), so the inclusive loop tests 90..=90.
+        assert!(ok(&w, 95, 50), "right edge clamps to max - 10");
+        // A wall-350 cell inside the clamped box still refuses
+        // (`DungeonData.cs:130-133`) ...
+        let mut w2 = flat_world(100, 100, 100);
+        w2.tiles[w2.index(11, 50)].wall = 350;
+        assert!(!ok(&w2, 9, 50), "clamped cell (11, 50) still vetoes");
+        // ... while a wall-350 cell in the clamped-away part (x = 9) is never
+        // tested: the unclamped box would have refused, the C# clamp passes.
+        w2.tiles[w2.index(11, 50)].wall = 0;
+        w2.tiles[w2.index(9, 50)].wall = 350;
+        assert!(ok(&w2, 9, 50), "x = 9 lies outside the clamped 10..=14 box");
+    }
+
+    /// c3251 / a19-036: `LegacyEntranceDungeonHall.LegacyHall`'s wall fill
+    /// (`Halls/LegacyEntranceDungeonHall.cs:301-305`) runs
+    /// `WorldGen.paintWall(m, n, 0, ...)` before `ChangeWallType`; together
+    /// with the brick pass's `ChangeTileType(resetTile: true)` ->
+    /// `ClearEverything()` (`Tile.cs:110-121`) the written dungeon-wall cells
+    /// always end with wallColor 0. The port's wall paint rides
+    /// `World.extras`, which `Tile::default()` leaves untouched, so both
+    /// entrance-hall wall loops clear it.
+    #[test]
+    fn c3251_entrance_hall_wall_fill_clears_wall_paint() {
+        // Precalculated entrance hall (`generate_entrance_hall`).
+        let mut w = flat_world(200, 400, 400);
+        for x in 60..140 {
+            for y in 100..340 {
+                let i = w.index(x, y);
+                w.tiles[i].wall = 1;
+                w.set_wall_paint(x, y, 7);
+            }
+        }
+        let mut r = HallSeed::new(0xE171);
+        generate_entrance_hall(
+            &mut w,
+            (100.0, 300.0),
+            (100.0, 100.0),
+            3,
+            41,
+            481,
+            7,
+            400,
+            &mut None,
+            &mut r,
+        );
+        let mut dungeon_walls = 0usize;
+        for x in 0..w.width {
+            for y in 0..w.height {
+                if w.tile(x, y).unwrap().wall == 7 {
+                    dungeon_walls += 1;
+                    assert_eq!(
+                        w.wall_paint(x, y),
+                        0,
+                        "dungeon wall ({x}, {y}) keeps no wall paint"
+                    );
+                }
+            }
+        }
+        assert!(dungeon_walls > 0, "the entrance hall wrote dungeon walls");
+        assert_eq!(w.tile(60, 100).unwrap().wall, 1, "outside the hall");
+        assert_eq!(w.wall_paint(60, 100), 7, "outside the hall paint survives");
+
+        // Legacy entrance hall (`legacy_entrance_hall`).
+        let mut w2 = flat_world(600, 500, 500);
+        for x in 150..450 {
+            for y in 200..400 {
+                let i = w2.index(x, y);
+                w2.tiles[i].wall = 1;
+                w2.set_wall_paint(x, y, 7);
+            }
+        }
+        let mut bounds = None;
+        let mut hall = HallSeed::new(0x51ED);
+        let mut pass = HallSeed::new(0xA11CE);
+        let _ = legacy_entrance_hall(
+            &mut w2,
+            (300.0, 320.0),
+            300,
+            27,
+            42,
+            12,
+            false,
+            false,
+            false,
+            41,
+            481,
+            7,
+            &mut bounds,
+            &mut hall,
+            &mut pass,
+        );
+        let mut legacy_walls = 0usize;
+        for x in 0..w2.width {
+            for y in 0..w2.height {
+                if w2.tile(x, y).unwrap().wall == 7 {
+                    legacy_walls += 1;
+                    assert_eq!(
+                        w2.wall_paint(x, y),
+                        0,
+                        "legacy dungeon wall ({x}, {y}) keeps no wall paint"
+                    );
+                }
+            }
+        }
+        assert!(legacy_walls > 0, "the legacy hall wrote dungeon walls");
+        assert_eq!(w2.tile(150, 200).unwrap().wall, 1, "outside the legacy hall");
+        assert_eq!(w2.wall_paint(150, 200), 7, "outside paint survives");
     }
 }
