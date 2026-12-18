@@ -274,9 +274,11 @@ pub enum MinimapAction {
 /// button is down (`MinimapFrame.cs:169-171`), so holding zoom-in multiplies the
 /// scale per frame until the `0.2..3` clamp catches it. The source's early-out
 /// `buttonUnderMouse == null || PlayerInput.IgnoreMouseInterface ||
-/// Main.LocalPlayer.controlTorch` (`:158`) has no port counterpart at this call
-/// site — the port passes `false` for it by construction (the fullscreen map,
-/// which does suppress the interface, is the `map.open` branch instead).
+/// Main.LocalPlayer.controlTorch` (`:158-161`) runs before `IsHighlighted`/
+/// `mouseInterface`/`Click`: `handle_minimap_clicks` applies the
+/// `IgnoreMouseInterface`/`controlTorch` arm before calling here
+/// (`app/clicks.rs:1925-1943`), and [`update_suppressed`] folds the same gate
+/// into this pure pass.
 pub fn update(
     mouse: glam::Vec2,
     frame_pos: [f32; 2],
@@ -284,6 +286,26 @@ pub fn update(
     sizes: [[f32; 2]; 3],
     mouse_down: bool,
 ) -> MinimapAction {
+    update_suppressed(mouse, frame_pos, style, sizes, mouse_down, false)
+}
+
+/// [`update`] with the `MinimapFrame.cs:158-161` early-out exposed:
+/// `suppressed` is `PlayerInput.IgnoreMouseInterface || Main.LocalPlayer.controlTorch`
+/// (`MinimapFrame.cs:158`; `PlayerInput.cs:406-420`). When it holds, `Update`
+/// returns before `buttonUnderMouse.IsHighlighted`/`mouseInterface`/`Click`
+/// (`:163-171`) — no hover, cue or zoom fires; the caller clears the highlight
+/// latch as `:154-156` does.
+pub fn update_suppressed(
+    mouse: glam::Vec2,
+    frame_pos: [f32; 2],
+    style: &FrameStyle,
+    sizes: [[f32; 2]; 3],
+    mouse_down: bool,
+    suppressed: bool,
+) -> MinimapAction {
+    if suppressed {
+        return MinimapAction::None; // `:158-161` early return
+    }
     // `GetButtonUnderMouse` (`:157,194-210`); no button -> return (`:158-161`).
     match button_under_mouse(mouse, frame_pos, style, sizes) {
         None => MinimapAction::None,
@@ -851,6 +873,35 @@ mod tests {
         );
         assert_eq!(
             update(zoom_in, frame_pos, style, sizes, true),
+            MinimapAction::Click(MinimapButton::ZoomIn)
+        );
+    }
+
+    #[test]
+    fn update_suppressed_returns_none_for_ignore_mouse_interface_and_control_torch() {
+        // `MinimapFrame.cs:158-161`: `buttonUnderMouse == null ||
+        // PlayerInput.IgnoreMouseInterface || Main.LocalPlayer.controlTorch`
+        // returns before `IsHighlighted`/`mouseInterface`/`Click` (`:163-171`).
+        let style = &FRAME_STYLES[0];
+        let frame_pos = frame_position([1312.0, 94.0], style);
+        let sizes = [[18.0, 18.0]; 3];
+        let zoom_in = Vec2::new(1515.0, 328.0);
+        // Suppressed: no hover and no click even with the button held.
+        assert_eq!(
+            update_suppressed(zoom_in, frame_pos, style, sizes, false, true),
+            MinimapAction::None
+        );
+        assert_eq!(
+            update_suppressed(zoom_in, frame_pos, style, sizes, true, true),
+            MinimapAction::None
+        );
+        // Unsuppressed: the same pointer still hovers and clicks.
+        assert_eq!(
+            update_suppressed(zoom_in, frame_pos, style, sizes, false, false),
+            MinimapAction::Hover(MinimapButton::ZoomIn)
+        );
+        assert_eq!(
+            update_suppressed(zoom_in, frame_pos, style, sizes, true, false),
             MinimapAction::Click(MinimapButton::ZoomIn)
         );
     }

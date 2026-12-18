@@ -343,9 +343,15 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         0
     };
     WorldEntry {
-        // A parsed name wins; otherwise the stem, like `FromInvalidWorld`'s
-        // `GetFileName(path, includeExtension: false)` (`WorldFileData.cs:360`).
-        name: header.name.unwrap_or(stem),
+        // A valid header's parsed name wins; every failed/to-new header is
+        // `FromInvalidWorld`, whose `Name` is always the file stem
+        // (`GetFileName(path, includeExtension: false)`, `WorldFileData.cs:365`),
+        // even when the prefix parsed a name before failing a later guard.
+        name: if header.valid {
+            header.name.unwrap_or(stem)
+        } else {
+            stem
+        },
         // The port's own header carries `GameMode` since v19; older files and
         // the invalid entries read 0 (Classic), like `FromInvalidWorld`
         // (`WorldFileData.cs:352`).
@@ -587,7 +593,12 @@ pub fn list_players(
                     // once it was read, else the path's first dot-separated
                     // segment (`:55117-55122`).
                     Err(_) => {
+                        // `Player.cs:55835-55842`: the catch accepts the read
+                        // name only while `player.name.Length <= nameLen` (20,
+                        // `:1422`); an over-long corrupt name falls back to the
+                        // path-derived name (`String.Length` = UTF-16 units).
                         let name = crate::player_file::read_player_name(&path)
+                            .filter(|name| name.encode_utf16().count() <= crate::net::NAME_LEN)
                             .unwrap_or_else(|| player_stem_name(&path));
                         disk.push(PlayerEntry {
                             name,
@@ -1191,6 +1202,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// c2575 — `WorldFileData.FromInvalidWorld` always names the card from the
+    /// file stem (`GetFileName(path, includeExtension: false)`,
+    /// `WorldFileData.cs:365`), even when the prefix parsed a name before a
+    /// later guard failed (`width = 0` here). The partial header name must not
+    /// leak into the listed entry.
+    #[test]
+    fn invalid_world_uses_the_file_stem_not_the_partial_header_name() {
+        let dir = temp_dir("tr-savelist-invalid-name");
+        write_header_only(&dir.join("stemname.trwld"), "Partial", 0, 1800);
+        let worlds = list_worlds(&dir, 0, None);
+        assert_eq!(worlds.len(), 1);
+        let card = &worlds[0];
+        assert!(!card.valid);
+        assert_eq!(card.load_status, 2, "StatusID.UnknownError");
+        assert_eq!(
+            card.name, "stemname",
+            "FromInvalidWorld uses the file stem (`WorldFileData.cs:365`)"
+        );
+        assert_eq!((card.width, card.height), (1, 1), "SetWorldSize(1, 1) (`:360`)");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn list_worlds_reads_the_v23_creation_and_last_played_dates() {
         // W5 worldselect: the v23 fixed prefix duplicates the `WorldFileData`
@@ -1478,6 +1511,53 @@ mod tests {
         // A missing player directory is not an error either.
         let missing = dir.join("absent-players");
         assert!(list_players(Some(&missing), None, 0).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// c2576 — `Player.LoadPlayer`'s catch accepts the name read from a corrupt
+    /// file only while `player.name.Length <= nameLen` (20, `Player.cs:1422`,
+    /// `:55835-55842`); an over-long name falls back to the path-derived name
+    /// (`array[last].Split('.')[0]`). The name is read from the decrypted
+    /// prologue, then the body is cut so `read_player_file` still fails.
+    #[test]
+    fn corrupt_player_overlong_name_falls_back_to_the_stem() {
+        let dir = temp_dir("tr-savelist-player-name-len");
+        let cut_after_name = |path: &Path| {
+            let raw = std::fs::read(path).unwrap();
+            let plain = crate::player_file::cbc_decrypt(&raw);
+            // version(4) + FileMetadata(20) + 7-bit string length + name bytes.
+            let name_len = plain[4 + 20] as usize;
+            let end = 4 + 20 + 1 + name_len;
+            std::fs::write(path, crate::player_file::cbc_encrypt(&plain[..end])).unwrap();
+        };
+        let long = dir.join("longname.plr");
+        write_plr(&long, &"A".repeat(25));
+        cut_after_name(&long);
+        let ok = dir.join("okname.plr");
+        write_plr(&ok, &"B".repeat(20));
+        cut_after_name(&ok);
+
+        let listed = list_players(Some(&dir), None, 0);
+        assert_eq!(listed.len(), 2);
+        let long_card = listed
+            .iter()
+            .find(|p| p.path.as_deref() == Some(long.as_path()))
+            .expect("card");
+        assert_eq!(long_card.load_status, 2, "StatusID.UnknownError");
+        assert_eq!(
+            long_card.name, "longname",
+            "over-long name rejected (`Player.cs:55835`)"
+        );
+        let ok_card = listed
+            .iter()
+            .find(|p| p.path.as_deref() == Some(ok.as_path()))
+            .expect("card");
+        assert_eq!(ok_card.load_status, 2);
+        assert_eq!(
+            ok_card.name,
+            "B".repeat(20),
+            "nameLen 20 accepted (`Player.cs:55835`)"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
