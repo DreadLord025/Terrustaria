@@ -333,6 +333,86 @@ pub fn logo_layer_color(backdrop_r: u8, logo_alpha: u8) -> [f32; 4] {
     color::tint([c, c, c, a])
 }
 
+/// One menu row's quantised coloured-pass tint and black-shadow alpha
+/// (`Main.cs:53075-53106`): the backdrop grey `color = (b, b, b, 255)`
+/// (`Main.cs:49599-49600`) is lifted halfway to white per byte
+/// (`(255 + b) / 2`), dimmed by the missing alpha from
+/// `num104 = (int)(255f * (menuItemScale * 2f - 1f))` and clamped at zero
+/// (`:53084-53098`), then the focused row lerps each channel toward
+/// `(255, 215, 0)` with the `int` truncation of `:53101-53104`. The alpha byte
+/// is `num104` itself (`:53106`), and the four shadow passes carry the same
+/// alpha with zero RGB. `heading` is the C# `array[]` forced-255 case
+/// (`:53080-53083`).
+fn menu_row_tint(
+    backdrop_r: u8,
+    item_scale: f32,
+    heading: bool,
+    focused: bool,
+) -> ([f32; 4], [f32; 4]) {
+    // `int num104 = (int)(255f * (menuItemScale[num102] * 2f - 1f));` (`:53079`);
+    // `if (array[num102]) num104 = 255;` (`:53080-53083`).
+    let mut num104 = (255.0f32 * (item_scale * 2.0 - 1.0)) as i32;
+    if heading {
+        num104 = 255;
+    }
+    // `color12.R = (byte)((255 + color12.R) / 2)` (`:53075-53077`) on the grey
+    // backdrop `color`; the three channels start equal.
+    let lifted = ((255u32 + backdrop_grey(backdrop_r) as u32) / 2) as i32;
+    // `num105 = color12.R - (255 - num104)` clamped below at 0 (`:53084-53098`).
+    let dim = (lifted - (255 - num104)).max(0);
+    let (mut r, mut g, mut b) = (dim, dim, dim);
+    if focused {
+        // `float num108 = (float)num104 / 255f;` and the `(int)` casts of
+        // `:53101-53104`.
+        let num108 = num104 as f32 / 255.0;
+        r = (r as f32 * (1.0 - num108) + 255.0 * num108) as i32;
+        g = (g as f32 * (1.0 - num108) + 215.0 * num108) as i32;
+        b = (b as f32 * (1.0 - num108)) as i32;
+    }
+    // `new Color((byte)num105, (byte)num106, (byte)num107, (byte)num104)` (`:53106`).
+    let alpha = (num104 as u8) as f32 / 255.0;
+    (
+        [
+            (r as u8) as f32 / 255.0,
+            (g as u8) as f32 / 255.0,
+            (b as u8) as f32 / 255.0,
+            alpha,
+        ],
+        [0.0, 0.0, 0.0, alpha],
+    )
+}
+
+/// `Main.versionNumber` (`Main.cs:322`): the bottom-left version label drawn by
+/// `Main.DrawVersionNumber` (`Main.cs:53476-53513`).
+const VERSION_NUMBER: &str = "v1.4.6.2";
+
+/// `Main.DrawMenu`'s `num114` (`Main.cs:53258-53268`): `0` off the title
+/// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`).
+/// The port does not draw the social-media strip, but keeps the vanilla line
+/// position (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`,
+/// which suppresses both, has no menu-side handle.
+fn version_up_bump(page: Page) -> f32 {
+    if page == Page::Main {
+        32.0
+    } else {
+        0.0
+    }
+}
+
+/// `CreditsRollSky.cs:73-77` (`300 * UIScale/Zoom` on the main menu, 300 at
+/// 1x) + `CreditsRollComposer.cs:70-73` (`Vector2.UnitY * 80f` when `!inGame`)
+/// + `:330` (`anchorOffset.Y -= 40f`): a text line peaks with its CENTRE at
+/// y = 300 + 80 - 40 = 340.
+const CREDITS_ANCHOR_Y: f32 = 340.0;
+
+/// Top-left y for `push_font_text` of one credits line: `Segments.cs:48-63`
+/// puts `position` at `anchor + (0, d * 0.75) + anchorOffset` and draws with
+/// `origin = MeasureString * 0.5` at `baseScale = 0.7`, so the line is centred
+/// vertically around `position.Y` (`d = peak - t`).
+fn credits_line_top(d: f32, line_spacing: f32, scale: f32) -> f32 {
+    CREDITS_ANCHOR_Y + d * 0.75 - line_spacing * scale * 0.5
+}
+
 pub struct Menu {
     pub page: Page,
     /// The menu was opened **in-world** by the options window's Keybinds row
@@ -438,9 +518,9 @@ pub struct Menu {
     /// values, `-1.0` meaning "unseeded" until the first slider frame seeds
     /// them from `rgbToHsl(selColor)`.
     pub hsl_bars: sliders::HslBars,
-    /// `Main.selColor` (`Main.cs:50255` / `:50266` / `:51279-51284`): the live
-    /// edit colour of the 25/252 screens. The struct default is all-zero, like
-    /// XNA `Color`'s.
+    /// `Main.selColor` (`Main.cs:2617` / `:50255` / `:50266` / `:51279-51284`):
+    /// the live edit colour of the 25/252 screens. Seeded `Color.White`
+    /// (`Main.cs:2617`), i.e. `[255, 255, 255, 255]`.
     pub sel_color: [u8; 4],
     /// `Main.focusColor` (`Main.cs:2423`): the HSL block's focus id — 1 hue,
     /// 2 sat, 3 lum, 4 alpha, 0 none. The W4-g23 wiring reads the change edge
@@ -577,7 +657,7 @@ impl Menu {
             bar_right_hover: -1, // `IngameOptions.rightHover` (`IngameOptions.cs:32`, -1)
             color_grab: 0,
             hsl_bars: sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 },
-            sel_color: [0, 0, 0, 0],
+            sel_color: [255, 255, 255, 255], // `Main.cs:2617`: `selColor = Color.White`
             focus_color: 0, // `Main.focusColor` (`Main.cs:2423`, static default 0)
             pending_ticks: Vec::new(),
             set_key: None,
@@ -1059,44 +1139,14 @@ impl Menu {
                 ]
             });
 
-            // `num101 = 255 * (menuItemScale * 2 - 1)`, except the C# `array[]`
-            // rows (titles and text inputs) which force 255 (`Main.cs:51694-51697`).
-            let alpha = if item.header && !Self::is_array2_row(self.page, i) {
-                255.0
-            } else {
-                (255.0 * (self.item_scale[i] * 2.0 - 1.0)).clamp(0.0, 255.0)
-            };
-            // `Main.cs:51698-51719`: the dim is subtracted from the white base
-            // first (`num102 = color12.R - (255 - num101)`, i.e. `alpha/255`
-            // when `color12` is white), then the focused row lerps that
-            // *dimmed* value toward the gold target (`num101*(1-t) + target*t`).
-            // Lerping the un-dimmed white and subtracting afterwards flipped the
-            // ramp to `R = t` instead of C#'s `2t - t²`.
-            let t = alpha / 255.0;
-            // `Main.cs:49599-49600`: the backdrop is the grey
-            // `b = (255 + 2 * tileColor.R) / 3`, NOT white. The row pass
-            // starts from `color12 = color` and subtracts the missing alpha
-            // from that channel (`num105 = color12.R - (255 - num104)`,
-            // clamped at 0, `:53084-53098`), so `base = (b - (255 - a)) / 255`
-            // — with `b = 255` this is the old `alpha / 255`.
-            let b = backdrop_grey(self.backdrop_r) as f32;
-            // `Main.cs:53075-53078`: the final pass starts from the backdrop
-            // grey and lifts every channel halfway to white
-            // (`color12.R = (255 + color12.R) / 2`) BEFORE the alpha dim
-            // (`:53084-53098`) and the focused-row lerp (`:53099-53104`).
-            // Skipping the lift made the rows half as bright as the C#: on a
-            // dark backdrop (`tileColor.R` low) the text turned near-black.
-            let lifted = (255.0 + b) * 0.5;
-            let base = ((lifted - (255.0 - alpha)).max(0.0)) / 255.0;
-            let mut main = [base, base, base];
-            if Some(i) == focus {
-                main[0] = base * (1.0 - t) + t;
-                main[1] = base * (1.0 - t) + (215.0 / 255.0) * t;
-                main[2] = base * (1.0 - t);
-            }
-            let tint = [main[0], main[1], main[2], t];
+            // `array[num102]` forces `num104 = 255` (`Main.cs:53080-53083`); the
+            // port's `array2[]` rows are `Item::heading` rows that keep the dim
+            // `menuItemScale` alpha (see `is_array2_row`). `menu_row_tint`
+            // reproduces the C# byte/int quantisation of `Main.cs:53075-53106`.
+            let heading = item.header && !Self::is_array2_row(self.page, i);
+            let (tint, shadow) =
+                menu_row_tint(self.backdrop_r, self.item_scale[i], heading, Some(i) == focus);
             // Four black passes at ±2 px, then the coloured pass.
-            let shadow = [0.0, 0.0, 0.0, alpha / 255.0];
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 push_font_text(
                     r,
@@ -1116,17 +1166,15 @@ impl Menu {
         // black shadow passes (`:53495-53510`) and the colour pass that starts
         // from the backdrop grey `menuColor = (b,b,b,255)` and assigns
         // `R = (255 + R) / 2`, then reads the MUTATED R for G and B too
-        // (`:53487-53491`). The title screen also raises the line by
-        // `upBump = 32` for the (unported) social-button row
-        // (`Main.cs:53258-53263`).
+        // (`:53487-53491`). `Main.cs:53258-53268` lifts the line by
+        // `upBump = num114` (`:53511`), which is 32 on the title screen after
+        // `DrawSocialMediaButtons` (`num114 += 32f`).
         if let Some(ui) = lookups.ui_font.as_ref() {
-            let text = "v1.4.5.8";
+            let text = VERSION_NUMBER;
             let h = ui.line_spacing;
-            // `Main.cs:53258-53268` lifts the version by `upBump = 32` to sit
-            // above the social-media strip (`DrawSocialMediaButtons`,
-            // `:53259-53263`). That strip is not ported, so the version stays
-            // at the base line instead of leaving a blank 32 px band under it.
-            let (x, y) = (10.0, screen.y - h - 2.0);
+            // The social-media strip itself is unported, but the vanilla line
+            // position keeps `upBump = 32` on `Page::Main`.
+            let (x, y) = (10.0, screen.y - h - 2.0 - version_up_bump(self.page));
             let alpha = 76.0 / 255.0;
             // `color.R = (255 + b) / 2`, then `color.G = color.B =
             // (255 + color.R) / 2` off the mutated R (`:53488-53490`).
@@ -1235,12 +1283,11 @@ impl Menu {
         // the roll rises `0.75 px/frame` (`Segments.cs:48-49`): 55 × 0.75 =
         // 41.25 px between line anchors.
         let frames_per_line = 55.0;
-        let step = frames_per_line * 0.75;
         // `CreditsRollSky.cs:73-77` puts the main-menu roll's anchor at
-        // `300 * UIScaleMatrix.M22 / Zoom.Y` (= 300 on a 900-px screen) and
-        // `PlaySegment_TextRoll` lifts every line 40 px (`:330`), so the first
-        // line peaks at y = 260.
-        let anchor_y = 260.0;
+        // `300 * UIScaleMatrix.M22 / Zoom.Y` (= 300 on a 900-px screen);
+        // `CreditsRollComposer.cs:70-73` starts the main-menu anchor at
+        // `UnitY * 80` and `PlaySegment_TextRoll` subtracts 40 (`:330`), so a
+        // line peaks with its CENTRE at y = 340 (`CREDITS_ANCHOR_Y`).
         let Some(lines) = self.credits.as_ref() else {
             return;
         };
@@ -1292,11 +1339,14 @@ impl Menu {
             if ramp <= 0.0 {
                 continue;
             }
-            let y = anchor_y + d * 0.75;
-            if y + step <= view[1] || y >= view[1] + view[3] {
+            let scale = 0.7;
+            // `Segments.cs:48-63`: origin = `MeasureString * 0.5` at
+            // `baseScale = 0.7`, so the line is drawn about its vertical centre.
+            let y = credits_line_top(d, font.line_spacing, scale);
+            let line_h = font.line_spacing * scale;
+            if y + line_h <= view[1] || y >= view[1] + view[3] {
                 continue;
             }
-            let scale = 0.7;
             // `float num6 = 1f - (1f - num3) * (1f - num3)` (`Segments.cs:61`).
             let alpha = 1.0 - (1.0 - ramp) * (1.0 - ramp);
             let w = font_width(font, &line.text, scale);
@@ -2181,6 +2231,30 @@ mod tests {
     }
 
     #[test]
+    fn menu_row_tint_quantises_like_main_cs_53079() {
+        // White backdrop (b = 255, lifted = 255), menuItemScale = 0.8:
+        // `num104 = (int)(255f * (0.8f * 2f - 1f)) = 153` (`Main.cs:53079`).
+        let (tint, shadow) = menu_row_tint(255, 0.8, false, false);
+        assert_eq!(tint, [153.0 / 255.0, 153.0 / 255.0, 153.0 / 255.0, 153.0 / 255.0]);
+        assert_eq!(shadow, [0.0, 0.0, 0.0, 153.0 / 255.0]);
+        // Focused (`:53101-53104`): integer lerps 153 -> 214 / 190 / 61.
+        let (tint, _) = menu_row_tint(255, 0.8, false, true);
+        assert_eq!(
+            tint,
+            [214.0 / 255.0, 190.0 / 255.0, 61.0 / 255.0, 153.0 / 255.0]
+        );
+        // `array[]` heading forces `num104 = 255` (`:53080-53083`).
+        let (tint, shadow) = menu_row_tint(255, 0.8, true, false);
+        assert_eq!(tint, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(shadow, [0.0, 0.0, 0.0, 1.0]);
+        // Odd backdrop: `backdrop_r = 2` -> b = (255 + 4)/3 = 86; the lifted
+        // channel is integer `(255 + 86) / 2 = 170` (`:53075-53077`), so the dim
+        // is `170 - (255 - 153) = 68`, not the old f32 68.5.
+        let (tint, _) = menu_row_tint(2, 0.8, false, false);
+        assert_eq!(tint[0], 68.0 / 255.0);
+    }
+
+    #[test]
     fn headings_never_take_the_hover_focus() {
         // The C# hit-test answers `focusMenu = -1` for the non-clickable rows
         // (`if (array[num99] || array2[num99])`, `Main.cs:51790-51796`), so a
@@ -2358,6 +2432,14 @@ mod tests {
         m.activate(4);
         assert_eq!(m.page, Page::Cursor);
         assert!(m.hint.is_none());
+    }
+
+    #[test]
+    fn sel_color_seeds_white_like_main_cs_2617() {
+        // `Main.cs:2617`: `public static Color selColor = Color.White;`
+        // (255, 255, 255, 255) — entering 25/252 directly must not start black.
+        let m = Menu::new(Settings::default(), "Test".into());
+        assert_eq!(m.sel_color, [255, 255, 255, 255]);
     }
 
     #[test]
@@ -3730,6 +3812,30 @@ mod tests {
         let mut m = Menu::open_credits(Settings::default());
         m.activate(0);
         assert_eq!(m.page, Page::Main);
+    }
+
+    #[test]
+    fn credits_anchor_is_the_centred_main_menu_y() {
+        // `CreditsRollSky.cs:73-77` anchor Y = 300 on the main menu;
+        // `CreditsRollComposer.cs:70-73` anchor `UnitY * 80` and `:330`
+        // `anchorOffset.Y -= 40` => 340; `Segments.cs:48-63` draws at
+        // `position` with `origin = MeasureString * 0.5` and `baseScale = 0.7`,
+        // so the top-left sits half a scaled line height above the centre.
+        assert_eq!(CREDITS_ANCHOR_Y, 340.0);
+        let peak = credits_line_top(0.0, 40.0, 0.7);
+        assert!((peak - (340.0 - 20.0 * 0.7)).abs() < 1e-4);
+        let later = credits_line_top(100.0, 40.0, 0.7);
+        assert!((later - (peak + 75.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn version_number_and_main_up_bump_follow_main_cs_322_53258() {
+        // `Main.cs:322`: `versionNumber = "v1.4.6.2"`; `:53258-53268` bumps
+        // `num114` by 32 only on the title screen (menuMode 0).
+        assert_eq!(VERSION_NUMBER, "v1.4.6.2");
+        assert_eq!(version_up_bump(Page::Main), 32.0);
+        assert_eq!(version_up_bump(Page::Settings), 0.0);
+        assert_eq!(version_up_bump(Page::Credits), 0.0);
     }
 
     /// The credits body (`CreditsRollComposer.cs:75-121`): every
