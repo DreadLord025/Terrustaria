@@ -1,6 +1,6 @@
 //! Life and mana regeneration — the `Player.UpdateLifeRegen`
-//! (`Player.cs:18942-19391`) and `Player.UpdateManaRegen` /
-//! `ApplyManaRegenerationDelay` (`Player.cs:19380-19562`) accumulator engines.
+//! (`Player.cs:19043-19492`) and `Player.UpdateManaRegen` /
+//! `ApplyManaRegenerationDelay` (`Player.cs:19526-19675, :19502-19524`) accumulator engines.
 //!
 //! Everything the port does not have yet is an *input* field with a neutral
 //! default: the DoT branches (M2-BUFF-3), the campfire/heart-lantern auras
@@ -10,18 +10,18 @@
 
 use tr_core::damage::round_bankers;
 
-/// `lifeRegenCount` yields +1 life per 120 (`Player.cs:19286`).
+/// `lifeRegenCount` yields +1 life per 120 (`Player.cs:19392`).
 const LIFE_CHUNK: i32 = 120;
-/// The fast-lane drain chunk: −600 counter per 5-dmg hit (`Player.cs:19315`).
+/// The fast-lane drain chunk: −600 counter per 5-dmg hit (`Player.cs:19421-19424`).
 const FAST_LANE_CHUNK: i32 = 600;
-/// `manaRegenCount` yields +1 mana per 120 (`Player.cs:19538`).
+/// `manaRegenCount` yields +1 mana per 120 (`Player.cs:19645`).
 const MANA_CHUNK: i32 = 120;
-/// The natural-ramp timer caps here (`Player.cs:19227`).
+/// The natural-ramp timer caps here (`Player.cs:19331-19335`).
 const LIFE_REGEN_TIME_CAP: f32 = 3600.0;
 
 /// The regen accumulators (`Player.lifeRegen`, `lifeRegenTime`,
 /// `lifeRegenCount`, `manaRegen`, `manaRegenDelay`, `manaRegenCount` —
-/// `Player.cs:1930-1946`).
+/// `Player.cs:1920-1930`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RegenState {
     pub life_regen: i32,
@@ -34,31 +34,31 @@ pub struct RegenState {
     /// `player.rs::update_survival` drains them into the dust queues). NOT
     /// C# fields — the C# spawns inline; the port's queue convention needs the
     /// event count. `shiny_gate_time` is the `lifeRegenTime` at the sparkle
-    /// gate (`:19271`); `crimson_heal_bursts` counts the crimson heal chunks
-    /// (`:19292-19305`, one 10-dust burst each).
+    /// gate (`:19377`); `crimson_heal_bursts` counts the crimson heal chunks
+    /// (`:19398-19412`, one 10-dust burst each).
     pub shiny_gate_time: Option<f32>,
     pub crimson_heal_bursts: u32,
-    /// `Player.nebulaManaCounter` (`Player.cs:928`): the Nebula Mana booster's
-    /// 6-point cadence (`ApplyNebulaBuffMana` `:19565-19585`) — zeroed
-    /// whenever the tier is 0 (`:19583`), NOT by `ResetEffects`.
+    /// `Player.nebulaManaCounter` (`Player.cs:914`): the Nebula Mana booster's
+    /// 6-point cadence (`ApplyNebulaBuffMana` `:19677-19697`) — zeroed
+    /// whenever the tier is 0 (`:19695`), NOT by `ResetEffects`.
     pub nebula_mana_counter: i32,
 }
 
 /// The drain lanes' death attribution — the `PlayerDeathReason.ByOther(N)`
-/// numbers the drain loops pass to `KillMe` (`Player.cs:19321-19331` fast,
-/// `:19362-19385` generic). The caller precomputes each lane's priority chain
+/// numbers the drain loops pass to `KillMe` (`Player.cs:19425-19439` fast,
+/// `:19468-19490` generic). The caller precomputes each lane's priority chain
 /// (fast 7 → 12 → 8, generic 22 → 9 → 10 → 23 → 8) into
 /// [`RegenInputs::dot_death_fast`] / [`RegenInputs::dot_death_generic`]; the
 /// engine returns whichever reason its lane killed with
 /// (`death.rs::death_text_for` resolves the text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DotDeath {
-    /// `ByOther(1)` — drowning (`CheckDrowning`, `Player.cs:23268`;
-    /// `DeathText.Drowned_*`, `Lang.cs:1060`).
+    /// `ByOther(1)` — drowning (`CheckDrowning`, `Player.cs:23439`;
+    /// `DeathText.Drowned_*`, `Lang.cs:1091`).
     Drowned,
     /// `ByOther(7)` — suffocating (fast lane).
     Suffocation,
-    /// `ByOther(8)` — both lanes' fallback (`Player.cs:19331,19382`).
+    /// `ByOther(8)` — both lanes' fallback (`Player.cs:19437,19488`).
     #[default]
     Burned,
     /// `ByOther(9)` — poisoned or venom (generic lane).
@@ -77,12 +77,12 @@ pub enum DotDeath {
     /// and generic lanes.
     Starved,
     /// `ByOther(13)` - the Rod of Discord's chaos-state teleport death
-    /// (`Player.cs:45521`, W4-g89f). NOT a DoT-lane reason - the rod arm
+    /// (`Player.cs:45995`, W4-g89f). NOT a DoT-lane reason - the rod arm
     /// books it directly; the `Next(2)` male/female variant roll
-    /// (`:45522-45525`) picks between this and `TeleportFemale`.
+    /// (`:45996-45999`) picks between this and `TeleportFemale`.
     Teleport,
     /// `ByOther(14)`/`ByOther(15)` - the same death's gendered rows
-    /// (`Lang.cs:1098-1103`; both keys carry the SAME text in en-US).
+    /// (`Lang.cs:1127-1133`; both keys carry the SAME text in en-US).
     /// The port has no player `Male` flag (the render draws the base male
     /// frame), so the roll's 1-arm books this row and the 0-arm `Teleport`
     /// - the text is identical either way (ANALYSIS W4-g89f).
@@ -94,11 +94,11 @@ pub enum DotDeath {
 /// neutral value is 1.0, not the additive 0.0 of every other field.
 #[derive(Debug, Clone, Copy)]
 pub struct RegenInputs {
-    /// `statLifeMax2` — scales the final life add (`Player.cs:19262`).
+    /// `statLifeMax2` — scales the final life add (`Player.cs:19366-19368`).
     pub max_life: i32,
     /// `statManaMax2`.
     pub max_mana: i32,
-    // — debuffs (M2-BUFF-3). The C# branches (`:18951-19100`) each clamp a
+    // — debuffs (M2-BUFF-3). The C# branches (`:19050-19196`) each clamp a
     // positive regen to 0, reset the ramp time and subtract their DoT; folding
     // them into one negative sum keeps the drain rate identical, but the chunk
     // size and the death attribution are lane-specific (below) — the caller
@@ -108,13 +108,13 @@ pub struct RegenInputs {
     /// "A DoT buff is held" — the per-buff `if (poisoned)` / `if (burned)` /
     /// … gates (`:19050-19196`), which the C# evaluates per branch and NOT on
     /// the folded net: Poisoned's −4 with Honey's +4 mitigation
-    /// (`:19096-19103`) nets 0 in [`RegenInputs::dot_regen`] and is still
+    /// (`:19197-19204`) nets 0 in [`RegenInputs::dot_regen`] and is still
     /// clamped. Bleeding is NOT part of this gate — it only zeroes the ramp
     /// (`:19281-19284`). The caller derives it from the held buffs
     /// (`player.rs::derive_dot_inputs`).
     pub dot_held: bool,
     /// The fast-lane condition `burned || suffocating || (tongued && expert)`
-    /// (`:19313`): −600/5 drain chunks with their own death reason and an
+    /// (`:19419`): −600/5 drain chunks with their own death reason and an
     /// early return before the generic lane.
     pub dot_fast_lane: bool,
     /// The fast-lane `KillMe` reason, precomputed by the caller (7 → 12 → 8).
@@ -122,37 +122,37 @@ pub struct RegenInputs {
     /// The generic-lane `KillMe` reason, precomputed by the caller
     /// (22 → 9 → 10 → 23 → 8).
     pub dot_death_generic: DotDeath,
-    /// `Player.bleed` (`Player.cs:2362`, Bleeding 30): zeroes `lifeRegenTime`
-    /// AFTER the base `+1` and every time add (`:19178-19181`) — the C# wipes
+    /// `Player.bleed` (`Player.cs:2346`, Bleeding 30): zeroes `lifeRegenTime`
+    /// AFTER the base `+1` and every time add (`:19281-19284`) — the C# wipes
     /// those adds. [`RegenInputs::dot_resets_time`] is the pre-`+1` reset the
-    /// DoT branches do (`:19112`), which is a different point.
+    /// DoT branches do (`:19213`), which is a different point.
     pub bleed: bool,
     // — auras (M2-BUFF-5) —
-    /// `Player.SceneMetrics.HasCampfire`: +1 regen (`:19170`), ×1.1 ramp.
+    /// `Player.SceneMetrics.HasCampfire`: +1 regen (`:19273-19276`), ×1.1 ramp.
     pub campfire: bool,
-    /// `Player.SceneMetrics.HasHeartLantern`: +2 regen (`:19174`).
+    /// `Player.SceneMetrics.HasHeartLantern`: +2 regen (`:19277-19280`).
     pub heart_lantern: bool,
-    /// The mana-regen buff: delay cap 20 (`:19388`), the still/grapple triple
-    /// and `num9 = 1.0` (`:19471`).
-    /// `Player.manaRegenBonus` — the star-in-bottle's +10 (`:19448` adds it
+    /// The mana-regen buff: delay cap 20 (`:19507-19510`), the still/grapple triple
+    /// and `num9 = 1.0` (`:19569-19573`).
+    /// `Player.manaRegenBonus` — the star-in-bottle's +10 (`:19556` adds it
     /// to the base `statManaMax2 / 3 + 1` line).
     pub mana_regen_bonus: i32,
     pub mana_regen_buff: bool,
-    /// `Player.nebulaLevelMana` (`Player.cs:926`): the Nebula Mana booster
-    /// tier 0..3 — `UpdateBuffs_NebulaBuffs` (`:12070-12079`) derives it from
+    /// `Player.nebulaLevelMana` (`Player.cs:912`): the Nebula Mana booster
+    /// tier 0..3 — `UpdateBuffs_NebulaBuffs` (`:12145-12155`) derives it from
     /// the live 176-178 slot each tick (the buff-scan lane), the grant is
-    /// `NebulaLevelup` (`:57050-57053`). `ApplyNebulaBuffMana` (`:19421`)
+    /// `NebulaLevelup` (`:57801-57806`). `ApplyNebulaBuffMana` (`:19529`)
     /// reads it BEFORE the delay countdown. W4-d117.
     pub nebula_level_mana: i32,
-    /// `Player.nebulaLevelLife` (`Player.cs:924`): the Nebula Life booster
+    /// `Player.nebulaLevelLife` (`Player.cs:910`): the Nebula Life booster
     /// tier 0..3. Any tier zeroes a negative `lifeRegen` at the pre-ramp
-    /// point (`:19104-19107`) — no buff DoT drain that tick.
+    /// point (`:19205-19208`) — no buff DoT drain that tick.
     pub nebula_level_life: i32,
-    /// `Player.usedArcaneCrystal` (`Player.cs:856`): the permanent Arcane
-    /// Crystal (5339) — −0.05 off the delay per delay tick (`:19430-19433`)
+    /// `Player.usedArcaneCrystal` (`Player.cs:842`): the permanent Arcane
+    /// Crystal (5339) — −0.05 off the delay per delay tick (`:19538-19541`)
     /// and `statManaMax2 / 50` extra regen inside the expired-delay window
-    /// (`:19453-19456`). The use arm
-    /// (`ItemCheck_UseShimmerPermanentItems` `:45399-45404`) is W4-a6's
+    /// (`:19561-19564`). The use arm
+    /// (`ItemCheck_UseShimmerPermanentItems` `:45871-45876`) is W4-a6's
     /// `powerups::use_shimmer_permanent`; the engine reads the flag.
     pub used_arcane_crystal: bool,
     // — items / misc states (M3-EQUIP) —
@@ -161,14 +161,15 @@ pub struct RegenInputs {
     /// +4 and BEFORE the starving setup, the campfire/heart auras (the C#
     /// order). The caller still folds the timer half into
     /// [`RegenInputs::extra_time`] (`player.rs`, the `extra_time` row's
-    /// `+ if self.holding(48) { 2.0 }`), so the engine
-    /// subtracts it back out of the pre-snap add and re-applies it here
-    /// (a08-r01-1). The C# gate is `Player.honey`, the
-    /// buff-48 latch (`:10070-10073`, cleared by `ResetEffects` `:18351`;
-    /// granted on honey contact `:27746`) — the caller's `holding(48)` matches
+    /// `+ if self.holding(48) { 2.0 }`), so the engine strips the `2.0` out of
+    /// the fold BEFORE the pre-snap add (an add-then-subtract round trip can
+    /// drift 1 ulp) and re-applies it here (a08-r01-1, c2054). The C# gate is
+    /// `Player.honey`, the
+    /// buff-48 latch (`:10145-10148`, cleared by `ResetEffects` `:18452`;
+    /// granted on honey contact `:27940`) — the caller's `holding(48)` matches
     /// (the LIQUID contact flag is `Collision.honey`, a different field).
     pub honey: bool,
-    /// The remaining owner-side regen adds (`:19262-19272`): soulDrain and
+    /// The remaining owner-side regen adds (`:19366-19373`): soulDrain and
     /// heartyMeal have their OWN slots below, so this folds only the other
     /// rows. Honey's flat +2 is NOT here — it has its own
     /// [`RegenInputs::honey`] slot (`:19235-19239`).
@@ -188,42 +189,42 @@ pub struct RegenInputs {
     /// (`:19214-19217`) and the soulDrain pair (`:19222-19225` /
     /// `:19262-19267`) have their OWN slots — the C# adds each at its own
     /// point in the f32 accumulation stream. Honey's add belongs AFTER the
-    /// Shiny Stone snap (`:19226-19239`), so the engine takes its `+2` back out
-    /// of this fold and re-applies it in the [`RegenInputs::honey`] arm
-    /// (a08-r01-1); if the caller ever drops its `+2` term, that subtraction
-    /// must go with it.
+    /// Shiny Stone snap (`:19226-19239`), so the engine strips honey's `2.0`
+    /// out of this fold BEFORE the pre-snap add and re-applies it in the
+    /// [`RegenInputs::honey`] arm (a08-r01-1, c2054); if the caller ever drops
+    /// its `+2` term, that strip must go with it.
     pub extra_time: f32,
-    /// `Player.usedAegisCrystal` (`Player.cs:852`): the 5337 permanent
-    /// `lifeRegenTime += 0.2f` (`:19113-19116`) — its own slot so the add
-    /// runs BETWEEN the base `+1` (`:19112`) and the crimson `+1`
-    /// (`:19117-19120`) folded into `extra_time` (soulDrain now has its own
+    /// `Player.usedAegisCrystal` (`Player.cs:838`): the 5337 permanent
+    /// `lifeRegenTime += 0.2f` (`:19214-19217`) — its own slot so the add
+    /// runs BETWEEN the base `+1` (`:19213`) and the crimson `+1`
+    /// (`:19218-19221`) folded into `extra_time` (soulDrain now has its own
     /// slots above), the C#'s
     /// f32 accumulation order (W4-a6 reconcile: the g90 lane-7 shape,
     /// research/138 §2 — pre-summing 0.2+1.0 into `extra_time` reorders
     /// the f32 adds).
     pub aegis_crystal: bool,
     /// W4-g90-lane-7 alias of [`RegenInputs::used_arcane_crystal`] (same
-    /// `Player.usedArcaneCrystal` flag, `Player.cs:856`; the g90 lane renamed
+    /// `Player.usedArcaneCrystal` flag, `Player.cs:842`; the g90 lane renamed
     /// the input to `arcane_crystal` — both spellings stay live so every
     /// caller keeps compiling, and the engine ORs them below).
     pub arcane_crystal: bool,
-    /// crimson ×1.5 ramp scale (`:19242-19245`). The Shiny Stone's ×1.1
-    /// (`:19246-19249`) and the Feral Bite arm (`:19258-19261`) get their own
+    /// crimson ×1.5 ramp scale (`:19346-19349`). The Shiny Stone's ×1.1
+    /// (`:19350-19353`) and the Feral Bite arm (`:19362-19365`) get their own
     /// slots below — the rabid arm is conditional on the owned Shiny Stone.
     pub extra_ramp_scale: f32,
-    /// `Player.shinyStone` (`Player.cs:1992`): the owned Shiny Stone (item
+    /// `Player.shinyStone` (`Player.cs:1976`): the owned Shiny Stone (item
     /// 188). Distinct from [`RegenInputs::shiny_stone_still`] (the per-tick
-    /// `flag`): the Feral Bite ramp arm reads the owned flag (`:19260`), and
-    /// the standing package's ×1.1 (`:19246-19249`, F6) does too.
+    /// `flag`): the Feral Bite ramp arm reads the owned flag (`:19364`), and
+    /// the standing package's ×1.1 (`:19350-19353`, F6) does too.
     pub shiny_stone: bool,
-    /// `Player.rabid` (`Player.cs:2084`; Feral Bite 148 applies it at
-    /// `:11323`): `num3 = shinyStone ? num3 * 0.75 : num3 / 2`
-    /// (`:19258-19261`), right after the expert-mode arm.
+    /// `Player.rabid` (`Player.cs:2068`; Feral Bite 148 applies it at
+    /// `:11398`): `num3 = shinyStone ? num3 * 0.75 : num3 / 2`
+    /// (`:19362-19365`), right after the expert-mode arm.
     pub rabid: bool,
-    /// palladium's +4 straight into the counter (`:19264`).
+    /// palladium's +4 straight into the counter (`:19372`).
     pub extra_count: i32,
     // — world / difficulty —
-    /// Sitting/sleeping: time +3, ramp ×1.3 (`:19232-19236`) — M7-INTERACT.
+    /// Sitting/sleeping: time +3, ramp ×1.3 (`:19336-19340`) — M7-INTERACT.
     pub sitting_or_sleeping: bool,
     pub expert_mode: bool,
     pub well_fed: bool,
@@ -234,25 +235,25 @@ pub struct RegenInputs {
     /// `(statLifeMax2 / 50).max(2)` damage and kills with `ByOther(18)`
     /// (`DeathText.Starved_1..3`, `Lang.cs:1141-1142`).
     pub starving: bool,
-    /// `Player.ZoneDesert` (`:19447`): doubles the starving drain (`dmg =
+    /// `Player.ZoneDesert` (`:19450`): doubles the starving drain (`dmg =
     /// (ZoneDesert || ZoneSnow) ? num12 * 2 : num12`).
     pub zone_desert: bool,
-    /// `Player.ZoneSnow` — the second half of that doubling (`:19447`).
+    /// `Player.ZoneSnow` — the second half of that doubling (`:19450`).
     pub zone_snow: bool,
     // — movement —
-    /// `velocity.X != 0f && grappling[0] < 0` (`:19241`).
+    /// `velocity.X != 0f && grappling[0] < 0` (`:19345`).
     pub moving_x: bool,
-    /// `IsConsideredStandingStill` (`:3323`): |v.X| < 0.05 && |v.Y| < 0.05.
+    /// `IsConsideredStandingStill` (`:3310-3320`): |v.X| < 0.05 && |v.Y| < 0.05.
     pub standing_still: bool,
     /// `grappling[0] >= 0` — hooked onto the grapple system (M2-PHYS-6).
     pub grappling: bool,
     // — W4-e1 second-batch dust gates —
-    /// `flag` (`:18944-18948`): `shinyStone && IsConsideredStandingStill &&
-    /// itemAnimation == 0`. Gates the still-regen block (`:19108-19110`,
-    /// `:19125-19133`, `:19215-19224`), the regen sparkle (site 19273) and the
-    /// `lifeRegenCount++` (`:19270`).
+    /// `flag` (`:19045-19049`): `shinyStone && IsConsideredStandingStill &&
+    /// itemAnimation == 0`. Gates the still-regen block (`:19209-19212`,
+    /// `:19226-19234`, `:19318-19330`), the regen sparkle (site 19273) and the
+    /// `lifeRegenCount++` (`:19376`).
     pub shiny_stone_still: bool,
-    /// `crimsonRegen` (`:19292`): each heal chunk spawns a 10-dust burst
+    /// `crimsonRegen` (`:19398`): each heal chunk spawns a 10-dust burst
     /// (site 19296).
     pub crimson_regen: bool,
 }
@@ -302,7 +303,7 @@ impl Default for RegenInputs {
     }
 }
 
-/// `Player.UpdateLifeRegen` (`Player.cs:18942-19391`), minus the dust/combat
+/// `Player.UpdateLifeRegen` (`Player.cs:19043-19492`), minus the dust/combat
 /// text visuals and the per-debuff branches (inputs, above). A DoT drain
 /// death returns the lane's [`DotDeath`] attribution for the caller's
 /// `KillMe`; hp clamps at 0 as the fallback and the drain stops (the C# loop
@@ -312,17 +313,17 @@ pub fn update_life_regen(
     in_: &RegenInputs,
     life: &mut i32,
 ) -> Option<DotDeath> {
-    // `ResetEffects` zeroed the per-tick regen (`Player.cs:18333`), but the
+    // `ResetEffects` zeroed the per-tick regen (`Player.cs:18434`), but the
     // accessory/buff fold (`GrantArmorBenefits` + the buff scan) has already
     // added to `lifeRegen` before `UpdateLifeRegen` runs — so the engine seeds
-    // with that fold instead of 0, and the DoT branches clamp IT (`:18951` etc.).
+    // with that fold instead of 0, and the DoT branches clamp IT (`:19052` etc.).
     state.life_regen = in_.extra_regen;
     // The gate is "a DoT buff is held", not `dot_regen != 0`: the caller folds
-    // honey's +4 mitigation into `dot_regen` (`player.rs:17714-17716`), so the
+    // honey's +4 mitigation into `dot_regen` (`player.rs::derive_dot_inputs`), so the
     // net can be 0 while a DoT is still held and vanilla still clamps
     // (`:19050-19058` etc.). That held-buff fact is the caller's `dot_held`
     // slot — `dot_resets_time` cannot carry it, because Bleeding sets that too
-    // (`player.rs:17708-17710`) and must only zero the ramp (`:19281-19284`).
+    // (`player.rs::derive_dot_inputs`) and must only zero the ramp (`:19281-19284`).
     let any_dot = in_.dot_held || in_.dot_regen != 0 || (in_.dot_resets_time && !in_.bleed);
     if any_dot {
         if state.life_regen > 0 {
@@ -335,33 +336,38 @@ pub fn update_life_regen(
     } else if in_.dot_resets_time {
         state.life_regen_time = 0.0;
     }
-    state.life_regen_time += 1.0; // (`:19112`)
+    state.life_regen_time += 1.0; // (`:19213`)
     // `:19214-19217` — the Aegis Crystal's +0.2, between the base +1 and the
     // crimson +1 folded into `extra_time` (W4-a6 reconcile, the g90 lane-7
     // slot — the C#'s f32 accumulation order, research/138 §3.3).
     if in_.aegis_crystal {
         state.life_regen_time += 0.2;
     }
-    state.life_regen_time += in_.extra_time;
     // `:19235-19239` — honey's `lifeRegenTime += 2f` belongs AFTER the Shiny
     // Stone `flag` block's `+4` (`:19226-19234`), but the caller folds it into
     // `extra_time` (that row adds `+ if self.holding(48) { 2.0 }`; the crimson
-    // `+1` rides the same f32). Take it back out here and re-apply it in the
-    // honey arm below, which reproduces the C# stream (`... crimson +1, snap,
-    // +4, honey +2`) instead of the folded early one (a08-r01-1).
-    if in_.honey {
-        state.life_regen_time -= 2.0;
-    }
+    // `+1` rides the same f32). Strip honey's `+2` out of the fold BEFORE the
+    // add (`extra_time - 2.0` is the exact crimson `+1`) and re-apply it in
+    // the honey arm below: adding `+3` then subtracting `2` can differ from
+    // the C# `+1` at the same point by 1 ulp near a binade boundary (c2054),
+    // while this reproduces the C# stream (`... crimson +1, snap, +4,
+    // honey +2`, `:19213-19239`; a08-r01-1) bit-for-bit.
+    let crimson_time = if in_.honey {
+        in_.extra_time - 2.0
+    } else {
+        in_.extra_time
+    };
+    state.life_regen_time += crimson_time;
     // `:19222-19225` — soulDrain's pre-snap `lifeRegenTime += 2f`, after the
     // crimson fold and BEFORE the Shiny Stone snap (the second soulDrain row,
     // `num3`, lands after the starving setup — below).
     if in_.soul_drain > 0 {
         state.life_regen_time += 2.0;
     }
-    // `:19104-19107` — the Nebula Life booster zeroes any negative regen.
+    // `:19205-19208` — the Nebula Life booster zeroes any negative regen.
     // In the C# the check runs inside `UpdateLifeRegen` after `ResetEffects`
     // has already folded the accessory rows (`GrantArmorBenefits`) and the
-    // Nebula buff's `lifeRegen += 6 * level` (`:10451`) into `lifeRegen`, so
+    // Nebula buff's `lifeRegen += 6 * level` (`:10526`) into `lifeRegen`, so
     // `18 - 20` nets to 0 here (not `0 + 18`). `extra_regen` carries that
     // accessory+buff fold, so the zero must sit AFTER it. Of the C# rows after
     // the check, honey's flat +2 (`:19235-19239`) now has its own arm below
@@ -370,15 +376,15 @@ pub fn update_life_regen(
     if state.life_regen < 0 && in_.nebula_level_life > 0 {
         state.life_regen = 0;
     }
-    // `:19108-19110` — `flag && lifeRegen < 0` halves the drain (the Shiny
+    // `:19209-19212` — `flag && lifeRegen < 0` halves the drain (the Shiny
     // Stone's negative-regen mitigation). In the C# this runs AFTER the
     // `ResetEffects` accessory/buff fold (the port's `extra_regen`, applied
-    // above) and AFTER the Nebula Life zero (`:19104-19107`), and BEFORE the
+    // above) and AFTER the Nebula Life zero (`:19205-19208`), and BEFORE the
     // `flag` block's own `+4` below — hence this slot, not the DoT block.
     if in_.shiny_stone_still && state.life_regen < 0 {
         state.life_regen /= 2;
     }
-    // `:19125-19133` — the Shiny Stone `flag` block: snap a mid ramp to 1800,
+    // `:19226-19234` — the Shiny Stone `flag` block: snap a mid ramp to 1800,
     // then `lifeRegenTime += 4` / `lifeRegen += 4`. The port's folded
     // `extra_time`/`extra_regen` slots carry the other adds; the snap and this
     // +4 pair cannot ride a multiplier, hence the inline arm.
@@ -394,9 +400,9 @@ pub fn update_life_regen(
     // starving setup, the soulDrain/heartyMeal rows and the campfire/heart
     // auras (the C# order, `Player.cs:19226-19239`). The caller folds the timer
     // half into `extra_time` (its `+ if self.holding(48) { 2.0 }` term); the
-    // pre-snap add above subtracts it back out, so the f32 stream here is the
-    // C#'s (flag's +4, then honey's +2) rather than honey-at-the-fold
-    // (a08-r01-1).
+    // pre-snap add above strips it out of the fold before adding (c2054), so
+    // the f32 stream here is the C#'s (flag's +4, then honey's +2) rather
+    // than honey-at-the-fold (a08-r01-1).
     if in_.honey {
         state.life_regen_time += 2.0;
         state.life_regen += 2;
@@ -434,7 +440,7 @@ pub fn update_life_regen(
     if in_.heart_lantern {
         state.life_regen += 2;
     }
-    // `:19178-19181` — bleeding zeroes the ramp timer AFTER the base `+1` and
+    // `:19281-19284` — bleeding zeroes the ramp timer AFTER the base `+1` and
     // every time add (aegis/crimson/soulDrain/honey/shinyStone), so those adds
     // are wiped and the next tick's ramp restarts from 0.
     if in_.bleed {
@@ -451,7 +457,7 @@ pub fn update_life_regen(
         }
     }
     if in_.shiny_stone_still {
-        // `:19215-19224` — shine's `(lifeRegenTime − 3000)/300` extra tiers,
+        // `:19318-19330` — shine's `(lifeRegenTime − 3000)/300` extra tiers,
         // capped at 30.
         let num4 = (state.life_regen_time - 3000.0) / 300.0;
         if num4 > 0.0 {
@@ -471,9 +477,9 @@ pub fn update_life_regen(
         num3 * 1.25
     };
     num3 *= in_.extra_ramp_scale;
-    // `:19246-19249` — the owned Shiny Stone's ×1.1, BEFORE the campfire arm
-    // (`:19250`); both are f32 multiplies so in-order application matches the
-    // C# bit-for-bit. `:19254-19261` — the expert (then rabid) arms use
+    // `:19350-19353` — the owned Shiny Stone's ×1.1, BEFORE the campfire arm
+    // (`:19354`); both are f32 multiplies so in-order application matches the
+    // C# bit-for-bit. `:19358-19365` — the expert (then rabid) arms use
     // `!shinyStone ? /2 : *0.75`.
     if in_.shiny_stone {
         num3 *= 1.1;
@@ -488,7 +494,7 @@ pub fn update_life_regen(
             num3 / 2.0
         };
     }
-    // `:19258-19261` — Feral Bite: ×0.75 while the Shiny Stone is owned,
+    // `:19362-19365` — Feral Bite: ×0.75 while the Shiny Stone is owned,
     // otherwise ÷2 (the same shape as the expert arm above).
     if in_.rabid {
         num3 = if in_.shiny_stone {
@@ -498,17 +504,17 @@ pub fn update_life_regen(
         };
     }
     // `(int)Math.Round(num3 * (statLifeMax2 / 400f * 0.85f + 0.15f))` — banker's
-    // rounding on the f32 product (`:19262`).
+    // rounding on the f32 product (`:19366-19368`).
     state.life_regen +=
         round_bankers((num3 * (in_.max_life as f32 / 400.0f32 * 0.85f32 + 0.15f32)) as f64) as i32;
     state.life_regen_count += state.life_regen;
     state.life_regen_count += in_.extra_count;
-    // W4-e1 — `:19268-19284`: the shiny-stone still-regen sparkle. `flag`
+    // W4-e1 — `:19374-19391`: the shiny-stone still-regen sparkle. `flag`
     // (shinyStone && still && no item animation) adds one counter tick and
-    // records the gate moment (`lifeRegenTime` at `:19271`); the drain rolls
+    // records the gate moment (`lifeRegenTime` at `:19377`); the drain rolls
     // `Next(30000) < time || Next(30)==0` and spawns the type-55 sparkle
     // (site 19273). The gate draws ride the UpdatePlayers stream AFTER the
-    // regen chunk loop below — the C# order (`:19271` precedes `:19286`, but
+    // regen chunk loop below — the C# order (`:19377` precedes `:19392`, but
     // the dust spawn is a visual the port defers to the drain; the counter
     // increment is the sim half and stays here).
     if in_.shiny_stone_still && state.life_regen > 0 && *life < in_.max_life {
@@ -519,7 +525,7 @@ pub fn update_life_regen(
         state.life_regen_count -= LIFE_CHUNK;
         if *life < in_.max_life {
             *life += 1;
-            // W4-e1 — `:19292-19305`: the crimson heal chunk spawns a 10-dust
+            // W4-e1 — `:19398-19412`: the crimson heal chunk spawns a 10-dust
             // burst (site 19296); the engine counts it, the drain replays.
             if in_.crimson_regen {
                 state.crimson_heal_bursts += 1;
@@ -529,19 +535,21 @@ pub fn update_life_regen(
             *life = in_.max_life;
         }
     }
-    // Already gone — the drain stops before the loop (the sim caller gates on
-    // hp > 0; the ≤0 clamp below stays the fallback for direct engine users).
-    if *life <= 0 {
-        return None;
-    }
-    // The fast drain lane (`:19313-19334`): burned || suffocating ||
+    // The C# has NO `statLife <= 0` early exit between the heal loop and the
+    // drain lanes (`:19418-19419`): a dead player still runs the fast /
+    // starving / generic chunk loops, whose `statLife <= 0` arm fires `KillMe`
+    // on every chunk (`:19425-19439`, `:19456-19459`, `:19468-19490`). The
+    // port keeps its one-death-per-tick deviation (the first hp ≤ 0 crossing
+    // returns the lane reason and clamps hp to 0) but no longer skips the
+    // drain itself (c2056).
+    // The fast drain lane (`:19419-19442`): burned || suffocating ||
     // (tongued && expert) — −600 counter chunks of 5 dmg, then an early
     // return that keeps the generic lane out of this tick. Death resolves
-    // `KillMe(ByOther(dot_death_fast))` (`:19319-19333`).
+    // `KillMe(ByOther(dot_death_fast))` (`:19425-19439`).
     if in_.dot_fast_lane {
         while state.life_regen_count <= -FAST_LANE_CHUNK {
             state.life_regen_count += FAST_LANE_CHUNK;
-            *life -= 5; // `HurtLifeRegen(5)` (`:19316-19318`) — no iframes.
+            *life -= 5; // `HurtLifeRegen(5)` (`:19424`) — no iframes.
             if *life <= 0 {
                 // Deviation: the C# loop keeps chunking a dead player; the
                 // port stops at the first hp ≤ 0 crossing — one death per
@@ -568,7 +576,7 @@ pub fn update_life_regen(
         let num13 = 120 * num12;
         while state.life_regen_count <= -num13 {
             state.life_regen_count += num13;
-            *life -= dmg; // `HurtLifeRegen(dmg)` (`:19452`)
+            *life -= dmg; // `HurtLifeRegen(dmg)` (`:19455`)
             if *life <= 0 {
                 // Deviation: see the fast lane — one death per tick.
                 *life = 0;
@@ -577,9 +585,9 @@ pub fn update_life_regen(
         }
         return None;
     }
-    // The generic negative drain (`:19357-19385`): at most 4 hp per examined
+    // The generic negative drain (`:19463-19491`): at most 4 hp per examined
     // chunk, scaling with how deep the counter is; death resolves
-    // `KillMe(ByOther(dot_death_generic))` (`:19361-19384`).
+    // `KillMe(ByOther(dot_death_generic))` (`:19468-19490`).
     while state.life_regen_count <= -LIFE_CHUNK {
         let num11 = (state.life_regen_count / -LIFE_CHUNK).min(4);
         state.life_regen_count += LIFE_CHUNK * num11;
@@ -593,36 +601,37 @@ pub fn update_life_regen(
     None
 }
 
-/// `DebugOptions.ManaV2` (`Testing/DebugOptions.cs:26`, static ctor `:85`
-/// sets it TRUE; no command or config in the decompile ever writes it
-/// false — S1-P-i19 census). The 1.4.5 mana rework is the SHIPPED mana
-/// machine: weapons never refuse on low mana (`CheckMana` `Player.cs:52602-
-/// 52614` drains to 0 and arms `slowMagicUse` instead), the regen delay caps
-/// at 4 (`:19403-19415`), the sub-4 window regenerates at ×0.05 (`:19437-
-/// 19441`, `:19472-19475`) and the full-bar sound/dust is suppressed while an
-/// item animation runs (`:19542-19560` — the mana point itself still lands).
+/// `DebugOptions.ManaV2` (`Testing/DebugOptions.cs:26`, field initializer
+/// `= true`; 1.4.6.2 has no static ctor; no command or config in the
+/// decompile ever writes it false — S1-P-i19 census). The 1.4.5 mana rework
+/// is the SHIPPED mana machine: weapons never refuse on low mana (`CheckMana`
+/// `Player.cs:53237-53278` drains to 0 and arms `slowMagicUse` instead), the
+/// regen delay caps at 4 (`:19511-19523`), the sub-4 window regenerates at
+/// ×0.05 (`:19545-19549`, `:19580-19583`) and the full-bar sound/dust is
+/// suppressed while an item animation runs (`:19654-19672` — the mana point
+/// itself still lands).
 /// The port folds the flag to this constant — the
 /// V1 lanes stay unreachable exactly as in the source.
 pub const MANA_V2: bool = true;
 
-/// `Player.GetSlowMagicMultiplier` (`Player.cs:47046-47049`): the out-of-mana
+/// `Player.GetSlowMagicMultiplier` (`Player.cs:47540-47543`): the out-of-mana
 /// cast stretches the use animation/time by 2.5×.
 pub const SLOW_MAGIC_MULTIPLIER: f32 = 2.5;
 
 /// `UpdateManaRegen`'s animation input — the C# `flag`
-/// (`Player.cs:19420`): `itemAnimation > 0 || reuseDelay > 0`. While true the
-/// ManaV2 arm (`:19542-19545`) clears `flag4` AFTER the point was granted —
-/// the bar still fills; only the full-bar sound + dust (`:19550-19560`) is
+/// (`Player.cs:19528`): `itemAnimation > 0 || reuseDelay > 0`. While true the
+/// ManaV2 arm (`:19654-19657`) clears `flag4` AFTER the point was granted —
+/// the bar still fills; only the full-bar sound + dust (`:19662-19672`) is
 /// suppressed mid-animation.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ManaRegenFlags {
     pub item_in_use: bool,
 }
 
-/// `Player.ApplyManaRegenerationDelay` (`Player.cs:19396-19416`). The caller
+/// `Player.ApplyManaRegenerationDelay` (`Player.cs:19502-19524`). The caller
 /// invokes it whenever mana is consumed (`ItemCheck_ApplyManaRegenDelay`
-/// `:50587-50593` EVERY animation tick of a mana item — not once per cast —
-/// and the direct pays `:5883`/`:56873`).
+/// `:51290-51296` EVERY animation tick of a mana item — not once per cast —
+/// and the direct pays `:57627`).
 pub fn apply_mana_regen_delay(state: &mut RegenState, max_mana: i32, mana: i32, buff: bool) {
     state.mana_regen_delay =
         (((1.0f32 - mana as f32 / max_mana as f32) * 60.0 * 4.0 + 45.0) * 0.7) as i32 as f32;
@@ -630,7 +639,7 @@ pub fn apply_mana_regen_delay(state: &mut RegenState, max_mana: i32, mana: i32, 
         state.mana_regen_delay = 20.0;
     }
     if MANA_V2 {
-        // `:19403-19415`: cap at 4, then a bar with ANY mana left pins the
+        // `:19511-19523`: cap at 4, then a bar with ANY mana left pins the
         // delay to 4 (the emptier-bar curve above only survives at mana 0).
         let num = 4.0;
         let num2 = 4.0;
@@ -643,14 +652,14 @@ pub fn apply_mana_regen_delay(state: &mut RegenState, max_mana: i32, mana: i32, 
     }
 }
 
-/// `Player.CheckMana` (`Player.cs:52576-52617`) — the weapon/channel pay.
-/// `slow_magic_use` is the Player field the entry clears (`:52578`) and the
-/// ManaV2 empty arm arms (`DoRunOutOfManaEffect` `:52619-52622`). Under the
+/// `Player.CheckMana` (`Player.cs:53237-53278`) — the weapon/channel pay.
+/// `slow_magic_use` is the Player field the entry clears (`:53239`) and the
+/// ManaV2 empty arm arms (`DoRunOutOfManaEffect` `:53280-53283`). Under the
 /// shipped ManaV2 the check NEVER refuses: enough mana pays
-/// `(int)(amount * mana_cost)` (`:52579-52586`); not enough drains the bar to
-/// 0 and arms the 2.5× slow cast (`:52610-52614` — the manaFlower lane
-/// `:52588-52608` lands the same V2 arm after its QuickMana, which the port
-/// has no potion seam for yet). The V1 refusal lanes (`:52608`, `:52616`)
+/// `(int)(amount * mana_cost)` (`:53240-53248`); not enough drains the bar to
+/// 0 and arms the 2.5× slow cast (`:53271-53276` — the manaFlower lane
+/// `:53249-53270` lands the same V2 arm after its QuickMana, which the port
+/// has no potion seam for yet). The V1 refusal lanes (`:53269`, `:53277`)
 /// are unreachable while [`MANA_V2`] stands.
 pub fn check_mana(
     mana: &mut i32,
@@ -659,16 +668,16 @@ pub fn check_mana(
     mana_cost: f32,
     pay: bool,
 ) -> bool {
-    *slow_magic_use = false; // `:52578`
-    let num = (amount as f32 * mana_cost) as i32; // `:52579`
+    *slow_magic_use = false; // `:53239`
+    let num = (amount as f32 * mana_cost) as i32; // `:53240`
     if *mana >= num {
         if pay {
-            *mana -= num; // `:52584`
+            *mana -= num; // `:53245`
         }
         return true;
     }
     if MANA_V2 {
-        // `:52610-52614` (and the flower lane's twin `:52602-52606`):
+        // `:53271-53276` (and the flower lane's twin `:53263-53268`):
         // `statMana = 0; DoRunOutOfManaEffect(); return true`.
         *mana = 0;
         *slow_magic_use = true;
@@ -677,67 +686,67 @@ pub fn check_mana(
     false
 }
 
-/// `Player.ApplyNebulaBuffMana` (`Player.cs:19565-19585`): the Nebula Mana
-/// booster's direct grant — `UpdateManaRegen` calls it FIRST (`:19421`),
+/// `Player.ApplyNebulaBuffMana` (`Player.cs:19677-19697`): the Nebula Mana
+/// booster's direct grant — `UpdateManaRegen` calls it FIRST (`:19529`),
 /// before the delay countdown and the regen line. The counter accrues the
 /// tier per tick and yields ONE mana point per 6 (a single `if`, not a loop —
 /// tier 3 still grants at most +1/tick), clamped at the max with `>=`
-/// (`:19575`). Tier 0 zeroes the counter (`:19583`).
+/// (`:19687`). Tier 0 zeroes the counter (`:19695`).
 fn apply_nebula_buff_mana(state: &mut RegenState, level: i32, mana: &mut i32, max_mana: i32) {
     if level > 0 {
-        state.nebula_mana_counter += level; // `:19570`
+        state.nebula_mana_counter += level; // `:19682`
         if state.nebula_mana_counter >= 6 {
-            state.nebula_mana_counter -= 6; // `:19573`
-            *mana += 1; // `:19574`
+            state.nebula_mana_counter -= 6; // `:19685`
+            *mana += 1; // `:19686`
             if *mana >= max_mana {
-                *mana = max_mana; // `:19575-19578`
+                *mana = max_mana; // `:19687-19690`
             }
         }
     } else {
-        state.nebula_mana_counter = 0; // `:19583`
+        state.nebula_mana_counter = 0; // `:19695`
     }
 }
 
-/// `Player.UpdateManaRegen` (`Player.cs:19418-19563`). Returns true when this
+/// `Player.UpdateManaRegen` (`Player.cs:19526-19675`). Returns true when this
 /// tick refilled the last missing mana point (the full-bar sound + dust in the
 /// C# — W4-d79 wired the cue + burst through the `pending_mana_full` lane).
-/// `manaRegenDelayBonus` has no grant source in the source (`:18656` is
+/// `manaRegenDelayBonus` has no grant source in the source (`:18757` is
 /// its only write, 0f) — folded out (noted in ANALYSIS). The
-/// `DebugOptions.DrawManaEstimates` block (`:19486-19531`, flag TRUE at
-/// `DebugOptions.cs:84`) computes a sustain estimate whose only use is a
+/// `DebugOptions.DrawManaEstimates` block (`:19594-19643`, flag TRUE at
+/// `Testing/DebugOptions.cs:24`) computes a sustain estimate whose only use is a
 /// discarded `f.ToString("F2")` — zero state writes, folded out (ANALYSIS,
 /// W4-d117). The Arcane Crystal's two rows ride
 /// `RegenInputs::used_arcane_crystal` (W4-a6). `flags.item_in_use` is the
-/// C# `flag` (`:19420`) feeding the ManaV2 animation gate. The caller
-/// applies the `Player.Update` tail clamps (`:25996-26003`: negative
+/// C# `flag` (`:19528`) feeding the ManaV2 animation gate. The caller
+/// applies the `Player.Update` tail clamps (`:26180-26187`: negative
 /// count → 0, over-max mana → max) after this call.
 /// C# — M6-AUDIO polish). `manaRegenDelayBonus` has no grant source in the
-/// source (`:18656` is its only write) — folded out (noted in ANALYSIS); the
+/// source (`:18757` is its only write) — folded out (noted in ANALYSIS); the
 /// arcane crystal now rides `in_.arcane_crystal` (W4-g90 lane 7).
 /// `flags.item_in_use` is the C# `flag`
-/// (`:19420`) feeding the ManaV2 animation gate.
+/// (`:19528`) feeding the ManaV2 animation gate.
 pub fn update_mana_regen(
     state: &mut RegenState,
     in_: &RegenInputs,
     mana: &mut i32,
     flags: ManaRegenFlags,
 ) -> bool {
-    apply_nebula_buff_mana(state, in_.nebula_level_mana, mana, in_.max_mana); // `:19421`
+    apply_nebula_buff_mana(state, in_.nebula_level_mana, mana, in_.max_mana); // `:19529`
     if state.mana_regen_delay > 0.0 {
         state.mana_regen_delay -= 1.0;
-        // `:19425`: `-= manaRegenDelayBonus` — always 0 (no grant source).
+        // `:19533`: `-= manaRegenDelayBonus` — always 0 (no grant source).
         if in_.standing_still || in_.grappling || in_.mana_regen_buff {
             state.mana_regen_delay -= 1.0;
         }
-        // `:19430-19433` — the Arcane Crystal's permanent −0.05 per delay
+        // `:19538-19541` — the Arcane Crystal's permanent −0.05 per delay
         // tick (inside the `> 0` guard, after the still/grapple extra;
         // W4-g90 lane 7 keeps the `arcane_crystal` alias live via the OR).
         if in_.used_arcane_crystal || in_.arcane_crystal {
             state.mana_regen_delay -= 0.05;
         }
     }
-    // `:19435-19441`: the ManaV2 sub-4 window counts as expired (flag3) and
-    // scales the regen line by 0.05 below (`:19470-19475`).
+    // `:19545-19549`: the ManaV2 sub-4 window counts as expired (flag3) and
+    // scales the regen line by 0.05 below (`:19580-19583`).
     let mut flag2 = state.mana_regen_delay <= 0.0;
     let mut flag3 = false;
     if MANA_V2 && !flag2 && state.mana_regen_delay < 4.0 {
@@ -746,13 +755,13 @@ pub fn update_mana_regen(
     }
     let mut refilled = false;
     if flag2 {
-        // `Player.cs:19448`: `statManaMax2 / 3 + manaRegenBonus + 1`.
+        // `Player.cs:19556`: `statManaMax2 / 3 + manaRegenBonus + 1`.
         let num5 = in_.max_mana / 3 + in_.mana_regen_bonus + 1;
         state.mana_regen = num5;
         if in_.standing_still || in_.grappling || in_.mana_regen_buff {
             state.mana_regen += num5;
         }
-        // `:19453-19456` — the Arcane Crystal's `statManaMax2 / 50` extra
+        // `:19561-19564` — the Arcane Crystal's `statManaMax2 / 50` extra
         // (integer division), after the still/grapple double (W4-g90 lane 7
         // keeps the `arcane_crystal` alias live via the OR).
         if in_.used_arcane_crystal || in_.arcane_crystal {
@@ -762,7 +771,7 @@ pub fn update_mana_regen(
         let num9: f32 = if in_.mana_regen_buff { 1.0 } else { 0.5 };
         let mut num10 = num9 + (1.0 - num9) * num6;
         if MANA_V2 && flag3 {
-            num10 *= 0.05; // `:19470-19475` (num7/num8 are both 1f, `:19458-19468`)
+            num10 *= 0.05; // `:19580-19583` (num7/num8 are both 1f, `:19566-19577`)
         }
         state.mana_regen = (state.mana_regen as f32 * num10) as i32;
         if state.mana_regen < 2 {
@@ -780,12 +789,12 @@ pub fn update_mana_regen(
             flag4 = true;
         }
         if MANA_V2 && flags.item_in_use {
-            // `:19542-19545`: flag4 clears AFTER the grant — the point
+            // `:19654-19657`: flag4 clears AFTER the grant — the point
             // landed above; only the full-bar sound/dust below is gated.
             flag4 = false;
         }
         if *mana >= in_.max_mana {
-            // `:19546-19561`: the bar hit max — the sound + 5× dust-45 block
+            // `:19658-19673`: the bar hit max — the sound + 5× dust-45 block
             // fires only when a point was actually granted THIS chunk, then
             // `statMana = statManaMax2`.
             if flag4 {
@@ -801,10 +810,10 @@ pub fn update_mana_regen(
 mod tests {
     #[test]
     fn the_mana_spend_resets_the_regen_delay() {
-        // `ApplyManaRegenerationDelay` (`Player.cs:19396-19416`) under the
-        // shipped ManaV2 (`DebugOptions.cs:85`): the V2 cap pins EVERY delay
-        // above 4 down to 4 (`:19403-19410`), then mana > 0 pins 4 again
-        // (`:19411-19414`). The long curve (199 at an empty bar) is capped to
+        // `ApplyManaRegenerationDelay` (`Player.cs:19502-19524`) under the
+        // shipped ManaV2 (`Testing/DebugOptions.cs:26`): the V2 cap pins EVERY delay
+        // above 4 down to 4 (`:19511-19518`), then mana > 0 pins 4 again
+        // (`:19519-19522`). The long curve (199 at an empty bar) is capped to
         // 4 — the pre-V2 "emptier bar waits longer" ladder no longer ships.
         let mut st = RegenState::default();
         apply_mana_regen_delay(&mut st, 100, 100, false);
@@ -813,7 +822,7 @@ mod tests {
         let empty = st.mana_regen_delay;
         assert_eq!(full, 4.0, "the full bar pins 4");
         assert_eq!(empty, 4.0, "the V2 cap pins the empty bar's 199 down to 4");
-        // The regen-buff cap (20, `:19399-19402`) runs before the V2 cap —
+        // The regen-buff cap (20, `:19507-19510`) runs before the V2 cap —
         // both leave 4.
         apply_mana_regen_delay(&mut st, 100, 0, true);
         assert!(st.mana_regen_delay <= 20.0);
@@ -944,7 +953,7 @@ mod tests {
                                              // The reset also wiped the ramp — this tick is pure DoT.
         assert_eq!(st.life_regen, -4);
         // A heavy DoT keeps the counter negative and drains through the
-        // generic −120 loop (max 4 hp per examined chunk, `:19360`).
+        // generic −120 loop (max 4 hp per examined chunk, `:19465`).
         let mut st2 = RegenState::default();
         let mut life2 = 100;
         in_.dot_regen = -60;
@@ -981,7 +990,7 @@ mod tests {
     fn mana_delay_ramps_with_missing_mana_and_counts_down() {
         let mut st = RegenState::default();
         apply_mana_regen_delay(&mut st, 200, 200, false); // full
-        // ManaV2 (`Player.cs:19403-19415`): the (0×240+45)×0.7 = 31 curve
+        // ManaV2 (`Player.cs:19511-19523`): the (0×240+45)×0.7 = 31 curve
         // caps at 4 — a bar with mana left always waits exactly 4 ticks.
         assert_eq!(st.mana_regen_delay, 4.0);
         apply_mana_regen_delay(&mut st, 200, 100, false); // half
@@ -1002,8 +1011,8 @@ mod tests {
         assert!(st.mana_regen > 0);
     }
 
-    /// W4-a6 — the Arcane Crystal's two rows (`Player.cs:19430-19433`,
-    /// `:19453-19456`): −0.05 off the delay per delay tick (after the
+    /// W4-a6 — the Arcane Crystal's two rows (`Player.cs:19538-19541`,
+    /// `:19561-19564`): −0.05 off the delay per delay tick (after the
     /// still/grapple extra) and `statManaMax2 / 50` extra regen inside the
     /// expired-delay window.
     #[test]
@@ -1025,8 +1034,8 @@ mod tests {
     }
 
     /// W4-a6 reconcile — the Aegis Crystal's +0.2 rides its OWN input slot
-    /// (`Player.cs:19113-19116`), added BETWEEN the base +1 (`:19112`) and
-    /// the crimson +1 folded into `extra_time` (`:19117-19120`) — the C#'s
+    /// (`Player.cs:19214-19217`), added BETWEEN the base +1 (`:19213`) and
+    /// the crimson +1 folded into `extra_time` (`:19218-19221`) — the C#'s
     /// f32 accumulation order (the g90 lane-7 shape, research/138 §2).
     #[test]
     fn the_aegis_crystal_adds_between_the_base_and_the_crimson() {
@@ -1037,7 +1046,7 @@ mod tests {
         let _ = update_life_regen(&mut st, &in_, &mut life);
         assert!(
             (st.life_regen_time - 1.2).abs() < 1e-5,
-            "base +1 then crystal +0.2 (`:19112-19116`)"
+            "base +1 then crystal +0.2 (`:19213-19217`)"
         );
         // With the crimson row: +1 base, +0.2 crystal, +1 crimson = 2.2 —
         // the crystal's add lands BEFORE the extra_time fold, verbatim.
@@ -1046,12 +1055,12 @@ mod tests {
         assert!((st.life_regen_time - 3.4).abs() < 1e-5, "1.2 + 1.0 + 1.2");
     }
 
-    /// a08-r01-1 — the Honey buff's `lifeRegenTime += 2f` (`Player.cs:19237`)
-    /// lands AFTER the Shiny Stone `flag` block's snap/+4 (`:19226-19234`), not
-    /// with the crimson `+1` fold (`:19218-19221`) the caller packs it into
-    /// (`player.rs`'s `extra_time` row adds `+ if self.holding(48) { 2.0 }`).
-    /// Ramp 1796 + crimson 1 = 1797 → snap 1800 → +4 = 1804 → honey's +2 = 1806;
-    /// folding honey early instead gives 1804.
+    /// a08-r01-1 / c2054 — the Honey buff's `lifeRegenTime += 2f`
+    /// (`Player.cs:19237`) lands AFTER the Shiny Stone `flag` block's snap/+4
+    /// (`:19226-19234`), not with the crimson `+1` fold (`:19218-19221`) the
+    /// caller packs it into (`player.rs`'s `extra_time` row adds
+    /// `+ if self.holding(48) { 2.0 }`). Ramp 1796 + base 1 + crimson 1 = 1798
+    /// → snap 1800 → +4 = 1804 → honey's +2 = 1806.
     #[test]
     fn honey_timer_add_lands_after_the_shiny_stone_block() {
         let mut st = RegenState::default();
@@ -1063,6 +1072,29 @@ mod tests {
         in_.extra_time = 3.0; // crimson +1 and honey +2, the caller's fold
         let _ = update_life_regen(&mut st, &in_, &mut life);
         assert_eq!(st.life_regen_time, 1806.0, "snap, +4, then honey's +2");
+    }
+
+    /// c2054 — the honey timer add must not ride the crimson `+1` fold: the
+    /// old `(t + 1 + 3) - 2` add-then-subtract round trip loses an ulp at a
+    /// binade boundary (`Player.cs:19218-19221` crimson `lifeRegenTime++` and
+    /// `:19237` honey `lifeRegenTime += 2f` are separate statements). At
+    /// 16_777_215.0 the base `++` hits 16_777_216.0 (ulp 2): the old stream
+    /// gave 16_777_224.0, the C# order gives 16_777_222.0.
+    #[test]
+    fn c2054_honey_timer_add_matches_the_csharp_f32_stream_at_the_binade() {
+        let mut st = RegenState::default();
+        st.life_regen_time = 16_777_215.0;
+        let mut life = 100;
+        let mut in_ = inputs(400, 200);
+        in_.shiny_stone_still = true; // the +4 block, no snap at 16.7M
+        in_.honey = true;
+        in_.extra_time = 3.0; // crimson +1 + honey +2 fold
+        let _ = update_life_regen(&mut st, &in_, &mut life);
+        assert_eq!(
+            st.life_regen_time, 16_777_222.0,
+            "base +1 → 16_777_216, crimson +1 → 16_777_216, flag +4 → \
+             16_777_220, honey +2 → 16_777_222 (`:19213-19239`)"
+        );
     }
 
     /// a08-r01-4 — the starving lane: the setup (`Player.cs:19240-19261`)
@@ -1092,7 +1124,7 @@ mod tests {
             st.life_regen_time, 0.0,
             "the setup wipes the ramp after the base +1 (`:19240-19261`)"
         );
-        // `(ZoneDesert || ZoneSnow)` doubles the damage (`:19447`).
+        // `(ZoneDesert || ZoneSnow)` doubles the damage (`:19450`).
         let mut st = RegenState {
             life_regen_count: -600,
             ..Default::default()
@@ -1171,24 +1203,24 @@ mod tests {
 
     #[test]
     fn s1_p_i19_check_mana_pays_the_scaled_cost_and_never_refuses() {
-        // `Player.CheckMana` (`Player.cs:52576-52617`) under ManaV2
-        // (`DebugOptions.cs:85`): enough mana pays `(int)(amount*manaCost)`;
-        // the entry clears slowMagicUse (`:52578`).
+        // `Player.CheckMana` (`Player.cs:53237-53278`) under ManaV2
+        // (`Testing/DebugOptions.cs:26`): enough mana pays `(int)(amount*manaCost)`;
+        // the entry clears slowMagicUse (`:53239`).
         let mut mana = 20;
         let mut slow = true;
         assert!(check_mana(&mut mana, &mut slow, 9, 0.74, true));
         assert_eq!(mana, 20 - 6); // (int)(9 × 0.74) = 6
         assert!(!slow, "the entry clears the flag");
-        // pay: false checks without spending (`:52582-52586`).
+        // pay: false checks without spending (`:53243-53247`).
         assert!(check_mana(&mut mana, &mut slow, 9, 1.0, false));
         assert_eq!(mana, 14);
         // Not enough: the ManaV2 arm drains to 0, arms the slow cast and
-        // STILL returns true (`:52610-52614`) — the weapon fires.
+        // STILL returns true (`:53271-53276`) — the weapon fires.
         let mut mana = 3;
         assert!(check_mana(&mut mana, &mut slow, 9, 1.0, true));
         assert_eq!(mana, 0);
-        assert!(slow, "DoRunOutOfManaEffect arms slowMagicUse (:52621)");
-        // Exactly enough pays to zero WITHOUT the slow flag (`:52580`).
+        assert!(slow, "DoRunOutOfManaEffect arms slowMagicUse (:53282)");
+        // Exactly enough pays to zero WITHOUT the slow flag (`:53241`).
         let mut mana = 9;
         let mut slow = true;
         assert!(check_mana(&mut mana, &mut slow, 9, 1.0, true));
@@ -1198,7 +1230,7 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_mana_v2_delay_caps_at_four_and_pins_while_mana_remains() {
-        // `ApplyManaRegenerationDelay` (`Player.cs:19403-19415`): the V2 cap
+        // `ApplyManaRegenerationDelay` (`Player.cs:19511-19523`): the V2 cap
         // pins EVERY delay above 4 down to 4, then mana > 0 pins 4 again.
         // The empty bar's long curve (199) is capped to 4 — it does NOT
         // survive the V2 cap (the pre-V2 ladder no longer ships).
@@ -1207,7 +1239,7 @@ mod tests {
         assert_eq!(st.mana_regen_delay, 4.0);
         apply_mana_regen_delay(&mut st, 200, 0, false);
         assert_eq!(st.mana_regen_delay, 4.0); // (1×240+45)×0.7 = 199 → V2 cap 4
-        // The regen buff's 20 cap (`:19399-19402`) runs BEFORE the V2 cap —
+        // The regen buff's 20 cap (`:19507-19510`) runs BEFORE the V2 cap —
         // both leave 4.
         apply_mana_regen_delay(&mut st, 200, 1, true);
         assert_eq!(st.mana_regen_delay, 4.0);
@@ -1215,9 +1247,9 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_sub_four_window_regens_at_five_percent() {
-        // `UpdateManaRegen` (`Player.cs:19437-19441`, `:19470-19475`): a
+        // `UpdateManaRegen` (`Player.cs:19545-19549`, `:19580-19583`): a
         // delay in (0, 4) counts as expired with flag3, scaling num10 by
-        // 0.05 — the floor of 2 (`:19477-19480`) still applies.
+        // 0.05 — the floor of 2 (`:19585-19588`) still applies.
         let mut st = RegenState {
             mana_regen_delay: 3.0,
             ..Default::default()
@@ -1230,7 +1262,7 @@ mod tests {
         assert_eq!(st.mana_regen_delay, 2.0);
         assert_eq!(st.mana_regen, 2);
         // At delay 5 the tick decrements to 4 and the window stays CLOSED
-        // (`< 4f` is strict, evaluated AFTER the decrement `:19422-19435`):
+        // (`< 4f` is strict, evaluated AFTER the decrement `:19530-19549`):
         // the regen line stays 0 this tick.
         let mut st = RegenState {
             mana_regen_delay: 5.0,
@@ -1243,10 +1275,10 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_animation_gate_suppresses_only_the_full_bar_trigger() {
-        // `UpdateManaRegen` (`Player.cs:19537-19545`): the chunk's +1 lands
+        // `UpdateManaRegen` (`Player.cs:19645-19657`): the chunk's +1 lands
         // BEFORE `flag4 = false` — while `itemAnimation > 0 || reuseDelay > 0`
         // the bar still fills, only the full-bar sound/dust trigger
-        // (`:19550-19560`, gated on flag4) stays quiet.
+        // (`:19662-19672`, gated on flag4) stays quiet.
         let mut st = RegenState {
             mana_regen_count: 119,
             mana_regen_delay: 0.0,
@@ -1263,7 +1295,7 @@ mod tests {
         assert!(!refilled, "the full-bar trigger is gated by flag4");
         assert_eq!(st.mana_regen_count, 12);
         // The gate down with a missing point: the same chunk shape grants
-        // AND fires the trigger (`:19550-19561`).
+        // AND fires the trigger (`:19662-19673`).
         let mut st = RegenState {
             mana_regen_count: 119,
             mana_regen_delay: 0.0,
@@ -1277,7 +1309,7 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_full_bar_trigger_only_fires_on_a_granted_point() {
-        // `Player.cs:19546-19561`: at max mana with no point granted
+        // `Player.cs:19658-19673`: at max mana with no point granted
         // (flag4 false) the clamp runs but the trigger stays quiet — a
         // full bar idling never re-fires the sound every chunk.
         let mut st = RegenState {
@@ -1293,16 +1325,16 @@ mod tests {
     }
 
     /// W4-f49 lane 12 census — the Mana Regeneration Potion (item 293,
-    /// buffType 6 / buffTime 28800, `Item.cs:4872-4885`) ladder, end to end
-    /// on the engine. Buff 6 (`:9964-9967` → `RegenInputs::mana_regen_buff`)
+    /// buffType 6 / buffTime 28800, `Item.cs:4293-4304`) ladder, end to end
+    /// on the engine. Buff 6 (`:10039-10042` → `RegenInputs::mana_regen_buff`)
     /// acts at FOUR sites, all pinned here against the no-buff twin at the
     /// same bar fraction (moving, so `standing_still`/`grappling` cannot
     /// masquerade as the buff):
-    /// 1. the delay cap 20 (`:19399-19402`, pre-V2 — under the shipped V2
+    /// 1. the delay cap 20 (`:19507-19510`, pre-V2 — under the shipped V2
     ///    cap both land at 4, the i19 witness pins that);
-    /// 2. the extra delay decrement (`:19426-19429`);
-    /// 3. the regen-line doubling (`:19449-19452`);
-    /// 4. `num9 = 1` (`:19462-19465`) — the mana-fraction scaler pins at
+    /// 2. the extra delay decrement (`:19534-19537`);
+    /// 3. the regen-line doubling (`:19557-19560`);
+    /// 4. `num9 = 1` (`:19569-19573`) — the mana-fraction scaler pins at
     ///    1.0 instead of ramping 0.5→1.0 with the bar.
     /// There is NO per-tier ladder: buff 6 is a single boolean, one slot.
     /// WRITTEN NOT RUN (code-only).
@@ -1343,7 +1375,7 @@ mod tests {
         assert_eq!(off.mana_regen, 33, "0.5 at the empty bar");
         assert_eq!(on.mana_regen, 134, "num9 = 1 ignores the fraction");
         // The buff does NOT stack per slot: `manaRegenBuff` is a bool assign
-        // (`:9966`), two 6-slots leave the same ladder (the scan witness in
+        // (`:10041`), two 6-slots leave the same ladder (the scan witness in
         // player.rs pins the flag; here the engine takes one bool).
     }
 
@@ -1351,9 +1383,9 @@ mod tests {
 
     #[test]
     fn w4_d117_nebula_counter_grants_one_mana_per_six_and_zeroes_at_tier_zero() {
-        // `ApplyNebulaBuffMana` (`Player.cs:19565-19585`): tier accrual, the
+        // `ApplyNebulaBuffMana` (`Player.cs:19677-19697`): tier accrual, the
         // single-if ≥6 grant (at most +1/tick even at tier 3), the ≥max clamp
-        // (`:19575`) and the tier-0 counter wipe (`:19583`).
+        // (`:19687`) and the tier-0 counter wipe (`:19695`).
         let mut st = RegenState::default();
         let mut mana = 10;
         let mut in_ = inputs(400, 200);
@@ -1365,7 +1397,7 @@ mod tests {
         assert_eq!(st.nebula_mana_counter, 5);
         assert_eq!(mana, 10); // 5 < 6 — nothing yet
         update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
-        assert_eq!(mana, 11); // counter 6 → −6 → +1 (`:19571-19574`)
+        assert_eq!(mana, 11); // counter 6 → −6 → +1 (`:19683-19686`)
         assert_eq!(st.nebula_mana_counter, 0);
         // Tier 3: counter 0→3→6 grants at tick 2, then 3→6 grants again at
         // tick 4 — ONE point per crossing, never a loop of multiple grants.
@@ -1385,7 +1417,7 @@ mod tests {
         }
         assert_eq!(gains, 2);
         assert_eq!(st.nebula_mana_counter, 0); // 3×4 = 12 = two clean chunks
-        // The ≥max clamp fires on the grant tick (`:19575-19578`).
+        // The ≥max clamp fires on the grant tick (`:19687-19690`).
         let mut st = RegenState {
             nebula_mana_counter: 5,
             ..Default::default()
@@ -1395,7 +1427,7 @@ mod tests {
         update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
         assert_eq!(mana, 200); // +1 → 201 → clamped back to max
         assert_eq!(st.nebula_mana_counter, 0);
-        // Tier 0 zeroes a partial counter (`:19583`) — NOT ResetEffects.
+        // Tier 0 zeroes a partial counter (`:19695`) — NOT ResetEffects.
         in_.nebula_level_mana = 0;
         st.nebula_mana_counter = 4;
         update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
@@ -1404,7 +1436,7 @@ mod tests {
 
     #[test]
     fn w4_d117_nebula_runs_before_the_delay_countdown() {
-        // `Player.cs:19421`: the FIRST statement of UpdateManaRegen — a
+        // `Player.cs:19529`: the FIRST statement of UpdateManaRegen — a
         // primed counter grants even while the delay still blocks the line.
         let mut st = RegenState {
             nebula_mana_counter: 5,
@@ -1418,13 +1450,13 @@ mod tests {
         assert_eq!(mana, 11); // the nebula point landed
         assert_eq!(st.mana_regen_delay, 3.0); // countdown ran after
         // The sub-4 window opened this same tick (flag3) — the line runs at
-        // ×0.05 with the floor of 2 (`:19437-19441`, `:19477-19480`).
+        // ×0.05 with the floor of 2 (`:19545-19549`, `:19585-19588`).
         assert_eq!(st.mana_regen, 2);
     }
 
     #[test]
     fn w4_d117_arcane_crystal_shaves_the_delay_by_five_hundredths() {
-        // `Player.cs:19430-19433`: −0.05 per tick, stacked on the base −1 and
+        // `Player.cs:19538-19541`: −0.05 per tick, stacked on the base −1 and
         // the still/grapple/buff −1, ONLY while the delay is positive.
         let mut st = RegenState {
             mana_regen_delay: 4.0,
@@ -1448,7 +1480,7 @@ mod tests {
         in_.used_arcane_crystal = false;
         update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
         assert_eq!(st.mana_regen_delay, 2.0);
-        // An expired delay is not decremented at all (`:19422`).
+        // An expired delay is not decremented at all (`:19530`).
         let mut st = RegenState::default();
         in_.used_arcane_crystal = true;
         update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
@@ -1457,7 +1489,7 @@ mod tests {
 
     #[test]
     fn w4_d117_arcane_crystal_adds_max_over_fifty_to_the_regen_line() {
-        // `Player.cs:19453-19456`: +statManaMax2/50 AFTER the still doubling
+        // `Player.cs:19561-19564`: +statManaMax2/50 AFTER the still doubling
         // and BEFORE the bar-fraction scale.
         let tick = |crystal: bool, still: bool| -> i32 {
             let mut st = RegenState::default();
@@ -1480,7 +1512,7 @@ mod tests {
 
     #[test]
     fn w4_d117_expert_halving_uses_the_world_difficulty() {
-        // `Player.cs:19254`: `Main.expertMode && !wellFed` — the WORLD flag,
+        // `Player.cs:19358`: `Main.expertMode && !wellFed` — the WORLD flag,
         // not a player buff. The caller wires `buffs.expert_mode` into the
         // input; without it the expert world never halves the ramp.
         let ramp = |expert: bool, fed: bool| -> i32 {
@@ -1502,7 +1534,7 @@ mod tests {
 
     #[test]
     fn fast_lane_takes_exactly_five_per_600_chunk_and_returns_early() {
-        // DW-1.1 — Player.cs:19313-19334: `while count <= -600` chunks of
+        // DW-1.1 — Player.cs:19419-19442: `while count <= -600` chunks of
         // HurtLifeRegen(5), then `return` keeps the generic −120 lane out of
         // the tick.
         let mut in_ = inputs(400, 20);
@@ -1545,7 +1577,7 @@ mod tests {
 
     #[test]
     fn generic_lane_chunks_are_at_most_four_per_120() {
-        // DW-1.2 — Player.cs:19357-19363: num11 = Min(count/−120, 4) hp per
+        // DW-1.2 — Player.cs:19463-19465: num11 = Min(count/−120, 4) hp per
         // chunk; the counter absorbs 120*num11 before the next chunk.
         let chunk = |start: i32, life: i32| -> (i32, i32, Option<DotDeath>) {
             let mut st = RegenState {
@@ -1567,7 +1599,7 @@ mod tests {
 
     #[test]
     fn generic_lane_death_reasons_follow_the_lane_split() {
-        // DW-1.2 — Player.cs:19319-19331 (fast: 7/12/8) and :19361-19384
+        // DW-1.2 — Player.cs:19425-19439 (fast: 7/12/8) and :19468-19490
         // (generic: 22/9/10/23/8): the engine returns the caller-precomputed
         // reason of the killing lane — one unit per number. The priority
         // *selection* itself is Phase 2's derivation.
@@ -1602,7 +1634,7 @@ mod tests {
 
     #[test]
     fn counter_minus_2000_yields_several_chunks_and_one_reason() {
-        // DW-1.4 (dirty) — Player.cs:19315/19357: a deeply negative counter
+        // DW-1.4 (dirty) — Player.cs:19421/19463: a deeply negative counter
         // chunks repeatedly in one tick; at most one death reason comes out.
         // Generic: −2000 on the counter → four capped 4-hp chunks.
         let mut st = RegenState::default();
@@ -1626,9 +1658,13 @@ mod tests {
     }
 
     #[test]
-    fn drain_stops_when_hp_already_gone() {
-        // Plan edge — hp already 0: the drain stops before the loop and no
-        // death reason is manufactured for an already-dead player.
+    fn dot_drain_still_runs_when_hp_already_gone() {
+        // c2056 — C# `:19419-19442`: the fast lane has NO `statLife <= 0`
+        // guard before `while (lifeRegenCount <= -600)`; an already-dead player
+        // still drains (`lifeRegenCount += 600; HurtLifeRegen(5);` and the
+        // `statLife <= 0` arm fires `KillMe`, `:19425-19439`). The port keeps
+        // its documented one-death-per-tick deviation, so −2000 crosses the
+        // first chunk to −1400 and returns the fast-lane reason.
         let mut st = RegenState {
             life_regen_count: -2000,
             ..Default::default()
@@ -1637,9 +1673,20 @@ mod tests {
         let mut in_ = inputs(400, 20);
         in_.dot_fast_lane = true;
         let death = update_life_regen(&mut st, &in_, &mut hp);
-        assert_eq!(death, None);
-        assert_eq!(hp, 0);
-        assert_eq!(st.life_regen_count, -2000); // untouched
+        assert_eq!(death, Some(DotDeath::Burned)); // `ByOther(8)` `:19437`
+        assert_eq!(hp, 0); // HurtLifeRegen(5) then the clamp (`:19424-19425`)
+        assert_eq!(st.life_regen_count, -1400); // −2000 + 600
+        // The generic lane has no early exit either (`:19463-19491`): −120 at
+        // hp 0 drains the chunk and returns the generic reason.
+        let mut st2 = RegenState {
+            life_regen_count: -120,
+            ..Default::default()
+        };
+        let mut hp2 = 0;
+        let death2 = update_life_regen(&mut st2, &inputs(400, 20), &mut hp2);
+        assert_eq!(death2, Some(DotDeath::Burned));
+        assert_eq!(hp2, 0);
+        assert_eq!(st2.life_regen_count, 0);
     }
 
     #[test]
@@ -1670,8 +1717,8 @@ mod tests {
     }
 
     /// W4-g89i — the Aegis Crystal's permanent +0.2 lifeRegenTime
-    /// (`Player.cs:19113-19116`), added BETWEEN the base +1 (`:19112`) and
-    /// the crimson +1 folded into `extra_time` (`:19117-19120`) — the C#'s
+    /// (`Player.cs:19214-19217`), added BETWEEN the base +1 (`:19213`) and
+    /// the crimson +1 folded into `extra_time` (`:19218-19221`) — the C#'s
     /// f32 accumulation order (the g90 lane-7 shape, research/138 §3.3;
     /// the a6 reconcile adopted it over the pre-summed `extra_time` fold).
     #[test]
@@ -1683,7 +1730,7 @@ mod tests {
         let _ = update_life_regen(&mut st, &in_, &mut life);
         assert!(
             (st.life_regen_time - 1.2).abs() < 1e-5,
-            "base +1 then crystal +0.2 (`:19112-19116`)"
+            "base +1 then crystal +0.2 (`:19213-19217`)"
         );
         // With the crimson row: +1 base, +0.2 crystal, +1 crimson = 2.2 —
         // the crystal's add lands BEFORE the extra_time fold, verbatim.
@@ -1706,9 +1753,9 @@ mod tests {
     #[test]
     fn a08_r01_dot_held_clamps_when_the_folded_net_is_zero() {
         // `:19050-19058` — the clamp is per buff, not on the folded net:
-        // Poisoned's −4 plus Honey's +4 mitigation (`:19096-19103`) nets 0 in
+        // Poisoned's −4 plus Honey's +4 mitigation (`:19197-19204`) nets 0 in
         // `dot_regen`, and vanilla still zeroes a positive regen. Bleeding sets
-        // `dot_resets_time` too (`player.rs:17708-17710`), so that flag cannot
+        // `dot_resets_time` too (`player.rs::derive_dot_inputs`), so that flag cannot
         // be the gate — the caller's `dot_held` is.
         let tick = |held: bool| -> i32 {
             let mut st = RegenState {
