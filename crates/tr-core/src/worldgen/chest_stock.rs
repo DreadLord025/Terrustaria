@@ -44,13 +44,15 @@ pub struct ChestCtx {
     /// 187 and the faithful `Pyramid` chamber's sandstone-brick wall 34,
     /// W4-c33; the C#'s own `flag11` is the 848/857/934 main-item test
     /// `:36172-36175`, which the pre-set main carries). Note wall 187 also
-    /// reads as `desert` — the C#'s `IsUndergroundDesert` (`:35774`) accepts
-    /// 187 or 216, so both probes fire on the sandstone shell exactly as the
-    /// two C# arms can.
+    /// reads as `desert` — the C#'s `IsUndergroundDesert` (`:36171-36197`)
+    /// accepts 187 or 216, so both probes fire on the sandstone shell exactly
+    /// as the two C# arms can.
     pub pyramid: bool,
     /// `flag3`'s underground-desert half — the C#'s `IsUndergroundDesert`
-    /// probe (`WorldGen.cs:35774`) reads wall **187 or 216** (the hardened
-    /// sand and the sandstone shells), not 216 alone.
+    /// probe (`WorldGen.cs:36171-36197`): `y >= worldSurface`, `x` inside the
+    /// 15 %..85 % band, `!(remix && y > rockLayer)`, then wall **187 or 216**
+    /// (the hardened sand and the sandstone shells) in the ±15 window, not
+    /// 216 alone.
     pub desert: bool,
     /// `GenVars.desertHiveHigh`/`desertHiveLow` (`WorldGen.cs:11147-11148`,
     /// narrowed by `UpdateDesertHiveBounds` `:10991-10997`) — the `flag20`
@@ -159,6 +161,30 @@ pub fn band_for_remix(
     }
 }
 
+/// `WorldGen.IsUndergroundDesert` (`WorldGen.cs:36171-36197`): the surface /
+/// 15-85 % x-band / remix rock-layer gates, then the ±15 wall-187/216 probe.
+/// The port's `desert` probe used to be the ±2 `wall_near` read with no
+/// gates (c3234 / a19-019).
+fn is_underground_desert(world: &World, x: i32, y: i32) -> bool {
+    if (y as f64) < world.world_surface {
+        return false;
+    }
+    if (x as f64) < world.width as f64 * 0.15 || (x as f64) > world.width as f64 * 0.85 {
+        return false;
+    }
+    if world.seeds.contains(crate::seeds::SeedFlags::REMIX) && (y as f64) > world.rock_layer {
+        return false;
+    }
+    for i in x - 15..=x + 15 {
+        for j in y - 15..=y + 15 {
+            if world.tile(i, j).is_some_and(|t| t.wall == 187 || t.wall == 216) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The family flags at the anchor's FLOOR cell `(x, y)` (the C#'s
 /// `(i, num7)` probes) — the port of `AddBuriedChest`'s world-state checks.
 /// `y` is the floor row (`num7`), not the chest's top-left (which is
@@ -190,8 +216,9 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
             .tile(x - 1, y - 1)
             .is_some_and(|t| t.wall == 244),
         pyramid: wall_near(187) || wall_near(34),
-        // `:35774` (`IsUndergroundDesert`): wall 187 OR 216, not 216 alone.
-        desert: wall_near(187) || wall_near(216),
+        // `:36171-36197` (`IsUndergroundDesert`): wall 187 OR 216 inside the
+        // surface / 15-85 % x-band / remix rock-layer gates, ±15 window.
+        desert: is_underground_desert(world, x, y),
         desert_hive_high: world.desert_hive_high,
         desert_hive_low: world.desert_hive_low,
         mahogany: wall_near(63),
@@ -244,7 +271,12 @@ pub struct ChestSiteEvent {
     /// `chestStyle` — the C#'s per-site argument (the jungle shrines' 10,
     /// the pyramid's 1, the hell houses' 12, the sky houses' 13/2, the
     /// spider caves' 15, the scatter's -1). The stocking's style rows read
-    /// it verbatim.
+    /// it verbatim. NOTE (c3235 / a19-021): the C# stocking block reads the
+    /// RESOLVED `num9` (`:36383-36397` + the errorWorld/dispatch swaps) in
+    /// `:36542-36613`, not this argument; the port still passes the argument
+    /// here — threading the resolved style (the placement core's
+    /// `BuriedChestPlace::style`) needs `buried_chest.rs` and `chest_gen.rs`
+    /// (cross-file, outside F168).
     pub chest_style: i32,
     /// The chest tile kind (21 the wooden chest, 467 the mahogany pair).
     pub chest_tile_type: u16,
@@ -346,6 +378,15 @@ pub type ChestStockHook<'a> =
 /// `AddBuriedChest` world-state probes), hand the event to the hook, and
 /// write the rolled rows into `World.chests`. Without a hook (the tr-core
 /// tests' `generate` path) the chest stays unstocked — no record, no draws.
+///
+/// NOTE (c3236 / a19-022): the C# rolls the family main-item draws
+/// (`SelectRandom` at `:36459`/`:36491`, the getGood `Next(num)` overrides
+/// at `:36460`/`:36500`/`:36526`/`:36537`/`:36545`/`:36561`/`:36570`)
+/// INSIDE the placement loop, BEFORE `PlaceChest` (`:36622`), so a failed
+/// attempt (`num8 < 0`, `:36623`) still consumes them. The port draws them
+/// in the hook, once per successful placement — moving them before
+/// `PlaceChest` needs `buried_chest.rs`'s loop and `chest_gen.rs`'s tables
+/// (cross-file, outside F168).
 ///
 /// The `plain_wood` half of the `flag` (`WorldGen.cs:36435-36438`) is derived
 /// from the ARGUMENTS here; callers that hold the resolved flag
@@ -503,5 +544,64 @@ mod tests {
         assert!(!jungle_family(467, 11, 0), "467/11 rides the unmodelled lane");
         // the pyramid mains (flag11) are not the jungle family.
         assert!(!jungle_family(21, 1, 848));
+    }
+
+    #[test]
+    fn the_desert_probe_is_the_full_underground_desert_scan() {
+        // `WorldGen.cs:36171-36197`: y >= worldSurface, x in the 15..85 %
+        // band, !(remix && y > rockLayer), then the ±15 wall 187/216 probe
+        // (c3234 / a19-019 — the old ±2 `wall_near` read with no gates).
+        let base = || {
+            let mut w = World::new("desert".into(), 200, 400);
+            w.world_surface = 100.0;
+            w.rock_layer = 200.0;
+            w
+        };
+        // Wall 187 at offset (+10, +10): outside the old ±2 window, inside
+        // the C#'s ±15 probe.
+        let mut w = base();
+        let idx = w.index(110, 160);
+        w.tiles[idx].wall = 187;
+        assert!(context_at(&w, 100, 150).desert, "±15 probe reads wall 187");
+        // Wall 216 on the +15 edge reads; offset 16 is outside the probe.
+        let mut w = base();
+        let idx = w.index(115, 165);
+        w.tiles[idx].wall = 216;
+        assert!(context_at(&w, 100, 150).desert, "±15 edge reads wall 216");
+        let mut w = base();
+        let idx = w.index(116, 150);
+        w.tiles[idx].wall = 216;
+        assert!(
+            !context_at(&w, 100, 150).desert,
+            "offset 16 is outside the ±15 probe"
+        );
+        // `:36173` — above worldSurface the probe refuses.
+        let mut w = base();
+        let idx = w.index(100, 50);
+        w.tiles[idx].wall = 187;
+        assert!(!context_at(&w, 100, 50).desert, "y < worldSurface refuses");
+        // `:36177` — x outside the 15..85 % band (30..170 on 200 wide).
+        let mut w = base();
+        let idx = w.index(20, 150);
+        w.tiles[idx].wall = 216;
+        assert!(!context_at(&w, 20, 150).desert, "x < 15 % refuses");
+        let mut w = base();
+        let idx = w.index(180, 150);
+        w.tiles[idx].wall = 216;
+        assert!(!context_at(&w, 180, 150).desert, "x > 85 % refuses");
+        // `:36181` — remix refuses below the rock layer, reads above it.
+        let mut w = base();
+        w.seeds.insert(crate::seeds::SeedFlags::REMIX);
+        let idx = w.index(100, 250);
+        w.tiles[idx].wall = 216;
+        assert!(
+            !context_at(&w, 100, 250).desert,
+            "remix y > rockLayer refuses"
+        );
+        let mut w = base();
+        w.seeds.insert(crate::seeds::SeedFlags::REMIX);
+        let idx = w.index(100, 150);
+        w.tiles[idx].wall = 187;
+        assert!(context_at(&w, 100, 150).desert, "remix y <= rockLayer reads");
     }
 }
