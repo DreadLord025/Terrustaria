@@ -459,13 +459,13 @@ pub const SCUTLIX_LASER: u16 = 606;
 pub const SANTANK_MOUNT_ROCKET: u16 = 930;
 /// `ProjectileID.SaucerScrap` (450) — the shell's missiles.
 pub const SAUCER_SCRAP: u16 = 450;
-/// `ProjectileID.BrainScramblerShot` (436) — the martian ground shooter's
-/// ray (`Projectile.cs:5064-5070`: 10x10, aiStyle 1, hostile,
-/// ignoreWater).
+/// `ProjectileID.BrainScramblerBolt` (436) — the martian ground shooter's
+/// ray (`Projectile.cs:5100-5107`: 10x10, aiStyle 1, hostile,
+/// ignoreWater). c1853.
 pub const SCRAMBLER_SHOT: u16 = 436;
-/// `ProjectileID.MartianRay` (438) — the Scutlix rider's ray
-/// (`Projectile.cs:5081-5089`: 8x8, aiStyle 1, hostile, alpha 255,
-/// extraUpdates 3, ignoreWater).
+/// `ProjectileID.RayGunnerLaser` (438) — the Scutlix rider's ray
+/// (`Projectile.cs:5117-5126`: 8x8, aiStyle 1, hostile, alpha 255,
+/// extraUpdates 3, ignoreWater). c1853.
 pub const MARTIAN_RAY: u16 = 438;
 pub const STARDUST_MARK: u16 = 540;
 pub const NEBULA_EYE: u16 = 574;
@@ -647,12 +647,12 @@ pub const DD2_SPEAR_T3: u16 = 685;
 /// (`Projectile.cs:7263-7272`: 14x14, aiStyle 16, hostile, penetrate -1,
 /// ranged).
 pub const DD2_BOMB: u16 = 681;
-/// `ProjectileID.DD2SummonSkeleton`-family marker (673/674) — the Dark
-/// Mage's summon/heal casts (`Projectile.cs:7208-7220`: 10x10, aiStyle
-/// 133, alpha 255, tileCollide false, timeLeft 900).
+/// `ProjectileID.DD2DarkMageRaise` (673) — the Dark Mage's raise/heal
+/// casts (`Projectile.cs:7250-7262`: 10x10, aiStyle 133, alpha 255,
+/// tileCollide false, timeLeft 900). c1853.
 pub const DARK_MAGE_MARKER: u16 = 673;
 /// `ProjectileID.DD2DarkMageHeal` (674) — the heal cast's ground marker,
-/// the 673 row's twin (`Projectile.cs:7208-7220`); the AI()'s aiStyle-133
+/// the 673 row's twin (`Projectile.cs:7250-7262`); the AI()'s aiStyle-133
 /// block's 40-tick heal scan is `:36465-36497`.
 pub const DARK_MAGE_HEAL: u16 = 674;
 /// `ProjectileID.DD2ElderWins` (672) — the Old One's Army victory crystal's
@@ -4776,11 +4776,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             MECHANIC_WRENCH => {
                 (20.0, 20.0, 109, -1, TIME_LEFT_DEFAULT, 1, true, false, false, RESET_STATE)
             }
-            // W4-d11 — `Projectile.cs:6340-6348` (584, the
-            // NurseSyringeHeal): 10x10, aiStyle 110, scale 0.8,
-            // penetrate 3; the stock tileCollide.
+            // W4-d11 — `Projectile.cs:6380-6388` (584, the
+            // NurseSyringeHeal): 10x10 pre-scale, aiStyle 110, scale 0.8,
+            // penetrate 3; the stock tileCollide. The post-scale tail
+            // (`:10727-10728`) gives `(int)(10 * 0.8) = 8` → 8x8 (c1860).
             NURSE_SYRINGE_HEAL => {
-                (10.0, 10.0, 110, 3, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 0.8))
+                (8.0, 8.0, 110, 3, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 0.8))
             }
             // W4-d11 — `Projectile.cs:6107-6119` (536, the MedusaHeadRay):
             // 10x10, aiStyle 101, penetrate -1, tileCollide false;
@@ -6263,16 +6264,17 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // Flamethrower's Flames (`:1660-1670`: 6x6, aiStyle 193, pen 4,
             // extraUpdates 2, `armorPenetration = 15` dropped; its immunity
             // pair rides the overlay), the Clentaminator's solution spray
-            // (`:2338-2347`: 6x6, aiStyle 31, pen -1, extraUpdates 2,
-            // tileCollide false, `alpha`/`ignoreWater` dropped) and the Acorn
+            // (`:2373-2384`: 6x6, aiStyle 31, alpha 255, pen -1, extraUpdates
+            // 2, tileCollide false; `ignoreWater` stays the documented
+            // M3-ITEM-6 drop) and the Acorn
             // Slingshot's acorn (`:10145-10149`: 20x20, aiStyle 16 — the port's
             // `ai_bomb`, pen -1). Without these rows the wire would drain the
             // ammo and then decline the spawn. (W4-d1 retire: the seven
             // SOLUTION sprays 146-149/1015-1017 are rowed below the 145 —
             // the d18/f25 keep-one, the verbatim alpha-255/ignoreWater
-            // shape; the 145's own dropped pair stays its M3-ITEM-6 note.)
+            // shape; the 145 now carries alpha 255 too (c1863).)
             85 => (6.0, 6.0, 193, 4, TIME_LEFT_DEFAULT, 2, true, false, false, RESET_STATE),
-            145 => (6.0, 6.0, 31, -1, TIME_LEFT_DEFAULT, 2, false, false, false, RESET_STATE),
+            145 => (6.0, 6.0, 31, -1, TIME_LEFT_DEFAULT, 2, false, false, false, (false, -2, false, -1, 255, 1.0)),
             // W4-d18 — the seven solution sprays: `Projectile.cs:2350-2397`
             // (146 Hallowed / 147 Corrupt / 148 Crimson / 149 Mushroom, four
             // byte-identical blocks) and `:9633-9636` → `DefaultToSpray`
@@ -7016,9 +7018,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             CHRISTMAS_HOOK => (18.0, 18.0, 7, -1, HOOK_TIME_LEFT, 0, false, false, false, RESET_STATE),
             // `Projectile.cs:4552-4561` — the Fish Hook (372): 18x18.
             FISH_HOOK => (18.0, 18.0, 7, -1, HOOK_TIME_LEFT, 0, false, false, false, RESET_STATE),
-            // `Projectile.cs:4769-4779` — the Slime Hook (396): 18x18,
-            // `alpha = 100` dropped.
-            SLIME_HOOK => (18.0, 18.0, 7, -1, HOOK_TIME_LEFT, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:4803-4814` — the Slime Hook (396): 18x18,
+            // `aiStyle = 7`, `penetrate = -1`, `tileCollide = false`,
+            // `timeLeft *= 10`, `alpha = 100` (c1865). The arm sets no
+            // local-immunity pair, so `uses_local_immunity` stays false.
+            SLIME_HOOK => (18.0, 18.0, 7, -1, HOOK_TIME_LEFT, 0, false, false, false, (false, -2, false, -1, 100, 1.0)),
             // `Projectile.cs:4836-4845` — the Track Hook (403): 18x18.
             TRACK_HOOK => (18.0, 18.0, 7, -1, HOOK_TIME_LEFT, 0, false, false, false, RESET_STATE),
             // `Projectile.cs:5176-5186` — the Anti Gravity Hook (446): 14x14,
@@ -8351,6 +8355,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // H2-7 — the CrystalLeaf pair set `netImportant = true`
             // (`Projectile.cs:3113`/`:3126`).
             || matches!(kind, 226 | 227)
+            // c1872 — `Projectile.cs:4091-4100`: the Spider (313) sets
+            // `netImportant = true` (`:4093`) and is neither a minion nor a
+            // sentry, so it needs its own clause.
+            || kind == 313
             // S1-E-21h d75 part 6 — the phaseblade rows' `netImportant = true`
             // (`Projectile.cs:10014`/`:10030`/`:10055`, the 19-kind
             // `IsAPhaseblade` set).
@@ -9644,7 +9652,6 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         525 => 5,
         535 => 12,
         1128 => 5,
-        574 => 2,
         601 => 2,
         645 => 7,
         652 => 6,
@@ -9679,7 +9686,9 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // W4-d15 — the T2 ghast's 4-frame sheet (`Main.cs:8473`) — the
         // 5-tick frame machine (`Projectile.cs:70003-70010`) wraps at it.
         MONK_STAFF_T2_GHAST => 4,
-        // W4-d15 — the T3-alt volley shot's 3-frame sheet (`Main.cs:8554`).
+        // W4-d15 — the T3-alt volley shot's 3-frame sheet (`Main.cs:8554`) —
+        // the 3-tick frame machine (`Projectile.cs:54704-54712`) wraps at 3
+        // (`DD2_SkyDragonsFuryShot` shares the 709 sheet; c1877).
         MONK_STAFF_T3_ALT_SHOT => 3,
         // W4-d21 — the aiStyles 201-210 sheets: the Glacier Fang shot's
         // 3-frame charge ladder (`Main.cs:8563`, the AI's ai[0]>=20/40
@@ -9689,11 +9698,6 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         1115 => 3,
         1098 | 1123 => 11,
         1105 => 7,
-        // The Flamelash's 6-frame sheet (`Main.cs:8454`). Its AI's
-        // `frameCounter++`/`frame` writes (`Projectile.cs:43216-43222`) are a
-        // Phase-6 documented skip, so `frame` stays 0 and the slice reads the
-        // top row; the trail Phase 7 draws does not key on it.
-        LEAF => 5,
         // The Typhoon's 3-frame sheet (`Main.cs:8524`) —
         // `localAI[1] / 3 % 3` slices it.
         TYPHOON => 3,
@@ -9808,20 +9812,14 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         FAIRY_QUEEN_PET => 6,
         ICE_QUEEN_PET => 16,
         GLOMMER_PET => 12,
-        // W4-d13 — the aiStyle-124 pets' sheets (`Main.cs:8500` 650 → 4,
-        // `:8670` 882 → 20, `:8676` 888 → 36, `:8683-8684` 895 → 6 /
-        // 896 → 16, `:8686` 898 → 16, `:8697` 957 → 12). The flight/idle
-        // frame machines (`Projectile.cs:35124-35565`) wrap at these; the
-        // 957's ground bounce reads `projFrames * 2` / `* 3`.
+        // W4-d13 — the remaining aiStyle-124 pets' sheets (`Main.cs:8500`
+        // 650 → 4, `:8670` 882 → 20, `:8676` 888 → 36, `:8683-8684`
+        // 896 → 16). The flight/idle frame machines (`Projectile.cs:35124-
+        // 35565`) wrap at these.
         SUSPICIOUS_TENTACLE => 4,
         EOC_PET => 20,
         TWINS_PET => 36,
-        FAIRY_QUEEN_PET => 6,
-        PUMPKING_PET | ICE_QUEEN_PET => 16,
-        GLOMMER_PET => 12,
-        // W4-d16 — the Void Lens' 8-frame sheet (`Main.cs:8504`) —
-        // `AI_154`'s 5-tick cycle wraps at it (`Projectile.cs:52179-52186`).
-        VOID_LENS => 8,
+        PUMPKING_PET => 16,
         // W4-d16 — the kite sheets (`Main.cs:8632-8636`/`:8643`/`:8645-
         // :8647`/`:8655-8656`/`:8658`): the 766-770 five 4-frame kites,
         // the 824/839/840/853 wind-flap fours, the 826 pigron's 3, the
@@ -9875,10 +9873,6 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         MOON_LORD_PET => 8,
         DD2_BETSY_PET => 12,
         PUFFERFISH => 12,
-        // The Rainbow Crystal's 8-frame sheet (`Main.cs:8476`) — `AI_123`'s
-        // 3-tick frame machine (`Projectile.cs:37113-37120`) wraps at it.
-        // The turret 641 has no `projFrames` row (the stock 1).
-        RAINBOW_CRYSTAL => 8,
         // W4-d12 — the Dandelion seed's 4-frame sheet (`Main.cs:8653`) —
         // the aiStyle-112 836 arm's 6-tick machine wraps at 4
         // (`Projectile.cs:34128-34135`). The 590 spore has NO `projFrames`
@@ -9919,10 +9913,6 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // `AI_166_Dove`'s frame machine wraps at 4 (`Projectile.cs:47556`).
         // c39's rows omitted the sheet count (the draw would use 1 frame).
         RELEASE_DOVES | RELEASE_LANTERN => 4,
-        // W4-d19 follow-up — the spore cloud's 5-frame sheet
-        // (`Main.cs:8726`): the aiStyle-92 first-tick roll
-        // (`Projectile.cs:32565`) picks the row.
-        1128 => 5,
         // The 909's 6-frame sheet (`Main.cs:8691`) — the arm's
         // `1 + rand.Next(6)` frame roll (`Projectile.cs:23268-23274`) pins
         // one of its rows.
@@ -10007,11 +9997,9 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // `Projectile.cs:33310-33317`/`:33352`/`:33410-33417`).
         STARDUST_JELLYFISH_SMALL => 4,
         NEBULA_EYE => 2,
-        // W4-d11 — the 575 sphere + the 596 curse flame's 4-frame sheets
-        // (`Main.cs:8550`/`:8491`) — the aiStyle-107 5-tick cycles wrap
-        // at them (`Projectile.cs:33572-33579`/`:33598-33605`).
+        // W4-d11 — the 575 sphere's 4-frame sheet (`Main.cs:8550`) — the
+        // aiStyle-107 5-tick cycle wraps at it (`Projectile.cs:33572-33579`).
         NEBULA_SPHERE => 4,
-        DESERT_DJINN_CURSE => 4,
         // W4-d11 — the 565's 4-frame sheet (`Main.cs:8478`) — the
         // aiStyle-104 7-tick cycle wraps at it (`Projectile.cs:33499-
         // 33508`).
@@ -10020,23 +10008,13 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // first-tick `frame = Next(4)` roll (`Projectile.cs:53553`) picks
         // the row; no frame machine steps it after.
         CHUM_BUCKET => 4,
-        // W4-d17 — the dove/lantern pair's 4-frame sheets (`Main.cs:8657`/
-        // `:8660`) — the aiStyle-166 frame machine (`Projectile.cs:47553-
-        // 47560`) wraps at 3 (the dove 4-tick, the lantern 6-tick stride).
-        RELEASE_DOVES | RELEASE_LANTERN => 4,
         // W4-d19 — the Zoologist strikes' 8-frame sheets
         // (`Main.cs:8694-8695`) — `AI_183_ZoologistStrike`'s per-tick
         // frame advance clamps at 7 (`Projectile.cs:43104-43108`).
         ZOOLOGIST_STRIKE_GREEN | ZOOLOGIST_STRIKE_RED => 8,
         // W4-d80 — the Phantom Phoenix's 8-frame sheet (`Main.cs:8456`) —
-        // `frame = frameCounter / 5` (`Projectile.cs:55841`); the Sky
-        // Dragon's Fury shot's 3-frame sheet (`Main.cs:8554`) — the 3-tick
-        // frame machine (`:54704-54712`) wraps at 3.
+        // `frame = frameCounter / 5` (`Projectile.cs:55841`).
         PHANTOM_PHOENIX => 8,
-        SKY_DRAGONS_FURY_SHOT => 3,
-        // W4-d80 — the RC car's 7-frame drive/fly sheet (`Main.cs:8725`) —
-        // the aiStyle-205 frame machines wrap at 4 (ground) / 7 (fly).
-        REMOTE_CONTROL_CAR => 7,
         // F150 (c1878) — the remaining 112 `Main.projFrames` overrides
         // (`Main.cs:8729-9013`, 1.4.6.2) the table omitted: the minion/pet
         // rows (111/112/127/191-194/208-210/236/266-276/313/314/317/319/
@@ -11373,6 +11351,8 @@ mod tests {
             (GOLDEN_BULLET, 4.0, 4.0, 1.3, 5.0),
             // c1859 — Brain of Confusion 565 (`:6201-6211`).
             (BRAIN_OF_CONFUSION, 28.0, 28.0, 0.8, 22.0),
+            // c1860 — NurseSyringeHeal 584 (`:6380-6388`).
+            (NURSE_SYRINGE_HEAL, 10.0, 10.0, 0.8, 8.0),
             // c1862 — the ten pre-scale rows.
             (92, 24.0, 24.0, 0.8, 19.0),
             (BONE_SHARD, 6.0, 6.0, 0.95, 5.0),
@@ -11510,5 +11490,114 @@ mod tests {
         }
         assert!(!proj_data(RAIN_CLOUD_MOVING).unwrap().ignore_water, "237 stock false");
         assert!(!proj_data(145).unwrap().ignore_water, "145 documented M3-ITEM-6 drop");
+    }
+
+    /// c1860 — `Projectile.cs:6380-6388` (584 NurseSyringeHeal): 10x10
+    /// pre-scale, scale 0.8, aiStyle 110, penetrate 3; the post-scale tail
+    /// (`:10727-10728`) stores 8x8 (`(int)(10 * 0.8)`). Alpha stays the
+    /// stock 0 (`:779`).
+    #[test]
+    fn c1860_nurse_syringe_heal_is_8x8_post_scale() {
+        let d = proj_data(NURSE_SYRINGE_HEAL).expect("the 584 row");
+        assert_eq!((d.w, d.h), (8.0, 8.0), ":6382-6383 + :10727-10728");
+        assert_eq!(d.ai_style, 110, ":6384");
+        assert_eq!(d.penetrate, 3, ":6387");
+        assert_eq!(d.scale, 0.8, ":6386");
+        assert_eq!(d.alpha, 0, "stock :779");
+        assert!(d.tile_collide, "stock :767");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "stock :787");
+        assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
+    }
+
+    /// c1863 — `Projectile.cs:2373-2384`: the Clentaminator's solution
+    /// spray (145) sets `alpha = 255` (`:2379`).
+    #[test]
+    fn c1863_the_clentaminator_spray_keeps_alpha_255() {
+        let d = proj_data(145).expect("the 145 row");
+        assert_eq!((d.w, d.h), (6.0, 6.0), ":2375-2376");
+        assert_eq!(d.ai_style, 31, ":2377");
+        assert_eq!(d.alpha, 255, ":2379");
+        assert_eq!(d.penetrate, -1, ":2380");
+        assert_eq!(d.extra_updates, 2, ":2381");
+        assert!(!d.tile_collide, ":2382");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "stock :787");
+        assert_eq!(d.scale, 1.0, "stock :785");
+        assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
+        assert!(!d.arrow && !d.trap, "the arm sets neither");
+    }
+
+    /// c1865 — `Projectile.cs:4803-4814`: the Slime Hook (396) sets
+    /// `alpha = 100` (`:4813`), `aiStyle = 7`, `penetrate = -1`,
+    /// `tileCollide = false`, `timeLeft *= 10`; the arm sets no
+    /// local-immunity pair, so the state keeps `uses_local_immunity = false`.
+    #[test]
+    fn c1865_the_slime_hook_keeps_alpha_100() {
+        let d = proj_data(SLIME_HOOK).expect("the 396 row");
+        assert_eq!((d.w, d.h), (18.0, 18.0), ":4806-4807");
+        assert_eq!(d.ai_style, 7, ":4808");
+        assert_eq!(d.penetrate, -1, ":4810");
+        assert!(!d.tile_collide, ":4811");
+        assert_eq!(d.time_left, HOOK_TIME_LEFT, ":4812");
+        assert_eq!(d.alpha, 100, ":4813");
+        assert_eq!(d.scale, 1.0, "stock :785");
+        assert!(
+            !d.uses_local_immunity && d.local_hit_cooldown == -2,
+            "arm sets no local pair"
+        );
+        assert!(!d.uses_id_static_immunity && d.id_static_hit_cooldown == -1);
+    }
+
+    /// c1872 — `Projectile.cs:4091-4100`: the Spider (313) sets
+    /// `netImportant = true` (`:4093`) on its 30x30 aiStyle-26 row.
+    #[test]
+    fn c1872_the_spider_313_is_net_important() {
+        let d = proj_data(313).expect("the 313 row");
+        assert!(d.net_important, ":4093");
+        assert_eq!((d.w, d.h), (30.0, 30.0), ":4094-4095");
+        assert_eq!(d.ai_style, 26, ":4096");
+        assert_eq!(d.penetrate, -1, ":4098");
+        assert_eq!(d.time_left, 18000, "3600 * 5 (`:4099`)");
+        assert!(!d.minion && !d.sentry, "the arm is not a summon");
+        assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
+        assert_eq!(d.alpha, 0, "stock :779");
+    }
+
+    /// c1877 — `Main.projFrames` (`Main.cs:8729-9013`) gives every id one
+    /// value; the collapsed duplicate match arms still resolve to the C#
+    /// counts (`Main.cs:8969-8972`, `:8983`, `:8790`, `:8762`, `:8943`/
+    /// `:8946`, `:8777`, `:9012`, `:8882`).
+    #[test]
+    fn c1877_proj_frames_duplicate_arms_collapsed() {
+        assert_eq!(LEAF, 206);
+        assert_eq!(SKY_DRAGONS_FURY_SHOT, MONK_STAFF_T3_ALT_SHOT, "709 alias");
+        assert_eq!(REMOTE_CONTROL_CAR, 1105);
+        assert_eq!(NEBULA_EYE, 574);
+        assert_eq!(DESERT_DJINN_CURSE, 596);
+        assert_eq!(RAINBOW_CRYSTAL, 643);
+        assert_eq!(VOID_LENS, 734);
+        assert_eq!(RELEASE_DOVES, 851);
+        assert_eq!(RELEASE_LANTERN, 855);
+        assert_eq!(FAIRY_QUEEN_PET, 895);
+        assert_eq!(PUMPKING_PET, 896);
+        assert_eq!(ICE_QUEEN_PET, 898);
+        assert_eq!(GLOMMER_PET, 957);
+        for (k, n) in [
+            (206u16, 5),
+            (574, 2),
+            (596, 4),
+            (643, 8),
+            (709, 3),
+            (734, 8),
+            (851, 4),
+            (855, 4),
+            (895, 6),
+            (896, 16),
+            (898, 16),
+            (957, 12),
+            (1105, 7),
+            (1128, 5),
+        ] {
+            assert_eq!(proj_frames(k), n, "kind {k}");
+        }
     }
 }
