@@ -102,6 +102,14 @@ fn build_variant_rows(flags: crate::variants::SeedFlags) -> &'static [ItemDef] {
 /// `Main.LoadWorld` tail and `client_install_world`'s twin), so the table
 /// follows the live world.
 ///
+/// The C# conditions are live reads of the world flags
+/// (`ItemVariants.cs:89-108,118-121`), and `Main.ClearWorldSeedFlags`
+/// (`Main.cs:53655-53673`, called at `:53652` and `WorldGen.cs:6888`) drops
+/// them when the world is cleared. World exit/clear must therefore call this
+/// with `crate::variants::SeedFlags::none()` so the mask is not left sticky
+/// across the menu or a second world (c2060; base-row tests guard via
+/// `BaseVariantMask`).
+///
 /// Cache design: a plain `OnceLock` over one table would latch the all-false
 /// menu-time flags and never see a seeded world again, so the cache is keyed
 /// by the flag set — one `OnceLock` slot per combo, at most 16 leaked tables.
@@ -743,8 +751,12 @@ pub fn place_wall(id: u16) -> Option<u16> {
     get(id)?.wall
 }
 
+/// `Item.damage` (`Item.cs:41201` `ResetStats` stock −1). Item 0's generated
+/// row keeps −1, and an unknown id past `ItemID.Count` keeps the same stock:
+/// C# `SetDefaults` calls `ResetStats` then clamps the type to 0
+/// (`Item.cs:40860-40864`), and type 0 takes no `SetDefaults` arm.
 pub fn damage(id: u16) -> i32 {
-    get(id).map_or(0, |d| d.damage)
+    get(id).map_or(-1, |d| d.damage)
 }
 
 /// `Item.rare` (`Item.cs`), used by `Main.MouseText_DrawItemTooltip_GetItemNameColor`.
@@ -785,14 +797,19 @@ pub fn coin_id(denom: usize) -> u16 {
     71 + denom.min(3) as u16
 }
 
-/// `Item.netDefaults` negative id → the real id it materializes
-/// (`Item.cs:1211-1367`: −1..−48 map to coins/picks/axes; anything else falls
-/// back to 0).
-pub fn net_default(negative: i16) -> u16 {
+/// `Item.netDefaults(type)` (`Item.cs:1206-1362`): a negative id runs the
+/// legacy remap switch (−1..−48 map to coins/picks/axes; anything else falls
+/// back to 0), while a non-negative id takes the `else` arm and calls
+/// `SetDefaults(type)` (`:1358-1361`) — the item stays `type`, except one past
+/// `ItemID.Count`, which `SetDefaults` clamps to air 0 (`:40861-40864`).
+pub fn net_default(id: i16) -> u16 {
+    if id >= 0 {
+        return base_item(id as u16).map_or(0, |d| d.id);
+    }
     crate::itemdata::NEGATIVE_DEFAULTS
         .iter()
-        .find(|(n, _)| *n == negative)
-        .map_or(0, |(_, id)| *id)
+        .find(|(n, _)| *n == id)
+        .map_or(0, |(_, mapped)| *mapped)
 }
 
 /// `Item.OnCreated` re-defaults (`Item.cs:48936-48942`): crafting id A
@@ -833,6 +850,35 @@ pub fn migrate_kind(old: u16) -> u16 {
 mod tests {
     #![allow(non_snake_case)] // DW-IDs are part of the test names (traceability)
     use super::*;
+
+    /// Serialises the tests that read or write the process-wide variant mask.
+    static VARIANT_MASK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Forces the variant mask to 0 for the guard's lifetime and restores the
+    /// previous mask on drop. Base-row tests assert `item(id)` serves
+    /// `ITEMS[id]` verbatim, which only holds while no world's variant flags
+    /// are installed; a seeded `enter_loaded_world` elsewhere in the same test
+    /// binary must not leak in (c2060).
+    struct BaseVariantMask {
+        previous: u8,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl BaseVariantMask {
+        fn new() -> Self {
+            let lock = VARIANT_MASK_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = INSTALLED_VARIANT_MASK.swap(0, Ordering::AcqRel);
+            Self { previous, _lock: lock }
+        }
+    }
+
+    impl Drop for BaseVariantMask {
+        fn drop(&mut self) {
+            INSTALLED_VARIANT_MASK.store(self.previous, Ordering::Release);
+        }
+    }
 
     /// W4-g35 — the item glowMask census (`Item.cs` SetDefaults writes +
     /// the `ResetStats` −1 stock `:49006`). The generated table carries the
@@ -1031,6 +1077,7 @@ mod tests {
 
     #[test]
     fn test_dw_2_2_generated_rows_match_item_cs_spots() {
+        let _base = BaseVariantMask::new();
         // One spot per SetDefaults range + the epilogue rules, all cited:
         // shuriken 42 (`Item.cs:1869-1890`: shoot 3, damage 10, no autoReuse);
         // Flower of Fire 112 (`:2710-2723`: damage 48, mana 9, rare 3, value
@@ -1065,27 +1112,36 @@ mod tests {
 
     #[test]
     fn test_dw_2_2_net_defaults_and_on_created() {
-        // `Item.cs:1211-1367`: −1 → 3521 (copper coin), −48 → 3480; anything
-        // outside the table falls back to 0. `Item.cs:48936-48942`: 5437 → 5358.
+        // `Item.cs:1206-1362`: −1 → 3521 (copper coin), −48 → 3480; a negative
+        // id outside the switch has no arm and falls back to 0. The non-negative
+        // `else` arm (`:1358-1361`) is `SetDefaults(type)`: the id stays itself
+        // (42 → 42), and past `ItemID.Count` it clamps to air 0 (`:40861-40864`).
+        // `Item.cs:48936-48942`: 5437 → 5358.
         assert_eq!(net_default(-1), 3521);
         assert_eq!(net_default(-48), 3480);
         assert_eq!(net_default(0), 0);
         assert_eq!(net_default(-49), 0);
+        assert_eq!(net_default(42), 42, "SetDefaults(42) keeps the id");
+        assert_eq!(net_default(6196), 0, "type >= ItemID.Count clamps to air");
         assert_eq!(on_created(5437), Some(5358));
         assert_eq!(on_created(42), None);
     }
 
     #[test]
     fn test_dw_2_3_out_of_range_fallbacks_unchanged() {
-        // Ids beyond ItemID.Count (6196) hit the accessors' fallbacks —
-        // byte-identical to the pre-M3-ITEM-1 behaviour. Id 0 is a REAL row
-        // now (SetDefaults(0): name "None", stock, stack 0 — Item.cs:48685).
+        // Ids beyond ItemID.Count (6196) hit the accessors' fallbacks; `damage`
+        // keeps the `ResetStats` stock −1 (c2063). Id 0 is a REAL row now
+        // (SetDefaults(0): name "None", stock, stack 0 — Item.cs:48685).
         assert_eq!(name(6196), "Item");
         assert_eq!(max_stack(6196), 9999);
         assert_eq!(crate::item::hold_style(6196), 0);
         // `Item.cs:41218-41219` (`ResetStats`: `useAnimation = 100`) — F616.
         assert!((crate::item::use_animation_secs(6196) - 100.0 / 60.0).abs() < 1e-6);
         assert_eq!(place_style(6196), 0);
+        // c2063 — `Item.cs:41201` (`ResetStats`: `damage = -1`): the stock
+        // out-of-range row and the id-0 air row both carry −1, not 0.
+        assert_eq!(damage(6196), -1);
+        assert_eq!(damage(0), -1);
         // id 0 is the faithful row: SetDefaults(0) leaves stack 0
         // (Item.cs:48685-48688)
         assert_eq!(name(0), "None");
@@ -1334,6 +1390,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_3_the_placeholder_band_neighbours_stay_untouched() {
+        let _base = BaseVariantMask::new();
         // Every row reads its generated `ITEMS` entry verbatim: the M6-SAVE-1
         // merge regenerated `itemdata.rs`, so the placeholder band reads its
         // generated rows: the three staves answer their `Item.cs` values from
@@ -1354,6 +1411,27 @@ mod tests {
                 "id {id} must keep its generated row"
             );
         }
+    }
+
+    /// c2060 — `ItemVariants.SelectVariant` (`ItemVariants.cs:89-108`) layers a
+    /// variant row when the world's seed flags meet its condition
+    /// (`:118-121`); a reset install (`SeedFlags::none()`, mirroring
+    /// `Main.ClearWorldSeedFlags` `Main.cs:53655-53673`) returns the base rows
+    /// verbatim.
+    #[test]
+    fn c2060_variant_install_layers_and_none_returns_the_base_rows() {
+        let _base = BaseVariantMask::new();
+        install_variant_flags(crate::variants::SeedFlags {
+            remix_world: true,
+            ..crate::variants::SeedFlags::none()
+        });
+        let remix = item(112).unwrap();
+        assert_eq!((remix.damage, remix.rare, remix.value), (85, 6, 500000));
+        assert!(!std::ptr::eq(remix, &ITEMS[112]), "variant row is layered");
+        install_variant_flags(crate::variants::SeedFlags::none());
+        let base = item(112).unwrap();
+        assert!(std::ptr::eq(base, &ITEMS[112]));
+        assert_eq!((base.damage, base.rare, base.value), (48, 3, 125000));
     }
 
     /// c2059 — `ItemID.Sets.Deprecated` (`ItemID.cs:1098`: 2773, 2778, 2783,
