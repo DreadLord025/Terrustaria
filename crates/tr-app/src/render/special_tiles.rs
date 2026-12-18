@@ -1,14 +1,14 @@
 //! S1-G-1e — the special-tile slice: `DrawSpecialTilesLegacy`
 //! (`TileDrawing.cs:7893-8024`), the chest frame offsets
 //! (`CacheSpecialDraws_Part2`, `TileDrawing.cs:4287-4330`, +0/38/76) and the
-//! platform slope side-fills (`DrawBasicTile`, `TileDrawing.cs:1515-1545`,
-//! glow arm `:1367-1401`).
+//! platform slope side-fills (`DrawBasicTile`, `TileDrawing.cs:1535-1564`,
+//! glow arm `:1385-1418`).
 //!
 //! **Partially wired (W4-d59, 2026-11-20).** The platform slope side-fills
 //! are WIRED: `render/tiles.rs`'s cell dispatch calls [`platform_side_fill`]
 //! + [`push_platform_side_fill`] in the `TileID.Sets.Platforms && slope > 0`
 //! arm of `DrawBasicTile`, BEFORE the generic `push_slope` column path (the
-//! C# returns early, `:1544`). The remaining slices stay UNWIRED (the
+//! C# returns early, `:1564`). The remaining slices stay UNWIRED (the
 //! `drawdata_anim.rs` S1-F-9b pattern). Intended call sites:
 //! * The chest frame offsets MOVED to `tr_render::chest_frames` and were
 //!   WIRED by W4-d58 — `render/tiles.rs::draw_tiles` applies them after the
@@ -22,13 +22,28 @@
 //! * The tile-entity arms (395 item frame, 520 food platter, 471 weapons
 //!   rack entity lookup) need the `TileEntity` store the port does not have
 //!   yet — only the 334 weapon-rack DISPLAY decode maths is ported here.
+//!   The legacy 334 arm in [`draw_legacy_specials`] is UNREACHABLE /
+//!   TEST-ONLY parity code: no registration path (C# `AddSpecialLegacyPoint`
+//!   in `CacheSpecialDraws_Part1`, `TileDrawing.cs:4280-4287`, or the port's
+//!   `special_points::legacy_point`) ever registers a 334 point. Its item
+//!   draw is also a PARTIAL port and must not be mistaken for a complete
+//!   one: it omits the `Main.itemAnimations[type]` animated source rect
+//!   (`:8085`), the `Item.Prefix(frameX2)` stat/colour effects (`:8082`) and
+//!   the `item.color != default(Color)` second pass with
+//!   `item.GetColor(color)` (`:8101-8104`).
 //! * The butterfly cage frame input rides `Main.butterflyCageFrame[8, f]`,
 //!   animated by `AnimateTiles_CritterCages` — the S1-F-9b deferred animator
 //!   half; the caller passes the frame row until that lands.
-//! * `Main.tileBatch.SetLayer(Layer_BehindTiles, …)` has no port analogue
-//!   yet (the S1-G-13 layer-target family is unwired); the side-fill push
-//!   draws into the world range and the layer decision is returned in
-//!   [`PlatformSideFill`] for the wiring step.
+//! * `Main.tileBatch.SetLayer(Layer_BehindTiles, 0)` (`TileDrawing.cs:1546`
+//!   slope 1 / `:1556` slope 2; glow arm stack 1 `:1402`/`:1416`) and
+//!   `SetLayer(0u, 0)` per legacy special point (`:8062`) have no
+//!   pass-level caller yet: `tr_render` carries the `TileBatch` layered sort
+//!   (`SpriteRenderer::set_tile_layer`, `tr_render::batch::LAYER_BEHIND_TILES`),
+//!   but `render/tiles.rs` never arms it and arming mid-pass panics
+//!   (`TileBatchState::set_layer`'s first-layer-after-sprites assert). The
+//!   side-fill push draws into the world range; [`PlatformSideFill`] and
+//!   [`platform_side_fill_layer`] carry the layer decision for the wiring
+//!   step (S1-G-13 deferral, kept).
 #![allow(dead_code)] // the legacy/chest arms stay UNWIRED — see the module doc.
 
 use tr_core::tiledata::{SET_BLOCKS_STAIRS, SET_PLATFORMS, TILE_SOLID};
@@ -135,20 +150,23 @@ fn block_type(half_brick: bool, slope: u8) -> u8 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlatformSideFill {
     /// The source rect: `(198|324|162|306, drawData.tileFrameY, 16, 16)`
-    /// (`TileDrawing.cs:1527-1531` / `:1537-1541`). The glow arm
-    /// (`:1375-1383` / `:1389-1397`) reuses the SAME X pick on the glow
+    /// (`TileDrawing.cs:1547-1551` / `:1557-1561`). The glow arm
+    /// (`:1393-1401` / `:1407-1415`) reuses the SAME X pick on the glow
     /// rect, keeping the glow rect's Y/size.
     pub src: [i32; 4],
-    /// `SetLayer(Layer_BehindTiles, 0)` (`:1526`/`:1536`; glow arm layer 1,
-    /// `:1384`/`:1398`) — the port has no tile layers yet (S1-G-13).
+    /// `SetLayer(Layer_BehindTiles, 0)` (`:1546`/`:1556`; glow arm stack 1,
+    /// `:1402`/`:1416`) — `tr_render` has the `TileBatch` layer sort, but
+    /// the `render/tiles.rs` pass does not arm it yet;
+    /// [`platform_side_fill_layer`] turns this decision into the
+    /// `(layer, stack)` pair for the wiring step.
     pub behind_tiles: bool,
 }
 
-/// `DrawBasicTile`'s platform-slope arm (`TileDrawing.cs:1515-1545`).
+/// `DrawBasicTile`'s platform-slope arm (`TileDrawing.cs:1535-1564`).
 /// `below`/`left_below`/`right_below` are `Main.tile[tileX, tileY+1]`,
-/// `[tileX-1, tileY+1]`, `[tileX+1, tileY+1]` (`:1519-1521`). The caller
-/// draws the platform's normal rect FIRST (`:1523`) and returns early —
-/// the generic slope-column path never runs for platforms.
+/// `[tileX-1, tileY+1]`, `[tileX+1, tileY+1]` (`:1539-1541`). The caller
+/// draws the platform's normal rect FIRST (`:1543`) and returns early
+/// (`:1564`) — the generic slope-column path never runs for platforms.
 pub(crate) fn platform_side_fill(
     slope: u8,
     frame_y: i16,
@@ -158,7 +176,7 @@ pub(crate) fn platform_side_fill(
     show_invisible_blocks: bool,
 ) -> Option<PlatformSideFill> {
     // The `(!tile.active() || … || !BlocksStairs[tile.type])` tail shared
-    // by both arms (`:1524` / `:1534`), with the per-arm blockType veto.
+    // by both arms (`:1544` / `:1554`), with the per-arm blockType veto.
     let below_allows = |veto_block_type: u8| {
         !below.active
             || (!show_invisible_blocks && below.invisible)
@@ -174,7 +192,7 @@ pub(crate) fn platform_side_fill(
         && !right_below.half_brick
         && below_allows(5)
     {
-        // TileDrawing.cs:1527-1531 — an unsloped platform neighbour uses
+        // TileDrawing.cs:1547-1551 — an unsloped platform neighbour uses
         // the platform-specific fill column 324, else 198.
         let x = if SET_PLATFORMS.has(right_below.kind) && right_below.slope == 0 {
             324
@@ -194,7 +212,7 @@ pub(crate) fn platform_side_fill(
         && !left_below.half_brick
         && below_allows(4)
     {
-        // TileDrawing.cs:1537-1541
+        // TileDrawing.cs:1557-1561
         let x = if SET_PLATFORMS.has(left_below.kind) && left_below.slope == 0 {
             306
         } else {
@@ -209,11 +227,15 @@ pub(crate) fn platform_side_fill(
 }
 
 /// Draw the side-fill sprite: `normalTilePosition + (0, 16)`, the platform
-/// sheet rect from [`PlatformSideFill::src`] (`TileDrawing.cs:1532`/`:1542`).
+/// sheet rect from [`PlatformSideFill::src`] (`TileDrawing.cs:1552`/`:1562`).
 /// `sheet_uv` maps platform-sheet pixels to atlas UVs (the caller's
 /// `Atlas::uv("Tiles_19", …)` equivalent); the tint is `drawData.finalColor`.
-/// The C# passes `drawData.tileSpriteEffect` (`:1532`) and the painted
+/// The C# passes `drawData.tileSpriteEffect` (`:1552`) and the painted
 /// `drawTexture`, so the flip and the paint byte ride the push too.
+///
+/// The C# arms `Main.tileBatch.SetLayer(Layer_BehindTiles, 0)` right before
+/// this draw (`:1546`/`:1556`); see [`platform_side_fill_layer`] for why the
+/// push cannot arm it itself (the pass-level layer wiring is S1-G-13).
 pub(crate) fn push_platform_side_fill(
     r: &mut SpriteRenderer,
     sheet_uv: impl Fn(f32, f32, f32, f32) -> Option<[f32; 4]>,
@@ -236,6 +258,24 @@ pub(crate) fn push_platform_side_fill(
         return 1;
     }
     0
+}
+
+/// The `TileBatch.SetLayer` decision for a side-fill quad: C# arms
+/// `Layer_BehindTiles` for BOTH slope arms (`TileDrawing.cs:1546` slope 1,
+/// `:1556` slope 2, stack 0; the glow arm's twin fill uses stack 1 at
+/// `:1402`/`:1416`). Returns `Some((tr_render::batch::LAYER_BEHIND_TILES,
+/// stack))` when [`PlatformSideFill::behind_tiles`] is set — `None` leaves
+/// the quad on the current layer.
+///
+/// The layer must be armed BEFORE the first world push of the pass:
+/// `SpriteRenderer::set_tile_layer` → `TileBatchState::set_layer` asserts no
+/// sprites are queued when the first layer is armed (`TileBatch.cs:246-250`),
+/// and the side-fill draws mid-pass, so [`push_platform_side_fill`] cannot
+/// call it. This pure decision is consumed by the pass-level wiring
+/// (`render/tiles.rs`, S1-G-13) when the layered pass lands.
+pub(crate) fn platform_side_fill_layer(fill: &PlatformSideFill, stack: u8) -> Option<(u32, u8)> {
+    fill.behind_tiles
+        .then_some((tr_render::batch::LAYER_BEHIND_TILES, stack))
 }
 
 // ---------------------------------------------------------------------------
@@ -350,16 +390,19 @@ pub(crate) fn draw_butterfly_cage(
     draw_butterfly_cage_uv(r, uv, screen_pos, off, tx, ty, global_time_wrapped_hourly);
 }
 
-/// The 334 weapon-rack display decode (`TileDrawing.cs:7913-7943`):
+/// The 334 weapon-rack display decode (`TileDrawing.cs:8067-8098`):
 /// `frameX >= 5000` packs the item — `type = frameX % 5000 - 100`, the
 /// style count is the number of 5000 chunks (`num4`, flip at `>= 3`), and
 /// the prefix rides the RIGHT neighbour's `frameX`
-/// (`< 25000 ? -10000 : -25000`, `:7923-7924`). `None` below the 5000 gate.
+/// (`< 25000 ? -10000 : -25000`, `:8078-8079`). `None` below the 5000 gate.
+///
+/// Parity decode only: see [`draw_legacy_specials`] — the 334 legacy arm is
+/// unreachable in both engines, and its item draw is a partial port.
 pub(crate) fn weapon_rack_decode(frame_x: i16, right_frame_x: i16) -> Option<(i32, i32, bool)> {
     if frame_x < 5000 {
         return None;
     }
-    // TileDrawing.cs:7915-7922
+    // TileDrawing.cs:8069-8077
     let mut num3 = frame_x as i32;
     let mut num4 = 0;
     let item_type = num3 % 5000 - 100;
@@ -367,14 +410,14 @@ pub(crate) fn weapon_rack_decode(frame_x: i16, right_frame_x: i16) -> Option<(i3
         num4 += 1;
         num3 -= 5000;
     }
-    // TileDrawing.cs:7923-7924
+    // TileDrawing.cs:8078-8079
     let r = right_frame_x as i32;
     let prefix = if r < 25000 { r - 10000 } else { r - 25000 };
-    // TileDrawing.cs:7939-7943
+    // TileDrawing.cs:8094-8098
     Some((item_type, prefix, num4 >= 3))
 }
 
-/// The 334 arm's 40 px display clamp (`TileDrawing.cs:7933-7938`):
+/// The 334 arm's 40 px display clamp (`TileDrawing.cs:8088-8093`):
 /// `scale = 1`, shrunk to `40/max-dimension` when the source exceeds 40 px
 /// (the `width <= height` tie picks the HEIGHT divisor), then
 /// `*= item.scale`.
@@ -390,13 +433,19 @@ pub(crate) fn weapon_rack_display_scale(width: i32, height: i32, item_scale: f32
     num5 * item_scale
 }
 
-/// The 334 arm's item draw (`TileDrawing.cs:7945`): anchored at
+/// The 334 arm's item draw (`TileDrawing.cs:8100`): anchored at
 /// `(x*16 + 24, y*16 + 8) + off`, origin the INTEGER `(width/2, height/2)`,
 /// scaled by [`weapon_rack_display_scale`], flipped on style counts >= 3.
-/// The item-texture resolve (`netDefaults`/`Prefix`/`itemAnimations`) and
-/// the `item.color` second pass (`:7946-7949`) ride the wiring step — the
-/// caller passes the resolved source `uv`, its pixel `size`, the final
-/// `scale`/`flip` and the light colour.
+///
+/// PARTIAL parity helper (its only caller, [`draw_legacy_specials`], is an
+/// UNREACHABLE / TEST-ONLY arm in both engines): the C# also selects the
+/// `Main.itemAnimations[item.type].GetFrame(value)` animated source rect
+/// (`:8085`), applies `Item.Prefix(frameX2)` (`:8082`) and — when
+/// `item.color != default(Color)` — draws a second pass with
+/// `item.GetColor(color)` (`:8101-8104`). The port draws ONE pass with the
+/// passed `uv`/`color`; `ItemDef` carries neither `item.color` nor an
+/// animation frame yet, and the animation needs the `Main.itemAnimations`
+/// clock the caller does not pass.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_weapon_rack_item(
     r: &mut SpriteRenderer,
@@ -491,8 +540,13 @@ pub(crate) fn draw_butterfly_cage_uv(
 ///
 /// The 334 arm stays for parity although NOTHING registers a 334 point — in
 /// C# too (`AddSpecialLegacyPoint` is called only for 620/237 above the
-/// switch; the modern weapon rack is the TE-471 arm), so this legacy display
-/// arm is unreachable in vanilla as well.
+/// switch, `TileDrawing.cs:4280-4287`; the modern weapon rack is the TE-471
+/// arm), so this legacy display arm is UNREACHABLE / TEST-ONLY in vanilla as
+/// well. The same holds in the port (`special_points::legacy_point` matches
+/// 620/237 only), and the arm is a PARTIAL port: the `itemAnimations` frame
+/// selection (`:8085`), `Prefix(frameX2)` (`:8082`) and the `item.color`
+/// second pass (`:8101-8104`) are omitted (see [`push_weapon_rack_item`]).
+/// Do not treat it as a complete port.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_legacy_specials(
     r: &mut SpriteRenderer,
@@ -537,9 +591,14 @@ pub(crate) fn draw_legacy_specials(
             }
         }
         // `if (type == 334 && frameX >= 5000)` (`:8067-8105`) — the legacy
-        // weapon-rack display. `netDefaults(itemType)` + `Prefix(prefix)` only
-        // feed the stats/`item.color` (default → the plain light tint) and the
-        // display scale (`item.scale` = the type default).
+        // weapon-rack display. UNREACHABLE / TEST-ONLY: no registration path
+        // in C# (`AddSpecialLegacyPoint` only for 620/237, `:4280-4287`) or
+        // in the port (`special_points::legacy_point`), and a PARTIAL port:
+        // `itemAnimations` frame (`:8085`), `Prefix(frameX2)` (`:8082`) and
+        // the `item.color != default(Color)` second pass (`:8101-8104`) are
+        // omitted. `netDefaults(itemType)` sets the display scale
+        // (`item.scale` = the type default); `_prefix` is decoded for parity
+        // only (its stat/colour effects ride the deferred prefix wiring).
         if tile.kind == 334 && tile.frame_x >= 5000 {
             let right_frame_x = world.tile(tx + 1, ty).map_or(0, |t| t.frame_x);
             if let Some((item_type, _prefix, flip)) = weapon_rack_decode(tile.frame_x, right_frame_x)
@@ -777,11 +836,48 @@ mod tests {
 
     #[test]
     fn weapon_rack_scale_clamps_to_40px() {
-        // TileDrawing.cs:7933-7938.
+        // TileDrawing.cs:8088-8093.
         assert_eq!(weapon_rack_display_scale(20, 20, 1.0), 1.0);
         assert_eq!(weapon_rack_display_scale(80, 40, 1.0), 0.5); // width divisor
         assert_eq!(weapon_rack_display_scale(40, 80, 1.0), 0.5); // height divisor
         assert_eq!(weapon_rack_display_scale(60, 60, 1.0), 40.0 / 60.0); // tie → height
         assert_eq!(weapon_rack_display_scale(80, 80, 0.5), 0.25); // *= item.scale
+    }
+
+    // F557 c2201 — the `TileBatch.SetLayer(Layer_BehindTiles, 0)` decision
+    // for the platform side-fills (`TileDrawing.cs:1546` slope 1, `:1556`
+    // slope 2; the glow arm's twin fill uses stack 1 at `:1402`/`:1416`).
+    #[test]
+    fn f557_platform_side_fill_layer_is_behind_tiles_stack_0() {
+        let f1 = platform_side_fill(
+            1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &solid(1), false,
+        )
+        .expect("slope-1 fill");
+        let f2 = platform_side_fill(
+            2, 0, &FillNeighbor::default(), &solid(1), &FillNeighbor::default(), false,
+        )
+        .expect("slope-2 fill");
+        assert!(f1.behind_tiles && f2.behind_tiles);
+        assert_eq!(
+            platform_side_fill_layer(&f1, 0),
+            Some((tr_render::batch::LAYER_BEHIND_TILES, 0)),
+        );
+        assert_eq!(platform_side_fill_layer(&f2, 0), Some((1, 0)));
+        assert_eq!(platform_side_fill_layer(&f1, 1), Some((1, 1)), "glow arm stack 1");
+        let plain = PlatformSideFill { src: [0, 0, 16, 16], behind_tiles: false };
+        assert_eq!(platform_side_fill_layer(&plain, 0), None);
+    }
+
+    // F557 c2202 — the 334 legacy arm is unreachable parity code: no C#
+    // registration path (`CacheSpecialDraws_Part1` calls `AddSpecialLegacyPoint`
+    // only for the 620/237 frame tests, `TileDrawing.cs:4280-4287`) and the
+    // port's `special_points::legacy_point` matches 620/237 only.
+    #[test]
+    fn f557_weapon_rack_334_legacy_arm_is_never_registered() {
+        assert!(!crate::render::special_points::legacy_point(334, 0, 0));
+        assert!(!crate::render::special_points::legacy_point(334, 5000, 0));
+        assert!(!crate::render::special_points::legacy_point(334, 5000, 18));
+        assert!(crate::render::special_points::legacy_point(620, 0, 0));
+        assert!(crate::render::special_points::legacy_point(237, 18, 0));
     }
 }

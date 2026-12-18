@@ -257,12 +257,18 @@ pub(crate) fn grass_sway_2x3(
 }
 
 /// The 493 golf flag's wind transform PLUS its sprite flip / horizontal
-/// shift (`TileDrawing.cs:8983-8997`). The 1×2 object (`:8792-8795`) sways
+/// shift (`TileDrawing.cs:9174-9190`). The 1×2 object (`:8979-8982`) sways
 /// like the default family, but on frame row 0 the flag flips horizontally
 /// when the wind blows right (`Main.WindForVisuals >= 0`) and shifts ∓6 px
 /// so the pole stays put. Returns `(sway, flip_xor, dx)`: `flip_xor` toggles
 /// the cell's `dd.flip`, `dx` shifts the draw X. Only frame row 0 carries
 /// the flip/shift; the bottom row keeps the plain transform.
+///
+/// The pivot mirrors `Vector2 origin = vector - vector2;` (`:9190`), which
+/// C# computes AFTER the `vector2.X` shift (`:9182`/`:9186`): the
+/// cell-relative pivot is reduced by `dx`, while the draw position still
+/// carries `dx`, so the pivot texel lands on `vector` (`DrawNature` at
+/// `vector + (0, vector3.Y)`, `:9215`).
 pub(crate) fn golf_flag_sway(
     wind: &Wind,
     world: &World,
@@ -287,7 +293,7 @@ pub(crate) fn golf_flag_sway(
     if !in_wind {
         num3 = 0.0;
     }
-    let sway = BulbSway {
+    let mut sway = BulbSway {
         dy: cycle.abs() * 2.0 * num3,
         rot: cycle * 0.15 * num3,
         pivot: [
@@ -295,17 +301,20 @@ pub(crate) fn golf_flag_sway(
             (top_left_y * 16 + 16 * SIZE - ty * 16 - tile_top as i32) as f32,
         ],
     };
-    // `if (tile.type == 493 && tile.frameY == 0)` (`:8983`).
+    // `if (tile.type == 493 && tile.frameY == 0)` (`:9174`).
     if frame_y != 0 {
         return (sway, false, 0.0);
     }
     // `tileSpriteEffect ^= FlipHorizontally` when `WindForVisuals >= 0`
-    // (`:8985-8988`); the shift keys off the RESULTING flip (`:8989-8996`).
+    // (`:9176-9179`); the shift keys off the RESULTING flip (`:9180-9187`).
     let mut flip = base_flip;
     if wind.speed_current >= 0.0 {
         flip = !flip;
     }
     let dx = if !flip { -6.0 } else { 6.0 };
+    // `vector2.X -=/+ 6f` happens BEFORE `Vector2 origin = vector - vector2;`
+    // (`:9190`), so the cell-relative origin is `vector - (vector2 + dx)`.
+    sway.pivot[0] -= dx;
     (sway, flip != base_flip, dx)
 }
 
@@ -353,11 +362,13 @@ pub(crate) fn detritus_sway(
     }
 }
 
-/// `TileDrawing.ClimbCatTail` (`TileDrawing.cs:8807-8827`): walk up from the
+/// `TileDrawing.ClimbCatTail` (`TileDrawing.cs:8994-9014`): walk up from the
 /// cattail's registered cell counting active 519 cells until a non-519 /
 /// inactive cell, a `frameX >= 180` flame-top, or row 10. Returns the height
 /// (the object's `sizeY`); the driver shifts the anchor up by `height - 1`
-/// (`:8799`).
+/// (`:8985-8986`). The `while (num2 > 10)` head means a registered base at
+/// tile row <= 10 returns 0 (`sizeY = 0` → the cell loop `:9144` draws
+/// nothing).
 pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32 {
     let mut num = 0;
     let mut num2 = origin_y;
@@ -378,15 +389,60 @@ pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32
     num
 }
 
-/// The 519 cattail's MultiTileGrass transform (`TileDrawing.cs:8796-8800`,
-/// `:8934-8936`): a 1-wide stem whose height is [`climb_cat_tail`]; the
-/// registered cell is the stem BASE (`frameX / 18 <= 4`, `:682-687`), the
-/// object's top-left shifts up by `height - 1`. The wind-place gate probes
-/// only the TOP row
-/// (`InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)`, `:8935`), not the full
+/// The cattail stem base the inline pass reconstructs for the cell
+/// `(tx, ty)`: walk down while the cell below is an active 519 that is not
+/// the `frameX >= 180` flame top. C# registers the `MultiTileGrass` special
+/// point ONLY at a 519 cell with `frameX / 18 <= 4` (`TileDrawing.cs:687-692`);
+/// the upper stem frames (`90..162`) are drawn only as part of that object.
+fn cattail_base_y(world: &World, tx: i32, ty: i32) -> i32 {
+    let mut base_y = ty;
+    while let Some(below) = world.tile(tx, base_y + 1) {
+        if !below.active() || below.kind != 519 || below.frame_x >= 180 {
+            break;
+        }
+        base_y += 1;
+    }
+    base_y
+}
+
+/// Whether the inline row-major pass may draw the 519 cell at `(tx, ty)`.
+///
+/// C# registers a `MultiTileGrass` special point ONLY at a 519 cell whose
+/// `frameX / 18 <= 4` (`TileDrawing.cs:687-692`), and `DrawMultiTileGrass`
+/// then draws nothing when `ClimbCatTail` returns 0 (`sizeY = 0`: the
+/// `for (int j = topLeftY; j < topLeftY + sizeY; j++)` loop at `:9144` has
+/// zero iterations, `topLeftY = base_y + 1`). The registration's `continue`
+/// also skips `DrawSingleTile` for EVERY 519 cell, so a detached upper stem
+/// cell (`frameX 90..162`, `frameX / 18 > 4`, no registered base below) is
+/// not drawn at all in C#.
+///
+/// The port draws each 519 cell from its own loop iteration, so it must
+/// gate the draw on: a registered base at/under the cell
+/// (`frameX / 18 <= 4`, C# truncating integer division) AND a positive
+/// `ClimbCatTail` height. `render/tiles.rs`'s 519 arm does not call this
+/// yet (F557 cross-file follow-up); until it does, [`cattail_sway`] keeps a
+/// finite fallback for the skipped case.
+#[allow(dead_code)] // the render/tiles.rs 519 arm gates on this at the cross-file wiring
+pub(crate) fn cattail_should_draw(world: &World, tx: i32, ty: i32) -> bool {
+    let base_y = cattail_base_y(world, tx, ty);
+    let Some(base) = world.tile(tx, base_y) else {
+        return false;
+    };
+    base.active()
+        && base.kind == 519
+        && base.frame_x / 18 <= 4
+        && climb_cat_tail(world, tx, base_y) > 0
+}
+
+/// The 519 cattail's MultiTileGrass transform (`TileDrawing.cs:8983-8987`,
+/// `:9125-9127`): a 1-wide stem whose height is [`climb_cat_tail`]; the
+/// registered cell is the stem BASE (`frameX / 18 <= 4`, `:687-692`), the
+/// object's top-left shifts up by `height - 1` (`:8986`). The wind-place gate
+/// probes only the TOP row
+/// (`InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)`, `:9126`), not the full
 /// stem. The bottom-centre anchor is `(topLeftX*16 + 8, topLeftY*16 +
-/// 16*height)`; the 519 arm KEEPS `num = 0.07f` (`:8920`) — it never enters
-/// the `default: num = 0.15f` arm (`:8937-8938`). `frameY` is the biome row
+/// 16*height)`; the 519 arm KEEPS `num = 0.07f` (`:9111`) — it never enters
+/// the `default: num = 0.15f` arm (`:9128-9130`). `frameY` is the biome row
 /// (constant down the stem), so the row within the object comes from the
 /// cell's Y offset.
 pub(crate) fn cattail_sway(
@@ -399,25 +455,33 @@ pub(crate) fn cattail_sway(
 ) -> BulbSway {
     // `ClimbCatTail(x, num3)` runs from the REGISTERED special point
     // (`TileDrawing.cs:8983-8986`), and only the base cell (`frameX / 18 <= 4`,
-    // `:682-687`) is registered; the flame top alternates its frameX as it
+    // `:687-692`) is registered; the flame top alternates its frameX as it
     // animates, so the height must come from the stem's base, not from
     // whichever cell is being drawn. Walk down to that base first.
-    let mut base_y = ty;
-    while let Some(below) = world.tile(tx, base_y + 1) {
-        if !below.active() || below.kind != 519 || below.frame_x >= 180 {
-            break;
-        }
-        base_y += 1;
+    let base_y = cattail_base_y(world, tx, ty);
+    let height = climb_cat_tail(world, tx, base_y);
+    // C#: `num4 = ClimbCatTail(x, num3); num3 -= num4 - 1;` (`:8985-8986`).
+    // With height == 0 (base at tile row <= 10) topLeftY becomes
+    // `base_y + 1` and the cell loop `for j < topLeftY + sizeY` (`:9144`)
+    // draws NOTHING. The inline caller cannot skip yet (F557: the gate is
+    // [`cattail_should_draw`], wired in `render/tiles.rs` at the follow-up);
+    // return a finite neutral value instead of the old `.max(1)` clamp that
+    // drew a cell C# skips.
+    if height == 0 {
+        return BulbSway {
+            dy: 0.0,
+            rot: 0.0,
+            pivot: [0.0, 0.0],
+        };
     }
-    let height = climb_cat_tail(world, tx, base_y).max(1);
     let top_left_x = tx;
-    // `num3 -= num4 - 1` (`:8985-8986`).
+    // `num3 -= num4 - 1` (`:8986`).
     let top_left_y = base_y - (height - 1);
-    // `num3 = 1f - (j - topLeftY + 1) / sizeY` (`:9160`) uses the ONE
+    // `num3 = 1f - (j - topLeftY + 1) / sizeY` (`:9155`) uses the ONE
     // object-wide top-left, so the row is the drawn cell's offset into it.
     let row = ty - top_left_y;
     let cycle = wind.cycle(top_left_x, top_left_y, sunflower_wind_counter);
-    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)` (`:8935`).
+    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)` (`:9126`).
     let in_wind = wind.in_a_place_with_wind(world, top_left_x, top_left_y, 1, 1);
     let mut num3 = 1.0 - (row + 1) as f32 / height as f32;
     if num3 == 0.0 {
@@ -428,8 +492,8 @@ pub(crate) fn cattail_sway(
     }
     BulbSway {
         dy: cycle.abs() * 2.0 * num3,
-        // `float num = 0.07f` (`:8920`) — the 519 arm only overrides the
-        // wind-place flag (`:8934-8936`), not the default 0.15.
+        // `float num = 0.07f` (`:9111`) — the 519 arm only overrides the
+        // wind-place flag (`:9125-9127`), not the default 0.15.
         rot: cycle * 0.07 * num3,
         pivot: [
             (top_left_x * 16 + 8 - tx * 16) as f32,
@@ -764,16 +828,22 @@ mod tests {
         let mut right = windy();
         right.speed_current = 0.5;
         let (sw, xor, dx) = golf_flag_sway(&right, &w, 10, 20, 0, 0, 2, 0.0, false);
-        assert_eq!(sw.pivot, [8.0, 30.0]);
+        // `origin = vector - vector2` (`TileDrawing.cs:9190`) is computed
+        // AFTER `vector2.X += 6f` (`:9186`), so the cell-relative pivot is
+        // the 8 px anchor minus dx.
+        assert_eq!(sw.pivot, [2.0, 30.0]);
         assert!(xor, "right wind flips the flag");
         assert_eq!(dx, 6.0);
         let mut left = windy();
         left.speed_current = -0.5;
-        let (_, xor_l, dx_l) = golf_flag_sway(&left, &w, 10, 20, 0, 0, 2, 0.0, false);
+        let (sw_l, xor_l, dx_l) = golf_flag_sway(&left, &w, 10, 20, 0, 0, 2, 0.0, false);
+        // `vector2.X -= 6f` (`:9182`): pivot 8 - (-6) = 14.
+        assert_eq!(sw_l.pivot, [14.0, 30.0]);
         assert!(!xor_l, "left wind keeps the base flip");
         assert_eq!(dx_l, -6.0);
         // The bottom row never flips/shifts regardless of wind.
-        let (_, xor_b, dx_b) = golf_flag_sway(&right, &w, 10, 21, 0, 18, 2, 0.0, false);
+        let (sw_b, xor_b, dx_b) = golf_flag_sway(&right, &w, 10, 21, 0, 18, 2, 0.0, false);
+        assert_eq!(sw_b.pivot, [8.0, 14.0]);
         assert!(!xor_b);
         assert_eq!(dx_b, 0.0);
     }
@@ -838,24 +908,24 @@ mod tests {
         }
         w.compute_chunks();
         // The registered special point is the BASE cell (frameX / 18 <= 4,
-        // `TileDrawing.cs:682-687`): row 22 here. `ClimbCatTail` walks UP
-        // from it (`:8807-8827`), counting the flame top at row 20.
+        // `TileDrawing.cs:687-692`): row 22 here. `ClimbCatTail` walks UP
+        // from it (`:8994-9014`), counting the flame top at row 20.
         assert_eq!(climb_cat_tail(&w, 10, 22), 3);
         // topLeftY = 22 - (3 - 1) = 20; the base cell's own row index is 2,
-        // so num3 = 1 - 3/3 = 0 -> 0.1 (`:8959-8963`).
+        // so num3 = 1 - 3/3 = 0 -> 0.1 (`:9155-9163`).
         // Anchor Y = top_left_y*16 + 16*height = 20*16 + 48 = 368; the cell's
         // vector2 Y = 22*16 + tileTop 2 = 354; pivot Y = 368 - 354 = 14.
         let top = cattail_sway(&wind, &w, 10, 22, 2, 0.0);
         assert_eq!(top.pivot, [8.0, 14.0]);
         let cycle = wind.cycle(10, 20, 0.0);
-        // The 519 arm keeps `num = 0.07f` (`TileDrawing.cs:8920`); case 519
-        // (`:8934-8936`) overrides only the wind-place flag, never the 0.15
-        // default. num3 = 1 - 3/3 -> 0.1 (`:8964-8968`).
+        // The 519 arm keeps `num = 0.07f` (`TileDrawing.cs:9111`); case 519
+        // (`:9125-9127`) overrides only the wind-place flag, never the 0.15
+        // default. num3 = 1 - 3/3 -> 0.1 (`:9155-9163`).
         assert_eq!(top.rot, cycle * 0.07 * 0.1);
         // The height and the top-left are the OBJECT's, not the drawn cell's:
         // every cell of the stem rides the same `topLeftY = 20` / `sizeY = 3`,
         // so the pivot walks the ladder 46 / 30 / 14 (`vector2 = j*16 +
-        // tileTop`, `vector.y = topLeftY*16 + 16*sizeY`, `:9167-9195`) and
+        // tileTop`, `vector.y = topLeftY*16 + 16*sizeY`, `:9173-9215`) and
         // num3 the ladder 2/3, 1/3, 0.1.
         let mid = cattail_sway(&wind, &w, 10, 21, 2, 0.0);
         assert_eq!(mid.pivot, [8.0, 30.0]);
@@ -875,5 +945,60 @@ mod tests {
         w.tiles[i].wall = 1;
         let frozen = cattail_sway(&wind, &w, 10, 22, 2, 0.0);
         assert_eq!((frozen.dy, frozen.rot), (0.0, 0.0));
+    }
+
+    // F557 c2141 — `DrawMultiTileGrass` draws NOTHING when `ClimbCatTail`
+    // returns 0 (`num4 = 0` -> `num3 -= -1` -> `topLeftY = base_y + 1`,
+    // `sizeY = 0`: the cell loop `TileDrawing.cs:9144` is empty) and the
+    // registration at `:687-692` only admits 519 cells with
+    // `frameX / 18 <= 4`, with `continue` skipping `DrawSingleTile` for
+    // every other 519 cell. The inline pass must gate on
+    // `cattail_should_draw`; `cattail_sway` must not clamp height 0 to 1.
+    #[test]
+    fn f557_cattail_zero_height_and_unregistered_upper_stem_skip() {
+        let wind = windy();
+        // Base at tile row 10: `while (num2 > 10)` (`:8998`) runs zero
+        // times -> height 0 -> sizeY 0 -> nothing drawn.
+        let mut w = empty_world();
+        let i = w.index(10, 10);
+        w.tiles[i].kind = 519;
+        w.tiles[i].flags = FLAG_ACTIVE;
+        w.tiles[i].frame_x = 0;
+        w.tiles[i].frame_y = 0;
+        w.compute_chunks();
+        assert_eq!(climb_cat_tail(&w, 10, 10), 0);
+        assert!(!cattail_should_draw(&w, 10, 10));
+        // height == 0 must stay finite (no div-by-zero); the neutral value
+        // is only a fallback until the tiles.rs arm calls the gate.
+        let s = cattail_sway(&wind, &w, 10, 10, 2, 0.0);
+        assert_eq!((s.dy, s.rot, s.pivot), (0.0, 0.0, [0.0, 0.0]));
+
+        // Detached upper stem: frameX 126 (`frameX / 18 == 7 > 4`) with no
+        // base below is not a registered special point -> C# skips it.
+        let mut w2 = empty_world();
+        let i = w2.index(10, 21);
+        w2.tiles[i].kind = 519;
+        w2.tiles[i].flags = FLAG_ACTIVE;
+        w2.tiles[i].frame_x = 126;
+        w2.tiles[i].frame_y = 0;
+        w2.compute_chunks();
+        assert!(!cattail_should_draw(&w2, 10, 21));
+
+        // A registered stem (base frameX 0 at row 22): every cell of the
+        // object draws, including the flame top and the upper stem cells.
+        let mut w3 = empty_world();
+        for (row, fx) in [(20, 180), (21, 126), (22, 0)] {
+            let i = w3.index(10, row);
+            w3.tiles[i].kind = 519;
+            w3.tiles[i].flags = FLAG_ACTIVE;
+            w3.tiles[i].frame_x = fx;
+            w3.tiles[i].frame_y = 0;
+        }
+        w3.compute_chunks();
+        for row in 20..=22 {
+            assert!(cattail_should_draw(&w3, 10, row), "row {row}");
+        }
+        // Non-519 cell: false.
+        assert!(!cattail_should_draw(&w3, 11, 21));
     }
 }
