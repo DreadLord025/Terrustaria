@@ -88,10 +88,12 @@
 //!   `:65428` damp below): [`CultistExtra::sound_plays`] exists and the
 //!   wiring passes the fold-open `true`, because the adapter sees no
 //!   `Audio`/camera and the per-style `Playing` half of the C# gate is
-//!   private (`Audio::zombie_playing`); finishing it needs a public
-//!   reachability accessor (`Audio::critter_moan_reachable`,
-//!   `audio.rs:2044`, already draws nothing) plus a stamped carrier on
-//!   `Npc` from `world_sim`;
+//!   private (`Audio::zombie_playing`); finishing it needs the public
+//!   draw-free reachability accessor (`Audio::critter_moan_reachable`,
+//!   `audio.rs:2171`, per style 88..91 / 89 / 105) plus a stamped carrier
+//!   on `Npc` from `world_sim` and the `npc.rs::ai_084_cultist` wiring
+//!   (F102 c1058: BLOCKED cross-file, no `CultistExtra` field can be added
+//!   here without breaking that caller's struct literal);
 //! * the dragon spawn at death is NOT in AI_084: the 490 ritual
 //!   projectile's aiStyle-89 arm spawns it (`Projectile.cs:32869-
 //!   32879` — at `ai[0] == 300`, 454 if no dragon alive else 521;
@@ -1050,8 +1052,16 @@ pub fn cultist_ai_step_with_extra(
                     num14 = 1.0;
                 }
                 // `:65582-65592` — the ring list: the boss FIRST,
-                // then the clones in slot order; flag5 = even count.
-                let count = 1 + clones.len();
+                // then the ACTIVE clones in slot order (`:65587`
+                // `active && type == 440 && ai[3] == whoAmI`);
+                // flag5 = even count.
+                let live: Vec<usize> = clones
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.active)
+                    .map(|(i, _)| i)
+                    .collect();
+                let count = 1 + live.len();
                 let flag5 = count % 2 == 0;
                 // `:65593-65617` — one pass over boss + clones.
                 for num15 in 0..count {
@@ -1087,7 +1097,7 @@ pub fn cultist_ai_step_with_extra(
                         s.y -= s.vy;
                         out.net_update = true;
                     } else {
-                        let clone = &mut clones[num15 - 1];
+                        let clone = &mut clones[live[num15 - 1]];
                         let (c2x, c2y) = clone.center();
                         let dx = env.player_cx + ox - c2x;
                         let dy = env.player_cy + oy - c2y;
@@ -1166,8 +1176,8 @@ pub fn cultist_ai_step_with_extra(
         // `:65676` — (ai[1] >= 4) & flag2, then the INT (ai[1]-4) % num.
         if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num == 0 {
             // `:65680-65711` — the clones' 468s FIRST (slot order,
-            // 3 RNG draws each).
-            for clone in clones.iter_mut() {
+            // 3 RNG draws each; the `:65684` scan keeps only active 440s).
+            for clone in clones.iter_mut().filter(|c| c.active) {
                 clone_fireball(clone, env, s.direction, fx, rng);
             }
             // `:65715-65725` — the boss's 464: NO RNG (fixed 4-speed).
@@ -1203,7 +1213,7 @@ pub fn cultist_ai_step_with_extra(
             // `:65747-65784` — shot #2 (INTEGER division): the clones
             // join with one 468 each.
             if (s.ai1 - 4.0) as i32 / num2 == 2 {
-                for clone in clones.iter_mut() {
+                for clone in clones.iter_mut().filter(|c| c.active) {
                     clone_fireball(clone, env, s.direction, fx, rng);
                 }
             }
@@ -1255,14 +1265,21 @@ pub fn cultist_ai_step_with_extra(
             // (boss only; netMode != 1 is the port's true).
             if s.ai1 == 30.0 && flag2 {
                 s.local_ai1 += 1.0;
-                // `:65908-65913` — num27 = 6 - count capped at 2
+                // `:65900-65913` — `list6` = the ACTIVE 440 clones in slot
+                // order (`:65903`), num27 = 6 - count capped at 2
                 // (NO lower clamp — a >6-clone ring keeps num27
                 // negative and repositions everything, verbatim).
-                let mut num27 = 6 - clones.len() as i32;
+                let list6: Vec<usize> = clones
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.active)
+                    .map(|(i, _)| i)
+                    .collect();
+                let mut num27 = 6 - list6.len() as i32;
                 if num27 > 2 {
                     num27 = 2;
                 }
-                let num28 = clones.len() as i32 + num27 + 1;
+                let num28 = list6.len() as i32 + num27 + 1;
                 // `:65914-65926` — the distance array + the nearest
                 // slot (strict >, first wins ties). The spin angle
                 // is ALL f32 (`(float)Math.PI * 2f`, `(float)num28`,
@@ -1323,7 +1340,7 @@ pub fn cultist_ai_step_with_extra(
                             // indices are SKIPPED, verbatim. Center
                             // = ring point (the FLOAT-half setter).
                             let list_idx = (-num32 - 1) as usize;
-                            let clone = &mut clones[list_idx];
+                            let clone = &mut clones[list6[list_idx]];
                             clone.x = p6x - CULTIST_WIDTH as f32 / 2.0;
                             clone.y = p6y - CULTIST_HEIGHT as f32 / 2.0;
                         }
@@ -1397,8 +1414,9 @@ pub fn cultist_ai_step_with_extra(
         // (the outer `(ai[1] == 20f) & flag2` gate), so this is the arm's
         // single 465 and one 468 per clone.
         if s.ai1 == 20.0 && flag2 {
-            // `:65832-65863` — the clones' one 468 each (slot order).
-            for clone in clones.iter_mut() {
+            // `:65832-65863` — the clones' one 468 each (slot order;
+            // the `:65835` scan keeps only active 440s).
+            for clone in clones.iter_mut().filter(|c| c.active) {
                 clone_fireball(clone, env, s.direction, fx, rng);
             }
             // `:65864-65867` — one 465 at `Center - (0, 100)`; at tick
@@ -1434,7 +1452,7 @@ pub fn cultist_ai_step_with_extra(
             // `:65240-65274` — shot #2 (INTEGER division): the clones'
             // 5-468 fan each (`RotatedByRandom(PI*2/5)`).
             if (s.ai1 - 4.0) as i32 / num5 == 2 {
-                for clone in clones.iter_mut() {
+                for clone in clones.iter_mut().filter(|c| c.active) {
                     clone_fireball_fan(clone, env, s.direction, 5, 1.2566370964050293, fx, rng);
                 }
             }
@@ -2350,5 +2368,76 @@ mod tests {
         assert_eq!(a.3, b.3);
         assert_ne!(a.1, c.1, "a different seed must reach a different stream state");
         assert_ne!(a.1, UnifiedRandom::new(101), "the run consumed draws");
+    }
+
+    /// F102 c1059 — every 440 clone scan filters `Main.npc[k].active`
+    /// (`NPC.cs:65587` ring, `:65684` state 2, `:65755` state 3, `:65835`
+    /// state 4, `:65903` state 5 `list6`, `:66064` state 7): a clone
+    /// deactivated by the purge/despawn arm earlier in the same tick is not
+    /// shot at, not counted in the ring sizes and not repositioned.
+    #[test]
+    fn c1059_inactive_clones_are_skipped_by_the_440_scans() {
+        let make = |active: bool| CultistClone {
+            who_am_i: 1,
+            x: 500.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            ai0: 0.0,
+            ai1: 0.0,
+            local_ai1: 1.0,
+            direction: 1,
+            sprite_direction: 1,
+            life: CLONE_LIFE_MAX,
+            net_update: false,
+            active,
+        };
+        let env = env_at(1000.0, 25.0);
+
+        // State 2: the inactive clone fires nothing and draws nothing; only
+        // the boss's zero-draw 464 lands.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 2.0;
+        s.ai1 = 4.0;
+        let mut clones = [make(false)];
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(17);
+        let mut mirror = UnifiedRandom::new(17);
+        cultist_ai_step(&mut s, &env, &mut clones, &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "no 468 draws from the inactive clone");
+        assert_eq!(fx.projectiles.len(), 1);
+        assert_eq!(fx.projectiles[0].proj_type, 464);
+
+        // State 0 ring (`ai[3] == 0` classic -> num13 == 0): count = 1 (the
+        // boss only) -> the inactive clone keeps its fields untouched.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 0.0;
+        s.ai1 = 40.0;
+        s.ai3 = 0.0;
+        let mut clones = [make(false)];
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(23);
+        cultist_ai_step(&mut s, &env, &mut clones, &mut fx, &mut rng);
+        assert_eq!(s.ai0, 1.0, "the boss takes the ring glide");
+        assert_eq!(clones[0].ai0, 0.0, "the inactive clone is not in list2");
+        assert_eq!(clones[0].x, 500.0);
+        assert!(!clones[0].net_update);
+
+        // State 5 `list6`: the inactive clone is not counted (num27 = 2,
+        // num28 = 3) and is not the `list6[-num33 - 1]` target.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 5.0;
+        s.ai1 = 30.0;
+        let mut clones = [make(false)];
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(19);
+        cultist_ai_step(&mut s, &env, &mut clones, &mut fx, &mut rng);
+        assert_eq!(fx.clone_spawns.len(), 2, "num27 = 6 - 0 capped at 2");
+        assert_eq!(clones[0].x, 500.0, "the inactive clone is not repositioned");
+        assert_eq!(clones[0].y, 0.0);
     }
 }
