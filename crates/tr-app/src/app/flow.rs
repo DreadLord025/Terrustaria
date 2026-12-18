@@ -4129,30 +4129,29 @@ impl App {
                 let l = ui::resource_packs::layout(screen, header_w);
                 let mouse = self.front_pointer();
                 let (available, enabled) = (state.available(), state.enabled());
-                // The two always-appended bars' handles (B2). `CanScroll`
-                // gates the DrawSelf hover probe (`UIScrollbar.cs:105`).
+                // The two bars are appended unconditionally and never set
+                // `AutoHide` (`UIResourcePackSelectionMenu.cs:382-389`/
+                // `:416-422`, `UIScrollbar.cs:29`), so `!AutoHide || CanScroll`
+                // (`:105`) always runs the DrawSelf handle-hover probe — no
+                // overflow gate.
                 let avail_h = ui::workshop_kit::pack_content_height(available.len());
-                if avail_h > l.available_list[3]
-                    && scrollbar_handle_hovered(
-                        l.available_bar,
-                        l.available_list[3],
-                        avail_h,
-                        state.available_scroll,
-                        mouse,
-                    )
-                {
+                if scrollbar_handle_hovered(
+                    l.available_bar,
+                    l.available_list[3],
+                    avail_h,
+                    state.available_scroll,
+                    mouse,
+                ) {
                     return Some(ui::select_hit::SCROLLBAR);
                 }
                 let en_h = ui::workshop_kit::pack_content_height(enabled.len());
-                if en_h > l.enabled_list[3]
-                    && scrollbar_handle_hovered(
-                        l.enabled_bar,
-                        l.enabled_list[3],
-                        en_h,
-                        state.enabled_scroll,
-                        mouse,
-                    )
-                {
+                if scrollbar_handle_hovered(
+                    l.enabled_bar,
+                    l.enabled_list[3],
+                    en_h,
+                    state.enabled_scroll,
+                    mouse,
+                ) {
                     return Some(ui::select_hit::SCROLLBAR);
                 }
                 let divider_h = self.lookups.ui_divider.map_or(4.0, |s| s.height as f32);
@@ -6497,12 +6496,14 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_select_delete_row_parks_the_confirm_page_after_the_lockout() {
-        // The owner's dead Delete row: `DeleteButtonClick`
-        // (`UIWorldListItem.cs:346-358`) parks the target, then `menuMode = 9`.
-        // The row is gated on the entry having a file (`Main.EraseWorld` needs
-        // one), so the fixture entry carries a path (`app/flow.rs:845`).
+        // `DeleteButtonClick` (`UIWorldListItem.cs:346-358`) parks the target
+        // and sets `menuMode = 9`; its handler is subscribed only while the
+        // entry is not a favourite (`:152-155`), and `FavoriteButtonClick`
+        // (`:439`/`:444`) clears/sets that subscription on each toggle.
         let mut app = flow_app(None, Vec::new(), Vec::new());
-        open_world_select(&mut app, vec![world_entry("W1")]);
+        let mut w = world_entry("W1");
+        w.is_favorite = true;
+        open_world_select(&mut app, vec![w]);
         let dir = crate::test_world_helpers::test_scratch("flow-delete-gate");
         for w in &mut app.worlds {
             w.path = Some(dir.join("terrustaria-delete-gate.trwld"));
@@ -6511,6 +6512,20 @@ pub(crate) mod front_flow_tests {
         assert!(!app.pointer.clicks_disabled());
         let (_, l, _) = world_screen(&app);
         let c0 = ui::world_select::card_layout(l.list, 0, false);
+        app.mouse_pos = centre(c0.delete);
+        front_press(&mut app);
+        assert!(
+            app.menu.is_none() && matches!(app.front, Some(FrontScreen::WorldSelect)),
+            "a favourited row never subscribes DeleteButtonClick (`:152-155`)"
+        );
+        // `FavoriteButtonClick` (`:439`) un-favourites the row, re-subscribing
+        // the delete handler (`:444`); the next Delete click parks mode 9.
+        app.mouse_pos = centre(c0.favorite);
+        front_press(&mut app);
+        assert!(
+            !app.worlds[0].is_favorite,
+            "the star click toggles the favourite marker"
+        );
         app.mouse_pos = centre(c0.delete);
         front_press(&mut app);
         assert!(
@@ -9220,8 +9235,17 @@ pub(crate) mod front_flow_tests {
         assert_eq!(app.reforge_cooldown, 0, "the unhovered button clears it");
         assert_eq!(app.reforge_scale, 0.8);
         assert!(app.in_reforge_menu, "the shop is open — no force-close");
-        // Hovered (the mouse on the button centre): the scale ramps up.
+        // Hovered (the mouse on the button centre): the hover latch resolves
+        // from the button hit box at the end of the frame
+        // (`Main.cs:42735-42760`), while the scale/cooldown step reads the
+        // STORED `mouseReforge` from the previous frame (`Main.cs:42652-42666`)
+        // — so the ramp starts on the next frame.
         app.mouse_pos = Vec2::new(120.0, 310.0);
+        app.reforge_cooldown = 30;
+        app.update_reforge_menu();
+        assert!(app.mouse_reforge);
+        assert_eq!(app.reforge_cooldown, 0, "the previous false latch clears it");
+        assert_eq!(app.reforge_scale, 0.8, "no ramp on the latch-arm frame");
         app.reforge_cooldown = 30;
         app.update_reforge_menu();
         assert!(app.mouse_reforge);
@@ -9875,6 +9899,45 @@ pub(crate) mod front_flow_tests {
         assert_eq!(app.front_hit(), Some(RP_BACK_ID));
         app.mouse_pos = centre(l.open_folder);
         assert_eq!(app.front_hit(), Some(RP_OPEN_FOLDER_ID));
+    }
+
+    /// a13-136 — the pack-selection bars are appended unconditionally and
+    /// never set `AutoHide` (`UIResourcePackSelectionMenu.cs:382-389`/
+    /// `:416-422`, `UIScrollbar.cs:29`), so `UIScrollbar.DrawSelf`'s
+    /// `!AutoHide || CanScroll` (`:105`) always runs the handle-hover probe
+    /// and plays 12 on the enter edge — even when the list does not overflow.
+    #[test]
+    fn resource_pack_selection_scrollbar_hover_ignores_the_overflow_gate() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let mut app = flow_app(
+            Some(FrontScreen::ResourcePackSelection(Box::new(
+                ui::resource_packs::PackSelectionState::new(),
+            ))),
+            vec![],
+            vec![],
+        );
+        let l = ui::resource_packs::layout(screen, 0.0);
+        assert!(
+            ui::workshop_kit::pack_content_height(0) <= l.available_list[3],
+            "the empty lists do not overflow — the old gate skipped both bars"
+        );
+        // The empty-list handle is the full-height bar (`SetView` clamps the
+        // view to max, `UIScrollbar.cs:72-78` + `:93`): aim at its centre.
+        let available_handle =
+            ui::panel::scrollbar_handle_at(l.available_bar, l.available_list[3], 0.0, 0.0);
+        app.mouse_pos = centre(available_handle);
+        assert_eq!(app.front_hit(), Some(ui::select_hit::SCROLLBAR));
+        let before = app.audio.played_count();
+        app.front_hover_tick(Some(ui::select_hit::SCROLLBAR));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the handle enter edge plays 12 (`UIScrollbar.cs:117-119`)"
+        );
+        let enabled_handle =
+            ui::panel::scrollbar_handle_at(l.enabled_bar, l.enabled_list[3], 0.0, 0.0);
+        app.mouse_pos = centre(enabled_handle);
+        assert_eq!(app.front_hit(), Some(ui::select_hit::SCROLLBAR));
     }
 
     /// a13-141 - `UIWorkshopImportWorldListItem.GoBackHere` plays 11 a second
