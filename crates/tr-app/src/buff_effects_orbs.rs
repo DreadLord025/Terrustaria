@@ -1,7 +1,7 @@
 //! W4-g27 тАФ the KEEP-ONE canonical module for the lunar-orb buff arms of
-//! `Player.UpdateBuffs` (`Player.cs:10342-10461`): Beetle Endurance 95-97,
+//! `Player.UpdateBuffs` (`Player.cs:10417-10536`): Beetle Endurance 95-97,
 //! Solar Shield 170-172, Beetle Might 98-100 and the Nebula trio 173-181
-//! (the `UpdateBuffs_NebulaBuffs` helper `:12070-12079` rides along).
+//! (the `UpdateBuffs_NebulaBuffs` helper `:12145-12155` rides along).
 //! 18 ids.
 //!
 //! Five branches implemented this block; the keep-one decision (the full
@@ -12,7 +12,7 @@
 //!   stats BEFORE the offense gate, the shared sweep/unset helpers. Kept.
 //! - **c17 `buff_effects_potions_sets.rs`** тАФ the counter-seeding correction:
 //!   `ResetEffects` zeroes `beetleOrbs`/`solarShields`/`nebulaLevel*` every
-//!   frame (`Player.cs:18501-18502`/`:18505`/`:18755`), so the scan state
+//!   frame (`Player.cs:18602-18603`/`:18606`/`:18856`), so the scan state
 //!   starts at 0 each tick тАФ d73's "persists across ticks" claim is WRONG.
 //!   The zeroing is folded into `OrbScanState::reset_effects` below.
 //! - **c16 `buff_effects_orbs.rs`** тАФ the purge-band documentation (the walk
@@ -26,7 +26,7 @@
 //!   gap as c16 (the context counters are caller-seeded, the delete tail
 //!   uses the unadjusted `j`).
 //! - **c18 `buff_effects_summons.rs`** тАФ NO orb arms (it owns 62 + the
-//!   summon keep-alives `:10462-10976`); listed for the census only.
+//!   summon keep-alives `:10537-11051`); listed for the census only.
 //!
 //! Scope: the 18 orb ids ONLY. Mana Heat 396 / Sugar Rush 192 / Brain of
 //! Confusion 321 / Ice Barrier 62 / Mana Sickness 94 stay with their wave
@@ -35,28 +35,44 @@
 //!
 //! Wiring contract (the f12/merger step, NOT this module):
 //! 1. Run the timer tick FIRST (`buffs.rs::update_buffs_tick`, the
-//!    `:9871-9874` decrement тАФ none of the orb ids is in
-//!    `TimeLeftDoesNotDecrease`, `BuffID.cs:47`).
+//!    `:9946-9949` decrement тАФ none of the orb ids is in
+//!    `TimeLeftDoesNotDecrease`, `BuffID.cs:22`).
 //! 2. Call `OrbScanState::reset_effects()` once per frame (the C#
 //!    `ResetEffects` writes), then walk the bar in slot order calling
-//!    `apply_orb_arm` per active slot (`buffType > 0 && buffTime > 0`,
-//!    `:9867-9870`), advancing by the returned `NextSlot` index (clamped
-//!    `>= 0` тАФ the -1 case is the guarded double-delete crash path, where
-//!    the C# throws `DelBuff(-1)` before the loop ever advances).
+//!    `apply_orb_arm` per active slot, advancing by the returned
+//!    `NextSlot` index (clamped `>= 0` тАФ the -1 case is the guarded
+//!    double-delete crash path, where the C# throws `DelBuff(-1)` before
+//!    the loop ever advances). The slot gate is NOT `buffTime > 0`: in
+//!    C# `if (buffType[j] <= 0 || buffTime[j] <= 0) continue;` runs
+//!    BEFORE the decrement (`:9942-9945`) and the decrement at
+//!    `:9946-9949` then drops `buffTime[j]` to 0 on the expiring tick,
+//!    so the arm runs for `buffType > 0 && buffTime >= 0` (post-tick
+//!    time). The live wiring (`buff_frame_wiring.rs`) matches: it skips
+//!    only `buff_time < 0`.
 //! 3. Fold `OrbEffects` onto the live fields AFTER the scan: stats ADD
 //!    (`+=`), `beetle_buff` ORs; the counters/levels already live in
 //!    `OrbScanState` (copy them onto the player fields тАФ they are the C#
 //!    fields, zeroed again next frame by step 2).
+//!    Known deviation (audit-05 a05-033/a05-047): C# adds these stats
+//!    INLINE at each orb slot (`:10506-10507` Might, `:10526` Life
+//!    regen, `:10532-10535` Nebula Damage), interleaved with the other
+//!    buff arms in the same slot pass; this module accumulates them in
+//!    `OrbEffects` and the caller folds ONE summed delta after the scan
+//!    (`buff_frame_wiring.rs::fold_orb`), so the f32 addition order can
+//!    differ when another buff arm also adds to the same stat in the
+//!    same tick. Applying each add at its slot would close the gap; the
+//!    caller wiring is out of this file's scope, so the deviation is
+//!    documented here for now.
 //!
-//! RNG census: ZERO draws in `:10342-10461` + `:12070-12079` тАФ arithmetic
+//! RNG census: ZERO draws in `:10417-10536` + `:12145-12155` тАФ arithmetic
 //! and slot bookkeeping only; the block is stream-neutral by construction.
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
 
-/// The nebula tier window (`UpdateBuffs_NebulaBuffs`, `Player.cs:12077`): a
+/// The nebula tier window (`UpdateBuffs_NebulaBuffs`, `Player.cs:12153`): a
 /// tier that hits `buffTime == 2` steps down and re-arms at 480 ticks.
-pub const NEBULA_TIER_TIME: i32 = 480; // `:12077`
-/// The beetle/solar orb pin (`Player.cs:10344`/`:10379`): `buffTime[j] = 5`
+pub const NEBULA_TIER_TIME: i32 = 480; // `:12153`
+/// The beetle/solar orb pin (`Player.cs:10419`/`:10454`): `buffTime[j] = 5`
 /// тАФ the armor set re-grants the buff every tick while worn.
 pub const ORB_BUFF_TIME: i32 = 5;
 
@@ -65,42 +81,42 @@ pub const ORB_BUFF_TIME: i32 = 5;
 /// matching every other ported `UpdateBuffs` arm.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OrbContext {
-    /// `beetleDefense` (`Player.cs:10366`) тАФ `ApplySetBonus_BeetleDefense`
-    /// (`:16499-16501`, the Beetle Shell chestpiece, armed by the armor-set
+    /// `beetleDefense` (`Player.cs:10441`) тАФ `ApplySetBonus_BeetleDefense`
+    /// (`:16601-16603`, the Beetle Shell chestpiece, armed by the armor-set
     /// lane before the scan).
     pub beetle_defense: bool,
-    /// `beetleOffense` (`:10433`) тАФ `ApplySetBonus_BeetleDamage`
-    /// (`:16529-16532`, the Beetle Scale Mail chestpiece).
+    /// `beetleOffense` (`:10508`) тАФ `ApplySetBonus_BeetleDamage`
+    /// (`:16631-16634`, the Beetle Scale Mail chestpiece).
     pub beetle_offense: bool,
-    /// `setSolar` (`:10401`) тАФ `ApplySetBonus_Solar` (`:16366-16369`).
+    /// `setSolar` (`:10476`) тАФ `ApplySetBonus_Solar` (`:16467-16470`).
     pub set_solar: bool,
 }
 
 /// The scan's read-write counters тАФ the C# `Player` fields `beetleOrbs` /
 /// `solarShields` / `nebulaLevel*`. CORRECTION over d73: `ResetEffects`
-/// zeroes ALL of them every frame (`Player.cs:18501` beetleOrbs, `:18505`
-/// solarShields, `:18755` the nebula trio), so the scan starts at 0 each
+/// zeroes ALL of them every frame (`Player.cs:18602` beetleOrbs, `:18606`
+/// solarShields, `:18856` the nebula trio), so the scan starts at 0 each
 /// tick; within the tick the arms read + assign them sequentially (the
 /// wave-B `thorns` pattern). The caller keeps ONE of these per player and
 /// calls `reset_effects()` once per frame before the scan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OrbScanState {
-    /// `beetleOrbs` (`:10365`/`:10430`, zeroed `:10368`/`:10435`) тАФ shared
+    /// `beetleOrbs` (`:10440`/`:10505`, zeroed `:10443`/`:10510`) тАФ shared
     /// by BOTH beetle families (Endurance and Might).
     pub beetle_orbs: i32,
-    /// `solarShields` (`:10400`, zeroed `:10403`).
+    /// `solarShields` (`:10475`, zeroed `:10478`).
     pub solar_shields: i32,
-    /// `nebulaLevelLife` (`:10450` via `:12072`).
+    /// `nebulaLevelLife` (`:10525` via `:12147-12148`).
     pub nebula_level_life: i32,
-    /// `nebulaLevelMana` (`:10446` via `:12072`).
+    /// `nebulaLevelMana` (`:10521` via `:12147-12148`).
     pub nebula_level_mana: i32,
-    /// `nebulaLevelDamage` (`:10455` via `:12072`).
+    /// `nebulaLevelDamage` (`:10530` via `:12147-12148`).
     pub nebula_level_damage: i32,
 }
 
 impl OrbScanState {
-    /// The `ResetEffects` writes (`Player.cs:18501`/`:18505`/`:18755`) тАФ
-    /// call once per frame BEFORE the buff scan. (`beetleBuff` `:18502`
+    /// The `ResetEffects` writes (`Player.cs:18602`/`:18606`/`:18856`) тАФ
+    /// call once per frame BEFORE the buff scan. (`beetleBuff` `:18603`
     /// rides the accumulator's per-tick default instead.)
     pub fn reset_effects(&mut self) {
         *self = Self::default();
@@ -108,32 +124,34 @@ impl OrbScanState {
 }
 
 /// One tick's accumulated stat/flag writes of the orb block. Stats ADD per
-/// slot exactly like the C# chain; `beetle_buff` ORs. Slot mutations (the
-/// time pins, the tier sweeps, the nebula step-down) run on `BuffSlots`
-/// directly тАФ they are NOT recorded here.
+/// slot in slot order like the C# chain; `beetle_buff` ORs. Slot mutations
+/// (the time pins, the tier sweeps, the nebula step-down) run on `BuffSlots`
+/// directly тАФ they are NOT recorded here. The adds land in one fold after
+/// the scan, so the f32 addition order vs the C# inline adds differs (see
+/// the module header's known deviation).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OrbEffects {
-    /// `beetleBuff = true` (`:10374`/`:10441`) тАФ the set-gated flag; reset
-    /// every frame (`:18502`).
+    /// `beetleBuff = true` (`:10449`/`:10516`) тАФ the set-gated flag; reset
+    /// every frame (`:18603`).
     pub beetle_buff: bool,
-    /// 98-100 `meleeDamage += 0.1f * beetleOrbs` (`:10431`) + 179-181
-    /// `+= 0.15f * nebulaLevelDamage` (`:10457`).
+    /// 98-100 `meleeDamage += 0.1f * beetleOrbs` (`:10506`) + 179-181
+    /// `+= 0.15f * nebulaLevelDamage` (`:10532`).
     pub melee_damage: f32,
-    /// 98-100 `meleeSpeed += 0.1f * beetleOrbs` (`:10432`).
+    /// 98-100 `meleeSpeed += 0.1f * beetleOrbs` (`:10507`).
     pub melee_speed: f32,
-    /// 179-181 (`:10458`).
+    /// 179-181 (`:10533`).
     pub ranged_damage: f32,
-    /// 179-181 (`:10459`).
+    /// 179-181 (`:10534`).
     pub magic_damage: f32,
-    /// 179-181 (`:10460`).
+    /// 179-181 (`:10535`).
     pub minion_damage: f32,
-    /// 173-175 `lifeRegen += 6 * nebulaLevelLife` (`:10451`).
+    /// 173-175 `lifeRegen += 6 * nebulaLevelLife` (`:10526`).
     pub life_regen: i32,
 }
 
 /// The result of one arm: either the id is outside the orb block (the
 /// caller's `else if` chain continues) or the caller's NEXT slot index тАФ
-/// the C# `j` after the arm plus the `for` loop's `j++` (`Player.cs:9865`).
+/// the C# `j` after the arm plus the `for` loop's `j++` (`Player.cs:9940`).
 /// A plain keep is `j + 1`; a `DelBuff(j); j--` rescan is `j`; the
 /// double-delete quirk can be `j - 1`. The caller clamps to `>= 0` (the
 /// -1 case is the guarded crash path тАФ the C# `DelBuff(-1)` throws before
@@ -144,25 +162,25 @@ pub enum OrbArmResult {
     NextSlot(i32),
 }
 
-/// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12070-12079`), verbatim:
+/// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12145-12155`), verbatim:
 /// `nebulaLevel = 1 + buffType[b] - baseBuffId`; at `buffTime[b] == 2` with
 /// `level > 1` the tier steps down (`level--`, `buffType[b]--`,
 /// `buffTime[b] = 480`) instead of expiring. The downgrade rewrites the
 /// slot IN PLACE (no DelBuff), so the caller advances normally. Returns
 /// the post-step level the caller's stat adds read.
 fn nebula_buffs(slots: &mut BuffSlots, level: &mut i32, base_buff_id: i32, b: usize) -> i32 {
-    *level = 1 + slots.buff_type[b] - base_buff_id; // `:12072`
+    *level = 1 + slots.buff_type[b] - base_buff_id; // `:12147-12148`
     if slots.buff_time[b] == 2 && *level > 1 {
-        // `:12073-12078`
+        // `:12149-12154`
         *level -= 1;
-        slots.buff_type[b] -= 1; // `:12076`
-        slots.buff_time[b] = NEBULA_TIER_TIME; // `:12077`
+        slots.buff_type[b] -= 1; // `:12152`
+        slots.buff_time[b] = NEBULA_TIER_TIME; // `:12153`
     }
     *level
 }
 
 /// The shared orb-tier sweep of the Beetle/Solar families
-/// (`Player.cs:10346-10364` / `:10381-10399` / `:10411-10429`): when the
+/// (`Player.cs:10421-10439` / `:10456-10474` / `:10486-10504`): when the
 /// stored orb count differs from this slot's tier `num`, a DOWNGRADE
 /// (`orbs > num`) deletes just this slot (`DelBuff(j); j--`), an UPGRADE
 /// deletes every slot whose tier is `base..=base + num - 1` (the lower
@@ -174,10 +192,10 @@ fn orb_tier_sweep(slots: &mut BuffSlots, j: usize, orbs: i32, num: i32, base: i3
     let mut jj = j as i32;
     if orbs > 0 && orbs != num {
         if orbs > num {
-            slots.del_buff(jj as usize); // `:10350`/`:10385`/`:10415`
-            jj -= 1; // `:10351`/`:10386`/`:10416`
+            slots.del_buff(jj as usize); // `:10425`/`:10460`/`:10490`
+            jj -= 1; // `:10426`/`:10461`/`:10491`
         } else {
-            // `:10355-10362` / `:10390-10397` / `:10420-10427` тАФ the
+            // `:10430-10437` / `:10465-10472` / `:10495-10502` тАФ the
             // `for m тАж DelBuff(m); m--` rescan over the INCLUSIVE band.
             let mut m = 0usize;
             while m < MAX_BUFFS {
@@ -195,7 +213,7 @@ fn orb_tier_sweep(slots: &mut BuffSlots, j: usize, orbs: i32, num: i32, base: i3
 }
 
 /// The `!setFlag` tail shared by the three orb families
-/// (`Player.cs:10366-10371` / `:10401-10406` / `:10433-10438`): zero the
+/// (`Player.cs:10441-10446` / `:10476-10481` / `:10508-10513`): zero the
 /// orbs and `DelBuff(j); j--` тАФ using the ALREADY-adjusted `j` from the
 /// sweep. C# quirk preserved: after a downgrade delete `j` was decremented,
 /// so this second delete hits the slot BEFORE the original. When that `j`
@@ -204,15 +222,15 @@ fn orb_tier_sweep(slots: &mut BuffSlots, j: usize, orbs: i32, num: i32, base: i3
 /// unreachable in retail play: the counters reset to 0 every frame, so a
 /// downgrade needs an earlier KEPT slot whose own set flag was on).
 fn orb_unset_tail(slots: &mut BuffSlots, orbs: &mut i32, jj: i32) -> i32 {
-    *orbs = 0; // `:10368`/`:10403`/`:10435`
+    *orbs = 0; // `:10443`/`:10478`/`:10510`
     if jj >= 0 {
-        slots.del_buff(jj as usize); // `:10369`/`:10404`/`:10436`
+        slots.del_buff(jj as usize); // `:10444`/`:10479`/`:10511`
     }
     // The arm's `j--` cancels the loop's `j++` тЖТ the next index is `jj`.
     jj
 }
 
-/// Beetle Endurance, buffs 95-97 (`Player.cs:10342-10376`): pin
+/// Beetle Endurance, buffs 95-97 (`Player.cs:10417-10451`): pin
 /// `buffTime = 5`, the tier sweep on the shared `beetleOrbs`, then the
 /// `beetleDefense` gate (`beetleBuff = true` when set).
 fn beetle_endurance_arm(
@@ -222,19 +240,19 @@ fn beetle_endurance_arm(
     ctx: &OrbContext,
     j: usize,
 ) -> i32 {
-    slots.buff_time[j] = ORB_BUFF_TIME; // `:10344`
-    let num = 1 + slots.buff_type[j] - 95; // `:10345` num8 `(byte)(1 + тАж)`
+    slots.buff_time[j] = ORB_BUFF_TIME; // `:10419`
+    let num = 1 + slots.buff_type[j] - 95; // `:10420` num8 `(byte)(1 + тАж)`
     let jj = orb_tier_sweep(slots, j, s.beetle_orbs, num, 95);
-    s.beetle_orbs = num; // `:10365`
+    s.beetle_orbs = num; // `:10440`
     if !ctx.beetle_defense {
-        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10366-10371`
+        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10441-10446`
     } else {
-        e.beetle_buff = true; // `:10374`
+        e.beetle_buff = true; // `:10449`
         jj + 1
     }
 }
 
-/// Solar Shield, buffs 170-172 (`Player.cs:10377-10407`): the same shape
+/// Solar Shield, buffs 170-172 (`Player.cs:10452-10482`): the same shape
 /// on `solarShields`/`setSolar`; NO `beetleBuff` flag (the C# arm has no
 /// `else`), no stat adds тАФ the shield count IS the state.
 fn solar_shield_arm(
@@ -243,18 +261,18 @@ fn solar_shield_arm(
     ctx: &OrbContext,
     j: usize,
 ) -> i32 {
-    slots.buff_time[j] = ORB_BUFF_TIME; // `:10379`
-    let num = 1 + slots.buff_type[j] - 170; // `:10380` num9
+    slots.buff_time[j] = ORB_BUFF_TIME; // `:10454`
+    let num = 1 + slots.buff_type[j] - 170; // `:10455` num9
     let jj = orb_tier_sweep(slots, j, s.solar_shields, num, 170);
-    s.solar_shields = num; // `:10400`
+    s.solar_shields = num; // `:10475`
     if !ctx.set_solar {
-        orb_unset_tail(slots, &mut s.solar_shields, jj) // `:10401-10406`
+        orb_unset_tail(slots, &mut s.solar_shields, jj) // `:10476-10481`
     } else {
         jj + 1
     }
 }
 
-/// Beetle Might, buffs 98-100 (`Player.cs:10408-10443`): NO time pin
+/// Beetle Might, buffs 98-100 (`Player.cs:10483-10518`): NO time pin
 /// (unlike Endurance); the tier sweep on the shared `beetleOrbs`, then
 /// `meleeDamage`/`meleeSpeed += 0.1 * orbs` тАФ read AFTER the assignment,
 /// BEFORE the `beetleOffense` gate (the stats land even on the delete
@@ -266,15 +284,15 @@ fn beetle_might_arm(
     ctx: &OrbContext,
     j: usize,
 ) -> i32 {
-    let num = 1 + slots.buff_type[j] - 98; // `:10410` num10
+    let num = 1 + slots.buff_type[j] - 98; // `:10485` num10
     let jj = orb_tier_sweep(slots, j, s.beetle_orbs, num, 98);
-    s.beetle_orbs = num; // `:10430`
-    e.melee_damage += 0.1f32 * s.beetle_orbs as f32; // `:10431`
-    e.melee_speed += 0.1f32 * s.beetle_orbs as f32; // `:10432`
+    s.beetle_orbs = num; // `:10505`
+    e.melee_damage += 0.1f32 * s.beetle_orbs as f32; // `:10506`
+    e.melee_speed += 0.1f32 * s.beetle_orbs as f32; // `:10507`
     if !ctx.beetle_offense {
-        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10433-10438`
+        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10508-10513`
     } else {
-        e.beetle_buff = true; // `:10441`
+        e.beetle_buff = true; // `:10516`
         jj + 1
     }
 }
@@ -293,30 +311,30 @@ pub fn apply_orb_arm(
 ) -> OrbArmResult {
     let buff_type = slots.buff_type[j];
     let next = match buff_type {
-        95..=97 => beetle_endurance_arm(e, s, slots, ctx, j), // `:10342`
-        170..=172 => solar_shield_arm(s, slots, ctx, j), // `:10377`
-        98..=100 => beetle_might_arm(e, s, slots, ctx, j), // `:10408`
+        95..=97 => beetle_endurance_arm(e, s, slots, ctx, j), // `:10417`
+        170..=172 => solar_shield_arm(s, slots, ctx, j), // `:10452`
+        98..=100 => beetle_might_arm(e, s, slots, ctx, j), // `:10483`
         176..=178 => {
-            // `:10444-10447` тАФ Nebula Mana: the level only (the mana-regen
+            // `:10519-10522` тАФ Nebula Mana: the level only (the mana-regen
             // consumer reads `nebulaLevelMana` in its own lane).
             nebula_buffs(slots, &mut s.nebula_level_mana, 176, j);
             j as i32 + 1
         }
         173..=175 => {
-            // `:10448-10452` тАФ Nebula Life: level + regen ├Ч6 per level.
+            // `:10523-10527` тАФ Nebula Life: level + regen ├Ч6 per level.
             let level = nebula_buffs(slots, &mut s.nebula_level_life, 173, j);
-            e.life_regen += 6 * level; // `:10451`
+            e.life_regen += 6 * level; // `:10526`
             j as i32 + 1
         }
         179..=181 => {
-            // `:10453-10461` тАФ Nebula Damage: one num12 = 0.15 ├Ч level,
+            // `:10528-10536` тАФ Nebula Damage: one num12 = 0.15 ├Ч level,
             // added to all four classes.
             let level = nebula_buffs(slots, &mut s.nebula_level_damage, 179, j);
-            let num12 = 0.15f32 * level as f32; // `:10456`
-            e.melee_damage += num12; // `:10457`
-            e.ranged_damage += num12; // `:10458`
-            e.magic_damage += num12; // `:10459`
-            e.minion_damage += num12; // `:10460`
+            let num12 = 0.15f32 * level as f32; // `:10531`
+            e.melee_damage += num12; // `:10532`
+            e.ranged_damage += num12; // `:10533`
+            e.magic_damage += num12; // `:10534`
+            e.minion_damage += num12; // `:10535`
             j as i32 + 1
         }
         _ => return OrbArmResult::NotHandled,
@@ -352,7 +370,7 @@ mod tests {
 
     #[test]
     fn w4_g27_reset_effects_zeroes_the_counters_every_frame() {
-        // The c17 correction over d73: `Player.cs:18501`/`:18505`/`:18755`
+        // The c17 correction over d73: `Player.cs:18602`/`:18606`/`:18856`
         // тАФ ResetEffects zeroes beetleOrbs/solarShields/the nebula trio.
         let mut s = OrbScanState {
             beetle_orbs: 3,
@@ -367,12 +385,27 @@ mod tests {
 
     #[test]
     fn w4_g27_95_beetle_endurance_pins_five_and_sets_the_flag() {
-        // `:10344-10374`: tier 1, no stored orbs, defense worn.
+        // `:10419-10449`: tier 1, no stored orbs, defense worn.
         let ctx = OrbContext { beetle_defense: true, ..Default::default() };
         let mut sl = slots(&[(95, 2)]);
         let mut st = OrbScanState::default();
         let (e, r) = run(&mut st, &mut sl, &ctx, 0);
-        assert_eq!(sl.buff_time[0], 5, "the orb pin (:10344)");
+        assert_eq!(sl.buff_time[0], 5, "the orb pin (:10419)");
+        assert_eq!(st.beetle_orbs, 1);
+        assert!(e.beetle_buff);
+        assert_eq!(r, OrbArmResult::NextSlot(1));
+    }
+
+    #[test]
+    fn w4_g27_expiring_tick_time_zero_still_runs_the_arm() {
+        // C# `:9942-9945` skip runs BEFORE the `:9946-9949` decrement, so
+        // an expiring slot (post-decrement `buffTime == 0`) still reaches
+        // its arm; Endurance then pins the time back to 5 (`:10419`).
+        let ctx = OrbContext { beetle_defense: true, ..Default::default() };
+        let mut sl = slots(&[(95, 0)]);
+        let mut st = OrbScanState::default();
+        let (e, r) = run(&mut st, &mut sl, &ctx, 0);
+        assert_eq!(sl.buff_time[0], 5, "the pin runs at buffTime == 0 (:10419)");
         assert_eq!(st.beetle_orbs, 1);
         assert!(e.beetle_buff);
         assert_eq!(r, OrbArmResult::NextSlot(1));
@@ -394,7 +427,7 @@ mod tests {
 
     #[test]
     fn w4_g27_97_upgrade_sweep_deletes_the_lower_tiers_including_self() {
-        // `:10355-10362`: stored orbs 1, this slot tier 3 (97) -> every
+        // `:10430-10437`: stored orbs 1, this slot tier 3 (97) -> every
         // slot in 95..=97 is DelBuff'd (the m-- rescan), orbs = 3. The
         // outer j is NOT decremented: the shifted-in Regen skips its arm.
         let ctx = OrbContext { beetle_defense: true, ..Default::default() };
@@ -410,7 +443,7 @@ mod tests {
 
     #[test]
     fn w4_g27_95_downgrade_deletes_self_and_rescans() {
-        // `:10348-10352`: stored orbs 3, this slot tier 1 -> DelBuff(j);
+        // `:10423-10427`: stored orbs 3, this slot tier 1 -> DelBuff(j);
         // j-- (the next index stays j), orbs = 1, flag still set.
         let ctx = OrbContext { beetle_defense: true, ..Default::default() };
         let mut sl = slots(&[(2, 100), (95, 5), (3, 100)]);
@@ -424,7 +457,7 @@ mod tests {
 
     #[test]
     fn w4_g27_95_defense_off_zeroes_orbs_and_deletes() {
-        // `:10366-10371`: no set -> orbs = 0, DelBuff(j); j--, no flag.
+        // `:10441-10446`: no set -> orbs = 0, DelBuff(j); j--, no flag.
         let mut sl = slots(&[(96, 5), (2, 100)]);
         let mut st = OrbScanState::default();
         let (e, r) = run(&mut st, &mut sl, &OrbContext::default(), 0);
@@ -462,7 +495,7 @@ mod tests {
 
     #[test]
     fn w4_g27_98_beetle_might_no_pin_stats_before_the_gate() {
-        // `:10408-10442`: NO buffTime pin; tier 2 -> +0.2 melee damage and
+        // `:10483-10517`: NO buffTime pin; tier 2 -> +0.2 melee damage and
         // speed; offense worn -> flag.
         let ctx = OrbContext { beetle_offense: true, ..Default::default() };
         let mut sl = slots(&[(99, 3)]);
@@ -478,7 +511,7 @@ mod tests {
 
     #[test]
     fn w4_g27_98_might_offense_off_still_adds_the_stats_then_deletes() {
-        // `:10431-10432` run BEFORE the `:10433` gate тАФ the stats land on
+        // `:10506-10507` run BEFORE the `:10508` gate тАФ the stats land on
         // the delete tick too (c16/d73/d74 agree; pinned here).
         let mut sl = slots(&[(100, 3)]);
         let mut st = OrbScanState::default();
@@ -493,7 +526,7 @@ mod tests {
     #[test]
     fn w4_g27_98_might_sweep_shares_the_beetle_orbs_counter() {
         // The Might family sweeps on the SAME beetleOrbs the Endurance
-        // family writes (`:10411` reads what `:10365` left): stored 1 from
+        // family writes (`:10486` reads what `:10440` left): stored 1 from
         // an Endurance slot, Might tier 3 upgrades -> band 98..=100.
         let ctx = OrbContext { beetle_offense: true, ..Default::default() };
         let mut sl = slots(&[(98, 5), (100, 5), (2, 100)]);
@@ -506,7 +539,7 @@ mod tests {
 
     #[test]
     fn w4_g27_170_solar_shield_pins_and_gates_on_set_solar() {
-        // `:10377-10406`: tier 3 pin 5, shields = 3, set worn -> keep; no
+        // `:10452-10481`: tier 3 pin 5, shields = 3, set worn -> keep; no
         // beetle_buff flag, no stat adds.
         let ctx = OrbContext { set_solar: true, ..Default::default() };
         let mut sl = slots(&[(172, 2)]);
@@ -534,7 +567,7 @@ mod tests {
 
     #[test]
     fn w4_g27_170_solar_upgrade_band_is_inclusive() {
-        // c16's band witness on the Solar family (`:10392`).
+        // c16's band witness on the Solar family (`:10467`).
         let ctx = OrbContext { set_solar: true, ..Default::default() };
         let mut sl = slots(&[(170, 5), (172, 5), (2, 100)]);
         let mut st = OrbScanState { solar_shields: 1, ..Default::default() };
@@ -546,7 +579,7 @@ mod tests {
 
     #[test]
     fn w4_g27_173_nebula_life_tier_steps_down_at_time_two() {
-        // `:12072-12078` via `:10448-10452`: buff 174 (tier 2) at time 2
+        // `:12147-12154` via `:10523-10527`: buff 174 (tier 2) at time 2
         // -> level 1, buffType 173, time 480; lifeRegen += 6 * 1.
         let mut sl = slots(&[(174, 2)]);
         let mut st = OrbScanState::default();
@@ -571,7 +604,7 @@ mod tests {
 
     #[test]
     fn w4_g27_173_nebula_tier_one_at_time_two_does_not_step() {
-        // The `level > 1` guard (`:12073`): tier 1 at time 2 stays put.
+        // The `level > 1` guard (`:12149`): tier 1 at time 2 stays put.
         let mut sl = slots(&[(173, 2)]);
         let mut st = OrbScanState::default();
         let (e, _) = run(&mut st, &mut sl, &OrbContext::default(), 0);
@@ -583,7 +616,7 @@ mod tests {
 
     #[test]
     fn w4_g27_176_nebula_mana_sets_the_level_only() {
-        // `:10444-10447`: the mana tier writes nebulaLevelMana, no stats.
+        // `:10519-10522`: the mana tier writes nebulaLevelMana, no stats.
         let mut sl = slots(&[(177, 2)]);
         let mut st = OrbScanState::default();
         let (e, _) = run(&mut st, &mut sl, &OrbContext::default(), 0);
@@ -596,7 +629,7 @@ mod tests {
 
     #[test]
     fn w4_g27_179_nebula_damage_fifteen_percent_per_level() {
-        // `:10453-10461`: tier 3 -> 0.15 * 3 = 0.45 on all four classes.
+        // `:10528-10536`: tier 3 -> 0.15 * 3 = 0.45 on all four classes.
         let mut sl = slots(&[(181, 50)]);
         let mut st = OrbScanState::default();
         let (e, _) = run(&mut st, &mut sl, &OrbContext::default(), 0);
@@ -609,7 +642,7 @@ mod tests {
     #[test]
     fn w4_g27_nebula_levels_are_last_slot_wins_within_the_tick() {
         // The C# `ref` reassigns per slot: two Life slots -> the LAST
-        // slot's level wins, but the regen adds STACK (`:10451` per slot).
+        // slot's level wins, but the regen adds STACK (`:10526` per slot).
         let mut sl = slots(&[(173, 100), (175, 100)]);
         let mut st = OrbScanState::default();
         let mut e = OrbEffects::default();
