@@ -1490,6 +1490,10 @@ pub fn draw_hud(
     // them while the crafting panel draws, then emit with the pending text.
     let mut craft_filter_text: Option<String> = None;
     let mut craft_hover_item: Option<ItemSlot> = None;
+    // F590/c2458 — `Main.DrawHotbarLockIcon`'s hover label
+    // (`Main.cs:43628-43635`, `Lang.inter[5]`/`[6]`): captured while the
+    // inventory draws, emitted through the pending-mouse-text pass below.
+    let mut hotbar_lock_text: Option<String> = None;
     // F379/c2601 — `Main.HoverOverCraftingItemButton`'s
     // `if (focusRecipe != recipeIndex) HoverItem.tooltipSlot = 1;`
     // (`Main.cs:43389-43392`): set while the crafting panel draws, consumed by
@@ -1899,9 +1903,15 @@ pub fn draw_hud(
             auto_paint,
             unlocked_biome_torches,
         ) >= 10;
-        if chrome::draw_hotbar_lock(
+        let hotbar_lock_tick = chrome::draw_hotbar_lock(
             r, lookups, push_side_tools_up, hb_locked, mouse_pos, hotbar_lock_hover,
-        ) {
+        );
+        // F590/c2458 — `DrawHotbarLockIcon`'s hover label: `stateful_tick`
+        // above leaves the live hover flag in `*hotbar_lock_hover`, which is
+        // the C# `flag` that guards `MouseText(Lang.inter[5/6].Value, 0, 0)`
+        // (`Main.cs:43624-43635`).
+        hotbar_lock_text = chrome::hotbar_lock_hover_text(*hotbar_lock_hover, hb_locked);
+        if hotbar_lock_tick {
             chest_panel.audio.play("Menu_Tick"); // `:42515` → `:3244`
         }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
@@ -2855,6 +2865,19 @@ pub fn draw_hud(
     // `Main.cs:43068-43071`; reforge `hoverItemName` at `:42745` + the layer-33
     // gate), so they take part in the earlier-text test too.
     let hover_item_nonempty = hover_item.is_some_and(|(_, h)| slot_non_empty(h));
+    // F590/c2458 — `Main.DrawHotbarLockIcon` (`Main.cs:43612-43649`): a
+    // hovered lock claims `player.mouseInterface = true` (`:43627`) and
+    // `MouseText(Lang.inter[5/6].Value, 0, 0)` (`:43628-43635`) with
+    // `mouseText = true` (`:43636`). `MouseTextInner` returns under a carried
+    // housing head (`:20478-20481`) and draws the `HoverItem` tooltip instead
+    // of the cursor text while `HoverItem.type > 0` (`:20499-20503`), so the
+    // pending label paints only when neither owns the text.
+    if let Some(text) = hotbar_lock_text
+        .as_deref()
+        .filter(|_| !mouse_npc.carried() && !hover_item_nonempty)
+    {
+        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+    }
     let earlier_text = hover_item_nonempty
         || air_slot_label.is_some()
         || hotbar_name.is_some()
@@ -2870,7 +2893,10 @@ pub fn draw_hud(
         || mouse_npc.carried()
         // `MinimapFrame.MouseTextNoOverride("")` (`:162-164`) blocks every
         // later `MouseText`, including this world-hover pass. K10-20.
-        || mouse_text_no_override;
+        || mouse_text_no_override
+        // F590/c2458 — the hotbar lock label sets `mouseText = true`
+        // (`Main.cs:43636`), which the `DrawMouseOver` gate reads.
+        || hotbar_lock_text.is_some();
     // c2541 — both `DrawMouseOver` world-hover arms set `MouseText = true`
     // (drop `Main.cs:44042-44043`, NPC `:44239-44240`), which the sign arm's
     // `!mouseText` gate (`Main.cs:44074`) reads. Remember that this pass drew.
@@ -2922,6 +2948,9 @@ pub fn draw_hud(
         || loadout_hover_text.is_some()
         || reforge_hover_text.is_some()
         || craft_filter_text.is_some()
+        // F590/c2458 — the hotbar lock label sets `mouseText = true`
+        // (`Main.cs:43636`).
+        || hotbar_lock_text.is_some()
         // c2541 — the drop/NPC world hover sets `Main.mouseText = true`
         // (`Main.cs:44042-44043`, `:44239-44240`), so the sign arm's
         // `!mouseText` gate (`:44074`) must stay shut.
@@ -2974,7 +3003,10 @@ pub fn draw_hud(
         || over_chest_panel
         || bestiary_open
         || over_dialog
-        || over_reforge;
+        || over_reforge
+        // F590/c2458 — `player[myPlayer].mouseInterface = true` on the
+        // hotbar-lock hover (`Main.cs:43627`).
+        || hotbar_lock_text.is_some();
     if let Some(text) = sign_hover_text.filter(|_| !mouse_text_drawn && !mouse_interface) {
         tooltip::draw_sign_hover_tooltip(
             r,
@@ -4107,6 +4139,69 @@ mod tests {
         assert!(hud.contains("crafting::search_shown_with(craft_shown, &search, &base_tooltip_ctx)"));
         assert!(!hud.contains("crafting::search_shown("));
     }
+
+    /// c2546 — `Main.DrawPlayerChat`'s input snippet list (`Main.cs:42060-42071`):
+    /// `ParseMessage` first, then the non-empty IME composition in
+    /// `imeCompositionStringColor` (`Main.cs:1955` = `ChatColors.ServerMessage`,
+    /// `ChatColors.cs:13`: `(255, 240, 20)`), then the `"|"` blinker. The
+    /// composition snippet is a raw `TextSnippet`, not parsed markup.
+    #[test]
+    fn c2546_chat_input_spans_order_the_ime_composition_between_text_and_blinker() {
+        let plain = chat_input_spans("hello", "", false);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].text, "hello");
+        assert_eq!(plain[0].color, [255, 255, 255]);
+
+        let with_ime = chat_input_spans("hello", "にほん", true);
+        assert_eq!(with_ime.len(), 3, "text, composition, blinker");
+        assert_eq!(with_ime[0].text, "hello");
+        assert_eq!(with_ime[1].text, "にほん");
+        assert_eq!(with_ime[1].text_original, "にほん");
+        assert_eq!(with_ime[1].color, IME_COMPOSITION_STRING_COLOR);
+        assert_eq!(with_ime[1].color, crate::chat::COLOR_SERVER_MESSAGE);
+        assert_eq!(with_ime[1].color, [255, 240, 20]);
+        assert_eq!(with_ime[1].kind, crate::chat::ChatSnippetKind::Text);
+        assert!(!with_ime[1].delete_whole);
+        assert_eq!(with_ime[2].text, "|");
+        assert_eq!(with_ime[2].color, [255, 255, 255]);
+
+        // Blink off still keeps the composition, and an empty composition is
+        // omitted (`compositionString.Length > 0`, `Main.cs:42064-42067`).
+        let no_blink = chat_input_spans("a", "x", false);
+        assert_eq!(no_blink.len(), 2);
+        assert_eq!(no_blink[1].text, "x");
+        let empty = chat_input_spans("a", "", true);
+        assert_eq!(empty.len(), 2);
+        assert_eq!(empty[1].text, "|");
+
+        // `new TextSnippet(compositionString, ...)` is not ParseMessage'd: the
+        // markup stays literal inside the single composition span.
+        let raw = chat_input_spans("", "[i:2]", false);
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0].text, "[i:2]");
+        assert_eq!(raw[0].kind, crate::chat::ChatSnippetKind::Text);
+        assert!(raw
+            .iter()
+            .all(|s| !matches!(s.kind, crate::chat::ChatSnippetKind::Item)));
+    }
+
+    /// F590/c2458 — the `ui/mod.rs` half: `DrawHotbarLockIcon`'s hover label
+    /// (`Main.cs:43628-43635`) and the `mouseInterface` / `mouseText` frame
+    /// claims (`:43627`, `:43636`) are wired into `draw_hud`.
+    #[test]
+    fn followups_c2458_hotbar_lock_hover_wires_label_and_claims() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(hud.contains("chrome::hotbar_lock_hover_text(*hotbar_lock_hover, hb_locked)"));
+        assert_eq!(
+            hud.matches("hotbar_lock_text.is_some()").count(),
+            3,
+            "earlier_text + mouse_text_drawn + mouse_interface"
+        );
+        assert!(hud.contains("if let Some(text) = hotbar_lock_text"));
+    }
 }
 
 /// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:83`):
@@ -4126,6 +4221,45 @@ pub(crate) const CHAT_SHADOW: [[f32; 2]; 4] = [
     [0.0, -2.0],
     [0.0, 2.0],
 ];
+
+/// `Main.imeCompositionStringColor` (`Main.cs:1955`) = `ChatColors.ServerMessage`
+/// (`ChatColors.cs:13`: `new Color(255, 240, 20)`).
+pub(crate) const IME_COMPOSITION_STRING_COLOR: [u8; 3] = crate::chat::COLOR_SERVER_MESSAGE;
+
+/// `Main.DrawPlayerChat`'s input snippet list (`Main.cs:42060-42071`):
+/// `ChatManager.ParseMessage(chatText, Color.White)` → the non-empty live
+/// `IImeService.CompositionString` as a raw `TextSnippet` in
+/// `imeCompositionStringColor` (`:42063-42067`) → the `"|"` blinker while
+/// `textBlinkerState == 1` (`:42068-42071`). The `x` measurement and
+/// `SetIMEPanelAnchor(new Vector2(88 + x, screenHeight - 36), 0)`
+/// (`:42061-42062`) run on the parsed list BEFORE the composition append, so
+/// they cover the typed text only.
+pub(crate) fn chat_input_spans(
+    text: &str,
+    ime_composition: &str,
+    blink_on: bool,
+) -> Vec<crate::chat::ChatSpan> {
+    let mut spans = crate::chat::parse_message(text, [255, 255, 255]);
+    if !ime_composition.is_empty() {
+        spans.push(crate::chat::ChatSpan {
+            text: ime_composition.into(),
+            color: IME_COMPOSITION_STRING_COLOR,
+            kind: crate::chat::ChatSnippetKind::Text,
+            delete_whole: false,
+            text_original: ime_composition.into(),
+        });
+    }
+    if blink_on {
+        spans.push(crate::chat::ChatSpan {
+            text: "|".into(),
+            color: [255, 255, 255],
+            kind: crate::chat::ChatSnippetKind::Text,
+            delete_whole: false,
+            text_original: "|".into(),
+        });
+    }
+    spans
+}
 
 /// The chat draw (`Main.DrawPlayerChat`, `Main.cs:40923-40999` +
 /// `RemadeChatMonitor.DrawChat`): the blinker and the input strip live
@@ -4209,30 +4343,20 @@ pub fn draw_chat(
                 }
             }
         }
-        // The input text (`Main.cs:42060-42073`): the C# runs
+        // c2546 (`Main.cs:42060-42071`): the C# runs
         // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the
-        // blinker snippet, then draws with `DrawColorCodedStringWithShadow` — so
-        // typed `[c/HEX:]`/`[i:]`/`[a:]` previews colour-coded instead of raw
-        // markup (F3). The four ±2 shadow passes stay (K8-14).
+        // live `Platform.Get<IImeService>().CompositionString` snippet in
+        // `imeCompositionStringColor` when non-empty (`:42063-42067`), then
+        // appends the blinker snippet — the span order lives in
+        // [`chat_input_spans`]. The four ±2 shadow passes stay (K8-14).
         //
-        // MISSING (`a11-mod-04-4`): the IME composition arm — the C# calls
-        // `SetIMEPanelAnchor(...)` and appends the live
-        // `Platform.Get<IImeService>().CompositionString` as a text snippet in
-        // `imeCompositionStringColor` before the blinker (`Main.cs:42064-42070`).
-        // Remaining action: add `ime_composition: String` to
-        // `crate::chat::ChatMonitor` (crates/tr-app/src/chat.rs) fed from the
-        // winit `Ime::Preedit`/`Commit` events (crates/tr-app/src/app/loop.rs),
-        // then push that span here after `parse_message` and before the blinker.
-        let mut input_spans = crate::chat::parse_message(&chat.text, [255, 255, 255]);
-        if chat.blink_on {
-            input_spans.push(crate::chat::ChatSpan {
-                text: "|".into(),
-                color: [255, 255, 255],
-                kind: crate::chat::ChatSnippetKind::Text,
-                delete_whole: false,
-                text_original: "|".into(),
-            });
-        }
+        // Residual (cross-file, F149 c2546): `ChatMonitor` has no
+        // `ime_composition` field yet (crates/tr-app/src/chat.rs), winit's
+        // `Ime::Preedit`/`Commit` events are not fed (crates/tr-app/src/app/
+        // loop.rs), and the `SetIMEPanelAnchor((88 + x, screenHeight - 36), 0)`
+        // panel anchor (`:42061-42062`) has no renderer/window API; the input
+        // passes `""` until that feed lands.
+        let input_spans = chat_input_spans(&chat.text, "", chat.blink_on);
         for [dx, dy] in CHAT_SHADOW {
             let mut x = 88.0;
             for span in &input_spans {
