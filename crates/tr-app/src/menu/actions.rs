@@ -39,10 +39,12 @@ pub enum Action {
     /// world select (`:66234-66238`) and `UIWorldListItem.PlayGame`'s
     /// password park (`UIWorldListItem.cs:368-375`).
     HostAndPlay,
-    /// menuMode 111 row 0 (`Main.cs:50177-50195`): the resolution row's
-    /// click. The App calls the shared
-    /// `ui::ingame_options::cycle_resolution` (the in-game Video row's own
-    /// helper) and plays 12 (`:50181`).
+    /// menuMode 111 row 0 (`Main.cs:51547-51563`): the resolution row's
+    /// click. The row shows `PendingResolutionWidth/Height` and advances the
+    /// pending pair through the adapter's `displayWidth[]`/`displayHeight[]`
+    /// (`Main.cs:10978-10999`, `:51551-51562`); the App
+    /// (`clicks.rs::apply_menu_action`) owns the pending snapshot and this
+    /// arm queues 12 (`:51550`).
     CycleResolution,
     /// menuMode 111 row 1 (`Main.cs:50196-50205`): toggles
     /// `Main.PendingBorderlessState` through
