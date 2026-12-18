@@ -143,6 +143,13 @@ const LEGACY_PORT_RELEASE: i32 = 279;
 /// 5455, which wrongly air-gapped the 5455..6195 band.
 const ITEM_ID_COUNT: i32 = 6196;
 
+/// `Item.CommonMaxStack` (`Item.cs:82`). `ResetStats` assigns it as every
+/// item's `maxStack` (`Item.cs:41207`) and `SetDefaults(0)` leaves it in place
+/// for the air item, so `Item.FixAgainstExploit`'s `if (stack > maxStack)
+/// stack = maxStack;` (`:41687-41690`) also clamps a type-0 slot to 9999
+/// (c1455).
+const COMMON_MAX_STACK: i32 = 9999;
+
 /// `PlayerVariantID.Count` (`ID/PlayerVariantID.cs`): the load-time
 /// `skinVariant` clamp ceiling (`LoadPlayer_LastMinuteFixes`, `Player.cs:56555`).
 const PLAYER_VARIANT_COUNT: i32 = 12;
@@ -199,9 +206,9 @@ pub struct PlayerFile {
     /// `Deserialize:55241`, gate 229) тАФ the Torch God's Favor permanent.
     pub unlocked_biome_torches: bool,
     /// The `:54778` / `:55242` bool тАФ the `UsingBiomeTorches` PROPERTY, not
-    /// a field: the read lands on the setter (`Player.cs:3960-3963`,
+    /// a field: the read lands on the setter (`Player.cs:3947-3950`,
     /// `builderAccStatus[11] = !value`), the getter recomputes
-    /// `unlocked && builderAccStatus[11] == 0` (`:3954-3958`). This field is
+    /// `unlocked && builderAccStatus[11] == 0` (`:3939-3945`). This field is
     /// the file-verbatim byte; the effective state rides
     /// `builder_acc_status[11]` (the final re-diff fix).
     pub using_biome_torches: bool,
@@ -358,11 +365,11 @@ pub struct PlayerFile {
     /// `Deserialize:56348-56351`, gate 98.
     pub angler_quests_finished: i32,
     /// `Player.DpadRadial.Bindings[4]` (`Player.cs:800`, the Dpad4 ctor sets
-    /// all -1 `:618-621`) тАФ `Serialize:54895-54898` / `Deserialize:56352-56358`,
+    /// all -1 `:602-606`) тАФ `Serialize:54895-54898` / `Deserialize:56352-56358`,
     /// gate 162.
     pub dpad_bindings: [i32; 4],
     /// `Player.builderAccStatus[12]` (`Player.cs:814`,
-    /// `BuilderAccToggleIDs.Count = 12`; the ctor's `[0] = 1` `:56092`) тАФ
+    /// `BuilderAccToggleIDs.Count = 12`; the ctor's `[0] = 1` `:56819`) тАФ
     /// `Serialize:54899-54902` / `Deserialize:56359-56397`: the count gates
     /// 8/10/11/12 at 164/167/197/230, then the < 210 `[0] = 1` and the
     /// < 249 inventory-3611 `[1] = 1` fixups (state-only, no extra bytes).
@@ -395,7 +402,7 @@ pub struct PlayerFile {
     /// enabled bit keeps its field default true.
     pub super_cart: u8,
     /// `Player.voiceVariant` (`Serialize:54924` writes `(byte)voiceVariant` /
-    /// `Deserialize:56453-56456`, gate 280; the ctor sets 1 `Player.cs:56045`).
+    /// `Deserialize:56453-56456`, gate 280; the ctor sets 1 `Player.cs:56772`).
     /// `LoadPlayer_LastMinuteFixes` clamps it to 1..4 (`:56558`). Below 280
     /// it derives from `Male ? 1 : 2` (`:56460`, `PlayerVariantID.Sets.Male`
     /// = {0,1,2,3,8,10}, `ID/PlayerVariantID.cs:9`).
@@ -438,27 +445,32 @@ pub struct CreativePowersSave {
 
 impl Default for CreativePowersSave {
     /// The reset defaults: Godmode `_defaultToggleState` false,
-    /// FarPlacementRange true (`CreativePowers.cs:736`), SpawnRate
-    /// `_sliderDefaultValue` 0.5 (`:1580`) тАФ `ResetDataForNewPlayer`
-    /// (`:710-713`/`:749-752`/`:1722-1725`) seeds these before the Load.
-    /// The golden fixture's WRITTEN bytes are (false, false, 0f) тАФ the
-    /// harness's non-Journey `ResetPowersForPlayer` state тАФ so the
-    /// *writer's* default stays [`CreativePowersSave::written_fresh`].
+    /// FarPlacementRange true (`CreativePowers.cs:740`), SpawnRate
+    /// `_sliderDefaultValue` 0.5 (`:1603`) тАФ `ResetDataForNewPlayer`
+    /// (`:714-717`/`:754-757`/`:1746-1749`) seeds these before the Load.
+    /// The read-side default of a non-Journey character.
     fn default() -> Self {
         CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.5 }
     }
 }
 
 impl CreativePowersSave {
-    /// The bytes a fresh non-Journey vanilla save writes: the harness pins
-    /// (false, false, 0f) in `golden.plr` тАФ `SaveToPlayer` runs on the power
-    /// manager's live `_perPlayerIsEnabled`/`_sliderCurrentValueCache`
-    /// state (`CreativePowers.cs:707`/`:746`/`:1719`), which a Classic
-    /// character's session never touches (the toggles start disabled and
-    /// the slider cache starts 0f). The *saved-field* reset defaults
+    /// The bytes a fresh non-Journey vanilla save writes. Before a new
+    /// character is saved, `CreativePowerManager.ResetDataForNewPlayer`
+    /// (`CreativePowerManager.cs:239-249`) calls `Reset()` on every
+    /// `IPersistentPerPlayerContent` power: `APerPlayerTogglePower.Reset`
+    /// (`CreativePowers.cs:131-137`) copies `_defaultToggleState` into
+    /// `_perPlayerIsEnabled[i]`, and `FarPlacementRangePower`'s ctor sets
+    /// `_defaultToggleState = true` (`:740`). Its `Save` then writes
+    /// `IsEnabledForPlayer(Main.myPlayer)` (`:748-752`) = true. Godmode's
+    /// default is false and the spawn-rate cache is untouched (0f) here.
+    /// (The stale `golden.plr` harness shim has an empty
+    /// `FarPlacementRangePower.Reset()` — `tools/WldFixtureHarness/Shims/
+    /// CreativePowers.cs:207` — so the fixture records false; the write-parity
+    /// tests normalise that byte.) The *saved-field* reset defaults
     /// (false/true/0.5) are the read side's тАФ see [`Default`].
     pub fn written_fresh() -> Self {
-        CreativePowersSave { godmode: false, far_placement: false, spawn_rate: 0.0 }
+        CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.0 }
     }
 }
 
@@ -491,8 +503,8 @@ pub enum PlayerFileError {
     WrongFileType,
     LaterVersion(i32),
     Truncated(&'static str),
-    /// A VALID file shape the port does not model — currently the pre-1.3.0.1
-    /// (release < 135) legacy string-item body, which the C# reads
+    /// A VALID file shape the port does not model — currently the pre-38
+    /// (release < 38) legacy string-item body, which the C# reads
     /// (`Player.cs:55804-55811` + `:56230-56293`). Port-only refusal: unlike
     /// [`Self::Truncated`], it does not mean the bytes are damaged, so
     /// `Player.GetFileData`'s `.bak` promotion (`:56596-56604`) must NOT run.
@@ -611,7 +623,7 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
         Ok(file) => Ok(file),
         Err(e) => {
             // `:56598`: `StatusID.Ok`/`LaterVersion` skip the restore; the port
-            // adds its own valid-but-unported shape (`Unsupported`, pre-135) —
+            // adds its own valid-but-unported shape (`Unsupported`, pre-38) —
             // the C# reads those, so restoring would overwrite a newer valid
             // character with an older `.bak`.
             if !e.may_restore_from_backup() || !promote_backup(path) {
@@ -705,24 +717,41 @@ fn with_mtime_fallback(file: &mut PlayerFile, path: &Path) {
 }
 
 /// `File.GetLastWriteTimeUtc(path).ToBinary()` for the zero-stamp fallback
-/// above. The `.wld` lane's seam ([`tr_core::clock::file_mtime_binary`]) keeps
-/// the full 100 ns ticks the C# carries, so a `.plr` stamp and a `.wld` stamp
-/// share one conversion (a15-plr02-4 / a20-s03-5). `None` only when the file's
+/// above. It applies the same 100 ns tick conversion as the `.wld` lane's seam
+/// ([`tr_core::clock::file_mtime_binary`], `unix_to_ticks`/`to_binary_utc`)
+/// plus the pre-1970 arm that seam floors; the port and a `.wld` stamp share
+/// one conversion (a15-plr02-4 / a20-s03-5). `None` only when the file's
 /// mtime cannot be read at all.
 fn last_write_time_binary(path: &Path) -> Option<i64> {
     // A missing/unreadable file or mtime is `None` (the C# `File.GetLastWriteTimeUtc`
     // on a vanished path would throw; `LoadPlayer` is inside its try/catch).
-    std::fs::metadata(path).ok()?.modified().ok()?;
-    if let Some(binary) = tr_core::clock::file_mtime_binary(path) {
-        return Some(binary);
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(mtime_to_binary(modified))
+}
+
+/// `File.GetLastWriteTimeUtc(path).ToBinary()` for one `SystemTime` stamp.
+/// `GetLastWriteTimeUtc` yields a positive Utc-kind `.NET` DateTime for every
+/// Windows FILETIME, including 1601-01-01..1969-12-31 (the ticks count from
+/// 0001-01-01, so a pre-1970 stamp is still ~`6.13e17` ticks and NOT the 1970
+/// epoch). `SystemTime::duration_since(UNIX_EPOCH)` reports that arm as `Err`
+/// with the distance before the epoch; subtract the same 100 ns ticks
+/// ([`tr_core::clock::unix_to_ticks`]'s formula) instead of flooring to the
+/// epoch (audit c1447; `Player.cs:55820-55823`).
+fn mtime_to_binary(modified: std::time::SystemTime) -> i64 {
+    use std::time::UNIX_EPOCH;
+    match modified.duration_since(UNIX_EPOCH) {
+        Ok(since) => tr_core::clock::to_binary_utc(tr_core::clock::unix_to_ticks(
+            since.as_secs(),
+            since.subsec_nanos(),
+        )),
+        Err(before_epoch) => {
+            let before = before_epoch.duration();
+            let ticks = tr_core::clock::TICKS_AT_UNIX_EPOCH
+                - (before.as_secs() as i64) * 10_000_000
+                - (before.subsec_nanos() as i64) / 100;
+            tr_core::clock::to_binary_utc(ticks)
+        }
     }
-    // A pre-1970 mtime: `GetLastWriteTimeUtc` still yields a positive stamp
-    // for a readable file (1601-01-01..1970, before the Unix epoch), never 0.
-    // `file_mtime_binary` floors at `None` there (its `duration_since`), so
-    // fall back to the epoch stamp — the same floor `clock::utc_now_binary`
-    // documents (`DateTime.UnixEpoch.Ticks | kind Utc`). A truly unreadable
-    // clock never reaches here (the `modified()` above).
-    Some(tr_core::clock::to_binary_utc(tr_core::clock::TICKS_AT_UNIX_EPOCH))
 }
 
 /// `DateTime.UtcNow.ToBinary()` (`Player.cs:55632`) for the production save
@@ -747,9 +776,10 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         // over the 651-row `GenerateLegacyItemDictionary` table
         // (`:13940-14652`) plus its release<=44 name aliases (`:14660-14712`)
         // — generated data that belongs to `itemdata.rs`, not a codec-local
-        // table. A file that still delivers the legacy head is a VALID vanilla
-        // shape, so it claims `Unsupported` (no `.bak` promotion) rather than
-        // `Truncated`.
+        // table. A file whose WHOLE pre-38 `Deserialize` walk is structurally
+        // readable ([`looks_like_legacy_player`]) is a VALID vanilla shape,
+        // so it claims `Unsupported` (no `.bak` promotion) rather than
+        // `Truncated`; a short/corrupt one is damage (c1464).
         if version >= 38 {
             return read_player_fields(&mut r, version, 0, false, 3);
         }
@@ -769,23 +799,9 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
     if type_byte != FILE_TYPE_PLAYER {
         // `FileMetadata.Read(reader, FileType.Player)` (`IO/FileMetadata.cs:49-53`)
         // throws on ANY other type (and `:65-77` on a non-FileType byte), so
-        // the exception is never a "player" envelope. The only non-Player shape
-        // the port accepts is its OWN pre-S1-J-3 artifact, which stamped 1
-        // (Map) by mistake; that is accepted ONLY when the body validates as
-        // the 279 port subset AND ends on a completed legacy envelope — never
-        // by the type byte alone (a15-plr03-6).
-        if type_byte == 1 && version == LEGACY_PORT_RELEASE {
-            let revision = r.u32().ok_or(PlayerFileError::Truncated("revision"))?;
-            let is_favorite = r.u64().ok_or(PlayerFileError::Truncated("fav"))? & 1 == 1;
-            let mut r2 = Reader::new(plain);
-            r2.skip(4 + 20)
-                .ok_or(PlayerFileError::Truncated("legacy"))?;
-            if let Ok(f) = read_legacy_port_subset(&mut r2, revision, is_favorite) {
-                if envelope_ends_at(plain, r2.pos(), version) {
-                    return Ok(f);
-                }
-            }
-        }
+        // the exception is never a "player" envelope; the port collapses it to
+        // `WrongFileType` (audit c1449 — the old pre-S1-J-3 type-1/279 port
+        // artifact acceptance is gone: a Map-typed file is never a character).
         return Err(PlayerFileError::WrongFileType);
     }
     let revision = r.u32().ok_or(PlayerFileError::Truncated("revision"))?;
@@ -874,8 +890,12 @@ fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
     }
     let tail = &plain[pos..];
     if tail.is_empty() {
-        // An aligned stop with no tail: both writers' "already aligned" shape.
-        return true;
+        // An aligned stop with no tail is the pre-`6e93ec74a` port writer's
+        // "already aligned" shape (zero pad adds no block). The current
+        // writer always appends a FULL 16-byte PKCS7 block when aligned
+        // (`FlushFinalBlock`, `Player.cs:55457-55465`), so an empty tail on a
+        // modern release is a chopped file, never a completed write (c1450).
+        return version == LEGACY_PORT_RELEASE && pos % 16 == 0;
     }
     if version == LEGACY_PORT_RELEASE {
         // Legacy zero pad: 0..=15 bytes of 0 (empty only when `pos` is aligned).
@@ -889,46 +909,154 @@ fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
     tail.len() == pkcs7 && tail.iter().all(|&b| b as usize == pkcs7)
 }
 
-/// `Player.Deserialize`'s pre-135 head (`Player.cs:55137-55158`): the name
-/// string, then the difficulty (a byte at `>= 17`, a bool at `10..16`), then
-/// the hair `i32`. The port does not model the legacy string-item body
-/// (`:56230-56293`), but a buffer that cannot even deliver this prefix is
-/// damage rather than the valid pre-135 shape vanilla reads — only the latter
-/// may claim [`PlayerFileError::Unsupported`] and block the `.bak` restore.
-/// The C# reads the name with ZERO validation (`:55861-55862`:
-/// `newPlayer.name = fileIO.ReadString()`); the 20-char `nameLen` is consulted
-/// only on the ERROR path to reuse the name for the failed card (`:55835`), it
-/// never rejects a file. So this sniff must not either — an empty, overlong or
+/// `Player.Deserialize`'s pre-38 body validator (`Player.cs:55858-56503` with
+/// the `release < 38` legacy string-item branch `:56230-56293`): the C# has no
+/// lower version bound (`LoadPlayer:55803-55819` only compares `>= 135` and
+/// `> 329`), and the port does not model the legacy string-item lookup
+/// (`ItemID.FromLegacyName`, `ID/ItemID.cs:14654-14718` — a generated
+/// `itemdata.rs` table), but the C# read sequence is independent of the item
+/// id resolution (`FromLegacyName` returns 0 for an unknown name, never
+/// throws). So a pre-38 file is the port's valid-but-unmodelled shape ONLY
+/// when the WHOLE per-release `Deserialize` walk is structurally readable.
+///
+/// A truncated/shorter buffer makes the C# `BinaryReader` throw `EndOfStream`
+/// inside `LoadPlayer`'s try (`:55795-55832`) -> `StatusID.UnknownError` ->
+/// `Player.GetFileData` promotes `<path>.bak` (`:56598-56604`). Only a fully
+/// parsed body may claim [`PlayerFileError::Unsupported`] and block the
+/// restore (c1464). The C# reads the name with ZERO validation
+/// (`:55861-55862`); the 20-char `nameLen` is consulted only on the ERROR
+/// path (`:55835`), it never rejects a file, so an empty, overlong or
 /// control-character name is still a genuine pre-38 character (a15-plr03-2).
 fn looks_like_legacy_player(plain: &[u8]) -> bool {
     let mut r = Reader::new(plain);
     let Some(version) = r.i32() else {
         return false;
     };
-    if !(1..135).contains(&version) {
+    // The caller invokes this only for release < 38; the C# has NO lower
+    // bound on the release value (c1451: `LoadPlayer:55803-55819`).
+    if version >= 38 {
         return false;
     }
-    // `BinaryReader.ReadString` lossily decodes invalid UTF-8 (B9); the
-    // legacy head is still a valid vanilla shape in that case. Structural
-    // presence is the only requirement (`ReadString` succeeded).
+    // `BinaryReader.ReadString` lossily decodes invalid UTF-8 (B9).
     if r.cs_string_lossy().is_none() {
         return false;
     }
-    match version {
-        17..=134 => {
-            if r.u8().is_none() {
-                return false;
-            }
+    // `:55863-55873`: difficulty byte at >= 17, bool at 10..16, absent below 10.
+    if version >= 10 {
+        let ok = if version >= 17 {
+            r.u8().is_some()
+        } else {
+            r.boolean().is_some()
+        };
+        if !ok {
+            return false;
         }
-        10..=16 => {
-            if r.boolean().is_none() {
-                return false;
-            }
-        }
-        _ => {}
     }
-    // `newPlayer.hair = fileIO.ReadInt32()` (`:55158`).
-    r.i32().is_some()
+    // playTime (`:55874-55881`) is gated >= 138 — never here.
+    if r.i32().is_none() {
+        return false; // hair (`:55882`)
+    }
+    // hairDye (82), team (283), hideVisibleAccessory (124/83) and hideMisc
+    // (119) are all above 38.
+    // `:55920-55938`: 18..106 reads `Male` as a bool; <= 17 derives it from
+    // the hair style (no byte).
+    if version >= 18 && r.boolean().is_none() {
+        return false;
+    }
+    // stats: statLife, statLifeMax, statMana, statManaMax (`:55943-55958`).
+    for _ in 0..4 {
+        if r.i32().is_none() {
+            return false;
+        }
+    }
+    // Gates 125..254 (extraAccessory, biome torches, dd2, tax, deaths) are all
+    // above 38; the seven RGB colours are ungated (`:56003-56009`).
+    if r.take(21).is_none() {
+        return false;
+    }
+    // The `release < 38` legacy string-item block (`:56230-56293`): names via
+    // ReadString, stacks via ReadInt32, prefixes via ReadByte at >= 36.
+    let read_legacy = |r: &mut Reader<'_>, with_stack: bool| -> bool {
+        if r.cs_string_lossy().is_none() {
+            return false;
+        }
+        if with_stack && r.i32().is_none() {
+            return false;
+        }
+        version < 36 || r.u8().is_some()
+    };
+    // armor[0..8] (`:56232-56239`).
+    for _ in 0..8 {
+        if !read_legacy(&mut r, false) {
+            return false;
+        }
+    }
+    // armor[10..13] at release >= 6 (`:56240-56250`).
+    if version >= 6 {
+        for _ in 0..3 {
+            if !read_legacy(&mut r, false) {
+                return false;
+            }
+        }
+    }
+    // inventory[0..44] (`:56251-56259`).
+    for _ in 0..44 {
+        if !read_legacy(&mut r, true) {
+            return false;
+        }
+    }
+    // inventory[44..48] at release >= 15 (`:56260-56271`).
+    if version >= 15 {
+        for _ in 0..4 {
+            if !read_legacy(&mut r, true) {
+                return false;
+            }
+        }
+    }
+    // bank[0..20] (`:56272-56280`).
+    for _ in 0..20 {
+        if !read_legacy(&mut r, true) {
+            return false;
+        }
+    }
+    // bank2[0..20] at release >= 20 (`:56281-56292`).
+    if version >= 20 {
+        for _ in 0..20 {
+            if !read_legacy(&mut r, true) {
+                return false;
+            }
+        }
+    }
+    // The `release < 58` inventory re-index (`:56294-56301`) reads no bytes.
+    // buffs at release >= 11 (`:56302-56323`): 10 `(type, time)` pairs below
+    // 74 — the zero-type compaction (`num28--; num27--`) always consumes the
+    // whole pair count (each iteration advances the read index or shrinks the
+    // target).
+    if version >= 11 {
+        for _ in 0..10 {
+            if r.i32().is_none() || r.i32().is_none() {
+                return false;
+            }
+        }
+    }
+    // spawn points (`:56324-56335`): up to 200 records until the -1 sentinel.
+    for _ in 0..200 {
+        let Some(sp_x) = r.i32() else {
+            return false;
+        };
+        if sp_x == -1 {
+            break;
+        }
+        if r.i32().is_none() || r.i32().is_none() || r.cs_string_lossy().is_none() {
+            return false;
+        }
+    }
+    // hbLocked at release >= 16 (`:56336-56339`); the higher gates (115, 98,
+    // 162, ...) are all above 38 and read nothing here.
+    if version >= 16 && r.boolean().is_none() {
+        return false;
+    }
+    true
 }
 
 /// The bank-slot triple, captured as `(type, stack, prefix)` тАФ the bank slots
@@ -1147,7 +1275,7 @@ fn read_player_fields(
     if version >= 229 {
         tail.unlocked_biome_torches = r.boolean().ok_or(PlayerFileError::Truncated("bt1"))?;
         // `:55242` reads into the UsingBiomeTorches SETTER
-        // (`Player.cs:3960-3963`): `builderAccStatus[11] = !value` тАФ the
+        // (`Player.cs:3947-3950`): `builderAccStatus[11] = !value` тАФ the
         // bool has no field of its own. The raw byte still rides
         // `using_biome_torches` (file-verbatim transport); the live state
         // is slot 11. The builder-array read (`:56359-56377`, count 12 at
@@ -1791,8 +1919,8 @@ impl Default for PlayerTail {
             hide_info: [false; 13],
             powers: CreativePowersSave::default(),
             angler_quests_finished: 0,
-            dpad_bindings: [-1; 4], // the Dpad4 ctor (`Player.cs:618-621`)
-            // The ctor's `builderAccStatus[0] = 1` (`Player.cs:56092`).
+            dpad_bindings: [-1; 4], // the Dpad4 ctor (`Player.cs:602-606`)
+            // The ctor's `builderAccStatus[0] = 1` (`Player.cs:56819`).
             builder_acc_status: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             bartender_quest_log: 0,
             dead: false,
@@ -1801,7 +1929,7 @@ impl Default for PlayerTail {
             temp_slots: [None; 4],
             // `enabledSuperCart = true` (`Player.cs:2038`) тЖТ 0b10 = 2.
             super_cart: 2,
-            voice_variant: 1, // the ctor (`Player.cs:56045`)
+            voice_variant: 1, // the ctor (`Player.cs:56772`)
             voice_pitch_offset: 0.0,
             refunds: Vec::new(),
             dialogues: Vec::new(),
@@ -1880,8 +2008,8 @@ fn finish_player_file(
     // CreativePowerManager.LoadToPlayer (`CreativePowerManager.cs:211-214`):
     // a non-Journey character (difficulty != 3) has the loaded powers RESET
     // after the walk тАФ Godmode false / FarPlacement true / SpawnRate 0.5
-    // (`ResetDataForNewPlayer`, `CreativePowers.cs:710-713`/`:749-752`/
-    // `:1722-1725` -> the ctor defaults). Only Journey keeps the loaded state.
+    // (`ResetDataForNewPlayer`, `CreativePowers.cs:714-717`/`:754-757`/
+    // `:1746-1749` -> the ctor defaults). Only Journey keeps the loaded state.
     let powers = if difficulty != 3 { CreativePowersSave::default() } else { tail.powers };
     PlayerFile {
         name,
@@ -1987,10 +2115,13 @@ fn air_duplicate_accessories<T: Copy>(
 /// temp-slot card triple: a banned-in-inventory kind airs the slot (the early
 /// `TurnToAir` return), an over-`maxStack` stack clamps and an unrollable
 /// prefix resets (`ResetPrefix`, `:42128-42135`). `air_checked_triple` has
-/// already normalised the id, so an air slot (kind 0) rides untouched.
+/// already normalised the id; an air slot (kind 0) still runs the stack clamp
+/// against `Item.CommonMaxStack` 9999 (`SetDefaults(0)` keeps `maxStack =
+/// CommonMaxStack`, `Item.cs:41207`; C# has no early return for type 0, c1455).
 fn fix_against_exploit_triple(slot: &mut (i32, i32, u8)) {
     let (id, stack, prefix) = *slot;
     if id <= 0 {
+        *slot = (0, stack.min(COMMON_MAX_STACK), 0);
         return;
     }
     let kind = id as u16;
@@ -2042,10 +2173,13 @@ fn fix_against_exploit_misc(slot: &mut (i32, u8, i32, u8)) {
 }
 
 /// The quad flavour (`bank4` + the loadout armour/dye rows):
-/// `(type, stack, prefix, favorited)`.
+/// `(type, stack, prefix, favorited)`. The air slot still clamps its stack to
+/// `Item.CommonMaxStack` 9999 (`Item.cs:41687-41690`; c1455); the favourited
+/// bool is not touched by `FixAgainstExploit` and rides unchanged.
 fn fix_against_exploit_quad(slot: &mut (i32, i32, u8, bool)) {
     let (id, stack, prefix, favorited) = *slot;
     if id <= 0 {
+        *slot = (0, stack.min(COMMON_MAX_STACK), 0, favorited);
         return;
     }
     let kind = id as u16;
@@ -2245,7 +2379,7 @@ fn read_legacy_port_subset(
         dpad_bindings: [-1; 4],
         // The subset never wrote the builder array; the ctor default
         // stands, EXCEPT slot 11 which the :55242-equivalent bool's SETTER
-        // owns (`Player.cs:3960-3963`, the full walk's fix rides here too).
+        // owns (`Player.cs:3947-3950`, the full walk's fix rides here too).
         builder_acc_status: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i32::from(!using_biome_torches)],
         bartender_quest_log: 0,
         dead: false,
@@ -2294,7 +2428,7 @@ pub struct PlayerFileWrite {
     pub unlocked_biome_torches: bool,
     /// The raw `:54778` byte. The writer IGNORES it тАФ the C# writes the
     /// `UsingBiomeTorches` GETTER (`unlocked && builderAccStatus[11] == 0`,
-    /// `Player.cs:3954-3958`); drive the toggle through
+    /// `Player.cs:3939-3945`); drive the toggle through
     /// `builder_acc_status[11]` (0 = using, 1 = disabled). Kept for the
     /// f33-lane fold's field-shape parity; a reader's file-verbatim carry.
     pub using_biome_torches: bool,
@@ -2399,8 +2533,10 @@ pub struct PlayerFileWrite {
     pub hide_info: [bool; 13],
     /// The Journey per-player creative powers (`:54913` ->
     /// `CreativePowerManager.SaveToPlayer`, `CreativePowerManager.cs:183-195`).
-    /// Defaults to [`CreativePowersSave::written_fresh`] тАФ the non-Journey
-    /// live state the golden fixture pinned.
+    /// Defaults to [`CreativePowersSave::written_fresh`] — the fresh
+    /// non-Journey live state (FarPlacementRangePower `_defaultToggleState`
+    /// true -> `Reset()` -> Save true; `CreativePowers.cs:740`, `:131-137`;
+    /// `CreativePowerManager.cs:239-249`).
     pub powers: CreativePowersSave,
     /// `Player.anglerQuestsFinished` (`:54894`), default 0.
     pub angler_quests_finished: i32,
@@ -2416,7 +2552,7 @@ pub struct PlayerFileWrite {
     pub respawn_timer: i32,
     /// `Player.golferScoreAccumulated` (`:54910`), default 0.
     pub golfer_score: i32,
-    /// `(byte)Player.voiceVariant` (`:54924`), default 1 (the ctor `:56045`).
+    /// `(byte)Player.voiceVariant` (`:54924`), default 1 (the ctor `:56772`).
     pub voice_variant: u8,
     /// `Player.voicePitchOffset` (`:54925`), default 0f.
     pub voice_pitch_offset: f32,
@@ -2507,7 +2643,7 @@ impl Default for PlayerFileWrite {
             golfer_score: 0,
             temp_slots: [None; 4],
             super_cart: 2,
-            voice_variant: 1, // the ctor (`Player.cs:56045`)
+            voice_variant: 1, // the ctor (`Player.cs:56772`)
             voice_pitch_offset: 0.0,
             refunds: Vec::new(),
             dialogues: Vec::new(),
@@ -2577,7 +2713,7 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     // dead slot (`:54780`) stays the hardcoded `false` the C# writes.
     w.boolean(file.extra_accessory); // `:54776` (ctor `:56076`)
     w.boolean(file.unlocked_biome_torches); // `:54777`
-    // `:54778` writes the UsingBiomeTorches GETTER (`Player.cs:3954-3958`):
+    // `:54778` writes the UsingBiomeTorches GETTER (`Player.cs:3939-3945`):
     // `unlocked && builderAccStatus[11] == 0` тАФ NOT the raw bool field.
     // A locked character writes false even when slot 11 is 0 (the ctor
     // state); an unlocked+disabled one (slot 11 == 1) writes false too.
@@ -2716,13 +2852,13 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     // --- S1-J-5 increment 3: the Serialize tail (`:54894-54933`) ----------
     w.i32(file.angler_quests_finished); // `:54894` anglerQuestsFinished (`:1910`)
     // `:54895-54898` DpadRadial.Bindings[4] (`Player.cs:800`): the Dpad4
-    // ctor sets all four to -1 (`Player.cs:618-621`) тАФ the caller's ride.
+    // ctor sets all four to -1 (`Player.cs:602-606`) тАФ the caller's ride.
     for binding in file.dpad_bindings {
         w.i32(binding);
     }
     // `:54899-54902` builderAccStatus[12] (`Player.cs:814`,
     // `BuilderAccToggleIDs.Count = 12`, `Player.cs:47-75`): a fresh int[12]
-    // with the ctor's `builderAccStatus[0] = 1` (`:56092`) тАФ the caller's ride.
+    // with the ctor's `builderAccStatus[0] = 1` (`:56819`) тАФ the caller's ride.
     for status in file.builder_acc_status {
         w.i32(status);
     }
@@ -2778,7 +2914,9 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     // IPersistentPerPlayerContent, `true` + the u16 id + its Save. The
     // registration order (`Initialize`, `:86-105`) gives GodmodePower id 5
     // (`IsEnabledForPlayer(Main.myPlayer)`, `CreativePowers.cs:705-707` тАФ
-    // fresh false), FarPlacementRangePower id 11 (`:744-746` тАФ fresh false),
+    // fresh false), FarPlacementRangePower id 11 (`:744-746` тАФ fresh true:
+    // `_defaultToggleState = true` `:740` copied by `Reset` `:131-137`
+    // through `ResetDataForNewPlayer` `CreativePowerManager.cs:239-249`),
     // SpawnRateSliderPerPlayerPower id 14 (`_sliderCurrentValueCache`,
     // `:1717-1719` тАФ fresh 0f). Then the `false` terminator. W4-f44 ph2:
     // the caller's live power state rides (the default is `written_fresh`).
@@ -2819,7 +2957,7 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
             w.boolean(hide);
         }
     }
-    w.u8(file.voice_variant); // `:54924` (byte)voiceVariant (ctor 1, `:56045`)
+    w.u8(file.voice_variant); // `:54924` (byte)voiceVariant (ctor 1, `:56772`)
     w.f32(file.voice_pitch_offset); // `:54925` voicePitchOffset (`:1348`)
     // `:54926` CraftingRequests.SavePossibleRefunds
     // (`CraftingRequests.cs:353-362`): the sum of consumed items over
@@ -2961,8 +3099,10 @@ pub fn kill_player_files(path: &Path) {
 /// `Player.name` then serializes the WHOLE live player; the port models only
 /// the card state, so the write is a read-modify-write splice: decrypt
 /// (`LoadPlayer:55797-55801`), replace ONLY `Serialize`'s first field
-/// (`Player.cs:55475`'s name string тАФ the byte right after the 4-byte
-/// release + the 20-byte `FileMetadata`), keep every other byte (including
+/// (`Player.cs:55475`'s name string — right after the 4-byte release, plus
+/// the 20-byte `FileMetadata` at release >= 135 only; a pre-135 file carries
+/// no metadata and its name starts at offset 4, `Player.cs:55804-55811`,
+/// c1456), keep every other byte (including
 /// the unmodelled tail the writer would default), re-encrypt with the
 /// write-side PKCS7 envelope (`:55457-55465`). The `.bak` copy is
 /// `InternalSavePlayerFile:55453-55456` тАФ the previous file before the
@@ -2980,17 +3120,18 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
     let parsed = read_player_bytes(&plain)?;
-    // The splice assumes the 20-byte `FileMetadata` before the name, which only
-    // exists from release 135 (`LoadPlayer:55804-55811`). Below it the name sits
-    // at offset 4, so refuse rather than corrupt the stat block; the C# re-saves
-    // the whole player instead (`IO/PlayerFileData.cs:210-217`).
+    // The splice offset: `Serialize`'s first field (`Player.cs:55475`) sits
+    // after the 4-byte release + the 20-byte `FileMetadata` when release >= 135
+    // (`LoadPlayer:55804-55811`, `FileMetadata.cs:22-27`); a pre-135 file has
+    // NO `FileMetadata` (the C# synthesises `FromCurrentSettings`) and its
+    // name sits at offset 4. `PlayerFileData.Rename` (`IO/PlayerFileData.cs:
+    // 210-217`) has no version gate: it trims the name and re-saves the whole
+    // player (c1456).
     let version = Reader::new(&plain)
         .i32()
         .ok_or(PlayerFileError::Truncated("version"))?;
-    if version < 135 {
-        return Err(PlayerFileError::Unsupported("rename of pre-135 player"));
-    }
-    let mut spliced = rename_plaintext_name(&plain, new_name.trim())
+    let prologue_len = if version >= 135 { 4 + 20 } else { 4 };
+    let mut spliced = rename_plaintext_name(&plain, new_name.trim(), prologue_len)
         .ok_or(PlayerFileError::Truncated("rename name field"))?;
     // `cbc_encrypt` appends a FRESH PKCS7 pad; the decrypted buffer still
     // carries the old one (`decrypt_player_ciphertext` keeps it, the
@@ -3047,15 +3188,15 @@ fn restamp_last_saved(plain: &mut [u8], old: i64, new: i64) -> bool {
 }
 
 /// The name-field splice [`rename_player_file`] runs: `Serialize`'s first
-/// field (`Player.cs:55475`) sits at offset 24 тАФ the `i32` release
-/// (`InternalSavePlayerFile:55461`) plus the 20-byte `FileMetadata`
-/// (`FileMetadata.cs:22-27`: u64 magic + u32 revision + u64 favorites), so the
-/// caller only uses this for release >= 135. The 7-bit-length-prefixed string
-/// is replaced whole; every later byte keeps its value. `None` when the field
-/// cannot be walked (a truncated file).
-fn rename_plaintext_name(plain: &[u8], new_name: &str) -> Option<Vec<u8>> {
+/// field (`Player.cs:55475`). For release >= 135 it sits at offset 24 — the
+/// `i32` release (`InternalSavePlayerFile:55461`) plus the 20-byte
+/// `FileMetadata` (`FileMetadata.cs:22-27`); for a pre-135 file there is no
+/// metadata and it sits at offset 4 (`prologue_len`). The 7-bit-length-prefixed
+/// string is replaced whole; every later byte keeps its value. `None` when the
+/// field cannot be walked (a truncated file).
+fn rename_plaintext_name(plain: &[u8], new_name: &str, prologue_len: usize) -> Option<Vec<u8>> {
     let mut r = Reader::new(plain);
-    r.skip(4 + 20)?;
+    r.skip(prologue_len)?;
     let name_start = r.pos();
     r.cs_string_lossy()?;
     let name_end = r.pos();
@@ -3096,17 +3237,39 @@ mod tests {
     }
 
     /// The C#-written `golden.plr` plaintext (`Player.Serialize` 1.4.6.2 body,
-    /// `Player.cs:55473-55657`), with the 4-byte release prologue normalised
-    /// to the 1.4.6.2 stamp 329 (`InternalSavePlayerFile`,
-    /// `Player.cs:55461` `binaryWriter.Write(329)`).
-    /// `tools/WldFixtureHarness/Program.cs:359` still writes the stale 1.4.5.8
-    /// literal 326 (`w.Write(326)`), so the generated fixture carries 326
-    /// until the harness is updated; `Deserialize`'s newest gate is 324
-    /// (`Player.cs:55971`), so the body is identical for both stamps.
+    /// `Player.cs:55473-55657`), normalised for two known stale-harness
+    /// artifacts so the write-parity tests pin the 1.4.6.2 behaviour:
+    ///
+    /// * the 4-byte release prologue: `tools/WldFixtureHarness/Program.cs:359`
+    ///   writes the stale 1.4.5.8 literal 326 (`w.Write(326)`); normalised to
+    ///   `RELEASE` 329 (`Player.cs:55461` `binaryWriter.Write(329)`). The body
+    ///   is identical for both (`Deserialize`'s newest gate is 324,
+    ///   `Player.cs:55971`).
+    /// * the `FarPlacementRangePower` byte: the harness shim has an empty
+    ///   `FarPlacementRangePower.Reset()` (`tools/WldFixtureHarness/Shims/
+    ///   CreativePowers.cs:207`), so the fixture records `false`; the C# ctor
+    ///   sets `_defaultToggleState = true` (`CreativePowers.cs:740`), `Reset()`
+    ///   writes it to `_perPlayerIsEnabled` (`:131-137`), and
+    ///   `CreativePowerManager.ResetDataForNewPlayer` (`CreativePowerManager.cs:
+    ///   239-249`) runs before a new character's save. Normalised to `true`
+    ///   (c1446; regenerating the fixture is the cross-file harness remainder).
     fn golden_plaintext() -> Vec<u8> {
         let mut plain = cbc_decrypt(include_bytes!("../../../assets/test/golden.plr"));
         if plain.len() >= 4 && i32::from_le_bytes(plain[..4].try_into().unwrap()) == 326 {
             plain[..4].copy_from_slice(&RELEASE.to_le_bytes());
+        }
+        // The powers payload starts at 2863: true, id 5, godmode(false),
+        // true, id 11, far_placement(stale false), true, id 14, f32 0.0,
+        // terminator false. Only the stale far_placement byte is patched.
+        if plain.len() >= 2879 {
+            const STALE: [u8; 16] = [1, 5, 0, 0, 1, 11, 0, 0, 1, 14, 0, 0, 0, 0, 0, 0];
+            let mut fixed = STALE;
+            fixed[7] = 1;
+            let stale = &plain[2863..2879] == &STALE[..];
+            let already_fixed = &plain[2863..2879] == &fixed[..];
+            if stale || already_fixed {
+                plain[2870] = 1;
+            }
         }
         plain
     }
@@ -4131,7 +4294,7 @@ mod tests {
         // --- increment 3: the Serialize tail (`:54894-54933`) -------------
         assert_eq!(r.i32().unwrap(), 0); // anglerQuestsFinished `:54894`
         assert_eq!(r.take(16).unwrap(), &[0xFF; 16]); // DpadRadial -1 x4 `:54895-54898`
-        assert_eq!(r.i32().unwrap(), 1); // builderAccStatus[0] `:56092`
+        assert_eq!(r.i32().unwrap(), 1); // builderAccStatus[0] `:56819`
         assert_eq!(r.take(44).unwrap(), &[0; 44]); // builderAccStatus[1..12]
         assert_eq!(r.i32().unwrap(), 0); // bartenderQuestLog `:54903`
         assert_eq!(r.u8().unwrap(), 0); // dead `:54904` (no respawnTimer)
@@ -4140,14 +4303,16 @@ mod tests {
         assert_eq!(r.u8().unwrap(), 0); // creativeTracker flag `:54911`
         assert_eq!(r.i32().unwrap(), 0); // sacrifice count
         assert_eq!(r.u8().unwrap(), 0); // temp-slot BitsByte `:54912`
-                                        // creative powers `:54913`: (true, 5, false) (true, 11, false)
-                                        // (true, 14, 0f) then the false terminator.
+                                        // creative powers `:54913`: (true, 5, false) (true, 11, true)
+                                        // (true, 14, 0f) then the false terminator. far_placement is
+                                        // true after ResetDataForNewPlayer (`CreativePowers.cs:740`,
+                                        // `:131-137`; `CreativePowerManager.cs:239-249`; c1446).
         assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u16().unwrap(), 5);
         assert_eq!(r.u8().unwrap(), 0);
         assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u16().unwrap(), 11);
-        assert_eq!(r.u8().unwrap(), 0);
+        assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u16().unwrap(), 14);
         assert_eq!(r.f32().unwrap(), 0.0);
@@ -4159,7 +4324,7 @@ mod tests {
             // + Hide[10] false = 310 zero bytes per loadout.
             assert_eq!(r.take(310).unwrap(), vec![0u8; 310].as_slice());
         }
-        assert_eq!(r.u8().unwrap(), 1); // voiceVariant `:54924` (ctor `:56045`)
+        assert_eq!(r.u8().unwrap(), 1); // voiceVariant `:54924` (ctor `:56772`)
         assert_eq!(r.f32().unwrap(), 0.0); // voicePitchOffset `:54925`
         assert_eq!(r.i32().unwrap(), 0); // refunds `:54926`
         assert_eq!(r.i32().unwrap(), 0); // dialogues `:54927-54932`
@@ -4170,7 +4335,7 @@ mod tests {
         // armor + 60 dye + 580 inventory + 50 misc + 1080 banks + 400 bank4
         // + 1 vault) and hideInfo ends at 2772 (+ 352 buffs + 4 sentinel
         // + 1 hbLocked + 13 hideInfo).
-        let fixture = cbc_decrypt(include_bytes!("../../../assets/test/golden.plr"));
+        let fixture = golden_plaintext();
         // buffs..hideInfo 370 + angler 4 + dpad 16 + builder 48 + bartender 4
         // + dead 1 + timestamp 8 + golfer 4 + tracker 5 + temp slots 1
         // + powers 16 + supercart 1 + loadout idx 4 + loadouts 930 + voice 5
@@ -4450,14 +4615,14 @@ mod tests {
     }
 
     #[test]
-    fn the_pre_s1_j_3_port_artifact_type_byte_one_still_loads() {
-        // Pre-S1-J-3 PORT saves stamped the type byte 1 (Map) by mistake. That
-        // is a port-produced artifact, never a vanilla shape: `FileType.Player`
-        // is 3 (`FileType.cs:8`) and `FileMetadata.Read` throws on any other
-        // type (`IO/FileMetadata.cs:49-53`), so no real 279 file carries 1.
-        // The shim accepts it ONLY for a release-279 body that validates as the
-        // port subset (a15-plr03-6 / a15-tw06-9). Build the old layout with the
-        // WRONG type byte 1 and confirm it reads.
+    fn the_pre_s1_j_3_port_artifact_type_byte_one_is_rejected() {
+        // Pre-S1-J-3 PORT saves stamped the type byte 1 (Map) by mistake.
+        // `FileMetadata.Read(reader, FileType.Player)` (`IO/FileMetadata.cs:49-53`)
+        // checks the type byte BEFORE anything else and throws `FormatException`
+        // on any non-Player type (`FileType.Player` is 3, `FileType.cs:8`), so a
+        // Map-typed body is never a character — even when the remaining body
+        // validates as the 279 port subset (audit c1449; the old a15-plr03-6
+        // acceptance arm is removed).
         let s = sample();
         let mut w = Writer::new();
         w.i32(279);
@@ -4497,13 +4662,11 @@ mod tests {
             w.u8(*prefix);
             w.boolean(s.inv_favorites & (1 << i) != 0);
         }
-        let file = match read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner()))) {
-            Ok(f) => f,
-            Err(e) => panic!("legacy type-1 read err: {e:?}"),
-        };
-        assert_eq!(file.name, "Belsin");
-        assert_eq!(file.inventory, s.inventory);
-        // A non-279 file with the wrong type byte must STILL be rejected.
+        assert!(matches!(
+            read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner()))),
+            Err(PlayerFileError::WrongFileType)
+        ));
+        // A non-279 file with the wrong type byte is rejected too.
         let mut w2 = Writer::new();
         w2.i32(329); // the 1.4.6.2 release (`Player.cs:55461`) is also non-279
         w2.u64(FILE_METADATA_MAGIC | (1u64 << 56));
@@ -4702,7 +4865,7 @@ mod tests {
         assert_eq!(file.golfer_score, 0);
         assert_eq!(file.temp_slots, [None; 4]);
         assert_eq!(file.super_cart, 2); // enabled true (`:2038`)
-        assert_eq!(file.voice_variant, 1); // the ctor (`:56045`)
+        assert_eq!(file.voice_variant, 1); // the ctor (`:56772`)
         assert_eq!(file.voice_pitch_offset, 0.0);
         assert!(file.refunds.is_empty());
         assert!(file.dialogues.is_empty());
@@ -4967,8 +5130,8 @@ mod tests {
     /// The Journey powers: a Journey character (difficulty 3) keeps the
     /// loaded Godmode/FarPlacement/SpawnRate (`CreativePowerManager.cs:197-210`);
     /// a non-Journey one has them RESET to the ctor defaults after the load
-    /// (`:211-214` тАФ `ResetDataForNewPlayer`, `CreativePowers.cs:710-713`/
-    /// `:749-752`/`:1722-1725`).
+    /// (`:211-214` тАФ `ResetDataForNewPlayer`, `CreativePowers.cs:714-717`/
+    /// `:754-757`/`:1746-1749`).
     #[test]
     fn the_creative_powers_load_and_reset_by_difficulty() {
         let mut file = sample();
@@ -4983,6 +5146,58 @@ mod tests {
             read.powers,
             CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.5 }
         );
+    }
+
+    /// c1446 — a fresh save writes `far_placement = true`. The C# ctor sets
+    /// `FarPlacementRangePower._defaultToggleState = true`
+    /// (`CreativePowers.cs:740`), `APerPlayerTogglePower.Reset()` copies it
+    /// into `_perPlayerIsEnabled[i]` (`:131-137`),
+    /// `CreativePowerManager.ResetDataForNewPlayer` calls `Reset()`
+    /// (`CreativePowerManager.cs:239-249`) before a new character's save
+    /// (`UICharacterCreation.cs:1782-1783`), and `Save` writes
+    /// `IsEnabledForPlayer(Main.myPlayer)` (`:748-752`) = true. Godmode stays
+    /// false and the slider default stands pat (0f).
+    #[test]
+    fn a_fresh_save_writes_far_placement_true() {
+        let fresh = CreativePowersSave::written_fresh();
+        assert_eq!(
+            fresh,
+            CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.0 }
+        );
+        assert_eq!(PlayerFileWrite::default().powers, fresh);
+        let plain = serialize_plaintext(&sample());
+        // The powers span starts at 2863 (golden-layout witness): true, id 5,
+        // godmode false, true, id 11, far_placement true, true, id 14, 0f,
+        // terminator false.
+        assert_eq!(
+            &plain[2863..2879],
+            &[1u8, 5, 0, 0, 1, 11, 1, 0, 1, 14, 0, 0, 0, 0, 0, 0][..],
+            "the written far_placement byte is true"
+        );
+    }
+
+    /// c1455 — `Item.FixAgainstExploit` (`Item.cs:41680-41695`) has no early
+    /// return for a type-0 (air) slot: `ResetStats` sets `maxStack =
+    /// CommonMaxStack` 9999 (`Item.cs:41207`, `:82`), `SetDefaults(0)` leaves
+    /// it, `DeserializeFrom` overwrites `stack` with the file's value
+    /// (`:42116`) and the clamp `if (stack > maxStack) stack = maxStack;`
+    /// (`:41687-41690`) runs for air too.
+    #[test]
+    fn fix_against_exploit_clamps_an_air_slots_stack_to_common_max_stack() {
+        let mut file = sample();
+        file.inventory[5] = (0, 50_000, 0);
+        file.bank[0] = (0, 50_000, 0);
+        file.bank4[0] = (0, 50_000, 0, true);
+        file.loadouts[1].armor[4] = (0, 50_000, 0, true);
+        let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
+        assert_eq!(read.inventory[5], (0, 9999, 0));
+        assert_eq!(read.bank[0], (0, 9999, 0));
+        assert_eq!(read.bank4[0], (0, 9999, 0, true), "favorited rides the clamp");
+        assert_eq!(read.loadouts[1].armor[4], (0, 9999, 0, true));
+        // A stack under the cap rides untouched.
+        file.inventory[5] = (0, 5, 0);
+        let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
+        assert_eq!(read.inventory[5], (0, 5, 0));
     }
 
     /// An unknown power id BREAKS the load loop (`CreativePowerManager.cs:203-206`)
@@ -5126,8 +5341,8 @@ mod tests {
         let file = read_player_bytes(&plain).unwrap();
         assert!(file.extra_accessory);
         // The :55242 read lands on the UsingBiomeTorches SETTER
-        // (`Player.cs:3960-3963`): builderAccStatus[11] = !value тАФ the bool
-        // byte does NOT ride a field of its own. The getter (:3954-3958)
+        // (`Player.cs:3947-3950`): builderAccStatus[11] = !value тАФ the bool
+        // byte does NOT ride a field of its own. The getter (:3939-3945)
         // recomputes unlocked && builderAccStatus[11] == 0.
         assert!(file.unlocked_biome_torches);
         assert_eq!(file.builder_acc_status[11], 0, "true maps to slot 0");
@@ -5147,7 +5362,7 @@ mod tests {
     }
 
     /// The final re-diff fix тАФ `UsingBiomeTorches` is a PROPERTY over
-    /// `builderAccStatus[11]` (`Player.cs:3950-3963`), not a persisted field.
+    /// `builderAccStatus[11]` (`Player.cs:3937-3951`), not a persisted field.
     /// WRITE (`:54778`): the getter `unlocked && builderAccStatus[11] == 0`
     /// тАФ a locked character writes false even at the ctor's slot-11 == 0;
     /// an unlocked+disabled character (slot 11 == 1) writes false. READ
@@ -5477,6 +5692,27 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
+    /// c1447 — `File.GetLastWriteTimeUtc(path).ToBinary()` (`Player.cs:55820-55823`)
+    /// returns real positive .NET ticks for a pre-1970 mtime (1601..1969), not
+    /// the 1970 epoch floor. The `SystemTime::duration_since(UNIX_EPOCH)` `Err`
+    /// arm carries the distance before the epoch; the tick delta is subtracted
+    /// from `TICKS_AT_UNIX_EPOCH` (100 ns ticks since 0001-01-01).
+    #[test]
+    fn a_pre_epoch_mtime_is_a_positive_binary_stamp() {
+        use std::time::{Duration, UNIX_EPOCH};
+        use tr_core::clock::{from_binary_ticks, TICKS_AT_UNIX_EPOCH};
+        // 1969-12-31T23:59:59Z = one second before the epoch.
+        let stamp = mtime_to_binary(UNIX_EPOCH - Duration::from_secs(1));
+        assert_eq!(from_binary_ticks(stamp), TICKS_AT_UNIX_EPOCH - 10_000_000);
+        assert_eq!(stamp as u64 >> 62, 1, "Utc kind bits");
+        assert!(stamp > 0, "never the 1970 epoch floor");
+        // Sub-second pre-epoch precision: 500 ms before the epoch.
+        let stamp = mtime_to_binary(UNIX_EPOCH - Duration::from_millis(500));
+        assert_eq!(from_binary_ticks(stamp), TICKS_AT_UNIX_EPOCH - 5_000_000);
+        // The Unix epoch itself is the epoch tick stamp.
+        assert_eq!(from_binary_ticks(mtime_to_binary(UNIX_EPOCH)), TICKS_AT_UNIX_EPOCH);
+    }
+
     /// D3-1 — `InternalSavePlayerFile:55453-55456`: an existing `.plr` is
     /// copied to `<path>.bak` before the overwrite. The first write has no
     /// previous file, so no `.bak`; the second leaves the first bytes there.
@@ -5618,6 +5854,17 @@ mod tests {
             envelope_ends_at(&aligned, 32, LEGACY_PORT_RELEASE),
             "legacy aligned: empty tail"
         );
+        // A modern aligned stop still requires the full 0x10 PKCS7 block:
+        // an empty tail there is a chopped file, never a completed write
+        // (`FlushFinalBlock`, `Player.cs:55457-55465`; c1450).
+        assert!(
+            !envelope_ends_at(&aligned, 32, RELEASE),
+            "modern aligned stop: empty tail is not a completed write"
+        );
+        assert!(
+            !envelope_ends_at(&aligned, 32, 326),
+            "the 326 stamp uses the same PKCS7 writer"
+        );
         // Unaligned: the legacy tail is exactly the alignment remainder, zeros.
         let mut legacy = vec![0xABu8; 36];
         legacy.extend_from_slice(&[0; 12]); // 36 -> aligned 48, 12 zero bytes
@@ -5662,6 +5909,44 @@ mod tests {
         assert!(!envelope_ends_at(&bad_pkcs7, 36, RELEASE), "wrong PKCS7 value");
         // A ciphertext block cut (arbitrary bytes at an arbitrary block end).
         assert!(!envelope_ends_at(&legacy[..16], 36, RELEASE), "pos past the end");
+    }
+
+    /// c1450 — a chopped modern ciphertext that ends EXACTLY on the inc1 shim
+    /// stop (aligned, empty tail) must be refused: the current writer always
+    /// appends a full 16-byte 0x10 PKCS7 block when the plaintext is aligned
+    /// (`Player.cs:55457-55465`). The shim stop is `2396 + len(name)`; a
+    /// 4-character name puts it at 2400 (a 16-byte boundary), where the old
+    /// empty-tail arm accepted the ~1 KB-truncated file (buffs/spawn/hideInfo/
+    /// angler/loadouts/refunds/dialogues/timestamp lost).
+    #[test]
+    fn c1450_a_chop_on_the_aligned_inc1_stop_is_refused() {
+        let mut file = sample();
+        file.name = "Anon".into(); // 4 chars -> 2396 + 4 = 2400
+        let full_plain = serialize_plaintext(&file);
+        let enc = cbc_encrypt(&full_plain);
+        let mut chopped = enc.clone();
+        chopped.truncate(2400); // 150 AES blocks, aligned
+        let plain = cbc_decrypt(&chopped);
+        assert_eq!(plain.len(), 2400);
+        // The depth-1 walk completes exactly at the cut (2400), but the
+        // buffer carries no PKCS7 block there.
+        let mut r = Reader::new(&plain);
+        r.skip(4 + 20).unwrap();
+        let shim = read_player_fields(&mut r, RELEASE, 0, false, 1)
+            .expect("the depth-1 walk stops at 2400");
+        assert_eq!(shim.name, "Anon");
+        assert_eq!(r.pos(), 2400, "the aligned shim stop");
+        assert!(
+            !envelope_ends_at(&plain, r.pos(), RELEASE),
+            "an aligned chop has no 0x10 PKCS7 block"
+        );
+        assert!(
+            matches!(read_player_bytes(&plain), Err(PlayerFileError::Truncated(_))),
+            "the aligned chop must not load as an inc1 shim"
+        );
+        // The intact file still reads (the envelope only gates the shim).
+        let full = read_player_bytes(&cbc_decrypt(&enc)).expect("the intact file reads");
+        assert_eq!(full.name, "Anon");
     }
 
     /// D3-3 — `Player.GetFileData` (`:56596-56610`): a failed load promotes
@@ -5726,23 +6011,91 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D3-3 (review P1-2) — a pre-135 file is a VALID vanilla shape the port
-    /// simply does not model: the C# reads it (`Player.cs:55804-55811`, the
-    /// legacy string-item body) and `GetFileData` never enters its restore arm.
-    /// The port's `Unsupported` refusal must therefore leave the newer `.plr`
-    /// and its `.bak` alone (a list open must not swap in an older backup).
+    /// A complete `release < 38` legacy string-item body for `version`, built
+    /// field-for-field from `Player.Deserialize` (`Player.cs:55858-56503`,
+    /// legacy branch `:56230-56293`). Item names are empty strings
+    /// (`ItemID.FromLegacyName` returns 0 for an unknown name, never throws).
+    fn legacy_pre_38_body(version: i32, name: &str) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.i32(version);
+        w.cs_string(name);
+        if version >= 10 {
+            if version >= 17 {
+                w.u8(0); // difficulty (gate 17)
+            } else {
+                w.boolean(false); // difficulty (gate 10)
+            }
+        }
+        w.i32(1); // hair (no playtime < 138)
+        if version >= 18 {
+            w.boolean(false); // Male (`:55931-55934`; <= 17 derives from hair)
+        }
+        for _ in 0..4 {
+            w.i32(0); // statLife / statLifeMax / statMana / statManaMax
+        }
+        w.bytes(&[0; 21]); // the seven RGB colours
+        let legacy = |w: &mut Writer, with_stack: bool| {
+            w.cs_string(""); // item name
+            if with_stack {
+                w.i32(0); // stack
+            }
+            if version >= 36 {
+                w.u8(0); // prefix
+            }
+        };
+        for _ in 0..8 {
+            legacy(&mut w, false); // armor[0..8]
+        }
+        if version >= 6 {
+            for _ in 0..3 {
+                legacy(&mut w, false); // armor[10..13]
+            }
+        }
+        for _ in 0..44 {
+            legacy(&mut w, true); // inventory[0..44]
+        }
+        if version >= 15 {
+            for _ in 0..4 {
+                legacy(&mut w, true); // inventory[44..48]
+            }
+        }
+        for _ in 0..20 {
+            legacy(&mut w, true); // bank[0..20]
+        }
+        if version >= 20 {
+            for _ in 0..20 {
+                legacy(&mut w, true); // bank2[0..20]
+            }
+        }
+        if version >= 11 {
+            for _ in 0..10 {
+                w.i32(0); // buffType (count 10 below 74)
+                w.i32(0); // buffTime
+            }
+        }
+        w.i32(-1); // spawn-point sentinel (`:56324-56335`)
+        if version >= 16 {
+            w.boolean(false); // hbLocked (`:56336-56339`)
+        }
+        w.into_inner()
+    }
+
+    /// D3-3 (review P1-2, audit c1464) — a pre-38 file is a VALID vanilla
+    /// shape the port simply does not model (`Player.cs:55804-55811`, legacy
+    /// string-item body `:56230-56293`) and `GetFileData` never enters its
+    /// restore arm — but ONLY when the WHOLE pre-38 `Deserialize` walk is
+    /// structurally readable. A 17-byte head-only buffer is `EndOfStream` in
+    /// the C# (release 37 then reads the `Male` bool `:55931-55934`, the four
+    /// stats `:55943-55958`, 21 colour bytes and the legacy item block) ->
+    /// `UnknownError` (`:55830-55832`) -> `GetFileData` promotes the `.bak`
+    /// (`:56598-56604`).
     #[test]
     fn d3_3_a_pre_135_file_does_not_promote_the_bak() {
         let dir = crate::test_world_helpers::test_scratch("plr-pre135-bak");
         let path = dir.join("Ancient.plr");
-        // The pre-38 shape has NO `FileMetadata` block: release, then the
-        // `Deserialize` head (name, difficulty, hair — `Player.cs:55137-55158`).
-        let mut w = Writer::new();
-        w.i32(37);
-        w.cs_string("Ancient");
-        w.u8(0); // difficulty
-        w.i32(1); // hair
-        std::fs::write(&path, cbc_encrypt(&w.into_inner())).unwrap();
+        // Full release-37 legacy body: no FileMetadata; all pre-38 gates walked.
+        let body = legacy_pre_38_body(37, "Ancient");
+        std::fs::write(&path, cbc_encrypt(&body)).unwrap();
         let ancient = std::fs::read(&path).unwrap();
         let bak_bytes = cbc_encrypt(&serialize_plaintext(&PlayerFileWrite {
             name: "Newer".into(),
@@ -5756,12 +6109,32 @@ mod tests {
         assert_eq!(
             std::fs::read(&path).unwrap(),
             ancient,
-            "the valid pre-135 character is untouched"
+            "the valid pre-38 character is untouched"
         );
         assert_eq!(
             std::fs::read(backup_path(&path)).unwrap(),
             bak_bytes,
             "the .bak is not promoted over a valid file"
+        );
+        // c1464: the 17-byte head-only shape is damaged, not the valid pre-38
+        // shape — the restore arm promotes the .bak and reloads it.
+        let mut short = Writer::new();
+        short.i32(37);
+        short.cs_string("Ancient");
+        short.u8(0); // difficulty
+        short.i32(1); // hair
+        let short_plain = short.into_inner();
+        assert_eq!(short_plain.len(), 17);
+        assert!(!looks_like_legacy_player(&short_plain));
+        std::fs::write(backup_path(&path), &bak_bytes).unwrap();
+        std::fs::write(&path, cbc_encrypt(&short_plain)).unwrap();
+        let recovered =
+            read_player_file(&path).expect("the short pre-38 buffer restores from the .bak");
+        assert_eq!(recovered.name, "Newer");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            bak_bytes,
+            "the .bak replaced the truncated file"
         );
         // A release-<135 header that cannot deliver the legacy head is damage,
         // not a valid old character: the restore arm may run again.
@@ -5773,6 +6146,129 @@ mod tests {
         let recovered =
             read_player_file(&path).expect("damaged pre-135 header restores from the .bak");
         assert_eq!(recovered.name, "Newer");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1451 — `LoadPlayer` has NO lower release bound (`Player.cs:55803-55819`:
+    /// it only compares `>= 135` and `> 329`), and `Deserialize`'s `release < 38`
+    /// gates apply to every non-positive release too. A fully readable release-0
+    /// / negative legacy body is the valid-but-unmodelled shape (`Unsupported`,
+    /// no `.bak` promotion); a truncated head is damage (`Truncated`).
+    #[test]
+    fn c1451_a_nonpositive_release_legacy_body_is_recognised() {
+        for version in [0, -5] {
+            let body = legacy_pre_38_body(version, "Zero");
+            assert!(looks_like_legacy_player(&body), "release {version} full body");
+            assert!(matches!(
+                read_player_bytes(&body),
+                Err(PlayerFileError::Unsupported("pre-38 legacy string items"))
+            ));
+            let mut short = Writer::new();
+            short.i32(version);
+            short.cs_string("Zero");
+            short.i32(1); // hair; stats/colors/legacy block missing
+            let short = short.into_inner();
+            assert!(!looks_like_legacy_player(&short), "release {version} short head");
+            assert!(matches!(
+                read_player_bytes(&short),
+                Err(PlayerFileError::Truncated("pre-135"))
+            ));
+        }
+    }
+
+    /// c1456 — `PlayerFileData.Rename` (`IO/PlayerFileData.cs:210-217`) has no
+    /// version gate: it trims the name and re-saves the whole player. A pre-135
+    /// file carries NO 20-byte `FileMetadata` (`LoadPlayer:55804-55811`, the
+    /// metadata is synthesised), so its name sits at offset 4; the port splices
+    /// the name there instead of refusing with `Unsupported`.
+    #[test]
+    fn c1456_rename_splices_the_name_at_the_pre_135_offset() {
+        let dir = crate::test_world_helpers::test_scratch("plr-rename-pre135");
+        let path = dir.join("Old.plr");
+        // A release-134 numeric-layout body (no FileMetadata; gates per
+        // `Player.cs:55858-56489` as the port's `read_player_fields` walks them).
+        let mut w = Writer::new();
+        w.i32(134);
+        w.cs_string("Oldtimer"); // 1 + 8 = 9 bytes (name at offset 4)
+        w.u8(0); // difficulty
+        w.i32(7); // hair (no playtime i64 below 138)
+        w.u8(0); // hairDye (>= 82)
+        w.bytes(&[0, 0]); // hideVisibleAccessory (>= 124)
+        w.u8(0); // hideMisc (>= 119)
+        w.u8(3); // skinVariant (>= 107)
+        for v in [100, 100, 20, 20] {
+            w.i32(v);
+        }
+        w.boolean(false); // extraAccessory (>= 125)
+        w.i32(0); // taxMoney (>= 128, `:55991-55994`)
+        w.bytes(&[0; 21]); // colours
+        for _ in 0..20 {
+            w.i32(0);
+            w.u8(0); // armor (>= 124, no favorite < 322)
+        }
+        for _ in 0..10 {
+            w.i32(0);
+            w.u8(0); // dye (>= 124)
+        }
+        for _ in 0..58 {
+            w.i32(0);
+            w.i32(0);
+            w.u8(0);
+            w.boolean(false); // inventory (>= 58, favourite >= 114)
+        }
+        for _ in 0..4 {
+            w.i32(0);
+            w.u8(0);
+            w.i32(0);
+            w.u8(0); // misc (< 136 skips slot 1: four pairs)
+        }
+        for _ in 0..40 {
+            w.i32(0);
+            w.i32(0);
+            w.u8(0); // bank (>= 58)
+        }
+        for _ in 0..40 {
+            w.i32(0);
+            w.i32(0);
+            w.u8(0); // bank2 (>= 58)
+        }
+        for _ in 0..22 {
+            w.i32(0);
+            w.i32(0); // buffs (22 pairs at 74..251)
+        }
+        w.i32(-1); // spawn sentinel
+        w.boolean(false); // hbLocked (>= 16)
+        w.bytes(&[0; 13]); // hideInfo (>= 115)
+        w.i32(0); // angler (>= 98); nothing higher is gated below 162
+        let raw = cbc_encrypt(&w.into_inner());
+        std::fs::write(&path, &raw).unwrap();
+        rename_player_file(&path, "  Renamed  ").unwrap();
+        // `InternalSavePlayerFile:55453-55456`: the previous bytes become .bak.
+        assert_eq!(std::fs::read(backup_path(&path)).unwrap(), raw);
+        let renamed_raw = std::fs::read(&path).unwrap();
+        let renamed_plain = cbc_decrypt(&renamed_raw);
+        let renamed = read_player_bytes(&renamed_plain).unwrap();
+        assert_eq!(renamed.name, "Renamed");
+        assert_eq!(
+            i32::from_le_bytes(renamed_plain[..4].try_into().unwrap()),
+            134,
+            "the release stamp is preserved"
+        );
+        assert_eq!(renamed.hair, 7);
+        assert_eq!(renamed.skin_variant, 3);
+        assert_eq!(renamed.life_max, 100);
+        // Modern (release >= 135) rename still skips the 24-byte prologue.
+        let modern_path = dir.join("Modern.plr");
+        let modern = write_player_bytes(&PlayerFileWrite {
+            name: "Old".into(),
+            ..sample()
+        });
+        std::fs::write(&modern_path, &modern).unwrap();
+        rename_player_file(&modern_path, "  New  ").unwrap();
+        let renamed =
+            read_player_bytes(&cbc_decrypt(&std::fs::read(&modern_path).unwrap())).unwrap();
+        assert_eq!(renamed.name, "New");
+        assert_eq!(renamed.inventory, sample().inventory);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
