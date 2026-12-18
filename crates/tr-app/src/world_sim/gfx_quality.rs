@@ -124,6 +124,22 @@ impl GfxQuality {
         };
     }
 
+    /// `Main.IsActive` (`Main.cs:17258`) + the draw-path re-arm
+    /// `if (!IsActive) maxQ = true` (`Main.cs:63452-63456`): mirror the
+    /// window focus and arm `maxQ` on every unfocused/hidden-UI frame. The
+    /// C# runs this from `DoDraw` on every drawn frame — menus and focus
+    /// pauses included — while the port's [`Self::apply`] (which calls this)
+    /// only runs inside the in-world branch (`frame/world.rs:1692`); the
+    /// frame loop must call [`Self::set_active`] every accepted update
+    /// (e.g. `frame_head`, next to `count_frame` at `frame.rs:204-205`)
+    /// before the focus/menu gates.
+    pub fn set_active(&mut self, window_focused: bool, hide_ui: bool) {
+        self.active = window_focused;
+        if !window_focused || hide_ui {
+            self.max_q = true;
+        }
+    }
+
     /// The per-update gates (`Main.cs:17329-17388` — the `Update` block after
     /// `DoUpdate_AnimateBackgrounds`; `WorldGen.isGeneratingOrLoadingWorld`'s
     /// liquid gate is the generation-side exclusion the port's sim never
@@ -143,10 +159,7 @@ impl GfxQuality {
         // `Main.IsActive` (`:17258`) — the snap gate, mirrored from the window
         // focus; the unfocused and hidden-UI frames re-arm `maxQ`
         // (`:63455`'s `if (!IsActive)`, `:47412`/`:64158`'s `if (hideUI)`).
-        self.active = app.window_focused;
-        if !app.window_focused || app.hide_ui {
-            self.max_q = true;
-        }
+        self.set_active(app.window_focused, app.hide_ui);
         // `:17341-17349` — `Main.maxDustToDraw`.
         let mut max_dust = (6000.0 * (self.quality * 0.7 + 0.3)) as i32;
         if (self.quality as f64) < 0.9 {
@@ -412,6 +425,41 @@ mod tests {
         tick(&mut gfx, 10);
         assert_eq!(gfx.quality, 1.0, "the regain snaps on the next second");
         assert!(!gfx.max_q);
+    }
+
+    /// c2787 — `Main.cs:63452-63456`: `if (!IsActive) maxQ = true` runs on
+    /// every drawn frame (menus and focus pauses included) and
+    /// `Main.cs:17258-17262` snaps `gfxQuality` to 1 on the next active
+    /// second. [`GfxQuality::set_active`] is that per-frame seam without the
+    /// budget side effects; the live wiring must call it outside the
+    /// in-world branch.
+    #[test]
+    fn set_active_rearms_max_q_every_frame_without_the_budget_pass() {
+        let mut gfx = GfxQuality::default();
+        // The first active second consumes the initial arm (`:1034`).
+        tick(&mut gfx, 60);
+        assert_eq!(gfx.quality, 1.0);
+        assert!(!gfx.max_q);
+        // Focus loss re-arms and mirrors `IsActive = false`.
+        gfx.set_active(false, false);
+        assert!(gfx.max_q);
+        assert!(!gfx.active);
+        // While unfocused the snap waits (`maxQ && IsActive`, `:17258`) and
+        // the adaptive drop still runs.
+        gfx.quality = 0.5;
+        tick(&mut gfx, 10);
+        assert!(gfx.max_q);
+        assert!((gfx.quality - 0.4).abs() < 1e-6, "{}", gfx.quality);
+        // Regained focus: the next second snaps back to 1 and disarms.
+        gfx.set_active(true, false);
+        assert!(gfx.max_q);
+        tick(&mut gfx, 10);
+        assert_eq!(gfx.quality, 1.0);
+        assert!(!gfx.max_q);
+        // Hidden UI (`:47412`/`:64158`) re-arms while still active.
+        gfx.set_active(true, true);
+        assert!(gfx.max_q);
+        assert!(gfx.active);
     }
 
 /// `as i32` truncation the C# casts the budget with.

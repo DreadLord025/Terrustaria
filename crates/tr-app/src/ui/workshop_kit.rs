@@ -13,7 +13,7 @@ use tr_render::SpriteRenderer;
 
 use crate::assets;
 use crate::resource_pack::ResourcePack;
-use crate::ui::text::{self, font_width};
+use crate::ui::text;
 use crate::ui::uistate::{self, Style};
 use crate::ui::{color, panel};
 
@@ -276,56 +276,109 @@ pub(crate) fn lerp_bytes(a: [u8; 4], b: [u8; 4], amount: f32) -> [u8; 4] {
     std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * amount) as u8)
 }
 
-/// `UIText.IsWrapped`'s word wrap (`UIText.cs:178`'s `LayoutSnippets` at the
-/// inner width): the words greedily fill `max_w` at `scale`; a word longer
-/// than the line rides its own line. At least one line. The bestiary's
-/// `wrap_text` twin, over the Death/Mouse font choice `large` picks.
+/// `UIText.IsWrapped`'s word wrap (`UIText.cs:178-179`): `ChatManager.
+/// LayoutSnippets` passes each snippet through
+/// `DynamicSpriteFont.CreateWrappedText` at the inner width, so the shared
+/// [`crate::ui::text_wrap::create_wrapped_text`] builder (`WrappedTextBuilder`:
+/// `\n` hard break, hyphenated over-wide words, the CJK break rules) produces
+/// the rows. `large` picks `FontAssets.DeathText` over `MouseText`
+/// (`UIText.cs:157,178`); the builder measures in unscaled glyph units, so
+/// the screen-px width is divided by `scale` (`DynamicSpriteFont.cs:326`,
+/// the same convention as `bestiary.rs::wrap_text` / `char_creation.rs`).
 pub(crate) fn wrap_text(
-    r: &SpriteRenderer,
+    _r: &SpriteRenderer,
     lookups: &assets::Lookups,
     text_in: &str,
     scale: f32,
     max_w: f32,
     large: bool,
 ) -> Vec<String> {
-    wrap_text_with(text_in, max_w, |s| {
-        if large {
-            match &lookups.death_font {
-                Some(f) => font_width(f, s, scale),
-                None => r.text_width(s, scale),
-            }
-        } else {
-            text::hud_text_width(r, lookups, s, scale)
-        }
-    })
+    wrap_text_lookups(lookups, text_in, scale, max_w, large)
+}
+
+/// The renderer-free core of [`wrap_text`]: `font` is the same
+/// `large ? DeathText : MouseText` choice (`UIText.cs:178`), so the builder
+/// owns the lines and the callers' `lines.len()` heights follow it.
+fn wrap_text_lookups(
+    lookups: &assets::Lookups,
+    text_in: &str,
+    scale: f32,
+    max_w: f32,
+    large: bool,
+) -> Vec<String> {
+    let font = if large {
+        lookups.death_font.as_ref()
+    } else {
+        lookups.ui_font.as_ref()
+    };
+    let max_w = if scale > 0.0 { max_w / scale } else { max_w };
+    layout_rows(&crate::ui::text_wrap::create_wrapped_text(
+        font,
+        text_in,
+        max_w,
+        crate::lang::active_culture(),
+    ))
+}
+
+/// `ChatManager.LayoutSnippets`' row split (`ChatManager.cs:154-174`): the
+/// wrapped string is walked by '\n' and `if (num2 > 0)` yields only
+/// non-empty runs, so trailing empty paragraphs add no row (and no height)
+/// while an interior empty paragraph still advances `pos.Y` (kept as an
+/// empty line). Empty text yields zero rows — `GetStringSize` over no
+/// snippets is `(0, 0)` (`:189-199`).
+fn layout_rows(wrapped: &str) -> Vec<String> {
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines
 }
 
 /// [`wrap_text`] over an injected measure — the renderer-free core the tests
-/// drive (the bestiary twin's shape).
+/// and `flow.rs`'s pack-info height twin drive. The measure is the per-glyph
+/// additive width (`font_width(ui_font, s, 1.0)` or the 8 px/char bitmap
+/// fallback), so probing each unique glyph reconstructs the metrics-only
+/// `UiFont` the shared builder consumes: the wrap itself is still
+/// `text_wrap::create_wrapped_text` (`UIText.cs:178-179`,
+/// `ChatManager.cs:153-174`), not a separate greedy pass.
 pub(crate) fn wrap_text_with(
     text_in: &str,
     max_w: f32,
     width: impl Fn(&str) -> f32,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text_in.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if !current.is_empty() && width(&candidate) > max_w {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        } else {
-            current = candidate;
+    let space_w = width(" ");
+    let mut font = assets::UiFont::default();
+    let mut seen = std::collections::HashSet::new();
+    // The tokenizer measures every glyph in the text plus the hard-break
+    // hyphen (`AppendWithHardBreaks`, `WrappedTextBuilder.cs:117-149`).
+    for c in text_in.chars().chain([' ', '-']) {
+        if c < ' ' || !seen.insert(c) {
+            continue;
         }
+        let w = width(&c.to_string());
+        font.glyphs.insert(
+            c,
+            assets::FontGlyph {
+                uv: [0.0; 4],
+                w: 0.0,
+                h: 0.0,
+                pad: [0.0; 2],
+                kerning: [0.0, w, 0.0],
+                layer: 0,
+            },
+        );
     }
-    if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
-    }
-    lines
+    // `CharacterSpacing`: recovered from a two-space probe (additive
+    // measure), clamped to the builder's non-negative spacing.
+    font.spacing = (width("  ") - 2.0 * space_w).max(0.0);
+    font.line_spacing = 16.0;
+    font.fallback = ' ';
+    layout_rows(&crate::ui::text_wrap::create_wrapped_text(
+        Some(&font),
+        text_in,
+        max_w,
+        crate::lang::active_culture(),
+    ))
 }
 
 /// The wrapped description's total height — `ChatManager.GetStringSize`'s Y
@@ -439,19 +492,82 @@ mod tests {
         assert_eq!(lerp_bytes([0; 4], [255; 4], 1.0), [255; 4]);
     }
 
-    /// The wrap fills greedily and keeps an over-long word on its own line
-    /// (`UIText.cs:178`'s `LayoutSnippets` shape, the bestiary twin). The
-    /// injected measure stands in for the bitmap fallback's 8 px/char.
+    /// A synthetic metrics-only font: every ASCII glyph 8 px wide
+    /// (`kerning (0, 8, 0)`), spacing 0 — the same table `text_wrap`'s tests
+    /// use. `w` sets the per-glyph advance (8 for Mouse_Text, 16 for a
+    /// Death-text stand-in).
+    fn flat_font(w: f32) -> assets::UiFont {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            f.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w,
+                    h: 12.0,
+                    pad: [0.0, 0.0],
+                    kerning: [0.0, w, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        f
+    }
+
+    /// c2607 — `UIText.IsWrapped` (`UIText.cs:178-179`) goes through
+    /// `ChatManager.LayoutSnippets` (`ChatManager.cs:153-174`) and the
+    /// ReLogic `WrappedTextBuilder`: '\n' is a hard break, an over-wide word
+    /// is hyphenated, and an empty text yields no rows (`num2 > 0` guards
+    /// every yield). The old greedy `split_whitespace` pass kept an
+    /// over-long word whole and returned `[""]` for "".
     #[test]
-    fn wrap_text_fills_greedily() {
+    fn wrap_text_matches_the_layout_snippets_builder() {
         let width = |s: &str| s.chars().count() as f32 * 8.0;
-        // "aa bb cc" at max 40 wraps after "aa bb" (5 chars = 40 fits).
+        // Greedy fit: "aa bb" = 40 fits exactly (`num <= maxWidth`), "cc" wraps.
         let lines = wrap_text_with("aa bb cc", 40.0, width);
         assert_eq!(lines, vec!["aa bb", "cc"]);
-        // An empty string is one empty line.
-        assert_eq!(wrap_text_with("", 40.0, width), vec![""]);
-        // An over-long word rides its own line, never split.
+        // `ChatManager.LayoutSnippets` (`ChatManager.cs:156-168`): `num2 > 0`
+        // guards the yield, so "" lays out zero rows (`GetStringSize` is
+        // `(0, 0)`), and a trailing '\n' emits no empty tail row.
+        assert!(wrap_text_with("", 40.0, width).is_empty());
+        assert_eq!(wrap_text_with("one\n", 1000.0, width), vec!["one"]);
+        // `WrappedTextBuilder.AppendWithHardBreaks` (`:117-149`): an
+        // over-wide word breaks with '-' (4 chars + '-' = 40 px); the
+        // committed row keeps its trailing space ("a ").
         let lines = wrap_text_with("a abcdefghij b", 40.0, width);
-        assert_eq!(lines, vec!["a", "abcdefghij", "b"]);
+        assert_eq!(lines, vec!["a ", "abcd-", "efgh-", "ij b"]);
+        // Explicit '\n' is a hard break (`WrappedTextBuilder.Build`, `:155-167`).
+        assert_eq!(wrap_text_with("one\ntwo", 1000.0, width), vec!["one", "two"]);
+    }
+
+    /// c2607 — `wrap_text` picks `FontAssets.DeathText` for `large`
+    /// (`UIText.cs:157,178`) and hands the builder the screen-px width
+    /// divided by `scale` (`DynamicSpriteFont.cs:326`). At 80 px: the 8 px
+    /// Mouse_Text fits "aa bb cc" (8 chars = 64 <= 80), the 16 px death
+    /// stand-in wraps after "aa bb" (5 chars = 80).
+    #[test]
+    fn wrap_text_uses_the_font_choice_and_divides_the_width_by_scale() {
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font(8.0));
+        lookups.death_font = Some(flat_font(16.0));
+        assert_eq!(
+            wrap_text_lookups(&lookups, "aa bb cc", 1.0, 80.0, false),
+            vec!["aa bb cc"]
+        );
+        assert_eq!(
+            wrap_text_lookups(&lookups, "aa bb cc", 1.0, 80.0, true),
+            vec!["aa bb", "cc"]
+        );
+        // Scale 0.5 in a 40 px box = 80 unscaled units: the whole Mouse_Text
+        // line fits (the old code wrapped against the builder in px).
+        assert_eq!(
+            wrap_text_lookups(&lookups, "aa bb cc", 0.5, 40.0, false),
+            vec!["aa bb cc"]
+        );
     }
 }
