@@ -145,14 +145,17 @@ fn normalize_xna(v: Vec2) -> Vec2 {
 
 /// `NPC.GetTargetData` for 662 (NOT in `UsesNewTargeting` —
 /// player-only): the target player's centre, or `None` when invalid
-/// (`HasValidTarget`, `NPC.cs:6657-6671`).
+/// (`HasValidTarget`). `NPCAimedTarget.Center => Position + Size / 2f`
+/// with `Size => new Vector2(Width, Height)` (`NPCAimedTarget.cs:22-24`,
+/// constructed from `Main.player[target]` at `NPC.cs:6942`): the half
+/// extents are FLOAT halves (`width as f32 / 2.0`), not integer division.
 fn ghost_target(npc: &Npc, env: &Style122Env<'_>) -> Option<Vec2> {
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
         let p = &env.players[npc.target as usize];
         if p.active && !p.dead && !p.ghost {
             return Some(Vec2::new(
-                p.x + (p.width / 2) as f32,
-                p.y + (p.height / 2) as f32,
+                p.x + p.width as f32 / 2.0,
+                p.y + p.height as f32 / 2.0,
             ));
         }
     }
@@ -391,6 +394,27 @@ mod tests {
             n.vx
         );
         assert!((n.vy - unit.y * step).abs() < 1e-5, "vy {}", n.vy);
+    }
+
+    /// `NPCAimedTarget.cs:22-24` — `Center => Position + Size / 2f` with
+    /// `Size => new Vector2(Width, Height)`: an odd player box halves in
+    /// FLOAT (21 × 41 → +10.5, +20.5), never integer-truncated.
+    #[test]
+    fn w4_d33_s122_the_target_centre_halves_in_floats() {
+        let w = air();
+        let mut p = cand(100.0, 100.0);
+        p.width = 21;
+        p.height = 41;
+        let players = [p];
+        let mut n = ghost(100.0, 100.0);
+        n.target = 0;
+        let env = Style122Env {
+            world: &w,
+            players: &players,
+            neighbors: &[],
+            ticker: 7,
+        };
+        assert_eq!(ghost_target(&n, &env), Some(Vec2::new(110.5, 120.5)));
     }
 
     /// The whole arm is draw-free: `style122_step` takes no `&mut

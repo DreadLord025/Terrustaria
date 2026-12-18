@@ -70,7 +70,7 @@
 #![allow(dead_code)] // UNWIRED (W4-d24): the six kinds + the axis claim are the wiring step
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// The per-tick context the arm reads besides the NPC and the world
@@ -117,15 +117,30 @@ pub const JELLY_ROWS: [JellyDefaults; 6] = [
     JellyDefaults { ty: 256, damage: 90, defense: 20, life_max: 140, hit_sound: (3, 1), death_sound: (4, 6), value: 1200.0 },
 ];
 
-/// The target slot's candidate (the `npc_ai_style16.rs::target_of`
-/// fallback — an unset/stale slot reads slot 0).
+/// `Main.player[this.target]` (`NPC.cs:24312`, `:24427`, `:24466-24467`):
+/// a direct slot read. The C# array is a fixed 256 slots
+/// (`Main.cs:1834`), so a sentinel/stale slot — e.g. the fresh-NPC
+/// `target = 255` before the `:24365` TargetClosest, or a slot beyond the
+/// port's slice — reads the inactive dummy (`npc_target::NO_TARGET`),
+/// NOT slot 0. The 255→0 clamp lives in `SetTargetTrackingValues`
+/// (`NPC.cs:78685-78688`), which only runs inside `TargetClosest`.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+    usize::try_from(npc.target)
+        .ok()
+        .and_then(|i| players.get(i))
+        .unwrap_or(&NO_TARGET)
+}
+
+/// `Main.player[this.target].wet` (`NPC.cs:24312`, `:24427`) in the
+/// single-session-player port: `player_wet` is the session player's flag,
+/// so it holds only when `this.target` resolves to a slot the caller
+/// passed in `players`; the absent/sentinel slots (`Main.player[255]`)
+/// are inactive dummies with `wet == false`.
+fn target_wet(npc: &Npc, players: &[TargetCandidate], player_wet: bool) -> bool {
+    player_wet
+        && usize::try_from(npc.target)
+            .ok()
+            .is_some_and(|i| i < players.len())
 }
 
 /// `Tile.topSlope()` (`Tile.cs:290-298`): slope 1 or 2.
@@ -152,15 +167,16 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
     // `:24164-24203` — the expert shield cycle (63/64/103/242 only).
     if ctx.expert && (ty == 63 || ty == 64 || ty == 103 || ty == 242) {
         if npc.wet {
-            // `:24168` — the proximity gate: target >= 0, the player
-            // wet + alive + CanHit + the <150-px centre distance.
-            if npc.target >= 0 {
+            // `:24168` (`NPC.cs:24312`) — the proximity gate: target >= 0,
+            // `Main.player[target].wet` (the 255 sentinel / absent slot is
+            // the inactive dummy, wet=false) + alive + CanHit + the
+            // <150-px centre distance.
+            if npc.target >= 0 && target_wet(npc, ctx.players, ctx.player_wet) {
                 let p = target_of(npc, ctx.players);
                 let (pcx, pcy) = (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5);
                 let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
                 let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
-                if ctx.player_wet
-                    && !p.dead
+                if !p.dead
                     && crate::projectile::can_hit(
                         world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
                     )
@@ -260,7 +276,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
         if !npc.friendly {
             target_closest(npc, world, ctx.players, false, 18, ctx.ticker);
             let p = target_of(npc, ctx.players);
-            if ctx.player_wet
+            if target_wet(npc, ctx.players, ctx.player_wet)
                 && !p.dead
                 && crate::projectile::can_hit(
                     world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
@@ -513,6 +529,30 @@ mod tests {
         m.ai[2] = 419.0;
         ai_018_arm(256, &mut m, &w, &ctx(&p, true, true));
         assert_eq!(m.ai[1], 0.0, "256 has no zap rows");
+    }
+
+    /// `NPC.cs:24312` — `Main.player[target].wet` gates the expert
+    /// proximity charge; the fresh-NPC sentinel `target = 255` is the
+    /// inactive dummy slot of the fixed 256-slot array (`Main.cs:1834`,
+    /// `wet == false`), NOT slot 0. A wet session player in slot 0 must
+    /// not charge until TargetClosest rewrites `target`.
+    #[test]
+    fn the_expert_gate_ignores_the_255_sentinel() {
+        let w = air();
+        let p = [cand(1010.0, 1000.0)];
+        let mut n = jelly(1000.0, 1000.0);
+        n.facing = 1;
+        n.wet = true;
+        n.target = 255;
+        n.ai[1] = 0.0;
+        n.ai[2] = 0.0;
+        ai_018_arm(63, &mut n, &w, &ctx(&p, true, true));
+        assert_eq!(n.ai[2], 1.0, "target 255 → dummy slot, no +2 charge");
+        // Slot 0 (the session player) charges as before: +2 then +1 idle.
+        n.target = 0;
+        n.ai[2] = 0.0;
+        ai_018_arm(63, &mut n, &w, &ctx(&p, true, true));
+        assert_eq!(n.ai[2], 3.0, "target 0 → +2 proximity + the idle +1");
     }
 
     /// `:24259-24278` — the wet bounces: collideX flips vx AND facing;

@@ -561,19 +561,26 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     };
     let mut num361 = px + (pw / 2) as f32 - vector33_x;
     let mut num362 = py + (ph / 2) as f32 - vector33_y;
-    let num363 = (num361 * num361 + num362 * num362).sqrt();
+    // `NPC.cs:26132` — `(float)Math.Sqrt(num387 * num387 + num388 * num388)`:
+    // the sum is f32, the root is the double `Math.Sqrt` narrowed to f32.
+    let num363 = ((num361 * num361 + num362 * num362) as f64).sqrt() as f32;
     num361 *= num363;
     num362 *= num363;
     let player_half_x = px + (pw / 2) as f32;
     let wall_half_x = npc.x + (wi / 2) as f32;
     if npc.facing > 0 {
         if player_half_x > wall_half_x {
-            npc.rotation = (-num362).atan2(-num361) + 3.14;
+            // `NPC.cs:26140` — `(float)Math.Atan2(0f - num388, 0f - num387)
+            // + 3.14f`: double Atan2 narrowed to f32, THEN the f32 + 3.14f;
+            // `0f - x` keeps +0.0 where `-x` would give -0.0.
+            npc.rotation =
+                ((0.0f32 - num362) as f64).atan2((0.0f32 - num361) as f64) as f32 + 3.14;
         } else {
             npc.rotation = 0.0;
         }
     } else if player_half_x < wall_half_x {
-        npc.rotation = num362.atan2(num361) + 3.14;
+        // `NPC.cs:26149` — `(float)Math.Atan2(num388, num387) + 3.14f`.
+        npc.rotation = (num362 as f64).atan2(num361 as f64) as f32 + 3.14;
     } else {
         npc.rotation = 0.0;
     }
@@ -721,12 +728,17 @@ fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> Option<&'a 
 /// `WorldGen.SolidTile(int i, int j, bool noDoors = false)` (`WorldGen.cs:70872`):
 /// active + solid-set, excluding solid-tops (platforms), half-bricks,
 /// slopes and actuated tiles. `noDoors` is false at both walk call sites.
-/// A missing tile reads `true` (the C# `if (Main.tile[i, j] == null)
-/// return true;` head, `WorldGen.cs:70876-70879`; only the exception
-/// path returns false, `:70889-70892`).
+/// An out-of-world coordinate is the C# `try/catch` path: `Main.tile[i, j]`
+/// throws `IndexOutOfRangeException` and `catch {} return false;`
+/// (`WorldGen.cs:70874-70892`). The port has no null tile entries, so
+/// `world.tile` `None` is ALWAYS that exception path → `false`. (The
+/// `if (Main.tile[i, j] == null) return true;` head, `:70876-70879`,
+/// never fires in the port; in particular an out-of-world column in the
+/// getGoodWorld demon spawn walk (`NPC.cs:25834-25840`) keeps descending
+/// and spawns at `maxTilesY - 11`, as in the C#.)
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -1213,8 +1225,10 @@ mod tests {
         assert!((n2.vx - 1.5).abs() < 1e-5);
     }
 
-    /// The rotation (`:25956-25982`): the scaled-delta Atan2 + the
-    /// literal 3.14f; a dead-centre aim (equal half-x) zeroes it.
+    /// The rotation (`NPC.cs:26129-26154`): `(float)Math.Sqrt(num387 *
+    /// num387 + num388 * num388)`, the scaled-delta `(float)Math.Atan2`
+    /// narrowed to f32, then the f32 `+ 3.14f`; a dead-centre aim (equal
+    /// half-x) zeroes it.
     #[test]
     fn the_rotation_aims_with_the_literal_314() {
         let w = underworld();
@@ -1225,11 +1239,12 @@ mod tests {
         let players = [cand(1200.0, 220.0 * 16.0 - 100.0)];
         let mut h = Harness::new(1);
         h.step(&mut n, &w, &players);
-        let dx = 1200.0 + 10.0 - (n.x + 60.0);
-        let dy = (220.0 * 16.0 - 100.0) + 21.0 - (n.y + 60.0);
-        let d = (dx * dx + dy * dy).sqrt();
-        let want = (-(dy * d)).atan2(-(dx * d)) + 3.14;
-        assert!((n.rotation - want).abs() < 1e-4);
+        let (nw, nh) = n.size();
+        let dx = 1200.0f32 + (20 / 2) as f32 - (n.x + nw * 0.5);
+        let dy = (220.0f32 * 16.0 - 100.0) + (42 / 2) as f32 - (n.y + nh * 0.5);
+        let d = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        let want = ((0.0f32 - dy * d) as f64).atan2((0.0f32 - dx * d) as f64) as f32 + 3.14;
+        assert_eq!(n.rotation, want);
         // Dead centre: player half-x == wall half-x → rotation 0.
         let mut n2 = wall(1000.0, 220.0 * 16.0);
         n2.local_ai[0] = 2.0;
@@ -1238,6 +1253,28 @@ mod tests {
         let mut h2 = Harness::new(1);
         h2.step(&mut n2, &w, &centred);
         assert_eq!(n2.rotation, 0.0);
+    }
+
+    /// `NPC.cs:26132`, `:26149` — the sqrt and Atan2 run in double and are
+    /// narrowed to f32 (`rotation = (float)Math.Atan2(num388, num387) +
+    /// 3.14f` for the facing-left arm).
+    #[test]
+    fn the_rotation_facing_left_uses_double_atan2() {
+        let w = underworld();
+        let mut n = wall(1000.0, 220.0 * 16.0);
+        n.local_ai[0] = 2.0;
+        n.vx = -1.0; // the speed lock picks facing = -1
+        // Player left of the wall's integer half (1000+60 = 1060).
+        let players = [cand(900.0, 220.0 * 16.0 - 100.0)];
+        let mut h = Harness::new(1);
+        h.step(&mut n, &w, &players);
+        assert_eq!(n.facing, -1);
+        let (nw, nh) = n.size();
+        let dx = 900.0f32 + (20 / 2) as f32 - (n.x + nw * 0.5);
+        let dy = (220.0f32 * 16.0 - 100.0) + (42 / 2) as f32 - (n.y + nh * 0.5);
+        let d = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        let want = ((dy * d) as f64).atan2((dx * d) as f64) as f32 + 3.14;
+        assert_eq!(n.rotation, want);
     }
 
     /// The expert respawn cadence (`:25985-25999`): at full hp
@@ -1500,5 +1537,68 @@ mod tests {
         h2.step(&mut n2, &w2, &players);
         assert_eq!(h.bottom, h2.bottom, "liquid must count like solid");
         assert_eq!(h.top, h2.top);
+    }
+
+    /// `WorldGen.cs:70874-70892` — `WorldGen.SolidTile` returns FALSE out
+    /// of world (`Main.tile[i, j]` throws `IndexOutOfRangeException` and
+    /// the `catch` returns false); the port's `world.tile` `None` is always
+    /// that exception path. The getGoodWorld demon walk
+    /// (`NPC.cs:25834-25840`) therefore keeps descending an out-of-world
+    /// column to `maxTilesY - 10`, steps back once and spawns the demon at
+    /// `maxTilesY - 11`.
+    #[test]
+    fn the_good_world_demon_spawn_accepts_an_out_of_world_column() {
+        let w = underworld();
+        assert!(!solid_tile(&w, -1, 5), "out-of-world column → catch false");
+        assert!(!solid_tile(&w, w.width, 5));
+        assert!(!solid_tile(&w, 5, w.height));
+        assert!(!solid_tile(&w, 5, 5), "in-world empty tile is not solid");
+        // A seed whose first draw (the Next(180) gate) is 0.
+        let mut rng = (1..=10_000i32)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                r.next_max(180) == 0
+            })
+            .map(UnifiedRandom::new)
+            .expect("a seed with Next(180) == 0");
+        let mut probe = rng.clone();
+        assert_eq!(probe.next_max(180), 0);
+        // Wall at x = 5000 → column 316; the ±50 jitter stays ≥ 266, all
+        // beyond the 200-column world.
+        let mut n = wall(5000.0, 220.0 * 16.0);
+        n.local_ai[0] = 2.0;
+        let players = [cand(1200.0, 220.0 * 16.0)];
+        let mut spawns = Vec::new();
+        let mut top = -1;
+        let mut bottom = -1;
+        let mut index = -1;
+        let mut ctx = Style27Context {
+            wof_draw_top: &mut top,
+            wof_draw_bottom: &mut bottom,
+            wof_npc_index: &mut index,
+            expert: false,
+            get_good_world: true,
+            not_client: true,
+            leech_head_count: 0,
+            demon_count: 0,
+            hungry_ai0s: &[],
+            players: &players,
+            player_gross: GROSS,
+            ticker: 0,
+            rng: &mut rng,
+            spawns: &mut spawns,
+        };
+        style27_step(&mut n, &w, &mut ctx);
+        let (nw, _) = n.size();
+        let col = ((5000.0f32 + nw * 0.5) / 16.0) as i32 + probe.next_range(-50, 51);
+        let _row_jitter = probe.next_range(-50, 51);
+        assert!(col >= w.width, "the test column is outside the world");
+        assert_eq!(spawns.len(), 1, "first attempt succeeds for an OOB column");
+        assert_eq!(spawns[0].npc_type, 24);
+        assert_eq!(spawns[0].x, col * 16 + 8);
+        assert_eq!(spawns[0].y, (w.height - 11) * 16, "maxTilesY - 10 - 1 row");
+        assert_eq!(spawns[0].start, 0);
+        assert_eq!(spawns[0].ai0, 0.0);
+        assert_eq!(spawns[0].vx, None);
     }
 }
