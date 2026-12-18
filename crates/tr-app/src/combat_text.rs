@@ -404,7 +404,117 @@ pub fn bar_color(ratio: f32) -> [u8; 3] {
 use crate::assets;
 use crate::ui::text::push_font_text;
 use glam::Vec2;
-use tr_render::SpriteRenderer;
+use tr_render::sprite::FONT_LAYER;
+use tr_render::{SpriteInstance, SpriteRenderer};
+
+/// The screen-space `DrawString` anchor for the `origin = half` placement
+/// (`Main.cs:64058-64059`, `:64100`/`:64104`): `base` is the camera-mapped
+/// `combatText.position`, `offset` the screen-scaled ±target shadow shift,
+/// and `half = MeasureString/2`; the C# passes `+ vector4` inside the
+/// `ZoomMatrix`, hence `+ half*zoom`.
+fn draw_anchor(base: [f32; 2], offset: [f32; 2], half: [f32; 2], zoom: f32) -> [f32; 2] {
+    [
+        base[0] + offset[0] + half[0] * zoom,
+        base[1] + offset[1] + half[1] * zoom,
+    ]
+}
+
+/// The unrotated text top-left for `scale` around the anchored `half`:
+/// `anchor - half * scale * zoom` = `base + offset + half*zoom*(1 - scale)`,
+/// the XNA `DrawString(origin = half)` placement (`Main.cs:64059`, `:64100`).
+fn text_top_left(anchor: [f32; 2], half: [f32; 2], scale: f32, zoom: f32) -> [f32; 2] {
+    [
+        anchor[0] - half[0] * scale * zoom,
+        anchor[1] - half[1] * scale * zoom,
+    ]
+}
+
+/// One glyph quad's pipeline top-left for a rotated `DrawString`: XNA maps
+/// the unscaled glyph top-left `q` to `anchor + R(rot) * ((q - half) * scale)`
+/// (rotation about the `origin = half` anchor; the shader rotates the quad
+/// about its top-left with the same matrix, `sprite.wgsl:115-117`).
+fn rotated_glyph_topleft(
+    anchor: [f32; 2],
+    half: [f32; 2],
+    q: [f32; 2],
+    scale: f32,
+    rot: f32,
+) -> [f32; 2] {
+    let (sn, cs) = rot.sin_cos();
+    let qx = (q[0] - half[0]) * scale;
+    let qy = (q[1] - half[1]) * scale;
+    [
+        anchor[0] + qx * cs - qy * sn,
+        anchor[1] + qx * sn + qy * cs,
+    ]
+}
+
+/// `DynamicSpriteFont.DrawString` with rotation (`Main.cs:64100`/`:64104`):
+/// [`push_font_text`] has no glyph-rotation parameter, so the rotated arm
+/// pushes each glyph quad directly into the renderer's `ui` range with
+/// `push_font_glyph`'s exact fields (`ui/text.rs:76-82`) plus the instance
+/// rotation and the active clip (`r.clip_rect()`). `scale` already carries
+/// `t.scale * zoom`; `pen` walks the unscaled text space like
+/// `push_font_text`'s scaled walk.
+#[allow(clippy::too_many_arguments)]
+fn push_rotated_font_text(
+    r: &mut SpriteRenderer,
+    font: &assets::UiFont,
+    anchor: [f32; 2],
+    half: [f32; 2],
+    scale: f32,
+    rot: f32,
+    color: [f32; 4],
+    text: &str,
+) {
+    let clip = r.clip_rect();
+    let mut pen = [0.0f32, 0.0f32];
+    let mut first = true;
+    for c in text.chars() {
+        match c {
+            '\n' => {
+                pen[0] = 0.0;
+                pen[1] += font.line_spacing;
+                first = true;
+                continue;
+            }
+            '\r' => continue,
+            _ => {}
+        }
+        let Some(g) = font.glyph(c) else { continue };
+        let mut bearing = g.kerning[0];
+        if first {
+            bearing = bearing.max(0.0);
+        } else {
+            pen[0] += font.spacing;
+        }
+        pen[0] += bearing;
+        let pos = rotated_glyph_topleft(
+            anchor,
+            half,
+            [pen[0] + g.pad[0], pen[1] + g.pad[1]],
+            scale,
+            rot,
+        );
+        r.ui.push(SpriteInstance {
+            pos,
+            size: [g.w * scale, g.h * scale],
+            uv0: [g.uv[0], g.uv[1]],
+            uv1: [g.uv[2], g.uv[3]],
+            color,
+            rot,
+            paint: 0.0,
+            dye: 0,
+            layer: FONT_LAYER | g.layer.saturating_sub(1),
+            clip,
+            blend: 0,
+            corners: [color; 4],
+            sort: [0, 0],
+        });
+        pen[0] += g.kerning[1] + g.kerning[2];
+        first = false;
+    }
+}
 
 /// `Main.DoDraw`'s combat-text pass (`Main.cs:62340-62396`): the four 1 px
 /// shadow passes (`:62360-62384`, colour × `scale·alpha·0.3`) then the fill
@@ -412,9 +522,10 @@ use tr_render::SpriteRenderer;
 /// (`:62348-62352`). The port draws in screen space (as the C# does after
 /// `position - Main.screenPosition`) and maps the world position through the
 /// render camera; the C# `ZoomMatrix` (`:62340`) therefore also scales the
-/// glyph and the four `±targetScale` offsets by `zoom`. The C# rotation
-/// (`:62389`) has no glyph-rotation primitive in this renderer and stays
-/// unapplied.
+/// glyph and the four `±targetScale` offsets by `zoom`. The C# `DrawString`
+/// pins the `MeasureString/2` origin at the passed position and rotates the
+/// text around it (`Main.cs:64058-64059`, `:64100`/`:64104`); both are
+/// applied (c0582).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -435,8 +546,11 @@ pub fn draw(
             lookups.combat_text_font.as_ref()
         };
         let Some(font) = font else { continue };
-        // `MeasureString` (`Main.cs:62353`) fed only the spawn placement; the
-        // draw reads the stored position.
+        // `MeasureString` (`Main.cs:64058`) and its half — the `vector4`
+        // origin (`:64059`): the draw re-measures so the scale/rotation
+        // happens about the text centre instead of the top-left (c0582).
+        let (m_w, m_h) = crate::ui::text_wrap::measure_string(Some(font), &t.text);
+        let half = [m_w * 0.5, m_h * 0.5];
         // `float num15 = scale / targetScale` (`Main.cs:62355`).
         let num15 = t.scale / target;
         // Shadow colour: `num16 *= num15 * alpha * 0.3f` with the alpha byte
@@ -474,8 +588,19 @@ pub fn draw(
                 _ => (0.0, 0.0),
             };
             let color = if pass == 4 { fill } else { shadow };
-            // `DrawString(..., scale, ...)` (`:62393`) inside `ZoomMatrix`.
-            push_font_text(r, font, base[0] + dx, base[1] + dy, t.scale * zoom, color, &t.text);
+            // `DrawString(..., position + num21 + vector4, rotation, vector4,
+            // scale)` (`Main.cs:64100`/`:64104`) inside `ZoomMatrix`: the
+            // origin `half` lands on `base + offset + half*zoom`.
+            let anchor = draw_anchor(base, [dx, dy], half, zoom);
+            let glyph_scale = t.scale * zoom;
+            if t.rotation == 0.0 {
+                let tl = text_top_left(anchor, half, t.scale, zoom);
+                push_font_text(r, font, tl[0], tl[1], glyph_scale, color, &t.text);
+            } else {
+                push_rotated_font_text(
+                    r, font, anchor, half, glyph_scale, t.rotation, color, &t.text,
+                );
+            }
         }
     }
 }
@@ -721,5 +846,59 @@ mod tests {
             }
             assert!(covered.iter().all(|&c| c), "num2 {n}: a gap in the bar");
         }
+    }
+
+    /// c0582/a03-001 — `Main.cs:64058-64059`, `:64100`: `DrawString` receives
+    /// `position + num21 + vector4` with `origin = vector4 =
+    /// MeasureString/2`, so the text centre stays on the anchor and a
+    /// `scale < 1` box grows from the centre, not from the top-left.
+    #[test]
+    fn the_text_anchor_pins_the_measured_origin_and_scales_about_it() {
+        let base = [100.0, 200.0];
+        let half = [12.0, 5.0]; // MeasureString(24, 10) / 2
+        let anchor = draw_anchor(base, [0.0, 0.0], half, 1.0);
+        assert_eq!(anchor, [112.0, 205.0]);
+        // At scale 1 the top-left is base — where the old draw sat only here.
+        assert_eq!(text_top_left(anchor, half, 1.0, 1.0), [100.0, 200.0]);
+        // At scale 0.5 the top-left moves +half*0.5, keeping the centre on
+        // the anchor (the C# `origin = vector4`).
+        let tl = text_top_left(anchor, half, 0.5, 1.0);
+        assert_eq!(tl, [106.0, 202.5]);
+        assert_eq!(
+            [tl[0] + half[0] * 0.5, tl[1] + half[1] * 0.5],
+            anchor,
+            "scale shrinks around the anchored centre"
+        );
+        // The ZoomMatrix scales the +half anchor and the glyph box together.
+        let anchor_z = draw_anchor([0.0, 0.0], [2.0, 0.0], half, 2.0);
+        assert_eq!(anchor_z, [26.0, 10.0]);
+        assert_eq!(text_top_left(anchor_z, half, 0.5, 2.0), [14.0, 5.0]);
+    }
+
+    /// c0582/a03-002 — `Main.cs:64100`/`:64104` pass `rotation` and
+    /// `origin = vector4` to `DrawString`: a glyph at unscaled top-left `q`
+    /// rotates about the anchored half-width/half-height origin.
+    #[test]
+    fn the_rotated_glyph_topleft_rotates_about_the_origin() {
+        let anchor = [50.0, 50.0];
+        let half = [10.0, 4.0];
+        // rot = 0 agrees with the unrotated placement (q - half).
+        assert_eq!(
+            rotated_glyph_topleft(anchor, half, [0.0, 0.0], 1.0, 0.0),
+            [40.0, 46.0]
+        );
+        // A quarter turn (sin=1, cos=0): (-10, -4) -> (+4, -10).
+        let p = rotated_glyph_topleft(
+            anchor,
+            half,
+            [0.0, 0.0],
+            1.0,
+            std::f32::consts::FRAC_PI_2,
+        );
+        assert!((p[0] - 54.0).abs() < 1e-4, "rotated x: {p:?}");
+        assert!((p[1] - 40.0).abs() < 1e-4, "rotated y: {p:?}");
+        // The scale multiplier expands the offset from the origin.
+        let s = rotated_glyph_topleft(anchor, half, [0.0, 0.0], 2.0, 0.0);
+        assert_eq!(s, [30.0, 42.0]);
     }
 }

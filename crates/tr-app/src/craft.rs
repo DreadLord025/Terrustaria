@@ -19,9 +19,11 @@
 //! (`Recipe.cs:382-385`), so [`collect_owned`]/[`try_craft`] read the bank
 //! slot arrays through the same index space. `NearbyChests.GetBanksInRangeOf`'s
 //! nearby bank tiles (`Recipe.cs:388-394`) ride the same arm (the `-2..=-5`
-//! container indices); its container-projectile half and the `-5` closed-Void-
-//! Bag guard (`NearbyChests.cs:118-129`) stay unported — they need state this
-//! scan does not carry.
+//! container indices); the `-5` Closed-Void-Bag (item 5325) guard
+//! (`NearbyChests.cs:119-130`) reads the player's carried-kind snapshot. The
+//! container-projectile half (`NearbyChests.cs:44-60`; projectile types
+//! 525/960 -> -2, 734 -> -5) stays unported — it needs the projectile pool,
+//! which this scan does not carry (c0584).
 
 use std::collections::HashMap;
 
@@ -741,6 +743,16 @@ fn bank_tile_container(kind: u16) -> Option<i32> {
     }
 }
 
+/// `NearbyChests.ContainerIndexToPlayerBank` (`NearbyChests.cs:105-134`): the
+/// `-5` (Void Vault / `bank4`) arm returns false while the player carries a
+/// non-empty Closed Void Bag (item 5325) in `inventory[0..58]`. The port's
+/// per-tick `carried_kinds` snapshot holds exactly the `inventory[0..58]`
+/// kinds with `stack > 0` (`world_sim/player.rs:1051-1059`); the other bank
+/// indices (`-2..=-4`) are unconditional.
+fn bank_available(player: &Player, container: i32) -> bool {
+    container != -5 || !player.carried_kinds.contains(&5325)
+}
+
 /// The open container, the Void Bag and the tile chests whose center is
 /// within [`CHEST_RANGE_PX`] of the player's hitbox top-left
 /// (`GetChestsInRangeOf(player.position)`, `Recipe.cs:395`), in the C#'s addition order
@@ -754,11 +766,11 @@ fn bank_tile_container(kind: u16) -> Option<i32> {
 /// recorded in `docs/ANALYSIS.md`).
 /// The negative container indices resolve through
 /// [`crate::bank::bank_for_chest`] in [`collect_owned`]/[`try_craft`].
-/// `NearbyChests.GetBanksInRangeOf`'s container-projectile half and the `-5`
-/// `ContainerIndexToPlayerBank` closed-Void-Bag guard
-/// (`NearbyChests.cs:118-129`) stay unported: the port has no
-/// `TryGetContainerIndex`, and the guard reads the `App` inventory — neither is
-/// part of this signature.
+/// `NearbyChests.GetBanksInRangeOf`'s container-projectile half
+/// (`NearbyChests.cs:44-60`: projectile types 525/960 -> -2, 734 -> -5) stays
+/// unported: this scan has no projectile pool. The `-5` Closed-Void-Bag
+/// item-5325 guard (`NearbyChests.cs:119-130`) rides [`bank_available`] over
+/// the player's carried-kind snapshot.
 /// The `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
 /// chests and the chest another player is browsing — single-player: a chest
 /// other than the local player's own open one (`Chest.IsPlayerInChest`,
@@ -807,6 +819,11 @@ pub(crate) fn chests_in_range(
             let Some(idx) = bank_tile_container(t.kind) else {
                 continue;
             };
+            // `ContainerIndexToPlayerBank(player, container, out var bank2)`
+            // (`NearbyChests.cs:83`): the `-5` arm's item-5325 guard.
+            if !bank_available(player, idx) {
+                continue;
+            }
             if !out.contains(&idx) {
                 out.push(idx);
             }
@@ -2103,6 +2120,30 @@ mod tests {
             chests_in_range(&w, &p, &[], false, false).is_empty(),
             "no open container and the toggle off = no chest sources"
         );
+    }
+
+    /// c0584 — `NearbyChests.ContainerIndexToPlayerBank` (`NearbyChests.cs:
+    /// 119-130`): the `-5` arm returns false while `inventory[0..58]` carries
+    /// item 5325 (stack > 0), so a nearby Void Vault tile (491) stops being a
+    /// craft source; the other banks stay admitted.
+    #[test]
+    fn a_carried_closed_void_bag_5325_hides_the_nearby_void_vault_tile() {
+        let mut w = World::new("t".into(), 120, 120);
+        let mut p = Player::spawn(&w);
+        p.x = 40.0 * 16.0;
+        p.y = 40.0 * 16.0;
+        for (x, kind) in [(45i32, 29u16), (46, 97), (47, 463), (48, 491)] {
+            let i = w.index(x, 45);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4, -5]);
+        // `carried_kinds` = the inventory[0..58] kinds with stack > 0.
+        p.carried_kinds = vec![5325];
+        assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4]);
+        // A different carried item (the Void Bag 4131) does not gate it.
+        p.carried_kinds = vec![4131];
+        assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4, -5]);
     }
 
     #[test]

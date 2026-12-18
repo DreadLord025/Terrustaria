@@ -12,8 +12,31 @@
 use glam::Vec2;
 use tr_core::UnifiedRandom;
 
-use crate::app::{App, RngKey};
+use crate::app::{App, NamedRngs, RngKey};
 use crate::regen::DotDeath;
+
+/// The `Main.rand` stream a `KillMe` body draws from. The local update-driven
+/// death runs inside `using (SwapRandom("UpdatePlayers"))` (`Main.cs:18034`);
+/// the wire `118`→`KillMe` runs from `Netplay.UpdateInMainThread`
+/// (`Main.cs:17170`) outside every swap, i.e. the bare `Main.rand`
+/// (`NamedRngs::global`). Threaded through the drop/tombstone helpers so one
+/// C# stream is not split across two (c0594, `MessageBuffer.cs:3990-4001`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeathRng {
+    UpdatePlayers,
+    Global,
+}
+
+impl DeathRng {
+    /// The matching named stream — takes only the registry so callers can
+    /// borrow sibling `App` fields (audio, inventory) at the same time.
+    fn rngs(self, rngs: &mut NamedRngs) -> &mut UnifiedRandom {
+        match self {
+            DeathRng::UpdatePlayers => rngs.stream(RngKey::UpdatePlayers),
+            DeathRng::Global => rngs.global(),
+        }
+    }
+}
 
 /// `Player.TryDroppingSingleItem` (`Player.cs:54364-54380`): one death drop
 /// through `Item.NewItem(velocity: new Vector2(Main.rand.Next(-20, 21) *
@@ -24,9 +47,11 @@ use crate::regen::DotDeath;
 /// The EXPLICIT velocity skips `Item.NewItem`'s scatter draws
 /// (`Item.cs:49738-49741`) and the carried prefix rolls nothing
 /// (`Item.cs:511-514`) — exactly TWO integer draws per drop
-/// (`Next(-20, 21)` then `Next(-20, 1)`), on the caller's `UpdatePlayers`
-/// stream (`KillMe` runs inside `Player.Update`, `Main.cs:17754`). No
-/// ownership argument → `NewItemOwnership.None`, no grab delay in SP.
+/// (`Next(-20, 21)` then `Next(-20, 1)`), on the caller's `KillMe` stream
+/// (`DeathRng`: `UpdatePlayers` for the local `Player.Update` path,
+/// `Main.cs:18034`, and `global` for the wire `118`→`KillMe` path,
+/// `Main.cs:17170`). No ownership argument → `NewItemOwnership.None`, no grab
+/// delay in SP.
 fn try_drop_single_item(
     app: &mut App,
     kind: u16,
@@ -34,12 +59,13 @@ fn try_drop_single_item(
     prefix: u16,
     x: f32,
     y: f32,
+    stream: DeathRng,
 ) {
     if count == 0 {
         // `stack > 0` gate (`Player.cs:54371`); `netMode != 1` folds open.
         return;
     }
-    let rng = app.rngs.stream(RngKey::UpdatePlayers);
+    let rng = stream.rngs(&mut app.rngs);
     let vx = rng.next_range(-20, 21) as f32 * 0.2;
     let vy = rng.next_range(-20, 1) as f32 * 0.2;
     // `(int)position` truncation, then the Width/2, Height/2 centre
@@ -70,7 +96,7 @@ fn try_drop_single_item(
 /// stored set's armor then dye (W4-g55 loadout-rest), and the starter re-grant
 /// into slots 0/1/2 (`:54356-54361`, `Prefix(-1)` = the natural spawn roll)
 /// closes the pass.
-fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
+fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) {
     // `:54304` — the trash airs first.
     app.equip.trash = crate::item::EMPTY_SLOT;
     const GEMS: [u16; 7] = [1522, 1523, 1524, 1525, 1526, 1527, 3643];
@@ -85,13 +111,13 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
         // part of it (a gem held on the cursor at the death moment drops).
         for (i, slot) in inventory.iter().enumerate() {
             if slot.count > 0 && GEMS.contains(&slot.kind) {
-                try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+                try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
                 app.inventory[i] = crate::item::EMPTY_SLOT;
             }
         }
         if app.mouse_item.count > 0 && GEMS.contains(&app.mouse_item.kind) {
             let it = app.mouse_item;
-            try_drop_single_item(app, it.kind, it.count, it.prefix, x, y);
+            try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
             app.mouse_item = crate::item::EMPTY_SLOT;
         }
         return;
@@ -104,7 +130,7 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
             continue;
         }
         if !matches!(slot.kind, 3507 | 3506 | 3509) {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
         }
         app.inventory[i] = crate::item::EMPTY_SLOT;
     }
@@ -120,14 +146,14 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     let coins = app.equip.coins;
     for (i, slot) in coins.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.coins[i] = crate::item::EMPTY_SLOT;
         }
     }
     let ammo = app.equip.ammo;
     for (i, slot) in ammo.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.ammo[i] = crate::item::EMPTY_SLOT;
         }
     }
@@ -136,7 +162,7 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     // (`:38937-38944`) sees air and the cursor ends empty.
     if app.mouse_item.count > 0 {
         let it = app.mouse_item;
-        try_drop_single_item(app, it.kind, it.count, it.prefix, x, y);
+        try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
         app.mouse_item = crate::item::EMPTY_SLOT;
     }
     // `:54331-54350`: armor → dye → miscEquips → miscDyes, each array in
@@ -145,28 +171,28 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     let armor = app.equip.armor;
     for (i, slot) in armor.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.armor[i] = crate::item::EMPTY_SLOT;
         }
     }
     let dye = app.equip.dye;
     for (i, slot) in dye.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.dye[i] = crate::item::EMPTY_SLOT;
         }
     }
     let misc_equips = app.equip.misc_equips;
     for (i, slot) in misc_equips.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.misc_equips[i] = crate::item::EMPTY_SLOT;
         }
     }
     let misc_dyes = app.equip.misc_dyes;
     for (i, slot) in misc_dyes.iter().enumerate() {
         if slot.count > 0 {
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
             app.equip.misc_dyes[i] = crate::item::EMPTY_SLOT;
         }
     }
@@ -184,7 +210,7 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
         for loadout in loadouts.iter_mut() {
             for slot in loadout.armor.iter_mut().chain(loadout.dye.iter_mut()) {
                 if slot.count > 0 {
-                    try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y);
+                    try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
                     *slot = crate::item::EMPTY_SLOT;
                 }
             }
@@ -198,11 +224,11 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     // into slots 0/1/2, each `SetDefaults(kind)` + `Prefix(-1)` — the NATURAL
     // spawn roll (1/4 no prefix, the reduced set 1/3 none, `Item.cs:544-559`).
     // The tools sit in `PrefixLegacy.ItemSets.SwordsHammersAxesPicks`
-    // (3506/3507/3509), so they DO roll — the draws ride the same
-    // `UpdatePlayers` stream (`Item.Prefix` reads `Main.rand`, `Item.cs:528`),
+    // (3506/3507/3509), so they DO roll — the draws ride the same caller
+    // stream (`stream`; `Item.Prefix` reads `Main.rand`, `Item.cs:528`),
     // in slot order 3507 → 3509 → 3506.
     for (i, kind) in [(0usize, 3507u16), (1, 3509), (2, 3506)] {
-        let prefix = crate::prefix::roll_prefix(kind, -1, app.rngs.stream(RngKey::UpdatePlayers));
+        let prefix = crate::prefix::roll_prefix(kind, -1, stream.rngs(&mut app.rngs));
         app.inventory[i] = crate::item::ItemSlot {
             kind,
             name: crate::registry::name(kind),
@@ -218,16 +244,18 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     app.coins = 0;
 }
 
-/// `Player.DropCoins` (`Player.cs:54261-54296`): per coin stack,
-/// `int num2 = item.stack / 2` is KEPT and `int num3 = item.stack - num2` (the
-/// ceiling half) is dropped — `/ 4` in expert, `0` in master, the ported
-/// difficulty being classic. The division is PER STACK, not over an aggregate
-/// (`:54270`), and the dropped `num3` keeps the stack's denomination. The
-/// return value is the dropped value (`num += num3 * denomination`), which
-/// `KillMe` books as `lostCoins` (`:38931-38936`). The port's coin mirror is
-/// the aggregate purse (`App.coins`); the residual purse value with no stack
-/// behind it (the sell lane credits the purse and fills no row) is halved the
-/// same way and split greedily into platinum/gold/silver/copper drops.
+/// `Player.DropCoins` (`Player.cs:54984-55024`): per coin stack, the kept
+/// count is `int num2 = item.stack / 2`, `/ 4` in expert (`Main.expertMode`),
+/// and `0` in master (`Main.masterMode` overrides the quarter — the whole
+/// stack drops, `:54998-55001`); `int num3 = item.stack - num2` (the
+/// ceiling) drops with the stack's denomination. The division is PER STACK,
+/// not over an aggregate (`:54993`), and the dropped `num3` keeps the stack's
+/// denomination. The return value is the dropped value (`num += num3 *
+/// denomination`), which `KillMe` books as `lostCoins` (`:38931-38936`). The
+/// port's coin mirror is the aggregate purse (`App.coins`); the residual
+/// purse value with no stack behind it (the sell lane credits the purse and
+/// fills no row) is halved the same way and split greedily into
+/// platinum/gold/silver/copper drops.
 /// `Main.ValueToCoins` (`Main.cs:55220-55264`): the copper total → the
 /// "1 platinum 2 gold 50 silver 10 copper" string from the localized
 /// `Currency.*` names (`.ToLower()` like the C#), the zero denominations
@@ -283,9 +311,10 @@ pub fn value_to_coins(value: u64) -> String {
     text.trim_end().to_string()
 }
 
-/// One coin stack's `DropCoins` arm (`Player.cs:54270-54296`): keep
-/// `stack / 2` (`/ 4` expert; the unported master `0`), drop the ceiling half
-/// as the SAME denomination, and return `(kept, dropped_value)`.
+/// One coin stack's `DropCoins` arm (`Player.cs:54989-55022`): keep
+/// `stack / 2` (classic), `stack / 4` (expert), `0` (master — overrides the
+/// expert quarter, `:54998-55001`), drop the remainder as the SAME
+/// denomination, and return `(kept, dropped_value)`.
 fn drop_coin_half(
     app: &mut App,
     x: f32,
@@ -294,28 +323,44 @@ fn drop_coin_half(
     count: u32,
     prefix: u16,
     expert: bool,
+    master: bool,
+    stream: DeathRng,
 ) -> (u32, u64) {
-    let kept = if expert { count / 4 } else { count / 2 };
+    let mut kept = if expert { count / 4 } else { count / 2 };
+    if master {
+        kept = 0;
+    }
     let num3 = count - kept;
     let mut value = 0u64;
     if num3 > 0 {
         value = crate::registry::coin_value(kind) * num3 as u64;
-        // `TryDroppingSingleItem(item, num3)` (`Player.cs:54296` → `:54371`):
+        // `TryDroppingSingleItem(item, num3)` (`Player.cs:55019` → `:55092`):
         // the same denomination, the two-draw velocity pair as every death
         // drop.
-        try_drop_single_item(app, kind, num3, prefix, x, y);
+        try_drop_single_item(app, kind, num3, prefix, x, y, stream);
     }
     (kept, value)
 }
 
+/// `Player.DropCoins` on the local `UpdatePlayers` stream (the public entry
+/// the local tests/callers use). [`drop_coins_on`] is the `KillMe` body's
+/// stream-threaded form.
 pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
-    // `:54264-54296`: the walk is `this.inventory`'s index order (grid 0..49,
-    // coin rows 50..53, cursor 58); every coin stack keeps its own floor half
-    // and drops the ceiling half. W4-c46: the expert `/4` arm is reachable
-    // through the `buffs.expert_mode` mirror. Mediumcore/hardcore keep the
+    drop_coins_on(app, x, y, DeathRng::UpdatePlayers)
+}
+
+/// [`drop_coins`] on the caller's `KillMe` stream: `UpdatePlayers` for the
+/// local death path, `Global` for the wire `118`→`KillMe` path (c0594).
+fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
+    // `:54988-55022`: the walk is `this.inventory`'s index order (grid
+    // 0..49, coin rows 50..53, cursor 58); every coin stack keeps its own
+    // floor and drops the remainder. W4-c46: the expert `/4` arm matches the
+    // `buffs.expert_mode` mirror; c0597 adds the master `0` arm from
+    // `App::master_mode` (`Main.masterMode`). Mediumcore/hardcore keep the
     // whole carry (the purse is swept with the dropped rows in `drop_items`);
     // `KillMe` `:38925-38936` runs `DropCoins` for difficulty 0/3 only.
     let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
+    let master = app.master_mode();
     let mut dropped = 0u64;
     let mut stack_before = 0u64;
     let mut stack_after = 0u64;
@@ -326,7 +371,8 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
             continue;
         }
         stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
-        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        let (kept, value) =
+            drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert, master, stream);
         dropped += value;
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
@@ -342,7 +388,8 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
             continue;
         }
         stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
-        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        let (kept, value) =
+            drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert, master, stream);
         dropped += value;
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
@@ -355,7 +402,8 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
     if app.mouse_item.count > 0 && crate::registry::is_coin(app.mouse_item.kind) {
         let slot = app.mouse_item;
         stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
-        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        let (kept, value) =
+            drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert, master, stream);
         dropped += value;
         stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
         if kept == 0 {
@@ -372,7 +420,13 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
     // not re-halved: the purse is re-derived as surviving stacks + kept
     // residual.
     let residual = app.coins.saturating_sub(stack_before);
-    let kept_residual = if expert { residual / 4 } else { residual / 2 };
+    let kept_residual = if master {
+        0
+    } else if expert {
+        residual / 4
+    } else {
+        residual / 2
+    };
     let dropped_residual = residual - kept_residual;
     let mut rest = dropped_residual;
     // The greedy platinum/gold/silver/copper split, each stack capped at the
@@ -388,7 +442,7 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
         while total > 0 && cap > 0 {
             let count = total.min(cap);
             total -= count;
-            try_drop_single_item(app, coin_item, count as u32, 0, x, y);
+            try_drop_single_item(app, coin_item, count as u32, 0, x, y, stream);
         }
     }
     dropped += dropped_residual;
@@ -726,9 +780,9 @@ fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedR
 
 /// The net-death entry point: `KillMe`'s drops run first, then the wire
 /// reason's text (`PlayerDeathReason.GetDeathText`, `Player.cs:38919`). The
-/// net path is driven from `Netplay.UpdateInMainThread` (`Main.cs:16895`),
-/// OUTSIDE every `SwapRandom`, so its variant draws are bare `Main.rand`
-/// (the `global` stream), not `UpdatePlayers`.
+/// net path is driven from `Netplay.UpdateInMainThread` (`Main.cs:17170`),
+/// OUTSIDE every `SwapRandom`, so the whole KillMe body draws on the bare
+/// `Main.rand` (the `global` stream), not `UpdatePlayers` (c0594).
 pub fn on_player_death_reason(
     app: &mut App,
     x: f32,
@@ -810,7 +864,17 @@ fn death_pipeline(
     // `Main.ActivePlayerFileData.Player.difficulty`'s stand-in).
     let difficulty = app.active_player_difficulty();
     let gems_only = difficulty == 0 || difficulty == 3;
-    drop_items(app, x, y, gems_only);
+    // `MessageBuffer.cs:3990-4001`: the `118`→`KillMe` runs from
+    // `Netplay.UpdateInMainThread` (`Main.cs:17170`) outside every
+    // `SwapRandom` (`Main.cs:18012-18086`), so the WHOLE KillMe body — drops,
+    // `DropCoins`, the cursor chime, the tombstone roll/launch and the death
+    // text — draws on the bare `Main.rand` (`global`). The local dot-death
+    // path runs under `SwapRandom("UpdatePlayers")` (`Main.cs:18034`). c0594.
+    let stream = match pending {
+        Some(PendingDeath::Reason(_)) => DeathRng::Global,
+        _ => DeathRng::UpdatePlayers,
+    };
+    drop_items(app, x, y, gems_only, stream);
     // W4-f30 — `:38864-38867`: `Main.myPlayer == whoAmI && difficulty == 2`
     // → HardcoreDeathPenalty, AFTER `DropItems` and BEFORE `GetDeathText`.
     // The surviving world's EXTRA_LIFE notify (35) fires here; the
@@ -822,13 +886,11 @@ fn death_pipeline(
         }
     }
     // `:38919` — `GetDeathText`: the variant roll happens AFTER the drops
-    // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...). The net
-    // `118`→`KillMe` path runs in `Netplay.UpdateInMainThread`
-    // (`Main.cs:16895`), outside every `SwapRandom`, so its draws use the
-    // bare `Main.rand` = the `global` stream; the local dot-death path stays
-    // on `UpdatePlayers`. A pre-resolved text (the literal-text tests) draws
-    // nothing. The wire-reason names are resolved before the RNG borrow; only
-    // the generic/variant picks draw.
+    // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...) and on the
+    // SAME `stream` (`global` for the net `118`→`KillMe` path, `UpdatePlayers`
+    // for the local dot-death path). A pre-resolved text (the literal-text
+    // tests) draws nothing. The wire-reason names are resolved before the RNG
+    // borrow; only the generic/variant picks draw.
     let reason_names = match pending {
         Some(PendingDeath::Reason(reason)) => Some(resolve_reason_names(app, reason)),
         _ => None,
@@ -837,10 +899,7 @@ fn death_pipeline(
         Some(text) => text,
         None => {
             let name = app.player_name.clone();
-            let rng = match pending {
-                Some(PendingDeath::Reason(_)) => app.rngs.global(),
-                _ => app.rngs.stream(RngKey::UpdatePlayers),
-            };
+            let rng = stream.rngs(&mut app.rngs);
             match reason_names {
                 Some(ctx) => reason_death_text(&ctx, &name, rng),
                 None => {
@@ -858,7 +917,7 @@ fn death_pipeline(
     // overwrites `lostCoins`/`lostCoinString`. Mediumcore/hardcore keep the
     // `coinsOwned` booking above (their purse is swept with the rows).
     if gems_only {
-        app.lost_coins = drop_coins(app, x, y);
+        app.lost_coins = drop_coins_on(app, x, y, stream);
         app.lost_coin_string = value_to_coins(app.lost_coins);
     }
     // `KillMe` `:38937-38944` — the cursor return: `inventory[58]` goes back
@@ -871,15 +930,15 @@ fn death_pipeline(
     // fill plays the `IsACoin ? 38 : 7` chime
     // (`GetItem_FillIntoOccupiedSlot` `Player.cs:39491` —
     // `ReturnItemFromSlot` is NOT NoSound, `GetItemSettings.cs:59`), on the
-    // `UpdatePlayers` stream, once per pickup event (the port's merged-fill
-    // convention, `world_sim/items.rs`'s pickup chime).
+    // `KillMe` stream (`stream`, c0594), once per pickup event (the port's
+    // merged-fill convention, `world_sim/items.rs`'s pickup chime).
     if app.mouse_item.count > 0 {
         let it = app.mouse_item;
         let pending = app.fill_pickup(it.kind, it.prefix, it.count);
         if it.count > pending {
             app.audio.play_pickup_sound(
                 crate::registry::is_coin(it.kind),
-                app.rngs.stream(RngKey::UpdatePlayers),
+                stream.rngs(&mut app.rngs),
             );
         }
         // The remainder stays on the cursor (`Main.mouseItem = inventory[58]`).
@@ -889,7 +948,7 @@ fn death_pipeline(
         }
     }
     let mut tomb = {
-        let rng = app.rngs.stream(RngKey::UpdatePlayers);
+        let rng = stream.rngs(&mut app.rngs);
         roll_tombstone(rng, coins_owned)
     };
     tomb.pos = Vec2::new(x, y);
@@ -913,7 +972,7 @@ fn death_pipeline(
     // `+1` mirrored every gravestone right.
     let hit_direction = app.player.as_ref().map_or(0, |p| p.death_hit_dir);
     let (vx, vy, damage, kb) = {
-        let rng = app.rngs.stream(RngKey::UpdatePlayers);
+        let rng = stream.rngs(&mut app.rngs);
         let launch_x = rng.next_range(10, 30) as f32 * 0.1 * hit_direction as f32;
         let launch_y = rng.next_range(-40, -20) as f32 * 0.1;
         let vx = tomb.vel.x + launch_x;
@@ -1083,6 +1142,33 @@ mod tests {
         assert_eq!(classic.coins, 5_000);
     }
 
+    /// c0597 — `DropCoins`' master arm (`Player.cs:54998-55001`):
+    /// `if (Main.masterMode) num2 = 0;` — master overrides the expert quarter
+    /// and keeps NOTHING: every coin drops, both from the stack rows and from
+    /// the residual purse mirror.
+    #[test]
+    fn c0597_master_death_drops_every_coin() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player_name = "Tester".into();
+        app.world.game_mode = 2; // Master (`world_difficulty` 3.0)
+        app.coins = 10_000;
+        app.equip.coins[0] = crate::item::ItemSlot {
+            kind: 72,
+            name: crate::registry::name(72),
+            count: 3,
+            prefix: 0,
+        };
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.buffs.expert_mode = true; // master implies expert (`Main.expertMode`)
+        app.player = Some(p);
+        assert!(app.master_mode());
+        let dropped = drop_coins(&mut app, 100.0, 100.0);
+        // The 10_000 purse (3 silver in a coin row + 9_700 residual): ALL of
+        // it drops — master keeps 0 (`Player.cs:54998-55001`).
+        assert_eq!(dropped, 10_000);
+        assert_eq!(app.coins, 0, "no kept residual in master");
+        assert_eq!(app.equip.coins[0].count, 0, "the silver stack dropped whole");
+    }
 }
 #[cfg(test)]
 mod revenge_tests {
@@ -1231,6 +1317,56 @@ mod revenge_tests {
             *app.rngs.stream(RngKey::UpdatePlayers),
             expect,
             "two draws per gem drop, then the tombstone roll + launch"
+        );
+    }
+
+    /// c0594 — `MessageBuffer.cs:3990-4001`: the `118`→`KillMe` body runs
+    /// from `Netplay.UpdateInMainThread` (`Main.cs:17170`) OUTSIDE every
+    /// `SwapRandom` (`Main.cs:18012-18086`), so every draw of the pipeline
+    /// (drops, `DropCoins`, the cursor chime, tombstone roll + launch) rides
+    /// the bare `Main.rand` = the `global` stream; `UpdatePlayers` is
+    /// untouched. A custom reason keeps the death-text draws out of the twin.
+    #[test]
+    fn the_net_killme_path_draws_only_the_global_stream() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory[3] = crate::item::ItemSlot {
+            kind: 1522,
+            name: crate::registry::name(1522),
+            count: 2,
+            prefix: 0,
+        };
+        app.coins = 0;
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(111);
+        *app.rngs.global() = UnifiedRandom::new(222);
+        // The gem's two drop draws then the tombstone roll + launch pair, all
+        // on the same bare-Main.rand stream (`global`).
+        let mut expect = UnifiedRandom::new(222);
+        expect.next_range(-20, 21);
+        expect.next_range(-20, 1);
+        let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
+        while tvx > -2.0 && tvx < 2.0 {
+            tvx += expect.next_range(-30, 31) as f32 * 0.1;
+        }
+        expect.next_max(6);
+        expect.next_range(10, 30);
+        expect.next_range(-40, -20);
+        let reason = crate::net::PlayerDeathReason {
+            source_custom_reason: Some("Custom".into()),
+            ..Default::default()
+        };
+        let text = on_player_death_reason(&mut app, 100.0, 100.0, &reason);
+        assert_eq!(text, "Custom");
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].kind, 1522);
+        assert_eq!(
+            *app.rngs.global(),
+            expect,
+            "the net KillMe draws ride the bare Main.rand (`global`)"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            UnifiedRandom::new(111),
+            "the UpdatePlayers stream is untouched on the wire path"
         );
     }
 
