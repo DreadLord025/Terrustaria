@@ -19,11 +19,12 @@
 //! world-bounds (`InWorld(x, y, 5)`) and `wall != 350` terms.
 //! [`DungeonFootprint::can_generate_at_feature`] adds the `dungeonEntrance`
 //! term for callers that know their `IDungeonFeature` identity (the chest gate
-//! does). The remaining terms have no data in the port's model: the
-//! `protectedDungeonBounds` list is never populated (`DungeonData.cs:30` only
-//! initialises it), the generated-feature term only applies to per-room
-//! `DungeonFeature` objects the port's crawler never builds, and for a global
-//! feature the room term reduces to `DungeonGenerationStyleData.
+//! does). The remaining terms are threaded per pass where the port has the
+//! data: [`BannerGate`] carries the generated pit/drop-trap/window bounds
+//! (`DungeonData.cs:145-156`) and the `BiomeRuggedDungeonRoom` outer bounds
+//! (`DungeonData.cs:157-164`); `protectedDungeonBounds` is still never
+//! populated (`DungeonData.cs:30` only initialises it), and for a global
+//! feature the style term reduces to `DungeonGenerationStyleData.
 //! CanGenerateFeatureAt` (base `true`, `DungeonGenerationStyleData.cs:97-100`;
 //! only the Shimmer/LivingWood/Beehive/Temple overrides refuse, and none of
 //! them names a global chest feature).
@@ -32,6 +33,9 @@ use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::world::World;
 
 use super::dungeon::HallSeed;
+use super::dungeon_room_content::{
+    is_considered_dungeon_wall, style_at, style_for_wall, DungeonTileSets, RoomStyle,
+};
 
 /// `TileID.Spike` — the wooden dungeon spike.
 pub const SPIKE: u16 = 48;
@@ -1325,14 +1329,31 @@ const DART_TRAP: u16 = 137;
 /// (`TileID.Sets.CrackedBricks`), the "wall a dart can come out of".
 const CRACKED_BRICKS: &[u16] = &[481, 482, 483];
 
-/// `WorldGen.SolidTile` with the `Main.tileSolid[379] = false` window the trap
-/// pass opens (`DungeonGlobalTraps.cs:38`), so the walk ignores geyser traps.
+/// `WorldGen.SetBoulderSolidity`'s id list (`WorldGen.cs:11035-11046`):
+/// `Main.tileSolid[138, 484, 664, 711..716]` is toggled off/on around the
+/// trap floor scan and the `type == 0` walk on a No-Traps seed. Tile 665 is
+/// a `TileID.Sets.Boulders` member (`TileID.cs:195`) but the C# list omits
+/// it (and `Main.cs:7748-7759` never marks it solid), so it is NOT here.
+const NO_TRAPS_BOULDER_SOLIDITY: &[u16] = &[138, 484, 664, 711, 712, 713, 714, 715, 716];
+
+/// `WorldGen.SolidTile` with the trap pass's solidity overrides: the
+/// `Main.tileSolid[379] = false` window (`DungeonGlobalTraps.cs:32`) and,
+/// on a No-Traps seed, `SetBoulderSolidity(solid: false)` around the floor
+/// scan (`WorldGen.cs:8889-8892`, restored `:8909-8912`) and set again for
+/// the `type == 0` arm (`:9006-9009`; the restore at `:9167` is case 1 only
+/// and `:9460-9463` only runs when the switch falls through, so every
+/// `SolidTile` use in case 0 sees the boulder ids non-solid).
 fn solid_for_trap(world: &World, x: i32, y: i32) -> bool {
     if !in_world(world, x, y, 0) {
         return false;
     }
     let t = &world.tiles[world.index(x, y)];
     if t.kind == GEYSER_TRAP {
+        return false;
+    }
+    if world.seeds.contains(crate::seeds::SeedFlags::NO_TRAPS)
+        && NO_TRAPS_BOULDER_SOLIDITY.contains(&t.kind)
+    {
         return false;
     }
     solid(world, x, y)
@@ -1750,6 +1771,15 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// The style comes from `bannerStyles` (`DungeonCrawler.cs:280-286`: 10..15)
 /// picked by the wall variant: `variant * 2 + Next(2)`.
 ///
+/// CROSS-FILE: `dungeon.rs:3186` still calls this 6-argument wrapper (empty
+/// [`BannerGate`]); it must switch to [`place_banners_scoped`] with
+/// `styles: style_list`, `feature_bounds: &trap_bounds` and the
+/// `BiomeRugged` rooms' outer bounds once the crawler records the room kind
+/// (fixes c3259/c3260 live wiring). The empty gate is the `styleForWall ==
+/// null` fallback arm, which equals the C# result for the classic world's
+/// single style-0 wrapper (its `BannerItemTypes` is `new int[0]`,
+/// `DungeonGenerationStyles.cs:716`, so it takes the same fallback).
+///
 /// Returns the number of banners placed.
 #[allow(clippy::too_many_arguments)]
 pub fn place_banners(
@@ -1760,9 +1790,117 @@ pub fn place_banners(
     global_feature_scalar: f64,
     r: &mut HallSeed,
 ) -> usize {
+    place_banners_scoped(
+        world,
+        fp,
+        wall_variants,
+        banner_styles,
+        global_feature_scalar,
+        &BannerGate {
+            styles: &[],
+            feature_bounds: &[],
+            rugged_room_bounds: &[],
+        },
+        r,
+    )
+}
+
+/// `DungeonData.CanGenerateFeatureAt`'s generated-feature and generated-room
+/// terms (`DungeonData.cs:145-164`) plus `data.genVars.dungeonGenerationStyles`
+/// (`DungeonGlobalBanners.cs:77-102`) for the banners pass.
+pub(crate) struct BannerGate<'a> {
+    /// `genVars.dungeonGenerationStyles` (`DungeonCrawler.cs:110-132`): the
+    /// single style-0 wrapper on a classic world, the quad `[Cavern, evil,
+    /// Jungle, current]` under `dualDungeons`. Empty means no style row
+    /// resolves (`styleForWall == null`), which takes the `bannerStyles`
+    /// fallback (`DungeonGlobalBanners.cs:82-96`).
+    pub styles: &'a [RoomStyle],
+    /// Generated `DungeonFeature.Bounds` that refuse `DungeonGlobalBanners`
+    /// (`DungeonData.cs:145-156`): `DungeonPitTrap` returns true only for
+    /// Paintings/WallVariants (`DungeonPitTrap.cs:33-40`), `DungeonDropTrap`
+    /// always false (`DungeonDropTrap.cs:28-31`) and `DungeonWindow` only
+    /// WallVariants (`DungeonWindow.cs:11-18`). `DungeonPillar`/
+    /// `DungeonTileClump` return true and are not listed.
+    pub feature_bounds: &'a [(i32, i32, i32, i32)],
+    /// `OuterBounds` of the generated `BiomeRuggedDungeonRoom`s: their
+    /// `CanGenerateFeatureAt` refuses `DungeonGlobalBanners`
+    /// (`BiomeRuggedDungeonRoom.cs:45-52`, `DungeonData.cs:157-164`). The
+    /// port's `DungeonRoomRecord` does not record the room kind yet, so the
+    /// caller lists the rugged rooms' outer hitboxes explicitly.
+    pub rugged_room_bounds: &'a [(i32, i32, i32, i32)],
+}
+
+/// `DungeonBounds.Contains` (`DungeonBounds.cs:175-182`) over hitboxes: XNA
+/// `Rectangle.Contains` is half-open (`left <= x < right`, `top <= y < bottom`).
+fn in_hitbox(bounds: &[(i32, i32, i32, i32)], x: i32, y: i32) -> bool {
+    bounds
+        .iter()
+        .any(|&(left, top, right, bottom)| x >= left && x < right && y >= top && y < bottom)
+}
+
+/// `DungeonGenerationStyleData.BannerItemTypes` per style id
+/// (`DungeonGenerationStyles.cs`). `None` mirrors the C# `null` row (the cell
+/// is skipped with no draw, `DungeonGlobalBanners.cs:78-81`); `Some(&[])` is
+/// the style-0 wrapper's `new int[0]` (`:716`), which takes the `bannerStyles`
+/// fallback (`:82-96`).
+fn banner_items_for_style(style: u8) -> Option<&'static [i32]> {
+    match style {
+        // `GetCurrentDungeonStyle` (`DungeonGenerationStyles.cs:716`).
+        0 => Some(&[]),
+        // Cavern (`:221`) and Shimmer (`:101`): 337, 339, 338, 340, 5497, 5498.
+        1 | 11 => Some(&[337, 339, 338, 340, 5497, 5498]),
+        // Desert (`:306`): 790, 791, 789.
+        3 => Some(&[790, 791, 789]),
+        // Spider `:141`, LivingWood `:181`, Snow `:264`, Corruption `:347`,
+        // Crimson `:388`, Crystal `:428`, Hallow `:469`, GlowingMushroom
+        // `:511`, Beehive `:552`, LivingMahogany `:593`, Jungle `:635`,
+        // Temple `:675`: BannerItemTypes = null.
+        2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 13 | 14 | 15 => None,
+        _ => None,
+    }
+}
+
+/// `ItemID.Sets.DerivedPlacementDetails[item]` (`ItemID.cs:1422-1443`) for
+/// every banner item the styles name: each places tile 91 (`BANNER`) with the
+/// item's `placeStyle` (`Item.cs:4656-4699` 337-340, `:9079-9111` 789-791,
+/// `:36667-36674` 5497/5498). `None` is unreachable for those rows.
+fn banner_item_placement(item: i32) -> Option<(u16, i32)> {
+    match item {
+        337 => Some((BANNER, 0)),
+        338 => Some((BANNER, 1)),
+        339 => Some((BANNER, 2)),
+        340 => Some((BANNER, 3)),
+        789 => Some((BANNER, 4)),
+        790 => Some((BANNER, 5)),
+        791 => Some((BANNER, 6)),
+        5497 => Some((BANNER, 311)),
+        5498 => Some((BANNER, 312)),
+        _ => None,
+    }
+}
+
+/// `DungeonGlobalBanners.Banners` (`DungeonGlobalBanners.cs:24-105`) with the
+/// `DungeonData.CanGenerateFeatureAt` generated-feature/room terms and the
+/// `GetStyleForWall`/`BannerItemTypes` branch (`:75-103`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_banners_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    wall_variants: [u16; 3],
+    banner_styles: [i32; 6],
+    global_feature_scalar: f64,
+    gate: &BannerGate<'_>,
+    r: &mut HallSeed,
+) -> usize {
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
+    // `DungeonCrawler.cs:133-183` — the per-dungeon wall set
+    // (`GenVars.CurrentDungeonGenVars.isDungeonWall`): `Main.wallDungeon` plus,
+    // under DualDungeon, every style/sub-style brick and extra wall. An empty
+    // `gate.styles` (the classic wrapper) builds the static list alone, same
+    // as `is_dungeon_wall_at` did.
+    let wall_sets = [DungeonTileSets::build(gate.styles, true)];
     // `(int)((double)(200f * ((float)maxTilesX / 4200f)) * Max(1.0,
     // scalar * 0.75))` — the constant product is f32, then widened
     // (`DungeonGlobalBanners.cs:27`).
@@ -1772,9 +1910,11 @@ pub fn place_banners(
     for _ in 0..num.max(0) {
         let mut x = r.range(fp.left as u32, fp.right as u32) as i32;
         let mut y = r.range(fp.top as u32, fp.bottom as u32) as i32;
-        // The dungeon-wall retry (`:22-36`).
+        // The dungeon-wall retry (`:32-44`, `DungeonUtils.IsConsideredDungeonWall`).
         let mut tries = 1000;
-        while !is_dungeon_wall_at(world, x, y) || active(world, x, y) {
+        while !is_considered_dungeon_wall(&wall_sets, 0, wall_at(world, x, y), false)
+            || active(world, x, y)
+        {
             tries -= 1;
             if tries <= 0 {
                 break;
@@ -1782,7 +1922,7 @@ pub fn place_banners(
             x = r.range(fp.left as u32, fp.right as u32) as i32;
             y = r.range(fp.top as u32, fp.bottom as u32) as i32;
         }
-        // Walk up to the ceiling (`:37-47`).
+        // Walk up to the ceiling (`:45-55`).
         let mut tries = 1000;
         while !solid(world, x, y) && y > 10 {
             tries -= 1;
@@ -1792,10 +1932,14 @@ pub fn place_banners(
             y -= 1;
         }
         y += 1;
-        // The placement guards (`:48-52`).
+        // The placement guards (`:56-59`): `data.CanGenerateFeatureAt(this,
+        // num4, num5)` is the footprint gate plus the generated-feature and
+        // generated-room terms (`DungeonData.cs:145-164`).
         if !in_world(world, x, y + 3, 0)
             || !fp.can_generate_at(world, x, y)
-            || !is_dungeon_wall_at(world, x, y)
+            || in_hitbox(gate.feature_bounds, x, y)
+            || in_hitbox(gate.rugged_room_bounds, x, y)
+            || !is_considered_dungeon_wall(&wall_sets, 0, wall_at(world, x, y), false)
             || kind_at(world, x, y - 1) == 48
             || active(world, x, y)
             || active(world, x, y + 1)
@@ -1804,7 +1948,7 @@ pub fn place_banners(
         {
             continue;
         }
-        // Doors, platforms and other banners crowd the spot (`:53-66`).
+        // Doors, platforms and other banners crowd the spot (`:60-74`).
         let mut free = true;
         for j in (x - 1)..=(x + 1) {
             for k in y..=(y + 3) {
@@ -1816,18 +1960,43 @@ pub fn place_banners(
         if !free {
             continue;
         }
-        // The style roll (`:73-84`).
+        // The style branch (`:75-102`): `GetStyleForWall` then
+        // - resolved row with `BannerItemTypes == null` -> skip, NO draw
+        //   (`:78-81`);
+        // - no row / `Style == 0` / empty row -> `bannerStyles[wallVariant *
+        //   2 + Next(2)]` (`:82-96`);
+        // - non-empty row -> `Next(length)` item pick, its
+        //   `DerivedPlacementDetails` gives `(tileType, tileStyle)`
+        //   (`:97-102`).
         let wall = wall_at(world, x, y);
-        let mut idx = 0usize;
-        if wall == wall_variants[1] {
-            idx = 1;
+        let resolved = style_for_wall(gate.styles, wall).map(|idx| style_at(gate.styles, idx));
+        if let Some(s) = resolved {
+            if banner_items_for_style(s.style).is_none() {
+                continue;
+            }
         }
-        if wall == wall_variants[2] {
-            idx = 2;
-        }
-        let idx = idx * 2 + r.next(2) as usize;
-        let style = banner_styles[idx.min(banner_styles.len() - 1)];
-        place_banner(world, x, y, BANNER, style);
+        let items = resolved
+            .filter(|s| s.style != 0)
+            .and_then(|s| banner_items_for_style(s.style))
+            .unwrap_or(&[]);
+        let (kind, style) = if items.is_empty() {
+            let mut idx = 0usize;
+            if wall == wall_variants[1] {
+                idx = 1;
+            }
+            if wall == wall_variants[2] {
+                idx = 2;
+            }
+            let idx = idx * 2 + r.next(2) as usize;
+            (BANNER, banner_styles[idx.min(banner_styles.len() - 1)])
+        } else {
+            let item = items[r.next(items.len() as u32) as usize];
+            let Some(placement) = banner_item_placement(item) else {
+                continue;
+            };
+            placement
+        };
+        place_banner(world, x, y, kind, style);
         // `WorldGen.PlaceTile(..., 91, ...)` runs `SquareTileFrame(i, j)` after
         // `PlaceBanner` (`WorldGen.cs:60713-60716`); for 91 that dispatches
         // `CheckBanner` (`:87292-87294`), a support test `place_banner` already
@@ -1846,11 +2015,6 @@ fn wall_at(world: &World, x: i32, y: i32) -> u16 {
         return 0;
     }
     world.tiles[world.index(x, y)].wall
-}
-
-/// `DungeonUtils.IsConsideredDungeonWall(Main.tile[x, y].wall)`.
-fn is_dungeon_wall_at(world: &World, x: i32, y: i32) -> bool {
-    is_dungeon_wall(wall_at(world, x, y))
 }
 
 #[allow(dead_code)]
@@ -2920,5 +3084,310 @@ mod tests {
         assert!(t.active());
         assert_eq!(t.slope(), 0, "ClearSlope zeroes the slope");
         assert!(!t.half_brick(), "ClearSlope clears halfBrick");
+    }
+
+    /// c3256 — `WorldGen.SetBoulderSolidity(solid: false)` inside
+    /// `WorldGen.placeTrap` (`WorldGen.cs:8889-8892`, restored `:8909-8912`,
+    /// set again `:9006-9009` for the `type == 0` walk): on a No-Traps seed
+    /// the added boulder ids 138/484/664/711..716 read non-solid in the floor
+    /// scan and walk (`solid_for_trap`), while 665 (`TileID.Sets.Boulders`
+    /// member, omitted from the C# list and never marked solid by
+    /// `Main.cs:7748-7759`) stays non-solid in both modes.
+    #[test]
+    fn c3256_no_traps_boulder_solidity_override() {
+        assert_eq!(
+            NO_TRAPS_BOULDER_SOLIDITY,
+            &[138u16, 484, 664, 711, 712, 713, 714, 715, 716][..],
+            "SetBoulderSolidity's id list omits 665 (WorldGen.cs:11035-11046)"
+        );
+        let (mut w, _fp) = trap_corridor(120, 40);
+        for (i, &kind) in NO_TRAPS_BOULDER_SOLIDITY.iter().enumerate() {
+            let y = 62 + i as i32;
+            let t = &mut w.tiles[w.index(70, y)];
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let t = &mut w.tiles[w.index(70, 72)];
+        t.kind = 665;
+        t.flags |= FLAG_ACTIVE;
+        for (i, &kind) in NO_TRAPS_BOULDER_SOLIDITY.iter().enumerate() {
+            assert!(
+                solid_for_trap(&w, 70, 62 + i as i32),
+                "boulder {kind} is solid on a classic world"
+            );
+        }
+        assert!(
+            !solid_for_trap(&w, 70, 72),
+            "665 is not in Main.tileSolid at boot (Main.cs:7748-7759)"
+        );
+        w.seeds |= crate::seeds::SeedFlags::NO_TRAPS;
+        for (i, &kind) in NO_TRAPS_BOULDER_SOLIDITY.iter().enumerate() {
+            assert!(
+                !solid_for_trap(&w, 70, 62 + i as i32),
+                "NO_TRAPS: SetBoulderSolidity(false) makes boulder {kind} non-solid"
+            );
+        }
+        assert!(
+            !solid_for_trap(&w, 70, 72),
+            "665 stays non-solid (the C# list omits it)"
+        );
+        assert!(
+            solid_for_trap(&w, 80, 62),
+            "the brick pillar is unaffected by the boulder window"
+        );
+    }
+
+    /// Runs [`place_banners_scoped`] once on the 21-wide one-attempt
+    /// [`banner_probe`] (seed 0x5A) and returns `(placed, banner_cells, stream)`.
+    fn run_banner_probe_gate(wall: u16, gate: &BannerGate<'_>) -> (usize, usize, HallSeed) {
+        let (mut w, fp) = banner_probe(wall);
+        let mut r = HallSeed::new(0x5A);
+        let placed = place_banners_scoped(
+            &mut w,
+            &fp,
+            [7, 94, 95],
+            [100, 101, 102, 103, 104, 105],
+            1.0,
+            gate,
+            &mut r,
+        );
+        let cells = w
+            .tiles
+            .iter()
+            .filter(|t| t.kind == BANNER && t.active())
+            .count();
+        (placed, cells, r)
+    }
+
+    /// c3259 — `DungeonData.CanGenerateFeatureAt`'s generated-feature and
+    /// generated-room terms (`DungeonData.cs:145-164`) at the
+    /// `DungeonGlobalBanners.cs:56` guard: a generated pit/drop-trap/window
+    /// bounds refuses banners (`DungeonPitTrap.cs:33-40`,
+    /// `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`) and so does a
+    /// generated `BiomeRuggedDungeonRoom`'s `OuterBounds`
+    /// (`BiomeRuggedDungeonRoom.cs:45-52`). The veto fires before the free
+    /// scan and style roll (no `Next(2)` draw, only the two scan draws).
+    #[test]
+    fn c3259_banner_gate_vetoes_feature_and_rugged_room_bounds() {
+        let (_, fp) = banner_probe(7);
+        let mut probe = HallSeed::new(0x5A);
+        let x = probe.range(fp.left as u32, fp.right as u32) as i32;
+        let _y = probe.range(fp.top as u32, fp.bottom as u32);
+        let y = fp.top;
+        let empty = BannerGate {
+            styles: &[],
+            feature_bounds: &[],
+            rugged_room_bounds: &[],
+        };
+        let (placed, cells, _) = run_banner_probe_gate(7, &empty);
+        assert_eq!((placed, cells), (1, 3), "the open gate hangs one banner");
+
+        // Generated pit/drop-trap/window bounds: the candidate cell is inside
+        // the half-open hitbox `[x, x+1) x [y, y+1)`.
+        let blocked = [(x, y, x + 1, y + 1)];
+        let feature_gate = BannerGate {
+            styles: &[],
+            feature_bounds: &blocked,
+            rugged_room_bounds: &[],
+        };
+        let (placed, cells, mut r) = run_banner_probe_gate(7, &feature_gate);
+        assert_eq!((placed, cells), (0, 0), "a generated feature bounds vetoes");
+        assert_eq!(
+            r.next(1_000_000),
+            probe.next(1_000_000),
+            "the veto fires before the style roll (2 scan draws only)"
+        );
+        let rugged_gate = BannerGate {
+            styles: &[],
+            feature_bounds: &[],
+            rugged_room_bounds: &blocked,
+        };
+        let (placed, cells, _) = run_banner_probe_gate(7, &rugged_gate);
+        assert_eq!((placed, cells), (0, 0), "a rugged room outer bounds vetoes");
+
+        // Half-open edges: the candidate must lie strictly inside
+        // `left <= x < right, top <= y < bottom`.
+        for edge in [
+            (x - 1, y, x, y + 1),
+            (x + 1, y, x + 2, y + 1),
+            (x, y - 1, x + 1, y),
+            (x, y + 1, x + 1, y + 2),
+        ] {
+            let boxes = [edge];
+            let gate = BannerGate {
+                styles: &[],
+                feature_bounds: &boxes,
+                rugged_room_bounds: &[],
+            };
+            assert_eq!(
+                run_banner_probe_gate(7, &gate).0,
+                1,
+                "edge {edge:?} does not contain ({x}, {y})"
+            );
+        }
+    }
+
+    /// c3260 — `DungeonGlobalBanners.cs:77-81`: `GetStyleForWall` resolving to
+    /// a row whose `BannerItemTypes` is null (Corruption style 4, wall 3)
+    /// skips the cell with NO `Next(2)` style draw.
+    #[test]
+    fn c3260_null_banner_row_skips_without_a_draw() {
+        use crate::worldgen::dungeon_room_content::{
+            current_dungeon_style, CAVERN, CORRUPTION, JUNGLE,
+        };
+        let style0 = current_dungeon_style(41, 481, 7, 91, 96, 8);
+        let styles = [CAVERN, CORRUPTION, JUNGLE, style0];
+        let (_, fp) = banner_probe(CORRUPTION.brick_wall);
+        let gate = BannerGate {
+            styles: &styles,
+            feature_bounds: &[],
+            rugged_room_bounds: &[],
+        };
+        let (placed, cells, mut r) = run_banner_probe_gate(CORRUPTION.brick_wall, &gate);
+        assert_eq!(placed, 0, "Corruption's null BannerItemTypes skips the cell");
+        assert_eq!(cells, 0, "no banner was placed");
+        // Only the two scan draws (x, y) — the skipped cell draws nothing.
+        let mut oracle = HallSeed::new(0x5A);
+        oracle.range(fp.left as u32, fp.right as u32);
+        oracle.range(fp.top as u32, fp.bottom as u32);
+        for _ in 0..8 {
+            assert_eq!(r.next(1_000_000), oracle.next(1_000_000));
+        }
+    }
+
+    /// c3260 — `DungeonGlobalBanners.cs:97-102` + `DungeonGenerationStyles.cs:221`:
+    /// on a dual dungeon a Cavern wall (349) resolves to `Cavern`
+    /// (`BannerItemTypes = [337, 339, 338, 340, 5497, 5498]`), draws ONE
+    /// `Next(6)` and places the item's `DerivedPlacementDetails`
+    /// (`Item.cs:4656-4699/:36667-36674`; styles 0/2/1/3/311/312), not the
+    /// `bannerStyles` fallback. Desert (`:306`) does the same with `Next(3)`
+    /// over `[790, 791, 789]` -> styles 5/6/4.
+    #[test]
+    fn c3260_non_empty_banner_items_use_derived_placement() {
+        use crate::worldgen::dungeon_room_content::{
+            current_dungeon_style, CAVERN, CORRUPTION, DESERT, JUNGLE,
+        };
+        let style0 = current_dungeon_style(41, 481, 7, 91, 96, 8);
+        let quad = [CAVERN, CORRUPTION, JUNGLE, style0];
+        let items = [337, 339, 338, 340, 5497, 5498];
+        let style_of = |item: i32| match item {
+            337 => 0,
+            339 => 2,
+            338 => 1,
+            340 => 3,
+            5497 => 311,
+            5498 => 312,
+            _ => unreachable!(),
+        };
+        for seed in [0x5A, 0x5B, 0x5C, 0x5D] {
+            let (mut w, fp) = banner_probe(CAVERN.brick_wall);
+            let gate = BannerGate {
+                styles: &quad,
+                feature_bounds: &[],
+                rugged_room_bounds: &[],
+            };
+            let mut r = HallSeed::new(seed);
+            let placed = place_banners_scoped(
+                &mut w,
+                &fp,
+                [7, 94, 95],
+                [10, 11, 12, 13, 14, 15],
+                1.0,
+                &gate,
+                &mut r,
+            );
+            assert_eq!(placed, 1, "seed {seed:#x}: Cavern wall takes the item branch");
+            let mut expose = HallSeed::new(seed);
+            let x = expose.range(fp.left as u32, fp.right as u32) as i32;
+            let _y = expose.range(fp.top as u32, fp.bottom as u32);
+            let pick = expose.next(6) as usize;
+            let expected = style_of(items[pick]);
+            let banner = w.tiles[w.index(x, fp.top)];
+            assert_eq!(banner.kind, BANNER, "seed {seed:#x}");
+            let mut fx = expected * 18;
+            let mut wrapped = expected;
+            while wrapped >= 111 {
+                wrapped -= 111;
+                fx -= 1998;
+            }
+            assert_eq!(
+                banner.frame_x as i32, fx,
+                "seed {seed:#x}: pick {pick} -> item {} -> style {expected}",
+                items[pick]
+            );
+        }
+        let desert = [DESERT];
+        let (mut w, fp) = banner_probe(DESERT.brick_wall);
+        let gate = BannerGate {
+            styles: &desert,
+            feature_bounds: &[],
+            rugged_room_bounds: &[],
+        };
+        let mut r = HallSeed::new(0x5A);
+        let placed = place_banners_scoped(
+            &mut w,
+            &fp,
+            [7, 94, 95],
+            [10, 11, 12, 13, 14, 15],
+            1.0,
+            &gate,
+            &mut r,
+        );
+        assert_eq!(placed, 1, "Desert takes the item branch");
+        let mut expose = HallSeed::new(0x5A);
+        let x = expose.range(fp.left as u32, fp.right as u32) as i32;
+        let _y = expose.range(fp.top as u32, fp.bottom as u32);
+        let pick = expose.next(3) as usize;
+        let expected = [5, 6, 4][pick]; // 790->5, 791->6, 789->4
+        let banner = w.tiles[w.index(x, fp.top)];
+        assert_eq!(banner.kind, BANNER);
+        assert_eq!(banner.frame_x as i32 / 18, expected);
+    }
+
+    /// c3260 — `DungeonGlobalBanners.cs:82-96`: with the quad's style-0
+    /// wrapper resolved (any `Main.wallDungeon` wall, `DungeonGenerationStyles.cs:749-752`)
+    /// the row is empty (`new int[0]`, `:716`), so the
+    /// `bannerStyles[wallVariant * 2 + Next(2)]` fallback still runs.
+    #[test]
+    fn c3260_style_zero_wrapper_keeps_the_fallback_roll() {
+        use crate::worldgen::dungeon_room_content::{
+            current_dungeon_style, CAVERN, CORRUPTION, JUNGLE,
+        };
+        let style0 = current_dungeon_style(41, 481, 7, 91, 96, 8);
+        let styles = [CAVERN, CORRUPTION, JUNGLE, style0];
+        const STYLES: [i32; 6] = [100, 101, 102, 103, 104, 105];
+        for (wall, base) in [(7u16, 0usize), (94, 2), (95, 4)] {
+            let (mut w, fp) = banner_probe(wall);
+            let gate = BannerGate {
+                styles: &styles,
+                feature_bounds: &[],
+                rugged_room_bounds: &[],
+            };
+            let mut expose = HallSeed::new(0x5A);
+            let x = expose.range(fp.left as u32, fp.right as u32) as i32;
+            let _y = expose.range(fp.top as u32, fp.bottom as u32);
+            let arm = expose.next(2) as usize;
+            let mut r = HallSeed::new(0x5A);
+            assert_eq!(
+                place_banners_scoped(
+                    &mut w,
+                    &fp,
+                    [7, 94, 95],
+                    STYLES,
+                    1.0,
+                    &gate,
+                    &mut r,
+                ),
+                1,
+                "wall {wall} fallback places"
+            );
+            let banner = w.tiles[w.index(x, fp.top)];
+            assert_eq!(banner.kind, BANNER, "wall {wall}");
+            assert_eq!(
+                banner.frame_x as i32 / 18,
+                STYLES[base + arm],
+                "wall {wall} picks bannerStyles[{base} + {arm}]"
+            );
+        }
     }
 }
