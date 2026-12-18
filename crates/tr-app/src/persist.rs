@@ -15,7 +15,11 @@
 //! unlock triple), g90b (`e76ee133`, v7 bread + five one-token shimmer
 //! flag lines) and a6 (`f23385e5`, the six shimmer use arms — no sidecar
 //! writer; its pearl flag rides `LuckState`). The reconciled SUPERSET
-//! (this branch's writer) is version **11**, the unlock line widened to
+//! (this branch's writer) is version **12**: the v11 layout below, plus
+//! (c1222/a13-214) the armor line widened to the C# 20-slot `type prefix
+//! favorited` triples (`Player.cs:55535-55540`) and the dye line to the
+//! 10-slot triples (`:55541-55546`); a v4-v11 kind-only armor/dye line
+//! back-reads with prefix 0 and unfavorited. The unlock line is widened to
 //! SIX tokens (the crystal fold — g90b's flags, research/122 §3) plus
 //! the appended biome-torch pair line (the f33 fold — research/103 §2b;
 //! token 7 stays DD2-RESERVED, the torch pair is NOT an unlock token):
@@ -91,6 +95,18 @@
 use std::path::{Path, PathBuf};
 
 use crate::player::Player;
+
+/// One equipped armor/dye slot exactly as the C# `.plr` writer stores it:
+/// `type`, `prefix`, `favorited` (`Player.cs:55535-55546` — 20 armor rows,
+/// then 10 dye rows; no stack). Version 12 of the `.trplayer` sidecar;
+/// older v4-v11 kind-only lines load with prefix 0 and unfavorited
+/// (c1222/a13-214).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EquipSlotSave {
+    pub kind: u16,
+    pub prefix: u16,
+    pub favorited: bool,
+}
 
 pub struct SavedPlayer {
     pub x: f32,
@@ -193,14 +209,23 @@ pub struct SavedPlayer {
     /// `Player.armor[0..3]` item ids — head, body, legs (0 = empty), the
     /// vanilla `type, prefix, favorited` triple per slot
     /// (`Player.cs:55535-55540`). Version 4 of the sidecar; older files load
-    /// with all three empty.
+    /// with all three empty. The full 20-row shape rides [`Self::armor_slots`].
     pub armor: [u16; 3],
+    /// `Player.armor[0..20]`'s full `type`/`prefix`/`favorited` rows
+    /// (`Player.cs:55535-55540`), version 12 (c1222/a13-214): 3 armor + 7
+    /// accessory (+2 hidden) rows, then the 10 vanity/social rows. Older
+    /// files (v4-v11) load the first three kinds here with prefix 0,
+    /// unfavorited.
+    pub armor_slots: [EquipSlotSave; 20],
     /// `Player.dye[0..10]` item ids (0 = empty) — version 6; older files load
     /// with all ten empty. The vanilla writes the dye array straight after
     /// the armor, `type, prefix, favorited` per slot without a stack
-    /// (`Player.cs:55541-55546`); the port keeps the kinds (the slot model
-    /// carries no prefix/favorited) and restores each as a single stack.
+    /// (`Player.cs:55541-55546`); the full rows ride [`Self::dye_slots`].
     pub dye: [u16; 10],
+    /// `Player.dye[0..10]`'s full `type`/`prefix`/`favorited` rows
+    /// (`Player.cs:55541-55546`), version 12 (c1222/a13-214). Older files
+    /// (v6-v11) load the ten kinds here with prefix 0, unfavorited.
+    pub dye_slots: [EquipSlotSave; 10],
     /// `Main.BestiaryTracker.Kills`' pairs — version 5; older files load
     /// with none. Vanilla keeps the same pairs in world-file section 11
     /// (`NPCKillsTracker.Save`, M6-SAVE-1's scope).
@@ -487,6 +512,49 @@ pub fn save_for_player(
     )
 }
 
+/// The current `.trplayer` format version: 12 = the v11 superset plus the
+/// widened 20-armor + 10-dye `type prefix favorited` lines (c1222/a13-214).
+const SIDECAR_VERSION: u32 = 12;
+
+/// c1223 (a13-213): bounded probe of an existing sidecar's first line before
+/// the writer overwrites it. The C# `GetFileData` reads ONE fixed-width `int`
+/// release (`Player.cs:55803`) and returns `StatusID.LaterVersion` above the
+/// supported release (`:55812-55818`) — it never reads the whole file to
+/// learn the version. `Ok(None)` = no file yet (first save). `Err` = the file
+/// exists but cannot be read, its first line is not UTF-8, or has no
+/// `TRPLAYER <version>` / legacy bare-version header: fail CLOSED so a
+/// damaged/foreign file is never truncated. Only the first 64 bytes are read.
+fn existing_sidecar_version(file: &Path) -> std::io::Result<Option<u32>> {
+    use std::io::Read;
+    const HEADER_CAP: u64 = 64;
+    let f = match std::fs::File::open(file) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut buf = Vec::with_capacity(HEADER_CAP as usize);
+    f.take(HEADER_CAP).read_to_end(&mut buf)?;
+    let line_end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
+    let header = std::str::from_utf8(&buf[..line_end]).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "existing player sidecar header is not UTF-8",
+        )
+    })?;
+    let header = header.trim();
+    let version = match header.split_once(' ') {
+        Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
+        _ => header,
+    };
+    let v = version.parse::<u32>().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "existing player sidecar has an unrecognised header",
+        )
+    })?;
+    Ok(Some(v))
+}
+
 fn write_player_state(
     file: &Path,
     player: &Player,
@@ -497,48 +565,66 @@ fn write_player_state(
     kills: &[(String, i32)],
     equip_share_flags: u32,
 ) -> std::io::Result<()> {
-    // a15-persist02-2: never overwrite a sidecar written by a NEWER port.
-    // `read_player_state` returns `None` for an unknown version, so the caller
-    // treats such a file as absent — this version-blind writer would then
-    // truncate it on the next exit-save. Refuse instead and keep the newer
-    // file intact (the C# keeps it and reports `StatusID.LaterVersion`):
-    // `Player.cs:55812-55818`.
-    if let Ok(existing) = std::fs::read_to_string(file) {
-        let first = existing.lines().next().unwrap_or("").trim();
-        let version = match first.split_once(' ') {
-            Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
-            _ => first,
-        };
-        if let Ok(v) = version.parse::<u32>() {
-            if v > 11 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("refusing to overwrite newer player sidecar v{v}"),
-                ));
-            }
+    // a15-persist02-2 / c1223 (a13-213): never overwrite a sidecar written by
+    // a NEWER port. `read_player_state` returns `None` for an unknown version,
+    // so the caller treats such a file as absent — this version-blind writer
+    // would then truncate it on the next exit-save. Refuse instead and keep
+    // the newer file intact (the C# keeps it and reports
+    // `StatusID.LaterVersion`, `Player.cs:55812-55818`). The probe reads only
+    // line 1, bounded, and fails closed on a read error or an unrecognised
+    // header (`existing_sidecar_version`).
+    if let Some(v) = existing_sidecar_version(file)? {
+        if v > SIDECAR_VERSION {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("refusing to overwrite newer player sidecar v{v}"),
+            ));
         }
     }
-    // Version 11 SUPERSET (the module header's contract): the unlock
+    // Version 12 SUPERSET (the module header's contract): the unlock
     // line first (`usedAegisFruit usedGummyWorm usedAmbrosia
     // usedAegisCrystal usedArcaneCrystal usedGalaxyPearl`,
     // `Player.cs:55505`/`:55508`/`:55509` + the crystal trio
     // `:55504`/`:55506`/`:55507` in the vanilla relative order), then
     // the pairs, the bread flag, the loadout block and the f33
-    // biome-torch pair line LAST (the v11 append).
+    // biome-torch pair line LAST (the v11 append); the armor/dye lines
+    // are the C# triples (c1222).
     // a15-persist02-3: line 1 carries the `TRPLAYER` magic before the bare
     // version — a random text file that happens to start with a number is
     // no longer indistinguishable from a player sidecar. The reader still
     // accepts the bare legacy version as an explicitly marked fallback.
     let mut s = format!(
-        "TRPLAYER 11\n{} {} {} {}\n",
-        player.x, player.y, player.hp, player.mana
+        "TRPLAYER {}\n{} {} {} {}\n",
+        SIDECAR_VERSION, player.x, player.y, player.hp, player.mana
     );
     for (kind, count) in inventory {
         s.push_str(&format!("{kind} {count} "));
     }
     s.push_str(&format!("\n{coins}\n"));
-    // The equipped armor kinds (head/body/legs) on their own line.
-    s.push_str(&format!("{} {} {}\n", armor[0], armor[1], armor[2]));
+    // Version 12 (c1222/a13-214): `Player.armor[0..20]` as the C#
+    // `type prefix favorited` triples (`Player.cs:55535-55540`) on one
+    // 60-token line (v4-v11 wrote the 3 head/body/legs kinds only). Slots
+    // 0..3 take the caller's kinds; slots 3..20 (7 accessory + 2 hidden +
+    // 10 social rows) come from the live `Player.armor_items` snapshot
+    // (`world_sim/player.rs` copies `App.equip.armor` per tick). A slot's
+    // prefix rides `Player.armor_items[i].prefix` when its kind matches;
+    // `favorited` is the live share word's bit i (`Item.favorited` — the
+    // same bit `saveglue.rs:981-985` writes to the `.plr`).
+    for i in 0..crate::inv::ARMOR {
+        let kind = if i < armor.len() {
+            armor[i]
+        } else {
+            player.armor_items[i].kind
+        };
+        let prefix = if kind != 0 && player.armor_items[i].kind == kind {
+            player.armor_items[i].prefix
+        } else {
+            0
+        };
+        let favorited = kind != 0 && (equip_share_flags >> i) & 1 != 0;
+        s.push_str(&format!("{kind} {prefix} {} ", u8::from(favorited)));
+    }
+    s.push('\n');
     // The bestiary kill pairs (`NPCKillsTracker.Save`'s `count`, then a
     // `string key` + `int value` per pair, `NPCKillsTracker.cs:60-71` /
     // load `:73-81`) on their own line in `count id value …` order.
@@ -547,12 +633,22 @@ fn write_player_state(
         s.push_str(&format!("{id} {count} "));
     }
     s.push_str("\n");
-    // Version 6: the dye slot kinds on their own line (the vanilla order —
-    // dye directly after armor, `Player.cs:55541-55546`).
-    for kind in dye {
-        s.push_str(&format!("{kind} "));
+    // Version 12 (c1222/a13-214): `Player.dye[0..10]` as the C#
+    // `type prefix favorited` triples (`Player.cs:55541-55546`) on one
+    // 30-token line (v6-v11 wrote the ten kinds only; the vanilla order —
+    // dye directly after armor). The prefix rides the live `Player.dye_items`
+    // snapshot when its kind matches; `favorited` is bit `ARMOR + j` of the
+    // live share word (`saveglue.rs:986-993`).
+    for (j, &kind) in dye.iter().enumerate() {
+        let prefix = if kind != 0 && player.dye_items[j].kind == kind {
+            player.dye_items[j].prefix
+        } else {
+            0
+        };
+        let favorited = kind != 0 && (equip_share_flags >> (crate::inv::ARMOR + j)) & 1 != 0;
+        s.push_str(&format!("{kind} {prefix} {} ", u8::from(favorited)));
     }
-    s.push_str("\n");
+    s.push('\n');
     // Version 10 SUPERSET (the module header's contract, the
     // g88⨉g89⨉g89b⨉g89c⨉g90⨉g55⨉g90b⨉a6 fold): the unlock line FIRST
     // (g89c's fruit-first tokens 1-3 kept, `Player.cs:55505`/`:55508`/
@@ -672,11 +768,14 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // 9 the g89c ambrosia token (`78766306`) on that line; 10 the
         // crystal trio (g90b `e76ee133` / a6 `f23385e5`) as tokens 4/5/6;
         // 11 the f33 biome-torch pair line (`8a000407`) appended AFTER
-        // the loadout block (research/103 §2b).
-        // Versions 3-11 store vanilla `ItemID`s in the format the reader
+        // the loadout block (research/103 §2b); 12 (c1222/a13-214) the
+        // armor/dye lines widened to the C# 20-armor + 10-dye
+        // `type prefix favorited` triples (`Player.cs:55535-55546`), the
+        // post-dye block unchanged from v11.
+        // Versions 3-12 store vanilla `ItemID`s in the format the reader
         // below expects; 1 and 2 stored the ad-hoc tile/wall/weapon/coin
         // ranges and are converted on load.
-        "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" => false,
+        "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" => false,
         "1" | "2" => true,
         _ => return None,
     };
@@ -688,6 +787,15 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     let mut pos = lines.next()?.split_whitespace();
     let x: f32 = pos.next()?.parse().ok()?;
     let y: f32 = pos.next()?.parse().ok()?;
+    // c1225 (a13-221): `f32::from_str` accepts `NaN`/`inf` (and overflows to
+    // `inf`), while the C# binary reader only yields finite floats and a
+    // malformed read throws to the fresh-Player `UnknownError` arm
+    // (`Player.cs:55830-55845`). A non-finite position must fail the load:
+    // `collides_player` would cast NaN to `i32` 0, probe tile (0,0) and
+    // accept `p.x = NaN`.
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
     let hp: i32 = pos.next()?.parse().ok()?;
     // `Player.statMana` (`Player.cs:55949`, clamped to 400 at `:55955-55958`)
     // — the optional FOURTH header token; older files (the v1-v11 3-token
@@ -724,17 +832,53 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         .and_then(|l| l.trim().parse::<u64>().ok())
         .unwrap_or(0);
     // The armor line is version 4+; older files load with every slot empty.
+    // Version 12 (c1222/a13-214): 20 `type prefix favorited` triples
+    // (`Player.cs:55535-55540`), sanitised like `FixLoadedData_Items(armor)`
+    // (`Player.cs:56507`, `Item.cs:41680-41696`). v4-v11 carry the old
+    // 3-kind head/body/legs line: prefix 0, unfavorited.
     let mut armor = [0u16; 3];
-    if matches!(version, "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11") {
-        let mut armor_line = lines.next().unwrap_or("").split_whitespace();
-        for slot in &mut armor {
-            let kind = armor_line.next().and_then(|t| t.parse().ok()).unwrap_or(0);
-            *slot = sanitize_kind(kind);
+    let mut armor_slots = [EquipSlotSave::default(); 20];
+    if matches!(
+        version,
+        "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12"
+    ) {
+        let armor_line = lines.next().unwrap_or("");
+        if version == "12" {
+            let mut toks = armor_line.split_whitespace();
+            for slot in &mut armor_slots {
+                let Some(t) = toks.next() else { break };
+                let Some(p) = toks.next() else { break };
+                let Some(f) = toks.next() else { break };
+                let kind = sanitize_kind(t.parse().unwrap_or(0));
+                if kind != 0 {
+                    *slot = EquipSlotSave {
+                        kind,
+                        prefix: sanitize_prefix(kind, p.parse().unwrap_or(0)),
+                        favorited: f == "1",
+                    };
+                }
+            }
+        } else {
+            let mut armor_line = armor_line.split_whitespace();
+            for slot in &mut armor_slots[..3] {
+                let kind = armor_line.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+                *slot = EquipSlotSave {
+                    kind: sanitize_kind(kind),
+                    prefix: 0,
+                    favorited: false,
+                };
+            }
+        }
+        for i in 0..3 {
+            armor[i] = armor_slots[i].kind;
         }
     }
     // Version 5 adds the bestiary kill pairs.
     let mut kills = Vec::new();
-    if matches!(version, "5" | "6" | "7" | "8" | "9" | "10" | "11") {
+    if matches!(
+        version,
+        "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12"
+    ) {
         let kill_line = lines.next().unwrap_or("");
         let mut parts = kill_line.split_whitespace();
         let count: usize = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -750,12 +894,46 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         }
     }
     // Version 6 adds the dye slot kinds; older files load with every slot
-    // empty.
+    // empty. Version 12 (c1222/a13-214): 10 `type prefix favorited` triples
+    // (`Player.cs:55541-55546`), sanitised like `FixLoadedData_Items(dye)`
+    // (`Player.cs:56508`); v6-v11 carry the old 10-kind line (prefix 0,
+    // unfavorited).
     let mut dye = [0u16; 10];
-    if matches!(version, "6" | "7" | "8" | "9" | "10" | "11") {
+    let mut dye_slots = [EquipSlotSave::default(); 10];
+    if matches!(
+        version,
+        "6" | "7" | "8" | "9" | "10" | "11" | "12"
+    ) {
         let dye_line = lines.next().unwrap_or("");
-        for (slot, kind) in dye.iter_mut().zip(dye_line.split_whitespace()) {
-            *slot = sanitize_kind(kind.parse().unwrap_or(0));
+        if version == "12" {
+            let mut toks = dye_line.split_whitespace();
+            for slot in &mut dye_slots {
+                let Some(t) = toks.next() else { break };
+                let Some(p) = toks.next() else { break };
+                let Some(f) = toks.next() else { break };
+                let kind = sanitize_kind(t.parse().unwrap_or(0));
+                if kind != 0 {
+                    *slot = EquipSlotSave {
+                        kind,
+                        prefix: sanitize_prefix(kind, p.parse().unwrap_or(0)),
+                        favorited: f == "1",
+                    };
+                }
+            }
+        } else {
+            for (slot, kind) in dye_slots[..10]
+                .iter_mut()
+                .zip(dye_line.split_whitespace())
+            {
+                *slot = EquipSlotSave {
+                    kind: sanitize_kind(kind.parse().unwrap_or(0)),
+                    prefix: 0,
+                    favorited: false,
+                };
+            }
+        }
+        for j in 0..10 {
+            dye[j] = dye_slots[j].kind;
         }
     }
     // Version 7/8/9/10 SUPERSET (the module header's contract).
@@ -820,7 +998,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     let mut current_loadout_index = 0usize;
     let mut loadouts = [crate::loadout::EquipmentLoadout::default(); 3];
     let mut equip_share_flags = 0u32;
-    if matches!(version, "7" | "8" | "9" | "10" | "11") {
+    if matches!(version, "7" | "8" | "9" | "10" | "11" | "12") {
         // One stored-set line: ARMOR + DYE + HIDE kinds/flags + the word.
         const SET_TOKENS: usize = crate::inv::ARMOR + crate::inv::DYE + crate::loadout::HIDE + 1;
         // a15-persist01-3 — the current writer appends the 20 armor + 10 dye
@@ -840,7 +1018,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // and hand the mana pair the life slot. Its token 7+ is a reserved
         // future unlock flag (DD2) — skip it.
         let v7_flags = version == "7";
-        if matches!(version, "8" | "9" | "10" | "11") {
+        if matches!(version, "8" | "9" | "10" | "11" | "12") {
             while post.first().is_some_and(|t| t.is_empty()) {
                 post.remove(0);
             }
@@ -911,7 +1089,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // the maxima walk. An all-0/1 pair cannot be a maxima pair (the
         // permanent halves start at 100/20, the v7 torch-only rule), so the
         // only collision is the index/share pair, excluded via `idx_line`.
-        let torch_line = if version == "11" {
+        let torch_line = if version == "11" || version == "12" {
             let is_bool_pair =
                 |t: &[&str]| t.len() == 2 && t.iter().all(|tok| *tok == "0" || *tok == "1");
             let mut candidate = None;
@@ -1034,13 +1212,19 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                         }
                         // `EquipmentLoadout.FixLoadedData`'s
                         // `FixLoadedData_EliminiateDuplicateAccessories`
-                        // (`Player.cs:56524-56542`): a duplicate accessory in
-                        // armor[3..10] turns to air.
-                        for i in 3..crate::inv::ARMOR {
+                        // (`Player.cs:56524-56542`, called at
+                        // `EquipmentLoadout.cs:104`): a duplicate accessory in
+                        // the seven accessory slots armor[3..10] turns to air.
+                        // c1230 (a13-220): the loop ends at 10 — the C# is
+                        // `for (int i = 3; i < 10; i++)` /
+                        // `for (int j = i + 1; j < 10; j++)`
+                        // (`Player.cs:56526`, `:56533`), so the social rows
+                        // armor[10..20] are NOT deduplicated.
+                        for i in 3..10 {
                             if l.armor[i].kind == 0 {
                                 continue;
                             }
-                            for j in i + 1..crate::inv::ARMOR {
+                            for j in i + 1..10 {
                                 if l.armor[j].kind == l.armor[i].kind {
                                     l.armor[j] = crate::item::EMPTY_SLOT;
                                 }
@@ -1092,7 +1276,9 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         inventory,
         coins,
         armor,
+        armor_slots,
         dye,
+        dye_slots,
         kills,
         extra_accessory,
         unlocked_super_cart,
@@ -1200,8 +1386,8 @@ mod tests {
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         assert!(
-            text.starts_with("TRPLAYER 11\n"),
-            "the merged writer emits the v11 superset"
+            text.starts_with("TRPLAYER 12\n"),
+            "the merged writer emits the v12 superset"
         );
         assert!(
             text.lines().any(|l| l == "dh 1 1"),
@@ -1899,7 +2085,7 @@ mod tests {
         let path = dir.join("tr-persist-v11-superset.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 1 << 5).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 11\n"), "the superset writer emits v11");
+        assert!(text.starts_with("TRPLAYER 12\n"), "the superset writer emits v12");
         let post_dye: Vec<&str> = text.lines().skip(7).collect();
         assert_eq!(
             post_dye.len(),
@@ -2702,7 +2888,7 @@ mod tests {
         let path = dir.join("tr-persist-magic.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 11\n"), "the magic rides line 1");
+        assert!(text.starts_with("TRPLAYER 12\n"), "the magic rides line 1");
         // A magic line naming an unsupported version fails the load.
         std::fs::write(player_path(&path), "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
         assert!(load(&path).is_none(), "an unknown version is rejected");
@@ -2804,6 +2990,210 @@ mod tests {
         assert!(!s.ate_artisan_bread);
         assert!(!s.unlocked_biome_torches);
         assert!(!s.using_biome_torches);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1222 (a13-214): the C# `Player.Serialize` writes `type, prefix,
+    /// favorited` for all 20 armor rows then all 10 dye rows
+    /// (`Player.cs:55535-55546`); version 12 writes the same triples on the
+    /// armor/dye sidecar lines, with the live snapshot's prefixes and the
+    /// share word's favorited bits.
+    #[test]
+    fn c1222_armor_and_dye_lines_persist_type_prefix_favorited() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        let acc = (1u16..5000)
+            .find(|&k| {
+                crate::prefix::rollable_prefixes(k) == Some(crate::prefix::PREFIXES_FOR_ACCESSORIES)
+            })
+            .expect("a prefixable accessory kind");
+        let prefix = crate::prefix::PREFIXES_FOR_ACCESSORIES[3];
+        // The live items (`world_sim/player.rs` copies `App.equip.armor` /
+        // `dye` into these snapshots each tick): slot 3 is a reforged
+        // accessory, slot 11 a social-row copy of the same kind.
+        p.armor_items[3] = crate::item::ItemSlot {
+            kind: acc,
+            name: crate::registry::name(acc),
+            count: 1,
+            prefix,
+        };
+        p.armor_items[11] = p.armor_items[3];
+        p.dye_items[0] = crate::item::ItemSlot {
+            kind: 1007,
+            name: crate::registry::name(1007),
+            count: 1,
+            prefix: 0,
+        };
+        let dir = crate::test_world_helpers::test_scratch("persist-c1222-slots");
+        let path = dir.join("tr-persist-c1222-slots.trwld");
+        let mut dye = [0u16; 10];
+        dye[0] = 1007;
+        // The live share word (`Item.favorited`): armor slot 0, armor slot 3,
+        // dye slot 0 (bit ARMOR + 0).
+        let share = (1u32 << 0) | (1u32 << 3) | (1u32 << crate::inv::ARMOR);
+        save(&path, &p, [(0, 0); 50], 0, [89, 80, 76], &dye, &[], share).unwrap();
+        let text = std::fs::read_to_string(player_path(&path)).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "TRPLAYER 12", "the v12 header");
+        assert_eq!(
+            lines[4].split_whitespace().count(),
+            crate::inv::ARMOR * 3,
+            "20 armor `type prefix favorited` triples"
+        );
+        assert_eq!(
+            lines[6].split_whitespace().count(),
+            crate::inv::DYE * 3,
+            "10 dye `type prefix favorited` triples"
+        );
+        let s = load(&path).expect("v12 sidecar");
+        assert_eq!(s.armor, [89, 80, 76], "the legacy 3-kind mirror stays");
+        assert_eq!(
+            s.armor_slots[0],
+            EquipSlotSave { kind: 89, prefix: 0, favorited: true }
+        );
+        assert_eq!(
+            s.armor_slots[3],
+            EquipSlotSave { kind: acc, prefix, favorited: true },
+            "the accessory kind, prefix and favorited round-trip"
+        );
+        assert_eq!(
+            s.armor_slots[11],
+            EquipSlotSave { kind: acc, prefix, favorited: false },
+            "the social row keeps its kind and prefix"
+        );
+        assert_eq!(
+            s.dye_slots[0],
+            EquipSlotSave { kind: 1007, prefix: 0, favorited: true }
+        );
+        assert_eq!(s.dye_slots[5], EquipSlotSave::default(), "an empty dye row");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1222 (a13-214) back-read: a v11 kind-only armor line (`3` tokens)
+    /// and dye line (`10` tokens) load with prefix 0 and unfavorited into the
+    /// v12 rows, and the legacy `armor`/`dye` mirrors keep their kinds.
+    #[test]
+    fn c1222_v11_kind_only_armor_and_dye_lines_back_read_with_zero_prefix() {
+        let dir = crate::test_world_helpers::test_scratch("persist-c1222-v11");
+        let path = dir.join("tr-persist-c1222-v11.trwld");
+        let mut line = String::from("11\n1.0 2.0 100\n");
+        for _ in 0..50 {
+            line.push_str("0 0 ");
+        }
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n1007 0 0 0 0 0 0 0 0 0 \n");
+        line.push_str("0 0 0 0 0 0\n100 100\n20 20\n0\n0 0\n");
+        for _ in 0..3 {
+            for _ in 0..41 {
+                line.push_str("0 ");
+            }
+            line.push('\n');
+        }
+        line.push_str("dh 0 0\n0 0\n");
+        std::fs::write(player_path(&path), line).unwrap();
+        let s = load(&path).expect("the v11 kind-only sidecar loads");
+        assert_eq!(s.armor, [89, 80, 76]);
+        assert_eq!(s.dye[0], 1007);
+        assert_eq!(
+            s.armor_slots[0],
+            EquipSlotSave { kind: 89, prefix: 0, favorited: false }
+        );
+        assert_eq!(
+            s.armor_slots[2],
+            EquipSlotSave { kind: 76, prefix: 0, favorited: false }
+        );
+        assert_eq!(
+            s.armor_slots[3],
+            EquipSlotSave::default(),
+            "v11 carried no accessory rows"
+        );
+        assert_eq!(
+            s.dye_slots[0],
+            EquipSlotSave { kind: 1007, prefix: 0, favorited: false }
+        );
+        assert_eq!(s.dye_slots[1], EquipSlotSave::default());
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1223 (a13-213): the newer-version guard reads only line 1 (bounded)
+    /// and fails CLOSED on a read / UTF-8 / unrecognised-header error — the
+    /// C# reads a fixed int release and returns `LaterVersion` without
+    /// truncating (`Player.cs:55803-55818`).
+    #[test]
+    fn c1223_the_newer_version_guard_is_bounded_and_fails_closed() {
+        let world = World::new("t".into(), 32, 32);
+        let p = Player::spawn(&world);
+        let dir = crate::test_world_helpers::test_scratch("persist-c1223-guard");
+        let path = dir.join("tr-persist-c1223-guard.trwld");
+        let side = player_path(&path);
+        // A valid newer header followed by a payload far larger than the
+        // header cap: the guard still refuses from line 1 alone.
+        let mut huge = String::from("TRPLAYER 99\n");
+        huge.push_str(&"x".repeat(1 << 20));
+        std::fs::write(&side, &huge).unwrap();
+        assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), huge);
+        // A non-UTF-8 header fails closed (the file survives).
+        let bad = b"TRPLAYER \xff\xfe\n".to_vec();
+        std::fs::write(&side, &bad).unwrap();
+        assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
+        assert_eq!(std::fs::read(&side).unwrap(), bad);
+        // A header without the magic/version fails closed too.
+        std::fs::write(&side, b"not a sidecar\n").unwrap();
+        assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
+        assert_eq!(std::fs::read_to_string(&side).unwrap(), "not a sidecar\n");
+        // An older (v11) header is still overwritten by the v12 writer.
+        std::fs::write(&side, "TRPLAYER 11\nstale\n").unwrap();
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        assert!(
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
+            "an older sidecar is replaced by v12"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1225 (a13-221): `f32::from_str` accepts `NaN`/`inf`; the C# read
+    /// throws on malformed data to a fresh Player (`Player.cs:55830-55845`),
+    /// so a non-finite position fails the whole load instead of passing
+    /// `collides_player` (a NaN cast to i32 is 0 and probes tile (0,0)).
+    #[test]
+    fn c1225_a_non_finite_position_fails_the_load() {
+        let dir = crate::test_world_helpers::test_scratch("persist-c1225-nan");
+        let path = dir.join("tr-persist-c1225-nan.trwld");
+        for pos in ["NaN 2.0 100", "1.0 inf 100", "-inf 2.0 100", "1e40 2.0 100"] {
+            std::fs::write(player_path(&path), format!("TRPLAYER 12\n{pos}\n")).unwrap();
+            assert!(
+                load(&path).is_none(),
+                "a non-finite position is rejected: {pos}"
+            );
+        }
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1230 (a13-220): `FixLoadedData_EliminiateDuplicateAccessories` only
+    /// walks the seven accessory slots armor[3..10] (`for (int i = 3; i < 10;
+    /// i++)` / `for (int j = i + 1; j < 10; j++)`, `Player.cs:56526`/`:56533`,
+    /// `EquipmentLoadout.cs:104`) — a social-row (armor[10..20]) copy of an
+    /// accessory stays.
+    #[test]
+    fn c1230_loadout_dedup_stops_at_the_accessory_slots() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        p.loadouts[0].armor[3] = loadout_item(90);
+        p.loadouts[0].armor[5] = loadout_item(90);
+        p.loadouts[0].armor[11] = loadout_item(90);
+        let dir = crate::test_world_helpers::test_scratch("persist-c1230-dedup");
+        let path = dir.join("tr-persist-c1230-dedup.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        let s = load(&path).expect("v12 sidecar");
+        assert_eq!(s.loadouts[0].armor[3].kind, 90, "the first accessory stays");
+        assert_eq!(
+            s.loadouts[0].armor[5].kind, 0,
+            "the duplicate accessory is aired"
+        );
+        assert_eq!(
+            s.loadouts[0].armor[11].kind, 90,
+            "the social-row copy is NOT deduplicated"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
