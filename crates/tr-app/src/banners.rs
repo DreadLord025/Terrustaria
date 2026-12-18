@@ -70,11 +70,32 @@ impl BannerSystem {
         plr: i32,
         player_name: &str,
     ) -> Option<String> {
+        self.add_npc_kill_by_updates(npc_type, plr, player_name, &mut Vec::new())
+    }
+
+    /// [`add_npc_kill_by`] plus the `Main.netMode == 2` count broadcasts
+    /// (`BannerSystem.cs:265-268` `AddClaimableBanner` → `WriteClaimCountUpdate`,
+    /// `:274-277` `AddKill` → `WriteKillCountUpdate`). `updates` receives the
+    /// `BannerMessage::KillCount` / `BannerMessage::ClaimCount` messages in
+    /// C# call order (kill first, then the milestone's claim count); the host
+    /// caller fans them out with [`broadcast_count_updates`]. The plain
+    /// [`add_npc_kill_by`] wrapper passes a throwaway buffer.
+    pub fn add_npc_kill_by_updates(
+        &mut self,
+        npc_type: i32,
+        plr: i32,
+        player_name: &str,
+        updates: &mut Vec<crate::app::netmodules::BannerMessage>,
+    ) -> Option<String> {
         let banner = bestiary::npc_to_banner(npc_type);
         if banner <= 0 {
             return None;
         }
         self.add_kill(banner);
+        updates.push(crate::app::netmodules::BannerMessage::KillCount {
+            banner: banner as i16,
+            count: self.kills(banner),
+        });
         let needed = bestiary::kills_to_banner_item(bestiary::banner_to_item(banner));
         let count = self.kills(banner);
         if count % needed != 0 {
@@ -84,6 +105,10 @@ impl BannerSystem {
         // announcement fires regardless (the C# announces even at the cap).
         if self.claimable(banner) < COMMON_MAX_STACK {
             self.add_claimable_banner(banner);
+            updates.push(crate::app::netmodules::BannerMessage::ClaimCount {
+                banner: banner as i16,
+                count: self.claimable(banner),
+            });
         }
         let net = bestiary::banner_to_npc(banner);
         // `Lang.GetNPCName(netID)` (`Lang.cs:180-191`) — the localized row;
@@ -108,11 +133,10 @@ impl BannerSystem {
         Some(text)
     }
 
-    /// `AddKill` (`BannerSystem.cs:271-278`): `killCount[banner]++`. The
-    /// `netMode == 2` `WriteKillCountUpdate` broadcast is not wired at this
-    /// call site (the death pass has no server handle); the join `FullState`
-    /// and the client `KillCount` arm do carry the tally across a net session
-    /// (R-L7-5).
+    /// `AddKill` (`BannerSystem.cs:271-278`): `killCount[banner]++`; the
+    /// `netMode == 2` `WriteKillCountUpdate` broadcast is recorded by
+    /// [`Self::add_npc_kill_by_updates`] and fanned out by the host caller
+    /// through [`broadcast_count_updates`].
     fn add_kill(&mut self, banner: i32) {
         *self.kills.entry(banner).or_insert(0) += 1;
     }
@@ -120,7 +144,9 @@ impl BannerSystem {
     /// `AddClaimableBanner` (`BannerSystem.cs:260-269`):
     /// `newBanner[banner] |= claimableBanners[banner] == 0` (the FIRST
     /// claimable arms the new-banner shine), `AnyNewClaimableBanners |=
-    /// newBanner[banner]`, then `claimableBanners[banner]++`.
+    /// newBanner[banner]`, then `claimableBanners[banner]++`; the
+    /// `netMode == 2` `WriteClaimCountUpdate` is recorded by
+    /// [`Self::add_npc_kill_by_updates`].
     fn add_claimable_banner(&mut self, banner: i32) {
         let first = self.claimable(banner) == 0;
         let new = self.new_banner.entry(banner).or_insert(false);
@@ -274,6 +300,24 @@ impl BannerSystem {
         if old == 0 && count == 1 {
             self.set_new_banner(banner);
         }
+    }
+}
+
+/// `NetManager.Instance.Broadcast(NetBannersModule.WriteKillCountUpdate /
+/// WriteClaimCountUpdate)` (`BannerSystem.cs:265-268`, `:274-277`): fan the
+/// recorded count updates out to every client through the host server as
+/// module-11 `S2c::NetModule` envelopes. The caller gates on
+/// `NetRole::Host` (the C# `Main.netMode == 2`).
+#[allow(dead_code)] // host call site (`world_sim/npcs.rs`) is the F101 follow-up
+pub(crate) fn broadcast_count_updates(
+    server: &crate::net::Server,
+    updates: &[crate::app::netmodules::BannerMessage],
+) {
+    for msg in updates {
+        server.broadcast(&crate::net::S2c::NetModule {
+            module: crate::app::netmodules::module_id::BANNERS,
+            body: msg.encode(),
+        });
     }
 }
 
@@ -559,9 +603,10 @@ pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16)
 /// `FakeCursorItem` (the rare over-request state; `BannerClaimingUI` passes
 /// the claimable stack, so `refused == 0` on the normal path). The granted
 /// units fill the mouse item first (`Main.mouseItem.TryAddStack`, only while
-/// the inventory is open and the player is alive), the overflow drops at the
-/// player centre (`Player.QuickSpawnItem(GetItemSource_InventoryOverflow(),
-/// ...)`). Returns the granted count (the caller's sound/UX hook).
+/// the inventory is open and the player is alive), then `QuickSpawnItem`'s
+/// `GetItem` walk fills the pack, and only the leftover drops at the player
+/// centre (`Player.QuickSpawnItem(GetItemSource_InventoryOverflow(), ...)`).
+/// Returns the granted count (the caller's sound/UX hook).
 ///
 /// RNG: the overflow drop's velocity/prefix draws ride the `UpdatePlayers`
 /// stream (the claim is a player-inventory action, the `Player.ItemCheck`
@@ -571,6 +616,23 @@ pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16)
 pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 {
     let (granted, _refused) = app.banners.handle_banner_claim_request(banner, amount);
     let item = bestiary::banner_to_item(banner);
+    // `HandleBannerClaimRequest`'s host broadcast (`BannerSystem.cs:306-309`):
+    // the decremented claimable count fans out when `Main.netMode == 2`, i.e.
+    // the host's own loopback claim (a remote client's request is broadcast
+    // by the module-11 host arm in `app/netmodules.rs`).
+    if granted > 0 {
+        let count = app.banners.claimable(banner);
+        if let crate::app::NetRole::Host(server) = &app.net {
+            server.broadcast(&crate::net::S2c::NetModule {
+                module: crate::app::netmodules::module_id::BANNERS,
+                body: crate::app::netmodules::BannerMessage::ClaimCount {
+                    banner: banner as i16,
+                    count,
+                }
+                .encode(),
+            });
+        }
+    }
     // `HandleBannerClaimResponse(banner, granted, true)`: remove the granted
     // units from the fake cursor, then deliver them.
     if granted > 0 {
@@ -607,16 +669,25 @@ pub fn handle_banner_claim_response(
 
 /// `HandleBannerClaimResponse`'s granted delivery (`BannerSystem.cs:330-338`):
 /// `(!Main.playerInventory || localPlayer.dead || !mouseItem.TryAddStack(...))
-/// && amountLeftToAdd > 0` → `QuickSpawnItem` the remainder. The port fills
-/// the mouse item only while the inventory is open and the player is alive;
-/// the overflow (or the whole grant when the cursor cannot take it) drops at
-/// the player centre through the `Item.NewItem` scatter.
+/// && amountLeftToAdd > 0` → `QuickSpawnItem(GetItemSource_InventoryOverflow(),
+/// num, amountLeftToAdd)`. The port fills the mouse item only while the
+/// inventory is open and the player is alive; the remainder then rides
+/// `QuickSpawnItem` → `GetOrDropItem` → `GetItem` (`Player.cs:7157-7186`,
+/// `:39719-39789`) — occupied stacks merge (0..50), the `useStyle != 0`
+/// empty hotbar arm (0..10), then the empty reverse scan (49..0) — and ONLY
+/// the leftover `Item` goes to `Item.RequestNewItem` at the player centre.
 fn deliver_claimed_banner(app: &mut crate::app::App, item: u16, amount: u16) {
     let mut left = amount as u32;
     let cursor_can_take = app.inventory_open
         && app.player.as_ref().is_some_and(|p| !p.dead);
     if cursor_can_take {
         app.mouse_item.try_add_stack(item, &mut left);
+    }
+    if left > 0 {
+        // `QuickSpawnItem` → `GetOrDropItem` → `GetItem`: the overflow first
+        // fills the player's inventory (`App::fill_pickup` is the port's
+        // favorite-aware `GetItem` grid/coin/ammo walk, banner useStyle 1).
+        left = app.fill_pickup(item, 0, left);
     }
     if left > 0 {
         if let Some(p) = app.player.as_ref() {
@@ -886,8 +957,9 @@ mod tests {
     /// makes the banner claimable, `request_banner_claim` arms the fake
     /// cursor and delivers the granted units to the mouse item (the
     /// inventory is open, the player alive), the pool decrements and the
-    /// fake cursor clears. The overflow path (closed inventory) drops at
-    /// the player centre instead.
+    /// fake cursor clears. The closed-inventory path rides `QuickSpawnItem`
+    /// → `GetItem`: the banner fills the hotbar first, and only a full
+    /// inventory drops it at the player centre.
     #[test]
     fn w4_e24_the_claim_loopback_delivers_to_the_cursor() {
         let _g = lang_guard();
@@ -912,8 +984,43 @@ mod tests {
         assert!(app.items.is_empty(), "no overflow drop — the cursor took it");
     }
 
+    /// `AddKill`/`AddClaimableBanner`'s broadcasts (`BannerSystem.cs:265-268`,
+    /// `:274-277`): every kill records a `KillCount` update; the milestone
+    /// records the `ClaimCount` right after it, in C# call order.
     #[test]
-    fn w4_e24_the_claim_overflow_drops_at_the_player_centre() {
+    fn add_npc_kill_by_updates_records_the_kill_and_claim_count_broadcasts() {
+        let _g = lang_guard();
+        let mut sys = BannerSystem::default();
+        let mut updates = Vec::new();
+        for i in 1..=49 {
+            updates.clear();
+            assert!(sys.add_npc_kill_by_updates(1, 0, "Belsin", &mut updates).is_none());
+            assert_eq!(updates.len(), 1, "kill {i}: only the kill count");
+            assert_eq!(
+                updates[0],
+                crate::app::netmodules::BannerMessage::KillCount {
+                    banner: 69,
+                    count: i,
+                }
+            );
+        }
+        updates.clear();
+        assert!(sys.add_npc_kill_by_updates(1, 0, "Belsin", &mut updates).is_some());
+        assert_eq!(sys.kills(69), 50);
+        let last = crate::app::netmodules::BannerMessage::KillCount {
+            banner: 69,
+            count: 50,
+        };
+        let claim = crate::app::netmodules::BannerMessage::ClaimCount {
+            banner: 69,
+            count: 1,
+        };
+        // Kill first (`AddKill`), then the milestone's claim update.
+        assert_eq!(updates, vec![last, claim]);
+    }
+
+    #[test]
+    fn w4_e24_the_claim_overflow_fills_the_inventory_then_drops_the_rest() {
         let _g = lang_guard();
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.world = crate::test_world_helpers::ground();
@@ -921,16 +1028,29 @@ mod tests {
         player.x = 100.0 * tr_core::TILE_PX;
         player.y = 110.0 * tr_core::TILE_PX;
         app.player = Some(player);
-        // The inventory is CLOSED: the cursor cannot take the grant, so the
-        // whole amount drops at the player centre (`QuickSpawnItem`).
+        // The inventory is CLOSED: the cursor cannot take the grant.
         app.inventory_open = false;
         for _ in 0..50 {
             app.banners.add_npc_kill_by(1, 0, "Belsin");
         }
+        // `QuickSpawnItem` → `GetItem` (`Player.cs:7157-7186`, `:39754-39762`):
+        // the banner's `useStyle` is 1, so the empty hotbar arm takes it
+        // BEFORE any world drop.
         let granted = claim_banner(&mut app, 69, 1);
         assert_eq!(granted, 1);
         assert_eq!(app.banners.claimable(69), 0);
         assert_eq!(app.mouse_item.count, 0, "the closed inventory takes nothing");
+        assert_eq!((app.inventory[0].kind, app.inventory[0].count), (1683, 1));
+        assert!(app.items.is_empty(), "nothing overflowed — the hotbar took it");
+        // A FULL inventory: `GetItem` returns the whole remainder, so
+        // `GetOrDropItem`'s `Item.RequestNewItem` drops it at the centre.
+        for s in app.inventory.iter_mut() {
+            // Full Dirt stacks: no merge, no empty slot.
+            *s = crate::item::ItemSlot { kind: 2, name: "", count: 9999, prefix: 0 };
+        }
+        app.banners.load_claimable_pairs([(69, 1)]);
+        let granted = claim_banner(&mut app, 69, 1);
+        assert_eq!(granted, 1);
         let drop = app
             .items
             .iter()

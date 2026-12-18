@@ -852,17 +852,25 @@ pub fn grant_set_ammo_flags(p: &mut Player, armor: &[ItemSlot; ARMOR]) {
     }
 }
 
-/// `Player.ItemCheck_PayMana_ShouldSkipManaUse` (`Player.cs:53350-53359`):
+/// `Player.ItemCheck_PayMana_ShouldSkipManaUse` (`Player.cs:53350-53369`):
 /// the Medusa Head (3269) returns `true` unconditionally (`:53352-53355`);
 /// the Meteor set makes the Space Gun (127), the Gray/Orange Zapinators
 /// (4347/4348) and the Laser Rifle (514) cost no mana (`:53356-53359`). The
-/// same ids skip the mana-regen delay (`ItemCheck_ApplyManaRegenDelay`,
-/// `:50587-50593`) — the port folds both into the pay path's skip (no pay, no
-/// delay). The turret/minion-targeting alt-fire arms (`:53360-53367`) have no
-/// port seam yet and stay out.
+/// turret/minion-targeting alt-fire arms (`:53360-53367`) have no port seam
+/// yet and stay out. The mana-REGEN delay skip is narrower:
+/// [`space_gun_skips_mana_regen_delay`] (`ItemCheck_ApplyManaRegenDelay`,
+/// `:51290-51296` is spaceGun-only — 3269 still pays the delay).
 pub fn space_gun_skips_mana(space_gun: bool, item_kind: u16) -> bool {
     // `:53352-53355` — the 3269 arm precedes the spaceGun test.
-    item_kind == 3269 || (space_gun && matches!(item_kind, 127 | 4347 | 4348 | 514))
+    item_kind == 3269 || space_gun_skips_mana_regen_delay(space_gun, item_kind)
+}
+
+/// `Player.ItemCheck_ApplyManaRegenDelay` (`Player.cs:51290-51296`):
+/// `if (!spaceGun || (type != 127 && type != 4347 && type != 4348 && type !=
+/// 514)) ApplyManaRegenerationDelay();` — only the four Meteor-set weapons
+/// skip the regen delay; the Medusa Head (3269) has no arm here.
+pub fn space_gun_skips_mana_regen_delay(space_gun: bool, item_kind: u16) -> bool {
+    space_gun && matches!(item_kind, 127 | 4347 | 4348 | 514)
 }
 
 // ---------------------------------------------------------------------------
@@ -1088,18 +1096,27 @@ mod tests {
         assert!(!p.space_gun, "ResetEffects clears spaceGun (`:18364`)");
     }
 
-    /// `Player.cs:53350-53359` — the 3269 arm plus the four exempt weapons.
+    /// `Player.cs:53350-53369` — the 3269 arm plus the four exempt weapons;
+    /// `Player.cs:51290-51296` — the regen-delay skip is spaceGun-only (the
+    /// Medusa Head skips the PAY, never the delay).
     #[test]
     fn the_space_gun_skip_covers_the_four_laser_weapons() {
-        // The Medusa Head skips mana unconditionally (`:53352-53355`).
+        // The Medusa Head skips the mana PAY unconditionally (`:53352-53355`).
         assert!(space_gun_skips_mana(false, 3269));
         assert!(space_gun_skips_mana(true, 3269));
+        // 3269 never skips the regen delay (`:51290-51296`).
+        assert!(!space_gun_skips_mana_regen_delay(false, 3269));
+        assert!(!space_gun_skips_mana_regen_delay(true, 3269));
         for kind in [127u16, 4347, 4348, 514] {
             assert!(space_gun_skips_mana(true, kind), "kind {kind}");
             assert!(!space_gun_skips_mana(false, kind));
+            assert!(space_gun_skips_mana_regen_delay(true, kind), "kind {kind}");
+            assert!(!space_gun_skips_mana_regen_delay(false, kind));
         }
         assert!(!space_gun_skips_mana(true, 123));
         assert!(!space_gun_skips_mana(true, 0));
+        assert!(!space_gun_skips_mana_regen_delay(true, 123));
+        assert!(!space_gun_skips_mana_regen_delay(true, 0));
     }
 
     /// `:444` + `:281-289` — Molten: fireWalk + the gated fire immunity;
