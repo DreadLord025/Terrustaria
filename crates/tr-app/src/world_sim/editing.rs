@@ -2015,23 +2015,11 @@ fn try_pounding_tile_tick(
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
             if lift {
-                // The flatten player-push (`WorldGen.cs:80787-80795` /
-                // `:80826-80834`): every living player whose box intersects
-                // the cell rides to its top, the drop booked in `gfxOffY`.
-                // The port has one player.
-                let rect_x = tx as f32 * TILE_PX;
-                let rect_y = ty as f32 * TILE_PX;
-                if let Some(p) = app.player.as_mut() {
-                    if !p.dead
-                        && p.x + crate::player::WIDTH > rect_x
-                        && p.x < rect_x + TILE_PX
-                        && p.y + p.height > rect_y
-                        && p.y < rect_y + TILE_PX
-                    {
-                        p.gfx_off_y += p.y + p.height - rect_y;
-                        p.y = rect_y - p.height;
-                    }
-                }
+                // The flatten player-push (`WorldGen.cs:82335-82344`; the
+                // slope arm's twin `:82296-82304`): every living player
+                // whose box intersects the cell rides to its top, the drop
+                // booked in `gfxOffY`. The port has one player.
+                lift_player_from_flattened_cell(app, tx, ty);
             }
             app.queue_map_ring(tx, ty);
             app.world_key = None;
@@ -2500,6 +2488,26 @@ fn sync_mine_crack_state(app: &mut App, tx: i32, ty: i32) {
         .map_or(0, |id| app.hit_tile.data[id].damage);
     app.mine_hardness = 1.0;
     app.mine_timer = (damage.clamp(0, 100) as f32) / 100.0;
+}
+
+/// Test observation seam for the ammo-shot wire (c2732): the Nanite Bullet
+/// 285 has no `proj_data` row yet (M4-PROJ), so the launch declines its spawn
+/// and a test cannot read the computed `Projectile.damage` off the pool. The
+/// wire records the fused damage it hands to the launch here (thread-local, so
+/// parallel test threads never cross-talk; compiled out of non-test builds).
+#[cfg(test)]
+std::thread_local! {
+    static AMMO_SHOT_DAMAGE: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MIN) };
+}
+
+#[cfg(test)]
+fn record_ammo_shot_damage(damage: i32) {
+    AMMO_SHOT_DAMAGE.with(|v| v.set(damage));
+}
+
+#[cfg(test)]
+fn last_ammo_shot_damage() -> i32 {
+    AMMO_SHOT_DAMAGE.with(|v| v.get())
 }
 
 pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
@@ -8737,6 +8745,8 @@ fn item_use_arms(
             } else {
                 0
             };
+            #[cfg(test)]
+            record_ammo_shot_damage(damage as i32);
             Some((damage, speed, knock_back, revolver_bonus))
         } else {
             None
@@ -13871,10 +13881,21 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
         let num5 = kind_of(right);
         let tree = kind_of(app.world.tile(tx - 1, ty - 1));
         let tree2 = kind_of(app.world.tile(tx + 1, ty - 1));
-        // `:41156`/`:41178-41181` — `tree3` is initialised from
-        // `(x-1, y-1)` (the same cell as `tree`), while its `nactive()` fold
-        // reads `(x-1, y+1)`; the port reads the type from the former.
-        let tree3 = kind_of(app.world.tile(tx - 1, ty - 1));
+        // `Player.cs:41555`/`:41577-41580` — `tree3` takes its TYPE raw
+        // from `(x-1, y-1)` (the same cell as `tree`) and is then folded
+        // to -1 when `(x-1, y+1)` is not `nactive()`. The gate reads the
+        // BELOW-left cell, not the type cell (c2719).
+        let tree3 = if app
+            .world
+            .tile(tx - 1, ty + 1)
+            .is_some_and(|n| tr_core::tileobject::nactive(n))
+        {
+            app.world
+                .tile(tx - 1, ty - 1)
+                .map_or(-1, |n| n.kind as i32)
+        } else {
+            -1
+        };
         let tree4 = kind_of(app.world.tile(tx + 1, ty + 1));
         // `:41186-41188` — below: `tileSolid[num3] && (!tileNoAttach[num3]
         // || Platforms[num3])`.
@@ -14994,8 +15015,30 @@ fn unslope_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
     }
 }
 
+/// The flatten player-push shared by `WorldGen.SlopeTile`
+/// (`WorldGen.cs:82296-82305`) and `WorldGen.PoundTile` (`:82335-82344`):
+/// every living player whose box intersects the cell's 16x16 rectangle rides
+/// to the cell top (`position.Y = rectangle.Y - height`), the drop booked in
+/// `gfxOffY`. The port has one player.
+fn lift_player_from_flattened_cell(app: &mut App, x: i32, y: i32) {
+    let rect_x = x as f32 * TILE_PX;
+    let rect_y = y as f32 * TILE_PX;
+    if let Some(p) = app.player.as_mut() {
+        if !p.dead
+            && p.x + crate::player::WIDTH > rect_x
+            && p.x < rect_x + TILE_PX
+            && p.y + p.height > rect_y
+            && p.y < rect_y + TILE_PX
+        {
+            p.gfx_off_y += p.y + p.height - rect_y;
+            p.y = rect_y - p.height;
+        }
+    }
+}
+
 /// One `WorldGen.SlopeTile` call from the placement tail (sound + frame wake,
-/// no dust for the `noEffects` arm - the port has no placement-tail dust).
+/// no dust for the `noEffects` arm - the port has no placement-tail dust),
+/// including the `slope == 0` flatten player-push (`WorldGen.cs:82294-82305`).
 fn slope_quiet(app: &mut App, x: i32, y: i32, slope: u8) -> bool {
     let chests = &app.world_chests;
     let holds = |cx: i32, cy: i32| {
@@ -15019,6 +15062,14 @@ fn slope_quiet(app: &mut App, x: i32, y: i32, slope: u8) -> bool {
             y as f32 * TILE_PX,
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
+        // `WorldGen.cs:82293-82305`: after the reframe, a write whose
+        // resulting slope is 0 pushes every live player out of the 16x16
+        // cell upward, booking the drop in `gfxOffY` (c2722 — the
+        // placement-tail `SlopeTile` call omitted this).
+        let final_slope = app.world.tile(x, y).map_or(slope, |t| t.slope());
+        if final_slope == 0 {
+            lift_player_from_flattened_cell(app, x, y);
+        }
         let k = app.world.tile(x, y).map_or(0, |t| t.kind);
         app.request_edit(x, y, 1, k);
         app.world_key = None;
@@ -20016,6 +20067,18 @@ mod tests {
         // `Item.shoot` (the Wooden Arrow's 1), the damage = the weapon's
         // + the ammo's through the class multiplier, the speed = the
         // weapon's + the ammo's `shootSpeed`.
+        // The crank: the held Cobalt Repeater (435) fires again when the swing
+        // ends. `ApplyItemAnimation` (`Player.cs:4451-4484`) gives
+        // `useAnimation` 23 (prefixed instance) + the autoReuse style-5
+        // `num` bump = 24 ticks; `ItemCheck_AutoReuseLogic`
+        // (`:53540-53562`) forces `releaseUseItem` every tick and zeroes the
+        // animation at 1, so the held autoReuse weapon restarts the swing and
+        // the second arrow fires at tick 24 in C#. The port's `attack_cd`
+        // start lock is `swing_max` ticks and the rig decays it per tick like
+        // `hold_cd` (the real loop's `attackCD--`, `:24888-24891`): the
+        // second arrow then lands one frame later (tick 25), still two arrows
+        // in the 41-tick hold. The old raw `update_editing` loop never
+        // decayed `attack_cd` and pinned one arrow in 41 ticks.
         let mut app = shooter_app();
         app.equip.ammo[0] = crate::item::ItemSlot {
             kind: 40,
@@ -20028,24 +20091,23 @@ mod tests {
         // aim direction +x.
         app.mouse_pos = Vec2::new(sw * 0.5 + 80.0, sh * 0.5);
         let screen = Vec2::new(sw, sh);
-        // The swing start + the fire tick.
-        update_editing(&mut app, 1.0 / 60.0, screen);
-        for _ in 0..40 {
-            update_editing(&mut app, 1.0 / 60.0, screen);
-        }
+        let mut log = Vec::new();
+        // 41 held frames: the press tick plus 40 more — ticks the second fire.
+        hold_cd(&mut app, screen, 41, &mut log);
+        assert_eq!(log.len(), 2, "the held autoReuse repeater fires twice in 41 ticks");
         let fired: Vec<_> = app
             .projectiles
             .slots()
             .iter()
             .filter(|p| p.active)
             .collect();
-        assert_eq!(fired.len(), 1, "one arrow");
-        assert_eq!(
-            fired[0].kind, 1,
+        assert_eq!(fired.len(), 2, "two arrows");
+        assert!(
+            fired.iter().all(|p| p.kind == 1),
             "the ammo's Item.shoot — the WoodenArrowFriendly"
         );
-        assert!(fired[0].vel.x > 0.0, "flies at the cursor");
-        assert_eq!(app.equip.ammo[0].count, 6, "the arrow drained");
+        assert!(fired.iter().all(|p| p.vel.x > 0.0), "flies at the cursor");
+        assert_eq!(app.equip.ammo[0].count, 5, "two arrows drained");
     }
 
     // ---- S1-P-i42: the light-item throw / flare-gun wire -------------------
@@ -20122,13 +20184,25 @@ mod tests {
     }
 
     #[test]
-    fn the_flare_gun_without_ammo_plays_a_dry_swing() {
-        // `canShoot = false` (`Player.cs:53462-53466`): no flare ammo — the
-        // use plays out but nothing spawns.
+    fn the_flare_gun_without_ammo_refuses_the_use() {
+        // `ItemCheck_CheckCanUse_Inner` (`Player.cs:52977-52980`):
+        // `if (flag) flag = HasAmmo(sItem, flag);` — with no matching ammo
+        // stack (`HasAmmo`, `:54095-54110`, scans the 58 inventory slots for
+        // `ammo == useAmmo && stack > 0`) the flag is false, so the
+        // use-start gate (`:43192-43195`: `StartActualUse` under `flag2`)
+        // refuses outright — NO swing begins. `canShoot = false`
+        // (`:53462-53466`) is only the mid-swing decline when the last ammo
+        // drained during a swing. The Flare Gun 930 (useAmmo 931) takes the
+        // same gate as the bow sibling above.
         let mut app = shooter_rig(930, "Flare Gun", &[]);
+        // Gate V3: the Flare Gun is NOT autoReuse — arm the press edge so
+        // the only refusal is the missing ammo stack.
+        app.mine_released = true;
+        app.mine_prev_down = false;
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
         update_editing(&mut app, 1.0 / 60.0, screen);
+        assert_eq!(app.swing, 0.0, "no swing — HasAmmo refused the use");
         for _ in 0..40 {
             update_editing(&mut app, 1.0 / 60.0, screen);
         }
@@ -20136,6 +20210,7 @@ mod tests {
             app.projectiles.slots().iter().all(|p| !p.active),
             "no flare without ammo"
         );
+        assert_eq!(app.inventory[app.selected].count, 1, "the Flare Gun is kept");
     }
 
     // ---- Phase 4 (M3-ITEM-6): the integrated shooter wire -----------------
@@ -20745,13 +20820,15 @@ mod tests {
 
     #[test]
     fn s1_p_i15_the_nanite_bullet_scales_the_fused_damage_once() {
-        // `Player.cs:53552-53559`: `Damage += (int)(num * mult)` THEN
-        // `Damage = (int)(Damage * 1.25f)` — ONE scale on the FUSED value.
-        // The old port scaled the ammo half in the resolver AND the fused
-        // value at the wire (×1.5625 on the ammo half — i03 census A1).
-        // Proj 285 has no `proj_data` row yet (M4-PROJ), so the spawn
-        // declines and the fused damage is read off the resolver + the
-        // wire's formula directly: the Musket 31 + the Nano Bullet 10 = 41,
+        // `Player.cs:54217-54225` (`PickAmmo`): `Damage += (int)(num * mult)`
+        // THEN, for `projToShoot == 285`, `Damage = (int)(Damage * 1.25f)` —
+        // ONE scale on the FUSED value. The old port scaled the ammo half in
+        // the resolver AND the fused value at the wire (×1.5625 on the ammo
+        // half — i03 census A1).
+        // Proj 285 has no `proj_data` row yet (M4-PROJ), so the launch
+        // declines the spawn and the pool cannot be read: the wire's fused
+        // damage is observed through the test seam (`AMMO_SHOT_DAMAGE`).
+        // The Musket 96 (damage 31) + the Nano Bullet 1350 (10) = 41,
         // `(int)(41 * 1.25)` = 51 — NOT 31 + 12 = 43 (the double-scale).
         let mut app = shooter_rig(96, "Musket", &[(0, 1350, 9)]);
         let screen = app.screen_size().into();
@@ -20759,9 +20836,18 @@ mod tests {
         // The Musket is not autoReuse: one idle frame arms the press edge.
         app.mine_down = false;
         hold(&mut app, screen, 1, &mut log);
+        record_ammo_shot_damage(i32::MIN);
         app.mine_down = true;
         hold(&mut app, screen, 34, &mut log);
         assert_eq!(app.equip.ammo[0].count, 8, "the Nano Bullet drained");
+        assert_eq!(
+            last_ammo_shot_damage(),
+            51,
+            "the wire's fused Damage: (int)((31 + 10) * 1.25)"
+        );
+        // The resolver itself returns the UNSCALED `num` (the ×1.25 rides
+        // only the fused wire value above): Musket + Nano Bullet resolves
+        // to proj 285 with damage 10.
         let resolved = crate::ammo::resolve_projectile(
             96,
             1350,
@@ -20777,8 +20863,6 @@ mod tests {
         .expect("the pair resolves");
         assert_eq!(resolved.projectile, 285);
         assert_eq!(resolved.damage, 10, "the resolver returns the unscaled num");
-        let fused = 31 + resolved.damage;
-        assert_eq!((fused as f32 * 1.25) as i32, 51, "one fused ×1.25");
     }
 
     /// W4-d12 DOC-SWEEP item 5 — the Killing Deck's four-mode card cycle
@@ -22973,6 +23057,45 @@ mod tests {
         assert!(p.gfx_off_y > gfx0, "the drop books into gfxOffY");
     }
 
+    /// c2722 — `WorldGen.SlopeTile` (`WorldGen.cs:82294-82305`): after the
+    /// slope write + reframe, a result of `slope == 0` pushes every live
+    /// player whose box intersects `(i*16, j*16, 16, 16)` up to the cell top
+    /// (`position.Y = rectangle.Y - height`) and books the drop in `gfxOffY`.
+    /// A non-zero slope never lifts. The placement-tail `slope_quiet` skipped
+    /// the push (the hammer path had it).
+    #[test]
+    fn c2722_slope_quiet_flatten_lifts_the_overlapping_player() {
+        let mut app = pick_world_at(1, 10, 10);
+        // Park the player inside the target cell (feet 8 px into it).
+        let p = app.player.as_mut().unwrap();
+        p.x = 10.0 * TILE_PX + 2.0;
+        p.y = 10.0 * TILE_PX + 8.0 - p.height;
+        // A non-zero slope write leaves the overlapping player alone.
+        let y_before = app.player.as_ref().unwrap().y;
+        assert!(slope_quiet(&mut app, 10, 10, 1));
+        assert_eq!(app.world.tile(10, 10).unwrap().slope(), 1);
+        assert_eq!(
+            app.player.as_ref().unwrap().y,
+            y_before,
+            "a non-zero slope does not lift"
+        );
+        // The flatten (slope 1 -> 0) lifts the player to the cell top.
+        let gfx0 = app.player.as_ref().unwrap().gfx_off_y;
+        assert!(slope_quiet(&mut app, 10, 10, 0));
+        assert_eq!(app.world.tile(10, 10).unwrap().slope(), 0);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            p.y,
+            10.0 * TILE_PX - p.height,
+            "the flatten lifts the player to the cell top"
+        );
+        assert!(
+            (p.gfx_off_y - gfx0 - 8.0).abs() < 1e-4,
+            "the drop books into gfxOffY (8 px), got {}",
+            p.gfx_off_y - gfx0
+        );
+    }
+
     /// The whip use path (M4-PROJ-7): one press = one swing, the spawn carries
     /// the tag row, the whip never self-crits, and the swing lasts the item's
     /// `useAnimation`.
@@ -24968,37 +25091,38 @@ mod tests {
         let (loot, _) = run_pot(&ctx, 0, 250, key_gen, key_main, 0, 1);
         assert_ne!(loot, vec![(327, 1)]);
 
-        // Potions: `genRand.Next(45) == 0` → the surface band's table.
+        // Potions: `genRand.Next(45) == 0` → the surface band's table
+        // (`WorldGen.cs:57827-57863`). The surface `num6 >= 7` arm drops ONLY
+        // the 2350 stack (`genRand.Next(1, 3)`): the single `if (num6 >= 7)`
+        // drop, there is no `num6 == 7/8` item (that is the cave band). Pick a
+        // seed whose replayed `num6` lands in 7..=9 so the branch runs — the
+        // old seed stopped below 7 and never reached the (wrong) two-drop
+        // expectation.
         let mut potion_gen = 0u64;
-        for seed in 1u64..100_000 {
+        for seed in 1u64..1_000_000 {
             let mut g = tr_core::tile_light::FastRandom::new(seed);
             if g.next_range(0, 35) != 0 && g.next_range(0, 45) == 0 {
-                potion_gen = seed;
-                break;
+                let num6 = g.next_range(0, 10);
+                if num6 >= 7 {
+                    potion_gen = seed;
+                    break;
+                }
             }
         }
+        assert!(potion_gen != 0, "a surface num6 >= 7 seed exists");
         let (loot, _) = run_pot(&ctx, 0, surface_y, potion_gen, key_main, 0, 0);
-        // Replay the surface table: `genRand.Next(10)` after the 45-roll.
+        // Replay the surface table: `genRand.Next(10)` then `Next(1, 3)`.
         let mut g = tr_core::tile_light::FastRandom::new(potion_gen);
         let _ = g.next_range(0, 35);
         let _ = g.next_range(0, 45);
-        let num7 = g.next_range(0, 10);
-        let expected_item = match num7 {
-            0 => 292,
-            1 => 298,
-            2 => 299,
-            3 => 290,
-            4 => 2322,
-            5 => 2324,
-            6 => 2325,
-            _ => 2350,
-        };
-        assert_eq!(loot[0].0, expected_item, "surface potion table num7={num7}");
-        if num7 >= 7 {
-            assert_eq!(loot.len(), 2, "the >=7 arm adds the 2350 stack");
-            assert_eq!(loot[1].0, 2350);
-            assert!((1..=2).contains(&loot[1].1));
-        }
+        let num6 = g.next_range(0, 10);
+        assert!(num6 >= 7, "the selected seed reaches the >= 7 arm");
+        let stack = g.next_range(1, 3);
+        assert_eq!(
+            loot,
+            vec![(2350, stack)],
+            "surface num6 >= 7 drops only the 2350 stack"
+        );
 
         // Torches (num11 == 1): the base 8, count `Next(2, 7)`; in liquid it
         // swaps to the glowstick 282.
@@ -25009,15 +25133,41 @@ mod tests {
         let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, torch_seed, 128, 0);
         assert_eq!(loot[0].0, 282, "glowstick in liquid");
 
-        // Arrows (num11 == 2): 40 × `Next(10, 21)` above the surface.
+        // Arrows (num11 == 2): `Next(10, 21)` stack, then the rock-layer
+        // reroll `if (flag && genRand.Next(2) == 0) type6 = !hardMode ? 42 : 168`
+        // (`WorldGen.cs:58174-58179`). y=100 < rockLayer 400 → `flag` is true,
+        // so the `genRand.Next(2)` draw is consumed even when it misses.
         let arrow_seed = main_seed_for_num11(2, 500, false);
         let mut main = tr_core::UnifiedRandom::new(arrow_seed as i32);
         let _ = main.next_range(0, 500);
         let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 7);
         let stack = main.next_range(10, 21);
+        let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
+        let _ = g.next_range(0, 35);
+        let _ = g.next_range(0, 45);
+        let arrow = if g.next_range(0, 2) == 0 { 42 } else { 40 };
         let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, arrow_seed, 0, 0);
-        assert_eq!(loot, vec![(40, stack)], "wooden arrows above ground");
+        assert_eq!(loot, vec![(arrow, stack)], "arrows above ground");
+        // The reroll fires (Next(2) == 0): the rock-layer arrow upgrades 40 → 42.
+        let mut rock_seed = 0u64;
+        for seed in 1u64..1_000_000 {
+            let mut g = tr_core::tile_light::FastRandom::new(seed);
+            if g.next_range(0, 35) != 0
+                && g.next_range(0, 45) != 0
+                && g.next_range(0, 2) == 0
+            {
+                rock_seed = seed;
+                break;
+            }
+        }
+        assert!(rock_seed != 0, "a rock-layer reroll seed exists");
+        let (loot, _) = run_pot(&ctx, 0, surface_y, rock_seed, arrow_seed, 0, 0);
+        assert_eq!(
+            loot,
+            vec![(42, stack)],
+            "the rock-layer reroll upgrades the arrows to 42"
+        );
 
         // Healing potions (num11 == 3): one lesser healing 28.
         let heal_seed = main_seed_for_num11(3, 500, false);
@@ -29144,6 +29294,41 @@ mod tests {
         app.world.tiles[i] = tr_core::tile::Tile::default();
         app.inventory[app.selected] = slot(94, 5);
         assert!(!can_place(&app, 10, 10), "no support at all refuses the platform");
+    }
+
+    /// c2719 — `Player.cs:41555` / `:41577-41580`: the torch support
+    /// `tree3` reads its TYPE raw from `(x-1, y-1)` and folds to -1 unless
+    /// `(x-1, y+1)` is `nactive()`. The old port ran the `nactive()` filter on
+    /// the TYPE cell `(x-1, y-1)` and never read `(x-1, y+1)`, so an inactive
+    /// below-left cell still accepted the left tree-trunk triple.
+    #[test]
+    fn c2719_torch_tree3_gates_on_x_minus_1_y_plus_1_nactive() {
+        let build = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("tree3".into(), 40, 40);
+            app.world.frame_important = vec![false; td::TILE_COUNT];
+            app.player = None;
+            app.inventory[app.selected] = slot(8, 5); // torch item 8 → tile 4
+            assert_eq!(registry::place_tile(8), Some(4));
+            set_tile(&mut app.world, 9, 10, 5); // left trunk (`num4`)
+            set_tile(&mut app.world, 9, 9, 5); // `tree` + `tree3`'s type source
+            assert_eq!(app.world.tile(10, 10).unwrap().wall, 0);
+            app
+        };
+        // (9, 11) inactive: `!nactive()` folds tree3 to -1 → refused.
+        let app = build();
+        assert!(!app.world.tile(9, 11).unwrap().active());
+        assert!(
+            !can_place(&app, 10, 10),
+            "inactive (x-1,y+1) refuses the left tree triple"
+        );
+        // Activate (9, 11): the gate passes (tree3's TYPE stays (9, 9) = 5).
+        let mut app = build();
+        set_tile(&mut app.world, 9, 11, 1); // its type is never read
+        assert!(
+            can_place(&app, 10, 10),
+            "nactive (x-1,y+1) accepts the left tree triple"
+        );
     }
 }
 
