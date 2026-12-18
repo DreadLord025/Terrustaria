@@ -191,9 +191,10 @@ pub struct ShopFlags {
     /// `WorldGen.cs:11290`); the Arms Dealer's bullet split compares it to
     /// 168 (`Chest.cs:1489`). Fed from `World.ore_tiers.silver`.
     pub silver_ore_tier: i32,
-    /// W4-d122 shop 5: `NPC.downedClown` (`Chest.cs:1849`) — the port
-    /// persists no clown latch, so the caller fills it (false until the
-    /// hardmode blood-moon clown kill lands a bit).
+    /// W4-d122 shop 5: `NPC.downedClown` (`Chest.cs:1849`) — the world's
+    /// persisted latch (`World.downed_clown`, the `.wld` flags bit;
+    /// `WorldFile.cs:1314`), fed by [`ShopFlags::from_world`] and the
+    /// shop-open seam.
     pub downed_clown: bool,
     /// W4-d122 shop 5: `NPC.downedAncientCultist` (`Chest.cs:1868`) —
     /// fed from `World.downed_ancient_cultist`.
@@ -356,6 +357,23 @@ impl ShopFlags {
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
             downed_boss1: world.downed_eoc,
+            // c2297 (a12-091): the World-backed progression latches and the
+            // Traveller's visit stock — the same fields the manual shop-open
+            // feed fills in `world_sim/npcs.rs`. The Stylist's mech rows
+            // (`Chest.cs:2763-2779`), the Merchant's boss3 row (`:1435-1439`)
+            // and boss2/3 gate (`:1468-1472`), the Arms Dealer's Minishark
+            // (`:1496-1500`), the Clothier's clown trio (`:1845-1853`) and
+            // the Travelling Merchant's stock (`:2799-2804`) read them.
+            downed_boss2: world.downed_eow,
+            downed_boss3: world.downed_skeletron,
+            downed_mech_any: world.downed_mech_boss_any(),
+            downed_mech_1: world.downed_mech_boss1,
+            downed_mech_2: world.downed_mech_boss2,
+            downed_mech_3: world.downed_mech_boss3,
+            downed_martians: world.downed_martians,
+            downed_clown: world.downed_clown,
+            unlocked_princess: world.unlocked_princess,
+            travel_stock: world.travel_shop,
             // W4-d122 shop 1: `Main.notTheBeesWorld` rides the seed options
             // (`WorldGen.cs:11116`) — the port's persisted `World.seeds` bit.
             not_the_bees: world.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES),
@@ -372,6 +390,21 @@ impl ShopFlags {
             ..Self::default()
         }
     }
+}
+
+/// The multiplayer-client shop gates (`Chest.cs:2252`/`:2748`):
+/// `Main.netMode == 1` and `Main.player[Main.myPlayer].team != 0`. The
+/// single-player shop-open seam passes `ShopNetState::default()` (no client,
+/// team 0), so the Dye Trader's Team Dye 1969 and the Stylist's Team Hair Dye
+/// 1982 stay hidden outside a multiplayer client exactly like the C#.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShopNetState {
+    /// `Main.netMode == 1` — a multiplayer client (the port's
+    /// `bug_net::app_net_mode(app) == 1`).
+    pub net_client: bool,
+    /// `Main.player[Main.myPlayer].team != 0` — the local player is on a
+    /// team (`Player.team != 0`).
+    pub team_nonzero: bool,
 }
 
 /// One `SetupShop` row: the item id + its gate + the per-row price fields
@@ -780,9 +813,7 @@ pub enum StockWhen {
     /// shop case reads the flag alone yet.
     DownedPirates,
     /// W4-d122 shop 5: `NPC.downedClown` (`Chest.cs:1849`) — the clown
-    /// outfit trio. The port persists no `downedClown` latch (the world
-    /// file has no bit for it), so the flag rides the caller like
-    /// `crimson_world` and stays false until one lands.
+    /// outfit trio, fed from `World.downed_clown` (c2297).
     DownedClown,
     /// W4-d122 shop 5: `NPC.downedAncientCultist` (`Chest.cs:1868`) —
     /// the cultist robe day/night split.
@@ -812,6 +843,12 @@ pub enum StockWhen {
     /// ALONE (`Chest.cs:3436`) — the anniversary block's outer gate (the
     /// 1309/1859/1358 heads; the inner rows AND their own gates onto it).
     AnniversaryWorld,
+    /// `Main.netMode == 1` (`Chest.cs:2252-2255`) — the Dye Trader's Team
+    /// Dye 1969 (multiplayer client only).
+    NetClient,
+    /// `Main.player[Main.myPlayer].team != 0 && Main.netMode == 1`
+    /// (`Chest.cs:2748-2752`) — the Stylist's Team Hair Dye 1982.
+    NetClientTeamNonzero,
 }
 
 /// `Chest.SetupShop`'s stock list for one shop index. The first half
@@ -841,6 +878,7 @@ pub fn setup_shop(
         inventory_ids,
         flags,
         moon_phase,
+        ShopNetState::default(),
     )
 }
 
@@ -850,13 +888,15 @@ pub fn setup_shop(
 /// armour + dye + miscEquips + miscDyes + the four banks,
 /// `Player.cs:55931-55969`) the Travelling Merchant's Pal-Metal gate reads
 /// (`Chest.cs:2794`). The id-only callers ([`setup_shop`]) pass the narrow
-/// view twice — only `case 19` reads the wider one.
+/// view twice — only `case 19` reads the wider one. `net` carries the
+/// multiplayer-client state (`Main.netMode == 1`, `team != 0`).
 fn setup_shop_with_any(
     shop_index: u32,
     inventory_ids: &[u16],
     any_inventory_ids: &[u16],
     flags: &ShopFlags,
     moon_phase: u32,
+    net: ShopNetState,
 ) -> Vec<ShopEntry> {
     // `case 21` writes at FIXED `num` slots (`:2989`/`:3007`/`:3026`/`:3045`/
     // `:3058`/`:3071`/`:3084`/`:3100`/`:3113`/`:3126`/`:3139`), so it cannot
@@ -1262,10 +1302,10 @@ fn setup_shop_with_any(
         ],
         // The Stylist's shop (index 18, `Chest.cs:2698-2790`): the
         // hair-dye family — the two always-on rows, the life/mana/money
-        // gates, the moon-phase parity, the hardmode + Party Girl +
-        // mech/martian rows, the always 5104 tail and the graveyard
-        // mirror 5577 (`:2785-2788`); only the multiplayer team dye
-        // (1982, `:2752`'s `team != 0 && netMode == 1`) sits constants-off.
+        // gates, the moon-phase parity, the multiplayer-client Team Hair Dye
+        // 1982 (`:2748-2752`, gated on `ShopNetState`), the hardmode + Party
+        // Girl + mech/martian rows, the always 5104 tail and the graveyard
+        // mirror 5577 (`:2785-2788`).
         18 => vec![
             row(1990, StockWhen::Always),
             row(1979, StockWhen::Always),
@@ -1273,6 +1313,9 @@ fn setup_shop_with_any(
             row(1978, StockWhen::ManaMax200),
             row(1980, StockWhen::CoinsOverGold),
             row(1981, StockWhen::MoonPhaseDayParity),
+            // `:2748-2752`: `player[myPlayer].team != 0 && Main.netMode == 1`
+            // — the Team Hair Dye 1982 (multiplayer client only).
+            row(1982, StockWhen::NetClientTeamNonzero),
             row(1983, StockWhen::HardMode),
             row(1984, StockWhen::PartyGirlPresent),
             row(1985, StockWhen::DownedMechAll),
@@ -1506,10 +1549,10 @@ fn setup_shop_with_any(
             row(5928, StockWhen::Always), // `:2440` Toy Breaker Block
         ],
         // The Dye Trader's shop (index 12, `Chest.cs:2246-2273`, W4-d123):
-        // the four always rows, the EXACT moon-phase-0 pair (`:2260`), the
-        // blood-moon-night row (`:2265`) and the graveyard goggles (`:2269`).
-        // The halloween pair (3248/1741, `:2249-2253`) and the netMode==1
-        // row (1969, `:2256-2259`) sit constants-off (no season / no MP).
+        // the four always rows, the halloween pair (`:2249-2253`), the
+        // EXACT moon-phase-0 pair (`:2260`), the blood-moon-night row
+        // (`:2265`) and the graveyard goggles (`:2269`); the multiplayer-
+        // client Team Dye 1969 (`:2252-2255`) rides `ShopNetState`.
         12 => vec![
             row(1120, StockWhen::Always),
             row(5920, StockWhen::Always),
@@ -1519,6 +1562,9 @@ fn setup_shop_with_any(
             row(1741, StockWhen::Halloween),
             row(1037, StockWhen::Always),
             row(2874, StockWhen::Always),
+            // `:2252-2255`: `if (Main.netMode == 1)` — the Team Dye 1969
+            // (multiplayer client only), ahead of the moonPhase == 0 pair.
+            row(1969, StockWhen::NetClient),
             // `:2260` — `Main.moonPhase == 0`, NOT the /2 pair.
             row(2871, StockWhen::MoonPhaseIs(0)),
             row(2872, StockWhen::MoonPhaseIs(0)),
@@ -1888,7 +1934,7 @@ fn setup_shop_with_any(
     let mut num = 0u32;
     let mut rows: Vec<ShopEntry> = Vec::new();
     for e in raw {
-        if stock_gate(&e.when, flags, inventory_ids, moon_phase, num) {
+        if stock_gate(&e.when, flags, inventory_ids, moon_phase, num, net) {
             num += 1;
             rows.push(e);
         }
@@ -3046,6 +3092,29 @@ pub fn resolve_stock_moon(
         .collect()
 }
 
+/// The multiplayer-client id-view of [`resolve_stock_moon`] (`Chest.cs:2252`/
+/// `:2748`) — the tests' seam over [`resolve_stock_entries_moon_any_net`].
+#[cfg(test)]
+pub fn resolve_stock_moon_net(
+    shop_index: u32,
+    flags: &ShopFlags,
+    inventory_ids: &[u16],
+    moon_phase: u32,
+    net: ShopNetState,
+) -> Vec<u16> {
+    resolve_stock_entries_moon_any_net(
+        shop_index,
+        flags,
+        inventory_ids,
+        inventory_ids,
+        moon_phase,
+        net,
+    )
+    .iter()
+    .map(|e| e.item)
+    .collect()
+}
+
 pub fn resolve_stock_entries_moon(
     shop_index: u32,
     flags: &ShopFlags,
@@ -3060,6 +3129,8 @@ pub fn resolve_stock_entries_moon(
 /// The live shop-open view: `inventory_ids` is the 58-slot `HasItem` scan,
 /// `any_inventory_ids` the wider `HasItemInAnyInventory` scan the Travelling
 /// Merchant's Pal-Metal gate reads (`Chest.cs:2794`, `Player.cs:55931-55969`).
+/// The single-player default view (`ShopNetState::default()` — see
+/// [`resolve_stock_entries_moon_any_net`] for the multiplayer-client feed).
 pub fn resolve_stock_entries_moon_any(
     shop_index: u32,
     flags: &ShopFlags,
@@ -3067,12 +3138,35 @@ pub fn resolve_stock_entries_moon_any(
     any_inventory_ids: &[u16],
     moon_phase: u32,
 ) -> Vec<ShopEntry> {
+    resolve_stock_entries_moon_any_net(
+        shop_index,
+        flags,
+        inventory_ids,
+        any_inventory_ids,
+        moon_phase,
+        ShopNetState::default(),
+    )
+}
+
+/// The live shop-open view with the multiplayer-client state (`Chest.cs:2252`/
+/// `:2748`): `net_client` is `Main.netMode == 1` (`bug_net::app_net_mode(app)
+/// == 1`) and `team_nonzero` is `Main.player[Main.myPlayer].team != 0`. The
+/// feed change that passes them from `world_sim/npcs.rs` is still open.
+pub fn resolve_stock_entries_moon_any_net(
+    shop_index: u32,
+    flags: &ShopFlags,
+    inventory_ids: &[u16],
+    any_inventory_ids: &[u16],
+    moon_phase: u32,
+    net: ShopNetState,
+) -> Vec<ShopEntry> {
     setup_shop_with_any(
         shop_index,
         inventory_ids,
         any_inventory_ids,
         flags,
         moon_phase,
+        net,
     )
 }
 
@@ -3087,18 +3181,19 @@ fn stock_gate(
     inventory_ids: &[u16],
     moon_phase: u32,
     num: u32,
+    net: ShopNetState,
 ) -> bool {
     match when {
         StockWhen::All(children) => children
             .iter()
-            .all(|c| stock_gate(c, flags, inventory_ids, moon_phase, num)),
+            .all(|c| stock_gate(c, flags, inventory_ids, moon_phase, num, net)),
         StockWhen::Any(children) => children
             .iter()
-            .any(|c| stock_gate(c, flags, inventory_ids, moon_phase, num)),
-        StockWhen::Not(child) => !stock_gate(child, flags, inventory_ids, moon_phase, num),
+            .any(|c| stock_gate(c, flags, inventory_ids, moon_phase, num, net)),
+        StockWhen::Not(child) => !stock_gate(child, flags, inventory_ids, moon_phase, num, net),
         // `Chest.cs:1979`'s short-circuit order: `num < 38` FIRST.
         StockWhen::NumBelow(n, child) => {
-            num < *n && stock_gate(child, flags, inventory_ids, moon_phase, num)
+            num < *n && stock_gate(child, flags, inventory_ids, moon_phase, num, net)
         }
         _ => match *when {
             StockWhen::Always => true,
@@ -3352,6 +3447,10 @@ fn stock_gate(
             StockWhen::AnniversaryWorld => {
                 flags.anniversary_world || flags.anniversary_not_ftw
             }
+            // `Chest.cs:2252-2255` / `:2748-2752` — the multiplayer-client
+            // Team Dye rows.
+            StockWhen::NetClient => net.net_client,
+            StockWhen::NetClientTeamNonzero => net.net_client && net.team_nonzero,
             // The combinators + the num guard are handled above — unreachable.
             StockWhen::All(_)
             | StockWhen::Any(_)
@@ -4045,6 +4144,51 @@ mod s1_f_16_tests {
         assert!(!f.crimson_world, "a corruption world reads false");
         w.crimson = true;
         assert!(ShopFlags::from_world(&w).crimson_world);
+    }
+
+    #[test]
+    fn from_world_carries_the_world_progression_latches_and_travel_stock() {
+        // c2297 (a12-091): the World-backed `ShopFlags` the manual shop-open
+        // feed fills — `NPC.downedBoss2/3`, the mech trio + any, martians,
+        // clown, the Princess debug override and the Traveller's visit stock.
+        let mut w = World::new("t".into(), 64, 48);
+        let base = ShopFlags::from_world(&w);
+        assert!(
+            !base.downed_boss2
+                && !base.downed_boss3
+                && !base.downed_mech_any
+                && !base.downed_mech_1
+                && !base.downed_mech_2
+                && !base.downed_mech_3
+                && !base.downed_martians
+                && !base.downed_clown
+                && !base.unlocked_princess
+        );
+        assert_eq!(base.travel_stock, [0u16; 40]);
+        w.downed_eow = true;
+        w.downed_skeletron = true;
+        w.downed_mech_boss1 = true;
+        w.downed_mech_boss2 = true;
+        w.downed_mech_boss3 = true;
+        w.downed_mech_boss_any = true;
+        w.downed_martians = true;
+        w.downed_clown = true;
+        w.unlocked_princess = true;
+        w.travel_shop[0] = 2434;
+        w.hard_mode = true;
+        let f = ShopFlags::from_world(&w);
+        assert!(f.downed_boss2 && f.downed_boss3);
+        assert!(f.downed_mech_any && f.downed_mech_1 && f.downed_mech_2 && f.downed_mech_3);
+        assert!(f.downed_martians && f.downed_clown && f.unlocked_princess);
+        assert_eq!(f.travel_stock[0], 2434);
+        // The resolved stock follows the latches: the Merchant's boss3 row,
+        // the Clothier's clown trio and the Stylist's mech/martian rows.
+        assert!(resolve_stock(1, &f, &[]).contains(&346));
+        let clothier = resolve_stock(5, &f, &[]);
+        assert!(clothier.contains(&503) && clothier.contains(&504) && clothier.contains(&505));
+        let stylist = resolve_stock(18, &f, &[]);
+        assert!(stylist.contains(&1985) && stylist.contains(&1986));
+        assert!(stylist.contains(&2863) && stylist.contains(&3259));
     }
 
     // ---- W4-f39: the season + anniversary shop rows ----
@@ -4986,14 +5130,29 @@ mod tests {
         // num == 38 pre-tail while the halloween rows are off): the
         // boundary is `num < 38`, and the child gate still applies.
         let f = ShopFlags::default();
-        assert!(stock_gate(&StockWhen::NumBelow(38, &StockWhen::Always), &f, &[], 0, 37));
-        assert!(!stock_gate(&StockWhen::NumBelow(38, &StockWhen::Always), &f, &[], 0, 38));
+        assert!(stock_gate(
+            &StockWhen::NumBelow(38, &StockWhen::Always),
+            &f,
+            &[],
+            0,
+            37,
+            ShopNetState::default()
+        ));
+        assert!(!stock_gate(
+            &StockWhen::NumBelow(38, &StockWhen::Always),
+            &f,
+            &[],
+            0,
+            38,
+            ShopNetState::default()
+        ));
         assert!(!stock_gate(
             &StockWhen::NumBelow(38, &CLOTHIER_GOLF_TAIL),
             &f,
             &[],
             0,
-            0
+            0,
+            ShopNetState::default()
         ), "the golf child gate still gates at num 0");
     }
 
@@ -5989,8 +6148,69 @@ mod town5_tests {
                 1990, 1979, 1977, 1978, 1980, 1981, 1983, 1984, 1985, 1986, 2863, 3259, 5104,
                 5577
             ],
-            "the exact num order (`:2700-2788`; the team dye 1982 stays off)"
+            "the exact num order (`:2700-2788`; no net client — the team dye 1982 stays off)"
         );
+    }
+
+    /// c2298 (a12-078) — `Chest.cs:2748-2752`: the Team Hair Dye 1982 sits
+    /// between the moon-phase parity row 1981 and the HardMode row 1983, and
+    /// needs `Main.player[Main.myPlayer].team != 0 && Main.netMode == 1`.
+    #[test]
+    fn the_stylist_team_dye_needs_a_team_and_a_net_client() {
+        let hm = ShopFlags {
+            hard_mode: true,
+            ..Default::default()
+        };
+        let client_team = ShopNetState {
+            net_client: true,
+            team_nonzero: true,
+        };
+        let client_solo = ShopNetState {
+            net_client: true,
+            team_nonzero: false,
+        };
+        let host_team = ShopNetState {
+            net_client: false,
+            team_nonzero: true,
+        };
+        // Phase 0 day: the parity row 1981 shows; hardmode adds 1983.
+        assert_eq!(
+            resolve_stock_moon_net(18, &hm, &[], 0, client_team),
+            vec![1990, 1979, 1981, 1982, 1983, 5104],
+            "player.team != 0 && netMode == 1 adds the Team Hair Dye 1982"
+        );
+        let without = vec![1990, 1979, 1981, 1983, 5104];
+        assert_eq!(resolve_stock_moon_net(18, &hm, &[], 0, client_solo), without);
+        assert_eq!(resolve_stock_moon_net(18, &hm, &[], 0, host_team), without);
+        assert_eq!(
+            resolve_stock_moon_net(18, &hm, &[], 0, ShopNetState::default()),
+            without
+        );
+    }
+
+    /// c2299 (a12-077) — `Chest.cs:2252-2255`: the Team Dye 1969 sits after
+    /// 2874 and before the `Main.moonPhase == 0` pair 2871/2872, gated on
+    /// `Main.netMode == 1` alone.
+    #[test]
+    fn the_dye_trader_team_dye_needs_a_net_client() {
+        let base =
+            resolve_stock_moon_net(12, &ShopFlags::default(), &[], 0, ShopNetState::default());
+        assert!(
+            !base.contains(&1969),
+            "the Team Dye 1969 needs a multiplayer client"
+        );
+        assert_eq!(base, vec![1120, 5920, 1037, 2874, 2871, 2872]);
+        let client = ShopNetState {
+            net_client: true,
+            team_nonzero: false,
+        };
+        assert_eq!(
+            resolve_stock_moon_net(12, &ShopFlags::default(), &[], 0, client),
+            vec![1120, 5920, 1037, 2874, 1969, 2871, 2872],
+            "netMode == 1 adds the Team Dye 1969 between 2874 and 2871/2872"
+        );
+        // The single-player resolver keeps the row hidden.
+        assert!(!resolve_stock(12, &ShopFlags::default(), &[]).contains(&1969));
     }
 }
 
