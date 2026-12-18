@@ -145,6 +145,7 @@ pub fn init(culture: GameCulture) {
     let mut m = manager().lock().unwrap();
     if !m.sources().is_empty() {
         m.set_language(culture);
+        refresh_culture_substitutions(&mut m);
         return;
     }
     let mut loaded = 0usize;
@@ -205,6 +206,7 @@ fn apply_init_culture(m: &mut LanguageManager, culture: GameCulture, loaded: usi
     } else {
         m.reload_language(culture);
     }
+    refresh_culture_substitutions(m);
 }
 
 /// `LanguageManager.SetLanguage` (the language-menu click, `Main.cs:48520`).
@@ -216,14 +218,87 @@ fn apply_init_culture(m: &mut LanguageManager, culture: GameCulture, loaded: usi
 /// (`tr-core/src/localization/format.rs`), so there is no per-thread .NET
 /// culture side effect to mirror.
 pub fn set_language(culture: GameCulture) {
-    manager().lock().unwrap().set_language(culture);
+    let mut m = manager().lock().unwrap();
+    m.set_language(culture);
+    // The C# global substitutions are lazy `Func<object>` producers invoked on
+    // every text read (`Lang.cs:86-98`, `LocalizedText.cs:21`), so a culture
+    // switch is visible immediately; re-resolve the culture-derived rows now
+    // instead of waiting for the next frame-head refresh (AUDIT-3 c0692).
+    refresh_culture_substitutions(&mut m);
+}
+
+/// The culture-dependent inputs captured by the last
+/// [`refresh_global_substitutions`] pass: [`set_language`] re-resolves the
+/// localized producers from them without an `App` borrow (AUDIT-3 c0692).
+#[derive(Clone)]
+struct LocalizedInputs {
+    /// `(substitution key, NPC net id)` for each unnamed NPC whose value is
+    /// `Lang.GetNPCNameValue(net_id)` (`NPC.cs:6727`); a given name is a plain
+    /// string and is left untouched by a culture switch.
+    npc_type_names: Vec<(&'static str, i32)>,
+    evil_stone_key: &'static str,
+    armor_key: &'static str,
+    trash_key: &'static str,
+    /// `(substitution key, raw key list)` for the `GenerateRawInputList`
+    /// trigger tags; `Mouse1`/`Mouse2` localize through `Controls.*`.
+    trigger_keys: Vec<(&'static str, Vec<String>)>,
+}
+
+static LOCALIZED_INPUTS: Mutex<Option<LocalizedInputs>> = Mutex::new(None);
+
+/// Re-resolves the culture-derived global substitutions after a language
+/// switch (AUDIT-3 c0692): `{WorldEvilStone}`, `{ToggleArmorSetBonusKey}`,
+/// `{InputTriggerUI_Trash}`, the `Controls.*` trigger tags and the unnamed-NPC
+/// `{Name}` rows follow the active culture immediately, matching the C#
+/// producer invocation on each `LocalizedText.Value`/`ConditionsMet` read
+/// (`Lang.cs:91-98`, `LocalizedText.cs:21,41,74`). State-derived rows keep the
+/// last frame-head snapshot until the next `refresh_global_substitutions`
+/// (`app/frame.rs:197`).
+fn refresh_culture_substitutions(m: &mut LanguageManager) {
+    let inputs = { LOCALIZED_INPUTS.lock().unwrap().clone() };
+    let Some(inputs) = inputs else {
+        return;
+    };
+    let mut updates: Vec<(&'static str, Substitution)> = Vec::new();
+    for (sub_key, npc_type) in inputs.npc_type_names {
+        if let Some(key) = npc_name_key(npc_type) {
+            updates.push((sub_key, Substitution::Text(m.get_text_value(&key))));
+        }
+    }
+    updates.push((
+        "WorldEvilStone",
+        Substitution::Text(m.get_text_value(inputs.evil_stone_key)),
+    ));
+    updates.push((
+        "ToggleArmorSetBonusKey",
+        Substitution::Text(m.get_text_value(inputs.armor_key)),
+    ));
+    updates.push((
+        "InputTriggerUI_Trash",
+        Substitution::Text(m.get_text_value(inputs.trash_key)),
+    ));
+    for (sub_key, keys) in inputs.trigger_keys {
+        let list = keys
+            .iter()
+            .map(|k| localize_key(k, |key| m.get_text_value(key)))
+            .collect::<Vec<_>>()
+            .join("/");
+        updates.push((sub_key, Substitution::Text(list)));
+    }
+    for (key, value) in updates {
+        m.set_substitution(key, value);
+    }
 }
 
 /// `Lang.InitGlobalSubstitutions` (`Lang.cs:100-167`, S1-L-12b): refresh the 65
 /// global `{Name}` substitutions from live app state before text resolution.
 ///
-/// C# registers lazy `Func<object>` producers; the port materializes the
-/// current values into [`LanguageManager`]'s substitution table each refresh.
+/// C# registers lazy `Func<object>` producers (`RegisterGlobalSubstitution` /
+/// `GetGlobalSubstitution`, `Lang.cs:86-98`) that run on every `LocalizedText`
+/// read (`LocalizedText.cs:21`); the port materializes the current values into
+/// [`LanguageManager`]'s substitution table each frame (`app/frame.rs:197`),
+/// and [`refresh_culture_substitutions`] re-resolves the culture-derived rows
+/// after a language switch from the last pass's [`LocalizedInputs`].
 /// Substitutions with no source (e.g. an absent NPC or player) are removed so a
 /// `VariableText` sees them as unset, matching the null producer result.
 pub fn refresh_global_substitutions(app: &crate::app::App) {
@@ -233,6 +308,7 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     // the lock across them would deadlock.
     let mut values: Vec<(&'static str, Substitution)> = Vec::with_capacity(65);
     let mut unset: Vec<&'static str> = Vec::new();
+    let mut npc_type_names: Vec<(&'static str, i32)> = Vec::new();
 
     // NPC first-name substitutions: `NPC.GetFirstNPCNameOrNull(type)`
     // (`Lang.cs:102-123,139-140`).
@@ -263,10 +339,13 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
         ("TaxCollector", 441),
     ];
     for &(key, npc_type) in NPC_NAMES {
-        if let Some(name) = first_npc_name(app, npc_type) {
-            values.push((key, Substitution::Text(name)));
-        } else {
-            unset.push(key);
+        match first_npc_name(app, npc_type) {
+            Some(FirstNpcName::Given(name)) => values.push((key, Substitution::Text(name))),
+            Some(FirstNpcName::Type(net_id)) => {
+                npc_type_names.push((key, net_id));
+                values.push((key, Substitution::Text(npc_name(net_id))));
+            }
+            None => unset.push(key),
         }
     }
 
@@ -320,12 +399,12 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     // `WorldGen.crimson` — W4-g69 doc-sweep: the LIVE world evil type
     // (`World.crimson`, the `.wld` flags byte + the `.trwld` v18 tail);
     // a corruption world keeps Ebonstone, a crimson world reads Crimstone.
-    let evil_name = text(if app.world.crimson {
+    let evil_stone_key = if app.world.crimson {
         "Misc.Crimstone"
     } else {
         "Misc.Ebonstone"
-    });
-    values.push(("WorldEvilStone", Substitution::Text(evil_name)));
+    };
+    values.push(("WorldEvilStone", Substitution::Text(text(evil_stone_key))));
     let armor_key = if app.settings.reversed_armor_bonuses { "Key.UP" } else { "Key.DOWN" };
     values.push(("ToggleArmorSetBonusKey", Substitution::Text(text(armor_key))));
 
@@ -336,33 +415,57 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     // single-key list. The bound rows come from the live config binds
     // (`PlayerInput.ManageVersion_1_3`, `PlayerInput.cs:819-841`); the unbound
     // triggers answer "" (`GenerateRawInputList`'s empty-list arm,
-    // `PlayerInput.cs:1980-1983`).
-    let tag = |trigger: &str| Substitution::Text(generate_raw_input_list(&trigger_keys(binds, trigger)));
+    // `PlayerInput.cs:1980-1983`). The raw key list is captured alongside the
+    // value so [`refresh_culture_substitutions`] can re-localize the mouse
+    // keys after a language switch (AUDIT-3 c0692).
+    let mut trigger_selectors: Vec<(&'static str, Vec<String>)> = Vec::new();
+    let mut tag = |sub: &'static str, trigger: &str| {
+        let keys = trigger_keys(binds, trigger);
+        let value = Substitution::Text(generate_raw_input_list(&keys));
+        trigger_selectors.push((sub, keys));
+        value
+    };
     // `ItemSlot.Options.DisableQuickTrash` is the settings' `quick_trash`
     // (`settings.rs:206-209`).
-    values.push(("InputTriggerUI_BuildFromInventory", tag("QuickMount")));
+    values.push((
+        "InputTriggerUI_BuildFromInventory",
+        tag("InputTriggerUI_BuildFromInventory", "QuickMount"),
+    ));
     values.push(("InputTriggerUI_TrashEnabled", Substitution::Bool(!app.settings.quick_trash)));
-    let trash_label = text(if app.settings.disable_left_shift_trash { "Controls.Control" } else { "Controls.Shift" });
-    values.push(("InputTriggerUI_Trash", Substitution::Text(trash_label)));
-    // `Main.FavoriteKey.ToString()` (`Lang.cs:149`): `Keys.LeftAlt`
-    // (`Main.cs:67196`, `cFavoriteKey = "LeftAlt"` `Main.cs:67177`).
+    let trash_key = if app.settings.disable_left_shift_trash { "Controls.Control" } else { "Controls.Shift" };
+    values.push(("InputTriggerUI_Trash", Substitution::Text(text(trash_key))));
+    // `Main.FavoriteKey.ToString()` (`Lang.cs:149`): the C# static seed is
+    // `cFavoriteKey = "LeftAlt"` (`Main.cs:2189`) / `FavoriteKey =
+    // Keys.LeftAlt` (`Main.cs:2245`), re-read from the `KeyFavoriteModifier`
+    // config key (`Main.cs:4382`, `:4616-4619`). The port has no
+    // `KeyFavoriteModifier` setting yet (AUDIT-3 c0693, cross-file:
+    // `settings.rs` + `app/clicks.rs` `favorite_key_held`), so the static seed
+    // stays the only reachable value.
     values.push(("InputTriggerUI_FavoriteItem", Substitution::Text("LeftAlt".to_string())));
-    values.push(("InputTrigger_QuickEquip", tag("Grapple")));
-    values.push(("InputTrigger_Grapple", tag("Grapple")));
-    values.push(("InputTrigger_LockOn", tag("LockOn")));
-    values.push(("InputTrigger_RadialQuickbar", tag("HotbarMinus")));
-    values.push(("InputTrigger_RadialHotbar", tag("HotbarPlus")));
-    values.push(("InputTrigger_SmartCursor", tag("SmartCursor")));
-    values.push(("InputTrigger_UseOrAttack", tag("MouseLeft")));
-    values.push(("InputTrigger_Jump", tag("Jump")));
-    values.push(("InputTrigger_InteractWithTile", tag("MouseRight")));
-    values.push(("InputTrigger_InteractWithTileUI", tag("MouseRight")));
-    values.push(("InputTrigger_ToggleOrOpen", tag("MouseRight")));
-    values.push(("InputTrigger_SmartSelect", tag("SmartSelect")));
-    values.push(("InputTrigger_Mount", tag("QuickMount")));
-    values.push(("InputTrigger_Healing", tag("QuickHeal")));
-    values.push(("InputTrigger_ManaHealing", tag("QuickMana")));
-    values.push(("InputTrigger_QuickBuff", tag("QuickBuff")));
+    values.push(("InputTrigger_QuickEquip", tag("InputTrigger_QuickEquip", "Grapple")));
+    values.push(("InputTrigger_Grapple", tag("InputTrigger_Grapple", "Grapple")));
+    values.push(("InputTrigger_LockOn", tag("InputTrigger_LockOn", "LockOn")));
+    values.push(("InputTrigger_RadialQuickbar", tag("InputTrigger_RadialQuickbar", "HotbarMinus")));
+    values.push(("InputTrigger_RadialHotbar", tag("InputTrigger_RadialHotbar", "HotbarPlus")));
+    values.push(("InputTrigger_SmartCursor", tag("InputTrigger_SmartCursor", "SmartCursor")));
+    values.push(("InputTrigger_UseOrAttack", tag("InputTrigger_UseOrAttack", "MouseLeft")));
+    values.push(("InputTrigger_Jump", tag("InputTrigger_Jump", "Jump")));
+    values.push(("InputTrigger_InteractWithTile", tag("InputTrigger_InteractWithTile", "MouseRight")));
+    values.push(("InputTrigger_InteractWithTileUI", tag("InputTrigger_InteractWithTileUI", "MouseRight")));
+    values.push(("InputTrigger_ToggleOrOpen", tag("InputTrigger_ToggleOrOpen", "MouseRight")));
+    values.push(("InputTrigger_SmartSelect", tag("InputTrigger_SmartSelect", "SmartSelect")));
+    values.push(("InputTrigger_Mount", tag("InputTrigger_Mount", "QuickMount")));
+    values.push(("InputTrigger_Healing", tag("InputTrigger_Healing", "QuickHeal")));
+    values.push(("InputTrigger_ManaHealing", tag("InputTrigger_ManaHealing", "QuickMana")));
+    values.push(("InputTrigger_QuickBuff", tag("InputTrigger_QuickBuff", "QuickBuff")));
+
+    *LOCALIZED_INPUTS.lock().unwrap() = Some(LocalizedInputs {
+        npc_type_names,
+        evil_stone_key,
+        armor_key,
+        trash_key,
+        trigger_keys: trigger_selectors,
+    });
 
     let mut m = manager().lock().unwrap();
     for (key, value) in values {
@@ -373,17 +476,26 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     }
 }
 
+/// The two `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7408-7418`) outcomes: a given
+/// name (a plain string, culture-independent) or an unnamed NPC's `TypeName`
+/// (`Lang.GetNPCNameValue`, `NPC.cs:6727`), which re-resolves in the active
+/// culture on a language switch (AUDIT-3 c0692).
+enum FirstNpcName {
+    Given(String),
+    Type(i32),
+}
+
 /// `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7408-7418`): the `GivenOrTypeName`
 /// (`NPC.cs:6743-6753`) of the first active NPC whose type matches `npc_type`,
 /// or `None`. An unnamed NPC answers its `TypeName` =
 /// `Lang.GetNPCNameValue(netID)` (`NPC.cs:6727`), not an empty string.
-fn first_npc_name(app: &crate::app::App, npc_type: i32) -> Option<String> {
+fn first_npc_name(app: &crate::app::App, npc_type: i32) -> Option<FirstNpcName> {
     app.npcs.iter().find_map(|n| {
         if n.hp > 0 && n.kind.net_id() == npc_type {
             if n.given_name.is_empty() {
-                Some(npc_name(n.kind.net_id()))
+                Some(FirstNpcName::Type(n.kind.net_id()))
             } else {
-                Some(n.given_name.clone())
+                Some(FirstNpcName::Given(n.given_name.clone()))
             }
         } else {
             None
@@ -589,7 +701,9 @@ mod s1_l12b_tests {
         refresh_global_substitutions(&a);
         assert_eq!(sub("InputTriggerUI_TrashEnabled"), Some(Substitution::Bool(false)));
         assert_eq!(sub("InputTriggerUI_Trash"), Some(Substitution::Text("Shift".into())));
-        // `Main.FavoriteKey.ToString()` = "LeftAlt" (`Main.cs:67177,67196`).
+        // `Main.FavoriteKey.ToString()` = "LeftAlt" — the C# static seed
+        // (`Main.cs:2189,2245`); `KeyFavoriteModifier` (`Main.cs:4616-4619`) has
+        // no port setting yet (AUDIT-3 c0693, cross-file `settings.rs`).
         assert_eq!(sub("InputTriggerUI_FavoriteItem"), Some(Substitution::Text("LeftAlt".into())));
     }
 
@@ -610,6 +724,79 @@ mod s1_l12b_tests {
         a.world.crimson = true;
         refresh_global_substitutions(&a);
         assert_eq!(sub("WorldEvilStone"), Some(Substitution::Text("Crimstone".into())));
+    }
+
+    /// AUDIT-3 c0692 — the C# global substitutions are lazy `Func<object>`
+    /// producers invoked on every read (`Lang.cs:86-98`, `LocalizedText.cs:21`),
+    /// so a language switch is visible immediately. The port's per-frame
+    /// snapshot is re-resolved for the culture-derived rows by [`set_language`]
+    /// from the last refresh's [`LocalizedInputs`]; `{WorldEvilStone}`,
+    /// `{ToggleArmorSetBonusKey}`, `{InputTriggerUI_Trash}`, the `Controls.*`
+    /// trigger tags and the unnamed-NPC `{Name}` rows follow the new culture
+    /// without waiting for another `frame_head` refresh.
+    #[test]
+    fn c0692_set_language_re_resolves_the_culture_derived_globals() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut a = app();
+        a.world.crimson = false;
+        a.settings.reversed_armor_bonuses = false;
+        a.settings.disable_left_shift_trash = true;
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 200.0, 1, 0.0);
+        guide.given_name = String::new();
+        a.npcs.push(guide);
+        refresh_global_substitutions(&a);
+        let en_evil = sub("WorldEvilStone").unwrap();
+        let en_armor = sub("ToggleArmorSetBonusKey").unwrap();
+        let en_guide = sub("Guide").unwrap();
+        set_language(GameCulture::Russian);
+        assert_eq!(
+            sub("WorldEvilStone"),
+            Some(Substitution::Text(text("Misc.Ebonstone")))
+        );
+        assert_ne!(sub("WorldEvilStone").unwrap(), en_evil);
+        assert_eq!(
+            sub("ToggleArmorSetBonusKey"),
+            Some(Substitution::Text(text("Key.DOWN")))
+        );
+        assert_ne!(sub("ToggleArmorSetBonusKey").unwrap(), en_armor);
+        assert_eq!(
+            sub("InputTriggerUI_Trash"),
+            Some(Substitution::Text(text("Controls.Control")))
+        );
+        assert_eq!(
+            sub("InputTrigger_UseOrAttack"),
+            Some(Substitution::Text(text("Controls.LeftClick")))
+        );
+        assert_eq!(
+            sub("InputTrigger_InteractWithTile"),
+            Some(Substitution::Text(text("Controls.RightClick")))
+        );
+        assert_eq!(
+            sub("InputTrigger_InteractWithTileUI"),
+            Some(Substitution::Text(text("Controls.RightClick")))
+        );
+        assert_eq!(
+            sub("InputTrigger_ToggleOrOpen"),
+            Some(Substitution::Text(text("Controls.RightClick")))
+        );
+        assert_eq!(
+            sub("Guide"),
+            Some(Substitution::Text(text("NPCName.Guide")))
+        );
+        assert_ne!(sub("Guide").unwrap(), en_guide);
+        // Culture-independent rows keep their values across the switch.
+        assert_eq!(sub("Homeless"), Some(Substitution::Bool(false)));
+        // Switching back re-resolves the rows in English again.
+        set_language(GameCulture::English);
+        assert_eq!(
+            sub("WorldEvilStone"),
+            Some(Substitution::Text("Ebonstone".into()))
+        );
+        assert_eq!(
+            sub("InputTrigger_UseOrAttack"),
+            Some(Substitution::Text("Left Click".into()))
+        );
+        assert_eq!(sub("Guide"), Some(Substitution::Text("Guide".into())));
     }
 
     /// The refresh covers all 65 producers (`Lang.cs:102-166`): every non-NPC
@@ -851,10 +1038,12 @@ fn trigger_keys(binds: &[String; crate::input_map::BIND_COUNT], trigger: &str) -
 
 /// `PlayerInput.LocalizeKey` (`PlayerInput.cs:1951-1962`): only the two mouse
 /// keys read localized names; every other key name passes through unchanged.
-fn localize_key(key: &str) -> String {
+/// `get_text` resolves a `Controls.*` key (the global manager in the refresh,
+/// the locked manager in [`refresh_culture_substitutions`]).
+fn localize_key(key: &str, get_text: impl Fn(&str) -> String) -> String {
     match key {
-        "Mouse1" => text("Controls.LeftClick"),
-        "Mouse2" => text("Controls.RightClick"),
+        "Mouse1" => get_text("Controls.LeftClick"),
+        "Mouse2" => get_text("Controls.RightClick"),
         _ => key.to_string(),
     }
 }
@@ -862,7 +1051,10 @@ fn localize_key(key: &str) -> String {
 /// `PlayerInput.GenerateRawInputList` (`PlayerInput.cs:1978-1990`): the
 /// localized keys joined with "/", or "" for an empty list.
 fn generate_raw_input_list(keys: &[String]) -> String {
-    keys.iter().map(|k| localize_key(k)).collect::<Vec<_>>().join("/")
+    keys.iter()
+        .map(|k| localize_key(k, text))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// `Language.ActiveCulture` (the English default until a load happened).
@@ -1057,15 +1249,81 @@ pub fn inter(i: usize) -> String {
     text(&format!("LegacyInterface.{i}"))
 }
 
-/// `Lang.GetItemNameValue(id)` (`Lang.cs:489-498`): `ItemName.{const name}`,
-/// falling back to the bundled English name for ids the resources do not
-/// cover (the manager answers a missing key with the key itself).
-pub fn item_name(id: u16) -> String {
-    // `Lang.GetItemName` (`Lang.cs:198-209`) guards `id > 0 && id <
-    // ItemID.Count` (`:204`): id 0 (an empty/air slot) and out-of-range ids
-    // both answer `LocalizedText.Empty` (`NAMES` holds exactly
-    // `ItemID.Count` rows, ids 0..=6195).
-    if id == 0 {
+/// `ItemID.FromNetId(short)` (`ItemID.cs:14598-14652`): the legacy negative
+/// item net ids remap to their positive item type; every other value passes
+/// through unchanged (`_ => id`).
+fn item_id_from_net_id(id: i32) -> i32 {
+    match id {
+        -24 => 3769,
+        -23 => 3768,
+        -22 => 3767,
+        -21 => 3766,
+        -20 => 3765,
+        -19 => 3764,
+        -48 => 3480,
+        -47 => 3481,
+        -46 => 3482,
+        -45 => 3483,
+        -44 => 3484,
+        -43 => 3485,
+        -42 => 3486,
+        -41 => 3487,
+        -40 => 3488,
+        -39 => 3489,
+        -38 => 3490,
+        -37 => 3491,
+        -36 => 3492,
+        -35 => 3493,
+        -34 => 3494,
+        -33 => 3495,
+        -32 => 3496,
+        -31 => 3497,
+        -30 => 3498,
+        -29 => 3499,
+        -28 => 3500,
+        -27 => 3501,
+        -26 => 3502,
+        -25 => 3503,
+        -18 => 3504,
+        -17 => 3505,
+        -16 => 3506,
+        -15 => 3507,
+        -14 => 3508,
+        -13 => 3509,
+        -12 => 3510,
+        -11 => 3511,
+        -10 => 3512,
+        -9 => 3513,
+        -8 => 3514,
+        -7 => 3515,
+        -6 => 3516,
+        -5 => 3517,
+        -4 => 3518,
+        -3 => 3519,
+        -2 => 3520,
+        -1 => 3521,
+        _ => id,
+    }
+}
+
+/// `Lang.GetItemName(id)` / `Lang.GetItemNameValue(id)` (`Lang.cs:198-209`,
+/// `:220-223`): `ItemName.{const name}`, falling back to the bundled English
+/// name for ids the resources do not cover (the manager answers a missing key
+/// with the key itself).
+///
+/// A negative id remaps through `ItemID.FromNetId((short)id)` first
+/// (`Lang.cs:200-203`, e.g. -24 -> 3769): the C# cast to `short` runs before
+/// the switch, so an out-of-range negative truncates exactly like the C#
+/// unchecked conversion. Id 0 (an empty/air slot) and out-of-range ids both
+/// answer the empty string (`LocalizedText.Empty`, `Lang.cs:204-208`; `NAMES`
+/// holds exactly `ItemID.Count` = 6196 rows, ids 0..=6195).
+pub fn item_name_net(id: i32) -> String {
+    let id = if id < 0 {
+        item_id_from_net_id(id as i16 as i32)
+    } else {
+        id
+    };
+    if id <= 0 {
         return String::new();
     }
     let id = id as usize;
@@ -1075,10 +1333,16 @@ pub fn item_name(id: u16) -> String {
     let key = format!("ItemName.{}", crate::itemdata::NAMES[id]);
     let value = text(&key);
     if value == key {
-        crate::itemdata::ITEMS[id as usize].name.to_string()
+        crate::itemdata::ITEMS[id].name.to_string()
     } else {
         value
     }
+}
+
+/// `Lang.GetItemNameValue(id)` for the unsigned id space the port's existing
+/// callers carry: the non-negative half of [`item_name_net`].
+pub fn item_name(id: u16) -> String {
+    item_name_net(id as i32)
 }
 
 /// `Lang.dialog(i)` (`Lang.cs:170-173`): `LegacyDialog.{i}` — the town NPCs'
@@ -1216,65 +1480,72 @@ pub fn culture_from_legacy_id(id: i32) -> GameCulture {
     GameCulture::from_legacy_id(id)
 }
 
-// -- The name caches (`Lang.InitializeLegacyLocalization`, `Lang.cs:474-553`) --
+// -- The name caches (`Lang.InitializeLegacyLocalization`, `Lang.cs:503-583`) --
 //
 // The C# fills every name cache by reflecting over the id class and reading
 // the key `<Category>.<ConstName>` (`Lang.FillNameCacheArray`,
-// `Lang.cs:450-464`), so the constant spelling IS the localization key. The
+// `Lang.cs:481-501`), so the constant spelling IS the localization key. The
 // const walks live in `lang_tables.rs` (generated) and in the id tables the
 // port already carried (`projectile_id.rs`, `prefix_id.rs`, `emotes.rs`,
 // `itemdata.rs`).
 
-/// The const name of an id row — the localization key's suffix.
+/// The const name of an id row — the localization key's suffix. The lookup is
+/// exact: the C# fills its caches with `Convert.ToInt64` and compares the full
+/// id (`Lang.cs:491-495`), never a 16-bit fold, so an id that only matches a
+/// truncated row must not resolve (AUDIT-3 c0695).
 fn const_name(table: &'static [(i32, &'static str)], id: i32) -> Option<&'static str> {
     table
         .iter()
         .find(|(n, _)| *n == id)
         .map(|(_, name)| *name)
-        .or_else(|| {
-            table
-                .iter()
-                .find(|(n, _)| *n == id as u16 as i32)
-                .map(|(_, name)| *name)
-        })
 }
 
-/// `Lang.GetNPCName(netID)` (`Lang.cs:180-191`): `NPCName.{const name}`.
+/// The `NPCName.*` key for a net id (`Lang.GetNPCName`, `Lang.cs:180-191`):
+/// `None` is the C# `LocalizedText.Empty` arm.
 ///
-/// A negative net id walks the negative cache (`Lang.cs:524-526`): the
-/// `NPCID.FromNetId` map first, then the twelve explicit slime rows.
-pub fn npc_name(id: i32) -> String {
-    // `Lang.GetNPCName` (`Lang.cs:180-191`): netID 0 fails the `netID > 0`
-    // arm, and a negative id must satisfy `-netID - 1 < cache.Length` (65);
-    // both answer `LocalizedText.Empty`.
+/// A negative net id walks the negative cache (`Lang.cs:552-567`): the
+/// `NPCID.FromNetId` map first, then the twelve explicit slime rows. The
+/// positive arm is bounded to `1..NPCID.Count` (697, `NPCID.cs:12465`,
+/// `Lang.cs:182`) before the exact const-name lookup (AUDIT-3 c0695).
+fn npc_name_key(id: i32) -> Option<String> {
     if id == 0 {
-        return String::new();
+        return None;
     }
-    let key = if id < 0 {
-        let index = (-id - 1) as usize;
+    if id < 0 {
+        // Unchecked C# arithmetic (`-netID - 1`): wrapping keeps i32::MIN
+        // from panicking and lands outside the 65-entry cache, like the C#.
+        let index = id.wrapping_neg().wrapping_sub(1) as usize;
         if index >= crate::lang_tables::NPC_NET_ID_MAP.len() {
-            return String::new();
+            return None;
         }
         match NEGATIVE_NPC_NAMES.iter().find(|(i, _)| *i == index) {
-            Some((_, name)) => format!("NPCName.{name}"),
+            Some((_, name)) => Some(format!("NPCName.{name}")),
             None => {
                 let positive = crate::lang_tables::NPC_NET_ID_MAP
                     .get(index)
                     .copied()
                     .unwrap_or(0);
-                match const_name(crate::lang_tables::NPC_ID, positive) {
-                    Some(name) => format!("NPCName.{name}"),
-                    None => return String::new(),
-                }
+                const_name(crate::lang_tables::NPC_ID, positive)
+                    .map(|name| format!("NPCName.{name}"))
             }
         }
+    } else if id > 0 && id < crate::npc::NpcKind::CS_ID_COUNT as i32 {
+        const_name(crate::lang_tables::NPC_ID, id).map(|name| format!("NPCName.{name}"))
     } else {
-        match const_name(crate::lang_tables::NPC_ID, id) {
-            Some(name) => format!("NPCName.{name}"),
-            None => return String::new(),
-        }
-    };
-    text(&key)
+        None
+    }
+}
+
+/// `Lang.GetNPCName(netID)` (`Lang.cs:180-191`): `NPCName.{const name}`,
+/// `LocalizedText.Empty` for id 0, a negative id outside the 65-entry cache
+/// (`Lang.cs:186`) and any positive id at/over `NPCID.Count` (`Lang.cs:182`,
+/// 697). The C# cache index is the full id, not a 16-bit fold (AUDIT-3
+/// c0695).
+pub fn npc_name(id: i32) -> String {
+    match npc_name_key(id) {
+        Some(key) => text(&key),
+        None => String::new(),
+    }
 }
 
 /// `Lang.GetNPCNameValue(netID)` (`Lang.cs:175-178`) with the port's
@@ -1292,7 +1563,7 @@ pub fn npc_name_or(net_id: i32, english: &str) -> String {
     }
 }
 
-/// The twelve explicit negative-name rows (`Lang.cs:528-533`): the slime
+/// The twelve explicit negative-name rows (`Lang.cs:556-567`): the slime
 /// family and the two rain zombies. `(index, const name)` — the index is
 /// `-netId - 1`.
 const NEGATIVE_NPC_NAMES: &[(usize, &str)] = &[
@@ -1418,7 +1689,8 @@ pub fn projectile_name(id: i32) -> String {
     }
 }
 
-/// `Lang._itemTooltipCache[id]` (`Lang.cs:538-550`):
+/// `Lang._itemTooltipCache[id]` (`Lang.cs:568-581`, the cache declared at
+/// `:69`):
 /// `ItemTooltip.{const name}` — the item's own tooltip row. The C# fills only
 /// `0 < id < ItemID.Count` (`:546`); every other slot stays `ItemTooltip.None`
 /// (`:539`, zero lines). The port answers the empty string for those ids
@@ -1463,7 +1735,7 @@ enum MapLegendRow {
     Npc(i32),
 }
 
-/// The map legend cache — `Lang.BuildMapAtlas` (`Lang.cs:554-...`): the
+/// The map legend cache — `Lang.BuildMapAtlas` (`Lang.cs:585-1042`): the
 /// lookup-id indexed table the C# fills with the `MapObject.*` keys and the
 /// `itemNameCache[N]` rows. Fill ORDER is the C#'s: the tree-trunk loop runs
 /// FIRST (`:565-572`), then the explicit rows (`:573+`) overwrite — tile 72
@@ -1592,7 +1864,7 @@ mod tests {
 
     /// S1-L-12 — the name caches: every table's accessor reads the C#'s
     /// `<Category>.<ConstName>` key (`Lang.FillNameCacheArray`,
-    /// `Lang.cs:450-464`), so the localized value comes from the shipped
+    /// `Lang.cs:481-501`), so the localized value comes from the shipped
     /// resources.
     #[test]
     fn the_name_tables_resolve_their_localized_rows() {
@@ -1603,7 +1875,7 @@ mod tests {
         assert_eq!(npc_name(1), "Blue Slime");
         assert_eq!(npc_name(17), "Merchant");
         // The negative net ids walk the `NPCID.FromNetId` map and the twelve
-        // explicit slime rows (`Lang.cs:524-533`).
+        // explicit slime rows (`Lang.cs:552-567`).
         assert_eq!(npc_name(-1), "Slimeling");
         assert_eq!(npc_name(-3), "Green Slime");
         // The buff names and descriptions — `BuffID.OnFire` is id 24.
@@ -1685,6 +1957,60 @@ mod tests {
         );
     }
 
+    /// AUDIT-3 c0694 — `Lang.GetItemName` (`Lang.cs:198-209`) remaps negative
+    /// ids through `ItemID.FromNetId((short)id)` (`ItemID.cs:14598-14652`, e.g.
+    /// -24 => 3769) before the `0 < id < ItemID.Count` cache lookup.
+    #[test]
+    fn c0694_item_name_net_maps_negative_ids_through_from_net_id() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        // The three `FromNetId` families: -24..-19 => 3769..3764,
+        // -48..-25 => 3480..3503, -18..-1 => 3504..3521.
+        assert_eq!(item_name_net(-24), item_name(3769));
+        assert!(!item_name_net(-24).is_empty());
+        assert_eq!(item_name_net(-19), item_name(3764));
+        assert_eq!(item_name_net(-48), item_name(3480));
+        assert_eq!(item_name_net(-25), item_name(3503));
+        assert_eq!(item_name_net(-18), item_name(3504));
+        assert_eq!(item_name_net(-1), item_name(3521));
+        // The `_ => id` default leaves other negatives negative -> Empty
+        // (`id > 0` fails, `Lang.cs:204`).
+        assert_eq!(item_name_net(-100), "");
+        // Positive ids keep the existing `GetItemName` contract.
+        assert_eq!(item_name_net(0), "");
+        assert_eq!(item_name_net(2), item_name(2));
+        assert_eq!(item_name_net(6196), "");
+        // `(short)id` truncates before the switch (`Lang.cs:202`): -65560
+        // folds to -24.
+        assert_eq!(item_name_net(-65560), item_name(3769));
+        assert_eq!(item_name_net(i32::MIN), "");
+    }
+
+    /// AUDIT-3 c0695 — `Lang.GetNPCName` (`Lang.cs:180-191`) bounds the
+    /// positive cache by `NPCID.Count` (697, `NPCID.cs:12465`) and the cache
+    /// index is the full id (no 16-bit fold): netID 65558 (65536 + 22) is
+    /// `LocalizedText.Empty`, not the Guide row.
+    #[test]
+    fn c0695_npc_name_bounds_positive_ids_and_does_not_fold_u16() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        assert_eq!(npc_name(22), "Guide");
+        assert_eq!(npc_name(1), "Blue Slime");
+        // The last in-cache positive id (696) still resolves its row.
+        assert!(!npc_name(696).is_empty());
+        // `netID >= NPCID.Count` and any id that only matched after a u16
+        // fold answer Empty (`Lang.cs:190`).
+        assert_eq!(npc_name(697), "");
+        assert_eq!(npc_name(65536 + 22), "");
+        assert_eq!(npc_name(65536 + 1), "");
+        assert_eq!(npc_name(65558), "");
+        assert_eq!(npc_name(i32::MAX), "");
+        // Negative ids stay on the negative cache (`Lang.cs:186-189`).
+        assert_eq!(npc_name(-1), "Slimeling");
+        assert_eq!(npc_name(-66), "");
+        assert_eq!(npc_name(i32::MIN), "");
+    }
+
     /// S1-L-12 — the same keys answer in the selected culture: the names
     /// render localized (`Lang.SetLanguage` re-resolves every key).
     #[test]
@@ -1714,7 +2040,7 @@ mod tests {
         assert_eq!(npc_name_or(1, "bundled"), "Blue Slime");
         set_language(GameCulture::Russian);
         assert_eq!(npc_name_or(22, "bundled"), "Гид");
-        // The slime family rides its negative net ids (`Lang.cs:524-533`)
+        // The slime family rides its negative net ids (`Lang.cs:552-567`)
         // through `SlimeVariant::localized_name` — no hardcoded English.
         use crate::npc::SlimeVariant;
         assert_eq!(SlimeVariant::Blue.localized_name(), "Синий слизень");
