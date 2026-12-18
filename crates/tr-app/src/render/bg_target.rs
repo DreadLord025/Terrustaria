@@ -11,22 +11,23 @@
 //! VERIFIED — the target is the DESTINATION, the sheets are still
 //! `TextureAssets` drawn through `Main.spriteBatch`):
 //! - CAVERN: `RenderToTargets` phase 2 renders `backgroundTargetSwap` through
-//!   `RenderBackground` (`Main.cs:57290` → `:55200-55218` → `DrawBackground`
-//!   `:52798-52853`); `DoDraw` composites `backgroundTarget` with the
-//!   cave-parallax X shift (`:62207-62215`). The sheet table is
+//!   `RenderBackground` (`Main.cs:58899` → `:56700-56718` → `DrawBackground`
+//!   `:54258-54315`); `DoDraw` composites `backgroundTarget` with the
+//!   cave-parallax X shift (`:63912-63920`). The sheet table is
 //!   `_drawBackground_backTexture` (`bg_styles.rs`), the destination is the
 //!   `WorldSceneLayerTarget` (`WorldSceneLayerTarget.cs:43-64`).
-//! - UNDERWORLD: `DrawBG` (`Main.cs:63973-64063`) runs `DrawSurfaceBG` +
-//!   `DrawUnderworldBackground(GameZoomTarget)` (`:64049-64053`); `DoDraw`
+//! - UNDERWORLD: `DrawBG` (`Main.cs:65697-65787`) runs `DrawSurfaceBG` +
+//!   `DrawUnderworldBackground(GameZoomTarget)` (`:65773-65776`); `DoDraw`
 //!   binds `screenTarget` via `Filters.Scene.BeginCapture` when `flag3`
-//!   (`:62098-62100`, the same gate as `sky_target_active`), else draws to the
-//!   backbuffer. `FilterManager.EndCapture` composites `skyTarget` THEN
-//!   `screenTarget` into `screenTargetSwap`, both `Color.White` under
-//!   `GameViewMatrix.Effects` (`FilterManager.cs:146-152`). So the underworld
-//!   stack lands in `screenTarget`, NOT `backgroundTarget` and NOT `skyTarget`
-//!   (skyTarget holds only the gradient/stars/sun/moon, `:62025-62095`).
+//!   (`:63803-63806`, the same gate as `sky_target_active` — `flag3` at
+//!   `:63727`), else draws to the backbuffer. `FilterManager.EndCapture`
+//!   composites `skyTarget` THEN `screenTarget` into `screenTargetSwap`, both
+//!   `Color.White` under `GameViewMatrix.Effects` (`FilterManager.cs:146-152`).
+//!   So the underworld stack lands in `screenTarget`, NOT `backgroundTarget`
+//!   and NOT `skyTarget` (skyTarget holds only the gradient/stars/sun/moon,
+//!   `:63728-63800`).
 //! - `DrawCapture`'s `!CameraSpaceEffects` arm re-frames the camera onto the
-//!   underworld band before `DrawUnderworldBackground()` (`:56844-56862`).
+//!   underworld band before `DrawUnderworldBackground()` (`:58454-58472`).
 //!
 //! Everything here is pure (no RNG, no GPU); the witnesses re-derive the C#
 //! math independently. The generic layer composite destination is d69's
@@ -46,7 +47,7 @@ use tr_render::SpriteRenderer;
 /// and the zoom resets to 1. `draw_background` takes `camera`/`screen` and
 /// derives `screen_pos = camera - screen*0.5`, so the adapter hands it the
 /// centre of the overridden view; `drawOffset` is the padding because
-/// `drawToScreen` is false inside the capture (`Main.cs:52818`).
+/// `drawToScreen` is false inside the capture (`Main.cs:54279`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BackgroundCaptureView {
     /// `camera = screen_position + screen_size*0.5` (the overridden centre).
@@ -55,15 +56,20 @@ pub(crate) struct BackgroundCaptureView {
     pub screen: Vec2,
     /// `Main.GameViewMatrix.Zoom = Vector2.One` (`:52`).
     pub zoom: f32,
-    /// `drawOffset = (offScreenRange, offScreenRange)` (`Main.cs:52818`,
+    /// `drawOffset = (offScreenRange, offScreenRange)` (`Main.cs:54279`,
     /// `drawToScreen == false`).
     pub draw_offset: Vec2,
 }
 
 /// `WorldSceneLayerTarget.UpdateContent`'s screen override (`:49-52`) mapped to
-/// `draw_background`'s inputs. `screen_position`/`screen_size` are the d69
-/// `LayerCamera` fields (`tr_render::targets::LayerCamera`, the
-/// `Utils.Round`ed top-left and the padded size); `offscreen_range` is
+/// `draw_background`'s inputs. `screen_position` is the `Utils.Round`ed
+/// top-left and `screen_size` the UNPADDED viewport (`Main.screenWidth/Height
+/// = target.Width/Height - offScreenRange*2`, `WorldSceneLayerTarget.cs:49-50`;
+/// the d69 `LayerCamera` fields in `tr_render::targets::LayerCamera`, which
+/// already subtracts the padding). The padded target size
+/// (`viewport + 2*offScreenRange`) must NOT be passed: the body derives
+/// `camera = screen_position + screen_size*0.5`, so a padded size would shift
+/// the camera by `offScreenRange` on both axes. `offscreen_range` is
 /// `Main.offScreenRange` (`family.layout.offscreen_range`).
 pub(crate) fn background_capture_view(
     screen_position: [f32; 2],
@@ -79,7 +85,7 @@ pub(crate) fn background_capture_view(
     }
 }
 
-/// `Main.cs:52818`: `drawOffset = drawToScreen ? Vector2.Zero :
+/// `Main.cs:54279`: `drawOffset = drawToScreen ? Vector2.Zero :
 /// (offScreenRange, offScreenRange)`. The live unpadded viewport passes 0 so
 /// the pad cancels (ANALYSIS); the capture passes the real range.
 pub(crate) fn background_draw_offset(draw_to_screen: bool, offscreen_range: f32) -> Vec2 {
@@ -90,16 +96,16 @@ pub(crate) fn background_draw_offset(draw_to_screen: bool, offscreen_range: f32)
     }
 }
 
-/// The `DoDraw` background consume dispatch (`Main.cs:62207-62215`):
+/// The `DoDraw` background consume dispatch (`Main.cs:63912-63920`):
 /// `drawToScreen` draws `DrawBackground()` straight to the screen; otherwise
 /// the cached `backgroundTarget` is composited (the cave-parallax X shift,
-/// `:62213`). The destination math is d69's `layer_composite_position`; this
+/// `:63918`). The destination math is d69's `layer_composite_position`; this
 /// plan only chooses the arm and carries its inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BackgroundConsume {
-    /// `this.DrawBackground()` (`:62209`).
+    /// `this.DrawBackground()` (`:63914`).
     Direct,
-    /// `spriteBatch.Draw(backgroundTarget.Texture, ...)` (`:62214`) — the
+    /// `spriteBatch.Draw(backgroundTarget.Texture, ...)` (`:63919`) — the
     /// fields are exactly d69 `layer_composite_position(SceneLayer::Background,
     /// position, layer_size, screen_position, camera_center, cave_parallax)`.
     Composite {
@@ -111,7 +117,7 @@ pub(crate) enum BackgroundConsume {
     },
 }
 
-/// `Main.cs:62207-62215` dispatch. `position` is `backgroundTarget.Position`
+/// `Main.cs:63912-63920` dispatch. `position` is `backgroundTarget.Position`
 /// (`WorldSceneLayerTarget.cs:57`, `screenPosition - offScreenRange`),
 /// `layer_size` its texture size, `screen_position` `Main.screenPosition`,
 /// `camera_center` `Main.Camera.Center`.
@@ -137,10 +143,10 @@ pub(crate) fn background_consume(
 }
 
 /// Where the underworld stack (`DrawBG` → `DrawUnderworldBackground`) renders
-/// this frame: `screenTarget` when `flag3` holds (`Main.cs:62098-62100`
+/// this frame: `screenTarget` when `flag3` holds (`Main.cs:63803-63806`
 /// `BeginCapture(screenTarget)`), else the backbuffer. `flag3` is d69's
 /// `sky_target_active(can_capture, foreground_sunlight_effects, draw_to_screen,
-/// map_fullscreen, only_draw_fancy_ui, lighting_not_retro)` (`:62021-62022`).
+/// map_fullscreen, only_draw_fancy_ui, lighting_not_retro)` (`:63726-63727`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnderworldCaptureTarget {
     ScreenTarget,
@@ -165,28 +171,29 @@ pub(crate) fn sky_screen_composite_order() -> [&'static str; 2] {
     ["skyTarget", "screenTarget"]
 }
 
-/// The `ugBackTransition` cross-fade overlay tint (`Main.cs:53077-53081`,
-/// `:53371-53375`, `:53628-53631`, `:53790-53794`): the OLD style's sheet draws
-/// over the new one with every channel (incl. alpha) byte-truncated by
+/// The `ugBackTransition` cross-fade overlay tint (`Main.cs:54537-54544`,
+/// `:54711-54717`, `:55022-55029`, `:55185-55192`): the OLD style's sheet
+/// draws over the new one with every channel (incl. alpha) byte-truncated by
 /// `transition`.
 ///
 /// `base` is one BYTE-QUANTISED channel per component (`b / 255.0`), not
 /// continuous light. The sole caller, `bg.rs::ug_old_sheet_tint`, rebuilds both
 /// earlier casts itself — `(byte)(255*L)` (`Lighting.GetColor`, `Main.cs:54532`),
-/// the `backgroundColor` 0.9 re-truncation `(byte)((int)c * 0.9)` (`:54533`) and
-/// the `1 - localShimmerAlpha` dim (`:54786`) — and hands the result here with a
-/// `+0.5` nudge so this helper's `(c*255) as u8` recovers exactly that byte.
-/// The one cast below is therefore the C# chain's LAST truncation
-/// (`color7.R = (byte)((float)(int)color7.R * ugBackTransition)`, `:54540`; the
-/// cave-cell/8x8 arms are `:54711-54717`, `:54751-54757`), reproducing
-/// `trunc(trunc(255*L)*0.9*t)` rather than a one-step `trunc(255*L*0.9*t)`.
-/// Do NOT feed this raw continuous light: with a non-byte input the cast would
-/// fold the 0.9 into the same truncation and sit up to 1 LSB brighter.
+/// the `backgroundColor` 0.9 re-truncation `(byte)((int)c * 0.9)` (`:54280` +
+/// `:54533`) and the `1 - localShimmerAlpha` dim (`:54786`) — and hands the
+/// result here with a `+0.5` nudge so this helper's `(c*255) as u8` recovers
+/// exactly that byte. The one cast below is therefore the C# chain's LAST
+/// truncation (`color7.R = (byte)((float)(int)color7.R * ugBackTransition)`,
+/// `:54540`; the cave-cell/8x8/16px arms are `:54714-54717`, `:54754-54757`,
+/// `:54792-54795`), reproducing `trunc(trunc(255*L)*0.9*t)` rather than a
+/// one-step `trunc(255*L*0.9*t)`. Do NOT feed this raw continuous light: with
+/// a non-byte input the cast would fold the 0.9 into the same truncation and
+/// sit up to 1 LSB brighter.
 ///
 /// LIVE since the W4-g72 closeout: `bg.rs::push_cave_cell`'s fade arm and the
 /// surface-row second loop call `ug_old_sheet_tint` (which routes its
 /// pre-transition byte through this helper);
-/// the dirt corner-lit overlay (`Main.cs:53681-53687`) instead scales the
+/// the dirt corner-lit overlay (`Main.cs:55143-55149`) instead scales the
 /// corner sum by the transition inside `GetCornerColors` (`Lighting.cs:299`)
 /// and sets the alpha to `(byte)(255*transition)` — that arm folds the scale
 /// itself and does NOT route through this helper (the truncation seat differs).
@@ -195,7 +202,7 @@ pub(crate) fn ug_crossfade_tint(base: [f32; 4], transition: f32) -> [f32; 4] {
     [byte(base[0]), byte(base[1]), byte(base[2]), byte(base[3])]
 }
 
-/// XNA `Rectangle.Intersect` (`Main.cs:56845`): the overlap of two rects, or a
+/// XNA `Rectangle.Intersect` (`Main.cs:58455`): the overlap of two rects, or a
 /// zero rect at the origin when they do not overlap.
 fn rect_intersect(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     let x1 = a[0].max(b[0]);
@@ -224,22 +231,22 @@ fn utils_clamp(value: i32, min: i32, max: i32) -> i32 {
 }
 
 /// The `DrawCapture` `!CameraSpaceEffects` camera override
-/// (`Main.cs:56844-56858`) — the pure re-framing onto the underworld band that
-/// precedes `DrawUnderworldBackground()` (`:56861`). `settings_area` is
+/// (`Main.cs:58454-58469`) — the pure re-framing onto the underworld band that
+/// precedes `DrawUnderworldBackground()` (`:58472`). `settings_area` is
 /// `settings.Area` (tile units), `underworld_layer` is `Main.UnderworldLayer`
-/// (`maxTilesY - 200`, `:2790`), `max_world_view_y` is `MaxWorldViewSize.Y`
-/// (1200, `:679`). Returns the overridden `screenPosition`/`screenWidth`/
+/// (`maxTilesY - 200`, `:3000`), `max_world_view_y` is `MaxWorldViewSize.Y`
+/// (1200, `:762`). Returns the overridden `screenPosition`/`screenWidth`/
 /// `screenHeight`, the `num16` scale and the two transform-translation
 /// adjustments (`vector4` is the saved pre-capture `screenPosition`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct UnderworldCaptureCamera {
     pub screen_position: [f32; 2],
     pub screen_size: [f32; 2],
-    /// `num16 = Max(1f, rectangle2.Height*16f / y2)` (`:56849`).
+    /// `num16 = Max(1f, rectangle2.Height*16f / y2)` (`:58460`).
     pub scale: f32,
-    /// `transform.Translation -= (vector4 - rectangle2.TopLeft*16)` (`:56854`).
+    /// `transform.Translation -= (vector4 - rectangle2.TopLeft*16)` (`:58465`).
     pub translation_sub: [f32; 2],
-    /// The extra `num16 <= 1f` Y adjustment (`:56855-56858`); 0 otherwise.
+    /// The extra `num16 <= 1f` Y adjustment (`:58466-58469`); 0 otherwise.
     pub translation_sub_y_extra: f32,
 }
 
@@ -251,29 +258,29 @@ pub(crate) fn underworld_capture_camera_override(
     max_world_view_y: i32,
     saved_screen_position: [f32; 2],
 ) -> UnderworldCaptureCamera {
-    // Main.cs:56844: value = (0, UnderworldLayer, maxTilesX, maxTilesY - UnderworldLayer).
+    // Main.cs:58454: value = (0, UnderworldLayer, maxTilesX, maxTilesY - UnderworldLayer).
     let value = [0, underworld_layer, max_tiles_x, max_tiles_y - underworld_layer];
-    // Main.cs:56845: rectangle2 = Intersect(settings.Area, value).
+    // Main.cs:58455: rectangle2 = Intersect(settings.Area, value).
     let r2 = rect_intersect(settings_area, value);
-    let y2 = max_world_view_y; // Main.cs:56846
-    // Main.cs:56847: Center.Y = r2.Y + r2.Height/2 (integer); Clamp then - y2/2.
+    let y2 = max_world_view_y; // Main.cs:58456
+    // Main.cs:58457: Center.Y = r2.Y + r2.Height/2 (integer); Clamp then - y2/2.
     let center_y = r2[1] + r2[3] / 2;
     let screen_y =
         utils_clamp(center_y * 16, value[1] * 16 + y2 / 2, (value[1] + value[3]) * 16 - y2 / 2)
             - y2 / 2;
-    // Main.cs:56848: screenPosition.X = rectangle2.Left * 16.
+    // Main.cs:58459: screenPosition.X = rectangle2.Left * 16.
     let screen_x = r2[0] * 16;
-    // Main.cs:56849: num16 = Max(1f, (float)r2.Height*16f / (float)y2).
+    // Main.cs:58460: num16 = Max(1f, (float)r2.Height*16f / (float)y2).
     let num16 = (r2[3] as f32 * 16.0 / y2 as f32).max(1.0);
-    // Main.cs:56850-56851: screenHeight = y2; screenWidth = settings.Area.Width*16.
+    // Main.cs:58461-58462: screenHeight = y2; screenWidth = settings.Area.Width*16.
     let screen_h = y2 as f32;
     let screen_w = (settings_area[2] * 16) as f32;
-    // Main.cs:56854: Translation -= (vector4 - (r2.X*16, r2.Y*16)).
+    // Main.cs:58465: Translation -= (vector4 - (r2.X*16, r2.Y*16)).
     let translation_sub = [
         saved_screen_position[0] - (r2[0] * 16) as f32,
         saved_screen_position[1] - (r2[1] * 16) as f32,
     ];
-    // Main.cs:56855-56858: if (num16 <= 1f) Translation.Y -= r2.Top*16 - screenPosition.Y.
+    // Main.cs:58466-58469: if (num16 <= 1f) Translation.Y -= r2.Top*16 - screenPosition.Y.
     let translation_sub_y_extra = if num16 <= 1.0 {
         (r2[1] * 16) as f32 - screen_y as f32
     } else {
@@ -291,11 +298,11 @@ pub(crate) fn underworld_capture_camera_override(
 /// The underworld layer-plan → sprite adapter: consumes
 /// `underworld_bg::underworld_layer_plan`'s output (`UnderworldLayerPlan`) and
 /// pushes the tiled sheet + the layer-0 black fill, exactly the
-/// `DrawUnderworldBackgroundLayer` loop (`Main.cs:52786-52795`). `tex` is the
+/// `DrawUnderworldBackgroundLayer` loop (`Main.cs:54246-54255`). `tex` is the
 /// `TextureAssets.Underworld[num]` sheet handle — `None` until the Underworld
 /// sheets land outside the 8192 atlas (a second texture array / target), so the
 /// adapter is unwired-safe: it draws nothing without a source. `black_tile_uv`
-/// is `TextureAssets.BlackTile` (the (11,3,7) fill, `:52792`).
+/// is `TextureAssets.BlackTile` (the (11,3,7) fill, `:54252`).
 pub(crate) fn push_underworld_layer(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -317,11 +324,11 @@ pub(crate) fn push_underworld_layer(
         tex.uv[0] + du * (plan.src[0] + plan.src[2]) as f32,
         tex.uv[1] + dv * (plan.src[1] + plan.src[3]) as f32,
     ];
-    // Main.cs:52786-52794: i = num11-2 ..= num11+4+num12; each tile draws at
+    // Main.cs:54246-54254: i = num11-2 ..= num11+4+num12; each tile draws at
     // `position` scaled by num3, then position.X += num10 (the scaled width).
     let size = [plan.src[2] as f32 * plan.scale, plan.src[3] as f32 * plan.scale];
     // The plan lives in the BACKGROUND pass' screen space (`Main.screenWidth /
-    // bgZoom`, `Main.cs:52669-52796`); `push_screen` consumes framebuffer
+    // bgZoom`, `Main.cs:54123-54256`); `push_screen` consumes framebuffer
     // pixels, so the plan is scaled by the bg zoom on the way out. At bgZoom 1
     // this is a no-op, at >1 it removes the hell-stack's zoom-space residue.
     let mut x = plan.position[0];
@@ -337,10 +344,10 @@ pub(crate) fn push_underworld_layer(
             uv,
             [1.0, 1.0, 1.0, 1.0],
         );
-        // Main.cs:52789-52793: layer 0 paints the (11,3,7) black fill under each
+        // Main.cs:54249-54253: layer 0 paints the (11,3,7) black fill under each
         // tile, from the tile's scaled bottom to the screen bottom (clamped >= 0).
         // The fill is an integer `Rectangle`, so its left edge is `(int)position.X`
-        // (`Main.cs:52792`) — truncate the per-tile logical X (`x`), unlike the
+        // (`Main.cs:54252`) — truncate the per-tile logical X (`x`), unlike the
         // sheet quad above which keeps the fractional X. Y/width are already ints
         // in the plan; `fill[0]` is only the first tile's `(int)position.X`.
         if let Some(fill) = plan.black_fill {
@@ -381,14 +388,14 @@ mod bg_target_tests {
 
     #[test]
     fn draw_offset_is_zero_on_screen_and_padded_in_capture() {
-        // Main.cs:52818.
+        // Main.cs:54279.
         assert_eq!(background_draw_offset(true, 192.0), Vec2::ZERO);
         assert_eq!(background_draw_offset(false, 192.0), Vec2::new(192.0, 192.0));
     }
 
     #[test]
     fn consume_dispatch_picks_direct_vs_composite() {
-        // Main.cs:62207-62215.
+        // Main.cs:63912-63920.
         assert_eq!(
             background_consume(true, [0.0, 0.0], (2304, 1584), [0.0, 0.0], [0.0, 0.0], 0.88),
             BackgroundConsume::Direct
@@ -413,7 +420,7 @@ mod bg_target_tests {
 
     #[test]
     fn composite_destination_rederives_the_cave_parallax_x_shift() {
-        // Main.cs:62213-62214 (d69 layer_composite_position, SceneLayer::Background):
+        // Main.cs:63918-63919 (d69 layer_composite_position, SceneLayer::Background):
         // p = position - screenPosition; p.X += (position.X + size.X/2 - center.X)
         //     * (caveParallax - 1). position (808,1808), size 2304x1584,
         // screenPosition (1000,2000), center (1960,2600), parallax 0.88.
@@ -433,7 +440,7 @@ mod bg_target_tests {
 
     #[test]
     fn underworld_routes_to_screen_target_under_flag3() {
-        // Main.cs:62098-62100 BeginCapture(screenTarget) iff flag3.
+        // Main.cs:63803-63806 BeginCapture(screenTarget) iff flag3.
         assert_eq!(underworld_capture_target(true), UnderworldCaptureTarget::ScreenTarget);
         assert_eq!(underworld_capture_target(false), UnderworldCaptureTarget::Backbuffer);
         // FilterManager.cs:150-151: skyTarget first, then screenTarget.
@@ -442,7 +449,7 @@ mod bg_target_tests {
 
     #[test]
     fn crossfade_tint_byte_truncates_every_channel_incl_alpha() {
-        // Main.cs:53077-53081: (byte)((float)(int)c * transition). A lit cell
+        // Main.cs:54537-54544: (byte)((float)(int)c * transition). A lit cell
         // (0.5, 0.6, 0.7, 1.0) at transition 0.5: bytes (127,153,178,255) * 0.5
         // -> (63,76,89,127) -> /255.
         let t = ug_crossfade_tint([0.5, 0.6, 0.7, 1.0], 0.5);
@@ -478,7 +485,7 @@ mod bg_target_tests {
 
     #[test]
     fn capture_camera_override_reflames_onto_the_underworld_band() {
-        // Main.cs:56844-56858. A 4200x1200 world, UnderworldLayer 1000, band
+        // Main.cs:58454-58469. A 4200x1200 world, UnderworldLayer 1000, band
         // value (0,1000,4200,200). settings.Area (100,900,300,400) intersects to
         // (100,1000,300,200). y2 = 1200. Center.Y = 1000+100 = 1100 -> *16 = 17600.
         // Clamp(17600, 1000*16+600=16600, 1200*16-600=18600) = 17600; -600 = 17000.

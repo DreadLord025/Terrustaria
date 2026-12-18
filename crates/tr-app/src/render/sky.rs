@@ -1345,6 +1345,56 @@ pub(crate) fn moon_phase_row_uv(m: &BgTex, moon_phase: u8) -> [f32; 4] {
     [m.uv[0], v0, m.uv[2], v0 + dv]
 }
 
+/// Cancels the frame's extra `GameZoomTarget` in the back-range projection for
+/// one sprite laid out for the background pass.
+///
+/// C# draws the sky/background under `BackgroundViewMatrix`, whose zoom is
+/// `ForcedMinimumZoom` only (`Main.cs:63703`); `GameViewMatrix.Zoom` is the
+/// one that multiplies `Clamp(GameZoomTarget, 1, 2)` (`Main.cs:63704`). The
+/// port's fused frame renders the `back` range with the world projection
+/// `world_zoom = bg_zoom * GameZoomTarget` (`draw.rs`'s `world_zoom`;
+/// `sprite.wgsl:118`), while every sky/bg producer lays its sprites out for
+/// `bg_zoom` (device = logical * `bg_zoom`). Scaling this sprite's world rect
+/// about the view centre by `1 / game_zoom` makes the shader's
+/// `(w - cam) * world_zoom` evaluate to `(w - cam) * bg_zoom`:
+/// `((pos - cam)/g + R*(c*size/g)) * bg_zoom * g = (pos + R*(c*size) - cam) * bg_zoom`.
+fn compensate_back_projection(
+    pos: [f32; 2],
+    size: [f32; 2],
+    camera: Vec2,
+    game_zoom: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let inv = 1.0 / game_zoom;
+    (
+        [
+            camera.x + (pos[0] - camera.x) * inv,
+            camera.y + (pos[1] - camera.y) * inv,
+        ],
+        [size[0] * inv, size[1] * inv],
+    )
+}
+
+/// `DrawSunAndMoon` (`Main.cs:64562-64743`): the body is computed in the
+/// background pass' LOGICAL px (`SceneArea.totalWidth/totalHeight = screen /
+/// bg_zoom`, `Main.cs:63750-63754`; `PlayerInput.SetZoom_Background`,
+/// `PlayerInput.cs:2542-2545`, `:2585-2586`) and the background matrix scales
+/// it to device px by `bg_zoom` (`Main.cs:63703`). Returns the body with
+/// `x`/`y` already multiplied by `zoom`, matching the device-px coordinates
+/// the back-range push helpers take.
+fn celestial_body_device(
+    time: f64,
+    period: f64,
+    bg_top_y: i32,
+    tex_w: f32,
+    screen: Vec2,
+    zoom: f32,
+) -> tr_core::sky::CelestialBody {
+    let mut body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, screen.x / zoom);
+    body.x *= zoom;
+    body.y *= zoom;
+    body
+}
+
 pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -1483,6 +1533,9 @@ pub(crate) fn draw_sky(
     // underground backdrop's brightness ramp (1.2, or 1.0 while blinded).
     global_brightness: f32,
 ) {
+    // Back-range sprites pushed by this pass are compensated at the tail
+    // (`compensate_back_projection`); remember where this pass starts.
+    let back_start = r.back.len();
     // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
     // pale near the horizon. `Main.cs:63762-63768` draws the WHOLE sheet at
     // `(bgStartX, bgTopY)` with height `max(screenHeight, sheetHeight)` — it is
@@ -1713,12 +1766,13 @@ pub(crate) fn draw_sky(
             // `:64624-64627`: `if ((remixWorld && !gameMenu) || remixWorldGen) return;`
             // — a remix world's FRONT END still runs the day-sun branch.
             if let Some(sun_tex) = sky.sun {
-                let mut body = tr_core::sky::celestial_body(
+                let mut body = celestial_body_device(
                     clock_time,
                     tr_core::sky::DAY_LENGTH,
                     bg_top_y,
                     sun_tex.w,
-                    screen.x,
+                    screen,
+                    zoom,
                 );
                 // `num5 *= 1.1f` in the day branch (`Main.cs:62914`).
                 body.scale *= 1.1;
@@ -1767,8 +1821,13 @@ pub(crate) fn draw_sky(
                 if flag {
                     color2[3] = byte((sun_color[2] as f32 - 60.0) * num12);
                 }
-                // C# sun/moon sprite sizes are logical px; the draw helpers
-                // divide by `zoom`, so scale the logical size back up (B2).
+                // `DrawSunAndMoon`'s `vector` (`Main.cs:64659`) is logical px
+                // (`sceneArea` = the background pass' `screenWidth/Height`,
+                // `screen / bg_zoom`, `:63750-63754`) and the background matrix
+                // scales it by `bg_zoom` (`:63703`); `celestial_body_device`
+                // already returns `body.x`/`body.y` in those device px, and the
+                // logical sprite size is `tex.w * body.scale` (logical) times
+                // `zoom` (device).
                 let size = [tex.w * body.scale * zoom, tex.h * body.scale * zoom];
                 let to_f = |c: [u8; 4]| c.map(|v| v as f32 / 255.0);
                 push_screen_rot(
@@ -1858,12 +1917,16 @@ pub(crate) fn draw_sky(
             // The body geometry always uses `Moon[moonType]`'s width
             // (`num6`, `:62862`) — the event sheets share the 50 px row.
             let moon_w = sky.moon[world.moon_type.min(8) as usize].map_or(50.0, |m| m.w);
-            let body = tr_core::sky::celestial_body(
+            // Logical `sceneArea.totalWidth = screen.x / zoom` and logical
+            // `bgTopY` (`Main.cs:64571-64590`, `:64678`), device-scaled by
+            // `celestial_body_device` (`BackgroundViewMatrix.Zoom`, `:63703`).
+            let body = celestial_body_device(
                 clock_time,
                 tr_core::sky::NIGHT_LENGTH,
                 bg_top_y,
                 moon_w,
-                screen.x,
+                screen,
+                zoom,
             );
             // `new Rectangle(0, width * moonPhase, width, width)`: one phase
             // row (`:62970-62978`). The Smiley is a single whole frame at
@@ -2021,6 +2084,24 @@ pub(crate) fn draw_sky(
             background_enabled,
             global_brightness,
         );
+    }
+
+    // `BackgroundViewMatrix.Zoom = ForcedMinimumZoom` (`Main.cs:63703-63704`):
+    // the background pass does NOT scale with `GameZoomTarget`. The fused frame
+    // renders the `back` range with the world projection `bg_zoom * game_zoom`
+    // (`draw.rs`'s `world_zoom`; `sprite.wgsl:118`), while every producer in
+    // this pass lays its sprites out for the background projection `bg_zoom`
+    // (device = logical * `bg_zoom`). Cancel the extra `game_zoom` on the
+    // sprites this pass pushed so the whole back range keeps
+    // `BackgroundViewMatrix` semantics. The layer-target path renders `back`
+    // at `sky_zoom = bg_zoom` (`layer_targets.rs::render_sky_target`), so it
+    // needs no compensation.
+    if !crate::env::layer_targets() && game_zoom != 1.0 {
+        for s in &mut r.back[back_start..] {
+            let (pos, size) = compensate_back_projection(s.pos, s.size, camera, game_zoom);
+            s.pos = pos;
+            s.size = size;
+        }
     }
 }
 
@@ -4502,5 +4583,92 @@ mod j5_sky_fix_tests {
             1,
             "J5-1: layer_targets owns exactly one underground-backdrop submit"
         );
+    }
+
+    /// a17-086 witness — the back-range projection cancellation: with the
+    /// fused frame's world projection `bg_zoom * game_zoom` (`draw.rs`'s
+    /// `world_zoom`; `sprite.wgsl:118`), a sprite laid out for the C#
+    /// `BackgroundViewMatrix` (`zoom = ForcedMinimumZoom`, `Main.cs:63703`)
+    /// lands on the same device pixels as the `bg_zoom` projection once
+    /// `compensate_back_projection` divides it by `GameZoomTarget`.
+    #[test]
+    fn a17_sky_back_projection_cancels_game_zoom() {
+        let camera = Vec2::new(1000.0, 2000.0);
+        let bg_zoom = 2560.0f32 / 1920.0;
+        let game_zoom = 1.5f32;
+        let world_zoom = bg_zoom * game_zoom;
+        let screen = Vec2::new(2560.0, 1440.0);
+        // A full-view world rect under the background pass.
+        let w = [
+            camera.x - screen.x * 0.5 / bg_zoom,
+            camera.y - screen.y * 0.5 / bg_zoom,
+        ];
+        let sz = [screen.x / bg_zoom, screen.y / bg_zoom];
+        let (pos, size) = compensate_back_projection(w, sz, camera, game_zoom);
+        let map = |p: [f32; 2]| {
+            [
+                (p[0] - camera.x) * world_zoom + screen.x * 0.5,
+                (p[1] - camera.y) * world_zoom + screen.y * 0.5,
+            ]
+        };
+        let tl = map(pos);
+        assert!(tl[0].abs() < 0.05 && tl[1].abs() < 0.05, "top-left {tl:?}");
+        let br = map([pos[0] + size[0], pos[1] + size[1]]);
+        assert!(
+            (br[0] - screen.x).abs() < 0.05 && (br[1] - screen.y).abs() < 0.05,
+            "bottom-right {br:?}"
+        );
+        // A rotated sprite keeps its shape under the compensation.
+        let rot = 0.4f32;
+        let corner = |p: [f32; 2], s: [f32; 2], r: f32| {
+            let (sn, cs) = r.sin_cos();
+            [p[0] + s[0] * cs - s[1] * sn, p[1] + s[0] * sn + s[1] * cs]
+        };
+        let got = map(corner(pos, size, rot));
+        let cw = corner(w, sz, rot);
+        let want = [
+            (cw[0] - camera.x) * bg_zoom + screen.x * 0.5,
+            (cw[1] - camera.y) * bg_zoom + screen.y * 0.5,
+        ];
+        assert!(
+            (got[0] - want[0]).abs() < 0.05 && (got[1] - want[1]).abs() < 0.05,
+            "rotated corner {got:?} vs {want:?}"
+        );
+        // GameZoomTarget == 1 leaves the sprite untouched.
+        let (p1, s1) = compensate_back_projection(w, sz, camera, 1.0);
+        assert!(
+            (p1[0] - w[0]).abs() < 1e-3
+                && (p1[1] - w[1]).abs() < 1e-3
+                && (s1[0] - sz[0]).abs() < 1e-3
+                && (s1[1] - sz[1]).abs() < 1e-3
+        );
+    }
+
+    /// a17-083 witness — `DrawSunAndMoon` (`Main.cs:64571-64590`) uses the
+    /// LOGICAL `sceneArea.totalWidth = screen / bg_zoom` (`Main.cs:63750-63754`)
+    /// and maps the logical body position to device px by `bg_zoom`
+    /// (`BackgroundViewMatrix.Zoom`, `:63703`). At 2560x1440 (bg_zoom 4/3):
+    /// sunrise y = 430 logical -> 573.33 device (not 430), noon x = 960 logical
+    /// -> 1280 device (screen centre, not the 2560 physical span).
+    #[test]
+    fn a17_celestial_body_uses_logical_total_width_and_scales_to_device() {
+        let screen = Vec2::new(2560.0, 1440.0);
+        let zoom = 2560.0f32 / 1920.0;
+        let sunrise =
+            celestial_body_device(0.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom);
+        assert!(
+            (sunrise.x - (-114.0 * zoom)).abs() < 1e-3,
+            "sunrise x {}",
+            sunrise.x
+        );
+        assert!(
+            (sunrise.y - 430.0 * zoom).abs() < 1e-2,
+            "sunrise y {} (C# 430 logical -> 573.33 device)",
+            sunrise.y
+        );
+        let noon =
+            celestial_body_device(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom);
+        assert!((noon.x - 1280.0).abs() < 1e-2, "noon x {}", noon.x);
+        assert!((noon.y - 180.0 * zoom).abs() < 1e-2, "noon y {}", noon.y);
     }
 }
