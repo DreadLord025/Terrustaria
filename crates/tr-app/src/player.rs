@@ -37947,7 +37947,7 @@ mod tests {
     /// DW-2.1 — the `TR_CART` pin's body, `Mount.SetMount(MountID.Minecart)`
     /// (`Mount.cs:6269-6379`): the Produced ride-field set lands at its
     /// defaults, the mount buff is granted, and the body grows 42 -> 52
-    /// bottom-center. A same-type re-mount is a no-op (`:6198`); the death
+    /// bottom-center. A same-type re-mount is a no-op (`:6271`); the death
     /// path strips the ride state (`Player.cs:39288`).
     /// S1-L-10b — `Player.GrappleMovement`'s Track Hook hand-over
     /// (`Player.cs:22813-22858`): the hook over a track tile gives the
@@ -38162,8 +38162,8 @@ mod tests {
     }
 
     /// DW-2.3 — off the rails the coast friction is `runSlowdown` = 0.2 per
-    /// tick (`Player.cs:26670` + `:20018-20041`) and a direction-key press
-    /// edge dismounts (`:26672-26674` → `Mount.TryDismount`).
+    /// tick (`Player.cs:26856` + `:20136-20162`) and a direction-key press
+    /// edge dismounts (`:26857-26860` → `Mount.TryDismount`).
     #[test]
     fn off_track_friction_is_point_two_and_direction_press_dismounts() {
         let mut w = cart_world();
@@ -38326,12 +38326,12 @@ mod tests {
     }
 
     /// DW-2.5 — the bouncy bumper (frame 24): the rewind flips the roll and
-    /// the rider keeps the rail (`Minecart.cs:669-691`, `:919-923`;
+    /// the rider keeps the rail (`Minecart.cs:669-691`, `:929-937`;
     /// `Player.cs:28332-28344` toggles `cartFlip` on the held key). The
     /// input-accel suppression half of this item is the `velocity.Y == 0`
     /// gate, exercised on the ramp flight in `ramp_launch_...` — a flat-rail
     /// bounce itself resolves with vy == 0 (the ride snaps zero the march Y
-    /// before the resolve, `Minecart.cs:920`).
+    /// before the resolve, `Minecart.cs:935`).
     #[test]
     fn bouncy_bumper_flips_velocity_and_the_rider_keeps_the_rail() {
         let mut w = cart_world();
@@ -38398,7 +38398,7 @@ mod tests {
     }
 
     /// Review probe (Phase 2 gate fix 1) — the dismount edge fires in the
-    /// stat override (`Player.cs:26672-26674`) and the now-unmounted
+    /// stat override (`Player.cs:26857-26860`) and the now-unmounted
     /// direction block inside `HorizontalMovement` (`:19947-19959`) flips
     /// the facing the SAME tick.
     #[test]
@@ -38507,8 +38507,8 @@ mod tests {
     /// Dirty (plan P2) — `TR_CART` with no rails under the magnet: the
     /// mounted cart just falls under gravity; no ride state, no panic. The
     /// first rest tick flags `on_wrong_ground` (the C# off-track-at-rest
-    /// check, `Player.cs:26666-26675`) and the cart keeps it through the fall
-    /// (`:24371-24374` preserves it for carts).
+    /// check, `Player.cs:26850-26867`) and the cart keeps it through the fall
+    /// (`:24551-24554` preserves it for carts).
     #[test]
     fn cart_with_no_rails_falls_normally() {
         let w = cart_world();
@@ -38571,7 +38571,7 @@ mod tests {
         }
         // Arm the midair trigger state: fuel, the release latch, canRocket.
         // The PIN survives ResetEffects' per-tick `rocket_boots = 0` clear
-        // (`:18760`-area; the `:26628` re-grant reads it). `jump = 1` keeps
+        // (`:18454`-area; the `:26814` re-grant reads it). `jump = 1` keeps
         // the held-jump branch out of the extra-jump chain.
         p.pinned_rocket_boots = 1;
         p.rocket_boots = 1;
@@ -38640,9 +38640,9 @@ mod tests {
     }
 
     /// W4-c14 doc-sweep - the vanity-rocket producer
-    /// (`Player.cs:2760`/`:14420`/`:15023`/`:15222`/`:15380-15400` +
-    /// `UpdateBootVisualEffects` `:36704-36751` + the Red's Leggings 668
-    /// `:13088-13091`): the equip rows set BOTH tiers equal, the social
+    /// (`Player.cs:2744`/`:14513`/`:15123`/`:15323`/`:15478-15502` +
+    /// `UpdateBootVisualEffects` `:37043-37090` + the Red's Leggings 668
+    /// `:13174-13177`): the equip rows set BOTH tiers equal, the social
     /// slot re-derives the visual tier, and tier 6 plays the Item24 cue.
     /// The cue arm reads `vanity_rocket_boots`, so a divergent vanity tier
     /// picks its OWN cue while the gameplay tier stays the thrust source.
@@ -38774,7 +38774,7 @@ mod tests {
         assert_eq!((cues[0].x, cues[0].y), (cx, cy), "the centre position");
         assert!(p.vy < 0.0, "the hop lifted");
         // (`jump = 15` is written by the hop, then the same tick's
-        // jump-released branch clears it - `Player.cs:21026`, the C# order.)
+        // jump-released branch clears it - `Player.cs:21188`, the C# order.)
         // The ground jump (jump held on a resting tick) plays it too.
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(43, false));
@@ -38793,7 +38793,7 @@ mod tests {
         assert_eq!(cues[0].cue, "Item_168");
     }
 
-    /// DW-3.2 - the landing burst (`Minecart.cs:809-813` via the Phase-1
+    /// DW-3.2 - the landing burst (`Minecart.cs:823-827` via the Phase-1
     /// `TrackFlags::landing`): a real fall onto a rail queues the Item53 cue
     /// and exactly 10 sparks at the pre-call magnet point, with the
     /// pre-call rotation (`Player.cs:28313-28314` sets the emitter statics
