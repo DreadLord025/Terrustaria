@@ -40,8 +40,11 @@
 //! order; the dust BODIES are skipped (no draw layer wired here) and the
 //! `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS "Dust &
 //! gore", the `projectile_ai_misc` precedent). `RotatedByRandom`
-//! (`Utils.cs:1697-1700`) is TWO `NextDouble` draws — mapped onto
-//! `next_float` (one Sample() per draw either way, the ai067_b convention).
+//! (`Utils.cs:1777-1780`) is TWO `NextDouble` draws — mapped onto
+//! `next_float` (one Sample() per draw either way, the ai067_b convention),
+//! except the aiStyle-94 angles (`Projectile.cs:33480`, `:33504`), which
+//! keep the f64 draws (`next_double`) and the double cos/sin spin cast to
+//! f32 (`Utils.cs:1744-1753`).
 //! Per style:
 //! - 91: ZERO draws — the dust loop (`:32546-32555`) rolls only NewDust
 //!   internals.
@@ -765,15 +768,17 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             // they are discarded because `:33480` overwrites the velocity.
             let _ = rng.next_range(-30, 31);
             let _ = rng.next_range(-40, -15);
-            // The explicit velocity:
-            // `UnitY.RotatedByRandom(2π) * (3,2) * (NextFloat*0.5+0.5)
-            //  - UnitY` — TWO NextDouble (the rotation) then ONE NextFloat
-            // (the speed), the C#'s left-to-right operand order.
+            // The explicit velocity (`Projectile.cs:33480`):
+            // `UnitY.RotatedByRandom(6.2831854820251465) * (3,2)
+            //  * (NextFloat*0.5+0.5) - UnitY` — TWO NextDouble scaled by
+            // the f32 2π literal (`Utils.cs:1777-1780`), the double
+            // cos/sin cast to f32 (`Utils.cs:1744-1753`), then ONE
+            // NextFloat (the speed), the C#'s left-to-right operand order.
             let (cx, cy) = p.center();
-            let a = rng.next_float() as f64 * std::f64::consts::TAU
-                - rng.next_float() as f64 * std::f64::consts::TAU;
+            let a = rng.next_double() * 6.2831854820251465
+                - rng.next_double() * 6.2831854820251465;
             let speed = rng.next_float() * 0.5 + 0.5;
-            let v = crate::projectile::rotate(Vec2::Y, a as f32)
+            let v = crate::bow_launch::rotated_by(Vec2::Y, a)
                 * Vec2::new(3.0, 2.0)
                 * speed
                 - Vec2::Y;
@@ -795,11 +800,14 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.time_left = 0;
         }
     }
-    // `:32953-32961` — the tail dust gate: the Next(3) ALWAYS draws; the
-    // taken branch's RotatedByRandom(2π) pair draws too (the dust body
-    // and its position/velocity writes are the dust-layer skip).
+    // `:33500-33508` — the tail dust gate: the Next(3) ALWAYS draws; the
+    // taken branch's `UnitY.RotatedByRandom(6.2831854820251465)` pair
+    // (`:33504`) draws too (the dust body and its position/velocity
+    // writes are the dust-layer skip).
     if p.alpha < 90 && rng.next_range(0, 3) == 0 {
-        let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
+        // `Utils.cs:1777-1780` — TWO NextDouble scaled by the f32 2π literal.
+        let _ = rng.next_double() * 6.2831854820251465
+            - rng.next_double() * 6.2831854820251465;
     }
     // `:32962` — Lighting.AddLight: the light-layer skip (module doc).
 }
@@ -1616,7 +1624,11 @@ const OFFSETS_PLAYER_ONHAND: [(f32, f32); 20] = [
 pub(crate) struct MedusaTick {
     /// `(npc index, npc centre x, npc centre y)` per strike ray, in the
     /// distance-sorted order (`NPCDistanceByIndexComparator`, `:189-195`
-    /// — the Item2 distance compare).
+    /// — the Item2 distance compare). The strike ray's spawn position and
+    /// seek-velocity origin is the PRE-tail Centre (`Projectile.cs:45359`
+    /// `position = Center`), captured by the pool's aiStyle-100 arm before
+    /// this call (`projectile.rs`, F151 c1733) — it is not carried here
+    /// because the tail re-anchor (`:45424`) rewrites `p.pos` this tick.
     pub strikes: Vec<(usize, f32, f32)>,
     /// `num5` — the average strike rotation (facing 1 → 0, else π on an
     /// empty target set), `Some` only on a fire tick. The caller rolls the
@@ -2381,6 +2393,61 @@ mod tests {
         assert_eq!(rng.floats, 2);
     }
 
+    /// A stream with fixed `NextDouble` values (the `next_float` speed draw
+    /// returns 0.0 → speed 0.5) that counts each draw kind (c1906).
+    struct FixedDoubleRng {
+        doubles: [f64; 2],
+        next: usize,
+        double_draws: usize,
+        float_draws: usize,
+    }
+    impl DropRng for FixedDoubleRng {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            self.float_draws += 1;
+            0.0
+        }
+        fn next_double(&mut self) -> f64 {
+            let v = self.doubles.get(self.next).copied().unwrap_or(0.0);
+            self.next += 1;
+            self.double_draws += 1;
+            v
+        }
+    }
+
+    /// c1906 — the coin velocity angle is `RotatedByRandom(6.2831854820251465)`
+    /// (`Projectile.cs:33480`): TWO `NextDouble()` draws scaled by the f32 2π
+    /// literal, then the double cos/sin cast to f32 (`Utils.cs:1777-1780`,
+    /// `Utils.cs:1744-1753`), then ONE `NextFloat` speed. The old f32
+    /// `next_float` angle had the same step count but different low-order
+    /// digits; this stream makes the two paths disjoint (the old path would
+    /// read `next_float` = 0.0 → angle 0 → velocity (0, 0)).
+    #[test]
+    fn w4_d10_s94_the_coin_velocity_uses_double_rotated_by_random() {
+        let mut p = proj(518);
+        p.ai[0] = 60.0; // this tick ages to 61 → the fountain arm
+        p.ai[1] = 1.0; // localAI[0] hits the cadence at once
+        let mut rng = FixedDoubleRng {
+            doubles: [0.25, 0.0],
+            next: 0,
+            double_draws: 0,
+            float_draws: 0,
+        };
+        ai_coin_portal(&mut p, &mut rng);
+        let (_, _, vx, vy) = p.wants_coin_drop.expect("the coin drop");
+        assert_eq!(rng.double_draws, 2, "TWO NextDouble for the rotation");
+        assert_eq!(rng.float_draws, 1, "ONE NextFloat for the speed");
+        // angle = 0.25 * 6.2831854820251465 (the f32 2π literal, NOT f64 TAU):
+        // UnitY rotated by ~π/2 → (−sin, cos) → *(3,2)*0.5 − Y.
+        let a = 0.25 * 6.2831854820251465;
+        let want_rot = Vec2::new(-(a.sin() as f32), a.cos() as f32);
+        let want = want_rot * Vec2::new(3.0, 2.0) * 0.5 - Vec2::Y;
+        assert_eq!((vx, vy), (want.x, want.y));
+        assert!((vx - (-1.5)).abs() < 1e-6, "the rotated UnitY X is pinned to -1.5");
+    }
+
     /// The 523 row (`Projectile.cs:5929-5938`): 32×32, aiStyle 95, alpha
     /// 255, ranged, penetrate 1, the stock tileCollide.
     #[test]
@@ -2481,6 +2548,34 @@ mod tests {
         q.vel = Vec2::new(3.0, 0.0);
         toxic_bubble_move(&mut q, &w2);
         assert!(!q.active, "the contact kill");
+    }
+
+    /// c1907 — Living Wood Leaves (192) are solid: `Main.cs:10544` sets
+    /// `tileSolid[192] = true` and `Collision.TileCollision`
+    /// (`Collision.cs:2326-2334`) has no 192 exception. The bubble's 10×10
+    /// contact probe must see it and kill.
+    #[test]
+    fn w4_d10_s95_the_bubble_dies_on_living_wood_leaves_192() {
+        let mut w = World::new("t".into(), 300, 200);
+        let mut p = proj(523);
+        p.vel = Vec2::new(3.0, 0.0);
+        let tx = ((p.pos.x + p.w * 0.5 + 5.0 + 3.0) / 16.0) as i32;
+        let ty = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
+        let i = w.index(tx, ty);
+        w.tiles[i] = tr_core::tile::Tile { kind: 192, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(
+            crate::player::collides_rect(
+                &w,
+                p.pos.x + p.w * 0.5 - 5.0 + 3.0,
+                p.pos.y + p.h * 0.5 - 5.0,
+                10.0,
+                10.0,
+            ),
+            "the 10x10 probe sees tile 192 as solid"
+        );
+        toxic_bubble_move(&mut p, &w);
+        assert!(!p.active, "192 is solid: the contact kill");
     }
 
     /// The 524 row (`Projectile.cs:5939-5952`): 10×10, aiStyle 96, alpha
@@ -3301,5 +3396,42 @@ mod tests {
         assert_eq!(p.pos, Vec2::new(cx - 2.0 - 9.0, cy - 4.0 - 9.0));
         assert_eq!(p.rot, 0.0, "the gravDir=1 rotation");
         assert_eq!(p.sprite_direction, p.direction);
+    }
+
+    /// c1910 — the fire origin is the PRE-tail Centre (`Projectile.cs:45359`
+    /// `position = Center`): the average strike rotation is measured from
+    /// the slot centre at the AI head, BEFORE the tail re-anchors `Center`
+    /// to the hand (`:45424`). (The pool's 536 spawn positions/velocities
+    /// read the same pre-tail centre — `projectile.rs` F151 c1733.)
+    #[test]
+    fn w4_d10_s100_the_fire_origin_is_the_pre_tail_centre() {
+        let w = World::new("t".into(), 300, 200);
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.channel = true;
+        pl.mana = 100;
+        pl.mana_cost = 1.0;
+        pl.x = 1600.0;
+        pl.y = 800.0;
+        let mut p = proj(535);
+        p.damage = 40;
+        let head = Vec2::from(p.center());
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, p.pos.x + 100.0, p.pos.y, 1, 0.0);
+        n.hp = 40;
+        n.max_hp = 40;
+        let nc = npc_center(&n);
+        let mut rng = CensusRng::default();
+        let tick = ai_medusa_head(
+            &mut p, &w, &[n], Some(&mut pl), Some(Vec2::X), 0, &mut rng,
+        );
+        let want = nc - head;
+        let want_num5 = want.y.atan2(want.x);
+        let got = tick.scatter_rotation.expect("the fire tick hands back num5");
+        assert!(
+            (got - want_num5).abs() < 1e-6,
+            "num5 is measured from the pre-tail Centre: got {got}, want {want_num5}"
+        );
+        // The tail re-anchors Center to the hand (`:45424`): the post-call
+        // centre differs, so a post-tail read could not yield `want_num5`.
+        assert_ne!(Vec2::from(p.center()), head, "the tail moves Center (:45424)");
     }
 }
