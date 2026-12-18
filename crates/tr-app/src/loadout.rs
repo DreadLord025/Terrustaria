@@ -674,6 +674,35 @@ fn silently_shoot_summon(
                 (n.x, n.y)
             };
             let tail_ai0 = projectiles.slots()[tail_slot].ai[0];
+            // `Player.cs:49121-49125` — resolve `proj` (the chain's current
+            // last segment) from the tail's `ai[0]` key through
+            // `((ProjectileKey)tail.ai[0]).TryGetActive(ProjectileID.Sets.
+            // StardustDragon)`: the key's active + owner + generation check
+            // gated to the 625-628 set. A dead reference aborts the grow arm
+            // BEFORE any spawn (`Invariant.Assert(false); return;`).
+            let (key_owner, key_slot, key_gen) =
+                crate::net::projectile_key_parts(tail_ai0.to_bits() as i32);
+            let prev_seg = projectiles
+                .slots()
+                .get(key_slot)
+                .filter(|p| {
+                    p.active
+                        && p.owner == key_owner
+                        && p.generation == key_gen
+                        && matches!(
+                            p.kind,
+                            crate::projectile::STARDUST_DRAGON_HEAD
+                                | crate::projectile::STARDUST_DRAGON_BODY_1
+                                | crate::projectile::STARDUST_DRAGON_BODY_2
+                                | crate::projectile::STARDUST_DRAGON_TAIL
+                        )
+                        && crate::net::projectile_key(p.owner, key_slot, p.generation)
+                            == tail_ai0.to_bits() as i32
+                })
+                .map(|_| key_slot);
+            let Some(prev_seg) = prev_seg else {
+                return;
+            };
             let body_row = crate::projectile::proj_data(proj + 1);
             let Some(body_row) = body_row else {
                 return;
@@ -710,7 +739,11 @@ fn silently_shoot_summon(
             ) else {
                 return;
             };
-            // `:48541-48549` — the links + the ai[1] = 1 / netUpdate trio.
+            // `Player.cs:49128-49131` — the `localAI[1]` relinks: the surviving
+            // parent `proj` (resolved from the tail's `ai[0]` key) → new body1,
+            // body1 → new body2, body2 → tail; the tail's `ai[0]` re-keys to
+            // body2. The `ai[1] = 1` / netUpdate / originalDamage trio follows.
+            projectiles.set_local_ai1(prev_seg, body1 as f32);
             projectiles.set_local_ai1(body1, body2 as f32);
             projectiles.set_ai1(body1, 1.0);
             projectiles.set_local_ai1(body2, tail_slot as f32);
@@ -763,7 +796,10 @@ fn silently_shoot_summon(
                 projectiles.set_ai0(slot, f32::from_bits(key as u32));
             }
         }
-        // `:48530-48531` — the backlinks are raw SLOT INDICES.
+        // `Player.cs:49111-49113` — the backlinks: head → body1 → body2 →
+        // tail as raw SLOT INDICES (`localAI[1]` is read as `(int)` by
+        // `TryGetNextStardustDragonSegment`, `Projectile.cs:43854`).
+        projectiles.set_local_ai1(slots[0], slots[1] as f32);
         projectiles.set_local_ai1(slots[1], slots[2] as f32);
         projectiles.set_local_ai1(slots[2], slots[3] as f32);
         for slot in slots {
@@ -777,10 +813,17 @@ fn silently_shoot_summon(
             projectiles.set_local_ai0(slot, 30.0);
         }
     } else if item.kind == 2535 {
-        // `:48468-48474` — the Optic Staff spawns BOTH twins (387 + 388),
-        // zero velocity (the `RotatedBy` of a zero vector), ai1 = 1.
-        for k in [proj, proj + 1] {
-            let _ = spawn_minion(projectiles, k, 0.0, 1.0);
+        // `Player.cs:49045-49055` — the Optic Staff spawns BOTH twins (387 +
+        // 388), zero velocity (the `RotatedBy` of a zero vector), ai1 = 1,
+        // then links the second twin's `localAI[1]` to the FIRST twin's
+        // `ProjectileKey` (`Main.projectile[num146].localAI[1] =
+        // Main.projectile[num145].key`; the 388 arm's `TryGetActive(387)`
+        // reads it back at `Projectile.cs:30022`).
+        let first = spawn_minion(projectiles, proj, 0.0, 1.0);
+        let second = spawn_minion(projectiles, proj + 1, 0.0, 1.0);
+        if let (Some(first), Some(second)) = (first, second) {
+            let key = projectiles.key_of(first);
+            projectiles.set_local_ai1(second, f32::from_bits(key as u32));
         }
     } else if item.kind == 2551 {
         // `:48476-48481` — the Spider Staff cycles 390/391/392 via
@@ -1268,6 +1311,22 @@ mod tests {
         let kinds: Vec<u16> = projectiles.slots().iter().filter(|s| s.active).map(|s| s.kind).collect();
         assert_eq!(kinds, vec![387, 388], "both twins, ai1 = 1");
         assert!(projectiles.slots().iter().filter(|s| s.active).all(|s| s.ai[1] == 1.0));
+        // `Player.cs:49054` — the 388 twin's `localAI[1]` carries the 387
+        // twin's `ProjectileKey` (raw float bit pattern; the 388 arm's
+        // `TryGetActive(387)` reads it back at `Projectile.cs:30022`).
+        let twin_slots: Vec<usize> = projectiles
+            .slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.active)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(twin_slots.len(), 2);
+        assert_eq!(
+            projectiles.slots()[twin_slots[1]].local_ai[1],
+            f32::from_bits(projectiles.key_of(twin_slots[0]) as u32),
+            "the 388 twin's localAI[1] is the 387 twin's key (Player.cs:49054)"
+        );
         // Spider 2551 — the cycle counter advances on every respawn.
         let (mut player, inventory, w) = respawn_fixture(2551, 0);
         let mut projectiles = crate::projectile::ProjectilePool::new();
@@ -1368,15 +1427,75 @@ mod tests {
             projectiles.slots()[tail].ai[0],
             f32::from_bits(projectiles.key_of(b2) as u32)
         );
-        // The localAI[1] backlinks: body1→body2, body2→tail (`:48541/:48544`).
+        // The localAI[1] backlinks (`Player.cs:49128-49130`): the surviving
+        // parent `proj` (resolved from the tail's ai[0] key — here the head)
+        // → body1, body1 → body2, body2 → tail.
+        assert_eq!(projectiles.slots()[head].local_ai[1], b1 as f32);
         assert_eq!(projectiles.slots()[b1].local_ai[1], b2 as f32);
         assert_eq!(projectiles.slots()[b2].local_ai[1], tail as f32);
         assert_eq!(projectiles.slots()[tail].ai[1], 1.0, "the tail's ai[1] = 1");
         assert!(projectiles.slots()[tail].net_update, "the tail's netUpdate");
         assert_eq!(projectiles.slots()[tail].original_damage, 40, "`:48552`");
-        // The head is untouched by the grow arm (no writes in the C#).
+        // The head's ai[1] / netUpdate stay untouched by the grow arm.
         assert_eq!(projectiles.slots()[head].ai[1], 0.0);
         assert!(!projectiles.slots()[head].net_update);
+    }
+
+    /// `Player.cs:49121-49131` — the grow arm resolves `proj` from the
+    /// tail's `ai[0]` key (`TryGetActive(StardustDragon)`), which in a
+    /// well-formed chain is the last body (627), so the `proj.localAI[1] =
+    /// num154` rewrite lands on that body, not on the head.
+    #[test]
+    fn the_dragon_grow_arm_resolves_proj_from_tail_ai0() {
+        let (mut player, inventory, w) = respawn_fixture(3531, 0);
+        let mut projectiles = crate::projectile::ProjectilePool::new();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let (pcx, pcy) = player.center();
+        let head = projectiles
+            .spawn_with_data_ai_owned(625, 0, 100.0, 100.0, 0.0, 0.0, 0, 2.0, 0.0, 0.0)
+            .expect("the head row");
+        let body1 = projectiles
+            .spawn_with_data_ai_owned(626, 0, 112.0, 100.0, 0.0, 0.0, 0, 2.0, 0.0, 0.0)
+            .expect("the body1 row");
+        let body2 = projectiles
+            .spawn_with_data_ai_owned(627, 0, 124.0, 100.0, 0.0, 0.0, 0, 2.0, 0.0, 0.0)
+            .expect("the body2 row");
+        let tail = projectiles
+            .spawn_with_data_ai_owned(628, 0, 136.0, 100.0, 0.0, 0.0, 0, 2.0, 0.0, 0.0)
+            .expect("the tail row");
+        // A complete surviving chain: each segment's ai[0] names its parent;
+        // the tail's ai[0] names the last body (627).
+        let hk = projectiles.key_of(head);
+        let b1k = projectiles.key_of(body1);
+        let b2k = projectiles.key_of(body2);
+        projectiles.set_ai0(body1, f32::from_bits(hk as u32));
+        projectiles.set_ai0(body2, f32::from_bits(b1k as u32));
+        projectiles.set_ai0(tail, f32::from_bits(b2k as u32));
+        let cursor = glam::Vec2::new(pcx + 32.0, pcy);
+        respawn_minions(
+            &[MinionRecord { item_type: 3531, item_prefix: 0 }],
+            &mut player,
+            &inventory,
+            &w,
+            &mut projectiles,
+            0,
+            cursor,
+            &mut rng,
+        );
+        assert_eq!(projectiles.slots().iter().filter(|s| s.active).count(), 6);
+        // The two new bodies land on the first free slots 4 and 5.
+        let (new1, new2) = (4, 5);
+        assert_eq!(projectiles.slots()[new1].kind, 626);
+        assert_eq!(projectiles.slots()[new2].kind, 627);
+        // The rewrite lands on the tail's ai[0] target (body2, not the head).
+        assert_eq!(projectiles.slots()[body2].local_ai[1], new1 as f32);
+        assert_eq!(projectiles.slots()[new1].local_ai[1], new2 as f32);
+        assert_eq!(projectiles.slots()[new2].local_ai[1], tail as f32);
+        assert_eq!(projectiles.slots()[head].local_ai[1], 0.0);
+        assert_eq!(
+            projectiles.slots()[tail].ai[0],
+            f32::from_bits(projectiles.key_of(new2) as u32)
+        );
     }
 
     /// The fresh-chain arm runs only when NEITHER head nor tail lives; a
@@ -1423,6 +1542,19 @@ mod tests {
         );
         let kinds: Vec<u16> = projectiles.slots().iter().filter(|s| s.active).map(|s| s.kind).collect();
         assert_eq!(kinds, vec![625, 626, 627, 628], "the fresh four-part chain");
+        // `Player.cs:49111-49113` — all three `localAI[1]` links:
+        // head → body1, body1 → body2, body2 → tail (raw slot indices).
+        let find = |kind: u16| {
+            projectiles
+                .slots()
+                .iter()
+                .position(|s| s.active && s.kind == kind)
+                .expect("each fresh-chain segment is active")
+        };
+        let (h, b1, b2, t) = (find(625), find(626), find(627), find(628));
+        assert_eq!(projectiles.slots()[h].local_ai[1], b1 as f32, "head → body1 (:49111)");
+        assert_eq!(projectiles.slots()[b1].local_ai[1], b2 as f32, "body1 → body2 (:49112)");
+        assert_eq!(projectiles.slots()[b2].local_ai[1], t as f32, "body2 → tail (:49113)");
         for s in projectiles.slots().iter().filter(|s| s.active) {
             assert_eq!((s.vel.x, s.vel.y), (0.0, 0.0), "the fresh arm's zero velocity");
             assert_eq!(s.damage, 0, "the fresh arm spawns Damage = 0");
