@@ -19,10 +19,15 @@
 //! appends through [`crate::settings::Settings::track_secret_seed`].
 //! [`interface_rows`] stays the draft-only projection the unit tests pin.
 //!
-//! Deviations: the enable particle burst (`SpawnParticles`, `:238-255`)
-//! is not drawn; the gamepad snap points are out of scope (§J.3); the
-//! `MouseOverSeed` held-button re-click (`:174-177`) is not ported (the
-//! port's click fires on the press edge only).
+//! Deviations: the enable particle burst (`SpawnParticles`, `:240-257`;
+//! `Spawn_RainbowRodHit` `:259-308`, `Spawn_BestReforge` `:310-344`,
+//! `DrawSeedSystems` `:441-447`; c2585) is not drawn: it needs the state's
+//! persistent `SeedParticleSystem`/`SeedDust` on `SecretSeedsState`
+//! (`app/flow.rs`), the unported `ParticleRenderer`/`PrettySparkleParticle`
+//! renderer path and a front-end `Main.rand` stream; the gamepad snap points
+//! are out of scope (§J.3); the `MouseOverSeed` held-button re-click
+//! (`:174-177`) is not ported (the port's click fires on the press edge
+//! only).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -256,14 +261,19 @@ pub fn click_at(screen: Vec2, mouse: Vec2, rows: usize, scroll: f32, attached: b
     Click::None
 }
 
-/// The wheel target: the list rect or the attached scrollbar.
+/// The wheel target: the list rect only. The attached `UIScrollbar` is a
+/// `_containerPanel` sibling (`Recalculate`, `:358-360`) with no
+/// `ScrollWheel` override (`UIScrollbar.cs:103-151` overrides only
+/// `DrawSelf`/`LeftMouseDown`/`LeftMouseUp`); `UIElement.ScrollWheel`
+/// (`UI/UIElement.cs:542-551`) bubbles to the parent, so a notch over the
+/// bar never reaches `_worldList` (`UIList.cs:109-116`).
 pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
     let root = root_rect(screen);
     let panel = panel_rect(&root);
     let inner = list_container_inner(&panel);
     let attached = content_height(rows) > inner[3];
     let list = list_rect(&inner, attached);
-    in_rect(mouse, list) || (attached && in_rect(mouse, scrollbar_rect(&inner)))
+    in_rect(mouse, list)
 }
 
 /// `ClickSecretSeed` (`:219-236`): an enabled row disables (the text
@@ -272,7 +282,19 @@ pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
 /// C#'s `_creationState2` calls (`:227`/`:233`).
 pub fn toggle_row(draft: &mut NewWorldDraft, row: &SeedRow) {
     if row.enabled {
+        // `SecretSeed.Disable(optionValue)` (`:228`) flips the registry
+        // object's `Enabled` unconditionally. The entered list keeps the raw
+        // trimmed input (`_optionSeed`, `UIWorldCreation.cs:823,844`; the
+        // port's `draft.secret_texts` does too, `app/mod.rs:5457`) while the
+        // row's `unlock_text` is the filtered `TextThatWasUsedToUnlock`
+        // (`WorldGen.cs:498-508`). `RemoveSeedFromSeedMenu`'s exact match
+        // (`:229`, `world_creation.rs:304-308`) misses punctuation/non-ASCII
+        // input (`'pumpkinseason!'`), so also remove every entered text that
+        // resolves to the same seed id.
         draft.remove_seed_from_seed_menu(&row.unlock_text);
+        draft
+            .secret_texts
+            .retain(|t| tr_core::seeds::check_input_for_secret_seed(t) != Some(row.id));
         // The C# rows come from the persistent `SeedsForInterface` tracker,
         // so a disabled seed keeps its (greyed) row and can be toggled back
         // (`UIWorldCreationAdvancedSecretSeedsList.cs:223-227`). Park the
@@ -317,8 +339,25 @@ fn scrollbar_handle_alpha(inner: &[f32; 4], content: f32, scroll: f32, mouse: Ve
     panel::scrollbar_handle_tint(false, hovering)[0]
 }
 
+/// The Apply panel's `FadedMouseOut` latch (`:376-377`, `:396-409`): the
+/// ctor's `new Color(63, 82, 151) * 0.7f` (`UIPanel.cs:20`,
+/// `uistate::TEXT_PANEL_BG`) until the panel is hovered once, then the
+/// `FadedMouseOut` restore `new Color(63, 82, 151) * 0.8f`
+/// (`uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT`) for the rest of the screen
+/// instance's life. C# keeps it in the `_backButton` `UITextPanel`'s
+/// `BackgroundColor` field, rebuilt by each `new
+/// UIWorldCreationAdvancedSecretSeedsList` open
+/// (`UIWorldCreationAdvanced.cs:209`), so the state flag belongs on
+/// `SecretSeedsState` (`app/flow.rs`) — the cross-file wiring half of c2587.
+pub fn apply_bg(hovered_ever: &mut bool, hovered: bool) -> [u8; 4] {
+    *hovered_ever = uistate::faded_after(*hovered_ever, hovered);
+    uistate::faded_panel_bg(uistate::TEXT_PANEL_BG, *hovered_ever)
+}
+
 /// `UIWorldCreationAdvancedSecretSeedsList.Draw` (`:431-436`, minus the
-/// gamepad points and the particle systems).
+/// gamepad points and the particle systems). The stateless entry point
+/// resets the Apply hover-out latch every call (no `SecretSeedsState` here);
+/// [`draw_screen_with_faded`] carries the persisted flag (c2587).
 pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -326,6 +365,35 @@ pub fn draw_screen(
     tracked: &[String],
     screen: Vec2,
     scroll: f32,
+    mouse: Vec2,
+) {
+    let mut apply_hovered_ever = false;
+    draw_screen_with_faded(
+        r,
+        lookups,
+        draft,
+        tracked,
+        screen,
+        scroll,
+        &mut apply_hovered_ever,
+        mouse,
+    );
+}
+
+/// [`draw_screen`] with the Apply panel's persisted `FadedMouseOut` latch
+/// (`_backButton.BackgroundColor`, `:376-377`, `:396-409`). The caller
+/// passes `SecretSeedsState`'s flag (`app/flow.rs`), fresh `false` per
+/// `SecretSeedsOpen` like C#'s new UIState (`UIWorldCreationAdvanced.cs:
+/// 209`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_screen_with_faded(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    draft: &NewWorldDraft,
+    tracked: &[String],
+    screen: Vec2,
+    scroll: f32,
+    apply_hovered_ever: &mut bool,
     mouse: Vec2,
 ) {
     let root = root_rect(screen);
@@ -416,20 +484,24 @@ pub fn draw_screen(
         y += text::line_height(lookups) * 0.7;
     }
 
-    // The Apply panel (`UI.Apply`, 0.65 large).
+    // The Apply panel (`UI.Apply`, 0.65 large, the faded pair). `:396-409`:
+    // `FadedMouseOver` draws `new Color(73, 94, 171)` while hovered
+    // (`draw_text_panel`'s hover pair) and `FadedMouseOut` restores
+    // `new Color(63, 82, 151) * 0.8f` (`apply_bg`'s latch).
     let apply = apply_rect(&root);
     let label = lang::text("UI.Apply");
+    let hovered = in_rect(mouse, apply);
     let style = uistate::TextPanelStyle {
         text_scale: 0.65,
         large: true,
         padding: 12.0,
-        bg: uistate::TEXT_PANEL_BG,
+        bg: apply_bg(apply_hovered_ever, hovered),
         border: uistate::TEXT_PANEL_BORDER,
     };
     // `UITextPanel`'s large `_textSize.X` is the Death-font measure at scale 1
     // (`UITextPanel.cs:126-131`); `draw_text_panel` applies the 0.65 itself.
     let w = text::large_text_width(r, lookups, &label);
-    uistate::draw_text_panel(r, lookups, apply, &style, &label, w, in_rect(mouse, apply));
+    uistate::draw_text_panel(r, lookups, apply, &style, &label, w, hovered);
 }
 
 /// One 40 px seed row (`GroupOptionButton<SecretSeed>`, `:103-118`): the
@@ -700,6 +772,84 @@ mod tests {
         assert_eq!(
             scrollbar_handle_alpha(&inner, content, 52.0, Vec2::new(1030.0, 250.0)),
             idle
+        );
+    }
+
+    /// c2584 (`a02-090`): the attached `UIScrollbar` is a `_containerPanel`
+    /// sibling (`UIWorldCreationAdvancedSecretSeedsList.cs:358-360`) with no
+    /// `ScrollWheel` override (`UIScrollbar.cs:103-151`); a notch over it
+    /// bubbles to the container (`UI/UIElement.cs:542-551`), never to
+    /// `_worldList` (`UIList.cs:109-116`), so only the list rect is a wheel
+    /// target.
+    #[test]
+    fn the_wheel_targets_the_list_but_not_the_attached_scrollbar() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let panel = panel_rect(&root);
+        let inner = list_container_inner(&panel);
+        // 6 rows (270 px) attach the bar: list x 562..1017, bar x 1022..1042.
+        let list = list_rect(&inner, true);
+        assert_eq!(list, [562.0, 214.0, 455.0, 218.0]);
+        assert_eq!(scrollbar_rect(&inner), [1022.0, 214.0, 20.0, 218.0]);
+        assert!(wheel_target(screen, Vec2::new(700.0, 250.0), 6));
+        assert!(wheel_target(screen, Vec2::new(1010.0, 250.0), 6));
+        assert!(!wheel_target(screen, Vec2::new(1030.0, 250.0), 6));
+        assert!(!wheel_target(screen, Vec2::new(700.0, 500.0), 6));
+        // No bar detached: the full-width list still scrolls.
+        assert!(wheel_target(screen, Vec2::new(1030.0, 250.0), 1));
+    }
+
+    /// c2584 (`a02-092`): the row's `unlock_text` is the filtered
+    /// `TextThatWasUsedToUnlock` (`WorldGen.cs:498-508`) while the draft
+    /// keeps the raw trimmed input (`UIWorldCreation.cs:823,844`); disabling
+    /// resolves the seed id like `SecretSeed.Disable(optionValue)`
+    /// (`UIWorldCreationAdvancedSecretSeedsList.cs:228`), so punctuation
+    /// input (`'pumpkinseason!'`) disables too.
+    #[test]
+    fn disabling_a_row_with_filtered_punctuation_works() {
+        let mut draft = NewWorldDraft::new(0, 0);
+        draft.add_seed_from_seedmenu("pumpkinseason!");
+        let rows = interface_rows(&draft);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "halloweenGen");
+        assert_eq!(rows[0].unlock_text, "pumpkinseason");
+        assert!(rows[0].enabled);
+        toggle_row(&mut draft, &rows[0]);
+        assert!(!draft.has_entered_special_seed());
+        let rows = interface_rows(&draft);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].unlock_text, "pumpkinseason");
+        assert!(!rows[0].enabled);
+        // Re-enabling adds the canonical filtered text.
+        toggle_row(&mut draft, &rows[0]);
+        assert!(draft.has_entered_special_seed());
+        assert_eq!(draft.secret_texts, ["pumpkinseason"]);
+    }
+
+    /// c2587 (`a02-091`): the Apply panel's `FadedMouseOut` restores
+    /// `new Color(63, 82, 151) * 0.8f` (`:406`) after the first hover, and
+    /// the ctor `*0.7` (`UIPanel.cs:20`) never returns for that state; a
+    /// fresh open starts at 0.7 again (`UIWorldCreationAdvanced.cs:209`).
+    #[test]
+    fn the_apply_panel_latches_the_post_hover_out_background() {
+        let mut latch = false;
+        assert_eq!(apply_bg(&mut latch, false), uistate::TEXT_PANEL_BG);
+        assert_eq!(
+            apply_bg(&mut latch, true),
+            uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            "the hover frame carries the restore bg; draw_text_panel paints \
+             the `:399` hover pair over it"
+        );
+        assert_eq!(apply_bg(&mut latch, false), [50, 65, 120, 204]);
+        assert_eq!(
+            apply_bg(&mut latch, false),
+            uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT
+        );
+        let mut fresh = false;
+        assert_eq!(apply_bg(&mut fresh, false), uistate::TEXT_PANEL_BG);
+        assert_ne!(
+            uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            uistate::TEXT_PANEL_BG
         );
     }
 }
