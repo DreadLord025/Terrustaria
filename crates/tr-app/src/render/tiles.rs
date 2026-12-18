@@ -652,6 +652,26 @@ fn draw_local_player(
     quads
 }
 
+/// `Main.DrawWaters`' prepare rect (`Main.cs:59102-59104`):
+/// `TileDrawing.GetScreenDrawArea(!drawToScreen, out _, out firstTileX, out
+/// lastTileX, out firstTileY, out lastTileY)` then
+/// `drawArea = new Rectangle(firstTileX, firstTileY, lastTileX - firstTileX,
+/// lastTileY - firstTileY)`. In inclusive tile indices that is
+/// `first..=last-1` on both axes — the C# `PrepareDraw(drawArea)` cells.
+/// `LiquidRenderer.InternalPrepareDraw` adds its own `CACHE_PADDING` ±2 on
+/// top (`LiquidRenderer.cs:161-164`), so feeding it the Draw loop's padded
+/// bounds (`tile_pass::draw_loop_bounds`: X `first-2 ..< last+2`, Y
+/// `first ..< last+4`) inflated the cache/bubble rectangle by 2 columns each
+/// side and 4 rows at the bottom (a16-175).
+fn liquid_draw_area(area: &crate::render::tile_pass::ScreenDrawArea) -> (i32, i32, i32, i32) {
+    (
+        area.first_tile_x,
+        area.first_tile_y,
+        area.last_tile_x - 1,
+        area.last_tile_y - 1,
+    )
+}
+
 pub(crate) fn draw_tiles(
     r: &mut SpriteRenderer,
     world: &World,
@@ -1005,12 +1025,28 @@ pub(crate) fn draw_tiles(
     // `Main.DrawWaters` returns before `PrepareDraw` while
     // `DebugOptions.hideWater` is set (`Main.cs:57467-57470`, the
     // `PrepareDraw` call at `:57495`), so the drain is off too.
+    // a16-063: the C# prepare is `if (!drawToScreen && !isBackground)`
+    // (`Main.cs:59100-59105`) — Retro/Trippy (`drawToScreen`) never runs
+    // `InternalPrepareDraw`, so the bubble drain is off there as well.
     let emit_bubbles = !crate::debug_options::hide_water()
+        && !draw_to_screen
         && matches!(tile_filter, TileFilter::All | TileFilter::Solid);
+    // a16-175: the cache/bubble area is `Main.DrawWaters`' `drawArea`
+    // (`Main.cs:59102-59104`), not the Draw loop's padded bounds.
+    let (liquid_x0, liquid_y0, liquid_x1, liquid_y1) = liquid_draw_area(&area);
     let (liquid_draws, bubble_cells) = if emit_bubbles {
-        tr_core::liquid_draw::build_with_bubbles(world, x0, y0, x1, y1)
+        tr_core::liquid_draw::build_with_bubbles(
+            world,
+            liquid_x0,
+            liquid_y0,
+            liquid_x1,
+            liquid_y1,
+        )
     } else {
-        (tr_core::liquid_draw::build(world, x0, y0, x1, y1), Vec::new())
+        (
+            tr_core::liquid_draw::build(world, liquid_x0, liquid_y0, liquid_x1, liquid_y1),
+            Vec::new(),
+        )
     };
     if emit_bubbles {
         for cell in bubble_cells {
@@ -1112,12 +1148,18 @@ pub(crate) fn draw_tiles(
     }
 
     // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
-    // (`Main.cs:63271`) - the Moon Lord core (398), its two hands (397) and
+    // (`Main.cs:64989`) - the Moon Lord core (398), its two hands (397) and
     // the head (396) are `hide = true` (`NPC.cs:14098/14116/14138`) and are
-    // drawn here, BEFORE `DoDraw_WallsAndBlacks` (`:63272`), so the walls
+    // drawn here, BEFORE `DoDraw_WallsAndBlacks` (`:64990`), so the walls
     // and tiles cover them. The 401 leech blob is hidden but has no draw arm
     // and is absent from every cache (`Main.cs:38080-38146`).
-    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
+    // a16-061: the fused `All` walk emits it here, before `draw_wall_layer_
+    // with_sight`; the split-layer path's `ScreenExtras` block runs AFTER
+    // the Wall/Tile2 composites, so `ScreenExtras` must NOT emit it — the
+    // split path owns the once-per-frame emission in `layer_targets.rs`'s
+    // `draw_direct_moon_moon` right before the Wall composite
+    // (`Main.cs:64989-64990`, a13-090).
+    if tile_filter == TileFilter::All {
         draw_phase("npcs_moon_moon");
         stats.quads += draw_npcs(
             r,
@@ -3106,14 +3148,8 @@ pub(crate) fn draw_tiles(
                                 let hue = (num12 + num11) % 1.0;
                                 let rgb = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
                                 // `color.A = 0; color *= 0.3f` (`:1710-1711`):
-                                // the alpha-0 additive term, encoded
-                                // premultiplied for this renderer (the
-                                // `premultiply_glitter` convention).
-                                let col = premultiply_glitter([[
-                                    rgb[0] * 0.3,
-                                    rgb[1] * 0.3,
-                                    rgb[2] * 0.3,
-                                ]; 4])[0];
+                                // the alpha-0 additive term (`a16-067`).
+                                let col = boulder_aura_color(rgb);
                                 let ang = (num12 + num11) * std::f32::consts::TAU;
                                 let (ox, oy) = (ang.cos() * 4.0, ang.sin() * 4.0);
                                 for j in 0..2i16 {
@@ -3297,7 +3333,14 @@ pub(crate) fn draw_tiles(
                 // tileTop + halfBrickHeight), every other kind re-derives
                 // the plain centred anchor (`:1360`). The windy-grass arm
                 // already drew its glow with the plant's sway (a16-065).
-                if !windy_grass {
+                // a16-066: the MultiTileVine kinds never reach this bind in
+                // C# — `Draw()` `continue`s the type before `DrawSingleTile`
+                // (`TileDrawing.cs:572-604`) and `DrawMultiTileVinesInWind`
+                // discards `GetTileDrawData`'s glow outputs (`out var _,
+                // out var _, out var _`, `:9683`), drawing only the sprite /
+                // flame tail (`:9711`, `:9793-9804`). Skip the generic bind
+                // for them (the 34/42 martial/meteor GlowMask rows).
+                if !windy_grass && !crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {
                     if let Some(g) = glow {
                         let vector = glow_anchor;
                         stats.quads += crate::render::tile_glow::draw_tile_glow(
@@ -4130,12 +4173,18 @@ pub(crate) fn draw_wall_layer_with_sight(
                 disco,
                 flat,
             );
-            // `WallDrawing.cs:150-155` / `:169-174`: GlowMask[361] glitter over
+            // `WallDrawing.cs:153-158` / `:172-177`: GlowMask[361] glitter over
             // the 347 wall. Non-flat cells use the per-corner
             // `SetShimmerVertexColors_Sparkle(…, 0.7f, j, i, top: true)`; the
             // flat arm uses the single `GetShimmerGlitterColor(top, j, i) *
-            // 0.7f`. Both carry alpha 0 (an additive term), encoded here as the
-            // premultiplied colour the shimmer liquid uses.
+            // 0.7f`. Both carry alpha 0 (`LiquidRenderer.cs:770`), a pure
+            // additive term under XNA's premultiplied AlphaBlend (`One,
+            // OneMinusSrcAlpha`): the port's shader returns the straight tint
+            // with `alpha = tex.a * color.a` (`sprite.wgsl:352/368`), so a
+            // zero-alpha tint adds `tex.rgb * rgb` and leaves the wall under
+            // it untouched (`a16-067`). Do NOT renormalise the rgb to
+            // alpha 1 (the old `premultiply_glitter` brightened the glitter
+            // by 1/max and dimmed the wall by 1-max).
             if tile.wall == 347 {
                 if let Some(guv) = lookups.glow_uv(
                     "Glow_361",
@@ -4147,15 +4196,15 @@ pub(crate) fn draw_wall_layer_with_sight(
                     let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
                     let pos = [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0];
                     if flat {
-                        let col = premultiply_glitter([wall_shimmer_glitter(tx, ty, tve); 4])[0];
+                        let col = wall_shimmer_glitter_rgba(tx, ty, tve);
                         r.push_sprite(pos, [32.0, 32.0], guv, col);
                     } else {
-                        let corners = premultiply_glitter([
-                            wall_shimmer_glitter(tx, ty, tve),
-                            wall_shimmer_glitter(tx + 1, ty, tve),
-                            wall_shimmer_glitter(tx, ty + 1, tve),
-                            wall_shimmer_glitter(tx + 1, ty + 1, tve),
-                        ]);
+                        let corners = [
+                            wall_shimmer_glitter_rgba(tx, ty, tve),
+                            wall_shimmer_glitter_rgba(tx + 1, ty, tve),
+                            wall_shimmer_glitter_rgba(tx, ty + 1, tve),
+                            wall_shimmer_glitter_rgba(tx + 1, ty + 1, tve),
+                        ];
                         r.push_sprite_paint_corners(pos, [32.0, 32.0], guv, corners, 0.0, 0);
                     }
                     stats.quads += 1;
@@ -4285,7 +4334,7 @@ fn push_wall_lit(
 }
 
 /// `LiquidRenderer.GetShimmerGlitterColor(top: true, x, y) * 0.7f`
-/// (`LiquidRenderer.cs:759-764`, consumed at `WallDrawing.cs:153`/`:172`): the
+/// (`LiquidRenderer.cs:767-772`, consumed at `WallDrawing.cs:156`/`:175`): the
 /// HSL rainbow (`hslToRgb(hue, 1, 0.5)`) at the `top` opacity 0.5, alpha 0 (an
 /// additive term), times the wall's 0.7. The hue is
 /// `(float)(((double)(x + y/6f) + tve/30) / 6.0) % 1f`.
@@ -4295,22 +4344,21 @@ fn wall_shimmer_glitter(x: i32, y: i32, tve: f32) -> [f32; 3] {
     [c[0] * 0.5 * 0.7, c[1] * 0.5 * 0.7, c[2] * 0.5 * 0.7]
 }
 
-/// The renderer blends non-premultiplied, so the glow mask's alpha-0 additive
-/// term is encoded `rgb/max` with `alpha = max` — the `draw_shimmer`
-/// convention (`render/liquids.rs`). One shared alpha keeps the four corner
-/// contributions consistent.
-fn premultiply_glitter(corners: [[f32; 3]; 4]) -> [[f32; 4]; 4] {
-    let m = corners
-        .iter()
-        .flat_map(|c| c.iter().copied())
-        .fold(0.0f32, f32::max);
-    corners.map(|c| {
-        if m <= 0.0 {
-            [0.0; 4]
-        } else {
-            [c[0] / m, c[1] / m, c[2] / m, m]
-        }
-    })
+/// The 347-wall Glow_361 glitter tint with its alpha-0 additive channel
+/// (`GetShimmerGlitterColor` sets `color.A = 0`, `LiquidRenderer.cs:770`).
+/// Kept as raw rgb + alpha 0: the premultiplied `(One, OneMinusSrcAlpha)`
+/// pipeline turns it into `dst + tex.rgb * rgb` without dimming the wall.
+fn wall_shimmer_glitter_rgba(x: i32, y: i32, tve: f32) -> [f32; 4] {
+    let c = wall_shimmer_glitter(x, y, tve);
+    [c[0], c[1], c[2], 0.0]
+}
+
+/// `TileDrawing.cs:1709-1711` — the Rainbow Boulder (711) aura colour:
+/// `Main.hslToRgb(...)`, then `color.A = 0; color *= 0.3f;`. Raw rgb (×0.3)
+/// with alpha 0 is the pure additive term under the port's premultiplied
+/// pipeline (same convention as the wall glitter above, `a16-067`).
+fn boulder_aura_color(rgb: [f32; 3]) -> [f32; 4] {
+    [rgb[0] * 0.3, rgb[1] * 0.3, rgb[2] * 0.3, 0.0]
 }
 
 /// The four wall vertex tints (`WallDrawing.cs:139`): each `corner4` sample
@@ -4576,6 +4624,12 @@ fn disco_final_color(disco: [u8; 3], inactive: bool) -> [f32; 4] {
 /// override) that `DrawSingleTile_SlicedBlock` averages (`:3553`) before the
 /// single ghost inside its own `GetFinalLight` (`:4434`). a16-t07-1: feeding
 /// the sliced arm `final` would apply the 0.4 twice.
+///
+/// `light` is the caller's RAW (pre-`GlobalBrightness`) byte map; `style.shade`
+/// multiplies by `brightness` once later. The non-multiplicative arms (the
+/// 61/703 + 83 byte writes, the 84 pulse blend and the 262..=268 `Main.shine`
+/// +100 add) are therefore evaluated in brightness-applied byte space and
+/// divided back to raw space here (a16-t07-4 / a16-068).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cell_light(
     kind: u16,
@@ -4590,8 +4644,9 @@ pub(crate) fn cell_light(
     shimmer_alpha: f32,
     // `Lighting.GlobalBrightness` (`Lighting.cs:111`, 1.2 / 1.0 blind) —
     // `drawData.tileLight` is `Lighting.GetColor`, i.e. brightness-applied
-    // bytes; the caller re-applies it once in `style.shade`, so the two
-    // ABSOLUTE byte-write arms below must be divided back (a16-t07-4).
+    // bytes; the caller re-applies it once in `style.shade`, so the
+    // ABSOLUTE / non-multiplicative byte arms below must be divided back
+    // (a16-t07-4, a16-068).
     brightness: f32,
 ) -> ([u8; 4], [u8; 4], [f32; 3]) {
     let lit = tr_render::animated_tiles::light_override(
@@ -4621,13 +4676,32 @@ pub(crate) fn cell_light(
     } else if !fullbright_block && kind == 83 && herb_harvestable && frame_x as i32 / 18 == 5 {
         lit[1] = (lit[1] as f32 / br).round().min(255.0) as u8;
         lit[2] = (lit[2] as f32 / br).round().min(255.0) as u8;
+    } else if !fullbright_block && kind == 84 && frame_x as i32 / 18 == 6 {
+        // a16-068: C# `TileDrawing.cs:6775-6789` blends the pulse into the
+        // BRIGHTNESS-APPLIED G/B bytes (`(mouseTextColor + tileLight.G * 2)
+        // / 3`), while `light_override` ran the blend on the raw byte; redo
+        // it in byte space (raw byte × `br`) and store the raw-space byte
+        // (÷ `br`, restored by the single `style.shade` ×`br`). Undo the
+        // raw-space blend when the C# blend would not beat the brightness
+        // byte.
+        let m = mouse_text_color as i32;
+        for ch in 1..=2 {
+            let cs = ((light[ch] as f32 * br) as i32).min(255);
+            let blended = (m + cs * 2) / 3;
+            lit[ch] = if blended > cs {
+                (blended as f32 / br).round().min(255.0) as u8
+            } else {
+                light[ch]
+            };
+        }
     }
+    let tile_solid = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
     // `GetFinalLight` (`TileDrawing.cs:4358-4402`): the tint multiply,
     // fullbright white, actuation ghost and `Main.shine`/tileShine2. The
     // minecart path's non-white tint is the only caller-side variant and is
     // not used by the tile arms. `Main.shimmerShine` has no port field yet;
     // the identity vector keeps the blend stream-neutral.
-    let bytes = tr_render::animated_tiles::final_light(
+    let mut bytes = tr_render::animated_tiles::final_light(
         kind,
         frame_x,
         frame_y,
@@ -4635,11 +4709,33 @@ pub(crate) fn cell_light(
         [255, 255, 255, 255],
         fullbright_block,
         inactive,
-        (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind),
+        tile_solid,
         mouse_text_color,
         shimmer_alpha,
         [1.0, 1.0, 1.0],
     );
+    // a16-068: `Main.shine`'s additive +100 arm (`Main.cs:22036-22046`, the
+    // glow-mushroom rows 262..=268) adds 100 to the BRIGHTNESS-APPLIED bytes
+    // in C#; `final_light` added it in raw space, so recompute in byte space
+    // (raw byte × `br` + 100, clamped) and divide back to the raw-space bytes
+    // the callers shade with `br` (the ghost arm beats shine, the `else if`).
+    if !fullbright_block
+        && !inactive
+        && (262..=268).contains(&kind)
+        && tr_render::animated_tiles::should_tile_shine(
+            kind,
+            frame_x,
+            frame_y,
+            shimmer_alpha,
+            tile_solid,
+        )
+    {
+        for ch in 0..3 {
+            let cs = ((lit[ch] as f32 * br) as i32).min(255);
+            let out = (cs + 100).min(255);
+            bytes[ch] = (out as f32 / br).round().min(255.0) as u8;
+        }
+    }
     let l = [
         bytes[0] as f32 / 255.0,
         bytes[1] as f32 / 255.0,
@@ -5777,10 +5873,12 @@ mod tests {
             body[flame_gate..].contains("draw_tile_flames"),
             "the gate guards the inline DrawSingleTile_Flames call"
         );
-        // Exactly one vine dispatch site.
+        // Exactly one vine dispatch site + the two gates that skip the
+        // generic DrawSingleTile tails (the flame overlay and the glow bind,
+        // a16-066).
         assert_eq!(
             body.matches("multi_tile_vines::is_multi_tile_vine(tile.kind)").count(),
-            2, // the dispatch arm + the flame-overlay gate
+            3, // the dispatch arm + the flame-overlay gate + the generic glow gate
         );
     }
     /// W4-g83 wiring witness: the reverse-vine (549) crawl sits at the C#
@@ -7643,7 +7741,7 @@ mod audit3_fix_tests {
         let kind_filter = scan.find("if st.kind != tile.kind {").expect("kind filter");
         assert!(y_inner < kind_filter, "x-outer/y-inner then the kind filter");
         // Windy-grass glow: swayed position/rotation/origin, and the generic
-        // glow bind skips windy_grass.
+        // glow bind skips windy_grass and the MultiTileVine kinds (a16-066).
         let windy = body.find("} else if windy_grass {").expect("windy arm");
         let slope = body
             .find("} else if tile.slope() != 0 && !td::SET_DONT_DRAW_TILE_SLOPES")
@@ -7657,10 +7755,14 @@ mod audit3_fix_tests {
         assert!(arm.contains("swayed,"));
         assert!(arm.contains("sway * 0.1,"));
         assert!(arm.contains("flip_uv(guv, dd.flip)"));
-        let generic_gate = body.find("if !windy_grass {").expect("generic glow gate");
+        let generic_gate = body
+            .find(
+                "if !windy_grass && !crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {",
+            )
+            .expect("generic glow gate");
         assert!(
             body[generic_gate..].contains("if let Some(g) = glow"),
-            "the generic glow bind is suppressed for the windy arm"
+            "the generic glow bind is suppressed for the windy arm and the vine bucket"
         );
     }
 
@@ -7700,5 +7802,205 @@ mod audit3_fix_tests {
         let pieces = body.find("crate::render::screen_fx::draw_moonlord_pieces(").unwrap();
         let behind_npc = body.find("draw_phase(\"npcs_behind_non_solid\")").unwrap();
         assert!(wof < gore && gore < pieces && pieces < behind_npc);
+    }
+
+    // a16-063 / a16-175 (c2236): `Main.DrawWaters` gates `PrepareDraw` on
+    // `if (!drawToScreen && !isBackground)` (`Main.cs:59100-59105`) and
+    // builds it over `drawArea = new Rectangle(firstTileX, firstTileY,
+    // lastTileX - firstTileX, lastTileY - firstTileY)` (`:59102-59104`), not
+    // the Draw loop's padded bounds (`TileDrawing.cs:509-511`).
+    #[test]
+    fn a16_063_liquid_prepare_gate_and_draw_area() {
+        let area = crate::render::tile_pass::ScreenDrawArea {
+            draw_offset: [192.0, 192.0],
+            first_tile_x: 10,
+            last_tile_x: 30,
+            first_tile_y: 6,
+            last_tile_y: 26,
+            needs_framing: false,
+            needs_refresh: false,
+        };
+        assert_eq!(
+            liquid_draw_area(&area),
+            (10, 6, 29, 25),
+            "drawArea covers first..=last-1 (Rectangle(X, Y, last-first, last-first))"
+        );
+        // The Draw loop's padded bounds are wider; the liquid prepare must
+        // not use them (they made the cache/bubble rect 2 cols wider each
+        // side and 4 rows deeper after InternalPrepareDraw's own ±2).
+        assert_eq!(
+            crate::render::tile_pass::draw_loop_bounds(&area),
+            (8, 32, 6, 30)
+        );
+        let src = include_str!("tiles.rs");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(
+            body.contains(
+                "let emit_bubbles = !crate::debug_options::hide_water()\n        && !draw_to_screen\n        && matches!(tile_filter, TileFilter::All | TileFilter::Solid);"
+            ),
+            "the bubble drain is gated off under drawToScreen (Retro/Trippy)"
+        );
+        assert!(body.contains(
+            "let (liquid_x0, liquid_y0, liquid_x1, liquid_y1) = liquid_draw_area(&area);"
+        ));
+        assert!(
+            body.contains(
+                "tr_core::liquid_draw::build_with_bubbles(\n            world,\n            liquid_x0,\n            liquid_y0,\n            liquid_x1,\n            liquid_y1,\n        )"
+            ),
+            "the liquid cache/bubble build uses the C# drawArea bounds"
+        );
+    }
+
+    // a16-061 (c2237): `DrawCachedNPCs(DrawCacheNPCsMoonMoon, behindTiles:
+    // true)` (`Main.cs:64989`) draws BEFORE `DoDraw_WallsAndBlacks` (`:64990`).
+    // The fused All walk emits it before its wall layer; the split path owns
+    // the once-per-frame emission in `layer_targets.rs::draw_direct_moon_moon`
+    // right before the Wall composite, so `ScreenExtras` (which runs after
+    // the Wall/Tile2 composites) must not emit it.
+    #[test]
+    fn a16_061_moon_moon_is_all_only_and_precedes_walls() {
+        let src = include_str!("tiles.rs");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(
+            body.contains(
+                "if tile_filter == TileFilter::All {\n        draw_phase(\"npcs_moon_moon\");"
+            ),
+            "MoonMoon is emitted by the fused All walk only"
+        );
+        assert_eq!(body.matches("draw_phase(\"npcs_moon_moon\")").count(), 1);
+        let moon = body.find("draw_phase(\"npcs_moon_moon\")").unwrap();
+        let walls = body.find("draw_wall_layer_with_sight(").unwrap();
+        assert!(
+            moon < walls,
+            "MoonMoon precedes the wall layer (:64989 < :64990)"
+        );
+        let layers = include_str!("../app/layer_targets.rs");
+        let direct = layers
+            .find("draw_direct_moon_moon(")
+            .expect("the split path emission");
+        let wall_comp = layers
+            .find("composite_one(gpu, renderer, family, compositor, SceneLayer::Wall")
+            .expect("the Wall composite");
+        assert!(
+            direct < wall_comp,
+            "the split layer path emits MoonMoon before the Wall composite"
+        );
+    }
+
+    // a16-066 (c2246): the MultiTileVine kinds never reach `DrawSingleTile`'s
+    // `glowTexture` bind in C# — `Draw()` `continue`s the type before it
+    // (`TileDrawing.cs:572-604`) and `DrawMultiTileVinesInWind` discards the
+    // glow outputs (`out var _, out var _, out var _`, `:9683`).
+    #[test]
+    fn a16_066_multi_tile_vine_glow_bind_is_skipped() {
+        let src = include_str!("tiles.rs");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let gate = body
+            .find(
+                "if !windy_grass && !crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {",
+            )
+            .expect("the generic glow gate skips the vine kinds");
+        let bind = gate
+            + body[gate..]
+                .find("if let Some(g) = glow")
+                .expect("the glow bind");
+        let call = bind
+            + body[bind..]
+                .find("tile_glow::draw_tile_glow(")
+                .expect("the gated glow call");
+        assert!(call > bind && call - bind < 600, "the vine gate guards the glow bind");
+        // Only one generic bind site (the bucket's own jar glow lives in
+        // `multi_tile_vines.rs`).
+        assert_eq!(body.matches("tile_glow::draw_tile_glow").count(), 1);
+        // The bucket still records its deferred cells unchanged.
+        let arm = &body[body
+            .find("} else if crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {")
+            .expect("the vine arm")..];
+        let arm = &arm[..arm.find("} else if windy_grass {").expect("the windy arm")];
+        assert!(arm.contains("deferred_vines.push(VineCellDeferred"));
+    }
+
+    // a16-067 (c2250): the 347-wall Glow_361 glitter and the 711 boulder aura
+    // are XNA alpha-0 additive terms (`LiquidRenderer.cs:770` `color.A = 0`;
+    // `TileDrawing.cs:1710-1711` `color.A = 0; color *= 0.3f;`): raw rgb with
+    // alpha 0, NOT renormalised to alpha 1 (the old `premultiply_glitter`
+    // divided rgb by the max and set alpha = max, brightening the glitter
+    // ~1/max and darkening the wall by 1-max under `One, OneMinusSrcAlpha`).
+    #[test]
+    fn a16_067_wall_glitter_and_boulder_aura_are_raw_alpha0_additive() {
+        for (x, y, tve) in [(12, 34, 123.5f32), (0, 0, 0.0), (-7, 9, 42.0)] {
+            let g = wall_shimmer_glitter_rgba(x, y, tve);
+            assert_eq!(g[3], 0.0, "Glow_361 glitter tint keeps alpha 0");
+            assert!(
+                g.iter().take(3).all(|&c| c >= 0.0 && c <= 0.35 + 1e-6),
+                "GetShimmerGlitterColor * 0.7 stays <= 0.35: {g:?}"
+            );
+        }
+        let rgb = tr_core::tile_light::hsl_to_rgb(0.25, 1.0, 0.5);
+        let c = boulder_aura_color(rgb);
+        assert_eq!(c[3], 0.0, "boulder aura keeps color.A = 0");
+        for i in 0..3 {
+            assert!((c[i] - rgb[i] * 0.3).abs() < 1e-6, "{c:?}");
+        }
+        let src = include_str!("tiles.rs");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        assert!(
+            !code.contains("fn premultiply_glitter"),
+            "the non-additive renormaliser is gone"
+        );
+        let wall = &src[src.find("fn draw_wall_layer_with_sight(").unwrap()..];
+        assert!(wall.contains("wall_shimmer_glitter_rgba(tx, ty, tve)"));
+        assert!(wall.contains("wall_shimmer_glitter_rgba(tx + 1, ty + 1, tve)"));
+    }
+
+    // a16-068 (c2251): the non-multiplicative override/shine arms run on the
+    // brightness-applied `Lighting.GetColor` bytes in C# (`TileDrawing.cs:
+    // 6775-6789` for 84; `Main.cs:22036-22046` for `Main.shine` 262..=268).
+    // `cell_light` evaluates them in byte space (raw byte × `br`) and stores
+    // raw-space bytes that `style.shade` restores with its single ×`br`.
+    #[test]
+    fn a16_068_pulse_blend_and_additive_shine_use_brightness_bytes() {
+        // 84 column 6: raw G = 100 -> GetColor byte (int)(100*1.2) = 120 ->
+        // C# blend (222 + 120*2)/3 = 154 (the old raw-byte blend gave 140,
+        // then ×1.2 in `style.shade` = 168 ~ 1.2× too bright).
+        let (bytes, lit, l) = cell_light(
+            84, 6 * 18, 0, false, [80, 100, 100, 255], 222, 0.0, false, false, 0.0, 1.2,
+        );
+        let cs = (100.0f32 * 1.2) as i32; // 120
+        let expect = ((222 + cs * 2) / 3) as f32; // 154
+        assert_eq!(expect, 154.0);
+        assert_eq!(lit[1], (expect / 1.2).round() as u8, "raw-space pulse byte");
+        assert_eq!(bytes[1], lit[1]);
+        assert_eq!(lit[2], (expect / 1.2).round() as u8);
+        assert!(
+            ((l[1] * 1.2 * 255.0).round() as i32 - 154).abs() <= 1,
+            "after style.shade ×1.2 the pulse is the C# byte: {l:?}"
+        );
+        // When the C# blend does not beat the brightness byte (raw 190 ->
+        // GetColor 228, blend (222 + 456)/3 = 226 <= 228), the raw-space
+        // blend is undone and the byte survives the shade multiply.
+        let (bytes, lit, l) = cell_light(
+            84, 6 * 18, 0, false, [80, 190, 190, 255], 222, 0.0, false, false, 0.0, 1.2,
+        );
+        assert_eq!(lit[1], 190, "raw-space blend undone when C# keeps the brightness byte");
+        assert_eq!(bytes[1], 190);
+        assert!((l[1] * 1.2 * 255.0 - 228.0).abs() < 1.0);
+        // 262..=268 glow mushroom: GetColor 120 + 100 = 220 (raw-space 183).
+        let (bytes, _, l) = cell_light(
+            262, 0, 0, false, [100, 100, 100, 255], 222, 0.0, false, false, 0.0, 1.2,
+        );
+        assert_eq!(bytes[0], 183, "raw-space additive shine byte");
+        assert!(
+            ((l[0] * 1.2 * 255.0).round() as i32 - 220).abs() <= 1,
+            "style.shade ×1.2 restores the C# +100 byte: {l:?}"
+        );
+        // The actuation ghost beats shine (`GetFinalLight`'s `else if`).
+        let (bytes, _, _) = cell_light(
+            262, 0, 0, false, [100, 100, 100, 255], 222, 0.0, false, true, 0.0, 1.2,
+        );
+        assert_eq!(bytes[0], 40, "actColor(100) = 40, no +100 shine");
     }
 }
