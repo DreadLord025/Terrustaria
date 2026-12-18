@@ -1,6 +1,6 @@
 //! `ProjectileID` (`ProjectileID.cs`) — the verbatim id walk (S1-F-5): every
 //! `short` constant the C# carries as `(id, const name)`, no gaps and no
-//! invented spellings (`ProjectileID.Count` = 1136, `ProjectileID.cs:2832`).
+//! invented spellings (`ProjectileID.Count` = 1137, `ProjectileID.cs:2726`).
 //! The constant spellings are also the localization keys
 //! (`Lang.FillNameCacheArray<ProjectileID, short>("ProjectileName", ...)`,
 //! `Lang.cs:516`).
@@ -1146,10 +1146,11 @@ pub const PROJECTILE_ID: &[(i32, &str)] = &[
     (1133, "SnakeBandStarCloakTinkerStar"),
     (1134, "CrystalShardMelee"),
     (1135, "KrakenWave"),
+    (1136, "TrapBomb"),
 ];
 
-/// `ProjectileID.Count` (`ProjectileID.cs:2832`): 1136.
-pub const PROJECTILE_COUNT: i32 = 1136;
+/// `ProjectileID.Count` (`ProjectileID.cs:2726`): 1137.
+pub const PROJECTILE_COUNT: i32 = 1137;
 
 /// `Main.projHook` (`Main.cs:701`, filled at `:6618-6624`): the projectiles
 /// whose `aiStyle` is 7 — the grappling hooks. The tooltip's equipable gate
@@ -1196,13 +1197,13 @@ pub fn projectile_const_name(id: i32) -> &'static str {
 mod tests {
     use super::*;
 
-    /// S1-F-5 — the id walk: the ids 0..=1135 all present, no gaps, `Count`
-    /// = 1136, the 60 alias pair carried, and the C#'s sampled spellings
+    /// S1-F-5 — the id walk: the ids 0..=1136 all present, no gaps, `Count`
+    /// = 1137, the 60 alias pair carried, and the C#'s sampled spellings
     /// ride the walk (the previously-cited 3 shuriken, the 615 Vortex Beater
     /// shot, the 714 Celeb2 shot).
     #[test]
     fn the_projectile_id_walk_covers_the_csharp_table() {
-        assert_eq!(PROJECTILE_COUNT, 1136, "`ProjectileID.Count = 1136`");
+        assert_eq!(PROJECTILE_COUNT, 1137, "`ProjectileID.Count = 1137`");
         let ids: Vec<i32> = PROJECTILE_ID.iter().map(|&(i, _)| i).collect();
         for id in 0..PROJECTILE_COUNT {
             assert!(ids.contains(&id), "id {id} missing from the walk");
@@ -1229,8 +1230,9 @@ mod tests {
                 "the walk answers every id"
             );
         }
-        assert_eq!(projectile_const_name(1135).is_empty(), false);
-        assert_eq!(projectile_const_name(1136), "None");
+        assert_eq!(projectile_const_name(1135), "KrakenWave");
+        assert_eq!(projectile_const_name(1136), "TrapBomb");
+        assert_eq!(projectile_const_name(1137), "None");
         assert_eq!(projectile_const_name(-1), "None");
     }
 }
