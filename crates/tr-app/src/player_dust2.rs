@@ -8,10 +8,10 @@
 //! player tick only
 //! knows WHERE a burst goes and snapshots the box/velocity at the C# read
 //! moment; this module replays each `Dust.NewDust` on the shared
-//! `UpdatePlayers` stream (`Main.SwapRandom`, `Main.cs:17755-17757`) in exact
+//! `UpdatePlayers` stream (`Main.SwapRandom`, `Main.cs:18034-18037`) in exact
 //! C# statement order — the explicit `Main.rand` argument/gate draws FIRST
 //! (C# evaluates arguments before the call), then the `NewDust` internals
-//! roll inside `DustPool::new_dust` (`Dust.cs:75-256`), then the post-spawn
+//! roll inside `DustPool::new_dust` (`Dust.cs:76-263`), then the post-spawn
 //! writes (which read `Main.dust[6000]` on a refusal — the sentinel slot
 //! exists and takes the writes exactly like the C#). One draw = one stream
 //! step; no new streams (S1-A-10). The pool is the App's `particles::DustPool`
@@ -61,14 +61,14 @@ fn nd(
 }
 
 // ---------------------------------------------------------------------------
-// Site 12569 — `Player.Yoraiz0rEye` (`Player.cs:12446-12577`).
+// Site 12646 — `Player.Yoraiz0rEye` (`Player.cs:12522-12654`).
 // ---------------------------------------------------------------------------
 
 /// The eye-trail snapshot: the two endpoints the C# lerps between, the
 /// per-tick scale (`yoraiz0rEye % 10` switch) and the dust count. The tick
-/// computes the geometry at the `:25487` read moment; the drain replays the
+/// computes the geometry at the `:25670` read moment; the drain replays the
 /// `num5` `NewDust(Center,0,0,182)` spawns + the Lerp/noGravity/zero-velocity/
-/// scale post-writes. The light half (`:12550-12561`, `PlotTileLine`) is the
+/// scale post-writes. The light half (`:12627-12638`, `PlotTileLine`) is the
 /// lighting lane's — no `Main.rand`, skipped here.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct YoraizEyeDust {
@@ -83,7 +83,7 @@ pub(crate) struct YoraizEyeDust {
     pub scale: f32,
 }
 
-/// `:12562-12576` — the trail. `num5 = (int)Distance/3 + 1`, `+1` when
+/// `:12639-12653` — the trail. `num5 = (int)Distance/3 + 1`, `+1` when
 /// `Distance % 3 != 0`; per dust the six default draws, then
 /// `position = Lerp(old, new, num6/num5)`, `noGravity`, `velocity = 0`,
 /// `scale = num4`. No explicit argument draws.
@@ -113,7 +113,7 @@ pub(crate) fn yoraiz_eye_trail(
     }
 }
 
-/// The `yoraiz0rEye % 10` scale switch (`:12527-12549`): case 1 returns (no
+/// The `yoraiz0rEye % 10` scale switch (`:12603-12626`): case 1 returns (no
 /// trail — the caller gates), 2→0.5, 3→0.625, 4→0.75, 5→0.875, 6→1, 7→1.1,
 /// else (0/8/9) the init `num4 = 1`.
 pub(crate) fn yoraiz_eye_scale(eye: i32) -> Option<f32> {
@@ -130,13 +130,13 @@ pub(crate) fn yoraiz_eye_scale(eye: i32) -> Option<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// Sites 14291 / 14300 — `Player.DoGlassSlipperSparkles` (`:14286-14306`).
+// Sites 14380 / 14389 — `Player.DoGlassSlipperSparkles` (`:14375-14395`).
 // ---------------------------------------------------------------------------
 
 /// One equipped Glass Slipper (5077) runs BOTH gates per tick (the C# calls
-/// the method from the equip pass, `:14242`/`:14388`). The snapshot carries
+/// the method from the equip pass, `:14331`/`:14481`). The snapshot carries
 /// the box/velocity/facing at the equip read moment; `walking` is
-/// `CanSpawnWalkingEffects()` (`:35750-35753`, `|vx|+|vy| > 1`).
+/// `CanSpawnWalkingEffects()` (`:36088-36091`, `|vx|+|vy| > 1`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GlassSlipperDust {
     pub cx: f32,
@@ -145,7 +145,7 @@ pub(crate) struct GlassSlipperDust {
     pub walking: bool,
 }
 
-/// `:14288-14305` — gate 1 `Next(60)==0` → a 20×8 box centred at
+/// `:14377-14394` — gate 1 `Next(60)==0` → a 20×8 box centred at
 /// `Center+(0,16)`; gate 2 `walking && Next(10)==0` → a 6×8 box centred at
 /// `Center+(-2*facing,16)`. Both: type 204, alpha 150, scale 0.3, then
 /// `fadeIn=1`, `velocity*=0.1`, `noLight`. The gate draws ride the stream
@@ -157,7 +157,7 @@ pub(crate) fn glass_slipper_sparkles(
     world: &World,
     b: &GlassSlipperDust,
 ) {
-    // `Utils.CenteredRectangle(center, size)` (`Utils.cs:947-950`):
+    // `Utils.CenteredRectangle(center, size)` (`Utils.cs:961-964`):
     // `(int)(center - size/2)` top-left, `(int)size` dims.
     if rng.next_max(60) == 0 {
         let r = centered_rect(b.cx, b.cy + 16.0, 20.0, 8.0);
@@ -184,7 +184,7 @@ pub(crate) fn glass_slipper_sparkles(
 }
 
 /// `Utils.CenteredRectangle(Vector2, Vector2)` — the int-truncated top-left
-/// and dims (`Utils.cs:947-950`).
+/// and dims (`Utils.cs:961-964`).
 fn centered_rect(cx: f32, cy: f32, w: f32, h: f32) -> (i32, i32, i32, i32) {
     (
         (cx - w / 2.0) as i32,
@@ -195,10 +195,10 @@ fn centered_rect(cx: f32, cy: f32, w: f32, h: f32) -> (i32, i32, i32, i32) {
 }
 
 // ---------------------------------------------------------------------------
-// Site 16389 — `Player.ApplySetBonus_Solar` shield-gain burst (`:16366-16402`).
+// Site 16490 — `Player.ApplySetBonus_Solar` shield-gain burst (`:16467-16541`).
 // ---------------------------------------------------------------------------
 
-/// The 16-dust shield-gain burst snapshot (`:16387-16395`): the box at the
+/// The 16-dust shield-gain burst snapshot (`:16488-16496`): the box at the
 /// C# read moment. The counter/AddBuff/shield-count machine runs in the tick
 /// (`player.rs::apply_set_bonus_solar`); only the dust replays here.
 #[derive(Clone, Copy, Debug)]
@@ -209,7 +209,7 @@ pub(crate) struct SolarBurstDust {
     pub height: f32,
 }
 
-/// `:16387-16395` — 16 type-6 puffs, alpha 100, then `noGravity`,
+/// `:16488-16496` — 16 type-6 puffs, alpha 100, then `noGravity`,
 /// `scale = 1.7`, `fadeIn = 0.5`, `velocity *= 5`. No explicit argument draws.
 pub(crate) fn solar_shield_burst(
     rng: &mut UnifiedRandom,
@@ -232,7 +232,7 @@ pub(crate) fn solar_shield_burst(
 }
 
 // ---------------------------------------------------------------------------
-// Sites 16623 / 16633 / 16652 — `Player.UpdateTeleportVisuals` (`:16613-16670`).
+// Sites 16725 / 16735 / 16754 — `Player.UpdateTeleportVisuals` (`:16715-16772`).
 // ---------------------------------------------------------------------------
 
 /// The teleport-visuals snapshot: the style, the (post-decrement) time the
@@ -253,12 +253,15 @@ pub(crate) struct TeleportVisualsDust {
     pub portal_color_index: i32,
 }
 
-/// `:16619-16668` — the per-style gate + spawn. Style 0: `Next(100) <=
+/// `:16721-16770` — the per-style gate + spawn. Style 0: `Next(100) <=
 /// 100*time*2` → type 159; style 1: `Next(100) <= 100*time` → type 164;
-/// both `scale = time*1.5`, `noGravity`, `velocity *= 1.1`. Style 4:
+/// both `scale = time*1.5`, `noGravity`, `velocity *= 1.1`. Styles 0/1 pass
+/// `new Vector2(getRect().X, getRect().Y)` (`:16725`, `:16735`; the int
+/// `(int)position` truncation of `getRect`, `:42518-42521`), while style 4
+/// passes the raw float `position` (`:16754`). Style 4:
 /// `Next(100) <= 100*time` → type 263, portal colour, `noLight`, `noGravity`,
 /// `scale = 1.2`, `fadeIn = 0.4`. Style 9: the gate draw only — the
-/// `SpawnInWorldDust` body (`TeleportPylonsSystem.cs:338-393`) is
+/// `SpawnInWorldDust` body (`TeleportPylonsSystem.cs:338-404`) is
 /// BLOCKED-CROSSFILE: it needs the pylon tile style on the snapshot. The gate
 /// draw runs even when the spawn culls.
 pub(crate) fn teleport_visuals(
@@ -268,12 +271,16 @@ pub(crate) fn teleport_visuals(
     world: &World,
     b: &TeleportVisualsDust,
 ) {
+    // `getRect()` truncates the position to ints (`:42518-42521`): styles 0/1
+    // spawn at `new Vector2(getRect().X, getRect().Y)` (`:16725`, `:16735`).
+    // Style 4 keeps the raw float `position` (`:16754`).
+    let rect_pos = Vec2::new((b.x as i32) as f32, (b.y as i32) as f32);
     let pos = Vec2::new(b.x, b.y);
     let (w, h) = (b.width as i32, b.height as i32);
     match b.style {
         0 => {
             if (rng.next_max(100) as f32) <= 100.0 * b.time * 2.0 {
-                let idx = nd(rng, dust, ctx, world, pos, w, h, 159, 0.0, 0.0, 0, Color::default(), 1.0);
+                let idx = nd(rng, dust, ctx, world, rect_pos, w, h, 159, 0.0, 0.0, 0, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
                 d.scale = b.time * 1.5;
                 d.no_gravity = true;
@@ -282,7 +289,7 @@ pub(crate) fn teleport_visuals(
         }
         1 => {
             if (rng.next_max(100) as f32) <= 100.0 * b.time {
-                let idx = nd(rng, dust, ctx, world, pos, w, h, 164, 0.0, 0.0, 0, Color::default(), 1.0);
+                let idx = nd(rng, dust, ctx, world, rect_pos, w, h, 164, 0.0, 0.0, 0, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
                 d.scale = b.time * 1.5;
                 d.no_gravity = true;
@@ -326,10 +333,10 @@ fn portal_color(color_index: i32) -> Color {
 }
 
 // ---------------------------------------------------------------------------
-// Sites 19273 / 19296 — `Player.UpdateLifeRegen` (`:19268-19305`).
+// Sites 19379 / 19402 — `Player.UpdateLifeRegen` (`:19374-19418`).
 // ---------------------------------------------------------------------------
 
-/// The shiny-stone sparkle gate (`:19271`): the engine recorded the
+/// The shiny-stone sparkle gate (`:19377`): the engine recorded the
 /// `lifeRegenTime` at the gate moment (`RegenState::shiny_gate_time`); the
 /// drain rolls `Next(30000) < time || Next(30)==0` (short-circuit — the
 /// second draw only when the first fails) and spawns the type-55 sparkle.
@@ -341,11 +348,11 @@ pub(crate) struct ShinySparkleDust {
     pub height: f32,
     pub cx: f32,
     pub cy: f32,
-    /// `lifeRegenTime` at the gate (`:19271`).
+    /// `lifeRegenTime` at the gate (`:19377`).
     pub regen_time: f32,
 }
 
-/// `:19273-19283` — type 55, alpha 200, scale 0.5, then `noGravity`,
+/// `:19379-19389` — type 55, alpha 200, scale 0.5, then `noGravity`,
 /// `velocity *= 0.75`, `fadeIn = 1.3`, then the DEAD-ish `vector` draws
 /// `Next(-100,101)`×2 + `Next(50,100)` which ARE read: `velocity = vector`
 /// (normalised × `Next(50,100)*0.04`), `position = Center - vector*34`
@@ -357,7 +364,7 @@ pub(crate) fn shiny_stone_sparkle(
     world: &World,
     b: &ShinySparkleDust,
 ) {
-    // `:19271` — the gate, short-circuit OR.
+    // `:19377` — the gate, short-circuit OR.
     let pass = (rng.next_max(30000) as f32) < b.regen_time || rng.next_max(30) == 0;
     if !pass {
         return;
@@ -385,7 +392,7 @@ pub(crate) fn shiny_stone_sparkle(
     d.position = Vec2::new(b.cx, b.cy) - v2;
 }
 
-/// The crimson heal burst count (`:19292-19305`): one 10-dust burst per hp
+/// The crimson heal burst count (`:19398-19412`): one 10-dust burst per hp
 /// point the engine granted while `crimsonRegen` (`RegenState::
 /// crimson_heal_bursts`). The box snapshot is the player's at the regen read.
 #[derive(Clone, Copy, Debug)]
@@ -397,7 +404,7 @@ pub(crate) struct CrimsonHealDust {
     pub bursts: u32,
 }
 
-/// `:19294-19304` — per burst, 10 type-5 puffs, alpha 175, scale 1.75, then
+/// `:19400-19411` — per burst, 10 type-5 puffs, alpha 175, scale 1.75, then
 /// `noGravity`, `velocity *= 0.75`, then `Next(-40,41)`×2 → `position +=
 /// (num7,num8)`, `velocity = (-num7*0.075, -num8*0.075)`.
 pub(crate) fn crimson_heal_bursts(
@@ -427,10 +434,10 @@ pub(crate) fn crimson_heal_bursts(
 }
 
 // ---------------------------------------------------------------------------
-// Site 19555 — `Player.UpdateManaRegen` full-bar burst (`:19550-19560`).
+// Site 19665 — `Player.UpdateManaRegen` full-bar burst (`:19662-19672`).
 // ---------------------------------------------------------------------------
 
-/// The full-mana burst snapshot (`:19553-19559`): the box at the regen read.
+/// The full-mana burst snapshot (`:19665-19671`): the box at the regen read.
 /// The engine's `refilled` return arms it (`update_survival`). The
 /// `PlaySound(25)` (MaxMana) is case 25 — Volume/Pan only, NO draws
 /// (`LegacySoundPlayer.cs:963-968`); the asset is not in the bank, so the
@@ -443,7 +450,7 @@ pub(crate) struct ManaFullDust {
     pub height: f32,
 }
 
-/// `:19553-19559` — 5 type-45 puffs, alpha 255, scale ARGUMENT
+/// `:19665-19671` — 5 type-45 puffs, alpha 255, scale ARGUMENT
 /// `Next(20,26)*0.1` (drawn BEFORE the pool internals, C# argument order),
 /// then `noLight`, `noGravity`, `velocity *= 0.5`.
 pub(crate) fn mana_full_burst(
@@ -466,7 +473,7 @@ pub(crate) fn mana_full_burst(
     }
 }
 
-/// `Vector2.RotatedBy(double radians)` (`Utils.cs:1675-1684`): the f32 cos/sin
+/// `Vector2.RotatedBy(double radians)` (`Utils.cs:1744-1753`): the f32 cos/sin
 /// of the DOUBLE angle, about the origin. Shared by the eye-trail geometry.
 pub(crate) fn rotate_by(v: Vec2, radians: f64) -> Vec2 {
     let num = radians.cos() as f32;
@@ -474,7 +481,7 @@ pub(crate) fn rotate_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * num - v.y * num2, v.x * num2 + v.y * num)
 }
 
-/// `Vector2.RotatedBy(double radians, Vector2 center)` (`Utils.cs:1675-1684`):
+/// `Vector2.RotatedBy(double radians, Vector2 center)` (`Utils.cs:1744-1753`):
 /// the rotation about a pivot.
 pub(crate) fn rotate_about(v: Vec2, radians: f64, center: Vec2) -> Vec2 {
     let num = radians.cos() as f32;
@@ -484,7 +491,7 @@ pub(crate) fn rotate_about(v: Vec2, radians: f64, center: Vec2) -> Vec2 {
 }
 
 // ---------------------------------------------------------------------------
-// Site 20320 — `Player.MowTheLawn` (`:20301-20346`): the Lawn Mower (4049)
+// Site 20455 — `Player.MowTheLawn` (`:20432-20487`): the Lawn Mower (4049)
 // swing puff. The host gates the swing and computes the lerp anchor; the
 // drain replays the single `NewDustDirect`.
 // ---------------------------------------------------------------------------
@@ -503,7 +510,7 @@ pub(crate) struct MowLawnDust {
     pub num: f32,
 }
 
-/// `:20320-20327` — one type-31 `NewDustDirect`, box 0×0 at the lerp point,
+/// `:20455-20462` — one type-31 `NewDustDirect`, box 0×0 at the lerp point,
 /// speed (0, −0.25), alpha 127; then scale 0.9, position −(4,4), the
 /// velocity.Y>0 flip, velocity *= 0.25.
 pub(crate) fn mow_lawn_puff(
@@ -528,13 +535,13 @@ pub(crate) fn mow_lawn_puff(
 }
 
 // ---------------------------------------------------------------------------
-// Site 24274 — `Player.UpdateHairDyeDust` (`:24268-24295`): the team-dye puff.
+// Site 24449 — `Player.UpdateHairDyeDust` (`:24445-24474`): the team-dye puff.
 // ---------------------------------------------------------------------------
 
 /// The hair-dye puff snapshot: the box/velocity at the C# read moment. The
 /// host gates the team-dye state (hairDye == TeamDyeShaderIndex, alive, not
 /// stoned/frozen/ghost); the drain rolls the `Next(45)` dust gate + the type
-/// roll + the velocity jitter chain. The gore sibling (`:24283-24293`) is
+/// roll + the velocity jitter chain. The gore sibling (`:24461-24472`) is
 /// drained by the SAME caller right after this half, through
 /// `player_gore_b::hair_dye_gore_arm` (the complete C# body: the `Next(225)`
 /// gate, the type/position argument draws, `Gore.NewGore`'s two velocity kicks
@@ -548,7 +555,7 @@ pub(crate) struct HairDyeDust {
     pub vy: f32,
 }
 
-/// `:24272-24282` — the dust half only: the `Next(45)` gate, then one type
+/// `:24449-24460` — the dust half only: the `Next(45)` gate, then one type
 /// `Next(139,143)` puff (the argument draw BEFORE the internals), box width×8,
 /// scale 1.2; then the velocity jitter chain (×(1+Next(-50,51)*0.01) per axis,
 /// +Next(-50,51)*0.01 per axis, Y−1, scale×(0.7+Next(-30,31)*0.01),
@@ -579,7 +586,7 @@ pub(crate) fn hair_dye_puff(
 }
 
 // ---------------------------------------------------------------------------
-// Sites 24641 / 24654 — the manaHeat ambient (`Player.Update :24630-24662`).
+// Sites 24819 / 24832 — the manaHeat ambient (`Player.Update :24808-24840`).
 // ---------------------------------------------------------------------------
 
 /// The manaHeat ambient snapshot: the box + the heat-derived gate probability.
@@ -595,7 +602,7 @@ pub(crate) struct ManaHeatDust {
     pub num4: f32,
 }
 
-/// `:24637-24660` — two iterations, each gated `NextFloat*6 < num4`; a passed
+/// `:24815-24839` — two iterations, each gated `NextFloat*6 < num4`; a passed
 /// gate spawns a type-267 NewDustDirect (scale argument Next(10,26)*0.1) with
 /// the blue post-chain, then a CloneDust white twin (scale/fadeIn ×0.4).
 pub(crate) fn mana_heat_ambient(
@@ -624,7 +631,7 @@ pub(crate) fn mana_heat_ambient(
             d.color = Color::new(0, 0, 255, 255); // Color.Blue
             d.alpha = 200;
             d.position.y += 5.0;
-            // `:24654-24659` — the CloneDust white twin.
+            // `:24832-24837` — the CloneDust white twin.
             let idx2 = dust.clone_dust(rng, ctx, world, idx);
             let d2 = dust.slot_mut(idx2);
             d2.no_light = true;
@@ -661,7 +668,7 @@ mod tests {
         (0..6000).filter(|&i| pool.slot(i).active).collect()
     }
 
-    /// W4-e1 site 12569 — the eye trail: `num5 = (int)dist/3 + 1` (+1 when
+    /// W4-e1 site 12646 — the eye trail: `num5 = (int)dist/3 + 1` (+1 when
     /// `dist % 3 != 0`), each dust lerps old→new, noGravity, zero velocity,
     /// scale num4. A mirrored stream through the same pool call lands
     /// identical records (no explicit argument draws).
@@ -704,7 +711,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 site 12569 — the scale switch: case 1 returns None (no trail),
+    /// W4-e1 site 12604 — the scale switch: case 1 returns None (no trail),
     /// the rest pin their num4; the default (0/8/9) is 1.
     #[test]
     fn w4_e1_yoraiz_eye_scale_switch() {
@@ -717,7 +724,7 @@ mod tests {
         assert_eq!(yoraiz_eye_scale(8), Some(1.0));
     }
 
-    /// W4-e1 sites 14291/14300 — the glass slipper: a failed Next(60) gate
+    /// W4-e1 sites 14380/14389 — the glass slipper: a failed Next(60) gate
     /// draws NOTHING extra; a passed gate spawns one type-204 with fadeIn 1,
     /// velocity ×0.1, noLight. The walking gate only rolls when walking.
     #[test]
@@ -748,7 +755,7 @@ mod tests {
         assert!(d.position.y >= 512.0 && d.position.y < 520.0);
     }
 
-    /// W4-e1 site 16389 — the Solar gain burst: 16 type-6 puffs, noGravity,
+    /// W4-e1 site 16490 — the Solar gain burst: 16 type-6 puffs, noGravity,
     /// scale 1.7, fadeIn 0.5, velocity ×5. Mirrors the pool internals.
     #[test]
     fn w4_e1_solar_burst_sixteen_and_mirrors() {
@@ -781,7 +788,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 sites 16623/16633 — the teleport gate: style 0 reads
+    /// W4-e1 sites 16725/16735 — the teleport gate: style 0 reads
     /// `Next(100) <= 100*time*2`, style 1 `<= 100*time`. A time of 0.0 fails
     /// both (the gate draw still rides); a time of 1.0 passes both.
     #[test]
@@ -818,7 +825,74 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// W4-e1 site 16652 — style 4 portal colour: portal 0 → hsl(0.12,1,0.5),
+    /// W4-e1 sites 16725/16735 — teleport styles 0/1 spawn at `getRect()`
+    /// coordinates `(int)position.X/Y` (`:42518-42521`), not the raw float
+    /// `position`; style 4 (`:16754`) keeps the raw float `position`.
+    #[test]
+    fn w4_e1_teleport_styles_truncate_get_rect() {
+        let w = world();
+        let c = ctx();
+        let b0 = TeleportVisualsDust {
+            style: 0, time: 1.0, x: 100.9, y: 200.7, width: 20.0, height: 40.0,
+            portal_color_index: 0,
+        };
+        for (style, ty) in [(0, 159), (1, 164)] {
+            let b = TeleportVisualsDust { style, ..b0 };
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(5);
+            teleport_visuals(&mut rng, &mut pool, &c, &w, &b);
+            assert_eq!(active(&pool).len(), 1, "style {style} time 1.0 passes");
+            let mut mpool = DustPool::new();
+            let mut mirror = UnifiedRandom::new(5);
+            let _ = mirror.next_max(100);
+            let idx = mpool.new_dust(
+                &mut mirror, &c, &w, Vec2::new(100.0, 200.0), 20, 40, ty,
+                0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            let md = mpool.slot_mut(idx);
+            md.scale = 1.5;
+            md.no_gravity = true;
+            md.velocity *= 1.1;
+            let d = pool.slot(0);
+            let m = mpool.slot(0);
+            assert_eq!(d.position, m.position, "style {style} truncates to getRect()");
+            assert_eq!(d.velocity, m.velocity);
+            assert_eq!(d.scale, m.scale);
+            assert!(d.no_gravity);
+            assert_eq!(d.dust_type, ty);
+            assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+        }
+        // Style 4 keeps the raw float `position` (`:16754`).
+        let b4 = TeleportVisualsDust { style: 4, ..b0 };
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b4);
+        assert_eq!(active(&pool).len(), 1);
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(5);
+        let _ = mirror.next_max(100);
+        let idx = mpool.new_dust(
+            &mut mirror, &c, &w, Vec2::new(100.9, 200.7), 20, 40, 263,
+            0.0, 0.0, 0, Color::default(), 1.0,
+        );
+        let md = mpool.slot_mut(idx);
+        md.color = portal_color(0);
+        md.no_light = true;
+        md.no_gravity = true;
+        md.scale = 1.2;
+        md.fade_in = 0.4;
+        let d = pool.slot(0);
+        let m = mpool.slot(0);
+        assert_eq!(d.position, m.position, "style 4 keeps the raw position");
+        assert_eq!(d.velocity, m.velocity);
+        assert_eq!(d.color, m.color);
+        assert!(d.no_light && d.no_gravity);
+        assert_eq!(d.scale, 1.2);
+        assert_eq!(d.fade_in, 0.4);
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+    }
+
+    /// W4-e1 site 16754 — style 4 portal colour: portal 0 → hsl(0.12,1,0.5),
     /// portal 1 → hsl(0.52,1,0.6), alpha 66. The colour index %2 picks.
     #[test]
     fn w4_e1_teleport_portal_colour() {
@@ -833,7 +907,7 @@ mod tests {
         assert_eq!([c0.r, c0.g, c0.b], [expect0[0], expect0[1], expect0[2]]);
     }
 
-    /// W4-e1 site 19273 — the shiny sparkle gate: `Next(30000) < time` passes
+    /// W4-e1 site 19379 — the shiny sparkle gate: `Next(30000) < time` passes
     /// without the second draw (short-circuit); the vector draws feed
     /// velocity + position. A high time always passes the first arm.
     #[test]
@@ -858,7 +932,7 @@ mod tests {
         assert!(mag >= 2.0 && mag <= 3.96, "mag {mag}");
     }
 
-    /// W4-e1 site 19296 — the crimson heal burst: each burst is 10 type-5
+    /// W4-e1 site 19402 — the crimson heal burst: each burst is 10 type-5
     /// puffs with the ±40 position jitter and the −num*0.075 velocity. Two
     /// bursts → 20 dusts; mirrors the argument order (no explicit pre-draws).
     #[test]
@@ -896,7 +970,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 site 19555 — the full-mana burst: 5 type-45 puffs, the scale
+    /// W4-e1 site 19665 — the full-mana burst: 5 type-45 puffs, the scale
     /// ARGUMENT `Next(20,26)*0.1` drawn BEFORE the pool internals, then
     /// noLight/noGravity/velocity×0.5. The mirror draws the scale first.
     #[test]
@@ -922,6 +996,8 @@ mod tests {
             d.velocity *= 0.5;
         }
         for i in 0..5 {
+            assert_eq!(pool.slot(i).dust_type, 45);
+            assert_eq!(pool.slot(i).alpha, 255);
             assert_eq!(pool.slot(i).scale, mpool.slot(i).scale);
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
             assert!(pool.slot(i).no_light);
@@ -930,9 +1006,11 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 site 20320 — the Lawn Mower puff: one type-31 NewDustDirect at
+    /// W4-e1 site 20455 — the Lawn Mower puff: one type-31 NewDustDirect at
     /// the lerp point, scale 0.9, position −(4,4), the velocity.Y>0 flip,
-    /// velocity ×0.25. The lerp t folds num<1 → 1−num.
+    /// velocity ×0.25. The lerp t folds num<1 → 1−num. The mirror replays
+    /// `NewDustDirect` + the post-writes (`:20455-20462`); seed 1 gives a
+    /// pre-flip positive velocity.Y so the flip branch is exercised.
     #[test]
     fn w4_e1_mow_lawn_puff_lerp_and_shape() {
         let w = world();
@@ -943,16 +1021,35 @@ mod tests {
             num: 0.5, // t = 1−0.5 = 0.5 → lerp midpoint (105, 200)
         };
         let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(31);
+        let mut rng = UnifiedRandom::new(1);
         mow_lawn_puff(&mut rng, &mut pool, &c, &w, &b);
         assert_eq!(active(&pool).len(), 1);
         let d = pool.slot(0);
         assert_eq!(d.dust_type, 31);
         assert_eq!(d.scale, 0.9);
         assert_eq!(d.alpha, 127);
-        // The 0×0 box clamps to 5×5 in NewDust; position = lerp + Next(1)+4.
-        // After the −(4,4) post-write the anchor is near (105, 200).
-        assert!(d.position.x >= 101.0 && d.position.x <= 110.0);
+        // The 0×0 box clamps to 5×5 in NewDust with `Next(1) + 4`, so the
+        // position is the lerp point + (4,4), then the −(4,4) post-write
+        // restores the exact lerp anchor.
+        assert_eq!(d.position, Vec2::new(105.0, 200.0));
+        assert!(d.velocity.y < 0.0, "the flip + ×0.25 leaves a negative Y");
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(1);
+        let idx = mpool.new_dust_direct(
+            &mut mirror, &c, &w, Vec2::new(105.0, 200.0), 0, 0, 31,
+            0.0, -0.25, 127, Color::default(), 1.0,
+        );
+        let md = mpool.slot_mut(idx);
+        md.scale = 0.9;
+        md.position -= Vec2::new(4.0, 4.0);
+        assert!(md.velocity.y > 0.0, "seed 1 exercises the velocity.Y>0 flip");
+        if md.velocity.y > 0.0 {
+            md.velocity.y *= -1.0;
+        }
+        md.velocity *= 0.25;
+        assert_eq!(d.position, md.position);
+        assert_eq!(d.velocity, md.velocity);
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
 
@@ -963,7 +1060,7 @@ mod tests {
 
 
 
-    /// W4-e1 site 24274 — the hair-dye puff: the Next(45) gate, the type
+    /// W4-e1 site 24449 — the hair-dye puff: the Next(45) gate, the type
     /// argument draw Next(139,143) BEFORE the internals, the jitter chain,
     /// then the gore sibling's Next(225) gate + argument draws. The mirror
     /// consumes the same order.
@@ -1011,28 +1108,80 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e1 sites 24641/24654 — the manaHeat ambient: a high num4 (1.0)
-    /// passes both NextFloat*6 gates; each passed gate spawns a type-267
-    /// blue puff + a white CloneDust twin (scale/fadeIn ×0.4).
+    /// W4-e1 sites 24819/24832 — the manaHeat ambient: `num4 = 1.0` passes
+    /// both `NextFloat()*6 < num4` gates for seed 41 (NextFloat 0.1457 and
+    /// 0.0971 are < 1/6), so two blue type-267 puffs + white CloneDust twins
+    /// spawn. The mirror replays the C# draw order and the ×0.4 twin scaling.
     #[test]
     fn w4_e1_mana_heat_spawn_and_clone() {
         let w = world();
         let c = ctx();
         let b = ManaHeatDust { x: 600.0, y: 600.0, width: 20.0, height: 40.0, num4: 1.0 };
         let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(71);
+        let mut rng = UnifiedRandom::new(41);
         mana_heat_ambient(&mut rng, &mut pool, &c, &w, &b);
-        // num4=1.0 → NextFloat*6 < 1.0 passes when NextFloat < 1/6. Both
-        // iterations may or may not pass; assert the spawned records' shape.
         let n = active(&pool).len();
-        assert!(n % 2 == 0, "each passed gate spawns a pair, got {n}");
-        for i in (0..n).step_by(2) {
-            assert_eq!(pool.slot(i).dust_type, 267);
-            assert_eq!(pool.slot(i).color, Color::new(0, 0, 255, 255));
-            assert_eq!(pool.slot(i + 1).color, Color::WHITE);
-            assert!(pool.slot(i).no_gravity);
-            assert!(pool.slot(i + 1).no_gravity);
+        assert_eq!(n, 4, "seed 41 passes both gates; each spawns a pair, got {n}");
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(41);
+        for _ in 0..2 {
+            if mirror.next_float() * 6.0 < b.num4 {
+                let scale = mirror.next_range(10, 26) as f32 * 0.1;
+                let idx = mpool.new_dust_direct(
+                    &mut mirror, &c, &w, Vec2::new(600.0, 600.0), 20, 40, 267,
+                    0.0, 0.0, 255, Color::default(), scale,
+                );
+                let md = mpool.slot_mut(idx);
+                md.no_light = true;
+                md.no_gravity = true;
+                md.velocity *= 0.5;
+                md.velocity.x = 0.0;
+                md.velocity.y -= 0.5;
+                md.velocity.y -= 1.0;
+                md.fade_in = 0.7 + 1.3 * mirror.next_float();
+                md.scale = 0.7 + 1.3 * mirror.next_float();
+                md.color = Color::new(0, 0, 255, 255);
+                md.alpha = 200;
+                md.position.y += 5.0;
+                let idx2 = mpool.clone_dust(&mut mirror, &c, &w, idx);
+                let md2 = mpool.slot_mut(idx2);
+                md2.no_light = true;
+                md2.no_gravity = true;
+                md2.scale *= 0.4;
+                md2.fade_in *= 0.4;
+                md2.color = Color::WHITE;
+            }
         }
+        for i in (0..n).step_by(2) {
+            let blue = pool.slot(i);
+            let white = pool.slot(i + 1);
+            assert_eq!(blue.dust_type, 267);
+            assert_eq!(blue.alpha, 200);
+            assert_eq!(blue.color, Color::new(0, 0, 255, 255));
+            assert_eq!(blue.velocity.x, 0.0);
+            assert!(blue.velocity.y < 0.0);
+            assert!(blue.scale >= 0.7 && blue.scale <= 2.0);
+            assert!(blue.fade_in >= 0.7 && blue.fade_in <= 2.0);
+            assert!(blue.no_light && blue.no_gravity);
+            assert_eq!(white.dust_type, 267);
+            assert_eq!(white.alpha, blue.alpha);
+            assert_eq!(white.color, Color::WHITE);
+            assert_eq!(white.scale, blue.scale * 0.4);
+            assert_eq!(white.fade_in, blue.fade_in * 0.4);
+            assert!(white.no_light && white.no_gravity);
+        }
+        for i in 0..n {
+            let a = pool.slot(i);
+            let m = mpool.slot(i);
+            assert_eq!(a.position, m.position);
+            assert_eq!(a.velocity, m.velocity);
+            assert_eq!(a.scale, m.scale);
+            assert_eq!(a.fade_in, m.fade_in);
+            assert_eq!(a.dust_type, m.dust_type);
+            assert_eq!(a.color, m.color);
+            assert_eq!(a.alpha, m.alpha);
+        }
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
 
