@@ -32,6 +32,13 @@ pub const PROC_FIRECRACKER_MULTIPLIER: f32 = 2.75;
 pub const PROC_SWORDWHIP_FLAT: i32 = 30;
 /// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s per-bolt add (`num3`/`num4`).
 pub const PROC_EEL_FLAT: i32 = 50;
+/// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s locals
+/// (`WhipTagEffect_ElectricEel.cs:22-27,47`): `num2` max targets, `num5`
+/// range, `damage` per bolt and the `TryHittingNPC` source item id 5478.
+pub const PROC_EEL_MAX_TARGETS: i32 = 5;
+pub const PROC_EEL_RANGE: f32 = 450.0;
+pub const PROC_EEL_BOLT_DAMAGE: i32 = 20;
+pub const PROC_EEL_SOURCE_ITEM: i32 = 5478;
 /// The Constellation Whip's own projectile id (the proc gate's `type == 1034` check,
 /// `WhipTagEffect_Constellation.cs`).
 pub const CONSTELLATION_WHIP: u16 = 1034;
@@ -306,6 +313,27 @@ impl Rect {
         // The nearest corner.
         let (cx, cy) = (if px < l { l } else { r }, if py < t { t } else { b });
         ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt()
+    }
+
+    /// `Utils.ClosestPointInRect` (`Utils.cs:1645-1665`): the point clamped
+    /// into the rect's inclusive bounds (X first, then Y). The Eel's
+    /// range gate reads `npcHit.Distance(nPC.Hitbox.ClosestPointInRect(...))`
+    /// (`WhipTagEffect_ElectricEel.cs:37`).
+    pub fn closest_point_in_rect(self, point: Vec2) -> Vec2 {
+        let mut result = point;
+        if result.x < self.left() as f32 {
+            result.x = self.left() as f32;
+        }
+        if result.x > self.right() as f32 {
+            result.x = self.right() as f32;
+        }
+        if result.y < self.top() as f32 {
+            result.y = self.top() as f32;
+        }
+        if result.y > self.bottom() as f32 {
+            result.y = self.bottom() as f32;
+        }
+        result
     }
 }
 
@@ -615,13 +643,103 @@ pub fn modify_tagged_hit(e: &TagEffect, changes: &mut TagDamageChanges, rng: &mu
     }
 }
 
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`): `X + NextFloat()
+/// * Width` then `Y + NextFloat() * Height` — two `NextFloat` draws, X first.
+pub fn next_vector2_from_rectangle(rng: &mut dyn DropRng, rect: Rect) -> Vec2 {
+    Vec2::new(
+        rect.x as f32 + rng.next_float() * rect.w as f32,
+        rect.y as f32 + rng.next_float() * rect.h as f32,
+    )
+}
+
+/// The `npcHit` the two proc arms read
+/// (`WhipTagEffect_SwordWhip.cs:18-27`, `WhipTagEffect_ElectricEel.cs:20-52`):
+/// the `whoAmI` slot, the `Hitbox`, the `Center` (`Entity.Distance`,
+/// `Entity.cs:195-198`) and the `realLife` head id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProcHitNpc {
+    pub who_am_i: usize,
+    pub hitbox: Rect,
+    pub center: Vec2,
+    pub real_life: i32,
+}
+
+/// One `Main.npc` slot candidate for `CreateLightningBlast`'s scan
+/// (`WhipTagEffect_ElectricEel.cs:28-50`): the `whoAmI` index (the caller's
+/// slice is in ascending slot order), the `NPC.CanBeChasedBy()` result
+/// (`NPC.cs:91294-91305`), the `Hitbox` and `realLife`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProcChainNpc {
+    pub who_am_i: usize,
+    pub can_be_chased: bool,
+    pub hitbox: Rect,
+    pub real_life: i32,
+}
+
+/// `WhipTagEffect_SwordWhip.MegaSlash` (`WhipTagEffect_SwordWhip.cs:18-27`):
+/// one `Main.rand.NextVector2FromRectangle(npcHit.Hitbox)` (2 `NextFloat`)
+/// for the `TrueExcalibur` particle, then `AddedFlatDamage += 30`. The
+/// particle spawn is the visual skip; the returned point is the would-be
+/// `PositionInWorld`.
+pub fn sword_whip_mega_slash(
+    rng: &mut dyn DropRng,
+    npc_hit: &ProcHitNpc,
+    changes: &mut TagDamageChanges,
+) -> Vec2 {
+    let position_in_world = next_vector2_from_rectangle(rng, npc_hit.hitbox);
+    changes.added_flat_damage += PROC_SWORDWHIP_FLAT;
+    position_in_world
+}
+
+/// `WhipTagEffect_ElectricEel.CreateLightningBlast`
+/// (`WhipTagEffect_ElectricEel.cs:20-52`): scans the NPC slot list in
+/// `whoAmI` order and takes up to five targets that are not the hit NPC
+/// (`i != npcHit.whoAmI`), pass `CanBeChasedBy()`, do not share the hit
+/// NPC's `realLife` head (when it has one: `npcHit.realLife == -1 ||
+/// npcHit.realLife != nPC.realLife`) and sit within 450 px
+/// (`npcHit.Distance(nPC.Hitbox.ClosestPointInRect(npcHit.Center))`). Each
+/// bolt draws `NextVector2FromRectangle(npcHit.Hitbox)` (the particle
+/// `MovementVector` origin) then `NextVector2FromRectangle(nPC.Hitbox)`
+/// (the particle position) — 2 + 2 `NextFloat` — and requests
+/// `owner.TryHittingNPC(nPC, 20, 0f, null, 5478, 0, 0)` through `on_bolt`
+/// (args: target, `vector`, `vector2`, damage). The `NPCHit34` sound
+/// (`:51`) and the particles are the audio/visual skip; the flat
+/// `50 + 50 * num` add closes the arm.
+pub fn electric_eel_lightning_blast(
+    rng: &mut dyn DropRng,
+    npc_hit: &ProcHitNpc,
+    npcs: &[ProcChainNpc],
+    mut on_bolt: impl FnMut(&ProcChainNpc, Vec2, Vec2, i32),
+    changes: &mut TagDamageChanges,
+) {
+    let mut num = 0i32;
+    for npc in npcs {
+        if num >= PROC_EEL_MAX_TARGETS {
+            break;
+        }
+        let same_head = npc_hit.real_life != -1 && npc_hit.real_life == npc.real_life;
+        if npc.who_am_i == npc_hit.who_am_i || !npc.can_be_chased || same_head {
+            continue;
+        }
+        let closest = npc.hitbox.closest_point_in_rect(npc_hit.center);
+        if npc_hit.center.distance(closest) > PROC_EEL_RANGE {
+            continue;
+        }
+        num += 1;
+        let vector = next_vector2_from_rectangle(rng, npc_hit.hitbox);
+        let vector2 = next_vector2_from_rectangle(rng, npc.hitbox);
+        on_bolt(npc, vector, vector2, PROC_EEL_BOLT_DAMAGE);
+    }
+    changes.added_flat_damage += PROC_EEL_FLAT + num * PROC_EEL_FLAT;
+}
+
 /// `WhipTagEffect_*.ModifyProcHit` (`GameContent/Items/`) — the proc hit's pure arms:
 /// the SwordWhip's +30 flat, the Firecracker's ×2.75 multiplier and the ElectricEel's
-/// `50 + 50·n`. The `n` term is live in this engine but the production caller
-/// (`projectile.rs` via `tag_effects::modify_hit`) passes 0, so the C#
-/// `CreateLightningBlast` nearby-NPC count / chain damage is a recorded follow-up
-/// (needs NPC positions + `TryHittingNPC`, outside this crate). The remaining
-/// classes' proc bodies only spawn projectiles or particles.
+/// `50 + 50·n`. This flat helper is the production caller's (`tag_effects::modify_hit`)
+/// signature, which passes 0: it stays for the no-RNG/no-chain path; the C#-faithful
+/// RNG + NPC chain cores are [`sword_whip_mega_slash`] and
+/// [`electric_eel_lightning_blast`]. The remaining classes' proc bodies only spawn
+/// projectiles or particles.
 pub fn modify_proc_hit(e: &TagEffect, changes: &mut TagDamageChanges, nearby_count: i32) {
     match e.class {
         TagEffectClass::SwordWhip => changes.added_flat_damage += PROC_SWORDWHIP_FLAT,
@@ -1099,5 +1217,170 @@ mod tests {
         assert!(!constellation_enables_proc_on_tag(
             tag_effect(4672).unwrap()
         ));
+    }
+
+    /// Records the two proc arms' `NextFloat` draws (returns 0.25, 0.5,
+    /// 0.75, 1.0, … so each NextVector2FromRectangle point is deterministic)
+    /// and returns `min` from `next_range` like the census RNG.
+    struct ProcRng {
+        floats: usize,
+    }
+    impl DropRng for ProcRng {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.25 * self.floats as f32
+        }
+    }
+
+    /// `WhipTagEffect_SwordWhip.MegaSlash` (`WhipTagEffect_SwordWhip.cs:18-27`):
+    /// one `NextVector2FromRectangle(npcHit.Hitbox)` = 2 `NextFloat` (X then
+    /// Y, `Utils.cs:1283-1286`) for the particle, then `AddedFlatDamage += 30`.
+    #[test]
+    fn sword_whip_mega_slash_draws_two_floats_and_adds_30() {
+        let hit = ProcHitNpc {
+            who_am_i: 3,
+            hitbox: Rect::new(100, 200, 40, 60),
+            center: Vec2::new(120.0, 230.0),
+            real_life: -1,
+        };
+        let mut changes = TagDamageChanges::none();
+        let mut r = ProcRng { floats: 0 };
+        let point = sword_whip_mega_slash(&mut r, &hit, &mut changes);
+        assert_eq!(r.floats, 2, "2 × NextFloat");
+        // X = 100 + 0.25 * 40 = 110, Y = 200 + 0.5 * 60 = 230 (X draw first).
+        assert_eq!(point, Vec2::new(110.0, 230.0), "Utils.cs:1285");
+        assert_eq!(changes.added_flat_damage, 30, "+30 flat");
+        assert_eq!(changes.total_damage_multiplier, 1.0);
+        // The tag row (item 4678) routes through the class.
+        let e = tag_effect(4678).unwrap();
+        assert_eq!(e.class, TagEffectClass::SwordWhip);
+    }
+
+    /// `WhipTagEffect_ElectricEel.CreateLightningBlast`
+    /// (`WhipTagEffect_ElectricEel.cs:20-52`): the 5-target chain scan +
+    /// 2+2 float draws per bolt + 20 damage per bolt (`TryHittingNPC`) +
+    /// the `50 + 50 * num` flat add.
+    #[test]
+    fn electric_eel_lightning_blast_scans_five_targets_and_draws_two_per_bolt() {
+        let hit = ProcHitNpc {
+            who_am_i: 0,
+            hitbox: Rect::new(100, 200, 40, 60),
+            center: Vec2::new(120.0, 230.0),
+            real_life: 7,
+        };
+        let near = Rect::new(130, 220, 20, 20);
+        let npcs = vec![
+            // The hit NPC itself: skipped by `i != npcHit.whoAmI` (`:34`).
+            ProcChainNpc { who_am_i: 0, can_be_chased: true, hitbox: hit.hitbox, real_life: 7 },
+            // Not chaseable (`NPC.CanBeChasedBy()` false).
+            ProcChainNpc { who_am_i: 1, can_be_chased: false, hitbox: near, real_life: 8 },
+            // Same `realLife` head as the hit NPC → skipped (`:37`).
+            ProcChainNpc { who_am_i: 2, can_be_chased: true, hitbox: near, real_life: 7 },
+            // First accepted target.
+            ProcChainNpc { who_am_i: 3, can_be_chased: true, hitbox: near, real_life: 8 },
+            // Out of range: closest point (1000, 230) is 880 px > 450.
+            ProcChainNpc {
+                who_am_i: 4,
+                can_be_chased: true,
+                hitbox: Rect::new(1000, 400, 20, 20),
+                real_life: 8,
+            },
+            // Four more in range (total 5), then one beyond the cap.
+            ProcChainNpc { who_am_i: 5, can_be_chased: true, hitbox: near, real_life: 8 },
+            ProcChainNpc { who_am_i: 6, can_be_chased: true, hitbox: near, real_life: 8 },
+            ProcChainNpc { who_am_i: 7, can_be_chased: true, hitbox: near, real_life: 8 },
+            ProcChainNpc { who_am_i: 8, can_be_chased: true, hitbox: near, real_life: 8 },
+            ProcChainNpc { who_am_i: 9, can_be_chased: true, hitbox: near, real_life: 8 },
+        ];
+        let mut changes = TagDamageChanges::none();
+        let mut r = ProcRng { floats: 0 };
+        let mut bolts: Vec<(usize, Vec2, Vec2, i32)> = Vec::new();
+        electric_eel_lightning_blast(
+            &mut r,
+            &hit,
+            &npcs,
+            |npc, vector, vector2, damage| {
+                bolts.push((npc.who_am_i, vector, vector2, damage));
+            },
+            &mut changes,
+        );
+        assert_eq!(r.floats, 20, "5 bolts × (2 + 2) NextFloat");
+        assert_eq!(
+            bolts.iter().map(|b| b.0).collect::<Vec<_>>(),
+            vec![3, 5, 6, 7, 8],
+            "five targets, pool order, the cap stops slot 9"
+        );
+        assert!(bolts.iter().all(|b| b.3 == 20), "20 damage per bolt (`:47`)");
+        // First bolt draws: origin on the hit hitbox (0.25, 0.5) →
+        // (110, 230); target on slot 3's hitbox (0.75, 1.0) → (145, 240).
+        assert_eq!(
+            bolts[0].1,
+            Vec2::new(110.0, 230.0),
+            "NextVector2FromRectangle(npcHit.Hitbox)"
+        );
+        assert_eq!(
+            bolts[0].2,
+            Vec2::new(145.0, 240.0),
+            "NextVector2FromRectangle(nPC.Hitbox)"
+        );
+        assert_eq!(changes.added_flat_damage, 300, "50 + 50 * 5");
+    }
+
+    /// The Eel's range boundary is inclusive (`!(distance > 450f)`): 450 px
+    /// is taken, sqrt(450²+20²) is not; and a hit NPC with `realLife == -1`
+    /// admits every `realLife` (`WhipTagEffect_ElectricEel.cs:37`).
+    #[test]
+    fn electric_eel_range_edge_and_minus_one_real_life() {
+        let hit = ProcHitNpc {
+            who_am_i: 0,
+            hitbox: Rect::new(0, 0, 20, 20),
+            center: Vec2::new(10.0, 10.0),
+            real_life: -1,
+        };
+        let npcs = vec![
+            // Closest point (460, 10): distance 450 → taken (`:37`).
+            ProcChainNpc {
+                who_am_i: 1,
+                can_be_chased: true,
+                hitbox: Rect::new(460, 0, 20, 20),
+                real_life: 7,
+            },
+            // Closest point (460, 30): sqrt(450² + 20²) > 450 → skipped.
+            ProcChainNpc {
+                who_am_i: 2,
+                can_be_chased: true,
+                hitbox: Rect::new(460, 30, 20, 20),
+                real_life: 7,
+            },
+        ];
+        let mut changes = TagDamageChanges::none();
+        let mut r = ProcRng { floats: 0 };
+        let mut hit_ids = Vec::new();
+        electric_eel_lightning_blast(
+            &mut r,
+            &hit,
+            &npcs,
+            |npc, _, _, _| hit_ids.push(npc.who_am_i),
+            &mut changes,
+        );
+        assert_eq!(hit_ids, vec![1], "450 px is in range, sqrt(450²+20²) is not");
+        assert_eq!(r.floats, 4, "one bolt = 4 NextFloat");
+        assert_eq!(changes.added_flat_damage, 100, "50 + 50 * 1");
+    }
+
+    /// `Utils.ClosestPointInRect` (`Utils.cs:1645-1665`): inside is the
+    /// point itself, outside clamps X to [Left, Right] and Y to [Top, Bottom].
+    #[test]
+    fn w4_d80_closest_point_in_rect_matches_utils() {
+        let r = Rect::new(10, 20, 30, 40); // [10,40] × [20,60]
+        assert_eq!(r.closest_point_in_rect(Vec2::new(25.0, 40.0)), Vec2::new(25.0, 40.0));
+        assert_eq!(r.closest_point_in_rect(Vec2::new(5.0, 40.0)), Vec2::new(10.0, 40.0));
+        assert_eq!(r.closest_point_in_rect(Vec2::new(50.0, 40.0)), Vec2::new(40.0, 40.0));
+        assert_eq!(r.closest_point_in_rect(Vec2::new(25.0, 10.0)), Vec2::new(25.0, 20.0));
+        assert_eq!(r.closest_point_in_rect(Vec2::new(25.0, 70.0)), Vec2::new(25.0, 60.0));
+        assert_eq!(r.closest_point_in_rect(Vec2::new(5.0, 70.0)), Vec2::new(10.0, 60.0));
     }
 }

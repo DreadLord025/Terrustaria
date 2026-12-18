@@ -898,8 +898,10 @@ pub(crate) fn ai_dd2_pet(
 /// floats + the conditional 4th), the 4-dust base ring (no explicit
 /// draws) and the three gore gates (1-in-5, 1-in-7, 1-in-7 — each taken
 /// branch: `NextVector2Square(0,1)` = 2 doubles, one float,
-/// `SelectRandom` = one `Next(3)`, then the `NewGore` kicks `Next(10,31)`
-/// Y-first + `Next(-20,21)` X, `Gore.cs:1401-1402`).
+/// `SelectRandom` = one `Next(3)`, the `NewGore` kicks `Next(10,31)`
+/// Y-first + `Next(-20,21)` X, `Gore.cs:1401-1402`, then the four
+/// `SpecialAI == 3` draws of 1007/1008: 2 floats + `Next(8)` row +
+/// `Next(8)` frameCounter, `Gore.cs:1464-1475`).
 ///
 /// The tracked twister loop + its volume ramp (`:70329-70343`) fold to
 /// the inert `SlotId.Invalid` latch (the 143 precedent); the
@@ -999,12 +1001,15 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
 
 /// One `Gore.NewGoreDirect(TopLeft + NextVector2Square(0,1)*Size,
 /// (vel.x*1.5, −NextFloat()*16), SelectRandom(rand, 1007, 1008, 1008))`
-/// draw row (`Projectile.cs:70444`/`:70454`/`:70463`): the position pair
+/// draw row (`Projectile.cs:71538`/`:71548`/`:71557`): the position pair
 /// (2 `NextDouble`, `Utils.cs:1278-1281`), the velocity float, the
-/// `SelectRandom` `Next(3)` (`Utils.cs:2620-2623`), then the `NewGore`
+/// `SelectRandom` `Next(3)` (`Utils.cs:2620-2623`), the `NewGore`
 /// internal kicks — Y first `Next(10,31)`, X `Next(-20,21)`
-/// (`Gore.cs:1401-1402`, the G3 standard). The gore body + the
-/// timeLeft/alpha writes are the pool skip.
+/// (`Gore.cs:1401-1402`) — then the `GoreID.Sets.SpecialAI[Type] == 3`
+/// arm (`GoreID.cs:9`: 1007 and 1008 are both 3): the velocity pair
+/// `(NextFloat()-0.5, NextFloat()*2π)`, `CurrentRow = Next(8)` and
+/// `frameCounter = Next(8)` (`Gore.cs:1464-1476`) — four more draws.
+/// The gore body + the timeLeft/alpha writes are the pool skip.
 fn gore_1007_1008(rng: &mut dyn DropRng) {
     let _ = rng.next_double(); // the position X
     let _ = rng.next_double(); // the position Y
@@ -1012,6 +1017,12 @@ fn gore_1007_1008(rng: &mut dyn DropRng) {
     let _ = rng.next_range(0, 3); // SelectRandom(1007, 1008, 1008)
     let _ = rng.next_range(10, 31); // the NewGore Y kick
     let _ = rng.next_range(-20, 21); // the NewGore X kick
+    // `Gore.cs:1464-1475` — SpecialAI == 3 (GoreID.cs:9: 1007/1008): the
+    // velocity roll pair, then the sheet row and the frame counter.
+    let _ = rng.next_float(); // `(NextFloat() - 0.5f) * 1f` velocity X
+    let _ = rng.next_float(); // `NextFloat() * 2π` velocity Y
+    let _ = rng.next_range(0, 8); // `CurrentRow = (byte)Next(8)`
+    let _ = rng.next_range(0, 8); // `frameCounter = (byte)Next(8)`
 }
 
 /// `AI_146_DD2Victory` (`Projectile.cs:54890-54892`) — an EMPTY C# body:
@@ -1735,7 +1746,8 @@ mod tests {
     /// decays to 0. The swirl census (min-return floats): amount 0 →
     /// v4x = −0.1 > −1.2 → the conditional float fires → 4 floats; the
     /// three gates all take at the census min → 3 gore rows (2 doubles +
-    /// 1 float + Next(3) + the two kicks each).
+    /// 1 float + Next(3) + the two kicks + the SpecialAI==3 four:
+    /// 2 floats + `Next(8)` + `Next(8)` each, `Gore.cs:1464-1475`).
     #[test]
     fn the_storm_fall_and_the_full_draw_census() {
         let w = world();
@@ -1748,16 +1760,20 @@ mod tests {
         assert_eq!(p.local_ai[0], 2.0, ":70384-70388");
         assert_eq!(p.sound_delay, -1, ":70331 — the one-shot latch");
         assert_eq!(p.local_ai[1].to_bits(), 65535, "the sound fold");
-        assert_eq!(rng.floats, 4 + 3, ":70412-70428 + the 3 gore velocity floats");
+        assert_eq!(
+            rng.floats,
+            4 + 3 * 3,
+            ":70412-70428 + 3 × (1 gore velocity float + 2 SpecialAI==3 floats)"
+        );
         assert_eq!(rng.doubles, 6, "3 × NextVector2Square(0,1)");
         assert_eq!(
             rng.ranges,
             vec![
-                (0, 5), (0, 3), (10, 31), (-20, 21),
-                (0, 7), (0, 3), (10, 31), (-20, 21),
-                (0, 7), (0, 3), (10, 31), (-20, 21),
+                (0, 5), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
+                (0, 7), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
+                (0, 7), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
             ],
-            ":70442/:70452/:70461 + SelectRandom + the G3 kicks"
+            ":70442/:70452/:70461 + SelectRandom + the G3 kicks + SpecialAI==3 (Gore.cs:1464-1475)"
         );
         // The velocity ladder: 2 → 4 → 8 → 12 → 16 → 16 (clamped).
         for want in [4.0, 8.0, 12.0, 16.0, 16.0] {
@@ -1807,7 +1823,11 @@ mod tests {
         let mut rng = census();
         ai_book_staff_storm(&mut p, &w, &mut rng);
         assert_eq!(p.ai[0], 286.0, ":70344-70348");
-        assert_eq!(rng.floats, 3, "the swirl is closed — the gore floats only");
+        assert_eq!(
+            rng.floats,
+            3 * 3,
+            "the swirl is closed — 3 × (1 gore velocity float + 2 SpecialAI==3 floats)"
+        );
         for _ in 0..13 {
             ai_book_staff_storm(&mut p, &w, &mut rng);
         }
