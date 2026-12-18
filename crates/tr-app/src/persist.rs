@@ -65,8 +65,11 @@
 //! flag, the SECOND the bread flag; pairs/loadouts as above.
 //! So every single-lane v7, g89b's v8, g89c's v9, the partial supersets
 //! and this full superset all load; missing pieces keep their fresh
-//! defaults. The lone-flag ambiguity survives only for a lone ONE-token
-//! v7 line (g90's bread-only file reads aegis — research/103 §3); g90b's
+//! defaults. A LONE one-token v7 line is ambiguous (g90's bread-only file
+//! vs g89's flag-only file — research/103 §3: the C# saves
+//! `ateArtisanBread` at `Player.cs:55502` and `usedAegisFruit` at `:55505`
+//! and loads them from separate positional fields `:55969`/`:55980`), so
+//! it is REJECTED — both flags stay false (c1229/a13-224); g90b's
 //! six-line block and f33's torch pair load LOSSLESSLY via the v7
 //! recognitions. Any merge of the lanes keeps this reader (the superset).
 //! Full layout + token reservations + back-compat matrix:
@@ -207,7 +210,8 @@ pub struct SavedPlayer {
     /// (W4-g87). The `.plr` half (`Serialize:55499`) is the f44 verify-sweep's
     /// lane; this is the live-session `.trplayer` carrier. Older files load
     /// false. Rides the self-identifying `dh` line (the g88 research/103 §6
-    /// rule-5 contract — a sentinel prefix, never a bare numeric line).
+    /// rule-5 contract — a sentinel prefix, never a bare numeric line), which
+    /// the writer re-emits from the live pair (c1227/a13-215).
     pub extra_accessory: bool,
     /// `Player.unlockedSuperCart` (`Player.cs:2036`, the Minecart Powerup's
     /// permanent Super Cart unlock, use-grant `:45681`) — version 7 (W4-g87),
@@ -535,8 +539,9 @@ fn write_player_state(
     s.push_str(&format!("\n{coins}\n"));
     // The equipped armor kinds (head/body/legs) on their own line.
     s.push_str(&format!("{} {} {}\n", armor[0], armor[1], armor[2]));
-    // The bestiary kill pairs (`NPCKillsTracker.Save`'s `count (key value)*`
-    // walk) on their own line.
+    // The bestiary kill pairs (`NPCKillsTracker.Save`'s `count`, then a
+    // `string key` + `int value` per pair, `NPCKillsTracker.cs:60-71` /
+    // load `:73-81`) on their own line in `count id value …` order.
     s.push_str(&format!("{} ", kills.len()));
     for (id, count) in kills {
         s.push_str(&format!("{id} {count} "));
@@ -599,6 +604,17 @@ fn write_player_state(
         }
         s.push('\n');
     }
+    // W4-g87 (c1227/a13-215): the Demon Heart / Super Cart live pair rides
+    // the self-identifying `dh` sentinel (research/103 §6 rule 5: a sentinel
+    // prefix, never a bare numeric line). The C# saves `extraAccessory`
+    // (`Player.cs:55499`) and the super-cart BitsByte (`:55638-55642`, load
+    // `:56436-56438`), so the pair must persist; placed BEFORE the v11 torch
+    // pair so the torch pair stays the LAST post-dye line.
+    s.push_str(&format!(
+        "dh {} {}\n",
+        u8::from(player.extra_accessory),
+        u8::from(player.unlocked_super_cart)
+    ));
     // Version 11 SUPERSET, the f33 fold (`8a000407`): the Torch God's
     // Favor biome-torch pair (`Player.unlockedBiomeTorches` /
     // `UsingBiomeTorches`, `Player.cs:55500-55501` writes /
@@ -614,7 +630,18 @@ fn write_player_state(
         u8::from(player.unlocked_biome_torches),
         u8::from(player.using_biome_torches())
     ));
-    std::fs::write(file, s)
+    // c1224 (a13-212): keep one previous generation and replace the live
+    // sidecar atomically. The C# `InternalSavePlayerFile` copies the old
+    // character to `path + ".bak"` before truncation (`Player.cs:55453-55456`)
+    // and `GetFileData` promotes that `.bak` back on a failed load
+    // (`:56598-56604`); the vault favorites writer above uses the same
+    // tmp+rename shape, so a torn write never truncates the only copy.
+    if file.exists() {
+        let _ = std::fs::copy(file, file.with_extension("trplayer.bak"));
+    }
+    let tmp = file.with_extension("trplayer.tmp");
+    std::fs::write(&tmp, s)?;
+    std::fs::rename(&tmp, file)
 }
 
 pub fn load(world: &Path) -> Option<SavedPlayer> {
@@ -732,13 +759,14 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         }
     }
     // Version 7/8/9/10 SUPERSET (the module header's contract).
-    // v8/v9/v10 (the current writer, the crystal fold): the FIRST
-    // post-dye line is POSITIONALLY the unlock line — token 1 the aegis
-    // flag (`Player.cs:55980`), token 2 the gummy worm (`:55983`), token
-    // 3 the ambrosia (`:55984`), token 4 the aegis crystal (`:55979`),
-    // token 5 the arcane crystal (`:55981`), token 6 the galaxy pearl
-    // (`:55982`); short lines back-read (a v7 one-token line loads
-    // worm/ambrosia/crystals false, a v8 two-token line loads
+    // v8/v9/v10/v11: the FIRST post-dye line is POSITIONALLY the unlock
+    // line when it has the unlock shape (every token 0/1 — c1228/a13-222;
+    // a line like the `405 405` life pair is not consumed) — token 1 the
+    // aegis flag (`Player.cs:55980`), token 2 the gummy worm (`:55983`),
+    // token 3 the ambrosia (`:55984`), token 4 the aegis crystal
+    // (`:55979`), token 5 the arcane crystal (`:55981`), token 6 the
+    // galaxy pearl (`:55982`); short lines back-read (a v7 one-token line
+    // loads worm/ambrosia/crystals false, a v8 two-token line loads
     // ambrosia/crystals false, a v9 three-token line loads the crystal
     // trio false — the v10 back-read), token 7+ is RESERVED (DD2) and
     // skipped. The remaining lines dispatch on TOKEN COUNT/SHAPE as
@@ -750,7 +778,8 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     // lines, ALL one-token — research/135 §2's rule, positional
     // bread/crystal/arcane/pearl/gummy/ambrosia). Otherwise the FIRST
     // one-token line is the aegis flag (g89's line), the SECOND is the
-    // artisan-bread flag (g90's line, `:55969`).
+    // artisan-bread flag (g90's line, `:55969`); a LONE one-token v7
+    // line is ambiguous between the two and grants neither (c1229).
     // Both versions: the FIRST two-token line after the unlock walk is
     // the life pair (`:55944-55948`, permanent half clamps to 500), the
     // SECOND the mana pair (`:55950-55954`, clamps to 200); the g55
@@ -772,11 +801,11 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
     // None/false/empty defaults.
     let mut life_max = None;
     let mut mana_max = None;
-    // W4-g87 — the Demon Heart / Super Cart sidecar carrier: the v7 writer's
-    // self-identifying `dh <extraAccessory> <unlockedSuperCart>` line is
-    // MERGER-DROPPED (g87c retire, research/263 §6.2; the permanent halves
-    // ride f44's `.plr` + hydration). The back-read arm below still accepts
-    // an existing v7 `dh` line so older saves load losslessly.
+    // W4-g87 — the Demon Heart / Super Cart sidecar carrier: the
+    // self-identifying `dh <extraAccessory> <unlockedSuperCart>` line
+    // (`Player.cs:55499`, `:55638-55642`; c1227/a13-215 re-emits the live
+    // pair so a file-less session round-trips it). The back-read arm below
+    // also accepts a legacy v7 `dh` line so older saves load losslessly.
     let mut extra_accessory = false;
     let mut unlocked_super_cart = false;
     let mut used_aegis_fruit = false;
@@ -801,15 +830,23 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         let mut post: Vec<Vec<&str>> = lines
             .map(|l| l.split_whitespace().collect::<Vec<_>>())
             .collect();
-        // v8/v9/v10/v11: consume the unlock line positionally
-        // (g89b/g89c's contract, widened at v10). Its token 7+ is a
-        // reserved future unlock flag (DD2) — skip it.
+        // v8/v9/v10/v11: consume the unlock line positionally WHEN IT HAS
+        // THE UNLOCK SHAPE — at least one token, every token 0/1, at most
+        // 7 tokens (the six flags + the reserved DD2 token) (c1228/a13-222). The C# reads the six flags positionally
+        // (`Player.cs:55979-55984`) and a missing field throws the whole
+        // load to `UnknownError` (`:55830-55845`); a v8-v11 sidecar without
+        // the unlock line (its first post-dye line is the `statLifeMax`
+        // pair `405 405`) must not swallow that pair as "all flags false"
+        // and hand the mana pair the life slot. Its token 7+ is a reserved
+        // future unlock flag (DD2) — skip it.
         let v7_flags = version == "7";
         if matches!(version, "8" | "9" | "10" | "11") {
             while post.first().is_some_and(|t| t.is_empty()) {
                 post.remove(0);
             }
-            if let Some(unlock) = post.first() {
+            if let Some(unlock) = post.first().filter(|t| {
+                !t.is_empty() && t.len() <= 7 && t.iter().all(|tok| *tok == "0" || *tok == "1")
+            }) {
                 used_aegis_fruit = unlock.first().is_some_and(|t| *t == "1");
                 used_gummy_worm = unlock.get(1).is_some_and(|t| *t == "1");
                 used_ambrosia = unlock.get(2).is_some_and(|t| *t == "1");
@@ -913,6 +950,14 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         } else {
             None
         };
+        // c1229 (a13-224): a LONE one-token v7 post-dye flag line cannot
+        // self-identify — g89's flag-only file wrote it as `usedAegisFruit`
+        // (`Player.cs:55505`) while g90's bread-only file wrote it as
+        // `ateArtisanBread` (`:55502`), and the C# loads the two from
+        // SEPARATE positional fields (`:55969`/`:55980`). An ambiguous lone
+        // line must not silently grant the aegis fruit: neither unlock is
+        // applied (both stay false).
+        let v7_lone_flag = v7_flags && post.iter().filter(|t| t.len() == 1).count() == 1;
         let mut flag_seen = false;
         let mut set_no = 0usize;
         for (n, toks) in post.iter().enumerate() {
@@ -929,11 +974,13 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
             match toks.len() {
                 0 => continue,
                 1 => {
-                    if !v7_flags || flag_seen {
-                        ate_artisan_bread = toks[0] == "1";
-                    } else {
-                        used_aegis_fruit = toks[0] == "1";
-                        flag_seen = true;
+                    if !v7_lone_flag {
+                        if !v7_flags || flag_seen {
+                            ate_artisan_bread = toks[0] == "1";
+                        } else {
+                            used_aegis_fruit = toks[0] == "1";
+                            flag_seen = true;
+                        }
                     }
                 }
                 2 => {
@@ -1121,19 +1168,27 @@ mod tests {
         assert_eq!(s.inventory[49], (0, 0));
         assert_eq!(s.armor, [89, 80, 76]);
         assert_eq!(s.dye, dye);
+        // c1226 (a13-223): the writer emits `count id value …`
+        // (`NPCKillsTracker.cs:60-71`) and the reader parses the same pair
+        // order (`:73-81`); the round trip must carry the kills, not drop them.
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the kill pairs round-trip (`NPCKillsTracker.Save/Load`)"
+        );
         // W4-g87: a fresh player carries neither permanent unlock.
         assert!(!s.extra_accessory, "fresh Demon Heart flag false");
         assert!(!s.unlocked_super_cart, "fresh Super Cart flag false");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// W4-g87 — the Demon Heart / Super Cart `dh` unlock line's BACK-READ
-    /// (the v7 self-identifying sentinel, g88 research/103 §6 rule-5). At
-    /// the f44/g88 merge the v7 writer retires (research/263 §6.2: the
-    /// permanent halves ride f44's `.plr` + `hydrate_from_file`), but an
-    /// existing v7 `dh 1 1` line still loads losslessly through the
-    /// superset reader's self-identifying arm. The v11 writer emits no
-    /// `dh` line — asserted here so the retire stays honest.
+    /// W4-g87 (c1227/a13-215) — the Demon Heart / Super Cart `dh` pair
+    /// round-trips through the self-identifying sentinel line: the C#
+    /// saves `extraAccessory` (`Player.cs:55499`) and the super-cart
+    /// BitsByte (`:55638-55642`, `unlockedSuperCart` bit 0; load
+    /// `:56436-56438`), so the live pair must persist instead of being
+    /// clobbered to false on the next restore. A legacy `dh 1 1` line
+    /// appended to a v11 file still loads through the same arm.
     #[test]
     fn w4_g87_the_demon_heart_and_super_cart_dh_line_back_reads() {
         let world = World::new("t".into(), 32, 32);
@@ -1148,18 +1203,68 @@ mod tests {
             text.starts_with("TRPLAYER 11\n"),
             "the merged writer emits the v11 superset"
         );
-        assert!(!text.lines().any(|l| l.starts_with("dh ")), "the v7 line retired");
+        assert!(
+            text.lines().any(|l| l == "dh 1 1"),
+            "the live demon-heart/super-cart pair is written (`Player.cs:55499`, `:55638-55642`)"
+        );
         let s = load(&path).expect("sidecar");
-        assert!(!s.extra_accessory, "the sidecar no longer carries it");
-        assert!(!s.unlocked_super_cart, "the .plr owns the permanent half");
-        // Append a legacy `dh 1 1` line and re-read: the shape walk accepts
-        // it without desyncing the maxima/flag/loadout arms.
-        let mut legacy = text;
+        assert!(s.extra_accessory, "the Demon Heart flag round-trips");
+        assert!(s.unlocked_super_cart, "the Super Cart flag round-trips");
+        // A fresh player writes the false pair, and a legacy `dh 1 1` line
+        // appended to it still loads through the same arm.
+        let fresh = Player::spawn(&world);
+        save(&path, &fresh, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        let fresh_text = std::fs::read_to_string(player_path(&path)).unwrap();
+        assert!(
+            fresh_text.lines().any(|l| l == "dh 0 0"),
+            "the fresh pair is false"
+        );
+        let fresh_saved = load(&path).expect("fresh sidecar");
+        assert!(!fresh_saved.extra_accessory);
+        assert!(!fresh_saved.unlocked_super_cart);
+        let mut legacy = fresh_text;
         legacy.push_str("dh 1 1\n");
         std::fs::write(player_path(&path), legacy).unwrap();
         let old = load(&path).expect("legacy dh sidecar");
         assert!(old.extra_accessory, "the v7 Demon Heart flag survives");
         assert!(old.unlocked_super_cart, "the v7 Super Cart flag survives");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1224 (a13-212): the writer keeps one previous generation in
+    /// `<path>.bak` and replaces the live `.trplayer` through a `.tmp`
+    /// rename — `InternalSavePlayerFile` copies the old character to
+    /// `path + ".bak"` before truncation (`Player.cs:55453-55456`), so a
+    /// torn write can never leave the only copy half-written.
+    #[test]
+    fn c1224_the_player_sidecar_keeps_a_bak_and_replaces_atomically() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        p.x = 10.0;
+        let dir = crate::test_world_helpers::test_scratch("persist-atomic");
+        let path = dir.join("tr-persist-atomic.trwld");
+        let live = player_path(&path);
+        let bak = live.with_extension("trplayer.bak");
+        let tmp = live.with_extension("trplayer.tmp");
+        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        assert!(live.exists());
+        assert!(!bak.exists(), "no previous generation on the first save");
+        assert!(!tmp.exists(), "the tmp file is renamed into place");
+        let first = std::fs::read_to_string(&live).unwrap();
+        // A second save copies the previous file to `.bak` and swaps the
+        // live file atomically.
+        p.x = 25.0;
+        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        assert!(bak.exists(), "the previous generation is kept as .bak");
+        assert_eq!(
+            std::fs::read_to_string(&bak).unwrap(),
+            first,
+            "the .bak holds the previous save"
+        );
+        assert!(!tmp.exists(), "the tmp file is gone after the rename");
+        let second = std::fs::read_to_string(&live).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(load(&path).expect("sidecar").x, 25.0);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -1173,7 +1278,10 @@ mod tests {
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
-        line.push_str("\n0\n89 80 76\n1 (BlueSlime 7) \n");
+        // c1226 (a13-223): the kill line is the writer's `count id value`
+        // form (`NPCKillsTracker.cs:60-71` / load `:73-81`); the old
+        // `(BlueSlime 7)` fixture was not a shape any writer emitted.
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n");
         for _ in 0..10 {
             line.push_str("0 ");
         }
@@ -1181,6 +1289,11 @@ mod tests {
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("v6 sidecar");
         assert!(!s.ate_artisan_bread, "the fresh player never ate one");
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the v6 kill line parses the id + value pair"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -1210,7 +1323,10 @@ mod tests {
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
-        line.push_str("\n0\n89 80 76\n1 (BlueSlime 7) \n");
+        // c1226 (a13-223): the kill line is the writer's `count id value`
+        // form (`NPCKillsTracker.cs:60-71` / load `:73-81`); the old
+        // `(BlueSlime 7)` fixture was not a shape any writer emitted.
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n");
         for _ in 0..10 {
             line.push_str("0 ");
         }
@@ -1220,6 +1336,11 @@ mod tests {
         assert!(!s.extra_accessory, "v6 has no Demon Heart flag");
         assert!(!s.unlocked_super_cart, "v6 has no Super Cart flag");
         assert!(!s.ate_artisan_bread);
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the v6 kill line parses the id + value pair"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -1258,12 +1379,15 @@ mod tests {
         line.push_str("\n0\n89 80 76\n0 \n1007 0 0 0 0 1015 0 0 0 0 \n1\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("the bread-only v7 still reads");
-        // Pre-fold this lone post-dye flag was g90's bread; the merged
-        // superset reader cannot self-identify it and maps the FIRST flag
-        // line to the aegis slot (the documented 103-persist-v7-layout
-        // ambiguity, pinned by `g90s_bread_only_v7_loads_into_the_first_flag_slot`).
+        // c1229 (a13-224): a lone one-token v7 flag line cannot self-identify
+        // — g90 wrote it as `ateArtisanBread` (`Player.cs:55502`), g89 as
+        // `usedAegisFruit` (`:55505`), read from separate positional fields
+        // (`:55969`, `:55980`). The ambiguous line grants neither.
         assert!(!s.ate_artisan_bread, "the lone flag is not read as bread");
-        assert!(s.used_aegis_fruit, "the pre-fold lone flag rides the aegis slot");
+        assert!(
+            !s.used_aegis_fruit,
+            "nor silently granted as the aegis fruit"
+        );
         assert!(!s.used_aegis_crystal, "the absent lines load false");
         assert!(!s.used_arcane_crystal);
         assert!(!s.used_galaxy_pearl);
@@ -1313,7 +1437,10 @@ mod tests {
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let s = load(&path).expect("the v8 sidecar");
         assert!(s.used_aegis_fruit && s.used_gummy_worm);
-        // A v7 file: the unlock line carries only the fruit token.
+        // A v7 file with a lone one-token flag line: the line is ambiguous
+        // (c1229/a13-224 — g89's `usedAegisFruit` `Player.cs:55505` vs g90's
+        // `ateArtisanBread` `:55502`, separate positional fields
+        // `:55980`/`:55969`), so the fruit stays false and the worm absent.
         let mut line = String::from("7\n1.0 2.0 100\n");
         for _ in 0..50 {
             line.push_str("0 0 ");
@@ -1321,7 +1448,7 @@ mod tests {
         line.push_str("\n0\n89 80 76\n0 \n1007 0 0 0 0 1015 0 0 0 0 \n1\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("the v7 sidecar still reads");
-        assert!(s.used_aegis_fruit, "the v7 fruit token reads");
+        assert!(!s.used_aegis_fruit, "a lone v7 flag line is ambiguous — not granted");
         assert!(!s.used_gummy_worm, "a v7 line carries no worm token");
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -1457,7 +1584,10 @@ mod tests {
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
-        line.push_str("\n0\n89 80 76\n1 (BlueSlime 7) \n");
+        // c1226 (a13-223): the kill line is the writer's `count id value`
+        // form (`NPCKillsTracker.cs:60-71` / load `:73-81`); the old
+        // `(BlueSlime 7)` fixture was not a shape any writer emitted.
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n");
         for _ in 0..10 {
             line.push_str("0 ");
         }
@@ -1467,6 +1597,11 @@ mod tests {
         assert_eq!(s.armor, [89, 80, 76]);
         assert!(!s.unlocked_biome_torches, "the unlock is absent pre-v7");
         assert!(!s.using_biome_torches);
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the v6 kill line parses the id + value pair"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -1484,7 +1619,10 @@ mod tests {
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
-        line.push_str("\n0\n89 80 76\n1 (BlueSlime 7) \n");
+        // c1226 (a13-223): the kill line is the writer's `count id value`
+        // form (`NPCKillsTracker.cs:60-71` / load `:73-81`); the old
+        // `(BlueSlime 7)` fixture was not a shape any writer emitted.
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n");
         for _ in 0..10 {
             line.push_str("0 ");
         }
@@ -1494,6 +1632,21 @@ mod tests {
         let s = load(&path).expect("the g90 v7 sidecar loads");
         assert!(!s.unlocked_biome_torches, "no torch unlock in a bread-only file");
         assert!(!s.using_biome_torches);
+        // c1229 (a13-224): the lone one-token flag line is ambiguous between
+        // g90's `ateArtisanBread` (`Player.cs:55502`/`:55969`) and g89's
+        // `usedAegisFruit` (`:55505`/`:55980`), so neither unlock is granted.
+        assert!(!s.ate_artisan_bread, "the lone flag is not read as bread");
+        assert!(
+            !s.used_aegis_fruit,
+            "the lone flag is not silently granted as aegis fruit"
+        );
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the v7 kill line parses the id + value pair"
+        );
+        assert_eq!(s.life_max, None);
+        assert_eq!(s.mana_max, None);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -1522,11 +1675,19 @@ mod tests {
         for _ in 0..50 {
             line.push_str("0 0 ");
         }
-        line.push_str("\n0\n89 80 76\n1 (BlueSlime 7) \n");
+        // c1226 (a13-223): the kill line is the writer's `count id value`
+        // form (`NPCKillsTracker.cs:60-71` / load `:73-81`); the old
+        // `(BlueSlime 7)` fixture was not a shape any writer emitted.
+        line.push_str("\n0\n89 80 76\n1 BlueSlime 7 \n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("v5 sidecar");
         assert_eq!(s.armor, [89, 80, 76]);
         assert_eq!(s.dye, [0; 10]);
+        assert_eq!(
+            s.kills,
+            vec![("BlueSlime".to_string(), 7)],
+            "the v5 kill line parses the id + value pair"
+        );
         assert_eq!(s.life_max, None, "pre-v7 files carry no life maxima");
         assert_eq!(s.mana_max, None, "pre-v7 files carry no mana maxima");
         assert!(!s.used_aegis_fruit, "pre-v7 files carry no unlock");
@@ -1598,8 +1759,11 @@ mod tests {
     }
 
     /// The reconciliation witness: g89's FLAG-ONLY v7 (one post-dye line,
-    /// `920014cb`'s writer) still loads — the token-count dispatch reads
-    /// the unlock and keeps the maxima at None.
+    /// `920014cb`'s writer) still loads (no error, maxima at None); its
+    /// lone one-token flag line is ambiguous (c1229/a13-224 — g89's
+    /// `usedAegisFruit` `Player.cs:55505` vs g90's `ateArtisanBread`
+    /// `:55502`, loaded from separate positional fields `:55980`/`:55969`),
+    /// so neither permanent unlock is granted.
     #[test]
     fn w4_g89s_flag_only_v7_still_loads() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-g89");
@@ -1615,7 +1779,7 @@ mod tests {
         line.push_str("\n1\n"); // g89's single flag line
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("g89's v7 sidecar");
-        assert!(s.used_aegis_fruit, "the flag rides its own position");
+        assert!(!s.used_aegis_fruit, "the lone flag is not granted unchecked");
         assert_eq!(s.life_max, None, "no life pair in g89's writer");
         assert_eq!(s.mana_max, None, "no mana pair in g89's writer");
         assert!(!s.ate_artisan_bread, "no bread line in g89's writer");
@@ -1649,13 +1813,13 @@ mod tests {
     }
 
     /// The fold witness: g90's BREAD-ONLY v7 (`1f1b88f0`'s writer — one
-    /// post-dye flag line) loads into the FIRST flag slot (aegis), because
-    /// a single flag line cannot self-identify; the bread half keeps false.
-    /// The g90 lane's own reader maps that line to bread — after the merge
-    /// the superset writer emits both flags, so the ambiguity only affects
-    /// pre-fold single-flag files (documented in 103-persist-v7-layout.md).
+    /// post-dye flag line) still loads without error, but a lone one-token
+    /// flag line cannot self-identify (c1229/a13-224): the C# saves
+    /// `ateArtisanBread` at `Player.cs:55502` and `usedAegisFruit` at
+    /// `:55505`, loading them from separate positional fields
+    /// (`:55969`/`:55980`). Neither unlock is granted; the maxima stay None.
     #[test]
-    fn g90s_bread_only_v7_loads_into_the_first_flag_slot() {
+    fn g90s_bread_only_v7_lone_flag_grants_neither_unlock() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-g90");
         let path = dir.join("tr-persist-v7-g90.trwld");
         let mut line = String::from("7\n1.0 2.0 100\n");
@@ -1669,16 +1833,22 @@ mod tests {
         line.push_str("\n1\n"); // g90's single flag line
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("g90's v7 sidecar");
-        assert!(s.used_aegis_fruit, "the lone flag rides slot 1 (g89's)");
-        assert!(!s.ate_artisan_bread, "no second flag line to read");
+        assert!(
+            !s.used_aegis_fruit,
+            "the ambiguous lone flag grants no aegis fruit"
+        );
+        assert!(!s.ate_artisan_bread, "the ambiguous lone flag grants no bread");
         assert_eq!(s.life_max, None);
         assert_eq!(s.mana_max, None);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// The fold witness: the three-line g88⨉g89 superset (`717e0640`'s
-    /// writer — flag, life pair, mana pair, NO bread line) still loads;
-    /// the bread half keeps its ctor default.
+    /// writer — flag, life pair, mana pair, NO bread line) still loads; the
+    /// lone one-token flag line is ambiguous (c1229/a13-224 — C# saves
+    /// `ateArtisanBread` `Player.cs:55502` and `usedAegisFruit` `:55505`
+    /// and loads them from separate fields `:55969`/`:55980`), so neither
+    /// unlock is granted and the bread half keeps its ctor default.
     #[test]
     fn the_three_line_superset_still_loads_without_bread() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-3line");
@@ -1694,7 +1864,7 @@ mod tests {
         line.push_str("\n1\n420 420\n60 80\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("the three-line superset sidecar");
-        assert!(s.used_aegis_fruit);
+        assert!(!s.used_aegis_fruit, "a lone v7 flag line is ambiguous");
         assert_eq!(s.life_max, Some((420, 420)));
         assert_eq!(s.mana_max, Some((60, 80)));
         assert!(!s.ate_artisan_bread, "the pre-fold writer had no bread line");
@@ -1731,12 +1901,20 @@ mod tests {
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         assert!(text.starts_with("TRPLAYER 11\n"), "the superset writer emits v11");
         let post_dye: Vec<&str> = text.lines().skip(7).collect();
-        assert_eq!(post_dye.len(), 9, "unlock/life/mana/bread/index + 3 sets + torch");
+        assert_eq!(
+            post_dye.len(),
+            10,
+            "unlock/life/mana/bread/index + 3 sets + dh + torch"
+        );
         assert_eq!(
             &post_dye[..5],
             ["1 1 1 1 1 1", "420 420", "60 80", "1", "1 32"]
         );
-        assert_eq!(post_dye[8], "1 1", "the f33 torch pair rides LAST");
+        assert_eq!(
+            post_dye[8], "dh 0 0",
+            "the g87 live pair sentinel rides before the torch pair"
+        );
+        assert_eq!(post_dye[9], "1 1", "the f33 torch pair rides LAST");
         let s = load(&path).expect("the superset v11 sidecar");
         assert!(s.used_aegis_fruit);
         assert!(s.used_gummy_worm);
@@ -2557,6 +2735,75 @@ mod tests {
         legacy.push_str("0 0\n");
         std::fs::write(player_path(&path), legacy).unwrap();
         assert_eq!(load(&path).expect("the legacy bare version").x, 1.0);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1226 (a13-223): a malformed kill pair skips only itself — the C#
+    /// `NPCKillsTracker.Load` reads `count` then `string key` + `int value`
+    /// pairs (`NPCKillsTracker.cs:73-81`), so the sidecar keeps the same
+    /// `id value` order and one bad token must not drop the later pairs.
+    #[test]
+    fn c1226_a_malformed_kill_pair_does_not_drop_the_tail() {
+        let dir = crate::test_world_helpers::test_scratch("persist-kills-tail");
+        let path = dir.join("tr-persist-kills-tail.trwld");
+        let mut line = String::from("6\n1.0 2.0 100\n");
+        for _ in 0..50 {
+            line.push_str("0 0 ");
+        }
+        // Two pairs: the first has a non-numeric value (`oops`), the second
+        // is well-formed.
+        line.push_str("\n0\n89 80 76\n2 BlueSlime oops Pinky 4 \n");
+        for _ in 0..10 {
+            line.push_str("0 ");
+        }
+        line.push('\n');
+        std::fs::write(player_path(&path), line).unwrap();
+        let s = load(&path).expect("v6 sidecar");
+        assert_eq!(
+            s.kills,
+            vec![("Pinky".to_string(), 4)],
+            "the malformed pair is skipped, the tail survives"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1228 (a13-222): a v8-v11 sidecar WITHOUT the unlock line must not
+    /// consume the life pair as "all flags false" and hand the mana pair the
+    /// life slot: the C# reads the six flags positionally
+    /// (`Player.cs:55979-55984`) and a missing field fails the whole load
+    /// (`:55830-55845`), so the reader only treats line 1 as the unlock line
+    /// when every token is `0`/`1`.
+    #[test]
+    fn c1228_a_v11_sidecar_without_the_unlock_line_keeps_the_maxima_pairs() {
+        let dir = crate::test_world_helpers::test_scratch("persist-v11-no-unlock");
+        let path = dir.join("tr-persist-v11-no-unlock.trwld");
+        let mut line = String::from("11\n1.0 2.0 405\n");
+        for _ in 0..50 {
+            line.push_str("0 0 ");
+        }
+        line.push_str("\n0\n0 0 0\n0 \n");
+        for _ in 0..10 {
+            line.push_str("0 ");
+        }
+        // No unlock line: life pair, mana pair, bread, index pair, torch pair.
+        line.push_str("\n405 405\n40 80\n0\n0 0\n0 0\n");
+        std::fs::write(player_path(&path), line).unwrap();
+        let s = load(&path).expect("the v11 sidecar still loads");
+        assert_eq!(
+            s.life_max,
+            Some((405, 405)),
+            "the life pair is not swallowed as the unlock line"
+        );
+        assert_eq!(s.mana_max, Some((40, 80)), "the mana pair keeps its slot");
+        assert!(!s.used_aegis_fruit, "no unlock line — flags stay false");
+        assert!(!s.used_gummy_worm);
+        assert!(!s.used_ambrosia);
+        assert!(!s.used_aegis_crystal);
+        assert!(!s.used_arcane_crystal);
+        assert!(!s.used_galaxy_pearl);
+        assert!(!s.ate_artisan_bread);
+        assert!(!s.unlocked_biome_torches);
+        assert!(!s.using_biome_torches);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
