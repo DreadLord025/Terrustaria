@@ -533,13 +533,16 @@ pub(crate) fn ai_glacier_fang_shot(
     (dummy_item_time, release_damage)
 }
 
-/// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
+/// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1293-1296`):
 /// `NextVector2Unit() * (hw, hh) * NextFloat()` — the unit-angle float
-/// (`:1261-1264`, one `NextFloat` → `rotationRange * NextFloat()` →
+/// (`:1288-1291`, one `NextFloat` → `rotationRange * NextFloat()` →
 /// `ToRotationVector2`) then the radius float. TWO draws, in order.
+/// `ToRotationVector2` (`Utils.cs:1733-1736`) is
+/// `new Vector2((float)Math.Cos(f), (float)Math.Sin(f))`: double-precision
+/// trig narrowed to f32 (c1903/a07-043).
 fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = std::f32::consts::TAU * rng.next_float();
-    let unit = Vec2::new(angle.cos(), angle.sin());
+    let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 
@@ -1334,11 +1337,12 @@ fn engine_loop_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
     (vol, pitch)
 }
 
-/// `Utils.NextVector2CircularEdge(hw, hh)` (`Utils.cs:1271-1274`):
+/// `Utils.NextVector2CircularEdge(hw, hh)` (`Utils.cs:1298-1301`):
 /// `NextVector2Unit() * (hw, hh)` — ONE float (the unit angle), no radius.
+/// `ToRotationVector2` (`Utils.cs:1733-1736`): double cos/sin narrowed to f32.
 fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = std::f32::consts::TAU * rng.next_float();
-    Vec2::new(angle.cos(), angle.sin()) * Vec2::new(hw, hh)
+    Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * Vec2::new(hw, hh)
 }
 
 /// One `Dust.NewDustDirect` -> `Dust.NewDust` body's internal `Main.rand`
@@ -1594,8 +1598,8 @@ pub(crate) fn ai_digtoise(
     }
     // `:38538-38584` — the appear / walk / joy branch.
     if flag | flag5 | flag6 {
-        // `DoPalAppearEffect(player, withParticles: true)` (`:38803-38837`).
-        do_pal_appear_effect(p, pl, rng);
+        // `DoPalAppearEffect(player, withParticles: true)` (`:39192-39194`).
+        do_pal_appear_effect(p, pl, true, rng);
         // `:38541-38553` — the held-item gate: the matching staff keeps the
         // pet alive; a mismatch (owner only) kills it.
         let mut flag7 = false;
@@ -1849,10 +1853,17 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `DoPalAppearEffect` (`Projectile.cs:39457-39492`): the alpha fade-in
+/// `DoPalAppearEffect` (`Projectile.cs:39457-39491`): the alpha fade-in
 /// (−15/tick, floor 0) + the Hermite-arc dust trail (the dust bodies are the
 /// skip; the per-particle `NextVector2Circular(3,3)` at `num3 >= 0.9` stays).
-fn do_pal_appear_effect(p: &mut Projectile, _master: &crate::player::Player, rng: &mut dyn DropRng) {
+/// `withParticles` (`:39473`) gates only the dust loop — the alpha fade still
+/// runs before the early return (c1903/a07-042).
+fn do_pal_appear_effect(
+    p: &mut Projectile,
+    _master: &crate::player::Player,
+    with_particles: bool,
+    rng: &mut dyn DropRng,
+) {
     if p.alpha <= 0 {
         return;
     }
@@ -1865,12 +1876,13 @@ fn do_pal_appear_effect(p: &mut Projectile, _master: &crate::player::Player, rng
     let mut num3 = 1.0 - p.alpha as f32 / 255.0;
     num2 *= 2.0;
     num3 *= 2.0;
-    if !(num2 < 1.0) {
+    // `:39473` — `if (!((num2 < 1f) & withParticles)) return;`
+    if !(num2 < 1.0 && with_particles) {
         return;
     }
-    // `:38828-38836` — the 0..1 step-0.1 dust loop (11 particles, the f32
-    // accumulation is the C#'s own iteration count). Each particle at
-    // num3 >= 0.9 rolls the NextVector2Circular(3,3) pair.
+    // `:38828-38836` — the 0..1 step-0.1 dust loop (10 particles: the f32
+    // accumulation stops above 1.0, the C#'s own iteration count). Each
+    // particle at num3 >= 0.9 rolls the NextVector2Circular(3,3) pair.
     let mut num4 = 0.0f32;
     while num4 <= 1.0 {
         if num3 >= 0.9 {
@@ -2976,5 +2988,69 @@ mod tests {
         // 210 was already ported; 206 lands a9 (not on this base); 207 has
         // no rowed kinds (the empty AI).
         assert_eq!(counts.get(&210), Some(&1), "aiStyle 210 keeps its arm");
+    }
+
+    /// c1903/a07-042 — `DoPalAppearEffect` (`Projectile.cs:39457-39491`):
+    /// `:39473` `if (!((num2 < 1f) & withParticles)) return;` — the alpha
+    /// fade (`:39463-39468`) runs regardless, `withParticles = false` skips
+    /// the Hermite dust loop and its `NextVector2Circular(3,3)` draws.
+    #[test]
+    fn c1903_pal_appear_effect_with_particles_gate() {
+        let w = air();
+        let pl = crate::player::Player::spawn(&w);
+        // alpha 150: num = 150 -> alpha 135; num2 = (1 - 150/255)*2 = 0.8235
+        // (< 1) and num3 = (1 - 135/255)*2 = 0.9412 (>= 0.9, dust rolls).
+        let mut p = slot(DIGTOISE);
+        p.alpha = 150;
+        let mut rng = FastRandom::new(99);
+        let seed0 = rng.seed;
+        do_pal_appear_effect(&mut p, &pl, false, &mut rng);
+        assert_eq!(p.alpha, 135, "the fade still runs (:39463-39468)");
+        assert_eq!(rng.seed, seed0, "withParticles=false returns before the dust loop (:39473)");
+
+        // withParticles = true: the f32 0..=1 step-0.1 loop rolls the pair per dust.
+        let mut p2 = slot(DIGTOISE);
+        p2.alpha = 150;
+        let mut rng2 = FastRandom::new(99);
+        let mut exp = FastRandom::new(99);
+        do_pal_appear_effect(&mut p2, &pl, true, &mut rng2);
+        assert_eq!(p2.alpha, 135);
+        let mut num4 = 0.0f32;
+        while num4 <= 1.0 {
+            let _ = exp.next_float(); // the unit angle
+            let _ = exp.next_float(); // the NextVector2Circular(3,3) radius
+            num4 += 0.1;
+        }
+        assert_eq!(rng2.seed, exp.seed, "withParticles=true runs the dust loop");
+        assert_ne!(rng2.seed, seed0);
+    }
+
+    /// c1903/a07-043 — `Utils.ToRotationVector2` (`Utils.cs:1733-1736`) is
+    /// `new Vector2((float)Math.Cos(f), (float)Math.Sin(f))`: the trig runs
+    /// in double and is narrowed to f32. `NextVector2Circular`/`Edge`
+    /// (`Utils.cs:1293-1301`) both ride `NextVector2Unit` (`:1288-1291`).
+    #[test]
+    fn c1903_next_vector2_circular_uses_double_trig() {
+        let mut saw_difference = false;
+        for seed in 0..64u64 {
+            let mut rng = FastRandom::new(seed);
+            let v = next_vector2_circular(&mut rng, 1.0, 1.0);
+            let mut exp = FastRandom::new(seed);
+            let angle = std::f32::consts::TAU * exp.next_float();
+            let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+            let expected = unit * Vec2::new(1.0, 1.0) * exp.next_float();
+            assert_eq!(v.x.to_bits(), expected.x.to_bits(), "seed {seed} x");
+            assert_eq!(v.y.to_bits(), expected.y.to_bits(), "seed {seed} y");
+            if angle.cos().to_bits() != unit.x.to_bits()
+                || angle.sin().to_bits() != unit.y.to_bits()
+            {
+                saw_difference = true;
+            }
+            let mut rng_e = FastRandom::new(seed);
+            let e = next_vector2_circular_edge(&mut rng_e, 1.0, 1.0);
+            assert_eq!(e.x.to_bits(), unit.x.to_bits(), "seed {seed} edge x");
+            assert_eq!(e.y.to_bits(), unit.y.to_bits(), "seed {seed} edge y");
+        }
+        assert!(saw_difference, "the double trig must differ from f32 cos/sin on some seed");
     }
 }
