@@ -75,6 +75,13 @@ pub(crate) fn black_fade_dist(app: &App) -> f32 {
     (sw * sw + sh * sh).sqrt() / 2.0 + 100.0
 }
 
+/// `SpriteViewMatrix.Rebuild`'s `Utils.Round(_zoom / (1/128)) * (1/128)`
+/// (`SpriteViewMatrix.cs:149-153`): the 1/128-quantized zoom that
+/// `SpriteViewMatrix.RenderZoom` exposes (`:98`).
+fn quantized_zoom(zoom: f32) -> f32 {
+    (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
+}
+
 /// `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149-153`) + `Camera`'s
 /// derived size (`Graphics/Camera.cs:14`): the render zoom is quantized to
 /// 1/128 (`Utils.Round(zoom/(1/128))*(1/128)`), the zoom-frame translation is
@@ -82,7 +89,7 @@ pub(crate) fn black_fade_dist(app: &App) -> f32 {
 fn view_frame(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
     // `zoom` is `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` >= 1
     // (`Main.cs:61999`), so the quantized divisor cannot reach zero.
-    let q = (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+    let q = quantized_zoom(zoom);
     let half = screen * 0.5;
     let translation = Vec2::new(
         (half.x - half.x / q).round_ties_even(),
@@ -182,12 +189,25 @@ fn get_player_controlled_camera_pan(
         return false;
     }
     let (sw, sh) = screen_size(app);
+    let screen = Vec2::new(sw, sh);
+    let raw_zoom = app.render_zoom(screen);
+    let render_zoom = quantized_zoom(raw_zoom);
+    // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2576`), called
+    // from `Main.DoUpdate_HandleInput` (`Main.cs:18653-18662`) before
+    // `UpdateCameraPan` (`:18094`): the world-zoom mouse is
+    // `half + (raw - half) / RenderZoom` with
+    // `RenderZoom = (ZoomMatrix.M11, ZoomMatrix.M22)` (the 1/128-quantized
+    // zoom, `SpriteViewMatrix.cs:98`/`:149-153`), `(int)`-truncated into
+    // `Main.mouseX/mouseY` (`:2574-2575`).
+    let half = screen * 0.5;
+    let pointer = half + (app.mouse_pos - half) / render_zoom;
+    let mouse_x = pointer.x as i32 as f32;
+    let mouse_y = pointer.y as i32 as f32;
     // `new Vector2(Clamp(mouseX, 0, screenWidth), Clamp(mouseY, 0,
-    // screenHeight)) / Camera.UnscaledSize * 2 - Vector2.One`.
-    let vector = Vec2::new(
-        app.mouse_pos.x.clamp(0.0, sw),
-        app.mouse_pos.y.clamp(0.0, sh),
-    ) / Vec2::new(sw.max(1.0), sh.max(1.0))
+    // screenHeight)) / Camera.UnscaledSize * 2 - Vector2.One`
+    // (`Main.cs:64498-64500`).
+    let vector = Vec2::new(mouse_x.clamp(0.0, sw), mouse_y.clamp(0.0, sh))
+        / Vec2::new(sw.max(1.0), sh.max(1.0))
         * 2.0
         - Vec2::ONE;
     if mode == crate::input_profiles::ButtonControlMode::OnAlways {
@@ -218,8 +238,7 @@ fn get_player_controlled_camera_pan(
     // built from the 1/128-quantized render zoom
     // (`SpriteViewMatrix.cs:149-153`) — the bare `GameZoomTarget` dropped the
     // `ForcedMinimumZoom` floor.
-    let screen = Vec2::new(sw, sh);
-    let (_, scaled) = view_frame(screen, app.render_zoom(screen));
+    let (_, scaled) = view_frame(screen, raw_zoom);
     *target_pan = vector * scaled * 0.5 * pan_factor;
     *max_pan_speed = 36.0;
     true
@@ -650,5 +669,82 @@ mod tests {
         assert_eq!(pan_control_values(&player), (2.0 / 3.0, false));
         player.scope = true;
         assert_eq!(pan_control_values(&player), (2.0 / 3.0, false));
+    }
+
+    /// a14-a176 — the pan vector reads `Main.mouseX/Y` after
+    /// `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2576`):
+    /// `half + (raw - half) / RenderZoom`, `(int)`-truncated, then
+    /// `Utils.Clamp(mouseX, 0, screenWidth)` (`Main.cs:64498-64500`). At zoom
+    /// 2 a pointer at the right screen edge lands at 3/4 of the screen
+    /// (`vector.x == 0.5`), not at 1.0.
+    #[test]
+    fn a14_a176_the_pan_vector_uses_the_zoom_inverted_mouse() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.held_item_kind = 1254; // Sniper Rifle: panFactor 2/3
+        app.player = Some(player);
+        app.place_down = true;
+        app.zoom = 2.0;
+        let (sw, sh) = screen_size(&app);
+        let screen = Vec2::new(sw, sh);
+        let raw = Vec2::new(sw, sh * 0.5);
+        app.mouse_pos = raw;
+        let mut state = CameraState::default();
+        let mut target_pan = Vec2::ZERO;
+        let mut max_pan_speed = 0.0f32;
+        assert!(get_player_controlled_camera_pan(
+            &app,
+            &mut state,
+            &mut target_pan,
+            &mut max_pan_speed
+        ));
+        let render_zoom = quantized_zoom(app.render_zoom(screen));
+        assert_eq!(render_zoom, 2.0, "1280x720 has ForcedMinimumZoom 1");
+        let half = screen * 0.5;
+        let moved = half + (raw - half) / render_zoom;
+        let mouse = Vec2::new(moved.x as i32 as f32, moved.y as i32 as f32);
+        let vector = Vec2::new(mouse.x.clamp(0.0, sw), mouse.y.clamp(0.0, sh))
+            / screen
+            * 2.0
+            - Vec2::ONE;
+        assert_eq!(vector, Vec2::new(0.5, 0.0), "zoom 2 halves the edge offset");
+        let (_, scaled) = view_frame(screen, app.render_zoom(screen));
+        assert_eq!(target_pan, vector * scaled * 0.5 * (2.0 / 3.0));
+        // The old raw-mouse form put the edge at vector.x == 1.0 (the
+        // negative control).
+        let raw_vector = Vec2::new(raw.x.clamp(0.0, sw), raw.y.clamp(0.0, sh)) / screen * 2.0
+            - Vec2::ONE;
+        assert_eq!(raw_vector.x, 1.0);
+        assert_ne!(target_pan.x, raw_vector.x * scaled.x * 0.5 * (2.0 / 3.0));
+        // `(int)` truncation: a (raw - half) of (+1, -1) at zoom 2 lands on
+        // half + (0.5, -0.5) -> (int) -> (half.x, half.y - 1) (trunc toward
+        // zero, `PlayerInput.cs:2574-2575`).
+        app.mouse_pos = Vec2::new(half.x + 1.0, half.y - 1.0);
+        let mut state = CameraState::default();
+        let mut target_pan2 = Vec2::ZERO;
+        let mut max_pan_speed2 = 0.0f32;
+        assert!(get_player_controlled_camera_pan(
+            &app,
+            &mut state,
+            &mut target_pan2,
+            &mut max_pan_speed2
+        ));
+        let moved2 = half + (app.mouse_pos - half) / render_zoom;
+        assert_eq!(
+            (moved2.x, moved2.y),
+            (half.x + 0.5, half.y - 0.5),
+            "zoom 2 halves the sub-pixel offset"
+        );
+        let mouse2 = Vec2::new(moved2.x as i32 as f32, moved2.y as i32 as f32);
+        assert_eq!(
+            mouse2,
+            Vec2::new(half.x, half.y - 1.0),
+            "the (int) cast truncates before the clamp"
+        );
+        let vector2 = Vec2::new(mouse2.x.clamp(0.0, sw), mouse2.y.clamp(0.0, sh)) / screen * 2.0
+            - Vec2::ONE;
+        let (_, scaled2) = view_frame(screen, app.render_zoom(screen));
+        assert_eq!(target_pan2, vector2 * scaled2 * 0.5 * (2.0 / 3.0));
     }
 }
