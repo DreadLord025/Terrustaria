@@ -324,7 +324,7 @@ fn paintable_lights(
                     41 => [1.0, 1.0, 1.0],
                     42 => [0.95, 0.5, 0.4],
                     43 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -406,7 +406,7 @@ fn paintable_lights(
                     40 => [1.0, 1.0, 1.0],
                     41 => [0.95, 0.5, 0.4],
                     42 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -490,7 +490,7 @@ fn paintable_lights(
                     47 => [1.0, 1.0, 1.0],
                     48 => [0.95, 0.5, 0.4],
                     49 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -574,7 +574,7 @@ fn paintable_lights(
                     41 => [1.0, 1.0, 1.0],
                     42 => [0.95, 0.5, 0.4],
                     43 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -675,7 +675,7 @@ fn paintable_lights(
                     47 => [1.0, 1.0, 1.0],
                     48 => [0.95, 0.5, 0.4],
                     49 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -860,7 +860,7 @@ fn misc_lights(
             }
         }
         370 => *l = [0.32, 0.16, 0.12],
-        659 | 667 | 708 => *l = shimmer_base_color(x, y, p.time_for_visuals as f32),
+        659 | 667 | 708 => *l = shimmer_base_color(x, y, p.time_for_visuals),
         711 => *l = [0.01, 0.01, 0.01],
         27 => {
             if fy < 36 {
@@ -1281,7 +1281,7 @@ mod tests {
         // d=1 pins above are the discriminating witnesses.
         close(lit(&tile(42, 0, 36 * 7), 5, 5, &p), [0.9, 0.9, 0.7]);
         close(lit(&tile(42, 0, 36 * 9), 5, 5, &p), [1.0, 0.3, 0.5]);
-        // case 32 really is the demon recipe (`:2696-2700`).
+        // case 32 really is the demon recipe (`:2714-2718`).
         p.demon_torch = 1.0;
         close(lit(&tile(42, 0, 36 * 32), 5, 5, &p), [0.5, 0.3, 1.0]);
     }
@@ -1301,7 +1301,7 @@ mod tests {
     /// W4-d66 witness: gemspark blocks 262-268 are lighted by the LOOP write
     /// `Main.cs:10620-10626` (`if (num3 > 261) tileLighted[num3] = true`),
     /// which the generator's literal-index regex could not see — the scanner
-    /// gate (`TileLightScanner.cs:345`) muted all seven arms (`:970-995`).
+    /// gate (`TileLightScanner.cs:350`) muted all seven arms (`:981-1006`).
     /// GenTileData now replays the loop for tileLighted; these pins fail if
     /// the table regresses.
     #[test]
@@ -1315,7 +1315,7 @@ mod tests {
         close(lit(&tile(267, 0, 0), 5, 5, &p), [0.75, 0.75, 0.75]);
         close(lit(&tile(268, 0, 0), 5, 5, &p), [0.75, 0.375, 0.0]);
         // 235 (Teleporter) is NOT lighted in C# (no tileLighted[235] write);
-        // its `case 235` (`:1010`) is dead code in vanilla too — keep it dark.
+        // its `case 235` (`:1021-1030`) is dead code in vanilla too — keep it dark.
         close(lit(&tile(235, 0, 0), 5, 5, &p), [0.0; 3]);
     }
 
@@ -1338,19 +1338,19 @@ mod tests {
         // (style, base RGB) — the C# switch verbatim; column 15 rides
         // TorchColor(23) and column 2 the demon blend, checked separately.
         let columns: [(i16, [f32; 3]); 13] = [
-            (0, [0.9, 0.3, 0.1]),    // default (`:1141-1145`)
-            (1, [0.7, 1.0, 0.5]),    // `:1068-1072`
-            (3, [0.45, 0.75, 1.0]),  // `:1078-1082`
-            (4, [1.15, 1.15, 0.5]),  // `:1083-1087`
-            (5, [51.0 / 255.0, 102.0 / 255.0, 153.0 / 255.0]), // `:1088`
-            (6, [0.75, 1.2824999, 1.2]), // `:1093-1097` — the ULP pin
-            (7, [0.95, 0.65, 1.3]),  // `:1098-1102`
-            (8, [1.4, 0.85, 0.55]),  // `:1103-1107`
-            (9, [0.25, 1.3, 0.8]),   // `:1108-1112`
-            (10, [0.95, 0.4, 1.4]),  // `:1113-1117`
-            (11, [1.4, 0.7, 0.5]),   // `:1118-1122`
-            (12, [1.25, 0.6, 1.2]),  // `:1123-1127`
-            (13, [0.75, 1.45, 0.9]), // `:1128-1132`
+            (0, [0.9, 0.3, 0.1]),    // default (`:1154-1158`)
+            (1, [0.7, 1.0, 0.5]),    // `:1081-1085`
+            (3, [0.45, 0.75, 1.0]),  // `:1091-1095`
+            (4, [1.15, 1.15, 0.5]),  // `:1096-1100`
+            (5, [51.0 / 255.0, 102.0 / 255.0, 153.0 / 255.0]), // `:1101-1105`
+            (6, [0.75, 1.2824999, 1.2]), // `:1106-1110` — the ULP pin
+            (7, [0.95, 0.65, 1.3]),  // `:1111-1115`
+            (8, [1.4, 0.85, 0.55]),  // `:1116-1120`
+            (9, [0.25, 1.3, 0.8]),   // `:1121-1125`
+            (10, [0.95, 0.4, 1.4]),  // `:1126-1130`
+            (11, [1.4, 0.7, 0.5]),   // `:1131-1135`
+            (12, [1.25, 0.6, 1.2]),  // `:1136-1140`
+            (13, [0.75, 1.45, 0.9]), // `:1141-1145`
         ];
         for (style, base) in columns {
             let c = lit(&tile(215, style * 54, 0), 5, 5, &p);
@@ -1366,17 +1366,17 @@ mod tests {
                 );
             }
         }
-        // Column 14 (`:1133-1137`): [0.25, 0.65, 1.0].
+        // Column 14 (`:1146-1150`): [0.25, 0.65, 1.0].
         let c = lit(&tile(215, 14 * 54, 0), 5, 5, &p);
         for (i, b) in [0.25, 0.65, 1.0].iter().enumerate() {
             assert!((0.160..0.228).contains(&(c[i] - b)), "style 14 {c:?}");
         }
-        // Column 2 (`:1073-1077`): demon blend at demon_torch 0 → [1, .3, .5].
+        // Column 2 (`:1086-1090`): demon blend at demon_torch 0 → [1, .3, .5].
         let c = lit(&tile(215, 2 * 54, 0), 5, 5, &p);
         for (i, b) in [1.0, 0.3, 0.5].iter().enumerate() {
             assert!((0.160..0.228).contains(&(c[i] - b)), "style 2 {c:?}");
         }
-        // Column 15 (`:1138-1140`): TorchColor(23) — the shimmer provider
+        // Column 15 (`:1151-1153`): TorchColor(23) — the shimmer provider
         // at mouseTextColor 255: num = 0.9 + 15/900 ≈ 0.91667, num2 clamps
         // to 1.0 → [0.825, 0.55, 1.1].
         let c = lit(&tile(215, 15 * 54, 0), 5, 5, &p);
@@ -1386,14 +1386,14 @@ mod tests {
         // The 1.2824999f ULP pin: the port's literal must BE the C#'s f32
         // (0x3fa428f5), not the rounded 1.2825 (0x3fa428f6).
         assert_eq!(1.2824999f32.to_bits(), 0x3fa428f5);
-        // The lit gate (`:1063`): frameY >= 36 is the extinguished pair —
+        // The lit gate (`:1075`): frameY >= 36 is the extinguished pair —
         // NO light, and no flicker draw either (the whole arm is gated).
         close(lit(&tile(215, 6 * 54, 36), 5, 5, &p), [0.0; 3]);
     }
 
     #[test]
     fn dw_1_5_dial_light_needs_zero_cooldown() {
-        // DW-1.5 (`TileLightScanner.cs:373-389` via `misc_lights`): the dial
+        // DW-1.5 (`TileLightScanner.cs:378-393` via `misc_lights`): the dial
         // seeds only fire at cooldown 0; while one ticks the tile is dark.
         let p = LightParams::default();
         close(lit(&tile(356, 0, 0), 5, 5, &p), [0.45, 0.25, 0.0]);
@@ -1406,9 +1406,9 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: sundial 84 frame 5 keeps the `num3 = 0.9f`
-    /// products (`TileLightScanner.cs:3009-3013`) — folded 0.72/0.18 are one
-    /// f32 ULP away. Frame 6 keeps `0.08f * 0.8f` (`:3015-3018`); frame 2 is
-    /// the clamped mouseTextColor ramp (`:2995-3007`).
+    /// products (`TileLightScanner.cs:3029-3034`) — folded 0.72/0.18 are one
+    /// f32 ULP away. Frame 6 keeps `0.08f * 0.8f` (`:3035-3039`); frame 2 is
+    /// the clamped mouseTextColor ramp (`:3015-3028`).
     #[test]
     fn sundial_frames_keep_the_f32_products() {
         let p = LightParams::default(); // mouse_text_color = 225
@@ -1424,18 +1424,18 @@ mod tests {
         let c = lit(&tile(84, 2 * 18, 0), 5, 5, &p);
         let n = 45.0f32 / 400.0;
         assert_eq!(c, [n * 1.4, n * 1.2, n / 2.0]);
-        // Any other frame column stays dark (no default arm, `:2993-3020`).
+        // Any other frame column stays dark (no default arm, `:3009-3042`).
         close(lit(&tile(84, 0, 0), 5, 5, &p), [0.0; 3]);
     }
 
     /// W4-d66 re-census witness: campfire 215 frame 6 keeps `G = 1.2824999f`
-    /// (`TileLightScanner.cs:1093-1096`) — one f32 ULP below 1.2825, and the
+    /// (`TileLightScanner.cs:1106-1110`) — one f32 ULP below 1.2825, and the
     /// flicker add keeps the gap for every possible `Next(28, 42)` draw.
     #[test]
     fn campfire_frame_6_green_keeps_the_ulp() {
         let p = LightParams::default();
         let c = lit(&tile(215, 6 * 54, 0), 5, 5, &p);
-        // Replay the one draw the arm makes (`:1065`) to rebuild the flicker.
+        // Replay the one draw the arm makes (`:1077`) to rebuild the flicker.
         let mut rng = FastRandom::new(p.rng_seed).with_modifier(5, 5);
         let n = rng.next_range(28, 42) as f32 * 0.005
             + (270.0 - p.mouse_text_color as f32) / 700.0;
@@ -1446,7 +1446,8 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the painted-lamp arms keep `G = 128f / 255f`
-    /// (`TileLightScanner.cs:1413-1416` and the four sibling lamp tables) —
+    /// (`TileLightScanner.cs:1429` and the sibling lamp tables `:1761`, `:2074`,
+    /// `:2380`, `:2822`) —
     /// 0.50196081, one f32 ULP above the folded 0.50196078.
     #[test]
     fn lamp_green_keeps_the_128_over_255_ulp() {
@@ -1465,7 +1466,7 @@ mod tests {
     /// W4-d66 re-census witness: portal 209 uses the netMode-0 hue pair
     /// (`PortalHelper.cs:381-384`): hsl(0.12, 1, 0.5) = bytes (255, 184, 0)
     /// and hsl(0.52, 1, 0.6) = (51, 231, 255), each scaled by 0.65
-    /// (`TileLightScanner.cs:427-441`). The byte quantisation is the point.
+    /// (`TileLightScanner.cs:432-447`). The byte quantisation is the point.
     #[test]
     fn portal_hues_are_the_single_player_pair() {
         let p = LightParams::default();
@@ -1481,7 +1482,7 @@ mod tests {
 
     /// W4-d66 re-census witness: rainbow brick 719 walks the 14-step wheel
     /// indexed by `(x + y + (int)(GlobalTimeWrappedHourly * 15f)) % 14`
-    /// (`TileLightScanner.cs:770-852`).
+    /// (`TileLightScanner.cs:778-861`).
     #[test]
     fn rainbow_brick_walks_the_14_step_wheel() {
         let mut p = LightParams::default();
@@ -1498,8 +1499,8 @@ mod tests {
         );
     }
 
-    /// W4-d66 re-census witness: the disco-quarter arms (160 `:3098-3101`,
-    /// 627/628/692 `:604-609`, 184 frameX 220 `:642-647`) all read
+    /// W4-d66 re-census witness: the disco-quarter arms (160 `:3119-3123`,
+    /// 627/628/692 `:609-615`, 184 frameX 220 `:647-652`) all read
     /// `DiscoR/G/B / 255f * 0.25f` in that order.
     #[test]
     fn disco_quarter_arms_share_the_recipe() {
@@ -1515,13 +1516,13 @@ mod tests {
         close(lit(&tile(628, 0, 0), 5, 5, &p), want);
         close(lit(&tile(692, 0, 0), 5, 5, &p), want);
         close(lit(&tile(184, 220, 0), 5, 5, &p), want);
-        // 184's other columns are the fixed gem hues, not disco (`:611-641`).
+        // 184's other columns are the fixed gem hues, not disco (`:616-646`).
         close(lit(&tile(184, 110, 0), 5, 5, &p), [0.25, 0.1, 0.0]);
         close(lit(&tile(184, 0, 0), 5, 5, &p), [0.0; 3]);
     }
 
     /// W4-d66 re-census witness: the jellyfish cages (316/317/318,
-    /// `TileLightScanner.cs:714-768`) index `jellyfishCageMode[type-316,
+    /// `TileLightScanner.cs:721-777`) index `jellyfishCageMode[type-316,
     /// (x-fx/18)/3 * ((y-fy/18)/3) % cageFrames]`; mode 2 is the bright arm.
     #[test]
     fn jellyfish_cages_follow_the_cage_mode() {
@@ -1542,7 +1543,7 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: gem torch 171 reads the PARENT tile's packed
-    /// frameY bits (`TileLightScanner.cs:2500-2557`): frameX < 10 steps back
+    /// frameY bits (`TileLightScanner.cs:2517-2575`): frameX < 10 steps back
     /// to (x - frameX, y - frameY); the colour is halved after the switch.
     #[test]
     fn gem_torch_reads_the_parent_frame_bits() {
@@ -1556,14 +1557,14 @@ mod tests {
         let mut rng = FastRandom::new(p.rng_seed).with_modifier(5, 5);
         apply_tile_light(&w, &t, 5, 5, &mut rng, &p, &mut c);
         close(c, [0.0625, 0.0625, 0.0]);
-        // frameX >= 10 reads the tile's own position (`:2501-2505` else arm).
+        // frameX >= 10 reads the tile's own position (`:2518-2523` else arm).
         t = tile(171, 18, 0);
         let i = w.index(5, 5);
         w.tiles[i].frame_y = 2 << 10; // bits 2 = red (0.2, 0, 0)
         let mut c = [0.0f32; 3];
         apply_tile_light(&w, &t, 5, 5, &mut rng, &p, &mut c);
         close(c, [0.1, 0.0, 0.0]);
-        // Bits 0 (no gem) is dark (`:2551-2553` default).
+        // Bits 0 (no gem) is dark (`:2568-2570` default).
         w.tiles[i].frame_y = 0;
         let mut c = [0.0f32; 3];
         apply_tile_light(&w, &t, 5, 5, &mut rng, &p, &mut c);
@@ -1571,7 +1572,7 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the 350 cosine pulse
-    /// (`TileLightScanner.cs:2948-2952`) only fires while
+    /// (`TileLightScanner.cs:2968-2973`) only fires while
     /// `(int)(num9 / 6.283) % 3 == 1`; elsewhere the phase is 0 and
     /// `0 - cos(0)*0.1 + 0.1` collapses to exactly 0.
     #[test]
@@ -1591,7 +1592,7 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: geyser 125 writes `lightColor.Y/Z` DIRECTLY
-    /// (`TileLightScanner.cs:3045-3050`: `G = (lightColor.Y = 0.3f * num)`),
+    /// (`TileLightScanner.cs:3065-3070`: `G = (lightColor.Y = 0.3f * num)`),
     /// so a brighter pre-existing accumulator channel is LOWERED to the
     /// geyser value — unlike every max-merge arm.
     #[test]
@@ -1613,7 +1614,7 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: 238 raises X/Z to 0.5 and 235 raises X/Y to
-    /// 0.6 with per-channel `<` guards (`TileLightScanner.cs:1000-1018`) —
+    /// 0.6 with per-channel `<` guards (`TileLightScanner.cs:1011-1030`) —
     /// they never lower a brighter channel. (235 itself is dead in vanilla,
     /// pinned by `gemspark_blocks_pass_the_lighted_gate`; this pins 238.)
     #[test]
@@ -1630,9 +1631,9 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the shimmer-torch fixture 658 scales
-    /// `TorchColor(23)` by the frameY/54 row (`TileLightScanner.cs:349-371`:
+    /// `TorchColor(23)` by the frameY/54 row (`TileLightScanner.cs:354-376`:
     /// default ×0.2, row 1 ×0.3, row 2 ×0.1) and an invisible (Echo) block
-    /// does not emit at all (`:350`).
+    /// does not emit at all (`:355`).
     #[test]
     fn fixture_658_scales_the_shimmer_torch_by_row() {
         let p = LightParams::default(); // mouse_text_color = 225
@@ -1651,9 +1652,9 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the glowing-mushroom family's paint gates —
-    /// 519 only at frameY 90 (`TileLightScanner.cs:2903-2917`), the 70-family
-    /// skips 349 below frameX 36 (`:2927`), painted tiles defer to the paint
-    /// colour (`flag`), and 739 ALWAYS sets the flag (`:2942-2946`).
+    /// 519 only at frameY 90 (`TileLightScanner.cs:2921-2937`), the 70-family
+    /// skips 349 below frameX 36 (`:2938-2961`), painted tiles defer to the paint
+    /// colour (`flag`), and 739 ALWAYS sets the flag (`:2962-2967`).
     #[test]
     fn mushroom_paint_gates_follow_the_csharp_arms() {
         let p = LightParams::default();
@@ -1679,7 +1680,7 @@ mod tests {
     /// W4-d66 re-census witness (residual 10): `WorldGen.SolidTile3(i, j)`
     /// refuses the 1-tile world border via `InWorld(i, j, 1)`
     /// (`WorldGen.cs:71228`, `:9640-9647`) BEFORE reading the tile. The 718
-    /// night-glow gate (`TileLightScanner.cs:855`) therefore treats a solid
+    /// night-glow gate (`TileLightScanner.cs:862-869`) therefore treats a solid
     /// border tile above it as NOT solid — the old port read the border tile
     /// and muted the glow.
     #[test]
@@ -1717,7 +1718,7 @@ mod tests {
     }
 
     /// W4-g84: the Plantera bulb's pink glow floor
-    /// (`TileLightScanner.cs:1000-1009`): case 238 writes the ACCUMULATED
+    /// (`TileLightScanner.cs:1011-1020`): case 238 writes the ACCUMULATED
     /// colour directly — R and B are floored at 0.5, G is untouched (the
     /// magenta cast). A dark cell gains the floor; an already-brighter
     /// channel keeps its value; the green channel never moves.
@@ -1741,12 +1742,12 @@ mod tests {
     }
 
     /// W4-g85 glow-pulse witnesses (WRITTEN NOT RUN, code-only): the orb
-    /// family's `26 | 31 | 695 | 696` arm (`TileLightScanner.cs:2965-2983`)
-    /// — the shared break-stage bit `frameX >= 36` (orb/replica) flips the
-    /// purple orb glow to the orange crimson-heart glow, each with ONE
-    /// `Next(-5, 6) * 0.0025f` per-tile jitter draw. The stage/dust
-    /// counterparts live in `tr-app render/orb_draw.rs` (the census doc
-    /// `docs/research/W4-g85-orb-draw.md`).
+    /// family's `26 | 31 | 695 | 696` arm (`TileLightScanner.cs:2985-3003`)
+    /// — the break stage is `frameX >= 36` for 31/696 and `frameX >= 54` for
+    /// 26/695 (`:2989`); it flips the purple orb glow to the orange
+    /// crimson-heart glow, each with ONE `Next(-5, 6) * 0.0025f` per-tile
+    /// jitter draw. The stage/dust counterparts live in `tr-app
+    /// render/orb_draw.rs` (the census doc `docs/research/W4-g85-orb-draw.md`).
     #[test]
     fn w4_g85_orb_glow_stage_flip_matches_the_jitter_recipe() {
         let p = LightParams::default();
@@ -1755,13 +1756,26 @@ mod tests {
             let mut r = FastRandom::new(p.rng_seed).with_modifier(x, y);
             r.next_range(-5, 6) as f32 * 0.0025
         };
-        // Orb stage (fx < 36): purple (0.31+n, 0.1, 0.44+2n), :2978-2981.
+        // Orb stage (31/696 fx < 36; 26/695 fx < 54): purple
+        // (0.31+n, 0.1, 0.44+2n), :2998-3001.
         for &(kind, fx) in &[(31u16, 0i16), (31, 18), (696, 0), (696, 18)] {
             let n = jitter(5, 5);
             close(lit(&tile(kind, fx, 0), 5, 5, &p), [0.31 + n, 0.1, 0.44 + n * 2.0]);
         }
-        // Heart stage (fx >= 36): orange (0.5+2n, 0.2+n, 0.1), :2971-2974.
+        // 26/695 keep the orb stage at fx 36..53 (threshold 54, :2989).
+        for &(kind, fx) in &[
+            (26u16, 0i16), (26, 36), (26, 53), (695, 0), (695, 36), (695, 53),
+        ] {
+            let n = jitter(5, 5);
+            close(lit(&tile(kind, fx, 0), 5, 5, &p), [0.31 + n, 0.1, 0.44 + n * 2.0]);
+        }
+        // Heart stage (31/696 fx >= 36; 26/695 fx >= 54): orange
+        // (0.5+2n, 0.2+n, 0.1), :2991-2994.
         for &(kind, fx) in &[(31u16, 36i16), (31, 54), (696, 36), (696, 54)] {
+            let n = jitter(5, 5);
+            close(lit(&tile(kind, fx, 0), 5, 5, &p), [0.5 + n * 2.0, 0.2 + n, 0.1]);
+        }
+        for &(kind, fx) in &[(26u16, 54i16), (26, 72), (695, 54), (695, 72)] {
             let n = jitter(5, 5);
             close(lit(&tile(kind, fx, 0), 5, 5, &p), [0.5 + n * 2.0, 0.2 + n, 0.1]);
         }
@@ -1769,7 +1783,7 @@ mod tests {
 
     /// W4-g85: the jitter is PER-TILE (the `WithModifier(x, y)` re-seed) —
     /// each orb cell's glow equals the recipe at ITS OWN seed, and the
-    /// band is exactly ±5·0.0025 around the base (one draw, `:2971/:2978`).
+    /// band is exactly ±5·0.0025 around the base (one draw, `:2991/:2998`).
     #[test]
     fn w4_g85_orb_glow_jitter_is_per_tile_and_bounded() {
         let p = LightParams::default();
@@ -1796,14 +1810,14 @@ mod tests {
             assert_eq!(c[1], 0.1, "G is constant on the orb stage");
             assert!((0.415..=0.465).contains(&c[2]), "B band {c:?}");
         }
-        // The heart stage's constant channel is B = 0.1 (:2974).
+        // The heart stage's constant channel is B = 0.1 (:2994).
         let h = lit(&tile(31, 36, 0), 5, 5, &p);
         assert_eq!(h[2], 0.1);
         assert!((0.475..=0.525).contains(&h[0]), "heart R band {h:?}");
     }
     /// W4-g34 cage-light witness (WRITTEN NOT RUN — code-only mode): the
     /// jellyfish cages' light follows `Main.jellyfishCageMode`
-    /// (`TileLightScanner.cs:714-768`) — mode 2 is the bright phase, every
+    /// (`TileLightScanner.cs:721-777`) — mode 2 is the bright phase, every
     /// other mode the dim one. The frame index is
     /// `(x - frameX/18)/3 * ((y - frameY/18)/3) % cageFrames`; at the origin
     /// cell (0,0) of a style-0 cage that is slot 0 of row `kind - 316`.
@@ -1830,7 +1844,7 @@ mod tests {
 
     /// W4-g34 cage-light witness (WRITTEN NOT RUN): the mode slot is read at
     /// the cage's ORIGIN-derived index, not the drawn cell — a non-origin
-    /// cell of the same cage reads the same slot (`TileLightScanner.cs:718-720`).
+    /// cell of the same cage reads the same slot (`TileLightScanner.cs:725-730`).
     #[test]
     fn jellyfish_cage_mode_slot_is_origin_derived() {
         let mut p = LightParams::default();
