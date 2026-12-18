@@ -4837,6 +4837,83 @@ fn held_item_layers_inner(
     // `:3435` / `:3465` / `:3492` / `:3883`: the base pass colour is
     // `heldItem.GetAlpha(drawinfo.itemColor)`.
     let item_color = item_alpha_color(s, lit_color);
+    // `PlayerDrawLayers.cs:3362-3379`: the Spirit Flame's special draw — the
+    // item sheet full frame with origin `Size()/2` at
+    // `Floor(ItemLocation + (W/2*dir, 0))`, four orbiting `GlowMask[218]`
+    // ring copies, and the `(0.5,0.5,0.5,0.8)` MultiplyRGBA tint on the item.
+    if s.item_type == 3779 {
+        let flip = dir < 0.0;
+        // `rectangle2 = texture2D.Frame()`; `vector5 = (Width/2*dir, 0)`.
+        let v5 = [(w as i32 / 2) as f32 * dir, 0.0];
+        // `(ItemLocation - screenPosition + vector5).Floor()`.
+        let base_pos = [(anchor[0] + v5[0]).floor(), (anchor[1] + v5[1]).floor()];
+        let origin2 = [w * 0.5, h * 0.5];
+        let (sin_r, cos_r) = rotation.sin_cos();
+        let to_tl = [
+            -(origin2[0] * cos_r - origin2[1] * sin_r),
+            -(origin2[0] * sin_r + origin2[1] * cos_r),
+        ];
+        let mut out = Vec::new();
+        if let Some(glow) = a.and_then(|a| player_glow_tex(a, 218)) {
+            // `num4 = (miscCounter/75f * 2PI).ToRotationVector2().X`.
+            let num4 = (s.misc_counter as f32 / 75.0 * std::f32::consts::TAU).cos();
+            // `new Color(120,40,222,0) * (num4/2f*0.3f + 0.85f) * 0.5f`.
+            let c1 = crate::render::special_tiles::xna_scale_color(
+                [120, 40, 222, 0],
+                num4 / 2.0 * 0.3 + 0.85,
+            );
+            let c2 = crate::render::special_tiles::xna_scale_color(c1, 0.5);
+            let color = [
+                c2[0] as f32 / 255.0,
+                c2[1] as f32 / 255.0,
+                c2[2] as f32 / 255.0,
+                c2[3] as f32 / 255.0,
+            ];
+            // `GlowMask[218]` at `Floor(...) + (num5 * PI/2).ToRotationVector2() * 2`
+            // (`num4 = 2f` reassigned before the loop).
+            let uv_glow = flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip);
+            for k in 0..4u32 {
+                let ang = k as f32 * std::f32::consts::FRAC_PI_2;
+                let (sn, cs) = ang.sin_cos();
+                out.push(LayerSprite {
+                    part: PlayerPart::HeldItem,
+                    pos: [
+                        base_pos[0] + cs * 2.0 + to_tl[0],
+                        base_pos[1] + sn * 2.0 + to_tl[1],
+                    ],
+                    size: [w, h],
+                    uv: uv_glow,
+                    color,
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
+        // `heldItem.GetAlpha(itemColor).MultiplyRGBA(new Color(new Vector4(0.5f, 0.5f, 0.5f, 0.8f)))`.
+        let ga = [
+            (item_color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (item_color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (item_color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (item_color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ];
+        // `new Color(new Vector4(0.5f, 0.5f, 0.5f, 0.8f))`: truncating `* 255`.
+        let m = crate::render::special_tiles::xna_multiply_rgba(ga, [127, 127, 127, 204]);
+        out.push(LayerSprite {
+            part: PlayerPart::HeldItem,
+            pos: [base_pos[0] + to_tl[0], base_pos[1] + to_tl[1]],
+            size: [w, h],
+            uv: flip_uv(uv, flip),
+            color: [
+                m[0] as f32 / 255.0,
+                m[1] as f32 / 255.0,
+                m[2] as f32 / 255.0,
+                m[3] as f32 / 255.0,
+            ],
+            rotation,
+            dye: 0,
+        });
+        return out;
+    }
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
@@ -4920,8 +4997,11 @@ fn held_item_layers_inner(
                 };
             }
         }
-        // `:3181-3188`: thrust — quarter turn, near-top grip.
-        8 if !resting => {
+        // `:3293-3302`: a useStyle-8 item always takes the quarter-turn
+        // near-top grip — the C# block sits after the `flag | flag2` gate,
+        // not behind the swing (`itemAnimation > 0`), so a club held at rest
+        // (holdStyle 1) is turned 90 degrees with the `(2*dir, 2)` origin.
+        8 => {
             rotation -= std::f32::consts::FRAC_PI_2 * dir;
             origin[1] = 2.0;
             origin[0] += 2.0 * dir;
@@ -6514,7 +6594,20 @@ fn solar_shield_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Laye
         num += std::f32::consts::PI;
     }
     let rotation = num + std::f32::consts::PI / 50.0 * dir;
-    let center = player_center(s);
+    // `PlayerDrawLayers.cs:30-38` + `LegacyPlayerRenderer.cs:232-234`: the
+    // `extra_MountPlus/Minus` pair wraps 26_SolarShield, adding
+    // `(int)mountOffSet / 2` to `Position.Y`. `mountOffSet` is
+    // `HeightOffsetVisual` (`PlayerDrawSet.cs:429`; `Player.cs:3224-3236`) =
+    // the mount's `PlayerOffset` (the portable stool's `VisualYOffset` is not
+    // modelled on the state).
+    let mount_half = (s.mount.map_or(0, |m| m.player_offset) / 2) as f32;
+    // `:3142`: the centre is the per-component truncated `(int)(Position +
+    // width/2)` / `(int)(Position + height/2)` (int division of the hitbox
+    // size) and only then `+ solarShieldPos[0]`.
+    let center = [
+        ((s.position[0] + (s.player_size[0] as i32 / 2) as f32) as i32) as f32,
+        ((s.position[1] + mount_half + (s.player_size[1] as i32 / 2) as f32) as i32) as f32,
+    ];
     let p = [center[0] + pos[0], center[1] + pos[1]];
     Some(LayerSprite {
         part: PlayerPart::SolarShield,
@@ -6601,19 +6694,20 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let num4 = s.misc_counter as f32 / 300.0 * tau;
     let num5 = tau / count;
     let mut num6 = 0.0f32;
-    // `PlayerDrawLayers.cs:3979`: `38f - HeightOffsetVisual`, then the ring y
-    // is `Position.Y - 38` because `Position` had `-= HeightOffsetVisual`
-    // applied already; the port's `position` carries the mount's
-    // `PlayerOffset` shift instead, so cancel it here.
+    // `PlayerDrawLayers.cs:4102-4104`: `num7 = 38f - HeightOffsetVisual`,
+    // then `vector2 = ((int)(Center.X), (int)(Position.Y - num7))` —
+    // `Center.X` = `Position.X + (float)(width / 2)` (`PlayerDrawSet.cs:264`)
+    // and `drawinfo.Position.Y` already carries `- HeightOffsetVisual`
+    // (`PlayerDrawSet.cs:429-430`), so the two cancel; `vector2 -=
+    // VisualPositionOffset` after the truncation. The port's `position`
+    // carries the mount's `PlayerOffset` shift and the visual offset.
     let player_offset = s.mount.map_or(0, |m| m.player_offset) as f32;
-    // `PlayerDrawLayers.cs:4104`: `vector2 -= drawinfo.VisualPositionOffset` —
-    // `position` already carries the wolf/velociraptor horizontal shift.
     let visual_x = s
         .mount
         .map_or(0.0, |m| mount_visual_offset_x(m.id, s.facing));
     let center = [
-        s.position[0] + s.player_size[0] / 2.0 - visual_x,
-        s.position[1] - 38.0 + player_offset,
+        ((s.position[0] + (s.player_size[0] as i32 / 2) as f32) as i32) as f32 - visual_x,
+        ((s.position[1] - 38.0 + player_offset) as i32) as f32,
     ];
     let mouse = 255.0f32;
     let mut out = Vec::new();
@@ -6645,8 +6739,70 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     out
 }
 
+/// `Player.ApplyHeadOffsetFromMount` (`Player.cs:52268-52342`): the per-mount
+/// head nudge the face/head layers add to their draw position. The table is
+/// the same one `Player::apply_head_offset_from_mount` (`player.rs`) ports:
+/// mounts 61/56/55/54, each with its frame ladder; `Directions = (dir, 1)`
+/// (the port keeps `gravDir = 1`).
+fn mount_head_offset(s: &PlayerCompositeState) -> [f32; 2] {
+    let Some(m) = s.mount else {
+        return [0.0, 0.0];
+    };
+    let d = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let dirs = |v: [f32; 2]| [v[0] * d, v[1]];
+    let add = |a: [f32; 2], b: [f32; 2]| [a[0] + b[0], a[1] + b[1]];
+    let frame = m.frame;
+    match m.id {
+        // mount 61.
+        61 => dirs([-2.0, 20.0]),
+        // mount 56.
+        56 => {
+            let mut v = dirs([6.0, 18.0]);
+            if matches!(frame, 1 | 2 | 6 | 7 | 8 | 9) {
+                v = add(v, dirs([0.0, 2.0]));
+            }
+            v
+        }
+        // mount 55.
+        55 => {
+            let mut v = dirs([0.0, 18.0]);
+            v = add(
+                v,
+                match frame {
+                    1 => dirs([-2.0, 0.0]),
+                    2 | 3 => dirs([-4.0, -2.0]),
+                    4..=11 => dirs([4.0, 2.0]),
+                    12 | 13 => dirs([6.0, 0.0]),
+                    14 => dirs([6.0, 2.0]),
+                    15 => dirs([4.0, 2.0]),
+                    _ => [0.0, 0.0],
+                },
+            );
+            v
+        }
+        // mount 54.
+        54 => {
+            let mut v = dirs([23.0, -8.0]);
+            v = add(
+                v,
+                match frame {
+                    5 => dirs([0.0, 4.0]),
+                    6 => dirs([2.0, 2.0]),
+                    7 => dirs([2.0, 0.0]),
+                    8 | 9 | 11 | 12 | 13 | 15 => dirs([4.0, 4.0]),
+                    10 | 14 => dirs([4.0, 2.0]),
+                    16..=20 => dirs([4.0, 4.0]),
+                    _ => [0.0, 0.0],
+                },
+            );
+            v
+        }
+        _ => [0.0, 0.0],
+    }
+}
+
 /// `DrawPlayer_38_EyebrellaCloud` (`:4033-4080`): the `Projectile_238`
-/// 6-frame cloud, 3 copies at `(player centre, y − 70)`.
+/// 6-frame cloud, 3 copies at the MountedCenter-derived anchor.
 fn eyebrella_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     if !s.eyebrella_cloud || s.shadow != 0.0 {
         return Vec::new();
@@ -6656,12 +6812,35 @@ fn eyebrella_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpri
     };
     let frame = ((s.misc_counter % 18) / 6) as i32;
     let origin = [tex.w / 2.0, tex.h / 6.0 / 2.0];
-    let mut cx = s.position[0] + s.player_size[0] / 2.0;
-    let mut cy = s.position[1];
+    // `:4165-4171`: `pos = (0, -70)`; `ApplyHeadOffsetFromMount(ref pos)`;
+    // mount 54 adds `(-14, 0) * Directions`; then
+    // `vector = MountedCenter - (0, height * 0.5) + pos - screen`.
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let mut pos = [0.0f32, -70.0];
+    let head_off = mount_head_offset(s);
+    pos[0] += head_off[0];
+    pos[1] += head_off[1];
     if s.mount.map_or(false, |m| m.id == 54) {
-        cx += -14.0 * if s.facing < 0.0 { -1.0 } else { 1.0 };
+        pos[0] += -14.0 * dir;
     }
-    cy -= 70.0;
+    // `Player.MountedCenter` (`Player.cs:3324-3334`):
+    // `position + (width/2, BaseHeight/2 + HeightOffsetHitboxCenter)`. With
+    // `BaseHeight = height - heightBoost` (`:3322`) and
+    // `HeightOffsetHitboxCenter = -PlayerOffset + heightBoost`
+    // (`Mount.cs:427-437`), `MountedCenter.Y - height * 0.5 = position.Y +
+    // heightBoost/2 - PlayerOffset`. The port's `position` is the draw
+    // `Position` (`player.position + gfx + seat/sleep + VisualPositionOffset
+    // - PlayerOffset`), so undo the gfx and visual shifts; the seated/sleep
+    // hitbox offsets are not exposed on the state.
+    let visual_x = s
+        .mount
+        .map_or(0.0, |m| mount_visual_offset_x(m.id, s.facing));
+    let boost = s
+        .mount
+        .and_then(|m| crate::mount::mount_data(m.id))
+        .map_or(0, |d| d.height_boost) as f32;
+    let cx = s.position[0] - visual_x + (s.player_size[0] as i32 / 2) as f32 + pos[0];
+    let cy = s.position[1] - s.gfx_off_y + boost * 0.5 + pos[1];
     // `:4047`: `Lighting.GetColor((Top + (0,-30)).ToTileCoordinates())`, not
     // the body sample.
     let raw = |c: f32| (c.min(170.0 / 255.0) * 255.0) as u8;
@@ -6794,6 +6973,65 @@ fn front_acc_in_neck_layer(s: &PlayerCompositeState) -> bool {
     s.body_frame == 5 && crate::id_tables::front_draws_in_neck_layer_row5(front)
 }
 
+/// `DrawPlayer_32_FrontAcc_FrontPart` / `_BackPart`'s Shimmer Cloak glitter
+/// (`PlayerDrawLayers.cs:3926-3948`, `:3970-3992`): `front == 12` loops
+/// `rectangle.Width / 2` (= 10) times drawing 2-px `GlowMask[331]` strips
+/// over the half at `base_pos + (num2 + i * num4, 0)`, source
+/// `Rectangle(rectangle.X + 2i, bodyFrame.Y, 2, 56)`, tinted
+/// `GetImmuneAlpha(GetShimmerGlitterColor(true, i/16f, 0), shadow) *
+/// colorArmorBody.A / 255`. The port's whole-set `apply_shadow` supplies the
+/// `colorArmorBody.A / 255` factor, so the colour set here carries the
+/// `GetImmuneAlpha` `(1 - shadow)` factor once (RGB, alpha stays 0).
+fn front_acc_shimmer_strips(
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+    right_half: bool,
+    base_pos: [f32; 2],
+) -> Vec<LayerSprite> {
+    if s.front_acc != 12 {
+        return Vec::new();
+    }
+    let Some(glow) = player_glow_tex(a, 331) else {
+        return Vec::new();
+    };
+    let flip = s.facing < 0.0;
+    // `rectangle.Width / 2` for the 20-px half; `num2`/`num4` reverse the
+    // destination order when the playerEffect flips horizontally.
+    let (num2, num4) = if flip { (18.0f32, -2.0f32) } else { (0.0f32, 2.0f32) };
+    let keep = 1.0 - s.shadow.clamp(0.0, 1.0);
+    // `Main.timeForVisualEffects` = `(anim_time * 60) % 216000` (the
+    // `global_time = anim_time % 3600` fold is equivalent here).
+    let tve = (s.global_time as f64 * 60.0) % 216000.0;
+    let half_x = if right_half { 20.0 } else { 0.0 };
+    let y = s.body_frame as f32 * 56.0;
+    let mut out = Vec::with_capacity(10);
+    for i in 0..10usize {
+        // `GetShimmerGlitterColor(top: true, (float)i / 16f, 0f)`.
+        let x = i as f32 / 16.0;
+        let combined = (x as f64 + tve / 30.0) / 6.0;
+        let hue = (combined as f32) % 1.0;
+        let c = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
+        // `new Color(ToVector4() * 0.5f)` — the truncating 0.5 byte scale,
+        // alpha 0; then the `GetImmuneAlpha` `(1 - shadow)` byte truncation.
+        let g = |ch: u8| ((ch as f32 * 0.5) as u8 as f32 * keep) / 255.0;
+        let raw_uv = sheet_px_uv(&glow, half_x + 2.0 * i as f32, y, 2.0, 56.0);
+        out.push(LayerSprite {
+            part: if right_half {
+                PlayerPart::FrontAcc
+            } else {
+                PlayerPart::FrontAccFront
+            },
+            pos: [base_pos[0] + num2 + i as f32 * num4, base_pos[1]],
+            size: [2.0, 56.0],
+            uv: flip_uv(raw_uv, flip),
+            color: [g(c[0]), g(c[1]), g(c[2]), 0.0],
+            rotation: s.body_rotation,
+            dye: 0,
+        });
+    }
+    out
+}
+
 /// `DrawPlayer_21_Head_TheFace_Eyelid` (`:2571-2599`): the
 /// `Players[skinVar, 15]` 3-frame blink strip under the head's face.
 fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
@@ -6801,7 +7039,11 @@ fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
         return None;
     }
     let tex = a.eyelid?;
-    let off = headgear_offset(s.body_frame) - 2.0;
+    // `:2650-2651`: `vector.Y -= 2f; vector *= -((FlipVertically) ? -1 : 1)`
+    // — the headgear shift follows `gravDir` (`playerEffect` has
+    // FlipVertically exactly when gravDir == -1).
+    let grav_flip = s.grav_dir == -1.0;
+    let off = (headgear_offset(s.body_frame) - 2.0) * if grav_flip { -1.0 } else { 1.0 };
     let mut pos = part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation);
     pos[1] += off;
     let flip = s.facing < 0.0;
@@ -6826,8 +7068,11 @@ fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     Some(LayerSprite {
         part: PlayerPart::Eyelid,
         pos,
-        size: [40.0, 56.0 / 3.0],
-        uv: flip_uv(strip_uv(&tex, frame, 3), flip),
+        // `:2665-2666`: `val.Frame(1, 3, 0, frameY)` — one 40x56 frame of
+        // the 40x168 `Players[skinVar, 15]` strip, drawn with the
+        // `playerEffect` (vertical flip under gravDir −1).
+        size: [40.0, 56.0],
+        uv: flip_uv_v(flip_uv(strip_uv(&tex, frame, 3), flip), grav_flip),
         color,
         rotation: s.head_rotation,
         dye: 0,
@@ -7035,7 +7280,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // neck-acc layer (front 13 always, front 6 on body row 5).
     if front_acc_in_neck_layer(s) {
         if let Some(front) = front_acc_front_half(s, a) {
+            let strips = front_acc_shimmer_strips(s, a, false, front.pos);
             out.push(front);
+            out.extend(strips);
         }
     }
     // `DrawPlayer_23_MountFront` (`LegacyPlayerRenderer.cs:227`) sits BEFORE
@@ -7058,7 +7305,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         out.push(pulley);
     }
     if let Some(front) = front_acc_back_half(s, a) {
+        let strips = front_acc_shimmer_strips(s, a, true, front.pos);
         out.push(front);
+        out.extend(strips);
     }
     // `DrawPlayer_25_Shield` (`:231`) is drawn on every order; the port used
     // to lose it for the two non-default orders (F6-13 latent).
@@ -7116,7 +7365,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
             // `:224`/`:244`: this call sits inside the `TorsoPlus` span; only
             // the neck-layer call at `:223` is wrapped in Minus/Plus.
             front.pos[1] += seat_drop(s);
+            let strips = front_acc_shimmer_strips(s, a, false, front.pos);
             out.push(front);
+            out.extend(strips);
         }
     }
     // The type-54 drawType 3 is the FIRST thing `DrawPlayer_28_ArmOverItem`
@@ -11820,5 +12071,339 @@ mod w5_player_visual_tests {
         for k in 2..5 {
             assert_ne!(layers[k].pos, orb.pos);
         }
+    }
+
+    /// F464 c2166 (a16-048) — `PlayerDrawLayers.cs:3293-3302`: the
+    /// `useStyle == 8` quarter-turn and `(2*dir, 2)` origin are NOT gated on
+    /// the swing; a club held at rest (`holdStyle 1`, `itemAnimation == 0`)
+    /// is drawn turned 90 degrees.
+    #[test]
+    fn f464_c2166_use_style_8_turns_at_rest() {
+        let mut s = base();
+        s.swing = 0.0;
+        s.hold_style = 1;
+        s.use_style = 8;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [20.0, 28.0];
+        let item = &held_item_layers(&s)[0];
+        // holdStyle 1 generic anchor: (100 + 10 + (10 + 2), 200 + 24) = (122, 224).
+        // origin = (2, 2), rotation = -PI/2 -> rotated origin (2, -2);
+        // top-left = anchor - rotated origin = (120, 226).
+        assert!(
+            (item.rotation + std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "rotation {:?}",
+            item.rotation
+        );
+        assert!((item.pos[0] - 120.0).abs() < 1e-4, "{:?}", item.pos);
+        assert!((item.pos[1] - 226.0).abs() < 1e-4, "{:?}", item.pos);
+    }
+
+    /// F464 c2166 (a16-047, 3779 arm) — `PlayerDrawLayers.cs:3362-3379`: the
+    /// Spirit Flame draws the full item frame at
+    /// `Floor(ItemLocation + (W/2*dir, 0))` with origin `Size()/2`, four
+    /// orbiting `GlowMask[218]` copies (`(120,40,222,0) * (cos*... + 0.85) *
+    /// 0.5`) and the `MultiplyRGBA((0.5,0.5,0.5,0.8))` item tint.
+    #[test]
+    fn f464_c2166_spirit_flame_3779_special_draw() {
+        let mut a = base_assets();
+        a.player_glow = vec![(218, tex(32.0, 32.0))];
+        let mut s = base();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.use_style = 5;
+        s.item_type = 3779;
+        s.item_uv = Some([0.0, 0.0, 0.5, 1.0]);
+        s.item_size = [32.0, 32.0];
+        s.misc_counter = 0;
+        let layers = held_item_layers_with(&s, &a);
+        assert_eq!(layers.len(), 5, "4 GlowMask[218] ring copies + the item frame");
+        // `ItemLocation` = Center + (6, 6) = (110 + 6, 221 + 6) = (116, 227);
+        // vector5 = (16, 0); base = (132, 227); origin2 = (16, 16) -> TL (116, 211).
+        let base_layer = &layers[4];
+        assert!((base_layer.pos[0] - 116.0).abs() < 1e-4, "{:?}", base_layer.pos);
+        assert!((base_layer.pos[1] - 211.0).abs() < 1e-4, "{:?}", base_layer.pos);
+        assert_eq!(base_layer.size, [32.0, 32.0]);
+        assert_eq!(base_layer.uv, [0.0, 0.0, 0.5, 1.0]);
+        assert!((base_layer.color[0] - 127.0 / 255.0).abs() < 1e-6);
+        assert!((base_layer.color[1] - 127.0 / 255.0).abs() < 1e-6);
+        assert!((base_layer.color[2] - 127.0 / 255.0).abs() < 1e-6);
+        assert!((base_layer.color[3] - 204.0 / 255.0).abs() < 1e-6);
+        // miscCounter 0 -> num4 = 1 -> f1 = 1.0 -> (120,40,222,0)*0.5 =
+        // (60, 20, 111, 0); k = 0 offset (2, 0) -> TL (118, 211).
+        let g0 = &layers[0];
+        assert!((g0.pos[0] - 118.0).abs() < 1e-4, "{:?}", g0.pos);
+        assert!((g0.pos[1] - 211.0).abs() < 1e-4, "{:?}", g0.pos);
+        assert!((g0.color[0] - 60.0 / 255.0).abs() < 1e-6, "{:?}", g0.color);
+        assert!((g0.color[1] - 20.0 / 255.0).abs() < 1e-6);
+        assert!((g0.color[2] - 111.0 / 255.0).abs() < 1e-6);
+        assert_eq!(g0.color[3], 0.0);
+        // Facing left: vector5 = (-16, 0), ItemLocation = Center - (6, 0)
+        // -> base = (110 - 6 - 16, 227) = (88, 227), TL x = 88 - 16 = 72;
+        // the item and glow source quads flip horizontally.
+        s.facing = -1.0;
+        let left = held_item_layers_with(&s, &a);
+        assert_eq!(left.len(), 5);
+        assert!((left[4].pos[0] - 72.0).abs() < 1e-4, "{:?}", left[4].pos);
+        assert_eq!(left[4].uv, [0.5, 0.0, 0.0, 1.0]);
+        assert_eq!(left[0].uv, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// F464 c2172 (a16-054) — `PlayerDrawLayers.cs:30-38` + `:3130-3146`:
+    /// 26_SolarShield rides the `extra_MountPlus` `(int)mountOffSet / 2`
+    /// (`HeightOffsetVisual` = the mount's `PlayerOffset`) and truncates the
+    /// centre `(Position + width/2, Position + height/2)` to ints.
+    #[test]
+    fn f464_c2172_solar_shield_mount_half_and_centre_truncation() {
+        let mut a = base_assets();
+        a.solar_shields[0] = tex(40.0, 40.0);
+        let mut s = base();
+        s.solar_shields = 1;
+        s.position = [100.7, 200.6];
+        s.solar_shield_pos[0] = [5.0, 7.0];
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 30,
+            is_idle: false,
+        });
+        let l = solar_shield_layer(&s, &a).expect("solar shield");
+        // mount_half = (int)30 / 2 = 15; centre = ((int)(100.7 + 10),
+        // (int)(200.6 + 15 + 21)) = (110, 236); p = (115, 243);
+        // origin = Size()/2 = (20, 20) -> pos (95, 223).
+        assert!((l.pos[0] - 95.0).abs() < 1e-6, "{:?}", l.pos);
+        assert!((l.pos[1] - 223.0).abs() < 1e-6, "{:?}", l.pos);
+        // `height / 2` is integer division: a 43-high hitbox still adds 21.
+        s.player_size = [20.0, 43.0];
+        let odd = solar_shield_layer(&s, &a).expect("solar shield odd height");
+        assert!((odd.pos[1] - 223.0).abs() < 1e-6, "{:?}", odd.pos);
+        // Unmounted: no mount half; centre y = (int)(200.6 + 21) = 221.
+        s.mount = None;
+        s.player_size = [20.0, 42.0];
+        let plain = solar_shield_layer(&s, &a).expect("solar shield unmounted");
+        assert!((plain.pos[1] - (221.0 + 7.0 - 20.0)).abs() < 1e-6, "{:?}", plain.pos);
+    }
+
+    /// F464 c2173 (a16-055) — `PlayerDrawLayers.cs:3926-3948`/`:3970-3992`:
+    /// front 12 (Shimmer Cloak) draws ten 2-px `GlowMask[331]` strips after
+    /// each 20-px half, coloured by
+    /// `GetShimmerGlitterColor(top:true, i/16f, 0)` at alpha 0, shader cFront.
+    #[test]
+    fn f464_c2173_front_12_shimmer_glitter_strips() {
+        let mut a = base_assets();
+        a.acc_front[12] = tex(40.0, 1120.0);
+        a.player_glow = vec![(331, tex(40.0, 1120.0))];
+        let mut s = base();
+        s.front_acc = 12;
+        s.c_front = 5;
+        s.body_frame = 0;
+        s.global_time = 0.0;
+        let layers = assemble_layers(&s, &a);
+        let backs: Vec<&LayerSprite> = layers
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAcc)
+            .collect();
+        let fronts: Vec<&LayerSprite> = layers
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAccFront)
+            .collect();
+        assert_eq!(backs.len(), 11, "back half + 10 strips");
+        assert_eq!(fronts.len(), 11, "front half + 10 strips");
+        let close = |a: [f32; 4], b: [f32; 4]| {
+            for k in 0..4 {
+                assert!((a[k] - b[k]).abs() < 1e-6, "{a:?} vs {b:?}");
+            }
+        };
+        // Back half (right 20 px) at (110, 190); strip 0 source x 20..22,
+        // strip 9 x 38..40, all 56 px tall, on the body row 0.
+        let b0 = backs[1];
+        assert_eq!(b0.size, [2.0, 56.0]);
+        assert_eq!(b0.pos, [110.0, 190.0]);
+        close(b0.uv, [0.5, 0.0, 0.55, 0.05]);
+        assert_eq!(backs[10].pos, [128.0, 190.0]);
+        assert!((backs[10].uv[0] - 0.95).abs() < 1e-6);
+        assert!((backs[10].uv[2] - 1.0).abs() < 1e-6);
+        // Front half (left 20 px) at (90, 190); strip 0 source x 0..2.
+        let f0 = fronts[1];
+        assert_eq!(f0.pos, [90.0, 190.0]);
+        close(f0.uv, [0.0, 0.0, 0.05, 0.05]);
+        assert!((fronts[10].uv[0] - 0.45).abs() < 1e-6);
+        assert!((fronts[10].uv[2] - 0.5).abs() < 1e-6);
+        // i = 0, tve = 0 -> hue 0 -> hsl(0,1,0.5) = (255,0,0); * 0.5 = 127;
+        // alpha 0 (premultiplied additive glitter), cFront dye, shadow 0.
+        assert!((b0.color[0] - 127.0 / 255.0).abs() < 1e-6, "{:?}", b0.color);
+        assert_eq!(b0.color[1], 0.0);
+        assert_eq!(b0.color[2], 0.0);
+        assert_eq!(b0.color[3], 0.0);
+        assert!(backs.iter().all(|l| l.dye == 5));
+        assert!(fronts.iter().all(|l| l.dye == 5));
+        // Facing left: num2 = 18, num4 = -2 -> strip 0 left edge at
+        // base.x + 18 (108 for the back half at 90, 128 for the front half
+        // at 110) and the source quads mirrored.
+        s.facing = -1.0;
+        let flipped = assemble_layers(&s, &a);
+        let fb: Vec<&LayerSprite> = flipped
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAcc)
+            .collect();
+        let ff: Vec<&LayerSprite> = flipped
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAccFront)
+            .collect();
+        assert_eq!(fb[1].pos, [108.0, 190.0]);
+        assert_eq!(fb[10].pos, [90.0, 190.0]);
+        close(fb[1].uv, [0.55, 0.0, 0.5, 0.05]);
+        assert_eq!(ff[1].pos, [128.0, 190.0]);
+        assert_eq!(ff[10].pos, [110.0, 190.0]);
+        close(ff[1].uv, [0.05, 0.0, 0.0, 0.05]);
+        // Seated: both halves sit inside the TorsoPlus span -> the strips
+        // carry the same `seat_drop` (-4) as their base half.
+        let mut seated = base();
+        seated.front_acc = 12;
+        seated.c_front = 5;
+        seated.sitting = true;
+        seated.seat_y_offset = -4;
+        let ls = assemble_layers(&seated, &a);
+        let sb: Vec<&LayerSprite> = ls
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAcc)
+            .collect();
+        let sf: Vec<&LayerSprite> = ls
+            .iter()
+            .filter(|l| l.part == PlayerPart::FrontAccFront)
+            .collect();
+        assert_eq!(sb[0].pos[1], 186.0);
+        assert_eq!(sb[1].pos[1], 186.0);
+        assert_eq!(sf[0].pos[1], 186.0);
+        assert_eq!(sf[1].pos[1], 186.0);
+    }
+
+    /// F464 c2173 (a16-079) — `PlayerDrawLayers.cs:4165-4171`:
+    /// 38_EyebrellaCloud builds its anchor from
+    /// `MountedCenter - (0, height*0.5) + pos` with `pos = (0,-70)` passed
+    /// through `ApplyHeadOffsetFromMount`, plus `(-14,0)*Directions` on
+    /// mount 54; the old arm used `Position` and skipped the mount offset.
+    #[test]
+    fn f464_c2173_eyebrella_mount_offset_and_mounted_center() {
+        let mut a = base_assets();
+        a.eyebrella_cloud = tex(80.0, 480.0);
+        let mut s = base();
+        s.eyebrella_cloud = true;
+        s.position = [100.0, 200.0];
+        // Unmounted: pos = (0, -70), MountedCenter - height/2 = position +
+        // (width/2, 0) -> anchor (110, 130); origin (40, 40) -> (70, 90).
+        let plain = eyebrella_layers(&s, &a);
+        assert_eq!(plain.len(), 3);
+        assert_eq!(plain[2].pos, [70.0, 90.0]);
+        // Rat (55) frame 0: ApplyHeadOffsetFromMount = (0, 18) -> pos
+        // (0, -52); anchor (110, 148) -> pos (70, 108).
+        s.mount = Some(MountDraw {
+            id: 55,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let rat = eyebrella_layers(&s, &a);
+        assert_eq!(rat[2].pos, [70.0, 108.0]);
+        // Rat frame 4: table arm (4, 2) -> head offset (4, 20) -> pos (4, -50);
+        // anchor (114, 150) -> pos (74, 110).
+        s.mount = Some(MountDraw {
+            id: 55,
+            frame: 4,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let rat4 = eyebrella_layers(&s, &a);
+        assert_eq!(rat4[2].pos, [74.0, 110.0]);
+        // Velociraptor (54) frame 0: head offset (23,-8) + the extra
+        // (-14,0) -> pos (9, -78). The port's position carries the (-14,0)
+        // VisualPositionOffset, so with position (86, 200) player.x = 100:
+        // anchor x = 86 + 14 + 10 + 9 = 119, y = 200 - 78 = 122 ->
+        // pos (79, 82). gfxOffY does not ride MountedCenter (`player.position`).
+        s.position = [86.0, 200.0];
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let raptor = eyebrella_layers(&s, &a);
+        assert_eq!(raptor[2].pos, [79.0, 82.0]);
+        s.gfx_off_y = 5.0;
+        let eased = eyebrella_layers(&s, &a);
+        assert_eq!(eased[2].pos, [79.0, 77.0]);
+    }
+
+    /// F464 c2173 (a16-206) — `PlayerDrawLayers.cs:4102-4104`: the CTG ring
+    /// centre is `((int)(Center.X), (int)(Position.Y - num7))` then
+    /// `-= VisualPositionOffset`; the port did not truncate either component.
+    #[test]
+    fn f464_c2173_ctg_centre_is_int_truncated() {
+        let mut a = base_assets();
+        a.gems[0] = tex(16.0, 16.0);
+        let mut s = base();
+        s.owned_large_gems = 1;
+        s.position = [100.7, 200.6];
+        s.misc_counter = 0;
+        let out = ctg_layers(&s, &a);
+        assert_eq!(out.len(), 1);
+        // centre = ((int)(100.7 + 10), (int)(200.6 - 38)) = (110, 162);
+        // count = 1 -> num3 = 0 -> the gem sits at the centre; origin 8,
+        // scale = (255/1000 + 0.8) * (1 - 0.06) = 0.9917.
+        let scale = (255.0 / 1000.0 + 0.8) * (1.0 - 0.06);
+        let expect = [110.0 - 8.0 * scale, 162.0 - 8.0 * scale];
+        assert!((out[0].pos[0] - expect[0]).abs() < 1e-4, "{:?}", out[0].pos);
+        assert!((out[0].pos[1] - expect[1]).abs() < 1e-4, "{:?}", out[0].pos);
+        // Mount 54's VisualPositionOffset (-14, 0) is subtracted after the
+        // truncation: position (86.7, 200.6) -> (int)(96.7) + 14 = 110.
+        s.position = [86.7, 200.6];
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let m = ctg_layers(&s, &a);
+        assert!((m[0].pos[0] - expect[0]).abs() < 1e-4, "{:?}", m[0].pos);
+        assert!((m[0].pos[1] - expect[1]).abs() < 1e-4, "{:?}", m[0].pos);
+    }
+
+    /// F464 c2174 (a01-053, a16-207) — `PlayerDrawLayers.cs:2642-2671`: the
+    /// eyelid is one full 40x56 frame of the 40x168 sheet (`Frame(1,3)`),
+    /// not a 56/3-tall quad, and its `(0, headgear - 2)` shift and vertical
+    /// flip follow `gravDir` (`playerEffect`).
+    #[test]
+    fn f464_c2174_eyelid_full_frame_and_grav_flip() {
+        let mut a = base_assets();
+        a.eyelid = tex(40.0, 168.0);
+        let mut s = base();
+        s.body_frame = 7; // `OffsetsPlayerHeadgear[7]` Y = 0 -> shift -2.
+        s.eye_frame = 2;
+        let l = eyelid_layer(&s, &a).expect("eyelid");
+        assert_eq!(l.size, [40.0, 56.0], "a full 40x56 frame, not 56/3");
+        let t = a.eyelid.unwrap();
+        assert_eq!(l.uv, strip_uv(&t, 2, 3));
+        assert!((l.uv[1] - 2.0 / 3.0).abs() < 1e-6, "{:?}", l.uv);
+        assert!(
+            (l.pos[0] - 90.0).abs() < 1e-4 && (l.pos[1] - 188.0).abs() < 1e-4,
+            "{:?}",
+            l.pos
+        );
+        // gravDir = -1: the shift negates ((0 - 2) * -1 = +2) and the frame
+        // flips vertically.
+        s.grav_dir = -1.0;
+        let g = eyelid_layer(&s, &a).expect("eyelid grav");
+        assert_eq!(g.size, [40.0, 56.0]);
+        assert_eq!(g.uv, flip_uv_v(strip_uv(&t, 2, 3), true));
+        assert!(
+            (g.pos[0] - 90.0).abs() < 1e-4 && (g.pos[1] - 192.0).abs() < 1e-4,
+            "{:?}",
+            g.pos
+        );
     }
 }
