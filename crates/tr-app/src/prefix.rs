@@ -140,20 +140,17 @@ pub(crate) fn can_have_prefixes(kind: u16) -> bool {
     rollable_prefixes(kind).is_some()
 }
 
-/// `Item.CanRollPrefix` (`Item.cs:615-622`) applied as the `Prefix(int)`
-/// reset (`Item.cs:501-610`): an inapplicable wire prefix resets to 0. The
-/// `18 SetTime`-style `21`/`90` ItemDrop reader applies `Prefix(num159)`
-/// (`MessageBuffer.cs:1530-1533`), so a bad prefix never sticks on the peer
-/// drop (a14-g09-6).
-pub(crate) fn sanitize_prefix(kind: u16, prefix: u16) -> u16 {
-    if prefix == 0 {
-        return 0;
-    }
-    match rollable_prefixes(kind) {
-        Some(set) if set.contains(&prefix) => prefix,
-        _ => 0,
-    }
-}
+// The `21`/`90` ItemDrop reader applies `worldItem2.Prefix(num159)`
+// (`MessageBuffer.cs:1530-1533`) — `Item.Prefix(exact)`, NOT the
+// `CanRollPrefix` membership list (`Item.cs:615-630`): an explicit positive
+// prefix is kept whenever the kind is prefixable and
+// `TryGetPrefixStatMultipliersForItem` sees a visible change, whether or not
+// the id is in the kind's rollable table (identity multipliers for unknown
+// ids pass, `Item.cs:706-715`); a rejected set retries with the natural
+// `Next(4)` gate + `RollAPrefix`'s `Next(rollable.Length)` (`Item.cs:538-568`,
+// `:1134-1143`). `app/netglue.rs::apply_item_state` routes the wire byte
+// through [`roll_prefix`] with the bare-`Main.rand` stream; the old
+// membership-only `sanitize_prefix` had no callers and was removed (c1507).
 
 /// `Item.GetRollablePrefixes` (`Item.cs:1101-1137`): the check order decides
 /// the table for kinds that sit in several sets.
@@ -184,9 +181,10 @@ pub(crate) fn rollable_prefixes(kind: u16) -> Option<&'static [u16]> {
     // (the generated row) — the capes/rings/monoliths/tails sit in the
     // accessory family but take no prefix, and the denial list alone does
     // not cover them (only the music boxes/dyes/pet licenses are on it).
-    // S1-P-i45/i49 seam: read the CORRECTED registry::item row (the 6171
-    // Bejeweled Staff zero-row leak), which layers ITEM_CORRECTIONS over
-    // the generated table.
+    // The accessory gate reads the row through `registry::item` (the
+    // variants-aware accessor over the generated table; the `ItemID.cs:1098`
+    // deprecated ids — 6171 Bejeweled Staff included — already carry the
+    // id-0 air row via `SetDefaults`' `TurnToAir`, `Item.cs:41112-41115`).
     let def = crate::registry::item(kind)?;
     if def.accessory && !def.vanity && !in_set(CAN_GET_PREFIXES_EXCLUDED, kind) {
         return Some(PREFIXES_FOR_ACCESSORIES);
@@ -1027,7 +1025,8 @@ mod tests {
             assert_eq!(rollable_prefixes(kind), Some(PREFIXES_FOR_GUNS_BOWS), "gun {kind}");
         }
         // Magic (82): 64 (the first) through the 6152-6173 tail — 6171 is
-        // the corrections-seam staff, 6173 the C# list's last member.
+        // still a `PrefixLegacy.ItemSets.Magic` member (the static set lists
+        // it although `ItemID.cs:1098` deprecates the id), 6173 the C#'s last.
         for kind in [64u16, 1260, 6152, 6155, 6171, 6173] {
             assert_eq!(rollable_prefixes(kind), Some(PREFIXES_FOR_MAGIC), "magic {kind}");
         }
@@ -1106,23 +1105,27 @@ mod tests {
 
     #[test]
     fn the_roll_engine_reads_the_corrected_registry_row() {
-        // The M4-PROJ-6 seam: `roll_prefix`/`best_prefix_value` read
-        // `registry::item` (the corrections included), not the raw generated
-        // row. The Bejeweled Staff (6171) is the corrections band's zero row
-        // in `itemdata` (damage -1, mana 0) but the corrected row carries
-        // damage 27 / mana 15 — the invisible-change rejection must read the
-        // CORRECTED stats. Adept (28: dmg 1.15, kb 1.05, mcst 0.85) on 27
-        // damage rounds 31.05 → 31 ≠ 27 (visible); on the raw -1 damage it
-        // would round -1 → -1 (invisible → rejected). The exact-id mode
-        // applies it only through the corrected row.
-        assert_eq!(crate::registry::item(6171).unwrap().damage, 27);
+        // F054 c2059: the deprecated Bejeweled Staff 6171 is in
+        // `ItemID.Sets.Deprecated` (`ItemID.cs:1098`), so `SetDefaults`
+        // `TurnToAir`s it (`Item.cs:41112-41115` / `:42076-42082`); its
+        // registry row is the id-0 air row, not the old 27/15 correction.
+        // The roll engine reads the live magic-table row instead: 165 Water
+        // Bolt (`Item.cs:3062-3078`: damage 19, mana 10, useAnimation 17,
+        // knockBack 5, magic = true). Adept (28: dmg 1.15, kb 1.05, mcst
+        // 0.85) is visible on it (19×1.15 = 21.85 → 22 ≠ 19; 10×0.85 = 8.5
+        // → 8 after banker's rounding), so the exact-id mode applies it.
+        let water_bolt = crate::registry::item(165).unwrap();
+        assert_eq!(
+            (water_bolt.damage, water_bolt.mana, water_bolt.use_animation),
+            (19, 10, 17)
+        );
         let mut rng = test_rng(5);
-        assert_eq!(roll_prefix(6171, 28, &mut rng), 28);
-        // The best value over the magic table also reads the corrected row:
-        // Mythical (83) clears the rejection (27×1.15 → 31 visible, 15×0.9
-        // → 14 visible after banker's rounding of 13.5) and its multiplier
-        // 1.15×1.1×1.1×(2−0.9)×(2−0.9)×1.1 is the table's max.
-        let best = best_prefix_value(6171);
+        assert_eq!(roll_prefix(165, 28, &mut rng), 28);
+        // The best value over the magic table also reads the live row:
+        // Mythical (83) clears the rejection (19×1.15 → 22 visible, 10×0.9
+        // → 9 visible, 17×0.9 → 15 visible) and its multiplier
+        // 1.15×1.1×1.1×1.15×1.1 is the table's max.
+        let best = best_prefix_value(165);
         let m = Multipliers::stat_switch(83);
         assert_eq!(best, Multipliers::value_multiplier(83, &m));
     }
@@ -1338,25 +1341,23 @@ mod tests {
 
     #[test]
     fn the_rejection_and_best_value_read_the_corrected_registry_row() {
-        // `roll_prefix`/`best_prefix_value` resolve the base row through
-        // `registry::item` — the M4-PROJ-6 corrections seam. The Bejeweled
-        // Staff (6171) is the band's zero row in the generated table
-        // (damage −1, kb 0); the correction carries damage 27 / kb 6
-        // (`Item.cs:47550-47555`). The raw row would reject EVERY
-        // knockback-only prefix (kb 0) and every damage row rounding back
-        // to −1; the corrected row keeps them.
-        let corrected = crate::registry::item(6171).unwrap();
-        assert_eq!(corrected.damage, 27);
-        // Heavy (38, kb ×1.15) survives on the corrected kb 6 — the raw
-        // row's kb 0 would reject it (`Item.cs:1075-1078`).
+        // F054 c2059: 6171 is a deprecated id (`ItemID.cs:1098`; `Item.cs:
+        // 41112-41115` TurnToAir → `SetDefaults(0)`) — its row is the id-0
+        // air row (damage −1, kb 0). The rejection / best-value seam runs on
+        // a live magic row: 165 Water Bolt (`Item.cs:3062-3078`: damage 19,
+        // knockBack 5, mana 10).
+        let water_bolt = crate::registry::item(165).unwrap();
+        assert_eq!((water_bolt.damage, water_bolt.mana), (19, 10));
+        // Heavy (38, kb ×1.15) survives on the live knockback 5 row
+        // (5 × 1.15 = 5.75 ≠ 5); the air row's kb 0 would reject it
+        // (`Item.cs:1070-1073`).
         let mut rng = test_rng(5);
-        assert_eq!(roll_prefix(6171, 38, &mut rng), 38);
-        // The best value scans the corrected rows too: the staff's magic
-        // table top (83, Mythical) beats the identity 0 the raw-row
-        // rejection funnel would leave for the kb-only tiers.
-        let best = best_prefix_value(6171);
+        assert_eq!(roll_prefix(165, 38, &mut rng), 38);
+        // The best value scans the live magic table: the top tier 83
+        // (Mythical) beats every other magic id.
+        let best = best_prefix_value(165);
         let m83 = Multipliers::stat_switch(83);
-        assert!(best >= Multipliers::value_multiplier(83, &m83));
+        assert_eq!(best, Multipliers::value_multiplier(83, &m83));
     }
 
     #[test]
@@ -1432,23 +1433,24 @@ mod tests {
 
     #[test]
     fn the_roll_engine_reads_the_corrected_registry_seam() {
-        // M4-PROJ-6: kind 6171 (Bejeweled Staff) is a MAGIC-table kind whose
-        // generated row is a placeholder (damage −1, mana 0) while
-        // `registry::item` carries the corrected stats (damage 27, mana 15).
-        // The roll engine's rejection + the best-value marker must read the
-        // SAME corrected seam `prefixed_stats` reads — the raw placeholder
-        // would reject every dmg multiplier (round(−1×m) == −1) and every
-        // mana multiplier (round(0×m) == 0), leaving only the crit-only ids.
-        assert_eq!(rollable_prefixes(6171), Some(PREFIXES_FOR_MAGIC));
-        let corrected = crate::registry::item(6171).unwrap();
-        assert_eq!(corrected.damage, 27);
-        assert_eq!(corrected.mana, 15);
-        // The best value is computed over the corrected stats: the magic
-        // top tier 83 (dmg 1.15, kb 1.15, crt 5, spd 0.9, mcst 0.9) survives
-        // the rejection on damage 27 / mana 15 and beats the crit-only ids.
-        let best = best_prefix_value(6171);
+        // F054 c2059: the deprecated 6171 Bejeweled Staff is air
+        // (`ItemID.cs:1098`; `Item.cs:41112-41115`), so the magic-table
+        // tail is pinned on a live row: 165 Water Bolt (`Item.cs:3062-3078`,
+        // `PrefixLegacy.cs:73` Magic membership; not in the swords / spears /
+        // guns sets).
+        assert_eq!(rollable_prefixes(165), Some(PREFIXES_FOR_MAGIC));
+        let water_bolt = crate::registry::item(165).unwrap();
+        assert_eq!(water_bolt.damage, 19);
+        assert_eq!(water_bolt.mana, 10);
+        // The magic top tier 83 (dmg 1.15, kb 1.15, crt 5, spd 0.9, mcst
+        // 0.9) survives the rejection on the live row (damage 19 / mana 10
+        // / useAnimation 17 all round to a different value).
+        let best = best_prefix_value(165);
         let m83 = Multipliers::stat_switch(83);
-        assert!(!m83.rejected(corrected), "83 is visible on the corrected staff");
+        assert!(
+            !m83.rejected(water_bolt),
+            "83 is visible on the Water Bolt row"
+        );
         assert_eq!(best, Multipliers::value_multiplier(83, &m83));
         // A reforge never lands none; the top-tier flag fires exactly when
         // the rolled multiplier equals the best (the verbatim `num2 == num`,
@@ -1456,15 +1458,58 @@ mod tests {
         // it" assumption.
         let mut rng = test_rng(0x5EED);
         for _ in 0..400 {
-            let (p, top) = reforge_roll(6171, &mut rng);
+            let (p, top) = reforge_roll(165, &mut rng);
             assert_ne!(p, 0);
             assert!(PREFIXES_FOR_MAGIC.contains(&p));
             let mp = Multipliers::stat_switch(p);
             assert_eq!(top, Multipliers::value_multiplier(p, &mp) == best);
             if top {
-                assert_eq!(p, 83, "83 is the staff's unique top tier");
+                assert_eq!(p, 83, "83 is the magic table's unique top tier");
             }
         }
+    }
+
+    /// c1507 — the `21`/`90` ItemDrop reader applies `Item.Prefix(num159)`
+    /// (`MessageBuffer.cs:1530-1533`), not `CanRollPrefix` membership
+    /// (`Item.cs:615-630`): any positive id is kept when the kind is
+    /// prefixable and `TryGetPrefixStatMultipliersForItem` sees a visible
+    /// change (`Item.cs:558-568`); a rejected set retries with `Next(4)` +
+    /// `RollAPrefix`'s `Next(rollable.Length)` (`:538-551`, `:1134-1143`).
+    /// `app/netglue.rs::apply_item_state` routes the wire byte through
+    /// `roll_prefix`; the old membership-only `sanitize_prefix` is gone.
+    #[test]
+    fn c1507_exact_item_drop_prefix_follows_item_prefix() {
+        // Exact positive off-table id 99: identity multipliers, accepted
+        // with no draw (`TryGetPrefixStatMultipliersForItem` defaults to 1f,
+        // `Item.cs:706-715`, then the tail returns true).
+        let mut rng = test_rng(5);
+        let before = rng.peek();
+        assert_eq!(roll_prefix(1, 99, &mut rng), 99);
+        assert_eq!(rng.peek(), before, "accepted exact prefix draws nothing");
+        // Kind 15 Copper Watch (accessory, damage -1, useAnimation 100,
+        // mana 0, kb 0): prefix 5 (dmg 1.15) rounds -1×1.15 → -1 (invisible
+        // → rejected, `Item.cs:1058-1061`); the retry takes the `Next(4)`
+        // gate then `RollAPrefix`'s `Next(19)` and lands 0 or an accessory.
+        let mut rng = test_rng(9);
+        let mut probe = test_rng(9);
+        let gate = probe.next_max(4);
+        let p = roll_prefix(15, 5, &mut rng);
+        assert_ne!(p, 5, "the rejected exact prefix was redrawn");
+        let mut replay = test_rng(9);
+        assert_eq!(replay.next_max(4), gate);
+        if gate == 0 {
+            assert_eq!(p, 0, "Next(4) == 0 resets the retry to no prefix");
+        } else {
+            let pick = PREFIXES_FOR_ACCESSORIES[replay.next_max(19) as usize];
+            assert_eq!(p, pick, "the redraw is RollAPrefix's table pick");
+        }
+        assert_eq!(rng.peek(), replay.peek(), "Next(4) [+ Next(19)] draws");
+        // 0 and non-prefixable kinds return before any draw
+        // (`Item.cs:505-512`).
+        let before = rng.peek();
+        assert_eq!(roll_prefix(1, 0, &mut rng), 0);
+        assert_eq!(roll_prefix(2, 5, &mut rng), 0);
+        assert_eq!(rng.peek(), before, "Prefix(0)/non-prefixable draw nothing");
     }
 
     #[test]
