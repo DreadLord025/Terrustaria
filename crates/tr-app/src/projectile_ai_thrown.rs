@@ -159,17 +159,20 @@ fn kill_step(p: &mut Projectile, world: &World) {
     }
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
-    // `:19989-19992` — `GetCollisionParams`' `width - 12` arm (the
-    // 247/248/507/508/662/680/685/757/928/1038/1116 kinds, the 507 javelin
-    // among them): the probe box shrinks to `w-12 × h-12` and its origin is
-    // the CENTRE minus half the collision size (`:17602-17603`, the default
-    // `resizeAnchor` 0.5). The other kill_step kinds keep the full row box.
-    let shrink = matches!(
+    // `GetCollisionParams` (`:19887-19991`): the 247/248/507/508/662/680/685/
+    // 757/928/1038/1116 kinds shrink to `w-12 × h-12` (`:19987-19991`, the 507
+    // javelin among them); the flying target stickers 598/599/636/971/975 take
+    // the shared 10×10 box (`:19977-19981`; the 614 stays its full 16×16 row
+    // box — c1987); every other kill_step kind keeps the full row box. The
+    // `resizeAnchor` is the default 0.5 (`:19889`), so the probe origin is the
+    // CENTRE minus half the collision size (`:17602-17603`).
+    let (cw, ch) = if matches!(
         p.kind,
         247 | 248 | 507 | 508 | 662 | 680 | 685 | 757 | 928 | 1038 | 1116
-    );
-    let (cw, ch) = if shrink {
+    ) {
         ((p.w - 12.0).max(1.0), (p.h - 12.0).max(1.0))
+    } else if matches!(p.kind, 598 | 599 | 636 | 971 | 975) {
+        (10.0, 10.0)
     } else {
         (p.w, p.h)
     };
@@ -298,10 +301,22 @@ pub(crate) fn molotov_step(
     // bottle stops (`velocity *= 0`), goes opaque and primes (`timeLeft=3`).
     // It does NOT die on the tile — the primed bottle bursts via the AI above.
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // `GetCollisionParams` (`:19967-19971`, c1988): the Ale (669) probes
+        // the 10×10 box (`colWidth = 10; colHeight = 10`) at
+        // `Center - (colWidth, colHeight) * 0.5` (`:17602-17603`, resizeAnchor
+        // 0.5) — `pos + (w-10)*0.5`; the 399 keeps the default full row box
+        // (`:19889-19891`).
+        let (cw, ch) = if p.kind == ALE {
+            (10.0f32, 10.0f32)
+        } else {
+            (p.w, p.h)
+        };
+        let ox = p.pos.x + (p.w - cw) * 0.5;
+        let oy = p.pos.y + (p.h - ch) * 0.5;
+        let nx = ox + p.vel.x;
+        let ny = oy + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, oy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, ox, ny, cw, ch);
         if hit_x || hit_y {
             p.vel = Vec2::ZERO;
             p.alpha = 255;
@@ -528,6 +543,10 @@ fn card_frame_machine(p: &mut Projectile) {
 /// ANALYSIS); `owner` feeds the 1024 return state. Returns `true` when the
 /// 1024's stuck→return transition armed its inline `Damage()` (`:41460`) —
 /// the dispatch runs the full PVE walk for it (the 117 burst precedent).
+/// c1990: the transition returns immediately so that walk sees the STUCK
+/// rect — C#'s `Damage()` precedes the `ai[0] == 2f` block (`:41527-41567`)
+/// and `UpdatePosition` (`:20466`); the return block runs on the next
+/// sub-step.
 ///
 /// RNG census (c1989 — the six `Dust.NewDust*` sites spend their C# draws in
 /// C# order; `StickerDust::DrawsOnly` replays the internals, the dust bodies
@@ -552,12 +571,13 @@ fn card_frame_machine(p: &mut Projectile) {
 /// - The 598/636 arms draw ZERO.
 ///
 /// The movement stand-in (ANALYSIS): the flying stickers ride the
-/// kill-on-tile default arm at the FULL row box — the C#'s
-/// `GetCollisionParams` 10×10 collision box (`:19977-19981`, the card 4×4
-/// `:19982-19986`) is the port's documented `kill_step` deviation. The card
-/// sticks to tiles instead (`HandleMovement`'s 1024 arm `:18303-18318`);
-/// the `Shimmer()` bounce arm (`:22424`, the card is in the type list) is
-/// the shimmer layer's documented skip.
+/// kill-on-tile default arm with their `GetCollisionParams` box — the 598/
+/// 599/636/971/975 10×10 centred box (`:19977-19981`, c1987; the 614 stays
+/// its full 16×16 row box) — implemented in `kill_step`; the card's 4×4
+/// (`:19982-19986`) is the inline tile arm below. The card sticks to tiles
+/// instead (`HandleMovement`'s 1024 arm `:18303-18318`); the `Shimmer()`
+/// bounce arm (`:22424`, the card is in the type list) is the shimmer
+/// layer's documented skip.
 pub(crate) fn target_sticker_step(
     p: &mut Projectile,
     world: &World,
@@ -709,7 +729,6 @@ fn target_sticker_step_core(
             }
         }
     }
-    let mut inline_damage = false;
     if p.ai[0] == 1.0 {
         // `:40666-40848` — the stick state.
         p.frame = 0;
@@ -816,11 +835,18 @@ fn target_sticker_step_core(
         }
         if kill {
             if card {
-                // `:40776-40786` — the return transition: velocity zero,
-                // ai[0]=2, the local-immunity reset + the inline Damage().
+                // `:40776-40786`, `:41450-41462` — the return transition:
+                // velocity zero, ai[0]=2, `ResetLocalNPCHitImmunity();
+                // Damage();` — the Damage() reads `Damage_GetHitbox` at the
+                // STUCK position, BEFORE the `ai[0] == 2f` block
+                // (`:41527-41567`: the return velocity + latch fan) and
+                // `UpdatePosition` (`:20466`) integrate the return step.
+                // c1990: the dispatch runs the recall walk on this `true`
+                // return, so stop here; the `ai[0] == 2` block runs on the
+                // next sub-step at the stuck slot.
                 p.vel = Vec2::ZERO;
                 p.ai[0] = 2.0;
-                inline_damage = true; // the dispatch resets immunity + walks
+                return true;
             } else {
                 p.kill_time_left = p.time_left;
                 p.active = false;
@@ -951,13 +977,13 @@ fn target_sticker_step_core(
         }
         p.tile_collide = false;
         let Some(pl) = owner else {
-            // `!player.active` — the inactive player kills the card. The
-            // transition's inline Damage() already ran in C# order
-            // (`:40784` precedes this block), so the request survives.
+            // `!player.active` — the inactive player kills the card (the
+            // transition's inline Damage() ran on the earlier sub-step's
+            // request, c1990).
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            return inline_damage;
+            return false;
         };
         let proj_rect = tr_core::whip::Rect::new(
             p.pos.x as i32, p.pos.y as i32, p.w as i32, p.h as i32,
@@ -966,7 +992,7 @@ fn target_sticker_step_core(
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            return inline_damage;
+            return false;
         }
         let dir = (pl.center - Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5))
             .normalize_or_zero();
@@ -1018,7 +1044,7 @@ fn target_sticker_step_core(
     // Movement: the kill-on-tile stand-in; the card sticks to tiles instead
     // (`HandleMovement`'s 1024 arm `:18287-18302`).
     if card && p.tile_collide && p.ai[0] < 2.0 {
-        // `GetCollisionParams` (`:19962-19966`): the card's collision box is
+        // `GetCollisionParams` (`:19982-19986`): the card's collision box is
         // 4×4 centred (`Center - (4,4) * 0.5`).
         let (cw, ch) = (4.0f32, 4.0f32);
         let ox = p.pos.x + p.w * 0.5 - cw * 0.5;
@@ -1038,28 +1064,30 @@ fn target_sticker_step_core(
             p.ai[0] = 1.0;
             p.ai[1] = -1.0;
             p.vel = p.vel.normalize_or_zero();
-            return inline_damage;
+            return false;
         }
         // No contact: integrate the full step (the collision box is centred,
         // so the slot moves by the same velocity).
         p.pos += p.vel;
-        return inline_damage;
+        return false;
     }
     kill_step(p, world);
-    inline_damage
+    false
 }
 
-/// `AI()`'s aiStyle-36 arm (`Projectile.cs:27292-27471`) for the bees
-/// (181/566). `npcs` feeds the homing scan. Zero RNG (the arm's only rand
-/// riders are the 307/316 dust, other kinds).
+/// `AI()`'s aiStyle-36 arm (`Projectile.cs:27622-27802`) for the bees
+/// (181/566), the 189 and the 307 (c1991; the 316 is the pool-side
+/// `ai_bat`). `npcs` feeds the homing scan. Zero RNG (the arm's only rand
+/// riders are the 307/316 dust, other kinds — skipped with their draws like
+/// the rest of the module).
 pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
-    // `:27294-27297` — a bee drowns on contact with water (not honey or
-    // shimmer); the 307/316 siblings are the other aiStyle-36 kinds.
+    // `:27624-27627` — a bee drowns on contact with water (not honey or
+    // shimmer); `type != 307` is the exemption (`:27624`).
     if p.kind != 307 && p.wet && !p.honey_wet && !p.shimmer_wet {
         p.kill_now();
         return;
     }
-    // `:27298-27309` — the alpha fade-in: `alpha>0` → `alpha-=50`, else
+    // `:27628-27639` — the alpha fade-in: `alpha>0` → `alpha-=50`, else
     // `extraUpdates=0`; clamp 0.
     if p.alpha > 0 {
         p.alpha -= 50;
@@ -1069,24 +1097,40 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:27334-27366` — the non-307 branch (181/566 are not 307/316): the
-    // sprite direction off the velocity sign, `rotation = velocity.X * 0.1`,
-    // the 3-tick frame flutter wrapping at 3.
-    if p.vel.x > 0.0 {
-        p.sprite_direction = 1;
-    } else if p.vel.x < 0.0 {
-        p.sprite_direction = -1;
+    // `:27640-27697` — the 307 branch vs the non-307 branch.
+    if p.kind == 307 {
+        // `:27640-27652` — `rotation = Atan2(velocity.Y, velocity.X) - 1.57f`,
+        // 6-tick frameCounter, 2-frame wrap. The three type-184 dusts
+        // (`:27653-27663`) are the module's documented dust skip.
+        p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
+        p.frame_counter += 1;
+        if p.frame_counter >= 6 {
+            p.frame += 1;
+            p.frame_counter = 0;
+        }
+        if p.frame >= 2 {
+            p.frame = 0;
+        }
+    } else {
+        // `:27667-27696` — the sprite direction off the velocity sign,
+        // `rotation = velocity.X * 0.1`, the 3-tick frame flutter wrapping
+        // at 3 (the 316's flipped sprite is the pool-side `ai_bat`).
+        if p.vel.x > 0.0 {
+            p.sprite_direction = 1;
+        } else if p.vel.x < 0.0 {
+            p.sprite_direction = -1;
+        }
+        p.rot = p.vel.x * 0.1;
+        p.frame_counter += 1;
+        if p.frame_counter >= 3 {
+            p.frame += 1;
+            p.frame_counter = 0;
+        }
+        if p.frame >= 3 {
+            p.frame = 0;
+        }
     }
-    p.rot = p.vel.x * 0.1;
-    p.frame_counter += 1;
-    if p.frame_counter >= 3 {
-        p.frame += 1;
-        p.frame_counter = 0;
-    }
-    if p.frame >= 3 {
-        p.frame = 0;
-    }
-    // `:27367-27391` — the homing scan: `ai[0]++`, pin at 30, then the
+    // `:27698-27722` — the homing scan: `ai[0]++`, pin at 30, then the
     // closest chaseable NPC within 800 Manhattan with a clear line.
     let mut tx = p.pos.x;
     let mut ty = p.pos.y;
@@ -1098,12 +1142,14 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         let cx = p.pos.x + p.w * 0.5;
         let cy = p.pos.y + p.h * 0.5;
         for n in npcs {
-            // `CanBeChasedBy(this) && (!npc.wet || npc.type==370 || this.type==307)`
-            // (`:27377`) — the bees are not 307, so a wet NPC is refused
-            // UNLESS it is Duke Fishron (370), which the bees may chase while
-            // wet (the port's `Npc.wet` carries the flag, `NpcKind::DukeFishron`
-            // the type).
-            if !chaseable(n) || (n.wet && n.kind != crate::npc::NpcKind::DukeFishron) {
+            // `CanBeChasedBy(this) && (!npc.wet || npc.type == 370 || type == 307)`
+            // (`:27708`) — the bees (181/566) refuse a wet NPC UNLESS it is
+            // Duke Fishron (370), which the bees may chase while wet; the
+            // 307 chases wet NPCs too (c1991). The port's `Npc.wet` carries
+            // the flag, `NpcKind::DukeFishron` the type.
+            if !chaseable(n)
+                || (n.wet && n.kind != crate::npc::NpcKind::DukeFishron && p.kind != 307)
+            {
                 continue;
             }
             let (nw, nh) = n.size();
@@ -1117,15 +1163,27 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
             }
         }
     }
-    // `:27392-27396` — no target: aim 100 velocity-steps ahead.
+    // `:27723-27731` — no target: aim 100 velocity-steps ahead; otherwise the
+    // 307 turns friendly (`:27728-27731`).
     if !found {
         tx = p.pos.x + p.w * 0.5 + p.vel.x * 100.0;
         ty = p.pos.y + p.h * 0.5 + p.vel.y * 100.0;
+    } else if p.kind == 307 {
+        p.friendly = true;
     }
-    // `:27401-27430` — the per-kind speed/accel: the bee 6/0.1, the giant bee
-    // 6.8/0.14 (`:27426-27430`); 189/307/316 are other kinds.
-    let (speed, accel) = if p.kind == GIANT_BEE { (6.8, 0.14) } else { (6.0, 0.1) };
-    // `:27431-27438` — the aim vector normalized to `speed`.
+    // `:27732-27761` — the per-kind speed/accel: the bee 6/0.1, the 189
+    // 9/0.2 (`:27734-27738`), the 307 13/0.35 (`:27739-27743`), the giant
+    // bee 6.8/0.14 (`:27757-27761`).
+    let (speed, accel) = if p.kind == GIANT_BEE {
+        (6.8, 0.14)
+    } else if p.kind == 307 {
+        (13.0, 0.35)
+    } else if p.kind == 189 {
+        (9.0, 0.2)
+    } else {
+        (6.0, 0.1)
+    };
+    // `:27762-27769` — the aim vector normalized to `speed`.
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
     let mut dx = tx - cx;
@@ -1134,7 +1192,7 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
     let scale = speed / len;
     dx *= scale;
     dy *= scale;
-    // `:27439-27470` — the per-axis accel steering with the crossing boost.
+    // `:27770-27801` — the per-axis accel steering with the crossing boost.
     if p.vel.x < dx {
         p.vel.x += accel;
         if p.vel.x < 0.0 && dx > 0.0 {
@@ -2264,9 +2322,13 @@ mod tests {
         assert_eq!(rng2.doubles, 0);
     }
 
-    /// The card's tile-stuck → return transition (`:40776-40786`): no solid
-    /// tile in the ±7 scan → ai[0]=2, velocity zero, the inline Damage()
-    /// request; the return state flies at the owner at 16 (`:40866`).
+    /// The card's tile-stuck → return transition (`:40776-40786`,
+    /// `:41450-41462`): no solid tile in the ±7 scan → ai[0]=2, velocity
+    /// zero, and the inline Damage() request — the C# `ResetLocalNPCHitImmunity();
+    /// Damage();` reads the hitbox at the STUCK position BEFORE the
+    /// `ai[0] == 2f` return block (`:41527-41567`) and `UpdatePosition`
+    /// (`:20466`) integrate the return step (c1990). The return state flies
+    /// at the owner at 16 (`:40866`) on the next sub-step.
     #[test]
     fn w4_d12_f1_card_returns_to_owner() {
         let w = empty_world();
@@ -2283,12 +2345,23 @@ mod tests {
             hitbox: tr_core::whip::Rect::new(498, 379, 20, 42),
         };
         let dmg = target_sticker_step(&mut p, &w, &[], &mut rng, Some(owner));
-        assert!(dmg, "the transition arms the inline Damage() (:40784)");
+        assert!(dmg, "the transition arms the inline Damage() (:41460)");
         assert_eq!(p.ai[0], 2.0, "the return state");
-        // The return block ran the same call: velocity aims at the owner.
+        // c1990: the stuck slot survives for the caller's recall walk.
+        assert_eq!(p.vel, Vec2::ZERO, "velocity = Vector2.Zero (:41454)");
+        assert_eq!(p.pos, Vec2::new(500.0, 500.0), "still at the stuck position");
+        assert_eq!(p.local_ai[1], 0.0, "the return latch waits for the next sub-step");
+        assert_eq!(rng.floats, 24, "only the stick-entry ring this tick");
+        assert_eq!(rng.ints, 72, "stick ring 12×6 NewDust internals (:41370)");
+        assert_eq!(rng.doubles, 0);
+        // Next sub-step: the ai[0] == 2 block aims at the owner and runs the
+        // latch fan, then UpdatePosition integrates the 16-speed step.
+        let dmg2 = target_sticker_step(&mut p, &w, &[], &mut rng, Some(owner));
+        assert!(!dmg2, "no second inline Damage()");
         assert!((p.vel.length() - 16.0).abs() < 1e-4, "the 16-speed return");
         assert!(p.vel.y < 0.0, "the owner is above");
         assert_eq!(p.local_ai[1], 1.0, "the return latch fired");
+        assert_eq!(p.pos, Vec2::new(500.0, 484.0), "the return step integrates (:20466)");
         assert_eq!(rng.floats, 24 + 24, "the stick ring + the 6×4 latch fan");
         assert_eq!(
             rng.ints,
@@ -2706,5 +2779,184 @@ mod tests {
         assert_eq!(live2.len(), 2, "NewDustPerfect + the first CloneDust copy");
         assert!(live2.iter().all(|d| d.dust_type == 5));
         assert_eq!(live2[0].scale, 1.1, "dust4.scale = 1.1f (:41494)");
+    }
+
+    /// c1987 — `GetCollisionParams`' shared 10×10 arm
+    /// (`Projectile.cs:19977-19981`): the flying target stickers 598/599/
+    /// 636/971/975 collide with a 10×10 box at `Center - (10,10)*0.5`
+    /// (`:17602-17603`), NOT the full 16×16 row box; the 614 keeps its full
+    /// 16×16 box (not in the list). Tile (31,30) spans px 496..512 × 480..496.
+    #[test]
+    fn c1987_flying_stickers_use_the_10x10_collision_box() {
+        let mut w = empty_world();
+        let i = w.index(31, 30);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // A 16×16 sticker at (481,480): the full box spans x 481..497 and
+        // touches tile 31, while the centred 10×10 box spans x 484..494
+        // (tile 30 only).
+        for kind in [598u16, 636, 971, 975] {
+            let mut p = proj(kind);
+            p.active = true;
+            p.pos = Vec2::new(481.0, 480.0);
+            p.vel = Vec2::ZERO;
+            kill_step(&mut p, &w);
+            assert!(p.active, "kind {kind}: the 10×10 box misses tile (31,30)");
+            // A centred hit: at (488,482) the 10×10 box spans 491..501 ×
+            // 485..495 → overlaps tile (31,30) → the default kill arm.
+            p.pos = Vec2::new(488.0, 482.0);
+            kill_step(&mut p, &w);
+            assert!(!p.active, "kind {kind}: the centred 10×10 box hits");
+        }
+        // The 614 (not in the 10×10 list) keeps the full 16×16 box and dies.
+        let mut c = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
+        c.active = true;
+        c.pos = Vec2::new(481.0, 480.0);
+        c.vel = Vec2::ZERO;
+        kill_step(&mut c, &w);
+        assert!(!c.active, "the 614 keeps the full 16×16 box");
+        // The box is CENTRED: at (494,480) the 10×10 box spans x 497..507
+        // (tile 31+), while a top-left 10×10 box would touch tile (30,30).
+        let mut w2 = empty_world();
+        let j = w2.index(30, 30);
+        w2.tiles[j] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w2.tiles[j].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut k = proj(BONE_JAVELIN);
+        k.active = true;
+        k.pos = Vec2::new(494.0, 480.0);
+        k.vel = Vec2::ZERO;
+        kill_step(&mut k, &w2);
+        assert!(k.active, "the centred 10×10 box does not reach tile (30,30)");
+    }
+
+    /// c1988 — `GetCollisionParams` (`Projectile.cs:19967-19971`): the Ale
+    /// (669, 14×14) collides with a 10×10 box at `Center - (10,10)*0.5`
+    /// (`:17602-17603`) = `pos + (2,2)`; the 399 keeps its full row box
+    /// (`:19889-19891`). The HandleMovement-68 arm (`:19800-19806`) primes
+    /// the bottle on the blocked step.
+    #[test]
+    fn c1988_ale_collides_with_the_10x10_box() {
+        let mut w = empty_world();
+        let i = w.index(31, 30);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let (mut dust, dctx) = scratch_dust(&w);
+        let mut rng = census();
+        // ALE at (483,480): the full 14×14 box spans x 483..497 → touches
+        // tile (31,30), while the centred 10×10 box spans x 485..495 (tile 30
+        // only) → unblocked, timeLeft untouched.
+        let mut a = proj(ALE);
+        a.pos = Vec2::new(483.0, 480.0);
+        a.vel = Vec2::ZERO;
+        molotov_step(&mut a, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(a.time_left, 3600, "the 10×10 box misses tile (31,30)");
+        assert_eq!(a.alpha, 255, "no prime");
+        // ALE at (495,480): the centred 10×10 box spans 497..507 → blocked.
+        let mut b = proj(ALE);
+        b.pos = Vec2::new(495.0, 480.0);
+        b.vel = Vec2::new(4.0, 0.0);
+        molotov_step(&mut b, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(b.time_left, 3, "the blocked step primes the Ale (:19804)");
+        assert_eq!(b.vel, Vec2::ZERO, "velocity *= 0 (:19802)");
+        assert_eq!(b.alpha, 255);
+        // The 399 (14×14 row) at (483,480): full box spans 483..497 → blocked.
+        let mut m = proj(MOLOTOV_COCKTAIL);
+        m.pos = Vec2::new(483.0, 480.0);
+        m.vel = Vec2::new(4.0, 0.0);
+        m.alpha = 100; // avoid the dust window draws
+        molotov_step(&mut m, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(m.time_left, 3, "the 399 keeps the full row box");
+        // The box is CENTRED: ALE at (494,480) has its 10×10 box at x
+        // 496..506, which misses a tile (30,30) (spans 480..496).
+        let mut w2 = empty_world();
+        let j = w2.index(30, 30);
+        w2.tiles[j] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w2.tiles[j].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut c = proj(ALE);
+        c.pos = Vec2::new(494.0, 480.0);
+        c.vel = Vec2::ZERO;
+        molotov_step(&mut c, &w2, &mut rng, &mut dust, &dctx);
+        assert_eq!(c.time_left, 3600, "the centred box does not reach tile (30,30)");
+    }
+
+    /// c1991 — the aiStyle-36 307 branch (`Projectile.cs:27640-27652`):
+    /// `rotation = Atan2(velocity.Y, velocity.X) - 1.57f`, the 6-tick
+    /// frameCounter and the 2-frame wrap, no sprite-direction flip; the 189
+    /// and 307 speed/accel pairs (`:27732-27761`: 189 = 9/0.2, 307 = 13/0.35)
+    /// and the 307 `friendly = true` on a found target (`:27728-27731`) with
+    /// the wet-NPC clause `|| type == 307` (`:27708`).
+    #[test]
+    fn c1991_bee_step_307_and_189_arms() {
+        let w = empty_world();
+        // 307 rotation: vel (0,10) → atan2(10,0) - 1.57.
+        let mut p = proj(307);
+        p.pos = Vec2::new(500.0, 500.0);
+        p.vel = Vec2::new(0.0, 10.0);
+        p.sprite_direction = 1;
+        p.frame_counter = 5;
+        p.frame = 1;
+        p.ai[0] = 1.0; // below the scan pin: no target yet
+        bee_step(&mut p, &w, &[]);
+        assert!(
+            (p.rot - (std::f32::consts::FRAC_PI_2 - 1.57)).abs() < 1e-5,
+            "307 rotation = atan2(vy,vx) - 1.57 (:27642)"
+        );
+        assert_eq!(p.frame_counter, 0, "frameCounter 6 → 0 (:27644-27648)");
+        assert_eq!(p.frame, 0, "frame 2 wraps to 0 (:27649-27652)");
+        assert_eq!(p.sprite_direction, 1, "307 skips the sprite flip");
+        // No NPC: the aim is 100 velocity-steps ahead → desired vy = 13;
+        // vel (0,10) < 13 → += 0.35.
+        assert!(
+            (p.vel.y - 10.35).abs() < 1e-5,
+            "307 speed 13 / accel 0.35 (:27739-27743)"
+        );
+        // 307 with +X velocity keeps its sprite direction (no flip arm).
+        let mut sf = proj(307);
+        sf.pos = Vec2::new(500.0, 500.0);
+        sf.vel = Vec2::new(5.0, 0.0);
+        sf.sprite_direction = -1;
+        sf.ai[0] = 1.0;
+        bee_step(&mut sf, &w, &[]);
+        assert_eq!(sf.sprite_direction, -1, "307 does not run the sprite flip (:27667)");
+        assert!(
+            (sf.rot - (-1.57)).abs() < 1e-5,
+            "307 rotation is atan2-based, not velocity.X * 0.1"
+        );
+        // 189: desired 9 along +X; vel.x 10 > 9 → -= 0.2.
+        let mut q = proj(189);
+        q.pos = Vec2::new(500.0, 500.0);
+        q.vel = Vec2::new(10.0, 0.0);
+        q.ai[0] = 1.0;
+        bee_step(&mut q, &w, &[]);
+        assert!(
+            (q.vel.x - 9.8).abs() < 1e-5,
+            "189 speed 9 / accel 0.2 (:27734-27738)"
+        );
+        assert!((q.rot - 1.0).abs() < 1e-5, "189 keeps rotation = velocity.X * 0.1");
+        // 307 chases a WET NPC (behind, −X) and turns friendly; the 181
+        // refuses the wet NPC and keeps aiming ahead (+X).
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 300.0, 500.0, 0, 0.0);
+        n.hp = 100;
+        n.max_hp = 100;
+        n.wet = true;
+        let mut s = proj(307);
+        s.pos = Vec2::new(500.0, 500.0);
+        s.vel = Vec2::ZERO;
+        s.ai[0] = 30.0;
+        s.friendly = false;
+        bee_step(&mut s, &w, std::slice::from_ref(&n));
+        assert!(s.friendly, "the 307 turns friendly on a found target (:27730)");
+        assert!(s.vel.x < 0.0, "the 307 chases the wet NPC (:27708)");
+        let mut b = proj(BEE);
+        b.pos = Vec2::new(500.0, 500.0);
+        b.vel = Vec2::new(10.0, 0.0);
+        b.ai[0] = 30.0;
+        b.friendly = false;
+        bee_step(&mut b, &w, std::slice::from_ref(&n));
+        assert!(!b.friendly, "the 181 does not turn friendly");
+        assert!(
+            (b.vel.x - 9.9).abs() < 1e-5,
+            "the 181 refuses the wet NPC and steers to the ahead aim (:27708)"
+        );
     }
 }
