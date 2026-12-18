@@ -423,9 +423,15 @@ fn fishron_charge_trail(
         );
         let vector10 = Vec2::new(ex * c - ey * sn + cx, ex * sn + ey * c + cy);
         // `vector11` — the ARGUMENT pair: NextDouble angle THEN Next(3,8).
+        // `Utils.ToRotationVector2` (`Utils.cs:1733-1736`) is
+        // `new Vector2((float)Math.Cos(f), (float)Math.Sin(f))` — the
+        // double-precision trig on the f32 angle, then the f32 cast.
         let a = (rng.next_double() * 3.1415927410125732) as f32 - PI / 2.0;
         let radius = rng.next_range(3, 8) as f32;
-        let vector11 = Vec2::new(a.cos() * radius, a.sin() * radius);
+        let vector11 = Vec2::new(
+            (a as f64).cos() as f32 * radius,
+            (a as f64).sin() as f32 * radius,
+        );
         let idx = dust.new_dust(
             rng,
             ctx,
@@ -1819,7 +1825,12 @@ mod tests {
             let v10 = Vec2::new(ex * cc - ey * sn + cx, ex * sn + ey * cc + cy);
             let a = (mirror.next_double() * 3.1415927410125732) as f32 - PI / 2.0;
             let radius = mirror.next_range(3, 8) as f32;
-            let v11 = Vec2::new(a.cos() * radius, a.sin() * radius);
+            // `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): double
+            // `Math.Cos`/`Math.Sin`, cast to f32.
+            let v11 = Vec2::new(
+                (a as f64).cos() as f32 * radius,
+                (a as f64).sin() as f32 * radius,
+            );
             let idx = mpool.new_dust(
                 &mut mirror, &c, &w, v10 + v11, 0, 0, 172,
                 v11.x * 2.0, v11.y * 2.0, 100, Color::default(), 1.4,
