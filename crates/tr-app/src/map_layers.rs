@@ -92,6 +92,85 @@ impl MapOverlayContext<'_> {
         rect_contains_int(self.mouse.x as i32, self.mouse.y as i32, hx, hy, hw, hh)
     }
 
+    /// `Draw` over `Main.ItemMapIconRenderer`'s
+    /// `OutlinedDrawRenderTargetContent` (`BossBagMapLayer.cs:16-17`,
+    /// `OutlinedDrawRenderTargetContent.cs:16-23`,
+    /// `AnOutlinedDrawRenderTargetContent.cs:22-66`): the render target is
+    /// `(W+8) x (H+8)` with the `W x H` item at `(4, 4)` (so it stays centred
+    /// on the anchor), the 8 black Manhattan-4 copies then the 4 radius-2
+    /// border copies surround the body (`:38-60`), and the hover rect is the
+    /// full padded target (`MapOverlayDrawContext.cs:48-49`).
+    ///
+    /// The black copies are exact: `ColorOnly` with `Color.Black` is rgb 0
+    /// with the texture alpha, the same product as the `[0, 0, 0, opacity]`
+    /// tint. The radius-2 `_borderColor = Color.White` copies need the
+    /// `ColorOnly` pass (`:25/:37/:57`); without a silhouette path in
+    /// `tr-render` they keep the icon's own rgb (PORT DEVIATION), so the
+    /// white ring reads as a coloured fringe.
+    pub fn draw_outlined_icon(
+        &mut self,
+        uv: [f32; 4],
+        icon_size: [f32; 2],
+        position: [f32; 2],
+    ) -> bool {
+        if self.opacity == 0.0 {
+            return false; // `MapOverlayDrawContext.cs:36-39`
+        }
+        let pos = [
+            (position[0] - self.map_position[0]) * self.map_scale + self.map_offset[0],
+            (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
+        ];
+        if let Some(c) = self.clip {
+            if !rect_contains_int(
+                pos[0] as i32,
+                pos[1] as i32,
+                c[0] as i32,
+                c[1] as i32,
+                c[2] as i32 - c[0] as i32,
+                c[3] as i32 - c[1] as i32,
+            ) {
+                return false; // `MapOverlayDrawContext.cs:41-44`
+            }
+        }
+        let (target, _) = outlined_icon_layout(icon_size);
+        let scale = self.draw_scale;
+        // The target is centred on `pos`; the 4-px pad puts the `W x H`
+        // content at the same centre (`OutlinedDrawRenderTargetContent.cs:23`).
+        let content_tl = [
+            pos[0] - icon_size[0] * 0.5 * scale,
+            pos[1] - icon_size[1] * 0.5 * scale,
+        ];
+        let content_sz = [icon_size[0] * scale, icon_size[1] * scale];
+        let a = self.opacity;
+        // `:38-49`: the black ring — `num2 = 4`, step `num = 2`.
+        for [dx, dy] in OUTLINE_BLACK_OFFSETS {
+            self.r.push_ui_sprite(
+                [content_tl[0] + dx * scale, content_tl[1] + dy * scale],
+                content_sz,
+                uv,
+                [0.0, 0.0, 0.0, a],
+            );
+        }
+        // `:50-60`: the border ring — `num2 = 2`, `_borderColor = White`.
+        for [dx, dy] in OUTLINE_BORDER_OFFSETS {
+            self.r.push_ui_sprite(
+                [content_tl[0] + dx * scale, content_tl[1] + dy * scale],
+                content_sz,
+                uv,
+                [1.0, 1.0, 1.0, a],
+            );
+        }
+        // `:62`: the body.
+        self.r.push_ui_sprite(content_tl, content_sz, uv, [a, a, a, a]);
+        // `:48-49`: the hover rect is the full padded target — `(int)` of the
+        // aligned top-left and the draw-scale size, half-open (`rect_contains_int`).
+        let hx = (pos[0] - target[0] * 0.5 * scale) as i32;
+        let hy = (pos[1] - target[1] * 0.5 * scale) as i32;
+        let hw = (target[0] * scale) as i32;
+        let hh = (target[1] * scale) as i32;
+        rect_contains_int(self.mouse.x as i32, self.mouse.y as i32, hx, hy, hw, hh)
+    }
+
     /// `GetUnclampedDrawRegion`'s centre (`MapOverlayDrawContext.cs:60-70`) —
     /// the pylon line's endpoints. The rect ctor TRUNCATES the top-left AND
     /// the size to int (`:64` `new Rectangle((int)vector2.X, …)`), so the
@@ -473,6 +552,82 @@ fn is_boss_bag(kind: u16) -> bool {
     BOSS_BAGS.contains(&kind)
 }
 
+/// `OutlinedDrawRenderTargetContent.SetTexture` (`OutlinedDrawRenderTargetContent.cs:16-17`)
+/// + `DrawTheContent` (`:23`): the render target is the item texture padded by
+/// 4 px on every side (`(W+8, H+8)`), the `W x H` content blitted at `(4, 4)`.
+/// Returns `(target_size, content_top_left_in_target)`.
+pub(crate) fn outlined_icon_layout(icon: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    ([icon[0] + 8.0, icon[1] + 8.0], [4.0, 4.0])
+}
+
+/// `AnOutlinedDrawRenderTargetContent.HandleUseRequest` (`:38-49`): `num = 2`,
+/// `num2 = 4`; `i, j in -4..=4` step 2 with `|i| + |j| == 4` — the 8 black
+/// silhouette copies, in the C# loop order.
+const OUTLINE_BLACK_OFFSETS: [[f32; 2]; 8] = [
+    [-4.0, 0.0],
+    [-2.0, -2.0],
+    [-2.0, 2.0],
+    [0.0, -4.0],
+    [0.0, 4.0],
+    [2.0, -2.0],
+    [2.0, 2.0],
+    [4.0, 0.0],
+];
+
+/// `AnOutlinedDrawRenderTargetContent.HandleUseRequest` (`:50-60`): `num2 = 2`;
+/// `k, l in -2..=2` step 2 with `|k| + |l| == 2` — the 4 border copies, in
+/// the C# loop order.
+const OUTLINE_BORDER_OFFSETS: [[f32; 2]; 4] = [
+    [-2.0, 0.0],
+    [0.0, -2.0],
+    [0.0, 2.0],
+    [2.0, 0.0],
+];
+
+/// `ExtraSpawnPointManager.TryGetExtraSpawnPointForTeam`
+/// (`ExtraSpawnPointManager.cs:18-38`): the seed gate, then the team bounds
+/// check against the `extraSpawnPoints` ledger (`:25-27`), then
+/// `extraSpawnPoints[team]` (`:31`). Returns the point as map-space
+/// `(x, y)` — `Point.ToVector2()` (`TeamBasedSpawnMapLayer.cs:17`).
+pub(crate) fn extra_spawn_point_for_team(
+    team_based_spawns: bool,
+    team: i32,
+    extra_spawn_points: &[(i16, i16)],
+) -> Option<[f32; 2]> {
+    if !team_based_spawns {
+        return None; // `:21-24`
+    }
+    let idx = usize::try_from(team).ok()?; // `:25`: `team < 0` rejects
+    let &(x, y) = extra_spawn_points.get(idx)?; // `:25`: `team >= Length` rejects
+    Some([x as f32, y as f32])
+}
+
+/// `SpriteFrame(6, 1, (byte)team, 0)` (`TeamBasedSpawnMapLayer.cs:17`,
+/// `SpriteFrame.cs:72-77`) for `TextureAssets.Extra[282]`: cell width is
+/// `W/6 - PaddingX(2)` (integer `W/6` first), height the full sheet
+/// (`RowCount 1` drops `PaddingY`), column step the raw `W/6`.
+fn team_spawn_frame(
+    tex_w: u32,
+    tex_h: u32,
+    base_uv: [f32; 4],
+    team: u8,
+) -> ([f32; 4], [f32; 2]) {
+    let num = (tex_w / 6) as f32;
+    let fw = num - 2.0;
+    let fh = tex_h as f32;
+    let du = (base_uv[2] - base_uv[0]) / tex_w as f32;
+    let col = team as f32;
+    (
+        [
+            base_uv[0] + col * num * du,
+            base_uv[1],
+            base_uv[0] + (col * num + fw) * du,
+            base_uv[3],
+        ],
+        [fw, fh],
+    )
+}
+
 /// The layer inputs — the C# reads the `Main.*` globals; the port threads
 /// them through one struct.
 pub(crate) struct MapIconInputs<'a> {
@@ -580,7 +735,9 @@ pub(crate) fn map_layers_draw(
     }
 
     // `BossBagMapLayer` (`BossBagMapLayer.cs:10-24`): every active boss-bag
-    // drop draws its item icon centred on the drop's tile.
+    // drop draws its item icon centred on the drop's tile, through
+    // `Main.ItemMapIconRenderer` (`:16` — the `(W+8) x (H+8)` outlined target
+    // of `OutlinedDrawRenderTargetContent.cs:16-23`).
     for drop in inputs.item_drops {
         if !is_boss_bag(drop.kind) {
             continue;
@@ -597,7 +754,7 @@ pub(crate) fn map_layers_draw(
                 ((drop.pos.x + 8.0) / 16.0).floor() + 0.5,
                 ((drop.pos.y + 8.0) / 16.0).floor() + 0.5,
             ];
-            if ctx.draw(uv, size, pos, ALIGN_CENTER) {
+            if ctx.draw_outlined_icon(uv, size, pos) {
                 text = Some(crate::lang::item_name(drop.kind));
             }
         }
@@ -633,13 +790,26 @@ pub(crate) fn map_layers_draw(
         }
     }
 
-    // `TeamBasedSpawnMapLayer` (`TeamBasedSpawnMapLayer.cs:11-21`): the seed
-    // gate first. `Main.teamBasedSpawnsSeed` is unported (M5-SEED-2's deferred
-    // list) and so is `ExtraSpawnPointManager`, so the gate stays the C#'s and
-    // nothing draws until that seed lands.
-    if inputs.team_based_spawns {
-        if let Some(tex) = lookups.extra_282 {
-            let _ = lookups.hud_uv(Some(&tex));
+    // `TeamBasedSpawnMapLayer` (`TeamBasedSpawnMapLayer.cs:10-21`): with the
+    // seed on, the local player's team looks up
+    // `ExtraSpawnPointManager.TryGetExtraSpawnPointForTeam`
+    // (`ExtraSpawnPointManager.cs:18-38`) in the world's `extraSpawnPoints`
+    // ledger (`World.extra_spawn_points`), and `Extra_282` draws frame
+    // `(6, 1, (byte)team, 0)` bottom-aligned at that point (`:17`).
+    if let Some(team) = inputs.player.map(|p| p.team) {
+        if let Some(point) = extra_spawn_point_for_team(
+            inputs.team_based_spawns,
+            team,
+            &inputs.world.extra_spawn_points,
+        ) {
+            if let Some(tex) = lookups.extra_282 {
+                if let Some(base_uv) = lookups.hud_uv(Some(&tex)) {
+                    let (uv, size) = team_spawn_frame(tex.width, tex.height, base_uv, team as u8);
+                    if ctx.draw(uv, size, point, ALIGN_BOTTOM) {
+                        text = Some(crate::lang::text("UI.TeamSpawnPoint"));
+                    }
+                }
+            }
         }
     }
 
@@ -1107,6 +1277,64 @@ mod tests {
         // Column 6 (the snow pylon) starts at 180 px, spans 180..208.
         assert_eq!(6.0 * step, 180.0);
         assert_eq!(6.0 * step + cell_w, 208.0);
+    }
+
+    /// c0734 — `OutlinedDrawRenderTargetContent.cs:16-23` +
+    /// `AnOutlinedDrawRenderTargetContent.cs:38-62`: the boss-bag icon draws
+    /// through a `(W+8) x (H+8)` target with the content at `(4, 4)`, 8 black
+    /// Manhattan-4 copies and 4 radius-2 border copies (hover box = target).
+    #[test]
+    fn c0734_boss_bag_icon_uses_the_8px_outlined_target() {
+        let (target, content) = outlined_icon_layout([20.0, 18.0]);
+        assert_eq!(target, [28.0, 26.0], "W+8 x H+8");
+        assert_eq!(content, [4.0, 4.0], "DrawTheContent at (4, 4)");
+        assert_eq!(OUTLINE_BLACK_OFFSETS.len(), 8, "8 black copies");
+        assert_eq!(OUTLINE_BORDER_OFFSETS.len(), 4, "4 border copies");
+        for [dx, dy] in OUTLINE_BLACK_OFFSETS {
+            assert_eq!(dx.abs() + dy.abs(), 4.0, "Manhattan radius 4");
+        }
+        for [dx, dy] in OUTLINE_BORDER_OFFSETS {
+            assert_eq!(dx.abs() + dy.abs(), 2.0, "Manhattan radius 2");
+        }
+    }
+
+    /// c0735 — `TeamBasedSpawnMapLayer.cs:10-21` +
+    /// `ExtraSpawnPointManager.TryGetExtraSpawnPointForTeam`
+    /// (`ExtraSpawnPointManager.cs:18-38`): the local player's team looks up
+    /// `extraSpawnPoints[team]`, and `Extra_282` draws frame
+    /// `(6, 1, (byte)team, 0)` (`SpriteFrame.cs:72-77`): cell `W/6 - 2` wide,
+    /// full height, column step `W/6`.
+    #[test]
+    fn c0735_team_spawn_layer_reads_the_team_point_and_frame() {
+        let ledger = [(10i16, 20i16), (30, 40), (50, 60)];
+        assert_eq!(
+            extra_spawn_point_for_team(false, 1, &ledger),
+            None,
+            "seed gate off"
+        );
+        assert_eq!(
+            extra_spawn_point_for_team(true, -1, &ledger),
+            None,
+            "team < 0"
+        );
+        assert_eq!(
+            extra_spawn_point_for_team(true, 3, &ledger),
+            None,
+            "team >= extraSpawnPoints.Length"
+        );
+        assert_eq!(
+            extra_spawn_point_for_team(true, 2, &ledger),
+            Some([50.0, 60.0]),
+            "extraSpawnPoints[team]"
+        );
+        // 600x20 sheet, 6 columns -> num = 100, cell 98 x 20, step 100.
+        let (uv0, size0) = team_spawn_frame(600, 20, [0.0, 0.0, 1.0, 1.0], 0);
+        assert_eq!(size0, [98.0, 20.0]);
+        assert!(uv0[0].abs() < 1e-6);
+        assert!((uv0[2] - 98.0 / 600.0).abs() < 1e-6);
+        let (uv5, _) = team_spawn_frame(600, 20, [0.0, 0.0, 1.0, 1.0], 5);
+        assert!((uv5[0] - 500.0 / 600.0).abs() < 1e-6, "col 5 starts at 500");
+        assert!((uv5[2] - 598.0 / 600.0).abs() < 1e-6, "598 = 500 + 98");
     }
 }
 
