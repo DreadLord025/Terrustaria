@@ -3,7 +3,7 @@
 //! fills the remaining 643 registrations.
 
 use std::sync::OnceLock;
-use tr_core::loot::{gel, normalvs_expert, CommonDrop, ItemDropDatabase};
+use tr_core::loot::ItemDropDatabase;
 
 /// The slime colour family's vanilla net ids (`Lang.cs:520-533`,
 /// `NPC.SetDefaultsFromNetId`).
@@ -17,65 +17,6 @@ pub const BLACK_SLIME: i32 = -6;
 pub const PURPLE_SLIME: i32 = -7;
 pub const RED_SLIME: i32 = -8;
 pub const YELLOW_SLIME: i32 = -9;
-
-/// The slime slice of `ItemDropDatabase.Populate`
-/// (`ItemDropDatabase.cs:1072-1084`), with the `RegisterToNPC` family
-/// expansion (`:61-72`) written out by hand:
-/// - `npcNetIds6` (`:1074-1078`) plus every negative net id whose
-///   `NPCID.FromNetId` equals one of those types (the type-1 slimes
-///   -3..-10 and the type-187 Slimed Zombie variants -32/-33), minus
-///   `npcNetIds8` (`:1080`): `Gel(1, 1, 2)` and the 1/10000 Bladed Glove
-///   `NormalvsExpert(1309, 10000, 7000)`.
-/// - `npcNetIds7` (`:1079`, black/purple/red/yellow slimes plus Shimmer
-///   Slime 676): the tougher `Gel(1, 2, 5)` and the same 1/10000 Bladed
-///   Glove.
-/// - pinky (-4): 25-50 Pink Gel (3111) plus `NormalvsExpert(1309, 100, 70)`,
-///   and no plain gel (its -4 is in `npcNetIds8`).
-///
-/// Not the live table: [`database`] is the generated `Populate()` port the
-/// executor resolves against; this hand-checked slice has no caller.
-pub fn slime_database() -> &'static ItemDropDatabase {
-    static DB: OnceLock<ItemDropDatabase> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = ItemDropDatabase::new();
-        // `npcNetIds6` (`:1074-1078`) + the type-1 family (1 -> -3..-10) and
-        // the type-187 family (187 -> -32/-33), minus `npcNetIds8`.
-        let standard = [
-            BLUE_SLIME,
-            16,
-            138,
-            141,
-            147,
-            184,
-            187,
-            433,
-            204,
-            302,
-            333,
-            334,
-            335,
-            336,
-            535,
-            658,
-            659,
-            660,
-            GREEN_SLIME,
-            BABY_SLIME,
-            JUNGLE_SLIME,
-            -32,
-            -33,
-        ];
-        // `npcNetIds7` (`:1079`).
-        let tough = [BLACK_SLIME, PURPLE_SLIME, RED_SLIME, YELLOW_SLIME, 676];
-        db.register_to_multiple(&standard, &|| gel(1, 1, 2));
-        db.register_to_multiple(&tough, &|| gel(1, 2, 5));
-        db.register_to_npc(PINKY, CommonDrop::new(3111, 1, 25, 50));
-        db.register_to_npc(PINKY, normalvs_expert(1309, 100, 70));
-        db.register_to_multiple(&standard, &|| normalvs_expert(1309, 10000, 7000));
-        db.register_to_multiple(&tough, &|| normalvs_expert(1309, 10000, 7000));
-        db
-    })
-}
 
 /// The full registration table - `ItemDropDatabase.Populate()` ported by
 /// `tools/gen_loot.py` into [`crate::loot_db_gen`] (1577 net-id registrations
@@ -91,9 +32,23 @@ pub fn database() -> &'static ItemDropDatabase {
 }
 
 /// The bestiary's drop rows for one NPC — `BestiaryDatabase.ExtractDropsForNPC`
-/// (`BestiaryDatabase.cs:70-88`): the NPC's rules report their rows with a
-/// fresh feed (the rate 1.0). The C# keeps them on the bestiary entry; the
-/// port derives them on demand from the same database the executor runs.
+/// (`BestiaryDatabase.cs:70-88`): `GetRulesForNPCID(npcId, includeGlobalDrops:
+/// false)` (`:77`) reports the per-NPC rules with a fresh feed (the rate 1.0).
+/// The globals the executor applies are deliberately excluded here (`loot.rs`
+/// `try_dropping` adds them for the drop attempt, matching
+/// `GetRulesForNPCID`'s `includeGlobalDrops: true` default at
+/// `ItemDropDatabase.cs:41-53`). The C# keeps the rows on the bestiary entry;
+/// the port derives them on demand from the same database the executor runs.
+///
+/// Documented deviation (c0706): the C# `DropRateInfo` also carries
+/// `List<IItemDropRuleCondition> conditions` (`DropRateInfo.cs:5-28`), filled
+/// by each rule's `ReportDroprates` (e.g. `ItemDropWithConditionRule.cs:20-28`,
+/// `LeadingConditionRule.cs:22-26`) and rendered into the bestiary line notes.
+/// The port's `DropRateInfo` (`tr-core/src/loot.rs:322-328`) carries only the
+/// item/stack/rate fields, and `report_droprates` passes no condition objects
+/// (the empty-notes seam in `ui/bestiary.rs`, `bestiary_notes(&[])`). Full
+/// parity needs the condition field on `DropRateInfo` plus every rule's
+/// `report_droprates` in `tr-core/src/loot.rs` (outside this job's files).
 pub fn drop_rows(net_id: i32) -> Vec<tr_core::loot::DropRateInfo> {
     database().report_droprates(net_id)
 }
@@ -123,6 +78,13 @@ mod s1_e_15_tests {
         );
         // The bladed glove (1309) at the normal/expert split.
         assert!(rows.iter().any(|r| r.item_id == 1309), "{rows:?}");
+        // `BestiaryDatabase.ExtractDropsForNPC` asks for
+        // `includeGlobalDrops: false` (`BestiaryDatabase.cs:77`), so the
+        // global Halloween chain (1825/1827) must not leak into the rows.
+        assert!(
+            !rows.iter().any(|r| r.item_id == 1825 || r.item_id == 1827),
+            "no global drop rows: {rows:?}"
+        );
     }
 
     #[test]

@@ -195,8 +195,13 @@ pub(crate) fn permanent_upgrade_item_check(
     if app.mine_down && !app.inventory_open && press_edge {
         // ItemCheck_StartActualUse → ApplyItemAnimation + the item's
         // UseSound (`:51680-51698`, the shared start_swing_extras seam).
+        // `Player.cs:43194` arms `itemAnimation = itemAnimationMax`, then the
+        // SAME ItemCheck's `itemAnimation--` (`:43224`) leaves `max - 1` on
+        // the press tick; the port's head decay already ran earlier this tick
+        // (`start_use_timers`, `editing.rs:594-601`), so fold that tick here
+        // or the swing outlasts the C# cadence by one tick.
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         // `ApplyItemAnimation`'s tail (`:4496`): reuseDelay = the PREFIXED
@@ -309,6 +314,30 @@ mod tests {
         assert_eq!(p.life_max_base, 500, "no grant at the 500 cap");
         assert_eq!(p.max_hp, 500);
         assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed");
+    }
+
+    /// `Player.cs:43194` + `:43224` — `ItemCheck_StartActualUse` arms
+    /// `itemAnimation = 30`, then the SAME ItemCheck's `itemAnimation--`
+    /// leaves 29 on the press tick (the `start_use_timers` fold,
+    /// `editing.rs:594-601`). The swing must not outlast the C#'s 30-tick
+    /// cadence (`:45764`'s `itemAnimation > 0` gate).
+    #[test]
+    fn w4_g88_the_press_tick_consumes_one_swing_tick() {
+        let mut app = rig(3, 400);
+        press(&mut app);
+        assert!(life_fruit_item_check(&mut app, true));
+        assert_eq!(
+            ticks_of(app.swing),
+            29,
+            "30 - same-tick itemAnimation-- (:43224)"
+        );
+        app.mine_down = false;
+        for _ in 0..28 {
+            tick(&mut app);
+        }
+        assert_eq!(ticks_of(app.swing), 1, "one animation tick left");
+        tick(&mut app);
+        assert_eq!(ticks_of(app.swing), 0, "the 30th decrement expired the swing");
     }
 
     /// The full 400 → 500 ladder: twenty fruits, one per press edge (the
