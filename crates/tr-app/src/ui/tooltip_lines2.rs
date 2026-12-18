@@ -38,9 +38,13 @@ pub struct TooltipWorld {
     /// `NPC.downedPlantBoss` — the cursed-by-Plantera swap (`:20961`).
     pub downed_plant_boss: bool,
     /// `Player.downedDD2EventAnyDifficulty` — the crystal-gear warning
-    /// (`:21000`). Derived from `DD2Event.DownedInvasionAnyDifficulty`
-    /// (`DD2Event.cs:89-99`, T1 ‖ T2 ‖ T3 — `world.downed_dd2_any()`),
-    /// the getter `Player.cs:24450-24453` latches into the .plr flag.
+    /// (`Main.cs:21405`). `Player.cs:24629-24632` latches the .plr flag from
+    /// `DD2Event.DownedInvasionAnyDifficulty` (`if (...)
+    /// downedDD2EventAnyDifficulty = true;`), saved at `Player.cs:55510` /
+    /// read at `:55989` (`player_file.rs:228 downed_dd2_any_difficulty`).
+    /// `Main.cs:21405` reads the PLAYER flag, not the world getter.
+    /// F379/c2603 BLOCKED: the fill site (`app/frame/draw.rs:6347`) still
+    /// passes `world.downed_dd2_any()` and `Player` has no latched field yet.
     pub downed_dd2_any: bool,
     /// `Main.tenthAnniversaryWorld` (`:20973`).
     pub tenth_anniversary: bool,
@@ -701,19 +705,29 @@ pub fn social_row(flags: HoverFlags<'_>, d: &ItemDef) -> Option<String> {
     (flags.social && !d.vanity && !d.has_vanity_effects).then(|| crate::lang::tip(61))
 }
 
-/// The favourite rows (`Main.cs:20655-20663`): tip[56] + tip[57], and the
+/// The favourite rows (`Main.cs:21054-21066`): tip[56] + tip[57], and the
 /// bank-blocked notice when the open container is the item's own bank
-/// (`ChestUI.IsBlockedFromTransferIntoChest`, `ChestUI.cs:1291-1302` — the
-/// Money Trough 3213 in bank −2, the Void Lens 4131 / Closed Void Bag 5325
-/// in bank4 −5).
+/// (`ChestUI.IsBlockedFromTransferIntoChest`, `ChestUI.cs:1283-1294` — the
+/// ONE gate lives in [`super::tooltip_sets::blocked_from_transfer_into_chest`]:
+/// Money Trough 3213 in bank index 0 / piggy `chest == -2`, Void Bag 4131 or
+/// Closed Void Bag 5325 in bank4 index 3 / void vault `chest == -5`).
 pub fn favorite_rows(kind: u16, favorited: bool, open_chest: i32) -> Vec<String> {
     if !favorited {
         return Vec::new();
     }
     let mut rows = vec![crate::lang::tip(56), crate::lang::tip(57)];
-    let blocked = (kind == 3213 && open_chest == -2)
-        || (matches!(kind, 4131 | 5325) && open_chest == -5);
-    if open_chest != -1 && blocked {
+    // `Player.GetCurrentContainer()` (`Player.cs:33812-33823`): -2 = bank
+    // (index 0), -5 = bank4 (index 3); the other chests (`>= 0` world chests,
+    // -3 bank2, -4 bank3) are neither `bank.item` nor `bank4.item`, the two
+    // arrays `ChestUI.IsBlockedFromTransferIntoChest` compares.
+    let bank = match open_chest {
+        -2 => Some(0),
+        -5 => Some(3),
+        _ => None,
+    };
+    if open_chest != -1
+        && super::tooltip_sets::blocked_from_transfer_into_chest(kind, favorited, bank)
+    {
         rows.push(crate::lang::text("UI.ItemCannotBePlacedInsideItself"));
     }
     rows
@@ -1038,6 +1052,29 @@ mod w4_f28_tests {
         // The Void Lens needs bank4 (−5), not the piggy bank.
         let rows = item_tooltip_lines(4131, def(4131), ctx.clone());
         assert!(!texts(&rows).contains(&"Placing into itself will be blocked"));
+        // c2604 — the gate is the ONE `tooltip_sets::blocked_from_transfer_into_chest`:
+        // the other bank4 item (5325) blocks in -5, the Money Trough does not,
+        // and a non-bank chest (-3 safe / 0 world chest) never blocks.
+        let bank4_ctx = TooltipContext {
+            flags: HoverFlags { favorited: true, ..Default::default() },
+            open_chest: -5,
+            ..Default::default()
+        };
+        assert!(texts(&item_tooltip_lines(4131, def(4131), bank4_ctx.clone()))
+            .contains(&"Placing into itself will be blocked"));
+        assert!(texts(&item_tooltip_lines(5325, def(5325), bank4_ctx.clone()))
+            .contains(&"Placing into itself will be blocked"));
+        assert!(!texts(&item_tooltip_lines(3213, def(3213), bank4_ctx))
+            .contains(&"Placing into itself will be blocked"));
+        let safe_ctx = TooltipContext {
+            flags: HoverFlags { favorited: true, ..Default::default() },
+            open_chest: -3,
+            ..Default::default()
+        };
+        assert!(!texts(&item_tooltip_lines(3213, def(3213), safe_ctx))
+            .contains(&"Placing into itself will be blocked"));
+        // Unfavourited never prints the block notice (the `favorited` guard).
+        assert!(favorite_rows(3213, false, -2).is_empty());
         // The social row: a plain helmet in the vanity column prints
         // tip[61]; the Depth Meter (hasVanityEffects) does not.
         let ctx = TooltipContext {

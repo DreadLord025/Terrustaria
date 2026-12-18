@@ -257,9 +257,12 @@ pub struct TooltipContext<'a> {
     /// The item's rolled prefix (`Item.prefix`) — the affix name
     /// (`Item.AffixName`, `Item.cs:1194-1201`).
     pub prefix: u16,
-    /// The displayed stack (`ItemSlot.EstimateDisplayStack`,
-    /// `ItemSlot.cs:3150-3162`; the bulk-buy / bulk-craft arms belong to the
-    /// shop's and the crafting panel's, so the plain stack is the port's).
+    /// The hovered instance's RAW stack (`Item.stack` / `ItemSlot.count`).
+    /// The name row prints `ItemSlot.EstimateDisplayStack`
+    /// (`ItemSlot.cs:3161-3174`, `Main.cs:21031-21032`) instead — derived in
+    /// [`item_tooltip_rows`]; `AddShopLines` (`Main.cs:20855,20866`)
+    /// re-derives it from this raw stack too, so the raw count stays here
+    /// and the bulk count is never multiplied twice.
     pub stack: u32,
     /// The local player.
     pub player: Option<&'a crate::player::Player>,
@@ -291,8 +294,19 @@ pub struct TooltipContext<'a> {
     /// the Psycho Knife 3106 self-hold compare (`Main.cs:20762`).
     pub held_kind: u16,
     /// `Main.LocalPlayer.chest` (`Player.cs:2876`) — the favourite rows'
-    /// bank-blocked notice (`Main.cs:20659`). −1 closed.
+    /// bank-blocked notice (`Main.cs:21058-21065`). −1 closed.
     pub open_chest: i32,
+    /// `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`) — `Main.TryingToBulkCraft()`
+    /// (`Main.cs:43375-43378`) and the bulk-buy arm of `EstimateDisplayStack`
+    /// (`ItemSlot.cs:3161-3174`). The open shop's copy rides
+    /// `shop_lines.shift_in_use`; the crafting-panel call site in `ui/mod.rs`
+    /// does not feed this field yet (F379/c2601 PARTIAL), default false.
+    pub shift_in_use: bool,
+    /// `Item.tooltipSlot` (`ItemSlot.MouseHover`, `ItemSlot.cs:3197`):
+    /// `Main.HoverOverCraftingItemButton` (`Main.cs:43391`) stamps 1 on a
+    /// recipe row that is not the focused one — the bulk-craft arm's
+    /// `(tooltipContext == 22 && tooltipSlot == 0)` gate (`ItemSlot.cs:3169`).
+    pub tooltip_slot: i32,
     /// `Player.Settings.ShowLoadoutShareHint` (`Player.cs:372`, static
     /// ctor true `:412`): the share-hint row's gate (`Main.cs:21312`).
     pub show_loadout_share_hint: bool,
@@ -345,6 +359,8 @@ impl Default for TooltipContext<'_> {
             inventory: None,
             held_kind: 0,
             open_chest: -1,
+            shift_in_use: false,
+            tooltip_slot: 0,
             show_loadout_share_hint: true,
             crafting_missing_reason: None,
             diff: 0,
@@ -354,6 +370,37 @@ impl Default for TooltipContext<'_> {
             bestiary_notes: None,
         }
     }
+}
+
+/// `ItemSlot.EstimateDisplayStack` (`ItemSlot.cs:3161-3174`): the stack the
+/// hover name prints (`Main.cs:21031-21032`). `buyOnce` collapses the count
+/// to 1; Shift bulk-buy multiplies by `GetBulkBuyAmount` (`:3132-3149`) and
+/// Shift bulk-craft multiplies by `GetBulkCraftAmount` (`:3151-3159`) on
+/// `(tooltipContext == 22 && tooltipSlot == 0) || 41 || 42`. The shop-hover
+/// flags ride `shop_lines`; `shift_in_use`/`tooltip_slot` carry the
+/// crafting-panel inputs (live `ui/mod.rs` wiring pending — F379/c2601).
+fn estimate_display_stack(item_stack: u32, max_stack: u32, ctx: &TooltipContext<'_>) -> u32 {
+    let (buy_once, is_a_shop_item, shop_shift) = ctx.shop_lines.map_or((false, false, false), |c| {
+        (c.buy_once, c.is_a_shop_item, c.shift_in_use)
+    });
+    let shift_in_use = ctx.shift_in_use || shop_shift;
+    let num = if buy_once { 1 } else { item_stack };
+    if (is_a_shop_item || buy_once) && shift_in_use {
+        return num * if buy_once { 10u32.min(item_stack) } else { 10 };
+    }
+    if shift_in_use
+        && ((ctx.flags.context == 22 && ctx.tooltip_slot == 0)
+            || ctx.flags.context == 41
+            || ctx.flags.context == 42)
+    {
+        let amount = if item_stack == 0 {
+            1
+        } else {
+            (max_stack / item_stack).clamp(1, 10)
+        };
+        return amount * item_stack;
+    }
+    num
 }
 
 /// `Item.GetHoverName(item, stack)` (`Item.cs:438-446`): the affix name
@@ -436,8 +483,11 @@ pub fn item_tooltip_rows(
     let old_kb = stats.knock_back;
     let knock_back = stats.knock_back;
     let rare = stats.rare;
+    // `Main.cs:21031-21032` — `int stack = ItemSlot.EstimateDisplayStack(item);
+    // toolTipLine[0] = Item.GetHoverName(item, stack);` (not the raw stack).
+    let display_stack = estimate_display_stack(ctx.stack, d.max_stack, &ctx);
     let mut lines: Vec<(String, [f32; 4])> = vec![(
-        hover_name(kind, ctx.prefix, ctx.stack),
+        hover_name(kind, ctx.prefix, display_stack),
         tooltip_lines2::tooltip_name_color(rare, d.expert, ctx.diff, &ctx.world),
     )];
     // `:20636-20663` — the favourite / loadout-share head (the e16 arm,
@@ -812,9 +862,12 @@ pub fn draw_item_tooltip(
     let Some(d) = registry::get(item.kind) else {
         return;
     };
-    // `ItemSlot.EstimateDisplayStack` (`ItemSlot.cs:3150-3162`): the plain
-    // stack — the bulk-buy / bulk-craft arms belong to the shop's and the
-    // crafting panel's hovers.
+    // The hovered instance's RAW stack (`Item.stack`): the name row's
+    // `ItemSlot.EstimateDisplayStack` (`ItemSlot.cs:3161-3174`,
+    // `Main.cs:21031-21032`) is derived in `item_tooltip_rows` from this
+    // count + the context's shop/craft arms, and `AddShopLines`
+    // (`Main.cs:20855,20866`) re-derives the display count from the raw stack
+    // too — so the raw count is what rides `ctx.stack`.
     let ctx = TooltipContext {
         stack: item.count,
         ..ctx
@@ -1515,6 +1568,91 @@ mod tests {
             },
         );
         assert_eq!(rows[0].0, "Iron Pickaxe (7)", "the stack suffix");
+    }
+
+    /// c2601 — `Main.cs:21031-21032` prints `ItemSlot.EstimateDisplayStack`
+    /// (`ItemSlot.cs:3161-3174`), not the raw stack: `buyOnce` → 1, Shift
+    /// bulk-buy × `GetBulkBuyAmount` (`:3132-3149`), Shift bulk-craft ×
+    /// `GetBulkCraftAmount` (`:3151-3159`) on the focused crafting context
+    /// 22 / 41 / 42. The shop price row still feeds on the raw stack.
+    #[test]
+    fn c2601_the_hover_name_uses_the_estimate_display_stack() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        register_tooltip_language();
+        let pickaxe = crate::registry::get(1).expect("the iron pickaxe row");
+        let shop = |buy_once: bool, is_a_shop_item: bool, shift_in_use: bool| {
+            crate::shop::ShopLineContext {
+                buy: false,
+                buy_once,
+                is_a_shop_item,
+                instance_value: 0,
+                stock_row_value: None,
+                shop_custom_price: None,
+                shop_special_currency: crate::custom_currency::CURRENCY_NONE,
+                shift_in_use,
+                discount_available: false,
+                price_adjustment: 1.0,
+                sellback_amount: 0,
+            }
+        };
+        // buyOnce → num = 1 (no suffix), the raw 5 is ignored.
+        let rows = item_tooltip_lines(
+            1,
+            pickaxe,
+            TooltipContext {
+                stack: 5,
+                shop_lines: Some(shop(true, false, false)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows[0].0, "Iron Pickaxe");
+        // Shift bulk-buy on an isAShopItem row: 5 × 10 = 50.
+        let rows = item_tooltip_lines(
+            1,
+            pickaxe,
+            TooltipContext {
+                stack: 5,
+                shop_lines: Some(shop(false, true, true)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows[0].0, "Iron Pickaxe (50)");
+        // buyOnce + Shift: 1 × min(10, 4) = 4.
+        let rows = item_tooltip_lines(
+            1,
+            pickaxe,
+            TooltipContext {
+                stack: 4,
+                shop_lines: Some(shop(true, false, true)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows[0].0, "Iron Pickaxe (4)");
+        // Bulk-craft: focused context 22 (tooltipSlot 0), maxStack 9999 / 3
+        // → min(3333, 10) × 3 = 30; the unfocused slot 1 stays raw.
+        let rows = item_tooltip_lines(
+            1,
+            pickaxe,
+            TooltipContext {
+                stack: 3,
+                flags: tooltip_lines2::HoverFlags { context: 22, ..Default::default() },
+                shift_in_use: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows[0].0, "Iron Pickaxe (30)");
+        let rows = item_tooltip_lines(
+            1,
+            pickaxe,
+            TooltipContext {
+                stack: 3,
+                flags: tooltip_lines2::HoverFlags { context: 22, ..Default::default() },
+                shift_in_use: true,
+                tooltip_slot: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows[0].0, "Iron Pickaxe (3)");
     }
 
     #[test]

@@ -105,10 +105,13 @@ pub(super) fn has_vanity_effects(kind: u16) -> bool {
 /// (`a12-s12-2`).
 pub(super) use super::loadout::can_loadout_share_at;
 
-/// `ChestUI.IsBlockedFromTransferIntoChest` (`ChestUI.cs:1291-1302`): the
-/// favorited Money Trough 3213 refuses the piggy bank (bank index 0), the
-/// favorited Void Bag 4131 / Void Vault 5325 refuse bank4 (index 3). The
-/// tooltip prints `UI.ItemCannotBePlacedInsideItself` (`Main.cs:20659`).
+/// `ChestUI.IsBlockedFromTransferIntoChest` (`ChestUI.cs:1283-1294`): the
+/// favorited Money Trough 3213 refuses the piggy bank (`bank.item`, index
+/// 0 / `Player.chest == -2`), the favorited Void Bag 4131 / Closed Void Bag
+/// 5325 refuse bank4 (`bank4.item`, index 3 / `chest == -5`). The tooltip
+/// prints `UI.ItemCannotBePlacedInsideItself` (`Main.cs:21058-21065`);
+/// `tooltip_lines2::favorite_rows` maps `open_chest` onto `bank` and calls
+/// this the ONE gate.
 pub(super) fn blocked_from_transfer_into_chest(
     kind: u16,
     favorited: bool,
@@ -292,5 +295,19 @@ mod tests {
         assert!(chlorophyte_extractinator_consumable(86));
         assert!(chlorophyte_extractinator_consumable(2339));
         assert!(!chlorophyte_extractinator_consumable(28));
+    }
+
+    /// `ChestUI.cs:1283-1294` — the ONE bank-block gate
+    /// (`tooltip_lines2::favorite_rows` routes through it, c2604).
+    #[test]
+    fn c2604_the_bank_block_gate_matches_chestui() {
+        assert!(blocked_from_transfer_into_chest(3213, true, Some(0)));
+        assert!(!blocked_from_transfer_into_chest(3213, true, Some(3)));
+        assert!(!blocked_from_transfer_into_chest(3213, false, Some(0)));
+        assert!(blocked_from_transfer_into_chest(4131, true, Some(3)));
+        assert!(blocked_from_transfer_into_chest(5325, true, Some(3)));
+        assert!(!blocked_from_transfer_into_chest(4131, true, Some(0)));
+        assert!(!blocked_from_transfer_into_chest(4131, false, Some(3)));
+        assert!(!blocked_from_transfer_into_chest(3213, true, None));
     }
 }
