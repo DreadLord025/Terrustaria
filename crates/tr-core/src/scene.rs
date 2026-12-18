@@ -94,11 +94,10 @@ pub struct SceneMetrics {
     pub zone_jungle: bool,
     /// `metrics.ZoneBeach` (`SceneMetrics.cs:691`, `WorldGen.oceanDepths`).
     pub zone_beach: bool,
-    /// `NPCSpawningFlagsForDualDungeons.ZoneGlowshroom`
-    /// (`NPCSpawningFlagsForDualDungeons.cs:12/:154`) — the dual-dungeon
-    /// glowshroom scan result, mirrored off the spawn-flags struct. The
-    /// player-facing `Zones::glowshroom` stays tile-derived
-    /// (`EnoughTilesForGlowingMushroom`, `SceneMetrics.cs:698-701`).
+    /// `metrics.ZoneGlowshroom` (`SceneMetrics.cs:684,724`): tile-derived from
+    /// `EnoughTilesForGlowingMushroom` in `CalculateZones`, then overwritten
+    /// by the dual-dungeons rescan on the below-surface override (`:716-731`).
+    /// `Player.ZoneGlowshroom` copies this flag (`Player.cs:16809`).
     pub zone_glowshroom: bool,
     /// `metrics.ShimmerTileCount` = `_liquidCounts[LiquidID.Shimmer]`
     /// (`SceneMetrics.cs:594`): the type-3 liquid cells in the scan window.
@@ -335,7 +334,8 @@ pub struct Zones {
     pub crimson: bool,
     pub hallow: bool,
     pub jungle: bool,
-    /// `ZoneGlowshroom` — `EnoughTilesForGlowingMushroom` (`:698-701`).
+    /// `ZoneGlowshroom` — `SceneMetrics.ZoneGlowshroom` (`SceneMetrics.cs:684`,
+    /// dual-dungeons override `:724`), copied by `Player.cs:16809`.
     pub glowshroom: bool,
     /// `ZoneGraveyard` (`SceneMetrics.cs:679`) — the vampire seed's
     /// sun-exposure gate reads it (`Player.cs:28681`, W4-d80).
@@ -724,7 +724,7 @@ impl SceneMetrics {
             crimson: self.zone_crimson,
             hallow: self.zone_hallow,
             jungle: self.zone_jungle,
-            glowshroom: self.enough_tiles_for_glowing_mushroom(),
+            glowshroom: self.zone_glowshroom,
             graveyard: self.zone_graveyard,
             dungeon: self.zone_dungeon,
             temple: self.zone_lihzhard_temple,
@@ -1121,6 +1121,8 @@ impl SceneMetrics {
         // keep the normal threshold for the classic callers.
         self.zone_snow = self.enough_tiles_for_snow_at(self.skyblock_low_tiles);
         self.zone_desert = self.enough_tiles_for_desert_at(self.skyblock_low_tiles);
+        // `SceneMetrics.cs:684`: `ZoneGlowshroom = EnoughTilesForGlowingMushroom`.
+        self.zone_glowshroom = self.enough_tiles_for_glowing_mushroom();
         // `SceneMetrics.cs:678-679`:
         self.zone_meteor = self.meteor_tile_count >= thresholds::METEOR_TILE;
         self.zone_graveyard = self.enough_tiles_for_graveyard();
@@ -1581,6 +1583,46 @@ mod s1_l_1_zone_tests {
         assert!(m.zone_peace_candle);
         assert!(m.zone_shadow_candle);
     }
+
+    #[test]
+    fn the_glowshroom_zone_rides_calculate_zones_and_the_dual_dungeon_override() {
+        // `SceneMetrics.cs:684`: `ZoneGlowshroom = EnoughTilesForGlowingMushroom`.
+        let mut m = metrics_at(100);
+        m.mushroom_tile_count = thresholds::MUSHROOM_TILE - 1;
+        m.calculate_zones(100.0, 400, 200.0, 1000, 500, false, false);
+        assert!(!m.zone_glowshroom);
+        assert!(!m.zones().glowshroom);
+        m.mushroom_tile_count = thresholds::MUSHROOM_TILE;
+        m.calculate_zones(100.0, 400, 200.0, 1000, 500, false, false);
+        assert!(m.zone_glowshroom);
+        assert!(
+            m.zones().glowshroom,
+            "Player.ZoneGlowshroom copies SceneMetrics.ZoneGlowshroom (Player.cs:16809)"
+        );
+
+        // `SceneMetrics.cs:716-724`: the dual-dungeon rescan overwrites the
+        // tile-derived flag; `zones()` reads the stored field, not a recompute.
+        let mut w = World::new("t".into(), 200, 200);
+        w.micro_seeds
+            .insert(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        let idx = w.index(100, 150);
+        w.tiles[idx].kind = 70; // `:150-156`: a glowing-mushroom block.
+        w.tiles[idx].flags |= crate::tile::FLAG_ACTIVE;
+        // y=150 is below `world_surface` 100 and above `UnderworldLayer` 400.
+        let mut m = metrics_at(150);
+        m.mushroom_tile_count = 0;
+        m.calculate_zones(100.0, 400, 200.0, 1000, 500, false, false);
+        assert!(m.below_surface);
+        assert!(!m.zone_glowshroom);
+        m.apply_dual_dungeon_zones(&w);
+        assert!(m.zone_glowshroom);
+        assert!(m.zones().glowshroom);
+
+        // A stored false stays false even when the tile count is at threshold.
+        m.zone_glowshroom = false;
+        m.mushroom_tile_count = thresholds::MUSHROOM_TILE;
+        assert!(!m.zones().glowshroom);
+    }
 }
 
 /// `WorldGen.oceanDepths` (`WorldGen.cs:…`): the beach bands at the world's
@@ -1643,9 +1685,10 @@ impl Sandstorm {
     /// `Main.dayRate`; `rng` is the shared `Main.rand` stream the rolls read;
     /// `wind_speed_current` is `Main.windSpeedCurrent`;
     /// `hard_mode` is `Main.hardMode` — the start-delay denominator
-    /// (`:58-59`: `num = 21600 * (hardMode ? 2 : 3)`, W4-c40). The
-    /// `Main.netMode != 1` gate (`:34`) is always true for a single-player
-    /// session.
+    /// (`:58-59`: `num = 21600 * (hardMode ? 2 : 3)`, W4-c40).
+    ///
+    /// This is the non-client (`Main.netMode != 1`) form; the client gate
+    /// lives in [`Self::update_time_for_net`].
     pub fn update_time(
         &mut self,
         day_rate: i32,
@@ -1653,42 +1696,59 @@ impl Sandstorm {
         wind_speed_current: f32,
         hard_mode: bool,
     ) {
-        if self.happening {
-            // `Sandstorm.cs:38-41`:
-            if self.time_left > SANDSTORM_DURATION_MAX {
-                self.time_left = 0;
-            }
-            // `Sandstorm.cs:42-46`: decay, plus the 15×/tick wind penalty.
-            self.time_left -= day_rate;
-            if !Self::has_sufficient_wind(wind_speed_current) {
-                self.time_left -= 15 * day_rate;
-            }
-            // `Sandstorm.cs:47-50`: dead-calm wind ends the storm at once.
-            if wind_speed_current == 0.0 {
-                self.time_left = 0;
-            }
-            // `Sandstorm.cs:51-54`:
-            if self.time_left <= 0 {
-                self.stop_sandstorm(rng);
-            }
-        } else {
-            // `Sandstorm.cs:58-59`: start-delay denominator —
-            // `num = ((!Main.hardMode) ? (num * 3) : (num * 2))` (W4-c40:
-            // the hardMode arm was pinned off before `World.hard_mode`
-            // existed; the roll slot count/order is unchanged).
-            let num = 21600 * if hard_mode { 2 } else { 3 };
-            // `Sandstorm.cs:60-69`: one roll per day-rate tick.
-            if Self::has_sufficient_wind(wind_speed_current) {
-                for _ in 0..day_rate {
-                    if rng.next_range(0, num) == 0 {
-                        self.start_sandstorm(rng);
+        self.update_time_for_net(day_rate, rng, wind_speed_current, hard_mode, false);
+    }
+
+    /// `Sandstorm.UpdateTime` (`Sandstorm.cs:32-77`) with the `Main.netMode != 1`
+    /// gate (`:34`): on a client (`is_client` = `Main.netMode == 1`) the whole
+    /// state machine and the shared `Main.rand` draws (`Next(num)` `:64`,
+    /// `Next(18000)` `:71`) are skipped — only `UpdateSeverity()` (`:76`) runs.
+    pub fn update_time_for_net(
+        &mut self,
+        day_rate: i32,
+        rng: &mut crate::UnifiedRandom,
+        wind_speed_current: f32,
+        hard_mode: bool,
+        is_client: bool,
+    ) {
+        if !is_client {
+            if self.happening {
+                // `Sandstorm.cs:38-41`:
+                if self.time_left > SANDSTORM_DURATION_MAX {
+                    self.time_left = 0;
+                }
+                // `Sandstorm.cs:42-46`: decay, plus the 15×/tick wind penalty.
+                self.time_left -= day_rate;
+                if !Self::has_sufficient_wind(wind_speed_current) {
+                    self.time_left -= 15 * day_rate;
+                }
+                // `Sandstorm.cs:47-50`: dead-calm wind ends the storm at once.
+                if wind_speed_current == 0.0 {
+                    self.time_left = 0;
+                }
+                // `Sandstorm.cs:51-54`:
+                if self.time_left <= 0 {
+                    self.stop_sandstorm(rng);
+                }
+            } else {
+                // `Sandstorm.cs:58-59`: start-delay denominator —
+                // `num = ((!Main.hardMode) ? (num * 3) : (num * 2))` (W4-c40:
+                // the hardMode arm was pinned off before `World.hard_mode`
+                // existed; the roll slot count/order is unchanged).
+                let num = 21600 * if hard_mode { 2 } else { 3 };
+                // `Sandstorm.cs:60-69`: one roll per day-rate tick.
+                if Self::has_sufficient_wind(wind_speed_current) {
+                    for _ in 0..day_rate {
+                        if rng.next_range(0, num) == 0 {
+                            self.start_sandstorm(rng);
+                        }
                     }
                 }
             }
-        }
-        // `Sandstorm.cs:71-74`:
-        if rng.next_range(0, 18000) == 0 {
-            self.change_severity_intentions(rng);
+            // `Sandstorm.cs:71-74`:
+            if rng.next_range(0, 18000) == 0 {
+                self.change_severity_intentions(rng);
+            }
         }
         // `Sandstorm.cs:76`:
         self.update_severity();
@@ -2777,11 +2837,6 @@ impl FilterId {
 pub struct FilterSlot {
     active: bool,
     opacity: f32,
-    /// `FilterManager.OnActivate`'s list-insertion sequence — the sorted
-    /// `_activeFilters` list orders by (priority, insertion), and `EndCapture`
-    /// lets the last visible entry win (`FilterManager.cs:154-180`), so a
-    /// same-priority tie resolves to the later activation.
-    activation_seq: u32,
     /// `Filter.IsHidden` (`Filter.cs:12`): `HeatDistortion` sets it while its
     /// intensity is 0 (`SceneState.cs:161`); a hidden filter is not visible.
     hidden: bool,
@@ -2792,7 +2847,6 @@ impl Default for FilterSlot {
         Self {
             active: false,
             opacity: 0.0,
-            activation_seq: 0,
             hidden: false,
         }
     }
@@ -2806,7 +2860,11 @@ impl Default for FilterSlot {
 #[derive(Debug)]
 pub struct FilterBoard {
     slots: [FilterSlot; 13],
-    seq: u32,
+    /// `FilterManager._activeFilters` (`FilterManager.cs:13`): the live
+    /// `Filters.Scene` list in its exact insertion order (`OnActivate`
+    /// `:44-81`, removed by `Update` `:117-124`). Overlays live in
+    /// `OverlayManager`, never in this list (`SceneState.cs:390-400`).
+    order: Vec<FilterId>,
 }
 
 impl FilterBoard {
@@ -2814,21 +2872,37 @@ impl FilterBoard {
     pub fn new() -> Self {
         Self {
             slots: std::array::from_fn(|_| FilterSlot::default()),
-            seq: 0,
+            order: Vec::new(),
         }
     }
 
     /// `SceneState.ManageSpecialBiomeVisuals` (`SceneState.cs:324-343`, the
     /// Filter/Overlay half): flip `Active` on an in-zone edge (a fresh
-    /// activation records the insertion sequence, `FilterManager.OnActivate`
-    /// `:44-81`), and the `alwaysInstant || skipTransitions` tail (`:355-365`)
-    /// snaps the opacity instead of fading.
+    /// activation runs `FilterManager.OnActivate` `:44-81`), and the
+    /// `alwaysInstant || skipTransitions` tail (`:355-365`) snaps the opacity
+    /// instead of fading.
     pub fn manage(&mut self, id: FilterId, in_zone: bool, skip_transitions: bool) {
         let slot = &mut self.slots[id.index()];
         if in_zone != slot.active {
-            if in_zone {
-                self.seq += 1;
-                slot.activation_seq = self.seq;
+            if in_zone && !id.is_overlay() {
+                // `FilterManager.OnActivate` (`FilterManager.cs:44-81`):
+                // a filter still in the list is removed (preserving its
+                // opacity, `:46-57`) and its new opacity is only zeroed on
+                // first insertion (`:58-61`); then insert after the first
+                // node whose priority is >= the new filter's (`:66-80`).
+                if let Some(pos) = self.order.iter().position(|&x| x == id) {
+                    self.order.remove(pos);
+                } else {
+                    slot.opacity = 0.0;
+                }
+                let mut insert_at = self.order.len();
+                for (i, &other) in self.order.iter().enumerate() {
+                    if id.priority() <= other.priority() {
+                        insert_at = i + 1;
+                        break;
+                    }
+                }
+                self.order.insert(insert_at, id);
             }
             slot.active = in_zone;
         }
@@ -2839,8 +2913,8 @@ impl FilterBoard {
 
     /// `FilterManager.Update` (`FilterManager.cs:90-127`): the opacity ramps
     /// toward `(Active ? 1 : 0)` at `OPACITY_RATE = 1` per second
-    /// (`:111-116`); a drained inactive slot drops out of the list implicitly
-    /// (its opacity is 0 and it stops being visible/in-list).
+    /// (`:111-116`); an inactive filter whose opacity reaches 0 is removed
+    /// from `_activeFilters` (`:117-124`).
     pub fn update(&mut self, dt: f32) {
         for slot in &mut self.slots {
             if slot.active {
@@ -2849,6 +2923,9 @@ impl FilterBoard {
                 slot.opacity = (slot.opacity - dt).max(0.0);
             }
         }
+        let slots = &self.slots;
+        self.order
+            .retain(|&id| slots[id.index()].active || slots[id.index()].opacity > 0.0);
     }
 
     /// `Filter.IsActive` (`Filter.cs:58-61`).
@@ -2898,32 +2975,27 @@ impl FilterBoard {
     }
 
     /// `FilterManager.EndCapture`'s pick (`FilterManager.cs:154-180`, plan
-    /// constraint "one active filter"): the last *visible* entry of the
-    /// priority-ordered list — the maximum of (priority, activation_seq) among
-    /// the filters whose `Filter.IsVisible` (`Filter.cs:63-70`:
-    /// `CombinedOpacity > 0 && !IsHidden`) holds. `combined_opacity` supplies
-    /// each filter's `ScreenShaderData.CombinedOpacity` (`:84`, the board fade
-    /// times the shader's own `UseOpacity` value, computed by the driver for
-    /// this frame). Overlays never compete (they render in the scene, not in
+    /// constraint "one active filter"): walk `_activeFilters` in list order
+    /// and keep the last *visible* entry (`Filter.IsVisible`,
+    /// `Filter.cs:63-70`: `CombinedOpacity > 0 && !IsHidden`); the list order
+    /// is `FilterManager.OnActivate`'s insertion order (`:44-81`), NOT a
+    /// sort by (priority, activation) — a new filter inserts after the first
+    /// node whose priority >= its own, so equal priorities can reverse.
+    /// `combined_opacity` supplies each filter's
+    /// `ScreenShaderData.CombinedOpacity` (`:84`, the board fade times the
+    /// shader's own `UseOpacity` value, computed by the driver for this
+    /// frame). Overlays never compete (they render in the scene, not in
     /// `EndCapture`).
     pub fn winner_by(&self, combined_opacity: impl Fn(FilterId) -> f32) -> Option<FilterId> {
-        let mut best: Option<FilterId> = None;
-        for id in FilterId::FILTERS {
-            if self.slots[id.index()].hidden || combined_opacity(id) <= 0.0 {
-                continue;
-            }
-            let better = match best {
-                None => true,
-                Some(b) => {
-                    (id.priority(), self.slots[id.index()].activation_seq)
-                        > (b.priority(), self.slots[b.index()].activation_seq)
-                }
-            };
-            if better {
-                best = Some(id);
-            }
-        }
-        best
+        self.order
+            .iter()
+            .copied()
+            .filter(|id| FilterId::FILTERS.contains(id))
+            .filter(|&id| {
+                let slot = &self.slots[id.index()];
+                !slot.hidden && combined_opacity(id) > 0.0
+            })
+            .last()
     }
 }
 
@@ -4084,6 +4156,41 @@ mod tests {
         assert!(!s.show_sandstorm_visuals(false, true, 0)); // not happening
     }
 
+    /// `Sandstorm.UpdateTime` (`Sandstorm.cs:34,76`): the `Main.netMode != 1`
+    /// gate skips the whole state machine and both shared `Main.rand` rolls
+    /// on a client; only `UpdateSeverity` runs, so no RNG draw is consumed.
+    #[test]
+    fn client_skips_the_sandstorm_state_machine_and_rng() {
+        let mut s = Sandstorm::new();
+        s.happening = true;
+        s.time_left = 100;
+        s.severity = 0.0;
+        s.intended_severity = 0.5;
+        let mut rng = crate::UnifiedRandom::new(7);
+        let twin = crate::UnifiedRandom::new(7);
+        s.update_time_for_net(60, &mut rng, 0.0, false, true);
+        assert!(s.happening, "client never decays/stops (:36-55)");
+        assert_eq!(s.time_left, 100);
+        assert_eq!(rng, twin, "client draws no Main.rand rolls (:64,:71)");
+        assert!(
+            (s.severity - 0.003).abs() < 1e-6,
+            "UpdateSeverity still runs (:76)"
+        );
+
+        // Non-client (`netMode != 1`) runs the state machine and consumes
+        // the shared rolls.
+        let mut host_rng = crate::UnifiedRandom::new(7);
+        let host_twin = crate::UnifiedRandom::new(7);
+        let mut host = Sandstorm::new();
+        host.happening = true;
+        host.time_left = 100;
+        host.intended_severity = 0.5;
+        host.update_time_for_net(60, &mut host_rng, 0.0, false, false);
+        assert!(!host.happening, "dead-calm wind stops the storm (:47-54)");
+        assert_eq!(host.time_left, 0);
+        assert_ne!(host_rng, host_twin);
+    }
+
     // --- SceneState (SceneState.cs) - DW-1.3 ---
 
     #[test]
@@ -4423,6 +4530,28 @@ mod tests {
         assert_eq!(board.winner_by(combined(0.0)), Some(FilterId::Graveyard));
         assert_eq!(board.winner_by(combined(0.5)), Some(FilterId::BloodMoon));
         assert_eq!(board.winner_by(|_| 0.0), None);
+    }
+
+    /// `FilterManager.OnActivate` (`FilterManager.cs:66-80`): a new filter
+    /// inserts after the FIRST node whose priority is >= its own, so with a
+    /// higher-priority head at the front, equal Medium insertions stack in
+    /// reverse activation order and `EndCapture` (`:154-180`) picks the last
+    /// visible entry — the earlier activation.
+    #[test]
+    fn filter_list_order_inserts_after_first_higher_or_equal_node() {
+        let mut board = FilterBoard::new();
+        board.manage(FilterId::WaterDistortion, true, true); // VeryHigh head
+        board.manage(FilterId::BloodMoon, true, true); // Medium
+        board.manage(FilterId::Graveyard, true, true); // Medium
+        // List: [WaterDistortion, Graveyard, BloodMoon] -> last visible is
+        // BloodMoon, not Graveyard (the later activation).
+        assert_eq!(board.winner(), Some(FilterId::BloodMoon));
+
+        // Reactivation removes and reinserts (`:46-57`): BloodMoon moves
+        // behind the head again, ahead of Graveyard.
+        board.manage(FilterId::BloodMoon, false, false);
+        board.manage(FilterId::BloodMoon, true, false);
+        assert_eq!(board.winner(), Some(FilterId::Graveyard));
     }
 
     #[test]
