@@ -541,6 +541,65 @@ mod tests {
         assert_eq!(back[0].slots[0], slot(0, 5, 0));
     }
 
+    /// c3201 (a20-106) — `SaveChests` (`WorldFile.cs:1684-1687`): `item ==
+    /// null || ItemID.Sets.ItemsThatShouldNotBeInInventory[item.type]` writes
+    /// the bare `(short)0` and `continue`s — the stack/type/prefix pair is
+    /// never emitted for a banned slot (`ItemID.Sets.ItemsThatShouldNotBeInInventory`,
+    /// the port's `crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY`). The
+    /// write-side arm had no witness driving `write` with a banned kind.
+    #[test]
+    fn c3201_save_chests_writes_the_bare_zero_for_banned_items() {
+        // Banned: 58 (Heart) and 6136; control: 9 (Wood) with a prefix.
+        assert!(
+            crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&58),
+            "58 is a C# ItemsThatShouldNotBeInInventory member"
+        );
+        assert!(
+            crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&6136),
+            "6136 is a C# ItemsThatShouldNotBeInInventory member"
+        );
+        let store = data(vec![chest(
+            10,
+            18,
+            "",
+            4,
+            vec![
+                slot(58, 99, 0),
+                slot(9, 6, 2),
+                slot(6136, 5, 1),
+                EMPTYish(),
+            ],
+        )]);
+        let bytes = section(&store);
+        let mut want = Vec::new();
+        want.extend_from_slice(&1i16.to_le_bytes()); // count
+        want.extend_from_slice(&10i32.to_le_bytes()); // x
+        want.extend_from_slice(&18i32.to_le_bytes()); // y
+        want.extend(cs_string("")); // name
+        want.extend_from_slice(&4i32.to_le_bytes()); // maxItems
+        want.extend_from_slice(&0i16.to_le_bytes()); // slot 0: banned 58 -> bare 0
+        want.extend_from_slice(&6i16.to_le_bytes()); // slot 1: control stack
+        want.extend_from_slice(&9i32.to_le_bytes()); // control type
+        want.push(2); // control prefix
+        want.extend_from_slice(&0i16.to_le_bytes()); // slot 2: banned 6136 -> bare 0
+        want.extend_from_slice(&0i16.to_le_bytes()); // slot 3: air
+        assert_eq!(bytes, want, "banned slots are the bare i16 0, not stack+item");
+        let mut r = Reader::new(&bytes);
+        let back = read(&mut r, VER).expect("reads back");
+        assert_eq!(r.pos(), bytes.len(), "the section is fully consumed");
+        assert_eq!(
+            back[0].slots[0],
+            WldChestSlot::default(),
+            "banned 58 decodes as an air slot (never clamped to stack 1)"
+        );
+        assert_eq!(back[0].slots[1], slot(9, 6, 2), "the control slot survives");
+        assert_eq!(
+            back[0].slots[2],
+            WldChestSlot::default(),
+            "banned 6136 decodes as an air slot"
+        );
+    }
+
     /// c3200 (a20-103/a20-104, `WorldFile.cs:2791-2801`, `Item.cs:1206-1362`,
     /// `Item.cs:40861-40864`): the read materialises the item type like
     /// `item.netDefaults` — legacy negative ids -1..-48 map to their real

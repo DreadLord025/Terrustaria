@@ -4298,27 +4298,27 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             return;
         }
     }
-    // W4-f32 + S14 — the guitars' press-edge chord (`Player.cs:47078-47093`,
-    // `ItemCheck_PlayInstruments`'s `mouseLeft && mouseLeftRelease` arm;
-    // the Carbon/Ivy 4057/4372 arm is `:47061-47075`): PlayInstruments
-    // returns when `itemAnimation <= 0` (`:47028`), so the press-edge chord
-    // fires only while a swing is live. For 4057/4372 (damage-less — no
-    // projectile, no tile: they never start a swing in the port's use path)
-    // the edge + cooldown pair stands in for that gate. For the Sparkle
-    // Guitar 4715 the note swing starts later in this same tick on a fresh
-    // press, so requiring `app.swing > 0.0` here keeps the press tick's
-    // single chord on the `ItemAnimationJustStarted` seam
-    // (`start_swing_extras`) and fires the extra chord only on a press edge
-    // DURING a running swing. The `58` net-sync + progression 37 are skips
-    // (the 4715 note arm raises progression 37).
-    if (matches!(held.kind, 4057 | 4372)
-        || (held.kind == 4715 && app.swing > 0.0))
+    // W4-f32 + S14 / c2684 — the Sparkle Guitar 4715's press-edge chord
+    // (`Player.cs:47078-47093`, `ItemCheck_PlayInstruments`): the C# early
+    // return `if (itemAnimation <= 0 || mouseInterface) return;`
+    // (`:47028-47031`) gates every arm below on the post-decrement animation,
+    // so this press-edge arm fires only while a swing is live
+    // (`ticks_of(app.swing) > 0`, the integer mirror of `itemAnimation > 0`).
+    // The 4715 note swing
+    // starts later in this same tick through the weapon shoot block
+    // (`fire_non_ammo_shot` → `start_swing_extras`), whose
+    // `ItemAnimationJustStarted` chord is the `| ItemAnimationJustStarted` half
+    // of the C# condition (`:47078`) — the fresh press tick therefore fires
+    // exactly one chord there, and this arm adds the extra chord only on a
+    // press edge DURING a running swing. The C# has no `reuseDelay` term in
+    // PlayInstruments; the `58` net-sync is a skip (progression 37 rides the
+    // `:47092` notify right after the chord).
+    if held.kind == 4715
         && held.count > 0
         && app.mine_down
         && !prev_mine_down
         && !app.mouse_interface_now()
-        && app.reuse_delay <= 0.0
-        && (held.kind == 4715 || app.attack_cd <= 0.0)
+        && ticks_of(app.swing) > 0
     {
         let (sw, sh) = app.screen_size();
         let centre = app
@@ -4327,51 +4327,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             .map(|p| Vec2::new(p.center().0, p.center().1))
             .unwrap_or(app.camera);
         play_guitar_chord(app, centre, world_pos, Vec2::new(sw, sh));
-        // 4057/4372: the chord is their use stand-in (no swing ever starts).
-        // 4715: the chord is only the press-edge sound — C# PlayInstruments
-        // never starts or consumes a use, so fall through with the running
-        // swing untouched.
-        if matches!(held.kind, 4057 | 4372) {
-            start_use_timers(app, held);
-            app.mine_target = None;
-            app.mine_timer = 0.0;
-            return;
-        }
-    }
-    // a09-I03-3 — The Axe (1305) is also an instrument: `ItemCheck_PlayInstruments`'s
-    // `sItem.type == 1305` arm (`Player.cs:47033-47058`) fires on the mouse press
-    // edge while the swing runs, derives `Main.musicPitch` from the mouse
-    // distance, plays `SoundID.Item47` (the legacy int type 47 = the guitar
-    // chord path) and raises progression 37. The data row's `use_sound: None`
-    // is the C# stock (`UseSound` is never assigned for 1305); the note is this
-    // separate arm, so it does NOT return — the hamaxe swing/placement still runs.
-    if held.kind == 1305
-        && held.count > 0
-        && app.mine_down
-        && !prev_mine_down
-        && !app.mouse_interface_now()
-    {
-        let (sw, sh) = app.screen_size();
-        let centre = app
-            .player
-            .as_ref()
-            .map(|p| Vec2::new(p.center().0, p.center().1))
-            .unwrap_or(app.camera);
-        // `:47036-47056` — `dist / (SmallerScaledAxis / 2)`, clamp to 1,
-        // `* 2 - 1`, clamp to [-1, 1], then round to `musicNotes` (6).
-        let mut range =
-            (world_pos - centre).length() / (smaller_scaled_axis(Vec2::new(sw, sh), app.zoom) / 2.0);
-        if range > 1.0 {
-            range = 1.0;
-        }
-        let mut pitch = range * 2.0 - 1.0;
-        if pitch < -1.0 {
-            pitch = -1.0;
-        }
-        let pitch = (pitch * 6.0).round_ties_even() / 6.0;
-        app.audio.set_music_pitch(pitch);
-        app.audio.play_instrument_int(47, centre.x, centre.y, pitch);
-        let _ = app.notify_progression_net(37);
+        let _ = app.notify_progression_net(37); // `:47092`
     }
     // W4-d16 — the kite use-path (`ItemID.Sets.IsAKite`, the module doc in
     // `kites.rs`): the LMB launch fires ONCE per press edge (the generic
@@ -4954,6 +4910,79 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         player_in_reach,
         use_attempt,
     );
+    // c2684 — `ItemCheck_PlayInstruments`'s 1305 / 4057 / 4372 arms
+    // (`Player.cs:47028-47076`): the C# early return
+    // `if (itemAnimation <= 0 || mouseInterface) return;` (`:47028-47031`)
+    // reads the post-start, post-decrement animation, so this mirror sits
+    // AFTER the swing-start paths — The Axe 1305 is started by
+    // `melee_swing_tick` (`Item.cs:13566-13580`: useStyle 1, melee, autoReuse),
+    // and the damage-less Carbon/Ivy guitars 4057/4372 (`DefaultToGuitar`,
+    // `Item.cs:40819-40825`: useStyle 12, useAnimation = useTime = 12) have no
+    // projectile/melee arm and take the C# `:43143` use-start gate right
+    // below (`StartActualUse` → `ApplyItemAnimation`). No early return: the
+    // C# `ItemCheck_PlayInstruments` never consumes the tick.
+    {
+        let held = app.inventory[app.selected];
+        // `Player.cs:43143` — `controlUseItem && releaseUseItem &&
+        // itemAnimation == 0 && item.useStyle != 0 &&
+        // !selectedItemState.HasBufferedChange`, plus the
+        // `CheckCanUse_Inner` pending-inventory refusal (`:52704-52707`).
+        if matches!(held.kind, 4057 | 4372)
+            && held.count > 0
+            && app.mine_down
+            && app.mine_released
+            && app.swing <= 0.0
+            && app.reuse_delay <= 0.0
+            && !app.mouse_interface_now()
+            && !selection_change_pending
+            && !pending_inventory_actions
+        {
+            start_use_timers(app, held);
+            app.mine_target = None;
+            app.mine_timer = 0.0;
+        }
+        if ticks_of(app.swing) > 0
+            && held.count > 0
+            && app.mine_down
+            && !prev_mine_down
+            && !app.mouse_interface_now()
+        {
+            let (sw, sh) = app.screen_size();
+            let centre = app
+                .player
+                .as_ref()
+                .map(|p| Vec2::new(p.center().0, p.center().1))
+                .unwrap_or(app.camera);
+            if held.kind == 1305 {
+                // a09-I03-3 / c2684 — The Axe 1305 (`Player.cs:47033-47058`):
+                // `Main.musicPitch` from the mouse distance, `SoundID.Item47`
+                // (the legacy int type 47 = the guitar chord path) and
+                // progression 37. The data row's `use_sound: None` is the C#
+                // stock (`UseSound` is never assigned for 1305).
+                //
+                // `:47036-47056` — `dist / (SmallerScaledAxis / 2)`, clamp to
+                // 1, `* 2 - 1`, clamp to [-1, 1], then round to `musicNotes` (6).
+                let mut range = (world_pos - centre).length()
+                    / (smaller_scaled_axis(Vec2::new(sw, sh), app.zoom) / 2.0);
+                if range > 1.0 {
+                    range = 1.0;
+                }
+                let mut pitch = range * 2.0 - 1.0;
+                if pitch < -1.0 {
+                    pitch = -1.0;
+                }
+                let pitch = (pitch * 6.0).round_ties_even() / 6.0;
+                app.audio.set_music_pitch(pitch);
+                app.audio.play_instrument_int(47, centre.x, centre.y, pitch);
+                let _ = app.notify_progression_net(37);
+            } else if matches!(held.kind, 4057 | 4372) {
+                // `:47061-47075` — `PlayGuitarChord(range)` (the same
+                // `play_guitar_chord` seam as 4715) + progression 37.
+                play_guitar_chord(app, centre, world_pos, Vec2::new(sw, sh));
+                let _ = app.notify_progression_net(37);
+            }
+        }
+    }
     // Success paths that return early (food/potions/permanent items/fishing)
     // already armed the field through `start_swing_extras`; this tail only
     // ADDS the true half for the block-swap `SetItemAnimation` arm, which
@@ -30013,6 +30042,177 @@ mod tests {
             "nactive (x-1,y+1) accepts the left tree triple"
         );
     }
+
+    /// An instrument rig: the `staff_app` shape with the audio listener at
+    /// the player centre (the `play_instrument_int` attenuation gate passes
+    /// so `played_count` counts the chord; the `UpdatePlayers` stream stays
+    /// the owned one).
+    fn instrument_app(item: u16, name: &'static str) -> App {
+        let mut app = staff_app(item, name);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        app.audio.set_listener(crate::sound::Listener {
+            camera_center: (cx, cy),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        });
+        app
+    }
+
+    fn instrument_screen(app: &App) -> Vec2 {
+        let (sw, sh) = app.screen_size();
+        Vec2::new(sw, sh)
+    }
+
+    /// c2684 (a14-078) — `ItemCheck_PlayInstruments` (`Player.cs:47028-47076`):
+    /// the Carbon/Ivy guitars 4057/4372 (`DefaultToGuitar` useStyle 12,
+    /// useAnimation = useTime = 12, `Item.cs:40819-40825`) take the C#
+    /// `:43143` use start (12-tick swing, no `attackCD`/`reuseDelay` stand-in)
+    /// and the chord's `itemAnimation > 0` gate reads the post-start,
+    /// post-decrement swing: a fresh press plays ONE chord and starts the
+    /// swing; a press edge mid-swing plays the chord WITHOUT restarting it;
+    /// the use attempt success is latched. The arm no longer `return`s (C#
+    /// `ItemCheck_PlayInstruments` never consumes the tick).
+    #[test]
+    fn c2684_carbon_ivy_guitars_start_the_swing_and_gate_the_chord_on_it() {
+        let mut app = instrument_app(4057, "Carbon Guitar");
+        let screen = instrument_screen(&app);
+        let before = app.audio.played_count();
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert!(app.swing > 0.0, "the press starts the 12-tick swing (:43143)");
+        assert_eq!(ticks_of(app.swing), 11, "post-decrement itemAnimation = max - 1");
+        assert_eq!(app.audio.played_count(), before + 1, "one chord on the press");
+        assert!(
+            app.player.as_ref().unwrap().last_item_use_attempt_success,
+            "the use start's success is latched (ItemCheck tail/SendData 13)"
+        );
+
+        // Mid-swing press edge: `attack_cd` is still armed (12 ticks), which
+        // the old gate treated as a refusal — the C# gate is itemAnimation > 0
+        // with no attackCD term (`Player.cs:47028-47032`, `:47061-47075`).
+        assert!(app.attack_cd > 0.0, "the rig's start lock is still live");
+        let before = app.audio.played_count();
+        let ticks_before = ticks_of(app.swing);
+        app.mine_down = false;
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        app.mine_down = true;
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert!(app.swing > 0.0, "still mid-swing");
+        assert_eq!(
+            ticks_of(app.swing),
+            ticks_before - 2,
+            "the mid-swing press does not restart the animation"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the mid-swing press edge plays the chord despite attack_cd > 0"
+        );
+    }
+
+    /// c2684 (a14-078) — no use started means `itemAnimation == 0` and
+    /// `ItemCheck_PlayInstruments` returns before any arm (`Player.cs:47028-
+    /// 47031`): a press refused by the pending-inventory `CheckCanUse_Inner`
+    /// gate (`:52704-52707`) leaves the swing at 0 and must stay silent (the
+    /// old arm played the note on the press tick regardless).
+    #[test]
+    fn c2684_guitar_press_without_a_started_use_is_silent() {
+        let mut app = instrument_app(4372, "Ivy Guitar");
+        app.mouse_item = ItemSlot {
+            kind: 2,
+            name: "Stone Block".into(),
+            count: 1,
+            prefix: 0,
+        };
+        let screen = instrument_screen(&app);
+        let before = app.audio.played_count();
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert_eq!(app.swing, 0.0, "the use start is refused (:52704-52707)");
+        assert_eq!(
+            app.audio.played_count(),
+            before,
+            "no chord without a live swing (:47028-47031)"
+        );
+    }
+
+    /// c2684 (a14-078) — The Axe 1305 (`Player.cs:47033-47058`): the chord
+    /// fires on the press edge only while the swing runs (`itemAnimation > 0`,
+    /// `:47028`). The melee swing starts in `melee_swing_tick`; a refused
+    /// start leaves `app.swing == 0` and the press silent.
+    #[test]
+    fn c2684_the_axe_chord_requires_a_live_swing() {
+        let mut app = instrument_app(1305, "The Axe");
+        let screen = instrument_screen(&app);
+        let before = app.audio.played_count();
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert!(app.swing > 0.0, "melee_swing_tick starts the 23-tick swing");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the press-tick chord plays with the live swing"
+        );
+
+        let mut refused = instrument_app(1305, "The Axe");
+        refused.mouse_item = ItemSlot {
+            kind: 2,
+            name: "Stone Block".into(),
+            count: 1,
+            prefix: 0,
+        };
+        // Out of the mining reach too: `mining_tick`'s port shortcut starts the
+        // swing for a tool with `swing <= 0` (`editing.rs:1597-1601`), which
+        // would mask the refused use start; the C# gate there needs
+        // `itemAnimation > 0` (`Player.cs:45608`), so a refused start leaves
+        // the animation at 0.
+        let (sw, sh) = refused.screen_size();
+        refused.mouse_pos = Vec2::new(sw * 0.5 + 300.0, sh * 0.5);
+        let before = refused.audio.played_count();
+        update_editing(&mut refused, 1.0 / 60.0, screen);
+        assert_eq!(refused.swing, 0.0, "the use start is refused");
+        assert_eq!(
+            refused.audio.played_count(),
+            before,
+            "no note without itemAnimation > 0 (:47028)"
+        );
+    }
+
+    /// c2684 (a14-078) — the Sparkle Guitar 4715 keeps its single fresh-press
+    /// chord on the `ItemAnimationJustStarted` seam (`start_swing_extras`,
+    /// `Player.cs:47078`) and plays the press-edge chord mid-swing
+    /// (`:47078-47093`); the C# has no `reuseDelay` term in PlayInstruments.
+    #[test]
+    fn c2684_sparkle_guitar_single_press_chord_and_mid_swing_edge() {
+        let mut app = instrument_app(4715, "Sparkle Guitar");
+        let screen = instrument_screen(&app);
+        let before = app.audio.played_count();
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert!(app.swing > 0.0, "the note use starts the swing");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the fresh press plays exactly one chord (no double with the arm)"
+        );
+
+        let before = app.audio.played_count();
+        let ticks_before = ticks_of(app.swing);
+        app.mine_down = false;
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        app.mine_down = true;
+        update_editing(&mut app, 1.0 / 60.0, screen);
+        assert_eq!(
+            ticks_of(app.swing),
+            ticks_before - 2,
+            "the mid-swing press edge does not restart the swing"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the mid-swing press edge plays the chord"
+        );
+    }
 }
 
 /// `Player.ItemCheck_UseArtisanLoaf` (`Player.cs:45216-45224`): the 5326
@@ -30727,13 +30927,15 @@ pub(crate) fn use_solar_tablet(app: &mut App) -> bool {
     true
 }
 
-/// W4-c36 — the Torch God's Favor 5043 (`Player.ItemCheck_UseTorchGodsFavor`,
-/// `Player.cs:45226-45242`): `!unlockedBiomeTorches` — the use unlocks the
-/// biome torches (`UsingBiomeTorches` rides the same flag in the port),
-/// fires HandleSpecialEvent(24) → GAIN_TORCH_GODS_FAVOR ("Use"), and pays
-/// the stack. The bestiary TorchGod 664 kill credit (`:45236-45238`) and
-/// the `4`/`51` net sends are MP/bestiary seams — the kill credit rides the
-/// bestiary tracker directly.
+/// W4-c36 / c2743 — the Torch God's Favor 5043 (`Player.ItemCheck_UseTorchGodsFavor`,
+/// `Player.cs:45698-45715`): `!unlockedBiomeTorches` — the use unlocks the
+/// biome torches AND sets `UsingBiomeTorches = true` (`:45703-45704`, the
+/// setter writes `builderAccStatus[11] = 0`, `:3937-3951`; the port's
+/// `using_biome_torches()` reads `unlocked_biome_torches &&
+/// builder_acc_status[11] == 0`), fires HandleSpecialEvent(24) →
+/// GAIN_TORCH_GODS_FAVOR ("Use"), and pays the stack. The bestiary TorchGod
+/// 664 kill credit (`:45706-45711`) and the `4`/`51` net sends are
+/// MP/bestiary seams — the kill credit rides the bestiary tracker directly.
 pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
     let Some(p) = app.player.as_mut() else {
         return false;
@@ -30742,6 +30944,10 @@ pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
         return false;
     }
     p.unlocked_biome_torches = true;
+    // `Player.cs:45704` — `UsingBiomeTorches = true;` (`builderAccStatus[11]
+    // = 0`, `:3947-3950`): the unlock turns the builder toggle ON, so a
+    // previously toggled-off player gets the biome torches immediately.
+    p.set_using_biome_torches(true);
     let _ = app.achievements.complete_condition("GAIN_TORCH_GODS_FAVOR", "Use");
     // `:45236-45238`: the single-player bestiary kill credit for the
     // TorchGod (664) — the event's completion counts as the kill.
@@ -30962,21 +31168,32 @@ mod loot_summon_tests {
         assert!(!use_permanent_powerup(&mut app));
     }
 
-    /// W4-c36 — the Torch God's Favor (`Player.cs:45226-45242`): the unlock,
-    /// the GAIN_TORCH_GODS_FAVOR row, the bestiary credit and the stack pay;
-    /// a second use refuses.
+    /// W4-c36 / c2743 — the Torch God's Favor (`Player.cs:45698-45715`): the
+    /// unlock, the `UsingBiomeTorches = true` setter (`builderAccStatus[11] =
+    /// 0`, `:45703-45704`/`:3947-3950`), the GAIN_TORCH_GODS_FAVOR row, the
+    /// bestiary credit and the stack pay; a second use refuses.
     #[test]
     fn w4_c36_the_torch_gods_favor_unlocks_and_completes() {
         let mut app = flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&app.world);
         player.x = 64.0;
         player.y = 64.0;
+        // A player who had toggled the builder aid OFF before unlocking:
+        // `UsingBiomeTorches = true` must flip the slot back to 0 (`:3947-3950`).
+        player.builder_acc_status[11] = 1;
+        assert!(!player.using_biome_torches());
         app.player = Some(player);
         app.inventory[app.selected] = ItemSlot {
             kind: 5043, name: "Torch Gods Favor".into(), count: 1, prefix: 0,
         };
         assert!(use_torch_gods_favor(&mut app));
-        assert!(app.player.as_ref().unwrap().unlocked_biome_torches);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.unlocked_biome_torches);
+        assert_eq!(
+            p.builder_acc_status[11], 0,
+            "UsingBiomeTorches = true writes builderAccStatus[11] = 0"
+        );
+        assert!(p.using_biome_torches(), "the unlock leaves biome torches ON");
         assert!(app.achievements.list.iter().any(|a| a.name == "GAIN_TORCH_GODS_FAVOR" && a.completed));
         assert_eq!(app.inventory[app.selected].count, 0);
         // The bestiary credit landed.
