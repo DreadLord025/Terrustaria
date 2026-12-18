@@ -1,36 +1,36 @@
 //! S1-C-12 wave D — the LOW-tier armor sets' FLAG halves
-//! (`ArmorSetBonuses.Benefits`, `DataStructures/ArmorSetBonuses.cs:10-384`,
-//! the registration rows `:390-493`), kept in a module disjoint from the
+//! (`ArmorSetBonuses.Benefits`, `DataStructures/ArmorSetBonuses.cs:10-386`,
+//! the registration rows `:394-483`), kept in a module disjoint from the
 //! stat halves (`tr-core/src/armor_sets.rs`) and the accessory families
 //! (waves A/B/C).
 //!
 //! What lands here (the rows the port did not carry yet):
-//! * Ash Wood 5279/5280/5281 (`:402`, `Benefits.AshWood` `:380-383`):
-//!   `ashWoodBonus` — the lava hit's halves (`Player.cs:27694-27702`);
-//! * Gladiator 3187/3188/3189 (`:414`, `:327-330`): `noKnockback` (the
+//! * Ash Wood 5279/5280/5281 (`:402`, `Benefits.AshWood` `:382-385`):
+//!   `ashWoodBonus` — the lava hit's halves (`Player.cs:27881-27896`);
+//! * Gladiator 3187/3188/3189 (`:412`, `:329-332`): `noKnockback` (the
 //!   Hurt gate already reads it, `player.rs::hurt_inner`,
-//!   `Player.cs:38519-38524`);
-//! * Fossil 3374/3375/3376 (`:416`, `:337-340`): `ammoCost80`;
-//! * Shadow Scale (`:437`, `:312-315`): `shadowArmor` — the 2×2×2 piece
+//!   `Player.cs:38898-38903`);
+//! * Fossil 3374/3375/3376 (`:414`, `:339-342`): `ammoCost80`;
+//! * Shadow Scale (`:432`, `:314-317`): `shadowArmor` — the 2×2×2 piece
 //!   Cartesian product ({102,956}×{101,957}×{100,958},
 //!   `ArmorSetBonus.cs:98-126`) and the movement boost
-//!   (`Player.cs:26511-26517`);
-//! * Crimson 792/793/794 (`:438`, `:248-251`): `crimsonRegen` — the
+//!   (`Player.cs:26695-26701`);
+//! * Crimson 792/793/794 (`:433`, `:250-253`): `crimsonRegen` — the
 //!   `RegenInputs` `extra_time`/`extra_ramp_scale` arms
-//!   (`Player.cs:19117-19120`, `:19242-19245`);
-//! * Meteor 123/124/125 (`:441`, `:264-267`): `spaceGun` — the mana-pay
-//!   skip (`Player.cs:52695-52698`) and the regen-delay skip
-//!   (`:50587-50593`);
-//! * Frost 684/685/686 (`:442`, `:269-274`): `frostBurn` (the +10%
+//!   (`Player.cs:19218-19221`, `:19346-19349`);
+//! * Meteor 123/124/125 (`:436`, `:266-269`): `spaceGun` — the mana-pay
+//!   skip (`Player.cs:53356-53359`) and the regen-delay skip
+//!   (`:51292-51295`);
+//! * Frost 684/685/686 (`:437`, `:271-276`): `frostBurn` (the +10%
 //!   melee/ranged damage half already rides `tr-core`'s `SET_STATS`);
-//! * Molten 231/232/233 (`:444`, `:281-289`): `fireWalk` + the GATED
-//!   `buffImmune[24]` (`!vampireBurningInSunlight`, `:285-288` — the
+//! * Molten 231/232/233 (`:439`, `:283-291`): `fireWalk` + the GATED
+//!   `buffImmune[24]` (`!vampireBurningInSunlight`, `:287-290` — the
 //!   ungated `tr-core` row moved here);
-//! * the ranged-head ammo sets: Cobalt 373/374/375 (`:456`, `:174-177`),
-//!   Mythril 378/379/380 (`:459`, `:189-192`), Adamantite 402/403/404
-//!   (`:462`, `:205-208`);
-//! * the mixed-piece completions' table rows for Jungle (`:443`), Snow
-//!   (`:445`) and Mining (`:446`) — their STAT/immunity halves ride the
+//! * the ranged-head ammo sets: Cobalt 373/374/375 (`:450`, `:176-179`),
+//!   Mythril 378/379/380 (`:453`, `:191-194`), Adamantite 402/403/404
+//!   (`:456`, `:207-210`);
+//! * the mixed-piece completions' table rows for Jungle (`:438`), Snow
+//!   (`:440`) and Mining (`:441`) — their STAT/immunity halves ride the
 //!   extended `tr-core` tables; the rows here carry the Lang keys and
 //!   the tooltip counts.
 //!
@@ -45,17 +45,17 @@
 //! so a grant here would be wiped the same tick.
 //!
 //! Deliberately deferred (cited, ANALYSIS): the `frostBurn` PROJECTILE
-//! on-hit consumers (`Projectile.cs:11518-11521`/`:11851-11854`/`:17323`
+//! on-hit consumers (`Projectile.cs:11456-11459`/`:11791-11794`/`:17334-17340`
 //! — the melee StatusToNPC half landed with S1-P-i10,
 //! `melee_on_hit.rs`; `magmaStone`'s melee half likewise), the
-//! `lavaRose` halves of the Ash Wood row (`Player.cs:27675`,
-//! `:27703-27707` — no `lavaRose` field), the remix-world lava variants
-//! (`:27689-27693`, `:27696-27699`), the crimson heal-chunk dust
-//! (`:19292-19305`, visual), the empressBrooch/Magiluminescence movement
-//! arms (`:26500-26510`, no fields) and the `BuildLookup` group-by
-//! overwrite quirk (`ArmorSetBonuses.cs:495-519` — the wave-D rows'
+//! `lavaRose` halves of the Ash Wood row (`Player.cs:27869`,
+//! `:27897-27901` — no `lavaRose` field), the remix-world lava variants
+//! (`:27883-27887`, `:27890-27893`), the crimson heal-chunk dust
+//! (`:19398-19412`, visual), the empressBrooch/Magiluminescence movement
+//! arms (`:26684-26694`, no fields) and the `BuildLookup` group-by
+//! overwrite quirk (`ArmorSetBonuses.cs:486-510` — the wave-D rows'
 //! piece ids are disjoint, so the Head-then-Body scan of
-//! `GetCompleteSet` `:521-540` collapses to a plain complete-row scan).
+//! `GetCompleteSet` `:512-531` collapses to a plain complete-row scan).
 
 use crate::inv::ARMOR;
 use crate::item::ItemSlot;
@@ -77,69 +77,69 @@ pub enum PrimaryPart {
 /// immunities) are `tr-core`'s and do not appear here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetFlag {
-    /// `Benefits.ShadowScale` (`ArmorSetBonuses.cs:312-315`).
+    /// `Benefits.ShadowScale` (`ArmorSetBonuses.cs:314-317`).
     ShadowArmor,
-    /// `Benefits.Crimson` (`:248-251`).
+    /// `Benefits.Crimson` (`:250-253`).
     CrimsonRegen,
-    /// `Benefits.SpectreHealing`'s `ghostHeal` flag (`:253-257`, W4-d6
+    /// `Benefits.SpectreHealing`'s `ghostHeal` flag (`:255-259`, W4-d6
     /// residual) — the `magicDamage -= 0.4f` half rides tr-core SET_STATS.
     SpectreHeal,
-    /// `Benefits.SpectreDamage` (`:259-262`) — `ghostHurt = true`; the 356
+    /// `Benefits.SpectreDamage` (`:261-264`) — `ghostHurt = true`; the 356
     /// spawn consumer stays the documented M3-EQUIP skip.
     SpectreHurt,
-    /// `Benefits.Meteor` (`:264-267`).
+    /// `Benefits.Meteor` (`:266-269`).
     SpaceGun,
-    /// `Benefits.Gladiator` (`:327-330`).
+    /// `Benefits.Gladiator` (`:329-332`).
     NoKnockback,
-    /// `Benefits.Molten`'s `fireWalk` (`:284`).
+    /// `Benefits.Molten`'s `fireWalk` (`:286`).
     FireWalk,
-    /// `Benefits.Molten`'s gated `buffImmune[24]` (`:285-288`).
+    /// `Benefits.Molten`'s gated `buffImmune[24]` (`:287-290`).
     MoltenFireImmune,
-    /// `Benefits.AshWood` (`:380-383`).
+    /// `Benefits.AshWood` (`:382-385`).
     AshWoodBonus,
-    /// `Benefits.Frost`'s `frostBurn` (`:271`).
+    /// `Benefits.Frost`'s `frostBurn` (`:273`).
     FrostBurn,
-    /// `Benefits.Fossil`/`CobaltRanged`/`MythrilRanged` (`:337-340`,
-    /// `:174-177`, `:189-192`) — granted in the ammo-mastery seam.
+    /// `Benefits.Fossil`/`CobaltRanged`/`MythrilRanged` (`:339-342`,
+    /// `:176-179`, `:191-194`) — granted in the ammo-mastery seam.
     AmmoCost80,
-    /// `Benefits.AdamantiteRanged` (`:205-208`) — ammo-mastery seam.
+    /// `Benefits.AdamantiteRanged` (`:207-210`) — ammo-mastery seam.
     AmmoCost75,
-    /// `Benefits.Hallowed` (`ArmorSetBonuses.cs:231-234`) and
-    /// `HallowedSummoner`'s second half (`:225-229`): `onHitDodge = true` —
-    /// the "Holy Protection" strike-grant (`Player.OnHit` `:6938-6941`).
+    /// `Benefits.Hallowed` (`ArmorSetBonuses.cs:233-236`) and
+    /// `HallowedSummoner`'s second half (`:227-231`): `onHitDodge = true` —
+    /// the "Holy Protection" strike-grant (`Player.OnHit` `:6928-6931`).
     /// W4-d115.
     OnHitDodge,
-    /// H6-5 — `Benefits.Orichalcum` (`ArmorSetBonuses.cs:215-218`):
+    /// H6-5 — `Benefits.Orichalcum` (`ArmorSetBonuses.cs:217-220`):
     /// `onHitPetal = true`, the strike-grant flag `Player.OnHit`'s petal arm
-    /// (`:6964-6982`) consumes to spawn the 221 FlowerPetal.
+    /// (`:6954-6976`) consumes to spawn the 221 FlowerPetal.
     OnHitPetal,
-    /// F4-S1 — `Benefits.Palladium` (`ArmorSetBonuses.cs:210-213`):
-    /// `onHitRegen = true`; `Player.OnHit` (`:6942-6945`) re-grants Rapid
+    /// F4-S1 — `Benefits.Palladium` (`ArmorSetBonuses.cs:212-215`):
+    /// `onHitRegen = true`; `Player.OnHit` (`:6932-6935`) re-grants Rapid
     /// Healing (58) for 300 ticks.
     OnHitRegen,
-    /// F4-S1 — `Benefits.Titanium` (`ArmorSetBonuses.cs:220-223`):
-    /// `onHitTitaniumStorm = true`; `Player.OnHit` (`:6928-6937`) sets the
+    /// F4-S1 — `Benefits.Titanium` (`ArmorSetBonuses.cs:222-225`):
+    /// `onHitTitaniumStorm = true`; `Player.OnHit` (`:6918-6927`) sets the
     /// 10-tick cooldown, re-grants Titanium Storm (306) and spawns a 908.
     OnHitTitaniumStorm,
     /// W4-e1 — `Benefits.Solar` (`ArmorSetBonuses.cs:37-40`): the Solar Flare
     /// set's shield-charge machine (`ApplySetBonus_Solar`,
-    /// `Player.cs:16366-16439`, dust site 16389). The machine runs in
+    /// `Player.cs:16467-16540`, dust site 16490). The machine runs in
     /// `player.rs::apply_set_bonus_solar` (it queues dust); the flag here is
     /// `setSolar`.
     Solar,
     /// W4-e1 — `Benefits.Vortex` (`ArmorSetBonuses.cs:42-45`): `setVortex`
-    /// (the stealth ring dust sites 25877/25887, `Player.cs:25826-25894`).
+    /// (the stealth ring dust sites 26059/26069, `Player.cs:26008-26077`).
     Vortex,
-    /// F4-16 — the three Chlorophyte sets (`ArmorSetBonuses.cs:127-145`):
+    /// F4-16 — the three Chlorophyte sets (`ArmorSetBonuses.cs:129-147`):
     /// `AddBuff(60, 5)` + `setChlorophyte = true` each tick. The melee
     /// `endurance += 0.05` and summon `maxMinions += 2` stat halves ride the
     /// tr-core `SET_STATS` rows.
     Chlorophyte,
     /// `Benefits.Angler` (`ArmorSetBonuses.cs:149-152`):
     /// `player.anglerSetSpawnReduction = true` — the `NPC.GetSpawnRate`
-    /// rate ×1.3 / `maxSpawns` ×0.7 arm (`NPC.cs:717-721`). The registration
+    /// rate ×1.3 / `maxSpawns` ×0.7 arm (`NPC.cs:718-722`). The registration
     /// rows land here; the write itself is BLOCKED-CROSSFILE: the port has
-    /// no `Player` field (its declaration + `ResetEffects` clear, `:18729`,
+    /// no `Player` field (its declaration + `ResetEffects` clear, `:18830`,
     /// live in `player.rs`) and the `SpawnFlags.angler_set` feed is
     /// `world_sim/npcs.rs:14019`.
     Angler,
@@ -178,7 +178,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::AshWoodBonus],
     },
-    // `:414` — Benefits.Gladiator.
+    // `:412` — Benefits.Gladiator.
     ArmorSetRow {
         name: "Gladiator",
         text_key: "ArmorSetBonus.Gladiator",
@@ -188,7 +188,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::NoKnockback],
     },
-    // `:466-468` — Benefits.Orichalcum: the three head variants expand to the
+    // `:459-460` — Benefits.Orichalcum: the three head variants expand to the
     // three set triples (`Create(...).Set(1210,1213,1214).Set(1211,...)
     // .Set(1212,...)`). The set grants `onHitPetal` (the 221 FlowerPetal
     // producer). H6-5.
@@ -219,7 +219,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitPetal],
     },
-    // F4-S1 — `:463-465` Benefits.Palladium: the three head variants
+    // F4-S1 — `:457-458` Benefits.Palladium: the three head variants
     // (1205/1206/1207) over the shared body 1208 + legs 1209 →
     // `onHitRegen`.
     ArmorSetRow {
@@ -249,7 +249,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitRegen],
     },
-    // F4-S1 — `:469-471` Benefits.Titanium: the three head variants
+    // F4-S1 — `:461-462` Benefits.Titanium: the three head variants
     // (1215/1216/1217) over the shared body 1218 + legs 1219 →
     // `onHitTitaniumStorm`.
     ArmorSetRow {
@@ -279,7 +279,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitTitaniumStorm],
     },
-    // `:416` — Benefits.Fossil.
+    // `:414` — Benefits.Fossil.
     ArmorSetRow {
         name: "Fossil",
         text_key: "ArmorSetBonus.Fossil",
@@ -289,7 +289,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::AmmoCost80],
     },
-    // `:437` — Benefits.ShadowScale: {102,956}×{101,957}×{100,958},
+    // `:432` — Benefits.ShadowScale: {102,956}×{101,957}×{100,958},
     // head-outer/body-middle/legs-inner (`ArmorSetBonus.cs:112-124`).
     ArmorSetRow { name: "ShadowScale", text_key: "ArmorSetBonus.ShadowScale", head: 102, body: 101, legs: 100, primary: PrimaryPart::None, flags: &[SetFlag::ShadowArmor] },
     ArmorSetRow { name: "ShadowScale", text_key: "ArmorSetBonus.ShadowScale", head: 102, body: 101, legs: 958, primary: PrimaryPart::None, flags: &[SetFlag::ShadowArmor] },
@@ -299,7 +299,7 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "ShadowScale", text_key: "ArmorSetBonus.ShadowScale", head: 956, body: 101, legs: 958, primary: PrimaryPart::None, flags: &[SetFlag::ShadowArmor] },
     ArmorSetRow { name: "ShadowScale", text_key: "ArmorSetBonus.ShadowScale", head: 956, body: 957, legs: 100, primary: PrimaryPart::None, flags: &[SetFlag::ShadowArmor] },
     ArmorSetRow { name: "ShadowScale", text_key: "ArmorSetBonus.ShadowScale", head: 956, body: 957, legs: 958, primary: PrimaryPart::None, flags: &[SetFlag::ShadowArmor] },
-    // `:438` — Benefits.Crimson.
+    // `:433` — Benefits.Crimson.
     ArmorSetRow {
         name: "Crimson",
         text_key: "ArmorSetBonus.Crimson",
@@ -309,7 +309,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::CrimsonRegen],
     },
-    // `:439` — Benefits.SpectreHealing (PartType.Head; the −40% magic
+    // `:434` — Benefits.SpectreHealing (PartType.Head; the −40% magic
     // damage half rides tr-core SET_STATS, W4-d6 residual).
     ArmorSetRow {
         name: "SpectreHealing",
@@ -320,7 +320,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::Head,
         flags: &[SetFlag::SpectreHeal],
     },
-    // `:440` — Benefits.SpectreDamage (PartType.Head).
+    // `:435` — Benefits.SpectreDamage (PartType.Head).
     ArmorSetRow {
         name: "SpectreDamage",
         text_key: "ArmorSetBonus.SpectreDamage",
@@ -330,7 +330,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::Head,
         flags: &[SetFlag::SpectreHurt],
     },
-    // `:441` — Benefits.Meteor.
+    // `:436` — Benefits.Meteor.
     ArmorSetRow {
         name: "Meteor",
         text_key: "ArmorSetBonus.Meteor",
@@ -340,7 +340,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::SpaceGun],
     },
-    // `:442` — Benefits.Frost (the damage half rides tr-core SET_STATS).
+    // `:437` — Benefits.Frost (the damage half rides tr-core SET_STATS).
     ArmorSetRow {
         name: "Frost",
         text_key: "ArmorSetBonus.Frost",
@@ -350,7 +350,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::FrostBurn],
     },
-    // `:443` — Benefits.Jungle: {228,960}×{229,961}×{230,962}. The
+    // `:438` — Benefits.Jungle: {228,960}×{229,961}×{230,962}. The
     // `manaCost -= 0.16f` half rides tr-core SET_STATS (all 8 triples).
     ArmorSetRow { name: "Jungle", text_key: "ArmorSetBonus.Jungle", head: 228, body: 229, legs: 230, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Jungle", text_key: "ArmorSetBonus.Jungle", head: 228, body: 229, legs: 962, primary: PrimaryPart::None, flags: &[] },
@@ -360,7 +360,7 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "Jungle", text_key: "ArmorSetBonus.Jungle", head: 960, body: 229, legs: 962, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Jungle", text_key: "ArmorSetBonus.Jungle", head: 960, body: 961, legs: 230, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Jungle", text_key: "ArmorSetBonus.Jungle", head: 960, body: 961, legs: 962, primary: PrimaryPart::None, flags: &[] },
-    // `:444` — Benefits.Molten (the meleeDamage half rides tr-core).
+    // `:439` — Benefits.Molten (the meleeDamage half rides tr-core).
     ArmorSetRow {
         name: "Molten",
         text_key: "ArmorSetBonus.Molten",
@@ -370,7 +370,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::FireWalk, SetFlag::MoltenFireImmune],
     },
-    // `:445` — Benefits.Snow: {803,978}×{804,979}×{805,980}. The
+    // `:440` — Benefits.Snow: {803,978}×{804,979}×{805,980}. The
     // buffImmune[46]/[47] halves ride tr-core set_buff_immunity (all 8).
     ArmorSetRow { name: "Snow", text_key: "ArmorSetBonus.Snow", head: 803, body: 804, legs: 805, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Snow", text_key: "ArmorSetBonus.Snow", head: 803, body: 804, legs: 980, primary: PrimaryPart::None, flags: &[] },
@@ -380,7 +380,7 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "Snow", text_key: "ArmorSetBonus.Snow", head: 978, body: 804, legs: 980, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Snow", text_key: "ArmorSetBonus.Snow", head: 978, body: 979, legs: 805, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Snow", text_key: "ArmorSetBonus.Snow", head: 978, body: 979, legs: 980, primary: PrimaryPart::None, flags: &[] },
-    // `:446` — Benefits.Mining: {88,5588,4008}×{410,5589}×{411,5590}.
+    // `:441` — Benefits.Mining: {88,5588,4008}×{410,5589}×{411,5590}.
     // The pickSpeed half rides tr-core SET_STATS (all 12 triples).
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 88, body: 410, legs: 411, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 88, body: 410, legs: 5590, primary: PrimaryPart::None, flags: &[] },
@@ -394,8 +394,8 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 410, legs: 5590, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 5589, legs: 411, primary: PrimaryPart::None, flags: &[] },
     ArmorSetRow { name: "Mining", text_key: "ArmorSetBonus.Mining", head: 4008, body: 5589, legs: 5590, primary: PrimaryPart::None, flags: &[] },
-    // F4-16 — `:447-450` the three Chlorophyte sets: `AddBuff(60, 5)` +
-    // `setChlorophyte = true` each tick (`ArmorSetBonuses.cs:127-145`). The
+    // F4-16 — `:442-444` the three Chlorophyte sets: `AddBuff(60, 5)` +
+    // `setChlorophyte = true` each tick (`ArmorSetBonuses.cs:129-147`). The
     // melee `endurance += 0.05f` / summon `maxMinions += 2` stat halves are
     // tr-core SET_STATS rows; this seam only grants the leaf-crystal buff +
     // flag (the `UpdateArmorSets_Always_Chlorophyte` clear keeps it honest).
@@ -406,10 +406,10 @@ pub const SETS: &[ArmorSetRow] = &[
     // `:445` — Benefits.Angler: {2367,5591}×{2368,5592}×{2369,5593}
     // (`Create(...).Set(new int[2]{2367,5591}, ...)`, `ArmorSetBonuses.cs:445`).
     // The benefit is `player.anglerSetSpawnReduction = true` (`:149-152`),
-    // which `NPC.GetSpawnRate` reads as rate ×1.3 / cap ×0.7 (`NPC.cs:717-721`);
+    // which `NPC.GetSpawnRate` reads as rate ×1.3 / cap ×0.7 (`NPC.cs:718-722`);
     // the spawner consumer already exists (`spawner.rs:1270-1272`).
     // BLOCKED-CROSSFILE: arming it needs a `Player` field + its `ResetEffects`
-    // clear (`Player.cs:18729`, `crates/tr-app/src/player.rs`) and the
+    // clear (`Player.cs:18830`, `crates/tr-app/src/player.rs`) and the
     // `SpawnFlags.angler_set` feed (`world_sim/npcs.rs:14019`) — the rows below
     // complete the registration/tooltip tables only.
     ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 2368, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
@@ -468,7 +468,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::Head,
         flags: &[SetFlag::AmmoCost75],
     },
-    // W4-d115 — `:472` Benefits.HallowedSummoner (`:225-229`): the
+    // W4-d115 — `:463` Benefits.HallowedSummoner (`:227-231`): the
     // `onHitDodge` half (the `maxMinions += 2` stat half is tr-core's
     // HallowedSummoner rows, S1-P-i25 — no double-apply). The registration
     // is `Set(new int[2]{4873,4899}, new int[2]{551,4900}, new int[2]{552,
@@ -484,7 +484,7 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "HallowedSummoner", text_key: "ArmorSetBonus.HallowedSummoner", head: 4899, body: 551, legs: 4901, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
     ArmorSetRow { name: "HallowedSummoner", text_key: "ArmorSetBonus.HallowedSummoner", head: 4899, body: 4900, legs: 552, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
     ArmorSetRow { name: "HallowedSummoner", text_key: "ArmorSetBonus.HallowedSummoner", head: 4899, body: 4900, legs: 4901, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
-    // W4-d115 — `:473` Benefits.Hallowed (`:231-234`): `onHitDodge` alone.
+    // W4-d115 — `:464` Benefits.Hallowed (`:233-236`): `onHitDodge` alone.
     // `Set(new int[6]{558,553,559,4898,4897,4896}, new int[2]{551,4900},
     // new int[2]{552,4901})` — 24 triples, head order verbatim.
     ArmorSetRow { name: "Hallowed", text_key: "ArmorSetBonus.Hallowed", head: 558, body: 551, legs: 552, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
@@ -511,7 +511,7 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "Hallowed", text_key: "ArmorSetBonus.Hallowed", head: 4896, body: 551, legs: 4901, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
     ArmorSetRow { name: "Hallowed", text_key: "ArmorSetBonus.Hallowed", head: 4896, body: 4900, legs: 552, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
     ArmorSetRow { name: "Hallowed", text_key: "ArmorSetBonus.Hallowed", head: 4896, body: 4900, legs: 4901, primary: PrimaryPart::Head, flags: &[SetFlag::OnHitDodge] },
-    // W4-e1 — `:479` Benefits.Solar (the shield-charge machine, dust 16389).
+    // W4-e1 — `:470` Benefits.Solar (the shield-charge machine, dust 16490).
     ArmorSetRow {
         name: "Solar",
         text_key: "ArmorSetBonus.Solar",
@@ -521,7 +521,7 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::Solar],
     },
-    // W4-e1 — `:480` Benefits.Vortex (the stealth rings, dust 25877/25887).
+    // W4-e1 — `:471` Benefits.Vortex (the stealth rings, dust 26059/26069).
     ArmorSetRow {
         name: "Vortex",
         text_key: "ArmorSetBonus.Vortex",
@@ -638,13 +638,13 @@ impl QueryResult {
     }
 }
 
-/// `ArmorSetBonus.QueryCount` + `TryCounting` (`ArmorSetBonus.cs:174-193`):
+/// `ArmorSetBonus.QueryCount` + `TryCounting` (`ArmorSetBonus.cs:180-199`):
 /// a `neededItem == 0` piece is a wildcard — it neither counts towards
 /// `ItemsNeeded` nor can match (the Wizard/Magic Hat head-only rows).
 pub fn query_count(row: &ArmorSetRow, head: i32, body: i32, legs: i32) -> QueryResult {
     let mut result = QueryResult::default();
     let mut try_counting = |tested: i32, needed: i32| {
-        // `:183-193`.
+        // `:189-199`.
         if needed != 0 {
             result.items_needed += 1;
             if tested == needed {
@@ -658,7 +658,7 @@ pub fn query_count(row: &ArmorSetRow, head: i32, body: i32, legs: i32) -> QueryR
     result
 }
 
-/// `ArmorSetBonuses.GetCompleteSet` (`ArmorSetBonuses.cs:512-540`) over
+/// `ArmorSetBonuses.GetCompleteSet` (`ArmorSetBonuses.cs:512-531`) over
 /// the [`SETS`] table, which mirrors all 64 `Initialize` families
 /// (`:392-484`): the first row whose `QueryCount` is complete. The C#
 /// walks `SetsContaining[HeadItem]`; every family has a distinct head id
@@ -682,14 +682,14 @@ fn effective_armor_kind(p: &Player, slot: usize) -> i32 {
     p.get_effective_armor(slot).0.kind as i32
 }
 
-/// The wave-D hook: `Player.UpdateArmorSets` (`Player.cs:16304-16306` →
+/// The wave-D hook: `Player.UpdateArmorSets` (`Player.cs:16405-16414` →
 /// `ArmorSetBonuses.GetCompleteSet(...)?.Effect(this)`, called at
-/// `:25685` after `UpdateEquips` `:25633`). Grants the completed set's
+/// `:25866` after `UpdateEquips` `:25814`). Grants the completed set's
 /// flag halves — everything except the ammo-cost flags, which ride
 /// [`grant_set_ammo_flags`] in the ammo-mastery seam (its per-tick clear
 /// runs after this update). Called from `player.rs` right after
 /// `accessory_defense::apply_defense_accessories`, i.e. AFTER the
-/// equipment-flag clears (the C#'s `ResetEffects` `:25491` precedes
+/// equipment-flag clears (the C#'s `ResetEffects` `:25672` precedes
 /// `UpdateArmorSets`).
 pub fn apply_armor_set_bonuses(p: &mut Player) {
     // `ArmorSetBonus.QueryContext` (`ArmorSetBonus.cs:20-24`) derives Head/Body/
@@ -706,8 +706,8 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
     );
     // F4-7 — the completed set's SCALAR rows (`set_stats`) and its
     // `statDefense` bonus (`set_bonus_defense`) belong to `UpdateArmorSets`
-    // (`Player.cs:25685` = `ArmorSetBonuses.GetCompleteSet(...).Effect`),
-    // i.e. AFTER `UpdateBuffs` (`:25566`) and `UpdateEquips` (`:25633`).
+    // (`Player.cs:25866` = `ArmorSetBonuses.GetCompleteSet(...).Effect`),
+    // i.e. AFTER `UpdateBuffs` (`:25747`) and `UpdateEquips` (`:25814`).
     // They were applied in the `ResetEffects` block before, so the Sunflower
     // (146) `moveSpeed *= 1.1` arm multiplied the armor/set moveSpeed adds
     // (Ninja+Sunflower 1.32 instead of the C# 1.30). Applied here they land
@@ -731,7 +731,13 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
         // (`ArmorSetBonuses.cs:15`); the whip sweep reads the field.
         p.whip_range_multiplier += set.whip_range;
         p.endurance += set.endurance;
-        p.thorns += set.thorns;
+        // `ArmorSetBonuses.cs:162` — Turtle `player.thorns = 1f;` ASSIGNS:
+        // it overwrites the `UpdateBuffs` value (`Player.cs:25747`, e.g.
+        // Dryad's Ward's +0.5, `:10383-10386`) rather than adding to it.
+        // The other rows carry `thorns == 0.0` and leave the field alone.
+        if set.thorns != 0.0 {
+            p.thorns = set.thorns;
+        }
         p.cactus_thorns |= set.cactus_thorns;
         p.turtle_thorns |= set.turtle_thorns;
         p.whip_use_time_multiplier *= set.whip_use_time_mult;
@@ -744,25 +750,25 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
     };
     for flag in row.flags {
         match flag {
-            // `ArmorSetBonuses.cs:312-315` — Benefits.ShadowScale.
+            // `ArmorSetBonuses.cs:314-317` — Benefits.ShadowScale.
             SetFlag::ShadowArmor => p.shadow_armor = true,
-            // `:248-251` — Benefits.Crimson.
+            // `:250-253` — Benefits.Crimson.
             SetFlag::CrimsonRegen => p.crimson_regen = true,
-            // `:253-257` — Benefits.SpectreHealing's ghostHeal (the
+            // `:255-259` — Benefits.SpectreHealing's ghostHeal (the
             // magicDamage −0.4 half rides tr-core SET_STATS).
             SetFlag::SpectreHeal => p.ghost_heal = true,
-            // `:259-262` — Benefits.SpectreDamage's ghostHurt.
+            // `:261-264` — Benefits.SpectreDamage's ghostHurt.
             SetFlag::SpectreHurt => p.ghost_hurt = true,
-            // `:264-267` — Benefits.Meteor.
+            // `:266-269` — Benefits.Meteor.
             SetFlag::SpaceGun => p.space_gun = true,
-            // `:327-330` — Benefits.Gladiator.
+            // `:329-332` — Benefits.Gladiator.
             SetFlag::NoKnockback => p.no_knockback = true,
-            // `:284` — Benefits.Molten's fireWalk.
+            // `:286` — Benefits.Molten's fireWalk.
             SetFlag::FireWalk => p.fire_walk = true,
-            // `:285-288` — Benefits.Molten's gated buffImmune[24]. The
+            // `:287-290` — Benefits.Molten's gated buffImmune[24]. The
             // vampire sun-scorch granter landed with W4-f30
-            // (`sun_scorch.rs::update_sun_scorch`, `Player.cs:28709`): the
-            // burn's `Array.Clear` (`:28653`) strips this immunity on the
+            // (`sun_scorch.rs::update_sun_scorch`, `Player.cs:28941`): the
+            // burn's `Array.Clear` (`:28884`) strips this immunity on the
             // burning ticks, so the gate holds while the flag stands.
             SetFlag::MoltenFireImmune => {
                 if !p.vampire_burning_in_sunlight {
@@ -771,40 +777,40 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
                     }
                 }
             }
-            // `:380-383` — Benefits.AshWood.
+            // `:382-385` — Benefits.AshWood.
             SetFlag::AshWoodBonus => p.ash_wood_bonus = true,
-            // `:271` — Benefits.Frost's frostBurn.
+            // `:273` — Benefits.Frost's frostBurn.
             SetFlag::FrostBurn => p.frost_burn = true,
             // The ammo-cost flags belong to the ammo-mastery seam
             // (`world_sim/player.rs::grant_ammo_mastery` clears them
             // after this update) — granted in `grant_set_ammo_flags`.
             SetFlag::AmmoCost80 | SetFlag::AmmoCost75 => {}
-            // `ArmorSetBonuses.cs:231-234` — Benefits.Hallowed (and
-            // HallowedSummoner's `:228`): the Holy Protection strike-grant
-            // flag; `Player.OnHit` (`Player.cs:6938-6941`) consumes it.
+            // `ArmorSetBonuses.cs:233-236` — Benefits.Hallowed (and
+            // HallowedSummoner's `:230`): the Holy Protection strike-grant
+            // flag; `Player.OnHit` (`Player.cs:6928-6931`) consumes it.
             // W4-d115.
             SetFlag::OnHitDodge => p.on_hit_dodge = true,
-            // H6-5 — `ArmorSetBonuses.cs:215-218` Benefits.Orichalcum:
-            // `onHitPetal = true`. `Player.OnHit` (`:6964-6982`) spawns the
+            // H6-5 — `ArmorSetBonuses.cs:217-220` Benefits.Orichalcum:
+            // `onHitPetal = true`. `Player.OnHit` (`:6954-6976`) spawns the
             // 221 FlowerPetal on the next melee/projectile strike.
             SetFlag::OnHitPetal => p.on_hit_petal = true,
-            // F4-S1 — `ArmorSetBonuses.cs:210-213` Benefits.Palladium:
+            // F4-S1 — `ArmorSetBonuses.cs:212-215` Benefits.Palladium:
             // `onHitRegen = true` (the OnHit buff-58 re-grant).
             SetFlag::OnHitRegen => p.on_hit_regen = true,
-            // F4-S1 — `ArmorSetBonuses.cs:220-223` Benefits.Titanium:
+            // F4-S1 — `ArmorSetBonuses.cs:222-225` Benefits.Titanium:
             // `onHitTitaniumStorm = true` (the OnHit buff-306 + 908 spawn).
             SetFlag::OnHitTitaniumStorm => p.on_hit_titanium_storm = true,
             // W4-e1 — `:37-40` Benefits.Solar: the shield-charge machine
-            // (`ApplySetBonus_Solar` `Player.cs:16366-16439`, dust 16389).
+            // (`ApplySetBonus_Solar` `Player.cs:16467-16540`, dust 16490).
             // The machine queues the gain burst; the drain replays it.
             SetFlag::Solar => p.apply_set_bonus_solar(),
             // W4-e1 — `:42-45` Benefits.Vortex: `setVortex` (the stealth
-            // rings, dust 25877/25887).
+            // rings, dust 26059/26069).
             SetFlag::Vortex => p.set_vortex = true,
-            // F4-16 — `ArmorSetBonuses.cs:127-145`: every Chlorophyte triple
+            // F4-16 — `ArmorSetBonuses.cs:129-147`: every Chlorophyte triple
             // grants the Crystal Leaf (buff 60) for 5 ticks and arms
             // `setChlorophyte`; the Always pass clears buff 60 when the flag
-            // falls (`Player.cs:16323-16329`).
+            // falls (`Player.cs:16424-16430`).
             SetFlag::Chlorophyte => {
                 p.buffs.add_buff(60, 5);
                 p.set_chlorophyte = true;
@@ -821,14 +827,14 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
 /// The ammo-set half of the wave-D hook, called at the tail of
 /// `world_sim/player.rs::grant_ammo_mastery` (after its clear, before
 /// the shoot path reads the flags): `Benefits.Fossil`
-/// (`ArmorSetBonuses.cs:337-340`), `CobaltRanged` (`:174-177`),
-/// `MythrilRanged` (`:189-192`) → `ammoCost80`; `AdamantiteRanged`
-/// (`:205-208`) → `ammoCost75`. The C# grants these inside
-/// `UpdateArmorSets` (`Player.cs:25685`); the port's ammo flags are
+/// (`ArmorSetBonuses.cs:339-342`), `CobaltRanged` (`:176-179`),
+/// `MythrilRanged` (`:191-194`) → `ammoCost80`; `AdamantiteRanged`
+/// (`:207-210`) → `ammoCost75`. The C# grants these inside
+/// `UpdateArmorSets` (`Player.cs:25866`); the port's ammo flags are
 /// cleared/re-derived later in the tick, so the grant lives with them.
 pub fn grant_set_ammo_flags(p: &mut Player, armor: &[ItemSlot; ARMOR]) {
     // The C# `GrantArmorBenefits` walk reads `GetEffectiveArmor` (`Player.cs:
-    // 12919-12940`), so a loadout-shared piece fills an air live slot. `armor`
+    // 13002-13013`), so a loadout-shared piece fills an air live slot. `armor`
     // is the tick's live `App.equip.armor` snapshot (same data `armor_items`
     // holds); a non-air entry is returned verbatim, an air one asks the
     // shared-loadout lookup.
@@ -878,7 +884,7 @@ pub fn space_gun_skips_mana_regen_delay(space_gun: bool, item_kind: u16) -> bool
 // ---------------------------------------------------------------------------
 
 /// The `UI.ItemSetBonusDecidedBy*` row for a primary part
-/// (`ArmorSetBonus.cs:232-238`).
+/// (`ArmorSetBonus.cs:161-167`).
 fn decided_by_key(part: PrimaryPart) -> &'static str {
     match part {
         PrimaryPart::Head => "UI.ItemSetBonusDecidedByHead",
@@ -888,7 +894,7 @@ fn decided_by_key(part: PrimaryPart) -> &'static str {
     }
 }
 
-/// `ArmorSetBonus.GetPart` (`ArmorSetBonus.cs:163-172`).
+/// `ArmorSetBonus.GetPart` (`ArmorSetBonus.cs:169-178`).
 fn row_part(row: &ArmorSetRow, part: PrimaryPart) -> i32 {
     match part {
         PrimaryPart::Head => row.head,
@@ -898,10 +904,10 @@ fn row_part(row: &ArmorSetRow, part: PrimaryPart) -> i32 {
     }
 }
 
-/// `ArmorSetBonus.GetTooltipForSinglePiece` (`ArmorSetBonus.cs:195-206`):
+/// `ArmorSetBonus.GetTooltipForSinglePiece` (`ArmorSetBonus.cs:201-212`):
 /// the unworn piece's grey "Set Bonus: …" row. When the set has a
 /// primary part and this piece is not it, the description collapses to
-/// the "Changes with … piece" row (`:198-201`).
+/// the "Changes with … piece" row (`:204-207`).
 pub fn tooltip_for_single_piece(row: &ArmorSetRow, item_type: i32) -> String {
     let description = if row.primary != PrimaryPart::None && row_part(row, row.primary) != item_type
     {
@@ -909,17 +915,17 @@ pub fn tooltip_for_single_piece(row: &ArmorSetRow, item_type: i32) -> String {
     } else {
         crate::lang::text(row.text_key)
     };
-    // `ItemSetBonusGeneral.FormatWith({ Description })` (`:202-205`,
-    // the template `UI.ItemSetBonusGeneral`, `:231`).
+    // `ItemSetBonusGeneral.FormatWith({ Description })` (`:208-211`,
+    // the template `UI.ItemSetBonusGeneral`, `:159`).
     crate::lang::text_format_with(
         "UI.ItemSetBonusGeneral",
         &[("Description", Substitution::Text(description))],
     )
 }
 
-/// `ArmorSetBonus.GetTooltipForWornArmor` (`ArmorSetBonus.cs:208-221`):
+/// `ArmorSetBonus.GetTooltipForWornArmor` (`ArmorSetBonus.cs:214-227`):
 /// the worn piece's "Set Bonus (found/needed)" row; the primary-part
-/// mismatch compares the CONTEXT's piece against the row's (`:211`).
+/// mismatch compares the CONTEXT's piece against the row's (`:217`).
 pub fn tooltip_for_worn_armor(
     row: &ArmorSetRow,
     head: i32,
@@ -940,7 +946,7 @@ pub fn tooltip_for_worn_armor(
             crate::lang::text(row.text_key)
         };
     // `ItemSetBonusEquipped.FormatWith({ Description, Numerator,
-    // Denominator })` (`:215-220`, the template `:230`).
+    // Denominator })` (`:221-226`, the template `:157`).
     crate::lang::text_format_with(
         "UI.ItemSetBonusEquipped",
         &[
@@ -951,10 +957,10 @@ pub fn tooltip_for_worn_armor(
     )
 }
 
-/// The worn-arm tooltip's set pick (`Main.cs:21280-21306`): among the
+/// The worn-arm tooltip's set pick (`Main.cs:21685-21729`): among the
 /// rows containing the hovered piece, keep the first, then prefer the
 /// row with MORE pieces needed, breaking ties by MORE pieces found
-/// (`:21292-21304`). Returns the picked row and its count.
+/// (`:21710-21722`). Returns the picked row and its count.
 ///
 /// The scan iterates [`SETS`], which now registers all 64
 /// `ArmorSetBonuses.Initialize` families (`ArmorSetBonuses.cs:392-484`) —
@@ -968,6 +974,12 @@ pub fn best_worn_set(
     body: i32,
     legs: i32,
 ) -> Option<(&'static ArmorSetRow, QueryResult)> {
+    // `ArmorSetBonuses.cs:509` — `BuildLookup` resets `SetsContaining[0]` to
+    // the empty array after the group-by passes, so the `legs == 0` wildcard
+    // rows (Wizard/MagicHat) never select for item type 0.
+    if item_type == 0 {
+        return None;
+    }
     let mut best: Option<&'static ArmorSetRow> = None;
     let mut result = QueryResult::default();
     for row in SETS
@@ -1008,7 +1020,7 @@ mod tests {
         p.update(w, PlayerInput::default());
     }
 
-    /// `ArmorSetBonuses.cs:437` + `ArmorSetBonus.cs:98-126` — the Shadow
+    /// `ArmorSetBonuses.cs:432` + `ArmorSetBonus.cs:98-126` — the Shadow
     /// Scale registration expands to all 8 ancient/pure combinations.
     #[test]
     fn the_shadow_scale_table_expands_the_eight_piece_combinations() {
@@ -1056,7 +1068,7 @@ mod tests {
         }
     }
 
-    /// `:443`/`:445`/`:446` — the Jungle/Snow/Mining Cartesian products.
+    /// `:438`/`:440`/`:441` — the Jungle/Snow/Mining Cartesian products.
     #[test]
     fn the_mixed_set_tables_match_the_builder_cartesian_products() {
         assert_eq!(SETS.iter().filter(|r| r.name == "Jungle").count(), 8);
@@ -1072,20 +1084,20 @@ mod tests {
         assert!(complete_set(5588, 410, 5590).unwrap().flags.is_empty());
     }
 
-    /// `:414` + `:327-330` — the Gladiator set's knockback immunity;
-    /// the Hurt gate reads the flag (`Player.cs:38519-38524`).
+    /// `:412` + `:329-332` — the Gladiator set's knockback immunity;
+    /// the Hurt gate reads the flag (`Player.cs:38898-38903`).
     #[test]
     fn the_gladiator_set_grants_knockback_immunity() {
         let (w, mut p) = rig();
         wear(&w, &mut p, 3187, 3188, 3189);
         assert!(p.no_knockback);
-        // Taking the helm off clears it (ResetEffects, `:18356`).
+        // Taking the helm off clears it (ResetEffects, `:18457`).
         p.equipped[0] = 0;
         p.update(&w, PlayerInput::default());
         assert!(!p.no_knockback);
     }
 
-    /// `:441` + `:264-267` — the Meteor set's spaceGun flag.
+    /// `:436` + `:266-269` — the Meteor set's spaceGun flag.
     #[test]
     fn the_meteor_set_grants_the_space_gun_flag() {
         let (w, mut p) = rig();
@@ -1093,7 +1105,7 @@ mod tests {
         assert!(p.space_gun);
         p.equipped[0] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.space_gun, "ResetEffects clears spaceGun (`:18364`)");
+        assert!(!p.space_gun, "ResetEffects clears spaceGun (`:18465`)");
     }
 
     /// `Player.cs:53350-53369` — the 3269 arm plus the four exempt weapons;
@@ -1119,7 +1131,7 @@ mod tests {
         assert!(!space_gun_skips_mana_regen_delay(true, 0));
     }
 
-    /// `:444` + `:281-289` — Molten: fireWalk + the gated fire immunity;
+    /// `:439` + `:283-291` — Molten: fireWalk + the gated fire immunity;
     /// the +10% melee damage stays tr-core's (no double-apply).
     #[test]
     fn the_molten_set_grants_fire_walk_and_the_gated_fire_immunity() {
@@ -1129,7 +1141,7 @@ mod tests {
         assert!(p.buffs.buff_immune[24]);
         // The piece 232's +7% (ARMOR_STATS) + the set's +10% — once each.
         assert!((p.melee_damage - 1.17).abs() < 1e-4);
-        // The gate (`ArmorSetBonuses.cs:285-288`): while the vampire
+        // The gate (`ArmorSetBonuses.cs:287-290`): while the vampire
         // sun-scorch flag stands, the immunity is withheld.
         p.buffs.buff_immune[24] = false;
         p.vampire_burning_in_sunlight = true;
@@ -1141,18 +1153,37 @@ mod tests {
         assert!(p.buffs.buff_immune[24]);
     }
 
-    /// W4-d6 residual — `:439` + `:253-257`: the Spectre Hood set grants
+    /// `ArmorSetBonuses.cs:162` — Turtle `player.thorns = 1f;` ASSIGNS:
+    /// it overwrites the `UpdateBuffs` value (`Player.cs:25747`, e.g.
+    /// Dryad's Ward's +0.5 at `:10383-10386`) instead of adding to it, so
+    /// the tally stays 1.0 (not 1.5) and the ward alone keeps 0.5.
+    #[test]
+    fn the_turtle_set_assigns_thorns_over_the_wards_half() {
+        let (w, mut p) = rig();
+        wear(&w, &mut p, 1316, 1317, 1318);
+        assert_eq!(p.thorns, 1.0);
+        // Dryad's Ward (buff 165): `thorns += 0.5f` while under 1.
+        p.buffs.add_buff(165, 600);
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.thorns, 1.0, "Turtle assigns 1f, overwriting the ward's 0.5");
+        // Without the Turtle set the ward's +0.5 is the live value.
+        p.equipped[0] = 0;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.thorns, 0.5, "the ward alone grants 0.5");
+    }
+
+    /// W4-d6 residual — `:434` + `:255-259`: the Spectre Hood set grants
     /// `ghostHeal` and the −40% magic damage (tr-core SET_STATS). The Mask
-    /// set (`:440` + `:259-262`) grants `ghostHurt` instead — the two heads
+    /// set (`:435` + `:261-264`) grants `ghostHurt` instead — the two heads
     /// never co-grant.
     #[test]
     fn w4_d6_the_spectre_sets_grant_their_ghost_flags_and_the_hood_damage_cut() {
         let (w, mut p) = rig();
         wear(&w, &mut p, 1503, 1504, 1505);
-        assert!(p.ghost_heal, "the hood set's ghostHeal (:255)");
+        assert!(p.ghost_heal, "the hood set's ghostHeal (:257)");
         assert!(!p.ghost_hurt, "the hood never grants ghostHurt");
-        // The pieces: robe +7% (:13686-13690), pants +8% (:13691-13696);
-        // the set: −40% (:256). 1 + 0.07 + 0.08 − 0.4 = 0.75.
+        // The pieces: robe +7% (:13773-13777), pants +8% (:13778-13782);
+        // the set: −40% (:258). 1 + 0.07 + 0.08 − 0.4 = 0.75.
         assert!(
             (p.magic_damage - 0.75).abs() < 1e-4,
             "the −40% set cut lands once ({})",
@@ -1162,24 +1193,24 @@ mod tests {
         // +10% magic damage stands, ARMOR_STATS 2189).
         let (w2, mut p2) = rig();
         wear(&w2, &mut p2, 2189, 1504, 1505);
-        assert!(p2.ghost_hurt, "the mask set's ghostHurt (:261)");
+        assert!(p2.ghost_hurt, "the mask set's ghostHurt (:263)");
         assert!(!p2.ghost_heal);
         assert!((p2.magic_damage - 1.25).abs() < 1e-4, "1 + 0.1 + 0.07 + 0.08");
-        // ResetEffects clears both (`Player.cs:18723-18724`); the seam
+        // ResetEffects clears both (`Player.cs:18824-18825`); the seam
         // re-grants per tick — a bare apply after a manual clear re-arms.
         p.ghost_heal = false;
         apply_armor_set_bonuses(&mut p);
         assert!(p.ghost_heal);
     }
 
-    /// `:438` + `:248-251` — Crimson: the flag and the regen-time add
-    /// (`Player.cs:19117-19120` → `RegenInputs.extra_time`).
+    /// `:433` + `:250-253` — Crimson: the flag and the regen-time add
+    /// (`Player.cs:19218-19221` → `RegenInputs.extra_time`).
     #[test]
     fn the_crimson_set_grants_the_regen_flag_and_time_add() {
         let (w, mut p) = rig();
         wear(&w, &mut p, 792, 793, 794);
         assert!(p.crimson_regen);
-        // One survival tick: the base +1 (`:19112`) plus the crimson +1.
+        // One survival tick: the base +1 (`:19213`) plus the crimson +1.
         p.regen.life_regen_time = 0.0;
         p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
         assert!((p.regen.life_regen_time - 2.0).abs() < 1e-4);
@@ -1190,7 +1221,7 @@ mod tests {
         assert!((p.regen.life_regen_time - 1.0).abs() < 1e-4);
     }
 
-    /// `Player.cs:19242-19245` — the crimson ramp ×1.5 rides
+    /// `Player.cs:19346-19349` — the crimson ramp ×1.5 rides
     /// `RegenInputs.extra_ramp_scale` in the engine's own slot (after
     /// the movement multiply, before the campfire).
     #[test]
@@ -1212,12 +1243,12 @@ mod tests {
         };
         crate::regen::update_life_regen(&mut state, &crimson, &mut life);
         // 1 step × 1.25 (still) × 0.3625 (100 max life) rounds to 0;
-        // × 1.5 lifts it to 1 (`:19262`'s banker's round).
+        // × 1.5 lifts it to 1 (`:19368`'s banker's round).
         assert_eq!(plain, 0);
         assert_eq!(state.life_regen, 1);
     }
 
-    /// `:442` + `:269-274` — Frost: the flag; the damage halves stay
+    /// `:437` + `:271-276` — Frost: the flag; the damage halves stay
     /// tr-core's (piece 684's +16% + the set's +10%, once each).
     #[test]
     fn the_frost_set_grants_the_frost_burn_flag_and_keeps_the_stat_row() {
@@ -1228,13 +1259,13 @@ mod tests {
         assert!((p.ranged_damage - 1.26).abs() < 1e-4);
         p.equipped[0] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.frost_burn, "ResetEffects clears frostBurn (`:18686`)");
+        assert!(!p.frost_burn, "ResetEffects clears frostBurn (`:18787`)");
     }
 
-    /// W4-d115 — `:473` + `:231-234`: the Hallowed set's `onHitDodge` flag
+    /// W4-d115 — `:464` + `:233-236`: the Hallowed set's `onHitDodge` flag
     /// (all 24 head/body/leg mixes), the `OnHit` buff-59 grant gated on
-    /// `shadowDodgeTimer == 0` (`Player.cs:6938-6941`), and the
-    /// `ResetEffects` clear (`:18443`).
+    /// `shadowDodgeTimer == 0` (`Player.cs:6928-6931`), and the
+    /// `ResetEffects` clear (`:18544`).
     #[test]
     fn w4_d115_the_hallowed_set_arms_on_hit_dodge_and_grants_holy_protection() {
         assert_eq!(SETS.iter().filter(|r| r.name == "Hallowed").count(), 24);
@@ -1257,25 +1288,25 @@ mod tests {
         assert!(p.buffs.find_buff_index(59).is_none(), "no grant before a strike");
         p.on_hit_dodge_grant();
         let i = p.buffs.find_buff_index(59).expect("the strike grants Holy Protection");
-        assert_eq!(p.buffs.buff_time[i], 1800, "AddBuff(59, 1800) (:6940)");
+        assert_eq!(p.buffs.buff_time[i], 1800, "AddBuff(59, 1800) (:6930)");
         p.update(&w, PlayerInput::default());
-        assert!(p.shadow_dodge, "buff 59 arms shadowDodge (:10076)");
+        assert!(p.shadow_dodge, "buff 59 arms shadowDodge (:10151)");
         // The cooldown gate: a live shadowDodgeTimer refuses the grant.
         p.buffs.clear_buff(59);
         p.shadow_dodge_timer = 100;
         p.on_hit_dodge_grant();
-        assert!(p.buffs.find_buff_index(59).is_none(), "the timer gates (:6938)");
+        assert!(p.buffs.find_buff_index(59).is_none(), "the timer gates (:6928)");
         p.shadow_dodge_timer = 0;
-        // Taking the set off clears the flag (ResetEffects :18443) AND the
-        // orphan buff (the :25705-25708 clear).
+        // Taking the set off clears the flag (ResetEffects :18544) AND the
+        // orphan buff (the :25886-25889 clear).
         p.on_hit_dodge_grant();
         assert!(p.buffs.find_buff_index(59).is_some());
         p.equipped[0] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.on_hit_dodge, "ResetEffects clears onHitDodge (:18443)");
+        assert!(!p.on_hit_dodge, "ResetEffects clears onHitDodge (:18544)");
         assert!(
             p.buffs.find_buff_index(59).is_none(),
-            "shadowDodge && !onHitDodge clears buff 59 (:25705-25708)"
+            "shadowDodge && !onHitDodge clears buff 59 (:25886-25889)"
         );
     }
 
@@ -1301,13 +1332,13 @@ mod tests {
         // A fresh strike during the cooldown grants nothing.
         p.on_hit_dodge_grant();
         assert!(p.buffs.find_buff_index(59).is_none());
-        // The timer decays one per tick at the update head (:25461-25464).
+        // The timer decays one per tick at the update head (:25642-25645).
         p.update(&w, PlayerInput::default());
         assert_eq!(p.shadow_dodge_timer, 1799);
     }
 
-    /// `:402` + `:380-383` — Ash Wood: the flag and the lava halves
-    /// (`Player.cs:27694-27702`: 80/2 = 40 damage, 420−210 = 210 burn).
+    /// `:402` + `:382-385` — Ash Wood: the flag and the lava halves
+    /// (`Player.cs:27881-27896`: 80/2 = 40 damage, 420−210 = 210 burn).
     /// The set's own 7 defense (2+3+2) floors the reduction at 3
     /// (`reduce_damage`: floor(40 − 7×0.5) = 36), so hp lands at 64.
     #[test]
@@ -1328,7 +1359,7 @@ mod tests {
         // Without the set the same hit is the full 80 (floor(80−3.5)=76).
         // The first hit armed the LAVA lane's own counter — clear it
         // (M4-HAZARD-1: `hurt_inner` gates the lava hit on
-        // `hurt_cooldowns[IMMUNITY_LAVA]`, `:27679`/`:38208`; the General
+        // `hurt_cooldowns[IMMUNITY_LAVA]`, `:27873`/`:38560`; the General
         // window is irrelevant to the lane now).
         p.ash_wood_bonus = false;
         p.hp = 100;
@@ -1341,7 +1372,7 @@ mod tests {
         assert_eq!(p.hp, 24, "the unhalved 80-damage lava hit");
     }
 
-    /// `:416`/`:456`/`:459`/`:462` — the ammo sets grant their cost
+    /// `:414`/`:450`/`:453`/`:456` — the ammo sets grant their cost
     /// flags in the ammo-mastery seam, NOT in the main flag pass.
     #[test]
     fn the_ammo_sets_grant_their_cost_flags_in_the_ammo_seam() {
@@ -1355,7 +1386,7 @@ mod tests {
             (402, 403, 404, false, true),             // AdamantiteRanged
         ] {
             // A real equipped piece is a NON-AIR `Item`: `Item.IsAir`
-            // (`Item.cs:385-395`) is `type <= 0 || stack <= 0`, so a kind
+            // (`Item.cs:379-389`) is `type <= 0 || stack <= 0`, so a kind
             // with a zero stack is air and `GetEffectiveArmor`
             // (`Player.cs:5689-5704`) would take the loadout fallback
             // instead of the live row.
@@ -1382,7 +1413,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:26511-26517` — the Shadow Scale movement boost:
+    /// `Player.cs:26695-26701` — the Shadow Scale movement boost:
     /// acceleration ×1.75, max/acc run speed ×1.15, slowdown ×1.75.
     #[test]
     fn the_shadow_set_boosts_the_run_stats() {
@@ -1406,7 +1437,7 @@ mod tests {
         assert!((boosted.1 - base.1 * 1.15).abs() < 1e-4);
         assert!((boosted.2 - base.2 * 1.75).abs() < 1e-4);
         assert!((boosted.3 - base.3 * 1.75).abs() < 1e-4);
-        // The `!tongued` half of the `:26494` gate: the flag (E-7c's arm,
+        // The `!tongued` half of the `:26678` gate: the flag (E-7c's arm,
         // granted by the world-sim buff pass, not `Player::update`) pins
         // the boost out. Set it directly — the seam only reads it.
         p.tongued = true;
@@ -1416,7 +1447,7 @@ mod tests {
         p.tongued = false;
     }
 
-    /// `ArmorSetBonus.cs:174-193` — the wildcard count: a 0-needed piece
+    /// `ArmorSetBonus.cs:180-199` — the wildcard count: a 0-needed piece
     /// neither counts nor matches (the head-only Wizard rows' shape).
     #[test]
     fn the_query_count_wildcard_skips_zero_pieces() {
@@ -1438,7 +1469,7 @@ mod tests {
         assert!(!q.complete());
     }
 
-    /// `Main.cs:21280-21306` — the worn tooltip picks the row with the
+    /// `Main.cs:21685-21729` — the worn tooltip picks the row with the
     /// most pieces needed, then the most found.
     #[test]
     fn the_worn_set_pick_prefers_the_deeper_count() {
@@ -1457,6 +1488,18 @@ mod tests {
         // An unrelated piece has no row (727 is the Wood head; 5000 is in
         // no registered family).
         assert!(best_worn_set(5000, 0, 0, 0).is_none());
+    }
+
+    /// `ArmorSetBonuses.cs:486-510` — `BuildLookup` resets
+    /// `SetsContaining[0]` to the empty array after the group-by passes
+    /// (`:509`), so item type 0 never selects a `legs == 0` wildcard row.
+    #[test]
+    fn the_worn_set_pick_refuses_the_air_item_type_zero() {
+        assert!(best_worn_set(0, 0, 0, 0).is_none());
+        // Even a completed Wizard hat+robe pair does not match item type 0.
+        assert!(best_worn_set(0, 238, 1282, 0).is_none());
+        // The Wizard body id still resolves the row when hovered itself.
+        assert_eq!(best_worn_set(1282, 238, 1282, 0).unwrap().0.name, "Wizard");
     }
 
     /// `ArmorSetBonuses.cs:392-484` — the tooltip scan covers every
@@ -1504,7 +1547,7 @@ mod tests {
         assert_eq!((result.items_found, result.items_needed), (2, 2));
     }
 
-    /// `ArmorSetBonus.cs:195-221` + the `UI.ItemSetBonus*` templates
+    /// `ArmorSetBonus.cs:201-227` + the `UI.ItemSetBonus*` templates
     /// (`en-US.json:368-372`) — the tooltip text, English culture.
     #[test]
     fn the_set_bonus_tooltips_format_the_lang_rows() {
@@ -1531,7 +1574,7 @@ mod tests {
             "Set Bonus (3/3)\nIncreased movement speed and acceleration"
         );
         // A head-variant set's non-head piece collapses to the
-        // "Changes with head piece" row (`:198-201`).
+        // "Changes with head piece" row (`:204-207`).
         let cobalt = complete_set(373, 374, 375).unwrap();
         assert_eq!(
             tooltip_for_single_piece(cobalt, 374),
@@ -1541,7 +1584,7 @@ mod tests {
             tooltip_for_single_piece(cobalt, 373),
             "Set Bonus: 20% chance to save ammo"
         );
-        // Worn with the wrong head: the context mismatch (`:211`).
+        // Worn with the wrong head: the context mismatch (`:217`).
         let q = query_count(cobalt, 371, 374, 375);
         assert_eq!(
             tooltip_for_worn_armor(cobalt, 371, 374, 375, q),
