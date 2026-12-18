@@ -1815,6 +1815,11 @@ pub struct Audio {
     /// `NPC.cs:24853-24856`); no ported Pixie kind yet — the seam is
     /// table-complete for the future kind.
     pixie_slot: Option<rodio::Sink>,
+    /// The live pan gains of the playing `SoundInstancePixie` (AUDIT-3 c0451,
+    /// `LegacySoundPlayer.cs:983`: the live branch writes `Pan = num3` next to
+    /// Volume/Pitch). The sink's source reads the atomics per sample (the
+    /// liquid-loop shape); cleared when the fresh-create path has no sink.
+    pixie_pans: Option<LiquidPanGains>,
     /// W4-c14 doc-sweep — the `SoundInstanceItem[SoundID.ItemSoundCount]`
     /// slots (`LegacySoundPlayer.cs:72`, 211 entries `SoundID.cs:1595`):
     /// case 2's 53/55/159 playing guards read them (`:559`/`:583`) and every
@@ -2068,6 +2073,7 @@ impl Audio {
             mech_slots: [None],
             roar_slots: [None, None, None],
             pixie_slot: None,
+            pixie_pans: None,
             item_slots: HashMap::new(),
             moonlord_cry_slot: None,
             dig_slots: [None, None, None],
@@ -2132,6 +2138,7 @@ impl Audio {
             left: playback.volume * left,
             right: playback.volume * right,
             channel: 0,
+            pending: None,
         };
         let _ = handle.play_raw(source);
     }
@@ -2193,6 +2200,7 @@ impl Audio {
             left: prepared.volume * left,
             right: prepared.volume * right,
             channel: 0,
+            pending: None,
         });
         let idx = slot as usize % 6;
         if let Some(old) = self.thunder_slots[idx].take() {
@@ -2240,6 +2248,7 @@ impl Audio {
             left: prepared.volume * left,
             right: prepared.volume * right,
             channel: 0,
+            pending: None,
         });
         if let Some(old) = self.zombie_slots.insert(voice.slot, sink) {
             old.detach();
@@ -2443,6 +2452,7 @@ impl Audio {
             left: prepared.volume * left,
             right: prepared.volume * right,
             channel: 0,
+            pending: None,
         });
         if let Some(old) = self.splash_slots[4].take() {
             old.detach();
@@ -2826,7 +2836,7 @@ impl Audio {
         if sound::play_sound(0, x, y, self.listener, 1.0).is_none() {
             return None;
         }
-        Some(self.dig_play(x, y, rng))
+        Some(self.dig_play(x, y, 1.0, 0.0, rng))
     }
 
     /// The shared output tail of the pitched play paths: prepare (attenuate +
@@ -2855,6 +2865,7 @@ impl Audio {
             left: prepared.volume * left,
             right: prepared.volume * right,
             channel: 0,
+            pending: None,
         });
         Some(sink)
     }
@@ -2939,12 +2950,16 @@ impl Audio {
     /// The case-0 Dig play (`LegacySoundPlayer.cs:440-452`): the caller
     /// passed the attenuation gate; `Next(3)` picks the variation slot,
     /// the slot's old instance is Stop()ed (`:443-446`), the fresh one
-    /// plays at the ±0.10 pitch (`:450`). Both draws ride the caller's
-    /// stream, variation first. Returns the cue played.
+    /// plays at the ±0.10 pitch (`:450`) plus the caller's `pitchOffset`
+    /// clamped at `:1421`, and its gain carries the caller's `volumeScale`
+    /// (`:1422`). Both draws ride the caller's stream, variation first.
+    /// Returns the cue played.
     fn dig_play(
         &mut self,
         x: f32,
         y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> &'static str {
         let variation = rng.next_range(0, 3);
@@ -2956,7 +2971,13 @@ impl Audio {
             _ => "Dig_2",
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let sink = self.emit(cue, x, y, 1.0, pitch.clamp(-1.0, 1.0));
+        let sink = self.emit(
+            cue,
+            x,
+            y,
+            volume_scale,
+            (pitch + pitch_offset).clamp(-1.0, 1.0),
+        );
         let idx = variation as usize % 3;
         if let Some(old) = self.dig_slots[idx].take() {
             old.stop();
@@ -3613,11 +3634,17 @@ impl Audio {
         // The pitch draw rides the caller's stream in BOTH branches.
         let pitch = (rng.next_range(-10, 11) as f32 * 0.01).clamp(-1.0, 1.0);
         if let Some(sink) = self.pixie_slot.as_ref().filter(|s| !s.empty()) {
-            // `:980-985` — the live instance is re-volumed/re-pitched in
-            // place and `PlaySound` returns null (no new source). The pan is
-            // the documented rodio gap (baked at creation, like the tracked
-            // layer); volume and pitch live on the sink so they can update.
+            // `:980-985` — the live instance is re-volumed/re-panned/
+            // re-pitched in place and `PlaySound` returns null (no new
+            // source). AUDIT-3 c0451: the live `Pan = num3` write
+            // (`:983`) reaches the playing source through the shared gains
+            // (the liquid-loop shape); volume and pitch live on the sink.
             sink.set_volume(playback.volume);
+            if let Some(gains) = &self.pixie_pans {
+                let (left, right) = sound::pan_gains(playback.pan);
+                gains.store_left(left);
+                gains.store_right(right);
+            }
             sink.set_speed(2.0f32.powf(pitch));
             return None;
         }
@@ -3626,16 +3653,19 @@ impl Audio {
             old.stop();
         }
         // A fresh instance (`:991-995`): raw PCM (no pitch resample), pan
-        // baked into the source, volume + pitch on the sink — the same shape
-        // the live branch updates above. The helper gets volume 1.0 because
-        // the gain lives on the sink so the live branch can replace it
-        // without squaring the creation-time attenuation.
-        let sink = self.emit_custom_volume("Pixie", 1.0, playback.pan, 0.0);
-        if let Some(sink) = &sink {
+        // baked into the shared live-gain source, volume + pitch on the sink —
+        // the same shape the live branch updates above. The helper gets
+        // volume 1.0 because the gain lives on the sink so the live branch
+        // can replace it without squaring the creation-time attenuation.
+        let emitted = self.emit_custom_volume("Pixie", 1.0, playback.pan, 0.0);
+        if let Some((sink, gains)) = &emitted {
             sink.set_volume(playback.volume);
             sink.set_speed(2.0f32.powf(pitch));
+            self.pixie_pans = Some(gains.clone());
+        } else {
+            self.pixie_pans = None;
         }
-        self.pixie_slot = sink;
+        self.pixie_slot = emitted.map(|(sink, _)| sink);
         Some("Pixie")
     }
 
@@ -3681,7 +3711,7 @@ impl Audio {
         if let Some(old) = self.moonlord_cry_slot.take() {
             old.detach();
         }
-        self.moonlord_cry_slot = sink;
+        self.moonlord_cry_slot = sink.map(|(sink, _gains)| sink);
         Some("Moonlord_Cry")
     }
 
@@ -3728,7 +3758,9 @@ impl Audio {
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // `:1354` — the 0.5 factor rode the gate's `volume_scale` (the
         // C# `num2 * 0.5f` on the post-gate volume); emit at it directly.
-        let sink = self.emit_custom_volume(cue, playback.volume, playback.pan, pitch);
+        let sink = self
+            .emit_custom_volume(cue, playback.volume, playback.pan, pitch)
+            .map(|(sink, _gains)| sink);
         // `:1353` — the slot overwrites WITHOUT a Stop (detach the old).
         let slot = style as usize;
         if let Some(old) = self.drip_slots[slot].take() {
@@ -3739,16 +3771,19 @@ impl Audio {
     }
 
     /// The custom-volume emit tail (the case-41 cry's player-distance
-    /// falloff): resample the cue's PCM for the pitch, then append one panned
-    /// source at the CALLER's volume (bypassing [`Audio::prepare`]'s
-    /// attenuation volume). Headless this is a no-op past the cue lookup.
+    /// falloff, the case-27 pixie live-pan shape): resample the cue's PCM for
+    /// the pitch, then append one panned source at the CALLER's volume
+    /// (bypassing [`Audio::prepare`]'s attenuation volume). The pan rides a
+    /// [`LiquidPanGains`] pair returned next to the sink so a live branch can
+    /// re-pan the playing source (`LegacySoundPlayer.cs:983`, AUDIT-3 c0451).
+    /// Headless this is a no-op past the cue lookup.
     fn emit_custom_volume(
         &self,
         name: &str,
         volume: f32,
         pan: f32,
         pitch: f32,
-    ) -> Option<rodio::Sink> {
+    ) -> Option<(rodio::Sink, LiquidPanGains)> {
         let (channels, rate, samples) = self.cues.get(name)?;
         let handle = self.handle.as_ref()?;
         let sink = rodio::Sink::try_new(handle).ok()?;
@@ -3759,16 +3794,17 @@ impl Audio {
             resample_i16(samples, *channels, ratio)
         };
         let (left, right) = sound::pan_gains(pan);
+        let gains = LiquidPanGains::new(volume * left, volume * right);
         let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples)
             .convert_samples::<f32>();
-        sink.append(Panned {
+        sink.append(PannedShared {
             inner: buf,
             channels: *channels,
-            left: volume * left,
-            right: volume * right,
+            gains: gains.clone(),
             channel: 0,
+            pending: None,
         });
-        Some(sink)
+        Some((sink, gains))
     }
 
     /// S1-E-21g — one `SoundID.ItemN` style play from an NPC AI site
@@ -4004,7 +4040,7 @@ impl Audio {
         let (cue, pitch) = if id == 0 {
             // Case 0 (`:442`/:450): the variation pick + the pitch roll +
             // the Dig slot's Stop/re-create (`:443-447`).
-            return Some(self.dig_play(x, y, rng));
+            return Some(self.dig_play(x, y, 1.0, 0.0, rng));
         } else {
             // Case 18 (`:865-869`): Volume/Pan only — no pitch, no draws;
             // the slot is overwritten WITHOUT a Stop (`:866`).
@@ -4723,7 +4759,13 @@ impl Audio {
             {
                 return None;
             }
-            return self.play_use_sound(idx as u16, x, y, pitch_offset, rng);
+            // AUDIT-3 c0453 — `SoundEngine.cs:99` folds the caller's
+            // `volumeScale` into `type.Volume * volumeScale` for every style,
+            // case 42 included: the trackable has no case tweak, but the
+            // scale still multiplies at the shared tail
+            // (`LegacySoundPlayer.cs:1422`). The old `play_use_sound` call
+            // pinned the scale to 1.0.
+            return self.play_use_sound_scaled(idx as u16, x, y, pitch_offset, volume_scale, rng);
         }
         // S1-E-21h d76 - the whip tip's NPC-family cues (`AI_165_Whip`
         // `Projectile.cs:47720`/`:47724`): the Crimson Whip's NPCHit9 (id 3)
@@ -4993,6 +5035,28 @@ impl Audio {
                 self.female_hit_slots[idx] = sink;
                 return Some(cue);
             }
+            // AUDIT-3 c0454 — the remaining `LegacySoundPlayer` switch
+            // families (`LegacySoundPlayer.cs:438` full switch): route the
+            // 132 plays through their per-case bodies instead of the
+            // structural single-row fallback, with the shared tail's
+            // `volumeScale` (`:1422`) and `pitchOffset` (`:1421`).
+            // Case 0 (`:440-452`): gate first, then `Next(3)` + slot Stop +
+            // `Next(-10, 11)` pitch.
+            0 => {
+                if sound::play_sound(0, x, y, self.listener, volume).is_none() {
+                    return None;
+                }
+                return Some(self.dig_play(x, y, volume, pitch, rng));
+            }
+            // Case 6 (`:706-716`): gate, one `Next(-30, 31)` pitch, Grass slot.
+            6 => return self.grass_play(x, y, volume, pitch, rng),
+            // Case 13 (`:783-792`): no draws, Shatter slot Stop + re-create.
+            13 => return self.shatter_play(x, y, volume, pitch),
+            // Case 21 (`:924-936`): gate, one `Next(3)` Tink slot pick.
+            21 => return self.tink_play(x, y, volume, pitch, rng),
+            // Case 37 (`:1337-1347`): gate, `Next(57, 59)` slot,
+            // `Style * 0.05` and `Next(-40, 41)` pitch.
+            37 => return self.case37_play(style, x, y, volume, pitch, rng),
             _ => {}
         }
         // The remaining families (the 0/13/21/… one-shots, the 42 trackables):
@@ -5084,6 +5148,49 @@ impl Audio {
         self.play_use_sound_scaled(idx as u16, x, y, pitch_offset, volume_scale, rng)
     }
 
+    /// The case-37 play (`LegacySoundPlayer.cs:1337-1347`): the caller passed
+    /// the attenuation gate; `Next(57, 59)` picks `Item_57`/`Item_58`
+    /// (`:1339`), the `Style * 0.05` volume tweak (`:1340`, non-starGame arm)
+    /// and the `Next(-40, 41) * 0.01` pitch (`:1344`) ride the caller's
+    /// stream; the fresh instance lands in `SoundInstanceItem[slot]` WITHOUT
+    /// a Stop (`:1341`), the tail applies `Pitch = Clamp(pitch + pitchOffset,
+    /// -1, 1)` and `Volume *= volumeScale` (`:1421-1422`). AUDIT-3 c0454 (the
+    /// net-132 case-37 route through this scaled peer; the mount/star arms
+    /// pass scale 1 / offset 0).
+    fn case37_play(
+        &mut self,
+        style: i32,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        if sound::play_sound(37, x, y, self.listener, volume_scale).is_none() {
+            return None;
+        }
+        let (slot, tweak, pitch) =
+            sound::meowcart_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
+        let cue = if slot == 57 { "Item_57" } else { "Item_58" };
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sink = self.emit(
+            cue,
+            x,
+            y,
+            tweak * volume_scale,
+            (pitch + pitch_offset).clamp(-1.0, 1.0),
+        );
+        // `:1341` — `SoundInstanceItem[num6] = ...CreateInstance()` without a
+        // Stop: the old occupant plays out (GC-tracked at `:1424`, detach).
+        if let Some(old) = self.item_slots.remove(&(slot as usize)) {
+            old.detach();
+        }
+        if let Some(sink) = sink {
+            self.item_slots.insert(slot as usize, sink);
+        }
+        Some(cue)
+    }
+
     /// S1-E-21h d75 part 4 — one star-chime play (the 502 Meowmere's
     /// bounce cue, `Projectile.cs:18209`: `PlaySound(37, (int)X, (int)Y,
     /// 5 + (int)ai[0])` — the INT overload, NO GetRandomPitch draw).
@@ -5149,6 +5256,21 @@ impl Audio {
         y: f32,
         volume_scale: f32,
     ) -> Option<&'static str> {
+        self.shatter_play(x, y, volume_scale, 0.0)
+    }
+
+    /// The case-13 Shatter play (`LegacySoundPlayer.cs:783-792`): the caller
+    /// passed the attenuation gate; NO draws and NO case pitch — the shared
+    /// tail's `Pitch = Clamp(0 + pitchOffset, -1, 1)` (`:1421`) and
+    /// `Volume *= volumeScale` (`:1422`) ride the emit. AUDIT-3 c0454 (the
+    /// net-132 case-13 route reuses this scaled peer).
+    fn shatter_play(
+        &mut self,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
+    ) -> Option<&'static str> {
         if sound::play_sound(13, x, y, self.listener, volume_scale).is_none() {
             return None;
         }
@@ -5156,9 +5278,48 @@ impl Audio {
         // `LegacySoundPlayer.cs:784-791` — case 13 Stop()s the previous
         // shatter instance, then re-creates it: route through the single-slot
         // pool instead of a fire-and-forget source (the D4 closure).
-        let sink = self.emit("Shatter", x, y, volume_scale, 0.0);
+        let sink = self.emit(
+            "Shatter",
+            x,
+            y,
+            volume_scale,
+            pitch_offset.clamp(-1.0, 1.0),
+        );
         self.replace_single("Shatter", sink);
         Some("Shatter")
+    }
+
+    /// The case-6 Grass play (`LegacySoundPlayer.cs:706-716`): the caller
+    /// passed the attenuation gate; one `Next(-30, 31) * 0.01` pitch (`:714`)
+    /// plus the caller's `pitchOffset` (`:1421`), the `SoundInstanceGrass`
+    /// Stop + re-create (`:707-711`) and the `volumeScale` gain (`:1422`).
+    /// AUDIT-3 c0454 (the net-132 case-6 route reuses this scaled peer).
+    fn grass_play(
+        &mut self,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        if sound::play_sound(6, x, y, self.listener, volume_scale).is_none() {
+            return None;
+        }
+        // Case 6 (`:714`): the grass pitch roll.
+        let pitch = sound::legacy_family_pitch(sound::Family::Grass, &mut |lo, hi| {
+            rng.next_range(lo, hi)
+        });
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // `:707-711` — the old grass voice is Stop()ed, re-created.
+        let sink = self.emit(
+            "Grass",
+            x,
+            y,
+            volume_scale,
+            (pitch + pitch_offset).clamp(-1.0, 1.0),
+        );
+        self.replace_single("Grass", sink);
+        Some("Grass")
     }
 
     /// S1-E-21i — one wall-break cue (`tr_core::edit::kill_wall_sound`, the
@@ -5191,33 +5352,10 @@ impl Audio {
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         match id {
-            13 => {
-                // The attenuation gate first — case 13 draws nothing.
-                if sound::play_sound(13, x, y, self.listener, 1.0).is_none() {
-                    return None;
-                }
-                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                // `:784-788` — the old shatter is Stop()ed, then re-created;
-                // there is one create, not a fire-and-forget plus a tracked
-                // one (the first sink was dropped and dead work).
-                let sink = self.emit("Shatter", x, y, 1.0, 0.0);
-                self.replace_single("Shatter", sink);
-                Some("Shatter")
-            }
-            6 => {
-                if sound::play_sound(6, x, y, self.listener, 1.0).is_none() {
-                    return None;
-                }
-                // Case 6 (`:714`): the grass pitch roll.
-                let pitch = sound::legacy_family_pitch(sound::Family::Grass, &mut |lo, hi| {
-                    rng.next_range(lo, hi)
-                });
-                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                // `:707-711` — the old grass voice is Stop()ed, re-created.
-                let sink = self.emit("Grass", x, y, 1.0, pitch.clamp(-1.0, 1.0));
-                self.replace_single("Grass", sink);
-                Some("Grass")
-            }
+            // Case 13 (`:783-792`): gate first, no draws, the scaled peer.
+            13 => self.shatter_play(x, y, 1.0, 0.0),
+            // Case 6 (`:706-716`): gate first, the grass pitch roll.
+            6 => self.grass_play(x, y, 1.0, 0.0, rng),
             // The NPCHit25 style arm — wave C's case-3 façade.
             3 if style == 25 => self.play_npc_hit_sound("NPC_Hit_25", x, y, rng),
             // The default Dig arm — wave B's case-0 path.
@@ -5345,8 +5483,9 @@ impl Audio {
     /// stream-neutral; the only decision is the attenuation gate and the
     /// slot's Stop-then-recreate (Coins/Chat/MaxMana overwrite without a
     /// Stop).
-    /// Case 12's `FocusHelper.AllowInputProcessing` gate (`:771`) folds to
-    /// true — the port always claims focus (the standing D12 deviation).
+    /// Case 12's `FocusHelper.AllowInputProcessing` gate (`:771`) is applied
+    /// below from the listener's `quiet_ambient_sounds` (`!IsSelectedApplication`
+    /// = `!window_focused`, AUDIT-3 c0455).
     /// Returns the cue played; `None` when the gate refused or the name is
     /// not a single-voice cue.
     pub fn play_single_voice(&mut self, cue: &str, x: f32, y: f32) -> Option<&'static str> {
@@ -5354,6 +5493,16 @@ impl Audio {
             .iter()
             .map(|(n, _)| *n)
             .find(|n| *n == cue)?;
+        // `LegacySoundPlayer.cs:770-782` case 12 (`Sound_Tick`): the whole
+        // Stop/re-create arm is inside `if (FocusHelper.AllowInputProcessing)`
+        // (`FocusHelper.cs:111` `=> IsSelectedApplication`), so an unfocused
+        // window neither Stops the old tick nor creates one. The listener's
+        // `quiet_ambient_sounds` is `FocusHelper.QuietAmbientSounds =>
+        // !IsSelectedApplication` (`FocusHelper.cs:109`), mirrored per frame
+        // from `!App::window_focused` (`app/frame.rs:595`). AUDIT-3 c0455.
+        if name == "Menu_Tick" && self.listener.quiet_ambient_sounds {
+            return None;
+        }
         // The table pins ALL 17 single-instance rows (the Stop flags), but
         // this façade is only the DRAW-FREE subset. Cases 6/7/8/9/16/17 each
         // roll `Main.rand` after the gate (`LegacySoundPlayer.cs:714/725/736/
@@ -5385,8 +5534,9 @@ impl Audio {
     /// cases draw NO `Main.rand`. The UI/click sites play them unpositioned
     /// (the `x == -1` flag arm). Routes [`Audio::play_single_voice`]; returns
     /// the cue played, `None` when the gate refused or the name is not a menu
-    /// cue. Case 12's `FocusHelper.AllowInputProcessing` gate (`:771`) folds
-    /// to true (the standing D12 focus deviation).
+    /// cue. Case 12's `FocusHelper.AllowInputProcessing` gate (`:771`) rides
+    /// the listener's `quiet_ambient_sounds` inside
+    /// [`Audio::play_single_voice`] (`!window_focused`, AUDIT-3 c0455).
     pub fn play_menu(&mut self, cue: &str) -> Option<&'static str> {
         if !matches!(cue, "Menu_Open" | "Menu_Close" | "Menu_Tick") {
             return None;
@@ -5433,7 +5583,24 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
-        if sound::play_sound(21, x, y, self.listener, 1.0).is_none() {
+        self.tink_play(x, y, 1.0, 0.0, rng)
+    }
+
+    /// The case-21 Tink play (`LegacySoundPlayer.cs:924-936`): the caller
+    /// passed the attenuation gate; ONE `Next(3)` (`:926`) picks the
+    /// `SoundInstanceTink[slot]` Stop + re-create, NO case pitch — the tail
+    /// applies `Pitch = Clamp(0 + pitchOffset, -1, 1)` and
+    /// `Volume *= volumeScale` (`:1421-1422`). AUDIT-3 c0454 (the net-132
+    /// case-21 route reuses this scaled peer).
+    fn tink_play(
+        &mut self,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        if sound::play_sound(21, x, y, self.listener, volume_scale).is_none() {
             return None;
         }
         let variation = rng.next_range(0, 3);
@@ -5443,7 +5610,13 @@ impl Audio {
             _ => "Tink_2",
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let sink = self.emit(cue, x, y, 1.0, 0.0);
+        let sink = self.emit(
+            cue,
+            x,
+            y,
+            volume_scale,
+            pitch_offset.clamp(-1.0, 1.0),
+        );
         let idx = variation as usize % 3;
         if let Some(old) = self.tink_slots[idx].take() {
             old.stop();
@@ -5544,6 +5717,7 @@ impl Audio {
             channels,
             gains: gains.clone(),
             channel: 0,
+            pending: None,
         };
         if let Ok(sink) = rodio::Sink::try_new(handle) {
             sink.append(source);
@@ -5749,6 +5923,7 @@ impl Audio {
                         channels: *channels,
                         gains: gains.clone(),
                         channel: 0,
+                        pending: None,
                     });
                 } else {
                     s.append(PannedShared {
@@ -5756,6 +5931,7 @@ impl Audio {
                         channels: *channels,
                         gains: gains.clone(),
                         channel: 0,
+                        pending: None,
                     });
                 }
                 s.set_volume(initial_gain.clamp(0.0, 1.0));
@@ -5870,12 +6046,19 @@ fn load_sound(path: &Path) -> anyhow::Result<tr_content::Sound> {
 ///
 /// XNA applies `Pan` in XAudio2, which the decompilation does not contain, so the
 /// reference pan law from [`crate::sound::pan_gains`] is used.
+///
+/// AUDIT-3 c0456 — a MONO buffer is expanded to STEREO with the left/right
+/// gains (`pending` holds the right half of the current mono frame): rodio
+/// duplicates a one-channel source to both outputs, so the old
+/// `left.max(right)` gain was always 1.0 and dropped `Pan` completely
+/// (`ActiveSound.cs:147-148` / `LegacySoundPlayer.cs:395`/`:409`).
 struct Panned<S> {
     inner: S,
     channels: u16,
     left: f32,
     right: f32,
     channel: u16,
+    pending: Option<f32>,
 }
 
 /// The liquid loops' + tracked sounds' live pan gains — the XNA
@@ -5915,34 +6098,37 @@ impl LiquidPanGains {
     }
 }
 
-/// [`Panned`] with shared live gains — the liquid-loop source shape.
+/// [`Panned`] with shared live gains — the liquid-loop / tracked / live-pixie
+/// source shape.
 struct PannedShared<S> {
     inner: S,
     channels: u16,
     gains: LiquidPanGains,
     channel: u16,
+    pending: Option<f32>,
 }
 
 impl<S: Iterator<Item = f32>> Iterator for PannedShared<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        // AUDIT-3 c0456 — a MONO buffer is expanded to stereo so the
+        // left/right gains apply (the old `left.max(right)` was always 1.0).
+        if self.channels == 1 {
+            if let Some(right) = self.pending.take() {
+                return Some(right);
+            }
+            let sample = self.inner.next()?;
+            let (left, right) = self.gains.load();
+            self.pending = Some(sample * right);
+            return Some(sample * left);
+        }
         let sample = self.inner.next()?;
         let (left, right) = self.gains.load();
-        // AUDIT-19 `a19-audio-core-3` / `a19-audio-music-env-13`: a MONO
-        // buffer (channels == 1) never advances past channel 0, so the old
-        // match read only `left` — pan<0 played unattenuated while pan>0
-        // faded to silence at hard right. rodio duplicates a mono source to
-        // both outputs, so the gain must not depend on the pan (XNA's mono
-        // pan law lives in XAudio2, which is not in the reference set).
-        let gain = if self.channels == 1 {
-            left.max(right)
-        } else {
-            match self.channel {
-                0 => left,
-                1 => right,
-                _ => 1.0,
-            }
+        let gain = match self.channel {
+            0 => left,
+            1 => right,
+            _ => 1.0,
         };
         self.channel = if self.channels == 0 {
             0
@@ -5958,7 +6144,13 @@ impl<S: Source<Item = f32>> Source for PannedShared<S> {
         self.inner.current_frame_len()
     }
     fn channels(&self) -> u16 {
-        self.inner.channels()
+        // A mono buffer is emitted as the stereo expansion above (one mono
+        // frame = one stereo frame, so `current_frame_len` is unchanged).
+        if self.channels == 1 {
+            2
+        } else {
+            self.inner.channels()
+        }
     }
     fn sample_rate(&self) -> u32 {
         self.inner.sample_rate()
@@ -5972,18 +6164,22 @@ impl<S: Iterator<Item = f32>> Iterator for Panned<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        let sample = self.inner.next()?;
-        // AUDIT-19 `a19-audio-core-3` / `a19-audio-music-env-13`: same mono
-        // rule as [`PannedShared`] — a one-channel buffer is routed to both
-        // outputs, so its gain is pan-independent.
-        let gain = if self.channels == 1 {
-            self.left.max(self.right)
-        } else {
-            match self.channel {
-                0 => self.left,
-                1 => self.right,
-                _ => 1.0,
+        // AUDIT-3 c0456 — same mono rule as [`PannedShared`]: the mono frame
+        // is yielded as `(sample * left, sample * right)` so XNA's `Pan` on a
+        // mono instance survives.
+        if self.channels == 1 {
+            if let Some(right) = self.pending.take() {
+                return Some(right);
             }
+            let sample = self.inner.next()?;
+            self.pending = Some(sample * self.right);
+            return Some(sample * self.left);
+        }
+        let sample = self.inner.next()?;
+        let gain = match self.channel {
+            0 => self.left,
+            1 => self.right,
+            _ => 1.0,
         };
         self.channel = if self.channels == 0 {
             0
@@ -5999,7 +6195,13 @@ impl<S: Source<Item = f32>> Source for Panned<S> {
         self.inner.current_frame_len()
     }
     fn channels(&self) -> u16 {
-        self.inner.channels()
+        // The mono expansion above changes the channel count to 2 (the frame
+        // count is unchanged: one mono sample per stereo frame).
+        if self.channels == 1 {
+            2
+        } else {
+            self.inner.channels()
+        }
     }
     fn sample_rate(&self) -> u32 {
         self.inner.sample_rate()
@@ -6665,16 +6867,14 @@ impl MusicSystem {
         env: MusicEnv,
         rand: &mut tr_core::UnifiedRandom,
     ) {
-        // `if (Main.musicVolume == 0f) Main.newMusic = 0;`
-        if env.music_volume == 0.0 {
-            self.new_music = 0;
-            return;
-        }
         // `float num = 0; for (i…) if (musicFade[i] > num) { num = musicFade[i];
         // if (num == 1f) lastMusicPlayed = i; }` (`Main.cs:12486-12497`). The
         // `>`-only assignment keeps the FIRST index that reaches 1.0, and the
         // field only ever moves forward within a frame — `max_by` returned the
         // LAST equal maximum instead (AUDIT-19 `a19-audio-music-env-11`).
+        // AUDIT-3 c0459: the scan runs BEFORE the `musicVolume == 0` return
+        // (`Main.cs:12486-12501` precedes `:12714-12718`), so a muted frame
+        // still updates `lastMusicPlayed` and the 50 -> 51 no-cross-fade flag.
         {
             let mut num = 0.0f32;
             let mut last = self.last_music_played;
@@ -6687,6 +6887,19 @@ impl MusicSystem {
                 }
             }
             self.last_music_played = last;
+        }
+        // `if (lastMusicPlayed == 50) musicNoCrossFade[51] = true;`
+        // (`Main.cs:12498-12501`): the port folds the flag into the target
+        // track's fade value, consumed when the title 51 starts
+        // (`:12785-12788`: `if (musicNoCrossFade[newMusic]) musicFade[newMusic] = 1f`).
+        // It runs ahead of the volume gate, like the C# (AUDIT-3 c0459).
+        if self.last_music_played == 50 {
+            self.music_fade[51] = 1.0;
+        }
+        // `if (Main.musicVolume == 0f) Main.newMusic = 0;` (`Main.cs:12714-12718`)
+        if env.music_volume == 0.0 {
+            self.new_music = 0;
+            return;
         }
 
         // `if (Main.gameMenu)` (`Main.cs:12714-12785`) — the front-end
@@ -6733,13 +6946,10 @@ impl MusicSystem {
                 // setting in the port (the `playOldTile` sun/moon-grab 6 and
                 // the async-load intro 50 arms above it are unported states,
                 // census-recorded in research/90's MENU-FINAL section).
-                // `musicNoCrossFade[51]` is set ONLY after track 50 held
-                // fade 1 (`Main.cs:12498-12501`); with the 50 arm unported
-                // `last_music_played` is never 50, so the title ramps in like
-                // the C#'s `:12521-12524` gate describes.
-                if self.last_music_played == 50 {
-                    self.music_fade[51] = 1.0;
-                }
+                // The `musicNoCrossFade[51]` jump (`Main.cs:12498-12501` →
+                // `:12785-12788`) is applied with the fade scan above; with
+                // the 50 arm unported `last_music_played` only reaches 50 when
+                // a test/seed holds the intro fade at 1.
                 51
             };
             return;
@@ -7835,6 +8045,7 @@ mod tests {
             channels: 2,
             gains: reader,
             channel: 0,
+            pending: None,
         };
         assert_eq!(src.next(), Some(1.0));
         assert_eq!(src.next(), Some(0.25));
@@ -12283,6 +12494,325 @@ mod tests_module_scope {
             Some(ItemSinkDisposition::DetachOldAndStore(159)),
             "no Stop, fresh sink stored at item_slots[159]"
         );
+    }
+
+    /// AUDIT-3 c0453 — the id-42 trackable branch of [`Audio::play_proj_sound`]
+    /// keeps the caller's `volume_scale`: `SoundEngine.cs:99` folds
+    /// `volumeScale` into `type.Volume * volumeScale` for every style, and
+    /// case 42 has no case tweak of its own (the scale still multiplies at
+    /// `LegacySoundPlayer.cs:1422`).
+    #[test]
+    fn c0453_proj_sound_trackable_applies_volume_scale() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut full = Audio::new(None);
+        let mut rng = UnifiedRandom::new(7);
+        assert_eq!(
+            full.play_proj_sound((42, 289), 0.0, 0.0, 0.0, 1.0, &mut rng),
+            Some("pal_digtoise_joy")
+        );
+        let (_, full_volume, _) = last_emit().expect("full-scale emit");
+        let mut half = Audio::new(None);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(
+            half.play_proj_sound((42, 289), 0.0, 0.0, 0.0, 0.5, &mut rng),
+            Some("pal_digtoise_joy")
+        );
+        let (_, half_volume, _) = last_emit().expect("half-scale emit");
+        assert!(
+            (half_volume - full_volume * 0.5).abs() < 1e-6,
+            "volumeScale 0.5 baselines style.volume: {half_volume} vs {full_volume}"
+        );
+        assert_eq!(rng.peek(), peek, "the trackable path draws no gameplay RNG");
+    }
+
+    /// AUDIT-3 c0454 — the 132 `PlayLegacySound` path routes the remaining
+    /// `LegacySoundPlayer` switch families (`LegacySoundPlayer.cs:438` full
+    /// switch) through their per-case bodies instead of the structural
+    /// single-row fallback: case 0 (`:440-452`) Next(3) + Next(-10,11), case
+    /// 6 (`:714`) Next(-30,31), case 13 (`:783-792`) draw-free, case 21
+    /// (`:926`) Next(3), case 37 (`:1337-1347`) Next(57,59) + Style*0.05 +
+    /// Next(-40,41), every one with the shared tail's `volumeScale` (`:1422`)
+    /// and `pitchOffset` (`:1421`).
+    #[test]
+    fn c0454_net_legacy_sound_routes_remaining_case_families() {
+        use tr_core::unified_random::UnifiedRandom;
+        let def = |sound_id: u8, style: i32| crate::soundid::SoundStyleDef {
+            name: "net132_test",
+            sound_id,
+            style,
+            variations: 1,
+            volume: 1.0,
+            pitch_variance: 0.0,
+            sound_type: 0,
+            trackable: None,
+            max_instances: 0,
+        };
+        // Case 0 (`:440-452`): Next(3) variation then Next(-10,11) pitch.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let var = witness.next_range(0, 3);
+            let p = witness.next_range(-10, 11) as f32 * 0.01;
+            let want = match var {
+                0 => "Dig_0",
+                1 => "Dig_1",
+                _ => "Dig_2",
+            };
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(0, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.5),
+                    Some(0.1),
+                    &mut rng
+                ),
+                Some(want)
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 0: Next(3) then Next(-10,11)");
+            let (name, volume, pitch) = last_emit().expect("case 0 emits");
+            assert_eq!(name, want);
+            assert!((volume - 0.5).abs() < 1e-6, "volumeScale 0.5");
+            assert!(
+                (pitch - (p + 0.1).clamp(-1.0, 1.0)).abs() < 1e-6,
+                "pitchOffset 0.1"
+            );
+        }
+        // Case 6 (`:706-716`): Next(-30,31) pitch, Grass slot.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(11);
+            let mut witness = UnifiedRandom::new(11);
+            let p = witness.next_range(-30, 31) as f32 * 0.01;
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(6, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.25),
+                    Some(0.5),
+                    &mut rng
+                ),
+                Some("Grass")
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 6: one Next(-30,31)");
+            let (name, volume, pitch) = last_emit().expect("case 6 emits");
+            assert_eq!(name, "Grass");
+            assert!((volume - 0.25).abs() < 1e-6, "volumeScale 0.25");
+            assert!(
+                (pitch - (p + 0.5).clamp(-1.0, 1.0)).abs() < 1e-6,
+                "pitchOffset 0.5"
+            );
+        }
+        // Case 13 (`:783-792`): no draws; Shatter at volumeScale + pitchOffset.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let peek = rng.peek();
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(13, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.35),
+                    Some(-0.2),
+                    &mut rng
+                ),
+                Some("Shatter")
+            );
+            assert_eq!(rng.peek(), peek, "case 13 draws nothing");
+            let (name, volume, pitch) = last_emit().expect("case 13 emits");
+            assert_eq!(name, "Shatter");
+            assert!((volume - 0.35).abs() < 1e-6, "volumeScale 0.35");
+            assert!((pitch - (-0.2)).abs() < 1e-6, "pitchOffset -0.2");
+        }
+        // Case 21 (`:924-936`): Next(3) slot pick, no pitch draw.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let var = witness.next_range(0, 3);
+            let want = match var {
+                0 => "Tink_0",
+                1 => "Tink_1",
+                _ => "Tink_2",
+            };
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(21, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.4),
+                    Some(0.0),
+                    &mut rng
+                ),
+                Some(want)
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 21: one Next(3)");
+            let (name, volume, pitch) = last_emit().expect("case 21 emits");
+            assert_eq!(name, want);
+            assert!((volume - 0.4).abs() < 1e-6, "volumeScale 0.4");
+            assert!(pitch.abs() < 1e-6, "no case pitch");
+        }
+        // Case 37 (`:1337-1347`): Next(57,59) slot, Style*0.05, Next(-40,41).
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let slot = witness.next_range(57, 59);
+            let p = witness.next_range(-40, 41) as f32 * 0.01;
+            let want = if slot == 57 { "Item_57" } else { "Item_58" };
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(37, 4),
+                    0.0,
+                    0.0,
+                    Some(4),
+                    Some(0.5),
+                    Some(0.1),
+                    &mut rng
+                ),
+                Some(want)
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 37: slot then pitch");
+            let (name, volume, pitch) = last_emit().expect("case 37 emits");
+            assert_eq!(name, want);
+            assert!(
+                (volume - (4.0 * 0.05 * 0.5)).abs() < 1e-6,
+                "Style*0.05 then volumeScale"
+            );
+            assert!(
+                (pitch - (p + 0.1).clamp(-1.0, 1.0)).abs() < 1e-6,
+                "pitchOffset 0.1"
+            );
+        }
+        // Muted: the gate refuses before any case draw.
+        let mut audio = Audio::new(None);
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(
+            audio.play_net_legacy_sound_with_rng(
+                &def(37, 4),
+                0.0,
+                0.0,
+                Some(4),
+                Some(0.5),
+                Some(0.1),
+                &mut rng
+            ),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "the muted case-37 play is draw-free");
+    }
+
+    /// AUDIT-3 c0455 — case 12 (`Menu_Tick`, `LegacySoundPlayer.cs:770-782`)
+    /// gates on `FocusHelper.AllowInputProcessing` (`IsSelectedApplication`);
+    /// the listener's `quiet_ambient_sounds` is its complement
+    /// (`FocusHelper.cs:109`/`:111`), mirrored from `!window_focused`.
+    #[test]
+    fn c0455_menu_tick_is_gated_on_focus() {
+        let mut audio = Audio::new(None);
+        assert_eq!(audio.play_menu("Menu_Tick"), Some("Menu_Tick"));
+        let mut l = audio.listener;
+        l.quiet_ambient_sounds = true;
+        audio.set_listener(l);
+        assert_eq!(audio.play_menu("Menu_Tick"), None, "unfocused tick refused");
+        assert_eq!(
+            audio.play_single_voice("Menu_Tick", -1.0, -1.0),
+            None,
+            "the case-12 gate lives in the single-voice case body"
+        );
+        assert_eq!(audio.play_menu("Menu_Open"), Some("Menu_Open"));
+        assert_eq!(audio.play_menu("Menu_Close"), Some("Menu_Close"));
+    }
+
+    /// AUDIT-3 c0456 — a MONO source is expanded to STEREO with the left/right
+    /// pan gains instead of `left.max(right)` (always 1.0, which dropped
+    /// `Pan` for mono effects; `ActiveSound.cs:147-148`,
+    /// `LegacySoundPlayer.cs:395`/`:409`).
+    #[test]
+    fn c0456_mono_sources_render_stereo_with_pan_gains() {
+        use rodio::Source as _;
+        // Fixed gains: a mono frame yields `(sample * left, sample * right)`.
+        let mut src = Panned {
+            inner: [1.0f32, 0.5].into_iter(),
+            channels: 1,
+            left: 0.25,
+            right: 0.75,
+            channel: 0,
+            pending: None,
+        };
+        assert_eq!(src.channels(), 2, "mono expands to stereo");
+        assert_eq!(src.next(), Some(0.25));
+        assert_eq!(src.next(), Some(0.75));
+        assert_eq!(src.next(), Some(0.125));
+        assert_eq!(src.next(), Some(0.375));
+        assert_eq!(src.next(), None);
+        // Shared (live) gains: a mono source reads both gains per frame, and
+        // the stored re-pan reaches the very next frame.
+        let gains = LiquidPanGains::new(0.0, 1.0);
+        let reader = gains.clone();
+        let mut src = PannedShared {
+            inner: [1.0f32, 1.0].into_iter(),
+            channels: 1,
+            gains: reader,
+            channel: 0,
+            pending: None,
+        };
+        assert_eq!(src.channels(), 2);
+        assert_eq!(src.next(), Some(0.0));
+        assert_eq!(src.next(), Some(1.0));
+        let (left, right) = sound::pan_gains(-1.0);
+        gains.store_left(left);
+        gains.store_right(right);
+        assert_eq!(src.next(), Some(1.0));
+        assert_eq!(src.next(), Some(0.0));
+        assert_eq!(src.next(), None);
+        // Stereo sources keep their interleaved per-channel gains.
+        let mut stereo = Panned {
+            inner: [1.0f32, 1.0].into_iter(),
+            channels: 2,
+            left: 0.25,
+            right: 0.75,
+            channel: 0,
+            pending: None,
+        };
+        assert_eq!(stereo.channels(), 2);
+        assert_eq!(stereo.next(), Some(0.25));
+        assert_eq!(stereo.next(), Some(0.75));
+    }
+
+    /// AUDIT-3 c0459 — `Main.cs:12486-12501` (the `musicFade` scan updating
+    /// `lastMusicPlayed` and `musicNoCrossFade[51]`) runs BEFORE the
+    /// `musicVolume == 0` early return (`:12714-12718`).
+    #[test]
+    fn c0459_muted_frame_still_scans_music_fades() {
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        e.music_volume = 0.0;
+        m.music_fade[50] = 1.0;
+        m.decide_new_music_rng(e, &mut tr_core::UnifiedRandom::new(1));
+        assert_eq!(m.new_music, 0, "muted: newMusic = 0");
+        assert_eq!(m.last_music_played, 50, "the fade scan still ran");
+        assert_eq!(m.music_fade[51], 1.0, "the 50 -> 51 no-cross-fade jump sticks");
+        // A world (non-menu) muted frame updates lastMusicPlayed too.
+        let mut m = system();
+        let mut e = env(true);
+        e.music_volume = 0.0;
+        m.music_fade[3] = 1.0;
+        m.decide_new_music_rng(e, &mut tr_core::UnifiedRandom::new(1));
+        assert_eq!(m.new_music, 0);
+        assert_eq!(m.last_music_played, 3);
     }
 }
 
