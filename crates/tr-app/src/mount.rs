@@ -105,9 +105,11 @@ impl Default for DrillBeam {
 /// (`:5533-5562`) and `UpdateDrill` lerps (`:3064`), the beam cooldowns
 /// `UpdateDrill` ticks (`:3051-3063`), the `beamCooldown` gate and the
 /// `crosshairPosition` the remote smart-cursor reads (`:3195`/`:3231`).
-/// `outerRingRotation` (`:42`) is the DRAW's ring spin (`UpdateFrame`
-/// `:3545-3556`, `Draw` `:5879`) — carried for completeness, ticked by the
-/// draw layer's seam (unported), so it stays 0 here.
+/// `outerRingRotation` (`:42`) is the DRAW's ring spin: `Mount.Hover`
+/// advances it by `velocity.X / 80` with the ±π wrap (`Mount.cs:3545-3556`,
+/// ported in [`MountState::hover_tail`], F016 c0797) and `Draw` reads it
+/// (`:5879`). Until the player hover caller invokes `hover_tail` the value
+/// stays 0 (cross-file follow-up).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DrillMountData {
     pub diode_rotation_target: f32,
@@ -131,6 +133,20 @@ impl Default for DrillMountData {
             crosshair_position: Vec2::ZERO,
         }
     }
+}
+
+/// The outputs of [`MountState::hover_tail`] (`Mount.cs:3516-3569`): the
+/// player-side writes the caller applies after [`MountState::hover_integrate_ex`]
+/// (`player.rs` cross-file follow-up, F016 c0797).
+#[allow(dead_code)] // F016 c0797 seam: applied by the player.rs hover caller (cross-file)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HoverTail {
+    /// `mountedPlayer.fullRotation = ...` (`:3530`/`:3544`/`:3567`).
+    pub full_rotation: Option<f32>,
+    /// `mountedPlayer.fullRotationOrigin = ...` (`:3568`, type 23 only).
+    pub full_rotation_origin: Option<(f32, f32)>,
+    /// `Lighting.AddLight(tileX, tileY, r, g, b)` (`:3529`, type 7 only).
+    pub light: Option<(i32, i32, f32, f32, f32)>,
 }
 
 /// The static per-type row — `Mount.MountData` (`Mount.cs:129-266`). Fields the
@@ -2431,7 +2447,15 @@ impl MountState {
     /// `UpdatePlayers`).
     /// Returns the possibly re-routed state for the frame-table switch.
     /// The non-dust extras (drill rotation `:3532-3557`, the 8/17/43/54
-    /// extras tails) stay with their machines. The `cMount == 0` FloorVisuals
+    /// extras tails) stay with their machines. F016 c0791 PARTIAL: the Golf
+    /// Cart (17) tail — the `Mount.cs:4667-4672` wheel-dust pair (states
+    /// 1/5, gated `Main.rand.Next(5) == 0` + solid-tile probe) and the
+    /// every-tick `EmitGolfCartlight` — has no `MountDustRequest` variant
+    /// yet (the emitter needs the World/dust/RNG; the light uses the
+    /// existing `storm_lightning::plot_tile_line` +
+    /// `tile_lights::cast_light_open_stop_scale`); cross-file
+    /// (`mount_dust.rs` / player light lane), not wired in F016. The
+    /// `cMount == 0` FloorVisuals
     /// hop (`:4140-4145`) is returned by [`Self::update_frame_extras`] (the
     /// caller applies it around its `FloorVisuals` pass).
     pub(crate) fn frame_extras(
@@ -2719,6 +2743,9 @@ impl MountState {
         //   43 Pogo   `Mount.cs:3748-3762` tilt/trick rotation
         //            (`isPerformingPogostickTricks`, `Player.cs:2702`/`:20806`);
         //   49 Shark  `Mount.cs:3732-3747` `fullRotation`/`fullRotationOrigin`.
+        // F016 c0791 PARTIAL: 17 Golf Cart `Mount.cs:4667-4672` wheel dust +
+        //           headlight (cross-file dust/light sinks; see the kind-17
+        //           arm below and `frame_extras`' doc).
         let mut state = frame_branch;
         match self.kind {
             55 => {
@@ -2762,7 +2789,24 @@ impl MountState {
                 state = FRAME_RUNNING; // `:4074-4076` (branch only)
             }
             17 => {
-                // `Mount.cs:4624-4666` — the Golf Cart's idle exhaust frames.
+                // `Mount.cs:4622-4673` — `UpdateFrame_GolfCart`: the idle
+                // exhaust `_frameExtra` ramp (`:4624-4666`). F016 c0791
+                // PARTIAL: the tail (`:4667-4672`) — two
+                // `EmitGolfCartWheelDust` calls while `state` is not
+                // 2/0/3/4 (each gated `Main.rand.Next(5) == 0`, then
+                // `WorldGen.InWorld(p, 10)`, solid-tile probe,
+                // `KillTile_GetTileDustAmount` capped at 1 and
+                // `KillTile_MakeTileDust` with the `(-direction,
+                // -gravDir)` kick + 0.2/0.8/0.8 scaling, `:4718-4748`) and
+                // `EmitGolfCartlight` every tick (`:4672`; 5 rays of
+                // `PlotTileLine(..., CastLightOpen_StopForSolids_ScaleWithDistance)`
+                // from `Bottom + (direction*40, -20)`, v3_1 = (0.7,0.7,0.7),
+                // f_1 = 12.5, `:4693-4711`) — is BLOCKED cross-file: needs
+                // the World/dust/RNG (a new `mount_dust.rs`
+                // `MountDustRequest` variant + drain arm, queued from
+                // `frame_extras`' kind-17 arm) and the light sink. The
+                // delegate half already exists:
+                // `tile_lights::cast_light_open_stop_scale`.
                 if state != FRAME_IN_AIR {
                     if self.frame_extra_counter != 0.0 || self.frame_extra != 0 {
                         if self.frame_extra_counter == -1.0 {
@@ -2939,17 +2983,24 @@ impl MountState {
                 // 900-1500. The stand-in stream replaces `Main.rand`
                 // (docs/ANALYSIS.md "the port-wide RNG deviation"), so the
                 // extra vanilla draw of the per-type overrides is not
-                // reproduced. The Bee (5) overrides the whole pick: fatigue
-                // gates a one-tick delay, a rested bee idles after two.
-                if row.idle.count != 0 && self.idle_time == 0 {
+                // reproduced. The Bee (5) arm (`Mount.cs:4178-4192`) runs on
+                // EVERY standing tick, regardless of `_idleTime`: with
+                // fatigue it arms the one-tick delay only at `_idleTime == 0`;
+                // with zero fatigue it rewrites `_idleTime = 0;
+                // _idleTimeNext = 2` every tick BEFORE the `:4213` increment,
+                // so the counter stays at 1 and the bee never enters the
+                // idle band.
+                if row.idle.count != 0 {
                     if self.kind == 5 {
                         if self.fatigue != 0.0 {
-                            self.idle_time_next = self.idle_time + 1; // `:4150-4155`
+                            if self.idle_time == 0 {
+                                self.idle_time_next = self.idle_time + 1; // `:4182-4185`
+                            }
                         } else {
-                            self.idle_time = 0; // `:4157-4161`
+                            self.idle_time = 0; // `:4187-4191`
                             self.idle_time_next = 2;
                         }
-                    } else {
+                    } else if self.idle_time == 0 {
                         let (lo, hi) = match self.kind {
                             17 => (120, 300),
                             2 => (600, 900),
@@ -2958,9 +3009,7 @@ impl MountState {
                         };
                         self.idle_time_next = idle_range(&mut self.idle_rng, lo, hi);
                     }
-                }
-                if row.idle.count != 0 {
-                    self.idle_time += 1;
+                    self.idle_time += 1; // `:4213`
                 }
                 self.frame_counter += 1.0;
                 // `:4218-4222`: the idle band's delay; the Bee's stretches as
@@ -3640,7 +3689,7 @@ impl MountState {
     /// `Mount.Hover` (`Mount.cs:3358-3571`): the hover branch of the mounted
     /// vertical movement. Returns the integrated `velocity.Y`; the caller
     /// treats the branch as consumed (the gravity arm is inside, like the
-    /// original's `else if` chain). The live caller (`player.rs:22541-22554`)
+    /// original's `else if` chain). The live caller (`player.rs:22905-22918`)
     /// passes `control_up`/`control_jump`/`control_down` straight through.
     ///
     /// F177 c0796 PARTIAL: the C# tail (`Mount.cs:3492-3498`) also applies
@@ -3650,6 +3699,15 @@ impl MountState {
     /// `Collision.SlopeCollision` when `height < 42`) before storing
     /// `fallStart`. Both need the caller's `Player.position`/`height` and
     /// the world's slopes, so they stay in `player.rs` (cross-file).
+    ///
+    /// F016 c0797 PARTIAL: the rotation/light tail (`Mount.cs:3516-3569`) is
+    /// ported in [`Self::hover_tail`] (type 7 `fullRotation` + `AddLight`,
+    /// type 8 `fullRotation` + `outerRingRotation` wrap, type 23
+    /// `fullRotation` + origin), and the non-hover `0.001` pin's tile probe
+    /// (`Mount.cs:3504-3510`) is the `tile_blocked` input of
+    /// [`Self::hover_integrate_ex_probed`]. The live `player.rs` caller does
+    /// not pass the probe (it has no `World`) nor apply the tail yet —
+    /// cross-file follow-up.
     pub(crate) fn hover_integrate(
         &mut self,
         vy: f32,
@@ -3686,6 +3744,37 @@ impl MountState {
         gravity: f32,
         slow_fall: bool,
         fishron_special: bool,
+    ) -> f32 {
+        // The live caller does not supply the `:3507` tile probe yet (it
+        // needs the World); `false` keeps the pre-F016 controlDown-only pin.
+        self.hover_integrate_ex_probed(
+            vy,
+            control_up,
+            control_jump,
+            control_down,
+            gravity,
+            slow_fall,
+            fishron_special,
+            false,
+        )
+    }
+
+    /// [`Self::hover_integrate_ex`] with the `Mount.cs:3504-3510` tile probe:
+    /// `tile_blocked` is `Collision.TileCollision(position, UnitY * gravDir *
+    /// 1f, width, height, fallThrough: false, fall2: false,
+    /// (int)gravDir).Y != 0f` for the non-hover fatigue-free branch
+    /// (`:3507`). F016 c0797: `player.rs::flight_section` has no `World`
+    /// handle, so the probe stays a caller input (cross-file).
+    pub(crate) fn hover_integrate_ex_probed(
+        &mut self,
+        vy: f32,
+        control_up: bool,
+        control_jump: bool,
+        control_down: bool,
+        gravity: f32,
+        slow_fall: bool,
+        fishron_special: bool,
+        tile_blocked: bool,
     ) -> f32 {
         let Some(row) = self.data() else { return vy };
         // `:3360` — the flag: the free-hover set never drains fatigue.
@@ -3810,22 +3899,114 @@ impl MountState {
             return vy;
         }
         // `:3500-3515` — not hovering: the fatigue-free set adds gravity; the
-        // rest keep the velocity (the 0.001 pins need the tile probe, which
-        // the animator cannot run — see the report's NOTES). F177 c0796
-        // PARTIAL: the `Mount.cs:3493-3497` sentinel position shift +
-        // `TryStabilizingSmallMountPositionBetweenSlopes` (`:3573-3580`) live
-        // in the caller (`player.rs:22541-22554`) and are still missing there.
+        // rest keep the velocity. F016 c0797: the `:3504-3510` `0.001` pin
+        // takes the caller's tile probe (`tile_blocked`) or Down; the probe
+        // is not wired from `player.rs` yet (no `World` in `flight_section`).
+        // F177 c0796 PARTIAL: the `Mount.cs:3493-3497` sentinel position shift
+        // + `TryStabilizingSmallMountPositionBetweenSlopes` (`:3573-3580`)
+        // live in the caller (`player.rs:22905-22918`) and are still missing
+        // there.
         if !flag {
             return vy + gravity;
         }
         if vy == 0.0 {
-            if control_down {
+            // `:3507` — `TileCollision(...).Y != 0f || controlDown`.
+            if tile_blocked || control_down {
                 return 0.001;
             }
         } else if vy == -0.001 {
             return vy + 0.001;
         }
         vy
+    }
+
+    /// `Mount.Hover`'s rotation/light tail (`Mount.cs:3516-3569`), run after
+    /// `velocity.Y = num6` (`:3492`) / the non-hover arms (`:3500-3515`).
+    /// Type 7 (UFO) writes `fullRotation = PI/4 * clamp(vx/dashSpeed, ±0.95)
+    /// / 2` + the `AddLight(tileX, tileY, 0.4, 0.2 * |2 - frame/2| / 2, 0)`
+    /// head (`:3516-3531`); type 8 (Drill) writes the same `fullRotation`
+    /// and advances `DrillMountData.outerRingRotation += vx / 80` with the
+    /// ±PI wrap (`:3532-3557`); type 23 (WitchBroom) writes `fullRotation`
+    /// from the clamped `-vy/dashSpeed` / `vx/dashSpeed` pair + origin
+    /// `(width/2, height)` (`:3558-3569`). F016 c0797: the mount-side state
+    /// (`outer_ring_rotation`) is updated here; the live `player.rs` hover
+    /// caller (`:22905-22918`) does not call this yet and has no `World` for
+    /// type 7's tile light — cross-file follow-up.
+    #[allow(dead_code)] // F016 c0797 cross-file caller (player.rs)
+    pub(crate) fn hover_tail(
+        &mut self,
+        vx: f32,
+        vy: f32,
+        direction: i32,
+        width: f32,
+        height: f32,
+        position: Vec2,
+    ) -> HoverTail {
+        let Some(row) = self.data() else {
+            return HoverTail::default();
+        };
+        match self.kind {
+            7 => {
+                // `:3518-3530`
+                let mut num8 = vx / row.dash_speed;
+                if (num8 as f64) > 0.95 {
+                    num8 = 0.95;
+                }
+                if (num8 as f64) < -0.95 {
+                    num8 = -0.95;
+                }
+                let full_rotation = std::f32::consts::PI / 4.0 * num8 / 2.0;
+                let num9 = (2.0 - self.frame as f32 / 2.0).abs() / 2.0;
+                // `:3529` — `(int)(position.X + width/2) / 16` and the Y
+                // twin (both integer divisions in the C#).
+                let half_w = (width as i32 / 2) as f32;
+                let half_h = (height as i32 / 2) as f32;
+                let tx = ((position.x + half_w) as i32) / 16;
+                let ty = ((position.y + half_h) as i32) / 16;
+                HoverTail {
+                    full_rotation: Some(full_rotation),
+                    full_rotation_origin: None,
+                    light: Some((tx, ty, 0.4, 0.2 * num9, 0.0)),
+                }
+            }
+            8 => {
+                // `:3534-3556`
+                let mut num10 = vx / row.dash_speed;
+                if (num10 as f64) > 0.95 {
+                    num10 = 0.95;
+                }
+                if (num10 as f64) < -0.95 {
+                    num10 = -0.95;
+                }
+                let full_rotation = std::f32::consts::PI / 4.0 * num10 / 2.0;
+                let mut outer = self.drill.outer_ring_rotation + vx / 80.0;
+                if outer > std::f32::consts::PI {
+                    outer -= std::f32::consts::PI * 2.0;
+                } else if outer < -std::f32::consts::PI {
+                    outer += std::f32::consts::PI * 2.0;
+                }
+                self.drill.outer_ring_rotation = outer;
+                HoverTail {
+                    full_rotation: Some(full_rotation),
+                    full_rotation_origin: None,
+                    light: None,
+                }
+            }
+            23 => {
+                // `:3560-3568`
+                let value = (-vy / row.dash_speed).clamp(-1.0, 1.0);
+                let value2 = (vx / row.dash_speed).clamp(-1.0, 1.0);
+                let num11 = -(std::f32::consts::PI) / 16.0 * value * direction as f32;
+                let num12 = std::f32::consts::PI / 16.0 * value2;
+                let full_rotation = num11 + num12;
+                HoverTail {
+                    full_rotation: Some(full_rotation),
+                    full_rotation_origin: Some(((width as i32 / 2) as f32, height as i32 as f32)),
+                    light: None,
+                }
+            }
+            _ => HoverTail::default(),
+        }
     }
 
     /// `Mount.AbilityRecovery` (`Mount.cs:2950-2971`): the charge fills while
@@ -5001,6 +5182,130 @@ mod tests {
         m.test_set_fatigue(1.0);
         m.fatigue_recovery();
         assert_eq!(m.fatigue, 0.0);
+    }
+
+    /// F016 c0794 — `Mount.UpdateFrame`'s Bee (5) idle arm (`Mount.cs:4173-4214`).
+    /// The `_type == 5` block (`:4178-4192`) runs on EVERY standing tick, not
+    /// only while `_idleTime == 0`: with fatigue it sets `_idleTimeNext =
+    /// _idleTime + 1` only at `_idleTime == 0` (`:4182-4185`); with zero
+    /// fatigue it rewrites `_idleTime = 0; _idleTimeNext = 2` (`:4187-4191`)
+    /// before the `:4213` increment, pinning the counter at 1 so the bee never
+    /// enters the idle band.
+    #[test]
+    fn c0794_bee_zero_fatigue_never_enters_the_idle_band() {
+        let mut m = MountState::default();
+        assert!(m.set_mount(5, false).is_some());
+        m.test_set_fatigue(0.0);
+        for tick in 0..10 {
+            m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
+            assert_eq!(m.idle_time, 1, "tick {tick}: `:4189-4190` + `:4213` pin 1");
+            assert_eq!(m.idle_time_next, 2, "tick {tick}: `:4190`");
+            assert_eq!(m.frame, 0, "tick {tick}: standing frame");
+            assert!(!m.is_at_idle(), "tick {tick}: zero fatigue never idles");
+        }
+        // A fatigued bee arms the one-tick delay at `_idleTime == 0`
+        // (`:4180-4185`), then the same tick's increment reaches the idle
+        // band (`1 >= 1`, `:4216`): `_frame = idleFrameStart` (8) and the
+        // Bee mirrors it into `_frameExtra` (`:4275-4278`).
+        m.test_set_fatigue(1.0);
+        m.idle_time = 0;
+        m.idle_time_next = -1;
+        m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
+        assert_eq!(m.idle_time, 1);
+        assert_eq!(m.idle_time_next, 1, "`:4184`: _idleTimeNext = _idleTime + 1");
+        assert_eq!(m.frame, 8, "idleFrameStart (BEE.idle.start, `Mount.cs:1209`)");
+        assert_eq!(m.frame_extra, 8, "`:4275-4278`");
+    }
+
+    /// F016 c0797 — `Mount.Hover`'s rotation/light tail (`Mount.cs:3516-3569`),
+    /// ported as [`MountState::hover_tail`].
+    #[test]
+    fn c0797_hover_tail_writes_the_three_type_rotations() {
+        // Type 7 (UFO, dashSpeed 8): `PI/4 * clamp(vx/8, ±0.95) / 2`; the
+        // light head `(0.4, 0.2 * |2 - frame/2| / 2, 0)` at
+        // `(int)(x + width/2) / 16`, `(int)(y + height/2) / 16` (`:3516-3531`).
+        let mut ufo = MountState::default();
+        assert!(ufo.set_mount(7, false).is_some());
+        ufo.frame = 2;
+        let tail = ufo.hover_tail(16.0, 0.0, 1, 20.0, 42.0, Vec2::new(100.0, 200.0));
+        let expected = std::f32::consts::PI / 4.0 * 0.95 / 2.0;
+        assert!((tail.full_rotation.unwrap() - expected).abs() < 1e-6);
+        assert_eq!(tail.full_rotation_origin, None);
+        assert_eq!(tail.light, Some((6, 13, 0.4, 0.1, 0.0)));
+        // Frame 4 → |2 - 2| / 2 = 0: the light's green channel goes dark.
+        ufo.frame = 4;
+        let tail = ufo.hover_tail(-16.0, 0.0, 1, 20.0, 42.0, Vec2::new(100.0, 200.0));
+        assert!((tail.full_rotation.unwrap() + expected).abs() < 1e-6);
+        assert_eq!(tail.light, Some((6, 13, 0.4, 0.0, 0.0)));
+        // Type 8 (Drill, dashSpeed 4): full rotation + `outerRingRotation +=
+        // vx/80` with the ±PI wrap (`:3532-3557`); the payload lives on the
+        // mount, so the state write is live inside `hover_tail`.
+        let mut drill = MountState::default();
+        assert!(drill.set_mount(8, false).is_some());
+        let tail = drill.hover_tail(2.0, 0.0, 1, 20.0, 42.0, Vec2::ZERO);
+        let expected8 = std::f32::consts::PI / 4.0 * 0.5 / 2.0;
+        assert!((tail.full_rotation.unwrap() - expected8).abs() < 1e-6);
+        assert!((drill.drill.outer_ring_rotation - 2.0 / 80.0).abs() < 1e-7);
+        assert_eq!(tail.light, None);
+        assert_eq!(tail.full_rotation_origin, None);
+        // Wrap across +PI (`:3548-3551`) and -PI (`:3552-3555`).
+        drill.drill.outer_ring_rotation = std::f32::consts::PI - 0.01;
+        drill.hover_tail(4.0, 0.0, 1, 20.0, 42.0, Vec2::ZERO);
+        assert!(
+            (drill.drill.outer_ring_rotation - (-std::f32::consts::PI + 0.04)).abs() < 1e-5
+        );
+        drill.drill.outer_ring_rotation = -std::f32::consts::PI + 0.01;
+        drill.hover_tail(-4.0, 0.0, 1, 20.0, 42.0, Vec2::ZERO);
+        assert!((drill.drill.outer_ring_rotation - (std::f32::consts::PI - 0.04)).abs() < 1e-5);
+        // Type 23 (WitchBroom, dashSpeed 9): `-PI/16 * clamp(-vy/9) *
+        // direction + PI/16 * clamp(vx/9)`, origin `(width/2, height)`
+        // (`:3558-3569`).
+        let mut broom = MountState::default();
+        assert!(broom.set_mount(23, false).is_some());
+        let tail = broom.hover_tail(4.5, -9.0, 1, 20.0, 42.0, Vec2::ZERO);
+        let expected23 =
+            -(std::f32::consts::PI) / 16.0 * 1.0 + std::f32::consts::PI / 16.0 * 0.5;
+        assert!((tail.full_rotation.unwrap() - expected23).abs() < 1e-6);
+        assert_eq!(tail.full_rotation_origin, Some((10.0, 42.0)));
+        // direction -1 flips the vertical term (`:3564`).
+        let tail = broom.hover_tail(0.0, -9.0, -1, 20.0, 42.0, Vec2::ZERO);
+        let expected23 = -(std::f32::consts::PI) / 16.0 * 1.0 * -1.0;
+        assert!((tail.full_rotation.unwrap() - expected23).abs() < 1e-6);
+        // A hover type with no rotation tail (Cute Fishron 12) returns nothing.
+        let mut fish = MountState::default();
+        assert!(fish.set_mount(12, false).is_some());
+        let tail = fish.hover_tail(1.0, -1.0, 1, 20.0, 42.0, Vec2::ZERO);
+        assert_eq!(tail, HoverTail::default());
+    }
+
+    /// F016 c0797 — the non-hover `0.001` pin's tile probe (`Mount.cs:3504-3510`):
+    /// `Collision.TileCollision(position, UnitY * gravDir * 1f, width, height,
+    /// fallThrough: false, fall2: false, (int)gravDir).Y != 0f || controlDown`.
+    #[test]
+    fn c0797_hover_non_hover_zero_pin_takes_the_tile_probe() {
+        let mut m = MountState::default();
+        assert!(m.set_mount(7, false).is_some());
+        m.test_set_frame_state(0); // not hovering -> the `else if (flag)` arm
+        let probe = |m: &mut MountState, tile_blocked: bool, control_down: bool| {
+            m.hover_integrate_ex_probed(
+                0.0, false, false, control_down, 0.4, false, false, tile_blocked,
+            )
+        };
+        // vy 0, no probe, no Down: velocity stays 0 (`:3507` false).
+        assert_eq!(probe(&mut m, false, false), 0.0);
+        // Solid probe below: pins 0.001.
+        assert_eq!(probe(&mut m, true, false), 0.001);
+        // Down held pins 0.001 even without the probe (`:3507` `|| controlDown`).
+        assert_eq!(probe(&mut m, false, true), 0.001);
+        // The `-0.001` sentinel shifts back to 0 (`:3512-3515`).
+        assert_eq!(
+            m.hover_integrate_ex_probed(-0.001, false, false, false, 0.4, false, false, false),
+            0.0
+        );
+        // The pre-F016 wrapper keeps the controlDown-only pin until the
+        // player caller passes the probe (cross-file).
+        assert_eq!(m.hover_integrate_ex(0.0, false, false, false, 0.4, false, false), 0.0);
+        assert_eq!(m.hover_integrate_ex(0.0, false, false, true, 0.4, false, false), 0.001);
     }
 
     use super::*;
