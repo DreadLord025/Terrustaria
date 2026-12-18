@@ -30,9 +30,11 @@ const SPAWN_SPACE_Y: i32 = 3;
 /// for the spawn-rate crowd gate. The extract covers the explicit
 /// `npcSlots = X` rows and the `this.type >= a && this.type <= b` group
 /// blocks in `SetDefaults` (`NPC.cs:8426-17858`); everything else keeps the
-/// 1f default (`:6177`/`:8510`). The `SetDefaults_ForNetId` slime path
-/// multiplies by `scale` (`:7769`), which the caller adds through
-/// [`npc_slots`]'s `Npc` argument.
+/// 1f default (`:6177`/`:8510`). The negative-net-id slime variants -1..-10
+/// call `SetDefaults_ForNetId(num, spawnparams, scale)` (`:7695-7790`)
+/// WITHOUT any `npcSlots *= scale` row, so a slime keeps the 1f default too;
+/// the scale multiply exists only in the non-slime size variants -11..-65
+/// (`:7804`..`:8367`), which the port does not model.
 pub(crate) fn npc_slots(n: &Npc) -> f32 {
     let base: f32 = match crate::npc::wire_net_id(n.kind) as i32 {
         4 => 5.0,
@@ -183,12 +185,11 @@ pub(crate) fn npc_slots(n: &Npc) -> f32 {
         693 => 2.0,
         _ => 1.0,
     };
-    // `:7769` — the negative-net-id slime variants' `npcSlots *= scale`.
-    if n.kind == NpcKind::Slime {
-        base * n.scale
-    } else {
-        base
-    }
+    // `NPC.cs:7695-7790` — the slime net ids -1..-10 never scale `npcSlots`
+    // (`SetDefaults_ForNetId` sets only `scale` there); `npcSlots *= scale`
+    // is exclusive to the non-slime negative net ids -11..-65 (`:7804`),
+    // which have no port kind.
+    base
 }
 
 // The spawner's draws are `Main.rand.Next(...)` under the `SpawnNPC` swap —
@@ -207,6 +208,15 @@ pub struct SpawnFlags {
     pub eclipse: bool,
     /// `Main.pumpkinMoon || Main.snowMoon`.
     pub moon_event: bool,
+    /// `DD2Event.Ongoing` — the Old One's Army invasion is live. With
+    /// `zone_old_one_army` it resets the moon-event pacing to the stock
+    /// rate/cap (`NPC.cs:777-781`). Feed: `World.dd2_event_ongoing`.
+    pub dd2_ongoing: bool,
+    /// `Player.ZoneOldOneArmy` — near the Eternia Crystal portal. Gates the
+    /// DD2 reset (`NPC.cs:777`) and the town-block exclusion (`:800`). Feed:
+    /// `SceneMetrics.old_one_army` (`world_sim/npcs.rs` — cross-file,
+    /// constants-off here until wired).
+    pub zone_old_one_army: bool,
     /// `Main.dontStarveWorld` (`World.seeds` DONT_STARVE) — the spider
     /// band's depth-gate override (`NPC.cs:1149-1152`) and the Stylist
     /// arm's flag7 override (`:1663-1666`). W4-g41 spawn-pool port;
@@ -322,6 +332,8 @@ impl Default for SpawnFlags {
             blood_moon: false,
             eclipse: false,
             moon_event: false,
+            dd2_ongoing: false,
+            zone_old_one_army: false,
             zone_dungeon: false,
             downed_boss3: false,
             dont_starve: false,
@@ -1396,6 +1408,13 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * ctx.active_players as f64)) as i32;
         rate.spawn_rate = 20;
     }
+    // `NPC.cs:777-781` — `DD2Event.Ongoing && ZoneOldOneArmy` resets the
+    // moon-event pacing back to the stock defaults (`defaultMaxSpawns` /
+    // `defaultSpawnRate`), BEFORE the invaders override below.
+    if f.dd2_ongoing && f.zone_old_one_army {
+        rate.max_spawns = DEFAULT_MAX_SPAWNS;
+        rate.spawn_rate = DEFAULT_SPAWN_RATE;
+    }
     // The invaders override (`NPC.cs:781-785`), after the rate floor/cap and
     // moon pacing but before the pre-Skeletron dungeon override (`:786-789`).
     if ctx.invaders {
@@ -1421,7 +1440,8 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     // `Main.infectedSeed` (`:795-798`, W4-c41) — but the gate's explicit
     // `!this.ZoneCrimson` term (`:799`) survives the clear, so an infected
     // world opens the gate in corruption and stays closed in crimson.
-    // `ZoneOldOneArmy` has no scene source yet (S1-E-12). The remix
+    // `ZoneOldOneArmy` rides `SpawnFlags::zone_old_one_army` (feed
+    // `SceneMetrics.old_one_army` pending in `world_sim/npcs.rs`). The remix
     // `inRemixStartingArea` (`SetSpawnFlags` `:415`, read by the `:802`
     // gate) is live now. `WorldGen.Skyblock.lowTiles` guards the town-NPC
     // `townNPCs == 1` arms (`:806`/`:859`) through the world's
@@ -1442,6 +1462,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         && !flag
         && !f.zone_crimson
         && !f.zone_meteor
+        && !f.zone_old_one_army
     {
         // `player.Center.Y / 16f > (float)Main.UnderworldLayer &&
         // !inRemixStartingArea` (`:802`).
@@ -1541,12 +1562,15 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
                 }
             } else {
                 // `!Main.expertMode || Main.rand.Next(30) != 0` (`:917`):
-                // `Main.expertMode` is `Difficulty >= Expert` (`Main.cs:2899`),
-                // i.e. the world's `GameMode` (`World::game_mode`, 0 Classic /
-                // 1 Expert / 2 Master / 3 Journey). An Expert or Master world
-                // draws the `Next(30)` and only a zero keeps `spawnFriendly`;
-                // Classic short-circuits BEFORE the draw, as the C# `||` does.
-                if ctx.world.game_mode < 1 || rng.next_max(30) != 0 {
+                // `Main.expertMode` is `Main.Difficulty >= Expert`
+                // (`Main.cs:2899`), i.e. GameMode 1/2 (Expert/Master) plus
+                // the For-the-Worthy `getGoodWorld` bump (Classic+FTW is
+                // Expert; Journey's GameMode 3 stays in the Classic bucket).
+                // The world-only helper is the same value the other
+                // spawner arms read. An expert world draws the `Next(30)`
+                // and only a zero keeps `spawnFriendly`; Classic
+                // short-circuits BEFORE the draw, as the C# `||` does.
+                if !crate::npc::npc_expert_mode(ctx.world) || rng.next_max(30) != 0 {
                     rate.spawn_friendly = true; // `:919`
                 }
                 rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:921`
@@ -5736,8 +5760,10 @@ mod tests {
     use super::*;
 
     /// W5-NPC-ACTIVE — `npc_slots` reads the `SetDefaults` table
-    /// (`NPC.cs:6177`), including the `type >= a && type <= b` groups and the
-    /// slime `npcSlots *= scale` variant path (`:7769`).
+    /// (`NPC.cs:6177`), including the `type >= a && type <= b` groups. The
+    /// slime net ids -1..-10 keep the 1f default (`SetDefaultsFromNetId`
+    /// `:7695-7790` has no `npcSlots *= scale` row; only -11..-65 do,
+    /// `:7804`).
     #[test]
     fn w5_npc_active_npc_slots_reads_the_setdefaults_table() {
         let zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
@@ -5749,7 +5775,17 @@ mod tests {
         let worm = Npc::new(NpcKind::DevourerHead, 0.0, 0.0, 1, 0.0);
         assert_eq!(npc_slots(&worm), 3.5, "the wire-id 7 row (`:8765`)");
         let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
-        assert_eq!(npc_slots(&slime), slime.scale, "the slime scale path");
+        assert_eq!(npc_slots(&slime), 1.0, "Blue slime keeps the 1f default");
+        // A scaled variant (Pinky -4: SetDefaults_ForNetId 0.6f, `:7724`)
+        // still weighs 1f — C# never scales npcSlots for -1..-10.
+        let mut pinky = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+        pinky.set_slime_variant(SlimeVariant::Pinky);
+        assert_eq!(pinky.scale, 0.6, "Pinky's SetDefaults_ForNetId scale");
+        assert_eq!(
+            npc_slots(&pinky),
+            1.0,
+            "slime net id -4 never scales npcSlots (`NPC.cs:7695-7790`)"
+        );
     }
 
     /// W4-f42 — `Spawner.Spawning_SandstoneCheck` (`NPC.cs:5452-5491`): the
@@ -6353,7 +6389,7 @@ mod tests {
         // no graveyard: town 1 `Next(3) == 1` → friendly + ×0.6 else ×2
         // (`:869-877`), town 2 `Next(3) != 0` → friendly + ×0.6 else ×3
         // (`:892-900`), town ≥3 classic sets friendly without a draw and
-        // always ×0.6 (`:916-920`, `Main.expertMode` constants-off).
+        // always ×0.6 (`:916-920`, `!Main.expertMode` = `!npc_expert_mode`).
         let w = ground();
         let y = 25.0 * 16.0; // surface, day
         for town in [1, 2, 3] {
@@ -7028,6 +7064,145 @@ mod tests {
         c.invaders = true;
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (20, 11));
+    }
+
+    #[test]
+    fn dd2_reset_restores_defaults_after_moon_pacing_and_closes_the_town_gate() {
+        // `NPC.cs:777-781`: `if (DD2Event.Ongoing && ZoneOldOneArmy) {
+        // maxSpawns = defaultMaxSpawns; spawnRate = defaultSpawnRate; }`
+        // sits AFTER the moon-event pacing (`:771-775`) and BEFORE the
+        // invaders override (`:782-786`).
+        let w = ground();
+        let mut c = ctx(&w, 25.0 * 16.0, false);
+        c.flags.moon_event = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!((r.spawn_rate, r.max_spawns), (20, 11), "moon pacing alone");
+        // Both terms are required.
+        c.flags.dd2_ongoing = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (20, 11),
+            "DD2 ongoing outside the Old One's Army zone does not reset"
+        );
+        c.flags.dd2_ongoing = false;
+        c.flags.zone_old_one_army = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (20, 11),
+            "Old One's Army zone without the ongoing event does not reset"
+        );
+        // Both on: the moon pacing is reset to 600 / 5.
+        c.flags.dd2_ongoing = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (600, 5),
+            "DD2 reset restores defaultSpawnRate/defaultMaxSpawns"
+        );
+        // The invaders override runs AFTER the reset and still wins.
+        c.invaders = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (20, 11),
+            "invaders override follows the DD2 reset"
+        );
+
+        // `NPC.cs:800`: the town gate ends with `&& !ZoneOldOneArmy`, so
+        // the zone alone closes it with no draws (town 2 rolls `Next(3)`).
+        let w = ground();
+        let mut open = ctx(&w, 25.0 * 16.0, true);
+        open.town_npcs = 2;
+        let mut closed = open;
+        closed.flags.zone_old_one_army = true;
+        let seed = 11;
+        let opened = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&open, rng);
+            assert!(r.no_worms, "the surface latch (`:904`)");
+        });
+        assert_ne!(opened, fresh_draws(seed), "the open gate draws");
+        let shut = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&closed, rng);
+            assert_eq!((r.spawn_rate, r.max_spawns), (600, 5));
+            assert!(
+                !r.no_worms && !r.spawn_friendly,
+                "the zone closes the town gate"
+            );
+        });
+        assert_eq!(
+            shut,
+            fresh_draws(seed),
+            "the closed gate leaves the stream untouched"
+        );
+    }
+
+    #[test]
+    fn the_town_three_expert_gate_uses_the_real_expert_mode() {
+        // `NPC.cs:917`: `if (!Main.expertMode || Main.rand.Next(30) != 0)
+        // spawnFriendly = true;` — `Main.expertMode` = `Main.Difficulty >=
+        // Expert` (`Main.cs:2899`, `npc_expert_mode`): Expert/Master draw
+        // `Next(30)`, Classic and Journey short-circuit with no draw, and
+        // For-the-Worthy (Classic + getGoodWorld `+1`, `:2920-2923`) is
+        // Expert.
+        let w = ground();
+        let y = 25.0 * 16.0;
+        // Classic: no draw, friendly is set unconditionally.
+        let mut classic = ctx(&w, y, true);
+        classic.town_npcs = 3;
+        let seed = 42;
+        let got = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&classic, rng);
+            assert!(r.no_worms, "the surface latch (`:904`)");
+            assert!(r.spawn_friendly, "classic short-circuits to friendly");
+            assert_eq!(r.max_spawns, 3, "`(float)(5) * 0.6` (`:921`)");
+        });
+        assert_eq!(got, fresh_draws(seed), "classic draws nothing");
+        // Journey (`game_mode == 3`) stays in the Classic bucket: no draw.
+        let mut journey = ground();
+        journey.game_mode = 3;
+        let mut c = ctx(&journey, y, true);
+        c.town_npcs = 3;
+        let got = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&c, rng);
+            assert!(r.spawn_friendly, "Journey is not expert (`Difficulty` 1.0)");
+        });
+        assert_eq!(got, fresh_draws(seed), "Journey draws nothing");
+        // Expert and Classic+FTW: exactly one `Next(30)` decides the flag.
+        let mut expert = ground();
+        expert.game_mode = 1;
+        let mut ftw = ground();
+        ftw.seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut hits = 0;
+        let mut misses = 0;
+        for seed in 1..=60u64 {
+            for (label, world) in [("expert", &expert), ("classic+ftw", &ftw)] {
+                let mut c = ctx(world, y, true);
+                c.town_npcs = 3;
+                let mut rng = UnifiedRandom::new(seed as i32);
+                let r = get_spawn_rate(&c, &mut rng);
+                let mut want = UnifiedRandom::new(seed as i32);
+                let roll = want.next_max(30);
+                assert_eq!(
+                    rng, want,
+                    "{label} seed {seed}: the gate consumes exactly one Next(30)"
+                );
+                assert_eq!(
+                    r.spawn_friendly,
+                    roll != 0,
+                    "{label} seed {seed}: friendly iff Next(30) != 0"
+                );
+                assert_eq!(r.max_spawns, 3, "{label} seed {seed}");
+                if roll == 0 {
+                    hits += 1;
+                } else {
+                    misses += 1;
+                }
+            }
+        }
+        assert!(hits > 0 && misses > 0, "both Next(30) outcomes observed");
     }
 
     // ---- W4-c41: the town-block + invaders re-verification census ----
