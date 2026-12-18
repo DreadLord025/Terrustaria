@@ -182,12 +182,14 @@ fn advance_time_with_bosses_inner(
     let ticks = (dt as f64 * 60.0).round();
     let mut t = world.time + ticks * rate;
     if world.day_time {
-        // `Main.cs:66978-66990` (the `UpdateTime` day branch, beside the
+        // `Main.cs:66988-66990` (the `UpdateTime` day branch, beside the
         // blood-moon clear): `stopMoonEvent` runs before the dusk check — the
         // port carried the blood moon's clear to the dawn boundary
         // (`advance_time_with_events`), so the day branch stops the moon
         // event alone. No-op unless a flag is up during the day.
-        world.stop_moon_event();
+        // `Main.stopMoonEvent` (`Main.cs:11256-11280`): a client clears the
+        // flags but keeps the point/wave counters (`netMode != 1`).
+        stop_moon_event(world, is_client);
         // `Main.cs:66986-66988` - the day branch clears the pending natural
         // boss spawns too (`spawnHardBoss = 0; spawnEye = false;`).
         world.spawn_hard_boss = 0;
@@ -387,7 +389,23 @@ fn start_night(
     (blood_moon_started, events)
 }
 
-/// `Main.UpdateTime_StartDay` (`Main.cs:65365-65465`) — the world-level half:
+/// `Main.stopMoonEvent` (`Main.cs:11256-11280`): both event flags clear
+/// unconditionally; the `NPC.totalInvasionPoints`/`waveKills`/`waveNumber`
+/// resets sit inside `if (netMode != 1)`, so a multiplayer client keeps the
+/// server's counters (c2655). [`World::stop_moon_event`] is the single-player
+/// arm.
+fn stop_moon_event(world: &mut World, is_client: bool) {
+    if !is_client {
+        world.stop_moon_event();
+        return;
+    }
+    if world.pumpkin_moon || world.snow_moon {
+        world.pumpkin_moon = false;
+        world.snow_moon = false;
+    }
+}
+
+/// `Main.UpdateTime_StartDay` (`Main.cs:67206-67308`) — the world-level half:
 /// the dial/cooldowns, the season trio, `stopMoonEvent`, the clock reset, the
 /// moon-phase bump, the drunk flip, the angler request and the
 /// eclipse/invasion rolls. Shared by the natural dawn wrap and `SkipToTime`.
@@ -423,9 +441,9 @@ fn start_day(
     world.refresh_seasons_with_client(date.0, date.1, is_client);
     // `Main.cs:67223`/`:67234`: `Main.time = 0.0; Main.dayTime = true;`.
     // `UpdateTime_StartDay`'s `Main.stopMoonEvent()` (`Main.cs:67233`): the
-    // moon events end at dawn — the flag clears are unconditional, the
-    // point/wave resets are single-player (both run here).
-    world.stop_moon_event();
+    // moon event ends at dawn — the flag clears are unconditional, the
+    // point/wave resets are `netMode != 1` (c2655).
+    stop_moon_event(world, is_client);
     world.time = 0.0;
     world.day_time = true;
     // `Main.cs:65398-65401`: `moonPhase++` with the wrap at 8 (`:19982`
@@ -435,11 +453,11 @@ fn start_day(
     } else {
         world.moon_phase + 1
     };
-    // `Main.cs:67244-67247`: the drunk world flips the evil flavour at EVERY
-    // dawn (`WorldGen.crimson = !WorldGen.crimson`) — W4-g69 doc-sweep:
-    // `World.crimson` is live now, so the flip lands. No RNG draw; the
-    // `netMode != 1` guard is the single-player session.
-    if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK) {
+    // `Main.cs:67244-67247`: `if (drunkWorld && netMode != 1)
+    // WorldGen.crimson = !WorldGen.crimson;` — the drunk world flips the evil
+    // flavour at every dawn on the host/single-player; a multiplayer client
+    // keeps the synced flavour (c2654). No RNG draw.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK) && !is_client {
         world.crimson = !world.crimson;
     }
     // `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`) —
@@ -448,12 +466,18 @@ fn start_day(
     // path ([`start_day_angler_swap`]) already ran the swap at the C#
     // position, so `prelude_done` must not re-arm the deferred request (it
     // would roll a second time in the next NPC pass) (B3).
-    if !prelude_done {
+    // `Main.AnglerQuestSwap` (`Main.cs:3969-3972`): `if (netMode == 1)
+    // return;` — a client never arms (or draws) the swap (c2655).
+    if !prelude_done && !is_client {
         world.angler_swap_pending = true;
     }
-    // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`):
-    // `if (stopEvents) return;` at `:65416-65419` precedes the eclipse roll
-    // and the invasion block. I9-17.
+    // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:67261-67307`):
+    // `if (netMode == 1) return;` at `:67252-67255` precedes
+    // `NotifyProgressionEvent(1)` (`:67256`) and the cluster; `if (stopEvents)
+    // return;` follows at `:67257-67260`. I9-17, c2655.
+    if is_client {
+        return false;
+    }
     if stop_events {
         return false;
     }
@@ -533,7 +557,7 @@ pub(crate) fn advance_time_with_events(
     // EoC/mech spawn rolls are host-only (`Main.cs:67094`/`:67127`).
     let is_client = app.is_client();
     if dusk_prelude_done {
-        start_night_prelude(app);
+        start_night_prelude(app, is_client);
         if crate::world_events::lanterns_up(&app.world_events) {
             stop_events = true;
         }
@@ -552,7 +576,12 @@ pub(crate) fn advance_time_with_events(
     let dawn_prelude_done = crosses_dawn(&app.world, dt);
     if dawn_prelude_done {
         spawn_pending_night_bosses(app);
-        start_day_angler_swap(app);
+        // `Main.cs:67214` → `Main.AnglerQuestSwap` (`Main.cs:3969-3972`):
+        // `if (netMode == 1) return;` — the client draws nothing and leaves
+        // the quest to the server (c2655).
+        if !is_client {
+            start_day_angler_swap(app);
+        }
     }
     let ((blood_moon_started, mut eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
@@ -573,12 +602,14 @@ pub(crate) fn advance_time_with_events(
     if was_day && !app.world.day_time {
         apply_start_night(app, eclipse_was_up, blood_moon_started);
     } else if !was_day && app.world.day_time {
-        // `Main.cs:65374-65387`: the party draw and the achievement fan-out
-        // run before the eclipse/invasion cluster (B3); the cluster is the
-        // LAST statement in `StartDay` (`:65416-65466`), so roll it after this
-        // tail when the dawn prelude ran. `stopEvents` keeps it draw-free.
-        apply_start_day(app, blood_moon_was_up, false, force_seasons_before);
-        if dawn_prelude_done && !stop_events {
+        // `Main.cs:67215-67256`: the party draw and the achievement fan-out
+        // run before the eclipse/invasion cluster (B3); a client
+        // (`netMode == 1`) returns at `:67252-67255` before progression 1 and
+        // the cluster; the cluster is the LAST statement in `StartDay`
+        // (`:67261-67307`), so roll it after this tail when the dawn prelude
+        // ran. `stopEvents` keeps it draw-free.
+        apply_start_day(app, blood_moon_was_up, false, force_seasons_before, is_client);
+        if dawn_prelude_done && !stop_events && !is_client {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
             eclipse_started = app.world.roll_dawn_events(rng, can_start_invasion);
             if eclipse_started {
@@ -587,8 +618,13 @@ pub(crate) fn advance_time_with_events(
         }
         // `Main.cs:67229-67230`: the moon-score row, then the season-flip rows,
         // ride AFTER the party row and the achievement fan-out (the C# order).
-        moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
-        apply_force_season_rows(app, force_seasons_before);
+        // `CheckForMoonEventsScoreDisplay` (`Main.cs:11242-11254`) and
+        // `CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:11204-11240`)
+        // are both `netMode != 1` — a client emits neither.
+        if !is_client {
+            moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+            apply_force_season_rows(app, force_seasons_before);
+        }
     }
     // W4-g52 audit — the boundary `SendData(7)` re-pushes
     // (`UpdateTime_StartNight` `Main.cs:65358-65361`, `UpdateTime_StartDay`
@@ -641,7 +677,7 @@ fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bo
 /// (`:65224`), before the EoC draw at `:65269`, so the star/firefly/lantern
 /// draws precede the roll outcomes on the one `UpdateTime` stream (I9-17b,
 /// S1-F-14, B2/B4). The meteor roll at `:65230` follows the pair (B1).
-fn start_night_prelude(app: &mut App) {
+fn start_night_prelude(app: &mut App, is_client: bool) {
     // `Main.cs:65222` — `NPC.freeCake = false` on EVERY dusk (W4-d120): the
     // cake gift only lives for the party day it was earned on; the
     // FreeCakeDialogue's talk arm (`world_sim/npcs.rs`) consumes it before
@@ -657,26 +693,30 @@ fn start_night_prelude(app: &mut App) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
         app.world.roll_starfall_night_setup(tenth, rng);
     }
-    // `Main.cs:65224` — `NPC.setFireFlyChance()` (B2): its `WorldGen.genRand`
-    // gates + `Main.rand` picks. Two or five `UpdateTime` samples per dusk.
+    // `Main.cs:67065` — `NPC.setFireFlyChance()` (B2): its
+    // `WorldGen.genRand` gates and `Main.rand` picks share this one
+    // `UpdateTime` stream (c2658).
     {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
         set_firefly_chances(&mut app.world, rng);
     }
-    // `Main.cs:65225-65226`: `BirthdayParty.CheckNight()` then
+    // `Main.cs:67066-67067`: `BirthdayParty.CheckNight()` then
     // `LanternNight.CheckNight()` — S1-F-14. The party half clears the
     // genuine/manual party and broadcasts the keyed `Lang.misc[99]` farewell;
-    // the lantern half draws its 1/14 roll (only post-Moon-Lord) on the
-    // `UpdateTime` stream.
-    let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
+    // the lantern half's `NaturalAttempt` is `if (Main.netMode != 1 &&
+    // LanternsCanStart())` (`LanternNight.cs:80-104`), so a client draws
+    // nothing and leaves the cooldown/flag writes to the server (c2657).
     crate::world_events::check_night_party(&mut app.world_events, &mut app.chat);
-    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-    crate::world_events::check_night_lanterns(
-        &mut app.world_events,
-        &gates,
-        app.world.downed_moon_lord,
-        &mut |lo, hi| rng.next_range(lo, hi),
-    );
+    if !is_client {
+        let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        crate::world_events::check_night_lanterns(
+            &mut app.world_events,
+            &gates,
+            app.world.downed_moon_lord,
+            &mut |lo, hi| rng.next_range(lo, hi),
+        );
+    }
     // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
     // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts.
     app.town_arrival.prioritized = None;
@@ -705,21 +745,21 @@ fn start_day_angler_swap(app: &mut App) {
 }
 
 /// `Star.NightSetup`'s `WorldGen.genRand` siblings — `NPC.setFireFlyChance`
-/// (`NPC.cs:93352-93399`, called at `Main.cs:65224`): the per-dusk firefly /
-/// butterfly / stinkbug chances. The genRand gates (a separate xorshift
-/// stream in vanilla) read the port's `World::frame_rng` stand-in; the picks
-/// read the caller's `UpdateTime` stream. Exactly 2 or 5 `UpdateTime` samples
-/// per dusk, in the C# branch order (`Next(9)` gate → 3 draws or 0 when the
-/// `Next(3)` arm hits → else 3 draws; then the `Next(3)` arm + one pick).
+/// (`NPC.cs:94635-94682`, called at `Main.cs:67065`): the per-dusk firefly /
+/// butterfly / stinkbug chances. `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4349`) and UpdateTime runs under `SwapRandom("UpdateTime")`
+/// (`Main.cs:18075-18078`), so the `genRand` gates and the `Main.rand` picks
+/// are one stream, interleaved in C# source order (c2658): the `Next(9)` gate
+/// → 3 picks, or 0 when the `Next(3)` gate hits, or 3 picks; then the
+/// `Next(3)` butterfly gate → the pick and the `Next(5)` gate.
 /// `fireFly*`/`stinkBugChance` have no `World` slot yet (the spawner bands are
 /// unported); `butterfly_chance` is written because the Ambience gate reads it.
 pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
-    let gen_rng = &mut world.frame_rng;
-    if gen_rng.next_max(9) == 0 {
+    if rng.next_max(9) == 0 {
         let _ = rng.next_range(5, 10);
         let _ = rng.next_range(1, 4);
         let _ = rng.next_range(3, 8);
-    } else if gen_rng.next_max(3) == 0 {
+    } else if rng.next_max(3) == 0 {
         // All three chances 999999: no `Main.rand` draws in this arm.
     } else {
         let _ = rng.next_range(10, 60);
@@ -732,10 +772,12 @@ pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
         // ambience alive (`a13-clock-02-1`/`a20-s04-2`).
         world.butterfly_chance = 999999;
         let _ = rng.next_range(1, 14); // stinkBugChance
-        let _ = gen_rng.next_max(5);
+        // `NPC.cs:94663-94666`: `genRand.Next(5) == 0` sets stinkBugChance =
+        // 999999 (no `World` slot yet); the draw still consumes the stream.
+        let _ = rng.next_max(5);
     } else {
         world.butterfly_chance = rng.next_range(1, 21);
-        if gen_rng.next_max(5) == 0 {
+        if rng.next_max(5) == 0 {
             world.butterfly_chance = 999999;
         }
     }
@@ -788,44 +830,54 @@ fn crosses_dawn(world: &World, dt: f32) -> bool {
 }
 
 /// The app-level `UpdateTime_StartDay` tail: the morning party pair, the
-/// achievement fan-out and the blood-moon clear (`Main.cs:65374-65387`).
+/// achievement fan-out and the blood-moon clear (`Main.cs:67215-67256`).
 ///
 /// The dawn row order is the C# one: the `Game.BirthdayParty_{n}` start row
-/// (`:65374`, achievement 25) comes FIRST, then the blood-moon `BLOODBATH`
-/// (`:65385`, id 5), `YOU_CAN_DO_IT` (`:65415`, id 1) and the eclipse id 2.
-/// The caller runs the eclipse/invasion rolls after this tail (they were
+/// (`:67215`, achievement 25) comes FIRST, then the blood-moon `BLOODBATH`
+/// (`:67224-67227`, id 5), `YOU_CAN_DO_IT` (`:67256`, id 1) and the eclipse
+/// id 2. The caller runs the eclipse/invasion rolls after this tail (they were
 /// moved out of [`start_day`] so the party draw precedes them, B3), then emits
 /// the moon-score row (`:67229`) and the season flips (`:67230`).
+/// `is_client` is the call site's `Main.netMode == 1` ([`App::is_client`]):
+/// the party roll, the id-5/id-1/id-2 credits are host/single-player only
+/// (`BirthdayParty.cs:75-78`, `Main.cs:67224`, `:67252-67256`) (c2655/c2660).
 fn apply_start_day(
     app: &mut App,
     blood_moon_was_up: bool,
     eclipse_started: bool,
     _force_seasons_before: (bool, bool),
+    is_client: bool,
 ) {
-    // `UpdateTime_StartDay`'s event pair (`Main.cs:65374-65375`):
+    // `UpdateTime_StartDay`'s event pair (`Main.cs:67215-67216`):
     // `BirthdayParty.CheckMorning()` then `LanternNight.CheckMorning()` — the
     // FIRST dawn draws, ahead of the eclipse/invasion cluster the caller runs
-    // next.
-    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-    let party_girl = app
-        .npcs
-        .iter()
-        .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::PartyGirl);
-    let partyable: Vec<bool> = app
-        .npcs
-        .iter()
-        .map(crate::world_events::can_npc_party)
-        .collect();
-    let party_up = crate::world_events::check_morning_party(
-        &mut app.world_events,
-        party_girl,
-        &partyable,
-        app.world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
-        &mut |lo, hi| rng.next_range(lo, hi),
-    );
-    // `Main.cs:65374` → `BirthdayParty.cs:127-139`: the start broadcast —
+    // next. `BirthdayParty.NaturalAttempt` starts `if (Main.netMode == 1 ||
+    // !NPC.AnyNPCs(208)) return;` (`BirthdayParty.cs:75-78`): a multiplayer
+    // client draws nothing and leaves the party state to the server (c2660).
+    let party_up = if is_client {
+        false
+    } else {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        let party_girl = app
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::PartyGirl);
+        let partyable: Vec<bool> = app
+            .npcs
+            .iter()
+            .map(crate::world_events::can_npc_party)
+            .collect();
+        crate::world_events::check_morning_party(
+            &mut app.world_events,
+            party_girl,
+            &partyable,
+            app.world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+            &mut |lo, hi| rng.next_range(lo, hi),
+        )
+    };
+    // `Main.cs:67215` → `BirthdayParty.cs:127-139`: the start broadcast —
     // `Game.BirthdayParty_{n}` over the celebrants' `GetGivenOrTypeNetName`,
     // in `new Color(255, 0, 160)`; then `:141`'s `CheckForAchievement` credits
     // THROW_A_PARTY (25).
@@ -845,23 +897,27 @@ fn apply_start_day(
         let _ = app.notify_progression_net(25);
     }
     crate::world_events::check_morning_lanterns(&mut app.world_events);
-    // `Main.cs:65383-65387`: BLOODBATH when the ending night was a blood moon,
-    // then the world clear (`Main.bloodMoon = false`).
-    if blood_moon_was_up {
+    // `Main.cs:67224-67228`: `if (bloodMoon && netMode != 1)
+    // AchievementsHelper.NotifyProgressionEvent(5);` then the unconditional
+    // `bloodMoon = false;` — a client skips the BLOODBATH credit (c2655).
+    if blood_moon_was_up && !is_client {
         let _ = app.notify_progression_net(5);
     }
     app.world.blood_moon = false;
     // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
-    // (`Main.cs:65380-65381`).
+    // (`Main.cs:67221-67222`).
     app.town_arrival.prioritized = None;
     app.town_arrival.check_for_spawns = 0;
-    // `Main.cs:65415`: YOU_CAN_DO_IT every dawn.
-    let _ = app.notify_progression_net(1);
+    // `Main.cs:67252-67256`: `if (netMode == 1) return;` precedes
+    // `NotifyProgressionEvent(1)` — a client credits nothing locally (c2655).
+    if !is_client {
+        let _ = app.notify_progression_net(1);
+    }
     // W4-c36 — `UpdateTime_StartDay`'s natural eclipse start fires progression
-    // 2 right after the flag set (`Main.cs:65420-65425`), before the
+    // 2 right after the flag set (`Main.cs:67261-67266`), before the
     // Lang.misc[20] broadcast. No shipped row listens on id 2 either — the
     // faithful no-op wire.
-    if eclipse_started {
+    if eclipse_started && !is_client {
         let _ = app.notify_progression_net(2);
     }
 }
@@ -1127,7 +1183,7 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             // Star, setFireFlyChance, the CheckNight pair, the meteor roll)
             // runs before `start_night`'s natural cluster; `prelude_done`
             // suppresses the duplicate Star roll inside `start_night`.
-            start_night_prelude(app);
+            start_night_prelude(app, is_client);
             if crate::world_events::lanterns_up(&app.world_events) {
                 stop_events = true;
             }
@@ -1157,8 +1213,12 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                 );
             }
         } else {
-            // `Main.cs:65373`: AnglerQuestSwap draws first (B3).
-            start_day_angler_swap(app);
+            // `Main.cs:67214` → `Main.AnglerQuestSwap` (`Main.cs:3969-3972`):
+            // `if (netMode == 1) return;` — a client draws nothing and leaves
+            // the quest to the server (c2655).
+            if !is_client {
+                start_day_angler_swap(app);
+            }
             let _ = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
                 start_day(
@@ -1171,12 +1231,13 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                     is_client,
                 )
             };
-            // `Main.cs:65374-65387`: the party draw and the fan-out run before
+            // `Main.cs:67215-67256`: the party draw and the fan-out run before
             // the eclipse/invasion cluster.
-            apply_start_day(app, blood_moon_was_up, false, force_seasons_before);
-            // `Main.cs:65416-65466`: the eclipse/invasion cluster is the LAST
-            // statement in StartDay; `stopEvents` keeps it draw-free.
-            let eclipse_started = if stop_events {
+            apply_start_day(app, blood_moon_was_up, false, force_seasons_before, is_client);
+            // `Main.cs:67261-67307`: the eclipse/invasion cluster is the LAST
+            // statement in StartDay; `stopEvents` keeps it draw-free and a
+            // client (`netMode == 1`, `:67252-67255`) never reaches it (c2655).
+            let eclipse_started = if stop_events || is_client {
                 false
             } else {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
@@ -1186,8 +1247,12 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                 }
                 eclipse
             };
-            moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
-            apply_force_season_rows(app, force_seasons_before);
+            // `Main.cs:67229-67232`: the score row and the season flips are
+            // `netMode != 1` in the C# (`:11244`, `:11206`) (c2655).
+            if !is_client {
+                moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+                apply_force_season_rows(app, force_seasons_before);
+            }
             // `UpdateTime_StartDay`'s eclipse broadcast
             // (`Main.cs:65428-65436`).
             if eclipse_started {
@@ -1767,7 +1832,7 @@ mod tests {
             .find(|&s| UnifiedRandom::new(s).next_max(10) == 0)
             .expect("a seed with a first Next(10) == 0");
         *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
-        apply_start_day(&mut app, false, false, (false, false));
+        apply_start_day(&mut app, false, false, (false, false), false);
         assert!(
             app.world_events.free_cake,
             "the fresh party raises NPC.freeCake"
@@ -2396,10 +2461,9 @@ mod tests {
     }
 
     /// A fresh dusk stream whose first roll AFTER the whole app-path prelude
-    /// (`start_night_prelude`: Star.NightSetup, `setFireFlyChance`'s 2-5
-    /// `UpdateTime` picks and the meteor `Next(50)`) satisfies `pred`. The
-    /// probe world is a default `World` so its `frame_rng` (the genRand gate
-    /// stand-in) matches the test app's.
+    /// (`start_night_prelude`: Star.NightSetup, `setFireFlyChance`'s gates +
+    /// picks and the meteor `Next(50)`) satisfies `pred`. All draws ride the
+    /// one `UpdateTime` stream (c2658: `WorldGen.genRand` is `Main.rand`).
     fn stream_with_app_night_roll(pred: impl Fn(&mut UnifiedRandom) -> bool) -> UnifiedRandom {
         for seed in 0..20_000 {
             let mut r = UnifiedRandom::new(seed);
@@ -2791,7 +2855,7 @@ mod tests {
             // that returns 0 so the party comes up.
             *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
             app.chat.messages.clear();
-            apply_start_day(&mut app, false, false, (false, false));
+            apply_start_day(&mut app, false, false, (false, false), false);
             if !app.world_events.genuine_party {
                 continue;
             }
@@ -2859,5 +2923,230 @@ mod tests {
             farewell > eoc,
             "CheckNight precedes the night roll (I9-17b): {farewell} !> {eoc}"
         );
+    }
+
+    // ---- AUDIT 3 F069: the netMode client guards + the setFireFlyChance stream ----
+
+    /// c2658 — `NPC.setFireFlyChance` (`NPC.cs:94635-94682`): `WorldGen.genRand`
+    /// is `Main.rand` (`WorldGen.cs:4349`) and UpdateTime runs under
+    /// `SwapRandom("UpdateTime")` (`Main.cs:18075-18078`), so the `genRand`
+    /// gates and the `Main.rand` picks draw from the ONE `UpdateTime` stream,
+    /// interleaved in C# source order. The twin replays that exact order; the
+    /// pre-fix code drew the gates from `World::frame_rng`, so its
+    /// `UpdateTime` stream state diverged from this mirror.
+    #[test]
+    fn c2658_the_firefly_gates_and_picks_share_the_update_time_stream() {
+        fn csharp_twin(r: &mut UnifiedRandom) -> i32 {
+            if r.next_max(9) == 0 {
+                let _ = r.next_range(5, 10);
+                let _ = r.next_range(1, 4);
+                let _ = r.next_range(3, 8);
+            } else if r.next_max(3) == 0 {
+                // fireFly* = 999999: no further draws in this arm.
+            } else {
+                let _ = r.next_range(10, 60);
+                let _ = r.next_range(2, 15);
+                let _ = r.next_range(6, 30);
+            }
+            let mut butterfly;
+            if r.next_max(3) == 0 {
+                // stinkBugChance = Main.rand.Next(1, 14); genRand.Next(5) == 0
+                // forces stinkBugChance = 999999.
+                let _ = r.next_range(1, 14);
+                let _ = r.next_max(5);
+                butterfly = 999999;
+            } else {
+                butterfly = r.next_range(1, 21);
+                if r.next_max(5) == 0 {
+                    butterfly = 999999;
+                }
+            }
+            butterfly
+        }
+        for seed in 0..2000 {
+            let mut w = World::new("t".into(), 8, 8);
+            let mut got = UnifiedRandom::new(seed);
+            set_firefly_chances(&mut w, &mut got);
+            let mut twin = UnifiedRandom::new(seed);
+            let butterfly = csharp_twin(&mut twin);
+            assert_eq!(w.butterfly_chance, butterfly, "seed {seed}");
+            assert_eq!(
+                got, twin,
+                "seed {seed}: the gate and pick draws stay on the one UpdateTime stream"
+            );
+        }
+    }
+
+    /// c2654 — `Main.cs:67244-67247`: `if (drunkWorld && netMode != 1)
+    /// WorldGen.crimson = !WorldGen.crimson;` — a client keeps the server's
+    /// flavour at dawn; the single-player arm still flips.
+    #[test]
+    fn c2654_the_drunk_dawn_flip_is_host_only() {
+        let mut w = World::new("t".into(), 8, 8);
+        w.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
+        w.crimson = false;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = start_day(&mut w, &mut rng, (6, 1), true, false, true, true);
+        assert!(!w.crimson, "netMode == 1 skips the drunk crimson flip");
+        let mut s = World::new("t".into(), 8, 8);
+        s.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
+        s.crimson = false;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = start_day(&mut s, &mut rng, (6, 1), true, false, true, false);
+        assert!(s.crimson, "the host/single-player arm still flips");
+    }
+
+    /// c2657 — `LanternNight.NaturalAttempt` (`LanternNight.cs:80-104`):
+    /// `if (Main.netMode != 1 && LanternsCanStart())` — the client draws
+    /// nothing and leaves the lantern cooldown/flag writes to the server.
+    #[test]
+    fn c2657_the_lantern_night_roll_is_host_only() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 40, 40);
+        app.world_events.next_night_is_lantern_night = true;
+        start_night_prelude(&mut app, true);
+        assert!(
+            !app.world_events.genuine_lanterns,
+            "netMode == 1 skips the lantern night roll"
+        );
+        assert!(
+            app.world_events.next_night_is_lantern_night,
+            "the client leaves the override to the server"
+        );
+        // Single-player control: the armed override raises the lantern night.
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 40, 40);
+        app.world_events.next_night_is_lantern_night = true;
+        start_night_prelude(&mut app, false);
+        assert!(app.world_events.genuine_lanterns);
+        assert!(!app.world_events.next_night_is_lantern_night);
+    }
+
+    /// c2660 — `BirthdayParty.NaturalAttempt` (`BirthdayParty.cs:75-78`):
+    /// `if (Main.netMode == 1 || !NPC.AnyNPCs(208)) return;` — a client draws
+    /// nothing, raises no party and credits no THROW_A_PARTY (25).
+    #[test]
+    fn c2660_the_morning_party_roll_is_host_only() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        for (i, kind) in [
+            crate::npc::NpcKind::PartyGirl,
+            crate::npc::NpcKind::Guide,
+            crate::npc::NpcKind::Merchant,
+            crate::npc::NpcKind::Nurse,
+            crate::npc::NpcKind::Dryad,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut n = crate::npc::Npc::new(kind, 32.0, 32.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.given_name = format!("Name{i}");
+            app.npcs.push(n);
+        }
+        let seed = (0..10_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(10) == 0)
+            .expect("a seed with a first Next(10) == 0");
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
+        let before = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        apply_start_day(&mut app, false, false, (false, false), true);
+        assert!(!app.world_events.genuine_party, "client draws no party");
+        assert!(!app.world_events.free_cake, "no cake gift on the client");
+        assert!(
+            !app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "THROW_A_PARTY" && a.completed),
+            "client credits no THROW_A_PARTY"
+        );
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            before,
+            "the client consumed no UpdateTime draw"
+        );
+    }
+
+    /// c2655 — `Main.cs:67252-67255`: `if (netMode == 1) return;` — the
+    /// client dawn rolls neither the eclipse nor the invasion cluster, arms
+    /// no `AnglerQuestSwap`, and the `stopMoonEvent` resets stay behind
+    /// `netMode != 1` (`Main.cs:11256-11280`).
+    #[test]
+    fn c2655_the_client_dawn_skips_the_event_cluster_and_the_moon_resets() {
+        let mut w = World::new("t".into(), 8, 8);
+        w.hard_mode = true;
+        w.downed_mech_boss_any = true;
+        w.downed_mech_boss1 = true;
+        w.shadow_orb_smashed = true;
+        w.altars_smashed = 1;
+        w.pumpkin_moon = true;
+        w.wave_number = 15;
+        w.wave_kills = 60.0;
+        w.total_invasion_points = 210.0;
+        w.angler_swap_pending = false;
+        let mut rng = UnifiedRandom::new(1234);
+        let before = rng.clone();
+        let eclipse = start_day(&mut w, &mut rng, (6, 1), true, false, false, true);
+        assert!(!eclipse && !w.eclipse, "client rolls no eclipse");
+        assert!(!w.invasion_arm_pending, "client rolls no invasion");
+        assert_eq!(rng, before, "the client dawn consumes no draw");
+        assert!(
+            !w.angler_swap_pending,
+            "AnglerQuestSwap returns on netMode == 1: no request armed"
+        );
+        assert!(
+            !w.pumpkin_moon,
+            "stopMoonEvent clears the flag unconditionally"
+        );
+        assert_eq!(
+            (w.wave_number, w.wave_kills, w.total_invasion_points),
+            (15, 60.0, 210.0),
+            "netMode == 1 keeps the point/wave counters"
+        );
+        // Single-player control: the same dawn rolls and resets.
+        let mut s = World::new("t".into(), 8, 8);
+        s.hard_mode = true;
+        s.downed_mech_boss_any = true;
+        s.downed_mech_boss1 = true;
+        s.shadow_orb_smashed = true;
+        s.altars_smashed = 1;
+        s.pumpkin_moon = true;
+        s.wave_number = 15;
+        s.wave_kills = 60.0;
+        s.total_invasion_points = 210.0;
+        let mut rng = UnifiedRandom::new(1234);
+        let before = rng.clone();
+        let _ = start_day(&mut s, &mut rng, (6, 1), true, false, false, false);
+        assert_ne!(rng, before, "single-player rolls the eclipse/invasion cluster");
+        assert_eq!(
+            (s.wave_number, s.wave_kills, s.total_invasion_points),
+            (0, 0.0, 0.0),
+            "single-player stopMoonEvent resets the counters"
+        );
+        assert!(s.angler_swap_pending, "single-player bare seam arms the request");
+        assert!(!s.pumpkin_moon);
+    }
+
+    /// c2655 — `Main.cs:67224-67228`/`:67252-67256`: the client dawn tail
+    /// credits neither BLOODBATH (5) nor YOU_CAN_DO_IT (1) and still clears
+    /// `bloodMoon` (the clear is unconditional).
+    #[test]
+    fn c2655_the_client_dawn_tail_credits_no_progression() {
+        let done = |app: &crate::app::App, name: &str| {
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == name && a.completed)
+        };
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world.blood_moon = true;
+        apply_start_day(&mut app, true, false, (false, false), true);
+        assert!(!app.world.blood_moon, "bloodMoon = false is unconditional");
+        assert!(!done(&app, "BLOODBATH"), "client credits no progression 5");
+        assert!(!done(&app, "YOU_CAN_DO_IT"), "client credits no progression 1");
+        // Single-player control: the same tail credits both rows.
+        let mut sp = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        sp.world.blood_moon = true;
+        apply_start_day(&mut sp, true, false, (false, false), false);
+        assert!(done(&sp, "BLOODBATH"));
+        assert!(done(&sp, "YOU_CAN_DO_IT"));
     }
 }
