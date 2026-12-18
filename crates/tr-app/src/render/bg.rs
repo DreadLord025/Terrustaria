@@ -33,9 +33,17 @@ pub(crate) fn cave_parallax(bg_scroll: u8) -> f32 {
     1.0 - bg_scroll as f32 / 500.0
 }
 
-/// `Math.IEEERemainder`: `x - y * Math.Round(x / y)` with banker's rounding.
+/// `Math.IEEERemainder(double)`: `x - y * Math.Round(x / y)` with banker's rounding.
 pub(crate) fn ieee_remainder(x: f32, y: f32) -> f32 {
     x - y * round_half_even(x / y)
+}
+
+/// `Math.IEEERemainder(double, double)` — the `double` overload the surface-BG
+/// `bgStartX` phases call (`Main.cs:61492`, `:61072`, `:62713`): the product
+/// `(double)screenPosition.X * bgParallax` and the remainder run in f64, and
+/// the sum truncates to int once. `Math.Round` is banker's rounding (ToEven).
+pub(crate) fn ieee_remainder_f64(x: f64, y: f64) -> f64 {
+    x - y * (x / y).round_ties_even()
 }
 
 /// `Math.Round(double)`: round half to even.
@@ -2726,7 +2734,18 @@ pub(crate) fn draw_bg_layer_x(
 /// guarantees `start <= 0` for every `cloudBGX` in `[-num10, num10]` (the
 /// wrap range), so the left edge is always covered.
 pub(crate) fn cloud_bg_start(phase: f32, num10: f32, x_shift: f32) -> f32 {
-    (0.0 - ieee_remainder(phase, num10) - num10 / 2.0 - num10) as i32 as f32 + x_shift
+    cloud_bg_start_f64(phase as f64, num10, x_shift)
+}
+
+/// `bgStartX = (int)(0.0 - Math.IEEERemainder((double)screenPosition.X *
+/// bgParallax, num10) - (double)(num10 / 2f) - (double)num10) + (int)cloudBGX[i]`
+/// (`Main.cs:61072-61073`, `:61107-61108`): the product and the remainder are
+/// the double `Math.IEEERemainder` overload, the half-stride stays the float
+/// `num10 / 2f`, and the whole sum truncates to int once before the integer
+/// `cloudBGX` shift.
+fn cloud_bg_start_f64(phase: f64, num10: f32, x_shift: f32) -> f32 {
+    let half = (num10 / 2.0) as f64;
+    (0.0 - ieee_remainder_f64(phase, num10 as f64) - half - num10 as f64) as i32 as f32 + x_shift
 }
 
 /// `Main.DrawSurfaceBG`'s cloud banks only: `bgStartX += (int)Main.cloudBGX[i]`
@@ -2758,16 +2777,25 @@ pub(crate) fn draw_bg_layer_shifted(
     } else {
         tex.uv
     };
-    let screen_left = camera.x - screen.x * 0.5;
-    let mut x = cloud_bg_start(screen_left * parallax, num10, x_shift);
-    while x < screen.x {
+    // `screenPosition.X` is the LOGICAL left edge: the background pass runs
+    // under the background matrix (`Zoom = ForcedMinimumZoom`, `Main.cs:63694-
+    // 63703`) and `PlayerInput.SetZoom_Background` sets `screenWidth` to
+    // `original / RenderZoom` (`PlayerInput.cs:2542-2545`, `:2579-2587`).
+    // `bgStartX`/`bgLoops` therefore phase against the logical screen width,
+    // and the tiles are laid out in logical px, lifted to the framebuffer class
+    // (`* zoom`) only at `push_screen` (the C# matrix scales device = logical *
+    // `ForcedMinimumZoom`).
+    let logical_left = camera.x - screen.x * 0.5 / zoom;
+    let logical_w = screen.x / zoom;
+    let mut x = cloud_bg_start_f64(logical_left as f64 * parallax as f64, num10, x_shift);
+    while x < logical_w {
         push_screen(
             r,
             camera,
             zoom,
             screen,
-            [x, top],
-            [num10, sh],
+            [x * zoom, top * zoom],
+            [num10 * zoom, sh * zoom],
             uv,
             // Storm banks: `ColorOfSurfaceBackgroundsModified * num5`
             // (`Main.cs:59406`) premultiplies rgb by the same alpha.
@@ -2800,9 +2828,14 @@ fn draw_tiled(
     // every other row goes through the int `bgWidthScaled`.
     float_stride: bool,
 ) {
-    // Terraria renders backgrounds through `BackgroundViewMatrix`, whose zoom is
-    // `ForcedMinimumZoom` (1): the layers keep their screen size at any game zoom,
-    // and `bgTopY` is already a screen-space top, so no further transform applies.
+    // Terraria renders `DrawSurfaceBG` under `BackgroundViewMatrix` (`Main.cs:
+    // 63738-63739`), whose zoom is `ForcedMinimumZoom = max(max(1,
+    // screenWidth/1920), screenHeight/1200)` (`Main.cs:63694-63696`, `:63703`):
+    // 1 at 1600x900/1920x1080, 1.333 at 2560x1440, 2 at 4K. The layers keep
+    // their LOGICAL sizes (`bgTopY`/`tex.h*bgScale`) and the matrix scales them
+    // by that zoom, so every coordinate is laid out in logical px and lifted to
+    // the framebuffer class at `push_screen` (`* zoom`), exactly like the
+    // fog/hallow rows in `sky.rs`.
     let sw = tex.w * scale;
     let sh = tex.h * scale;
     if sw <= 0.0 {
@@ -2813,28 +2846,44 @@ fn draw_tiled(
     // half-stride offset are all truncated but the quad is not. The desert row 0
     // is the exception: its stride/phase stay the float width.
     let stride = if float_stride { sw } else { sw as i32 as f32 };
+    // `if (bgWidthScaled <= 0) return;` (`Main.cs:61900-61903`, `:61933-61936`,
+    // `:61964-61967`, `:62840-62843`): a sub-pixel sheet truncates `stride` to 0;
+    // the C# skips the row, the loop must not spin on `x += 0`.
+    if stride <= 0.0 {
+        return;
+    }
     let uv = if flip {
         [tex.uv[2], tex.uv[1], tex.uv[0], tex.uv[3]]
     } else {
         tex.uv
     };
     // `bgStartX = (int)(-IEEERemainder(screenPosition.X * bgParallax, bgWidthScaled)
-    // - bgWidthScaled / 2)`: phase against the screen's left edge, not the camera
-    // centre, and half a tile of offset so the tiling is centred on the view.
-    // The `(int)` truncates toward zero over the whole sum (C#), and the halving
-    // is integer division on `bgWidthScaled`; the desert row halves the float.
-    let screen_left = camera.x - screen.x * 0.5;
-    let half = if float_stride { sw * 0.5 } else { (stride as i32 / 2) as f32 };
-    let start = (-ieee_remainder(screen_left * parallax, stride) - half) as i32 as f32 + x_shift;
+    // - bgWidthScaled / 2)`: phase against the LOGICAL screenPosition.X (the
+    // background pass runs under the background matrix after
+    // `PlayerInput.SetZoom_Background`, `Main.cs:63736`; `PlayerInput.cs:2542-2545`,
+    // `:2579-2587`), i.e. `camera.x - (screen.x / zoom) / 2`, not the camera centre
+    // or a physical half-width. `bgLoops = screenWidth / bgWidthScaled + 2` uses
+    // the logical screen width too (`while x < screen.x / zoom`). The
+    // `IEEERemainder` runs in double (`Main.cs:61492`, `:62713`) and the `(int)`
+    // truncates toward zero over the whole sum (C#); the halving is integer
+    // division on `bgWidthScaled`, the desert row halves the float.
+    let logical_left = camera.x - screen.x * 0.5 / zoom;
+    let logical_w = screen.x / zoom;
+    let half = if float_stride {
+        (sw * 0.5) as f64
+    } else {
+        (stride as i32 / 2) as f64
+    };
+    let start = tiled_start_x(logical_left, parallax, stride, half, x_shift);
     let mut x = start;
-    while x < screen.x {
+    while x < logical_w {
         push_screen(
             r,
             camera,
             zoom,
             screen,
-            [x, top],
-            [sw, sh],
+            [x * zoom, top * zoom],
+            [sw * zoom, sh * zoom],
             uv,
             [tint[0], tint[1], tint[2], alpha],
         );
@@ -2846,13 +2895,30 @@ fn draw_tiled(
             camera,
             zoom,
             screen,
-            [x, top],
-            [sw, sh],
+            [x * zoom, top * zoom],
+            [sw * zoom, sh * zoom],
             uv,
             [tint[0], tint[1], tint[2], alpha],
         );
         x += stride;
     }
+}
+
+/// `bgStartX` of [`draw_tiled`]: `(int)(0.0 - Math.IEEERemainder((double)
+/// screenPosition.X * bgParallax, stride) - (double)half) + x_shift`
+/// (`Main.cs:61492`, desert `:62713`). The product and remainder are the double
+/// `Math.IEEERemainder` overload and the sum truncates once; `half` is the
+/// already-truncated integer half-stride (or the float `num / 2f` for the desert
+/// row 0), `x_shift` the post-truncation integer `bgStartX` adjustment.
+pub(crate) fn tiled_start_x(
+    logical_left: f32,
+    parallax: f32,
+    stride: f32,
+    half: f64,
+    x_shift: f32,
+) -> f32 {
+    let rem = ieee_remainder_f64(logical_left as f64 * parallax as f64, stride as f64);
+    (0.0 - rem - half) as i32 as f32 + x_shift
 }
 
 /// `Main.ComputeScAdj`: a screen-height/altitude correction subtracted from every
@@ -3867,5 +3933,25 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(layer_y_offset(281), -300.0);
         assert_eq!(layer_y_offset(331), 0.0);
         assert_eq!(layer_y_offset(336), 0.0);
+    }
+
+    /// c2074 (a17-071) — the surface-BG `bgStartX` phases use the double
+    /// `Math.IEEERemainder` overload (`Main.cs:61492`, `:61072`, `:62713`): at
+    /// `screenPosition.X = 1000f`, `bgParallax = 0.12f` and
+    /// `bgWidthScaled = 1024`, the f32 product rounds to 120.0 -> -632, while
+    /// the C# double product `(double)1000f * 0.12f = 119.99999731779099`
+    /// truncates the sum to -631.
+    #[test]
+    fn surface_bg_start_x_uses_double_ieee_remainder() {
+        assert_eq!(tiled_start_x(1000.0, 0.12, 1024.0, 512.0, 0.0), -631.0);
+        let phase = (1000.0f32 as f64) * (0.12f32 as f64);
+        assert_eq!(cloud_bg_start_f64(phase, 1024.0, 0.0), -1655.0);
+        // Banker's rounding of `Math.Round(x / y)` inside IEEERemainder.
+        assert_eq!(ieee_remainder_f64(5.0, 2.0), 1.0);
+        assert_eq!(ieee_remainder_f64(3.0, 2.0), -1.0);
+        assert_eq!(ieee_remainder_f64(7.0, 2.0), -1.0);
+        // The old f32 path yields -632 (one px off, the a17-071 flip).
+        let old = (-ieee_remainder(1000.0 * 0.12, 1024.0) - 512.0) as i32 as f32;
+        assert_eq!(old, -632.0);
     }
 }

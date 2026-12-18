@@ -1493,11 +1493,16 @@ pub(crate) fn wing_uv(tex: &BgTex, rows: i32, frame: i32) -> [f32; 4] {
 }
 
 /// The wing band's centre-of-draw origin (`W/2, H/rows/2`,
-/// `PlayerDrawLayers.cs:959`): the port subtracts it from the C# draw
-/// position to obtain the sprite's top-left.
+/// `PlayerDrawLayers.cs:923`; the glow/wing arms `:994`, `:1020`, `:1038`,
+/// `:1045` repeat the same integer expression): every division is C# int
+/// arithmetic — `Height() / rows` then `/ 2` truncates an odd band (`7 -> 3`),
+/// not 3.5. The port subtracts it from the C# draw position to obtain the
+/// sprite's top-left.
 pub(crate) fn wing_origin(tex: &BgTex, rows: i32) -> [f32; 2] {
-    let band = (tex.h as i32 / rows.max(1)) as f32;
-    [tex.w / 2.0, band / 2.0]
+    [
+        (tex.w as i32 / 2) as f32,
+        (tex.h as i32 / rows.max(1) / 2) as f32,
+    ]
 }
 
 /// The C# `vector` the wing anchors hang off (`PlayerDrawLayers.cs:644`):
@@ -9947,6 +9952,27 @@ mod player_draw_tests {
         assert_eq!(wing_layers(&s, &a).len(), 1, "40 draws while grounded");
         s.wings = 44;
         assert_eq!(wing_layers(&s, &a).len(), 1, "44 draws while grounded");
+    }
+
+    /// c2150 (a16-224) — `PlayerDrawLayers.cs:923`: `new Vector2(Width() / 2,
+    /// Height() / rows / 2)` is C# integer arithmetic, so an odd band height
+    /// (`H = 70, rows = 10` -> band 7) truncates the Y origin to 3, not 3.5.
+    #[test]
+    fn wing_origin_integer_divides_the_band_height() {
+        let odd = BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 100.0,
+            h: 70.0,
+        };
+        assert_eq!(wing_origin(&odd, 10), [50.0, 3.0]);
+        let even = BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 360.0,
+            h: 224.0,
+        };
+        assert_eq!(wing_origin(&even, 4), [180.0, 28.0]);
+        // A bad row count clamps to 1 (`rows.max(1)`).
+        assert_eq!(wing_origin(&odd, 0), [50.0, 35.0]);
     }
 
     /// F6-2 — the mount front sits above the body but under the shield, the
