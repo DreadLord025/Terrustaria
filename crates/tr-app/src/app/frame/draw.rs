@@ -3339,6 +3339,22 @@ impl App {
                     // to the world pass only (c0134).
                     crate::render::screen_fx::draw_darkness_back(renderer, screen, scene_state);
                     draw_phase("world");
+                    // F537 c2235/c2247 draw.rs residual:
+                    // - `Main.gfxQuality` feeds the sliced-block tier
+                    //   thresholds (`TileDrawing.cs:479-486`); keep the live
+                    //   adaptive value on the shared scratch before either tile
+                    //   path so `render_layer_targets` sees the same tier as the
+                    //   fused pass (it used to be set only inside the fused
+                    //   branch below).
+                    // - C# advances `Main.sunCircle` once per `DoDraw`
+                    //   (`Main.cs:63538-63542`), independent of the tile cache.
+                    //   A G6-cached frame skips `draw_tiles` (where
+                    //   `advance_sun_circle` lives), so tick it here once per
+                    //   reused frame to keep the per-drawn-frame cadence.
+                    scratch.gfx_quality = self.gfx_quality.quality;
+                    if reuse_world && !layer_targets_on {
+                        crate::render::tiles::advance_sun_circle(&mut scratch.sun_circle);
+                    }
                     // S1-G-13 consumers: the gated path renders the world
                     // through the layer family at the present site (the
                     // executor + composites need the surface view); the
@@ -3358,9 +3374,6 @@ impl App {
                             *zoom,
                             self.gfx_quality.max_dust_to_draw,
                         );
-                        // `Main.gfxQuality` feeds the sliced-block tier
-                        // thresholds (`TileDrawing.cs:479-486`).
-                        scratch.gfx_quality = self.gfx_quality.quality;
                         tile_stats = draw_tiles(
                             renderer,
                             world,
@@ -5341,6 +5354,23 @@ impl App {
                             }
                         }
                     }
+                    // The in-world virtual keyboard (`Main.InGameUI`'s
+                    // `UIVirtualKeyboard` opened through `IngameFancyUI.
+                    // OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`) is an
+                    // `IngameFancyUI` overlay, NOT `Main.gameMenu`: the port
+                    // models it as a `front` keyboard session whose tail is
+                    // `ChestRename`/`SignEdit` (`back: None`). This is the same
+                    // in-world-keyboard predicate the frame branch uses
+                    // (`app/frame.rs`); c0156/c0152 read it below.
+                    let in_world_keyboard = matches!(
+                        front.as_ref(),
+                        Some(crate::app::flow::FrontScreen::Keyboard(s))
+                            if matches!(
+                                s.tail,
+                                crate::app::flow::KeyboardTail::ChestRename
+                                    | crate::app::flow::KeyboardTail::SignEdit
+                            )
+                    );
                     if let Some(front) = front.as_mut() {
                         // `Main.menuMode == 888` (`Main.cs:51059-51064`): the
                         // front-end draws over the world backdrop the frame
@@ -6442,23 +6472,26 @@ impl App {
                             self.minimap_hover.is_some(),
                             death,
                         );
-                        // `CoinSlot.UpdateSlotAnims()` (`Main.cs:44936`, S1-H-9):
+                        // `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`, S1-H-9):
                         // the coin cells' animation clocks step per frame after
-                        // the interface layers draw.
+                        // the interface layers draw (c0152; the bestiary /
+                        // in-world-keyboard arm below covers the frames that
+                        // skip this branch).
                         self.coin_slot.update_slot_anims();
-                        // `Main.DrawNPCPortrait` (`Main.cs:40335`): while the
-                        // chat panel draws, the hop counter reads THEN
-                        // increments (`npcChatPortraitFrameCounter++`). The
-                        // Detailed-arm DRAW now consumes the pre-increment
-                        // value inside `draw_hud` (`ui::chat_portrait`,
-                        // W4-g58 retire); the tick stays on the same gate —
-                        // the panel draws iff `talk_npc` holds, and every
-                        // ported town kind has an `NPCPortraits` row
-                        // (`NPCID.cs:5894+`), so the provider/texture
-                        // null-gates never bind (the Disabled/CloseUp/
-                        // FullBodyRetro preferences still tick — the C#
-                        // increments BEFORE the mode branch).
-                        if self.talk_npc.is_some() {
+                        // `Main.DrawNPCPortrait` (`Main.cs:41388-41405`): while
+                        // the chat panel draws, the hop counter reads THEN
+                        // increments (`int num = npcChatPortraitFrameCounter++;`
+                        // at `:41405`). The Detailed-arm DRAW now consumes the
+                        // pre-increment value inside `draw_hud`
+                        // (`ui::chat_portrait`, W4-g58 retire); the tick stays on
+                        // the same gate — the panel draws iff `talk_npc` holds,
+                        // and every ported town kind has an `NPCPortraits` row
+                        // (`NPCID.cs:5894+`), so the provider/texture null-gates
+                        // (`:41395-41404`) never bind. `DialoguePortraitDrawOption.
+                        // Disabled` (3) returns at `:41391-41394` BEFORE the
+                        // increment, so that preference must not tick (c0153);
+                        // CloseUp (1) / FullBodyRetro (2) still increment.
+                        if self.talk_npc.is_some() && settings.portrait_preference != 3 {
                             self.npc_chat_portrait_frame_counter =
                                 self.npc_chat_portrait_frame_counter.wrapping_add(1);
                         }
@@ -6488,13 +6521,34 @@ impl App {
                             });
                         }
                     }
+                    // c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`,
+                    // S1-H-9) runs right after the layer walk unconditionally:
+                    // when `inFancyUI` is open the walk stops at layer 12
+                    // (`Main.cs:47386-47389`) but the coin cells' clocks still
+                    // step. The HUD branch above ticks them for the normal
+                    // in-world frame; this arm covers the bestiary (skipped by
+                    // that branch) and the in-world virtual keyboard front,
+                    // inside `DrawInterface`'s `!hideUI` (`Main.cs:64039`) and
+                    // `!mapFullscreen` (`Main.cs:64139`) gates.
+                    if menu.is_none()
+                        && !crate::env::no_hud()
+                        && !fullscreen_map
+                        && !self.hide_ui
+                        && (in_world_keyboard || (front.is_none() && self.bestiary_open))
+                    {
+                        self.coin_slot.update_slot_anims();
+                    }
                     // `UIAchievementsMenu` (`Main.cs:48931`'s menuMode 888 +
                     // `MenuUI.SetState(Main.AchievementsMenu)`): the state draws
                     // over whatever the frame rendered — the menu's world
                     // backdrop here, the world itself in the fancy-UI arm. Its
                     // `OnActivate` picks the container's Top by `Main.gameMenu`.
                     // Layer 12 (Fancy UI) sits after the layer-8 hide check.
-                    if self.achievements_open && !self.hide_ui {
+                    // c0154 — the whole `DrawInterface` (layer 12 Fancy UI
+                    // included) sits inside `if (!hideUI)` (`Main.cs:64039`)
+                    // and is skipped for the fullscreen map (`Main.cs:64139`),
+                    // so all three overlays share both gates.
+                    if self.achievements_open && !self.hide_ui && !fullscreen_map {
                         ui::achievements::draw_screen(
                             renderer,
                             lookups,
@@ -6513,7 +6567,7 @@ impl App {
                     // `UIDebugCommandsList` (W4-d85 row 7): the same overlay
                     // treatment — the state draws over whatever the frame
                     // rendered (`IngameFancyUI.OpenUIState`).
-                    if self.debug_commands_open {
+                    if self.debug_commands_open && !self.hide_ui && !fullscreen_map {
                         let multiplayer = !matches!(self.net, crate::app::NetRole::Off);
                         ui::debug_commands::draw_screen(
                             renderer,
@@ -6526,7 +6580,7 @@ impl App {
                         );
                     }
                     // `UIDebugLoadoutsList` (W4-d85 row 8) — the twin overlay.
-                    if self.debug_loadouts_open {
+                    if self.debug_loadouts_open && !self.hide_ui && !fullscreen_map {
                         ui::debug_loadouts::draw_screen(
                             renderer,
                             lookups,
@@ -6584,14 +6638,23 @@ impl App {
                             },
                         );
                     }
-                    // K10-7: the vanilla `IngameFancyUI.Draw` re-paints the
-                    // cursor after the fancy state (`IngameFancyUI.cs:220-223`)
-                    // and `DrawInterface`'s cursor is the last interface layer
-                    // (`Main.cs:44889`/`:44939`) — so the cursor must sit over
-                    // the achievements/debug screens. `draw_hud` skips its
-                    // layer-36 draw only for those overlays (`fancy_ui_open`);
-                    // in normal play the layer-36 cursor stays under the
-                    // carried item (K10-2).
+                    // K10-7 / c0155: vanilla draws the cursor after the fancy
+                    // state inside `IngameFancyUI.Draw` (`IngameFancyUI.cs:224-227`,
+                    // `Main.DrawCursor(Main.DrawThickCursor())`), then the layer
+                    // walk stops at layer 12 (`Main.cs:47386-47389`), and the
+                    // post-loop `DrawPendingMouseText` (`Main.cs:46103`) runs
+                    // `MouseTextInner` plus a SECOND `DrawInterface_36_Cursor`
+                    // when `_mouseTextCache.isValid && !mapFullscreen`
+                    // (`Main.cs:46190-46196`).
+                    // Deliberate deviation: the port calls `ui::draw_hud` with
+                    // `suppress_cursor = true` for `fancy_ui_open`, so both its
+                    // layer-36 cursor and its pending-tail cursor are skipped
+                    // (`ui/mod.rs`); this tail emits the single
+                    // `IngameFancyUI.cs:227` pass over the HUD/mouse text. A
+                    // second pass would need the `_mouseTextCache.isValid` flag
+                    // out of `draw_hud` and would only re-composite the same
+                    // cursor sprite over itself. In normal play the layer-36
+                    // cursor stays under the carried item (K10-2).
                     if fancy_ui_open
                         && menu.is_none()
                         && front.is_none()
@@ -6627,20 +6690,24 @@ impl App {
                         }
                     }
                     // W4-f46 salvage (research/84 §3): the section-draw
-                    // driver (`Main.cs:61863-61899`, the `DoDraw` tail
-                    // after `MapUpdateQueue.Update` `:61862`): the 5
+                    // driver (`Main.cs:63566-63600`, the `DoDraw` tail
+                    // after `MapUpdateQueue.Update` `:63566`): the 5
                     // ms-budgeted spiral walk paints the map texture one
                     // 200x150 section at a time (`GetNextMapDraw` →
                     // `DrawToMap_Section`), unlocking each while
                     // `DebugOptions.unlockMap != 0`, then the `updateMap`
                     // / `refreshMap` flag lifecycle. The `!gameMenu &&
-                    // !generatingWorld` gate (`:61865`) is the in-world
-                    // gate here; the `!Main.loadMap` gate (`:61863`) rides
-                    // inside `map_reveal_draw`. `player_pos` is
+                    // !WorldGen.generatingWorld` gate (`:63569`) is the
+                    // in-world gate here; the `!Main.loadMap` gate (`:63567`)
+                    // rides inside `map_reveal_draw`. The in-world virtual
+                    // keyboard (SignEdit / chest rename) is an `IngameFancyUI`
+                    // overlay (`gameMenu` stays false), so it must not mute the
+                    // sweep — only the front-end screens and the legacy menu
+                    // do (c0156). `player_pos` is
                     // `Main.player[myPlayer].position` in world PIXELS
-                    // (`:61871`); `[0, 0]` without a player
+                    // (`:63575`); `[0, 0]` without a player
                     // (`TR_NOPLAYER` — the C# always has one).
-                    if menu.is_none() && front.is_none() {
+                    if menu.is_none() && (front.is_none() || in_world_keyboard) {
                         let player_pos =
                             player.as_ref().map_or([0.0, 0.0], |p| [p.x, p.y]);
                         Self::map_reveal_draw(
@@ -9148,5 +9215,176 @@ mod audit3_f500_tests {
         assert!(src.contains(tracked.as_str()));
         let old = ["ui::bars::", "bar_for_npc_index("].concat();
         assert!(!src.contains(old.as_str()), "positional latch path removed");
+    }
+}
+
+#[cfg(test)]
+mod audit3_f551_tests {
+    /// c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`) runs after the
+    /// interface layer walk even when `IngameFancyUI.Draw` stopped the walk at
+    /// layer 12 (`Main.cs:47386-47389`): the HUD branch keeps its own tick and
+    /// the post-branch arm covers the bestiary / in-world-keyboard frames
+    /// inside `DrawInterface`'s `!hideUI` (`:64039`) and `!mapFullscreen`
+    /// (`:64139`) gates.
+    #[test]
+    fn c0152_coin_slot_anim_ticks_with_the_bestiary_open() {
+        let src = include_str!("draw.rs");
+        let call = ["self.coin_slot.", "update_slot_anims();"].concat();
+        let menu_branch = ["} else if let Some(menu) = menu.as_mut() {"].concat();
+        let menu_at = src.find(menu_branch.as_str()).expect("the menu branch");
+        let first = src.find(call.as_str()).expect("the HUD-branch coin tick");
+        assert!(first < menu_at, "the in-branch tick stays");
+        let post = &src[menu_at..];
+        let second_rel = post.find(call.as_str()).expect("the fancy-arm coin tick");
+        let second = menu_at + second_rel;
+        let gate = &src[first + call.len()..second];
+        let bestiary = ["self.", "bestiary_open)"].concat();
+        assert!(
+            gate.contains(bestiary.as_str()),
+            "the post-branch tick must cover the bestiary state"
+        );
+        let world_keyboard = [
+            "in_world_keyboard || (front.is_none() && self.",
+            "bestiary_open)",
+        ]
+        .concat();
+        assert!(src.contains(world_keyboard.as_str()));
+        assert_eq!(
+            post.matches(call.as_str()).count(),
+            1,
+            "one post-branch coin tick (no double tick for the normal HUD arm)"
+        );
+    }
+
+    /// c0153 — `Main.DrawNPCPortrait` returns on
+    /// `DialoguePortraitDrawOption.Disabled` (`Main.cs:41386-41394`) BEFORE
+    /// `int num = npcChatPortraitFrameCounter++;` (`:41405`), so the tick is
+    /// skipped for preference 3 (Disabled) only.
+    #[test]
+    fn c0153_portrait_counter_skips_the_disabled_preference() {
+        let src = include_str!("draw.rs");
+        let tick = [
+            "if self.talk_npc.is_some() && settings.",
+            "portrait_preference != 3 {",
+        ]
+        .concat();
+        assert!(
+            src.contains(tick.as_str()),
+            "the Disabled preference must not tick the hop counter"
+        );
+        let old = ["if self.talk_npc.", "is_some() {"].concat();
+        assert!(!src.contains(old.as_str()), "the unconditional tick is gone");
+    }
+
+    /// c0154 — the whole `DrawInterface` (layer 12 Fancy UI included) sits
+    /// inside `if (!hideUI)` (`Main.cs:64039`) and is skipped for the
+    /// fullscreen map (`Main.cs:64139`), so all three overlays share both
+    /// gates.
+    #[test]
+    fn c0154_fancy_overlays_respect_hide_ui_and_fullscreen_map() {
+        let src = include_str!("draw.rs");
+        let ach = [
+            "if self.achievements_open && !self.hide_ui && !",
+            "fullscreen_map {",
+        ]
+        .concat();
+        let dbg = [
+            "if self.debug_commands_open && !self.hide_ui && !",
+            "fullscreen_map {",
+        ]
+        .concat();
+        let load = [
+            "if self.debug_loadouts_open && !self.hide_ui && !",
+            "fullscreen_map {",
+        ]
+        .concat();
+        assert!(src.contains(ach.as_str()), "achievements respects both gates");
+        assert!(src.contains(dbg.as_str()), "debug commands respects both gates");
+        assert!(src.contains(load.as_str()), "debug loadouts respects both gates");
+        let bare = ["if self.debug_commands_open", " {"].concat();
+        assert!(!src.contains(bare.as_str()), "ungated debug overlay is gone");
+        let bare2 = ["if self.debug_loadouts_open", " {"].concat();
+        assert!(!src.contains(bare2.as_str()), "ungated loadouts overlay is gone");
+    }
+
+    /// c0155 — the port documents its deliberate single-cursor deviation for
+    /// the fancy overlays: vanilla draws `IngameFancyUI.Draw`'s cursor
+    /// (`IngameFancyUI.cs:227`) and the post-loop `DrawPendingMouseText`
+    /// re-runs `DrawInterface_36_Cursor` when `_mouseTextCache.isValid`
+    /// (`Main.cs:46190-46196`).
+    #[test]
+    fn c0155_fancy_cursor_deviation_is_documented() {
+        let src = include_str!("draw.rs");
+        let marker = ["c01", "55: vanilla draws the cursor"].concat();
+        assert!(src.contains(marker.as_str()), "c0155 comment present");
+        let tail = ["when `_mouseTextCache.", "isValid && !mapFullscreen`"].concat();
+        assert!(src.contains(tail.as_str()));
+        let deliberate = ["Deliberate ", "deviation: the port calls `ui::draw_hud`"].concat();
+        assert!(src.contains(deliberate.as_str()));
+    }
+
+    /// c0156 — `Main.cs:63567-63569` gates the map section sweep on
+    /// `!loadMap && !gameMenu && !WorldGen.generatingWorld`, not on the
+    /// in-world virtual keyboard: the port keeps the sweep running while an
+    /// in-world keyboard front (`SignEdit`/`ChestRename`) is up.
+    #[test]
+    fn c0156_map_reveal_gate_keeps_the_in_world_keyboard() {
+        let src = include_str!("draw.rs");
+        let gate = [
+            "if menu.is_none() && (front.is_none() || ",
+            "in_world_keyboard) {",
+        ]
+        .concat();
+        assert!(
+            src.contains(gate.as_str()),
+            "the in-world keyboard keeps map reveal"
+        );
+        let call = ["Self::map_reveal_draw", "("].concat();
+        let at = src.find(call.as_str()).expect("the map reveal call");
+        let gate_at = src[..at]
+            .rfind(gate.as_str())
+            .expect("gate before the map reveal call");
+        assert!(at - gate_at < 2000, "the gate immediately precedes the call");
+        let old = ["if menu.is_none() && ", "front.is_none() {"].concat();
+        assert!(!src.contains(old.as_str()), "the front-gated sweep is gone");
+        let kb_at = src
+            .find(["let in_world_keyboard = ", "matches!("].concat().as_str())
+            .expect("the in-world keyboard predicate");
+        let kb_tail = &src[kb_at..];
+        let kb_end = kb_tail
+            .find("if let Some(front)")
+            .expect("the front branch follows the predicate");
+        let kb = &kb_tail[..kb_end];
+        assert!(kb.contains("KeyboardTail::ChestRename"));
+        assert!(kb.contains("KeyboardTail::SignEdit"));
+    }
+
+    /// F537 follow-up c2235/c2247 in `draw.rs`: the live adaptive gfx quality
+    /// is on the shared scratch before both tile paths, and a G6-cached frame
+    /// still advances `sunCircle` once (`Main.cs:63538-63542`).
+    #[test]
+    fn f537_followup_draw_threads_quality_and_ticks_cached_sun_circle() {
+        let src = include_str!("draw.rs");
+        let set = ["scratch.gfx_quality = self.", "gfx_quality.quality;"].concat();
+        let split = ["if !reuse_world && ", "!layer_targets_on {"].concat();
+        let set_at = src.find(set.as_str()).expect("live gfx quality set");
+        let split_at = src.find(split.as_str()).expect("the fused tile branch");
+        assert!(set_at < split_at, "set before the fused/split tile paths");
+        let cached_gate = ["if reuse_world && ", "!layer_targets_on {"].concat();
+        let cached_at = src
+            .find(cached_gate.as_str())
+            .expect("the cached-frame tick gate");
+        let cached_tail = &src[cached_at..];
+        let end = cached_tail.find('}').expect("the gate body");
+        let cached = &cached_tail[..end];
+        let tick = [
+            "crate::render::tiles::",
+            "advance_sun_circle(&mut scratch.sun_circle);",
+        ]
+        .concat();
+        assert!(
+            cached.contains(tick.as_str()),
+            "cached frames tick sun_circle once"
+        );
     }
 }
