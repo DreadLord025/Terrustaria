@@ -825,8 +825,13 @@ impl App {
                     return;
                 }
                 let mut records = Vec::with_capacity((side as usize) * (side as usize));
-                for dy in 0..i32::from(side) {
-                    for dx in 0..i32::from(side) {
+                // `NetMessage.cs:584-587`: x in the OUTER loop, y inner — the
+                // wire is x-major (`records[i]` = `(x0 + i / side, y0 + i % side)`),
+                // the same order `apply_section_range` reads
+                // (`MessageBuffer.cs:1411-1413`, AUDIT a14-n16-1). The old
+                // y-major loop transposed the 5x5 survive square.
+                for dx in 0..i32::from(side) {
+                    for dy in 0..i32::from(side) {
                         records.push(self.tile_record_at(x0 + dx, y0 + dy));
                     }
                 }
@@ -875,32 +880,44 @@ impl App {
                 // `MessageBuffer.cs:1851` reads `hitDirection` and `:1872`
                 // hands it straight to `StrikeNPC`, where it signs the
                 // knockback (`NPC.cs:81473`) and the HitEffect dust
-                // (`:81488`). The port's `strike_melee` derives the side from
-                // `n.x + w/2` vs `from_x`, so the attacker is placed on the
-                // opposite side; the old unconditional `facing` overwrite is
+                // (`:81488`); the old unconditional `facing` overwrite is
                 // gone (the `23` body owns facing).
-                let (nw, _) = self.npcs[slot].size();
-                let strike_x = self.npcs[slot].x + nw * 0.5
-                    - if st.hit_direction > 0 { 1.0 } else { -1.0 };
                 let uid = self.npcs[slot].uid;
                 let needs_sync = self
                     .net_npc_states
                     .get(&uid)
                     .is_some_and(|st2| st2.spawn_needs_syncing);
-                // `NPC.StrikeNPC` (`NPC.cs:81189-81563`): the strike lands on
-                // the carrier's life pool when the hit NPC is a linked
-                // segment (`NPC.realLife`, `NPC.cs:81374-81378`).
-                crate::npc::Npc::strike_melee(
+                // `MessageBuffer.cs:1864`: `PlayerInteraction(whoAmI)` runs
+                // BEFORE `StrikeNPC` (`:1872`), so a refused strike still
+                // records the interaction (A14/g03-7).
+                let owner = id as u8;
+                let target = crate::npc::Npc::carrier_index(&self.npcs, slot).unwrap_or(slot);
+                self.npcs[target].player_interaction[owner as usize] = true;
+                if (owner as usize) < 255 {
+                    self.npcs[target].last_interaction = owner as i32;
+                }
+                // `MessageBuffer.cs:1870-1873`: the host hands the strike
+                // straight to `StrikeNPC(Damage, knockBack, hitDirection,
+                // crit, fromNet: true, owner: whoAmI)`. Its only gate is
+                // `!active || life <= 0` (`NPC.cs:82182-82185`) — the client's
+                // melee `hurt_cd` stand-in is NOT re-checked on the host (the
+                // old `strike_melee` gate dropped the hit while the `28`
+                // relay still went out, desyncing the peers), and the host
+                // world's `Main.expertMode` drives the knockback gate
+                // (`NPC.cs:82411-82414` vs `Main.cs:2899`). The shared
+                // `StrikeNPC_Inner` pool arm with the explicit `hitDirection`
+                // (`NPC.cs:81235`) is `strike_projectile_with_hit_direction`
+                // (gate: `hp <= 0`; the carrier's life pool follows
+                // `NPC.realLife`, `NPC.cs:81374-81378`).
+                crate::npc::Npc::strike_projectile_with_hit_direction(
                     &mut self.npcs,
                     slot,
-                    st.damage as i32,
-                    strike_x,
+                    i32::from(st.damage),
                     st.knock_back,
                     st.crit,
-                    Some(id as u8),
-                    // `Main.expertMode` — the host's world-mode state is not
-                    // persisted yet (DropCtx's note); the classic default.
-                    false,
+                    Some(owner),
+                    crate::npc::npc_expert_mode(&self.world),
+                    i32::from(st.hit_direction),
                 );
                 // `StrikeNPC_Inner`'s head (`NPC.cs:82221`): every strike arms
                 // `NetUpdateLowPriority` (`netUpdatePendingFullSpamCooldown`,
@@ -3353,9 +3370,8 @@ impl App {
         // `DD2Event.StartInvasion` (`DD2Event.cs:266-270`): the points pool
         // restarts at 0 (a14-g08-3).
         self.world.total_invasion_points = 0.0;
-        crate::world_sim::npcs::wipe_dd2_entities(self, true);
-        // `BroadcastText(InvasionStart, INFO_START_INVASION_COLOR)` (`:278`)
-        // + `SendData(7)` (`:279`) тАФ the chat line and the header re-push.
+        // `BroadcastText(InvasionStart, INFO_START_INVASION_COLOR)` (`:279`)
+        // + `SendData(7)` (`:280`) тАФ the chat line and the header re-push.
         let sm = crate::app::netmodules::ServerMessage {
             author: 255,
             text: crate::lang::text("DungeonDefenders2.InvasionStart"),
@@ -3370,6 +3386,32 @@ impl App {
             body: sm.encode(),
         });
         server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
+        // `Main.ReportInvasionProgress(0, 1, 3, 1)` (`:283`) тАФ the host's own
+        // progress bar state (`Main.cs:47687-47694`).
+        self.invasion_progress = 0;
+        self.invasion_progress_max = 1;
+        self.invasion_progress_icon = 3;
+        self.invasion_progress_wave = 1;
+        self.invasion_progress_display_left = 160;
+        // `NetMessage.SendData(78, -1, -1, null, 0, 1f, 3f, 1f)` (`:287`).
+        server.broadcast(&S2c::InvasionProgress(net::InvasionProgress {
+            progress: 0,
+            progress_max: 1,
+            icon: 3,
+            wave: 1,
+        }));
+        // `SetEnemySpawningOnHold(300)` (`:289`) тАФ the hold was armed at the
+        // head of StartInvasion; the `netMode == 2` tail (`:946-952`)
+        // broadcasts `116` with `_timeLeftUntilSpawningBegins`.
+        server.broadcast(&S2c::CrystalInvasionWait(net::CrystalInvasionWait {
+            time_left: tr_core::dd2::SPAWN_HOLD_START,
+        }));
+        // `WipeEntities()` (`:290`): towers + hostiles, then the open chests'
+        // 3822 stacks with one `32` per cleared slot (`:667-692`), then
+        // `SendData(114)` (`:635-638`).
+        crate::world_sim::npcs::wipe_dd2_entities(self, false);
+        self.clear_open_chest_crystals_net(server);
+        server.broadcast(&S2c::CrystalInvasionWipe);
         // The crystal `NewNPC` at the spawn point (`:597`): `Bottom = (X,Y)`
         // (`NPC.cs:80770`), so a 40x40 crystal's top-left is `(sx-20, sy-40)`.
         let mut crystal = crate::npc::Npc::new(
@@ -3423,6 +3465,52 @@ impl App {
                 2,
                 Vec2::new(cx, cy),
             );
+        }
+    }
+
+    /// `DD2Event.ClearAllDD2EnergyCrystalsInChests` (`DD2Event.cs:667-692`)
+    /// on the host: `Chest.GetCurrentlyOpenChests` (`Chest.cs:283-294`) is
+    /// EVERY active player's `chest > -1` — the host's local player and every
+    /// remote peer — not just the local open chest. Each held 3822 stack
+    /// turns to air and, since `Main.netMode != 0`, the cleared slot goes out
+    /// as `32 SyncChestItem(i, j)` (`:686-689`) to every client.
+    fn clear_open_chest_crystals_net(&mut self, server: &net::Server) {
+        let mut open: Vec<usize> = Vec::new();
+        if let Some(pc) = self.player.as_ref().map(|p| p.chest) {
+            if pc >= 0 && (pc as usize) < crate::chest::MAX_CHESTS {
+                open.push(pc as usize);
+            }
+        }
+        for p in self.remote_players.values() {
+            if let Some(c) = p.chest {
+                if c >= 0 && (c as usize) < crate::chest::MAX_CHESTS {
+                    open.push(c as usize);
+                }
+            }
+        }
+        open.sort_unstable();
+        open.dedup();
+        for idx in open {
+            let Some(chest) = self.world_chests.get_mut(idx) else {
+                continue;
+            };
+            for slot in 0..chest.max_items {
+                let Some(item) = chest.slots.get_mut(slot) else {
+                    break;
+                };
+                if item.kind == tr_core::dd2::ENERGY_CRYSTAL_ITEM && item.count > 0 {
+                    *item = crate::item::EMPTY_SLOT;
+                    // `SendData(32, -1, -1, null, i, j)` after `TurnToAir`:
+                    // the writer reads the now-air item (`NetMessage.cs:872-884`).
+                    server.broadcast(&S2c::ChestItem(net::ChestItem {
+                        chest: idx as i16,
+                        slot: slot as u8,
+                        stack: 0,
+                        prefix: 0,
+                        kind: 0,
+                    }));
+                }
+            }
         }
     }
 
@@ -15151,6 +15239,65 @@ mod handshake_tests {
         assert_eq!(client_app.world.tile(60, 60).map_or(0, |t| t.wall), 0);
     }
 
+    /// Audit 3 F451 c0261 (`18/a18-010`): the survive-edit `5x5` `20`
+    /// `SectionRange` (`MessageBuffer.cs:1331-1334` → `SendTileSquare(-1, x,
+    /// y, 5)`) is x-major like every other `SendTileSquare` block
+    /// (`NetMessage.cs:584-587`: x outer, y inner; reader
+    /// `MessageBuffer.cs:1411-1413`). One distinct kind per cell pins the
+    /// order: the old y-major loop transposed the block on the client.
+    #[test]
+    fn f451_c0261_survive_edit_5x5_square_is_x_major() {
+        let (mut host_app, mut client_app) = big_world_pair();
+        let (x0, y0) = (58i32, 58i32);
+        let kind_at = |dx: i32, dy: i32| -> u16 {
+            match (dx, dy) {
+                (2, 2) => 1,  // the struck solid cell (kill refused)
+                (2, 1) => 80, // cactus above the struck cell
+                _ => 300 + (dx * 5 + dy) as u16,
+            }
+        };
+        for dx in 0..5 {
+            for dy in 0..5 {
+                let i = host_app.world.index(x0 + dx, y0 + dy);
+                host_app.world.tiles[i] = tr_core::Tile {
+                    kind: kind_at(dx, dy),
+                    ..Default::default()
+                };
+                host_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        // `WorldGen.cs:62430-62433`: the cactus 80 above with `frameX / 18
+        // <= 1` makes `CheckTileBreakability` return 2 → the 5x5 survive
+        // square (`MessageBuffer.cs:1331-1334`).
+        host_app.world.tiles[host_app.world.index(x0 + 2, y0 + 1)].frame_x = 18;
+        assert_eq!(
+            tr_core::edit::check_tile_breakability(&host_app.world, 60, 60),
+            2,
+            "the cactus arm arms the survive branch"
+        );
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::Edit {
+                x: 60,
+                y: 60,
+                kind: 0,
+                tile: 1,
+            });
+        }
+        pump(&mut host_app, &mut client_app, 15);
+        for dx in 0..5 {
+            for dy in 0..5 {
+                assert_eq!(
+                    client_app
+                        .world
+                        .tile(x0 + dx, y0 + dy)
+                        .map_or(0, |t| t.kind),
+                    kind_at(dx, dy),
+                    "cell ({dx},{dy}) kept its x-major position"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_tile_codec_round_trips_runs_and_widths() {
         use net::{SectionRange, TileBlock, TileRecord};
@@ -15985,6 +16132,74 @@ mod handshake_tests {
             Some(hp_after),
             "the stale strike was dropped"
         );
+    }
+
+    /// Audit 3 F451 c0262 (`18/a18-003`, `18/a18-117`): the host's `case 28`
+    /// hands the strike straight to `NPC.StrikeNPC` (`MessageBuffer.cs:1870-
+    /// 1873`), whose only gate is `!active || life <= 0`
+    /// (`NPC.cs:82182-82185`) — no `hurt_cd` re-check, so a second `28` lands
+    /// while the first hit's window is still armed — and passes the host
+    /// world's `Main.expertMode` (`Main.cs:2899`) into the knockback gate
+    /// (`NPC.cs:82410-82414`: `num8 = num * 10`, expert `num * 15`).
+    #[test]
+    fn f451_c0262_host_strike_skips_hurt_cd_and_uses_world_expert_mode() {
+        let (mut host_app, _client_app) = in_world_pair();
+        let mut zombie = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        zombie.hp = 120;
+        zombie.max_hp = 120;
+        zombie.vx = 0.0;
+        zombie.vy = 0.0;
+        assert_eq!(zombie.knock_back_resist(), 0.5);
+        let uid = zombie.uid;
+        host_app.npcs.clear();
+        host_app.npcs.push(zombie);
+        host_app.net_npc_gen.insert(0, (uid, 1));
+        host_app.world.game_mode = 0;
+        let strike = |dmg: i16| net::ServerEvent::Frame {
+            id: 1,
+            msg: C2s::NpcStrike(net::NpcStrike {
+                npc: 0,
+                generation: 1,
+                damage: dmg,
+                knock_back: 8.0,
+                hit_direction: 1,
+                crit: false,
+            }),
+        };
+        // Classic: `num8 = 10 * 10 = 100 <= lifeMax 120` -> the WEAK branch
+        // (`NPC.cs:82455-82466`): vx = num3 * dir * resist = 4 * 1 * 0.5;
+        // vy = -num3 * 0.75 * resist = -4 * 0.75 * 0.5.
+        let role = std::mem::replace(&mut host_app.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            host_app.host_event(server, strike(10));
+        }
+        host_app.net = role;
+        assert_eq!(host_app.npcs[0].hp, 110, "the classic strike landed");
+        assert!((host_app.npcs[0].vx - 2.0).abs() < 1e-4, "classic weak vx");
+        assert!((host_app.npcs[0].vy + 1.5).abs() < 1e-4, "classic weak vy");
+        // Expert: `num8 = 10 * 15 = 150 > 120` -> the STRONG branch
+        // (`NPC.cs:82417-82453`): vx = num3 = 4; vy = -num3 * 0.75 = -3.
+        // The first strike's `hurt_cd` is still armed — the host applies the
+        // second `28` anyway (`NPC.cs:82182-82185` has no cooldown gate).
+        host_app.world.game_mode = 1;
+        host_app.npcs[0].hp = 120;
+        host_app.npcs[0].vx = 0.0;
+        host_app.npcs[0].vy = 0.0;
+        assert!(
+            host_app.npcs[0].hurt_cd > 0.0,
+            "the first strike armed hurt_cd"
+        );
+        let role = std::mem::replace(&mut host_app.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            host_app.host_event(server, strike(10));
+        }
+        host_app.net = role;
+        assert_eq!(
+            host_app.npcs[0].hp, 110,
+            "the second 28 landed with hurt_cd armed"
+        );
+        assert!((host_app.npcs[0].vx - 4.0).abs() < 1e-4, "expert strong vx");
+        assert!((host_app.npcs[0].vy + 3.0).abs() < 1e-4, "expert strong vy");
     }
 
     // --- S1-I-4d: the SWAP witnesses (no-double-send, cadence, stream-order) ---
@@ -19433,6 +19648,113 @@ mod message_family_tests {
         );
     }
 
+    /// Audit 3 F451 c0275 (`18/a18-004`, `18/a18-092`, `18/a18-122`): the
+    /// host's `StartInvasion` (`DD2Event.cs:254-291`) broadcasts `78`
+    /// `{0, 1, 3, 1}` (`:283-287`), `116 {300}` (`:289`, `:946-952`), sweeps
+    /// every open chest's 3822 stacks with one `32` per cleared slot
+    /// (`WipeEntities`, `:290`, `:667-692`) and then sends `114`
+    /// (`:635-638`). `Chest.GetCurrentlyOpenChests` (`Chest.cs:283-294`) is
+    /// EVERY active player's `chest > -1` — the host's local player AND the
+    /// remote peer — not only the local open chest.
+    #[test]
+    fn f451_c0275_start_invasion_broadcasts_progress_hold_wipe_and_32() {
+        let (mut host_app, mut client_app) = big_world_pair();
+        for app in [&mut host_app, &mut client_app] {
+            for x in 0..app.world.width {
+                let i = app.world.index(x, 6);
+                app.world.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            let i = app.world.index(30, 4);
+            app.world.tiles[i] = tr_core::Tile {
+                kind: 466,
+                ..Default::default()
+            };
+            app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            app.world_chests.clear();
+            for idx in 0..3 {
+                let mut slots =
+                    vec![crate::item::EMPTY_SLOT; crate::chest::DEFAULT_MAX_ITEMS as usize];
+                if idx < 2 {
+                    let crystal = crate::item::ItemSlot {
+                        kind: tr_core::dd2::ENERGY_CRYSTAL_ITEM,
+                        name: crate::registry::name(tr_core::dd2::ENERGY_CRYSTAL_ITEM),
+                        count: 5,
+                        prefix: 0,
+                    };
+                    slots[0] = crystal;
+                    slots[2] = crate::item::ItemSlot {
+                        count: 1,
+                        ..crystal
+                    };
+                }
+                app.world_chests.push(crate::chest::WorldChest {
+                    tile: (idx as i32 + 10, 10),
+                    slots,
+                    max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+                    ..Default::default()
+                });
+            }
+        }
+        // Chest 0: the host's local player browses it. Chest 1: the remote
+        // peer does. Chest 2 stays closed (must keep its crystals).
+        host_app.player.as_mut().unwrap().chest = 0;
+        host_app.remote_players.get_mut(&1).expect("the peer").chest = Some(1);
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::CrystalInvasionStart(net::CrystalInvasionStart {
+                x: 30,
+                y: 4,
+            }));
+        }
+        pump(&mut host_app, &mut client_app, 15);
+        // 78: `Main.ReportInvasionProgress(0, 1, 3, 1)` (`:283`) on the host
+        // and the client's read arm (`MessageBuffer.cs:3186-3191`).
+        let host_progress = (
+            host_app.invasion_progress,
+            host_app.invasion_progress_max,
+            host_app.invasion_progress_icon,
+            host_app.invasion_progress_wave,
+        );
+        assert_eq!(host_progress, (0, 1, 3, 1), "host ReportInvasionProgress");
+        assert_eq!(host_app.invasion_progress_display_left, 160);
+        let client_progress = (
+            client_app.invasion_progress,
+            client_app.invasion_progress_max,
+            client_app.invasion_progress_icon,
+            client_app.invasion_progress_wave,
+        );
+        assert_eq!(client_progress, (0, 1, 3, 1), "the client's 78 landed");
+        // 116: `SetEnemySpawningOnHold(300)` (`:289`, `:951`).
+        assert_eq!(host_app.world.dd2_spawn_hold, 300);
+        assert_eq!(
+            client_app.world.dd2_spawn_hold, 300,
+            "the client's 116 landed"
+        );
+        // The open-chest sweep (`:667-692`): chests 0 and 1 cleared on the
+        // host and carried to the client as `32`; closed chest 2 untouched.
+        for idx in [0usize, 1] {
+            for slot in [0usize, 2] {
+                assert_eq!(
+                    host_app.world_chests[idx].slots[slot].kind, 0,
+                    "host chest {idx} slot {slot} cleared"
+                );
+                assert_eq!(
+                    client_app.world_chests[idx].slots[slot].kind, 0,
+                    "client chest {idx} slot {slot} cleared by the 32"
+                );
+            }
+        }
+        assert_eq!(
+            host_app.world_chests[2].slots[0].kind,
+            tr_core::dd2::ENERGY_CRYSTAL_ITEM,
+            "the closed chest keeps its crystals"
+        );
+        assert!(host_app.world.dd2_event_ongoing, "the invasion started");
+    }
+
     /// `case 114` (`MessageBuffer.cs:3855-3860`, `DD2Event.cs:629-638`): the
     /// wipe clears the DD2 hostiles from the client's store.
     #[test]
@@ -22354,10 +22676,15 @@ mod w4_g52_relay_tests {
         );
         let _ = peer2;
         // The killing strike: the death bypass relays it everywhere. The
-        // first strike armed the 0.18 s hurt_cd immunity
-        // (`NPC.cs:81204-81210`); the witness clears it so the killing
-        // blow lands (the sim's own decay would do the same over 11 ticks).
-        host_app.npcs[0].hurt_cd = 0.0;
+        // first strike armed the 0.18 s hurt_cd window, but the host's
+        // `case 28` has no such gate (`MessageBuffer.cs:1870-1873` hands the
+        // strike to `NPC.StrikeNPC`, whose only gate is `!active ||
+        // life <= 0`, `NPC.cs:82182-82185`): the blow lands with hurt_cd
+        // still armed (F451 c0262).
+        assert!(
+            host_app.npcs[0].hurt_cd > 0.0,
+            "the first strike armed hurt_cd"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::NpcStrike(net::NpcStrike {
                 npc: 0,
@@ -22377,6 +22704,10 @@ mod w4_g52_relay_tests {
             second.poll_net();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        assert!(
+            host_app.npcs[0].hp <= 0,
+            "the host applied the killing strike despite the armed hurt_cd"
+        );
         assert!(
             !client_app.net_npcs.contains_key(&0),
             "the death `23` despawned the slot on the culled client too"
