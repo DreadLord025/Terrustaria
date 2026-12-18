@@ -1369,7 +1369,27 @@ pub fn draw_screen(
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
     // the list, `:492-495`).
     draw_grid(r, lookups, screen, tracker, ui, mouse);
-    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some(), ui.difficulty, ui.crimson);
+    // c2409 — the info-page hover tooltips do not paint inside the list's
+    // `OverflowHidden` scissor (`UIList.cs:59`): the C# rows only fill
+    // `Main._mouseTextCache` via `MouseText` (`UIBestiaryInfoItemLine.cs:124-129`,
+    // `NPCStatsReportInfoElement.cs:274-304`, `NPCKillCounterInfoElement.cs:92-98`,
+    // `FilterProviderInfoElement.cs:105-112`, `Main.cs:20447-20466`), and
+    // `DrawPendingMouseText` paints them after the state (`Main.cs:46185-46198`).
+    // So the page queues its hovers and the state replays them at the tail.
+    let mut info_hovers: Vec<InfoHover> = Vec::new();
+    draw_info_page(
+        r,
+        lookups,
+        screen,
+        tracker,
+        selected,
+        mouse,
+        ui.info_scroll,
+        ui.info_scroll_drag.is_some(),
+        ui.difficulty,
+        ui.crimson,
+        &mut info_hovers,
+    );
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
     // The option grid overlays the bestiary space (`:401-415`).
     super::bestiary_screen_draw::draw_option_grid(r, lookups, screen, tracker, ui, mouse);
@@ -1438,6 +1458,12 @@ pub fn draw_screen(
         text_w,
         back_hit(screen, mouse),
     );
+    // The deferred `DrawPendingMouseText` pass (`Main.cs:46185-46198`): the
+    // queued info-page hovers replay unclipped, over the page border and the
+    // rest of the state.
+    for hover in info_hovers {
+        draw_info_hover(r, lookups, mouse, screen, hover);
+    }
 }
 
 fn draw_panel_chrome(r: &mut SpriteRenderer, lookups: &Lookups, screen: Vec2) {
@@ -4328,6 +4354,7 @@ fn draw_info_page(
     dragging: bool,
     difficulty: f32,
     crimson: bool,
+    hovers: &mut Vec<InfoHover>,
 ) {
     let page = info_page_rect(&panel_rect(screen));
     // The panel body + border (`UIPanel.DrawSelf`, the ctor colours): the
@@ -4400,11 +4427,13 @@ fn draw_info_page(
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (view, pos) = info_page_set_view(view_h, total_h, scroll);
     // The list's `OverflowHidden` scissor (`UIList.cs:59`) — the rows clip
-    // to the content box while they ride `-_viewPosition`.
+    // to the content box while they ride `-_viewPosition`. Their hover
+    // tooltips are queued, never drawn here: C# records them in the global
+    // `MouseText` pass (`UIBestiaryInfoItemLine.cs:124-129`), outside the clip.
     r.push_clip(content);
     for ((row, _), &top) in rows.iter().zip(tops.iter()) {
         let ty = content[1] + top - pos;
-        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, screen, mouse, difficulty, crimson);
+        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, mouse, difficulty, crimson, hovers);
     }
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
@@ -4457,6 +4486,67 @@ fn draw_stat_panel(r: &mut SpriteRenderer, lookups: &Lookups, rect: [f32; 4], rg
     );
 }
 
+/// A deferred info-page hover, replayed by [`draw_info_hover`] at the end of
+/// [`draw_screen`] — the C# rows never draw their tooltip inside the list's
+/// `OverflowHidden` scissor: `UIBestiaryInfoItemLine.DrawMouseOver` sets
+/// `Main.HoverItem` and calls `Main.instance.MouseText("", 0, 0)` (`:124-129`),
+/// the stats (`NPCStatsReportInfoElement.cs:274-304`), kill counter
+/// (`NPCKillCounterInfoElement.cs:92-98`) and tag
+/// (`FilterProviderInfoElement.cs:105-112`) hovers call `MouseText(label)`.
+/// `MouseText` only fills `_mouseTextCache` (`Main.cs:20447-20466`), which
+/// `DrawPendingMouseText` paints after the state (`Main.cs:46185-46198`),
+/// outside any scissor.
+enum InfoHover {
+    Item { item_id: i32, notes: String },
+    Text(String),
+}
+
+/// `DrawPendingMouseText`'s `MouseTextInner` arms for the queued info-page
+/// hovers (`Main.cs:46185-46198`, `:20468-20503`): the item row's tooltip
+/// (`HoverItem.type > 0` -> `MouseText_DrawItemTooltip`) or the plain label
+/// text, drawn unclipped after the state.
+fn draw_info_hover(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    mouse: Vec2,
+    screen: Vec2,
+    hover: InfoHover,
+) {
+    match hover {
+        InfoHover::Item { item_id, notes } => {
+            let hover_item = crate::item::ItemSlot {
+                kind: item_id as u16,
+                name: crate::registry::name(item_id as u16),
+                count: 1,
+                prefix: 0,
+            };
+            super::tooltip::draw_item_tooltip(
+                r,
+                lookups,
+                mouse,
+                Some(&hover_item),
+                screen,
+                super::UiPulse::default(),
+                super::tooltip::TooltipContext {
+                    bestiary_notes: Some(notes.as_str()),
+                    ..Default::default()
+                },
+                true,
+            );
+        }
+        InfoHover::Text(label) => {
+            super::tooltip::draw_mouse_text(
+                r,
+                lookups,
+                mouse,
+                &label,
+                screen,
+                super::UiPulse::default(),
+            );
+        }
+    }
+}
+
 /// One info-page row's draw at its scrolled top `ty`.
 fn draw_info_row(
     r: &mut SpriteRenderer,
@@ -4467,10 +4557,10 @@ fn draw_info_row(
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     tracker: &WorldBestiary,
-    screen: Vec2,
     mouse: Vec2,
     difficulty: f32,
     crimson: bool,
+    hovers: &mut Vec<InfoHover>,
 ) {
     let tx = content[0];
     match row {
@@ -4601,10 +4691,10 @@ fn draw_info_row(
             // (`BestiaryDatabaseNPCsPopulator.cs:669-675`).
             let known = state >= UnlockState::CanShowStats
                 && !crate::bestiary::hides_stats(entry.net_id);
-            draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, screen, mouse);
+            draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, mouse, hovers);
         }
         InfoRow::KillCounter(count) => {
-            draw_kill_counter(r, lookups, content, ty, count, screen, mouse);
+            draw_kill_counter(r, lookups, content, ty, count, mouse, hovers);
         }
         InfoRow::Drop { item_id, rate, locked, notes } => {
             // `UIBestiaryInfoItemLine` (`:21-76`): a `UIPanel` row —
@@ -4671,27 +4761,14 @@ fn draw_info_row(
             // `MouseText("", 0, 0)`; the tooltip prints the item's rows
             // plus the cached `BestiaryNotes` (`Main.cs:21334-21342`).
             // The locked variant's `_hideMouseOver` (`:38`) suppresses the
-            // tooltip but not the border's hover colour.
+            // tooltip but not the border's hover colour. The hover is queued
+            // for the global `MouseText` pass (`draw_info_hover`), not drawn
+            // inside the list's scissor.
             if info_item_shows_tooltip(hovered, *locked) {
-                let hover = crate::item::ItemSlot {
-                    kind: *item_id as u16,
-                    name: crate::registry::name(*item_id as u16),
-                    count: 1,
-                    prefix: 0,
-                };
-                super::tooltip::draw_item_tooltip(
-                    r,
-                    lookups,
-                    mouse,
-                    Some(&hover),
-                    screen,
-                    super::UiPulse::default(),
-                    super::tooltip::TooltipContext {
-                        bestiary_notes: Some(notes),
-                        ..Default::default()
-                    },
-                    true,
-                );
+                hovers.push(InfoHover::Item {
+                    item_id: *item_id,
+                    notes: notes.clone(),
+                });
             }
         }
         InfoRow::SpawnCondition { tag } => {
@@ -4731,7 +4808,7 @@ fn draw_info_row(
                 &label,
             );
             if super::in_rect(mouse, panel) {
-                super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, super::UiPulse::default());
+                hovers.push(InfoHover::Text(label));
             }
         }
         InfoRow::Separator => {
@@ -4845,8 +4922,8 @@ fn draw_stats_block(
     block_w: f32,
     stats: &crate::npc::EntryStats,
     known: bool,
-    screen: Vec2,
     mouse: Vec2,
+    hovers: &mut Vec<InfoHover>,
 ) {
     let masked = |v: String| if known { v } else { "???".to_string() };
     let icons = stats_grid_rects(origin);
@@ -4918,14 +4995,7 @@ fn draw_stats_block(
         }
     }
     if let Some(key) = hover {
-        super::tooltip::draw_mouse_text(
-            r,
-            lookups,
-            mouse,
-            &crate::lang::text(key),
-            screen,
-            super::UiPulse::default(),
-        );
+        hovers.push(InfoHover::Text(crate::lang::text(key)));
     }
 }
 
@@ -4941,8 +5011,8 @@ fn draw_kill_counter(
     content: [f32; 4],
     row_top: f32,
     count: &str,
-    screen: Vec2,
     mouse: Vec2,
+    hovers: &mut Vec<InfoHover>,
 ) {
     let panel = kill_counter_panel_rect(content, row_top);
     draw_stat_panel(r, lookups, panel, [43, 56, 101, 255]);
@@ -4965,14 +5035,7 @@ fn draw_kill_counter(
     let ty = panel[1] + (panel[3] - 16.0 * 0.85) * 0.5 - 2.0 * 0.85;
     text::hud_text(r, lookups, inner_right - w - 3.0, ty, 0.85, [1.0; 4], count);
     if super::in_rect(mouse, panel) {
-        super::tooltip::draw_mouse_text(
-            r,
-            lookups,
-            mouse,
-            &crate::lang::text("BestiaryInfo.Slain"),
-            screen,
-            super::UiPulse::default(),
-        );
+        hovers.push(InfoHover::Text(crate::lang::text("BestiaryInfo.Slain")));
     }
 }
 
@@ -6219,6 +6282,96 @@ mod tests {
         assert!(
             index < borders,
             "the display index must draw under the border overlay/front"
+        );
+    }
+
+    #[test]
+    fn c2409_info_page_tooltips_queue_outside_the_list_scissor() {
+        // c2409 — the info-page hovers are a global `MouseText` pass, not
+        // draws inside the list's `OverflowHidden` scissor (`UIList.cs:59`):
+        // `UIBestiaryInfoItemLine.DrawMouseOver` only sets `Main.HoverItem`
+        // and calls `Main.instance.MouseText("", 0, 0)` (`:124-129`), the
+        // stats (`NPCStatsReportInfoElement.cs:274-304`), kill-counter
+        // (`NPCKillCounterInfoElement.cs:92-98`) and tag
+        // (`FilterProviderInfoElement.cs:105-112`) hovers call `MouseText`,
+        // which fills `_mouseTextCache` (`Main.cs:20447-20466`); the
+        // `DrawPendingMouseText` pass paints it after the state
+        // (`Main.cs:46185-46198`), outside any scissor and over the border.
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("bestiary.rs");
+        let screen = slice(src, "pub fn draw_screen(", "fn draw_panel_chrome(");
+        let page = slice(src, "fn draw_info_page(", "fn draw_info_row(");
+        let row = slice(src, "fn draw_info_row(", "/// One rarity star's destination rect");
+        let stats = slice(src, "fn draw_stats_block(", "fn draw_kill_counter(");
+        let kill = slice(src, "fn draw_kill_counter(", "fn sheet_frame_uv(");
+        // The rows and their helpers only queue the hover; none may paint a
+        // tooltip while the list scissor is active.
+        for (name, body) in [
+            ("draw_info_row", row),
+            ("draw_stats_block", stats),
+            ("draw_kill_counter", kill),
+        ] {
+            assert!(
+                !body.contains("draw_item_tooltip("),
+                "{name} paints the item tooltip inside the list scissor"
+            );
+            assert!(
+                !body.contains("draw_mouse_text("),
+                "{name} paints mouse text inside the list scissor"
+            );
+        }
+        assert!(
+            row.contains("InfoHover::Item {"),
+            "drop rows queue the item tooltip"
+        );
+        assert!(
+            row.contains("InfoHover::Text("),
+            "tag rows queue their label"
+        );
+        assert!(
+            stats.contains("InfoHover::Text("),
+            "stat icons queue their label"
+        );
+        assert!(
+            kill.contains("InfoHover::Text("),
+            "kill counter queues Slain"
+        );
+        // The rows stay clipped; the border repaints after the pop; the queue
+        // replays only at the end of the state draw (`DrawPendingMouseText`),
+        // after the Back panel.
+        let push = page.find("r.push_clip(content)").expect("push_clip");
+        let rows = page.find("draw_info_row(").expect("row loop");
+        let pop = page.find("r.pop_clip()").expect("pop_clip");
+        // The first `AppendBorderOverEverything` mention is the empty-list
+        // branch before the rows; the page's tail border pass is the last.
+        let border = page
+            .rfind("AppendBorderOverEverything")
+            .expect("border pass");
+        assert!(
+            push < rows && rows < pop,
+            "the rows draw inside the list scissor"
+        );
+        assert!(
+            pop < border,
+            "the border repaints after the list's pop_clip"
+        );
+        let draw_page = screen.find("draw_info_page(").expect("info page draw");
+        let back = screen.find("MakeExitButton").expect("back panel");
+        let replay = screen
+            .find("for hover in info_hovers")
+            .expect("deferred replay");
+        assert!(
+            draw_page < back && back < replay,
+            "the replay is the state's tail"
+        );
+        assert!(
+            screen.contains("draw_info_hover("),
+            "the replay drains the queue"
         );
     }
 
