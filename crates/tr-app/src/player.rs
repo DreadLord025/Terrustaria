@@ -9191,9 +9191,13 @@ impl Player {
     /// otherwise the respawn arm — below cap with the Baby Bird Staff (4281)
     /// in the inventory, spawn the item's shoot at the player's top with the
     /// item's damage/knockBack (`originalDamage = item.damage` at `:10788` —
-    /// the data-row spawn seam writes it for minion rows); at cap (or without
-    /// the staff) `DelBuff(j)` and no refresh (the C# `flag2` guard). Returns
-    /// false when the slot was deleted — the caller rescans the index.
+    /// the data-row spawn seam writes it for minion rows); the inventory
+    /// instance carries the PREFIXED stats (`Item.Prefix` applies the
+    /// multipliers to the instance fields, `Item.cs:571,576`; the port's
+    /// `ItemSlot` keeps kind + prefix, so `prefixed_stats_of` rebuilds the
+    /// instance `damage`/`knockBack`). At cap (or without the staff)
+    /// `DelBuff(j)` and no refresh (the C# `flag2` guard). Returns false when
+    /// the slot was deleted — the caller rescans the index.
     fn run_baby_bird_arm(
         &mut self,
         pool: &mut ProjectilePool,
@@ -9210,6 +9214,13 @@ impl Player {
                 // inventory slot with the type and a stack.
                 if let Some(idx) = inventory.iter().position(|s| s.kind == 4281 && s.count > 0) {
                     if let Some(def) = registry::get(inventory[idx].kind) {
+                        // `Item item = inventory[num14];` — the C# instance's
+                        // `item.damage`/`item.knockBack` already include the
+                        // prefix (`Item.cs:571` `Math.Round(damage * dmg)`,
+                        // `:576` `knockBack *= kb`); the slot stores the
+                        // prefix beside the kind, so apply it here.
+                        let stats =
+                            crate::prefix::prefixed_stats_of(def, inventory[idx].prefix);
                         // `Projectile.NewProjectile(..., base.Top,
                         // Vector2.Zero, item.shoot, item.damage,
                         // item.knockBack, whoAmI)` — `Entity.Top` is the
@@ -9227,8 +9238,8 @@ impl Player {
                                 self.y,
                                 0.0,
                                 0.0,
-                                def.damage,
-                                def.knock_back,
+                                stats.damage,
+                                stats.knock_back,
                                 0.0,
                                 0.0,
                             )
@@ -9323,7 +9334,7 @@ impl Player {
     /// `Projectile.NewProjectile(source, Center, Vector2.Zero, kind, 0,
     /// minion.knockBack, whoAmI)` (`:12367`), with the StormTiger's trailing
     /// `ai1 = 1f` + `localAI[0] = 60f` pin (`:12408-12409`). `NewProjectile`
-    /// centres the box (`:10876-10877`), so the top-left is `Center - size/2`.
+    /// centres the box (`:10943-10944`), so the top-left is `Center - size/2`.
     fn spawn_companion_beside_newest(
         &mut self,
         pool: &mut ProjectilePool,
@@ -9372,8 +9383,8 @@ impl Player {
         }
     }
 
-    /// The `ResetEffects` summon-flag clear (`Player.cs:18620-18646`,
-    /// `:18741`) — table-driven so the arms table stays the single source.
+    /// The `ResetEffects` summon-flag clear (`Player.cs:18721-18748`) —
+    /// table-driven so the arms table stays the single source.
     fn clear_summon_flags(&mut self) {
         for arm in &SUMMON_BUFF_ARMS {
             *(arm.flag)(self) = false;
@@ -9391,7 +9402,7 @@ impl Player {
     /// Contact damage / future combat. Returns true when the hit was accepted,
     /// false when it was dodged or swallowed. `rng` is the caller's active
     /// stream (the C# dodge rolls draw from `Main.rand`, the S1-A-10 contract)
-    /// and `dodgeable` is `Hurt`'s parameter (`Player.cs:38197` — the
+    /// and `dodgeable` is `Hurt`'s parameter (`Player.cs:38549` — the
     /// contact path passes `IsDamageDodgeable`, which rides Phase 2).
     pub fn hurt(
         &mut self,
@@ -9401,11 +9412,11 @@ impl Player {
         dodgeable: bool,
     ) -> bool {
         // Every single-player C# `Hurt` lane passes `Crit: false` and no
-        // projectile source (contact `Player.cs:31423`, lava `:27708`, tile
-        // `:28981`, fall/petrify `:25223/:25352/:25370`); the projectile lane
-        // (`Projectile.cs:14868`, also `Crit: false`) carries its type through
-        // `hurt_with_source` for the dismount-on-hit gate (`:38396-38400`).
-        // The default `cooldownCounter = -1` (`:38197`) is General.
+        // projectile source (contact `Player.cs:31717`, lava `:27902`, tile
+        // `:29223`, fall/petrify `:25403/:25533/:25551`); the projectile lane
+        // (`Projectile.cs:14872`, also `Crit: false`) carries its type through
+        // `hurt_with_source` for the dismount-on-hit gate (`:38764-38768`).
+        // The default `cooldownCounter = -1` (`:38549`) is General.
         self.hurt_inner(
             amount,
             from_x,
@@ -9418,7 +9429,7 @@ impl Player {
         )
     }
 
-    /// The counter-carrying `Hurt` entry (`Player.cs:38197`'s
+    /// The counter-carrying `Hurt` entry (`Player.cs:38549`'s
     /// `cooldownCounter` parameter): the boss/hazard lanes pass their
     /// `ImmunityCooldownID` (the `IMMUNITY_*` constants, `id_tables.rs`) and
     /// gate/re-arm on their own `hurt_cooldowns` slot — the M4-HAZARD-1
@@ -9445,9 +9456,9 @@ impl Player {
     }
 
     /// `Hurt(PlayerDeathReason.ByNPC(i), ..)` — the NPC-contact
-    /// (`Player.cs:31423`) and lava-bait bug-net (`:44723`) lanes: the source
+    /// (`Player.cs:31717`) and lava-bait bug-net (`:45186`) lanes: the source
     /// NPC's kind + live `boss` flag feed the shimmer dodge gate
-    /// (`:38764`), so a boss/invasion/`CanHitPastShimmer` NPC hits through
+    /// (`:39143`), so a boss/invasion/`CanHitPastShimmer` NPC hits through
     /// `shimmering` while a plain critter is negated.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn hurt_cooldown_from_npc(
@@ -9476,8 +9487,8 @@ impl Player {
     }
 
     /// The projectile-source `Hurt` (`PlayerDeathReason.ByProjectile`,
-    /// `Projectile.cs:14868`): identical to [`Player::hurt`] plus the source
-    /// projectile's type — the dismount-on-hit gate (`Player.cs:38396-38400`)
+    /// `Projectile.cs:14872`): identical to [`Player::hurt`] plus the source
+    /// projectile's type — the dismount-on-hit gate (`Player.cs:38764-38768`)
     /// reads `damageSource.SourceProjectileType`. `Crit: false` like the C#
     /// caller.
     pub(crate) fn hurt_with_source(
@@ -9499,8 +9510,8 @@ impl Player {
     }
 
     /// The counter-carrying projectile-source `Hurt`
-    /// (`Projectile.cs:14868`'s `num` cooldownCounter — the `Damage_EVP`
-    /// BossNoCheese shot kinds, `:14779-14796`): identical to
+    /// (`Projectile.cs:14872`'s `num` cooldownCounter — the `Damage_EVP`
+    /// BossNoCheese shot kinds, `:14781-14799`): identical to
     /// [`Player::hurt_with_source`] plus the lane's counter.
     pub(crate) fn hurt_with_source_cooldown(
         &mut self,
@@ -9523,24 +9534,24 @@ impl Player {
         )
     }
 
-    /// `Player.SetImmuneTimeForAllTypes` (`Player.cs:38013-38021`): the whole
+    /// `Player.SetImmuneTimeForAllTypes` (`Player.cs:38365-38373`): the whole
     /// write rides the port's fields — `immune = true` + `immuneTime = time`
     /// (the fields R-03-5 ported; `immuneNoBlink` stays untouched, like the
-    /// C#) and EVERY `hurtCooldowns` slot (the `:38017-38020` loop — the
+    /// C#) and EVERY `hurtCooldowns` slot (the `:38369-38372` loop — the
     /// RETIRE compose keeps d78's verbatim array write; the BossNoCheese
     /// lane is live, so a cross-dodge arms its window too). The dodge
     /// handlers pass the 120/80 pair
-    /// C#) and ALL SIX per-cooldown slots (`:38017-38020`, the M4-HAZARD-1
+    /// C#) and ALL SIX per-cooldown slots (`:38369-38372`, the M4-HAZARD-1
     /// array — a dodge's i-frames cover every source, boss lanes included).
     /// `hurt_cd` keeps mirroring the General window in seconds for the
     /// collapsed-lane witnesses. The dodge handlers pass the 120/80 pair
     /// directly; `iframes_for` (the normal-hurt window) is not involved.
     /// `pub(crate)`: the Strange Brew's bonus i-frames (`ApplyLifeAndOrMana`,
-    /// `Player.cs:51912-51915`) call it from `potions.rs` (S1-P-i37).
+    /// `Player.cs:52555-52574`) call it from `potions.rs` (S1-P-i37).
     pub(crate) fn set_immune_time_for_all_types(&mut self, time: i32) {
         self.immune = true;
         self.immune_time = time;
-        // `Player.cs:38017-38020` — the unconditional all-slot write
+        // `Player.cs:38369-38372` — the unconditional all-slot write
         // (the per-cooldown array rides the same write; W4-d78: the array
         // is live for the BossNoCheese lane).
         for cd in self.hurt_cooldowns.iter_mut() {
@@ -9549,7 +9560,7 @@ impl Player {
         self.hurt_cd = time as f32 / 60.0;
     }
 
-    /// `Player.CanParryAgainst` (`Player.cs:31437-31444`), verbatim: the
+    /// `Player.CanParryAgainst` (`Player.cs:31731-31738`), verbatim: the
     /// parry window is live, the enemy centre lies on the facing side
     /// (`Math.Sign(enemyRect.Center.X - blockingPlayerRect.Center.X) ==
     /// direction`), the enemy is moving, and the player is NOT already
@@ -9569,7 +9580,7 @@ impl Player {
         false
     }
 
-    /// `Player.GiveImmuneTimeForCollisionAttack` (`Player.cs:20494-20511`),
+    /// `Player.GiveImmuneTimeForCollisionAttack` (`Player.cs:20639-20656`),
     /// verbatim: the strike counter climbs while grants land within 20
     /// ticks of each other (else resets to 1); at 3 strikes the grant is
     /// refused; otherwise the window lands only if not already immune or
@@ -9591,7 +9602,7 @@ impl Player {
         }
     }
 
-    /// `Player.TryTogglingShield` (`Player.cs:31741-31764`), minus the
+    /// `Player.TryTogglingShield` (`Player.cs:32036-32059`), minus the
     /// `ApplyAttackCooldown(20)` write (the port's `attack_cd` lives on the
     /// App — the ShieldRaise caller folds the max there): the raise arms
     /// the 20-tick parry window ONLY with the cooldown spent and zeroes
@@ -9607,24 +9618,24 @@ impl Player {
             if self.shield_parry_cooldown == 0 {
                 self.shield_parry_time_left = 1;
             }
-            // `:31754-31756` — itemAnimation/itemTime/reuseDelay zero;
+            // `:32049-32051` — itemAnimation/itemTime/reuseDelay zero;
             // the App-owned timers clear in the caller.
             0
         } else {
             self.shield_parry_cooldown = 15;
             self.shield_parry_time_left = 0;
-            20 // `ApplyAttackCooldown(20)` (`:31762`, `:44433-44439`).
+            20 // `ApplyAttackCooldown(20)` (`:32057`, `:44885-44891`).
         }
     }
 
-    /// The ShieldRaise per-tick countdowns (`Player.cs:31719-31737`): the
+    /// The ShieldRaise per-tick countdowns (`Player.cs:32000-32034`): the
     /// cooldown decrements and its zero tick queues the MaxMana cue + the
     /// 10x dust-45 burst at the shield-side anchor; the parry window
     /// pre-increments and clears past `SHIELD_PARRY_DURATION` (20).
-    /// `SoundEngine.PlaySound(25, base.Center)` (`:31724`) queues for the
+    /// `SoundEngine.PlaySound(25, base.Center)` (`:32019`) queues for the
     /// world-sim drain (the `pending_mana_effect` convention); the dust
     /// anchor is `Center + (direction * 6 + (direction == -1 ? -10 : 0),
-    /// -14)` (`:31727`).
+    /// -14)` (`:32022`).
     pub(crate) fn shield_raise_countdowns(&mut self) {
         if self.shield_parry_cooldown > 0 {
             self.shield_parry_cooldown -= 1;
@@ -9643,22 +9654,22 @@ impl Player {
         }
     }
 
-    /// Takes the ShieldRaise ready-cue request (`Player.cs:31724`).
+    /// Takes the ShieldRaise ready-cue request (`Player.cs:32019`).
     pub(crate) fn take_parry_ready_sound(&mut self) -> bool {
         std::mem::replace(&mut self.pending_parry_ready_sound, false)
     }
 
-    /// Takes the ShieldRaise ready-burst anchor (`Player.cs:31725-31731`).
+    /// Takes the ShieldRaise ready-burst anchor (`Player.cs:32020-32026`).
     pub(crate) fn take_parry_ready_dust(&mut self) -> Option<(f32, f32)> {
         self.pending_parry_ready_dust.take()
     }
 
-    /// `Player.ShadowDodge` (`Player.cs:38023-38044`): the 120/80 immunity,
+    /// `Player.ShadowDodge` (`Player.cs:38375-38391`): the 120/80 immunity,
     /// buff 59 deleted by the same single-pass `for` with `DelBuff`'s
-    /// compaction (`:38030-38036`), the Hallowed set-bonus cooldown armed
-    /// (`PutHallowedArmorSetBonusOnCooldown` `:38041-38044` — it keeps the
+    /// compaction (`:38382-38388`), the Hallowed set-bonus cooldown armed
+    /// (`PutHallowedArmorSetBonusOnCooldown` `:38393-38396` — it keeps the
     /// 30 s buff-59 cycle from re-granting). The `SendData(62, .., 2f)` tail
-    /// (`:38038`) queues at the `Hurt` caller (`hurt_inner`'s shadow arm) —
+    /// (`:38390`) queues at the `Hurt` caller (`hurt_inner`'s shadow arm) —
     /// the 62 reader shares this handler and never re-sends (W4-c27/W4-d115).
     fn do_shadow_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
@@ -9670,10 +9681,10 @@ impl Player {
         self.shadow_dodge_timer = 1800;
     }
 
-    /// `Player.BrainOfConfusionDodge` (`Player.cs:38046-38055`): the 120/80
+    /// `Player.BrainOfConfusionDodge` (`Player.cs:38398-38407`): the 120/80
     /// immunity, the 300-tick animation window and the brain's own cooldown
     /// buff 321 (240 ticks — the roll's `FindBuffIndex(321)` gate). The
-    /// `SendData(62, .., 4f)` tail (`:38053`) queues at the `Hurt` caller
+    /// `SendData(62, .., 4f)` tail (`:38405`) queues at the `Hurt` caller
     /// (`hurt_inner`'s brain arm) — the 62 reader shares this handler and
     /// never re-sends (W4-c27/W4-d115).
     fn brain_of_confusion_dodge(&mut self) {
@@ -9682,28 +9693,28 @@ impl Player {
         self.buffs.add_buff(321, 240);
     }
 
-    /// `Player.OnHit`'s Hallowed arm (`Player.cs:6938-6941`): `if (this.
+    /// `Player.OnHit`'s Hallowed arm (`Player.cs:6928-6931`): `if (this.
     /// onHitDodge && this.shadowDodgeTimer == 0) this.AddBuff(59, 1800)` —
     /// the "Holy Protection" strike-grant. The buff arms `shadow_dodge`
-    /// through the buff scan (`:10074-10077`) and the next `Hurt` dodges
+    /// through the buff scan (`:10149-10152`) and the next `Hurt` dodges
     /// deterministically; `ShadowDodge` strips the buff and sets the 1800
     /// cooldown, so the grant cannot re-fire until it decays. The arm is
-    /// RNG-free. The other `OnHit` arms (titanium storm `:6928-6937`, regen
-    /// `:6942-6945`, stardust/petal/crystal-leaf) are unported families;
+    /// RNG-free. The other `OnHit` arms (titanium storm `:6918-6927`, regen
+    /// `:6932-6935`, stardust/petal/crystal-leaf) are unported families;
     /// the statue/Mimic `flag` only gates the titanium arm, not this one.
     /// W4-d115 + F4-S1.
     pub(crate) fn on_hit_dodge_grant(&mut self) {
         if self.on_hit_dodge && self.shadow_dodge_timer == 0 {
-            self.buffs.add_buff(59, 1800); // `:6938-6941`
+            self.buffs.add_buff(59, 1800); // `:6928-6931`
         }
-        // F4-S1 — `Player.OnHit`'s Palladium arm (`:6942-6945`):
+        // F4-S1 — `Player.OnHit`'s Palladium arm (`:6932-6935`):
         // `if (onHitRegen) AddBuff(58, 300)`.
         if self.on_hit_regen {
             self.buffs.add_buff(58, 300);
         }
     }
 
-    /// F4-S1 — `Player.OnHit`'s Titanium arm (`Player.cs:6928-6937`):
+    /// F4-S1 — `Player.OnHit`'s Titanium arm (`Player.cs:6918-6927`):
     /// `if (onHitTitaniumStorm && !flag) { titaniumStormCooldown = 10;
     /// AddBuff(306, 600); if (ownedProjectileCounts[908] < 7) { ++; spawn
     /// 908; } }`. `victim_blocked` is the C# `flag` (a statue / Target Dummy
@@ -9722,10 +9733,10 @@ impl Player {
         }
     }
 
-    /// `Player.DoMysticSashDodge` (`Player.cs:38057-38117`): the 120/80
+    /// `Player.DoMysticSashDodge` (`Player.cs:38409-38469`): the 120/80
     /// immunity; F2-6 queues the 50× type-267 dust + 5 gore burst (the
     /// `player_gore_c::mystic_sash_dodge_gores` replay — the handler owns
-    /// no pools). The `SendData(62, .., 5f)` tail (`:38113-38116`) queues
+    /// no pools). The `SendData(62, .., 5f)` tail (`:38465-38468`) queues
     /// at the `Hurt` caller (`hurt_inner`'s sash arm) — the 62 reader shares
     /// this handler and never re-sends (W4-c27/W4-d115).
     fn do_mystic_sash_dodge(&mut self) {
@@ -9741,10 +9752,10 @@ impl Player {
         ));
     }
 
-    /// `Player.NinjaDodge` (`Player.cs:38119-38165`): the 120/80 immunity;
+    /// `Player.NinjaDodge` (`Player.cs:38471-38517`): the 120/80 immunity;
     /// F2-6 queues the 100× type-31 dust + 5 gore burst (the
     /// `player_gore_c::ninja_dodge_gores` replay). The `SendData(62, .., 1f)`
-    /// tail (`:38161-38164`) queues at the `Hurt` caller (`hurt_inner`'s
+    /// tail (`:38513-38516`) queues at the `Hurt` caller (`hurt_inner`'s
     /// belt arm) — the 62 reader shares this handler and never re-sends
     /// (W4-c27/W4-d115).
     fn ninja_dodge(&mut self) {
@@ -9761,34 +9772,34 @@ impl Player {
     }
 
     /// The `62 SyncDodge` reader's switch on ourselves
-    /// (`MessageBuffer.cs:2887-2902`): kind 1 Ninja, 2 Shadow, 4
+    /// (`MessageBuffer.cs:2961-2990`): kind 1 Ninja, 2 Shadow, 4
     /// BrainOfConfusion, 5 MysticSash — four independent `if`s in the C#
     /// order (3, the retired Holy dodge, has no arm; any other kind falls
     /// through). The send-back inside each handler is the SEND path's
     /// (S1-I-4), not the reader's — the reader never re-sends. W4-c27.
     pub(crate) fn apply_net_dodge(&mut self, kind: u8) {
         if kind == 1 {
-            self.ninja_dodge(); // `:2889`
+            self.ninja_dodge(); // `:2971`
         }
         if kind == 2 {
-            self.do_shadow_dodge(); // `:2893`
+            self.do_shadow_dodge(); // `:2975`
         }
         if kind == 4 {
-            self.brain_of_confusion_dodge(); // `:2897`
+            self.brain_of_confusion_dodge(); // `:2979`
         }
         if kind == 5 {
-            self.do_mystic_sash_dodge(); // `:2901`
+            self.do_mystic_sash_dodge(); // `:2983`
         }
     }
 
     /// `LegacyPlayerRenderer.DrawPlayerFull`'s counter step
-    /// (`LegacyPlayerRenderer.cs:433-448`) — the DRAW-owned writer of
+    /// (`LegacyPlayerRenderer.cs:437-452`) — the DRAW-owned writer of
     /// `shadowDodgeCount`: +1 while the buff-scan `shadowDodge` flag is
     /// armed (cap 30), −1 otherwise (floor 0), once per rendered frame.
     /// Writer census (W4-d115 wiring round): the C# field has NO sim
-    /// writer — `Player.cs:1166` is the only Player.cs mention; the dodge
-    /// procs arm the FLAG (`:10076` buff 59) or the brain counter
-    /// (`:38049`), never the count. The port calls this from the draw
+    /// writer — `Player.cs:1152` is the only Player.cs mention; the dodge
+    /// procs arm the FLAG (`:10151` buff 59) or the brain counter
+    /// (`:38401`), never the count. The port calls this from the draw
     /// orchestrator (`App::draw_region`, before the render clone), NOT
     /// from the fixed step — `update`/`respawn` never touch the field.
     pub fn step_shadow_dodge_draw_counter(&mut self) {
@@ -9798,13 +9809,13 @@ impl Player {
         );
     }
 
-    /// `Player.UpdateImmunity` (`Player.cs:18856-18894`): the i-frame
+    /// `Player.UpdateImmunity` (`Player.cs:18957-18995`): the i-frame
     /// countdown — `immune` clears at 0 and `immuneNoBlink` rides with it;
-    /// the `immuneAlpha` blink fade (`:18866-18881`) walks here, so the
+    /// the `immuneAlpha` blink fade (`:18967-18982`) walks here, so the
     /// per-layer render tint reads the live alpha.
     /// (R-03-5's port; the dodge handlers above write the same fields via
     /// `SetImmuneTimeForAllTypes`, so both windows decay through here.)
-    /// M4-HAZARD-1: the tail loop (`:18887-18893`) decrements EVERY
+    /// M4-HAZARD-1: the tail loop (`:18988-18994`) decrements EVERY
     /// `hurtCooldowns` slot one per tick, independent of the `immune` flag —
     /// the per-source counters run down while the General window is live.
     pub fn update_immunity(&mut self) {
@@ -9814,7 +9825,7 @@ impl Player {
                 self.immune = false;
                 self.immune_no_blink = false;
             }
-            // `Player.cs:18866-18881`: a no-blink window pins the fade at 0;
+            // `Player.cs:18967-18982`: a no-blink window pins the fade at 0;
             // otherwise `immuneAlpha += direction * 50` and the direction
             // flips at the 50 / 205 edges (the `<=` / `>=` bands).
             if self.immune_no_blink {
@@ -9828,13 +9839,13 @@ impl Player {
                 }
             }
         } else {
-            // `Player.cs:18883-18886`: outside the window the fade resets.
+            // `Player.cs:18984-18987`: outside the window the fade resets.
             self.immune_alpha = 0;
         }
         // W4-d125: `UpdateImmunity`'s per-counter tail
-        // (`Player.cs:18887-18893`): every positive `hurtCooldowns` slot
+        // (`Player.cs:18988-18994`): every positive `hurtCooldowns` slot
         // decrements once per tick (the BossNoCheese lane's window).
-        // `Player.cs:18887-18893` — outside the `if (this.immune)` block.
+        // `Player.cs:18988-18994` — outside the `if (this.immune)` block.
         // Every positive per-cooldown counter decays once per tick
         // (W4-d78: the BossNoCheese lane's window).
         for cd in self.hurt_cooldowns.iter_mut() {
@@ -9845,15 +9856,15 @@ impl Player {
     }
 
     /// The shared hurt body. `knock_back` mirrors the original's
-    /// `hitDirection != 0` gate (`Player.cs:38519`): the fall-damage and
+    /// `hitDirection != 0` gate (`Player.cs:38898`): the fall-damage and
     /// petrify calls pass hitDirection 0 and skip the knock entirely (the
     /// fallStart reset inside that branch rides with it).
-    /// `Player.Update`'s contact reflection (`Player.cs:31373-31415`): the
+    /// `Player.Update`'s contact reflection (`Player.cs:31663-31712`): the
     /// damage an NPC takes for touching the player — `turtleThorns` pins the
     /// multiplier at 2, else `thorns` scales the NPC's own damage, capped at
     /// 1000; the Cactus set adds 15 classic / 30 expert (F2-8;
-    /// `Main.cs` / `Player.cs:31408-31416`).
-    /// `Player.GetArmorPenetration` (`Player.cs:4365-4373`): the flat sum,
+    /// `Main.cs` / `Player.cs:31700-31712`).
+    /// `Player.GetArmorPenetration` (`Player.cs:4353-4361`): the flat sum,
     /// plus the melee-only row when the hit is melee (`sItem.melee`).
     pub fn get_armor_penetration(&self, melee: bool) -> i32 {
         self.armor_penetration
@@ -9871,7 +9882,7 @@ impl Player {
             total += ((incoming as f32 * multiplier) as i32).min(1000);
         }
         if self.cactus_thorns {
-            // `Player.cs:31702-31710`: the Cactus contact reflect is 15
+            // `Player.cs:31700-31712`: the Cactus contact reflect is 15
             // classic, 30 expert (`Main.expertMode`), 45 master
             // (`Main.masterMode`, mirrored by `buffs.master_mode`).
             total += if self.buffs.master_mode {
@@ -9885,20 +9896,20 @@ impl Player {
         total
     }
 
-    /// `Player.ConsumeSolarFlare` (`Player.cs:56742-56762`): the Solar Flare
+    /// `Player.ConsumeSolarFlare` (`Player.cs:57493-57513`): the Solar Flare
     /// set's hurt shield — consumes one shield charge, deletes the 170-172
     /// buff rows, re-grants the lower-tier buff (`170 + shields - 1`, 5 ticks)
     /// while charges remain, and zeroes the recharge counter. Returns `true`
-    /// when a charge was consumed (the `Hurt` ×0.8 gate, `:38305`). W4-f50.
+    /// when a charge was consumed (the `Hurt` ×0.8 gate, `:38658`). W4-f50.
     pub fn consume_solar_flare(&mut self) -> bool {
         if self.set_solar && self.solar_shields > 0 {
             self.solar_shields -= 1;
-            // `:56747-56753`: delete every 170-172 buff slot. The C# loops
+            // `:57497-57504`: delete every 170-172 buff slot. The C# loops
             // `DelBuff(i)` with NO rescan; `clear_buff` matches that shape.
             for id in 170..=172 {
                 self.buffs.clear_buff(id);
             }
-            // `:56754-56757`: `solarShields > 0 && whoAmI == Main.myPlayer`
+            // `:57505-57508`: `solarShields > 0 && whoAmI == Main.myPlayer`
             // (always true single-player) → `AddBuff(170 + shields - 1, 5)`.
             if self.solar_shields > 0 {
                 self.buffs.add_buff(170 + self.solar_shields - 1, 5);
@@ -9910,9 +9921,11 @@ impl Player {
     }
 
 
-    /// `Player.ApplySetBonus_BeetleDefense` (`Player.cs:16499-16527`): the
-    /// Beetle Scale Mail's per-tick bonus — `beetleDefense = true`, the orb
-    /// recharge (one orb per 180 ticks, cap 3, the 95-97 buff ladder). W4-f50.
+    /// `Player.ApplySetBonus_BeetleDefense` (`Player.cs:16601-16629`): the
+    /// Beetle Shell's per-tick bonus (the 2201 body piece —
+    /// `ArmorSetBonuses.cs:417` `Benefits.BeetleDefense` 2199/2201/2202) —
+    /// `beetleDefense = true`, the orb recharge (one orb per 180 ticks, cap 3,
+    /// the 95-97 buff ladder). W4-f50.
     pub fn apply_set_bonus_beetle_defense(&mut self) {
         self.beetle_defense = true;
         self.beetle_counter += 1.0;
@@ -9920,14 +9933,14 @@ impl Player {
         if self.beetle_counter < num {
             return;
         }
-        // `:16508-16517`: delete the 95-96 rows while 0 < orbs < 3.
+        // `:16610-16619`: delete the 95-96 rows while 0 < orbs < 3.
         if self.beetle_orbs > 0 && self.beetle_orbs < 3 {
             for id in 95..=96 {
                 self.buffs.clear_buff(id);
             }
         }
         if self.beetle_orbs < 3 {
-            // `:16520`: `AddBuff(95 + beetleOrbs, 5)`.
+            // `:16622`: `AddBuff(95 + beetleOrbs, 5)`.
             self.buffs.add_buff(95 + self.beetle_orbs, 5);
             self.beetle_counter = 0.0;
         } else {
@@ -9935,18 +9948,20 @@ impl Player {
         }
     }
 
-    /// `Player.ApplySetBonus_BeetleDamage` (`Player.cs:16529-16581`): the
-    /// Beetle Shell's per-tick bonus — `beetleOffense = true`, the damage-orb
+    /// `Player.ApplySetBonus_BeetleDamage` (`Player.cs:16631-16683`): the
+    /// Beetle Scale Mail's per-tick bonus (the 2200 body piece —
+    /// `ArmorSetBonuses.cs:416` `Benefits.BeetleDamage` 2199/2200/2202) —
+    /// `beetleOffense = true`, the damage-orb
     /// decay (`beetleCounter -= 3 + beetleCountdown/20`, `beetleCountdown++`)
     /// and the 98-100 buff ladder by the counter's tier (400/1600/5200). The
     /// melee-hit `beetleCounter += num2` feed (`:44543-44547` PvP /
-    /// `:44913-44915` PvE) lives in [`Self::beetle_on_melee_hit`]; its caller
+    /// `:44913-44917` PvE) lives in [`Self::beetle_on_melee_hit`]; its caller
     /// hookup in the melee lanes is still pending (F083 PARTIAL).
     pub fn apply_set_bonus_beetle_damage(&mut self) {
         let mut num = 0;
         self.beetle_offense = true;
         self.beetle_counter -= 3.0;
-        // `:16534`: `beetleCounter -= this.beetleCountdown / 20` — C# int/int
+        // `:16636`: `beetleCounter -= this.beetleCountdown / 20` — C# int/int
         // division (the countdown is an int), truncated before the subtract.
         self.beetle_counter -= (self.beetle_countdown / 20) as f32;
         self.beetle_countdown += 1;
@@ -9977,7 +9992,7 @@ impl Player {
         if num == self.beetle_orbs || self.beetle_orbs <= 0 {
             return;
         }
-        // `:16574-16580`: delete the 98-100 rows that are not the new tier.
+        // `:16676-16682`: delete the 98-100 rows that are not the new tier.
         for id in 98..=100 {
             if id != 97 + num {
                 self.buffs.clear_buff(id);
@@ -10003,7 +10018,7 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateArmorSets_Always_Solar` (`Player.cs:16358-16364`): the
+    /// `Player.UpdateArmorSets_Always_Solar` (`Player.cs:16459-16465`): the
     /// counter zero when the set is not worn. W4-f50.
     pub fn update_armor_sets_always_solar(&mut self) {
         if !self.set_solar {
@@ -10011,8 +10026,8 @@ impl Player {
         }
     }
 
-    /// W4-f50 — the Beetle/Solar hurt-reaction tick (`Player.cs:16304-16312`
-    /// `UpdateArmorSets` + the `UpdateBuffs` buff-ladder arms `:10342-10443`):
+    /// W4-f50 — the Beetle/Solar hurt-reaction tick (`Player.cs:16405-16414`
+    /// `UpdateArmorSets` + the `UpdateBuffs` buff-ladder arms `:10417-10516`):
     /// the buff-ladder re-derivation (the counts + the 98-100 melee rows),
     /// then the completed set's recharge machine and the always-counter
     /// zeros. The port runs this at the `UpdateArmorSets` seam inside
@@ -10025,7 +10040,7 @@ impl Player {
     pub fn update_beetle_solar_sets(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
         // The Solar recharge machine runs ONCE through the armor-set
         // dispatcher (`armor_sets.rs` `SetFlag::Solar` →
-        // `apply_set_bonus_solar`, `Player.cs:16366`); the merged tree had
+        // `apply_set_bonus_solar`, `Player.cs:16467`); the merged tree had
         // a second call here, doubling `solarCounter`.
         if self.beetle_defense {
             self.apply_set_bonus_beetle_defense();
@@ -10036,23 +10051,23 @@ impl Player {
         self.update_armor_sets_always_beetle(rng);
         self.update_armor_sets_always_solar();
         // W4-f50 deviation 4 — `UpdateArmorSets`' tail
-        // (`Player.cs:16312`): the Necro/Frost texture-id scan.
+        // (`Player.cs:16413`): the Necro/Frost texture-id scan.
         self.apply_armor_sound_and_dust_changes();
     }
 
-    /// `Player.UpdateArmorSets_Always_Beetle` (`Player.cs:16441-16497`):
+    /// `Player.UpdateArmorSets_Always_Beetle` (`Player.cs:16542-16599`):
     /// the counter zero when neither Beetle set is worn, then the 3-frame
     /// wing cycle, the unused-orb position clear and the orb-orbit
     /// integration (deviation 3). The per-orb `Next(-100,101)` velocity
     /// jitter pair draws from the passed stream (the `UpdatePlayers`
-    /// swap — `Player.Update` runs under `Main.cs:17754`); the test
+    /// swap — `Player.Update` runs under `Main.cs:18034`); the test
     /// wrapper's scratch stream stands in for gear-less players.
     pub fn update_armor_sets_always_beetle(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
         if !self.beetle_defense && !self.beetle_offense {
             self.beetle_counter = 0.0;
             return;
         }
-        // `:16448-16457` — the frame counter pins at 1, so the frame
+        // `:16549-16558` — the frame counter pins at 1, so the frame
         // advances every tick (0→1→2→0).
         self.beetle_frame_counter += 1;
         if self.beetle_frame_counter >= 1 {
@@ -10062,21 +10077,21 @@ impl Player {
                 self.beetle_frame = 0;
             }
         }
-        // `:16458-16462` — the unused orbs' positions zero.
+        // `:16559-16563` — the unused orbs' positions zero.
         for i in self.beetle_orbs.max(0) as usize..3 {
             self.beetle_pos[i] = Vec2::ZERO;
         }
-        // `:16463-16496` — the orbit integration, per live orb.
+        // `:16564-16598` — the orbit integration, per live orb.
         for j in 0..self.beetle_orbs.max(0) as usize {
             self.beetle_pos[j] += self.beetle_vel[j];
-            // `:16466-16467` — the jitter pair, X then Y.
+            // `:16567-16568` — the jitter pair, X then Y.
             self.beetle_vel[j].x += rng.next_range(-100, 101) as f32 * 0.005;
             self.beetle_vel[j].y += rng.next_range(-100, 101) as f32 * 0.005;
             let mut x = self.beetle_pos[j].x;
             let mut y = self.beetle_pos[j].y;
             let mut num = (x * x + y * y).sqrt();
             if num > 100.0 {
-                // `:16471-16479` — the far pull: 20/num, the 10-part blend.
+                // `:16572-16580` — the far pull: 20/num, the 10-part blend.
                 num = 20.0 / num;
                 x *= 0.0 - num;
                 y *= 0.0 - num;
@@ -10086,7 +10101,7 @@ impl Player {
                 self.beetle_vel[j].y =
                     (self.beetle_vel[j].y * (num2 - 1) as f32 + y) / num2 as f32;
             } else if num > 30.0 {
-                // `:16480-16488` — the near pull: 10/num, the 20-part blend.
+                // `:16581-16589` — the near pull: 10/num, the 20-part blend.
                 num = 10.0 / num;
                 x *= 0.0 - num;
                 y *= 0.0 - num;
@@ -10096,18 +10111,18 @@ impl Player {
                 self.beetle_vel[j].y =
                     (self.beetle_vel[j].y * (num3 - 1) as f32 + y) / num3 as f32;
             }
-            // `:16489-16494` — the speed damp past 2.
+            // `:16590-16596` — the speed damp past 2.
             x = self.beetle_vel[j].x;
             y = self.beetle_vel[j].y;
             if (x * x + y * y).sqrt() > 2.0 {
                 self.beetle_vel[j] *= 0.9;
             }
-            // `:16495` — the player-velocity drag.
+            // `:16597` — the player-velocity drag.
             self.beetle_pos[j] -= Vec2::new(self.vx, self.vy) * 0.25;
         }
     }
 
-    /// `Player.AllowShimmerDodge` (`Player.cs:38749-38773`), verbatim: a
+    /// `Player.AllowShimmerDodge` (`Player.cs:39128-39152`), verbatim: a
     /// dodgeable hit is negated while shimmering unless it is the BossNoCheese
     /// counter, a boss / invasion / `CanHitPastShimmer` NPC, or a
     /// `CanHitPastShimmer` projectile. An `Other` source has no causing entity
@@ -10121,21 +10136,21 @@ impl Player {
         if !dodgeable {
             return false;
         }
-        // `:38755-38758` — `cooldownCounter == 1` (BossNoCheese).
+        // `:39134-39137` — `cooldownCounter == 1` (BossNoCheese).
         if cooldown_counter == crate::id_tables::IMMUNITY_BOSS_NO_CHEESE {
             return false;
         }
         match source {
             HurtSource::Other => true,
             HurtSource::Npc { kind, boss } => {
-                // `:38764` — `nPC.boss || NPC.GetNPCInvasionGroup(type) != 0
+                // `:39143` — `nPC.boss || NPC.GetNPCInvasionGroup(type) != 0
                 // || NPCID.Sets.CanHitPastShimmer[type]` blocks the dodge.
                 let blocked = boss
                     || crate::npc_scaling::get_npc_invasion_group(kind) != 0
                     || crate::id_tables::npc_can_hit_past_shimmer(kind);
                 !blocked
             }
-            // `:38768-38771` — `ProjectileID.Sets.CanHitPastShimmer[type]`.
+            // `:39147-39150` — `ProjectileID.Sets.CanHitPastShimmer[type]`.
             HurtSource::Projectile(kind) => {
                 !crate::id_tables::projectile_can_hit_past_shimmer(kind)
             }
@@ -10159,7 +10174,7 @@ impl Player {
     }
 
     /// `Player.Hurt(..., quiet: true, ...)` — the replayed-hurt lane
-    /// (`MessageBuffer.cs:3879`, the `117` apply). C# gates the whole
+    /// (`MessageBuffer.cs:3982`, the `117` apply). C# gates the whole
     /// net-13/16 block on `!quiet` (`:38724-38732`), so no send is queued.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn hurt_inner_quiet(
@@ -10180,16 +10195,16 @@ impl Player {
 
 
     /// W4-d78 — `Player.Hurt` with the C# `cooldownCounter` + the
-    /// `PlayerDeathReason` entity (`Player.cs:38197`): `General` (-1) rides the
+    /// `PlayerDeathReason` entity (`Player.cs:38549`): `General` (-1) rides the
     /// collapsed `immune`/`hurt_cd` lane; every other id reads its OWN
-    /// `hurt_cooldowns[id]` slot (`Player.cs:38208`'s
+    /// `hurt_cooldowns[id]` slot (`Player.cs:38560`'s
     /// `flag = hurtCooldowns[cooldownCounter] <= 0` — the spawn i-frames do
     /// NOT gate it). The BossNoCheese (1) hostile EVP death-blasts are the
     /// first live consumer; `Sets.ImmuneTimerOnlyLimitsEffects` holds only
-    /// PaladinsShield (5, `ImmunityCooldownID.cs:52`), which no ported lane
-    /// passes, so the `!flag` early-return (`:38210-38213`) stands for
+    /// PaladinsShield (5, `ImmunityCooldownID.cs:60`), which no ported lane
+    /// passes, so the `!flag` early-return (`:38562-38565`) stands for
     /// every reachable counter. `source` feeds the shimmer dodge
-    /// (`:38199`, `AllowShimmerDodge`) and the dismount gate (`:38396`).
+    /// (`:38551`, `AllowShimmerDodge`) and the dismount gate (`:38764`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn hurt_inner_cooldown(
         &mut self,
@@ -10203,20 +10218,20 @@ impl Player {
         cooldown_counter: i32,
         quiet: bool,
     ) -> bool {
-        // `Player.cs:38199-38202`: the shimmer dodge is the FIRST statement of
+        // `Player.cs:38551-38554`: the shimmer dodge is the FIRST statement of
         // `Hurt` — before creative god-mode, before the cooldown gate, before
         // the dodge rolls and before the defense reduction. It returns 0.0
         // (the port's `false`: no damage, no i-frames, no knockback).
         if self.shimmering && self.allow_shimmer_dodge(source, cooldown_counter, dodgeable) {
             return false;
         }
-        // `Player.Hurt`'s creative-godmode arm (`Player.cs:38203-38206`): the
+        // `Player.Hurt`'s creative-godmode arm (`Player.cs:38555-38558`): the
         // journey godmode power swallows the hit outright — before the
         // iframes, the defense reduction and the knockback.
         if self.creative_god_mode {
             return false;
         }
-        // `Player.Hurt`'s cooldown gate (`Player.cs:38208`):
+        // `Player.Hurt`'s cooldown gate (`Player.cs:38560`):
         // `flag = (cooldownCounter == General) ? !immune
         //         : hurtCooldowns[cooldownCounter] <= 0`.
         // The General lane keeps the port's collapsed `immune`/`hurt_cd`
@@ -10226,7 +10241,7 @@ impl Player {
                 return false;
             }
         } else {
-            // `:38208`/`:38210` — a live per-source counter sets `flag`
+            // `:38560`/`:38562` — a live per-source counter sets `flag`
             // false, but only NON-`ImmuneTimerOnlyLimitsEffects` lanes are
             // refused; PaladinsShield (5) still lands its damage. The
             // positive-slot refusal must NOT happen here.
@@ -10234,7 +10249,7 @@ impl Player {
                 return false;
             }
 
-        }        // M4-HAZARD-1 — the per-source gate (`Player.cs:38208`):
+        }        // M4-HAZARD-1 — the per-source gate (`Player.cs:38560`):
         //        : hurtCooldowns[cooldownCounter] <= 0`.
         // General rides the `immune`/`immune_time` pair; the six array lanes
         // read their OWN slot, so a boss/hazard hit lands THROUGH the General
@@ -10251,12 +10266,12 @@ impl Player {
         // the `!immune` half of `flag`, the non-General arm keeps the port's
         // defensive `hp <= 0` refusal, and the C# `flag` test below is the
         // single early-return that follows.
-        // `Player.cs:38210-38212`: the early-return skips ONLY when the
+        // `Player.cs:38562-38564`: the early-return skips ONLY when the
         // counter is NOT an `ImmuneTimerOnlyLimitsEffects` member.
         // PaladinsShield (5) is the set's sole member (`ImmunityCooldownID.cs:
-        // 52`): a cooldown-active shield hit runs the whole body — the DAMAGE
-        // STILL LANDS (`:38383`); only the cooldown re-arm (`:38391`'s `== 0`
-        // gate) and the retaliate (`:38401`'s `& flag`) are limited. The
+        // 60`): a cooldown-active shield hit runs the whole body — the DAMAGE
+        // STILL LANDS (`:38739`); only the cooldown re-arm (`:38759`'s `== 0`
+        // gate) and the retaliate (`:38769`'s `& flag`) are limited. The
         // `flag2` remote-player arm is MP-only (`whoAmI != myPlayer && !pvp`)
         // and collapses false in the single-player port.
         if !flag
@@ -10264,8 +10279,8 @@ impl Player {
         {
             return false;
         }
-        // The dodge roll block (`Player.cs:38214-38236`), slotted after the
-        // per-counter gate (the `flag` above IS the C# `:38208` state) and
+        // The dodge roll block (`Player.cs:38566-38588`), slotted after the
+        // per-counter gate (the `flag` above IS the C# `:38560` state) and
         // before the defense reduction.
         // `whoAmI == Main.myPlayer` collapses in the single-player port. The
         // roll order is sash -> belt -> brain -> shadow; each `Next` draws
@@ -10277,7 +10292,7 @@ impl Player {
         if dodgeable {
             if self.mystic_sash_dodge && rng.next_range(0, 10) == 0 {
                 self.do_mystic_sash_dodge();
-                // `Player.DoMysticSashDodge`'s tail (`Player.cs:38113-38116`):
+                // `Player.DoMysticSashDodge`'s tail (`Player.cs:38465-38468`):
                 // `NetMessage.SendData(62, -1, -1, null, whoAmI, 5f)` — the
                 // queue drains in the net tick; the 62 reader shares the
                 // handler and never re-sends (W4-c27/W4-d115). This closes
@@ -10288,7 +10303,7 @@ impl Player {
             }
             if self.black_belt && rng.next_range(0, 10) == 0 {
                 self.ninja_dodge();
-                // `Player.NinjaDodge`'s tail (`Player.cs:38161-38164`):
+                // `Player.NinjaDodge`'s tail (`Player.cs:38513-38516`):
                 // `NetMessage.SendData(62, -1, -1, null, whoAmI, 1f)` — the
                 // send queues for the net tick (the `pending_hurt_sound`
                 // convention). It sits at the HURT caller, not inside the
@@ -10303,8 +10318,8 @@ impl Player {
             {
                 self.brain_of_confusion_dodge();
                 // `Player.BrainOfConfusionDodge`'s `whoAmI == Main.myPlayer`
-                // tail (`Player.cs:38050-38054`): the buff-321 add rides in
-                // the handler, the `SendData(62, .., 4f)` (`:38053`) queues
+                // tail (`Player.cs:38402-38406`): the buff-321 add rides in
+                // the handler, the `SendData(62, .., 4f)` (`:38405`) queues
                 // here — the 62 reader shares the handler and never re-sends
                 // (W4-c27/W4-d115, the belt arm's convention).
                 self.pending_dodge_sends.push(4);
@@ -10312,9 +10327,9 @@ impl Player {
             }
             if self.shadow_dodge {
                 self.do_shadow_dodge();
-                // `Player.ShadowDodge`'s tail (`Player.cs:38038`):
+                // `Player.ShadowDodge`'s tail (`Player.cs:38390`):
                 // `NetMessage.SendData(62, -1, -1, null, whoAmI, 2f)` — the
-                // `whoAmI != Main.myPlayer` early-return (`:38026-38029`)
+                // `whoAmI != Main.myPlayer` early-return (`:38378-38381`)
                 // folds to the local player here; the queue drains in the
                 // net tick. The 62 reader shares the handler and never
                 // re-sends (W4-c27/W4-d115).
@@ -10322,17 +10337,17 @@ impl Player {
                 return false;
             }
         }
-        // W4-f50 — the hurt-head reactions (`Player.cs:38237-38245`), after
+        // W4-f50 — the hurt-head reactions (`Player.cs:38589-38597`), after
         // the dodge block and BEFORE the defense reduction: the Panic
-        // Necklace family's buff 63 (`AddBuff(63, 480)`, `:38237-38240`) and
+        // Necklace family's buff 63 (`AddBuff(63, 480)`, `:38589-38592`) and
         // the Squire T2 set's Ballista Panic buff 205 (`AddBuff(205, 300)`,
-        // `:38241-38244`), then the stealth break (`stealth = 1f`, `:38245` —
+        // `:38593-38596`), then the stealth break (`stealth = 1f`, `:38597` —
         // a hit always breaks the stealth). CROSS-NOTE (keep-one,
         // f3-canonical): `task/W4-f3-dust-player-3` `4d820f7d` landed the
-        // FULL stealth-decay machine (`update_stealth`, `Player.cs:25733-
-        // 25899`: the Psycho-Knife/Shroomite/Vortex chain + the `stealth = 1f`
+        // FULL stealth-decay machine (`update_stealth`, `Player.cs:25914-
+        // 26081`: the Psycho-Knife/Shroomite/Vortex chain + the `stealth = 1f`
         // fallback) and the SAME hurt write at this site, plus the field
-        // default fix 0.0 → C# 1f (`:1562`). This write composes 1:1 with
+        // default fix 0.0 → C# 1f (`:1546`). This write composes 1:1 with
         // that machine (same value, same post-dodge site, unconditional) —
         // at merge keep ONE copy; the machine + the default fix are f3's,
         // this branch does not duplicate them.
@@ -10351,24 +10366,24 @@ impl Player {
         // no hurt-grant copy (censused).
         // `Player.Hurt`'s defense reduction (the classic
         // `damage - statDefense * 0.5`, floored at 1 — M3-EQUIP-2). The
-        // incoming raw damage stays the C# `num` (`Player.cs:38246`) — the
-        // cuffs below restore it, NOT the reduced `num2` (`:38247`).
-        // `Player.cs:38247-38251`: `num2` is computed from the PRE-crit
+        // incoming raw damage stays the C# `num` (`Player.cs:38598`) — the
+        // cuffs below restore it, NOT the reduced `num2` (`:38599`).
+        // `Player.cs:38599-38603`: `num2` is computed from the PRE-crit
         // `Damage`, THEN `if (Crit) num *= 2` doubles the raw `num` the cuffs
-        // restore (and the MP-only PVP return recompute `:38562-38565`).
+        // restore (and the MP-only PVP return recompute `:38941-38944`).
         // Every single-player C# caller passes `Crit: false` (contact
-        // `:31423`, projectile `Projectile.cs:14868`, lava `:27708`, tile
-        // `:28981`, fall/petrify `:25223/:25352/:25370`); the crit-true
-        // callers are the PVP pair (`Player.cs:44098`, `Projectile.cs:14672`)
+        // `:31717`, projectile `Projectile.cs:14872`, lava `:27902`, tile
+        // `:29223`, fall/petrify `:25403/:25533/:25551`); the crit-true
+        // callers are the PVP pair (`Player.cs:44529`, `Projectile.cs:14670`)
         // — unreachable here, so the port's callers all pass false and the
         // flag rides for parity + the maths test.
-        // `Player.cs:38245` — `stealth = 1f`: any landed hit reveals the
+        // `Player.cs:38597` — `stealth = 1f`: any landed hit reveals the
         // player (the stealth machines re-fade from the top next tick). The
         // single write is the one above, after the panic/squire grants and the
         // dodge early-returns — the C# position; the f50 head carried a
         // duplicate at this spot, removed at the merge (keep ONE copy).
         let raw = amount;
-        // `Player.cs:38247`: `double num2 = Main.CalculateDamagePlayersTake(
+        // `Player.cs:38599`: `double num2 = Main.CalculateDamagePlayersTake(
         // num, this.statDefense)` — the port keeps the C# double through the
         // endurance step (F2-2); the old early int floor shortened the hit
         // before the endurance multiply.
@@ -10384,7 +10399,7 @@ impl Player {
             tr_core::armor_sets::reduce_damage(amount, self.stat_defense, self.buffs.expert_mode)
         };
         let raw = if crit { raw * 2 } else { raw };
-        // W4-f50 — the football hurt arm (`Player.cs:38255-38269`): with
+        // W4-f50 — the football hurt arm (`Player.cs:38607-38621`): with
         // `hasFootball` armed, the drain scans the inventory for the Football
         // (4743) and spawns the 861 return at the player's center with
         // `(-hitDirection * 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then
@@ -10394,31 +10409,48 @@ impl Player {
         // and the fall/petrify/lava/tile lanes pass a literal 0
         // (`:25551`/`:25533`/`:27902`/`:29223`) — so the sign is derived only
         // when the knockback gate is armed, exactly like the hit-dust dir.
-        if self.has_football {
-            let hit_dir = if knock_back {
-                if self.x + self.width * 0.5 >= from_x { 1 } else { -1 }
+        // `hitDirection` is the caller's `Hurt` argument (`Player.cs:38549`):
+        // the fall/petrify/lava/tile lanes pass a literal 0 (`knock_back`
+        // false), while the contact/projectile lanes pass the source-side
+        // sign. NPC contact (`Player.cs:31676-31680`):
+        // `int num2 = -1; if (npcCenterX < playerCenterX) num2 = 1;` — an
+        // exact tie stays -1. Projectiles (`Projectile.cs:14823`):
+        // `playerCenterX < projectileCenterX ? -1 : 1` — an exact tie is +1.
+        // Everything else keeps the projectile rule (`from_x` = impact X).
+        let cx = self.x + self.width * 0.5;
+        let hit_dir: i32 = if !knock_back {
+            0
+        } else if matches!(source, HurtSource::Npc { .. }) {
+            if from_x < cx {
+                1
             } else {
-                0
-            };
+                -1
+            }
+        } else if cx >= from_x {
+            1
+        } else {
+            -1
+        };
+        if self.has_football {
             self.pending_football = Some(hit_dir);
         }
-        // W4-f50 — the golf-club hurt arm (`Player.cs:38271-38280`): the held
+        // W4-f50 — the golf-club hurt arm (`Player.cs:38623-38632`): the held
         // item is a jousting lance (4788/4789/4790) — the drain kills every
         // owned 877/878/879 projectile. The held item + pool live on the App,
         // so the tick queues the flag and the drain checks the held kind.
         self.pending_golf_club_kill = true;
-        // W4-f50 — the invis strip (`Player.cs:38281-38290`): a hurt clears
+        // W4-f50 — the invis strip (`Player.cs:38633-38642`): a hurt clears
         // the Invisibility buff (10) from every slot. The C# loops `DelBuff(k)`
         // with NO rescan; `clear_buff` matches that shape (the compacted-in
         // slot is skipped, the same quirk). Runs BEFORE the cuffs arm
-        // (`:38291`).
+        // (`:38643`).
         if self.invis {
             self.buffs.clear_buff(10);
         }
-        // `Player.Hurt`'s magicCuffs arm (`Player.cs:38291-38303`): after the
-        // invis strip (`:38281-38290`) and BEFORE the endurance step
-        // (`:38304`) — `num3 = (int)(num * 1f)` is the raw damage (crit-doubled
-        // at `:38248-38251`; every ported caller passes `crit = false`, the
+        // `Player.Hurt`'s magicCuffs arm (`Player.cs:38643-38656`): after the
+        // invis strip (`:38633-38642`) and BEFORE the endurance step
+        // (`:38657`) — `num3 = (int)(num * 1f)` is the raw damage (crit-doubled
+        // at `:38600-38603`; every ported caller passes `crit = false`, the
         // single-player C# lanes all do), the
         // mana restores and caps at `statManaMax2`, then `ManaEffect(num3)`
         // queues the HealMana text (the NetMessage 43 send is MP-only).
@@ -10429,15 +10461,15 @@ impl Player {
             }
             self.pending_mana_effect = Some(raw);
         }
-        // `Player.cs:38304`: the endurance step — `num2 = (int)((1 - endurance)
+        // `Player.cs:38657`: the endurance step — `num2 = (int)((1 - endurance)
         // * num2)`. The `1f - endurance` factor is float, widened to double,
         // and the product truncates to int: this is the ONLY mid-chain
-        // truncation (the C# keeps the fraction from `:38247` until here).
+        // truncation (the C# keeps the fraction from `:38599` until here).
         let endurance_factor = (1.0f32 - self.endurance) as f64;
         num2 = ((endurance_factor * num2) as i32) as f64;
-        // W4-f50 — the Solar Flare shield (`Player.cs:38305-38320`): the
+        // W4-f50 — the Solar Flare shield (`Player.cs:38658-38674`): the
         // Counter-set gate (`ImmunityCooldownID.Sets.Counter` = {General,
-        // BossNoCheese}, `ImmunityCooldownID.cs:50`) reads the counter itself
+        // BossNoCheese}, `ImmunityCooldownID.cs:52`) reads the counter itself
         // (F2-1) — the lava (4), tile-contact (0) and bug-net (3) lanes never
         // spend a charge, take the ×0.8 cut or queue the 150-blast. On a
         // consumed charge `num2 = (int)(0.8 * num2)`; the 608 blast spawn +
@@ -10447,7 +10479,7 @@ impl Player {
             num2 = ((0.800000011920929f64 * num2) as i32) as f64;
             self.pending_solar_blast = Some((self.center(), (150.0 * self.melee_damage) as i32));
         }
-        // W4-f50 — the Beetle Defense orbs (`Player.cs:38321-38337`):
+        // W4-f50 — the Beetle Defense orbs (`Player.cs:38675-38692`):
         // `num2 = (int)((1 - 0.15 * beetleOrbs) * num2)`, one orb consumed,
         // the 95-97 buff rows deleted and the lower-tier buff re-granted
         // (`95 + orbs - 1`, 5 ticks) while orbs remain, `beetleCounter = 0`.
@@ -10464,35 +10496,35 @@ impl Player {
             }
             self.beetle_counter = 0.0;
         }
-        // W4-f50 deviation 5 — the paladin team share (`Player.cs:38338-
-        // 38368`) is SINGLE-PLAYER-UNREACHABLE and stays unported here. The
+        // W4-f50 deviation 5 — the paladin team share (`Player.cs:38693-
+        // 38722`) is SINGLE-PLAYER-UNREACHABLE and stays unported here. The
         // gate: `(defendedByPaladin && TeamDamageShare[cooldownCounter] &&
         // num2 >= 4.0) & dodgeable`; the block scans the 255 players for
         // the nearest OTHER `CanDefendWithPaladinsShield(this.team)` peer
-        // (`:38188-38195`: active && !dead && hasPaladinShield && team > 0
+        // (`:38540-38546`: active && !dead && hasPaladinShield && team > 0
         // && team == otherTeam && life > 25% max), cuts `num2` to
         // `(int)(num2 * 0.75)` and redirects `(int)(num2 * 0.25)` to that
         // peer via `Hurt(ByOther(20), .., PaladinsShield, dodgeable: false)`
         // when it is the local player within `PaladinsShieldRange` (800,
-        // `:57100`). In single-player the only player is `whoAmI ==
+        // `:830`). In single-player the only player is `whoAmI ==
         // Main.myPlayer`, so the `m != whoAmI` scan finds no peer and the
         // block no-ops. FUTURE-WIRE (MP): the `PlayerNet.team`/`dead` fields
         // + `PlayerNet::paladin_shield()` landed on `task/W4-d70-moonlord-
         // shake-screens` `ee4905939` (the DrawPaladinsShield peer loops,
-        // `Main.cs:57205-57231`); the hurt-side redirect needs the remote
+        // `Main.cs:58802-58840`); the hurt-side redirect needs the remote
         // players' live `statLife`/`statLifeMax2` + a `Hurt` path on the
         // peer (the port does not simulate remote equips/life — the d70
         // deviation), so the share stays deferred until the MP player-sim
         // lands. The `defendedByPaladin` buff-43 flag is ported
         // (`buff_effects_misc.rs:675`); the `TeamDamageShare` set =
-        // {General, BossNoCheese} (`ImmunityCooldownID.cs:51`).
-        // `Player.cs:38378-38381`: the `num2 < 1 -> 1` floor. The endurance
+        // {General, BossNoCheese} (`ImmunityCooldownID.cs:33`).
+        // `Player.cs:38733-38736`: the `num2 < 1 -> 1` floor. The endurance
         // truncation can drive a hit to 0; the C# lifts it back to 1 (which
         // also selects the 20-tick immunity window below, not 40).
-        // `Player.cs:38369-38377` (the MP tail): a landed, non-quiet local hit
+        // `Player.cs:38724-38732` (the MP tail): a landed, non-quiet local hit
         // queues `13` (the knockback body, only when the knockback gate is
         // armed) and `16` (the hp pair) BEFORE `statLife -= num2`
-        // (`:38383`) — the wire carries the PRE-subtraction life. The netglue
+        // (`:38739`) — the wire carries the PRE-subtraction life. The netglue
         // cadence drains the queue (`take_hurt_net`). The C#'s `netMode == 1
         // && whoAmI == myPlayer` gate folds to the client-only drain.
         let hurt_knockback_13 = knock_back
@@ -10505,23 +10537,23 @@ impl Player {
         } else {
             Some((hurt_knockback_13, self.hp, self.max_hp))
         };
-        // `Player.cs:38378-38381`: `if (num2 < 1.0) num2 = 1.0;` — then the
+        // `Player.cs:38733-38736`: `if (num2 < 1.0) num2 = 1.0;` — then the
         // int `(int)num2` drives the hp, combat text, retaliate and dust.
         if num2 < 1.0 {
             num2 = 1.0;
         }
         let amount = num2 as i32;
         self.hp = (self.hp - amount).max(0);
-        // W4-f50 — the player hurt combat text (`Player.cs:38382`):
+        // W4-f50 — the player hurt combat text (`Player.cs:38737-38738`):
         // `CombatText.NewText(playerRect, Crit ? DamagedFriendlyCrit :
         // DamagedFriendly, num2, Crit)`. The C# draws it BEFORE the retaliate
-        // block (`:38401`), so the drain spawns it ahead of the retaliate
+        // block (`:38769`), so the drain spawns it ahead of the retaliate
         // rolls on the hit lane's stream. The caller owns `Main.combatText`
         // (the `pending_mana_effect` convention).
         self.pending_hurt_text = Some((amount, crit));
-        // `Player.Hurt`'s immunity window (`Player.cs:38382-38394`):
+        // `Player.Hurt`'s immunity window (`Player.cs:38741-38762`):
         // W4-f30 — the killing blow's source projectile (`PlayerDeathReason.
-        // SourceProjectileType`, `Player.cs:38834`): the gravestone teammate-
+        // SourceProjectileType`, `Player.cs:39213`): the gravestone teammate-
         // death check (`KillMe`'s 36 arm) reads it. Latched only on the hit
         // that zeroes the life pool; the death path consumes it.
         if self.hp <= 0 {
@@ -10529,26 +10561,20 @@ impl Player {
                 HurtSource::Projectile(kind) => Some(kind as u16),
                 _ => None,
             };
-            // `Player.KillMe`'s `hitDirection` (`:38807`) for `DropTombstone`'s
-            // launch (`:39127`): the same sign the hurt dust uses (`:38519`).
-            // A self/fall hit (`from_x` == the player centre, e.g. `:25370`)
-            // carries no direction — the C# passes `0`.
-            let cx = self.x + self.width * 0.5;
-            self.death_hit_dir = if from_x < cx {
-                1
-            } else if from_x > cx {
-                -1
-            } else {
-                0
-            };
+            // `Player.KillMe`'s `hitDirection` (`:39186`, forwarded to
+            // `DropTombstone` `:39326`): `Hurt` passes the same argument it
+            // received (`:38938` `KillMe(damageSource, num2, hitDirection,
+            // pvp)`) — ±1 for a knockback hit (NPC contact tie -1,
+            // projectile tie +1), 0 for the hitDirection-0 lanes.
+            self.death_hit_dir = hit_dir;
         }
-        // `Player.Hurt`'s immunity window (`Player.cs:38382-38385`):
+        // `Player.Hurt`'s immunity window (`Player.cs:38741-38753`):
         // `int num7 = (pvp ? 8 : ((num2 != 1.0) ? (this.longInvince ? 80 : 40)
         // : (this.longInvince ? 40 : 20)));` then the per-counter write:
-        // General (`:38386-38390`) arms `immune`/`immuneTime` — the same
+        // General (`:38754-38758`) arms `immune`/`immuneTime` — the same
         // fields the dodge handlers write, so `UpdateImmunity`
-        // (`:18856-18894`) runs the window down; every other counter
-        // (`:38391-38393`) re-arms its OWN array slot with num7, and ONLY
+        // (`:18957-18995`) runs the window down; every other counter
+        // (`:38759-38762`) re-arms its OWN array slot with num7, and ONLY
         // while the slot is exactly 0 — a cooldown-active PaladinsShield hit
         // lands its damage but never extends the running counter (the `|
         // flag2` remote arm is MP-only). PVP 8 is unreachable in
@@ -10560,7 +10586,7 @@ impl Player {
             self.immune_time = iframes;
             self.hurt_cd = iframes as f32 / 60.0;
         } else if self.hurt_cooldowns[cooldown_counter as usize] == 0 {
-            // `Player.cs:38391-38394`: the non-General lane writes its OWN
+            // `Player.cs:38759-38762`: the non-General lane writes its OWN
             // counter, and ONLY when it reads exactly 0
             // (`hurtCooldowns[cooldownCounter] == 0` — the RETIRE compose
             // keeps d78's verbatim guard; the gate above already refused
@@ -10571,17 +10597,17 @@ impl Player {
             // single-player).
             self.hurt_cooldowns[cooldown_counter as usize] = iframes;
         }
-        // `Player.cs:38386-38394`: General arms `immune`/`immuneTime`; a
+        // `Player.cs:38754-38762`: General arms `immune`/`immuneTime`; a
         // per-cooldown counter arms ONLY its own array entry, and only when
         // it reads exactly 0 (`hurtCooldowns[cooldownCounter] == 0`, the
         // MP `flag2` half is unreachable single-player). The BossNoCheese
         // blast leaves the General window untouched — a second blast inside
         // the 40 ticks still lands once the array entry drains.
-        // `Player.Hurt` resets the natural-ramp timer (`Player.cs:38395`).
+        // `Player.Hurt` resets the natural-ramp timer (`Player.cs:38763`).
         self.regen.life_regen_time = 0.0;
-        // `Player.cs:38396-38400`: the dismount-on-hit — the damage source's
+        // `Player.cs:38764-38768`: the dismount-on-hit — the damage source's
         // projectile type is in `ProjectileID.Sets.DismountsPlayersOnHit`
-        // (`ProjectileID.cs:546`: 877/878/879, the three golf-ball returns)
+        // (`ProjectileID.cs:427`: 877/878/879, the three golf-ball returns)
         // and a mount is active → `Mount.TryDismount(this)`. The port's
         // `try_dismount` needs `&World`, so the request queues for the
         // `world_sim` drain (the `pending_switch_trip` convention).
@@ -10590,23 +10616,23 @@ impl Player {
                 self.pending_dismount = true;
             }
         }
-        // `Player.cs:38401`: `(whoAmI == Main.myPlayer && ImmunityCooldownID.
+        // `Player.cs:38769`: `(whoAmI == Main.myPlayer && ImmunityCooldownID.
         // Sets.Retaliate[cooldownCounter]) & flag` — `flag` is the PRE-hit
-        // per-counter state (`:38208`, captured above). The Retaliate set is
+        // per-counter state (`:38560`, captured above). The Retaliate set is
         // {General, BossNoCheese, PaladinsShield} (`ImmunityCooldownID.cs:
-        // 49`); M4-HAZARD-1 reads the membership from the counter itself
+        // 29`); M4-HAZARD-1 reads the membership from the counter itself
         // (`id_tables::immunity_retaliate`) — the lava (`Lava`), tile-contact
         // (`TileContactDamage`) and bug-net (`WrongBugNet`) lanes are NOT
         // members (vanilla lava/spike hits never retaliate). A
         // cooldown-active PaladinsShield hit reaches here with flag false
-        // (the `:38210` skip exemption) and queues nothing. The block needs
+        // (the `:38562` skip exemption) and queues nothing. The block needs
         // the NPC list + projectile pool + the hit lane's RNG:
         // `hurt_modifiers::drain_retaliate` rolls it at the `world_sim` seams
         // with the final post-floor damage (the C# `num2` after
-        // `:38378-38381`).
+        // `:38733-38736`).
         if crate::id_tables::immunity_retaliate(cooldown_counter) && flag {
             // The hit-moment snapshot: the C# block runs BEFORE `Hurt`'s own
-            // knockback (`:38519-38524`), so the dart's `velocity * 0.3`, the
+            // knockback (`:38898-38903`), so the dart's `velocity * 0.3`, the
             // stars' aim and the bees' spawn read the pre-knockback state.
             self.pending_retaliate = Some(crate::hurt_modifiers::RetaliateRequest {
                 damage: amount,
@@ -10619,7 +10645,7 @@ impl Player {
         }
         // F2-4 — `Player.cs:38897`: a landed hit ALWAYS stops the vanity
         // actions (`StopVanityActions`: petting, then SitUp, then
-        // StopSleeping) before the knockback (`:38519`) and the hurt cue.
+        // StopSleeping) before the knockback (`:38898`) and the hurt cue.
         // A dodged/swallowed hit returns before this point, so the dodge
         // lanes leave the pose intact (the C# is the same).
         self.stop_vanity_actions();
@@ -10627,26 +10653,22 @@ impl Player {
         // voice system picks the family (`voiceVariant` 1 = the legacy
         // "Player Hit" id 1, 2 = the female id 20, 3 = the default trackable)
         // — the port has no voice setting, so the default variant 1 stands
-        // (`Player.cs:56045`).
+        // (`Player.cs:56772`).
         self.pending_hurt_sound = Some("Player_Hit_0");
-        // The knockback gate (`Player.cs:38519`): `!noKnockback &&
+        // The knockback gate (`Player.cs:38898`): `!noKnockback &&
         // hitDirection != 0 && (!mount.Active || !mount.Cart)` — a mounted
         // CART rider takes no pop (the cart keeps the rails); every other
-        // mount does. The C# dismount-on-hit (`:38396-38400`) runs BEFORE
+        // mount does. The C# dismount-on-hit (`:38764-38768`) runs BEFORE
         // this gate, so a golf-ball return pops the rider off the cart and
         // the knockback lands the same hit; the port's deferred drain
         // (ANALYSIS, wave B) dismounts at the pass tail, so the cart rider's
         // pop is suppressed on the hit tick instead (recorded deviation).
-        if knock_back
+        if hit_dir != 0
             && !self.no_knockback
             && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()))
         {
-            let dir = if self.x + self.width * 0.5 >= from_x {
-                1.0
-            } else {
-                -1.0
-            };
-            // The fixed contact knockback (`Player.cs:38519-38524`):
+            let dir = hit_dir as f32;
+            // The fixed contact knockback (`Player.cs:38898-38903`):
             // `base.velocity.X = 4.5f * hitDirection`, `Y = -3.5f` and the
             // fall origin reset to the current row (`this.fallStart =
             // (int)(base.position.Y / 16f)`) so the pop never books a fall.
@@ -10655,21 +10677,15 @@ impl Player {
             self.fall_start = (self.y / TILE_PX) as i32;
             self.on_ground = false;
         }
-        // W4-f50 — the hit-dust loop (`Player.cs:38527-38553`): on a surviving
+        // W4-f50 — the hit-dust loop (`Player.cs:38906-38932`): on a surviving
         // hit (`statLife > 0`), `num2 / statLifeMax2 * 100` particles burst
         // from the player's box, keyed to the armor set (stoned 1 / frost 135
         // / bone 26 / default 5). The dust pool lives on the App, so the tick
         // queues `(hitDirection, num2)` and the world-sim drain spawns them
         // (the `pending_sticky_dust` convention). The hit direction is the
-        // knockback dir (0 when the pop was suppressed — the C# `hitDirection`
-        // argument, which the fall/petrify lanes pass 0).
+        // C# `hitDirection` argument (±1, or 0 for the hitDirection-0 lanes).
         if self.hp > 0 {
-            let hit_dir = if knock_back {
-                if self.x + self.width * 0.5 >= from_x { 1 } else { -1 }
-            } else {
-                0
-            };
-            // F2-5 — the queue carries the C# `double num2` (`:38529`), not
+            // F2-5 — the queue carries the C# `double num2` (`:38908`), not
             // the `(int)num2` that pays the hp; the drain divides by the
             // EFFECTIVE `statLifeMax2`.
             self.pending_hurt_dust = Some((hit_dir, num2));
@@ -10677,18 +10693,18 @@ impl Player {
         true
     }
 
-    /// The fall-damage landing hit (`Player.cs:25361-25370`): the normal branch
+    /// The fall-damage landing hit (`Player.cs:25541-25557`): the normal branch
     /// forces `immune = false` BEFORE the Hurt — the hit lands through any
     /// iframes — and hitDirection 0 means no knockback and no fallStart reset.
     fn hurt_fall(&mut self, amount: i32, rng: &mut dyn tr_core::loot::DropRng) -> bool {
-        // `Player.cs:25361`: `this.immune = false;` BEFORE the Hurt — a
+        // `Player.cs:25543`: `this.immune = false;` BEFORE the Hurt — a
         // landing ignores the i-frames the contact/lava lanes armed.
         self.immune = false;
         self.hurt_cd = 0.0;
         let cx = self.x + self.width * 0.5;
         // The landing hit keeps `Hurt`'s default `dodgeable = true` — a
         // black-belt dodge eats fall damage in the vanilla (research S1-C-1
-        // §1.4). General counter (`Player.cs:25370`'s default).
+        // §1.4). General counter (`Player.cs:25551`'s default).
         self.hurt_inner(
             amount,
             cx,
@@ -10701,28 +10717,28 @@ impl Player {
         )
     }
 
-    /// `Player.tileRangeX` (`Player.cs:2496`, `DefaultTileRangeX = 5` at
-    /// `:57113`) after `Player.ResetEffects`' journey block
-    /// (`:18815-18828`): the base 5, or `5 * 2 + 8 = 18` while the
+    /// `Player.tileRangeX` (`Player.cs:2480`, `DefaultTileRangeX = 5` at
+    /// `:2476`) after `Player.ResetEffects`' journey block
+    /// (`:18916-18928`): the base 5, or `5 * 2 + 8 = 18` while the
     /// `FarPlacementRangePower` is enabled. The C# gates the doubling on
     /// `Main.IsJourneyMode`; the port has no journey-difficulty flag, so the
     /// power's own toggle is the gate.
     ///
     /// S1-P-i43: the per-tick static writes AFTER the journey block ride in
     /// too — `UpdateEquips`' `equippedAnyTileRangeAcc` +3/+2
-    /// (`Player.cs:13040-13044`, set by the Extendo Grip 2215 `:15267-15270`,
-    /// the Architect's Gizmo Pack 3061 `:15279-15285` and the Ancient
-    /// Manipulator-family 5126 `:15286-15294`) and `ApplyEquipFunctional`'s
-    /// held Toolbox 1923 +1/+1 (`:14954-14958`; the grant reads the EQUIPPED
+    /// (`Player.cs:13126-13130`, set by the Extendo Grip 2215 `:15368-15371`,
+    /// the Architect's Gizmo Pack 3061 `:15380-15386` and the Ancient
+    /// Manipulator-family 5126 `:15387-15395`) and `ApplyEquipFunctional`'s
+    /// held Toolbox 1923 +1/+1 (`:15054-15058`; the grant reads the EQUIPPED
     /// accessory slot, not the held item). The chest range close reads
     /// this through `craft::tile_reach`'s `TileReachLimit = 20` clamp
-    /// (`TileReachCheckSettings.cs:24-33`), the same seam the crafting scan
+    /// (`TileReachCheckSettings.cs:28-51`), the same seam the crafting scan
     /// uses (`craft.rs:547-578`).
     pub fn tile_range_x(&self) -> f32 {
         let base = if self.far_placement_range { 18.0 } else { 5.0 };
-        // `Player.cs:13040-13044` — the Extendo Grip (2215) / Architect's
+        // `Player.cs:13126-13130` — the Extendo Grip (2215) / Architect's
         // Gizmo Pack (3061) / Ancient Manipulator family (5126) add +3/+2;
-        // the equipped Toolbox (1923) adds +1/+1 (`:14954-14958`) (F3-7).
+        // the equipped Toolbox (1923) adds +1/+1 (`:15054-15058`) (F3-7).
         let mut r = base;
         if self.equipped[..10]
             .iter()
@@ -10736,8 +10752,8 @@ impl Player {
         r
     }
 
-    /// `Player.tileRangeY` (`DefaultTileRangeY = 3`, `Player.cs:57114`) with
-    /// the same journey doubling (`:18823-18825`): `3` or `14`.
+    /// `Player.tileRangeY` (`DefaultTileRangeY = 3`, `Player.cs:2478`) with
+    /// the same journey doubling (`:18923-18926`): `3` or `14`.
     pub fn tile_range_y(&self) -> f32 {
         let base = if self.far_placement_range { 14.0 } else { 3.0 };
         let mut r = base;
@@ -10753,15 +10769,15 @@ impl Player {
         r
     }
 
-    /// `Player.pickSpeed` (`Player.cs:2466`, reset to 1f at `:18690`): the
+    /// `Player.pickSpeed` (`Player.cs:2450`, reset to 1f at `:18791`): the
     /// base 1f minus the positive bonus the buff/equipment grants write
-    /// (WellFed `:11945`, Mining 104 `:10136`, the Ancient Chisel
-    /// `:13032-13035`, the sky-stone bundle `:13000`), clamped at the
+    /// (WellFed `:12022-12053`, Mining 104 `:10209-10212`, the Ancient Chisel
+    /// `:13118-13121`, the sky-stone bundle `:13075-13089`), clamped at the
     /// `Player.Update` floor `if (pickSpeed < 0.3) pickSpeed = 0.3f`
-    /// (`Player.cs:25972-25975`). A LOWER pickSpeed mines faster — it
+    /// (`Player.cs:26156-26159`). A LOWER pickSpeed mines faster — it
     /// multiplies `useTime` into the mining `itemTime`
-    /// (`Player.cs:45779`). The Hungry/Starving debuffs ADD to pickSpeed
-    /// (`:11992`/`:12007`); the port's signed `pick_speed_bonus` keeps that
+    /// (`Player.cs:46254`). The Hungry/Starving debuffs ADD to pickSpeed
+    /// (`:12067`/`:12082`); the port's signed `pick_speed_bonus` keeps that
     /// direction (a negative bonus slows the dig).
     pub fn pick_speed(&self) -> f32 {
         (1.0 - self.pick_speed_bonus).max(0.3)
@@ -10770,13 +10786,13 @@ impl Player {
 
     /// The full per-tick `Player.tileRangeX/Y` pair after the journey block,
     /// the `equippedAnyTileRangeAcc` accessory grant and the equipped Toolbox
-    /// (`Player.cs:18815-18828` → `:13040-13044` → `:14954-14958`), clamped
+    /// (`Player.cs:18916-18928` → `:13126-13130` → `:15054-15058`), clamped
     /// by `TileReachCheckSettings.Simple`'s `TileReachLimit = 20`
-    /// (`TileReachCheckSettings.cs:24-33`, `:81-85`) — the exact reach
-    /// `IsInTileInteractionRange` reads (`Player.cs:32025-32029`). The
+    /// (`TileReachCheckSettings.cs:28-51`, `:81-85`) — the exact reach
+    /// `IsInTileInteractionRange` reads (`Player.cs:32320-32324`). The
     /// accessory scan is the C#'s `UpdateEquips` loop 3..10 over the
-    /// equipped kinds (`:12946-12952`); the Toolbox 1923's +1/+1 fires from
-    /// the SAME loop (`ApplyEquipFunctional`, `:14954` — an equipped
+    /// equipped kinds (`:13029-13035`); the Toolbox 1923's +1/+1 fires from
+    /// the SAME loop (`ApplyEquipFunctional`, `:15054` — an equipped
     /// accessory, not the held item). Delegates to `craft::tile_reach` —
     /// one formula, no second copy (S1-P-i43).
     pub fn tile_interaction_reach(&self) -> (i32, i32) {
@@ -10798,25 +10814,25 @@ impl Player {
 
     /// `Entity.Bottom` (`Entity.cs:122-132`):
     /// `(position.X + width/2, position.Y + height)` — the golf shot's
-    /// legality-box anchor (`GolfHelper.ValidateShot`, `GolfHelper.cs:408`).
+    /// legality-box anchor (`GolfHelper.ValidateShot`, `GolfHelper.cs:423-449`).
     pub fn bottom(&self) -> (f32, f32) {
         (self.x + self.width * 0.5, self.y + self.height)
     }
 
     /// `Player.meleeSpeed` AS READ by the game logic — the INVERTED,
     /// held-item-scaled use-time multiplier, not the raw speed sum.
-    /// `UpdateEquips`' tail (`Player.cs:25912`) scales the accumulated speed
+    /// `UpdateEquips`' tail (`Player.cs:26094-26106`) scales the accumulated speed
     /// by `ItemID.Sets.BonusMeleeSpeedMultiplier[selectedItem.type]`
-    /// (`ItemID.cs:1350`: default 1f, Bladed Glove 1827 → 0.5f, Fetid
+    /// (`ItemID.cs:1166`: default 1f, Bladed Glove 1827 → 0.5f, Fetid
     /// Baghnakhs 3013 → 0.25f, Psycho Knife 3106 → 0.33f, Terra Blade 757 →
-    /// 0.75f), then `CapAttackSpeeds` (`:29021-29026`) runs
-    /// `TurnAttackSpeedToUseTimeMultiplier` (`:29028-29039`): cap at 3f,
+    /// 0.75f), then `CapAttackSpeeds` (`:29264-29269`) runs
+    /// `TurnAttackSpeedToUseTimeMultiplier` (`:29271-29282`): cap at 3f,
     /// then `1f / speed` (a 0 speed stays 0). Every consumer reads THIS
-    /// value: `ApplyItemAnimation`'s melee branch (`:4472`), the melee
-    /// shoot's `speed /= meleeSpeed` (`:47063`) and the flail family's
-    /// `1f / player.meleeSpeed` scales (`Projectile.cs:43727`,
-    /// `:43824-43831`). The raw 1f + grants sum lives in
-    /// [`Self::melee_speed_bonus`] (`Player.cs:2458`, reset `:18335`).
+    /// value: `ApplyItemAnimation`'s melee branch (`:4460`), the melee
+    /// shoot's `speed /= meleeSpeed` (`:47557`) and the flail family's
+    /// `1f / player.meleeSpeed` scales (`Projectile.cs:44502`,
+    /// `:44599-44607`). The raw 1f + grants sum lives in
+    /// [`Self::melee_speed_bonus`] (`Player.cs:2442`, reset `:18436`).
     pub fn melee_speed(&self, held_kind: u16) -> f32 {
         let bonus_mult = match held_kind {
             1827 => 0.5,
@@ -10836,15 +10852,15 @@ impl Player {
         speed
     }
 
-    /// `CapAttackSpeeds`' summoner half (`Player.cs:29025`):
+    /// `CapAttackSpeeds`' summoner half (`Player.cs:29268`):
     /// `summonerWeaponSpeedBonus = TurnAttackSpeedToUseTimeMultiplier(
     /// meleeSpeed + summonerWeaponSpeedBonus)`. The `meleeSpeed` it reads is
     /// the ALREADY held-item-scaled raw speed — `UpdateEquips`' tail rewrites
     /// `meleeSpeed = 1f + (meleeSpeed - 1f) * BonusMeleeSpeedMultiplier[type]`
-    /// at `:25912` BEFORE `CapAttackSpeeds` runs (`:25976`), so the summoner
+    /// at `:26094-26106` BEFORE `CapAttackSpeeds` runs (`:26160`), so the summoner
     /// fold carries that scale too (it just hasn't been inverted yet). Capped
     /// and inverted, then `ApplyItemAnimation`'s scaling-whip branch multiplies
-    /// by `whipUseTimeMultiplier` (`:4476`).
+    /// by `whipUseTimeMultiplier` (`:4464`).
     pub fn summoner_weapon_speed_multiplier(&self, held_kind: u16) -> f32 {
         let bonus_mult = match held_kind {
             1827 => 0.5,
@@ -10864,9 +10880,9 @@ impl Player {
         speed * self.whip_use_time_multiplier
     }
 
-    /// `Player.UsingBiomeTorches` (`Player.cs:3950-3959`): the Torch God's
+    /// `Player.UsingBiomeTorches` (`Player.cs:3937-3951`): the Torch God's
     /// favour unlock AND the builder toggle `builderAccStatus[11] == 0`
-    /// (the toggle's UI cycle, `Main.cs:47549-47555`). The hold-style
+    /// (the toggle's UI cycle, `Main.cs:43715-43718`). The hold-style
     /// consumers (`BiomeTorchHoldStyle`/`BiomeCampfireHoldStyle`) and the
     /// placement conversions read it; the port's `player_lights` /
     /// `biome_torch_place_style` callers fold the toggle to 0/on (their
@@ -10875,29 +10891,29 @@ impl Player {
         self.unlocked_biome_torches && self.builder_acc_status[11] == 0
     }
 
-    /// `Player.tileSpeed` as `ApplyItemAnimation` reads it (`:4486`):
+    /// `Player.tileSpeed` as `ApplyItemAnimation` reads it (`:4475`):
     /// `UpdateEquips`' tail caps the accumulated speed at 3f and inverts
-    /// (`Player.cs:25913-25917`).
+    /// (`Player.cs:26097-26101`).
     pub fn tile_speed_multiplier(&self) -> f32 {
         1.0 / (1.0 + self.tile_speed_bonus).min(3.0)
     }
 
-    /// `Player.wallSpeed` as `ApplyItemAnimation` reads it (`:4490`):
-    /// the same cap-and-invert (`Player.cs:25918-25922`).
+    /// `Player.wallSpeed` as `ApplyItemAnimation` reads it (`:4479`):
+    /// the same cap-and-invert (`Player.cs:26102-26106`).
     pub fn wall_speed_multiplier(&self) -> f32 {
         1.0 / (1.0 + self.wall_speed_bonus).min(3.0)
     }
 
-    /// `Player.TileReplacementEnabled` (`Player.cs:3373`): the
+    /// `Player.TileReplacementEnabled` (`Player.cs:3360`): the
     /// block-replacement toggle is `builderAccStatus[10] == 0` (0 = on).
-    /// The `DrawBlockReplacementIcon` click flips it (`Main.cs:42545`,
-    /// sound 22 at `:42544`). W4-g21 batch 5, host 72.
+    /// The `DrawBlockReplacementIcon` click flips it (`Main.cs:43678`,
+    /// sound 22 at `:43677`). W4-g21 batch 5, host 72.
     pub fn tile_replacement_enabled(&self) -> bool {
         self.builder_acc_status[10] == 0
     }
 
 
-    /// The `UsingBiomeTorches` setter (`Player.cs:3960-3963`): writes
+    /// The `UsingBiomeTorches` setter (`Player.cs:3947-3950`): writes
     /// `builderAccStatus[11]` only — the unlock gate is the getter's.
     pub fn set_using_biome_torches(&mut self, value: bool) {
         self.builder_acc_status[11] = if value { 0 } else { 1 };
@@ -10906,24 +10922,24 @@ impl Player {
     /// Resync keep-one: main's i12 `melee_speed(held_kind)` /
     /// `summoner_weapon_speed_multiplier(held_kind)` read-only accessors
     /// above are canonical (the landed V4 form — `CapAttackSpeeds`
-    /// `Player.cs:29021-29026` folded on demand instead of mutating the
+    /// `Player.cs:29264-29269` folded on demand instead of mutating the
     /// accumulator). The gate's mutating `cap_attack_speeds` +
     /// `turn_attack_speed_to_use_time_multiplier` copies were dropped;
     /// `weapon_knockback` keeps ONE def — the i25 `&ItemDef` form below
-    /// (the census-corrected minionKB-first order, `Player.cs:53346-53369`).
+    /// (the census-corrected minionKB-first order, `Player.cs:54010-54033`).
 
     /// The whip swing's animation multiplier (`Player.ApplyItemAnimation`
-    /// `:4474-4476`): `summonerWeaponSpeedBonus * whipUseTimeMultiplier` —
+    /// `:4462-4465`): `summonerWeaponSpeedBonus * whipUseTimeMultiplier` —
     /// the i12 read-only fold over the live held item (the gate's i24
     /// swing-tail seam, re-armed onto the canonical accessor at the resync).
     pub fn whip_animation_multiplier(&self) -> f32 {
         self.summoner_weapon_speed_multiplier(self.held_item_kind)
     }
 
-    /// `Player.Update_SnakeBand` (`Player.cs:28412-28418`): the whip-repeat
+    /// `Player.Update_SnakeBand` (`Player.cs:28627-28633`): the whip-repeat
     /// reset cooldown counts down one per tick; at 0 the swing counter
     /// returns to −1 (the next whip throw is swing #0). Called from the
-    /// world-sim player pass at the `:24567` position.
+    /// world-sim player pass at the `:24745` position.
     pub fn update_snake_band(&mut self) {
         if self.repeat_whips_reset_cooldown > 0 {
             self.repeat_whips_reset_cooldown -= 1;
@@ -10933,7 +10949,7 @@ impl Player {
         }
     }
 
-    /// The mount HeightOffset family (`Player.cs:3237-3335`, W4-d8 retire
+    /// The mount HeightOffset family (`Player.cs:3224-3358`, W4-d8 retire
     /// (1)): `HeightOffsetVisual` = `Mount.PlayerOffset`,
     /// `HeightOffsetHitboxCenter` = `Mount.PlayerOffsetHitbox`
     /// (`-PlayerOffset + heightBoost`), `HeightOffsetBoost` =
@@ -10941,16 +10957,16 @@ impl Player {
     /// `MountXOffset` = `Mount.PlayerXOFfset` — each 0 while unmounted. The
     /// `portableStoolInfo.IsInUse` arms fold to 0 (the stool is unported —
     /// the f3 PLAYER-MOVE-FAMILY 65-seam deferral). `BaseHeight`
-    /// (`:3335`) = `height - HeightOffsetBoost`.
-    #[allow(dead_code)] // the mount draw layer's read seam (DataStructures/PlayerDrawSet.cs:428)
+    /// (`:3322`) = `height - HeightOffsetBoost`.
+    #[allow(dead_code)] // the mount draw layer's read seam (DataStructures/PlayerDrawSet.cs:429)
     pub fn height_offset_visual(&self) -> f32 {
-        self.mount.player_offset() as f32 // :3241-3244
+        self.mount.player_offset() as f32 // :3224-3238
     }
 
     /// is `accSnappingStoneCooldown == 0` — the ready lights
-    /// (`:24571-24585`) gate on it. (The setter's `!value ? 60 : 0` arm has
+    /// (`:24749-24763`) gate on it. (The setter's `!value ? 60 : 0` arm has
     /// no port caller — the strike machine arms the cooldown to 360 directly,
-    /// `snapping_stone.rs`, `Projectile.cs:14316`.)
+    /// `snapping_stone.rs`, `Projectile.cs:14311-14312`.)
     pub fn acc_snapping_stone_light_up(&self) -> bool {
         self.acc_snapping_stone_cooldown == 0
     }
@@ -10996,7 +11012,7 @@ impl Player {
         self.acc_timer_crit
     }
 
-    /// `Player.TryConsumingTimerCrit` (`Player.cs:28567-28586`): when the
+    /// `Player.TryConsumingTimerCrit` (`Player.cs:28567-28598`): when the
     /// accessory is worn and the charge is full (or spent/recovering), the
     /// hit is forced to crit and the charge restarts at -15. Returns whether
     /// the crit was forced. The Night's Edge particle burst + the twenty
@@ -11013,13 +11029,13 @@ impl Player {
             false
         }
     }
-    /// `Player.Update_SnappingStone` (`Player.cs:28385-28410`): the shared
+    /// `Player.Update_SnappingStone` (`Player.cs:28600-28625`): the shared
     /// strike cooldown counts down one per tick; at 0 the recharge cue fires
     /// (the first worn trio member wins — `accSnappingStone` → Item30,
     /// `accPyroclast` → Item20, `accArmletOfRuin` → Item28, each with its
     /// `ParticleOrchestrator` recharge burst). Called from the world-sim
-    /// player pass at the `:24564` position (before `Update_HarpyCharm`
-    /// `:24565` / `Update_AmmoCycler` `:24566`).
+    /// player pass at the `:24742` position (before `Update_HarpyCharm`
+    /// `:24743` / `Update_AmmoCycler` `:24744`).
     ///
     /// W4-e7 lane 23: the countdown lands verbatim. The strike machine
     /// (`snapping_stone.rs::try_making_snapping_stone_strike`) now arms the
@@ -11028,17 +11044,17 @@ impl Player {
     /// site (`world_sim/player.rs`, `snapping_stone::snapping_stone_recharge`
     /// replays the burst's draws + returns the cue). The C# plays at
     /// `MountedCenter` with the style façade's pitch/volume arguments
-    /// (`:28396` Item30 `-0.9f, 0.08f`; `:28401` Item20 default; `:28406`
+    /// (`:28611` Item30 `-0.9f, 0.08f`; `:28616` Item20 default; `:28621`
     /// Item28 `-0.9f, 0.08f`). This method keeps the countdown alone — the
     /// zero-crossing cue is the caller's (it needs the audio + RNG borrows).
     pub fn update_snapping_stone(&mut self) {
-        // `:28387-28390`: the cooldown only ticks while it is cooling.
+        // `:28602-28605`: the cooldown only ticks while it is cooling.
         if self.acc_snapping_stone_cooldown <= 0 {
             return;
         }
         self.acc_snapping_stone_cooldown -= 1;
         if self.acc_snapping_stone_cooldown == 0 {
-            // `:28394-28408`: the recharge cue + particle burst (the first
+            // `:28607-28624`: the recharge cue + particle burst (the first
             // worn member wins). The world-sim caller fires it at this
             // zero-crossing (`snapping_stone::snapping_stone_recharge`); this
             // method keeps the countdown alone (the audio/RNG borrows live
@@ -11046,11 +11062,11 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateAdvancedShadows` (`Player.cs:4328-4340`): the count
+    /// `Player.UpdateAdvancedShadows` (`Player.cs:4316-4328`): the count
     /// caps at 60, the write head pre-increments and wraps at 60, then the
     /// slot takes the player's position (`EntityShadowInfo.CopyPlayer`
     /// `:21-29` — the port keeps only `Position`). Runs at `Player.Update`'s
-    /// tail (`:28303`), after the movement.
+    /// tail (`:28516`), after the movement.
     pub fn update_advanced_shadows(&mut self) {
         self.available_advanced_shadows_count += 1;
         if self.available_advanced_shadows_count > 60 {
@@ -11063,7 +11079,7 @@ impl Player {
         self.advanced_shadows[self.last_added_advanced_shadow as usize] = [self.x, self.y];
     }
 
-    /// `Player.GetAdvancedShadow` (`Player.cs:4318-4326`): index 0 is the
+    /// `Player.GetAdvancedShadow` (`Player.cs:4306-4314`): index 0 is the
     /// freshest slot; the index clamps at the available count (the C#'s `>`
     /// test, kept verbatim) and walks back through the ring
     /// (`ModulusPositive(60)`).
@@ -11073,8 +11089,8 @@ impl Player {
         self.advanced_shadows[num as usize]
     }
 
-    /// `Player.ResetAdvancedShadows` (`Player.cs:4342-4345`): the teleport
-    /// (`:37483`) and spawn (`:37642`) clears — only the count, the ring
+    /// `Player.ResetAdvancedShadows` (`Player.cs:4330-4333`): the teleport
+    /// (`:37830`) and spawn (`:37990`) clears — only the count, the ring
     /// keeps its stale slots (the C# does not zero them).
     pub fn reset_advanced_shadows(&mut self) {
         self.available_advanced_shadows_count = 0;
@@ -11096,11 +11112,11 @@ impl Player {
     // (called by `sun_scorch::update_sun_scorch` at the `world_sim` seam); the
     // dead-player arm keeps its own inline tick (`Self::tick_sun_scorch`).
 
-    /// `Player.CanDefendWithPaladinsShield` (`Player.cs:38188-38195`):
+    /// `Player.CanDefendWithPaladinsShield` (`Player.cs:38540-38546`):
     /// active, alive, shield-bearing, on a non-zero team matching the
     /// other player's, and above 25% of the effective life cap
     /// (`statLife > statLifeMax2 * 0.25f`, strict >). `stat_life_max2` is
-    /// the Lifeforce-raised cap (`:13335`). `active` is true for the live
+    /// the Lifeforce-raised cap (`:10275`). `active` is true for the live
     /// player.
     pub fn can_defend_with_paladins_shield(&self, other_player_team: i32) -> bool {
         if !self.dead
@@ -11121,24 +11137,24 @@ impl Player {
 
     pub fn height_offset_boost(&self) -> i32 {
         if self.mount.is_active() {
-            self.mount.data().map_or(0, |d| d.height_boost) // :3285-3288, :447
+            self.mount.data().map_or(0, |d| d.height_boost) // :3274, :451
         } else {
             0
         }
     }
 
-    /// `Player.HeightMapOffset` (`:3297-3311`) — the head-draw lift
+    /// `Player.HeightMapOffset` (`:3284-3298`) — the head-draw lift
     /// (`PlayerDrawHeadSet.cs:155`, the head layer's consumer).
     #[allow(dead_code)] // the mount draw layer's read seam (PlayerDrawHeadSet.cs:155)
     pub fn height_map_offset(&self) -> i32 {
         if self.mount.is_active() {
-            self.mount.data().map_or(0, |d| d.player_head_offset) // :435-445
+            self.mount.data().map_or(0, |d| d.player_head_offset) // :439-449
         } else {
             0
         }
     }
 
-    /// `Player.MountXOffset` (`:3269-3279`) — every 1.4.5.8 row's
+    /// `Player.MountXOffset` (`:3256-3266`) — every 1.4.5.8 row's
     /// `playerXOffset` is 0 (no `Mount.cs` assignment); the accessor keeps
     /// the citation for the draw-set consumer (`DataStructures/PlayerDrawSet.cs:342`).
     #[allow(dead_code)] // the mount draw layer's read seam (DataStructures/PlayerDrawSet.cs:342)
@@ -11147,7 +11163,7 @@ impl Player {
     }
 
     pub fn base_height(&self) -> f32 {
-        self.height - self.height_offset_boost() as f32 // :3335
+        self.height - self.height_offset_boost() as f32 // :3322
     }
 
     /// `Player.MountedCenter` (`Player.cs:3324-3334`):
@@ -11155,7 +11171,7 @@ impl Player {
     /// W4-d8 retire (1): the offsets are LIVE (the M2-MOUNT-1 growth already
     /// writes `height = 42 + heightBoost`), so the mounted centre rides the
     /// saddle anchor, not the grown box's centre. Unmounted it equals
-    /// `center()`. The setter (`:3343-3346`) has no C# caller in 1.4.5.8 —
+    /// `center()`. The setter (`:3330-3333`) has no C# caller in 1.4.5.8 —
     /// not ported.
     pub fn mounted_center(&self) -> (f32, f32) {
         (
@@ -11164,21 +11180,21 @@ impl Player {
         )
     }
 
-    /// `Player.MountedTop` (`Player.cs:3349-3371`):
+    /// `Player.MountedTop` (`Player.cs:3336-3358`):
     /// `(position.X + width/2, position.Y + HeightOffsetHitboxCenter)`, or
     /// `Bottom.Y - HeightOffsetHitboxCenter` under reversed gravity. The port
     /// keeps `gravDir = 1` (no gravity potion), so only the positive branch
-    /// lands. The setter (`:3361-3370`) has no C# caller — not ported.
+    /// lands. The setter (`:3348-3357`) has no C# caller — not ported.
     pub fn mounted_top(&self) -> (f32, f32) {
         (self.x + self.width * 0.5, self.y + self.height_offset_hitbox_center())
     }
 
-    /// `Player.GetBannerBuffEffect(NPC, out effect)` (`Player.cs:20478-20492`)
+    /// `Player.GetBannerBuffEffect(NPC, out effect)` (`Player.cs:20623-20626`)
     /// for the port's single player: the banner strength pair
     /// `(DamageDealt, DamageReceived)` when the NPC's banner stands in the
     /// scene window, `None` otherwise. Reads the per-tick
     /// `npc_banner_buff` snapshot (`Player.SceneMetrics.NPCBannerBuff`,
-    /// `:44197-44199`); the C# returns the raw per-banner
+    /// `SceneMetrics.cs:134`); the C# returns the raw per-banner
     /// `ItemID.Sets.BannerStrength` effect (`:20628-20637`) which each
     /// consumer samples with `Main.Difficulty` (`:20584-20587`,
     /// `:31682-31685`, `:44745-44748`, `Projectile.cs:14834-14837`), so the
@@ -11198,17 +11214,17 @@ impl Player {
             .map(|_| tr_core::bestiary::banner_effect(banner, self.buffs.expert_mode))
     }
 
-    /// S1-P-i35 — `Player.GetFishingConditions` (`Player.cs:42176-42206`)
+    /// S1-P-i35 — `Player.GetFishingConditions` (`Player.cs:42579-42609`)
     /// over the App's inventory layout: the grid 0-49, the coins 50-53 and
     /// the ammo 54-57 (the C# `inventory[58]`). Returns
     /// `(pole_power, pole_type, bait_power, bait_type, final_level)`.
     ///
-    /// `Fishing_GetBestFishingPole` (`:42282-42298`): the held item first,
+    /// `Fishing_GetBestFishingPole` (`:42685-42701`): the held item first,
     /// then the strongest pole across 0..58. `Fishing_GetBait`
-    /// (`:42254-42280`): the ammo slots 54-58 first, then the grid 0-50.
+    /// (`:42657-42683`): the ammo slots 54-58 first, then the grid 0-50.
     /// The final level rides `tr_core::fishing::final_fishing_level` — the
-    /// Tipsy buff 25 (`:42190`), the water-float (`canFloatInWater && wet`,
-    /// `:42194`), the sitting bonus (`:42198`) and the power multiplier.
+    /// Tipsy buff 25 (`:42593`), the water-float (`canFloatInWater && wet`,
+    /// `:42597`), the sitting bonus (`:42601`) and the power multiplier.
     pub fn fishing_conditions(
         &self,
         inventory: &[crate::item::ItemSlot],
@@ -11220,12 +11236,12 @@ impl Player {
         cloud_bg_alpha: f32,
     ) -> (i32, u16, i32, u16, i32) {
         let stat = |kind: u16| crate::registry::get(kind);
-        // The held pole (`:42284-42289`).
+        // The held pole (`:42687-42692`).
         let held = inventory[selected];
         let mut pole_power = stat(held.kind).map_or(0, |d| d.fishing_pole);
         let mut pole_type = held.kind;
         if pole_power == 0 {
-            // `:42290-42297`: the 0..58 scan (grid + coins + ammo).
+            // `:42693-42700`: the 0..58 scan (grid + coins + ammo).
             for sl in inventory.iter().chain(coins.iter()).chain(ammo.iter()) {
                 let p = stat(sl.kind).map_or(0, |d| d.fishing_pole);
                 if p > pole_power {
@@ -11234,7 +11250,7 @@ impl Player {
                 }
             }
         }
-        // The bait (`:42258-42279`): ammo first, then the grid.
+        // The bait (`:42661-42682`): ammo first, then the grid.
         let mut bait_power = 0i32;
         let mut bait_type = 0u16;
         for sl in ammo.iter() {
@@ -11264,11 +11280,11 @@ impl Player {
             bait_type,
             bait_power,
             self.fishing_skill,
-            // `:42190` — `FindBuffIndex(25) != -1` (Tipsy).
+            // `:42593` — `FindBuffIndex(25) != -1` (Tipsy).
             self.buffs.find_buff_index(25).is_some(),
-            // `:42194` — `canFloatInWater && wet`: the merman buff 265
-            // (`:9895-9898`) or the Water Strider mount item 4404
-            // (`:13265-13267`); the field is granted in the buff loop.
+            // `:42597` — `canFloatInWater && wet`: the merman buff 265
+            // (`:9970-9974`) or the Water Strider mount item 4404
+            // (`:13351-13354`); the field is granted in the buff loop.
             self.can_float_in_water && self.wet,
             self.sitting,
             raining,
@@ -11281,10 +11297,10 @@ impl Player {
         (pole_power, pole_type, bait_power, bait_type, level)
     }
 
-    /// `Player.ApplyHeadOffsetFromMount` (`Player.cs:51544-51645`): the
+    /// `Player.ApplyHeadOffsetFromMount` (`Player.cs:52268-52369`): the
     /// per-mount head offsets — the whole table is the four types 54/55/56/61
     /// (the other mounts fall through to the zero vector), each with its
-    /// frame ladder. `Directions` is `(direction, gravDir)` (`Player.cs:3849`);
+    /// frame ladder. `Directions` is `(direction, gravDir)` (`Player.cs:3836`);
     /// the port keeps `gravDir = 1`, so the Y halves are plain adds.
     pub fn apply_head_offset_from_mount(&self, pos: Vec2) -> Vec2 {
         if !self.mount.is_active() {
@@ -11295,9 +11311,9 @@ impl Player {
         // `v * Directions` — the X half mirrors with the facing.
         let dirs = |v: Vec2| Vec2::new(v.x * d, v.y);
         let vector = match self.mount.kind() {
-            // `:51552-51555`
+            // `:52276-52279`
             61 => dirs(Vec2::new(-2.0, 20.0)),
-            // `:51556-51572`
+            // `:52280-52296`
             56 => {
                 let mut v = dirs(Vec2::new(6.0, 18.0));
                 if matches!(frame, 1 | 2 | 6 | 7 | 8 | 9) {
@@ -11305,7 +11321,7 @@ impl Player {
                 }
                 v
             }
-            // `:51573-51608`
+            // `:52297-52332`
             55 => {
                 let mut v = dirs(Vec2::new(0.0, 18.0));
                 v += match frame {
@@ -11319,7 +11335,7 @@ impl Player {
                 };
                 v
             }
-            // `:51609-51643`
+            // `:52333-52367`
             54 => {
                 let mut v = dirs(Vec2::new(23.0, -8.0));
                 v += match frame {
@@ -11373,15 +11389,15 @@ impl Player {
         p
     }
 
-    /// `Player.killGuide` / `Player.killClothier` (`Player.cs:2770`/`:2772`):
+    /// `Player.killGuide` / `Player.killClothier` (`Player.cs:2754`/`:2756`):
     /// `ApplyEquipFunctional` arms them for the worn accessory slots 3..10
-    /// (`:14368`), reached through the `UpdateEquips` loop
-    /// (`:12948-12954`), which is gated by `IsItemSlotUnlockedAndUsable`;
-    /// `ResetEffects` clears them every tick (`:18365-18366`). The melee gate
-    /// (`ProcessHitAgainstNPC` `:44274`) and the projectile gate
-    /// (`Damage_PVE_Inner` `:12601`) both read this pair.
+    /// (`:15223-15230`), reached through the `UpdateEquips` loop
+    /// (`:13029-13035`), which is gated by `IsItemSlotUnlockedAndUsable`;
+    /// `ResetEffects` clears them every tick (`:18466-18467`). The melee gate
+    /// (`ProcessHitAgainstNPC` `:44714`) and the projectile gate
+    /// (`Damage_PVE_Inner` `Projectile.cs:12551-12552`) both read this pair.
     pub fn doll_flags(&self) -> (bool, bool) {
-        // `Player.cs:12948-12954` / `:14368`: only unlocked, usable slots run
+        // `Player.cs:13029-13035` / `:15223-15230`: only unlocked, usable slots run
         // `ApplyEquipFunctional`, so a locked slot can never arm these.
         let worn = |k: u16| {
             (3..10).any(|i| self.is_item_slot_unlocked_and_usable(i) && self.equipped[i] == k)
@@ -11389,12 +11405,12 @@ impl Player {
         (worn(267), worn(1307))
     }
 
-    /// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12579-12604`): the
+    /// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12656-12681`): the
     /// slot 8 needs the Demon Heart's `extraAccessory` AND expert mode, the
     /// slot 9 needs master mode. Deviations: the `Main.gameMenu` escape arms
     /// read false in the sim; the port has no master difficulty yet, so the
     /// slot 9 stays locked (docs/ANALYSIS.md "The UpdateEquip seam"). The
-    /// Demon Heart's use-grant (`:45197`) is LIVE (W4-g87 → the batch-L
+    /// Demon Heart's use-grant (`:45669`) is LIVE (W4-g87 → the batch-L
     /// keep-one survivor `powerups::use_demon_heart`, research/263 §6.5).
     pub fn is_item_slot_unlocked_and_usable(&self, slot: usize) -> bool {
         match slot {
@@ -11404,7 +11420,7 @@ impl Player {
         }
     }
 
-    /// `Player.CanDemonHeartAccessoryBeShown` (`Player.cs:4276-4283`): the
+    /// `Player.CanDemonHeartAccessoryBeShown` (`Player.cs:4264-4271`): the
     /// slot-8 row SHOWS when the slot is unlocked-and-usable, OR any of the
     /// three carriers holds an item (`armor[8]`, the vanity `armor[18]`, the
     /// dye `dye[8]`) — a pre-unlock loaded save keeps its stored row visible.
@@ -11419,7 +11435,7 @@ impl Player {
         true
     }
 
-    /// `Player.CanMasterModeAccessoryBeShown` (`Player.cs:4285-4292`): the
+    /// `Player.CanMasterModeAccessoryBeShown` (`Player.cs:4273-4280`): the
     /// slot-9 twin. No master difficulty in the port, so the unlock half is
     /// always false — the row shows only while a stored item occupies it.
     pub fn can_master_mode_accessory_be_shown(&self) -> bool {
@@ -11432,8 +11448,8 @@ impl Player {
         true
     }
 
-    /// `Player.GetAmountOfExtraAccessorySlotsToShow` (`Player.cs:4294-4306`):
-    /// `Main.cs:41145`'s `num19 = 8 + this` — the equipment column's row
+    /// `Player.GetAmountOfExtraAccessorySlotsToShow` (`Player.cs:4282-4294`):
+    /// `Main.cs:42231`'s `num19 = 8 + this` — the equipment column's row
     /// count and the Settings-button avoidance both read it.
     pub fn extra_accessory_slots_to_show(&self) -> i32 {
         i32::from(self.can_demon_heart_accessory_be_shown())
@@ -11443,31 +11459,31 @@ impl Player {
     /// (`Player.cs:37043-37090`): the boot kind -> VISUAL rocket tier table.
     /// The full switch (the `CancelAllBootRunVisualEffects` clears and the
     /// five run flags `sailDash`/`coldDash`/`desertDash`/`fairyBoots`/
-    /// `hellfireTreads`, `:37045-37088`) is [`Self::update_boot_visual_effects`],
+    /// `hellfireTreads`, `:37045-37089`) is [`Self::update_boot_visual_effects`],
     /// which calls this table. `None` = the kind sets no visual tier (the C#
     /// switch falls through).
     fn boot_visual_tier(kind: u16) -> Option<i32> {
         match kind {
-            128 => Some(1),          // `:36708-36710` Rocket Boots
-            405 | 898 | 3993 => Some(2), // `:36714-36718` Spectre/Lightning + `:36745-36749` Fairy
-            1862 => Some(3),         // `:36724-36727` Frostspark
-            5000 => Some(4),         // `:36728-36731` Terraspark
-            4874 => Some(5),         // `:36719-36723` Hellfire Treads
+            128 => Some(1),          // `:37047-37049` Rocket Boots
+            405 | 898 | 3993 => Some(2), // `:37053-37057` Spectre/Lightning + `:37084-37088` Fairy
+            1862 => Some(3),         // `:37063-37066` Frostspark
+            5000 => Some(4),         // `:37067-37070` Terraspark
+            4874 => Some(5),         // `:37058-37062` Hellfire Treads
             _ => None,
         }
     }
 
 
 
-    /// `Player.GrantArmorBenefits` (`Player.cs:13103-13956`), called from
-    /// `UpdateEquips`' armor loop (`:12919-12930`). F4-7 moved this fold out
-    /// of the `ResetEffects` block: the C# runs `UpdateEquips` (`:25633`)
-    /// AFTER `UpdateBuffs` (`:25566`), so per-piece `statDefense`/damage/
+    /// `Player.GrantArmorBenefits` (`Player.cs:13189-14134`), called from
+    /// `UpdateEquips`' armor loop (`:13002-13013`). F4-7 moved this fold out
+    /// of the `ResetEffects` block: the C# runs `UpdateEquips` (`:25814`)
+    /// AFTER `UpdateBuffs` (`:25747`), so per-piece `statDefense`/damage/
     /// moveSpeed land after the Sunflower (146) `moveSpeed *= 1.1` arm and do
     /// not inherit its multiplier. F4-14/F4-15 add the four missing grant
     /// rows (Flower/Fairy Boots, Moon Lord Legs, Djinn's Curse, Floating Tube).
     fn grant_armor_benefits(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-        // `GrantArmorBenefits` (' armor/accessory rows, `Player.cs:13121`):
+        // `GrantArmorBenefits` (' armor/accessory rows, `Player.cs:13207`):
         // every equipped wearable's `Item.defense` — the three armor slots AND
         // the seven functional accessory slots (Shackle +1, Cobalt Shield +1,
         // Ankh Shield +4, …), then the completed set's bonus
@@ -11482,7 +11498,7 @@ impl Player {
             if kind == 0 {
                 continue;
             }
-            // `UpdateEquips`' per-slot gate (`Player.cs:12919-12930`):
+            // `UpdateEquips`' per-slot gate (`Player.cs:13002-13013`):
             // unlocked/usable, the expert-only row, and
             // `UpdateEquips_CanItemGrantBenefits` (head/body/leg slots for
             // 0/1/2, `accessory` for 3..10).
@@ -11518,13 +11534,13 @@ impl Player {
             if def.shield_slot > 0 {
                 self.has_raisable_shield = true;
             }
-            // F4-13 — `GrantArmorBenefits`' `case 5007` (`Player.cs:13129-13131`):
+            // F4-13 — `GrantArmorBenefits`' `case 5007` (`Player.cs:13215-13217`):
             // the Dead Man's Sweater arms the trap-damage / trap-buff halves.
             if kind == 5007 {
                 self.dead_mans_sweater = true;
             }
             // F4-15 — `GrantArmorBenefits`' Flower Boots (3017) / Fairy
-            // Boots (3993) row (`Player.cs:13108-13115`): `flowerBoots` +
+            // Boots (3993) row (`Player.cs:13194-13201`): `flowerBoots` +
             // `DoBootsEffect(DoBootsEffect_PlaceFlowersOnTile)`.
             if matches!(kind, 3017 | 3993) {
                 self.flower_boots = true;
@@ -11533,18 +11549,18 @@ impl Player {
                 }
             }
             // F4-14 — `GrantArmorBenefits`' Moon Lord Legs row
-            // (`Player.cs:13116-13120`): the 5001 `moveSpeed += 0.25f` is
+            // (`Player.cs:13202-13206`): the 5001 `moveSpeed += 0.25f` is
             // already in `ARMOR_STATS`; the flag feeds `UpdateJumpHeight`
-            // (`:19603-19608`).
+            // (`:19715-19720`).
             if kind == 5001 {
                 self.moon_lord_legs = true;
             }
-            // F4-15 — Djinn's Curse 3770 (`Player.cs:13261-13264`):
+            // F4-15 — Djinn's Curse 3770 (`Player.cs:13347-13350`):
             // `slowFall = true`.
             if kind == 3770 {
                 self.slow_fall = true;
             }
-            // F4-15 — Floating Tube 4404 (`Player.cs:13265-13268`):
+            // F4-15 — Floating Tube 4404 (`Player.cs:13351-13354`):
             // `canFloatInWater = true`.
             if kind == 4404 {
                 self.can_float_in_water = true;
@@ -11555,7 +11571,7 @@ impl Player {
                 self.night_vision = true;
             }
             // The piece's own damage/crit/speed row (`GrantArmorBenefits`'
-            // `switch (armorPiece.type)`, `Player.cs:13126-13950`).
+            // `switch (armorPiece.type)`, `Player.cs:13213-14041`).
             if let Some(piece) = tr_core::armor_sets::armor_stats(kind) {
                 self.melee_damage += piece.melee_damage;
                 self.ranged_damage += piece.ranged_damage;
@@ -11570,13 +11586,13 @@ impl Player {
                 // (410/411/5589/5590) and the `ARMOR_STATS` positive convention.
                 self.pick_speed_bonus += piece.pick_speed;
                 // F4-12 — the Shroomite ammo-class multipliers
-                // (`Player.cs:13699`/`:13704`/`:13709`: `arrowDamage *= 1.12f`,
+                // (`Player.cs:13786`/`:13791`/`:13796`: `arrowDamage *= 1.12f`,
                 // `bulletDamage *= 1.12f`, `rocketDamage *= 1.12f`).
                 self.arrow_damage *= piece.arrow_damage;
                 self.bullet_damage *= piece.bullet_damage;
                 self.rocket_damage *= piece.rocket_damage;
                 // Gate-merge: the piece `whipRangeMultiplier` halves (Tiki Mask
-                // 1159 +0.1, Stardust 3382/3383 +0.15, `Player.cs:13854`/`:13879`)
+                // 1159 +0.1, Stardust 3382/3383 +0.15, `Player.cs:13941`/`:13966`)
                 // ride `grant_summon_caps` beside the minion-cap rows (the i27
                 // seam) — NOT here. i24's `armor_stats.whip_range` fold was the
                 // duplicate; the set half stays in the `set_stats` block below.
@@ -11592,26 +11608,26 @@ impl Player {
                 _ => 0,
             };
             // S1-P-i35 — `GrantArmorBenefits`' Angler pieces
-            // (`Player.cs:13447-13450`): 2367-2369 (the Angler set) and
+            // (`Player.cs:13534-13537`): 2367-2369 (the Angler set) and
             // 5591-5593 (the Lava Angler set) each +5 fishing skill.
             if matches!(kind, 2367 | 2368 | 2369 | 5591 | 5592 | 5593) {
                 self.fishing_skill += 5;
             }
             // W4-c46 — `GrantArmorBenefits`' Diving Helmet row
-            // (`Player.cs:13249-13252`): the head piece 268 arms
-            // `accDivingHelm` (the `breathCDMax` ×6, `:3864-3867`).
+            // (`Player.cs:13335-13338`): the head piece 268 arms
+            // `accDivingHelm` (the `breathCDMax` ×6, `:3851-3854`).
             if kind == 268 {
                 self.acc_diving_helm = true;
             }
             // `GrantArmorBenefits`' `switch (armorPiece.type)` rows that touch
-            // `manaCost` (`Player.cs:13118-13760`): the Magic Hat and Wizard
+            // `manaCost` (`Player.cs:13220-13837`): the Magic Hat and Wizard
             // Hat robes (1282-1287, −0.05…−0.15 by tier; the Amber Robe 4256
-            // shares the 1286 row, `:13742-13746`), the Crystal Assassin
+            // shares the 1286 row, `:13829-13833`), the Crystal Assassin
             // head (4982, −0.1), the Chlorophyte Headgear (1003 −0.17; the
             // C# row's +0.16 magicDamage rides `armor_stats`),
             // the Spectre Mask (2189 −0.13), the Mystic Robe (2279, −0.1), the Apprentice/Dark
             // Artist rows (3797 −0.1, 3875 −0.15), the Nebula Helmet (2760,
-            // −0.15, `:13918-13924`).
+            // −0.15, `:14005-14011`).
             self.mana_cost -= match kind {
                 1282 => 0.05,
                 1283 => 0.07,
@@ -11626,30 +11642,30 @@ impl Player {
                 _ => 0.0,
             };
             // `GrantArmorBenefits`' per-piece `statManaMax2 +=` rows
-            // (`Player.cs:13274-13924`): the caster heads and the jungle/
+            // (`Player.cs:13360-14011`): the caster heads and the jungle/
             // ancient-cobalt pieces. The set bonuses' own +60 rows ride
             // `set_stats` below (once per completed set).
             self.mana_max += match kind {
-                228 | 960 => 40,   // `:13343-13347` Jungle Hat / Ancient Cobalt Helmet
-                229 | 961 => 20,   // `:13348-13352` Jungle Shirt / Ancient Cobalt Breastplate
-                230 | 962 => 20,   // `:13353-13357` Jungle Pants / Ancient Cobalt Leggings
-                371 => 40,         // `:13389-13394` Cobalt Hat
-                376 => 60,         // `:13419-13423` Mythril Hood
-                400 => 80,         // `:13451-13456` Adamantite Headgear
-                1207 => 60,        // `:13491-13496` Palladium Headgear
-                1212 => 80,        // `:13528-13532` Orichalcum Headgear
-                1217 => 100,       // `:13558-13563` Titanium Headgear
-                558 | 4898 => 100, // `:13585-13590` Hallowed Headgear / Ancient Hallowed Headgear
-                1003 => 80,        // `:13651-13656` Chlorophyte Headgear
-                2189 => 60,        // `:13679-13685` Spectre Mask
-                1282 => 20,        // `:13722-13726` Amethyst Robe
-                1283 => 40,        // `:13727-13731` Topaz Robe
-                1284 => 40,        // `:13732-13736` Sapphire Robe
-                1285 => 60,        // `:13737-13741` Emerald Robe
-                1286 | 4256 => 60, // `:13742-13746` Ruby Robe / Amber Robe
-                1287 => 80,        // `:13747-13751` Diamond Robe
-                2760 => 60,        // `:13918-13924` Nebula Helmet
-                3777 | 3778 => 40, // `:13274-13285` Ancient Battle Armor Shirt/Pants
+                228 | 960 => 40,   // `:13430-13434` Jungle Hat / Ancient Cobalt Helmet
+                229 | 961 => 20,   // `:13435-13439` Jungle Shirt / Ancient Cobalt Breastplate
+                230 | 962 => 20,   // `:13440-13444` Jungle Pants / Ancient Cobalt Leggings
+                371 => 40,         // `:13476-13481` Cobalt Hat
+                376 => 60,         // `:13506-13510` Mythril Hood
+                400 => 80,         // `:13538-13543` Adamantite Headgear
+                1207 => 60,        // `:13578-13583` Palladium Headgear
+                1212 => 80,        // `:13615-13619` Orichalcum Headgear
+                1217 => 100,       // `:13645-13650` Titanium Headgear
+                558 | 4898 => 100, // `:13672-13677` Hallowed Headgear / Ancient Hallowed Headgear
+                1003 => 80,        // `:13738-13743` Chlorophyte Headgear
+                2189 => 60,        // `:13766-13772` Spectre Mask
+                1282 => 20,        // `:13809-13813` Amethyst Robe
+                1283 => 40,        // `:13814-13818` Topaz Robe
+                1284 => 40,        // `:13819-13823` Sapphire Robe
+                1285 => 60,        // `:13824-13828` Emerald Robe
+                1286 | 4256 => 60, // `:13829-13833` Ruby Robe / Amber Robe
+                1287 => 80,        // `:13834-13838` Diamond Robe
+                2760 => 60,        // `:14005-14011` Nebula Helmet
+                3777 | 3778 => 40, // `:13360-13371` Ancient Battle Armor Shirt/Pants
                 _ => 0,
             };
         }
@@ -11665,7 +11681,7 @@ impl Player {
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
-        // `:14083` — `(int)Center.X / 16`,
+        // `:14170-14171` — `(int)Center.X / 16`,
         // `(int)(position.Y + height - 1f) / 16`.
         let x = ((self.x + self.width * 0.5) as i32) / 16;
         let y = ((self.y + self.height - 1.0) as i32) / 16;
@@ -11690,7 +11706,7 @@ impl Player {
             return;
         }
         let (kind, frame_x) = match below.kind {
-            // `:14113-14137` — the grass pair: the style list + the +Next(3)
+            // `:14202-14227` — the grass pair: the style list + the +Next(3)
             // refinement for the 21/24/27/30/33/36/39/42 tail.
             2 | 477 => {
                 const STYLES: [i32; 22] = [
@@ -11703,7 +11719,7 @@ impl Player {
                 }
                 (3u16, (num * 18) as i16)
             }
-            // `:14139-14168` — the plant pair: 50/50 type 110 / 113, each
+            // `:14228-14257` — the plant pair: 50/50 type 110 / 113, each
             // rerolled while the frame lands on the invalid 90.
             109 | 492 => {
                 if rng.next_range(0, 2) == 0 {
@@ -11720,9 +11736,9 @@ impl Player {
                     (113u16, fx)
                 }
             }
-            // `:14169-14180` — jungle grass -> 74.
+            // `:14258-14269` — jungle grass -> 74.
             60 => (74u16, (18 * rng.next_range(9, 17)) as i16),
-            // `:14181-14192` — the 633 variant -> 637.
+            // `:14270-14281` — the 633 variant -> 637.
             633 => (637u16, (18 * rng.next_range(6, 11)) as i16),
             _ => return,
         };
@@ -11739,8 +11755,8 @@ impl Player {
         });
     }
 
-    /// `Player.SpawnHallucination` (`Player.cs:14049-14077`): the Bone Helm
-    /// (5100) row of `GrantArmorBenefits` (`:13245-13248`). The 0..100 timer
+    /// `Player.SpawnHallucination` (`Player.cs:14136-14164`): the Bone Helm
+    /// (5100) row of `GrantArmorBenefits` (`:13331-13334`). The 0..100 timer
     /// decays; at 0 the nearest chaseable NPC within 500 px with a clear line
     /// of sight becomes the target of a friendly 964 Insanity Shadow.
     /// F4-15.
@@ -11785,7 +11801,7 @@ impl Player {
         if candidates.is_empty() {
             return;
         }
-        // `:14074` — `NextFromCollection(candidates)`.
+        // `:14161` — `NextFromCollection(candidates)`.
         let target = candidates[rng.next_range(0, candidates.len() as i32) as usize];
         let (ncx, ncy) = target.center();
         let (pos, vel, ai0, ai1) = crate::projectile::randomize_insanity_shadow_for(
@@ -11794,7 +11810,7 @@ impl Player {
             false,
             rng,
         );
-        // `:14075` — `NewProjectile(..., 964, damage 18, 0f, whoAmI, ai, ai2)`.
+        // `:14162` — `NewProjectile(..., 964, damage 18, 0f, whoAmI, ai, ai2)`.
         pool.spawn_with_data_ai_owned(
             crate::projectile::INSANITY_SHADOW_FRIENDLY,
             0,
@@ -16125,8 +16141,9 @@ impl Player {
                 self.set_solar = true;
             }
             // Beetle variants (`Benefits.BeetleDefense` `:319-322`,
-            // `Benefits.BeetleDamage` `:324-327`): the Scale Mail 2201 arms
-            // `beetleDefense`, the Shell 2200 `beetleOffense`.
+            // `Benefits.BeetleDamage` `:324-327`, the binding triples
+            // `ArmorSetBonuses.cs:416-417`): the Shell 2201 arms
+            // `beetleDefense`, the Scale Mail 2200 `beetleOffense`.
             (2199, 2201, 2202) => {
                 self.beetle_defense = true;
             }
@@ -34674,12 +34691,12 @@ mod tests {
     #[test]
     fn w4_f50_the_beetle_defense_set_recharges_an_orb_every_180_ticks() {
         // `ApplySetBonus_BeetleDefense` (`Player.cs:16601-16629`): one orb
-        // per 180 ticks (cap 3), the 95-97 buff ladder. The Shell (2200) is
-        // the damage variant (`ApplySetBonus_BeetleDamage` `:16631-16683`).
+        // per 180 ticks (cap 3), the 95-97 buff ladder. The Scale Mail (2200)
+        // is the damage variant (`ApplySetBonus_BeetleDamage` `:16631-16683`).
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.equipped[0] = 2199;
-        p.equipped[1] = 2201; // the Scale Mail (defense)
+        p.equipped[1] = 2201; // the Shell (defense)
         p.equipped[2] = 2202;
         // The 180th tick grants the 95 buff; the orb count derives from it
         // in the same tick's `UpdateBuffs` ladder (`Player.cs:10417-10451`).
@@ -34689,16 +34706,16 @@ mod tests {
         for _ in 0..181 {
             update_with_buff_frame(&mut p, &w);
         }
-        assert!(p.beetle_defense, "the Scale Mail arms beetleDefense");
+        assert!(p.beetle_defense, "the Shell arms beetleDefense");
         assert!(p.beetle_orbs >= 1, "an orb recharges after 180 ticks");
         assert!(p.buffs.find_buff_index(95).is_some(), "the 1-orb buff");
-        // The Shell arms the offense flag instead.
+        // The Scale Mail arms the offense flag instead.
         let mut q = Player::spawn(&w);
         q.equipped[0] = 2199;
-        q.equipped[1] = 2200; // the Shell (damage)
+        q.equipped[1] = 2200; // the Scale Mail (damage)
         q.equipped[2] = 2202;
         q.update(&w, PlayerInput::default());
-        assert!(q.beetle_offense, "the Shell arms beetleOffense");
+        assert!(q.beetle_offense, "the Scale Mail arms beetleOffense");
         assert!(!q.beetle_defense);
     }
 
@@ -34729,6 +34746,93 @@ mod tests {
         assert_eq!(q.hp, 0);
         assert!(q.take_hurt_text().is_some(), "the killing hit still queues the text");
         assert!(q.take_hurt_dust().is_none(), "no dust on a killing hit");
+    }
+
+    /// audit3 c1262 (a05-237) — `hitDirection` per source:
+    /// - NPC contact `Player.cs:31676-31680`: `int num2 = -1; if
+    ///   (Main.npc[i].position.X + width/2 < position.X + width/2) num2 = 1;`
+    ///   — exact centre tie → -1.
+    /// - Projectile `Projectile.cs:14822-14823`: `playerCenter < projCenter
+    ///   ? -1 : 1` — exact centre tie → +1.
+    /// - `Hurt` forwards the same `hitDirection` to the knockback
+    ///   (`Player.cs:38898-38903`), the hit dust (`:38909`) and `KillMe`
+    ///   (`:38938` → `death_hit_dir`).
+    #[test]
+    fn audit3_c1262_hit_direction_tie_break_and_death_sign() {
+        let w = ground_world();
+        let mut rng = tr_core::UnifiedRandom::default();
+        // NPC contact tie (`from_x` == player centre): hitDirection = -1.
+        let mut p = Player::spawn(&w);
+        p.immune = false;
+        p.hurt_cd = 0.0;
+        let cx = p.x + p.width * 0.5;
+        assert!(p.hurt_inner(
+            10,
+            cx,
+            true,
+            &mut rng,
+            true,
+            false,
+            HurtSource::Npc { kind: 1, boss: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.vx, -4.5, "NPC contact tie pushes left (hitDirection -1)");
+        assert_eq!(p.take_hurt_dust().map(|(d, _)| d), Some(-1), "dust dir -1");
+        // Projectile tie: hitDirection = +1.
+        let mut q = Player::spawn(&w);
+        q.immune = false;
+        q.hurt_cd = 0.0;
+        let qcx = q.x + q.width * 0.5;
+        assert!(q.hurt_inner(
+            10,
+            qcx,
+            true,
+            &mut rng,
+            true,
+            false,
+            HurtSource::Projectile(1),
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(q.vx, 4.5, "projectile tie pushes right (hitDirection +1)");
+        assert_eq!(q.take_hurt_dust().map(|(d, _)| d), Some(1), "dust dir +1");
+        // The killing blow latches the SAME sign in `death_hit_dir`
+        // (`KillMe`'s hitDirection) — no 0 on equality.
+        let mut k = Player::spawn(&w);
+        k.hp = 5;
+        k.immune = false;
+        k.hurt_cd = 0.0;
+        let kcx = k.x + k.width * 0.5;
+        assert!(k.hurt_inner(
+            10,
+            kcx,
+            true,
+            &mut rng,
+            true,
+            false,
+            HurtSource::Npc { kind: 1, boss: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(k.hp, 0);
+        assert_eq!(k.death_hit_dir, -1, "KillMe receives the NPC tie -1");
+        assert!(k.take_hurt_dust().is_none(), "no dust on a killing hit");
+        // The hitDirection-0 lanes (`knock_back` false: fall/tile/lava) keep
+        // 0 in every consumer.
+        let mut z = Player::spawn(&w);
+        z.immune = false;
+        z.hurt_cd = 0.0;
+        let zcx = z.x + z.width * 0.5;
+        assert!(z.hurt_inner(
+            10,
+            zcx,
+            false,
+            &mut rng,
+            true,
+            false,
+            HurtSource::Other,
+            crate::id_tables::IMMUNITY_LAVA,
+        ));
+        assert_eq!(z.vx, 0.0, "hitDirection 0: no knockback");
+        assert_eq!(z.take_hurt_dust().map(|(d, _)| d), Some(0), "dust dir 0");
     }
 
     #[test]
@@ -43332,9 +43436,9 @@ mod summon_tests {
     }
 
     /// DW-2.2 boundary variant — buff 216's baby-bird respawn arm
-    /// (`Player.cs:10697-10726`): below cap with the staff spawns 759 from
+    /// (`Player.cs:10772-10803`): below cap with the staff spawns 759 from
     /// the item's shoot/damage/knockBack (+ `originalDamage = item.damage`,
-    /// `:10713`); at cap it DelBuffs; without the staff it DelBuffs.
+    /// `:10788`); at cap it DelBuffs; without the staff it DelBuffs.
     #[test]
     fn test_DW_2_2_buff_216_respawn_arm() {
         let w = World::new("t".into(), 64, 800);
@@ -43352,7 +43456,7 @@ mod summon_tests {
             .find(|s| s.active && s.kind == 759)
             .expect("759 spawned from the staff");
         assert_eq!(bird.damage, 7);
-        assert_eq!(bird.original_damage, 7, "Player.cs:10713");
+        assert_eq!(bird.original_damage, 7, "Player.cs:10788");
         assert_eq!(bird.knock_back, 4.0);
         assert_eq!(bird.owner, 0);
         assert_eq!(bird.pos.x, p.x + WIDTH * 0.5);
@@ -43380,7 +43484,7 @@ mod summon_tests {
             !pool2.slots().iter().any(|s| s.active && s.kind == 759),
             "at cap the arm spawns nothing"
         );
-        assert_eq!(p2.buffs.find_buff_index(216), None, "Player.cs:10719-10722");
+        assert_eq!(p2.buffs.find_buff_index(216), None, "Player.cs:10792-10797");
         // Below cap without the staff: DelBuff too.
         let mut p3 = Player::spawn(&w);
         let mut pool3 = ProjectilePool::new();
@@ -43388,6 +43492,46 @@ mod summon_tests {
         p3.update_projectile_caches(&pool3);
         p3.update_summon_buff_arms(&mut pool3, &empty_inventory());
         assert_eq!(p3.buffs.find_buff_index(216), None);
+    }
+
+    /// audit3 c1256 (a05-240) — `Player.cs:10783-10789`: the respawn arm
+    /// reads the inventory INSTANCE `item.damage`/`item.knockBack`, i.e. the
+    /// prefixed values (`Item.Prefix` scales the instance fields: `Item.cs:571`
+    /// `damage = (int)Math.Round((float)damage * dmg);` and `:576`
+    /// `knockBack *= kb;`). A Ruthless (57: dmg ×1.18, kb ×0.9) Baby Bird
+    /// Staff spawns 759 at damage 8 (7 × 1.18 = 8.26 → 8) and knockBack
+    /// 4.0 × 0.9 = 3.6, with `originalDamage = item.damage` = 8 (`:10788`).
+    #[test]
+    fn audit3_c1256_baby_bird_arm_uses_the_prefixed_staff_stats() {
+        let w = World::new("t".into(), 64, 800);
+        let mut inv = empty_inventory();
+        inv[0] = ItemSlot {
+            kind: 4281,
+            name: registry::name(4281),
+            count: 1,
+            prefix: 57,
+        };
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        p.buffs.add_buff(216, 100);
+        p.update_projectile_caches(&pool);
+        p.update_summon_buff_arms(&mut pool, &inv);
+        assert!(p.baby_bird, "the spawn re-affirms the flag");
+        let bird = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 759)
+            .expect("759 spawned from the prefixed staff");
+        assert_eq!(bird.damage, 8, "7 * 1.18 = 8.26 -> 8 (Item.cs:571)");
+        assert_eq!(
+            bird.original_damage, 8,
+            "originalDamage = item.damage (Player.cs:10788)"
+        );
+        assert!(
+            (bird.knock_back - 3.6).abs() < 1e-6,
+            "4.0 * 0.9 = 3.6 (Item.cs:576), got {}",
+            bird.knock_back
+        );
     }
 
     /// The C# `DelBuff(j); j--;` rescan (`:10483-10947`): a dropped arm's
