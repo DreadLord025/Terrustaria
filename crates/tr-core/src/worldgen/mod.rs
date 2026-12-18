@@ -1298,9 +1298,17 @@ mod tests {
             // pre-M5 canopy writer's only scope; the M5-OCEAN carve leaves
             // kind-6 ore pockets in the wall-0 beach sand, a documented false
             // positive for this guard).
-            let mut brng = crate::worldgen::pipeline::Streams::new(seed).pass_rng();
-            let left_beach_end = brng.range(300, 340) + 40;
-            let right_beach_start = width - (brng.range(300, 340) + 20);
+            // The beach anchors from the port's Reset seam (c3317 / a19-108):
+            // the `Next(300, 340)` pair is drawn late on the Reset stream and
+            // shifted by the drawn dungeon side (`WorldGen.cs:11447-11472`,
+            // `reset_genvars`), not by the first two draws of a fresh stream.
+            let gv = pipeline::reset_genvars_for_test(&GenOptions {
+                width,
+                height,
+                seed,
+                ..Default::default()
+            });
+            let (left_beach_end, right_beach_start) = (gv.left_beach_end, gv.right_beach_start);
             for tx in left_beach_end..right_beach_start {
                 for ty in (w.world_surface as i32)..w.height {
                     if !w.tile(tx, ty).is_some_and(|t| t.active() && t.kind == 5) {
@@ -1841,7 +1849,35 @@ mod tests {
         assert_eq!(result, pipeline::GenStep::Completed);
         let incremental = runner.into_world();
         assert_eq!(one_shot.tiles, incremental.tiles, "the tile field is identical");
-        assert_eq!(one_shot.chests.len(), incremental.chests.len());
+        assert_eq!(one_shot.chests, incremental.chests, "the chest records match");
+        // a19-109: the non-tile world state must match too — the runner is
+        // the resumable twin of `generate_with_chest_stock` (seed flags,
+        // `Main.GameMode`, dimensions, the Reset rolls and the completion
+        // census; `WorldFile.cs:1257` writes `Main.GameMode`).
+        assert_eq!(
+            (one_shot.width, one_shot.height),
+            (incremental.width, incremental.height)
+        );
+        assert_eq!(one_shot.seed, incremental.seed);
+        assert_eq!(one_shot.seeds, incremental.seeds);
+        assert_eq!(one_shot.micro_seeds, incremental.micro_seeds);
+        assert_eq!(one_shot.crimson, incremental.crimson);
+        assert_eq!(one_shot.game_mode, incremental.game_mode);
+        assert_eq!(one_shot.game_mode, opts.game_mode, "the runner stamps Main.GameMode");
+        assert_eq!(one_shot.ore_tiers, incremental.ore_tiers);
+        assert_eq!(one_shot.num_clouds, incremental.num_clouds);
+        assert_eq!(one_shot.wind_speed_target, incremental.wind_speed_target);
+        assert_eq!(one_shot.skyblock_low_tiles, incremental.skyblock_low_tiles);
+        assert_eq!(one_shot.skyblock_no_hellstone, incremental.skyblock_no_hellstone);
+        // `GenVars.crimsonLeft` (`WorldGen.cs:11242`, the second Reset draw):
+        // the runner publishes it at boot; the one-shot `pipeline::run` does
+        // not stamp `world.crimson_left` (cross-file, outside F364 — see the
+        // F364 report), so only the runner side is pinned here.
+        assert_eq!(
+            incremental.crimson_left,
+            pipeline::reset_genvars_for_test(&opts).crimson_left,
+            "the runner publishes the Reset crimsonLeft draw"
+        );
         // The hook saw every registered step, and the weighted progress hit
         // 1.0 (W4-c30: the gate-closed dither snake is not registered on a
         // classic world — `WorldGen.cs:14753`).

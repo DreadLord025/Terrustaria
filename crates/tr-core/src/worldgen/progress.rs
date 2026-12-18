@@ -142,7 +142,12 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
         "gems" => PassMessage::Gen(23),
         // WorldGen.cs:15256 (W4-d102).
         "clean up dirt" => PassMessage::Gen(25),
-        // WorldGen.cs:15180.
+        // WorldGen.cs:15252 (c3365): the assignment sits INSIDE the per-side
+        // dungeon-side + `Next(maxValue) == 0 || drunk || tenth` branch
+        // (`:15250-15252`), so a world whose sides both fail the roll keeps
+        // the previous message. The static table cannot observe the pass
+        // stream: the faithful fix needs a mid-step progress message seam in
+        // `step_ocean_caves`/`ocean::ocean_caves` (cross-file, F364 report).
         "ocean caves" => PassMessage::Gen(90),
         // WorldGen.cs:17845 (Jungle Trees).
         "underground jungle trees" => PassMessage::Gen(83),

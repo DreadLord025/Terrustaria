@@ -476,20 +476,45 @@ pub(crate) fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: M
     }
 }
 
-/// `DoWorldIsFrozenFinish` (`WorldGen.cs:2175-2214`): the chest Present row
-/// and the endless-Christmas Guide→Santa swap are chest/NPC-side — the port
-/// places chests as tiles without inventories and has no gen-time spawn
-/// reader here, so both arms are documented out (a worldgen no-op).
+/// `WorldGen.DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2209`): the chest
+/// Present row (`:2172-2191`) is ported against the `World.chests` record
+/// list; the endless-Christmas Guide→Santa swap (`:2192-2208`) is NPC-side
+/// (the port has no gen-time spawn reader here), so that arm is documented
+/// out.
 fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
     // `DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2191`): one `Next(2)` per
     // chest record, drawn before the `item[1].stack == 0` test (the
     // left operand of `||`, so it always advances `genRand`). The record
     // list stands in for the `Main.chest[0..8000]` walk (the `break` on the
-    // first null entry is the record list's end). The `SetDefaults(1869)`
-    // write into the first empty slot is deferred with the stock hook, as
-    // in `finish_seeds.rs:300`/`:488`.
-    for _ in 0..world.chests.len() {
-        let _roll = rng.range(0, 2);
+    // first null entry is the record list's end). On roll 0 with slot 1
+    // non-empty, `SetDefaults(1869)` writes the Present (stack 1) into the
+    // first empty slot from index 1 (`:2183-2190`).
+    let max_items = crate::wld::sections::chests::DEFAULT_MAX_ITEMS as usize;
+    for chest in world.chests.iter_mut().take(8000) {
+        if rng.range(0, 2) != 0 {
+            continue;
+        }
+        if chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+            continue;
+        }
+        let empty = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0));
+        if let Some(k) = empty {
+            if k >= chest.slots.len() {
+                chest.slots.resize(
+                    k + 1,
+                    crate::save::ChestItem {
+                        stack: 0,
+                        kind: 0,
+                        prefix: 0,
+                    },
+                );
+            }
+            chest.slots[k] = crate::save::ChestItem {
+                stack: 1,
+                kind: 1869,
+                prefix: 0,
+            };
+        }
     }
 }
 
@@ -558,6 +583,13 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
         // per-row condition draw (F3).
         let mut y = 0i32;
         while (y as f64) < top as f64 + rng.range(0, 3) as f64 && y < world.height {
+            // `Convert(i2, j2, ...)` (`WorldGen.cs:55641`) gates every cell on
+            // `InWorld(i2, j2, 1)` (`:9640-9647`): the one-tile border ring is
+            // never converted. The row loop still draws its `Next(3)`.
+            if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+                y += 1;
+                continue;
+            }
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
             let tiles = matches!(kind, 2 | 161 | 53 | 396 | 397)
@@ -1269,5 +1301,73 @@ mod tests {
         assert_eq!(crimson.tile(4, 12).unwrap().kind, 203, "active stone -> crimstone");
         assert_eq!(crimson.tile(4, 12).unwrap().wall, 83, "stone wall -> crimstone wall");
         assert_eq!(crimson.tile(6, 12).unwrap().kind, 1, "inactive cell untouched");
+    }
+
+    /// c3290: `DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2191`): the `Next(2)`
+    /// is drawn per chest record (left operand of `||`); on roll 0 with
+    /// `item[1].stack != 0`, `SetDefaults(1869)` writes the Present into the
+    /// first empty slot from index 1. Seed 1's first three `Next(2)` draws are
+    /// all 0 (`0, 0, 0`).
+    #[test]
+    fn c3290_frozen_finish_writes_present_1869_into_first_empty_slot() {
+        let item = |kind: u16| crate::save::ChestItem {
+            stack: 1,
+            kind,
+            prefix: 0,
+        };
+        let empty = crate::save::ChestItem {
+            stack: 0,
+            kind: 0,
+            prefix: 0,
+        };
+        let mut w = World::new("t".into(), 8, 8);
+        w.chests.push(crate::save::ChestRecord {
+            x: 1,
+            y: 1,
+            name: "hit".into(),
+            slots: vec![item(1), item(2)],
+        });
+        w.chests.push(crate::save::ChestRecord {
+            x: 2,
+            y: 1,
+            name: "empty-slot-1".into(),
+            slots: vec![item(3), empty],
+        });
+        w.chests.push(crate::save::ChestRecord {
+            x: 3,
+            y: 1,
+            name: "hit-gap".into(),
+            slots: vec![item(4), item(5), empty, item(6)],
+        });
+        let mut rng = super::super::Rng(1);
+        world_is_frozen_finish(&mut w, &mut rng);
+        assert_eq!(w.chests[0].slots.len(), 3, "slot 2 materialized");
+        assert_eq!(w.chests[0].slots[2], item(1869), "first empty slot filled");
+        assert_eq!(w.chests[1].slots, vec![item(3), empty], "slot 1 empty: no write");
+        assert_eq!(w.chests[2].slots[2], item(1869), "the gap at slot 2 takes 1869");
+        assert_eq!(w.chests[2].slots[3], item(6), "later slots untouched");
+    }
+
+    /// c3291: `DoHallowOnSurface`'s `Convert(i, j, 2, ...)` calls
+    /// (`WorldGen.cs:1958-2005`) gate every cell on `InWorld(i2, j2, 1)`
+    /// (`:55641`, `:9640-9647`), so the x = 0 / x = width-1 / y = height-1
+    /// border ring keeps its tile and wall.
+    #[test]
+    fn c3291_hallow_on_the_surface_skips_the_inworld_margin_ring() {
+        let mut w = World::new("t".into(), 16, 24);
+        // The band covers every row so the border row is reached.
+        w.world_surface = 30.0;
+        put(&mut w, 5, 5, 2, 63, true); // interior
+        put(&mut w, 0, 5, 2, 63, true); // margin x == 0
+        put(&mut w, 15, 5, 2, 63, true); // margin x == width-1
+        put(&mut w, 8, 23, 2, 63, true); // margin y == height-1
+        let mut rng = super::super::Rng(0xA11CE);
+        hallow_on_the_surface(&mut w, &mut rng, MicroSeedFlags::none());
+        assert_eq!(w.tile(5, 5).unwrap().kind, 109, "interior grass -> hallow grass");
+        assert_eq!(w.tile(5, 5).unwrap().wall, 70, "interior wall 63 -> 70");
+        for (x, y) in [(0, 5), (15, 5), (8, 23)] {
+            assert_eq!(w.tile(x, y).unwrap().kind, 2, "margin tile untouched at ({x},{y})");
+            assert_eq!(w.tile(x, y).unwrap().wall, 63, "margin wall untouched at ({x},{y})");
+        }
     }
 }
