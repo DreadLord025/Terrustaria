@@ -67,6 +67,10 @@ pub const ROW_PADDING_LEFT: f32 = 7.0;
 /// pass list fills the area; the scrollbar rides its right edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
+    /// The `scrollPanel` outer rect (`UIPanel`, `:1012-1025`: 300 px wide,
+    /// `Top = 52`, `Height = -52 + 100%` of the `controlListArea`) — the
+    /// panel background/border draw.
+    pub panel: [f32; 4],
     /// The pass-list rect (the `GenPassList`, `:1044-1053`).
     pub list: [f32; 4],
     /// The scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
@@ -79,34 +83,44 @@ pub(crate) struct Layout {
 pub(crate) fn layout(screen: Vec2) -> Layout {
     // `controlListArea`: Left 10, Top 30, Width 450, Height = screenH - 60.
     let area = [10.0, 30.0, 450.0, (screen.y - 60.0).max(0.0)];
-    // The control panel (50 px + 2 gap, `:1015`) is not drawn (d86 scope), so
-    // the scroll panel starts at the area top. `scrollPanel` PaddingTop 8 and
-    // PaddingLeft 4 (`:1021-1024`); the GenPassList `Top = 30f` and
-    // `Height = -30f + 100%` (`:1044-1048`) sit below the 28 px search bar
-    // (`:1037`) the port does not draw either — the list's top is the panel
-    // inner top + 30 and its height excludes that slot.
-    // The `scrollPanel` (`:1012-1024`) is 300 px wide inside the 450 px
-    // `controlListArea`, with PaddingLeft/Right 4 (`:1023-1024`) — its inner
-    // width is 292, NOT the controlListArea's 450.
-    let inner_w = 300.0 - 4.0 - 4.0;
+    // The control panel's 50 px slot + 2 gap (`num = controlPanel.Height.Pixels
+    // + 2f`, `:1011`) offsets the `scrollPanel`: `Top = 52`, `Height = -52 +
+    // 100%` (`:1015-1016`), `Width = 300` (`:1014`), `Left = controlPanel.Left`
+    // (`:1017`). The panel itself stays undrawn (d86 scope), but its C#
+    // geometry is kept. Padding 8 top/bottom, 4 left/right (`:1021-1024`).
+    let panel = [
+        area[0],
+        area[1] + 52.0,
+        300.0,
+        (area[3] - 52.0).max(0.0),
+    ];
+    let inner = [
+        panel[0] + 4.0,
+        panel[1] + 8.0,
+        panel[2] - 8.0,
+        (panel[3] - 16.0).max(0.0),
+    ];
+    // `GenPassList` (`:1043-1053`) inside the `scrollPanel` inner rect:
+    // `Top = 30f`, `Width = -20f + 100%` (= 272), `Height = -30f + 100%`.
     let list = [
-        area[0] + 4.0,
-        area[1] + 8.0 + 30.0,
-        // `GenPassList` `Width = -20f + 100%` of that 292 px inner width
-        // (`:1044-1053`): 272, so a row (`Width = -4f`, `:1059`) is 268.
-        inner_w - 20.0,
-        (area[3] - 16.0 - 30.0).max(0.0),
+        inner[0],
+        inner[1] + 30.0,
+        inner[2] - 20.0,
+        (inner[3] - 30.0).max(0.0),
     ];
-    // `UIScrollbar`: HAlign 1 (right edge), Left -1, Top 34, Height = -38 + 1f.
+    // `UIScrollbar`: child of `scrollPanel` (`:1075`), HAlign 1 (right edge),
+    // Left -1, Top 34, Height = -38 + 100% relative to the inner rect.
     let scrollbar = [
-        // Right-aligned inside the 292 px scrollPanel inner area
-        // (`:1066-1072`): 14 + 292 - 20 - 1 = 285.
-        area[0] + 4.0 + inner_w - 20.0 - 1.0,
-        area[1] + 34.0,
+        inner[0] + inner[2] - 20.0 - 1.0,
+        inner[1] + 34.0,
         20.0,
-        (area[3] - 38.0).max(0.0),
+        (inner[3] - 38.0).max(0.0),
     ];
-    Layout { list, scrollbar }
+    Layout {
+        panel,
+        list,
+        scrollbar,
+    }
 }
 
 /// The pass list's content height — `UIList`'s inner list sums the row heights
@@ -321,11 +335,11 @@ pub(crate) fn draw(
     let content_h = content_height(rows.len());
     let scroll = super::char_select::clamp_scroll(scroll, l.list[3], content_h);
 
-    // The scroll panel's background (`UIPanel`, `:1012-1024`) — the default
+    // The scroll panel's background (`UIPanel`, `:1012-1025`) — the default
     // panel colours (`UIPanel.cs:18-20`), unshifted.
     let (bg, border) = default_panel_colors();
-    panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.list, bg);
-    panel::draw_panel(r, lookups, lookups.ui_panel_border, l.list, border);
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, bg);
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, border);
 
     // The rows, clipped to the list (`UIList`'s OverflowHidden, `UIList.cs:59`).
     r.push_clip(l.list);
@@ -372,15 +386,21 @@ pub(crate) fn draw(
     }
     r.pop_clip();
 
-    // The scrollbar (`UIScrollbar`, `:1066-1072`) at the live view.
-    panel::draw_scrollbar(
+    // The scrollbar (`UIScrollbar`, `:1066-1072`) at the live view. The C#
+    // ctor is the default `new UIScrollbar()` — `ColorTheme.Blue`
+    // (`Images/UI/Scrollbar` = `lookups.ui_scrollbar_blue`,
+    // `UIScrollbar.cs:56-66`) — and `AutoHide` defaults false (`:29`), so the
+    // track draws even when the list fits (`:105`).
+    panel::draw_scrollbar_themed(
         r,
         lookups,
         l.scrollbar,
         l.list[3],
         content_h,
         scroll,
-        true,
+        false,
+        lookups.ui_scrollbar_blue,
+        0.85,
     );
 
     // The hovered row's tooltip — `TooltipElement.DrawSelf` (`:41-56`) sets a
@@ -718,6 +738,21 @@ mod tests {
         assert!(pass_state(&terrain, &f, "  ").matches_search);
         assert!(pass_state(&terrain, &f, " TERRAIN ").matches_search);
         assert!(!pass_state(&terrain, &f, "lava").matches_search);
+    }
+
+    /// c2633 — the `scrollPanel` geometry (`UIWorldGenDebug.cs:1011-1075`):
+    /// the panel is 300 wide at `(area.x, area.y + 52)` with padding 4/8; the
+    /// list (`Top 30`, `Width -20 + 100%`, `Height -30 + 100%`) and the
+    /// right-aligned scrollbar (`Top 34`, `Height -38 + 100%`, `Left -1`) ride
+    /// its inner rect.
+    #[test]
+    fn c2633_the_scroll_panel_geometry_rides_the_inner_rect() {
+        let l = layout(Vec2::new(1600.0, 900.0));
+        // controlListArea = (10, 30, 450, 840); scrollPanel Top = 50 + 2.
+        assert_eq!(l.panel, [10.0, 82.0, 300.0, 788.0]);
+        // inner = (14, 90, 292, 772).
+        assert_eq!(l.list, [14.0, 120.0, 272.0, 742.0]);
+        assert_eq!(l.scrollbar, [285.0, 124.0, 20.0, 734.0]);
     }
 
     /// The row geometry: 32 px tall, the content height sums the rows, the

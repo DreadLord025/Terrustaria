@@ -912,8 +912,13 @@ fn short_date(
         C::Polish => format!("{day}.{month:02}.{year}"),
         // dd.MM.yyyy
         C::German | C::Russian => format!("{day:02}.{month:02}.{year}"),
-        // yyyy/M/d (the CJK short patterns keep the unpadded fields).
-        C::Chinese | C::ChineseTraditional => format!("{year}/{month}/{day}"),
+        // zh-Hans `yyyy/M/d` (the CJK short pattern keeps the unpadded fields);
+        // `zh-Hant` (ChineseTraditional, `GameCulture.cs:116-117`) is instead
+        // `d/M/yyyy` in the .NET Framework 4.x NLS `CultureInfo` data the game
+        // runs on (`LanguageManager.cs:97` sets `CurrentCulture` to it;
+        // `UIWorldListItem.cs:525` calls `ToShortDateString()`).
+        C::Chinese => format!("{year}/{month}/{day}"),
+        C::ChineseTraditional => format!("{day}/{month}/{year}"),
         // yyyy/MM/dd
         C::Japanese => format!("{year}/{month:02}/{day:02}"),
         // yyyy-MM-dd
@@ -2899,7 +2904,10 @@ mod tests {
         assert_eq!(format_created_for(secs, C::Italian), "06/12/2026");
         assert_eq!(format_created_for(secs, C::Polish), "6.12.2026");
         assert_eq!(format_created_for(secs, C::Chinese), "2026/12/6");
-        assert_eq!(format_created_for(secs, C::ChineseTraditional), "2026/12/6");
+        // zh-Hant: `CultureInfo("zh-Hant").DateTimeFormat.ShortDatePattern` is
+        // `d/M/yyyy` on .NET Framework 4.x (`GameCulture.cs:117`), the
+        // `ToShortDateString()` arm of `UIWorldListItem.cs:525`.
+        assert_eq!(format_created_for(secs, C::ChineseTraditional), "6/12/2026");
         assert_eq!(format_created_for(secs, C::Japanese), "2026/12/06");
         assert_eq!(format_created_for(secs, C::Korean), "2026-12-06");
     }
