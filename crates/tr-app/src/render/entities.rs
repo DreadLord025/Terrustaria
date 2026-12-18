@@ -502,7 +502,7 @@ pub(crate) struct NpcAssets {
     pub(crate) dye_trader: Option<BgTex>,
     /// `NPC_208.xnb` — the Party Girl's town sheet (23 rows, `:67120`).
     pub(crate) party_girl: Option<BgTex>,
-    /// `NPC_376.xnb` — the Sleeping Angler's 2-row sheet (`Main.cs:67121`).
+    /// `NPC_376.xnb` — the Sleeping Angler's 2-row sheet (`Main.cs:2047-2119`).
     pub(crate) sleeping_angler: Option<BgTex>,
     pub(crate) eoc: Option<BgTex>,
     pub(crate) queen_bee: Option<BgTex>,
@@ -522,6 +522,12 @@ pub(crate) struct NpcAssets {
     /// `TextureAssets.PumpkingFace` (`Images/PumpkingFace`): the Pumpking's
     /// white face overlay + the nine jitter ghosts (`Main.cs:26254-26262`).
     pub(crate) pumpking_face: Option<BgTex>,
+    /// F491 c2107 (a16-096) — `TextureAssets.WraithEye` (`Images/Wraith_Eyes`,
+    /// `AssetInitializer.cs:627`): the Wraith's eye overlay + nine trail
+    /// copies (`Main.cs:26298-26305`). The `assets.rs` `STATIC_SHEET_NAMES`
+    /// row is still pending, so it rides `npc_tex_if_packed` (the F459/F462
+    /// EyeLaser precedent) and no-draws until that row lands.
+    pub(crate) wraith_eye: Option<BgTex>,
     /// `TextureAssets.Dest[0..2]` (`Images/Dest1..3`,
     /// `AssetInitializer.cs:699-701`): the Destroyer segments' glow strips
     /// (`Main.cs:26155-26158`).
@@ -612,7 +618,7 @@ pub(crate) struct NpcAssets {
     /// `NPC_383` the Officer (9 rows of 46), `NPC_385` the Gray Grunt (9
     /// of 44), `NPC_386` the Engineer (11 of 46 — the walk wraps at 9 and
     /// rows 9/10 are the `ai[2]` animation pair), `NPC_389` the Gigazapper
-    /// (9 of 46) (`Main.npcFrameCount`, `Main.cs:67082`). The v1 drew all
+    /// (9 of 46) (`Main.npcFrameCount`, `Main.cs:2047-2119`). The v1 drew all
     /// four off `NPC_383`, so the Grunt's 44-px rows read a 46-px slice
     /// and the Engineer's rows 9/10 never existed.
     pub(crate) martian_officer: Option<BgTex>,
@@ -694,7 +700,7 @@ pub(crate) struct NpcAssets {
     /// `dd2_goblin_sheet` lookup below.
     pub(crate) dd2_goblins: Option<BgTex>,
     /// `NPC_555` — the DD2 goblin bombers' tier-1 sheet (17-frame strip of
-    /// 46x58: `Main.npcFrameCount[555..557] = 17`, `Main.cs:67082`). Each
+    /// 46x58: `Main.npcFrameCount[555..557] = 17`, `Main.cs:2047-2119`). Each
     /// tier ships its own art (555/556/557 differ by MD5), so 556/557 load
     /// through `dd2_bombers_t2`/`_t3`.
     pub(crate) dd2_bombers: Option<BgTex>,
@@ -1292,6 +1298,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         // `STATIC_SHEET_NAMES`, so the lookups resolve from the packed atlas.
         pumpking_cloak: npc_tex(atlas, "PumpkingCloak"),
         pumpking_face: npc_tex(atlas, "PumpkingFace"),
+        wraith_eye: npc_tex_if_packed(atlas, "Wraith_Eyes"),
         dest_glow: std::array::from_fn(|i| npc_tex(atlas, &format!("Dest{}", i + 1))),
         probe_glow: npc_tex(atlas, "Probe"),
         prime: npc_tex(atlas, "NPC_127"),
@@ -2551,7 +2558,7 @@ fn draw_empress(
 /// `[n.x + w/2 - W/2, n.y + h + 4 - H/count]` — the form every port draw
 /// uses. The `halfSize`/`num45`/`num46`/`num47` overrides are applied once
 /// in [`draw_npcs`] so this stays the shared seam.
-/// `Main.npcFrameCount` (`Main.cs:67082-67131`) verbatim: the sheet's row
+/// `Main.npcFrameCount` (`Main.cs:2047-2119`) verbatim: the sheet's row
 /// count per NET id, i.e. the divisor `NPC.SetFrameSize` uses
 /// (`NPC.cs:90780-90800`) for the per-row frame height.
 pub(crate) const NPC_FRAME_COUNT: [u32; 697] = [
@@ -3131,7 +3138,7 @@ pub(crate) const HOLIDAY_ZOMBIE_SHEETS: &[u32] = &[319, 320, 321, 331, 332];
 /// vanilla's `TextureAssets.Npc[type]`), keyed by the vanilla net id in
 /// `NpcAssets::npc_sheets` exactly like `HOLIDAY_ZOMBIE_SHEETS`. 489 draws
 /// its 9-row humanoid strip, 490 its 8-row flap strip
-/// (`Main.npcFrameCount`, `Main.cs:67132`).
+/// (`Main.npcFrameCount`, `Main.cs:2047-2119`).
 pub(crate) const BLOOD_MOON_SHEETS: &[u32] = &[489, 490];
 
 /// W4-g5 — the two unclaimed aiStyle-8 casters' own sheets (the vanilla's
@@ -3290,7 +3297,7 @@ pub(crate) const D37_SHEETS: &[u32] = &[
 /// W4-c10 — the waterfowl family's own sheets (`TextureAssets.Npc[type]`),
 /// keyed by the vanilla net id in `NpcAssets::npc_sheets` exactly like
 /// `SMALL_KIND_SHEETS`. All eight are 15-row strips
-/// (`Main.npcFrameCount[362..365/602/603/608/609]` = 15, `Main.cs:67082`).
+/// (`Main.npcFrameCount[362..365/602/603/608/609]` = 15, `Main.cs:2047-2119`).
 pub(crate) const WATERFOWL_SHEETS: &[u32] = &[362, 363, 364, 365, 602, 603, 608, 609];
 
 /// W4-d40 sheets phase: the 421-490 band's 35 PACKED kinds' own sheets
@@ -3391,7 +3398,7 @@ pub(crate) const STYLE10_SHEETS: &[u32] = &[
     694, // the Water Bolt Mimic
 ];
 /// `NpcAssets::npc_sheets` exactly like `WATERFOWL_SHEETS`. Row counts
-/// (`Main.npcFrameCount`, `Main.cs:67082`): 357→2, 442→5, 443→7, 444→3,
+/// (`Main.npcFrameCount`, `Main.cs:2047-2119`): 357→2, 442→5, 443→7, 444→3,
 /// 445→13, 446→2, 447→6, 448→2, 484→2, 485/486/487→4.
 pub(crate) const CRITTER_TAIL_SHEETS: &[u32] =
     &[357, 442, 443, 444, 445, 446, 447, 448, 484, 485, 486, 487];
@@ -3482,7 +3489,7 @@ pub(crate) const FIREFLY_SHEETS: &[u32] = &[355, 358, 654, 677];
 /// harness, LZX first-frame): 357/448/606 14×16, 374/375 38×144,
 /// 484 18×20, 485/486/487 18×72 — 17,424 padded px total (PAD 2), the
 /// rows divide evenly by `npcFrameCount` (2/4/4/2/2/4/4/4/2,
-/// `Main.cs:67082`). No code change here — the census + the witness.
+/// `Main.cs:2047-2119`). No code change here — the census + the witness.
 // E8 merge: the 448/484-487 dups ride d40's D40_SHEETS (the dup drop).
 pub(crate) const CRAWLER_SHEETS: &[u32] = &[357, 374, 375, 606];
 /// The snail wall-crawler family + its shimmer target (W4-c9): the Snail
@@ -4701,6 +4708,20 @@ fn sleeping_rotation_pivot(player: &Player, sleep_pos_offset: [f32; 2]) -> [f32;
     ]
 }
 
+/// `Player.GetHairColor` (`Player.cs:56615-56618`) and
+/// `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4172`) sample the
+/// light from the RAW `player.position`: the hair at
+/// `(position.X + width*0.5, position.Y + height*0.25)` and the eyebrella
+/// cloud at `(Top.X, Top.Y - 30)` = `(position.X + width*0.5, position.Y - 30)`
+/// (`Entity.Top`, `Entity.cs:86-91`). Neither uses the mount/sit/sleep/gfx
+/// adjusted draw `Position`. Returns `(tx, ty_hair, ty_eyebrella)` in tiles.
+fn hair_cloud_light_tiles(player: &Player) -> (i32, i32, i32) {
+    let tx = ((player.x + player.width * 0.5) / TILE_PX) as i32;
+    let ty_hair = ((player.y + player.height * 0.25) / TILE_PX) as i32;
+    let ty_eyebrella = ((player.y - 30.0) / TILE_PX) as i32;
+    (tx, ty_hair, ty_eyebrella)
+}
+
 /// The composite layer set [`draw_player`] pushes. The live player's
 /// `PlayerDrawSet.shadow` is the F-1 `ShouldNotDraw` stand-in
 /// (`player_layers::draw_shadow_for`); the dodge/armour ghost copies use
@@ -4815,15 +4836,22 @@ fn player_draw_layers_with_shadow(
     let light_bright = style.shade(light.get(tx, ty_body), tx, ty_body, anim_time);
     let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
     let light_legs = style.shade_plain(light.get(tx, ty_legs), tx, ty_legs, anim_time);
-    // `Player.cs:55888-55892` (hair): `Lighting.GetColor` (the ×1.2 variant)
-    // at the head tile.
-    let light_head_bright = style.shade(light.get(tx, ty_head), tx, ty_head, anim_time);
-    // `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4047`):
-    // `Lighting.GetColor((Top + (0,-30)).ToTileCoordinates())`. `Top` is
-    // `position + (width/2, 0)` (`Entity.cs:86-91`), so the x tile is the
-    // already-computed `tx`; the y sample sits 30 px above the hitbox top.
-    let ty_eyebrella = ((position_y - 30.0) / TILE_PX as f32) as i32;
-    let light_eyebrella = style.shade(light.get(tx, ty_eyebrella), tx, ty_eyebrella, anim_time);
+    // `Player.GetHairColor` (`Player.cs:56615-56618`) and
+    // `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4172`) sample their
+    // light from the RAW `player.position`, NOT the mount/sit/sleep/gfx
+    // adjusted draw `Position` above (`PlayerDrawSet.Position`).
+    let (raw_tx, ty_hair, ty_eyebrella) = hair_cloud_light_tiles(player);
+    // `PlayerDrawSet.cs:441`: `colorHair = GetImmuneAlpha(GetHairColor(), ...)`
+    // lights the hair at `((position.X + width*0.5)/16, (position.Y +
+    // height*0.25)/16)` (`Player.cs:56617`).
+    let light_head_bright =
+        style.shade(light.get(raw_tx, ty_hair), raw_tx, ty_hair, anim_time);
+    // `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4172`):
+    // `Lighting.GetColor((drawPlayer.Top + (0,-30)).ToTileCoordinates())`.
+    // `Top` is `position + (width/2, 0)` (`Entity.cs:86-91`) from the raw
+    // position, so the y sample sits 30 px above the raw hitbox top.
+    let light_eyebrella =
+        style.shade(light.get(raw_tx, ty_eyebrella), raw_tx, ty_eyebrella, anim_time);
     // F6-23 — the draw-only accessory slots + dyes (`Player.cs:36753-37001`).
     let acc = super::player_layers::visible_accessory_slots(player);
     // `PlayerDrawSet.cs:432-437`: `Mount.currentShader = drawPlayer.mount.Cart
@@ -5205,19 +5233,23 @@ fn armor_effect_ghosts(
     if (head == 80 || head == 79 || head == 78 || head == 283) && body == 51 && legs == 47 {
         set(false, false, false, false, true);
     }
-    // `Player.cs:37473-37477`: the Shadow armor set (head 4 / body 27 /
-    // legs 26) with THREE Shadow Dyes (`GetEffectiveDye(0..2).dye == 30`,
-    // i.e. `ItemID.ShadowDye = 2871`) arms the shadow AND the outline.
-    // `player.dye_slots[0..2]` is the port's effective armor dye cache
-    // (`UpdateDyes`' `c_head/c_body/c_legs` source), so the gate reads the
-    // same bytes the shader pass does.
-    const SHADOW_DYE: u16 = 2871;
+    // `Player.cs:37473-37477` (this 1.4.6.2 decompile): the armor-slot trio
+    // head 4 / body 27 / legs 26 (`ArmorIDs.cs:41/740/1162`:
+    // GoldHelmet/FrostBreastplate/FrostLeggings) with THREE effective dyes
+    // whose `Item.dye == 30` (`GetEffectiveDye(0..2).dye == 30`) arms the
+    // shadow AND the outline. Shader id 30 is the Sky Blue and Black Dye
+    // (item 1026, `ItemDef.dye = 30`), NOT the Shadow Dye (2871 = id 56, the
+    // old gate). `player.dye_slots[0..2]` is the port's effective armor dye
+    // cache (`UpdateDyes`' `c_head/c_body/c_legs` source), so the gate reads
+    // the same slots the shader pass does; `registry::get(...).dye` is the
+    // `Item.dye` byte `GetShaderIdFromItemId` assigns (`Item.cs:48713`).
+    let dye_id = |i: usize| registry::get(player.dye_slots[i]).map_or(0, |d| d.dye);
     if head == 4
         && body == 27
         && legs == 26
-        && player.dye_slots[0] == SHADOW_DYE
-        && player.dye_slots[1] == SHADOW_DYE
-        && player.dye_slots[2] == SHADOW_DYE
+        && dye_id(0) == 30
+        && dye_id(1) == 30
+        && dye_id(2) == 30
     {
         set(true, false, true, false, false);
     }
@@ -6350,6 +6382,27 @@ pub(crate) fn draw_player_map_icon(
     quads
 }
 
+/// `Main.DrawHealthBar`'s filled width for the Destroyer's shared bar
+/// (`Main.cs:47195`, `:22328-22339`, `:22391-22394`). `DrawInterface_14`
+/// gates the bar on the OUTER segment's `life != lifeMax` (`:47062`, applied in
+/// [`draw_npc_health_bars`]'s loop before the 134-136 arm); once inside, the
+/// C# passes the head's (`num5`) life/lifeMax straight to `DrawHealthBar`,
+/// which only returns early on `Health <= 0` — so a full head with a damaged
+/// segment still draws the full 36-px bar. `None` is the `:22330-22333`
+/// early return; the width is `(int)(36 * clamp(life/max))` floored at 3
+/// (`:22334-22339`, `:22391-22394`).
+fn destroyer_bar_filled_width(life: i32, max_life: i32) -> Option<i32> {
+    if life <= 0 || max_life <= 0 {
+        return None;
+    }
+    let ratio = (life as f32 / max_life as f32).clamp(0.0, 1.0);
+    let mut width = (crate::combat_text::BAR_WIDTH * ratio) as i32;
+    if width < 3 {
+        width = 3;
+    }
+    Some(width)
+}
+
 #[allow(clippy::too_many_arguments)]
 /// `Main.DrawInterface_14_EntityHealthBars`'s ordinary arm
 /// (`Main.cs:46021-46024`): every NPC with `life != lifeMax` and `ShowLife`
@@ -6395,6 +6448,14 @@ pub(crate) fn draw_npc_health_bars(
     let mut destroyer_bar_done = false;
     for (idx, npc) in npcs.iter().enumerate().rev() {
         if !npc_shows_health_bar_expert(npc, expert) {
+            continue;
+        }
+        // `Main.cs:47062`: `if (npc[num2].life != npc[num2].lifeMax &&
+        // npc[num2].ShowLife)` — the `life != lifeMax` gate sits on the OUTER
+        // NPC (every slot, the Destroyer segments included) BEFORE the 134-136
+        // arm. The head's life is never re-gated inside (a full head with a
+        // damaged segment still draws the shared bar, `:47195`).
+        if npc.hp == npc.max_hp {
             continue;
         }
         // `position += netOffset` (`Main.cs:45831`, restored at `:46108`) —
@@ -6486,18 +6547,12 @@ pub(crate) fn draw_npc_health_bars(
             let wy = smoothed.y + h * 0.5;
             let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale * zoom;
             let sy = (wy - camera.y) * zoom + screen.y * 0.5;
-            let bar_w = match crate::combat_text::health_bar_rect(
-                crate::combat_text::Rect {
-                    x: n.x,
-                    y: n.y,
-                    width: w,
-                    height: h,
-                },
-                life,
-                max_life,
-            ) {
-                Some(bar) => bar.width as i32,
-                None => continue,
+            // `Main.cs:47195`: `DrawHealthBar(..., npc[num5].life,
+            // npc[num5].lifeMax, ...)` — the head's pool with only the
+            // `Health <= 0` early return (`:22330-22333`), NO `life != lifeMax`
+            // re-check (the gate was the outer segment's, `:47062`).
+            let Some(bar_w) = destroyer_bar_filled_width(life, max_life) else {
+                continue;
             };
             for (is_hb1, src_x, dst_x, width) in crate::combat_text::bar_slices(bar_w) {
                 let sheet = if is_hb1 { hb1 } else { hb2 };
@@ -6639,8 +6694,10 @@ fn worm_health_bar_anchor(head: &Npc, npcs: &[Npc], from: usize, tail_id: u16) -
 }
 
 /// The `DrawInterface_14_EntityHealthBars` per-NPC gates before the
-/// `life != lifeMax` test (which [`crate::combat_text::health_bar_rect`]
-/// carries): `active && type > 0 && shimmerTransparency == 0f`
+/// `life != lifeMax` test (the outer loop's `:47062` gate in
+/// [`draw_npc_health_bars`]; [`crate::combat_text::health_bar_rect`] still
+/// carries it for the ordinary arm): `active && type > 0 &&
+/// shimmerTransparency == 0f`
 /// (`Main.cs:45832`), `ShowLife` (`:45835` — `NPC.cs:6832-6842`:
 /// `dontTakeDamage ? dontTakeDamageStillShowLife : true`, and the only
 /// `dontTakeDamageStillShowLife = true` default is type 412, the solar
@@ -6998,6 +7055,15 @@ fn pumpking_cloak_anchor(n: &Npc) -> ([f32; 2], (i32, i32)) {
     )
 }
 
+/// F491 c2107 (a16-096) — `Main.cs:26301-26304`: the Wraith's nine trail
+/// copies. For `i` in `1..10`: the colour is
+/// `(110 - i*10, 110 - i*10, 110 - i*10, 110 - i*10)`, i.e. `k = (110 - i*10)/255`
+/// on all four channels, and the position is `pos - velocity * i * 0.5`.
+fn wraith_eye_trail(i: u32, vx: f32, vy: f32) -> ([f32; 2], [f32; 4]) {
+    let k = (110 - i * 10) as f32 / 255.0;
+    ([-vx * i as f32 * 0.5, -vy * i as f32 * 0.5], [k, k, k, k])
+}
+
 // The frame arms of the `match n.kind` below must stay a single dispatch: an
 // appended arm never reaches the GPU when an earlier arm already covers the
 // kind, and the compiler only warns (`unreachable_patterns`). Several M4-NPC
@@ -7228,7 +7294,7 @@ pub(crate) fn draw_npcs(
             NpcKind::DemonEye => generic_anchor(assets.eye.as_ref(), 2, n, w, h),
             NpcKind::WanderingEye => (
                 assets.wandering_eye.as_ref(),
-                // `Main.npcFrameCount[133] = 4` (Main.cs:67082).
+                // `Main.npcFrameCount[133] = 4` (Main.cs:2047-2119).
                 assets.wandering_eye.as_ref().map_or(24.0, |t| t.h / 4.0),
                 assets
                     .wandering_eye
@@ -7242,7 +7308,7 @@ pub(crate) fn draw_npcs(
             // rows ride each kind's `Main.npcFrameCount` (`npc.rs`'s
             // `humanoid_frame_count`). The Zombie rides the same anchor over
             // NPC_3 — 38x144, three 48-px rows (`Main.npcFrameCount[3]` = 3,
-            // `Main.cs:67082`); dividing by 1 squeezed all three rows into
+            // `Main.cs:2047-2119`); dividing by 1 squeezed all three rows into
             // one quad.
             NpcKind::Zombie => humanoid_draw(assets.zombie.as_ref(), 3, n, w, h),
             NpcKind::Guide => humanoid_draw(assets.guide.as_ref(), 26, n, w, h),
@@ -7322,7 +7388,7 @@ pub(crate) fn draw_npcs(
             // silently shadowed the faithful arm.
             // The Queen Bee: the 2-frame 66x66 sheet.
             // NPC_222 is 172x1824 — twelve 152-px rows
-            // (`Main.npcFrameCount[222]` = 12, `Main.cs:67082`; the v1
+            // (`Main.npcFrameCount[222]` = 12, `Main.cs:2047-2119`; the v1
             // divided by 2 and drew a 66x66 quad at the box's corner,
             // sampling a 912-px slice of the sheet as "one frame").
             NpcKind::QueenBee => boss_draw(assets.queen_bee.as_ref(), 12, n, w, h),
@@ -7333,7 +7399,7 @@ pub(crate) fn draw_npcs(
             NpcKind::SkeletronHead => boss_draw(assets.skeletron_head.as_ref(), 2, n, w, h),
             // The WoF: the single-frame sheet over the 120x120 hitbox.
                         // NPC_113 is 142x212 — two 106-px rows
-            // (`Main.npcFrameCount[113]` = 2, `Main.cs:67082`; the v1 read
+            // (`Main.npcFrameCount[113]` = 2, `Main.cs:2047-2119`; the v1 read
             // `t.h` as the frame height and drew a 120x120 box quad).
             NpcKind::WallOfFlesh => boss_draw(assets.wof.as_ref(), 2, n, w, h),
             // The hungry: `Main.npcFrameCount[115] = 3` frames of 30×30; the
@@ -7371,7 +7437,7 @@ pub(crate) fn draw_npcs(
             // The martians: one sheet per kind at the generic anchor — the
             // Officer's 9 rows of 46, the Grunt's 9 of 44, the Engineer's
             // 11 of 46, the Gigazapper's 9 of 46 (`Main.npcFrameCount`,
-            // `Main.cs:67082`); the v1 shared NPC_383 across all four and
+            // `Main.cs:2047-2119`); the v1 shared NPC_383 across all four and
             // drew the 18x40 box.
             NpcKind::MartianOfficer => martian_draw(assets.martian_officer.as_ref(), 9, n, w, h),
             NpcKind::GrayGrunt => martian_draw(assets.gray_grunt.as_ref(), 9, n, w, h),
@@ -7443,7 +7509,7 @@ pub(crate) fn draw_npcs(
             // The DD2 goblin attackers: ONE sheet per tier — NPC_552 (tier
             // 1) 58x672, NPC_553 (tier 2) 66x672, NPC_554 (tier 3) 66x672,
             // all 14 rows (`Main.npcFrameCount[552..554] = 14`,
-            // `Main.cs:67082`). The v1 read NPC_553 for all three and drew
+            // `Main.cs:2047-2119`). The v1 read NPC_553 for all three and drew
             // every one inside an 18x40 box at the hitbox corner, so the
             // tiers shared one artwork and the art sampled a 48-px slice.
             NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 | NpcKind::DD2GoblinT3 => {
@@ -7640,7 +7706,7 @@ pub(crate) fn draw_npcs(
             // only the sheet's first kind ever showed its real art and the
             // rest sampled a wrong row of a foreign sheet). Each arm now
             // reads its own `NPC_<netID>` sheet at the vanilla row count
-            // (`Main.npcFrameCount`, `Main.cs:67082`) through the generic
+            // (`Main.npcFrameCount`, `Main.cs:2047-2119`) through the generic
             // anchor (`Main.cs:25511-25516`), and the frame's real size
             // (`NPC.SetFrameSize`, `NPC.cs:90780-90800`) is the quad.
             NpcKind::StardustCellBig => scaled_anchor(assets.npc_sheet(405), 4, n, w, h),
@@ -7762,7 +7828,7 @@ pub(crate) fn draw_npcs(
             NpcKind::TheDestroyerTail => generic_anchor(assets.npc_sheet(136), 1, n, w, h),
             NpcKind::Probe => generic_anchor(assets.npc_sheet(139), 1, n, w, h),
             // The Prime: the head's 6-row strip (NPC_127 is 140x940 —
-            // 156-px rows, `Main.npcFrameCount[127]` = 6, `Main.cs:67082`;
+            // 156-px rows, `Main.npcFrameCount[127]` = 6, `Main.cs:2047-2119`;
             // the v1 read `t.h` and sampled the whole strip as one frame
             // at the box's 80x102).
             NpcKind::SkeletronPrime => prime_draw(assets.prime.as_ref(), 6, n, w, h),
@@ -7783,7 +7849,7 @@ pub(crate) fn draw_npcs(
             // The Plantera: the 5-frame 86x86 sheet.
             NpcKind::Plantera => (
                 // NPC_262 is 116x1232 — eight 154-px rows
-                // (`Main.npcFrameCount[262]` = 8, `Main.cs:67082`; the v1
+                // (`Main.npcFrameCount[262]` = 8, `Main.cs:2047-2119`; the v1
                 // divided by 5 and drew an 86x86 box-sized quad at the
                 // box's corner).
                 boss_draw(assets.plantera.as_ref(), 8, n, w, h)
@@ -7895,7 +7961,7 @@ pub(crate) fn draw_npcs(
                         // NPC_114 is 130x212 — two 106-px rows (`Main.npcFrameCount[114]` = 2).
             NpcKind::WallOfFleshEye => boss_draw(assets.wof_eye.as_ref(), 2, n, w, h),
             // The Prime's limbs (`Main.npcFrameCount` 128/129/130/131 =
-            // 1/2/2/1, `Main.cs:67082`): the cannon 38x76, the saw's 2
+            // 1/2/2/1, `Main.cs:2047-2119`): the cannon 38x76, the saw's 2
             // rows of 78, the vice's 2 rows of 70, the laser 40x62 — each
             // at the generic anchor (the v1 read `t.h` as the frame height
             // and pinned every kind to row 0).
@@ -7921,8 +7987,10 @@ pub(crate) fn draw_npcs(
                 humanoid_draw(tex, 15, n, w, h)
             }
             // The goblin army's fighters: the humanoid strips (the 16-frame
-            // family 26/27/28/111, the summoner's 20) — the frame height
-            // rides each sheet, the display box the zombie's 38x48 shape.
+            // family 26/27/28, the archer's 21 (111) and the summoner's 20 —
+            // `Main.npcFrameCount` 26/27/28 = 16, 111 = 21, 471 = 20,
+            // `Main.cs:2047-2119`) — the frame height rides each sheet, the
+            // display box the zombie's 38x48 shape.
             NpcKind::GoblinThief
             | NpcKind::GoblinWarrior
             | NpcKind::GoblinArcher
@@ -7940,7 +8008,7 @@ pub(crate) fn draw_npcs(
             // The Cave Bat: the 5-frame flap over the 22x18 frames.
             // The casters: the humanoid sheets — the sorcerer's strip is 3
             // frames, the Dark Caster's 6 (`Main.npcFrameCount` 29/32/45,
-            // `Main.cs:67082`), the display box the zombie's 38x48 shape.
+            // `Main.cs:2047-2119`), the display box the zombie's 38x48 shape.
             NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster => {
                 let (tex, count) = match n.kind {
                     NpcKind::GoblinSorcerer => (assets.goblin_sorcerer.as_ref(), 3),
@@ -7950,7 +8018,7 @@ pub(crate) fn draw_npcs(
                 humanoid_draw(tex, count, n, w, h)
             }
             // The Desert Djinn: the 16-frame `NPC_533` strip
-            // (`Main.npcFrameCount[533]` = 16, `Main.cs:67082`) — rows 0..7
+            // (`Main.npcFrameCount[533]` = 16, `Main.cs:2047-2119`) — rows 0..7
             // hover, 8..15 cast (`FindFrame` case 533's `+ num * 8` bank,
             // `NPC.cs:69989-69992`).
             NpcKind::DesertDjinn => humanoid_draw(assets.desert_djinn.as_ref(), 16, n, w, h),
@@ -7971,10 +8039,10 @@ pub(crate) fn draw_npcs(
                 pumpkin_moon_draw(tex, 1, n, w, h)
             }
             // The swimmers: the 6/6/4-frame strips (`Main.npcFrameCount`
-            // 55/58/65, `Main.cs:67082`) over the hitbox.
+            // 55/58/65, `Main.cs:2047-2119`) over the hitbox.
             NpcKind::Goldfish | NpcKind::Piranha | NpcKind::Shark => {
                 // The swimmers: `Main.npcFrameCount` 55/58 = 6, 65 = 4
-                // (`Main.cs:67082`) — the sheets divide into 28-px rows
+                // (`Main.cs:2047-2119`) — the sheets divide into 28-px rows
                 // (NPC_55/58's 38x168) and 48-px rows (NPC_65's 120x192),
                 // the frames wider than the boxes (38/100); the generic
                 // anchor centres each frame on the box's centre-X with its
@@ -8018,7 +8086,7 @@ pub(crate) fn draw_npcs(
                     _ => assets.eow_tail.as_ref(),
                 };
                 // The worms are single-frame (`Main.npcFrameCount` 7..15
-                // = 1, `Main.cs:67082`): the sheets' frames — NPC_7/8/9
+                // = 1, `Main.cs:2047-2119`): the sheets' frames — NPC_7/8/9
                 // 30x48, NPC_10/11/12 18x30, NPC_13/14/15 46x90 — are
                 // wider and taller than the segment boxes (22/14/38); the
                 // generic anchor centres each frame on the box's centre-X
@@ -8056,7 +8124,7 @@ pub(crate) fn draw_npcs(
             NpcKind::EaterOfSouls | NpcKind::Hornet | NpcKind::MeteorHead => {
                 // The hovers: `FindFrame`'s case 6 (`NPC.cs`, the 8-tick
                 // advance over `Main.npcFrameCount` — 6 = 2, 42 = 3, 23 =
-                // 2, `Main.cs:67082`) matches the port's machine; the
+                // 2, `Main.cs:2047-2119`) matches the port's machine; the
                 // sheets' frames are NPC_6 42x80, NPC_42 48x40, NPC_23
                 // 26x28 — wider than the boxes (30/34/22) — so the generic
                 // anchor centres each frame on the box's centre-X with its
@@ -8077,7 +8145,7 @@ pub(crate) fn draw_npcs(
                 )
             }
             // The volley bees (S1-D-3 W-3): the case-49 group's draw —
-            // `Main.npcFrameCount[210/211] = 4` (`Main.cs:67082`); the
+            // `Main.npcFrameCount[210/211] = 4` (`Main.cs:2047-2119`); the
             // generic anchor centres each frame on the box's centre-X
             // with its centre 4 px below the bottom (`Main.cs:25511-25516`).
             NpcKind::Bee | NpcKind::BeeSmall => {
@@ -8086,7 +8154,7 @@ pub(crate) fn draw_npcs(
             }
             NpcKind::CaveBat | NpcKind::JungleBat | NpcKind::Hellbat | NpcKind::VoodooDemon => {
                 // The bats: `Main.npcFrameCount` 49/51/60/66 = 5
-                // (`Main.cs:67082`); NPC_49/51/60 are 44x160 (5 rows of
+                // (`Main.cs:2047-2119`); NPC_49/51/60 are 44x160 (5 rows of
                 // 32), NPC_66 86x440 (5 rows of 88); the generic anchor
                 // centres each frame on the box's centre-X with its centre
                 // 4 px below the bottom (`Main.cs:25511-25516`) — the v1
@@ -8133,7 +8201,7 @@ pub(crate) fn draw_npcs(
             // `PUMPKIN_SHEETS` rows) at `SetFrameSize`'s row height
             // (`NPC.cs:90780-90800`'s integer division over the sheet, the
             // row count the C#'s `Main.npcFrameCount[type]` gives —
-            // `Main.cs:67082`: 305-309 six frames, 310-314 fifteen, 315
+            // `Main.cs:2047-2119`: 305-309 six frames, 310-314 fifteen, 315
             // eleven, 325 ten, 326 fourteen, 327 twelve, 329 ten, 330 eight)
             // with the generic centred anchor (`Main.cs:25511-25516`).
             NpcKind::Scarecrow1
@@ -8176,7 +8244,7 @@ pub(crate) fn draw_npcs(
             // S1-D-3ff wave A — the 24 LOW-id kinds draw their OWN sheet
             // (`TextureAssets.Npc[type]` — the `WAVE_A_SHEETS` rows) at
             // `SetFrameSize`'s integer-division row height over
-            // `Main.npcFrameCount[type]` (`Main.cs:67082`: the slimes and
+            // `Main.npcFrameCount[type]` (`Main.cs:2047-2119`: the slimes and
             // eyes 2 rows, the walkers 3) with the generic centred anchor
             // (`Main.cs:25511-25516`) — the pumpkin family's shape.
             // W4-g12 doc-sweep: the slimes' C# `scale` rows
@@ -8232,7 +8300,7 @@ pub(crate) fn draw_npcs(
             // S1-D-3z — the blood-moon pair draws its OWN sheet
             // (`TextureAssets.Npc[type]`, the `BLOOD_MOON_SHEETS` rows):
             // 489 the 9-row humanoid strip, 490 the 8-row flap strip
-            // (`Main.npcFrameCount`, `Main.cs:67132`) with the generic
+            // (`Main.npcFrameCount`, `Main.cs:2047-2119`) with the generic
             // centred anchor — the holiday zombies' shape.
             | NpcKind::BloodZombie
             | NpcKind::Drippler => {
@@ -8242,7 +8310,7 @@ pub(crate) fn draw_npcs(
             // The Frost Moon family (`S1-F-13c` slice A): each kind draws
             // its own sheet (the `SNOW_SHEETS` rows) at `SetFrameSize`'s row
             // height over the C#'s `Main.npcFrameCount[type]`
-            // (`Main.cs:67082`: 338-340 fifteen frames, 341 six, 342 three,
+            // (`Main.cs:2047-2119`: 338-340 fifteen frames, 341 six, 342 three,
             // 343 ten, 344 ten) with the generic centred anchor
             // (`Main.cs:25511-25516`) — the same shape as the pumpkin arm.
             NpcKind::ZombieElf
@@ -8258,7 +8326,7 @@ pub(crate) fn draw_npcs(
             // S1-D-3 W-9 fishron wiring — the boss + its three hazards
             // draw their OWN sheets (`FISHRON_SHEETS`) at
             // `Main.npcFrameCount[type]` rows (370 = 8, 371/372/373 =
-            // 2/4/4, `Main.cs:67121`) with the generic centred anchor —
+            // 2/4/4, `Main.cs:2047-2119`) with the generic centred anchor —
             // the wave-A shape. The bubble/sharkron FindFrame pins row 1;
             // the boss's state strip walks rows 0..7.
             NpcKind::DukeFishron
@@ -8271,7 +8339,7 @@ pub(crate) fn draw_npcs(
             // The small-kinds wiring wave (S1-D-3-wire-smallkinds): each
             // kind draws its own sheet (`SMALL_KIND_SHEETS`) at
             // `SetFrameSize`'s integer-division row height over
-            // `Main.npcFrameCount[type]` (`Main.cs:67082`: 72 four frames,
+            // `Main.npcFrameCount[type]` (`Main.cs:2047-2119`: 72 four frames,
             // 250 four, 288 three) with the generic centred anchor
             // (`Main.cs:25511-25516`) — the pumpkin arm's shape. The
             // BlazingWheel's 1.2 scale rides `scaled_anchor` (the stardust
@@ -8290,7 +8358,7 @@ pub(crate) fn draw_npcs(
             // five NPC_73/74/75/77/78 are PACKED (D35_SHEETS, 8188/8188 px
             // main/font — tools/_d35_final_pack.js); the rows divide the
             // real strips (40x896/30x120/54x136/40x840/40x896) at the
-            // Main.npcFrameCount counts (16/5/4/15/16, Main.cs:67091).
+            // Main.npcFrameCount counts (16/5/4/15/16, Main.cs:2047-2119).
             NpcKind::GoblinScout => humanoid_draw(assets.npc_sheet(73), 16, n, w, h),
             NpcKind::Bird => generic_anchor(assets.npc_sheet(74), 5, n, w, h),
             NpcKind::Pixie => generic_anchor(assets.npc_sheet(75), 4, n, w, h),
@@ -8517,7 +8585,7 @@ pub(crate) fn draw_npcs(
             // 20 deferred return None and the draw skips — the wyvern
             // precedent) at `SetFrameSize`'s integer-division row height
             // (`NPC.cs:66666`) over `Main.npcFrameCount[type]`
-            // (`Main.cs:67082`, `npc_rows`), generic centred anchor
+            // (`Main.cs:2047-2119`, `npc_rows`), generic centred anchor
             // (`Main.cs:25511-25516`) — the blood-moon/small-kinds shape.
             // The Hide-fold kinds (ArmedZombie*, BoneThrowingSkeleton*,
             // CultistDragonBody*, MothronEgg, TargetDummy) draw their own
@@ -8818,7 +8886,7 @@ pub(crate) fn draw_npcs(
             // W4-d37 — the NPCID 211-280 band draws its OWN sheet
             // (`TextureAssets.Npc[type]`, the `D37_SHEETS` rows) at
             // `SetFrameSize`'s integer-division row height over
-            // `Main.npcFrameCount[type]` (`Main.cs:67082`) with the generic
+            // `Main.npcFrameCount[type]` (`Main.cs:2047-2119`) with the generic
             // centred anchor (`Main.cs:25511-25516`) — the wave-A shape.
             NpcKind::CochinealBeetle
             | NpcKind::CyanBeetle
@@ -9002,7 +9070,7 @@ pub(crate) fn draw_npcs(
             // rekeyed per 329 s3 - d34/d38 have no GetAlpha overrides).
             // W4-c4: the style-44 swimmers draw their own sheets
             // (`STYLE44_SHEETS`) at `SetFrameSize`'s integer-division row
-            // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
+            // height over `Main.npcFrameCount[type]` (`Main.cs:2047-2119`:
             // 224/587 four frames, 509/581 nine) with the generic centred
             // anchor — the small-kinds arm's shape. All four rotate (the
             // whitelist below): the antlions' AI tilt (`NPC.cs:30963`/
@@ -9017,7 +9085,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-c4: the style-16 swimmers draw their own sheets
             // (`STYLE16_SHEETS`) at `SetFrameSize`'s integer-division row
-            // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
+            // height over `Main.npcFrameCount[type]` (`Main.cs:2047-2119`:
             // 57/157/241/465/592/607/688 six frames, 615 five, 692 sixteen)
             // with the generic centred anchor — the style-44 arm's shape.
             // All nine rotate (the whitelist below): the AI's
@@ -9104,7 +9172,7 @@ pub(crate) fn draw_npcs(
             // W4-c7 — the firefly family draws its own sheet
             // (`FIREFLY_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (355/358/654 four
-            // rows, 677 four — `Main.cs:67082`; the FindFrame case-677
+            // rows, 677 four — `Main.cs:2047-2119`; the FindFrame case-677
             // wrap at 5 is the vanilla's own over-read quirk, kept in
             // `find_frame`). The `NPC.scale` latch (0.75..1.10) rides
             // `scaled_anchor` (the BlazingWheel's convention); only the
@@ -9115,7 +9183,7 @@ pub(crate) fn draw_npcs(
             // W4-c8 — the crawling-critter family draws its own sheet
             // (`CRAWLER_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (357/448/484/606 two
-            // rows, 374/375/485/486/487 four — `Main.cs:67082`) with the
+            // rows, 374/375/485/486/487 four — `Main.cs:2047-2119`) with the
             // generic centred anchor (`Main.cs:25511-25516`) — the
             // AngryNimbus shape. No kind writes `NPC.scale` (all 1f), so
             // the plain anchor stands; the airborne tilt / digger aim ride
@@ -9132,10 +9200,10 @@ pub(crate) fn draw_npcs(
             }
             // W4-c9 — the snail family + its shimmer target draw their
             // own sheets (`SNAIL_SHEETS`) at `Main.npcFrameCount[type]`
-            // rows (359/360/655 six, 677 four — `Main.cs:67121`/`:67125`)
+            // rows (359/360/655 six, 677 four — `Main.cs:2047-2119`)
             // W4-c9 — the snail family draws its own sheets
             // (`SNAIL_SHEETS`) at `Main.npcFrameCount[type]` rows
-            // (359/360/655 six — `Main.cs:67121`/`:67125`; the 677
+            // (359/360/655 six — `Main.cs:2047-2119`; the 677
             // draw deduped to c7's firefly arm)
             // with the generic centred anchor. The 359 scale roll
             // (`Next(80,111) * 0.01f`) and the 677 scale latch
@@ -9154,7 +9222,7 @@ pub(crate) fn draw_npcs(
             // W4-c10 — the waterfowl family: each kind draws its own
             // sheet (`WATERFOWL_SHEETS`) at `SetFrameSize`'s integer-
             // division row height over `Main.npcFrameCount[type]` = 15
-            // (`Main.cs:67082`) with the generic centred anchor — the
+            // (`Main.cs:2047-2119`) with the generic centred anchor — the
             // pumpkin arm's shape. The walkers' 4-tick walk strip and
             // the swimmers' wet/still/flight poses ride `find_frame`
             // (`NPC.cs:73747-73886`); the flight tilt rides the rotation
@@ -9173,7 +9241,7 @@ pub(crate) fn draw_npcs(
             // W4-c10 roster tail — the twelve critters: each kind draws
             // its own sheet (`CRITTER_TAIL_SHEETS`) at `SetFrameSize`'s
             // integer-division row height over its `Main.npcFrameCount`
-            // row (2/5/7/3/13/2/6/2/2/4/4/4, `Main.cs:67082`) with the
+            // row (2/5/7/3/13/2/6/2/2/4/4/4, `Main.cs:2047-2119`) with the
             // generic centred anchor — the waterfowl arm's shape. The
             // crawlers' 12-tick / |vx|*5 strips, the bird's flight band,
             // the bunny/mouse hops, the butterfly flap and the frog's
@@ -9193,14 +9261,14 @@ pub(crate) fn draw_npcs(
             // Grubby / Sluggy / Buggy (the identical texture_net_id shape).
             // W4-c4: the style-44 swimmers draw their own sheets
             // (`STYLE44_SHEETS`) at `SetFrameSize`'s integer-division row
-            // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
+            // height over `Main.npcFrameCount[type]` (`Main.cs:2047-2119`:
             // 224/587 four frames, 509/581 nine) with the generic centred
             // anchor — the small-kinds arm's shape. All four rotate (the
             // whitelist below): the antlions' AI tilt (`NPC.cs:30963`/
             // `:30996`) and the fish's FindFrame tilt (`:74768`/`:74773`).
             // W4-c4: the style-16 swimmers draw their own sheets
             // (`STYLE16_SHEETS`) at `SetFrameSize`'s integer-division row
-            // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
+            // height over `Main.npcFrameCount[type]` (`Main.cs:2047-2119`:
             // 57/157/241/465/592/607/688 six frames, 615 five, 692 sixteen)
             // with the generic centred anchor — the style-44 arm's shape.
             // All nine rotate (the whitelist below): the AI's
@@ -9219,7 +9287,7 @@ pub(crate) fn draw_npcs(
             // The man-eater family (W4-d23): each kind draws its own
             // `NPC_<id>` sheet at `Main.npcFrameCount[type]` rows
             // (43/56/175 three, 101 five, 259 four, 260 two —
-            // `Main.cs:67082`) with the generic centred anchor
+            // `Main.cs:2047-2119`) with the generic centred anchor
             // (`Main.cs:25511-25516`) — the pumpkin arm's shape. The
             // frame machines rest the bulbs at row 0 (no FindFrame case);
             // the chomp/Clinger strips animate. All six rotate (the
@@ -9230,7 +9298,7 @@ pub(crate) fn draw_npcs(
             }
             // The aiStyle-9 spit/flare family (W4-d23): each draws its own
             // `NPC_<id>` sheet at `Main.npcFrameCount[type]` rows (112/666
-            // one, 516 four — `Main.cs:67082`) with the generic centred
+            // one, 516 four — `Main.cs:2047-2119`) with the generic centred
             // anchor. The spits rest at row 0; the flare's strip animates.
             // The 516 AI writes `rotation` every tick (the whitelist below).
             NpcKind::VileSpitEoW | NpcKind::SolarFlare => {
@@ -9240,7 +9308,7 @@ pub(crate) fn draw_npcs(
             // The aiStyle-14 flyer family (W4-d23): each kind draws its
             // own `NPC_<id>` sheet at `Main.npcFrameCount[type]` rows
             // (48 six, 62/156 five, 93/121/137/150/151/152/158/226/660
-            // four, 634 five, 159 fifteen — `Main.cs:67082`) with the
+            // four, 634 five, 159 fifteen — `Main.cs:2047-2119`) with the
             // generic centred anchor — the pumpkin arm's shape. The
             // FindFrame machines animate the flap/counter strips; all
             // fourteen tilt (the vx×0.1 writes, the whitelist below).
@@ -9270,7 +9338,7 @@ pub(crate) fn draw_npcs(
             // rides the atlas-repack wave. The Unicorn arm mirrors d35
             // (6ed8c22f) verbatim; the row heights ride the integer
             // `SetFrameSize` division (`Main.npcFrameCount` 86 = 16,
-            // 155 = 13, `Main.cs:67082`).
+            // 155 = 13, `Main.cs:2047-2119`).
             NpcKind::Wolf => pumpkin_moon_draw(assets.npc_sheet(155), npc_rows(155), n, w, h),
             // W4-d25 STYLE-26 wiring (commit 2): the Tumbleweed's draw arm.
             // **Sheet deferral**: NPC_546 is NOT packed (the full-set bound
@@ -9382,7 +9450,7 @@ pub(crate) fn draw_npcs(
             // W4-d39 (research/125) — the Butterfly draws its own sheet
             // (`CRITTER_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[356]` = 24
-            // (`Main.cs:67082`) with the generic centred anchor
+            // (`Main.cs:2047-2119`) with the generic centred anchor
             // (`Main.cs:25511-25516`). The scale rides `n.scale` (the
             // AI's ai[3] latch) via `scaled_anchor` (the stardust cells'
             // convention); the Butterfly rotates (the whitelist below).
@@ -9416,7 +9484,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the cavern crawdads/shellies draw their OWN sheets
             // (`CAVERN_SHEETS`) at `Main.npcFrameCount[type]` rows
-            // (`Main.cs:67082`: 494/495 eight frames, 496/497 twelve) with
+            // (`Main.cs:2047-2119`: 494/495 eight frames, 496/497 twelve) with
             // the generic centred anchor — the wave-A shape.
             NpcKind::Crawdad | NpcKind::Crawdad2 | NpcKind::GiantShelly | NpcKind::GiantShelly2 => {
                 let ty = texture_net_id(n.kind);
@@ -9424,7 +9492,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the salamanders draw their OWN sheets
             // (`CAVERN_SHEETS`) at the 11-row strip
-            // (`Main.npcFrameCount[498..506]` = 11, `Main.cs:67082`) with
+            // (`Main.npcFrameCount[498..506]` = 11, `Main.cs:2047-2119`) with
             // the generic centred anchor — the wave-A shape.
             NpcKind::Salamander
             | NpcKind::Salamander2
@@ -9440,7 +9508,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the desert antlions + the Dune Splicer chain draw
             // their OWN sheets (`DESERT_SHEETS`) at `Main.npcFrameCount`
-            // rows (`Main.cs:67082`: 508 six, 509 nine, 510-512 one) with
+            // rows (`Main.cs:2047-2119`: 508 six, 509 nine, 510-512 one) with
             // the generic centred anchor — the wave-A shape. The chain's
             // segments rotate with the trail (the rotation whitelist).
             NpcKind::GiantWalkingAntlion
@@ -9452,7 +9520,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the Tomb Crawler chain + the solar fragments draw
             // their OWN sheets (`TOMB_SOLAR_SHEETS`) at
-            // `Main.npcFrameCount` rows (`Main.cs:67082`: 513-515 one,
+            // `Main.npcFrameCount` rows (`Main.cs:2047-2119`: 513-515 one,
             // 516 four, 519 one) with the generic centred anchor. The
             // chain's segments rotate with the trail; the flare spins.
             NpcKind::TombCrawlerHead
@@ -9464,7 +9532,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the ancient orbs + the desert ghouls draw their
             // OWN sheets (`ANCIENT_GHOUL_SHEETS`) at
-            // `Main.npcFrameCount` rows (`Main.cs:67082`: 522 one, 523
+            // `Main.npcFrameCount` rows (`Main.cs:2047-2119`: 522 one, 523
             // five, 524-526 eight) with the generic centred anchor.
             NpcKind::AncientLight
             | NpcKind::AncientDoom
@@ -9476,7 +9544,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the hallowed ghoul + the lamias + the sand
             // poachers draw their OWN sheets (`LAMIA_SCORPION_SHEETS`)
-            // at `Main.npcFrameCount` rows (`Main.cs:67082`: 527/528/529
+            // at `Main.npcFrameCount` rows (`Main.cs:2047-2119`: 527/528/529
             // eight/nine/nine, 530 five, 531 four) with the generic
             // centred anchor. The wall form rotates with its flight.
             NpcKind::DesertGhoulHallow
@@ -9489,7 +9557,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the basilisk + the tortured soul + the slimes +
             // the bride draw their OWN sheets (`BASILISK_SOUL_SHEETS`)
-            // at `Main.npcFrameCount` rows (`Main.cs:67082`: 532 eight,
+            // at `Main.npcFrameCount` rows (`Main.cs:2047-2119`: 532 eight,
             // 534 eight, 535 two, 536 three, 537 three) with the generic
             // centred anchor. The spiked slime's 1.1 scale rides
             // `scaled_anchor` (the BlazingWheel convention).
@@ -9514,7 +9582,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d41 — the critters + the tumbler draw their OWN sheets
             // (`CRITTER_TUMBLER_SHEETS`) at `Main.npcFrameCount` rows
-            // (`Main.cs:67082`: 538/539 six, 540 seven, 546 one) with
+            // (`Main.cs:2047-2119`: 538/539 six, 540 seven, 546 one) with
             // the generic centred anchor. The tumbler rotates with its
             // roll (the rotation whitelist).
             NpcKind::SquirrelRed
@@ -9525,7 +9593,7 @@ pub(crate) fn draw_npcs(
             // W4-e26 — the luck critters draw their own sheets
             // (`LUCK_CRITTER_SHEETS`) at `SetFrameSize`'s integer-division
             // row height over `Main.npcFrameCount[type]` (361 thirteen
-            // rows, 604/605 eight — `Main.cs:67082`). The ladybugs'
+            // rows, 604/605 eight — `Main.cs:2047-2119`). The ladybugs'
             // `NPC.scale` latch (0.7..0.9, `NPC.cs:47586`) rides
             // `scaled_anchor` (the BlazingWheel/firefly convention); the
             // Frog keeps scale 1 (the generic anchor). None rotates (the
@@ -9572,24 +9640,24 @@ pub(crate) fn draw_npcs(
             | NpcKind::PenguinBlack
             | NpcKind::GiantTortoise
             | NpcKind::IceTortoise
-            // W4-d36 E4b — Frankenstein's own 15-row strip (`Main.cs:67082`).
+            // W4-d36 E4b — Frankenstein's own 15-row strip (`Main.cs:2047-2119`).
             | NpcKind::Frankenstein
             // W4-d36 E4 batch 2 — the remaining fighters' own strips
-            // (163 = 8, 166 = 13, 167 = 15, `Main.cs:67082`). The Black
+            // (163 = 8, 166 = 13, 167 = 15, `Main.cs:2047-2119`). The Black
             // Recluse's `texture_net_id` row keeps the 163 draw sheet
             // under the 238 credit fold.
             | NpcKind::BlackRecluse
             | NpcKind::SwampThing
             | NpcKind::UndeadViking
             // W4-d36 E4 batch 3 — the five kinds' own strips (168 = 12,
-            // 170/171/180 = 14, 181 = 16, `Main.cs:67082`).
+            // 170/171/180 = 14, 181 = 16, `Main.cs:2047-2119`).
             | NpcKind::CorruptPenguin
             | NpcKind::PigronCorruption
             | NpcKind::PigronHallow
             | NpcKind::PigronCrimson
             | NpcKind::FaceMonster
             // W4-d36 E4 batch 4 — the four kinds' own strips (185 = 12,
-            // 197 = 15, 198 = 16, 199 = 8, `Main.cs:67082`). The Lihzahrd
+            // 197 = 15, 198 = 16, 199 = 8, `Main.cs:2047-2119`). The Lihzahrd
             // Crawler's `texture_net_id` row keeps the 199 draw sheet
             // under the 198 credit fold.
             | NpcKind::SnowFlinx
@@ -9617,7 +9685,7 @@ pub(crate) fn draw_npcs(
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
             // W4-d36 hover batch draw — own sheets at npc_rows (173 = 2,
-            // 176 = 2, 205 = 3, `Main.cs:67082`), the generic anchor (the
+            // 176 = 2, 205 = 3, `Main.cs:2047-2119`), the generic anchor (the
             // b0 convention; the repack wave packs the strips).
             NpcKind::Crimera
             | NpcKind::MossHornet
@@ -10836,6 +10904,48 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // F491 c2107 (a16-096) — `Main.cs:26298-26305`: the Wraith (82)
+        // draws its `WraithEye` overlay AFTER the body at the SAME
+        // anchor/frame/origin/rotation/flip in `Color.White`, then nine
+        // `110 - i*10` grey copies (alpha `k` too) at
+        // `pos - velocity * i * 0.5` for `i = 1..9`. The sheet is
+        // `Images/Wraith_Eyes` (`AssetInitializer.cs:627`).
+        if n.kind == NpcKind::Wraith {
+            if let Some(weye) = assets.wraith_eye.as_ref() {
+                let wuv = flip_uv(npc_frame_uv(weye, frame_h, n.frame()), flip_dir > 0);
+                let origin = npc_rotation_origin(n, frame_h, size);
+                for i in 0..10u32 {
+                    let (copy_pos, color) = if i == 0 {
+                        (pos, [1.0, 1.0, 1.0, 1.0])
+                    } else {
+                        let (off, color) = wraith_eye_trail(i, n.vx, n.vy);
+                        ([pos[0] + off[0], pos[1] + off[1]], color)
+                    };
+                    if n.rotation != 0.0 {
+                        let pivot = snap_to_screen(
+                            [copy_pos[0] + origin[0], copy_pos[1] + origin[1]],
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                        let (s, co) = n.rotation.sin_cos();
+                        let top_left = [
+                            pivot[0] - (origin[0] * co - origin[1] * s),
+                            pivot[1] - (origin[0] * s + origin[1] * co),
+                        ];
+                        r.push_sprite_rot(top_left, size, wuv, color, n.rotation);
+                    } else {
+                        r.push_sprite(
+                            snap_to_screen(copy_pos, camera, zoom, screen),
+                            size,
+                            wuv,
+                            color,
+                        );
+                    }
+                    quads += 1;
+                }
+            }
+        }
         quads += 1;
         // No health bar here: `Main.DrawNPC` (`Main.cs:22469`) /
         // `DrawNPCDirect` never draw one. The single NPC bar is
@@ -11333,7 +11443,7 @@ mod anchor_tests {
             (487, 18, 72, 4),
             (606, 14, 16, 2),
         ] {
-            assert_eq!(npc_rows(id), rows, "NPC_{id} frame count (Main.cs:67082)");
+            assert_eq!(npc_rows(id), rows, "NPC_{id} frame count (Main.cs:2047-2119)");
             assert_eq!(h % rows, 0, "NPC_{id} {w}x{h} divides by {rows} rows");
         }
         // The bestiary superset: the eight visible crawlers hold sheet
@@ -11549,7 +11659,7 @@ mod anchor_tests {
     /// is how each arm's row count was chosen. The sizes are the real
     /// `assets/Content/Images/NPC_*.xnb` dimensions, so a wrong divisor
     /// shows up as a fractional row here instead of a squashed sprite in
-    /// game. (`npcFrameCount` values are `Main.cs:67082`.)
+    /// game. (`npcFrameCount` values are `Main.cs:2047-2119`.)
     #[test]
     fn the_boss_strips_divide_into_their_vanilla_rows() {
         // (kind, sheet w, sheet h, npcFrameCount[type], the arm)
@@ -11591,7 +11701,7 @@ mod anchor_tests {
     }
 
     /// W4-d35 sheets phase: the 21 packed strips divide into their
-    /// `Main.npcFrameCount[type]` rows (`Main.cs:67082-67154`) — the real
+    /// `Main.npcFrameCount[type]` rows (`Main.cs:2047-2119`) — the real
     /// `.xnb` dims measured by the c4 LZX harness (`tools/_d35_dims.js`).
     /// A wrong divisor shows as a fractional row here, a squashed sprite
     /// in game (the boss-strips test's shape).
@@ -11748,7 +11858,7 @@ mod anchor_tests {
         // its own `NPC_<id>` sheet (`FROST_SHEETS`), and `FindFrame` walks
         // `npc_rows(texture_net_id(kind))` — the same drift check as the
         // pillar family above, over the `Main.npcFrameCount` rows
-        // (`Main.cs:67082`): 345→6, 346→9, 347→8, 348→9, 349→8, 350→20,
+        // (`Main.cs:2047-2119`): 345→6, 346→9, 347→8, 348→9, 349→8, 350→20,
         // 351→10, 352→6.
         let cases: &[(NpcKind, u32)] = &[
             (NpcKind::IceQueen, 6),
@@ -11784,7 +11894,7 @@ mod anchor_tests {
     /// W4-d40 sheets phase: the 56 kinds' `texture_net_id` routes to
     /// their OWN vanilla id (the Hide-fold/no-entry kinds via the explicit
     /// rows, the own-entry kinds via the wildcard), and `npc_rows` gives
-    /// the `Main.npcFrameCount[type]` count (`Main.cs:67082`, verified
+    /// the `Main.npcFrameCount[type]` count (`Main.cs:2047-2119`, verified
     /// == NPC_FRAME_COUNT verbatim). A drift shows as a strip that only
     /// animates its first few rows (the family-rows test's shape).
     #[test]
@@ -11854,7 +11964,7 @@ mod anchor_tests {
     }
 
     /// W4-d40 sheets phase: the 35 packed strips divide into their
-    /// `Main.npcFrameCount[type]` rows (`Main.cs:67082-67154`) — the real
+    /// `Main.npcFrameCount[type]` rows (`Main.cs:2047-2119`) — the real
     /// `.xnb` dims measured by the c4 LZX harness (`tools/_d40_dims.js`).
     /// `pumpkin_moon_draw` uses `vanilla_row_h` (INTEGER division, the
     /// `NPC.SetFrameSize` form `NPC.cs:66666`), so even the non-dividing
@@ -12325,7 +12435,7 @@ mod anchor_tests {
 
     #[test]
     fn the_eoc_frame_is_one_of_the_sheets_six_rows() {
-        // `Main.npcFrameCount[4]` = 6 (`Main.cs:67082`) and NPC_4 measures
+        // `Main.npcFrameCount[4]` = 6 (`Main.cs:2047-2119`) and NPC_4 measures
         // 110x996, so a frame is 110x166. The stale v1 arm divided the sheet
         // by 2 and drew a 100x110 quad at the box's corner, sampling half the
         // strip into one sprite; it sat in front of the faithful arm and so
@@ -12350,7 +12460,7 @@ mod anchor_tests {
 
     #[test]
     fn the_goblin_frame_is_one_of_the_humanoid_strips_rows() {
-        // `Main.npcFrameCount[26/27/28]` = 16 (`Main.cs:67082`); the stale v1
+        // `Main.npcFrameCount[26/27/28]` = 16 (`Main.cs:2047-2119`); the stale v1
         // arm divided the strip by 3 and pinned the quad to magic
         // `[n.x - 10, n.y - 5]` offsets. The humanoid arm derives the frame
         // from the sheet and centres it on the box
@@ -13037,7 +13147,7 @@ mod offset_fix {
 /// W4-d38 sheets phase — the frame-strip witnesses for the wave's kinds:
 /// every draw arm's sheet is packed (`STATIC_SHEET_NAMES` + the `D38_*` rows
 /// feeding `npc_sheets`), every kind's row count matches the verbatim
-/// `Main.npcFrameCount` table (`Main.cs:67082`), and the REAL retail dims
+/// `Main.npcFrameCount` table (`Main.cs:2047-2119`), and the REAL retail dims
 /// (measured by tools/_d38_dims.py through atlas_sim's LZX/XNB reader) divide
 /// into whole `SetFrameSize` rows (`NPC.cs:90780-90800` integer division).
 /// WRITTEN, NOT RUN (code-only mode).
@@ -13993,5 +14103,96 @@ mod f462_tests {
     fn f462_eye_laser_field_defaults_to_none_until_packed() {
         let a = NpcAssets::default();
         assert!(a.eye_laser.is_none());
+    }
+}
+
+#[cfg(test)]
+mod f491_tests {
+    use super::*;
+
+    fn world() -> tr_core::World {
+        tr_core::World::new("f491".into(), 200, 800)
+    }
+
+    /// c2093 (a16-201) — `Player.cs:56615-56618` (`GetHairColor`) and
+    /// `PlayerDrawLayers.cs:4172` (`DrawPlayer_38_EyebrellaCloud`): both
+    /// sample from the RAW `player.position` `(x, y)`, not the mount/sit/sleep/
+    /// gfx-adjusted draw `Position`.
+    #[test]
+    fn c2093_hair_and_cloud_light_sample_the_raw_position() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        p.x = 160.0;
+        p.y = 160.0;
+        p.gfx_off_y = 40.0;
+        let (tx, ty_hair, ty_eyebrella) = hair_cloud_light_tiles(&p);
+        let raw_tx = ((p.x + p.width * 0.5) / TILE_PX) as i32;
+        let raw_hair = ((p.y + p.height * 0.25) / TILE_PX) as i32;
+        let raw_eyebrella = ((p.y - 30.0) / TILE_PX) as i32;
+        assert_eq!(tx, raw_tx);
+        assert_eq!(ty_hair, raw_hair);
+        assert_eq!(ty_eyebrella, raw_eyebrella);
+        // The adjusted draw position (`+ gfx_off_y`) must NOT leak in.
+        let adjusted_y = p.y + p.gfx_off_y;
+        assert_ne!(
+            ty_hair,
+            ((adjusted_y + p.height * 0.25) / TILE_PX) as i32
+        );
+    }
+
+    /// c2094 (a16-091) — `Player.cs:37473-37477`: the armor-slot trio
+    /// head 4 / body 27 / legs 26 arms shadow+outline only with three
+    /// effective dyes whose `Item.dye == 30` (Sky Blue and Black Dye, item
+    /// 1026), not the Shadow Dye (2871, shader id 56).
+    #[test]
+    fn c2094_shadow_set_gate_checks_dye_shader_id_30() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        p.stealth = 1.0;
+        // Items: Gold Helmet (headSlot 4), Frost Breastplate (bodySlot 27),
+        // Frost Leggings (legSlot 26) — `ArmorIDs.cs:41/740/1162`.
+        let armor = [92, 685, 686];
+        assert_eq!(registry::get(92).map_or(-1, |d| d.head_slot as i32), 4);
+        assert_eq!(registry::get(685).map_or(-1, |d| d.body_slot as i32), 27);
+        assert_eq!(registry::get(686).map_or(-1, |d| d.leg_slot as i32), 26);
+        assert_eq!(registry::get(1026).map_or(-1, |d| d.dye), 30);
+        assert_eq!(registry::get(2871).map_or(-1, |d| d.dye), 56);
+        p.dye_slots[0] = 1026;
+        p.dye_slots[1] = 1026;
+        p.dye_slots[2] = 1026;
+        assert!(!armor_effect_ghosts(&p, armor, 0.0, 7).is_empty());
+        // Shadow Dye is shader id 56, not 30: no shadow/outline.
+        p.dye_slots = [2871; 10];
+        assert!(armor_effect_ghosts(&p, armor, 0.0, 7).is_empty());
+    }
+
+    /// c2103 (a16-220) — `Main.cs:47062`/`:47195` + `:22328-22339`: the
+    /// Destroyer's shared bar is gated on the OUTER segment's
+    /// `life != lifeMax`; DrawHealthBar then reads the head's life/max with
+    /// only the `Health <= 0` early return, so a full head still draws 36 px.
+    #[test]
+    fn c2103_destroyer_bar_width_accepts_a_full_head() {
+        assert_eq!(destroyer_bar_filled_width(1000, 1000), Some(36));
+        assert_eq!(destroyer_bar_filled_width(500, 1000), Some(18));
+        assert_eq!(destroyer_bar_filled_width(10, 1000), Some(3));
+        assert_eq!(destroyer_bar_filled_width(2000, 1000), Some(36));
+        assert_eq!(destroyer_bar_filled_width(0, 1000), None);
+        assert_eq!(destroyer_bar_filled_width(-5, 1000), None);
+        assert_eq!(destroyer_bar_filled_width(100, 0), None);
+    }
+
+    /// c2107 (a16-096) — `Main.cs:26301-26304`: the Wraith's nine trail
+    /// copies use `(110 - i*10)` grey on all four channels and
+    /// `-velocity * i * 0.5`, i = 1..9.
+    #[test]
+    fn c2107_wraith_eye_trails_match_the_draw_loop() {
+        let (off1, c1) = wraith_eye_trail(1, 4.0, -2.0);
+        assert_eq!(off1, [-2.0, 1.0]);
+        assert_eq!(c1, [100.0 / 255.0; 4]);
+        let (off9, c9) = wraith_eye_trail(9, 4.0, -2.0);
+        assert_eq!(off9, [-18.0, 9.0]);
+        assert_eq!(c9, [20.0 / 255.0; 4]);
+        // `npc_tex_if_packed` leaves the field None until assets.rs packs it.
+        assert!(NpcAssets::default().wraith_eye.is_none());
     }
 }
