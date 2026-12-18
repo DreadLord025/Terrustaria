@@ -938,11 +938,12 @@ fn scan_tile_column_and_remove_clumps(world: &mut World, x: i32) {
     }
 }
 
-/// `DirtToMud` (`WorldGen.cs:13123-13142`): `(w*h)*0.001` mud runners
+/// `DirtToMud` (`WorldGen.cs:13183-13202`): `(w*h)*0.001` mud runners
 /// centred below `rockLayerLow` — scattered underground mud blobs
 /// independent of the jungle body — with sand 53 ignored
-/// (`ignoreTileType`). Draws x, y, strength, steps in the C# order; the
-/// remix branch is secret-seed-only (out of scope).
+/// (`ignoreTileType`). Draws x, y, strength, steps in the C# order; the remix
+/// arm (`:13192-13195`) draws its y from `worldSurface..rockLayerLow` instead
+/// of `rockLayerLow..maxTilesY` (the same four draws per iteration).
 pub(crate) fn pass_dirt_to_mud(
     world: &mut World,
     rock_layer_low: f64,
@@ -956,9 +957,17 @@ pub(crate) fn pass_dirt_to_mud(
     // `for (int i = 0; (double)i < (maxTilesX * maxTilesY) * 0.001; i++)` —
     // a fractional bound still runs the ceil count.
     let count = (((world.width * world.height) as f64) * 0.001).ceil() as i32;
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     for _ in 0..count {
         let x = rng.range(0, world.width);
-        let y = rng.range(rock_layer_low as i32, world.height);
+        // `:13192-13199` — the remix arm draws y in
+        // `(int)Main.worldSurface..(int)GenVars.rockLayerLow`, the normal arm
+        // in `(int)GenVars.rockLayerLow..Main.maxTilesY`.
+        let y = if remix {
+            rng.range(world_surface as i32, rock_layer_low as i32)
+        } else {
+            rng.range(rock_layer_low as i32, world.height)
+        };
         let strength = rng.range(2, 6);
         let steps = rng.range(2, 40);
         tile_runner(
@@ -3315,6 +3324,67 @@ mod tests {
             }
         }
         assert_eq!(runner.0, rep.0, "11 runners replayed the stream");
+    }
+
+    /// c3226 / a19-011: `DirtToMud`'s remix arm (`WorldGen.cs:13192-13195`)
+    /// draws the y from `(int)Main.worldSurface..(int)GenVars.rockLayerLow`
+    /// instead of `rockLayerLow..maxTilesY` (the same four draws per
+    /// iteration). All-dirt 601x700 world, `worldSurface = 20`,
+    /// `rockLayerLow = 100`: the first runner's `(x, y)` is replayed from a
+    /// fresh `Rng`; the remix band starts above row 100, where the normal arm
+    /// (start >= 100, forced down while `y < rockLayer + 100`, forced up at
+    /// the bottom band, at most 0.5/step over 39 steps) can never place mud.
+    #[test]
+    fn dirt_to_mud_remix_draws_y_in_the_world_surface_band() {
+        let (width, height) = (601, 700);
+        // A seed whose first draw pair lands at x >= 3 (inside the first
+        // disc) and y < 90 (far above the normal arm's reach).
+        let (seed, x0, y0) = (1u64..200)
+            .find_map(|seed| {
+                let mut probe = Rng(seed);
+                let x = probe.range(0, width);
+                let y = probe.range(20, 100);
+                let strength = probe.range(2, 6) as f64;
+                let _steps = probe.range(2, 40);
+                // The remix strength wobble (`tile_runner.rs` mirrors
+                // `WorldGen.cs:76772-76788`): `strength *= 1 + Next(-50, 51)*0.01`.
+                let strength = strength * (1.0 + probe.range(-50, 51) as f64 * 0.01);
+                let left = (x as f64 - strength * 0.5) as i32;
+                let right = (x as f64 + strength * 0.5) as i32;
+                let top = (y as f64 - strength * 0.5) as i32;
+                let bottom = (y as f64 + strength * 0.5) as i32;
+                (y < 90
+                    && x >= 5
+                    && x < width - 5
+                    && left >= 1
+                    && right <= width - 1
+                    && top >= 1
+                    && bottom <= height - 1
+                    && left <= x
+                    && x < right
+                    && top <= y
+                    && y < bottom)
+                    .then_some((seed, x, y))
+            })
+            .expect("a seed with the first runner in the upper remix band");
+        let mut world = World::new("t".into(), width, height);
+        world.seeds |= crate::seeds::SeedFlags::REMIX;
+        for i in 0..world.tiles.len() {
+            let mut tile = Tile::default();
+            tile.kind = 0; // dirt
+            tile.flags |= FLAG_ACTIVE;
+            tile.wall = 1;
+            world.tiles[i] = tile;
+        }
+        let mut runner = Rng(seed);
+        pass_dirt_to_mud(
+            &mut world, 100.0, 500.0, 600.0, 650.0, 20.0, None, &mut runner,
+        );
+        let t = world.tile(x0, y0).unwrap();
+        assert!(
+            t.active() && t.kind == 59,
+            "seed {seed}: the first remix runner ({x0}, {y0}) places mud in the worldSurface band"
+        );
     }
 
     /// DW-3.4: the interim span consumers place — the witness asks the Reset
