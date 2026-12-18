@@ -481,9 +481,15 @@ fn generate_tunnel_to_surface(
             for l in top..bottom {
                 let manhattan = (k as f64 - px).abs() + (l as f64 - py).abs();
                 if manhattan < radius * 0.5 * (1.0 + rng.range(-10, 11) as f64 * 0.015) {
-                    if let Some(tile) = world.tile_mut(k, l) {
-                        tile.flags &= !FLAG_ACTIVE;
-                    }
+                    // `JunglePass.cs:170` calls `WorldGen.KillTile(k, l)`: its
+                    // generation tail (`WorldGen.cs:64157-64160` active guard,
+                    // `:64514-64548` active off / half-brick / frames -1 /
+                    // paint+coating cleared / frameNumber 0 / type 0 /
+                    // inActive off) zeroes the kind too. A bare active-bit
+                    // clear left type 59 behind, which the `pick_mud_spot`
+                    // `Main.tile[num, num2].type != 59` loop (`JunglePass.cs:247`)
+                    // then accepted (c3225 / a19-008).
+                    super::dungeon_room_content::kill_tile_gen(world, k, l);
                 }
             }
         }
@@ -1415,10 +1421,51 @@ fn shroom_tidy(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) {
     }
 }
 
+/// `(int)GenVars.rockLayer` for the marble/granite cavern bands
+/// (`WorldGen.cs:12841`, `:12926`): the RAW running rock line — the port's
+/// `world.rock_raw` (`terrain.rs:420-423`, `world.rs:138-140`), never the
+/// /6-snapped `Main.rockLayer` (`layers.rock_layer`) the pipeline currently
+/// passes to the two passes.
+fn gen_rock_layer(world: &World) -> i32 {
+    world.rock_raw as i32
+}
+
+/// `RandomRectanglePoint`'s y draw for the marble/granite cavern band
+/// (`WorldGen.cs:12841` / `:12926`):
+/// `genRand.Next((int)GenVars.rockLayer + 20, (int)GenVars.rockLayer + 20 +
+/// Main.maxTilesY - ((int)GenVars.rockLayer + 40) - 200)`. The C# truncates
+/// `GenVars.rockLayer` to int BEFORE the subtraction, so the band height is
+/// `maxTilesY - ((int)rockLayer + 40) - 200` (not the f64 difference).
+fn gen_rock_layer_y(rng: &mut Rng, rock_line: i32, height: i32) -> i32 {
+    rock_line + 20 + rng.range(0, (height - (rock_line + 40) - 200).max(1))
+}
+
+/// `WorldGen.cs:12901-12904`: `if (SecretSeed.dualDungeons.Enabled)
+/// { num /= 2; }` — the granite pass's `Count` halving under the dual-dungeons
+/// micro seed (c3228 / a19-013).
+fn halve_for_dual_dungeons(world: &World, caves: i32) -> i32 {
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+    {
+        caves / 2
+    } else {
+        caves
+    }
+}
+
 /// The marble cave pass (`Marble`, `WorldGen.cs:12757-12838` +
 /// `MarbleBiome.cs`): `Count` (4..8 scaled by world area) slab caves in the
 /// cavern band, each centered on a rolled point away from the middle band.
-pub(crate) fn pass_marble(world: &mut World, rock_layer: f64, rng: &mut super::Rng) {
+///
+/// The y band keys on `GenVars.rockLayer` (`WorldGen.cs:12841`), the RAW line
+/// (`world.rock_raw`), not the /6-snapped `Main.rockLayer` the caller passes
+/// (`_rock_layer`). The `remixWorldGen` arm (`GenVars.worldSurface + 100 ..
+/// GenVars.rockLayer - 100`, `:12841`) and the `dualDungeons` branch
+/// (`:12817-12820`, `:12839-12878`) need cross-file inputs
+/// (`gv.world_surface_running`, `gv.dual_dungeons`) and remain open (F164
+/// c3227 partial).
+pub(crate) fn pass_marble(world: &mut World, _rock_layer: f64, rng: &mut super::Rng) {
     // `WorldGenRange.GetRandom`: ScaledMinimum/Maximum = (int)(value * num).
     let area = world.width as f64 * world.height as f64 / 5040000.0;
     let min = (4.0 * area) as i32;
@@ -1429,6 +1476,7 @@ pub(crate) fn pass_marble(world: &mut World, rock_layer: f64, rng: &mut super::R
     }
     let band = (world.width - 160) / caves;
     let (w, h) = (world.width, world.height);
+    let rock_line = gen_rock_layer(world);
     let mut placed = 0i32;
     let mut attempts = 0i32;
     while placed < caves {
@@ -1441,15 +1489,11 @@ pub(crate) fn pass_marble(world: &mut World, rock_layer: f64, rng: &mut super::R
             if tries <= 0 {
                 break;
             }
-            // RandomRectanglePoint(band x, rockLayer + 20, band, depth)
-            // (`WorldGen.cs:12787`).
+            // RandomRectanglePoint(band x, (int)GenVars.rockLayer + 20,
+            // band, maxTilesY - ((int)GenVars.rockLayer + 40) - 200)
+            // (`WorldGen.cs:12841`).
             origin_x = (num5 * (w as f64 - 200.0)) as i32 + 100 + rng.range(0, band);
-            origin_y = rock_layer as i32
-                + 20
-                + rng.range(
-                    0,
-                    (h as f64 - rock_layer as f64 - 40.0 - 200.0).max(1.0) as i32,
-                );
+            origin_y = gen_rock_layer_y(rng, rock_line, h);
             // The centre-band re-roll (`WorldGen.cs:12817-12820`).
             while origin_x > (w as f64 * 0.45) as i32 && origin_x < (w as f64 * 0.55) as i32 {
                 origin_x = rng.range(BEACH_DISTANCE, w - BEACH_DISTANCE);
@@ -1826,9 +1870,17 @@ const BEACH_DISTANCE: i32 = 380;
 /// candidates are collected with the `CanPlace` gate (an inactive origin tile
 /// plus `BiomeTileCheck`) and the `WorldGen.cs:12897-12917` retry, then placed
 /// in a second phase. `lava_line` is `GenVars.lavaLine` for `ShouldUseLava`.
+///
+/// The count honours the `dualDungeons` halving (`WorldGen.cs:12901-12904`).
+/// The y band keys on `GenVars.rockLayer` (the RAW `world.rock_raw`), not the
+/// /6-snapped `Main.rockLayer` the pipeline passes (`_rock_layer`). The
+/// remaining `dualDungeons` strip/bounds retry (`:12928-12963`) and the
+/// `remixWorldGen` arm (`GenVars.worldSurface + 100 .. GenVars.rockLayer -
+/// 100`, `:12926`) need `gv.dual_dungeons` / `gv.world_surface_running` from
+/// `pipeline.rs` and remain open (F164 c3228/c3229 partial).
 pub(crate) fn pass_granite(
     world: &mut World,
-    rock_layer: f64,
+    _rock_layer: f64,
     lava_line: i32,
     rng: &mut super::Rng,
 ) {
@@ -1836,11 +1888,15 @@ pub(crate) fn pass_granite(
     let min = (4.0 * width) as i32;
     let max = (8.0 * width) as i32;
     let mut caves = rng.range(min, max + 1);
+    // `WorldGen.cs:12901-12904`: `if (SecretSeed.dualDungeons.Enabled)
+    // { num /= 2; }` (c3228 / a19-013).
+    caves = halve_for_dual_dungeons(world, caves);
     if caves <= 0 {
         return;
     }
     let band = (world.width - 200) / caves;
     let (w, h) = (world.width, world.height);
+    let rock_line = gen_rock_layer(world);
     let mut points: Vec<(i32, i32)> = Vec::new();
     let mut placed = 0i32;
     let mut attempts = 0i32;
@@ -1849,14 +1905,12 @@ pub(crate) fn pass_granite(
         // double): `(float)num4 / (float)num`, then
         // `(int)(num5 * (float)(maxTilesX - 200))`.
         let num5 = placed as f32 / caves as f32;
-        // RandomRectanglePoint(band x, rockLayer + 20, band, depth).
+        // RandomRectanglePoint(band x, (int)GenVars.rockLayer + 20, band,
+        // maxTilesY - ((int)GenVars.rockLayer + 40) - 200) (`WorldGen.cs:12926`;
+        // the remixWorldGen ternary arm using `GenVars.worldSurface` is the
+        // open cross-file c3229 half).
         let mut x = (num5 * (w - 200) as f32) as i32 + 100 + rng.range(0, band);
-        let y = rock_layer as i32
-            + 20
-            + rng.range(
-                0,
-                (h as f64 - rock_layer as f64 - 40.0 - 200.0).max(1.0) as i32,
-            );
+        let y = gen_rock_layer_y(rng, rock_line, h);
         // The centre-band re-roll (`WorldGen.cs:12899-12902`).
         while x > (w as f64 * 0.45) as i32 && x < (w as f64 * 0.55) as i32 {
             x = rng.range(BEACH_DISTANCE, w - BEACH_DISTANCE);
@@ -2543,9 +2597,11 @@ mod tests {
                 for l in top..bottom {
                     let manhattan = (k as f64 - px).abs() + (l as f64 - py).abs();
                     if manhattan < radius * 0.5 * (1.0 + rep.range(-10, 11) as f64 * 0.015) {
-                        if let Some(tile) = wb.tile_mut(k, l) {
-                            tile.flags &= !FLAG_ACTIVE;
-                        }
+                        // `JunglePass.cs:170` `WorldGen.KillTile(k, l)`: the
+                        // generation tail (`WorldGen.cs:64157-64160` active
+                        // guard + `:64514-64548`), not the active bit alone
+                        // (c3225 / a19-008).
+                        super::super::dungeon_room_content::kill_tile_gen(&mut wb, k, l);
                     }
                 }
             }
@@ -3735,5 +3791,95 @@ mod tests {
         // The cave substance: marble tiles and walls landed.
         assert!(wa.tiles.iter().any(|t| t.kind == TILE_MARBLE && t.active()));
         assert!(wa.tiles.iter().any(|t| t.wall == WALL_MARBLE));
+    }
+
+    /// c3225 (audit-19 a19-008): the jungle chasm carve calls
+    /// `WorldGen.KillTile(k, l)` (`JunglePass.cs:170`), whose generation tail
+    /// (`WorldGen.cs:64157-64160` active guard, `:64514-64548`) zeroes the
+    /// kind and clears paint/coating/frames — a bare active-bit clear left
+    /// type 59 behind and the `pick_mud_spot` loop (`JunglePass.cs:247`)
+    /// accepted those cells.
+    #[test]
+    fn c3225_chasm_carve_uses_the_kill_tile_tail() {
+        use crate::tile::FLAG_FULLBRIGHT;
+        let (w, h) = (64, 64);
+        let mut world = World::new("chasm".into(), w, h);
+        // Rows 5..=10 stay empty (wall 0) so the tunnel's clean check clears
+        // `flag` after one carve rect; rows 11..=20 are live mud with stale
+        // paint/frames/slope/flags and the Echo coating.
+        for x in 10..w - 10 {
+            for y in 11..=20 {
+                let i = world.index(x, y);
+                let t = &mut world.tiles[i];
+                t.kind = TILE_MUD;
+                t.wall = WALL_JUNGLE;
+                t.frame_x = 5;
+                t.frame_y = 7;
+                t.flags = FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE | FLAG_FULLBRIGHT;
+                t.set_slope(2);
+                t.set_paint(9);
+                world.set_invisible_block(x, y, true);
+            }
+        }
+        let mut rng = Rng(0xC0FF_EE01);
+        // (i, j) = (32, 10), world_surface 100: `py < worldSurface` holds and
+        // the empty rows make the exit check clear `flag` on the first pass.
+        generate_tunnel_to_surface(&mut world, &mut rng, 32, 10, 100.0, 40.0, 50.0, 60.0);
+        let mut carved = 0;
+        for x in 10..w - 10 {
+            for y in 11..=20 {
+                let t = world.tile(x, y).unwrap();
+                if t.active() {
+                    continue;
+                }
+                carved += 1;
+                assert_eq!(t.kind, 0, "KillTile type = 0 at ({x},{y})");
+                assert_eq!(t.wall, WALL_JUNGLE, "KillTile keeps the wall at ({x},{y})");
+                assert_eq!((t.frame_x, t.frame_y), (-1, -1), "frames reset at ({x},{y})");
+                assert_eq!(t.slope(), 0, "SquareTileFrame slope 0 at ({x},{y})");
+                assert_eq!(t.paint(), 0, "ClearBlockPaintAndCoating at ({x},{y})");
+                assert_eq!(t.flags & FLAG_HALF_BRICK, 0, "half-brick off at ({x},{y})");
+                assert_eq!(t.flags & FLAG_INACTIVE, 0, "inActive off at ({x},{y})");
+                assert_eq!(t.flags & FLAG_FULLBRIGHT, 0, "Glow coat off at ({x},{y})");
+                assert!(!world.invisible_block(x, y), "Echo coat off at ({x},{y})");
+            }
+        }
+        assert!(carved > 0, "the tunnel rect carved at least one mud cell");
+        // A cell outside the carve rect keeps its pre-carve state.
+        let far = world.tile(12, 20).unwrap();
+        assert!(far.active() && far.kind == TILE_MUD && far.paint() == 9);
+    }
+
+    /// c3227 / c3229 (audit-19 a19-010, a19-014): the marble and granite
+    /// y bands read `(int)GenVars.rockLayer` (`WorldGen.cs:12841`, `:12926`)
+    /// — the RAW `world.rock_raw`, not the /6-snapped `Main.rockLayer` — and
+    /// the band height is the C# int formula `maxTilesY - ((int)rockLayer +
+    /// 40) - 200`.
+    #[test]
+    fn c3227_c3229_cavern_band_keys_on_genvars_rock_layer() {
+        let mut world = World::new("band".into(), 64, 64);
+        world.rock_layer = 250.0; // the Main.rockLayer stand-in the pipeline passes
+        world.rock_raw = 245.9; // GenVars.rockLayer (truncated to 245)
+        assert_eq!(gen_rock_layer(&world), 245);
+        // Replay the `RandomRectanglePoint` y draw: `Next(245 + 20,
+        // 245 + 20 + (1200 - (245 + 40) - 200))` = `Next(265, 980)`.
+        let mut rng = Rng(0x5A17);
+        let mut rep = Rng(0x5A17);
+        let y = gen_rock_layer_y(&mut rng, gen_rock_layer(&world), 1200);
+        assert_eq!(y, 245 + 20 + rep.range(0, 715));
+        assert_eq!(rng.0, rep.0, "one draw");
+    }
+
+    /// c3228 (audit-19 a19-013): `WorldGen.cs:12901-12904` halves the granite
+    /// `Count` under `SecretSeed.dualDungeons` (`MicroSeedFlags::DUAL_DUNGEONS`).
+    #[test]
+    fn c3228_granite_count_halves_under_dual_dungeons() {
+        let mut world = World::new("dual".into(), 64, 64);
+        assert_eq!(halve_for_dual_dungeons(&world, 7), 7);
+        world
+            .micro_seeds
+            .insert(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        assert_eq!(halve_for_dual_dungeons(&world, 7), 3);
+        assert_eq!(halve_for_dual_dungeons(&world, 1), 0);
     }
 }
