@@ -3,10 +3,16 @@
 //! divider, the wrapped description in a scrollable list and the centred
 //! Back panel. W4-d84 row 6; `FrontScreen::ResourcePackInfo`.
 //!
+//! The description wraps through `ChatManager.LayoutSnippets`' walk over
+//! `DynamicSpriteFont.CreateWrappedText` (`ChatManager.cs:153-174`) using the
+//! shared `text_wrap::create_wrapped_text` port, and `GetStringSize`
+//! (`ChatManager.cs:191-199`) measures the rows including their trailing
+//! spaces.
+//!
 //! Deviations (docs/ANALYSIS.md "The Workshop/ResourcePack screens"):
-//! - The description's word wrap is the port's greedy `wrap_text_with`
-//!   (the bestiary twin), not `ChatManager.LayoutSnippets`' snippet walk;
-//!   plain pack descriptions wrap identically.
+//! - The scrollbar handle's hover tint is derived here from the live handle
+//!   rect; its drag tint (`UIScrollbar.cs:123`, `_isDragging`) awaits the
+//!   `App.front_scroll_drag` flag from `app/flow.rs` (c2562 PARTIAL).
 //! - The gamepad snap points (`SetupGamepadPoints`, `:194-209`) are out of
 //!   scope (§J.3).
 
@@ -164,17 +170,37 @@ fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32) -> Layout {
     }
 }
 
+/// The wrapped description's rows — `ChatManager.LayoutSnippets`
+/// (`ChatManager.cs:153-174`): `DynamicSpriteFont.CreateWrappedText` at the
+/// `UIList` inner width (its `PaddingRight 20`, `:125`) split on hard '\n'.
+/// `num2 > 0` yields no snippet for an empty paragraph, so trailing empty rows
+/// add no height while an interior empty row still advances `pos.Y` (kept as
+/// an empty line). Empty text lays out no rows: `GetStringSize` is `(0, 0)`
+/// (`ChatManager.cs:191-199`).
+fn description_lines(lookups: &assets::Lookups, description: &str, max_w: f32) -> Vec<String> {
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        description,
+        max_w,
+        crate::lang::active_culture(),
+    );
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
 /// The wrapped description's content height — the `UIList`'s single wrapped
 /// `UIText` child (`:110-128`): `WrappedTextBottomPadding = 0` (`:117`), so
 /// the height is exactly the wrapped lines' total.
 pub(crate) fn description_height(
-    r: &SpriteRenderer,
     lookups: &assets::Lookups,
     pack: &ResourcePack,
     list_w: f32,
 ) -> f32 {
     // The list's `PaddingRight 20` (`:125`) shrinks the wrap width.
-    let lines = kit::wrap_text(r, lookups, &pack.description, 1.0, list_w - 20.0, false);
+    let lines = description_lines(lookups, &pack.description, list_w - 20.0);
     kit::wrapped_height(lookups, lines.len(), 1.0, false, 0.0)
 }
 
@@ -183,7 +209,6 @@ pub(crate) fn description_height(
 /// one `Recalculate` pass because the wrap re-runs after the width flip; the
 /// port resolves the detached width first, then re-measures if attached.
 pub(crate) fn resolved_layout(
-    r: &SpriteRenderer,
     lookups: &assets::Lookups,
     screen: Vec2,
     pack: &ResourcePack,
@@ -192,14 +217,26 @@ pub(crate) fn resolved_layout(
     // it is absent (the selection screen reads it the same way).
     let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
     let detached = layout_with_divider(screen, 0.0, divider_h);
-    let desc_h = description_height(r, lookups, pack, detached.list[2]);
+    let desc_h = description_height(lookups, pack, detached.list[2]);
     let l = layout_with_divider(screen, desc_h, divider_h);
     if l.attached {
         // The attached list is 25 narrower — the wrap may grow a line.
-        let desc_h2 = description_height(r, lookups, pack, l.list[2]);
+        let desc_h2 = description_height(lookups, pack, l.list[2]);
         return layout_with_divider(screen, desc_h2, divider_h);
     }
     l
+}
+
+/// `UIScrollbar.DrawSelf`'s handle-hover probe (`UIScrollbar.cs:114-123`):
+/// `handleRectangle.Contains(new Point((int)mouse.X, (int)mouse.Y))` over the
+/// live `_viewPosition` — the handle rect is truncated in
+/// `GetHandleRectangle` (`:93`) and `in_rect` truncates the pointer like
+/// `Point.ToPoint`.
+fn handle_hovered(l: &Layout, desc_h: f32, scroll: f32, mouse: Vec2) -> bool {
+    crate::ui::in_rect(
+        mouse,
+        panel::scrollbar_handle_at(l.scrollbar, l.container[3], desc_h, scroll),
+    )
 }
 
 /// `UIResourcePackInfoMenu.Draw` (`:188-192` → `base.Draw` → the children's
@@ -212,7 +249,7 @@ pub(crate) fn draw(
     mouse: Vec2,
 ) {
     let Some(pack) = &state.pack else { return };
-    let l = resolved_layout(r, lookups, screen, pack);
+    let l = resolved_layout(lookups, screen, pack);
     // The container panel (`:51-55`), bg (33,43,79)*0.8.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
@@ -262,14 +299,17 @@ pub(crate) fn draw(
     // The description list (`:110-130`): the wrapped UIText at the list's
     // inner top, lifted by the scroll (`UIList.cs:181`), clipped to the
     // container (`UIList.cs:59`'s OverflowHidden — the port's row filter).
-    let lines = kit::wrap_text(r, lookups, &pack.description, 1.0, l.list[2] - 20.0, false);
+    let lines = description_lines(lookups, &pack.description, l.list[2] - 20.0);
     let line_h = text::line_height(lookups);
     // `UIScrollbar.SetView` re-clamps `ViewPosition` every frame
     // (`UIScrollbar.cs:72-78`, driven by `UIList.Recalculate`
     // `UIList.cs:103-107` / `UpdateScrollbar` `:132-139`), so the drawn
     // offset never exceeds `content - view` even when a resize shrinks the
     // list. The port only clamped on the input paths before.
-    let desc_h = description_height(r, lookups, pack, l.list[2]);
+    // `ChatManager.GetStringSize`'s Y over the same laid-out rows
+    // (`ChatManager.cs:191-199`, `UIText.cs:179-183`): one line spacing per
+    // row, `WrappedTextBottomPadding = 0` (`:117`).
+    let desc_h = kit::wrapped_height(lookups, lines.len(), 1.0, false, 0.0);
     state.scroll =
         crate::ui::char_select::clamp_scroll(state.scroll, l.container[3], desc_h);
     let mut ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
@@ -280,10 +320,11 @@ pub(crate) fn draw(
     // `UIText.DrawSelf` shifts the whole layout by
     // `(innerDimensions.Width - textSize.X) * TextOriginX` (`UIText.cs:154`),
     // and `textSize.X` is the WIDEST line (`ChatManager.GetStringSize`,
-    // `ChatManager.cs:191-199`). The wrapped rows all sit at `Position.X = 0`
-    // (`ChatManager.cs:170-172`) and draw at `position + snippet.Position`
-    // (`:225-232`), so the block shares one left edge instead of centring
-    // each row. K9-9.
+    // `ChatManager.cs:191-199`: `max(pos.X + size.X)`, so a wrapped row's
+    // trailing space is part of its measure). The wrapped rows all sit at
+    // `Position.X = 0` (`ChatManager.cs:170-172`) and draw at
+    // `position + snippet.Position` (`:225-232`), so the block shares one left
+    // edge instead of centring each row. K9-9.
     let block_w = lines
         .iter()
         .fold(0.0f32, |acc, line| {
@@ -305,6 +346,14 @@ pub(crate) fn draw(
     // (`UIScrollbar.cs:56-66`), not the Cyan `Scrollbar2` default of
     // `panel::draw_scrollbar` (`panel.rs:362-369`).
     if l.attached {
+        // `UIScrollbar.DrawSelf` (`UIScrollbar.cs:113-123`): the hover test is
+        // `handleRectangle.Contains(new Point((int)mouse.X, (int)mouse.Y))`
+        // and the handle tint is `Color.White * ((_isDragging ||
+        // _isHoveringOverHandle) ? 1f : 0.85f)`. Hovering is derived here from
+        // the live handle rect; the drag latch (`App.front_scroll_drag`) is
+        // owned by `app/flow.rs` and is not passed to `draw` yet (c2562
+        // PARTIAL — cross-file seam).
+        let hovering = handle_hovered(&l, desc_h, state.scroll, mouse);
         panel::draw_scrollbar_themed(
             r,
             lookups,
@@ -314,7 +363,7 @@ pub(crate) fn draw(
             state.scroll,
             false,
             lookups.ui_scrollbar_blue,
-            0.85,
+            panel::scrollbar_handle_tint(false, hovering)[0],
         );
     }
 
@@ -363,8 +412,13 @@ pub(crate) fn wheel_target(l: &Layout, mouse: Vec2) -> bool {
     // `UIScrollbar` is appended after the list (`:162`), so its 20-px column
     // (`HAlign 1`, `:131-135`) wins the notch and the list never scrolls
     // there. The list rect ([x+12.5, x+w-12.5]) overlaps the bar by 7.5 px,
-    // so that strip must be excluded here too.
-    crate::ui::in_rect(mouse, l.list) && !(l.attached && mouse.x >= l.scrollbar[0])
+    // so that strip must be excluded here too. `UIElement.ContainsPoint`
+    // (`UIElement.cs:360-363`) compares `_dimensions.ToRectangle()`
+    // (`CalculatedStyle.cs:15-18` truncates to ints) against `point.ToPoint()`
+    // — test the bar's truncated rect, not the raw float x (a fractional
+    // layout's bar at 900.5 covers pixel 900). c2563.
+    crate::ui::in_rect(mouse, l.list)
+        && !(l.attached && crate::ui::in_rect(mouse, l.scrollbar))
 }
 
 #[cfg(test)]
@@ -435,5 +489,109 @@ mod tests {
         let p = pack();
         assert_eq!(kit::author_line(&p), "by Author");
         assert_eq!(kit::version_line(&p), "Version 1.2");
+    }
+
+    /// A synthetic metrics-only Mouse_Text font: every ASCII glyph 8 px wide
+    /// (`kerning (0, 8, 0)`), spacing 0 — the same table `text_wrap`'s tests
+    /// use.
+    fn flat_font() -> assets::UiFont {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            f.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0, 0.0],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        f
+    }
+
+    /// c2561 — `ChatManager.LayoutSnippets` (`ChatManager.cs:153-174`) over
+    /// `DynamicSpriteFont.CreateWrappedText`: '\n' is a hard break, an
+    /// over-wide word is hyphenated, trailing empty paragraphs yield no row
+    /// (`num2 > 0`), and a committed row keeps its trailing space so
+    /// `ChatManager.GetStringSize` (`ChatManager.cs:191-199`,
+    /// `max(pos.X + size.X)`) measures it into `_textSize.X`.
+    #[test]
+    fn the_description_wraps_like_layout_snippets() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font());
+        // Explicit '\n' is a hard break (`ChatManager.cs:157-173`).
+        assert_eq!(
+            description_lines(&lookups, "one\ntwo", 1000.0),
+            vec!["one", "two"]
+        );
+        // Over-wide word: hyphen break (`WrappedTextBuilder.cs:117-149`).
+        assert_eq!(
+            description_lines(&lookups, "aaaaaaaaaa", 40.0),
+            vec!["aaaa-", "aaaa-", "aa"]
+        );
+        // Trailing empty paragraphs add no row; empty text lays out none.
+        assert_eq!(description_lines(&lookups, "one\n", 1000.0), vec!["one"]);
+        assert!(description_lines(&lookups, "", 1000.0).is_empty());
+        // Interior empty paragraph keeps its row (`pos.Y` still advances,
+        // `ChatManager.cs:170-172`).
+        assert_eq!(
+            description_lines(&lookups, "one\n\ntwo", 1000.0),
+            vec!["one", "", "two"]
+        );
+        // A committed row keeps the fitted space token (`"aaaa "` = 40 px,
+        // `WrappedTextBuilder.cs:96-100`); the draw's `block_w` measures it
+        // (`ChatManager.cs:196` `pos.X + size.X`).
+        let lines = description_lines(&lookups, "aaaa bbbb", 40.0);
+        assert_eq!(lines, vec!["aaaa ", "bbbb"]);
+        let font = lookups.ui_font.as_ref().unwrap();
+        let block_w = lines
+            .iter()
+            .fold(0.0f32, |acc, line| acc.max(text::font_width(font, line, 1.0)));
+        assert_eq!(block_w, 40.0);
+    }
+
+    /// c2562 — `UIScrollbar.DrawSelf` (`UIScrollbar.cs:113-123`): the handle
+    /// hover probe runs on the live handle rect and brightens the handle to
+    /// 1.0; off the handle the resting 0.85 tint stays (216/255).
+    #[test]
+    fn the_scrollbar_handle_hover_brightens_inside_the_handle_rect() {
+        let l = layout(Vec2::new(1600.0, 900.0), 10_000.0);
+        assert!(l.attached);
+        let handle = panel::scrollbar_handle_at(l.scrollbar, l.container[3], 10_000.0, 0.0);
+        let inside = Vec2::new(handle[0] + 10.0, handle[1] + handle[3] * 0.5);
+        assert!(handle_hovered(&l, 10_000.0, 0.0, inside));
+        assert_eq!(panel::scrollbar_handle_tint(false, true)[0], 1.0);
+        let outside = Vec2::new(handle[0] - 1.0, handle[1] + handle[3] * 0.5);
+        assert!(!handle_hovered(&l, 10_000.0, 0.0, outside));
+        assert_eq!(panel::scrollbar_handle_tint(false, false)[0], 216.0 / 255.0);
+    }
+
+    /// c2563 — `UIElement.ContainsPoint` (`UIElement.cs:360-363`) truncates
+    /// `_dimensions.ToRectangle()` (`CalculatedStyle.cs:15-18`): on a 1365-px
+    /// screen the attached bar's x is 900.5 (`root.x = 432.5`), so C# bounds it
+    /// at pixel 900 and the notch at x = 900 is the bar's, not the list's.
+    #[test]
+    fn wheel_target_uses_the_truncated_scrollbar_rect_on_fractional_layouts() {
+        let l = layout(Vec2::new(1365.0, 768.0), 10_000.0);
+        assert!(l.attached);
+        assert_eq!(l.root[0], 432.5);
+        assert_eq!(l.scrollbar[0], 900.5);
+        let y = l.list[1] + 10.0;
+        // Old float test `mouse.x >= scrollbar[0]` let x = 900 through.
+        assert!(!wheel_target(&l, Vec2::new(900.0, y)));
+        assert!(wheel_target(&l, Vec2::new(899.0, y)));
+        // The bar's truncated rect covers 900..920, which overlaps the list
+        // (457..908): the strip 900..908 is the bar's too.
+        assert!(!wheel_target(&l, Vec2::new(907.0, y)));
+        assert!(!wheel_target(&l, Vec2::new(908.0, y)));
     }
 }
