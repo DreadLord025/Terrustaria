@@ -1132,9 +1132,9 @@ pub struct TownOutputs {
     pub despawn_sound_style: Option<i32>,
 }
 
-/// One state-25 visual request (`NPC.cs:53845-53860`). The positions /
-/// colours / scales are computed in-arm (the draws already spent); the
-/// wiring only spawns the dust / adds the light.
+/// One state-25 visual request (`NPC.cs:53845-53860`, `:53880-53883`). The
+/// positions / colours / scales are computed in-arm (the draws already
+/// spent); the wiring only spawns the dust / adds the light.
 #[derive(Clone, Copy, Debug)]
 pub enum ShimmerFx {
     /// `Lighting.AddLight(Center, hslToRgb(tve/360 % 1, 0.6, 0.65) *
@@ -1150,6 +1150,11 @@ pub enum ShimmerFx {
     /// (`:53855-53859`) — the particle system is unported; the request is
     /// recorded (position + movement vector) for the future seam.
     Particle { x: f32, y: f32, mx: f32, my: f32 },
+    /// `ParticleOrchestrator.BroadcastParticleSpawn(ShimmerTownNPC,
+    /// PositionInWorld = Center)` (`:53880-53883`) — the completion's
+    /// broadcast particle at the (unchanged) Centre; the particle system
+    /// is unported, the request is recorded for the future seam.
+    TownNpc { x: f32, y: f32 },
 }
 
 /// `AI_007_TownEntities_UpdateSavedStates` (`NPC.cs:53547-53576`).
@@ -2291,7 +2296,11 @@ fn town_shimmer_state25(
     npc.honey_wet = false;
     npc.wet = false;
     npc.lava_wet = false; // `:53810`
-    // :53811-53814 — the client-only early return (netMode 1) is out.
+    // :53811-53814 — the client-only early return (netMode 1): a client
+    // at ai[1] == 0 stops here, before the landing-spot scan/hold/climb.
+    if npc.ai[1] == 0.0 && env.net_mode == 1 {
+        return;
+    }
     if npc.ai[1] == 0.0 && npc.ai[2] < 1.0 {
         shimmer_teleport_to_landing_spot(npc, world, env.homeless, out); // :53817
     }
@@ -2411,7 +2420,7 @@ fn town_shimmer_state25(
         (cx, cy)
     };
     // :53864-53888 — the completion: ai1 ≥ 75 && t ≤ 0 (netMode != 1).
-    if npc.ai[1] >= 75.0 && npc.shimmer_transparency <= 0.0 {
+    if npc.ai[1] >= 75.0 && npc.shimmer_transparency <= 0.0 && env.net_mode != 1 {
         npc.ai = [0.0; 4];
         // :53870 — the Math.Sign call's result is DISCARDED (the C#
         // computes it and drops it; no direction write).
@@ -2430,6 +2439,13 @@ fn town_shimmer_state25(
         npc.teleport_time = 1.0;
         npc.teleport_style_id = 12;
         out.shimmer_teleport = Some((npc.x, npc.y, 12));
+        // `:53880-53883` — `BroadcastParticleSpawn(ShimmerTownNPC,
+        // PositionInWorld = Center)`; the same-position Teleport leaves
+        // `Center` unchanged, so it reads the position here.
+        out.shimmer_fx.push(ShimmerFx::TownNpc {
+            x: npc.x + w / 2.0,
+            y: npc.y + h / 2.0,
+        });
         if npc.variation_index == 1 {
             out.shimmer_town_progression = true; // :53886
         }
@@ -2561,6 +2577,11 @@ pub fn town_shimmer_step(
             ShimmerFx::Particle { .. } => {
                 // The orchestrator is unported — the request was recorded
                 // (the draws spent); nothing to spawn.
+            }
+            ShimmerFx::TownNpc { .. } => {
+                // `BroadcastParticleSpawn(ShimmerTownNPC, Center)` — the
+                // orchestrator is unported; the completion request is
+                // recorded (no draws in the completion).
             }
         }
     }
@@ -2881,14 +2902,20 @@ pub fn town_npc_ai(
                     c.width as f32,
                     c.height as f32,
                 );
-                // `RollOnlyBadLuckExtreme(3000) == 0 || IsThisCenx()`. The
-                // town snapshot carries no `Player.luck`, so the roll runs at
-                // luck 0.0 — draw-free and false, the vanilla answer for every
-                // non-negative luck; `IsThisCenx` rides the sim's
+                // `Collision.CanHit(this, Main.player[num9]) &&
+                // (Main.player[num9].RollOnlyBadLuckExtreme(3000) == 0 ||
+                // Main.player[num9].IsThisCenx())` (`:54010`). The roll sits
+                // inside the `can_hit` branch, matching the C# `&&`
+                // short-circuit. The town snapshot still carries no
+                // `Player.luck` (`TownPlayer` has no `luck` field), so the
+                // roll runs at 0.0 — draw-free and false for every
+                // non-negative luck; a negative-luck enrage stays pending
+                // that cross-file feed. `IsThisCenx` rides the sim's
                 // `player_is_cenx` pre-stamp.
-                let unlucky =
-                    crate::npc_ai_style24::roll_only_bad_luck_extreme(0.0, 3000, rng) == 0;
-                if can_hit && (unlucky || npc.player_is_cenx) {
+                if can_hit
+                    && (crate::npc_ai_style24::roll_only_bad_luck_extreme(0.0, 3000, rng) == 0
+                        || npc.player_is_cenx)
+                {
                     npc.ai[3] = 2.0;
                 }
             }
@@ -6079,6 +6106,178 @@ mod tests {
         town_shimmer_state25(&mut n2, &e, &mut rng, &mut out2, None);
         assert_eq!(n2.variation_index, 0);
         assert!(!out2.shimmer_town_progression);
+    }
+
+    /// F257 c1146 — `NPC.cs:53811-53814` and `:53864`: the two
+    /// `Main.netMode` gates of the state-25 arm. A client (netMode 1) at
+    /// `ai[1] == 0` returns right after the wet-flag clears (no landing
+    /// scan, no hold arm, no draws), and the completion is skipped at
+    /// `Main.netMode == 1` even past the `ai[1] >= 75 && t <= 0` threshold.
+    #[test]
+    fn f257_c1146_shimmer_state25_netmode_gates_client_entry_and_completion() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let mut e_client = env(&w, &players, &npcs);
+        e_client.net_mode = 1;
+
+        // `:53811-53814` — the client at ai[1] == 0 stops before
+        // `TeleportToLandingSpot` (the host would move it and latch
+        // netUpdate at `:56218`).
+        let mut n = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        n.ai = [25.0, 0.0, 0.0, 0.0];
+        n.wet = true;
+        n.shimmer_wet = true;
+        let mut rng = UnifiedRandom::new(21);
+        let before = rng.clone();
+        let mut out = TownOutputs::default();
+        town_shimmer_state25(&mut n, &e_client, &mut rng, &mut out, None);
+        assert_eq!(n.ai, [25.0, 0.0, 0.0, 0.0], "the client stops before the hold/landing arm");
+        assert!(!n.wet && !n.shimmer_wet, "the wet flags clear before the return");
+        assert_eq!((n.x, n.y), (60.0 * 16.0, 120.0 * 16.0 - 40.0), "no landing teleport");
+        assert!(!n.net_update, "the landing scan did not run");
+        assert!(out.shimmer_fx.is_empty());
+        assert_eq!(rng, before, "the client early return draws nothing");
+
+        // `:53864` — at netMode == 1 the threshold does not complete the
+        // transform (the climb/visual half still runs for ai[1] != 0).
+        let mut n2 = guide(60.0 * 16.0, 100.0 * 16.0, Some((60, 120)));
+        n2.ai = [25.0, 80.0, 0.0, 0.0];
+        n2.shimmer_transparency = 0.0;
+        n2.variation_index = 0;
+        let mut out2 = TownOutputs::default();
+        town_shimmer_state25(&mut n2, &e_client, &mut rng, &mut out2, None);
+        assert_eq!(n2.ai[0], 25.0, "the client stays in state 25");
+        assert_eq!(n2.ai[1], 81.0, "the climb still runs on the client");
+        assert_eq!(n2.variation_index, 0, "no variant flip on the client");
+        assert!(out2.shimmer_teleport.is_none());
+        assert!(!out2.shimmer_town_progression);
+        assert!(!out2.shimmer_fx.iter().any(|fx| matches!(fx, ShimmerFx::TownNpc { .. })));
+
+        // Control: the same completion on the host (netMode 0) fires.
+        let e_host = env(&w, &players, &npcs);
+        let mut n3 = guide(60.0 * 16.0, 100.0 * 16.0, Some((60, 120)));
+        n3.ai = [25.0, 80.0, 0.0, 0.0];
+        n3.shimmer_transparency = 0.0;
+        n3.variation_index = 0;
+        let mut out3 = TownOutputs::default();
+        town_shimmer_state25(&mut n3, &e_host, &mut rng, &mut out3, None);
+        assert_eq!(n3.ai, [0.0; 4], "the host completes");
+        assert_eq!(n3.variation_index, 1);
+        assert!(out3.shimmer_teleport.is_some());
+    }
+
+    /// F257 c1147 — `NPC.cs:53880-53883`: the completion broadcasts
+    /// `ShimmerTownNPC` at `Center` (`ParticleOrchestrator.
+    /// BroadcastParticleSpawn`). The town arm records the request on the
+    /// `ShimmerFx::TownNpc` seam at the Centre; `Teleport(position, 12)`
+    /// leaves the position (and so the Centre) unchanged.
+    #[test]
+    fn f257_c1147_shimmer_state25_completion_emits_shimmer_town_npc_at_center() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let mut n = guide(60.0 * 16.0, 100.0 * 16.0, Some((60, 120)));
+        n.ai = [25.0, 80.0, 0.0, 0.0];
+        n.shimmer_transparency = 0.0;
+        let (sw, sh) = n.size();
+        let (want_x, want_y) = (n.x + sw / 2.0, n.y + sh / 2.0);
+        let mut rng = UnifiedRandom::new(31);
+        let mut out = TownOutputs::default();
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
+        let hits: Vec<(f32, f32)> = out
+            .shimmer_fx
+            .iter()
+            .filter_map(|fx| match fx {
+                ShimmerFx::TownNpc { x, y } => Some((*x, *y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 1, "one ShimmerTownNPC broadcast at completion");
+        assert!(
+            (hits[0].0 - want_x).abs() < 1e-4 && (hits[0].1 - want_y).abs() < 1e-4,
+            "PositionInWorld = Center: {:?} vs ({want_x}, {want_y})",
+            hits[0]
+        );
+        assert_eq!(
+            (n.x + sw / 2.0, n.y + sh / 2.0),
+            (want_x, want_y),
+            "Teleport(position, 12) keeps the Centre"
+        );
+    }
+
+    /// F257 c1149 — `NPC.cs:54010`: `Collision.CanHit(this, player) &&
+    /// (player.RollOnlyBadLuckExtreme(3000) == 0 || player.IsThisCenx())`.
+    /// The `can_hit` conjunct is evaluated FIRST (a blocked critter never
+    /// turns, even for Cenx); with a clear line the Cenx bypass turns the
+    /// Squirrel on (`ai[3] = 2`) and the `lifeMax == 5` stat bump follows.
+    /// The luck roll still runs at 0.0 — the `Player.luck` feed into
+    /// `TownPlayer` is cross-file and remains PARTIAL.
+    #[test]
+    fn f257_c1149_critter_turn_on_short_circuits_on_can_hit() {
+        let w = ground();
+        let players = vec![player(66.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let squirrel_stats = TownKindStats { def_life_max: 5, def_defense: 0 };
+        let (_, sh) = NpcKind::Squirrel.size();
+
+        // Clear line of sight + IsThisCenx → ai[3] = 2 and the stat bump.
+        let mut n = Npc::new(NpcKind::Squirrel, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        n.player_is_cenx = true;
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(41);
+        town_npc_ai(&mut n, &e, squirrel_stats, &mut door, &mut doors, 0, &mut rng, &mut out);
+        assert_eq!(n.ai[3], 2.0, "IsThisCenx() enrages the critter when CanHit");
+        assert_eq!(n.ai_style_override, Some(3));
+        assert_eq!(n.max_hp, 25);
+        assert_eq!(n.hp, 25);
+        assert_eq!(n.damage_override, Some(20));
+        assert_eq!(n.defense_override, Some(6));
+
+        // A solid wall between the critter and the player: CanHit is false,
+        // so the `&&` short-circuit never reaches the roll/Cenx — even Cenx
+        // leaves the Squirrel calm.
+        let mut w2 = ground();
+        for y in 114..=119 {
+            let i = w2.index(63, y);
+            w2.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w2.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let e2 = env(&w2, &players, &npcs);
+        let mut n2 = Npc::new(NpcKind::Squirrel, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        n2.player_is_cenx = true;
+        let mut out2 = TownOutputs::default();
+        town_npc_ai(
+            &mut n2,
+            &e2,
+            squirrel_stats,
+            &mut door,
+            &mut doors,
+            0,
+            &mut UnifiedRandom::new(42),
+            &mut out2,
+        );
+        assert_eq!(n2.ai[3], 0.0, "no CanHit → no enrage even for Cenx");
+        assert_eq!(n2.ai_style_override, None);
+
+        // Non-Cenx at luck 0.0: the draw-free roll is -1 (the vanilla answer).
+        let mut n3 = Npc::new(NpcKind::Squirrel, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        let mut out3 = TownOutputs::default();
+        town_npc_ai(
+            &mut n3,
+            &e,
+            squirrel_stats,
+            &mut door,
+            &mut doors,
+            0,
+            &mut UnifiedRandom::new(43),
+            &mut out3,
+        );
+        assert_eq!(n3.ai[3], 0.0, "luck 0.0 rolls -1 (the vanilla answer)");
     }
 
     // ---- W4-g90: the App town-tick feeder (WRITTEN NOT RUN, code-only) ----
