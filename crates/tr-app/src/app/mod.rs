@@ -6725,9 +6725,6 @@ impl App {
                         "moonlordfreeeye" => NpcKind::MoonLordFreeEye,
                         "dd2darkmage" => NpcKind::DD2DarkMage,
                         "dd2bartender" => NpcKind::DD2Bartender,
-                        // The Eye of Cthulhu (M4-NPC-3m): its 6-row strip
-                        // and the shared case-4 machine with the Twins.
-                        "eoc" => NpcKind::EyeOfCthulhu,
                         // The Plantera + the Brain (M4-NPC-3o): the shared
                         // case-262/266 machine.
                         "plantera" => NpcKind::Plantera,
@@ -7696,7 +7693,11 @@ impl App {
             new_and_shiny: [false; crate::item::INV],
             ui_right_release_latch: true,
             ui_left_release: false,
-            buff_alpha: [0.4; crate::buffs::MAX_BUFFS],
+            // `Main.cs:1008`: `buffAlpha = new float[BuffID.Count]` boots
+            // zeroed; `DrawInterface_Resources_Buffs` writes 0.4 for empty
+            // slots (`:44366`) and `DrawBuffIcon` clamps a draw slot to
+            // `[0.4, 1]` (`:44459`, `:44500-44507`).
+            buff_alpha: [0.0; crate::buffs::MAX_BUFFS],
             buff_removals: Vec::new(),
             focus_recipe: 0,
             selected_recipe: None,
@@ -8786,13 +8787,15 @@ fn apply_tr_tiles(world: &mut World, ops: &[crate::env::TrTile]) {
 }
 
 fn apply_tr_toggles(world: &mut World, ops: &[crate::env::TrToggle]) {
+    // W4-g83: the dev toggle's door-cleanup dispatch rides one fresh
+    // world-seed stream (the load-time genRand stand-in) hoisted out of the
+    // press and op loops: repeated presses continue the same stream instead
+    // of replaying an identical one.
+    let mut dev_rng = tr_core::UnifiedRandom::new(world.seed as i32);
     for op in ops {
         for _ in 0..op.n {
             // No player exists at load: `direction` is 1 (right-facing) and
             // no entity can block the door cells.
-            // W4-g83: the dev toggle's door-cleanup dispatch rides a fresh
-            // world-seed stream (the load-time genRand stand-in).
-            let mut dev_rng = tr_core::UnifiedRandom::new(world.seed as i32);
             let hit = edit::interact_at(world, op.x, op.y, 1, &|_, _| false, &mut dev_rng);
             match hit {
                 edit::TileInteraction::None => {
@@ -9831,6 +9834,11 @@ pub(crate) mod tr_hooks {
         assert_eq!(live.mana_max, 80);
         assert_eq!(live.mana, 80, "statMana restored and clamped to mana_max");
         assert_eq!(live.hp, 55);
+        assert_eq!(
+            app.buff_alpha,
+            [0.0; crate::buffs::MAX_BUFFS],
+            "Main.cs:1008: buffAlpha = new float[BuffID.Count] boots zeroed"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
