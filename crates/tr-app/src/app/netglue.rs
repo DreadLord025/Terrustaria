@@ -4033,13 +4033,16 @@ impl App {
             // re-`on` of an already-on lock duplicates the gem and an off
             // keeps one. `!on` is NOT part of the C# gate.
             if was_on {
-                crate::world_sim::items::spawn_item_drop(
+                // `WorldGen.cs:46975` (1.4.6.2): `Item.NewItem(source,
+                // i * 16, j * 16, 32, 32, num)` — the obsolete rect overload
+                // centres at `(i * 16 + 16, j * 16 + 16)` (`Item.cs:41843`),
+                // not the tile top-left (`i * 16 + 8`) (a18-124).
+                crate::world_sim::items::spawn_item_drop_centre(
                     &mut self.items,
                     self.rngs.global(),
                     gem,
                     1,
-                    i,
-                    j,
+                    Vec2::new(i as f32 * TILE_PX + 16.0, j as f32 * TILE_PX + 16.0),
                 );
             }
         }
@@ -4891,8 +4894,11 @@ impl App {
                         176 => 88,
                         _ => 90,
                     };
-                    let mut spin = 0.0f64;
-                    let spin_step = std::f64::consts::PI / 15.0;
+                    // `MessageBuffer.cs:3771-3772`: the angle accumulator and
+                    // the step are C# `float` (`0f` and `(float)Math.PI /
+                    // 15f`), so the spiral must accumulate in f32 (a18-125).
+                    let mut spin = 0.0f32;
+                    let spin_step = std::f32::consts::PI / 15.0;
                     let spinningpoint = Vec2::new(0.0, -8.0);
                     let offset = Vec2::new(-3.0, -3.0);
                     let mut fade = 0.0f32;
@@ -4900,7 +4906,7 @@ impl App {
                     while k < len / 6.0 {
                         let position = center
                             + 6.0 * k * vector4
-                            + crate::bow_launch::rotated_by(spinningpoint, spin)
+                            + crate::bow_launch::rotated_by(spinningpoint, f64::from(spin))
                             + offset;
                         spin += spin_step;
                         let rng = self.rngs.global();
@@ -6042,7 +6048,9 @@ impl App {
                 kind: p.kind as i16,
                 ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
                 ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-                banner_id: 0,
+                // `NetMessage.cs:797-800,830-833`: flags1 bit 3 +
+                // `(ushort)bannerIdToRespondTo`.
+                banner_id: p.banner_id_to_respond_to as u16,
                 damage: p.damage as i16,
                 knock_back: p.knock_back,
                 original_damage: p.original_damage as i16,
@@ -7544,14 +7552,15 @@ impl App {
             S2c::PlayerInfo(pi) => {
                 let peer = pi.player_id as u32;
                 if peer != self.local_id {
-                    let (px, py) = self.net_peer_spawn_pos();
+                    // A fresh peer body starts at `(0, 0)` (`new Player()`,
+                    // `Player.cs:56763-56807`), not at the world spawn; the
+                    // zero-position gate of the first `13`
+                    // (`MessageBuffer.cs:1055-1057`) depends on it (a18-256).
                     self.remote_players
                         .entry(peer)
                         .or_insert_with(|| net::PlayerNet {
                             id: peer,
                             name: pi.name.clone(),
-                            x: px,
-                            y: py,
                             ..Default::default()
                         });
                     if let Some(p) = self.remote_players.get_mut(&peer) {
@@ -7583,14 +7592,12 @@ impl App {
             }
             S2c::PlayerActive { player_id, active } => {
                 if active && player_id as u32 != self.local_id {
-                    let (px, py) = self.net_peer_spawn_pos();
+                    // Fresh `new Player()` body at `(0, 0)` (`Player.cs:56763-56807`).
                     self.remote_players
                         .entry(player_id as u32)
                         .or_insert_with(|| net::PlayerNet {
                             id: player_id as u32,
                             name: format!("Player {}", player_id),
-                            x: px,
-                            y: py,
                             ..Default::default()
                         });
                 } else {
@@ -7604,14 +7611,12 @@ impl App {
             // slot on the read side, so we never list ourselves.
             S2c::Joined { id, name } => {
                 if id != self.local_id {
-                    let (px, py) = self.net_peer_spawn_pos();
+                    // Fresh `new Player()` body at `(0, 0)` (`Player.cs:56763-56807`).
                     self.remote_players
                         .entry(id)
                         .or_insert_with(|| net::PlayerNet {
                             id,
                             name,
-                            x: px,
-                            y: py,
                             ..Default::default()
                         });
                 }
@@ -7628,15 +7633,15 @@ impl App {
                 if peer == self.local_id {
                     return;
                 }
-                let (px, py) = self.net_peer_spawn_pos();
                 let entry = self
                     .remote_players
                     .entry(peer)
                     .or_insert_with(|| net::PlayerNet {
                         id: peer,
                         name: format!("Player {}", ps.player_id),
-                        x: px,
-                        y: py,
+                        // Fresh `new Player()` body at `(0, 0)`
+                        // (`Player.cs:56763-56807`): the zero gate below is
+                        // live until the first body lands (a18-256).
                         ..Default::default()
                     });
                 if entry.name.is_empty() {
@@ -8409,14 +8414,11 @@ impl App {
                     return;
                 }
                 let peer = player_id as u32;
-                let (px, py) = self.net_peer_spawn_pos();
                 self.remote_players
                     .entry(peer)
                     .or_insert_with(|| net::PlayerNet {
                         id: peer,
                         name: String::new(),
-                        x: px,
-                        y: py,
                         ..Default::default()
                     })
                     .inventory
@@ -8552,14 +8554,11 @@ impl App {
                     return; // `:2461-2464`
                 }
                 let peer = pb.player_id as u32;
-                let (px, py) = self.net_peer_spawn_pos();
                 self.remote_players
                     .entry(peer)
                     .or_insert_with(|| net::PlayerNet {
                         id: peer,
                         name: String::new(),
-                        x: px,
-                        y: py,
                         ..Default::default()
                     })
                     .buffs = pb.buffs; // the `60`-tick times are not part of the port's peer record
@@ -11917,7 +11916,10 @@ impl App {
                 kind: p.kind as i16,
                 ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
                 ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-                banner_id: 0,
+                // `NetMessage.cs:797-800,830-833`: flags1 bit 3 +
+                // `(ushort)bannerIdToRespondTo` (matches `net_proj_sync::
+                // state_of` so the change-detect reference agrees).
+                banner_id: p.banner_id_to_respond_to as u16,
                 damage: p.damage as i16,
                 knock_back: p.knock_back,
                 original_damage: p.original_damage as i16,
@@ -12609,7 +12611,93 @@ impl App {
             minion_rest: (p.minion_rest_target_point.x, p.minion_rest_target_point.y),
             minion_attack: p.minion_attack_target_npc,
         };
+        // `Player.clientClone`'s item half (`Player.cs:55211-55221`): every
+        // `clientCloneItem` copies `(type, stack, prefix, favorited)`
+        // (`Player.cs:55237-55243`) for the trash, inventory, armor, dye,
+        // misc, misc-dye and the four banks. Seed the port's `5`-diff
+        // reference from the same live body so the first
+        // `TrySyncingMyPlayer` tick (`Main.cs:17545-17574`) compares
+        // against what the join replay already sent, instead of the all-air
+        // `unwrap_or` default (duplicate `5` burst, a18-142). The loadout
+        // arrays (900..989) have no port loadouts.
+        let mut seeded: std::collections::HashMap<i16, (u16, u32, u16, bool)> =
+            std::collections::HashMap::new();
+        for (i, slot) in self.inventory.iter().enumerate() {
+            seeded.insert(
+                i as i16,
+                nps::item_net_state(slot, self.favorite_slots.contains(&i)),
+            );
+        }
+        for i in 0..self.equip.coins.len() {
+            seeded.insert(
+                50 + i as i16,
+                nps::item_net_state(&self.equip.coins[i], false),
+            );
+        }
+        for i in 0..self.equip.ammo.len() {
+            seeded.insert(
+                54 + i as i16,
+                nps::item_net_state(&self.equip.ammo[i], false),
+            );
+        }
+        seeded.insert(58, nps::item_net_state(&self.mouse_item, false));
+        for i in 0..p.equipped.len() {
+            let it = crate::item::ItemSlot {
+                kind: p.equipped[i],
+                name: crate::registry::name(p.equipped[i]),
+                count: u32::from(p.equipped[i] != 0),
+                prefix: p.equipped_prefix[i],
+            };
+            seeded.insert(
+                player_item_slot::ARMOR_0 + i as i16,
+                nps::item_net_state(&it, false),
+            );
+        }
+        for i in 0..p.dye_slots.len() {
+            let it = crate::item::ItemSlot {
+                kind: p.dye_slots[i],
+                name: crate::registry::name(p.dye_slots[i]),
+                count: u32::from(p.dye_slots[i] != 0),
+                prefix: 0,
+            };
+            seeded.insert(
+                player_item_slot::DYE_0 + i as i16,
+                nps::item_net_state(&it, false),
+            );
+        }
+        for (i, slot) in self.equip.misc_equips.iter().enumerate() {
+            seeded.insert(
+                player_item_slot::MISC_0 + i as i16,
+                nps::item_net_state(slot, false),
+            );
+        }
+        for (i, slot) in p.misc_dye_slots.iter().enumerate() {
+            let it = crate::item::ItemSlot {
+                kind: *slot,
+                name: crate::registry::name(*slot),
+                count: u32::from(*slot != 0),
+                prefix: 0,
+            };
+            seeded.insert(
+                player_item_slot::MISC_DYE_0 + i as i16,
+                nps::item_net_state(&it, false),
+            );
+        }
+        for (b, vault) in p.banks.iter().enumerate() {
+            for (i, slot) in vault.iter().enumerate() {
+                let ws = player_item_slot::bank_1_0(b) + i as i16;
+                seeded.insert(ws, nps::item_net_state(slot, false));
+            }
+        }
+        seeded.insert(
+            player_item_slot::TRASH,
+            nps::item_net_state(&self.equip.trash, false),
+        );
         self.net_client_clone = clone;
+        self.net_clone_items = seeded;
+        // The `13` extension reference restarts with the clone: the first
+        // cadence tick after the join observes the fresh body.
+        self.net_ps_last = Default::default();
     }
 
     /// W4-c28: the CLIENT's 60 Hz player-state cadence тАФ the C#'s three send
@@ -13283,9 +13371,12 @@ impl App {
         }
     }
 
-    /// The pixel position a peer slot is seeded at when it is first seen:
-    /// the world spawn, where the C# creates `Main.player[i]` before the
-    /// first `13` arrives (`MessageBuffer.cs:908-930`'s spawn arm).
+    /// The pixel position `Player.Spawn_SetPositionAtWorldSpawn`
+    /// (`Player.cs:37969-37982`) falls back to when the spawn pair is
+    /// `-1/-1`: the world spawn. This is NOT the initial peer seed — a fresh
+    /// peer starts at `(0, 0)` like `new Player()` (`Player.cs:56763-56807`),
+    /// so the first `13`'s zero-position gate (`MessageBuffer.cs:1055-1057`)
+    /// skips the netOffset accrual.
     fn net_peer_spawn_pos(&self) -> (f32, f32) {
         let sx = self.world.spawn_x as f32 * TILE_PX + 8.0 - player::WIDTH * 0.5;
         // `Player.Spawn_SetPosition` (`Player.cs:38339-38343`): Y is
@@ -13399,7 +13490,9 @@ impl App {
             kind: p.kind as i16,
             ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
             ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-            banner_id: 0,
+            // `NetMessage.cs:797-800,830-833`: flags1 bit 3 +
+            // `(ushort)bannerIdToRespondTo` (a18-148).
+            banner_id: p.banner_id_to_respond_to as u16,
             damage: p.damage as i16,
             knock_back: p.knock_back,
             original_damage: p.original_damage as i16,
@@ -13684,7 +13777,10 @@ impl App {
         client.send(&C2s::AddNpcBuff(net::AddNpcBuff {
             npc: slot as i16,
             buff_type,
-            time: time.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            // `NetMessage.cs:1031`: `writer.Write((short)number3)` — the
+            // unchecked C# cast truncates modulo 2^16 (216000 -> 19392,
+            // `NPC.cs:61545`), it does not clamp (a18-147).
+            time: time as i16,
         }));
     }
 
@@ -13845,13 +13941,18 @@ impl App {
     }
 
     /// `AchievementsHelper.NotifyProgressionEvent` (`:227-237`): the host
-    /// sends `98` to every client; SP/client fires locally. This is the
-    /// whole function тАФ the caller's own credit rides the same call.
+    /// sends `98` to every client and does not fire the listener locally;
+    /// SP/client fires locally (the C# if/else, a18-149).
     pub(crate) fn notify_progression_net(&mut self, event_id: u32) -> Option<&'static str> {
+        // `AchievementsHelper.cs:227-237`: `if (Main.netMode == 2)
+        // SendData(98, ...) else if (OnProgressionEvent != null)
+        // OnProgressionEvent(eventID)` — an if/else: the host sends the 98
+        // and does NOT also fire the listener locally (a18-149).
         if let NetRole::Host(server) = &self.net {
             server.broadcast(&S2c::ProgressionEvent {
                 event_id: event_id.min(i16::MAX as u32) as i16,
             });
+            return None;
         }
         self.achievements.notify_progression(event_id)
     }
@@ -15113,6 +15214,11 @@ fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i3
             None => return,
         }
     };
+    // `Player.HealEffect`/`ManaEffect` (`Player.cs:4511-4513`, `:4520-4522`)
+    // build `new Rectangle((int)position.X, (int)position.Y, width, height)`
+    // — the rect origin is the truncated integer position, not the raw f32
+    // sprite position (a18-136).
+    let (x, y) = ((x as i32) as f32, (y as i32) as f32);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
         Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -15504,15 +15610,59 @@ mod handshake_tests {
 
     #[test]
     fn a_duplicate_connect_is_ignored() {
-        let (mut host_app, mut client_app) = connect_pair("", "");
-        if let NetRole::Client(client) = &client_app.net {
-            client.send(&C2s::Connect(net::CONNECT_VERSION.into()));
+        // `MessageBuffer.cs:200-202`: `if (Netplay.Clients[whoAmI].State != 0)
+        // break;` — a replay of `1 Connect` on an already-accepted slot must
+        // produce NO reply (no second 163/3) and leave the slot untouched
+        // (a18-152).
+        let (mut host_app, _) = apps();
+        let server = net::Server::start(0, String::new()).unwrap();
+        let addr = server.addr().to_string();
+        host_app.net = NetRole::Host(server);
+        let client = net::Client::connect(&addr).unwrap();
+        client.send(&C2s::Connect(net::CONNECT_VERSION.to_string()));
+        let mut first = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while first.len() < 2 && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Ok(ev) = client.events.try_recv() {
+                if let net::ClientEvent::Frame(m) = ev {
+                    first.push(m.msg_id());
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
-        // The FSM's own Connect plus the manual replay still complete.
-        assert_eq!(client_app.net_state, net::client_state::IN_WORLD);
+        assert_eq!(
+            first,
+            vec![net::id::SERVER_INFO, net::id::PLAYER_ID],
+            "the first 1 Connect is answered with 163 then 3"
+        );
+        // Replay the same Connect: State is 1 (CONNECTED), so the gate breaks
+        // before the version read and sends nothing.
+        client.send(&C2s::Connect(net::CONNECT_VERSION.to_string()));
+        let mut dup = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Ok(ev) = client.events.try_recv() {
+                if let net::ClientEvent::Frame(m) = ev {
+                    dup.push(m.msg_id());
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            dup.is_empty(),
+            "the duplicate Connect was answered: {dup:?}"
+        );
         if let NetRole::Host(server) = &host_app.net {
-            assert_eq!(server.state(1), net::slot_state::IN_WORLD);
+            assert_eq!(
+                server.state(1),
+                net::slot_state::CONNECTED,
+                "the duplicate never moved State off 1"
+            );
+            assert_eq!(server.client_count(), 1);
+        } else {
+            panic!("host lost its role");
         }
     }
 
@@ -15584,8 +15734,10 @@ mod handshake_tests {
     #[test]
     fn player_state_syncs_across_the_wire() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // The peer slot is seeded at the world spawn, so the first snapshot
-        // (the host standing at its spawn) carries no lag.
+        // The peer slot is a fresh `new Player()` at `(0, 0)`
+        // (`Player.cs:56763-56807`), so the first snapshot skips the
+        // zero-position gate (`MessageBuffer.cs:1055-1057`) and carries no
+        // lag.
         let spawn = client_app.net_peer_spawn_pos();
         host_app.player.as_mut().unwrap().x = spawn.0;
         pump(&mut host_app, &mut client_app, 12);
@@ -20788,6 +20940,16 @@ mod message_family_tests {
             None,
             "the 98 completed the client's PROGRESSION_EVENT_1 first"
         );
+        // `AchievementsHelper.cs:229-236`: the host's arm is `if (netMode ==
+        // 2) SendData(98)` else the local listener — the host does NOT also
+        // credit the event locally (a18-149).
+        assert!(
+            host_app
+                .achievements
+                .notify(achievements::CondKind::ProgressionEvent(1))
+                .is_some(),
+            "the host sent the 98 without firing OnProgressionEvent locally"
+        );
     }
 
     /// `NPCKillsTracker.RegisterKill`'s broadcast (`NPCKillsTracker.cs:23-33`):
@@ -22713,6 +22875,21 @@ mod message_family_tests {
             host_app.items.iter().filter(|d| d.kind == 1526).count(),
             1,
             "the ON->OFF toggle dropped the amethyst gem 1526 (`WorldGen.cs:46973-46975`)"
+        );
+        // `WorldGen.cs:46975`: `Item.NewItem(source, i * 16, j * 16, 32,
+        // 32, num)` centres the drop at `(i * 16 + 16, j * 16 + 16)`
+        // (`Item.cs:41843`), not the tile top-left (+8) (a18-124).
+        let gem = host_app
+            .items
+            .iter()
+            .find(|d| d.kind == 1526)
+            .expect("the dropped amethyst");
+        assert!(
+            (gem.center().x - (10.0 * 16.0 + 16.0)).abs() < 0.01
+                && (gem.center().y - (4.0 * 16.0 + 16.0)).abs() < 0.01,
+            "the 32x32 rect centre is (10*16+16, 4*16+16) = (176, 80), got ({}, {})",
+            gem.center().x,
+            gem.center().y
         );
         assert_eq!(
             host_app.audio.played_count(),
@@ -29073,5 +29250,360 @@ mod f213_fix_tests {
             );
             assert_eq!(d.enemy_grab_delay_time, 0, "no ReserveForLocalPlayer scope");
         }
+    }
+}
+
+#[cfg(test)]
+mod f214_fix_tests {
+    use super::handshake_tests::{in_world_pair, pump};
+    use super::*;
+
+    // c0279: MessageBuffer.cs:3771-3792 — the 102 spiral angle is a C#
+    // `float` accumulator: `float num138 = 0f; float num139 = (float)Math.PI
+    // / 15f; ... num138 += num139;`. The dust positions must follow the f32
+    // accumulation bit-for-bit.
+    #[test]
+    fn f214_c0279_nebula_spiral_accumulates_in_f32() {
+        let (mut host_app, _client_app) = in_world_pair();
+        host_app.player = None;
+        host_app.remote_players.clear();
+        host_app.camera = Vec2::new(160.0, 120.0);
+        host_app.gfx_quality.max_dust_to_draw = 6000;
+        host_app.remote_players.insert(
+            10,
+            net::PlayerNet {
+                id: 10,
+                x: 0.0,
+                y: 0.0,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        host_app.remote_players.insert(
+            11,
+            net::PlayerNet {
+                id: 11,
+                x: 280.0,
+                y: 0.0,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        let req = net::NebulaLevelupRequest {
+            player_id: 10,
+            buff_type: 173,
+            x: 0.0,
+            y: 0.0,
+        };
+        // The picker (slot 10) centre is (10, 21); the target (slot 11)
+        // centre is (290, 21): value2 = (-280, 0), len = 280, 47 dusts.
+        let picker_center = Vec2::new(
+            0.0 + crate::player::WIDTH * 0.5,
+            0.0 + crate::player::HEIGHT * 0.5,
+        );
+        let center = Vec2::new(
+            280.0 + crate::player::WIDTH * 0.5,
+            0.0 + crate::player::HEIGHT * 0.5,
+        );
+        let value2 = picker_center - center;
+        let len = value2.length();
+        let inv = 1.0 / len;
+        let vector4 = Vec2::new(value2.x * inv, value2.y * inv);
+        let mut spin = 0.0f32;
+        let spin_step = std::f32::consts::PI / 15.0;
+        let spinningpoint = Vec2::new(0.0, -8.0);
+        let offset = Vec2::new(-3.0, -3.0);
+        let mut k = 0.0f32;
+        let mut exp_rng = host_app.rngs.global().clone();
+        let mut expected: Vec<Vec2> = Vec::new();
+        while k < len / 6.0 {
+            let position = center
+                + 6.0 * k * vector4
+                + crate::bow_launch::rotated_by(spinningpoint, f64::from(spin))
+                + offset;
+            spin += spin_step;
+            // `Dust.NewDust(position3, 6, 6, type11, 0, 0, 100, default,
+            // 1.5f)` (`MessageBuffer.cs:3793`): the default-block position
+            // jitter + the velocity/frame/scale draws (`particles.rs:680-699`).
+            let jx = exp_rng.next_max(2) as f32;
+            let jy = exp_rng.next_max(2) as f32;
+            let _ = exp_rng.next_range(-20, 21);
+            let _ = exp_rng.next_range(-20, 21);
+            let _ = exp_rng.next_max(3);
+            let _ = exp_rng.next_range(-20, 21);
+            expected.push(Vec2::new(position.x + jx + 4.0, position.y + jy + 4.0));
+            k += 1.0;
+        }
+        assert_eq!(expected.len(), 47, "280 / 6 = 46.67 -> 47 dusts");
+        host_app.apply_nebula_levelup(&req);
+        let dusts: Vec<&tr_core::particles::Dust> = host_app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 90)
+            .collect();
+        assert_eq!(dusts.len(), expected.len(), "one dust per loop step");
+        for (i, (d, e)) in dusts.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(
+                d.position.x.to_bits(),
+                e.x.to_bits(),
+                "dust {i} X follows the f32 angle accumulation (C# 3771-3792), got {} vs {}",
+                d.position.x,
+                e.x
+            );
+            assert_eq!(
+                d.position.y.to_bits(),
+                e.y.to_bits(),
+                "dust {i} Y follows the f32 angle accumulation (C# 3771-3792), got {} vs {}",
+                d.position.y,
+                e.y
+            );
+        }
+    }
+
+    // c0326: Player.cs:55211-55221 — `clientClone` copies the item arrays
+    // (`clientCloneItem`: type/stack/prefix/favorited, `:55237-55243`) into
+    // `Main.clientPlayer`, so the first `TrySyncingMyPlayer` tick
+    // (Main.cs:17545-17574) finds no diff and sends no duplicate `5` burst.
+    #[test]
+    fn f214_c0326_seed_net_client_clone_baselines_items_and_net_ps_last() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        assert!(!client_app.inventory.is_empty());
+        client_app.inventory[0] = crate::item::ItemSlot {
+            kind: 3507,
+            name: crate::registry::name(3507),
+            count: 1,
+            prefix: 0,
+        };
+        client_app.equip.coins[0] = crate::item::ItemSlot {
+            kind: 71,
+            name: crate::registry::name(71),
+            count: 5,
+            prefix: 0,
+        };
+        {
+            let p = client_app.player.as_mut().unwrap();
+            p.equipped[0] = 1;
+            p.banks[3][0] = crate::item::ItemSlot {
+                kind: 48,
+                name: crate::registry::name(48),
+                count: 1,
+                prefix: 0,
+            };
+        }
+        client_app.net_clone_items.clear();
+        client_app.net_ps_last = net::PlayerState {
+            player_id: 9,
+            x: 5.0,
+            ..Default::default()
+        };
+        client_app.seed_net_client_clone();
+        assert_eq!(
+            client_app.net_clone_items.get(&0),
+            Some(&(3507u16, 1u32, 0u16, false)),
+            "inventory slot 0 cloned (`clientCloneItemArray(inventory)`)"
+        );
+        assert_eq!(
+            client_app.net_clone_items.get(&50),
+            Some(&(71u16, 5u32, 0u16, false)),
+            "coins slot 50 cloned"
+        );
+        assert_eq!(
+            client_app
+                .net_clone_items
+                .get(&player_item_slot::ARMOR_0),
+            Some(&(1u16, 1u32, 0u16, false)),
+            "armor slot 59 cloned (`clientCloneItemArray(armor)`)"
+        );
+        assert_eq!(
+            client_app
+                .net_clone_items
+                .get(&player_item_slot::BANK_4_0),
+            Some(&(48u16, 1u32, 0u16, false)),
+            "bank4 slot 700 cloned (`clientCloneItemArray(bank4.item)`)"
+        );
+        assert_eq!(
+            client_app.net_ps_last,
+            net::PlayerState::default(),
+            "the extension reference resets with the clone"
+        );
+        client_app.net_player_outbox.clear();
+        client_app.player_sync_cadence();
+        assert!(
+            !client_app
+                .net_player_outbox
+                .iter()
+                .any(|s| matches!(s, crate::app::net_player_sync::PlayerSend::Inventory { .. })),
+            "the first cadence tick after the seeded clone sends no duplicate 5s: {:?}",
+            client_app.net_player_outbox
+        );
+    }
+
+    // c0331: Player ctor (Player.cs:56763-56807) starts at Vector2.Zero;
+    // MessageBuffer.cs:1055-1057 gates the netOffset accrual on the OLD
+    // `player.position != Vector2.Zero`, so the first 13 for a fresh peer
+    // must accrue nothing.
+    #[test]
+    fn f214_c0331_new_peer_starts_at_zero_so_first_13_accrues_no_lag() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.remote_players.remove(&9);
+        let ps = net::PlayerState {
+            player_id: 9,
+            x: 400.0,
+            y: 300.0,
+            ..Default::default()
+        };
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.client_event(
+                client,
+                net::ClientEvent::Frame(S2c::PlayerState(Box::new(ps))),
+            );
+        }
+        client_app.net = role;
+        let peer = client_app
+            .remote_players
+            .get(&9)
+            .expect("the 13 created the peer record");
+        assert_eq!((peer.x, peer.y), (400.0, 300.0), "the wire position snaps");
+        assert_eq!(
+            (peer.off_x, peer.off_y),
+            (0.0, 0.0),
+            "new Player() is at Zero, so the first 13 skips the accrual (MessageBuffer.cs:1055-1057)"
+        );
+    }
+
+    // c0332: NetMessage.cs:797-800,830-833 — `bannerIdToRespondTo` rides
+    // flags1 bit 3 + `(ushort)bannerIdToRespondTo`, not 0.
+    #[test]
+    fn f214_c0332_projectile_state_carries_banner_id() {
+        let (_host_app, mut client_app) = in_world_pair();
+        let key = net::projectile_key(0, 3, 1);
+        let st = net::ProjectileState {
+            key,
+            x: 40.0,
+            y: 40.0,
+            vx: 1.0,
+            vy: 0.0,
+            kind: 1,
+            ai0: None,
+            ai1: None,
+            banner_id: 7,
+            damage: 10,
+            knock_back: 0.0,
+            original_damage: 0,
+            ai2: None,
+            update_active_only: false,
+            force_new: false,
+        };
+        client_app.projectiles.upsert_remote(&st);
+        let slot = client_app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active)
+            .expect("the wire key allocated a local slot");
+        assert_eq!(
+            client_app.projectiles.slots()[slot].banner_id_to_respond_to,
+            7
+        );
+        let got = client_app
+            .projectile_state_of(slot)
+            .expect("the active slot builds a 27 body");
+        assert_eq!(
+            got.banner_id, 7,
+            "27 writes (ushort)projectile.bannerIdToRespondTo (NetMessage.cs:832)"
+        );
+    }
+
+    // c0334: NetMessage.cs:1031 — the client's `53 AddNPCBuff` writes
+    // `(short)number3` unchecked: 216000 truncates to 19392 (the Torch
+    // Slime's AddBuff(24, 216000), NPC.cs:61545), not i16::MAX.
+    #[test]
+    fn f214_c0334_npc_add_buff_time_truncates_like_short_cast() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        host_app
+            .npcs
+            .push(crate::npc::Npc::spawn_slime_sky(100.0, 100.0, crate::npc::SlimeVariant::Blue));
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(client_app.net_npc_slots, vec![0]);
+        client_app.send_npc_add_buff(0, 24, 216_000);
+        pump(&mut host_app, &mut client_app, 20);
+        let idx = host_app.npcs[0]
+            .buffs
+            .find_buff_index(24)
+            .expect("the host applied the 53 (`MessageBuffer.cs:2570`)");
+        assert_eq!(
+            host_app.npcs[0].buffs.buff_time[idx], 19_392,
+            "(short)216000 == 19392 (NetMessage.cs:1031), not i16::MAX"
+        );
+        let client_idx = client_app.npcs[0]
+            .buffs
+            .find_buff_index(24)
+            .expect("the 54 list came back");
+        assert_eq!(
+            client_app.npcs[0].buffs.buff_time[client_idx], 19_392,
+            "the 54 list carries the same truncated time"
+        );
+    }
+
+    // c0341: Player.HealEffect (Player.cs:4511-4513) builds
+    // `new Rectangle((int)position.X, (int)position.Y, width, height)`, so
+    // the combat-text rect origin is the truncated integer position, not the
+    // raw f32 sprite position. The peer branch carries the same truncation.
+    #[test]
+    fn f214_c0341_heal_text_truncates_the_rect_origin_like_csharp_int_cast() {
+        let (mut host_app, _client_app) = in_world_pair();
+        host_app.player = None;
+        host_app.remote_players.clear();
+        host_app.remote_players.insert(
+            7,
+            net::PlayerNet {
+                id: 7,
+                x: 300.9,
+                y: 400.9,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        host_app.combat_texts.clear();
+        let text = "20";
+        let size = match host_app.lookups.combat_text_font.as_ref() {
+            Some(f) => [
+                crate::ui::text::font_width(f, text, 1.0),
+                f.line_spacing,
+            ],
+            None => [text.chars().count() as f32 * 8.0, 10.0],
+        };
+        let (w, h) = (crate::player::WIDTH, crate::player::HEIGHT);
+        let mut expected_rng = host_app.rngs.global().clone();
+        let jx = expected_rng.next_range(-((w * 0.5) as i32), (w * 0.5) as i32 + 1) as f32;
+        let jy = expected_rng.next_range(-((h * 0.5) as i32), (h * 0.5) as i32 + 1) as f32;
+        let ex = 300.0 + w * 0.5 - size[0] * 0.5 + jx;
+        let ey = 400.0 + h * 0.25 - size[1] * 0.5 + jy;
+        spawn_player_amount_text(&mut host_app, 7, crate::combat_text::HEAL_LIFE, 20);
+        let t = host_app
+            .combat_texts
+            .iter()
+            .find(|t| t.active && t.text == text)
+            .expect("the heal text");
+        assert_eq!(
+            t.position[0].to_bits(),
+            ex.to_bits(),
+            "X uses (int)300.9 = 300, got {} vs {}",
+            t.position[0],
+            ex
+        );
+        assert_eq!(
+            t.position[1].to_bits(),
+            ey.to_bits(),
+            "Y uses (int)400.9 = 400, got {} vs {}",
+            t.position[1],
+            ey
+        );
     }
 }
