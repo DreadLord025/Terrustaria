@@ -62,8 +62,9 @@ pub struct TownShimmerOutcome {
 /// `wet` is the FRESH `Collision.WetCollision` probe (`:53218`) — the caller
 /// supplies it (the live port's `npc_ai_slime::wet_collision`); it is NOT the
 /// cached `Npc::wet` swimmer flag, which the state-25 arm clears below.
-/// `net_mode` gates the completion (`:53251`'s `Main.netMode != 1`); the
-/// client (1) never completes.
+/// `net_mode` gates the client entry return (`:53811-53814`: `ai[1] == 0 &&
+/// netMode == 1` stops before the landing seam) and the completion
+/// (`:53251`'s `Main.netMode != 1`); the client (1) never completes.
 ///
 /// `landing_hop_far` is the caller's `TeleportToLandingSpot` result: true when
 /// the scan found a spot whose move is ≥ 560 px (`:55595-55596`), which arms
@@ -93,9 +94,12 @@ pub fn town_shimmer_step(
     npc.wet = false;
     npc.lava_wet = false;
     npc.honey_wet = false;
-    // `:53198-53201` — the client-only entry return (netMode 1 && ai[1]==0):
-    // the live driver omits it too (`npc_ai_town.rs:2171`), so the caller's
-    // net seam owns it; the core keeps climbing (the host path).
+    // `:53811-53814` — the client-only entry return: a client at ai[1]==0
+    // stops here, before the landing-spot call, the ai[2] hold and the
+    // climb (the wet flags above are the only writes on this arm).
+    if npc.ai[1] == 0.0 && net_mode == 1 {
+        return out;
+    }
     // `:53202-53205` — the landing-spot seam: on the entry tick the caller's
     // `TeleportToLandingSpot` has moved `position` and armed ai[2] = 30 when
     // the hop was ≥ 560 px (`:55593-55598`); apply that here so the hold
@@ -271,6 +275,33 @@ mod tests {
         assert!(out2.completed);
         assert_eq!(out2.variation_index, 0, "1 → 0, the default");
         assert!(!(out2.completed && out2.variation_index == 1), "43 refuses");
+    }
+
+    /// `NPC.cs:53811-53814` — the client-only entry return: with netMode 1
+    /// and ai[1]==0 the arm returns after the wet-flag clears, before the
+    /// landing seam (no ai[2] arm), the hold, the climb and the completion.
+    #[test]
+    fn f30_the_client_entry_returns_before_the_landing_seam() {
+        let mut n = emerging();
+        n.ai[1] = 0.0;
+        n.ai[2] = 0.0;
+        n.wet = true;
+        n.shimmer_wet = true;
+        let out = town_shimmer_step(&mut n, false, 1, true);
+        assert!(!out.completed);
+        assert_eq!(n.ai[2], 0.0, "the landing seam is skipped on the client");
+        assert_eq!(n.ai[1], 0.0, "no climb on the client entry tick");
+        assert_eq!(n.shimmer_transparency, 0.89, "no transparency decay");
+        assert!(n.dont_take_damage, ":53802 runs before the return");
+        assert!(!n.wet && !n.shimmer_wet, ":53807-53810 precede the return");
+        // The host (netMode 0) runs the landing seam on the same state.
+        let mut host = emerging();
+        host.ai[1] = 0.0;
+        host.ai[2] = 0.0;
+        let out = town_shimmer_step(&mut host, false, 0, true);
+        assert!(!out.completed);
+        assert_eq!(host.ai[2], 29.0, "the host arms and ticks the hold");
+        assert_eq!(host.ai[1], 0.0);
     }
 
     /// `NPC.cs:53251` — the client (netMode 1) never completes; the

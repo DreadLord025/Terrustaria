@@ -10,13 +10,26 @@
 //!   while hovered the first draw sounds and latches, every later hovered
 //!   draw is silent, an unhovered draw re-arms. The option-grid buttons use
 //!   it (their `_soundedHover` is per-button, so moving between two buttons
-//!   sounds each).
+//!   sounds each). Because only an unhovered `DrawSelf` clears the latch, a
+//!   grid that is detached (not drawn) keeps its latches across the detach
+//!   (`UIBestiaryTest.cs:405-407`/`:417-419`), and the sorting grid — built
+//!   once in its ctor (`UIBestiarySortingOptionsGrid.cs:34,37-87`) on the
+//!   persistent `Main.BestiaryUI` (`Main.cs:6866`) — keeps its latches across
+//!   closing the screen too (close is `SetState(null)`: only `MouseOut`,
+//!   `UIElement.cs:529-540`, never a draw; `UserInterface.cs:165-179`).
 //! * the **MouseOver edge** (`UIImageButton.MouseOver:58-62`,
 //!   `UIBestiaryEntryButton.MouseOver:150-152`,
 //!   `UIWrappedSearchBar.searchCancelButton_OnMouseOver:166-169`): the sound
 //!   fires once when the pointer enters the element. The port models it as
 //!   a hovered-last-frame flag — the rising edge of the hover test is the
-//!   MouseOver event.
+//!   MouseOver event. NOTE (c2416, documented deviation): the search cancel
+//!   button is a `UIImageButton` with `OnMouseOver +=
+//!   searchCancelButton_OnMouseOver` (`UIWrappedSearchBar.cs:143-150`), so
+//!   C# plays sound 12 TWICE per entry — `UIImageButton.MouseOver:60-61`
+//!   calls `base.MouseOver` (which raises `OnMouseOver`, `UIElement.cs:516-527`)
+//!   and then plays, and the handler plays again (`:167-170`). The port
+//!   returns one `bool` per frame and the caller plays one `Menu_Tick`
+//!   (`app/frame/world.rs:112-113`), folding the duplicate into one cue.
 //!
 //! The state lives on [`super::bestiary_screen::BestiaryUi`]; the App ticks
 //! it once per frame while the screen is open (the `GroupOptionButton`
@@ -93,12 +106,20 @@ impl BestiaryHoverSounds {
         }
     }
 
-    /// Clear every latch (the screen closed / the option grids rebuilt —
-    /// the C#'s buttons are fresh objects with `_soundedHover == false`).
+    /// Clear the screen-scoped latches (the screen closed). The sorting
+    /// grid's per-button `_soundedHover` is NOT cleared: the grid is built
+    /// once in the ctor (`UIBestiarySortingOptionsGrid.cs:34,37-87`) on the
+    /// persistent `Main.BestiaryUI` (`Main.cs:6866`), closing the screen is
+    /// `SetState(null)` → only `MouseOut` (`UIElement.cs:529-540`; the
+    /// `_hovered=false` write, no `DrawSelf`), so `_soundedHover` survives the
+    /// close and only an unhovered draw re-arms it (`GroupOptionButton.cs:212-223`).
+    /// The filter grid's buttons are rebuilt fresh by `UpdateAvailability`
+    /// (`UIBestiaryFilteringOptionsGrid.cs:83-85`) on every
+    /// `UpdateBestiaryContents` — including `OnOpenPage` (`UIBestiaryTest.cs:
+    /// 64-66`, `:436-444`) — so their latches restart false on open; clearing
+    /// them here matches that rebuild (`bestiary_screen::update_contents`
+    /// also re-arms them at the rebuild moment).
     pub fn reset(&mut self) {
-        for b in self.sort_sounded.iter_mut() {
-            *b = false;
-        }
         for b in self.filter_sounded.iter_mut() {
             *b = false;
         }
@@ -152,8 +173,11 @@ pub fn tick_info_row(sounds: &mut BestiaryHoverSounds, hovered: Option<usize>) -
 /// through [`tick_info_row`].
 ///
 /// `options` is the attached option grid; the grid buttons tick only while
-/// their grid is attached (the C# draws only the attached grid). The fixed
-/// controls tick every open frame.
+/// their grid is attached (the C# draws only the attached grid), and an
+/// unhovered draw is what re-arms a button's latch (`GroupOptionButton.cs:
+/// 220-223`). A detached grid is never drawn, so its latches persist
+/// unchanged (`UIBestiaryTest.cs:405-407`/`:417-419`). The fixed controls
+/// tick every open frame.
 pub fn tick(
     sounds: &mut BestiaryHoverSounds,
     screen_size: Vec2,
@@ -179,10 +203,10 @@ pub fn tick(
                     play = true;
                 }
             }
-            // The filtering grid is detached — its latches re-arm.
-            for b in sounds.filter_sounded.iter_mut() {
-                *b = false;
-            }
+            // The filtering grid is detached: no DrawSelf runs on its
+            // buttons, so their `_soundedHover` latches keep their values
+            // (they only clear on an unhovered draw, `GroupOptionButton.cs:
+            // 220-223`).
             // The opened grid is the single hover target (`UserInterface.cs:206-217`
             // dispatches MouseOver to the topmost element only), so no card can
             // be entered while it is up.
@@ -196,19 +220,13 @@ pub fn tick(
                     play = true;
                 }
             }
-            for b in sounds.sort_sounded.iter_mut() {
-                *b = false;
-            }
+            // The sorting grid is detached: its latches persist (above).
             // The opened grid holds the single hover target (`UserInterface.cs:206-217`).
             sounds.card_slot = None;
         }
         OptionsGrid::None => {
-            for b in sounds.sort_sounded.iter_mut() {
-                *b = false;
-            }
-            for b in sounds.filter_sounded.iter_mut() {
-                *b = false;
-            }
+            // Neither grid is attached/drawn: no button ticks and no latch
+            // clears until the next attached frame.
         }
     }
 
@@ -238,7 +256,12 @@ pub fn tick(
     if mouse_over_edge(crate::ui::in_rect(mouse, button), &mut sounds.search_button) {
         play = true;
     }
-    // The cancel button's own OnMouseOver (`UIWrappedSearchBar.cs:166-169`).
+    // The cancel button: a `UIImageButton.MouseOver:58-62` (sound 12) PLUS
+    // its `searchCancelButton_OnMouseOver` handler (`UIWrappedSearchBar.cs:
+    // 149`, `:167-170` — also sound 12, raised by `base.MouseOver`,
+    // `UIElement.cs:516-527`), so C# plays sound 12 twice per entry. The
+    // port's bool return folds both into the caller's one `Menu_Tick`
+    // (documented deviation, c2416 — see the module doc).
     if mouse_over_edge(crate::ui::in_rect(mouse, cancel), &mut sounds.search_cancel) {
         play = true;
     }
@@ -370,5 +393,85 @@ mod tests {
         assert!(!tick_info_row(&mut sounds, None)); // off the list
         assert_eq!(sounds.info_row, None);
         assert!(tick_info_row(&mut sounds, Some(2))); // re-enter
+    }
+
+    /// c2415 — `GroupOptionButton.DrawSelf:212-223`: `_soundedHover` clears
+    /// only on an unhovered draw. The sorting grid is built once
+    /// (`UIBestiarySortingOptionsGrid.cs:34,37-87`) on the persistent
+    /// `Main.BestiaryUI` (`Main.cs:6866`); detaching it (`OptionsGrid::None`
+    /// or `OptionsGrid::Filtering`) and closing the screen (`reset`) run no
+    /// draw, so the latch persists and a reattached hover is silent until an
+    /// unhovered frame re-arms it.
+    #[test]
+    fn the_sort_latch_survives_detach_and_reset() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let b0 = layout::sort_button_rect(screen::sort_grid_rect(SCREEN), 0);
+        let on = Vec2::new(b0[0] + 10.0, b0[1] + 10.0);
+        let off = Vec2::new(1.0, 1.0);
+        // Hover sort step 0: the draw-side one-shot fires and latches.
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::Sorting, &tracker, &working, 0, false));
+        assert!(sounds.sort_sounded[0]);
+        assert!(!tick(&mut sounds, SCREEN, on, OptionsGrid::Sorting, &tracker, &working, 0, false));
+        // Detach the grid: no DrawSelf runs, the latch keeps its value.
+        let _ = tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false);
+        assert!(sounds.sort_sounded[0], "a detached grid keeps its latch");
+        // Reattached under the same pointer: still latched, silent.
+        assert!(!tick(&mut sounds, SCREEN, on, OptionsGrid::Sorting, &tracker, &working, 0, false));
+        assert!(sounds.sort_sounded[0]);
+        // Closing the screen (`SetState(null)` -> MouseOut only) also keeps
+        // the sort latch; the screen-scoped MouseOver flags re-arm.
+        sounds.reset();
+        assert!(sounds.sort_sounded[0], "reset keeps the sort grid's _soundedHover");
+        assert!(!sounds.page_back, "the fixed MouseOver latches clear");
+        // An unhovered attached draw re-arms; re-entry fires again.
+        assert!(
+            !tick(&mut sounds, SCREEN, off, OptionsGrid::Sorting, &tracker, &working, 0, false)
+        );
+        assert!(!sounds.sort_sounded[0], "an unhovered draw clears the latch");
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::Sorting, &tracker, &working, 0, false));
+        assert!(sounds.sort_sounded[0]);
+    }
+
+    /// c2415 — the filter grid's buttons carry the same draw-side latch: a
+    /// detached grid (here while the sorting grid is attached) keeps its
+    /// latches; only an attached unhovered draw re-arms them (`GroupOptionButton.
+    /// DrawSelf:212-223`). Rebuilding via `UpdateAvailability` is modeled by
+    /// `bestiary_screen::update_contents`.
+    #[test]
+    fn the_filter_latch_survives_detach() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let f0 = screen::filter_button_rect(SCREEN, 0);
+        let on = Vec2::new(f0[0] + 16.0, f0[1] + 16.0);
+        let off = Vec2::new(1.0, 1.0);
+        assert!(
+            tick(&mut sounds, SCREEN, on, OptionsGrid::Filtering, &tracker, &working, 0, false)
+        );
+        assert!(sounds.filter_sounded[0]);
+        assert!(
+            !tick(&mut sounds, SCREEN, on, OptionsGrid::Filtering, &tracker, &working, 0, false)
+        );
+        // Swap to the sorting grid: the filter grid is detached, so its
+        // latch is untouched.
+        assert!(
+            !tick(&mut sounds, SCREEN, off, OptionsGrid::Sorting, &tracker, &working, 0, false)
+        );
+        assert!(sounds.filter_sounded[0], "a detached filter grid keeps its latch");
+        // Reattached under the same pointer: silent.
+        assert!(
+            !tick(&mut sounds, SCREEN, on, OptionsGrid::Filtering, &tracker, &working, 0, false)
+        );
+        // An attached unhovered draw re-arms, and re-entry fires.
+        assert!(
+            !tick(&mut sounds, SCREEN, off, OptionsGrid::Filtering, &tracker, &working, 0, false)
+        );
+        assert!(!sounds.filter_sounded[0]);
+        assert!(
+            tick(&mut sounds, SCREEN, on, OptionsGrid::Filtering, &tracker, &working, 0, false)
+        );
+        assert!(sounds.filter_sounded[0]);
     }
 }
