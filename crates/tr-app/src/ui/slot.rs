@@ -316,14 +316,16 @@ fn hud_item_text_shadowed(
 /// The item's own icon rect at a live animation frame — `Item_<id>` first, the
 /// plain 16 px sheet as the fallback (the `draw_item_icon` lookup, shared with
 /// the cursor interact-icon pass, `Main.DrawInterface_40_InteractItemIcon`).
-/// `ticks` is `Main.itemAnimations[*].Frame`'s clock (the player
-/// `miscCounter`); a caller that draws a static frame passes 0.
+/// `ticks` is the global 60 Hz `Main.itemAnimations[*].Frame` clock
+/// (`anim_time * 60`, [`item_anim_tick`] — NOT `Player.miscCounter`, which
+/// resets at 300); a caller that draws a static frame passes 0. Context `-1`
+/// is the non-31 arm of `ItemSlot.cs:2862-2871` (the 5644 override-0 rule).
 pub(crate) fn item_icon_rect(
     lookups: &assets::Lookups,
     kind: u16,
     ticks: u32,
 ) -> Option<([f32; 4], f32, f32)> {
-    item_source_rect(lookups, kind, ticks)
+    item_source_rect(lookups, kind, ticks, -1)
 }
 
 /// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49632`): the size the
@@ -356,13 +358,16 @@ pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Opt
     Some((w, h))
 }
 
-/// `Main.InitializeItemAnimations` (`Main.cs:3634-3680`) reduced to the
-/// inventory-affecting arms (K1-11). `ticks` = `DrawAnimationVertical`'s
-/// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`not_animating`
-/// mirror the two flags. The `IsFood` arm is `(int.MaxValue, 3)` and 5644 is
-/// the scrying orb `(int.MaxValue-ish, 9)`; both stay on frame 0 in the icon
-/// (`ItemSlot.cs:2860` passes `frameCounterOverride = 0`), but the multi-row
-/// crop still applies (the whole strip must not be drawn).
+/// `Main.InitializeItemAnimations` (`Main.cs:3847-3893`, 1.4.6.2) reduced to
+/// the inventory-affecting arms (K1-11). `ticks` = `DrawAnimationVertical`'s
+/// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`frozen` mirror the
+/// two flags. The `IsFood` arm is `DrawAnimationVertical(int.MaxValue, 3)`;
+/// 5644 is `DrawAnimationScryingOrb { TicksPerFrame = 7, FrameCount = 9 }`
+/// (`Main.cs:3888-3892`) whose `Main.rand` state machine is unported
+/// (`item.rs:1531`), and `ItemSlot.cs:2866-2869` forces
+/// `frameCounterOverride = 0` for it outside context 31 — both stay on frame
+/// 0 here, but the multi-row crop still applies (the whole strip must not be
+/// drawn).
 fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
     Some(match kind {
         // `Main.cs:3641-3655` — the (ticks, frames) rows.
@@ -370,23 +375,55 @@ fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
         3580 => (6, 4, false, false),
         75 => (5, 8, true, false), // PingPong
         575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 => (6, 4, false, false),
-        // `Main.cs:3656-3667` — `NotActuallyAnimating`: the frame stays 0.
+        // `Main.cs:3869-3880` — `NotActuallyAnimating`: the frame stays 0.
         4068 | 4069 | 4070 => (6, 4, false, true),
-        // `Main.cs:3668-3675` — the `IsFood` registration (int.MaxValue, 3)
-        // and the 5644 scrying orb (9 rows): frozen at frame 0, cropped to
-        // one row.
+        // `Main.cs:3881-3887` — the `IsFood` registration (int.MaxValue, 3);
+        // `Main.cs:3888-3892` — the 5644 `DrawAnimationScryingOrb` (9 rows,
+        // unported `Main.rand` state machine): frame 0, cropped to one row.
         5644 => (u32::MAX, 9, false, true),
         _ if crate::sortdata::IS_FOOD.get(kind) => (u32::MAX, 3, false, true),
         _ => return None,
     })
 }
 
+/// `Main.itemAnimations[*].Frame`'s clock: `DoUpdate_AnimateItemIcons`
+/// (`Main.cs:17004-17014`) advances every registered `DrawAnimationVertical`
+/// once per game update from load (`Update`, `DrawAnimationVertical.cs:21-39`),
+/// independent of `Player.miscCounter` (which resets at 300,
+/// `Player.cs:29295-29301`). `pulse.global_time` is the port's global 60 Hz
+/// clock (`Main.GlobalTimeWrappedHourly = TotalSeconds % 3600`), so the tick
+/// count is `global_time * 60`. A caller that only filled the legacy
+/// `misc_counter` clock (the `interact_icon::draw` compatibility wrapper) keeps
+/// that pre-fix clock until its `draw_hud` pulse is threaded in.
+fn item_anim_tick(pulse: super::UiPulse) -> u32 {
+    let g = pulse.global_time;
+    if g > 0.0 {
+        (g * 60.0) as u32
+    } else {
+        pulse.misc_counter
+    }
+}
+
+/// `DrawItemIcon`'s per-context frame rule (`ItemSlot.cs:2862-2871`, 1.4.6.2):
+/// `frameCounterOverride = 0` only for the 5644 scrying orb outside context 31
+/// (and while nobody is spectated — spectating is unported, so the local
+/// player always takes the `!AnyoneToSpectate()` arm); every other animated
+/// kind and 5644 in context 31 read the live `DrawAnimation` frame. The
+/// scrying orb's `Main.rand` state machine (`DrawAnimationScryingOrb.cs:21-57`)
+/// is unported (`item.rs:1531`), so 5644 still renders frame 0 in both arms
+/// until that state lands.
+fn item_anim_frame_ctx(kind: u16, ticks: u32, context: i32) -> Option<u32> {
+    if kind == 5644 && context != 31 {
+        return Some(0);
+    }
+    item_anim_frame(kind, ticks)
+}
+
 /// `DrawAnimationVertical.GetFrame` (`DrawAnimationVertical.cs:41-68`) for the
-/// `frameCounterOverride = -1` arm: the global `Frame` advances once every
-/// `TicksPerFrame` game ticks; a ping-pong style folds past `FrameCount`.
-/// `ticks` is the shared per-frame clock (`Main.itemAnimations[*].Frame` is
-/// stepped once per update, `Main.cs:16731-16737`; the UI passes the player
-/// `miscCounter`, which ticks at the same rate).
+/// live (`frameCounterOverride = -1`) arm: the animation's own `Frame` advances
+/// once every `TicksPerFrame` game ticks; a ping-pong style folds past
+/// `FrameCount`. `ticks` is the global clock ([`item_anim_tick`]), NOT
+/// `Player.miscCounter` (which resets at 300 and is a different phase).
 fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
     let (tpf, frames, ping_pong, frozen) = item_animation(kind)?;
     if frozen || tpf == 0 || frames == 0 {
@@ -403,13 +440,16 @@ fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
     Some(f)
 }
 
-/// `DrawItemIcon`'s source rect (`ItemSlot.cs:2854-2865`): `value.Frame()` for a
-/// static icon, else `Main.itemAnimations[type].GetFrame(value)` — one of
-/// `FrameCount` rows with `Height -= 2` (`DrawAnimationVertical.cs:56-57`).
+/// `DrawItemIcon`'s source rect (`ItemSlot.cs:2854-2871`, 1.4.6.2):
+/// `value.Frame()` for a static icon, else `Main.itemAnimations[type]`
+/// `.GetFrame(value, frameCounterOverride)` — one of `FrameCount` rows with
+/// `Height -= 2` (`DrawAnimationVertical.cs:56-57`). `context` feeds the 5644
+/// override rule ([`item_anim_frame_ctx`]).
 fn item_source_rect(
     lookups: &assets::Lookups,
     kind: u16,
     ticks: u32,
+    context: i32,
 ) -> Option<([f32; 4], f32, f32)> {
     let (uv, w, h) = match lookups.item_icon(kind) {
         Some(v) => v,
@@ -418,7 +458,7 @@ fn item_source_rect(
     let Some((_, frames, _, _)) = item_animation(kind) else {
         return Some((uv, w, h));
     };
-    let frame = item_anim_frame(kind, ticks)?;
+    let frame = item_anim_frame_ctx(kind, ticks, context)?;
     let frames = frames.max(1) as f32;
     let dv = (uv[3] - uv[1]) / frames;
     let frame_h = h / frames;
@@ -438,40 +478,18 @@ pub(crate) fn icon_size_limit_scale(w: f32, h: f32, size_limit: f32) -> f32 {
     if longest > size_limit { size_limit / longest } else { 1.0 }
 }
 
-/// `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2848-2881`): the item's own texture
-/// centred on `center`, its longest side clamped to `size_limit` px before
-/// the inventory scale ([`icon_size_limit_scale`]), tinted through the full
+/// `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2854-2963`, 1.4.6.2) with the live HUD
+/// pulse (essScale/disco/gFade) and the global `Main.itemAnimations` frame
+/// clock ([`item_anim_tick`]). The item's own texture is centred on `center`,
+/// its longest side clamped to `size_limit` px before the inventory scale
+/// ([`icon_size_limit_scale`]), tinted through the full
 /// `DrawItem_GetColorAndScale` → `GetItemLight` → `GetAlpha` chain
-/// (`ItemSlot.cs:2874/2961-2976/2881`, K1-10) and the animation frame
-/// (`:2856-2865`, K1-11). This non-pulsed wrapper keeps the static
-/// `UIItemIcon` caller's `UiPulse::default()` (no pulse/disco state, frame 0).
-pub(crate) fn draw_item_icon(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    item: &ItemSlot,
-    center: (f32, f32),
-    scale: f32,
-    tint: [f32; 4],
-    size_limit: f32,
-    item_fade: f32,
-) {
-    draw_item_icon_pulse(
-        r,
-        lookups,
-        item,
-        center,
-        scale,
-        tint,
-        size_limit,
-        item_fade,
-        super::UiPulse::default(),
-    );
-}
-
-/// [`draw_item_icon`] with the live HUD pulse (essScale/disco/gFade) and the
-/// `Main.itemAnimations` frame clock (`miscCounter`).
+/// (`ItemSlot.cs:2880/2972-2987/2887`, K1-10) and the animation frame
+/// (`:2861-2871`, K1-11). Context `-1` (no `ItemSlot.Draw` context): the
+/// context-13 `item.color` `A = 255` override (`:2892-2894`) and the
+/// 5667/6174 context-13 notification tail (`:2955-2961`) stay off.
 ///
-/// Returns `finalDrawScale` (`ItemSlot.cs:2874,2951`), which the Cd ring and
+/// Returns `finalDrawScale` (`ItemSlot.cs:2886,2951`), which the Cd ring and
 /// the `expertOnly` marker reuse (`:2719-2731`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_item_icon_pulse(
@@ -486,14 +504,18 @@ pub(crate) fn draw_item_icon_pulse(
     pulse: super::UiPulse,
 ) -> f32 {
     // No context: only context 13 (the closed hotbar) forces the `item.color`
-    // second-pass `A = 255` override; the slot path passes the live one.
+    // second-pass `A = 255` override and the notification tail; the slot path
+    // passes the live context and notify flag.
     draw_item_icon_pulse_ctx(
-        r, lookups, item, center, scale, tint, size_limit, item_fade, pulse, -1,
+        r, lookups, item, center, scale, tint, size_limit, item_fade, pulse, -1, false,
     )
 }
 
 /// [`draw_item_icon_pulse`] with the `ItemSlot.Draw` context, needed for the
-/// `item.color` second pass's context-13 `A = 255` override (`ItemSlot.cs:2892-2894`).
+/// `item.color` second pass's context-13 `A = 255` override
+/// (`ItemSlot.cs:2892-2894`), the 5644 context-31 frame rule (`:2866-2869`)
+/// and the 5667/6174 context-13 notification tail (`:2955-2961`; `notify_icon`
+/// is `Main.LocalPlayer.ownedProjectileCounts[1098] > 0 || [1123] > 0`).
 #[allow(clippy::too_many_arguments)]
 fn draw_item_icon_pulse_ctx(
     r: &mut SpriteRenderer,
@@ -506,11 +528,17 @@ fn draw_item_icon_pulse_ctx(
     item_fade: f32,
     pulse: super::UiPulse,
     context: i32,
+    notify_icon: bool,
 ) -> f32 {
-    let (uv, iw, ih) = match item_source_rect(lookups, item.kind, pulse.misc_counter) {
+    let (uv, iw, ih) = match item_source_rect(
+        lookups,
+        item.kind,
+        item_anim_tick(pulse),
+        context,
+    ) {
         Some(v) => v,
         // No icon sheet: nothing is drawn, and the caller's ring falls back to
-        // the plain `inventoryScale` (the C# always has a texture, `:2854`).
+        // the plain `inventoryScale` (the C# always has a texture, `:2860`).
         None => return scale,
     };
     // `ItemSlot.DrawItem_GetColorAndScale` (`:2961-2976`): `itemLight` starts as
@@ -572,12 +600,84 @@ fn draw_item_icon_pulse_ctx(
     // `DrawItemIcon`, so every caller (slot, cursor, crafting product, loadout
     // ghost) gets it. It rides the icon frame and the same `finalDrawScale`
     // (`s`) plus `itemFade`, `ItemSlot.cs:2926,2929`.
-    draw_item_glow(r, lookups, item, center, s, pulse, item_fade);
+    draw_item_glow(r, lookups, item, center, s, pulse, item_fade, context);
     // `ItemSlot.cs:2941-2954`: the TrapSigned wire badge + the `Extra[258]`
     // unsafe badge, drawn after the glowmask at the icon frame's top-right.
     draw_item_icon_badges(r, lookups, item, center, iw, ih, s, tint, item_fade);
+    // `ItemSlot.cs:2955-2961`: the third tail — the 5667/6174 context-13
+    // notification bubble (`Extra[304]` force-load + `Utils.DrawNotificationIcon`)
+    // while the local player owns projectile 1098 or 1123.
+    if item_notify_icon_active(item.kind, context, notify_icon) {
+        draw_item_notify_icon(r, lookups, center, scale, pulse.global_time);
+    }
     // `DrawItemIcon` returns `finalDrawScale` (`:2951`).
     s
+}
+
+/// `ItemSlot.cs:2955-2961` (1.4.6.2): the third `DrawItemIcon` tail gate —
+/// `(item.type == 5667 || item.type == 6174) && context == 13 &&
+/// (Main.LocalPlayer.ownedProjectileCounts[1098] > 0 ||
+/// ownedProjectileCounts[1123] > 0)`. `owns_notify_projectile` is that live
+/// player bool, threaded from `draw_hud` (the port keeps it off until the
+/// caller passes the counts).
+fn item_notify_icon_active(kind: u16, context: i32, owns_notify_projectile: bool) -> bool {
+    matches!(kind, 5667 | 6174) && context == 13 && owns_notify_projectile
+}
+
+/// `ItemSlot.cs:2955-2961` + `Utils.DrawNotificationIcon` (`Utils.cs:445-465`,
+/// 1.4.6.2): the `UI_quickicon1` bubble at
+/// `screenPositionForItemCenter + (14, -8) * scale`, rotation 0
+/// (`rotationMultiplier = 0f`), origin `(w/2, h - 4)`, scale multiplier
+/// `scale` (the `DrawItemIcon` parameter, not `finalDrawScale`). Its alpha is
+/// `Color.Lerp(White, White with A = 255/2 = 127, sin(2π·(t % 1))·0.5 + 0.5)`
+/// — the per-byte XNA Lerp (`ui::color::lerp`). Returns
+/// `(top_left, size, tint)` for a sheet of `sheet` px.
+fn item_notify_icon_draw(
+    center: (f32, f32),
+    sheet: (f32, f32),
+    scale: f32,
+    global_time: f32,
+) -> ([f32; 2], [f32; 2], [f32; 4]) {
+    let (w, h) = sheet;
+    let amount = (std::f32::consts::TAU * (global_time % 1.0)).sin() * 0.5 + 0.5;
+    let c = super::color::tint(super::color::lerp(
+        [255, 255, 255, 255],
+        [255, 255, 255, 127],
+        amount,
+    ));
+    let px = center.0 + 14.0 * scale;
+    let py = center.1 - 8.0 * scale;
+    let origin = (w * 0.5 * scale, (h - 4.0) * scale);
+    (
+        [px - origin.0, py - origin.1],
+        [w * scale, h * scale],
+        c,
+    )
+}
+
+/// Draw the 5667/6174 context-13 notification bubble through
+/// [`item_notify_icon_draw`] (the `Extra[304]` force-load has no drawn quad of
+/// its own; `Utils.DrawNotificationIcon` draws `Images/UI/UI_quickicon1`).
+fn draw_item_notify_icon(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    center: (f32, f32),
+    scale: f32,
+    global_time: f32,
+) {
+    let Some(sheet) = lookups.ui_quickicon1 else {
+        return;
+    };
+    let Some(uv) = lookups.hud_uv(Some(&sheet)) else {
+        return;
+    };
+    let (pos, size, tint) = item_notify_icon_draw(
+        center,
+        (sheet.width as f32, sheet.height as f32),
+        scale,
+        global_time,
+    );
+    r.push_ui_sprite(pos, size, uv, tint);
 }
 
 /// `DrawItemIcon`'s two badge tails (`UI/ItemSlot.cs:2941-2954`):
@@ -590,9 +690,7 @@ fn draw_item_icon_pulse_ctx(
 ///   origin `frame.Size()/2`, same tint (`:2947-2954`).
 ///
 /// The third tail (the 5667/6174 context-13 notification icon, `:2955-2961`)
-/// reads `Main.LocalPlayer.ownedProjectileCounts[1098]/[1123]`, which this
-/// icon helper does not receive — it stays the caller's seam (see
-/// `draw_slot_flagged`'s icon call).
+/// rides right after these in `draw_item_icon_pulse_ctx`.
 #[allow(clippy::too_many_arguments)]
 fn draw_item_icon_badges(
     r: &mut SpriteRenderer,
@@ -683,15 +781,17 @@ fn item_color(kind: u16) -> [u8; 4] {
     }
 }
 
-/// `ItemSlot.cs:2891-2929` (W4-g35): the item's glowMask overlay, drawn at
-/// the icon's own centre/scale with `origin = rectangle.Size() / 2`. The
+/// `ItemSlot.cs:2898-2939` (1.4.6.2, W4-g35): the item's glowMask overlay, drawn
+/// at the icon's own centre/scale with `origin = rectangle.Size() / 2`. The
 /// rect is the icon frame — the `Main.itemAnimations` frame when the kind is
-/// animated (K1-11, `:2893` `rectangle = frame`) — EXCEPT the Monk Staff T3
-/// 3858's `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)` with `Height -= 2`
-/// (`:2913-2914`). The 5670/5671 pair draws TWICE (`:2924-2928`): the phase
-/// colour, then the `drawColor: true` copy (A 127). The context-37 `num`
-/// stays 1 (no overdraw system). Every quad is scaled by `item_fade`
-/// (`:2926,2929`). Returns the quad count.
+/// animated (K1-11, `:2900` `rectangle = frame`, same per-context rule as the
+/// icon) — EXCEPT the Monk Staff T3 3858's
+/// `Glow_233.Frame(1, 3, 0, LocalPlayer.miscCounter % 15 / 5)` with
+/// `Height -= 2` (`:2921-2925`). The 5670/5671 pair draws TWICE (`:2934-2939`):
+/// the phase colour, then the `drawColor: true` copy (A 127). The context-37
+/// `num` stays 1 (no overdraw system). Every quad is scaled by `item_fade`
+/// (`:2936,2939`). Returns the quad count.
+#[allow(clippy::too_many_arguments)]
 fn draw_item_glow(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -700,14 +800,20 @@ fn draw_item_glow(
     final_scale: f32,
     pulse: super::UiPulse,
     item_fade: f32,
+    context: i32,
 ) -> u32 {
     if !item_glow_active(item.kind) {
         return 0;
     }
     let def = crate::registry::get(item.kind).expect("the gate read the row");
-    // The icon's own animated frame + clamp (`draw_item_icon`'s resolution,
-    // K1-11: the glow rides the same frame as its icon, `:2893`).
-    let (_, iw, ih) = match item_source_rect(lookups, item.kind, pulse.misc_counter) {
+    // The icon's own animated frame + clamp (the glow rides the same frame as
+    // its icon, `:2900`), from the global `DrawAnimation` clock.
+    let (_, iw, ih) = match item_source_rect(
+        lookups,
+        item.kind,
+        item_anim_tick(pulse),
+        context,
+    ) {
         Some(v) => v,
         None => return 0,
     };
@@ -743,7 +849,7 @@ fn draw_item_glow(
         r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, f(tint));
         return 1;
     }
-    let frame = item_anim_frame(item.kind, pulse.misc_counter).unwrap_or(0);
+    let frame = item_anim_frame_ctx(item.kind, item_anim_tick(pulse), context).unwrap_or(0);
     let frame_h = ih + 2.0;
     let sy = (frame as f32 * frame_h) as i32;
     let Some(uv) = lookups.glow_uv(&name, 0, sy, iw as u32, ih as u32) else {
@@ -752,7 +858,8 @@ fn draw_item_glow(
     let (w, h) = (iw * s, ih * s);
     let tl = [center.0 - w * 0.5, center.1 - h * 0.5];
     if matches!(item.kind, 5670 | 5671) {
-        // `:2926`: the first copy at the phase colour, then the A-127 copy.
+        // `ItemSlot.cs:2934-2939`: the first copy at the phase colour, then
+        // the `drawColor: true` A-127 copy.
         r.push_ui_sprite(tl, [w, h], uv, f(tint));
         let second = phase_color(shoot, pulse.misc_counter, true);
         r.push_ui_sprite(tl, [w, h], uv, f(second));
@@ -766,17 +873,41 @@ fn draw_item_glow(
 
 /// `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`): `ItemSlot.DrawItemIcon(
 /// item, 31, sb, dimensions.Center(), item.scale, 32f, White)` — the debug
-/// loadout rows' 32 px preview icons (W4-d85). The item's own `scale` is
-/// the `ItemDef.scale` the registry carries.
+/// loadout rows' and bestiary info lines' 32 px preview icons (W4-d85). The
+/// item's own `scale` is the `ItemDef.scale` the registry carries. This
+/// compatibility wrapper forwards `UiPulse::default()`; callers that hold the
+/// live HUD pulse should call [`draw_item_icon_32_pulse`].
 pub(crate) fn draw_item_icon_32(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     item: &ItemSlot,
     center: (f32, f32),
 ) {
+    draw_item_icon_32_pulse(r, lookups, item, center, super::UiPulse::default());
+}
+
+/// [`draw_item_icon_32`] with the live HUD pulse and the `UIItemIcon` context
+/// 31: `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`) sets `_blackedOut ? Black
+/// : White` (the port's callers draw only the white arm) and `ItemSlot.
+/// DrawItemIcon` then reads the live `Main.itemAnimations` frame, the
+/// `GetItemLight` `Main.essScale`/`Main.DiscoR/G/B` feeds, `Main.gFade` and
+/// `Main.GlobalTimeWrappedHourly` (`ItemSlot.cs:2862-2871`, `:2880-2939`).
+/// Context 31 is also the one arm where the 5644 scrying orb's
+/// `frameCounterOverride` stays `-1` (`:2866`). Cross-file seam: the
+/// `ui/bestiary.rs:4813` and `ui/debug_loadouts.rs:476` callers must thread
+/// the `draw_hud` pulse here to retire the default wrapper.
+pub(crate) fn draw_item_icon_32_pulse(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    center: (f32, f32),
+    pulse: super::UiPulse,
+) {
     let scale = crate::registry::get(item.kind).map(|d| d.scale).unwrap_or(1.0);
     // `UIItemIcon`'s draw passes `32f` as the size limit and no fade.
-    draw_item_icon(r, lookups, item, center, scale, [1.0; 4], 32.0, 1.0);
+    draw_item_icon_pulse_ctx(
+        r, lookups, item, center, scale, [1.0; 4], 32.0, 1.0, pulse, 31, false,
+    );
 }
 
 /// `ItemSlot.cs:2891`'s gate (W4-g35): the glow overlay draws for every
@@ -991,7 +1122,7 @@ pub(crate) fn draw_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, None, None, usize::MAX,
+        false, None, None, usize::MAX, false,
     );
 }
 
@@ -1021,11 +1152,13 @@ pub(crate) fn draw_slot_new_shiny(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
-        Some(mouse_text_color), false, None, None, usize::MAX,
+        Some(mouse_text_color), false, None, None, usize::MAX, false,
     );
 }
 
 /// [`draw_slot`] with `suppress_glyph` for the shared-loadout ghost (K1-7).
+/// Forwards `highlight_mouse = false`; callers that know the held cursor item
+/// call [`draw_slot_shared_ghost_highlighted`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_slot_shared_ghost(
     r: &mut SpriteRenderer,
@@ -1048,10 +1181,46 @@ pub(crate) fn draw_slot_shared_ghost(
     // ghost's background, icon and badge all ride it.
     dim_fade: f32,
 ) {
+    draw_slot_shared_ghost_highlighted(
+        r, lookups, item, x, y, context, index, selected, scale, tint, pulse, coin_slot,
+        vanilla_slot, mouse_air, mouse_is_dye, dim_fade, false,
+    );
+}
+
+/// [`draw_slot_shared_ghost`] with `ShouldHighlightSlotForMouseItem`'s
+/// `Inventory_Back22` highlight (`ItemSlot.cs:2360-2382`): the C# evaluates
+/// that gate at `:2360` BEFORE substituting the shared item at `:2458-2468`,
+/// so an air local slot still matches a compatible cursor item
+/// (`:1286-1287` reads `LocalPlayer.armor[slot].type != checkItem.type` and the
+/// equip validation, not the shared ghost). Cross-file seam: the three
+/// `ui/inventory.rs` shared-ghost branches (`:1362-1375`, `:1470-1480`,
+/// `:1544-1554`) compute the same `should_highlight_slot_for_mouse_item` bool
+/// the non-ghost arm passes and call this; the plain wrapper keeps `false`
+/// until they do.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot_shared_ghost_highlighted(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+    dim_fade: f32,
+    highlight_mouse: bool,
+) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, Some(dim_fade),
-        None, false, None, None, usize::MAX,
+        None, highlight_mouse, None, None, usize::MAX, false,
     );
 }
 
@@ -1084,7 +1253,7 @@ pub(crate) fn draw_slot_dimmed(
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
         None,
-        highlight_mouse, None, None, usize::MAX,
+        highlight_mouse, None, None, usize::MAX, false,
     );
 }
 
@@ -1115,10 +1284,44 @@ pub(crate) fn draw_closed_hotbar_slot(
     // hotbar's white `Inventory_Back20` cell (`ItemSlot.cs:2210-2216`).
     hotbar_slot: usize,
 ) {
+    draw_closed_hotbar_slot_notify(
+        r, lookups, item, x, y, context, index, selected, scale, tint, pulse, coin_slot,
+        vanilla_slot, mouse_air, mouse_is_dye, hotbar_count, potion, hotbar_slot, false,
+    );
+}
+
+/// [`draw_closed_hotbar_slot`] with `ItemSlot.cs:2955-2961`'s 5667/6174
+/// notification gate: `owns_notify_projectile` is
+/// `Main.LocalPlayer.ownedProjectileCounts[1098] > 0 || [1123] > 0`. Cross-file
+/// seam: `draw_hud` (`ui/mod.rs`, it holds `player` `Option<&Player>`) must
+/// pass that bool at its two context-13 call sites; until then the plain
+/// [`draw_closed_hotbar_slot`] wrapper keeps `false`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_closed_hotbar_slot_notify(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    x: f32,
+    y: f32,
+    context: i32,
+    index: i32,
+    selected: bool,
+    scale: f32,
+    tint: [f32; 4],
+    pulse: super::UiPulse,
+    coin_slot: Option<&mut CoinSlotState>,
+    vanilla_slot: i32,
+    mouse_air: bool,
+    mouse_is_dye: bool,
+    hotbar_count: i64,
+    potion: PotionDelays,
+    hotbar_slot: usize,
+    owns_notify_projectile: bool,
+) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
-        None, false, None, Some(potion), hotbar_slot,
+        None, false, None, Some(potion), hotbar_slot, owns_notify_projectile,
     );
 }
 
@@ -1322,7 +1525,7 @@ pub(crate) fn draw_slot_favorited(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX,
+        false, slot_pulse, None, usize::MAX, false,
     );
 }
 
@@ -1358,7 +1561,7 @@ pub(crate) fn draw_slot_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX,
+        false, slot_pulse, None, usize::MAX, false,
     );
 }
 
@@ -1391,14 +1594,19 @@ pub(crate) fn draw_slot_grid_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX,
+        false, slot_pulse, None, usize::MAX, false,
     );
 }
 
-/// `ItemSlot.cs:2305-2313`: the player-grid/ammo glow tint. Base
+/// `ItemSlot.cs:2287-2296` (1.4.6.2): the player-grid/ammo glow tint. Base
 /// `(63,65,151)` for contexts 0/2, lerped toward `hslToRgb(hue,1,0.5)` by
-/// `t²/2`; the caller multiplies it by `Main.invAlpha/255` (`num6`).
-fn grid_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
+/// `t²/2`; `inv_alpha` is `num6 = Main.invAlpha / 255f` and BOTH endpoints are
+/// byte-scaled by it BEFORE the Lerp (`new Color(63,65,151,255) * num6`,
+/// `Main.hslToRgb(...) * num6`, XNA truncation; `Color.Lerp(value2, value3,
+/// num7 / 2f)` after). `inv_alpha` is `pulse.inventory_back[0]`, the
+/// byte-truncated `(byte)invAlpha / 255` the port's pulse carries until
+/// `UiPulse` exposes the raw float `Main.invAlpha`.
+fn grid_glow_tint(context: i32, time: i32, hue: f32, inv_alpha: f32) -> Option<[f32; 4]> {
     if !matches!(context, 0 | 2) || time <= 0 {
         return None;
     }
@@ -1406,13 +1614,11 @@ fn grid_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
     let hsl = super::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
     let t = time as f32 / 300.0;
     let amount = t * t / 2.0;
-    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount) as u8;
-    Some(super::color::tint([
-        lerp(base[0], hsl[0]),
-        lerp(base[1], hsl[1]),
-        lerp(base[2], hsl[2]),
-        lerp(base[3], hsl[3]),
-    ]))
+    // `new Color(...) * num6`: byte truncation of each channel, then the
+    // byte-space `Color.Lerp` (`ui::color::lerp`).
+    let value2 = super::color::mul(base, inv_alpha);
+    let value3 = super::color::mul(hsl, inv_alpha);
+    Some(super::color::tint(super::color::lerp(value2, value3, amount)))
 }
 
 /// The neutral `CoinDrawState` for contexts outside the machine's arrays
@@ -1441,11 +1647,15 @@ pub(crate) fn shows_empty_trash_icon(context: i32, has_item: bool) -> bool {
     context == 6 && !has_item
 }
 
-/// `ItemSlot.cs:2316`/`:2307`: the glow base+lerp are scaled by
+/// `ItemSlot.cs:2299-2308` (1.4.6.2): the CHEST glow arm's (contexts 3/4/32)
+/// byte-level approximation — the glow plus hsl lerp is scaled by
 /// `Main.invAlpha/255` (`num8`), i.e. `Main.inventoryBack` (`Main.cs:45708`).
 /// Pass the live `UiPulse::inventory_back`, not a caller's per-context slot
 /// tint — the chest panel hardcodes `(220,)*4` (`ui/chest.rs:71`) and the
-/// Journey grid passes the default pulse (K1-22, B17).
+/// Journey grid passes the default pulse (K1-22, B17). The grid arm
+/// (`:2289-2294`, contexts 0/2) pre-scales its endpoints inside
+/// [`grid_glow_tint`] per C# instead; the chest twin (`chest_glow_tint` in
+/// `ui/glow.rs`) still hands back the unscaled bytes to this helper.
 pub(crate) fn scale_glow_by_inv_alpha(glow: [f32; 4], inv_back: [f32; 4]) -> [f32; 4] {
     [
         glow[0] * inv_back[0],
@@ -1652,6 +1862,54 @@ pub(crate) fn should_highlight_slot_for_mouse_item(
     }
 }
 
+/// `ItemSlot.cs:2360-2382` (1.4.6.2): the `Inventory_Back22` highlight tint
+/// for a slot `ShouldHighlightSlotForMouseItem` matched. `color4` starts as
+/// `color2` (`bg_tint`, already `*= itemFade` at `:2336`) and is swapped for:
+/// * `Inventory_Back3` (16-20): `(50, 106, 46, color2.A)` (`:2363-2366`);
+/// * `Inventory_Back12` (33): `(45, 85, 105, color2.A)` (`:2371-2374`);
+/// * `Inventory_Back13` (8-12): `TryGetSlotColor(CurrentLoadoutIndex,
+///   context, out color4)` — the RAW `LoadoutSlotColors[loadout][col]` RGB
+///   with `color4.A = color2.A` (`:2375-2379`). `back13_rgb` is that palette
+///   entry; `None` keeps the previous `bg_tint` fallback until the inventory
+///   caller threads the loadout palette (cross-file, `ui/inventory.rs`).
+/// (`Inventory_Back8` at `:2367-2370` has no ported context.)
+/// Then `color4 *= 2f` (`:2380`) per channel, clamped to the 0..1 render tint.
+fn highlight_frame_tint(
+    back: Option<SheetRect>,
+    lookups: &assets::Lookups,
+    bg_tint: [f32; 4],
+    back13_rgb: Option<[u8; 3]>,
+) -> [f32; 4] {
+    // `ItemSlot.cs:2363-2379` compares the chosen VALUE (the sheet), not a
+    // single coordinate. `SheetRect` has no `PartialEq`, so compare the
+    // full atlas region: two different 52x52 sheets can share `x` but not
+    // the whole `(x,y,w,h)` tuple.
+    let same_sheet = |a: Option<SheetRect>, b: Option<SheetRect>| {
+        matches!((a, b), (Some(a), Some(b))
+            if a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height)
+    };
+    let a = bg_tint[3];
+    let (r0, g0, b0) = if same_sheet(back, lookups.ui_back3) {
+        (50.0, 106.0, 46.0) // `ItemSlot.cs:2363-2366` (contexts 16-20)
+    } else if same_sheet(back, lookups.ui_back12) {
+        (45.0, 85.0, 105.0) // `:2371-2374` (context 33)
+    } else if same_sheet(back, lookups.ui_inv_bg13) {
+        match back13_rgb {
+            // `TryGetSlotColor` raw palette (`:2375-2379`).
+            Some([r, g, b]) => (r as f32, g as f32, b as f32),
+            None => (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0),
+        }
+    } else {
+        (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0)
+    };
+    [
+        (r0 / 255.0 * 2.0).clamp(0.0, 1.0),
+        (g0 / 255.0 * 2.0).clamp(0.0, 1.0),
+        (b0 / 255.0 * 2.0).clamp(0.0, 1.0),
+        (a * 2.0).clamp(0.0, 1.0),
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_slot_flagged(
     r: &mut SpriteRenderer,
@@ -1695,6 +1953,11 @@ fn draw_slot_flagged(
     // `Inventory_Back20` arm (`ItemSlot.cs:2210-2216`); `usize::MAX`
     // everywhere else.
     hotbar_slot: usize,
+    // `ItemSlot.cs:2955-2961`: `Main.LocalPlayer.ownedProjectileCounts[1098]
+    // > 0 || ownedProjectileCounts[1123] > 0` (the 5667/6174 context-13
+    // notification tail); the slot wrappers pass the caller's bool, `false`
+    // until `draw_hud` threads the counts.
+    notify_icon: bool,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -1769,34 +2032,39 @@ fn draw_slot_flagged(
     } else {
         (back, tint)
     };
-    // W4-g56 — `ItemSlot.cs:2305-2326`: the grid/chest glow arm runs AFTER the
-    // sheet chain (new-and-shiny included) and overrides it (a glowing
-    // non-air non-favorited slot swaps to `Inventory_Back13` + the lerped
-    // tint). The favorite gate (`!inv[slot].favorited`) and the air gate
+    // W4-g56 — `ItemSlot.cs:2287-2310` (1.4.6.2): the grid/chest glow arm runs
+    // AFTER the sheet chain (new-and-shiny included) and overrides it (a
+    // glowing non-air non-favorited slot swaps to `Inventory_Back13` + the
+    // lerped tint). The favorite gate (`!inv[slot].favorited`) and the air gate
     // (`!inv[slot].IsAir`) match the C#; the favorite arm above already won
     // for a favorited slot, so this only fires for the plain ones.
     let (back, tint) = if !favorite && item.count > 0 {
-        let tinted = glow.and_then(|(time, hue)| {
-            if matches!(context, 0 | 2) {
-                grid_glow_tint(context, time, hue)
-            } else {
-                super::glow::chest_glow_tint(context, time, hue)
+        if matches!(context, 0 | 2) {
+            // `ItemSlot.cs:2289-2294`: the grid arm pre-scales BOTH endpoints
+            // by `num6 = Main.invAlpha / 255f` and byte-Lerps them — no
+            // post-multiply. `pulse.inventory_back[0]` is the port's
+            // `(byte)invAlpha / 255` (the float `Main.invAlpha` is not on
+            // `UiPulse` yet).
+            match glow.and_then(|(time, hue)| {
+                grid_glow_tint(context, time, hue, pulse.inventory_back[0])
+            }) {
+                Some(glow_tint) => (lookups.ui_inv_bg13, glow_tint),
+                None => (back, tint),
             }
-        });
-        match tinted {
-            Some(glow_tint) => {
-                // `:2307`/`:2316`: `num6 = num8 = Main.invAlpha / 255f` scales
-                // BOTH the base and the hsl side. `Main.inventoryBack` is
-                // `(invAlpha,)*4/255` (`Main.cs:45708`), carried on the pulse;
-                // the caller's per-context `tint` is NOT always that value (the
-                // chest panel hardcodes `(220,)*4`, `ui/chest.rs:71`), so scale
-                // by the pulse's `inventory_back` instead (K1-22, B17).
-                (
+        } else {
+            // `ItemSlot.cs:2297-2310`: the chest arm (`chest_glow_tint` still
+            // returns the unscaled lerp; scaled by the pulse's inventory_back
+            // — the chest panel hardcodes `(220,)*4`, `ui/chest.rs:71`, so the
+            // pulse value is the live `Main.invAlpha` byte, K1-22/B17).
+            let chest =
+                glow.and_then(|(time, hue)| super::glow::chest_glow_tint(context, time, hue));
+            match chest {
+                Some(glow_tint) => (
                     lookups.ui_inv_bg13,
                     scale_glow_by_inv_alpha(glow_tint, pulse.inventory_back),
-                )
+                ),
+                None => (back, tint),
             }
-            None => (back, tint),
         }
     } else {
         (back, tint)
@@ -1847,33 +2115,14 @@ fn draw_slot_flagged(
             r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, pulse_tint);
         }
     }
-    // K1-5 — `ItemSlot.cs:2376-2398`: the carried item fits this slot →
-    // `Inventory_Back22` at `color4 = <base> * 2f`, where the base is the
-    // context's slot sheet colour (Back3/Back12 special-cased, Back13 = the
-    // loadout palette the caller already supplied as `tint`).
+    // K1-5 — `ItemSlot.cs:2360-2382` (1.4.6.2): the carried item fits this
+    // slot → `Inventory_Back22` at `color4 = <base> * 2f`. The base is the
+    // sheet-specific colour (`Back3`/`Back12`) or, for `Back13`, the RAW
+    // `LoadoutSlotColors[current][col]` palette RGB (`TryGetSlotColor`,
+    // `:2375-2379`); [`highlight_frame_tint`] owns the rule. `None` is the
+    // cross-file placeholder until the inventory caller threads the palette.
     if highlight_mouse {
-        let a = bg_tint[3];
-        // `ItemSlot.cs:2379-2395` compares the chosen VALUE (the sheet), not a
-        // single coordinate. `SheetRect` has no `PartialEq`, so compare the
-        // full atlas region: two different 52x52 sheets can share `x` but not
-        // the whole `(x,y,w,h)` tuple.
-        let same_sheet = |a: Option<SheetRect>, b: Option<SheetRect>| {
-            matches!((a, b), (Some(a), Some(b))
-                if a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height)
-        };
-        let (r0, g0, b0) = if same_sheet(back, lookups.ui_back3) {
-            (50.0, 106.0, 46.0) // `ItemSlot.cs:2381` (contexts 16-20)
-        } else if same_sheet(back, lookups.ui_back12) {
-            (45.0, 85.0, 105.0) // `:2389` (context 33)
-        } else {
-            (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0)
-        };
-        let hi = [
-            (r0 / 255.0 * 2.0).clamp(0.0, 1.0),
-            (g0 / 255.0 * 2.0).clamp(0.0, 1.0),
-            (b0 / 255.0 * 2.0).clamp(0.0, 1.0),
-            (a * 2.0).clamp(0.0, 1.0),
-        ];
+        let hi = highlight_frame_tint(back, lookups, bg_tint, None);
         if let Some(uv) = lookups.hud_uv(lookups.ui_back22.as_ref()) {
             r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, hi);
         }
@@ -1923,12 +2172,12 @@ fn draw_slot_flagged(
             let medal_center = (center.0, center.1 - draw_state.coin_y_offset * scale);
             icon_scale = draw_item_icon_pulse_ctx(
                 r, lookups, item, medal_center, scale, light_color, 32.0, item_fade, pulse,
-                context,
+                context, notify_icon,
             );
         } else {
             icon_scale = draw_item_icon_pulse_ctx(
                 r, lookups, item, center, scale, light_color, 32.0, item_fade, pulse,
-                context,
+                context, notify_icon,
             );
         }
         // The glowMask overlay and the `item.color` second pass are now drawn
@@ -2403,18 +2652,25 @@ mod tests {
         approx(stack_number_pos(0.0, 0.0, 1.0, 20.0, 1.0, 43), (5.0, 29.0));
     }
 
-    /// K1-21 — `ItemSlot.cs:2305-2313`: the grid/ammo glow lerps
-    /// `(63,65,151)` toward `hslToRgb(hue,1,0.5)` by `t²/2`.
+    /// K1-21 / c2596 — `ItemSlot.cs:2287-2296`: the grid/ammo glow pre-scales
+    /// both endpoints by `num6 = Main.invAlpha / 255f` (XNA byte truncation),
+    /// then byte-Lerps `(63,65,151)` toward `hslToRgb(hue,1,0.5)` by `t²/2`.
     #[test]
     fn k1_21_the_grid_glow_lerps_like_the_csharp() {
-        assert!(grid_glow_tint(0, 0, 0.0).is_none(), "time 0 does not glow");
-        assert!(grid_glow_tint(1, 300, 0.0).is_none(), "the coin context never glows");
-        // t = 1 → amount 0.5; hsl(0) is red → (159,32,75).
-        let full = grid_glow_tint(0, 300, 0.0).expect("the grid glows");
+        assert!(grid_glow_tint(0, 0, 0.0, 1.0).is_none(), "time 0 does not glow");
+        assert!(grid_glow_tint(1, 300, 0.0, 1.0).is_none(), "the coin context never glows");
+        // t = 1 → amount 0.5; hsl(0) is red → (159,32,75) at num6 = 1.
+        let full = grid_glow_tint(0, 300, 0.0, 1.0).expect("the grid glows");
         assert_eq!(full, crate::ui::color::tint([159, 32, 75, 255]));
         // t = 1/2 → amount 1/8: 63→87, 65→56, 151→132.
-        let mid = grid_glow_tint(2, 150, 0.0).expect("the ammo context glows");
+        let mid = grid_glow_tint(2, 150, 0.0, 1.0).expect("the ammo context glows");
         assert_eq!(mid, crate::ui::color::tint([87, 56, 132, 255]));
+        // c2596 — num6 = 204/255: both endpoints are byte-scaled FIRST:
+        // (63,65,151,255)*num6 = (50,52,120,204), red*num6 = (204,0,0,204);
+        // then Lerp 0.5 = (127,26,60,204). (The old post-lerp multiply gave
+        // the unscaled [159,32,75] times the truncated byte: 1 g lower.)
+        let scaled = grid_glow_tint(0, 300, 0.0, 204.0 / 255.0).expect("the grid glows");
+        assert_eq!(scaled, crate::ui::color::tint([127, 26, 60, 204]));
     }
 
     /// K1-12 — `ItemSlot.cs:2612-2696`: the closed-hotbar `num22`.
@@ -2939,5 +3195,137 @@ mod tests {
         assert_eq!(item_color(5106), [0, 0, 0, 0], "player-colour row: cross-file");
         assert_eq!(item_color(5136), [0, 0, 0, 0], "player-colour row: cross-file");
         assert_eq!(item_color(5305), [0, 0, 0, 0], "player-colour row: cross-file");
+    }
+
+    /// c2591 — `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`):
+    /// `Main.itemAnimations[*].Frame` advances once per game update from load,
+    /// independent of `Player.miscCounter` (which resets at 300,
+    /// `Player.cs:29295-29301`); the port's global clock is `pulse.global_time`
+    /// (`Main.GlobalTimeWrappedHourly` seconds at 60 Hz).
+    #[test]
+    fn c2591_the_item_animation_clock_is_global_not_misc_counter() {
+        let at = |global_time: f32, misc_counter: u32| crate::ui::UiPulse {
+            global_time,
+            misc_counter,
+            ..Default::default()
+        };
+        assert_eq!(item_anim_tick(at(0.0, 0)), 0);
+        assert_eq!(item_anim_tick(at(1.0, 0)), 60);
+        assert_eq!(item_anim_tick(at(1.1, 7)), 66);
+        assert_eq!(item_anim_tick(at(2.5, 0)), 150);
+        // `misc_counter` no longer drives the frame when the global clock is
+        // live: at 5 s the tick is 300 (the old %300 reset point) -> the 3580
+        // `(6, 4)` animation is row (300/6)%4 = 2, not the reset row 0.
+        assert_eq!(item_anim_tick(at(5.0, 1)), 300);
+        assert_eq!(item_anim_frame(3580, 300), Some(2));
+        assert_eq!(item_anim_frame(3580, 0), Some(0));
+        // 3580 `DrawAnimationVertical(6, 4)` (`Main.cs:3855`): 6 ticks/row.
+        assert_eq!(item_anim_frame(3580, 5), Some(0));
+        assert_eq!(item_anim_frame(3580, 6), Some(1));
+        assert_eq!(item_anim_frame(3580, 18), Some(3));
+        assert_eq!(item_anim_frame(3580, 24), Some(0));
+        // 75 is the ping-pong `(5, 8)` (`Main.cs:3856-3859`): 14-frame live
+        // period, folded past FrameCount (0..7, 6..1).
+        assert_eq!(item_anim_frame(75, 35), Some(7));
+        assert_eq!(item_anim_frame(75, 40), Some(6));
+        assert_eq!(item_anim_frame(75, 70), Some(0));
+        // A pulse that only filled the legacy `misc_counter` clock (the
+        // `interact_icon::draw` compatibility wrapper) keeps that clock until
+        // its live pulse is threaded in.
+        assert_eq!(item_anim_tick(at(0.0, 37)), 37);
+    }
+
+    /// c2594 — `ItemSlot.cs:2862-2871`: the 5644 scrying orb forces
+    /// `frameCounterOverride = 0` outside context 31; context 31 (`UIItemIcon`,
+    /// `UIItemIcon.cs:24`) reads the live `DrawAnimation` frame (its
+    /// `Main.rand` state machine is unported, `item.rs:1531`, so it stays
+    /// frame 0 here), and the ordinary `DrawAnimationVertical` set is live in
+    /// every context.
+    #[test]
+    fn c2594_the_5644_context_31_frame_rule_and_live_pulse() {
+        assert_eq!(item_anim_frame_ctx(5644, 63, 13), Some(0), "override 0");
+        assert_eq!(item_anim_frame_ctx(5644, 63, 31), Some(0), "unported orb state");
+        assert_eq!(item_anim_frame_ctx(3580, 6, 31), Some(1));
+        assert_eq!(item_anim_frame_ctx(3580, 6, 13), Some(1));
+        // The live pulse (`UIItemIcon`'s seam, `draw_item_icon_32_pulse`)
+        // drives the context-31 frame off the global 60 Hz clock.
+        let pulse = crate::ui::UiPulse {
+            global_time: 1.1,
+            ess_scale: 1.25,
+            disco: [10, 20, 30],
+            ..Default::default()
+        };
+        assert_eq!(item_anim_tick(pulse), 66);
+        assert_eq!(item_anim_frame_ctx(3580, item_anim_tick(pulse), 31), Some(3));
+    }
+
+    /// c2592 — `ItemSlot.cs:2955-2961`: the third `DrawItemIcon` tail —
+    /// 5667/6174 in context 13 while the local player owns projectile 1098 or
+    /// 1123 draws the `Utils.DrawNotificationIcon` bubble.
+    #[test]
+    fn c2592_the_5667_6174_context_13_notification_tail() {
+        assert!(item_notify_icon_active(5667, 13, true));
+        assert!(item_notify_icon_active(6174, 13, true));
+        assert!(!item_notify_icon_active(5667, 13, false), "no owned projectile");
+        assert!(!item_notify_icon_active(5667, 0, true), "other context");
+        assert!(!item_notify_icon_active(9, 13, true), "other item");
+        // `Utils.DrawNotificationIcon` (`Utils.cs:445-465`) with
+        // `rotationMultiplier = 0f`: center + (14,-8)*scale, origin
+        // `(w/2, h-4)` scaled, `scaleMultiplier = scale`, rotation 0; alpha =
+        // byte Lerp(255, 127, sin(2π·(t % 1))·0.5 + 0.5).
+        let center = (100.0, 50.0);
+        let sheet = (20.0, 20.0);
+        let (pos, size, tint) = item_notify_icon_draw(center, sheet, 0.75, 0.0);
+        approx((pos[0], pos[1]), (103.0, 32.0));
+        approx((size[0], size[1]), (15.0, 15.0));
+        approx((tint[0], tint[1]), (1.0, 1.0));
+        assert!((tint[3] - 191.0 / 255.0).abs() < 1e-6, "{tint:?}");
+        let (_, _, tint) = item_notify_icon_draw(center, sheet, 1.0, 0.25);
+        assert!((tint[3] - 127.0 / 255.0).abs() < 1e-6, "{tint:?}");
+        let (_, _, tint) = item_notify_icon_draw(center, sheet, 1.0, 0.75);
+        assert!((tint[3] - 1.0).abs() < 1e-6, "{tint:?}");
+    }
+
+    /// c2597 — `ItemSlot.cs:2360-2382`: Back3/Back12 fixed RGB, Back13 the
+    /// RAW `LoadoutSlotColors[loadout][col]` (`TryGetSlotColor`) RGB with
+    /// `color2.A`, then `color4 *= 2f`.
+    #[test]
+    fn c2597_the_back13_highlight_uses_the_raw_loadout_palette() {
+        let mut lk = assets::Lookups::default();
+        lk.ui_back3 = Some(rect(15));
+        lk.ui_back12 = Some(rect(16));
+        lk.ui_inv_bg13 = Some(rect(14));
+        lk.ui_back = Some(rect(10));
+        let bg = [0.5, 0.25, 0.75, 0.8];
+        let close = |a: [f32; 4], b: [f32; 4]| {
+            a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < 1e-6)
+        };
+        // Back3 (contexts 16-20): (50,106,46) doubled = (100,212,92).
+        assert!(close(
+            highlight_frame_tint(lk.ui_back3, &lk, bg, None),
+            [100.0 / 255.0, 212.0 / 255.0, 92.0 / 255.0, 1.0]
+        ));
+        // Back12 (context 33): (45,85,105) doubled = (90,170,210).
+        assert!(close(
+            highlight_frame_tint(lk.ui_back12, &lk, bg, None),
+            [90.0 / 255.0, 170.0 / 255.0, 210.0 / 255.0, 1.0]
+        ));
+        // Back13 (contexts 8-12): raw loadout 1 armour palette (35,106,126)
+        // doubled = (70,212,252), NOT the bg_tint fallback.
+        assert!(close(
+            highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, Some([35, 106, 126])),
+            [70.0 / 255.0, 212.0 / 255.0, 252.0 / 255.0, 1.0]
+        ));
+        // Until the inventory caller threads the palette (None), Back13 keeps
+        // the documented bg_tint fallback: (0.5,0.25,0.75)*255*2 clamped.
+        assert!(close(
+            highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, None),
+            [1.0, 0.5, 1.0, 1.0]
+        ));
+        // Any other sheet keeps color2 doubled.
+        assert!(close(
+            highlight_frame_tint(lk.ui_back, &lk, bg, None),
+            [1.0, 0.5, 1.0, 1.0]
+        ));
     }
 }
