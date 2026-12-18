@@ -16534,7 +16534,7 @@ impl Player {
             // W4-c40: the Strong Wind push reads `Main.windSpeedCurrent`
             // (`Player.cs:19797`); the calm default (no wind model) is 0.0.
             let wind_speed_current = wind.map(|w| w.speed_current).unwrap_or(0.0);
-            self.horizontal_movement(input, wind_speed_current);
+            self.horizontal_movement(world, input, wind_speed_current);
         }
         // `Player.cs:19632-19636` (`UpdateJumpHeight`): the sticky clamp runs
         // after the mount stat merge (`:19619-19631`, `update_mount` above)
@@ -16853,13 +16853,11 @@ impl Player {
         // `Player.cs:26061-26099`: the stale option clear while airborne.
         self.clear_stale_jumps();
 
-        // `Player.cs:26753-26756`'s `jump == 0` cancel lives INSIDE the
-        // `grappling[0] == -1 && !tongued` movement block (`:26494`): a
-        // tongued (or grappling) player skips the cancel entirely. The one
-        // canonical call sits in the gated block below (the three legacy
-        // unconditional copies were misplaced). The DownDash flag is a
-        // separate port predicate (`is_performing_down_dash`), untouched —
-        // the C# excludes it here too.
+        // `Player.cs:26938-26941`'s `jump == 0` cancel lives INSIDE the
+        // `grappling[0] == -1 && !tongued` movement block: a tongued (or
+        // grappling) player skips the cancel entirely. The C# passes
+        // `includeDownDash: false`, so the DownDash flag is untouched here
+        // (`is_performing_jump_down_dash` stays live; c1351).
 
         // `Player.cs:26753-26756` (the hold-boost cancel) is the same gated
         // `CancelAllJumpVisualEffects(includeDownDash: false)` call as the
@@ -16891,11 +16889,12 @@ impl Player {
         // The type-31 wall dust queues one snapshot; the drain replays it
         // on `UpdatePlayers` (`player_dust::drain_wall_dust`).
         if !pulley_ride {
-            // `:26753-26756` — the one canonical `jump == 0` cancel; it is
+            // `:26938-26941` — the one canonical `jump == 0` cancel; it is
             // inside this `grappling[0] == -1 && !tongued` block, so a
-            // tongued player keeps the performing-jump visual.
+            // tongued player keeps the performing-jump visual. The C# passes
+            // `includeDownDash: false` (`:26940`).
             if self.jump == 0 {
-                self.cancel_all_jump_visual_effects();
+                self.cancel_all_jump_visual_effects(false);
             }
             if self.mount.is_active() && self.mount.kind() == 55 {
                 self.wall_climb_movement(world, gravity);
@@ -16928,9 +16927,9 @@ impl Player {
         if !grappling && self.cced() && self.mount.is_active() {
             self.try_dismount(world);
         }
-        // W4-e1 — `:26811`: the CCed arm cancels the jump visuals too.
+        // W4-e1 — `:26996`: the CCed arm cancels the jump visuals too.
         if self.cced() {
-            self.cancel_all_jump_visual_effects();
+            self.cancel_all_jump_visual_effects(true);
         }
 
         // `Player.Update` → `GrappleMovement` (`Player.cs:27847-27848`): the
@@ -18212,8 +18211,8 @@ impl Player {
         } else if self.grappling_active {
             // `:36498-36535`: the grapple pose leans with the hooks' centroid.
             self.sand_storm = false;
-            // `Player.cs:36493`: the grapple pose cancels the performing-jump visual.
-            self.cancel_all_jump_visual_effects();
+            // `Player.cs:36832`: the grapple pose cancels the performing-jump visual.
+            self.cancel_all_jump_visual_effects(true);
             let dx = held.grapple_dx;
             let dy = held.grapple_dy;
             if dy < 0.0 && dy.abs() > dx.abs() {
@@ -19198,9 +19197,13 @@ impl Player {
         }
     }
 
-    /// `Player.RefreshDoubleJumps` (`Player.cs:22869-22908`): every option
-    /// the equipment grants re-arms.
+    /// `Player.RefreshDoubleJumps` (`Player.cs:23038-23077`): the DownDash
+    /// performing flag clears first (`:23040`), then every option the
+    /// equipment grants re-arms.
     fn refresh_double_jumps(&mut self) {
+        // `Player.cs:23040`: `isPerformingJump_DownDash = false;` is the
+        // method's first statement (c1351).
+        self.is_performing_jump_down_dash = false;
         for i in 0..9 {
             if self.has_jump_options[i] {
                 self.can_jump_again[i] = true;
@@ -19250,18 +19253,23 @@ impl Player {
     /// re-arms the cooldown (`:20212-20215`). The caller drains the queue
     /// through `Audio::play_step_sound`. The dust trails (`:20217-20300`:
     /// the wings-3/rocket-6, sailDash, shoe-dye arms) are visual seams.
-    /// `Player.CancelAllJumpVisualEffects` (`Player.cs:36649-36662`): the
-    /// performing-jump visual flag clears. The port's single `performing_jump`
-    /// stands in for the seven `isPerformingJump_*` flags (the DownDash flag is
-    /// always false — the Dead-Cells dash is unported). The C# call sites are
-    /// the pulley block (`:26135`, W4-f3 — the host now fires, see
-    /// `update_pulley_direction`), the `jump == 0` gate (`:26755`), the CCed
-    /// flight arm (`:26811`) and the grapple pose (`:36493`).
-    fn cancel_all_jump_visual_effects(&mut self) {
-        // `Player.cs:36988-37001` — the eight cancel rows (DownDash/Cloud/
-        // Sandstorm/Blizzard/Fart/Sail/Unicorn/Santank); the vanilla NEVER
-        // clears WallOfFleshGoat/Basilisk (their only writes are `= true`,
-        // `:21055`/`:21083`), so keep those two sticky (a08-p38-2).
+    /// `Player.CancelAllJumpVisualEffects(bool includeDownDash = true)`
+    /// (`Player.cs:36988-37001`): the DownDash flag clears only under the
+    /// default `includeDownDash` (c1351), then `performing_jump` stands in for
+    /// the seven Cloud..Santank `isPerformingJump_*` flags. The C# call sites
+    /// are the pulley block (`:26319`, W4-f3 — the host now fires, see
+    /// `update_pulley_direction`), the `jump == 0` gate with
+    /// `includeDownDash: false` (`:26938-26941`), the CCed flight arm
+    /// (`:26996`) and the grapple pose (`:36832`).
+    fn cancel_all_jump_visual_effects(&mut self, include_down_dash: bool) {
+        // `Player.cs:36990-36993`: `if (includeDownDash) isPerformingJump_DownDash = false;`
+        if include_down_dash {
+            self.is_performing_jump_down_dash = false;
+        }
+        // `Player.cs:36994-37000` — the seven Cloud..Santank cancel rows; the
+        // vanilla NEVER clears WallOfFleshGoat/Basilisk (their only writes
+        // are `= true`, `:21055`/`:21083`), so keep those two sticky
+        // (a08-p38-2).
         self.performing_jump = match self.performing_jump {
             Some(ExtraJump::WallOfFleshGoat) | Some(ExtraJump::Basilisk) => self.performing_jump,
             _ => None,
@@ -19971,7 +19979,7 @@ impl Player {
             self.pulley = false; // `:26130-26133` — the block still runs
         }
         self.sand_storm = false; // `:26134`
-        self.cancel_all_jump_visual_effects(); // `:26135`
+        self.cancel_all_jump_visual_effects(true); // `:26319`
         let num29 = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:26136`
         let num30 = ((self.y - 8.0) / TILE_PX) as i32; // `:26137`
         let mut flag12 = false;
@@ -22685,8 +22693,8 @@ impl Player {
         // (the rocket thrust included). The visual-effect cancels are seams.
         if self.cced() {
             self.sand_storm = false;
-            // `Player.cs:26811`: the CCed arm cancels the performing-jump visual.
-            self.cancel_all_jump_visual_effects();
+            // `Player.cs:26996`: the CCed arm cancels the performing-jump visual.
+            self.cancel_all_jump_visual_effects(true);
             // `:26811`: `CancelAllJumpVisualEffects()` — the CCed arm
             // cancels the performing state too (W4-c40).
             self.performing_jump = None;
@@ -22732,9 +22740,11 @@ impl Player {
         // (`:26835`: wings 4/22/0/24/28/30/33/45 — the early-return arms own
         // their frames; the gap-fill adds 38/47/49/50 — their `WingFrame`
         // arms early-return at `:30446`/`:30021`/`:30092`/`:30163`). a08-p47-3:
-        // 39/45 are NOT on that list — their arms are gate-qualified, so when
-        // `ShouldDrawWingsThatAreAlwaysAnimated()` is false control falls
-        // through to THIS machine (`:30736-30815`), exactly as in the C#.
+        // 34/39/44/45 are NOT on that list — their arms are gate-qualified,
+        // so when `ShouldDrawWingsThatAreAlwaysAnimated()` is false control
+        // falls through to THIS machine (`:30736-30815`), exactly as in the
+        // C#; when true the arm owns the frame and this machine is skipped
+        // (c1349).
         // The `wingFrame == 3` flap edge (`:26835-26858`) runs AFTER the
         // rocket→wing conversion below, in the C# order; wings 43/44 read
         // frame 4 and 49 reads frame 5 — 49's machine landed with the
@@ -22743,8 +22753,12 @@ impl Player {
         // always-animated return are the newest additions to this list. The
         // gate reads the DRAWN wing id (`wings`, `visible_wings()` — C#
         // `WingFrame` keys every arm on `wings`, a08-p47-2).
+        // 34/44 carry the same gate-qualified early return (`:30104`/`:30494`)
+        // as 39/45: only when `ShouldDrawWingsThatAreAlwaysAnimated()` is
+        // true does the arm own the frame; otherwise control falls through to
+        // the default machine (`:30736-30815`) as in the C#.
         let wings = self.visible_wings();
-        let gated_always_animated = matches!(wings, 39 | 45)
+        let gated_always_animated = matches!(wings, 34 | 39 | 44 | 45)
             && self.should_draw_wings_that_are_always_animated(false);
         if !gated_always_animated
             && !matches!(
@@ -23870,9 +23884,9 @@ impl Player {
         self.stop_petting_animal();
         self.sit_up();
         self.stop_sleeping();
-        // W4-e1 — `:36493` (PlayerFrame's grappling arm): the jump visuals
+        // `Player.cs:36832` (PlayerFrame's grappling arm): the jump visuals
         // cancel while hooked.
-        self.cancel_all_jump_visual_effects();
+        self.cancel_all_jump_visual_effects(true);
         // `:22620-22623` — a mount not in the `MountID.Sets.CanUseHooks` set
         // ({54, 57-60}) dismounts while the hooks are out.
         if self.mount.is_active() && !crate::mount::can_use_hooks(self.mount.kind()) {
@@ -23959,18 +23973,20 @@ impl Player {
 
         // `:22693-22707`: the direction follows the pull; an exactly-zero X
         // takes the Squirrel Hook's preferred direction instead. The C# gates
-        // the block on `itemAnimation == 0`, which the sim passes in.
+        // the block on `itemAnimation == 0`, which the sim passes in. c1353:
+        // every write goes through `ChangeDir` (`:42491-42516`) — the pulley
+        // snap and the composite/item mirrors ride it.
         if !item_in_use {
             if self.vx == 0.0 {
                 if let Some(d) = pull.dir {
-                    self.facing = d;
+                    self.change_dir(world, d);
                 }
             }
             if self.vx > 0.0 {
-                self.facing = 1;
+                self.change_dir(world, 1);
             }
             if self.vx < 0.0 {
-                self.facing = -1;
+                self.change_dir(world, -1);
             }
         }
 
@@ -24039,7 +24055,7 @@ impl Player {
     /// `Main.windSpeedCurrent` — the Strong Wind push arm (`:19795-19817`)
     /// and its flag2 tail (`:20089-20107`) read it (W4-c40; the plain
     /// `update` harness passes 0.0 = calm).
-    fn horizontal_movement(&mut self, input: PlayerInput, wind_speed_current: f32) {
+    fn horizontal_movement(&mut self, world: &World, input: PlayerInput, wind_speed_current: f32) {
         // `Player.cs:19779`: the fast-run threshold — halfway between the
         // boot top speed and the base run speed.
         let mut fast_run_threshold = (self.acc_run_speed + self.max_run_speed) / 2.0;
@@ -24140,7 +24156,8 @@ impl Player {
                 allow &= roll == dir_keys;
             }
             if allow {
-                self.facing = dir_keys;
+                // `Player.cs:19955-19958`: `ChangeDir(num5)` (c1353).
+                self.change_dir(world, dir_keys);
             }
         }
         if self.control_left && self.vx > -self.max_run_speed {
@@ -43469,11 +43486,11 @@ mod s1_player_composite_tests {
         p.control_left = true;
         p.control_right = false;
         p.sand_storm = true;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, 1, "the sandstorm keeps the facing");
         // The flag down, the same press turns.
         p.sand_storm = false;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1);
     }
 
@@ -44348,14 +44365,14 @@ mod s1_p_i05_thrust_tests {
         // NOT turn the player. (M1 re-sync: the i12 PlayerInput channel.)
         p.control_left = true;
         p.control_right = false;
-        p.horizontal_movement(PlayerInput {
+        p.horizontal_movement(&w, PlayerInput {
             item_in_use: true,
             held_use_turn: false,
             ..Default::default()
         }, 0.0);
         assert_eq!(p.facing, 1, "the stab locks the facing");
         // useTurn (the pickaxe's row) turns mid-swing.
-        p.horizontal_movement(PlayerInput {
+        p.horizontal_movement(&w, PlayerInput {
             item_in_use: true,
             held_use_turn: true,
             ..Default::default()
@@ -44363,12 +44380,12 @@ mod s1_p_i05_thrust_tests {
         assert_eq!(p.facing, -1, "useTurn exempts the lock");
         // Idle (itemAnimation == 0) turns freely.
         p.facing = 1;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1, "the idle turn is unlocked");
         // The sandstorm dash owns the turn cadence (`:19837` !sandStorm).
         p.facing = 1;
         p.sand_storm = true;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, 1, "the sandstorm gates the run-key turn");
     }
 }
@@ -44477,11 +44494,11 @@ mod s1_p_i27_tests {
         p.control_left = true;
         p.control_right = false;
         p.sand_storm = true;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, 1, "the sandstorm keeps the facing");
         // The flag down, the same press turns.
         p.sand_storm = false;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1);
     }
 
@@ -45574,14 +45591,14 @@ mod w4_f3_wall_stealth_tests {
         // NOT turn the player. (M1 re-sync: the i12 PlayerInput channel.)
         p.control_left = true;
         p.control_right = false;
-        p.horizontal_movement(PlayerInput {
+        p.horizontal_movement(&w, PlayerInput {
             item_in_use: true,
             held_use_turn: false,
             ..Default::default()
         }, 0.0);
         assert_eq!(p.facing, 1, "the stab locks the facing");
         // useTurn (the pickaxe's row) turns mid-swing.
-        p.horizontal_movement(PlayerInput {
+        p.horizontal_movement(&w, PlayerInput {
             item_in_use: true,
             held_use_turn: true,
             ..Default::default()
@@ -45589,12 +45606,12 @@ mod w4_f3_wall_stealth_tests {
         assert_eq!(p.facing, -1, "useTurn exempts the lock");
         // Idle (itemAnimation == 0) turns freely.
         p.facing = 1;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1, "the idle turn is unlocked");
         // The sandstorm dash owns the turn cadence (`:19837` !sandStorm).
         p.facing = 1;
         p.sand_storm = true;
-        p.horizontal_movement(PlayerInput::default(), 0.0);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, 1, "the sandstorm gates the run-key turn");
     }
 
@@ -45639,7 +45656,7 @@ mod w4_f3_wall_stealth_tests {
         p.vy = 0.0;
         p.control_left = false;
         p.control_right = false;
-        p.horizontal_movement(PlayerInput::default(), 0.7);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.7);
         // 0.06 * 1.37 — f32 exact: both operands are f32 literals.
         let want = 0.06f32 * 1.37f32;
         assert_eq!(p.vx, want, "the one-sided tail clamps onto num2");
@@ -45647,7 +45664,7 @@ mod w4_f3_wall_stealth_tests {
         // strict `<`), but grounded friction pulls it back under, and the
         // tail re-clamps — the equilibrium oscillates within one slowdown.
         let before = p.vx;
-        p.horizontal_movement(PlayerInput::default(), 0.7);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.7);
         assert!(p.vx <= before, "never accelerates past num2");
         assert!(p.vx > before - p.run_slowdown - 1e-6);
     }
@@ -45667,7 +45684,7 @@ mod w4_f3_wall_stealth_tests {
         p.vy = -2.0; // airborne
         p.control_left = false;
         p.control_right = false;
-        p.horizontal_movement(PlayerInput::default(), 0.7);
+        p.horizontal_movement(&w, PlayerInput::default(), 0.7);
         let airborne = 0.06f32 * 1.37f32 * 1.5f32;
         // Airborne friction (runSlowdown*0.5) zeroes the 0 vx, the tail
         // adds num2 once — vx lands exactly on num2.
@@ -45687,6 +45704,7 @@ mod w4_f3_wall_stealth_tests {
         q.control_right = true;
         let (slow, accel) = (q.run_slowdown, q.run_acceleration);
         q.horizontal_movement(
+            &w,
             PlayerInput { right: true, ..Default::default() },
             0.7,
         );
@@ -45770,13 +45788,13 @@ mod w4_f3_wall_stealth_tests {
         p.facing = 1;
         p.run_sound_delay = 0;
         p.pending_step_sound = None;
-        p.horizontal_movement(PlayerInput { left: true, ..Default::default() }, 0.7);
+        p.horizontal_movement(&w, PlayerInput { left: true, ..Default::default() }, 0.7);
         let same_dir = p.pending_step_sound.is_some();
         p.vx = mid;
         p.facing = -1;
         p.run_sound_delay = 0;
         p.pending_step_sound = None;
-        p.horizontal_movement(PlayerInput { left: true, ..Default::default() }, 0.7);
+        p.horizontal_movement(&w, PlayerInput { left: true, ..Default::default() }, 0.7);
         let opposed = p.pending_step_sound.is_some();
         assert!(!same_dir, "the aligned facing keeps the normal threshold");
         assert!(opposed, "the opposed facing fires the trail earlier");
@@ -48138,6 +48156,176 @@ mod audit3_f155_tests {
         assert!(
             !collides_rect_platforms(&w2, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0, 10.0, 10.0),
             "acceptTopSurfaces: frameX/18 = 8 is not a proper platform top"
+        );
+    }
+}
+
+#[cfg(test)]
+mod audit3_f131_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// c1349 — `Player.cs:30104-30150` / `:30494-30531`: the wings-34/44
+    /// arms are early returns under `ShouldDrawWingsThatAreAlwaysAnimated()`,
+    /// so the default frame machine (`:30736-30815`) must not run when the
+    /// gate is true (it otherwise overwrites `wingFrame` / steps the shared
+    /// `wingFrameCounter` a second time).
+    #[test]
+    fn audit3_c1349_always_animated_wings_34_and_44_skip_the_default_machine() {
+        let w = ground_world();
+        // Wings 34 (`Player.cs:30104`): airborne, jump not held -> the
+        // 6-tick row (`wingFrameCounter / 6`); counter 0 -> 1, frame 0.
+        let mut p = Player::spawn(&w);
+        p.equipped[3] = 3582; // Jim's Wings -> wingSlot 34
+        p.wings_logic = 34;
+        p.vy = 1.0;
+        p.control_jump = false;
+        p.wing_time = 100.0;
+        p.wing_time_max = 100;
+        p.jump = 0;
+        p.wing_frame = 1;
+        p.wing_frame_counter = 0;
+        let mut g = 0.4f32;
+        let _ = p.flight_section(&mut g, 10.0);
+        assert_eq!(p.visible_wings(), 34, "the drawn slot is 34");
+        assert_eq!(
+            p.wing_frame_counter, 1,
+            "the 34 arm stepped its counter once (Player.cs:30130-30136)"
+        );
+        assert_eq!(
+            p.wing_frame, 0,
+            "the default machine must not set the airborne rest frame 1 (:30772)"
+        );
+
+        // Wings 44 (`Player.cs:30494`): airborne, no jump, not floating ->
+        // wingFrame = 3 (`:30518`); the default machine would set 1.
+        let mut q = Player::spawn(&w);
+        q.equipped[3] = 4823; // Rainbow Wings -> wingSlot 44
+        q.wings_logic = 44;
+        q.vy = 1.0;
+        q.control_jump = false;
+        q.wing_time = 100.0;
+        q.wing_time_max = 100;
+        q.jump = 0;
+        q.wing_frame = 0;
+        q.wing_frame_counter = 0;
+        let mut g2 = 0.4f32;
+        let _ = q.flight_section(&mut g2, 10.0);
+        assert_eq!(q.visible_wings(), 44, "the drawn slot is 44");
+        assert_eq!(
+            q.wing_frame, 3,
+            "44's airborne non-jump frame 3 (`:30518`) survives"
+        );
+    }
+
+    /// c1351 — `Player.cs:23040` / `:36988-36993`: RefreshDoubleJumps and the
+    /// default `CancelAllJumpVisualEffects()` clear isPerformingJump_DownDash;
+    /// the `jump == 0` call passes `includeDownDash: false` (`:26940`).
+    #[test]
+    fn audit3_c1351_refresh_and_cancel_clear_the_down_dash_flag() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.is_performing_jump_down_dash = true;
+        p.has_jump_options[0] = true;
+        p.can_jump_again[0] = false;
+        p.refresh_double_jumps();
+        assert!(
+            !p.is_performing_jump_down_dash,
+            "RefreshDoubleJumps clears the flag first (Player.cs:23040)"
+        );
+        assert!(p.can_jump_again[0], "the option still re-arms");
+
+        p.is_performing_jump_down_dash = true;
+        p.performing_jump = Some(ExtraJump::Cloud);
+        p.cancel_all_jump_visual_effects(true);
+        assert!(
+            !p.is_performing_jump_down_dash,
+            "the default includeDownDash true clears it (Player.cs:36990-36993)"
+        );
+        assert!(
+            p.performing_jump.is_none(),
+            "Cloud is one of the seven cancelled performing flags"
+        );
+
+        // `includeDownDash: false` (`Player.cs:26940`) keeps the flag.
+        p.is_performing_jump_down_dash = true;
+        p.cancel_all_jump_visual_effects(false);
+        assert!(
+            p.is_performing_jump_down_dash,
+            "the jump == 0 call passes includeDownDash: false"
+        );
+    }
+
+    /// c1353 — `Player.cs:19957` / `:22864-22872`: HorizontalMovement and
+    /// GrappleMovement call `ChangeDir` (`:42491-42516`), which flips the
+    /// facing, mirrors both composite arms + itemRotation and snaps a
+    /// pulley-2 player to the tile centre.
+    #[test]
+    fn audit3_c1353_horizontal_and_grapple_route_facing_through_change_dir() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.facing = 1;
+        p.composite_back.rotation = 0.3;
+        p.composite_front.rotation = -0.6;
+        p.item_rotation = 0.9;
+        p.control_left = true;
+        p.control_right = false;
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
+        assert_eq!(p.facing, -1, "HorizontalMovement turns left");
+        assert!(
+            (p.composite_back.rotation + 0.3).abs() < 1e-6,
+            "compositeBackArm mirrored"
+        );
+        assert!(
+            (p.composite_front.rotation - 0.6).abs() < 1e-6,
+            "compositeFrontArm mirrored"
+        );
+        assert!(
+            (p.item_rotation + 0.9).abs() < 1e-6,
+            "itemRotation mirrored"
+        );
+
+        // The pulley-2 tile-centre snap rides the same ChangeDir.
+        let w3 = World::new("t".into(), 64, 128);
+        let mut r = Player::spawn(&w3);
+        r.facing = 1;
+        r.pulley = true;
+        r.pulley_dir = 2;
+        r.x = 100.0; // width 20: (110/16)*16+8-10 = 94
+        r.control_left = true;
+        r.control_right = false;
+        r.horizontal_movement(&w3, PlayerInput::default(), 0.0);
+        assert_eq!(r.facing, -1);
+        assert_eq!(r.pulley_dir, 1, "ChangeDir flips pulleyDir 2 -> 1");
+        assert!(
+            (r.x - 94.0).abs() < 1e-6,
+            "tile-centred snap x = 94, got {}",
+            r.x
+        );
+
+        // Grapple pull to the right (+x): ChangeDir(1).
+        let w2 = World::new("t".into(), 64, 128);
+        let mut g = Player::spawn(&w2);
+        g.x = 100.0;
+        g.y = 100.0;
+        g.facing = -1;
+        g.composite_back.rotation = 0.4;
+        g.composite_front.rotation = -0.7;
+        g.item_rotation = 1.2;
+        let hooks = [(crate::projectile::HOOK, Vec2::new(g.x + 60.0, g.y), 0.0)];
+        g.grapple_movement(&w2, &hooks, PlayerInput::default(), false);
+        assert_eq!(g.facing, 1, "the +x pull faces right");
+        assert!(
+            (g.composite_back.rotation + 0.4).abs() < 1e-6,
+            "grapple mirrors compositeBackArm"
+        );
+        assert!(
+            (g.composite_front.rotation - 0.7).abs() < 1e-6,
+            "grapple mirrors compositeFrontArm"
+        );
+        assert!(
+            (g.item_rotation + 1.2).abs() < 1e-6,
+            "grapple mirrors itemRotation"
         );
     }
 }
