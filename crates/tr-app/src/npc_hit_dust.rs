@@ -917,7 +917,8 @@ pub fn replay_hit_dust(
     // 0×0 Centre box, position = Centre, the per-i rotated velocity,
     // SkyBlue, noGravity, scale += 0.5 + NextFloat.
     if s.npc_type == 522 {
-        let max = std::f64::consts::PI;
+        // `NPC.cs:84084` — the literal is the FLOAT π widened to double.
+        let max = 3.1415927410125732;
         let angle = rng.next_double() * max - rng.next_double() * max;
         let spin = crate::bow_launch::rotated_by(Vec2::new(0.0, -3.0), angle);
         for i in 0..24u32 {
@@ -4421,7 +4422,9 @@ mod tests {
         replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
         let mut t2 = UnifiedRandom::new(251);
         let mut twin = DustPool::new();
-        let max = std::f64::consts::PI;
+        // `NPC.cs:84084` — `RotatedByRandom(3.1415927410125732)` (f32 π).
+        let max = 3.1415927410125732;
+        assert_eq!(max, std::f32::consts::PI as f64, "the widened float-PI literal");
         let angle = t2.next_double() * max - t2.next_double() * max;
         let spin = crate::bow_launch::rotated_by(Vec2::new(0.0, -3.0), angle);
         for i in 0..24u32 {

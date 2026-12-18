@@ -72,6 +72,20 @@ pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
 /// (`NPC.cs:92370`): `hunter_active` = `detectCreature` (the caller's
 /// `player.detect_creature`) and `hunter_friendly` =
 /// `AppearsFriendlyToHunterPotion` (`:92378`). Zero RNG either way.
+///
+/// RESIDUAL (c1203 — needs `npc_buffs.rs`/`npc.rs`, outside this file):
+/// the C# chain reads the persistent `NPC.*` fields written by the LAST
+/// `UpdateNPC_BuffSetFlags` (`NPC.cs:93227-93411`) and cleared by
+/// `UpdateNPC_BuffFlagsReset` (`:93413-93454`) at the top of the next
+/// `UpdateNPC`. The slot test `buffType <= 0 || buffTime <= 0` (`:93231`)
+/// runs BEFORE the `buffTime--` (`:93239-93242`), so the tick that drains
+/// the last point (`1 -> 0`) still sets its flag (`:93243-93246`) and the
+/// render keeps the tint for that frame. This fold reads the LIVE bar
+/// instead, after `clear_expired_buffs` has already evicted the expired
+/// slot (`npc_buffs.rs:1600-1609`), so the last tick loses the tint one
+/// frame early (and a fresh gain tints before the next `UpdateNPC`).
+/// Exact parity requires retaining the last-tick `NpcBuffFlags` snapshot
+/// on `Npc`/`NpcBuffs` and folding that snapshot here.
 pub fn tint_flags_from_buffs_with(
     n: &Npc,
     hunter_active: bool,
@@ -481,5 +495,28 @@ mod tests {
         let f = tint_flags_from_buffs(&n);
         assert!(!f.hunter_active, "the contested input stays false");
         assert_eq!(npc_color_tinted_by_buffs([200, 200, 200, 255], &f), [130, 200, 150, 255]);
+    }
+
+    /// c1203 residual witness (cross-file: `npc_buffs.rs`/`npc.rs`): C#
+    /// `UpdateNPC_BuffSetFlags` skips a slot only when `buffType <= 0 ||
+    /// buffTime <= 0` BEFORE the decrement (`NPC.cs:93231-93242`), so the
+    /// tick that drains the last point (`1 -> 0`) still sets `poisoned =
+    /// true` (`:93243-93246`) and the frame's `GetNPCColorTintedByBuffs`
+    /// (`:92282`) keeps the tint. The port's live-bar fold sees the slot
+    /// already evicted by `clear_expired_buffs` and drops the tint one
+    /// frame early; this witness pins that residual and must flip when the
+    /// last-tick `NpcBuffFlags` snapshot is retained on `Npc`/`NpcBuffs`.
+    #[test]
+    fn c1203_last_tick_loses_the_tint_one_frame_early_residual() {
+        let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
+        n.buffs.add_buff(20, 1);
+        assert!(tint_flags_from_buffs(&n).poisoned);
+        let mut hp = n.hp;
+        let _ = n.buffs.update_buffs_tick(&mut hp, n.max_hp);
+        // C# would still colour this frame (the flag outlives the slot).
+        assert!(
+            !tint_flags_from_buffs(&n).poisoned,
+            "residual: the expired slot is already evicted from the live bar"
+        );
     }
 }
