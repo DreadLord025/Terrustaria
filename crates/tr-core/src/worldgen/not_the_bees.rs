@@ -13,12 +13,6 @@
 //! Deviations from the C#, all deliberate and pinned here (the
 //! `finish_seeds.rs` / `spider_gem_moss.rs` precedent):
 //!
-//! - **`SkipOnDualDungeons` reads the dual-dungeon bounds** (`:25363-25379`):
-//!   the cell test is the `GenVars` f24 dual setup's outer potential rects
-//!   plus the dungeon brick/cracked/wall sets (the style quads' brick rows
-//!   stand in for the per-dungeon `isDungeonTile/Wall` extensions). The two
-//!   `dualDungeons.Enabled` paint-14 arms (`:25191`, `:25297`) still fire on
-//!   the micro flag — they need no bounds.
 //! - **`PlaceTile`-shaped writes use the port's single-tile idiom**
 //!   (`spider_gem_moss.rs:54`): kind + active + `frame_x/y = -1` (the framer
 //!   recomputes at the pipeline end). The exceptions are the flower arm
@@ -58,6 +52,9 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use super::dungeon::DungeonColor;
+use super::dungeon_room_content as room;
+use super::dungeon_room_content::DungeonTileSets;
 use super::micro_surface::solid_tile3;
 use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
@@ -206,33 +203,90 @@ fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind) && !t.inactive())
 }
 
+/// The `allDungeons: true` membership sets the dual-dungeon skip reads
+/// (`DungeonCrawler.cs:133-183`): the base `Main.tileDungeon` /
+/// `Main.wallDungeon` / `WallID.Sets.Glass` statics plus every style row of
+/// both f24 style quads (and their SubStyles) — `DungeonTileSets::build`
+/// (`dungeon_room_content.rs`) walks the same list and ORs the
+/// brick/grass/cracked/extra tile ids and the brick/extra/edge/glass wall
+/// ids. The setup carries only the snake paint fields (`SnakeStyle`: brick
+/// tile/wall), so the full row is recovered by the brick tile id; the rolled
+/// style-0 row is rebuilt from its brick tile and effective brick wall
+/// (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`).
+fn dual_dungeon_tile_sets(gv: &GenVars) -> Option<DungeonTileSets> {
+    let setup = gv.dual_dungeons.as_ref()?;
+    let mut styles: Vec<room::RoomStyle> = Vec::new();
+    for style in setup.styles.iter().flatten() {
+        let row = match style.brick_tile {
+            38 => room::CAVERN,
+            25 => room::CORRUPTION,
+            203 => room::CRIMSON,
+            59 => room::JUNGLE,
+            161 => room::SNOW,
+            396 => room::DESERT,
+            117 => room::HALLOW,
+            226 => room::TEMPLE,
+            tile => {
+                // The style-0 row: the rolled colour's brick/cracked/window
+                // walls (`DungeonCrawler.cs:63-92`) with the effective
+                // (drunk-rolled) brick wall.
+                let color = match tile {
+                    43 => DungeonColor::Green,
+                    44 => DungeonColor::Pink,
+                    _ => DungeonColor::Blue,
+                };
+                room::current_dungeon_style(
+                    tile,
+                    color.cracked_tile(),
+                    style.brick_wall,
+                    color.window_glass_wall(),
+                    color.window_closed_glass_wall(),
+                    color.window_edge_wall(),
+                )
+            }
+        };
+        styles.push(row);
+    }
+    Some(DungeonTileSets::build(&styles, true))
+}
+
 /// `WorldGen.SkipOnDualDungeons` (`WorldGen.cs:25363-25379`): true when a
 /// dual-dungeon world's cell sits inside a potential outer dungeon rect and
-/// carries a dungeon brick/cracked brick or a dungeon wall. The f24 dual
-/// setup's style quads supply the per-dungeon brick/wall extensions (the
-/// port has no `DungeonTileSets` ledger in this pass).
-fn skip_on_dual_dungeons(world: &World, gv: &GenVars, x: i32, y: i32, dual: bool) -> bool {
+/// carries a considered dungeon tile/cracked tile or a considered dungeon
+/// wall/edge/glass wall (`allDungeons: true`, the prebuilt `sets`).
+fn skip_on_dual_dungeons(
+    world: &World,
+    gv: &GenVars,
+    x: i32,
+    y: i32,
+    dual: bool,
+    sets: Option<&DungeonTileSets>,
+) -> bool {
     if !dual {
         return false;
     }
     let Some(setup) = gv.dual_dungeons.as_ref() else {
         return false;
     };
+    let Some(sets) = sets else {
+        return false;
+    };
     // `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` — the OUTER rects.
     if !setup.dungeons.iter().any(|d| d.outer.contains(x, y)) {
         return false;
     }
+    let all = std::slice::from_ref(sets);
     let kind = kind_at(world, x, y);
     if active_at(world, x, y)
-        && (TILE_DUNGEON.contains(&kind)
-            || td::SET_CRACKED_BRICKS.has(kind)
-            || setup.styles.iter().flatten().any(|s| s.brick_tile == kind))
+        && (room::is_considered_dungeon_tile(all, 0, kind, true)
+            || room::is_considered_cracked_dungeon_tile(all, 0, kind, true))
     {
         return true;
     }
     let wall = wall_at(world, x, y);
-    (wall > 0 && WALL_DUNGEON.contains(&wall))
-        || setup.styles.iter().flatten().any(|s| s.brick_wall == wall)
+    room::is_considered_dungeon_wall(all, 0, wall, true)
+        || room::is_considered_dungeon_wall_edge(all, 0, wall, true)
+        || room::is_considered_dungeon_wall_glass(all, 0, wall, true)
 }
 
 /// The single-tile placement idiom (the module note): kind + active, frames
@@ -286,10 +340,13 @@ fn clear_lava(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `Tile.honey(true)` (`Tile.cs:367-377`) — set honey, clear lava.
+/// `Tile.honey(true)` (`Tile.cs:367-377`): `(bTileHeader & 0x9F) | 0x40`
+/// clears the whole 0x60 liquid-kind mask (lava and shimmer included) before
+/// setting honey. The port keeps one bit per kind (`tile.rs:15-17`), so
+/// `set_liquid_kind(Honey)` is the same clear-then-set with the amount kept.
 fn set_honey(world: &mut World, x: i32, y: i32) {
     if let Some(t) = world.tile_mut(x, y) {
-        t.flags = (t.flags & !FLAG_LIQUID_LAVA) | FLAG_LIQUID_HONEY;
+        t.set_liquid_kind(crate::tile::LiquidKind::Honey);
     }
 }
 
@@ -495,7 +552,7 @@ fn ocean_side_arm(world: &mut World, i: i32, j: i32) {
     if active_at(world, i, j) && kind_at(world, i, j) == TILE_HONEY_BLOCK {
         deactivate(world, i, j);
         if let Some(t) = world.tile_mut(i, j) {
-            t.flags &= !FLAG_LIQUID_HONEY; // liquidType(0)
+            t.clear_liquid_kind(); // liquidType(0)
             t.liquid = 255;
         }
     }
@@ -563,6 +620,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
     let dst = flags.contains(SeedFlags::DONT_STARVE);
     let drunk = flags.contains(SeedFlags::DRUNK);
     let dual = opts.micro_flags.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    let dual_sets = if dual { dual_dungeon_tile_sets(gv) } else { None };
     // `:25113-25122` — the side band + the deep-hive line.
     let num = width / 7;
     let num2 = if remix { height - 180 } else { (lava_line + height - 180) / 2 };
@@ -570,7 +628,10 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
     // `>= Right` true.
     for i in 5..width - 5 {
         for j in 5..height - 180 {
-            not_the_bees_cell(world, gv, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual);
+            not_the_bees_cell(
+                world, gv, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual,
+                dual_sets.as_ref(),
+            );
         }
     }
 }
@@ -592,6 +653,7 @@ fn not_the_bees_cell(
     dst: bool,
     drunk: bool,
     dual: bool,
+    dual_sets: Option<&DungeonTileSets>,
 ) {
     let width = world.width;
     let height = world.height;
@@ -624,10 +686,11 @@ fn not_the_bees_cell(
         centre_strip_arm(world, rng, i, j, flags);
         return;
     }
-    // `:25382-25388` — the dual-dungeon skip: a dungeon brick/cracked cell or
-    // a dungeon wall inside the potential outer bounds keeps its conversion
-    // back (only the paint-14 arms fire on it).
-    let skip_dual = skip_on_dual_dungeons(world, gv, i, j, dual);
+    // `:25456-25460` / `:25363-25379` — the dual-dungeon skip: a considered
+    // dungeon tile/cracked tile or a considered dungeon wall/edge/glass wall
+    // inside the potential outer bounds keeps its conversion back (only the
+    // paint-14 arms fire on it).
+    let skip_dual = skip_on_dual_dungeons(world, gv, i, j, dual, dual_sets);
     // `:25182-25190` — the vines → hive conversion (`52` is skipped on dual;
     // vine flowers `382` still convert).
     let kind = kind_at(world, i, j);
@@ -746,11 +809,13 @@ fn finish_cell(
     flags: SeedFlags,
     gv: &GenVars,
     dual: bool,
+    dual_sets: Option<&DungeonTileSets>,
 ) {
     // `:25714-25717` — the per-cell dual-dungeon `continue` (before `num8`
-    // and every draw): a dual world's dungeon brick/cracked cell or dungeon
-    // wall inside a potential outer rect keeps the whole cell.
-    if skip_on_dual_dungeons(world, gv, m, n, dual) {
+    // and every draw): a dual world's considered dungeon tile/cracked tile or
+    // considered dungeon wall/edge/glass wall inside a potential outer rect
+    // keeps the whole cell.
+    if skip_on_dual_dungeons(world, gv, m, n, dual, dual_sets) {
         return;
     }
     let remix = flags.contains(SeedFlags::REMIX);
@@ -771,7 +836,7 @@ fn finish_cell(
         deactivate(world, m, n);
         if let Some(t) = world.tile_mut(m, n) {
             t.liquid = 255;
-            t.flags &= !FLAG_LIQUID_HONEY; // liquidType(0)
+            t.clear_liquid_kind(); // liquidType(0)
         }
     }
     // `:25455-25458` — the DST/noTraps spikes → wooden spikes.
@@ -1360,9 +1425,10 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     // `:25436-25630` — the main conversion sweep (the dual skip is its first
     // per-cell statement, `:25714`).
     let dual = opts.micro_flags.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    let dual_sets = if dual { dual_dungeon_tile_sets(gv) } else { None };
     for m in 25..width - 25 {
         for n in 25..height - 25 {
-            finish_cell(world, rng, m, n, cloud_row, lava_line, flags, gv, dual);
+            finish_cell(world, rng, m, n, cloud_row, lava_line, flags, gv, dual, dual_sets.as_ref());
         }
     }
     // `:25632-25752` — the DST spider-web arm (`!noSpiders` reads the micro
@@ -1783,5 +1849,162 @@ mod tests {
                 assert!(!seen_thorns && !seen_bloom, "the brick flag blocks both arms");
             }
         }
+    }
+
+    /// Cluster c3320: `Tile.honey(true)` (`Tile.cs:367-377`) does
+    /// `bTileHeader = (bTileHeader & 0x9F) | 0x40`, clearing the whole 0x60
+    /// liquid-kind mask (lava and shimmer too) before setting honey. The port
+    /// gives each kind its own bit (`tile.rs:15-17`) and `liquid_kind` tests
+    /// SHIMMER first, so a honey-armed shimmer cell must lose its shimmer bit.
+    #[test]
+    fn set_honey_clears_shimmer_and_lava() {
+        let mut w = air(60, 40, 20.0, 30.0);
+        let shimmer = w.index(10, 12);
+        w.tiles[shimmer].liquid = 200;
+        w.tiles[shimmer].flags |= crate::tile::FLAG_LIQUID_SHIMMER;
+        set_honey(&mut w, 10, 12);
+        assert_eq!(w.tiles[shimmer].liquid_kind(), LiquidKind::Honey, "shimmer -> honey");
+        assert_eq!(w.tiles[shimmer].liquid, 200, "honey(true) keeps the amount");
+
+        let mixed = w.index(11, 12);
+        w.tiles[mixed].liquid = 180;
+        w.tiles[mixed].flags |=
+            crate::tile::FLAG_LIQUID_SHIMMER | FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY;
+        set_honey(&mut w, 11, 12);
+        assert_eq!(
+            w.tiles[mixed].liquid_kind(),
+            LiquidKind::Honey,
+            "shimmer+lava -> honey"
+        );
+        assert_eq!(w.tiles[mixed].liquid, 180, "honey(true) keeps the amount");
+    }
+
+    /// Cluster c3321: `Tile.liquidType(0)` (`Tile.cs:216-222`) does
+    /// `bTileHeader &= 159` (clears the 0x60 liquid-kind mask), so the
+    /// ocean-side honey-block drain (`WorldGen.cs:25411`) and the above-cloud
+    /// honey-block drain (`:25727`) turn any liquid kind into water. The
+    /// faithful port clear is `Tile::clear_liquid_kind` (LAVA|HONEY|SHIMMER),
+    /// not the honey-bit-only clear.
+    #[test]
+    fn liquid_type_zero_drain_clears_every_kind_in_both_arms() {
+        let mut w = air(120, 120, 40.0, 60.0);
+        let i = w.index(50, 70);
+        put(&mut w, 50, 70, TILE_HONEY_BLOCK);
+        w.tiles[i].liquid = 90;
+        w.tiles[i].flags |=
+            crate::tile::FLAG_LIQUID_SHIMMER | FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY;
+        ocean_side_arm(&mut w, 50, 70);
+        assert!(!w.tiles[i].active(), "the ocean-side honey block deactivates");
+        assert_eq!(w.tiles[i].liquid, 255);
+        assert_eq!(
+            w.tiles[i].liquid_kind(),
+            LiquidKind::Water,
+            "ocean-side drain: liquidType(0) clears all kinds"
+        );
+
+        let mut w = air(120, 120, 40.0, 60.0);
+        let i = w.index(60, 40);
+        put(&mut w, 60, 40, TILE_HONEY_BLOCK);
+        w.tiles[i].liquid = 77;
+        w.tiles[i].flags |=
+            crate::tile::FLAG_LIQUID_SHIMMER | FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY;
+        let mut rng = Rng(11);
+        let g = gv(90);
+        let flags = SeedFlags::from(SeedFlags::NOT_THE_BEES);
+        finish_cell(&mut w, &mut rng, 60, 40, 80, 90, flags, &g, false, None);
+        assert!(!w.tiles[i].active(), "the above-cloud honey block deactivates");
+        assert_eq!(w.tiles[i].liquid, 255);
+        assert_eq!(
+            w.tiles[i].liquid_kind(),
+            LiquidKind::Water,
+            "above-cloud drain: liquidType(0) clears all kinds"
+        );
+    }
+
+    /// Cluster c3319: `SkipOnDualDungeons` (`WorldGen.cs:25363-25379`) asks
+    /// `IsConsideredDungeonTile/CrackedDungeonTile` and
+    /// `IsConsideredDungeonWall/WallEdge/WallGlass` with `allDungeons: true`,
+    /// i.e. the per-dungeon membership sets built at
+    /// `DungeonCrawler.cs:133-183` from both style quads + their SubStyles.
+    /// The skip must cover the window/edge/glass walls and the
+    /// grass/cracked/extra/SubStyle dungeon tiles, not just the brick rows.
+    #[test]
+    fn skip_on_dual_dungeons_reads_the_all_dungeons_sets() {
+        let mut rng = Rng(7);
+        let setup = super::super::dungeon_genvars::setup_dual_dungeons(
+            &mut rng,
+            SeedFlags::default(),
+            MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS),
+            false,
+            900,
+            400,
+            100.0,
+            120.0,
+            700,
+            200,
+        );
+        let mut g = gv(300);
+        g.dual_dungeons = Some(setup);
+        let sets = dual_dungeon_tile_sets(&g);
+        assert!(sets.is_some(), "the dual setup yields the all-dungeons sets");
+        let sets = sets.as_ref();
+        // Dungeon 0 (right) outer x 495..855; dungeon 1 (left) outer x
+        // 45..404; both y 110..190 (surface 100 / underworld 200).
+        let d0 = (600, 140);
+        let d1 = (200, 140);
+        let gap = (480, 140);
+        let skip = |w: &World, x: i32, y: i32| skip_on_dual_dungeons(w, &g, x, y, true, sets);
+
+        // Dungeon 0 tiles: quad0 bricks + Cavern/Jungle SubStyles. `60` is
+        // the Jungle `BrickGrassTileType`; `667`/`156`/`191` the Cavern
+        // SubStyles Shimmer/Spider/LivingWood; `225`/`383` the Jungle
+        // SubStyles Beehive/LivingMahogany.
+        for tile in [38u16, 60, 667, 156, 191, 225, 383] {
+            let mut w = air(900, 400, 100.0, 120.0);
+            put(&mut w, d0.0, d0.1, tile);
+            assert!(skip(&w, d0.0, d0.1), "d0 tile {tile}");
+        }
+        // Dungeon 1 tiles: Snow/Desert/Hallow/Temple + extra tiles and the
+        // Hallow SubStyle Crystal (`385`). `147`/`397` are the Snow/Desert
+        // `ExtraTileTypes`, `53` the Desert cracked brick, `385` Crystal.
+        for tile in [161u16, 147, 397, 53, 385, 117, 226] {
+            let mut w = air(900, 400, 100.0, 120.0);
+            put(&mut w, d1.0, d1.1, tile);
+            assert!(skip(&w, d1.0, d1.1), "d1 tile {tile}");
+        }
+        // Dungeon 0 walls: brick, Cavern window edge `5`, base glass `21`,
+        // Corruption extra wall `188`, Shimmer/Spider/LivingWood/LivingMahogany
+        // walls `322`/`244`, window edges `196`, edge `36`.
+        for wall_id in [349u16, 5, 21, 188, 322, 244, 196, 36] {
+            let mut w = air(900, 400, 100.0, 120.0);
+            wall(&mut w, d0.0, d0.1, wall_id);
+            assert!(skip(&w, d0.0, d0.1), "d0 wall {wall_id}");
+        }
+        // Dungeon 1 walls: Snow extra wall `40`, Snow edge `31`, Snow closed
+        // glass `149`, Desert extra wall `216`, Desert edge `34`, Crystal
+        // brick wall `186` (Hallow SubStyle), Temple closed glass `42`.
+        for wall_id in [71u16, 40, 31, 149, 216, 34, 186, 42] {
+            let mut w = air(900, 400, 100.0, 120.0);
+            wall(&mut w, d1.0, d1.1, wall_id);
+            assert!(skip(&w, d1.0, d1.1), "d1 wall {wall_id}");
+        }
+
+        // Inactive dungeon tiles and plain cells are not skipped; nor is a
+        // dungeon brick outside both outer rects; the dual flag and the
+        // prebuilt sets are both required.
+        let mut w = air(900, 400, 100.0, 120.0);
+        set_kind(&mut w, d0.0, d0.1, 667);
+        assert!(!skip(&w, d0.0, d0.1), "inactive tile is not skipped");
+        let mut w = air(900, 400, 100.0, 120.0);
+        put(&mut w, d0.0, d0.1, TILE_DIRT);
+        wall(&mut w, d0.0, d0.1, 1);
+        assert!(!skip(&w, d0.0, d0.1), "plain dirt/stone wall is not skipped");
+        let mut w = air(900, 400, 100.0, 120.0);
+        put(&mut w, gap.0, gap.1, 38);
+        assert!(!skip(&w, gap.0, gap.1), "outside the potential outer rects");
+        let mut w = air(900, 400, 100.0, 120.0);
+        put(&mut w, d0.0, d0.1, 667);
+        assert!(!skip_on_dual_dungeons(&w, &g, d0.0, d0.1, false, sets), "classic world");
+        assert!(!skip_on_dual_dungeons(&w, &g, d0.0, d0.1, true, None), "missing sets");
     }
 }
