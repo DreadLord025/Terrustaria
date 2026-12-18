@@ -2,7 +2,8 @@
 //! `Player.ItemCheck`'s spawn-recall arms and the `Player.Spawn`
 //! (`PlayerSpawnContext.RecallFromItem`) spawn-point machinery they ride.
 //!
-//! ## What this ports (the C# arms, in `ItemCheck_OwnerOnlyCode` order)
+//! ## What this ports (the C# arms, in `Player.ItemCheck` order —
+//! `:43386` / `:43517` / `:43551`, NOT `ItemCheck_OwnerOnlyCode` `:43864`)
 //!
 //! * **The mirror family** — Magic Mirror 50, Cell Phone 3124, Ice Mirror
 //!   3199, Shellphone 5358 (`Player.cs:43386-43409`, the shared
@@ -25,7 +26,7 @@
 //!   (`:43539-43540`), 70 Cyan dust at the NEW position (`:43541-43544`), then
 //!   `item.stack--` (`:43545-43548`). The save/restore means the recall grants
 //!   NO net i-frames — the mirror/recall difference the witnesses pin.
-//! * **Potion of Return 4870** (`Player.cs:43551-43584`). The recall twin: same
+//! * **Potion of Return 4870** (`Player.cs:43551-43582`). The recall twin: same
 //!   Item3 + 10 dust start, same `itemTime == 20` teleport with 70+70 Cyan
 //!   dust and `stack--`, but the spawn leg is
 //!   `DoPotionOfReturnTeleportationAndSetTheComebackPoint` (`:37845-37857`),
@@ -466,7 +467,14 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
 fn spawn_set_position_at_world_spawn(app: &mut App) -> (f32, f32) {
     let (sx, sy) = (app.world.spawn_x, app.world.spawn_y);
     let (floor_x, floor_y, moved) = spawn_get_position_at_spawn(&app.world, sx, sy);
-    let pos = spawn_set_position(floor_x, floor_y, WIDTH, HEIGHT);
+    // `Spawn_SetPosition` (`:38339-38343`) reads the LIVE `width`/`height`
+    // (`Entity.cs:126`/`:162`; `ResizeHitbox` `:29450-29465` grows the box on
+    // a mount/stool), not the base `WIDTH`/`HEIGHT` constants.
+    let (width, height) = app
+        .player
+        .as_ref()
+        .map_or((WIDTH, HEIGHT), |p| (p.width, p.height));
+    let pos = spawn_set_position(floor_x, floor_y, width, height);
     if let Some(p) = app.player.as_mut() {
         p.x = pos.0;
         p.y = pos.1;
@@ -506,8 +514,12 @@ pub(crate) fn spawn_set_position_at_team_spawn(app: &mut App) -> Option<(f32, f3
     let (sx, sy) = app.world.extra_spawn_points[team as usize];
     let (sx, sy) = (sx as i32, sy as i32);
     let (floor_x, floor_y, moved) = spawn_get_position_at_spawn(&app.world, sx, sy);
-    let height = app.player.as_ref()?.height;
-    let pos = spawn_set_position(floor_x, floor_y, WIDTH, height);
+    // `Spawn_SetPosition` (`:38339-38343`): the live `width`/`height`.
+    let (width, height) = {
+        let p = app.player.as_ref()?;
+        (p.width, p.height)
+    };
+    let pos = spawn_set_position(floor_x, floor_y, width, height);
     if let Some(p) = app.player.as_mut() {
         p.x = pos.0;
         p.y = pos.1;
@@ -531,19 +543,24 @@ pub(crate) fn spawn_recall(app: &mut App) {
     let Some(mut p) = app.player.take() else {
         return;
     };
-    // `:37904` StopVanityActions — SitUp + StopSleeping (the respawn precedent).
-    p.sit_up();
-    p.stop_sleeping();
-    // `:37918-37923` FindSpawn + CheckSpawn: the bed spawn re-validates; a
-    // broken bed / invalid room reverts to the world spawn (SpawnX = -1). The
-    // failure text rides the chat like the C#'s Main.NewText (the revive path,
-    // world_sim/player.rs:365-378, runs the same check).
+    // `:37904` StopVanityActions — StopPettingAnimal + SitUp + StopSleeping.
+    p.stop_vanity_actions();
+    // `:37909-37912` whoAmI == Main.myPlayer: Main.cameraX = 0f; Main.cameraY
+    // = 0f (the draw-time camera offset the teleport transition reads).
+    app.camera_state.camera_x = 0.0;
+    app.camera_state.camera_y = 0.0;
+    // `:37918-37923` FindSpawn + CheckSpawn: the bed spawn re-validates for
+    // THIS spawn; a broken bed / invalid room is refused (the C# clears only
+    // the transient SpawnX = SpawnY = -1, `:37921-37922`, while the persistent
+    // spX/spY arrays stay and FindSpawn `:55315-55332` re-reads them on every
+    // Spawn). The port's persistent record is `World::bed_spawn`, so keep it
+    // and retry the check next time. The failure text rides the chat like the
+    // C#'s Main.NewText (the revive path, world_sim/player.rs, runs the same
+    // check).
     let mut bed: Option<(i32, i32)> = None;
     if let Some((bx, by)) = app.world.bed_spawn {
         if check_bed_spawn(&app.world, bx, by, &mut app.chat) {
             bed = Some((bx, by));
-        } else {
-            app.world.bed_spawn = None;
         }
     }
     // `:37937` lavaTime = lavaMax (lavaOpacity :37938 has no port field).
@@ -551,8 +568,10 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // `:37944-37959` the statLife <= 0 revive-life arm (never fires for a
     // living recaller; carried for the dead-but-not-flagged edge).
     if p.hp <= 0 {
-        let pool = p.max_hp;
-        p.hp = (pool / 2).max(100).min(pool.max(100));
+        // `:37946-37953`: pool = max(statLifeMax, statLifeMax2) =
+        // max(life_max_base, max_hp); statLife = max(100, pool / 2).
+        let pool = p.max_hp.max(p.life_max_base);
+        p.hp = (pool / 2).max(100);
         p.breath = crate::player::BREATH_MAX;
     }
     // `:37960-37963` immune = true, dead = false, deadTime = 0, immuneTime = 0.
@@ -567,7 +586,7 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // team-based-spawns arm (`:37975-37977`), else world spawn.
     match bed {
         Some((bx, by)) => {
-            let (px, py) = spawn_set_position(bx, by, WIDTH, p.height);
+            let (px, py) = spawn_set_position(bx, by, p.width, p.height);
             p.x = px;
             p.y = py;
         }
@@ -691,9 +710,9 @@ fn do_potion_of_return_teleport(app: &mut App) {
     // `:37849-37850` save immune / immuneTime.
     let was_immune = p.immune;
     let was_immune_time = p.immune_time;
-    // `:37851` StopVanityActions(multiplayerBroadcast: false).
-    p.sit_up();
-    p.stop_sleeping();
+    // `:37851` StopVanityActions(multiplayerBroadcast: false) — includes
+    // StopPettingAnimal (`:33778-33783`).
+    p.stop_vanity_actions();
     // `:37852` Spawn(RecallFromItem).
     spawn_recall(app);
     // `:37853` PotionOfReturnHomePosition = base.Bottom (post-spawn).
@@ -844,7 +863,7 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
 }
 
 /// The per-tick arm body (`Player.cs:43386-43409` / `:43517-43550` /
-/// `:43551-43584`), run while `itemAnimation > 0`. The mirror rolls its
+/// `:43551-43582`), run while `itemAnimation > 0`. The mirror rolls its
 /// `Next(2)` dust gate EVERY tick (even when the dust culls); the recall/return
 /// have no per-tick gate. `ItemTimeIsZero` → ApplyItemTime (+ the recall Item3
 /// + 10 dust); the teleport fires at `useTime / 2` (mirror) or the hardcoded
@@ -905,21 +924,48 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
     }
 }
 
+/// The cursor/UI gate the C# start gate's `controlUseItem` reads
+/// (`Player.cs:43143`): the out-of-screen/HUD-corner/debug box
+/// (`update_editing`'s `cursor_blocked`), the open map/minimap and the
+/// `mouseInterface` overlays all clear `controlUseItem`. Only the press START
+/// reads this; the per-tick arm (`itemAnimation > 0`) does not.
+fn start_blocked_by_cursor_or_ui(app: &App) -> bool {
+    let (sw, sh) = app.screen_size();
+    let m = app.mouse_pos;
+    let hud_top = sh - 96.0;
+    m.x < 0.0
+        || m.y < 0.0
+        || m.x > sw
+        || m.y > sh
+        || (m.y > hud_top && m.x < 300.0)
+        || (app.debug && m.x < 780.0 && m.y < 340.0)
+        || app.mouse_interface_now()
+        || app.map.as_ref().is_some_and(|map| map.open)
+        || app.minimap_hover.is_some()
+}
+
 /// The recall/mirror/return `ItemCheck` machine, called once per tick from
-/// `update_editing` (after the swing/item-time decay, before the cursor gates —
-/// the C# arms run in `ItemCheck_OwnerOnlyCode` regardless of the cursor, the
-/// boss-spawner precedent). `press_edge` is the caller's computed
-/// `prev_mine_released && !prev_mine_down` (the port overwrites `mine_prev_down`
-/// to the current frame at the top of `update_editing`, so the true edge must
-/// come in — the `throw_ready` convention, `editing.rs:606`). Returns true when
-/// it STARTED a use this tick (the caller consumes the tick like the
-/// boss-spawner arms).
+/// `update_editing` — the C# arms sit in `Player.ItemCheck`
+/// (`Player.cs:43386-43409` / `:43517-43550` / `:43551-43582`, inside
+/// `!JustDroppedAnItem && IsAllowedToHoldItems` at `:43257`, AFTER the
+/// unconditional `itemAnimation--`/`itemTime--` countdowns `:43224`/`:43246`),
+/// NOT in `ItemCheck_OwnerOnlyCode` (`:43864`). They run regardless of the
+/// cursor over the HUD/map/minimap: the caller must invoke this right after
+/// the swing/item-time decay and BEFORE its cursor/map/minimap early returns,
+/// because the per-tick arm's C# gate is `itemAnimation > 0` only. `press_edge`
+/// is the caller's computed `prev_mine_released && !prev_mine_down` (the port
+/// overwrites `mine_prev_down` to the current frame at the top of
+/// `update_editing`, so the true edge must come in — the `throw_ready`
+/// convention, `editing.rs:606`). Returns true when it STARTED a use this tick
+/// (the caller consumes the tick like the boss-spawner arms).
 ///
 /// The start gate is the C#'s `controlUseItem && releaseUseItem &&
 /// itemAnimation == 0 && useStyle != 0` press edge (`Player.cs:43143`); these
-/// kinds are `autoReuse: false`. The per-tick arm runs whenever the swing is
-/// live, even with the button released (the C# gate is `itemAnimation > 0`
-/// only). `CCed` zeroes the animation (`:43003-43008`).
+/// kinds are `autoReuse: false`. `controlUseItem` is cleared over the HUD,
+/// the open map and the minimap hover, so only the press START is
+/// cursor/UI-gated ([`start_blocked_by_cursor_or_ui`]); the per-tick arm runs
+/// whenever the swing is live, even with the button released (the C# gate is
+/// `itemAnimation > 0` only). `CCed` zeroes the animation (`:43003-43008`).
 pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     let held = app.inventory[app.selected];
     if held.count == 0 || !is_recall_cluster(held.kind) {
@@ -937,8 +983,14 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         run_recall_arm(app, held);
         return false;
     }
-    // The press edge: button down now, was up last tick.
-    if app.mine_down && !app.inventory_open && press_edge {
+    // The press edge: button down now, was up last tick. Only the START is
+    // cursor/UI-gated (`controlUseItem` cleared over HUD/map/minimap); the
+    // per-tick arm above already ran for a live swing.
+    if app.mine_down
+        && !app.inventory_open
+        && press_edge
+        && !start_blocked_by_cursor_or_ui(app)
+    {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52381`/`:52404`): the swing
         // lasts useAnimation; the use-start sound (mirror Item6; the recall's
         // SkipsInitialUseSound gate keeps 2350/4870 silent here). The C# then
@@ -1122,8 +1174,21 @@ mod tests {
                 Vec2::new(3.0, 4.0),
                 Vec2::new(5.0, 6.0),
             ];
+            // `:37904` StopVanityActions — StopPettingAnimal + SitUp +
+            // StopSleeping.
+            p.petting.is_petting = true;
+            p.sitting = true;
+            p.sleeping = true;
         }
+        // `:37909-37912` Main.cameraX/Y = 0f before FindSpawn.
+        app.camera_state.camera_x = 3.0;
+        app.camera_state.camera_y = -2.0;
         spawn_recall(&mut app);
+        assert_eq!(
+            (app.camera_state.camera_x, app.camera_state.camera_y),
+            (0.0, 0.0),
+            "Main.cameraX/cameraY zeroed (:37909-37912)"
+        );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.x, 100.0 * TILE_PX + 8.0 - WIDTH * 0.5, "world spawn X");
         assert_eq!(p.y, 120.0 * TILE_PX - HEIGHT, "world spawn feet");
@@ -1135,6 +1200,9 @@ mod tests {
         assert_eq!(p.fall_start2, (p.y / TILE_PX) as i32, "ResetFallDamage");
         assert_eq!(p.prev_y, p.y - 1.0, "oldPosition = position + (0,-1)");
         assert!(!p.wet, "wet cleared");
+        assert!(!p.petting.is_petting, "StopPettingAnimal (:37904)");
+        assert!(!p.sitting, "SitUp (:37904)");
+        assert!(!p.sleeping, "StopSleeping (:37904)");
         // `:37990-37994` — ResetAdvancedShadows + 3x UpdateSocialShadow
         // (`Player.cs:16685-16713`): the 3 shifts land the new position in
         // `shadow_pos[0]`, shift old [0] → [1], old [1] → [2], and reset the
@@ -1170,9 +1238,112 @@ mod tests {
             "the bed validates through CheckSpawn's room check"
         );
         spawn_recall(&mut app);
+        assert_eq!(
+            app.world.bed_spawn,
+            Some((67, 108)),
+            "the valid bed record is kept"
+        );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.x, 67.0 * TILE_PX + 8.0 - WIDTH * 0.5, "bed spawn X");
         assert_eq!(p.y, 108.0 * TILE_PX - HEIGHT, "bed spawn feet");
+    }
+
+    #[test]
+    fn a_failed_bed_check_keeps_the_saved_bed_for_the_next_spawn() {
+        // `Player.cs:37918-37923`: FindSpawn reads the persistent spX/spY into
+        // the transient SpawnX/SpawnY and a failed CheckSpawn clears only the
+        // transient pair (SpawnX = SpawnY = -1); the persistent arrays stay,
+        // and FindSpawn (`:55315-55332`) re-reads them on every Spawn. The
+        // port's persistent record is `World::bed_spawn`.
+        let mut app = rig(RECALL_POTION, 5);
+        app.world.bed_spawn = Some((67, 108)); // no bed tile yet → CheckSpawn fails
+        assert!(
+            bed_spawn_valid(&app.world, 67, 108).is_err(),
+            "the bed cell has no bed tile"
+        );
+        spawn_recall(&mut app);
+        assert_eq!(
+            app.world.bed_spawn,
+            Some((67, 108)),
+            "one failed CheckSpawn does not delete the saved bed"
+        );
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            p.x,
+            100.0 * TILE_PX + 8.0 - WIDTH * 0.5,
+            "a refused bed falls back to the world spawn for this Spawn"
+        );
+        // Build the valid room + bed at the same cell: the NEXT Spawn retries
+        // the check and lands on the retained bed.
+        crate::test_world_helpers::build_furnished_room(&mut app.world, 60, 100, 12, 9);
+        let i = app.world.index(67, 107);
+        app.world.tiles[i] = Tile { kind: 79, frame_x: 0, frame_y: 0, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(
+            bed_spawn_valid(&app.world, 67, 108).is_ok(),
+            "the bed now validates"
+        );
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.x, 67.0 * TILE_PX + 8.0 - WIDTH * 0.5, "retained bed retried");
+        assert_eq!(p.y, 108.0 * TILE_PX - HEIGHT, "bed spawn feet");
+    }
+
+    #[test]
+    fn the_recall_world_spawn_uses_the_live_player_size() {
+        // `Player.Spawn_SetPosition` (`Player.cs:38339-38343`) reads the live
+        // `width`/`height` (`Entity.cs:126`/`:162`; `ResizeHitbox`
+        // `:29450-29465` grows the box on a mount/stool), not the base
+        // `WIDTH`/`HEIGHT` constants.
+        let mut app = rig(RECALL_POTION, 5);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.width = 24.0;
+            p.height = 62.0; // 42 + heightBoost 20
+        }
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.x, 100.0 * TILE_PX + 8.0 - 24.0 * 0.5, "live width");
+        assert_eq!(p.y, 120.0 * TILE_PX - 62.0, "live height");
+        // The team arm and the bed arm ride the same live width/height
+        // (`Spawn_SetPosition`).
+        app.world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        app.world.extra_spawn_points = vec![(100, 120)];
+        app.player.as_mut().unwrap().team = 0;
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.x, 100.0 * TILE_PX + 8.0 - 24.0 * 0.5, "team arm live width");
+        assert_eq!(p.y, 120.0 * TILE_PX - 62.0, "team arm live height");
+        crate::test_world_helpers::build_furnished_room(&mut app.world, 60, 100, 12, 9);
+        let i = app.world.index(67, 107);
+        app.world.tiles[i] = Tile { kind: 79, frame_x: 0, frame_y: 0, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.world.bed_spawn = Some((67, 108));
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.x, 67.0 * TILE_PX + 8.0 - 24.0 * 0.5, "bed arm live width");
+        assert_eq!(p.y, 108.0 * TILE_PX - 62.0, "bed arm live height");
+    }
+
+    #[test]
+    fn the_recall_revive_pool_uses_the_larger_life_cap() {
+        // `Player.cs:37946-37953`: pool = max(statLifeMax, statLifeMax2) =
+        // max(life_max_base, max_hp); statLife = 100; if (pool / 2 > 100)
+        // statLife = pool / 2.
+        let mut app = rig(RECALL_POTION, 5);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.life_max_base = 300;
+            p.max_hp = 80;
+            p.hp = 0;
+            p.breath = 0;
+        }
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.hp, 150, "max(300, 80) / 2 = 150, not the 100 floor");
+        assert_eq!(p.breath, crate::player::BREATH_MAX, "breath refilled");
     }
 
     /// W4-c46 — `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`)
@@ -1265,6 +1436,37 @@ mod tests {
         assert_eq!(p.immune_time, 60, "keeps the immunity");
     }
 
+    #[test]
+    fn the_recall_start_is_cursor_gated_but_the_live_swing_arm_is_not() {
+        // `Player.cs:43143` (`controlUseItem` is cleared over the HUD / open
+        // map / minimap hover) gates only the use START; the per-tick arm runs
+        // while `itemAnimation > 0` (`:43224`/`:43246` decay unconditionally,
+        // `:43386`/`:43517`/`:43551` check `itemAnimation > 0` only).
+        let mut app = rig(50, 1);
+        app.mouse_pos = Vec2::new(-10.0, -10.0); // off-screen → cursor blocked
+        press(&mut app);
+        assert!(
+            !recall_item_check(&mut app, true),
+            "a cursor-blocked press does not start the swing"
+        );
+        assert_eq!(ticks_of(app.swing), 0, "no swing armed");
+        // Start in the play field, then block the cursor mid-swing: the live
+        // swing still reaches its half-useTime teleport.
+        app.mouse_pos = Vec2::new(640.0, 360.0);
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true), "unblocked press arms");
+        app.mouse_pos = Vec2::new(-10.0, -10.0);
+        for _ in 0..45 {
+            tick(&mut app);
+        }
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            p.x,
+            100.0 * TILE_PX + 8.0 - WIDTH * 0.5,
+            "the live swing arm teleported despite the blocked cursor"
+        );
+    }
+
     // ---- the recall arm ----------------------------------------------------
 
     #[test]
@@ -1314,7 +1516,7 @@ mod tests {
 
     #[test]
     fn the_potion_of_return_records_the_comeback_point_and_consumes() {
-        // `Player.cs:43551-43584` + `:37845-37857`: the 4870 arm teleports at
+        // `Player.cs:43551-43582` + `:37845-37857`: the 4870 arm teleports at
         // itemTime 20, records the use position + the post-spawn home position,
         // restores immune, and consumes one.
         let mut app = rig(POTION_OF_RETURN, 2);
