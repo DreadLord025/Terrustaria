@@ -5897,6 +5897,67 @@ fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) 
     num
 }
 
+/// `Collision.SolidCollision(Position, Width, Height, acceptTopSurfaces)`
+/// (`Collision.cs:2748-2792`): the `acceptTop`-aware twin of
+/// `Player::solid_collision` — with `accept_top` the tile's top surface counts
+/// as solid when it is a proper platform top (`WorldGen.PlatformProperTopFrame`,
+/// `WorldGen.cs:70153-70165`) or a solid-top tile at `frameY == 0`; without
+/// it the flags keep the plain solid-not-top test.
+fn deerclops_solid_collision(
+    world: &World,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    accept_top: bool,
+) -> bool {
+    let x0 = ((x / 16.0) as i32 - 1).clamp(0, world.width - 1);
+    let x1 = (((x + w) / 16.0) as i32 + 2).clamp(0, world.width - 1);
+    let bottom = (world.height - 40).max(0);
+    let y0 = ((y / 16.0) as i32 - 1).clamp(0, bottom);
+    let y1 = (((y + h) / 16.0) as i32 + 2).clamp(0, bottom);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else {
+                continue;
+            };
+            if !t.active() || t.inactive() {
+                continue;
+            }
+            let mut flag = tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind);
+            if accept_top {
+                flag = if tr_core::tiledata::SET_PLATFORMS.has(t.kind) {
+                    flag || deerclops_platform_proper_top_frame(t.frame_x)
+                } else {
+                    flag || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
+                };
+            }
+            if !flag {
+                continue;
+            }
+            let tx = i as f32 * 16.0;
+            let mut ty = j as f32 * 16.0;
+            let mut th = 16.0f32;
+            if t.half_brick() {
+                ty += 8.0;
+                th -= 8.0;
+            }
+            if x + w > tx && x < tx + 16.0 && y + h > ty && y < ty + th {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70153-70165`):
+/// `frameX / 18` in 0..7, 12..16 or 25..26.
+fn deerclops_platform_proper_top_frame(frame_x: i16) -> bool {
+    let num = frame_x as i32 / 18;
+    (0..=7).contains(&num) || (12..=16).contains(&num) || (25..=26).contains(&num)
+}
+
 /// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the tile is
 /// active, solid and not the framed-off "inactive" state.
 fn active_and_walkable(world: &World, x: i32, y: i32) -> bool {
@@ -16570,7 +16631,14 @@ impl Npc {
             | NpcKind::DD2GoblinBomberT2
             | NpcKind::DD2GoblinBomberT3 => self.update_dd2_bomber(world, player, rng),
             NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 => {
-                self.update_dd2_skeleton(world, player)
+                // The materialise dust/gore land on the live pools; the
+                // scratch gore covers the dust-only seam.
+                let mut scratch = tr_core::gore::GorePool::new();
+                let g = match gore {
+                    Some(g) => g,
+                    None => &mut scratch,
+                };
+                self.update_dd2_skeleton(world, player, rng, dust, dust_ctx, g)
             }
             // The Dark Mage: aiStyle 109's cast machine.
             NpcKind::DD2DarkMage => self.update_dark_mage(world, player, rng),
@@ -27147,12 +27215,25 @@ impl Npc {
     /// style31 convention). The Skeletron head/hand call sites pass
     /// their C# style (11/12).
     fn target_closest_solo(&mut self, world: &World, player: &Player, ai_style: i32) {
+        self.target_closest_solo_face(world, player, ai_style, true);
+    }
+
+    /// The same `TargetClosest(faceTarget: false)` variant (`NPC.cs:77652`):
+    /// the selection + `SetTargetTrackingValues` run with the facing write
+    /// suppressed (the Deerclops state-6 retreat/despawn scan, `:44566`).
+    fn target_closest_solo_face(
+        &mut self,
+        world: &World,
+        player: &Player,
+        ai_style: i32,
+        face_target: bool,
+    ) {
         // I1-10 — the full session candidate carries the live `Player.aggro`
         // (stealth -750/-1200) and `npcTypeNoAggro[kind]` (`NPC.cs:77688-
         // 77692`); the old hand-built candidate zeroed both, so Skeletron
         // ignored stealth.
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
-        crate::npc_target::target_closest(self, world, &[cand], true, ai_style, 0);
+        crate::npc_target::target_closest(self, world, &[cand], face_target, ai_style, 0);
     }
 
     /// `AI()`'s aiStyle-11 block (`NPC.cs:21919-22299`) — the Skeletron
@@ -32292,24 +32373,12 @@ impl Npc {
         let _ = rng;
     }
 
-    /// `AI_107`'s 569 arm (`NPC.cs:63348-63432`) — the tier-3 wither
-    /// beast's aura/heal walker: the charge and the 60-tick `lifeMax / 20`
-    /// self-heal. The walk itself rides `update_wither_beast`.
-    fn update_wither_beast_t3(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        // `:63351-63360`: the 110-tick charge, the 600-px engage and the
-        // 1.4/0.16/0.7 walk tuning ride the shared walker arm; the aura
-        // arm is the T2's.
+    /// `AI_107`'s 569 arm (`NPC.cs:64150-64238`'s 568/569 case) — the tier-3
+    /// wither beast rides the same machine as the T2 `update_wither_beast`
+    /// (the C# cases 568 and 569 share the one block, so the port has no
+    /// second drain/heal copy).
+    fn update_wither_beast_t3(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         self.update_wither_beast(world, player, rng);
-        // `:63409-63412`'s `ai[1]` drain: 60 ticks then `lifeMax / 20`.
-        if self.ai[1] > 0.0 {
-            self.ai[1] -= 1.0;
-        } else {
-            self.ai[1] = 60.0;
-            let heal = self.max_hp / 20;
-            if heal > 0 && self.hp < self.max_hp {
-                self.hp = (self.hp + heal).min(self.max_hp);
-            }
-        }
     }
 
     /// `AI_107`'s 570/571 arm (`NPC.cs:63145-63195`) — the drakins: the
@@ -32374,8 +32443,11 @@ impl Npc {
         );
     }
 
-    /// `AI_107`'s 572/573 arm (`NPC.cs:63196-63347`) — the kobold walkers:
-    /// the ignite-and-explode kamikaze with the 192-box blast.
+    /// `AI_107`'s 572/573 arm (`NPC.cs:63983-64149`) — the kobold walkers:
+    /// the 40-tick fuse (`flag5`, `:64659-64689` with the `ai[1] == 0` arm's
+    /// 700-px engage), the lit sprint (`ai[1] == 1 && ai[0] == 0`: 64-px
+    /// re-arm at speed 4 / accel 0.3), the transition (`ai[0] > 0 &&
+    /// ai[1] == 1` -> explode) and the 192-box blast.
     fn update_dd2_kobold_walker(
         &mut self,
         world: &World,
@@ -32384,11 +32456,12 @@ impl Npc {
         rng: &mut UnifiedRandom,
         gore: &mut tr_core::gore::GorePool,
     ) {
+        let (w, h) = self.size();
+        let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        let (pcx, pcy) = player.center();
         if self.ai[1] == 2.0 {
-            // `:63204-63262`'s explode: the 192-box, the 80-damage blast and
+            // `:63995-64052`'s explode: the 192-box, the 80-damage blast and
             // the death at the third tick.
-            let (w, h) = self.size();
-            let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
             // `:63208-63210` — the 192x192 implosion box.
             self.size_override = Some((192.0, 192.0));
             self.x = cx - 96.0;
@@ -32397,7 +32470,7 @@ impl Npc {
             self.vy = 0.0;
             self.damage_override = Some(80);
             self.alpha = 255;
-            // `:63245-63252` — the 5-gore quintet, AFTER the C# dust loops
+            // `:64036-64043` — the 5-gore quintet, AFTER the C# dust loops
             // (the dust lane's) and BEFORE the `ai[0]` increment (E8).
             crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
             if self.ai[0] == 0.0 {
@@ -32409,12 +32482,79 @@ impl Npc {
             }
             return;
         }
-        // `:63276`'s latch: the lit state (`ai[0] == 1`) converts `ai[1]`
-        // to 2 — the explode. `:63283-63309`'s ignite runs the sprint.
-        if self.ai[0] == 1.0 {
+        // `:64054-64073` — the lit sound window (localAI[0] ensure,
+        // localAI[2]++ / 30-tick loop pair): the audio lanes' cues, no rng.
+        // `:64074-64080` — a lit kobold under a live fuse enters the explode
+        // arm: ai[0] = 0, ai[1] = 2, netUpdate, return.
+        if self.ai[0] > 0.0 && self.ai[1] == 1.0 {
+            self.ai[0] = 0.0;
             self.ai[1] = 2.0;
+            self.net_update = true;
+            return;
         }
-        self.update_dd2_goblin(world, player, dt);
+        // `:64082-64085` — the fuse's last tick lights the kobold.
+        if self.ai[0] == 1.0 {
+            self.ai[1] = 1.0;
+        }
+        // `:64111-64144` — the flag5 arming parameters: the lit sprint
+        // (ai[1] > 0 && ai[0] == 0: num4 = 64, num23 = 4, num24 = 0.3) or
+        // the plain 700-px chase (num23 = 0.88).
+        let lit = self.ai[1] > 0.0 && self.ai[0] == 0.0;
+        let (speed, num4) = if lit { (4.0, 64.0) } else { (0.88, 700.0) };
+        let dist = (pcx - cx).hypot(pcy - cy);
+        let los = crate::projectile::can_hit(
+            world,
+            self.x,
+            self.y,
+            w,
+            h,
+            player.x,
+            player.y,
+            crate::player::WIDTH,
+            crate::player::HEIGHT,
+        ) || crate::projectile::can_hit_line(
+            world,
+            self.x,
+            self.y,
+            w,
+            h,
+            player.x,
+            player.y,
+            crate::player::WIDTH,
+            crate::player::HEIGHT,
+        );
+        // `:64659-64689` — the shared flag5 arm/decrement: ai[0] == 0,
+        // grounded, CanHit/CanHitLine and dist < num4 -> ai[0] = 40.
+        if self.ai[0] < 0.0 {
+            self.ai[0] += 1.0;
+        }
+        if self.ai[0] == 0.0 && self.vy == 0.0 && los && dist < num4 {
+            self.ai[0] = 40.0;
+            self.net_update = true;
+        }
+        if self.ai[0] > 0.0 {
+            self.vx *= 0.9; // num7 default
+            self.ai[0] -= 1.0;
+            if self.ai[0] == 0.0 {
+                self.net_update = true;
+            }
+        }
+        // The walker harness (the vanilla's num23: 0.88 plain, 4.0 sprint).
+        crate::npc_ai::walker_step(
+            self,
+            world,
+            pcx,
+            pcy,
+            crate::npc_ai::WalkerParams {
+                speed,
+                jump: -6.0,
+                aggro_x: 80.0 * TILE_PX,
+                aggro_y: 40.0 * TILE_PX,
+            },
+            GRAVITY,
+            MAX_FALL,
+        );
+        let _ = dt;
     }
 
     /// `AI_107`'s 576/577 arm (`NPC.cs:63029-63122`) — the ogres: the
@@ -32636,10 +32776,105 @@ impl Npc {
         let _ = rng;
     }
 
-    fn update_wither_beast(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// `AI_107`'s 568/569 arm (`NPC.cs:64150-64238`) — the wither beasts: the
+    /// shared `flag5` 110-tick aura charge (`:64659-64689`, the 600-px
+    /// engage), the `ai[0] == 1` aura tick (the 400-px wither buff 195 for 3
+    /// ticks and the 60-tick `lifeMax / 20` self-heal).
+    fn update_wither_beast(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
+        // `:64153-64158` — num5 = 110, num4 = 600, flag5.
+        // `:64164-64169` — ai[0] == 0 clears the aura-sound latch (localAI[1]).
+        if self.ai[0] == 0.0 {
+            self.local_ai[1] = tr_core::slot::SlotId::INVALID.to_float();
+        }
+        // `:64170-64238` — the aura arm runs while ai[0] == 1.
+        if self.ai[0] == 1.0 {
+            self.ai[0] += 1.0;
+            // `:64176-64183` — the type-271 crystal dust gate (the dust body
+            // is the visual lane; the gate draw still rides the stream).
+            let _ = rng.next_max(10);
+            // `:64184-64194` — ActiveSound aura pulse ensure/follow.
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::WitherAuraEnsureFollow,
+                x: cx,
+                y: cy,
+            });
+            // `:64195-64206` — localAI[0]++ (caster_counter) and the 400-px
+            // ring gate: `> 60 && Next(10) == 0`, then the angle/radius pair.
+            self.caster_counter += 1;
+            if self.caster_counter > 60 && rng.next_max(10) == 0 {
+                let ang = rng.next_float() * std::f32::consts::TAU;
+                let radius = 400.0 * (0.3 + 0.7 * rng.next_float());
+                let (rx, ry) = (cx + ang.cos() * radius, cy + ang.sin() * radius);
+                // The WorldGen.SolidTile check + type-27 dust are the
+                // documented dust skip; the two floats above preserve the
+                // explicit C# roll order.
+                let _ = (rx, ry);
+            }
+            // `:64207-64214` — the 400-px wither debuff (buff 195, 3 ticks).
+            if !player.dead
+                && !player.creative_god_mode
+                && (pcx - cx).hypot(pcy - cy) < 400.0
+            {
+                player.buffs.add_buff(195, 3);
+            }
+            // `:64215-64237` — the 60-tick lifeMax / 20 heal: decrement
+            // first, then the `<= 0` refill and the heal on the SAME tick.
+            if self.ai[1] > 0.0 {
+                self.ai[1] -= 1.0;
+            }
+            if self.ai[1] <= 0.0 {
+                self.ai[1] = 60.0;
+                let heal = (self.max_hp / 20).min(self.max_hp - self.hp);
+                if heal > 0 {
+                    self.hp = (self.hp + heal).min(self.max_hp);
+                }
+            }
+        }
+        // `:64659-64689` — the shared flag5 arm/decrement: ai[0] == 0,
+        // grounded, a clear CanHit/CanHitLine and dist < 600 arm the 110-tick
+        // charge; the > 0 arm damps vx by 0.9 (`num7`) and decrements (the
+        // same-tick decrement lands the 110 arm at 109).
+        if self.ai[0] < 0.0 {
+            self.ai[0] += 1.0;
+        }
+        if self.ai[0] == 0.0
+            && self.vy == 0.0
+            && (pcx - cx).hypot(pcy - cy) < 600.0
+            && (crate::projectile::can_hit(
+                world,
+                self.x,
+                self.y,
+                w,
+                h,
+                player.x,
+                player.y,
+                crate::player::WIDTH,
+                crate::player::HEIGHT,
+            ) || crate::projectile::can_hit_line(
+                world,
+                self.x,
+                self.y,
+                w,
+                h,
+                player.x,
+                player.y,
+                crate::player::WIDTH,
+                crate::player::HEIGHT,
+            ))
+        {
+            self.ai[0] = 110.0;
+            self.net_update = true;
+        }
+        if self.ai[0] > 0.0 {
+            self.vx *= 0.9;
+            self.ai[0] -= 1.0;
+            if self.ai[0] == 0.0 {
+                self.net_update = true;
+            }
+        }
         crate::npc_ai::walker_step(
             self,
             world,
@@ -32654,80 +32889,278 @@ impl Npc {
             GRAVITY,
             MAX_FALL,
         );
-        if self.ai[0] == 0.0 {
-            self.ai[3] = 0.0;
-        } else {
-            // The aura pulse counter (`localAI[0]` → the port's `caster_counter`).
-            self.caster_counter += 1;
-            // The ring dust (the 400-px random radius) — the port's
-            // stream stands in for `Main.rand`.
-            // The port's ring-dust stand-in (the stream stands in for
-            // the C# dust `RandomVector2` draws).
-            if self.caster_counter > 60 && rng.next_float() < 0.1 {
-                let ang = rng.next_float() * std::f32::consts::TAU;
-                let radius = 400.0 * (0.3 + 0.7 * rng.next_float());
-                let (rx, ry) = (cx + ang.cos() * radius, cy + ang.sin() * radius);
-                // The dust's solid check folds (the port has no dust
-                // system) — the ring lands at the point.
-                let _ = (rx, ry);
-            }
-            // The 60-tick self-heal.
-            if self.ai[1] > 0.0 {
-                self.ai[1] -= 1.0;
-            } else {
-                self.ai[1] = 60.0;
-                let heal = (self.max_hp / 20).min(self.max_hp - self.hp);
-                if heal > 0 {
-                    self.hp = (self.hp + heal).min(self.max_hp);
-                }
-            }
-        }
     }
 
+    /// `AI_107`'s 561-563 arm (`NPC.cs:64240-64295` + the `flag12` block
+    /// `:64854-64983`) — the javelin throwers: the per-tier 0.88/0.94/1.0
+    /// walk, the grounded/CanHit/500-550-600-px arm gate (`ai[1] = 90`,
+    /// `ai[0]` octant, `vx *= 0.5`), the post-decrement fire at `ai[1] == 82`
+    /// with the tiered `RandomVector2(±num16)` spread and the
+    /// `vector5 * num18` launch offset.
     fn update_dd2_thrower(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        // The walker harness (the vanilla's `num23 = 8`, `num24 *= 3`).
-        crate::npc_ai::walker_step(
-            self,
-            world,
-            pcx,
-            pcy,
-            crate::npc_ai::WalkerParams {
-                speed: 8.0,
-                jump: -6.0,
-                aggro_x: 80.0 * TILE_PX,
-                aggro_y: 40.0 * TILE_PX,
-            },
-            GRAVITY,
-            MAX_FALL,
-        );
-        // The throw cycle: `ai[1]` to 82.
-        self.ai[1] += 1.0;
-        if self.ai[1] >= 82.0 {
-            self.ai[1] = 0.0;
-            let (proj, dmg, speed) = if self.kind == NpcKind::DD2JavelinT3 {
-                (685u16, 45, 13.0)
-            } else if self.kind == NpcKind::DD2JavelinT2 {
-                (662u16, 30, 12.2)
+        // `:64255-64293` — the per-tier row: walk speed, engage range, the
+        // spread weight, the projectile, damage and shot speed.
+        let (speed, num13, num16, proj, dmg, shot_speed) = match self.kind {
+            NpcKind::DD2JavelinT3 => (1.0, 600.0, 0.4, 685u16, 45, 13.0),
+            NpcKind::DD2JavelinT2 => (0.94, 550.0, 0.5, 662u16, 30, 12.2),
+            _ => (0.88, 500.0, 0.6, 662u16, 15, 11.5),
+        };
+        // The aim octant (`:64902-64913` / `:64945-64956`): the shot's
+        // resulting `ai[0]` state from a vector's dominant axis.
+        let octant = |dx: f32, dy: f32| -> f32 {
+            if dy.abs() > dx.abs() * 2.0 {
+                if dy > 0.0 { 1.0 } else { 5.0 }
+            } else if dx.abs() > dy.abs() * 2.0 {
+                3.0
+            } else if dy > 0.0 {
+                2.0
             } else {
-                (662u16, 15, 11.5)
-            };
-            // The ballistic aim: at the player with the vanilla's arc.
-            let (dx, dy) = (pcx - cx, pcy - (cy - 14.0));
-            let dist = (dx * dx + dy * dy).sqrt().max(1.0);
-            let inv = speed / dist;
-            self.wants_hostile_shot
-                .push((proj, cx, cy - 14.0, dx * inv, dy * inv, dmg));
-            let _ = rng;
+                4.0
+            }
+        };
+        // `:64854-64870` — the flag12 head: the confused clear, the timer
+        // decrement, then the justHit stagger (`ai[1] = num19 = 30`,
+        // `ai[0] = 0`).
+        if self.buffs.find_buff_index(31).is_some() {
+            self.ai[0] = 0.0;
+        } else {
+            if self.ai[1] > 0.0 {
+                self.ai[1] -= 1.0;
+            }
+            if self.just_hit {
+                self.ai[1] = 30.0;
+                self.ai[0] = 0.0;
+            }
+            // `:64871-64935` — the armed burst (`ai[0] > 0`): the fire at the
+            // post-decrement `ai[1] == num9` (82), the octant state write and
+            // the `vx *= 0.9` / airborne exit.
+            if self.ai[0] > 0.0 {
+                if self.ai[1] == 82.0 {
+                    // `:64880-64901` — `vector4 = Center + (0, -14)`,
+                    // `SafeNormalize(-UnitY) * num10`, the ±num16 jitter and
+                    // the `vector5 * num18` (1) launch offset.
+                    let (mx, my) = (cx, cy - 14.0);
+                    let (dx, dy) = (pcx - mx, pcy - my);
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let (ux, uy) = if !len.is_finite() || len == 0.0 {
+                        (0.0, -1.0)
+                    } else {
+                        (dx / len, dy / len)
+                    };
+                    let (vx0, vy0) = (ux * shot_speed, uy * shot_speed);
+                    // `Utils.RandomVector2(Main.rand, -num16, num16)`:
+                    // `(max - min) * (float)NextDouble() + min`, X then Y.
+                    let jx = (2.0 * num16) * (rng.next_double() as f32) - num16;
+                    let jy = (2.0 * num16) * (rng.next_double() as f32) - num16;
+                    self.wants_hostile_shot
+                        .push((proj, mx + vx0, my + vy0, vx0 + jx, vy0 + jy, dmg));
+                    // `:64902-64913` — the octant from the pre-jitter vector.
+                    self.ai[0] = octant(vx0, vy0);
+                }
+                // `:64919-64934` — the airborne / timer-end release;
+                // otherwise the armed brake (`vx *= 0.9`).
+                if self.vy != 0.0 || self.ai[1] <= 0.0 {
+                    self.ai[0] = 0.0;
+                    self.ai[1] = 0.0;
+                } else {
+                    self.vx *= 0.9;
+                    self.sprite_dir = self.facing;
+                }
+            }
+            // `:64936-64962` — the arm gate: `ai[0] <= 0`, grounded,
+            // `ai[1] <= 0`, CanHit and `|target.Center - Center| < num13`
+            // (500/550/600) arm the 90-tick burst (`ai[1] = num8`,
+            // `vx *= 0.5`, the octant `ai[0]`).
+            if self.ai[0] <= 0.0
+                && self.vy == 0.0
+                && self.ai[1] <= 0.0
+                && (pcx - cx).hypot(pcy - cy) < num13
+                && crate::projectile::can_hit(
+                    world,
+                    self.x,
+                    self.y,
+                    w,
+                    h,
+                    player.x,
+                    player.y,
+                    crate::player::WIDTH,
+                    crate::player::HEIGHT,
+                )
+            {
+                self.net_update = true;
+                self.vx *= 0.5;
+                self.ai[0] = octant(pcx - cx, pcy - cy);
+                self.ai[1] = 90.0;
+            }
+        }
+        // `:64840-64853` / `:64963-64981` — the walk: the per-tier speed
+        // while unarmed; the armed burst stands (no steering) and integrates
+        // with the 0.9 brake above.
+        if self.ai[0] > 0.0 {
+            crate::npc_ai::walker_integrate(
+                self,
+                world,
+                crate::npc_ai::WalkerParams {
+                    speed,
+                    jump: -6.0,
+                    aggro_x: 80.0 * TILE_PX,
+                    aggro_y: 40.0 * TILE_PX,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
+        } else {
+            crate::npc_ai::walker_step(
+                self,
+                world,
+                pcx,
+                pcy,
+                crate::npc_ai::WalkerParams {
+                    speed,
+                    jump: -6.0,
+                    aggro_x: 80.0 * TILE_PX,
+                    aggro_y: 40.0 * TILE_PX,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
         }
     }
 
-    fn update_dd2_skeleton(&mut self, world: &World, player: &Player) {
-        self.caster_counter += 1;
-        // The walk rides the harness (the vanilla walks the materializing
-        // skeleton too — the fade is cosmetic).
+    /// `AI_107`'s 566/567 arm (`NPC.cs:64345-64420`) — the etherian
+    /// skeletons' 120-tick materialise: while `localAI[3]` (the port's
+    /// `caster_counter`) is under 120 the skeleton is `dontTakeDamage`,
+    /// `velocity.X = 0`, `ai[3] = 0`, `alpha = 255` on the first tick and
+    /// `alpha -= 26` from tick 110; at 120 the immunity clears and the walk
+    /// begins. The two dust loops and the `> 100 && %4 == 0` drip gore ride
+    /// the shared allocators.
+    fn update_dd2_skeleton(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
+    ) {
+        let (w, h) = self.size();
+        // `:64351-64369` — the gate on `localAI[3] >= 120f`: below it the
+        // skeleton materialises (invulnerable, frozen X, fading in); at 120
+        // `dontTakeDamage = false` and the arm falls through to the walk.
+        if self.caster_counter >= 120 {
+            self.dont_take_damage = false;
+        } else {
+            self.dont_take_damage = true;
+            self.vx = 0.0;
+            self.ai[3] = 0.0;
+            if self.caster_counter == 0 {
+                self.alpha = 255;
+            }
+            self.caster_counter += 1;
+            let num41 = self.caster_counter as f32;
+            if num41 >= 110.0 {
+                // `:64372-64379` — the 110..119 fade-in.
+                self.alpha = self.alpha.saturating_sub(26);
+            }
+            let cx = self.x + w * 0.5;
+            if num41 >= 100.0 {
+                // `:64380-64396` — the type-236 pull-in ring: num42 =
+                // (int)localAI[3] / 20, ten gate rolls on Next(5), each hit a
+                // NewDustDirect with the NextFloatDirection velocity.
+                let num42 = self.caster_counter / 20;
+                let num43 = (w * w + h * h).sqrt() / 2.0 / 20.0;
+                for _ in 0..num42 * 2 {
+                    if rng.next_max(5) == 0 {
+                        let idx = dust.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(self.x, self.y),
+                            w as i32,
+                            h as i32,
+                            236,
+                            self.vx,
+                            0.0,
+                            0,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.scale = 1.0;
+                        d.fade_in = 0.3;
+                        let len = d.velocity.length();
+                        d.velocity = Vec2::new(rng.next_float_direction(), 0.0 - len)
+                            * (1.25 * num43);
+                    }
+                }
+            } else {
+                // `:64397-64414` — the type-27 ground puffs: num45 =
+                // (int)localAI[3] / 10, `num47 < num45 * 1.3` gate rolls on
+                // Next(5), the NextFloatDirection + NextFloat velocity and the
+                // centre-distance lerp.
+                let num45 = self.caster_counter / 10;
+                let num46 = (w * w + h * h).sqrt() / 2.0 / 20.0;
+                let limit = num45 as f32 * 1.3;
+                let mut num47 = 0.0f32;
+                while num47 < limit {
+                    if rng.next_max(5) == 0 {
+                        let idx = dust.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(self.x + (-(w as i32) / 2) as f32, self.y + 8.0),
+                            (w as i32) * 2,
+                            h as i32,
+                            27,
+                            self.vx,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.scale = 1.1;
+                        d.fade_in = 0.1;
+                        let len = d.velocity.length();
+                        let dir = rng.next_float_direction() * 0.1;
+                        let kick = rng.next_float();
+                        d.velocity = Vec2::new(dir, 0.0 - len) * (1.05 * num46 * kick);
+                        let from = w * 0.75;
+                        let t = (d.position.x - cx).abs();
+                        let lerp = ((t - from) / (0.0 - from)).clamp(0.0, 1.0);
+                        d.velocity.y *= lerp;
+                    }
+                    num47 += 1.0;
+                }
+            }
+            // `:64415-64418` — the drip gore at num41 > 100 every 4th tick.
+            crate::npc_hit_effect_e::dd2_skeleton_walk_drip(
+                self,
+                gore,
+                rng,
+                world,
+                num41,
+            );
+            // The `flag24` standstill: no steering, but gravity and the tile
+            // pass still run (the shared integrate, vx stays 0).
+            crate::npc_ai::walker_integrate(
+                self,
+                world,
+                crate::npc_ai::WalkerParams {
+                    speed: 1.0,
+                    jump: -6.0,
+                    aggro_x: 80.0 * TILE_PX,
+                    aggro_y: 40.0 * TILE_PX,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
+            return;
+        }
+        // The materialised walker.
         let (pcx, pcy) = player.center();
         crate::npc_ai::walker_step(
             self,
@@ -33933,28 +34366,34 @@ impl Npc {
             self.local_ai[2] += 1.0;
             let n = self.local_ai[2] as i32;
             if period > 0 && n % period == 0 {
-                if n / period >= 3 {
+                let num3 = n / period;
+                if num3 >= 3 {
                     self.local_ai[2] = 0.0;
                 }
-                let pc = player.center();
-                if (cx - pc.0).hypot(cy - pc.1) < 1200.0 && !player.dead {
-                    let (pos, vel, ai0, ai1) = crate::projectile::randomize_insanity_shadow_for(
-                        Vec2::new(pc.0, pc.1),
-                        Vec2::new(player.vx, player.vy),
-                        true,
-                        rng,
-                    );
-                    self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
-                        kind: crate::projectile::SHADOW_HAND,
-                        x: pos.x,
-                        y: pos.y,
-                        vx: vel.x,
-                        vy: vel.y,
-                        damage: 10,
-                        ai0,
-                        ai1,
-                        scale: None,
-                    });
+                // `:44939` + `Boss_CanShootExtraAt` (`:47543-47546`): the
+                // slot-0 attack fires only when `num3 % 3 == 0` — every third
+                // period, not every period.
+                if num3 % 3 == 0 {
+                    let pc = player.center();
+                    if (cx - pc.0).hypot(cy - pc.1) <= 1200.0 && !player.dead {
+                        let (pos, vel, ai0, ai1) = crate::projectile::randomize_insanity_shadow_for(
+                            Vec2::new(pc.0, pc.1),
+                            Vec2::new(player.vx, player.vy),
+                            true,
+                            rng,
+                        );
+                        self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
+                            kind: crate::projectile::SHADOW_HAND,
+                            x: pos.x,
+                            y: pos.y,
+                            vx: vel.x,
+                            vy: vel.y,
+                            damage: 10,
+                            ai0,
+                            ai1,
+                            scale: None,
+                        });
+                    }
                 }
             }
         }
@@ -33965,6 +34404,9 @@ impl Npc {
         // The attack selection + the states.
         match self.ai[0] as i32 {
             0 => {
+                // `:44624` — `TargetClosest()` faces the target at the head
+                // of the state-0 selection.
+                self.target_closest_solo(world, player, 123);
                 // `:44128-44201` — the state-0 selection, verbatim in the
                 // C# comparison order.
                 if self.deerclops_should_run_away(player, true) {
@@ -34026,8 +34468,11 @@ impl Npc {
                 self.ai[1] += 1.0;
             }
             6 => {
-                // `:44070-44127` — the retreat / go-home state.
-                self.target_closest_solo(world, player, 123);
+                // `:44564-44621` — the retreat / go-home state.
+                // `TargetClosest(faceTarget: false)` (`:44566`): the
+                // selection refreshes the target without writing the facing
+                // (the go-home movement owns `direction`).
+                self.target_closest_solo_face(world, player, 123, false);
                 if !self.deerclops_should_run_away(player, false) {
                     self.ai[0] = 0.0;
                     self.ai[1] = 0.0;
@@ -34042,7 +34487,9 @@ impl Npc {
                     let (hx, hy) = self.home.unwrap_or((0, 0));
                     let home = Vec2::new(hx as f32 * 16.0, hy as f32 * 16.0);
                     let far_below = self.y > home.y + 1600.0;
-                    let near_home = (cx - home.x).hypot(self.y + h - home.y) < 1020.0;
+                    // `Entity.Distance(Vector2)` = Vector2.Distance(Center, other)
+                    // (`Entity.cs:195-198`): the habitat check is Centre-based.
+                    let near_home = (cx - home.x).hypot(cy - home.y) < 1020.0;
                     if near_home && (self.ai[1] % 600.0) < 420.0 {
                         halt_movement = true;
                     }
@@ -34139,6 +34586,8 @@ impl Npc {
                 // The ice spikes both sides (`:44218-44233` + the helper).
                 halt_movement = true;
                 self.ai[1] += 1.0;
+                // `:44720` — `TargetClosest()` runs every tick of state 4.
+                self.target_closest_solo(world, player, 123);
                 // `:44502-44532` — the both-sides row: from the 56th tick,
                 // every second tick makes the row's spikes on both sides
                 // (the spread is 15 tiles).
@@ -34223,11 +34672,13 @@ impl Npc {
         let (w, h) = self.size();
         let (pcx, _pcy) = player.center();
         let cx = self.x + w * 0.5;
+        let cy = self.y + h * 0.5;
         let life_percent = self.hp as f32 / self.max_hp.max(1) as f32;
         let mut speed = 3.5 + 1.0 * (1.0 - life_percent);
         // `:44650-44664` — the target box (the player, or the home point).
         let mut target_x = pcx;
         let mut target_right = player.x + crate::player::WIDTH as f32;
+        let mut target_top = player.y;
         let mut target_bottom = player.y + crate::player::HEIGHT as f32;
         if go_home {
             let (hx, hy) = self.home.unwrap_or((0, 0));
@@ -34238,15 +34689,21 @@ impl Npc {
             // rect bottom is `rectangle.Y + rectangle.Height` = hy*16 + 16
             // (the `- 16` at the `:44690` use site then yields hy*16, one
             // tile rather than two below the tile top).
-            target_bottom = hy as f32 * 16.0 + 16.0;
-            let home_c = Vec2::new(target_x, hy as f32 * 16.0 + 8.0);
-            if (cx - home_c.x).hypot(self.y + h - home_c.y) < 240.0 {
+            target_top = hy as f32 * 16.0;
+            target_bottom = target_top + 16.0;
+            let home_c = Vec2::new(target_x, target_top + 8.0);
+            // `:45162` — `Distance(rectangle.Center)` is the Centre distance
+            // (`Entity.cs:195-198`), not the bottom-centre one.
+            if (cx - home_c.x).hypot(cy - home_c.y) < 240.0 {
                 target_x = cx + 160.0 * self.facing as f32;
                 target_right = target_x + 8.0;
             }
         }
         let dx = target_x - cx;
         let dist = dx.abs();
+        // `:45169-45172` — the go-home facing write ONLY (the chase facing
+        // comes from the states' `TargetClosest()`, `:44624`/`:44720`, not
+        // from the velocity sign).
         if go_home && dx != 0.0 {
             self.facing = dx.signum() as i32;
             self.sprite_dir = self.facing;
@@ -34267,22 +34724,27 @@ impl Npc {
             let dir = (target_x - cx).signum();
             self.vx = self.vx + (dir * speed - self.vx) * (1.0 / 4.0);
         }
-        self.facing = if self.vx >= 0.0 { 1 } else { -1 };
-        // `:44686-44725` — the probes (40x20 at the feet, 16x80 ahead).
+        // `:45201` — `acceptTopSurfaces = Bottom.Y >= rect.Top && !flag4`
+        // (flag4 = the state-7 teleport-home tick): while returning home
+        // (flag4) or once the body hangs below the target box top, the
+        // probe keeps the plain solid-not-top test; otherwise platforms and
+        // solid-top tiles count as floors.
+        let accept_top = self.y + h >= target_top && self.ai[0] != 7.0;
+        // `:45194-45204` — the probes (40x20 at the feet, 16x80 ahead).
         let probe_x = cx - 20.0;
         let probe_y = self.y + h - 20.0;
         let over_x = probe_x < target_x - 8.0 && probe_x + w > target_right;
         let high = probe_y + 20.0 < target_bottom - 16.0;
         let going_home = self.ai[0] == 7.0;
-        let solid_a = crate::player::Player::solid_collision(world, probe_x, probe_y, 40.0, 20.0);
-        let solid_b =
-            crate::player::Player::solid_collision(world, probe_x, probe_y, 40.0, 16.0);
-        let ahead_clear = !crate::player::Player::solid_collision(
+        let solid_a = deerclops_solid_collision(world, probe_x, probe_y, 40.0, 20.0, accept_top);
+        let solid_b = deerclops_solid_collision(world, probe_x, probe_y, 40.0, 16.0, accept_top);
+        let ahead_clear = !deerclops_solid_collision(
             world,
             probe_x + 40.0 * self.facing as f32,
             probe_y,
             16.0,
             80.0,
+            accept_top,
         );
         if solid_a || solid_b {
             self.local_ai[0] = 0.0;
@@ -34499,7 +34961,9 @@ impl Npc {
                             self.hp,
                             self.max_hp,
                             num,
-                            false,
+                            world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
                         );
                         self.cast_windup += rate as i32;
                         if self.cast_windup >= 300 {
@@ -34956,6 +35420,18 @@ impl Npc {
                         ));
                     }
                 }
+                // `:31840-31856` — the free head's two type-228 emitters ride
+                // the arm's last block before the caller's integration; the
+                // helper enforces the `!getGoodWorld` gate itself.
+                crate::npc_ai_golem::free_head_dust(
+                    (cx, self.y + h),
+                    self.scale,
+                    (self.vx, self.vy),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                );
                 // W1-2: free integration ONLY while the fly-through flag
                 // rides (`:31363-31371`); otherwise the same axis-separated
                 // tile pass the fists use (the port's `Collision.TileCollision`
@@ -34999,7 +35475,9 @@ impl Npc {
     /// lives — the C#'s `localAI[0]` init and its shield); the arm reads the
     /// live Creeper count from `brain_local[2]` (the sim's write).
     ///
-    /// The gore/dust burst (`:32401-32419`) is SKIPPED — no dust/gore layer.
+    /// The gore/dust burst's RNG rolls (`:32695-32702`, 4 gores + 20 dusts)
+    /// are restored in-order on the stream; the gore/dust bodies themselves
+    /// stay the visual lane (no pool is threaded into this arm).
     /// The MP-only branches (`Main.netMode != 0`) use the single-player
     /// values (the port has no multiplayer arm).
     fn update_brain(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
@@ -35024,9 +35502,9 @@ impl Npc {
         if self.ai[0] < 0.0 {
             // S1-E-21g — `NPC.cs:32406-32418`: the retreat entry's pair —
             // the int `PlaySound(3, pos)` (`:32408`, Style defaults 1)
-            // BEFORE the `localAI[2]` latch, then the gore/dust burst
-            // (draws SKIPPED, the port's gore/dust deviation) and the
-            // case-15 roar (`:32418`). The C#'s latch is `localAI[2]`;
+            // BEFORE the `localAI[2]` latch, then the gore/dust burst's RNG
+            // rolls (restored in-order; the bodies are the visual lane) and
+            // the case-15 roar (`:32418`). The C#'s latch is `localAI[2]`;
             // the port's `brain_local[2]` carries the Creeper count (the
             // documented repurpose, `npc.rs:1246`), so the sound latch
             // rides the generic `local_ai[2]` slot.
@@ -35037,6 +35515,34 @@ impl Npc {
                     y: self.y,
                 });
                 self.local_ai[2] = 1.0;
+                // `:32695-32698` — 4 `Gore.NewGore` (types 392-395): the
+                // `new Vector2(Next(-30, 31) * 0.2f, Next(-30, 31) * 0.2f)`
+                // argument pair, then the NewGore internal velocity kicks
+                // `Next(10, 31)` (Y) and `Next(-20, 21)` (X).
+                for _ in 0..4 {
+                    let _vx = rng.next_range(-30, 31) as f32 * 0.2;
+                    let _vy = rng.next_range(-30, 31) as f32 * 0.2;
+                    let _kick_y = rng.next_range(10, 31);
+                    let _kick_x = rng.next_range(-20, 21);
+                }
+                // `:32699-32702` — 20 `Dust.NewDust(position, width, height,
+                // 5, Next(-30, 31) * 0.2f, Next(-30, 31) * 0.2f)`: the two
+                // explicit speed args, then NewDust's internal position pair
+                // `Next(width-4)`/`Next(height-4)`, velocity pair
+                // `Next(-20, 21)`, frame row `Next(3)` and scale kick.
+                let (bw, bh) = self.size();
+                let dw = (bw as i32).max(5);
+                let dh = (bh as i32).max(5);
+                for _ in 0..20 {
+                    let _sx = rng.next_range(-30, 31) as f32 * 0.2;
+                    let _sy = rng.next_range(-30, 31) as f32 * 0.2;
+                    let _px = rng.next_max(dw - 4);
+                    let _py = rng.next_max(dh - 4);
+                    let _vx = rng.next_range(-20, 21);
+                    let _vy = rng.next_range(-20, 21);
+                    let _frame = rng.next_max(3);
+                    let _scale = rng.next_range(-20, 21);
+                }
                 self.wants_sound.push(NpcSoundRequest {
                     cue: NpcSoundCue::Roar(0),
                     x: self.x,
@@ -63056,5 +63562,559 @@ mod f041_tests {
         assert_eq!(d.sprite_dir, -1, "spriteDirection = -direction");
         // ladder: -1 + 0.2 = -0.8; damping: *0.98 = -0.784; accel: +0.015 = -0.769.
         assert!((d.vx - (-0.769)).abs() < 1e-3, "damped dive vx: {}", d.vx);
+    }
+}
+
+/// F047 — witness tests for the DD2/WitherBeast/Deerclops/Golem/Brain audit
+/// clusters (`c0965`, `c0967`, `c0968`, `c0969`, `c0970`, `c0971`, `c0973`,
+/// `c0975`, `c0976`, `c0979`, `c0980`).
+#[cfg(test)]
+mod f047_tests {
+    use super::*;
+    use crate::player::Player;
+
+    fn ground_world() -> World {
+        let mut w = World::new("t".into(), 200, 120);
+        w.world_surface = 80.0;
+        for x in 0..w.width {
+            for y in 80..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w
+    }
+
+    fn grounded(n: &mut Npc, x: f32, ground_y: f32) {
+        let (_, h) = n.size();
+        n.x = x;
+        n.y = ground_y - h;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.on_ground = true;
+    }
+
+    /// c0967 — `NPC.cs:64153-64158`, `:64659-64689`: the Wither Beast's
+    /// `flag5` arm sets `ai[0] = 110` and the same-tick decrement reads 109.
+    #[test]
+    fn f047_c0967_wither_beast_arms_the_110_tick_charge() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::DD2WitherBeast, 0.0, 0.0, 1, 0.0);
+        n.hp = n.max_hp;
+        grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(1);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 109.0, "the flag5 arm lands 110 then decrements");
+        assert!(n.net_update, "the arm flags netUpdate");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 108.0, "the countdown continues");
+    }
+
+    /// c0968 + c0967 — `NPC.cs:64207-64237`: the aura tick (`ai[0] == 1`)
+    /// applies the 400-px wither buff 195 and heals on the SAME tick the
+    /// timer reaches 0 (tick 1: 325, tick 61: 350); the C# `ai[0]++` + the
+    /// shared `ai[0]--` keep the aura latched at 1.
+    #[test]
+    fn f047_c0968_wither_beast_heals_same_tick_and_pulses() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::DD2WitherBeast, 0.0, 0.0, 1, 0.0);
+        n.hp = 300;
+        let max_hp = n.max_hp;
+        grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        n.ai[0] = 1.0;
+        n.ai[1] = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.hp, 300 + max_hp / 20, "the same-tick heal");
+        assert_eq!(n.ai[1], 60.0, "the 60-tick refill");
+        assert_eq!(n.ai[0], 1.0, "the aura tick stays latched at 1");
+        assert!(
+            player.buffs.find_buff_index(195).is_some(),
+            "the 400-px wither debuff"
+        );
+        for _ in 0..59 {
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        }
+        assert_eq!(n.hp, 300 + max_hp / 20, "325 after 60 ticks");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.hp, 300 + max_hp / 10, "350 after 61 ticks");
+    }
+
+    /// c0969 — `NPC.cs:64255-64293`: the per-tier walk speeds 0.88/0.94/1.0
+    /// (the unarmed `flag12` steering / `num23`).
+    #[test]
+    fn f047_c0969_javelin_tiers_walk_at_the_c_sharp_speeds() {
+        for (kind, speed) in [
+            (NpcKind::DD2JavelinT1, 0.88),
+            (NpcKind::DD2JavelinT2, 0.94),
+            (NpcKind::DD2JavelinT3, 1.0),
+        ] {
+            let w = ground_world();
+            let mut player = Player::spawn(&w);
+            player.x = 112.0 * TILE_PX;
+            player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.hp = n.max_hp;
+            // 960 px: past every tier's engage range (500/550/600).
+            grounded(&mut n, 52.0 * TILE_PX, 80.0 * TILE_PX);
+            let mut rng = UnifiedRandom::new(3);
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            assert_eq!(n.ai[0], 0.0, "{kind:?} unarmed at 960 px");
+            assert!(
+                (n.vx.abs() - speed).abs() < 1e-4,
+                "{kind:?} walk speed {} vs {}",
+                n.vx,
+                speed
+            );
+        }
+    }
+
+    /// c0969 — `NPC.cs:64854-64983`: the grounded/CanHit/range arm gate
+    /// (`ai[1] = 90`, `ai[0]` octant, `vx *= 0.5`), the post-decrement fire
+    /// at `ai[1] == 82` with the `RandomVector2(±0.6)` jitter and the
+    /// `vector5 * num18` launch offset, and the 90-tick re-arm cadence.
+    #[test]
+    fn f047_c0969_javelin_arms_fires_at_82_with_spread_and_90_tick_cadence() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::DD2JavelinT1, 0.0, 0.0, 1, 0.0);
+        n.hp = n.max_hp;
+        grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(11);
+        let mut first_fire = None;
+        let mut second_fire = None;
+        for tick in 1..=120 {
+            let (cx, cy) = n.center();
+            let pre_ai1 = n.ai[1];
+            let before = n.wants_hostile_shot.len();
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            if n.wants_hostile_shot.len() > before {
+                let s = *n.wants_hostile_shot.last().unwrap();
+                assert_eq!(pre_ai1, 83.0, "the pre-decrement 83 fires at 82");
+                assert_eq!(s.0, 662, "the tier-1 spear");
+                assert_eq!(s.5, 15, "the tier-1 classic damage");
+                let ox = s.1 - cx;
+                let oy = s.2 - (cy - 14.0);
+                assert!(
+                    (ox.hypot(oy) - 11.5).abs() < 1e-2,
+                    "the unit * num10 launch offset: {}",
+                    ox.hypot(oy)
+                );
+                let (pcx, pcy) = player.center();
+                let (dx, dy) = (pcx - cx, pcy - (cy - 14.0));
+                let len = dx.hypot(dy);
+                let (ax, ay) = (dx / len * 11.5, dy / len * 11.5);
+                assert!(
+                    (s.3 - ax).abs() <= 0.6 + 1e-3 && (s.4 - ay).abs() <= 0.6 + 1e-3,
+                    "the ±0.6 RandomVector2 jitter ({}, {}) vs ({}, {})",
+                    s.3,
+                    s.4,
+                    ax,
+                    ay
+                );
+                if first_fire.is_none() {
+                    first_fire = Some(tick);
+                } else if second_fire.is_none() {
+                    second_fire = Some(tick);
+                }
+            }
+        }
+        assert_eq!(first_fire, Some(9), "arm on tick 1, fire 8 ticks later");
+        assert_eq!(second_fire, Some(99), "the 90-tick burst cadence");
+    }
+
+    /// c0965 — `NPC.cs:63983-64149`: `ai[0] == 1` lights the kobold
+    /// (`ai[1] = 1`), the lit sprint re-arms the 40-tick fuse inside 64 px,
+    /// the `ai[0] > 0 && ai[1] == 1` transition zeroes `ai[0]` and flips
+    /// `ai[1]` to 2 (the blast no longer suppressed), and the third explode
+    /// tick kills it.
+    #[test]
+    fn f047_c0965_kobold_walker_fuse_lights_then_explodes() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::DD2KoboldWalkerT2, 0.0, 0.0, 1, 0.0);
+        n.hp = n.max_hp;
+        grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(6);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 39.0, "the 700-px fuse arms at 40 then decrements");
+        assert_eq!(n.ai[1], 0.0, "not lit yet");
+        let mut lit = false;
+        for _ in 0..80 {
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            if n.ai[1] == 1.0 {
+                lit = true;
+                break;
+            }
+        }
+        assert!(lit, "the fuse lights the kobold at ai[0] == 1");
+        let mut exploded = false;
+        for _ in 0..600 {
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            if n.ai[1] == 2.0 {
+                assert_eq!(n.ai[0], 0.0, "the transition zeroes ai[0]");
+                exploded = true;
+                break;
+            }
+        }
+        assert!(exploded, "the lit sprint reaches the 64-px re-arm");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 1.0, "the explode tick 1");
+        assert!(n.wants_blast, "the blast request is no longer suppressed");
+        assert_eq!(n.size_override, Some((192.0, 192.0)), "the 192-box");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.ai[0], 2.0);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.hp, 0, "the third explode tick kills the kobold");
+    }
+
+    /// c0970 — `NPC.cs:64345-64420`: the 120-tick materialise gates
+    /// `dontTakeDamage`, freezes `velocity.X`, zeroes `ai[3]`, fades alpha
+    /// from 255 by 26 from tick 110, and clears the immunity at >= 120.
+    #[test]
+    fn f047_c0970_skeleton_materialise_gates() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::DD2SkeletonT1, 0.0, 0.0, 1, 0.0);
+        n.hp = n.max_hp;
+        grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(5);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.caster_counter, 1);
+        assert!(n.dont_take_damage, "invulnerable while materialising");
+        assert_eq!(n.alpha, 255, "alpha = 255 on the first tick");
+        assert_eq!(n.vx, 0.0, "velocity.X frozen");
+        assert_eq!(n.ai[3], 0.0);
+        for _ in 0..108 {
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        }
+        assert_eq!(n.caster_counter, 109);
+        assert_eq!(n.alpha, 255, "no fade before tick 110");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.caster_counter, 110);
+        assert_eq!(n.alpha, 229, "alpha -= 26 from tick 110");
+        assert!(n.dont_take_damage);
+        assert_eq!(n.vx, 0.0);
+        for _ in 0..9 {
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        }
+        assert_eq!(n.caster_counter, 119);
+        assert_eq!(n.alpha, 0, "clamped fade at tick 119");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.caster_counter, 120);
+        assert!(n.dont_take_damage, "the 120 gate is read pre-increment");
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert!(!n.dont_take_damage, "dontTakeDamage clears at >= 120");
+        assert!(n.vx != 0.0, "the materialised walker starts");
+    }
+
+    /// c0975 + c0973 — `NPC.cs:44624`, `:44720`, `:45169-45172`, `:45201`:
+    /// the velocity-sign facing overwrite is gone (state 5's TargetClosest
+    /// faces the left player while the halted vx stays positive); state 6's
+    /// `TargetClosest(faceTarget: false)` keeps the facing; the
+    /// `acceptTopSurfaces` flags count a solid-top tile at frameY 0.
+    #[test]
+    fn f047_c0975_deerclops_facing_targeting_and_accept_top() {
+        let w = ground_world();
+        let mut rng = UnifiedRandom::new(2);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        // (1) state 5 at ai[1] == 30: TargetClosest faces the left player
+        // (-1) while the halted positive vx survives (the old overwrite
+        // wrote the velocity sign instead).
+        let mut player = Player::spawn(&w);
+        player.x = 80.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        player.zones.snow = true;
+        let mut d = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d.hp = d.max_hp;
+        grounded(&mut d, 100.0 * TILE_PX, 80.0 * TILE_PX);
+        d.ai[0] = 5.0;
+        d.ai[1] = 29.0;
+        d.vx = 3.0;
+        d.facing = 1;
+        d.home = Some((100, 80));
+        d.despawn_timer = 86400;
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
+        assert_eq!(d.ai[1], 30.0, "the burst tick");
+        assert_eq!(d.facing, -1, "TargetClosest faces the player on the left");
+        assert!(d.vx > 0.0, "the halted vx no longer overwrites the facing");
+
+        // (2) state 6: TargetClosest(faceTarget: false) leaves facing at 1
+        // although the player is on the left; should_run_away exits to 0.
+        let mut d2 = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d2.hp = d2.max_hp;
+        let (dw, _) = d2.size();
+        let hx = 100;
+        grounded(
+            &mut d2,
+            hx as f32 * 16.0 + 8.0 - dw * 0.5,
+            80.0 * TILE_PX,
+        );
+        d2.home = Some((hx, 80));
+        d2.despawn_timer = 86400;
+        d2.ai[0] = 6.0;
+        d2.ai[1] = 0.0;
+        d2.facing = 1;
+        let mut p2 = Player::spawn(&w);
+        p2.x = (hx as f32 - 10.0) * 16.0;
+        p2.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        p2.zones.snow = true;
+        d2.update_deerclops(&w, &mut p2, &mut rng, &mut dust, &ctx);
+        assert_eq!(d2.ai[0], 0.0, "should_run_away false exits state 6");
+        assert_eq!(d2.facing, 1, "faceTarget false keeps the facing");
+
+        // (3) Collision.SolidCollision(..., acceptTopSurfaces)
+        // (`Collision.cs:2748-2792`): a solid-top tile at frameY 0 counts
+        // only with accept_top.
+        let mut w3 = ground_world();
+        let top_kind = (0..tr_core::tiledata::TILE_COUNT as u16)
+            .find(|&k| {
+                tr_core::tiledata::TILE_SOLID_TOP.has(k)
+                    && !tr_core::tiledata::SET_PLATFORMS.has(k)
+            })
+            .expect("a solid-top kind");
+        let idx = w3.index(50, 60);
+        w3.tiles[idx] = tr_core::Tile {
+            kind: top_kind,
+            ..Default::default()
+        };
+        w3.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(!deerclops_solid_collision(
+            &w3,
+            50.0 * 16.0 + 2.0,
+            60.0 * 16.0,
+            10.0,
+            10.0,
+            false
+        ));
+        assert!(deerclops_solid_collision(
+            &w3,
+            50.0 * 16.0 + 2.0,
+            60.0 * 16.0,
+            10.0,
+            10.0,
+            true
+        ));
+    }
+
+    /// c0971 — `NPC.cs:44925-44944` + `Boss_CanShootExtraAt` (`:47543-47546`):
+    /// the expert passive shadow hands spawn only on every third period
+    /// (`num3 % 3 == 0`), not on periods 1 and 2.
+    #[test]
+    fn f047_c0971_deerclops_passive_hands_every_third_period() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        player.zones.snow = true;
+        player.buffs.expert_mode = true;
+        let mut d = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d.hp = d.max_hp;
+        grounded(&mut d, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        d.home = Some((105, 80));
+        d.despawn_timer = 86400;
+        // State -1 (the post-spawn run-in) never exits and fires nothing, so
+        // the only hostile-shot entries are the passive hands.
+        d.ai[0] = -1.0;
+        d.ai[1] = 0.0;
+        d.facing = 1;
+        // Full HP -> period 80. Run one tick at a time; the hand count only
+        // steps on the period multiples. Keep the player near the beast so
+        // the 1200-px Boss_CanShootExtraAt range holds.
+        let mut rng = UnifiedRandom::new(4);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut spawn_ticks = Vec::new();
+        let mut last = 0usize;
+        for tick in 1..=260 {
+            player.x = d.x + 100.0;
+            player.y = d.y;
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
+            if d.wants_hostile_shot_ai.len() > last {
+                spawn_ticks.push(tick);
+                last = d.wants_hostile_shot_ai.len();
+            }
+        }
+        assert_eq!(
+            spawn_ticks,
+            vec![240],
+            "only the third period (3 * 80) spawns the slot-0 hand"
+        );
+    }
+
+    /// c0973 — `Entity.Distance(Vector2)` is the Centre distance
+    /// (`Entity.cs:195-198`): the state-6 `near_home` check (`:44595`) and
+    /// the go-home 240-px clamp (`:45162`) read the Centre, not Bottom.
+    #[test]
+    fn f047_c0973_deerclops_home_distance_uses_centre() {
+        let w = ground_world();
+        let mut d = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d.hp = d.max_hp;
+        let (dw, dh) = d.size();
+        // Home rect: tile (100, 80) => top-left (1600, 1280), centre
+        // (1608, 1288). Place the beast with its CENTRE 238 px left of the
+        // home centre on the same y (Bottom would be dh/2 below, pushing the
+        // bottom-based hypot past 240 for any dh > 62).
+        d.x = 1608.0 - 238.0 - dw * 0.5;
+        d.y = 1288.0 - dh * 0.5;
+        d.home = Some((100, 80));
+        d.despawn_timer = 86400;
+        d.ai[0] = 6.0;
+        d.ai[1] = 0.0;
+        d.facing = -1;
+        let mut player = Player::spawn(&w);
+        player.dead = true; // ShouldRunAway true -> the go-home branch runs
+        let mut rng = UnifiedRandom::new(8);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
+        // `:45162-45164`: the Centre 238-px distance (< 240) shifts the
+        // go-home target 160 px along the current facing (-1 -> target left
+        // of the centre), so the movement's `direction = Math.Sign(num7)`
+        // lands on -1; the old Bottom-based hypot (> 240) keeps the home
+        // centre (right of the beast) and would face +1.
+        assert_eq!(d.ai[0], 6.0, "the go-home state persists");
+        assert_eq!(d.facing, -1, "the Centre distance triggers the 160-px offset");
+    }
+
+    /// c0976 — `NPC.cs:19722-19725`: the Golem body's `getGoodWorld` +100
+    /// reads the world seed (inside the temple below the surface: num = 3,
+    /// rate = 1 * 3 + 100 = 103).
+    #[test]
+    fn f047_c0976_golem_body_charge_reads_the_ftw_seed() {
+        let mut w = ground_world();
+        w.world_surface = 60.0;
+        w.golem_present = true;
+        w.golem_head_alive = true;
+        w.golem_fist_left_alive = true;
+        w.golem_fist_right_alive = true;
+        w.golem_x = 100.0 * TILE_PX;
+        w.golem_y = 80.0 * TILE_PX;
+        w.seeds =
+            tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        player.zones.temple = true;
+        let mut g = Npc::new(NpcKind::Golem, 0.0, 0.0, 1, 0.0);
+        g.hp = g.max_hp;
+        w.golem_hp = g.max_hp;
+        w.golem_max_hp = g.max_hp;
+        g.alpha = 0;
+        g.cast_windup = 1; // the `ai[1] > 0f` FTW-gate side
+        grounded(&mut g, 100.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(3);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        g.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
+        assert_eq!(g.cast_windup, 1 + 103, "the FTW +100 rides the seed");
+    }
+
+    /// c0979 — `NPC.cs:31840-31856`: the free head's two type-228
+    /// `NewDustPerfect` emitters ride before the integration and skip on
+    /// FTW (`!getGoodWorld`).
+    #[test]
+    fn f047_c0979_golem_free_head_emits_two_228_dusts() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 115.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut free = Npc::new(NpcKind::GolemHeadFree, 0.0, 0.0, 1, 0.0);
+        free.hp = free.max_hp;
+        grounded(&mut free, 100.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng = UnifiedRandom::new(9);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut w = w;
+        w.golem_present = true;
+        w.golem_x = 100.0 * TILE_PX;
+        w.golem_y = 80.0 * TILE_PX;
+        w.golem_hp = 15000;
+        w.golem_max_hp = 15000;
+        free.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
+        for i in 0..2 {
+            let d = dust.slot_mut(i);
+            assert!(d.active, "the emitter {i} spawns");
+            assert_eq!(d.dust_type, 228, "the type-228 dust");
+        }
+        // FTW: the gate skips both emitters.
+        w.seeds =
+            tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        let mut free2 = Npc::new(NpcKind::GolemHeadFree, 0.0, 0.0, 1, 0.0);
+        free2.hp = free2.max_hp;
+        grounded(&mut free2, 100.0 * TILE_PX, 80.0 * TILE_PX);
+        let mut rng2 = UnifiedRandom::new(9);
+        free2.update_golem_rng(&w, &player, &mut rng2, &mut dust2, &ctx);
+        assert!(!dust2.slot_mut(0).active, "FTW skips the free-head dust");
+        let _ = &mut dust;
+    }
+
+    /// c0980 — `NPC.cs:32691-32704`: the Brain retreat entry's
+    /// `localAI[2] == 0` burst consumes the C# rolls in order — 4 gores
+    /// (two `Next(-30, 31)` + two NewGore kicks each) then 20 type-5 dusts
+    /// (two explicit speed rolls + the 6 NewDust internals each).
+    #[test]
+    fn f047_c0980_brain_retreat_entry_burst_rolls() {
+        let w = ground_world();
+        let mut player = Player::spawn(&w);
+        player.x = 112.0 * TILE_PX;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        player.zones.crimson = true;
+        let mut b = Npc::new(NpcKind::BrainOfCthulhu, 105.0 * TILE_PX, 78.0 * TILE_PX, 0, 0.0);
+        b.hp = b.max_hp;
+        b.brain_local[2] = 0.0; // the swarm is gone -> the retreat
+        let seed = 424242i32;
+        let mut rng = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        // Tick 1: the normal-state `0` arm latches ai[0] = -1 and draws the
+        // `120 + Next(300)` comparison once.
+        b.update_brain(&w, &player, &mut rng);
+        assert_eq!(b.ai[0], -1.0, "the retreat entered");
+        let _ = witness.next_max(300);
+        assert_eq!(rng, witness, "tick 1 draws only Next(300)");
+        // Tick 2: the retreat entry burst.
+        b.update_brain(&w, &player, &mut rng);
+        assert_eq!(b.local_ai[2], 1.0, "the localAI[2] latch");
+        assert_eq!(b.wants_sound.len(), 2, "the two sounds");
+        for _ in 0..4 {
+            let _ = witness.next_range(-30, 31); // velocity.X
+            let _ = witness.next_range(-30, 31); // velocity.Y
+            let _ = witness.next_range(10, 31); // NewGore velocity.Y kick
+            let _ = witness.next_range(-20, 21); // NewGore velocity.X kick
+        }
+        let (bw, bh) = b.size();
+        let dw = (bw as i32).max(5);
+        let dh = (bh as i32).max(5);
+        for _ in 0..20 {
+            let _ = witness.next_range(-30, 31); // SpeedX
+            let _ = witness.next_range(-30, 31); // SpeedY
+            let _ = witness.next_max(dw - 4); // NewDust position.X
+            let _ = witness.next_max(dh - 4); // NewDust position.Y
+            let _ = witness.next_range(-20, 21); // NewDust velocity.X
+            let _ = witness.next_range(-20, 21); // NewDust velocity.Y
+            let _ = witness.next_max(3); // frame.Y
+            let _ = witness.next_range(-20, 21); // scale
+        }
+        let _ = witness.next_max(120); // the retreat's `60 + Next(120)` timer
+        assert_eq!(rng, witness, "the retreat burst's C# roll order");
     }
 }
