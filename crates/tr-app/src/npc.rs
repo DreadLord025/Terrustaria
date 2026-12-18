@@ -65720,7 +65720,25 @@ mod w3_arch_wiring_tests {
             b.max_hp
         );
         assert!(b.difficulty_damage.is_some(), "the scaled damage lands");
-        assert!(b.difficulty_kb.is_some(), "the kb curve lands");
+        // `NPC.cs:18223`: `knockBackResist = GetKnockbackMultiplier_ScaledByDifficulty(knockBackResist);`
+        // with the `GameDifficultyData.cs:69` keys Classic 1f -> Master 0.8f:
+        // Expert samples 0.8999999761581421f32, so zombie 0.5 -> 0.44999998807907104f32.
+        // Assert the value, not `is_some()` (write_scaled_stats sets it unconditionally).
+        assert_eq!(
+            b.difficulty_kb,
+            Some(0.44999998807907104f32),
+            "the kb curve lands"
+        );
+        assert_eq!(
+            b.knock_back_resist(),
+            0.44999998807907104f32,
+            "the live seam reads the scaled kb"
+        );
+        assert_eq!(
+            a.knock_back_resist(),
+            0.5,
+            "Classic keeps the Zombie's 0.5 SetDefaults row"
+        );
         assert_eq!(b.hp, b.max_hp, "life snaps to lifeMax (`:18164`)");
     }
 
