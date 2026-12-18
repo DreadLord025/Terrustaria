@@ -44,6 +44,15 @@
 //!   but the actual spawn is skipped for the unported kinds; the 682 pull
 //!   still raises `unlockedSlimeRedSpawn` (`Player.cs:52429-52432`). The Duke
 //!   Fishron (370) IS ported and spawns.
+//! - The shimmer arm's `AddBuff(353, 60)` grant (`Projectile.cs:54670-
+//!   54675`: `if (shimmerWet) { if (Main.myPlayer == owner) Main.player
+//!   [owner].AddBuff(353, 60); ... }` — every wet+shimmer tick before the
+//!   `localAI[2]` latch) is NOT wired (F458 c2004, blocked cross-file): the
+//!   arm has no player reference and `Projectile` carries no buff-grant
+//!   intent — the grant needs a `wants_shimmered_buff` field
+//!   (`projectile.rs`) + a world-sim drain into
+//!   `player.buffs.add_buff(353, 60)` gated on `p.owner == local_owner`.
+//!   Only the `localAI[2]` latch + sound 19/2 are ported.
 //!
 //! CODE-ONLY MODE (S1-P-i35): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked); every expected value is hand-derived from the
@@ -282,9 +291,12 @@ pub(crate) fn bobber_step(
     // `:53745-53811` — the wet/dry physics.
     let mut settled = false;
     if p.wet {
-        // `:53747-53758` — the shimmer arm: the localAI[2] latch + the sound
-        // 19 style 2. The `AddBuff(353, 60)` grant rides the player (the arm
-        // cannot reach it) — deferred to the shimmer wiring (module doc).
+        // `:54668-54681` — the shimmer arm: `shimmerWet` grants the owner
+        // buff 353 (Shimmered) for 60 ticks EVERY wet+shimmer tick while
+        // `Main.myPlayer == owner` (`:54670-54675`), then the `localAI[2]`
+        // latch + sound 19 style 2 (`:54676-54680`). The AddBuff grant is
+        // NOT wired (F458 c2004, blocked cross-file: the arm cannot reach
+        // the player; needs a pool intent + world-sim drain, module doc).
         if p.shimmer_wet {
             if p.local_ai[2] == 0.0 {
                 p.local_ai[2] = 1.0;

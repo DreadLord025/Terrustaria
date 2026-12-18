@@ -36,11 +36,15 @@
 //!   post-writes) — the d55 census→pool upgrade.
 //! * The 1025 burst (15-17) and the volcano (18) / fire-explosion (19)
 //!   dust loops precede the gores on the stream; their draws are the dust
-//!   lane's. The volcano's `num7 = Next(3, 7)` (`:42311`) is shared by the
-//!   second dust loop and the gore loop, so it rides [`volcano_gores`] as
-//!   an INPUT (the caller draws it between the two dust loops).
+//!   lane's. The volcano's `num7 = Next(3, 7)` (`:43030`) is shared by the
+//!   second dust loop and the gore loop (the 1125 flag divides it by 3,
+//!   `:43031-43034`), so it rides [`volcano_gores`] as an INPUT (the caller
+//!   draws it between the two dust loops).
 //! * The pirate jump (20) rolls the `Next(4)` branch gate and RETURNS
-//!   whether it took; the else-branch's `:50170` pair is wave C.
+//!   whether it took; the taken branch's 14 `Dust.NewDust` calls between the
+//!   gate and the `Next(580, 583)` gore type keep their six `Main.rand`
+//!   draws each (`:51030-51035`, the dust bodies are skipped); the
+//!   else-branch's `:51041-51055` pair is wave C.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
 #![allow(dead_code)] // wiring deferred (code-only mode)
@@ -98,6 +102,22 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     let r = rng.next_float();
     Vec2::new(unit.x * hw * r, unit.y * hh * r)
+}
+
+/// `Dust.NewDust(Position, width, height, type)`'s `Main.rand` internals
+/// (`Dust.cs:160-197`): the width/height clamp to 5, then two position, two
+/// velocity, `frame.Y` and the scale = six `Next` draws. The bodies stay the
+/// dust lane's; this keeps the draws on the stream (the
+/// `projectile.rs::dust_new_dust_draws` twin).
+fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_range(0, w - 4); // `:177` position.X
+    let _ = rng.next_range(0, h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_range(0, 3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
 /// Sites 11/12 — the lava-bounce gore (`Projectile.cs:24265-24271` type 27,
@@ -241,9 +261,10 @@ pub fn crystal_destruction_gores(
     }
 }
 
-/// Site 18 — `AI_189_Volcano`'s `ai[0]==1` gore loop (`Projectile.cs:42323-
-/// 42331`): `num7` gores (the caller draws `Next(3, 7)` at `:42311` between
-/// the two dust loops; the 1125 flag divides it by 3). Per gore:
+/// Site 18 — `AI_189_Volcano`'s `ai[0]==1` gore loop (`Projectile.cs:43030-
+/// 43050`): `num7 = Next(3, 7)` as the INPUT (the caller draws it between
+/// the dust loops) and the 1125 flag divides the gore count by 3
+/// (`:43031-43034`: `if (flag) { num7 /= 3; }`). Per gore:
 /// `NewGorePerfect` at `Center + Circular(8,8) - (16,16)`, velocity
 /// `vel.RotatedBy(NextFloatDirection * (PI/4) * num4) * (4*NextFloat)`,
 /// type `61 + Next(3)`; post `velocity = RotatedBy(num3)` (num3 = 0, the
@@ -257,8 +278,11 @@ pub fn volcano_gores(
 ) {
     let flag = p.kind == 1125;
     let num4 = if flag { 0.3 } else { 0.6 };
+    // `:43031-43034` — the Cascade Explosion divides the count by 3
+    // (C# integer division: 3..5 → 1, 6 → 2).
+    let count = if flag { num7 / 3 } else { num7 };
     let c = center(p);
-    for _ in 0..num7 {
+    for _ in 0..count {
         let pos = c + next_vector2_circular(rng, 8.0, 8.0) - Vec2::new(16.0, 16.0);
         let radians = rng.next_float_direction() * (std::f32::consts::PI / 4.0) * num4;
         let vel = rotated_by(p.vel, radians as f64) * (4.0 * rng.next_float());
@@ -302,13 +326,16 @@ pub fn fire_explosion_gores(
     }
 }
 
-/// Site 20 — `AI_067_FreakingPirates`' jump gore (`Projectile.cs:50147-
-/// 50159`): the `Next(4)` branch gate; the taken branch's 14-dust burst is
-/// the dust lane's, then ONE gore `Next(580, 583)` at `Center + UnitX *
-/// -direction * 8`, post `velocity /= 2`, `velocity.Y = abs`,
-/// `velocity.X = -abs * direction`. Returns whether the 1-in-4 branch ran
-/// (the else-branch's `:50170` pair is wave C). The `velocity.X +=
-/// NextFloatDirection * NextFloat * 5` (`:50146`) is the AI arm's movement.
+/// Site 20 — `AI_067_FreakingPirates`' jump gore (`Projectile.cs:51028-
+/// 51040`): the `Next(4)` branch gate; the taken branch's 14-dust burst
+/// (`:51030-51035`, `NewDust(..., 3, 6, 216, -direction, 1f)` at
+/// `Center + UnitX * -direction * 8 - (5,5) + UnitY * 8`) keeps its six
+/// `Main.rand` draws per call (the dust bodies are the dust lane's) BEFORE
+/// ONE gore `Next(580, 583)` at `Center + UnitX * -direction * 8`, post
+/// `velocity /= 2`, `velocity.Y = abs`, `velocity.X = -abs * direction`.
+/// Returns whether the 1-in-4 branch ran (the else-branch's `:51041-51055`
+/// pair is wave C). The `velocity.X += NextFloatDirection * NextFloat * 5`
+/// (`:51027`) is the AI arm's movement.
 pub fn pirate_jump_gore(
     p: &Projectile,
     gore: &mut GorePool,
@@ -317,6 +344,13 @@ pub fn pirate_jump_gore(
 ) -> bool {
     if rng.next_max(4) != 0 {
         return false;
+    }
+    // `:51030-51035` — the 14 `Dust.NewDust(..., 3, 6, 216, -direction, 1f)`
+    // calls sit between the gate and the gore type; each consumes six
+    // `Main.rand` draws (`Dust.cs:160-197`, Width/Height clamp to 5). The
+    // dust bodies stay the dust lane's; the draws stay on the stream here.
+    for _ in 0..14 {
+        dust_new_dust_draws(rng, 3, 6);
     }
     let ty = rng.next_range(580, 583);
     let pos = center(p) + Vec2::new(-p.direction as f32 * 8.0, 0.0);
@@ -512,9 +546,11 @@ mod tests {
         assert_eq!(active, 2);
     }
 
-    /// `Projectile.cs:50147-50159` — the pirate jump: the Next(4) gate; a
-    /// taken branch draws Next(580,583) + kicks and returns true, a missed
-    /// gate draws ONLY the Next(4) and returns false.
+    /// `Projectile.cs:51028-51040` — the pirate jump: the Next(4) gate; a
+    /// taken branch runs 14 × `Dust.NewDust(..., 3, 6, 216, ...)` (six
+    /// `Main.rand` draws each, `Dust.cs:160-197`) BEFORE `Next(580,583)` +
+    /// kicks and returns true; a missed gate draws ONLY the Next(4) and
+    /// returns false.
     #[test]
     fn w4_g16_the_pirate_jump_gore_returns_the_branch() {
         let w = air();
@@ -529,6 +565,17 @@ mod tests {
         assert!(pirate_jump_gore(&p, &mut gore, &mut rng, &w));
         let mut twin = UnifiedRandom::new(seed);
         let _ = twin.next_max(4);
+        // `:51030-51035` — 14 × the NewDust internals: width 3/height 6
+        // clamp to 5/6 → Next(1), Next(2), Next(-20,21) ×2, Next(3),
+        // Next(-20,21) (`Dust.cs:177-197`).
+        for _ in 0..14 {
+            let _ = twin.next_range(0, 1);
+            let _ = twin.next_range(0, 2);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(0, 3);
+            let _ = twin.next_range(-20, 21);
+        }
         let ty = twin.next_range(580, 583);
         let _ = twin.next_range(10, 31);
         let _ = twin.next_range(-20, 21);
@@ -545,5 +592,29 @@ mod tests {
         let mut twin2 = UnifiedRandom::new(miss);
         let _ = twin2.next_max(4);
         assert_eq!(rng2.peek(), twin2.peek());
+    }
+
+    /// c2027 / a08-047 — `Projectile.cs:43030-43050`: the Cascade Explosion
+    /// (1125) divides `num7` by 3 (`if (flag) { num7 /= 3; }`), so
+    /// Next(3,7) 3..5 spawns 1 gore and 6 spawns 2; the Volcano (978) keeps
+    /// the raw count.
+    #[test]
+    fn c2027_volcano_gores_divides_the_count_by_three_for_the_1125() {
+        let w = air();
+        for &(kind, num7, want) in &[
+            (1125u16, 3, 1),
+            (1125, 4, 1),
+            (1125, 5, 1),
+            (1125, 6, 2),
+            (978, 4, 4),
+        ] {
+            let mut p = proj();
+            p.kind = kind;
+            let mut gore = GorePool::new();
+            let mut rng = UnifiedRandom::new(0);
+            volcano_gores(&p, num7, &mut gore, &mut rng, &w);
+            let active = gore.slots().iter().filter(|g| g.active).count();
+            assert_eq!(active, want, "kind {kind} num7 {num7}");
+        }
     }
 }
