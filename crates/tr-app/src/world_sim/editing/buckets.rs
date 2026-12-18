@@ -30,8 +30,22 @@
 //! onto the RE-FOLD union — the `add_water(&mut World)` / `wake_around`
 //! signatures it calls are the union's g45b-guarded forms (research/69
 //! ADDENDUM A1/A4; research/252 step 5).
+//!
+//! Documented deviation (AUDIT 3 c2763): the C# `ItemCheck_UseBuckets`
+//! (`Player.cs:46795-46808`) has no stack guard. After the last bucket
+//! empties (`sItem.stack--` → 0, `Player.cs:46833`/`:46838`/`:46847`/
+//! `:46918`/`:46938`/`:46958`) and `PutItemInInventoryFromItemUsage(205)`
+//! (`:42544-42563`) lands the Empty Bucket in another partial 205 stack,
+//! the selected slot keeps the used kind with `stack == 0` (still `IsAir`,
+//! `Item.cs:379-388`), so `ItemTimeIsZero && itemAnimation > 0 &&
+//! controlUseItem` (`:46806`) re-enters the action mid-swing and
+//! `sItem.stack--` can drive the stack negative. The port's `count` is a
+//! `u32` and the ghost slot would re-pour/re-pick on every `itemTime`
+//! expiry of the same swing, so the port refuses the action once the count
+//! reaches zero (a one-action-per-stack floor; see `use_buckets`) and
+//! clears the emptied slot at the swing end (`:43234-43238` `TurnToAir`).
 
-use tr_core::tile::{LiquidKind, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
+use tr_core::tile::LiquidKind;
 use tr_core::{edit, tiledata as td};
 
 use crate::app::App;
@@ -90,8 +104,22 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         // `Player.cs:42824-42828` — `itemAnimation == 0 && item.IsAir &&
         // type != 0` → `TurnToAir`: the emptied bucket clears at the swing
         // end (the port keeps the kind through the swing, like the C#).
-        // Mid-swing the C# arm would still fire on a zero stack; the port
-        // refuses (a one-action-per-stack floor, the safe stand-in).
+        //
+        // DOCUMENTED DEVIATION (AUDIT 3 c2763): `ItemCheck_UseBuckets`
+        // (`Player.cs:46795-46808`) carries NO stack guard. Once a pour or
+        // pickup empty the last bucket (`sItem.stack--` → 0, `:46833`/
+        // `:46838`/`:46847`/`:46918`/`:46938`/`:46958`) and
+        // `PutItemInInventoryFromItemUsage(205)` (`:42544-42563`) stores the
+        // Empty Bucket in another partial 205 stack, the selected slot stays
+        // on the used kind with `stack == 0` (still `IsAir`, `Item.cs:379-388`)
+        // and `!ItemTimeIsZero || itemAnimation <= 0 || !controlUseItem`
+        // (`:46806`) lets the next `itemTime` expiry re-enter the action
+        // mid-swing (`sItem.stack--` can then go to -1). The port's `count`
+        // is a `u32` and the ghost slot would re-pour/re-pick per `itemTime`
+        // inside one swing, so the port refuses the zero-count action
+        // mid-swing (a one-action-per-stack floor, the safe stand-in) and
+        // clears the emptied slot to `EMPTY_SLOT` at the swing end, the
+        // `TurnToAir` tick (`Player.cs:43234-43238`).
         if app.swing <= 0.0 {
             app.inventory[app.selected] = crate::item::EMPTY_SLOT;
             return false;
@@ -229,12 +257,16 @@ fn bucket_pickup(
     play_splash(app);
     app.item_time = super::held_use_time_ticks(held) as f32 * super::ONE_TICK_SECS;
     let mut num3 = i32::from(target.liquid);
-    // `:46377-46379` — `liquid = 0; lava(false); honey(false)`. The SHIMMER
-    // bit is NOT cleared (the C# clears only lava/honey): a 3032 draw off a
-    // shimmer cell leaves the shimmer type on the dry cell.
+    // `Player.cs:46854-46856` — `liquid = 0; lava(false); honey(false)`.
+    // `Tile.lava(false)` clears `bTileHeader & 0x20` and `Tile.honey(false)`
+    // clears `0x40` (`Tile.cs:345-382`), so the 2-bit kind field
+    // `(bTileHeader & 0x60) >> 5` (`Tile.cs:235-238`) reads 0 — water — after
+    // the wipe, including a shimmer cell (`0x60` sets both bits). The port's
+    // separate bits (`tile.rs:15-17`) must all be cleared: `clear_liquid_kind`
+    // leaves the water default.
     if let Some(t) = app.world.tile_mut(tx, ty) {
         t.liquid = 0;
-        t.flags &= !(FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY);
+        t.clear_liquid_kind();
     }
     app.world.mark_chunk(tx, ty);
     // `:46380` SquareTileFrame(resetFrame: false) + `:46387` AddWater (SP).
@@ -265,7 +297,11 @@ fn bucket_pickup(
                     t.liquid -= num4 as u8;
                     t.set_liquid_kind(lq_kind(liquid_type));
                     if t.liquid == 0 {
-                        t.flags &= !(FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY);
+                        // `:46884-46888` — the drained cell's
+                        // `lava(false); honey(false)` pair resets the 2-bit
+                        // kind field to 0 (water), the shimmer `0x60` included
+                        // (`Tile.cs:345-382`); clear the port's three bits.
+                        t.clear_liquid_kind();
                     }
                 }
                 app.world.mark_chunk(k, l);
@@ -279,7 +315,7 @@ fn bucket_pickup(
 /// The placement arm (`Player.cs:46425-46503`): pour a full 255 cell of the
 /// bucket's type, hand back an Empty Bucket (the bottomless kinds keep their
 /// stack), re-frame. The SP path wakes the liquid through SquareTileFrame's
-/// own `TileFrame` AddWater (`WorldGen.cs:81344-81347`) — the C# placement
+/// own `TileFrame` AddWater (`WorldGen.cs:82853-82856`) — the C# placement
 /// arms call only `NetMessage.sendWater` (MP), never AddWater directly.
 fn bucket_place(app: &mut App, tx: i32, ty: i32, held: ItemSlot, target: tr_core::tile::Tile) {
     let kind = held.kind;
@@ -435,13 +471,54 @@ fn play_splash(app: &mut App) {
     }
 }
 
-/// `WorldGen.SquareTileFrame` (`WorldGen.cs:80185-80196`) + the liquid wake
-/// its `TileFrame` walk runs (`WorldGen.cs:81344-81347`: every framed cell
+/// `SquareTileFrame`'s `TileFrame` visit order (`WorldGen.cs:81694-81705`):
+/// grouped by dx (outer), dy ascending (inner) — the column-major order the
+/// C# `TileFrame(i + dx, j + dy)` calls run in (same sequence as
+/// `tr-core`'s private `edit::kill::SQUARE_FRAME_ORDER`).
+const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 0),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+];
+
+/// The `SquareTileFrame` liquid wake: each of the nine `TileFrame` visits
+/// (`WorldGen.cs:81696-81704`) calls `Liquid.AddWater(i, j)` when
+/// `tile.liquid > 0 && Main.netMode != 1 && !generatingWorld`
+/// (`WorldGen.cs:82853-82856`), in the same column-major order. The generic
+/// `LiquidSystem::wake_around` walks the 3×3 row-major, so the bucket arm
+/// queues the nine cells here in the C# order (`Liquid.cs:1195-1215`'s
+/// submerged-object kills then land on the C# sequence too).
+fn wake_square_frame(app: &mut App, cx: i32, cy: i32) {
+    for (dx, dy) in SQUARE_FRAME_ORDER {
+        app.liquids.add_water(
+            &mut app.world,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            cx + dx,
+            cy + dy,
+        );
+    }
+}
+
+/// `WorldGen.SquareTileFrame` (`WorldGen.cs:81694-81705`) + the liquid wake
+/// its `TileFrame` walk runs (`WorldGen.cs:82853-82856`: every framed cell
 /// holding liquid joins the active list in SP). `reset_frame` selects the
 /// port's two seams: `actuation_square_frame` (resetFrame: false, the pickup
 /// arm) vs `square_tile_frame_default` (resetFrame: true, the pour). The
 /// support-check drops spawn on the `UpdatePlayers` stream (the ItemCheck
 /// caller), the spawn_force_clear_area precedent.
+///
+/// AUDIT 3 c2765 (PARTIAL): the wake is queued in the C# column-major
+/// `SQUARE_FRAME_ORDER` (not row-major `wake_around`). The C# `AddWater`
+/// runs interleaved per cell inside `TileFrame`; `tr-core`'s framing walk
+/// (`edit::kill::square_tile_frame_ordered`) runs the whole 3×3 first and
+/// exposes no per-cell `TileFrame` entry, so that interleave stays a
+/// cross-file follow-up.
 fn frame_and_wake(app: &mut App, x: i32, y: i32, reset_frame: bool) {
     let drops = if reset_frame {
         edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.stream(crate::app::RngKey::UpdatePlayers))
@@ -464,6 +541,141 @@ fn frame_and_wake(app: &mut App, x: i32, y: i32, reset_frame: bool) {
             );
         }
     }
-    app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), x, y, 1);
+    wake_square_frame(app, x, y);
     app.world_key = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{object_world, slot};
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use tr_core::tile::FLAG_ACTIVE;
+
+    /// The 40×40 `object_world` fixture (stone floor at y = 20) with the
+    /// liquid engine rebuilt for its grid.
+    fn test_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        app.liquids = tr_core::liquid::LiquidSystem::new(&app.world);
+        app.rngs.reset(app.world.seed as i32);
+        app
+    }
+
+    /// c2763 — documented deviation: a zero-count ghost bucket (the emptied
+    /// slot C# keeps mid-swing when `PutItemInInventoryFromItemUsage(205)`
+    /// lands in another partial 205 stack) refuses the action while the swing
+    /// is live (`Player.cs:46795-46808` has no stack guard, but the port's
+    /// `count` is `u32` and stops at the one-action-per-stack floor), then
+    /// clears to `EMPTY_SLOT` at the animation-zero tick
+    /// (`Player.cs:43234-43238` `TurnToAir`).
+    #[test]
+    fn c2763_emptied_bucket_refuses_mid_swing_and_clears_at_swing_end() {
+        let mut app = test_app();
+        app.inventory[app.selected] = slot(206, 0); // ghost Water Bucket
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(
+            super::use_buckets(&mut app, 20, 19),
+            "the bucket kind still consumes the use tick"
+        );
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            0,
+            "the zero-stack slot never pours mid-swing"
+        );
+        assert_eq!(app.inventory[app.selected].kind, 206, "kind kept through the swing");
+        assert_eq!(app.inventory[app.selected].count, 0, "count stays 0 (u32, no -1)");
+        app.swing = 0.0;
+        assert!(!super::use_buckets(&mut app, 20, 19));
+        assert_eq!(
+            app.inventory[app.selected],
+            crate::item::EMPTY_SLOT,
+            "the emptied slot clears at the swing end (`TurnToAir`)"
+        );
+    }
+
+    /// c2764 — the pickup wipe matches `Tile.lava(false)` + `Tile.honey(false)`
+    /// (`Tile.cs:345-382`): the 2-bit `bTileHeader & 0x60` kind field
+    /// (`Tile.cs:235-238`) goes to 0 (water) even for a shimmer cell
+    /// (`0x60`). The old LAVA|HONEY-only mask left the port's separate
+    /// `FLAG_LIQUID_SHIMMER` bit stale on the dry target and on the emptied
+    /// neighbour (`Player.cs:46854-46856`, `:46884-46888`).
+    #[test]
+    fn c2764_pickup_wipe_clears_shimmer_kind_to_water() {
+        let mut app = test_app();
+        {
+            let t = app.world.tile_mut(20, 19).unwrap();
+            t.liquid = 120;
+            t.set_liquid_kind(LiquidKind::Shimmer);
+        }
+        {
+            let t = app.world.tile_mut(19, 19).unwrap();
+            t.liquid = 20;
+            t.set_liquid_kind(LiquidKind::Shimmer);
+        }
+        let held = slot(3032, 1); // Super Absorbant Sponge (draws shimmer)
+        let target = *app.world.tile(20, 19).unwrap();
+        let tk = target.liquid_kind();
+        super::bucket_pickup(&mut app, 20, 19, held, target, tk);
+        let t = *app.world.tile(20, 19).unwrap();
+        assert_eq!(t.liquid, 0, "the target cell drained");
+        assert_eq!(
+            t.liquid_kind(),
+            LiquidKind::Water,
+            "lava(false)+honey(false) resets the kind to 0 (water)"
+        );
+        let nb = *app.world.tile(19, 19).unwrap();
+        assert_eq!(nb.liquid, 0, "the 20-unit same-type neighbour drained");
+        assert_eq!(
+            nb.liquid_kind(),
+            LiquidKind::Water,
+            "emptied neighbour kind resets to water too (`:46884-46888`)"
+        );
+    }
+
+    /// c2765 — `SquareTileFrame` visits `TileFrame` column-major
+    /// (`WorldGen.cs:81696-81704`) and each visit calls `Liquid.AddWater` for
+    /// a liquid cell (`WorldGen.cs:82853-82856`). The wake order is observed
+    /// through `AddWater`'s submerged-object kill (`Liquid.cs:1195-1215`),
+    /// which records one edit per water-death object: the torch 4 at (-1, 0)
+    /// must be queued before the cobweb 51 at (0, -1) — the row-major
+    /// `wake_around` order visits (0, -1) first.
+    #[test]
+    fn c2765_wake_queues_square_frame_cells_column_major() {
+        let mut app = test_app();
+        {
+            // Torch 4 supported by the stone floor at (19, 20); survives the
+            // framing pass, dies to `AddWater`'s water-death check.
+            let t = app.world.tile_mut(19, 19).unwrap();
+            t.kind = 4;
+            t.flags |= FLAG_ACTIVE;
+            t.liquid = 255;
+            t.set_liquid_kind(LiquidKind::Water);
+        }
+        {
+            // Cobweb 51: no frame-important def, survives framing, water
+            // death (`Main.tileWaterDeath[51]`).
+            let t = app.world.tile_mut(20, 18).unwrap();
+            t.kind = 51;
+            t.flags |= FLAG_ACTIVE;
+            t.liquid = 255;
+            t.set_liquid_kind(LiquidKind::Water);
+        }
+        let held = slot(206, 1); // Water Bucket
+        let target = *app.world.tile(20, 19).unwrap();
+        super::bucket_place(&mut app, 20, 19, held, target);
+        let kills: Vec<u16> = app
+            .liquids
+            .drain_edit_kills()
+            .iter()
+            .map(|k| k.kind)
+            .collect();
+        assert_eq!(
+            kills,
+            vec![4, 51],
+            "AddWater ran column-major: (-1,0) torch before (0,-1) cobweb"
+        );
+    }
 }
