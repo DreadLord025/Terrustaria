@@ -6,6 +6,7 @@ use super::noise::Rng;
 use super::terrain::{Layers, SurfaceMap};
 use super::{GenOptions, TILE_DIRT, TILE_GRASS, TILE_SAND, TILE_SNOW};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
+use crate::spread::ConversionFlavor;
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, LiquidKind, Tile};
 use crate::tiledata::{self as td, SET_CAN_BE_CLEARED_DURING_GENERATION, TILE_SOLID};
 use crate::tree;
@@ -730,11 +731,13 @@ pub(crate) fn plant_cacti(world: &mut World, rng: &mut Rng, map: &SurfaceMap, wi
 /// The `Spreading Grass` pass's classic arm
 /// (`WorldGen.cs:18366-18575`, W4-d104 pass 31 тАФ the full pass name is
 /// `SpreadingGrassOnSurfaceSunflowersEvilsOnSurfaceAndLavaCleanup`): the
-/// two surface sweeps. The remix arm (`:18481-18572` тАФ the surface-layer
-/// grass, the sunflowers, the evil Convert band, the hive/lava cleanup)
-/// is the remix-seed lane's (d107). The classic arm draws NO RNG тАФ the
-/// step still takes its own `pass_rng("Spreading Grass")` stream slot so
-/// the remix arm lands without a ledger shift.
+/// two surface sweeps. The remix arm (`:18483-18572` тАФ the surface-layer
+/// grass, the sunflowers, the evil Convert band, the hive/lava cleanup) is
+/// ported at [`pass_spreading_grass_remix`] (F489 c3402); the pipeline step
+/// still calls only this classic body тАФ the helper wiring is the cross-file
+/// remainder. The classic arm draws NO RNG тАФ the step still takes its own
+/// `pass_rng("Spreading Grass")` stream slot so the remix arm lands without
+/// a ledger shift.
 ///
 /// Sweep 1 (`:18371-18442`): over the ┬▒50-margin columns down to
 /// `worldSurface`, the jungle-grass 60 spreads to adjacent dirt (grass
@@ -860,6 +863,142 @@ pub(crate) fn pass_spreading_grass(
                 flag2 = true;
             }
             num4 += 1;
+        }
+    }
+}
+
+/// The remix arm of `Spreading Grass` (`WorldGen.cs:18483-18572`, F489
+/// c3402): the surface-layer dirt→grass sweep, the 1-in-20 sunflower sweep
+/// (`PlaceTile(..., 27, mute: true)`), the evil `Convert` band with
+/// `color(0)`/`wallColor(0)`, and the `QuickWater(-2)` + liquid-box drain.
+/// Runs on the pass's `genRand` stream after the classic arm (which draws no
+/// RNG).
+///
+/// F489 cross-file remainder: `pipeline.rs::step_spreading_grass` still calls
+/// only [`pass_spreading_grass`]. Wire this helper there on the remix lane
+/// with `gv.layers().rock_low as i32` (`GenVars.remixSurfaceLayerLow`,
+/// `TerrainPass.cs:242`), `world.height - 350`
+/// (`GenVars.remixSurfaceLayerHigh`, `TerrainPass.cs:240,243`),
+/// `gv.water_line`, `gv.shimmer_position` and `&mut streams.pass_rng()`.
+#[allow(dead_code)]
+pub(crate) fn pass_spreading_grass_remix(
+    world: &mut World,
+    world_surface: f64,
+    remix_layer_low: i32,
+    remix_layer_high: i32,
+    water_line: i32,
+    shimmer_position: Option<(i32, i32)>,
+    rng: &mut Rng,
+) {
+    let (width, height) = (world.width, world.height);
+    // `:18486-18495` — the surface-layer dirt 0 → grass 2 sweep. The
+    // `Next(-1, 2)` start roll is drawn ONCE per column (the C# loop init).
+    for x in 5..width - 5 {
+        let mut y = remix_layer_low + rng.range(-1, 2);
+        while y < remix_layer_high {
+            let is_dirt = world.tile(x, y).is_some_and(|t| t.kind == 0 && t.active());
+            if is_dirt
+                && (!world.tile_active(x - 1, y - 1)
+                    || !world.tile_active(x, y - 1)
+                    || !world.tile_active(x + 1, y - 1)
+                    || !world.tile_active(x - 1, y)
+                    || !world.tile_active(x + 1, y)
+                    || !world.tile_active(x - 1, y + 1)
+                    || !world.tile_active(x, y + 1)
+                    || !world.tile_active(x + 1, y + 1))
+            {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.kind = 2;
+                }
+            }
+            y += 1;
+        }
+    }
+    // `:18497-18506` — the sunflower sweep: grass 2 with open air above and
+    // `Next(20) == 0` takes `PlaceTile(x, y - 1, 27, mute: true)`. The
+    // `place_sunflower` wrapper carries the PlaceTile liquid gate + seat
+    // clear + `PlaceSunflower` style draws, all on this stream.
+    for x in 5..width - 5 {
+        let mut y = remix_layer_low + rng.range(-1, 2);
+        while y < remix_layer_high {
+            if world.tile(x, y).is_some_and(|t| t.kind == 2)
+                && !world.tile_active(x, y - 1)
+                && rng.range(0, 20) == 0
+            {
+                place_sunflower(world, x, y - 1, world_surface, rng);
+            }
+            y += 1;
+        }
+    }
+    // `:18508-18551` — the evil conversion band. `||` short-circuits: the
+    // first `Next(3)` is drawn for EVERY cell, the second only when the
+    // first test failed, the third only when both failed (`:18519`).
+    let conversion_type = if world.crimson { 4 } else { 1 };
+    let num9 = width / 7;
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    let crimson_left = world.crimson_left;
+    for x in 10..width - 10 {
+        for y in 10..height - 10 {
+            let in_band = (y as f64) < world_surface + rng.range(0, 3) as f64
+                || x < num9 + rng.range(0, 3)
+                || x >= width - num9 - rng.range(0, 3);
+            if !in_band {
+                continue;
+            }
+            let flavor = if drunk {
+                // `:18521-18542` — the drunk half split, `Next(-2, 3)` per
+                // converted cell.
+                let left = x < width / 2 + rng.range(-2, 3);
+                if crimson_left {
+                    if left {
+                        ConversionFlavor::Crimson
+                    } else {
+                        ConversionFlavor::Corruption
+                    }
+                } else if left {
+                    ConversionFlavor::Corruption
+                } else {
+                    ConversionFlavor::Crimson
+                }
+            } else if conversion_type == 4 {
+                ConversionFlavor::Crimson
+            } else {
+                ConversionFlavor::Corruption
+            };
+            // `:18527-18545` — `Convert(x, y, type)` on the pass stream (the
+            // stream-threaded arm, `finish_remix.rs`'s seam).
+            crate::spread::convert_cell_flavor_rng(world, x, y, flavor, true, &mut rng.0);
+            // `:18547-18548` — `color(0)` / `wallColor(0)`.
+            if let Some(t) = world.tile_mut(x, y) {
+                t.set_paint(0);
+            }
+            world.set_wall_paint(x, y, 0);
+        }
+    }
+    // `:18553-18571` — `Main.tileSolid[225] = true` ... `QuickWater(-2)` ...
+    // the liquid-box drain ... `tileSolid[225] = false` / `[484] = false`.
+    // In the port 225 is already solid in the generated `TILE_SOLID` table
+    // (`Main.cs:10522`) and 484's false poke is the known static-table
+    // deviation (`settle_liquids.rs:174-175`), so both toggles are no-ops.
+    {
+        let mut sys = crate::liquid::LiquidSystem::new(world);
+        sys.set_gen_settle_context(water_line, world.lava_line, true);
+        sys.set_gen_shimmer_position(shimmer_position);
+        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+        // `Liquid.QuickWater(-2)` (`Liquid.cs:104-148`) on the pass stream.
+        sys.quick_water(world, &mut rng.0, -1, -1);
+    }
+    if !world.seeds.contains(SeedFlags::SKYBLOCK) {
+        super::settle_liquids::liquid_interactions_cleanup(world);
+    }
+    let num12 = (width as f64 * 0.31) as i32;
+    let num13 = (width as f64 * 0.69) as i32;
+    let num14 = height - 135;
+    for x in num12..num13 + 15 {
+        for y in (height - 200)..num14 {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.liquid = 0;
+            }
         }
     }
 }
@@ -1219,7 +1358,8 @@ pub(crate) fn pass_surface_ore_and_stone(
 
 /// The `Place Fallen Log` arm of `FallenLogsAndWaterFeatures`
 /// (`WorldGen.cs:18642-18784`, W4-d104 pass 33): `width/2100 +
-/// Next(-1, 2)` logs (the remix `Next(0, 2)` arm is the seed lane's),
+/// Next(-1, 2)` logs (the remix `Next(0, 2)` arm rides
+/// [`pass_place_fallen_log_with_remix`], F489 c3403),
 /// each a 30000-attempt retry тАФ the ┬▒400 beach margin column, the
 /// `Next(10, worldSurface)` row, the budget-end relaxations (`flag` at
 /// `num3 < 5000` skips the scans, the centre re-roll only above 2500,
@@ -1237,6 +1377,37 @@ pub(crate) fn pass_place_fallen_log(
     log_anchor: &mut Option<(i32, i32)>,
     rng: &mut Rng,
 ) {
+    pass_place_fallen_log_with_remix(
+        world,
+        world_surface,
+        not_the_bees,
+        log_anchor,
+        rng,
+        None,
+    );
+}
+
+/// [`pass_place_fallen_log`] with the remix arm's `GenVars.remixSurfaceLayer*`
+/// band (`WorldGen.cs:18655, 18672-18703`, F489 c3403): `Some((low, high))`
+/// runs the remix count roll `Next(0, 2)`, the second `j` draw
+/// `Next(low, high)`, the drop-scan bound `j <= high` and the `!remix` gate on
+/// the `worldSurface - 10` veto; `None` is the classic arm.
+///
+/// F489 cross-file remainder: `pipeline.rs::step_place_fallen_log` still calls
+/// the classic wrapper ([`pass_place_fallen_log`]). Wire it there with
+/// `Some((gv.layers().rock_low as i32, world.height - 350))` when
+/// `opts.flags.contains(SeedFlags::REMIX)` — `GenVars.remixSurfaceLayerLow =
+/// (int)GenVars.rockLayerLow` and `remixSurfaceLayerHigh = maxTilesY - 350`
+/// (`TerrainPass.cs:240-243`).
+#[allow(dead_code)]
+pub(crate) fn pass_place_fallen_log_with_remix(
+    world: &mut World,
+    world_surface: f64,
+    not_the_bees: bool,
+    log_anchor: &mut Option<(i32, i32)>,
+    rng: &mut Rng,
+    remix_layer: Option<(i32, i32)>,
+) {
     // The sub-vanilla width guard: the column draw `Next(400, width -
     // 400)` throws on a тЙд800-wide world тАФ skip before any draw.
     if world.width <= 800 {
@@ -1248,9 +1419,16 @@ pub(crate) fn pass_place_fallen_log(
     let frozen = world.micro_seeds.contains(crate::seeds::MicroSeedFlags::WORLD_IS_FROZEN);
     let desert = world.micro_seeds.contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+    let remix = remix_layer.is_some();
+    // `:18655` — classic `Next(-1, 2)`, remix `Next(0, 2)`.
     // `num` may go negative on narrow worlds тАФ the C# for-loop simply
     // runs zero times; Rust's `0..num` is empty the same way.
-    let num = world.width / 2100 + rng.range(-1, 2);
+    let num = world.width / 2100
+        + if remix {
+            rng.range(0, 2)
+        } else {
+            rng.range(-1, 2)
+        };
     for _ in 0..num {
         let num2 = 380 + 20;
         let mut num3 = if skyblock { 3000 } else { 30000 };
@@ -1259,6 +1437,11 @@ pub(crate) fn pass_place_fallen_log(
             num3 -= 1;
             let mut num5 = rng.range(num2, world.width - num2);
             let mut j = rng.range(10, world_surface as i32);
+            if let Some((low, high)) = remix_layer {
+                // `:18672-18675` — the remix row override: a SECOND draw on
+                // top of the classic `Next(10, worldSurface)` above.
+                j = rng.range(low, high);
+            }
             let flag = num3 < num4;
             if num3 > num4 / 2 {
                 while (num5 as f64) > world.width as f64 * 0.4
@@ -1269,13 +1452,25 @@ pub(crate) fn pass_place_fallen_log(
             }
             if world.tile(num5, j).is_some_and(|t| !t.active() && t.wall == 0) {
                 let mut flag2 = true;
-                // The drop scan (`:18695-18699`).
-                while world.tile(num5, j).is_some_and(|t| !t.active() && t.wall == 0)
-                    && (j as f64) <= world_surface
-                {
-                    j += 1;
+                // The drop scan (`:18691-18702`): classic stops at
+                // `worldSurface`, remix at `remixSurfaceLayerHigh`.
+                if let Some((_, high)) = remix_layer {
+                    while world.tile(num5, j).is_some_and(|t| !t.active() && t.wall == 0)
+                        && j <= high
+                    {
+                        j += 1;
+                    }
+                } else {
+                    while world.tile(num5, j).is_some_and(|t| !t.active() && t.wall == 0)
+                        && (j as f64) <= world_surface
+                    {
+                        j += 1;
+                    }
                 }
-                if (j as f64) > world_surface - 10.0 {
+                // `:18703` — the veto is classic-only (`&& !remixWorldGen`),
+                // so in remix mode the `else if (!flag)` scan below still
+                // runs even when `j > worldSurface - 10`.
+                if (j as f64) > world_surface - 10.0 && !remix {
                     flag2 = false;
                 } else if !flag {
                     // The ┬▒50 biome scan (`:18704-18744`).
@@ -3045,10 +3240,10 @@ pub(crate) fn grass_wall(world: &mut World, world_surface: f64, rng: &mut Rng, o
     }
     // `maxTileCount = 3500` (`:19755`) тАФ the census cap, [`MAX_TILE_COUNT`].
     let dont_starve = opts.flags.contains(SeedFlags::DONT_STARVE);
-    // `SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
-    // (`WorldGen.cs:269-279`): noSpiderCaves && activeSecretSeedCount < 4.
-    let no_spider_actually = opts.micro_flags.contains(MicroSeedFlags::NO_SPIDER_CAVES)
-        && crate::seeds::active_secret_seed_count(opts.micro_flags) < 4;
+    // `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`):
+    // `noSpiderCaves.Enabled && !manySpiderCaves.Enabled` — no secret-seed
+    // count term, and `MANY_SPIDER_CAVES` inverts it (F489 c3409).
+    let no_spiders = opts.micro_flags.no_spiders();
     // The wall-spread sweep (`:19757-19815`) тАФ i-outer, j-inner, the
     // `Next(4)` gate first (`:19761`). The row count is the C# loop bound
     // `(double)j < worldSurface - 10.0` evaluated once (the house
@@ -3117,7 +3312,7 @@ pub(crate) fn grass_wall(world: &mut World, world_surface: f64, rng: &mut Rng, o
                 // The Don't Starve spider-wall arm (`:19803-19806`) тАФ the
                 // `Next(maxValue)` draw short-circuits behind dontStarve and
                 // ahead of the noSpiderCaves check.
-                if dont_starve && rng.range(0, max_value) != 0 && !no_spider_actually {
+                if dont_starve && rng.range(0, max_value) != 0 && !no_spiders {
                     wall_type = WALL_SPIDER_UNSAFE;
                 }
                 spread_wall(world, num, num2, wall_type);
@@ -3309,6 +3504,48 @@ mod grass_wall_tests {
         };
         grass_wall(&mut sky, 100.0, &mut Rng(42), &sky_opts);
         assert_eq!(sky.tiles, before, "skyblock skips the pass");
+    }
+
+    /// F489 c3409: `WorldGen.cs:19803` reads
+    /// `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`):
+    /// `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`. A lone
+    /// `NO_SPIDER_CAVES` disables the Don't Starve spider wall (62);
+    /// `MANY_SPIDER_CAVES` re-enables it, independent of the secret-seed
+    /// count (the old `activeSecretSeedCount < 4` predicate let 4+ seeds fire
+    /// and ignored `MANY_SPIDER_CAVES`).
+    #[test]
+    fn f489_no_spiders_gates_the_spider_wall() {
+        let run = |micro: u64, seed: u64| -> usize {
+            let opts = GenOptions {
+                width: 512,
+                height: 512,
+                seed: 42,
+                flags: SeedFlags::from(SeedFlags::DONT_STARVE),
+                micro_flags: MicroSeedFlags::from(micro),
+                ..Default::default()
+            };
+            let mut w = wall_world(200, 120);
+            grass_wall(&mut w, 100.0, &mut Rng(seed), &opts);
+            w.tiles.iter().filter(|t| t.wall == WALL_SPIDER_UNSAFE).count()
+        };
+        for seed in 1..=20 {
+            assert_eq!(
+                run(MicroSeedFlags::NO_SPIDER_CAVES, seed),
+                0,
+                "noSpiders: the 62 spider wall arm is off (seed {seed})"
+            );
+        }
+        assert!(
+            (1..=20).any(|s| run(
+                MicroSeedFlags::NO_SPIDER_CAVES | MicroSeedFlags::MANY_SPIDER_CAVES,
+                s
+            ) > 0),
+            "manySpiderCaves re-enables the 62 wall"
+        );
+        assert!(
+            (1..=20).any(|s| run(MicroSeedFlags::MANY_SPIDER_CAVES, s) > 0),
+            "manySpiderCaves without noSpiderCaves keeps the 62 wall"
+        );
     }
 }
 
@@ -4333,5 +4570,271 @@ mod d105_tests {
             }
             assert!(found, "a seed rolls the Next(2) hit for slope {expected}");
         }
+    }
+}
+
+#[cfg(test)]
+mod f489_tests {
+    use super::*;
+
+    fn remix_world(width: i32, height: i32) -> World {
+        let mut w = World::new("sgr".into(), width, height);
+        w.seeds = SeedFlags::from(SeedFlags::REMIX);
+        w
+    }
+
+    /// F489 c3402: the remix arm's draw ledger on an empty world: per column
+    /// the two `Next(-1, 2)` sweep-start rolls, per evil-band cell exactly ONE
+    /// `Next(3)` (the C# `||` short-circuits on the true first test), and no
+    /// other draws (`QuickWater`/cleanup draw nothing on air). Width 60 →
+    /// 50 grass-sweep columns + 50 sunflower columns; the 40 × 20 evil band
+    /// with `worldSurface = 1000` always passes the first test.
+    #[test]
+    fn c3402_spreading_grass_remix_draw_ledger_and_no_tile_writes() {
+        let mut w = remix_world(60, 40);
+        let before = w.tiles.clone();
+        let seed = 7u64;
+        let mut rng = Rng(seed);
+        pass_spreading_grass_remix(&mut w, 1000.0, 10, 25, 100, None, &mut rng);
+        assert_eq!(w.tiles, before, "an empty world keeps its tiles");
+        let expected = 2 * (60 - 10) + (60 - 20) * (40 - 20);
+        let mut replay = Rng(seed);
+        for _ in 0..expected {
+            let _ = replay.next_u32();
+        }
+        assert_eq!(rng.0, replay.0, "exactly {expected} pass samples");
+    }
+
+    /// F489 c3402: the remix arm's three sweeps on a hand-crafted world:
+    /// exposed dirt 0 → grass 2, buried dirt stays, the 1-in-20 sunflower
+    /// (`PlaceTile(27)`) lands on a grass pair, the evil band `Convert(1)`
+    /// turns grass 2 into corrupt grass 23 and clears `color`/`wallColor`
+    /// (paint), and the crimson world converts to 199.
+    #[test]
+    fn c3402_spreading_grass_remix_grasses_plants_converts_and_clears_paint() {
+        let build = || {
+            let mut w = remix_world(80, 80);
+            let put = |w: &mut World, x: i32, y: i32, kind: u16, wall: u16| {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind,
+                    wall,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            };
+            // Exposed dirt at x=6 (left of the x>=10 evil band): becomes grass.
+            put(&mut w, 6, 25, TILE_DIRT, 0);
+            // Buried dirt at (8,25): all 8 neighbours active → stays dirt.
+            for x in 7..=9 {
+                for y in 24..=26 {
+                    if (x, y) != (8, 25) {
+                        put(&mut w, x, y, 1, 0);
+                    }
+                }
+            }
+            put(&mut w, 8, 25, TILE_DIRT, 0);
+            // A grass row with open air above for the sunflower sweep.
+            for x in 20..=60 {
+                put(&mut w, x, 25, TILE_GRASS, 0);
+            }
+            // Painted grass in the evil band: Convert(1) + color(0)/wallColor(0).
+            put(&mut w, 15, 15, TILE_GRASS, 2);
+            if let Some(t) = w.tile_mut(15, 15) {
+                t.set_paint(5);
+            }
+            w.set_wall_paint(15, 15, 7);
+            w
+        };
+        let mut placed = false;
+        for seed in 1u64..=30 {
+            let mut w = build();
+            let mut rng = Rng(seed);
+            pass_spreading_grass_remix(&mut w, 100.0, 20, 40, 100, None, &mut rng);
+            assert_eq!(w.tile(6, 25).unwrap().kind, 2, "exposed dirt takes grass");
+            assert_eq!(w.tile(8, 25).unwrap().kind, 0, "buried dirt stays dirt");
+            let painted = w.tile(15, 15).unwrap();
+            assert_eq!(painted.kind, 23, "corruption converts grass 2 → 23");
+            assert_eq!(painted.paint(), 0, "color(0) clears the tile paint");
+            assert_eq!(w.wall_paint(15, 15), 0, "wallColor(0) clears wall paint");
+            if w.tiles.iter().any(|t| t.active() && t.kind == 27) {
+                placed = true;
+                break;
+            }
+        }
+        assert!(placed, "a seed rolls the 1-in-20 sunflower on the grass row");
+        // Crimson world flavour (`conversionType = 4`).
+        let mut w = build();
+        w.crimson = true;
+        let mut rng = Rng(1);
+        pass_spreading_grass_remix(&mut w, 100.0, 20, 40, 100, None, &mut rng);
+        assert_eq!(w.tile(15, 15).unwrap().kind, 199, "crimson converts to 199");
+    }
+
+    /// A flat grass-2 floor row at `ground` in a 2100-wide world
+    /// (`width/2100 == 1`, so the remix count `1 + Next(0, 2)` never runs
+    /// zero iterations).
+    fn log_world(ground: i32) -> World {
+        let mut w = World::new("fl".into(), 2100, 900);
+        for x in 0..2100 {
+            let i = w.index(x, ground);
+            w.tiles[i] = Tile {
+                kind: TILE_GRASS,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        w
+    }
+
+    /// F489 c3403: the remix arm's differences on the fallen-log pass: the
+    /// count roll `Next(0, 2)`, the second `j` draw `Next(low, high)`, the
+    /// drop-scan bound `j <= high`, and the `!remix` gate on the
+    /// `worldSurface - 10` veto. Ground at 500, worldSurface 325 (classic
+    /// rejects it): classic places nothing; remix capped at 450 places
+    /// nothing; remix bound 550 reaches the ground, places a 488 and replays
+    /// byte-equal.
+    #[test]
+    fn c3403_fallen_log_remix_band_and_veto() {
+        let mut classic = log_world(500);
+        let mut c_anchor = None;
+        pass_place_fallen_log(&mut classic, 325.0, false, &mut c_anchor, &mut Rng(42));
+        assert!(
+            !classic.tiles.iter().any(|t| t.active() && t.kind == 488),
+            "classic veto: ground below worldSurface is never reached"
+        );
+        // Skyblock's 3000/500 attempt ladder keeps the failing drop-scan
+        // retries cheap; a grass floor at 30 below band high 12 is never
+        // reached by the bounded drop scan (which stops at high + 1 = 13).
+        let mut capped = World::new("fl".into(), 2100, 40);
+        capped.seeds = SeedFlags::from(SeedFlags::SKYBLOCK);
+        for x in 0..2100 {
+            let i = capped.index(x, 30);
+            capped.tiles[i] = Tile {
+                kind: TILE_GRASS,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        let mut cap_anchor = None;
+        pass_place_fallen_log_with_remix(
+            &mut capped,
+            325.0,
+            false,
+            &mut cap_anchor,
+            &mut Rng(42),
+            Some((5, 12)),
+        );
+        assert!(
+            !capped.tiles.iter().any(|t| t.active() && t.kind == 488),
+            "the remix drop scan is bounded by remixSurfaceLayerHigh"
+        );
+        let mut a = log_world(500);
+        let mut b = log_world(500);
+        let mut la = None;
+        let mut lb = None;
+        pass_place_fallen_log_with_remix(
+            &mut a,
+            325.0,
+            false,
+            &mut la,
+            &mut Rng(42),
+            Some((300, 550)),
+        );
+        pass_place_fallen_log_with_remix(
+            &mut b,
+            325.0,
+            false,
+            &mut lb,
+            &mut Rng(42),
+            Some((300, 550)),
+        );
+        assert!(
+            a.tiles.iter().any(|t| t.active() && t.kind == 488),
+            "the remix arm places the fallen log below worldSurface"
+        );
+        assert_eq!(a.tiles, b.tiles, "remix a == b");
+        assert_eq!(la, lb, "the log anchor replays");
+    }
+
+    /// F489 c3403: RNG ledger on an all-air 1100×40 world with the skyblock
+    /// 3000/500 attempt ladder, replayed draw-for-draw. Classic: count
+    /// `Next(-1, 2)` then per attempt `num5`, `j` and the centre-band
+    /// `num5` re-rolls. Remix: count `Next(0, 2)` (a seed where it is 1 while
+    /// `Next(-1, 2)` is not 1), then the classic `num5` + `j` PLUS the remix
+    /// `Next(low, high)` override before the re-roll = one extra draw per
+    /// attempt; the drop scan and ground rejection add nothing.
+    #[test]
+    fn c3403_fallen_log_count_and_second_j_draw_ledger() {
+        let skyblock = SeedFlags::from(SeedFlags::SKYBLOCK);
+        let remix_seed = (1u64..=1000)
+            .find(|&s| {
+                let mut p = Rng(s);
+                let a = p.range(0, 2);
+                let mut q = Rng(s);
+                let b = q.range(-1, 2);
+                a == 1 && b != 1
+            })
+            .expect("a seed where remix count is 1 and classic is not");
+        let mut w = World::new("fl".into(), 1100, 40);
+        w.seeds = skyblock;
+        let mut rng = Rng(remix_seed);
+        let mut anchor = None;
+        pass_place_fallen_log_with_remix(
+            &mut w,
+            30.0,
+            false,
+            &mut anchor,
+            &mut rng,
+            Some((5, 15)),
+        );
+        // Replay the C# draw schedule: count, then per attempt num5, the
+        // classic j, the remix j override, then the centre-band num5 re-roll.
+        let mut rep = Rng(remix_seed);
+        assert_eq!(rep.range(0, 2), 1);
+        let mut num3 = 3000i32;
+        while num3 > 0 {
+            num3 -= 1;
+            let mut num5 = rep.range(400, 1100 - 400);
+            let _classic_j = rep.range(10, 30);
+            let _remix_j = rep.range(5, 15);
+            if num3 > 250 {
+                while (num5 as f64) > 1100.0 * 0.4 && (num5 as f64) < 1100.0 * 0.6 {
+                    num5 = rep.range(400, 1100 - 400);
+                }
+            }
+        }
+        assert_eq!(
+            rng.0, rep.0,
+            "remix: count Next(0,2)=1 + num5 + classic j + remix j per attempt"
+        );
+        let classic_seed = (1u64..=1000)
+            .find(|&s| {
+                let mut q = Rng(s);
+                q.range(-1, 2) == 1
+            })
+            .expect("a seed where the classic count roll is +1");
+        let mut w = World::new("fl".into(), 1100, 40);
+        w.seeds = skyblock;
+        let mut rng = Rng(classic_seed);
+        let mut anchor = None;
+        pass_place_fallen_log(&mut w, 30.0, false, &mut anchor, &mut rng);
+        let mut rep = Rng(classic_seed);
+        assert_eq!(rep.range(-1, 2), 1);
+        let mut num3 = 3000i32;
+        while num3 > 0 {
+            num3 -= 1;
+            let mut num5 = rep.range(400, 1100 - 400);
+            let _j = rep.range(10, 30);
+            if num3 > 250 {
+                while (num5 as f64) > 1100.0 * 0.4 && (num5 as f64) < 1100.0 * 0.6 {
+                    num5 = rep.range(400, 1100 - 400);
+                }
+            }
+        }
+        assert_eq!(
+            rng.0, rep.0,
+            "classic: count Next(-1,2)=1 + num5 + j per attempt (no second j draw)"
+        );
     }
 }
