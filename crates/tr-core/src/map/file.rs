@@ -1,6 +1,6 @@
-//! `.map` v326 persistence.
+//! `.map` v329 persistence.
 //!
-//! Ports `MapHelper.InternalSaveMap` (`MapHelper.cs:3031-3356`) and
+//! Ports `MapHelper.InternalSaveMap` (`MapHelper.cs:3054-3356`) and
 //! `MapHelper.LoadMapVersion2` (`:3784-4064`). The file is one contiguous stream:
 //! an uncompressed header, the uncompressed option tables, then the row RLE body
 //! wrapped in a raw deflate stream (`3153`, `3966`). `tr-core` owns every byte-
@@ -25,23 +25,23 @@ use crate::world::World;
 use super::colors::color_table;
 use super::MapTile;
 
-/// The `.map` release this port writes (1.4.5.8: `326`; the restored toolchain
-/// writes `329` at `MapHelper.cs:3078`, and `WorldMap.cs:197` accepts any
-/// `release <= 329`).
-pub const MAP_FORMAT_VERSION: u32 = 326;
+/// The `.map` release this port writes and the highest release it accepts
+/// (`MapHelper.cs:3078`: `binaryWriter.Write(329)`; `WorldMap.cs:196-197`:
+/// `num &= -32769; if (num <= 329)`).
+pub const MAP_FORMAT_VERSION: u32 = 329;
 
-/// `WorldFileData.UseGuidAsMapName` (`WorldFileData.cs:95`): worlds whose
+/// `WorldFileData.UseGuidAsMapName` (`WorldFileData.cs:105`): worlds whose
 /// `WorldGeneratorVersion` is at least this name their `.map` after the
 /// `UniqueId` instead of the numeric `WorldId`.
 pub const GUID_MAP_NAME_MIN_VERSION: u64 = 777_389_080_577;
 
 /// `Guid.ToString()` for the 16 raw `Guid.ToByteArray()` bytes the world
-/// header stores (`WorldFile.cs:228` / `:1964` read them with
-/// `new Guid(ReadBytes(16))`; `:1226` writes `ToByteArray()`).
+/// header stores (`WorldFile.cs:230` / `:1990` read them with
+/// `new Guid(ReadBytes(16))`; `:1243` writes `ToByteArray()`).
 ///
 /// .NET renders the first three fields big-endian while the stored bytes are
 /// little-endian, so they are byte-swapped here; the trailing 8-byte node is
-/// emitted verbatim (`WorldFileData.cs:101-106` feeds this through
+/// emitted verbatim (`WorldFileData.cs:107-117` feeds this through
 /// `MapFileName`).
 pub fn guid_string(bytes: &[u8; 16]) -> String {
     let data1 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -54,7 +54,7 @@ pub fn guid_string(bytes: &[u8; 16]) -> String {
     )
 }
 
-/// `WorldFileData.MapFileName` (`WorldFileData.cs:97-106`): `UniqueId` for
+/// `WorldFileData.MapFileName` (`WorldFileData.cs:107-117`): `UniqueId` for
 /// worlds at/after [`GUID_MAP_NAME_MIN_VERSION`], else the numeric `WorldId`.
 pub fn map_file_name(world_id: i32, generator_version: u64, unique_id: &[u8; 16]) -> String {
     if generator_version >= GUID_MAP_NAME_MIN_VERSION {
@@ -64,19 +64,27 @@ pub fn map_file_name(world_id: i32, generator_version: u64, unique_id: &[u8; 16]
     }
 }
 
-/// `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`) as path candidates, in
-/// priority order. The per-player folder is the `.plr` path minus its
-/// extension (`playerFileData.Path.Substring(0, Length - 4)`); the GUID-name
-/// worlds fall back to the older `<WorldId>.map` name when the GUID file is
-/// absent. The caller decides existence (the C# `FileUtilities.Exists`
-/// checks), so `tr-core` stays IO-free.
+/// `WorldMap.TryGetMapPath` (`WorldMap.cs:234-243`) as path candidates, in
+/// priority order. The per-player folder is the `.plr` path minus its final
+/// four characters (`WorldMap.cs:236`: `playerFileData.Path.Substring(0,
+/// playerFileData.Path.Length - 4)`, the same blind slice as `MapHelper.cs:3059`)
+/// — NOT an extension strip. The GUID-name worlds fall back to the older
+/// `<WorldId>.map` name when the GUID file is absent. The caller decides
+/// existence (the C# `FileUtilities.Exists` checks), so `tr-core` stays IO-free.
 pub fn vanilla_map_paths(
     player_path: &Path,
     world_id: i32,
     generator_version: u64,
     unique_id: &[u8; 16],
 ) -> Vec<PathBuf> {
-    let folder = player_path.with_extension("");
+    // `WorldMap.cs:236`: strip the last 4 characters, whatever they are. A
+    // path shorter than 4 characters (never a `.plr` path) is kept whole
+    // instead of throwing `ArgumentOutOfRangeException` like `Substring`.
+    let folder = {
+        let raw = player_path.to_string_lossy();
+        let keep = raw.chars().count().saturating_sub(4);
+        PathBuf::from(raw.chars().take(keep).collect::<String>())
+    };
     let mut paths = Vec::with_capacity(2);
     if generator_version >= GUID_MAP_NAME_MIN_VERSION {
         paths.push(folder.join(format!("{}.map", guid_string(unique_id))));
@@ -108,7 +116,7 @@ const FILE_TYPE_MAP: u64 = 1;
 pub struct MapHeader {
     pub version: u32,
     /// The world's `WorldId` slot (`MapHelper.cs:3081` writes `Main.worldID`,
-    /// `Main.cs:2786` = `ActiveWorldFileData.WorldId`), NOT the worldgen seed.
+    /// `Main.cs:2996` = `ActiveWorldFileData.WorldId`), NOT the worldgen seed.
     pub world_id: i32,
     pub height: i32,
     pub width: i32,
@@ -132,7 +140,7 @@ pub struct MapPrefix {
     pub compressed: bool,
     /// `FileMetadata.Revision` (`FileMetadata.cs:79`); `0` for a pre-135 file.
     pub revision: u32,
-    /// `FileMetadata.IsFavorite` (`FileMetadata.cs:80`); `false` for pre-135.
+    /// `FileMetadata.IsFavorite` (`FileMetadata.cs:81`); `false` for pre-135.
     pub favourite: bool,
     pub world_name: String,
     pub tile_options: Vec<u8>, // `array3`: len == tile_count
@@ -330,12 +338,18 @@ pub fn encode_tiles(map: &[MapTile], width: usize, height: usize) -> Vec<u8> {
                         }
                         break;
                     }
-                    // The decompiled `num6 = 0` default would leave the run end at 0
-                    // when the run reaches the last column and drop the run's light
-                    // bytes, but `LoadMapVersion2:4017-4023` unconditionally reads
-                    // `num27` lights whenever `light != 255`. End the run at
-                    // `run_start + run` (exactly the C# `num6` whenever a mismatch
-                    // sets it) so the reader stays in sync.
+                    // Documented deviation (c3098): the C# writer starts with
+                    // `num6 = 0` (`MapHelper.cs:3171`) and sets it only on a
+                    // mismatch (`:3241`/`:3251`), so when an
+                    // `EqualsWithoutLight` run reaches the last column the
+                    // `for (k = num5; k < num6; k++)` light flush (`:3330-3334`)
+                    // writes NOTHING — yet the C# reader unconditionally reads
+                    // one light byte per run tile (`:4054-4060`). Emitting no
+                    // lights here would desync our C#-faithful reader on the
+                    // very next row (and break save->load round trips; the
+                    // frozen S1_L5 fixture pins the compensating bytes). End the
+                    // run at `run_start + run` (exactly the C# `num6` whenever a
+                    // mismatch sets it) so the reader stays in sync.
                     run_end = run_start + run;
                 } else {
                     // `3255-3266`: light == 255 keeps exact `Equals` runs.
@@ -392,7 +406,8 @@ pub fn encode_tiles(map: &[MapTile], width: usize, height: usize) -> Vec<u8> {
                     out.push((run >> 8) as u8);
                 }
             }
-            // `3330-3334`: the run tiles' own light values.
+            // `3330-3334`: the run tiles' own light values (including the
+            // row-end run — the compensating deviation documented above).
             for k in run_start..run_end {
                 out.push(map[j * width + k].light);
             }
@@ -442,7 +457,7 @@ fn read_option_counts(r: &mut Reader<'_>, set: &[bool]) -> Option<Vec<u8>> {
 /// Reads the header + option tables for `LoadMapVersion2`/`Compressed`.
 /// `Ok(None)` on a short / foreign / wrong-size prefix (never panics).
 ///
-/// `WorldMap.cs:193-208` masks the compressed bit, accepts `release <= 326`,
+/// `WorldMap.cs:193-208` masks the compressed bit, accepts `release <= 329`,
 /// and dispatches `<= 91` to the legacy Version1 body (which has no metadata
 /// or option tables — see [`decode_tiles_v1`]); this prefix parser is for the
 /// `>= 92` non-compressed and all compressed shapes.
@@ -565,6 +580,9 @@ struct MapRemap {
     dirt_start: u16,
     rock_start: u16,
     hell: u16,
+    /// `LoadMapVersionCompressed:3556`: `bool flag = num13 != num12`. Only the
+    /// compressed body gates its remap on this; Version2 always remaps.
+    differs: bool,
 }
 
 fn build_map_remap(
@@ -651,6 +669,9 @@ fn build_map_remap(
     }
     let num24 = num13 as u16; // hell position
     *array5.get_mut(num13).ok_or_else(eof)? = num12;
+    // `3484-3556`: after the hell slot, `bool flag = num13 != num12` (both are
+    // `ushort` counters in the C#).
+    let differs = num13 as u16 != num12;
     Ok(MapRemap {
         array: array5,
         tile_start: num14,
@@ -660,6 +681,7 @@ fn build_map_remap(
         dirt_start: num22,
         rock_start: num23,
         hell: num24,
+        differs,
     })
 }
 
@@ -684,10 +706,13 @@ pub fn decode_tiles(
     let mut reader = Reader::new(body);
     let mut map = vec![MapTile::default(); width * height];
     for l in 0..height {
-        let mut m = 0usize;
+        let mut m = 0i32;
+        let width_i32 = width as i32;
         // The C# `for (m = 0; m < maxTilesX; m++)`; run tiles advance `m` inside
-        // the body and the loop increment adds the final `+ 1` (kept as a `while`).
-        while m < width {
+        // the body and the loop increment adds the final `+ 1` (kept as a
+        // `while`). `m` stays SIGNED because the category-0 arm adds the signed
+        // `i16` run verbatim (`4015`: `m += num27`), rewinding on a negative run.
+        while m < width_i32 {
             let b3 = reader.u8().ok_or_else(eof)?;
             let mut b4 = 0u8;
             if b3 & 1 == 1 {
@@ -715,21 +740,23 @@ pub fn decode_tiles(
             };
             // `4005-4011`: `(byte)((b3 & 0xC0) >> 6)` switch — value 3 is the
             // `_ => 0` arm (reads no bytes), and value 2 is a *signed*
-            // `ReadInt16`, so a negative run copies nothing instead of looping.
-            let run = match (b3 & 0xC0) >> 6 {
-                0 => 0usize,
-                1 => reader.u8().ok_or_else(eof)? as usize,
-                2 => {
-                    let n = reader.i16().ok_or_else(eof)?;
-                    if n > 0 { n as usize } else { 0 }
-                }
-                _ => 0usize,
+            // `ReadInt16`. Category 0 adds it signed (`4015`); the run-repeat
+            // loops below test `num27 > 0`, so they repeat nothing when negative.
+            let run_raw: i32 = match (b3 & 0xC0) >> 6 {
+                0 => 0,
+                1 => i32::from(reader.u8().ok_or_else(eof)?),
+                2 => i32::from(reader.i16().ok_or_else(eof)?),
+                _ => 0,
             };
+            let run = run_raw.max(0) as usize;
 
             match category {
                 0 => {
                     // `4014-4016`: light <= 18 skip-run, left unrevealed.
-                    m += run + 1;
+                    // C# `m += num27; continue;` then the `for` increment adds
+                    // the final `+ 1`; a negative run moves `m` backwards (and
+                    // `-1` re-processes the same column).
+                    m = m.wrapping_add(run_raw).wrapping_add(1);
                     continue;
                 }
                 // `4018`/`:4021`: the C# `num26` is a `ushort` and these `+=`
@@ -773,7 +800,11 @@ pub fn decode_tiles(
                 light,
                 (b4 >> 1) & 0x1F,
             );
-            *map.get_mut(l * width + m).ok_or_else(eof)? = tile;
+            // `4043`: `Main.Map.SetTile(m, l, ...)` — a rewound negative `m`
+            // indexes the rectangular array out of range in C# (`IndexOutOfRange`
+            // -> the app's `.bad` + `Clear`), so reject it here.
+            let col = usize::try_from(m).map_err(|_| eof())?;
+            *map.get_mut(l * width + col).ok_or_else(eof)? = tile;
             if light == 255 {
                 // `4044-4052`: a 255-light run repeats the same tile.
                 let mut remaining = run;
@@ -783,10 +814,10 @@ pub fn decode_tiles(
                     // rectangular array, so a run that walks past the row throws
                     // `IndexOutOfRange` (the app's `.bad` + `Clear`) instead of
                     // spilling into row `l+1` through the flat `l * width + m`.
-                    if m >= width {
+                    if m >= width_i32 {
                         return Err(eof());
                     }
-                    *map.get_mut(l * width + m).ok_or_else(eof)? = tile;
+                    *map.get_mut(l * width + m as usize).ok_or_else(eof)? = tile;
                     remaining -= 1;
                 }
             } else {
@@ -795,11 +826,11 @@ pub fn decode_tiles(
                 while remaining > 0 {
                     m += 1;
                     // `4056-4058`: the same per-row `SetTile` as the 255 arm.
-                    if m >= width {
+                    if m >= width_i32 {
                         return Err(eof());
                     }
                     let run_tile = tile.with_light(reader.u8().ok_or_else(eof)?);
-                    *map.get_mut(l * width + m).ok_or_else(eof)? = run_tile;
+                    *map.get_mut(l * width + m as usize).ok_or_else(eof)? = run_tile;
                     remaining -= 1;
                 }
             }
@@ -840,7 +871,7 @@ pub fn decode_tiles_v1(
         return Ok(None);
     }
     let table = color_table();
-    let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:2790`)
+    let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:3000`)
     let mut map = vec![MapTile::default(); width as usize * height as usize];
     for i in 0..width {
         let mut j = 0i32;
@@ -1035,7 +1066,8 @@ fn set_v1_tile(
 /// body. `chunks[l]` is the already-inflated 64×64 `MapTile` array for chunk
 /// `l` (empty for a zero-length chunk); chunk order is row-major over
 /// `ceil(width/64) × ceil(height/64)`. The `Type` index is remapped through the
-/// same `array7` as Version2.
+/// same `array7` as Version2 only when `array7` actually permutes
+/// (`bool flag = num13 != num12`, `:3556`); otherwise the raw `Type` is stored.
 #[allow(clippy::too_many_arguments)]
 pub fn decode_tiles_compressed(
     chunks: &[Vec<u8>],
@@ -1071,12 +1103,21 @@ pub fn decode_tiles_compressed(
             };
             let light = chunk.get(o + 2).copied().unwrap_or(0);
             let extra = chunk.get(o + 3).copied().unwrap_or(0);
+            // `3582-3594`: when `flag` is set the remap runs for ALL 4096 chunk
+            // cells BEFORE the in-bounds check (`3588`:
+            // `ptr2[n].Type = array7[ptr2[n].Type]`), and the C# index is
+            // unguarded — an out-of-range `Type` throws `IndexOutOfRange` (the
+            // app's `.bad` + `Clear`). `3596-3604`: without `flag` the raw
+            // `Type` is stored with no remap and no bounds check.
+            let mapped = if remap.differs {
+                *remap.array.get(ty as usize).ok_or_else(eof)?
+            } else {
+                ty
+            };
             let x = n % CHUNK + cx * CHUNK;
             let y = n / CHUNK + cy * CHUNK;
             if x < width && y < height {
-                let mapped = remap.array.get(ty as usize).copied().unwrap_or(ty);
-                // `MapHelper.cs:3554`: `ptr2[n].Type = array7[ptr2[n].Type]`;
-                // the remaining bytes are the raw MapTile (light + extra).
+                // The remaining bytes are the raw MapTile (light + extra).
                 map[y * width + x] = MapTile {
                     ty: mapped,
                     light,
@@ -1152,7 +1193,7 @@ mod tests {
         map
     }
 
-    /// `WorldFileData.cs:95-106` + `WorldFile.cs:228`: the bytes are a
+    /// `WorldFileData.cs:105-117` + `WorldFile.cs:230`: the bytes are a
     /// `Guid.ToByteArray()` and the name is `Guid.ToString()`, so the first
     /// three fields render big-endian while the node renders verbatim (D4-A2).
     #[test]
@@ -1168,7 +1209,7 @@ mod tests {
         );
     }
 
-    /// `WorldMap.TryGetMapPath` (`WorldMap.cs:233-242`): the map lives in the
+    /// `WorldMap.TryGetMapPath` (`WorldMap.cs:234-243`): the map lives in the
     /// per-player folder named after the `.plr` stem, `<MapFileName>.map`, with
     /// the `<WorldId>.map` fallback only for the GUID-named worlds (D4-A2).
     #[test]
@@ -1185,6 +1226,13 @@ mod tests {
                 PathBuf::from("Players/Alice/42.map"),
             ]
         );
+
+        // c3097: `WorldMap.cs:236` is a blind `Substring(0, Length - 4)` slice,
+        // not an extension strip — any path loses its final four characters.
+        let odd = vanilla_map_paths(Path::new("Players/Alice.plrx"), 7, 0, &[0u8; 16]);
+        assert_eq!(odd, vec![PathBuf::from("Players/Alice./7.map")]);
+        let no_ext = vanilla_map_paths(Path::new("Players/Bobby"), 7, 0, &[0u8; 16]);
+        assert_eq!(no_ext, vec![PathBuf::from("Players/B/7.map")]);
     }
 
     #[test]
@@ -1226,8 +1274,10 @@ mod tests {
     fn the_body_bits_follow_the_csharp_internal_save_map_layout() {
         let t = color_table();
         let rows: [(MapTile, &[u8]); 11] = [
-            // `:3195-3199`: tile category 1 rides bits 1..3; the light arm
-            // (`:3285-3288`) adds 0x20; then the type byte + the light byte.
+            // `:3195-3199`: tile category 1 rides bits 1..3; `Light == 255`
+            // clears `flag2` (`:3232-3235`), so the light arm (`:3285-3288`)
+            // does NOT add 0x20 and `:3315-3319` writes no light byte — only
+            // the type byte follows.
             (MapTile::create(t.tile_position + 5, 255, 0), &[0x02, 0x05]),
             // `:3200-3204`: wall category 2 + the light byte.
             (MapTile::create(t.wall_position + 9, 100, 0), &[0x24, 0x09, 0x64]),
@@ -1294,6 +1344,17 @@ mod tests {
         let header = map_test_header(&world);
         let (tile_options, wall_options) = map_test_options();
         let body = encode_tiles(&map, w, h);
+        // Pin the exact bytes of the row-end run: b3 = 0x62 (category 1 +
+        // flag2 0x20 + run 0x40), type 5, first light 20, run count 5, then the
+        // five run lights. The C# writer stops at byte 4 (`num6 = 0`,
+        // `MapHelper.cs:3330-3334`); the trailing five bytes are this port's
+        // documented deviation (c3098) so the C#-faithful reader's
+        // `ReadByte` per run tile (`:4054-4060`) stays in sync.
+        assert_eq!(
+            body,
+            vec![0x62, 0x05, 0x14, 0x05, 0x1E, 0x28, 0x32, 0x3C, 0x46],
+            "row-end variable-light run must carry its light bytes"
+        );
         let decoded = decode_tiles(
             &body,
             &header,
@@ -1389,14 +1450,15 @@ mod tests {
     }
 
     #[test]
-    fn header_is_version_326_and_world_size() {
+    fn header_is_version_329_and_world_size() {
         let world = map_test_world();
         let mut bytes = write_map_header(&world);
         bytes.extend_from_slice(&write_option_tables());
         let prefix = read_map_prefix(&bytes)
             .expect("read must not error")
             .expect("prefix must parse");
-        assert_eq!(prefix.header.version, 326);
+        // `MapHelper.cs:3078`: `binaryWriter.Write(329)` (1.4.6.2).
+        assert_eq!(prefix.header.version, 329);
         assert_eq!(prefix.header.world_id, world.world_id);
         assert_ne!(
             prefix.header.world_id,
@@ -1494,7 +1556,7 @@ mod tests {
         // Every proper truncation of a *real* prefix must be `Ok(None)`, not a
         // panic: the cut can land in the release word, the `FileMetadata`
         // (`MapHelper.cs:3382-3389`/`:3788-3795`), the name, the size fields or
-        // either option table. The release word stays 326, so the early version
+        // either option table. The release word stays 329, so the early version
         // guard is *not* what rejects these — the reader's length checks are.
         for len in 0..bytes.len() {
             assert!(
@@ -1558,6 +1620,38 @@ mod tests {
         let mut bytes = write_map_header_with_metadata(&world, 7, true);
         bytes.extend_from_slice(&write_option_tables());
         assert_eq!(read_map_metadata(&bytes), Some((7, true)));
+    }
+
+    /// c3096: `WorldMap.cs:196-197` accepts any release `<= 329` and
+    /// `MapHelper.cs:3078` writes 329 in 1.4.6.2, so the metadata reader and
+    /// the prefix gate accept 326..=329 (the revision chain is preserved for
+    /// every body-less release) and reject 330.
+    #[test]
+    fn metadata_and_prefix_accept_releases_through_329() {
+        let world = map_test_world();
+        for release in [326u32, 327, 328, 329] {
+            let mut bytes = write_map_header_with_metadata(&world, 7, true);
+            bytes[0..4].copy_from_slice(&release.to_le_bytes());
+            bytes.extend_from_slice(&write_option_tables());
+            assert_eq!(
+                read_map_metadata(&bytes),
+                Some((7, true)),
+                "release {release} must keep the metadata revision"
+            );
+            let prefix = read_map_prefix(&bytes)
+                .expect("no error")
+                .expect("prefix must parse");
+            assert_eq!(prefix.release, release, "release {release}");
+        }
+        let mut too_new = write_map_header(&world);
+        too_new[0..4].copy_from_slice(&330u32.to_le_bytes());
+        too_new.extend_from_slice(&write_option_tables());
+        assert_eq!(
+            read_map_metadata(&too_new),
+            None,
+            "330 is past WorldMap.cs:197's `num <= 329`"
+        );
+        assert!(read_map_prefix(&too_new).expect("no error").is_none());
     }
 
     /// D4-2: `LoadMapVersion1` (`MapHelper.cs:3621-3782`) — a two-column
@@ -1696,7 +1790,10 @@ mod tests {
     }
 
     /// D4-2: `LoadMapVersionCompressed` — a single 64×64 chunk holding one
-    /// non-default `MapTile`; the other 4095 entries stay default.
+    /// non-default `MapTile`; the other 4095 entries stay default. With
+    /// matching option tables `num13 == num12` (`MapHelper.cs:3556`), so
+    /// `flag` is false and the raw `Type` is stored (`:3596-3604`; the array
+    /// is the identity anyway).
     #[test]
     fn compressed_chunk_decodes_and_remaps() {
         let world = map_test_world();
@@ -1739,6 +1836,7 @@ mod tests {
         let tile_options = vec![1u8; 10];
         let (_, wall_options) = map_test_options();
         let remap = build_map_remap(&header, &tile_options, &wall_options).expect("remap");
+        assert!(remap.differs, "a smaller file table sets num13 != num12");
         // The fixture must exercise a shifted region, not the identity.
         assert_eq!(remap.array[6], 7, "tile 4/5 carry two options each");
         assert_ne!(remap.array[6], 6);
@@ -1763,5 +1861,104 @@ mod tests {
         assert_eq!(tiles[zero].ty, 0, "an unmapped index stays 0");
         assert_eq!(tiles[zero].light, 100);
         assert_eq!(tiles[idx - 1], MapTile::default());
+    }
+
+    /// c3101: `MapHelper.cs:3556`'s gate and `3582-3604`'s two loops.
+    /// (a) With `flag == false` (file counts >= ours, so `num13 == num12`) the
+    /// raw `Type` is stored with NO remap, even for an index in the zero tail
+    /// of `array7`. (b) With `flag == true` the remap is unguarded and runs
+    /// for all 4096 chunk cells before the bounds check, so an out-of-range
+    /// `Type` is the C# `IndexOutOfRange` (reject) — even in a padding cell of
+    /// an edge chunk that is never written to the map.
+    #[test]
+    fn compressed_chunk_remap_gate_and_unguarded_index() {
+        let world = map_test_world();
+        // (a) File option tables >= ours: `num13 == num12`, so `flag == false`.
+        let mut header = map_test_header(&world);
+        header.tile_count = TILE_COUNT as i16;
+        header.wall_count = WALL_COUNT as i16;
+        let tile_options = vec![255u8; TILE_COUNT];
+        let wall_options = vec![255u8; WALL_COUNT];
+        let remap = build_map_remap(&header, &tile_options, &wall_options).expect("remap");
+        assert!(!remap.differs, "equal counters clear the compressed flag");
+        assert!(remap.array.len() > 60_000);
+        let mut chunk = vec![0u8; 64 * 64 * 4];
+        let idx = 3;
+        chunk[idx * 4..idx * 4 + 2].copy_from_slice(&60_000u16.to_le_bytes());
+        chunk[idx * 4 + 2] = 90;
+        let tiles = decode_tiles_compressed(&[chunk], &header, &tile_options, &wall_options, 64, 64)
+            .expect("flag == false stores the raw Type");
+        assert_eq!(tiles[idx].ty, 60_000, "no remap when flag is false");
+        assert_eq!(tiles[idx].light, 90);
+
+        // (b) A 10-tile file table sets `flag == true`.
+        let mut header = map_test_header(&world);
+        header.tile_count = 10;
+        let tile_options = vec![1u8; 10];
+        let (_, wall_options) = map_test_options();
+        let mut chunk = vec![0u8; 64 * 64 * 4];
+        // An in-bounds tile whose Type is past `array7` -> rejected.
+        let idx = 2 * 64 + 3;
+        chunk[idx * 4..idx * 4 + 2].copy_from_slice(&60_000u16.to_le_bytes());
+        assert!(
+            decode_tiles_compressed(&[chunk], &header, &tile_options, &wall_options, 10, 10)
+                .is_err()
+        );
+        // A padding cell (x = 60 >= width 10) with a bad Type is rejected too:
+        // the C# remaps all 4096 cells before the coordinate check.
+        let mut chunk = vec![0u8; 64 * 64 * 4];
+        let pad = 5 * 64 + 60;
+        chunk[pad * 4..pad * 4 + 2].copy_from_slice(&60_000u16.to_le_bytes());
+        assert!(
+            decode_tiles_compressed(&[chunk], &header, &tile_options, &wall_options, 10, 10)
+                .is_err()
+        );
+    }
+
+    /// c3099: `MapHelper.cs:4005-4016` — the category-0 arm adds the signed
+    /// `i16` run verbatim (`m += num27`, then the `for` increment adds 1). A
+    /// `-1` run therefore leaves the cursor on the SAME column, and a `-2` run
+    /// moves it to `-1`, where the next `SetTile(m, l)` is the C#
+    /// `IndexOutOfRange` (reject).
+    #[test]
+    fn negative_i16_run_rewinds_the_category_zero_cursor() {
+        let world = map_test_world();
+        let header = map_test_header(&world);
+        let (tile_options, wall_options) = map_test_options();
+        // width 3, height 1:
+        //  - 0x80: category 0, run form 2 (i16), run = -1 -> m stays 0
+        //  - 0x02 0x05: category 1, type byte 5 (-> tile 6), light 255, at m = 0
+        //  - 0x00 0x00: two empty skip records for columns 1 and 2
+        let body = [0x80, 0xFF, 0xFF, 0x02, 0x05, 0x00, 0x00];
+        let tiles = decode_tiles(
+            &body,
+            &header,
+            &tile_options,
+            &wall_options,
+            3,
+            1,
+            world.world_surface,
+            world.rock_layer,
+        )
+        .expect("the -1 rewind body must decode");
+        assert_eq!(tiles[0].ty, 6, "the tile after a -1 run lands at column 0");
+        assert_eq!(tiles[0].light, 255);
+        assert_eq!(tiles[1], MapTile::default());
+        assert_eq!(tiles[2], MapTile::default());
+
+        // A -2 run moves m to -1; the next in-row record writes at column -1,
+        // the C# `SetTile(-1, l)` `IndexOutOfRange` -> rejected.
+        let body = [0x80, 0xFE, 0xFF, 0x02, 0x05];
+        assert!(decode_tiles(
+            &body,
+            &header,
+            &tile_options,
+            &wall_options,
+            3,
+            1,
+            world.world_surface,
+            world.rock_layer,
+        )
+        .is_err());
     }
 }
