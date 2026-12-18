@@ -571,35 +571,109 @@ mod tests {
 
     // --- The meteorite arm (`:1211-1222`). --------------------------------
 
-    /// The flicker draws `Next(95,106)` then the 1/250 gate; a refusal still
-    /// returns the light and spends exactly those two draws.
+    /// The flicker draws `Next(95,106)` then the 1/250 gate; a menu refusal
+    /// still returns the light and spends flicker + gate + the `Next(3)` scale
+    /// argument (and no `NewDust` draws, which refuse before their roll).
     #[test]
     fn w4_g15_meteorite_flicker_and_gate() {
         let w = air();
         let c = menu_ctx();
+        // Find a seed whose 1/250 gate fires so the firing refusal branch is
+        // really exercised (seed 7 never reached it).
+        let mut seed = 0;
+        let flicker = loop {
+            let mut probe = UnifiedRandom::new(seed);
+            let flicker = probe.next_range(95, 106);
+            if probe.next_max(250) == 0 {
+                break flicker;
+            }
+            seed += 1;
+        };
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
-        let mut rng = UnifiedRandom::new(7);
-        let mut witness = UnifiedRandom::new(7);
-        let flicker = witness.next_range(95, 106);
-        let gate = witness.next_max(250);
-        // If the gate fires, the `Next(3)` scale argument draws BEFORE NewDust
+        let mut rng = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_range(95, 106), flicker);
+        assert_eq!(witness.next_max(250), 0, "the gate fires for this seed");
+        // The gate fired, so the `Next(3)` scale argument draws BEFORE NewDust
         // (which then refuses on menu — no default-block draws).
-        if gate == 0 {
-            witness.next_max(3);
-        }
+        witness.next_max(3);
         let d = drop_at(116, 160.0, 176.0);
         let light = {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
             meteorite_visual(&mut s, &d).expect("116 lights")
         };
-        assert_eq!(rng, witness, "flicker + gate (+ scale arg if fired)");
+        assert_eq!(rng, witness, "flicker + gate + scale arg, no NewDust draws");
         let num = flicker as f32 * 0.01;
         assert_eq!(light.2, [0.56 * num, 0.43 * num, 0.15 * num]);
         // center (167, 183) -> tile (10, 11).
         assert_eq!((light.0, light.1), (10, 11));
         // Menu ctx: NewDust refuses, so no dust ever spawns here.
         assert!(pool.slots().iter().all(|p| !p.active), "menu refusal: no dust");
+    }
+
+    /// A fired 1/250 gate spends the `Next(3)` scale argument, then all six
+    /// `NewDust` default-block draws (`Dust.cs:170-185`) and the type-6 tweak
+    /// draw (`Dust.cs:221-226`), spawning one type-6 dust; `scale > 1` arms
+    /// `noGravity` (`WorldItem.cs:1217-1221`).
+    #[test]
+    fn w4_g15_meteorite_fired_spawns_type_6_dust() {
+        let w = air();
+        let c = ctx();
+        // Pick a seed whose gate fires with the scale argument 2: the
+        // default-block 0.8..1.2 jitter × 2 × the type-6 0.7 stays > 1, so the
+        // `noGravity` arm runs deterministically.
+        let mut seed = 0;
+        let (flicker, scale_arg) = loop {
+            let mut probe = UnifiedRandom::new(seed);
+            let flicker = probe.next_range(95, 106);
+            if probe.next_max(250) == 0 {
+                let scale_arg = probe.next_max(3);
+                if scale_arg == 2 {
+                    break (flicker, scale_arg);
+                }
+            }
+            seed += 1;
+        };
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_range(95, 106), flicker);
+        assert_eq!(witness.next_max(250), 0);
+        assert_eq!(witness.next_max(3), scale_arg);
+        // The default block's six draws (`nd_draws`) in `Dust.cs:170-185`
+        // order; the last is the scale jitter.
+        let _px = witness.next_max(SIZE as i32 - 4);
+        let _py = witness.next_max(SIZE as i32 - 4);
+        let vx_draw = witness.next_range(-20, 21);
+        let _vy = witness.next_range(-20, 21);
+        let _frame_y = witness.next_max(3);
+        let scale_jitter = witness.next_range(-20, 21);
+        // The type-6 tweak (`Dust.cs:223`): the velocity.y redraw.
+        let tweak_vy = witness.next_range(-10, 6);
+        let mut expected_scale = 1.0f32 + scale_jitter as f32 * 0.01;
+        expected_scale *= scale_arg as f32;
+        expected_scale *= 0.7;
+        let mut pool = DustPool::new();
+        let mut audio = crate::audio::Audio::new(None);
+        let mut rng = UnifiedRandom::new(seed);
+        let d = drop_at(116, 160.0, 176.0);
+        let light = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            meteorite_visual(&mut s, &d).expect("116 lights")
+        };
+        assert_eq!(rng, witness, "flicker + gate + scale arg + NewDust six + type-6 tweak");
+        let num = flicker as f32 * 0.01;
+        assert_eq!(light.2, [0.56 * num, 0.43 * num, 0.15 * num]);
+        assert_eq!((light.0, light.1), (10, 11));
+        let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(active.len(), 1, "one type-6 dust");
+        let slot = active[0];
+        assert_eq!(slot.dust_type, 6);
+        assert_eq!(slot.alpha, 0);
+        assert_eq!(slot.scale, expected_scale, "1 + jitter, × Next(3), × 0.7");
+        assert!(slot.scale > 1.0, "the seed picks a scale above 1");
+        assert!(slot.no_gravity, "scale > 1 arms noGravity (WorldItem.cs:1218-1221)");
+        assert_eq!(slot.velocity.x, vx_draw as f32 * 0.1 * 0.3, "type-6 velocity.x *= 0.3");
+        assert_eq!(slot.velocity.y, tweak_vy as f32 * 0.1, "type-6 velocity.y redraw");
     }
 
     /// A non-116 kind returns None without drawing.
@@ -648,6 +722,49 @@ mod tests {
             assert!(!fired);
             assert_eq!(rng, witness, "just the gate draw");
         }
+    }
+
+    /// A fired 1/6 gate spends `NewDust`'s six draws (type 55 has no per-type
+    /// tweak draw, `Dust.cs:221-226`), spawns one type-55 dust at alpha 200 in
+    /// `this.color` (default transparent) and applies the post multipliers
+    /// `velocity *= 0.3`, `scale *= 0.5` (`WorldItem.cs:1326-1331`).
+    #[test]
+    fn w4_g15_pixie_dust_fired_spawns_type_55() {
+        let w = air();
+        let c = ctx();
+        // Find a seed whose first Next(6) is 0 (the gate fires).
+        let mut seed = 0;
+        while UnifiedRandom::new(seed).next_max(6) != 0 {
+            seed += 1;
+        }
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_max(6), 0, "the gate fires for this seed");
+        let _px = witness.next_max(SIZE as i32 - 4);
+        let _py = witness.next_max(SIZE as i32 - 4);
+        let vx_draw = witness.next_range(-20, 21);
+        let vy_draw = witness.next_range(-20, 21);
+        let _frame_y = witness.next_max(3);
+        let scale_jitter = witness.next_range(-20, 21);
+        let expected_scale = (1.0f32 + scale_jitter as f32 * 0.01) * 0.5;
+        let mut pool = DustPool::new();
+        let mut audio = crate::audio::Audio::new(None);
+        let mut rng = UnifiedRandom::new(seed);
+        let d = drop_at(501, 100.0, 100.0);
+        let fired = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            pixie_dust_visual(&mut s, &d)
+        };
+        assert!(fired);
+        assert_eq!(rng, witness, "gate + NewDust's six (type 55 has no tweak draw)");
+        let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(active.len(), 1, "one type-55 dust");
+        let slot = active[0];
+        assert_eq!(slot.dust_type, 55);
+        assert_eq!(slot.alpha, 200);
+        assert_eq!(slot.color, Color::default(), "this.color is default (Item.cs:7349-7354)");
+        assert_eq!(slot.velocity.x, vx_draw as f32 * 0.1 * 0.3);
+        assert_eq!(slot.velocity.y, vy_draw as f32 * 0.1 * 0.3);
+        assert_eq!(slot.scale, expected_scale, "default scale × 0.5");
     }
 
     // --- The `% 12` sparkles (`:1624-1648`). ------------------------------
