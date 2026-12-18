@@ -136,12 +136,269 @@ fn chat_command_arguments(rest: &str) -> &str {
     rest.split_once(' ').map_or("", |(_, r)| r)
 }
 
+/// `EmoteBubble.CheckForNPCsToReactToEmoteBubble` (`EmoteBubble.cs:114-129`)
+/// for the local player — the `Main.netMode == 0` arm of
+/// `MakeLocalPlayerEmote` (`:227-231`). The net-`120` twin lives in
+/// `netglue.rs` (`App::check_npcs_react_to_emote`, module-private); the body
+/// is the same 1.4.6.2 200-px / line-of-sight scan setting `ai[0] = 19`,
+/// `ai[1] = 220`.
+fn check_local_npcs_react_to_emote(app: &mut App) {
+    let player_id = app.local_id as f32;
+    let (px, py, talkable) = match app.player.as_ref() {
+        Some(p) => (
+            p.x,
+            p.y,
+            // `CanBeTalkedTo` = active && !dead && !ShouldNotDraw
+            // (`Player.cs:3875-3884`); `ShouldNotDraw` is `invis &&
+            // itemAnimation == 0` (`Player.cs:3989-4002`).
+            !p.dead && !(p.invis && !p.item_animation_active) && p.stealth == 1.0,
+        ),
+        None => return,
+    };
+    let player_top = (px + crate::player::WIDTH * 0.5, py);
+    for npc in app.npcs.iter_mut() {
+        if npc.hp <= 0 || npc.kind.ai_style() != 7 || !npc.kind.is_town_npc_flag() {
+            continue;
+        }
+        if npc.ai[0] >= 2.0 {
+            continue; // already chatting (`!(nPC.ai[0] >= 2f)`)
+        }
+        let (nw, nh) = npc.size();
+        let npc_center = (npc.x + nw * 0.5, npc.y + nh * 0.5);
+        let dx = npc_center.0 - (px + crate::player::WIDTH * 0.5);
+        let dy = npc_center.1 - (py + crate::player::HEIGHT * 0.5);
+        let near = talkable && (dx * dx + dy * dy).sqrt() < 200.0;
+        let no_los = !crate::projectile::can_hit_line(
+            &app.world,
+            npc.x + nw * 0.5,
+            npc.y,
+            0.0,
+            0.0,
+            player_top.0,
+            player_top.1,
+            0.0,
+            0.0,
+        );
+        if near || no_los {
+            let direction = if npc.x < px { 1 } else { -1 };
+            npc.ai[0] = 19.0;
+            npc.ai[1] = 220.0;
+            npc.ai[2] = player_id;
+            npc.facing = direction;
+            npc.net_update = true;
+        }
+    }
+}
+
+/// `ScenarioTestLoadout.ItemRecord` from one live slot (`Fill` at
+/// `ScenarioTestLoadout.cs:170-183`): the const type name, prefix and stack.
+fn loadout_item_record(index: usize, slot: &ItemSlot) -> crate::loadout::ItemRecord {
+    crate::loadout::ItemRecord {
+        index,
+        kind_name: crate::itemdata::NAMES
+            .get(slot.kind as usize)
+            .copied()
+            .unwrap_or("None")
+            .to_string(),
+        prefix: slot.prefix,
+        stack: slot.count,
+    }
+}
+
+/// `ScenarioTestLoadout.Prepare(Player)` (`ScenarioTestLoadout.cs:77-92`) over
+/// the App's split state: clock, selection, life/mana, the hotbar + ammo rows
+/// (`Items_Inventory`, inventory indices `0..10` + `54..58`), the full armor
+/// and misc-equip arrays, the active buffs. The C# `Minions` fill reads
+/// `Projectile.MinionSpawnInfo` (`:114-128`), which the port's projectile pool
+/// does not carry yet, so `minions` stays empty (recorded deviation).
+fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
+    use crate::loadout::{BuffRecord, ScenarioTestLoadout};
+    let mut loadout = ScenarioTestLoadout {
+        day_time: app.world.day_time,
+        time_of_day: app.world.time as i32,
+        selected_item: app.selected,
+        ..Default::default()
+    };
+    let Some(p) = app.player.as_ref() else {
+        return loadout;
+    };
+    loadout.life = p.hp;
+    loadout.life_max = p.max_hp;
+    loadout.mana = p.mana;
+    loadout.mana_max = p.mana_max;
+    for i in 0..10 {
+        if let Some(s) = app.inventory.get(i) {
+            loadout.items_inventory.push(loadout_item_record(i, s));
+        }
+    }
+    for (i, s) in app.equip.ammo.iter().enumerate() {
+        let index = crate::item::INV + crate::inv::COINS + i;
+        loadout
+            .items_inventory
+            .push(loadout_item_record(index, s));
+    }
+    for (i, s) in app.equip.armor.iter().enumerate() {
+        loadout.items_armor.push(loadout_item_record(i, s));
+    }
+    for (i, s) in app.equip.misc_equips.iter().enumerate() {
+        loadout
+            .items_equipment
+            .push(loadout_item_record(i, s));
+    }
+    for i in 0..p.buffs.buff_type.len() {
+        let kind = p.buffs.buff_type[i];
+        if kind != 0 {
+            let name = crate::lang_tables::BUFF_ID
+                .iter()
+                .find(|&&(id, _)| id == kind)
+                .map(|&(_, name)| name.to_string())
+                .unwrap_or_default();
+            loadout.buffs.push(BuffRecord {
+                index: i,
+                kind_name: name,
+                time: p.buffs.buff_time[i],
+            });
+        }
+    }
+    loadout
+}
+
+/// `ScenarioTestLoadout.Serialize` (`ScenarioTestLoadout.cs:205-208`) — the
+/// Newtonsoft contract with `DefaultValueHandling.Ignore`: PascalCase fields,
+/// defaults omitted, the lists kept in their record order.
+fn loadout_to_json(loadout: &crate::loadout::ScenarioTestLoadout) -> serde_json::Value {
+    use serde_json::{Map, Value};
+    fn items(records: &[crate::loadout::ItemRecord]) -> Value {
+        Value::Array(
+            records
+                .iter()
+                .map(|r| {
+                    let mut o = Map::new();
+                    if r.index != 0 {
+                        o.insert("Index".into(), Value::from(r.index as u64));
+                    }
+                    o.insert("Type".into(), Value::from(r.kind_name.as_str()));
+                    if r.prefix != 0 {
+                        o.insert("Prefix".into(), Value::from(u64::from(r.prefix)));
+                    }
+                    if r.stack != 0 {
+                        o.insert("Stack".into(), Value::from(u64::from(r.stack)));
+                    }
+                    Value::Object(o)
+                })
+                .collect(),
+        )
+    }
+    let mut o = Map::new();
+    if loadout.day_time {
+        o.insert("DayTime".into(), Value::Bool(true));
+    }
+    if loadout.time_of_day != 0 {
+        o.insert("TimeOfDay".into(), Value::from(loadout.time_of_day));
+    }
+    if loadout.selected_item != 0 {
+        o.insert("SelectedItem".into(), Value::from(loadout.selected_item as u64));
+    }
+    if loadout.life != 0 {
+        o.insert("Life".into(), Value::from(loadout.life));
+    }
+    if loadout.life_max != 0 {
+        o.insert("LifeMax".into(), Value::from(loadout.life_max));
+    }
+    if loadout.mana != 0 {
+        o.insert("Mana".into(), Value::from(loadout.mana));
+    }
+    if loadout.mana_max != 0 {
+        o.insert("ManaMax".into(), Value::from(loadout.mana_max));
+    }
+    if !loadout.minions.is_empty() {
+        o.insert(
+            "Minions".into(),
+            Value::Array(
+                loadout
+                    .minions
+                    .iter()
+                    .map(|m| {
+                        let mut r = Map::new();
+                        if m.item_type != 0 {
+                            r.insert("ItemType".into(), Value::from(u64::from(m.item_type)));
+                        }
+                        if m.item_prefix != 0 {
+                            r.insert("ItemPrefix".into(), Value::from(u64::from(m.item_prefix)));
+                        }
+                        Value::Object(r)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !loadout.items_inventory.is_empty() {
+        o.insert("Items_Inventory".into(), items(&loadout.items_inventory));
+    }
+    if !loadout.items_ammo.is_empty() {
+        o.insert("Items_Ammo".into(), items(&loadout.items_ammo));
+    }
+    if !loadout.items_armor.is_empty() {
+        o.insert("Items_Armor".into(), items(&loadout.items_armor));
+    }
+    if !loadout.items_equipment.is_empty() {
+        o.insert("Items_Equipment".into(), items(&loadout.items_equipment));
+    }
+    if !loadout.buffs.is_empty() {
+        o.insert(
+            "Buffs".into(),
+            Value::Array(
+                loadout
+                    .buffs
+                    .iter()
+                    .map(|b| {
+                        let mut r = Map::new();
+                        if b.index != 0 {
+                            r.insert("Index".into(), Value::from(b.index as u64));
+                        }
+                        r.insert("Type".into(), Value::from(b.kind_name.as_str()));
+                        if b.time != 0 {
+                            r.insert("Time".into(), Value::from(b.time));
+                        }
+                        Value::Object(r)
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    Value::Object(o)
+}
+
+/// `ScenarioTestLoadout.Set` (`ScenarioTestLoadout.cs:247-251`):
+/// `Directory.CreateDirectory(LoadoutsPath)` + `File.WriteAllText(ToFilePath,
+/// Serialize(config))`.
+fn write_loadout_file(
+    dir: &std::path::Path,
+    name: &str,
+    loadout: &crate::loadout::ScenarioTestLoadout,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_string_pretty(&loadout_to_json(loadout))
+        .map_err(std::io::Error::other)?;
+    std::fs::write(dir.join(format!("{name}.json")), text)
+}
+
 std::thread_local! {
     /// The search-button hover latch for the station-filter layout
     /// (`NewCraftingUI.UpdateText`, `NewCraftingUI.cs:419-428` sets the bar's
     /// width from the active filter's title; `ui::crafting::hover_sound_cues`
     /// builds the unfiltered layout, so only its magnifier bit 0 moves).
     static CRAFT_SEARCH_BUTTON_HOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `ResetRecipes` (`NewCraftingUI.cs:575-587`) from a tab click, a search
+    /// change or a station-filter change — consumed once the frame's raw
+    /// available list exists to drop a selection whose `_recipeListLookup`
+    /// entry is gone (`UpdateContents` `:618-621`).
+    static CRAFT_RESET_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last-seen crafting query + station filter, to notice the
+    /// `ResetRecipes` triggers written outside this handler (the keyboard
+    /// seam's `set_search_text` and the tile-interaction filter).
+    static CRAFT_RESET_LATCH: std::cell::RefCell<(String, Option<craft::CraftingFilter>)> =
+        const { std::cell::RefCell::new((String::new(), None)) };
 }
 
 /// The shop row as the `ItemSlot` the movement/stack gates read — the
@@ -949,7 +1206,7 @@ impl App {
     /// cells: left runs the shared action-0 move behind
     /// `PickItemMovementAction`'s gate, right the `:1700-1772` split, Alt the
     /// favorite toggle on the row's own key (`row_favorite_index`).
-    fn coin_ammo_click(&mut self, context: i32, k: usize, left: bool, right_edge: bool) {
+    fn coin_ammo_click(&mut self, context: i32, k: usize, left: bool) {
         if k >= crate::inv::COINS {
             return;
         }
@@ -1078,34 +1335,11 @@ impl App {
         } else if can_take {
             // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`): the paced
             // one-per-transfer `PickupItemIntoMouse` split (held-repeat
-            // included).
+            // included). Otherwise `RightClick` returns on `Main.stackSplit >
+            // 1 || inv[slot].IsAir` (`:1678-1681`) — there is NO place-one /
+            // merge-one branch (the old right-edge carry was an invention,
+            // research/20 §5).
             target = self.right_click_split(target);
-        } else if right_edge {
-            // The port's press-edge place-one / merge-one carry (research/20
-            // §5, the flat-`MAX_STACK` deviation) — not the C#'s pickup
-            // direction, kept on the edge so a held button cannot spam it.
-            if target.count == 0 {
-                if !context_accepts(context, held.kind) {
-                    return;
-                }
-                target = ItemSlot {
-                    kind: held.kind,
-                    name: held.name,
-                    count: 1,
-                    prefix: held.prefix,
-                };
-                held.count -= 1;
-                if held.count == 0 {
-                    held = EMPTY_SLOT;
-                }
-            } else if target.kind == held.kind && target.count < registry::max_stack(target.kind) {
-                target.count += 1;
-                held.count -= 1;
-                if held.count == 0 {
-                    held = EMPTY_SLOT;
-                }
-            }
-            self.mouse_item = held;
         }
         if context == 1 {
             self.equip.coins[k] = target;
@@ -1248,6 +1482,10 @@ impl App {
             match pick_item_movement_action(context, &held, idx, &target, equip_ctx) {
                 1 => {
                     if equip_left_click(&mut held, &mut target) {
+                        // `MouseItemSwap` on the equip contexts clears the
+                        // slot's favorited/share flag (`ItemSlot.cs:1230-1242`;
+                        // equip contexts are not in `retainFavoriteOnMoveAt`).
+                        self.clear_equip_share(context, idx);
                         // W4-d79 — case-7 Grab pitch + pool, bare stream
                         // (`ItemSlot.cs:1023,1057,1075,1083`).
                         self.audio
@@ -1257,6 +1495,9 @@ impl App {
                 2 => {
                     let held_dye = registry::get(held.kind).is_some_and(|d| d.dye > 0);
                     if dye_left_click(&mut held, &mut target, held_dye) {
+                        // Same `MouseItemSwap` share clear as action 1
+                        // (`ItemSlot.cs:1125/1161/1179/1186`).
+                        self.clear_equip_share(context, idx);
                         // W4-d79 — case-7 Grab pitch + pool, bare stream
                         // (`ItemSlot.cs:1125,1161,1179,1186`).
                         self.audio
@@ -1307,7 +1548,13 @@ impl App {
             let can_take = held.count == 0
                 || (can_stack && held.count < registry::max_stack(target.kind));
             if can_take {
+                let before_count = target.count;
                 target = self.right_click_split(target);
+                // `PickupItemIntoMouse` (`:1721-1724`): an emptied slot is
+                // `new Item()` — its favorited (loadout-share) flag clears.
+                if before_count > 0 && target.count == 0 {
+                    self.clear_equip_share(context, idx);
+                }
             }
             // Otherwise `RightClick` returns on `Main.stackSplit > 1 ||
             // inv[slot].IsAir` (`ItemSlot.cs:1678-1680`) — there is NO
@@ -1354,6 +1601,27 @@ impl App {
         self.ui_right_press = false; // `:2008`
     }
 
+    /// Clear one equipment cell's loadout-share bit — the C#
+    /// `MouseItemSwap`'s `slot.favorited = false` on the equip contexts
+    /// (`ItemSlot.cs:1230-1234`: equip contexts 8-12 are not in
+    /// `retainFavoriteOnMoveAt`), mapped onto the port's per-slot share word
+    /// (`App::equip_share_flags`, `app/mod.rs:447`).
+    fn clear_equip_share(&mut self, context: i32, idx: usize) {
+        if !crate::ui::loadout::can_loadout_share_at(context) {
+            return;
+        }
+        let is_dye = context == 12;
+        let cap = if is_dye { crate::inv::DYE } else { crate::inv::ARMOR };
+        if idx < cap {
+            let bit = if is_dye {
+                crate::inv::ARMOR + idx
+            } else {
+                idx
+            };
+            self.equip_share_flags &= !(1u32 << bit);
+        }
+    }
+
     /// `ItemSlot.SwapEquip` (`ItemSlot.cs:3283-3363`) applied to a container
     /// cell: the item is reassigned to its equipment slot and the destination's
     /// previous content lands back in `slot`. The favourites clear on both
@@ -1380,8 +1648,17 @@ impl App {
             return false;
         };
         match target {
-            SwapTarget::Armor(slot) => std::mem::swap(item, &mut self.equip.armor[slot]),
-            SwapTarget::Dye(slot) => std::mem::swap(item, &mut self.equip.dye[slot]),
+            SwapTarget::Armor(slot) => {
+                std::mem::swap(item, &mut self.equip.armor[slot]);
+                // `SwapClearFavorite` (`:3660`) clears the worn item's
+                // favorited — the slot's share bit dies with the swap.
+                self.equip_share_flags &= !(1u32 << slot);
+            }
+            SwapTarget::Dye(slot) => {
+                std::mem::swap(item, &mut self.equip.dye[slot]);
+                // `SwapClearFavorite` (`:3587`).
+                self.equip_share_flags &= !(1u32 << (crate::inv::ARMOR + slot));
+            }
             SwapTarget::Misc(slot) => {
                 // `EquipSwap` (`:3640-3650`): the source's favourite clears.
                 std::mem::swap(item, &mut self.equip.misc_equips[slot]);
@@ -1453,6 +1730,11 @@ impl App {
             return; // `:1874-1877`
         }
         self.equip.armor.swap(slot, real);
+        // `SwapClearFavorite(ref inv[slot], ref inv[slot - 10])` (`:1856`):
+        // both swapped cells lose their favorited/share flag.
+        if slot < crate::inv::ARMOR && real < crate::inv::ARMOR {
+            self.equip_share_flags &= !((1u32 << slot) | (1u32 << real));
+        }
         // `:1879` — `SoundEngine.PlaySound(7)`: the ONE Grab, played below as
         // the case-7 pitch draw + single-voice pool (B7 — the old plain
         // `play("Grab")` duplicated the cue and skipped the pitch draw).
@@ -1818,6 +2100,38 @@ impl App {
         }
     }
 
+    /// `TileBasedRecipeFilter.CanRemainOpen` (`NewCraftingUI.cs:110-113`):
+    /// `Main.LocalPlayer.adjTile[tileType]` — an adjacent active tile whose
+    /// `TileCountsAs` chain reaches the filtered tile.
+    fn crafting_filter_can_remain_open(&self, tile: u16) -> bool {
+        let Some(player) = self.player.as_ref() else {
+            return true;
+        };
+        let range_acc = player.equipped[3..10]
+            .iter()
+            .any(|&k| matches!(k, 2215 | 3061 | 5126));
+        let toolbox = player.equipped[3..10].contains(&1923);
+        let reach = craft::tile_reach(
+            range_acc,
+            toolbox,
+            self.creative_powers.far_placement_range(),
+            player.ate_artisan_bread,
+        );
+        let adj = craft::scan_adjacent(&self.world, player, reach);
+        adj.tiles.iter().any(|&t| {
+            let mut cur = t;
+            loop {
+                if cur == tile {
+                    return true;
+                }
+                match craft::TILE_COUNTS_AS.iter().find(|(a, _)| *a == cur) {
+                    Some(&(_, parent)) => cur = parent,
+                    None => return false,
+                }
+            }
+        })
+    }
+
     /// `ItemSlot.Handle` (context 0) subset: left click takes, places or swaps a whole
     /// stack, right click takes half or places one; on the closed hotbar a left click
     /// selects the slot like the original.
@@ -1829,6 +2143,23 @@ impl App {
     /// only what fits — see docs/ANALYSIS.md). Consumes the press only when a
     /// recipe was crafted.
     pub(crate) fn handle_crafting_clicks(&mut self) -> bool {
+        // `NewCraftingUI.Update` (`NewCraftingUI.cs:655-665`): a station /
+        // water-source filter closes the panel the frame its tile leaves the
+        // adjacency (`_filter.CanRemainOpen()`; `Close(quiet: false,
+        // returnToInventory: true)` -> state null, OnDeactivate, sound 11,
+        // `:866-881`).
+        if self.crafting_open {
+            if let Some(
+                craft::CraftingFilter::Station { tile }
+                | craft::CraftingFilter::WaterSource { tile },
+            ) = self.craft_filter
+            {
+                if !self.crafting_filter_can_remain_open(tile) {
+                    self.crafting_open = false;
+                    self.audio.play_menu("Menu_Close");
+                }
+            }
+        }
         // The modern panel only draws inside `Main.DrawInventory`
         // (`Main.cs:41706-41709`), so visibility is `crafting_open &&
         // inventory_open`.
@@ -1844,6 +2175,9 @@ impl App {
         let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
         if just_closed {
             self.craft_filter = None;
+            // `OnDeactivate` (`:917-924`) clears `_selectedRecipeIndex`.
+            self.selected_recipe = None;
+            CRAFT_RESET_PENDING.with(|c| c.set(false));
             // `OnDeactivate` (`:911-918`) stops the bar's input (`UISearchBar
             // .OnDeactivate:190-196`).
             ui::crafting::set_search_focused(false);
@@ -1859,8 +2193,30 @@ impl App {
             ui::crafting::clear_search();
             ui::crafting::set_search_focused(false);
             self.craft_filters = Default::default();
+            CRAFT_RESET_PENDING.with(|c| c.set(false));
             ui::crafting::reset_hover_latches();
             ui::crafting::set_last_down(None);
+        }
+        // `OnSearchContentsChanged` (`:649-653`) and `OnClickingOption`
+        // (`:391`) both run `ResetRecipes`: the rebuilt `_recipeListLookup`
+        // drops a selection that is no longer in the raw available list
+        // (`UpdateContents` `:618-621`). The query and the station filter are
+        // written outside this handler (keyboard seam / tile interaction), so
+        // watch for their changes here.
+        let search_now = ui::crafting::search_text();
+        let filter_now = self.craft_filter;
+        let reset_now = CRAFT_RESET_LATCH.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.0 != search_now || c.1 != filter_now {
+                c.0 = search_now;
+                c.1 = filter_now;
+                true
+            } else {
+                false
+            }
+        });
+        if reset_now && !just_opened && !just_closed {
+            CRAFT_RESET_PENDING.with(|c| c.set(true));
         }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
@@ -2026,6 +2382,10 @@ impl App {
                         if search_box_hit {
                             ui::crafting::clear_search();
                             ui::crafting::set_search_focused(true);
+                            // `SetContents(null, forced: true)` always fires
+                            // `OnContentsChanged` -> `ResetRecipes` even when
+                            // the query was already empty.
+                            CRAFT_RESET_PENDING.with(|c| c.set(true));
                             self.journey.search_writing = false;
                             return true;
                         }
@@ -2048,18 +2408,29 @@ impl App {
                         }
                     }
                     // `searchCancelButton_OnClick` (`:155-163`): non-empty
-                    // clears + sound 11, empty is sound 12.
+                    // clears + sound 11, empty is sound 12. `SetContents` never
+                    // touches `IsWritingText` (`UISearchBar.cs:67-89`), and the
+                    // bubbled `Click_SearchArea` skips `ToggleTakingText`
+                    // because the cancel button's parent is `_searchBoxPanel`
+                    // (`UIWrappedSearchBar.cs:223-229`, `UIElement.cs:444-453`)
+                    // — text input stays on (c0051).
                     1 => {
                         if ui::crafting::search_cancel_hit(
                             screen,
                             &self.lookups,
                             self.hud_pointer(),
                         ) {
-                            let had = !ui::crafting::search_text().is_empty();
-                            ui::crafting::clear_search();
+                            // `HasContents => !string.IsNullOrWhiteSpace(
+                            // actualContents)` (`UISearchBar.cs:23`): a
+                            // whitespace-only query takes the empty arm —
+                            // sound 12, no `SetContents`, so no
+                            // `OnContentsChanged` -> `ResetRecipes`.
+                            let had = !ui::crafting::search_text().trim().is_empty();
+                            if had {
+                                ui::crafting::clear_search();
+                            }
                             self.audio
                                 .play_menu(if had { "Menu_Close" } else { "Menu_Tick" });
-                            ui::crafting::set_search_focused(false);
                             return true;
                         }
                     }
@@ -2069,6 +2440,8 @@ impl App {
                         let tab = (i - 2) as usize;
                         if filter_hit == Some(tab) {
                             self.craft_filters.click(tab);
+                            // `OnClickingOption` -> `ResetRecipes` (`:391`).
+                            CRAFT_RESET_PENDING.with(|c| c.set(true));
                             return true;
                         }
                     }
@@ -2124,9 +2497,11 @@ impl App {
         // either-button arms (a held click must not re-flip every frame).
         if self.ui_left_press && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer(), shift) {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
-            // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349`): the shown
-            // list re-derives every frame in the port, so the refresh is a
-            // no-op here (the draw rebuilds `craft_raw_list`).
+            // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349-350` →
+            // `NewCraftingUI.cs:986-991`): `Visible -> ResetRecipes()`, so the
+            // rebuilt lookup can drop a selection the toggle made unavailable.
+            // The shown list itself still re-derives every frame in the port.
+            CRAFT_RESET_PENDING.with(|c| c.set(true));
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:350`)
             let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
             self.ui_left_press = false;
@@ -2199,6 +2574,32 @@ impl App {
         let tabbed = self.craft_filters.shown(raw_available.clone());
         let available =
             ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player));
+        if just_opened {
+            // `NewCraftingUI.OnActivate` (`NewCraftingUI.cs:910`):
+            // `_selectedRecipeIndex = Main.numAvailableRecipes < 0 ? null :
+            // Main.availableRecipe[Main.focusRecipe]`.
+            self.selected_recipe = usize::try_from(self.focus_recipe)
+                .ok()
+                .and_then(|p| raw_available.get(p).copied());
+        }
+        let reset_pending = CRAFT_RESET_PENDING.with(|c| c.replace(false));
+        // `UpdateContents` (`NewCraftingUI.cs:618-628`): after `ResetRecipes`
+        // the rebuilt `_recipeListLookup` only holds the recipes still in the
+        // raw available list AND passing the active filters, so `SelectedEntry
+        // == null` clears the selection; the `_filter != null && !_filter.
+        // Accepts(SelectedEntry.Recipe)` arm clears a selection the station
+        // filter rejects even without a rebuild.
+        let filter_rejects = self.craft_filter.as_ref().is_some_and(|f| {
+            self.selected_recipe
+                .is_some_and(|sel| !f.accepts(&craft::RECIPES[sel]))
+        });
+        if let Some(sel) = self.selected_recipe {
+            let dropped =
+                reset_pending && (!raw_available.contains(&sel) || !available.contains(&sel));
+            if filter_rejects || dropped {
+                self.selected_recipe = None;
+            }
+        }
         // `UpdateContents` (`:626-629`): the raw `Main.focusRecipe` position is
         // re-derived every frame from the SELECTED recipe-table entry while it
         // is still available; the selection itself never moves to another
@@ -2222,9 +2623,9 @@ impl App {
             // position; a raw position can retarget another recipe when the
             // available list shifts (a13-click-02-3).
             let Some(idx) = self.selected_recipe.or_else(|| {
-                raw_available
-                    .get(self.focus_recipe.max(0) as usize)
-                    .copied()
+                usize::try_from(self.focus_recipe)
+                    .ok()
+                    .and_then(|p| raw_available.get(p).copied())
             }) else {
                 return true;
             };
@@ -2275,9 +2676,31 @@ impl App {
         // (`NewCraftingUI.cs:505`: `(mouseLeft && mouseLeftRelease) ||
         // (mouseRight && mouseRightRelease)`), and so does
         // `HoverOverCraftingItemButton`'s (`:42254`'s `flag`).
-        if self.focus_recipe != available_index {
-            if press_edge {
-                self.focus_recipe = available_index;
+        // `HandleCraftSlot` (`NewCraftingUI.cs:506-507`):
+        // `bool flag = _selectedRecipeIndex != entry.index || (gamepad &&
+        // context == 41)` — the cell is focused only while the SELECTED
+        // recipe-table index matches it; raw available positions are not the
+        // index space (a list shift can move another recipe onto the old
+        // `focusRecipe` position). With no selection yet, fall back to the
+        // `OnActivate` derivation `availableRecipe[focusRecipe]` (`:910`).
+        let available_now = available.contains(&idx);
+        let focused = match self.selected_recipe {
+            Some(sel) => sel == idx,
+            None => usize::try_from(self.focus_recipe)
+                .ok()
+                .and_then(|p| raw_available.get(p).copied())
+                == Some(idx),
+        };
+        // `if (!entry.Available | flag)` (`:508`): an unavailable or
+        // unfocused entry takes the select arm — the press selects it only
+        // when it was unfocused (`(!HoverOverrideClick & flag)`, `:510`),
+        // moves `Main.focusRecipe` only while it is available (`:512-515`),
+        // and never crafts.
+        if !focused || !available_now {
+            if press_edge && !focused {
+                if available_now {
+                    self.focus_recipe = available_index;
+                }
                 // `:507` — `_selectedRecipeIndex = entry.index` (table index).
                 self.selected_recipe = Some(idx);
                 self.stack_split = 15;
@@ -2665,6 +3088,17 @@ impl App {
         crate::dryad_stardew::reset_joja_latches(self);
     }
 
+    /// `FillInfoForEntry(null)` (`UIBestiaryEntryInfoPage.cs:111-119`) empties
+    /// the info list; `UIList.DrawSelf` then runs `Recalculate → UpdateScrollbar
+    /// → SetView` every frame (`UIList.cs:177-184`, `:130-137`), and the empty
+    /// list clamps `_viewPosition`/drag to 0 (`UIScrollbar.cs:72-78`). Mirror
+    /// that clamp at every deselect arm.
+    fn deselect_bestiary_entry(&mut self) {
+        self.bestiary_selected = None;
+        self.bestiary_ui.info_scroll = 0.0;
+        self.bestiary_ui.info_scroll_drag = None;
+    }
+
     /// The bestiary screen's clicks: the inventory button that opens it
     /// (`Main.cs:42455-42462` — `SetTalkNPC(-1)`/`npcChatCornerItem = 0` have
     /// no port counterpart), then the screen's controls while it is open —
@@ -2688,7 +3122,7 @@ impl App {
             if right && crate::ui::in_rect(mouse, box_rect) {
                 self.bestiary_ui.search.right_click();
                 self.bestiary_ui.on_search_changed("", &self.bestiary, screen);
-                self.bestiary_selected = None;
+                self.deselect_bestiary_entry();
                 self.ui_right_press = false;
             }
             // `Update`'s outside-click close (`:239-246`): a left/right
@@ -2708,7 +3142,7 @@ impl App {
             if ui::bestiary::back_hit(screen, mouse) {
                 self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
                 self.bestiary_open = false;
-                self.bestiary_selected = None;
+                self.deselect_bestiary_entry();
                 if self.menu.is_none() && self.front.is_none() {
                     self.inventory_open = true; // `IngameFancyUI.cs:181-184`
                 }
@@ -2723,7 +3157,7 @@ impl App {
                     if let Some(step) = ui::bestiary_screen::sort_step_at(screen, mouse) {
                         self.audio.play_menu("Menu_Tick"); // `GroupOptionButton.LeftMouseDown:255`
                         self.bestiary_ui.click_sort_option(step as i32, &self.bestiary, screen);
-                        self.bestiary_selected = None; // `UpdateBestiaryContents` deselects
+                        self.deselect_bestiary_entry(); // `UpdateBestiaryContents` deselects
                         self.ui_left_press = false;
                         return;
                     }
@@ -2738,7 +3172,7 @@ impl App {
                     // targets the full-space grid panel → close.
                     if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
                         self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
-                        self.bestiary_selected = None;
+                        self.deselect_bestiary_entry();
                         self.ui_left_press = false;
                         return;
                     }
@@ -2747,7 +3181,7 @@ impl App {
                     if let Some(i) = ui::bestiary_screen::filter_at_cursor(screen, mouse, &self.bestiary) {
                         self.audio.play_menu("Menu_Tick");
                         self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
-                        self.bestiary_selected = None;
+                        self.deselect_bestiary_entry();
                         self.ui_left_press = false;
                         return;
                     }
@@ -2757,7 +3191,7 @@ impl App {
                     }
                     if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
                         self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
-                        self.bestiary_selected = None;
+                        self.deselect_bestiary_entry();
                         self.ui_left_press = false;
                         return;
                     }
@@ -2777,17 +3211,13 @@ impl App {
                 // empty list (`_innerListHeight = 0`) clamps `_viewPosition` to 0
                 // (`UIScrollbar.cs:72-78`) on the first draw — reset it here so
                 // the next selection does not clamp from a stale position.
-                self.bestiary_selected = None;
-                self.bestiary_ui.info_scroll = 0.0;
-                self.bestiary_ui.info_scroll_drag = None;
+                self.deselect_bestiary_entry();
                 self.ui_left_press = false;
                 return;
             }
             if crate::ui::in_rect(mouse, forward) {
                 self.bestiary_ui.page(1, screen);
-                self.bestiary_selected = None;
-                self.bestiary_ui.info_scroll = 0.0;
-                self.bestiary_ui.info_scroll_drag = None;
+                self.deselect_bestiary_entry();
                 self.ui_left_press = false;
                 return;
             }
@@ -2802,7 +3232,7 @@ impl App {
                 self.audio.play_menu(if sound == 11 { "Menu_Close" } else { "Menu_Tick" });
                 let contents = self.bestiary_ui.search.search_string.clone();
                 self.bestiary_ui.on_search_changed(&contents, &self.bestiary, screen);
-                self.bestiary_selected = None;
+                self.deselect_bestiary_entry();
                 self.ui_left_press = false;
                 return;
             }
@@ -2826,9 +3256,7 @@ impl App {
                 if closing {
                     // Same emptied-list clamp as the page arms above
                     // (`UIList.DrawSelf` -> `SetView`, `UIScrollbar.cs:72-78`).
-                    self.bestiary_selected = None;
-                    self.bestiary_ui.info_scroll = 0.0;
-                    self.bestiary_ui.info_scroll_drag = None;
+                    self.deselect_bestiary_entry();
                 }
                 self.ui_left_press = false;
                 return;
@@ -2840,9 +3268,7 @@ impl App {
                     self.bestiary_ui.options == ui::bestiary_screen::OptionsGrid::Filtering;
                 self.bestiary_ui.toggle_filtering(&self.bestiary, screen);
                 if closing {
-                    self.bestiary_selected = None;
-                    self.bestiary_ui.info_scroll = 0.0;
-                    self.bestiary_ui.info_scroll_drag = None;
+                    self.deselect_bestiary_entry();
                 }
                 self.ui_left_press = false;
                 return;
@@ -2904,7 +3330,7 @@ impl App {
             self.close_all_ingame_windows();
             self.inventory_open = false;
             self.bestiary_open = true;
-            self.bestiary_selected = None;
+            self.deselect_bestiary_entry();
             // `OnOpenPage` (`UIBestiaryTest.cs:63-66`): the open rebuilds
             // the working set.
             let (sw, sh) = self.hud_screen_size();
@@ -3059,6 +3485,9 @@ impl App {
                         }
                     } else {
                         self.emotes.new_bubble(id);
+                        // `CheckForNPCsToReactToEmoteBubble(emoteId,
+                        // Main.LocalPlayer)` (`EmoteBubble.cs:229-230`).
+                        check_local_npcs_react_to_emote(self);
                     }
                 }
                 // `IngameFancyUI.Close` (`:162-188`): the emotes arm keeps
@@ -3482,6 +3911,22 @@ impl App {
                 }
                 true
             }
+            // `LoadoutSaveCommand` (`ToolkitDebugCommands.cs:848-860`):
+            // `Prepare(Main.LocalPlayer)` -> `ScenarioTestLoadout.Set(config,
+            // message.Arguments)` -> reply `"Loadout saved! " + args`.
+            "saveloadout" => {
+                let arg = chat_command_arguments(rest);
+                if arg.is_empty() {
+                    return false; // `:851-854` `message.Arguments.Length < 1`
+                }
+                let loadout = prepare_loadout(self);
+                if let Some(dir) = crate::loadout::loadouts_dir() {
+                    let _ = write_loadout_file(&dir, arg, &loadout);
+                }
+                self.chat
+                    .new_text(format!("Loadout saved! {arg}"), crate::chat::COLOR_COMMAND);
+                true
+            }
             // `HideWater` (`ToolkitDebugCommands.cs:627-633`): flips
             // `DebugOptions.hideWater`, which early-returns `DrawWaters`
             // (`Main.cs:57467-57470`) and refuses the behind mask
@@ -3879,9 +4324,9 @@ impl App {
         // Gun duplicate gate (`HasItem(3384)`, `Player.cs:55894-55904` — the
         // 0..58 scan covers the grid + coin + ammo rows), the world's
         // difficulty/evil/seed flags. `master_mode` reads `Main.masterMode`
-        // (`Main.cs:2698`, `world.game_mode == 2`); the bag coins read a
-        // fresh-`SetDefaults` NPC value with NO difficulty curve (see the
-        // `value_multiplier` note below).
+        // (`Main.cs:2698`, `world.game_mode == 2`); the bag coins read the
+        // fresh-`SetDefaults` NPC value through the difficulty money curve
+        // (`value_multiplier` below).
         let has_portal_gun = self
             .inventory
             .iter()
@@ -3900,10 +4345,16 @@ impl App {
             has_portal_gun,
             // `Player.OpenBossBag`'s money tail reads a FRESH
             // `new NPC().SetDefaults(num10)` value (`Player.cs:7839-7842`) —
-            // `ScaleStats` (the difficulty money curve) is only reached from
-            // the NPC SPAWN paths (`NPC.cs:18190-18199`), never from
-            // `SetDefaults`, so the expert/master x2.5 never applies here.
-            value_multiplier: 1.0,
+            // `SetDefaults` ends with `ScaleStats(spawnparams...)`
+            // (`NPC.cs:17900`), so `ScaleStats_ByDifficulty` multiplies `value`
+            // by `GameDifficultyData.EnemyMoneyDropMultiplier`
+            // (`NPC.cs:18220`, `GameDifficultyData.cs:71`): 1.0 classic /
+            // journey, 2.5 expert/master, 3.5 legendary (FTW +1). The curve
+            // samples `Main.Difficulty` (`App::world_difficulty`).
+            value_multiplier: crate::npc_scaling::linear_curve_sample(
+                &crate::npc_scaling::ENEMY_MONEY_KEYS,
+                self.world_difficulty(),
+            ),
         };
         let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
         // `OpenBossBag` calls `QuickSpawnItem` INLINE between its own
@@ -3926,8 +4377,8 @@ impl App {
         }
         let mut sink = BagFillSink { app: &mut *self };
         crate::boss_bags::open_boss_bag(bag.kind, &env, &mut rng, &mut sink);
+        self.finish_container_open(slot, &mut rng);
         *self.rngs.global() = rng;
-        self.finish_container_open(slot);
     }
 
     /// The `QuickSpawnItem` → `GetOrDropItem` fill shared by the container
@@ -4046,15 +4497,21 @@ impl App {
             // The overflow spawns a world drop at the player's centre
             // (`Item.RequestNewItem`, `Player.cs:7198`). `Item.NewItem`'s
             // no-velocity tail draws the two `Next(...)` integers
-            // (`Item.cs:41939-41943`): X `Next(-30, 31)*0.1`, Y
-            // `Next(-40, -15)*0.1` — no rotation draw and no phase.
-            // `Item.NewItem`'s `worldItem.Center = center` setter
+            // (`Item.cs:41934-41943`): X `Next(-30, 31)*0.1`; Y
+            // `Next(-30, 31)*0.1` when `ItemID.Sets.ItemNoGravity[type]`
+            // (`:41934-41938`, the floating souls/fragments/4143), else
+            // `Next(-40, -15)*0.1` (`:41939-41943`) — no rotation draw and no
+            // phase. `Item.NewItem`'s `worldItem.Center = center` setter
             // (`Entity.cs:56-59`) makes the box CENTRE on the player: the
             // top-left pos is `center - SIZE/2` (the `spawn_player_drop`
             // convention, `world_sim/items.rs`).
             if left > 0 {
                 let vx = rng.next_range(-30, 31) as f32 * 0.1;
-                let vy = rng.next_range(-40, -15) as f32 * 0.1;
+                let vy = if crate::item::item_no_gravity(g.item) {
+                    rng.next_range(-30, 31) as f32 * 0.1
+                } else {
+                    rng.next_range(-40, -15) as f32 * 0.1
+                };
                 items.push(crate::item::ItemDrop::new(
                     g.item,
                     left,
@@ -4070,20 +4527,22 @@ impl App {
     }
 
     /// `ItemSlot.TryOpenContainer`'s post-grant tail
-    /// (`UI/ItemSlot.cs:1793-1803`): the container stack decrements
-    /// AFTER the grants (at 0 → air), sound 7, `stackSplit = 30`,
-    /// `mouseRightRelease = false`. The caller restores the global
-    /// stream BEFORE this call (the rng snapshot convention).
-    fn finish_container_open(&mut self, slot: usize) {
+    /// (`UI/ItemSlot.cs:1771-1781`): the container stack decrements AFTER the
+    /// grants (at 0 → air), then `SoundEngine.PlaySound(7)` draws one
+    /// `Next(-10, 11) * 0.01` pitch and replaces the single Grab voice
+    /// (`LegacySoundPlayer.cs:717-727`), `stackSplit = 30`,
+    /// `mouseRightRelease = false`. The caller passes the global stream and
+    /// restores/keeps it after this call.
+    fn finish_container_open(&mut self, slot: usize, rng: &mut tr_core::UnifiedRandom) {
         let bag_slot = &mut self.inventory[slot];
         bag_slot.count -= 1;
         if bag_slot.count == 0 {
             *bag_slot = EMPTY_SLOT;
         }
-        self.audio.play("Grab"); // `SoundEngine.PlaySound(7)` (`:1800`)
-        self.stack_split = 30; // `:1801`
-        self.ui_right_press = false; // `:1802` — `Main.mouseRightRelease = false`
-        // `ItemSlot.cs:1786-1804` (`TryOpenContainer`) has NO
+        self.audio.play_grab_sound(-1.0, -1.0, rng); // `SoundEngine.PlaySound(7)` (`:1778`)
+        self.stack_split = 30; // `:1779`
+        self.ui_right_press = false; // `:1780` — `Main.mouseRightRelease = false`
+        // `ItemSlot.cs:1764-1782` (`TryOpenContainer`) has NO
         // `CoinSlot.ForceSlotState` call — the extra rank reset is removed
         // (B9). The open's own fill already ran `DoCoins`.
     }
@@ -4218,8 +4677,8 @@ impl App {
             return; // `:1858-1861` — not an openable kind
         }
         self.fill_quick_spawn_grants(&mut grants, &mut rng);
+        self.finish_container_open(slot, &mut rng);
         *self.rngs.global() = rng;
-        self.finish_container_open(slot);
     }
 
     pub(crate) fn handle_inventory_clicks(&mut self) {
@@ -4227,8 +4686,9 @@ impl App {
         let right_edge = self.ui_right_press;
         // `ItemSlot.RightClick` reads `Main.mouseRight` (`:1654`), not the
         // press edge: the held state drives the paced one-per-transfer pickup
-        // (`:1700-1713`). The port's own reversed place/merge arms stay on the
-        // edge (`right_edge`) so a held button cannot spam them.
+        // (`:1700-1713`). `right_edge` gates only the swap / open / vanity
+        // arms that the C# runs on `mouseRightRelease`; there is no
+        // place-one / merge-one arm anywhere (`:1678-1691`).
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
@@ -5117,7 +5577,7 @@ impl App {
         // probe below knows nothing about them (`slot_at_mouse` covers the
         // 10x5 grid and the closed hotbar).
         if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
-            self.coin_ammo_click(ctx, k, left, right_edge);
+            self.coin_ammo_click(ctx, k, left);
             return;
         }
         // The hotbar-lock + builder-accessory icon toggles (`Main.cs:42479-42596`,
@@ -7319,6 +7779,48 @@ mod tests {
         assert!(!app.ui_left_press, "the press was consumed");
     }
 
+    /// c0055 — `EmoteBubble.MakeLocalPlayerEmote`'s netMode 0 arm
+    /// (`EmoteBubble.cs:227-231`) runs
+    /// `CheckForNPCsToReactToEmoteBubble(emoteId, Main.LocalPlayer)` after
+    /// `NewBubble`: a nearby town NPC enters the emote state (`ai[0] = 19`,
+    /// `ai[1] = 220`, `ai[2] = whoAmI`, facing the player, `netUpdate`).
+    #[test]
+    fn a_local_emote_triggers_nearby_town_npc_reaction() {
+        let mut app = inv_app();
+        app.inventory_open = false;
+        app.player.as_mut().unwrap().stealth = 1.0;
+        let (px, py) = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        let mut guide = crate::npc::Npc::new(
+            crate::npc::NpcKind::Guide,
+            px + 20.0,
+            py,
+            -1,
+            0.0,
+        );
+        guide.hp = guide.max_hp;
+        guide.ai = [0.0; 4];
+        app.npcs.push(guide);
+        app.emotes.open();
+        let screen = Vec2::new(1280.0, 720.0);
+        let panel = ui::emotes::panel_rect(screen, true);
+        let list = ui::emotes::list_rect(&panel, true);
+        let gr = ui::emotes::group_rect(&list, &app.emotes.groups, 0, 0.0);
+        let br = ui::emotes::button_rect(&gr, 17);
+        app.mouse_pos = Vec2::new(br[0] + br[2] * 0.5, br[1] + br[3] * 0.5);
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(app.emotes.bubbles.len(), 1, "the local bubble spawned");
+        let npc = &app.npcs[0];
+        assert_eq!(npc.ai[0], 19.0, "ai[0] = 19");
+        assert_eq!(npc.ai[1], 220.0, "ai[1] = 220");
+        assert_eq!(npc.ai[2], app.local_id as f32, "ai[2] = whoAmI");
+        assert_eq!(npc.facing, -1, "npc.x > player.x -> direction -1");
+        assert!(npc.net_update, "the reaction marks netUpdate");
+    }
+
     #[test]
     fn a_dead_players_pick_spawns_nothing() {
         // `MakeLocalPlayerEmote`'s gate (`EmoteBubble.cs:280`):
@@ -7669,7 +8171,7 @@ mod tests {
             count: 1,
             prefix: 0,
         };
-        app.coin_ammo_click(1, 0, true, false);
+        app.coin_ammo_click(1, 0, true);
         assert_eq!(
             app.equip.coins[0].kind, 73,
             "the case-0 swap moved the gold in"
@@ -7865,6 +8367,23 @@ mod tests {
         assert_eq!(app.bestiary_ui.info_scroll, 0.0);
         assert_eq!(app.bestiary_ui.info_scroll_drag, None);
         assert_eq!(app.bestiary_selected, None);
+        // c0054 — the search-box right-click deselects through
+        // `on_search_changed`; `FillInfoForEntry(null)` empties the list and
+        // the retained view clamps to 0 like the page arms.
+        app.bestiary_ui.info_scroll = 55.0;
+        app.bestiary_ui.info_scroll_drag = Some(1.0);
+        app.bestiary_selected = Some(0);
+        let bar = ui::bestiary_screen::search_bar_rect(screen);
+        let (_button, box_rect, _cancel) = ui::bestiary_screen::search_pieces(bar);
+        app.mouse_pos = Vec2::new(
+            box_rect[0] + box_rect[2] * 0.5,
+            box_rect[1] + box_rect[3] * 0.5,
+        );
+        app.ui_right_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(app.bestiary_selected, None, "search right-click deselects");
+        assert_eq!(app.bestiary_ui.info_scroll, 0.0);
+        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
     }
 
     /// menuMode 12 row 2 → `Main.SelectPlayer` (`Main.cs:50719-50725`,
@@ -9257,12 +9776,17 @@ mod tests {
         let logical = Vec2::new(60.0, 30.0);
         app.mouse_pos = logical * scale;
         let mapped = app.hud_pointer();
-        // `SetZoom_Scaled` assigns through an `(int)` cast
-        // (`PlayerInput.cs:2581-2586`), so the logical pointer is the
-        // truncated quotient, not the exact float round-trip.
+        // `SetZoom_Scaled` assigns through an `(int)` cast: `MouseX =
+        // (int)((float)MouseInfo.X * RawMouseScale.X)` /
+        // `MouseY = ...` (`PlayerInput.cs:1426-1427`), then
+        // `Main.mouseX = (int)((float)_originalMouseX * scale)` with
+        // `scale = 1f / Main.UIScale` (`PlayerInput.cs:2537-2539`, `:2579-2586`)
+        // — truncate the scaled cursor first, then multiply by the
+        // reciprocal (`trunc * (1 / scale)`, not `mouse / scale`).
+        let inv = 1.0 / scale;
         let expect = Vec2::new(
-            (app.mouse_pos.x / scale) as i32 as f32,
-            (app.mouse_pos.y / scale) as i32 as f32,
+            (app.mouse_pos.x.trunc() * inv) as i32 as f32,
+            (app.mouse_pos.y.trunc() * inv) as i32 as f32,
         );
         assert_eq!(
             mapped, expect,
@@ -9491,6 +10015,83 @@ mod tests {
         assert_eq!(chat_command_arguments("loadout"), "");
     }
 
+    /// c0057 — `/saveloadout`'s data half: `ScenarioTestLoadout.Prepare`
+    /// (`ScenarioTestLoadout.cs:77-92`) covers the clock, selection,
+    /// life/mana, the hotbar + ammo rows in `Items_Inventory` (indices 0..10
+    /// and 54..58), the full armor/misc arrays and the active buffs;
+    /// `Serialize`/`Set` write PascalCase JSON with defaults omitted
+    /// (`:205-208`, `:247-251`) that the reader round-trips.
+    #[test]
+    fn saveloadout_prepares_serializes_and_writes_the_loadout() {
+        let mut app = inv_app();
+        app.selected = 2;
+        app.world.day_time = true;
+        app.world.time = 1234.9;
+        app.inventory[0] = slot(9, 30);
+        app.equip.ammo[0] = slot(40, 42);
+        app.equip.armor[0] = slot(89, 1);
+        app.equip.misc_equips[4] = slot(84, 1);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.hp = 250;
+            p.max_hp = 400;
+            p.mana = 60;
+            p.mana_max = 100;
+            p.buffs.buff_type[0] = 1;
+            p.buffs.buff_time[0] = 600;
+        }
+        let loadout = prepare_loadout(&app);
+        assert!(loadout.day_time);
+        assert_eq!(loadout.time_of_day, 1234);
+        assert_eq!(loadout.selected_item, 2);
+        assert_eq!(
+            (loadout.life, loadout.life_max, loadout.mana, loadout.mana_max),
+            (250, 400, 60, 100)
+        );
+        assert_eq!(
+            loadout.items_inventory[0],
+            crate::loadout::ItemRecord {
+                index: 0,
+                kind_name: "Wood".into(),
+                prefix: 0,
+                stack: 30,
+            }
+        );
+        assert_eq!(
+            loadout.items_inventory[10],
+            crate::loadout::ItemRecord {
+                index: 54,
+                kind_name: "WoodenArrow".into(),
+                prefix: 0,
+                stack: 42,
+            },
+            "the ammo row 54..58 rides Items_Inventory"
+        );
+        assert_eq!(loadout.items_armor.len(), crate::inv::ARMOR);
+        assert_eq!(loadout.items_armor[0].kind_name, "CopperHelmet");
+        assert_eq!(loadout.items_equipment.len(), crate::inv::MISC);
+        assert_eq!(
+            loadout.items_equipment[4].kind_name,
+            crate::itemdata::NAMES[84]
+        );
+        assert_eq!(loadout.buffs.len(), 1);
+        assert_eq!(loadout.buffs[0].kind_name, "ObsidianSkin");
+        assert_eq!(loadout.buffs[0].time, 600);
+        let text = serde_json::to_string(&loadout_to_json(&loadout)).unwrap();
+        let round = crate::loadout::deserialize(&text).expect("round-trips");
+        assert_eq!(round, loadout);
+        let dir = std::env::temp_dir().join(format!("tr_f030_loadout_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_loadout_file(&dir, "BossTest", &loadout).unwrap();
+        let path = dir.join("BossTest.json");
+        assert!(path.exists(), "Set wrote Loadouts/BossTest.json");
+        assert_eq!(
+            crate::loadout::try_read_from_file_path(&path).unwrap(),
+            loadout
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// W4-g55 — a left press-edge on a loadout button switches the set
     /// (`Main.DrawLoadoutButtons:41975-41977` → `Player.TrySwitchingLoadout`).
     /// At the headless 1280x720 the buttons sit at x 1236, y 174/210/246.
@@ -9657,6 +10258,48 @@ mod tests {
         assert_eq!(app.mouse_item, slot(72, 1), "one coin onto the cursor");
         assert_eq!(app.equip.coins[1], slot(72, 10), "the cell keeps the rest");
         assert!(app.stack_split > 1, "the transfer armed the split cooldown");
+    }
+
+    /// c0044 — the coin/ammo rows have NO right-click place-one / merge-one
+    /// arm (`ItemSlot.RightClick`, `ItemSlot.cs:1678-1691`): an occupied cursor
+    /// over an empty or alien cell returns untouched, and a same-kind cursor
+    /// over an occupied cell pulls one UP into the cursor (`PickupItemIntoMouse`).
+    #[test]
+    fn coin_ammo_right_click_never_places_one() {
+        // Empty coin cell: no place-one.
+        let mut app = inv_app();
+        app.mouse_item = slot(71, 5);
+        app.mouse_pos = COIN_SLOT_0;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.coins[0], EMPTY_SLOT, "no place-one into air");
+        assert_eq!(app.mouse_item, slot(71, 5), "the cursor keeps its stack");
+        assert_eq!(app.stack_split, 0, "no split cooldown on the no-op return");
+
+        // Same kind + prefix: the piped transfer pulls ONE from the cell onto
+        // the cursor (never the cursor's stack into the cell).
+        let mut app = inv_app();
+        app.equip.coins[0] = slot(71, 3);
+        app.mouse_item = slot(71, 5);
+        app.mouse_pos = COIN_SLOT_0;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.coins[0], slot(71, 2), "one coin left the cell");
+        assert_eq!(app.mouse_item, slot(71, 6), "one coin joined the cursor");
+        assert!(app.stack_split > 1);
+
+        // Ammo row, same kind: the same pickup direction (one arrow up).
+        let mut app = inv_app();
+        app.equip.ammo[0] = slot(40, 4);
+        app.mouse_item = slot(40, 2);
+        app.mouse_pos = AMMO_SLOT_0;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.ammo[0], slot(40, 3), "one arrow left the cell");
+        assert_eq!(app.mouse_item, slot(40, 3), "one arrow joined the cursor");
     }
 
     /// S1-C-10 — the inventory grid's right click takes one item, arms the
@@ -11019,6 +11662,72 @@ mod tests {
         assert!(!app.is_favorite(0), "the favourite cleared with the move");
     }
 
+    /// c0046 — every equip replacement clears the target cell's loadout-share
+    /// bit (`SwapClearFavorite` `ItemSlot.cs:1237-1242` on `ArmorSwap` `:3660`
+    /// / `DyeSwap` `:3587`; `MouseItemSwap` `:1230-1234` on the LeftClick
+    /// equip actions; `SwapVanityEquip` `:1856` both cells).
+    #[test]
+    fn equip_swaps_clear_the_loadout_share_flags() {
+        // Left-click equip swap (action 1, ctx 8 idx 0).
+        let mut app = inv_app();
+        app.equip.armor[0] = slot(90, 1);
+        assert!(app.toggle_loadout_share(8, 0));
+        app.equip_share_flags |= 1 << 1; // unrelated slot stays set
+        app.mouse_item = slot(91, 1);
+        app.mouse_pos = equip_mouse(&app, 0, 8, 0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.armor[0], slot(91, 1), "the swap ran");
+        assert!(!app.equip_slot_shared(8, 0), "the target share cleared");
+        assert_eq!(app.equip_share_flags & (1 << 1), 1 << 1, "neighbour untouched");
+
+        // Left-click dye swap (action 2, ctx 12 idx 0).
+        let mut app = inv_app();
+        app.equip.dye[0] = slot(1007, 1);
+        assert!(app.toggle_loadout_share(12, 0));
+        app.mouse_item = slot(1008, 1);
+        app.mouse_pos = equip_mouse(&app, 0, 12, 0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.dye[0], slot(1008, 1));
+        assert!(!app.equip_slot_shared(12, 0), "the dye share cleared");
+
+        // Grid right-click SwapEquip into an occupied armor cell (`:3660`).
+        let mut app = inv_app();
+        app.equip.armor[0] = slot(89, 1);
+        app.equip_share_flags |= 1 << 0;
+        app.inventory[0] = slot(90, 1);
+        app.mouse_pos = INV_SLOT_0;
+        app.ui_right_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.armor[0], slot(90, 1), "the grid item equipped");
+        assert!(!app.equip_slot_shared(8, 0), "the worn share cleared");
+
+        // Vanity swap (`:1856`): BOTH cells clear.
+        let mut app = inv_app();
+        app.equip.armor[0] = slot(89, 1);
+        app.equip.armor[10] = slot(237, 1);
+        app.equip_share_flags |= (1 << 0) | (1 << 10);
+        app.mouse_pos = equip_mouse(&app, 0, 9, 10);
+        app.ui_right_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.armor[0], slot(237, 1));
+        assert_eq!(app.equip.armor[10], slot(89, 1));
+        assert_eq!(app.equip_share_flags & ((1 << 0) | (1 << 10)), 0, "both cleared");
+
+        // Right-click pickup empties a shared single item (`PickupItemIntoMouse`
+        // `:1721-1724` `inv[slot] = new Item()`): the cell's flag clears.
+        let mut app = inv_app();
+        app.equip.armor[0] = slot(90, 1);
+        assert!(app.toggle_loadout_share(8, 0));
+        app.mouse_pos = equip_mouse(&app, 0, 8, 0);
+        app.ui_right_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item.kind, 90, "one item picked up");
+        assert_eq!(app.equip.armor[0], EMPTY_SLOT, "the cell drained");
+        assert!(!app.equip_slot_shared(8, 0), "the emptied cell's share cleared");
+    }
+
     /// `RightClick`'s context 9/11 arm (`:1678-1684`) -> `SwapVanityEquip`
     /// (`:1867-1899`): the vanity row and its real counterpart trade.
     #[test]
@@ -11285,8 +11994,20 @@ mod tests {
     #[test]
     fn crafting_search_hits_use_the_active_filter_title_layout() {
         let filter = crate::craft::CraftingFilter::Station { tile: 18 };
-        let mut app = craft_app();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.crafting_open = true;
+        app.inventory_open = true;
+        app.player = Some(crate::player::Player::spawn(&app.world));
         app.craft_filter = Some(filter);
+        // The station stays adjacent or `CanRemainOpen` closes the panel
+        // (`NewCraftingUI.cs:655-660` / `:110-113`).
+        let (bx, by) = {
+            let p = app.player.as_ref().unwrap();
+            ((p.x / 16.0) as i32 + 2, (p.y / 16.0) as i32)
+        };
+        let ti = app.world.index(bx, by);
+        app.world.tiles[ti].kind = 18;
+        app.world.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
         let (sw, sh) = app.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let ui_scale = app.hud_ui_scale();
@@ -12336,6 +13057,15 @@ mod s1_h_7_tests {
         app.mine_down = false;
         app.ui_left_press = false;
         app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17 });
+        // Keep the station adjacent so `CanRemainOpen` does not close the
+        // panel before the toggle arm (`NewCraftingUI.cs:655-660`).
+        let (bx, by) = {
+            let p = app.player.as_ref().unwrap();
+            ((p.x / 16.0) as i32 + 2, (p.y / 16.0) as i32)
+        };
+        let ti = app.world.index(bx, by);
+        app.world.tiles[ti].kind = 17;
+        app.world.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
         app.handle_crafting_clicks();
         // Open → close through the drawn toggle.
         app.mouse_pos = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
@@ -12411,6 +13141,351 @@ mod s1_h_7_tests {
             before + 2,
             "the cancel button's two MouseOver handlers"
         );
+    }
+
+    /// The raw `Main.availableRecipe` list for the test App (no station
+    /// filter, no guide item) — the same inputs the click handler reads.
+    fn raw_available_now(app: &App) -> Vec<usize> {
+        let adj = craft::scan_adjacent(&app.world, app.player.as_ref().unwrap(), (5, 3));
+        let in_range = craft::chests_in_range(
+            &app.world,
+            app.player.as_ref().unwrap(),
+            &app.world_chests,
+            false,
+            false,
+        );
+        craft::available(
+            &app.inventory,
+            &app.equip,
+            &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
+            &in_range,
+            &adj,
+            &craft::Zones::default(),
+            None,
+            None,
+        )
+    }
+
+    /// Place one active tile two tiles right of the player's tile.
+    fn add_adjacent_tile(app: &mut App, kind: u16) -> usize {
+        let (bx, by) = {
+            let p = app.player.as_ref().unwrap();
+            ((p.x / 16.0) as i32 + 2, (p.y / 16.0) as i32)
+        };
+        let ti = app.world.index(bx, by);
+        app.world.tiles[ti].kind = kind;
+        app.world.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
+        ti
+    }
+
+    /// c0051 — `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:154-165`)
+    /// clears the query and plays sound 11/12; `UISearchBar.SetContents`
+    /// (`UISearchBar.cs:67-89`) never touches `IsWritingText`, and the bubbled
+    /// `Click_SearchArea` skips `ToggleTakingText` because the cancel button's
+    /// parent is the search-box panel (`:223-229`, `UIElement.cs:444-453`).
+    #[test]
+    fn the_search_cancel_button_keeps_text_input_focused() {
+        let mut app = craft_app();
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.handle_crafting_clicks();
+        ui::crafting::set_search_text("torch");
+        ui::crafting::set_search_focused(true);
+        let (sw, sh) = app.hud_screen_size();
+        let ui_scale = app.hud_ui_scale();
+        let l = ui::crafting::layout(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+        );
+        app.mouse_pos = Vec2::new(
+            (l.search_cancel[0] + l.search_cancel[2] * 0.5) * ui_scale,
+            (l.search_cancel[1] + l.search_cancel[3] * 0.5) * ui_scale,
+        );
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks(), "the cancel press is consumed");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        let before = app.audio.played_count();
+        assert!(app.handle_crafting_clicks(), "the release fires the cancel");
+        assert_eq!(ui::crafting::search_text(), "", "SetContents(null) cleared the query");
+        assert_eq!(app.audio.played_count(), before + 1, "sound 11");
+        assert!(
+            ui::crafting::search_focused(),
+            "IsWritingText stays on (UISearchBar.cs:67-89)"
+        );
+        ui::crafting::set_search_focused(false);
+    }
+
+    /// c0051 / F452-c0056 residual — `HasContents` is
+    /// `!string.IsNullOrWhiteSpace(actualContents)` (`UISearchBar.cs:23`):
+    /// a whitespace-only query takes the empty arm of
+    /// `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:154-164`) —
+    /// sound 12 only, `SetContents` (and its `OnSearchContentsChanged` ->
+    /// `ResetRecipes`) never runs, and input stays focused.
+    #[test]
+    fn the_search_cancel_with_whitespace_only_keeps_contents() {
+        let mut app = craft_app();
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.ui_left_release = false;
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.handle_crafting_clicks();
+        ui::crafting::set_search_text("   ");
+        ui::crafting::set_search_focused(true);
+        let (sw, sh) = app.hud_screen_size();
+        let ui_scale = app.hud_ui_scale();
+        let l = ui::crafting::layout(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+        );
+        app.mouse_pos = Vec2::new(
+            (l.search_cancel[0] + l.search_cancel[2] * 0.5) * ui_scale,
+            (l.search_cancel[1] + l.search_cancel[3] * 0.5) * ui_scale,
+        );
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks(), "the cancel press is consumed");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        let before = app.audio.played_count();
+        assert!(app.handle_crafting_clicks(), "the release fires the cancel");
+        assert_eq!(
+            ui::crafting::search_text(),
+            "   ",
+            "HasContents is false: SetContents(null) never runs"
+        );
+        assert_eq!(app.audio.played_count(), before + 1, "sound 12 only");
+        assert!(ui::crafting::search_focused(), "IsWritingText stays on");
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+    }
+
+    /// c0053 — `HandleCraftSlot` compares `_selectedRecipeIndex` against
+    /// `entry.index` (`NewCraftingUI.cs:506-507`), not raw available positions.
+    /// After the selected recipe leaves `availableRecipe`, the next recipe
+    /// shifts onto the old `focusRecipe` position; a press must SELECT it,
+    /// never craft it.
+    #[test]
+    fn the_craft_slot_focus_test_uses_the_selected_recipe_index() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        add_adjacent_tile(&mut app, 18); // workbench: wood recipes join
+        // Settle `OnActivate` (the panel is already open: the just-opened
+        // seed must not overwrite the scenario's `selected_recipe`).
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        let raw_before = raw_available_now(&app);
+        let torch = raw_before
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("the torch recipe is available");
+        assert!(raw_before.len() > torch + 1, "a recipe follows the torch");
+        let a = raw_before[torch];
+        app.selected_recipe = Some(a);
+        app.focus_recipe = torch as i32;
+        // Drain the gel: the torch leaves the raw list and the next recipe
+        // slides onto its position.
+        app.inventory[1] = EMPTY_SLOT;
+        let raw_after = raw_available_now(&app);
+        assert!(!raw_after.contains(&a), "torch left raw_available");
+        let b = raw_after[torch];
+        assert_ne!(b, a);
+        let b_kind = craft::RECIPES[b].create.0;
+        let before_b: u32 = app
+            .inventory
+            .iter()
+            .filter(|s| s.kind == b_kind)
+            .map(|s| s.count)
+            .sum();
+        let (sw, sh) = app.screen_size();
+        let l = ui::crafting::layout(Vec2::new(sw, sh), 0.0, false);
+        let [x, y, _, _] = ui::crafting::recipe_cell(&l, torch, 0.0);
+        app.mouse_pos = Vec2::new(x + 22.0, y + 22.0);
+        app.mine_down = true;
+        app.ui_left_press = true;
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        assert!(app.handle_crafting_clicks());
+        let after_b: u32 = app
+            .inventory
+            .iter()
+            .filter(|s| s.kind == b_kind)
+            .map(|s| s.count)
+            .sum();
+        assert_eq!(after_b, before_b, "the press selects b, never crafts it");
+        assert_eq!(app.selected_recipe, Some(b), "select arm stored b's index");
+        assert_eq!(app.stack_split, 15);
+        assert!(app.prevent_craft_click);
+    }
+
+    /// c0049 — `OnDeactivate` (`NewCraftingUI.cs:917-924`) clears
+    /// `_selectedRecipeIndex`; `OnActivate` (`:907-915`) re-seeds it from
+    /// `Main.availableRecipe[Main.focusRecipe]`.
+    #[test]
+    fn on_deactivate_clears_the_selected_recipe_and_reopen_seeds_it() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        let raw = raw_available_now(&app);
+        let a = raw[0];
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        app.selected_recipe = Some(a);
+        app.focus_recipe = 0;
+        app.crafting_open = false;
+        app.handle_crafting_clicks();
+        assert_eq!(app.selected_recipe, None, "OnDeactivate cleared it");
+        app.crafting_open = true;
+        app.handle_crafting_clicks();
+        assert_eq!(
+            app.selected_recipe,
+            Some(a),
+            "OnActivate seeded availableRecipe[focusRecipe]"
+        );
+    }
+
+    /// c0049 — `NewCraftingUI.Update` (`NewCraftingUI.cs:655-660`) closes the
+    /// panel when the active station filter's tile is no longer adjacent
+    /// (`TileBasedRecipeFilter.CanRemainOpen`, `:110-113`): `Close(quiet:
+    /// false, returnToInventory: true)` runs `OnDeactivate` (filter + selection
+    /// null) and plays sound 11 (`:866-881`).
+    #[test]
+    fn a_station_filter_closes_when_its_tile_leaves_the_adjacency() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        let ti = add_adjacent_tile(&mut app, 18);
+        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 18 });
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        assert!(app.crafting_open, "the station is still adjacent");
+        let before = app.audio.played_count();
+        app.world.tiles[ti].flags &= !tr_core::tile::FLAG_ACTIVE;
+        app.handle_crafting_clicks();
+        assert!(!app.crafting_open, "NewCraftingUI.Update closed the panel");
+        assert!(app.craft_filter.is_none(), "OnDeactivate cleared _filter");
+        assert_eq!(app.selected_recipe, None, "OnDeactivate cleared the selection");
+        assert_eq!(app.audio.played_count(), before + 1, "Close sound 11");
+    }
+
+    /// c0049 — `OnSearchContentsChanged` -> `ResetRecipes`
+    /// (`NewCraftingUI.cs:649-653`, `:575-587`), then `UpdateContents`
+    /// (`:618-621`) clears `_selectedRecipeIndex` when the rebuilt lookup no
+    /// longer has the selected recipe (`SelectedEntry == null`).
+    #[test]
+    fn a_search_change_resets_a_selection_the_rebuild_dropped() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        let raw = raw_available_now(&app);
+        let torch = raw
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("torch available");
+        let a = raw[torch];
+        app.selected_recipe = Some(a);
+        app.focus_recipe = torch as i32;
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        // Drain the gel: torch leaves raw_available; no ResetRecipes yet, so
+        // the selection survives (the list-shift behavior).
+        app.inventory[1] = EMPTY_SLOT;
+        app.handle_crafting_clicks();
+        assert_eq!(app.selected_recipe, Some(a));
+        // A search change runs ResetRecipes: the rebuilt lookup has no entry
+        // for the unavailable recipe, so SelectedEntry == null clears it.
+        ui::crafting::set_search_text("torch");
+        app.handle_crafting_clicks();
+        assert_eq!(app.selected_recipe, None, "ResetRecipes dropped the stale selection");
+        ui::crafting::clear_search();
+    }
+
+    /// c0049 — after `ResetRecipes` (`OnSearchContentsChanged`, `:649-653`)
+    /// `UpdateContents`'s `SelectedEntry` lookup only holds entries that fit
+    /// the filters (`:604-607`, `:618-621`): a selected recipe still in the
+    /// raw available list but filtered out by the query clears the selection.
+    #[test]
+    fn a_search_change_clears_a_selection_the_query_filters_out() {
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        let raw = raw_available_now(&app);
+        let torch = raw
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("torch available");
+        let a = raw[torch];
+        app.selected_recipe = Some(a);
+        app.focus_recipe = torch as i32;
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        assert_eq!(app.selected_recipe, Some(a));
+        // The torch stays available in the raw list, but the query narrows
+        // the rebuilt lookup to nothing matching it.
+        ui::crafting::set_search_text("zzzz-no-such-recipe");
+        app.handle_crafting_clicks();
+        assert_eq!(app.selected_recipe, None, "the filtered lookup has no entry");
+        ui::crafting::clear_search();
     }
 }
 
@@ -13421,6 +14496,127 @@ mod w4_f35_boss_bag_open_tests {
                 assert_eq!(*app.rngs.stream(*k), want, "kind {kind}: {} pristine", k.name());
             }
         }
+    }
+
+    /// Fill every carry slot with an alien full stack so a grant cannot land
+    /// and overflows to a world drop.
+    fn fill_carry(app: &mut App) {
+        for s in app.inventory.iter_mut() {
+            *s = ItemSlot { kind: 3, name: registry::name(3), count: 9999, prefix: 0 };
+        }
+        for s in app.equip.coins.iter_mut() {
+            *s = ItemSlot { kind: 3, name: registry::name(3), count: 9999, prefix: 0 };
+        }
+        for s in app.equip.ammo.iter_mut() {
+            *s = ItemSlot { kind: 3, name: registry::name(3), count: 9999, prefix: 0 };
+        }
+    }
+
+    /// c0060 — the bag money tail reads the fresh `NPC.SetDefaults` `value`
+    /// (`Player.cs:7839-7841`), whose tail runs `ScaleStats` (`NPC.cs:17900`)
+    /// -> `value = (int)(value * EnemyMoneyDropMultiplier.Sample(difficulty))`
+    /// (`NPC.cs:18220`, `GameDifficultyData.cs:71`): classic 1.0, expert and
+    /// master 2.5, legendary (FTW) 3.5.
+    #[test]
+    fn the_bag_money_reads_the_difficulty_curve() {
+        fn open_money(game_mode: i32, ftw: bool) -> f64 {
+            let mut app = bag_app(3318, 3);
+            app.world.game_mode = game_mode;
+            if ftw {
+                app.world
+                    .seeds
+                    .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            }
+            app.ui_right_press = true;
+            app.place_down = true;
+            app.handle_inventory_clicks();
+            coin_copper(&app) as f64
+        }
+        let classic = open_money(0, false);
+        let expert = open_money(1, false);
+        let master = open_money(2, false);
+        let legendary = open_money(2, true);
+        assert!(classic > 0.0, "the classic bag minted coins");
+        let expert_ratio = expert / classic;
+        let master_ratio = master / classic;
+        let legendary_ratio = legendary / classic;
+        assert!(
+            (2.2..2.8).contains(&expert_ratio),
+            "expert multiplier 2.5, got {expert_ratio}"
+        );
+        assert!(
+            (2.2..2.8).contains(&master_ratio),
+            "master multiplier 2.5, got {master_ratio}"
+        );
+        assert!(
+            (3.2..3.8).contains(&legendary_ratio),
+            "legendary multiplier 3.5, got {legendary_ratio}"
+        );
+    }
+
+    /// c0061 — `Item.NewItem`'s no-velocity tail branches on
+    /// `ItemID.Sets.ItemNoGravity[type]` (`Item.cs:41934-41943`):
+    /// `Y = Next(-30, 31) * 0.1` for a floating item (547), else
+    /// `Next(-40, -15) * 0.1`.
+    #[test]
+    fn the_overflow_drop_honours_item_no_gravity() {
+        // 547 is in `ItemID.Sets.ItemNoGravity` (item.rs ITEM_NO_GRAVITY).
+        assert!(crate::item::item_no_gravity(547));
+        let mut app = bag_app(3318, 3);
+        fill_carry(&mut app);
+        let mut rng = tr_core::UnifiedRandom::new(0x5eed);
+        let mut expect = rng.clone();
+        let vx = expect.next_range(-30, 31) as f32 * 0.1;
+        let vy = expect.next_range(-30, 31) as f32 * 0.1;
+        app.fill_one_grant(
+            crate::boss_bags::BagGrant { item: 547, stack: 5, prefix: 0 },
+            &mut rng,
+        );
+        assert_eq!(app.items.len(), 1, "the overflow spawned");
+        let d = &app.items[0];
+        assert_eq!(d.kind, 547);
+        assert!((d.vel.x - vx).abs() < f32::EPSILON);
+        assert!(
+            (d.vel.y - vy).abs() < f32::EPSILON,
+            "ItemNoGravity Y is Next(-30, 31)*0.1"
+        );
+        assert_eq!(rng, expect, "two draws");
+
+        // Gravity item twin (Dirt 3): Y Next(-40, -15).
+        let mut app = bag_app(3318, 3);
+        fill_carry(&mut app);
+        let mut rng = tr_core::UnifiedRandom::new(0x5eed);
+        let mut expect = rng.clone();
+        let vx = expect.next_range(-30, 31) as f32 * 0.1;
+        let vy = expect.next_range(-40, -15) as f32 * 0.1;
+        app.fill_one_grant(
+            crate::boss_bags::BagGrant { item: 3, stack: 5, prefix: 0 },
+            &mut rng,
+        );
+        assert_eq!(app.items.len(), 1);
+        assert!((app.items[0].vel.x - vx).abs() < f32::EPSILON);
+        assert!(
+            (app.items[0].vel.y - vy).abs() < f32::EPSILON,
+            "the gravity Y stays Next(-40, -15)*0.1"
+        );
+        assert_eq!(rng, expect, "two draws");
+    }
+
+    /// c0062 — `ItemSlot.TryOpenContainer`'s tail (`ItemSlot.cs:1771-1781`)
+    /// plays `SoundEngine.PlaySound(7)`: case 7 draws one `Next(-10, 11) * 0.01`
+    /// pitch and replaces the single Grab voice
+    /// (`LegacySoundPlayer.cs:717-727`), after the stack decrement.
+    #[test]
+    fn the_container_open_plays_the_case7_grab_pitch_draw() {
+        let mut app = bag_app(3318, 2);
+        let before = app.audio.played_count();
+        let mut rng = tr_core::UnifiedRandom::new(0x77);
+        let mut expect = rng.clone();
+        let _ = expect.next_range(-10, 11);
+        app.finish_container_open(5, &mut rng);
+        assert_eq!(app.inventory[5].count, 1, "the stack decremented");
+        assert_eq!(app.audio.played_count(), before + 1, "SoundEngine.PlaySound(7)");
+        assert_eq!(rng, expect, "one Next(-10, 11) Grab pitch draw");
     }
 }
 
