@@ -256,6 +256,12 @@ pub struct Wiring {
     /// before the trip, cleared after; `MessageBuffer.cs:2758-2762`). The
     /// cannon arm consumes it as `ai1 = owner + 1` (a14-g04-8).
     current_user: i32,
+    /// `Main.netMode` mirror for `Wiring.SetCurrentUser`'s single-player
+    /// override (`Wiring.cs:83-86`): `0` (the default) makes the `UpdateMech`
+    /// tick reset fold onto `Main.myPlayer` (the port's single local player,
+    /// slot 0); any other mode resets to 255. The app sets it through
+    /// [`Self::set_net_mode`] when a net session is active.
+    net_mode: i32,
     /// The entity half of `Collision.EmptyTile(ignoreTiles: true)`
     /// (`Collision.cs:1359-1378`, research/95 §8.1): the live player/NPC
     /// rectangles `(x, y, w, h)` in pixels, snapshotted by the app right
@@ -514,11 +520,30 @@ impl Wiring {
         Self::default()
     }
 
-    /// `Wiring.SetCurrentUser` (`Wiring.cs:77-87`): the caller sets the
-    /// wire-fire's owner before `hit_switch` and clears it to 0 after
-    /// (`set_current_user(0)`), matching `MessageBuffer.cs:2758-2762`.
+    /// `Wiring.SetCurrentUser` (`Wiring.cs:77-88`): the caller sets the
+    /// wire-fire's owner before `hit_switch` and clears it after
+    /// (`MessageBuffer.cs:2758-2770`); an out-of-range `plr` (`< 0` or
+    /// `> 255`) folds onto 255 (`:79-82`). The C# `Main.netMode == 0` arm
+    /// (`plr = Main.myPlayer`, `:83-86`) is folded by the callers: the
+    /// port's single local player is slot 0 (a14-g04-8), so the app's
+    /// switch wrappers pass `0` for the clear (`netglue.rs:1593`/`:8523`),
+    /// and the per-tick `SetCurrentUser()` reset in [`Self::update`] folds
+    /// through the mirrored [`Self::net_mode`].
     pub fn set_current_user(&mut self, user: i32) {
-        self.current_user = user;
+        self.current_user = if (0..=255).contains(&user) {
+            user
+        } else {
+            255
+        };
+    }
+
+    /// Mirrors `Main.netMode` for `SetCurrentUser`'s single-player override
+    /// (`Wiring.cs:83-86`): the app sets `0` (or leaves the default) in
+    /// single-player and `1`/`2` in a net session, so [`Self::update`]'s
+    /// `SetCurrentUser()` tick reset folds to `Main.myPlayer` (slot 0) in SP
+    /// and to 255 in MP.
+    pub fn set_net_mode(&mut self, net_mode: i32) {
+        self.net_mode = net_mode;
     }
 
     /// Seeds the wiring RNG stream (call once per world load) — the port's
@@ -628,6 +653,11 @@ impl Wiring {
         self.cannon_cooldown = (self.cannon_cooldown - 1).max(0);
         self.bunny_cannon_cooldown = (self.bunny_cannon_cooldown - 1).max(0);
         self.snowball_cannon_cooldown = (self.snowball_cannon_cooldown - 1).max(0);
+        // `Wiring.cs:159`: `SetCurrentUser()` at the head of every
+        // `UpdateMech` — the no-argument `plr = -1` clamps to 255 in a net
+        // session, while `Main.netMode == 0` forces `Main.myPlayer` (the
+        // port's single local player, slot 0).
+        self.current_user = if self.net_mode == 0 { 0 } else { 255 };
         // The C# iterates the queue back-to-front and compacts on removal
         // (`:168`); `Vec::remove` produces the same logical queue.
         let mut num = self.mechs.len();
@@ -2761,8 +2791,11 @@ impl Wiring {
                     let next = if k >= 262 { k - 7 } else { k + 7 };
                     world.swap_tile_kind(i, j, next);
                     // W4-g83: the wake's framing dispatch rides the wiring
-                    // stream (the active genRand of the wiring tick).
-                    let _ = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
+                    // stream (the active genRand of the wiring tick); its
+                    // object drops queue like the 144/421/422 arms' (c3177).
+                    let drops =
+                        crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
+                    self.actuation_drops.extend(drops);
                 }
                 // `return;` — outside the `!actuator` guard (`:1047`).
             }
@@ -7557,6 +7590,30 @@ mod device_tests {
         assert!(second.is_empty(), "the 3600/480 cooldowns hold");
     }
 
+    /// c3175 (`Wiring.cs:67`/`:77-88`/`:159`): `SetCurrentUser` folds
+    /// `< 0` / `> 255` onto 255, and the `UpdateMech` tick reset sets 255 in
+    /// a net session while `Main.netMode == 0` forces `Main.myPlayer` (the
+    /// port's single local player, slot 0).
+    #[test]
+    fn c3175_current_user_clamps_and_update_resets_it() {
+        let mut wiring = Wiring::new();
+        let mut w = world();
+        // `if (plr < 0 || plr > 255) plr = 255;` (`Wiring.cs:79-82`).
+        wiring.set_current_user(-1);
+        assert_eq!(wiring.current_user, 255, "a negative owner folds to 255");
+        wiring.set_current_user(256);
+        assert_eq!(wiring.current_user, 255, "an owner past 255 folds to 255");
+        wiring.set_current_user(42);
+        assert_eq!(wiring.current_user, 42, "a valid owner is kept");
+        // `UpdateMech` calls `SetCurrentUser()` (`Wiring.cs:159`).
+        wiring.set_net_mode(0); // single-player: `plr = Main.myPlayer` (slot 0)
+        wiring.update(&mut w);
+        assert_eq!(wiring.current_user, 0, "SP tick reset folds to myPlayer (0)");
+        wiring.set_net_mode(2);
+        wiring.update(&mut w);
+        assert_eq!(wiring.current_user, 255, "MP tick reset sets 255");
+    }
+
     #[test]
     fn dw_3_1_the_cannon_swings_the_aim_and_needs_the_firing_column() {
         // `Wiring.cs:1247-1282`: the left/right edge columns swing the aim by
@@ -8064,6 +8121,29 @@ mod s1_l6_tests {
         assert_eq!(w.tile(10, 20).unwrap().kind, 262, "255 → 262");
         wiring.trip_wire(&mut w, 8, 20, 1, 1);
         assert_eq!(w.tile(10, 20).unwrap().kind, 255, "262 → 255");
+    }
+
+    /// c3177 (`Wiring.cs:1034-1050`): the 255..268 gemspark swap's
+    /// `WorldGen.SquareTileFrame(i, j)` wake queues its object drops like
+    /// the 144/421/422 arms (`Wiring.cs:1014`/`:1029`/`:1031`).
+    #[test]
+    fn c3177_the_gemspark_swap_queues_the_square_tile_frame_drops() {
+        let mut w = wired_device(10, 21, 255, 0, 0);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        // A workbench (18, 2×1) at (10,20)/(11,20) over the gemspark and an
+        // empty right cell: the wake's 3×3 `TileFrame` walk pops it (the
+        // `actuating_under_a_registered_object_pops_it` fixture) and the
+        // drop must land in `actuation_drops` rather than be discarded.
+        put(&mut w, 10, 20, 18, 0, 0);
+        put(&mut w, 11, 20, 18, 18, 0);
+        let mut wiring = Wiring::new();
+        wiring.trip_wire(&mut w, 8, 21, 1, 1);
+        assert_eq!(w.tile(10, 21).unwrap().kind, 262, "255 → 262");
+        let drops = wiring.take_actuation_drops();
+        assert!(
+            drops.iter().any(|d| d.tile_kind == 18),
+            "the bench drop queued: {drops:?}"
+        );
     }
 
     #[test]

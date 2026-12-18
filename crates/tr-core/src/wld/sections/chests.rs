@@ -31,6 +31,9 @@ pub const DEFAULT_MAX_ITEMS: i32 = 40;
 /// non-negative `maxItems` (the C# `Array.Resize` only refuses a negative
 /// size); this is simply the size vanilla itself never exceeds.
 pub const ABSOLUTE_MAX_ITEMS: i32 = 200;
+/// `ItemID.Count` (`ItemID.cs:13936`): `Item.SetDefaults` folds any id at or
+/// past this bound to type 0 (`Item.cs:40861-40864`).
+pub const ITEM_COUNT: i32 = 6196;
 /// `Main.maxChests` (`Main.cs:1116`) — the array `SaveChests`/`LoadChests`
 /// index; a file claiming more chests than slots is not a vanilla file
 /// (the C# would throw `IndexOutOfRangeException`).
@@ -69,10 +72,13 @@ pub fn payload(value: Vec<WldChest>) -> SectionPayload {
 }
 
 /// `LoadChests:2754-2814`. Every value the C# reads lands in the wire struct;
-/// the item-level fix-ups (`Chest.FixLoadedData`, `Item.FixAgainstExploit`)
-/// and the duplicate/tail/dresser passes need the app's registry and tiles
-/// and live in the tr-app `chest` module (`crates/tr-app/src/chest.rs`) — see
-/// `chest::from_wld` / `fix_dresser_chests`.
+/// the static item-type materialisation (`item.netDefaults` — the negative-id
+/// switch and the `>= ItemID.Count` fold) runs in [`read_slot`]; the remaining
+/// item-level fix-ups (`Chest.FixLoadedData`, `Item.FixAgainstExploit`, the
+/// `Prefix(byte)` RNG re-roll) and the duplicate/tail/dresser passes need the
+/// app's registry and tiles and live in the tr-app `chest` module
+/// (`crates/tr-app/src/chest.rs`) — see `chest::from_wld` /
+/// `fix_dresser_chests`.
 pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldChest>> {
     let count = r.i16()?;
     // `Main.chest[i]` has 8000 slots (`LoadChests:2767`), so a larger count
@@ -156,23 +162,62 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     })
 }
 
+/// `Item.netDefaults(reader.ReadInt32())` (`WorldFile.cs:2793`/`:2799`,
+/// `Item.cs:1206-1362`): the negative legacy-id switch is non-linear —
+/// `-1..=-18` map 3521..3504, `-19..=-24` map 3764..3769, `-25..=-48` map
+/// 3503..3480 (the same table `tile_entities::net_defaults_kind` carries).
+/// Any other negative matches no case and stays the fresh default type 0; a
+/// non-negative id at or past `ItemID.Count` is folded to 0 by `SetDefaults`
+/// (`Item.cs:40861-40864`).
+fn net_defaults_kind(kind: i32) -> i32 {
+    const NEGATIVE: [i32; 48] = [
+        // -1 .. -18
+        3521, 3520, 3519, 3518, 3517, 3516, 3515, 3514, 3513, 3512, 3511, 3510, 3509, 3508, 3507,
+        3506, 3505, 3504, // -19 .. -24
+        3764, 3765, 3766, 3767, 3768, 3769, // -25 .. -48
+        3503, 3502, 3501, 3500, 3499, 3498, 3497, 3496, 3495, 3494, 3493, 3492, 3491, 3490, 3489,
+        3488, 3487, 3486, 3485, 3484, 3483, 3482, 3481, 3480,
+    ];
+    if kind < 0 {
+        let idx = -(kind as i64);
+        if (1..=48).contains(&idx) {
+            NEGATIVE[(idx - 1) as usize]
+        } else {
+            0
+        }
+    } else if kind >= ITEM_COUNT {
+        0
+    } else {
+        kind
+    }
+}
+
 /// `LoadChests:2787-2804`: a positive stack reads `(type, prefix)`; a negative
 /// one is the legacy shape — the type and prefix are still there and the stack
-/// becomes 1 (`item.stack = 1`).
+/// becomes 1 (`item.stack = 1`). The type goes through `item.netDefaults`
+/// (`:2793`/`:2799`) and the prefix through `item.Prefix(byte)` (`:2795`/
+/// `:2800`): `SetDefaults` zeroes the prefix and a type-0 item cannot carry
+/// one (`Item.cs:505-512`, `GetRollablePrefixes` is null for 0), so a type-0
+/// slot stores `(stack, 0, 0)`. The stack/prefix exploit fix-ups and the
+/// ineffective-prefix re-roll stay in the app `chest` module.
 fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
     let stack = r.i16()?;
     if stack > 0 {
+        let kind = net_defaults_kind(r.i32()?);
+        let stored_prefix = r.u8()?;
         return Some(WldChestSlot {
             stack,
-            kind: r.i32()?,
-            prefix: r.u8()?,
+            kind,
+            prefix: if kind == 0 { 0 } else { stored_prefix },
         });
     }
     if stack < 0 {
+        let kind = net_defaults_kind(r.i32()?);
+        let stored_prefix = r.u8()?;
         return Some(WldChestSlot {
             stack: 1,
-            kind: r.i32()?,
-            prefix: r.u8()?,
+            kind,
+            prefix: if kind == 0 { 0 } else { stored_prefix },
         });
     }
     Some(WldChestSlot::default()) // bare `i16 0` — air (or a banned item)
@@ -494,6 +539,57 @@ mod tests {
         let bytes = section(&store);
         let back = read(&mut Reader::new(&bytes), VER).expect("reads back");
         assert_eq!(back[0].slots[0], slot(0, 5, 0));
+    }
+
+    /// c3200 (a20-103/a20-104, `WorldFile.cs:2791-2801`, `Item.cs:1206-1362`,
+    /// `Item.cs:40861-40864`): the read materialises the item type like
+    /// `item.netDefaults` — legacy negative ids -1..-48 map to their real
+    /// items, a type at/past `ItemID.Count` (or an unmatched negative) folds
+    /// to type 0 with the loaded stack kept, and a type-0 slot cannot carry a
+    /// prefix (`Item.Prefix(byte)` returns false on `CanHavePrefixes`).
+    #[test]
+    fn c3200_chest_slot_types_materialize_like_net_defaults() {
+        let mut b = Vec::new();
+        b.extend_from_slice(&1i16.to_le_bytes()); // chest count
+        b.extend_from_slice(&10i32.to_le_bytes());
+        b.extend_from_slice(&18i32.to_le_bytes());
+        b.extend(cs_string(""));
+        b.extend_from_slice(&5i32.to_le_bytes()); // maxItems
+        // slot 0: stack 5, type -1 -> 3521 (Gold Pickaxe)
+        b.extend_from_slice(&5i16.to_le_bytes());
+        b.extend_from_slice(&(-1i32).to_le_bytes());
+        b.push(0);
+        // slot 1: stack 2, type -48 -> 3480 (Platinum Bow)
+        b.extend_from_slice(&2i16.to_le_bytes());
+        b.extend_from_slice(&(-48i32).to_le_bytes());
+        b.push(0);
+        // slot 2: stack 3, type ItemID.Count -> type 0, stored prefix 9 dropped
+        b.extend_from_slice(&3i16.to_le_bytes());
+        b.extend_from_slice(&ITEM_COUNT.to_le_bytes());
+        b.push(9);
+        // slot 3: stack 4, type -49 (no netDefaults case) -> type 0, prefix 0
+        b.extend_from_slice(&4i16.to_le_bytes());
+        b.extend_from_slice(&(-49i32).to_le_bytes());
+        b.push(7);
+        // slot 4: bare air
+        b.extend_from_slice(&0i16.to_le_bytes());
+        let mut r = Reader::new(&b);
+        let back = read(&mut r, VER).expect("reads");
+        assert_eq!(r.pos(), b.len());
+        let s = &back[0].slots;
+        assert_eq!(s[0], slot(3521, 5, 0), "-1 maps to 3521");
+        assert_eq!(s[1], slot(3480, 2, 0), "-48 maps to 3480");
+        assert_eq!(
+            s[2],
+            slot(0, 3, 0),
+            "ItemID.Count folds to type 0, stack kept, prefix dropped"
+        );
+        assert_eq!(
+            s[3],
+            slot(0, 4, 0),
+            "an unmatched negative stays type 0 with the stack kept"
+        );
+        assert_eq!(s[4], WldChestSlot::default(), "the bare air slot");
     }
 
     #[test]

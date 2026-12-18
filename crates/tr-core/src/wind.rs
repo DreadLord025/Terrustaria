@@ -675,8 +675,9 @@ impl Wind {
     /// movement direction stamps every tile their hitbox overlaps. The
     /// gates — `!active || dead || velocity == 0 || !cameraRect.Intersects
     /// (hitbox) || velocity.HasNaNs()` — ride the caller's inputs: the
-    /// hitbox in world pixels (`TopLeft`/`BottomRight`), the velocity and
-    /// the camera rect (`CenteredRectangle(Camera.Center,
+    /// hitbox in world pixels (`TopLeft`/`BottomRight`, the intersection
+    /// against the integer `player.Hitbox` `Entity.cs:171-176`), the
+    /// velocity and the camera rect (`CenteredRectangle(Camera.Center,
     /// Camera.UnscaledSize)`). The C# scans `Main.myPlayer` in single-player
     /// and all 255 slots on a client (`:75-86`); the port's roster is the
     /// one local player.
@@ -693,21 +694,31 @@ impl Wind {
         if vx == 0.0 && vy == 0.0 || vx.is_nan() || vy.is_nan() {
             return;
         }
-        // `Utils.CenteredRectangle(center, size).Intersects(hitbox)`: the
-        // two rects overlap on both axes.
-        // `Utils.CenteredRectangle(center, size)` (`Utils.cs:947-950`) builds
+        // `Utils.CenteredRectangle(center, size).Intersects(player.Hitbox)`:
+        // the two rects overlap on both axes.
+        // `Utils.CenteredRectangle(center, size)` (`Utils.cs:961-964`) builds
         // an integer `Rectangle`: `(int)(center - size/2)` origin and
         // `(int)size` extent, and `Intersects` is an integer test.
         let cam_left = (camera_center.0 - camera_size.0 * 0.5) as i32;
         let cam_top = (camera_center.1 - camera_size.1 * 0.5) as i32;
         let cam_right = cam_left + camera_size.0 as i32;
         let cam_bottom = cam_top + camera_size.1 as i32;
-        let (cam_left, cam_top) = (cam_left as f32, cam_top as f32);
-        let (cam_right, cam_bottom) = (cam_right as f32, cam_bottom as f32);
-        if bottom_right_px.0 <= cam_left
-            || top_left_px.0 >= cam_right
-            || bottom_right_px.1 <= cam_top
-            || top_left_px.1 >= cam_bottom
+        // `player.Hitbox` is `new Rectangle((int)position.X, (int)position.Y,
+        // width, height)` (`Entity.cs:171-176`): position = TopLeft and
+        // width/height = BottomRight - TopLeft (`Entity.cs:98-106`,
+        // `:146-151`), so the camera test uses the integer-truncated
+        // rectangle — the fractional bounds stay only for `GetTilesIn` below.
+        let hit_left = top_left_px.0 as i32;
+        let hit_top = top_left_px.1 as i32;
+        // `width`/`height` are integers in the C# (`Entity.cs:171-176`);
+        // recover them from the caller's integral size with `round` so the
+        // f32 bounds subtraction (`(x + 20.0) - x`) cannot land one ulp low.
+        let hit_right = hit_left + (bottom_right_px.0 - top_left_px.0).round() as i32;
+        let hit_bottom = hit_top + (bottom_right_px.1 - top_left_px.1).round() as i32;
+        if hit_right <= cam_left
+            || hit_left >= cam_right
+            || hit_bottom <= cam_top
+            || hit_top >= cam_bottom
         {
             return;
         }
@@ -1634,6 +1645,55 @@ mod set_tests {
             (t.time_left, t.direction_x, t.direction_y),
             (0, 1, 0),
             "an on-camera player stamps this tick"
+        );
+    }
+
+    /// c3174 (`WindGrid.cs:91`, `Entity.cs:171-176`): the camera
+    /// intersection tests the integer `player.Hitbox` — `Rectangle((int)X,
+    /// (int)Y, width, height)` — not the fractional TopLeft/BottomRight
+    /// floats. A player whose fractional bottom-right sits past the camera
+    /// edge but whose truncated hitbox only touches it must gate out.
+    #[test]
+    fn scan_player_uses_the_integer_hitbox_for_the_camera_edge() {
+        let mut wind = Wind::new(1);
+        let world = World::new("t".into(), 200, 300);
+        wind.wind_grid.set_size(200, 300);
+        // Camera rect `(140, 50, 100, 100)`: cam_left = 140.
+        let camera = (190.0, 100.0);
+        let camera_size = (100.0, 100.0);
+        // TopLeft (120.9, 60.0), width/height 20 → fractional right edge
+        // 140.9; the integer Hitbox is Rectangle(120, 60, 20, 20) right 140.
+        let top_left = (120.9, 60.0);
+        let bottom_right = (140.9, 80.0);
+        wind.scan_player(
+            &world,
+            top_left,
+            bottom_right,
+            (3.0, 0.0),
+            camera,
+            camera_size,
+        );
+        let t = wind.wind_grid.get_wind_time(7, 3, 20);
+        assert_eq!(
+            (t.time_left, t.direction_x),
+            (0, 0),
+            "hitbox right edge 140 == cam_left: touching, not intersecting"
+        );
+        // Positive control: shift the camera one pixel left (cam_left 139)
+        // so the integer hitbox overlaps and the tiles stamp.
+        wind.scan_player(
+            &world,
+            top_left,
+            bottom_right,
+            (3.0, 0.0),
+            (189.0, 100.0),
+            camera_size,
+        );
+        let t = wind.wind_grid.get_wind_time(7, 3, 20);
+        assert_eq!(
+            (t.time_left, t.direction_x),
+            (0, 1),
+            "the same hitbox overlaps a camera shifted one pixel left"
         );
     }
 
