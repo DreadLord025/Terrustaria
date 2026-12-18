@@ -33353,9 +33353,9 @@ mod use_loop_tests {
         assert_eq!(crate::soundid::SOUND_STYLES[207].style, 82);
         // The staff is in the ApplyPetBuffs grant set.
         assert!(crate::projectile::MINION_STAFF_PET_BUFF_ITEMS.contains(&5005));
-        // The 946 minion row.
+        // The 946 minion row (F455 c1862: post-scale `(int)(10 * 0.75) = 7`).
         let row = crate::projectile::proj_data(946).expect("the 946 row");
-        assert_eq!((row.w, row.h), (10.0, 10.0));
+        assert_eq!((row.w, row.h), (7.0, 7.0));
         assert_eq!(row.ai_style, 156);
         assert!(row.minion);
         assert_eq!(row.minion_slots, 1.0);

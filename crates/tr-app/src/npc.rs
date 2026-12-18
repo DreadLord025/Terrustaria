@@ -43223,11 +43223,16 @@ mod tests {
                 v
             );
         }
-        // ItemDropDatabase.cs:1074-1082: the standard slimes drop 1-2 gel,
-        // the red/purple/black family 2-5, green/baby/pinky none.
+        // ItemDropDatabase.cs:1081-1095 (`npcNetIds11` + the 81/183 Gel row):
+        // the standard slimes drop 1-2 gel, the red/purple/black family 2-5;
+        // Green/Baby/Jungle join the 1-2 table and Slimeling gets 2-4, only
+        // Pinky stays gel-less (F193 c1025).
         assert_eq!(SlimeVariant::Blue.stats().gel, (1, 2));
         assert_eq!(SlimeVariant::Red.stats().gel, (2, 5));
-        assert_eq!(SlimeVariant::Green.stats().gel, (0, 0));
+        assert_eq!(SlimeVariant::Green.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Baby.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Jungle.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Slimeling.stats().gel, (2, 4));
         assert_eq!(SlimeVariant::Pinky.stats().gel, (0, 0));
     }
 

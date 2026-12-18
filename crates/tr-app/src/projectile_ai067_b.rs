@@ -885,7 +885,9 @@ mod s1_d_4b_12_tests {
     /// 1018/1056 default 1, `Main.cs:8727`).
     #[test]
     fn s1_d_4b_12_the_three_rows_carry_the_csharp_set_defaults() {
-        for (kind, w, h) in [(CRIMSON_HEART, 20.0, 20.0), (DIRTIEST_BLOCK, 16.0, 16.0), (BOULDER_PET, 32.0, 32.0)] {
+        // F455 c1862: post-scale box `(int)(20 * 0.8) = 16` for CRIMSON_HEART;
+        // DIRTIEST_BLOCK (16) and BOULDER_PET (32) keep their scale-1 boxes.
+        for (kind, w, h) in [(CRIMSON_HEART, 16.0, 16.0), (DIRTIEST_BLOCK, 16.0, 16.0), (BOULDER_PET, 32.0, 32.0)] {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.w, d.h), (w, h), "kind {kind}");
             assert_eq!(d.ai_style, 67, "kind {kind}");

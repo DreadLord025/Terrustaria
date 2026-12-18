@@ -3044,7 +3044,10 @@ mod tests {
         assert!(no_use_graphic(2779), "Nebula Drill draws no held sprite");
         assert!(no_use_graphic(2784), "Solar Flare Drill draws no held sprite");
         assert!(no_use_graphic(3464), "Stardust Drill draws no held sprite");
-        assert!(no_use_graphic(2773), "Vortex Chainsaw (case 2773)");
+        // F054 c2059: 2773 Vortex Chainsaw is in `ItemID.Sets.Deprecated`
+        // (`ItemID.cs:1098`) → `SetDefaults` `TurnToAir`s it to the id-0 air
+        // row (`Item.cs:41112-41115` / `:42076-42082`), so no held sprite.
+        assert!(!no_use_graphic(2773), "deprecated 2773 is the air row");
         // A plain held item still draws.
         assert!(!no_use_graphic(4), "Iron Broadsword keeps its held sprite");
         assert!(!no_use_graphic(1), "Iron Pickaxe keeps its held sprite");
@@ -3475,7 +3478,8 @@ mod tests {
         assert_eq!(style_of(39), (2, 5, "Item5"));
         // The Storm Tiger Staff 4607 — its own case row's Item44
         // (`Item.cs:38142`, `SoundID.cs:1427`); the `DefaultToStaff` helper's
-        // Item43 (`Item.cs:48021`) rides the 6171 correction below.
+        // Item43 (`Item.cs:48021`) is not reached by a 6171 staff any more
+        // (F054 c2059: deprecated → air row).
         assert_eq!(style_of(4607), (2, 44, "Item44"));
         // The whips — `DefaultToWhip`'s Item152 (`Item.cs:47819`,
         // `SoundID.cs:1536`).
@@ -3484,9 +3488,10 @@ mod tests {
         // (`SoundID.cs:1699`).
         assert_eq!(style_of(5114).2, "AbigailSummon");
         assert_eq!(crate::soundid::SOUND_STYLES[440].sound_id, 42);
-        // The hand-written 6171 correction rides the staff sound too
-        // (`registry.rs`'s ITEM_CORRECTIONS, `Item.cs:47551`).
-        assert_eq!(style_of(6171), (2, 43, "Item43"));
+        // F054 c2059: the deprecated Bejeweled Staff 6171
+        // (`ItemID.cs:1098`, `Item.cs:41112-41115` TurnToAir) is the id-0 air
+        // row — no use sound at all.
+        assert_eq!(initial_use_sound(6171), None);
         // The Paladin's Hammer 1513 keeps its -0.5 pitch offset
         // (`Item.cs:18499`).
         let (_, pitch) = initial_use_sound(1513).unwrap();

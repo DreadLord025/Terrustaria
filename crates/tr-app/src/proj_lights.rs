@@ -87,7 +87,6 @@
 use glam::Vec2;
 use tr_core::lighting::LightParams;
 
-use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::projectile::{
     ANTI_GRAVITY_HOOK, BALL_OF_FIRE, BALL_OF_FROST, BLUE_FAIRY, BULLET_SNOWMAN, CHRISTMAS_HOOK,
     CHLOROPHYTE_BULLET, CRYSTAL_BULLET, CRYSTAL_SHARD, CRYSTAL_SHARD_MELEE, CRYSTAL_STORM,
@@ -123,11 +122,11 @@ use crate::projectile::{
 ///
 /// The tail (`:16659`) positions the light at
 /// `(int)((position.X + (float)(width / 2)) / 16f)` — the C# halves the
-/// **integer** width/height *before* the float cast. [`XAnchor::Center`]
-/// uses `width / 2f`; the two forms agree whenever the box sides are even,
-/// which every lit `proj_data` row's are (the odd-sided rows carry no
-/// light). `proj_center_matches_the_float_anchor_for_every_lit_row` pins
-/// that invariant, so the shared anchor is exact here, not approximate.
+/// **integer** width/height *before* the float cast. The tail below repeats
+/// that integer half verbatim (`(width as i32 / 2) as f32`): an odd side
+/// (the F455 post-scale 5x5/7x7 bullets) keeps the C#'s truncated 2/3 px
+/// instead of `XAnchor::Center`'s 2.5/3.5 px. `proj_center_halves_the_
+/// integer_box_like_the_csharp_tail` pins it for every lit row.
 pub(crate) fn proj_light(
     kind: u16,
     light: f32,
@@ -537,11 +536,13 @@ pub(crate) fn proj_light(
     // channels — the C# fall-through leaves them untouched.
     //
     // `:16648-16660` — the 870 flood-fill pair is absent (module docs); the
-    // common tail is the integer-halved centre (the doc comment above pins
-    // why XAnchor::Center is exact for every lit row).
+    // common tail is the integer-halved centre (`:16659`,
+    // `(int)((position.X + (float)(width / 2)) / 16f)`).
+    let half_w = (width as i32 / 2) as f32;
+    let half_h = (height as i32 / 2) as f32;
     Some((
-        tile_x(pos, width, XAnchor::Center),
-        tile_y(pos, height, XAnchor::Center),
+        ((pos.x + half_w) / TILE_PX) as i32,
+        ((pos.y + half_h) / TILE_PX) as i32,
         [r, g, b],
     ))
 }
@@ -807,25 +808,30 @@ mod tests {
     }
 
     #[test]
-    fn proj_center_matches_the_float_anchor_for_every_lit_row() {
-        // `:16659` halves the INTEGER width/height before the float cast;
-        // XAnchor::Center halves in float. The forms differ only for odd
-        // sides — this pins that every lit `proj_data` row has even sides,
-        // so the shared anchor is exact (module docs).
+    fn proj_center_halves_the_integer_box_like_the_csharp_tail() {
+        // `:16659` halves the INTEGER width/height before the float cast
+        // (`(int)((position.X + (float)(width / 2)) / 16f)`). The tail
+        // repeats that integer half, so odd post-scale sides (36's 5x5,
+        // 90's 7x7 — F455) land on the C# tile.
+        let pos = Vec2::new(159.5, 175.25);
         for kind in spawnable_kinds() {
             let Some(d) = proj_data(kind) else { continue };
             if d.light <= 0.0 {
                 continue;
             }
-            assert_eq!(d.w % 2.0, 0.0, "kind {kind} has an odd width");
-            assert_eq!(d.h % 2.0, 0.0, "kind {kind} has an odd height");
-            // And the anchors agree at a fractional position, where the
-            // truncation boundary would expose a half-pixel drift.
-            let pos = Vec2::new(159.5, 175.25);
             let ix = ((pos.x + (d.w as i32 / 2) as f32) / 16.0) as i32;
             let iy = ((pos.y + (d.h as i32 / 2) as f32) / 16.0) as i32;
-            assert_eq!(tile_x(pos, d.w, XAnchor::Center), ix, "kind {kind} x");
-            assert_eq!(tile_y(pos, d.h, XAnchor::Center), iy, "kind {kind} y");
+            let got = proj_light(
+                kind,
+                d.light,
+                pos,
+                d.w,
+                d.h,
+                false,
+                &LightParams::default(),
+            )
+            .unwrap_or_else(|| panic!("kind {kind} lights"));
+            assert_eq!((got.0, got.1), (ix, iy), "kind {kind}");
         }
     }
 }

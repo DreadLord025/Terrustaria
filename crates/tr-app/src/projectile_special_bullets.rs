@@ -689,7 +689,8 @@ mod tests {
     #[test]
     fn s1_p_i18_the_rows_are_verbatim() {
         let m = proj_data(METEOR_SHOT).unwrap();
-        assert_eq!((m.w, m.h, m.ai_style, m.penetrate), (4.0, 4.0, 1, 2));
+        // F455 c1857: post-scale box `(int)(4 * 1.4) = 5` (`Projectile.cs:10727-10728`).
+        assert_eq!((m.w, m.h, m.ai_style, m.penetrate), (5.0, 5.0, 1, 2));
         assert_eq!((m.time_left, m.extra_updates), (600, 1));
         assert!(m.uses_local_immunity);
         assert_eq!(m.local_hit_cooldown, 7);
@@ -697,7 +698,8 @@ mod tests {
         let c = proj_data(CRYSTAL_BULLET).unwrap();
         assert_eq!((c.penetrate, c.extra_updates, c.scale), (1, 1, 1.2));
         let s = proj_data(CRYSTAL_SHARD).unwrap();
-        assert_eq!((s.w, s.h, s.ai_style), (6.0, 6.0, 24));
+        // F455 c1857: post-scale box `(int)(6 * 1.2) = 7` (`Projectile.cs:10727-10728`).
+        assert_eq!((s.w, s.h, s.ai_style), (7.0, 7.0, 24));
         assert!(!s.tile_collide);
         assert_eq!((s.alpha, s.scale), (50, 1.2));
         let cb = proj_data(CURSED_BULLET).unwrap();
