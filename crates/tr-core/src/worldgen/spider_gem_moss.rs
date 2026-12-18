@@ -49,8 +49,10 @@
 //!   `UnifiedRandom` algorithm vanilla draws; the draw ORDER and the algorithm
 //!   both match.
 //! - `Spread.Spider`'s `AddBuriedChest` arm is the port's `place_chest`
-//!   (`structures.rs:39`) — the chest's stocked loot is the M5-CHEST-gen
-//!   work, so the tile lands without the C#'s `chestStyle 15` book.
+//!   (`structures.rs:39`) behind the `AddBuriedChest` ±2 boulder/altar
+//!   exclusion and the `notNearOtherChests` window (`WorldGen.cs:36365-36375`,
+//!   `:58411`), with the `chestStyle 15` style resolved inline; the chest's
+//!   stocked loot rides `stock_placed_chest` (S1-A-4).
 //! - `PlaceTile`-shaped writes use the port's single-tile idiom
 //!   (`structures.rs:344`): `frame_x = style * 18`, `frame_y = 0`, instead of
 //!   the C#'s 2x2/3x2 `TileObjectData` frames (the port's framer recomputes
@@ -270,11 +272,19 @@ pub(super) struct CaveCounts {
 }
 
 /// `WorldGen.countTiles` (`WorldGen.cs:9498-9587`) over an explicit stack: the
-/// C# recursion depth is the pocket size, so the port walks it iteratively
-/// (the fill carries no RNG, so the traversal order is free). Shared with
-/// the dead-man's-chest pocket gate (`mini_biomes::dead_mans_good_spot`,
-/// `WorldGen.cs:9498-9587` — the same `countTiles(jungle: false, lavaOk:
-/// true)` reading, the same baseline-wall adaptation).
+/// C# recursion depth is the pocket size, so the port walks it iteratively.
+/// The traversal order is **not** free: the C# `nextCount` recurses left,
+/// right, up, down (`WorldGen.cs:9581-9584`), and on an early bail the
+/// partial `shroom`/`lava`/`ice`/`sand`/`rock` counters hold the cells
+/// visited so far — `pass_spider_caves` reads `c.shroom > 1`
+/// (`WorldGen.cs:17521-17524`) on a bailed (`3500`) pocket, and the moss
+/// arm reads `lava`/`ice`/`rock`/`shroom`. The LIFO stack therefore pushes
+/// in reverse so each pop visits `(x-1,y)`, `(x+1,y)`, `(x,y-1)`, `(x,y+1)`
+/// and exhausts each subtree before the next sibling, matching the C#
+/// pre-order DFS 1:1. Shared with the dead-man's-chest pocket gate
+/// (`mini_biomes::dead_mans_good_spot`, `WorldGen.cs:9498-9587` — the same
+/// `countTiles(jungle: false, lavaOk: true)` reading, the same baseline-wall
+/// adaptation).
 pub(super) fn count_tiles(
     world: &World,
     x: i32,
@@ -353,10 +363,15 @@ pub(super) fn count_tiles(
         }
         if open {
             c.tiles += 1;
-            stack.push((x - 1, y));
-            stack.push((x + 1, y));
-            stack.push((x, y - 1));
+            // `WorldGen.cs:9581-9584` — `nextCount(x - 1, y)`,
+            // `nextCount(x + 1, y)`, `nextCount(x, y - 1)`,
+            // `nextCount(x, y + 1)`: pre-order DFS left, right, up, down.
+            // Push in reverse so the LIFO pop visits that order and dives
+            // into each child's subtree before the next sibling.
             stack.push((x, y + 1));
+            stack.push((x, y - 1));
+            stack.push((x + 1, y));
+            stack.push((x - 1, y));
         }
     }
     c
@@ -1331,6 +1346,48 @@ fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i3
     true
 }
 
+/// `Chest.NearOtherChests` (`Chest.cs:539-553`): a basic chest
+/// (`TileID.Sets.BasicChest` = the 21/467 pair) inside the 50×16 window
+/// `x-25..x+25`, `y-8..y+8`. The `PlaceChest` `notNearOtherChests` gate
+/// (`WorldGen.cs:58411`). Kept local to this file (the `buried_chest.rs` /
+/// `temple.rs` twins are private to their modules; F403/c3373).
+fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
+    for i in (x - 25)..(x + 25) {
+        for j in (y - 8)..(y + 8) {
+            if world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && td::SET_BASIC_CHEST.has(t.kind))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `WorldGen.AddBuriedChest`'s ±2 exclusion at the scanned row `(i, k)`
+/// (`WorldGen.cs:36365-36375`): an active boulder (`TileID.Sets.Boulders`),
+/// demon altar 26 (`TileID.DemonAltar`) or Lihzahrd altar 237
+/// (`TileID.LihzahrdAltar`) inside `InWorld(n, m, 100)` vetoes the chest.
+/// `Spread.Spider`'s `AddBuriedChest(item.X, item.Y, 939, ...)` call
+/// (`WorldGen.cs:3664`) starts the scan at `j = item.Y` and walks down to the
+/// first solid row (`:36305`, `:36376-36379`), so the open seat row and the
+/// floor row below it are both checked.
+fn buried_chest_blocked(world: &World, i: i32, k: i32) -> bool {
+    for n in (i - 2)..=(i + 2) {
+        for m in (k - 2)..=(k + 2) {
+            if in_world(world, n, m, 100)
+                && world.tile(n, m).is_some_and(|t| {
+                    t.active() && (SET_BOULDERS.has(t.kind) || t.kind == 26 || t.kind == 237)
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// `Spread.Spider` (`WorldGen.cs:3609-3716`) — the BFS paints wall 62 over the
 /// region and decorates the open cells: the buried chest (1/15 of the floored
 /// cells), the pot, the stalactite on a ceiling, the large piles and the
@@ -1390,16 +1447,26 @@ fn spread_spider(
                 let floored = solid_tile(world, item.0, item.1 + 1, false);
                 if floored && rng.range(0, 3) == 0 {
                     if rng.range(0, 15) == 0 {
-                        // `AddBuriedChest(x, y, 939, notNearOtherChests: true,
-                        // 15, trySlope: false, 0)` (`:17412-17414`) — the web
-                        // chest's main item 939, style 15. Inside
-                        // `AddBuriedChest` the chest lands at `PlaceChest(i-1,
-                        // num7-1)` (`:36206`), and `num7` is the floor row
-                        // `item.1 + 1`, so the port's TOP-LEFT anchor is
-                        // `(item.0 - 1, item.1 - 1)` (the old `(item.0,
-                        // item.1)` wrote into the solid floor and `place_chest`
-                        // returned false every time). S1-A-4: the stock rides
-                        // inline.
+                        // `AddBuriedChest(item.X, item.Y, 939,
+                        // notNearOtherChests: true, 15, trySlope: false, 0)`
+                        // (`WorldGen.cs:3664`): main item 939, style 15. The
+                        // core scans down from `j = item.Y` (`:36305`) and
+                        // runs the ±2 boulder / altar 26 / Lihzahrd altar 237
+                        // veto (`:36365-36375`) on the open seat row and the
+                        // floor row `item.1 + 1`; the floor gate then lands
+                        // `num7 = item.1 + 1`. `PlaceChest(i - 1, num7 - 1,
+                        // type, true, 15)` (`:36622`) applies the
+                        // `notNearOtherChests` veto
+                        // `Chest.NearOtherChests(x - 1, y - 1)` (`:58411`,
+                        // `Chest.cs:539-553`), i.e.
+                        // `near_other_chests(item.0 - 2, item.1 - 1)`. The
+                        // port's TOP-LEFT anchor is `(item.0 - 1,
+                        // item.1 - 1)` (the old `(item.0, item.1)` wrote into
+                        // the solid floor and `place_chest` returned false
+                        // every time). S1-A-4: the stock rides inline.
+                        let vetoed = buried_chest_blocked(world, item.0, item.1)
+                            || buried_chest_blocked(world, item.0, item.1 + 1)
+                            || near_other_chests(world, item.0 - 2, item.1 - 1);
                         let style = super::structures::resolved_chest_style(
                             15,
                             939,
@@ -1408,7 +1475,7 @@ fn spread_spider(
                             world.seeds.contains(crate::seeds::SeedFlags::REMIX),
                             world.height,
                         );
-                        if place_chest(world, item.0 - 1, item.1 - 1, style) {
+                        if !vetoed && place_chest(world, item.0 - 1, item.1 - 1, style) {
                             super::chest_stock::stock_placed_chest(
                                 world,
                                 stock.as_deref_mut(),
@@ -2472,6 +2539,39 @@ mod tests {
         assert!(c3.bailed);
     }
 
+    /// c3372: `WorldGen.cs:9581-9584` — the C# recurses left, right, up, then
+    /// down, and the partial counters survive an early bail
+    /// (`numTileCount = maxTileCount`). The old LIFO stack popped down
+    /// first, so it bailed before counting the left/right/up cells.
+    #[test]
+    fn count_tiles_follows_the_csharp_left_first_bail_order() {
+        let mut w = flat_world(600, 300, 40);
+        // Start air cell `S` (its baseline wall is the port's wall-0 stand-in).
+        let s = w.index(300, 130);
+        w.tiles[s].flags &= !FLAG_ACTIVE;
+        // Down neighbour: air carrying a painted wall -> the bail cell.
+        let d = w.index(300, 131);
+        w.tiles[d].flags &= !FLAG_ACTIVE;
+        w.tiles[d].wall = 50;
+        // Left neighbour: solid mushroom grass -> `shroomCount`
+        // (`WorldGen.cs:9560-9563`); right/up stay solid stone -> `rockCount`.
+        let l = w.index(299, 130);
+        w.tiles[l].kind = TILE_MUSHROOM_GRASS;
+        w.tiles[l].flags |= FLAG_ACTIVE;
+
+        let c = count_tiles(&w, 300, 130, false, 3500, false);
+        assert!(c.bailed, "the painted-wall cell bails the count");
+        assert_eq!(c.tiles, 3500);
+        // C# order: left (mushroom grass) -> shroom = 1, right (stone) ->
+        // rock = 1, up (stone) -> rock = 2, then down (wall) bails.
+        // The old down-first stack bailed with shroom = 0, rock = 0.
+        assert_eq!(c.shroom, 1, "left-first recursion counts the mushroom grass");
+        assert_eq!(c.rock, 2, "the right and up stone boundary cells are counted");
+        assert_eq!(c.ice, 0);
+        assert_eq!(c.sand, 0);
+        assert_eq!(c.lava, 0);
+    }
+
     #[test]
     fn spread_spider_paints_the_spider_wall_over_the_pocket() {
         let (px, py, size) = pocket();
@@ -2583,12 +2683,50 @@ mod tests {
             let mut w = flat_world(600, 300, 40);
             carve_pocket(&mut w, px, py, size, size);
             spread_spider(&mut w, &mut Rng(seed), px + 10, py + 10, 180.0, None);
-            let pots = w.tiles.iter().filter(|t| t.kind == TILE_POT).count();
+            // `PlacePot` writes a 2×2 body (`WorldGen.cs:54640-54652`):
+            // four TILE_POT tiles per pot, so count upper-left anchors
+            // (`frame_x = k*18 + Next(3)*36`, `frame_y = (l+1)*18 + style*36`
+            // — the anchor is the multiple of 36 in both fields), not tiles.
+            let pot_anchors: Vec<(usize, &Tile)> = w
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    t.kind == TILE_POT && t.frame_x % 36 == 0 && t.frame_y % 36 == 0
+                })
+                .collect();
+            let pot_tiles = w.tiles.iter().filter(|t| t.kind == TILE_POT).count();
+            // A spider stalactite is a two-tile pair (`:38769-38785`), so
+            // two tiles is ONE stalactite (the old tile-count read conflated
+            // one pot / one stalactite with two).
             let stal = w.tiles.iter().filter(|t| t.kind == TILE_STALACTITE).count();
-            if pots >= 2 && stal >= 2 {
-                // The pot's frame pair comes from `PlacePot`'s style math.
-                let pot = w.tiles.iter().find(|t| t.kind == TILE_POT).unwrap();
-                assert!(pot.frame_y >= 36, "the pot row frame {}", pot.frame_y);
+            if !pot_anchors.is_empty() && stal >= 2 {
+                assert_eq!(
+                    pot_anchors.len() * 4,
+                    pot_tiles,
+                    "each pot body is a 2×2 quad of TILE_POT"
+                );
+                let (idx, pot) = pot_anchors[0];
+                let style = (pot.frame_y / 36) as i32;
+                // `Spread.Spider` spawns the pot with `genRand.Next(19, 21)`
+                // (`WorldGen.cs:3668`), so the style is 19 or 20.
+                assert!(
+                    (19..=20).contains(&style),
+                    "the spider pot style {} (`Next(19, 21)`)",
+                    style
+                );
+                // `PlacePot` (`WorldGen.cs:54645-54648`): `num3 = (l + 1)*18`,
+                // `frameY = num3 + style*36` — the old vacuous `>= 36` is
+                // pinned to both rows and the exact style term.
+                assert_eq!(pot.frame_y, (style * 36) as i16);
+                let x = (idx % w.width as usize) as i32;
+                let y = (idx / w.width as usize) as i32;
+                let below = w.tile(x, y + 1).unwrap();
+                assert_eq!(below.kind, TILE_POT);
+                assert_eq!(below.frame_y, (18 + style * 36) as i16);
+                let right = w.tile(x + 1, y).unwrap();
+                assert_eq!(right.kind, TILE_POT);
+                assert_eq!(right.frame_x, pot.frame_x + 18);
                 // The spider stalactite uses the 108 + variation*18 family.
                 let stal = w.tiles.iter().find(|t| t.kind == TILE_STALACTITE).unwrap();
                 assert!(
@@ -2904,7 +3042,14 @@ mod tests {
             let mut worthy_rng = Rng(mixed);
             assert_eq!(neon_moss_x(&mut worthy_rng, width, worthy), wd);
             assert_eq!(worthy_rng.0, worthy_ref.0, "the worthy re-roll replays");
-            if worthy_rng.0 != Rng(mixed).0 {
+            // Compare against a single draw, not the fresh seed state: every
+            // call (including a first draw inside the band) advances the
+            // Knuth stream past its initial state, so the old
+            // `worthy_rng.0 != Rng(mixed).0` fired even with no re-roll.
+            // `WorldGen.cs:17624-17630` re-rolls until out of 0.42-0.48.
+            let mut single_rng = Rng(mixed);
+            let _ = single_rng.range(100, width - 100);
+            if worthy_rng.0 != single_rng.0 {
                 worthy_rerolled = true;
             }
         }
@@ -3405,5 +3550,95 @@ mod tests {
             break;
         }
         assert!(found, "the web chest never placed across the sweep");
+    }
+
+    /// c3373: `Spread.Spider` calls
+    /// `AddBuriedChest(item.X, item.Y, 939, notNearOtherChests: true, 15,
+    /// trySlope: false, 0)` (`WorldGen.cs:3664`). The core's ±2 boulder /
+    /// demon-altar 26 / Lihzahrd-altar 237 exclusion (`:36365-36375`) runs on
+    /// the scanned rows, and `PlaceChest(i - 1, num7 - 1, type, true, 15)`
+    /// (`:36622`) applies `Chest.NearOtherChests(x - 1, y - 1)`
+    /// (`:58411`, `Chest.cs:539-553`). Neither gate consumes RNG: the same
+    /// seed (identical stream) places the web chest in the plain pocket but
+    /// vetoes it when a boulder/altar sits in the scan window or another
+    /// basic chest sits inside the 50×16 window.
+    #[test]
+    fn spread_spider_web_chest_respects_the_boulder_scan_and_near_other_chests() {
+        let (px, py, pw, ph) = (300, 120, 54, 36);
+        let web_chest_at = |w: &World, x: i32, y: i32| {
+            w.tile(x, y)
+                .is_some_and(|t| t.active() && t.kind == 21 && t.frame_x == 540 && t.frame_y == 0)
+        };
+        // Find a seed whose baseline run places the style-15 web chest
+        // (top-left `frame_x = 36 * 15 = 540`, `frame_y = 0`).
+        let mut found: Option<(u64, i32, i32)> = None;
+        for seed in 0..400u64 {
+            let mut w = flat_world(600, 300, 40);
+            carve_pocket(&mut w, px, py, pw, ph);
+            spread_spider(&mut w, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+            if let Some((idx, _)) = w.tiles.iter().enumerate().find(|(_, t)| {
+                t.active() && t.kind == 21 && t.frame_x == 540 && t.frame_y == 0
+            }) {
+                let cx = (idx % w.width as usize) as i32;
+                let cy = (idx / w.width as usize) as i32;
+                found = Some((seed, cx, cy));
+                break;
+            }
+        }
+        let (seed, cx, cy) = found.expect("no seed placed a web chest in the sweep");
+        // The open seat cell is `item = (cx + 1, cy + 1)` (the chest's
+        // top-left is `(item.0 - 1, item.1 - 1)`); `num7 = item.1 + 1`.
+        let item_x = cx + 1;
+        let item_y = cy + 1;
+        let floor_row = item_y + 1;
+
+        // Sanity: the baseline seed places the chest at (cx, cy).
+        let mut base = flat_world(600, 300, 40);
+        carve_pocket(&mut base, px, py, pw, ph);
+        spread_spider(&mut base, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+        assert!(web_chest_at(&base, cx, cy), "the baseline seed places the chest");
+
+        // Floor-row scan (`k = num7 = floor_row`): a Lihzahrd altar 237 is
+        // inside `k - 2..=k + 2` of the floor row but outside the open seat
+        // row's `item_y - 2..=item_y + 2` scan — only the floor row's 5×5
+        // scan catches it.
+        let mut altar237 = flat_world(600, 300, 40);
+        carve_pocket(&mut altar237, px, py, pw, ph);
+        let a = altar237.index(item_x, floor_row + 2);
+        assert!(altar237.tiles[a].active(), "the veto seat starts as solid stone");
+        altar237.tiles[a].kind = 237;
+        spread_spider(&mut altar237, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+        assert!(
+            !web_chest_at(&altar237, cx, cy),
+            "the Lihzahrd-altar 5×5 scan vetoes the web chest"
+        );
+
+        // Demon altar 26 inside the scan window (below the floor, never read
+        // as a seat).
+        let mut altar26 = flat_world(600, 300, 40);
+        carve_pocket(&mut altar26, px, py, pw, ph);
+        let d = altar26.index(item_x + 2, floor_row + 1);
+        assert!(altar26.tiles[d].active(), "the veto seat starts as solid stone");
+        altar26.tiles[d].kind = 26;
+        spread_spider(&mut altar26, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+        assert!(
+            !web_chest_at(&altar26, cx, cy),
+            "the demon-altar 5×5 scan vetoes the web chest"
+        );
+
+        // `notNearOtherChests: true` (`WorldGen.cs:58411`): an existing
+        // basic chest inside the 50×16 window around
+        // `(item.X - 2, item.Y - 1)` refuses the web chest.
+        let mut near = flat_world(600, 300, 40);
+        carve_pocket(&mut near, px, py, pw, ph);
+        let n = near.index(item_x + 10, floor_row + 1);
+        assert!(near.tiles[n].active(), "the near-chest seat starts as stone");
+        near.tiles[n].kind = 21;
+        near.tiles[n].flags |= FLAG_ACTIVE;
+        spread_spider(&mut near, &mut Rng(seed), px + 10, py + 10, 180.0, None);
+        assert!(
+            !web_chest_at(&near, cx, cy),
+            "Chest.NearOtherChests vetoes the web chest"
+        );
     }
 }
