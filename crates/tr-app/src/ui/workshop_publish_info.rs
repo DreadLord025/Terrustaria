@@ -1281,6 +1281,16 @@ fn draw_wrapped(
     }
 }
 
+/// `UIElement.GetElementAt` (`UIElement.cs:330-358`) descends into a child
+/// only when every ancestor's `ContainsPoint` holds; the `UIList` is its own
+/// rect (`UIList.cs:56-63`), so a list item's `OnMouseOver` (its drawn hover
+/// highlight and description, `AWorkshopPublishInfoState.cs:397-398,429-430`)
+/// can fire only while the pointer is inside the list viewport as well as
+/// inside the item rect.
+fn list_item_hover(mouse: Vec2, list: [f32; 4], item: [f32; 4]) -> bool {
+    crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, item)
+}
+
 /// `AWorkshopPublishInfoState.DrawSelf`'s element tree: the panel, the list
 /// (with its scroll + clip), the scrollbar, the description strip, the
 /// Back/Publish panels and the four list items. K9-6.
@@ -1310,8 +1320,10 @@ pub fn draw_form(
     // `UIElement.GetElementAt` descends through the `_uiListRect` container and
     // stops at the `UIList`, so a pointer outside the list (e.g. the overlap
     // band above it while scrolled) can select no row
-    // (`UIElement.cs:324-352`, `AWorkshopPublishInfoState.cs:307-315`).
-    if crate::ui::in_rect(mouse, list) {
+    // (`UIElement.cs:330-358`, `AWorkshopPublishInfoState.cs:306-353`). The
+    // same gate bounds every drawn hover highlight below (c2612).
+    let list_hover = crate::ui::in_rect(mouse, list);
+    if list_hover {
         if crate::ui::in_rect(mouse, scrolled(items[3], state.scroll)) {
             for i in 0..PUBLICITY_OPTIONS.len() {
                 if crate::ui::in_rect(mouse, publicity_rect(scrolled(items[3], state.scroll), i))
@@ -1368,9 +1380,12 @@ pub fn draw_form(
             // `CreateSteamDisclaimer` (`:209-252`): 64 px group button, the
             // cyan wrapped text in the bottom 60 px.
             1 => {
+                // `GroupOptionButton<bool>` (`CreateSteamDisclaimer`,
+                // `:212-255`) is a UIList child: hover needs the list gate.
+                let hover = list_item_hover(mouse, list, rect);
                 draw_group_option(
                     r, lookups, rect, INVENTORY_DEFAULT_COLOR, 0.7, false, true,
-                    crate::ui::in_rect(mouse, rect), None, None,
+                    hover, None, None,
                 );
                 let body = [
                     rect[0],
@@ -1386,7 +1401,7 @@ pub fn draw_form(
                     [20.0, 4.0, 20.0, 0.0],
                     &disclaimer,
                     1.0,
-                    disclaimer_color(crate::ui::in_rect(mouse, rect)),
+                    disclaimer_color(hover),
                     false,
                 );
             }
@@ -1419,7 +1434,7 @@ pub fn draw_form(
                 // title at Left 10 and the value at titleWidth+20 (`:44-59`,
                 // `:98`).
                 spliced(r, lookups, lookups.cc_panel, plate, 10.0, dim([255; 4], 0.5));
-                if crate::ui::in_rect(mouse, plate) {
+                if list_item_hover(mouse, list, plate) {
                     spliced(r, lookups, lookups.cc_panel_border, plate, 10.0, [255; 4]);
                 }
                 let title = crate::lang::text("Workshop.PreviewImagePathTitle");
@@ -1467,7 +1482,7 @@ pub fn draw_form(
                         0.7,
                         selected,
                         true,
-                        crate::ui::in_rect(mouse, br),
+                        list_item_hover(mouse, list, br),
                         lookups.workshop_publicity_icons[i],
                         Some((&label, 1.0, [255; 4])),
                     );
@@ -1487,7 +1502,7 @@ pub fn draw_form(
                         if state.tag_touched[i] { 1.0 } else { 0.7 },
                         state.tag_selected[i],
                         false,
-                        crate::ui::in_rect(mouse, br),
+                        list_item_hover(mouse, list, br),
                         None,
                         Some((&label, 0.5, [255; 4])),
                     );
@@ -2111,5 +2126,24 @@ mod tests {
         // One line (24.65 + 21 = 45.65 < 64) keeps the parent height: the
         // box stays 64 tall, y0 = 726 + 4.
         assert_eq!(wrapped_bottom_y0(plate, padding, 0.85, 1, lh), 730.0);
+    }
+
+    /// c2612 — `UIElement.GetElementAt` (`UIElement.cs:330-358`) only descends
+    /// into a child when every ancestor `ContainsPoint`s the pointer; `UIList`
+    /// is its own rect (`UIList.cs:56-63`), so a list item's hover highlight
+    /// and description cannot fire from the overlap band above the list.
+    #[test]
+    fn list_item_hover_requires_the_pointer_inside_the_list_viewport() {
+        let list = [517.0, 260.0, 566.0, 400.0];
+        let item = [517.0, 250.0, 566.0, 80.0];
+        // Inside both: hovered.
+        assert!(list_item_hover(Vec2::new(600.0, 300.0), list, item));
+        // Inside the item rect's top 10 px band above the list: not hovered
+        // (the list clips it and the UIList ContainsPoint fails).
+        assert!(!list_item_hover(Vec2::new(600.0, 255.0), list, item));
+        // Inside the list but outside the item: not hovered.
+        assert!(!list_item_hover(Vec2::new(600.0, 400.0), list, item));
+        // Left of the list inside the item rect: not hovered.
+        assert!(!list_item_hover(Vec2::new(400.0, 300.0), list, item));
     }
 }

@@ -392,7 +392,13 @@ pub(crate) fn draw_publish_packs(
 ) {
     let rows = state.rows();
     let l = list_layout(screen, rows.len(), 82.0);
-    draw_chrome(r, lookups, &l, "UI.WorkshopSelectResourcePackToPublishMenuTitle", mouse);
+    // The container `UIPanel` is appended to the root before the title and
+    // Back (`UIWorkshopSelectResourcePackToPublish.cs:48-52,64-80`), and
+    // `UIElement.Draw` paints a child's `DrawSelf` then its children
+    // (`UIElement.cs:224-234`): panel bg -> UIList rows -> attached scrollbar
+    // -> title -> Back. (Before the reorder the whole chrome preceded the
+    // rows, so the title's 3.6 px overlap band under-painted the list.)
+    draw_chrome_panel(r, lookups, &l);
     let btn = kit::publish_button_size(r, lookups);
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
     // `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
@@ -444,19 +450,39 @@ pub(crate) fn draw_publish_packs(
     }
     r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll, mouse);
+    draw_chrome_title_back(
+        r,
+        lookups,
+        &l,
+        "UI.WorkshopSelectResourcePackToPublishMenuTitle",
+        mouse,
+    );
 }
 
-/// The shared chrome draw: the container panel, the centred title
-/// (`:64-69`) and the Back panel (`:70-80`, `FadedMouseOver`/`Out`).
-fn draw_chrome(
+/// The container panel's 9-slice background + border: the `UIPanel` appended
+/// to the root **first** (`UIWorkshopSelectResourcePackToPublish.cs:48-52`,
+/// `UIWorkshopSelectWorldToPublish.cs:45-49`,
+/// `UIWorkshopWorldImport.cs:51-55`), so it paints before its list/scrollbar
+/// children and the title/Back siblings.
+fn draw_chrome_panel(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &ListLayout) {
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
+}
+
+/// The centred title (`:64-69`) and the Back panel (`:70-80`, `FadedMouseOver`/
+/// `Out`): appended to the root **after** the container panel and its list
+/// (`:69`, `:79`), so `UIElement.Draw`'s in-order children pass
+/// (`UIElement.cs:224-234`) paints them over the list rows and the scrollbar
+/// — the title top `Top -40` + `MinHeight 55.6` reaches `root.y + 15.6` into
+/// the list's `root.y + 12` top, and in C# that overlap band belongs to the
+/// title for `ContainsPoint` too.
+fn draw_chrome_title_back(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &ListLayout,
     title_key: &str,
     mouse: Vec2,
 ) {
-    panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(kit::CLUSTER_PANEL_BG));
-    panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, color::tint(uistate::TEXT_PANEL_BORDER));
     let title = crate::lang::text(title_key);
     let title_w = match &lookups.death_font {
         Some(f) => font_width(f, &title, 1.0),
@@ -651,7 +677,7 @@ pub(crate) fn draw_publish_worlds(
     anim_time: f32,
 ) {
     let l = list_layout(screen, state.worlds.len(), 82.0);
-    draw_chrome(r, lookups, &l, "UI.WorkshopSelectWorldToPublishMenuTitle", mouse);
+    draw_chrome_panel(r, lookups, &l);
     let btn = kit::publish_button_size(r, lookups);
     let extra = size_plate_extra();
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
@@ -710,6 +736,13 @@ pub(crate) fn draw_publish_worlds(
     }
     r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll, mouse);
+    draw_chrome_title_back(
+        r,
+        lookups,
+        &l,
+        "UI.WorkshopSelectWorldToPublishMenuTitle",
+        mouse,
+    );
 }
 
 // --- The world-import screen (row 4) -----------------------------------------
@@ -880,6 +913,17 @@ fn draw_import_plate_text(
     );
 }
 
+/// `UIWorkshopImportWorldListItem`'s play button: `UIImageButton.DrawSelf`
+/// (`UIImageButton.cs:48-56`) with the field-default `Color = Color.White`
+/// (`:23`) multiplied by the hover-active / inactive pair 1 / 0.4
+/// (`:13-15`). XNA's `Color * float` scales **all four** channels, so idle is
+/// `(102,102,102,102)` = `[0.4, 0.4, 0.4, 0.4]` — RGB dimmed too, not just
+/// alpha.
+fn import_play_tint(hovered: bool) -> [f32; 4] {
+    let v = if hovered { 1.0 } else { 0.4 };
+    [v, v, v, v]
+}
+
 /// `UIWorkshopWorldImport.Draw` (`:168-177` → `base.Draw`): the shared
 /// chrome plus one `UIWorkshopImportWorldListItem` per subscribed world
 /// (always none without Steam — the rows are ported for the record).
@@ -892,7 +936,7 @@ pub(crate) fn draw_import_worlds(
     anim_time: f32,
 ) {
     let l = list_layout(screen, state.worlds.len(), 96.0);
-    draw_chrome(r, lookups, &l, "UI.WorkshopImportWorld", mouse);
+    draw_chrome_panel(r, lookups, &l);
     let btn = lookups.card_buttons[0]
         .map_or([22.0, 22.0], |s| [s.width as f32, s.height as f32]);
     let badge = lookups.workshop_icon
@@ -962,14 +1006,17 @@ pub(crate) fn draw_import_worlds(
         if let Some(sheet) = lookups.ui_divider {
             crate::ui::push_whole(r, lookups, &sheet, row.divider, [1.0; 4]);
         }
-        // The play button (`UIImageButton.DrawSelf`, `:48-56`): White at
-        // 1.0 hovered / 0.4 idle (`:13-15`).
+        // The play button (`UIImageButton.DrawSelf`, `UIImageButton.cs:48-56`):
+        // `Color * (IsMouseHovering ? 1f : 0.4f)` with the default
+        // `Color = Color.White` (`:23`) and the 1 / 0.4 pair (`:13-15`) — XNA
+        // scales all four channels, so idle is `(102,102,102,102)`, not alpha
+        // alone (the `cards::draw_card_button` twin).
         if let Some(sheet) = lookups.card_buttons[0] {
-            let vis = if hover && crate::ui::in_rect(mouse, row.play) { 1.0 } else { 0.4 };
-            crate::ui::push_whole(r, lookups, &sheet, row.play, [1.0, 1.0, 1.0, vis]);
-            // The hover label (`PlayMouseOver`, `:86-89`): "Import" while
-            // the button is hovered, "" otherwise.
-            if hover && crate::ui::in_rect(mouse, row.play) {
+            let play_hover = hover && crate::ui::in_rect(mouse, row.play);
+            crate::ui::push_whole(r, lookups, &sheet, row.play, import_play_tint(play_hover));
+            // The hover label (`PlayMouseOver`, `UIWorkshopImportWorldListItem.cs:87-90`):
+            // "Import" while the button is hovered, "" otherwise.
+            if play_hover {
                 let label = crate::lang::text("UI.Import");
                 text::border_string(r, lookups, row.label_pos[0], row.label_pos[1], [1.0; 4], &label);
             }
@@ -1001,6 +1048,7 @@ pub(crate) fn draw_import_worlds(
     }
     r.pop_clip();
     draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll, mouse);
+    draw_chrome_title_back(r, lookups, &l, "UI.WorkshopImportWorld", mouse);
 }
 
 #[cfg(test)]
@@ -1230,5 +1278,62 @@ mod tests {
         // The second row rides at +101.
         let body2 = Vec2::new(l.list[0] + 300.0, l.list[1] + 111.0);
         assert_eq!(click_at(&l, 2, 96.0, 0.0, action, body2, true, true), Click::Import(1));
+    }
+
+    /// `UIImageButton.cs:51` + `:13-15` + `:23`: the import row's `ButtonPlay`
+    /// draws `Color.White * (IsMouseHovering ? 1f : 0.4f)`; XNA's scalar
+    /// multiply dims RGB and alpha alike, so idle is `(102,102,102,102)` =
+    /// `[0.4; 4]` (the `cards::draw_card_button` twin), not alpha only.
+    #[test]
+    fn import_play_tint_dims_all_four_channels_like_xna_colour_multiply() {
+        assert_eq!(import_play_tint(true), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(import_play_tint(false), [0.4, 0.4, 0.4, 0.4]);
+        assert!(import_play_tint(false).iter().all(|&c| (c - 0.4).abs() < 1e-7));
+    }
+
+    /// `UIElement.Draw` (`UIElement.cs:224-234`) paints a child's `DrawSelf`
+    /// then its children in `Elements` order. The three Workshop list states
+    /// append the `UIPanel` first and the title/Back siblings after it
+    /// (`UIWorkshopSelectResourcePackToPublish.cs:48-52,64-80`;
+    /// `UIWorkshopSelectWorldToPublish.cs:45-49,61-77`;
+    /// `UIWorkshopWorldImport.cs:51-55,67-83`), so the list rows and the
+    /// attached scrollbar must paint before the title/Back. Witness the call
+    /// order in the three draw functions' source.
+    #[test]
+    fn the_chrome_title_and_back_paint_after_the_list_and_scrollbar() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        fn pos(body: &str, name: &str, needle: &str) -> usize {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("{name}: missing {needle:?}"))
+        }
+        let src = include_str!("workshop_publish.rs");
+        let packs =
+            slice(src, "pub(crate) fn draw_publish_packs(", "/// The container panel's 9-slice");
+        let worlds = slice(
+            src,
+            "pub(crate) fn draw_publish_worlds(",
+            "// --- The world-import screen (row 4)",
+        );
+        let imports = slice(src, "pub(crate) fn draw_import_worlds(", "#[cfg(test)]");
+        for (name, body) in [
+            ("draw_publish_packs", packs),
+            ("draw_publish_worlds", worlds),
+            ("draw_import_worlds", imports),
+        ] {
+            let panel = pos(body, name, "draw_chrome_panel(");
+            let clip = pos(body, name, "r.push_clip(l.list)");
+            let bar = pos(body, name, "draw_list_scrollbar(");
+            let head = pos(body, name, "draw_chrome_title_back(");
+            assert!(
+                panel < clip && clip < bar && bar < head,
+                "{name}: chrome order must be panel -> rows -> scrollbar -> title/Back \
+                 (panel {panel}, rows {clip}, bar {bar}, head {head})"
+            );
+        }
     }
 }
