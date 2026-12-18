@@ -174,6 +174,17 @@ pub(crate) fn permanent_upgrade_item_check(
         app.swing_max = 0.0;
         return false;
     }
+    // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
+    // `!JustDroppedAnItem && IsAllowedToHoldItems` wraps the whole
+    // `ItemCheck_UseLifeFruit` call (`:44009`) and the `:43691-43736`
+    // consumable tail: a press on the drop tick starts nothing and grants
+    // nothing. `JustDroppedAnItem` is set with the 10-tick drop animation
+    // (`:5207-5208`, `:5216`) and cleared once `itemAnimation == 0`
+    // (`:43748-43751`); `IsAllowedToHoldItems` folds true (the
+    // `powerups.rs:510` / `crystals.rs:270` precedent).
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
+        return false;
+    }
     if ticks_of(app.swing) > 0 {
         // The per-tick arm (`:43595-43597` run every tick of the
         // animation): the grant fires when ItemTimeIsZero inside the swing.
@@ -394,6 +405,46 @@ mod tests {
         assert_eq!(app.swing, 0.0);
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
         assert_eq!(app.inventory[app.selected].count, 3);
+    }
+
+    /// `Player.cs:43257` — `ItemCheck`'s head gate
+    /// `if (!JustDroppedAnItem && IsAllowedToHoldItems)` wraps
+    /// `ItemCheck_OwnerOnlyCode` (hence `ItemCheck_UseLifeFruit`, `:44009`)
+    /// and the `:43691-43736` consumable tail: a fruit press on the drop tick
+    /// starts nothing and grants nothing, and a swing whose `ItemTimeIsZero`
+    /// lands while `JustDroppedAnItem` is still latched (it clears only when
+    /// `itemAnimation == 0`, `:43748-43751`) grants and consumes nothing.
+    #[test]
+    fn w4_g88_just_dropped_an_item_refuses_start_and_grant() {
+        // Press path: no swing started, no grant, no consume.
+        let mut app = rig(3, 400);
+        app.player.as_mut().unwrap().just_dropped_an_item = true;
+        press(&mut app);
+        assert!(!life_fruit_item_check(&mut app, true));
+        assert_eq!(app.swing, 0.0, "no swing on the drop tick");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        // Mid-drop-swing arm: the drop's 10-tick animation is still running
+        // with `item_time == 0`, so `ItemTimeIsZero` alone would fire the
+        // grant (the pre-fix fall-through); the head gate refuses it.
+        let mut app = rig(3, 400);
+        app.player.as_mut().unwrap().just_dropped_an_item = true;
+        app.swing = 10.0 * ONE_TICK_SECS;
+        app.swing_max = app.swing;
+        app.item_time = 0.0;
+        for _ in 0..5 {
+            tick(&mut app);
+        }
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        // Control: without the drop latch, the same swing grants.
+        let mut app = rig(3, 400);
+        app.swing = 10.0 * ONE_TICK_SECS;
+        app.swing_max = app.swing;
+        app.item_time = 0.0;
+        tick(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 405);
+        assert_eq!(app.inventory[app.selected].count, 2);
     }
 
     /// The permanent upgrade survives the session: the v7 `.trplayer`
