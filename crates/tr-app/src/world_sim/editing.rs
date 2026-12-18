@@ -1487,15 +1487,18 @@ fn mining_tick(app: &mut App, tx: i32, ty: i32, held: ItemSlot) {
     // animation on the press edge (`ApplyItemAnimation`, `:4463-4497`); the
     // port starts the swing when none runs. The autoReuse restart rides the
     // generic swing block below (`Player.cs:42819-42822`); a non-autoReuse
-    // pick waits for a release. `toolTime = 1` (`:51660-51663`) arms at the
-    // start so the first pick hit lands one tick later. The drill's swing is
-    // started by `drill_channel_start` and held by the channel block, so it
-    // never reaches this start with `swing <= 0`.
+    // pick waits for a release. `StartActualUse` sets `toolTime = 1`
+    // (`:52386`), but the SAME tick's `ItemCheck_OwnerOnlyCode` overwrites it
+    // with `toolTime = itemTime` (`:43988-43990`) — 0 on the press tick — so
+    // the first hit lands on the press tick. The tick's `tool_time =
+    // item_time` mirror in `update_editing` already carries that; do NOT
+    // re-arm `tool_time = ONE_TICK` here. The drill's swing is started by
+    // `drill_channel_start` and held by the channel block, so it never
+    // reaches this start with `swing <= 0`.
     if app.swing <= 0.0 {
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
         app.swing = app.swing_max;
         start_swing_extras(app, held.kind);
-        app.tool_time = ONE_TICK_SECS;
     }
     // `:45608`/`:45626` — the action gate: `toolTime == 0 && itemAnimation
     // > 0 && controlUseItem`. The port's `tool_time` is seconds; the tick
@@ -8493,20 +8496,18 @@ fn item_use_arms(
                 return;
             }
             // S1-P-i16 — the dart guns' muzzle offsets
-            // (`Player.cs:47267-47276`): the Blowgun 986 / Blowpipe 281
+            // (`Player.cs:47765-47774`): the Blowgun 986 / Blowpipe 281
             // `pointPosition.X += 6 * direction; pointPosition.Y -= 6f *
             // gravDir`, the Dart Pistol 3007 `X -= 4 * direction; Y -= 2f *
-            // gravDir` (the port keeps gravDir 1). The port's spawn keeps
-            // its documented centre + 10·dir stand-in (ANALYSIS "Bombs");
-            // the offsets ride ON TOP of it — the C# shifts the aim origin
-            // too (`:47277-47278`), a sub-pixel aim difference at the
-            // port's 80-px test reach.
+            // gravDir` (the port keeps gravDir 1). `pointPosition` is the
+            // rotated mount centre (`Player.cs:47693`) — no +10·dir lead
+            // (c2733).
             let muzzle = match held.kind {
                 986 | 281 => Vec2::new(6.0 * p.facing as f32, -6.0),
                 3007 => Vec2::new(-4.0 * p.facing as f32, -2.0),
                 _ => Vec2::ZERO,
             };
-            let spawn = Vec2::new(pcx, pcy) + dir * 10.0 + muzzle;
+            let spawn = Vec2::new(pcx, pcy) + muzzle;
             let aim = dir;
             // No crit draw at throw time (S1-P-i11): the projectile crit
             // rolls per-hit in damage_pve (Projectile.cs:12883-12917).
@@ -19061,9 +19062,15 @@ mod tests {
         let screen = app.screen_size().into();
         let mut log = Vec::new();
         let mut volleys = Vec::new();
+        // c2731 — `ItemCheck_AutoReuseLogic` (`Player.cs:53546-53563`) forces
+        // `releaseUseItem` and zeroes `itemAnimation` at anim==1, so the held
+        // autoReuse bow restarts its swing (`:43143`). The Stormbow's
+        // useAnimation is 19 (`Item.cs:23630-23631`), so the restart lands on
+        // tick 20: hold 19 ticks (< useAnimation + 1) with the real per-tick
+        // `attackCD--` mirrored so each hold is exactly ONE swing/volley.
         for _ in 0..6 {
             let before = shots(&app);
-            hold(&mut app, screen, 25, &mut log);
+            hold_cd(&mut app, screen, 19, &mut log);
             let n = shots(&app);
             if n > before {
                 volleys.push(n - before);
@@ -19096,7 +19103,7 @@ mod tests {
         let mut volleys = Vec::new();
         for _ in 0..6 {
             let before = shots(&app);
-            hold(&mut app, screen, 25, &mut log);
+            hold_cd(&mut app, screen, 19, &mut log);
             let n = shots(&app);
             if n > before {
                 volleys.push(n - before);
@@ -19122,9 +19129,13 @@ mod tests {
         let screen = app.screen_size().into();
         let mut log = Vec::new();
         let mut volleys = Vec::new();
+        // c2731 — useAnimation 19 (`Item.cs:32274` → `DefaultToBow(19, …)`,
+        // autoReuse true) restarts on tick 20 (`Player.cs:53546-53563`):
+        // hold 19 ticks with the per-tick `attackCD--` mirrored, one volley
+        // per hold.
         for _ in 0..6 {
             let before = shots(&app);
-            hold(&mut app, screen, 25, &mut log);
+            hold_cd(&mut app, screen, 19, &mut log);
             let n = shots(&app);
             if n > before {
                 volleys.push(n - before);
@@ -19288,32 +19299,44 @@ mod tests {
             let mut app = shooter_rig(kind, name, &[(0, use_ammo as u16, 99)]);
             let screen = app.screen_size().into();
             let mut log = Vec::new();
-            hold(&mut app, screen, 30, &mut log);
+            // c2731 — `ItemCheck_AutoReuseLogic` (`Player.cs:53546-53563`)
+            // forces `releaseUseItem` and zeroes `itemAnimation` at anim==1,
+            // so a held autoReuse shooter restarts its swing (`:43143`). The
+            // plain `hold` never decays `attack_cd` (the port's start lock)
+            // and pinned one shot per 30-tick hold; mirror the real loop's
+            // per-tick `attackCD--` so the hold lands multiple swings.
+            hold_cd(&mut app, screen, 30, &mut log);
             let fired: Vec<_> = app
                 .projectiles
                 .slots()
                 .iter()
                 .filter(|p| p.active)
                 .collect();
-            assert_eq!(fired.len(), 1, "{name}: one shot per swing");
-            assert_eq!(
-                fired[0].kind, projectile,
-                "{name}: the fixed gun projectile"
-            );
-            assert_eq!(
-                fired[0].damage, damage,
-                "{name}: the weapon's own raw damage (the fuse discarded)"
-            );
             assert!(
-                fired[0].vel.x > 0.0 && (fired[0].vel.length() - speed).abs() < 0.001,
-                "{name}: the weapon's own raw shootSpeed ({speed}) at the cursor's \
-                 direction — got {:?}",
-                fired[0].vel
+                fired.len() >= 2,
+                "{name}: autoReuse restarts the swing while held — got {} shot(s) in 30 ticks",
+                fired.len()
             );
-            assert_eq!(
-                fired[0].knock_back, knock_back,
-                "{name}: the weapon's own raw knockback"
-            );
+            for &shot in &fired {
+                assert_eq!(
+                    shot.kind, projectile,
+                    "{name}: the fixed gun projectile"
+                );
+                assert_eq!(
+                    shot.damage, damage,
+                    "{name}: the weapon's own raw damage (the fuse discarded)"
+                );
+                assert!(
+                    shot.vel.x > 0.0 && (shot.vel.length() - speed).abs() < 0.001,
+                    "{name}: the weapon's own raw shootSpeed ({speed}) at the cursor's \
+                     direction — got {:?}",
+                    shot.vel
+                );
+                assert_eq!(
+                    shot.knock_back, knock_back,
+                    "{name}: the weapon's own raw knockback"
+                );
+            }
             assert_eq!(
                 app.equip.ammo[0].count, 99,
                 "{name}: `dontConsume` — no ammo drained"
@@ -20127,8 +20150,9 @@ mod tests {
     }
 
     /// The Dart Pistol + Poison Dart: the 267 dart spawns (`Item.shoot` arm
-    /// `Player.cs:53491-53494`), the muzzle offset shifts the spawn −4·dir X
-    /// / −2 Y (`:47272-47276`), the fused damage = 28 + 10.
+    /// `Player.cs:53491-53494`), the muzzle offset shifts the spawn from the
+    /// rotated mount centre (`Player.cs:47693`) by −4·dir X / −2 Y
+    /// (`:47770-47774`), the fused damage = 28 + 10.
     #[test]
     fn s1_p_i16_the_dart_pistol_fires_the_267_dart_from_its_offset_muzzle() {
         let mut app = shooter_rig(3007, "Dart Pistol", &[(0, 1310, 9)]);
@@ -20144,16 +20168,17 @@ mod tests {
             (fired[0].vel.length() - 15.0).abs() < 0.001,
             "the pistol's 13 + the dart's shootSpeed 2"
         );
-        // The muzzle offset: the spawn sits 4 px LEFT of the centre + 10·dir
-        // line and 2 px UP (the rig aims +x, facing +1).
+        // The muzzle offset: the spawn sits 4 px LEFT of the rotated mount
+        // centre and 2 px UP (the rig aims +x, facing +1) — no +10·dir lead
+        // (c2733; `Player.cs:47693` + `:47770-47774`).
         let (pcx, pcy) = app.player.as_ref().unwrap().center();
         assert!(
-            (fired[0].pos.x - (pcx + 10.0 - 4.0)).abs() < 0.01,
-            ":47274 — the −4·direction X offset"
+            (fired[0].pos.x - (pcx - 4.0)).abs() < 0.01,
+            ":47772 — the −4·direction X offset"
         );
         assert!(
             (fired[0].pos.y - (pcy - 2.0)).abs() < 0.01,
-            ":47275 — the −2·gravDir Y offset"
+            ":47773 — the −2·gravDir Y offset"
         );
         assert_eq!(app.equip.ammo[0].count, 8, "the dart drained");
     }
@@ -20710,9 +20735,9 @@ mod tests {
     fn s1_p_i29_pick_damage_accumulates_to_a_break() {
         let mut app = pick_world_at(1, 30, 260);
         // The cadence: useTime 13 ticks between hits (`Player.cs:45779`,
-        // pickSpeed 1). The first hit lands a tick or two after the press
-        // (the `toolTime` arm), the next 13 ticks later. 40 frames covers
-        // three hits comfortably.
+        // pickSpeed 1). c2752 — the first hit lands ON the press tick
+        // (`Player.cs:43988-43990`: `toolTime = itemTime` = 0), the next 13
+        // ticks later (tick 14). 40 frames covers three hits comfortably.
         mine_frames(&mut app, 2);
         // After the first hit the tile stands and the book carries 40.
         assert!(app.world.tile(30, 260).unwrap().active(), "stone stands after hit 1");
@@ -20735,20 +20760,21 @@ mod tests {
     #[test]
     fn s1_p_i29_the_mining_cadence_reads_use_time_and_pick_speed() {
         // The Iron Pickaxe: useTime 13, pick 40 on stone (plain power). With
-        // pickSpeed 1 the hits are 13 ticks apart (first hit tick 2, then 15);
-        // with the Mining buff (pickSpeed 0.75) they are (int)(13*0.75) = 9
-        // ticks apart (first hit tick 2, then 11). Gate V3: measure the damage
-        // in a window BEFORE the third hit breaks the stone (the break clears
-        // the book, so a post-break read would show 0, not the cadence).
+        // pickSpeed 1 the hits are 13 ticks apart (first hit on the press
+        // tick, then tick 14); with the Mining buff (pickSpeed 0.75) they are
+        // (int)(13*0.75) = 9 ticks apart (tick 1, then tick 10). Gate V3:
+        // measure the damage in a window BEFORE the third hit breaks the
+        // stone (the break clears the book, so a post-break read would show
+        // 0, not the cadence).
         let mut plain = pick_world_at(1, 30, 260);
-        mine_frames(&mut plain, 14); // hits at tick 2 only (next at 15)
+        mine_frames(&mut plain, 13); // hit 1 only (next at tick 14)
         let plain_dmg = hit_damage(&plain, 30, 260);
         let mut fast = pick_world_at(1, 30, 260);
         // The Mining buff's −0.25 pickSpeed fold (the C# UpdateBuffs arm
         // `:10134-10137`, the port's positive-bonus convention), set directly
         // so the player stays parked on the target.
         fast.player.as_mut().unwrap().pick_speed_bonus += 0.25;
-        mine_frames(&mut fast, 14); // hits at tick 2 AND 11 (next at 20)
+        mine_frames(&mut fast, 13); // hits at tick 1 AND 10 (next at 19)
         let fast_dmg = hit_damage(&fast, 30, 260);
         // The faster pickSpeed lands MORE hits in the same window (each hit
         // is the same 40 damage). The plain cadence lands fewer.
@@ -20851,9 +20877,9 @@ mod tests {
         let mut app = pick_world_at(2, 30, 260);
         // Grass (2) is NOT in the `:53972` double-add list (that list is
         // 147/0/40/53/57/59/123/224/397), so the Iron Pickaxe adds its raw
-        // 40 per hit. The first hit (tick 2 of the 30-frame window) already
-        // runs `KillTile(fail: true)` → the grass is stripped to dirt; the
-        // old port waited for the 100-crossing preview (hits at 2/15/28).
+        // 40 per hit. The first hit (the press tick, c2752) already runs
+        // `KillTile(fail: true)` → the grass is stripped to dirt; the old
+        // port waited for the 100-crossing preview (hits at 1/14/27).
         mine_frames(&mut app, 3);
         let t = app.world.tile(30, 260).unwrap();
         assert!(t.active(), "the grass converts, it does not break");
@@ -22055,7 +22081,8 @@ mod tests {
     /// (axe 9) deals `(int)(9f * 1.2f) = 10` per hit (`:45708`), so the
     /// forest trunk (kind 5) stands at 9 hits (90) and falls on the 10th.
     /// The cadence is `ApplyItemTime(useTime)` = 19 ticks (`:45768`), so
-    /// the hits land at frames 2, 21, 40, … — frame 173 is the 10th.
+    /// the hits land on the press tick and then every 19 ticks (frames 1, 20,
+    /// 39, …) — frame 172 is the 10th.
     #[test]
     fn s1_p_i30_the_axe_damage_accumulates_in_the_hit_book() {
         let mut app = mining_app(axe_tree_world(5, 2, 4), 30, 260);
@@ -22065,11 +22092,11 @@ mod tests {
         assert!(app.world.tile(30, 260).unwrap().active(), "the trunk stands after hit 1");
         assert_eq!(hit_damage(&app, 30, 260), 10, "the first chop's 10");
         // Nine hits accumulate to 90 — still standing. Hits 2..9 land at
-        // frames 21, 40, …, 154 (the 19-tick cadence); frame 154 is hit 9.
+        // frames 20, 39, …, 153 (the 19-tick cadence); frame 153 is hit 9.
         mine_frames(&mut app, 152); // frames 3..154
         assert!(app.world.tile(30, 260).unwrap().active(), "the trunk stands at 90");
         assert_eq!(hit_damage(&app, 30, 260), 90, "nine chops accumulate to 90");
-        // The 10th hit (frame 173) reaches 100 and fells the whole tree.
+        // The 10th hit (frame 172) reaches 100 and fells the whole tree.
         mine_frames(&mut app, 30);
         assert!(!app.world.tile(30, 260).unwrap().active(), "the 10th chop fells the base");
         assert_eq!(hit_damage(&app, 30, 260), 0, "the break clears the book");
@@ -27156,8 +27183,9 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         .unwrap_or((0.0, 0.0));
     let xt = ((px / TILE_PX) as i32).clamp(2, app.world.width - 3);
     let yt = ((py / TILE_PX) as i32).clamp(2, app.world.height - 3);
-    // The 544 arm pushes both eyes itself (with per-eye MechaMayhem bookends);
-    // the flag tells the shared tail the spawn already happened.
+    // The 544 / 5334 arms spawn without a single shared boss (`boss_handled`);
+    // the 544 eyes are pushed after the cue and the 5334 Mechdusa roster is
+    // pushed by `spawn_mech_queen`, so their `None` is not a refusal.
     let mut boss_handled = false;
     let boss = match item {
         70 => {
@@ -27179,40 +27207,35 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
             b.hp = b.max_hp;
             Some(b)
         }
-        // The mech trio (`:43838-43876`): the Eye spawns BOTH eyes
+        // The mech trio (`Player.cs:44232-44275`): the Eye spawns BOTH eyes
         // (SpawnOnPlayer(125) + SpawnOnPlayer(126)); the Worm rides the
-        // 80-budget chain; the Skull lands as the Prime. The 544 arm runs the
-        // MechaMayhem bookends PER EYE in the C# order — Clear/Start(125),
-        // then Clear/Start(126) (`NPC.SpawnBoss` `NPC.cs:80664-80685` called
-        // twice, `Player.cs:43811-43812`) — and pushes both eyes here; the
-        // shared tail below skips its own bookends for 544.
+        // Destroyer chain (80 / 100 on the Good World); the Skull lands as the
+        // Prime. The 544 arm defers its per-eye SpawnBoss stamp (MechaMayhem
+        // Clear/Start, timeLeft ×20, target, the 125 misc[48]) to the shared
+        // tail after the roar (`NPC.cs:81640-81693`).
         544 => {
-            let mut a = Npc::new(NpcKind::Retinazer, px, py, 1, 0.0);
-            a.hp = a.max_hp;
-            let mut b = Npc::new(NpcKind::Spazmatism, px, py, 1, 0.0);
-            b.hp = b.max_hp;
-            // SpawnOnPlayer(125): Clear before, push, Start after.
-            let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
-            app.achievements.mecha_mayhem_clear(ids.into_iter());
-            app.npcs.push(a);
-            let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
-            app.achievements.mecha_mayhem_start(ids.into_iter());
-            // SpawnOnPlayer(126): Clear before, push, Start after.
-            let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
-            app.achievements.mecha_mayhem_clear(ids.into_iter());
-            app.npcs.push(b);
-            let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
-            app.achievements.mecha_mayhem_start(ids.into_iter());
-            // Both eyes are pushed and the per-eye bookends ran; the shared
-            // tail must NOT push again or re-run the bookends. `boss_handled`
-            // carries that, and `None` keeps the refusal return from tripping.
+            // c2741 — the C# 544 arm (`Player.cs:44232-44242`) spawns both
+            // eyes AFTER `ApplyItemTime` and the roar: `SpawnOnPlayer(125)` +
+            // `SpawnOnPlayer(126)`, each through `SpawnBoss` (MechaMayhem
+            // Clear/Start, `timeLeft *= 20`, target, and the 125
+            // `Lang.misc[48]` / 126-silent announcement switch,
+            // `NPC.cs:81640-81693`). The shared tail below plays the cue and
+            // runs the per-eye spawns; `boss_handled` keeps the single-boss
+            // push from tripping on the `None` return.
             boss_handled = true;
             None
         }
         556 => {
+            let get_good_world = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
             let mut h = Npc::spawn_worm_head(&app.world, xt, yt, NpcKind::TheDestroyer);
             h.hp = h.max_hp;
-            h.worm_left = 80;
+            // `NPC.GetDestroyerSegmentsCount` (`NPC.cs:51551-51558`): 100 on
+            // `Main.getGoodWorld` (the For-the-Worthy seed), else 80 (c2741).
+            h.worm_left =
+                crate::npc_ai_style37::destroyer_segments_count(get_good_world) as u32;
             Some(h)
         }
         557 => {
@@ -27237,11 +27260,15 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
             q.hp = q.max_hp;
             Some(q)
         }
-        // `Player.cs:43853-43860` — the Mechdusa Summon (5334):
-        // `NPC.SpawnMechQueen` (`NPC.cs:19782-19805`) refuses while any of
+        // `Player.cs:44282-44288` — the Mechdusa Summon (5334):
+        // `if (NPC.SpawnMechQueen(whoAmI)) { ApplyItemTime; PlaySound(15); }`.
+        // `NPC.SpawnMechQueen` (`NPC.cs:19833-19859`) refuses while any of
         // 125/126/127/134 lives and needs `SpecialSeedFeatures.Mechdusa`;
-        // otherwise it spawns Prime, both eyes, the Destroyer and two probes
-        // at the Prime's centre.
+        // otherwise `SpawnOnPlayer(127)` (SpawnBoss: MechaMayhem bookends,
+        // `timeLeft *= 20`, `Lang.misc[107]`, target) then Retinazer 125,
+        // Spazmatism 126, Destroyer 134 and two Probes 139 at the Prime's
+        // centre (`NewNPC`'s bottom-centre anchor), the probes carrying
+        // `ai[2] = <destroyer slot>` and `ai[3] = -1/1` (c2742).
         5334 => {
             let live = app.npcs.iter().any(|n| {
                 n.hp > 0
@@ -27256,26 +27283,23 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
             if live || !app.world.seeds.mechdusa() {
                 return false;
             }
-            let mut prime = Npc::new(NpcKind::SkeletronPrime, px, py, 1, 0.0);
-            prime.hp = prime.max_hp;
-            let (mx, my) = prime.center();
-            app.npcs.push(prime);
-            for kind in [NpcKind::Retinazer, NpcKind::Spazmatism] {
-                let mut twin = Npc::new(kind, mx - 20.0, my - 10.0, 1, 0.0);
-                twin.hp = twin.max_hp;
-                app.npcs.push(twin);
-            }
-            let mut worm = Npc::spawn_worm_head(&app.world, xt, yt, NpcKind::TheDestroyer);
-            worm.hp = worm.max_hp;
-            worm.worm_left = 80;
-            let worm_index = app.npcs.len() as f32;
-            app.npcs.push(worm);
-            for sign in [-1.0f32, 1.0] {
-                let mut probe = Npc::new(NpcKind::Probe, mx, my, 1, 0.0);
-                probe.ai[0] = worm_index;
-                probe.ai[1] = sign;
-                probe.hp = probe.max_hp;
-                app.npcs.push(probe);
+            crate::world_sim::npcs::spawn_mech_queen(app);
+            // `NPC.GetDestroyerSegmentsCount` (`NPC.cs:51551-51558`): 100 on
+            // `Main.getGoodWorld`, else 80. The shared spawner stamps the
+            // plain 80 on its Destroyer head (`npcs.rs:1287`), so write the
+            // Good-World count here (c2741).
+            let get_good_world = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            if let Some(destroyer) = app
+                .npcs
+                .iter_mut()
+                .rev()
+                .find(|n| n.kind == NpcKind::TheDestroyer)
+            {
+                destroyer.worm_left =
+                    crate::npc_ai_style37::destroyer_segments_count(get_good_world) as u32;
             }
             boss_handled = true;
             None
@@ -27286,11 +27310,23 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
             Some(b)
         }
     };
-    // The 544 arm already pushed both eyes (with per-eye bookends) and set
-    // `boss_handled`; every other arm returns its boss for the shared push.
+    // The 544 / 5334 arms spawn without a single shared boss (`boss_handled`),
+    // so a `None` there is not a refusal; every other arm returns its boss
+    // for the shared push.
     if !boss_handled && boss.is_none() {
         return false;
     };
+    // `ApplyItemTime(sItem)` (`Player.cs:44236-44241` etc.): the summon
+    // re-arms the ACTION cadence only — the swing keeps running. The PREFIXED
+    // instance value (`Item.cs:578`), read off the pre-consume slot. The C#
+    // arm order is `ApplyItemTime` → `PlaySound(15, …)` → the spawn call
+    // (c2741).
+    app.item_time = crate::prefix::prefixed_stats(item, held.prefix)
+        .map(|s| s.use_time)
+        .or_else(|| registry::get(item).map(|d| d.use_time as i32))
+        .filter(|t| *t > 0)
+        .map(|t| t as f32 * ONE_TICK_SECS)
+        .unwrap_or(app.swing_max);
     // W4-e10 — the C# cue sites (`Player.cs:43760`/`:43775`/`:43792`/
     // `:43808`/`:43826`/`:43842`/`:43864`/`:43879`/`:43909`), at the
     // player's TOP-LEFT (truncated), before the spawn.
@@ -27316,11 +27352,44 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         // `PlaySound(15, x, y, 0)` — case 15, slot 0, the playing guard.
         app.audio.play_roar(0, plx, ply);
     }
-    // `NPC.SpawnBoss`'s MechaMayhem bookends (`NPC.cs:80664-80685`): a mech
-    // type (127/134) runs `MechaMayhem_Clear` BEFORE the spawn and
-    // `MechaMayhem_Start` AFTER it. The 544 arm ran its own per-eye bookends
-    // above (the two `SpawnOnPlayer` calls, `Player.cs:43811-43812`), so the
-    // shared tail skips them there. The scan reads the living roster.
+    // `Player.cs:44236-44242` — the Mechanical Eye spawns BOTH eyes after
+    // `ApplyItemTime` and the roar: `SpawnOnPlayer(125)` then
+    // `SpawnOnPlayer(126)`. Each `SpawnOnPlayer` routes through `SpawnBoss`
+    // (`NPC.cs:81640-81693`): `MechaMayhem_Clear` before the push,
+    // `MechaMayhem_Start` after it, `timeLeft *= 20`, the target stamp, and
+    // the announcement switch (125 → `Lang.misc[48]`, 126 silent).
+    if item == 544 {
+        for kind in [NpcKind::Retinazer, NpcKind::Spazmatism] {
+            let ids: Vec<i32> = app
+                .npcs
+                .iter()
+                .filter(|n| n.hp > 0)
+                .map(|n| n.kind.net_id())
+                .collect();
+            app.achievements.mecha_mayhem_clear(ids.into_iter());
+            let mut eye = Npc::new(kind, px, py, 1, 0.0);
+            eye.hp = eye.max_hp;
+            // `NPC.SpawnOnPlayer`'s post-spawn target stamp (`NPC.cs:80528-80529`).
+            eye.target = app.local_id as i32;
+            eye.target_set_frame = app.frame_count;
+            app.npcs.push(eye);
+            let eye_idx = app.npcs.len() - 1;
+            let ids: Vec<i32> = app
+                .npcs
+                .iter()
+                .filter(|n| n.hp > 0)
+                .map(|n| n.kind.net_id())
+                .collect();
+            app.achievements.mecha_mayhem_start(ids.into_iter());
+            let net_id = kind.net_id();
+            crate::spawner::stamp_boss_spawn(&mut app.npcs[eye_idx], &mut app.chat, net_id);
+        }
+    }
+    // `NPC.SpawnBoss`'s MechaMayhem bookends (`NPC.cs:81640-81664`): a mech
+    // type (134/127) runs `MechaMayhem_Clear` BEFORE the spawn and
+    // `MechaMayhem_Start` AFTER it. 544 ran its own per-eye bookends above and
+    // 5334 delegated to `spawn_mech_queen` (which runs the 127's); the scan
+    // reads the living roster.
     let is_mech = matches!(item, 556 | 557);
     if is_mech {
         let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
@@ -27342,21 +27411,12 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         boss.target_set_frame = app.frame_count;
         app.npcs.push(boss);
     }
-    // `MechaMayhem_Start` AFTER the spawn (`NPC.cs:80682-80685`): the scan now
+    // `MechaMayhem_Start` AFTER the spawn (`NPC.cs:81663-81664`): the scan now
     // includes the new boss. `mayhemOK` arms only with all three families.
     if is_mech {
         let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
         app.achievements.mecha_mayhem_start(ids.into_iter());
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:43759` etc.): the summon re-arms the
-    // ACTION cadence only — the swing keeps running. The PREFIXED instance
-    // value (`Item.cs:578`), read off the pre-consume slot.
-    app.item_time = crate::prefix::prefixed_stats(item, held.prefix)
-        .map(|s| s.use_time)
-        .or_else(|| registry::get(item).map(|d| d.use_time as i32))
-        .filter(|t| *t > 0)
-        .map(|t| t as f32 * ONE_TICK_SECS)
-        .unwrap_or(app.swing_max);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true
@@ -28191,6 +28251,235 @@ mod loot_summon_tests {
         app.inventory[app.selected] = ItemSlot { kind: 557, name: "Mechanical Skull".into(), count: 1, prefix: 0 };
         assert!(use_boss_summon_item(&mut app));
         assert!(app.achievements.mecha_mayhem.ok, "all three families arm the run");
+    }
+
+    /// c2741 (a14-133) — the Mechanical Eye 544 (`Player.cs:44232-44242`):
+    /// both eyes go through `SpawnOnPlayer` → `SpawnBoss`
+    /// (`NPC.cs:81640-81693`) after the roar: `timeLeft *= 20` (937 → 18740),
+    /// the target stamp, and the announcement switch (125 broadcasts
+    /// `Lang.misc[48]`, 126 stays silent).
+    #[test]
+    fn c2741_the_mechanical_eye_stamps_both_eyes_and_announces_retinazer() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 64.0;
+        player.y = 64.0;
+        app.player = Some(player);
+        app.world.day_time = false;
+        app.inventory[app.selected] = ItemSlot {
+            kind: 544,
+            name: "Mechanical Eye".into(),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(use_boss_summon_item(&mut app));
+        assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
+        for kind in [NpcKind::Retinazer, NpcKind::Spazmatism] {
+            let n = app
+                .npcs
+                .iter()
+                .find(|n| n.kind == kind)
+                .unwrap_or_else(|| panic!("{kind:?} spawned"));
+            assert_eq!(
+                n.despawn_timer,
+                937 * 20,
+                "{kind:?}: SpawnBoss timeLeft *= 20 (`NPC.cs:81665`)"
+            );
+            assert_eq!(n.target, app.local_id as i32, "{kind:?}: NewNPC Target = plr");
+            assert_eq!(
+                n.target_set_frame, app.frame_count,
+                "{kind:?}: NewNPC targetSetFrame"
+            );
+            assert_eq!(n.hp, n.max_hp, "{kind:?}: full life");
+        }
+        let misc48 = crate::lang::misc(48);
+        let announced = app
+            .chat
+            .messages
+            .iter()
+            .filter(|m| m.text == misc48)
+            .count();
+        assert_eq!(
+            announced, 1,
+            "only Retinazer 125 uses Lang.misc[48] (`NPC.cs:81678-81680`); 126 is silent"
+        );
+        let awoken_125 = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(125)],
+        );
+        let awoken_126 = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(126)],
+        );
+        assert!(
+            app.chat
+                .messages
+                .iter()
+                .all(|m| m.text != awoken_125 && m.text != awoken_126),
+            "no HasAwoken for the 125/126 (`NPC.cs:81682` default vs the silent 126 row)"
+        );
+    }
+
+    /// c2741 (a14-132) — `NPC.GetDestroyerSegmentsCount`
+    /// (`NPC.cs:51551-51558`): 100 segments on `Main.getGoodWorld` (the
+    /// For-the-Worthy seed), else 80 — for the Mechanical Worm 556 and the
+    /// Mechdusa 5334 Destroyer alike.
+    #[test]
+    fn c2741_the_destroyer_budget_is_100_on_the_good_world() {
+        let worm_budget = |good: bool| -> u32 {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut player = crate::player::Player::spawn(&app.world);
+            player.x = 64.0;
+            player.y = 64.0;
+            app.player = Some(player);
+            app.world.day_time = false;
+            if good {
+                app.world.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+            }
+            app.inventory[app.selected] = ItemSlot {
+                kind: 556,
+                name: "Mechanical Worm".into(),
+                count: 1,
+                prefix: 0,
+            };
+            assert!(use_boss_summon_item(&mut app));
+            app.npcs
+                .iter()
+                .find(|n| n.kind == NpcKind::TheDestroyer)
+                .expect("the Destroyer head")
+                .worm_left
+        };
+        assert_eq!(worm_budget(false), 80, "plain world → 80");
+        assert_eq!(worm_budget(true), 100, "For-the-Worthy → 100");
+        // The Mechdusa path uses the same count for its Destroyer 134.
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 64.0;
+        player.y = 64.0;
+        app.player = Some(player);
+        app.world.day_time = false;
+        app.world.seeds |=
+            tr_core::seeds::SeedFlags::REMIX | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        app.inventory[app.selected] = ItemSlot {
+            kind: 5334,
+            name: "Mechdusa Summon".into(),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(use_boss_summon_item(&mut app));
+        let destroyer = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::TheDestroyer)
+            .expect("the Mechdusa Destroyer");
+        assert_eq!(destroyer.worm_left, 100, "Mechdusa Good World → 100");
+    }
+
+    /// c2742 — the 5334 Mechdusa summon (`Player.cs:44282-44288`) delegates
+    /// to `NPC.SpawnMechQueen` (`NPC.cs:19833-19859`): `SpawnOnPlayer(127)`
+    /// carries the SpawnBoss side effects (MechaMayhem bookends,
+    /// `timeLeft *= 20`, `Lang.misc[107]`, target); the adds share the Prime's
+    /// centre as `NewNPC`'s bottom-centre anchor; the probes carry
+    /// `ai[2] = <destroyer slot>`, `ai[3] = -1/+1`, and `ai[0..2)` stay 0.
+    #[test]
+    fn c2742_the_mechdusa_summon_delegates_to_spawn_mech_queen() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 64.0;
+        player.y = 64.0;
+        app.player = Some(player);
+        app.world.day_time = false;
+        app.world.seeds |=
+            tr_core::seeds::SeedFlags::REMIX | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        app.inventory[app.selected] = ItemSlot {
+            kind: 5334,
+            name: "Mechdusa Summon".into(),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(use_boss_summon_item(&mut app));
+        assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
+        let prime_idx = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::SkeletronPrime)
+            .expect("the Prime spawned");
+        let (pcx, pcy) = app.npcs[prime_idx].center();
+        {
+            let prime = &app.npcs[prime_idx];
+            assert_eq!(
+                prime.ai[3], prime_idx as f32,
+                "`Main.npc[mechQueen].ai[3] = mechQueen` (`NPC.cs:81651`)"
+            );
+            assert!(prime.mech_queen_latch, "the mechQueen latch");
+            assert_eq!(
+                prime.despawn_timer,
+                937 * 20,
+                "SpawnBoss timeLeft *= 20 (`NPC.cs:81665`)"
+            );
+            assert_eq!(prime.target, app.local_id as i32, "SpawnOnPlayer target = plr");
+        }
+        for kind in [
+            NpcKind::Retinazer,
+            NpcKind::Spazmatism,
+            NpcKind::TheDestroyer,
+            NpcKind::Probe,
+        ] {
+            let nodes: Vec<_> = app.npcs.iter().filter(|n| n.kind == kind).collect();
+            let expected = if kind == NpcKind::Probe { 2 } else { 1 };
+            assert_eq!(nodes.len(), expected, "the {kind:?} count (`NPC.cs:19852-19856`)");
+            for n in nodes {
+                let (w, h) = n.size();
+                assert!(
+                    ((n.x + w * 0.5) - pcx).abs() < 1e-3 && ((n.y + h) - pcy).abs() < 1e-3,
+                    "{kind:?}: NewNPC Bottom = the Prime's centre (got bottom ({}, {}) vs ({pcx}, {pcy}))",
+                    n.x + w * 0.5,
+                    n.y + h
+                );
+                assert_eq!(
+                    n.despawn_timer, 937,
+                    "{kind:?}: the direct NewNPC keeps activeTime * 1.25 = 937"
+                );
+            }
+        }
+        let destroyer_idx = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::TheDestroyer)
+            .expect("the Destroyer head");
+        assert_eq!(
+            app.npcs[destroyer_idx].worm_left, 100,
+            "GetDestroyerSegmentsCount on the Good World (`NPC.cs:51551-51558`)"
+        );
+        let probes: Vec<_> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Probe)
+            .collect();
+        assert!(
+            probes.iter().all(|p| p.ai[0] == 0.0 && p.ai[1] == 0.0),
+            "ai[0]/ai[1] stay 0 (`NPC.cs:19855-19856`)"
+        );
+        assert!(
+            probes.iter().all(|p| p.ai[2] == destroyer_idx as f32),
+            "ai[2] = the Destroyer slot"
+        );
+        assert_eq!(probes[0].ai[3], -1.0);
+        assert_eq!(probes[1].ai[3], 1.0);
+        let misc107 = crate::lang::misc(107);
+        assert_eq!(
+            app.chat.messages.last().map(|m| m.text.as_str()),
+            Some(misc107.as_str()),
+            "the Mechdusa announcement replaces HasAwoken (`NPC.cs:81671-81675`)"
+        );
+        let awoken_127 = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(127)],
+        );
+        assert!(
+            app.chat.messages.iter().all(|m| m.text != awoken_127),
+            "no HasAwoken for the 127 (the mechQueen arm returns before the switch)"
+        );
     }
 
     #[test]
@@ -31896,11 +32185,16 @@ mod s1_p_i08_throw_tests {
         app.mine_down = true;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN); // the first drink
         assert_eq!(app.inventory[app.selected].count, 4);
-        // Release + re-press while the sickness clock runs: the `:52217`
-        // gate refuses — no heal, no consume, no buff refresh. The swing
-        // locks are cleared (their decay lives in the npcs pass, outside
-        // `update_editing`) so the press edge REACHES the sickness gate —
-        // the refusal under test is the gate's, not the animation's.
+        assert!(
+            app.player.as_ref().unwrap().potion_delay > 0,
+            "the first drink armed the `Player.cs:52878` potionDelay clock"
+        );
+        // c2751 — release + re-press while the sickness clock runs: the
+        // `Player.cs:52878` gate (`if (sItem.potion && potionDelay > 0)
+        // flag = false;`) refuses — no heal, no consume, no buff refresh. The
+        // swing locks are cleared (their decay lives in the npcs pass, outside
+        // `update_editing`) so the press edge REACHES the sickness gate — the
+        // refusal under test is the gate's, not the animation's.
         app.mine_down = false;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
         app.attack_cd = 0.0;
@@ -31917,6 +32211,27 @@ mod s1_p_i08_throw_tests {
         // `update_editing` does not tick the buff clocks (that is the player
         // pass) — the pin is the absence of a RE-ARM: the timer is unchanged.
         assert_eq!(after, before, "no buff-21 refresh on the refused press");
+        // c2751 control — prove the re-press actually REACHED use_potion_item:
+        // clear the sickness clock (`potionDelay = 0`) and repeat the exact
+        // same release + re-press; the drink now lands (count 3, healed above
+        // 50), so the refusal above is the `:52217`/`:52878` gate and not a
+        // missed press edge.
+        app.mine_down = false;
+        update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        app.player.as_mut().unwrap().potion_delay = 0;
+        app.player.as_mut().unwrap().hp = 50;
+        app.mine_down = true;
+        update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
+        assert_eq!(
+            app.inventory[app.selected].count, 3,
+            "the same press drinks once the potionDelay gate is clear"
+        );
+        assert!(
+            app.player.as_ref().unwrap().hp > 50,
+            "the control press heals — the press edge reached use_potion_item"
+        );
     }
 
     #[test]
@@ -33137,23 +33452,24 @@ mod wall_placement_tests {
     #[test]
     fn s1_p_i33_the_hammer_cadence_is_the_damage_model() {
         // Copper Hammer: hammer 35 → 52 per hit → 2 hits; useTime 23 → 11
-        // ticks between hits. Gate V3: the i31 chain arms `toolTime = 1` on
-        // the press (`ItemCheck_StartActualUse`, `Player.cs:51660-51663`), so
-        // the FIRST wall hit lands on tick 2 (not tick 11) and the second one
-        // `useTime / 2 = 11` ticks later, on tick 13. A house wall (wood 4)
+        // ticks between hits. c2752 — `Player.cs:43988-43990`: on the press
+        // tick `ItemCheck_OwnerOnlyCode` overwrites StartActualUse's
+        // `toolTime = 1` with `toolTime = itemTime` (0), so the FIRST wall hit
+        // lands on the press tick (tick 1) and the second one
+        // `useTime / 2 = 11` ticks later, on tick 12. A house wall (wood 4)
         // breaks on the second hit (104 >= 100).
         let mut w = empty_world();
         set_wall(&mut w, 10, 10, 4);
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 3505, 1);
         app.mine_down = true;
-        // 12 ticks: the first hit (52) landed, the second (tick 13) has not.
-        for _ in 0..12 {
+        // 11 ticks: the first hit (52) landed, the second (tick 12) has not.
+        for _ in 0..11 {
             update_editing(&mut app, 1.0 / 60.0, SCREEN);
         }
-        assert_eq!(app.world.tile(10, 10).unwrap().wall, 4, "12 ticks is short");
+        assert_eq!(app.world.tile(10, 10).unwrap().wall, 4, "11 ticks is short");
         update_editing(&mut app, 1.0 / 60.0, SCREEN);
-        assert_eq!(app.world.tile(10, 10).unwrap().wall, 0, "the 13th tick breaks");
+        assert_eq!(app.world.tile(10, 10).unwrap().wall, 0, "the 12th tick breaks");
     }
 
     /// W4-c15 — `Player.PickWall`'s sub-100 tick (`Player.cs:45957` →
