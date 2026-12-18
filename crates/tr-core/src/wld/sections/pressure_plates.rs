@@ -6,10 +6,19 @@
 //! the pressure arrays never persist (`WorldFile.cs:3439-3444` rebuilds a fresh
 //! `bool[255]` per plate), so the section is a point list.
 //!
-//! The store is `World.pressure_plates`: the pressed points in file order,
-//! which is the order the C# `Dictionary<Point, bool[]>` enumerates
-//! (`SaveWeightedPressurePlates:3425-3430`). The load half below writes
-//! `World` directly — this section has no app-level glue.
+//! The store is `World.pressure_plates`: the pressed points in the order the
+//! port holds them — appended on press, removed by `retain` on release — so a
+//! re-press lands at the tail. That is not always the C# writer's order: C#
+//! serializes `PressurePlateHelper.PressurePlatesPressed`
+//! (`SaveWeightedPressurePlates:3425-3430`), a `Dictionary<Point, bool[]>`
+//! (`PressurePlateHelper.cs:11`), whose `Remove` (`PressurePlateHelper.cs:150`)
+//! frees the entry's slot for reuse by the next insert (`:124`); after
+//! press A, B -> release A -> press C the C# enumerates C, B while the port
+//! emits B, C. Reproducing that slot order needs the live press/release store
+//! in `tr-core/src/wiring.rs`, not this section (documented deviation, c3213).
+//! The load half below only replaces `World.pressure_plates`; the app loader
+//! calls it (`tr-app/src/app/mod.rs:8416-8419`), and the wiring's live pressed
+//! set (`Wiring::plate_is_pressed`) is not populated there yet (c3214).
 //!
 //! **Save-side contract:** `write` reads [`SectionData`] (the frozen
 //! `SAVE_DEFS` closure), so the caller materializes the bag with
@@ -74,16 +83,23 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
 }
 
 /// `LoadWeightedPressurePlates:3435-3445`'s store half: `Reset()` followed by
-/// one `Add(key, new bool[255])` per record. The pressure arrays are runtime
-/// state (no ported system reads them yet — the mechanic itself is a
-/// follow-up), so the store is the points alone and the replace is the whole
-/// of `Reset()`.
+/// one `Add(key, new bool[255])` per record. The pressure arrays (`bool[255]`
+/// per-plate player weights) are runtime state the port does not carry (the
+/// mechanic itself is a follow-up), so the store is the points alone and the
+/// replace is the whole of `Reset()`. The C# writes the one
+/// `PressurePlateHelper.PressurePlatesPressed` dictionary (`WorldFile.cs:3443`)
+/// that `TileDrawing` case 428 reads
+/// (`PressurePlateHelper.PressurePlatesPressed.ContainsKey(...)`,
+/// `TileDrawing.cs:5713-5718`); here `apply_loaded` has no `Wiring` handle, so
+/// this only fills the serialized store and cannot seed
+/// `Wiring::plate_is_pressed` (c3214).
 pub fn apply_loaded(world: &mut World, records: &[WldPressurePlate]) {
     world.pressure_plates = records.to_vec();
 }
 
-/// `SaveWeightedPressurePlates:3421-3433`'s input: the live store, in the order
-/// it was built (the dictionary's enumeration order).
+/// `SaveWeightedPressurePlates:3421-3433`'s input: the live store, in the
+/// port's append/`retain` order (see the module docs for the remove+add
+/// enumeration-order deviation from the C# `Dictionary`).
 pub fn from_world(world: &World) -> Vec<WldPressurePlate> {
     world.pressure_plates.clone()
 }
@@ -100,8 +116,12 @@ pub fn payload(value: Vec<WldPressurePlate>) -> SectionPayload {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current 1.4.6.2 C# writes: `SaveFileFormatHeader`
+    /// (`WorldFile.cs:1187-1191`) ends with `writer.Write(329);` (line 1174 is
+    /// `SaveChests(writer),` inside `SaveWorld_Version2`). Matches
+    /// `wld::FORMAT_VERSION` (`wld/mod.rs:29`, also 329; the old 326 was
+    /// 1.4.5.8).
+    const VER: i32 = 329;
 
     fn plate(x: i32, y: i32) -> WldPressurePlate {
         WldPressurePlate { x, y }
@@ -234,5 +254,55 @@ mod tests {
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }
+        // c3215: the 1.4.6.2 format-version anchor (assembled so the probe
+        // cannot match this test's own source line).
+        assert!(
+            src.contains(concat!("WorldFile.cs:", "1187-1191")),
+            "the format-version anchor"
+        );
+    }
+
+    /// c3215: `SaveFileFormatHeader` (`WorldFile.cs` lines 1187-1191) writes
+    /// 329; the port's `wld::FORMAT_VERSION` (`wld/mod.rs:29`) is 329 too.
+    #[test]
+    fn c3215_the_test_version_is_the_1462_format_version() {
+        assert_eq!(VER, 329);
+        assert_eq!(VER, crate::wld::FORMAT_VERSION);
+    }
+
+    /// c3213: the store is a `Vec` maintained by `wiring.rs` (`press_plate`
+    /// pushes, `wiring.rs:796-800`; `release_plate` retains, `:812`), so a
+    /// release-then-re-press of an earlier point keeps the surviving entry
+    /// first and appends the new one. The C# `Dictionary<Point, bool[]>`
+    /// (`PressurePlateHelper.cs:11`) frees the removed slot (`Remove`, `:150`)
+    /// for the next insert (`:124`) and would enumerate the re-pressed point
+    /// first. `write` emits the stored order verbatim
+    /// (`SaveWeightedPressurePlates:3425-3430`); the divergence is documented
+    /// in the module docs.
+    #[test]
+    fn c3213_the_store_keeps_append_order_after_release_and_repress() {
+        let mut store = vec![plate(1, 1), plate(2, 2)];
+        store.retain(|p| p.x != 1 || p.y != 1);
+        store.push(plate(3, 3));
+        let bytes = section(&store);
+        let (round_trip, pos) = read_at(&bytes);
+        assert_eq!(round_trip, Some(vec![plate(2, 2), plate(3, 3)]));
+        assert_eq!(pos, bytes.len());
+    }
+
+    /// c3214: `LoadWeightedPressurePlates` adds every saved point to the one
+    /// live `PressurePlatesPressed` dictionary (`WorldFile.cs:3443`) that
+    /// `TileDrawing.cs:5715` reads; the port's live set is
+    /// `Wiring::pressure_plates_pressed` (`wiring.rs:346`), which
+    /// `apply_loaded` cannot reach (no `Wiring` handle). The loaded points
+    /// therefore only reach `World.pressure_plates` and `plate_is_pressed`
+    /// stays false until the load glue seeds the wiring set (cross-file).
+    #[test]
+    fn c3214_apply_loaded_does_not_seed_the_live_pressed_set() {
+        let mut world = World::new("t".into(), 16, 16);
+        apply_loaded(&mut world, &[plate(4, 5)]);
+        let wiring = crate::wiring::Wiring::new();
+        assert!(!wiring.plate_is_pressed(4, 5));
+        assert_eq!(world.pressure_plates, vec![plate(4, 5)]);
     }
 }
