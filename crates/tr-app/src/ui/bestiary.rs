@@ -4375,6 +4375,28 @@ fn draw_info_page(
 
 
 
+/// The `Images/UI/Bestiary/Stat_Panel` `UIPanel` 9-slice:
+/// `new UIPanel(Stat_Panel, null, 12, 7)` (`NPCKillCounterInfoElement.cs:55`,
+/// `FlavorTextBestiaryInfoElement.cs:25`, `FilterProviderInfoElement.cs:65`).
+/// `UIPanel.DrawPanel` (`UIPanel.cs:50-66`) draws 12x12 corners (source x/y
+/// `0` / `corner + bar` = 19 on the 31x31 sheet), 12 px-tall top/bottom and
+/// 12 px-wide side strips read from the 7 px `bar` band, and the `7x7` centre
+/// — exactly `Utils.DrawSplicedPanel`'s 12/12/12/12 split. (The old
+/// 12/12/7/7 call made 12x7 corners and read 17 px-tall side strips.)
+fn draw_stat_panel(r: &mut SpriteRenderer, lookups: &Lookups, rect: [f32; 4], rgb: [u8; 4]) {
+    uistate::draw_spliced_panel(
+        r,
+        lookups,
+        lookups.ui_bestiary_stat_panel,
+        rect,
+        12.0,
+        12.0,
+        12.0,
+        12.0,
+        super::color::tint(rgb),
+    );
+}
+
 /// One info-page row's draw at its scrolled top `ty`.
 fn draw_info_row(
     r: &mut SpriteRenderer,
@@ -4481,19 +4503,10 @@ fn draw_info_row(
             let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
             let line_h = text::line_height(lookups) * 0.8;
             let h = lines.len() as f32 * line_h + 16.0;
-            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:24-33`): the 12/7 9-slice
-            // with the `(43, 56, 101)` background and the transparent border.
-            uistate::draw_spliced_panel(
-                r,
-                lookups,
-                lookups.ui_bestiary_stat_panel,
-                [px, ty, panel_w, h],
-                12.0,
-                12.0,
-                7.0,
-                7.0,
-                super::color::tint([43, 56, 101, 255]),
-            );
+            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:24-33`): the `UIPanel`
+            // 12/7 9-slice (corner 12, bar 7) with the `(43, 56, 101)`
+            // background and the transparent border.
+            draw_stat_panel(r, lookups, [px, ty, panel_w, h], [43, 56, 101, 255]);
             // `UIText.DrawSelf` (`UIText.cs:154-155`): `TextOriginX = 0.5`
             // centres the wrapped block on its widest laid-out line
             // (`ChatManager.GetStringSize`, `ChatManager.cs:191-199`), inside
@@ -4630,19 +4643,9 @@ fn draw_info_row(
             // name (`ShowButtonName:105-112`).
             let def = &crate::bestiary_tags::TAGS[*tag as usize];
             let panel = [content[0] + 5.0, ty, content[2] - 14.0, 34.0];
-            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:65-72`): the 12/7 9-slice,
-            // bg `(43, 56, 101)`, transparent border.
-            uistate::draw_spliced_panel(
-                r,
-                lookups,
-                lookups.ui_bestiary_stat_panel,
-                panel,
-                12.0,
-                12.0,
-                7.0,
-                7.0,
-                super::color::tint([43, 56, 101, 255]),
-            );
+            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:65-72`): the `UIPanel`
+            // 12/7 9-slice, bg `(43, 56, 101)`, transparent border.
+            draw_stat_panel(r, lookups, panel, [43, 56, 101, 255]);
             if let Some(sheet) = lookups.ui_bestiary_tag_icons {
                 let (fw, fh) = (sheet.width as f32 / 16.0, sheet.height as f32 / 5.0);
                 let dst = [panel[0] + 5.0, panel[1] + (34.0 - fh) * 0.5, fw, fh];
@@ -4882,17 +4885,7 @@ fn draw_kill_counter(
     mouse: Vec2,
 ) {
     let panel = kill_counter_panel_rect(content, row_top);
-    uistate::draw_spliced_panel(
-        r,
-        lookups,
-        lookups.ui_bestiary_stat_panel,
-        panel,
-        12.0,
-        12.0,
-        7.0,
-        7.0,
-        super::color::tint([43, 56, 101, 255]),
-    );
+    draw_stat_panel(r, lookups, panel, [43, 56, 101, 255]);
     // The grave icon (`:75-83`): `UIItemIcon` is a 32x32 box at HAlign 0,
     // Left -1 inside the panel; `DrawItemIcon` centres the item texture on
     // the box centre at `item.scale = 0.8` with the 32 px size limit.
@@ -4975,6 +4968,46 @@ fn draw_sheet_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stat_panel_rides_the_ui_panel_12_7_nine_slice() {
+        // `new UIPanel(Images/UI/Bestiary/Stat_Panel, null, 12, 7)`
+        // (`NPCKillCounterInfoElement.cs:55`): `UIPanel.DrawPanel`
+        // (`UIPanel.cs:50-66`) over the 31x31 sheet — point2 =
+        // (x + w - 12, y + h - 12), edge w/h = size - 24, corners 12x12 with
+        // src x/y 0 or 12 + 7 = 19, edges src (12, 0, 7, 12) / (12, 19, 7, 12) /
+        // (0, 12, 12, 7) / (19, 12, 12, 7), centre src (12, 12, 7, 7).
+        let rect = [100.0, 50.0, 234.0, 34.0];
+        let (dst, src) = uistate::spliced_rects(rect, 12.0, 12.0, 12.0, 12.0, 31.0, 31.0);
+        let ui_panel_dst = [
+            [100.0, 50.0, 12.0, 12.0],
+            [100.0 + 234.0 - 12.0, 50.0, 12.0, 12.0],
+            [100.0, 50.0 + 34.0 - 12.0, 12.0, 12.0],
+            [100.0 + 234.0 - 12.0, 50.0 + 34.0 - 12.0, 12.0, 12.0],
+            [100.0 + 12.0, 50.0, 234.0 - 24.0, 12.0],
+            [100.0 + 12.0, 50.0 + 34.0 - 12.0, 234.0 - 24.0, 12.0],
+            [100.0, 50.0 + 12.0, 12.0, 34.0 - 24.0],
+            [100.0 + 234.0 - 12.0, 50.0 + 12.0, 12.0, 34.0 - 24.0],
+            [100.0 + 12.0, 50.0 + 12.0, 234.0 - 24.0, 34.0 - 24.0],
+        ];
+        let ui_panel_src = [
+            [0.0, 0.0, 12.0, 12.0],
+            [19.0, 0.0, 12.0, 12.0],
+            [0.0, 19.0, 12.0, 12.0],
+            [19.0, 19.0, 12.0, 12.0],
+            [12.0, 0.0, 7.0, 12.0],
+            [12.0, 19.0, 7.0, 12.0],
+            [0.0, 12.0, 12.0, 7.0],
+            [19.0, 12.0, 12.0, 7.0],
+            [12.0, 12.0, 7.0, 7.0],
+        ];
+        // `spliced_rects` order: TL, top, TR, left, centre, right, BL, bottom, BR.
+        let order = [0usize, 2, 6, 8, 1, 7, 3, 5, 4];
+        for (i, &j) in order.iter().enumerate() {
+            assert_eq!(dst[j], ui_panel_dst[i], "dst {i}");
+            assert_eq!(src[j], ui_panel_src[i], "src {i}");
+        }
+    }
 
     #[test]
     fn the_page_offset_multiplies_the_capacity() {

@@ -23,378 +23,11 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub use crate::itemdata::ItemDef;
 use crate::itemdata::ITEMS;
 
-/// The four lunar chainsaws' correction rows (S1-P-i30): the GenItemData
-/// placeholder band left 2773/2778/2783/3463 as zero rows (`axe: 0` — they
-/// could never chop). The C# rows are `SetDefaults3`'s `case 2773`
-/// (`Item.cs:26486-26506`, the Vortex Chainsaw) plus the `SetDefaults3(2773)`
-/// clones (`case 2778` `:26570-26575`, `case 2783` `:26597-26602`) and
-/// `SetDefaults4`'s `case 3463` (`:31060-31065`), each overriding only
-/// `shoot`/`glowMask`; then the `SetDefaults` epilogue's
-/// `IsDrill || IsChainsaw` block (`Item.cs:48899-48912`,
-/// `ItemID.Sets.IsChainsaw`, `ItemID.cs:495`): `useTime = (int)(7 * 0.6)
-/// = 4`, `useAnimation = (int)(25 * 0.6) = 15`, `tileBoost--` → `4 - 1 = 3`.
-/// `value = sellPrice(0, 6)` = 30000 (`sellPrice` = `(copper + silver*100
-/// + gold*10000 + platinum*1000000) * 5`). `UseSound = SoundID.Item23` —
-/// SOUND_STYLES index 148 (the generated Cobalt Chainsaw 383 row's
-/// mapping). W4-g35 adds the `glowMask` overrides: 2773 → 20 (`:26504`),
-/// 2778 → 22 (`:26574`), 2783/3463 keep −1 (`:26601` — the deprecated
-/// solar chainsaw's explicit reset; 3463 → 175 at `:31064` is the
-/// stardust row).
-const fn lunar_chainsaw(id: u16, name: &'static str, projectile: u16, glow_mask: i16) -> ItemDef {
-    ItemDef {
-        id,
-        name,
-        max_stack: 9999,
-        tile: None,
-        place_style: 0,
-        wall: None,
-        projectile: Some(projectile),
-        damage: 80,
-        rare: 10,
-        use_time: 4,
-        use_animation: 15,
-        use_style: 5,
-        hold_style: 0,
-        auto_reuse: false,
-        head_slot: -1,
-        body_slot: -1,
-        leg_slot: -1,
-        defense: 0,
-        life_regen: 0,
-        class: DamageClass::Melee,
-        crit: 0,
-        value: 30000,
-        knock_back: 4.0,
-        mana: 0,
-        use_ammo: 0,
-        ammo: 0,
-        channel: true,
-        reuse_delay: 0,
-        consumable: false,
-        use_turn: false,
-        buff_type: 0,
-        buff_time: 0,
-        shoot_speed: 28.0,
-        width: 56,
-        height: 22,
-        material: false,
-        potion: false,
-        heal_life: 0,
-        heal_mana: 0,
-        scale: 1.0,
-        stack: 1,
-        bait: 0,
-        tile_boost: 3,
-        pick: 0,
-        axe: 27,
-        hammer: 0,
-        accessory: false,
-        melee: true,
-        ranged: false,
-        magic: false,
-        summon: false,
-        thrown: false,
-        vanity: false,
-        mech: false,
-        quest_item: false,
-        make_npc: 0,
-        fishing_pole: 0,
-        hair_dye: -1,
-        dye: 0,
-        mount_type: -1,
-        paint: 0,
-        paint_coating: 0,
-        glow_mask,
-        use_sound: Some(148),
-        use_sound_pitch: 0.0,
-        expert: false,
-        has_vanity_effects: false,
-        tile_wand: -1,
-        not_ammo: false,
-        extractinator_consumable: false,
-        // The 2773/2774 tool template (`Item.cs:26486-26527`): chainsaws and
-        // drills set noMelee + noUseGraphic; the inherited 2778/2783/3463
-        // clones keep them.
-        no_melee: true,
-        no_use_graphic: true,
-        no_wet: false,
-        shoots_every_use: false,
-        flame: false,
-        sentry: false,
-        dd2_summon: false,
-        cart_track: false,
-        expert_only: false,
-        is_a_shop_item: false,
-        buy: false,
-        alpha: 0,
-        voice_slot: 0,
-        bonus_tag_damage: 0,
-        armor_penetration: 0,
-        mana_increase: 0,
-        string_color: 0,
-        hand_on_slot: -1,
-        hand_off_slot: -1,
-        back_slot: -1,
-        front_slot: -1,
-        shoe_slot: -1,
-        waist_slot: -1,
-        wing_slot: -1,
-        shield_slot: -1,
-        neck_slot: -1,
-        face_slot: -1,
-        balloon_slot: -1,
-        beard_slot: -1,
-    }
-}
-
-/// The `DefaultToAccessory` + `SetShopValues(Orange3, sellPrice(0, 1))` shape
-/// (`Item.cs:40787-40791`, :40808-40811): `accessory = true`, `rare = 3`,
-/// `value = 500`, everything else the `ResetStats` stock. Used for the
-/// 6160/6170 rows the generator leaves at the band's zero row (a09-I07-1).
-const fn accessory_correction(id: u16, name: &'static str, rare: i32, value: i32) -> ItemDef {
-    ItemDef {
-        id,
-        name,
-        max_stack: 9999,
-        tile: None,
-        place_style: 0,
-        wall: None,
-        projectile: None,
-        damage: -1,
-        rare,
-        use_time: 100,
-        use_animation: 100,
-        use_style: 0,
-        hold_style: 0,
-        auto_reuse: false,
-        head_slot: -1,
-        body_slot: -1,
-        leg_slot: -1,
-        defense: 0,
-        life_regen: 0,
-        class: DamageClass::None,
-        crit: 0,
-        value,
-        knock_back: 0.0,
-        mana: 0,
-        use_ammo: 0,
-        ammo: 0,
-        channel: false,
-        reuse_delay: 0,
-        consumable: false,
-        use_turn: false,
-        buff_type: 0,
-        buff_time: 0,
-        shoot_speed: 0.0,
-        width: 24,
-        height: 24,
-        material: false,
-        potion: false,
-        heal_life: 0,
-        heal_mana: 0,
-        scale: 1.0,
-        stack: 1,
-        bait: 0,
-        tile_boost: 0,
-        pick: 0,
-        axe: 0,
-        hammer: 0,
-        accessory: true,
-        melee: false,
-        ranged: false,
-        magic: false,
-        summon: false,
-        thrown: false,
-        vanity: false,
-        mech: false,
-        quest_item: false,
-        make_npc: 0,
-        fishing_pole: 0,
-        hair_dye: -1,
-        dye: 0,
-        mount_type: -1,
-        paint: 0,
-        paint_coating: 0,
-        glow_mask: -1,
-        use_sound: None,
-        use_sound_pitch: 0.0,
-        expert: false,
-        has_vanity_effects: false,
-        tile_wand: -1,
-        not_ammo: false,
-        extractinator_consumable: false,
-        no_melee: false,
-        no_use_graphic: false,
-        no_wet: false,
-        shoots_every_use: false,
-        flame: false,
-        sentry: false,
-        dd2_summon: false,
-        cart_track: false,
-        expert_only: false,
-        is_a_shop_item: false,
-        buy: false,
-        alpha: 0,
-        voice_slot: 0,
-        bonus_tag_damage: 0,
-        armor_penetration: 0,
-        mana_increase: 0,
-        string_color: 0,
-        hand_on_slot: -1,
-        hand_off_slot: -1,
-        back_slot: -1,
-        front_slot: -1,
-        shoe_slot: -1,
-        waist_slot: -1,
-        wing_slot: -1,
-        shield_slot: -1,
-        neck_slot: -1,
-        face_slot: -1,
-        balloon_slot: -1,
-        beard_slot: -1,
-    }
-}
-
 pub const COIN_VALUES: [u64; 4] = [1, 100, 10_000, 1_000_000];
 
-/// The hand-written corrections of the GenItemData placeholder band
-/// (items 3263-3989): the M6-SAVE-1 merge regenerated `itemdata.rs` and
-/// fixed the band's rows (the Amber Staff 3377 / Spirit Flame 3779 / Sky
-/// Fracture 3787 now ride the generated rows). The 6171 row is still the
-/// band's zero row (the generator misses it): the Bejeweled Staff's C#
-/// case (`Item.cs:47550-47555`) transcribed over the `ResetStats` stock -
-/// the item the gem-staff shoot's AllGems gate reads (`Player.cs:49262`,
-/// `PackGemStaffFeatures`'s `HeldItem.type == 6171`), so the branch is
-/// live in the game rather than a test shape. S1-P-i30 adds the four lunar
-/// chainsaws (2773/2778/2783/3463 — the generator left them zero rows, so
-/// they could never chop; [`lunar_chainsaw`] transcribes the C# rows).
-/// a09-I07-1 adds 6160 Sharp Barb and 6170 Timer Crit, whose generator rows
-/// are still the band's zero rows although the C# cases are
-/// `DefaultToAccessory` + `SetShopValues(Orange3, sellPrice(0, 1))`
-/// (`Item.cs:39719-39725`/:39786-39790); the 6171 case itself is at
-/// `Item.cs:39794-39798` (the old `47550` anchor was 1.4.5.8 numbering).
-static ITEM_CORRECTIONS: [ItemDef; 7] = [
-    lunar_chainsaw(2773, "Vortex Chainsaw", 427, 20),
-    lunar_chainsaw(2778, "Nebula Chainsaw", 429, 22),
-    lunar_chainsaw(2783, "Solar Flare Chainsaw", 431, -1),
-    lunar_chainsaw(3463, "Stardust Chainsaw", 610, 175),
-    accessory_correction(6160, "Sharp Barb", 3, 500),
-    accessory_correction(6170, "Timer Crit", 3, 500),
-    ItemDef {
-        id: 6171,
-            name: "Bejeweled Staff",
-            max_stack: 1,
-            tile: None,
-            place_style: 0,
-            wall: None,
-            projectile: Some(126),
-            damage: 27,
-            rare: 5,
-            use_time: 22,
-            use_animation: 22,
-            use_style: 5,
-            hold_style: 0,
-            auto_reuse: true,
-            head_slot: -1,
-            body_slot: -1,
-            leg_slot: -1,
-            defense: 0,
-            life_regen: 0,
-            class: DamageClass::Magic,
-            crit: 0,
-            value: 50000,
-            knock_back: 6.0,
-            mana: 15,
-            use_ammo: 0,
-            ammo: 0,
-            channel: false,
-            reuse_delay: 0,
-            consumable: false,
-            use_turn: false,
-            buff_type: 0,
-            buff_time: 0,
-            shoot_speed: 6.0,
-            width: 40,
-            height: 40,
-            material: false,
-            potion: false,
-            heal_life: 0,
-            heal_mana: 0,
-            scale: 1.0,
-            stack: 1,
-            bait: 0,
-            tile_boost: 0,
-            pick: 0,
-            axe: 0,
-            hammer: 0,
-            accessory: false,
-            melee: false,
-            ranged: false,
-            magic: true,
-            summon: false,
-            thrown: false,
-            vanity: false,
-            mech: false,
-            quest_item: false,
-            make_npc: 0,
-            fishing_pole: 0,
-            hair_dye: -1,
-            dye: 0,
-            mount_type: -1,
-            paint: 0,
-            paint_coating: 0,
-            // The Bejeweled Staff's case (`Item.cs:47550-47555`) sets no
-            // glowMask — the ResetStats −1 stock stands (`:49006`).
-            glow_mask: -1,
-            // `DefaultToStaff` (`Item.cs:48015-48022`): `UseSound = SoundID.Item43`
-            // — SOUND_STYLES index 168 (`SoundID.cs:1426`, ctor order).
-            use_sound: Some(168),
-            use_sound_pitch: 0.0,
-            expert: false,
-            has_vanity_effects: false,
-            tile_wand: -1,
-            not_ammo: false,
-            extractinator_consumable: false,
-            // `DefaultToStaff` → `DefaultToMagicWeapon` (`Item.cs:47551`,
-            // :48438) sets noMelee only; the rest is the ResetStats stock.
-            no_melee: true,
-            no_use_graphic: false,
-            no_wet: false,
-            shoots_every_use: false,
-            flame: false,
-            sentry: false,
-            dd2_summon: false,
-            cart_track: false,
-            expert_only: false,
-            is_a_shop_item: false,
-            buy: false,
-            alpha: 0,
-            voice_slot: 0,
-            bonus_tag_damage: 0,
-            armor_penetration: 0,
-            mana_increase: 0,
-            string_color: 0,
-            hand_on_slot: -1,
-            hand_off_slot: -1,
-            back_slot: -1,
-            front_slot: -1,
-            shoe_slot: -1,
-            waist_slot: -1,
-            wing_slot: -1,
-            shield_slot: -1,
-            neck_slot: -1,
-            face_slot: -1,
-            balloon_slot: -1,
-            beard_slot: -1,
-        },
-];
-
-/// The corrected base row (the generated table with the [`ITEM_CORRECTIONS`]
-/// overrides applied) — no variant layering. `item` builds on this.
+/// The base row of the generated table — no variant layering. `item` builds
+/// on this.
 fn base_item(id: u16) -> Option<&'static ItemDef> {
-    if let Some(d) = ITEM_CORRECTIONS.iter().find(|d| d.id == id) {
-        return Some(d);
-    }
     // [`ITEMS`] is the id-indexed table (`itemdata.rs:264-266`, generated by
     // `GenItemData`; `ITEMS[id].id == id`), so the direct index replaces a
     // 6 196-row predicate scan on the per-frame `craft_filter::shown` path
@@ -429,7 +62,7 @@ static VARIANT_TABLES: [OnceLock<&'static [ItemDef]>; 16] = [const { OnceLock::n
 
 /// The flags of the world currently installed, as a [`variant_mask`] bit set.
 /// Zero (the pre-world default, `SeedFlags::none`) means no variant condition
-/// can be met, so `item` serves the corrected base rows untouched.
+/// can be met, so `item` serves the generated base rows untouched.
 static INSTALLED_VARIANT_MASK: AtomicU8 = AtomicU8::new(0);
 
 const fn variant_mask(flags: crate::variants::SeedFlags) -> u8 {
@@ -449,7 +82,7 @@ const fn flags_from_mask(mask: u8) -> crate::variants::SeedFlags {
 }
 
 /// The variant-layered rows for `flags`: each of the 25 registration ids is
-/// copied from the corrected base row and gets
+/// copied from the base row and gets
 /// `variants::apply(&mut row, id, variants::select(id, &flags))` layered on
 /// top (`ItemVariants.SelectVariant` + the in-case `Variant ==` branches).
 fn build_variant_rows(flags: crate::variants::SeedFlags) -> &'static [ItemDef] {
@@ -484,11 +117,15 @@ pub(crate) fn install_variant_flags(flags: crate::variants::SeedFlags) {
     }
 }
 
-/// The kind's defaults with the [`ITEM_CORRECTIONS`] overrides applied and,
-/// when the installed world's seed flags select one, the item variant layered
-/// on top — the single seam every read of the generated table goes through
-/// (M4-PROJ-6 Phase 2: `prefixed_stats` and every `registry` accessor route
-/// here; variants_87 wires [`crate::variants`] in at this point).
+/// The kind's defaults — `Item.SetDefaults(type)`'s effective row from the
+/// generated table (`ITEMS`, whose deprecated ids already carry the id-0 air
+/// row: `ItemID.Sets.Deprecated`, `ItemID.cs:1098`, and the epilogue's
+/// `TurnToAir()` → `SetDefaults(0)`, `Item.cs:41112-41115`/`:42076-42082`) —
+/// and, when the installed world's seed flags select one, the item variant
+/// layered on top — the single seam every read of the generated table goes
+/// through (M4-PROJ-6 Phase 2: `prefixed_stats` and every `registry`
+/// accessor route here; variants_87 wires [`crate::variants`] in at this
+/// point).
 pub fn item(id: u16) -> Option<&'static ItemDef> {
     let base = base_item(id)?;
     let mask = INSTALLED_VARIANT_MASK.load(Ordering::Acquire);
@@ -764,7 +401,119 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         499 => Some(4142),
         642 => Some(5296),
         733 => Some(5113),
+        // `KillTile_GetItemDrops`'s style-dependent fixed drops
+        // (`WorldGen.cs:66169-66202`): the `by_tile` fallback returned the
+        // first placing item (style 0) for every style — a Super Dart Trap
+        // dropped the Dart Trap 539, any candle the plain Candle 105, any
+        // platform the Wood Platform 94.
+        // `case 19: num = tileCache.frameY / 18; dropItem = GetItemDrop_Platforms(num);`
+        // (`:66169-66172`, table `:43320-43530`, default 94).
+        19 => Some(platform_style_item(i32::from(frame_y) / 18)),
+        // `case 33: num = tileCache.frameY / 22; dropItem = GetItemDrop_Candles(num);`
+        // (`:66173-66176`, table `:40159-40338`, default 105).
+        33 => Some(crate::world_sim::cursor_item_icon::item_drop_candles(
+            i32::from(frame_y) / 22,
+        )),
+        // `case 137: num = tileCache.frameY / 18;` → 539/1146/1147/1148/1149/5135
+        // (`:66177-66202`); any other style leaves `dropItem = 0`.
+        137 => match i32::from(frame_y) / 18 {
+            0 => Some(539),
+            1 => Some(1146),
+            2 => Some(1147),
+            3 => Some(1148),
+            4 => Some(1149),
+            5 => Some(5135),
+            _ => None,
+        },
+        // `case 546: case 557: dropItem = 4422;` (`WorldGen.cs:64994-64996`).
+        557 => Some(4422),
+        // `case 571: dropItem = 4564;` (`:65019-65021`) — the C# also rolls
+        // `dropItemStack = genRand.Next(1, 3)`; this id-only accessor does not
+        // carry the stack count.
+        571 => Some(4564),
+        // `case 624: dropItem = 5114;` / `case 700: dropItem = 5114; noPrefix = true;`
+        // (`:65077-65082`).
+        624 | 700 => Some(5114),
+        // `case 656: dropItem = 5333;` / `case 701: dropItem = 5333;`
+        // (`:65083-65088`).
+        656 | 701 => Some(5333),
+        // `case 194: dropItem = 154;` (`:65231-65232`): the `by_tile` fallback
+        // returned 766 (Bone Block) instead of the C# 154.
+        194 => Some(154),
         _ => by_tile(tile),
+    }
+}
+
+/// `WorldGen.GetItemDrop_Platforms` (`WorldGen.cs:43320-43530`), verbatim:
+/// default 94; 1-29 per-style, 30-35 → `3903 + style - 30`, then the 36..69
+/// per-style tail.
+fn platform_style_item(style: i32) -> u16 {
+    match style {
+        1 => 631,
+        2 => 632,
+        3 => 633,
+        4 => 634,
+        5 => 913,
+        6 => 1384,
+        7 => 1385,
+        8 => 1386,
+        9 => 1387,
+        10 => 1388,
+        11 => 1389,
+        12 => 1418,
+        13 => 1457,
+        14 => 1702,
+        15 => 1796,
+        16 => 1818,
+        17 => 2518,
+        18 => 2549,
+        19 => 2566,
+        20 => 2581,
+        21 => 2627,
+        22 => 2628,
+        23 => 2629,
+        24 => 2630,
+        25 => 2744,
+        26 => 2822,
+        27 => 3144,
+        28 => 3146,
+        29 => 3145,
+        30..=35 => (3903 + style - 30) as u16,
+        36 => 3945,
+        37 => 3957,
+        38 => 4159,
+        39 => 4180,
+        40 => 4201,
+        41 => 4222,
+        42 => 4311,
+        43 => 4416,
+        44 => 4580,
+        45 => 5162,
+        46 => 5183,
+        47 => 5204,
+        48 => 5292,
+        49 => 5544,
+        50 => 5562,
+        51 => 5615,
+        52 => 5703,
+        53 => 5726,
+        54 => 5751,
+        55 => 5770,
+        56 => 5791,
+        57 => 5812,
+        58 => 5833,
+        59 => 5852,
+        60 => 5872,
+        61 => 5912,
+        62 => 5946,
+        63 => 5989,
+        64 => 6012,
+        65 => 6035,
+        66 => 6058,
+        67 => 6081,
+        68 => 6103,
+        69 => 6125,
+        _ => 94,
     }
 }
 
@@ -1022,8 +771,9 @@ mod tests {
 
     /// W4-g35 — the item glowMask census (`Item.cs` SetDefaults writes +
     /// the `ResetStats` −1 stock `:49006`). The generated table carries the
-    /// 59 non-stock rows; the registry corrections carry the four lunar
-    /// chainsaws the generator leaves as Deprecated zero rows.
+    /// 59 non-stock rows; the deprecated lunar chainsaws are the id-0 air
+    /// row (deprecated → `TurnToAir`, `Item.cs:41112-41115`), so their
+    /// glowMask is the stock −1.
     #[test]
     fn w4_g35_the_item_glow_mask_census() {
         let g = |id: u16| item(id).expect("the item exists").glow_mask;
@@ -1049,11 +799,14 @@ mod tests {
         assert_eq!(g(2786), -1); // Solar Flare Pickaxe
         assert_eq!(g(3464), 176); // Stardust Drill
         assert_eq!(g(3466), 178); // Stardust Pickaxe
-        // The four registry-correction chainsaws.
-        assert_eq!(g(2773), 20); // Vortex Chainsaw
-        assert_eq!(g(2778), 22); // Nebula Chainsaw
-        assert_eq!(g(2783), -1); // Solar Flare Chainsaw
-        assert_eq!(g(3463), 175); // Stardust Chainsaw
+        // The four lunar chainsaws (2773/2778/2783/3463) are in
+        // `ItemID.Sets.Deprecated` (`ItemID.cs:1098`), so the SetDefaults
+        // epilogue calls `TurnToAir()` → `SetDefaults(0)` (`Item.cs:41112-41115`):
+        // the effective row is the id-0 air row (glowMask −1).
+        assert_eq!(g(2773), -1); // Vortex Chainsaw → air
+        assert_eq!(g(2778), -1); // Nebula Chainsaw → air
+        assert_eq!(g(2783), -1); // Solar Flare Chainsaw → air
+        assert_eq!(g(3463), -1); // Stardust Chainsaw → air
         // The hamaxes (`:31254-31260`), the pal accessories (`:41845-41863`).
         assert_eq!(g(3523), 196);
         assert_eq!(g(3524), 197);
@@ -1061,7 +814,7 @@ mod tests {
         assert_eq!(g(3522), -1); // the plain hamaxe keeps the stock
         assert_eq!(g(5140), 318);
         assert_eq!(g(5146), 324);
-        // The Bejeweled Staff correction keeps the stock.
+        // The deprecated Bejeweled Staff 6171 is the air row too.
         assert_eq!(g(6171), -1);
     }
 
@@ -1089,6 +842,50 @@ mod tests {
         for (row, item) in [(0i16, 3630u16), (1, 3632), (2, 3631), (3, 3626)] {
             assert_eq!(tile_drop(428, row * 18), Some(item), "428 row {row}");
         }
+    }
+
+    /// c2061 — `KillTile_GetItemDrops`'s style-dependent drops
+    /// (`WorldGen.cs:66169-66202`: 19 platforms, 33 candles, 137 traps →
+    /// `GetItemDrop_Platforms` `:43320-43530`, `GetItemDrop_Candles`
+    /// `:40159-40338`) and the pinned fixed drops (`:64994-64996`,
+    /// `:65019-65021`, `:65077-65088`, `:65231-65232`).
+    #[test]
+    fn c2061_tile_drop_style_tables_and_pinned_fixed_drops() {
+        // Platforms 19: frameY / 18 → GetItemDrop_Platforms (default 94).
+        assert_eq!(tile_drop(19, 0), Some(94), "style 0 = Wood Platform");
+        assert_eq!(tile_drop(19, 18), Some(631), "style 1");
+        assert_eq!(tile_drop(19, 18 * 30), Some(3903), "style 30");
+        assert_eq!(tile_drop(19, 18 * 35), Some(3908), "style 35");
+        assert_eq!(tile_drop(19, 18 * 69), Some(6125), "style 69");
+        assert_eq!(tile_drop(19, 18 * 99), Some(94), "out-of-range default");
+        // Candles 33: frameY / 22 → GetItemDrop_Candles (default 105).
+        assert_eq!(tile_drop(33, 0), Some(105), "style 0 = Candle");
+        assert_eq!(tile_drop(33, 22), Some(1405), "style 1");
+        assert_eq!(tile_drop(33, 22 * 13), Some(2054), "style 13");
+        assert_eq!(tile_drop(33, 22 * 42), Some(5553), "style 42");
+        assert_eq!(tile_drop(33, 22 * 63), Some(6115), "style 63");
+        assert_eq!(tile_drop(33, 22 * 70), Some(105), "out-of-range default");
+        // Traps 137: frameY / 18 → 539/1146/1147/1148/1149/5135.
+        for (row, item) in [
+            (0i16, 539u16),
+            (1, 1146),
+            (2, 1147),
+            (3, 1148),
+            (4, 1149),
+            (5, 5135),
+        ] {
+            assert_eq!(tile_drop(137, row * 18), Some(item), "137 row {row}");
+        }
+        assert_eq!(tile_drop(137, 6 * 18), None, "137 row 6 drops nothing");
+        // The pinned fixed drops (`by_tile` returned None or the wrong item).
+        assert_eq!(tile_drop(557, 0), Some(4422));
+        assert_eq!(tile_drop(571, 0), Some(4564));
+        assert_eq!(tile_drop(624, 0), Some(5114));
+        assert_eq!(tile_drop(700, 0), Some(5114));
+        assert_eq!(tile_drop(656, 0), Some(5333));
+        assert_eq!(tile_drop(701, 0), Some(5333));
+        assert_eq!(tile_drop(194, 0), Some(154));
+        assert_eq!(by_tile(194), Some(766), "the fallback is the wrong Bone Block");
     }
 
     #[test]
@@ -1467,30 +1264,49 @@ mod tests {
 
     #[test]
     fn test_DW_2_3_the_placeholder_band_neighbours_stay_untouched() {
-        // The correction is one seam over the corrected ids: every other row
-        // of the 3263-3989 placeholder band still reads the generated row
-        // verbatim. The M6-SAVE-1 merge regenerated `itemdata.rs`, so the
-        // placeholder band reads its generated rows: the three staves answer
-        // their `Item.cs` values from the generated table (their own tests
-        // pin the values); 6171 and the four lunar chainsaws (S1-P-i30) ride
-        // the corrections.
+        // Every row reads its generated `ITEMS` entry verbatim: the M6-SAVE-1
+        // merge regenerated `itemdata.rs`, so the placeholder band reads its
+        // generated rows: the three staves answer their `Item.cs` values from
+        // the generated table (their own tests pin the values), and the seven
+        // deprecated ids (2773/2778/2783/3463/6160/6170/6171) are the
+        // generated id-0 air rows — `ItemID.Sets.Deprecated` (`ItemID.cs:1098`)
+        // → `TurnToAir()` → `SetDefaults(0)` (`Item.cs:41112-41115`,
+        // `:42076-42082`) — with no hand-written override.
         for id in [3376u16, 3378, 3778, 3780, 3786, 3788] {
             let got = item(id).unwrap();
             assert!(std::ptr::eq(got, &ITEMS[id as usize]), "id {id} must not be shadowed");
         }
-        // The full-table sweep: exactly the ITEM_CORRECTIONS ids ride the
-        // corrections, and a corrected row is not the generated one.
+        // The full-table sweep: every id serves its generated row (mask 0).
         for id in 0..ITEMS.len() as u16 {
             let got = item(id).unwrap();
-            match ITEM_CORRECTIONS.iter().find(|d| d.id == id) {
-                Some(want) => assert!(std::ptr::eq(got, want), "id {id} must ride the correction"),
-                None => assert!(
-                    std::ptr::eq(got, &ITEMS[id as usize]),
-                    "id {id} must keep its generated row"
-                ),
-            }
+            assert!(
+                std::ptr::eq(got, &ITEMS[id as usize]),
+                "id {id} must keep its generated row"
+            );
         }
-        assert!(!std::ptr::eq(item(6171).unwrap(), &ITEMS[6171]));
+    }
+
+    /// c2059 — `ItemID.Sets.Deprecated` (`ItemID.cs:1098`: 2773, 2778, 2783,
+    /// 3463, 6160, 6170, 6171) → the `SetDefaults` epilogue's `TurnToAir()`
+    /// (`Item.cs:41112-41115`) → `SetDefaults(0)` (`:42076-42082`): the
+    /// effective rows are the id-0 air row, so none of the seven has a live
+    /// weapon/accessory row (no chainsaw axe, no Sharp Barb/Timer Crit values,
+    /// no Bejeweled Staff staff).
+    #[test]
+    fn c2059_deprecated_items_are_the_id_zero_air_row() {
+        let air = ITEMS[0];
+        assert_eq!(air.name, "None");
+        assert_eq!(air.stack, 0);
+        for id in [2773u16, 2778, 2783, 3463, 6160, 6170, 6171] {
+            let got = item(id).unwrap();
+            assert!(
+                std::ptr::eq(got, &ITEMS[id as usize]),
+                "id {id} must serve its generated air row"
+            );
+            let mut row = *got;
+            row.id = 0;
+            assert_eq!(row, air, "id {id} must equal the SetDefaults(0) air row");
+        }
     }
     /// b-drops-p1 (B3-10): the style-keyed object drops. `object_drop` routes
     /// each furniture/chest/door kind through its C# `GetItemDrop_*` table

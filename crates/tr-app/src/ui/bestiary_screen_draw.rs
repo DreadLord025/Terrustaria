@@ -18,6 +18,30 @@ use crate::ui::{color, elements::GroupOptionButtonState, in_rect, panel, push_wh
 use super::bestiary as layout;
 use super::bestiary_screen::{self as screen, BestiaryUi, OptionsGrid};
 
+std::thread_local! {
+    /// `UITextBox._frameCount` (`UITextBox.cs:13,99-100`): advanced only while
+    /// `ShowInputTicker` is on (`UISearchBar.ToggleTakingText` mirrors
+    /// `IsWritingText` into it, `UISearchBar.cs:172`); `% 40 <= 20` draws the
+    /// caret.
+    static SEARCH_CARET_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// `UITextBox._frameCount % 40 <= 20` (`UITextBox.cs:99-100`).
+fn caret_visible(frame: u32) -> bool {
+    frame % 40 <= 20
+}
+
+/// `UITextBox.DrawSelf`'s caret seat (`UITextBox.cs:107-108`): the box's text
+/// origin plus the measured drawn prefix (`Font.MeasureString(text) *
+/// TextScale`) plus `6f - (IsLarge ? 8f : 4f) * TextScale` with
+/// `IsLarge = false`, `TextScale = 0.8`.
+fn search_caret_pos(box_rect: [f32; 4], text_w: f32) -> [f32; 2] {
+    [
+        box_rect[0] + 12.0 + text_w + 6.0 - 4.0 * 0.8,
+        box_rect[1] + 4.0,
+    ]
+}
+
 /// One `UIImageButton` (`UIImageButton.cs:48-56`): the base texture at
 /// `Color * (hovered ? active : inactive)`, the hover frame OVER it while
 /// hovered. The bestiary's buttons all `SetVisibility(1, 1)`
@@ -130,6 +154,25 @@ fn draw_search_bar(
         0.8,
     );
     text::hud_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &shown);
+    // `UISearchBar.ToggleTakingText` mirrors `IsWritingText` into the inner
+    // box's `ShowInputTicker` (`UISearchBar.cs:172`); `UITextBox.DrawSelf`
+    // (`UITextBox.cs:88-114`) advances `_frameCount` each draw while the
+    // ticker is on and, at `_frameCount % 40 <= 20` (`:99-100`), draws "|" in
+    // `TextColor` after the measured text (`Text.Substring(0, _cursor)` with
+    // `_cursor = Text.Length`, plus `6f - 4f * TextScale`, `:107-108`; on an
+    // empty query `Text` IS the grey placeholder, `UISearchBar.cs:72-75`).
+    if ui.search.bar.is_writing_text {
+        let frame = SEARCH_CARET_FRAMES.with(|c| {
+            let f = (c.get() + 1) % 40;
+            c.set(f);
+            f
+        });
+        if caret_visible(frame) {
+            let w = text::hud_text_width(r, lookups, &shown, 0.8);
+            let pos = search_caret_pos(box_rect, w);
+            text::hud_text(r, lookups, pos[0], pos[1], 0.8, tc, "|");
+        }
+    }
     // The cancel button: never SetVisibility — 0.4 at rest, White hovered.
     let cancel_tint = if in_rect(mouse, cancel) {
         [1.0; 4]
@@ -170,7 +213,15 @@ fn option_panel_chrome(
 ) {
     let space = layout::bestiary_space(&layout::panel_rect(scr));
     let half = color::tint(color::mul([35, 40, 83, 255], 0.5));
-    r.push_ui_sprite([space[0], space[1]], [space[2], space[3]], r.white_uv(), half);
+    // Both option grids are `UIPanel`s with `BackgroundColor = BorderColor =
+    // new Color(35, 40, 83) * 0.5f` (`UIBestiarySortingOptionsGrid.cs:30-31`,
+    // `UIBestiaryFilteringOptionsGrid.cs:36-37`); `UIPanel.DrawSelf`
+    // (`UIPanel.cs:68-77`) draws the default `PanelBackground` then
+    // `PanelBorder` 9-slices (corner 12, bar 4) over the full space (the grid
+    // ctor's `SetPadding(0)` leaves the rect untouched). The old flat white
+    // quad skipped both textures and the 9-slice corners.
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, space, half);
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, space, half);
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, container, color::tint(color::mul([73, 94, 171, 255], 0.9)));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, container, color::tint(color::mul([89, 116, 213, 255], 0.9)));
 }
@@ -368,6 +419,29 @@ pub(super) fn draw_tag_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_caret_blinks_every_forty_frames_and_sits_after_the_text() {
+        // `UITextBox.DrawSelf` (`UITextBox.cs:99-100`): `_frameCount++; if
+        // ((_frameCount %= 40) <= 20) DrawText("|", ...)` — frames 1..=20
+        // draw, 21..=40 hide (0 is the wrapped tick after 40).
+        assert!(caret_visible(1));
+        assert!(caret_visible(20));
+        assert!(!caret_visible(21));
+        assert!(!caret_visible(40));
+        assert!(caret_visible(0));
+        // `UITextBox.cs:107-108`: after the measured prefix `* TextScale` plus
+        // `6f - 4f * 0.8` (IsLarge false, TextScale 0.8), at the box's text
+        // origin `(box.x + 12, box.y + 4)`.
+        let box_rect = [873.0, 188.0, 205.0, 24.0];
+        let pos = search_caret_pos(box_rect, 40.0);
+        assert!((pos[0] - (873.0 + 12.0 + 40.0 + 6.0 - 3.2)).abs() < 1e-3);
+        assert_eq!(pos[1], 192.0);
+        // The empty-query placeholder ("Name:"): the caret still rides the
+        // placeholder's measured width (`_text.Text` IS the placeholder then).
+        let pos = search_caret_pos(box_rect, 0.0);
+        assert!((pos[0] - (873.0 + 12.0 + 6.0 - 3.2)).abs() < 1e-3);
+    }
 
     #[test]
     fn the_tag_icon_centres_with_the_minus_one_shift() {
