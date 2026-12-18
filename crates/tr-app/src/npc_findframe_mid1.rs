@@ -1,10 +1,12 @@
-//! W4-d46 FindFrame mid-band slice 1 — the FIRST 12 missing
+//! W4-d46 FindFrame mid-band slice 1 — the FIRST 12 candidate
 //! `NPC.FindFrame` cases in the vanilla-id band 150-350
 //! (`NPC.cs:67548-78323`) that neither `npc.rs::find_frame` nor the
 //! wave-A (`npc_findframe_a.rs`) / wave-B (`npc_findframe_b.rs`) modules
 //! carry yet. The census (ids 150-350, ascending, skipping every id that
 //! already has a ported arm — the same census d47's header cites) yields
-//! these twelve, landed in two batches of six:
+//! these eleven kinds (the census's 157 Arapaima is owned by
+//! `npc_ai_style16::style16_find_frame`, so the dead duplicate arm was
+//! removed — S12 c1183), landed in two batches (six, then five):
 //!
 //! | vanilla | kind            | C# case            | rows | batch |
 //! |---------|-----------------|--------------------|------|-------|
@@ -12,7 +14,6 @@
 //! | 151     | Lavabat         | `:75734-75770`     | 4    | 1     |
 //! | 152     | GiantFlyingFox  | `:75734-75770`     | 4    | 1     |
 //! | 156     | RedDevil        | `:74851-74863`     | 5    | 1     |
-//! | 157     | Arapaima        | `:75082-75128`     | 6    | 1     |
 //! | 158     | VampireBat      | `:75734-75770`     | 4    | 1     |
 //! | 159     | Vampire         | humanoid `:69448`  | 15   | 2     |
 //! | 160     | Truffle         | humanoid `:69449`  | 23   | 2     |
@@ -21,7 +22,8 @@
 //! | 164     | WallCreeper     | `:74031-74059`     | 5    | 2     |
 //! | 165     | WallCreeperWall | `:74060-74093`     | 4    | 2     |
 //!
-//! Wave split (W4): d46 (this module) takes the first 12; d47
+//! Wave split (W4): d46 (this module) takes the first eleven (the
+//! twelve-id census minus the style16-owned 157 Arapaima); d47
 //! (`npc_findframe_mid2.rs`) takes the next 12 (166 SwampThing onward);
 //! d48/d49 take the high band (d48's file is `npc_findframe_c.rs` — this
 //! module follows d47's `mid1`/`mid2` naming to stay collision-free).
@@ -35,11 +37,15 @@
 //!
 //! Shape: the machines are pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair, dispatched by `NpcKind` in
-//! `npc.rs::find_frame_inner` (`npc.rs:22364-22375`) via
-//! `Npc::find_frame_wave_mid1`; [`find_frame_kind_for_cs_id`] is a
-//! test-only helper with no production caller. All twelve kinds are in
-//! `NpcKind` and dispatched today, so the machines are LIVE — the
-//! old "stream-inert until the roster wave adds the kinds" note was false.
+//! `npc.rs::find_frame_inner` (`npc.rs:23308-23320`) via
+//! `Npc::find_frame_wave_mid1` (`npc.rs:23713`);
+//! [`find_frame_kind_for_cs_id`] is a test-only helper with no production
+//! caller. All eleven kinds are in `NpcKind` and dispatched today, so the
+//! machines are LIVE — the old "stream-inert until the roster wave adds the
+//! kinds" note was false. The 157 Arapaima is dispatched earlier by the
+//! style-16 group (`npc.rs:20122-20143` →
+//! `npc_ai_style16::style16_find_frame`, the same `NPC.cs:75082-75128`
+//! case) and is NOT duplicated here.
 //!
 //! RNG: the machines themselves are RNG-free by construction (the
 //! `npc_findframe_b.rs` precedent). Vanilla's IceBat/Lavabat arms are not:
@@ -77,14 +83,15 @@
 //! not carried.
 
 // The `find_frame` wiring is `NpcKind` dispatch in `find_frame_inner` (all
-// twelve kinds are dispatched); the allow stays for the helper surface the
+// eleven kinds are dispatched); the allow stays for the helper surface the
 // bridge does not call directly (the `npc_findframe_b.rs` precedent).
 #![allow(dead_code)]
 
 /// The wave mid-1 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows — the ids
 /// [`find_frame_kind_for_cs_id`] keys on; every one has an `NpcKind` row
-/// and dispatches).
+/// and dispatches). 157 Arapaima is style16-owned (`NPC.cs:75082-75128`)
+/// and is not repeated here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameMid1Kind {
     /// `NPCID.IceBat` = 150 (`NPCID.cs:11371`) — the bat flap group.
@@ -95,8 +102,6 @@ pub enum FindFrameMid1Kind {
     GiantFlyingFox,
     /// `NPCID.RedDevil` = 156 (`NPCID.cs:11383`) — `case 156`.
     RedDevil,
-    /// `NPCID.Arapaima` = 157 (`NPCID.cs:11385`) — `case 157`.
-    Arapaima,
     /// `NPCID.VampireBat` = 158 (`NPCID.cs:11387`) — the bat flap group.
     VampireBat,
     /// `NPCID.Vampire` = 159 (`NPCID.cs:11389`) — the humanoid-group arm.
@@ -122,7 +127,6 @@ impl FindFrameMid1Kind {
             Self::Lavabat => 151,
             Self::GiantFlyingFox => 152,
             Self::RedDevil => 156,
-            Self::Arapaima => 157,
             Self::VampireBat => 158,
             Self::Vampire => 159,
             Self::Truffle => 160,
@@ -139,12 +143,11 @@ impl FindFrameMid1Kind {
     pub fn frame_count(self) -> u32 {
         match self {
             // Main.cs:2064 (entries 150-159): 150/151/152 = 4, 156 = 5,
-            // 157 = 6, 158 = 4.
+            // 158 = 4.
             Self::IceBat => 4,
             Self::Lavabat => 4,
             Self::GiantFlyingFox => 4,
             Self::RedDevil => 5,
-            Self::Arapaima => 6,
             Self::VampireBat => 4,
             // Main.cs:2064-2065 (entries 159-165): 159 = 15, 160 = 23,
             // 162 = 15, 163 = 8, 164 = 5, 165 = 4.
@@ -167,7 +170,6 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid1Kind> {
         151 => FindFrameMid1Kind::Lavabat,
         152 => FindFrameMid1Kind::GiantFlyingFox,
         156 => FindFrameMid1Kind::RedDevil,
-        157 => FindFrameMid1Kind::Arapaima,
         158 => FindFrameMid1Kind::VampireBat,
         159 => FindFrameMid1Kind::Vampire,
         160 => FindFrameMid1Kind::Truffle,
@@ -195,9 +197,12 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet` and
-/// the `ai` slots. `wet` is the Arapaima's dry double-increment gate
-/// (`NPC.cs:75086`); `ai` feeds the humanoid arm's town pose zones
-/// ([`humanoid_town_pose`]) and the bat group leaves it unread.
+/// the `ai` slots. `wet` is carried for the bridge's uniform shape
+/// (`npc.rs::find_frame_wave_mid1`) but no mid-1 arm reads it — the
+/// Arapaima's dry double-increment gate (`NPC.cs:75086`) lives in
+/// `npc_ai_style16::style16_find_frame`; `ai` feeds the humanoid arm's
+/// town pose zones ([`humanoid_town_pose`]) and the bat group leaves it
+/// unread.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -260,39 +265,11 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
             }
             s.row = (s.counter as i32 / 4) as u32;
         }
-        // `case 157` (`NPC.cs:75082-75128`): the Arapaima faces by
-        // `direction`; the counter ticks once wet, TWICE dry (`:74138`);
-        // the `num50 = 5` bands pick rows 0/1/2/1/3/4/5/4 and the `else`
-        // resets the counter WITHOUT writing the row (a vanilla quirk —
-        // the row holds 4 for that tick). The `(double)` casts
-        // (`:74143`…) compare identically in f32 for these literals.
-        FindFrameMid1Kind::Arapaima => {
-            s.sprite_dir = i.direction;
-            s.counter += 1.0;
-            if !i.wet {
-                s.counter += 1.0;
-            }
-            let num50 = 5.0f32;
-            if s.counter < num50 {
-                s.row = 0;
-            } else if s.counter < num50 * 2.0 {
-                s.row = 1;
-            } else if s.counter < num50 * 3.0 {
-                s.row = 2;
-            } else if s.counter < num50 * 4.0 {
-                s.row = 1;
-            } else if s.counter < num50 * 5.0 {
-                s.row = 3;
-            } else if s.counter < num50 * 6.0 {
-                s.row = 4;
-            } else if s.counter < num50 * 7.0 {
-                s.row = 5;
-            } else if s.counter < num50 * 8.0 {
-                s.row = 4;
-            } else {
-                s.counter = 0.0;
-            }
-        }
+        // `case 157` (`NPC.cs:75082-75128`) — the Arapaima is NOT here:
+        // `NpcKind::Arapaima` is intercepted earlier by the style-16 group
+        // (`npc.rs:20122-20143` → `npc_ai_style16::style16_find_frame`,
+        // which carries the same 8-band 5-tick cycle). This arm was dead
+        // code (S12 c1183).
         // The humanoid-group case list (`NPC.cs:69448-69450` carries
         // 159/160/162) → the shared fighter/town walk
         // (`NPC.cs:69513-70570`). None is `IsTownSlime`, so `num108` = 6
@@ -597,7 +574,7 @@ mod tests {
         out
     }
 
-    /// The 12 `Main.npcFrameCount` rows, counted entry-by-entry out of
+    /// The eleven `Main.npcFrameCount` rows, counted entry-by-entry out of
     /// the `Main.cs:2047-2073` initializer and cross-checked against the
     /// port's `NPC_FRAME_COUNT` table.
     #[test]
@@ -607,7 +584,6 @@ mod tests {
             (FindFrameMid1Kind::Lavabat, 151, 4),
             (FindFrameMid1Kind::GiantFlyingFox, 152, 4),
             (FindFrameMid1Kind::RedDevil, 156, 5),
-            (FindFrameMid1Kind::Arapaima, 157, 6),
             (FindFrameMid1Kind::VampireBat, 158, 4),
             (FindFrameMid1Kind::Vampire, 159, 15),
             (FindFrameMid1Kind::Truffle, 160, 23),
@@ -628,18 +604,19 @@ mod tests {
         }
     }
 
-    /// The `cs_id` helper maps exactly the twelve ids and nothing else —
-    /// the inertness seam (no current kind's `cs_id` is in the set).
+    /// The `cs_id` helper maps exactly the eleven mid-1 ids and nothing
+    /// else — the 157 Arapaima stays `None` (style16-owned, S12 c1183).
     #[test]
-    fn the_cs_id_hook_maps_only_the_twelve_mid1_ids() {
+    fn the_cs_id_hook_maps_only_the_eleven_mid1_ids() {
         for id in 0u16..=697 {
             let mapped = find_frame_kind_for_cs_id(id);
             let in_set = matches!(
                 id,
-                150 | 151 | 152 | 156 | 157 | 158 | 159 | 160 | 162 | 163 | 164 | 165
+                150 | 151 | 152 | 156 | 158 | 159 | 160 | 162 | 163 | 164 | 165
             );
             assert_eq!(mapped.is_some(), in_set, "cs_id {id}");
         }
+        assert_eq!(find_frame_kind_for_cs_id(157), None, "157 is style16-owned");
     }
 
     /// The bat flap group (`NPC.cs:75734-75770`): the velocity-sign flip
@@ -688,49 +665,6 @@ mod tests {
             rows_over(FindFrameMid1Kind::RedDevil, i, 20),
             [0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 0]
         );
-    }
-
-    /// The Arapaima (`NPC.cs:75082-75128`): the dry double-increment,
-    /// the `num50 = 5` bands (rows 0/1/2/1/3/4/5/4), and the `else`
-    /// counter-reset that leaves the row at 4 for one tick.
-    #[test]
-    fn the_arapaima_doubles_its_clock_dry_and_holds_the_reset_row() {
-        // Dry: +2 a tick. The 5-wide bands hold 2 or 3 even counters:
-        // 2,4 → 0; 6,8 → 1; 10,12,14 → 2; 16,18 → 1; 20,22,24 → 3;
-        // 26,28 → 4; 30,32,34 → 5; 36,38 → 4; 40 hits the else-reset
-        // (row holds 4) and the cycle restarts at 2.
-        let dry = input(0.0, 0.0);
-        assert_eq!(
-            rows_over(FindFrameMid1Kind::Arapaima, dry, 22),
-            [0, 0, 1, 1, 2, 2, 2, 1, 1, 3, 3, 3, 4, 4, 5, 5, 5, 4, 4, 4, 0, 0]
-        );
-        // The reset tick (counter hits 40): the row holds 4, counter 0.
-        let mut s = FrameState::default();
-        for _ in 0..16 {
-            find_frame_mid1(FindFrameMid1Kind::Arapaima, &mut s, &dry);
-        }
-        // After 16 dry ticks counter = 32 → row 5 (the [30,35) band);
-        // tick 17 → 34 row 5; tick 18 → 36 row 4; tick 19 → 38 row 4;
-        // tick 20 → 40 reset.
-        assert_eq!((s.row, s.counter), (5, 32.0));
-        for _ in 0..4 {
-            find_frame_mid1(FindFrameMid1Kind::Arapaima, &mut s, &dry);
-        }
-        assert_eq!((s.row, s.counter), (4, 0.0), "the else holds row 4");
-        // Wet: +1 a tick — the bands stretch to twice the length.
-        let mut wet = input(0.0, 0.0);
-        wet.wet = true;
-        let mut s = FrameState::default();
-        for _ in 0..5 {
-            find_frame_mid1(FindFrameMid1Kind::Arapaima, &mut s, &wet);
-        }
-        assert_eq!((s.row, s.counter), (1, 5.0), "wet ticks once");
-        // The direction flip.
-        let mut i = input(0.0, 0.0);
-        i.direction = -1;
-        let mut s = FrameState::default();
-        find_frame_mid1(FindFrameMid1Kind::Arapaima, &mut s, &i);
-        assert_eq!(s.sprite_dir, -1);
     }
 
     /// The humanoid group's idle/air split: the Vampire's air row is
