@@ -1,10 +1,13 @@
 //! The debug commands list (`UIDebugCommandsList`,
 //! `GameContent/UI/States/UIDebugCommandsList.cs:15-165`) and its row element
 //! (`UIDebugCommandItem`, `Elements/UIDebugCommandItem.cs:12-120`) — W4-d85
-//! row 7 (+ the row-9 element half). An `IngameFancyUI` overlay like the
-//! achievements menu: the 0.8-wide container at Top 220, the `(33,43,79)*0.95`
-//! panel, the 200 px wrapped search bar, the scrolling 30 px command rows,
-//! the "Debug Commands" title and the fat Back panel.
+//! row 7 (+ the row-9 element half). An `IngameFancyUI` overlay: the state
+//! draws straight over the frame with NO full-screen backdrop dim
+//! (`UIDebugCommandsList` has no `Draw`/`DrawSelf` override; `IngameFancyUI.Draw`,
+//! `IngameFancyUI.cs:190-230`, draws only the active state). The 0.8-wide
+//! container at Top 220, the `(33,43,79)*0.95` panel, the 200 px wrapped
+//! search bar, the scrolling 30 px command rows, the "Debug Commands" title
+//! and the fat Back panel.
 //!
 //! The registry is the 62 `[DebugCommand]` attributes of
 //! `Testing/ChatCommands/ToolkitDebugCommands.cs` (the
@@ -447,10 +450,10 @@ const ROW_HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
 const DARK_GRAY: [f32; 4] = [169.0 / 255.0, 169.0 / 255.0, 169.0 / 255.0, 1.0];
 /// `Color.Gold` — the description text (`:63`).
 const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
-/// The port's overlay dim (the achievements/bestiary treatment).
-const BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 0.5];
-
-/// `UIDebugCommandsList.Draw` with the port's overlay treatment.
+/// `UIDebugCommandsList.Draw` — the state has no `Draw`/`DrawSelf` override
+/// (`UIDebugCommandsList.cs:15-165`) and `IngameFancyUI.Draw`
+/// (`IngameFancyUI.cs:190-230`) adds no full-screen dim: the page paints
+/// straight over the rendered frame.
 pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -462,7 +465,6 @@ pub fn draw_screen(
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
-    r.push_ui_sprite([0.0, 0.0], [screen.x, screen.y], r.white_uv(), BACKDROP);
 
     // The `UIPanel` body + black border (`UIPanel.DrawSelf`, `:68-77`).
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, panel, color::tint(PANEL_BG));
@@ -500,32 +502,39 @@ pub fn draw_screen(
     }
     r.pop_clip();
 
-    // The scrollbar (`SetView(100, 1000)` re-set by `SetScrollbar` to the
-    // list's inner height / content height, `UIList.cs:130-137`).
+    // The scrollbar (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`).
+    // `UIDebugCommandsList.cs:77-82` appends `new UIScrollbar()` — the default
+    // **Blue** theme (`Images/UI/Scrollbar` = `ui_scrollbar_blue`,
+    // `UIScrollbar.cs:56-66`) — unconditionally, and `AutoHide` stays at its
+    // `false` default (`:29`), so the bar draws even when the filtered list
+    // fits. `UIList.UpdateScrollbar` calls `SetView(listInnerHeight,
+    // _innerListHeight)` (`UIList.cs:136-137`) and `SetView` clamps `_viewSize`
+    // to `_maxViewSize` (`UIScrollbar.cs:72-78`), so a fitting list paints a
+    // full-height handle instead of hiding the bar (the clamp lives in
+    // `panel::scrollbar_rects_at`).
     let content = content_height(rows.len());
-    if content > list[3] {
-        // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
-        // ? 1f : 0.85f)` (`UIScrollbar.cs:117-123`); this list has no drag
-        // latch yet, so only the hover half feeds the alpha.
-        let (hovering, _) = panel::scrollbar_hover_tick(
-            scrollbar_rect(&panel),
-            list[3],
-            content,
-            scroll,
-            mouse,
-            false,
-        );
-        panel::draw_scrollbar_handle_alpha(
-            r,
-            lookups,
-            scrollbar_rect(&panel),
-            list[3],
-            content,
-            scroll,
-            false,
-            panel::scrollbar_handle_tint(false, hovering)[0],
-        );
-    }
+    // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
+    // ? 1f : 0.85f)` (`UIScrollbar.cs:122-123`); this list has no drag latch
+    // yet, so only the hover half feeds the alpha.
+    let (hovering, _) = panel::scrollbar_hover_tick(
+        scrollbar_rect(&panel),
+        list[3],
+        content,
+        scroll,
+        mouse,
+        false,
+    );
+    panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        scrollbar_rect(&panel),
+        list[3],
+        content,
+        scroll,
+        false,
+        lookups.ui_scrollbar_blue,
+        panel::scrollbar_handle_tint(false, hovering)[0],
+    );
 }
 
 /// The `UIWrappedSearchBar` (`AddSearchBar`, `UIWrappedSearchBar.cs:95-151`):
@@ -846,5 +855,56 @@ mod tests {
         ];
         assert_eq!(box_rect, [437.0, 252.0, 175.0, 24.0]);
         assert_eq!(search_text_pos(box_rect), (449.0, 256.0));
+    }
+
+    /// c2471 / c2472 — `UIDebugCommandsList` draws no full-screen backdrop
+    /// (`UIDebugCommandsList.cs:15-165` has no `Draw`/`DrawSelf` override;
+    /// `IngameFancyUI.Draw`, `IngameFancyUI.cs:190-230`, adds no dim) and its
+    /// scrollbar is the unconditional Blue `new UIScrollbar()`
+    /// (`UIDebugCommandsList.cs:77-82`; `UIScrollbar.cs:29` AutoHide false,
+    /// `:56-66` Blue sheet, `:105` draw gate, `:72-78` SetView clamp).
+    #[test]
+    fn c2471_c2472_the_draw_has_no_backdrop_and_always_draws_the_blue_scrollbar() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("debug_commands.rs");
+        let screen = slice(src, "pub fn draw_screen(", "fn draw_search_bar(");
+        assert!(!screen.contains("BACKDROP"), "no full-screen dim in the C#");
+        assert!(
+            !screen.contains("white_uv()"),
+            "the removed backdrop was the only white_uv() use"
+        );
+        assert!(
+            screen.contains("lookups.ui_scrollbar_blue"),
+            "new UIScrollbar() is the Blue theme (UIScrollbar.cs:56-66)"
+        );
+        assert!(
+            !screen.contains("draw_scrollbar_handle_alpha"),
+            "the Cyan-hardcoded helper must not draw this bar"
+        );
+        assert!(
+            !screen.contains("if content > list[3]"),
+            "AutoHide is false: the bar draws even when the filtered list fits"
+        );
+        // The handle geometry the unconditional draw feeds: SetView(list[3],
+        // content) clamps a fitting list's view to max -> full-height handle
+        // (`UIScrollbar.cs:72-78, 93`); 0/0 snaps to 1/1 (`:88-92`).
+        let p = panel_rect(&container_rect(Vec2::new(1600.0, 900.0)));
+        let sb = scrollbar_rect(&p);
+        assert_eq!(sb, [1168.0, 232.0, 20.0, 546.0]);
+        // One row (30) fits the 486 viewport: inner = (237, 536),
+        // hy = 237 - 3 = 234, hh = 536 * 1 + 7 = 543.
+        let (_, fit) = panel::scrollbar_rects_at(sb, 486.0, content_height(1), 0.0);
+        assert_eq!(fit, [1168.0, 234.0, 20.0, 543.0]);
+        // No matches (content 0): 0/0 -> the 1/1 fallback, same handle.
+        let (_, empty) = panel::scrollbar_rects_at(sb, 486.0, content_height(0), 0.0);
+        assert_eq!(empty, [1168.0, 234.0, 20.0, 543.0]);
+        // The full 62-row list scrolls: 536 * 486/2170 = 120.04 -> 120 (+7).
+        let (_, full) = panel::scrollbar_rects_at(sb, 486.0, content_height(62), 0.0);
+        assert_eq!(full, [1168.0, 234.0, 20.0, 127.0]);
     }
 }
