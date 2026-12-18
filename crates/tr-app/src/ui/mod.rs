@@ -1490,6 +1490,49 @@ pub fn draw_hud(
     // them while the crafting panel draws, then emit with the pending text.
     let mut craft_filter_text: Option<String> = None;
     let mut craft_hover_item: Option<ItemSlot> = None;
+    // F379/c2601 — `Main.HoverOverCraftingItemButton`'s
+    // `if (focusRecipe != recipeIndex) HoverItem.tooltipSlot = 1;`
+    // (`Main.cs:43389-43392`): set while the crafting panel draws, consumed by
+    // the hover tooltip's `TooltipContext` below.
+    let mut craft_tooltip_slot = 0i32;
+    // `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
+    // held item's own crit, which the tooltip's crit row subtracts
+    // (`Main.cs:20701`). The instance field already carries the prefix's
+    // `crt` (`Item.Prefix`, `Item.cs:584`), so apply the held slot's prefix
+    // to the fresh `SetDefaults` row. Hoisted above the crafting block so the
+    // search context (c2460) and the hover context share one live value.
+    let held_crit = crate::registry::get(inventory[selected].kind).map_or(0, |d| {
+        crate::prefix::prefixed_stats_of(d, inventory[selected].prefix).crit
+    });
+    // F577/c2460 — the live `TooltipContext` the crafting search and the
+    // hover tooltip share: `ItemFilters.BySearch.FitsFilter`
+    // (`ItemFilters.cs:34-39`) runs the same
+    // `MouseText_DrawItemTooltip_GetLinesInfo` against the live player state.
+    // The hover pass below adds its hover-only fields (`prefix`, `flags`,
+    // `shop_lines`, `tooltip_slot`).
+    let base_tooltip_ctx = tooltip::TooltipContext {
+        player,
+        held_crit,
+        world: tooltip_lines2::TooltipWorld {
+            npc_shop: shop.is_some(),
+            ..tooltip_world
+        },
+        difficulty: journey.map_or(0, |_| 3),
+        research: journey.map(|(_, t, _, _)| t),
+        inventory: Some(&inventory[..]),
+        has_coin_gun: has_coin_gun(inventory, equip),
+        held_kind: inventory[selected].kind,
+        open_chest,
+        show_loadout_share_hint: ingame_options
+            .map_or(true, |(s, _)| s.show_loadout_share_hint),
+        // `ItemSlot.ShiftInUse` (`ItemSlot.cs:328-338`): the HUD already
+        // receives it through the open-shop state (`frame/draw.rs:6160-6164`);
+        // the no-shop crafting-panel feed is the remaining cross-file half
+        // (F379/c2601), so bulk-craft stays off until `draw_hud` receives the
+        // pressed-shift bool directly.
+        shift_in_use: shop_tooltip.as_ref().is_some_and(|st| st.shift_in_use),
+        ..Default::default()
+    };
     if inventory_open {
         // `GetEffectiveArmor`/`GetEffectiveDye` (`Player.cs:5690-5764`): the
         // shared item + its source loadout for each AIR equip slot (the ghost
@@ -1907,7 +1950,8 @@ pub fn draw_hud(
             // survivors to both `crafting::draw` (which no longer re-filters)
             // and the hover tooltip's `hit_test`.
             let search = crafting::search_text();
-            let craft_shown_filtered = crafting::search_shown(craft_shown, &search, player);
+            let craft_shown_filtered =
+                crafting::search_shown_with(craft_shown, &search, &base_tooltip_ctx);
             crafting::draw(
                 r,
                 lookups,
@@ -1964,6 +2008,13 @@ pub fn draw_hud(
                     count,
                     prefix: 0,
                 });
+                // `Main.cs:43389-43392`: `if (focusRecipe != recipeIndex)
+                // HoverItem.tooltipSlot = 1;` — the bulk-craft arm's
+                // `(tooltipContext == 22 && tooltipSlot == 0)` gate
+                // (`ItemSlot.cs:3169`). `craft_selected` is the focused
+                // recipe's raw index (`frame/draw.rs:5762-5766`), `idx` the
+                // hovered one (`hit_test` returns the raw recipe index).
+                craft_tooltip_slot = craft_hover_slot(idx, craft_selected);
             }
         } else if reforge.is_none()
             && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
@@ -2000,6 +2051,12 @@ pub fn draw_hud(
         // name draw sits inside the same function). `spectating` has no port
         // field; the open-inventory arm is the outer `if`.
         if !player.is_some_and(|p| p.ghost) {
+            // F353/c2592 — `ItemSlot.DrawItemIcon`'s 5667/6174 notification
+            // gate (`ItemSlot.cs:2955-2961`): `Main.LocalPlayer.
+            // ownedProjectileCounts[1098] > 0 || [1123] > 0`.
+            let owns_notify_projectile = player.is_some_and(|p| {
+                p.owned_projectile_counts[1098] > 0 || p.owned_projectile_counts[1123] > 0
+            });
             // Selected item name, centred on x=236 at y=0 like the original
             // (`GUIHotbarDrawInner`, `Main.cs:44737-44743`): `text` defaults to
             // `Lang.inter[37]` ("Items"); a non-air item replaces it with its
@@ -2030,7 +2087,7 @@ pub fn draw_hud(
                     &equip.coins,
                     &equip.ammo,
                 );
-                slot::draw_closed_hotbar_slot(
+                slot::draw_closed_hotbar_slot_notify(
                     r,
                     lookups,
                     &inventory[i],
@@ -2055,6 +2112,7 @@ pub fn draw_hud(
                         mana: p.mana_potion_delay,
                     }),
                     hotbar,
+                    owns_notify_projectile,
                 );
                 x += advance;
             }
@@ -2068,7 +2126,7 @@ pub fn draw_hud(
             if (selected_override || selected >= HOTBAR) && selected != 58 && !held.is_air() {
                 let hotbar_count =
                     slot::hotbar_ammo_count(held.kind, inventory, &equip.coins, &equip.ammo);
-                slot::draw_closed_hotbar_slot(
+                slot::draw_closed_hotbar_slot_notify(
                     r,
                     lookups,
                     held,
@@ -2091,6 +2149,7 @@ pub fn draw_hud(
                         mana: p.mana_potion_delay,
                     }),
                     hotbar,
+                    owns_notify_projectile,
                 );
             }
         }
@@ -2497,14 +2556,6 @@ pub fn draw_hud(
         // `closed_hotbar_hover`.
         None
     };
-    // `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
-    // held item's own crit, which the tooltip's crit row subtracts
-    // (`Main.cs:20701`). The instance field already carries the prefix's
-    // `crt` (`Item.Prefix`, `Item.cs:584`), so apply the held slot's prefix
-    // to the fresh `SetDefaults` row.
-    let held_crit = crate::registry::get(inventory[selected].kind).map_or(0, |d| {
-        crate::prefix::prefixed_stats_of(d, inventory[selected].prefix).crit
-    });
     // The journey grid's hovered cell (`UICreativeItemGrid.cs:22-29`): the
     // freshly-defaulted item becomes `Main.HoverItem` — it beats the panel
     // hover (the grid draws after the inventory). Its tooltip context is the
@@ -2611,7 +2662,7 @@ pub fn draw_hud(
     // (`ItemSlot.cs:3195-3197`), the stock row's buyOnce/isAShopItem flags
     // ride the entry. The inventory hovers keep `buy = false` (the SELL
     // row) and price their own instance (no shop flags, no override).
-    let shop_lines = shop_tooltip.map(|st| {
+    let shop_lines = shop_tooltip.as_ref().map(|st| {
         let entry = shop_hover;
         crate::shop::ShopLineContext {
             buy: entry.is_some(),
@@ -2649,8 +2700,6 @@ pub fn draw_hud(
         pulse,
         tooltip::TooltipContext {
             prefix: hover_item.map_or(0, |(_, h)| h.prefix),
-            player,
-            held_crit,
             // W4-c24c - the Journey sacrifice row (`Main.cs:21318`) reads the
             // hovered context through `flags.context` (the W4-f28 compose);
             // the journey grid cell overrides it, the panel hovers keep the
@@ -2659,20 +2708,16 @@ pub fn draw_hud(
                 context: hover_item.map_or(-1, |(ctx, _)| ctx),
                 ..hover_flags
             },
-            world: tooltip_lines2::TooltipWorld {
-                npc_shop: shop.is_some(),
-                ..tooltip_world
+            // `Item.tooltipSlot` (`Main.cs:43389-43392`): only the crafting
+            // grid's non-focused recipe hover stamps 1; every other hover
+            // keeps the default 0.
+            tooltip_slot: if hover_item.is_some_and(|(ctx, _)| ctx == 22) {
+                craft_tooltip_slot
+            } else {
+                0
             },
-            difficulty: journey.map_or(0, |_| 3),
-            research: journey.map(|(_, t, _, _)| t),
-            inventory: Some(&inventory[..]),
-            has_coin_gun: has_coin_gun(inventory, equip),
-            held_kind: inventory[selected].kind,
-            open_chest,
-            show_loadout_share_hint: ingame_options
-                .map_or(true, |(s, _)| s.show_loadout_share_hint),
             shop_lines,
-            ..Default::default()
+            ..base_tooltip_ctx
         },
         opaque_tooltip_box,
     );
@@ -2836,7 +2881,9 @@ pub fn draw_hud(
         // The item walk first (`:44017-44044`), then the NPC walk
         // (`:42939` → `HoverOverNPCs`) only while no item claimed the text.
         if let Some(drop) = world_hover::hovered_drop(items, lookups, mouse_world) {
-            let (label, color) = world_hover::drop_hover_text(drop);
+            // F381/c2624 — pass the live `TooltipWorld` so a `-13` master
+            // drop colour pulses with `Main.masterColor` (`Main.cs:20538-20541`).
+            let (label, color) = world_hover::drop_hover_text_with_world(drop, &tooltip_world);
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, color, screen, pulse,
             );
@@ -2942,11 +2989,22 @@ pub fn draw_hud(
     // K10-1: the layer-40 ICON is drawn exactly once, by
     // `interact_icon::draw` above (the old inline sprite compose here drew
     // the same icon a second time). Only the `cursorItemIconText` arm
-    // (`Main.cs:45102-45105`) remains inline — the container/dresser hover
-    // NAME.
+    // (`Main.cs:46267-46270`) remains inline — the container/dresser hover
+    // NAME. c2543: it sits BELOW the same `if (!(flag | flag2)) return;` gate
+    // (`Main.cs:46225-46231`) as the icon draw — see
+    // [`cursor_icon_text_gate`].
     if !icon_suppressed {
-        let (_icon_id, _icon_push, _icon_reversed, icon_text) = icon_override;
-        if !icon_text.is_empty() {
+        let (icon_id, _icon_push, _icon_reversed, icon_text) = icon_override;
+        let icon_enabled = player.is_some_and(|p| p.cursor_item_icon_enabled);
+        if !icon_text.is_empty()
+            && cursor_icon_text_gate(
+                icon_enabled,
+                inventory[selected].kind,
+                icon_id,
+                mouse_item,
+                icon_cache,
+            )
+        {
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
         }
     }
@@ -2970,6 +3028,49 @@ pub fn draw_hud(
             );
         }
     }
+}
+
+/// c2543 — `DrawInterface_40_InteractItemIcon`'s `flag | flag2` gate
+/// (`Main.cs:46225-46231`) that both the icon draw AND the
+/// `cursorItemIconText` arm (`:46267-46270`) sit below:
+///
+/// ```csharp
+/// bool flag = LocalPlayer.cursorItemIconEnabled && num != 0 && MouseDisplayItem.IsAir;
+/// ItemIconCacheVerification();
+/// bool flag2 = _itemIconCacheTime > 0 && mouseItem.type < 1;
+/// if (!(flag | flag2)) { return; }
+/// ```
+///
+/// `num` is `cursorItemIconID` when non-zero, else the held kind (`:46208-
+/// 46224`); the biome hold-style substitution (`:46209-46220`) only remaps
+/// the non-zero 8/966 kinds, so zero-ness is unchanged. A negative `-1`
+/// sentinel (named-chest hover) still has `num != 0`: its NAME text keeps
+/// drawing while the icon itself fails `num > 0` (`:46252`). `mouse_item` is
+/// the port's `MouseDisplayItem`/`mouseItem` (`interact_icon::interact_icon_gate`'s
+/// IsAir + the `interact_icon::draw_with_pulse` cache lane).
+fn cursor_icon_text_gate(
+    icon_enabled: bool,
+    held_kind: u16,
+    icon_id: i32,
+    mouse_item: &ItemSlot,
+    icon_cache: (u16, i32),
+) -> bool {
+    let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
+    // `Item.IsAir`: `type <= 0 || stack <= 0` (`Item.cs:385`).
+    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
+    let flag = icon_enabled && num != 0 && mouse_air;
+    // `flag2`: `_itemIconCacheTime > 0 && mouseItem.type < 1` (`:46227`).
+    let cache_live = icon_cache.1 > 0 && mouse_item.kind == 0;
+    flag || cache_live
+}
+
+/// F379/c2601 — `Main.HoverOverCraftingItemButton` (`Main.cs:43389-43392`):
+/// `if (focusRecipe != recipeIndex) HoverItem.tooltipSlot = 1;`. Both indices
+/// are compared in the same space: `craft_selected` is the focused recipe's
+/// raw index (`frame/draw.rs:5762-5766`) and `hovered_recipe` the grid hit's
+/// raw recipe index (`crafting::hit_test` returns `available[i]`).
+fn craft_hover_slot(hovered_recipe: usize, focused: Option<usize>) -> i32 {
+    if focused == Some(hovered_recipe) { 0 } else { 1 }
 }
 
 /// The hovered panel's `ItemSlot.Draw` context (`ItemSlot.MouseHover`,
@@ -3920,6 +4021,91 @@ mod tests {
         let mouse = Vec2::new(100.0, 50.0);
         assert_eq!(hover_name_mouse(mouse, false), mouse);
         assert_eq!(hover_name_mouse(mouse, true), Vec2::new(102.0, 52.0));
+    }
+
+    /// c2543 — the `cursorItemIconText` arm (`Main.cs:46267-46270`) sits
+    /// BELOW `DrawInterface_40_InteractItemIcon`'s `if (!(flag | flag2)) return;`
+    /// gate (`Main.cs:46225-46231`):
+    /// `flag = cursorItemIconEnabled && num != 0 && MouseDisplayItem.IsAir`
+    /// and `flag2 = _itemIconCacheTime > 0 && mouseItem.type < 1`, with
+    /// `num = cursorItemIconID != 0 ? cursorItemIconID : held kind`
+    /// (`:46208-46224`). A named chest's `-1` sentinel still has `num != 0`,
+    /// so its NAME text draws while the icon (`num > 0`, `:46252`) does not.
+    #[test]
+    fn c2543_cursor_icon_text_needs_the_flag_or_live_cache_gate() {
+        let air = EMPTY_SLOT;
+        let carried = ItemSlot { kind: 9, count: 3, ..EMPTY_SLOT };
+        let empty_stack = ItemSlot { kind: 9, count: 0, ..EMPTY_SLOT };
+        // Named chest: id -1 sentinel, enabled, empty cursor -> flag true.
+        assert!(cursor_icon_text_gate(true, 1, -1, &air, (0, 0)));
+        // Disabled with no live cache: the text must NOT draw (the bug).
+        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (0, 0)));
+        assert!(!cursor_icon_text_gate(false, 0, 306, &air, (0, 0)));
+        // `num == 0` (no override, air held) fails the live flag even enabled.
+        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0)));
+        // The cache lane still passes: cacheTime > 0 && mouse type < 1
+        // (`:46227`).
+        assert!(cursor_icon_text_gate(false, 0, 0, &air, (306, 1)));
+        assert!(cursor_icon_text_gate(true, 0, 0, &air, (306, 1)));
+        // A carried cursor stack fails BOTH: MouseDisplayItem not air and
+        // mouseItem.type >= 1.
+        assert!(!cursor_icon_text_gate(true, 1, -1, &carried, (306, 7)));
+        // Empty stack of a real kind: IsAir (flag passes) but `type < 1`
+        // fails (no linger) — enabled -> true, disabled -> false.
+        assert!(cursor_icon_text_gate(true, 1, -1, &empty_stack, (306, 7)));
+        assert!(!cursor_icon_text_gate(false, 1, -1, &empty_stack, (306, 7)));
+        // Cache time 0 is not live.
+        assert!(!cursor_icon_text_gate(false, 1, -1, &air, (306, 0)));
+        // Held-kind path (icon_id == 0) when enabled: nonzero held kind passes
+        // `num != 0`; an air held slot fails.
+        assert!(cursor_icon_text_gate(true, 5, 0, &air, (0, 0)));
+        assert!(!cursor_icon_text_gate(true, 0, 0, &air, (0, 0)));
+        // The gate must be part of the live text arm (source witness).
+        let src = include_str!("mod.rs");
+        let arm = &src[src.find("cursorItemIconText").expect("text arm doc")..];
+        let arm = &arm[..arm.find("// `Main.DrawPendingMouseText`").expect("text arm end")];
+        assert!(arm.contains("cursor_icon_text_gate("), "c2543 text arm gate");
+        assert!(arm.contains("icon_text.is_empty()"));
+    }
+
+    /// F379/c2601 — `Main.HoverOverCraftingItemButton` (`Main.cs:43389-43392`):
+    /// `if (focusRecipe != recipeIndex) HoverItem.tooltipSlot = 1;` — the
+    /// bulk-craft arm of `EstimateDisplayStack` reads
+    /// `tooltipContext == 22 && tooltipSlot == 0` (`ItemSlot.cs:3169`), so only
+    /// the focused recipe keeps `tooltip_slot` 0.
+    #[test]
+    fn c2601_non_focused_craft_hover_sets_tooltip_slot_1() {
+        assert_eq!(craft_hover_slot(7, Some(7)), 0, "the focused recipe");
+        assert_eq!(craft_hover_slot(7, Some(3)), 1, "another recipe");
+        assert_eq!(craft_hover_slot(7, None), 1, "no focused recipe");
+    }
+
+    /// F353/c2592 + F381/c2624 + F577/c2460 residuals wired in `draw_hud`:
+    /// both closed-hotbar context-13 cells pass the 1098/1123 owned-projectile
+    /// notify bool (`ItemSlot.cs:2955-2961`), the dropped-item hover reads the
+    /// live `tooltip_world` (`Main.cs:20538-20541`), and the crafting search
+    /// runs on the caller's live `TooltipContext` (`ItemFilters.cs:34-39`).
+    #[test]
+    fn followups_draw_hud_wires_the_cross_file_seams() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(
+            !hud.contains("slot::draw_closed_hotbar_slot("),
+            "c2592: the plain wrapper drops the notify tail"
+        );
+        assert_eq!(
+            hud.matches("slot::draw_closed_hotbar_slot_notify(").count(),
+            2,
+            "c2592: both context-13 cells use the notify seam"
+        );
+        assert!(hud.contains("owned_projectile_counts[1098] > 0"));
+        assert!(hud.contains("owned_projectile_counts[1123] > 0"));
+        assert!(hud.contains("world_hover::drop_hover_text_with_world(drop, &tooltip_world)"));
+        assert!(!hud.contains("world_hover::drop_hover_text(drop)"));
+        assert!(hud.contains("crafting::search_shown_with(craft_shown, &search, &base_tooltip_ctx)"));
+        assert!(!hud.contains("crafting::search_shown("));
     }
 }
 
