@@ -28,7 +28,7 @@
 //! - 4000/4023 — case 45's witch dash ring + gated SelectRandom puff
 //!   (`:3992-4041`).
 //! - 4103/4123 — case 14's basilisk charge puffs + charge trail
-//!   (`:4099-4139`); the `FloorVisuals` call between them (`:4113`) is
+//!   (`:4129-4169`); the `FloorVisuals` call between them (`:4143`) is
 //!   d51's player-dust lane. The drain splits the request around the floor
 //!   burst (`drain_basilisk_run` before the floor drain,
 //!   `drain_basilisk_trail` after) so the stream order is C#'s
@@ -285,11 +285,11 @@ pub(crate) fn witch_gated_puff(
     }
 }
 
-/// Site 4103 — case 14's basilisk charge puffs (`Mount.cs:4099-4109`),
+/// Site 4103 — case 14's basilisk charge puffs (`Mount.cs:4129-4139`),
 /// gated `flag2 && vy == 0`: two type-31 dusts at BottomLeft, box
 /// width×6; velocity = (vx×0.15, NextFloat×−2), noLight, scale = 0.5 +
 /// NextFloat×0.8, fadeIn = 0.5 + NextFloat×1. The `FloorVisuals` call
-/// that follows (`:4110-4115`, cMount == 0) is d51's player-dust lane —
+/// that follows (`:4140-4145`, cMount == 0) is d51's player-dust lane —
 /// the wiring runs it BETWEEN this and [`basilisk_charge_trail`].
 pub(crate) fn basilisk_charge_puffs(
     bottom_left: Vec2,
@@ -303,14 +303,14 @@ pub(crate) fn basilisk_charge_puffs(
     for _ in 0..2 {
         let idx = dust.new_dust(rng, ctx, world, bottom_left, width, 6, 31, 0.0, 0.0, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.velocity = Vec2::new(vx * 0.15, rng.next_float() * -2.0); // `:4104`
-        d.no_light = true; // `:4105`
-        d.scale = 0.5 + rng.next_float() * 0.8; // `:4106`
-        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4107`
+        d.velocity = Vec2::new(vx * 0.15, rng.next_float() * -2.0); // `:4134`
+        d.no_light = true; // `:4135`
+        d.scale = 0.5 + rng.next_float() * 0.8; // `:4136`
+        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4137`
     }
 }
 
-/// Site 4123 — case 14's basilisk charge trail (`Mount.cs:4117-4139`),
+/// Site 4123 — case 14's basilisk charge trail (`Mount.cs:4147-4169`),
 /// gated `Sign(player.velocity.X) == direction`, `(int)(3 × charge)`
 /// iterations. Per dust: type 6 at BottomLeft width×6, then position =
 /// Center + (sign×38, 6 + NextFloat×12); velocity = (position − (Center
@@ -332,27 +332,27 @@ pub(crate) fn basilisk_charge_trail(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let count = (3.0 * charge) as i32; // `:4121` — the float product truncates.
-    let target = centre + Vec2::new(sign * 40.0, 12.0); // `:4124`
+    let count = (3.0 * charge) as i32; // `:4151` — the float product truncates.
+    let target = centre + Vec2::new(sign * 40.0, 12.0); // `:4154`
     let plen = Vec2::new(pvx, pvy).length();
     for _ in 0..count {
         let idx = dust.new_dust(rng, ctx, world, bottom_left, width, 6, 6, 0.0, 0.0, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        // `:4125` — num3 − 2 = 38, num2 − 6 = 6, + NextFloat×12.
+        // `:4155` — num3 − 2 = 38, num2 − 6 = 6, + NextFloat×12.
         d.position = centre + Vec2::new(sign * (40.0 - 2.0), 12.0 - 6.0 + rng.next_float() * 12.0);
-        // `:4126`
+        // `:4156`
         let speed = 3.5 + rng.next_float() * 0.5;
         d.velocity = safe_normalize(d.position - target, Vec2::ZERO) * speed;
         if d.velocity.y < 0.0 {
-            d.velocity.y *= 1.0 + 2.0 * rng.next_float(); // `:4127-4130`
+            d.velocity.y *= 1.0 + 2.0 * rng.next_float(); // `:4157-4160`
         }
-        d.velocity += Vec2::new(pvx, pvy) * 0.55; // `:4131`
-        d.velocity *= plen / run_speed; // `:4132`
-        d.velocity *= charge; // `:4133`
-        d.no_gravity = true; // `:4134`
-        d.no_light = true; // `:4135`
-        d.scale = 0.5 + rng.next_float() * 0.8; // `:4136`
-        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4137`
+        d.velocity += Vec2::new(pvx, pvy) * 0.55; // `:4161`
+        d.velocity *= plen / run_speed; // `:4162`
+        d.velocity *= charge; // `:4163`
+        d.no_gravity = true; // `:4164`
+        d.no_light = true; // `:4165`
+        d.scale = 0.5 + rng.next_float() * 0.8; // `:4166`
+        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4167`
     }
 }
 
@@ -1280,12 +1280,12 @@ pub fn spooky_dash_body(
     // `:4040` — the shader write (dropped).
 }
 
-/// Site 4103 — the Basilisk's run dust pair (`Mount.cs:4099-4109`):
+/// Site 4103 — the Basilisk's run dust pair (`Mount.cs:4129-4139`):
 /// inside `flag2 && velocity.Y == 0` where `flag2 = |vx| > RunSpeed/2`
 /// (the charge gate below shares it). TWO `NewDust(BottomLeft, width, 6,
 /// 31)` — `velocity = (vx*0.15, NextFloat()*-2)`, `noLight`,
 /// `scale = 0.5 + NextFloat()*0.8`, `fadeIn = 0.5 + NextFloat()*1`.
-/// The `cMount == 0` FloorVisuals hop (`:4110-4115`) is the caller's
+/// The `cMount == 0` FloorVisuals hop (`:4140-4145`) is the caller's
 /// (module doc). `bottom_left` = `(position.X, position.Y + height)`.
 pub fn basilisk_run_dust(
     bottom_left: Vec2,
@@ -1298,39 +1298,39 @@ pub fn basilisk_run_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let flag2 = vx.abs() > run_speed / 2.0; // `:4083`
+    let flag2 = vx.abs() > run_speed / 2.0; // `:4113`
     if !(flag2 && vy == 0.0) {
-        return; // `:4099`
+        return; // `:4129`
     }
     for _ in 0..2 {
         let idx = dust.new_dust(
             rng, ctx, world, bottom_left, width, 6, 31, 0.0, 0.0, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.velocity = Vec2::new(vx * 0.15, rng.next_float() * -2.0); // `:4104`
-        d.no_light = true; // `:4105`
-        d.scale = 0.5 + rng.next_float() * 0.8; // `:4106`
-        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4107`
-        // `:4108` — the shader write (dropped).
+        d.velocity = Vec2::new(vx * 0.15, rng.next_float() * -2.0); // `:4134`
+        d.no_light = true; // `:4135`
+        d.scale = 0.5 + rng.next_float() * 0.8; // `:4136`
+        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4137`
+        // `:4138` — the shader write (dropped).
     }
 }
 
-/// The Basilisk charge accumulator (`Mount.cs:4087-4094`), the pure half
+/// The Basilisk charge accumulator (`Mount.cs:4117-4124`), the pure half
 /// of case 14: `!flag2` zeroes it, else `Clamp(charge + 1/180, 0, 1)`.
 /// Runs BEFORE the run dust and the charge dust (the C# order); the
 /// wiring wave stores the result on `Player.basiliskCharge`
 /// (`Player.cs:842`, unported field).
 pub fn basilisk_charge_update(charge: f32, vx: f32, run_speed: f32) -> f32 {
-    let flag2 = vx.abs() > run_speed / 2.0; // `:4083`
+    let flag2 = vx.abs() > run_speed / 2.0; // `:4113`
     if !flag2 {
-        0.0 // `:4089`
+        0.0 // `:4119`
     } else {
-        (charge + 1.0 / 180.0).clamp(0.0, 1.0) // `:4093`
+        (charge + 1.0 / 180.0).clamp(0.0, 1.0) // `:4123`
     }
 }
 
-/// Site 4123 — the Basilisk's charge dust (`Mount.cs:4117-4139`): the
-/// `num != direction` break first (`num = Sign(vx)`, `:4084`), then
+/// Site 4123 — the Basilisk's charge dust (`Mount.cs:4147-4169`): the
+/// `num != direction` break first (`num = Sign(vx)`, `:4114`), then
 /// `(int)(3 * charge)` dusts. Each: `NewDust(BottomLeft, width, 6, 6)`,
 /// `position = Center + (num*38, 6 + NextFloat()*12)`,
 /// `velocity = SafeNormalize(position - (Center + (num*40, 12))) *
@@ -1352,34 +1352,34 @@ pub fn basilisk_charge_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num = sign_i(vel.x); // `:4084`
+    let num = sign_i(vel.x); // `:4114`
     if num != facing {
-        return; // `:4117-4120` — the break before the loop.
+        return; // `:4147-4150` — the break before the loop.
     }
-    let count = (3.0 * charge) as i32; // `:4121`
-    let aim = center + Vec2::new(num as f32 * 40.0, 12.0); // `:4124`
+    let count = (3.0 * charge) as i32; // `:4151`
+    let aim = center + Vec2::new(num as f32 * 40.0, 12.0); // `:4154`
     for _ in 0..count {
         let idx = dust.new_dust(
             rng, ctx, world, bottom_left, width, 6, 6, 0.0, 0.0, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        // `:4125` — num3 = 40, num2 = 12; the y jitter is a NextFloat.
+        // `:4155` — num3 = 40, num2 = 12; the y jitter is a NextFloat.
         d.position = center
             + Vec2::new(num as f32 * (40.0 - 2.0), 12.0 - 6.0 + rng.next_float() * 12.0);
-        // `:4126` — the aim-relative unit vector, the 3.5 + 0.5*wobble speed.
+        // `:4156` — the aim-relative unit vector, the 3.5 + 0.5*wobble speed.
         d.velocity =
             safe_normalize(d.position - aim, Vec2::ZERO) * (3.5 + rng.next_float() * 0.5);
         if d.velocity.y < 0.0 {
-            d.velocity.y *= 1.0 + 2.0 * rng.next_float(); // `:4127-4130`
+            d.velocity.y *= 1.0 + 2.0 * rng.next_float(); // `:4157-4160`
         }
-        d.velocity += vel * 0.55; // `:4131`
-        d.velocity *= vel.length() / run_speed; // `:4132`
-        d.velocity *= charge; // `:4133`
-        d.no_gravity = true; // `:4134`
-        d.no_light = true; // `:4135`
-        d.scale = 0.5 + rng.next_float() * 0.8; // `:4136`
-        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4137`
-        // `:4138` — the shader write (dropped).
+        d.velocity += vel * 0.55; // `:4161`
+        d.velocity *= vel.length() / run_speed; // `:4162`
+        d.velocity *= charge; // `:4163`
+        d.no_gravity = true; // `:4164`
+        d.no_light = true; // `:4165`
+        d.scale = 0.5 + rng.next_float() * 0.8; // `:4166`
+        d.fade_in = 0.5 + rng.next_float() * 1.0; // `:4167`
+        // `:4168` — the shader write (dropped).
     }
 }
 
@@ -2348,7 +2348,7 @@ pub fn pixie_tail(
     true
 }
 
-/// Site 6339 — the failed-dismount burst (`Mount.cs:6320-6369`): the
+/// Site 6339 — the failed-dismount burst (`Mount.cs:6394-6446`): the
 /// `netMode == 2` head is the SP drop. `newColor` is Transparent, Black for
 /// the Bat (56), the fairy colour for the Pixie (61). The hitbox inflates
 /// (10, 10); `dust_amount` dusts (the caller's `FailedNoSpaceCount * 20`),
@@ -2376,7 +2376,7 @@ pub fn failed_dismount_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:6326-6334` — the colour pick.
+    // `:6400-6408` — the colour pick.
     let mut new_color = Color::TRANSPARENT;
     if kind == 56 {
         new_color = Color::new(0, 0, 0, 255); // Color.Black
@@ -2386,7 +2386,7 @@ pub fn failed_dismount_dust(
             player_name, true, center, center, 0.27, 1.0, 0.15, 1.0, 0.7,
         );
     }
-    // `:6335-6336` — the inflated hitbox (the caller passes the inflated
+    // `:6409-6410` — the inflated hitbox (the caller passes the inflated
     // box; the TopLeft/Width/Height are the C#'s `hitbox` reads).
     for _ in 0..dust_amount {
         let idx = dust.new_dust(
@@ -2394,25 +2394,25 @@ pub fn failed_dismount_dust(
             0.0, 0.0, 0, new_color, 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.scale += rng.next_range(-10, 21) as f32 * 0.01; // `:6340`
+        d.scale += rng.next_range(-10, 21) as f32 * 0.01; // `:6417`
         if kind == 56 {
-            d.scale = 0.7; // `:6341-6347`
+            d.scale = 0.7; // `:6418-6424` (`:6421`)
             d.velocity *= 0.4;
             d.velocity.y += 0.5; // gravDir = 1
         }
         if kind == 61 {
-            d.scale *= 1.0 + 0.3 * rng.next_float(); // `:6348-6353`
+            d.scale *= 1.0 + 0.3 * rng.next_float(); // `:6425-6430`
             d.velocity += vel * rng.next_float();
         }
         if spawn_dust_no_gravity {
-            d.no_gravity = true; // `:6354-6357`
+            d.no_gravity = true; // `:6431-6434`
         } else if rng.next_max(2) == 0 {
-            d.scale *= 1.3; // `:6358-6362`
+            d.scale *= 1.3; // `:6435-6439`
             d.no_gravity = true;
         } else {
-            d.velocity *= 0.5; // `:6363-6366`
+            d.velocity *= 0.5; // `:6440-6443`
         }
-        d.velocity += vel * 0.8; // `:6367`
+        d.velocity += vel * 0.8; // `:6444`
     }
 }
 
@@ -2682,7 +2682,7 @@ pub fn generic_spawn_dust(
 
 /// The player read at the `Mount.UpdateFrame` call moment (`Player.cs:
 /// 36200-36216`), for the per-type extras' anchors. `basilisk_charge` is
-/// the POST-fold value (`Mount.cs:4089-4093` runs before the dusts).
+/// the POST-fold value (`Mount.cs:4119-4123` runs before the dusts).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MountFrameSnap {
     pub pos_x: f32,
@@ -2697,7 +2697,7 @@ pub(crate) struct MountFrameSnap {
 
 /// One queued mount dust event. `Spawn` carries the resolved `DoSpawnDust`
 /// box (`Mount.cs:6439-6459` — the caller computes it BEFORE the mount
-/// state clears); `FailedDismount` the inflated hitbox (`:6335-6336`); the
+/// state clears); `FailedDismount` the inflated hitbox (`:6409-6410`); the
 /// movement variants the `UpdateFrame` per-type extras (`:3637-4142`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MountDustRequest {
@@ -2711,7 +2711,7 @@ pub(crate) enum MountDustRequest {
     PirateRunPuff { bottom: Vec2, width: i32, run_speed: f32, vx: f32 },
     /// `Mount.cs:4023` — the Spooky dash body.
     SpookyBody { center: Vec2, vel: Vec2 },
-    /// `Mount.cs:4103`/`:4123` - the Basilisk run pair + charge dust.
+    /// `Mount.cs:4133`/`:4153` - the Basilisk run pair + charge dust.
     Basilisk {
         charge: f32, center: Vec2, bottom_left: Vec2, width: i32,
         facing: i32, vel: Vec2, vx: f32, vy: f32, run_speed: f32,
@@ -2773,7 +2773,7 @@ pub(crate) enum MountDustRequest {
         vel: Vec2,
         center: Vec2,
     },
-    /// `Mount.DoFailedDismountDust` (`:6320`) from the QuickMount ladder
+    /// `Mount.DoFailedDismountDust` (`:6394`) from the QuickMount ladder
     /// (`Player.cs:6058`, `FailedNoSpaceCount * 20`).
     FailedDismount {
         kind: i32,
@@ -2851,7 +2851,7 @@ pub(crate) fn drain_mount_dust(
             MountDustRequest::Basilisk {
                 charge, center, bottom_left, width, facing, vel, vx, vy, run_speed,
             } => {
-                // `:4099-4116` — the run pair first, then `:4117-4139` the
+                // `:4129-4146` — the run pair first, then `:4147-4169` the
                 // charge dust (the emitter carries the facing break).
                 basilisk_run_dust(
                     bottom_left, width, vx, vy, run_speed, rng, dust, ctx, world,
@@ -2936,9 +2936,9 @@ pub(crate) fn drain_mount_dust(
     }
 }
 
-/// `Mount.cs:4099-4116` — the basilisk run pair, split out of the combined
+/// `Mount.cs:4129-4146` — the basilisk run pair, split out of the combined
 /// drain arm so the world_sim wiring can place the `FloorVisuals` sandwich
-/// (`:4110-4115`) between it and the charge trail (C# order: run -> floor ->
+/// (`:4140-4145`) between it and the charge trail (C# order: run -> floor ->
 /// trail). `req` must be a `Basilisk` request; other variants no-op.
 pub(crate) fn drain_basilisk_run(
     req: &MountDustRequest,
@@ -2952,7 +2952,7 @@ pub(crate) fn drain_basilisk_run(
     }
 }
 
-/// `Mount.cs:4117-4139` — the basilisk charge trail (the half after the
+/// `Mount.cs:4147-4169` — the basilisk charge trail (the half after the
 /// `FloorVisuals` sandwich). `req` must be a `Basilisk` request.
 pub(crate) fn drain_basilisk_trail(
     req: &MountDustRequest,
@@ -4274,7 +4274,7 @@ mod tests_union_b {
     }
 
     /// W4-f6 WIRING — the movement drain: a Basilisk request runs the run
-    /// pair THEN the charge dust (the C# :4099/:4121 order), byte-identical
+    /// pair THEN the charge dust (the C# :4129/:4151 order), byte-identical
     /// to the direct emitter pair on the same stream.
     #[test]
     fn w4_f6_drain_basilisk_matches_the_direct_pair() {
@@ -4346,12 +4346,16 @@ mod tests_union_b {
             56, 31, false, tl, 40, 38, 40, vel, "Terrarian", center,
             &mut drng, &mut dpool, &c, &w,
         );
+        // `Mount.cs:6411`: `for (int i = 0; i < dustAmount; i++)` with
+        // `dustAmount = 40` — pin the count so the witness cannot pass
+        // vacuously on an empty pool (AUDIT 3 c0806 / a05-140).
+        assert_eq!(active(&pool).len(), 40, "dust_amount records");
         assert_eq!(active(&pool).len(), active(&dpool).len());
         for i in active(&pool) {
             assert_eq!(pool.slot(i).velocity, dpool.slot(i).velocity);
             assert_eq!(pool.slot(i).scale, dpool.slot(i).scale);
-            // `:6341-6347` pins 0.7, then the no-gravity coin (`:6358-6362`)
-            // may multiply it by 1.3 - the record holds either.
+            // `:6418-6424` pins 0.7 (`:6421`), then the no-gravity coin
+            // (`:6435-6439`) may multiply it by 1.3 - the record holds either.
             let s = pool.slot(i).scale;
             assert!(
                 (s - 0.7).abs() < 1e-6 || (s - 0.91).abs() < 1e-6,
