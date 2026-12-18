@@ -1,36 +1,36 @@
 //! W4-d19 — the aiStyles 182-186 / 190 census slice: the six `AI()` arms
-//! (`Projectile.cs` dispatch `:36691-36726`) that had NO ported dispatch arm
+//! (`Projectile.cs` dispatch `:37304-37339`) that had NO ported dispatch arm
 //! and NO `proj_data` rows before this task. The 181/187/188/189 arms of the
 //! same census window were already armed (181 in `projectile_ai_misc`,
 //! 187/188/189 on the pool) and stay untouched.
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - aiStyle 182: `AI_182_FinalFractal` `Projectile.cs:43111-43176` — the
+//! - aiStyle 182: `AI_182_FinalFractal` `Projectile.cs:43878-43947` — the
 //!   Zenith's orbiting sword illusions (933 FinalFractal / 1100
-//!   TrueCopperShortsword, rows `:8857-8873`/`:10265-10281`), plus
+//!   TrueCopperShortsword, rows `:8911-8927`/`:10320-10336`), plus
 //!   `Graphics/FinalFractalHelper.cs` (the profile table `:128-215` and the
 //!   `StripDust` draw body `:39-53`).
-//! - aiStyle 183: `AI_183_ZoologistStrike` `:43095-43109` — the Zoologist
+//! - aiStyle 183: `AI_183_ZoologistStrike` `:43862-43876` — the Zoologist
 //!   whip-slash frames (880 ZoologistStrikeGreen / 929 ZoologistStrikeRed,
-//!   rows `:8438-8450`/`:8804-8816`; `Main.projFrames` 8 each,
+//!   rows `:8489-8501`/`:8858-8870`; `Main.projFrames` 8 each,
 //!   `Main.cs:8694-8695`).
-//! - aiStyle 184: `AI_184_BadTorchLuck` `:42787-42822` — the Torch God's
-//!   fireball (949 TorchGod, row `:8948-8955`) + `SelfHurtPlayers`
-//!   `:15025-15062`. The dispatch routes this style to
+//! - aiStyle 184: `AI_184_BadTorchLuck` `:43524-43559` — the Torch God's
+//!   fireball (949 TorchGod, row `:9002-9009`) + `SelfHurtPlayers`
+//!   `:15033-15073`. The dispatch routes this style to
 //!   `projectile_ai_torch_god::ai_184_bad_torch_luck`; the copy in this
 //!   file is a test-only legacy duplicate (see `ai_bad_torch_luck`).
-//! - aiStyle 185: `AI_185_LifeDrain` `:42631-42665` — the Soul Drain's
-//!   one-shot mana-pay latch (476 SoulDrain, row `:5505-5517`).
-//! - aiStyle 186: `AI_186_PrincessWeapon` `:42667-42785` — the Resonance
-//!   Scepter's blast (950 PrincessWeapon, row `:8956-8968`).
-//! - aiStyle 190: `AI_190_NightsEdge` `:41972-42227` — the seven big-sword
+//! - aiStyle 185: `AI_185_LifeDrain` `:43366-43400` — the Soul Drain's
+//!   one-shot mana-pay latch (476 SoulDrain, row `:5543-5555`).
+//! - aiStyle 186: `AI_186_PrincessWeapon` `:43402-43522` — the Resonance
+//!   Scepter's blast (950 PrincessWeapon, row `:9010-9022`).
+//! - aiStyle 190: `AI_190_NightsEdge` `:42683-42946` — the seven big-sword
 //!   slashes (972 NightsEdge / 982 Excalibur / 983 TrueExcalibur /
 //!   984 TerraBlade2 / 997 TheHorsemansBlade / 1043 DeadCellsFlintSlash /
-//!   1126 ChlorophyteClaymoreBlade, rows `:9298-9314`/`:9354-9404`/
-//!   `:9466-9482`/`:9858-9874`/`:10543-10558`), plus the Chlorophyte
+//!   1126 ChlorophyteClaymoreBlade, rows `:9352-9368`/`:9408-9458`/
+//!   `:9520-9536`/`:9912-9928`/`:10599-10614`), plus the Chlorophyte
 //!   Claymore's spore helpers `FindChlorophyteSporeCloudSpawn`
-//!   `:41810-41846`, `SpawnChlorophyteSporeCloud` `:41861-41970` and
-//!   `IsTileSolidForImpact` `:41848-41859`.
+//!   `:42514-42550`, `SpawnChlorophyteSporeCloud` `:42565-42681` and
+//!   `IsTileSolidForImpact` `:42552-42563`.
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`, the
 //! `projectile_ai_misc` precedent): every EXPLICIT `Main.rand` draw at the
@@ -45,7 +45,7 @@
 //! documented skip); the surrounding EXPLICIT draws (the fadeIn/scale floats
 //! and the spawn gate) stay. Per style:
 //! - 182: while `localAI[0] < 60` the dust loop draws one `NextFloat` per
-//!   particle for the position lerp (`:43168`), then the profile's
+//!   particle for the position lerp (`:43939`), then the profile's
 //!   `StripDust` gate `Next(9)` (`FinalFractalHelper.cs:41`); on a 0 the
 //!   count `Next(1, 4)` and THREE floats per dust (colour lerp, fadeIn,
 //!   velocity length, `:46`/`:48`/`:50`). ZERO draws past tick 60 or on the
@@ -54,45 +54,45 @@
 //! - 184: the LIVE machine is `projectile_ai_torch_god::ai_184_bad_torch_luck`
 //!   (the dispatch below routes there): four dusts per tick, each replaying
 //!   the `Dust.NewDust` census (six base rolls + the torch-family seventh)
-//!   then the AI's `Next(3)` noGravity gate (`:42810-42811`); the
+//!   then the AI's `Next(3)` noGravity gate (`:43548-43551`); the
 //!   `SelfHurtPlayers` `DamageVar` draws ride `tr_core::damage::damage_var`
 //!   on the same stream. The copy in THIS file is test-only (see
 //!   `ai_bad_torch_luck`) and keeps only the explicit `Next(3)`.
 //! - 185: ZERO draws — the arm is a hitbox scan + one `CheckMana` pay.
 //! - 186: while `ai[0]/60 < 0.9` two 3-iteration dust loops, each iteration
 //!   one `Next(2)` gate, on a hit one `NextFloat` (the ring angle) + one
-//!   `NextFloat` (fadeIn) (`:42694-42705`/`:42724-42735`); while `< 0.95`
-//!   one `Next(4)` particle gate (`:42753`); at `ai[0] == 50` the four
+//!   `NextFloat` (fadeIn) (`:43431-43442`/`:43461-43472`); while `< 0.95`
+//!   one `Next(4)` particle gate (`:43490`); at `ai[0] == 50` the four
 //!   deterministic particle pairs draw nothing.
 //! - 190: per-kind dust gates — 972: `Next(2)`, on a hit one
 //!   `NextFloatDirection` + a `Next(5)` gate + a `Next(2)` gate
-//!   (`:42028-42040`); 982/983: one `NextFloatDirection` + the two opacity
+//!   (`:42741-42754`); 982/983: one `NextFloatDirection` + the two opacity
 //!   `NextFloat` gates, each taken branch drawing its colour/fadeIn floats
-//!   (`:42052-42064`/`:42185-42197`); 997: the same shape with ONE opacity
-//!   gate (`:42068-42076`); 984: one `NextFloatDirection` + two opacity
-//!   gates with their colour floats (`:42201-42220`); 1126: the spore
+//!   (`:42765-42777`/`:42902-42914`); 997: the same shape with ONE opacity
+//!   gate (`:42781-42789`); 984: one `NextFloatDirection` + two opacity
+//!   gates with their colour floats (`:42918-42940`); 1126: the spore
 //!   machine (see [`claymore_spore_tick`]).
 //!
 //! Movement: the arms own their integration. 182's kinds are in
-//! `UpdatePosition`'s skip list (`Projectile.cs:20435` names 933/1100) —
+//! `UpdatePosition`'s skip list (`Projectile.cs:20456` names 933/1100) —
 //! the AI sets `Center` and NOTHING integrates after it. 183/185/186/190
 //! keep `tileCollide = false`, so `HandleMovement`'s default arm is the
 //! free `position += velocity` (the `kill_step` stand-in). The live 184 arm
 //! starts `tileCollide = false` and re-arms it once `ai[1]` drains — the
 //! blocked-move kill rides the same `kill_step` probe. `HandleMovement`
-//! runs even on the AI-killed tick (`:17015` before the `!active` return
-//! `:17027`) — the dispatch's post-arm `kill_step` keeps that order.
+//! runs even on the AI-killed tick (`:17025` before the `!active` return
+//! `:17037`) — the dispatch's post-arm `kill_step` keeps that order.
 //!
 //! Documented deviations (also `docs/ANALYSIS.md` "W4-d19 sword styles"):
-//! * the sound cues (`SoundID.Item169` 182 `:43120`, `Item60` 984
-//!   `:41978`, `Item8` 949 `:42796`, `Item167` spore `:41968`) ride the
+//! * the sound cues (`SoundID.Item169` 182 `:43887`, `Item60` 984
+//!   `:42689`, `Item8` 949 `:43533`, `Item167` spore `:42679`) ride the
 //!   `wants_sound` intent seam where the style table carries them; the
-//!   post-play `Volume *= 0.65` scale (984) is the S1-E-21h deferred-scale
-//!   deviation;
-//! * the `Lighting.AddLight` writes (182 `:43172-43173`, 1126
-//!   `:42176-42181`, 984 `:42206`) are the lighting seam's skip;
+//!   post-play `Volume *= 0.65f` (`:42692`) rides the tuple's
+//!   volumeScale field;
+//! * the `Lighting.AddLight` writes (182 `:43943-43944`, 1126
+//!   `:42893-42898`, 984 `:42923`) are the lighting seam's skip;
 //! * the `ParticleOrchestrator.RequestParticleSpawn` calls (186
-//!   `:42757-42782`) are the particle layer's skip — their gates'
+//!   `:43494-43521`) are the particle layer's skip — their gates'
 //!   `Next(4)` draws stay;
 //! * the 933/1100 trail ring is TrailingMode 4 with cache 60
 //!   (`ProjectileID.cs:521-522`) — the port's fixed 10-entry ring shifts
@@ -100,7 +100,7 @@
 //!   trail-density deviation, `shift_trailing_history`'s doc);
 //! * the damage-side slices stay with the melee port: `ownerHitCheck` /
 //!   `usesOwnerMeleeHitCD` / `stopsDealingDamageAfterPenetrateHits`
-//!   (190's rows), the 190 cone hitbox (`Colliding` `:15506-15524`);
+//!   (190's rows), the 190 cone hitbox (`Colliding` `:15520-15539`);
 //! * the 1126 spore machine's CHILDREN — the 1128 cloud (aiStyle 92) and
 //!   the 1129 slam (aiStyle 209): the spawn intents ride out of the arm
 //!   ([`ClaymoreSpores`], the `wants_mark_spawn` pattern) and the dispatch
@@ -108,7 +108,7 @@
 //!   drain_claymore_spores` — the W4-d19 follow-up landed the 1128 row +
 //!   the aiStyle-92 machine + the drain; the 1129 row + the 209 arm are
 //!   W4-d21's claim on `task/W4-d21-proj-ai-201-210`, verified verbatim
-//!   against `AI_209_ChlorophyteClaymoreBladeSlam` `:69622-69631` — the
+//!   against `AI_209_ChlorophyteClaymoreBladeSlam` `:70694-70703` — the
 //!   slam's data-seam spawn no-ops until that row merges, the documented
 //!   cross-branch contract). The intent payloads and their RNG order are
 //!   ported and witness-tested here;
@@ -144,7 +144,7 @@ fn remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 
     lerp(to_min, to_max, get_lerp_value(from_min, from_max, v))
 }
 
-/// `Vector2.RotatedBy` (`Utils.cs:1675-1684`, centre = 0): cos/sin in
+/// `Vector2.RotatedBy` (`Utils.cs:1744-1753`, centre = 0): cos/sin in
 /// DOUBLE of the double angle, cast to f32, then the float component math.
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let c = radians.cos() as f32;
@@ -152,17 +152,17 @@ fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Vector2.ToRotation` (`Utils.cs:1655-1658`): double atan2 cast to f32.
+/// `Vector2.ToRotation` (`Utils.cs:1721-1724`): double atan2 cast to f32.
 fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
 }
 
-/// `float.ToRotationVector2` (`Utils.cs:1665-1668`).
+/// `float.ToRotationVector2` (`Utils.cs:1733-1736`).
 fn rotation_vector(angle: f32) -> Vec2 {
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Vector2.SafeNormalize(Vector2.Zero)` (`Utils.cs:1837-1846`).
+/// `Vector2.SafeNormalize(Vector2.Zero)` (`Utils.cs:1928-1935`).
 fn safe_normalize(v: Vec2) -> Vec2 {
     if v == Vec2::ZERO || v.is_nan() {
         Vec2::ZERO
@@ -171,17 +171,17 @@ fn safe_normalize(v: Vec2) -> Vec2 {
     }
 }
 
-/// `Projectile.Opacity`'s setter (`Projectile.cs:546-549`).
+/// `Projectile.Opacity`'s setter (`Projectile.cs:549-552`).
 fn set_opacity(p: &mut Projectile, opacity: f32) {
     p.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as i32;
 }
 
-/// `Projectile.Opacity`'s getter (`:543-544`).
+/// `Projectile.Opacity`'s getter (`:545-548`).
 fn opacity_of(p: &Projectile) -> f32 {
     1.0 - p.alpha as f32 / 255.0
 }
 
-/// `Kill()`'s state core (`Projectile.cs:70644-70650`): capture the
+/// `Kill()`'s state core (`Projectile.cs:71767-71785`): capture the
 /// lifetime, deactivate, zero. The death-hook visuals are the pool-wide
 /// kill-dust skip (the empress module doc).
 fn kill(p: &mut Projectile) {
@@ -200,7 +200,7 @@ fn set_center(p: &mut Projectile, c: Vec2) {
     p.pos = c - Vec2::new(p.w * 0.5, p.h * 0.5);
 }
 
-/// `Utils.NextFloatDirection` (`Utils.cs:1203-1206`): one `NextDouble`
+/// `Utils.NextFloatDirection` (`Utils.cs:1230-1233`): one `NextDouble`
 /// mapped to [-1, 1].
 fn next_float_direction(rng: &mut dyn DropRng) -> f32 {
     rng.next_float() * 2.0 - 1.0
@@ -215,7 +215,7 @@ fn hitbox_intersects(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 182 — AI_182_FinalFractal (Projectile.cs:43111-43176)
+// aiStyle 182 — AI_182_FinalFractal (Projectile.cs:43878-43947)
 // ---------------------------------------------------------------------------
 
 /// `FinalFractalHelper.GetFinalFractalProfile` (`FinalFractalHelper.cs:104-
@@ -242,7 +242,7 @@ fn final_fractal_trail_width(sword_id: i32) -> f32 {
 }
 
 /// The 182 arm's owner view: `Main.player[this.owner]`'s MountedCenter
-/// (`:43122-43123`). The C# also reads `player.velocity` (`:43168`) but
+/// (`:43889-43890`). The C# also reads `player.velocity` (`:43939`) but
 /// only to feed the skipped dust body — the orbit itself reads the
 /// projectile's own velocity, so the port carries the centre alone. The
 /// dispatch fills it from the local player when the owner resolves;
@@ -251,36 +251,36 @@ pub(crate) struct FractalOwner {
     pub mounted_center: Vec2,
 }
 
-/// `AI_182_FinalFractal` (`Projectile.cs:43111-43176`) — the Zenith's
+/// `AI_182_FinalFractal` (`Projectile.cs:43878-43947`) — the Zenith's
 /// sword illusions (933/1100). The orbit: `localAI[0]` accrues the
 /// speed-lerped rate, the centre rides the owner's MountedCenter plus the
 /// velocity plus the rotating ellipse offset, the rotation follows the
 /// orbit angle, and the opacity opens over 5 ticks / closes over the last
 /// 5 of the 120-tick life. The kill at 120 RETURNS before any dust draw.
 ///
-/// The `isAPreviewDisplayDoll` head (`:43113-43116`) has no port field —
+/// The `isAPreviewDisplayDoll` head (`:43880-43883`) has no port field —
 /// the preview-doll display is unported, so the gate folds false. The
-/// 933/1100 one-shot `SoundID.Item169` (`:43117-43121`) rides the
+/// 933/1100 one-shot `SoundID.Item169` (`:43884-43888`) rides the
 /// `wants_sound` seam (the `localAI[1]` latch is ported).
 pub(crate) fn ai_final_fractal(
     p: &mut Projectile,
     owner: Option<&FractalOwner>,
     rng: &mut dyn DropRng,
 ) {
-    // `:43117-43121` — the one-shot launch cue (both rowed kinds qualify).
+    // `:43884-43888` — the one-shot launch cue (both rowed kinds qualify).
     if (p.kind == 933 || p.kind == 1100) && p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
         let c = center_of(p);
         p.wants_sound = Some((2, 169, c.x, c.y, 0.0, 1.0));
     }
-    // `:43122-43123` — the owner reads. The C# reads `player.velocity`
-    // only to feed the skipped dust (`:43168`); the orbit itself reads
+    // `:43889-43890` — the owner reads. The C# reads `player.velocity`
+    // only to feed the skipped dust (`:43939`); the orbit itself reads
     // the projectile's own velocity, so the owner velocity is unused here.
     let mounted_center = match owner {
         Some(o) => o.mounted_center,
         None => center_of(p),
     };
-    // `:43124-43131` — the rate lerp and the 120-tick kill.
+    // `:43891-43898` — the rate lerp and the 120-tick kill.
     let lerp_value = get_lerp_value(900.0, 0.0, p.vel.length() * 2.0);
     let num = lerp(0.7, 2.0, lerp_value);
     p.local_ai[0] += num;
@@ -288,7 +288,7 @@ pub(crate) fn ai_final_fractal(
         kill(p);
         return;
     }
-    // `:43132-43144` — the orbit parameters.
+    // `:43899-43911` — the orbit parameters.
     let lerp_value2 = get_lerp_value(0.0, 1.0, p.local_ai[0] / 60.0);
     let num2 = p.local_ai[0] / 60.0;
     let num3 = p.ai[0];
@@ -302,7 +302,7 @@ pub(crate) fn ai_final_fractal(
     if num8 < num9 {
         num8 = num9;
     }
-    // `:43145-43148` — the centre: the ellipse offset rotated by the
+    // `:43912-43915` — the centre: the ellipse offset rotated by the
     // flight angle, plus the closing counter-offset.
     let ellipse = Vec2::new(num8, num3 * lerp(2.0, 1.0, lerp_value));
     let vector = mounted_center
@@ -312,7 +312,7 @@ pub(crate) fn ai_final_fractal(
         * Vec2::new(num6 * (0.0 - num8) * 0.1, (0.0 - p.ai[0]) * 0.3);
     p.rot = num7 + num4 + PI / 2.0;
     set_center(p, vector + vector2);
-    // `:43149-43155` — the facing, flipped for the negative-amplitude
+    // `:43919-43925` — the facing, flipped for the negative-amplitude
     // (counter-rotating) half of the illusion pair.
     p.sprite_direction = if p.vel.x > 0.0 { 1 } else { -1 };
     p.direction = p.sprite_direction;
@@ -322,27 +322,27 @@ pub(crate) fn ai_final_fractal(
         p.sprite_direction = if !(p.vel.x > 0.0) { 1 } else { -1 };
         p.direction = p.sprite_direction;
     }
-    // `:43156-43174` — the first-second dust trail.
+    // `:43926-43945` — the first-second dust trail.
     if num2 < 1.0 {
         fractal_dust_trail(p, lerp_value2, rng);
     }
-    // `:43175` — the opacity window (5-tick open, last-5-tick close).
+    // `:43946` — the opacity window (5-tick open, last-5-tick close).
     let opacity = get_lerp_value(0.0, 5.0, p.local_ai[0])
         * get_lerp_value(120.0, 115.0, p.local_ai[0]);
     set_opacity(p, opacity);
-    // `UpdatePosition`'s skip list (`:20435`) names 933/1100 — NO
+    // `UpdatePosition`'s skip list (`:20456`) names 933/1100 — NO
     // integration after the AI (the dispatch's post-arm step is gated).
 }
 
-/// `AI_182_FinalFractal`'s dust-trail block (`Projectile.cs:43156-43174`):
+/// `AI_182_FinalFractal`'s dust-trail block (`Projectile.cs:43926-43945`):
 /// the per-particle position lerp draw + the profile's `StripDust` gate
-/// (`FinalFractalHelper.cs:39-53`). The two `AddLight` writes (`:43170-
-/// 43173`) are the lighting skip. Called only while `localAI[0] < 60`.
+/// (`FinalFractalHelper.cs:39-53`). The two `AddLight` writes (`:43943-
+/// 43944`) are the lighting skip. Called only while `localAI[0] < 60`.
 fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
     let trail_width = final_fractal_trail_width(p.ai[1] as i32);
     let vector3 = rotation_vector(p.rot - PI / 2.0);
     let center = center_of(p);
-    // `:43161-43165` — the particle count, floored at 1.
+    // `:43931-43936` — the particle count, floored at 1.
     let mut num10 = ((1.0 + (p.vel.length() / 100.0) as i32 as f32)
         * get_lerp_value(0.0, 0.5, lerp_value2)
         * get_lerp_value(1.0, 0.5, lerp_value2)) as i32;
@@ -350,7 +350,7 @@ fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
         num10 = 1;
     }
     for _ in 0..num10 {
-        // `:43168` — the position lerp draw (explicit, stays).
+        // `:43939` — the position lerp draw (explicit, stays).
         let t = rng.next_float();
         let _pos = center + vector3 * trail_width * lerp(0.5, 1.0, t);
         // `StripDust`: the Next(9) gate ALWAYS draws; on a 0 the count
@@ -368,28 +368,28 @@ fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 183 — AI_183_ZoologistStrike (Projectile.cs:43095-43109)
+// aiStyle 183 — AI_183_ZoologistStrike (Projectile.cs:43862-43876)
 // ---------------------------------------------------------------------------
 
-/// `AI_183_ZoologistStrike` (`:43095-43109`) — the Zoologist's whip
+/// `AI_183_ZoologistStrike` (`:43862-43876`) — the Zoologist's whip
 /// slashes (880/929): the x-velocity decays ×0.2, the y zeroes, the
 /// facing follows the x sign and the frame advances one per tick,
 /// clamped at the sheet's last row (8 frames, `Main.cs:8694-8695`).
-/// ZERO rand draws. `manualDirectionChange = true` (`:8449`/`:8815`)
+/// ZERO rand draws. `manualDirectionChange = true` (`:8500`/`:8869`)
 /// keeps the post-movement direction rewrite off — the arm's own write
 /// stands.
 pub(crate) fn ai_zoologist_strike(p: &mut Projectile) {
-    // `:43097-43098` — the velocity brake.
+    // `:43864-43865` — the velocity brake.
     p.vel.x *= 0.2;
     p.vel.y = 0.0;
-    // `:43099-43103` — the facing pair.
+    // `:43866-43870` — the facing pair.
     p.sprite_direction = 1;
     p.direction = 1;
     if p.vel.x < 0.0 {
         p.sprite_direction = -1;
         p.direction = -1;
     }
-    // `:43104-43108` — the frame clamp at projFrames − 1.
+    // `:43871-43875` — the frame clamp at projFrames − 1.
     p.frame += 1;
     let frames = crate::projectile::proj_frames(p.kind) as i32;
     if p.frame >= frames {
@@ -398,10 +398,10 @@ pub(crate) fn ai_zoologist_strike(p: &mut Projectile) {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 184 — AI_184_BadTorchLuck (Projectile.cs:42787-42822)
+// aiStyle 184 — AI_184_BadTorchLuck (Projectile.cs:43524-43559)
 // ---------------------------------------------------------------------------
 
-/// `SelfHurtPlayers` (`Projectile.cs:15025-15062`) for the 949 — the
+/// `SelfHurtPlayers` (`Projectile.cs:15033-15073`) for the 949 — the
 /// Torch God's fireball hurts its OWN owner when the biome-torch unlock
 /// is missing. The 949 sets no `ownerHitCheck`/`trap`/gravestone row, so
 /// the melee-line gate, the sweater halving and the gravestone index
@@ -409,7 +409,7 @@ pub(crate) fn ai_zoologist_strike(p: &mut Projectile) {
 /// is FALSE for the 949 — the hurt rides `pvp: false` and the death
 /// reason's player index −1 (the port's `hurt` carries no pvp lane; the
 /// single-player fold, ANALYSIS). The C#'s post-hurt `StatusPlayer` gate
-/// (`:15050-15053`) is a no-op for the 949 — it applies no debuff.
+/// (`:15061-15064`) is a no-op for the 949 — it applies no debuff.
 ///
 /// LEGACY TEST-ONLY COPY: the live 949 self-hurt is
 /// `projectile_ai_torch_god::self_hurt_players`; the aiStyle-184 dispatch
@@ -422,7 +422,7 @@ fn torch_god_self_hurt(
     rng: &mut dyn DropRng,
 ) {
     let Some(player) = player else { return };
-    // `:15028` — the active/dead/immune/colliding gates. The port's
+    // `:15036` — the active/dead/immune/colliding gates. The port's
     // liveness is `hp > 0` + `!dead`; `immune` is the field; the hitbox
     // is the strict XNA overlap.
     if player.dead || player.hp <= 0 || player.immune {
@@ -436,20 +436,20 @@ fn torch_god_self_hurt(
     ) {
         return;
     }
-    // `:15032` — the knockback direction: away from the fireball.
+    // `:15040` — the knockback direction: away from the fireball.
     p.direction = if !(pcx < c.x) { 1 } else { -1 };
-    // `:15033-15039` — the damage: no FixedSelfDamageForPlayers row for
+    // `:15041-15047` — the damage: no FixedSelfDamageForPlayers row for
     // 949 (`ProjectileID.cs:342-422`), so the shot's own damage rides
     // `DamageVar(damage, -luck)` (`Main.cs:66118-66145`).
     let num2 = tr_core::damage::damage_var(rng, p.damage as f32, -player.luck_state.luck);
-    // `:15050` — `Hurt(dodgeable: IsDamageDodgeable(), ...)`; the 949 is
+    // `:15061` — `Hurt(dodgeable: IsDamageDodgeable(), ...)`; the 949 is
     // not in the 9999-damage exemption set, so dodgeable = true. The source
     // is `PlayerDeathReason.ByProjectile` — the shimmer gate (`Player.cs:
     // 38768`) reads `CanHitPastShimmer[949]`.
     player.hurt_with_source(num2, c.x, rng, true, p.kind);
 }
 
-/// `AI_184_BadTorchLuck` (`Projectile.cs:42787-42822`) — the Torch God's
+/// `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`) — the Torch God's
 /// fireball (949). The owner-gated self-hurt (no biome-torch unlock), the
 /// one-shot `Item8` cue, the `ai[1]` velocity-length drain that re-arms
 /// `tileCollide` at zero, and the four-dust trail (one `Next(3)` gate per
@@ -460,7 +460,7 @@ fn torch_god_self_hurt(
 /// LEGACY TEST-ONLY COPY — NOT WIRED. The aiStyle-184 dispatch calls
 /// `projectile_ai_torch_god::ai_184_bad_torch_luck`, whose census is
 /// complete: per dust it replays `Dust.NewDust`'s six base rolls plus the
-/// torch-family seventh before this arm's `Next(3)` (`:42810-42811`).
+/// torch-family seventh before this arm's `Next(3)` (`:43548-43551`).
 /// This copy deliberately keeps only the explicit `Next(3)` (the dust-body
 /// skip convention) and is `#[cfg(test)]`; it exists only for the
 /// `w4_d19` witnesses below. Do not re-point the dispatch here without
@@ -472,26 +472,26 @@ pub(crate) fn ai_bad_torch_luck(
     local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
-    // `:42789-42792` — the self-hurt gate: local owner + no unlock. The
+    // `:43526-43529` — the self-hurt gate: local owner + no unlock. The
     // player borrow is reborrowed for the read, then moved into the hurt.
     let unlocked = player.as_deref().is_some_and(|pl| pl.unlocked_biome_torches);
     if p.owner == local_owner && !unlocked {
         torch_god_self_hurt(p, player.as_deref_mut(), rng);
     }
-    // `:42793-42797` — the one-shot magic-missile cue.
+    // `:43530-43534` — the one-shot magic-missile cue.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         let c = center_of(p);
         p.wants_sound = Some((2, 8, c.x, c.y, 0.0, 1.0));
     }
-    // `:42798-42805` — the flight-distance drain; at zero the fireball
+    // `:43535-43542` — the flight-distance drain; at zero the fireball
     // starts colliding with tiles.
     if p.ai[1] > 0.0 {
         p.ai[1] -= p.vel.length();
     } else {
         p.tile_collide = true;
     }
-    // `:42806-42821` — the four-dust trail: the position steps along the
+    // `:43543-43558` — the four-dust trail: the position steps along the
     // velocity, each dust rolls its `Next(3)` noGravity gate (explicit,
     // stays); the `velocity *= 0.3` and the 66 disco arm are dust-body
     // writes (skipped). ZERO further draws.
@@ -500,20 +500,20 @@ pub(crate) fn ai_bad_torch_luck(
     let mut num3 = 0.0f32;
     while num3 < num2 {
         let _pos = p.pos + p.vel / num2 * num3;
-        // The noGravity gate (`:42811`). This test-only copy keeps only the
+        // The noGravity gate (`:43548`). This test-only copy keeps only the
         // explicit draw; the live torch-god machine replays Dust.NewDust's
         // six + family seventh per dust before this one.
-        let _ = rng.next_range(0, 3); // the noGravity gate (`:42811`)
+        let _ = rng.next_range(0, 3); // the noGravity gate (`:43548`)
         num3 += 1.0;
     }
     let _ = num; // the dust type feeds only the skipped body
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 185 — AI_185_LifeDrain (Projectile.cs:42631-42665)
+// aiStyle 185 — AI_185_LifeDrain (Projectile.cs:43366-43400)
 // ---------------------------------------------------------------------------
 
-/// `AI_185_LifeDrain` (`Projectile.cs:42631-42665`) — the Soul Drain
+/// `AI_185_LifeDrain` (`Projectile.cs:43366-43400`) — the Soul Drain
 /// (476): on the FIRST tick only, and only for the local owner, scan for
 /// a damageable NPC hitbox overlap (else a hostile PvP player — the
 /// single-player fold refuses it, module doc); on a hit pay the held
@@ -526,12 +526,12 @@ pub(crate) fn ai_life_drain(
     npcs: &[Npc],
     local_owner: u8,
 ) {
-    // `:42633-42636` — the owner + first-tick gate.
+    // `:43368-43371` — the owner + first-tick gate.
     if p.owner != local_owner || p.local_ai[0] != 0.0 {
         return;
     }
     let Some(player) = player else { return };
-    // `:42638-42647` — the NPC scan: active, not town, not
+    // `:43373-43382` — the NPC scan: active, not town, not
     // dontTakeDamage, not friendly, hitbox overlap. The port's liveness
     // is `hp > 0`; the town gate rides `is_town_npc_like` (the vanilla
     // `townNPC` flag set).
@@ -549,10 +549,10 @@ pub(crate) fn ai_life_drain(
             }
         }
     }
-    // `:42648-42659` — the 255-player PvP scan: the port's single player
+    // `:43383-43394` — the 255-player PvP scan: the port's single player
     // is the owner itself, and `whoAmI != player.whoAmI` refuses it — the
     // loop never fires (the documented single-player fold).
-    // `:42660-42664` — the pay + the latch.
+    // `:43395-43399` — the pay + the latch.
     if flag {
         let mana = crate::registry::item(player.held_item_kind)
             .map(|d| d.mana)
@@ -569,10 +569,10 @@ pub(crate) fn ai_life_drain(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 186 — AI_186_PrincessWeapon (Projectile.cs:42667-42785)
+// aiStyle 186 — AI_186_PrincessWeapon (Projectile.cs:43402-43522)
 // ---------------------------------------------------------------------------
 
-/// `AI_186_PrincessWeapon` (`Projectile.cs:42667-42785`) — the Resonance
+/// `AI_186_PrincessWeapon` (`Projectile.cs:43402-43522`) — the Resonance
 /// Scepter's blast (950): the 60-tick life, the opacity fade, the
 /// double-eased scale bloom and the `localAI[0]` draw-scale twin, then
 /// the two 3-iteration dust rings (the `Next(2)` gates + the angle/fadeIn
@@ -580,14 +580,14 @@ pub(crate) fn ai_life_drain(
 /// `Next(4)` particle gate (the orchestrator is the particle layer's
 /// skip) and the tick-50 four-pair particle burst (draw-free).
 pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:42669-42675` — the 60-tick kill.
+    // `:43404-43410` — the 60-tick kill.
     let num = 60.0f32;
     p.ai[0] += 1.0;
     if p.ai[0] >= num {
         kill(p);
         return;
     }
-    // `:42676-42685` — the fade, the eased scale and the draw-scale twin.
+    // `:43411-43422` — the fade, the eased scale and the draw-scale twin.
     set_opacity(p, remap(p.ai[0], 0.0, num, 1.0, 0.0));
     let num2 = p.ai[0] / num;
     let num3 = 1.0 - (1.0 - num2) * (1.0 - num2);
@@ -598,13 +598,13 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
     let num7 = remap(p.ai[0], 20.0, num, 0.0, 1.0);
     let num8 = 1.0 - (1.0 - num7) * (1.0 - num7);
     p.local_ai[0] = (0.4 + 0.6 * (1.0 - (1.0 - num8) * (1.0 - num8))) * num6;
-    // `:42686-42689` — the ring radius base (INTEGER width / 2) and the
+    // `:43423-43426` — the ring radius base (INTEGER width / 2) and the
     // dust constants. `newColor` (hslToRgb × Opacity) feeds only the
     // skipped dust tint — rand-free, no draw.
     let num9 = p.w as i32 / 2;
     let num10 = 6.0f32;
     let num11 = 2.0f32;
-    // `:42690-42719` — the first dust ring (the +π/4 tangent, the −2
+    // `:43427-43456` — the first dust ring (the +π/4 tangent, the −2
     // velocity). Each iteration: the Next(2) gate, on a hit the angle
     // NextFloat + the fadeIn NextFloat. The CloneDust white twin is a
     // dust-body copy (no further explicit draws).
@@ -615,25 +615,25 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
                 let vector = rotated_by(Vec2::new(1.0, 0.0), angle as f64);
                 let _vector2 = vector * (num9 as f32 * p.scale);
                 let _vector4 = rotated_by(vector, 0.7853981852531433);
-                let _ = rng.next_float(); // fadeIn (`:42705`)
+                let _ = rng.next_float(); // fadeIn (`:43442`)
                 let _ = num10;
                 let _ = num11;
             }
         }
     }
-    // `:42720-42748` — the second ring (the −6 offset, the +2 velocity;
-    // the C# OVERWRITES velocity with `base.velocity * 0.5` at `:42738`
+    // `:43457-43485` — the second ring (the −6 offset, the +2 velocity;
+    // the C# OVERWRITES velocity with `base.velocity * 0.5` at `:43475`
     // — a dust-body write, skipped with the body).
     if num2 < 0.9 {
         for _ in 0..3 {
             if rng.next_range(0, 2) == 0 {
                 let angle = rng.next_float() * (PI * 2.0);
                 let _vector5 = rotated_by(Vec2::new(1.0, 0.0), angle as f64);
-                let _ = rng.next_float(); // fadeIn (`:42735`)
+                let _ = rng.next_float(); // fadeIn (`:43472`)
             }
         }
     }
-    // `:42749-42764` — the particle sprinkle: ONE iteration (the float
+    // `:43486-43501` — the particle sprinkle: ONE iteration (the float
     // loop `num14 = 0; num14 < 0.8; num14++` runs once), the Next(4) gate
     // stays; the RequestParticleSpawn is the particle layer's skip.
     if num2 < 0.95 {
@@ -645,7 +645,7 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
             num14 += 1.0;
         }
     }
-    // `:42765-42784` — the tick-50 burst: four deterministic particle
+    // `:43502-43521` — the tick-50 burst: four deterministic particle
     // pairs, ZERO draws (the orchestrator skip).
     if p.ai[0] == num - 10.0 {
         let mut num15 = 0.0f32;
@@ -657,10 +657,10 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 190 — AI_190_NightsEdge (Projectile.cs:41972-42227)
+// aiStyle 190 — AI_190_NightsEdge (Projectile.cs:42683-42946)
 // ---------------------------------------------------------------------------
 
-/// `Projectile.IsTileSolidForImpact` (`Projectile.cs:41848-41859`) — the
+/// `Projectile.IsTileSolidForImpact` (`Projectile.cs:42552-42563`) — the
 /// spore scan's tile gate: active, not actuated, `Main.tileSolid[type]`.
 /// The `treatPlatformsAsNonSolid` parameter defaults false at every call
 /// site here, so the platform arm is unreachable (kept out).
@@ -670,7 +670,7 @@ fn tile_solid_for_impact(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `FindChlorophyteSporeCloudSpawn` (`Projectile.cs:41810-41846`) — scan
+/// `FindChlorophyteSporeCloudSpawn` (`Projectile.cs:42514-42550`) — scan
 /// the 6×5 tile window ahead of the swing (the x direction follows the
 /// velocity sign) for the exposed solid top nearest the probe point; on
 /// a hit the spawn position snaps to the column centre / the top edge.
@@ -687,7 +687,7 @@ fn find_spore_cloud_spawn(
     let num2 = (spawn_position.x / 16.0) as i32;
     let num3 = (spawn_position.y / 16.0) as i32;
     let vector2 = Vec2::new((num2 * 16 + 8) as f32, (num3 * 16 + 8) as f32);
-    // `:41820-41827` — the scan window leans AGAINST the flight: a
+    // `:42524-42531` — the scan window leans AGAINST the flight: a
     // rightward swing scans 5 columns left, a leftward one 5 right.
     let (num4, num5) = if p.vel.x > 0.0 { (-5, 0) } else { (0, 5) };
     for i in num4..=num5 {
@@ -716,11 +716,11 @@ fn find_spore_cloud_spawn(
 /// (`wants_dart_spawns`'s shape): `(x, y, vx, vy, damage, ai1)`. The C#
 /// `NewProjectile(..., 1128, damage, 0f, owner)` — knockback 0, ai0 0,
 /// the owner/damage ride the parent slot. The ground-bloom clouds
-/// (`:41944`) pass no ai1 (0); the sweep cloud (`:42172`) passes
+/// (`:42653`) pass no ai1 (0); the sweep cloud (`:42889`) passes
 /// `num26 = 90 + Next(60)` as ai1 (the cloud's lifetime seed).
 pub(crate) type SporeSpawn = (f32, f32, f32, f32, i32, f32);
 
-/// `SpawnChlorophyteSporeCloud` (`Projectile.cs:41861-41970`) — the
+/// `SpawnChlorophyteSporeCloud` (`Projectile.cs:42565-42681`) — the
 /// Chlorophyte Claymore's ground-bloom: walk the tile columns around the
 /// impact, count the exposed tops, roll the per-column spawn gate and
 /// queue the 1128 clouds; on any spawn the 1129 blade-slam intent rides
@@ -728,9 +728,9 @@ pub(crate) type SporeSpawn = (f32, f32, f32, f32, i32, f32);
 /// dispatch). The dust rows' EXPLICIT fadeIn/scale floats stay; the
 /// `KillTile_MakeTileDust` internal rolls are the pool-occupancy skip
 /// (module doc). `owned_1128` is the owner's live spore count
-/// (`ownedProjectileCounts[1128]`, `:41874`) — the spawn-chance remap.
+/// (`ownedProjectileCounts[1128]`, `:42578`) — the spawn-chance remap.
 /// Returns the queued clouds and the optional slam `(x, y, damage, ai1,
-/// ai2)` — the 1129 spawn (`:41967`) passes ai1 = 128 / ai2 = 96.
+/// ai2)` — the 1129 spawn (`:42678`) passes ai1 = 128 / ai2 = 96.
 fn spawn_spore_cloud(
     p: &mut Projectile,
     world: &World,
@@ -741,7 +741,7 @@ fn spawn_spore_cloud(
     rng: &mut dyn DropRng,
 ) -> (Vec<SporeSpawn>, Option<(f32, f32, i32, f32, f32)>) {
     let mut clouds = Vec::new();
-    // `:41863-41872` — the column window (the ±2 row band, the 5-column
+    // `:42567-42576` — the column window (the ±2 row band, the 5-column
     // lean against the flight).
     let mut px = (spawn_position.x as i32) / 16;
     let mut px2 = (spawn_position.x as i32) / 16;
@@ -752,12 +752,12 @@ fn spawn_spore_cloud(
     } else {
         px2 += 5;
     }
-    // `:41873-41875` — the spawn chance: 1 at ≤10 owned clouds, 0.2 at
+    // `:42577-42579` — the spawn chance: 1 at ≤10 owned clouds, 0.2 at
     // ≥100, the clamped remap between.
     let mut flag = false;
     let num = remap(owned_1128 as f32, 10.0, 100.0, 1.0, 0.2);
     for i in px..=px2 {
-        // `:41878-41888` — the exposed-top count (local owner only).
+        // `:42582-42592` — the exposed-top count (local owner only).
         let mut num3 = 0;
         if p.owner == local_owner {
             for j in py..=py2 {
@@ -769,13 +769,13 @@ fn spawn_spore_cloud(
             }
         }
         for k in py..=py2 {
-            // `:41891-41946` — the exposed-top cell bloom (its own helper).
+            // `:42593-42656` — the exposed-top cell bloom (its own helper).
             if spore_cell_bloom(p, world, i, k, local_owner, num, num3, player_direction, rng, &mut clouds) {
                 flag = true;
             }
         }
     }
-    // `:41949-41969` — the blade slam: the offset point ahead of the
+    // `:42658-42679` — the blade slam: the offset point ahead of the
     // swing (the 0.8-progress angle), lifted 48 and shifted by the
     // facing; the 1129 spawn carries ai0 = 128 / ai1 = 96 and the FULL
     // damage. The Item167 cue rides the sound seam.
@@ -799,8 +799,8 @@ fn spawn_spore_cloud(
     (clouds, slam)
 }
 
-/// `SpawnChlorophyteSporeCloud`'s per-cell body (`Projectile.cs:41891-
-/// 41946`): only an exposed solid top blooms. The two tile-dust rows'
+/// `SpawnChlorophyteSporeCloud`'s per-cell body (`Projectile.cs:42593-
+/// 42656`): only an exposed solid top blooms. The two tile-dust rows'
 /// EXPLICIT velocity.Y floats stay (the `KillTile_MakeTileDust` internals
 /// are the pool-occupancy skip), then the 25-dust ring's fadeIn floats.
 /// Non-local owners bloom no clouds. A lone exposed top (`num3 == 1`)
@@ -819,38 +819,38 @@ fn spore_cell_bloom(
     rng: &mut dyn DropRng,
     clouds: &mut Vec<SporeSpawn>,
 ) -> bool {
-    // `:41891-41895` — only exposed solid tops bloom.
+    // `:42595-42599` — only exposed solid tops bloom.
     let Some(t) = world.tile(i, k) else { return false };
     if !tile_solid_for_impact(world, i, k) || tile_solid_for_impact(world, i, k - 1) {
         return false;
     }
-    // `:41896-41914` — the two tile-dust rows: the count is
+    // `:42600-42618` — the two tile-dust rows: the count is
     // `KillTile_GetTileDustAmount(fail: true) * 6`; each dust's EXPLICIT
     // velocity.Y NextFloat stays. `num2 = 4 >= 2` always, so the second
     // row (amount − 1) always runs.
     let num4 = crate::collision::tile_dust_amount(t.kind, true, t.frame_x) * 6;
     for _ in 0..num4 {
-        let _ = rng.next_float(); // velocity.Y *= NextFloat (`:41901`)
+        let _ = rng.next_float(); // velocity.Y *= NextFloat (`:42605`)
     }
     for _ in 0..(num4 - 1) {
-        let _ = rng.next_float(); // the second row (`:41911`)
+        let _ = rng.next_float(); // the second row (`:42615`)
     }
-    // `:41915-41930` — the 25-dust ring: one fadeIn NextFloat each
-    // (`:41928`); the ring positions are deterministic.
+    // `:42619-42634` — the 25-dust ring: one fadeIn NextFloat each
+    // (`:42632`); the ring positions are deterministic.
     for _ in 0..25 {
         let _ = rng.next_float();
     }
-    // `:41931-41934` — non-local owners bloom no clouds.
+    // `:42635-42638` — non-local owners bloom no clouds.
     if p.owner != local_owner {
         return false;
     }
-    // `:41936-41946` — the cloud spawn(s).
+    // `:42640-42655` — the cloud spawn(s).
     let num6 = if num3 != 1 { 1 } else { 2 };
     for n in 0..num6 {
         if !(rng.next_float() > chance) {
             let num7 = -0.25 * p.vel.x;
             let num8 = 0.25 * p.vel.x - num7;
-            // `:41943` — the jitter reads the OWNER's direction
+            // `:42648` — the jitter reads the OWNER's direction
             // (`Main.player[owner].direction`), not the swing's.
             let vx = rng.next_float() * num8 + num7
                 + (player_direction * 4) as f32 * rng.next_float();
@@ -872,7 +872,7 @@ pub(crate) struct ClaymoreSpores {
 }
 
 /// The 1126 Chlorophyte Claymore's spore half (`AI_190_NightsEdge`
-/// `:42078-42182`), split out so the main arm stays a readable window.
+/// `:42791-42899`), split out so the main arm stays a readable window.
 /// `num` is the swing progress (`localAI[0] / ai[1]`), `num9`/`num10` the
 /// C#'s 0.8 window / 170 reach constants. The vertical-swing latch
 /// (`localAI[2]`) gates the ground bloom; the horizontal sweep rolls the
@@ -888,24 +888,24 @@ fn claymore_spore_tick(
     let mut out = ClaymoreSpores { clouds: Vec::new(), slam: None };
     let num9 = 0.8f32;
     let num10 = 170;
-    // The owner reads the bloom needs (`:41874`/`:41943`): the live
+    // The owner reads the bloom needs (`:42578`/`:42648`): the live
     // spore count and the facing. Without a player both fold to 0 / 1.
     let owned = player.map(|pl| pl.owned_projectile_counts[1128]).unwrap_or(0);
     let player_direction = player.map(|pl| pl.facing).unwrap_or(1);
-    // `:42082-42145` — the vertical swing (the spawn-time velocity.Y == 0
+    // `:42795-42860` — the vertical swing (the spawn-time velocity.Y == 0
     // latch): the dust sprinkle, then the 0.8-progress ground bloom.
     if p.local_ai[2] == 1.0 {
         let num11 = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
         let _vector5 = rotation_vector(num11 + p.ai[0] * (PI / 2.0));
-        // `:42087-42092` — the opacity-gated dust (one NextFloat gate;
+        // `:42800-42805` — the opacity-gated dust (one NextFloat gate;
         // the taken branch's NewDustPerfect 157 body skips, no explicit
         // inner draws).
         if rng.next_float() * 2.0 < opacity_of(p) {
-            let _ = rng.next_float(); // the radial position (`:42089`)
+            let _ = rng.next_float(); // the radial position (`:42802`)
         }
         let num12 = (p.local_ai[0] - 1.0) / p.ai[1];
         let num13 = (num10 as f32 * 0.5 - 4.0) * p.scale;
-        // `:42095-42132` — the bloom trigger: the progress crosses 0.8
+        // `:42808-42845` — the bloom trigger: the progress crosses 0.8
         // this tick. The find-or-fan search rides its own helper.
         if num >= num9 && num12 < num9 {
             let (clouds, slam) = claymore_bloom_search(
@@ -914,9 +914,9 @@ fn claymore_spore_tick(
             out.clouds = clouds;
             out.slam = slam;
         }
-        // `:42133-42144` — the pre-bloom dust arc: four dusts at the
+        // `:42846-42859` — the pre-bloom dust arc: four dusts at the
         // lerped reach point, each with the NextVector2Square jitter
-        // (TWO NextFloat draws, X then Y, `Utils.cs:1251-1254`).
+        // (TWO NextFloat draws, X then Y, `Utils.cs:1278-1281`).
         if num <= num9 {
             let num19 = lerp(num13 * 0.5, num13, num / num9);
             let num20 = remap(num / num9, 0.0, 1.0, -PI / 4.0, 0.0);
@@ -930,7 +930,7 @@ fn claymore_spore_tick(
             }
         }
     }
-    // `:42146-42175` — the sweep spawn (both swing orientations): while
+    // `:42861-42892` — the sweep spawn (both swing orientations): while
     // the progress is inside the 0.8 window, roll the melee-speed gate
     // and queue a 1128 at the arc point. LOCAL OWNER ONLY.
     if num <= num9 {
@@ -938,11 +938,11 @@ fn claymore_spore_tick(
             out.clouds.push(cloud);
         }
     }
-    // `:42176-42181` — the green AddLight: the lighting skip.
+    // `:42893-42898` — the green AddLight: the lighting skip.
     out
 }
 
-/// `AI_190_NightsEdge`'s ground-bloom search (`Projectile.cs:42095-42132`):
+/// `AI_190_NightsEdge`'s ground-bloom search (`Projectile.cs:42808-42845`):
 /// the probe point at the 0.8-angle on the reach ring, then the
 /// `FindChlorophyteSporeCloudSpawn` probe; on a miss the fan search walks
 /// ±20/±12 π/64 steps (the −step side first each iteration). On a hit the
@@ -968,7 +968,7 @@ fn claymore_bloom_search(
     if found {
         return spawn_spore_cloud(p, world, adjusted, local_owner, owned, player_direction, rng);
     }
-    // `:42108-42130` — the fan search.
+    // `:42821-42843` — the fan search.
     let mut num18 = 0.0f32;
     while num18 <= num16 || num18 <= num17 {
         num18 += num15;
@@ -994,7 +994,7 @@ fn claymore_bloom_search(
     (Vec::new(), None)
 }
 
-/// `AI_190_NightsEdge`'s sweep spawn (`Projectile.cs:42146-42175`): the
+/// `AI_190_NightsEdge`'s sweep spawn (`Projectile.cs:42861-42892`): the
 /// arc point at the lerped reach, the melee-speed `Next` gate (the two
 /// progress thirds force it), and the 1128 queue with ai1 = 90 + Next(60).
 /// Returns the cloud payload or `None` (non-local owner / no player / the
@@ -1022,7 +1022,7 @@ fn claymore_sweep_spawn(
     let pl = player?;
     let num25 = 0.75f32;
     let vector9 = Vec2::new(pl.vx, pl.vy) * 0.77 + vector7 * 5.0;
-    // `:42160` — the melee-speed gate: the Remap of the inverted
+    // `:42877` — the melee-speed gate: the Remap of the inverted
     // meleeSpeed (1 → 4, 1/3 → 2), truncated, is the Next bound; a 0 roll
     // spawns. The two progress thirds force the spawn regardless.
     let melee = pl.melee_speed(pl.held_item_kind);
@@ -1038,7 +1038,7 @@ fn claymore_sweep_spawn(
     if !spawn_flag {
         return None;
     }
-    // `:42172` — the 1128 spawn: ai1 = num26 (the cloud's lifetime seed),
+    // `:42889` — the 1128 spawn: ai1 = num26 (the cloud's lifetime seed),
     // damage × 0.75. The seed rides the spawn payload — the PARENT's
     // localAI[1] is the fixed swing duration the progress-thirds gates
     // read, never overwritten here.
@@ -1052,7 +1052,7 @@ fn claymore_sweep_spawn(
     ))
 }
 
-/// `AI_190_NightsEdge` (`Projectile.cs:41972-42227`) — the seven
+/// `AI_190_NightsEdge` (`Projectile.cs:42683-42946`) — the seven
 /// big-sword slashes. The shared spine: the first-tick cues (984's
 /// Item60, 1126's vertical-swing latch), the `localAI[0]` age, the
 /// progress-scaled rotation around the owner's rotated hand, the
@@ -1072,26 +1072,27 @@ pub(crate) fn ai_nights_edge(
     rng: &mut dyn DropRng,
 ) -> ClaymoreSpores {
     let mut spores = ClaymoreSpores { clouds: Vec::new(), slam: None };
-    // `:41974-41989` — the first-tick block.
+    // `:42685-42700` — the first-tick block.
     if p.local_ai[0] == 0.0 {
         if p.kind == 984 {
-            // The Item60 cue; the post-play ×0.65 volume scale is the
-            // S1-E-21h deferred-scale deviation.
-            p.wants_sound = Some((2, 60, p.pos.x, p.pos.y, 0.0, 1.0));
+            // `:42687-42694` — the Item60 cue; the post-play
+            // `soundEffectInstance.Volume *= 0.65f` (`:42692`) rides the
+            // tuple's volumeScale field.
+            p.wants_sound = Some((2, 60, p.pos.x, p.pos.y, 0.0, 0.65));
         }
         if p.kind == 1126 {
             p.local_ai[2] = if p.vel.y == 0.0 { 1.0 } else { 0.0 };
             p.vel.y = 0.0;
         }
     }
-    // `:41990-41994` — the age, the progress, the rotation. The owner
+    // `:42701-42707` — the age, the progress, the rotation. The owner
     // reads fold to the slot centre / zero rotation without a player.
     p.local_ai[0] += 1.0;
     let num = p.local_ai[0] / p.ai[1];
     let num2 = p.ai[0];
     let full_rotation = player.as_deref().map(|pl| pl.full_rotation).unwrap_or(0.0);
     p.rot = PI * num2 * num + to_rotation(p.vel) + num2 * PI + full_rotation;
-    // `:41995-42016` — the per-kind scale pair.
+    // `:42708-42729` — the per-kind scale pair.
     let mut num3 = 0.2f32;
     let mut num4 = 1.0f32;
     match p.kind {
@@ -1106,7 +1107,7 @@ pub(crate) fn ai_nights_edge(
         }
         _ => {}
     }
-    // `:42017-42018` — the centre pin and the progress scale.
+    // `:42730-42731` — the centre pin and the progress scale.
     let anchor = match player.as_deref() {
         Some(pl) => {
             let (mcx, mcy) = pl.mounted_center();
@@ -1116,7 +1117,7 @@ pub(crate) fn ai_nights_edge(
     };
     set_center(p, anchor - p.vel);
     p.scale = num4 + num * num3;
-    // `:42019-42049` — the 972 Night's Edge / 1043 Flint thrust extension
+    // `:42732-42762` — the 972 Night's Edge / 1043 Flint thrust extension
     // + the 972 dust sprinkle.
     if p.kind == 972 {
         nights_edge_thrust(p, num, num2);
@@ -1125,28 +1126,28 @@ pub(crate) fn ai_nights_edge(
     if p.kind == 1043 && num2.abs() < 0.2 {
         nights_edge_thrust(p, num, num2);
     }
-    // `:42050-42077` — the 982 Excalibur / 997 Horseman's Blade dusts.
+    // `:42763-42790` — the 982 Excalibur / 997 Horseman's Blade dusts.
     if p.kind == 982 {
         excalibur_dust(p, rng, 2.0, 1.5);
     }
     if p.kind == 997 {
         horseman_dust(p, rng);
     }
-    // `:42078-42182` — the 1126 Chlorophyte Claymore's spore machine.
+    // `:42791-42899` — the 1126 Chlorophyte Claymore's spore machine.
     if p.kind == 1126 {
         spores = claymore_spore_tick(p, world, player.as_deref(), local_owner, num, rng);
     }
-    // `:42183-42198` — the 983 True Excalibur: the HotPink twin of 982
+    // `:42900-42915` — the 983 True Excalibur: the HotPink twin of 982
     // (the first gate's multiplier is 1, not 2).
     if p.kind == 983 {
         excalibur_dust(p, rng, 1.0, 1.5);
     }
-    // `:42199-42221` — the 984 Terra Blade: the colour-ramped dust pair
-    // (the AddLight at `:42206` is the lighting skip).
+    // `:42916-42940` — the 984 Terra Blade: the colour-ramped dust pair
+    // (the AddLight at `:42923` is the lighting skip).
     if p.kind == 984 {
         terra_blade_dust(p, rng);
     }
-    // `:42222-42226` — the spawn-scale multiplier and the progress kill.
+    // `:42941-42945` — the spawn-scale multiplier and the progress kill.
     p.scale *= p.ai[2];
     if num >= 1.0 {
         kill(p);
@@ -1155,7 +1156,7 @@ pub(crate) fn ai_nights_edge(
 }
 
 /// `AI_190_NightsEdge`'s small-amplitude thrust extension
-/// (`Projectile.cs:42021-42027` / `:42043-42049`): while `|ai[0]| < 0.2`
+/// (`Projectile.cs:42734-42740` / `:42756-42762`): while `|ai[0]| < 0.2`
 /// the rotation spins extra, the position pushes along the normalized
 /// velocity by the 10→(ai[1]−5) remap × 45, and the scale gains × 0.4.
 /// Shared by the 972 and the 1043.
@@ -1168,7 +1169,7 @@ fn nights_edge_thrust(p: &mut Projectile, num: f32, num2: f32) {
     }
 }
 
-/// The 972 Night's Edge dust sprinkle (`Projectile.cs:42028-42041`): the
+/// The 972 Night's Edge dust sprinkle (`Projectile.cs:42741-42754`): the
 /// `Next(2)` gate, on a hit the direction float + the `Next(5)` dust-14
 /// gate + the `Next(2)` dust-27 gate. The dust bodies skip.
 fn nights_edge_972_dust(p: &Projectile, rng: &mut dyn DropRng) {
@@ -1185,7 +1186,7 @@ fn nights_edge_972_dust(p: &Projectile, rng: &mut dyn DropRng) {
 }
 
 /// The 982 Excalibur / 983 True Excalibur dust pair
-/// (`Projectile.cs:42050-42065` / `:42183-42198`): the direction float,
+/// (`Projectile.cs:42763-42778` / `:42900-42915`): the direction float,
 /// the first opacity gate (×`gate1`) with its three inner floats, then
 /// the second opacity gate (×`gate2`, the dust-43 body skip). The 982
 /// passes (2, 1.5); the 983 (1, 1.5).
@@ -1203,32 +1204,32 @@ fn excalibur_dust(p: &Projectile, rng: &mut dyn DropRng, gate1: f32, gate2: f32)
     }
 }
 
-/// The 997 Horseman's Blade dust (`Projectile.cs:42066-42077`): the
+/// The 997 Horseman's Blade dust (`Projectile.cs:42779-42790`): the
 /// direction float + ONE opacity gate (×2) with its radial-position
 /// float. The dust-6 body skips.
 fn horseman_dust(p: &Projectile, rng: &mut dyn DropRng) {
     let angle = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
     let _vector4 = rotation_vector(angle + p.ai[0] * (PI / 2.0));
     if rng.next_float() * 2.0 < opacity_of(p) {
-        let _ = rng.next_float(); // the radial position (`:42073`)
+        let _ = rng.next_float(); // the radial position (`:42786`)
     }
 }
 
-/// The 984 Terra Blade dust pair (`Projectile.cs:42199-42221`): the
+/// The 984 Terra Blade dust pair (`Projectile.cs:42916-42940`): the
 /// direction float, the ×2 opacity gate with its three inner floats,
 /// then the ×1 opacity gate whose dead colour expression still draws one
-/// float (`:42215`). The AddLight (`:42206`) and the dust-107 body skip.
+/// float (`:42934`). The AddLight (`:42923`) and the dust-107 body skip.
 fn terra_blade_dust(p: &Projectile, rng: &mut dyn DropRng) {
     let angle = p.rot + next_float_direction(rng) * (PI / 2.0) * 0.7;
     let _vector12 = center_of(p) + rotation_vector(angle) * 85.0 * p.scale;
     let _vector13 = rotation_vector(angle + p.ai[0] * (PI / 2.0));
     if rng.next_float() * 2.0 < opacity_of(p) {
-        let _ = rng.next_float(); // the radial position (`:42209`)
+        let _ = rng.next_float(); // the radial position (`:42928`)
         let _ = rng.next_float(); // the colour lerpToWhite
         let _ = rng.next_float(); // fadeIn
     }
     if rng.next_float() < opacity_of(p) {
-        // `:42215` — the C# computes a colour and DISCARDS it (a dead
+        // `:42934` — the C# computes a colour and DISCARDS it (a dead
         // expression); the NextFloat inside it still draws.
         let _ = rng.next_float();
         // Dust 107's velocity kicks read the player — body skip.
@@ -1363,7 +1364,7 @@ mod tests {
     // test bodies readable).
     const SOUL_DRAIN_ID: u16 = 476;
 
-    /// Style 183 (`:43097-43108`): the x brake, the y zero, the facing and
+    /// Style 183 (`:43864-43875`): the x brake, the y zero, the facing and
     /// the frame clamp at 7. ZERO draws.
     #[test]
     fn w4_d19_the_zoologist_strike_brakes_and_clamps_the_frame() {
@@ -1371,13 +1372,13 @@ mod tests {
         p.vel = Vec2::new(-10.0, 5.0);
         p.frame = 6;
         ai_zoologist_strike(&mut p);
-        assert_eq!(p.vel.x, -2.0, "×0.2 (`:43097`)");
-        assert_eq!(p.vel.y, 0.0, "(`:43098`)");
+        assert_eq!(p.vel.x, -2.0, "×0.2 (`:43864`)");
+        assert_eq!(p.vel.y, 0.0, "(`:43865`)");
         assert_eq!(p.direction, -1);
         assert_eq!(p.sprite_direction, -1);
-        assert_eq!(p.frame, 7, "6 + 1 (`:43104`)");
+        assert_eq!(p.frame, 7, "6 + 1 (`:43871`)");
         ai_zoologist_strike(&mut p);
-        assert_eq!(p.frame, 7, "clamped at projFrames − 1 (`:43105-43107`)");
+        assert_eq!(p.frame, 7, "clamped at projFrames − 1 (`:43872-43875`)");
         // The rightward flight flips the facing positive.
         let mut q = proj(929);
         q.vel = Vec2::new(10.0, 0.0);
@@ -1386,7 +1387,7 @@ mod tests {
         assert_eq!(q.vel.x, 2.0);
     }
 
-    /// Style 185 (`:42633-42664`): the first-tick NPC-overlap latch pays
+    /// Style 185 (`:43368-43399`): the first-tick NPC-overlap latch pays
     /// the held item's mana; a second tick (or a non-owner, or no overlap)
     /// never re-latches.
     #[test]
@@ -1400,7 +1401,7 @@ mod tests {
         // An NPC overlapping the 200×200 box.
         let npcs = [npc_at(p.pos.x + 10.0, p.pos.y + 10.0)];
         ai_life_drain(&mut p, Some(&mut pl), &npcs, 0);
-        assert_eq!(p.local_ai[0], 1.0, "the latch (`:42663`)");
+        assert_eq!(p.local_ai[0], 1.0, "the latch (`:43398`)");
         let paid = 100 - pl.mana;
         assert!(paid > 0, "CheckMana(pay: true) drained the bar");
         // The second tick refuses (localAI[0] != 0).
@@ -1419,7 +1420,7 @@ mod tests {
         assert_eq!(r.local_ai[0], 0.0);
     }
 
-    /// Style 186 (`:42669-42685`, `:42765`): the 60-tick kill, the opacity
+    /// Style 186 (`:43404-43422`, `:43502`): the 60-tick kill, the opacity
     /// fade, the eased scale and the tick-50 burst gate. The two dust
     /// rings roll 3 `Next(2)` gates each while `ai[0]/60 < 0.9`.
     #[test]
@@ -1444,11 +1445,11 @@ mod tests {
             ai_princess_weapon(&mut p, &mut rng);
         }
         assert_eq!(p.ai[0], 60.0);
-        assert!(!p.active, "the 60-tick kill (`:42671-42674`)");
+        assert!(!p.active, "the 60-tick kill (`:43406-43410`)");
         assert_eq!(p.time_left, 0);
     }
 
-    /// Style 182 (`:43124-43131`, `:43175`): the rate accrual, the 120-tick
+    /// Style 182 (`:43891-43898`, `:43946`): the rate accrual, the 120-tick
     /// kill and the opacity window. The dust loop draws while
     /// `localAI[0] < 60`.
     #[test]
@@ -1468,7 +1469,7 @@ mod tests {
         assert!((p.local_ai[0] - rate).abs() < 1e-4);
         assert!(p.active);
         // The one-shot cue latched (at the slot's OWN centre — the C#
-        // reads base.Center at `:43120`, before the orbit repositions it).
+        // reads base.Center at `:43887`, before the orbit repositions it).
         assert_eq!(p.local_ai[1], 1.0);
         assert_eq!(p.wants_sound, Some((2, 169, 1616.0, 816.0, 0.0, 1.0)));
         // The dust loop drew (localAI[0] < 60): at least the position
@@ -1479,11 +1480,11 @@ mod tests {
         for _ in 0..200 {
             ai_final_fractal(&mut p, Some(&owner), &mut rng);
         }
-        assert!(!p.active, "the 120-tick kill (`:43127-43130`)");
+        assert!(!p.active, "the 120-tick kill (`:43894-43897`)");
         assert!(p.local_ai[0] >= 120.0);
     }
 
-    /// Style 184 (`:42793-42805`, `:42808-42821`): the one-shot cue, the
+    /// Style 184 (`:43530-43542`, `:43545-43558`): the one-shot cue, the
     /// ai[1] drain that re-arms tileCollide, and the four `Next(3)` dust
     /// gates. The self-hurt needs the owner + no unlock + an overlap.
     #[test]
@@ -1497,9 +1498,9 @@ mod tests {
         p.ai[1] = 12.0;
         let mut rng = census();
         ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
-        assert_eq!(p.local_ai[0], 1.0, "the cue latch (`:42795`)");
+        assert_eq!(p.local_ai[0], 1.0, "the cue latch (`:43532`)");
         assert_eq!(p.wants_sound, Some((2, 8, p.pos.x + 2.0, p.pos.y + 2.0, 0.0, 1.0)));
-        assert_eq!(p.ai[1], 7.0, "12 − |v| = 12 − 5 (`:42800`)");
+        assert_eq!(p.ai[1], 7.0, "12 − |v| = 12 − 5 (`:43537`)");
         assert!(!p.tile_collide, "still draining");
         assert_eq!(rng.ranges.len(), 4, "four Next(3) dust gates");
         assert!(rng.ranges.iter().all(|&r| r == (0, 3)));
@@ -1509,15 +1510,15 @@ mod tests {
         assert_eq!(p.ai[1], -2.0);
         // The tick that ENTERS with ai[1] > 0 takes the drain arm (so
         // tileCollide is still false); the NEXT tick hits the else arm and
-        // re-arms collision (`:42798-42805`).
+        // re-arms collision (`:43535-43542`).
         assert!(!p.tile_collide, "the drain tick still took the ai[1] > 0 arm");
         ai_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
-        assert!(p.tile_collide, "the else arm (`:42804`)");
+        assert!(p.tile_collide, "the else arm (`:43541`)");
     }
 
     /// W4-d19 follow-up — the 949 self-hurt IS dodgeable
-    /// (`SelfHurtPlayers` `:15050` passes `IsDamageDodgeable()`; the 949
-    /// is outside the exactly-9999 Moon Lord exemption `:15067`, so the
+    /// (`SelfHurtPlayers` `:15061` passes `IsDamageDodgeable()`; the 949
+    /// is outside the exactly-9999 Moon Lord exemption `:15078`, so the
     /// parameter is TRUE): the hurt rides the shared `Player::hurt` dodge
     /// lane (`Player.cs:38214-38241` — sash → belt → brain → shadow).
     /// A belt-armed owner rolls the 1/10 dodge BEFORE any damage lands;
@@ -1532,7 +1533,7 @@ mod tests {
         let mut pl = crate::player::Player::spawn(&w);
         pl.black_belt = true;
         pl.unlocked_biome_torches = false; // the self-hurt lane is armed
-        // The fireball ON the player (the hitbox overlap gate `:15028`).
+        // The fireball ON the player (the hitbox overlap gate `:15036`).
         let mut p = proj(949);
         p.pos = Vec2::new(pl.x, pl.y);
         p.damage = 40;
@@ -1558,7 +1559,7 @@ mod tests {
         assert!(pl2.hp < hp2, "the un-dodged fireball hurts");
     }
 
-    /// Style 190's shared spine (`:41991-42018`, `:42222-42226`): the age,
+    /// Style 190's shared spine (`:42701-42731`, `:42941-42945`): the age,
     /// the progress rotation, the per-kind scale, the centre pin, the
     /// ×ai[2] scale and the progress-1 kill. The 972 dust gates draw.
     #[test]
@@ -1584,11 +1585,28 @@ mod tests {
         for _ in 0..25 {
             ai_nights_edge(&mut p, &w, Some(&mut pl), 0, &mut rng);
         }
-        assert!(!p.active, "the progress-1 kill (`:42223-42225`)");
+        assert!(!p.active, "the progress-1 kill (`:42942-42945`)");
     }
 
-    /// The 1126 vertical-swing latch (`:41984-41988`) and the spore
-    /// machine's sweep gate (`:42156-42172`): a zero velocity.Y latches
+    /// c1986 — `Projectile.cs:42689-42693`: the 984 Terra Blade's Item60 cue
+    /// plays at `Volume *= 0.65f`; the tuple's volumeScale carries 0.65.
+    #[test]
+    fn c1986_the_terra_blade_item60_cue_scales_volume_to_0_65() {
+        let w = world();
+        let mut pl = crate::player::Player::spawn(&w);
+        let mut p = proj(984);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.ai[0] = 1.0;
+        p.ai[1] = 20.0;
+        p.ai[2] = 1.0;
+        let (px, py) = (p.pos.x, p.pos.y);
+        let mut rng = census();
+        let _ = ai_nights_edge(&mut p, &w, Some(&mut pl), 0, &mut rng);
+        assert_eq!(p.wants_sound, Some((2, 60, px, py, 0.0, 0.65)));
+    }
+
+    /// The 1126 vertical-swing latch (`:42695-42699`) and the spore
+    /// machine's sweep gate (`:42873-42889`): a zero velocity.Y latches
     /// localAI[2] = 1; the sweep rolls the melee-speed gate and queues a
     /// 1128 with ai1 = 90 + Next(60).
     #[test]
@@ -1604,7 +1622,7 @@ mod tests {
         p.ai[2] = 1.0;
         let mut rng = census();
         let spores = ai_nights_edge(&mut p, &w, Some(&mut pl), 0, &mut rng);
-        assert_eq!(p.local_ai[2], 1.0, "the vertical latch (`:41986`)");
+        assert_eq!(p.local_ai[2], 1.0, "the vertical latch (`:42697`)");
         assert_eq!(p.vel.y, 0.0);
         // The sweep window (num = 1/30 ≤ 0.8) rolls the melee gate; the
         // CensusRng's Next returns 0 → the gate spawns. The progress-third
@@ -1612,12 +1630,12 @@ mod tests {
         assert!(!spores.clouds.is_empty(), "the sweep queued a 1128");
         let cloud = spores.clouds[0];
         // ai1 = 90 + Next(60); CensusRng returns min 0 → 90.
-        assert_eq!(cloud.5, 90.0, "the lifetime seed (`:42161`)");
+        assert_eq!(cloud.5, 90.0, "the lifetime seed (`:42878`)");
         // damage × 0.75.
         assert_eq!(cloud.4, (p.damage as f32 * 0.75) as i32);
     }
 
-    /// The spore ground-bloom (`:41861-41970`): an exposed solid top under
+    /// The spore ground-bloom (`:42565-42681`): an exposed solid top under
     /// the probe blooms a 1128 (a lone top spawns TWO) and queues the 1129
     /// slam with ai1 = 128 / ai2 = 96.
     #[test]
@@ -1636,14 +1654,14 @@ mod tests {
         let mut rng = census();
         let (clouds, slam) = spawn_spore_cloud(&mut p, &w, spawn_position, 0, 0, 1, &mut rng);
         assert!(!clouds.is_empty(), "the exposed top bloomed");
-        // A lone exposed top (num3 == 1) spawns TWO clouds (`:41936`).
+        // A lone exposed top (num3 == 1) spawns TWO clouds (`:42640`).
         assert_eq!(clouds.len(), 2, "the lone-top double spawn");
         for c in &clouds {
             assert_eq!(c.4, 75, "damage × 0.75");
             assert_eq!(c.5, 0.0, "the bloom clouds pass no ai1");
         }
         let slam = slam.expect("the slam rides with the bloom");
-        assert_eq!(slam.2, 100, "the full damage (`:41967`)");
+        assert_eq!(slam.2, 100, "the full damage (`:42678`)");
         assert_eq!(slam.3, 128.0, "ai1 = 128");
         assert_eq!(slam.4, 96.0, "ai2 = 96");
         assert_eq!(p.wants_sound, Some((2, 167, spawn_position.x, spawn_position.y, 0.0, 1.0)));
@@ -1673,9 +1691,9 @@ mod tests {
         let p = &pool.slots()[slot];
         assert!(p.active, "the envelope does NOT collapse (ai1 = 20, not 0)");
         assert_eq!(p.local_ai[0], 1.0);
-        // num = 1/20 — finite; scale = (1 + num·0.2)·ai2 (`:42018/:42222`).
+        // num = 1/20 — finite; scale = (1 + num·0.2)·ai2 (`:42731/:42941`).
         assert!((p.scale - (1.0 + (1.0 / 20.0) * 0.2)).abs() < 1e-5);
-        // Drive to localAI[0] = ai[1]: the progress-1 kill (`:42223-42225`).
+        // Drive to localAI[0] = ai[1]: the progress-1 kill (`:42942-42945`).
         for _ in 0..25 {
             ai_nights_edge(&mut pool.slots_mut()[slot], &w, Some(&mut pl), 0, &mut rng);
         }

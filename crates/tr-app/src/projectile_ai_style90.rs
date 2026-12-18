@@ -279,11 +279,14 @@ pub(crate) fn ai_magic_lantern(
         // (the dispatch runs kill_step after the arm either way).
         return;
     }
-    // `:32492-32503` — the idle rotation decay.
-    if p.rot > 3.14 {
+    // `:33016-33027` — the idle rotation decay. C# compares
+    // `(double)rotation` against the double literals 3.14 / ±0.01, so the
+    // f32 rotation is widened for the gates (3.14f32 > 3.14 fires the
+    // unwrap; 0.01f32 < 0.01 and -0.01f32 > -0.01 snap).
+    if (p.rot as f64) > 3.14 {
         p.rot -= 6.28;
     }
-    if p.rot > -0.01 && p.rot < 0.01 {
+    if (p.rot as f64) > -0.01 && (p.rot as f64) < 0.01 {
         p.rot = 0.0;
     } else {
         p.rot *= 0.9;
@@ -538,5 +541,29 @@ mod tests {
         assert!((p.rot - 1.0 * 0.9f32.powi(7)).abs() < 1e-6, "the ×0.9 decay");
         assert_eq!(p.frame, 1, "the 7th idle tick rolls the frame");
         assert_eq!(p.frame_counter, 0);
+    }
+
+    /// c1984 — `Projectile.cs:33016`/`:33020`: the idle gates compare
+    /// `(double)rotation` against the double literals 3.14 / ±0.01, so the
+    /// exact f32 boundary values fire the unwrap and the zero-snap.
+    #[test]
+    fn c1984_the_lantern_idle_double_gates_fire_at_f32_boundaries() {
+        let mut p = proj();
+        let w = empty_world();
+        let c = center(&p);
+        let o = owner_at(c.x - 40.0, c.y + 40.0);
+        let mut rng = Recorder { draws: Vec::new() };
+        // 3.14f32 > 3.14 (double): unwrap, then decay (not in ±0.01).
+        p.rot = 3.14f32;
+        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        assert_eq!(p.rot, (3.14f32 - 6.28f32) * 0.9f32, "the f32 3.14 unwraps");
+        // 0.01f32 < 0.01 (double): the zero-snap fires.
+        p.rot = 0.01f32;
+        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        assert_eq!(p.rot, 0.0, "the f32 0.01 snaps");
+        // -0.01f32 > -0.01 (double): the zero-snap fires.
+        p.rot = -0.01f32;
+        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        assert_eq!(p.rot, 0.0, "the f32 -0.01 snaps");
     }
 }

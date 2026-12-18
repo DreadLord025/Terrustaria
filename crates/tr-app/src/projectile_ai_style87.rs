@@ -61,9 +61,9 @@ fn center_x(p: &Projectile) -> f32 {
 /// curtain is not part of this function: the dispatch emits it through
 /// `projectile_dust::style87_clinger_curtain_482`.
 pub(crate) fn ai_clinger_staff(p: &mut Projectile, owner_center_x: f32, sibling_kill: bool) {
-    // `:32415-32416` — the position/height pins.
+    // `:32415-32416` — the position/height pins. C# `height = (int)this.ai[1]`.
     p.pos.y = p.ai[0];
-    p.h = p.ai[1];
+    p.h = (p.ai[1] as i32) as f32;
     // `:32417-32424` — face the owner.
     p.direction = if center_x(p) > owner_center_x { 1 } else { -1 };
     // `:32425` — the micro-velocity.
@@ -169,6 +169,20 @@ mod tests {
         // The keep-one kill.
         ai_clinger_staff(&mut p, 200.0, true);
         assert!(!p.active);
+    }
+
+    /// c1983 — `Projectile.cs:32416` `height = (int)this.ai[1]`: the height
+    /// pin truncates the float toward zero like a C# int cast.
+    #[test]
+    fn c1983_the_clinger_height_truncates_ai1() {
+        let mut p = proj();
+        p.ai[0] = 500.0;
+        p.ai[1] = 300.9;
+        ai_clinger_staff(&mut p, 200.0, false);
+        assert_eq!(p.h, 300.0, "300.9 truncates to 300");
+        p.ai[1] = -12.9;
+        ai_clinger_staff(&mut p, 200.0, false);
+        assert_eq!(p.h, -12.0, "-12.9 truncates toward zero");
     }
 
     /// The keep-one scan: a higher-timeLeft sibling kills this one.
