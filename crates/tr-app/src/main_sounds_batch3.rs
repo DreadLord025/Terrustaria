@@ -9,7 +9,7 @@
 //!
 //! The cues split by their C# location:
 //!
-//! 1. **The `DrawMenu` `menuMode` branch chain** (`:49734`-`:51052`, the 75
+//! 1. **The `DrawMenu` `menuMode` branch chain** (`:51058`-`:52431`, the 75
 //!    census sites). `DrawMenu` itself runs `Main.cs:49547`-`:53674`
 //!    (`protected void DrawMenu(GameTime gameTime)` up to `PostDrawMenu`) and
 //!    holds 150 `PlaySound` sites, so this census covers 75 of them, not all
@@ -20,12 +20,14 @@
 //!    `Menu::pending_cue`** (landed `e0f81135`, merged into this branch by the
 //!    union phase). This lane does NOT re-port that seam — it records the 75
 //!    sites as a census ([`DRAW_MENU_CUE_CENSUS`]) the union replayed against
-//!    g22's mapping
-//!    (the W4-g18 `e8`-keeps-the-single-copy precedent): 62 rows covered by
-//!    g22's generic arms, 9 g22-missed rows ported in the union (the Video
-//!    Parallax/Effects 11-quirks, both ResetKeys 11s, the Resolution
-//!    cycle/borderless/Apply cues, the ManageControls/Steam-join 10s), 4
-//!    front-end rows documented (see the union notes in ANALYSIS.md).
+//!    g22's mapping (the W4-g18 `e8`-keeps-the-single-copy precedent): 70 rows
+//!    are covered by the legacy pages, and 5 rows are marked `ported: false` —
+//!    the four front-end rows (menuMode 16/1000000/1000001) plus the menuMode
+//!    4000 LAN-search Back row (see the union notes in ANALYSIS.md). Audit 3
+//!    c0725/c0726 regenerated the line keys from the current 1.4.6.2 `Main.cs`
+//!    (including the new menuMode 3000 credits and 4000 LAN-search arms and
+//!    the two extra menuMode 11 hub rows; the four menuMode 12 rows that do
+//!    not exist in 1.4.6.2 were removed).
 //!
 //! 2. **The rest of `DrawMenu`** — the colour focus/button and volume hover
 //!    ticks (`:51274`/`:51386`/`:51573`), the menu-row hover tick (`:51835`)
@@ -65,105 +67,109 @@ pub struct DrawMenuCueSite {
 }
 
 /// The 75-site `DrawMenu` `menuMode` branch-chain census, in C# line order
-/// (`Main.cs:49734-51052`). `DrawMenu` itself spans `:49547`-`:53674` and holds
+/// (`Main.cs:51058-52431`). `DrawMenu` itself spans `:49547`-`:53674` and holds
 /// 150 `PlaySound` sites, so this census covers 75 of them, not the whole
 /// function. Census only — the rows are landed, the cue seam is
 /// g22's `pending_cue` (the union replay verified every row resolves to the
-/// id recorded here; the 9 rows g22's generic arms missed were ported in the
-/// union phase, the 4 front-end rows documented in ANALYSIS.md).
+/// id recorded here; the new menuMode 3000/4000 arms and the two extra hub
+/// rows were added by audit 3 c0725, the non-existent menuMode 12 rows dropped
+/// by c0726; 5 unported rows are documented in ANALYSIS.md).
 pub const DRAW_MENU_CUE_CENSUS: &[DrawMenuCueSite] = &[
-    // menuMode 11 — the Settings hub (`Main.cs:49706-49774`).
-    DrawMenuCueSite { line: 49734, menu_mode: 11, cue: 10, ported: true }, // -> 1111 Video
-    DrawMenuCueSite { line: 49741, menu_mode: 11, cue: 11, ported: true }, // -> 26 Volume
-    DrawMenuCueSite { line: 49748, menu_mode: 11, cue: 10, ported: true }, // -> 1125 Cursor
-    DrawMenuCueSite { line: 49755, menu_mode: 11, cue: 10, ported: true }, // -> 1127 Controls
-    DrawMenuCueSite { line: 49762, menu_mode: 11, cue: 10, ported: true }, // -> 1213 Language
-    DrawMenuCueSite { line: 49770, menu_mode: 11, cue: 11, ported: true }, // Back -> 0 + SaveSettings
-    // menuMode 112 — General (`:49775-49870`).
-    DrawMenuCueSite { line: 49796, menu_mode: 112, cue: 12, ported: true }, // autoSave
-    DrawMenuCueSite { line: 49817, menu_mode: 112, cue: 12, ported: true }, // autoPause
-    DrawMenuCueSite { line: 49838, menu_mode: 112, cue: 12, ported: true }, // mapEnabled
-    DrawMenuCueSite { line: 49852, menu_mode: 112, cue: 12, ported: true }, // HidePassword
-    DrawMenuCueSite { line: 49859, menu_mode: 112, cue: 12, ported: true }, // PlayWhenUnfocused
-    DrawMenuCueSite { line: 49868, menu_mode: 112, cue: 11, ported: true }, // Back -> 11
-    // menuMode 1112 — Interface (`:49871-49987`).
-    DrawMenuCueSite { line: 49892, menu_mode: 1112, cue: 12, ported: true }, // showItemText
-    DrawMenuCueSite { line: 49906, menu_mode: 1112, cue: 12, ported: true }, // invasionProgressMode
-    DrawMenuCueSite { line: 49917, menu_mode: 1112, cue: 12, ported: true }, // placementPreview
-    DrawMenuCueSite { line: 49924, menu_mode: 1112, cue: 12, ported: true }, // HighlightNewItems
-    DrawMenuCueSite { line: 49931, menu_mode: 1112, cue: 12, ported: true }, // MouseShowBuildingGrid
-    DrawMenuCueSite { line: 49938, menu_mode: 1112, cue: 12, ported: true }, // GamepadDisableInstructions
-    DrawMenuCueSite { line: 49963, menu_mode: 1112, cue: 12, ported: true }, // CycleNPCPortraitMode
-    DrawMenuCueSite { line: 49976, menu_mode: 1112, cue: 12, ported: true }, // FlashyEffectsInterface
-    DrawMenuCueSite { line: 49985, menu_mode: 1112, cue: 11, ported: true }, // Back -> 11
-    // menuMode 1111 — Video (`:49988-50096`).
-    DrawMenuCueSite { line: 49995, menu_mode: 1111, cue: 10, ported: true }, // -> 111 Resolution
-    DrawMenuCueSite { line: 50002, menu_mode: 1111, cue: 11, ported: true }, // -> 28 Parallax
-    DrawMenuCueSite { line: 50009, menu_mode: 1111, cue: 12, ported: true }, // CycleFrameSkipMode
-    DrawMenuCueSite { line: 50016, menu_mode: 1111, cue: 12, ported: true }, // NextLightMode
-    DrawMenuCueSite { line: 50037, menu_mode: 1111, cue: 12, ported: true }, // qaStyle
-    DrawMenuCueSite { line: 50047, menu_mode: 1111, cue: 12, ported: true }, // BackgroundEnabled
-    DrawMenuCueSite { line: 50054, menu_mode: 1111, cue: 12, ported: true }, // ChildSafety
-    DrawMenuCueSite { line: 50061, menu_mode: 1111, cue: 12, ported: true }, // MinersWobble
-    DrawMenuCueSite { line: 50068, menu_mode: 1111, cue: 12, ported: true }, // TilesSwayInWind
-    DrawMenuCueSite { line: 50075, menu_mode: 1111, cue: 11, ported: true }, // -> 2008 Effects
-    DrawMenuCueSite { line: 50085, menu_mode: 1111, cue: 11, ported: true }, // Back -> 11 + SaveSettings
-    // menuMode 2008 — Effects (`:50097-50168`).
-    DrawMenuCueSite { line: 50116, menu_mode: 2008, cue: 12, ported: true }, // UseStormEffects
-    DrawMenuCueSite { line: 50123, menu_mode: 2008, cue: 12, ported: true }, // ForegroundSunlightEffects
-    DrawMenuCueSite { line: 50130, menu_mode: 2008, cue: 12, ported: true }, // UseHeatDistortion
-    DrawMenuCueSite { line: 50143, menu_mode: 2008, cue: 12, ported: true }, // WaveQuality
-    DrawMenuCueSite { line: 50150, menu_mode: 2008, cue: 12, ported: true }, // UseScreenShake
-    DrawMenuCueSite { line: 50157, menu_mode: 2008, cue: 12, ported: true }, // FlashyEffectsWorld
-    DrawMenuCueSite { line: 50164, menu_mode: 2008, cue: 11, ported: true }, // Back -> 1111
-    // menuMode 111 — Resolution (`:50169-50241`).
-    DrawMenuCueSite { line: 50181, menu_mode: 111, cue: 12, ported: true }, // resolution cycle
-    DrawMenuCueSite { line: 50201, menu_mode: 111, cue: 12, ported: true }, // PendingBorderlessState
-    DrawMenuCueSite { line: 50225, menu_mode: 111, cue: 11, ported: true }, // Apply -> 1111
-    DrawMenuCueSite { line: 50238, menu_mode: 111, cue: 11, ported: true }, // Back -> 1111
-    // menuMode 1125 — Cursor (`:50242-50317`).
-    DrawMenuCueSite { line: 50256, menu_mode: 1125, cue: 10, ported: true }, // -> 25 MouseColor
-    DrawMenuCueSite { line: 50265, menu_mode: 1125, cue: 10, ported: true }, // -> 252 BorderColor
-    DrawMenuCueSite { line: 50274, menu_mode: 1125, cue: 12, ported: true }, // cSmartCursorModeIsToggle
-    DrawMenuCueSite { line: 50281, menu_mode: 1125, cue: 12, ported: true }, // SmartAxeAfterPickaxe
-    DrawMenuCueSite { line: 50288, menu_mode: 1125, cue: 12, ported: true }, // SmartBlocksEnabled
-    DrawMenuCueSite { line: 50306, menu_mode: 1125, cue: 12, ported: true }, // LockOnHelper.CycleUseModes
-    DrawMenuCueSite { line: 50315, menu_mode: 1125, cue: 11, ported: true }, // Back -> 11
+    // menuMode 3000 — Credits (`Main.cs:51058-51070`, new in 1.4.6.2).
+    DrawMenuCueSite { line: 51067, menu_mode: 3000, cue: 11, ported: true }, // Back -> 0
+    // menuMode 11 — the Settings hub (`Main.cs:51071-51139`, 8 rows).
+    DrawMenuCueSite { line: 51085, menu_mode: 11, cue: 10, ported: true }, // -> 112 General
+    DrawMenuCueSite { line: 51092, menu_mode: 11, cue: 10, ported: true }, // -> 1112 Interface
+    DrawMenuCueSite { line: 51099, menu_mode: 11, cue: 10, ported: true }, // -> 1111 Video
+    DrawMenuCueSite { line: 51106, menu_mode: 11, cue: 11, ported: true }, // -> 26 Volume
+    DrawMenuCueSite { line: 51113, menu_mode: 11, cue: 10, ported: true }, // -> 1125 Cursor
+    DrawMenuCueSite { line: 51120, menu_mode: 11, cue: 10, ported: true }, // -> 1127 Controls
+    DrawMenuCueSite { line: 51127, menu_mode: 11, cue: 10, ported: true }, // -> 1213 Language
+    DrawMenuCueSite { line: 51135, menu_mode: 11, cue: 11, ported: true }, // Back -> 0 + SaveSettings
+    // menuMode 112 — General (`:51140-51235`).
+    DrawMenuCueSite { line: 51161, menu_mode: 112, cue: 12, ported: true }, // autoSave
+    DrawMenuCueSite { line: 51182, menu_mode: 112, cue: 12, ported: true }, // autoPause
+    DrawMenuCueSite { line: 51203, menu_mode: 112, cue: 12, ported: true }, // mapEnabled
+    DrawMenuCueSite { line: 51217, menu_mode: 112, cue: 12, ported: true }, // HidePassword
+    DrawMenuCueSite { line: 51224, menu_mode: 112, cue: 12, ported: true }, // PlayWhenUnfocused
+    DrawMenuCueSite { line: 51233, menu_mode: 112, cue: 11, ported: true }, // Back -> 11
+    // menuMode 1112 — Interface (`:51236-51355`).
+    DrawMenuCueSite { line: 51257, menu_mode: 1112, cue: 12, ported: true }, // showItemText
+    DrawMenuCueSite { line: 51271, menu_mode: 1112, cue: 12, ported: true }, // invasionProgressMode
+    DrawMenuCueSite { line: 51282, menu_mode: 1112, cue: 12, ported: true }, // placementPreview
+    DrawMenuCueSite { line: 51289, menu_mode: 1112, cue: 12, ported: true }, // HighlightNewItems
+    DrawMenuCueSite { line: 51296, menu_mode: 1112, cue: 12, ported: true }, // MouseShowBuildingGrid
+    DrawMenuCueSite { line: 51303, menu_mode: 1112, cue: 12, ported: true }, // GamepadDisableInstructions
+    DrawMenuCueSite { line: 51331, menu_mode: 1112, cue: 12, ported: true }, // CycleNPCPortraitMode
+    DrawMenuCueSite { line: 51344, menu_mode: 1112, cue: 12, ported: true }, // FlashyEffectsInterface
+    DrawMenuCueSite { line: 51353, menu_mode: 1112, cue: 11, ported: true }, // Back -> 11
+    // menuMode 1111 — Video (`:51356-51465`).
+    DrawMenuCueSite { line: 51363, menu_mode: 1111, cue: 10, ported: true }, // -> 111 Resolution
+    DrawMenuCueSite { line: 51370, menu_mode: 1111, cue: 11, ported: true }, // -> 28 Parallax
+    DrawMenuCueSite { line: 51377, menu_mode: 1111, cue: 12, ported: true }, // CycleFrameSkipMode
+    DrawMenuCueSite { line: 51384, menu_mode: 1111, cue: 12, ported: true }, // NextLightMode
+    DrawMenuCueSite { line: 51405, menu_mode: 1111, cue: 12, ported: true }, // qaStyle
+    DrawMenuCueSite { line: 51415, menu_mode: 1111, cue: 12, ported: true }, // BackgroundEnabled
+    DrawMenuCueSite { line: 51422, menu_mode: 1111, cue: 12, ported: true }, // ChildSafety
+    DrawMenuCueSite { line: 51429, menu_mode: 1111, cue: 12, ported: true }, // MinersWobble
+    DrawMenuCueSite { line: 51436, menu_mode: 1111, cue: 12, ported: true }, // TilesSwayInWind
+    DrawMenuCueSite { line: 51443, menu_mode: 1111, cue: 11, ported: true }, // -> 2008 Effects
+    DrawMenuCueSite { line: 51454, menu_mode: 1111, cue: 11, ported: true }, // Back -> 11 + SaveSettings
+    // menuMode 2008 — Effects (`:51466-51537`).
+    DrawMenuCueSite { line: 51485, menu_mode: 2008, cue: 12, ported: true }, // UseStormEffects
+    DrawMenuCueSite { line: 51492, menu_mode: 2008, cue: 12, ported: true }, // ForegroundSunlightEffects
+    DrawMenuCueSite { line: 51499, menu_mode: 2008, cue: 12, ported: true }, // UseHeatDistortion
+    DrawMenuCueSite { line: 51512, menu_mode: 2008, cue: 12, ported: true }, // WaveQuality
+    DrawMenuCueSite { line: 51519, menu_mode: 2008, cue: 12, ported: true }, // UseScreenShake
+    DrawMenuCueSite { line: 51526, menu_mode: 2008, cue: 12, ported: true }, // FlashyEffectsWorld
+    DrawMenuCueSite { line: 51533, menu_mode: 2008, cue: 11, ported: true }, // Back -> 1111
+    // menuMode 111 — Resolution (`:51538-51611`).
+    DrawMenuCueSite { line: 51550, menu_mode: 111, cue: 12, ported: true }, // resolution cycle
+    DrawMenuCueSite { line: 51570, menu_mode: 111, cue: 12, ported: true }, // PendingBorderlessState
+    DrawMenuCueSite { line: 51594, menu_mode: 111, cue: 11, ported: true }, // Apply -> 1111
+    DrawMenuCueSite { line: 51607, menu_mode: 111, cue: 11, ported: true }, // Back -> 1111
+    // menuMode 1125 — Cursor (`:51612-51687`).
+    DrawMenuCueSite { line: 51626, menu_mode: 1125, cue: 10, ported: true }, // -> 25 MouseColor
+    DrawMenuCueSite { line: 51635, menu_mode: 1125, cue: 10, ported: true }, // -> 252 BorderColor
+    DrawMenuCueSite { line: 51644, menu_mode: 1125, cue: 12, ported: true }, // cSmartCursorModeIsToggleAndNotHold
+    DrawMenuCueSite { line: 51651, menu_mode: 1125, cue: 12, ported: true }, // SmartAxeAfterPickaxe
+    DrawMenuCueSite { line: 51658, menu_mode: 1125, cue: 12, ported: true }, // SmartBlocksEnabled
+    DrawMenuCueSite { line: 51676, menu_mode: 1125, cue: 12, ported: true }, // LockOnHelper.CycleUseModes
+    DrawMenuCueSite { line: 51685, menu_mode: 1125, cue: 11, ported: true }, // Back -> 11
     // menuMode 25 / 252 / 26 / 28 — the colour/parallax Back rows.
-    DrawMenuCueSite { line: 50337, menu_mode: 25, cue: 11, ported: true }, // Back -> 1125
-    DrawMenuCueSite { line: 50359, menu_mode: 252, cue: 11, ported: true }, // Back -> 1125
-    DrawMenuCueSite { line: 50378, menu_mode: 26, cue: 11, ported: true }, // Back -> 11
-    DrawMenuCueSite { line: 50398, menu_mode: 28, cue: 11, ported: true }, // Back -> 1111
+    DrawMenuCueSite { line: 51707, menu_mode: 25, cue: 11, ported: true }, // Back -> 1125
+    DrawMenuCueSite { line: 51729, menu_mode: 252, cue: 11, ported: true }, // Back -> 1125
+    DrawMenuCueSite { line: 51748, menu_mode: 26, cue: 11, ported: true }, // Back -> 11
+    DrawMenuCueSite { line: 51768, menu_mode: 28, cue: 11, ported: true }, // Back -> 1111
     // menuMode 272727 / 27 — the map/gameplay keybind lists.
-    DrawMenuCueSite { line: 50447, menu_mode: 272727, cue: 11, ported: true }, // Back -> 11
-    DrawMenuCueSite { line: 50458, menu_mode: 272727, cue: 11, ported: true }, // ResetKeys (map)
-    DrawMenuCueSite { line: 50557, menu_mode: 27, cue: 11, ported: true }, // Back -> 11
-    DrawMenuCueSite { line: 50563, menu_mode: 27, cue: 11, ported: true }, // ResetKeys (gameplay)
-    // menuMode 1127 — Controls (`:50638-50698`).
-    DrawMenuCueSite { line: 50652, menu_mode: 1127, cue: 12, ported: true }, // ReversedUpDownArmorSetBonuses
-    DrawMenuCueSite { line: 50666, menu_mode: 1127, cue: 12, ported: true }, // quick-trash cycle
-    DrawMenuCueSite { line: 50686, menu_mode: 1127, cue: 10, ported: true }, // -> 888 ManageControls
-    DrawMenuCueSite { line: 50696, menu_mode: 1127, cue: 11, ported: true }, // Back -> 11
-    // menuMode 12 — Multiplayer (`:50699-50736`).
-    DrawMenuCueSite { line: 50711, menu_mode: 12, cue: 10, ported: true }, // join -> 1
-    DrawMenuCueSite { line: 50718, menu_mode: 12, cue: 10, ported: true }, // host -> 1
-    DrawMenuCueSite { line: 50726, menu_mode: 12, cue: 10, ported: true }, // Steam join
-    DrawMenuCueSite { line: 50732, menu_mode: 12, cue: 11, ported: true }, // Back -> 0
-    // menuMode 13 / 131 — the join IP/port input screens.
-    DrawMenuCueSite { line: 50783, menu_mode: 13, cue: 11, ported: true }, // gamepad Back -> 1
-    DrawMenuCueSite { line: 50796, menu_mode: 13, cue: 12, ported: true }, // getIP text change
-    DrawMenuCueSite { line: 50862, menu_mode: 13, cue: 11, ported: true }, // keyboard Back -> 1
-    DrawMenuCueSite { line: 50901, menu_mode: 131, cue: 12, ported: true }, // getPort text change
-    DrawMenuCueSite { line: 50957, menu_mode: 131, cue: 11, ported: true }, // Back -> 1
+    DrawMenuCueSite { line: 51807, menu_mode: 272727, cue: 11, ported: true }, // Back -> 11
+    DrawMenuCueSite { line: 51818, menu_mode: 272727, cue: 11, ported: true }, // ResetKeys (map)
+    DrawMenuCueSite { line: 51905, menu_mode: 27, cue: 11, ported: true }, // Back -> 11
+    DrawMenuCueSite { line: 51911, menu_mode: 27, cue: 11, ported: true }, // ResetKeys (gameplay)
+    // menuMode 1127 — Controls (`:51986-52046`).
+    DrawMenuCueSite { line: 52000, menu_mode: 1127, cue: 12, ported: true }, // ReversedUpDownArmorSetBonuses
+    DrawMenuCueSite { line: 52014, menu_mode: 1127, cue: 12, ported: true }, // quick-trash cycle
+    DrawMenuCueSite { line: 52034, menu_mode: 1127, cue: 10, ported: true }, // -> 888 ManageControls
+    DrawMenuCueSite { line: 52044, menu_mode: 1127, cue: 11, ported: true }, // Back -> 11
+    // menuMode 13 / 131 — the join IP/port input screens (`:52055-52343`);
+    // the menuMode 12 block (`:52047-52054`) has no PlaySound in 1.4.6.2.
+    DrawMenuCueSite { line: 52103, menu_mode: 13, cue: 11, ported: true }, // gamepad Back -> 1
+    DrawMenuCueSite { line: 52117, menu_mode: 13, cue: 12, ported: true }, // getIP text change
+    DrawMenuCueSite { line: 52185, menu_mode: 13, cue: 11, ported: true }, // keyboard Back -> 1
+    // menuMode 4000 — the LAN-search list (`:52207-52262`, new in 1.4.6.2);
+    // the port has no legacy Page for it, so `ported: false`.
+    DrawMenuCueSite { line: 52257, menu_mode: 4000, cue: 11, ported: false }, // Back -> 1
+    DrawMenuCueSite { line: 52280, menu_mode: 131, cue: 12, ported: true }, // getPort text change
+    DrawMenuCueSite { line: 52336, menu_mode: 131, cue: 11, ported: true }, // Back -> 1
     // menuMode 16 / 1000000 / 1000001 — world-size + the status/rejection tails.
     // NOT legacy `Page`s: the port replaces 16 with the `ui/world_creation.rs`
     // size row and 1000000/1000001 with the front-screen rejection notice
     // (`app/flow.rs:379-384`), so these rows are unported in the legacy menu
     // (`ported: false`); the cues ride the front-end seam instead.
-    DrawMenuCueSite { line: 50984, menu_mode: 16, cue: 11, ported: false }, // Back -> 6
-    DrawMenuCueSite { line: 51005, menu_mode: 16, cue: 10, ported: false }, // world size -> -7
-    DrawMenuCueSite { line: 51020, menu_mode: 1000000, cue: 11, ported: false }, // Back -> 6
-    DrawMenuCueSite { line: 51052, menu_mode: 1000001, cue: 11, ported: false }, // Back -> 0 (no ExitAction)
+    DrawMenuCueSite { line: 52363, menu_mode: 16, cue: 11, ported: false }, // Back -> 6
+    DrawMenuCueSite { line: 52384, menu_mode: 16, cue: 10, ported: false }, // world size -> -7
+    DrawMenuCueSite { line: 52399, menu_mode: 1000000, cue: 11, ported: false }, // Back -> 6
+    DrawMenuCueSite { line: 52431, menu_mode: 1000001, cue: 11, ported: false }, // Back -> 0 (no ExitAction)
 ];
 
 /// Looks up one census site by its C# line. `None` for a line outside the
@@ -423,50 +429,65 @@ pub fn star_hit_sound_pair(
 mod tests {
     use super::*;
 
-    // ---- the DrawMenu census (Main.cs:49734-51052) -----------------------
+    // ---- the DrawMenu census (Main.cs:51058-52431) -----------------------
 
     #[test]
     fn g23_the_census_holds_the_75_draw_menu_sites_in_line_order() {
         assert_eq!(DRAW_MENU_CUE_CENSUS.len(), 75);
-        // Strictly ascending C# line order, first :49734, last :51052.
-        assert_eq!(DRAW_MENU_CUE_CENSUS.first().unwrap().line, 49734);
-        assert_eq!(DRAW_MENU_CUE_CENSUS.last().unwrap().line, 51052);
+        // Strictly ascending C# line order, first the 1.4.6.2 menuMode 3000
+        // Back (:51067), last menuMode 1000001 (:52431).
+        assert_eq!(DRAW_MENU_CUE_CENSUS.first().unwrap().line, 51067);
+        assert_eq!(DRAW_MENU_CUE_CENSUS.last().unwrap().line, 52431);
         for w in DRAW_MENU_CUE_CENSUS.windows(2) {
             assert!(w[0].line < w[1].line, "line order");
         }
         // Every cue is a draw-free menu id (10/11/12).
         assert!(DRAW_MENU_CUE_CENSUS.iter().all(|s| matches!(s.cue, 10 | 11 | 12)));
+        // The 1.4.6.2 DrawMenu menuMode-12 block (:52047-52054) has no
+        // PlaySound, so no census row may claim menuMode 12 (c0726).
+        assert!(DRAW_MENU_CUE_CENSUS.iter().all(|s| s.menu_mode != 12));
+        assert!(draw_menu_cue(52047).is_none());
     }
 
     #[test]
     fn g23_the_census_ids_match_the_csharp_arms() {
         // Spot-check the id split against the C# branches: the Settings hub
-        // opens Video with 10 (:49734) but backs to Volume with 11 (:49741).
-        assert_eq!(draw_menu_cue(49734).unwrap().cue, 10);
-        assert_eq!(draw_menu_cue(49741).unwrap().cue, 11);
-        // The General toggles all tick 12 (:49796 autoSave).
-        assert_eq!(draw_menu_cue(49796).unwrap().cue, 12);
-        // The Video Effects open is 11 (:50075), not 10 — the C# plays the
+        // opens General with 10 (:51085) but the Volume hop plays 11 (:51106).
+        assert_eq!(draw_menu_cue(51085).unwrap().cue, 10);
+        assert_eq!(draw_menu_cue(51106).unwrap().cue, 11);
+        // The General toggles all tick 12 (:51161 autoSave).
+        assert_eq!(draw_menu_cue(51161).unwrap().cue, 12);
+        // The Video Effects open is 11 (:51443), not 10 — the C# plays the
         // close cue on that forward hop.
-        assert_eq!(draw_menu_cue(50075).unwrap().cue, 11);
-        // The Controls ManageControls open is 10 (:50686).
-        assert_eq!(draw_menu_cue(50686).unwrap().cue, 10);
-        // A line outside the window resolves to None.
-        assert!(draw_menu_cue(49727).is_none()); // g22's last site
-        assert!(draw_menu_cue(51276).is_none()); // inside DrawMenu, but no census row
+        assert_eq!(draw_menu_cue(51443).unwrap().cue, 11);
+        // The Controls ManageControls open is 10 (:52034).
+        assert_eq!(draw_menu_cue(52034).unwrap().cue, 10);
+        // The new 1.4.6.2 menuMode 3000 and 4000 Back rows play 11.
+        assert_eq!(draw_menu_cue(51067).unwrap().cue, 11);
+        assert_eq!(draw_menu_cue(52257).unwrap().menu_mode, 4000);
+        assert_eq!(draw_menu_cue(52257).unwrap().cue, 11);
+        // A line outside the chain resolves to None: the last g22 site
+        // (:51054, menuMode 9) and the stale pre-1.4.6.2 keys.
+        assert!(draw_menu_cue(51054).is_none());
+        assert!(draw_menu_cue(49734).is_none());
+        assert!(draw_menu_cue(50711).is_none());
+        // Inside DrawMenu, but not a census row (the tail sites start :52662).
+        assert!(draw_menu_cue(52662).is_none());
     }
 
     #[test]
     fn g23_the_world_size_and_status_rows_are_unported_legacy() {
         // menuMode 16/1000000/1000001 have no legacy Page (the front-end
-        // replaces them), so the census marks them unported.
-        for line in [50984, 51005, 51020, 51052] {
+        // replaces them) and menuMode 4000 (the LAN-search list) has none
+        // either, so the census marks the five rows unported.
+        for line in [52363, 52384, 52399, 52431, 52257] {
             assert!(!draw_menu_cue(line).unwrap().ported, "line {line}");
         }
-        // The settings rows ARE ported.
-        assert!(draw_menu_cue(49796).unwrap().ported);
-        // Exactly the four front-end rows are unported.
-        assert_eq!(DRAW_MENU_CUE_CENSUS.iter().filter(|s| !s.ported).count(), 4);
+        // The settings and credits rows ARE ported.
+        assert!(draw_menu_cue(51161).unwrap().ported);
+        assert!(draw_menu_cue(51067).unwrap().ported);
+        // Exactly the five front-end/LAN rows are unported.
+        assert_eq!(DRAW_MENU_CUE_CENSUS.iter().filter(|s| !s.ported).count(), 5);
     }
 
     // ---- colour/volume hover ticks (Main.cs:51276/51388/51575) -----------
