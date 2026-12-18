@@ -294,12 +294,20 @@ impl SlimeSky {
 
     /// `SlimeSky.Draw` (`SlimeSky.cs:162-227`) over one `DrawDepthRange`
     /// band. `origin` is the unscaled view top-left (`Main.screenPosition`
-    /// in the sky pass's space). The index walk (`:168-182`) finds the
-    /// first slime below `max_depth` and the last above `min_depth`; the
+    /// post-`BackgroundViewMatrix.Translation`, the bg pass' logical world
+    /// space); `zoom` is `BackgroundViewMatrix.Zoom` (`ForcedMinimumZoom`);
+    /// `screen` is the physical framebuffer. The index walk (`:168-182`) finds
+    /// the first slime below `max_depth` and the last above `min_depth`; the
     /// draw loop is `j < num2` — the LAST in-range slime is excluded (the
-    /// C# quirk, kept). The `screenPosition.Y > 10000 || gameMenu` gate
-    /// (`:164`) is the caller's (the sky pass only runs in-world; the
-    /// depth gate rides here).
+    /// C# quirk, kept).
+    ///
+    /// The C# reads `Main.screenPosition.Y > 10000 || Main.gameMenu` (`:164`)
+    /// and draws in the background pass' LOGICAL px under the
+    /// `BackgroundViewMatrix` (`PlayerInput.SetZoom_Background`,
+    /// `PlayerInput.cs:2542-2545`/`:2579-2587`; `Main.cs:63703`, `:63738`).
+    /// The depth gate rides here; the `gameMenu` half of the gate is still the
+    /// caller's (cross-file: the menu pass must not pass `slime_sky`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_band(
         &self,
         r: &mut tr_render::SpriteRenderer,
@@ -318,13 +326,10 @@ impl SlimeSky {
         let Some((num, num2)) = self.band_indices(min_depth, max_depth) else {
             return;
         };
+        let (logical, half) = logical_screen(screen, zoom);
         // `vector = screenPosition + (screenWidth >> 1, screenHeight >> 1)`
-        // (`:187`) — INTEGER halving.
-        let vector = origin
-            + Vec2::new(
-                ((screen.x as i32) >> 1) as f32,
-                ((screen.y as i32) >> 1) as f32,
-            );
+        // (`:187`) — the LOGICAL screen width/height integer halves.
+        let vector = origin + half;
         for j in num..num2 {
             let s = &self.slimes[j];
             if !s.active {
@@ -335,22 +340,10 @@ impl SlimeSky {
             };
             let color = slime_tint(sky_color, s.depth);
             let par = Vec2::new(1.0 / s.depth, 0.9 / s.depth);
-            let mut pos = (s.position - vector) * par + vector - origin;
-            // The 4000-px X wrap (`:215-220`).
-            pos.x = (pos.x + 500.0) % 4000.0;
-            if pos.x < 0.0 {
-                pos.x += 4000.0;
-            }
-            pos.x -= 500.0;
+            let pos = slime_logical_pos(s, vector, origin);
             // `rectangle.Contains((int)position.X, (int)position.Y)`
-            // (`:188`, `:221`): the (-1000, -1000, w+1000, h+1000) cull.
-            let px = pos.x as i32;
-            let py = pos.y as i32;
-            if px < -1000
-                || py < -1000
-                || px >= -1000 + (screen.x as i32 + 1000)
-                || py >= -1000 + (screen.y as i32 + 1000)
-            {
+            // (`:188`, `:221`): the (-1000, -1000, logical + 1000) cull.
+            if !slime_in_screen(pos, logical) {
                 continue;
             }
             // `GetSourceRectangle`: row `frame / 6` of the 4-row sheet
@@ -364,20 +357,70 @@ impl SlimeSky {
                 tex.uv[2],
                 tex.uv[1] + dv * ((row + 1.0) * frame_h / tex.h),
             ];
-            // `scale: vector2.X * 2f` (`:223`), origin Zero (top-left).
+            // `scale: vector2.X * 2f` (`:223`), origin Zero (top-left). The
+            // logical position/size are lifted to framebuffer px by the
+            // `BackgroundViewMatrix` zoom (`Main.cs:63703`) at `push_screen`.
             let scale = par.x * 2.0;
+            let size = [
+                tex.w * scale * zoom,
+                frame_h * scale * zoom,
+            ];
             crate::render::bg::push_screen(
                 r,
                 camera,
                 zoom,
                 screen,
-                [pos.x, pos.y],
-                [tex.w * scale, frame_h * scale],
+                [pos.x * zoom, pos.y * zoom],
+                size,
                 uv,
                 color,
             );
         }
     }
+}
+
+/// `PlayerInput.SetZoom_Background` (`PlayerInput.cs:2542-2545`, `:2579-2587`):
+/// `Main.screenWidth/Height = (int)(_originalScreenWidth * (1 / RenderZoom))`
+/// — the background pass' LOGICAL viewport in `BackgroundViewMatrix` px, and
+/// its integer halves (`Main.screenWidth >> 1`, `SlimeSky.cs:187`). `zoom` is
+/// that matrix' `ForcedMinimumZoom` (`Main.cs:63703`), `screen` the physical
+/// framebuffer.
+fn logical_screen(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
+    let inv = 1.0 / zoom;
+    let w = (screen.x * inv) as i32;
+    let h = (screen.y * inv) as i32;
+    (
+        Vec2::new(w as f32, h as f32),
+        Vec2::new((w >> 1) as f32, (h >> 1) as f32),
+    )
+}
+
+/// `SlimeSky.Draw`'s position maths (`SlimeSky.cs:213-221`) in logical px:
+/// the depth parallax about `vector`, minus `origin` (`Main.screenPosition`),
+/// then the 4000-px X wrap (`(position.X + 500f) % 4000f`, negative wrap add,
+/// `- 500f`).
+fn slime_logical_pos(s: &SkySlime, vector: Vec2, origin: Vec2) -> Vec2 {
+    let par = Vec2::new(1.0 / s.depth, 0.9 / s.depth);
+    let mut pos = (s.position - vector) * par + vector - origin;
+    pos.x = (pos.x + 500.0) % 4000.0;
+    if pos.x < 0.0 {
+        pos.x += 4000.0;
+    }
+    pos.x -= 500.0;
+    pos
+}
+
+/// XNA `Rectangle(-1000, -1000, logical.x + 1000, logical.y + 1000)
+/// .Contains((int)position.X, (int)position.Y)` (`SlimeSky.cs:188`, `:222`).
+/// `Contains` tests `x < X + Width`, so the right/bottom edges close at
+/// `logical.x`/`logical.y`.
+fn slime_in_screen(pos: Vec2, logical: Vec2) -> bool {
+    let px = pos.x as i32;
+    let py = pos.y as i32;
+    !(px < -1000
+        || py < -1000
+        || px >= -1000 + (logical.x as i32 + 1000)
+        || py >= -1000 + (logical.y as i32 + 1000))
 }
 
 /// The slime draw colour (`SlimeSky.cs:193-212`):
@@ -408,4 +451,78 @@ pub(crate) fn slime_tint(sky: [f32; 3], depth: f32) -> [f32; 4] {
     };
     let t = tier * 0.8;
     b.map(|c| ((c as f32 * t) as u8) as f32 / 255.0)
+}
+
+#[cfg(test)]
+mod slime_sky_draw_tests {
+    use super::*;
+
+    /// c2307: `SlimeSky.Draw` runs in the background pass' LOGICAL px
+    /// (`PlayerInput.SetZoom_Background`, `PlayerInput.cs:2542-2545`/`:2579-2587`:
+    /// `screenWidth = (int)(original / RenderZoom)`) and the
+    /// `BackgroundViewMatrix` (`Zoom = ForcedMinimumZoom`, `Main.cs:63703`)
+    /// scales the final draw to framebuffer px.
+    #[test]
+    fn the_logical_screen_and_halves_follow_the_background_zoom() {
+        // 4K / ForcedMinimumZoom 2: logical 1920x1080, halves 960x540 — not
+        // the physical 3840x2160 / 1920x1080.
+        assert_eq!(
+            logical_screen(Vec2::new(3840.0, 2160.0), 2.0),
+            (Vec2::new(1920.0, 1080.0), Vec2::new(960.0, 540.0))
+        );
+        // Zoom 1 leaves the screen as-is.
+        assert_eq!(
+            logical_screen(Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(1920.0, 1080.0), Vec2::new(960.0, 540.0))
+        );
+        // 2560x1440 snaps `ForcedMinimumZoom` to 171/128 (`SpriteViewMatrix.cs:149`):
+        // `(int)(2560 * (128/171)) = 1916`, half 958 (`>> 1`).
+        let q = 171.0f32 / 128.0;
+        assert_eq!(
+            logical_screen(Vec2::new(2560.0, 1440.0), q),
+            (Vec2::new(1916.0, 1077.0), Vec2::new(958.0, 538.0))
+        );
+    }
+
+    fn slime(position: Vec2, depth: f32) -> SkySlime {
+        SkySlime {
+            active: true,
+            position,
+            depth,
+            speed: 5.0,
+            texture: 0,
+            frame: 0,
+        }
+    }
+
+    /// c2307: the draw position stays in logical px (wrap/Contains) and the
+    /// final `push_screen` rect is `pos * zoom` / `size * zoom` (the
+    /// `BackgroundViewMatrix` scale, `Main.cs:63703`).
+    #[test]
+    fn the_slime_draw_position_and_cull_use_logical_px_then_scale_by_zoom() {
+        let zoom = 2.0f32;
+        let screen = Vec2::new(3840.0, 2160.0);
+        let origin = Vec2::ZERO;
+        let (logical, half) = logical_screen(screen, zoom);
+        let vector = origin + half; // (960, 540)
+        // depth 2 → par (0.5, 0.45). Position chosen so the logical pos is
+        // (2000, 0): `(s.x - 960) * 0.5 + 960 = 2000` → s.x = 3040;
+        // `(s.y - 540) * 0.45 + 540 = 0` → s.y = -660.
+        let s = slime(Vec2::new(3040.0, -660.0), 2.0);
+        let pos = slime_logical_pos(&s, vector, origin);
+        assert!((pos.x - 2000.0).abs() < 1e-3, "logical x {}", pos.x);
+        assert!(pos.y.abs() < 1e-3, "logical y {}", pos.y);
+        // XNA Rectangle.Contains: logical x 2000 is past logical 1920 →
+        // culled (it would pass against the physical 3840).
+        assert!(!slime_in_screen(pos, logical));
+        // The final framebuffer rect is logical * zoom (C# matrix).
+        assert_eq!([pos.x * zoom, pos.y * zoom], [4000.0, 0.0]);
+        // A logical x of 1500 is inside the 1920 logical width; its device
+        // anchor is 3000.
+        let inside = slime(Vec2::new(2040.0, -660.0), 2.0);
+        let pos_in = slime_logical_pos(&inside, vector, origin);
+        assert!((pos_in.x - 1500.0).abs() < 1e-3, "logical x {}", pos_in.x);
+        assert!(slime_in_screen(pos_in, logical));
+        assert_eq!(pos_in.x * zoom, 3000.0);
+    }
 }

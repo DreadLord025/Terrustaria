@@ -784,7 +784,7 @@ impl Settings {
             Ok(text) => {
                 let parsed = serde_json::from_str::<serde_json::Value>(&text);
                 let me = match &parsed {
-                    Ok(v) => Self::from_config_value(v, &text),
+                    Ok(v) => Self::from_config_value(v),
                     Err(_) => Self::default(),
                 };
                 let version = parsed
@@ -814,7 +814,7 @@ impl Settings {
     #[cfg(test)]
     fn from_config_text(text: &str) -> Self {
         match serde_json::from_str::<serde_json::Value>(text) {
-            Ok(v) => Self::from_config_value(&v, text),
+            Ok(v) => Self::from_config_value(&v),
             Err(_) => Self::default(),
         }
     }
@@ -822,8 +822,16 @@ impl Settings {
     /// The whole-file pass over an already parsed `serde_json::Value` (shared
     /// with [`Self::load_from`]'s `LastLaunchedVersion` migration check, so the
     /// document is parsed once).
-    fn from_config_value(v: &serde_json::Value, text: &str) -> Self {
-        let mut me = Self::parse(text);
+    ///
+    /// `Preferences.Load` (`Terraria/IO/Preferences.cs:78-79`) reads the whole
+    /// text into `JsonConvert.DeserializeObject<Dictionary<string, object>>`
+    /// and `Preferences.Get` indexes that dictionary by key, so any JSON
+    /// whitespace layout is accepted — including a single-line compact
+    /// document. The line walk therefore runs over one canonical `Key: value`
+    /// line per top-level entry rebuilt from the parsed value, not over the
+    /// raw file bytes.
+    fn from_config_value(v: &serde_json::Value) -> Self {
+        let mut me = Self::parse(&value_lines(v));
         // `LoadResourcePacks` (`Main.cs:6523-6526`): `prefs.Get("ResourcePacks",
         // new JArray())`. The line-based [`Self::parse`] cannot walk a JSON
         // array, so the whole-file parse extracts it here; a non-array value
@@ -1988,6 +1996,27 @@ fn light_mode_to_vanilla(port: u8) -> u8 {
     }
 }
 
+/// One parsed top-level JSON object rendered as `"Key": <compact value>` lines
+/// for the line-based [`Settings::parse`] walk. `JsonConvert.DeserializeObject
+/// <Dictionary<string, object>>` (`IO/Preferences.cs:78-79`) is layout-
+/// agnostic, so a valid one-line document parses exactly like the indented
+/// `Preferences.Save` form. A non-object value yields no lines: the C#
+/// deserialiser throws and `Preferences.Load`'s `catch` (`IO/Preferences.cs:
+/// 105-108`) leaves the empty data, i.e. every option at its default.
+fn value_lines(v: &serde_json::Value) -> String {
+    let Some(map) = v.as_object() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for (key, value) in map {
+        out.push_str(&serde_json::Value::String(key.clone()).to_string());
+        out.push_str(": ");
+        out.push_str(&value.to_string());
+        out.push('\n');
+    }
+    out
+}
+
 /// `LoadResourcePacks` (`Main.cs:6523-6526`): the `"ResourcePacks"` array out
 /// of the whole-file value; a non-array (or missing) key keeps the empty
 /// `new JArray()` fallback [`Settings::default`] seeds.
@@ -2582,6 +2611,41 @@ mod tests {
         assert!(!Settings::from_config_text("{\n \"Language\": \"\"\n}").needs_language_select);
         assert!(Settings::from_config_text("{\"AutoSave\": true}").needs_language_select);
         assert!(Settings::from_config_text("not json").needs_language_select);
+    }
+
+    /// c2282: `Preferences.Load` deserialises the whole file as a dictionary
+    /// (`IO/Preferences.cs:78-79`), so a valid compact single-line
+    /// `config.json` (`{"LastLaunchedVersion":329,"DisplayWidth":1920,...}`)
+    /// must apply every key, not just the indented writer layout.
+    #[test]
+    fn compact_one_line_config_loads_every_key() {
+        let text = concat!(
+            "{\"LastLaunchedVersion\":329,\"DisplayWidth\":1920,",
+            "\"DisplayHeight\":1080,\"AutoSave\":false,\"HidePasswords\":true,",
+            "\"MouseColor\":{\"R\":1,\"G\":2,\"B\":3},\"Language\":\"ru-RU\"}"
+        );
+        let s = Settings::from_config_text(text);
+        assert_eq!((s.display_width, s.display_height), (1920, 1080));
+        assert!(!s.auto_save);
+        assert!(s.hide_password);
+        assert_eq!(
+            (s.mouse_color[0], s.mouse_color[1], s.mouse_color[2]),
+            (1, 2, 3)
+        );
+        assert_eq!(s.language, "ru-RU");
+        assert!(!s.needs_language_select);
+        // The `LastLaunchedVersion` gate is read from the same parsed value:
+        // a compact pre-219 config still skips the gated display bools.
+        let old = Settings::from_config_text(
+            "{\"LastLaunchedVersion\":200,\"Fullscreen\":true,\"VolumeMusic\":0.25}",
+        );
+        assert!(!old.fullscreen);
+        assert_eq!(old.music_volume, 1.0);
+        // A non-object document is rejected wholesale like the C# `catch`
+        // (`IO/Preferences.cs:105-108`): defaults, no partial apply.
+        let array = Settings::from_config_text("[{\"AutoSave\":false}]");
+        assert!(array.auto_save);
+        assert!(array.language == Settings::default().language);
     }
 
     #[test]
