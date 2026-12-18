@@ -382,11 +382,13 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
         rng,
     );
     if npc.ai[0] == 0.0 {
-        // a04-s010-11 — `:54248-54386`: the idle arm never counts
-        // `localAI[3]` down (the `:54335-54338` decrement is `ai[1]`); it
-        // only re-arms the value at the `:54407` home flip. The field stays
-        // the walk arm's hop-X latch / drowning cooldown (`:54644-54664`),
-        // so the old idle countdown must not run here.
+        // `:54248-54251` — the idle arm ticks `localAI[3]` down at its head,
+        // before the flag10-wet branch (the `:54335-54338` decrement is
+        // `ai[1]`); the walk arm keeps the hop-X latch / drowning cooldown
+        // role (`:54644-54664`).
+        if npc.local_ai[3] > 0.0 {
+            npc.local_ai[3] -= 1.0;
+        }
         // `:54257-54264` — flag10 (the GoldFrog; 361/687 unported) WET in
         // the idle arm queues the walk immediately: 200 + Next(500,700).
         if npc.kind == NpcKind::GoldFrog && npc.wet {
@@ -396,9 +398,9 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
             npc.local_ai[3] = 0.0;
             npc.net_update = true;
         } else {
-        // `:54313-54316` - flag8 (the GoldMouse) halves the idle X first
-        // (W4-c9 merge).
-        if npc.kind == NpcKind::GoldMouse {
+        // `:54313-54316` - flag8 (the Mouse / GoldMouse) halves the idle X
+        // first (W4-c9 merge).
+        if matches!(npc.kind, NpcKind::Mouse | NpcKind::GoldMouse) {
             npc.vx *= 0.5;
         }
         // `:54313-54328` - the idle X deadband decay (±0.1 → 0).
@@ -1307,5 +1309,46 @@ mod tests {
         assert_eq!(n.facing, -1, "flag27 flips direction");
         assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
         assert_eq!(n.ai[0], 1.0, "no state-8 standoff without flag17");
+    }
+
+    /// F102 c1053 — the idle arm decrements `localAI[3]` at its head while
+    /// positive (`NPC.cs:54248-54251`: `if (localAI[3] > 0f) { localAI[3]--; }`),
+    /// before the flag10-wet branch, and stops at zero.
+    #[test]
+    fn c1053_idle_arm_ticks_local_ai3_down() {
+        let w = ground();
+        let player = Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::BunnySlimed, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
+        n.home = Some((10, -1));
+        n.on_ground = true;
+        n.ai[0] = 0.0;
+        n.ai[1] = 100.0;
+        n.local_ai[3] = 60.0;
+        let mut rng = UnifiedRandom::new(11);
+        critter_ai(&mut n, &w, &player, &mut rng);
+        assert_eq!(n.local_ai[3], 59.0, "localAI[3]-- at the idle head");
+        n.local_ai[3] = 0.0;
+        critter_ai(&mut n, &w, &player, &mut rng);
+        assert_eq!(n.local_ai[3], 0.0, "the countdown stops at zero");
+    }
+
+    /// F102 c1054 — `flag8` is `type == 300 || type == 447 || type == 610`
+    /// (`NPC.cs:54064`): both the Mouse (300) and the GoldMouse (447) halve
+    /// the idle X before the ±0.1 deadband decay (`NPC.cs:54313-54328`).
+    #[test]
+    fn c1054_idle_x_halving_covers_mouse_and_gold_mouse() {
+        let w = ground();
+        let player = Player::spawn(&w);
+        for kind in [NpcKind::Mouse, NpcKind::GoldMouse] {
+            let mut n = Npc::new(kind, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
+            n.home = Some((10, -1));
+            n.on_ground = true;
+            n.ai[0] = 0.0;
+            n.ai[1] = 100.0;
+            n.vx = 1.0;
+            let mut rng = UnifiedRandom::new(11);
+            critter_ai(&mut n, &w, &player, &mut rng);
+            assert!((n.vx - 0.4).abs() < 1e-6, "{kind:?}: 1.0 * 0.5 - 0.1 = 0.4");
+        }
     }
 }

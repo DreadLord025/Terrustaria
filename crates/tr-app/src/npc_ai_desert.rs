@@ -28,7 +28,7 @@
 //! stream.
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{session_candidate_for, target_closest};
 use crate::player::Player;
 use tr_core::particles::{DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
@@ -39,23 +39,6 @@ use tr_core::{UnifiedRandom, World};
 pub struct DesertOutcome {
     pub no_gravity: bool,
     pub no_tile_collide: bool,
-}
-
-/// The session-player candidate (the `npc_ai_bat` convention).
-fn cand(player: &Player) -> TargetCandidate {
-    TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    }
 }
 
 /// W4-f42 — `AI_017` (`NPC.cs:24022-24152`), the Vulture's perched takeoff +
@@ -69,15 +52,16 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
         // the takeoff gate (moving, or the player inside the ±100 box, or
         // hurt).
         out.no_gravity = false;
-        target_closest(npc, world, &[cand(player)], true, 17, 0);
+        let c = session_candidate_for(player, npc.kind);
+        target_closest(npc, world, &[c], true, 17, 0);
         if npc.vx != 0.0 || npc.vy < 0.0 || (npc.vy as f64) > 0.3 {
             npc.ai[0] = 1.0;
             npc.net_update = true;
         } else {
             let px = player.x as i32;
             let py = player.y as i32;
-            let pw = crate::player::WIDTH as i32;
-            let ph = crate::player::HEIGHT as i32;
+            let pw = player.width as i32;
+            let ph = player.height as i32;
             let nx = npc.x as i32 - 100;
             let ny = npc.y as i32 - 100;
             let nw = w as i32 + 200;
@@ -110,7 +94,8 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
                 npc.vy = -1.0;
             }
         }
-        target_closest(npc, world, &[cand(player)], true, 17, 0);
+        let c = session_candidate_for(player, npc.kind);
+        target_closest(npc, world, &[c], true, 17, 0);
         if npc.facing == -1 && npc.vx > -3.0 {
             npc.vx -= 0.1;
             if npc.vx > 3.0 {
@@ -135,7 +120,7 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
         // `:24107-24136` — the hover: num261 the |centre-x| gap, num262 the
         // player's TOP minus half-height (−100 more when the gap > 50).
         let num261 = (npc.x + (w as i32 / 2) as f32
-            - (player.x + (crate::player::WIDTH as i32 / 2) as f32))
+            - (player.x + (player.width as i32 / 2) as f32))
             .abs();
         let mut num262 = player.y - (h as i32 / 2) as f32;
         if num261 > 50.0 {
@@ -163,7 +148,8 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
         if npc.vy < -4.0 {
             npc.vy = -4.0;
         }
-        target_closest(npc, world, &[cand(player)], true, 17, 0);
+        let c = session_candidate_for(player, npc.kind);
+        target_closest(npc, world, &[c], true, 17, 0);
     }
     out
 }
@@ -186,8 +172,9 @@ pub fn antlion_ai(
     // `AI_019` port (`NPC.cs:24552-24690`). This wrapper was a second,
     // independently written copy; it now only adapts the machine's effect
     // queues onto the `Npc` seams (`wants_sound` / `wants_hostile_shot_ai`).
+    let c = session_candidate_for(player, npc.kind);
     let (outcome, fx) =
-        crate::npc_ai_style19::ai_style19(npc, world, &[cand(player)], 0, rng, dust, dust_ctx);
+        crate::npc_ai_style19::ai_style19(npc, world, &[c], 0, rng, dust, dust_ctx);
     for (_, x, y) in fx.sounds {
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
             cue: crate::npc::NpcSoundCue::Item5,
@@ -231,12 +218,13 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
         1.0,
         1.0,
     );
+    let c = session_candidate_for(player, npc.kind);
     if npc.target == 255 || player.wet || player.dead || can_hit {
         npc.ai[0] = 90.0;
-        target_closest(npc, world, &[cand(player)], true, 44, 0);
+        target_closest(npc, world, &[c], true, 44, 0);
     } else if npc.ai[0] > 0.0 {
         npc.ai[0] -= 1.0;
-        target_closest(npc, world, &[cand(player)], true, 44, 0);
+        target_closest(npc, world, &[c], true, 44, 0);
     }
     if npc.net_update && num663 == npc.target && num664 == npc.facing {
         npc.net_update = false;
@@ -250,7 +238,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
     let num669 = 40.0f32;
     let num670 = 150.0f32;
     let num671 = (npc.x + (w as i32 / 2) as f32
-        - (player.x + (crate::player::WIDTH as i32 / 2) as f32))
+        - (player.x + (player.width as i32 / 2) as f32))
         .abs();
     let mut num672 = player.center().1 - (h as i32 / 2) as f32;
     // `:30996` — the rotation + the same-type separation (the siblings
@@ -425,5 +413,55 @@ mod tests {
         let out = flying_antlion_ai(&mut n, &w, &p);
         assert!((n.rotation - 0.2).abs() < 1e-6, "rotation = vx * 0.1");
         assert!(out.no_gravity);
+    }
+
+    /// F102 c1060 — the Vulture's perched takeoff box reads the LIVE player
+    /// hitbox (`Main.player[target].width/height`, `NPC.cs:24182-24183`), not
+    /// the stock WIDTH/HEIGHT constants: a mount-widened player outside the
+    /// constant box still triggers the ±100 intersect.
+    #[test]
+    fn c1060_vulture_takeoff_uses_the_live_player_box() {
+        let w = ground_air();
+        let mut p = player_at(1406.0, 1800.0);
+        p.width = 40.0; // mount-shrunk/widened live box
+        let mut n = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[0] = 0.0;
+        vulture_ai(&mut n, &w, &p);
+        assert_eq!(n.ai[0], 1.0, "the live box intersects the ±100 rect");
+        assert!(n.vy < 0.0, "the −6 lift");
+        // The stock 20-px box (right edge 1426) misses the 1436 left edge.
+        let mut narrow = player_at(1406.0, 1800.0);
+        narrow.width = 20.0;
+        let mut n2 = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
+        n2.hp = n2.max_hp;
+        n2.ai[0] = 0.0;
+        vulture_ai(&mut n2, &w, &narrow);
+        assert_eq!(n2.ai[0], 0.0, "the narrow box stays perched");
+    }
+
+    /// F102 c1060 — `session_candidate_for` carries `Player.npcTypeNoAggro
+    /// [type]` (`NPC.cs:78703` / `:78694`): a no-aggro player does not turn
+    /// the perched Vulture (`faceTarget = false` keeps the old direction).
+    #[test]
+    fn c1060_vulture_target_respects_npc_type_no_aggro() {
+        let w = ground_air();
+        let mut p = player_at(1000.0 * 16.0, 116.0 * 16.0);
+        let mut n = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[0] = 0.0;
+        n.facing = -1;
+        n.sprite_dir = -1;
+        vulture_ai(&mut n, &w, &p);
+        assert_eq!(n.facing, 1, "a normal player turns the vulture toward them");
+        let mut calm = player_at(1000.0 * 16.0, 116.0 * 16.0);
+        calm.npc_type_no_aggro[NpcKind::Vulture.cs_id() as usize] = true;
+        let mut n2 = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
+        n2.hp = n2.max_hp;
+        n2.ai[0] = 0.0;
+        n2.facing = -1;
+        n2.sprite_dir = -1;
+        vulture_ai(&mut n2, &w, &calm);
+        assert_eq!(n2.facing, -1, "npcTypeNoAggro leaves the direction alone");
     }
 }
