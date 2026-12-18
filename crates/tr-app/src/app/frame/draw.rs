@@ -383,6 +383,193 @@ fn cloud_bg_ramp_view_top(draw_cam_y: f32, screen_h: f32, bg_zoom: f32) -> f32 {
     draw_cam_y - screen_h * 0.5 / bg_zoom
 }
 
+/// `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149`): `vector2 =
+/// Utils.Round(_zoom / (1f / 128f)) * (1f / 128f)` — the view zoom snapped to
+/// 1/128 with banker's rounding (`Utils.Round` = `Math.Round`,
+/// `Utils.cs:112-115`). `bg_zoom` and `world_zoom` snap independently from
+/// their raw products (`Main.cs:61998-61999`, `:63703-63704`) (`c0127`).
+fn snap_view_zoom(zoom: f32) -> f32 {
+    (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
+}
+
+/// The world-draw view centre for a snapped `world_zoom`: `Main.screenPosition`
+/// truncates to int (`Main.cs:64357-64358`), `SpriteViewMatrix.Translation =
+/// Utils.Round(V/2 - (V/2)/q)` (`SpriteViewMatrix.cs:151`) and the world draw
+/// maps `(p - screenPosition - translation) * q`; in the port's
+/// `(p - draw_cam) * q + screen/2` form the centre is
+/// `screenPosition + translation + (screen/2)/q` (`c0127`).
+fn draw_cam_for(camera_center: Vec2, screen: Vec2, world_zoom: f32) -> Vec2 {
+    let half = screen * 0.5;
+    let screen_position = (camera_center - half).trunc();
+    let translation = Vec2::new(
+        (half.x - half.x / world_zoom).round_ties_even(),
+        (half.y - half.y / world_zoom).round_ties_even(),
+    );
+    screen_position + translation + half / world_zoom
+}
+
+/// `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2581-2586`, through
+/// `SetZoom_UI` at `:2537-2540` with `scale = 1f / Main.UIScale`): the scaled
+/// screen size and pointer are `(int)`-truncated products
+/// (`(int)((float)_originalScreenWidth * scale)` / `(int)((float)_originalMouseX
+/// * scale)`). Truncate per component toward zero like the C# cast (`c0124`).
+fn ui_zoom_scaled(v: Vec2, ui_scale: f32) -> Vec2 {
+    let scale = 1.0 / ui_scale;
+    Vec2::new((v.x * scale) as i32 as f32, (v.y * scale) as i32 as f32)
+}
+
+/// `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6696`) as read by
+/// `EnsureWindGridSize` (`:7926-7930`): `Main.Camera.ScaledPosition/Size`
+/// (`Graphics/Camera.cs:12-14`) from the game-view zoom `world_zoom` and its
+/// zoom-frame `Translation` (`SpriteViewMatrix.cs:149-151`), the `-1/+2/+5`
+/// padding and the `4..maxTiles-4` world clamps. `use_offscreen_range` is
+/// `!Main.drawToScreen` (`:7928`; `offScreenRange = 192` at `Main.cs:59802`)
+/// (`c0130`).
+fn screen_draw_area_tiles(
+    camera_center: Vec2,
+    screen: Vec2,
+    world_zoom: f32,
+    use_offscreen_range: bool,
+    max_tiles_x: i32,
+    max_tiles_y: i32,
+) -> (i32, i32, i32, i32) {
+    let half = screen * 0.5;
+    let screen_position = (camera_center - half).trunc(); // `Main.cs:64357-64358`
+    let translation = Vec2::new(
+        (half.x - half.x / world_zoom).round_ties_even(),
+        (half.y - half.y / world_zoom).round_ties_even(),
+    );
+    let scaled_position = screen_position + translation; // `Camera.ScaledPosition`
+    let scaled_size = screen - translation * 2.0; // `Camera.ScaledSize`
+    let pad = if use_offscreen_range { 192.0 } else { 0.0 };
+    let mut first_tile_x = ((scaled_position.x - pad) / TILE_PX - 1.0) as i32;
+    let mut last_tile_x = ((scaled_position.x + scaled_size.x + pad) / TILE_PX) as i32 + 2;
+    let mut first_tile_y = ((scaled_position.y - pad) / TILE_PX - 1.0) as i32;
+    let mut last_tile_y = ((scaled_position.y + scaled_size.y + pad) / TILE_PX) as i32 + 5;
+    if first_tile_x < 4 {
+        first_tile_x = 4;
+    }
+    if last_tile_x > max_tiles_x - 4 {
+        last_tile_x = max_tiles_x - 4;
+    }
+    if first_tile_y < 4 {
+        first_tile_y = 4;
+    }
+    if last_tile_y > max_tiles_y - 4 {
+        last_tile_y = max_tiles_y - 4;
+    }
+    (first_tile_x, last_tile_x, first_tile_y, last_tile_y)
+}
+
+/// `Main.cs:57238-57246`/`:57267-57274`: the minimap head/death pins are
+/// computed in raw transform space (`num49/num50` before the
+/// `transformMatrix2` `Main.MapScale` multiply, `:56836`) and only then scaled
+/// by `MapScale`; the `-6`, `-2` and `(2 - num5/5*2)` constants therefore sit
+/// inside the raw value (`c0143`).
+fn minimap_scaled_pos(raw: [f32; 2], map_scale: f32) -> [f32; 2] {
+    [raw[0] * map_scale, raw[1] * map_scale]
+}
+
+/// `Main.cs:47342-47358`: the layer-14 remote-player health-bar gate and
+/// anchor — `k != myPlayer && active && !ghost && !dead && !invis &&
+/// statLife != statLifeMax2`, drawn at `Bottom + netOffset + (0, gfxOffY)`
+/// with `+10` under `HealthBarDrawSettings == 1` (the port's constant) and
+/// `-20` under `== 2`. Returns `(X, Y, filled_width)` — `X` is the bar centre
+/// in world pixels, `Y` the strip's top (`Main.DrawHealthBar`,
+/// `:22328-22340`). The port's `PlayerNet` snapshots are active by
+/// construction and carry no ghost/invis flags; `dead` gates the death state
+/// (`c0138`).
+fn remote_player_health_bar(
+    rp: &crate::net::PlayerNet,
+    settings: u8,
+) -> Option<(f32, f32, i32)> {
+    if rp.dead || settings == 0 {
+        return None;
+    }
+    let offset_y = match settings {
+        1 => 10.0,
+        2 => -20.0,
+        _ => return None,
+    };
+    let hitbox = crate::combat_text::Rect {
+        x: rp.x,
+        y: rp.y,
+        width: crate::player::WIDTH,
+        height: crate::player::HEIGHT,
+    };
+    let bar = crate::combat_text::health_bar_rect(hitbox, rp.hp, rp.max_hp)?;
+    let x = rp.x + rp.off_x + crate::player::WIDTH * 0.5;
+    let y = rp.y + rp.off_y + crate::player::HEIGHT + offset_y;
+    Some((x, y, bar.width as i32))
+}
+
+/// `Main.DrawInterface_14_EntityHealthBars`'s player loop (`Main.cs:47342-47358`):
+/// each remote peer's bar draws `Main.DrawHealthBar`'s slices
+/// (`combat_text::bar_slices`) at `stealth * Lighting.Brightness` alpha
+/// (`c0138`).
+#[allow(clippy::too_many_arguments)]
+fn draw_remote_player_health_bars(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &assets::Lookups,
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    light: &tr_core::lighting::LightMap,
+    style: &LightStyle,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    let settings = crate::ui::bars::HEALTH_BAR_DRAW_SETTINGS;
+    if settings == 0 {
+        return;
+    }
+    let (Some(hb1), Some(hb2)) = (
+        lookups.ui_health_bar1.as_ref(),
+        lookups.ui_health_bar2.as_ref(),
+    ) else {
+        return;
+    };
+    for rp in remote_players.values() {
+        let Some((wx, wy, bar_w)) = remote_player_health_bar(rp, settings) else {
+            continue;
+        };
+        let ratio = rp.hp as f32 / rp.max_hp as f32;
+        let rgb = crate::combat_text::bar_color(ratio);
+        // `Lighting.Brightness((int)((position.X + width/2)/16f),
+        // (int)((position.Y + height/2 + gfxOffY)/16f))` — the remote
+        // `gfxOffY` is unported and stays 0.
+        let tx = ((rp.x + crate::player::WIDTH * 0.5) / TILE_PX) as i32;
+        let ty = ((rp.y + crate::player::HEIGHT * 0.5) / TILE_PX) as i32;
+        let raw = light.get(tx, ty);
+        let brightness = style.brightness * (raw[0] + raw[1] + raw[2]) / 3.0;
+        // `DrawHealthBar`'s `num5 = num5 * alpha * 0.95f` + channel clamps.
+        let a = rp.stealth * brightness * 0.95;
+        let color = [
+            (rgb[0] as f32 / 255.0 * a).clamp(0.0, 1.0),
+            (rgb[1] as f32 / 255.0 * a).clamp(0.0, 1.0),
+            (rgb[2] as f32 / 255.0 * a).clamp(0.0, 1.0),
+            a.clamp(0.0, 1.0),
+        ];
+        let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * zoom;
+        let sy = (wy - camera.y) * zoom + screen.y * 0.5;
+        for (is_hb1, src_x, dst_x, width) in crate::combat_text::bar_slices(bar_w) {
+            let sheet = if is_hb1 { hb1 } else { hb2 };
+            let uv = lookups.health_bar_uv(
+                sheet,
+                src_x,
+                0,
+                width,
+                crate::combat_text::BAR_HEIGHT as u32,
+            );
+            r.push_ui_sprite(
+                [sx + dst_x as f32 * zoom, sy],
+                [width as f32 * zoom, crate::combat_text::BAR_HEIGHT * zoom],
+                uv,
+                color,
+            );
+        }
+    }
+}
+
 /// The minimap map-icon frame (`Main.cs:55537-55544` + `:55703`): the
 /// transform-space top-left `(num12, num13)` and the sub-tile offset
 /// `(num10, num11)` folded with `Main.MapScale` (`:55309-55329`). Returns
@@ -502,15 +689,14 @@ impl App {
             } else {
                 self.settings.applied_ui_scale(screen.x, screen.y)
             };
-            let ui_screen = screen / ui_scale;
+            let ui_screen = ui_zoom_scaled(screen, ui_scale);
             let ui_mouse = if crate::env::mouse_pin().is_some() {
                 self.mouse_pos
             } else {
                 // `PlayerInput.SetZoom_Scaled` (`:2581-2586`): `Main.mouseX/Y`
                 // goes through an `(int)` cast — same truncation as
                 // `App::hud_pointer` (a13-mod-03-2/3).
-                let s = ui_scale;
-                Vec2::new((self.mouse_pos.x / s) as i32 as f32, (self.mouse_pos.y / s) as i32 as f32)
+                ui_zoom_scaled(self.mouse_pos, ui_scale)
             };
             // K10-7: the fancy-UI overlays (achievements / debug) are drawn
             // AFTER the HUD and re-paint the cursor over them; only then is
@@ -713,6 +899,11 @@ impl App {
             // (`TileDrawing.cs:8717`, `!Main.gamePaused`) — snapshotted before
             // the field destructuring (the pass borrows `entity_lights` mutably).
             let game_paused_for_specials = self.game_paused;
+            // `Main.dayRate` (`Main.cs:6482-6508`): the Journey
+            // `ModifyTimeRate`/`FreezeTime` fold (`weather_day_rate`), read by
+            // the draw-side `cloudAlpha`/`cloudBGAlpha` ramps; snapshotted
+            // before the field destructure (`c0131`).
+            let folded_day_rate = crate::world_sim::weather::weather_day_rate(self);
             // W4-f6 wiring: the dust spawn ctx for the draw-side emitters
             // (lava bubbles + pylon/void-lens) — snapshotted before the
             // destructure (it reads camera/zoom, which the block borrows).
@@ -742,6 +933,14 @@ impl App {
             // 90-109`): resolved during the map draw, drained after the gpu
             // block releases the field borrows (the popup_goto convention).
             let mut pylon_click: Option<crate::map_layers::PylonClick> = None;
+            // `Main.cs:63850` `Lighting.LightTiles` runs BEFORE the world
+            // draw (`:63934`) and `DoDraw_Waterfalls` (`:65034`): the waterfall
+            // `AddLight` list produced this frame feeds the NEXT frame's light
+            // pass (`LightingEngine.ApplyPerFrameLights`'s swap,
+            // `LightingEngine.cs:211-236`). Park it here until the frame's
+            // light computes have read the previous frame's list
+            // (`c0128`/a13-051).
+            let mut waterfall_lights_next: Vec<tr_core::lighting::DynamicLight> = Vec::new();
             // a13-draw-07-4: `false` when the surface acquire fails — the tail
             // still runs (C# `DoDraw` has no early exit), but the frame returns
             // no stats (nothing was presented).
@@ -1163,9 +1362,18 @@ impl App {
                     // `RenderWater`/`DrawWaters` BEFORE `LightTiles`
                     // (`Main.cs:57378`, `:62145`), so the engine reads the
                     // CURRENT frame's style, not the previous one.
-                    let bg_zoom = App::forced_minimum_zoom((screen.x, screen.y));
-                    let world_zoom = bg_zoom * *zoom;
-                    let draw_cam = (*camera * world_zoom).round() / world_zoom;
+                    // Each `SpriteViewMatrix.Rebuild` snaps its own zoom to
+                    // 1/128 with banker's rounding (`SpriteViewMatrix.cs:149`,
+                    // `c0127`): `bg_zoom` and `world_zoom` snap independently
+                    // from `ForcedMinimumZoom` and `ForcedMinimumZoom *
+                    // Clamp(GameZoomTarget, 1, 2)` (`Main.cs:63703-63704`).
+                    let forced_minimum_zoom = App::forced_minimum_zoom((screen.x, screen.y));
+                    let bg_zoom = snap_view_zoom(forced_minimum_zoom);
+                    let world_zoom = snap_view_zoom(forced_minimum_zoom * *zoom);
+                    // `Main.cs:64357-64358` truncates `screenPosition` and
+                    // `SpriteViewMatrix.Translation` (`:151`) rounds the
+                    // zoom-frame offset (`c0127`).
+                    let draw_cam = draw_cam_for(*camera, screen, world_zoom);
                     let mut water_style_now = crate::biome::calculate_water_style_with_fountain(
                         world,
                         &self.scene_metrics,
@@ -1925,7 +2133,13 @@ impl App {
                     // stream (the C# `DrawTiles_EmitParticles` runs outside
                     // every SwapRandom block; the per-frame pinning of the
                     // gate stream stays below in `draw_tiles`).
-                    if !crate::env::no_waterfall() {
+                    // `Main.cs:65028-65038` (`DoDraw_Waterfalls`): the whole
+                    // `waterfallManager.Draw()` walk is wrapped in
+                    // `if (!DebugOptions.hideWater)` (`c0128`). Hiding water
+                    // therefore also suppresses `Draw`'s `AddLight` feed, the
+                    // sparkle drain and the quad collection, while
+                    // `FindWaterfalls` (`Main.cs:63545`) keeps running.
+                    if !crate::env::no_waterfall() && !crate::debug_options::hide_water() {
                         // `Main.screenPosition` / `screenWidth` / `screenHeight`
                         // for both ambience scans and the rain-arm view cull
                         // (`WaterfallManager.cs:381`/`:687-691`/`:710-714`): the
@@ -1986,21 +2200,33 @@ impl App {
                             lavafall_scan.x,
                             lavafall_scan.y,
                         );
-                        scratch.waterfall_lights = lights;
+                        // `Main.cs:63850` runs `Lighting.LightTiles` BEFORE the
+                        // world draw (`:63934`) and `DoDraw_Waterfalls`
+                        // (`:65034`): `WaterfallManager.Draw`'s `AddLight` calls
+                        // (`WaterfallManager.cs:464`/`:548`) land in the NEXT
+                        // frame's light pass (`LightingEngine.cs:211-236`), not
+                        // this one. `scratch.waterfall_lights` still carries the
+                        // PREVIOUS frame's list that the computes below read;
+                        // this frame's list is published at the draw tail
+                        // (`c0128`/a13-051).
+                        waterfall_lights_next = lights;
                         // `LightingEngine.ApplyPerFrameLights`'s swap
-                        // (`LightingEngine.cs:228-236`): the list just filled is the
-                        // one this same update's light pass reads (the C#
-                        // `_perFrameLights` normal case; `_oldPerFrameLights` is only
-                        // used when a second pass runs in one update). The waterfall
-                        // sources above are swapped by their own manager, so only the
-                        // entity list is swapped here.
+                        // (`LightingEngine.cs:228-236`) for the entity list: the
+                        // list just filled is the one this same update's light
+                        // pass reads (the C# `_perFrameLights` normal case;
+                        // `_oldPerFrameLights` is only used when a second pass
+                        // runs in one update).
                         self.entity_lights.end_frame();
                         // `WaterfallManager.TrySparkling`: drain the walk's spawns
                         // into the rain module's dust particles.
                         rain.spawn_sparkles(waterfall.take_sparkles());
                     } else {
                         scratch.waterfall_quads.clear();
-                        scratch.waterfall_lights.clear();
+                        // `scratch.waterfall_lights` still carries the previous
+                        // frame's list into this frame's light pass; this frame
+                        // drew none (`hideWater` skips `waterfallManager.Draw`,
+                        // `Main.cs:65030`) and the draw-tail publish clears the
+                        // slot for the next frame.
                         self.entity_lights.end_frame();
                     }
 
@@ -2137,21 +2363,32 @@ impl App {
                             }
                         }
                         engine.present_into(light);
-                        // `Main.DrawLiquid`'s retro branch (`Main.cs:57519-
-                        // 57522`): `!Lighting.NotRetro` (Retro/Trippy,
+                        // `Main.DrawLiquid`'s retro branch (`Main.cs:59126-
+                        // 59131`): `!Lighting.NotRetro` (Retro/Trippy,
                         // `Lighting.cs:63-73`) routes the liquid draw to
                         // `oldDrawWater`, whose lava arm writes the
-                        // `Main.ambientLava*` triple (`:57615-57634` scan,
-                        // `:57932-57936` store). The port keeps the
+                        // `Main.ambientLava*` triple (`:59220-59227` scan,
+                        // `:59558-59564` store). The port keeps the
                         // LiquidRenderer draw in every mode but ports the
-                        // scan (W4-g73 closeout): the foreground
-                        // `DrawWaters` (`:62300`) resets `drewLava` false
-                        // (`:57472`) and its FIRST `DrawLiquid` pass stores
-                        // the triple (later passes are gated by the
-                        // `:57938` true-store); the background call's
-                        // (`:62192`) store is overwritten by it — so one
-                        // `bg = false, drew_lava = false` scan IS the final
-                        // Main state. Non-retro modes never write (the
+                        // scan (W4-g73 closeout).
+                        //
+                        // c0129 documented deviation: C# `RenderToTargets`
+                        // (`Main.cs:58886-58901`, called at `:63554-63557`
+                        // BEFORE `Lighting.LightTiles` at `:63850`) runs the
+                        // foreground `oldDrawWater(bg=false)` when the
+                        // PREVIOUS `Main.renderCount == 1` (`LegacyLighting.cs:
+                        // 327`, `:364-367`, `:847`) and the background
+                        // `oldDrawWater(bg=true)` (brightness gate bypassed,
+                        // `:59211`) when `renderCount == 2`; the background
+                        // triple then holds for the other frames (4 of 5 at
+                        // `RenderPhases = 4`). This file cannot reproduce that
+                        // schedule: `LegacyLighting::render_count` is private
+                        // to `tr-core/lighting/legacy.rs` and the presented
+                        // `light` is already the current frame's map (C# RT
+                        // reads the previous frame's). Until that getter is
+                        // exposed and the scan moves ahead of
+                        // `engine.process_area`, this stays the foreground
+                        // `bg = false` scan. Non-retro modes never write (the
                         // triple keeps its last value, exactly like the
                         // original — the load reset until a retro frame).
                         if matches!(
@@ -2233,23 +2470,24 @@ impl App {
                     // is the one local player). The push family's draw-pass consumers
                     // are the S1-G-1 tile passes (the grass/vine sway reads the grid).
                     {
-                        // `GetScreenDrawArea`'s `drawOffSet` is
-                        // `(offScreenRange, offScreenRange)` while drawing into a
-                        // render target (`!Main.drawToScreen`); the port always does
-                        // (192, `main_dust.rs`/`retro_water.rs`'s convention).
-                        const OFF_SCREEN_RANGE: f32 = 192.0;
-                        let half = screen * 0.5 / *zoom;
-                        // `:6677-6680` verbatim: the `-1` / `+2` / `+5` padding keeps
-                        // the first and last visible columns in distinct modulo cells
-                        // (`WindGrid.cs:43` wraps with `%`) — sizing from the bare view
-                        // rect made the last column share a cell with the first
-                        // (a17-wind-02-2).
-                        let vx0 =
-                            ((camera.x - half.x - OFF_SCREEN_RANGE) / TILE_PX - 1.0) as i32;
-                        let vx1 = ((camera.x + half.x + OFF_SCREEN_RANGE) / TILE_PX) as i32 + 2;
-                        let vy0 =
-                            ((camera.y - half.y - OFF_SCREEN_RANGE) / TILE_PX - 1.0) as i32;
-                        let vy1 = ((camera.y + half.y + OFF_SCREEN_RANGE) / TILE_PX) as i32 + 5;
+                        // `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`) ->
+                        // `GetScreenDrawArea(!Main.drawToScreen, ...)`
+                        // (`:6672-6696`): scaled position/size from
+                        // `Main.Camera`, the `-1/+2/+5` padding and the
+                        // `4..maxTiles-4` world clamps (`c0130`).
+                        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
+                        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`) is
+                        // `!RenderTargetsRequired` (`Main.cs:2784-2793`):
+                        // `GameZoomTarget` and the GameView zoom both at 1.
+                        let draw_to_screen = *zoom <= 1.0 && world_zoom <= 1.0;
+                        let (vx0, vx1, vy0, vy1) = screen_draw_area_tiles(
+                            *camera,
+                            screen,
+                            world_zoom,
+                            !draw_to_screen,
+                            world.width,
+                            world.height,
+                        );
                         wind.wind_grid.set_size(vx1 - vx0, vy1 - vy0);
                         wind.wind_grid.update();
                         if wind.sway_enabled {
@@ -2756,7 +2994,7 @@ impl App {
                     // the draw head steps the ramp here instead — exactly one of
                     // the two per frame (`a17-rain-02-5`).
                     if game_paused_for_specials {
-                        rain.cloud_alpha_paused_step(world.day_rate());
+                        rain.cloud_alpha_paused_step(folded_day_rate);
                     }
                     draw_phase("sky");
                     // `Main.cs:61832-61833`: `Cloud.UpdateCloudParallax` runs
@@ -2818,7 +3056,7 @@ impl App {
                         {
                             rain.cloud_bg_draw_step(
                                 cloud_field.cloud_bg_active,
-                                world.day_rate(),
+                                folded_day_rate,
                             );
                         }
                     }
@@ -4005,6 +4243,18 @@ impl App {
                             &*world,
                             destroyer_hb,
                         );
+                        // `Main.cs:47342-47358`: the layer-14 remote-player
+                        // health bars (`c0138`).
+                        draw_remote_player_health_bars(
+                            renderer,
+                            lookups,
+                            remote_players,
+                            light,
+                            &style,
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                        );
                     }
                     } else {
                         // B10: no world pass — drop the cached water mask
@@ -4135,8 +4385,15 @@ impl App {
                     // the fullscreen map never reaches DrawInterface. Layer 15 also
                     // sits after the layer-12 `inFancyUI` stop, so the bestiary and
                     // the achievement/debug overlays suppress it (a13-draw-05-3).
-                    // K10-10/K10-11.
-                    if !hide_ui && !fullscreen_map && !self.bestiary_open && !fancy_ui_open {
+                    // K10-10/K10-11; `c0140`: `DrawInterface_11_IngameOptionsMenu`
+                    // (`Main.cs:47393-47406`) returns false while
+                    // `ingameOptionsWindow`, stopping the layer loop before 15.
+                    if !hide_ui
+                        && !fullscreen_map
+                        && !self.bestiary_open
+                        && !fancy_ui_open
+                        && !self.ingame_options.open
+                    {
                         // `Main.cs:47030-47034` (`DrawInterface_15_
                         // InvasionProgressBars`): `DrawInvasionProgress()`
                         // FIRST, then `BigBossProgressBar.Draw` — the two
@@ -4256,7 +4513,7 @@ impl App {
                                     p.height,
                                 )
                             });
-                            let (layer_hover, _, _) = crate::map_layers::map_layers_draw(
+                            let (layer_hover, layer_click, _) = crate::map_layers::map_layers_draw(
                                 renderer,
                                 lookups,
                                 &crate::map_layers::MapIconInputs {
@@ -4287,6 +4544,12 @@ impl App {
                                 num46 * map_scale,
                                 m.minimap_alpha, // `b` (`Main.cs:55532` → `:55703`)
                             );
+                            // `TeleportPylonsMapLayer.cs:91-110` runs on the
+                            // minimap `MapIcons.Draw` site too (`Main.cs:57223`,
+                            // `mapFullscreen == false` -> `context.Draw` ->
+                            // `onScreen = true` -> `Teleport`): drain the click
+                            // in `handle_pylon_map_click` (`c0141`).
+                            pylon_click = pylon_click.or(layer_click);
                             // `Main.cs:55705-55706`: the revenge markers +
                             // the misc icons (return portals / golf ball),
                             // between the icon layers and the NPC heads, on the
@@ -4407,12 +4670,15 @@ impl App {
                                     p.x + p.width * 0.5,
                                     p.y + p.gfx_off_y + p.height * 0.5,
                                 ];
-                                let pin = crate::map_player_icons::minimap_pin_pos(
-                                    center,
-                                    [left, top],
-                                    [mm_origin[0] * map_scale, mm_origin[1] * map_scale],
-                                    [sub[0] * map_scale, sub[1] * map_scale],
-                                    mm_scale * map_scale,
+                                let pin = minimap_scaled_pos(
+                                    crate::map_player_icons::minimap_pin_pos(
+                                        center,
+                                        [left, top],
+                                        mm_origin,
+                                        sub,
+                                        mm_scale,
+                                    ),
+                                    map_scale,
                                 );
                                 if !p.dead
                                     && crate::map_player_icons::minimap_head_gate(pin, mm_panel)
@@ -4425,12 +4691,15 @@ impl App {
                                 }
                                 if p.show_last_death {
                                     if let Some(d) = p.last_death_position {
-                                        let dp = crate::map_player_icons::death_marker_pos(
-                                            [d.0, d.1],
-                                            [left, top],
-                                            [mm_origin[0] * map_scale, mm_origin[1] * map_scale],
-                                            mm_scale * map_scale,
-                                            [-sub[0] * map_scale, -sub[1] * map_scale],
+                                        let dp = minimap_scaled_pos(
+                                            crate::map_player_icons::death_marker_pos(
+                                                [d.0, d.1],
+                                                [left, top],
+                                                mm_origin,
+                                                mm_scale,
+                                                [-sub[0], -sub[1]],
+                                            ),
+                                            map_scale,
                                         );
                                         // `:55746-55751`: the minimap death
                                         // position adds `num10/num11` (the
@@ -4459,12 +4728,16 @@ impl App {
                                 }
                             }
                             // The remote peers (`Main.player[j]`, j !=
-                            // myPlayer): the snapshot players, team 0 /
-                            // not hostile (unsynced), hover = the name.
+                            // myPlayer): the snapshot players. Hover = the name.
                             for rp in remote_players.values() {
-                                if !crate::map_player_icons::player_map_icon_can_be_seen(
-                                    false, false, 0, local_hostile, local_team,
-                                ) {
+                                // `Main.cs:57234-57247`: `DrawPlayerMapIcon_CanBeSeen(j)`
+                                // with the peer's own hostile/team state and the
+                                // `!player[j].dead` gate (`c0144`).
+                                if rp.dead
+                                    || !crate::map_player_icons::player_map_icon_can_be_seen(
+                                        false, rp.hostile, rp.team, local_hostile, local_team,
+                                    )
+                                {
                                     continue;
                                 }
                                 let pp = crate::map_player_icons::remote_pin_player(world, rp);
@@ -4472,16 +4745,19 @@ impl App {
                                     pp.x + pp.width * 0.5,
                                     pp.y + pp.gfx_off_y + pp.height * 0.5,
                                 ];
-                                let pin = crate::map_player_icons::minimap_pin_pos(
-                                    center,
-                                    [left, top],
-                                    [mm_origin[0] * map_scale, mm_origin[1] * map_scale],
-                                    [sub[0] * map_scale, sub[1] * map_scale],
-                                    mm_scale * map_scale,
+                                let pin = minimap_scaled_pos(
+                                    crate::map_player_icons::minimap_pin_pos(
+                                        center,
+                                        [left, top],
+                                        mm_origin,
+                                        sub,
+                                        mm_scale,
+                                    ),
+                                    map_scale,
                                 );
                                 if crate::map_player_icons::minimap_head_gate(pin, mm_panel) {
                                     let border = crate::map_player_icons::player_head_borders_color(
-                                        false, 0, false, false, local_team, net_mode,
+                                        rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
                                     );
                                     // `b/255` (`Main.cs:55729`, D17).
                                     draw_player_map_icon(renderer, player_assets, &pp, pin, mm_hs, border, m.minimap_alpha);
@@ -4591,11 +4867,12 @@ impl App {
                             // tip's 4 fields (research/140 §8.5/§11.1):
                             // `map_fullscreen: false` + `pylon_tile: (-1,-1)`
                             // (no network lines — `TeleportPylonsMapLayer.cs:45`
-                            // gates fullscreen), `left_press: false` (the
-                            // marker click is fullscreen-only, `:83`/`:90`);
-                            // the PylonClick/cancel_wormhole return halves are
-                            // inert at that gate — dropped here.
-                            let (layer_hover, _, _) = crate::map_layers::map_layers_draw(
+                            // gates fullscreen); the click block (`:91-110`)
+                            // still runs on every `MapIcons.Draw` site
+                            // (`Main.cs:57143`, `mapStyle == 2`), so the press
+                            // is wired and the returned `PylonClick` drained
+                            // into `handle_pylon_map_click` (`c0141`).
+                            let (layer_hover, layer_click, _) = crate::map_layers::map_layers_draw(
                                 renderer,
                                 lookups,
                                 &crate::map_layers::MapIconInputs {
@@ -4612,7 +4889,7 @@ impl App {
                                     map_fullscreen: false,
                                     pylon_tile: (-1, -1),
                                     screen: ui_screen,
-                                    left_press: false,
+                                    left_press: self.map_left_press,
                                 },
                                 [0.0, 0.0],
                                 overlay_offset,
@@ -4621,6 +4898,7 @@ impl App {
                                 num37,
                                 alpha,
                             );
+                            pylon_click = pylon_click.or(layer_click);
                             // `Main.cs:55626-55627`: the revenge markers +
                             // the misc icons at the overlay transform —
                             // `Vector2.Zero` / `(num - 10*num5, num2 -
@@ -4719,9 +4997,14 @@ impl App {
                             let ov_origin = map::map_origin(m.pos, num5, ui_screen);
                             let mut ov_death_hover: Option<String> = None;
                             for rp in remote_players.values() {
-                                if !crate::map_player_icons::player_map_icon_can_be_seen(
-                                    false, false, 0, ov_local_hostile, ov_local_team,
-                                ) {
+                                // `Main.cs:57173-57188`: the peer's own
+                                // `CanBeSeen` state, `!dead` gate and
+                                // `GetPlayerHeadBordersColor` inputs (`c0144`).
+                                if rp.dead
+                                    || !crate::map_player_icons::player_map_icon_can_be_seen(
+                                        false, rp.hostile, rp.team, ov_local_hostile, ov_local_team,
+                                    )
+                                {
                                     continue;
                                 }
                                 let pp = crate::map_player_icons::remote_pin_player(world, rp);
@@ -4736,7 +5019,7 @@ impl App {
                                         - 2.0 - (2.0 - num5 / 5.0 * 2.0) - 10.0 * num5,
                                 ];
                                 let border = crate::map_player_icons::player_head_borders_color(
-                                    false, 0, false, false, ov_local_team, ov_net_mode,
+                                    rp.dead, rp.team, rp.hostile, false, ov_local_team, ov_net_mode,
                                 );
                                 draw_player_map_icon(renderer, player_assets, &pp, ov_pin, num37, border, alpha);
                                 // The peers' `showLastDeath`/`lastDeath`
@@ -6308,9 +6591,14 @@ impl App {
                                     }
                                 }
                                 for rp in remote_players.values() {
-                                    if !crate::map_player_icons::player_map_icon_can_be_seen(
-                                        false, false, 0, local_hostile, local_team,
-                                    ) {
+                                    // `Main.cs:57461-57485`: the fullscreen
+                                    // loop's `CanBeSeen`, `!dead` and peer
+                                    // border inputs (`c0144`).
+                                    if rp.dead
+                                        || !crate::map_player_icons::player_map_icon_can_be_seen(
+                                            false, rp.hostile, rp.team, local_hostile, local_team,
+                                        )
+                                    {
                                         continue;
                                     }
                                     let pp = crate::map_player_icons::remote_pin_player(world, rp);
@@ -6322,7 +6610,7 @@ impl App {
                                         center_px, fs_origin, map.scale,
                                     );
                                     let border = crate::map_player_icons::player_head_borders_color(
-                                        false, 0, false, false, local_team, net_mode,
+                                        rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
                                     );
                                     draw_player_map_icon(renderer, player_assets, &pp, pin, num77, border, 1.0);
                                     let hr = crate::map_player_icons::head_hover_rect(pin, num77);
@@ -6447,8 +6735,13 @@ impl App {
                                 // `SetZoom_UI`+`UIScaleMatrix`, i.e. logical.
                                 let close_scale =
                                     settings.applied_ui_scale(screen.x, screen.y).max(1e-6);
-                                let close_screen = screen / close_scale;
-                                let close_mouse = self.mouse_pos / close_scale;
+                                // `Main.cs:63862-63867`: the post-map batch
+                                // switches to `UIScaleMatrix` + `SetZoom_UI()`,
+                                // whose `(int)` casts truncate the logical
+                                // screen and pointer (`PlayerInput.cs:2585-2586`,
+                                // `:2581-2584`) (`c0124`).
+                                let close_screen = ui_zoom_scaled(screen, close_scale);
+                                let close_mouse = ui_zoom_scaled(self.mouse_pos, close_scale);
                                 let close_pos = ui::chrome::fullmap_close_button_pos(
                                     close_screen,
                                     self.show_frame_rate,
@@ -6931,6 +7224,11 @@ impl App {
                     }
                     gpu.queue.present(frame);
                     }
+                    // Publish this frame's waterfall `AddLight` list for the
+                    // NEXT frame's light compute (`c0128`/a13-051) — empty when
+                    // `DoDraw_Waterfalls` was skipped (`hideWater`,
+                    // `Main.cs:65030`, or no waterfall).
+                    scratch.waterfall_lights = waterfall_lights_next;
                 }
             }
             // S1-G-13 consumers: put the parked family + compositor back.
@@ -7755,7 +8053,8 @@ mod fix15_order_tests {
     #[test]
     fn the_hud_wires_main_ui_scale() {
         let draw_src = include_str!("draw.rs");
-        let logical_screen = ["let ui_screen = screen ", "/ ui_scale;"].concat();
+        let logical_screen =
+            ["let ui_screen = ui_zoom_scaled(", "screen, ui_scale);"].concat();
         assert!(
             draw_src.contains(logical_screen.as_str()),
             "the HUD must lay out on the logical screen"
@@ -8024,5 +8323,275 @@ mod audit3_f450_tests {
         assert!(src.contains(live.as_str()));
         let dead = ["right_press: self.place_down", " && !self.place_prev_down"].concat();
         assert!(!src.contains(dead.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod audit3_f196_tests {
+    use super::{
+        draw_cam_for, minimap_scaled_pos, remote_player_health_bar, screen_draw_area_tiles,
+        snap_view_zoom, ui_zoom_scaled,
+    };
+    use glam::Vec2;
+
+    /// c0124 — `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2581-2586`):
+    /// the logical screen and pointer are `(int)`-truncated products
+    /// `(int)((float)_original * (1f / UIScale))`.
+    #[test]
+    fn c0124_ui_zoom_scaled_truncates_screen_and_mouse() {
+        let screen = Vec2::new(2560.0, 1440.0);
+        // 2560 * (1 / 1.5) = 1706.67 -> 1706; 1440 * ... = 960.
+        assert_eq!(ui_zoom_scaled(screen, 1.5), Vec2::new(1706.0, 960.0));
+        assert_eq!(ui_zoom_scaled(screen, 1.0), screen);
+        // Fractional physical values truncate toward zero.
+        assert_eq!(
+            ui_zoom_scaled(Vec2::new(100.9, 55.2), 1.0),
+            Vec2::new(100.0, 55.0)
+        );
+        // Same transform for the pointer (`Main.mouseX/Y`, :2583-2584).
+        assert_eq!(
+            ui_zoom_scaled(Vec2::new(1920.5, 1080.5), 2.0),
+            Vec2::new(960.0, 540.0)
+        );
+        let src = include_str!("draw.rs");
+        let logical = ["let ui_screen = ui_zoom_scaled(", "screen, ui_scale);"].concat();
+        assert!(src.contains(logical.as_str()));
+        let close = ["let close_screen = ui_zoom_scaled(", "screen, close_scale);"].concat();
+        assert!(src.contains(close.as_str()));
+    }
+
+    /// c0127 — `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149-151`)
+    /// snaps the zoom to 1/128 with banker's rounding and rounds the
+    /// zoom-frame `Translation` from the truncated `Main.screenPosition`.
+    #[test]
+    fn c0127_view_zoom_snaps_to_eighths_and_draw_cam_matches_translation() {
+        // 1.2 * 128 = 153.6 -> 154 -> 154/128.
+        assert_eq!(snap_view_zoom(1.2), 154.0 / 128.0);
+        assert_eq!(snap_view_zoom(1.0), 1.0);
+        assert_eq!(snap_view_zoom(2.0), 2.0);
+        // Ties to even: 128.5 -> 128, 129.5 -> 130.
+        assert_eq!(snap_view_zoom(1.0 + 0.5 / 128.0), 1.0);
+        assert_eq!(snap_view_zoom(1.0 + 1.5 / 128.0), 130.0 / 128.0);
+
+        let screen = Vec2::new(1280.0, 720.0);
+        assert_eq!(draw_cam_for(Vec2::new(1600.0, 800.0), screen, 1.0), Vec2::new(1600.0, 800.0));
+        // q = 2: translation (320, 180), screenPosition (960, 440),
+        // half/q (320, 180) -> centre (1600, 800).
+        assert_eq!(draw_cam_for(Vec2::new(1600.0, 800.0), screen, 2.0), Vec2::new(1600.0, 800.0));
+        // `Main.cs:64357-64358` truncates the top-left before adding half:
+        // (1600.25-640, 800.75-360) = (960.25, 440.75) -> (960, 440) + (640, 360).
+        assert_eq!(
+            draw_cam_for(Vec2::new(1600.25, 800.75), screen, 1.0),
+            Vec2::new(1600.0, 800.0)
+        );
+        // Odd backbuffer: half is .5; trunc(959.5)=959, trunc(439.5)=439.
+        assert_eq!(
+            draw_cam_for(Vec2::new(1600.0, 800.0), Vec2::new(1281.0, 721.0), 1.0),
+            Vec2::new(1599.5, 799.5)
+        );
+        let src = include_str!("draw.rs");
+        let bg = ["let bg_zoom = snap_view_zoom(", "forced_minimum_zoom);"].concat();
+        assert!(src.contains(bg.as_str()));
+        let world = [
+            "let world_zoom = snap_view_zoom(",
+            "forced_minimum_zoom * *zoom);",
+        ]
+        .concat();
+        assert!(src.contains(world.as_str()));
+    }
+
+    /// c0128 — `DoDraw_Waterfalls` (`Main.cs:65030`) gates the whole
+    /// `waterfallManager.Draw()` walk on `!DebugOptions.hideWater`; its
+    /// `AddLight` list lands in the NEXT frame's light pass (`Main.cs:63850`
+    /// `LightTiles` runs before `:65034`, `LightingEngine.cs:211-236`).
+    #[test]
+    fn c0128_waterfall_draw_is_gated_on_hide_water() {
+        let src = include_str!("draw.rs");
+        let needle = [
+            "if !crate::env::no_waterfall() && ",
+            "!crate::debug_options::hide_water() {",
+        ]
+        .concat();
+        assert!(src.contains(needle.as_str()));
+        // a13-051: the current draw's lights are parked and published only at
+        // the draw tail, after this frame's computes read the previous list.
+        let defer = ["waterfall_lights_next = ", "lights;"].concat();
+        assert!(src.contains(defer.as_str()));
+        let publish = ["scratch.waterfall_lights = ", "waterfall_lights_next;"].concat();
+        assert!(src.contains(publish.as_str()));
+        let same_frame = ["scratch.waterfall_lights = ", "lights;"].concat();
+        assert!(!src.contains(same_frame.as_str()));
+    }
+
+    /// c0130 — `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6696`):
+    /// scaled position/size, `-1/+2/+5` padding, `4..maxTiles-4` clamps,
+    /// `offScreenRange = 192` only when `!drawToScreen`.
+    #[test]
+    fn c0130_screen_draw_area_matches_get_screen_draw_area() {
+        let screen = Vec2::new(1280.0, 720.0);
+        // q = 1, camera (1600, 800): sp (960, 440), scaled size (1280, 720),
+        // pad 192: firstX=(960-192)/16-1=47, lastX=(960+1280+192)/16+2=154,
+        // firstY=(440-192)/16-1=14, lastY=(440+720+192)/16+5=89.
+        assert_eq!(
+            screen_draw_area_tiles(Vec2::new(1600.0, 800.0), screen, 1.0, true, 1920, 1080),
+            (47, 154, 14, 89)
+        );
+        // q = 2: translation (320, 180), scaledPos (1280, 620),
+        // scaledSize (640, 360), pad 192 -> (67, 134, 25, 78).
+        assert_eq!(
+            screen_draw_area_tiles(Vec2::new(1600.0, 800.0), screen, 2.0, true, 1920, 1080),
+            (67, 134, 25, 78)
+        );
+        // drawToScreen (pad 0) at q = 1: (59, 142, 26, 77).
+        assert_eq!(
+            screen_draw_area_tiles(Vec2::new(1600.0, 800.0), screen, 1.0, false, 1920, 1080),
+            (59, 142, 26, 77)
+        );
+        // World-edge clamps: camera at (0, 0) clamps firsts to 4.
+        let (fx, lx, fy, ly) =
+            screen_draw_area_tiles(Vec2::new(0.0, 0.0), screen, 1.0, true, 1920, 1080);
+        assert_eq!((fx, lx, fy, ly), (4, 54, 4, 39));
+    }
+
+    /// c0131 — the draw-side cloud ramps read the folded `Main.dayRate`
+    /// (`Main.cs:6482-6508`): `ModifyTimeRate` slider scales it, `FreezeTime`
+    /// holds it at 0.
+    #[test]
+    fn c0131_folded_day_rate_covers_modify_time_rate_and_freeze_time() {
+        use crate::creative::{PowerId, PowerState};
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let rate = |app: &crate::app::App| crate::world_sim::weather::weather_day_rate(app);
+        assert_eq!(rate(&app), 1);
+        app.creative_powers
+            .set(PowerId::TimeRate, PowerState::Slider(10.0));
+        assert_eq!(rate(&app), 10);
+        app.creative_powers
+            .set(PowerId::FreezeTime, PowerState::Toggle(true));
+        assert_eq!(rate(&app), 0);
+        let src = include_str!("draw.rs");
+        let needle = ["folded_", "day_rate"].concat();
+        assert!(src.matches(needle.as_str()).count() >= 3, "folded rate wiring");
+        let paused = ["rain.cloud_alpha_paused_step(", "folded_day_rate);"].concat();
+        assert!(src.contains(paused.as_str()));
+    }
+
+    /// c0137 — already fixed by F028 (`c0582`) in `combat_text.rs`: the draw
+    /// re-measures the text (`Main.cs:64058-64059`) and passes the
+    /// `vector4` origin + `rotation` (`:64100`/`:64104`). Guard the wiring.
+    #[test]
+    fn c0137_combat_text_draw_keeps_the_measured_origin_and_rotation() {
+        let ct = include_str!("../../combat_text.rs");
+        let measure = ["measure_string(Some(font), ", "&t.text)"].concat();
+        assert!(ct.contains(measure.as_str()));
+        let rotated = ["push_rotated_font_text", "("].concat();
+        assert!(ct.matches(rotated.as_str()).count() >= 2);
+        let src = include_str!("draw.rs");
+        let call = ["crate::combat_text::", "draw("].concat();
+        assert!(src.contains(call.as_str()));
+    }
+
+    /// c0138 — `Main.cs:47342-47358`: the remote-player health bar is gated
+    /// on `!dead`/`statLife != statLifeMax2` and placed at
+    /// `Bottom + netOffset + gfxOffY + (10|-20)`.
+    #[test]
+    fn c0138_remote_player_health_bar_anchor_and_gates() {
+        let mut rp = crate::net::PlayerNet::default();
+        rp.x = 100.0;
+        rp.y = 200.0;
+        rp.off_x = 8.0;
+        rp.off_y = -4.0;
+        rp.hp = 50;
+        rp.max_hp = 100;
+        // Settings 1: Y = 200 - 4 + 42 + 10 = 248; X = 100 + 8 + 10 = 118.
+        let (x, y, w) = remote_player_health_bar(&rp, 1).expect("damaged peer bar");
+        assert_eq!((x, y), (118.0, 248.0));
+        assert_eq!(w, 18, "36 * 0.5 truncated");
+        // Settings 2: Y = 200 - 4 + 42 - 20 = 218.
+        assert_eq!(remote_player_health_bar(&rp, 2).map(|b| b.1), Some(218.0));
+        // `statLife != statLifeMax2` gate.
+        rp.hp = rp.max_hp;
+        assert!(remote_player_health_bar(&rp, 1).is_none());
+        // `!player[k].dead` gate.
+        rp.hp = 50;
+        rp.dead = true;
+        assert!(remote_player_health_bar(&rp, 1).is_none());
+        // `HealthBarDrawSettings == 0` skips the whole layer 14 pass.
+        rp.dead = false;
+        assert!(remote_player_health_bar(&rp, 0).is_none());
+    }
+
+    /// c0140 — `DrawInterface_11_IngameOptionsMenu` (`Main.cs:47393-47406`)
+    /// returns false while `ingameOptionsWindow`, stopping the layer loop
+    /// before layer 15.
+    #[test]
+    fn c0140_layer15_is_suppressed_by_the_ingame_options_window() {
+        let src = include_str!("draw.rs");
+        let needle = ["&& !self.", "ingame_options.open"].concat();
+        assert_eq!(src.matches(needle.as_str()).count(), 1);
+    }
+
+    /// c0141 — the pylon marker click (`TeleportPylonsMapLayer.cs:91-110`)
+    /// runs on every `MapIcons.Draw` site: minimap and style-2 overlay wire
+    /// `left_press` and drain the returned `PylonClick`.
+    #[test]
+    fn c0141_minimap_and_overlay_wire_the_pylon_click() {
+        let src = include_str!("draw.rs");
+        let press = ["left_press: self.", "map_left_press,"].concat();
+        // minimap, overlay and fullscreen sites.
+        assert!(src.matches(press.as_str()).count() >= 3);
+        let drain = ["pylon_click = pylon_click.or(", "layer_click);"].concat();
+        assert_eq!(src.matches(drain.as_str()).count(), 2);
+        let old = ["left_press: false", ","].concat();
+        // Only the unrelated fullscreen `left_press: false` comments may
+        // remain; no live MapIconInputs field passes false.
+        let map_inputs = ["&crate::map_layers::", "MapIconInputs {"].concat();
+        assert!(src.contains(map_inputs.as_str()));
+        assert!(!src.contains(old.as_str()), "overlay still passes left_press: false");
+    }
+
+    /// c0143 — `Main.cs:57238-57246`/`:57267-57274`: the minimap head/death
+    /// `-6`/`-2` constants are raw-transform-space values, scaled by
+    /// `Main.MapScale` only after the subtraction.
+    #[test]
+    fn c0143_minimap_pins_scale_the_whole_raw_position() {
+        // Raw pin: ((160/16 - 10) * 1) + 100 - 6 + (-0.25) = 93.75;
+        // Y: ((80/16 - 20) * 1) + 50 - 6 - (2 - 1/5*2) - 0.5 = 26.9.
+        let raw = crate::map_player_icons::minimap_pin_pos(
+            [160.0, 80.0],
+            [10.0, 20.0],
+            [100.0, 50.0],
+            [-0.25, -0.5],
+            1.0,
+        );
+        assert!((raw[0] - 93.75).abs() < 1e-4, "{raw:?}");
+        assert!((raw[1] - 26.9).abs() < 1e-4, "{raw:?}");
+        let scaled = minimap_scaled_pos(raw, 0.75);
+        assert!((scaled[0] - 70.3125).abs() < 1e-4, "{scaled:?}");
+        assert!((scaled[1] - 20.175).abs() < 1e-4, "{scaled:?}");
+        // A 1 px raw offset stays `map_scale` px after the fold.
+        assert_eq!(minimap_scaled_pos([1.0, 1.0], 0.5), [0.5, 0.5]);
+        let src = include_str!("draw.rs");
+        let pin_calls = ["crate::map_player_icons::", "minimap_pin_pos("].concat();
+        assert_eq!(src.matches(pin_calls.as_str()).count(), 3);
+    }
+
+    /// c0144 — `Main.cs:57247`/`:57177`/`:57463-57485`: the remote map
+    /// heads gate on `!dead` and pass the peer's `hostile`/`team` into
+    /// `player_map_icon_can_be_seen` and `player_head_borders_color`.
+    #[test]
+    fn c0144_remote_heads_use_dead_team_and_hostile() {
+        let src = include_str!("draw.rs");
+        let old_minimap = ["false, false, 0, ", "local_hostile, local_team,"].concat();
+        let old_overlay = ["false, false, 0, ", "ov_local_hostile, ov_local_team,"].concat();
+        assert!(!src.contains(old_minimap.as_str()));
+        assert!(!src.contains(old_overlay.as_str()));
+        let seen = ["rp.hostile, rp.team, ", "local_hostile, local_team,"].concat();
+        assert_eq!(src.matches(seen.as_str()).count(), 2);
+        let seen_ov = ["rp.hostile, rp.team, ", "ov_local_hostile, ov_local_team,"].concat();
+        assert_eq!(src.matches(seen_ov.as_str()).count(), 1);
+        let borders = ["rp.dead, rp.team, rp.hostile, ", "false,"].concat();
+        assert_eq!(src.matches(borders.as_str()).count(), 3);
+        let dead_gate = ["if rp.dead", "\n"].concat();
+        assert!(src.matches(dead_gate.as_str()).count() >= 3);
     }
 }
