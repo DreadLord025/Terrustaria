@@ -31,16 +31,18 @@
 //!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The
 //!   `GrowLivingTree` widening arms ARE carried (A4-1): `extraLivingTrees`
 //!   spends `Next(0, 3)` twice per trunk and `notTheBees && !drunk` spends
-//!   `Next(0, 2)` twice. Only the anchor ground-type test arm (`:15554`) is
-//!   still deferred.
+//!   `Next(0, 2)` twice. The anchor ground-type test arm (`:15640`) is
+//!   carried by [`anchor_ground_ok`].
 //! * The hollow room's furniture rides direct tile/frame writes (no
 //!   `TileObjectData` chain): the style-7 doors go through the `PlaceDoor`
 //!   arm (`:32083-32113` — three rows, one `Next(3)` frame roll per row, and
-//!   the occupied-cell refusal the C# gets from `Collision.EmptyTile`), while
-//!   the style-5 chairs, the Living Loom and the style-12 Living Wood Chest
-//!   are placed with the C#'s RNG ledger and the style's first column as the
-//!   multi-tile frame. The chest's slot-0 main and loot go through the shared
-//!   `stock_placed_chest` seam.
+//!   the occupied-cell refusal the C# gets from `Collision.EmptyTile`), the
+//!   style-5 chairs through `Place1x2` (`:47108-47136`: rows `Y-1`/`Y`, the
+//!   `style * 40` / `+18` frame pair and the `SolidTile2` floor gate), the
+//!   Living Loom 304 through `Place3x3`'s `num = -2` arm (`:54074-54174`:
+//!   the 3×3 `style * 54` grid over `Y-2..=Y`) and the style-12 Living Wood
+//!   Chest through `place_room_chest`. The chest's slot-0 main and loot go
+//!   through the shared `stock_placed_chest` seam.
 //! * `GrowLivingTree_HorizontalTunnel`'s door placement and the spike/wall
 //!   aborts are reduced to the plain tunnel (no tile 48 spikes exist in this
 //!   generator).
@@ -381,9 +383,11 @@ pub(crate) fn plant_living_trees_ctx(
                     continue;
                 }
             }
-            // `WorldGen.cs:15554`: the anchor ground must be DIRT (0) — the
-            // `notTheBees`/anniversary arms are the deferred seed lane.
-            if world.tile(x, y).map(|t| t.kind) != Some(0) {
+            // `WorldGen.cs:15640`: the anchor ground must be DIRT (0), or
+            // jungle grass 60 under `notTheBees`, or — under
+            // `notTheBees && tenthAnniversaryWorldGen && !drunkWorldGen` — any
+            // ground kind (the predicate is [`anchor_ground_ok`]).
+            if !anchor_ground_ok(world, x, y) {
                 continue;
             }
             // `WorldGen.cs:15556-15557`: step up into the air cell above the
@@ -472,6 +476,25 @@ pub(crate) fn plant_living_trees_ctx(
             }
         }
     }
+}
+
+/// `WorldGen.cs:15640`: the living-tree anchor's ground-type test —
+/// `type == 0 || (notTheBees && type == 60) || (notTheBees &&
+/// tenthAnniversaryWorldGen && !drunkWorldGen)`. The type-60 arm is the plain
+/// `notTheBees` flag (the C# does NOT gate it on `!drunkWorldGen`, unlike the
+/// third arm / `:28322`/`:28348`).
+fn anchor_ground_ok(world: &World, x: i32, y: i32) -> bool {
+    let kind = world.tile(x, y).map(|t| t.kind);
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    kind == Some(0)
+        || (not_the_bees && kind == Some(60))
+        || (not_the_bees && tenth && !drunk)
 }
 
 /// `WorldGen.IsTileNearby` (`WorldGen.cs:24373`): any active `kind` within the
@@ -1758,24 +1781,28 @@ fn grow_living_tree_passage_room(
     let door_x = if dir < 0 { right + 2 } else { left - 2 };
     place_door(world, rng, door_x, y, 7);
     // `:29209-29225`: the first chair (`Next(2)`; on success `num9 = 4`).
+    // `PlaceTile(num8, Y, 15, ..., 5)` → `Place1x2`; the `dir < 0` frame bump
+    // is the C# caller's own write after the placement call (it runs even
+    // when the `Place1x2` gate refuses).
     let mut num9 = 2;
     let mut chair_x = if dir < 0 { left } else { right };
     if rng.range(0, num9) == 0 {
         num9 += 2;
-        put_kind_frame(world, chair_x, y, 15, 5 * 18, 0);
+        place_1x2(world, chair_x, y, 15, 5);
         if dir < 0 {
             bump_frame_x(world, chair_x, y - 1, 18);
             bump_frame_x(world, chair_x, y, 18);
         }
     }
-    // `:29226-29231`: the Living Loom.
+    // `:29226-29231`: the Living Loom (`PlaceTile(..., 304, style 0)` →
+    // `Place3x3`'s `num = -2` 3×3 arm).
     chair_x = if dir < 0 { left + 2 } else { right - 2 };
-    put_kind_frame(world, chair_x, y, 304, 0, 0);
+    place_3x3(world, chair_x, y, 304, 0);
     // `:29232-29241`: the second chair (same `num9`, so `Next(4)` after a
     // successful first chair).
     chair_x = if dir < 0 { left + 4 } else { right - 4 };
     if rng.range(0, num9) == 0 {
-        put_kind_frame(world, chair_x, y, 15, 5 * 18, 0);
+        place_1x2(world, chair_x, y, 15, 5);
         if dir > 0 {
             bump_frame_x(world, chair_x, y - 1, 18);
             bump_frame_x(world, chair_x, y, 18);
@@ -1957,17 +1984,63 @@ fn place_door(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> b
     true
 }
 
-/// A bare `PlaceTile` write with the style frame the C# passes. The port
-/// carries no `TileObjectData`, so the frame is the style's first column.
-fn put_kind_frame(world: &mut World, x: i32, y: i32, kind: u16, frame_x: i16, frame_y: i16) {
-    let Some(t) = world.tile_mut(x, y) else {
-        return;
-    };
-    t.kind = kind;
-    t.frame_x = frame_x;
-    t.frame_y = frame_y;
-    t.flags |= crate::tile::FLAG_ACTIVE;
-    t.flags &= !crate::tile::FLAG_HALF_BRICK;
+/// `WorldGen.Place1x2(x, y, type, style)` (`WorldGen.cs:47108-47136`), the
+/// arm `PlaceTile` dispatches for tile 15 (`:60624-60638`): the two-tile
+/// furniture occupies `(x, y - 1)` and `(x, y)` when `SolidTile2(x, y + 1)`
+/// and `!tile[x, y - 1].active()`, with `frameY = style * 40` on the upper
+/// cell and `style * 40 + 18` on the lower, `frameX = 0` on both. The C#
+/// `&` reads both operands before the test.
+fn place_1x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+    let floor_ok = crate::edit::solid_tile2(world, x, y + 1);
+    let top_free = !active_at(world, x, y - 1);
+    if !(floor_ok && top_free) {
+        return false;
+    }
+    let base = (style * 40) as i16;
+    for (row_y, frame_y) in [(y - 1, base), (y, base + 18)] {
+        if let Some(t) = world.tile_mut(x, row_y) {
+            t.kind = kind;
+            t.frame_x = 0;
+            t.frame_y = frame_y;
+            t.flags |= crate::tile::FLAG_ACTIVE;
+        }
+    }
+    true
+}
+
+/// `WorldGen.Place3x3(x, y, type, style)` (`WorldGen.cs:54074-54174`) for the
+/// `type ∈ 300..=308` family (`num = -2`, rows `y - 2..=y`), the arm
+/// `PlaceTile` dispatches for the Living Loom 304 (`:60564-60568`): the gate
+/// is all nine cells inactive plus `SolidTile2(k, y + 1)` under each of the
+/// three columns; the write fills the 3×3 with
+/// `frameX = style * 54 + col * 18` (for columns `x-1`, `x`, `x+1` at
+/// `col = 0, 1, 2`) and `frameY = row * 18` (for rows `y-2`, `y-1`, `y` at
+/// `row = 0, 1, 2`).
+fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+    for dx in -1..=1 {
+        for dy in -2..=0 {
+            if active_at(world, x + dx, y + dy) {
+                return false;
+            }
+        }
+    }
+    for k in (x - 1)..=(x + 1) {
+        if !crate::edit::solid_tile2(world, k, y + 1) {
+            return false;
+        }
+    }
+    let base_x = style * 18 * 3;
+    for row in 0..3i32 {
+        for col in 0..3i32 {
+            if let Some(t) = world.tile_mut(x + col - 1, y - 2 + row) {
+                t.kind = kind;
+                t.frame_x = (base_x + col * 18) as i16;
+                t.frame_y = (row * 18) as i16;
+                t.flags |= crate::tile::FLAG_ACTIVE;
+            }
+        }
+    }
+    true
 }
 
 /// `PlaceTile`'s tile-19 (platform) arm (`WorldGen.cs:60818-60821`): the only
@@ -2975,5 +3048,168 @@ mod tests {
             t.active(),
             t.wall
         );
+    }
+
+    /// c3280 (`WorldGen.cs:15640`): the living-tree anchor's ground-type test
+    /// carries both not-the-bees arms — type 60 under `notTheBees` alone, and
+    /// ANY type under `notTheBees && tenthAnniversaryWorldGen &&
+    /// !drunkWorldGen`. The type-60 arm is the plain `notTheBees` flag (the
+    /// C# does not gate it on `!drunkWorldGen`).
+    #[test]
+    fn anchor_ground_ok_carries_the_not_the_bees_arms() {
+        use crate::seeds::SeedFlags::{DRUNK, NOT_THE_BEES, TENTH_ANNIVERSARY};
+        let make = |kind: u16, flags: u16| {
+            let mut w = World::new("lt".into(), 40, 40);
+            let i = w.index(10, 10);
+            w.tiles[i].kind = kind;
+            w.seeds |= crate::seeds::SeedFlags::from(flags);
+            w
+        };
+        // Classic: only dirt 0.
+        assert!(anchor_ground_ok(&make(0, 0), 10, 10));
+        assert!(!anchor_ground_ok(&make(60, 0), 10, 10));
+        assert!(!anchor_ground_ok(&make(53, 0), 10, 10));
+        // notTheBees: dirt 0 and jungle grass 60, nothing else.
+        assert!(anchor_ground_ok(&make(0, NOT_THE_BEES), 10, 10));
+        assert!(anchor_ground_ok(&make(60, NOT_THE_BEES), 10, 10));
+        assert!(!anchor_ground_ok(&make(53, NOT_THE_BEES), 10, 10));
+        // notTheBees + tenthAnniversary: any ground type.
+        assert!(anchor_ground_ok(
+            &make(53, NOT_THE_BEES | TENTH_ANNIVERSARY),
+            10,
+            10
+        ));
+        assert!(anchor_ground_ok(
+            &make(191, NOT_THE_BEES | TENTH_ANNIVERSARY),
+            10,
+            10
+        ));
+        // tenthAnniversary alone: still only dirt 0.
+        assert!(!anchor_ground_ok(&make(60, TENTH_ANNIVERSARY), 10, 10));
+        assert!(!anchor_ground_ok(&make(53, TENTH_ANNIVERSARY), 10, 10));
+        // + drunk: the third arm closes; the plain notTheBees type-60 arm
+        // stays (WorldGen.cs:15640 has no `!drunkWorldGen` there).
+        assert!(!anchor_ground_ok(
+            &make(53, NOT_THE_BEES | TENTH_ANNIVERSARY | DRUNK),
+            10,
+            10
+        ));
+        assert!(anchor_ground_ok(
+            &make(60, NOT_THE_BEES | TENTH_ANNIVERSARY | DRUNK),
+            10,
+            10
+        ));
+        assert!(!anchor_ground_ok(&make(60, DRUNK), 10, 10));
+    }
+
+    /// c3283 (`WorldGen.cs:29572-29598`, `:60624-60638`, `:47124-47135`,
+    /// `:60564-60568`, `:54136-54173`): the passage-room style-5 chairs land
+    /// as the two-cell `Place1x2` column `(x, Y-1)`/`(x, Y)` with `frameY`
+    /// 200/218, plus the caller's `frameX += 18` bump for the `dir < 0` first
+    /// chair / `dir > 0` second; the Living Loom 304 is the 3×3 `Place3x3`
+    /// block over rows `Y-2..=Y` with the `style * 54 + col * 18` / `row * 18`
+    /// frame grid.
+    #[test]
+    fn passage_room_chairs_and_loom_use_place1x2_and_place3x3() {
+        let mut chair1_hits = 0;
+        let mut chair2_hits = 0;
+        for seed in 0..64u64 {
+            let mut w = World::new("room".into(), 120, 300);
+            w.world_surface = 1000.0;
+            for t in &mut w.tiles {
+                t.wall = WALL_LIVING_WOOD;
+            }
+            // A solid floor row just below the room (Y = 100 → Y + 1 = 101).
+            for x in 0..120 {
+                let i = w.index(x, 101);
+                w.tiles[i].kind = TILE_LIVING_WOOD;
+                w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+            }
+            grow_living_tree_passage_room(&mut w, &mut Rng(seed), 30, 60, 100, None, None);
+
+            // Replay the room's shape/gate ledger to locate the furniture.
+            let mut want = Rng(seed);
+            let mut dir = want.range(0, 2);
+            if dir == 0 {
+                dir = -1;
+            }
+            let center = (30 + 60) / 2;
+            let mut left = center;
+            if dir < 0 {
+                left -= 1;
+            }
+            if dir > 0 {
+                left += 1;
+            }
+            let half = want.range(15, 30);
+            let mut right = left + half;
+            if dir < 0 {
+                right = left;
+                left -= half;
+            }
+            let extra = want.range(5, 9);
+            let _depth = want.range(4, 6);
+            if dir < 0 {
+                right = left + extra;
+                left -= extra;
+            } else {
+                left = right - extra;
+                right += extra;
+            }
+            let chair1_x = if dir < 0 { left } else { right };
+            let loom_x = if dir < 0 { left + 2 } else { right - 2 };
+            let chair2_x = if dir < 0 { left + 4 } else { right - 4 };
+            let chair1 = want.range(0, 2) == 0;
+            let num9 = if chair1 { 4 } else { 2 };
+            let chair2 = want.range(0, num9) == 0;
+            let _ = want.range(0, 3); // the chest's main-item roll
+            if chair1 {
+                chair1_hits += 1;
+            }
+            if chair2 {
+                chair2_hits += 1;
+            }
+
+            // The Living Loom: 3×3 active 304 cells over Y-2..=Y.
+            for row in 0..3 {
+                for col in 0..3 {
+                    let t = w.tile(loom_x + col - 1, 100 - 2 + row).unwrap();
+                    assert!(
+                        t.active() && t.kind == 304,
+                        "seed {seed}: loom cell ({row},{col}) is {:?}",
+                        (t.active(), t.kind)
+                    );
+                    assert_eq!(t.frame_x, (col * 18) as i16, "seed {seed}: loom frameX");
+                    assert_eq!(t.frame_y, (row * 18) as i16, "seed {seed}: loom frameY");
+                }
+            }
+            // The chairs: 2-cell columns, bumped frameX on the flipped side.
+            let check_chair = |x: i32, hit: bool, bump: bool, label: &str| {
+                for (row_y, frame_y) in [(99i32, 200i16), (100, 218)] {
+                    let t = w.tile(x, row_y).unwrap();
+                    if hit {
+                        assert!(
+                            t.active() && t.kind == 15,
+                            "seed {seed}: {label} cell at y {row_y} is {:?}",
+                            (t.active(), t.kind)
+                        );
+                        assert_eq!(
+                            t.frame_x,
+                            if bump { 18 } else { 0 },
+                            "seed {seed}: {label} frameX at y {row_y}"
+                        );
+                        assert_eq!(t.frame_y, frame_y, "seed {seed}: {label} frameY");
+                    } else {
+                        assert!(
+                            !t.active(),
+                            "seed {seed}: {label} must stay empty when its gate misses"
+                        );
+                    }
+                }
+            };
+            check_chair(chair1_x, chair1, dir < 0, "first chair");
+            check_chair(chair2_x, chair2, dir > 0, "second chair");
+        }
+        assert!(chair1_hits > 0 && chair2_hits > 0, "both chair gates fire");
     }
 }
