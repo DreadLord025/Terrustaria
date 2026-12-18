@@ -800,90 +800,43 @@ impl App {
                 server.broadcast_except(&S2c::PlayerState(Box::new(relay)), id);
             }
             C2s::Edit { x, y, kind, tile } => {
-                // `MessageBuffer.cs:1179-1182`: `WorldGen.InWorld(x, y, 3)`
-                // refuses a `17` within 3 tiles of the border before any
-                // apply.
-                if x < 3
-                    || x >= self.world.width - 3
-                    || y < 3
-                    || y >= self.world.height - 3
-                {
-                    return;
-                }
-                log::info!("net edit kind {kind} at {x},{y} from {id}");
-                // `MessageBuffer.cs:1205` — `MapUpdateQueue.Add(x, y)` runs
-                // unconditionally after the `InWorld` gate and BEFORE the
-                // kind dispatch (a14-g14-9).
-                self.queue_map_tile(x, y);
-                // `MessageBuffer.cs:1329-1338`: the 5x5 survive-square decision
-                // reads `CheckTileBreakability2_ShouldTileSurvive` BEFORE the
-                // edit applies (afterwards the cell is already gone).
-                let survive =
-                    kind == 0 && tr_core::edit::check_tile_breakability(&self.world, x, y) == 2;
-                let broken_wall = apply_edit(&mut self.world, x, y, kind, tile);
-                // S1-E-21i тАФ the `KillWall` replay's sound arm
-                // (`MessageBuffer.cs:1177`): the host is `netMode == 2`, so
-                // the positioned gate refuses before any draw
-                // (`LegacySoundPlayer.cs:386-388` тАФ the listener's `server`
-                // flag); the play call keeps the C#'s shape.
-                if let Some(wall) = broken_wall {
-                    let wall_id = match wall {
-                        tr_core::edit::WallBreak::Broken(w)
-                        | tr_core::edit::WallBreak::Failed(w) => w,
+                // The port's stand-in `C2s::Edit` (`net.rs`) encodes the
+                // reference `17 TileEdit` body (kind, short x, short y, short
+                // value, byte style), so the wire path decodes it as
+                // `C2s::TileEdit` -> `net_apply::host_tile_edit`. This arm is
+                // the direct-injection twin: keep it on the SAME faithful host
+                // implementation (c0260) instead of the old client-route
+                // `apply_edit`:
+                // - `InWorld(x, y, 3)` gate (`MessageBuffer.cs:1179-1182`);
+                // - `TileSections` fail-force, `flag23` (`:1148-1151`);
+                // - kind 1: `CheckTileBreakability2_ShouldTileSurvive` ->
+                //   `flag24`, `forced = false`, then the 5x5
+                //   `SendTileSquare(-1, x, y, 5)` to EVERY client; otherwise
+                //   the 1x1 `17` relay to the others (`:1165-1174`,
+                //   `:1277-1287`);
+                // - kind 0: `flag24` stays false (1x1 relay only).
+                if matches!(kind, 4..=7) {
+                    // The port's paint/coating stand-ins ride the 63/64 wire
+                    // ids (`net.rs` `msg_id`); world-only replay when injected
+                    // directly (there is no C# `17` kind 4-7 paint arm).
+                    self.queue_map_tile(x, y);
+                    let _ = apply_edit(&mut self.world, x, y, kind, tile);
+                    self.world_key = None;
+                } else {
+                    let e = net::TileEdit {
+                        kind,
+                        x: x as i16,
+                        y: y as i16,
+                        // `net.rs`'s `C2s::Edit` writer: kinds 0/2 carry no
+                        // `fail` (`num191 = 0`), placements carry the tile.
+                        value: match kind {
+                            0 | 2 => 0,
+                            _ => tile as i16,
+                        },
+                        style: 0,
                     };
-                    self.audio.play_wall_break_sound(
-                        tr_core::edit::kill_wall_sound(wall_id),
-                        x as f32 * 16.0,
-                        y as f32 * 16.0,
-                        self.rngs.global(),
-                    );
+                    crate::app::net_apply::host_tile_edit(self, server, id, e);
                 }
-                self.world_key = None;
-                // The replicated change: the applied tile read back as a
-                // `20 SectionRange` (`SendTileSquare` on the host). W4-g52:
-                // the `case 20` fan-out (`NetMessage.cs:1708-1718`) тАФ only
-                // the slots already holding a corner section receive it.
-                // `MessageBuffer.cs:1329-1338`: a plain edit relays to every
-                // OTHER client (`TrySendData(17, -1, whoAmI, ...)`) as a 1x1
-                // square, but when `CheckTileBreakability2_ShouldTileSurvive`
-                // flagged the cell (breakability 2, `WorldGen.cs:62980-63066`)
-                // the host instead sends `SendTileSquare(-1, x, y, 5)` — a
-                // centred 5x5 to EVERY client, sender included
-                // (`NetMessage.cs:2781-2785`: top-left = x-2, y-2).
-                let side: i16 = if survive { 5 } else { 1 };
-                let (x0, y0) = if survive { (x - 2, y - 2) } else { (x, y) };
-                // `MessageBuffer.cs:1335`: a FALLING-tile placement (`b14` 1 or
-                // 21) whose cell did not take (still inactive after the apply —
-                // the sand fell elsewhere) is not relayed at all.
-                let falling_missed = (kind == 1 || kind == 21)
-                    && tr_core::tiledata::SET_FALLING.has(tile)
-                    && !self.world.tile(x, y).is_some_and(|t| t.active());
-                if !survive && falling_missed {
-                    return;
-                }
-                let mut records = Vec::with_capacity((side as usize) * (side as usize));
-                // `NetMessage.cs:584-587`: x in the OUTER loop, y inner — the
-                // wire is x-major (`records[i]` = `(x0 + i / side, y0 + i % side)`),
-                // the same order `apply_section_range` reads
-                // (`MessageBuffer.cs:1411-1413`, AUDIT a14-n16-1). The old
-                // y-major loop transposed the 5x5 survive square.
-                for dx in 0..i32::from(side) {
-                    for dy in 0..i32::from(side) {
-                        records.push(self.tile_record_at(x0 + dx, y0 + dy));
-                    }
-                }
-                let ignore = if survive { None } else { Some(id) };
-                server.relay_tile_square(
-                    &S2c::SectionRange(Box::new(net::SectionRange {
-                        x: x0 as i16,
-                        y: y0 as i16,
-                        w: side as u8,
-                        h: side as u8,
-                        change_type: 0,
-                        records,
-                    })),
-                    ignore,
-                );
             }
             // `case 82` тАФ a NetModule envelope (`NetManager.Read`'s dispatch,
             // `NetManager.cs:48-64`).
@@ -12097,16 +12050,19 @@ impl App {
         };
         let mut out = Vec::new();
         let controls = self.control_state_of();
-        // 1. `TrySyncingInput` (`Player.cs:6852-6916`): the 12-field compare;
-        // the send copies the controls into the clone (`NetMessage.cs:511`).
-        // a14-g24-9: the C# runs `TrySyncingMyPlayer` (`Main.cs:17467`)
+        // 1. `TrySyncingInput` (`Player.cs:6852-6916`): the 12-field compare.
+        // a14-g24-9: the C# runs `TrySyncingMyPlayer` (`Main.cs:17465-17468`)
         // BEFORE `Player.Update`'s `TrySyncingInput`, so the input `13` is
-        // appended AFTER the clone-compare tail below.
+        // emitted AFTER the clone-compare tail and its copy does not update
+        // the clone yet. `OnControlsSynced` -> `cloneSyncedControls` fires
+        // only when a `13` is actually written (`NetMessage.cs:511`, `:515-518`),
+        // so the tail's direction/shieldRaised/accSnappingStoneLightUp compares
+        // (`Main.cs:17966-17977`) must read the PRE-tick clone. Updating
+        // `net_client_clone.controls` here made them compare the snapshot
+        // with itself and drop their own `13` (c0327). The clone sync is the
+        // tail's final `clone.controls = *controls`.
         let mut send_input_controls =
             nps::try_syncing_input(&controls, &self.net_client_clone.controls, 1);
-        if send_input_controls {
-            self.net_client_clone.controls = controls;
-        }
         // The port's render-extension producer (recorded in ANALYSIS): the
         // C# server simulates every peer's movement from the relayed controls
         // and derives the anim frames locally; the port simulates remote
@@ -16240,20 +16196,25 @@ mod handshake_tests {
         assert_eq!(client_app.world.tile(60, 60).map_or(0, |t| t.wall), 0);
     }
 
-    /// Audit 3 F451 c0261 (`18/a18-010`): the survive-edit `5x5` `20`
-    /// `SectionRange` (`MessageBuffer.cs:1331-1334` → `SendTileSquare(-1, x,
-    /// y, 5)`) is x-major like every other `SendTileSquare` block
-    /// (`NetMessage.cs:584-587`: x outer, y inner; reader
-    /// `MessageBuffer.cs:1411-1413`). One distinct kind per cell pins the
-    /// order: the old y-major loop transposed the block on the client.
+    /// Audit 3 F451 c0261 (`18/a18-010`) + F616 c0260 (`18/a18-002`/`a18-026`):
+    /// the survive-edit `5x5` `20` `SectionRange` (`MessageBuffer.cs:1331-1334`
+    /// -> `SendTileSquare(-1, x, y, 5)`) is x-major like every other
+    /// `SendTileSquare` block (`NetMessage.cs:584-587`: x outer, y inner;
+    /// reader `MessageBuffer.cs:1411-1413`). The C# survive branch is the
+    /// `b14 == 1` PlaceTile arm only: `flag24` is set when
+    /// `WorldGen.CheckTileBreakability2_ShouldTileSurvive(x, y)` is true
+    /// (`MessageBuffer.cs:1217-1226`), which also clears `forced`. A stocked
+    /// basic chest 21 arms it (`WorldGen.cs:63092-63116`: `Chest.DestroyChest`
+    /// refuses). The old witness used kind 0 + `CheckTileBreakability` (a
+    /// KillTile refusal, NOT the C# survive path) and would not reach the
+    /// 5x5 relay any more.
     #[test]
     fn f451_c0261_survive_edit_5x5_square_is_x_major() {
         let (mut host_app, mut client_app) = big_world_pair();
         let (x0, y0) = (58i32, 58i32);
         let kind_at = |dx: i32, dy: i32| -> u16 {
             match (dx, dy) {
-                (2, 2) => 1,  // the struck solid cell (kill refused)
-                (2, 1) => 80, // cactus above the struck cell
+                (2, 2) => 21, // the stocked chest at (60, 60)
                 _ => 300 + (dx * 5 + dy) as u16,
             }
         };
@@ -16267,24 +16228,41 @@ mod handshake_tests {
                 host_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
         }
-        // `WorldGen.cs:62430-62433`: the cactus 80 above with `frameX / 18
-        // <= 1` makes `CheckTileBreakability` return 2 → the 5x5 survive
-        // square (`MessageBuffer.cs:1331-1334`).
-        host_app.world.tiles[host_app.world.index(x0 + 2, y0 + 1)].frame_x = 18;
-        assert_eq!(
-            tr_core::edit::check_tile_breakability(&host_app.world, 60, 60),
-            2,
-            "the cactus arm arms the survive branch"
-        );
+        // A stocked chest entity at the anchor: `DestroyChest` refuses
+        // (`Chest.cs:631-637`) -> `ShouldTileSurvive` true -> `flag24`.
+        let mut chest = crate::chest::WorldChest {
+            tile: (60, 60),
+            max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        };
+        chest
+            .slots
+            .resize(crate::chest::DEFAULT_MAX_ITEMS as usize, crate::item::EMPTY_SLOT);
+        chest.slots[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: crate::registry::name(9),
+            count: 5,
+            prefix: 0,
+        };
+        host_app.world_chests.push(chest);
         if let NetRole::Client(client) = &client_app.net {
-            client.send(&C2s::Edit {
+            // `17` kind 1 = PlaceTile (`MessageBuffer.cs:1217-1226`): value 1
+            // (Stone) on the active chest cell; forced=false + the closed
+            // occupancy gate leave the chest standing and relay the 5x5.
+            client.send(&C2s::TileEdit(net::TileEdit {
+                kind: 1,
                 x: 60,
                 y: 60,
-                kind: 0,
-                tile: 1,
-            });
+                value: 1,
+                style: 0,
+            }));
         }
         pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(
+            host_app.world.tile(60, 60).map_or(0, |t| t.kind),
+            21,
+            "the stocked chest cell survived the placement"
+        );
         for dx in 0..5 {
             for dy in 0..5 {
                 assert_eq!(
@@ -16298,6 +16276,70 @@ mod handshake_tests {
             }
         }
     }
+
+    /// Audit 3 F616 c0260 (`18/a18-002`, `18/a18-026`): kind 0 is KillTile, NOT
+    /// the survive-square branch. `WorldGen.CheckTileBreakability` == 2
+    /// refuses the break (`MessageBuffer.cs:1211`: `KillTile(x, y, flag23)`),
+    /// `flag24` stays false and the host relays the 1x1 `17` to the OTHER
+    /// clients only (`:1335-1338`, ignoreClient = whoAmI) -- no 5x5 `20`. The
+    /// old handler tested `kind == 0 && check_tile_breakability == 2` and sent
+    /// a 5x5 to everyone.
+    #[test]
+    fn c0260_kind0_kill_refusal_does_not_send_a_survive_5x5() {
+        let (mut host_app, mut client_app) = big_world_pair();
+        let (x0, y0) = (58i32, 58i32);
+        for dx in 0..5 {
+            for dy in 0..5 {
+                let i = host_app.world.index(x0 + dx, y0 + dy);
+                let kind = match (dx, dy) {
+                    (2, 2) => 1,  // the struck solid cell (kill refused)
+                    (2, 1) => 80, // cactus above the struck cell
+                    _ => 300,
+                };
+                host_app.world.tiles[i] = tr_core::Tile {
+                    kind,
+                    ..Default::default()
+                };
+                host_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        // `WorldGen.cs:62430-62433`: the cactus 80 above with frameX / 18 <= 1
+        // makes `CheckTileBreakability` return 2.
+        host_app.world.tiles[host_app.world.index(x0 + 2, y0 + 1)].frame_x = 18;
+        assert_eq!(
+            tr_core::edit::check_tile_breakability(&host_app.world, 60, 60),
+            2,
+            "the cactus arm refuses the KillTile"
+        );
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::TileEdit(net::TileEdit {
+                kind: 0,
+                x: 60,
+                y: 60,
+                value: 0,
+                style: 0,
+            }));
+        }
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(
+            host_app.world.tile(60, 60).map_or(0, |t| t.kind),
+            1,
+            "the refused KillTile leaves the cell standing"
+        );
+        for dx in 0..5 {
+            for dy in 0..5 {
+                assert_eq!(
+                    client_app
+                        .world
+                        .tile(x0 + dx, y0 + dy)
+                        .map_or(0, |t| t.kind),
+                    0,
+                    "no survive 5x5 was broadcast at ({dx},{dy})"
+                );
+            }
+        }
+    }
+
 
     #[test]
     fn the_tile_codec_round_trips_runs_and_widths() {
@@ -22674,6 +22716,47 @@ mod message_family_tests {
             .count();
         assert_eq!(controls, 1, "one extension 13 per change, not per step");
     }
+
+    /// Audit 3 F616 c0327 (`18/a18-143`): the tail's direction / shieldRaised
+    /// / accSnappingStoneLightUp compares (`Main.cs:17966-17977`) read the
+    /// PRE-tick clone. `OnControlsSynced` -> `cloneSyncedControls` copies the
+    /// controls only when a `13` is actually written (`NetMessage.cs:515-518`),
+    /// and `TrySyncingMyPlayer` runs before `Player.Update`'s
+    /// `TrySyncingInput` (`Main.cs:17465-17468`). The old early
+    /// `clone.controls = controls` made the tail compare the snapshot with
+    /// itself and drop the separate direction `13`.
+    #[test]
+    fn c0327_input_change_does_not_silence_the_tail_direction_13() {
+        let mut app = cadence_client();
+        app.player_sync_cadence();
+        app.net_player_outbox.clear();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.control_jump = true; // the 12-field input compare fires
+            p.facing = -p.facing; // the tail direction compare fires
+        }
+        app.player_sync_cadence();
+        let controls = app
+            .net_player_outbox
+            .iter()
+            .filter(|s| matches!(s, PlayerSend::Controls))
+            .count();
+        assert_eq!(
+            controls, 2,
+            "the input 13 and the tail direction 13 are two separate sends"
+        );
+        // The tail's final clone sync absorbed both: the next pass is quiet.
+        app.net_player_outbox.clear();
+        app.net_client_counter = 0;
+        app.player_sync_cadence();
+        assert!(
+            !app.net_player_outbox
+                .iter()
+                .any(|s| matches!(s, PlayerSend::Controls)),
+            "the tail's final clone sync absorbed the change"
+        );
+    }
+
 
     // --- W4-c28: the container `32` send cadence (event-driven) -------------
 
