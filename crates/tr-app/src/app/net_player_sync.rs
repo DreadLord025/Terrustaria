@@ -17,7 +17,7 @@
 //! one [`ClientClone`] mirroring both.
 //!
 //! Event sites ported as helpers: `Hurt`'s `13`(knockback)+`16` pair
-//! (`Player.cs:38369-38377`), `HealEffect`'s `35` (`:4519-4528`), the
+//! (`Player.cs:38369-38377`), `HealEffect`'s `35` (`:4511-4518`), the
 //! stealth-edge `84`s (`:25744-25876`, `:44134-44141`, `:44469-44476`) and
 //! `TrySwitchingLoadout`'s `147` (`:5661-5674`).
 //!
@@ -72,7 +72,7 @@ pub(crate) enum PlayerSend {
     /// `99 MinionRestTarget` / `115 MinionAttackTarget` (`Main.cs:17677-17684`)
     /// — unported bodies (M6-NET-5); the decision is recorded, no wire yet.
     MinionTarget { attack: bool },
-    /// `55 AddPlayerBuffPvP` (`Player.cs:5269-5275`, `NetMessage.cs:1041-1045`)
+    /// `55 AddPlayerBuffPvP` (`Player.cs:5264-5271`, `NetMessage.cs:1050-1054`)
     /// — the client's `AddBuff` remote-peer branch: a pvp buff aimed at a
     /// non-local player. The body/apply/relay are W4-c27's lane
     /// (`net.rs`'s `PlayerBuffPvp`); this intent carries the send DECISION
@@ -269,15 +269,17 @@ pub(crate) fn zone_bytes(
     (z1, z2, z3, z4, z5, town_npcs)
 }
 
-/// `Player.AddBuff`'s netMode-1 remote-peer branch (`Player.cs:5269-5275`):
+/// `Player.AddBuff`'s netMode-1 remote-peer branch (`Player.cs:5264-5271`):
 /// on a client, a buff aimed at a NON-local player (`Main.myPlayer !=
 /// whoAmI`) returns WITHOUT applying locally — it sends `55 AddPlayerBuffPvP`
-/// ONLY when `Main.pvpBuff[type]` (`:5271-5274`), else drops the buff
-/// (`:5275`). Returns `Some(send)` for the pvp-buff 55, `Some(None)` for the
+/// ONLY when `Main.pvpBuff[type]` (`:5266-5268`), else drops the buff
+/// (`:5270`). Returns `Some(send)` for the pvp-buff 55, `Some(None)` for the
 /// non-pvp drop (both mean "do NOT apply locally"), and `None` for the
 /// local-player path (the caller runs the normal `BuffSlots::add_buff`).
-/// The 55 body is W4-c27's `PlayerBuffPvp`; the drain parks the intent until
-/// that wire merges.
+/// This is the remote-branch half only: the `if (buffImmune[type]) return;`
+/// early return that precedes it in the C# (`:5260-5263`) is
+/// [`add_buff_pre_apply`]'s first gate. The 55 body is W4-c27's
+/// `PlayerBuffPvp`; the drain parks the intent until that wire merges.
 pub(crate) fn add_buff_remote_pvp(
     net_mode: u8,
     is_local: bool,
@@ -285,8 +287,30 @@ pub(crate) fn add_buff_remote_pvp(
     time: i32,
     target_id: u8,
 ) -> Option<Option<PlayerSend>> {
+    add_buff_pre_apply(false, net_mode, is_local, buff_type, time, target_id)
+}
+
+/// `Player.AddBuff`'s full pre-apply gate (`Player.cs:5258-5271`):
+/// `if (buffImmune[type]) return;` (`:5260-5263`) runs FIRST, before the
+/// `Main.netMode == 1 && Main.myPlayer != whoAmI` remote-peer branch
+/// (`:5264-5271`). `immune == true` returns `Some(None)` (send nothing and do
+/// not apply locally) on every mode/target; otherwise the remote-branch
+/// decision is [`add_buff_remote_pvp`]'s (`Some(Some(55))` for a pvp buff on
+/// a non-local client target, `Some(None)` for a non-pvp one, `None` for the
+/// local-player path).
+pub(crate) fn add_buff_pre_apply(
+    immune: bool,
+    net_mode: u8,
+    is_local: bool,
+    buff_type: i32,
+    time: i32,
+    target_id: u8,
+) -> Option<Option<PlayerSend>> {
+    if immune {
+        return Some(None); // `:5260-5263` — return before the remote branch.
+    }
     if net_mode == 1 && !is_local {
-        // `:5271-5274` — the pvpBuff gate, then the 55; `:5275` the drop.
+        // `:5264-5270` — the pvpBuff gate, then the 55; `:5270` the drop.
         let send: Option<PlayerSend> = crate::buffs::is_pvp_buff(buff_type).then(|| PlayerSend::BuffPvp {
             player_id: target_id,
             buff_type: buff_type.clamp(0, u16::MAX as i32) as u16,
@@ -324,15 +348,32 @@ pub(crate) fn hurt_sends(
     }); // `:38375`
 }
 
-/// `Player.HealEffect` (`Player.cs:4519-4528`): broadcast + netMode 1 + local
-/// → one `35` with the heal amount.
+/// `Player.HealEffect` (`Player.cs:4511-4518`): `broadcast && Main.netMode ==
+/// 1 && whoAmI == Main.myPlayer` (`:4514-4517`) → one `35` with the heal
+/// amount. This 4-argument entry is the local-only call shape of the sole
+/// production caller (`world_sim/items.rs`: the local player's pickup);
+/// [`heal_effect_for`] carries the full C# gate with `is_local`.
 pub(crate) fn heal_effect(
     amount: i32,
     broadcast: bool,
     net_mode: u8,
     out: &mut Vec<PlayerSend>,
 ) {
-    if broadcast && net_mode == 1 {
+    heal_effect_for(amount, broadcast, net_mode, true, out);
+}
+
+/// `Player.HealEffect`'s full condition (`Player.cs:4511-4518`): the `35`
+/// fires only when `broadcast && Main.netMode == 1 && whoAmI == Main.myPlayer`
+/// (`:4514-4516`). `is_local` is `whoAmI == Main.myPlayer`; a remote player's
+/// `HealEffect` broadcasts no `35`.
+pub(crate) fn heal_effect_for(
+    amount: i32,
+    broadcast: bool,
+    net_mode: u8,
+    is_local: bool,
+    out: &mut Vec<PlayerSend>,
+) {
+    if broadcast && net_mode == 1 && is_local {
         out.push(PlayerSend::Heal {
             amount: amount.clamp(0, i16::MAX as i32) as i16,
         });
@@ -441,14 +482,96 @@ pub(crate) fn buff_list_changed(
     }
 }
 
+/// `Main.TrySyncingMyPlayer`'s `142`/`122` send intents (`Main.cs:17879-17886`),
+/// emitted between the `40` talk-NPC send and the `36` zone block. They stay
+/// outside [`PlayerSend`] until the `netglue` drain arms for
+/// `C2s::ProjectileTrackers` / `C2s::TileEntityInteraction` and the
+/// [`ClientClone`] anchor fields land (M6-NET-5).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PlayerAnchorSend {
+    /// `142 SyncProjectileTrackers` (`Main.cs:17879-17882`,
+    /// `NetMessage.cs:1639-1646`): `(byte)myPlayer`, then the LIVE
+    /// `piggyBankProjTracker` and `voidLensChest` (`MessageBuffer.cs:4388-4397`).
+    ProjectileTrackers {
+        player_id: u8,
+        piggy_bank: net::TrackedProjectileRef,
+        void_lens: net::TrackedProjectileRef,
+    },
+    /// `122 RequestTileEntityInteraction` (`Main.cs:17883-17886`,
+    /// `NetMessage.cs:1505-1508`): `(int)-1` (the clear) + `(byte)myPlayer`.
+    TileEntityInteraction { entity_id: i32, player_id: u8 },
+}
+
+/// The clone half of the `142`/`122` compare: `Player.clientClone` copies
+/// `tileEntityAnchor`, `piggyBankProjTracker` and `voidLensChest` verbatim
+/// (`Player.cs:55203`/`:55206-55207`). `new Player()` clears the anchor
+/// (`:56773` → `interactEntityID = -1`, `PlayerInteractionAnchor.cs:13-18`)
+/// and the two trackers default to zero (`:56816-56817`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClientAnchorState {
+    pub void_lens_chest: net::TrackedProjectileRef,
+    pub piggy_bank_proj_tracker: net::TrackedProjectileRef,
+    pub tile_entity_anchor: i32,
+}
+
+impl Default for ClientAnchorState {
+    fn default() -> Self {
+        Self {
+            void_lens_chest: net::TrackedProjectileRef::default(),
+            piggy_bank_proj_tracker: net::TrackedProjectileRef::default(),
+            tile_entity_anchor: -1,
+        }
+    }
+}
+
+/// `Main.TrySyncingMyPlayer`'s `142`/`122` arms (`Main.cs:17879-17886`), in
+/// source order and between the `40` (`:17875-17878`) and the `36` zone
+/// block (`:17887-17910`):
+///
+/// - `142` when `Main.player[myPlayer].voidLensChest != player.voidLensChest`
+///   OR `piggyBankProjTracker != ...` (`:17879-17882`; the comparison is
+///   `TrackedProjectileReference`'s key+type equality, `:48-70`);
+/// - `122` when the LIVE anchor id differs from the clone's AND the live id
+///   is `< 0` (`:17883-17886`) — the body is the literal `number = -1`.
+///
+/// Copies the three live fields into the clone (the `clientClone` tail,
+/// `Player.cs:55203`/`:55206-55207`).
+pub(crate) fn anchor_tail_sends(
+    clone: &mut ClientAnchorState,
+    now: ClientAnchorState,
+    player_id: u8,
+    out: &mut Vec<PlayerAnchorSend>,
+) {
+    if now.void_lens_chest != clone.void_lens_chest
+        || now.piggy_bank_proj_tracker != clone.piggy_bank_proj_tracker
+    {
+        out.push(PlayerAnchorSend::ProjectileTrackers {
+            player_id,
+            piggy_bank: now.piggy_bank_proj_tracker,
+            void_lens: now.void_lens_chest,
+        });
+    }
+    if now.tile_entity_anchor != clone.tile_entity_anchor && now.tile_entity_anchor < 0 {
+        out.push(PlayerAnchorSend::TileEntityInteraction {
+            entity_id: -1, // `Main.cs:17885` — `number = -1`, not the live id
+            player_id,
+        });
+    }
+    clone.void_lens_chest = now.void_lens_chest;
+    clone.piggy_bank_proj_tracker = now.piggy_bank_proj_tracker;
+    clone.tile_entity_anchor = now.tile_entity_anchor;
+}
+
 /// The full `TrySyncingMyPlayer` decision pass (`Main.cs:17545-17703`), minus
 /// the arrays the caller diffs (the `5`s) — this carries the scalar tail in
-/// the source's order: 33-close, 40, 36, 16, 42, 50+13, 99, 115,
+/// the source's order: 33-close, 40, 142, 122, 36, 16, 42, 50+13, 99, 115,
 /// 13-direction, 13-shield, 13-snapstone, 138. The caller runs the `5` array
 /// diffs FIRST (`:17547-17574`) and passes `synced_any_inventory`. The
-/// `142` (voidLensChest/piggyBankProjTracker, `:17598-17601`) and `122`
-/// (tileEntityAnchor, `:17602-17605`) arms have no port state — recorded,
-/// not emitted (M6-NET-5).
+/// `142` (voidLensChest/piggyBankProjTracker, `Main.cs:17879-17882`) and
+/// `122` (tileEntityAnchor, `:17883-17886`) decisions live in
+/// [`anchor_tail_sends`]/[`ClientAnchorState`]; they are not emitted from
+/// this tail yet (no `PlayerSend` 142/122 variants and no anchor fields on
+/// [`ClientClone`] — cross-file wiring, M6-NET-5).
 #[derive(Clone, Debug)]
 pub(crate) struct ClientClone {
     pub controls: ControlState,
@@ -705,7 +828,7 @@ mod tests {
         assert!(!t2.pending);
     }
 
-    // --- Hurt / HealEffect (Player.cs:38369-38377, :4519-4528) ---
+    // --- Hurt / HealEffect (Player.cs:38369-38377, :4511-4518) ---
 
     #[test]
     fn hurt_sends_the_knockback_13_then_the_16() {
@@ -740,9 +863,15 @@ mod tests {
         heal_effect(20, false, 1, &mut out);
         heal_effect(20, true, 0, &mut out);
         assert!(out.is_empty());
+        // `Player.cs:4514` — `whoAmI == Main.myPlayer`: a remote player's
+        // HealEffect broadcasts no 35 even on a client.
+        heal_effect_for(20, true, 1, false, &mut out);
+        assert!(out.is_empty(), "a non-local whoAmI sends no 35");
+        heal_effect_for(20, true, 1, true, &mut out);
+        assert_eq!(out, vec![PlayerSend::Heal { amount: 20 }]);
     }
 
-    // --- AddBuff's remote-peer 55 branch (Player.cs:5269-5275) ---
+    // --- AddBuff's remote-peer 55 branch (Player.cs:5258-5271) ---
 
     #[test]
     fn the_remote_pvp_buff_sends_55_only_for_a_pvp_buff_on_a_non_local_target() {
@@ -761,6 +890,20 @@ mod tests {
         // SP / host: never the remote branch.
         assert_eq!(add_buff_remote_pvp(0, false, 20, 300, 3), None);
         assert_eq!(add_buff_remote_pvp(2, false, 20, 300, 3), None);
+        // `Player.cs:5260-5263` — `if (buffImmune[type]) return;` runs BEFORE
+        // the remote-peer branch: an immune target gets no 55 and no apply on
+        // every mode/target (including the local/SP path).
+        assert_eq!(add_buff_pre_apply(true, 1, false, 20, 300, 3), Some(None));
+        assert_eq!(add_buff_pre_apply(true, 1, true, 20, 300, 0), Some(None));
+        assert_eq!(add_buff_pre_apply(true, 0, true, 20, 300, 0), Some(None));
+        assert_eq!(add_buff_pre_apply(true, 2, false, 20, 300, 3), Some(None));
+        // Not immune: the remote branch decision is unchanged.
+        assert_eq!(
+            add_buff_pre_apply(false, 1, false, 20, 300, 3),
+            Some(Some(PlayerSend::BuffPvp { player_id: 3, buff_type: 20, time: 300 }))
+        );
+        assert_eq!(add_buff_pre_apply(false, 1, false, 5, 300, 3), Some(None));
+        assert_eq!(add_buff_pre_apply(false, 1, true, 20, 300, 0), None);
     }
 
     // --- the stealth edges (Player.cs:25841-25844 etc.) ---
@@ -976,6 +1119,99 @@ mod tests {
         assert!(matches!(out[4], PlayerSend::Controls));
         assert!(matches!(out[5], PlayerSend::InventorySynced));
         assert_eq!(out.len(), 6);
+    }
+
+    // --- the 142/122 anchor arms (Main.cs:17879-17886) ---
+
+    #[test]
+    fn the_anchor_tail_emits_142_then_122_between_the_talk_npc_and_the_zones() {
+        use crate::net::TrackedProjectileRef;
+        let mut clone = ClientAnchorState::default();
+        assert_eq!(clone.tile_entity_anchor, -1, "new Player() clears the anchor");
+        assert_eq!(
+            (clone.void_lens_chest, clone.piggy_bank_proj_tracker),
+            (TrackedProjectileRef::default(), TrackedProjectileRef::default())
+        );
+        let mut out = Vec::new();
+
+        // Unchanged: neither arm fires.
+        let same = clone;
+        anchor_tail_sends(&mut clone, same, 7, &mut out);
+        assert!(out.is_empty());
+
+        // `:17879-17882` — voidLensChest differs alone: one 142 carrying the
+        // LIVE piggyBankProjTracker + voidLensChest.
+        let lens = TrackedProjectileRef { key: 0x10_2003, kind: 734 };
+        let mut now = clone;
+        now.void_lens_chest = lens;
+        anchor_tail_sends(&mut clone, now, 7, &mut out);
+        assert_eq!(
+            out,
+            vec![PlayerAnchorSend::ProjectileTrackers {
+                player_id: 7,
+                piggy_bank: TrackedProjectileRef::default(),
+                void_lens: lens,
+            }]
+        );
+        assert_eq!(clone.void_lens_chest, lens);
+
+        // piggyBankProjTracker differs alone: still one 142.
+        out.clear();
+        let piggy = TrackedProjectileRef { key: 0x2222, kind: 29 };
+        let mut now = clone;
+        now.piggy_bank_proj_tracker = piggy;
+        anchor_tail_sends(&mut clone, now, 7, &mut out);
+        assert_eq!(
+            out,
+            vec![PlayerAnchorSend::ProjectileTrackers {
+                player_id: 7,
+                piggy_bank: piggy,
+                void_lens: lens,
+            }]
+        );
+
+        // `:17883-17886` — the live anchor cleared (-1) from clone 42 → 122
+        // with `number = -1` and `number2 = myPlayer`.
+        out.clear();
+        clone.tile_entity_anchor = 42;
+        let mut now = clone;
+        now.tile_entity_anchor = -1;
+        anchor_tail_sends(&mut clone, now, 7, &mut out);
+        assert_eq!(
+            out,
+            vec![PlayerAnchorSend::TileEntityInteraction { entity_id: -1, player_id: 7 }]
+        );
+        assert_eq!(clone.tile_entity_anchor, -1);
+
+        // A positive live anchor id (opening) is NOT the 122 arm: the C#
+        // requires `LocalPlayer.tileEntityAnchor.interactEntityID < 0`.
+        out.clear();
+        let mut now = clone;
+        now.tile_entity_anchor = 5;
+        anchor_tail_sends(&mut clone, now, 7, &mut out);
+        assert!(out.is_empty());
+        assert_eq!(clone.tile_entity_anchor, 5, "the clone still copies the live id");
+
+        // Both tracker and clear differ: 142 first, then 122 (`:17879-17886`).
+        out.clear();
+        clone.tile_entity_anchor = 42;
+        let mut now = clone;
+        now.void_lens_chest = TrackedProjectileRef::default();
+        now.tile_entity_anchor = -1;
+        anchor_tail_sends(&mut clone, now, 7, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0],
+            PlayerAnchorSend::ProjectileTrackers {
+                player_id: 7,
+                piggy_bank: piggy,
+                void_lens: TrackedProjectileRef::default(),
+            }
+        );
+        assert_eq!(
+            out[1],
+            PlayerAnchorSend::TileEntityInteraction { entity_id: -1, player_id: 7 }
+        );
     }
 
     #[test]
