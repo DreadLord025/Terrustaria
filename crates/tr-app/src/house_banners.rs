@@ -218,33 +218,53 @@ pub(crate) fn draw_house_banners(
     out
 }
 
-/// The banner under the mouse (`Main.cs:40821`): the inclusive hover box.
+/// The banner under the mouse (`Main.cs:41903`): the inclusive hover box.
+fn banner_contains(b: &Banner, mouse: Vec2) -> bool {
+    mouse.x >= b.rect[0]
+        && mouse.x <= b.rect[0] + b.rect[2]
+        && mouse.y >= b.rect[1]
+        && mouse.y <= b.rect[1] + b.rect[3]
+}
+
+/// The banner under the mouse (`Main.cs:41903`): the inclusive hover box.
 pub(crate) fn banner_at(banners: &[Banner], mouse: Vec2) -> Option<usize> {
     banners
         .iter()
-        .find(|b| {
-            mouse.x >= b.rect[0]
-                && mouse.x <= b.rect[0] + b.rect[2]
-                && mouse.y >= b.rect[1]
-                && mouse.y <= b.rect[1] + b.rect[3]
-        })
+        .find(|b| banner_contains(b, mouse))
         .map(|b| b.npc)
 }
 
-/// `Lang.GetNPCHouseBannerText` (`Lang.cs:413-420`): the reserved banner shows
-/// `Game.ReservedForNPC` with the NPC's full name, else the full name.
+/// `Lang.GetNPCHouseBannerText` (`Lang.cs:444-451`): `bannerStyle == 1` is
+/// `Language.GetTextValue("Game.ReservedForNPC", npc.FullName)`, everything
+/// else `npc.FullName` (`NPC.cs:6760-6770` — the given name + type through
+/// `Game.NPCTitle`, the bare `TypeName` while unnamed; the shared
+/// `npc_names::full_name` seam).
+///
+/// c0652 PARTIAL: this is the `MouseText(nPCHouseBannerText, 0, 0)` payload
+/// the C# emits from the banner hover arm (`Main.cs:41903-41906`). The
+/// app-side caller is still unwired — `handle_house_banner_clicks`
+/// (`app/clicks.rs`, equip_page == 1) only does the right-click kick-out and
+/// `draw_house_banners` only returns the hover boxes — so the hover text is
+/// not shown until that cross-file call (clicks.rs / ui text pass) lands.
+#[allow(dead_code)]
 pub(crate) fn banner_text(npc: &Npc, reserved: i32) -> String {
-    let name = crate::ui::housing::label(
-        crate::ui::housing::head_of(npc.kind).unwrap_or(0),
-        Some(0),
-        std::slice::from_ref(npc),
-    )
-    .unwrap_or_default();
+    let name = crate::npc_names::full_name(npc);
     if reserved == 1 {
         crate::lang::text_args("Game.ReservedForNPC", &[name])
     } else {
         name
     }
+}
+
+/// The `MouseText` payload for the banner under `mouse` (`Main.cs:41903-41906`):
+/// the hovered [`Banner`]'s `reserved` style through [`banner_text`]. The
+/// ready seam for the still-unwired hover call (c0652 PARTIAL, see
+/// [`banner_text`]).
+#[allow(dead_code)]
+pub(crate) fn banner_hover_text(banners: &[Banner], npcs: &[Npc], mouse: Vec2) -> Option<String> {
+    let b = banners.iter().find(|b| banner_contains(b, mouse))?;
+    let npc = npcs.get(b.npc)?;
+    Some(banner_text(npc, b.reserved))
 }
 
 #[cfg(test)]
@@ -293,5 +313,56 @@ mod tests {
         assert_eq!(banner_at(&banners, Vec2::new(110.0, 110.0)), Some(3));
         assert_eq!(banner_at(&banners, Vec2::new(100.0, 100.0)), Some(3), "inclusive edges");
         assert_eq!(banner_at(&banners, Vec2::new(121.0, 110.0)), None);
+    }
+
+    fn with_english<T>(f: impl FnOnce() -> T) -> T {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        f()
+    }
+
+    /// `Lang.GetNPCHouseBannerText` (`Lang.cs:444-451`): `bannerStyle == 1`
+    /// wraps `npc.FullName` in `Game.ReservedForNPC` ("Reserved for {0}"),
+    /// every other style is the bare full name (`NPC.FullName`:
+    /// "Andrew the Guide" / "Guide").
+    #[test]
+    fn c0652_banner_text_is_full_name_or_reserved_for_npc() {
+        with_english(|| {
+            let mut guide = housed_npc(NpcKind::Guide, (60, 100));
+            guide.given_name = "Andrew".into();
+            assert_eq!(banner_text(&guide, 0), "Andrew the Guide");
+            assert_eq!(banner_text(&guide, 1), "Reserved for Andrew the Guide");
+            let merchant = housed_npc(NpcKind::Merchant, (70, 100));
+            assert_eq!(banner_text(&merchant, 0), "Merchant");
+            assert_eq!(banner_text(&merchant, 2), "Merchant", "only style 1 is reserved");
+        });
+    }
+
+    /// The hover payload picks the hovered banner's own `reserved` style
+    /// (`Main.cs:41903-41906`: `GetNPCHouseBannerText(nPC, num2)`).
+    #[test]
+    fn c0652_banner_hover_text_uses_the_hovered_banners_style() {
+        with_english(|| {
+            let npcs = vec![
+                housed_npc(NpcKind::Guide, (60, 100)),
+                housed_npc(NpcKind::Merchant, (70, 100)),
+            ];
+            let banners = vec![
+                Banner { npc: 0, rect: [10.0, 10.0, 20.0, 20.0], reserved: 0 },
+                Banner { npc: 1, rect: [50.0, 10.0, 20.0, 20.0], reserved: 1 },
+            ];
+            assert_eq!(
+                banner_hover_text(&banners, &npcs, Vec2::new(20.0, 20.0)).as_deref(),
+                Some("Guide")
+            );
+            assert_eq!(
+                banner_hover_text(&banners, &npcs, Vec2::new(50.0, 20.0)).as_deref(),
+                Some("Reserved for Merchant"),
+                "the inclusive left edge is inside the box (`Main.cs:41903`)"
+            );
+            assert_eq!(banner_hover_text(&banners, &npcs, Vec2::new(5.0, 5.0)), None);
+        });
     }
 }

@@ -368,39 +368,39 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(167, common(393, 50, 1, 1));
     db.register_to_npc(197, common(393, 50, 1, 1));
     db.register_to_npc(58, common(393, 75, 1, 1));
-    db.register_to_npc(494, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(495, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(496, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(497, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(498, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(499, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(500, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(501, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(502, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(503, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(504, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(505, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(506, chain_on_failed_roll(chain_on_failed_roll(common(18, 80, 1, 1), common(393, 80, 1, 1)), common(3285, 15, 1, 1)));
-    db.register_to_npc(21, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-46, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-47, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(201, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-48, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-49, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(202, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-50, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-51, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(203, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-52, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(-53, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(322, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(323, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(324, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(635, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(449, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(450, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(451, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
-    db.register_to_npc(452, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(954, 100, 1, 1), common(955, 200, 1, 1)), common(1166, 200, 1, 1)), common(1274, 500, 1, 1)));
+    db.register_to_npc(494, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(495, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(496, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(497, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(498, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(499, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(500, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(501, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(502, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(503, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(504, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(505, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(506, chain_on_failed_roll(common(18, 80, 1, 1), chain_on_failed_roll(common(393, 80, 1, 1), common(3285, 15, 1, 1))));
+    db.register_to_npc(21, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-46, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-47, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(201, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-48, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-49, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(202, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-50, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-51, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(203, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-52, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(-53, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(322, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(323, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(324, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(635, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(449, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(450, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(451, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
+    db.register_to_npc(452, chain_on_failed_roll(common(954, 100, 1, 1), chain_on_failed_roll(common(955, 200, 1, 1), chain_on_failed_roll(common(1166, 200, 1, 1), common(1274, 500, 1, 1)))));
     db.register_to_npc(6, one_from_options(175, &[956, 957, 958]));
     db.register_to_npc(-11, one_from_options(175, &[956, 957, 958]));
     db.register_to_npc(-12, one_from_options(175, &[956, 957, 958]));
@@ -916,20 +916,20 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(450, common(118, 25, 1, 1));
     db.register_to_npc(451, common(118, 25, 1, 1));
     db.register_to_npc(452, common(118, 25, 1, 1));
-    db.register_to_npc(44, chain_on_failed_roll(chain_on_failed_roll(common(118, 25, 1, 1), one_from_options(4, &[410, 411])), common(166, 1, 1, 3)));
+    db.register_to_npc(44, chain_on_failed_roll(common(118, 25, 1, 1), chain_on_failed_roll(one_from_options(4, &[410, 411]), common(166, 1, 1, 3))));
     db.register_to_npc(45, common(238, 1, 1, 1));
     db.register_to_npc(23, common(116, 50, 1, 1));
     db.register_to_npc(23, common(5486, 100, 1, 1));
     db.register_to_npc(24, common(244, 250, 1, 1));
-    db.register_to_npc(31, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(-13, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(-14, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(32, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(34, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(294, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(295, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(296, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
-    db.register_to_npc(693, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(932, 250, 1, 1), common(3095, 100, 1, 1)), common(327, 65, 1, 1)), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)));
+    db.register_to_npc(31, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(-13, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(-14, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(32, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(34, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(294, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(295, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(296, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
+    db.register_to_npc(693, chain_on_failed_roll(common(932, 250, 1, 1), chain_on_failed_roll(common(3095, 100, 1, 1), chain_on_failed_roll(common(327, 65, 1, 1), by_condition(Cond::NotExpert, 154, 1, 1, 3, 1)))));
     db.register_to_npc(31, by_condition(Cond::IsExpert, 154, 1, 2, 6, 1));
     db.register_to_npc(-13, by_condition(Cond::IsExpert, 154, 1, 2, 6, 1));
     db.register_to_npc(-14, by_condition(Cond::IsExpert, 154, 1, 2, 6, 1));
@@ -1684,4 +1684,62 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(586, by_condition(Cond::IsBloodMoonAndNotFromStatue, 4271, 25, 1, 1, 1));
     db.register_to_npc(621, by_condition(Cond::IsBloodMoonAndNotFromStatue, 4271, 25, 1, 1, 1));
     db.register_to_npc(620, by_condition(Cond::IsBloodMoonAndNotFromStatue, 4271, 25, 1, 1, 1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tr_core::loot::{ChainKind, ItemDropRule};
+
+    /// c0708 — a fluent multi-`.OnFailedRoll(...)` tail is one SERIAL chain:
+    /// `Chains.OnFailedRoll` adds the attempt to the receiver and returns
+    /// `ruleToChain` (`Chains.cs:93-97`), so
+    /// `Common(a).OnFailedRoll(b).OnFailedRoll(c)` registers `a -> b -> c`
+    /// (`ItemDropDatabase.cs:1051`, `:1057`, `:1165`, `:1171`). The port's
+    /// `chain_on_failed_roll` builder returns the ROOT, so the generated rows
+    /// must be right-nested; a left-nested row leaves two sibling chains on
+    /// the root and rolls both after the first failure.
+    fn serial_failed_roll_depth(rule: &dyn ItemDropRule) -> usize {
+        let mut depth = 0;
+        let mut cur = rule;
+        loop {
+            let chains = cur.chained_rules();
+            if chains.is_empty() {
+                return depth;
+            }
+            assert_eq!(chains.len(), 1, "serial chain: no sibling OnFailedRoll rows");
+            assert_eq!(chains[0].kind, ChainKind::OnFailedRoll);
+            cur = chains[0].rule.as_ref();
+            depth += 1;
+        }
+    }
+
+    #[test]
+    fn c0708_fluent_on_failed_roll_chains_are_serial() {
+        let mut db = ItemDropDatabase::new();
+        populate(&mut db);
+        // (net id, C# line, serial depth)
+        // 494..506: Common(18,80) -> Common(393,80) -> Common(3285,15)
+        // 21: Common(954,100) -> 955 -> 1166 -> 1274
+        // 44: Common(118,25) -> OneFromOptions(4, 410, 411) -> Common(166,1,1,3)
+        // 31: Common(932,250) -> 3095 -> 327 -> ByCondition(NotExpert, 154, ...)
+        for (net_id, csharp_line, expected_depth) in [
+            (494, 1051, 2usize),
+            (506, 1051, 2),
+            (21, 1057, 3),
+            (44, 1165, 2),
+            (31, 1171, 3),
+        ] {
+            let root = db
+                .rules_for_npc(net_id)
+                .iter()
+                .find(|r| !r.chained_rules().is_empty())
+                .unwrap_or_else(|| panic!("NPC {net_id} has no chained drop row"));
+            assert_eq!(
+                serial_failed_roll_depth(root.as_ref()),
+                expected_depth,
+                "NPC {net_id} (ItemDropDatabase.cs:{csharp_line}) is a serial OnFailedRoll chain"
+            );
+        }
+    }
 }

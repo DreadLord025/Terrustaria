@@ -583,6 +583,19 @@ pub fn map_action_for(binds: &[String; MAP_BIND_COUNT], code: KeyCode) -> Option
 }
 
 /// `Player.controlUp`-style hold test: is `code` the row's key?
+///
+/// Keyboard-only: the row's mouse names can never match a `KeyCode`. The C#
+/// does not have this split — `PlayerInput.KeyboardInput` joins `MouseKeys`
+/// onto the scanned list (`PlayerInput.cs:1511-1521`) and feeds the joined
+/// list to `KeyConfiguration.Processkey` (`:1539`), so a row rebound to
+/// `Mouse1`-`Mouse5` fires `TriggersSet.control*` like any key. Live hold
+/// sites therefore use [`is_bound_hold`]; **c0662 PARTIAL**: the remaining
+/// keyboard-only polls are outside this file and still read `is_bound`
+/// (`Action::Inventory` `app/loop.rs:2918`, `Action::Smart` `app/loop.rs:944`,
+/// `:1462`, `:3099`, `Action::Torch` `app/clicks.rs:604`,
+/// `Action::Hook` `app/frame.rs:142`; plus the front-end `flow.rs:2611`,
+/// `:2681`). Routing those through `is_bound_hold` / the mouse press arm is
+/// the cross-file remainder.
 pub fn is_bound(binds: &[String; BIND_COUNT], action: Action, code: KeyCode) -> bool {
     binds[action.index()].as_str() == key_name(code)
 }
@@ -615,9 +628,21 @@ pub fn is_bound_mouse(binds: &[String; BIND_COUNT], action: Action, button: Mous
 
 /// The mouse buttons the port tracks as held state (`App::mouse_down`,
 /// `App::place_down`, `App::mouse_back_held` — the winit button feed in
-/// `app/loop.rs`). The middle/forward buttons (`Mouse3`/`Mouse5`) have no App
-/// field yet, so a rebind to them still resolves only through the settings
-/// screen, not gameplay.
+/// `app/loop.rs`).
+///
+/// c0663 PARTIAL: the C# `MouseInput` appends all five pressed buttons to
+/// `MouseKeys` (`PlayerInput.cs:1435-1459`: Left `Mouse1`, Right `Mouse2`,
+/// Middle `Mouse3`, XButton1 `Mouse4`, XButton2 `Mouse5`) and
+/// `KeyboardInput` runs them through the same `Processkey` /
+/// `CheckRebindingProcessKeyboard` pass (`:1521-1539`). Here the middle and
+/// forward buttons have no App field yet, so `Mouse3`/`Mouse5` rows resolve
+/// only through [`is_bound_mouse`] / the settings screen (`is_bind_name`
+/// accepts them), not gameplay. Completing it needs the new held fields here
+/// plus their construction sites (`App::update_map_input` `app/mod.rs:3044`,
+/// `world_sim/player.rs:432`, `:1568`) and the winit mouse handler
+/// (`app/loop.rs:1221-1537`: route all five buttons through
+/// `bind_key(mouse_key_name(button))` while listening and record
+/// middle/forward hold, cleared in `reset_held_input` `:2712`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MouseHeld {
     pub left: bool,
@@ -630,6 +655,8 @@ pub struct MouseHeld {
 /// `action` is held when any pressed keyboard key is the row's bind OR the
 /// tracked mouse button named by the row is down. Replaces the raw
 /// `keys.iter().any(is_bound)` at the live hold sites (drain `a19-input-map-1`).
+/// Covers the three tracked buttons (Mouse1/Mouse2/Mouse4); Mouse3/Mouse5
+/// wait on the [`MouseHeld`] fields (c0663 PARTIAL).
 pub fn is_bound_hold<'a>(
     binds: &[String; BIND_COUNT],
     action: Action,
@@ -727,5 +754,58 @@ mod tests {
         b[Action::Jump.index()] = "NotAKey".into();
         assert_eq!(action_for(&b, KeyCode::Space), None);
         assert_eq!(parse_key("NotAKey"), None);
+    }
+
+    /// c0663 — `PlayerInput.MouseKeys` names all five buttons
+    /// (`PlayerInput.cs:1435-1459`), and `is_bind_name` already accepts every
+    /// one of them, so a `Mouse3`/`Mouse5` row is a valid bind string and
+    /// resolves through `is_bound_mouse` (the gameplay hold wiring through
+    /// `MouseHeld` is the cross-file remainder).
+    #[test]
+    fn c0663_mouse_key_names_cover_all_five_buttons() {
+        assert_eq!(mouse_key_name(MouseButton::Left), Some("Mouse1"));
+        assert_eq!(mouse_key_name(MouseButton::Right), Some("Mouse2"));
+        assert_eq!(mouse_key_name(MouseButton::Middle), Some("Mouse3"));
+        assert_eq!(mouse_key_name(MouseButton::Back), Some("Mouse4"));
+        assert_eq!(mouse_key_name(MouseButton::Forward), Some("Mouse5"));
+        assert_eq!(mouse_key_name(MouseButton::Other(9)), None);
+        for name in ["Mouse1", "Mouse2", "Mouse3", "Mouse4", "Mouse5"] {
+            assert!(is_bind_name(name), "{name} is a bind name");
+        }
+        assert!(!is_bind_name("Mouse6"));
+        let mut b = default_binds();
+        b[Action::Jump.index()] = "Mouse3".into();
+        assert!(is_bound_mouse(&b, Action::Jump, MouseButton::Middle));
+        assert!(!is_bound_mouse(&b, Action::Jump, MouseButton::Forward));
+        b[Action::Jump.index()] = "Mouse5".into();
+        assert!(is_bound_mouse(&b, Action::Jump, MouseButton::Forward));
+    }
+
+    /// c0662 — the tracked mouse half of `is_bound_hold` maps Mouse1/Mouse2/
+    /// Mouse4 only to the named button (`PlayerInput.cs:1435-1459` joined
+    /// list), and a keyboard key of another row never fires it.
+    #[test]
+    fn c0662_is_bound_hold_matches_the_tracked_mouse_buttons_by_name() {
+        let mut b = default_binds();
+        b[Action::Torch.index()] = "Mouse1".into();
+        // KeyQ is bound to no default row, so the keyboard half stays quiet.
+        let idle = [KeyCode::KeyQ];
+        assert!(is_bound_hold(
+            &b, Action::Torch, idle.iter(), MouseHeld { left: true, ..Default::default() }
+        ));
+        assert!(!is_bound_hold(
+            &b, Action::Torch, idle.iter(), MouseHeld { right: true, ..Default::default() }
+        ));
+        assert!(!is_bound_hold(
+            &b, Action::Torch, [KeyCode::KeyE].iter(), MouseHeld::default()
+        ));
+        b[Action::Hook.index()] = "Mouse2".into();
+        assert!(is_bound_hold(
+            &b, Action::Hook, idle.iter(), MouseHeld { right: true, ..Default::default() }
+        ));
+        b[Action::Jump.index()] = "Mouse4".into();
+        assert!(is_bound_hold(
+            &b, Action::Jump, idle.iter(), MouseHeld { back: true, ..Default::default() }
+        ));
     }
 }
