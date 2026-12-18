@@ -50,8 +50,12 @@
 //!   the cited lines (kept inline in [`ai_storm_lightning`]).
 //! - 204: the appear-effect dust loop draws nothing explicit (the
 //!   `NextVector2Circular` pair per particle at `num3 >= 0.9`, `:38834`);
-//!   the dig dust's per-particle `Next(3)` scale pick (`:38713`).
-//! - 205: the jump's 2 dust (no explicit draws), the drive dust's two
+//!   the dig dust's per-dust six `NewDust` internals then the explicit
+//!   `Next(3)` scale pick (`:39362-39376`, c1902); the idle PalDigtoise /
+//!   PalSummon cues and the dig Item199 cue ride `wants_sound` (c1901).
+//! - 205: the jump toggle's `PlaySound(22)` cue + 2×six type-226 `NewDust`
+//!   internals (`:38753-38764`, c1899; the live 205 arm is the
+//!   `projectile_ai_rc_drone` rewrite), the drive dust's two
 //!   `Next(num6)` gates + `NextVector2Circular` pairs (`:38239-38246`)
 //!   plus, per taken puff, the six `NewDust` internals of the type-31
 //!   `NewDustPerfect` body (`:38889`/`:38893`, `Dust.cs:177-197`),
@@ -107,8 +111,10 @@
 //! - `Main.DroneCameraTracker.Track` (`:38125`), `CheckSectionsInCaseOwner
 //!   IsWatching` (`:38460`), `RemoteClient.CheckSection`/`ActiveSections`
 //!   (`:38497-38505`): MP/camera bookkeeping, no ported layer.
-//! - `NetMessage.SendTileSquare`/`SendData` — the `net_update` flag rides
-//!   the pool's convention.
+//! - `NetMessage.SendTileSquare`/`SendData` — the pool has no tile-square
+//!   queue: AI_202 applies the local torch frame write only and does NOT
+//!   set `net_update` (the slot dies on the same tick, c1898); the
+//!   `Kill()` `SendData(29)` relays stay net-only.
 //! - the dust/gore bodies, `Lighting.AddLight`, the `ParticleOrchestrator`
 //!   requests — no ported layers; their EXPLICIT `Main.rand` gates stay.
 //!
@@ -221,6 +227,9 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
 /// torch's frame to the favour style `ai[0]` on arrival and dies. The
 /// 4-dust trail's per-dust `Next(3)` noGravity pick stays on the stream
 /// (`:39938`); the dust bodies + the Item8 cue are the layer skips.
+/// The torch reframe also sends `NetMessage.SendTileSquare(owner, num, num2,
+/// 1)` (`:40593`); the pool has no tile-square queue, so only the local
+/// `frameY` write runs and `net_update` stays untouched (no false `27` sync).
 /// `tileCollide = false` + `extraUpdates = 2` (the row) — the free integrate
 /// runs per sub-step.
 pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
@@ -234,14 +243,16 @@ pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &m
     if target.distance(center) < 16.0 {
         p.pos = target - Vec2::new(p.w * 0.5, p.h * 0.5);
         p.vel = Vec2::ZERO;
-        // `:39921-39925` — the owner-gated torch reframe (tile type 4, the
-        // torch): `frameY = (short)(ai[0] * 22)`. The `SendTileSquare` is
-        // the net_update convention.
+        // `:39921-39925` (`:40590-40594`) — the owner-gated torch reframe
+        // (tile type 4, the torch): `frameY = (short)(ai[0] * 22)` then
+        // `NetMessage.SendTileSquare(owner, num, num2, 1)`. The projectile's
+        // `netUpdate` is NOT touched and the slot is killed right after, so
+        // the old `p.net_update = true` here was a false Sync producer; the
+        // tile-square sync is net-only and the pool has no tile queue (c1898).
         if p.owner == 0 && world.in_bounds(tx, ty) {
             if let Some(t) = world.tile_mut(tx, ty) {
                 if t.active() && t.kind == 4 {
                     t.frame_y = (p.ai[0] * 22.0) as i16;
-                    p.net_update = true;
                 }
             }
         }
@@ -845,6 +856,16 @@ fn tile_of(v: Vec2) -> (i32, i32) {
     ((v.x as i32) >> 4, (v.y as i32) >> 4)
 }
 
+/// `Framing.GetTileSafely(Vector2)` (`Framing.cs:410-414`):
+/// `position /= 16f; GetTileSafely((int)position.X, (int)position.Y)` — the
+/// float division truncates toward zero, unlike the `>> 4` arithmetic-shift
+/// floor of `ToTileCoordinates` (`Utils.cs:1891-1894`). The storm kill's
+/// centre probe (`Projectile.cs:71977`) uses this form (c1904).
+#[inline]
+fn tile_safely_of(v: Vec2) -> (i32, i32) {
+    ((v.x / 16.0) as i32, (v.y / 16.0) as i32)
+}
+
 /// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70196-70218`): an
 /// out-of-world / missing tile reads solid; an active, non-platform,
 /// solid-or-solidTop, non-actuated tile reads solid.
@@ -889,7 +910,13 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
 ///
 /// Dust: the wall exhaust's type-31 pair stays a skipped BODY, but each
 /// taken puff spends its six `NewDust` internals on this stream
-/// (`Dust.cs:177-197`).
+/// (`Dust.cs:177-197`). The jump toggle's legacy `SoundEngine.PlaySound(22)`
+/// cue + 2× type-226 `Dust.NewDustDirect(position, width, height, 226)`
+/// bodies (`:38753-38764`) queue the int-overload sound intent and spend
+/// 2×6 internals (c1899). NOTE: the live aiStyle-205 dispatch now routes to
+/// `projectile_ai_rc_drone::ai_remote_control_car`; this copy stays as the
+/// census port (`projectile_ai_rc_drone` already consumes the 2×6 internals;
+/// its sound intent stays a cross-file follow-up).
 ///
 /// The single-player port folds `Main.myPlayer == owner` to `owner == 0`;
 /// `gravDir == -1` is unreachable (upright-only). The input bits read the
@@ -949,10 +976,19 @@ pub(crate) fn ai_remote_control_car(
         if cj {
             out |= 1 << 4;
         }
-        // `:38106-38117` — the jump press toggles fly (the sound + 2 dust
-        // are the skip; no explicit draws — NewDustDirect).
+        // `:38106-38117` (`:38753-38764`) — the jump press toggles fly:
+        // `SoundEngine.PlaySound(22)` (legacy int overload, default Style 1,
+        // case 22 "Unlock", no draws) then 2×
+        // `Dust.NewDustDirect(position, width, height, 226)` (`Dust.cs:177-197`).
         if !flag2 && cj && p.vel.y != 0.0 {
+            // `:38755` — the unpositioned int-overload cue (x/y sentinel -1,
+            // `SoundEngine.cs:102`); the drain route for id 22 is still
+            // missing in the audio drain (cross-file follow-up).
+            p.wants_sound = Some((22, 1, -1.0, -1.0, 0.0, 1.0));
             flag3 = !flag3;
+            for _ in 0..2 {
+                new_dust_direct_draws(rng, 226, p.w as i32, p.h as i32);
+            }
         }
         if flag3 {
             out |= 1 << 5;
@@ -1305,6 +1341,34 @@ fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     Vec2::new(angle.cos(), angle.sin()) * Vec2::new(hw, hh)
 }
 
+/// One `Dust.NewDustDirect` -> `Dust.NewDust` body's internal `Main.rand`
+/// draws (`Dust.cs:160-197`): the box clamps to >= 5 (`:160-169`), then
+/// position X `Next(w-4)`, Y `Next(h-4)` (`:177-178`), velocity
+/// `Next(-20,21)`×2 (`:179-180`), frame Y `Next(3)` (`:182`) and scale
+/// `Next(-20,21)` (`:197`). The per-type tweak (`Dust.cs:221-226`) adds one
+/// `Next(-10,6)` for the 6/228 family (the 31/213/226 arms add nothing).
+/// ChildSafety is disabled (`ChildSafety.cs:15`) and the pool pressure
+/// bands (`Dust.cs:121-155`) stay unmodelled on this body-less seam (the
+/// `projectile_ai_rc_drone` / `npc_ai_golem` convention, on-screen cull
+/// assumed). c1902/c1905/c1899.
+fn new_dust_direct_draws(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // position X (`Dust.cs:177`)
+    let _ = rng.next_max(h - 4); // position Y (`Dust.cs:178`)
+    let _ = rng.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+    let _ = rng.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+    let _ = rng.next_max(3); // frame Y (`Dust.cs:182`)
+    let _ = rng.next_range(-20, 21); // scale (`Dust.cs:197`)
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158
+            | 293..=298 | 302 | 307 | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // the per-type vy re-roll (`Dust.cs:221-226`)
+    }
+}
+
 /// `Collision.WalkDownSlope` (`Collision.cs:1686-1789`): when the velocity's
 /// Y equals the gravity, scan the two rows below the box for the nearest
 /// slope tile and add |X| to Y when the box rides it (the down-slope walk).
@@ -1418,7 +1482,11 @@ fn walk_down_slope(
 /// The dig breaks the tiles ahead via the owner's pick (`PickTile`, the
 /// `pick_tile_hit` seam rides the App drain); the appear effect fades the
 /// alpha in. The `correctSlopeCollision` row rides the dispatch's slope
-/// pass.
+/// pass. The idle PalDigtoise (`soundDelay == -20`) / PalSummon (`== -1`)
+/// cues and the dig Item199 cue (`soundDelay <= 0`, `:39333-39337`) queue
+/// through `wants_sound` (c1901); the dig dust's 3× type-213 `NewDustDirect`
+/// bodies spend their six `NewDust` internals then the explicit `Next(3)`
+/// (`:39362-39376`, c1902).
 ///
 /// The single-player port folds `Main.myPlayer == owner` to `owner == 0`.
 /// `who_am_i` is the slot index (the C#'s `base.whoAmI` — the petting
@@ -1510,11 +1578,19 @@ pub(crate) fn ai_digtoise(
         p.ai[0] = 0.0;
         p.ai[1] = 0.0;
     }
-    // `:38527-38537` — the idle sound cues (the sound bodies are the skip;
-    // the soundDelay counter state stays).
+    // `:38527-38537` (`:39181-39191`) — the idle sound cues:
+    // `if (--soundDelay == -20) PlaySound(SoundID.PalDigtoise, Center)`;
+    // `if (soundDelay == -1) PlaySound(SoundID.PalSummon, Center)`.
+    // `SoundID.PalDigtoise` = (42, 288) (`SoundID.cs:1094`),
+    // `SoundID.PalSummon` = (42, 277) (`SoundID.cs:1072`).
     if flag {
         p.sound_delay -= 1;
-        // the -20 / -1 cue gates fire the (skipped) sounds.
+        if p.sound_delay == -20 {
+            p.wants_sound = Some((42, 288, center.x, center.y, 0.0, 1.0));
+        }
+        if p.sound_delay == -1 {
+            p.wants_sound = Some((42, 277, center.x, center.y, 0.0, 1.0));
+        }
     }
     // `:38538-38584` — the appear / walk / joy branch.
     if flag | flag5 | flag6 {
@@ -1661,9 +1737,11 @@ pub(crate) fn ai_digtoise(
                 p.frame = 3;
             }
         }
-        // `:38679-38683` — the dig sound cooldown (the body is the skip).
+        // `:38679-38683` (`:39333-39337`) — the dig sound cooldown:
+        // `soundDelay = 10; PlaySound(SoundID.Item199, Center)`.
         if p.sound_delay <= 0 {
             p.sound_delay = 10;
+            p.wants_sound = Some((2, 199, center.x, center.y, 0.0, 1.0));
         }
         // `:38684-38706` — the solid-ahead probe (down or horizontal).
         let mut flag10 = false;
@@ -1684,11 +1762,19 @@ pub(crate) fn ai_digtoise(
             }
         }
         // `:38707` — the light cast (skip).
-        // `:38708-38723` — the 3-dust dig burst: each rolls Next(3) (the
-        // scale/fadeIn pick).
+        // `:38708-38723` (`:39362-39376`) — the 3-dust dig burst:
+        // `Dust.NewDustDirect(position + new Vector2(num2 * 20, height / 2),
+        // width, height / 2, 213, -num2 * 3, -2f)` spends the six `NewDust`
+        // internals per dust (`Dust.cs:177-197`) before the explicit
+        // `if (Main.rand.Next(3) == 0)` scale/fadeIn pick (`:39367`).
+        // `width`/`height` are the int row box; `height / 2` is integer
+        // division (`:39366`).
         if flag10 {
+            let width = p.w as i32;
+            let height = (p.h as i32) / 2;
             for _ in 0..3 {
-                let _ = rng.next_range(0, 3);
+                new_dust_direct_draws(rng, 213, width, height);
+                let _ = rng.next_range(0, 3); // the scale/fadeIn pick (`:39367`)
             }
         }
     }
@@ -1812,9 +1898,18 @@ fn do_pal_appear_effect(p: &mut Projectile, _master: &crate::player::Player, rng
 /// Returns `(hitbox, spawns)`: the bolt's `MultiPointHitbox` (the boxed
 /// `Damage()` seam reads it through `damage_pve_boxed`'s 203 arm) and the
 /// greek-fire spawns `(kind, x, y, vx, vy)` (the 400-402 trio,
-/// `timeLeft /= 3` applied by the caller). The liquid self-hurt
-/// (`:70836-70839`, the 1117's `localAI[0] == 3`) rides the pool's
-/// `SelfHurtPlayers` seam at the caller.
+/// `timeLeft /= 3` applied by the caller). `x`/`y` are the TOP-LEFT the
+/// pool's `spawn_with_data_owned` takes: the C# `NewProjectile(..., Center,
+/// ...)` centres the new row by half its size (`Projectile.cs:10943-10944`),
+/// so the half-size offset is applied here (`:72003`, c1904).
+///
+/// The liquid self-hurt (`Projectile.cs:71989-71992`, the 1117's
+/// `localAI[0] == 3 && owner == Main.myPlayer` -> `SelfHurtPlayers()`) is
+/// NOT invoked by this port: the caller's `damage_pve_boxed_world` never
+/// hurts the friendly 1117 and the player-hurt lane needs a mutable player
+/// mid-death-walk (the documented M2-DEATH deviation, `projectile.rs`
+/// `storm_lightning_death`; cross-file follow-up). `localAI[0] == 3`
+/// is set so a caller seam can act on it.
 pub(crate) fn storm_lightning_kill(
     p: &mut Projectile,
     world: &World,
@@ -1860,7 +1955,10 @@ pub(crate) fn storm_lightning_kill(
         p.pos = last - Vec2::new(p.w * 0.5, p.h * 0.5);
     }
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let (tx, ty) = tile_of(center);
+    // `:71977` — `Framing.GetTileSafely(Center)`: the Vector2 overload divides
+    // by 16f and truncates toward zero (`Framing.cs:410-414`), not the `>> 4`
+    // floor of `ToTileCoordinates` (c1904).
+    let (tx, ty) = tile_safely_of(center);
     let tile = world.tile(tx, ty);
     let liquid = tile.is_some_and(|t| t.liquid != 0);
     p.local_ai[0] = if liquid {
@@ -1879,17 +1977,23 @@ pub(crate) fn storm_lightning_kill(
     }
     p.max_penetrate = -1;
     p.penetrate = -1;
-    // `:71989-71992` — the 1117's liquid self-hurt rides the pool's
-    // SelfHurtPlayers seam (the caller reads localAI[0] == 3).
-    // `:71999-72007` — the leafy-tree-top greek-fire spawn (NOT the
-    // 1117): Next(2,6) fires, each NextVector2Circular(5,3) + Next(3).
+    // `:71989-71992` — `if (localAI[0] == 3f && type == 1117 && owner ==
+    // Main.myPlayer) SelfHurtPlayers();`: NOT invoked here — the port's
+    // friendly-shot pass has no player-hurt lane / mutable player (the
+    // caller's documented M2-DEATH deviation, `projectile.rs` comment).
+    // `:71999-72007` (`:72001-72006`) — the leafy-tree-top greek-fire spawn
+    // (NOT the 1117): Next(2,6) fires, each NextVector2Circular(5,3) +
+    // Next(3); the C# passes `Center` to `NewProjectile`, which centres the
+    // new row by half its size, so the top-left is pushed here (c1904).
     let flag7 = p.kind != 1117;
     if flag7 && p.owner == 0 && tile.is_some_and(is_tile_a_leafy_tree_top) {
         let count = rng.next_range(2, 6);
         for _ in 0..count {
             let v = next_vector2_circular(rng, 5.0, 3.0);
             let kind = 400 + rng.next_range(0, 3) as u16;
-            spawns.push((kind, center.x, center.y, v.x, v.y));
+            let (half_w, half_h) = crate::projectile::proj_data(kind)
+                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+            spawns.push((kind, center.x - half_w, center.y - half_h, v.x, v.y));
         }
     }
     (MultiPointHitbox::new((16, 16), bolt.positions), spawns)
@@ -2036,8 +2140,11 @@ pub(crate) fn glacier_fang_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
 
 /// `Kill()`'s RC-car explosion arm (`Projectile.cs:72009-72062`) — the 1105
 /// and the 1020 Jim's Drone (both rows are served: `type == 1020 ||
-/// type == 1105`). The Item62 cue + the dust bursts are the skip; the
-/// 4-corner gore loop's explicit draws stay:
+/// type == 1105`). The Item62 cue is the audio skip; the dust bursts'
+/// `Dust.NewDustDirect` bodies stay skipped but every call spends its six
+/// `NewDust` internals (plus the type-228 `Next(-10,6)` tweak,
+/// `Dust.cs:177-197`, `:221-226`): 15× type 31, 5× two type 228, 3× type 226
+/// (`:72021-72045`, c1905). The 4-corner gore loop's explicit draws follow:
 /// each corner rolls `Next(5)`; the taken branch rolls `Next(61,64)` (the
 /// gore type) + the `NewGore` kicks `Next(10,31)`/`Next(-20,21)`
 /// (`Gore.cs:1327-1328`).
@@ -2047,9 +2154,23 @@ pub(crate) fn remote_control_car_kill_draws(p: &Projectile, rng: &mut dyn DropRn
     if !matches!(p.kind, 1020 | 1105) {
         return;
     }
-    // `:70865-70887` — the Item62 cue + the 15/5/3 dust bursts (no explicit
-    // draws — NewDustDirect).
-    // `:70888-70900` — the 4-corner gore loop.
+    let width = p.w as i32;
+    let height = p.h as i32;
+    // `:72021-72027` — 15× `Dust.NewDustDirect(position, width, height, 31,
+    // 0f, 0f, 100, transparent, 0.8f)`.
+    for _ in 0..15 {
+        new_dust_direct_draws(rng, 31, width, height);
+    }
+    // `:72028-72038` — 5× two `Dust.NewDustDirect(..., 228, ...)` calls.
+    for _ in 0..5 {
+        new_dust_direct_draws(rng, 228, width, height);
+        new_dust_direct_draws(rng, 228, width, height);
+    }
+    // `:72039-72045` — 3× `Dust.NewDustDirect(..., 226, ...)`.
+    for _ in 0..3 {
+        new_dust_direct_draws(rng, 226, width, height);
+    }
+    // `:72046-72061` — the 4-corner gore loop.
     for _n in [-1i32, 1] {
         for _num10 in [-1i32, 1] {
             if rng.next_range(0, 5) == 0 {
@@ -2068,7 +2189,7 @@ pub(crate) fn remote_control_car_kill_draws(p: &Projectile, rng: &mut dyn DropRn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projectile::{proj_data, ANTLION_CLAW, STYLIST_SCISSORS, TORCH_GOD_HELPER, STORM_LIGHTNING, LIGHTNING_STRIKE_SHOT, ARC_SURGE, DIGTOISE, TRUSTY_DIGTOISE, REMOTE_CONTROL_CAR, GLACIER_FANG_SHOT, CHLOROPHYTE_CLAYMORE_BLADE_SLAM};
+    use crate::projectile::{proj_data, ANTLION_CLAW, STYLIST_SCISSORS, TORCH_GOD_HELPER, STORM_LIGHTNING, LIGHTNING_STRIKE_SHOT, ARC_SURGE, DIGTOISE, TRUSTY_DIGTOISE, REMOTE_CONTROL_CAR, JIMS_DRONE, GLACIER_FANG_SHOT, CHLOROPHYTE_CLAYMORE_BLADE_SLAM};
     use tr_core::tile_light::FastRandom;
     use tr_core::World;
 
@@ -2207,6 +2328,9 @@ mod tests {
         assert!(!p.active, ":39926");
         assert_eq!(p.vel, Vec2::ZERO, ":39920");
         assert_eq!(w.tiles[i].frame_y, 66, "ai[0]*22 = 3*22 (:39923)");
+        // `:40590-40594` — the reframe never touches `netUpdate` (the C#
+        // sends `NetMessage.SendTileSquare` instead; c1898).
+        assert!(!p.net_update, "C# AI_202 never sets netUpdate");
     }
 
     /// AI_203: the target lock + the MoveTowards + the age kill.
@@ -2342,6 +2466,40 @@ mod tests {
         assert!(!p2.active, ":38091-38094 + :38127-38131");
     }
 
+    /// c1899 — `Projectile.cs:38753-38764`: on `!flag2 && controlJump &&
+    /// velocity.Y != 0` the fly toggle plays the legacy `PlaySound(22)`
+    /// (int overload, default Style 1, no draws) and spawns 2× type-226
+    /// `Dust.NewDustDirect(position, width, height, 226)`, each spending its
+    /// six `NewDust` internals (`Dust.cs:177-197`).
+    #[test]
+    fn w4_d21_the_rc_car_fly_toggle_spends_two_new_dust_calls_and_queues_22() {
+        let mut p = slot(REMOTE_CONTROL_CAR);
+        p.pos = Vec2::new(160.0, 800.0);
+        p.vel = Vec2::new(0.0, 5.0); // velocity.Y != 0 -> the toggle branch
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.held_item_kind = 5738;
+        pl.control_jump = true;
+        let mut rng = FastRandom::new(7);
+        ai_remote_control_car(&mut p, &air(), Some(&pl), &mut rng);
+        assert_eq!(p.ai[0] as u8 & (1 << 5), 1 << 5, "the fly bit toggled on");
+        assert_eq!(
+            p.wants_sound,
+            Some((22, 1, -1.0, -1.0, 0.0, 1.0)),
+            ":38755 — the unpositioned legacy cue (default Style 1)"
+        );
+        // Two type-226 boxes at the 26×26 row: 2 × six internals.
+        let mut exp = FastRandom::new(7);
+        for _ in 0..2 {
+            exp.next_range(0, 22); // position X (`Dust.cs:177`, 26 - 4)
+            exp.next_range(0, 22); // position Y (`:178`)
+            exp.next_range(-20, 21); // velocity X (`:179`)
+            exp.next_range(-20, 21); // velocity Y (`:180`)
+            exp.next_range(0, 3); // frame Y (`:182`)
+            exp.next_range(-20, 21); // scale (`:197`)
+        }
+        assert_eq!(rng.seed, exp.seed, "2 type-226 NewDust internals");
+    }
+
     /// AI_208: the release scales the damage/knockback/penetrate.
     #[test]
     fn w4_d21_the_glacier_fang_release_scales() {
@@ -2473,6 +2631,93 @@ mod tests {
         assert_eq!(p.ai[0], 0.0, "the reset (:38524)");
     }
 
+    /// c1901 — `AI_204_Digtoise`'s idle cues (`Projectile.cs:39181-39191`):
+    /// `--soundDelay == -1` plays `SoundID.PalSummon` (42, 277), `-20` plays
+    /// `SoundID.PalDigtoise` (42, 288), both at `Center`.
+    #[test]
+    fn w4_d21_the_digtoise_idle_sounds_queue_at_minus_one_and_minus_twenty() {
+        let mut p = slot(DIGTOISE);
+        p.pos = Vec2::new(320.0, 320.0); // centre (337, 337)
+        p.alpha = 0;
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.held_item_kind = 5667;
+        let mut rng = FastRandom::new(7);
+        // 0 -> -1: PalSummon (`:39187-39190`).
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        assert_eq!(p.sound_delay, -1);
+        assert_eq!(
+            p.wants_sound,
+            Some((42, 277, 337.0, 337.0, 0.0, 1.0)),
+            ":39187-39190 — PalSummon at Center"
+        );
+        // -19 -> -20: PalDigtoise (`:39183-39186`).
+        p.wants_sound = None;
+        p.sound_delay = -19;
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        assert_eq!(p.sound_delay, -20);
+        assert_eq!(
+            p.wants_sound,
+            Some((42, 288, 337.0, 337.0, 0.0, 1.0)),
+            ":39183-39186 — PalDigtoise at Center"
+        );
+        // Any other value stays silent.
+        p.wants_sound = None;
+        p.sound_delay = -5;
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        assert_eq!(p.sound_delay, -6);
+        assert_eq!(p.wants_sound, None);
+    }
+
+    /// c1902/c1901 — the dig's type-213 `Dust.NewDustDirect` burst
+    /// (`Projectile.cs:39362-39376`): each of the 3 dust spends the six
+    /// `NewDust` internals (`Dust.cs:177-197`) then the explicit `Next(3)`
+    /// scale/fadeIn pick; the same tick's dig-cooldown gate plays
+    /// `SoundID.Item199` (`:39333-39337`).
+    #[test]
+    fn w4_d21_the_digtoise_dig_dust_spends_new_dust_internals_and_queues_item199() {
+        let mut w = air();
+        // The dig-down probe: bottom (337, 354) - 15 -> tile (21, 21)
+        // (`:39146`); the solid-ahead scan reads row 22, columns 20..=22
+        // (`:39339-39348`).
+        for tx in 20..=22 {
+            let i = w.index(tx, 22);
+            w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = slot(DIGTOISE);
+        p.pos = Vec2::new(320.0, 320.0); // centre (337, 337)
+        p.alpha = 0;
+        p.ai[0] = 1.0; // dig down (`flag2`)
+        p.ai[1] = 41.0; // past the 40-tick windup
+        p.sound_delay = 0; // `<= 0` fires Item199 and re-arms to 10
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.held_item_kind = 5667;
+        let mut rng = FastRandom::new(7);
+        let digs = ai_digtoise(&mut p, 0, &w, Some(&pl), &mut rng);
+        assert!(digs.is_empty(), "ai[1] = 42 < 70 returns before the cell scan");
+        assert_eq!(p.sound_delay, 10, ":39335 — the cooldown re-arm");
+        assert_eq!(
+            p.wants_sound,
+            Some((2, 199, 337.0, 337.0, 0.0, 1.0)),
+            ":39336 — Item199 at Center"
+        );
+        // Replay the 3 dust: width 34 -> Next(30), height/2 17 -> Next(13),
+        // then the velocity pair, frame Next(3), scale Next(-20,21) and the
+        // explicit Next(3).
+        let mut exp = FastRandom::new(7);
+        for _ in 0..3 {
+            exp.next_range(0, 30); // `Dust.cs:177` (34.max(5) - 4)
+            exp.next_range(0, 13); // `Dust.cs:178` (17.max(5) - 4)
+            exp.next_range(-20, 21); // `:179`
+            exp.next_range(-20, 21); // `:180`
+            exp.next_range(0, 3); // `:182`
+            exp.next_range(-20, 21); // `:197`
+            exp.next_range(0, 3); // `:39367`
+        }
+        assert_eq!(rng.seed, exp.seed, "3 dust x (6 internals + Next(3))");
+        assert_eq!(p.ai[1], 42.0);
+    }
+
     /// Folds 3+4 — the 1091 kill in AIR: the storm bolt reaches the
     /// centre untruncated (flag6 true → localAI[0] = 1, `:70825`), the
     /// penetration opens, and the hitbox's points close on the centre.
@@ -2582,6 +2827,53 @@ mod tests {
         assert_eq!(rng.seed, witness.seed, "one Next(4) per liquid cell, in walk order");
     }
 
+    /// c1904 — `Framing.GetTileSafely(Vector2)` (`Framing.cs:410-414`)
+    /// divides by 16f and truncates toward zero, unlike the `>> 4` floor of
+    /// `ToTileCoordinates` (`Utils.cs:1891-1894`).
+    #[test]
+    fn w4_d21_tile_safely_truncates_toward_zero() {
+        assert_eq!(tile_safely_of(Vec2::new(168.0, 168.0)), (10, 10));
+        assert_eq!(tile_safely_of(Vec2::new(15.9, 16.0)), (0, 1));
+        assert_eq!(tile_safely_of(Vec2::new(-1.0, -17.0)), (0, -1));
+        assert_eq!(tile_of(Vec2::new(-1.0, -17.0)), (-1, -2));
+        assert_ne!(
+            tile_safely_of(Vec2::new(-1.0, -1.0)),
+            tile_of(Vec2::new(-1.0, -1.0))
+        );
+    }
+
+    /// c1904 — the 1091 leafy-tree-top greek-fire spawn (`Projectile.cs:
+    /// 72001-72006`): `NewProjectile(..., Center, ...)` centres the spawned
+    /// row by half its size (`:10943-10944`), while the pool's
+    /// `spawn_with_data_owned` takes the top-left — the returned spawn
+    /// coordinates are already offset.
+    #[test]
+    fn w4_d21_the_storm_leafy_spawns_are_top_left_coords() {
+        let mut w = air();
+        let i = w.index(10, 10); // centre (168, 168) -> tile (10, 10)
+        w.tiles[i] = tr_core::tile::Tile { kind: 323, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[i].frame_x = 88; // WorldGen.IsTileALeafyTreeTop (`:29679-29693`)
+        let mut p = slot(STORM_LIGHTNING);
+        p.pos = Vec2::new(160.0, 160.0);
+        p.ai[2] = 42.0;
+        let mut rng = FastRandom::new(7);
+        let (_, spawns) = storm_lightning_kill(&mut p, &w, None, &mut rng);
+        assert!(!spawns.is_empty(), "the leafy-tree-top arm fired");
+        let mut exp = FastRandom::new(7);
+        let count = exp.next_range(2, 6);
+        assert_eq!(spawns.len(), count as usize, ":72001 — Next(2, 6)");
+        for (k, x, y, _vx, _vy) in &spawns {
+            let row = crate::projectile::proj_data(*k).expect("the 400-402 row");
+            assert_eq!(*x, 168.0 - row.w * 0.5, "kind {k}: top-left X");
+            assert_eq!(*y, 168.0 - row.h * 0.5, "kind {k}: top-left Y");
+            let _ = (exp.next_float(), exp.next_float()); // NextVector2Circular(5, 3)
+            let kind = 400 + exp.next_range(0, 3) as u16;
+            assert_eq!(*k, kind, "the Next(3) kind pick");
+        }
+        assert_eq!(rng.seed, exp.seed, "the spawn loop's draw order");
+    }
+
     /// Folds 3+4 — the 1122 Arc Surge kill: localAI[0] = 2 (`:70791`),
     /// the bolt walks from the hand anchor to the centre. The hand at
     /// (168, 100) → the bolt's first position sits near the hand, the
@@ -2602,6 +2894,59 @@ mod tests {
         let last = *hb.points.last().unwrap();
         assert!(first.distance(hand) < 16.0, "the bolt starts at the hand");
         assert!(last.distance(Vec2::new(168.0, 168.0)) < 16.0);
+    }
+
+    /// c1905 — `Kill()`'s 1020/1105 arm (`Projectile.cs:72009-72062`): the
+    /// 15× type-31 + 5× two type-228 + 3× type-226 `Dust.NewDustDirect`
+    /// bursts spend their `NewDust` internals before the 4-corner gore loop
+    /// (15×6 + 10×7 + 3×6 = 178 draws; the type-228 arm adds the
+    /// `Next(-10,6)` vy tweak, `Dust.cs:221-226`).
+    #[test]
+    fn w4_d21_the_rc_car_and_drone_kill_draws_spend_the_dust_internals() {
+        for kind in [REMOTE_CONTROL_CAR, JIMS_DRONE] {
+            let p = slot(kind);
+            let (w, h) = (p.w as i32, p.h as i32);
+            let mut rng = FastRandom::new(7);
+            remote_control_car_kill_draws(&p, &mut rng);
+            let mut exp = FastRandom::new(7);
+            let nd = |exp: &mut FastRandom, dust_type: i32| {
+                exp.next_range(0, w.max(5) - 4);
+                exp.next_range(0, h.max(5) - 4);
+                exp.next_range(-20, 21);
+                exp.next_range(-20, 21);
+                exp.next_range(0, 3);
+                exp.next_range(-20, 21);
+                if dust_type == 228 {
+                    exp.next_range(-10, 6);
+                }
+            };
+            for _ in 0..15 {
+                nd(&mut exp, 31);
+            }
+            for _ in 0..5 {
+                nd(&mut exp, 228);
+                nd(&mut exp, 228);
+            }
+            for _ in 0..3 {
+                nd(&mut exp, 226);
+            }
+            for _ in [-1i32, 1] {
+                for _ in [-1i32, 1] {
+                    if exp.next_range(0, 5) == 0 {
+                        exp.next_range(61, 64);
+                        exp.next_range(10, 31);
+                        exp.next_range(-20, 21);
+                    }
+                }
+            }
+            assert_eq!(rng.seed, exp.seed, "kind {kind}: dust internals then gore");
+        }
+        // A kind outside the 1020/1105 arm draws nothing.
+        let p = slot(ANTLION_CLAW);
+        let mut rng = FastRandom::new(7);
+        let seed0 = rng.seed;
+        remote_control_car_kill_draws(&p, &mut rng);
+        assert_eq!(rng.seed, seed0, "the arm is kind-gated");
     }
 
     /// The dispatch census: every new rowed style has exactly one live arm.
