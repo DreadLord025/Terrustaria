@@ -26,9 +26,13 @@ use crate::world::World;
 ///   `[137] = true` writes (`:16706-16708`) are permanent table mutations the
 ///   port's static table cannot carry — the later passes read the vanilla
 ///   INITIAL values (documented deviation, `cleanup.rs`'s pass-local solids).
-/// - `KillTile` (`:64514-64548`) runs its generation tail only; the
-///   `SquareTileFrame` refit is the pipeline's deferred framer (the same
-///   deferral `biomes.rs::kill_tile_tail` records).
+/// - `KillTile` (`:64418-64480`, `:64514-64548`) runs its generation tail
+///   (the 481-483 cracked-brick cascade, the clear with the coating and
+///   `frameNumber(0)` resets, the 58/230/147-224-ice liquid arms and the
+///   `TruncatesWalls` wall reframe); the `SquareTileFrame` refit is the
+///   pipeline's deferred framer (the same deferral `biomes.rs::kill_tile_tail`
+///   records) and the 419 logic-lamp poke is app-side wiring with no pool in
+///   the gen pass.
 /// - The `TeleporterGenerator` arm (`:16699-16705`, `addTeleporters` +
 ///   `skyblock`) is NOT ported: the generator lives in
 ///   `GameContent/Generation/TeleporterGenerator.cs` and is still absent, so
@@ -62,18 +66,104 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
     fn pound_at(w: &mut World, rng: &mut crate::unified_random::UnifiedRandom, x: i32, y: i32) {
         let _ = crate::edit::pound_tile(w, x, y, true, |_, _| false, rng);
     }
-    /// `KillTile(x, y)`'s generation tail (`:64514-64548`).
-    fn kill_at(w: &mut World, x: i32, y: i32) {
+    /// `KillTile(x, y)`'s generation tail: the 481-483 cracked-brick cascade
+    /// (`:64418-64480`) then the clear (`:64514-64548`). The `Main.netMode != 1`
+    /// liquid arms run for the generation path (single-player / server); the
+    /// 419 logic-lamp poke (`:64538-64541`) is app-side wiring and the
+    /// trailing `SquareTileFrame` refit is the pipeline's deferred framer.
+    fn kill_at(w: &mut World, x: i32, y: i32, rng: &mut Rng) {
+        // `:64418-64480` — the 481-483 cracked-brick chain: 8 neighbours,
+        // `genRand.Next(6)` (halved to 3 for the above arm, m == 2) drawn only
+        // for an ACTIVE neighbour, then the 481-483 range gate; a hit kills the
+        // neighbour recursively (`noItem: true`). The outer cell is deactivated
+        // first (`:64460`) so the recursion skips it without a draw. (The
+        // `CanBeClearedDuringGeneration` outer gate keeps 481-483 out of this
+        // pass's kill arms; the branch is kept 1:1 with the C# tail.) The
+        // debris projectile is app-side.
+        let outer_kind = w.tile(x, y).map(|t| t.kind).unwrap_or(0);
+        if (481..=483).contains(&outer_kind) {
+            for (m, (dx, dy)) in [
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (nx, ny) = (x + dx, y + dy);
+                if !w.tile(nx, ny).is_some_and(|t| t.active()) {
+                    continue;
+                }
+                let max_value = if m == 2 { 3 } else { 6 };
+                if rng.next_max(max_value) != 0 {
+                    continue;
+                }
+                let hit = w.tile(nx, ny).is_some_and(|t| (481..=483).contains(&t.kind));
+                if hit {
+                    let outer = w.index(x, y);
+                    w.tiles[outer].flags &= !FLAG_ACTIVE;
+                    kill_at(w, nx, ny, rng);
+                }
+            }
+        }
         let idx = w.index(x, y);
-        let t = &mut w.tiles[idx];
-        t.flags &= !FLAG_ACTIVE;
-        t.flags &= !FLAG_HALF_BRICK;
-        t.flags &= !crate::tile::FLAG_INACTIVE;
-        t.set_slope(0);
-        t.frame_x = -1;
-        t.frame_y = -1;
-        t.set_paint(0);
-        t.kind = 0;
+        let kind = w.tiles[idx].kind;
+        let good_world = w.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+        {
+            let t = &mut w.tiles[idx];
+            t.flags &= !FLAG_ACTIVE;
+            t.flags &= !FLAG_HALF_BRICK;
+            t.flags &= !crate::tile::FLAG_INACTIVE;
+            t.set_slope(0);
+            t.frame_x = -1;
+            t.frame_y = -1;
+            // `:64518` — `ClearBlockPaintAndCoating()` (`Tile.cs:904-909`):
+            // block paint plus the Glow (fullbright) and Echo coatings. The
+            // Echo block bit lives in `World.extras` (cleared below).
+            t.set_paint(0);
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        }
+        w.set_invisible_block(x, y, false);
+        // `:64519` — `tile.frameNumber(0)` (`Tile.cs:469-472`).
+        w.set_frame_number(idx, 0);
+        // `:64520-64537` — the `Main.netMode != 1` liquid arms; the C# reads
+        // `tile.type` before the `:64546` clear, so the conditions use `kind`.
+        if kind == 58 && y > w.height - 200 {
+            // `:64522-64526` — Hellstone below `Main.UnderworldLayer`
+            // (`Main.cs:3000`, `maxTilesY - 200`): full lava.
+            let t = &mut w.tiles[idx];
+            t.liquid = 128;
+            t.set_liquid_kind(LiquidKind::Lava);
+        } else if kind == 230 && good_world && rng.chance(2) {
+            // `:64527-64531` — Crispy Honey on a good world: full lava at 1/2.
+            let t = &mut w.tiles[idx];
+            t.liquid = 128;
+            t.set_liquid_kind(LiquidKind::Lava);
+        } else if kind != 0
+            && (kind as usize) < td::TILE_COUNT
+            && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
+            && good_world
+            && w.seeds.contains(SeedFlags::REMIX)
+            && !w.seeds.contains(SeedFlags::DRUNK)
+            && rng.chance(2)
+        {
+            // `:64532-64536` — good-world remix ice melt: half water.
+            let t = &mut w.tiles[idx];
+            t.liquid = 64;
+            t.set_liquid_kind(LiquidKind::Water);
+        }
+        // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
+        // SquareWallFrame(i, j)`: the radius-1 wall reframe (`:80198-80209`).
+        if td::SET_TRUNCATES_WALLS.has(kind) {
+            let _ = crate::framing::reframe_walls_area(w, x, y, 1, true);
+        }
+        // `:64546-64547` — `tile.type = 0; tile.inActive(false)`.
+        w.tiles[idx].kind = 0;
         w.revision = w.revision.wrapping_add(1);
         w.mark_chunk(x, y);
     }
@@ -165,21 +255,21 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                                     && !act(world, i + 1, j + 1)
                                     && !act(world, i - 1, j - 1)
                                 {
-                                    kill_at(world, i, j);
+                                    kill_at(world, i, j, rng);
                                 } else if solid(world, i + 1, j)
                                     && solid(world, i - 1, j + 2)
                                     && !act(world, i - 1, j)
                                     && !act(world, i - 1, j + 1)
                                     && !act(world, i + 1, j - 1)
                                 {
-                                    kill_at(world, i, j);
+                                    kill_at(world, i, j, rng);
                                 } else if !act(world, i - 1, j + 1)
                                     && !act(world, i - 1, j)
                                     && solid(world, i + 1, j)
                                     && solid(world, i, j + 2)
                                 {
                                     if rng.chance(5) {
-                                        kill_at(world, i, j);
+                                        kill_at(world, i, j, rng);
                                     } else if rng.chance(5) {
                                         pound_at(world, &mut frame_rng, i, j);
                                     } else {
@@ -191,7 +281,7 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                                     && solid(world, i, j + 2)
                                 {
                                     if rng.chance(5) {
-                                        kill_at(world, i, j);
+                                        kill_at(world, i, j, rng);
                                     } else if rng.chance(5) {
                                         pound_at(world, &mut frame_rng, i, j);
                                     } else {
@@ -202,7 +292,7 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                         }
                         // `:16605-16608` — the unsupported middle kill.
                         if solid(world, i, j) && !act(world, i - 1, j) && !act(world, i + 1, j) {
-                            kill_at(world, i, j);
+                            kill_at(world, i, j, rng);
                         }
                     }
                 }
@@ -1742,45 +1832,66 @@ fn clear_place_seat(world: &mut World, x: i32, y: i32) {
 /// no wall), the two grass/hallowed-grass floor cells (flat, not half
 /// brick), then the frame writes: the top two rows share one `Next(3)`
 /// style, the bottom two roll per cell. The `PlaceTile` wrapper runs the
-/// liquid gate (`:60051-60068`: tile 27 refuses any liquid) and then the
-/// inactive-anchor `Clear` (`:60070-60073`) before dispatching; both are
-/// no-draw refusals, so the gate order relative to the style draws is
-/// unobservable (the port keeps the gate first).
+/// liquid gate (`:60051-60068`: tile 27 refuses any liquid), the
+/// inactive-anchor `Clear` (`:60070-60073`) and the dispatch; its switch
+/// case calls `SquareTileFrame(i, j)` unconditionally after `PlaceSunflower`
+/// returns (`:60749-60751`) and the wrapper tail repeats it on an active
+/// anchor (`:60852-60858`). Only the liquid-gate early return is draw-,
+/// clear- and reframe-free.
 fn place_sunflower(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut Rng) {
-    // `:54178-54181` тАФ below the surface line the arm refuses (the remix
-    // bypass is `Main.remixWorld`, the runtime mirror of the gen flag).
-    if y as f64 > world_surface - 1.0 && !world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
-        return;
-    }
-    // `:60051-60068` тАФ the PlaceTile liquid gate (one anchor cell; tile 27 is in the
+    // The wrapper's post-dispatch reframe: the switch case's unconditional
+    // `SquareTileFrame(i, j)` (`:60749-60751`) plus the tail's
+    // `if (tile.active()) SquareTileFrame(i, j)` (`:60852-60858`).
+    let reframe = |world: &mut World| {
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        if world.tile(x, y).is_some_and(|t| t.active()) {
+            crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        }
+    };
+    // `:60051-60068` - the PlaceTile liquid gate (one anchor cell; tile 27 is in the
     // refusal list). `tile = Main.tile[i, j]` is the ONE anchor cell passed
     // to `PlaceTile(j, k - 1, 27)` (`:20091`), not both columns (A1-4). No
-    // draw on refusal.
+    // draw, clear or reframe on refusal (`:60065-60068` returns before the Clear).
     if world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return;
     }
     // `:60070-60073` - the wrapper's inactive-anchor `Clear` (27 passed the
-    // liquid gate above), before `PlaceSunflower`'s own clear box.
+    // liquid gate above), before `PlaceSunflower`'s own gates.
     clear_place_seat(world, x, y);
-    // `:54182-54204` тАФ the clear box + the floor.
+    // `:54178-54181` - below the surface line the arm refuses (the remix
+    // bypass is `Main.remixWorld`, the runtime mirror of the gen flag); the
+    // wrapper's post-dispatch `SquareTileFrame` (`:60751`) still runs.
+    if y as f64 > world_surface - 1.0 && !world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+        reframe(world);
+        return;
+    }
+    // `:54182-54204` - the clear box + the floor. A failed box/floor returns
+    // at `:54205-54208`; the wrapper's `SquareTileFrame` (`:60751`) runs after
+    // that return as well.
+    let mut ok = true;
     for i in x..x + 2 {
         for j in y - 3..y + 1 {
             match world.tile(i, j) {
-                Some(t) if t.active() || t.wall > 0 => return,
-                None => return,
+                Some(t) if t.active() || t.wall > 0 => ok = false,
+                None => ok = false,
                 _ => {}
             }
         }
         let Some(floor) = world.tile(i, y + 1) else {
-            return;
+            ok = false;
+            continue;
         };
         if !crate::tileobject::nactive(floor)
             || floor.half_brick()
             || floor.slope() != 0
             || (floor.kind != 2 && floor.kind != 109)
         {
-            return;
+            ok = false;
         }
+    }
+    if !ok {
+        reframe(world);
+        return;
     }
     // `:54209-54225` тАФ the writes. One shared style for the top two rows,
     // a fresh `Next(3)` per cell for the bottom two; the C# draws in
@@ -1802,11 +1913,10 @@ fn place_sunflower(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &
             t.kind = 27;
         }
     }
-    // The port's worldgen reframe seam (the `SquareTileFrame` most kinds get;
-    // the flower arm `:60104-60178` reframes only the 32/352 thorn
-    // conversions at `:60112`/`:60118`); tile 27 is frame-important (boot
-    // statics), so the stored frames survive.
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    // The port's worldgen reframe seam (`reframe`: the case's
+    // `SquareTileFrame(i, j)` plus the active-anchor tail call); tile 27 is
+    // frame-important (boot statics), so the stored frames survive.
+    reframe(world);
 }
 
 /// `AlchemyHerbs` (`WorldGen.cs:20126-20142`): `maxTilesX * 1.7` attempts
@@ -2380,6 +2490,12 @@ fn try_growing_glow_tulip(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> b
                 t.frame_y = 0;
             }
         }
+        // `PlaceTile`'s tail (`:60852-60858`): `if (tile.active()) { ...
+        // SquareTileFrame(i, j); result = true; }` — runs on the fresh 656
+        // write and an already-active 656 anchor alike (`:60092-60102`).
+        if world.tile(nx, ny).is_some_and(|t| t.active()) {
+            crate::edit::square_tile_frame_gen_legacy(world, nx, ny);
+        }
         if world.tile(nx, ny).is_some_and(|t| t.active() && t.kind == 656) {
             return true;
         }
@@ -2460,18 +2576,52 @@ fn try_placing_chillet_egg(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> 
     false
 }
 
-/// `WorldGen.Place2x2` (`WorldGen.cs:51859-51952`, the default floor arm тАФ
-/// the 752 chillet egg's route): the 5-border gate, the 2├Ч2 clear box
-/// (`x-1..x+1`, `y-1..y+1`), the two floor cells `nactive` and
-/// (`SolidTile2` or `tileTable`), then the four writes at `(x-1+k, y-1+l)`
-/// with `frameX k*18`, `frameY style*36 + l*18`. The `PlaceTile` wrapper
-/// cleared the anchor `(x, y)` (`:60070-60073`) before the 752 dispatch;
-/// C# clears only that one of the four cells (the box refuses merely
-/// ACTIVE cells, so the other three keep their paint/slope).
+/// `WorldGen.PlaceTile(i, j, 752)` wrapper slice (`WorldGen.cs:60070-60073`
+/// inactive-anchor `Clear`, `:60793-60794` `Place2x2` dispatch, `:60852-60858`
+/// tail `if (tile.active()) SquareTileFrame(i, j)`): clears the anchor seat,
+/// runs the 2x2 placement, then reframes the original anchor `(x, y)` when it
+/// is active (a successful write or an already-active anchor).
 fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     // `:60070-60073` - the wrapper's inactive-anchor `Clear`; 752 is not on
     // the `:60065` liquid-refusal list, so the clear runs before dispatch.
     clear_place_seat(world, x, y);
+    place_2x2_body(world, x, y, kind, style);
+    // `:60852-60858` - the tail `if (tile.active()) { ... SquareTileFrame(i, j);
+    // result = true; }`; the anchor is the original wrapper `i, j`.
+    if world.tile(x, y).is_some_and(|t| t.active()) {
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    }
+}
+
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): the Tile-object
+/// overload `Place2x2` calls (`:51903`) — active + `tileSolid` + slope 0 +
+/// no half-brick + not actuated-inactive, with NO platform exemption (the
+/// half-brick/top-slope platform clause exists only in the
+/// `SolidTile2(int, int)` coordinate overload, `:71261`). A null tile reads
+/// solid in the C#; the port's in-bounds grid has none, so `None` is the
+/// out-of-bounds read the 5-border gate already excluded.
+fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && TILE_SOLID.has(t.kind)
+        && t.slope() == 0
+        && !t.half_brick()
+        && !t.inactive()
+}
+
+/// `WorldGen.Place2x2` (`WorldGen.cs:51859-51952`, the default floor arm тАФ
+/// the 752 chillet egg's route): the 5-border gate, the 2├Ч2 clear box
+/// (`x-1..x+1`, `y-1..y+1`), the two floor cells `nactive` and
+/// (`SolidTile2(tileSafely)` `:51903` — the Tile overload `:70895-70912`, no
+/// platform exemption — or `tileTable`), then the four writes at
+/// `(x-1+k, y-1+l)` with `frameX k*18`, `frameY style*36 + l*18`. The
+/// wrapper [`place_2x2`] owns the anchor `Clear` (`:60070-60073`) and the
+/// tail `SquareTileFrame(i, j)` (`:60852-60858`); C# clears only one of the
+/// four cells (the box refuses merely ACTIVE cells, so the other three keep
+/// their paint/slope).
+fn place_2x2_body(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     // `:51865-51868` тАФ the border gate.
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -2487,7 +2637,7 @@ fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
             return;
         };
         if !crate::tileobject::nactive(floor)
-            || (!crate::edit::solid_tile2(world, i, y + 1)
+            || (!solid_tile2_tile(world, i, y + 1)
                 && !crate::tileobject::is_tile_table(floor.kind))
         {
             return;
@@ -4593,9 +4743,16 @@ mod d105_tests {
     /// cells); one active cell above (30, 30) adds exactly one draw.
     #[test]
     fn w4_a19_smooth_world_else_if_draws_next_2_for_the_unsupported_branch() {
+        // F240 c3400 witness fix: the active cell is a grass tuft (3), not
+        // dirt (0). Dirt is `SolidTile` and in `CanBeClearedDuringGeneration`,
+        // so the `:16605-16608` middle kill (`if (SolidTile(i, j) &&
+        // !Main.tile[i - 1, j].active() && !Main.tile[i + 1, j].active())
+        // KillTile(i, j);`) destroyed it before (30, 30) was visited, making
+        // `!Main.tile[30, 29].active()` true and skipping the `:16653` else-if
+        // chain without a draw (400, not 401).
         let mut w = World::new("sm".into(), 60, 60);
         let i = w.index(30, 29);
-        w.tiles[i].kind = 0;
+        w.tiles[i].kind = 3;
         w.tiles[i].flags |= FLAG_ACTIVE;
         let mut rng = Rng::from_seed(7);
         pass_smooth_world(&mut w, &mut rng);
@@ -4607,6 +4764,9 @@ mod d105_tests {
             rng.0, replay.0,
             "sweep 1's new-branch Next(2) + sweep 2's 400 rolls"
         );
+        // The tuft is not solid, so the kill arm leaves it active and (30, 30)
+        // reaches the else-if with its above neighbour active.
+        assert!(w.tile(30, 29).is_some_and(|t| t.active() && t.kind == 3));
     }
 
     /// A19-198 / c3401: the `else-if` body (`WorldGen.cs:16655-16662`) sets
@@ -4921,5 +5081,381 @@ mod f489_tests {
             rng.0, rep.0,
             "classic: count Next(-1,2)=1 + num5 + j per attempt (no second j draw)"
         );
+    }
+}
+
+#[cfg(test)]
+mod f240_tests {
+    use super::*;
+
+    /// A flat grass-2 floor row at `surface` (air above), frame_important
+    /// sized so the reframe seam keeps stored frames.
+    fn flat_floor_world(width: i32, height: i32, surface: i32) -> World {
+        let mut w = World::new("f240".into(), width, height);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        for x in 0..width {
+            let i = w.index(x, surface);
+            w.tiles[i] = Tile {
+                kind: TILE_GRASS,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        w
+    }
+
+    /// F240 c3400: `KillTile`'s generation tail (`WorldGen.cs:64514-64548`):
+    /// Hellstone (58) below `UnderworldLayer` (`maxTilesY - 200`,
+    /// `:64522-64526`) floods the cell with full lava;
+    /// `ClearBlockPaintAndCoating` (`:64518`, `Tile.cs:904-909`) clears the
+    /// paint + Glow/Echo coatings; `frameNumber(0)` (`:64519`) resets the
+    /// brick variant; frames -1, type 0.
+    #[test]
+    fn c3400_kill_at_hellstone_tail_clears_coatings_and_frame_number() {
+        let mut w = World::new("sm".into(), 60, 60);
+        let i = w.index(30, 30);
+        w.tiles[i] = Tile {
+            kind: 58,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_FULLBRIGHT,
+            frame_x: 20,
+            frame_y: 40,
+            ..Default::default()
+        };
+        w.tiles[i].set_paint(7);
+        w.set_frame_number(i, 2);
+        w.set_invisible_block(30, 30, true);
+        let mut rng = Rng::from_seed(7);
+        pass_smooth_world(&mut w, &mut rng);
+        let t = *w.tile(30, 30).unwrap();
+        assert!(!t.active() && t.kind == 0, "killed (`:64514`/`:64546`)");
+        assert_eq!(
+            t.liquid, 128,
+            "Hellstone below UnderworldLayer leaves lava (`:64525`)"
+        );
+        assert_eq!(t.liquid_kind(), LiquidKind::Lava, "`tile.lava(true)` (`:64524`)");
+        assert_eq!((t.frame_x, t.frame_y), (-1, -1), "frames -1 (`:64516-64517`)");
+        assert_eq!(t.paint(), 0, "color(0) (`Tile.cs:906`)");
+        assert!(!t.fullbright_block(), "fullbrightBlock(false) (`Tile.cs:907`)");
+        assert!(!w.invisible_block(30, 30), "invisibleBlock(false) (`Tile.cs:908`)");
+        assert_eq!(w.frame_number(i), 0, "frameNumber(0) (`:64519`)");
+        // 58 draws no RNG: sweep 1 is draw-free, sweep 2 draws 20x20 Next(2).
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..400 {
+            let _ = replay.range(0, 2);
+        }
+        assert_eq!(rng.0, replay.0, "the 58 arm draws nothing");
+    }
+
+    /// F240 c3400: the good-world Crispy Honey 230 arm (`:64527-64531`) and
+    /// the good-world remix ice 147/224/`Sets.Ices` melt arm
+    /// (`:64532-64536`): each rolls `genRand.Next(2)` and floods lava 128 /
+    /// half water 64 on a hit; a drunk remix world and a non-good world never
+    /// reach the roll.
+    #[test]
+    fn c3400_kill_at_good_world_230_and_remix_ice_liquid_arms() {
+        // Crispy Honey 230 on a good world: Next(2) at 1/2 leaves lava.
+        let mut honey_hit = false;
+        for seed in 1u64..=64 {
+            let mut w = World::new("sm".into(), 60, 60);
+            w.seeds = SeedFlags::from(SeedFlags::FOR_THE_WORTHY);
+            let i = w.index(30, 30);
+            w.tiles[i] = Tile {
+                kind: 230,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+            let mut rng = Rng::from_seed(seed);
+            pass_smooth_world(&mut w, &mut rng);
+            let t = *w.tile(30, 30).unwrap();
+            assert_eq!(t.kind, 0, "230 is killed");
+            // One Next(2) in the kill tail + the 400 sweep-2 rolls.
+            let mut replay = Rng::from_seed(seed);
+            for _ in 0..401 {
+                let _ = replay.range(0, 2);
+            }
+            assert_eq!(rng.0, replay.0, "230 roll + sweep 2 (seed {seed})");
+            if t.liquid == 128 {
+                assert_eq!(t.liquid_kind(), LiquidKind::Lava, "lava(true) + liquid 128");
+                honey_hit = true;
+                break;
+            }
+            assert_eq!(t.liquid, 0, "a missed 230 roll leaves no liquid");
+        }
+        assert!(honey_hit, "a seed rolls the goodWorld 230 Next(2) hit");
+
+        // Good-world remix ice (161 is in TileID.Sets.Ices): Next(2) at 1/2
+        // leaves a half-water cell.
+        let mut ice_hit = false;
+        for seed in 1u64..=64 {
+            let mut w = World::new("sm".into(), 60, 60);
+            w.seeds = SeedFlags::from(SeedFlags::FOR_THE_WORTHY | SeedFlags::REMIX);
+            let i = w.index(30, 30);
+            w.tiles[i] = Tile {
+                kind: 161,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+            let mut rng = Rng::from_seed(seed);
+            pass_smooth_world(&mut w, &mut rng);
+            let t = *w.tile(30, 30).unwrap();
+            assert_eq!(t.kind, 0, "161 is killed");
+            let mut replay = Rng::from_seed(seed);
+            for _ in 0..401 {
+                let _ = replay.range(0, 2);
+            }
+            assert_eq!(rng.0, replay.0, "ice roll + sweep 2 (seed {seed})");
+            if t.liquid == 64 {
+                assert_eq!(t.liquid_kind(), LiquidKind::Water, "liquidType(0) + liquid 64");
+                ice_hit = true;
+                break;
+            }
+            assert_eq!(t.liquid, 0, "a missed ice roll leaves no liquid");
+        }
+        assert!(ice_hit, "a seed rolls the goodWorld remix ice Next(2) hit");
+
+        // Drunk blocks the ice arm before the Next(2): 400 rolls only.
+        let mut w = World::new("sm".into(), 60, 60);
+        w.seeds =
+            SeedFlags::from(SeedFlags::FOR_THE_WORTHY | SeedFlags::REMIX | SeedFlags::DRUNK);
+        let i = w.index(30, 30);
+        w.tiles[i] = Tile {
+            kind: 161,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut rng = Rng::from_seed(7);
+        pass_smooth_world(&mut w, &mut rng);
+        let t = *w.tile(30, 30).unwrap();
+        assert_eq!(t.liquid, 0, "drunk remix never melts");
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..400 {
+            let _ = replay.range(0, 2);
+        }
+        assert_eq!(rng.0, replay.0, "the !drunk gate short-circuits before Next(2)");
+
+        // 230 outside the good world: no roll (400 sweeps only).
+        let mut w = World::new("sm".into(), 60, 60);
+        let i = w.index(30, 30);
+        w.tiles[i] = Tile {
+            kind: 230,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut rng = Rng::from_seed(7);
+        pass_smooth_world(&mut w, &mut rng);
+        let t = *w.tile(30, 30).unwrap();
+        assert_eq!(t.liquid, 0, "230 outside getGoodWorld leaves no lava");
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..400 {
+            let _ = replay.range(0, 2);
+        }
+        assert_eq!(rng.0, replay.0, "no good-world draw");
+    }
+
+    /// F240 c3405: `PlaceTile(27)` (`WorldGen.cs:60749-60751`) calls
+    /// `SquareTileFrame(i, j)` unconditionally after `PlaceSunflower`; a refused
+    /// placement (surface gate `:54178-54181`, clear box/floor `:54205-54208`)
+    /// therefore still runs the 3x3 `TileFrame` walk whose inactive-cell
+    /// cleanup (`:82847-82852`: halfBrick off, ClearBlockPaintAndCoating,
+    /// slope 0) wipes stale coating/paint/slope. Only the wrapper's liquid
+    /// gate (`:60065-60068`) returns before dispatch, so it stays
+    /// clear/reframe-free.
+    #[test]
+    fn c3405_place_sunflower_refusals_still_square_tile_frame() {
+        // Clear-box/floor refusal: stone under the left column (`:54200-54203`).
+        let mut w = flat_floor_world(100, 100, 50);
+        w.frame_important[27] = true;
+        w.tiles[w.index(40, 50)].kind = 1;
+        let n = w.index(41, 48);
+        w.tiles[n].set_slope(2);
+        w.tiles[n].set_paint(9);
+        w.tiles[n].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(41, 48, true);
+        let mut rng = Rng::from_seed(3);
+        let mut replay = Rng::from_seed(3);
+        place_sunflower(&mut w, 40, 49, 80.0, &mut rng);
+        assert!(
+            !w.tiles.iter().any(|t| t.active() && t.kind == 27),
+            "stone floor refuses"
+        );
+        let n = *w.tile(41, 48).unwrap();
+        assert_eq!(n.slope(), 0, "the refusal reframes: slope 0 (`:82849`)");
+        assert_eq!(n.paint(), 0, "the refusal reframes: paint cleared (`:82850`)");
+        assert!(!n.fullbright_block(), "the refusal reframes: Glow cleared");
+        assert!(!w.invisible_block(41, 48), "the refusal reframes: Echo cleared");
+        assert_eq!(rng.next_u32(), replay.next_u32(), "no style draw on refusal");
+
+        // Surface-gate refusal (`:54178-54181`): the wrapper Clear
+        // (`:60070-60073`) ran first, then the post-dispatch reframe.
+        let mut w = flat_floor_world(100, 100, 50);
+        w.frame_important[27] = true;
+        let a = w.index(40, 49);
+        w.tiles[a].frame_x = 44;
+        w.tiles[a].frame_y = 66;
+        w.tiles[a].set_paint(5);
+        w.tiles[a].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(40, 49, true);
+        let n = w.index(41, 48);
+        w.tiles[n].set_slope(2);
+        w.tiles[n].set_paint(9);
+        w.tiles[n].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(41, 48, true);
+        let mut rng = Rng::from_seed(3);
+        place_sunflower(&mut w, 40, 49, 40.0, &mut rng);
+        assert!(
+            !w.tiles.iter().any(|t| t.active() && t.kind == 27),
+            "below-surface refuses"
+        );
+        let a = *w.tile(40, 49).unwrap();
+        assert_eq!(a.kind, 0, "wrapper Clear ran before PlaceSunflower (`:60070-60073`)");
+        assert_eq!((a.frame_x, a.frame_y), (0, 0), "Clear resets the frames");
+        assert_eq!(a.paint(), 0, "Clear wipes the paint");
+        assert!(!a.fullbright_block(), "Clear wipes the Glow coating");
+        assert!(!w.invisible_block(40, 49), "Clear wipes the Echo coating");
+        let n = *w.tile(41, 48).unwrap();
+        assert_eq!(n.slope(), 0, "the surface-gate refusal still reframes");
+
+        // Liquid-gate refusal (`:60065-60068`): returns before the Clear and
+        // the switch, so the stale neighbour is NOT reframed.
+        let mut w = flat_floor_world(100, 100, 50);
+        w.frame_important[27] = true;
+        w.tiles[w.index(40, 49)].liquid = 255;
+        let n = w.index(41, 48);
+        w.tiles[n].set_slope(2);
+        w.tiles[n].set_paint(9);
+        w.tiles[n].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(41, 48, true);
+        place_sunflower(&mut w, 40, 49, 80.0, &mut Rng::from_seed(3));
+        let n = *w.tile(41, 48).unwrap();
+        assert_eq!(n.slope(), 2, "the liquid gate returns before dispatch");
+        assert_eq!(n.paint(), 9);
+        assert!(n.fullbright_block());
+        assert!(w.invisible_block(41, 48));
+    }
+
+    /// F240 c3406: `TryGrowingGlowTulip` (`WorldGen.cs:73950`) calls
+    /// `PlaceTile(num2, num3, 656)`; the wrapper tail (`:60852-60858`) runs
+    /// `SquareTileFrame(i, j)` on the active anchor (fresh 656 or an
+    /// already-active 656). `TileFrame`'s inactive cleanup (`:82847-82852`) on
+    /// the 3x3 ring is the observable tail.
+    #[test]
+    fn c3406_try_growing_glow_tulip_reframes_after_the_656_place() {
+        let build = || {
+            let mut w = World::new("gt".into(), 200, 200);
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            // Grass floor only at row 11, columns 10..21: the jitter range
+            // `Next(10, 22)` lands on row 10 with any drawn column.
+            for x in 10..22 {
+                let i = w.index(x, 11);
+                w.tiles[i] = Tile {
+                    kind: TILE_GRASS,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            // Stale inactive cells on the rows around the landing row.
+            for x in 8..24 {
+                for y in [9, 12] {
+                    let i = w.index(x, y);
+                    w.tiles[i].set_slope(2);
+                    w.tiles[i].set_paint(9);
+                    w.tiles[i].flags |= crate::tile::FLAG_FULLBRIGHT;
+                    w.set_invisible_block(x, y, true);
+                }
+            }
+            w
+        };
+        let mut placed = None;
+        for seed in 1u64..=200 {
+            let mut w = build();
+            let mut rng = Rng::from_seed(seed);
+            if try_growing_glow_tulip(&mut w, 12, 12, &mut rng) {
+                let pos = (10..22)
+                    .flat_map(|x| (9..11).map(move |y| (x, y)))
+                    .find(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 656))
+                    .expect("the placed 656");
+                assert_eq!(pos.1, 10, "floor row 11 seats the cell at row 10");
+                let ring = *w.tile(pos.0, 9).unwrap();
+                assert_eq!(ring.slope(), 0, "the 656 tail reframes the ring (slope 0)");
+                assert_eq!(ring.paint(), 0, "paint cleared (`:82850`)");
+                assert!(!ring.fullbright_block(), "Glow cleared");
+                assert!(!w.invisible_block(pos.0, 9), "Echo cleared");
+                // The 3x3 stops at row 11: row 12 keeps its stale decorations.
+                let outside = *w.tile(pos.0, 12).unwrap();
+                assert_eq!(outside.paint(), 9, "outside the 3x3 SquareTileFrame ring");
+                placed = Some(pos);
+                break;
+            }
+        }
+        assert!(placed.is_some(), "a seed lands the 656 in five attempts");
+    }
+
+    /// F240 c3407: `Place2x2` (`WorldGen.cs:51903`) passes the Tile to
+    /// `SolidTile2(Tile)` (`:70895-70912`): `active && tileSolid &&
+    /// slope() == 0 && !halfBrick && !inActive` — NO platform exemption (only
+    /// the `SolidTile2(int, int)` coordinate overload `:71261` accepts a
+    /// half-brick/top-sloped platform). A top-sloped platform floor (19, slope
+    /// 1) is refused; a flat one passes.
+    #[test]
+    fn c3407_place_2x2_floor_is_solid_tile2_tile_without_the_platform_clause() {
+        let platform_world = |slope: u8| {
+            let mut w = World::new("p22".into(), 200, 200);
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            for x in 99..=100 {
+                let i = w.index(x, 100);
+                w.tiles[i] = Tile {
+                    kind: 19,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+                w.tiles[i].set_slope(slope);
+            }
+            w
+        };
+        // Top-sloped platform (`Tile.topSlope`): SolidTile2(Tile) needs slope 0.
+        let mut sloped = platform_world(1);
+        place_2x2(&mut sloped, 100, 99, 752, 0);
+        assert!(
+            !sloped.tiles.iter().any(|t| t.active() && t.kind == 752),
+            "a top-sloped platform floor fails SolidTile2(Tile) (`:70903`)"
+        );
+        // Flat platform: slope() == 0 passes.
+        let mut flat = platform_world(0);
+        place_2x2(&mut flat, 100, 99, 752, 0);
+        assert!(flat.tile(100, 99).is_some_and(|t| t.active() && t.kind == 752));
+    }
+
+    /// F240 c3408: `PlaceTile(752)` (`WorldGen.cs:60793-60795`) dispatches
+    /// `Place2x2` and the wrapper tail (`:60852-60858`) runs
+    /// `SquareTileFrame(i, j)` on the active anchor `(x, y)`. The 3x3
+    /// `TileFrame` walk's inactive cleanup (`:82847-82852`) wipes stale
+    /// coating/paint/slope on the ring.
+    #[test]
+    fn c3408_place_2x2_runs_the_place_tile_tail_square_tile_frame() {
+        let mut w = World::new("p22f".into(), 200, 200);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        for x in 0..200 {
+            let i = w.index(x, 100);
+            w.tiles[i] = Tile {
+                kind: TILE_GRASS,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        let n = w.index(101, 98);
+        w.tiles[n].set_slope(2);
+        w.tiles[n].set_paint(9);
+        w.tiles[n].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(101, 98, true);
+        place_2x2(&mut w, 100, 99, 752, 0);
+        assert!(
+            w.tile(100, 99).is_some_and(|t| t.active() && t.kind == 752),
+            "writes landed"
+        );
+        let n = *w.tile(101, 98).unwrap();
+        assert_eq!(n.slope(), 0, "the 2x2 tail reframes the ring (slope 0, `:82849`)");
+        assert_eq!(n.paint(), 0, "paint cleared (`:82850`)");
+        assert!(!n.fullbright_block(), "Glow cleared");
+        assert!(!w.invisible_block(101, 98), "Echo cleared");
     }
 }
