@@ -618,13 +618,22 @@ fn cave_column(
     }
 }
 
-/// `WorldGen.oceanCave(i, j)` (`WorldGen.cs:76452-76713`): the ocean cave
+/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y, fluff)` (`DungeonUtils.cs:
+/// 2135-2154`, `inner: false`): true when any dual dungeon's outer potential
+/// bounds contains the cell (with the fluff inflation).
+fn in_any_potential_dungeon_bounds(gv: &GenVars, x: i32, y: i32, fluff: i32) -> bool {
+    gv.dual_dungeons.as_ref().is_some_and(|dual| {
+        dual.dungeons
+            .iter()
+            .any(|d| d.outer.contains_with_fluff(x, y, fluff))
+    })
+}
+
+/// `WorldGen.oceanCave(i, j)` (`WorldGen.cs:77456-77720`): the ocean cave
 /// walker — the direction/budget steer, the shrinking ellipse disc with the
-/// sand/hardened-sand ring on the outward half, the centre stalactite column,
-/// the water fill and the 5-wide water shaft, the treasure anchors.
-///
-/// The dungeon-bounds shrink arm (`:76532-76535`, `DualDungeons` only) is
-/// coded-but-inactive: the port has no dual-dungeon seed (recorded).
+/// sand/hardened-sand ring on the outward half, the dual-dungeon shrink arm
+/// (`:77577-77580`), the centre stalactite column, the water fill and the
+/// 5-wide water shaft, the treasure anchors.
 pub(crate) fn ocean_cave(
     world: &mut World,
     gv: &mut GenVars,
@@ -654,7 +663,7 @@ pub(crate) fn ocean_cave(
         let mut flag3 = true;
         let mut flag4 = true;
         let mut flag5 = true;
-        // The landmass-band shrink (`:76483-76488`).
+        // The landmass-band shrink (`:77529-77533`).
         if flag2 || (x > (BEACH_DISTANCE - 50) as f64 && x < (max_x - BEACH_DISTANCE + 50) as f64) {
             num4 *= 0.96;
             num5 *= 0.96;
@@ -681,8 +690,12 @@ pub(crate) fn ocean_cave(
         while k < num8 {
             let mut l = num9;
             while l < num10 {
-                // `DualDungeons` + `InAnyPotentialDungeonBounds` — inactive in
-                // the port (no dual-dungeon seed).
+                // `:77577-77580`: once the box touches any dual dungeon's
+                // outer potential bounds (fluff 5), the shrink arm stays on
+                // for the rest of the walk.
+                if !flag2 && in_any_potential_dungeon_bounds(gv, k, l, 5) {
+                    flag2 = true;
+                }
                 if bad_ocean_cave_tiles(world, k, l) {
                     l += 1;
                     continue;
@@ -1496,21 +1509,30 @@ pub(crate) fn shell_piles(world: &mut World, gv: &mut GenVars, world_surface: f6
     }
 }
 
-/// `Water Plants` / `LilypadsCattailsBambooAndSeaweed` (`WorldGen.cs:
-/// 21973-22036`): the lily/cattail/bamboo j-loop (`:21988-22017`, W4-c33)
-/// ahead of the seaweed walk — per column, the `Next(5)` + `liquid > 0`
-/// gate, the `Next(2)` lily-vs-cattail pick (the cattail's `Next(14)` ×
-/// `GrowCatTail` climb), then the bamboo arm (`PlaceBamboo` + the
-/// `Next(10, 20)` climb). The remix `num = maxTilesY - 200` arm stays with
-/// the seed lanes (d107). `Main.UnderworldLayer` is `maxTilesY - 200`
+/// `Water Plants` / `LilypadsCattailsBambooAndSeaweed`
+/// (`WorldGen.cs:22162-22226`): the lily/cattail/bamboo j-loop
+/// (`:22175-22207`, W4-c33) ahead of the seaweed walk — per column, the
+/// `Next(5)` + `liquid > 0` gate, the `Next(2)` lily-vs-cattail pick (the
+/// cattail's `Next(14)` × `GrowCatTail` climb), then the bamboo arm
+/// (`PlaceBamboo` + the `Next(10, 20)` climb). The j-loop bound is
+/// `maxTilesY - 200` on Remix and `(int)Main.worldSurface` otherwise
+/// (`:22167-22171`), while the seaweed walk keeps `Main.worldSurface`
+/// (`:22208-22209`); `Main.UnderworldLayer` is `maxTilesY - 200`
 /// (`Main.cs:2790`). The `SquareTileFrame` calls ride the port's framing
 /// convention (the later framing pass — the seaweed arm's precedent).
 pub(crate) fn water_plants(world: &mut World, layers: &Layers, rng: &mut Rng) {
     let (max_x, max_y) = (world.width, world.height);
     let surface = layers.world_surface as i32;
+    // `:22167-22171`: `int num = (int)Main.worldSurface; if (remixWorldGen)
+    // num = Main.maxTilesY - 200;` — the j-loop bound only.
+    let j_limit = if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+        max_y - 200
+    } else {
+        surface
+    };
     for i in 20..max_x - 20 {
-        // The j-loop (`:21986-22018`).
-        for j in 1..surface {
+        // The j-loop (`:22175-22207`).
+        for j in 1..j_limit {
             if rng.range(0, 5) != 0 || !world.tile(i, j).is_some_and(|t| t.liquid > 0) {
                 continue;
             }
@@ -1544,7 +1566,8 @@ pub(crate) fn water_plants(world: &mut World, layers: &Layers, rng: &mut Rng) {
                 }
             }
         }
-        // The seaweed walk (`:22019-22034`).
+        // The seaweed walk (`:22208-22223`): `while (num4 >
+        // Main.worldSurface)` — the worldSurface bound, not `j_limit`.
         let mut num4 = max_y - 200; // Main.UnderworldLayer
         while num4 > surface {
             let idx = world.index(i, num4);
@@ -2459,11 +2482,15 @@ fn palm_lean_step(num6: f64, rng: &mut Rng) -> bool {
 }
 
 
-/// `WorldGen.GrowPalmTree` (`WorldGen.cs:27116-27202`): the palm trunk on
+/// `WorldGen.GrowPalmTree` (`WorldGen.cs:27391-27481`): the palm trunk on
 /// tile 323 — the ground/slope/water/wall guards, the 2x1 ground clear box
 /// and the trunk clearance box (`EmptyTileCheck(…, 20)` — saplings allowed),
 /// then the frame table (base 66, trunk 22·Next(0,3), top 22·Next(4,7),
-/// frameY the lean walk). `RangeFrame`/`NetMessage` do not exist in the port.
+/// frameY the lean walk) and the ground's `BlockColorAndCoating` snapshot
+/// (`:27408`) applied via `UseBlockColors` to every trunk cell
+/// (`:27450`/`:27459`/`:27476`). `RangeFrame`/`NetMessage` do not exist in
+/// the port. The `tenthAnniversaryWorld && !isGeneratingOrLoadingWorld`
+/// colour override (`:27409-27412`) never runs during worldgen.
 pub(crate) fn grow_palm_tree(
     world: &mut World,
     i: i32,
@@ -2476,14 +2503,16 @@ pub(crate) fn grow_palm_tree(
         return false;
     }
     let mut num = y;
-    // The 20-walk (`:27124-27128`).
+    // The 20-walk (`:27398-27405`).
     while world.tile(i, num).is_some_and(|t| t.active() && t.kind == 20) {
         num += 1;
         if num >= world.height {
             return false;
         }
     }
-    // The guards (`:27139-27151`).
+    // `:27408`: `TileColorCache cache = Main.tile[i, num].BlockColorAndCoating();`.
+    let tile_coating = coating_at(world, i, num);
+    // The guards (`:27413-27427`).
     {
         let tile = &world.tiles[world.index(i, num)];
         let tile2 = &world.tiles[world.index(i, num - 1)];
@@ -2535,6 +2564,8 @@ pub(crate) fn grow_palm_tree(
             t.frame_x = (22 * rng.range(0, 3)) as i16;
             t.frame_y = num5;
         }
+        // `:27450`/`:27459`/`:27476`: `tile.UseBlockColors(cache)`.
+        apply_coating(world, i, num - 1 - j, tile_coating);
     }
     true
 }
@@ -3421,21 +3452,26 @@ mod tests {
     /// protected bad tiles (never carved, never deactivated), the full-depth
     /// water shaft below the floor, and the treasure anchors landing inside
     /// the world. The stalactite's `Next(3)` widening writes sand beside the
-    /// column WITHOUT the bad check (`WorldGen.cs:76623-76628`, verbatim) —
-    /// so the altar column keeps its ACTIVE state but may be retyped.
+    /// column WITHOUT the bad check (`WorldGen.cs:77663-77672`, verbatim) —
+    /// so a bad column inside the lower-half stalactite spans keeps its
+    /// ACTIVE state but may be retyped. The bad tile is therefore placed
+    /// inside the FIRST ellipse box and on its carve disc (anchor `(520,70)`,
+    /// `num4 >= 17` -> the disc reaches ~9 tiles around it) at rows 64..69,
+    /// above the start y, where the lower-half stalactite (`l >= val.Y`)
+    /// never reaches.
     #[test]
     fn ocean_cave_invariants() {
         let mut world = cave_world(600, 300, 60);
-        // A protected column: an altar (26) pillar at x=700 — outside the
-        // walker's reach (the box's right edge never passes x + 3*num4 ≈
-        // 595 for a right-side anchor). Columns ON the walker's centre are
-        // legitimately overwritten by the stalactite's unchecked writes
-        // (`WorldGen.cs:76623-76628`) — the box's bad check then sees the
-        // sand, not the altar; that is verbatim behaviour.
-        for y in 40..120 {
-            let i = world.index(700, y);
-            world.tiles[i].kind = 26;
-            world.tiles[i].flags |= FLAG_ACTIVE;
+        // A protected column (altar 26) at x = 520, rows 64..69 — in bounds
+        // (asserted through `world.tile`, no raw-index aliasing: the old
+        // `index(700, y)` wrapped into column 100, outside the walker's
+        // reach, so the guard was never exercised). Distance 1..6 from the
+        // anchor is inside the earliest carve disc for every `num4` in
+        // `Next(17, 25)`.
+        for y in 64..70 {
+            let t = world.tile_mut(520, y).expect("in-bounds altar cell");
+            t.kind = 26;
+            t.flags |= FLAG_ACTIVE;
         }
         let mut gv = GenVars::default();
         ocean_cave(
@@ -3447,11 +3483,21 @@ mod tests {
             &mut Rng(0x5EED),
         );
         // The altar column is never carved and never deactivated.
-        for y in 40..120 {
-            let t = &world.tiles[world.index(700, y)];
+        for y in 64..70 {
+            let t = world.tile(520, y).expect("in-bounds altar cell");
             assert!(t.active(), "the altar at {y} stays active");
             assert_eq!(t.kind, 26, "the altar at {y} keeps its kind");
             assert_ne!(t.kind, OCEAN_CAVE_CARVED, "the altar at {y} is protected");
+        }
+        // Non-vacuous guard: unprotected neighbours on the SAME carve disc
+        // were carved to the sentinel (inactive 264) on the first box scan,
+        // so the walker really did touch this cell block — without the
+        // `badOceanCaveTiles` continue (`WorldGen.cs:77581`) the altar cells
+        // would be carved too.
+        for &(x, y) in &[(519, 67), (521, 67), (520, 63)] {
+            let t = world.tile(x, y).expect("in-bounds neighbour");
+            assert_eq!(t.kind, OCEAN_CAVE_CARVED, "neighbour ({x},{y}) carved");
+            assert!(!t.active(), "the sentinel marks inactive tiles only");
         }
         // The carve marker exists and marks INACTIVE tiles only.
         let mut carved = 0;
@@ -3531,6 +3577,65 @@ mod tests {
         // A different seed carves a different world (the chain is live).
         let (kc, _) = run(0x5EED + 1);
         assert_ne!(ka, kc, "the chain consumes its stream");
+    }
+
+    /// c3323: `oceanCave`'s dual-dungeon shrink arm (`WorldGen.cs:77577-77580`)
+    /// — once a cell of the ellipse box lies in any potential dungeon's
+    /// outer bounds (fluff 5), `flag2` latches and every later iteration
+    /// shrinks `num4`/`num5` by 0.96 (`:77529-77533`). Bounds far from the
+    /// walker's box never latch it (byte-identical to the classic run).
+    #[test]
+    fn ocean_cave_dual_dungeons_shrink_arm_latches_in_outer_bounds() {
+        use super::super::dither_snake::DitherSnakeDungeon;
+        use super::super::dungeon_bounds::DungeonBounds;
+        use super::super::dungeon_genvars::DualDungeonSetup;
+
+        let dual_with_bounds = |min_x: i32, min_y: i32, max_x: i32, max_y: i32| {
+            let mut outer = DungeonBounds::new(600, 300);
+            outer.set_bounds(min_x, min_y, max_x, max_y);
+            DualDungeonSetup {
+                dungeons: vec![DitherSnakeDungeon {
+                    outer,
+                    dungeon_side: -1,
+                    dungeon_location: 520,
+                    style_count: 4,
+                }],
+                styles: Vec::new(),
+                setups: Vec::new(),
+            }
+        };
+        let run = |dual: Option<DualDungeonSetup>| {
+            let mut world = cave_world(600, 300, 60);
+            let mut gv = GenVars::default();
+            gv.dual_dungeons = dual;
+            ocean_cave(&mut world, &mut gv, &cave_layers(), 520, 70, &mut Rng(0x5EED));
+            world
+        };
+        let classic = run(None);
+        // Bounds covering the walker's first ellipse box (anchor (520,70),
+        // num4 >= 17 -> the box reaches x ~445..595) latch `flag2` on the
+        // first cell scan.
+        let latched = run(Some(dual_with_bounds(10, 10, 590, 290)));
+        let differs = classic
+            .tiles
+            .iter()
+            .zip(latched.tiles.iter())
+            .filter(|(a, b)| {
+                (a.kind, a.flags, a.wall, a.liquid) != (b.kind, b.flags, b.wall, b.liquid)
+            })
+            .count();
+        assert!(differs > 0, "the latched shrink arm changes the walk ({differs})");
+        // Outer bounds off the walker's path (x <= 60; the walker hovers
+        // around maxTilesX/2 = 300 with a <= ~72-tile box radius) never
+        // latch: identical to the classic run.
+        let missed = run(Some(dual_with_bounds(10, 10, 60, 290)));
+        for (n, (a, b)) in classic.tiles.iter().zip(missed.tiles.iter()).enumerate() {
+            assert_eq!(
+                (a.kind, a.flags, a.wall, a.liquid),
+                (b.kind, b.flags, b.wall, b.liquid),
+                "tile {n} diverges without a dual-dungeon hit"
+            );
+        }
     }
 
     /// DW-4.1: `RemoveSurfaceWaterAboveSand` clears the water above inland
@@ -3760,6 +3865,77 @@ mod tests {
         assert!(bamboo > 0, "the jungle shore grows bamboo ({bamboo})");
     }
 
+    /// c3351 (F032 follow-up): `LilypadsCattailsBambooAndSeaweed`'s j-loop
+    /// bound is `maxTilesY - 200` on Remix (`WorldGen.cs:22167-22171`) while
+    /// the seaweed walk keeps `Main.worldSurface` (`:22208-22209`). The
+    /// separate `j_limit` lets a Remix pond below `worldSurface` grow
+    /// lilies/cattails, and the seaweed walk still reaches a sand floor
+    /// between `worldSurface` and `maxTilesY - 200` on Remix.
+    #[test]
+    fn water_plants_remix_splits_j_loop_limit_from_seaweed_surface() {
+        let layers = Layers {
+            world_surface: 50.0,
+            ..cave_layers()
+        };
+        let pond = |remix: bool| {
+            let mut world = World::new("wp4".into(), 400, 300);
+            for x in 0..400 {
+                for y in 65..300 {
+                    let i = world.index(x, y);
+                    world.tiles[i].kind = 2;
+                    world.tiles[i].flags |= FLAG_ACTIVE;
+                }
+                for y in 60..65 {
+                    let i = world.index(x, y);
+                    world.tiles[i].liquid = 255;
+                }
+            }
+            if remix {
+                world.seeds |= crate::seeds::SeedFlags::REMIX;
+            }
+            world
+        };
+        let count = |w: &World, kind: u16| {
+            w.tiles.iter().filter(|t| t.active() && t.kind == kind).count()
+        };
+        // Remix: j-loop runs 1..100, reaching the pond at rows 60..64.
+        let mut remix = pond(true);
+        water_plants(&mut remix, &layers, &mut Rng(0xC3351));
+        let remix_plants = count(&remix, 518) + count(&remix, 519);
+        assert!(
+            remix_plants > 0,
+            "remix j-loop reaches below worldSurface ({remix_plants})"
+        );
+        // Classic: j-loop stops at worldSurface 50; the pond is unreached.
+        let mut classic = pond(false);
+        water_plants(&mut classic, &layers, &mut Rng(0xC3351));
+        let classic_plants = count(&classic, 518) + count(&classic, 519);
+        assert_eq!(
+            classic_plants, 0,
+            "classic j-loop stops at worldSurface ({classic_plants})"
+        );
+        // Remix seaweed: the sand floor at row 80 sits between worldSurface
+        // (50) and maxTilesY - 200 (100), so the seaweed walk must keep the
+        // worldSurface stop — a single shared limit of 100 would scan zero
+        // rows and grow nothing.
+        let mut sea = World::new("wp5".into(), 400, 300);
+        for x in 0..400 {
+            for y in 80..300 {
+                let i = world.index(x, y);
+                sea.tiles[i].kind = TILE_SAND;
+                sea.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            for y in 50..80 {
+                let i = world.index(x, y);
+                sea.tiles[i].liquid = 255;
+            }
+        }
+        sea.seeds |= crate::seeds::SeedFlags::REMIX;
+        water_plants(&mut sea, &layers, &mut Rng(0xC3351));
+        let seaweed = count(&sea, 549);
+        assert!(seaweed > 0, "remix seaweed walk still stops at worldSurface ({seaweed})");
+    }
+
     /// The beach test world: a sand shore with water above the ground rows.
     fn beach_world(w: i32, h: i32) -> World {
         let mut world = World::new("bw".into(), w, h);
@@ -3779,11 +3955,13 @@ mod tests {
 
     /// DW-5.1: the palm arm of the pass — `GrowPalmTree` grows tile 323 with
     /// the vanilla frames (base 66, trunk 22·0-2, top 22·4-6) and the lean
-    /// frameY, and the guards reject a non-sand ground.
+    /// frameY, copies the ground's `BlockColorAndCoating` (paint + glow/echo
+    /// coating) onto every trunk cell (`WorldGen.cs:27408`,
+    /// `:27450`/`:27459`/`:27476`), and the guards reject a non-sand ground.
     #[test]
     fn grow_palm_tree_plants_the_trunk() {
         // Air above the ground — the `tile2.liquid != 0` guard rejects a
-        // wet base (`WorldGen.cs:27141-27143`), so the shore world's water
+        // wet base (`WorldGen.cs:27420-27423`), so the shore world's water
         // is not what a palm base sits on.
         let mut world = World::new("pt".into(), 200, 300);
         for y in 60..300 {
@@ -3791,10 +3969,27 @@ mod tests {
             world.tiles[i].kind = TILE_SAND;
             world.tiles[i].flags |= FLAG_ACTIVE;
         }
+        // The ground cell's paint + fullbright + echo coating snapshot
+        // (`Tile.BlockColorAndCoating`, `Tile.cs:874-882`).
+        let ground = world.index(100, 60);
+        world.tiles[ground].set_paint(7);
+        world.tiles[ground].flags |= FLAG_FULLBRIGHT;
+        world.set_invisible_block(100, 60, true);
         let ok = grow_palm_tree(&mut world, 100, 60, 0, false, &mut Rng(0x5EED));
         assert!(ok, "the palm grows on flat beach sand");
         let palms = world.tiles.iter().filter(|t| t.kind == TILE_PALM).count();
         assert!(palms >= 8, "the trunk column is 323 ({palms})");
+        // `tile.UseBlockColors(cache)` copies the ground's colour/coating
+        // onto the base, top and every middle trunk cell.
+        for (idx, t) in world.tiles.iter().enumerate() {
+            if t.active() && t.kind == TILE_PALM {
+                assert_eq!(t.paint(), 7, "the trunk inherits the ground's paint");
+                assert!(t.fullbright_block(), "the trunk inherits the glow coating");
+                let x = (idx as i32) % world.width;
+                let y = (idx as i32) / world.width;
+                assert!(world.invisible_block(x, y), "the trunk inherits echo");
+            }
+        }
         let base = world.tile(100, 59).unwrap();
         assert!(base.active() && base.kind == TILE_PALM, "the base tile");
         assert_eq!(base.frame_x, 66, "the base frame");
