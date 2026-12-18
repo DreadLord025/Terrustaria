@@ -188,7 +188,12 @@ impl App {
         }
         self.light_mode = new_mode;
         if !self.zoom_pinned {
-            self.zoom = self.settings.zoom;
+            // `Main.GameViewMatrix.Zoom = new Vector2(ForcedMinimumZoom *
+            // MathHelper.Clamp(GameZoomTarget, 1f, 2f))` (`Main.cs:63704`):
+            // the applied zoom clamps to the 1..2 in-game range while
+            // `settings.zoom` stays raw for the config write and UI label
+            // (c0427 / a04-004).
+            self.zoom = self.settings.zoom.clamp(1.0, 2.0);
         }
         // The light cache and the world range depend on the mode.
         self.world_key = None;
@@ -227,5 +232,20 @@ mod tests {
         app.settings.light_mode = 0;
         app.apply_settings();
         assert_eq!(app.light_mode, LightMode::Color, "config Color restores");
+    }
+
+    /// c0427 (a04-004) — `apply_settings` clamps the applied zoom to the C#
+    /// `MathHelper.Clamp(GameZoomTarget, 1f, 2f)` (`Main.cs:63704`) while
+    /// `settings.zoom` stays raw for the config write and the UI label.
+    #[test]
+    fn c0427_apply_settings_clamps_zoom_to_the_csharp_range() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.zoom_pinned = false;
+        for (raw, applied) in [(0.5f32, 1.0f32), (1.0, 1.0), (1.5, 1.5), (2.0, 2.0), (3.0, 2.0)] {
+            app.settings.zoom = raw;
+            app.apply_settings();
+            assert_eq!(app.zoom, applied, "clamped applied zoom for {raw}");
+            assert_eq!(app.settings.zoom, raw, "settings.zoom stays raw");
+        }
     }
 }
