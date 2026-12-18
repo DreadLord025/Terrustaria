@@ -95,18 +95,21 @@
 //!    writes it and the draws happen regardless).
 //!
 //! The arm's `SoundEngine.PlaySound(Item12/Item39)` cues ride
-//! [`Style75Out::sounds`] — the audio seam resolves each audible play's
-//! ONE `Next(-6,7)` pitch draw through `sound::item_use_case2`
-//! (`LegacySoundPlayer.cs:632`, the style10 `play_item8_sound`
-//! precedent). RECORDED DEVIATION: the pooled caller drains the cues on
-//! the `UpdateNPCs` stream as soon as `style75_step` returns
-//! (`world_sim/npcs.rs`'s aiStyle-75 arm), so the pitch draw lands after
-//! this arm's own dust draws instead of between the C# emitter and dust
-//! blocks (`NPC.cs:35987/35998/36013/36024` precede `:36027-36054`); the
-//! solo `update_rng` path queues them on `wants_item_sounds` and defers
-//! them further, to the sim's post-tick drain. The draw COUNT is exact
-//! (one per audible play, `Item12`'s pitch variance is 0) — only the
-//! order moves. `TargetClosest` is the deterministic Manhattan scan
+//! [`Style75Out::sounds`]. Every Item39 play — the 448 cannon
+//! (`NPC.cs:36227`) and the battery's four (`NPC.cs:36370/36382/36398/
+//! 36410`) — consumes its case-2 pitch draw (`Main.rand.Next(-6, 7)`,
+//! `LegacySoundPlayer.cs:632` via `sound::item_use_case2`) IN-STEP at
+//! the C# position: inside the fired arm, after the hit's draws, before
+//! the next gate and before the dust block (`NPC.cs:36413-36444`); only
+//! the stateful playback stays deferred on the cue drain
+//! (`world_sim/npcs.rs`'s aiStyle-75 arm / the solo `wants_item_sounds`
+//! drain). RECORDED DEVIATION: the Item12 cues (`NPC.cs:36273`/`:36301`)
+//! still defer their pitch draw to the caller's cue drain, where it
+//! lands after this arm's own dust draws instead of at the C# play
+//! site; the solo `update_rng` path defers it further, to the sim's
+//! post-tick drain. The drain's replay of the Item39 cues must not
+//! re-draw the pitch (cross-file follow-up noted in the F112 report).
+//! `TargetClosest` is the deterministic Manhattan scan
 //! (`npc_target::target_closest`, S1-D-3p) — no draws.
 //! `NewNPC`/`Transform`/`DiscourageDespawn` draw nothing.
 //!
@@ -303,6 +306,17 @@ fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) -> i
         (difficulty - 1.0) / (2.0 - 1.0)
     };
     (normal + (expert - normal) * t) as i32
+}
+
+/// One `LegacySoundPlayer.PlaySound` case-2 pitch draw for an Item39
+/// play (`SoundID.Item39 = (2, 39)`, `ID/SoundID.cs:1422`): style 39
+/// takes the default arm of the pitch switch (`LegacySoundPlayer.cs:
+/// 610-634`, `:631-633`), consuming ONE `Main.rand.Next(-6, 7)` on the
+/// caller's `UpdateNPCs` stream. The stateful playback stays deferred on
+/// [`Style75Out::sounds`]; only the RNG draw is consumed here.
+fn item39_pitch_draw(rng: &mut UnifiedRandom) {
+    let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
+    let _ = crate::sound::item_use_case2(39, 0.0, &mut roll);
 }
 
 /// `NPC.DiscourageDespawn(60)` (`NPC.cs:7258-7265`): raise `timeLeft`
@@ -713,6 +727,9 @@ pub fn style75_step(
                 });
                 let c = center(&npcs[me]);
                 out.sounds.push((39, c.x, c.y)); // Item39 (:35847)
+                // `NPC.cs:36227` — the play's case-2 pitch draw fires in
+                // the same arm, after the one NextDouble jitter.
+                item39_pitch_draw(rng);
             }
         }
     }
@@ -855,6 +872,9 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:35987)
+            // `NPC.cs:36370` — the case-2 pitch draw (`:632`) runs inside
+            // the same arm, before the next gate and the dust block.
+            item39_pitch_draw(rng);
         }
         if flag87 && rng.next_max(max_value4) == 0 {
             // `:35993-35995` — the right-side mirror (+X).
@@ -877,6 +897,8 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:35998)
+            // `NPC.cs:36382` — the case-2 pitch draw (`:632`).
+            item39_pitch_draw(rng);
         }
     }
     // `:36001-36026` — the cannon-side (upward) emitters.
@@ -902,6 +924,8 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36013)
+            // `NPC.cs:36398` — the case-2 pitch draw (`:632`).
+            item39_pitch_draw(rng);
         }
         if flag89 && rng.next_max(max_value5) == 0 {
             // `:36019-36021` — the right-side mirror.
@@ -924,6 +948,8 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36024)
+            // `NPC.cs:36410` — the case-2 pitch draw (`:632`).
+            item39_pitch_draw(rng);
         }
     }
     // `:36027-36054` — the four dead-crew dust emitters. Each gate is
@@ -1428,9 +1454,10 @@ mod tests {
         // 1532); the muzzle +36X +8Y.
         assert_eq!((s.x, s.y), (2109.0 + 36.0, 1532.0 + 8.0));
         let jitter = (oracle.next_double() - 0.5) * 0.7853981852531433;
+        let _ = oracle.next_range(-6, 7); // the Item39 case-2 pitch draw (:36227)
         assert!((s.vx - (jitter.cos() as f32) * 8.0).abs() < 1e-3);
         assert!((s.vy - (jitter.sin() as f32) * 8.0).abs() < 1e-3);
-        assert_eq!(rng, oracle);
+        assert_eq!(rng, oracle, "the shot + the Item39 pitch draw");
         // `:36227` — ONE Item39 cue at the cannon centre per fired missile.
         assert_eq!(out.sounds, vec![(39, 2109.0, 1532.0)]);
         // The vulnerable core (ai[0] == 1) silences the battery.
@@ -1572,7 +1599,9 @@ mod tests {
 
     /// Replay ONE battery-emitter hit's draws (`NPC.cs:35982-35984` /
     /// `:35993-35995` / `:36008-36010` / `:36019-36021`): the velocity
-    /// NextDouble, the rotation NextDouble, then the muzzle pair.
+    /// NextDouble, the rotation NextDouble, then the muzzle pair, then
+    /// the Item39 play's case-2 pitch draw (`LegacySoundPlayer.cs:632`,
+    /// `NPC.cs:36370/36382/36398/36410`).
     fn replay_battery_hit(oracle: &mut UnifiedRandom, cannon_side: bool) {
         let _ = oracle.next_double();
         let _ = oracle.next_double();
@@ -1583,6 +1612,7 @@ mod tests {
             let _ = oracle.next_range(50, 70);
             let _ = oracle.next_range(30, 45);
         }
+        let _ = oracle.next_range(-6, 7); // LegacySoundPlayer.cs:632
     }
 
     /// Replay ONE dust-emitter hit's draws (`NPC.cs:36029-36032` etc):
@@ -1651,14 +1681,12 @@ mod tests {
         assert!(out.shots.iter().all(|s| (s.kind, s.damage) == (450, 30)));
         assert_eq!(out.sounds.len(), want_shots, "one Item39 cue per hit");
         assert!(out.sounds.iter().all(|s| s.0 == 39));
-        // The draws replayed here are the battery gates/hits and the dust
-        // chain, in C# order. The C# ALSO burns one `Main.rand.Next(-6, 7)`
-        // per Item39 cue (`LegacySoundPlayer.cs:632`) INSIDE the same arm
-        // (`NPC.cs:36370/36382/36398/36410`, before the dust block); this
-        // port defers those pitch draws to the caller's cue drain (the
-        // module docs' recorded deviation), so this witness pins the draw
-        // COUNT and the order up to — not including — the pitch draws.
-        assert_eq!(rng, oracle, "the battery + dust draws, in C# order (pitch draws deferred)");
+        // The C# burns one `Main.rand.Next(-6, 7)` pitch draw per Item39
+        // play (`LegacySoundPlayer.cs:632`) INSIDE the same arm
+        // (`NPC.cs:36370/36382/36398/36410`), after the hit's four draws
+        // and before the next gate and the dust block; the arm consumes
+        // them in-step and the oracle replays them at the same positions.
+        assert_eq!(rng, oracle, "the battery + dust draws, in C# order");
         // Outside every window with the core in the death phase (3 —
         // no bridge, no phase-2 opening): zero battery rolls; only the
         // dust gates draw.
@@ -1749,6 +1777,7 @@ mod tests {
         let jitter = (oracle5.next_double() - 0.5) * 0.7853981852531433;
         let mx = oracle5.next_range(50, 70) as f32;
         let my = oracle5.next_range(30, 45) as f32;
+        let _ = oracle5.next_range(-6, 7); // the Item39 case-2 pitch draw
         let s = out.shots[0];
         assert_eq!((s.kind, s.damage), (450, 30), ":36308 classic");
         let c = Vec2::new(2060.0, 1547.0);
