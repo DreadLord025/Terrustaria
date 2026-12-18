@@ -87,6 +87,24 @@ fn clamp_tile(v: i32, max_tiles: i32) -> i32 {
     }
 }
 
+/// `TileReachCheckSettings.Simple.GetTileRegion` (`TileReachCheckSettings.cs:
+/// 53-62`, over `GetRanges` `:28-51`): the reach rect around the player uses
+/// the player's LIVE `tileRangeX/Y` (the journey/accessory/Toolbox grants in
+/// `Player::tile_range_x/y`), times the Simple multiplier 1, capped at the
+/// 20-tile `TileReachLimit`, plus the tool `tile_boost` (the C# `TB`). The
+/// C# call site then clamps all four edges (`SmartCursorHelper.cs:100-103`).
+fn reachable_rect(player: &crate::player::Player, tile_boost: i32) -> (i32, i32, i32, i32) {
+    let x =
+        (player.tile_range_x() as i32).min(smart_cursor::SIMPLE_TILE_REACH_LIMIT) + tile_boost;
+    let y =
+        (player.tile_range_y() as i32).min(smart_cursor::SIMPLE_TILE_REACH_LIMIT) + tile_boost;
+    let lx = (player.x / 16.0) as i32 - x;
+    let hx = ((player.x + crate::player::WIDTH) / 16.0).ceil() as i32 - 1 + x;
+    let ly = (player.y / 16.0) as i32 - y;
+    let hy = ((player.y + player.height) / 16.0).ceil() as i32 - 1 + y;
+    (lx, ly, hx, hy)
+}
+
 /// `Player.cs:25446` — the lookup re-points the tile target; returns the
 /// re-pointed `(x, y)` or `None` (nothing better was found). The
 /// `screen_target` is the un-re-pointed cursor tile and `mouse` the mouse
@@ -104,6 +122,12 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     // the head of every `SmartCursorLookup`, before the early returns.
     app.smart_interact.smart_cursor_showing = false;
     if !enabled(app) {
+        // `SmartCursorHelper.cs:64-72` — the reset arm runs BEFORE the
+        // `!Main.SmartCursorIsUsed` return: with the smart cursor off both
+        // continuity locks clear. The core lookup never runs on this path
+        // (`!enabled`), so its reset arm is unreachable here.
+        app.smart_cursor.locked_desired_direction = None;
+        app.smart_cursor.locked_continuity_coords = None;
         return None;
     }
     // `SmartCursorHelper.cs:86-87` — the screen target is `Utils.Clamp`ed to
@@ -115,12 +139,7 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     let Some(player) = app.player.as_ref() else {
         return None;
     };
-    let (start_x, start_y, end_x, end_y) = smart_cursor::reachable_rect(
-        (player.x, player.y),
-        crate::player::WIDTH as i32,
-        player.height as i32,
-        tile_boost(app),
-    );
+    let (start_x, start_y, end_x, end_y) = reachable_rect(player, tile_boost(app));
     // `:100-103` — the four reachable-rect edges get the same clamp.
     let (start_x, start_y, end_x, end_y) = (
         clamp_tile(start_x, app.world.width),
@@ -200,8 +219,12 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         // wrench's channel bitfield, owned by the App since S1-W4-g81
         // (the radial's petal clicks XOR it, `ui/wires_ui.rs`).
         tool_mode: app.wire_tool_mode,
-        actuation_rod_lock: false,
-        actuation_rod_lock_setting: false,
+        // `SmartCursorHelper.cs:1506-1507` / `:1518` — `Step_ActuationRod`
+        // reads `providedInfo.player.ActuationRodLock` / `…LockSetting`
+        // (the port's live Player fields, written by the rod arm
+        // `editing/wiring.rs:200-203` and cleared on release).
+        actuation_rod_lock: player.actuation_rod_lock,
+        actuation_rod_lock_setting: player.actuation_rod_lock_setting,
         using_gamepad: false,
         gamepad_idle: false,
         // `Player.gravDir` — the port has no gravity flip (1.0).
@@ -536,5 +559,98 @@ mod tests {
             prefix: 0,
         };
         assert_eq!(tile_boost(&app), 0, "pickaxe: no boost");
+    }
+
+    /// F303 c2905 — `TileReachCheckSettings.cs:28-31`/`:53-62` +
+    /// `SmartCursorHelper.cs:99-103`: the Simple reach rect uses the
+    /// player's live `tileRangeX/Y` (journey `far_placement_range` or the
+    /// accessory/Toolbox grants), not the hardcoded 5/3 default. The
+    /// default 5-tile X reach stops the torch scan at column 41; with
+    /// `far_placement_range` (18/14) the floor cell 15 columns right is in
+    /// reach.
+    #[test]
+    fn f303_c2905_the_reach_rect_uses_the_player_tile_range() {
+        let mut app = wiring_app();
+        let mouse = (50.0 * 16.0 + 8.0, 39.0 * 16.0 + 8.0);
+        assert_eq!(
+            repoint(&mut app, 50, 39, mouse),
+            Some((41, 39)),
+            "default tileRangeX 5 stops the torch scan at column 41"
+        );
+        app.player.as_mut().unwrap().far_placement_range = true;
+        assert_eq!(
+            repoint(&mut app, 50, 39, mouse),
+            Some((50, 39)),
+            "farPlacementRange tileRangeX 18 reaches the floor cell at 50"
+        );
+    }
+
+    /// F303 c2905 — `SmartCursorHelper.cs:64-72`: the continuity-lock
+    /// reset runs at the head of every `SmartCursorLookup` BEFORE the
+    /// `!Main.SmartCursorIsUsed` return, so the smart cursor being off
+    /// clears both static locks (`_lockedDesiredDirection`/
+    /// `_lockedContinuityCoords`) even though the lookup then stands down.
+    #[test]
+    fn f303_c2905_the_disabled_lookup_resets_the_continuity_locks() {
+        let mut app = wiring_app();
+        app.smart_cursor.locked_desired_direction = Some((1, 0));
+        app.smart_cursor.locked_continuity_coords = Some((35, 39));
+        app.smart_cursor_used = false;
+        assert_eq!(
+            repoint(&mut app, 35, 41, (35.0 * 16.0 + 8.0, 41.0 * 16.0 + 8.0)),
+            None,
+            "the runtime state off: no re-point"
+        );
+        assert_eq!(
+            app.smart_cursor.locked_desired_direction, None,
+            "the lock reset (:66)"
+        );
+        assert_eq!(
+            app.smart_cursor.locked_continuity_coords, None,
+            "the coords reset (:67)"
+        );
+    }
+
+    /// F303 c2906 — `SmartCursorHelper.cs:1506-1507`/`:1518`: the actuation
+    /// rod's smart-cursor filter reads `player.ActuationRodLock` /
+    /// `ActuationRodLockSetting`; the app passes the live Player fields into
+    /// the core lookup (`Step_ActuationRod` accepts only a cell whose
+    /// `inActive()` matches the setting while locked).
+    #[test]
+    fn f303_c2906_the_actuation_rod_lock_comes_from_the_player() {
+        let mut app = wiring_app();
+        app.inventory[app.selected] = ItemSlot {
+            kind: 3620,
+            name: "Actuation Rod",
+            count: 1,
+            prefix: 0,
+        };
+        // An active actuated cell (inActive() == false) in the empty cell
+        // above the floor: the rod's only target in reach.
+        let i = app.world.index(35, 39);
+        app.world.tiles[i] = Tile { kind: 1, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE | tr_core::tile::FLAG_ACTUATOR;
+        let mouse = (35.0 * 16.0 + 8.0, 39.0 * 16.0 + 8.0);
+        assert_eq!(
+            repoint(&mut app, 35, 39, mouse),
+            Some((35, 39)),
+            "the unlocked rod claims the actuated cell"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.actuation_rod_lock = true;
+            p.actuation_rod_lock_setting = false; // matches inActive() == false
+        }
+        assert_eq!(
+            repoint(&mut app, 35, 39, mouse),
+            Some((35, 39)),
+            "the matching lock setting still claims the cell"
+        );
+        app.player.as_mut().unwrap().actuation_rod_lock_setting = true; // mismatch
+        assert_eq!(
+            repoint(&mut app, 35, 39, mouse),
+            None,
+            "the mismatched lock setting refuses the cell (:1518)"
+        );
     }
 }
