@@ -26218,11 +26218,11 @@ impl Player {
         self.buffs.purge_immune_buffs();
     }
 
-    /// `Player.BordersMovement` (`Player.cs:24045-24127`): the player is held
+    /// `Player.BordersMovement` (`Player.cs:24221-24303`): the player is held
     /// 640 px inside the world on all four sides — `leftWorld+640` /
     /// `rightWorld-640-width`, `velocity.Y = 0.11` at the top border and
     /// `bottomWorld-640(-height)` at the bottom. The remix/`forcedGravity` kill
-    /// arms (`:24069-24088`) and the skyblock kill arm (`:24104-24107`) are not
+    /// arms (`:24245-24265`) and the skyblock kill arm (`:24280-24283`) are not
     /// modelled (no remix/forcedGravity field); the skyblock *clamp* still is.
     fn borders_movement(&mut self, world: &World) {
         let left_world = 0.0f32;
@@ -26244,31 +26244,31 @@ impl Player {
         {
             return;
         }
-        let num2 = left_world + num; // `:24051-24052`
+        let num2 = left_world + num; // `:24227-24228`
         if self.x < num2 {
-            self.x = num2; // `:24053-24057` (`Main.cameraX = 0` is the camera unit)
+            self.x = num2; // `:24229-24234` (`Main.cameraX = 0` is the camera unit)
             self.vx = 0.0;
         }
-        let num3 = right_world - num - self.width; // `:24059`
+        let num3 = right_world - num - self.width; // `:24235`
         if self.x > num3 {
-            self.x = num3; // `:24060-24064`
+            self.x = num3; // `:24236-24241`
             self.vx = 0.0;
         }
         if self.y < top_world + num {
             let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
             if remix {
-                // `:24069-24088` — the remix/forcedGravity arm. The KillMe
-                // below `topWorld+num-height` (`:24071-24078`) is out of scope
+                // `:24245-24265` — the remix/forcedGravity arm. The KillMe
+                // below `topWorld+num-height` (`:24247-24254`) is out of scope
                 // (death-reason wiring); the half-margin clamp stands.
                 let num4 = num / 2.0;
                 if self.y < top_world + num4 {
-                    self.y = top_world + num4; // `:24079-24088`
+                    self.y = top_world + num4; // `:24255-24264`
                     if self.vy < 0.0 {
                         self.vy = 0.0;
                     }
                 }
             } else {
-                // `:24090-24098` (the non-remix arm).
+                // `:24266-24274` (the non-remix arm).
                 self.y = top_world + num;
                 if self.vy < 0.11 {
                     self.vy = 0.11;
@@ -26277,18 +26277,18 @@ impl Player {
         }
         let skyblock = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
         if self.y > bottom_world - num {
-            // `:24102-24111` (the skyblock KillMe at `:24104-24107` is out).
+            // `:24278-24287` (the skyblock KillMe at `:24280-24283` is out).
             self.y = bottom_world - num;
             self.vy = 0.0;
         }
-        // `:24112-24122`: `flag = creativeGodMode || !skyblockWorld`.
+        // `:24288-24298`: `flag = creativeGodMode || !skyblockWorld`.
         if (self.creative_god_mode || !skyblock) && self.y > bottom_world - num - body_h {
             self.y = bottom_world - num - body_h;
             self.vy = 0.0;
         }
     }
 
-    /// `Player.cs:28184-28198` — the per-tick movement dispatch. `Some(fraction)`
+    /// `Player.cs:28394-28408` — the per-tick movement dispatch. `Some(fraction)`
     /// means the tick takes `WetCollision` and the position delta scales by the
     /// liquid fraction; `None` means `DryCollision` at full speed. The C#
     /// `base.wet` is set by `Collision.WetCollision`, which includes lava; the
@@ -26296,13 +26296,13 @@ impl Player {
     fn liquid_movement_dispatch(&self) -> Option<f32> {
         let wet = self.wet || self.lava_wet;
         if self.shimmer_wet {
-            Some(0.375) // `:28184-28186`
+            Some(0.375) // `:28394-28397`
         } else if self.honey_wet && !self.ignore_water {
-            Some(0.25) // `:28188-28190`
+            Some(0.25) // `:28398-28401`
         } else if wet && !self.merman && !self.ignore_water && !self.trident {
-            Some(0.5) // `:28192-28194` (num106/num107 are both 0.5)
+            Some(0.5) // `:28402-28405` (num106/num107 are both 0.5)
         } else {
-            None // `:28196-28198` DryCollision
+            None // `:28406-28408` DryCollision
         }
     }
 
@@ -26347,7 +26347,7 @@ impl Player {
         *vel = sc.vel;
     }
 
-    /// `Player.cs:28225-28232` — the belt pass after a `SlopingCollision`,
+    /// `Player.cs:28435-28442` — the belt pass after a `SlopingCollision`,
     /// skipped while shimmering/tongued (the port has no absorbed state, S1-E-16)
     /// and for the locked-tile state (no port field).
     fn conveyor_belt_step(&mut self, world: &World, pos: &mut [f32; 2], body_w: f32, body_h: f32) {
@@ -26366,7 +26366,7 @@ impl Player {
         }
     }
 
-    /// `Player.SlopeDownMovement` (`Player.cs:23418-23434`): the walk-down
+    /// `Player.SlopeDownMovement` (`Player.cs:23589-23605`): the walk-down
     /// ramp assist adds `|vx|` to the Y velocity when the feet follow a
     /// slope. Skipped for mount 48. `WalkDownSlope` leaves the position
     /// untouched; only the velocity pair moves (F1-2).
@@ -26405,9 +26405,9 @@ impl Player {
         }
         self.gfx_off_y = self.gfx_off_y.clamp(-32.0, 32.0);
 
-        // `Player.cs:28073-28081` — the pre-integration fall flag.
+        // `Player.cs:28267-28275` — the pre-integration fall flag.
         let falling = self.vy > gravity || self.vy < -gravity;
-        // `Player.cs:28030-28036` — the Lava Shark (mount 49) launch: leaving
+        // `Player.cs:28224-28230` — the Lava Shark (mount 49) launch: leaving
         // the liquid while jump is held and rising fast doubles the velocity,
         // clamped to ±16 (F1-21). `was_wet` is the previous tick's union.
         if !self.wet
@@ -26424,48 +26424,45 @@ impl Player {
         }
         let mut pos = [self.x, self.y];
         let mut vel = [self.vx, self.vy];
-        // The last `TileCollision`'s ceiling bit (`Collision.up`) — the outer
-        // head-bump arm reads it after both collision arms (F1-13).
-        let mut hit_up = false;
-        // `Player.cs:28084`: the `slideDir` reset — the post-SlopingCollision
+        // `Player.cs:28277-28278`: the `slideDir` reset — the post-SlopingCollision
         // compare (`:28452`) re-arms the Rat mount's wall-slide direction.
         // The velocity snapshot (`:28276`) is taken AFTER the slope/step
         // block, so it lives below that `if !shimmering` arm.
         let pre_slide_dir = self.slide_dir;
         self.slide_dir = 0;
         // The live hitbox width (`Player.width`): the transformation mounts
-        // shrink it (Rat 14, Pixie 8 — `Mount.cs:6244-6263`), so the collision
+        // shrink it (Rat 14, Pixie 8 — `Mount.cs:6317-6330`), so the collision
         // body reads it, not the 20 constant.
         let body_w = self.width;
         // `Player.cs` runs the step helpers on the pre-collision velocity (which
         // still carries this tick's gravity), then resolves the AABB. The
         // block is MoveVanilla's (`:28239-28264`), which precedes the wet/dry
         // dispatch, so the helpers run in EVERY arm — the old `dry &&` gate
-        // was wrong (the `DryCollision` copies at `:23529-23541` are separate
+        // was wrong (the `DryCollision` copies at `:23700-23714` are separate
         // and keep their own gates). Both helpers are skipped while riding
         // tracks (`IsRidingTracks`, `:28242-28262`).
         let body_h = self.body_height();
-        // `Player.cs:28184-28198` — the per-tick dispatch: shimmer 0.375 →
+        // `Player.cs:28394-28408` — the per-tick dispatch: shimmer 0.375 →
         // honey 0.25 (`!ignoreWater`) → water/lava 0.5 (`!merman`,
         // `!ignoreWater`, `!trident`) → else the DRY full-speed path.
         let liquid_speed = self.liquid_movement_dispatch();
         let dry = liquid_speed.is_none();
-        // `Player.cs:28045-28070`: the whole `SlopeDownMovement`/`StepDown`/
+        // `Player.cs:28239-28264`: the whole `SlopeDownMovement`/`StepDown`/
         // `StepUp` block is skipped while the absorbed `shimmering` state is
-        // set (the body moves freely in the `:28178` branch below).
+        // set (the body moves freely in the `:28383-28391` branch below).
         if !self.shimmering {
-            // `Player.cs:28045-28047` — the outer `SlopeDownMovement` runs before
+            // `Player.cs:28239-28241` — the outer `SlopeDownMovement` runs before
             // the step helpers for BOTH collision arms (F1-2). The local `vel`
             // picks up the assist (the C# mutates `base.velocity`).
             self.slope_down_movement(world, gravity);
             vel = [self.vx, self.vy];
-            // N2 — `:28055-28056`: the outer StepDown also skips the active mount
+            // N2 — `:28242-28248`: the outer StepDown also skips the active mount
             // rows 7/8/12/44/49 and 48, matching the sub-step gate.
             let mount_kind0 = self.mount.kind();
             let mount_active0 = self.mount.is_active();
             let mount_skip0 = mount_active0 && matches!(mount_kind0, 7 | 8 | 12 | 44 | 49 | 48);
-            // `:28048-28054` — `flag29` (7/8/12/44/49) gates the outer StepUp
-            // only; type 48 stays allowed to step up (`:28066`).
+            // `:28242-28248` — `flag29` (7/8/12/44/49) gates the outer StepUp
+            // only; type 48 stays allowed to step up (`:28260`).
             let mount_skip_up = mount_active0 && matches!(mount_kind0, 7 | 8 | 12 | 44 | 49);
             // `:28249-28251` — MoveVanilla's outer StepDown: NO wet term (the
             // step helpers run in every arm, wet included). This block is
@@ -26483,10 +26480,10 @@ impl Player {
                     self.water_walk || self.water_walk2,
                 );
             }
-            // W4-f3 — `Player.cs:28066`/`:23537`: the carpet glide (`carpetFrame
+            // W4-f3 — `Player.cs:28260`/`:23711`: the carpet glide (`carpetFrame
             // != -1`) steps up even while rising (the `|| vy >= gravity` arm) —
             // the Magic Carpet climbs ledges mid-flight.
-            // F1-14 — `Player.cs:28066`: the outer StepUp is also gated on
+            // F1-14 — `Player.cs:28260`: the outer StepUp is also gated on
             // `grappling[0] == -1` (a hook pull must not pop the body over a
             // ledge), on `!IsRidingTracks` (`!onTrack`: a non-cart rail grind)
             // and on `!flag29` (mount rows 7/8/12/44/49).
@@ -26514,16 +26511,16 @@ impl Player {
         // `Player.cs:28276` — `Vector2 vector4 = velocity;` AFTER the
         // slope/step block; the slideDir compare at `:28452` reads it.
         let pre_move_vx = self.vx;
-        // `Player.TileCollision` (`Player.cs:23596-23603`): the collision body
+        // `Player.TileCollision` (`Player.cs:23768-23777`): the collision body
         // rides `height − 10` while on tracks — the cart sprite owns the bottom
         // 10 px (pitfall §10.9).
         let col_h = if self.on_track { body_h - 10.0 } else { body_h };
-        // Player.cs:28085-28092: 
+        // Player.cs:28279-28286:
         // allThrough = controlDown, then
         // 
-        // lag31 |= gravDir == -1 | cart-mount | GoingDownWithGrapple | pulley
+        // flag31 |= gravDir == -1 | cart-mount | GoingDownWithGrapple | pulley
         // and that arm sets BOTH true. The cart always falls through platforms;
-        // a downward grapple pull (GoingDownWithGrapple, :22655-22658) and
+        // a downward grapple pull (GoingDownWithGrapple, :22824) and
         // the pulley do too. The port keeps gravDir = 1; the down key feeds
         // 
         // allThrough only (
@@ -26553,10 +26550,10 @@ impl Player {
                     mount_active_f && mount_kind_f == 55 && pre_slide_dir != 0,
                 )
             };
-        // `Player.cs:28173-28181` — the two collision-free integration states:
+        // `Player.cs:28383-28391` — the two collision-free integration states:
         // a WoF-tongued body moves by the raw velocity, the absorbed
         // `shimmering` body by `velocity * 0.375` (`num108`). Both skip every
-        // wet/dry collision arm (and the `:28045` slope/step block above).
+        // wet/dry collision arm (and the `:28239` slope/step block above).
         if self.tongued {
             pos[0] += vel[0];
             pos[1] += vel[1];
@@ -26566,7 +26563,7 @@ impl Player {
             pos[1] += vel[1] * 0.375;
             self.liquid_step = 0.375;
         } else if let Some(ms) = liquid_speed {
-            // `Player.WetCollision` (`Player.cs:23436-23451`): the collision
+            // `Player.WetCollision` (`Player.cs:23607-23622`): the collision
             // sees the unscaled velocity; the free axes then integrate at the
             // liquid fraction (`liquid_step`) while an axis the collision
             // overrode keeps its full velocity, so momentum survives the water.
@@ -26577,7 +26574,6 @@ impl Player {
             if tc.up {
                 self.jump = 0;
             }
-            hit_up = tc.up;
             vel = tc.vel;
             pos[0] += if vel[0] != pre[0] {
                 vel[0]
@@ -26589,7 +26585,7 @@ impl Player {
             } else {
                 vel[1] * ms
             };
-            // `Player.cs:23450` — `TryFloatingInFluid` trails the wet
+            // `Player.cs:23621` — `TryFloatingInFluid` trails the wet
             // collision (F1-20).
             self.x = pos[0];
             self.y = pos[1];
@@ -26601,9 +26597,9 @@ impl Player {
             vel[1] = self.vy;
             pos = [self.x, self.y];
             // The outer slope/belt pass runs after the contact calls below
-            // (`Player.cs:28222-28232`), not inside the wet branch.
+            // (`Player.cs:28432-28442`), not inside the wet branch.
         } else {
-            // `Player.DryCollision` (`Player.cs:23500-23591`): any move longer
+            // `Player.DryCollision` (`Player.cs:23671-23766`): any move longer
             // than `min(16, width-0.5, height-0.5)` is split into ≤ that-size
             // sub-steps, each with its own StepDown/StepUp/TileCollision/
             // SlopingCollision/StepConveyorBelt pass. A single 16.9–21.9 px
@@ -26613,7 +26609,7 @@ impl Player {
             let substep = 16.0f32.min(body_w - 0.5).min(body_h - 0.5);
             let len = vel[0].hypot(vel[1]);
             if substep > 0.0 && len > substep {
-                // `:23505-23511` — the first probe only zeroes the direction's
+                // `:23676-23684` — the first probe only zeroes the direction's
                 // Y when the full move cannot descend.
                 let probe =
                     collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
@@ -26621,8 +26617,8 @@ impl Player {
                 if probe.vel[1] == 0.0 {
                     dir[1] = 0.0;
                 }
-                // `:23513` — the mount rows that skip the StepUp gate, and
-                // `:23526` — the StepDown gate's active-mount exceptions
+                // `:23686` — the mount rows that skip the StepUp gate, and
+                // `:23700` — the StepDown gate's active-mount exceptions
                 // (cart, type 48, or the same flag rows).
                 let mount_kind = self.mount.kind();
                 let mount_active = self.mount.is_active();
@@ -26637,9 +26633,9 @@ impl Player {
                         num3 = substep;
                     }
                     remaining -= num3;
-                    // `:23523` — each sub-step carries the unit direction.
+                    // `:23696-23697` — each sub-step carries the unit direction.
                     vel = [dir[0] * num3, dir[1] * num3];
-                    // `:23524` — the per-sub-step `SlopeDownMovement` (F1-2);
+                    // `:23698` — the per-sub-step `SlopeDownMovement` (F1-2);
                     // mount 48 skips it like the outer call.
                     if !(self.mount.is_active() && self.mount.kind() == 48) {
                         // `:23591` — `SlopeDownMovement` opens with `sloping = false`
@@ -26653,7 +26649,7 @@ impl Player {
                             self.sloping = true;
                         }
                     }
-                    // `:23525-23540` — the step helpers on the sub-step velocity.
+                    // `:23700-23714` — the step helpers on the sub-step velocity.
                     let mut step_vel = vel;
                     if vel[1] == gravity && !stepdown_skipped {
                         collision::step_down(
@@ -26683,14 +26679,13 @@ impl Player {
                             self.control_up,
                         );
                     }
-                    // `:23541-23545`.
+                    // `:23715`.
                     let tc = collision::tile_collision(
                         world, pos, step_vel, body_w, col_h, fall_through, fall2,
                     );
                     if tc.up {
                         self.jump = 0;
                     }
-                    hit_up = tc.up;
                     let mut v4 = tc.vel;
                     // `Player.cs:23720-23728` — the water-walkers' feet snap
                     // after `TileCollision` (`waterWalk || waterWalk2`; the
@@ -26717,30 +26712,29 @@ impl Player {
                     pos[0] += v4[0];
                     pos[1] += v4[1];
                     vel = v4;
-                    // `:23566-23568` — the per-sub-step contact / bounce /
+                    // `:23740-23742` — the per-sub-step contact / bounce /
                     // detonator pass (F1-18/F1-23).
                     self.update_touching_tiles_at(world, pos, vel, body_w, body_h);
                     self.try_bouncing_blocks_at(world, &mut pos, &mut vel, falling);
                     self.try_landing_on_detonator_at(world, pos, vel, body_w, body_h);
-                    // `:23569` `SlopingCollision(fallThrough, ignorePlats)`.
+                    // `:23743` `SlopingCollision(fallThrough, ignorePlats)`.
                     self.sloping_collision(
                         world, &mut pos, &mut vel, body_w, body_h, fall_through, fall2, down,
                     );
-                    // `:23570` `StepConveyorBelt`.
+                    // `:23744` `StepConveyorBelt`.
                     self.conveyor_belt_step(world, &mut pos, body_w, body_h);
                     zero[0] += vel[0];
                     zero[1] += vel[1];
                 }
-                // `:23573` — the accumulated post-step velocity.
+                // `:23745-23748` — the accumulated post-step velocity.
                 vel = zero;
             } else {
-                // `:23576-23590` — the short-move path: one TileCollision.
+                // `:23751-23765` — the short-move path: one TileCollision.
                 let tc =
                     collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
                 if tc.up {
                     self.jump = 0;
                 }
-                hit_up = tc.up;
                 vel = tc.vel;
                 // `Player.cs:23756-23764` — the short-move path's water-walk
                 // `WaterCollision` + `fallStart` reset on a changed vector.
@@ -26762,9 +26756,9 @@ impl Player {
                 pos[0] += vel[0];
                 pos[1] += vel[1];
             }
-            // `Player.cs:28199-28212` — the slime-mount (and mount 43 Pogo)
+            // `Player.cs:28409-28422` — the slime-mount (and mount 43 Pogo)
             // vertical re-resolution with `velocity.X = 0` (N1). The third
-            // DownDash arm (`:28214-28220`) is dead in the port (the
+            // DownDash arm (`:28424-28430`) is dead in the port (the
             // `isPerformingJump_DownDash` flag is always false).
             if dry
                 && self.mount.is_active()
@@ -26808,14 +26802,14 @@ impl Player {
                 vel[0] = saved_vx;
             }
             // The outer slope/belt pass runs after the contact calls below
-            // (`Player.cs:28222-28232`), not inside the dry branch.
+            // (`Player.cs:28435-28442`), not inside the dry branch.
         }
-        // `Player.cs:28222-28224`: the outer contact / bounce / detonator
+        // `Player.cs:28432-28434`: the outer contact / bounce / detonator
         // pass after both collision arms (F1-18/F1-23), BEFORE the slope/belt.
         self.update_touching_tiles_at(world, pos, vel, body_w, body_h);
         self.try_bouncing_blocks_at(world, &mut pos, &mut vel, falling);
         self.try_landing_on_detonator_at(world, pos, vel, body_w, body_h);
-        // `Player.cs:28225-28232`: the outer `SlopingCollision` +
+        // `Player.cs:28435-28442`: the outer `SlopingCollision` +
         // `StepConveyorBelt` run after the contact pass; skipped while
         // shimmering/tongued (N4).
         if !self.tongued && !self.shimmering {
@@ -26824,7 +26818,7 @@ impl Player {
             );
             self.conveyor_belt_step(world, &mut pos, body_w, body_h);
         }
-        // `Player.cs:28242-28252`: the slide direction — the pre-movement
+        // `Player.cs:28452-28461`: the slide direction — the pre-movement
         // velocity's sign when the collision changed the X axis.
         if pre_move_vx != vel[0] {
             if pre_move_vx < 0.0 {
@@ -26837,23 +26831,32 @@ impl Player {
         self.y = pos[1];
         self.vx = vel[0];
         self.vy = vel[1];
-        // `Player.cs:28253-28260` — the outer head-bump: `Collision.up` pins
-        // `velocity.Y = 0.01`, and only a non-merman zeroes the jump counter
-        // (F1-13; the sub-step sites above keep their `jump = 0`-only form).
-        if hit_up {
-            self.vy = 0.01;
-            if !self.merman {
-                self.jump = 0;
-            }
-        }
+        // `Player.cs:28463-28470` — the outer `if (gravDir == 1f &&
+        // Collision.up)` head-bump pin. `Collision.up` is the static left by
+        // the LAST `Collision.TileCollision` (`Collision.cs:2301` resets it
+        // on entry): the outer `SlopingCollision` (`:28437`) routes through
+        // `Collision.SlopeCollision`, whose `TileCollision` probe
+        // (`Collision.cs:2003`) ends in the `vector5.Y > velocity.Y` arm that
+        // clears `up` (`:2004-2018`) — a head bump always takes that arm
+        // (`Position.Y + Velocity.Y < tileBottom` → `result.Y > Velocity.Y`),
+        // so SlopeCollision always leaves `Collision.up` false; the tail
+        // `Collision.StepConveyorBelt` (`:28440`) only probes via a downward
+        // `(0, 2.5)` sweep (`Collision.cs:4339`), which cannot set `up`.
+        // A normal head bump therefore does NOT fire the outer pin (F515
+        // c1370): the `+0.01f` snap already rides `TileCollision`'s returned
+        // velocity (`Collision.cs:2451`), stored in `vel[1]` above, and
+        // `jump = 0` already runs at the dry arms' `tc.up` sites
+        // (`:23716`/`:23752`); the wet arm keeps its own pre-existing site.
+        // Only the shimmering/tongued skip of the tail (`:28435`) could read
+        // a probe-set `up`; the port leaves that false.
         // The original gates jumps on `velocity.Y == 0f` after collision.
         self.on_ground = self.vy == 0.0;
     }
 
     /// a08-p52-4 — `Player.DryCollision` for the vertical re-resolution arms
-    /// (`Player.cs:28205-28220`): the C# re-runs the WHOLE `DryCollision`
+    /// (`Player.cs:28409-28430`): the C# re-runs the WHOLE `DryCollision`
     /// with `velocity.X = 0`, not a single `TileCollision`. This mirrors the
-    /// main dry branch's short/sub-step split (`:23505-23590`) without
+    /// main dry branch's short/sub-step split (`:23676-23765`) without
     /// touching the main path.
     #[allow(clippy::too_many_arguments)]
     fn dry_collision_vertical(
@@ -27056,7 +27059,7 @@ impl Player {
         self.touched_tiles = list;
     }
 
-    /// `Player.TryBouncingBlocks` (`Player.cs:34829-34889`): a fast vertical
+    /// `Player.TryBouncingBlocks` (`Player.cs:35158-35221`): a fast vertical
     /// move touching a bouncy tile (`Main.tileBouncy`: 371/448/446/447) flips
     /// and damps Y, snaps the body above/below the cell and re-arms the fall
     /// origin (F1-18). `FloorVisuals` is the caller's draw seam.
@@ -27067,7 +27070,7 @@ impl Player {
         vel: &mut [f32; 2],
         _falling: bool,
     ) {
-        // `:34831` — dry, not shimmering, and moving at least 5 px/tick.
+        // `:35160` — dry, not shimmering, and moving at least 5 px/tick.
         if self.wet || self.shimmering || !(vel[1] >= 5.0 || vel[1] <= -5.0) {
             return;
         }
@@ -27081,21 +27084,21 @@ impl Player {
             }
         }
         let Some(num3) = found else { return };
-        // `:34855-34860`.
+        // `:35184-35189`.
         vel[1] *= -0.8;
         if self.control_jump {
             vel[1] = vel[1].clamp(-13.0, 13.0);
         }
         pos[1] = num3 as f32 * 16.0 - (if vel[1] < 0.0 { self.body_height() } else { -16.0 });
-        // `:34861` `FloorVisuals(Falling)` is the draw seam.
-        // `:34884-34888`.
+        // `:35190` `FloorVisuals(Falling)` is the draw seam.
+        // `:35216-35220`.
         vel[1] = vel[1].clamp(-20.0, 20.0);
         if vel[1] < 0.0 {
             self.fall_start = (pos[1] / TILE_PX) as i32;
         }
     }
 
-    /// `Player.TryLandingOnDetonator` (`Player.cs:34815-34827`): a
+    /// `Player.TryLandingOnDetonator` (`Player.cs:35144-35156`): a
     /// `velocity.Y >= 3` landing on a type-411 detonator (frameY 0,
     /// frameX < 36) trips its wiring (F1-23). `Main.myPlayer` folds true.
     fn try_landing_on_detonator_at(
@@ -27120,18 +27123,18 @@ impl Player {
         }
     }
 
-    /// `Player.TryFloatingInFluid` (`Player.cs:23453-23498`): the Water
+    /// `Player.TryFloatingInFluid` (`Player.cs:23624-23669`): the Water
     /// Strider / float-tube surface snap (F1-20). `GetWaterLine` gives the
     /// surface; `< -0.4` rises, a positive line snaps with a -3 cap, and a
     /// dry column falls at 0.4.
     fn try_floating_in_fluid(&mut self, world: &World) {
-        // `:23455` — `ShouldFloatInWater && !(shimmerWet && shimmerImmune)`.
+        // `:23626` — `ShouldFloatInWater && !(shimmerWet && shimmerImmune)`.
         // The shimmer-immune set flag is unported, so the second term folds
         // to the plain shimmer-wet refusal.
         if !self.should_float_in_water() || self.shimmer_wet {
             return;
         }
-        // `:23459-23462`: a seated player is forced up by the float source.
+        // `:23630-23633`: a seated player is forced up by the float source.
         if self.sitting {
             self.sit_up();
         }
@@ -27139,7 +27142,7 @@ impl Player {
         let ty = ((self.y + self.body_height() * 0.5) / TILE_PX) as i32;
         if let Some(water_line) = collision::get_water_line(world, tx, ty) {
             let mut num = self.y + self.body_height() * 0.5;
-            // `:23466-23469` — the Water Strider mount's 6 px head offset.
+            // `:23637-23640` — the Water Strider mount's 6 px head offset.
             if self.mount.is_active() && self.mount.kind() == 37 {
                 num -= 6.0;
             }
@@ -27170,17 +27173,17 @@ impl Player {
 
     // fix/player-motion-blur: the old `interpolated(alpha)` render blend was
     // REMOVED — it had no C# counterpart. `Main.DrawPlayers` hands the raw
-    // `player.position` to `LegacyPlayerRenderer` (`Main.cs:22298`,
-    // `LegacyPlayerRenderer.cs:468-475`: `position + netOffset + (0, gfxOffY)`,
+    // `player.position` to `LegacyPlayerRenderer` (`Main.cs:22717`,
+    // `LegacyPlayerRenderer.cs:475`: `position + netOffset + (0, gfxOffY)`,
     // no `oldPosition` lerp), the layers truncate the screen position per
     // component (`(int)(drawinfo.Position.X - Main.screenPosition.X + ...)`,
-    // `PlayerDrawLayers.cs:1907/1939`), and `Main.screenPosition` is itself
-    // `(int)`-truncated (`Main.cs:62646-62647`). Drawing between-tick blends
+    // `PlayerDrawLayers.cs:203`), and `Main.screenPosition` is itself
+    // `(int)`-truncated (`Main.cs:64357-64358`). Drawing between-tick blends
     // under nearest sampling re-rasterised the sprite on a shifted pixel grid
     // every frame — the user-reported "character smears during any movement".
     // The draw path (`app/frame/draw.rs::draw_region`) now clones the raw
     // fixed-step state; `prev_x`/`prev_y` remain for the pressure-plate bridge
-    // (`PressurePlateHelper.PlayerLastPosition`, `PressurePlateHelper.cs:16`).
+    // (`PressurePlateHelper.PlayerLastPosition`, `PressurePlateHelper.cs:15`).
     pub fn ammo_flags(&self) -> crate::ammo::AmmoFlags {
         crate::ammo::AmmoFlags {
             has_molten_quiver: self.has_molten_quiver,
@@ -27205,7 +27208,7 @@ impl Player {
         h ^= self.leg_frame << 8;
         h ^= self.body_frame << 16;
         // The draw bakes `gfxOffY` into the sprite's screen position
-        // (`LegacyPlayerRenderer.cs:457,468`), so its ease after a step must
+        // (`LegacyPlayerRenderer.cs:475`), so its ease after a step must
         // invalidate the cached range or the offset animation freezes.
         h ^= self.gfx_off_y.to_bits().wrapping_mul(0x27D4_EB2F);
         // W4-f37: the hair tint feeds the hair layer's pixels
@@ -27221,7 +27224,7 @@ impl Player {
         }
         // W4-d115 wiring round: the dodge afterimages' pixel inputs —
         // the shadow counter steps ±1 per draw frame
-        // (`LegacyPlayerRenderer.cs:433-448`) and the brain ring reads the
+        // (`LegacyPlayerRenderer.cs:437-452`) and the brain ring reads the
         // sim counter; both change the ghosts' pixels inside the cached
         // world range, so they ride the key. The per-frame alpha rolls'
         // frame-count term is mixed in by the draw orchestrator while
@@ -27243,7 +27246,7 @@ impl Player {
 
 
     /// W4-c28: takes the queued `Hurt` client-send tail
-    /// (`Player.cs:38369-38377`) — `(knockback_13, hp, max_hp)`, the hp pair
+    /// (`Player.cs:38724-38732`) — `(knockback_13, hp, max_hp)`, the hp pair
     /// PRE-subtraction. The netglue drain maps it through
     /// `net_player_sync::hurt_sends` into the client outbox.
     pub(crate) fn take_hurt_net(&mut self) -> Option<(bool, i32, i32)> {
@@ -27259,13 +27262,13 @@ impl Player {
         self.pending_stealth_edge.take()
     }
 
-    /// `Player.NebulaLevelup` (`Player.cs:57030-57059`, W4-g50): the nebula
+    /// `Player.NebulaLevelup` (`Player.cs:57784-57813`, W4-g50): the nebula
     /// booster pickup's tier bump. The `whoAmI != Main.myPlayer` guard
-    /// (`:57032`) folds to the caller — the `102` client arm only calls it
+    /// (`:57786`) folds to the caller — the `102` client arm only calls it
     /// on the local player. The existing tier buffs (`type..type+2`) are
-    /// deleted first (`:57037-57043`), then the matching level clamps +1 to
-    /// 0..3 (`nebulaMaxLevel`, `:922`) and the tier buff `type + level - 1`
-    /// grants for 480 ticks (`:57036`).
+    /// deleted first (`:57791-57797`), then the matching level clamps +1 to
+    /// 0..3 (`nebulaMaxLevel`, `:908`) and the tier buff `type + level - 1`
+    /// grants for 480 ticks (`:57790`).
     pub(crate) fn nebula_levelup(&mut self, buff_type: i32) {
         let time = 480;
         // `for i < maxBuffs: if buffType[i] in [type, type+3) DelBuff(i--)`.
@@ -27497,14 +27500,14 @@ pub fn collides_rect(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
 
 /// The [`collides_rect`] probe with `Main.tileSolidTop` platforms counting as
 /// standable tops — the `Collision.TileCollision` descending branch for a body
-/// whose `Collision_DecideFallThroughPlatforms` is FALSE (`Collision.cs:2292-2470`;
+/// whose `Collision_DecideFallThroughPlatforms` is FALSE (`Collision.cs:2299-2460`;
 /// the aiStyle-87 rule at `NPC.cs:94291-94294`). Passed only as the DOWN probe:
 /// platforms never block the X pass or a rising body, exactly like the C#.
 pub fn collides_rect_platforms(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
     collides_filtered(world, x, y, w, h, false, true, true)
 }
 
-/// `Collision.WetCollision` (`Collision.cs:1572-1651`): true when a liquid
+/// `Collision.WetCollision` (`Collision.cs:1575-1655`): true when a liquid
 /// tile's surface overlaps the inset probe rectangle. The C# `honey`/`shimmer`
 /// out-params have no consumer here and are not modelled. The bat mount's
 /// activation gate calls this (`Mount.cs:6595`).
@@ -27544,7 +27547,7 @@ pub fn wet_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
                 && ty > 0
                 && world.tile(tx, ty - 1).is_some_and(|above| above.liquid > 0)
             {
-                // The sloped-tile branch (`:1625-1645`): the liquid above a
+                // The sloped-tile branch (`:1632-1650`): the liquid above a
                 // slope still counts even though this cell is dry.
                 if px + inset_w as f32 > left
                     && px < left + 16.0
@@ -27560,7 +27563,7 @@ pub fn wet_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
 }
 
 /// `Collision.WetCollision`'s `honey`/`shimmer` out-params (`Collision.cs:
-/// 1574-1575`, `:1615-1622`, `:1637-1644`): returns `(any_liquid, honey,
+/// 1577-1578`, `:1619-1627`, `:1641-1649`): returns `(any_liquid, honey,
 /// shimmer)` from the same 10 x h/2 probe box (F1-19).
 pub fn wet_collision_flags(
     world: &World,
@@ -27595,7 +27598,7 @@ pub fn wet_collision_flags(
                     && py + inset_h as f32 > top
                     && py < top + depth
                 {
-                    // `:1615-1622` — the first overlapping cell decides the
+                    // `:1619-1627` — the first overlapping cell decides the
                     // out-flags (the C# returns immediately).
                     return (true, t.liquid_kind() == tr_core::tile::LiquidKind::Honey, t.liquid_kind() == tr_core::tile::LiquidKind::Shimmer);
                 }
@@ -27609,7 +27612,7 @@ pub fn wet_collision_flags(
                     && py + inset_h as f32 > ty as f32 * TILE_PX
                     && py < ty as f32 * TILE_PX + 16.0
                 {
-                    // `:1637-1644` — the sloped-tile branch reads the liquid
+                    // `:1641-1649` — the sloped-tile branch reads the liquid
                     // ABOVE the slope: honey wins over shimmer (`else if`).
                     let above = world.tile(tx, ty - 1).unwrap();
                     let kind = above.liquid_kind();
@@ -27625,7 +27628,7 @@ pub fn wet_collision_flags(
     (false, false, false)
 }
 
-/// `Collision.LavaCollision` (`Collision.cs:1653-1684`): true when a LAVA
+/// `Collision.LavaCollision` (`Collision.cs:1657-1689`): true when a LAVA
 /// tile's surface overlaps the full probe rectangle (no inset — unlike
 /// `WetCollision`). The no-space teleport scan refuses lava spots
 /// (`TeleportHelpers.cs:34`).
@@ -27707,12 +27710,12 @@ fn water_collision(
     result
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `Main.wallDungeon` (`Main.cs:10598-10606`): the nine dungeon wall ids.
+/// `Main.wallDungeon` (`Main.cs:10884-10892`): the nine dungeon wall ids.
 fn wall_dungeon(wall: u16) -> bool {
     matches!(wall, 7 | 8 | 9 | 94 | 95 | 96 | 97 | 98 | 99)
 }
@@ -27788,9 +27791,9 @@ pub fn find_closest_teleport_spot_no_space(world: &World, player: &mut Player) -
                 && !flag
                 && flag2
                 && !lava_collision(world, cx, cy, player.width, h)
-                // `Collision.AnyHurtingTiles` (`Collision.cs:3110-3113`)
+                // `Collision.AnyHurtingTiles` (`Collision.cs:3123-3126`)
                 // calls `HurtTiles(..., null)` — a NULL player: the hot-tile
-                // arm (`CanTileHurt` `:3220`, `player == null || !fireWalk`)
+                // arm (`CanTileHurt` `:3233`, `player == null || !fireWalk`)
                 // always hurts, so fire_walk = false here.
                 && crate::touch_damage::hurt_tiles(
                     world,
@@ -27816,9 +27819,9 @@ pub fn find_closest_teleport_spot_no_space(world: &World, player: &mut Player) -
     best
 }
 
-/// `Player.Spawn_IsAreaValidSpawn` (`Player.cs:37937-37985`): the 3×3 area
+/// `Player.Spawn_IsAreaValidSpawn` (`Player.cs:38289-38337`): the 3×3 area
 /// above the floor cell free of solids / liquid / pressure plates / hurting
-/// tiles. The `generatingSpawn` dual-dungeons arm (`:37978`) is unported.
+/// tiles. The `generatingSpawn` dual-dungeons arm (`:38330`) is unported.
 fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i32) -> bool {
     let good_world = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let dont_starve = world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
@@ -27858,7 +27861,7 @@ fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i32) -> bool 
     true
 }
 
-/// `Player.Spawn_ValidSpawnFloor` (`Player.cs:37896-37912`): a solid
+/// `Player.Spawn_ValidSpawnFloor` (`Player.cs:38244-38264`): a solid
 /// non-solid-top tile, a platform, or tile 380 — but never 379 or a plate.
 /// The C# reads `tile.nactive()` (active && !inActive, `Tile.cs:240-247`).
 fn spawn_valid_spawn_floor(world: &World, tx: i32, ty: i32) -> bool {
@@ -27879,7 +27882,7 @@ fn spawn_valid_spawn_floor(world: &World, tx: i32, ty: i32) -> bool {
     false
 }
 
-/// `Player.Spawn_DescendFromDefaultSpace_Inner` (`Player.cs:37831-37894`):
+/// `Player.Spawn_DescendFromDefaultSpace_Inner` (`Player.cs:38179-38242`):
 /// the 50-row descent for a valid 3-wide floor, with the single-block
 /// fallback. Returns `(point, valid_space)`.
 fn spawn_descend_inner(world: &World, x: i32, y: i32, single_block_allowed: bool) -> ((i32, i32), bool) {
@@ -27935,7 +27938,7 @@ fn spawn_descend_inner(world: &World, x: i32, y: i32, single_block_allowed: bool
     ((x, y), false)
 }
 
-/// `Player.Spawn_DescendFromDefaultSpace` (`Player.cs:37818-37829`).
+/// `Player.Spawn_DescendFromDefaultSpace` (`Player.cs:38166-38177`).
 fn spawn_descend_from_default_space(world: &World, x: i32, y: i32) -> (i32, i32) {
     let (point, valid) = spawn_descend_inner(world, x, y, false);
     if !valid {
@@ -27945,7 +27948,7 @@ fn spawn_descend_from_default_space(world: &World, x: i32, y: i32) -> (i32, i32)
     point
 }
 
-/// `Player.Spawn_GetPositionAtSpawn` (`Player.cs:37723-37804`): the spawn
+/// `Player.Spawn_GetPositionAtSpawn` (`Player.cs:38071-38152`): the spawn
 /// floor search — the ±30-row up/down scan when the area is invalid, then
 /// the descent. Returns the floor cell.
 fn spawn_get_position_at_spawn(world: &World, spawn_x: i32, spawn_y: i32) -> (i32, i32) {
@@ -28039,7 +28042,7 @@ fn collides_filtered(
             if !t.active() {
                 continue;
             }
-            // `Collision.SolidCollision` (`Collision.cs:2748-2788`): actuated
+            // `Collision.SolidCollision` (`Collision.cs:2748-2791`): actuated
             // (`inActive`) tiles are not solid; Living Wood Leaves (192) ARE
             // solid at runtime (`Main.cs:10544` tileSolid[192] = true; no
             // tile-192 exception exists in SolidCollision).
@@ -28048,7 +28051,7 @@ fn collides_filtered(
             }
             let kind_ok = (t.kind as usize) < td::TILE_COUNT;
             if solid_collision {
-                // `Collision.cs:2768-2771`: `flag = tileSolid[type] &&
+                // `Collision.cs:2768-2772`: `flag = tileSolid[type] &&
                 // !tileSolidTop[type]`; with `acceptTopSurfaces` a non-platform
                 // tile additionally counts at `tileSolidTop && frameY == 0` and
                 // a platform tile at `PlatformProperTopFrame(frameX)`.
@@ -28139,7 +28142,7 @@ mod w4_g55_loadout_tests {
         (p, [EMPTY_SLOT; ARMOR], [EMPTY_SLOT; DYE], 0)
     }
 
-    /// W4-g55 — `TrySwitchingLoadout` (`Player.cs:5661-5682`): the two-swap
+    /// W4-g55 — `TrySwitchingLoadout` (`Player.cs:5658-5679`): the two-swap
     /// rotation moves the live set into the old slot and the target set out;
     /// switching back restores it. The index advances only on a real swap.
     #[test]
@@ -28158,7 +28161,7 @@ mod w4_g55_loadout_tests {
         assert_eq!(p.current_loadout_index, 0);
     }
 
-    /// W4-g55 — the `:5663` gate: same index, out-of-range index, mid-use,
+    /// W4-g55 — the `:5660` gate: same index, out-of-range index, mid-use,
     /// CCed and dead all refuse; the hide flags + share word ride the swap.
     #[test]
     fn w4_g55_the_switch_gate_and_the_hide_share_ride() {
@@ -28189,7 +28192,7 @@ mod w4_g55_loadout_tests {
         assert!(p.loadouts[0].is_shared(5));
     }
 
-    /// W4-g55 — next/previous wrap modulo 3 (`Player.cs:5651-5659`).
+    /// W4-g55 — next/previous wrap modulo 3 (`Player.cs:5646-5656`).
     #[test]
     fn w4_g55_next_and_previous_wrap_modulo_three() {
         let (mut p, mut armor, mut dye, mut fav) = rig();
@@ -28203,7 +28206,7 @@ mod w4_g55_loadout_tests {
         assert_eq!(p.current_loadout_index, 2, "0 -> 2 wraps back");
     }
 
-    /// W4-g55 — `GetEffectiveArmor` (`Player.cs:5690-5710`): an air live head
+    /// W4-g55 — `GetEffectiveArmor` (`Player.cs:5687-5707`): an air live head
     /// slot takes the first loadout's shared head; a live (non-air) slot keeps
     /// itself; an unshared stored item does not supply.
     #[test]
@@ -28229,7 +28232,7 @@ mod w4_g55_loadout_tests {
         assert_eq!(from, None);
     }
 
-    /// W4-g55 — `GetEffectiveDye` (`Player.cs:5748-5764`): an air live dye slot
+    /// W4-g55 — `GetEffectiveDye` (`Player.cs:5745-5761`): an air live dye slot
     /// takes the first loadout's shared dye (no CanShare gate).
     #[test]
     fn w4_g55_get_effective_dye_shares_the_first_favorited() {
@@ -28268,7 +28271,7 @@ mod tests {
             p.update(&w, PlayerInput::default());
             assert_eq!(p.afk_counter, i, "tick {i}");
         }
-        // A run key zeroes (`:25504`).
+        // A run key zeroes (`:25678`/`:25685`).
         let mut input = PlayerInput::default();
         input.right = true;
         p.update(&w, input);
@@ -28290,7 +28293,7 @@ mod tests {
         swing.item_in_use = true;
         p.update(&w, swing);
         assert_eq!(p.afk_counter, 0, "the swing zeroes");
-        p.held_item_kind = 4367; // a kite (`ItemID.cs:411`)
+        p.held_item_kind = 4367; // a kite (`ItemID.cs:155`)
         p.vx = 0.0;
         p.vy = 0.0;
         for i in 1..=6 {
@@ -28302,7 +28305,7 @@ mod tests {
     /// W4-d15 RETIRE — the d16 afk keep-one pins (research/249 §4). Both
     /// lanes ported `Player.cs:25678-25687`; the merge keeps ONE tick
     /// site at the C# position (PRE-movement — `:25678` runs long before
-    /// `HorizontalMovement` `:26688`). This witness pins OUR side of the
+    /// `HorizontalMovement` `:26873`). This witness pins OUR side of the
     /// keep-one table: the pre-movement read (a run key's first tick
     /// still climbs on the zero pre-move velocity — a post-movement site
     /// would zero it), the 24-id kite set's identity with d16's
@@ -28341,9 +28344,9 @@ mod tests {
             "the keep-one set: one definition at the merge"
         );
         // The constants are DISJOINT across the lanes (all three kept).
-        assert_eq!(AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS, 10800, ":57103");
+        assert_eq!(AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS, 10800, "Player.cs:976");
         assert_eq!(AFK_TIME_NEEDED_FOR_NO_WORM_SPAWNS, 300, "Player.cs:974");
-        // d16's AFK_TIME_NEEDED_FOR_AUTO_KITING is 3600 (:57104) — theirs.
+        // d16's AFK_TIME_NEEDED_FOR_AUTO_KITING is 3600 (Player.cs:980) — theirs.
     }
     /// W4-g88 v10 fold (g90b `e76ee133`'s mirror) — the Galaxy Pearl:
     /// `update_luck` seeds `LuckState.used_galaxy_pearl` from the
@@ -28681,6 +28684,14 @@ mod tests {
     /// `DataStructures/ArmorSetBonuses.cs:68-118`, the triples `:484-491`): each
     /// T2/T3 set sets its tier flag and raises `maxTurrets` by 1; the T3 rows
     /// also set the T2 flag. The Ballista Panic buff (205) arms `ballistaPanic`.
+    /// F515 c1376 (BLOCKED cross-file): C# `GrantArmorBenefits` adds per-piece
+    /// `maxTurrets` for the DD2 head rows (`Player.cs:13218-13222`,
+    /// `:13232-13235`, `:13245-13248`, `:13258-13261`, `:13271-13275`,
+    /// `:13285-13289`, `:13300-13304`, `:13315-13319`), so a completed T2/T3
+    /// set would pin 3/4 here; `Player::update`'s `grant_armor_benefits`
+    /// lacks them because `world_sim/player.rs::grant_summon_caps` owns the
+    /// rows in the live tick. Porting them here needs that file's duplicate
+    /// rows dropped in the same change.
     #[test]
     fn the_dd2_sentry_sets_grant_their_flags() {
         let w = World::new("t".into(), 64, 800);
@@ -28762,7 +28773,8 @@ mod tests {
         p.equipped[4] = 1865;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.accessory_life_regen_value(), 16);
-        // The Spooky Breastplate (3872) is the +8 row.
+        // The Squire Alt Shirt (3872) is the +8 row (`Player.cs:13276-13279`;
+        // the Spooky Breastplate is 1833).
         p.equipped[1] = 3872;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.accessory_life_regen_value(), 22);
@@ -28910,12 +28922,15 @@ mod tests {
         assert!(p.cactus_thorns);
         assert!(!p.turtle_thorns, "the turtle row is gone");
         assert_eq!(p.thorns_damage(20), 35, "20 from the potion + the flat 15");
-        // F2-8 — `Player.cs:31408-31416`: the Cactus reflect is 30 in
-        // expert (45 in master, unported). The thorns multiplier itself is
-        // unchanged by the difficulty.
+        // F2-8 — `Player.cs:31700-31711`: the Cactus reflect is 15 / 30 in
+        // expert / 45 in master (`Main.masterMode` is checked first). The
+        // thorns multiplier itself is unchanged by the difficulty.
         p.buffs.expert_mode = true;
         assert_eq!(p.thorns_damage(20), 50, "20 from the potion + expert 30");
         p.buffs.expert_mode = false;
+        p.buffs.master_mode = true;
+        assert_eq!(p.thorns_damage(20), 65, "20 from the potion + master 45");
+        p.buffs.master_mode = false;
         assert_eq!(p.thorns_damage(20), 35, "classic stays 15");
     }
 
@@ -50547,5 +50562,58 @@ mod audit3_f514_tests {
             p.buffs.find_buff_index(24).is_none(),
             "no zero-time OnFire slot"
         );
+    }
+}
+
+/// AUDIT 3 — F515 witnesses (`crates/tr-app/src/player.rs` cluster c1370).
+#[cfg(test)]
+mod audit3_f515_tests {
+    use super::tests::ground_world;
+    use super::*;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    /// c1370 — `Player.cs:28463-28470`: the outer head-bump pin reads the
+    /// live static `Collision.up`, which the tail `SlopingCollision`
+    /// (`:28437` → `Collision.SlopeCollision` → `TileCollision` probe,
+    /// `Collision.cs:2003`, cleared by `:2004-2018`) and the belt probe
+    /// (`Collision.cs:4339`) always leave false. A normal dry head bump
+    /// therefore keeps the `TileCollision` residual
+    /// (`tileBottom - pos.Y + 0.01`, `Collision.cs:2451`) in `velocity.Y`
+    /// instead of being overwritten with exactly 0.01; the jump counter was
+    /// zeroed beside the dry arm's `Collision.up` (`Player.cs:23716`).
+    #[test]
+    fn audit3_c1370_head_bump_keeps_the_tile_collision_residual() {
+        let mut w = ground_world();
+        // A 4-tile ceiling row 51 (top 816, bottom 832) above the spawn
+        // column (floor row 60, top 960; spawn body top 918).
+        for x in 9..=12 {
+            let i = w.index(x, 51);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut p = Player::spawn(&w);
+        p.x = 10.0 * TILE_PX; // body 160..180, under tiles 10 and 11
+        p.y = 840.0; // top 8 px below the ceiling bottom (832)
+        p.vx = 0.0;
+        p.vy = -10.0;
+        p.jump = 5;
+        p.on_ground = false;
+        p.move_vanilla(&w, false, 0.4);
+        // `result.Y = 832 - 840 + 0.01 = -7.99` → body top lands at 832.01.
+        assert!(
+            (p.vy - (-7.99)).abs() < 1e-3,
+            "vy keeps the TileCollision residual (-7.99), not a forced 0.01; got {}",
+            p.vy
+        );
+        assert!(
+            (p.y - 832.01).abs() < 1e-3,
+            "the body snaps to the ceiling bottom + 0.01; got {}",
+            p.y
+        );
+        assert_eq!(p.jump, 0, "the dry arm zeroed jump on Collision.up (:23716)");
+        assert!(!p.on_ground, "vy != 0 after the head bump");
     }
 }
