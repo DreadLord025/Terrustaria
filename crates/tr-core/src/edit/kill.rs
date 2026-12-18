@@ -2015,11 +2015,14 @@ fn square_tile_frame_ordered(
         // dies inside another object's loop while that loop's own silence
         // holds.
         if guarded {
-            // `CheckJunglePlant` 236/702 spawns the Life Fruit 1291 BEFORE
-            // `destroyObject = true` and the 2x2 kill loop
-            // (`WorldGen.cs:48027-48050`), unlike the Check2x1/Check3x2
-            // families whose check-level item follows the loop.
-            let drop_before_cells = matches!(cell_kind, 236 | 702);
+            // c2999 — `CheckDoorOpen` drops the door BEFORE its 2x3 kill loop
+            // (`WorldGen.cs:88009-88010`: `destroyObject = true;
+            // DropDoorItem(i, j, num4);`, then the loop `:88011-88021`).
+            // `CheckJunglePlant` 236/702 likewise spawns the Life Fruit 1291
+            // BEFORE `destroyObject = true` and its 2x2 kill loop
+            // (`WorldGen.cs:48493-48517`). The Check2x1/Check3x2 families and
+            // `CheckDoorClosed` (`:88091-88104`) drop AFTER their loop.
+            let drop_before_cells = drop_precedes_cells(cell_kind);
             if drop_before_cells {
                 if let Some(drop) = check_drop {
                     kill.object_drops.push(drop);
@@ -2037,9 +2040,11 @@ fn square_tile_frame_ordered(
             *destroy_object = false;
             // A4-F1 — the guarded check's own `Item.NewItem` follows the
             // destroy loop in C# (`Check2x1` :47128-47131, `Check3x2`
-            // :49432-49435), so the table/bench/pile-loot spawn lands after
-            // the nested kills' drops. The jungle 236/702 items already went
-            // in before the loop (`drop_before_cells`).
+            // :49432-49435, `CheckDoorClosed` :88104), so the table/bench/
+            // pile-loot/door-closed spawn lands after the nested kills' drops.
+            // The checks whose drop precedes the loop (door 11 — `CheckDoorOpen`
+            // :88010; jungle 236/702 — `:48493-48500`) already went in before
+            // the loop (`drop_before_cells`).
             if !drop_before_cells {
                 if let Some(drop) = check_drop {
                     kill.object_drops.push(drop);
@@ -2160,6 +2165,21 @@ fn square_tile_frame_ordered(
             }
         }
     }
+}
+
+/// Whether the `Check*` routine's own `Item.NewItem` drop runs BEFORE its
+/// `destroyObject` kill loop in C# (c2999). `CheckDoorOpen` drops the door at
+/// `WorldGen.cs:88009-88010` (`destroyObject = true; DropDoorItem(i, j,
+/// num4);`) ahead of the six-cell `KillTile` loop (`:88011-88021`); the
+/// jungle 236/702 branch spawns its Life Fruit 1291 at `:48493-48500` before
+/// `destroyObject = true` and the 2x2 loop (`:48502-48517`). `CheckDoorClosed`
+/// drops AFTER its loop (`:88091-88104`), like `Check2x1`/`Check3x2`.
+///
+/// c2999 cross-file remainder: the app's `break_drop_events_with`
+/// (`world_sim/editing.rs`) drains `cell_kills` before `object_drops`, so the
+/// record order fixed here is not yet reflected by the app spawn order.
+fn drop_precedes_cells(cell_kind: u16) -> bool {
+    matches!(cell_kind, 11 | 236 | 702)
 }
 
 /// Whether the cell's `Check*` routine carries the `WorldGen.destroyObject`
@@ -7735,6 +7755,10 @@ fn check_door_closed(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 /// (:86355-86368), solidity is checked above/below the hinge
 /// (:86376-86387), and all six cells must be active type-11 (:86396-86412).
 /// Drop = `DropDoorItem(i, j)` (:86415), 16x16 at the trigger cell.
+/// c2999 — in 1.4.6.2 the drop runs BEFORE the kill loop
+/// (`WorldGen.cs:88009-88021`: `destroyObject = true; DropDoorItem(i, j,
+/// num4);` then `KillTile`), so the plan's drop is emitted through
+/// [`drop_precedes_cells`].
 fn check_door_open(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let oy = y - (t.frame_y as i32 % 54) / 18; // :86349
@@ -8004,6 +8028,16 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     } else if kind == 488 {
         // :49553 — `Item.NewItem(…, 9, genRand.Next(10, 21))`: the wood stack
         // count rides the app's genRand seam (the trigger cell's position).
+        // c3000 — `Check3x2`'s tail also calls the side effect
+        // `mysticLogsEvent.FallenLogDestroyed()` after the 5x5 `TileFrame`
+        // ring (`WorldGen.cs:50370-50373`: `if (type == 488)
+        // mysticLogsEvent.FallenLogDestroyed();`), which rescans the overworld
+        // for logs and sets `NPC.Spawner.fairyLog`
+        // (`MysticLogFairiesEvent.cs:127-166`). The port has no
+        // `MysticLogFairiesEvent` (nor `NPC.Spawner.fairyLog`), so the call
+        // has nowhere to land: cross-file remainder (event module + the
+        // `Main.cs:66806`/`:67068` clock hooks + `WorldGen.cs:3259`/`:6945`
+        // load/clear hooks + the app spawner).
         Some(PileLootEvent {
             kind: 488,
             frame_x,
@@ -9287,18 +9321,62 @@ pub struct KillSounds {
 /// `:62575` call has no live port path; when `ReplaceTile` lands it
 /// reuses THIS table, no new cue work).
 ///
-/// Deviation (research D3): the 147/224 arm rolls `genRand.Next(2)` between
-/// `Item48`/`Item49`; the port pins `Item_48` and draws nothing — audio-only
-/// variation with no state effect.
+/// Deviation (research D3): this legacy wrapper pins the 147/224 arm to
+/// `Item_48` and draws nothing — audio-only variation with no state effect.
+/// [`kill_tile_sound_with_rng`] is the C#-faithful entry point (c3001): it
+/// rolls `genRand.Next(2)` for 147/224 on the caller's active `Main.rand`
+/// stream. The app seams still call this pinned form (cross-file remainder).
 pub fn kill_tile_sound(kind: u16, frame_x: i16, fail: bool) -> KillSounds {
+    kill_tile_sound_inner(kind, frame_x, fail, None)
+}
+
+/// `WorldGen.KillTile_PlaySounds(i, j, fail, tileCache)`
+/// (`WorldGen.cs:67064-67212`) — the C#-faithful entry point: the same cue
+/// table as [`kill_tile_sound`], plus the 147/224 snow/ice arm's
+/// `genRand.Next(2)` roll (`WorldGen.cs:67075-67085`: 0 → `SoundID.Item48`,
+/// else `SoundID.Item49`). The roll consumes exactly one draw on the caller's
+/// ACTIVE `Main.rand` stream (`genRand` is `Main.rand`, `WorldGen.cs:4349`)
+/// and only for 147/224 — every other kind never touches `rng`. `fail` does
+/// not gate the roll (the C# arm has no `fail` test).
+///
+/// c3001 cross-file remainder: the app's seams (`world_sim/editing.rs`,
+/// `world_sim/npcs.rs`, `net_apply.rs`, …) still call the pinned
+/// [`kill_tile_sound`], and `edit.rs` needs to re-export this name before
+/// those callers can switch to it.
+pub fn kill_tile_sound_with_rng(
+    kind: u16,
+    frame_x: i16,
+    fail: bool,
+    rng: &mut UnifiedRandom,
+) -> KillSounds {
+    kill_tile_sound_inner(kind, frame_x, fail, Some(rng))
+}
+
+fn kill_tile_sound_inner(
+    kind: u16,
+    frame_x: i16,
+    fail: bool,
+    rng: Option<&mut UnifiedRandom>,
+) -> KillSounds {
     let fx = i32::from(frame_x);
     let grass = Some((6, 1));
     // :66434-66448 — the tail-early arms.
     let first = if kind == 127 || kind == 623 {
         Some((2, 27))
     } else if kind == 147 || kind == 224 {
-        // :66440-66447 — the genRand roll between Item48/Item49 (D3: pinned).
-        Some((2, 48))
+        // `WorldGen.cs:67075-67085` — `if (genRand.Next(2) == 0)
+        // SoundID.Item48 else SoundID.Item49`. The legacy wrapper passes
+        // `None` and pins Item48 (deviation D3, audio-only).
+        Some(match rng {
+            Some(r) => {
+                if r.next_max(2) == 0 {
+                    (2, 48)
+                } else {
+                    (2, 49)
+                }
+            }
+            None => (2, 48),
+        })
     } else if matches!(kind, 161 | 163 | 164 | 200 | 541 | 736) {
         Some((2, 50))
     } else if matches!(kind, 518 | 519 | 528 | 529 | 549 | 637 | 638 | 636) {
@@ -11227,6 +11305,25 @@ mod tests {
     }
 
     #[test]
+    fn c2999_drop_precedes_cells_predicate_matches_csharp_order() {
+        // `CheckDoorOpen` (`WorldGen.cs:88009-88010`): `destroyObject = true;
+        // DropDoorItem(i, j, num4);` runs BEFORE the six-cell `KillTile` loop
+        // (`:88011-88021`) — the door 11 drop is emitted before the cell kills.
+        assert!(drop_precedes_cells(11));
+        // `CheckDoorClosed` (`WorldGen.cs:88091-88104`): the three `KillTile`
+        // calls precede `DropDoorItem` — the drop stays after the loop.
+        assert!(!drop_precedes_cells(10));
+        // `CheckJunglePlant` 236/702 (`WorldGen.cs:48493-48517`): the 1291
+        // `Item.NewItem` precedes `destroyObject = true` + the 2x2 loop.
+        assert!(drop_precedes_cells(236));
+        assert!(drop_precedes_cells(702));
+        // Check2x1/Check3x2-family objects drop after the loop.
+        for kind in [14u16, 15, 18, 26, 87, 88, 103, 186, 187, 488] {
+            assert!(!drop_precedes_cells(kind), "kind {kind}");
+        }
+    }
+
+    #[test]
     fn test_DW_3_1_support_break_kills_the_object_above() {
         // Mining the ground under a chest column: the cascade reaches the
         // chest through `SquareTileFrame`'s neighbourhood and `CheckChest`'s
@@ -12069,6 +12166,51 @@ mod tests {
             assert_eq!(s(kind, 0, false).shatter, Some((13, 1)), "kind {kind}");
         }
         assert_eq!(s(21, 0, false).shatter, None);
+    }
+
+    #[test]
+    fn c3001_kill_tile_sound_with_rng_rolls_147_224() {
+        // `WorldGen.KillTile_PlaySounds` (`WorldGen.cs:67075-67085`):
+        // `if (genRand.Next(2) == 0) PlaySound(SoundID.Item48) else
+        // PlaySound(SoundID.Item49)` — one draw on `Main.rand` (= `genRand`,
+        // `WorldGen.cs:4349`), before the `fail` gate applies to anything.
+        for kind in [147u16, 224] {
+            let mut seen = [false; 2];
+            for seed in 0..64 {
+                let mut rolled = UnifiedRandom::new(seed);
+                let mut probe = rolled.clone();
+                let want = if probe.next_max(2) == 0 {
+                    (2, 48)
+                } else {
+                    (2, 49)
+                };
+                let sounds = kill_tile_sound_with_rng(kind, 0, false, &mut rolled);
+                assert_eq!(sounds.primary, Some(want), "kind {kind} seed {seed}");
+                // Exactly ONE draw: the streams stay in lockstep afterwards.
+                assert_eq!(rolled.next(), probe.next(), "kind {kind} seed {seed}");
+                let idx = if want.1 == 49 { 1 } else { 0 };
+                seen[idx] = true;
+            }
+            assert!(seen[0] && seen[1], "both Item48/Item49 outcomes covered");
+            // `fail: true` (the mining failure tick) still rolls the arm.
+            let mut rolled = UnifiedRandom::new(3);
+            let mut probe = rolled.clone();
+            let want = if probe.next_max(2) == 0 { (2, 48) } else { (2, 49) };
+            let sounds = kill_tile_sound_with_rng(kind, 0, true, &mut rolled);
+            assert_eq!(sounds.primary, Some(want), "kind {kind} fail");
+            assert_eq!(rolled.next(), probe.next(), "kind {kind} fail draw count");
+        }
+        // Every other kind matches the pinned table and never touches `rng`.
+        for kind in [127u16, 623, 161, 518, 530, 13, 1, 138, 231] {
+            let mut rolled = UnifiedRandom::new(7);
+            let mut untouched = UnifiedRandom::new(7);
+            let sounds = kill_tile_sound_with_rng(kind, 0, false, &mut rolled);
+            assert_eq!(sounds, kill_tile_sound(kind, 0, false), "kind {kind}");
+            assert_eq!(rolled.next(), untouched.next(), "kind {kind}: no draw");
+        }
+        // The legacy wrapper stays pinned on Item48 (deviation D3).
+        assert_eq!(kill_tile_sound(147, 0, false).primary, Some((2, 48)));
+        assert_eq!(kill_tile_sound(224, 0, false).primary, Some((2, 48)));
     }
 
     #[test]
