@@ -342,6 +342,10 @@ fn place_curved_line(
                 }
             }
             // The sand fill (`:156-159`): `ResetToType(53)` down to the skirt.
+            // `Tile.ResetToType` (`Tile.cs:249-259`) zeroes `bTileHeader2`/
+            // `bTileHeader3` — the wall autotile cell among them (`Tile.cs:454-
+            // 492`) — while leaving `wall` itself untouched, like the
+            // `ClearEverything` branch above which sets `wall_frame = 0`.
             for j in p.1..num4 {
                 if let Some(t) = world.tile_mut(p.0, j) {
                     t.kind = TILE_SAND;
@@ -350,6 +354,7 @@ fn place_curved_line(
                     t.liquid = 0;
                     t.frame_x = 0;
                     t.frame_y = 0;
+                    t.wall_frame = 0;
                 }
             }
         }
@@ -472,6 +477,39 @@ mod tests {
         let centre = depth(200);
         let edge = depth(151);
         assert!(centre >= edge, "centre {centre} < edge {edge}");
+    }
+
+    #[test]
+    fn sand_fill_resets_the_wall_frame_and_keeps_the_wall() {
+        // `PlaceCurvedLine`'s sand fill calls `Tile.ResetToType(53)`
+        // (`DunesBiome.cs:156-159`), which zeroes `bTileHeader2`/
+        // `bTileHeader3` — the wall autotile cell (`Tile.cs:454-492`) — and
+        // leaves `Tile.wall` untouched (`Tile.cs:249-259`).
+        let (mut world, _) = flat(40, 200);
+        for y in 40..200 {
+            for x in 0..40 {
+                let i = world.index(x, y);
+                world.tiles[i].wall = 4;
+                world.tiles[i].wall_frame = 0x21;
+            }
+        }
+        let surface = DuneSurface::from_area(&world, 0, 40);
+        let desc = DunesDescription {
+            area: Rect::new(0, 10, 40, 60),
+            surface,
+            wind_left: true,
+        };
+        place_curved_line(&mut world, (10, 50), (30, 50), (0, -10), &desc, 40.0);
+        let t = world.tile(20, 50).expect("the centre column is inside the world");
+        assert_eq!(t.kind, TILE_SAND, "the fill planted sand");
+        assert_eq!(t.wall, 4, "ResetToType keeps the wall");
+        assert_eq!(t.wall_frame, 0, "ResetToType zeroes the wall frame");
+        for y in 45..63 {
+            let t = world.tile(20, y).expect("inside the world");
+            if t.active() && t.kind == TILE_SAND {
+                assert_eq!(t.wall_frame, 0, "sand at row {y} keeps a stale wall frame");
+            }
+        }
     }
 
     #[test]

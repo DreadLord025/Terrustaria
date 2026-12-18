@@ -142,12 +142,12 @@ pub(crate) struct RoomStyle {
     /// 34-38`): only `LivingWoodStyleData` overrides (3, 7); every other
     /// style keeps the caller's defaults (the base, `StyleData.cs:102-106`).
     pub bookshelf_min_max: Option<(i32, i32)>,
-    /// `SubStyles` (`:345-350/:592/:754-758`) — the set-clone walk and
+    /// `SubStyles` (`:224/:472/:638`) — the set-clone walk and
     /// `GetStyleForWall` descend into these.
     pub sub_styles: &'static [RoomStyle],
 }
 
-/// `DungeonGenerationStyles.Shimmer` (`DungeonGenerationStyles.cs:189-228`).
+/// `DungeonGenerationStyles.Shimmer` (`DungeonGenerationStyles.cs:65-104`).
 pub(crate) const SHIMMER: RoomStyle = RoomStyle {
     style: 11,
     brick_tile: 667,
@@ -165,7 +165,7 @@ pub(crate) const SHIMMER: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Spider` (`:229-267`).
+/// `DungeonGenerationStyles.Spider` (`:106-144`).
 pub(crate) const SPIDER: RoomStyle = RoomStyle {
     style: 12,
     brick_tile: 156,
@@ -183,7 +183,7 @@ pub(crate) const SPIDER: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.LivingWood` (`:268-306`) — the
+/// `DungeonGenerationStyles.LivingWood` (`:146-184`) — the
 /// `LivingWoodStyleData` bookshelf override (3, 7) (`:34-38`).
 pub(crate) const LIVING_WOOD: RoomStyle = RoomStyle {
     style: 13,
@@ -202,8 +202,8 @@ pub(crate) const LIVING_WOOD: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Cavern` (`:307-351`) — SubStyles
-/// [Shimmer, Spider, LivingWood] (`:345-350`).
+/// `DungeonGenerationStyles.Cavern` (`:186-225`) — SubStyles
+/// [Shimmer, Spider, LivingWood] (`:224`).
 pub(crate) const CAVERN: RoomStyle = RoomStyle {
     style: 1,
     brick_tile: 38,
@@ -221,7 +221,7 @@ pub(crate) const CAVERN: RoomStyle = RoomStyle {
     sub_styles: &[SHIMMER, SPIDER, LIVING_WOOD],
 };
 
-/// `DungeonGenerationStyles.Snow` (`:352-392`).
+/// `DungeonGenerationStyles.Snow` (`:227-267`).
 pub(crate) const SNOW: RoomStyle = RoomStyle {
     style: 2,
     brick_tile: 161,
@@ -239,7 +239,7 @@ pub(crate) const SNOW: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Desert` (`:393-433`).
+/// `DungeonGenerationStyles.Desert` (`:269-309`).
 pub(crate) const DESERT: RoomStyle = RoomStyle {
     style: 3,
     brick_tile: 396,
@@ -257,7 +257,7 @@ pub(crate) const DESERT: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Corruption` (`:434-473`).
+/// `DungeonGenerationStyles.Corruption` (`:311-350`).
 pub(crate) const CORRUPTION: RoomStyle = RoomStyle {
     style: 4,
     brick_tile: 25,
@@ -275,7 +275,7 @@ pub(crate) const CORRUPTION: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Crimson` (`:474-513`).
+/// `DungeonGenerationStyles.Crimson` (`:352-391`).
 pub(crate) const CRIMSON: RoomStyle = RoomStyle {
     style: 5,
     brick_tile: 203,
@@ -293,7 +293,7 @@ pub(crate) const CRIMSON: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Crystal` (`:514-552`).
+/// `DungeonGenerationStyles.Crystal` (`:393-431`).
 pub(crate) const CRYSTAL: RoomStyle = RoomStyle {
     style: 15,
     brick_tile: 385,
@@ -311,8 +311,8 @@ pub(crate) const CRYSTAL: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Hallow` (`:553-593`) — SubStyles [Crystal]
-/// (`:592`).
+/// `DungeonGenerationStyles.Hallow` (`:433-473`) — SubStyles [Crystal]
+/// (`:472`).
 pub(crate) const HALLOW: RoomStyle = RoomStyle {
     style: 6,
     brick_tile: 117,
@@ -330,7 +330,7 @@ pub(crate) const HALLOW: RoomStyle = RoomStyle {
     sub_styles: &[CRYSTAL],
 };
 
-/// `DungeonGenerationStyles.Beehive` (`:634-673`).
+/// `DungeonGenerationStyles.Beehive` (`:516-555`).
 pub(crate) const BEEHIVE: RoomStyle = RoomStyle {
     style: 9,
     brick_tile: 225,
@@ -348,7 +348,7 @@ pub(crate) const BEEHIVE: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.LivingMahogany` (`:674-713`) — a
+/// `DungeonGenerationStyles.LivingMahogany` (`:557-596`) — a
 /// `LivingWoodStyleData`, so the (3, 7) bookshelf override applies.
 pub(crate) const LIVING_MAHOGANY: RoomStyle = RoomStyle {
     style: 14,
@@ -367,8 +367,8 @@ pub(crate) const LIVING_MAHOGANY: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Jungle` (`:714-759`) — SubStyles
-/// [Beehive, LivingMahogany] (`:754-758`).
+/// `DungeonGenerationStyles.Jungle` (`:598-639`) — SubStyles
+/// [Beehive, LivingMahogany] (`:638`).
 pub(crate) const JUNGLE: RoomStyle = RoomStyle {
     style: 8,
     brick_tile: 59,
@@ -386,7 +386,7 @@ pub(crate) const JUNGLE: RoomStyle = RoomStyle {
     sub_styles: &[BEEHIVE, LIVING_MAHOGANY],
 };
 
-/// `DungeonGenerationStyles.GlowingMushroom` (`:594-633`) — style 7,
+/// `DungeonGenerationStyles.GlowingMushroom` (`:475-514`) — style 7,
 /// brick 59 / grass 70 / wall 80; `PlatformItemTypes` = `[2549]`. The
 /// `DungeonGenerationStyles` row the R2 table omitted (the w2-dungeon-content
 /// report's `furniture_style_items` gap): `GetStyleForWall`/the furniture
@@ -408,7 +408,7 @@ pub(crate) const GLOWING_MUSHROOM: RoomStyle = RoomStyle {
     sub_styles: &[],
 };
 
-/// `DungeonGenerationStyles.Temple` (`:760-797`).
+/// `DungeonGenerationStyles.Temple` (`:641-678`).
 pub(crate) const TEMPLE: RoomStyle = RoomStyle {
     style: 10,
     brick_tile: 226,
@@ -427,9 +427,9 @@ pub(crate) const TEMPLE: RoomStyle = RoomStyle {
 };
 
 /// `DungeonGenerationStyles.GetCurrentDungeonStyle`
-/// (`DungeonGenerationStyles.cs:95-135`) — the style-0 wrapper over the
+/// (`DungeonGenerationStyles.cs:680-720`) — the style-0 wrapper over the
 /// rolled colour's genvars fields. `PlatformItemTypes` is `new int[0]`
-/// (`:114`), so `GetPlatformStyle` returns −1 WITHOUT a draw. The window
+/// (`:699`), so `GetPlatformStyle` returns −1 WITHOUT a draw. The window
 /// triple follows the COLOUR roll (`DungeonCrawler.cs:68-91`), not the
 /// drunk wall re-roll (the C# `genVars.brickWallType` IS re-rolled at
 /// `:94-108`, so the wrapper's `BrickWallType` uses the effective wall).
@@ -503,7 +503,7 @@ pub(crate) fn wall_is_in_style(
 }
 
 /// `DungeonGenerationStyles.GetStyleForWall`
-/// (`DungeonGenerationStyles.cs:160-185`) — the style-0 `Main.wallDungeon`
+/// (`DungeonGenerationStyles.cs:745-771`) — the style-0 `Main.wallDungeon`
 /// arm first, then `WallIsInStyle(includeWindows: false, includeExtras:
 /// true)`, then the sub-styles. Returns the index into `styles` (the port
 /// has no heap style objects; the caller indexes its own slice).
@@ -536,7 +536,7 @@ pub(crate) fn style_for_wall(styles: &[RoomStyle], wall_type: u16) -> Option<usi
 /// synthetic index past the slice: `styles.len() + parent_index * 4 + sub_slot`.
 /// Using the parent's actual position (not its `style` id) keeps every
 /// sub-style parent resolvable; C# returns the sub-style object itself
-/// (`DungeonGenerationStyles.cs:176-181`).
+/// (`DungeonGenerationStyles.cs:761-767`).
 fn sub_index(parent_index: usize, parent: &RoomStyle, sub: &RoomStyle) -> usize {
     // Parents have at most 3 sub-styles; a stride of 4 keeps the slots distinct.
     let sub_slot = parent
@@ -1777,7 +1777,7 @@ pub(crate) fn furniture_items_for_style(
 /// listed; the lookup falls back to no substitution for anything else.
 pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems> {
     let lists = match style_id {
-        // Cavern (`:326-342`).
+        // Cavern (`:207-220`).
         1 => FurnitureStyleItems {
             table: Some(&[32, 5894]),
             workbench: Some(&[36, 5896]),
@@ -1794,7 +1794,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[349, 714, 5882]),
             clock: Some(&[359, 5887]),
         },
-        // Snow (`:373-389`).
+        // Snow (`:250-263`).
         2 => FurnitureStyleItems {
             table: Some(&[2248, 5815]),
             workbench: Some(&[2252, 5817]),
@@ -1811,7 +1811,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2100, 5801]),
             clock: Some(&[2594, 5806]),
         },
-        // Desert (`:414-430`).
+        // Desert (`:292-305`).
         3 => FurnitureStyleItems {
             table: Some(&[4314]),
             workbench: Some(&[4315]),
@@ -1828,7 +1828,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[4302]),
             clock: Some(&[4306]),
         },
-        // Corruption (`:455-470`).
+        // Corruption (`:333-346`).
         4 => FurnitureStyleItems {
             table: Some(&[638, 3974, 5773]),
             workbench: Some(&[635, 3975, 5775]),
@@ -1845,7 +1845,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2093, 3961, 5759]),
             clock: Some(&[2593, 3966, 5764]),
         },
-        // Crimson (`:495-510`).
+        // Crimson (`:374-387`).
         5 => FurnitureStyleItems {
             table: Some(&[917, 828, 5794]),
             workbench: Some(&[916, 813, 5796]),
@@ -1862,7 +1862,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2150, 2094, 5780]),
             clock: Some(&[2604, 2598, 5785]),
         },
-        // Hallow (`:574-589`).
+        // Hallow (`:455-468`).
         6 => FurnitureStyleItems {
             table: Some(&[640, 3920]),
             workbench: Some(&[637, 3909]),
@@ -1879,7 +1879,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2099, 3893]),
             clock: Some(&[2602, 3898]),
         },
-        // GlowingMushroom (`:594-633`).
+        // GlowingMushroom (`:497-510`).
         7 => FurnitureStyleItems {
             table: Some(&[2550]),
             workbench: Some(&[814]),
@@ -1896,7 +1896,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2541]),
             clock: Some(&[2599]),
         },
-        // Jungle (`:736-751`).
+        // Jungle (`:621-634`).
         8 => FurnitureStyleItems {
             table: Some(&[639]),
             workbench: Some(&[636]),
@@ -1913,7 +1913,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2098]),
             clock: Some(&[2597]),
         },
-        // Beehive (`:655-670`).
+        // Beehive (`:538-551`).
         9 => FurnitureStyleItems {
             table: Some(&[1717]),
             workbench: Some(&[2251]),
@@ -1930,7 +1930,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2095]),
             clock: Some(&[2240]),
         },
-        // Temple (`:779-794`) — the only style with a vase/statue row.
+        // Temple (`:661-674`) — the only style with a vase/statue row.
         10 => FurnitureStyleItems {
             table: Some(&[1144]),
             workbench: Some(&[1145]),
@@ -1947,7 +1947,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2101]),
             clock: Some(&[2595]),
         },
-        // Shimmer (`:210-225`).
+        // Shimmer (`:87-100`).
         11 => FurnitureStyleItems {
             table: Some(&[5565]),
             workbench: Some(&[5566]),
@@ -1964,7 +1964,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[5552]),
             clock: Some(&[5557]),
         },
-        // Spider (`:249-264`).
+        // Spider (`:127-140`).
         12 => FurnitureStyleItems {
             table: Some(&[32]),
             workbench: Some(&[36]),
@@ -1981,7 +1981,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[349, 714]),
             clock: Some(&[359]),
         },
-        // LivingWood (`:288-303`) and LivingMahogany (`:695-710`) — the
+        // LivingWood (`:167-180`) and LivingMahogany (`:579-592`) — the
         // same furniture rows (both LivingWoodStyleData).
         13 | 14 => FurnitureStyleItems {
             table: Some(&[829]),
@@ -1999,7 +1999,7 @@ pub(crate) fn furniture_style_items(style_id: u8) -> Option<FurnitureStyleItems>
             candelabra: Some(&[2149]),
             clock: Some(&[2596]),
         },
-        // Crystal (`:534-549`).
+        // Crystal (`:414-427`).
         15 => FurnitureStyleItems {
             table: Some(&[3920]),
             workbench: Some(&[3909]),
@@ -4293,7 +4293,7 @@ mod tests {
     }
 
     /// GetStyleForWall: the style-0 Main.wallDungeon arm, the extras walk
-    /// and the sub-style descent (`DungeonGenerationStyles.cs:160-185`).
+    /// and the sub-style descent (`DungeonGenerationStyles.cs:745-771`).
     #[test]
     fn w4_f24_style_for_wall_resolves_subs() {
         let quad0 = vec![
@@ -4642,7 +4642,7 @@ mod tests {
         assert_eq!(e.next_max(1000), f.next_max(1000), "one Next(len) per pick");
         assert!(picked == 32 || picked == 5894);
         // The chain's ORDER is observable with Cavern's 2-long lamp and
-        // 3-long candelabra lists (`DungeonGenerationStyles.cs:326-342`):
+        // 3-long candelabra lists (`DungeonGenerationStyles.cs:207-220`):
         // the C# draws lamp BEFORE candelabra
         // (`DungeonGlobalGroundFurniture.cs:359-360`), so a swapped pair
         // lands on a different stream and picks different items.
@@ -4770,7 +4770,7 @@ mod tests {
     }
 
     /// The style-7 (`GlowingMushroom`) row + its mushroom item table
-    /// (`DungeonGenerationStyles.cs:594-633`): the dual quad's table the R2
+    /// (`DungeonGenerationStyles.cs:475-514`): the dual quad's table the R2
     /// slice omitted, plus the item→`(createTile, placeStyle)` rows
     /// (`Item.SetDefaults`; `itemdata.rs`).
     #[test]
