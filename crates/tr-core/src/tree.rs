@@ -317,7 +317,15 @@ impl Foliage {
         let frame = tree_frame(frame_y);
         match TreeVariant::of(kind) {
             Some(variant @ (TreeVariant::Gem | TreeVariant::Vanity | TreeVariant::Ash)) => {
-                if !variant.ground_valid(ground_kind as i32) {
+                // The foliage probes test the raw ground tables, not the grow
+                // test: `GetVanityTreeFoliageData` scans `Conversion.Grass`
+                // (`WorldGen.cs:63430`) without `VanityTreeGroundTest`'s
+                // 23/199 exclusion (`:30619-30630`).
+                let ground_ok = match variant {
+                    TreeVariant::Vanity => crate::tiledata::SET_GRASS.has(ground_kind),
+                    _ => variant.ground_valid(ground_kind as i32),
+                };
+                if !ground_ok {
                     return None;
                 }
                 return Some(match variant {
@@ -521,15 +529,17 @@ pub fn foliage_at(
             let Some(t) = world.tile(tx, y + dy) else {
                 break;
             };
-            // The foliage probes use the raw ground tests: `GetVanityTreeFoliageData`
-            // scans `Conversion.Grass[tile.type]` (`WorldGen.cs:62816`) without the
-            // grow test's 23/199 exclusion (`VanityTreeGroundTest`, `:30317-30328`);
-            // the gem/ash probes match `ground_valid` (`:62851`, `:62792`).
+            // The foliage probes inspect only `tile.type` (no `active()` gate)
+            // and use the raw ground tests: `GetVanityTreeFoliageData` scans
+            // `Conversion.Grass[tile.type]` (`WorldGen.cs:63430`) without the
+            // grow test's 23/199 exclusion (`VanityTreeGroundTest`,
+            // `:30619-30630`); the gem/ash probes match `ground_valid`
+            // (`:63465`, `:63406`).
             let ground_ok = match variant {
                 TreeVariant::Vanity => crate::tiledata::SET_GRASS.has(t.kind),
                 _ => variant.ground_valid(t.kind as i32),
             };
-            if t.active() && ground_ok {
+            if ground_ok {
                 return Foliage::for_ground_at(world, x, tx, y + dy, kind, t.kind, frame_y);
             }
         }
@@ -539,10 +549,11 @@ pub fn foliage_at(
         let Some(t) = world.tile(tx, y + dy) else {
             return None;
         };
-        // `GetCommonTreeFoliageData` switches on the cell's type and only the
-        // ten ground families return true (`WorldGen.cs:62898-62922`); anything
-        // else (a herb, a torch, a foreign trunk) falls through to the next cell.
-        if t.active() && is_common_ground(t.kind) {
+        // `GetCommonTreeFoliageData` switches on the cell's raw `type`
+        // (`WorldGen.cs:63512-63548`, no `active()` gate) and only the ten
+        // ground families return true; anything else (a herb, a torch, a
+        // foreign trunk) falls through to the next cell.
+        if is_common_ground(t.kind) {
             return Foliage::for_ground_at(world, x, tx, y + dy, kind, t.kind, frame_y);
         }
     }
@@ -1324,6 +1335,35 @@ mod tests {
         t.kind = kind;
         t.flags |= FLAG_ACTIVE;
         w.tiles[i] = t;
+    }
+
+    /// A15-149/A15-150 (`WorldGen.cs:63430-63440`, `:63512-63548`): the
+    /// foliage probes test the raw ground tables (vanity accepts the 23/199
+    /// grass kinds the grow test excludes) and read `tile.type` regardless of
+    /// `active()`.
+    #[test]
+    fn foliage_probe_reads_raw_ground_and_ignores_active() {
+        let mut w = World::new("t".into(), 64, 64);
+        // Vanity 596 over corruption grass 23: `for_ground` accepts it even
+        // though `VanityTreeGroundTest` (`:30619-30630`) rejects 23.
+        put(&mut w, 20, 12, 23);
+        let f = foliage_at(&w, 20, 10, TreePart::Top, 198, 596).expect("vanity over 23");
+        assert_eq!((f.style, f.top_w, f.top_h), (29, 118.0, 96.0));
+        // Crimson 199 is the same, style 30 for 616.
+        put(&mut w, 20, 12, 199);
+        let f = foliage_at(&w, 20, 10, TreePart::Top, 198, 616).expect("vanity over 199");
+        assert_eq!(f.style, 30);
+        // The grow test keeps the 23/199 exclusion.
+        assert!(!TreeVariant::Vanity.ground_valid(23));
+        assert!(!TreeVariant::Vanity.ground_valid(199));
+        assert!(TreeVariant::Vanity.ground_valid(2));
+        // An inactive ground tile still stops the walk (the C# probes only
+        // read `tile.type`).
+        let i = w.index(20, 12);
+        w.tiles[i] = crate::tile::Tile { kind: 2, ..Default::default() };
+        assert!(!w.tiles[i].active());
+        let common = foliage_at(&w, 20, 10, TreePart::Top, 198, 5).expect("inactive ground");
+        assert_eq!(common.style, 0);
     }
 
     #[test]

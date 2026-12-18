@@ -617,14 +617,17 @@ fn is_it_a_trigger(t: &Tile) -> bool {
 }
 
 /// `Tile.ResetToType` (`Tile.cs:249-259`): liquid 0, `sTileHeader = 32`
-/// (active, no half-brick/actuator/inactive), the other headers 0, frames 0,
-/// the new kind. The wall is kept (the C# does not touch it).
+/// (active, no half-brick/actuator/inactive), `bTileHeader`/`bTileHeader2`/
+/// `bTileHeader3` 0 (the slope/paint `meta` and the wall frame — `bTileHeader2/3`
+/// hold wallFrameX/Y, `Tile.cs:454-492`), frames 0, the new kind. The wall is
+/// kept (the C# does not touch it).
 fn reset_to_type(t: &mut Tile, kind: u16) {
     t.liquid = 0;
     t.flags = FLAG_ACTIVE;
     t.meta = 0;
     t.frame_x = 0;
     t.frame_y = 0;
+    t.wall_frame = 0;
     t.kind = kind;
 }
 
@@ -1525,6 +1528,35 @@ mod tests {
         };
         tile_cleanup(&mut sky, &mut Rng(42), &sky_opts);
         assert_eq!(sky.tiles, before, "skyblock skips the pass");
+    }
+
+    /// c3239 (`Tile.cs:249-259`): `ResetToType` zeroes `bTileHeader2/3` — the
+    /// wall frame among them (`Tile.cs:454-492`) — plus liquid, headers,
+    /// frames and slope/paint, keeping the wall; the boulder-above reset in
+    /// [`clear_broken_traps_capped`] calls it over the 2×2 block.
+    #[test]
+    fn reset_to_type_clears_the_wall_frame_and_headers() {
+        let mut t = Tile {
+            kind: 138,
+            wall: 4,
+            frame_x: 18,
+            frame_y: 36,
+            liquid: 120,
+            flags: FLAG_ACTIVE
+                | crate::tile::FLAG_ACTUATOR
+                | crate::tile::FLAG_HALF_BRICK
+                | crate::tile::FLAG_INACTIVE,
+            meta: 0xff,
+            wall_frame: 0x23,
+        };
+        reset_to_type(&mut t, 1);
+        assert_eq!(t.kind, 1, "the new kind");
+        assert_eq!(t.wall, 4, "the wall is kept (Tile.cs:249-259)");
+        assert_eq!(t.wall_frame, 0, "bTileHeader2/3 zeroed -> wall_frame 0");
+        assert_eq!(t.liquid, 0);
+        assert_eq!(t.flags, FLAG_ACTIVE, "only the active bit survives");
+        assert_eq!(t.meta, 0, "slope + paint cleared");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
     }
 
     // --- W4-d106 R5 witnesses (written NOT run — code-only branch) ----------

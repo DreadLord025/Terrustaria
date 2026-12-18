@@ -162,10 +162,12 @@ pub struct WhipCurveInputs {
 /// `Projectile.FillWhipControlPoints` (`Projectile.cs:48278-48335`): the `segments + 1`
 /// control points of the whip's curve, in the C# append order (the arm position first).
 pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) -> Vec<Vec2> {
-    // `num = (proj.ai[0] + frameOffset) / timeToFlyOut`; the CobWhip's remap.
+    // `num = (proj.ai[0] + frameOffset) / timeToFlyOut`; the CobWhip's remap
+    // (`Projectile.cs:49141-49144`): `Utils.Remap(num, 0f, 1f, 0.3f, 0.95f)` is
+    // the clamped overload (`Utils.cs:315-348`, default `clamped = true`).
     let mut num = (i.ai0 + i.frame_offset as f32) / settings.time_fly_out;
     if i.kind == 1028 {
-        num = num * 0.65 + 0.3;
+        num = num.clamp(0.0, 1.0) * 0.65 + 0.3;
     }
     let num2 = 0.5f32;
     let num3 = 1.0 + num2;
@@ -593,8 +595,9 @@ pub fn summon_tag_damage_multiplier(proj_kind: u16) -> f32 {
     if proj_kind == SMOLSTAR { 0.669 } else { 1.0 }
 }
 
-/// `TagDamageChanges` (`GameContent/Items/TagDamageChanges.cs`) — the per-hit damage
-/// accumulator every active tag effect modifies. `None` carries the 1f multiplier.
+/// `TagDamageChanges` (`GameContent/Items/TagDamageChanges.cs:3-19`) — the per-hit
+/// damage accumulator every active tag effect modifies (the five C# fields).
+/// `Default`/`none` carries the 1f multiplier.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TagDamageChanges {
     pub add_projectile_tag_damage: bool,
@@ -602,7 +605,6 @@ pub struct TagDamageChanges {
     pub added_flat_damage: i32,
     pub total_damage_multiplier: f32,
     pub crit: Option<bool>,
-    pub highest_added_base_damage: i32,
 }
 
 impl Default for TagDamageChanges {
@@ -620,22 +622,18 @@ impl TagDamageChanges {
             added_flat_damage: 0,
             total_damage_multiplier: 1.0,
             crit: None,
-            highest_added_base_damage: 0,
         }
     }
 }
 
-/// `WhipTagEffect.ModifyTaggedHit` (`GameContent/Items/WhipTagEffect.cs:61-73`) — the
-/// base "tagged hit" arm: the flat `TagDamage` add with the highest tracking and the
-/// crit roll. The roll runs even at `CritChance == 0` (the C# `Main.rand.Next(100)`
-/// always fires — the stream must match).
+/// `WhipTagEffect.ModifyTaggedHit` (`GameContent/Items/WhipTagEffect.cs:62-70`) — the
+/// base "tagged hit" arm: the flat `TagDamage` add and the crit roll. The roll runs
+/// even at `CritChance == 0` (the C# `Main.rand.Next(100)` always fires — the stream
+/// must match).
 pub fn modify_tagged_hit(e: &TagEffect, changes: &mut TagDamageChanges, rng: &mut dyn DropRng) {
     changes.add_projectile_tag_damage = true;
     changes.added_base_damage += e.tag_damage;
-    if changes.highest_added_base_damage < e.tag_damage {
-        changes.highest_added_base_damage = e.tag_damage;
-    }
-    // `WhipTagEffect.cs:69`: `Main.rand.Next(100) < CritChance` — the roll is
+    // `WhipTagEffect.cs:66`: `Main.rand.Next(100) < CritChance` — the roll is
     // 0..99 (NOT the 1..100 the projectile class-crit rolls use), so a 10%
     // tag crits on 0..9. The draw fires even at `CritChance == 0`.
     if rng.next_range(0, 100) < e.crit_chance {
@@ -956,6 +954,24 @@ mod tests {
             "full-swing tip {:?}",
             tip_b
         );
+        // `Utils.Remap` clamps the progress to [0, 1]: the previous-frame
+        // render at ai0 = 0 (num = -1/timeFlyOut < 0) and an over-time ai0
+        // both saturate at the 0.3 / 0.95 endpoints.
+        let below = fill_whip_control_points(&curve_inputs(1028, 0.0, -1), &settings);
+        assert!(
+            (below[settings.segments] - tip_a).length() < 1e-4,
+            "negative progress clamps to the 0.3 endpoint: {:?}",
+            below[settings.segments]
+        );
+        let above = fill_whip_control_points(
+            &curve_inputs(1028, 2.0 * settings.time_fly_out, 0),
+            &settings,
+        );
+        assert!(
+            (above[settings.segments] - tip_b).length() < 1e-4,
+            "progress > 1 clamps to the 0.95 endpoint: {:?}",
+            above[settings.segments]
+        );
     }
 
     #[test]
@@ -1128,7 +1144,6 @@ mod tests {
         modify_tagged_hit(e, &mut changes, &mut FixedRoll(4));
         assert!(changes.add_projectile_tag_damage);
         assert_eq!(changes.added_base_damage, 20);
-        assert_eq!(changes.highest_added_base_damage, 20);
         assert_eq!(changes.crit, Some(true));
         let mut no_crit = TagDamageChanges::none();
         modify_tagged_hit(e, &mut no_crit, &mut FixedRoll(95));
@@ -1160,12 +1175,11 @@ mod tests {
 
     #[test]
     fn the_tag_damage_math_reproduces_the_c_sharp_line() {
-        // The `Projectile.cs:12924` line, verbatim shape: the inner float arm truncates
-        // to int, then joins `num10 + added_flat`, then × the total multiplier.
+        // The `Projectile.cs:12881-12883` lines, verbatim shape: the inner float
+        // arm truncates to int, then joins `base + added_flat`, then × the total
+        // multiplier.
         fn c_sharp_line(base: i32, changes: &TagDamageChanges, bonus_tag: i32, proj: u16) -> i32 {
-            let inner = (changes.highest_added_base_damage as f32
-                + (changes.added_base_damage - changes.highest_added_base_damage) as f32 * 1.0
-                + bonus_tag as f32)
+            let inner = (changes.added_base_damage + bonus_tag) as f32
                 * summon_tag_damage_multiplier(proj);
             ((base + inner as i32 + changes.added_flat_damage) as f32
                 * changes.total_damage_multiplier) as i32
