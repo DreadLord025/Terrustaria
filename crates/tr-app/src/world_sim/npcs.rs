@@ -514,12 +514,19 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         if pending > 0 {
             if let Some(p) = app.player.as_ref() {
                 let (cx, cy) = p.center();
-                crate::world_sim::items::spawn_item_drop_px(
+                // `GetOrDropItem` → `Item.RequestNewItem(..., Center, type,
+                // stack, prefix, ...)` (`Player.cs:7185`): the drop CENTRE is
+                // the player's `Center` (`worldItem.Center = center`,
+                // `Item.cs:41928`), so the `ItemDrop` top-left is `Center -
+                // SIZE/2` and the carried prefix 0 skips the `Prefix(-1)` roll
+                // (`Item.cs:511-514`).
+                crate::world_sim::items::spawn_item_drop_centre_prefix(
                     &mut app.items,
                     app.rngs.global(),
                     3750,
                     pending,
                     Vec2::new(cx, cy),
+                    0,
                 );
             }
         }
@@ -6052,10 +6059,11 @@ pub(crate) fn apply_tower_shield_gates(app: &mut App) {
 /// `FinalizeProjectile`'s 93/113/gem arms `:22043-22061`). The witness
 /// census pins it (`the_spawn_loop_draws_nothing`).
 ///
-/// Position convention: the port's hostile-shot seam carries the CENTRE
-/// (the C# `NewProjectile` subtracts half the extent at `:10876-10877`;
-/// the port's `ai_tower_damage_bolt` reads `pos` as the centre — the
-/// recorded arm deviation, audit research/53 §3.1). Owner: the port's
+/// Position convention: the C# `NewProjectile` stores the `(X, Y)` arguments
+/// as the new projectile's CENTRE (`position = (X - width*0.5, Y -
+/// height*0.5)`, `Projectile.cs:10943-10944`; 629 is 8x8, `:6797-6798`), and
+/// the port's hostile seam (`spawn_hostile_ai`) takes the TOP-LEFT, so the
+/// spawn converts through `new_projectile_pos`. Owner: the port's
 /// hostile seam folds `Main.myPlayer` to 255 (the established fold); the
 /// spend gates on `netMode != 1`, not the owner (`Projectile.cs:74299`).
 pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
@@ -6110,10 +6118,13 @@ pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
             .unwrap_or(-1.0);
         let (cx, cy) = npc.center();
         // `Projectile.NewProjectile(source, Center.X, Center.Y, 0f, 0f,
-        // 629, 0, 0f, Main.myPlayer, FindFirstNPC(host))`.
+        // 629, 0, 0f, Main.myPlayer, FindFirstNPC(host))`
+        // (`NPC.cs:80247`): `NewProjectile` stores the centre minus
+        // half the 8x8 box (`Projectile.cs:10943-10944`/`:6797-6798`).
+        let (sx, sy) = new_projectile_pos(crate::projectile::TOWER_DAMAGE_BOLT, cx, cy);
         app.projectiles.spawn_hostile_ai(
             crate::projectile::TOWER_DAMAGE_BOLT,
-            Vec2::new(cx, cy),
+            Vec2::new(sx, sy),
             Vec2::ZERO,
             0,
             0.0,
@@ -6560,6 +6571,8 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
 /// rect overload's `(int)X + Width/2, (int)Y + Height/2`, `Item.cs:41843` —
 /// the position TRUNCATES before the half-box add, W4-f36; the same
 /// convention the coin drops pin, `death.rs`'s `(int)position + Width/2`).
+/// `NewItem` then sets `worldItem.Center = center` (`Item.cs:41928`), so the
+/// spawn uses the centre entry (`centre - SIZE/2`), not the rect-left seam.
 /// The rolls
 /// ride the caller's stream through the `spawn_item_drop_px` seam (the
 /// module's zero-RNG-decisions contract — the decision draws nothing, the
@@ -6599,7 +6612,9 @@ fn dd2_drop_medals(app: &mut App, medals: i32) {
         // swap in the port's batched-death model (the S1-E-21c recorded
         // deviation — the C# strikes under the player's stage).
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
-        crate::world_sim::items::spawn_item_drop_px(
+        // `pos` is the C# `worldItem.Center` (`Item.cs:41928`): the centre
+        // entry places the box at `centre - SIZE/2`.
+        crate::world_sim::items::spawn_item_drop_centre(
             &mut app.items,
             rng,
             tr_core::dd2::MEDAL_ITEM,
@@ -6695,7 +6710,9 @@ fn dd2_crystal_drop(app: &mut App, dead: &Npc) {
     }
     let (cx, cy) = dead.center();
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
-    crate::world_sim::items::spawn_item_drop_px(
+    // `Item.NewItem(source, Center, 3822)` sets `worldItem.Center = Center`
+    // (`Item.cs:41928`), so the drop's top-left is `Center - SIZE/2`.
+    crate::world_sim::items::spawn_item_drop_centre(
         &mut app.items,
         rng,
         tr_core::dd2::ENERGY_CRYSTAL_ITEM,
@@ -13257,7 +13274,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // Floater's fade-out `:39533`) — those play NO death sound (the
         // C# deactivates directly, never reaching `:78186`).
         if !npc.moon_despawn_kill {
-            if let Some(cue) = npc.kind.death_sound() {
+            if let Some(cue) = death_cue(npc) {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateNpcs);
                 app.audio.play_npc_death_sound(cue, npc.x, npc.y, rng);
             }
@@ -16995,6 +17012,24 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     Some(resets_money)
 }
 
+/// `NPC.checkDead`'s death cue (`NPC.cs:79142-79149`): the kind's
+/// `DeathSound` with the Shimmered Pirate override —
+/// `if (type == 229 && IsShimmerVariant) legacySoundStyle =
+/// SoundID.NPCDeath6;` (`:79143-79146`). The C# `IsShimmerVariant`
+/// (`NPC.cs:6744-6754`) is variation 1 AND the `ShimmerTownTransform[type]`
+/// row, i.e. `npc_hit_effect_a::is_shimmer_variant`.
+fn death_cue(npc: &Npc) -> Option<&'static str> {
+    if npc.kind == NpcKind::Pirate
+        && crate::npc_hit_effect_a::is_shimmer_variant(
+            npc.kind.cs_id() as i32,
+            npc.variation_index,
+        )
+    {
+        return Some("NPC_Killed_6");
+    }
+    npc.kind.death_sound()
+}
+
 /// Test seam: replay the death batch's pre-`DoDeathEvents` `UpdateNPCs` draws
 /// for one NPC — the dust burst (`:10661-10672`), the `HitEffect` dispatch
 /// (`:10677`), the death cue (`:10691-10697`) and `NPCLoot` (`spawn_loot`).
@@ -17016,7 +17051,7 @@ pub(crate) fn death_draws_before_event(app: &mut App, npc: &Npc) {
     let mut scratch = npc.clone();
     death_hit_effect_dispatch(app, &mut scratch, head);
     if !npc.moon_despawn_kill {
-        if let Some(cue) = npc.kind.death_sound() {
+        if let Some(cue) = death_cue(npc) {
             let rng = app.rngs.stream(RngKey::UpdateNpcs);
             app.audio.play_npc_death_sound(cue, npc.x, npc.y, rng);
         }
@@ -17035,7 +17070,15 @@ pub(crate) fn death_draws_before_event(app: &mut App, npc: &Npc) {
 /// The Twins' first death also zeroes it (`DoDeathEvents_BeforeLoot`,
 /// `NPC.cs:78920` — the first eye drops no coins either).
 pub(crate) fn spawn_coins(app: &mut App, npc: &Npc, value_zeroed: bool) {
-    let (x, y) = npc.center();
+    // `Item.NewItem(source, (int)position.X, (int)position.Y, width, height,
+    // 71, num8)` (`NPC.cs:80719`; the 72/73 arms `:80701`/`:80687`) delegates
+    // to the centre overload (`Item.cs:41843`), and `NewItem` sets
+    // `worldItem.Center = center` (`:41928`): the item CENTRE is the NPC rect
+    // centre, so the `ItemDrop` top-left is `centre - SIZE/2` (the
+    // spawn_loot / emit_heal_drop convention).
+    let (ncx, ncy) = npc.center();
+    let x = ncx - crate::item::SIZE * 0.5;
+    let y = ncy - crate::item::SIZE * 0.5;
     // `DoDeathEvents_BeforeLoot` (`NPC.cs:78916-78923`): the first Twin's
     // death zeroes `value` before DropMoney reads it. The batch pre-pass
     // cleared `boss` on that first eye (I5-1/I7-2).
@@ -19236,6 +19279,28 @@ mod tests {
         }
     }
 
+    /// AUDIT 3 c2832 (`a11-070`, `NPC.cs:79142-79149`): the Shimmered Pirate
+    /// (229) overrides its `DeathSound` (`NPC_Killed_1`) with
+    /// `SoundID.NPCDeath6` when `type == 229 && IsShimmerVariant`
+    /// (`:79143-79146`; `IsShimmerVariant` = variation 1 && the
+    /// `ShimmerTownTransform[229]` row, `:6744-6754`). The override is the
+    /// 229-only row: another shimmered town NPC keeps its kind's cue.
+    #[test]
+    fn c2832_shimmered_pirate_death_cue_is_npc_death_6() {
+        let mut pirate = Npc::new(NpcKind::Pirate, 100.0, 100.0, 1, 0.0);
+        pirate.variation_index = 0;
+        assert_eq!(death_cue(&pirate), Some("NPC_Killed_1"));
+        pirate.variation_index = 1;
+        assert_eq!(death_cue(&pirate), Some("NPC_Killed_6"));
+        let mut guide = Npc::new(NpcKind::Guide, 100.0, 100.0, 1, 0.0);
+        guide.variation_index = 1;
+        assert_eq!(
+            death_cue(&guide),
+            Some("NPC_Killed_1"),
+            "the override names only type 229"
+        );
+    }
+
     /// W4-e26 — `NPC.checkDead`'s town-NPC luck arm (`NPC.cs:78138-78143`
     /// → `NPCLuck` `:81628-81652`): the Guide's death grants +43200/3
     /// ladybug time, any other town NPC −10800/3, the Clothier (54)
@@ -20518,6 +20583,49 @@ mod tests {
         );
     }
 
+    /// AUDIT 3 c2844 (`a11-061`): the Party Girl's FreeCake overflow drop
+    /// (`ConditionalDialogue.cs:53-55` → `Player.cs:7185`
+    /// `Item.RequestNewItem(..., Center, 3750, stack, prefix 0)` →
+    /// `worldItem.Center = center` `Item.cs:41928`) lands its top-left at the
+    /// player centre minus SIZE/2, not at the centre (the pre-fix
+    /// `spawn_item_drop_px` drop sat 8 px right/down plus the +1 px rect-left
+    /// bias).
+    #[test]
+    fn c2844_free_cake_overflow_drop_is_centre_minus_half_box() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let world = app.world.clone();
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 32.0;
+        player.y = 100.0;
+        let (px, py) = player.center();
+        app.player = Some(player);
+        app.world = world;
+        // Full inventory: the cake (3750) cannot be picked up and overflows.
+        let full = crate::item::ItemSlot {
+            kind: 1,
+            name: "",
+            count: 9999,
+            prefix: 0,
+        };
+        for s in app.inventory.iter_mut() {
+            *s = full;
+        }
+        let mut girl = Npc::new(NpcKind::PartyGirl, 32.0, 100.0, 1, 0.0);
+        girl.hp = girl.max_hp;
+        app.npcs.push(girl);
+        app.world_events.free_cake = true;
+        app.place_down = true;
+        assert!(talk_to_npc(&mut app, false).is_some(), "the cake talk");
+        let drop = app
+            .items
+            .iter()
+            .find(|d| d.kind == 3750)
+            .expect("the cake overflow drop");
+        assert_eq!(drop.count, 1);
+        assert_eq!(drop.prefix, 0, "RequestNewItem keeps the carried prefix 0");
+        assert_eq!(drop.pos, Vec2::new(px - 8.0, py - 8.0));
+    }
+
     /// W4-d79 — the DyeTrader Strange Plants turn-in (`Main.cs:41070-41088`):
     /// the plant scan + decrement, the case-24 Chat cue (`:40016`, draw-free),
     /// the stack-6 dye reward at the trader's centre, the HasPlant line. An
@@ -21027,6 +21135,31 @@ mod tests {
             *a.rngs.stream(crate::app::RngKey::UpdateNpcs),
             clean,
             "the blood-moon Next(101) bump joins the stream"
+        );
+    }
+
+    /// AUDIT 3 c2844 (`a11-051`/`a11-061`, `NPC.cs:80719` → `Item.cs:41843` →
+    /// `worldItem.Center = center` `:41928`): the coin stacks' `ItemDrop`
+    /// top-left is the NPC rect centre minus half the 16x16 box, not the
+    /// centre itself (the pre-fix drop sat 8 px right and 8 px down).
+    #[test]
+    fn c2844_spawn_coins_places_the_stack_at_centre_minus_half_box() {
+        let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let npc = Npc::new(NpcKind::EyeOfCthulhu, 300.25, 400.75, 1, 0.0);
+        let (cx, cy) = npc.center();
+        spawn_coins(&mut a, &npc, false);
+        let coins: Vec<&ItemDrop> = a
+            .items
+            .iter()
+            .filter(|d| matches!(d.kind, 71..=74))
+            .collect();
+        assert!(!coins.is_empty(), "the EoC value mints a coin stack");
+        assert!(
+            coins
+                .iter()
+                .all(|d| d.pos == Vec2::new(cx - 8.0, cy - 8.0)),
+            "every coin top-left is the NPC centre - SIZE/2: {:?}",
+            coins.iter().map(|d| d.pos).collect::<Vec<_>>()
         );
     }
 
@@ -27392,7 +27525,7 @@ mod dd2_victory_tests {
         // the spawns ride the caller's stream (the core module's witness).
         let mut app = base_app();
         app.world.dd2_wave = 1;
-        let dead = Npc::new(NpcKind::DD2GoblinT1, 100.0, 100.0, 1, 0.0);
+        let dead = Npc::new(NpcKind::DD2GoblinT1, 100.25, 100.5, 1, 0.0);
         for kills in 0..=30 {
             app.world.dd2_wave_kills = kills as f32;
             dd2_crystal_drop(&mut app, &dead);
@@ -27404,6 +27537,16 @@ mod dd2_victory_tests {
             .collect();
         assert_eq!(crystals.len(), 10, "20 * 30/60");
         assert!(crystals.iter().all(|d| d.count == 1), "one per drop");
+        // `Item.NewItem(source, Center, 3822)` sets `worldItem.Center =
+        // Center` (`Item.cs:41928`): the item top-left is the dead NPC's
+        // float centre minus SIZE/2 (8, 8).
+        let (cx, cy) = dead.center();
+        assert!(
+            crystals
+                .iter()
+                .all(|d| d.pos == Vec2::new(cx - 8.0, cy - 8.0)),
+            "each 3822 sits at the body centre - SIZE/2"
+        );
         assert_eq!(app.world.dd2_crystal_drops.already_dropped, 10);
         assert_eq!(app.world.dd2_crystal_drops.to_drop, 20);
         // Past the pace: no more drops at the same progress.
@@ -27570,9 +27713,9 @@ mod dd2_victory_tests {
     fn the_medal_drop_sits_at_the_truncated_rect_centre() {
         // `:809` calls the OBSOLETE RECT overload: `(int)nPC.position.X +
         // (int)nPC.Size.X / 2` (`Item.cs:41843`) — the position truncates
-        // BEFORE the half-box add (the crystal's 40x40 box, half 20). The
-        // seam's +1 px X offset rides `spawn_item_drop_px` (the module's
-        // pinned box-left convention, d124's starter-drop witness).
+        // BEFORE the half-box add (the crystal's 40x40 box, half 20) — then
+        // `NewItem` sets `worldItem.Center = center` (`Item.cs:41928`), so the
+        // `ItemDrop` top-left is `centre - SIZE/2` (8, 8).
         let mut app = base_app();
         crystal(&mut app);
         let ci = app
@@ -27591,8 +27734,8 @@ mod dd2_victory_tests {
         assert_eq!(drops.len(), 1);
         let cx = (150.0 * TILE_PX + 0.75) as i32 as f32 + 20.0;
         let cy = (112.0 * TILE_PX + 0.9) as i32 as f32 + 20.0;
-        assert_eq!(drops[0].pos.x, cx + 1.0, "trunc X + 40/2 (+1 seam px)");
-        assert_eq!(drops[0].pos.y, cy, "trunc Y + 40/2");
+        assert_eq!(drops[0].pos.x, cx - 8.0, "trunc X + 40/2 - SIZE/2");
+        assert_eq!(drops[0].pos.y, cy - 8.0, "trunc Y + 40/2 - SIZE/2");
         assert_eq!(drops[0].count, 3, "the whole stack, one item");
         assert_eq!(drops[0].prefix, 0, "3817 is not prefixable — no roll");
     }
@@ -27631,8 +27774,8 @@ mod dd2_victory_tests {
             .collect();
         assert_eq!(drops.len(), 2, "one stack per LIVE 548");
         assert!(drops.iter().all(|d| d.count == 15));
-        assert_eq!(drops[0].pos.x, 150.0 * TILE_PX + 20.0 + 1.0, "npc order");
-        assert_eq!(drops[1].pos.x, 170.0 * TILE_PX + 20.0 + 1.0);
+        assert_eq!(drops[0].pos.x, 150.0 * TILE_PX + 20.0 - 8.0, "npc order");
+        assert_eq!(drops[1].pos.x, 170.0 * TILE_PX + 20.0 - 8.0);
     }
 
     /// W4-g13 (doc-sweep) — the medal spawn census: each `Item.NewItem`
@@ -28213,12 +28356,18 @@ mod pillar_shield_loop_tests {
         assert_eq!(b.vel, Vec2::ZERO, "the 0f, 0f velocity");
         assert_eq!(b.ai[0], host as f32, "ai0 is the host NPC index");
         assert_eq!(b.ai[1], 0.0);
-        // The centre convention: the mob's centre (the port's seam
-        // carries centres; the C# subtracts half the extent inside
-        // NewProjectile, `Projectile.cs:10876-10877`).
+        // `Projectile.NewProjectile` stores `position = (X - width*0.5,
+        // Y - height*0.5)` (`Projectile.cs:10943-10944`): 629 is 8x8
+        // (`:6797-6798`), so the top-left is the mob centre - (4, 4) and the
+        // box's centre is the mob centre.
         let mob = app.npcs.iter().find(|n| n.kind == NpcKind::SolarCorite).unwrap();
         let (cx, cy) = mob.center();
-        assert_eq!(b.pos, Vec2::new(cx, cy));
+        assert_eq!(b.pos, Vec2::new(cx - 4.0, cy - 4.0));
+        assert_eq!(
+            b.pos + Vec2::new(b.w * 0.5, b.h * 0.5),
+            Vec2::new(cx, cy),
+            "the 8x8 bolt's centre sits on the mob centre"
+        );
     }
 
     #[test]
