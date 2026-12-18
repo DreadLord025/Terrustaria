@@ -32,8 +32,10 @@
 //!   (`tr_core::dust_physics::type_chain`, WIRED as the `type_arm` hook at
 //!   W4-d50): the feed reads the POST-update pool record, so each arm undoes
 //!   only what the chain did AFTER its C# `AddLight`. Every first-ladder
-//!   light precedes the generic fadeIn ramp/burn-out (`:2083-2128`), so
-//!   [`pre_ramp_scale`] inverts that one step once and each arm adds its own
+//!   light precedes the generic fadeIn ramp/burn-out (`Dust.cs:2158-2206`)
+//!   and, for `noGravity` dust with `fadeIn == 0`, the final `:2412-2419`
+//!   tail (`scale -= 0.04f`, the caller's `particles.rs:505-511` `else if`),
+//!   so [`pre_ramp_scale`] inverts both steps once and each arm adds its own
 //!   order: 206/174 read it directly (the chain's decrement matches the C#
 //!   arm's), 230 recovers the PRE-increment value (the C# light reads it
 //!   before `:639`), 309 recovers the PRE-shrink (`/ 0.97`, the light
@@ -87,7 +89,10 @@ fn cap(v: f32, m: f32) -> f32 {
 /// * live `fadeIn` in (0,100): 46 and the minecart sparks grow +0.1, the
 ///   generic arm +0.03;
 /// * `fadeIn == 0` (or >= 100): 304 skips the burn-out, the sparks lose 0.2,
-///   the rest 0.01.
+///   the rest 0.01. Afterwards the `Dust.cs:2412-2419` final `else if`
+///   (`dust.type != 304 && dust.noGravity`, `dust.fadeIn == 0f`) takes a
+///   further `scale -= 0.04f` (`particles.rs:505-511`), so every non-304
+///   `noGravity` dust with `fadeIn == 0` recovers another +0.04 here.
 ///
 /// 235's `+0.007` plus the player-distance damping is not invertible from the
 /// record and 235 has no arm in this module. A ramp tick that crosses `fadeIn`
@@ -102,9 +107,11 @@ fn pre_ramp_scale(d: &Dust) -> f32 {
     } else if d.dust_type == 304 {
         d.scale
     } else if d.dust_type == 213 || d.dust_type == 260 {
-        d.scale + 0.2
+        // `:2198-2201` −0.2, then `:2412-2419` −0.04 (`fadeIn == 0` only).
+        d.scale + 0.2 + if d.no_gravity && d.fade_in == 0.0 { 0.04 } else { 0.0 }
     } else {
-        d.scale + 0.01
+        // `:2204` −0.01, then `:2412-2419` −0.04 (`fadeIn == 0` only).
+        d.scale + 0.01 + if d.no_gravity && d.fade_in == 0.0 { 0.04 } else { 0.0 }
     }
 }
 
@@ -393,7 +400,8 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
         // pins both post values: 0.99 and 1.0275 from a pre-light 1.0.)
         // Only the POST `fadeIn` survives on the record, so invert by it:
         //   (0,100): ramp tick - no grow, -0.0025 +0.03
-        //   == 0 && noGravity: grow +0.0025 -0.0025, then -0.01
+        //   == 0 && noGravity: grow +0.0025 -0.0025, then -0.01, then the
+        //       second-chain `:2412-2419` tail -0.04 (`type != 304`, `fadeIn == 0`)
         //   else (== 0 w/ gravity, or >= 100): -0.0025 -0.01
         // A ramp tick that crosses `fadeIn` (PRE in (0,100), POST 0) is
         // indistinguishable from a spawn-time 0 - one tick per life.
@@ -404,7 +412,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             let pre = if d.fade_in > 0.0 && d.fade_in < 100.0 {
                 d.scale - 0.03 + 0.0025
             } else if d.fade_in == 0.0 && d.no_gravity {
-                d.scale + 0.01
+                d.scale + 0.01 + 0.04
             } else {
                 d.scale + 0.0025 + 0.01
             };
@@ -865,11 +873,12 @@ mod tests {
         // `w4_d50_the_261_ancient_light_drift_and_damp` pins the post values
         // from a pre-light 1.0, so feed those records (pre = post + undo):
         // (a) noGravity + fadeIn 0: grow/shrink cancel, then the burn-out
-        // −0.01 → post 0.99, pre = post + 0.01.
-        let mut d = dust(261, 0.99, Vec2::ZERO);
+        // −0.01, then the `:2412-2419` noGravity tail −0.04 → post 0.95;
+        // pre = post + 0.01 + 0.04.
+        let mut d = dust(261, 0.95, Vec2::ZERO);
         d.no_gravity = true;
         d.fade_in = 0.0;
-        let n = (0.99f32 + 0.01) * 0.3;
+        let n = (0.95f32 + 0.01 + 0.04) * 0.3;
         assert_eq!(
             dust_light(&d, &params()).unwrap().2,
             [0.4 * n, 0.6 * n, 0.7 * n]
@@ -891,6 +900,67 @@ mod tests {
         assert_eq!(
             dust_light(&d, &params()).unwrap().2,
             [0.4 * n, 0.6 * n, 0.7 * n]
+        );
+    }
+
+    #[test]
+    fn the_no_gravity_fade_in_zero_tail_lowers_every_arm() {
+        // `Dust.cs:2412-2419`: after the fadeIn burn-out (`:2196-2206`), a
+        // non-304 `noGravity` dust with `fadeIn == 0` takes `scale -= 0.04f`
+        // (`particles.rs:505-511`). Every first-ladder light precedes it, so
+        // [`pre_ramp_scale`] must add the 0.04 back (a18-007 / c0614).
+        let p = params();
+
+        // 182 (`:690-706`): `scale*0.25`, (1, 0.2, 0.1). noGravity + fadeIn 0:
+        // record 0.45 = 0.5 − 0.01 − 0.04; the light reads 0.5*0.25.
+        let mut d = dust(182, 0.45, Vec2::ZERO);
+        d.no_gravity = true;
+        d.fade_in = 0.0;
+        let pre = 0.45f32 + 0.01 + 0.04;
+        let n = pre * 0.25;
+        assert_eq!(
+            dust_light(&d, &p).unwrap().2,
+            [n * n, n * (n * 0.2), n * (n * 0.1)]
+        );
+        // Gravity: only the −0.01 burn-out, no −0.04 (`:2412` needs noGravity).
+        let mut d = dust(182, 0.49, Vec2::ZERO);
+        d.no_gravity = false;
+        d.fade_in = 0.0;
+        let n = (0.49f32 + 0.01) * 0.25;
+        assert_eq!(
+            dust_light(&d, &p).unwrap().2,
+            [n * n, n * (n * 0.2), n * (n * 0.1)]
+        );
+        // `fadeIn >= 100` never takes the −0.04 (`:2415` tests `== 0f`).
+        let mut d = dust(182, 0.49, Vec2::ZERO);
+        d.no_gravity = true;
+        d.fade_in = 100.0;
+        let n = (0.49f32 + 0.01) * 0.25;
+        assert_eq!(
+            dust_light(&d, &p).unwrap().2,
+            [n * n, n * (n * 0.2), n * (n * 0.1)]
+        );
+        // 206 (`:764-769`): arm −0.1, burn-out −0.01, tail −0.04: record 0.84
+        // recovers the 0.9 pre-decrement scale → num22 = 0.9*0.4.
+        let mut d = dust(206, 0.84, Vec2::ZERO);
+        d.no_gravity = true;
+        d.fade_in = 0.0;
+        let pre = 0.84f32 + 0.01 + 0.04;
+        let n = pre * 0.4;
+        assert_eq!(
+            dust_light(&d, &p).unwrap().2,
+            [n * (n * 0.1), n * (n * 0.6), n * n]
+        );
+        // 213 (`:737-757`): arm −0.2, tail −0.04: record 0.76 recovers 1.0 →
+        // num20 = 1.0 / 2.5 * 0.2.
+        let mut d = dust(213, 0.76, Vec2::ZERO);
+        d.no_gravity = true;
+        d.fade_in = 0.0;
+        let pre = 0.76f32 + 0.2 + 0.04;
+        let n = pre / 2.5 * 0.2;
+        assert_eq!(
+            dust_light(&d, &p).unwrap().2,
+            [255.0 / 255.0 * n, 217.0 / 255.0 * n, 48.0 / 255.0 * n]
         );
     }
 

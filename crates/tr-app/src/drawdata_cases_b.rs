@@ -25,10 +25,13 @@
 //!   (TileDrawing.cs:5605-5611)
 //! - `455` PartyMonolith     — `BirthdayParty.PartyIsUp` (TileDrawing.cs:5397-5408)
 //! - `349` MushroomStatue, `593|594` Volcanoes, `441|468` FakeContainers —
-//!   the `Animation.GetTemporaryFrame` probe (TileDrawing.cs:5332-5356,
-//!   5445-5487; Animation.cs:186-196). The registry is unported, so the owned
-//!   arms are the probe's `false` path only (deviation below); slice A owns
-//!   441/468's second-switch glow rows.
+//!   the `Animation.GetTemporaryFrame` probe (TileDrawing.cs:5423-5448,
+//!   5552-5595; Animation.cs:186-196). The probe reads the
+//!   [`TemporaryAnimations`] registry (`Animation._temporaryAnimations`)
+//!   threaded into [`case_draw_data_with_temporary_animations`]; the plain
+//!   [`case_draw_data`] passes `None` (the empty-registry `false` path).
+//!   The registry is not yet wired to Wiring/Player/app (deviation below);
+//!   slice A owns 441/468's second-switch glow rows.
 //!
 //! Seam: [`case_draw_data`] takes the static table's output as `base` and
 //! returns `Some` only for the kinds above — the renderer
@@ -47,15 +50,20 @@
 //!   `TileAnimator` state (`drawdata_anim.rs`), ticked by
 //!   `App::animate_tiles_phase` (`Main.cs:17150`).
 //! - `Animation.GetTemporaryFrame` reads `Animation._temporaryAnimations`
-//!   (Animation.cs:186-196); the port has no temporary-animation registry
-//!   yet, so the 349/593/594 AND 441/468 arms carry ONLY the C# `false`
-//!   path (the former `temporary_frame` stub and its four dead `if let Some`
-//!   branches were removed — they could never fire). When the registry
-//!   lands the `36 * f`, `38 * f`, `18 * f` and `36 * f` frame overrides go
-//!   back into those arms; slice A owns 441/468's second-switch glow rows.
+//!   (Animation.cs:186-196). The registry itself is ported below as
+//!   [`TemporaryAnimations`] (`Animation.cs` `SetDefaults`/`NewTemporaryAnimation`/
+//!   `UpdateAll`/`GetTemporaryFrame`) and the 349/593/594 and 441/468 arms
+//!   apply the C# `36 * f`, `38 * f`, `18 * f` and `36 * f` rewrites whenever
+//!   the registry is passed. The live wiring is still a cross-file follow-up:
+//!   `Wiring.cs:1707/1741/2444/2583` + `Player.cs:32524` registrations, the
+//!   `Main.cs:17328` tick, and the `render/tiles.rs` + `render/tile_outlines.rs`
+//!   callers passing the live registry (they pass `None` today — the empty
+//!   registry `false` path). Slice A owns 441/468's second-switch glow rows.
 //! - `579` with no local player (`player_center_x = None`, menu frames)
 //!   takes `flag2 = false`; in-game the caller always passes the player's
 //!   center (`Main.LocalPlayer` always exists in C#).
+
+use std::collections::BTreeMap;
 
 use tr_core::drawdata::TileDrawData;
 use tr_core::wind::Wind;
@@ -86,6 +94,169 @@ pub struct CaseInputs {
     pub global_time_wrapped_hourly: f32,
 }
 
+/// One `Animation` record (`Animation.cs:6-30`): the per-type frame table
+/// (`SetDefaults`, `Animation.cs:40-100`) and the tick state. `_temporary` is
+/// always `true` for entries held by [`TemporaryAnimations`] (the only
+/// registry the game populates, `NewTemporaryAnimation` `Animation.cs:102-118`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TemporaryAnimation {
+    tile_type: u16,
+    x: i32,
+    y: i32,
+    frame: i32,
+    frame_max: i32,
+    frame_counter: i32,
+    frame_counter_max: i32,
+    frame_data: [i32; 5],
+}
+
+impl TemporaryAnimation {
+    /// `Animation.SetDefaults` (`Animation.cs:40-100`): the five temporary
+    /// types 0..=4 (`_frameData` fixed-size here; `frame_max` bounds it).
+    fn new(anim_type: i32, tile_type: u16, x: i32, y: i32) -> Self {
+        let mut a = TemporaryAnimation {
+            tile_type,
+            x,
+            y,
+            frame: 0,
+            frame_max: 0,
+            frame_counter: 0,
+            frame_counter_max: 0,
+            frame_data: [0; 5],
+        };
+        match anim_type {
+            0 => {
+                a.frame_max = 5;
+                a.frame_counter_max = 12;
+                a.frame_data = [1, 2, 3, 4, 5];
+            }
+            1 => {
+                a.frame_max = 5;
+                a.frame_counter_max = 12;
+                a.frame_data = [5, 4, 3, 2, 1];
+            }
+            2 => {
+                a.frame_counter_max = 6;
+                a.frame_data = [1, 2, 2, 2, 1];
+                a.frame_max = 5;
+            }
+            3 => {
+                a.frame_max = 5;
+                a.frame_counter_max = 5;
+                a.frame_data = [0, 1, 2, 3, 4];
+            }
+            4 => {
+                a.frame_max = 3;
+                a.frame_counter_max = 5;
+                a.frame_data = [9, 10, 11, 0, 0];
+            }
+            _ => {}
+        }
+        a
+    }
+
+    /// `_frameData[_frame]` (`Animation.cs:194`), bounded by `_frameMax`.
+    fn frame_data(&self) -> i32 {
+        if self.frame >= 0 && self.frame < self.frame_max {
+            self.frame_data[self.frame as usize]
+        } else {
+            0
+        }
+    }
+}
+
+/// The `Animation._temporaryAnimations` registry (`Animation.cs:10-12`,
+/// `:102-196`) plus the two deferred lists. `Animation._animations` (the
+/// non-temporary list) is never populated in C# (no `Add` call), so it needs
+/// no port field. Ticked by `Animation.UpdateAll` (`Main.cs:17328`).
+#[derive(Debug, Default)]
+pub struct TemporaryAnimations {
+    temporary: BTreeMap<(i32, i32), TemporaryAnimation>,
+    awaiting_addition: Vec<TemporaryAnimation>,
+    awaiting_removal: Vec<(i32, i32)>,
+}
+
+#[allow(dead_code)] // the live Wiring/Player/app hook is a cross-file follow-up
+impl TemporaryAnimations {
+    /// `Animation.Initialize` (`Animation.cs:32-38`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the bounds
+    /// check `x >= 0 && x < Main.maxTilesX && y >= 0 && y < Main.maxTilesY`
+    /// reads the loaded [`World`]'s `width`/`height`; the entry is queued in
+    /// `_awaitingAddition` until the next [`Self::update_all`]. The C#
+    /// `netMode == 2` `NetMessage.SendTemporaryAnimation` belongs to the net
+    /// layer (`MessageBuffer.cs:3269-3276`, `net.rs` msg 77).
+    pub fn new_temporary_animation(
+        &mut self,
+        anim_type: i32,
+        tile_type: u16,
+        x: i32,
+        y: i32,
+        world: &World,
+    ) {
+        if x >= 0 && x < world.width && y >= 0 && y < world.height {
+            self.awaiting_addition
+                .push(TemporaryAnimation::new(anim_type, tile_type, x, y));
+        }
+    }
+
+    /// `Animation.RemoveTemporaryAnimation` (`Animation.cs:120-127`): queue
+    /// the key only when it is in the dictionary.
+    fn remove_temporary_animation(&mut self, x: i32, y: i32) {
+        if self.temporary.contains_key(&(x, y)) {
+            self.awaiting_removal.push((x, y));
+        }
+    }
+
+    /// `Animation.UpdateAll` (`Animation.cs:129-156`): flush the additions
+    /// into the dictionary, tick every temporary entry (`Animation.Update`,
+    /// `Animation.cs:158-184`: the `tile.type != _tileType` removal and the
+    /// frame counter), then apply the deferred removals.
+    pub fn update_all(&mut self, world: &World) {
+        let additions = std::mem::take(&mut self.awaiting_addition);
+        for animation in additions {
+            self.temporary.insert((animation.x, animation.y), animation);
+        }
+        let mut removals: Vec<(i32, i32)> = Vec::new();
+        for (&(x, y), animation) in self.temporary.iter_mut() {
+            // `if (_temporary) { Tile tile = Main.tile[...]; if (tile != null
+            // && tile.type != _tileType) { RemoveTemporaryAnimation(...); return; } }`
+            if let Some(tile) = world.tile(x, y) {
+                if tile.kind != animation.tile_type {
+                    removals.push((x, y));
+                    continue;
+                }
+            }
+            animation.frame_counter += 1;
+            if animation.frame_counter < animation.frame_counter_max {
+                continue;
+            }
+            animation.frame_counter = 0;
+            animation.frame += 1;
+            if animation.frame >= animation.frame_max {
+                animation.frame = 0;
+                removals.push((x, y));
+            }
+        }
+        for (x, y) in removals {
+            self.remove_temporary_animation(x, y);
+        }
+        let pending = std::mem::take(&mut self.awaiting_removal);
+        for key in pending {
+            self.temporary.remove(&key);
+        }
+    }
+
+    /// `Animation.GetTemporaryFrame` (`Animation.cs:186-196`): `Some(frameData)`
+    /// when the `(x, y)` tile has a temporary animation, `None` otherwise.
+    pub fn get_temporary_frame(&self, x: i32, y: i32) -> Option<i32> {
+        self.temporary.get(&(x, y)).map(|a| a.frame_data())
+    }
+}
+
 /// The full probe environment for one frame.
 pub struct CaseEnv<'a> {
     pub world: &'a World,
@@ -99,7 +270,9 @@ pub struct CaseEnv<'a> {
 ///
 /// `tile_frame` is `Main.tileFrame[kind]`, `counter` is
 /// `Main.tileFrameCounter[kind]` (fed from the wired `TileAnimator` since
-/// S1-G-1f; zero state = the vanilla t=0 draw).
+/// S1-G-1f; zero state = the vanilla t=0 draw). The temporary-animation
+/// registry is not threaded in — this wrapper is the empty-registry `false`
+/// path ([`case_draw_data_with_temporary_animations`] with `None`).
 pub fn case_draw_data(
     kind: u16,
     x: i32,
@@ -110,6 +283,30 @@ pub fn case_draw_data(
     counter: i32,
     base: TileDrawData,
     env: &CaseEnv<'_>,
+) -> Option<TileDrawData> {
+    case_draw_data_with_temporary_animations(
+        kind, x, y, frame_x, frame_y, tile_frame, counter, base, env, None,
+    )
+}
+
+/// [`case_draw_data`] with the `Animation._temporaryAnimations` registry
+/// threaded in (`Animation.cs:186-196`). `None` is the C# empty-registry
+/// `GetTemporaryFrame == false` path; once the Wiring/Player registrations
+/// and the `Main.cs:17328` tick are wired, the live caller
+/// (`render/tiles.rs`, `render/tile_outlines.rs`) must pass the shared
+/// [`TemporaryAnimations`] here.
+#[allow(clippy::too_many_arguments)]
+pub fn case_draw_data_with_temporary_animations(
+    kind: u16,
+    x: i32,
+    y: i32,
+    frame_x: i16,
+    frame_y: i16,
+    tile_frame: i32,
+    counter: i32,
+    base: TileDrawData,
+    env: &CaseEnv<'_>,
+    temporary_animations: Option<&TemporaryAnimations>,
 ) -> Option<TileDrawData> {
     let fx = frame_x as i32;
     let fy = frame_y as i32;
@@ -288,43 +485,69 @@ pub fn case_draw_data(
             }
             data.add_fr_y = (n31 * 54) as i16;
         }
-        // `case 349` — MushroomStatue: top 2; the temporary-animation frame
-        // rewrites tileFrameX (TileDrawing.cs:5332-5341) — that probe needs
-        // the unported `Animation._temporaryAnimations` registry, so this arm
-        // is its `false` path only.
+        // `case 349` — MushroomStatue: top 2; when `GetTemporaryFrame` hits,
+        // `tileFrameX = 36 * frameData + tileFrameX % 36`
+        // (TileDrawing.cs:5423-5433; Animation.cs:186-196).
         349 => {
             data.top = 2;
+            let num62 = fx % 36;
+            let num63 = fy % 54;
+            if let Some(frame_data) = temporary_animations
+                .and_then(|t| t.get_temporary_frame(x - num62 / 18, y - num63 / 18))
+            {
+                data.frame_x_override = Some((36 * frame_data + num62) as i16);
+            }
         }
         // `case 441 / 468` — FakeContainers: the static half (height 18 on
         // `tileFrameY == 18`) rides `drawdata.rs`; the first-switch
-        // `tileFrameY` rewrite (`TileDrawing.cs:5342-5356`) is the same
-        // `GetTemporaryFrame` probe as 349 — its `false` path is a no-op, so
-        // the static arm stands. Slice A still owns these ids' SECOND-switch
-        // glow rows (:6294-6311).
-        441 | 468 => {}
-        // `case 593` — VolcanoSmall (TileDrawing.cs:5445-5465).
+        // `tileFrameY` rewrite (`TileDrawing.cs:5434-5448`) probes
+        // `(x - tileFrameX % 36 / 18, y - tileFrameY % 38 / 18)` and writes
+        // `tileFrameY = 38 * frameData + tileFrameY % 38`. Slice A still owns
+        // these ids' SECOND-switch glow rows (:6294-6311).
+        441 | 468 => {
+            let num59 = fx % 36;
+            let num60 = fy % 38;
+            if let Some(frame_data) = temporary_animations
+                .and_then(|t| t.get_temporary_frame(x - num59 / 18, y - num60 / 18))
+            {
+                data.frame_y_override = Some((38 * frame_data + num60) as i16);
+            }
+        }
+        // `case 593` — VolcanoSmall (TileDrawing.cs:5552-5572): addFrX -18 on
+        // later columns, top 2; `GetTemporaryFrame(x, y)` (RAW x/y — the C#
+        // quirk) wins with `addFrY = 18 * frameData`, else the fx < 18
+        // tileFrame row.
         593 => {
             if fx >= 18 {
                 data.add_fr_x = -18;
             }
             data.top = 2;
-            // `GetTemporaryFrame` (`:5445-5465`): the registry is unported —
-            // the C# `false` path (the `18 * f` branch is omitted).
-            if fx < 18 {
+            if let Some(frame_data) = temporary_animations
+                .and_then(|t| t.get_temporary_frame(x, y))
+            {
+                data.add_fr_y = (18 * frame_data) as i16;
+            } else if fx < 18 {
                 data.add_fr_y = (tile_frame * 18) as i16;
             } else {
                 data.add_fr_y = 0;
             }
         }
-        // `case 594` — VolcanoLarge (TileDrawing.cs:5466-5487).
+        // `case 594` — VolcanoLarge (TileDrawing.cs:5573-5595): addFrX -36 on
+        // later columns, top 2; the temporary probe uses the sheet anchor
+        // `(x - tileFrameX % 36 / 18, y - tileFrameY % 36 / 18)` and wins with
+        // `addFrY = 36 * frameData`, else the fx < 36 tileFrame row.
         594 => {
             if fx >= 36 {
                 data.add_fr_x = -36;
             }
             data.top = 2;
-            // `GetTemporaryFrame` (`:5466-5487`): the registry is unported —
-            // the C# `false` path (the `36 * f` branch is omitted).
-            if fx < 36 {
+            let num28 = fx % 36;
+            let num29 = fy % 36;
+            if let Some(frame_data) = temporary_animations
+                .and_then(|t| t.get_temporary_frame(x - num28 / 18, y - num29 / 18))
+            {
+                data.add_fr_y = (36 * frame_data) as i16;
+            } else if fx < 36 {
                 data.add_fr_y = (tile_frame * 36) as i16;
             } else {
                 data.add_fr_y = 0;
@@ -408,6 +631,33 @@ mod tests {
     ) -> TileDrawData {
         case_draw_data(kind, x, y, fx, fy, tf, counter, base(kind, x, y, fx, fy, tf), e)
             .expect("owned kind")
+    }
+
+    /// The registry-threaded dispatch (`case_draw_data_with_temporary_animations`).
+    fn dd_anim(
+        kind: u16,
+        x: i32,
+        y: i32,
+        fx: i16,
+        fy: i16,
+        tf: i32,
+        counter: i32,
+        e: &CaseEnv<'_>,
+        anims: &TemporaryAnimations,
+    ) -> TileDrawData {
+        case_draw_data_with_temporary_animations(
+            kind,
+            x,
+            y,
+            fx,
+            fy,
+            tf,
+            counter,
+            base(kind, x, y, fx, fy, tf),
+            e,
+            Some(anims),
+        )
+        .expect("owned kind")
     }
 
     #[test]
@@ -672,10 +922,10 @@ mod tests {
 
     #[test]
     fn temp_animation_cases_match_the_static_fallback() {
-        // 349/593/594 + 441/468: the Animation registry is unported (the C#
-        // `GetTemporaryFrame == false` path), so the arms now carry only that
-        // path and reproduce the static arms byte-for-byte at any tile_frame.
-        // Their second-switch glow rows stay slice A's.
+        // 349/593/594 + 441/468: the plain `case_draw_data` passes
+        // `temporary_animations = None` (the C# `GetTemporaryFrame == false`
+        // path), so the arms reproduce the static arms byte-for-byte at any
+        // tile_frame. Their second-switch glow rows stay slice A's.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();
@@ -691,6 +941,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn temp_animation_registry_drives_the_four_arms() {
+        // Animation.cs:186-196 + TileDrawing.cs:5423-5448, 5552-5595:
+        // 349 -> tileFrameX = 36*f + tileFrameX%36; 441/468 -> tileFrameY =
+        // 38*f + tileFrameY%38; 593 -> addFrY = 18*f (raw x/y probe);
+        // 594 -> addFrY = 36*f.
+        let mut w = world(); // 60x60
+        let wind = wind();
+        let wiring = Wiring::new();
+        // Tile kinds at the registry anchors (the Update tile-type check).
+        set_tile(&mut w, 9, 10, 349, 0);
+        set_tile(&mut w, 9, 12, 441, 0);
+        set_tile(&mut w, 3, 7, 593, 0);
+        set_tile(&mut w, 19, 20, 594, 0);
+        let mut reg = TemporaryAnimations::new();
+        // Bounds check (`Animation.cs:105`): out-of-world registrations drop.
+        reg.new_temporary_animation(0, 349, -1, 10, &w);
+        reg.new_temporary_animation(0, 349, 60, 10, &w);
+        reg.new_temporary_animation(0, 349, 9, 10, &w); // type 0: [1,2,3,4,5]
+        reg.new_temporary_animation(2, 441, 9, 12, &w); // type 2: [1,2,2,2,1]
+        reg.new_temporary_animation(4, 593, 3, 7, &w); // type 4: [9,10,11]
+        reg.new_temporary_animation(1, 594, 19, 20, &w); // type 1: [5,4,3,2,1]
+        // Before UpdateAll the additions are still queued (`Animation.cs:135-143`).
+        assert_eq!(reg.get_temporary_frame(9, 10), None);
+        assert_eq!(reg.get_temporary_frame(-1, 10), None);
+        reg.update_all(&w);
+        let e = env(&w, &wind, &wiring, CaseInputs::default());
+
+        // 349: cell (10, 10), fx 18 -> num62 18 -> probe (9, 10), f = 1 ->
+        // frame_x_override = 36*1 + 18 = 54.
+        let d = dd_anim(349, 10, 10, 18, 0, 0, 0, &e, &reg);
+        assert_eq!((d.top, d.frame_x_override), (2, Some(54)));
+        // No entry at the probe anchor -> the C# false path leaves the frame.
+        let d = dd_anim(349, 11, 10, 18, 0, 0, 0, &e, &reg);
+        assert_eq!((d.top, d.frame_x_override), (2, None));
+        // 441/468: cell (10, 12), fx 18 -> num59 18 -> probe (9, 12), f = 1 ->
+        // frame_y_override = 38*1 + 0 = 38.
+        let d = dd_anim(441, 10, 12, 18, 0, 0, 0, &e, &reg);
+        assert_eq!(d.frame_y_override, Some(38));
+        let d = dd_anim(468, 10, 12, 18, 0, 0, 0, &e, &reg);
+        assert_eq!(d.frame_y_override, Some(38));
+        // 593: cell (3, 7) probed RAW, f = 9 -> addFrY = 18*9 = 162; fx 18
+        // also takes addFrX -18 (`TileDrawing.cs:5554-5562`).
+        let d = dd_anim(593, 3, 7, 18, 0, 0, 0, &e, &reg);
+        assert_eq!((d.top, d.add_fr_x, d.add_fr_y), (2, -18, 162));
+        // The false path at another cell keeps the fx < 18 / else rows.
+        let d = dd_anim(593, 4, 8, 0, 0, 2, 0, &e, &reg);
+        assert_eq!(d.add_fr_y, 2 * 18);
+        let d = dd_anim(593, 4, 8, 18, 0, 2, 0, &e, &reg);
+        assert_eq!((d.add_fr_x, d.add_fr_y), (-18, 0));
+        // 594: cell (20, 20), fx 18 -> num28 18 -> probe (19, 20), f = 5 ->
+        // addFrY = 36*5 = 180.
+        let d = dd_anim(594, 20, 20, 18, 0, 0, 0, &e, &reg);
+        assert_eq!((d.top, d.add_fr_x, d.add_fr_y), (2, 0, 180));
+
+        // Type 0 has counterMax 12: updates 1..=11 keep frame 0 (f = 1 -> 54),
+        // the 12th moves to frame 1 (f = 2 -> 36*2 + 18 = 90).
+        for _ in 0..10 {
+            reg.update_all(&w);
+        }
+        assert_eq!(
+            dd_anim(349, 10, 10, 18, 0, 0, 0, &e, &reg).frame_x_override,
+            Some(54)
+        );
+        reg.update_all(&w);
+        assert_eq!(
+            dd_anim(349, 10, 10, 18, 0, 0, 0, &e, &reg).frame_x_override,
+            Some(90)
+        );
+
+        // `Animation.Update` (`Animation.cs:160-168`): a tile whose type no
+        // longer matches removes the entry on the next UpdateAll.
+        set_tile(&mut w, 9, 10, 0, 0);
+        reg.update_all(&w);
+        let e = env(&w, &wind, &wiring, CaseInputs::default());
+        assert_eq!(reg.get_temporary_frame(9, 10), None);
+        assert_eq!(
+            dd_anim(349, 10, 10, 18, 0, 0, 0, &e, &reg).frame_x_override,
+            None
+        );
+        assert!(reg.get_temporary_frame(9, 12).is_some(), "441 survives");
+    }
+
+    #[test]
+    fn temp_animation_frame_cycle_and_removal() {
+        // Animation.cs:40-100 + :158-184: type 4 (frameData [9,10,11],
+        // counterMax 5, frameMax 3) advances every 5 ticks and removes itself
+        // when the last frame wraps.
+        let mut w = world();
+        set_tile(&mut w, 4, 4, 593, 0);
+        let mut reg = TemporaryAnimations::new();
+        reg.new_temporary_animation(4, 593, 4, 4, &w);
+        // The first update_all inserts AND ticks (`Animation.cs:144-147`).
+        for _ in 0..4 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(9));
+        reg.update_all(&w);
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(10));
+        for _ in 0..4 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(10));
+        reg.update_all(&w);
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(11));
+        for _ in 0..4 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(11));
+        reg.update_all(&w);
+        assert_eq!(reg.get_temporary_frame(4, 4), None, "frameMax wrap removes");
+        // A following tick with the entry already gone is harmless.
+        reg.update_all(&w);
+        assert_eq!(reg.get_temporary_frame(4, 4), None);
     }
 
     #[test]
