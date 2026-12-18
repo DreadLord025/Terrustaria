@@ -61,14 +61,17 @@ pub(crate) fn void_vault_take(
     rng: &mut tr_core::UnifiedRandom,
 ) -> u32 {
     let mut left = count;
-    // The occupied stackable slots first (:39408-39413). The C# gate also
-    // reads `stack < maxStack`; the `add == 0` skip below is equivalent
-    // (a full slot accepts nothing and plays nothing).
+    // The occupied stackable slots first (`GetItem_FillIntoOccupiedSlot_VoidBag`,
+    // `Player.cs:39828-39860`). The gate is the TYPE (`inv[i].type > 0`,
+    // `:39830`), not the count — a zero-count phantom (`type > 0, stack == 0`)
+    // is occupied and accepts the merge. The C# gate also reads
+    // `stack < maxStack`; the `add == 0` skip below is equivalent (a full
+    // slot accepts nothing and plays nothing).
     for slot in vault.iter_mut() {
         if left == 0 {
             break;
         }
-        if slot.count > 0 && slot.kind == kind && slot.prefix == prefix {
+        if slot.kind > 0 && slot.kind == kind && slot.prefix == prefix {
             let add = left.min(max_stack.saturating_sub(slot.count));
             if add == 0 {
                 continue;
@@ -83,12 +86,15 @@ pub(crate) fn void_vault_take(
             }
         }
     }
-    // Then the empty slots (:39414-39420). One empty slot takes the WHOLE
-    // remainder (`inv[i] = returnItem`, `:39539`) and returns — never a
-    // capped multi-slot split (S1-P-i43 fix: the old port spread the
-    // surplus across empty slots with one chime total).
+    // Then the empty slots (`GetItem_FillEmptyInventorySlot_VoidBag`,
+    // `Player.cs:39916-39939`): the gate is `inv[i].type != 0` returns false
+    // (`:39918`) — kind, not count, so a phantom of another kind is NOT
+    // overwritten. One empty slot takes the WHOLE remainder
+    // (`inv[i] = returnItem`, `:39926`) and returns — never a capped
+    // multi-slot split (S1-P-i43 fix: the old port spread the surplus across
+    // empty slots with one chime total).
     for slot in vault.iter_mut() {
-        if slot.count == 0 {
+        if slot.kind == 0 {
             audio.play_pickup_sound(is_coin, rng); // `:39534`
             *slot = ItemSlot {
                 kind,
@@ -181,7 +187,9 @@ pub(crate) fn loot_all_with_favorites(
         rng: &mut tr_core::UnifiedRandom,
     ) -> bool {
         let max = crate::registry::max_stack(item.kind);
-        if s.count > 0
+        // `Player.cs:39877` gates on the DESTINATION's `type > 0` (not its
+        // count): a zero-count phantom destination merges by type+prefix.
+        if s.kind > 0
             && s.count < max
             && !(favorited && only_need_one_in_inventory(s.kind))
             && can_stack(s, item)
@@ -246,30 +254,41 @@ pub(crate) fn loot_all_with_favorites(
         // 27/71-74/169/370/408/1246/353 only fits 353), then an empty row
         // claims the remainder (`CanFillEmptyAmmoSlot`, `:39305-39325`).
         if crate::item::fits_ammo_slot(item.kind) {
+            // `FillAmmo`'s occupied arm (`Player.cs:39653-39693`): the gate
+            // is `inventory[i].type <= 0 || stack >= maxStack || !CanStack`
+            // (`:39657`) — a zero-count phantom source still merges by type
+            // (sound, adds 0, consumed). No favorite guard (`false`).
             for a in ammo.iter_mut() {
-                if item.count == 0 {
+                if item.kind == 0 {
                     break;
                 }
-                // `FillAmmo` (`Player.cs:39653-39660`) merges on the plain
-                // `CanStack` triple — no favorite guard, so `false` here.
                 if merge_into(a, &mut item, false, false, audio, rng) {
                     break;
                 }
             }
-            if item.count == 0 {
+            if item.kind == 0 {
                 continue;
             }
-            // `FillAmmo`'s empty-ammo arm (`Player.cs:39305-39325`): a kind
+            // `FillAmmo`'s empty-ammo arm (`Player.cs:39694-39715`): a kind
             // that `CanFillEmptyAmmoSlot`s claims the first empty ammo row
-            // WHOLE (`this.inventory[j] = newItem`) before any grid pass,
-            // with its own case-7 chime (`:39321`).
+            // (`inventory[j].type == 0`, `:39698`) WHOLE
+            // (`inventory[j] = newItem`) before any grid pass, with its own
+            // case-7 chime (`:39710`). A phantom of another kind is NOT an
+            // empty row.
             if crate::item::can_fill_empty_ammo_slot(item.kind) {
-                if let Some(a) = ammo.iter_mut().find(|s| s.count == 0) {
-                    audio.play_pickup_sound(false, rng); // `:39321`
+                if let Some(a) = ammo.iter_mut().find(|s| s.kind == 0) {
+                    audio.play_pickup_sound(false, rng); // `:39710`
                     *a = item;
                     item.count = 0;
                     continue;
                 }
+            }
+            // `GetItem` (`Player.cs:39737-39740`): after `FillAmmo`, `if
+            // (item.type == 0 || item.stack == 0) return new Item();` — a
+            // zero-stack remainder (nothing accepted the phantom) is consumed
+            // here, never walked through the grid passes.
+            if item.count == 0 {
+                continue;
             }
         }
         // The occupied walk: coins merge into the coin rows (pInv 50-53)
@@ -290,7 +309,10 @@ pub(crate) fn loot_all_with_favorites(
                     break;
                 }
                 let s = &mut slots[i];
-                if s.count > 0
+                // `GetItem_FillIntoOccupiedSlot` (`Player.cs:39875-39914`) is
+                // the same function for the coin rows (`num3 = 54 + i`,
+                // `:39744-39748`): the gate is `type > 0`, not count.
+                if s.kind > 0
                     && s.count < coin_cap
                     && !(is_favorite(i) && only_need_one_in_inventory(s.kind))
                     && can_stack(s, &item)
@@ -687,15 +709,18 @@ pub(crate) fn quick_stack_with(
     // chest and 54 for a bank (`:711-722`), so the world-chest call site passes
     // `false` (audit a09-B02-2: a save-loaded NON-coin on pInv 50..53 — the
     // `.plr` loader fills 50..53 verbatim — must not be Quick-Stacked into a
-    // world chest). The queue
-    // holds only non-empty sources; the C# PRUNES the drained ones after the
-    // merge phase (`list4`, `:761-770`) and the empty phase re-checks
-    // `stack == 0` per source (`:778`).
+    // world chest). The dictionary has NO stack gate (`ChestUI.cs:722-728`:
+    // `if (list.Contains(array[j].type) && !array[j].favorited)
+    // dictionary.Add(j, array[j].type);` — a zero-count phantom source still
+    // enters it, asks for a chime, adds 0 and clears itself in the merge
+    // phase, `:746-752`). The C# PRUNES the drained ones after the merge
+    // phase (`list4`, `:757-767`) and the empty phase re-checks `stack == 0`
+    // per source (`:774`).
     let mut sources: Vec<usize> = (10..50)
         .chain(if include_coin_rows { 50..54 } else { 50..50 })
         .filter(|&j| {
             let sl = if j < 50 { &inventory[j] } else { &coins[j - 50] };
-            sl.count > 0 && types.contains(&sl.kind) && !is_favorite(j)
+            types.contains(&sl.kind) && !is_favorite(j)
         })
         .collect();
     for k in 0..container.len() {
@@ -714,6 +739,10 @@ pub(crate) fn quick_stack_with(
             if room == 0 {
                 break; // `:742-745` — the target is full
             }
+            // `:746-752` — `moved` may be 0 for a zero-count phantom: the
+            // cue still plays, 0 is added, and the source resets to air
+            // (`SetDefaults(0)` when `stack == 0`); the `room == 0` break
+            // above stays before the chime (`:738-741`).
             let moved = src.count.min(room);
             audio.play_pickup_sound(false, rng); // `:750`
             container[k].count += moved;
@@ -758,8 +787,12 @@ pub(crate) fn quick_stack_with(
             }
             audio.play_pickup_sound(false, rng); // `:782`
             if first {
-                // `:783-788` — the first source moves whole.
-                std::mem::swap(&mut container[free], src);
+                // `:781-783` — `item[num6] = array[item5.Key];
+                // array[item5.Key] = new Item();`: the copy overwrites the
+                // container slot (a zero-count phantom there is DISCARDED)
+                // and the source slot resets to air — never a swap.
+                container[free] = *src;
+                *src = EMPTY_SLOT;
                 first = false;
             } else {
                 // `:789-808` — the capped stack into the slot.
@@ -1769,5 +1802,239 @@ mod tests {
         assert!(!only_need_one_in_inventory(267), "the voodoo doll false override");
         assert!(only_need_one_in_inventory(50), "useStyle != 0 non-consumable");
         assert!(!only_need_one_in_inventory(9), "wood is consumable");
+    }
+
+    // --- AUDIT 3 fix job F384 (c0469, c0471, c0473, c0474) ----------------
+
+    /// c0469 — `void_vault_take` gates on the slot TYPE, not the count
+    /// (`Player.cs:39830` `inv[i].type > 0` for the occupied pass; `:39918`
+    /// `if (inv[i].type != 0) return false;` for the empty pass). A
+    /// zero-count phantom of another kind is occupied: the occupied pass
+    /// skips it and the empty pass leaves it alone.
+    #[test]
+    fn void_vault_treats_zero_count_phantoms_by_kind() {
+        let mut vault = empty_vault();
+        vault[0] = slot(3, 0); // a stone phantom (kind > 0, count == 0)
+        vault[1] = EMPTY_SLOT;
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, &mut audio, &mut rng);
+        assert_eq!(taken, 5);
+        assert_eq!(vault[0], slot(3, 0), "the non-matching phantom slot is left alone");
+        assert_eq!(vault[1].kind, 9);
+        assert_eq!(vault[1].count, 5, "the next type==0 slot takes the whole stack");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the empty placement");
+        // A matching phantom is OCCUPIED: the occupied pass merges into it.
+        let mut vault = empty_vault();
+        vault[0] = slot(9, 0);
+        vault[1] = EMPTY_SLOT;
+        let before = rng.clone();
+        let taken = void_vault_take(&mut vault, 9, 0, 5, 9999, false, &mut audio, &mut rng);
+        assert_eq!(taken, 5);
+        assert_eq!(vault[0].kind, 9);
+        assert_eq!(vault[0].count, 5, "merged into the matching phantom");
+        assert_eq!(vault[1], EMPTY_SLOT, "the empty pass never ran");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied merge");
+        // The same phantom with a surplus past maxStack: the occupied pass
+        // caps it at maxStack and the empty pass takes the remainder.
+        let mut vault = empty_vault();
+        vault[0] = slot(9, 0);
+        vault[1] = EMPTY_SLOT;
+        let before = rng.clone();
+        let taken = void_vault_take(&mut vault, 9, 0, 1500, 999, false, &mut audio, &mut rng);
+        assert_eq!(taken, 1500);
+        assert_eq!(vault[0].count, 999, "the phantom slot filled to maxStack");
+        assert_eq!(vault[1].kind, 9);
+        assert_eq!(vault[1].count, 501, "the surplus took the empty slot");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one cue per accepted slot");
+    }
+
+    /// c0471 — `loot_all`'s FillAmmo empty row searches `type == 0`
+    /// (`Player.cs:39698` `if (inventory[j].type == 0)`), not `count == 0`,
+    /// and the occupied merge gate is `type > 0` (`:39657`, `:39877`): a
+    /// zero-count phantom is an item by type on both sides.
+    #[test]
+    fn loot_all_treats_zero_count_phantoms_by_type_in_the_ammo_and_occupied_arms() {
+        // A phantom ammo row of another kind is NOT an empty row: the first
+        // kind==0 ammo row takes the arrows and the phantom stays.
+        let mut container = [slot(40, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = [slot(41, 0), EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT];
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(ammo[0], slot(41, 0), "the phantom ammo row is not an empty row");
+        assert_eq!(ammo[1].kind, 40, "the first kind==0 ammo row takes the arrows");
+        assert_eq!(ammo[1].count, 10);
+        assert_eq!(container[0], EMPTY_SLOT, "the container slot drained");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the filled ammo row");
+        // A phantom ammo row of the SAME kind is occupied: the occupied arm
+        // merges into it by type and no empty row is used.
+        let mut container = [slot(40, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = [slot(40, 0), EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT];
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(ammo[0].kind, 40);
+        assert_eq!(ammo[0].count, 10, "merged into the matching phantom ammo row");
+        assert_eq!(ammo[1], EMPTY_SLOT, "no empty ammo row was used");
+        assert_eq!(container[0], EMPTY_SLOT);
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied ammo merge");
+        // A phantom grid destination merges by type in the occupied walk
+        // (`GetItem_FillIntoOccupiedSlot`, `Player.cs:39877`).
+        let mut container = [slot(9, 5)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(3, 9999));
+        inventory[20] = slot(9, 0);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(inventory[20].kind, 9);
+        assert_eq!(inventory[20].count, 5, "merged into the phantom grid slot");
+        assert_eq!(container[0], EMPTY_SLOT);
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied grid merge");
+        // The coin rows reuse the same occupied gate (`num3 = 54 + i`): a
+        // zero-count copper phantom accepts the coins by type.
+        let mut container = [slot(71, 5)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(3, 9999));
+        let mut coins = [slot(71, 0), EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT];
+        let mut ammo = empty_vault_ammo();
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(coins[0].kind, 71);
+        assert_eq!(coins[0].count, 5, "merged into the phantom coin row");
+        assert_eq!(container[0], EMPTY_SLOT);
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied coin merge");
+        // A phantom AMMO source still rides FillAmmo: no occupied match ->
+        // the empty (`type == 0`) ammo row takes the phantom itself, with
+        // the case-7 cue (`Player.cs:39694-39715`).
+        let mut container = [slot(40, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(ammo[0].kind, 40, "the phantom moved to the empty ammo row");
+        assert_eq!(ammo[0].count, 0);
+        assert_eq!(container[0], EMPTY_SLOT, "the container slot drained");
+        assert!(inventory.iter().all(|sl| sl.kind != 40), "no grid pass ran");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the phantom ammo placement");
+        // The phantom AMMO source merged into an occupied same-type ammo
+        // row: cue, adds 0, consumed (`Player.cs:39657-39678`).
+        let mut container = [slot(40, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = [slot(40, 10), EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT];
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(ammo[0].count, 10, "the phantom added 0 to the occupied row");
+        assert_eq!(container[0], EMPTY_SLOT);
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied ammo merge");
+        // A phantom AMMO source that neither merges nor finds an empty ammo
+        // row is consumed by GetItem's early return (`if (item.type == 0 ||
+        // item.stack == 0) return new Item();`, `Player.cs:39737-39740`) —
+        // it never falls through to the grid passes.
+        let mut container = [slot(40, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(3, 9999));
+        inventory[20] = slot(40, 50); // a matching grid row the grid pass would take
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = [slot(41, 20), slot(42, 20), slot(43, 20), slot(44, 20)];
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(inventory[20].count, 50, "the grid occupied merge never ran");
+        assert_eq!(container[0], EMPTY_SLOT, "the phantom ammo was consumed");
+        assert_eq!(rng, before, "no cue for the consumed phantom");
+    }
+
+    /// c0473 — `ChestUI.QuickStack`'s dictionary has NO stack gate
+    /// (`ChestUI.cs:722-728`): a zero-count phantom source matching a
+    /// container stack is still queued, plays the case-7 cue, adds 0 and is
+    /// cleared via `SetDefaults(0)` (`:746-752`).
+    #[test]
+    fn quick_stack_keeps_zero_count_sources_for_chime_and_cleanup() {
+        let mut container = [slot(9, 100), EMPTY_SLOT];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(9, 0); // the phantom source
+        let mut coins = [EMPTY_SLOT; 4];
+        let fav = |_: usize| false;
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        quick_stack(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        assert_eq!(container[0].count, 100, "the phantom added 0");
+        assert_eq!(inventory[20], EMPTY_SLOT, "the phantom source reset to air");
+        assert_eq!(container[1], EMPTY_SLOT, "the empty phase had no source");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the phantom merge");
+        // A phantom whose type has no container target is not queued: it
+        // stays untouched and draws no cue.
+        let mut container = [slot(3, 100), EMPTY_SLOT];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(9, 0);
+        let mut coins = [EMPTY_SLOT; 4];
+        let before = rng.clone();
+        quick_stack(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        assert_eq!(inventory[20], slot(9, 0), "an unmatched phantom is not queued");
+        assert_eq!(container[0].count, 100);
+        assert_eq!(rng, before, "no cue without a matching target");
+    }
+
+    /// c0474 — the empty-slot phase's first placement is a COPY + reset
+    /// (`ChestUI.cs:781-783`: `item[num6] = array[item5.Key];
+    /// array[item5.Key] = new Item();`): a zero-count phantom container slot
+    /// (`list3`: `type == 0 || stack <= 0`, `:706-709`) is overwritten and
+    /// discarded — it must not be swapped into the player's source slot.
+    #[test]
+    fn quick_stack_first_placement_overwrites_a_phantom_container_slot() {
+        let mut container = [slot(3, 9999), slot(3, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(3, 50); // the full target leaves the source queued
+        let mut coins = [EMPTY_SLOT; 4];
+        let fav = |_: usize| false;
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        quick_stack(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        assert_eq!(container[0].count, 9999, "the full target stayed full");
+        assert_eq!(container[1], slot(3, 50), "the phantom slot was overwritten by the source");
+        assert_eq!(
+            inventory[20], EMPTY_SLOT,
+            "the source slot reset to air, never holding the phantom"
+        );
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the first placement");
     }
 }
