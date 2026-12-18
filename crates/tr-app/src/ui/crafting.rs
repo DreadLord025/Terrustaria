@@ -730,10 +730,33 @@ pub fn clear_search() {
 /// The port already builds that same line set in
 /// [`super::tooltip::item_tooltip_lines`], so reuse it instead of the old
 /// name + flavour-tooltip-only match (a reduced recall).
-fn recipe_matches_search(
+///
+/// c2460 — `FitsFilter` (`ItemFilters.cs:34-39`) calls
+/// `Main.MouseText_DrawItemTooltip_GetLinesInfo` against the LIVE
+/// `Main.LocalPlayer` state (`HasItem(905)` coin gun at `Main.cs:21072`,
+/// `GetWeaponDamageMultiplier` at `:21081`, the held crit/kind and the
+/// difficulty/research gate), so the caller that owns the hover tooltip's
+/// live state passes the SAME [`super::tooltip::TooltipContext`] it builds
+/// for `draw_item_tooltip` ([`search_shown_with`]). The `player`-only form
+/// fills what a bare `Player` carries (`player` + `difficulty`); the
+/// App-side fields (`held_crit`, `held_kind`, `inventory`, `has_coin_gun`,
+/// `research`, `world`) need the caller's context.
+fn search_player_ctx<'a>(
+    player: Option<&'a crate::player::Player>,
+) -> super::tooltip::TooltipContext<'a> {
+    super::tooltip::TooltipContext {
+        player,
+        // `Main.cs:21318` — `Main.LocalPlayer.difficulty` gates the research
+        // rows (`Player.difficulty` is the live field).
+        difficulty: player.map_or(0, |p| p.difficulty),
+        ..Default::default()
+    }
+}
+
+fn recipe_matches_search_ctx(
     recipe: usize,
     needle_lower: &str,
-    player: Option<&crate::player::Player>,
+    ctx: &super::tooltip::TooltipContext<'_>,
 ) -> bool {
     let Some(recipe) = crate::craft::RECIPES.get(recipe) else {
         return false;
@@ -744,15 +767,22 @@ fn recipe_matches_search(
     };
     // `entry.stack = 1` (`ItemFilters.cs:36-39`): the search tooltip never shows
     // the product's stack suffix. `Main.MouseText_DrawItemTooltip_GetLinesInfo`
-    // reads `Main.LocalPlayer`, so the player-dependent rows (damage/crit/
-    // knockback/use-time) must be built with the live player too.
-    let ctx = super::tooltip::TooltipContext {
-        player,
-        ..Default::default()
-    };
+    // reads the live player state through `ctx`, so the player-dependent rows
+    // (damage/crit/knockback/use-time/research) are built with it too.
+    let mut ctx = ctx.clone();
+    ctx.stack = 1;
     super::tooltip::item_tooltip_lines(kind, def, ctx)
         .iter()
         .any(|(line, _)| contains_ignore_case(line, needle_lower))
+}
+
+#[cfg(test)]
+fn recipe_matches_search(
+    recipe: usize,
+    needle_lower: &str,
+    player: Option<&crate::player::Player>,
+) -> bool {
+    recipe_matches_search_ctx(recipe, needle_lower, &search_player_ctx(player))
 }
 
 /// `string.IndexOf(needle, StringComparison.OrdinalIgnoreCase) != -1`
@@ -774,15 +804,17 @@ fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
 }
 
 /// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
-/// `EntryFilterer`'s search half (`EntryFilterer.cs:30-55` → `BySearch`).
+/// `EntryFilterer`'s search half (`EntryFilterer.cs:30-55` → `BySearch`),
+/// with the caller's live [`super::tooltip::TooltipContext`] (c2460): the
+/// same context the hover tooltip builds (`ui/mod.rs`'s `draw_item_tooltip`).
 /// `shown` is the filter-tab narrowing; the query narrows it further.
 /// `EntryFilterer.SetSearchFilter` (`:85-94`) maps a WHITESPACE-ONLY query to
 /// "no filter" but stores a real query verbatim — it never trims it, so
 /// `" iron"` must not match `iron` (`ItemFilters.cs:42`'s `IndexOf`).
-pub fn search_shown(
+pub fn search_shown_with(
     shown: &[usize],
     query: &str,
-    player: Option<&crate::player::Player>,
+    ctx: &super::tooltip::TooltipContext<'_>,
 ) -> Vec<usize> {
     if query.trim().is_empty() {
         return shown.to_vec();
@@ -793,8 +825,23 @@ pub fn search_shown(
     shown
         .iter()
         .copied()
-        .filter(|&r| recipe_matches_search(r, &needle, player))
+        .filter(|&r| recipe_matches_search_ctx(r, &needle, ctx))
         .collect()
+}
+
+/// [`search_shown_with`] with the player-only context
+/// ([`search_player_ctx`]): keeps the App-free callers (`app/clicks.rs`) and
+/// the tests compiling; a caller that holds the live inventory/held/coin-gun
+/// state should pass the full context through [`search_shown_with`].
+pub fn search_shown(
+    shown: &[usize],
+    query: &str,
+    player: Option<&crate::player::Player>,
+) -> Vec<usize> {
+    if query.trim().is_empty() {
+        return shown.to_vec();
+    }
+    search_shown_with(shown, query, &search_player_ctx(player))
 }
 
 /// The craft slot's 52x52 hit rect (`NewCraftingUI.cs:456, 566`: `DrawRecipeSlot`
@@ -1272,8 +1319,9 @@ pub(crate) fn material_slot_placement(
 /// (int)(52 * 0.7 * num), (int)(52 * 0.7 * num)).Contains(mouse)`, the
 /// `0.7 * num` scale `DrawChildren` passes at `:477`. `ItemSlot.HoverOverrideClick(item, 43)`
 /// (`:478-481`) reads it for the material tooltip; returns the requirement
-/// index under `mouse`. (The app-side tooltip wiring in `ui/mod.rs` is the
-/// remaining half of a10-s09-4.)
+/// index under `mouse`. (F577/c2462: [`material_hover`] carries the
+/// `SetRecipeMaterialDisplayName` name; the `ui/mod.rs` call site that draws
+/// the material tooltip is the remaining cross-file half.)
 #[allow(dead_code)] // the true / material_slot_hit test pins the rect; ui/mod.rs wiring pending
 pub(crate) fn material_slot_hit(
     detail: [f32; 2],
@@ -1285,6 +1333,179 @@ pub(crate) fn material_slot_hit(
         let side = 52.0 * 0.7 * num;
         in_rect(mouse, [pos[0], pos[1], side, side])
     })
+}
+
+/// `Recipe.ProcessGroupsForText` (`Recipe.cs:155-172`): the first accepted
+/// group among the recipe's requirements whose `ValidItems` contains `kind`,
+/// returning the group's `GetText()` (`RecipeGroup.cs:21-32`:
+/// `CombineFormat.RecipeGroup` over the group name).
+#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
+fn recipe_process_groups_for_text(recipe: &crate::craft::Recipe, kind: u16) -> Option<String> {
+    for req in recipe.required {
+        if req.group == crate::craft::NO_GROUP {
+            continue;
+        }
+        let members = crate::craft::group(req.group)?.members;
+        if members.contains(&kind) {
+            return recipe_group_text(req.group);
+        }
+    }
+    None
+}
+
+/// `RecipeGroup.GetText` (`RecipeGroup.cs:21-32`): the
+/// `CombineFormat.RecipeGroup` format ("{$LegacyMisc.37} {0}" = "Any {0}")
+/// over the group's localized name (`Recipe.SetupRecipeGroups`,
+/// `Recipe.cs:499-533`: the `NPCName.*` / `Misc.*` / `ItemName.*` keys and
+/// the `Lang.misc[i]` rows).
+#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
+fn recipe_group_text(id: u16) -> Option<String> {
+    let name = match id {
+        0 => crate::lang::text("NPCName.Bird"),
+        1 => crate::lang::text("NPCName.Scorpion"),
+        2 => crate::lang::text("NPCName.Squirrel"),
+        3 => crate::lang::misc(85), // Lang.misc[85].Key
+        4 => crate::lang::misc(86),
+        5 => crate::lang::misc(87),
+        6 => crate::lang::misc(88),
+        7 => crate::lang::misc(95),
+        8 => crate::lang::misc(105),
+        9 => crate::lang::text("NPCName.Turtle"), // Lang.GetNPCNameValue(616)
+        10 => crate::lang::text("Misc.Macaw"),
+        11 => crate::lang::text("Misc.Cockatiel"),
+        12 => crate::lang::text("Misc.CloudBalloon"),
+        13 => crate::lang::text("Misc.BlizzardBalloon"),
+        14 => crate::lang::text("Misc.SandstormBalloon"),
+        15 => crate::lang::text("Misc.CritterGuides"),
+        16 => crate::lang::text("Misc.NatureGuides"),
+        17 => crate::lang::text("Misc.Seashells"),
+        18 => crate::lang::text("Misc.Fruit"),
+        19 => crate::lang::text("Misc.Balloon"),
+        20 => crate::lang::text("ItemName.CobaltBar"),
+        21 => crate::lang::text("ItemName.MythrilBar"),
+        22 => crate::lang::text("ItemName.AdamantiteBar"),
+        23 => crate::lang::text("Misc.GemCritter"),
+        24 => crate::lang::text("ItemName.MagicMirror"),
+        25 => crate::lang::text("ItemName.Wood"),
+        26 => crate::lang::text("ItemName.StoneBlock"),
+        27 => crate::lang::text("ItemName.SandBlock"),
+        28 => crate::lang::text("ItemName.IronBar"),
+        29 => crate::lang::text("ItemName.SilverBar"),
+        30 => crate::lang::text("ItemName.GoldBar"),
+        31 => crate::lang::misc(51),
+        32 => crate::lang::misc(38),
+        33 => crate::lang::text("Misc.Jellyfish"),
+        _ => return None,
+    };
+    Some(crate::lang::text_args("CombineFormat.RecipeGroup", &[name]))
+}
+
+/// `CraftingUI.SetRecipeMaterialDisplayName` (`CraftingUI.cs:430-444`): the
+/// material row's hover name — the plain item name, overridden by
+/// `ProcessGroupsForText`'s group text when the recipe's accepted group
+/// contains the material (`item.SetNameOverride(theText)`), then the
+/// ` (stack)` suffix when `material.stack > 1`. (`ItemSlot.MouseHover(item,
+/// 22)` sets `Main.HoverItem` with `tooltipContext = 22`; the tooltip body
+/// is the caller's existing `draw_item_tooltip`.)
+#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
+pub(crate) fn material_display_name(
+    recipe: &crate::craft::Recipe,
+    material_kind: u16,
+    stack: u32,
+) -> String {
+    let mut name = recipe_process_groups_for_text(recipe, material_kind)
+        .unwrap_or_else(|| crate::lang::item_name(material_kind));
+    if stack > 1 {
+        name.push_str(&format!(" ({stack})"));
+    }
+    name
+}
+
+/// `NewCraftingUI.DrawChildren`'s material-row hover (`NewCraftingUI.cs:470-481`):
+/// `DrawRecipeSlot` (`:563-573`) returns true for the material slot under the
+/// pointer, and the C# then runs `ItemSlot.HoverOverrideClick(item, 43)` +
+/// `CraftingUI.SetRecipeMaterialDisplayName(recipe, item)` (`:478-481`).
+/// Returns `(requirement index, requirement, hover name)` for the caller's
+/// pending mouse-text/tooltip pass; the `ui/mod.rs` call site is the
+/// remaining cross-file half of F577/c2462.
+#[allow(dead_code)] // ui/mod.rs wiring pending (F577 c2462)
+pub(crate) fn material_hover(
+    detail: [f32; 2],
+    recipe_idx: usize,
+    mouse: Vec2,
+) -> Option<(usize, crate::craft::Requirement, String)> {
+    let recipe = crate::craft::RECIPES.get(recipe_idx)?;
+    let count = recipe.required.len().min(crate::craft::MAX_REQUIREMENTS);
+    let j = material_slot_hit(detail, count, mouse)?;
+    let req = recipe.required[j];
+    Some((j, req, material_display_name(recipe, req.item, req.stack)))
+}
+
+/// `DrawChildren`'s guide-mode label (`NewCraftingUI.cs:447`):
+/// `Main.guideItem.IsAir ? Lang.inter[24] : Lang.inter[21] + " " +
+/// Main.guideItem.Name`. The port has no `Main.guideItem` twin yet
+/// (`ui/mod.rs` passes `guide_mode = false`; F499/c0075 guide slot), so
+/// `None` (air) is the live arm and `Some(name)` is the non-air guide item's
+/// `Item.Name`.
+pub(crate) fn guide_label(guide_item_name: Option<&str>) -> String {
+    match guide_item_name {
+        None => crate::lang::inter(24),
+        Some(name) => format!("{} {name}", crate::lang::inter(21)),
+    }
+}
+
+/// `NewCraftingUI.cs:448`: the guide label anchor `vector + (52, 73)` at
+/// scale `One`, spread 1 (replaces the old in-slot `dx+4, dy+76` at 0.75).
+pub(crate) fn guide_label_pos(detail: [f32; 2]) -> (f32, f32) {
+    (detail[0] + 52.0, detail[1] + 73.0)
+}
+
+/// `NewCraftingUI.cs:455-459`: the guide requirements line anchor
+/// `vector + (52, 36)` at scale `One`, spread 1.
+pub(crate) fn guide_requirements_pos(detail: [f32; 2]) -> (f32, f32) {
+    (detail[0] + 52.0, detail[1] + 36.0)
+}
+
+/// `Main.GetRecipeRequirementsText` (`Main.cs:43329-43368`): `Lang.inter[22]`
+/// ("Required objects:") + the comma-joined gate list, in the C#'s order:
+/// the `requiredTile` legend name (`GetRequiredTileName` — `GetRequiredTileStyle`
+/// splits only tile 26 on the world evil), then water/honey/lava, the snow
+/// and graveyard zones, the Torch God's Favor, and — when `explicit_none` is
+/// set (`Main.cs:43322` passes true; the guide line `NewCraftingUI.cs:457`
+/// passes false) — `Lang.inter[23]` ("None") for an empty list.
+pub(crate) fn recipe_requirements_text(
+    recipe: &crate::craft::Recipe,
+    explicit_none: bool,
+    crimson: bool,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(&tile) = recipe.stations.first() {
+        // `Recipe.GetRequiredTileStyle` (`Recipe.cs:16738-16749`).
+        let style: u8 = if tile == 26 && crimson { 1 } else { 0 };
+        parts.push(crate::lang::map_object_name_for_tile(tile, style));
+    }
+    if recipe.need_water {
+        parts.push(crate::lang::inter(53));
+    }
+    if recipe.need_honey {
+        parts.push(crate::lang::inter(58));
+    }
+    if recipe.need_lava {
+        parts.push(crate::lang::inter(56));
+    }
+    if recipe.need_snow {
+        parts.push(crate::lang::inter(123));
+    }
+    if recipe.need_graveyard {
+        parts.push(crate::lang::inter(124));
+    }
+    if recipe.need_torch_gods_favor {
+        parts.push(crate::lang::inter(125));
+    }
+    if explicit_none && parts.is_empty() {
+        parts.push(crate::lang::inter(23));
+    }
+    format!("{} {}", crate::lang::inter(22), parts.join(", "))
 }
 
 /// `DrawChildren`'s detail area (`NewCraftingUI.cs:438-482`): the craft slot,
@@ -1331,18 +1552,20 @@ fn draw_detail_area(
             true,
             false,
         );
-        // `Lang.inter[24]` "Place a material here" (`:445`): the C# draws it at
-        // `vector + (52, 73)` — immediately right of the guide slot. The bug
-        // report asks for the label INSIDE the empty slot, so anchor it a few
-        // pixels into the 52x52 cell (the port's one recorded deviation here;
-        // the slot itself stays at `vector + (0, 58)`, `:441`).
-        let place_label = crate::lang::inter(24);
+        // `NewCraftingUI.cs:447-448`: `Main.guideItem.IsAir ? Lang.inter[24] :
+        // Lang.inter[21] + " " + Main.guideItem.Name`, drawn at
+        // `vector + (52, 73)` — immediately right of the guide slot — in
+        // `Color.White`, scale `One`, spread `1f` (`:448`). The port has no
+        // `Main.guideItem` twin yet (ui/mod.rs passes `guide_mode = false`),
+        // so the air arm `inter[24]` is the live label.
+        let place_label = guide_label(None);
+        let (lx, ly) = guide_label_pos([dx, dy]);
         hud_text_shadowed(
             r,
             lookups,
-            dx + 4.0,
-            dy + 58.0 + 18.0,
-            0.75,
+            lx,
+            ly,
+            1.0,
             [1.0; 4],
             1.0,
             &place_label,
@@ -1359,6 +1582,25 @@ fn draw_detail_area(
     let Some(recipe) = crate::craft::RECIPES.get(entry.index) else {
         return;
     };
+    // `NewCraftingUI.cs:455-459`: in the guide menu the selected recipe's
+    // requirements line (`Main.GetRecipeRequirementsText(recipe, explicitNone:
+    // false)`) draws at `vector + (52, 36)`, white, scale `One`, spread `1f`.
+    // The world-evil flag is not threaded into the draw path (style 0, the same
+    // limitation `title_text_for` records).
+    if guide_mode {
+        let (rx, ry) = guide_requirements_pos([dx, dy]);
+        let requirements = recipe_requirements_text(recipe, false, false);
+        hud_text_shadowed(
+            r,
+            lookups,
+            rx,
+            ry,
+            1.0,
+            [1.0; 4],
+            1.0,
+            &requirements,
+        );
+    }
     // `DrawRecipeSlot`'s `lightColor` = `recipeEntry.Available ? White :
     // DisabledSlotColor` (`NewCraftingUI.cs:456,563`). Context 42 builds the
     // cyan `Inventory_Back18` tint and then multiplies it by `lightColor`
@@ -2044,10 +2286,13 @@ fn push_sheet_rect(
 /// text field's right edge. The C# compares against `_text.MinWidth`, which
 /// includes the panel's 12 px padding on BOTH sides (`UITextPanel.cs:132-134`,
 /// `UIPanel.cs:10,32`), so the effective bound is `box.width - 24`. The port's
-/// text origin is 12 px into the box (`UITextPanel.cs:92-134`). The
-/// stored/filtering contents stay UNtrimmed — `SetContents` passes the original
-/// `contents` to `OnContentsChanged` (`:86`), which is what `BySearch` reads.
-/// W6-UI-CRAFT: shared with the Journey duplication search bar.
+/// text origin is 12 px into the box (`UITextPanel.cs:92-134`).
+///
+/// c2464 — the C# trim loop also writes `actualContents = _text.Text`
+/// (`UISearchBar.cs:111`), so overflowing characters leave the stored/edited
+/// query; the crafting draw site feeds the trimmed result back with
+/// [`commit_trimmed_search`]. This helper stays pure (the Journey duplication
+/// / bestiary / debug callers own their own stores — W6-UI-CRAFT).
 pub(crate) fn trim_search_display(
     text: &str,
     max_width: f32,
@@ -2061,6 +2306,22 @@ pub(crate) fn trim_search_display(
         shown.pop();
     }
     shown
+}
+
+/// c2464 — `UISearchBar.TrimDisplayIfOverElementDimensions` writes the
+/// surviving prefix back into `actualContents` inside the trim loop
+/// (`UISearchBar.cs:111` `actualContents = _text.Text;`), and
+/// `UISearchBar.DrawSelf` feeds `Main.GetInputText(actualContents)` back
+/// through `SetContents` (`:155-165`), so the overflow characters leave the
+/// stored/edited query too; the next filter pass and the next typed character
+/// start from the visible prefix. `trimmed` is the [`trim_search_display`]
+/// result; a fitting query leaves the store untouched. Returns the text to
+/// draw.
+pub(crate) fn commit_trimmed_search(contents: &str, trimmed: &str) -> String {
+    if trimmed != contents {
+        set_search_text(trimmed);
+    }
+    trimmed.to_string()
 }
 
 /// A whole sheet at `dst` (source rect = the full sheet).
@@ -2185,13 +2446,16 @@ pub fn draw_search_bar(
     let shown = if contents.is_empty() {
         String::new()
     } else {
-        trim_search_display(
+        let trimmed = trim_search_display(
             contents,
             (layout.search_box[2] - 24.0).max(0.0),
             r,
             lookups,
             0.8,
-        )
+        );
+        // c2464 — `actualContents = _text.Text` (`UISearchBar.cs:111`): the
+        // trimmed visible prefix is also the stored/edited query.
+        commit_trimmed_search(contents, &trimmed)
     };
     if contents.is_empty() {
         hud_text_shadowed(
@@ -2208,8 +2472,9 @@ pub fn draw_search_bar(
         // `UISearchBar.cs:83`'s `TrimDisplayIfOverElementDimensions(0)` — a
         // ≤50-char query must not reach the box's right edge. The C# trims while
         // `box.x + textWidth + 24 > box.right` (12 px padding on both sides), so
-        // the effective width is `box.width - 24`. The filtering string is the
-        // original `contents`, not this trimmed copy.
+        // the effective width is `box.width - 24`. The trim feedback
+        // (`commit_trimmed_search`) already shortened the stored query to
+        // `shown`; the drawn text is that same visible prefix.
         hud_text_shadowed(
             r,
             lookups,
@@ -3190,5 +3455,176 @@ mod tests {
         assert!(!picked.available());
         // No hover and no selection -> the area stays empty (`:449`).
         assert!(detail_recipe_entry(None, None, &available).is_none());
+    }
+
+    /// c2460 — `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:34-39`)
+    /// calls `Main.MouseText_DrawItemTooltip_GetLinesInfo` against the live
+    /// player state, so `search_shown_with` takes the caller's
+    /// [`super::super::tooltip::TooltipContext`] (the same context the hover
+    /// tooltip builds). A row that only the caller's live state produces must
+    /// match through that path, and the player-only wrapper's context carries
+    /// `difficulty` from the player (`Main.cs:21318`).
+    #[test]
+    fn the_search_uses_the_callers_tooltip_context() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let idx = crate::craft::RECIPES
+            .iter()
+            .position(|r| r.create.0 != 0)
+            .expect("a non-air product row");
+        // `AddTooltipLines` (`NewCraftingUI.cs:545-553`) appends the crafting
+        // reason as the last row, so the marker exists only through the
+        // caller's context.
+        let ctx = super::super::tooltip::TooltipContext {
+            crafting_missing_reason: Some("zz-live-ctx-row".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(search_shown_with(&[idx], "zz-live-ctx-row", &ctx), vec![idx]);
+        assert!(
+            search_shown(&[idx], "zz-live-ctx-row", None).is_empty(),
+            "the default context never produces the live-state row"
+        );
+        let none = search_player_ctx(None);
+        assert!(none.player.is_none());
+        assert_eq!(none.difficulty, 0);
+    }
+
+    /// c2462 — `CraftingUI.SetRecipeMaterialDisplayName` (`CraftingUI.cs:430-444`):
+    /// the material slot's hover name is the item name, overridden by
+    /// `Recipe.ProcessGroupsForText`'s group text (`CombineFormat.RecipeGroup`
+    /// → "Any Wood") for a recipe-group requirement, plus ` (stack)` when the
+    /// requirement's stack exceeds 1. `material_hover` pairs the slot hit rect
+    /// (`NewCraftingUI.cs:470-481`) with that name.
+    #[test]
+    fn the_material_hover_name_follows_set_recipe_material_display_name() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Torch (8): Gel + the Wood recipe group (`Requirement::group(9, ...)`).
+        let torch_idx = crate::craft::RECIPES
+            .iter()
+            .position(|r| r.create.0 == 8)
+            .expect("the torch recipe");
+        let torch = &crate::craft::RECIPES[torch_idx];
+        let wood = torch
+            .required
+            .iter()
+            .find(|r| r.group == crate::craft::RecipeGroups::WOOD)
+            .expect("the wood group requirement");
+        assert_eq!(material_display_name(torch, wood.item, 1), "Any Wood");
+        assert_eq!(material_display_name(torch, wood.item, 2), "Any Wood (2)");
+        // A plain requirement keeps the item name (`Item.Name`).
+        let bottle = crate::craft::RECIPES
+            .iter()
+            .find(|r| r.create.0 == 31)
+            .expect("the bottle recipe");
+        let glass = bottle.required[0];
+        assert_eq!(glass.group, crate::craft::NO_GROUP);
+        let plain = crate::lang::item_name(glass.item);
+        assert_eq!(material_display_name(bottle, glass.item, 1), plain);
+        assert_eq!(
+            material_display_name(bottle, glass.item, 3),
+            format!("{plain} (3)")
+        );
+        // The hover seam picks the slot under the pointer (slot 1 of the two
+        // torch materials) and pairs it with the display name.
+        let detail = [44.0f32, 385.0];
+        let count = torch.required.len().min(crate::craft::MAX_REQUIREMENTS);
+        let (pos, num) = material_slot_placement(detail, count, 1);
+        let side = 52.0 * 0.7 * num;
+        let hit = Vec2::new(pos[0] + side * 0.5, pos[1] + 1.0);
+        let (j, req, name) = material_hover(detail, torch_idx, hit).expect("slot 1 hover");
+        assert_eq!(j, 1);
+        assert_eq!(req, torch.required[1]);
+        assert_eq!(name, material_display_name(torch, req.item, req.stack));
+        assert!(
+            material_hover(detail, torch_idx, Vec2::new(hit.x, pos[1] - 20.0)).is_none(),
+            "above the material row there is no material hover"
+        );
+    }
+
+    /// c2463 — `NewCraftingUI.cs:441-459`: the guide label sits at
+    /// `vector + (52, 73)` (scale `One`, spread 1) with `Lang.inter[24]`
+    /// while `Main.guideItem.IsAir` and `Lang.inter[21] + " " + name`
+    /// otherwise; the selected recipe's `GetRecipeRequirementsText(recipe,
+    /// explicitNone: false)` line draws at `vector + (52, 36)`.
+    #[test]
+    fn the_guide_label_and_recipe_requirements_match_the_source() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let detail = [44.0f32, 385.0];
+        // `vector + (52, 73)` and `vector + (52, 36)` (`:448`, `:458`).
+        assert_eq!(guide_label_pos(detail), (96.0, 458.0));
+        assert_eq!(guide_requirements_pos(detail), (96.0, 421.0));
+        assert_eq!(guide_label(None), crate::lang::inter(24));
+        let iron = crate::lang::item_name(22);
+        assert_eq!(
+            guide_label(Some(iron.as_str())),
+            format!("{} {iron}", crate::lang::inter(21))
+        );
+
+        // `Main.GetRecipeRequirementsText` (`Main.cs:43329-43368`).
+        // Bottle (31): station 17 only (`GetRequiredTileName` legend name).
+        let bottle = crate::craft::RECIPES
+            .iter()
+            .find(|r| r.create.0 == 31)
+            .expect("the bottle recipe");
+        assert_eq!(
+            recipe_requirements_text(bottle, false, false),
+            format!(
+                "{} {}",
+                crate::lang::inter(22),
+                crate::lang::map_object_name_for_tile(17, 0)
+            )
+        );
+        // Bottled Water (126): the water gate (`Lang.inter[53]`).
+        let water = crate::craft::RECIPES
+            .iter()
+            .find(|r| r.create.0 == 126)
+            .expect("the bottled water recipe");
+        assert_eq!(
+            recipe_requirements_text(water, false, false),
+            format!("{} {}", crate::lang::inter(22), crate::lang::inter(53))
+        );
+        // Marshmallow on a Stick (968): no station / no gates — the guide
+        // call passes `explicitNone: false` (`NewCraftingUI.cs:457`), so the
+        // list stays empty; `explicitNone: true` adds `Lang.inter[23]`.
+        let none = crate::craft::RECIPES
+            .iter()
+            .find(|r| r.create.0 == 968)
+            .expect("the marshmallow recipe");
+        assert_eq!(
+            recipe_requirements_text(none, false, false),
+            format!("{} ", crate::lang::inter(22))
+        );
+        assert_eq!(
+            recipe_requirements_text(none, true, false),
+            format!("{} {}", crate::lang::inter(22), crate::lang::inter(23))
+        );
+    }
+
+    /// c2464 — `UISearchBar.TrimDisplayIfOverElementDimensions` writes the
+    /// trimmed text back into `actualContents` inside the loop
+    /// (`UISearchBar.cs:103-112`, `:111` `actualContents = _text.Text;`), and
+    /// `DrawSelf` feeds `Main.GetInputText(actualContents)` through
+    /// `SetContents` (`:155-165`), so the overflow tail leaves the stored
+    /// query. A fitting query is left untouched.
+    #[test]
+    fn the_trimmed_search_display_feeds_back_into_the_stored_query() {
+        set_search_text("a-very-long-query");
+        assert_eq!(
+            commit_trimmed_search("a-very-long-query", "a-very"),
+            "a-very"
+        );
+        assert_eq!(search_text(), "a-very", "the overflow tail left the store");
+        set_search_text(" iron");
+        assert_eq!(commit_trimmed_search(" iron", " iron"), " iron");
+        assert_eq!(search_text(), " iron", "a fitting query is not rewritten");
+        set_search_text("");
     }
 }
