@@ -1977,6 +1977,28 @@ pub(crate) fn alt_face_head(head: i16, face_head: i16) -> i16 {
     }
 }
 
+/// `Player.GetFaceHeadOffsetFromHelmet` (`Player.cs:4877-4894`): a face-head
+/// accessory (slots 10..13 and their AltFaceHead twins 15..18) shifts under
+/// helmet 20/221 by `(0, -2)` and under helmet 196 by `(2, 0)`, both times
+/// `Directions = (direction, gravDir)`.
+pub(crate) fn face_head_offset_from_helmet(
+    face_head: i16,
+    head_armor: i16,
+    facing: f32,
+    grav_dir: f32,
+) -> [f32; 2] {
+    if !matches!(face_head, 10 | 11 | 12 | 13 | 15 | 16 | 17 | 18) {
+        return [0.0, 0.0];
+    }
+    let dir = if facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if grav_dir < 0.0 { -1.0 } else { 1.0 };
+    match head_armor {
+        20 | 221 => [0.0, -2.0 * grav],
+        196 => [2.0 * dir, 0.0],
+        _ => [0.0, 0.0],
+    }
+}
+
 /// `ArmorIDs.Face.Sets.DrawInFaceUnderHairLayer`
 /// (`CreateBoolSet(false, 5)`, `ArmorIDs.cs:2184`): the Blindfold draws inside
 /// `DrawPlayer_21_Head_TheFace` (`PlayerDrawLayers.cs:2585-2613`) instead of
@@ -2382,19 +2404,39 @@ fn legs_glow(leg_armor: i16, under_shirt_color: [f32; 3]) -> Option<(u16, [f32; 
         110 => Some((199, [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 0.0])),
         // `:797`.
         134 => Some((212, [1.0, 1.0, 1.0, 127.0 / 255.0])),
-        // `:801`.
-        130 => Some((187, [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 0.0])),
+        // `:800-805`: `byte b14 = (byte)(127 * (1 + num5))` with `num5 = 3`
+        // (`:518`): `127 * 4 = 508` wraps to the byte `252`.
+        130 => Some((187, [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 0.0])),
         _ => None,
     }
 }
 
+/// `PlayerDrawSet.colorArmorLegs` (`PlayerDrawSet.cs:454`): the 0.75-height
+/// light sample, overridden by legs 112 (`:790-794`) and 130 (`:800-806`)
+/// with `GetImmuneAlphaPure(new Color(b, b, b, 255), shadow)` where
+/// `b13 = (byte)(62.5 * (1 + num4)) = 250` and
+/// `b14 = (byte)(127 * (1 + num5)) = 252`. The shadow alpha rides the
+/// whole-set [`apply_shadow`] pass.
+fn color_armor_legs(s: &PlayerCompositeState) -> [f32; 4] {
+    match s.leg_armor {
+        112 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
+        130 => [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1.0],
+        _ => tint(s.light_legs, ARMOR_WHITE),
+    }
+}
+
 /// `GetChickenBonesGlowColor(ref drawinfo, scaleByShadow: true)`
-/// (`PlayerDrawLayers.cs:164-180`): white, scaled by the `miscCounter` saw
+/// (`PlayerDrawLayers.cs:164-180`): white, scaled by the `miscCounter` triangle
 /// `Remap(WrappedLerp(0,1,(miscCounter%100)/100), 0, 1, 0.8, 1)`.
 fn chicken_bones_glow(s: &PlayerCompositeState) -> [f32; 4] {
     let t = (s.misc_counter % 100) as f32 / 100.0;
-    // `Utils.WrappedLerp(0, 1, t)` = t here (both ends on the same phase).
-    let v = 0.8 + 0.2 * t; // `Utils.Remap(t, 0, 1, 0.8, 1)`.
+    // `Utils.WrappedLerp(0, 1, t)` (`Utils.cs:305-313`): `percent * 2` folded
+    // back at 1 (`2 - num` past the half-way point), then `Lerp(0, 1, num)`.
+    let mut num = t * 2.0;
+    if num > 1.0 {
+        num = 2.0 - num;
+    }
+    let v = 0.8 + 0.2 * num; // `Utils.Remap(num, 0, 1, 0.8, 1)`.
     [v, v, v, 0.0]
 }
 
@@ -2537,8 +2579,9 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // body anchor and the back arm over the skin arm
     // (`PlayerDrawLayers.cs:1304-1333`, the `DrawCompositeArmorPiece` calls
     // at `:1309` and `:1322`). The shoulder is skipped when
-    // `hideCompositeShoulders` is raised (`:1307`).
-    if s.body_armor > 0 {
+    // `hideCompositeShoulders` is raised (`:1307`). The whole block is gated
+    // `if (!invis || IsArmorDrawnWhenInvisible(body))` (`:1346`).
+    if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
         if !hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc) {
             push_part(
                 &mut out,
@@ -2680,7 +2723,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                     pos: [(pos[0] - 8.0).floor(), (pos[1] - origin_y).floor()],
                     size: [16.0, 24.0],
                     uv,
-                    color: tint(s.light_legs, ARMOR_WHITE),
+                    color: color_armor_legs(s),
                     rotation: 0.0,
                     dye: s.c_legs,
                 });
@@ -2694,7 +2737,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         && !s.invis
     {
         let legs_tex = a.armor_legs.get(s.leg_armor as usize).copied().flatten();
-        let legs_tint = tint(s.light_legs, ARMOR_WHITE);
+        let legs_tint = color_armor_legs(s);
         if s.sitting {
             push_sitting_legs(&mut out, PlayerPart::Pants, legs_tex, s, legs_tint, s.leg_armor, false, [0.0, 0.0], s.c_legs);
             // `DrawSittingLegs`' `case 238/239` sets `flag = true`; the strip
@@ -2862,7 +2905,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::AccShoes,
                 a.acc_shoe.get(s.shoe_acc as usize).copied().flatten(),
                 s,
-                tint(s.light_legs, ARMOR_WHITE),
+                color_armor_legs(s),
                 s.leg_armor,
                 false,
                 [0.0, shoe_off],
@@ -2876,7 +2919,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
                 shoe_pos,
                 0.0,
-                tint(s.light_legs, ARMOR_WHITE),
+                color_armor_legs(s),
             );
         }
     }
@@ -2892,7 +2935,10 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // back-shoulder cell and the torso cell (`:2024-2027`) — the pre-fix port
     // collapsed them into a single shirt sprite at the torso cell.
     let torso_pos = part_pos(s, shift, [0.0, 0.0], 0.0);
-    if s.body_armor > 0 {
+    // `PlayerDrawLayers.cs:2005`: the composite torso piece is gated on
+    // `!invis || IsArmorDrawnWhenInvisible(body)`; bodies 21/22 disappear
+    // with the invisible player.
+    if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
         push_part(
             &mut out,
             PlayerPart::ArmorTorso,
@@ -2996,7 +3042,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             },
             part_pos(s, seat_drop, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light_legs, ARMOR_WHITE),
+            color_armor_legs(s),
         );
     }
     // W4-d115 wiring round — 20_NeckAcc (`PlayerDrawLayers.cs:2026-2034`,
@@ -3058,12 +3104,17 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         && face_head > 0
         && (face_head as i32) < crate::id_tables::ARMOR_FACE_COUNT;
     if has_face_head {
+        // `PlayerDrawLayers.cs:2594-2595`: `vector = GetFaceHeadOffsetFromHelmet() + pos`.
+        let fh_off = face_head_offset_from_helmet(face_head, s.head_armor, s.facing, s.grav_dir);
+        let mut fh_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
+        fh_pos[0] += fh_off[0];
+        fh_pos[1] += fh_off[1];
         push_part(
             &mut out,
             PlayerPart::FaceHead,
             a.acc_face.get(face_head as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
-            part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
+            fh_pos,
             0.0,
             tint(s.light_head, ARMOR_WHITE),
         );
@@ -3148,12 +3199,17 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     }
     // `:2069-2084` — the face mask drawn UNDER the hair for the
     // `DrawFaceMaskUnderHeadLayer` heads (the `22_FaceAcc` arm handles the
-    // rest). `:2131-2134` gates it on `CanDrawOnVelociraptorMount[faceMask]`
+    // rest). `:2126-2130`: `flag5` is cleared only when
+    // `head > 0 && head < ArmorIDs.Head.Count && !DrawFaceMaskUnderHeadLayer[head]`,
+    // so head <= 0 (no helmet) keeps the mask in this layer too.
+    // `:2131-2134` gates it on `CanDrawOnVelociraptorMount[faceMask]`
     // on mount 54.
     if !hides_face
         && s.face_mask > 0
         && (s.face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
-        && crate::id_tables::draw_face_mask_under_head(s.head_armor)
+        && (s.head_armor <= 0
+            || s.head_armor as i32 >= crate::id_tables::ARMOR_HEAD_COUNT
+            || crate::id_tables::draw_face_mask_under_head(s.head_armor))
         && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
     {
         let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
@@ -3395,7 +3451,9 @@ fn arm_stack(
     };
     // The armor arm/shoulder cell rides the skin piece (`PlayerDrawLayers.cs:
     // 3661-3706` armor branch); the sleeve and shirt are armor-only skips.
-    let armor_tex = if s.body_armor > 0 {
+    // Both front armor pieces sit behind `!invis || IsArmorDrawnWhenInvisible(body)`
+    // (`:3719`).
+    let armor_tex = if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
         a.armor_body.get(s.body_armor as usize).copied().flatten()
     } else {
         None
@@ -6256,7 +6314,7 @@ fn carpet_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
         uv: flip_uv(strip_uv(&tex, s.carpet_frame, 6), s.facing < 0.0),
         // `PlayerDrawLayers.cs:226,232`: `colorArmorLegs` (the 0.75-height
         // light sample), not the body's `colorArmorBody`.
-        color: tint(s.light_legs, ARMOR_WHITE),
+        color: color_armor_legs(s),
         rotation: s.body_rotation,
         dye: 0,
     })
@@ -6276,7 +6334,7 @@ fn portable_stool_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
         pos: [px - tex.w / 2.0, py - tex.h],
         size: [tex.w, tex.h],
         uv: flip_uv(tex.uv, s.facing < 0.0),
-        color: tint(s.light_legs, ARMOR_WHITE),
+        color: color_armor_legs(s),
         rotation: s.body_rotation,
         dye: 0,
     })
@@ -12745,5 +12803,211 @@ mod w5_player_visual_tests {
         assert!(outb
             .iter()
             .any(|l| l.part == PlayerPart::Eyelid && visible(l)));
+    }
+
+    /// a16-133/a16-134 (c2154) — `PlayerDrawSet.cs:800-806`: legs 130's
+    /// `byte b14 = (byte)(127 * (1 + num5))` with `num5 = 3` (`:518`) is
+    /// `508` wrapped to `252` (not `250`); legs 112/130 override
+    /// `colorArmorLegs` (`:790-794`, `:800-806`). `GetChickenBonesGlowColor`
+    /// (`PlayerDrawLayers.cs:173`) folds `Utils.WrappedLerp(0, 1, t)`
+    /// (`Utils.cs:305-313`) into a triangle wave, not a sawtooth.
+    #[test]
+    fn a16_c2154_legs_glow_130_byte_wrap_and_chicken_bones_triangle() {
+        let glow = legs_glow(130, [1.0, 1.0, 1.0]).expect("legs 130 glow");
+        assert_eq!(glow.0, 187);
+        assert_eq!(glow.1, [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 0.0]);
+        // 112/130 override the leg-armor tint with the grey byte.
+        let mut s = base();
+        s.light_legs = [0.5, 0.5, 0.5];
+        s.leg_armor = 112;
+        assert_eq!(
+            color_armor_legs(&s),
+            [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0]
+        );
+        s.leg_armor = 130;
+        assert_eq!(
+            color_armor_legs(&s),
+            [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1.0]
+        );
+        s.leg_armor = 1;
+        assert_eq!(color_armor_legs(&s), [0.5, 0.5, 0.5, 1.0]);
+        let mut a = base_assets();
+        a.armor_legs = (0..600)
+            .map(|i| if i == 130 { tex(40.0, 1120.0) } else { None })
+            .collect();
+        s.leg_armor = 130;
+        let pants = body_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::Pants)
+            .expect("legs 130 armor");
+        assert_eq!(
+            pants.color,
+            [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1.0],
+            "the armor legs tint uses the 252-grey override, not the light"
+        );
+        // WrappedLerp triangle: t = 0 -> 0.8, 0.25 -> 0.9, 0.5 -> 1.0,
+        // 0.75 -> 0.9; at 0.25 the sawtooth port would have given 0.85.
+        for (misc, want) in [(0u32, 0.8f32), (25, 0.9), (50, 1.0), (75, 0.9)] {
+            s.misc_counter = misc;
+            let c = chicken_bones_glow(&s);
+            assert!((c[0] - want).abs() < 1e-6, "misc {misc}: {c:?}");
+            assert_eq!(c[1], c[0]);
+            assert_eq!(c[2], c[0]);
+            assert_eq!(c[3], 0.0);
+        }
+    }
+
+    /// a16-135 (c2158) — `PlayerDrawLayers.cs:1346/2005/3719`: the composite
+    /// body armor pieces are gated `!invis || IsArmorDrawnWhenInvisible(body)`
+    /// (`:4417-4424`: false only for torsoID 21/22).
+    #[test]
+    fn a16_c2158_composite_armor_hides_with_invis_for_bodies_21_22() {
+        let mut a = base_assets();
+        a.armor_body = (0..crate::id_tables::ARMOR_BODY_COUNT as usize)
+            .map(|i| {
+                if i == 1 || i == 21 || i == 22 {
+                    tex(40.0, 1120.0)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let parts = |v: &[LayerSprite]| -> Vec<PlayerPart> {
+            v.iter().map(|l| l.part).collect()
+        };
+        for body in [21i16, 22] {
+            let mut s = base();
+            s.body_armor = body;
+            s.invis = true;
+            let bp = parts(&body_layers(&s, &a));
+            for p in [
+                PlayerPart::ArmorTorso,
+                PlayerPart::BackShoulderArmor,
+                PlayerPart::BackArmArmor,
+            ] {
+                assert!(!bp.contains(&p), "body {body} invis drops {p:?}");
+            }
+            let ap = parts(&front_arm_layers(&s, &a));
+            for p in [PlayerPart::FrontArmArmor, PlayerPart::FrontShoulderArmor] {
+                assert!(!ap.contains(&p), "body {body} invis drops {p:?}");
+            }
+        }
+        // Every other body keeps its composite armor while invisible.
+        let mut s = base();
+        s.body_armor = 1;
+        s.invis = true;
+        let bp = parts(&body_layers(&s, &a));
+        for p in [
+            PlayerPart::ArmorTorso,
+            PlayerPart::BackShoulderArmor,
+            PlayerPart::BackArmArmor,
+        ] {
+            assert!(bp.contains(&p), "body 1 invis keeps {p:?}");
+        }
+        let ap = parts(&front_arm_layers(&s, &a));
+        assert!(ap.contains(&PlayerPart::FrontArmArmor));
+        assert!(ap.contains(&PlayerPart::FrontShoulderArmor));
+    }
+
+    /// a16-136 (c2159) — `Player.cs:4877-4894`: `GetFaceHeadOffsetFromHelmet`
+    /// shifts faceHead 10..13/15..18 by `(0, -2)` under head 20/221 and by
+    /// `(2, 0)` under head 196, both times `Directions = (direction, gravDir)`.
+    #[test]
+    fn a16_c2159_face_head_offset_from_helmet() {
+        for fh in [10i16, 11, 12, 13, 15, 16, 17, 18] {
+            assert_eq!(face_head_offset_from_helmet(fh, 20, 1.0, 1.0), [0.0, -2.0]);
+            assert_eq!(face_head_offset_from_helmet(fh, 221, 1.0, 1.0), [0.0, -2.0]);
+            assert_eq!(face_head_offset_from_helmet(fh, 221, 1.0, -1.0), [0.0, 2.0]);
+            assert_eq!(face_head_offset_from_helmet(fh, 196, 1.0, 1.0), [2.0, 0.0]);
+            assert_eq!(face_head_offset_from_helmet(fh, 196, -1.0, 1.0), [-2.0, 0.0]);
+            assert_eq!(face_head_offset_from_helmet(fh, 3, 1.0, 1.0), [0.0, 0.0]);
+        }
+        // Face 14 is not in the C# list; any other faceHead id is unaffected.
+        assert_eq!(face_head_offset_from_helmet(14, 20, 1.0, 1.0), [0.0, 0.0]);
+        assert_eq!(face_head_offset_from_helmet(1, 20, 1.0, 1.0), [0.0, 0.0]);
+        // The FaceHead layer carries the offset (head 20: dy -2; head 196 is
+        // a UseAltFaceHeadDraw helmet, so faceHead 12 remaps to 17 and dx +2).
+        let mut a = base_assets();
+        a.acc_face[12] = tex(40.0, 1120.0);
+        a.acc_face[17] = tex(40.0, 1120.0);
+        let mut s = base();
+        s.face_head = 12;
+        let plain = body_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::FaceHead)
+            .expect("faceHead 12");
+        s.head_armor = 20;
+        let under20 = body_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::FaceHead)
+            .expect("faceHead under head 20");
+        assert_eq!(under20.pos, [plain.pos[0], plain.pos[1] - 2.0]);
+        s.head_armor = 196;
+        let under196 = body_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::FaceHead)
+            .expect("faceHead 12 -> 17 under head 196");
+        assert_eq!(under196.pos, [plain.pos[0] + 2.0, plain.pos[1]]);
+    }
+
+    /// a16-137 (c2160) — `PlayerDrawLayers.cs:2126-2139`: the head-layer face
+    /// mask is cleared only for a worn head (`0 < head < Count`) whose
+    /// `DrawFaceMaskUnderHeadLayer` is false; with no helmet (`head <= 0`)
+    /// `flag5` stays true, so the mask draws in the head layer as well as in
+    /// `22_FaceAcc` (`:2820-2839`).
+    #[test]
+    fn a16_c2160_head_layer_face_mask_without_helmet() {
+        let mut a = base_assets();
+        a.acc_face[1] = tex(40.0, 1120.0);
+        a.armor_head = (0..crate::id_tables::ARMOR_HEAD_COUNT as usize)
+            .map(|i| {
+                if i == 5 || i == 26 {
+                    tex(40.0, 1120.0)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut s = base();
+        s.face_mask = 1;
+        // No helmet (head -1): head layer + 22_FaceAcc.
+        let masks = body_layers(&s, &a)
+            .iter()
+            .filter(|l| l.part == PlayerPart::FaceMask)
+            .count();
+        assert_eq!(masks, 2, "no helmet keeps the mask in both face layers");
+        // Head 5 is not DrawFaceMaskUnderHeadLayer: only 22_FaceAcc.
+        s.head_armor = 5;
+        let normal = body_layers(&s, &a);
+        let mask_i = normal
+            .iter()
+            .position(|l| l.part == PlayerPart::FaceMask)
+            .expect("mask");
+        let helmet_i = normal
+            .iter()
+            .position(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet 5");
+        assert_eq!(
+            normal.iter().filter(|l| l.part == PlayerPart::FaceMask).count(),
+            1
+        );
+        assert!(mask_i > helmet_i, "22_FaceAcc draws the mask after the helmet");
+        // Head 26 is DrawFaceMaskUnderHeadLayer: the head layer draws it
+        // (before the hair/helmet) and 22_FaceAcc skips it (`:2821`).
+        s.head_armor = 26;
+        let under = body_layers(&s, &a);
+        let mask_i = under
+            .iter()
+            .position(|l| l.part == PlayerPart::FaceMask)
+            .expect("mask");
+        let helmet_i = under
+            .iter()
+            .position(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet 26");
+        assert_eq!(
+            under.iter().filter(|l| l.part == PlayerPart::FaceMask).count(),
+            1
+        );
+        assert!(mask_i < helmet_i, "under-head mask draws before the helmet");
     }
 }
