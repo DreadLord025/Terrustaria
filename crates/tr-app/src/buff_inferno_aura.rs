@@ -122,15 +122,14 @@ pub fn inferno_aura_scan(
         let (nw, nh) = n.size();
         let (ncx, ncy) = (n.x + nw * 0.5, n.y + nh * 0.5);
         // The banner net id is captured HERE (the `n` borrow ends before the
-        // mutable buff write below — NLL). The slime variants carry distinct
-        // ids (`entry_for_npc(kind, variant)`, the bestiary convention), so
-        // the scan reads the live variant, not `net_id()`'s Blue default.
-        // `Hide = true` kinds have no entry; their vanilla net id still
-        // resolves through `NpcKind::net_id`'s `WIRE_IDS` fallback
-        // (bestiary-roster).
-        let net_id = crate::bestiary::try_entry_for_npc(n.kind, n.slime)
-            .map(|e| e.net_id)
-            .unwrap_or_else(|| n.kind.net_id());
+        // mutable buff write below — NLL) via `NPC.BannerID()`
+        // (`NPC.cs:7679-7686`: the NPC's own `netID`/`type`, NOT the bestiary
+        // fold) — the same `BannerID()` the C# `GetBannerBuffEffect` reads
+        // (`Player.cs:20623-20626`). Slimes use their variant's negative net
+        // id; `Hide = true` kinds like CultistArcherWhite (380) keep their
+        // own id, so `NPCtoBanner` maps it to banner 180
+        // (`BannerSystem.cs:871-872`), not the folded Blue archer's 92.
+        let net_id = crate::banners::npc_banner_net_id(n);
         let dx = pcx - ncx;
         let dy = pcy - ncy;
         if (dx * dx + dy * dy).sqrt() > radius {
@@ -274,7 +273,14 @@ pub fn inferno_aura_scan(
         );
         // `StrikeNPC_Inner`'s defence/crit line (`NPC.cs:81239`) — no
         // DamageVar here (the aura passes a flat 20, `:10219`).
-        let amount = tr_core::damage::strike_npc_damage(dmg, n_defense, false);
+        let mut amount = tr_core::damage::strike_npc_damage(dmg, n_defense, false);
+        // `NPC.cs:82223-82226` — the red-hat Skeletron adjustments:
+        // `if (RedHatSkeletronAdjustmentsEnabled()) num = Math.Max(1,
+        // (int)((float)num * 0.7f));` — ahead of the `takenDamageMultiplier`
+        // line (`:82227-82230`), so the 0.7 truncates before the multiplier.
+        if npcs[idx].red_hat_skeletron_adjustments_enabled() {
+            amount = ((amount as f32 * 0.7f32) as i32).max(1);
+        }
         // `StrikeNPC_Inner`'s `takenDamageMultiplier` (`NPC.cs:81244-81246`)
         // scales `num` BEFORE the combat text, and `:81249` floors it at 1;
         // the strike pool applies the same factor to the life write, so the
@@ -786,5 +792,84 @@ mod tests {
         let mut rng_b = UnifiedRandom::new(seed);
         inferno_aura_scan(&mut p_b, &mut pool_b, &mut npcs_b, true, &metrics(), &mut rng_b, &mut texts_b, None);
         assert_eq!(rng_a, rng_b, "localAI[1] > 0 skips Next(2) without drawing");
+    }
+
+    /// c0513 / a05-091 — `Player.GetBannerBuffEffect` (`Player.cs:20623-20626`)
+    /// calls `BannerSystem.NPCtoBanner(npc.BannerID())`; `NPC.BannerID()`
+    /// (`NPC.cs:7679-7686`) returns the NPC's own net id/type, NOT the
+    /// bestiary fold. CultistArcherWhite (380, `Hide = true`, folded onto the
+    /// Blue archer 379 in the bestiary) must use banner 180
+    /// (`BannerSystem.cs:871-872`), not 92 (`NPCtoBanner(379)`).
+    #[test]
+    fn w4_f12_inferno_white_cultist_archer_uses_its_own_banner() {
+        let probe = Npc::new(NpcKind::CultistArcherWhite, 0.0, 0.0, 1, 0.0);
+        let net_id = crate::banners::npc_banner_net_id(&probe);
+        assert_eq!(net_id, 380, "NPC.BannerID() reads the vanilla type (:7681-7685)");
+        let banner = tr_core::bestiary::npc_to_banner(net_id);
+        assert_eq!(banner, 180, "380 -> banner 180 (`BannerSystem.cs:871-872`)");
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        // Banner 180 fires: (int)(20 * 1.5) - 14/2 = 30 - 7 = 23
+        // (`Player.cs:20584-20586`, `NPC.cs:81239`).
+        let mut m = metrics();
+        m.npc_banner_buff[banner as usize] = true;
+        let mut npcs = vec![Npc::new(NpcKind::CultistArcherWhite, cx - 10.0, cy - 10.0, 1, 0.0)];
+        let hp0 = npcs[0].hp;
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &m, &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 23, "white archer banner 180: 20*1.5 - 14/2 = 23");
+        // The folded Blue banner 92 must NOT boost it (the pre-fix fold).
+        let mut m92 = metrics();
+        assert_eq!(tr_core::bestiary::npc_to_banner(379), 92);
+        m92.npc_banner_buff[92] = true;
+        let mut npcs = vec![Npc::new(NpcKind::CultistArcherWhite, cx - 10.0, cy - 10.0, 1, 0.0)];
+        let hp0 = npcs[0].hp;
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &m92, &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 13, "banner 92 is the Blue archer's, not 380's");
+    }
+
+    /// c0516 / a05-095 — `NPC.StrikeNPC_Inner` (`NPC.cs:82223-82226`): while
+    /// `RedHatSkeletronAdjustmentsEnabled()` holds, the damage takes
+    /// `Math.Max(1, (int)((float)num * 0.7f))`. SkeletronHead (def 10,
+    /// 20 - 10/2 = 15) drops to `max(1, (int)(15 * 0.7f)) = 10`.
+    #[test]
+    fn w4_f12_inferno_red_hat_skeletron_takes_the_70_percent_adjustment() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let plain = Npc::new(NpcKind::SkeletronHead, cx - 10.0, cy - 10.0, 1, 0.0);
+        assert!(!plain.red_hat_skeletron_adjustments_enabled());
+        let mut npcs = vec![plain];
+        let hp0 = npcs[0].hp;
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 15, "20 - 10/2 = 15 (`NPC.cs:81239`)");
+        // The red-hat latch (`ai[3] == 1`, `NPC.cs:67537`) takes 0.7.
+        let mut hat = Npc::new(NpcKind::SkeletronHead, cx - 10.0, cy - 10.0, 1, 0.0);
+        hat.ai[3] = 1.0;
+        assert!(hat.red_hat_skeletron_adjustments_enabled());
+        let mut npcs = vec![hat];
+        let hp0 = npcs[0].hp;
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 10, "max(1, (int)(15 * 0.7f)) = 10 (`NPC.cs:82225`)");
     }
 }

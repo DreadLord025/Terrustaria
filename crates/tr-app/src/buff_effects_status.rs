@@ -323,8 +323,9 @@ pub fn apply_status_effect_arm(
 }
 
 /// The slot-ordered driver — the block's slice of the C# `for j` loop
-/// (`Player.cs:9865-12069`). Per slot: skip empty/expired (`:9867`), run
-/// the arm; on a delete, `DelBuff(j)` compacts the bar and the loop either
+/// (`Player.cs:9865-12069`). Per slot: skip empty/expired (`Player.cs:9942`,
+/// the pre-decrement guard `buffType[j] <= 0 || buffTime[j] <= 0`), run the
+/// arm; on a delete, `DelBuff(j)` compacts the bar and the loop either
 /// rescans the slot (Werewolf's `j--`, `:11908`) or advances (Shimmering's
 /// `continue`). The timer head's decrement is NOT here — `buffs.rs::
 /// update_buffs_tick` owns it (`:9871-9874`), exactly like the live scan.
@@ -337,8 +338,13 @@ pub fn run_status_buff_chain(
     let mut out = Vec::new();
     let mut j = 0usize;
     while j < MAX_BUFFS {
-        if slots.buff_type[j] <= 0 || slots.buff_time[j] < 0 {
-            j += 1; // `:9867-9870`
+        // `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
+        // continue;` (checked BEFORE the `:9946-9949` decrement): a slot
+        // already at timer 0 (e.g. left by the purge's no-rescan sweep) is
+        // skipped, not armed. The live wiring twins (`player.rs:8965` /
+        // `buff_frame_wiring.rs:257`) still use `< 0` — cross-file fix pending.
+        if slots.buff_type[j] <= 0 || slots.buff_time[j] <= 0 {
+            j += 1;
             continue;
         }
         let mut e = StatusEffects::default();
@@ -730,5 +736,29 @@ mod tests {
             .flat_map(|e| e.pet_spawns.iter().copied())
             .collect();
         assert_eq!(spawned, vec![319, 236, 226]);
+    }
+
+    /// `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
+    /// continue;` runs BEFORE the `:9946-9949` decrement: a slot already at
+    /// timer 0 (e.g. left behind by the purge's no-rescan sweep) must NOT
+    /// run its arm (no pet pin / flag / spawn), unlike a live slot.
+    #[test]
+    fn s1_e_7e_zero_timer_slot_is_skipped_like_csharp() {
+        let owned = vec![0i32; 1000];
+        let c = ctx(&owned, &NO_SOLID);
+        let mut slots = BuffSlots::default();
+        slots.buff_type[0] = 84; // blackCat pet arm would pin 18000 + spawn
+        slots.buff_time[0] = 0;
+        slots.buff_type[1] = 80;
+        slots.buff_time[1] = 300;
+        let out = run_status_buff_chain(&mut slots, &c);
+        assert_eq!(out.len(), 1, "only the live slot runs");
+        assert!(out[0].blackout);
+        assert!(out[0].pet_flags.is_empty());
+        assert!(out[0].pet_spawns.is_empty());
+        assert_eq!(slots.buff_type[0], 84, "the zero slot is skipped, not deleted");
+        assert_eq!(slots.buff_time[0], 0, "the arm did not pin 18000");
+        assert_eq!(slots.buff_type[1], 80);
+        assert_eq!(slots.buff_time[1], 300);
     }
 }
