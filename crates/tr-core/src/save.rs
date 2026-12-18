@@ -115,12 +115,14 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// defaults (all-false seeds, Classic evil, no hardmode/completion).
 /// v23 appends the two world dates the Select World card renders — the
 /// `WorldFileData.CreationTime` and `LastPlayed` `DateTime.ToBinary` longs
-/// (`WorldFile.cs:1267-1268`, load reads `:301-313`) — to the fixed prefix.
+/// (`WorldFile.cs:1267-1268`, load reads `:303-326` — FromBinary at `:305`
+/// and `:317`) — to the fixed prefix.
 /// They already ride the v18 identity block, but that block sits after the
 /// tile body; the listing only reads the 8 KiB prefix, so it could not see
 /// them and fell back to the filesystem stamps. The C# loader's own fallback
-/// is exactly `File.GetCreationTime` / `File.GetLastWriteTimeUtc`
-/// (`:305-317`), which the listing keeps for pre-v23 files.
+/// is `File.GetCreationTime(file)` (local time, `:307-314`) and
+/// `File.GetLastWriteTimeUtc(file)` (UTC, `:319-326`), which the listing keeps
+/// for pre-v23 files.
 ///
 /// v23 appended the remaining `SaveWorldFlags` world-tail state (T21-3/T21-4)
 /// that the port had `World` fields for but never wrote: `cloudBGActive`
@@ -974,7 +976,9 @@ fn write_world_at(
     // `WorldFile.cs:1267-1268`). The v18 identity block after the tiles still
     // carries the same values; this fixed-prefix copy is what lets the Select
     // World listing render "Created:" and sort by recency without reading the
-    // body (a pre-v23 file uses the C# fs fallbacks, `:305-317`).
+    // body (a pre-v23 file uses the C# fs fallbacks: `File.GetCreationTime`
+    // local at `WorldFile.cs:307-314`, `File.GetLastWriteTimeUtc` UTC at
+    // `:319-326`).
     w.write_all(&world.creation_time.to_le_bytes())?;
     w.write_all(&world.last_played.to_le_bytes())?;
     w.write_all(&world.spawn_x.to_le_bytes())?;
@@ -4917,7 +4921,9 @@ mod tests {
     /// W5 worldselect: v23 duplicates `CreationTime`/`LastPlayed` into the
     /// fixed prefix (`WorldFile.cs:1267-1268`), so the world-select listing
     /// reads them from the 8 KiB header without the tile body. A pre-v23
-    /// payload keeps the 0 sentinels (the C# fs fallback, `:305-317`).
+    /// payload keeps the 0 sentinels (the C# fs fallback: `File.GetCreationTime`
+    /// local at `WorldFile.cs:307-314`, `File.GetLastWriteTimeUtc` UTC at
+    /// `:319-326`).
     #[test]
     fn w5_the_v23_prefix_carries_the_listing_dates() {
         let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
