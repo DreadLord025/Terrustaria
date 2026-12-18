@@ -2,7 +2,7 @@
 //!
 //! The C# builds its name caches by reflecting over the id classes and
 //! reading the key `<Category>.<ConstName>` (`Lang.FillNameCacheArray`,
-//! `Lang.cs:450-464`), so the constant spelling IS the localization key.
+//! `Lang.cs:481-501`), so the constant spelling IS the localization key.
 //! Do not hand-edit: run `python tools/gen_lang_tables.py`.
 
 /// `NPCID`'s constants verbatim — `(id, const name)`; the negative ids
@@ -1177,7 +1177,7 @@ pub const BUFF_ID: &[(i32, &str)] = &[
     (400, "RedLightning"),
 ];
 
-/// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:554-...`).
+/// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:585-...`).
 ///
 /// `(tile, option, kind, value)`: `kind` is `"key"` for a
 /// `MapObject.*` localization key and `"item"` for the C#'s
@@ -1634,7 +1634,7 @@ pub const MAP_LEGEND: &[(u16, u8, &str, &str)] = &[
     (653, 8, "key", "MapObject.Pot"),
 ];
 
-/// `NPCID.NetIdMap` (`NPCID.cs:12095-12104`) — the negative net id
+/// `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) — the negative net id
 /// to the positive NPC id map `NPCID.FromNetId` reads.
 pub const NPC_NET_ID_MAP: &[i32] = &[
     81, 81, 1, 1, 1, 1, 1, 1, 1, 1,

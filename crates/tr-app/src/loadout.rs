@@ -565,12 +565,12 @@ fn try_respawn(
 /// which `SilentlyShootItem` bypasses; an over-cap respawn dies on the
 /// first pool tick (`Projectile.cs:16712`, the port's
 /// `summon_tick_block`), exactly as the C#.
-/// The Stardust Dragon chain (`:48498-48554`): the Apply kill sweep only
-/// kills `minionSlots > 0` (`ScenarioTestLoadout.cs:129`) and the dragon
+/// The Stardust Dragon chain (`Player.cs:49079-49138`): the Apply kill sweep
+/// only kills `minionSlots > 0` (`ScenarioTestLoadout.cs:129`) and the dragon
 /// HEAD (625) / TAIL (628) carry ZERO slots (`Projectile.cs:6731-6738`),
 /// so a live head+tail SURVIVES the apply — the grow-existing-chain arm
-/// (`:48537-48553`) is reachable and ported below; the fresh-chain arm
-/// (`:48520-48536`) runs only when neither lives, and a half-chain
+/// (`:49119-49136`) is reachable and ported below; the fresh-chain arm
+/// (`:49101-49118`) runs only when neither lives, and a half-chain
 /// (head xor tail) spawns NOTHING (the C# has no third arm).
 #[allow(clippy::too_many_arguments)]
 fn silently_shoot_summon(
@@ -626,7 +626,7 @@ fn silently_shoot_summon(
         )
     };
     if item.kind == 3531 {
-        // The chain scan (`:48500-48519`): the FIRST owned 625 head and the
+        // The chain scan (`Player.cs:49081-49100`): the FIRST owned 625 head and the
         // FIRST owned 628 tail in pool order. The Apply kill sweep only
         // kills `minionSlots > 0` (`ScenarioTestLoadout.cs:129`); the head
         // and tail carry ZERO slots (`Projectile.cs:6731-6738` — only the
@@ -645,8 +645,8 @@ fn silently_shoot_summon(
             }
         }
         if let (Some(_), Some(tail_slot)) = (head, tail) {
-            // The grow-existing-chain arm (`:48537-48553`): TWO new bodies
-            // (626 + 627) at the PLAYER-CENTRE point (`pointPosition` —
+            // The grow-existing-chain arm (`Player.cs:49119-49136`): TWO new
+            // bodies (626 + 627) at the PLAYER-CENTRE point (`pointPosition` —
             // `RotatedRelativePoint(MountedCenter)`, `:47196`; no mount /
             // rotation in the port, the use path's precedent) with the AIM
             // velocity (`num4/num5` — the aim normalized to `shootSpeed`,
@@ -654,9 +654,11 @@ fn silently_shoot_summon(
             // the cursor/zero of the fresh arm. The first body's ai0 is the
             // TAIL's current ai0 (its previous link's key), the second's is
             // the first's key; `localAI[1]` links body1→body2→tail; the
-            // tail's ai0 re-keys to body2; all three carry `ai[1] = 1` +
-            // `netUpdate`; `originalDamage` on all three. Spawn damage is
-            // `Damage` = 0 (the silent shot's weaponDamage).
+            // tail's ai0 re-keys to body2; the TAIL's `netUpdate2 = true`
+            // (`:49132`, folded onto the pool's `net_update`) and
+            // `originalDamage` on all three (`:49133-49135`). No `ai[1]`
+            // write: `NewProjectile` passes only the ai0 key (`:49126-49127`).
+            // Spawn damage is `Damage` = 0 (the silent shot's weaponDamage).
             let aim = cursor_world - glam::Vec2::new(pcx, pcy);
             let speed = fx.map_or(def.shoot_speed, |s| s.shoot_speed);
             // `:47213-47224` — the aim-dot `ChangeDir` (flag true for 3531,
@@ -742,29 +744,30 @@ fn silently_shoot_summon(
             // `Player.cs:49128-49131` — the `localAI[1]` relinks: the surviving
             // parent `proj` (resolved from the tail's `ai[0]` key) → new body1,
             // body1 → new body2, body2 → tail; the tail's `ai[0]` re-keys to
-            // body2. The `ai[1] = 1` / netUpdate / originalDamage trio follows.
+            // body2. No `ai[1]` write: the C# grow arm passes only the ai0 key
+            // (`:49126-49127`) and touches no `ai[1]` on the three slots.
             projectiles.set_local_ai1(prev_seg, body1 as f32);
             projectiles.set_local_ai1(body1, body2 as f32);
-            projectiles.set_ai1(body1, 1.0);
             projectiles.set_local_ai1(body2, tail_slot as f32);
-            projectiles.set_ai1(body2, 1.0);
             projectiles.set_ai0(tail_slot, f32::from_bits(projectiles.key_of(body2) as u32));
-            projectiles.set_ai1(tail_slot, 1.0);
+            // `:49132` — `netUpdate2 = true` on the TAIL only (no port field;
+            // the pool's `net_update` is the mirror, and `Projectile.cs:17225-
+            // 17228` promotes `netUpdate2` to `netUpdate`).
+            projectiles.slots_mut()[tail_slot].net_update = true;
+            // `:49133-49135` — `originalDamage = damage` (UNSCALED) on all three.
             for slot in [body1, body2, tail_slot] {
-                projectiles.slots_mut()[slot].net_update = true;
-                // `:48550-48552` — `originalDamage = damage` (UNSCALED).
                 projectiles.set_original_damage(slot, unscaled);
             }
             return;
         }
         if head.is_some() || tail.is_some() {
             // A HALF chain (head xor tail): the C# has no third arm —
-            // neither `:48520` nor `:48537` matches, nothing spawns.
+            // neither `:49101` nor `:49119` matches, nothing spawns.
             return;
         }
-        // The Stardust Dragon's fresh-chain arm (`:48520-48536`): head
+        // The Stardust Dragon's fresh-chain arm (`:49101-49118`): head
         // 625 + bodies 626/627 + tail 628 at the RAW cursor point (no reach
-        // clamp — `:48524-48525` reads `Main.MouseWorld` directly), zero
+        // clamp — `:49105-49106` reads `Main.MouseWorld` directly), zero
         // velocity, the key chain through `localAI[1]`, `originalDamage`
         // on all four. The spawn damage is `Damage` — the weaponDamage
         // parameter, 0 for the silent shot (`:47053`); only
@@ -789,7 +792,7 @@ fn silently_shoot_summon(
                 return;
             };
             slots[k] = slot;
-            // `ai0` carries the PARENT's key (`:48527-48529` — the head's
+            // `ai0` carries the PARENT's key (`:49107-49110` — the head's
             // ai0 stays 0).
             if k > 0 {
                 let key = projectiles.key_of(slots[k - 1]);
@@ -1369,12 +1372,13 @@ mod tests {
         assert_eq!(p.local_ai[0], 30.0, "the localAI[0] = 30 payload");
     }
 
-    /// The Stardust Dragon's GROW arm (`Player.cs:48537-48553`) — the Apply
+    /// The Stardust Dragon's GROW arm (`Player.cs:49119-49136`) — the Apply
     /// kill sweep only kills `minionSlots > 0` (`ScenarioTestLoadout.cs:129`)
     /// and the head 625 / tail 628 carry ZERO slots (`Projectile.cs:
     /// 6731-6738`), so a live head+tail survives and the respawn GROWS the
     /// chain: two bodies at the player centre with the aim velocity, the
-    /// key relink, `ai[1] = 1` + netUpdate + originalDamage on all three.
+    /// key relink, tail `netUpdate2` (folded onto `net_update`) and
+    /// `originalDamage` on all three; no `ai[1]` write (`:49126-49135`).
     #[test]
     fn the_dragon_grow_arm_relinks_the_surviving_chain() {
         let (mut player, inventory, w) = respawn_fixture(3531, 0);
@@ -1412,12 +1416,18 @@ mod tests {
             // The aim velocity at shootSpeed 10 (`:47277-47307`), NOT zero.
             assert_eq!((p.vel.x, p.vel.y), (10.0, 0.0), "the aim normalized to shootSpeed");
             assert_eq!(p.damage, 0, "Damage = weaponDamage = 0 (the silent shot)");
-            assert_eq!(p.ai[1], 1.0, "the grow arm's ai[1] = 1");
-            assert!(p.net_update, "the grow arm's netUpdate");
-            assert_eq!(p.original_damage, 40, "the UNSCALED item damage (`:48550-48551`)");
+            // `Player.cs:49126-49135` — the grow arm writes NO `ai[1]` on the
+            // new bodies (`NewProjectile` passes only the ai0 key) and does
+            // not dirty their `netUpdate`; only the tail is flagged.
+            assert_eq!(p.ai[1], 0.0, "no ai[1] = 1 write in the grow arm");
+            assert!(!p.net_update, "only the tail's netUpdate2 marks the sync");
+            assert_eq!(
+                p.original_damage, 40,
+                "the UNSCALED item damage (`:49133-49134`)"
+            );
         }
         // The key chain: body1.ai0 = the tail's OLD ai0 (the head's key),
-        // body2.ai0 = body1's key, tail.ai0 = body2's key (`:48539-48547`).
+        // body2.ai0 = body1's key, tail.ai0 = body2's key (`:49126-49131`).
         assert_eq!(projectiles.slots()[b1].ai[0], f32::from_bits(tail_key_before as u32));
         assert_eq!(
             projectiles.slots()[b2].ai[0],
@@ -1433,9 +1443,12 @@ mod tests {
         assert_eq!(projectiles.slots()[head].local_ai[1], b1 as f32);
         assert_eq!(projectiles.slots()[b1].local_ai[1], b2 as f32);
         assert_eq!(projectiles.slots()[b2].local_ai[1], tail as f32);
-        assert_eq!(projectiles.slots()[tail].ai[1], 1.0, "the tail's ai[1] = 1");
-        assert!(projectiles.slots()[tail].net_update, "the tail's netUpdate");
-        assert_eq!(projectiles.slots()[tail].original_damage, 40, "`:48552`");
+        assert_eq!(projectiles.slots()[tail].ai[1], 0.0, "no ai[1] write on the tail");
+        assert!(
+            projectiles.slots()[tail].net_update,
+            "the tail's netUpdate2 (:49132) folds to net_update"
+        );
+        assert_eq!(projectiles.slots()[tail].original_damage, 40, "`:49135`");
         // The head's ai[1] / netUpdate stay untouched by the grow arm.
         assert_eq!(projectiles.slots()[head].ai[1], 0.0);
         assert!(!projectiles.slots()[head].net_update);
@@ -1496,11 +1509,21 @@ mod tests {
             projectiles.slots()[tail].ai[0],
             f32::from_bits(projectiles.key_of(new2) as u32)
         );
+        // `Player.cs:49132-49135`: only the tail is dirtied for sync; the two
+        // new bodies carry ai[1] = 0 and net_update = false.
+        for slot in [new1, new2] {
+            assert_eq!(projectiles.slots()[slot].ai[1], 0.0);
+            assert!(!projectiles.slots()[slot].net_update);
+        }
+        assert!(
+            projectiles.slots()[tail].net_update,
+            "the tail's netUpdate2 (:49132) folds to net_update"
+        );
     }
 
     /// The fresh-chain arm runs only when NEITHER head nor tail lives; a
     /// HALF chain (head xor tail) spawns nothing — the C# has no third arm
-    /// (`Player.cs:48520`/`:48537` are the only two).
+    /// (`Player.cs:49101`/`:49119` are the only two).
     #[test]
     fn the_dragon_half_chain_spawns_nothing_and_the_fresh_arm_needs_both_dead() {
         // Half chain: a lone head.
