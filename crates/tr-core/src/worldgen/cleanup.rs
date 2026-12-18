@@ -570,7 +570,11 @@ fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
     if altar {
         // `:21907-21910` — `(!tileSolid[type] || tileSolidTop[type]) &&
         // !Platforms[type]` re-types the seat to the wall's terrain tile.
-        let solid_seat = td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind);
+        // `Main.tileSolid[379] = false` for the whole Tile Cleanup pass
+        // (`:21524`, restored `:22127`), so a bubble seat is non-solid here.
+        let solid_seat = td::TILE_SOLID.has(t.kind)
+            && t.kind != 379
+            && !td::TILE_SOLID_TOP.has(t.kind);
         if !solid_seat && !td::SET_PLATFORMS.has(t.kind) {
             t.kind = wall_to_terrain_tile(t.wall);
         }
@@ -1880,5 +1884,26 @@ mod tests {
         tile_cleanup(&mut w, &mut Rng(42), &opts());
         assert_eq!(w.tile(100, 100).unwrap().frame_x, 0);
         assert_eq!(w.tile(101, 100).unwrap().frame_x, 18);
+    }
+
+    /// `Main.tileSolid[379] = false` for the whole Tile Cleanup pass
+    /// (`WorldGen.cs:21524`, restored `:22127`): a bubble (379) on an altar
+    /// seat is non-solid, so the altar arm re-types it to the wall's terrain
+    /// tile (`:22094`); a genuinely solid seat keeps its kind.
+    #[test]
+    fn r3_altar_seat_floor_treats_bubble_379_as_non_solid() {
+        let mut w = World::new("cleanup".into(), 200, 200);
+        let i = w.index(100, 100);
+        w.tiles[i] = Tile { kind: 379, flags: FLAG_ACTIVE, wall: 40, ..Default::default() };
+        seat_floor(&mut w, 100, 100, true);
+        assert_eq!(
+            w.tile(100, 100).unwrap().kind,
+            147,
+            "bubble seat re-types to wall 40's terrain tile"
+        );
+        let j = w.index(101, 100);
+        w.tiles[j] = Tile { kind: 1, flags: FLAG_ACTIVE, wall: 40, ..Default::default() };
+        seat_floor(&mut w, 101, 100, true);
+        assert_eq!(w.tile(101, 100).unwrap().kind, 1, "solid seat keeps its kind");
     }
 }

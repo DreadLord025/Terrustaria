@@ -1201,8 +1201,17 @@ pub(crate) fn surface_caves(
         }
     }
     // Group 2 (`:12194-12210`): the mid diggers, `maxTilesX * 0.0007`.
+    // `:12238` — the upper middle-exclusion literal is
+    // `0.5700000000000001` (one ULP above 0.57, equal to `1.0 - 0.43`).
     for _ in 0..(((width as f64) * 0.0007) as i32) * triple {
-        let x = open_column(rng, width, 0.43, 0.57, left_beach_end, right_beach_start);
+        let x = open_column(
+            rng,
+            width,
+            0.43,
+            SURFACE_CAVES_GROUP2_MID_HI,
+            left_beach_end,
+            right_beach_start,
+        );
         if let Some(j) = first_active(world, x, scan_to) {
             let strength = rng.range(10, 15);
             let steps = rng.range(50, 130);
@@ -1435,6 +1444,11 @@ fn dig_shaft(
         },
     );
 }
+
+/// `WorldGen.cs:12238`: the group-2 upper exclusion literal
+/// `(double)Main.maxTilesX * 0.5700000000000001` — one ULP above `0.57`
+/// (`0x3FE23D70A3D70A3E`, equal to `1.0 - 0.43`).
+const SURFACE_CAVES_GROUP2_MID_HI: f64 = 0.5700000000000001;
 
 /// The pass's column roll (`WorldGen.cs:12179-12183` and friends): the C#
 /// rejection loop over the spawn middle and the beach margins, verbatim,
@@ -2068,6 +2082,25 @@ mod worldgen_caves {
         // 2^24); the f64 arm keeps it.
         assert_eq!(band_blob_count(16_777_217, 1, 1.0, true, 0), 16_777_216);
         assert_eq!(band_blob_count(16_777_217, 1, 1.0, false, 0), 16_777_217);
+    }
+
+    /// `WorldGen.cs:12238`: the group-2 exclusion upper literal is
+    /// `0.5700000000000001` (one ULP above `0.57`, equal to `1.0 - 0.43`).
+    /// The first column above `width * 0.57` is 2394 / 3648 / 4788 for the
+    /// three vanilla widths; the old `0.57` literal accepted it for
+    /// 4200/8400 (6400's rounded product already rejected it), while C#
+    /// re-rolls.
+    #[test]
+    fn surface_caves_group2_mid_hi_is_the_csharp_ulp_literal() {
+        assert_eq!(SURFACE_CAVES_GROUP2_MID_HI.to_bits(), 0x3FE2_3D70_A3D7_0A3E);
+        assert_eq!(SURFACE_CAVES_GROUP2_MID_HI, 1.0 - 0.43);
+        for (w, boundary) in [(4200, 2394), (6400, 3648), (8400, 4788)] {
+            assert!(!((boundary as f64) < w as f64 * 0.57), "width {w} (old)");
+            assert!(
+                (boundary as f64) < w as f64 * SURFACE_CAVES_GROUP2_MID_HI,
+                "width {w} (C#)"
+            );
+        }
     }
 
     /// A synthetic open-to-the-floor column skips its tunnel SLOT but the
