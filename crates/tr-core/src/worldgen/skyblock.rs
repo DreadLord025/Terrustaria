@@ -248,14 +248,17 @@ impl Default for SkyblockState {
 }
 
 impl SkyblockState {
-    /// `Skyblock.Calculate` (`WorldGen.cs:3149-3236`) — derive the no* flags
+    /// `Skyblock.Calculate` (`WorldGen.cs:3102-3189`) — derive the no* flags
     /// from the scanned has* arrays, then lowTiles from the active-tile
-    /// fraction. `is_dungeon_tile`/`is_dungeon_wall` are the `Main.tileDungeon`/
+    /// fraction, and clear the dungeon anchor when `noDungeon`
+    /// (`:3180-3184`: `Main.dungeonX = -1; Main.dungeonY = -1;`).
+    /// `is_dungeon_tile`/`is_dungeon_wall` are the `Main.tileDungeon`/
     /// `Main.wallDungeon` sets; `skyblock_world` is `Main.skyblockWorld`.
-    /// The `NetMessage.SendData(7)` lowTiles-change sync (`:3232-3235`) is a
+    /// The `NetMessage.SendData(7)` lowTiles-change sync (`:3185-3188`) is a
     /// runtime net message — no worldgen effect, cited skip.
     pub fn calculate(
         &mut self,
+        world: &mut World,
         max_x: i32,
         max_y: i32,
         skyblock_world: bool,
@@ -324,9 +327,12 @@ impl SkyblockState {
         for w in self.has_wall.iter_mut() {
             *w = false;
         }
-        // `:3227-3231`: noDungeon clears the dungeon anchor (the port's
-        // world.dungeon_x/y — the caller applies it; the C# sets Main.dungeonX/Y
-        // to -1 here). Returned via the no_dungeon flag the caller reads.
+        // `:3180-3184`: `if (noDungeon) { Main.dungeonX = -1; Main.dungeonY = -1; }`
+        // — no dungeon on this world clears the dungeon anchor.
+        if self.no_dungeon {
+            world.dungeon_x = -1;
+            world.dungeon_y = -1;
+        }
     }
 
     /// `Skyblock.ScanTiles` (`WorldGen.cs:3238-3265`) — count the active
@@ -1593,7 +1599,10 @@ pub(crate) fn generate_skyblock_world(
             }
         }
     }
-    // `:22792-22793`: no dungeon on a skyblock world.
+    // `:22993-22994`: `Main.dungeonX = -1; Main.dungeonY = -1;` — no dungeon
+    // on a skyblock world. The `GenVars` mirror keeps the same sentinel.
+    world.dungeon_x = -1;
+    world.dungeon_y = -1;
     gv.dungeon_x = -1;
     gv.dungeon_y = -1;
     // `:22794-22802`: the extraLivingTrees tree beside the spawn.
@@ -1708,30 +1717,68 @@ mod tests {
     }
 
     /// Calculate derives the no* flags from the scanned presence
-    /// (`WorldGen.cs:3149-3236`); lowTiles from the < 0.1 active fraction.
+    /// (`WorldGen.cs:3102-3189`); lowTiles from the < 0.1 active fraction,
+    /// and noDungeon clears the dungeon anchor (`:3180-3184`).
     #[test]
     fn w4_f24_calculate_derives_no_flags() {
+        let mut world = World::new("sky".into(), 100, 100);
+        world.dungeon_x = 42;
+        world.dungeon_y = 43;
         let mut s = SkyblockState::default();
         // An empty world: every no* flag stays true, lowTiles true (0 < 0.1).
-        s.calculate(100, 100, true, |_| false, |_| false);
+        s.calculate(&mut world, 100, 100, true, |_| false, |_| false);
         assert!(s.no_dungeon && s.no_altars && s.no_temple && s.no_hellstone);
         assert!(s.no_fossils && s.no_life_crystals && s.no_hellforge);
         assert!(s.low_tiles);
+        assert_eq!((world.dungeon_x, world.dungeon_y), (-1, -1), "noDungeon clears the anchor");
         // Presence unsets the matching flag.
         let mut s2 = SkyblockState::default();
         s2.has_tile[26] = true; // altar
         s2.has_tile[58] = true; // hellstone
         s2.has_tile[12] = true; // life crystal
+        s2.has_tile[41] = true; // dungeon tile
         s2.has_wall[87] = true; // temple wall
         s2.current_active_tiles = 5000; // 5000/10000 = 0.5 >= 0.1
-        s2.calculate(100, 100, true, |_| false, |_| false);
+        world.dungeon_x = 42;
+        world.dungeon_y = 43;
+        s2.calculate(&mut world, 100, 100, true, |t| t == 41, |_| false);
         assert!(!s2.no_altars);
+        assert!(!s2.no_dungeon);
         assert!(!s2.no_hellstone);
         assert!(!s2.no_life_crystals);
         assert!(!s2.no_temple);
         assert!(!s2.low_tiles);
+        assert_eq!((world.dungeon_x, world.dungeon_y), (42, 43), "dungeon present keeps the anchor");
         // The has* arrays clear after Calculate.
         assert!(!s2.has_tile[26]);
+    }
+
+    /// c3369 / `WorldGen.cs:22993-22994`: `GenerateSkyBlockWorld` writes
+    /// `Main.dungeonX = -1; Main.dungeonY = -1;` — the port's
+    /// `World.dungeon_x/y` (and the `GenVars` mirror) take the sentinel.
+    #[test]
+    fn c3369_generate_skyblock_world_clears_the_dungeon_anchor() {
+        use crate::worldgen::pipeline::GenVars;
+        let mut world = World::new("sky".into(), 512, 512);
+        world.seeds = SeedFlags::from(SeedFlags::SKYBLOCK | SeedFlags::FOR_THE_WORTHY);
+        world.world_surface = 128.0;
+        world.rock_layer = 256.0;
+        world.dungeon_x = 123;
+        world.dungeon_y = 456;
+        let mut gv = GenVars::default();
+        let mut rng = crate::worldgen::noise::Rng::from_seed(7);
+        let flags = world.seeds;
+        generate_skyblock_world(
+            &mut world,
+            &mut rng,
+            flags,
+            MicroSeedFlags::none(),
+            false,
+            &mut gv,
+            None,
+        );
+        assert_eq!((world.dungeon_x, world.dungeon_y), (-1, -1));
+        assert_eq!((gv.dungeon_x, gv.dungeon_y), (-1, -1));
     }
 
     /// `SkyblockIsland` places a deterministic island (a == b replay) and

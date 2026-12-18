@@ -97,16 +97,20 @@ pub(crate) fn place_chest_kind(world: &mut World, x: i32, y: i32, kind: u16, sty
     }
     for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
         let (px, py) = (x + dx, y + dy);
-        // The per-cell CanPlace rejection (`TileObject.cs:342,356-361`): an
-        // occupied body cell refuses. Liquid does NOT (`flag3 =
+        // The per-cell CanPlace rejection (`TileObject.cs:342,356-361`):
+        // `flag5 = tileSafely.active() && (!Main.tileCut[type] || type == 484
+        // || type == 654) && !TileID.Sets.BreakableWhenPlacing[type]` — an
+        // active cuttable/breakable plant is overwritten, every other active
+        // tile (active dirt 0 included) refuses. Liquid does NOT (`flag3 =
         // !tileData2.LiquidPlace(...)`): the chest def keeps the base
         // `WaterPlacement = LiquidPlacement.Allowed`
         // (`TileObjectData.cs:1767`), so a water chest sits in its basin
         // exactly like vanilla.
-        if world
-            .tile(px, py)
-            .is_some_and(|t| t.active() && t.kind != 0)
-        {
+        if world.tile(px, py).is_some_and(|t| {
+            t.active()
+                && (!crate::tileobject::tile_cut(t.kind) || t.kind == 484 || t.kind == 654)
+                && !crate::tileobject::breakable_when_placing(t.kind)
+        }) {
             return false;
         }
     }
@@ -474,21 +478,13 @@ pub(crate) fn pass_chests(
         ) {
             placed += 1;
         } else {
-            // `:17334-17340`: `KillTile(j, k)` over the pocket — the
-            // generation strip keeps `kind` (C# `KillTile` does not reset
-            // `type`), zeroes the frames and clears the paint/coating
-            // (`:64514-64519`).
+            // `:17334-17340`: `KillTile(j, k)` over the pocket — the shared
+            // generation-time strip (`WorldGen.cs:64514-64519` +
+            // `:64546-64547`: active(false), frames -1, halfBrick/paint/
+            // coating/frameNumber cleared, then `type = 0; inActive(false)`).
             for px in (*x - 1)..=(*x + 1) {
                 for py in *y..=(*y + 2) {
-                    if let Some(t) = world.tile_mut(px, py) {
-                        if !t.active() {
-                            continue;
-                        }
-                        t.flags &= !FLAG_ACTIVE;
-                        t.frame_x = -1;
-                        t.frame_y = -1;
-                        t.set_paint(0);
-                    }
+                    super::dungeon_room_content::kill_tile_gen(world, px, py);
                 }
             }
             for px in (*x - 1)..=(*x + 1) {
@@ -6705,5 +6701,92 @@ mod hell_fort_tests {
         assert!(place(drunk, 900, 1100) > 0, "drunk scans the outer right");
         assert!(place(drunk, 300, 301) > 0, "drunk keeps i == num");
         assert!(place(drunk, 900, 901) > 0, "drunk keeps i == max - num");
+    }
+
+    /// A stone world with an empty 6×6 pocket over the stone floor row 22;
+    /// a chest at top-left `(20, 20)` sits its 2×2 body in rows 20-21.
+    fn chest_fixture() -> World {
+        let mut w = World::new("chest".into(), 64, 64);
+        for i in 0..w.tiles.len() {
+            w.tiles[i] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+        }
+        for y in 16..22 {
+            for x in 16..22 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile::default();
+            }
+        }
+        w
+    }
+
+    /// c3381 / `TileObject.cs:356-361`: the body-cell gate is
+    /// `active() && (!Main.tileCut[type] || type == 484 || type == 654) &&
+    /// !TileID.Sets.BreakableWhenPlacing[type]` — active dirt 0 refuses,
+    /// cuttable/BreakableWhenPlacing plants are overwritten, and the 484/654
+    /// tileCut exemptions still refuse.
+    #[test]
+    fn c3381_place_chest_gate_matches_tileobject_can_place() {
+        let place_with = |kind: u16| {
+            let mut w = chest_fixture();
+            let i = w.index(20, 20);
+            w.tiles[i] = Tile { kind, flags: FLAG_ACTIVE, ..Default::default() };
+            place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0)
+        };
+        assert!(!place_with(0), "active dirt (kind 0) is an occupied cell");
+        assert!(!place_with(1), "stone refuses");
+        assert!(!place_with(26), "non-cut frame-important refuses");
+        assert!(place_with(3), "tileCut grass is overwritten");
+        assert!(place_with(185), "BreakableWhenPlacing 185 is overwritten");
+        assert!(!place_with(484), "tileCut exemption 484 still refuses");
+        assert!(!place_with(654), "tileCut exemption 654 still refuses");
+        // The overwrite writes the full 2×2 chest body.
+        let mut w = chest_fixture();
+        w.tiles[w.index(20, 20)] = Tile { kind: 60, flags: FLAG_ACTIVE, ..Default::default() };
+        assert!(place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0));
+        for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
+            let t = w.tile(20 + dx, 20 + dy).unwrap();
+            assert!(t.active() && t.kind == TILE_CHEST, "chest body at ({dx},{dy})");
+        }
+    }
+
+    /// c3382 / `WorldGen.cs:64514-64519` + `:64546-64547`: the
+    /// `ChestsInJungleShrines` fallback `KillTile(j, k)` over the pocket
+    /// resets `type = 0`, `inActive(false)`, frames -1, half-brick/slope,
+    /// paint/coating and `frameNumber`, keeping wall + liquid.
+    #[test]
+    fn c3382_pass_chests_fallback_kill_tile_strips_the_pocket() {
+        let mut world = World::new("jc".into(), 64, 80);
+        let (px, py) = (30i32, 30i32);
+        let idx = world.index(px, py);
+        world.tiles[idx] = Tile {
+            kind: 60,
+            wall: 15,
+            frame_x: 11,
+            frame_y: 12,
+            liquid: 100,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE | crate::tile::FLAG_FULLBRIGHT,
+            ..Default::default()
+        };
+        world.tiles[idx].set_slope(2);
+        world.tiles[idx].set_paint(7);
+        world.set_frame_number(idx, 2);
+        world.set_invisible_block(px, py, true);
+        let mut cycle = 0u32;
+        let mut rng = super::super::Rng(0x5EED);
+        let placed = pass_chests(&mut world, &[(px, py)], &mut cycle, &mut rng, None);
+        assert_eq!(placed, 0, "no floor -> both AddBuriedChest calls fail");
+        let t = world.tile(px, py).unwrap();
+        assert!(!t.active(), "active(false)");
+        assert_eq!(t.kind, 0, "tile.type = 0");
+        assert!(!t.inactive(), "inActive(false)");
+        assert_eq!((t.frame_x, t.frame_y), (-1, -1), "frameX/Y = -1");
+        assert!(!t.half_brick(), "halfBrick(false)");
+        assert_eq!(t.slope(), 0, "the slope sweep clears it");
+        assert_eq!(t.paint(), 0, "ClearBlockPaintAndCoating");
+        assert!(!t.fullbright_block(), "Glow coat cleared");
+        assert!(!world.invisible_block(px, py), "Echo coat cleared");
+        assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
+        assert_eq!(t.wall, 15, "wall survives");
+        assert_eq!(t.liquid, 100, "liquid survives");
     }
 }
