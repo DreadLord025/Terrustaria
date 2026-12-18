@@ -589,6 +589,9 @@ fn shopping_zones(
         corrupt: z.corrupt,
         crimson: z.crimson,
         dungeon: z.dungeon,
+        // `Player.cs:16809`: `ZoneGlowshroom = SceneMetrics.ZoneGlowshroom`
+        // — the stored flag, which includes the dual-dungeons rescan override
+        // (`SceneMetrics.cs:716-724`).
         glowshroom: z.glowshroom,
         hallow: z.hallow,
         jungle: z.jungle,
@@ -1777,6 +1780,81 @@ mod tests {
                 (mood.multiplier - 0.89).abs() < 0.001,
                 "the multiplier {}",
                 mood.multiplier
+            );
+        }
+
+        /// c0649 — `Player.ZoneGlowshroom = SceneMetrics.ZoneGlowshroom`
+        /// (`Player.cs:16809`). On a `Main.dualDungeonsSeed` world below the
+        /// surface and above the underworld, `SceneMetrics.CalculateZones`
+        /// overwrites `ZoneGlowshroom` with the
+        /// `NPCSpawningFlagsForDualDungeons` rescan (`SceneMetrics.cs:716-724`;
+        /// tile 70 arm `NPCSpawningFlagsForDualDungeons.cs:150-156`). The
+        /// Truffle's Mushroom Like row (`PersonalityDatabasePopulator.cs:147`)
+        /// must see the overridden flag even when the tile count stays below
+        /// `EnoughTilesForGlowingMushroom` (`SceneMetrics.cs:684`).
+        #[test]
+        fn c0649_shopping_mushroom_zone_follows_the_dual_dungeons_override() {
+            // 1000x600: `world_surface` 150, `rock_layer` 270, underworld
+            // layer 400 (`Main.UnderworldLayer = maxTilesY - 200`).
+            let mut w = World::new("t".into(), 1000, 600);
+            // One glowing-mushroom block 5 rows under the player tile
+            // (500, 200) — the dual-dungeon rescan stops there; the window
+            // mushroom count stays far below the 100-tile threshold.
+            let idx = w.index(500, 205);
+            w.tiles[idx] = Tile {
+                kind: 70,
+                ..Default::default()
+            };
+            w.tiles[idx].flags |= FLAG_ACTIVE;
+            let mut truffle = Npc::new(NpcKind::Truffle, 500.0 * 16.0, 198.0 * 16.0, 1, 0.0);
+            truffle.home = Some((500, 205));
+            truffle.hp = truffle.max_hp;
+            let center = (500.0 * 16.0, 200.0 * 16.0);
+
+            // Control: without the dual-dungeon seed the tile-derived flag is
+            // false (below threshold), so the Truffle gets no biome row.
+            let plain = process_mood(
+                &w,
+                std::slice::from_ref(&truffle),
+                &truffle,
+                center,
+                false,
+                &mut no_roll(),
+            );
+            assert!(
+                !plain
+                    .flags
+                    .iter()
+                    .any(|f| matches!(f, MoodFlag::BiomeAffection(..))),
+                "one mushroom tile is below the threshold: {:?}",
+                plain.flags
+            );
+
+            // Dual-dungeon world: the rescan sets `ZoneGlowshroom = true`
+            // (`SceneMetrics.cs:724`) → the Mushroom Like lands.
+            w.micro_seeds
+                .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+            let dual = process_mood(
+                &w,
+                std::slice::from_ref(&truffle),
+                &truffle,
+                center,
+                false,
+                &mut no_roll(),
+            );
+            assert!(
+                dual.flags.contains(&MoodFlag::BiomeAffection(
+                    AffectionLevel::Like,
+                    BiomeKind::Mushroom
+                )),
+                "dual-dungeons override: {:?}",
+                dual.flags
+            );
+            // Like ×0.94 × LoveSpace 0.95 = 0.893 → 0.89.
+            assert!(
+                (dual.multiplier - 0.89).abs() < 0.001,
+                "the multiplier {}",
+                dual.multiplier
             );
         }
 
