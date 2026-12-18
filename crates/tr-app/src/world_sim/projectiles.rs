@@ -324,11 +324,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     });
     // `AI_099_2_Yoyos`'s `Main.player[owner]` reads: the aim world point
     // (`Main.ReverseGravitySupport(Main.MouseScreen) + Main.screenPosition`,
-    // `Projectile.cs:67928` — the same mouse-world math editing.rs:26 uses),
+    // `Projectile.cs:68975` — the same mouse-world math editing.rs:26 uses),
     // the held-button channel state (`Player.channel`, the release arm
-    // `:67920-67925`), the CCed gate (`:67920`'s `|| CCed`), the owner's
-    // death (`:67824`) and `meleeSpeed` (the lifetime divisor `:67750` + the
-    // range/top-speed division `:67886-67887` — S1-P-i09). The channel reads
+    // `:68967-68972`), the CCed gate (`:68967`'s `|| CCed`), the owner's
+    // death (`:68870`) and `meleeSpeed` (the lifetime divisor `:68794-68795` +
+    // the range/top-speed division `:68933-68934` — S1-P-i09). The channel reads
     // the LATCHED `p.channel` (armed at the use start, cleared on
     // release/CC/kill/death — S1-P-i23), not a per-tick re-derive from the
     // button: a tracked-shot death must be able to drop the channel mid-hold
@@ -444,8 +444,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     );
     // The closure's disjoint field captures keep the step borrow
     // (`projectile_step`) apart from the pool/world/npcs/player set. The
-    // yoyo rolls (`Projectile.cs:67746`'s jitter, `:67886`'s beam rolls,
-    // `:68041`'s penetrate roll) draw `Main.rand` under the
+    // yoyo rolls (`Projectile.cs:68790-68793`'s jitter, `:68831-68839`'s 604
+    // rolls, `:69089`'s penetrate roll) draw `Main.rand` under the
     // `UpdateProjectiles` swap (`Main.cs:17775-17777`) — the pass binds its
     // own named stream. Only this machine's projectiles simulate here — a
     // peer's shots ride the `27` wire (`Projectile.cs:17210`'s owner gate),
@@ -1288,6 +1288,33 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             },
         );
     }
+    // W4-f50 — the football return + golf-club despawn (`Player.cs:38607-
+    // 38632`): the C# runs both at the HEAD of `Player.Hurt` — the football
+    // 861 returns and the slot clears (`:38607-38621`), then the held
+    // jousting lance despawns the owner's 877/878/879 (`:38623-38632`) —
+    // BEFORE the Solar Flare blast (`:38658`), the combat text (`:38738`),
+    // the dismount (`:38765`), the retaliate block (`:38769`) and the
+    // hit-dust loop (`:38906-38932`). The port drains them in that same C#
+    // order at the pass tail on the `UpdateProjectiles` stream (the
+    // S1-E-21c batch convention). Neither drains RNG.
+    if let Some(p) = app.player.as_mut() {
+        crate::hurt_modifiers::drain_football(
+            p,
+            &mut app.projectiles,
+            &mut app.inventory,
+            &mut app.mouse_item,
+            app.local_id as u8,
+        );
+    }
+    if let Some(p) = app.player.as_mut() {
+        let held = app.inventory[app.selected].kind;
+        crate::hurt_modifiers::drain_golf_club_kill(
+            p,
+            &mut app.projectiles,
+            held,
+            app.local_id as u8,
+        );
+    }
     // W4-f50 — the Solar Flare hurt blast (`Player.cs:38658-38674`): the
     // accepted shot consumed a shield charge and queued the 608 blast; the
     // C# spawns + Kills it (the RNG-heavy dust/gore burst) BEFORE the combat
@@ -1368,10 +1395,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // queued its net intent — the pass-tail drain below carries it
         // (one drain per pass; the C# sends inline at each AddBuff).
     }
-    // W4-f50 — the hit-dust loop + football + golf-club hurt drains
-    // (`Player.cs:38527-38553` / `:38255-38280`): the accepted hostile shot
-    // queued them; the port drains at the pass tail on the `UpdateProjectiles`
-    // stream (the S1-E-21c batch convention).
+    // W4-f50 — the hit-dust loop (`Player.cs:38906-38932`): the accepted
+    // hostile shot queued it; the port drains at the pass tail on the
+    // `UpdateProjectiles` stream (the S1-E-21c batch convention), after the
+    // football/golf head drains above (the C# `:38607-38632` order).
     // `SpawnCtx` is an `App` method; hoist it above the player borrow.
     let hurt_ctx = app.spawn_ctx();
     if let Some(p) = app.player.as_mut() {
@@ -1383,26 +1410,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
         );
     }
-    if let Some(p) = app.player.as_mut() {
-        crate::hurt_modifiers::drain_football(
-            p,
-            &mut app.projectiles,
-            &mut app.inventory,
-            &mut app.mouse_item,
-            app.local_id as u8,
-        );
-    }
-    if let Some(p) = app.player.as_mut() {
-        let held = app.inventory[app.selected].kind;
-        crate::hurt_modifiers::drain_golf_club_kill(
-            p,
-            &mut app.projectiles,
-            held,
-            app.local_id as u8,
-        );
-    }
     // W4-c19 round 3 — the rand-gated AI-arm light intents
-    // (`Projectile.cs:30378` typhoon / `:34226` spore / `:47846`/`:48011`
+    // (`Projectile.cs:30792` typhoon / `:34226` spore / `:47846`/`:48011`
     // whips): the arms took their gate draws on the `UpdateProjectiles`
     // stream mid-walk and queued the lights in slot + sub-step order; the
     // drain appends them into the ONE `EntityLights` pair here (the
@@ -1448,12 +1457,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `:89266-89285`): the landed body hits queue their index; the roll runs
     // HERE, after the text draws above and before the hit-sound drain —
     // the C#'s inside-the-strike order (text → HitEffect → HitSound).
+    // `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`): the latched live 127 widens
+    // the probe roll `Next(25)` to `Next(50)` (`NPC.cs:90489-90494`).
+    let mech_queen_up = crate::world_sim::npcs::mech_queen_anchor(&app.npcs).is_some();
     for idx in app.projectiles.drain_probe_rolls() {
         // The queued index rides this tick's list (the death retain runs in
         // the NPC pass, after this one); the guard keeps a stale index from
         // ever panicking.
         let Some(n) = app.npcs.get_mut(idx) else { continue };
-        if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(n, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), false) {
+        if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(n, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), mech_queen_up) {
             n.wants_probe = Some(anchor);
         }
     }
@@ -1672,9 +1684,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for (slot, cue, x, y) in app.projectiles.drain_proj_tracked() {
         apply_proj_tracked_cue(&mut app.audio, app.projectiles.slots_mut(), slot, cue, x, y);
     }
-    // `NewProjectile`'s `TryUpdateChannel` (`Projectile.cs:11097-11100`):
+    // `NewProjectile`'s `TryUpdateChannel` (`Projectile.cs:11034`):
     // the local spawns of this tick track the cancel key's expected type —
-    // the last one wins (`ChannelCancelKey.TryTracking` `Player.cs:134-140`).
+    // the last one wins (`ChannelCancelKey.TryTracking` `Player.cs:129-135`).
     // The pool queued the intents (it cannot borrow the player mid-loop);
     // apply them here, after the walk, before the next tick's kills read the
     // key (S1-P-i23).
@@ -1750,14 +1762,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.npcs.push(n);
     }
     // W4-d9 wiring — the aiStyle-89 ritual's 300-tick dragon/squid spawn
-    // (`Projectile.cs:32346-32356`): the VANILLA ids 454/521 resolve through
+    // (`Projectile.cs:32869-32879`): the VANILLA ids 454/521 resolve through
     // `kind_from_net_id` (the bestiary NET-id space, the
     // `spawn_shimmer_release` precedent — NOT `from_u16`'s CS ids). The
     // dragon head (454, the d40 rows) and the squidhead (521, ported from
     // `NPC.cs:15768-15779`) now have port kinds. `NPC.NewNPC`'s Bottom =
     // (X, Y) (`NPC.cs:80770`) — the spawn site subtracts the half-width +
     // the full height (the shark-spawn precedent). The C# stores the
-    // returned NPC index into the marker's `ai[1]` (`:32350`/`:32354`);
+    // returned NPC index into the marker's `ai[1]` (`:32873`/`:32877`);
     // the port's compacted NPC vec re-derives indices each tick, so the
     // write-back rides the current push index (the saucer host-link
     // convention, `world_sim/npcs.rs`'s carrier pre-pass).
@@ -1787,7 +1799,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         n.slime = slime;
         n.hp = n.max_hp;
         n.net_update = true;
-        // The C#'s `this.ai[1] = NPC.NewNPC(...)` (`:32350`/`:32354`) stores
+        // The C#'s `this.ai[1] = NPC.NewNPC(...)` (`:32873`/`:32877`) stores
         // a FIXED `Main.npc` slot index. The port's NPC vec is compacted on
         // every death (`world_sim/npcs.rs`'s `retain`), so the marker stores
         // the spawned host's stable `uid` instead — the `:32895`
@@ -1923,7 +1935,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             _ => continue,
         };
         let (w, h) = kind.size();
-        let mut n = crate::npc::Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
+        // `NPC.NewNPC((int)center4.X, (int)center4.Y, num512)`
+        // (`Projectile.cs:29922`): the float centre truncates to int before
+        // the `Bottom = (X, Y)` placement.
+        let mut n = crate::npc::Npc::new(kind, x.trunc() - w * 0.5, y.trunc() - h, 1, 0.0);
         n.hp = n.max_hp;
         n.vx = vx;
         n.vy = vy;
@@ -2282,25 +2297,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             0.0,
         );
         crate::world_sim::items::push_world_drop(&mut app.items, drop);
-    }
-    // W4-g82 — the coil refund drain (`Projectile.cs:77572-77615` →
-    // `Item.RequestNewItem` = `Item.NewItem`, a world DROP at
-    // `base.Center`): the velocity-triplet-then-prefix draws ride the
-    // `UpdateProjectiles` stream (the C# spawns inside `Kill()` under the
-    // `Main.cs:17775` swap; the port drains at the pass tail, the
-    // S1-E-21c convention — the ai1==0 Dig cue already drained above in
-    // `drain_proj_sounds`, the C#'s cue-before-refund order kept).
-    for (item, stack, cx, cy) in app.projectiles.drain_coil_drops() {
-        if stack <= 0 {
-            continue;
-        }
-        crate::world_sim::items::spawn_item_drop_px(
-            &mut app.items,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            item,
-            stack as u32,
-            glam::Vec2::new(cx, cy),
-        );
     }
     // S1-P-i55 — the golf arms' queued effects, drained at the pass tail
     // (the `drain_mark_spawns` shape — the pool cannot borrow the App).
@@ -3662,7 +3658,7 @@ mod w4_c19_ai_light_drain_tests {
     /// named-stream precedent), every other stage stream stays pristine,
     /// and the intents land in slot + sub-step order with the C# colour.
     ///
-    /// The gate is `Main.rand.Next(3) == 0` (`Projectile.cs:30358`), with no
+    /// The gate is `Main.rand.Next(3) == 0` (`Projectile.cs:30792`), with no
     /// guarantee for any given window: seed 0's first three `Next(3)` draws
     /// are 2, 2, 2 (the `UnifiedRandom` golden vector's 1/3 cuts), so ONE
     /// update (three sub-steps, `extraUpdates = 2`) can never take the gate
@@ -3998,7 +3994,7 @@ mod dw4_tests {
     use tr_core::UnifiedRandom;
 
     /// Two same-kind yoyos out: the doubling `flag` lifetime jitter
-    /// (`Projectile.cs:67746-67749` — one `Next(10, 31)`) is the pass's
+    /// (`Projectile.cs:68790-68793` — one `Next(10, 31)`) is the pass's
     /// whole draw for the tick.
     fn yoyo_pair_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4091,7 +4087,7 @@ mod dw4_tests {
 /// S1-P-i23 — the pass-level channel witnesses (written, NOT run — code-only
 /// mode): the yoyo/flail snapshots read the LATCHED `Player.channel` (not a
 /// per-tick button re-derive), and the pass tail drains the spawn-tracking
-/// intents onto the cancel key (`Projectile.cs:11097-11100`).
+/// intents onto the cancel key (`Projectile.cs:11034`).
 #[cfg(test)]
 mod s1_p_i23_channel_pass_tests {
     use super::*;
@@ -4122,7 +4118,7 @@ mod s1_p_i23_channel_pass_tests {
 
     #[test]
     fn s1_p_i23_the_pass_reads_the_latched_channel_not_the_button() {
-        // `AI_099_2_Yoyos`'s release arm (`Projectile.cs:67920-67925`)
+        // `AI_099_2_Yoyos`'s release arm (`Projectile.cs:68967-68972`)
         // reads `Main.player[owner].channel` — the latch. Button up +
         // latch open keeps the aim; the latch drop releases it.
         let mut app = yoyo_channel_app();
@@ -4148,10 +4144,10 @@ mod s1_p_i23_channel_pass_tests {
 
     #[test]
     fn s1_p_i23_the_pass_tail_tracks_the_local_spawns() {
-        // `NewProjectile`'s tail (`Projectile.cs:11097-11100`): the pool
+        // `NewProjectile`'s tail (`Projectile.cs:11034`): the pool
         // queues the intents mid-loop; the pass tail applies them — the
         // LAST local spawn of the expected type wins (`TryTracking`
-        // `Player.cs:134-140`). Two yoyos out: the key lands on slot 1.
+        // `Player.cs:129-135`). Two yoyos out: the key lands on slot 1.
         let mut app = yoyo_channel_app();
         app.projectiles
             .spawn_with_data_ai_owned(WOOD_YOYO, 0, 72.0, 56.0, 0.0, 0.0, 9, 2.5, 0.0, 0.0);
@@ -4173,7 +4169,7 @@ mod s1_p_i23_channel_pass_tests {
 /// clears the channel whenever the use input is cleared
 /// (`Player.cs:42804-42807`): the inventory, the fullscreen map
 /// (`Player.cs:24798-24807`) and the minimap hover (`MinimapFrame.cs:164`)
-/// all drop it, so the aiStyle-99 release arm (`Projectile.cs:67920-67925`)
+/// all drop it, so the aiStyle-99 release arm (`Projectile.cs:68967-68972`)
 /// fires behind them. Re-pinned onto the S1-P-i23 latch: the fixture arms
 /// `p.channel` directly (a real use-start would), and the snapshot gates
 /// the latch on the use-input clears — no per-tick button re-derive.
@@ -4269,7 +4265,7 @@ mod s1_p_i09_yoyo_snapshot_tests {
         assert_eq!(app.projectiles.slots()[0].ai[0], -1.0, "the minimap hover clears the use input");
     }
 
-    /// `Projectile.cs:67920` — the snapshot carries the owner's `CCed`
+    /// `Projectile.cs:68967` — the snapshot carries the owner's `CCed`
     /// (`Player.cced()` — frozen / webbed / stoned): a frozen owner
     /// releases the string even with the button held.
     #[test]
@@ -4282,7 +4278,7 @@ mod s1_p_i09_yoyo_snapshot_tests {
 }
 
 /// W4-d9 wiring — the aiStyle-89 ritual's 300-tick dragon/squid spawn drain
-/// (`Projectile.cs:32346-32356`): the VANILLA ids 454/521 resolve through
+/// (`Projectile.cs:32869-32879`): the VANILLA ids 454/521 resolve through
 /// `kind_from_net_id` into real NPC spawns (the d40 dragon rows + the
 /// ported 521 squidhead), and the spawned host's stable uid writes back into
 /// the marker's `ai[1]` (the C#'s `this.ai[1] = NPC.NewNPC(...)`). WRITTEN,
@@ -4309,6 +4305,38 @@ mod w4_d9_ritual_spawn_drain_tests {
         app
     }
 
+    #[test]
+    fn w4_d9_the_drain_spawns_the_dragon_head_and_writes_ai1() {
+        let mut app = ritual_app();
+        update_projectiles(&mut app, 1.0 / 60.0);
+        // The dragon head spawned at the Bottom convention: centre X 60,
+        // bottom Y 80 → top-left (60 - 16, 80 - 32) = (44, 48).
+        let dragon = app.npcs.iter().find(|n| n.kind == crate::npc::NpcKind::CultistDragonHead)
+            .expect("the 454 resolved through kind_from_net_id");
+        assert_eq!((dragon.x, dragon.y), (44.0, 48.0), "NPC.NewNPC's Bottom = (X, Y)");
+        assert_eq!(dragon.hp, dragon.max_hp, "the spawn is at full life");
+        // The marker's ai[1] carries the spawned host's STABLE uid (the
+        // host-validity arm resolves it by identity — the vec index shifts
+        // on the per-tick retain, a07-st8789-01-2).
+        let marker = app.projectiles.slots().iter().find(|p| p.active && p.kind == CULTIST_RITUAL)
+            .expect("the marker lives (its host is valid)");
+        assert_ne!(dragon.uid, 0, "the drain assigns a fresh uid");
+        assert_eq!(marker.ai[1], dragon.uid as f32, "the ai[1] write-back");
+        assert!(marker.wants_ritual_npc_spawn.is_none(), "the intent drained");
+    }
+
+    #[test]
+    fn w4_d9_the_drain_spawns_the_squidhead_when_requested() {
+        let mut app = ritual_app();
+        let slot = app.projectiles.slots().iter().position(|p| p.active && p.kind == CULTIST_RITUAL).unwrap();
+        app.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((521, 60.0, 80.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        // The squidhead's 60x60 box: top-left (60 - 30, 80 - 60) = (30, 20).
+        let squid = app.npcs.iter().find(|n| n.kind == crate::npc::NpcKind::AncientCultistSquidhead)
+            .expect("the 521 resolved through kind_from_net_id");
+        assert_eq!((squid.x, squid.y), (30.0, 20.0));
+        assert_eq!(squid.hp, 2000, "the squidhead's lifeMax");
+    }
 }
 
 /// W4-f49 MANA FINAL item 3 — the Last Prism flower-lane FINAL witness
@@ -4323,9 +4351,8 @@ mod w4_d9_ritual_spawn_drain_tests {
 #[cfg(test)]
 mod w4_f49_prism_flower_pass_tests {
     use super::*;
-    use super::w4_d9_ritual_spawn_drain_tests::ritual_app;
     use crate::app::flow::front_flow_tests::flow_app;
-    use crate::projectile::{CULTIST_RITUAL, LAST_PRISM};
+    use crate::projectile::LAST_PRISM;
 
     /// A mid-channel player on the Last Prism row (item 3541, mana 12),
     /// the holder parked so the FIRST pass tick is an interval tick
@@ -4367,38 +4394,6 @@ mod w4_f49_prism_flower_pass_tests {
         app
     }
 
-    #[test]
-    fn w4_d9_the_drain_spawns_the_dragon_head_and_writes_ai1() {
-        let mut app = ritual_app();
-        update_projectiles(&mut app, 1.0 / 60.0);
-        // The dragon head spawned at the Bottom convention: centre X 60,
-        // bottom Y 80 → top-left (60 - 16, 80 - 32) = (44, 48).
-        let dragon = app.npcs.iter().find(|n| n.kind == crate::npc::NpcKind::CultistDragonHead)
-            .expect("the 454 resolved through kind_from_net_id");
-        assert_eq!((dragon.x, dragon.y), (44.0, 48.0), "NPC.NewNPC's Bottom = (X, Y)");
-        assert_eq!(dragon.hp, dragon.max_hp, "the spawn is at full life");
-        // The marker's ai[1] carries the spawned host's STABLE uid (the
-        // host-validity arm resolves it by identity — the vec index shifts
-        // on the per-tick retain, a07-st8789-01-2).
-        let marker = app.projectiles.slots().iter().find(|p| p.active && p.kind == CULTIST_RITUAL)
-            .expect("the marker lives (its host is valid)");
-        assert_ne!(dragon.uid, 0, "the drain assigns a fresh uid");
-        assert_eq!(marker.ai[1], dragon.uid as f32, "the ai[1] write-back");
-        assert!(marker.wants_ritual_npc_spawn.is_none(), "the intent drained");
-    }
-
-    #[test]
-    fn w4_d9_the_drain_spawns_the_squidhead_when_requested() {
-        let mut app = ritual_app();
-        let slot = app.projectiles.slots().iter().position(|p| p.active && p.kind == CULTIST_RITUAL).unwrap();
-        app.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((521, 60.0, 80.0));
-        update_projectiles(&mut app, 1.0 / 60.0);
-        // The squidhead's 60x60 box: top-left (60 - 30, 80 - 60) = (30, 20).
-        let squid = app.npcs.iter().find(|n| n.kind == crate::npc::NpcKind::AncientCultistSquidhead)
-            .expect("the 521 resolved through kind_from_net_id");
-        assert_eq!((squid.x, squid.y), (30.0, 20.0));
-        assert_eq!(squid.hp, 2000, "the squidhead's lifeMax");
-    }
 }
 
 /// W4-f32 — the projectile-side Lucky Coin proc's pass-tail drain
@@ -4446,6 +4441,7 @@ mod f32_lucky_coin_drain_tests {
             "the drain is draw-free"
         );
         // The queue emptied (a second tick spawns nothing new).
+        update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "the drain consumed the intent");
     }
 
@@ -4649,15 +4645,13 @@ mod w4_d80_bomb_fuse_tests {
     #[test]
     fn w4_d80_the_fuse_drain_is_gameplay_draw_free() {
         let (mut audio, mut slots) = rig();
-        let mut rng = tr_core::UnifiedRandom::new(7);
-        let peek = rng.peek();
         let (style_before, pitch_before) = audio.test_audio_streams();
         // The drain takes no gameplay rng at all — the tracked plays draw
-        // only the audio-only statics. Assert via a witness stream that
-        // the ensure/stop path never touches a `Main.rand` stand-in.
+        // only the audio-only statics (`LegacySoundStyle.Random` /
+        // `SoundStyle._random`, `SoundStyle.cs:8`/`:42`; the gameplay
+        // stream has no parameter on this path).
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::BombFuseEnsure, 100.0, 100.0);
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::BombFuseStop, 100.0, 100.0);
-        assert_eq!(rng.peek(), peek, "zero Main.rand draws on the fuse path");
         let (style_after, pitch_after) = audio.test_audio_streams();
         // The fuse is one variation (`SoundID.cs:1764`) — `random_sound`
         // draws NOTHING (`LegacySoundStyle.cs:24`'s `Variations != 1`
@@ -4776,12 +4770,15 @@ mod w4_d80_dd2_one_shot_tests {
     #[test]
     fn w4_d80_the_dd2_one_shot_drain_is_gameplay_draw_free() {
         let (mut audio, mut slots) = rig();
-        let mut rng = tr_core::UnifiedRandom::new(7);
-        let peek = rng.peek();
+        let (style_before, pitch_before) = audio.test_audio_streams();
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::OneShot("DD2_BetsyFireballShot"), 100.0, 100.0);
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::HandlePlayFollow { style: "DD2_PhantomPhoenixShot", idx: 0, play: true }, 100.0, 100.0);
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::GlobalOneShot("DD2_ExplosiveTrapExplode"), 100.0, 100.0);
-        assert_eq!(rng.peek(), peek, "zero Main.rand draws on the DD2 one-shot path");
+        let (style_after, pitch_after) = audio.test_audio_streams();
+        // The plays draw only the audio-only statics (`SoundStyle._random`):
+        // 3-variation families pick a variation + the always-drawn pitch.
+        assert_ne!(style_after, style_before, "the variation pick moved");
+        assert_ne!(pitch_after, pitch_before, "the pitch roll moved");
     }
 
     /// The style rows resolve through `soundid.rs` (the trackable names).
@@ -4920,12 +4917,9 @@ mod w4_d80_engine_loop_tests {
     #[test]
     fn w4_d80_the_engine_loop_drain_is_gameplay_draw_free() {
         let (mut audio, mut slots) = rig();
-        let mut rng = tr_core::UnifiedRandom::new(7);
-        let peek = rng.peek();
         let (style_before, pitch_before) = audio.test_audio_streams();
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::EngineLoop { style: "RCCar", vol: 12.0, pitch: 0.0 }, 100.0, 100.0);
         apply_proj_tracked_cue(&mut audio, &mut slots, 0, ProjTrackedCue::EngineLoopStop, 100.0, 100.0);
-        assert_eq!(rng.peek(), peek, "zero Main.rand draws on the engine-loop path");
         let (style_after, pitch_after) = audio.test_audio_streams();
         assert_eq!(style_after, style_before, "one variation: no variation pick");
         assert_ne!(pitch_after, pitch_before, "the pitch roll moved");
@@ -5316,5 +5310,27 @@ mod a06_new_npc_ftw_drain_tests {
         // Neither 454 nor 372 is remapped by the 46/62 arms.
         assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::CultistDragonHead));
         assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));
+    }
+
+    /// `Projectile.cs:29922`: `NPC.NewNPC((int)center4.X, (int)center4.Y,
+    /// num512)` truncates the float centre to int before the `Bottom =
+    /// (X, Y)` placement (`NPC.cs:80771`).
+    #[test]
+    fn a06_441_the_shark_drain_truncates_the_anchor_to_int() {
+        let (mut app, slot) = marker_app();
+        app.projectiles.slots_mut()[slot].wants_shark_spawn =
+            Some((372, 60.75, 80.5, 0.0, 0.0, 0.0, 0.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let shark = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Sharkron)
+            .expect("the 372 spawns a Sharkron");
+        let (w, h) = NpcKind::Sharkron.size();
+        assert_eq!(
+            (shark.x, shark.y),
+            (60.0 - w * 0.5, 80.0 - h),
+            "the float centre truncates to int first"
+        );
     }
 }
