@@ -161,10 +161,10 @@ impl FileMetadata {
 pub struct SectionTable<'a> {
     data: &'a [u8],
     version: i32,
-    /// Section end offsets (`LoadFileFormatHeader:1925-1928`): `pointers[i]` is
+    /// Section end offsets (`LoadFileFormatHeader:1949-1954`): `pointers[i]` is
     /// where section i ends (= where section i+1 starts).
     pointers: Vec<usize>,
-    /// `Main.tileFrameImportant` (`LoadFileFormatHeader:1929-1942`).
+    /// `Main.tileFrameImportant` (`LoadFileFormatHeader:1955-1974`).
     importance: Vec<bool>,
     metadata: FileMetadata,
 }
@@ -207,7 +207,7 @@ impl<'a> SectionTable<'a> {
             r.skip(FILE_METADATA_SIZE)?;
             // `FileMetadata.Read` (`FileMetadata.cs:56-81`): the low 56 bits
             // must be the Re-Logic magic and the top byte a known FileType.
-            // `LoadFileFormatHeader:1908-1917` turns a FormatException into a
+            // `LoadFileFormatHeader:1934-1943` turns a FormatException into a
             // failed load, so a foreign/spliced header is a hard reject (D1-10).
             let raw = &data[at..at + FILE_METADATA_SIZE];
             let word = u64::from_le_bytes(raw[0..8].try_into().unwrap());
@@ -250,7 +250,7 @@ impl<'a> SectionTable<'a> {
             importance[i] = bit & mask == mask;
         }
 
-        // `LoadWorld_Version2:1767-1770`: the file-format header must end
+        // `LoadWorld_Version2:1793-1796`: the file-format header must end
         // exactly at pointer 0 (an empty table still bails in `parse`).
         if let Some(want) = pointers.first() {
             if *want != r.0.pos() {
@@ -276,7 +276,7 @@ impl<'a> SectionTable<'a> {
     }
 
     /// The file's `FileMetadata` (`Main.WorldFileMetadata`,
-    /// `WorldFile.cs:1910`).
+    /// `WorldFile.cs:1936`).
     pub fn metadata(&self) -> FileMetadata {
         self.metadata
     }
@@ -287,7 +287,7 @@ pub fn parse(data: &[u8]) -> Result<World> {
 }
 
 /// [`parse`] plus every section the file carries
-/// (`LoadWorld_Version2:1781-1850`): the world first, then the section codecs
+/// (`LoadWorld_Version2:1786-1879`): the world first, then the section codecs
 /// over the same bytes — one file read, in the C#'s order.
 pub fn parse_with_sections(data: &[u8]) -> Result<LoadedWorld> {
     parse_with_created(data, None)
@@ -302,7 +302,7 @@ fn parse_with_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> 
     //   num2 <= 0  -> StatusID.UnknownError
     //   num2 > 329 -> StatusID.LaterVersion
     //   num2 > 87  -> LoadWorld_Version2
-    //   else       -> LoadWorld_Version1_Old_BeforeRelease88 (`:3423`)
+    //   else       -> LoadWorld_Version1_Old_BeforeRelease88 (`:3485`)
     if version <= 0 {
         bail!("unsupported world format {version} (UnknownError)");
     }
@@ -341,7 +341,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         // v179 arm stored an i32, every later arm a string. The raw text is
         // kept verbatim on `World.seed_text` (D1-2, via `set_seed_text` below)
         // and `seed` derives from it through `TranslateSeed` (the next block);
-        // the text also feeds `FixEndlessRainWorlds`'s `GetSecretSeedCodes`
+        // the text also feeds `FixEndlessRainWorlds`'s `ParseSecretSeedCodes`
         // walk (W4-f45 final).
         seed_text = if version == 179 {
             // v179 stored the seed as an i32 (`LoadHeader:1984`).
@@ -379,7 +379,11 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     let bottom = r.i32()?;
     let height = r.i32()?;
     let width = r.i32()?; // yes: Y before X in the file
-    if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
+    // `LoadHeader:2001-2003`: the C# stores `Main.maxTilesY`/`Main.maxTilesX`
+    // verbatim and calls `WorldGen.clearWorld()` — there is NO upper-bound
+    // refusal (`c3182 / a20-084`). Only non-positive sizes (which cannot size
+    // the grid) are rejected here.
+    if width <= 0 || height <= 0 {
         bail!("implausible world size {width}x{height}");
     }
 
@@ -426,14 +430,14 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // walks below (`LoadWorld_Version2:1781+`'s end-offset assertions).
     skip_sections(&r, &table)?;
 
-    // --- the eight sections past the tiles (`LoadWorld_Version2:1781-1850`) --
+    // --- the eight sections past the tiles (`LoadWorld_Version2:1802-1878`) --
     let sections = load_sections_checked(table, &world.name, world.world_id)?;
 
     // `Main.tileFrameImportant` (`Main.cs:1429`, filled at `:7232+`) is the
     // persistent truth: `LoadFileFormatHeader` reads the file's bitmap into a
-    // LOCAL array that only keys the tile decoder (`WorldFile.cs:1929-1947`,
-    // passed to `LoadWorldTiles(reader, importance)` at `:1776`), while
-    // `SaveFileFormatHeader` writes the compiled table (`:1186`). Mirror the
+    // LOCAL array that only keys the tile decoder (`WorldFile.cs:1955-1974`,
+    // passed to `LoadWorldTiles(reader, importance)` at `:1802`), while
+    // `SaveFileFormatHeader` writes the compiled table (`:1187-1223`). Mirror the
     // compiled table, not the file's per-version bitmap — otherwise a stale
     // bitmap would drive the next save and every runtime `frame_important`
     // test (B3).
@@ -500,7 +504,9 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     let bottom = r.i32()?;
     let height = r.i32()?; // maxTilesY
     let width = r.i32()?; // maxTilesX
-    if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
+    // `:3499-3500`: stored verbatim, then `WorldGen.clearWorld()` — like
+    // `LoadHeader:2001-2003`, no upper-bound refusal (`c3182 / a20-084`).
+    if width <= 0 || height <= 0 {
         bail!("implausible world size {width}x{height}");
     }
     // `:3501-3508`: GameMode bool from 112 (expert = 1, else classic).
@@ -765,8 +771,11 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
                     }
                 }
                 if version >= 48 && r.bool()? {
+                    // `:3781-3784`: `tile.color(fileIO.ReadByte())` — the raw
+                    // byte's high bits land in `sTileHeader` (`Tile.cs:584-587`),
+                    // same as the v2 loader.
                     let paint = r.u8()?;
-                    tile.set_paint(paint);
+                    apply_tile_color(&mut tile, &mut wires, paint);
                 }
             }
             if version <= 25 {
@@ -779,31 +788,35 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
                     tile.wall = 0;
                 }
                 if version >= 48 && r.bool()? {
-                    extras |= r.u8()?;
+                    // `:3797-3800`: `tile.wallColor(fileIO.ReadByte())` — low
+                    // 5 bits wall paint, bits 5..6 liquid kind, bit 7 wire4
+                    // (`Tile.cs:335-343`), not the coatings (c3184).
+                    let wall_paint = r.u8()?;
+                    apply_wall_color(&mut tile, &mut extras, &mut wires, wall_paint);
                 }
             }
-            // `:3802-3810`: liquid amount + lava/honey kind flags (the C#
-            // honey(true) overwrites the lava kind bits, `Tile.cs:350-377`).
+            // `:3802-3810`: liquid amount + lava/honey booleans
+            // (`Tile.lava(bool)`/`Tile.honey(bool)`, `Tile.cs:345-394`: the
+            // true arm sets the 2-bit kind, the false arm clears only its bit).
             if r.bool()? {
                 tile.liquid = r.u8()?;
-                if r.bool()? {
-                    tile.set_liquid_kind(LiquidKind::Lava);
-                }
-                if version >= 51 && r.bool()? {
-                    tile.set_liquid_kind(LiquidKind::Honey);
+                let lava = r.bool()?;
+                let code = liquid_code(&tile);
+                set_liquid_code(&mut tile, if lava { 1 } else { code & !1 });
+                if version >= 51 {
+                    let honey = r.bool()?;
+                    let code = liquid_code(&tile);
+                    set_liquid_code(&mut tile, if honey { 2 } else { code & !2 });
                 }
             }
-            // `:3811-3819`: wires.
-            if version >= 33 && r.bool()? {
-                wires.red = true;
+            // `:3811-3819`: wires (`Tile.wire(bool)`/`wire2(bool)`/`wire3(bool)`:
+            // the bool sets OR clears the bit; `Tile.cs:623-672`).
+            if version >= 33 {
+                wires.red = r.bool()?;
             }
             if version >= 43 {
-                if r.bool()? {
-                    wires.blue = true;
-                }
-                if r.bool()? {
-                    wires.green = true;
-                }
+                wires.blue = r.bool()?;
+                wires.green = r.bool()?;
             }
             // `:3820-3835`: half brick (>=41) + slope (>=49), both only kept
             // for `TileID.Sets.SaveSlopes[type]`.
@@ -1634,11 +1647,11 @@ pub fn to_bytes_with_metadata(
         bodies.push(w.into_inner());
     }
 
-    // --- footer (`SaveFooter:1752`) -----------------------------------------
+    // --- footer (`SaveFooter:1778-1784`) ------------------------------------
     let mut footer = Writer::new();
     footer.boolean(true);
     footer.cs_string(&world.name);
-    footer.i32(world.world_id); // `Main.ActiveWorldFileData.WorldId` (`WorldFile.cs:1756`)
+    footer.i32(world.world_id); // `Main.ActiveWorldFileData.WorldId` (`WorldFile.cs:1782`)
 
     // --- assemble + backfill (`SaveHeaderPointers:1208-1218`) ---------------
     let mut pointers = [0usize; SECTION_COUNT];
@@ -1661,14 +1674,14 @@ pub fn to_bytes_with_metadata(
 
 /// Runs the load side of the section table: each section whose codec has landed
 /// is read and must end exactly at its recorded offset
-/// (`LoadWorld_Version2:1781-1850`); the rest are skip-read. Ends with the
-/// footer triple (`LoadFooter:2990`).
+/// (`LoadWorld_Version2:1802-1878`); the rest are skip-read. Ends with the
+/// footer triple (`LoadFooter:3024`).
 pub fn load_sections(table: &SectionTable<'_>) -> Result<SectionData> {
     load_sections_impl(table, None)
 }
 
 /// [`load_sections`] with `LoadFooter`'s self-description check
-/// (`WorldFile.cs:2990-3004`): the footer name/id must equal the header's or
+/// (`WorldFile.cs:3024-3038`): the footer name/id must equal the header's or
 /// the C# returns `BadFooter` (D1-14).
 fn load_sections_checked(
     table: &SectionTable<'_>,
@@ -1760,9 +1773,9 @@ fn load_header_flags(r: &mut Reader, world: &mut World, version: i32) -> Result<
 /// rain bug fix-up the load runs on the rain snapshot (`LoadWorldFlags:2156`).
 /// A v>317 file, or one whose saved rain time is under a year (5184000 ticks =
 /// 24h * 3600 * 60), keeps its rain; a v<=317 year-long-rain file keeps it only
-/// when its seed text carries the rainsForAYear secret (`GetSecretSeedCodes`
-/// splits on '|', `WorldFileData.cs:199-206`; each code goes through
-/// `SecretSeed.Check`'s normalise+hash match, `WorldGen.cs:468-480` — the
+/// when its seed text carries the rainsForAYear secret (`ParseSecretSeedCodes`,
+/// `WorldFile.cs:3320-3330`, splits on '|'; each code goes through
+/// `SecretSeed.TryGet`'s normalise+hash match, `WorldGen.cs:473-496` — the
 /// port's `check_input_for_secret_seed`). Otherwise the triple clears.
 fn fix_endless_rain_worlds(world: &mut World, version: i32, seed_text: &str) {
     if version > 317 || world.rain_time < 5_184_000 {
@@ -1778,6 +1791,63 @@ fn fix_endless_rain_worlds(world: &mut World, version: i32, seed_text: &str) {
     world.max_raining = 0.0;
 }
 
+/// C# `bTileHeader` bits 5..6 encode the liquid kind (`liquidType()`,
+/// `Tile.cs:235-238`: 0 water/none, 1 lava, 2 honey, 3 shimmer; `:345-394`).
+/// The port's `Tile` stores each kind as its own flag, so the raw-header arms
+/// translate through this code.
+fn liquid_code(tile: &Tile) -> u8 {
+    match tile.liquid_kind() {
+        LiquidKind::Water => 0,
+        LiquidKind::Lava => 1,
+        LiquidKind::Honey => 2,
+        LiquidKind::Shimmer => 3,
+    }
+}
+
+fn set_liquid_code(tile: &mut Tile, code: u8) {
+    match code & 0x3 {
+        1 => tile.set_liquid_kind(LiquidKind::Lava),
+        2 => tile.set_liquid_kind(LiquidKind::Honey),
+        3 => tile.set_liquid_kind(LiquidKind::Shimmer),
+        _ => tile.clear_liquid_kind(),
+    }
+}
+
+/// `Tile.color(byte)` (`Tile.cs:579-587`): `sTileHeader = (sTileHeader &
+/// 0xFFE0) | color`. Bits 0..4 are the paint; bits 5/6/7 OR into
+/// `active()`/`inActive()`/`wire()` (`Tile.cs:589-638`).
+fn apply_tile_color(tile: &mut Tile, wires: &mut sections::tiles::WireBits, color: u8) {
+    tile.set_paint(color);
+    if color & 0x20 != 0 {
+        tile.flags |= FLAG_ACTIVE;
+    }
+    if color & 0x40 != 0 {
+        tile.flags |= FLAG_INACTIVE;
+    }
+    if color & 0x80 != 0 {
+        wires.red = true;
+    }
+}
+
+/// `Tile.wallColor(byte)` (`Tile.cs:335-343`): `bTileHeader = (bTileHeader &
+/// 0xE0) | wallColor`. The low 5 bits are the wall paint (`World.extras`);
+/// bits 5..6 are OR'd into the liquid-kind code (`Tile.cs:235-238`, `:345-394`)
+/// and bit 7 sets `wire4()` (`Tile.cs:437-452`). The coatings live in
+/// `bTileHeader3`/`sTileHeader` (`:528-577`, `:718-733`) and are untouched.
+fn apply_wall_color(
+    tile: &mut Tile,
+    extras: &mut u8,
+    wires: &mut sections::tiles::WireBits,
+    wall_color: u8,
+) {
+    *extras = (*extras & !0x1f) | (wall_color & 0x1f);
+    let code = (liquid_code(tile) | ((wall_color & 0x60) >> 5)) & 0x3;
+    set_liquid_code(tile, code);
+    if wall_color & 0x80 != 0 {
+        wires.yellow = true;
+    }
+}
+
 pub(crate) fn load_tiles(
     r: &mut Reader,
     world: &mut World,
@@ -1791,18 +1861,20 @@ pub(crate) fn load_tiles(
         let mut y = 0;
         while y < height {
             // `LoadHeader` seeds the grid from `WorldGen.clearWorld()`
-            // (`WorldFile.cs:1977`), whose `Tile.ClearEverything` leaves the
+            // (`WorldFile.cs:2003`), whose `Tile.ClearEverything` leaves the
             // frames at 0 (`Tile.cs:110-121`). Only the ACTIVE non-important
-            // arm below sets -1 (`WorldFile.cs:2574-2575`); an inactive record
+            // arm below sets -1 (`WorldFile.cs:2603-2604`); an inactive record
             // never touches the frame fields, so it must come back 0 (B4).
             let mut tile = Tile::default();
             // The record's sparse `World.extras` byte, composed from the wall
-            // paint and the coating bits. C#'s `Tile.CopyFrom` carries them
-            // (`Tile.cs:142-153`), so the RLE-filled rows below get the same
-            // byte the record's origin does (`LoadWorldTiles:2708-2713`).
+            // paint and the coating bits (the coatings themselves are read in
+            // the b3 block below, not from `Tile.wallColor`). C#'s
+            // `Tile.CopyFrom` carries the headers (`Tile.cs:142-153`), so the
+            // RLE-filled rows below get the same byte the record's origin does
+            // (`LoadWorldTiles:2739-2744`).
             let mut extras = 0u8;
             // The four wire colours the record carries — `CopyFrom`
-            // (`LoadWorldTiles:2711`) copies them into every row of the run.
+            // (`LoadWorldTiles:2742`) copies them into every row of the run.
             let mut wires = sections::tiles::WireBits::default();
 
             let b4 = r.u8()?;
@@ -1831,64 +1903,86 @@ pub(crate) fn load_tiles(
                 };
                 tile.kind = kind as u16;
 
-                if importance.get(kind as usize).copied().ok_or_else(|| {
+                let important = importance.get(kind as usize).copied().ok_or_else(|| {
                     anyhow!("tile {kind} outside the importance table at ({x}, {y})")
-                })? {
+                })?;
+                // `WorldFile.cs:2592` indexes the header bitmap with the raw
+                // kind, but `TileID.Sets.SaveSlopes[tile.type]` (`:2658`) and
+                // `WorldGen.tileCounts[num2]` (`:2725`) index the compiled
+                // `TileID.Count` (754) tables: in C# an active kind at or above
+                // `TileID.Count` throws IndexOutOfRange (c3184 / a20-086).
+                if kind as usize >= crate::tiledata::TILE_COUNT {
+                    bail!("tile {kind} outside the tile table at ({x}, {y})");
+                }
+                if important {
                     tile.frame_x = r.i16()?;
                     tile.frame_y = r.i16()?;
                     if tile.kind == 144 {
                         tile.frame_y = 0;
                     }
                 } else {
-                    // `WorldFile.cs:2574-2575`: an active non-important kind has
+                    // `WorldFile.cs:2601-2605`: an active non-important kind has
                     // no frame bytes and loads with the -1 "recompute" sentinel.
                     tile.frame_x = -1;
                     tile.frame_y = -1;
                 }
                 if b2 & 8 != 0 {
+                    // `WorldFile.cs:2606-2609`: `tile.color(reader.ReadByte())`.
+                    // `Tile.color` ORs the raw byte into `sTileHeader`
+                    // (`Tile.cs:584-587`): low 5 bits paint, bit 5 active
+                    // (already set), bit 6 inActive, bit 7 wire (red). The
+                    // pre-fix port masked the byte to 5 bits and dropped those
+                    // header bits (c3184 / a20-087).
                     let paint = r.u8()?;
-                    tile.set_paint(paint);
+                    apply_tile_color(&mut tile, &mut wires, paint);
                 }
             }
 
             if b4 & 4 != 0 {
                 tile.wall = r.u8()? as u16;
-                // `WorldFile.cs:2585-2588`: a wall id at/above `WallID.Count`
+                // `WorldFile.cs:2613-2617`: a wall id at/above `WallID.Count`
                 // is clamped to 0 before the high byte may re-raise it.
                 if tile.wall as usize >= WALL_COUNT {
                     tile.wall = 0;
                 }
                 if b2 & 0x10 != 0 {
-                    // `WorldFile.cs:2589-2592`: `tile.wallColor(reader.ReadByte())`
-                    // — the wall paint lives in the sparse `World.extras` byte,
-                    // which packs the SAME fields as C#'s `bTileHeader` (paint
-                    // bits 0..4 + the three coating bits 5..7). `Tile.wallColor`
-                    // ORs the raw byte (`Tile.cs:340-343`), so a byte with high
-                    // bits collides into the coatings here too; masking it to
-                    // 0x1f would silently drop that (a15-wld05-7).
-                    extras |= r.u8()?;
+                    // `WorldFile.cs:2618-2621`: `tile.wallColor(reader.ReadByte())`
+                    // (`Tile.cs:340-343`) ORs the raw byte into `bTileHeader`:
+                    // bits 0..4 are the wall paint (`World.extras` low bits),
+                    // bits 5..6 the 2-bit liquid kind (0x20 lava / 0x40 honey /
+                    // 0x60 shimmer, `Tile.cs:235-238`, `:345-394`) and bit 7
+                    // `wire4()` (`Tile.cs:437-452`). The coatings live in
+                    // `bTileHeader3`/`sTileHeader` (`:528-577`, `:718-733`) and
+                    // are NOT part of `bTileHeader`; writing the raw byte into
+                    // `extras` put the high bits into the port's coating bits
+                    // (c3184 / a20-087, replacing the wrong a15-wld05-7 note).
+                    let wall_paint = r.u8()?;
+                    apply_wall_color(&mut tile, &mut extras, &mut wires, wall_paint);
                 }
             }
 
             let liquid_kind = (b4 & 0x18) >> 3;
             if liquid_kind != 0 {
                 tile.liquid = r.u8()?;
-                // `WorldFile.cs:2594-2612`: shimmer is the FIRST arm — it
+                // `WorldFile.cs:2623-2642`: shimmer is the FIRST arm — it
                 // suppresses lava/honey; only a non-shimmer `b5 > 1` picks the
-                // liquid kind (D1-5).
+                // liquid kind (D1-5). `shimmer(true)`/`lava(true)`/`honey(true)`
+                // overwrite `bTileHeader` bits 5..6 (`Tile.cs:345-394`), so the
+                // port overwrites the kind a raw `wallColor` may have set
+                // (c3184 / a20-087).
                 if b2 & 0x80 != 0 {
-                    tile.flags |= FLAG_LIQUID_SHIMMER;
+                    tile.set_liquid_kind(LiquidKind::Shimmer);
                 } else if liquid_kind > 1 {
                     if liquid_kind == 2 {
-                        tile.flags |= FLAG_LIQUID_LAVA;
+                        tile.set_liquid_kind(LiquidKind::Lava);
                     } else {
-                        tile.flags |= FLAG_LIQUID_HONEY;
+                        tile.set_liquid_kind(LiquidKind::Honey);
                     }
                 }
             }
 
             if b1 > 1 {
-                // `WorldFile.cs:2614-2639`: the three `sTileHeader` wire
+                // `WorldFile.cs:2643-2669`: the three `sTileHeader` wire
                 // colours (`wire()`/`wire2()`/`wire3()`) and the slope.
                 if b1 & 2 != 0 {
                     wires.red = true;
@@ -1900,7 +1994,7 @@ pub(crate) fn load_tiles(
                     wires.green = true;
                 }
                 let slope = (b1 & 0x70) >> 4;
-                // `WorldFile.cs:2629`: the slope/half-brick bits only apply to
+                // `WorldFile.cs:2658`: the slope/half-brick bits only apply to
                 // `TileID.Sets.SaveSlopes[tile.type]` (D1-6) — the runtime-filled
                 // `tileSolid || NonSolidSaveSlopes` set (the generated
                 // `SET_SAVE_SLOPES` bitset is empty; see `worldgen::save_slopes`).
@@ -1920,7 +2014,7 @@ pub(crate) fn load_tiles(
                 if b2 & 4 != 0 {
                     tile.flags |= FLAG_INACTIVE;
                 }
-                // `WorldFile.cs:2651-2654`: `wire4()` — the yellow wire, a
+                // `WorldFile.cs:2680-2683`: `wire4()` — the yellow wire, a
                 // `bTileHeader` bit.
                 if b2 & 0x20 != 0 {
                     wires.yellow = true;
@@ -1928,7 +2022,7 @@ pub(crate) fn load_tiles(
                 if b2 & 0x40 != 0 {
                     let hi = r.u8()? as u16;
                     tile.wall |= hi << 8;
-                    // `WorldFile.cs:2657-2661`: clamp again after the high byte.
+                    // `WorldFile.cs:2684-2692`: clamp again after the high byte.
                     if tile.wall as usize >= WALL_COUNT {
                         tile.wall = 0;
                     }
@@ -1939,7 +2033,7 @@ pub(crate) fn load_tiles(
                 if b3 & 8 != 0 {
                     tile.flags |= FLAG_FULLBRIGHT;
                 }
-                // `WorldFile.cs:2664-2682`: the Echo/Glow wall coatings.
+                // `WorldFile.cs:2694-2712`: the Echo/Glow wall coatings.
                 if b3 & 2 != 0 {
                     extras |= 0x20; // invisibleBlock
                 }
@@ -1957,7 +2051,7 @@ pub(crate) fn load_tiles(
                 1 => r.u8()? as i32,
                 _ => r.i16()? as i32,
             };
-            // `WorldFile.cs:2708-2713`: `while (num3 > 0)` — a NEGATIVE count
+            // `WorldFile.cs:2739-2744`: `while (num3 > 0)` — a NEGATIVE count
             // is zero extra copies (D1-8), not a parse failure.
             let extra = extra.max(0);
             // The C# indexes `Main.tile[i, j + num3]` without a bound (the
@@ -1973,7 +2067,7 @@ pub(crate) fn load_tiles(
                 if extras != 0 {
                     world.set_extras_at(i, extras);
                 }
-                // `WorldFile.cs:2711`: `Main.tile[i, j].CopyFrom(tile)` — the
+                // `WorldFile.cs:2742`: `Main.tile[i, j].CopyFrom(tile)` — the
                 // wire colours travel with the copied header into every row
                 // of the RLE run.
                 wires.apply_to(world, x, y);
@@ -1982,7 +2076,7 @@ pub(crate) fn load_tiles(
         }
     }
 
-    // `WorldFile.cs:2689-2707,2716` also folds each record into
+    // `WorldFile.cs:2719-2738,2747` also folds each record into
     // `WorldGen.tileCounts` and then calls `WorldGen.AddUpAlignmentCounts`
     // (which feeds `Main.SceneMetrics`). The port does not accumulate that
     // load-time statistic: `scene::SceneMetrics::aggregate_tile_counts`
@@ -2087,10 +2181,11 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Fixture version: the synthetic files model the 1.4.5.8-era v326 shape
-    /// (the stale C# golden harness `tools/WldFixtureHarness/Program.cs`
+    /// Fixture version: the shared synthetic files model the 1.4.5.8-era v326
+    /// shape (the stale C# golden harness `tools/WldFixtureHarness/Program.cs`
     /// stamps 326; c3193). The port's writer stamps `FORMAT_VERSION` = 329
-    /// (`SaveFileFormatHeader:1191`).
+    /// (`SaveFileFormatHeader:1191`); the v329 parity fixture is
+    /// `c3185_v329_fixture_carries_the_no_spiders_seed_byte`.
     const VER: i32 = 326;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
@@ -2547,8 +2642,8 @@ mod tests {
     }
 
     /// D1-3 / D2-1 — a 116..121 world's pointer-6 section is the dummies list
-    /// (`LoadDummies:2874-2882`). One dummy must consume exactly, or the
-    /// mandatory `Position == positions[6]` check (`WorldFile.cs:1801`) rejects
+    /// (`LoadDummies:2908-2916`). One dummy must consume exactly, or the
+    /// mandatory `Position == positions[6]` check (`WorldFile.cs:1827-1830`) rejects
     /// the whole world; the pre-fix port always ran the modern reader here.
     #[test]
     fn d1_3_a_v116_world_with_dummies_loads() {
@@ -2585,7 +2680,7 @@ mod tests {
     /// The tile `load_tiles` builds for an empty cell: `Tile::default()`.
     /// `LoadHeader` seeds the grid from `WorldGen.clearWorld()` whose
     /// `Tile.ClearEverything` leaves the frames at 0; only the ACTIVE
-    /// non-important arm writes -1 (`WorldFile.cs:2572-2576`), so an inactive
+    /// non-important arm writes -1 (`WorldFile.cs:2601-2605`), so an inactive
     /// record never touches them (B4).
     fn air_tile() -> Tile {
         Tile::default()
@@ -2630,11 +2725,92 @@ mod tests {
         assert_eq!(at(3, 3), air_tile());
     }
 
+    /// c3184 / a20-087: C# `Tile.color` ORs the raw paint byte into
+    /// `sTileHeader` (`Tile.cs:584-587`) and `Tile.wallColor` into `bTileHeader`
+    /// (`Tile.cs:340-343`). The high bits are header bits — active/inActive/wire
+    /// and the liquid-kind code/wire4 — never coatings.
+    #[test]
+    fn c3184_high_bits_of_paint_and_wall_color_follow_the_csharp_headers() {
+        let mut tiles = Vec::new();
+        // Col 0 row 0: active kind 2 (important -> frames), paint 0xC5 = low 5
+        // bits 5 + inActive 0x40 + wire 0x80 (`Tile.cs:584-592`, `:623-638`).
+        tiles.extend_from_slice(&[0x03, 0x01, 0x08, 2, 90, 0, 18, 0, 0xC5]);
+        // Col 0 row 1: empty cell, wall 5, wallColor 0xE9 = paint 9 +
+        // shimmer code 0x60 + wire4 0x80 (`Tile.cs:335-343`, `:345-452`).
+        tiles.extend_from_slice(&[0x05, 0x01, 0x10, 5, 0xE9]);
+        // Col 0 row 2: wall 5 with wallColor 0x49 (honey code 0x40 + paint 9)
+        // and water liquid (b4 liquid code 1): C# leaves the wall-derived
+        // bTileHeader bits alone in the `b5 == 1` arm (`WorldFile.cs:2631-2641`).
+        tiles.extend_from_slice(&[0x0D, 0x01, 0x10, 5, 0x49, 128]);
+        tiles.extend_from_slice(&[0x40, 2]); // col 0 y3..5 air
+        for _ in 1..8 {
+            tiles.extend_from_slice(&[0x80, 5, 0]); // cols 1..7 air
+        }
+        let data = synthetic_file_tiles(VER, &[2, 144], 160, 11, &tiles);
+        let world = parse(&data).expect("the header-bit fixture parses");
+
+        let t0 = world.tiles[world.index(0, 0)];
+        assert_eq!(t0.kind, 2);
+        assert!(t0.active(), "active stays set");
+        assert!(t0.inactive(), "paint bit6 lands in inActive() (sTileHeader 0x40)");
+        assert_eq!(t0.paint(), 5, "low 5 bits are the paint");
+        assert!(world.wires.get(0, 0, WireColor::Red), "paint bit7 lands in wire()");
+
+        let t1 = world.tiles[world.index(0, 1)];
+        assert!(!t1.active() && !t1.inactive());
+        assert_eq!(t1.kind, 0);
+        assert_eq!(world.wall_paint(0, 1), 9, "low 5 bits are the wall paint");
+        assert_eq!(
+            t1.liquid_kind(),
+            LiquidKind::Shimmer,
+            "wallColor bits 5..6 are the liquid-kind code"
+        );
+        assert!(world.wires.get(0, 1, WireColor::Yellow), "wallColor bit7 is wire4()");
+        assert!(!world.invisible_block(0, 1), "no Echo coating from wallColor bit5");
+        assert!(!world.invisible_wall(0, 1), "no Echo-wall coating from bit6");
+        assert!(!world.fullbright_wall(0, 1), "no Glow coating from bit7");
+        assert_eq!(world.extras_at(world.index(0, 1)), 9, "only the wall paint in extras");
+
+        let t2 = world.tiles[world.index(0, 2)];
+        assert_eq!(t2.liquid, 128);
+        assert_eq!(t2.liquid_kind(), LiquidKind::Honey, "water leaves the wall-derived code");
+    }
+
+    /// c3184 / a20-086: the file bitmap (`importance[]`) can be longer than
+    /// `TileID.Count`, but `TileID.Sets.SaveSlopes[tile.type]` (`WorldFile.cs:2658`)
+    /// and `WorldGen.tileCounts[num2]` (`:2725`) index the compiled 754-entry
+    /// tables, so C# throws IndexOutOfRange for any active kind >= 754.
+    #[test]
+    fn c3184_a_tile_kind_at_or_above_tile_count_is_rejected() {
+        let head = |kind: u16| {
+            let mut tiles = Vec::new();
+            tiles.push(0x22); // active (0x02) + 16-bit type (0x20)
+            tiles.push(kind as u8);
+            tiles.push((kind >> 8) as u8);
+            tiles.extend_from_slice(&[0x40, 4]); // col 0: y1..5 air
+            for _ in 1..8 {
+                tiles.extend_from_slice(&[0x80, 5, 0]); // cols 1..7 air
+            }
+            tiles
+        };
+        // 760-bit all-false bitmap: `importance[754]` is in range, but C# still
+        // throws at `tileCounts[754]` after the tile pass.
+        let data = synthetic_file_tiles(VER, &[], 760, 11, &head(754));
+        assert!(
+            parse(&data).is_err(),
+            "kind 754 is at TileID.Count and C# rejects it (tileCounts[754])"
+        );
+        // 753, the last valid id, still loads.
+        let data = synthetic_file_tiles(VER, &[], 760, 11, &head(753));
+        let world = parse(&data).expect("kind 753 (the last id) loads");
+        assert_eq!(world.tiles[world.index(0, 0)].kind, 753);
+    }
+
     #[test]
     fn the_importance_bitmap_round_trips_lsb_first() {
         let data = fixture();
         // The file's own bitmap keys the tile decoder and is only 160 bits
-        // (`LoadFileFormatHeader:1929-1947`). `world.frame_important` mirrors
+        // (`LoadFileFormatHeader:1955-1974`). `world.frame_important` mirrors
         // the compiled `Main.tileFrameImportant` table (B3), so the parsed
         // bitmap has to be read off the section table.
         let table = SectionTable::open(&data).expect("opens");
@@ -2669,6 +2845,32 @@ mod tests {
         // 754 ids tile the bitmap exactly: 70-byte prologue + count + 95 bytes.
         let header_at = 70 + 2 + 95;
         assert_eq!(data[header_at], 11); // first byte of "TileFixture"
+    }
+
+    /// c3182 / a20-084: `LoadHeader:2001-2003` stores `Main.maxTilesY`/
+    /// `Main.maxTilesX` straight from the header and calls
+    /// `WorldGen.clearWorld()`; the C# has no upper-bound refusal. A 20 001 x 1
+    /// grid is the smallest world over the old port-only 20 000 cap.
+    #[test]
+    fn c3182_a_world_wider_than_20000_is_not_refused() {
+        let width = 20_001i32;
+        let tiles = vec![0u8; width as usize]; // one air record per 1-row column
+        let mut data = synthetic_file_with_tiles(VER, &[2, 144], 160, 11, Some(&tiles));
+        let header_at = 70 + 2 + 20; // prologue + u16 160 + ceil(160/8) bitmap
+        assert_eq!(
+            &data[header_at + 62..header_at + 66],
+            &6i32.to_le_bytes(),
+            "maxTilesY slot"
+        );
+        assert_eq!(
+            &data[header_at + 66..header_at + 70],
+            &8i32.to_le_bytes(),
+            "maxTilesX slot"
+        );
+        data[header_at + 62..header_at + 66].copy_from_slice(&1i32.to_le_bytes());
+        data[header_at + 66..header_at + 70].copy_from_slice(&width.to_le_bytes());
+        let world = parse(&data).expect("width > 20000 is accepted as in C#");
+        assert_eq!((world.width, world.height), (width, 1));
     }
 
     #[test]
@@ -3341,8 +3543,11 @@ mod tests {
 
     #[test]
     fn load_sections_rejects_a_table_short_of_a_gated_pointer() {
-        // `LoadWorld_Version2:1822-1848` dereferences positions[6]/[7] at v150;
-        // a six-pointer table cannot be read by the C#, so it is an error here.
+        // `LoadWorld_Version2:1822-1830` dereferences `positions[6]` at v150
+        // (the `LoadDummies` arm checks it at `:1827`; the `>= 122` arm at
+        // `:1835`); `positions[7]` is gated `>= 170` (`:1841-1848`) and is not
+        // reached at v150. A six-pointer table cannot be read by the C#, so it
+        // is an error here.
         let data = synthetic_file(150, &[2, 144], 160, 6);
         let table = SectionTable::open(&data).expect("opens");
         assert!(load_sections(&table).is_err());
@@ -3802,6 +4007,10 @@ mod tests {
         assert_eq!(
             got.downed_mech_boss3, want.downed_mech_boss3,
             "{context}: mech 3"
+        );
+        assert_eq!(
+            got.downed_mech_boss_any, want.downed_mech_boss_any,
+            "{context}: mech any"
         );
         assert_eq!(
             got.downed_plant_boss, want.downed_plant_boss,
@@ -4631,7 +4840,7 @@ mod tests {
     // --- DW-2.3: the tile section round-trip --------------------------------
 
     /// A tile at (x, y) with an optional frame: non-important kinds carry
-    /// `-1` frames, the form the reader leaves them in (`LoadWorldTiles:2605`'s
+    /// `-1` frames, the form the reader leaves them in (`LoadWorldTiles:2601-2605`'s
     /// `frameX = frameY = -1` branch).
     fn tile(kind: u16, frame_x: i16, frame_y: i16) -> Tile {
         let mut t = Tile {
@@ -4656,11 +4865,11 @@ mod tests {
             let idx = w.index(x, y);
             // `Main.tileFrameImportant` is the compiled table; the writer and
             // the reader both use it (`SaveWorldTiles:1482`, `WorldFile.cs:
-            // 2572-2576`), not the per-world mirror.
+            // 2592`), not the per-world mirror.
             let important = crate::tileobject::frame_important(t.kind);
             if t.flags & FLAG_ACTIVE == 0 {
                 // `LoadWorldTiles` never touches an inactive record's frames
-                // (`WorldFile.cs:2550-2580`); `clearWorld` leaves them 0.
+                // (`WorldFile.cs:2578-2610`); `clearWorld` leaves them 0.
                 t.frame_x = 0;
                 t.frame_y = 0;
             } else if !important {
@@ -4680,7 +4889,7 @@ mod tests {
             set(&mut world, 0, y, t);
         }
         // Kind 144: the load fix-up forces its frameY to 0, so the fixture
-        // carries 0 there (`LoadWorldTiles:2593-2595`).
+        // carries 0 there (`LoadWorldTiles:2594-2599`).
         set(&mut world, 0, 10, tile(144, 10, 0));
         for y in 11..14 {
             let mut t = tile(658, 36, 54); // a 16-bit tile id
@@ -4735,7 +4944,7 @@ mod tests {
         t.flags |= FLAG_HALF_BRICK;
         set(&mut world, 1, 6, t);
         // The reader sets -1 only on an ACTIVE non-important record
-        // (`WorldFile.cs:2572-2576`); an inactive cell (air) keeps the 0,0
+        // (`WorldFile.cs:2601-2605`); an inactive cell (air) keeps the 0,0
         // `clearWorld` left. Match both arms so the whole-grid round-trip
         // assertion holds.
         for t in &mut world.tiles {
@@ -4851,7 +5060,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_3_kind_144_frame_y_is_forced_to_zero() {
-        // The C# load fix-up (`LoadWorldTiles:2593-2595`) zeroes a kind-144
+        // The C# load fix-up (`LoadWorldTiles:2594-2599`) zeroes a kind-144
         // frameY: the bytes round-trip through the reader with 0 there — the
         // documented asymmetry, not a writer bug.
         let mut world = World::new("a".into(), 1, 1);
@@ -4940,7 +5149,7 @@ mod tests {
     fn s1_j_2_world_header_identity_roundtrips_in_wld() {
         // `IO/WorldFile.cs`: `SaveWorldHeader` writes generator version/UniqueId/
         // WorldId (`:1225-1227`), `SaveWorldFlags` writes LastPlayed
-        // (`DateTime.UtcNow.ToBinary`, `:1251`), footer writes WorldId (`:1756`),
+        // (`DateTime.UtcNow.ToBinary`, `:1251`), footer writes WorldId (`:1782`),
         // and `LoadWorld_Version2`/`LoadWorldFlags` read them back.
         let mut world = World::new("HeaderId".into(), 8, 6);
         world.generator_version = 1400159338497u64; // `CreateMetadata:603`
@@ -5084,7 +5293,7 @@ mod tests {
 
     #[test]
     fn s1_j_1_the_tile_section_matches_the_csharp_bytes() {
-        // The C#'s own encoder (`SaveWorldTiles:1432-1604`) writes the four
+        // The C#'s own encoder (`SaveWorldTiles:1450-1630`) writes the four
         // wire bits: `b2` 0x02/0x04/0x08 for `wire()`/`wire2()`/`wire3()` and
         // `b3` 0x20 for `wire4()`. The port dropped them, so its tile section
         // was never byte-identical.
@@ -5119,8 +5328,8 @@ mod tests {
 
     #[test]
     fn s1_j_1_the_wire_state_round_trips_through_a_wld() {
-        // `LoadWorldTiles:2614-2632` restores the three `sTileHeader` wires
-        // and `:2651-2654` the `bTileHeader` one; `CopyFrom` (`:2711`) copies
+        // `LoadWorldTiles:2643-2656` restores the three `sTileHeader` wires
+        // and `:2680-2683` the `bTileHeader` one; `CopyFrom` (`:2742`) copies
         // them into every row of the RLE run.
         let world = wire_fixture_world();
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
@@ -5183,7 +5392,7 @@ mod tests {
         t
     }
 
-    /// A 6x5 grid whose cells cover every state `SaveWorldTiles:1432-1604`
+    /// A 6x5 grid whose cells cover every state `SaveWorldTiles:1450-1630`
     /// writes: the frames, the paint, the wall (8- and 16-bit), the four
     /// liquids, the slope/half-brick pair, the actuator/inactive pair, the two
     /// invisible coats, the block/wall fullbright pair and the four wires.
@@ -5266,16 +5475,16 @@ mod tests {
 
     #[test]
     fn wld_roundtrip_tiles_identical() {
-        // `SaveWorldTiles:1432-1604` writes (chained headers, payload, RLE) and
-        // `LoadWorldTiles:2519-2721` reads it back; the grid must come out
+        // `SaveWorldTiles:1450-1630` writes (chained headers, payload, RLE) and
+        // `LoadWorldTiles:2547-2752` reads it back; the grid must come out
         // identical, tile for tile, wire for wire.
         let world = tile_zoo();
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let back = parse(&buf).expect("the saved world parses");
         assert_eq!((back.width, back.height), (world.width, world.height));
         // The parse mirrors the compiled `Main.tileFrameImportant` table, not
-        // the fixture's hand-built subset (`WorldFile.cs:1929-1947` keys only
-        // the decoder; `:1186` writes the compiled table, B3).
+        // the fixture's hand-built subset (`WorldFile.cs:1955-1974` keys only
+        // the decoder; `:1187-1223` writes the compiled table, B3).
         let compiled: Vec<bool> = (0..crate::tiledata::TILE_COUNT)
             .map(|k| crate::tileobject::frame_important(k as u16))
             .collect();
@@ -5323,7 +5532,7 @@ mod tests {
     #[test]
     fn wld_roundtrip_metadata() {
         // `SaveWorldHeader:1238` + `SaveWorldFlags:1255`: every header field the
-        // port owns, and the footer's name (`SaveFooter:1752`). `spawn_y` is
+        // port owns, and the footer's name (`SaveFooter:1778-1784`). `spawn_y` is
         // the file's own value since S1-J-3b (`LoadWorldFlags:2095`).
         let mut world = World::new("Metadata — ünïcode".into(), 8, 6);
         world.seed = 424242;
@@ -5549,7 +5758,7 @@ mod tests {
         // `SaveCreativePowers:3412` (10).
         let mut world = World::new("Sections".into(), 8, 6);
         // A saveable world carries `Main.tileFrameImportant` — the compiled
-        // table the loader mirrors (`WorldFile.cs:1186`/`:1929-1947`). A bare
+        // table the loader mirrors (`WorldFile.cs:1187-1223`/`:1955-1974`). A bare
         // `World::new` leaves it empty, which would make the re-save write a
         // different header bitmap from the one the load produces, breaking the
         // byte-stability check below (B3).
@@ -6179,7 +6388,7 @@ mod tests {
         // Active stone painted 31 + wall 5 painted 31: b4 = 0x07 (b1 +
         // active + wall), b1 = 0x01, b2 = 0x18 (tile paint | wall paint);
         // payload order kind, tile paint, wall, wall paint
-        // (`LoadWorldTiles:2550-2592`).
+        // (`LoadWorldTiles:2578-2622`).
         tiles.extend_from_slice(&[0x07, 0x01, 0x18, 1, 31, 5, 31]);
         tiles.extend_from_slice(&[0x05, 0x01, 0x10, 5, 31]); // empty cell, wall paint 31
         tiles.extend_from_slice(&[0x05, 0x01, 0x10, 5, 9]); // wall paint 9 stays
@@ -7546,6 +7755,30 @@ mod tests {
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         assert_eq!(&buf[0..4], &FORMAT_VERSION.to_le_bytes(), "writer stamps 329");
         assert!(parse(&buf).is_ok(), "the writer's v329 file loads");
+    }
+
+    /// c3185 / a20-085: `LoadWorldFlags:2537` reads
+    /// `Main.noSpidersSeed = version >= 328 && reader.ReadBoolean();` between
+    /// `noLightningSeed` and the manifest string (`:2544`). A v329 synthetic
+    /// fixture carries the byte; v327's tail is the v326 shape without it.
+    #[test]
+    fn c3185_v329_fixture_carries_the_no_spiders_seed_byte() {
+        assert_eq!(
+            flags_tail(329).len(),
+            flags_tail(327).len() + 1,
+            "the >= 328 tail adds exactly the noSpidersSeed byte"
+        );
+        let mut data = synthetic_file(329, &[2, 144], 160, 11);
+        let tail_at = tail_offset_in_synthetic(&data, 329);
+        let n = flags_tail(329).len();
+        assert_eq!(data[tail_at + n - 1], 0, "the empty manifest string ends the tail");
+        data[tail_at + n - 2] = 1; // noSpidersSeed
+        let w = parse(&data).expect("the v329 synthetic fixture loads");
+        assert!(w.no_spiders_seed, "v329 reads the noSpidersSeed byte");
+
+        let data = synthetic_file(327, &[2, 144], 160, 11);
+        let w = parse(&data).expect("the v327 synthetic fixture loads");
+        assert!(!w.no_spiders_seed, "below 328 the byte is absent");
     }
 
     /// W4-f45 FINAL — the legacy u32 window (`LoadWorldFlags:2540-2543`): the
