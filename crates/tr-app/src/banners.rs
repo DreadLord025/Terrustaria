@@ -557,20 +557,24 @@ pub fn banner_buff_for(
         .map(|_| bestiary::banner_effect_classic(banner))
 }
 
-/// `BannerSystem.RequestBannerClaim` (`BannerSystem.cs:280-284`): the client
-/// half of a claim — `FakeCursorItem.Add(BannerToItem(banner), amount)` arms
-/// the pending-claim cursor overlay, then
+/// `BannerSystem.RequestBannerClaim` (`BannerSystem.cs:280-284`): the claim
+/// half — `FakeCursorItem.Add(BannerToItem(banner), amount)` arms the
+/// pending-claim cursor overlay, then
 /// `NetManager.Instance.SendToServerOrLoopback(WriteClaimRequest(...))`
-/// (`:283`) sends the request. A multiplayer client sends the module-11
-/// `ClaimRequest` to the host and waits for the reply (applied by
-/// [`handle_banner_claim_response`]); the host/offline loopback applies the
-/// server half immediately (see [`claim_banner`]). The
+/// (`:283`) routes the request by `Main.netMode` (`NetManager.cs:115-129`):
+/// a client (`netMode == 1`) sends the module-11 `ClaimRequest` to the host
+/// and waits for the reply (applied by [`handle_banner_claim_response`]); a
+/// single-player session (`netMode == 0`) loops back and applies the server
+/// half immediately (see [`claim_banner`]); the host (`netMode == 2`) hits
+/// the else arm and `packet.Recycle()` drops the request — no claim runs,
+/// only the `FakeCursorItem.Add` above stays armed (c0476). The
 /// `SoundEngine.PlaySound(7)` grab cue rides the caller
 /// (`BannerClaimingUI.SendRequestForBanner`, `BannerClaimingUI.cs`).
 pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16) {
     let item = bestiary::banner_to_item(banner);
     app.fake_cursor.add(item, amount as i32, 0);
-    // `SendToServerOrLoopback`: a client packetizes the claim (the C#
+    // `SendToServerOrLoopback` netMode == 1: `SendToServer(packet)`
+    // (`NetManager.cs:117-120`) — a client packetizes the claim (the C#
     // `NetBannersModule.WriteClaimRequest`, `:50-57`); the host arm
     // (`netmodules.rs`) runs `HandleBannerClaimRequest` and answers with
     // `ClaimResponse`, which [`handle_banner_claim_response`] applies.
@@ -585,8 +589,16 @@ pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16)
         );
         return;
     }
-    // The loopback: the server half runs, then only the GRANTED response
-    // loops back (the C# `SendToServerOrLoopback` + `SendToClientOrLoopback`,
+    // `SendToServerOrLoopback` netMode == 2 (host): the else arm recycles
+    // the packet (`NetManager.cs:125-128`) — the host player's own claim
+    // request is dropped and never reaches `HandleBannerClaimRequest`
+    // (c0476). Only the cursor overlay added above remains.
+    if let crate::app::NetRole::Host(_) = &app.net {
+        return;
+    }
+    // `SendToServerOrLoopback` netMode == 0: `SendToSelf(packet)`
+    // (`NetManager.cs:121-124`) — the server half runs, then only the
+    // GRANTED response loops back (the C# `SendToClientOrLoopback`,
     // `BannerSystem.cs:283,318`). The refused remainder leaves through the
     // server-only `SendToClient` (`:322`), which has no local client to
     // write to in single player — the fake cursor keeps those units.
@@ -617,9 +629,11 @@ pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 
     let (granted, _refused) = app.banners.handle_banner_claim_request(banner, amount);
     let item = bestiary::banner_to_item(banner);
     // `HandleBannerClaimRequest`'s host broadcast (`BannerSystem.cs:306-309`):
-    // the decremented claimable count fans out when `Main.netMode == 2`, i.e.
-    // the host's own loopback claim (a remote client's request is broadcast
-    // by the module-11 host arm in `app/netmodules.rs`).
+    // the decremented claimable count fans out when `Main.netMode == 2` — the
+    // server-half call on a Host app (a remote client's request is broadcast
+    // by the module-11 host arm in `app/netmodules.rs`; the host player's own
+    // `RequestBannerClaim` is recycled at `NetManager.cs:125-128` and never
+    // reaches this handler, c0476).
     if granted > 0 {
         let count = app.banners.claimable(banner);
         if let crate::app::NetRole::Host(server) = &app.net {
@@ -982,6 +996,46 @@ mod tests {
         assert_eq!(app.fake_cursor.item_type(), 0, "the loopback clears the overlay");
         assert_eq!((app.mouse_item.kind, app.mouse_item.count), (1683, 1));
         assert!(app.items.is_empty(), "no overflow drop — the cursor took it");
+    }
+
+    /// c0476 — `RequestBannerClaim` -> `NetManager.SendToServerOrLoopback`
+    /// (`NetManager.cs:115-129`): a host (`netMode == 2`) falls into the else
+    /// arm and `packet.Recycle()` drops the claim request; `HandleBannerClaimRequest`
+    /// never runs. `FakeCursorItem.Add` (`BannerSystem.cs:282`) already ran
+    /// before the send, so the overlay stays armed and nothing is claimed or
+    /// delivered.
+    #[test]
+    fn c0476_host_claim_request_is_recycled_like_the_csharp() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 100.0 * tr_core::TILE_PX;
+        player.y = 110.0 * tr_core::TILE_PX;
+        app.player = Some(player);
+        app.inventory_open = true;
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).unwrap(),
+        );
+        app.banners.load_claimable_pairs([(69, 3)]);
+        request_banner_claim(&mut app, 69, 1);
+        let item = bestiary::banner_to_item(69);
+        assert_eq!(
+            app.banners.claimable(69),
+            3,
+            "the recycled request never reaches HandleBannerClaimRequest"
+        );
+        assert_eq!(
+            app.fake_cursor.item_type(),
+            item,
+            "FakeCursorItem.Add ran before the send"
+        );
+        assert_eq!(app.fake_cursor.stack(), 1);
+        assert_eq!(app.mouse_item.count, 0, "nothing delivered to the cursor");
+        assert!(
+            app.inventory.iter().all(|s| s.kind != item as u16),
+            "nothing delivered to the pack"
+        );
+        assert!(app.items.is_empty(), "no overflow drop");
     }
 
     /// `AddKill`/`AddClaimableBanner`'s broadcasts (`BannerSystem.cs:265-268`,

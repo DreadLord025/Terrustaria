@@ -288,14 +288,16 @@ pub fn counted_as_boss_for_bestiary(net_id: i32) -> bool {
     matches!(net_id, 517 | 422 | 507 | 493 | 13 | 664)
 }
 
-/// The `SetDefaults` `boss = true` rows (`NPC.cs:8716/9180/9389/10358/
-/// 10535/10552/10570/10676/11868/12176/12393/12452/13716/14061/14097/
-/// 14116/14136/14227/17202/17323/17401/17460`), narrowed to the port's
-/// roster. The Eater of Worlds' runtime `boss` latch (`NPC.cs:78425-78428`,
-/// set in NPCLoot when no other segment lives) is NOT a SetDefaults row —
-/// 13 rides `counted_as_boss_for_bestiary` instead. 657/664 still have no
-/// port entry; 636 (the Empress of Light, `NPC.cs:17202`) landed with the
-/// entity row.
+/// The `SetDefaults` `boss = true` rows (`NPC.cs:8756/9220/9429/10398/
+/// 10575/10592/10610/10716/11908/12216/12433/12492/13756/14101/14137/
+/// 14156/14176/14267/17246/17367/17445/17504`), narrowed to the port's
+/// roster. The Eater of Worlds' runtime `boss` latch (`NPC.cs:79369-79384`,
+/// `DropEoWLoot`'s `boss = true` at `:79381` when no other segment lives) is
+/// NOT a SetDefaults row — 13 rides `counted_as_boss_for_bestiary` instead.
+/// 664 (the Torch God,
+/// `NPC.cs:17442-17446`: `lifeMax = 20; boss = true;`) and 657 (Queen
+/// Slime, `:17354-17368`) are both in the roster; 636 (the Empress of
+/// Light, `NPC.cs:17232-17246`) landed with the entity row.
 pub fn set_defaults_boss(net_id: i32) -> bool {
     matches!(
         net_id,
@@ -318,6 +320,7 @@ pub fn set_defaults_boss(net_id: i32) -> bool {
             | 439
             | 636
             | 657
+            | 664
             | 668
     )
 }
@@ -494,4 +497,25 @@ pub fn rarity_stars(entry: &BestiaryEntryDef) -> i32 {
         stats.defense,
         stats.hp,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// c0484 — the Torch God 664 is a `SetDefaults` boss (`NPC.cs:17442-17446`:
+    /// `else if (type == 664) { lifeMax = 20; boss = true; }`), so its row
+    /// belongs in the `boss = true` table beside the other roster bosses.
+    #[test]
+    fn c0484_set_defaults_boss_includes_the_torch_god() {
+        assert!(set_defaults_boss(664), "NPC.cs:17442-17446 sets boss = true");
+        // The neighbours stay pinned: 657 (Queen Slime, NPC.cs:17367) and
+        // 668 (Deerclops, NPC.cs:17504) are SetDefaults bosses; 13 (Eater of
+        // Worlds) is not — it rides `counted_as_boss_for_bestiary`.
+        assert!(set_defaults_boss(657));
+        assert!(set_defaults_boss(668));
+        assert!(!set_defaults_boss(13));
+        assert!(counted_as_boss_for_bestiary(13));
+        assert!(counted_as_boss_for_bestiary(664));
+    }
 }
