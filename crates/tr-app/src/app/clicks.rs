@@ -438,15 +438,13 @@ fn shop_row_slot(entry: &crate::shop::ShopEntry) -> ItemSlot {
     }
 }
 
-/// `Item.FitsAmmoSlot` (`Item.cs:1369-1376`) over the flags the port carries:
-/// air, an ammo item (`ammo > 0`) or bait. The C# also takes the paint-and-
-/// coating arm and the three literal exceptions (353/530/849), and honours
-/// `notAmmo`; none of those has a port counterpart yet.
+/// `Item.FitsAmmoSlot` (`Item.cs:1364-1371`) over the registry's ammo/bait
+/// flags and the port's `not_ammo`/`paint_or_coating` sets:
+/// `if ((type != 0 && ammo <= 0 && bait <= 0 && type != 530 && type != 849 &&
+/// !PaintOrCoating) || notAmmo) return type == 353; return true;` — the
+/// canonical copy lives in `crate::item::fits_ammo_slot`.
 fn fits_ammo_slot(kind: u16) -> bool {
-    if kind == 0 {
-        return true;
-    }
-    registry::get(kind).is_some_and(|d| d.ammo > 0 || d.bait > 0)
+    crate::item::fits_ammo_slot(kind)
 }
 
 /// `ItemSlot.CanEquipInArmorSlot`'s port lives in `app::equip_swap`
@@ -702,6 +700,34 @@ fn dye_left_click(held: &mut ItemSlot, target: &mut ItemSlot, held_dye: bool) ->
     }
 }
 
+/// `Main.DrawInventory`'s 10x5 grid cell hit test (`Main.cs:42108-42127`):
+/// `for (int i = 0; i < 10; i++) for (int j = 0; j < 5; j++) { int num7 =
+/// (int)(20f + (float)(i * 56) * inventoryScale) + num; int num8 = (int)(20f
+/// + (float)(j * 56) * inventoryScale) + num2; ... if (mouseX >= num7 &&
+/// (float)mouseX <= (float)num7 + Width * inventoryScale && mouseY >= num8 &&
+/// (float)mouseY <= (float)num8 + Height * inventoryScale) ... }`. `num =
+/// num2 = 0` (`:42090-42091`), `inventoryScale = 0.85` (`:42103`) and the
+/// cell origin truncates to an int before the inclusive `cell * scale` span,
+/// so each cell's edges sit on the same integral origin as the drawn slot.
+/// Returns the vanilla slot index `i + j * 10`.
+fn inventory_grid_slot_at(m: Vec2) -> Option<usize> {
+    let s = 0.85;
+    let cell = 52.0;
+    for i in 0..10 {
+        let x = (20.0 + i as f32 * 56.0 * s) as i32 as f32; // `num7`, `:42112`
+        if m.x < x || m.x > x + cell * s {
+            continue;
+        }
+        for j in 0..5 {
+            let y = (20.0 + j as f32 * 56.0 * s) as i32 as f32; // `num8`, `:42113`
+            if m.y >= y && m.y <= y + cell * s {
+                return Some((i + j * 10) as usize);
+            }
+        }
+    }
+    None
+}
+
 /// [`App::slot_at_mouse`]'s body over disjoint fields — the draw pass's
 /// field destructure holds `renderer`/`lookups` mutably, so a whole-`self`
 /// method call there would conflict (the S1-W4-g81 seal); the free form
@@ -714,18 +740,7 @@ pub(crate) fn slot_at_mouse_fields(
     ghost: bool,
 ) -> Option<usize> {
     if inventory_open {
-        let s = 0.85;
-        let i = ((m.x - 20.0) / (56.0 * s)).floor() as i32;
-        let j = ((m.y - 20.0) / (56.0 * s)).floor() as i32;
-        if !(0..10).contains(&i) || !(0..5).contains(&j) {
-            return None;
-        }
-        let lx = m.x - 20.0 - i as f32 * 56.0 * s;
-        let ly = m.y - 20.0 - j as f32 * 56.0 * s;
-        if lx > 52.0 * s || ly > 52.0 * s {
-            return None;
-        }
-        Some((i + j * 10) as usize)
+        inventory_grid_slot_at(m)
     } else {
         // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): same per-slot geometry
         // as the draw pass — row `y` `(int)(20 + 22 * (1 - scale))`, x advance
@@ -769,18 +784,7 @@ impl App {
     pub(crate) fn slot_at_mouse(&self) -> Option<usize> {
         let m = self.hud_pointer();
         if self.inventory_open {
-            let s = 0.85;
-            let i = ((m.x - 20.0) / (56.0 * s)).floor() as i32;
-            let j = ((m.y - 20.0) / (56.0 * s)).floor() as i32;
-            if !(0..10).contains(&i) || !(0..5).contains(&j) {
-                return None;
-            }
-            let lx = m.x - 20.0 - i as f32 * 56.0 * s;
-            let ly = m.y - 20.0 - j as f32 * 56.0 * s;
-            if lx > 52.0 * s || ly > 52.0 * s {
-                return None;
-            }
-            Some((i + j * 10) as usize)
+            inventory_grid_slot_at(m)
         } else {
             // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): same per-slot geometry
             // as the draw pass — row `y` `(int)(20 + 22 * (1 - scale))`, x advance
@@ -938,6 +942,51 @@ impl App {
         if crate::ui::in_rect(self.hud_pointer(), grid_rect) {
             return true;
         }
+        // `Main.cs:42930-42956` (Quick Stack All at `(498, 244)`) and
+        // `:42967-42988` (Sort Inventory at `(534, 244)`): both buttons sit
+        // right of the grid rect above and set `player.mouseInterface = true`
+        // on hover while `chest == -1 && npcShop == 0` and no pending
+        // inventory action (`:42939`/`:42976`). The boxes are the click arm's
+        // helpers (`ui::inventory::quick_stack_button_hit`/`sort_button_hit`).
+        if self.open_container() == -1
+            && self.shop_npc.is_none()
+            && !local_player_has_pending_inventory_actions(self)
+        {
+            let stack_size = self
+                .lookups
+                .chest_stack
+                .first()
+                .and_then(|s| s.as_ref())
+                .map(|s| (s.width as f32, s.height as f32))
+                .unwrap_or((30.0, 30.0));
+            let pointer = self.hud_pointer();
+            if ui::inventory::quick_stack_button_hit(pointer, stack_size)
+                || ui::inventory::sort_button_hit(pointer)
+            {
+                return true;
+            }
+        }
+        // `Main.cs:42142-42177`: while `mapEnabled`, the four 32x30
+        // map-style icons (`screenWidth - 440 + k * 32, 40`, or the stacked
+        // `(screenWidth - 40, -200 + k * 32)` under 940 px) set
+        // `player.mouseInterface = true` on hover; the click arm reads the
+        // same `ui::chrome::map_icon_rect`/`MAP_ICON_HIT` geometry.
+        if self.settings.map_enabled {
+            let screen = Vec2::new(sw, sh);
+            let pointer = self.hud_pointer();
+            let (mx, my) = (pointer.x as i32, pointer.y as i32);
+            for k in 0..4usize {
+                let [x, y] = ui::chrome::map_icon_rect(k, screen);
+                let (x, y) = (x as i32, y as i32);
+                if mx >= x
+                    && mx <= x + ui::chrome::MAP_ICON_HIT[0] as i32
+                    && my >= y
+                    && my <= y + ui::chrome::MAP_ICON_HIT[1] as i32
+                {
+                    return true;
+                }
+            }
+        }
         // `Main.DrawBuilderAccToggles` (`Main.cs:48718` et al.): every hovered
         // toggle sets `player.mouseInterface`, and the column sits at x≈3..17
         // from y≈77 — LEFT of the grid rect above. Without this claim the world
@@ -996,6 +1045,32 @@ impl App {
                 {
                     return true;
                 }
+                // `Main.cs:42312,42320-42322` (pet/light ticks) and
+                // `:42351-42355` (the super-cart tick): `r2 = (r.Left + 34,
+                // r.Top - 2, 16, 16)` reaches 6 px right of and 2 px above the
+                // `misc_hit` cell, so `equip_cell_at` misses it. Reuse the
+                // click arm's `misc_tick_click` geometry (`:5537-5574`): the
+                // C# gates both ticks on `mouseItem.IsAir` and the super-cart
+                // row on `unlockedSuperCart`.
+                let tick = self
+                    .lookups
+                    .ui_tick_on
+                    .as_ref()
+                    .map(|s| (s.width as f32, s.height as f32))
+                    .unwrap_or((16.0, 16.0));
+                let air = self.mouse_item.kind == 0 || self.mouse_item.count == 0;
+                if ui::inventory::misc_tick_click(
+                    sw,
+                    inventory_top,
+                    self.hud_pointer(),
+                    tick,
+                    air,
+                    p.unlocked_super_cart,
+                )
+                .is_some()
+                {
+                    return true;
+                }
             }
         }
         // `Main.cs:42395`/`:42450` (the bestiary/emote icon draws set
@@ -1036,6 +1111,23 @@ impl App {
         // page (`EquipPage == 1`) has no equipment cells.
         let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
         let show = ui::inventory::ExtraAccessoryShow::of(self.player.as_ref());
+        if self.equip_page == 0 {
+            // `Main.DrawLoadoutButtons` (`Main.cs:43033-43089`, called at
+            // `:42483` on the `EquipPage == 0` branch): every hovered 32x32
+            // loadout button (`rectangle2.Contains(MouseScreen.ToPoint())`,
+            // `:43063-43067`) sets `player.mouseInterface = true`; the
+            // geometry is the click arm's `ui::loadout::button_hit`.
+            let base_y = ui::inventory::equip_page_base_y(sh, self.main_m_h(), show);
+            if ui::loadout::button_hit(
+                sw,
+                base_y,
+                [self.hud_pointer().x, self.hud_pointer().y],
+            )
+            .is_some()
+            {
+                return true;
+            }
+        }
         if ui::inventory::equip_cell_at(
             self.hud_pointer(),
             Vec2::new(sw, sh),
@@ -1267,14 +1359,24 @@ impl App {
             };
             if target.count > 0 {
                 if self.cursor_override == CURSOR_TRASH {
-                    // `:759-775`: the stack replaces the trash contents, the
-                    // cell turns to air.
+                    // `ItemSlot.cs:731-748`: the stack replaces the trash
+                    // contents (`:739`), the cell turns to air (`:741`), then
+                    // `CoinSlot.ForceSlotState(slot, context, inv[slot])`
+                    // (`:746`) resets the cell's coin-slot rank to air
+                    // before the arm returns (`:747`). The vanilla index is
+                    // `row_favorite_index` (`coin_slot_index`/`ammo_slot_index`).
                     self.equip.trash = target;
                     if context == 1 {
                         self.equip.coins[k] = EMPTY_SLOT;
                     } else {
                         self.equip.ammo[k] = EMPTY_SLOT;
                     }
+                    self.coin_slot.force_slot_state(
+                        row_favorite_index(context, k) as i32,
+                        context,
+                        0,
+                        0,
+                    );
                     if let Some(idx) = crate::soundid::SOUND_STYLES
                         .iter()
                         .position(|s| s.name == "TrashItem")
@@ -1496,6 +1598,7 @@ impl App {
         }
         let mut held = self.mouse_item;
         let mut target = self.equip_cell(context, idx);
+        let mut equipped = false;
         if left {
             // `:927` — the action table; `:928-931` refuses everything but
             // action 3 off a press edge. The ctx 8-11 gate reads the live
@@ -1515,6 +1618,7 @@ impl App {
                         // (`ItemSlot.cs:1023,1057,1075,1083`).
                         self.audio
                             .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                        equipped = true;
                     }
                 }
                 2 => {
@@ -1527,6 +1631,7 @@ impl App {
                         // (`ItemSlot.cs:1125,1161,1179,1186`).
                         self.audio
                             .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                        equipped = true;
                     }
                 }
                 _ => {}
@@ -1587,12 +1692,16 @@ impl App {
             // an invention; research/20 §5).
         }
         self.set_equip_cell(context, idx, target);
-        // `ItemSlot.cs:955-975` (and the action-2/3/4/5 twins `:1039/:1102/
-        // :1143/:1205`): after the transfer, a NON-EMPTY equipment cell fires
-        // `HandleOnEquip(player, inv[slot], context)` — the slot's new content
-        // and the live arrays (W4-c36). Contexts 25/27 (the loadout rows) have
+        // `ItemSlot.cs:991-1218`'s `LeftClick` calls
+        // `AchievementsHelper.HandleOnEquip(player, inv[slot], context)` ONLY
+        // inside the action-1/action-2 success branches, when the cell is
+        // non-empty afterwards (`:1003-1011`, `:1064-1074`, `:1105-1115`,
+        // `:1167-1177`). `RightClick`'s pickup (`:1685-1691`) never fires it,
+        // and a refused left action (`result == -1`) or a take-out (cell left
+        // empty) has nothing to report. Contexts 25/27 (the loadout rows) have
         // no port system.
-        if target.count > 0
+        if equipped
+            && target.count > 0
             && matches!(context, 8 | 9 | 10 | 11 | 12 | 16 | 17 | 33)
         {
             crate::app::achievement_hooks::handle_on_equip(self, target, context);
@@ -15510,6 +15619,241 @@ mod w4_e18_map_icon_row_tests {
             app.map.as_ref().unwrap().scale,
             crate::map::MAP_FULLSCREEN_SCALE_DEFAULT,
             "scale 2.5 (`:41101`)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f129_fix_tests {
+    //! F129 — C# 1.4.6.2 alignment witnesses: `FitsAmmoSlot`'s full formula
+    //! (`Item.cs:1364-1371`), the int-truncated grid cell origin
+    //! (`Main.cs:42112-42116`), `mouse_interface_now`'s missing hover
+    //! surfaces (`Main.cs:42177`, `:42320-42322`, `:42956`, `:43067`), the
+    //! shift-trash `CoinSlot.ForceSlotState` (`ItemSlot.cs:746`) and the
+    //! `HandleOnEquip` call sites (`ItemSlot.cs:1003-1011`, `:1685-1691`).
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn inv_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app
+    }
+
+    fn slot(kind: u16, count: u32) -> ItemSlot {
+        ItemSlot {
+            kind,
+            name: registry::name(kind),
+            count,
+            prefix: 0,
+        }
+    }
+
+    fn achievement_done(app: &App, name: &str) -> bool {
+        app.achievements.list.iter().any(|a| a.name == name && a.completed)
+    }
+
+    #[test]
+    fn f129_fits_ammo_slot_matches_the_csharp_formula() {
+        // `Item.cs:1366`: `if ((type != 0 && ammo <= 0 && bait <= 0 &&
+        // type != 530 && type != 849 && !PaintOrCoating) || notAmmo) return
+        // type == 353; return true;`
+        assert!(fits_ammo_slot(0), "air fits");
+        assert!(fits_ammo_slot(40), "an ammo item fits");
+        assert!(fits_ammo_slot(530), "the literal 530 exception");
+        assert!(fits_ammo_slot(849), "the literal 849 exception");
+        assert!(fits_ammo_slot(353), "notAmmo's type == 353 carve-out");
+        assert!(!fits_ammo_slot(9), "no ammo/bait flag");
+        assert!(!fits_ammo_slot(27), "the acorn is notAmmo");
+        assert!(!fits_ammo_slot(71), "coins are notAmmo");
+        let paint = (1u16..6000)
+            .find(|&k| crate::item::paint_or_coating(k))
+            .expect("a paint/coating kind exists");
+        assert!(fits_ammo_slot(paint), "PaintOrCoating fits ammo ({paint})");
+    }
+
+    #[test]
+    fn f129_inventory_grid_hit_truncates_cell_origins() {
+        let scales = [1.0f32; HOTBAR];
+        // `num7 = (int)(20f + i * 56 * 0.85)` (`Main.cs:42112`): slot 1's
+        // origin is 67 (not 67.6), so x = 67 hits slot 1; x = 66 sits in the
+        // gap after slot 0's 20..64.2 box.
+        assert_eq!(
+            slot_at_mouse_fields(Vec2::new(67.0, 30.0), true, &scales, false),
+            Some(1)
+        );
+        assert_eq!(
+            slot_at_mouse_fields(Vec2::new(66.0, 30.0), true, &scales, false),
+            None
+        );
+        assert_eq!(
+            slot_at_mouse_fields(Vec2::new(64.0, 30.0), true, &scales, false),
+            Some(0)
+        );
+        // The same truncation on the row origin: j = 1 starts at 67, so
+        // y = 67 is slot 10 (the old float origin 67.6 rejected it).
+        assert_eq!(
+            slot_at_mouse_fields(Vec2::new(30.0, 67.0), true, &scales, false),
+            Some(10)
+        );
+        assert_eq!(
+            slot_at_mouse_fields(Vec2::new(30.0, 66.0), true, &scales, false),
+            None
+        );
+        // `App::slot_at_mouse` reads the same helper over the logical pointer.
+        let mut app = inv_app();
+        app.mouse_pos = Vec2::new(67.0, 30.0);
+        assert_eq!(app.slot_at_mouse(), Some(1));
+    }
+
+    #[test]
+    fn f129_mouse_interface_covers_quick_stack_sort_and_map_icons() {
+        let mut app = inv_app();
+        // Quick Stack All `(498..528, 244..274)` and Sort Inventory
+        // `(534..564, 244..274)` (`Main.cs:42933-42956`, `:42970-42980`).
+        app.mouse_pos = Vec2::new(503.0, 250.0);
+        assert!(
+            app.mouse_interface_now(),
+            "the Quick Stack All button claims the mouse"
+        );
+        app.mouse_pos = Vec2::new(540.0, 250.0);
+        assert!(
+            app.mouse_interface_now(),
+            "the Sort Inventory button claims the mouse"
+        );
+        // Both buttons only exist while `chest == -1 && npcShop == 0`
+        // (`Main.cs:42930`/`:42967`).
+        app.player.as_mut().unwrap().chest = 0;
+        app.mouse_pos = Vec2::new(503.0, 250.0);
+        assert!(!app.mouse_interface_now(), "an open chest hides the buttons");
+        app.player.as_mut().unwrap().chest = -1;
+        // Map-style icon row (`Main.cs:42142-42177`, `mapEnabled`).
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        app.settings.map_enabled = true;
+        for k in 0..4usize {
+            let [x, y] = ui::chrome::map_icon_rect(k, screen);
+            app.mouse_pos = Vec2::new(x + 4.0, y + 4.0);
+            assert!(app.mouse_interface_now(), "map icon {k} claims the mouse");
+        }
+        let [x, y] = ui::chrome::map_icon_rect(1, screen);
+        app.mouse_pos = Vec2::new(x + 4.0, y + 4.0);
+        app.settings.map_enabled = false;
+        assert!(!app.mouse_interface_now(), "mapEnabled false drops the row");
+    }
+
+    #[test]
+    fn f129_mouse_interface_covers_loadout_buttons_and_misc_ticks() {
+        let mut app = inv_app();
+        app.equip_page = 0;
+        let (sw, sh) = app.hud_screen_size();
+        let show = ui::inventory::ExtraAccessoryShow::of(app.player.as_ref());
+        let base_y = ui::inventory::equip_page_base_y(sh, app.main_m_h(), show);
+        let rows = ui::loadout::row_count(show.demon_heart, show.master);
+        let r = ui::loadout::button_rect(sw, base_y, rows, 0);
+        let button = Vec2::new(r[0] + 8.0, r[1] + 8.0);
+        app.mouse_pos = button;
+        assert!(
+            app.mouse_interface_now(),
+            "loadout button 0 claims the mouse on page 0 (`Main.cs:43063-43067`)"
+        );
+        app.equip_page = ui::inventory::EQUIP_PAGE_MISC;
+        app.mouse_pos = button;
+        assert!(
+            !app.mouse_interface_now(),
+            "the loadout buttons draw on page 0 only (`Main.cs:42483`)"
+        );
+        // Pet/light tick (`Main.cs:42312,42320-42322`): r2 = (r.Left + 34,
+        // r.Top - 2, 16, 16) reaches outside the 44 px misc cell.
+        let tick_pos = ui::inventory::misc_tick_pos(sw, base_y, 0);
+        let tick_point = Vec2::new(tick_pos.x + 12.0, tick_pos.y + 12.0);
+        app.mouse_pos = tick_point;
+        assert!(
+            app.mouse_interface_now(),
+            "the pet tick claims the mouse outside the cell"
+        );
+        // The tick hover is gated on `mouseItem.IsAir` (`Main.cs:42314`).
+        app.mouse_item = slot(3, 1);
+        assert!(!app.mouse_interface_now(), "a held cursor item drops the tick");
+        app.mouse_item = EMPTY_SLOT;
+        // Super-cart tick row 2 (`Main.cs:42344-42355`) only exists with
+        // `unlockedSuperCart`.
+        let cart_pos = ui::inventory::misc_tick_pos(sw, base_y, 2);
+        let cart_point = Vec2::new(cart_pos.x + 12.0, cart_pos.y + 12.0);
+        app.mouse_pos = cart_point;
+        assert!(!app.mouse_interface_now(), "locked super-cart tick is inert");
+        app.player.as_mut().unwrap().unlocked_super_cart = true;
+        assert!(
+            app.mouse_interface_now(),
+            "the unlocked super-cart tick claims the mouse"
+        );
+    }
+
+    #[test]
+    fn f129_coin_ammo_trash_resets_the_coin_slot_state() {
+        let mut app = inv_app();
+        app.equip.coins[0] = slot(71, 5);
+        app.equip.ammo[1] = slot(40, 7);
+        let coin_slot = crate::inv::coin_slot_index(0) as i32;
+        let ammo_slot = crate::inv::ammo_slot_index(1) as i32;
+        app.coin_slot.force_slot_state(coin_slot, 1, 72, 99);
+        app.coin_slot.force_slot_state(ammo_slot, 2, 72, 99);
+        // `ItemSlot.cs:741-746`: `item.TurnToAir()` then
+        // `CoinSlot.ForceSlotState(slot, context, inv[slot])`.
+        app.cursor_override = CURSOR_TRASH;
+        app.coin_ammo_click(1, 0, true);
+        assert_eq!(app.equip.coins[0], EMPTY_SLOT, "the coin cell turns to air");
+        assert_eq!(app.equip.trash, slot(71, 5));
+        assert_eq!(
+            app.coin_slot.entry_rank(coin_slot, 1),
+            (0, 0),
+            "ForceSlotState resets ctx 1"
+        );
+        app.cursor_override = CURSOR_TRASH;
+        app.coin_ammo_click(2, 1, true);
+        assert_eq!(app.equip.ammo[1], EMPTY_SLOT, "the ammo cell turns to air");
+        assert_eq!(app.equip.trash, slot(40, 7));
+        assert_eq!(
+            app.coin_slot.entry_rank(ammo_slot, 2),
+            (0, 0),
+            "ForceSlotState resets ctx 2"
+        );
+    }
+
+    #[test]
+    fn f129_handle_on_equip_only_fires_on_a_successful_left_equip() {
+        // Right-click pickup never fires `HandleOnEquip` (`ItemSlot.cs:1685-1691`).
+        let mut app = inv_app();
+        app.equip.misc_equips[4] = slot(84, 2);
+        app.equip_slot_click(16, 4, false, false);
+        assert_eq!(app.equip.misc_equips[4].count, 1, "the split took one");
+        assert!(
+            !achievement_done(&app, "HOLD_ON_TIGHT"),
+            "right-click pickup fires no hook"
+        );
+
+        // A refused left click (`PickItemMovementAction == -1`) fires nothing
+        // (`ItemSlot.cs:900-903` returns before the switch).
+        let mut app = inv_app();
+        app.equip.armor[0] = slot(1, 1);
+        app.equip.armor[1] = slot(2, 1);
+        app.equip.armor[2] = slot(3, 1);
+        app.mouse_item = slot(9, 1); // Wood is no armour
+        app.equip_slot_click(8, 0, true, false);
+        assert!(
+            !achievement_done(&app, "MATCHING_ATTIRE"),
+            "a refused left click fires no hook"
+        );
+
+        // A successful left equip fires it once (`ItemSlot.cs:1064-1074`).
+        let mut app = inv_app();
+        app.mouse_item = slot(84, 1);
+        app.equip_slot_click(16, 4, true, false);
+        assert_eq!(app.equip.misc_equips[4], slot(84, 1));
+        assert!(
+            achievement_done(&app, "HOLD_ON_TIGHT"),
+            "the equip hook fired"
         );
     }
 }
