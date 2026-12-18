@@ -406,6 +406,9 @@ pub(crate) fn add_buried_chest(
             if world.tile(i - 1, num7 - 1).map_or(0, |t| t.wall) != 244 {
                 num9 = 0;
                 num10 = 0;
+                // `:36555`: `num10 = 0;` -- the port's returned `main_item`
+                // mirrors `num10`, so the caller's preset must be cleared too.
+                main_item = 0;
                 flag = true;
             }
         }
@@ -911,5 +914,37 @@ mod tests {
         let mut rng = Rng(0x5EED);
         pass_surface_chests(&mut world, &mut gv, 10.0, 20.0, 50.0, flags(), &mut rng, None);
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
+    }
+
+    #[test]
+    fn c3230_living_tree_reset_clears_the_returned_main_item() {
+        // `WorldGen.cs:36550-36557`: a style-12 chest on a wall != 244 resets
+        // `num9 = 0; num10 = 0; flag = true;`. The port's returned `main_item`
+        // mirrors `num10`, so a caller preset (the living-tree chest's 832 /
+        // 4281) must not survive the reset.
+        let mut world = pocket_world();
+        let mut hell = 0usize;
+        let p = add_buried_chest(
+            &mut world, 50, 60, 832, false, 12, false, 0,
+            100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
+        )
+        .expect("the reset still places the plain-wood chest");
+        assert_eq!(p.style, 0, "`:36554` num9 = 0");
+        assert!(p.plain_wood, "`:36556` flag = true");
+        assert_eq!(p.main_item, 0, "`:36555` num10 = 0 clears the preset");
+
+        // The wall-244 arm keeps the preset (`:36558-36560` flag6 = true).
+        let mut world = pocket_world();
+        let idx = world.index(49, 63); // world.tile(i - 1, num7 - 1)
+        world.tiles[idx].wall = 244;
+        let mut hell = 0usize;
+        let p = add_buried_chest(
+            &mut world, 50, 60, 832, false, 12, false, 0,
+            100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
+        )
+        .expect("the living-tree chest places");
+        assert_eq!(p.style, 12, "wall 244 keeps the style-12 chest");
+        assert_eq!(p.main_item, 832, "wall 244 keeps the living-tree main");
+        assert!(!p.plain_wood, "wall 244 does not arm the plain-wood gate");
     }
 }

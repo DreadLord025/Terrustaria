@@ -305,6 +305,11 @@ pub fn write(w: &mut Writer, world: &World) {
     // 31-50`) as a .NET string. A port-generated world has no manifest (empty
     // string, the fresh-world arm); a retail `.wld`'s JSON survives the
     // import/re-save via `World.manifest_json` (D5-6).
+    // Documented deviation (a20-109): C# always serializes the JSON object
+    // (empty manifest -> `{"GenPassResults":[],"Version":null,"GitSHA":null,
+    // "FinalHash":null}`, `WorldManifest.cs:51-54`); emitting that here for an
+    // empty `manifest_json` would change the v329 flags byte tables and the
+    // `save -> load -> save` byte-stability witnesses in `wld/mod.rs`.
     w.cs_string(&world.manifest_json);
 }
 
@@ -528,7 +533,11 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     // (documented deviation, `cloud.rs`), and the alpha derivation seeds
     // `Rain::cloud_bg` from this value at install (`app/mod.rs`). numClouds
     // (`:2171`) restores as-is. [a15-sec02-6: the in-reader re-roll needs the
-    // live `WorldGen.genRand` threaded into `read` — cross-file.]
+    // live `WorldGen.genRand` threaded into `read` — cross-file.] [a20-112:
+    // the App's `CloudField::load_from_world` re-rolls on the
+    // `LOAD_WEATHER_SEED` stream and `saveglue` syncs the countdown back into
+    // `World`; a reader-side re-roll would need the RNG in `wld/mod.rs` and
+    // would break the stored-value round-trip the `wld/mod.rs` witnesses pin.]
     world.cloud_bg_active = r.i32()?; // cloudBGActive (`:2168`)
     world.num_clouds = r.i16()? as i32; // numClouds (`:2171`)
     // W4-f45: the wind target lands; `:2173` copies it to `windSpeedCurrent`
