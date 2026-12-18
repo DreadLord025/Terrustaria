@@ -4935,6 +4935,14 @@ pub struct Npc {
     /// mutable world (`tr_core::tile_entities::set_dummy_npc(.., -1)` —
     /// `TETrainingDummy.cs:139-156`'s `npc = -1`). `None` = nothing to do.
     pub pending_dummy_deactivate: Option<(i16, i16)>,
+    /// `NPC.cs:19619-19636` (AI_045_Golem body) / `:19444-19461` (AI_047
+    /// fist dash): on For The Worthy the descending Golem / dashing fist
+    /// deactivates every active `TileID.Sets.Torches` tile in its box. The
+    /// AI holds `&World`, so the matched `(tile_x, tile_y)` cells queue here
+    /// and the sim's per-slot tail clears them with the mutable world
+    /// (`tile_mut` — the `pending_dummy_deactivate` pattern). Empty outside
+    /// the two FTW sites.
+    pub wants_torch_clear: Vec<(i32, i32)>,
     /// `NPC.HitSound` (`NPC.cs:39240-39246`): the aiStyle-92 dummy resamples
     /// `SoundID.NPCHit15/16/17` at runtime, so the cue is per-NPC state, not
     /// a static kind row. `strike_hit_cue` reads it before the kind default.
@@ -7595,6 +7603,7 @@ impl Npc {
             wants_item_drop: Vec::new(),
             wants_ai_light: Vec::new(),
             pending_dummy_deactivate: None,
+            wants_torch_clear: Vec::new(),
             hit_sound_override: None,
             // `NPC.alpha`'s `SetDefaults` row — the kind-level default (the
             // Poltergeist's 100, `NPC.cs:13202`); the Destroyer family's
@@ -34276,61 +34285,53 @@ impl Npc {
                 }
             }
             2 => {
-                // `:65632-65686`'s dive: the homing, the 30-tick / 150-px
-                // exit and the gliders' solid-collision crash entry.
+                // `NPC.cs:66480-66537`'s dive: the exit test runs BEFORE the
+                // homing (C# `:66499-66504` tests `((ai[1] >= num22) & flag7)
+                // || velocity.Length() < num13`, the homing is the `:66518-66528`
+                // else), then the gliders' solid-collision crash (`:66529`).
                 self.ai[1] += 1.0;
                 let (dx, dy) = (pcx - cx, pcy - cy);
-                let len = dx.hypot(dy).max(1.0);
-                let (ux, uy) = (dx / len, dy / len);
-                let speed = self.vx.hypot(self.vy);
-                self.vx = (self.vx * (homing - 1.0) + ux * (speed + drag)) / homing;
-                self.vy = (self.vy * (homing - 1.0) + uy * (speed + drag)) / homing;
-                let timer_exit = !glide && self.ai[1] >= 30.0 && dx.hypot(dy) > 150.0 && cy > pcy;
+                let dist = dx.hypot(dy);
+                let timer_exit = !glide && self.ai[1] >= 30.0 && dist > 150.0 && cy > pcy;
                 let speed_exit = self.vx.hypot(self.vy) < min_speed;
-                let crash = glide
-                    && (dx.hypot(dy) < 64.0
-                        || crate::player::Player::solid_collision(world, self.x, self.y, w, h));
                 if timer_exit || speed_exit {
-                    // `:65654-65667`'s exit: the 4-state rest with `ai[1] = 45`.
+                    // `:66504-66517`'s exit: the 4-state rest with `ai[1] = 45`
+                    // (`flag` is true for every DD2 kind, so the `flag` arm
+                    // always wins over the plain `ai[0] = 0` reset).
                     self.ai[0] = 4.0;
                     self.ai[1] = 45.0;
                     self.ai[2] = 0.0;
                     self.ai[3] = 0.0;
                     self.vx *= 0.5;
                     self.vy *= 0.5;
-                } else if crash {
+                    self.net_update = true;
+                } else {
+                    // `:66518-66528`'s homing: `Normalize` of a zero vector is
+                    // NaN in XNA -> the `new Vector2(direction, 0f)` fallback.
+                    let (ux, uy) = if dist > 0.0 {
+                        (dx / dist, dy / dist)
+                    } else {
+                        (self.facing as f32, 0.0)
+                    };
+                    let speed = self.vx.hypot(self.vy);
+                    self.vx = (self.vx * (homing - 1.0) + ux * (speed + drag)) / homing;
+                    self.vy = (self.vy * (homing - 1.0) + uy * (speed + drag)) / homing;
+                }
+                // `:66529-66536`: the solid-collision crash (`flag2` = the
+                // gliders) runs AFTER the exit/homing pair — it overrides an
+                // exit taken on the same tick.
+                if glide && crate::player::Player::solid_collision(world, self.x, self.y, w, h)
+                {
                     self.ai[0] = 3.0;
                     self.ai[1] = 0.0;
                     self.ai[2] = 0.0;
                     self.ai[3] = 0.0;
+                    self.net_update = true;
                 }
             }
-            3 => {
-                // `:65728-65788`'s impact: the 192-box, the 80-damage blast
-                // and the death at the third tick.
-                // `:65732-65735` — the implosion box grows to 192x192
-                // (width = height = 192) around the old centre.
-                self.size_override = Some((192.0, 192.0));
-                self.x = cx - 96.0;
-                self.y = cy - 96.0;
-                self.vx = 0.0;
-                self.vy = 0.0;
-                self.damage_override = Some(80);
-                self.alpha = 255;
-                // `:65772-65779` — the 574/575 quintet on the first impact
-                // tick only (`ai[1] == 0`), AFTER the C# dust loops (the
-                // dust lane's) (E10).
-                if self.ai[1] == 0.0 {
-                    crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
-                    self.wants_blast = true;
-                }
-                self.ai[1] += 1.0;
-                if self.ai[1] >= 3.0 {
-                    self.hp = 0;
-                }
-            }
+            3 => {}
             _ => {
-                // `:65688-65698`'s post-dive rest: 15 ticks at 0.95.
+                // `:66538-66548`'s post-dive rest: 15 ticks at 0.95.
                 self.vx *= 0.95;
                 self.vy *= 0.95;
                 self.ai[1] -= 3.0;
@@ -34338,6 +34339,42 @@ impl Npc {
                     self.ai[0] = 0.0;
                     self.ai[1] = 0.0;
                 }
+            }
+        }
+        // `:66574-66581` — the 64-px proximity crash (`flag2` = the gliders)
+        // runs AFTER the state machine for any state except the impact
+        // itself, so it overrides an exit taken this tick.
+        if glide && self.ai[0] != 3.0 && (pcx - cx).hypot(pcy - cy) < 64.0 {
+            self.ai[0] = 3.0;
+            self.ai[1] = 0.0;
+            self.ai[2] = 0.0;
+            self.ai[3] = 0.0;
+            self.net_update = true;
+        }
+        // `:66582-66642` — the impact body: the C# `if (ai[0] != 3f) return;`
+        // follows the state machine, so a crash opened this tick runs the
+        // 192-box, the 80-damage blast and the ai[1] increment in the SAME
+        // tick.
+        if self.ai[0] == 3.0 {
+            // `:66586-66592` — the implosion box grows to 192x192 around the
+            // pre-impact centre, the damage is 80 and the alpha snaps to 255.
+            self.size_override = Some((192.0, 192.0));
+            self.x = cx - 96.0;
+            self.y = cy - 96.0;
+            self.vx = 0.0;
+            self.vy = 0.0;
+            self.damage_override = Some(80);
+            self.alpha = 255;
+            // `:66593-66634` — the 574/575 quintet on the first impact tick
+            // only (`ai[1] == 0`), AFTER the C# dust loops (the dust lane's)
+            // (E10).
+            if self.ai[1] == 0.0 {
+                crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
+                self.wants_blast = true;
+            }
+            self.ai[1] += 1.0;
+            if self.ai[1] >= 3.0 {
+                self.hp = 0;
             }
         }
         let _ = rng;
@@ -36358,9 +36395,9 @@ impl Npc {
                 }
             }
             -1 => {
-                // `:44067-44069` — the post-spawn run-in: shield ramp reset.
+                // `NPC.cs:44561-44563` — the post-spawn run-in: only the
+                // `localAI[3] = -10f` shield-ramp reset (no `ai[1]` bump).
                 self.swim_phase = -10.0;
-                self.ai[1] += 1.0;
             }
             6 => {
                 // `:44564-44621` — the retreat / go-home state.
@@ -36565,36 +36602,24 @@ impl Npc {
         go_home: bool,
     ) {
         let (w, h) = self.size();
-        let (pcx, _pcy) = player.center();
         let cx = self.x + w * 0.5;
         let cy = self.y + h * 0.5;
         let life_percent = self.hp as f32 / self.max_hp.max(1) as f32;
         let mut speed = 3.5 + 1.0 * (1.0 - life_percent);
-        // `:44650-44664` — the target box (the player, or the home point).
-        let mut target_x = pcx;
-        let mut target_right = player.x + crate::player::WIDTH as f32;
-        let mut target_top = player.y;
-        let mut target_bottom = player.y + crate::player::HEIGHT as f32;
-        if go_home {
-            let (hx, hy) = self.home.unwrap_or((0, 0));
-            target_x = hx as f32 * 16.0 + 8.0;
-            target_right = target_x + 8.0;
-            // `:44650-44653` — the target rect becomes
-            // `new Rectangle(homeTileX*16, homeTileY*16, 16, 16)`, so the
-            // rect bottom is `rectangle.Y + rectangle.Height` = hy*16 + 16
-            // (the `- 16` at the `:44690` use site then yields hy*16, one
-            // tile rather than two below the tile top).
-            target_top = hy as f32 * 16.0;
-            target_bottom = target_top + 16.0;
-            let home_c = Vec2::new(target_x, target_top + 8.0);
-            // `:45162` — `Distance(rectangle.Center)` is the Centre distance
-            // (`Entity.cs:195-198`), not the bottom-centre one.
-            if (cx - home_c.x).hypot(cy - home_c.y) < 240.0 {
-                target_x = cx + 160.0 * self.facing as f32;
-                target_right = target_x + 8.0;
-            }
-        }
-        let dx = target_x - cx;
+        // `NPC.cs:45158-45166` — the target rectangle (the player's
+        // int-truncated Hitbox, or the home tile; near home the 160-px
+        // offset keeps the 16-wide rectangle and int-truncates its X, so
+        // the centre is `rect_x + 8`).
+        let (rect_x, rect_y, rect_w, rect_h) = Self::deerclops_target_rect(
+            go_home,
+            self.home,
+            player,
+            cx,
+            cy,
+            self.facing,
+        );
+        // `:45167` — `num7 = rectangle.Center.X - Center.X`.
+        let mut dx = rect_x + rect_w * 0.5 - cx;
         let dist = dx.abs();
         // `:45169-45172` — the go-home facing write ONLY (the chase facing
         // comes from the states' `TargetClosest()`, `:44624`/`:44720`, not
@@ -36605,10 +36630,12 @@ impl Npc {
         }
         let mut halt = dist < 80.0 || halt_movement;
         if self.ai[0] == -1.0 {
+            // `:45175-45180` — the forced run-in: `num7 = 5f` (Sign +1),
+            // `num3 = 5.35f`, `flag2 = false`; the rectangle itself is NOT
+            // rewritten.
             speed = 5.35;
             halt = false;
-            target_x = cx + 5.0 * self.facing as f32;
-            target_right = target_x + 8.0;
+            dx = 5.0;
         }
         if halt {
             self.vx *= 0.9;
@@ -36616,7 +36643,7 @@ impl Npc {
                 self.vx = 0.0;
             }
         } else {
-            let dir = (target_x - cx).signum();
+            let dir = dx.signum();
             self.vx = self.vx + (dir * speed - self.vx) * (1.0 / 4.0);
         }
         // `:45201` — `acceptTopSurfaces = Bottom.Y >= rect.Top && !flag4`
@@ -36624,12 +36651,12 @@ impl Npc {
         // (flag4) or once the body hangs below the target box top, the
         // probe keeps the plain solid-not-top test; otherwise platforms and
         // solid-top tiles count as floors.
-        let accept_top = self.y + h >= target_top && self.ai[0] != 7.0;
+        let accept_top = self.y + h >= rect_y && self.ai[0] != 7.0;
         // `:45194-45204` — the probes (40x20 at the feet, 16x80 ahead).
         let probe_x = cx - 20.0;
         let probe_y = self.y + h - 20.0;
-        let over_x = probe_x < target_x - 8.0 && probe_x + w > target_right;
-        let high = probe_y + 20.0 < target_bottom - 16.0;
+        let over_x = probe_x < rect_x && probe_x + w > rect_x + rect_w;
+        let high = probe_y + 20.0 < rect_y + rect_h - 16.0;
         let going_home = self.ai[0] == 7.0;
         let solid_a = deerclops_solid_collision(world, probe_x, probe_y, 40.0, 20.0, accept_top);
         let solid_b = deerclops_solid_collision(world, probe_x, probe_y, 40.0, 16.0, accept_top);
@@ -36661,6 +36688,40 @@ impl Npc {
         }
         self.x += self.vx;
         self.y += self.vy;
+    }
+
+    /// `AI_123_Deerclops_Movement`'s target rectangle (`NPC.cs:45158-45166`):
+    /// `GetTargetData().Hitbox` (the INT-truncated world hitbox,
+    /// `Entity.cs:171-176` / `NPCAimedTarget.cs:36-43`) or the 16x16 home
+    /// tile `new Rectangle(homeTileX*16, homeTileY*16, 16, 16)`. Inside 240
+    /// px of the home centre the C# rewrites `rectangle.X = (int)(Center.X +
+    /// 160 * direction)` with the width left at 16 — so the centre moves to
+    /// `int(...) + 8`, one int-truncation step off the old float centre.
+    fn deerclops_target_rect(
+        go_home: bool,
+        home: Option<(i32, i32)>,
+        player: &Player,
+        cx: f32,
+        cy: f32,
+        facing: i32,
+    ) -> (f32, f32, f32, f32) {
+        if !go_home {
+            return (
+                (player.x as i32) as f32,
+                (player.y as i32) as f32,
+                crate::player::WIDTH as f32,
+                crate::player::HEIGHT as f32,
+            );
+        }
+        let (hx, hy) = home.unwrap_or((0, 0));
+        let mut rect_x = hx as f32 * 16.0;
+        let rect_y = hy as f32 * 16.0;
+        // `:45162` — `Distance(rectangle.Center.ToVector2()) < 240f` is the
+        // Centre distance (`Entity.cs:195-198`), not the bottom-centre one.
+        if (cx - (rect_x + 8.0)).hypot(cy - (rect_y + 8.0)) < 240.0 {
+            rect_x = (cx + 160.0 * facing as f32) as i32 as f32;
+        }
+        (rect_x, rect_y, 16.0, 16.0)
     }
 
     /// The state-0's forced-direction walk (`:44667-44672`): ai[0]==-1
@@ -36740,6 +36801,39 @@ impl Npc {
         let cand = crate::npc_target::session_candidate(player);
         crate::npc_target::target_closest(self, world, &[cand], true, ai_style, 0);
         self.sprite_dir = self.facing;
+    }
+
+    /// `NPC.cs:19619-19636` (AI_045_Golem body) + `:19444-19461` (AI_047
+    /// fist dash) — the For The Worthy torch sweep: the C# deactivates every
+    /// active `TileID.Sets.Torches` tile in the box. Its bounds (`pad = 0`
+    /// body, `pad = 1` fist dash):
+    /// `j = (int)(position.X / 16f) - pad` while
+    /// `(float)j < (position.X + width) / 16f + pad`; `k` likewise from
+    /// `position.Y`. Faithful quirk: BOTH loops bound Y with `width`, not
+    /// `height` (`:19623`, `:19448`). The AI holds `&World`, so the cells
+    /// queue on `wants_torch_clear` for the sim's tile drain.
+    fn queue_golem_torch_clear(&mut self, world: &World, pad: i32) {
+        let (w, _h) = self.size();
+        let x0 = (self.x / TILE_PX) as i32 - pad;
+        let y0 = (self.y / TILE_PX) as i32 - pad;
+        let x_end = (self.x + w) / TILE_PX + pad as f32;
+        let y_end = (self.y + w) / TILE_PX + pad as f32;
+        let mut j = x0;
+        while (j as f32) < x_end {
+            let mut k = y0;
+            while (k as f32) < y_end {
+                if let Some(t) = world.tile(j, k) {
+                    if t.active()
+                        && tr_core::tiledata::SET_TORCHES.has(t.kind)
+                        && !self.wants_torch_clear.contains(&(j, k))
+                    {
+                        self.wants_torch_clear.push((j, k));
+                    }
+                }
+                k += 1;
+            }
+            j += 1;
+        }
     }
 
     fn update_golem_rng(
@@ -36840,6 +36934,16 @@ impl Npc {
                     crate::npc_ai_golem::dead_part_smoke(
                         62.0, (cx, cy), self.scale, rng, dust, dust_ctx, world,
                     );
+                }
+                // `NPC.cs:19619-19636` — on For The Worthy a descending body
+                // deactivates the active torches in its box (queued for the
+                // sim's tile drain; `queue_golem_torch_clear`).
+                if self.vy > 0.0
+                    && world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                {
+                    self.queue_golem_torch_clear(world, 0);
                 }
                 if self.ai[0] == 0.0 {
                     // The grounded charge (`:19638-19703`): the literal
@@ -37052,6 +37156,10 @@ impl Npc {
                             self.ai[1], self.hp, self.max_hp, body_damaged, num,
                         );
                         if self.ai[1] >= 60.0 {
+                            // `NPC.cs:19356` — `TargetClosest()` re-faces the
+                            // fist BEFORE the side gate reads the player's
+                            // centre.
+                            self.golem_retarget(world, player, 47);
                             let dashes = if left {
                                 cx + 100.0 > pcx
                             } else {
@@ -37122,6 +37230,15 @@ impl Npc {
                         };
                     }
                 } else if self.ai[0] == 2.0 {
+                    // `NPC.cs:19444-19461` — on For The Worthy the dashing
+                    // fist deactivates the active torches in its padded box
+                    // (queued for the sim's tile drain).
+                    if world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                    {
+                        self.queue_golem_torch_clear(world, 1);
+                    }
                     // The dash (`:19392-19449`): the tick count, the
                     // past-the-player fly-through release on the dominant
                     // axis, the `>700 || collideX || collideY` exit.
@@ -37396,6 +37513,11 @@ impl Npc {
                 .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
         };
         if self.ai[0] < 0.0 {
+            // `NPC.cs:32687-32690` — on For The Worthy `brainOfGravity = whoAmI`
+            // reverses the player's gravity within 4000 px (`Player.cs:26476-26483`,
+            // `Main.cs:18224-18227`). The port keeps `gravDir = 1` (no flipped-
+            // gravity player lane), so that latch has no consumer here; the FTW
+            // speed x3 above is the ported half (PARTIAL, cross-file).
             // S1-E-21g — `NPC.cs:32406-32418`: the retreat entry's pair —
             // the int `PlaySound(3, pos)` (`:32408`, Style defaults 1)
             // BEFORE the `localAI[2]` latch, then the gore/dust burst's RNG
@@ -37518,12 +37640,18 @@ impl Npc {
                 _ => {}
             }
         } else {
-            // `:32522-32527` — the normal phase's velocity: straight at the
-            // player at 1 px/tick.
+            // `NPC.cs:32820-32839` — the normal phase's velocity: straight at
+            // the player at 1 px/tick, x3 on For The Worthy (`:32824-32828`).
             let dx = pcx - cx;
             let dy = pcy - cy;
             let d = (dx * dx + dy * dy).sqrt();
-            let speed = 1.0f32;
+            let mut speed = 1.0f32;
+            if world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            {
+                speed *= 3.0;
+            }
             if d < speed {
                 self.vx = dx;
                 self.vy = dy;
@@ -71021,5 +71149,463 @@ mod f334_tests {
         assert_eq!(six.caster_counter, 60);
         assert_eq!(rng6, witness6, "six Next(5) rolls at localAI[3] = 60");
         assert_eq!(dust6.slots().iter().filter(|d| d.active).count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod f506_tests {
+    //! AUDIT 3 F506 — the 6 LOW clusters of `crates/tr-app/src/npc.rs`
+    //! (c0962, c0972, c0974, c0977, c0978, c0981; C# 1.4.6.2 citations on
+    //! each test).
+    use super::*;
+
+    fn air() -> World {
+        let mut w = World::new("f506air".into(), 300, 200);
+        w.day_time = false;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn ground() -> World {
+        let mut w = World::new("f506g".into(), 300, 200);
+        w.world_surface = 120.0;
+        for x in 0..300i32 {
+            for y in 120..200i32 {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.day_time = false;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn grounded(n: &mut Npc, x: f32, ground_y: f32) {
+        let (_, h) = n.size();
+        n.x = x;
+        n.y = ground_y - h;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.on_ground = true;
+    }
+
+    fn put_torch(w: &mut World, tx: i32, ty: i32, kind: u16) {
+        let i = w.index(tx, ty);
+        w.tiles[i] = tr_core::Tile {
+            kind,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    /// c0962 — `NPC.cs:66496-66536` / `:66574-66642`: AI_108 state 2 tests
+    /// the exit BEFORE the homing (the exit halves the un-homed velocity),
+    /// the 64-px proximity crash runs after the state machine for any state
+    /// (not only state 2), a wyvern (`flag2 = false`) never crashes, and a
+    /// crash opened this tick runs the impact body in the SAME tick (the C#
+    /// `if (ai[0] != 3f) return;` follows the state machine).
+    #[test]
+    fn f506_c0962_diving_flyer_exit_before_homing_and_same_tick_crash() {
+        let w = air();
+        let mut player = Player::spawn(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+
+        // (1) Wyvern state 2: timer exit (`ai[1]` 29 -> 30, dist 300 > 150,
+        // Center.Y > target.Center.Y) BEFORE the homing: velocity is exactly
+        // the old 8 * 0.5 = 4 (the old code homed first: ~7.87 * 0.5).
+        let mut wy = Npc::new(NpcKind::DD2WyvernT1, 100.0, 100.0, 1, 0.0);
+        wy.hp = wy.max_hp;
+        let (ww, wh) = wy.size();
+        let (wcx, wcy) = (wy.x + ww * 0.5, wy.y + wh * 0.5);
+        player.x = wcx - crate::player::WIDTH * 0.5;
+        player.y = (wcy - 300.0) - crate::player::HEIGHT * 0.5;
+        wy.ai[0] = 2.0;
+        wy.ai[1] = 29.0;
+        wy.vx = 8.0;
+        wy.vy = 0.0;
+        wy.update_diving_flyer(&w, &player, &mut UnifiedRandom::new(1), &mut gore);
+        assert_eq!(wy.ai[0], 4.0, "the timer exit -> the 4-state rest");
+        assert_eq!(wy.ai[1], 45.0, "ai[1] = 45 on the flag arm");
+        assert_eq!(wy.ai[2], 0.0);
+        assert_eq!(wy.ai[3], 0.0);
+        assert!(wy.net_update, "the exit flags netUpdate (:66511)");
+        assert_eq!(wy.vx, 4.0, "exit before homing: 8 * 0.5");
+        assert_eq!(wy.vy, 0.0);
+
+        // (2) Wyvern state 2 without the exit: the else-arm homing runs
+        // (`(vx*(60-1) + ux*(speed+3))/60`): dist 50 < 150 keeps the dive.
+        let mut wy2 = Npc::new(NpcKind::DD2WyvernT1, 100.0, 100.0, 1, 0.0);
+        wy2.hp = wy2.max_hp;
+        let (w2w, w2h) = wy2.size();
+        let (cx2, cy2) = (wy2.x + w2w * 0.5, wy2.y + w2h * 0.5);
+        player.x = cx2 - crate::player::WIDTH * 0.5;
+        player.y = (cy2 - 50.0) - crate::player::HEIGHT * 0.5;
+        wy2.ai[0] = 2.0;
+        wy2.ai[1] = 0.0;
+        wy2.vx = 8.0;
+        wy2.vy = 0.0;
+        wy2.update_diving_flyer(&w, &player, &mut UnifiedRandom::new(1), &mut gore);
+        assert_eq!(wy2.ai[0], 2.0, "the dive continues");
+        assert!(
+            (wy2.vx - 472.0 / 60.0).abs() < 1e-4,
+            "the homing vx (8*59/60): {}",
+            wy2.vx
+        );
+        assert!(
+            (wy2.vy - (-11.0 / 60.0)).abs() < 1e-4,
+            "the homing vy (-(8+3)/60): {}",
+            wy2.vy
+        );
+
+        // (3) Glider state 2 within 64 px: the post-machine proximity crash
+        // (after the state machine) opens state 3 and the impact body runs
+        // on the SAME tick: ai[1] 0 -> 1, the 192-box, the blast.
+        let mut gl = Npc::new(NpcKind::DD2KoboldFlyerT2, 100.0, 100.0, 1, 0.0);
+        gl.hp = gl.max_hp;
+        let (gw, gh) = gl.size();
+        let (gcx, gcy) = (gl.x + gw * 0.5, gl.y + gh * 0.5);
+        player.x = (gcx + 50.0) - crate::player::WIDTH * 0.5;
+        player.y = gcy - crate::player::HEIGHT * 0.5;
+        gl.ai[0] = 2.0;
+        gl.ai[1] = 0.0;
+        gl.vx = 1.0;
+        gl.vy = 0.0;
+        gl.update_diving_flyer(&w, &player, &mut UnifiedRandom::new(2), &mut gore);
+        assert_eq!(gl.ai[0], 3.0, "the 64-px crash overrides the dive");
+        assert_eq!(gl.ai[1], 1.0, "the impact body ran on the crash tick");
+        assert_eq!(gl.size_override, Some((192.0, 192.0)), "the 192-box");
+        assert_eq!(gl.x, gcx - 96.0, "the 192-box re-centres on the crash point");
+        assert_eq!(gl.y, gcy - 96.0);
+        assert_eq!(gl.vx, 0.0);
+        assert_eq!(gl.vy, 0.0);
+        assert_eq!(gl.damage_override, Some(80), "the 80-damage blast");
+        assert_eq!(gl.alpha, 255, "alpha = 255");
+        assert!(gl.wants_blast, "the first impact tick arms the blast");
+        assert!(gl.hp > 0, "the impact still lives on tick 1");
+
+        // (4) The 64-px crash also fires from state 0 (any `ai[0] != 3`),
+        // and the impact body lands same-tick there too.
+        let mut gl0 = Npc::new(NpcKind::DD2KoboldFlyerT2, 100.0, 100.0, 1, 0.0);
+        gl0.hp = gl0.max_hp;
+        let (g0w, g0h) = gl0.size();
+        let (c0x, c0y) = (gl0.x + g0w * 0.5, gl0.y + g0h * 0.5);
+        player.x = (c0x + 30.0) - crate::player::WIDTH * 0.5;
+        player.y = c0y - crate::player::HEIGHT * 0.5;
+        gl0.ai[0] = 0.0;
+        gl0.vx = 0.0;
+        gl0.vy = 0.0;
+        gl0.update_diving_flyer(&w, &player, &mut UnifiedRandom::new(3), &mut gore);
+        assert_eq!(gl0.ai[0], 3.0, "the 64-px crash runs in state 0 too");
+        assert_eq!(gl0.ai[1], 1.0, "the impact body same tick from state 0");
+
+        // (5) Wyverns keep `flag2 = false`: no 64-px crash.
+        let mut wy3 = Npc::new(NpcKind::DD2WyvernT1, 100.0, 100.0, 1, 0.0);
+        wy3.hp = wy3.max_hp;
+        let (w3w, w3h) = wy3.size();
+        let (c3x, c3y) = (wy3.x + w3w * 0.5, wy3.y + w3h * 0.5);
+        player.x = (c3x + 30.0) - crate::player::WIDTH * 0.5;
+        player.y = c3y - crate::player::HEIGHT * 0.5;
+        wy3.ai[0] = 0.0;
+        wy3.vx = 0.0;
+        wy3.vy = 0.0;
+        wy3.update_diving_flyer(&w, &player, &mut UnifiedRandom::new(3), &mut gore);
+        assert_ne!(wy3.ai[0], 3.0, "a wyvern never crashes (flag2 = false)");
+    }
+
+    /// c0972 — `NPC.cs:44561-44563` (case -1 only `localAI[3] = -10f`, no
+    /// `ai[1]++`) and `:45175-45180` (`num7 = 5f`, `num3 = 5.35f`,
+    /// `flag2 = false` — the rectangle stays untouched and Sign(5) = +1).
+    #[test]
+    fn f506_c0972_deerclops_minus_one_no_ai1_bump_and_forward_override() {
+        let w = ground();
+        let mut player = Player::spawn(&w);
+        player.x = 150.0 * TILE_PX;
+        player.y = 120.0 * TILE_PX - crate::player::HEIGHT;
+        let mut d = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d.hp = d.max_hp;
+        grounded(&mut d, 100.0 * TILE_PX, 120.0 * TILE_PX);
+        d.home = Some((100, 120));
+        d.despawn_timer = 86400;
+        d.ai[0] = -1.0;
+        d.ai[1] = 7.0;
+        d.facing = -1;
+        d.vx = 0.0;
+        let mut rng = UnifiedRandom::new(1);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
+        assert_eq!(d.ai[1], 7.0, "case -1 does not bump ai[1]");
+        assert_eq!(d.swim_phase, -10.0, "the localAI[3] = -10f reset");
+        // num7 = 5 -> Sign +1 -> Lerp(0, 5.35, 1/4) = 1.3375 even though the
+        // facing is -1 (the old override walked the facing way).
+        assert!(
+            (d.vx - 1.3375).abs() < 1e-5,
+            "the -1 override walks right at 5.35 * 0.25: {}",
+            d.vx
+        );
+    }
+
+    /// c0974 — `NPC.cs:45158-45166` + `Entity.cs:171-176`: the target
+    /// rectangle is the player's INT-truncated hitbox (or the 16x16 home
+    /// tile); inside 240 px of home the 160-px offset keeps width 16 with
+    /// `rectangle.X = (int)(Center.X + 160 * direction)` (centre = X + 8),
+    /// and the movement's `high` test reads the rectangle's truncated bottom.
+    #[test]
+    fn f506_c0974_deerclops_target_rect_truncation_and_probe() {
+        let w = ground();
+        let mut player = Player::spawn(&w);
+        // (1) Chase: Hitbox = ((int)position.X, (int)position.Y, WIDTH, HEIGHT).
+        player.x = 100.9;
+        player.y = 200.6;
+        let rect = Npc::deerclops_target_rect(false, None, &player, 0.0, 0.0, 1);
+        assert_eq!(
+            rect,
+            (
+                100.0,
+                200.0,
+                crate::player::WIDTH,
+                crate::player::HEIGHT
+            )
+        );
+        // (2) Go-home near the home tile (100, 80): centre (1608, 1288).
+        // Centre x = 1637.9 is 29.9 px from the home centre (< 240):
+        // rect.X = (int)(1637.9 + 160) = 1797 (NOT 1797.9), width stays 16
+        // and the centre is rect.X + 8 = 1805, not cx + 160 = 1797.9.
+        let rect = Npc::deerclops_target_rect(true, Some((100, 80)), &player, 1637.9, 1288.0, 1);
+        assert_eq!(rect, (1797.0, 1280.0, 16.0, 16.0));
+        assert_eq!(rect.0 + rect.2 * 0.5, 1805.0, "centre = rect.X + 8");
+        // direction -1: (int)(1637.9 - 160) = 1477.
+        let rect = Npc::deerclops_target_rect(true, Some((100, 80)), &player, 1637.9, 1288.0, -1);
+        assert_eq!(rect.0, 1477.0);
+        // (3) Far from home the rectangle is the raw home tile (no offset).
+        let rect = Npc::deerclops_target_rect(true, Some((100, 80)), &player, 1900.0, 1288.0, -1);
+        assert_eq!(rect, (1600.0, 1280.0, 16.0, 16.0));
+
+        // (4) The `high` test reads the truncated player bottom: player.y
+        // 1230.9 -> rect bottom (int)1230 + 42 = 1272, so `high` is
+        // `npc_bottom < 1272 - 16 = 1256` (the old float bottom 1272.9 gave
+        // 1256.9). NPC bottom 1256.5: below the int edge -> the ground
+        // probe's `-16` test is false -> the cliff-jump branch fires (vy=-8)
+        // instead of the +0.8 rise.
+        let mut d = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d.hp = d.max_hp;
+        let (dw, dh) = d.size();
+        let cx = 100.0 * TILE_PX + 10.0;
+        d.x = cx - dw * 0.5;
+        d.y = 1256.5 - dh;
+        d.vx = 0.0;
+        d.vy = 0.0;
+        d.ai[0] = 0.0;
+        d.facing = 1;
+        player.x = cx - crate::player::WIDTH * 0.5 + 0.9;
+        player.y = 1230.9;
+        d.deerclops_movement(&w, &player, false, false);
+        assert_eq!(
+            d.vy, -8.0,
+            "high false at the truncated bottom 1230 + 42 - 16 = 1256"
+        );
+        // NPC bottom 1255.5 < 1256: high true -> the +0.8 rise.
+        let mut d2 = Npc::new(NpcKind::Deerclops, 0.0, 0.0, 1, 0.0);
+        d2.hp = d2.max_hp;
+        d2.x = cx - dw * 0.5;
+        d2.y = 1255.5 - dh;
+        d2.vx = 0.0;
+        d2.vy = 0.0;
+        d2.ai[0] = 0.0;
+        d2.facing = 1;
+        d2.deerclops_movement(&w, &player, false, false);
+        assert_eq!(d2.vy, 0.8, "high true below 1256");
+    }
+
+    /// c0977 — `NPC.cs:19619-19636` (Golem body: FTW + `velocity.Y > 0`)
+    /// and `:19444-19461` (fist dash: FTW, padded box, both loops bound Y
+    /// with `width`). The AI holds `&World`, so the active torch cells queue
+    /// on `wants_torch_clear` for the sim's tile drain.
+    #[test]
+    fn f506_c0977_golem_ftw_torch_clear_queue() {
+        let torch = (0..tr_core::tiledata::TILE_COUNT as u16)
+            .find(|&k| tr_core::tiledata::SET_TORCHES.has(k))
+            .expect("a torch kind");
+        // (1) Body: FTW + vy > 0 queues the active torch cells of its box;
+        // inactive torches and cells outside the box are skipped.
+        let mut w = ground();
+        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        w.golem_present = true;
+        w.golem_x = 100.0 * TILE_PX;
+        w.golem_y = 40.0 * TILE_PX;
+        w.golem_head_alive = true;
+        w.golem_fist_left_alive = true;
+        w.golem_fist_right_alive = true;
+        w.golem_hp = 15000;
+        w.golem_max_hp = 15000;
+        let mut player = Player::spawn(&w);
+        player.x = 120.0 * TILE_PX;
+        player.y = 40.0 * TILE_PX;
+        player.zones.temple = true;
+        let mut g = Npc::new(NpcKind::Golem, 50.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        g.hp = g.max_hp;
+        g.alpha = 0;
+        g.vy = 1.0;
+        let tx = (g.x / TILE_PX) as i32 + 1;
+        let ty = (g.y / TILE_PX) as i32 + 1;
+        put_torch(&mut w, tx, ty, torch);
+        // An inactive torch inside the box: skipped.
+        let ii = w.index(tx + 1, ty);
+        w.tiles[ii] = tr_core::Tile {
+            kind: torch,
+            ..Default::default()
+        };
+        put_torch(&mut w, 200, 40, torch);
+        let mut rng = UnifiedRandom::new(5);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        g.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
+        assert_eq!(
+            g.wants_torch_clear,
+            vec![(tx, ty)],
+            "only the active torch inside the body box queues"
+        );
+        // Gate: vy == 0 does not queue (`velocity.Y > 0f`).
+        let mut g0 = Npc::new(NpcKind::Golem, 50.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        g0.hp = g0.max_hp;
+        g0.alpha = 0;
+        g0.vy = 0.0;
+        g0.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
+        assert!(g0.wants_torch_clear.is_empty(), "vy == 0 skips the sweep");
+        // Gate: non-FTW world does not queue.
+        let mut w_off = ground();
+        w_off.golem_present = true;
+        w_off.golem_x = 100.0 * TILE_PX;
+        w_off.golem_y = 40.0 * TILE_PX;
+        w_off.golem_head_alive = true;
+        w_off.golem_fist_left_alive = true;
+        w_off.golem_fist_right_alive = true;
+        put_torch(&mut w_off, tx, ty, torch);
+        let ctx_off = crate::npc::permissive_dust_ctx(&w_off);
+        let mut g_off = Npc::new(NpcKind::Golem, 50.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        g_off.hp = g_off.max_hp;
+        g_off.alpha = 0;
+        g_off.vy = 1.0;
+        g_off.update_golem_rng(&w_off, &player, &mut rng, &mut dust, &ctx_off);
+        assert!(g_off.wants_torch_clear.is_empty(), "non-FTW skips the sweep");
+
+        // (2) Fist dash (ai[0] == 2): pad 1, and the C# width quirk: the Y
+        // bound is (position.Y + width) / 16 + 1 = (640 + 40)/16 + 1 = 43.5,
+        // so row 43 queues (a height-based bound would stop at 41.875+1 =
+        // 42.875, row 43 excluded); j starts at 49 (x0 - 1), k at 39.
+        let mut w2 = ground();
+        w2.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        w2.golem_present = true;
+        w2.golem_x = 100.0 * TILE_PX;
+        w2.golem_y = 40.0 * TILE_PX;
+        let mut f = Npc::new(NpcKind::GolemFistLeft, 50.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        f.hp = f.max_hp;
+        f.alpha = 0;
+        f.local_ai[0] = 1.0;
+        f.ai[0] = 2.0;
+        f.ai[1] = 0.0;
+        put_torch(&mut w2, 50, 43, torch); // inside only via the width quirk
+        put_torch(&mut w2, 48, 40, torch); // j < 49: outside the x pad
+        put_torch(&mut w2, 50, 44, torch); // k >= 43.5: outside the y bound
+        let ctx2 = crate::npc::permissive_dust_ctx(&w2);
+        f.update_golem_rng(&w2, &player, &mut rng, &mut dust, &ctx2);
+        assert_eq!(
+            f.wants_torch_clear,
+            vec![(50, 43)],
+            "the fist dash queues the width-bound row 43 only"
+        );
+    }
+
+    /// c0978 — `NPC.cs:19354-19365`: at the `ai[1] >= 60` cadence the fist
+    /// calls `TargetClosest()` BEFORE the side gate; the facing/sprite_dir
+    /// refresh comes from the scan even when the gate then refuses the dash.
+    #[test]
+    fn f506_c0978_golem_fist_follow_retargets_at_the_60_cadence() {
+        let mut w = ground();
+        w.golem_present = true;
+        w.golem_x = 100.0 * TILE_PX;
+        w.golem_y = 40.0 * TILE_PX;
+        w.golem_vx = 0.0;
+        w.golem_vy = 0.0;
+        w.golem_hp = 15000;
+        w.golem_max_hp = 15000;
+        w.golem_hp_ratio = 1.0;
+        let mut player = Player::spawn(&w);
+        // Player centre at x = 1800: right of the left fist's centre (1516)
+        // by > 100, so the side gate refuses the dash (`cx + 100 > pcx` is
+        // false) while TargetClosest faces +1.
+        player.x = 1800.0 - crate::player::WIDTH * 0.5;
+        player.y = 640.0 - crate::player::HEIGHT * 0.5;
+        let anchor = crate::npc_ai_golem::fist_anchor(
+            100.0 * TILE_PX,
+            40.0 * TILE_PX,
+            0.0,
+            0.0,
+            true,
+            1.0,
+        );
+        let mut f = Npc::new(NpcKind::GolemFistLeft, 0.0, 0.0, 1, 0.0);
+        let (fw, fh) = f.size();
+        f.x = anchor.0 - fw * 0.5;
+        f.y = anchor.1 - fh * 0.5;
+        f.hp = f.max_hp;
+        f.alpha = 0;
+        f.facing = -1;
+        f.sprite_dir = -1;
+        f.ai[0] = 0.0;
+        f.ai[1] = 60.0;
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        f.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
+        assert_eq!(f.facing, 1, "the 60-cadence TargetClosest faces the player");
+        assert_eq!(f.sprite_dir, 1, "sprite_dir follows the scan");
+        assert_eq!(f.ai[1], 0.0, "the cadence resets at >= 60");
+        assert_eq!(f.ai[0], 0.0, "the blocked side gate keeps the follow state");
+    }
+
+    /// c0981 — `NPC.cs:32824-32828`: the Brain's normal-phase speed is 3
+    /// px/tick on For The Worthy (`num870 *= 3f`); the `brainOfGravity`
+    /// latch (`:32687-32690`) stays cross-file (the port keeps `gravDir = 1`).
+    #[test]
+    fn f506_c0981_brain_normal_phase_ftw_speed_triples() {
+        let mut w = World::new("f506brain".into(), 300, 200);
+        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut player = Player::spawn(&w);
+        player.zones.crimson = true;
+        let mut b = Npc::new(NpcKind::BrainOfCthulhu, 200.0, 100.0, 0, 0.0);
+        b.hp = b.max_hp;
+        b.brain_local[2] = 1.0; // a live Creeper keeps the normal phase
+        let (bw, bh) = b.size();
+        let (bcx, bcy) = (b.x + bw * 0.5, b.y + bh * 0.5);
+        // dx = 100, dy = 72 from the Brain's centre.
+        player.x = (bcx + 100.0) - crate::player::WIDTH * 0.5;
+        player.y = (bcy + 72.0) - crate::player::HEIGHT * 0.5;
+        b.update_brain(&w, &player, &mut UnifiedRandom::new(7));
+        let d = (100.0f32 * 100.0 + 72.0 * 72.0).sqrt();
+        let k = 3.0 / d;
+        assert!(
+            (b.vx - 100.0 * k).abs() < 1e-3,
+            "the FTW x3 reciprocal-first drift vx: {} vs {}",
+            b.vx,
+            100.0 * k
+        );
+        assert!(
+            (b.vy - 72.0 * k).abs() < 1e-3,
+            "the FTW x3 reciprocal-first drift vy: {} vs {}",
+            b.vy,
+            72.0 * k
+        );
+        assert!(
+            (b.vx.hypot(b.vy) - 3.0).abs() < 1e-4,
+            "the FTW speed is 3 px/tick: {}",
+            b.vx.hypot(b.vy)
+        );
     }
 }
