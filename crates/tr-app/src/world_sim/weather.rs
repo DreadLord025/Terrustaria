@@ -1297,10 +1297,18 @@ pub(crate) fn deerclops_roll(
     true
 }
 
-/// `SpawnOnPlayer(668, ...)` at the player's feet. `NPC.NewNPC` sets
-/// `Bottom = (X, Y)` (`a20-s11-3`), so the top-left is
+/// `NPC.SpawnOnPlayer(plr, 668)` → `NPC.SpawnBoss` (`NPC.cs:81640-81693`):
+/// `NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:81749`), so the top-left is
 /// `(px - w * 0.5, py - h)` — the same conversion the other boss spawns use
-/// (`world_sim/npcs.rs:1145-1147`).
+/// (`world_sim/npcs.rs:1145-1147`). `SpawnBoss` passes the summoning player
+/// as `target` (`NPC.cs:81655`, `:81760`), marks the host spawn for syncing
+/// (`spawnNeedsSyncing` / `SendData(23)`, `:81667-81670`, `:81762-81765` —
+/// the port's `net_update`, as in `world_sim/npcs.rs:1169-1170`), scales
+/// `timeLeft` by 20 (`:81665`) and broadcasts `Announcement.HasAwoken`
+/// (`:81682`, 668 is not in the silent switch list). Placement is the port's
+/// simplified at-player spawn: the 500×50 `Main.rand` tile scan
+/// (`NPC.cs:81553-81605`) is not ported (same deviation as
+/// `world_sim/npcs.rs:1024-1030`).
 pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
     let Some((px, py)) = player else {
         return;
@@ -1314,6 +1322,12 @@ pub(crate) fn spawn_deerclops(app: &mut App, player: Option<(f32, f32)>) {
         0.0,
     );
     d.hp = d.max_hp;
+    // `NPC.NewNPC`'s `Target` is `targetPlayerIndex` (`NPC.cs:81655`,
+    // `:81760`); the port's local player is slot 0.
+    d.target = 0;
+    d.net_update = true;
+    // `SpawnBoss`'s `timeLeft *= 20` + the `HasAwoken` announcement.
+    crate::spawner::stamp_boss_spawn(&mut d, &mut app.chat, 668);
     app.npcs.push(d);
 }
 
@@ -1348,21 +1362,31 @@ fn travel_residents(npcs: &[crate::npc::Npc]) -> usize {
 const NPC_S_WIDTH: i32 = 1920;
 const NPC_S_HEIGHT: i32 = 1200;
 
-/// The live `NPC.safeRangeX/Y` pair (`NPC.GetSpawnArea`, `NPC.cs:933-959`):
+/// The live `NPC.safeRangeX/Y` pair (`NPC.GetSpawnArea`, `NPC.cs:936-960`):
 /// the base `(int)((sWidth/16)*0.52)` / `(int)((sHeight/16)*0.52)` (62 × 39)
-/// inflated while a Sniper Rifle (1254) or Binoculars (1299) is held. The
-/// port has no `player.scope` field, so the plain-scope 2.0 odds are absent;
-/// the held-item 1.5 arm is covered. `None` yields the bare base.
+/// inflated while a Sniper Rifle (1254) or Binoculars (1299) is held OR the
+/// player is scoped (`player.scope`): `num3` is 1.25 for Sniper + scope,
+/// 1.5 for Sniper or Binoculars (with or without scope), 2.0 for scope
+/// alone. `None` yields the bare base.
 fn merchant_safe_range(player: Option<&crate::player::Player>) -> (i32, i32) {
     let mut safe_x = (NPC_S_WIDTH / 16 * 52) / 100;
     let mut safe_y = (NPC_S_HEIGHT / 16 * 52) / 100;
     if let Some(p) = player {
-        if p.held_item_kind == 1254 || p.held_item_kind == 1299 {
-            // `:958-959`: `safeRange += (int)((sWidth/16) * 0.5 / num3)`,
-            // `num3 = 1.5` for either held item alone.
-            let num3 = 1.5f32;
-            safe_x += ((NPC_S_WIDTH / 16) as f32 * 0.5 / num3) as i32;
-            safe_y += ((NPC_S_HEIGHT / 16) as f32 * 0.5 / num3) as i32;
+        let held = p.held_item_kind;
+        // `NPC.cs:938`: `held == 1254 || held == 1299 || player.scope`.
+        if held == 1254 || held == 1299 || p.scope {
+            // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
+            // 2.0 (scope alone).
+            let num3 = if held == 1254 && p.scope {
+                1.25f64
+            } else if held == 1254 || held == 1299 {
+                1.5f64
+            } else {
+                2.0f64
+            };
+            // `NPC.cs:959-960`: `safeRangeX/Y += (int)((sWidth/16) * 0.5 / (double)num3)`.
+            safe_x += ((NPC_S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
+            safe_y += ((NPC_S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
         }
     }
     (safe_x, safe_y)
@@ -1572,14 +1596,22 @@ pub(crate) fn spawn_travel_npc(
     } else {
         1
     };
+    // `WorldGen.cs:5301` → `NPC.NewNPC(..., num7 * 16, num8 * 16, 368, 1)`:
+    // `NPC.NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:81749`, `Entity.cs:130`),
+    // so the top-left is `(num7*16 - 9, num8*16 - 40)` (size 18×40,
+    // `NPC.cs:13717-13718`) — bottom-centre, the same convention as
+    // `world_sim/town_spawn.rs:503-512` / `world_sim/npcs.rs:1147`.
+    // `WorldGen.cs:5313`: `netUpdate = true`.
+    let (w, h) = crate::npc::NpcKind::TravellingMerchant.size();
     let mut m = crate::npc::Npc::new(
         crate::npc::NpcKind::TravellingMerchant,
-        spawn_x as f32 * tr_core::TILE_PX,
-        spawn_y as f32 * tr_core::TILE_PX,
+        spawn_x as f32 * tr_core::TILE_PX - w * 0.5,
+        spawn_y as f32 * tr_core::TILE_PX - h,
         direction,
         0.0,
     );
     m.hp = m.max_hp;
+    m.net_update = true;
     // `:5394-5396`: the C# writes `homeTileX/Y = bestX/bestY` and then
     // `homeless = true`. The port folds `NPC.homeless` into `home == None`
     // (`npc.rs`), so the merchant is stored homeless; the bare home tiles
@@ -1925,6 +1957,18 @@ mod tests {
             .iter()
             .find(|n| n.kind == crate::npc::NpcKind::TravellingMerchant)
             .unwrap();
+        // c2923 — `WorldGen.cs:5301` → `NPC.NewNPC` sets `Bottom = (num7*16,
+        // num8*16)` (`NPC.cs:81749`, `Entity.cs:130`) and `netUpdate = true`
+        // (`WorldGen.cs:5313`): the 18×40 merchant (`NPC.cs:13717-13718`)
+        // sits at top-left `(num7*16 - 9, num8*16 - 40)`, so its bottom-centre
+        // X and bottom Y land on tile edges, not 9/40 px past them.
+        let (w, h) = crate::npc::NpcKind::TravellingMerchant.size();
+        assert_eq!((w, h), (18.0, 40.0), "`NPC.cs:13717-13718`");
+        let bottom_x = merchant.x + w * 0.5;
+        let bottom_y = merchant.y + h;
+        assert_eq!(bottom_x % tr_core::TILE_PX, 0.0, "bottom-centre X is a tile edge");
+        assert_eq!(bottom_y % tr_core::TILE_PX, 0.0, "bottom Y is a tile edge");
+        assert!(merchant.net_update, "netUpdate = true (`WorldGen.cs:5313`)");
         assert!(!merchant.given_name.is_empty(), "the arrival names himself");
         let expected = crate::lang::text_args(
             "Announcement.HasArrived",
@@ -1949,6 +1993,33 @@ mod tests {
             &mut app.chat,
         );
         assert_eq!(app.npcs.len(), count, "no second merchant");
+    }
+
+    /// c2921 — `NPC.GetSpawnArea` (`NPC.cs:936-960`): the safe-range rect is
+    /// the bare 62×39 unless a Sniper Rifle (1254) or Binoculars (1299) is
+    /// held OR `player.scope` is set, with `num3` = 1.25 (1254 + scope), 1.5
+    /// (1254 or 1299, with or without scope) or 2.0 (scope alone), adding
+    /// `(int)((sWidth/16) * 0.5 / num3)` per axis.
+    #[test]
+    fn c2921_merchant_safe_range_scope_rules() {
+        let world = tr_core::World::new("t".into(), 64, 128);
+        let mut p = crate::player::Player::spawn(&world);
+        p.held_item_kind = 0;
+        p.scope = false;
+        assert_eq!(super::merchant_safe_range(None), (62, 39), "bare base");
+        assert_eq!(super::merchant_safe_range(Some(&p)), (62, 39));
+        // Sniper alone: num3 = 1.5 → +40 / +25.
+        p.held_item_kind = 1254;
+        assert_eq!(super::merchant_safe_range(Some(&p)), (102, 64));
+        // Sniper + scope: num3 = 1.25 → +48 / +30.
+        p.scope = true;
+        assert_eq!(super::merchant_safe_range(Some(&p)), (110, 69));
+        // Binoculars (even with scope): num3 = 1.5 → +40 / +25.
+        p.held_item_kind = 1299;
+        assert_eq!(super::merchant_safe_range(Some(&p)), (102, 64));
+        // Scope alone: num3 = 2.0 → +30 / +18 (37.5 / 2 truncates).
+        p.held_item_kind = 0;
+        assert_eq!(super::merchant_safe_range(Some(&p)), (92, 57));
     }
 
     /// W4-d122 fifth round — `WorldGen.SpawnTravelNPC`'s eclipse gate
@@ -2618,6 +2689,54 @@ mod tests {
         d.hp = 0;
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         assert!(app.world.downed_deerclops, "the death flag");
+    }
+
+    /// c2920 — `Main.cs:66971` calls `NPC.SpawnOnPlayer(n, 668)` →
+    /// `SpawnBoss` (`NPC.cs:81640-81693`): NewNPC sets `target` to the
+    /// summoning player (`:81760`) and `spawnNeedsSyncing` on the host
+    /// (`:81762-81765`), SpawnBoss multiplies `timeLeft` by 20 (`:81665`)
+    /// and broadcasts `Announcement.HasAwoken` (`:81682`; 668 is not in the
+    /// silent switch list).
+    #[test]
+    fn c2920_deerclops_spawn_uses_spawn_boss_semantics() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 30.0 * 16.0;
+        player.y = 20.0 * 16.0;
+        app.player = Some(player);
+        let at = app.player.as_ref().map(|p| p.center());
+        crate::world_sim::weather::spawn_deerclops(&mut app, at);
+        let d = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == crate::npc::NpcKind::Deerclops)
+            .expect("the Deerclops spawned");
+        assert_eq!(d.target, 0, "SpawnBoss targets the summoning player");
+        assert!(d.net_update, "the host spawn is marked for syncing");
+        assert_eq!(
+            d.despawn_timer,
+            crate::npc::Npc::NEW_NPC_TIME_LEFT * 20,
+            "SpawnBoss timeLeft *= 20 (`NPC.cs:81665`)"
+        );
+        let text = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(668)],
+        );
+        assert!(
+            app.chat
+                .messages
+                .iter()
+                .any(|m| m.text == text && m.color == crate::chat::COLOR_BOSS_OR_EVENT),
+            "the Announcement.HasAwoken broadcast (`NPC.cs:81682`)"
+        );
+        let (w, h) = crate::npc::NpcKind::Deerclops.size();
+        let (px, py) = app.player.as_ref().unwrap().center();
+        assert_eq!(d.x, px - w * 0.5, "bottom-centre X (`NPC.cs:81749`)");
+        assert_eq!(d.y, py - h, "bottom-centre Y (`NPC.cs:81749`)");
     }
     #[test]
     fn e3_2_the_crossing_predicate_reads_pre_and_post_add_time() {
