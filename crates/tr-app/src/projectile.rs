@@ -1663,13 +1663,15 @@ impl Default for Projectile {
 /// keep their damage in flight (the thrown bombs zero it, `:47177`) and
 /// take the per-family flight arms instead of the thrown-bomb arc.
 pub(crate) fn is_launcher_rocket(kind: u16) -> bool {
-    matches!(kind, 133..=144 | 338..=341 | 776..=801 | 803..=810 | 862 | 863)
+    // `Projectile.cs:48021` keep-damage list + `:47656` / `:79835`: the
+    // Santank mount rocket 930 rides the same rocket family.
+    matches!(kind, 133..=144 | 338..=341 | 776..=801 | 803..=810 | 862 | 863 | 930)
 }
 
 /// The straight-flight rocket set вЂ” the Rocket Launcher's 134/137/140/143,
 /// the Snowman homing family's plain siblings and the 1.4.4 rocket kinds
 /// (`AI_016_Bombs` `Projectile.cs:47311`/`:47476`/`:47534`'s shared lists,
-/// minus the unported 303/930): the Г—1.1 speed-up below 15 (`:47364-47367`)
+/// minus the unported 303; the 930 homes): the Г—1.1 speed-up below 15 (`:47364-47367`)
 /// and the velocity-pointing rotation (`:47476-47482`).
 pub(crate) fn rocket_straight(kind: u16) -> bool {
     // `:47311`'s exact list (the ported subset): the liquid Snowman kinds
@@ -1702,7 +1704,9 @@ pub(crate) fn rocket_mine(kind: u16) -> bool {
 /// (Manhattan < 600, `Collision.CanHit`), the 1/12 lerp toward the target at
 /// speed 16, the spriteDirection/rotation pair.
 pub(crate) fn rocket_homing(kind: u16) -> bool {
-    matches!(kind, 338..=341 | 803..=810)
+    // `:48043` names 930 alongside 338-341/803-810 (max range 650, speed 12,
+    // `:48119` / `:48151`).
+    matches!(kind, 338..=341 | 803..=810 | 930)
 }
 
 /// The cluster rocket set (`Kill_Bombs_DoUsualKillCode`
@@ -1723,7 +1727,8 @@ pub(crate) fn rocket_liquid(kind: u16) -> bool {
 /// the rowed subset): the Snowman rockets never hurt their owner вЂ” the
 /// `Kill()` gate (`Projectile.cs:70667`) excludes them from `SelfHurtPlayers`.
 pub(crate) fn rockets_skip_self_damage(kind: u16) -> bool {
-    matches!(kind, 338..=341 | 803..=810 | 862 | 863)
+    // `ProjectileID.cs:189` names 930 alongside 338-341/803-810/862/863.
+    matches!(kind, 338..=341 | 803..=810 | 862 | 863 | 930)
 }
 
 /// `ProjectileID.Sets.FixedSelfDamageForPlayers` (`ProjectileID.cs:342-422`):
@@ -9243,7 +9248,7 @@ impl Projectile {
             if matches!(
                 self.kind,
                 BOMB | STICKY_BOMB | BOUNCY_BOMB | BOMB_FISH | DYNAMITE
-                    | GRENADE | STICKY_GRENADE | BOUNCY_GRENADE
+                    | GRENADE | STICKY_GRENADE | BOUNCY_GRENADE | 102
             ) {
                 // `Kill()` runs `PrepareBombToBlow` FIRST (`Projectile.cs:71815`
                 // -> `:47611-47665`): the box resizes centre-preserving, and
@@ -9336,7 +9341,8 @@ impl Projectile {
             // the target direction at speed 16.
             let mut tx = self.pos.x;
             let mut ty = self.pos.y;
-            let mut reach = 600.0f32;
+            // `:48119-48122` — the 930 Santank rocket reaches 650, others 600.
+            let mut reach = if self.kind == SANTANK_MOUNT_ROCKET { 650.0f32 } else { 600.0 };
             self.ai[0] += 1.0;
             let mut found = false;
             if self.ai[0] > 30.0 {
@@ -9363,10 +9369,12 @@ impl Projectile {
                 tx = self.pos.x + self.w * 0.5 + self.vel.x * 100.0;
                 ty = self.pos.y + self.h * 0.5 + self.vel.y * 100.0;
             }
+            // `:48151-48155` — the 930 Santank rocket homes at speed 12.
+            let homing_speed = if self.kind == SANTANK_MOUNT_ROCKET { 12.0 } else { 16.0 };
             let toward = safe_normalize_or(
                 Vec2::new(tx, ty) - Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5),
                 -Vec2::Y,
-            ) * 16.0;
+            ) * homing_speed;
             // `Vector2.Lerp(value1: velocity, value2: toward, 1/12)` вЂ”
             // `v1 + (v2 - v1) * amount` (XNA's form).
             self.vel = self.vel + (toward - self.vel) * (1.0 / 12.0);
@@ -29656,8 +29664,12 @@ impl ProjectilePool {
             }
             BEENADE => {
                 let strong = player.is_some_and(|p| p.strong_bees);
-                let bees =
-                    crate::projectile_ai_thrown::beenade_death(&self.slots[slot], strong, rng);
+                // F043 c1641 — `Projectile.cs:78107-78136`: the four gores are
+                // `gore_death_arms`' 183 arm (`bee_gores`); the death hook
+                // spends only the owner-gated bee burst (`:78127-78136`).
+                let bees = crate::projectile_ai_thrown::beenade_death_no_gores(
+                    &self.slots[slot], strong, rng,
+                );
                 let owner = self.slots[slot].owner;
                 for b in bees {
                     // `NewProjectile` centres the box (`:10943-10944`); the
@@ -29812,14 +29824,16 @@ impl ProjectilePool {
         }
     }
 
-    /// The 286 ExplodingBullet's AoE death burst (`Projectile.cs:76019-76033`):
-    /// `localAI[1] = -1`, `penetrate = 1`, the recentred 80Г—80 resize, the
-    /// idStatic cooldown capture + temporary set to 5, ONE `Damage()` walk
-    /// through the resized box, then `ResetStaticImmunityMatching(expectedTime)`.
-    /// The `Damage()` rides the box walk (`damage_pve_boxed`, the gem_bolt_aoe
-    /// precedent). The 286's `appliesImmunityTimeOnSingleHits` (`:3754`) makes
-    /// the idStatic stamp land even at penetrate 1 вЂ” the boxed walk carries the
-    /// same override.
+    /// The 286 ExplodingBullet's AoE death burst: `localAI[1] = -1`, the
+    /// recentred 80Г—80 resize, the idStatic cooldown capture + temporary set
+    /// to 5, ONE `Damage()` walk through the resized box, then
+    /// `ResetStaticImmunityMatching(expectedTime)`. The C# arm (`:77647-77660`)
+    /// does NOT touch `penetrate` вЂ” the bullet's hit already spent it (0), so
+    /// `Damage()`'s `penetrate > 0` single-hit branch is skipped and the box
+    /// walk hits EVERY NPC. The `Damage()` rides the box walk
+    /// (`damage_pve_boxed`, the gem_bolt_aoe precedent). The 286's
+    /// `appliesImmunityTimeOnSingleHits` (`:3754`) makes the idStatic stamp
+    /// land even at penetrate 1 вЂ” the boxed walk carries the same override.
     fn exploding_bullet_burst(
         &mut self,
         slot: usize,
@@ -29843,7 +29857,6 @@ impl ProjectilePool {
         };
         let p = &mut self.slots[slot];
         p.local_ai[1] = -1.0;
-        p.penetrate = 1;
         p.w = 80.0;
         p.h = 80.0;
         p.pos = center - Vec2::splat(40.0);
@@ -30448,18 +30461,15 @@ impl ProjectilePool {
         }
     }
 
-    /// W4-d17 вЂ” `Kill()`'s 818 arms (`Projectile.cs:71587-71596` +
-    /// `:71631-71634`): the White Tiger Pounce's death dust census + the
-    /// re-`Damage()`. The two rings each iterate `num = 0, 0.34, 0.68`
-    /// (three steps of the `< 1f` float loop); per iteration the explicit
-    /// call-site draws are the position's `NextVector2Square` pair (2
-    /// floats), the velocity's `NextFloat` half-turn + `NextFloat` radius
-    /// (2), and the colour's `Color.Lerp` `NextFloat` (1) вЂ” FIVE per
-    /// iteration, THIRTY across both rings. The `NewDustPerfect` internals
-    /// go with the dust pool (the misc-module G3 standard). The re-Damage
-    /// rides the boxed walk (the 132x132 box is the C#'s `Damage_GetHitbox`
-    /// rect); the gem-count multiplier reads the base 1.5 there (the boxed
-    /// seam's no-player convention, recorded).
+    /// W4-d17 / F043 c1645 вЂ” `Kill()`'s 818 arm (`Projectile.cs:71631-71634`):
+    /// the White Tiger Pounce's re-`Damage()` at the completed arc. The two
+    /// 3-particles dust rings (`:71587-71596`; 5 explicit floats per step,
+    /// 30 total) are drawn ONCE by the death-dust lane
+    /// (`projectile_death_dust.rs` 818 arm), NOT here вЂ” the old copy here
+    /// spent the same 30 floats a second time (the C# block is single).
+    /// The re-Damage rides the boxed walk (the 132x132 box is the C#'s
+    /// `Damage_GetHitbox` rect); the gem-count multiplier reads the base 1.5
+    /// there (the boxed seam's no-player convention, recorded).
     fn tiger_pounce_kill(
         &mut self,
         slot: usize,
@@ -30469,18 +30479,9 @@ impl ProjectilePool {
         rng: &mut dyn DropRng,
         luck: f32,
     ) {
+        let _ = world;
         if self.slots[slot].kind != WHITE_TIGER_POUNCE {
             return;
-        }
-        // `:71589-71596` вЂ” the two rings, five explicit floats each step.
-        for _ in 0..2 {
-            for _ in 0..3 {
-                let _ = rng.next_float(); // NextVector2Square X
-                let _ = rng.next_float(); // NextVector2Square Y
-                let _ = rng.next_float(); // the velocity's random half-turn
-                let _ = rng.next_float(); // the velocity's radius
-                let _ = rng.next_float(); // the colour lerp
-            }
         }
         // `:71631-71634` вЂ” `this.Damage()` at the completed arc.
         self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
@@ -31450,6 +31451,8 @@ impl ProjectilePool {
         slot: usize,
         world: &mut World,
         npcs: &mut [Npc],
+        owner: Option<(f32, f32)>,
+        mut player: Option<&mut crate::player::Player>,
         rng: &mut dyn tr_core::loot::DropRng,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
@@ -31467,6 +31470,9 @@ impl ProjectilePool {
             DYNAMITE => (250.0, 250.0, Some(250), 10.0),
             // `:46799-46803`: the grenades вЂ” 128Г—128, knockback 8, damage kept.
             GRENADE | STICKY_GRENADE | BOUNCY_GRENADE => (128.0, 128.0, None, 8.0),
+            // `Projectile.cs:47645-47650`: the 102 BOMB_SKELETRON вЂ” 128Г—128,
+            // damage 40, knockback 8.
+            102 => (128.0, 128.0, Some(40), 8.0),
             _ => {
                 self.slots[slot].detonated = false;
                 return;
@@ -31485,14 +31491,17 @@ impl ProjectilePool {
         p.knock_back = knock_back;
         p.tile_collide = false;
         p.detonated = false;
-        // `Damage()` вЂ” the PVE walk through the resized box.
+        // `Damage()` вЂ” the PVE walk through the resized box. F043 c1677: the
+        // pass's `owner`/`player` reach `Damage_PVE_Inner` so the Expert
+        // EoW/Destroyer cuts (`Main.expertMode`, `:13319-13324`), crit stats
+        // and armor-pen read the real player instead of `None`.
         self.damage_pve(
             world,
             slot,
             npcs,
             None,
-            None,
-            None,
+            owner,
+            player.as_deref_mut(),
             rng,
         );
         // `:78329-78436` вЂ” `Kill_Bombs_DoUsualKillCode`'s dust + gore-type
@@ -31544,6 +31553,36 @@ impl ProjectilePool {
                 crate::projectile_dust::bomb_family_dust(&self.slots[slot], &*world, &mut d);
             }
         }
+        // `Projectile.cs:80116-80123` вЂ” the 102 BOMB_SKELETRON's second blast:
+        // `Resize(128,128); damage = 40; Damage(); Resize(22,22);` after the
+        // 22x22 dust and the four corner gores (F043 c1654: the gores are
+        // drawn above, before the second `Damage()`, in C# order).
+        if self.slots[slot].kind == 102 {
+            // The four corner gores before the second `Damage()`.
+            if let Some(g) = self.gore_pool.as_mut() {
+                crate::projectile_gore_f::goblin_bomb_gores(
+                    &self.slots[slot], g, rng, &*world,
+                );
+            }
+            {
+                let p = &mut self.slots[slot];
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                p.w = 128.0;
+                p.h = 128.0;
+                p.pos = Vec2::new(cx - 64.0, cy - 64.0);
+                p.damage = 40;
+            }
+            self.damage_pve(world, slot, npcs, None, owner, player.as_deref_mut(), rng);
+            {
+                let p = &mut self.slots[slot];
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                p.w = 22.0;
+                p.h = 22.0;
+                p.pos = Vec2::new(cx - 11.0, cy - 11.0);
+            }
+        }
         // S1-P-i28 вЂ” `Kill_ExplodeTiles` (`Projectile.cs:77265-77296`): the
         // grenades (30/397/517) take the `ExplodeCrackedTiles` arm
         // (`:77271-77295` в†’ `:78758-78778`) вЂ” ONLY cracked-brick tiles in the
@@ -31579,8 +31618,21 @@ impl ProjectilePool {
         // `Kill_ExplodeTiles`: the radius circle kills the tiles
         // (`ExplodeTiles` `:78707+` вЂ” the distance check per tile), the
         // 3Г—3 walls around each kill follow (`:78741-78762`).
+        // `:79035` + `:79039-79042` — the 102 crater is FTW-only
+        // (`Main.getGoodWorld && !Main.tenthAnniversaryWorld`), radius 4;
+        // elsewhere the 102 breaks no tiles.
         let radius = match self.slots[slot].kind {
             DYNAMITE => 7.0,
+            102 if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                && !world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY) =>
+            {
+                4.0
+            }
+            102 => {
+                self.slots[slot].active = false;
+                self.slots[slot].time_left = 0;
+                return;
+            }
             _ => 4.0,
         };
         let p = &self.slots[slot];
@@ -31699,7 +31751,7 @@ impl ProjectilePool {
             screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
             max_dust_to_draw: 6000,
         };
-        self.explode_bomb_wired(slot, world, npcs, &mut rng, &mut dust, &ctx);
+        self.explode_bomb_wired(slot, world, npcs, None, None, &mut rng, &mut dust, &ctx);
     }
 
     /// S1-P-i16 вЂ” the launcher rockets' `Kill()` path
@@ -31739,7 +31791,7 @@ impl ProjectilePool {
                 // `:46815-46819` вЂ” the cluster shrapnel: 48Г—48, kb 8 (the
                 // damage stays вЂ” the arm sets none).
                 (48.0, 48.0, 8.0)
-            } else if matches!(kind, 133..=138 | 338 | 339) {
+            } else if matches!(kind, 133..=138 | 338 | 339 | 930) {
                 // `:46820-46824` вЂ” 128Г—128, knockback 8.
                 (128.0, 128.0, 8.0)
             } else if matches!(kind, 794 | 797 | 795 | 798 | 793 | 796 | 808) {
@@ -32046,10 +32098,10 @@ impl ProjectilePool {
                 ));
                 t += 1.0f32 / 6.0f32;
             }
-        } else if matches!(kind, 133..=138 | 338 | 339) {
-            // `:78088-78141` вЂ” the plain rockets: the 22Г—22 recentre, the
-            // 30+20Г—2 dust (no explicit draws), 8 gores (`:78117-78140`'s
-            // 2Г—4 loop).
+        } else if matches!(kind, 133..=138 | 338 | 339 | 930) {
+            // `:78088-78141` вЂ” the plain rockets (incl. the 930 Santank):
+            // the 22Г—22 recentre, the 30+20Г—2 dust (no explicit draws), 8
+            // gores (`:78117-78140`'s 2Г—4 loop).
             // S1-E-21h d77 - `:78092`/`:78096`: 133/136 play Item62, the
             // rest Item14, at `base.position` before the recentre.
             {
@@ -33438,8 +33490,15 @@ fn colliding_special_arm(
             // the kind's `cs_id` — the slime variants ride -1..-10.
             if owned_by_someone {
                 if let Some(pl) = player.as_deref() {
+                    // `:13315-13318` — `effect.DamageDealt.Sample(Main.Difficulty)`:
+                    // in Expert/Master the banner takes the Expert sample
+                    // (2.0 default, 1.2 DD2) — the pool's difficulty-aware
+                    // `banner_buff_for`, keyed by the target's banner id.
+                    let banner = tr_core::bestiary::npc_to_banner(
+                        crate::banners::npc_banner_net_id(&npcs[idx]),
+                    );
                     if let Some((dealt, _)) =
-                        pl.banner_buff_for_npc(crate::banners::npc_banner_net_id(&npcs[idx]))
+                        self.banner_buff_for(banner, pl.buffs.expert_mode)
                     {
                         dmg = (dmg as f32 * dealt) as i32;
                     }
@@ -34182,6 +34241,21 @@ fn colliding_special_arm(
                             Vec2::new(ncx, ncy),
                             player.as_deref_mut(),
                         );
+                        // `:13810-13812` — `if (Main.player[owner].ghostHurt)
+                        // ghostHurt(...)` runs right AFTER ghostHeal in the
+                        // same gate (F043 c1707: the helper was previously
+                        // test-only). No moonLeech gate in the C#.
+                        if player.as_deref().is_some_and(|pl| pl.ghost_hurt) {
+                            self.ghost_hurt_on_hit(
+                                world,
+                                slot,
+                                strike_dmg,
+                                Vec2::new(ncx, ncy),
+                                &*npcs,
+                                player.as_deref_mut(),
+                                rng,
+                            );
+                        }
                     }
                 }
             }
@@ -35077,9 +35151,15 @@ fn colliding_special_arm(
             if !self.target_allowed(slot, p, idx as u16) {
                 continue;
             }
-            // `Damage_PVE_Inner`'s friendly refusal (`:12601-12608`): the
-            // resized death bursts obey the same gate as the plain walk.
-            if refuses_friendly_gated(
+            // `Projectile.cs:12553-12562` — the full `Damage_PVE_Inner`
+            // refusal, F043 c1709: a FRIENDLY shot refuses a friendly target
+            // via `refuses_friendly_gated` (`flag = !targetNPC.friendly |
+            // type == 318 | guide/clothier | !CanNPCBeHit...`); a NON-friendly
+            // (hostile) shot is refused outright unless `hostile & flag2`
+            // with `flag2 = targetNPC.friendly && !dontTakeDamageFromHostiles`
+            // — hostiles hit town NPCs, NOT hostile NPCs (the old walk let
+            // them hit enemy NPCs and skip town NPCs, inverted).
+            let refused = refuses_friendly_gated(
                 n,
                 p.kind,
                 dolls.0,
@@ -35089,8 +35169,16 @@ fn colliding_special_arm(
                     p,
                     self.dont_hurt_critters,
                 ),
-            ) {
-                continue;
+            );
+            if p.friendly {
+                if refused {
+                    continue;
+                }
+            } else {
+                let flag2 = n.friendly && !n.dont_take_damage_from_hostiles;
+                if !(p.hostile && flag2) {
+                    continue;
+                }
             }
             let single_hit = max_penetrate == 1 && !uses_local && !uses_id_static;
             if !single_hit && n.immune[owner] != 0 {
@@ -35219,8 +35307,13 @@ fn colliding_special_arm(
             // (the plain walk's arm; `netMode != 2` folds true). The pool's
             // scene-scan snapshot supplies the banner rows without a player.
             if owned_by_someone {
-                if let Some((dealt, _)) = self.banner_buff_for(
+                // F043 c1674 — `banner_buff_for` indexes the NPCtoBanner space
+                // (`npc_to_banner(net_id)`), the same key the plain walk uses.
+                let banner = tr_core::bestiary::npc_to_banner(
                     crate::banners::npc_banner_net_id(&npcs[idx]),
+                );
+                if let Some((dealt, _)) = self.banner_buff_for(
+                    banner,
                     false, // the boxed seam carries no player: classic sample
                 ) {
                     dmg = (dmg as f32 * dealt) as i32;
@@ -35456,6 +35549,237 @@ fn colliding_special_arm(
                         break;
                     }
                 }
+            }
+        }
+    }
+
+    /// `Projectile.StatusPlayer` (`Projectile.cs:12054-12334`) + the
+    /// `ApplyBuffTo` helper (`:12336-12343`): the on-hit player debuffs. The
+    /// C# calls it from `Damage_EVP` on a landed hit (`Hurt(..) > 0 &&
+    /// !Main.player[myPlayer].dead`, `:14872-14875`). `creativeGodMode`
+    /// returns before any roll. Arms are independent `if`s in source order;
+    /// only the `96/101 -> 288 -> 253` group is an else-if chain, and the
+    /// `285` arm appears TWICE in the C# (the hostile-only first one, then
+    /// the `!hostile` second one, each with its own `Next(3)`).
+    fn status_player_evp(
+        &self,
+        slot: usize,
+        player: &mut crate::player::Player,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        if player.creative_god_mode {
+            return;
+        }
+        let p = &self.slots[slot];
+        let ty = p.kind;
+        let hostile = p.hostile;
+        let expert = player.buffs.expert_mode;
+        fn apply(p: &Projectile, player: &mut crate::player::Player, buff: i32, mut time: i32) {
+            // `:12336-12343` — `ApplyBuffTo`: a trap shot halves the time
+            // under the Dead Man's Sweater before `Player.AddBuff`.
+            if p.trap && player.dead_mans_sweater {
+                time /= 2;
+            }
+            player.buffs.add_buff(buff, time);
+        }
+        if ty == 1078 {
+            let t = rng.next_range(300, 600);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 285 {
+            let t = if rng.next_range(0, 3) == 0 { 180 } else { 60 };
+            apply(p, &mut *player, 31, t);
+        }
+        if ty == 1117 {
+            let t = 60 * rng.next_range(4, 8);
+            apply(p, &mut *player, 399, t);
+        }
+        if ty == 1122 {
+            let t = 60 * rng.next_range(4, 8);
+            apply(p, &mut *player, 400, t);
+        }
+        if ty == 1048 {
+            apply(p, &mut *player, 20, 600);
+            apply(p, &mut *player, 120, 600);
+        }
+        if ty == 669 && rng.next_range(0, 20) == 0 {
+            let t = 60 * rng.next_range(2, 6);
+            apply(p, &mut *player, 31, t);
+        }
+        if ty == 119 {
+            apply(p, &mut *player, 324, 240);
+        }
+        if ty == 359 {
+            apply(p, &mut *player, 324, 420);
+        }
+        if ty == 188 {
+            apply(p, &mut *player, 323, 1200);
+        }
+        if ty == 472 {
+            let t = rng.next_range(30, 150);
+            apply(p, &mut *player, 149, t);
+        }
+        if ty == 961 {
+            apply(p, &mut *player, 47, 20);
+        }
+        if ty == 467 {
+            let t = rng.next_range(30, 150);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 581 {
+            if expert {
+                let t = rng.next_range(300, 540);
+                apply(p, &mut *player, 164, t);
+            } else if rng.next_range(0, 2) == 0 {
+                let t = rng.next_range(360, 720);
+                apply(p, &mut *player, 164, t);
+            }
+        }
+        if ty == 687 {
+            let t = 60 * rng.next_range(7, 11);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 258 && rng.next_range(0, 2) == 0 {
+            let t = 60 * rng.next_range(5, 8);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 572 && rng.next_range(0, 3) != 0 {
+            let t = rng.next_range(120, 240);
+            apply(p, &mut *player, 20, t);
+        }
+        if ty == 276 {
+            if expert {
+                let t = rng.next_range(120, 540);
+                apply(p, &mut *player, 20, t);
+            } else if rng.next_range(0, 2) == 0 {
+                let t = rng.next_range(180, 420);
+                apply(p, &mut *player, 20, t);
+            }
+        }
+        if ty == 436 && rng.next_range(0, 5) >= 2 {
+            apply(p, &mut *player, 31, 300);
+        }
+        if ty == 435 && rng.next_range(0, 3) != 0 {
+            apply(p, &mut *player, 144, 300);
+        }
+        if ty == 682 {
+            apply(p, &mut *player, 196, 300);
+        }
+        if ty == 437 {
+            let t = 60 * rng.next_range(4, 9);
+            apply(p, &mut *player, 144, t);
+        }
+        if ty == 348 {
+            let t = if rng.next_range(0, 2) == 0 { 600 } else { 300 };
+            apply(p, &mut *player, 46, t);
+            if rng.next_range(0, 3) != 0 {
+                if rng.next_range(0, 16) == 0 {
+                    apply(p, &mut *player, 47, 60);
+                } else if rng.next_range(0, 12) == 0 {
+                    apply(p, &mut *player, 47, 40);
+                } else if rng.next_range(0, 8) == 0 {
+                    apply(p, &mut *player, 47, 20);
+                }
+            }
+        }
+        if ty == 349 {
+            if rng.next_range(0, 3) == 0 {
+                apply(p, &mut *player, 46, 600);
+            } else if rng.next_range(0, 2) == 0 {
+                apply(p, &mut *player, 46, 300);
+            }
+        }
+        if (399..=402).contains(&ty) && !hostile {
+            let t = 60 * rng.next_range(3, 7);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 55 || ty == 719 {
+            if rng.next_range(0, 3) == 0 {
+                apply(p, &mut *player, 20, 600);
+            } else if expert {
+                let t = rng.next_range(60, 300);
+                apply(p, &mut *player, 20, t);
+            }
+        }
+        if ty == 44 && rng.next_range(0, 3) == 0 {
+            apply(p, &mut *player, 22, 900);
+        }
+        if ty == 293 {
+            let t = 60 * rng.next_range(2, 7);
+            apply(p, &mut *player, 80, t);
+        }
+        if ty == 299 {
+            apply(p, &mut *player, 23, 240);
+        }
+        if ty == 82 && rng.next_range(0, 3) == 0 {
+            apply(p, &mut *player, 24, 420);
+        }
+        if ty == 285 && !hostile {
+            let t = if rng.next_range(0, 3) == 0 { 180 } else { 60 };
+            apply(p, &mut *player, 31, t);
+        }
+        if ty == 96 || ty == 101 {
+            if rng.next_range(0, 6) == 0 {
+                apply(p, &mut *player, 39, 180);
+            } else if rng.next_range(0, 4) == 0 {
+                apply(p, &mut *player, 39, 180);
+            } else if rng.next_range(0, 2) == 0 {
+                apply(p, &mut *player, 39, 120);
+            }
+        } else if ty == 288 {
+            apply(p, &mut *player, 69, 900);
+        } else if ty == 253 && !hostile {
+            apply(p, &mut *player, 324, 600);
+        }
+        if ty == 291 || ty == 292 {
+            let t = 60 * rng.next_range(8, 16);
+            apply(p, &mut *player, 24, t);
+        }
+        if ty == 98 || ty == 1073 {
+            apply(p, &mut *player, 20, 600);
+        }
+        if ty == 1053 {
+            apply(p, &mut *player, 24, 300);
+        }
+        if ty == 184 {
+            apply(p, &mut *player, 20, 900);
+        }
+        if ty == 980 {
+            apply(p, &mut *player, 70, 300);
+        }
+        if ty == 290 {
+            let t = 60 * rng.next_range(5, 16);
+            apply(p, &mut *player, 32, t);
+        }
+        if ty == 174 {
+            apply(p, &mut *player, 46, 1200);
+            if !player.frozen && rng.next_range(0, 20) == 0 {
+                apply(p, &mut *player, 47, 90);
+            } else if !player.frozen && expert && rng.next_range(0, 20) == 0 {
+                apply(p, &mut *player, 47, 60);
+            }
+        }
+        if ty == 257 {
+            apply(p, &mut *player, 46, 2700);
+            if !player.frozen && rng.next_range(0, 5) == 0 {
+                apply(p, &mut *player, 47, 60);
+            }
+        }
+        if ty == 177 {
+            apply(p, &mut *player, 46, 1500);
+            if !player.frozen && rng.next_range(0, 10) == 0 {
+                let t = rng.next_range(30, 120);
+                apply(p, &mut *player, 47, t);
+            }
+        }
+        if ty == 128 && rng.next_range(0, 3) == 0 {
+            apply(p, &mut *player, 44, 360);
+        }
+        if ty == 176 {
+            if rng.next_range(0, 4) == 0 {
+                apply(p, &mut *player, 20, 1200);
+            } else if rng.next_range(0, 2) == 0 {
+                apply(p, &mut *player, 20, 300);
             }
         }
     }
@@ -35784,12 +36108,11 @@ fn colliding_special_arm(
         } else {
             player.hurt_with_source(dmg, cx, rng, p.is_damage_dodgeable(), p.kind)
         };
-        // `Projectile.cs:11738-11741` + `:14872-14874` — `StatusPlayer`'s Ale
-        // (669) arm: it runs on a landed EVP hit (`Hurt(..) > 0 && !dead`),
-        // rolling `Next(20)` then `60 * Next(2, 6)` for buff 31 (Confused).
-        // a07-thr-02-3 — the previously dead `ale_status_player` seam.
-        if landed && self.slots[slot].kind == ALE {
-            crate::projectile_ai_thrown::ale_status_player(&self.slots[slot], &mut *player, &mut *rng);
+        // `Projectile.cs:14872-14875` — `if (Hurt(...) > 0.0 && !Main.player[myPlayer].dead)
+        // StatusPlayer(Main.player[myPlayer]);` — the FULL StatusPlayer port
+        // (F043 c1696; the old Ale-only 669 call was replaced).
+        if landed && !player.dead {
+            self.status_player_evp(slot, &mut *player, &mut *rng);
         }
         // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961 ice
         // spike decay, the 435/436/437/682 pen spends and 681's detonation),
@@ -35906,9 +36229,10 @@ fn colliding_special_arm(
             (p.pos.x, p.pos.y)
         };
         self.pending_proj_sounds.push((13, 0, px, py, 0.0, 1.0));
-        // `:71955-71966` — the dust census (the bodies skipped, the 160
-        // velocity draws kept).
-        crate::projectile_ai_thrown::ale_death_draws(rng);
+        // `:71955-71966` - the dust census (12 dust-4 + 80x2 dust-4 with the
+        // 160 velocity draws) is drawn ONCE by the death-dust lane's 669 arm
+        // (`projectile_death_dust.rs`, F043 c1697); the old
+        // `ale_death_draws(rng)` here spent the same 160 values a second time.
         // `:71967-71968` — `Resize(144, 144)` about the centre.
         {
             let p = &mut self.slots[slot];
@@ -37513,7 +37837,7 @@ fn colliding_special_arm(
         // members (`ImmunityCooldownID.cs:49`). The General lane passes
         // `IMMUNITY_GENERAL` (−1), NOT 0 — counter 0 is a real array slot
         // and would leave `player.immune` unarmed.
-        let _landed = player.hurt_inner_cooldown(
+        let landed = player.hurt_inner_cooldown(
             dmg,
             from_x,
             true,
@@ -37524,8 +37848,11 @@ fn colliding_special_arm(
             cooldown.map_or(crate::id_tables::IMMUNITY_GENERAL, |c| c as i32),
             false,
         );
-        // `StatusPlayer` (`:14870`) has no arm for the blast kinds — the
-        // `landed && !dead` gate is a no-op here (the census above).
+        // `Projectile.cs:14872-14875` — `if (Hurt(..) > 0.0 && !dead)
+        // StatusPlayer(player);` (F043 c1696: full StatusPlayer port).
+        if landed && !player.dead {
+            self.status_player_evp(slot, player, rng);
+        }
         // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961
         // decay, the 435/436/437/682 spends, 681's detonation).
         self.evp_pen_tail(slot);
@@ -38366,12 +38693,14 @@ fn colliding_special_arm(
                 resize(&mut self.slots[slot], 80.0);
                 self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
             }
-            // `:78329-78366` — the thrown-bomb family (28/30/37/75/102/164/
-            // 397/517/516/519): the 22×22 recentre then the four corner
-            // gores (`Gore.NewGore(position, default, Next(61,64))` with the
+            // `:78329-78366` — the thrown-bomb family (28/30/37/75/164/397/
+            // 517/516/519): the 22×22 recentre then the four corner gores
+            // (`Gore.NewGore(position, default, Next(61,64))` with the
             // 0.4 damp + the (+,+)/(-,+)/(+,-)/(-,-) signs). The dust loops
-            // between are the dust lane's.
-            BOMB | 30 | 37 | 75 | 102 | 164 | 397 | 517 | 516 | 519 => {
+            // between are the dust lane's. The 102 (BOMB_SKELETRON) draws its
+            // gores in `explode_bomb_wired` ahead of its second `Damage()`
+            // (`:80116-80123`), so it is not repeated here.
+            BOMB | 30 | 37 | 75 | 164 | 397 | 517 | 516 | 519 => {
                 resize(&mut self.slots[slot], 22.0);
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_f::goblin_bomb_gores(
@@ -38530,11 +38859,38 @@ fn colliding_special_arm(
                 resize(&mut self.slots[slot], 96.0);
                 self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
             }
+            // `Projectile.cs:75296-75322` — the 1037 MeteorWhipMeteor /
+            // 1049 MeteorStormMeteor kill: `(int)(192*scale)` resize with
+            // INTEGER halves, then `Resize(64,64)` (1037) / `Resize(112,112)`
+            // (1049) re-centred on `Entity.Center`, then the owner gate:
+            // `localAI[1] = -1f; maxPenetrate = 0; Damage();`. The dust/gore
+            // rings (`:75323-75358`) are the death-dust lane's
+            // (`cursed_flame_death`), drawn once.
+            1037 | 1049 => {
+                let p = &mut self.slots[slot];
+                p.pos.x += (p.w as i32 / 2) as f32;
+                p.pos.y += (p.h as i32 / 2) as f32;
+                let side = (192.0 * p.scale) as i32 as f32;
+                p.w = side;
+                p.h = side;
+                p.pos.x -= (p.w as i32 / 2) as f32;
+                p.pos.y -= (p.h as i32 / 2) as f32;
+                let size = if kind == METEOR_STORM_METEOR { 112.0 } else { 64.0 };
+                let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                p.w = size;
+                p.h = size;
+                p.pos = center - Vec2::splat(size * 0.5);
+                if p.owner == local_owner {
+                    p.local_ai[1] = -1.0;
+                    p.max_penetrate = 0;
+                    self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
+                }
+            }
             // W5 arch-dead — the bomb-family kill sites split out in
             // `projectile_gore_m/n/o`: the frost bomb (1077), the five fluid
             // bombs (784/903, 787/904, 790/905, 799/906, 910/911), the bomb
             // bundle (793/809), the rocket corners (779/783/862/863), the
-            // cluster (776/804), the 133/930 dynamite, the 139/341 sticky
+            // cluster (776/804), the 133 dynamite, the 139/341 sticky
             // bomb, the 773 scarab (dig direction unresolved in this seam —
             // the module's documented caller seam), the big-bomb row without
             // the 29 already wired above (108/470/637/1002/1086/1087) and
@@ -38574,7 +38930,9 @@ fn colliding_special_arm(
                     );
                 }
             }
-            133 | 930 => {
+            // The 930 Santank rocket is a plain launcher rocket (its 8-gore
+            // census rides `rocket_kill_census`, F043 c1657), not repeated here.
+            133 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_n::dynamite_gores(
                         &self.slots[slot], g, rng, world,
@@ -48019,7 +48377,14 @@ fn colliding_special_arm(
                         local_owner,
                     );
                 } else {
-                    self.explode_bomb_wired(i, world, npcs, rng, dust, dust_ctx);
+                    let player = if self.slots[i].owner == local_owner {
+                        player.as_deref_mut()
+                    } else {
+                        None
+                    };
+                    self.explode_bomb_wired(
+                        i, world, npcs, owner, player, rng, dust, dust_ctx,
+                    );
                 }
             }
             // The per-sub-step `Damage()` calls (`Projectile.cs:17078`) moved
@@ -50491,6 +50856,98 @@ mod s1_e_21h_sound_tests {
             assert_eq!((queued[0].2, queued[0].3), pre_pos);
             pool.kill(slot);
         }
+    }
+
+    /// F043 c1657 — the 930 Santank mount rocket rides the launcher-rocket
+    /// family (`Projectile.cs:48043` homing arm, `:48119` reach 650,
+    /// `:48151` speed 12, `:47656` PrepareBombToBlow 128x128 kb 8,
+    /// `:79835` plain-rockets census Item14 + 8 gores, `:79035` no tile
+    /// radius).
+    #[test]
+    fn f043_the_930_santank_rocket_prepares_explodes_and_censors() {
+        assert!(is_launcher_rocket(SANTANK_MOUNT_ROCKET), "930 is a launcher rocket");
+        assert!(rocket_homing(SANTANK_MOUNT_ROCKET), "930 takes the homing arm");
+        struct CountRng {
+            ranges: usize,
+            floats: usize,
+        }
+        impl DropRng for CountRng {
+            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+                self.ranges += 1;
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                0.5
+            }
+        }
+        // Explode with no NPC: the plain-rockets census draws 8 gores x
+        // (type + 2 kicks) = 24 ranges, zero floats; Item14 at the pre-recentre
+        // position; Prepare resized 128x128 (kb 8, damage kept), census 22x22.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                SANTANK_MOUNT_ROCKET, 0, 100.0, 100.0, 0.0, 0.0, 90, 2.0, 0.0, 0.0,
+            )
+            .unwrap();
+        let mut w = World::new("t".into(), 64, 64);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = CountRng { ranges: 0, floats: 0 };
+        pool.explode_rocket(slot, &mut w, &mut npcs, (false, false), &mut rng, 0.0, 0);
+        let p = &pool.slots()[slot];
+        assert!(!p.active, "the rocket died");
+        assert_eq!((p.w, p.h), (22.0, 22.0), "the plain-rockets 22 recentre (:78088)");
+        assert_eq!(p.damage, 90, "Prepare re-arms no rocket damage");
+        assert_eq!(p.knock_back, 8.0, ":46820-46824 kb 8");
+        assert_eq!(rng.ranges, 8 * 3, "8 gores x (type + 2 kicks)");
+        assert_eq!(rng.floats, 0, "the plain-rockets census draws no floats");
+        let cues = pool.drain_proj_sounds();
+        assert_eq!(cues.len(), 1, "Item14 once");
+        assert_eq!((cues[0].0, cues[0].1), (2, 14), "the 930 else-branch Item14");
+        // The Prepare 128x128 box reaches an NPC at (140, 100) (box 43..171
+        // around the centre 107,107) — outside the 22 census box.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                SANTANK_MOUNT_ROCKET, 0, 100.0, 100.0, 0.0, 0.0, 90, 2.0, 0.0, 0.0,
+            )
+            .unwrap();
+        let mut npc = Npc::new(NpcKind::Zombie, 140.0, 100.0, 1, 0.0);
+        npc.hp = 1000;
+        npc.max_hp = 1000;
+        npc.defense_override = Some(0);
+        let mut npcs = vec![npc];
+        let mut rng = CountRng { ranges: 0, floats: 0 };
+        pool.explode_rocket(slot, &mut w, &mut npcs, (false, false), &mut rng, 0.0, 0);
+        assert!(npcs[0].hp < 1000, "the 128 Prepare box Damage() hit (:47656)");
+        let _ = pool.drain_proj_sounds();
+
+        // Homing: reach 650 (not 600) and speed 12 (not 16).
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                SANTANK_MOUNT_ROCKET, 0, 0.0, 50.0, 10.0, 0.0, 90, 0.0, 40.0, 0.0,
+            )
+            .unwrap();
+        let mut npc = Npc::new(NpcKind::Zombie, 620.0, 50.0, 1, 0.0);
+        npc.hp = 1000;
+        npc.max_hp = 1000;
+        npc.chaseable = true;
+        let npcs = vec![npc];
+        let mut rng = CountRng { ranges: 0, floats: 0 };
+        let (nw, nh) = npcs[0].size();
+        let target = Vec2::new(620.0 + nw * 0.5, 50.0 + nh * 0.5);
+        let center = Vec2::new(7.0, 57.0);
+        let dist = (target.x - center.x).abs() + (target.y - center.y).abs();
+        assert!(dist > 600.0 && dist < 650.0, "the target sits in the 650-only reach: {dist}");
+        pool.slots_mut()[slot].ai_rocket(&w, &npcs, &mut rng, 0);
+        let p = &pool.slots()[slot];
+        let toward = (target - center).normalize() * 12.0;
+        let want = Vec2::new(10.0, 0.0) + (toward - Vec2::new(10.0, 0.0)) * (1.0 / 12.0);
+        assert!(
+            (p.vel - want).length() < 1e-3,
+            "the 930 homing speed 12: got {:?}, want {:?}", p.vel, want
+        );
     }
 
     /// S1-E-21h d77 deferred-arm wave — the arms whose state writes NOW
@@ -55582,6 +56039,213 @@ mod tests {
         assert!(pool.drain_vampire_orbs().is_empty(), "the moonLeech gate");
     }
 
+    /// F043 c1707 — the plain PVE hit tail now calls `ghostHurt` right after
+    /// `ghostHeal` inside the `canGhostHeal | flag9` gate
+    /// (`Projectile.cs:13803-13812`): a magic hit with `player.ghost_hurt`
+    /// queues the 356 wrath (`pending_wraths`, `:12054-12060`) and spends the
+    /// ghostDmg budget (`:12024-12028`).
+    #[test]
+    fn f043_the_pve_walk_wires_ghost_hurt_into_its_gate() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        player.ghost_hurt = true;
+        let mut pool = ProjectilePool::new();
+        let mut npc = one_npc(&w);
+        npc.x = 20.0 * TILE_PX;
+        npc.y = 24.0 * TILE_PX;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.defense_override = Some(0);
+        assert!(npc.can_ghost_heal, "the slime carries canGhostHeal");
+        let slot = pool
+            .spawn_with_data_ai(LOST_SOUL, npc.x, npc.y, 0.0, 0.0, 100, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_pve(
+            &w, slot, std::slice::from_mut(&mut npc), None, None,
+            Some(&mut player), &mut rng,
+        );
+        assert!(npc.hp < 10_000, "the hit lands");
+        assert_eq!(player.ghost_dmg, 100.0, "the stored damage spent (:12028)");
+        let wraths = pool.drain_wraths();
+        assert_eq!(wraths.len(), 1, "the 356 SpectreWrath (:13810)");
+        assert_eq!((wraths[0].0, wraths[0].5), (0, 100), "owner + stored damage");
+        // Without the flag the same hit queues nothing.
+        let mut npc2 = one_npc(&w);
+        npc2.x = 20.0 * TILE_PX;
+        npc2.y = 24.0 * TILE_PX;
+        npc2.hp = 10_000;
+        npc2.max_hp = 10_000;
+        npc2.defense_override = Some(0);
+        player.ghost_hurt = false;
+        player.ghost_dmg = 0.0;
+        pool.slots_mut()[slot].penetrate = 3;
+        pool.local_immunity[slot * 256..(slot + 1) * 256].fill(0);
+        // The 297 is id-static (10 ticks): clear the stamp so the second hit
+        // is not refused by `target_allowed`.
+        pool.id_static.clear();
+        npc2.immune[0] = 0;
+        pool.damage_pve(
+            &w, slot, std::slice::from_mut(&mut npc2), None, None,
+            Some(&mut player), &mut rng,
+        );
+        assert!(npc2.hp < 10_000, "the second hit lands");
+        assert_eq!(player.ghost_dmg, 0.0, "no ghostHurt flag -> no budget spend");
+        assert!(pool.drain_wraths().is_empty(), "no flag -> no wrath");
+    }
+
+    /// F043 c1696 — `Projectile.StatusPlayer` (`Projectile.cs:12054-12334`)
+    /// + `ApplyBuffTo` (`:12337-12343`): the EVP hit debuff table, the
+    /// `creativeGodMode` early return, and the trap + Dead Man's Sweater
+    /// half-time.
+    #[test]
+    fn f043_status_player_ports_the_evp_debuff_table() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(BOMB, 0.0, 0.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        // 1048: Poisoned (20) + Oiled (120), both 600 ticks, draw-free.
+        pool.slots_mut()[slot].kind = 1048;
+        pool.status_player_evp(slot, &mut player, &mut rng);
+        let t20 = player.buffs.find_buff_index(20).map(|i| player.buffs.buff_time[i]);
+        let t120 = player.buffs.find_buff_index(120).map(|i| player.buffs.buff_time[i]);
+        assert_eq!((t20, t120), (Some(600), Some(600)), "1048 column (:12080-12083)");
+        // 1078: On Fire (24) for Next(300, 600) — within the range.
+        pool.slots_mut()[slot].kind = 1078;
+        player.buffs = Default::default();
+        pool.status_player_evp(slot, &mut player, &mut rng);
+        let i24 = player.buffs.find_buff_index(24).expect("1078 applies On Fire");
+        let t = player.buffs.buff_time[i24];
+        assert!((300..600).contains(&t), "1078 Next(300,600) duration: {t}");
+        // creativeGodMode returns before any arm/roll.
+        player.buffs = Default::default();
+        player.creative_god_mode = true;
+        pool.slots_mut()[slot].kind = 1048;
+        pool.status_player_evp(slot, &mut player, &mut rng);
+        assert!(player.buffs.find_buff_index(20).is_none(), "creative god mode refuses");
+        player.creative_god_mode = false;
+        // ApplyBuffTo: trap + Dead Man's Sweater halves the time (600 -> 300).
+        player.buffs = Default::default();
+        player.dead_mans_sweater = true;
+        pool.slots_mut()[slot].trap = true;
+        pool.status_player_evp(slot, &mut player, &mut rng);
+        let t20 = player.buffs.find_buff_index(20).map(|i| player.buffs.buff_time[i]);
+        assert_eq!(t20, Some(300), "ApplyBuffTo trap+sweater half (:12337-12343)");
+        // A non-trap shot keeps the full time under the sweater.
+        player.buffs = Default::default();
+        pool.slots_mut()[slot].trap = false;
+        pool.status_player_evp(slot, &mut player, &mut rng);
+        let t20 = player.buffs.find_buff_index(20).map(|i| player.buffs.buff_time[i]);
+        assert_eq!(t20, Some(600), "non-trap keeps 600");
+    }
+
+    /// F043 c1654 — the 102 BOMB_SKELETRON explodes instead of hitting the
+    /// `_` arm: PrepareBombToBlow 128x128/damage 40/kb 8 (`Projectile.cs:47645-47650`),
+    /// first `Damage()`, the 22x22 dust, then the Kill_Bombs second blast
+    /// `Resize(128,128); damage = 40; Damage(); Resize(22,22);` (`:80116-80123`).
+    #[test]
+    fn f043_the_bomb_skeletron_102_explodes_with_its_second_blast() {
+        let mut w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(102, 20.0 * TILE_PX, 20.0 * TILE_PX, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut npc = one_npc(&w);
+        npc.x = 20.0 * TILE_PX;
+        npc.y = 20.0 * TILE_PX;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.defense_override = Some(0);
+        let mut npcs = vec![npc];
+        pool.explode_bomb(slot, &mut w, &mut npcs);
+        let p = &pool.slots()[slot];
+        assert!(!p.active, "the 102 detonated and died");
+        assert_eq!((p.w, p.h), (22.0, 22.0), "the trailing Resize(22,22) (:80122)");
+        assert_eq!(p.damage, 40, "damage = 40 (:47649 / :80119)");
+        assert_eq!(p.knock_back, 8.0, "knockBack = 8 (:47650)");
+        assert!(npcs[0].hp < 10_000, "the second 128x128 blast hit the NPC");
+    }
+
+    /// F043 c1644 — the 286 ExplodingBullet death burst does not re-arm
+    /// `penetrate` (`Projectile.cs:77647-77660`): the bullet's hit spent it
+    /// (0), so the boxed `Damage()` walk hits EVERY NPC in the 80x80 box
+    /// instead of breaking after the first (`:14125`).
+    #[test]
+    fn f043_exploding_bullet_burst_hits_every_npc_in_the_box() {
+        let w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(EXPLODING_BULLET, 300.0, 300.0, 0.0, 0.0, 50, 0.0, 0.0, 0.0)
+            .unwrap();
+        // The flight hit already spent the stock penetrate 1 -> 0.
+        pool.slots_mut()[slot].penetrate = 0;
+        let mut a = Npc::new(NpcKind::Zombie, 280.0, 290.0, 1, 0.0);
+        a.hp = 1000;
+        a.max_hp = 1000;
+        a.defense_override = Some(0);
+        let mut b = Npc::new(NpcKind::Zombie, 310.0, 310.0, 1, 0.0);
+        b.hp = 1000;
+        b.max_hp = 1000;
+        b.defense_override = Some(0);
+        let mut npcs = vec![a, b];
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.exploding_bullet_burst(slot, &w, &mut npcs, (false, false), &mut rng, 0.0);
+        assert!(npcs[0].hp < 1000, "the first NPC took the burst");
+        assert!(npcs[1].hp < 1000, "the second NPC also took it (no penetrate break)");
+    }
+
+    /// F043 c1677 — the bomb explosion threads the owner's `player` into
+    /// `Damage_PVE_Inner`, so the Expert EoW cut (`Projectile.cs:13319-13324`)
+    /// applies to a grenade hit on the Eater of Worlds (it previously ran
+    /// with `player = None`). Differential witness: same seed, only
+    /// `expert_mode` differs — the expert hit is ~1/5 of the classic one.
+    #[test]
+    fn f043_explode_bomb_wired_keeps_the_expert_eow_cut() {
+        let run = |expert: bool| {
+            let mut w = ground();
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai(
+                    GRENADE, 20.0 * TILE_PX, 20.0 * TILE_PX, 0.0, 0.0, 200, 0.0, 0.0, 0.0,
+                )
+                .unwrap();
+            let mut npc = Npc::new(
+                NpcKind::EaterOfWorldsHead, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0,
+            );
+            npc.hp = 100_000;
+            npc.max_hp = 100_000;
+            npc.defense_override = Some(0);
+            let mut npcs = vec![npc];
+            let mut player = crate::player::Player::spawn(&w);
+            player.buffs.expert_mode = expert;
+            let mut rng = tr_core::tile_light::FastRandom::new(7);
+            let mut dust = tr_core::particles::DustPool::new();
+            let ctx = tr_core::particles::SpawnCtx {
+                game_menu: false,
+                game_paused: false,
+                generating: false,
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+                max_dust_to_draw: 6000,
+            };
+            pool.explode_bomb_wired(
+                slot, &mut w, &mut npcs, None, Some(&mut player), &mut rng, &mut dust, &ctx,
+            );
+            100_000 - npcs[0].hp
+        };
+        let classic = run(false);
+        let expert = run(true);
+        assert!(classic > 0, "the classic blast hits");
+        assert!(expert > 0, "the expert blast hits");
+        assert!(
+            expert * 4 < classic,
+            "the expert EoW cut divides the grenade hit by 5 ({expert} vs {classic})"
+        );
+    }
+
     /// W4-d6 residual — `Projectile.ghostHeal` (`Projectile.cs:12064-12096`)
     /// through the PVE walk's `:13816-13821` arm: the Spectre Hood flag +
     /// a magic shot's landed hit queues the 298 spawn with the 0.2 share,
@@ -56042,15 +56706,27 @@ mod tests {
     /// strictly more.
     #[test]
     fn w4_g4_the_projectile_pve_banner_buff_multiplies_the_damage_rng_free() {
-        let run = |banner: bool| {
+        // F043 c1674: the C# samples `effect.DamageDealt.Sample(Main.Difficulty)`
+        // (`Projectile.cs:13315-13318`) — Expert/Master take the Expert sample
+        // (2.0 default), not the Classic 1.5. The pool's snapshot mirrors the
+        // player's scene metrics each tick (`world_sim/projectiles.rs:659`).
+        let run = |banner: bool, expert: bool| {
             let mut world = ground();
             let mut npc = one_npc(&world);
             npc.x = 20.0 * TILE_PX;
             npc.y = 24.0 * TILE_PX;
+            // High HP so the banner's ×1.5/×2.0 samples are not clamped by the
+            // slime's 25-life pool (a crit would cap both runs at 25).
+            npc.hp = 10_000;
+            npc.max_hp = 10_000;
             let mut player = crate::player::Player::spawn(&world);
+            player.buffs.expert_mode = expert;
             // The blue slime's banner (69) stands in the scene window.
             player.npc_banner_buff[69] = banner;
             let mut pool = ProjectilePool::new();
+            let mut flags = vec![false; 320];
+            flags[69] = banner;
+            pool.set_npc_banner_buff(flags);
             pool.spawn(
                 SHURIKEN,
                 0,
@@ -56076,8 +56752,8 @@ mod tests {
             );
             (npc.max_hp - npc.hp, rng)
         };
-        let (base_dealt, base_rng) = run(false);
-        let (banner_dealt, banner_rng) = run(true);
+        let (base_dealt, base_rng) = run(false, false);
+        let (banner_dealt, banner_rng) = run(true, false);
         assert!(base_dealt > 0, "the baseline hit lands");
         assert!(
             banner_dealt > base_dealt,
@@ -56086,6 +56762,12 @@ mod tests {
         assert_eq!(
             banner_rng.seed, base_rng.seed,
             "the banner arm draws nothing — the stream matches the baseline"
+        );
+        // Expert takes the Expert sample (2.0) over the Classic 1.5.
+        let (expert_banner_dealt, _) = run(true, true);
+        assert!(
+            expert_banner_dealt > banner_dealt,
+            "Expert DamageDealt sample 2.0 > Classic 1.5 ({expert_banner_dealt} vs {banner_dealt})"
         );
     }
 
@@ -82410,9 +83092,10 @@ mod w4_d17_tiger_pounce_tests {
     /// re-Damage (`:46739-46767`, `:71587-71634`): a taken Next(19) draws
     /// four floats + the discarded Next(5); the taken Next(2) draws nothing
     /// extra (the NewDust internals skip). At ai0 >= 1 the pounce dies and
-    /// the Kill hook spends the 30-float death census, then the boxed
-    /// re-Damage lands on an NPC in the 132x132 box at the base 1.5
-    /// multiplier (the boxed no-player convention).
+    /// the Kill hook runs only the boxed re-Damage (the 30-float 818 dust ring
+    /// is the single death-dust lane's, F043 c1645), which lands on an NPC in
+    /// the 132x132 box at the base 1.5 multiplier (the boxed no-player
+    /// convention).
     #[test]
     fn w4_d17_the_pounce_kill_spends_thirty_floats_and_re_damages() {
         let mut w = world();
@@ -82448,14 +83131,16 @@ mod w4_d17_tiger_pounce_tests {
         assert_eq!(s.time_left, 0);
         // The live-tick census: per sub-step 2 taken Next(19) (4 floats +
         // Next(5) each) + 1 taken Next(2). 4 sub-steps тЖТ 8x Next(19),
-        // 4x Next(2), 8x Next(5), 32 floats. The death census adds 30.
+        // 4x Next(2), 8x Next(5), 32 floats. The 818 dust ring (30 floats,
+        // `:71587-71596`) rides the death-dust lane once, NOT the Kill hook.
         let n19 = rng.draws.iter().filter(|&&(a, b)| (a, b) == (0, 19)).count();
         let n5 = rng.draws.iter().filter(|&&(a, b)| (a, b) == (0, 5)).count();
         let n2 = rng.draws.iter().filter(|&&(a, b)| (a, b) == (0, 2)).count();
         assert_eq!((n19, n5, n2), (8, 8, 4), "the taken-gate census");
-        // 32 live floats + 30 death floats + the re-Damage's DamageVar /
-        // crit rolls (the boxed walk's own stream draws).
-        assert!(rng.floats >= 62, "32 live + 30 death floats: {}", rng.floats);
+        // 32 live floats + the re-Damage's DamageVar / crit rolls (the boxed
+        // walk's own stream draws); no 30-float death ring here.
+        assert!(rng.floats >= 32, "32 live floats + re-Damage rolls: {}", rng.floats);
+        assert!(rng.floats < 62, "no duplicate 30-float 818 ring: {}", rng.floats);
         // The re-Damage landed: 40 ┬╖ 1.5 = 60 base, DamageVar ┬▒15% then
         // defense 0 тАФ the NPC took a hit in [51, 69].
         assert!(npcs[0].hp < 1000, "the Kill re-Damage landed (:71631-71634)");
@@ -83479,6 +84164,60 @@ mod w4_d17_followup_meteor_tests {
             rng2.peek(),
             "the drained 1037 path spends the C# draw sequence (6 dust, 3 gore kicks, 24 pairs, 4 picks+floats)"
         );
+    }
+
+    /// F043 c1646 — the 1037/1049 kill state (`Projectile.cs:75296-75322`):
+    /// `(int)(192*scale)` resize with integer halves, then `Resize(64,64)`
+    /// (1037) / `Resize(112,112)` (1049) on the float centre, then the owner
+    /// gate: `localAI[1] = -1f; maxPenetrate = 0; Damage();`.
+    #[test]
+    fn w4_d17_the_meteor_kill_resizes_sets_flags_and_damages() {
+        let w = world();
+        for (kind, side) in [(METEOR_WHIP_METEOR, 64.0f32), (METEOR_STORM_METEOR, 112.0)] {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai_owned(
+                    kind, 0, 400.0, 300.0, 0.0, 0.0, 26, 2.0, 0.0, 300.0,
+                )
+                .unwrap();
+            let mut npc = Npc::new(NpcKind::Zombie, 400.0, 290.0, 1, 0.0);
+            npc.hp = 1000;
+            npc.max_hp = 1000;
+            npc.defense_override = Some(0);
+            let mut npcs = vec![npc];
+            let mut rng = tr_core::tile_light::FastRandom::new(7);
+            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0);
+            let s = &pool.slots()[slot];
+            assert_eq!((s.w, s.h), (side, side), "kind {kind}: Resize");
+            // 24 -> +12 -> 412,312 -> 153 -> x-76 = 336,236; centre (412.5,312.5).
+            let half = side * 0.5;
+            assert!(
+                (s.pos.x - (412.5 - half)).abs() < 1e-4
+                    && (s.pos.y - (312.5 - half)).abs() < 1e-4,
+                "kind {kind}: centre re-snap, got ({}, {})", s.pos.x, s.pos.y
+            );
+            assert_eq!(s.local_ai[1], -1.0, "kind {kind}: localAI[1] = -1");
+            assert_eq!(s.max_penetrate, 0, "kind {kind}: maxPenetrate = 0");
+            assert!(npcs[0].hp < 1000, "kind {kind}: the box Damage() landed");
+
+            // A remote owner resizes the box but skips the gate block.
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai_owned(
+                    kind, 1, 400.0, 300.0, 0.0, 0.0, 26, 2.0, 0.0, 300.0,
+                )
+                .unwrap();
+            let mut npcs = vec![Npc::new(NpcKind::Zombie, 400.0, 290.0, 1, 0.0)];
+            npcs[0].hp = 1000;
+            npcs[0].max_hp = 1000;
+            npcs[0].defense_override = Some(0);
+            let mut rng = tr_core::tile_light::FastRandom::new(7);
+            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0);
+            let s = &pool.slots()[slot];
+            assert_eq!((s.w, s.h), (side, side), "kind {kind}: remote resize");
+            assert_eq!(s.local_ai[1], 0.0, "kind {kind}: remote skips localAI[1]");
+            assert_eq!(npcs[0].hp, 1000, "kind {kind}: remote skips Damage()");
+        }
     }
 }
 
