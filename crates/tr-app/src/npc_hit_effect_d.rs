@@ -3544,7 +3544,9 @@ fn blood_jelly_death(
 /// 1308/1309x2/1310x2) + return (`:87886-87890`); the 106/108 Wizard в†’
 /// the altTexture-gated head 127 (1373) + the mid split 128/128 (shimmer
 /// 1374/1375 вЂ” the two +20 slots DIFFER) + 129x2 (1376x2)
-/// (`:87895-87900`; the altTexture==0 stand-in keeps the head).
+/// (`:87895-87900`; the head gate `altTexture == 0 || type == 106`,
+/// `NPC.cs:89039-89042`, rides `party_hat` вЂ” a town party sets
+/// altTexture 1, so only the Bound Wizard 106 keeps the head).
 fn bound_town_death(
     npc: &Npc,
     npc_type: i32,
@@ -3554,6 +3556,7 @@ fn bound_town_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:87880-87883` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -3579,12 +3582,15 @@ fn bound_town_death(
         gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :87890
         return;
     }
-    // `:87893-87900` вЂ” the 106/108 Wizard branch: the head gated on
-    // `altTexture == 0 || type == 106` (the default-0 stand-in keeps the
-    // head вЂ” documented drop), then the mid split вЂ” normal 128/128 vs
-    // shimmer 1374/1375 (the two +20 slots DIFFER in shimmer).
+    // `:87893-87900` — the 106/108 Wizard branch: the head gated on
+    // `altTexture == 0 || type == 106` (`NPC.cs:89039-89042`) — the Bound
+    // Wizard 106 is exempt, the town Wizard 108 closes it during a party —
+    // then the mid split — normal 128/128 vs shimmer 1374/1375 (the two +20
+    // slots DIFFER in shimmer).
     let head = if shimmer { 1373 } else { 127 };
-    gore.new_gore(rng, world, pos, vel, head, 1.0); // :87895
+    if npc_type == 106 || !party_hat {
+        gore.new_gore(rng, world, pos, vel, head, 1.0); // :87895
+    }
     let mid1 = if shimmer { 1374 } else { 128 };
     let mid2 = if shimmer { 1375 } else { 128 };
     let legs = if shimmer { 1376 } else { 129 };
@@ -3724,7 +3730,8 @@ fn bartender_death(
 
 /// The 588/589 Golfer death (`NPC.cs:87962-87984`, sites 520-524): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
-/// 1109 (shimmer 1311, default-0 stand-in keeps it) + the +8 X column
+/// 1109 (shimmer 1311, `NPC.cs:89122-89125` вЂ” skipped when `party_hat`
+/// sets altTexture 1) + the +8 X column
 /// ladder 1110x2 at +20 Y, 1111x2 at +34 Y (shimmer 1312/1313), scale
 /// 1f.
 fn golfer_death(
@@ -3736,6 +3743,7 @@ fn golfer_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:87972-87975` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -3751,8 +3759,11 @@ fn golfer_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:87976-87979` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1311 } else { 1109 }, 1.0); // :87978
+    // `:87976-87979` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89122-89125`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1311 } else { 1109 }, 1.0); // :87978
+    }
     let mid = if shimmer { 1312 } else { 1110 };
     let legs = if shimmer { 1313 } else { 1111 };
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :87980
@@ -3768,8 +3779,9 @@ fn golfer_death(
 /// 1378/1380); the head at +0, the mid pair at (+0,+20)/(+8,+20), the
 /// legs 1221 (shimmer 1382) at (+0,+34) + 1222x2 (shimmer 1381x2) at
 /// (+0,+34)/(+8,+34) вЂ” NOTE the legs' first slot differs from the pair.
-/// The port's altTexture default-0 stand-in keeps the base matrix
-/// (documented drop). Scale 1f.
+/// `altTexture == 2` (`NPC.cs:91489-91492`, `ShouldBestiaryGirlBeLycantrope`,
+/// `NPC.cs:95039-95050`) rides `lycanthrope`: the head/mid pair becomes
+/// 1223/1224 (shimmer 1378/1380). Scale 1f.
 fn zoologist_death(
     npc: &Npc,
     npc_type: i32,
@@ -3779,6 +3791,7 @@ fn zoologist_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    lycanthrope: bool,
 ) {
     // `:87995-87998` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -3794,8 +3807,20 @@ fn zoologist_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:87999-88015` вЂ” the type matrix (altTexture==0 stand-in).
-    let (num646, num647) = if shimmer { (1377, 1379) } else { (1219, 1220) };
+    // `NPC.cs:89145-89161` — the type matrix: base 1219/1220, altTexture 2
+    // (lycanthrope) 1223/1224; IsShimmerVariant overrides to 1377/1379 and
+    // then (with altTexture 2) to 1378/1380.
+    let (num646, num647) = if shimmer {
+        if lycanthrope {
+            (1378, 1380)
+        } else {
+            (1377, 1379)
+        }
+    } else if lycanthrope {
+        (1223, 1224)
+    } else {
+        (1219, 1220)
+    };
     gore.new_gore(rng, world, pos, vel, num646, 1.0); // :88016
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num647, 1.0); // :88017
     gore.new_gore(rng, world, Vec2::new(pos.x + 8.0, pos.y + 20.0), vel, num647, 1.0); // :88018
@@ -3810,7 +3835,8 @@ fn zoologist_death(
 
 /// The 368 Travelling Merchant death (`NPC.cs:88023-88045`, sites
 /// 531-535): the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the
-/// altTexture-gated head 567 (shimmer 1362, default-0 stand-in) +
+/// altTexture-gated head 567 (shimmer 1362, `NPC.cs:89183-89186` вЂ” skipped
+/// when `party_hat` sets altTexture 1) +
 /// 568x2 at +20 Y + 569x2 at +34 Y (shimmer 1364/1365), scale 1f.
 fn travelling_merchant_death(
     npc: &Npc,
@@ -3821,6 +3847,7 @@ fn travelling_merchant_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88033-88036` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -3836,8 +3863,11 @@ fn travelling_merchant_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88037-88040` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1362 } else { 567 }, 1.0); // :88039
+    // `:88037-88040` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89183-89186`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1362 } else { 567 }, 1.0); // :88039
+    }
     let mid = if shimmer { 1364 } else { 568 };
     let legs = if shimmer { 1365 } else { 569 };
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88041
@@ -3892,7 +3922,8 @@ fn town_pet_smoke_death(
 
 /// The 227 Painter death (`NPC.cs:88076-88098`, sites 540-544): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 320
-/// (shimmer 1331, default-0 stand-in) + the mid split 321/322 (shimmer
+/// (shimmer 1331, `NPC.cs:89237-89240` вЂ” skipped when `party_hat` sets
+/// altTexture 1) + the mid split 321/322 (shimmer
 /// 1334/1333 вЂ” the two +20 slots DIFFER) + 323x2 at +34 Y (shimmer
 /// 1332x2), scale 1f.
 fn painter_death(
@@ -3904,6 +3935,7 @@ fn painter_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88086-88089` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -3919,8 +3951,11 @@ fn painter_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88090-88093` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1331 } else { 320 }, 1.0); // :88092
+    // `:88090-88093` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89237-89240`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1331 } else { 320 }, 1.0); // :88092
+    }
     let mid1 = if shimmer { 1334 } else { 321 };
     let mid2 = if shimmer { 1333 } else { 322 };
     let legs = if shimmer { 1332 } else { 323 };
@@ -3975,7 +4010,8 @@ fn witch_doctor_death(
 /// args = base.velocity, post Г—2 + noGravity + scale pinned 1.4,
 /// `:88129-88138`) and NO gores; the normal branch runs the 50x dust-5
 /// burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 328
-/// (default-0 stand-in) + 329x2 at +20 Y + 330x2 at +34 Y, scale 1f.
+/// (`NPC.cs:89292-89295` вЂ” skipped when `party_hat` sets altTexture 1) +
+/// 329x2 at +20 Y + 330x2 at +34 Y, scale 1f.
 fn pirate_death(
     npc: &Npc,
     npc_type: i32,
@@ -3985,6 +4021,7 @@ fn pirate_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
@@ -4016,8 +4053,11 @@ fn pirate_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88144-88147` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, 328, 1.0); // :88146
+    // `:88144-88147` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89292-89295`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, 328, 1.0); // :88146
+    }
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :88148
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :88149
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :88150
@@ -4026,8 +4066,9 @@ fn pirate_death(
 
 /// The 142 Santa Claus death (`NPC.cs:88153-88175`, sites 555-559): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
-/// 157 (shimmer 1338, default-0 stand-in) + 158x2 at +20 Y + 159x2 at
-/// +34 Y (shimmer 1340/1341), scale 1f.
+/// 157 (shimmer 1338, `NPC.cs:89315-89318` вЂ” skipped when `party_hat` sets
+/// altTexture 1) + 158x2 at +20 Y + 159x2 at +34 Y (shimmer 1340/1341),
+/// scale 1f.
 fn santa_death(
     npc: &Npc,
     npc_type: i32,
@@ -4037,6 +4078,7 @@ fn santa_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88163-88166` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -4052,8 +4094,11 @@ fn santa_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88167-88170` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1338 } else { 157 }, 1.0); // :88169
+    // `:88167-88170` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89315-89318`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1338 } else { 157 }, 1.0); // :88169
+    }
     let mid = if shimmer { 1340 } else { 158 };
     let legs = if shimmer { 1341 } else { 159 };
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88171
@@ -4064,7 +4109,8 @@ fn santa_death(
 
 /// The 178 Steampunker death (`NPC.cs:88176-88197`, sites 560-563): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
-/// 231 (shimmer 1348, default-0 stand-in) + 232x2 at +20 Y + ONE 233 at
+/// 231 (shimmer 1348, `NPC.cs:89338-89341` вЂ” skipped when `party_hat` sets
+/// altTexture 1) + 232x2 at +20 Y + ONE 233 at
 /// +34 Y (shimmer 1349/1350 вЂ” the FOUR shape, single legs slot), scale
 /// 1f.
 fn steampunker_death(
@@ -4076,6 +4122,7 @@ fn steampunker_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88186-88189` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -4091,8 +4138,11 @@ fn steampunker_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88190-88193` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1348 } else { 231 }, 1.0); // :88192
+    // `:88190-88193` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89338-89341`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1348 } else { 231 }, 1.0); // :88192
+    }
     let mid = if shimmer { 1349 } else { 232 };
     let legs = if shimmer { 1350 } else { 233 };
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88194
@@ -4102,8 +4152,9 @@ fn steampunker_death(
 
 /// The 353/354 Stylist death (`NPC.cs:88198-88221`, sites 564-569): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
-/// 544 (shimmer 1351, default-0 stand-in) + the SECOND head-slot 543
-/// (shimmer 1352) at position + 546x2 at +20 Y + 545x2 at +34 Y
+/// 544 (shimmer 1351, `NPC.cs:89360-89363` вЂ” skipped when `party_hat`
+/// sets altTexture 1) + the SECOND head-slot 543
+/// (shimmer 1352, ungated) at position + 546x2 at +20 Y + 545x2 at +34 Y
 /// (shimmer 1353/1354 вЂ” NOTE the normal types are NOT a ladder:
 /// 544/543/546/545), scale 1f.
 fn stylist_death(
@@ -4115,6 +4166,7 @@ fn stylist_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88208-88211` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -4130,8 +4182,12 @@ fn stylist_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88212-88215` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1351 } else { 544 }, 1.0); // :88214
+    // `:88212-88215` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89360-89363`): a town party sets altTexture 1. The second
+    // slot 543/1352 is ungated (C# `:89364`).
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1351 } else { 544 }, 1.0); // :88214
+    }
     gore.new_gore(rng, world, pos, vel, if shimmer { 1352 } else { 543 }, 1.0); // :88216
     let mid = if shimmer { 1353 } else { 546 };
     let legs = if shimmer { 1354 } else { 545 };
@@ -4178,8 +4234,9 @@ fn truffle_death(
 
 /// The 18 Nurse death (`NPC.cs:88282-88304`, sites 585-589): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 33
-/// (shimmer 1324, default-0 stand-in) + 34x2 at +20 Y + 35x2 at +34 Y
-/// (shimmer 1326/1327), scale 1f.
+/// (shimmer 1324, `NPC.cs:89444-89447` вЂ” skipped when `party_hat` sets
+/// altTexture 1) + 34x2 at +20 Y + 35x2 at +34 Y (shimmer 1326/1327),
+/// scale 1f.
 fn nurse_death(
     npc: &Npc,
     npc_type: i32,
@@ -4189,6 +4246,7 @@ fn nurse_death(
     rng: &mut UnifiedRandom,
     world: &World,
     hit_direction: f32,
+    party_hat: bool,
 ) {
     // `:88292-88295` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
@@ -4204,8 +4262,11 @@ fn nurse_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88296-88299` вЂ” the head, altTexture==0 stand-in (always taken).
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1324 } else { 33 }, 1.0); // :88298
+    // `:88296-88299` — the head, gated on `altTexture == 0`
+    // (`NPC.cs:89444-89447`): a town party sets altTexture 1.
+    if !party_hat {
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1324 } else { 33 }, 1.0); // :88298
+    }
     let mid = if shimmer { 1326 } else { 34 };
     let legs = if shimmer { 1327 } else { 35 };
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88300
@@ -5983,9 +6044,11 @@ pub fn hit_effect_d(
     rng: &mut UnifiedRandom,
     world: &World,
 ) -> HitEffectOutcomeD {
-    // The default-0 altTexture stand-in: no party, so every `altTexture == 0`
-    // head gate below is open (the pre-a05-S05-064-1 behaviour). The live
-    // caller uses [`hit_effect_d_with_party_hat`] and threads the party state.
+    // The default-0 party altTexture stand-in: no party, so every
+    // `altTexture == 0` head gate below is open (the pre-a05-S05-064-1
+    // behaviour). The Zoologist's `altTexture == 2` (lycanthrope) still
+    // follows the world state (`NPC.cs:91489-91492`). The live caller uses
+    // [`hit_effect_d_with_party_hat`] and threads the party state.
     hit_effect_d_with_party_hat(
         npc,
         npc_type,
@@ -6001,9 +6064,14 @@ pub fn hit_effect_d(
 }
 
 /// [`hit_effect_d`] with the town-party `altTexture` state: a party sets
-/// `altTexture = 1` for every town NPC (`NPC.cs:91484-91488`), which closes
-/// the `altTexture == 0` head-gore gates (Guide 17, 38, 207, 453). The
-/// dispatcher's `uses_party_hat` is the port's stand-in.
+/// `altTexture = 1` for every town NPC (`NPC.cs:91484-91488`, bar 441/453/
+/// 633), which closes the `altTexture == 0` head-gore gates (Guide 17,
+/// 108 Wizard, 18 Nurse, 142 Santa, 178 Steampunker, 227 Painter, 229
+/// Pirate, 353/354 Stylist, 368 Travelling Merchant, 38 Demolitionist,
+/// 207 Dye Trader, 588/589 Golfer, 453 Skeleton Merchant; the Bound Wizard
+/// 106 is exempt, `NPC.cs:89039-89042`). The dispatcher's `uses_party_hat`
+/// is the port's stand-in; the Zoologist's `altTexture == 2` is derived
+/// from the world (`NPC.cs:91489-91492`).
 #[allow(clippy::too_many_arguments)]
 pub fn hit_effect_d_with_party_hat(
     npc: &Npc,
@@ -6412,10 +6480,20 @@ pub fn hit_effect_d_with_party_hat(
     else if npc_type == 242 {
         blood_jelly_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:87870-87901` вЂ” the 105-108 bound-town arm, COMPLETE (sites
+    // `:87870-87901` — the 105-108 bound-town arm, COMPLETE (sites
     // 495-504).
     else if (105..=108).contains(&npc_type) {
-        bound_town_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        bound_town_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:87902-87941` вЂ” the 123/124 Mechanic + 22 town Guide arms (sites
     // 505-514, the shared shimmer ladder).
@@ -6428,15 +6506,53 @@ pub fn hit_effect_d_with_party_hat(
     }
     // `:87962-87984` вЂ” the 588/589 Golfer arm (sites 520-524).
     else if npc_type == 588 || npc_type == 589 {
-        golfer_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        golfer_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
-    // `:87985-88022` вЂ” the 633 Zoologist arm (sites 525-530).
+    // `:87985-88022` вЂ” the 633 Zoologist arm (sites 525-530). The
+    // `altTexture == 2` (lycanthrope) override (`NPC.cs:91489-91492`) is
+    // `ShouldBestiaryGirlBeLycantrope()` (`NPC.cs:95039-95050`); 633 never
+    // takes the party altTexture 1 (`NPC.cs:91480-91482`).
     else if npc_type == 633 {
-        zoologist_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        let lycanthrope = crate::happiness::should_bestiary_girl_be_lycantrope(
+            world.blood_moon,
+            world.day_time,
+            world.moon_phase,
+        );
+        zoologist_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            lycanthrope,
+        );
     }
     // `:88023-88045` вЂ” the 368 Travelling Merchant arm (sites 531-535).
     else if npc_type == 368 {
-        travelling_merchant_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        travelling_merchant_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88046-88075` вЂ” the town-pet smoke arm (369/376/663/IsTownPet/
     // 695/696, sites 536-539).
@@ -6447,7 +6563,17 @@ pub fn hit_effect_d_with_party_hat(
     }
     // `:88076-88098` вЂ” the 227 Painter arm (sites 540-544).
     else if npc_type == 227 {
-        painter_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        painter_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88099-88118` вЂ” the 228 Witch Doctor arm (sites 545-549).
     else if npc_type == 228 {
@@ -6456,19 +6582,59 @@ pub fn hit_effect_d_with_party_hat(
     // `:88119-88152` вЂ” the 229 Pirate arm (sites 550-554; the shimmer
     // branch is dust-only).
     else if npc_type == 229 {
-        pirate_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        pirate_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88153-88175` вЂ” the 142 Santa Claus arm (sites 555-559).
     else if npc_type == 142 {
-        santa_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        santa_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88176-88197` вЂ” the 178 Steampunker arm (sites 560-563).
     else if npc_type == 178 {
-        steampunker_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        steampunker_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88198-88221` вЂ” the 353/354 Stylist arm (sites 564-569).
     else if npc_type == 353 || npc_type == 354 {
-        stylist_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        stylist_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:88222-88261` вЂ” the 37 Old Man + 54 Clothier arms (sites 570-579,
     // the same normal types, different shimmer).
@@ -6481,7 +6647,17 @@ pub fn hit_effect_d_with_party_hat(
     }
     // `:88282-88304` вЂ” the 18 Nurse arm (sites 585-589).
     else if npc_type == 18 {
-        nurse_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
+        nurse_death(
+            npc,
+            npc_type,
+            dust,
+            dust_ctx,
+            gore,
+            rng,
+            world,
+            hit_direction,
+            party_hat,
+        );
     }
     // `:89446-89495` - the 19 Arms Dealer + 38 Demolitionist arms (sites
     // 590-599).
@@ -8338,7 +8514,7 @@ mod tests {
     fn w4_f5d_the_nymph_ladder_carries_the_scale() {
         let w = air();
         let mut n = mob(100.0, 100.0, 30.0, 44.0);
-        n.scale = 1.0;
+        n.scale = 1.25;
         for kind in [195, 196] {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
@@ -8350,6 +8526,9 @@ mod tests {
             assert_eq!(gore.slot(1).position, Vec2::new(100.0, 120.0));
             assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
             assert!(!gore.slot(5).active, "exactly five gores");
+            for i in 0..5 {
+                assert_eq!(gore.slot(i).scale, 1.25, "nymph {kind} gore {i} carries this.scale");
+            }
             let mut twin = UnifiedRandom::new(241);
             for _ in 0..75 {
                 twin_dust(&mut twin, 30, 44);
@@ -8369,7 +8548,7 @@ mod tests {
     fn w4_f5d_the_lihzahrd_six_all_ride_the_plus_twenty_row() {
         let w = air();
         let mut n = mob(100.0, 100.0, 30.0, 44.0);
-        n.scale = 1.0;
+        n.scale = 1.25;
         for kind in [198, 199] {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
@@ -8382,6 +8561,9 @@ mod tests {
                 assert_eq!(gore.slot(i).position, Vec2::new(100.0, 120.0));
             }
             assert!(!gore.slot(6).active, "exactly six gores");
+            for i in 0..6 {
+                assert_eq!(gore.slot(i).scale, 1.25, "lihzahrd {kind} gore {i} carries this.scale");
+            }
             let mut twin = UnifiedRandom::new(251);
             for _ in 0..75 {
                 twin_dust(&mut twin, 30, 44);
@@ -8508,7 +8690,7 @@ mod tests {
     fn w4_f5d_the_moss_zombie_ladder_carries_the_scale() {
         let w = air();
         let mut n = mob(100.0, 100.0, 30.0, 44.0);
-        n.scale = 1.0;
+        n.scale = 1.25;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(277);
@@ -8516,6 +8698,9 @@ mod tests {
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![1391, 1392, 1392, 1393, 1393]);
         assert_eq!(gore.slot(3).position, Vec2::new(100.0, 134.0));
+        for i in 0..5 {
+            assert_eq!(gore.slot(i).scale, 1.25, "moss zombie gore {i} carries this.scale");
+        }
         let mut twin = UnifiedRandom::new(277);
         for _ in 0..50 {
             twin_dust(&mut twin, 30, 44);
@@ -8793,13 +8978,17 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87110-87131` вЂ” the head switch + shared tail: 132в†’154,
-    /// 186в†’241, 189в†’246, 251в†’372, generic 3в†’3, the slimed 187 NO head;
-    /// all followed by 4/4 at +20 Y + 5/5 at +34 Y, scale 1f.
+    /// `NPC.cs:87110-87131` — the head switch + shared tail: 132→154,
+    /// 186→241, 189→246, 251→372, generic 3→3, the slimed 187 NO head;
+    /// all followed by 4/4 at +20 Y + 5/5 at +34 Y, scale 1f. `NPC.cs:
+    /// 88243-88266` passes NO scale to the head (154/241/246/372/3) or the
+    /// tail (4/4/5/5), so a non-1 `n.scale` must stay out of every gore
+    /// (the ladder arms above at `:88174-88240` pass `scale`, these don't).
     #[test]
     fn w4_f5d_the_zombie_head_switch_and_shared_tail() {
         let w = air();
-        let n = mob(100.0, 100.0, 30.0, 44.0);
+        let mut n = mob(100.0, 100.0, 30.0, 44.0);
+        n.scale = 1.25;
         for (kind, want) in [
             (132, vec![154, 4, 4, 5, 5]),
             (186, vec![241, 4, 4, 5, 5, 242]),
@@ -8820,7 +9009,11 @@ mod tests {
                 .collect();
             assert_eq!(types, want, "zombie {kind}");
             for i in 0..want.len() {
-                assert_eq!(gore.slot(i).scale, 1.0, "the tail takes no this.scale");
+                assert_eq!(
+                    gore.slot(i).scale,
+                    1.0,
+                    "zombie {kind} gore {i}: the head/tail take no this.scale"
+                );
             }
             let mut twin = UnifiedRandom::new(353);
             for _ in 0..50 {
@@ -9187,7 +9380,7 @@ mod tests {
     fn w4_f5d_the_wall_of_flesh_quadrants_and_the_sweep_seam() {
         let w = air();
         let mut n = mob(100.0, 100.0, 60.0, 80.0);
-        n.scale = 1.0;
+        n.scale = 1.25;
         for (kind, want) in [(114, vec![137, 139, 139, 137]), (113, vec![137, 138, 138, 137])] {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
@@ -9200,6 +9393,9 @@ mod tests {
             assert_eq!(gore.slot(2).position, Vec2::new(130.0, 100.0));
             assert_eq!(gore.slot(3).position, Vec2::new(130.0, 140.0));
             assert!(!gore.slot(4).active, "exactly four gores");
+            for i in 0..4 {
+                assert_eq!(gore.slot(i).scale, 1.25, "wof {kind} gore {i} carries this.scale");
+            }
             if kind == 113 {
                 assert_eq!(out.wof_screen_sweep, Some((100.0, 100.0)));
             } else {
@@ -9223,7 +9419,8 @@ mod tests {
     #[test]
     fn w4_f5d_the_hungry_split_spawns_the_seam_or_the_pair() {
         let w = air();
-        let n = mob(100.0, 100.0, 30.0, 30.0);
+        let mut n = mob(100.0, 100.0, 30.0, 30.0);
+        n.scale = 1.25;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(431);
@@ -9242,6 +9439,13 @@ mod tests {
         assert_eq!(out.hungry_spawn, None);
         let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![132, 133]);
+        for i in 0..2 {
+            assert_eq!(
+                gore.slot(i).scale,
+                1.25,
+                "hungry 116 gore {i}: NPC.cs:88579-88580 passes scale"
+            );
+        }
         let mut twin = UnifiedRandom::new(433);
         for _ in 0..20 {
             twin_dust(&mut twin, 30, 30);
@@ -9267,6 +9471,7 @@ mod tests {
         ] {
             let mut n = mob(100.0, 100.0, 26.0, 26.0);
             n.kind = kind;
+            n.scale = 1.25;
             let folded = kind.cs_id() as i32;
             assert_eq!(folded, 117, "cs_id folds the Leech segments onto the head");
             let mut gore = GorePool::new();
@@ -9276,6 +9481,11 @@ mod tests {
             let _ = hit_effect_d(&n, folded, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             assert_eq!(gore.slot(0).gore_type, want, "leech {kind:?}");
             assert!(!gore.slot(1).active, "exactly one gore");
+            assert_eq!(
+                gore.slot(0).scale,
+                1.25,
+                "leech {kind:?}: NPC.cs:88596 passes scale"
+            );
             let mut twin = UnifiedRandom::new(439);
             for _ in 0..10 {
                 twin_dust(&mut twin, 26, 26);
@@ -9311,6 +9521,13 @@ mod tests {
                 .map(|g| g.gore_type)
                 .collect();
             assert_eq!(types, want, "beetle {kind}");
+            for i in 0..want.len() {
+                assert_eq!(
+                    gore.slot(i).scale,
+                    1.1,
+                    "beetle {kind} gore {i}: NPC.cs:88614-88624 passes scale"
+                );
+            }
             assert!(
                 !dust.slots().iter().any(|d| d.active),
                 "beetle {kind}: the dust lane already paid the burst, this lane draws none"
@@ -9334,7 +9551,7 @@ mod tests {
     fn w4_f5d_the_queen_bee_six_ride_the_source_offsets() {
         let w = air();
         let mut n = mob(100.0, 100.0, 60.0, 60.0);
-        n.scale = 1.0;
+        n.scale = 1.25;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(449);
@@ -9345,6 +9562,7 @@ mod tests {
         let offsets = [-35.0, -45.0, 0.0, 20.0, 10.0, -10.0];
         for (i, dy) in offsets.iter().enumerate() {
             assert_eq!(gore.slot(i).position, Vec2::new(100.0, 100.0 + dy), "gore {i}");
+            assert_eq!(gore.slot(i).scale, 1.25, "queen bee gore {i} carries this.scale");
         }
         assert!(!gore.slot(6).active, "exactly six gores");
         let mut twin = UnifiedRandom::new(449);
@@ -9445,6 +9663,7 @@ mod tests {
         for (real, folded_want, want, dye) in cases {
             let mut n = mob(100.0, 100.0, 26.0, 26.0);
             n.alpha = 60;
+            n.scale = 1.25;
             // The dispatcher hands `cs_id()`, which folds the body/tail onto
             // the head (`bestiary.rs:637-638`/`:667-668`); the gore follows
             // the REAL segment kind (`NPC.cs:88716`/`:88750`/`:88766`).
@@ -9465,6 +9684,14 @@ mod tests {
             let _ = hit_effect_d(&n, folded, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             assert_eq!(gore.slot(0).gore_type, want, "worm {folded}");
             assert!(!gore.slot(1).active, "exactly one gore");
+            // `NPC.cs:88716`/`:88733`/`:88750`/`:88766` call
+            // `Gore.NewGore(position, velocity, type...)` with NO scale
+            // argument: the gore keeps the default 1f, not this.scale.
+            assert_eq!(
+                gore.slot(0).scale,
+                1.0,
+                "worm {folded} takes no this.scale"
+            );
             if dye {
                 assert_eq!(gore.slot(0).alpha, 60, "the dye worm carries this.alpha");
             }
@@ -9795,6 +10022,148 @@ mod tests {
             }
             assert_eq!(rng.peek(), twin.peek(), "wizard {kind} shimmer={shimmer} mirrors");
         }
+    }
+
+    /// `NPC.cs:89039-89042`/`:89122-89125`/`:89183-89186`/`:89237-89240`/
+    /// `:89292-89295`/`:89315-89318`/`:89338-89341`/`:89360-89363`/
+    /// `:89444-89447` — a town party sets `altTexture = 1`
+    /// (`NPC.cs:91484-91488`), so the head gore of the 108 Wizard and the
+    /// eight town helpers is skipped; the Bound Wizard 106 is exempt
+    /// (`altTexture == 0 || type == 106`), and the Stylist's second head
+    /// slot 543 stays ungated.
+    #[test]
+    fn w4_f5d_the_party_hat_gates_the_town_head_gores() {
+        let w = air();
+        let mut n = mob(100.0, 100.0, 30.0, 44.0);
+        for (kind, shimmer, want) in [
+            // 108 Wizard: head 127/1373 gated; 106 Bound Wizard exempt.
+            (108, false, vec![128, 128, 129, 129]),
+            (108, true, vec![1374, 1375, 1376, 1376]),
+            (106, false, vec![127, 128, 128, 129, 129]),
+            // The eight helpers: head skipped, ladder intact.
+            (588, false, vec![1110, 1110, 1111, 1111]),
+            (368, false, vec![568, 568, 569, 569]),
+            (227, false, vec![321, 322, 323, 323]),
+            (229, false, vec![329, 329, 330, 330]),
+            (142, false, vec![158, 158, 159, 159]),
+            (178, false, vec![232, 232, 233]),
+            (353, false, vec![543, 546, 546, 545, 545]),
+            (18, false, vec![34, 34, 35, 35]),
+        ] {
+            n.variation_index = if shimmer { 1 } else { 0 };
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(523);
+            prepay(&mut rng, kind, 50, 30, 44, false);
+            let _ = hit_effect_d_with_party_hat(
+                &n,
+                kind,
+                1.0,
+                10.0,
+                &mut gore,
+                &mut dust,
+                &ctx(),
+                &mut rng,
+                &w,
+                true,
+            );
+            let types: Vec<i32> = gore
+                .slots()
+                .iter()
+                .take_while(|g| g.active)
+                .map(|g| g.gore_type)
+                .collect();
+            assert_eq!(types, want, "party {kind} shimmer={shimmer}");
+            let mut twin = UnifiedRandom::new(523);
+            for _ in 0..50 {
+                twin_dust(&mut twin, 30, 44);
+            }
+            for _ in 0..want.len() {
+                let _ky = twin.next_range(10, 31);
+                let _kx = twin.next_range(-20, 21);
+            }
+            assert_eq!(rng.peek(), twin.peek(), "party {kind} shimmer={shimmer} mirrors");
+        }
+    }
+
+    /// `NPC.cs:91489-91492`/`:95039-95050`/`:89145-89161` — the Zoologist's
+    /// `altTexture == 2` (lycanthrope: blood-moon night or full-moon night)
+    /// switches the head/mid pair to 1223/1224 (shimmer 1378/1380); 633 is
+    /// excluded from the party altTexture 1 (`NPC.cs:91480-91482`).
+    #[test]
+    fn w4_f5d_the_zoologist_lycanthrope_matrix() {
+        let mut w = air();
+        w.blood_moon = true;
+        w.day_time = false;
+        let mut n = mob(100.0, 100.0, 30.0, 44.0);
+        for (shimmer, want) in [
+            (false, vec![1223, 1224, 1224, 1221, 1222, 1222]),
+            (true, vec![1378, 1380, 1380, 1382, 1381, 1381]),
+        ] {
+            n.variation_index = if shimmer { 1 } else { 0 };
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(557);
+            prepay(&mut rng, 633, 50, 30, 44, false);
+            let _ = hit_effect_d(&n, 633, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
+            assert_eq!(types, want, "lycanthrope zoologist shimmer={shimmer}");
+            let mut twin = UnifiedRandom::new(557);
+            for _ in 0..50 {
+                twin_dust(&mut twin, 30, 44);
+            }
+            for _ in 0..6 {
+                let _ky = twin.next_range(10, 31);
+                let _kx = twin.next_range(-20, 21);
+            }
+            assert_eq!(
+                rng.peek(),
+                twin.peek(),
+                "lycanthrope zoologist shimmer={shimmer} mirrors"
+            );
+        }
+        // A full-moon night (moonPhase 0, not day) is lycanthrope too
+        // (`NPC.cs:95041-95047`).
+        let mut moon = air();
+        moon.blood_moon = false;
+        moon.day_time = false;
+        moon.moon_phase = 0;
+        n.variation_index = 0;
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(557);
+        prepay(&mut rng, 633, 50, 30, 44, false);
+        let _ = hit_effect_d(&n, 633, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &moon);
+        let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
+        assert_eq!(
+            types,
+            vec![1223, 1224, 1224, 1221, 1222, 1222],
+            "full-moon night is lycanthrope"
+        );
+        // The party altTexture 1 never applies to 633 (`NPC.cs:91480-91482`):
+        // the daytime base matrix even with party_hat set.
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(557);
+        prepay(&mut rng, 633, 50, 30, 44, false);
+        let _ = hit_effect_d_with_party_hat(
+            &n,
+            633,
+            1.0,
+            10.0,
+            &mut gore,
+            &mut dust,
+            &ctx(),
+            &mut rng,
+            &air(),
+            true,
+        );
+        let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
+        assert_eq!(
+            types,
+            vec![1219, 1220, 1220, 1221, 1222, 1222],
+            "the party altTexture stays off for 633"
+        );
     }
 
     /// `NPC.cs:87916-87940` вЂ” the Mechanic ladder 151/152x2/153x2
@@ -10357,7 +10726,8 @@ mod tests {
     #[test]
     fn w4_f5d_the_captain_ladder_and_the_squid_snail_split() {
         let w = air();
-        let n = mob(100.0, 100.0, 30.0, 44.0);
+        let mut n = mob(100.0, 100.0, 30.0, 44.0);
+        n.scale = 1.25;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(641);
@@ -10387,6 +10757,13 @@ mod tests {
                 .map(|g| g.gore_type)
                 .collect();
             assert_eq!(types, want, "kind {kind}");
+            for i in 0..want.len() {
+                assert_eq!(
+                    gore.slot(i).scale,
+                    1.25,
+                    "kind {kind} gore {i}: NPC.cs:89667-89672 passes scale"
+                );
+            }
             // c0842 keep-one: the 20x dust-151 ink burst is the death-dust
             // lane's (`NPC.cs`), so `hit_effect_d` draws none for these kinds.
             assert!(!dust.slots()[0].active, "kind {kind}: the feed owns the ink");
