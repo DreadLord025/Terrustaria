@@ -2261,29 +2261,29 @@ pub(crate) fn apply_game_menu_front_tops(
     }
 }
 
-/// `Main.DrawSurfaceBG_Forest` (`Main.cs:61273-61519`) for one of the four
+/// `Main.DrawSurfaceBG_Forest` (`Main.cs:62955-63204`) for one of the four
 /// tree sets: the three rows with every per-id quirk in the C#'s order —
-/// the row-0 scale/parallax overrides (`:61278-61301`), the row-0 top
-/// rewrites + nudges (`:61311-61358`), the row-1/row-2 top rewrites + nudges
-/// (`:61399-61436`, `:61473-61510`), the row-1 mirror on 51/54 (`:61440`)
-/// and the row-2 `ids[0] == 91` scale/parallax drop (`:61457-61462`).
+/// the row-0 scale/parallax overrides (`:62960-62983`), the row-0 top
+/// rewrites + nudges (`:62993-63040`), the row-1/row-2 top rewrites + nudges
+/// (`:63084-63121`, `:63158-63195`), the row-1 mirror on 51/54 (`:63125`)
+/// and the row-2 `ids[0] == 91` scale/parallax drop (`:63142-63147`).
 /// `ids[0] == 173` swaps row 0's DRAWN sheet to the animated 251..254 frame
-/// (`:61371-61376`) while every offset/rect read keeps id 173 — the caller
+/// (`:63054-63061`) while every offset/rect read keeps id 173 — the caller
 /// passes that resolved frame as `frame_173`.
 pub(crate) fn forest_layers(
     ids: [i32; 3],
     texs: [Option<BgTex>; 3],
     hack: f32,
     frame_173: Option<BgTex>,
-    // B09: `Main.gameMenu` (the front-end layout, `Main.cs:61323-61326`,
-    // `:61412-61416`, `:61482-61486`).
+    // B09: `Main.gameMenu` (the front-end layout, `Main.cs:63005-63008`,
+    // `:63097-63101`, `:63167-63171`).
     game_menu: bool,
 ) -> [FrontLayer; 3] {
     // The C#'s per-row write order is NOT the other biomes' (`front_layers`):
-    // row 0 runs `SetBackgroundOffsets` at `:61302`, multiplies by 2 at
-    // `:61303`, then runs it AGAIN at `:61307` with no re-multiply — a tabled
-    // id's scale ends UN-multiplied. Rows 1/2 multiply FIRST (`:61389`,
-    // `:61453`) and call the offsets once after (`:61391`, `:61455`), so
+    // row 0 runs `SetBackgroundOffsets` at `:62984`, multiplies by 2 at
+    // `:62985`, then runs it AGAIN at `:62989` with no re-multiply — a tabled
+    // id's scale ends UN-multiplied. Rows 1/2 multiply FIRST (`:63073`,
+    // `:63137`) and call the offsets once after (`:63076`, `:63140`), so
     // their tabled scales are un-multiplied too.
     let row = |i: usize, scale: f32, parallax: f32, k: f32, top: f32| FrontLayer {
         tex: texs[i],
@@ -2304,7 +2304,7 @@ pub(crate) fn forest_layers(
         row(1, 1.31 * 2.0, 0.43, 1950.0, 1750.0),
         row(2, 1.34 * 2.0, 0.49, 2100.0, 2000.0),
     ];
-    // Row 0's pre-offset overrides (`Main.cs:61278-61301`), on the
+    // Row 0's pre-offset overrides (`Main.cs:62960-62983`), on the
     // un-multiplied scale.
     match ids[0] {
         91 => {
@@ -2355,7 +2355,7 @@ pub(crate) fn forest_layers(
     rows[1].depth = 1.0 / rows[1].parallax;
     apply_offsets(&mut rows[2], ids[2], false);
     rows[2].depth = 1.0 / rows[2].parallax;
-    // Row 0's post-offset top rewrites + nudges (`Main.cs:61311-61358`).
+    // Row 0's post-offset top rewrites + nudges (`Main.cs:62993-63040`).
     match ids[0] {
         91 | 173 | 184 => {
             rows[0].k = 1600.0;
@@ -2380,7 +2380,7 @@ pub(crate) fn forest_layers(
         343 => -300.0,
         _ => 0.0,
     };
-    // Row 1 (`Main.cs:61385-61445`): the top rewrites, the nudges, the mirror.
+    // Row 1 (`Main.cs:63070-63131`): the top rewrites, the nudges, the mirror.
     match ids[1] {
         329 => {
             rows[1].k = 1900.0;
@@ -2407,8 +2407,8 @@ pub(crate) fn forest_layers(
         _ => 0.0,
     };
     rows[1].flip = ids[1] == 51 || ids[1] == 54;
-    // Row 2 (`Main.cs:61447-61518`): the `ids[0] == 91` drop runs AFTER
-    // `SetBackgroundOffsets` AND after the row's `DrawToDepth` (`:61456`),
+    // Row 2 (`Main.cs:63132-63204`): the `ids[0] == 91` drop runs AFTER
+    // `SetBackgroundOffsets` AND after the row's `DrawToDepth` (`:63141`),
     // so it wins over the table for the X phase but the depth boundary
     // keeps the pre-drop parallax.
     if ids[0] == 91 {
@@ -2441,7 +2441,7 @@ pub(crate) fn forest_layers(
         341 => -50.0,
         _ => 0.0,
     };
-    // The 173 draw-time sheet swap (`Main.cs:61371-61376`): the frame is
+    // The 173 draw-time sheet swap (`Main.cs:63054-63061`): the frame is
     // `251 + (GetBackgroundCounter() / 10) % 4`, a whole sheet (no
     // `GetBackgroundRect` frame — that reads id 173, which has none).
     if ids[0] == 173 {
@@ -2450,7 +2450,7 @@ pub(crate) fn forest_layers(
     rows
 }
 
-/// The 173 tree line's draw-time frame id (`Main.cs:61373`):
+/// The 173 tree line's draw-time frame id (`Main.cs:63056-63058`):
 /// `251 + (GetBackgroundCounter() / 10) % 4`.
 pub(crate) fn forest_173_frame_id(counter: u32) -> i32 {
     251 + (counter / 10 % 4) as i32
@@ -2492,7 +2492,7 @@ pub(crate) fn mushroom_tint(
     })
 }
 
-/// `Main.SetBackgroundOffsets` (`Main.cs:60384-60775`) for the texture ids the
+/// `Main.SetBackgroundOffsets` (`Main.cs:62066-62457`) for the texture ids the
 /// eight surface-variant style tables can produce: the `bgScale`/`bgParallax`
 /// overrides (either may be absent — `222`/`223`/`224`/`237`/`238`/`239` only
 /// replace `bgTopY`, `261`/`262`/`219`/`220`/`221`/`321`/`207` only the
@@ -2506,7 +2506,7 @@ pub(crate) fn mushroom_tint(
 #[allow(clippy::type_complexity)]
 pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)> {
     Some(match id {
-        // Snow styles 5/6/7/8 (`Main.cs:60390-60443`, `:60620-60630`).
+        // Snow styles 5/6/7/8 (`Main.cs:62072-62125`, `:62302-62312`).
         258 => (Some(1.25), Some(0.23), 1800, 850),
         259 => (Some(1.31), Some(0.33), 1950, 1500),
         260 => (Some(1.34), Some(0.40), 2100, 1650),
@@ -2518,13 +2518,13 @@ pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)
         268 => (Some(1.34), Some(0.41), 2100, 1850),
         298 => (Some(1.25), Some(0.35), 2000, 1700),
         299 => (None, Some(0.28), 1600, 1400),
-        // Desert style 4 (`Main.cs:60444-60461`) and style 2's parallax-only
-        // row (`:60617-60619`).
+        // Desert style 4 (`Main.cs:62126-62143`) and style 2's parallax-only
+        // row (`:62299-62301`).
         248 => (Some(1.30), Some(0.37), 1800, 1100),
         249 => (Some(1.40), Some(0.43), 1950, 1200),
         250 => (Some(1.70), Some(0.49), 2000, 1000),
         207 => (None, Some(0.32), 0, 0),
-        // Desert styles 51/52/53 (`Main.cs:60649-60672`): the middle rows
+        // Desert styles 51/52/53 (`Main.cs:62331-62354`): the middle rows
         // share one arm, the far rows another.
         303 | 304 | 305 | 307 | 308 | 309 | 311 | 312 | 313 | 315 | 316 | 317 => {
             (None, Some(0.35), 2400, 1900)
@@ -2620,7 +2620,7 @@ pub(crate) fn layer_y_offset(id: i32) -> f32 {
     }
 }
 
-/// `Main.UpdateOceanWaterLineForAmbience` (`Main.cs:59965-59984`): the ocean
+/// `Main.UpdateOceanWaterLineForAmbience` (`Main.cs:61644-61663`): the ocean
 /// sheet's water-line offset below its `GetLayerYOffset`-adjusted top, in
 /// unscaled sheet pixels (`num2 * Main.bgScale` in the C#). The C# writes
 /// `yScreenPosition = bgTopY + yOffset + num2 * bgScale` and the far-layer-3
@@ -2637,7 +2637,7 @@ pub(crate) fn ocean_water_line_offset(ocean_bg: i32) -> f32 {
 }
 
 /// `Main.GetBackgroundRect`'s `GetBackgroundCounter()` divisor
-/// (`Main.cs:61220-61262`): the animated 2x2 `Background_*` grids advance a
+/// (`Main.cs:62902-62944`): the animated 2x2 `Background_*` grids advance a
 /// frame every N ticks. `0` = the sheet is not animated (the C# returns `null`
 /// and the whole texture is drawn).
 pub(crate) fn background_frame_step(id: i32) -> u32 {
@@ -2655,7 +2655,7 @@ pub(crate) fn background_frame_step(id: i32) -> u32 {
 /// `Frame(2, 2, num % 2, num / 2)` then `Inflate(0, -2)` — XNA's inflate moves
 /// the top down 2 px and shortens the height by 4, in source-texture pixels.
 /// `Main.backgroundWidth/Height` are halved for the animated ids at load
-/// (`Main.cs:59046-59072`), which is why the frame is half the sheet.
+/// (`Main.cs:60679-60715`), which is why the frame is half the sheet.
 pub(crate) fn background_frame(tex: &BgTex, step: u32, counter: u32) -> BgTex {
     if step == 0 {
         return *tex;
@@ -2682,7 +2682,7 @@ pub(crate) fn background_frame(tex: &BgTex, step: u32, counter: u32) -> BgTex {
 ///
 /// Every row is tinted by `ColorOfSurfaceBackgroundsBase * alpha`, where
 /// `alpha` is the biome's `Main.bgAlphaFrontLayer` entry. `counter` is
-/// `Main.GameUpdateCount` (`GetBackgroundCounter`, `Main.cs:61264-61271`).
+/// `Main.GameUpdateCount` (`GetBackgroundCounter`, `Main.cs:62946-62953`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_front_trees(
     r: &mut SpriteRenderer,
@@ -2696,9 +2696,9 @@ pub(crate) fn draw_front_trees(
     tint: [f32; 3],
     counter: u32,
     mut ambience: Option<&mut AmbiencePass<'_>>,
-    // Only the Mushroom body ends with `DrawToDepth(1f)` (`Main.cs:60186`);
-    // the others (incl Snow, `:60302-60382`) leave the stratum to the flush
-    // (`Main.cs:59626`).
+    // Only the Mushroom body ends with `DrawToDepth(1f)` (`Main.cs:61868`);
+    // the others (incl Snow, `:61984-62065`) leave the stratum to the flush
+    // (`Main.cs:61302`).
     closes_with_one: bool,
 ) {
     if alpha <= 0.0 {
@@ -2739,7 +2739,7 @@ pub(crate) fn draw_front_trees(
                 magic * l.k + l.top + sc_adj,
                 l.flip,
                 // `ColorOfSurfaceBackgroundsModified = base * alpha`
-                // (`Main.cs:59533`, `:59829`) premultiplies rgb too; the
+                // (`Main.cs:61202`) premultiplies rgb too; the
                 // Mushroom rows (`tint: Some`) already carry that product.
                 match l.tint {
                     Some(t) => t,
@@ -2749,6 +2749,7 @@ pub(crate) fn draw_front_trees(
                 l.x_shift,
                 l.extra,
                 l.float_stride,
+                None,
             );
         }
     }
@@ -2798,7 +2799,11 @@ fn draw_party_band_min(r: &mut SpriteRenderer, p: &mut AmbiencePass<'_>, min_dep
     *p.party_last = min_depth;
 }
 
-/// `Main.ComputeScAdj`: small vertical screen-space correction for backgrounds.
+/// One `DrawSurfaceBG_BackMountainsStep1` far-mountain row
+/// (`Main.cs:61404-61417`): `bgScale` is fixed at `1f * bgGlobalScaleMultiplier`
+/// (2.0) and `bgWidthScaled = (int)(1024f * bgScale)` once for every far row
+/// (`Main.cs:61486-61497`), so the phase and stride step on that 1024 px basis
+/// while each row draws its own sheet at `bgScale` (`:61413`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bg_layer(
     r: &mut SpriteRenderer,
@@ -2813,8 +2818,20 @@ pub(crate) fn draw_bg_layer(
     tint: [f32; 3],
     alpha: f32,
 ) {
-    draw_bg_layer_x(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, 0.0,
+    draw_bg_layer_impl(
+        r,
+        camera,
+        zoom,
+        screen,
+        tex,
+        scale,
+        parallax,
+        top,
+        flip,
+        tint,
+        alpha,
+        0.0,
+        Some(1024.0),
     );
 }
 
@@ -2823,6 +2840,12 @@ pub(crate) fn draw_bg_layer(
 /// `if (gameMenu) { bgTopY = 230 + pushBGTopHack; bgStartX -= 500; }`
 /// (`Main.cs:61562-61566`), and every Step2 row draws from that `bgStartX`
 /// (`:61413`).
+///
+/// Step2 shares `bgWidthScaled` from Step1 (2048) or the near-forest gate
+/// (`backgroundWidth[treeMntBGSet1[1]] * bgScale`, `Main.cs:61165-61184`,
+/// `:61411-61414`); the caller still passes `None`, so each row derives its
+/// stride from its own `tex.w` — a c2073 residual that needs the `sky.rs`
+/// call sites to pass the shared width.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bg_layer_x(
     r: &mut SpriteRenderer,
@@ -2838,15 +2861,39 @@ pub(crate) fn draw_bg_layer_x(
     alpha: f32,
     x_shift: f32,
 ) {
-    // `ColorOfSurfaceBackgroundsModified = base * alpha` scales rgb as well as
-    // a (`Main.cs:59533`, `:59829`); push_screen feeds a premultiplied blend.
-    let tint = [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha];
-    draw_tiled(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0, false,
+    draw_bg_layer_impl(
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, None,
     );
 }
 
-/// `Main.DrawSurfaceBG`'s cloud-bank start X (`Main.cs:59403`/`:59438`):
+#[allow(clippy::too_many_arguments)]
+fn draw_bg_layer_impl(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    scale: f32,
+    parallax: f32,
+    top: f32,
+    flip: bool,
+    tint: [f32; 3],
+    alpha: f32,
+    x_shift: f32,
+    // Unscaled sheet width the C# static `bgWidthScaled` was computed from;
+    // `None` derives the stride from the drawn sheet's own `tex.w`.
+    phase_width: Option<f32>,
+) {
+    // `ColorOfSurfaceBackgroundsModified = base * alpha` scales rgb as well as
+    // a (`Main.cs:61202`); push_screen feeds a premultiplied blend.
+    let tint = [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha];
+    draw_tiled(
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0, false,
+        phase_width,
+    );
+}
+
+/// `Main.DrawSurfaceBG`'s cloud-bank start X (`Main.cs:61072`/`:61107`):
 /// `(int)(0 - IEEERemainder(phase, num10) - num10/2 - num10)` plus
 /// `(int)cloudBGX`. `num10` is the FLOAT `backgroundWidth * bgScale`; the
 /// whole sum truncates to int once, exactly like the C#. The extra `- num10`
@@ -2868,7 +2915,7 @@ fn cloud_bg_start_f64(phase: f64, num10: f32, x_shift: f32) -> f32 {
 }
 
 /// `Main.DrawSurfaceBG`'s cloud banks only: `bgStartX += (int)Main.cloudBGX[i]`
-/// (`Main.cs:59404`/`:59439`) shifts the tiled phase by the per-frame
+/// (`Main.cs:61073`/`:61108`) shifts the tiled phase by the per-frame
 /// wind-driven counter the C# keeps in the static `Main.cloudBGX[2]`. Unlike
 /// `DrawSurfaceBG_DrawBackMountainsLayer`, the cloud banks phase against the
 /// FLOAT `num10 = backgroundWidth * bgScale` and advance by that float.
@@ -2917,7 +2964,7 @@ pub(crate) fn draw_bg_layer_shifted(
             [num10 * zoom, sh * zoom],
             uv,
             // Storm banks: `ColorOfSurfaceBackgroundsModified * num5`
-            // (`Main.cs:59406`) premultiplies rgb by the same alpha.
+            // (`Main.cs:61075`/`:61079`) premultiplies rgb by the same alpha.
             [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha, alpha],
         );
         x += num10;
@@ -2946,6 +2993,10 @@ fn draw_tiled(
     // the phase and the half-stride (`Main.cs:62711-62713`, `:62723`), while
     // every other row goes through the int `bgWidthScaled`.
     float_stride: bool,
+    // Unscaled sheet width for the int `bgWidthScaled` stride/phase: `Some(1024.0)`
+    // for `BackMountainsStep1`'s fixed `(int)(1024f * bgScale)` (`Main.cs:61490`),
+    // `None` for the drawn sheet's own `tex.w`.
+    phase_width: Option<f32>,
 ) {
     // Terraria renders `DrawSurfaceBG` under `BackgroundViewMatrix` (`Main.cs:
     // 63738-63739`), whose zoom is `ForcedMinimumZoom = max(max(1,
@@ -2963,8 +3014,9 @@ fn draw_tiled(
     // `Main.bgWidthScaled` is `(int)(width * bgScale)` — an int — while the sprite
     // itself is drawn at the float `bgScale`, so the stride, the phase and the
     // half-stride offset are all truncated but the quad is not. The desert row 0
-    // is the exception: its stride/phase stay the float width.
-    let stride = if float_stride { sw } else { sw as i32 as f32 };
+    // is the exception: its stride/phase stay the float width. `BackMountainsStep1`
+    // supplies the shared 1024 px basis instead of the row's own sheet width.
+    let stride = tiled_stride(tex.w, scale, float_stride, phase_width);
     // `if (bgWidthScaled <= 0) return;` (`Main.cs:61900-61903`, `:61933-61936`,
     // `:61964-61967`, `:62840-62843`): a sub-pixel sheet truncates `stride` to 0;
     // the C# skips the row, the loop must not spin on `x += 0`.
@@ -3023,6 +3075,15 @@ fn draw_tiled(
     }
 }
 
+/// Stride/phase width of [`draw_tiled`]: `(int)(phase_width.unwrap_or(tex_w) * scale)`
+/// — the C# row's own `bgWidthScaled = (int)(backgroundWidth * bgScale)`, or the
+/// Step1 static `(int)(1024f * bgScale)` when a phase width is supplied — with
+/// the desert row 0's float-width exception (`Main.cs:62711-62713`).
+fn tiled_stride(tex_w: f32, scale: f32, float_stride: bool, phase_width: Option<f32>) -> f32 {
+    let width = phase_width.unwrap_or(tex_w) * scale;
+    if float_stride { width } else { width as i32 as f32 }
+}
+
 /// `bgStartX` of [`draw_tiled`]: `(int)(0.0 - Math.IEEERemainder((double)
 /// screenPosition.X * bgParallax, stride) - (double)half) + x_shift`
 /// (`Main.cs:61492`, desert `:62713`). The product and remainder are the double
@@ -3040,11 +3101,12 @@ pub(crate) fn tiled_start_x(
     (0.0 - rem - half) as i32 as f32 + x_shift
 }
 
-/// `Main.ComputeScAdj`: a screen-height/altitude correction subtracted from every
-/// background layer's top.
+/// `Main.ComputeScAdj` (`Main.cs:65674-65695`): a screen-height/altitude
+/// correction subtracted from every background layer's top. Mirrors the C#
+/// `(float)(worldSurface * 16.0) / (screenY + screenHeight)` with no floor
+/// on either operand.
 pub(crate) fn bg_scale_adjust(world: &World, view_top: f32, view_height: f32) -> f32 {
-    let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
-    let num = world_surface_px / (view_top + view_height).max(1.0);
+    let num = (world.world_surface * f64::from(TILE_PX)) as f32 / (view_top + view_height);
     let mut altitude = world.height as f32 * 0.15 * TILE_PX - view_top;
     if altitude < 0.0 {
         altitude = 0.0;
@@ -3689,7 +3751,7 @@ mod surface_variant_bg_tests {
 
     #[test]
     fn background_offsets_match_set_background_offsets() {
-        // Spot rows of `Main.SetBackgroundOffsets` (`Main.cs:60384-60775`):
+        // Spot rows of `Main.SetBackgroundOffsets` (`Main.cs:62066-62457`):
         // corrupt style 4, jungle style 5, mushroom style 2, crimson style 6.
         assert_eq!(bg_offsets(240), Some((Some(1.15), Some(0.30), 1800, 1500)));
         assert_eq!(bg_offsets(242), Some((Some(1.34), Some(0.49), 2100, 1400)));
@@ -3716,7 +3778,7 @@ mod surface_variant_bg_tests {
 
     #[test]
     fn layer_y_offsets_match_get_layer_y_offset() {
-        // The whole switch (`Main.cs:59744-59795`), spot rows per arm.
+        // The whole switch (`Main.cs:61419-61476`), spot rows per arm.
         assert_eq!(layer_y_offset(59), -550.0);
         for id in [93, 168, 169, 170] {
             assert_eq!(layer_y_offset(id), -50.0, "id {id}");
@@ -3751,7 +3813,7 @@ mod surface_variant_bg_tests {
 
     #[test]
     fn w4_g71_snow_desert_ocean_offsets_match_set_background_offsets() {
-        // Snow styles 5/6/7/8 (`Main.cs:60390-60443`, `:60620-60630`).
+        // Snow styles 5/6/7/8 (`Main.cs:62072-62125`, `:62302-62312`).
         assert_eq!(bg_offsets(258), Some((Some(1.25), Some(0.23), 1800, 850)));
         assert_eq!(bg_offsets(259), Some((Some(1.31), Some(0.33), 1950, 1500)));
         assert_eq!(bg_offsets(260), Some((Some(1.34), Some(0.40), 2100, 1650)));
@@ -3764,13 +3826,13 @@ mod surface_variant_bg_tests {
         // Style 8's rows: 298 keeps the scale, 299 keeps the caller's scale.
         assert_eq!(bg_offsets(298), Some((Some(1.25), Some(0.35), 2000, 1700)));
         assert_eq!(bg_offsets(299), Some((None, Some(0.28), 1600, 1400)));
-        // Desert style 4 (`:60444-60461`) + style 2's parallax-only 207.
+        // Desert style 4 (`:62126-62143`) + style 2's parallax-only 207.
         assert_eq!(bg_offsets(248), Some((Some(1.30), Some(0.37), 1800, 1100)));
         assert_eq!(bg_offsets(249), Some((Some(1.40), Some(0.43), 1950, 1200)));
         assert_eq!(bg_offsets(250), Some((Some(1.70), Some(0.49), 2000, 1000)));
         assert_eq!(bg_offsets(207), Some((None, Some(0.32), 0, 0)));
         // Desert styles 51/52/53: the shared middle-row arm and far-row arm
-        // (`:60649-60672`); the 2x2-animated middles keep their frame steps.
+        // (`:62331-62354`); the 2x2-animated middles keep their frame steps.
         for id in [303, 304, 305, 307, 308, 309, 311, 312, 313, 315, 316, 317] {
             assert_eq!(bg_offsets(id), Some((None, Some(0.35), 2400, 1900)), "id {id}");
         }
@@ -3793,7 +3855,7 @@ mod surface_variant_bg_tests {
 
     #[test]
     fn w4_g71_ocean_water_line_matches_update_ocean_water_line_for_ambience() {
-        // `Main.cs:59969-59981`: the five classic sheets sit 102 px below the
+        // `Main.cs:61644-61663`: the five classic sheets sit 102 px below the
         // layer top, the shimmer ocean 283 at 124; 332/340 keep num2 = 0.
         for id in [28, 110, 111, 209, 210] {
             assert_eq!(ocean_water_line_offset(id), 102.0, "ocean {id}");
@@ -3854,7 +3916,7 @@ mod surface_variant_bg_tests {
 
     #[test]
     fn background_frame_steps_match_get_background_rect() {
-        // `Main.cs:61226-61258`.
+        // `Main.cs:62902-62944`.
         assert_eq!(background_frame_step(235), 20);
         assert_eq!(background_frame_step(219), 15);
         assert_eq!(background_frame_step(271), 15);
@@ -3971,10 +4033,50 @@ mod surface_variant_bg_tests {
         let t_g = mushroom_tint([0.0, 200.0 / 255.0, 0.0], 0.3, 0.5, [0.0, 0.0, 0.0], 0.0);
         assert_eq!((t_g[1] * 255.0) as i32, 60);
     }
+
+    /// c2075: `Main.ComputeScAdj` (`Main.cs:65674-65695`) divides
+    /// `(float)(worldSurface * 16.0)` by `screenY + screenHeight` with no
+    /// `.max(1.0)` floors: a zero `worldSurface` gives `num = 0 -> scAdj = 0`,
+    /// and a sub-1 denominator divides through.
+    #[test]
+    fn bg_scale_adjust_matches_compute_sc_adj_without_floors() {
+        let mut w = World::new("t".into(), 4200, 1200);
+        w.world_surface = 0.0;
+        // The old numerator floor produced 16/1800 * ... * -500 != 0.
+        assert_eq!(bg_scale_adjust(&w, 900.0, 900.0), 0.0);
+        w.world_surface = 300.0;
+        // view_top + view_height = 0.5 (old floor clamped it to 1.0);
+        // altitude = 1200*0.15*16 - 2880 = 0 -> factor -500 (height <= 1200).
+        let got = bg_scale_adjust(&w, 2880.0, -2879.5);
+        let expected = (4800.0f32 / 0.5) * (0.45 - 0.0) * -500.0;
+        assert_eq!(got, expected);
+    }
+
+    /// c2073 (Step1 half): `DrawSurfaceBG_BackMountainsStep1` fixes
+    /// `bgWidthScaled = (int)(1024f * bgScale)` once for every far row
+    /// (`Main.cs:61490-61497`) and `DrawSurfaceBG_DrawBackMountainsLayer`
+    /// steps `bgStartX + bgWidthScaled * i` (`:61413`); the stride/phase
+    /// must not follow the drawn sheet's own `tex.w`. Step2's shared
+    /// `treeMntBGSet1[1]` stride is the cross-file residual.
+    #[test]
+    fn step1_mountains_stride_on_1024_times_scale_not_the_sheet_width() {
+        for tex_w in [512.0, 1024.0, 2048.0] {
+            assert_eq!(
+                tiled_stride(tex_w, 2.0, false, Some(1024.0)),
+                2048.0,
+                "sheet {tex_w}"
+            );
+        }
+        // Rows without a shared phase width keep the sheet-derived stride.
+        assert_eq!(tiled_stride(512.0, 2.0, false, None), 1024.0);
+        assert_eq!(tiled_stride(1024.0, 2.0, false, None), 2048.0);
+        // Phase/stride are the shared 2048 px: IEEERemainder(0, 2048) - 1024.
+        assert_eq!(tiled_start_x(0.0, 0.15, 2048.0, 1024.0, 0.0), -1024.0);
+    }
 }
 
-/// W4-g70: `DrawSurfaceBG_Forest`'s per-id parallax math (`Main.cs:61273-61519`)
-/// and the forest rows of `SetBackgroundOffsets` (`:60536-60770`). The tops
+/// W4-g70: `DrawSurfaceBG_Forest`'s per-id parallax math (`Main.cs:62955-63204`)
+/// and the forest rows of `SetBackgroundOffsets` (`:62066-62457`). The tops
 /// carry the front loop's `pushBGTopHack = -150`. Written, not run.
 #[cfg(test)]
 mod w4_g70_forest_layer_tests {
@@ -3989,7 +4091,7 @@ mod w4_g70_forest_layer_tests {
     /// Style 0 (`[9, 10, 11]`): the plain row bases — scale 1.25/1.31/1.34 x2,
     /// parallax 0.40/0.43/0.49, tops 1500/1750/2000 minus the 150 hack. The
     /// row-0 double offsets call is a no-op for untabled ids, so its ×2
-    /// survives (`Main.cs:61302-61307`).
+    /// survives (`Main.cs:62984-62989`).
     #[test]
     fn style_zero_keeps_the_row_bases() {
         let rows = forest_layers([9, 10, 11], [tex(); 3], HACK, None, false);
@@ -4009,7 +4111,7 @@ mod w4_g70_forest_layer_tests {
     }
 
     /// Style 1 (`[50, 51, 52]`): the -50 nudges on every row and the row-1
-    /// mirror (`Main.cs:61327-61330`, `:61417-61420`, `:61440`, `:61487-61490`).
+    /// mirror (`Main.cs:63009-63012`, `:63102-63105`, `:63125`, `:63172-63175`).
     #[test]
     fn style_one_nudges_fifty_and_mirrors_row_one() {
         let rows = forest_layers([50, 51, 52], [tex(); 3], HACK, None, false);
@@ -4022,8 +4124,8 @@ mod w4_g70_forest_layer_tests {
 
     /// Style 3 (`[91, -1, 92]`): row 0 drops to 0.27/1.2 and its top rewrites
     /// to 1600/1400 then +200; row 2 drops to 0.42/1.3 AFTER the offsets call
-    /// and nudges +150 (`Main.cs:61278-61282`, `:61311-61314`, `:61335-61338`,
-    /// `:61457-61462`, `:61495-61498`).
+    /// and nudges +150 (`Main.cs:62960-62964`, `:62993-62996`, `:63017-63020`,
+    /// `:63142-63147`, `:63180-63183`).
     #[test]
     fn style_91_rewrites_row_zero_and_drops_row_two() {
         let rows = forest_layers([91, -1, 92], [tex(), None, tex()], HACK, None, false);
@@ -4041,7 +4143,7 @@ mod w4_g70_forest_layer_tests {
 
     /// Style 6 (`[173, -1, -1]`): row 0 is 0.25/1.3, top 1600/1400 +200, and
     /// the DRAWN sheet is the 251..254 frame the caller resolved
-    /// (`Main.cs:61283-61287`, `:61315-61318`, `:61339-61342`, `:61371-61376`).
+    /// (`Main.cs:62965-62969`, `:62997-63000`, `:63021-63024`, `:63054-63061`).
     #[test]
     fn style_173_swaps_the_drawn_sheet_to_the_frame() {
         let frame = Some(BgTex { uv: [0.5, 0.5, 1.0, 1.0], w: 100.0, h: 100.0 });
@@ -4050,7 +4152,7 @@ mod w4_g70_forest_layer_tests {
         assert!((rows[0].scale - 2.6).abs() < 1e-6);
         assert_eq!((rows[0].k, rows[0].top), (1600.0, 1450.0));
         assert_eq!(rows[0].tex, frame);
-        // The frame id ladder: 251 + (counter / 10) % 4 (`Main.cs:61373`).
+        // The frame id ladder: 251 + (counter / 10) % 4 (`Main.cs:63056-63058`).
         assert_eq!(forest_173_frame_id(0), 251);
         assert_eq!(forest_173_frame_id(9), 251);
         assert_eq!(forest_173_frame_id(10), 252);
@@ -4060,9 +4162,9 @@ mod w4_g70_forest_layer_tests {
 
     /// Style 10 (`[282, -1, -1]`): the 1.4 pre-write is dead — the id's own
     /// `SetBackgroundOffsets` entry (2.6/0.25, 1800/1340) overwrites it, and
-    /// the second offsets call (`:61307`) lands AFTER the ×2 with no
-    /// re-multiply, so the tabled scale stays 2.6 (`Main.cs:61298-61307`,
-    /// `:60542-60547`).
+    /// the second offsets call (`:62989`) lands AFTER the ×2 with no
+    /// re-multiply, so the tabled scale stays 2.6 (`Main.cs:62980-62989`,
+    /// `:62224-62229`).
     #[test]
     fn style_282_rides_its_offsets_table_entry() {
         let rows = forest_layers([282, -1, -1], [tex(), None, None], HACK, None, false);
@@ -4074,7 +4176,7 @@ mod w4_g70_forest_layer_tests {
     /// Style 11 (`[330, 329, 328]`): row 0's table top 1750/1450 then -150;
     /// row 1's 1900/1600 rewrite then -150 — its tabled scale 2.29 lands
     /// after the ×2 un-multiplied; row 2's 2600/2300 rewrite then -150,
-    /// scale 2.01 likewise (`Main.cs:61389-61391`, `:61453-61455`).
+    /// scale 2.01 likewise (`Main.cs:63073-63076`, `:63137-63140`).
     #[test]
     fn style_11_rewrites_all_three_rows() {
         let rows = forest_layers([330, 329, 328], [tex(); 3], HACK, None, false);
@@ -4090,7 +4192,7 @@ mod w4_g70_forest_layer_tests {
 
     /// Style 13 (`[343, 342, 341]`): row 0 table 1650/1550 then -300; row 1
     /// parallax 0.25 + -300; row 2 parallax 0.30 + -50 and the 15-tick
-    /// `GetBackgroundRect` frame step (`Main.cs:61249-61253`).
+    /// `GetBackgroundRect` frame step (`Main.cs:62930-62932`).
     #[test]
     fn style_13_nudges_and_animates_row_two() {
         let rows = forest_layers([343, 342, 341], [tex(); 3], HACK, None, false);
@@ -4103,8 +4205,8 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(rows[2].frame_step, 15);
     }
 
-    /// The forest `SetBackgroundOffsets` rows verbatim (`Main.cs:60536-60547`,
-    /// `:60716-60770`): scale/parallax/num/num2, `None` where the C# leaves
+    /// The forest `SetBackgroundOffsets` rows verbatim (`Main.cs:62218-62229`,
+    /// `:62398-62452`): scale/parallax/num/num2, `None` where the C# leaves
     /// the caller's value.
     #[test]
     fn the_forest_offsets_rows_match_the_csharp_switch() {
@@ -4125,7 +4227,7 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(bg_offsets(173), None);
     }
 
-    /// `GetLayerYOffset`'s forest-hill arms (`Main.cs:59744-59793`).
+    /// `GetLayerYOffset`'s forest-hill arms (`Main.cs:61419-61476`).
     #[test]
     fn the_hill_y_offsets_match_the_csharp_switch() {
         assert_eq!(layer_y_offset(7), 0.0);
