@@ -1,22 +1,22 @@
 //! Potion USE machinery (S1-P-i37) — the `Player.ItemCheck` potion arm
-//! (`Player.cs:42756-42758` + `:42867-42883`), `ApplyPotionDelay`
-//! (`Player.cs:51853-51886`), `ApplyLifeAndOrMana` (`Player.cs:51888-51952`),
-//! the buff-potion grant (`Player.cs:42876-42883`), the generic consumable
-//! tail (`Player.cs:43280-43326`), the quick-use family (`QuickHeal`
-//! `Player.cs:5501-5596`, `QuickMana` `Player.cs:5598-5649`) and the
+//! (`Player.cs:43166-43169` + `:43277-43293`), `ApplyPotionDelay`
+//! (`Player.cs:52508-52543`), `ApplyLifeAndOrMana` (`Player.cs:52545-52612`),
+//! the buff-potion grant (`Player.cs:43286-43293`), the generic consumable
+//! tail (`Player.cs:43691-43737`), the quick-use family (`QuickHeal`
+//! `Player.cs:5496-5591`, `QuickMana` `Player.cs:5593-5644`) and the
 //! per-tick sickness clocks (`potionDelay`/`manaPotionDelay` decrements
-//! `Player.cs:24718-24724`, the buff-21 mirror `:11719-11722`, the buff-94
-//! Mana Sickness arm `:10318-10327`).
+//! `Player.cs:24896-24903`, the buff-21 mirror `:11794-11796`, the buff-94
+//! Mana Sickness arm `:10393-10402`).
 //!
 //! Scope note (census): the buff EFFECTS themselves (Ironskin +8 defense,
 //! Swiftness +0.25 move speed, …) already landed with S1-E-7 waves A-D
 //! (`player.rs`'s buff scan + `buff_effects*.rs`); this module only ports
 //! the USE side — the sickness gates, the durations/buff ids the item rows
 //! carry, the heal/mana restore and the stack consume. `QuickBuff`
-//! (`Player.cs:5766-6017`) lands with W4-a5: the food-priority ladder
+//! (`Player.cs:5763-6002`) lands with W4-a5: the food-priority ladder
 //! (`quick_buff_pick_best_food_item`), the slot-order buff ladder, the
-//! `ShouldUseItem`/`ShouldBotherUsingThisBuff` exclusions + the `:5879-
-//! 5890` mana pay (`quick_buff_should_use_item`), the buff-27 fairy trio
+//! `ShouldUseItem`/`ShouldBotherUsingThisBuff` exclusions + the
+//! `TryStartUse` gate (`quick_buff_should_use_item`), the buff-27 fairy trio
 //! roll and the last-used `UseSound` play (`quick_buff`). The B-key press
 //! latch is the `world_sim/player.rs` seam (`quick_buff_prev`, the
 //! `quick_mana_prev` precedent; `TriggersSet.cs:801-804`).
@@ -25,59 +25,60 @@
 //! the i54 branch (`hotbar.rs` + `world_sim/player.rs`); this module is the
 //! canonical USE machinery (`Player.QuickHeal` proper) — the merge takes
 //! i54's edge latch calling THIS `quick_heal`, not its inline drink copy.
-//! The mana-flower auto-QuickMana inside `CheckMana` (`Player.cs:52588-
-//! 52609`) is i19's seam: it calls this module's `quick_mana`. The magic-
+//! The mana-flower auto-QuickMana inside `CheckMana` (`Player.cs:53249-
+//! 53269`) is i19's seam: it calls this module's `quick_mana`. The magic-
 //! damage sickness TAIL (`apply_magic_damage_sickness_tail` below) is
-//! exported for i19's `Update` fold (`Player.cs:25900-25911`).
+//! exported for i19's `Update` fold (`Player.cs:26082-26093`).
 //!
 //! Deliberate seams (ANALYSIS "Potion use (S1-P-i37)"):
-//! - the mid-swing `ItemTimeIsZero` heal/buff window (`:42856-42883`) folds
+//! - the mid-swing `ItemTimeIsZero` heal/buff window (`:43266-43293`) folds
 //!   onto the press tick (the food arm's existing swing seam) — the RNG
 //!   ORDER is preserved (delay roll before heal roll), only the tick shifts;
 //! - the `AdjustRemainingPotionSickness` hook sits after the port's whole
-//!   equip fold rather than strictly after `UpdateEquips` (`:25640`) — no
+//!   equip fold rather than strictly after `UpdateEquips` (`:25814`) — no
 //!   other pass writes buff-21 timers, so the rescale is order-identical.
 //!
 //! C# source map (all line numbers into `decompiled/Terraria/`):
 //! - `Item.potionDelay = 3600`, `restorationDelay = 2700`, `eggnogDelay =
-//!   2400`, `mushroomDelay = 1800`: `Item.cs:49968-49971`.
-//! - `Player.manaSickTime = 300`: `Player.cs:57101`;
-//!   `PhilosopherStoneDurationMultiplier = 0.75f`: `Player.cs:57112`.
+//!   2400`, `mushroomDelay = 1800`: `Item.cs:86-92`.
+//! - `Player.manaSickTime = 300`: `Player.cs:958`;
+//!   `PhilosopherStoneDurationMultiplier = 0.75f`: `Player.cs:2390`.
 //! - the delay-time fields' per-tick rebuild + pStone scaling:
-//!   `Player.cs:25477-25486`; `AdjustRemainingPotionSickness`:
-//!   `Player.cs:28939-28952` (called at `:25640-25643` on a pStone change).
-//! - `DebugOptions.ManaPotionDelay` is a false static ctor assignment
-//!   (`Testing/DebugOptions.cs:28` field, `:86` ctor) — its arms stay
+//!   `Player.cs:25659-25667`; `AdjustRemainingPotionSickness`:
+//!   `Player.cs:29178-29191` (called at `:25821-25824` on a pStone change).
+//! - `DebugOptions.ManaPotionDelay` is a false static field initializer
+//!   (`Testing/DebugOptions.cs:28`) — its arms stay
 //!   constants-off, cited inline. `DebugOptions.ManaV2` is TRUE in the
-//!   shipped build (`:26` field, `:85` ctor) — but that lane (cast-at-0-mana,
-//!   the ×2.5 slow, `CheckMana`'s flower arm `:52588-52608`) is the i19
+//!   shipped build (`:26`) — but that lane (cast-at-0-mana,
+//!   the ×2.5 slow, `CheckMana`'s flower arm `:53249-53269`) is the i19
 //!   magic-mana worker's machinery; THIS module only ports the ManaV2-
 //!   independent halves: the full-mana QuickMana gate reads `!ManaV2`
-//!   (`:5600`) so it does NOT block, and the `:51946-51948` UndoSlowMagicUse
+//!   (`:5595`) so it does NOT block, and the `:52606-52609` UndoSlowMagicUse
 //!   arm is noted at its site.
 //!
 //! RNG order (the drink-path draws, both Strange Brew 3001):
-//! 1. `ApplyPotionDelay`: `Main.rand.Next(2400, 4200 + 1)` (`:51857`) —
-//!    drawn at the use START (`:42758`), BEFORE the heal;
-//! 2. the `ItemCheck_StartActualUse` sound's pitch draw (`:51680-51698`);
+//! 1. `ApplyPotionDelay`: `Main.rand.Next(2400, 4200 + 1)` (`:52514`) —
+//!    drawn at the use START (`:43168`), BEFORE the heal;
+//! 2. the `ItemCheck_StartActualUse` sound's pitch draw (`:52405-52422`);
 //! 3. the mouth particles (`ItemCheck_EmitFoodParticles` /
 //!    `EmitDrinkParticles`, called at `:43260-43261` BEFORE the mid-swing
-//!    window): the food gate `Next(2)` + 5 argument draws (`:44149-44157`)
+//!    window): the food gate `Next(2)` + 5 argument draws (`:44149-44156`)
 //!    and/or the drink's 5 (`:44168-44175`), then each
 //!    `Dust.NewDustPerfect`'s six `NewDust` internals;
-//! 4. `ApplyLifeAndOrMana`: `Main.rand.Next(healLife, 120 + 1)` (`:51895`)
-//!    then `Main.rand.NextFloat()` (`:51898`, the i-frame roll 240/120/60
+//! 4. `ApplyLifeAndOrMana`: `Main.rand.Next(healLife, 120 + 1)` (`:52553`)
+//!    then `Main.rand.NextFloat()` (`:52556`, the i-frame roll 240/120/60
 //!    at <=0.1 / <=0.3 / <=0.6).
 //! The QuickBuff path adds ONE `Main.rand.Next(3)` per buff-27 (fairy)
-//! candidate (`:5901`, unconditional — even on a refused pet), then the
+//! candidate (`:5886`, unconditional — even on a refused pet), then the
 //! tail use-sound's pitch draw. All ride the `UpdatePlayers` named stream
-//! (`Player.ItemCheck` under the `Main.cs:17754` swap); the callers hand
+//! (`Player.ItemCheck` under the `Main.cs:18034` swap); the callers hand
 //! it in.
 //! Mouth particles: the C# calls both emitters on EVERY animation tick
 //! (`itemAnimation >= 1`, `:43260-43261`); the port folds those ticks onto
-//! the press tick and emits ONCE per use — the bodies (tables, gate, mouth
-//! draws, type-284 dust) are verbatim, the draw COUNT is reduced (see
-//! `emit_food_particles` / `emit_drink_particles`).
+//! the press tick and currently emits ONCE per use: the bodies (tables,
+//! gate, mouth draws, type-284 dust) are verbatim, but the per-tick draw
+//! COUNT still needs a per-tick hook from the swing tick (`world_sim/editing.rs`,
+//! cross-file; tracked as PARTIAL in the F520 report, c1495/a05-380).
 
 use glam::Vec2;
 use tr_core::particles::Color;
@@ -89,31 +90,31 @@ use crate::item::ItemSlot;
 use crate::player::Player;
 use crate::registry::{self, ItemDef};
 
-/// `BuffID.PotionSickness` (`ID/BuffID.cs:213`).
+/// `BuffID.PotionSickness` (`ID/BuffID.cs:195`).
 pub const POTION_SICKNESS: i32 = 21;
-/// `BuffID.ManaSickness` (`ID/BuffID.cs:359`).
+/// `BuffID.ManaSickness` (`ID/BuffID.cs:341`).
 pub const MANA_SICKNESS: i32 = 94;
-/// `Player.manaSickTime = 300` (`Player.cs:57101`) — the Mana Sickness
-/// duration `ApplyLifeAndOrMana` grants (`:51938`) and the reduction's
-/// denominator (`:10326`).
+/// `Player.manaSickTime = 300` (`Player.cs:958`) — the Mana Sickness
+/// duration `ApplyLifeAndOrMana` grants (`:52597`) and the reduction's
+/// denominator (`:10401`).
 pub const MANA_SICK_TIME: i32 = 300;
-/// `Item.potionDelay = 3600` (`Item.cs:49968`) — 60 s.
+/// `Item.potionDelay = 3600` (`Item.cs:86`) — 60 s.
 pub const POTION_DELAY: i32 = 3600;
-/// `Item.restorationDelay = 2700` (`Item.cs:49969`) — 45 s.
+/// `Item.restorationDelay = 2700` (`Item.cs:88`) — 45 s.
 pub const RESTORATION_DELAY: i32 = 2700;
-/// `Item.eggnogDelay = 2400` (`Item.cs:49970`) — 40 s.
+/// `Item.eggnogDelay = 2400` (`Item.cs:90`) — 40 s.
 pub const EGGNOG_DELAY: i32 = 2400;
-/// `Item.mushroomDelay = 1800` (`Item.cs:49971`) — 30 s.
+/// `Item.mushroomDelay = 1800` (`Item.cs:92`) — 30 s.
 pub const MUSHROOM_DELAY: i32 = 1800;
-/// `Player.PhilosopherStoneDurationMultiplier = 0.75f` (`Player.cs:57112`).
+/// `Player.PhilosopherStoneDurationMultiplier = 0.75f` (`Player.cs:2390`).
 pub const PHILOSOPHER_STONE_MULTIPLIER: f32 = 0.75;
 
 /// The `Player.potionDelayTime`/`restorationDelayTime`/`mushroomDelayTime`
-/// trio (`Player.cs:2886-2892`), rebuilt every tick from the `Item` statics
+/// trio (`Player.cs:2870-2876`), rebuilt every tick from the `Item` statics
 /// and scaled by 0.75 under the Philosopher's Stone family
-/// (`Player.cs:25477-25486`). `eggnogDelayTime` is NOT scaled (`:25478-25480`
+/// (`Player.cs:25659-25667`). `eggnogDelayTime` is NOT scaled (`:25659-25661`
 /// rebuilds only the three; the eggnog field keeps its `Item.eggnogDelay`
-/// initializer, `:2890`).
+/// initializer, `:2874`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PotionDelayTimes {
     pub potion: i32,
@@ -122,7 +123,7 @@ pub struct PotionDelayTimes {
 }
 
 impl PotionDelayTimes {
-    /// `Player.cs:25478-25486`: the bases, then the pStone `(int)(f32 *
+    /// `Player.cs:25659-25667`: the bases, then the pStone `(int)(f32 *
     /// 0.75f)` truncation on the three scaled rows.
     pub fn rebuild(p_stone: bool) -> Self {
         let mut t = Self {
@@ -139,19 +140,19 @@ impl PotionDelayTimes {
     }
 }
 
-/// `Player.ApplyPotionDelay` (`Player.cs:51853-51886`): the Potion Sickness
+/// `Player.ApplyPotionDelay` (`Player.cs:52508-52543`): the Potion Sickness
 /// duration by item type, then `AddBuff(21, potionDelay)`. The Strange Brew
-/// 3001 draws `Next(2400, 4201)` FIRST (`:51857`) and scales the roll by
-/// 0.75 under pStone (`:51858-51861`); the Restoration 227/126 pair rides
-/// `restorationDelayTime` (`:51864-51868`); the Eggnog 1912 and the Mushroom
-/// 5 ride their own times AND reset hunger (`:51869-51880`); everything
-/// else rides `potionDelayTime` (`:51881-51885`).
+/// 3001 draws `Next(2400, 4201)` FIRST (`:52514`) and scales the roll by
+/// 0.75 under pStone (`:52515-52518`); the Restoration 227/126 pair rides
+/// `restorationDelayTime` (`:52521-52525`); the Eggnog 1912 and the Mushroom
+/// 5 ride their own times AND reset hunger (`:52526-52537`); everything
+/// else rides `potionDelayTime` (`:52538-52542`).
 ///
 /// W4-e10 — returns the hunger transition flag: true when the passed-through
-/// `UpdateHungerBuffs` fired the 333-expiry arm (`Player.cs:12127-12139`).
+/// `UpdateHungerBuffs` fired the 333-expiry arm (`Player.cs:12201-12215`).
 /// The Eggnog/Mushroom `TryToResetHungerToNeutral` call is SILENT: it zeroes
-/// the 332/333/334 timers first (`:12088`), so its follow-up ladder skips
-/// every one of them (`:12102-12105`) — no 334 grant, no
+/// the 332/333/334 timers first (`:12164`), so its follow-up ladder skips
+/// every one of them (`:12178-12181`) — no 334 grant, no
 /// `PlaySound(SoundID.Hungry)`. The chime belongs to the per-tick frame
 /// ladder (`buff_effects_frame::update_hunger_buffs_frame`); these `false`
 /// returns keep the source shape.
@@ -164,30 +165,30 @@ pub fn apply_potion_delay(
     remix: bool,
 ) -> bool {
     if def.id == 3001 {
-        // `:51857`: `Next(2400, 4200 + 1)` — the upper bound is EXCLUSIVE in
+        // `:52514`: `Next(2400, 4200 + 1)` — the upper bound is EXCLUSIVE in
         // the C# `Next(min, max)`, the +1 makes 4200 reachable.
         p.potion_delay = rng.next_range(2400, 4200 + 1);
         if p.p_stone {
-            // `:51860`: `(int)((float)potionDelay * 0.75f)`.
+            // `:52517`: `(int)((float)potionDelay * 0.75f)`.
             p.potion_delay = (p.potion_delay as f32 * PHILOSOPHER_STONE_MULTIPLIER) as i32;
         }
-        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:51862`
+        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:52519`
         false
     } else if def.id == 227 || def.id == 126 {
-        p.potion_delay = times.restoration; // `:51866`
-        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:51867`
+        p.potion_delay = times.restoration; // `:52523`
+        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:52524`
         false
     } else if def.id == 1912 {
-        p.potion_delay = EGGNOG_DELAY; // `:51871` (`eggnogDelayTime`, unscaled)
-        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:51872`
-        try_to_reset_hunger_to_neutral(p, dont_starve, remix) // `:51873`
+        p.potion_delay = EGGNOG_DELAY; // `:52528` (`eggnogDelayTime`, unscaled)
+        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:52529`
+        try_to_reset_hunger_to_neutral(p, dont_starve, remix) // `:52530`
     } else if def.id == 5 {
-        p.potion_delay = times.mushroom; // `:51877`
-        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:51878`
-        try_to_reset_hunger_to_neutral(p, dont_starve, remix) // `:51879`
+        p.potion_delay = times.mushroom; // `:52534`
+        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:52535`
+        try_to_reset_hunger_to_neutral(p, dont_starve, remix) // `:52536`
     } else {
-        p.potion_delay = times.potion; // `:51883`
-        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:51884`
+        p.potion_delay = times.potion; // `:52540`
+        p.buffs.add_buff(POTION_SICKNESS, p.potion_delay); // `:52541`
         false
     }
 }
@@ -201,75 +202,75 @@ pub fn apply_potion_delay(
 /// body; the port has no `&mut App` here, so it hands the amounts back
 /// instead of queueing the mana one on the next-tick drain).
 ///
-/// RNG order: the Strange Brew heal roll `Next(healLife, 121)` (`:51895`)
-/// THEN the i-frame `NextFloat()` (`:51898`). Both only for type 3001.
+/// RNG order: the Strange Brew heal roll `Next(healLife, 121)` (`:52553`)
+/// THEN the i-frame `NextFloat()` (`:52556`). Both only for type 3001.
 pub fn apply_life_and_or_mana(
     p: &mut Player,
     def: &ItemDef,
     rng: &mut UnifiedRandom,
 ) -> (Option<i32>, Option<i32>) {
-    let mut num = def.heal_life; // `:51890`
-    let mut heal_mana = def.heal_mana; // `:51891`
+    let mut num = def.heal_life; // `:52547`
+    let mut heal_mana = def.heal_mana; // `:52548`
     if def.id == 3001 {
-        // `:51892-51917`: the Strange Brew heals a RANDOM amount in
+        // `:52549-52574`: the Strange Brew heals a RANDOM amount in
         // [healLife, 120] and rolls bonus i-frames on the local player.
-        num = rng.next_range(def.heal_life, 120 + 1); // `:51895`
+        num = rng.next_range(def.heal_life, 120 + 1); // `:52553`
         // `Main.myPlayer == whoAmI` is always true in the single-player port.
-        let num2 = rng.next_float(); // `:51898`
+        let num2 = rng.next_float(); // `:52556`
         let mut num3 = 0;
         if num2 <= 0.1 {
-            num3 = 240; // `:51900-51903`
+            num3 = 240; // `:52558-52561`
         } else if num2 <= 0.3 {
-            num3 = 120; // `:51904-51907`
+            num3 = 120; // `:52562-52565`
         } else if num2 <= 0.6 {
-            num3 = 60; // `:51908-51911`
+            num3 = 60; // `:52566-52569`
         }
         if num3 > 0 {
-            p.set_immune_time_for_all_types(num3); // `:51912-51915`
+            p.set_immune_time_for_all_types(num3); // `:52570-52573`
         }
     }
-    // `:51918`: `healMana = (int)((float)healMana * 1f)` — the identity
+    // `:52576`: `healMana = (int)((float)healMana * 1f)` — the identity
     // multiply (a ManaV2 hook in the source), truncation included.
     heal_mana = (heal_mana as f32 * 1.0f32) as i32;
-    p.hp += num; // `:51919` `statLife += num`
-    p.mana += heal_mana; // `:51920` `statMana += healMana`
+    p.hp += num; // `:52578` `statLife += num`
+    p.mana += heal_mana; // `:52579` `statMana += healMana`
     if p.hp > p.stat_life_max2 {
-        p.hp = p.stat_life_max2; // `:51921-51924` (the effective statLifeMax2)
+        p.hp = p.stat_life_max2; // `:52580-52583` (the effective statLifeMax2)
     }
     if p.mana > p.mana_max {
-        p.mana = p.mana_max; // `:51925-51928`
+        p.mana = p.mana_max; // `:52584-52587`
     }
     let heal_text = if num > 0 {
-        Some(num) // `:51929-51932` `HealEffect(num)` (myPlayer always)
+        Some(num) // `:52588-52591` `HealEffect(num)` (myPlayer always)
     } else {
         None
     };
     if heal_mana <= 0 {
         return (heal_text, None); // `:52592-52595`
     }
-    p.mana_potion_delay = 0; // `:51937`
-    p.buffs.add_buff(MANA_SICKNESS, MANA_SICK_TIME); // `:51938`
-    // `:51939-51943`: `DebugOptions.ManaPotionDelay` is false (static ctor
-    // `Testing/DebugOptions.cs:86`) — the 8*60 delay + re-grant stay
+    p.mana_potion_delay = 0; // `:52596`
+    p.buffs.add_buff(MANA_SICKNESS, MANA_SICK_TIME); // `:52597`
+    // `:52598-52603`: `DebugOptions.ManaPotionDelay` is false (static field
+    // `Testing/DebugOptions.cs:28`) — the 8*60 delay + re-grant stay
     // constants-off.
     // `:52604-52611`: `ManaEffect(healMana)` spawns the HealMana text INLINE
     // in the source. The caller returns the raw amount to spawn it on the
     // same tick/stream (no `pending_mana_effect` queue on the potion path).
     // The `DebugOptions.ManaV2 && slowMagicUse` -> `UndoSlowMagicUse` arm
-    // (`:52606-52609`) is the CALLER's (`use_potion_item`/`quick_mana_on`),
+    // (`:52606-52609`) is the CALLER's (`use_potion_item`/`quick_heal`/`quick_mana_on`),
     // which run it before this text draw, like the C# order.
     (heal_text, Some(heal_mana)) // `:52610`
 }
 
-/// `Player.TryToResetHungerToNeutral` (`Player.cs:12081-12096`): zero the
+/// `Player.TryToResetHungerToNeutral` (`Player.cs:12157-12172`): zero the
 /// timers of the 332/333/334 hunger buffs, then `UpdateHungerBuffs`
-/// (`:12098-12150`). The `Main.dontStarveWorld`/`Main.remixWorld` arms read
+/// (`:12174-12226`). The `Main.dontStarveWorld`/`Main.remixWorld` arms read
 /// the world seed flags the caller hands in; the emote half is a UI seam.
 /// NOTE: like the C#, the follow-up `UpdateHungerBuffs` skips every slot
-/// whose timer was just zeroed (`:12102-12105`) — the call is a structural
+/// whose timer was just zeroed (`:12178-12181`) — the call is a structural
 /// no-op on the reset slots, kept for the source shape. The reset is
 /// therefore SILENT: no 334 grant and no `SoundID.Hungry` play on this path
-/// (`Player.cs:12081-12096` + `:12102-12105`); the chime is the per-tick
+/// (`Player.cs:12157-12172` + `:12178-12181`); the chime is the per-tick
 /// frame ladder's (`buff_effects_frame`). W4-e10 keeps the bool return (the
 /// 333-expiry flag) for shape, always `false` here.
 pub fn try_to_reset_hunger_to_neutral(p: &mut Player, dont_starve: bool, remix: bool) -> bool {
@@ -277,30 +278,30 @@ pub fn try_to_reset_hunger_to_neutral(p: &mut Player, dont_starve: bool, remix: 
     for i in 0..crate::buffs::MAX_BUFFS {
         let bt = p.buffs.buff_type[i];
         if bt > 0 && p.buffs.buff_time[i] > 0 && matches!(bt, 332 | 333 | 334) {
-            p.buffs.buff_time[i] = 0; // `:12088`
-            flag = true; // `:12089`
+            p.buffs.buff_time[i] = 0; // `:12164`
+            flag = true; // `:12165`
         }
     }
     if flag {
-        update_hunger_buffs(p, dont_starve, remix) // `:12092-12095`
+        update_hunger_buffs(p, dont_starve, remix) // `:12168-12171`
     } else {
         false
     }
 }
 
-/// `Player.UpdateHungerBuffs` (`Player.cs:12098-12150`). The port snapshots
+/// `Player.UpdateHungerBuffs` (`Player.cs:12174-12226`). The port snapshots
 /// the live (type, time) pairs first because `add_buff` compacts slots — the
 /// observable writes (the expiry grants + the zeroing) land on the same buff
-/// TYPES. The 332 expiry's remix+dontStarve arm grants 28800 (`:12110-12113`),
-/// every other world 18000 (`:12116`). W4-e10: returns true when the
-/// 333-expiry arm fired (`:12127-12139`) — its `PlaySound(SoundID.Hungry)`
-/// (`:12138`) is the app-level caller's (the emote `:12137` stays a UI seam).
+/// TYPES. The 332 expiry's remix+dontStarve arm grants 28800 (`:12186-12189`),
+/// every other world 18000 (`:12192`). W4-e10: returns true when the
+/// 333-expiry arm fired (`:12201-12215`) — its `PlaySound(SoundID.Hungry)`
+/// (`:12214`) is the app-level caller's (the emote `:12213` stays a UI seam).
 fn update_hunger_buffs(p: &mut Player, dont_starve: bool, remix: bool) -> bool {
     update_hunger_buffs_slots(&mut p.buffs, dont_starve, remix)
 }
 
 /// The slot-level keep-one of `UpdateHungerBuffs` (S1-E-7 wave F): the
-/// per-tick frame call site (`buff_effects_frame.rs`, `Player.cs:12046`)
+/// per-tick frame call site (`buff_effects_frame.rs`, `Player.cs:12121`)
 /// runs the SAME ladder on `BuffSlots` — no second copy of the expiry
 /// logic. This thin shape keeps the drink path's call site unchanged: the
 /// drink path only needs the `hungry` bool and discards the emote/sound
@@ -312,9 +313,9 @@ pub fn update_hunger_buffs_slots(slots: &mut BuffSlots, dont_starve: bool, remix
 
 /// [`update_hunger_buffs_slots`] with the frame's request sink: the emote /
 /// `SoundID.Hungry` requests are emitted from INSIDE the mutating ladder at
-/// the C# statement slots (`:12118` / `:12137-12138`, right after each
+/// the C# statement slots (`:12194` / `:12213-12214`, right after each
 /// expiry's `AddBuff`), not from a pre-ladder snapshot. That matters when a
-/// fed-state `AddBuff` deletes a later fed slot (`:5277-5286`): the C# only
+/// fed-state `AddBuff` deletes a later fed slot (`:5272-5281`): the C# only
 /// emits for the slots the loop actually visits.
 pub fn update_hunger_buffs_slots_effects(
     slots: &mut BuffSlots,
@@ -332,34 +333,34 @@ pub fn update_hunger_buffs_slots_effects(
         let Some(slot) = slots.find_buff_index(bt) else {
             continue;
         };
-        // `Player.cs:12102/12108/12127` read `buffTime[i]` at visit time, so
+        // `Player.cs:12178/12182/12201` read `buffTime[i]` at visit time, so
         // use the live timer (an earlier arm may have replaced this type).
         let time = slots.buff_time[slot];
         match bt {
             332 => {
                 if time <= 2 {
-                    // `:12108-12117`: remix AND dontStarve → 28800, else 18000.
+                    // `:12182-12195`: remix AND dontStarve → 28800, else 18000.
                     let t = if remix && dont_starve { 28800 } else { 18000 };
                     slots.add_buff(333, t);
-                    e.emotes.push(147); // `:12118` (myPlayer gate always true)
+                    e.emotes.push(147); // `:12194` (myPlayer gate always true)
                 }
                 if !dont_starve {
                     // Re-find AFTER the add: `AddBuff(333)`'s fed-state
-                    // cleanup (`:5277-5286`, 332/333/334 are all IsFedState)
+                    // cleanup (`:5272-5281`, 332/333/334 are all IsFedState)
                     // may have deleted + compacted the 332 slot — the C#
                     // writes `buffTime[i]` on whatever now occupies `i`,
                     // the port's type re-find lands the same zeroing on the
                     // live 332 when it survived (the dontStarve arm).
                     if let Some(s) = slots.find_buff_index(332) {
-                        slots.buff_time[s] = 0; // `:12120-12123`
+                        slots.buff_time[s] = 0; // `:12196-12199`
                     }
                 }
             }
             333 => {
                 if time <= 2 {
-                    slots.add_buff(334, 5); // `:12131`/`:12135` (both arms 5)
-                    // `:12137`: `EmoteBubble.MakeLocalPlayerEmote(148)`.
-                    // `:12138`: `SoundEngine.PlaySound(SoundID.Hungry)` —
+                    slots.add_buff(334, 5); // `:12207`/`:12211` (both arms 5)
+                    // `:12213`: `EmoteBubble.MakeLocalPlayerEmote(148)`.
+                    // `:12214`: `SoundEngine.PlaySound(SoundID.Hungry)` —
                     // UNPOSITIONED, the case-42 trackable (one variation,
                     // no gameplay draw; the façade NextFloat audio-only).
                     e.emotes.push(148);
@@ -368,13 +369,13 @@ pub fn update_hunger_buffs_slots_effects(
                 }
                 if !dont_starve {
                     if let Some(s) = slots.find_buff_index(333) {
-                        slots.buff_time[s] = 0; // `:12140-12143`
+                        slots.buff_time[s] = 0; // `:12216-12219`
                     }
                 }
             }
             334 => {
                 if !dont_starve {
-                    slots.buff_time[slot] = 0; // `:12145-12148`
+                    slots.buff_time[slot] = 0; // `:12221-12223`
                 }
             }
             _ => {}
@@ -383,44 +384,44 @@ pub fn update_hunger_buffs_slots_effects(
     hungry
 }
 
-/// The buff-94 Mana Sickness effect arm (`Player.cs:10318-10327`):
+/// The buff-94 Mana Sickness effect arm (`Player.cs:10393-10402`):
 /// `manaSick = true` and `manaSickReduction = 0.25f * buffTime /
-/// manaSickTime`. The `DebugOptions.ManaPotionDelay` mirror (`:10320-10323`)
+/// manaSickTime`. The `DebugOptions.ManaPotionDelay` mirror (`:10395-10398`)
 /// is constants-off (false retail static). Called from the per-tick buff
 /// scan for every live 94 slot; the LAST live slot wins, like the C# chain.
 /// W4-f49 stacking census: the grant stacks ADDITIVELY on the drink —
-/// `AddBuff_TryUpdatingExistingBuffTime` (`:5410-5418`) reads
-/// `BuffID.Sets.AddBuffTimeAdditivelyToCap[94] = 600` (`BuffID.cs:53`):
+/// `AddBuff_TryUpdatingExistingBuffTime` (`:5405-5418`) reads
+/// `BuffID.Sets.AddBuffTimeAdditivelyToCap[94] = 600` (`BuffID.cs:34`):
 /// `buffTime += 300` capped at 600, so a second drink inside the window
 /// lifts the timer (and, on the next scan, the reduction) instead of
 /// refreshing it. The reduction can therefore EXCEED 0.25 — up to 0.5 at
-/// the 600 cap; it is one ASSIGN per scan tick (`:10326`), not a multiply,
+/// the 600 cap; it is one ASSIGN per scan tick (`:10401`), not a multiply,
 /// so the damage cut never compounds across ticks. The 94 id is absent
-/// from `BuffTimeIsExtendedWithGameDifficulty` (`BuffID.cs:50`) — expert
+/// from `BuffTimeIsExtendedWithGameDifficulty` (`BuffID.cs:28`) — expert
 /// worlds do NOT extend it. 94 is NOT `Main.persistentBuff` — the death
-/// sweep (`:16995-17002`) drops it.
+/// sweep (`:17097-17104`) drops it.
 pub fn apply_mana_sickness_arm(p: &mut Player, buff_time: i32) {
-    p.mana_sick = true; // `:10325`
-    p.mana_sick_reduction = 0.25f32 * (buff_time as f32 / MANA_SICK_TIME as f32); // `:10324-10326`
+    p.mana_sick = true; // `:10400`
+    p.mana_sick_reduction = 0.25f32 * (buff_time as f32 / MANA_SICK_TIME as f32); // `:10399-10401`
 }
 
-/// The `Player.Update` magic-damage tail (`Player.cs:25900-25911`):
+/// The `Player.Update` magic-damage tail (`Player.cs:26082-26093`):
 /// `if (manaSick) magicDamage *= 1f - manaSickReduction;` then
 /// `magicDamage *= manaHeat` (the `0f == 0f` branch always taken). The
 /// manaHeat multiplier stays 1f in the use path — `ApplyManaPotionManaHeat`
-/// (`Player.cs:51968-52004`) has NO caller in the retail source (verified:
+/// (`Player.cs:52628-52664`) has NO caller in the retail source (verified:
 /// the only references are its own definition and `TryApplyManaHeat`, which
-/// is reached only by the mana-star pickups `:35071`/`:35087`, an unported
+/// is reached only by the mana-star pickups `:35406`/`:35424`, an unported
 /// lane), so drinking a mana potion grants NO ManaHeat buff.
 pub fn apply_magic_damage_sickness_tail(p: &mut Player) {
     if p.mana_sick {
-        p.magic_damage *= 1.0f32 - p.mana_sick_reduction; // `:25900-25903`
+        p.magic_damage *= 1.0f32 - p.mana_sick_reduction; // `:26082-26085`
     }
-    p.magic_damage *= p.mana_heat; // `:25904-25907`
+    p.magic_damage *= p.mana_heat; // `:26086-26089`
 }
 
-/// `Player.AdjustRemainingPotionSickness` (`Player.cs:28939-28952`): on a
-/// pStone change (`:25640-25643`), rescale the live buff-21 timer —
+/// `Player.AdjustRemainingPotionSickness` (`Player.cs:29178-29191`): on a
+/// pStone change (`:25821-25824`), rescale the live buff-21 timer —
 /// `pStone ? time * 0.75 : time / 0.75`, truncated. The myPlayer gate is
 /// always true in the single-player port.
 pub fn adjust_remaining_potion_sickness(p: &mut Player) {
@@ -431,39 +432,39 @@ pub fn adjust_remaining_potion_sickness(p: &mut Player) {
         } else {
             t / PHILOSOPHER_STONE_MULTIPLIER
         };
-        p.buffs.buff_time[i] = scaled as i32; // `:28949`
+        p.buffs.buff_time[i] = scaled as i32; // `:29188`
     }
 }
 
-/// `Player.ItemCheck_CheckCanUse_Inner`'s potion gate (`Player.cs:52217-
-/// 52220`): `if (sItem.potion && this.potionDelay > 0) flag = false;`.
+/// `Player.ItemCheck_CheckCanUse_Inner`'s potion gate (`Player.cs:52878-
+/// 52881`): `if (sItem.potion && this.potionDelay > 0) flag = false;`.
 pub fn potion_use_blocked(p: &Player, def: &ItemDef) -> bool {
     def.potion && p.potion_delay > 0
 }
 
 /// W4-f49 — `Player.CheckMana` WITH the mana-flower auto-drink lane
-/// (`Player.cs:52576-52617`), the App-level twin of [`crate::regen::check_mana`]
-/// for callers that can reach the inventory: the entry clear (`:52578`), the
-/// enough-mana pay (`:52579-52586`), then the flower arm (`:52588-52609`) —
-/// `QuickMana()` (`:52592`, the C#'s vestigial `if (true)` wrapper included)
-/// and the post-drink RE-CHECK/pay (`:52594-52601`); a failed/absent drink
-/// falls to the SAME ManaV2 empty arm as the plain lane (`:52602-52606` /
-/// `:52610-52614`: drain to 0, `DoRunOutOfManaEffect`, true). The entry
+/// (`Player.cs:53237-53278`), the App-level twin of [`crate::regen::check_mana`]
+/// for callers that can reach the inventory: the entry clear (`:53239`), the
+/// enough-mana pay (`:53240-53247`), then the flower arm (`:53249-53269`) —
+/// `QuickMana()` (`:53253`, the C#'s vestigial `if (true)` wrapper included)
+/// and the post-drink RE-CHECK/pay (`:53255-53262`); a failed/absent drink
+/// falls to the SAME ManaV2 empty arm as the plain lane (`:53263-53268` /
+/// `:53271-53276`: drain to 0, `DoRunOutOfManaEffect`, true). The entry
 /// clear runs BEFORE the drink, so the drink's `UndoSlowMagicUse` gate
-/// (`:51946`) sees `slowMagicUse == false` — the mid-swing timer shrink
+/// (`:52606`) sees `slowMagicUse == false` — the mid-swing timer shrink
 /// never fires on the flower path (the C# order, witnessed).
-/// `block_quick_mana` (`CheckMana`'s third arg `:52576`) is false at every
-/// call site in the source (`ActuallyPayMana` `:52650`, the Last Prism
-/// interval pay `Projectile.cs:66613`); a true caller keeps the plain V2
-/// empty arm with NO drink.
+/// `block_quick_mana` is a PORT-ONLY guard: C# `CheckMana` takes two
+/// args (`Player.cs:53237`) and both source sites (`ItemCheck_ActuallyPayMana`
+/// `:53311`, the Last Prism interval pay `Projectile.cs:67651`) ride the
+/// flower lane; a true caller keeps the plain V2 empty arm with NO drink.
 pub fn check_mana_with_flower(app: &mut App, amount: i32, pay: bool, block_quick_mana: bool) -> bool {
     check_mana_with_flower_on(app, amount, pay, block_quick_mana, crate::app::RngKey::UpdatePlayers)
 }
 
 /// W4-f49 — [`check_mana_with_flower`] with an explicit named-stream key for
 /// the flower drink's draws (the Last Prism interval pay runs under
-/// `UpdateProjectiles`, `Main.cs:17775`; the weapon use path under
-/// `UpdatePlayers`, `:17754`).
+/// `UpdateProjectiles`, `Main.cs:18055`; the weapon use path under
+/// `UpdatePlayers`, `:18034`).
 pub fn check_mana_with_flower_on(
     app: &mut App,
     amount: i32,
@@ -475,33 +476,33 @@ pub fn check_mana_with_flower_on(
         let Some(p) = app.player.as_mut() else {
             return false;
         };
-        p.slow_magic_use = false; // `:52578`
-        let num = (amount as f32 * p.mana_cost) as i32; // `:52579`
+        p.slow_magic_use = false; // `:53239`
+        let num = (amount as f32 * p.mana_cost) as i32; // `:53240`
         if p.mana >= num {
             if pay {
-                p.mana -= num; // `:52584`
+                p.mana -= num; // `:53245`
             }
-            return true; // `:52586`
+            return true; // `:53247`
         }
         (num, p.mana_flower)
     };
     if flower && !block_quick_mana {
-        quick_mana_on(app, key); // `:52590-52593` — the drink's own gates decide
+        quick_mana_on(app, key); // `:53251-53254` — the drink's own gates decide
         let Some(p) = app.player.as_mut() else {
             return false;
         };
         if p.mana >= num {
             if pay {
-                p.mana -= num; // `:52596-52599`
+                p.mana -= num; // `:53257-53260`
             }
-            return true; // `:52600`
+            return true; // `:53261`
         }
-        // `:52602-52606` — the flower lane's ManaV2 twin of the empty arm.
+        // `:53263-53268` — the flower lane's ManaV2 twin of the empty arm.
         p.mana = 0;
-        p.slow_magic_use = true; // `DoRunOutOfManaEffect` `:52619-52622`
+        p.slow_magic_use = true; // `DoRunOutOfManaEffect` `:53280-53283`
         return true;
     }
-    // No flower (or blocked): the plain lane's V2 empty arm (`:52610-52614`).
+    // No flower (or blocked): the plain lane's V2 empty arm (`:53271-53276`).
     let Some(p) = app.player.as_mut() else {
         return false;
     };
@@ -517,23 +518,23 @@ pub fn check_mana_with_flower_on(
 /// `wants_prism_flower_drink` intent — the pass-tail drain re-runs the
 /// FULL CheckMana through [`check_mana_with_flower_on`] on the
 /// `UpdateProjectiles` stream. The five R1-census sites:
-/// - `Projectile.cs:66204` (AI_075 type 439, Laser Machinegun) — the AI
+/// - `Projectile.cs:67235` (AI_075 type 439, Laser Machinegun) — the AI
 ///   body is STILL unported (the i22 OUT list; no d-lane covers the 75
 ///   holder's 439 arm). The site rides that lane; the constants below
 ///   are its pay's shape when it lands.
-/// - `Projectile.cs:36943` (AI_208, Glacier Fang 1115) — d21 LANDED the
+/// - `Projectile.cs:37558` (AI_208, Glacier Fang 1115) — d21 LANDED the
 ///   body (`projectile_ai_201_210.rs::ai_glacier_fang_shot`, tip
 ///   9fa9e9ba0): the every-20-tick `ai[0] <= 60` charge pay rides
 ///   `check_mana` on the held row's mana (6153: 10).
-/// - `Projectile.cs:42662` (AI_185, Life Drain / Soul Drain 476) — d19
+/// - `Projectile.cs:43397` (AI_185, Life Drain / Soul Drain 476) — d19
 ///   LANDED the body (`projectile_ai_sword_styles.rs::ai_life_drain`,
 ///   tip 1054c396a): the first-tick overlap pay rides `check_mana` on
 ///   the held row's mana (3006: 10), then latches `localAI[0] = 1`.
-/// - `Projectile.cs:44567` (AI_100, Medusa Head 535) — d10 LANDED the
+/// - `Projectile.cs:45356` (AI_100, Medusa Head 535) — d10 LANDED the
 ///   body (`projectile_ai_91_100.rs::ai_medusa_head`, tip 1f0b60e96):
 ///   the fire-cadence pay rides `check_mana` on the held row's mana
 ///   (3269: 15); the `!flag ||` short-circuit never skips it.
-/// - `Player.cs:56870` (CommandForbiddenStorm) — the storm command's
+/// - `Player.cs:57624` (CommandForbiddenStorm) — the storm command's
 ///   lane (deferred, ANALYSIS): the flat 20-mana pay + the
 ///   ApplyManaRegenerationDelay follow-up. The constants-copy below
 ///   pins the pay's shape for that lane.
@@ -544,7 +545,7 @@ pub const LASER_MACHINEGUN_MANA: i32 = 6; // itemdata 2795 (Item.cs row)
 pub const GLACIER_FANG_MANA: i32 = 10; // itemdata 6153
 pub const SOUL_DRAIN_MANA: i32 = 10; // itemdata 3006
 pub const MEDUSA_HEAD_MANA: i32 = 15; // itemdata 3269
-/// `Player.CommandForbiddenStorm`'s flat pay (`Player.cs:56870`:
+/// `Player.CommandForbiddenStorm`'s flat pay (`Player.cs:57624`:
 /// `this.CheckMana(20, pay: true)`) — NOT a held-row read.
 pub const FORBIDDEN_STORM_MANA: i32 = 20;
 
@@ -552,15 +553,15 @@ pub const FORBIDDEN_STORM_MANA: i32 = 20;
 /// item, one carrying healLife/healMana, or a buff consumable in the
 /// EatFood/DrinkLiquid styles (2/9). The summon staffs carry buffType too
 /// but use style 1 (the pet staffs are style 1/4, none is a 2/9 drink
-/// style) and are not `consumable` — the shoot path owns them (`:42764`'s
-/// gate; `Item.cs:13616-13628` = `useStyle = 1;` on the Slime Staff).
+/// style) and are not `consumable` — the shoot path owns them (`Player.cs:43980-43982`'s
+/// gate; `Item.cs:13616-13632` = `useStyle = 1;` on the Slime Staff).
 /// The WellFed food kinds (26/206/207) are the FOOD arm's (editing.rs's
 /// `can_eat` branch runs first and owns the 14400 fallback) — excluded here
 /// so a well-fed player's food never re-consumes through the drink seam.
 fn drinkable(def: &ItemDef) -> bool {
     def.consumable
         && !matches!(def.buff_type, 26 | 206 | 207)
-        && (def.id == 678 // the Red Potion's dedicated `ItemCheck` arm (`:42884-42974`)
+        && (def.id == 678 // the Red Potion's dedicated `ItemCheck` arm (`:43294-43384`)
             || def.potion
             || def.heal_life > 0
             || def.heal_mana > 0
@@ -568,11 +569,11 @@ fn drinkable(def: &ItemDef) -> bool {
 }
 
 /// One potion/buff-item USE through the port's swing seam — the C#
-/// `ItemCheck` order: the can-use gate (`:52217`), `ApplyPotionDelay` at the
-/// use start (`:42756-42758`), the `ItemCheck_StartActualUse` sound
-/// (`:51680-51698`), then at `ItemTimeIsZero` the `ApplyLifeAndOrMana` heal
-/// (`:42867-42875`), the `buffType > 0` grant (`:42876-42883`, the 90/27
-/// exclusions) and the generic consumable tail (`:43280-43326`). The port
+/// `ItemCheck` order: the can-use gate (`:52878`), `ApplyPotionDelay` at the
+/// use start (`:43166-43169`), the `ItemCheck_StartActualUse` sound
+/// (`:52405-52422`), then at `ItemTimeIsZero` the `ApplyLifeAndOrMana` heal
+/// (`:43277-43285`), the `buffType > 0` grant (`:43286-43293`, the 90/27
+/// exclusions) and the generic consumable tail (`:43691-43737`). The port
 /// folds the mid-swing `ItemTimeIsZero` window onto the press tick (the
 /// swing/`attack_cd` seam the food arm already uses), so the heal + buff +
 /// consume land together; the RNG order is the source's (delay roll →
@@ -602,21 +603,21 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        // `:52217-52220`: the Potion Sickness clock blocks every `potion`-
+        // `:52878-52881`: the Potion Sickness clock blocks every `potion`-
         // flagged item (buff potions are NOT potion-flagged in the source —
-        // `Item.cs:4858-4871`'s Ironskin row — so they drink through sickness).
+        // `Item.cs:4281-4292`'s Ironskin row — so they drink through sickness).
         if potion_use_blocked(p, def) {
             return false;
         }
-        // `:52145-52148`: the cursed gate (buff 23 arms `noItems`/`cursed`,
-        // `:11731-11735`).
+        // `:52806-52809`: the cursed gate (buff 23 arms `noItems`/`cursed`,
+        // `:11806-11810`).
         if p.buffs.find_buff_index(23).is_some() {
             return false;
         }
     }
-    // Phase 1 — the use START: `ApplyPotionDelay` (`:42756-42758`, the
+    // Phase 1 — the use START: `ApplyPotionDelay` (`:43166-43169`, the
     // Strange Brew delay roll FIRST) then `ItemCheck_StartActualUse`'s sound
-    // (`:51680-51698`). The animation/timers arm here too — the heal phase
+    // (`:52405-52422`). The animation/timers arm here too — the heal phase
     // below reads nothing from them, so the order is the C#'s.
     let hungry = {
         let Some(p) = app.player.as_mut() else {
@@ -631,18 +632,18 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         }
     };
     // W4-e10 — the Eggnog reset's 333-expiry gate. It is always false here:
-    // `TryToResetHungerToNeutral` zeroes the 333 timer (`Player.cs:12088`)
+    // `TryToResetHungerToNeutral` zeroes the 333 timer (`Player.cs:12164`)
     // before its `UpdateHungerBuffs` call, whose `buffTime <= 0` skip
-    // (`:12102-12105`) leaves the ladder nothing to expire — no 334, no
-    // `PlaySound(SoundID.Hungry)` (`:12138`) on the drink path. The play
+    // (`:12178-12181`) leaves the ladder nothing to expire — no 334, no
+    // `PlaySound(SoundID.Hungry)` (`:12214`) on the drink path. The play
     // below stays for the source shape (the per-tick `buff_effects_frame`
     // ladder owns the actual chime).
     if hungry {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         app.audio.play_voice_style("Hungry", -1.0, -1.0, 0.0, rng);
     }
-    // The swing seam (`ApplyItemAnimation`, `Player.cs:4449-4451` + the
-    // sound). The reuse lock (`SetItemAnimation`'s tail, `:4496`) rides the
+    // The swing seam (`ApplyItemAnimation`, `Player.cs:4451-4486` + the
+    // sound). The reuse lock (`SetItemAnimation`'s tail, `:4485`) rides the
     // use start like the weapon arm's.
     app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
     app.swing = app.swing_max;
@@ -659,8 +660,8 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     emit_food_particles(app, def);
     emit_drink_particles(app, def);
     // Phase 2 — the mid-swing window folded onto this tick: the heal/mana
-    // restore (`:42867-42875`), the buff grant (`:42876-42883`) and the
-    // Bottled Water drowning check (`:42871-42874`).
+    // restore (`:43277-43285`), the buff grant (`:43286-43293`) and the
+    // Bottled Water drowning check (`:43281-43284`).
     let (heal_text, mana_text, drowning) = {
         let Some(p) = app.player.as_mut() else {
             return false;
@@ -674,11 +675,11 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         let drowning = def.id == 126 && p.breath == 0;
         // The buffTime 0 fallback is NOT applied here — the C# passes
         // item.buffTime verbatim on the ItemCheck path (the 3600 fallback is
-        // QuickHeal/QuickBuff-only, `:5528-5532`/`:5785-5789`).
+        // QuickHeal/QuickBuff-only, `:5521-5529`/`:5782-5787`).
         if def.buff_type > 0 && def.buff_type != 90 && def.buff_type != 27 {
             p.buffs.add_buff(def.buff_type, def.buff_time);
         }
-        // `Player.cs:42884-42974`: the Red Potion's dedicated arm. On a Good
+        // `Player.cs:43294-43384`: the Red Potion's dedicated arm. On a Good
         // World it rolls three 108000 buffs from `Main.rand.Next(18)`; on a
         // normal world it grants the eleven 216000 debuffs in listed order.
         if def.id == 678 {
@@ -722,34 +723,32 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     if let Some(amount) = heal_text {
         spawn_heal_text(app, amount);
     }
-    // `:51944-51949`: the ManaV2 `UndoSlowMagicUse` arm (the i19 fold —
+    // `:52606-52609`: the ManaV2 `UndoSlowMagicUse` arm (the i19 fold —
     // the i37 coordination note deferred it to the mana worker; it lives
-    // inside `ApplyLifeAndOrMana`, so the QuickMana path `:5618` rides it
+    // inside `ApplyLifeAndOrMana`, so the QuickMana path `:5613` rides it
     // too). The restore above just ran; a mid-swing drink stretches the
-    // timers back by `GetSlowMagicUseRate()` = 1/2.5 (`:51954-51966`, int
+    // timers back by `GetSlowMagicUseRate()` = 1/2.5 (`:47521-47543`, int
     // truncation, floor 2 ticks), then clears the flag. The gate is
     // `itemAnimation != 0 && itemTime != 0` — the swing seam above armed
     // the animation, so the press-tick drink's itemTime (0) keeps the arm
     // a no-op there, exactly like the C#'s use-start order.
-    if def.heal_mana > 0 {
-        undo_slow_magic_use(app);
-    }
+    undo_slow_magic_use_for_mana(app, def.heal_mana);
     if let Some(amount) = mana_text {
         spawn_mana_text_on(app, amount, crate::app::RngKey::UpdatePlayers);
     }
-    // `:43280-43326`: the generic consumable tail — one per use; the
-    // ForceConsumption set (`ItemID.cs:413-427`) does not touch the drink
-    // kinds, `CanConsumeConsumableItem` is `return true` (`:5496-5499`).
+    // `:43691-43737`: the generic consumable tail — one per use; the
+    // ForceConsumption set (`ItemID.cs:159-173`) does not touch the drink
+    // kinds, `CanConsumeConsumableItem` is `return true` (`:5491-5494`).
     // The C# leaves the 0-stack slot until the next tick's IsAir check
-    // (`:42824-42828` `TurnToAir`) — `item.IsAir` is `stack <= 0`
-    // (`Item.cs:385-395`), so the use gates already refuse it; the port
+    // (`:43234-43238` `TurnToAir`) — `item.IsAir` is `stack <= 0`
+    // (`Item.cs:379-389`), so the use gates already refuse it; the port
     // folds the TurnToAir onto the consume tick (the food arm's convention).
     let slot = &mut app.inventory[app.selected];
     if slot.count > 0 {
-        slot.count -= 1; // `:43317-43320`
+        slot.count -= 1; // `:43728-43731`
     }
     if slot.count == 0 {
-        *slot = crate::item::EMPTY_SLOT; // `:42824-42828`
+        *slot = crate::item::EMPTY_SLOT; // `:43234-43238`
     }
     if drowning {
         // HandleSpecialEvent(25) → DRINK_BOTTLED_WATER_WHILE_DROWNING "Use"
@@ -764,11 +763,11 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     true
 }
 
-/// `Player.QuickHeal_GetItemToUse_TryChoosingItem` (`Player.cs:5568-5596`):
+/// `Player.QuickHeal_GetItemToUse_TryChoosingItem` (`Player.cs:5563-5591`):
 /// the best-fit healing potion for the missing life. The Restoration 227
-/// gets a +30 forgiveness when it would overheal (`:5575-5582`); the
+/// gets a +30 forgiveness when it would overheal (`:5570-5577`); the
 /// selection prefers the smallest non-negative overshoot, falling back to
-/// the largest under-heal while nothing covers the gap (`:5583-5595`).
+/// the largest under-heal while nothing covers the gap (`:5578-5590`).
 fn quick_heal_try_choosing(
     life_difference: i32,
     best: &mut Option<(ItemSlot, i32)>,
@@ -777,20 +776,20 @@ fn quick_heal_try_choosing(
     let Some(def) = registry::get(next.kind) else {
         return;
     };
-    // `:5570`: stack > 0, type > 0, potion, healLife > 0.
+    // `:5565`: stack > 0, type > 0, potion, healLife > 0.
     if next.count == 0 || next.kind == 0 || !def.potion || def.heal_life <= 0 {
         return;
     }
-    let mut num = def.heal_life - life_difference; // `:5574`
+    let mut num = def.heal_life - life_difference; // `:5569`
     if next.kind == 227 && num < 0 {
-        num += 30; // `:5577`
+        num += 30; // `:5572`
         if num > 0 {
-            num = 0; // `:5578-5581`
+            num = 0; // `:5573-5576`
         }
     }
     match best {
         None => {
-            // `bestDifference` starts at `-statLifeMax2` (`:5553`); the C#
+            // `bestDifference` starts at `-statLifeMax2` (`:5548`); the C#
             // `bestDifference < 0` branch takes any `num > bestDifference`.
             // The port models the initial sentinel as None and accepts the
             // first candidate outright (every real num > -statLifeMax2).
@@ -799,10 +798,10 @@ fn quick_heal_try_choosing(
         Some((_, best_diff)) => {
             if *best_diff < 0 {
                 if num > *best_diff {
-                    *best = Some((next, num)); // `:5585-5589`
+                    *best = Some((next, num)); // `:5580-5584`
                 }
             } else if num < *best_diff && num >= 0 {
-                *best = Some((next, num)); // `:5591-5595`
+                *best = Some((next, num)); // `:5586-5590`
             }
         }
     }
@@ -849,12 +848,12 @@ impl QuickSlot {
     }
 }
 
-/// `Player.QuickHeal_GetItemToUse` (`Player.cs:5549-5566`): scan the 58
+/// `Player.QuickHeal_GetItemToUse` (`Player.cs:5544-5561`): scan the 58
 /// inventory slots (the port's 50 grid + 4 coin + 4 ammo rows), then the
 /// void bag's 40 when enabled. Returns the chosen slot's location.
 pub fn quick_heal_get_item_to_use(app: &App) -> Option<QuickSlot> {
     let p = app.player.as_ref()?;
-    let life_difference = p.stat_life_max2 - p.hp; // `:5551` (statLifeMax2)
+    let life_difference = p.stat_life_max2 - p.hp; // `:5546` (statLifeMax2)
     let mut best: Option<(ItemSlot, i32)> = None;
     let mut best_loc: Option<QuickSlot> = None;
     let mut consider = |slot: ItemSlot, loc: QuickSlot| {
@@ -881,9 +880,9 @@ pub fn quick_heal_get_item_to_use(app: &App) -> Option<QuickSlot> {
     best_loc
 }
 
-/// `Player.QuickMana_GetItemToUse` (`Player.cs:5629-5649`): the FIRST
+/// `Player.QuickMana_GetItemToUse` (`Player.cs:5624-5644`): the FIRST
 /// healMana > 0 item in slot order (no best-fit), skipping `potion`-flagged
-/// items while the Potion Sickness clock runs (`:5633`/`:5642`).
+/// items while the Potion Sickness clock runs (`:5628`/`:5637`).
 pub fn quick_mana_get_item_to_use(app: &App) -> Option<QuickSlot> {
     let p = app.player.as_ref()?;
     let sick = p.potion_delay > 0;
@@ -918,14 +917,14 @@ pub fn quick_mana_get_item_to_use(app: &App) -> Option<QuickSlot> {
     None
 }
 
-/// `Player.QuickHeal` (`Player.cs:5501-5547`): the hotkey heal. The gates
-/// (`:5503`): pending inventory actions / cursed / CCed / dead / full life /
+/// `Player.QuickHeal` (`Player.cs:5496-5542`): the hotkey heal. The gates
+/// (`:5498`): pending inventory actions / cursed / CCed / dead / full life /
 /// `potionDelay > 0`. Then the best-fit item, the can-use gate, the mount
 /// early-dismount, the use sound, the potion delay, the heal, the buff grant
-/// WITH the 3600 fallback (`:5526-5534`), the consume and the Bottled Water
+/// WITH the 3600 fallback (`:5521-5529`), the consume and the Bottled Water
 /// achievement. Returns true when a potion was drunk.
 pub fn quick_heal(app: &mut App) -> bool {
-    // The gates (`:5503`): `Main.LocalPlayerHasPendingInventoryActions()` —
+    // The gates (`:5498`): `Main.LocalPlayerHasPendingInventoryActions()` —
     // the port's cursor item (`Main.mouseItem`) is the stand-in; cursed =
     // the live buff-23 slot.
     {
@@ -943,7 +942,7 @@ pub fn quick_heal(app: &mut App) -> bool {
         }
     }
     let Some(loc) = quick_heal_get_item_to_use(app) else {
-        return false; // `:5507-5510` (item == null)
+        return false; // `:5502-5506` (item == null)
     };
     let held = loc.slot(app);
     let Some(def) = registry::get(held.kind) else {
@@ -965,15 +964,15 @@ pub fn quick_heal(app: &mut App) -> bool {
             return false; // `ItemCheck_TryStartUse`'s can-use gate
         }
         let times = PotionDelayTimes::rebuild(p.p_stone);
-        // `:5512-5515`: the mount early-dismount (DismountsOnItemUse).
+        // `:5507-5510`: the mount early-dismount (DismountsOnItemUse).
         if p.mount.is_active() && p.mount.dismount_on_item_use() {
             p.try_dismount(&app.world);
         }
-        // `:5516`: `PlaySound(item.UseSound, base.position)` — the TOP-LEFT
+        // `:5511`: `PlaySound(item.UseSound, base.position)` — the TOP-LEFT
         // (not Center), the quick-use sound site. The C# plays the sound
-        // BEFORE ApplyPotionDelay (`:5517`), so the pitch draw precedes the
+        // BEFORE ApplyPotionDelay (`:5512-5515`), so the pitch draw precedes the
         // Strange Brew delay roll on this path (the ItemCheck path's order
-        // is the reverse — delay at `:42758`, sound at `:51680`).
+        // is the reverse — delay at `:43168`, sound at `:52420`).
         if let Some((idx, pitch)) = crate::item::initial_use_sound(held.kind) {
             let (x, y) = (p.x, p.y);
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -998,8 +997,8 @@ pub fn quick_heal(app: &mut App) -> bool {
         (heal_text, mana_text, hungry)
     };
     // W4-e10 — the reset's 333-expiry gate. Always false: the reset zeroes
-    // the 333 timer (`Player.cs:12088`) before its ladder call, whose
-    // `buffTime <= 0` skip (`:12102-12105`) expires nothing — no chime from
+    // the 333 timer (`Player.cs:12164`) before its ladder call, whose
+    // `buffTime <= 0` skip (`:12178-12181`) expires nothing — no chime from
     // this path (the per-tick `buff_effects_frame` ladder owns it). Kept for
     // the source shape.
     if hungry {
@@ -1009,6 +1008,10 @@ pub fn quick_heal(app: &mut App) -> bool {
     if let Some(amount) = heal_text {
         spawn_heal_text(app, amount);
     }
+    // `:5516` -> `ApplyLifeAndOrMana` ManaV2 `UndoSlowMagicUse` arm
+    // (`:52606-52609`): a heal item that also restores mana shrinks the
+    // mid-swing timers before the `ManaEffect` text (`:52610`).
+    undo_slow_magic_use_for_mana(app, def.heal_mana);
     if let Some(amount) = mana_text {
         spawn_mana_text_on(app, amount, crate::app::RngKey::UpdatePlayers);
     }
@@ -1030,13 +1033,13 @@ pub fn quick_heal(app: &mut App) -> bool {
     true
 }
 
-/// `Player.QuickMana` (`Player.cs:5598-5627`): the hotkey mana restore. The
-/// gates (`:5600`): pending actions / cursed / CCed / dead / full mana /
+/// `Player.QuickMana` (`Player.cs:5593-5622`): the hotkey mana restore. The
+/// gates (`:5595`): pending actions / cursed / CCed / dead / full mana /
 /// `manaPotionDelay > 0`. The full-mana arm is `!DebugOptions.ManaV2 &&
 /// statMana == statManaMax2` — ManaV2 is TRUE in the shipped build
-/// (`Testing/DebugOptions.cs:85`), so full mana does NOT block (the arm is
+/// (`Testing/DebugOptions.cs:26`), so full mana does NOT block (the arm is
 /// constants-off); `manaPotionDelay` stays 0 on the retail path
-/// (`ManaPotionDelay` false, `:86`) but the gate is kept for structure.
+/// (`ManaPotionDelay` false, `:28`) but the gate is kept for structure.
 /// Then the first healMana item, the can-use gate, the dismount, the sound,
 /// the potion delay (mana potions are NOT potion-flagged, so this is a no-op
 /// for them — kept for the C# structure), the restore and the consume.
@@ -1045,9 +1048,9 @@ pub fn quick_mana(app: &mut App) -> bool {
 }
 
 /// W4-f49 — [`quick_mana`] with an explicit named-stream key. The hotkey /
-/// mana-flower weapon path runs under `UpdatePlayers` (`Main.cs:17754`); the
+/// mana-flower weapon path runs under `UpdatePlayers` (`Main.cs:18034`); the
 /// Last Prism's interval-pay flower drink runs under `UpdateProjectiles`
-/// (`Main.cs:17775`, the `AI_075` caller). Every draw + the heal text ride
+/// (`Main.cs:18055`, the `AI_075` caller). Every draw + the heal text ride
 /// the passed key so the two callers keep their own streams.
 pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
     {
@@ -1058,7 +1061,7 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
             || p.buffs.find_buff_index(23).is_some()
             || p.cced()
             || p.dead
-            // `:5600`: `!ManaV2 && statMana == statManaMax2` — ManaV2 true,
+            // `:5595`: `!ManaV2 && statMana == statManaMax2` — ManaV2 true,
             // the full-mana refusal is constants-off (i19's machinery).
             || p.mana_potion_delay > 0
         {
@@ -1089,24 +1092,24 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
         }
         let times = PotionDelayTimes::rebuild(p.p_stone);
         if p.mount.is_active() && p.mount.dismount_on_item_use() {
-            p.try_dismount(&app.world); // `:5609-5612`
+            p.try_dismount(&app.world); // `:5604-5607`
         }
         if let Some((idx, pitch)) = crate::item::initial_use_sound(held.kind) {
             let (x, y) = (p.x, p.y);
             let rng = app.rngs.stream(key);
-            app.audio.play_use_sound(idx, x, y, pitch, rng); // `:5613`
+            app.audio.play_use_sound(idx, x, y, pitch, rng); // `:5608`
         }
         let rng = app.rngs.stream(key);
         let hungry = if def.potion {
-            apply_potion_delay(p, def, &times, rng, dont_starve, remix) // `:5614-5617`
+            apply_potion_delay(p, def, &times, rng, dont_starve, remix) // `:5609-5612`
         } else {
             false
         };
-        let (heal_text, mana_text) = apply_life_and_or_mana(p, def, rng); // `:5618`
+        let (heal_text, mana_text) = apply_life_and_or_mana(p, def, rng); // `:5613`
         (heal_text, mana_text, hungry)
     };
     // W4-e10 — the reset's 333-expiry gate. Always false (the reset zeroes
-    // the timer before its ladder call, `Player.cs:12088` + `:12102-12105`);
+    // the timer before its ladder call, `Player.cs:12164` + `:12178-12181`);
     // no chime on this path (the per-tick `buff_effects_frame` ladder owns
     // it). Kept for the source shape.
     if hungry {
@@ -1116,17 +1119,15 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
     if let Some(amount) = heal_text {
         spawn_heal_text_on(app, amount, key);
     }
-    // `:5618` → `ApplyLifeAndOrMana`'s ManaV2 `UndoSlowMagicUse` arm
+    // `:5613` → `ApplyLifeAndOrMana`'s ManaV2 `UndoSlowMagicUse` arm
     // (`:52606-52609`) — the QuickMana drink rides it too (the i19 fold).
-    if def.heal_mana > 0 {
-        undo_slow_magic_use(app);
-    }
-    // `:5618` → the inline `ManaEffect(healMana)` (`:52610`), on the
+    undo_slow_magic_use_for_mana(app, def.heal_mana);
+    // `:5613` → the inline `ManaEffect(healMana)` (`:52610`), on the
     // caller's stream (the prism flower drink's key included).
     if let Some(amount) = mana_text {
         spawn_mana_text_on(app, amount, key);
     }
-    loc.consume(app); // `:5619-5626`
+    loc.consume(app); // `:5614-5621`
     true
 }
 
@@ -1166,8 +1167,18 @@ pub fn undo_slow_magic_use(app: &mut App) {
     }
 }
 
-/// The HealLife combat-text spawn (`Player.HealEffect`, `Player.cs:4522-
-/// 4529`): the player hitbox rect, the HealLife colour, the UpdatePlayers
+/// `ApplyLifeAndOrMana` ManaV2 `UndoSlowMagicUse` arm (`Player.cs:52606-52609`):
+/// runs when the item restored mana (`healMana > 0`, `:52592-52595`), before
+/// the inline `ManaEffect` text (`:52610`). Shared by `use_potion_item`,
+/// `quick_heal` (`:5516`) and `quick_mana_on` (`:5613`).
+fn undo_slow_magic_use_for_mana(app: &mut App, heal_mana: i32) {
+    if heal_mana > 0 {
+        undo_slow_magic_use(app);
+    }
+}
+
+/// The HealLife combat-text spawn (`Player.HealEffect`, `Player.cs:4511-
+/// 4518`): the player hitbox rect, the HealLife colour, the UpdatePlayers
 /// stream. Shared by the ItemCheck and quick-use paths. Reads the player
 /// coords into locals first so the pool/rng borrows stay disjoint.
 pub(crate) fn spawn_heal_text(app: &mut App, amount: i32) {
@@ -1175,7 +1186,7 @@ pub(crate) fn spawn_heal_text(app: &mut App, amount: i32) {
 }
 
 /// W4-f49 — [`spawn_heal_text`] with an explicit stream key (the prism
-/// flower drink's text rides `UpdateProjectiles`, `Main.cs:17775`).
+/// flower drink's text rides `UpdateProjectiles`, `Main.cs:18055`).
 fn spawn_heal_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
     let mut rng = app.rngs.stream(key).clone();
     spawn_heal_text_with(app, amount, &mut rng);
@@ -1183,11 +1194,11 @@ fn spawn_heal_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
 }
 
 /// The HealMana combat-text spawn (`Player.ManaEffect`, `Player.cs:4520-
-/// 4539` called at `:52610`): the player hitbox rect, the HealMana colour,
+/// 4527` called at `:52610`): the player hitbox rect, the HealMana colour,
 /// the drink's stream. `ApplyLifeAndOrMana` spawns it INLINE in the source,
 /// so the drink paths call this on the drink tick — the same body the
 /// `pending_mana_effect` drain (`world_sim/player.rs`) runs for the OTHER
-/// queued sources (cuffs `:38291`, the star pickups).
+/// queued sources (cuffs `:38643-38656`, the star pickups).
 fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
     let Some(p) = app.player.as_ref() else {
         return;
@@ -1219,7 +1230,7 @@ fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
 }
 
 /// W4-f37 — [`spawn_heal_text`] with the caller's stream — the nurse-heal
-/// click (`NPCChatText_DoNurseHeal`, `Main.cs:40112`) draws the two
+/// click (`NPCChatText_DoNurseHeal`, `Main.cs:41172`) draws the two
 /// `CombatText.NewText` position jitters (`CombatText.cs:88-89`) on the
 /// bare-`Main.rand` stand-in (`app.rngs.global()`, the S1-A-11 §4
 /// click convention), NOT the UpdatePlayers swap.
@@ -1255,18 +1266,18 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
     );
 }
 
-// ---- QuickBuff (W4-a5: Player.cs:5766-6017) -------------------------------
+// ---- QuickBuff (W4-a5: Player.cs:5763-6002) -------------------------------
 //
 // The B-key buff hotkey. Phase 1 ported the ladder proper: the gates, the
-// food-priority pick (`QuickBuff_PickBestFoodItem` :5918-5963 + the
-// `FindFoodPriority` table :5965-5974), the 58-slot inventory scan, the
-// void-bag scan and the last-used `UseSound` play (:5842-5845). Phase 2
-// fills `ShouldUseItem` (:5866-5916): the ShouldBotherUsingThisBuff
-// exclusions (:5976-6017), the direct mana pay (:5879-5890), the pet/603
+// food-priority pick (`QuickBuff_PickBestFoodItem` :5903-5948 + the
+// `FindFoodPriority` table :5950-5959), the 58-slot inventory scan, the
+// void-bag scan and the last-used `UseSound` play (:5839-5842). Phase 2
+// fills `ShouldUseItem` (:5863-5901): the ShouldBotherUsingThisBuff
+// exclusions (:5961-6002), the TryStartUse gate (:5870), the pet/603
 // refusals and the buff-27 fairy trio roll; the B-key press latch rides
 // `world_sim/player.rs` (`quick_buff_prev`).
 
-/// `Player.QuickBuff_FindFoodPriority` (`Player.cs:5965-5974`): the three
+/// `Player.QuickBuff_FindFoodPriority` (`Player.cs:5950-5959`): the three
 /// Well Fed tiers rank 1/2/3 (the [`crate::buffs::is_well_fed`] set),
 /// everything else 0.
 fn quick_buff_find_food_priority(buff_type: i32) -> i32 {
@@ -1278,22 +1289,22 @@ fn quick_buff_find_food_priority(buff_type: i32) -> i32 {
     }
 }
 
-/// `Player.QuickBuff_PickBestFoodItem` (`Player.cs:5918-5963`): the live
+/// `Player.QuickBuff_PickBestFoodItem` (`Player.cs:5903-5948`): the live
 /// well-fed tier sets the floor (`num = priority + 1`, so only a STRICTLY
 /// higher tier re-feeds), then the 58 inventory slots + the void bag are
 /// scanned for the best food: priority ≥ floor, and among equals the
 /// LONGER `buffTime` wins (`item.buffTime < item2.buffTime || num3 > num`).
 /// The port's 58 slots span the grid + coin + ammo rows (the `quick_heal`
-/// convention); `useVoidBag` reads the per-tick `void_vault_enabled`
-/// refresh (`Player.cs:24550-24553`).
+/// convention); `useVoidBag` (`Player.cs:23343-23353`) is the port's
+/// per-tick `void_vault_enabled` refresh stand-in.
 pub fn quick_buff_pick_best_food_item(app: &App) -> Option<QuickSlot> {
     let p = app.player.as_ref()?;
-    let mut num = 0; // `:5920`
+    let mut num = 0; // `:5905`
     for i in 0..crate::buffs::MAX_BUFFS {
         if p.buffs.buff_time[i] >= 1 {
             let num2 = quick_buff_find_food_priority(p.buffs.buff_type[i]);
             if num <= num2 {
-                num = num2 + 1; // `:5927-5930`
+                num = num2 + 1; // `:5912-5915`
             }
         }
     }
@@ -1302,13 +1313,13 @@ pub fn quick_buff_pick_best_food_item(app: &App) -> Option<QuickSlot> {
     let mut best: Option<(QuickSlot, i32, i32)> = None;
     let mut consider = |slot: ItemSlot, loc: QuickSlot| {
         if slot.count == 0 || slot.kind == 0 {
-            return; // `!item2.IsAir` (`Item.cs:385-395`)
+            return; // `!item2.IsAir` (`Item.cs:379-389`)
         }
         let Some(def) = registry::get(slot.kind) else {
             return;
         };
         let num3 = quick_buff_find_food_priority(def.buff_type);
-        // `:5939`: num3 > 0 && num3 >= num && (item == null ||
+        // `:5924`: num3 > 0 && num3 >= num && (item == null ||
         // item.buffTime < item2.buffTime || num3 > num).
         let take = num3 > 0
             && num3 >= num
@@ -1338,12 +1349,12 @@ pub fn quick_buff_pick_best_food_item(app: &App) -> Option<QuickSlot> {
     best.map(|(loc, _, _)| loc)
 }
 
-/// `Player.QuickBuff_ShouldBotherUsingThisBuff` (`Player.cs:5976-6017`):
+/// `Player.QuickBuff_ShouldBotherUsingThisBuff` (`Player.cs:5961-6002`):
 /// refuse the attempted buff while the bar already carries it, its family
-/// or its pet class. The loop breaks on the first refusal (`:5981-6000`):
+/// or its pet class. The loop breaks on the first refusal (`:5964-5986`):
 /// the buff-27 fairy trio (27/101/102), any Well Fed tier against any
-/// (`BuffID.Sets.IsWellFed`, `ID/BuffID.cs:43`), the exact id, any melee
-/// (flask) buff against any (`Main.meleeBuff`). The pet tail (`:6002-6015`)
+/// (`BuffID.Sets.IsWellFed`, `ID/BuffID.cs:14`), the exact id, any melee
+/// (flask) buff against any (`Main.meleeBuff`). The pet tail (`:5987-6000`)
 /// re-scans WITHOUT break: a light pet refuses while any light pet stands,
 /// a vanity pet while any vanity pet stands. NOTE the C# scans `buffType`
 /// with NO `buffTime >= 1` gate — an expired-but-unpurged slot still
@@ -1354,128 +1365,94 @@ fn quick_buff_should_bother_using_this_buff(p: &Player, attempted: i32) -> bool 
         let held = p.buffs.buff_type[i];
         if attempted == 27 && matches!(held, 27 | 101 | 102) {
             result = false;
-            break; // `:5981-5985`
+            break; // `:5966-5970`
         }
         if crate::buffs::is_well_fed(attempted) && crate::buffs::is_well_fed(held) {
             result = false;
-            break; // `:5986-5990`
+            break; // `:5971-5975`
         }
         if held == attempted {
             result = false;
-            break; // `:5991-5995`
+            break; // `:5976-5980`
         }
         if crate::buffs::is_melee_buff(attempted) && crate::buffs::is_melee_buff(held) {
             result = false;
-            break; // `:5996-6000`
+            break; // `:5981-5985`
         }
     }
     if crate::buffs::is_light_pet(attempted) || crate::buffs::is_vanity_pet(attempted) {
         for j in 0..crate::buffs::MAX_BUFFS {
             let held = p.buffs.buff_type[j];
             if crate::buffs::is_light_pet(held) && crate::buffs::is_light_pet(attempted) {
-                result = false; // `:6006-6009`
+                result = false; // `:5991-5994`
             }
             if crate::buffs::is_vanity_pet(held) && crate::buffs::is_vanity_pet(attempted) {
-                result = false; // `:6010-6013`
+                result = false; // `:5995-5998`
             }
         }
     }
     result
 }
 
-/// The `QuickBuff_ShouldUseItem` mana-pay arm (`Player.cs:5879-5890`): the
-/// direct `(int)(item.mana * manaCost)` cost (`:5881`), the
-/// `ApplyManaRegenerationDelay` from the PRE-pay bar (`:5883` precedes the
-/// `:5884` deduction), then the pay. Returns false when the bar cannot
-/// cover the cost (`:5886-5889` — flag = false, NO drain, no ManaV2
-/// empty-arm: this is NOT `CheckMana`).
-fn quick_buff_pay_mana(p: &mut Player, item_mana: i32) -> bool {
-    let cost = (item_mana as f32 * p.mana_cost) as i32; // `:5881`
-    if p.mana < cost {
-        return false; // `:5886-5889`
-    }
-    crate::regen::apply_mana_regen_delay(&mut p.regen, p.mana_max, p.mana, p.mana_regen_buff);
-    p.mana -= cost; // `:5884`
-    true
-}
-
-/// `Player.QuickBuff_ShouldUseItem` (`Player.cs:5866-5916`): the `:5869`
-/// row gates (stack/type/buffType/summon), the `:5873` `ItemCheck_TryStartUse`
-/// can-use gate (the potion arm — buff potions are NOT potion-flagged,
-/// `Item.cs:4858-4871` — plus the `:52221-52224` silence gate that survives
-/// ManaV2), the ShouldBother exclusions, the `:5879-5890` mana pay, the
-/// pet refusal (`:5891-5894`), the Carrot-603 collector's refusal
-/// (`:5895-5898`) and the buff-27 fairy trio roll (`:5899-5914`). Returns
-/// the (possibly re-rolled) `btype` the C# writes through its `out` param.
+/// `Player.QuickBuff_ShouldUseItem` (`Player.cs:5863-5901`): the `:5866`
+/// row gates (stack/type/buffType/summon), the `:5870` `ItemCheck_TryStartUse`
+/// can-use gate (the potion arm - buff potions are NOT potion-flagged,
+/// `Item.cs:4281-4292` - plus the `:52882-52885` silence gate that survives
+/// ManaV2), the ShouldBother exclusions (`:5875`), the pet refusal
+/// (`:5876-5879`), the Carrot-603 collector refusal (`:5880-5883`) and
+/// the buff-27 fairy trio roll (`:5884-5899`). Returns the (possibly
+/// re-rolled) `btype` the C# writes through its `out` param.
 ///
-/// Faithful side effect: the mana pay (`:5883-5884`) runs even when a LATER
-/// gate refuses the buff — the C# pays first and refuses after, so a pet
-/// item with mana > 0 would still drain the bar. The pay is the direct
-/// `(int)(mana * manaCost)` deduction + `ApplyManaRegenerationDelay` from
-/// the PRE-pay bar (`:5883` precedes `:5884`), NOT `CheckMana` — no ManaV2
-/// empty-arm, no manaFlower retry on this path. (Silence and the Carrot
-/// refuse EARLIER, inside `TryStartUse` — `:52221`/`:52120` — so they never
-/// reach the pay.) No shipped item carries BOTH mana > 0 and buffType > 0
-/// (verified over the generated item table), so the pay + silence arms are
-/// constants-off on retail data — kept for structure like the
-/// `mana_potion_delay` gate.
-///
-/// `ItemCheck_TryStartUse`'s own `ActuallyPayMana` (`:52026`) is constants-
-/// off here: no shipped item carries BOTH mana > 0 and buffType > 0 (the
-/// buff-granting items are potions/foods/pets, all mana 0 — verified over
-/// the generated item table), so the cascade's pay never fires before the
-/// `:5879` arm; the row stays cited for the day one does. The cascade's
-/// `CanPayMana` predict (`:52225-52227` → `:52624-52636`) is omitted as
-/// always-true: `CheckManaPredictWithoutUse` returns true unconditionally
-/// under ManaV2 (`:52556-52559`).
+/// 1.4.6.2 has NO mana arm in `QuickBuff_ShouldUseItem` (`Player.cs:5863-
+/// 5901`): the mana is paid inside `ItemCheck_TryStartUse` (`:5870`) ->
+/// `ItemCheck_CheckCanUse_Inner` (`:52886-52889` predict, always true under
+/// ManaV2) -> `ItemCheck_ActuallyPayMana` (`:53299-53316`) -> `CheckMana`
+/// (`:53237-53278`; the ManaV2 empty arm drains to 0 and returns true, plus
+/// the `manaFlower` retry). No shipped item carries BOTH mana > 0 and
+/// buffType > 0 (verified over the generated item table), so that arm is
+/// constants-off on retail data; the port drops the old direct pay arm
+/// rather than guessing a refusal. Silence and the Carrot refuse EARLIER
+/// inside `TryStartUse` (`:52882`/`:52781`).
 fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
     let slot = loc.slot(app);
     if slot.count == 0 || slot.kind == 0 {
-        return None; // `:5869` stack <= 0 || type <= 0
+        return None; // `:5866` stack <= 0 || type <= 0
     }
     let def = registry::get(slot.kind)?;
     if def.buff_type <= 0 || def.summon {
-        return None; // `:5869` buffType <= 0 || summon
+        return None; // `:5866` buffType <= 0 || summon
     }
-    let mut btype = def.buff_type; // `:5877`
+    let mut btype = def.buff_type; // `:5874`
     let mut flag = {
         let p = app.player.as_ref()?;
         if potion_use_blocked(p, def) {
-            return None; // `:5873` (`:52217-52220`)
+            return None; // `:5870` (`:52878-52881`)
         }
         if def.mana > 0 && p.silence {
-            return None; // `:5873` (`:52221-52224`)
+            return None; // `:5870` (`:52882-52885`)
         }
-        // `:5873` (`:52120-52123`): the Carrot (603) without the
+        // `:5870` (`:52781-52784`): the Carrot (603) without the
         // Collector's Edition refuses inside TryStartUse —
         // `Main.runningCollectorsEdition` is false in the port (no
-        // registry/DLC probe, `Main.cs:4229-4239`). The `:5895-5898` twin
+        // registry/DLC probe, `Main.cs:4480-4490`). The `:5880-5883` twin
         // arm below is unreachable after this, kept cited there.
         if slot.kind == 603 {
             return None;
         }
-        quick_buff_should_bother_using_this_buff(p, btype) // `:5878`
+        quick_buff_should_bother_using_this_buff(p, btype) // `:5875`
     };
-    // `:5879-5890`: `(item.mana > 0) & flag` — the C# `&` evaluates both
-    // sides; the pay only runs when flag stands (the block's own gate).
-    if def.mana > 0 && flag {
-        let p = app.player.as_mut()?;
-        if !quick_buff_pay_mana(p, def.mana) {
-            flag = false; // `:5888`
-        }
-    }
     if crate::buffs::is_light_pet(btype) || crate::buffs::is_vanity_pet(btype) {
-        flag = false; // `:5891-5894`
+        flag = false; // `:5876-5879`
     }
-    // `:5895-5898`: the 603 twin (the TryStartUse gate above already
+    // `:5880-5883`: the 603 twin (the TryStartUse gate above already
     // refused it; the C# carries both).
     if slot.kind == 603 {
         flag = false;
     }
-    // `:5899-5914`: the fairy bell's 27 rolls one of 27/101/102 — ONE
+    // `:5884-5899`: the fairy bell's 27 rolls one of 27/101/102 — ONE
     // `Main.rand.Next(3)` draw, even when flag is already false (the C#
     // re-rolls btype unconditionally; the UpdatePlayers stream, the
-    // `Player.ItemCheck` swap `Main.cs:17754`).
+    // `Player.ItemCheck` swap `Main.cs:18034`).
     if btype == 27 {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         btype = match rng.next_max(3) {
@@ -1484,12 +1461,12 @@ fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
             _ => 102,
         };
     }
-    flag.then_some(btype) // `:5915`
+    flag.then_some(btype) // `:5900`
 }
 
-/// `Player.QuickBuff_UseItemForBuff` (`Player.cs:5848-5864`): the buffTime
-/// 0 → 3600 fallback (`:5850-5854`), `AddBuff(btype, num)` and the
-/// consumable stack-- / TurnToAir (`:5856-5863`).
+/// `Player.QuickBuff_UseItemForBuff` (`Player.cs:5845-5861`): the buffTime
+/// 0 → 3600 fallback (`:5847-5851`), `AddBuff(btype, num)` and the
+/// consumable stack-- / TurnToAir (`:5853-5860`).
 fn quick_buff_use_item_for_buff(app: &mut App, loc: QuickSlot, btype: i32) {
     let slot = loc.slot(app);
     let Some(def) = registry::get(slot.kind) else {
@@ -1497,15 +1474,15 @@ fn quick_buff_use_item_for_buff(app: &mut App, loc: QuickSlot, btype: i32) {
     };
     let time = if def.buff_time == 0 { 3600 } else { def.buff_time };
     if let Some(p) = app.player.as_mut() {
-        p.buffs.add_buff(btype, time); // `:5855`
+        p.buffs.add_buff(btype, time); // `:5852`
     }
     if def.consumable {
-        loc.consume(app); // `:5856-5863`
+        loc.consume(app); // `:5853-5860`
     }
 }
 
 /// One `QuickBuff_ShouldUseItem` → dismount → sound-record → use step of
-/// the `:5803-5819`/`:5824-5840` loops. Returns whether the item was used
+/// the `:5800-5816`/`:5821-5837` loops. Returns whether the item was used
 /// (the C# loop's `if` body ran).
 fn quick_buff_ladder_step(
     app: &mut App,
@@ -1517,21 +1494,21 @@ fn quick_buff_ladder_step(
     };
     let held = loc.slot(app);
     if let Some(p) = app.player.as_mut() {
-        // `:5808-5811`/`:5829-5832`: `Mount.DismountsOnItemUse` →
+        // `:5805-5808`/`:5826-5829`: `Mount.DismountsOnItemUse` →
         // `TryEarlyDismount` (the mount helper carries its own gates).
         p.try_early_dismount(&app.world);
     }
     if let Some(def) = registry::get(held.kind) {
-        // `:5812`/`:5833`: `legacySoundStyle = item2.UseSound` — the LAST
-        // used item's sound wins; it plays once at the tail (`:5842`).
+        // `:5809`/`:5830`: `legacySoundStyle = item2.UseSound` — the LAST
+        // used item's sound wins; it plays once at the tail (`:5841`).
         *last_sound = def.use_sound.map(|idx| (idx, def.use_sound_pitch));
     }
-    quick_buff_use_item_for_buff(app, loc, btype); // `:5813`/`:5834`
+    quick_buff_use_item_for_buff(app, loc, btype); // `:5810`/`:5831`
     true
 }
 
-/// The `CountBuffs() == Player.maxBuffs` full-bar read (`Player.cs:5773`,
-/// `:5800`, `:5814`, `:5821`, `:5835`) — the leading-run count, NOT a
+/// The `CountBuffs() == Player.maxBuffs` full-bar read (`Player.cs:5770`,
+/// `:5797`, `:5811`, `:5818`, `:5832`) — the leading-run count, NOT a
 /// census (see [`crate::buffs::BuffSlots::count_buffs`]).
 fn quick_buff_bar_full(app: &App) -> bool {
     app.player
@@ -1539,15 +1516,15 @@ fn quick_buff_bar_full(app: &App) -> bool {
         .is_some_and(|p| p.buffs.count_buffs() == crate::buffs::MAX_BUFFS as i32)
 }
 
-/// `Player.QuickBuff` (`Player.cs:5766-5846`): the B-key buff hotkey. The
-/// gates (`:5768`): pending inventory actions (the cursor-stack stand-in)
+/// `Player.QuickBuff` (`Player.cs:5763-5843`): the B-key buff hotkey. The
+/// gates (`:5765`): pending inventory actions (the cursor-stack stand-in)
 /// / cursed / CCed / dead / spectating (no port field — single-player,
 /// constants-off like `recall_teleport.rs`'s note) / the full buff bar.
-/// Then the best food (`:5777-5799`, the TryStartUse gate, the early
+/// Then the best food (`:5774-5796`, the TryStartUse gate, the early
 /// dismount, the buff grant WITH the 3600 fallback, the consume), the
-/// 58-slot buff ladder (`:5800-5820`) and the void-bag ladder
-/// (`:5821-5841`), each breaking at the full bar. The LAST used item's
-/// `UseSound` plays ONCE at `base.position` (`:5842-5845`, the top-left
+/// 58-slot buff ladder (`:5797-5817`) and the void-bag ladder
+/// (`:5818-5838`), each breaking at the full bar. The LAST used item's
+/// `UseSound` plays ONCE at `base.position` (`:5839-5842`, the top-left
 /// like the other quick-use paths). Returns true when any item was used
 /// (the C# is void; the bool is the port's latch-witness seam).
 pub fn quick_buff(app: &mut App) -> bool {
@@ -1560,36 +1537,36 @@ pub fn quick_buff(app: &mut App) -> bool {
             || p.cced()
             || p.dead
         {
-            return false; // `:5768-5771`
+            return false; // `:5765-5768`
         }
         if p.buffs.count_buffs() == crate::buffs::MAX_BUFFS as i32 {
-            return false; // `:5773-5776`
+            return false; // `:5770-5773`
         }
     }
     let mut used = false;
     let mut last_sound: Option<(u16, f32)> = None; // `LegacySoundStyle`
-    // The food arm (`:5777-5799`).
+    // The food arm (`:5774-5796`).
     if let Some(loc) = quick_buff_pick_best_food_item(app) {
         let held = loc.slot(app);
         if let Some(def) = registry::get(held.kind) {
             let can_use = app
                 .player
                 .as_ref()
-                .is_some_and(|p| !potion_use_blocked(p, def)); // `:5778`
+                .is_some_and(|p| !potion_use_blocked(p, def)); // `:5775`
             if can_use {
                 if let Some(p) = app.player.as_mut() {
-                    p.try_early_dismount(&app.world); // `:5780-5783`
+                    p.try_early_dismount(&app.world); // `:5777-5780`
                 }
-                // `:5784`: `legacySoundStyle = item.UseSound`.
+                // `:5781`: `legacySoundStyle = item.UseSound`.
                 last_sound = def.use_sound.map(|idx| (idx, def.use_sound_pitch));
-                // `:5785-5798`: the grant + consume (the same body as
+                // `:5782-5795`: the grant + consume (the same body as
                 // UseItemForBuff, with the item's own buffType).
                 quick_buff_use_item_for_buff(app, loc, def.buff_type);
                 used = true;
             }
         }
     }
-    // The 58-slot ladder (`:5800-5820`): the port's grid + coin + ammo
+    // The 58-slot ladder (`:5797-5817`): the port's grid + coin + ammo
     // rows in C# inventory order.
     let inv_n = app.inventory.len();
     let coin_n = app.equip.coins.len();
@@ -1606,12 +1583,12 @@ pub fn quick_buff(app: &mut App) -> bool {
             if quick_buff_ladder_step(app, loc, &mut last_sound) {
                 used = true;
                 if quick_buff_bar_full(app) {
-                    break; // `:5814-5817`
+                    break; // `:5811-5814`
                 }
             }
         }
     }
-    // The void-bag ladder (`:5821-5841`), gated on `useVoidBag()`.
+    // The void-bag ladder (`:5818-5838`), gated on `useVoidBag()`.
     let bag_enabled = app.player.as_ref().is_some_and(|p| p.void_vault_enabled);
     let bag_n = app.player.as_ref().map_or(0, |p| p.banks[3].len());
     if !quick_buff_bar_full(app) && bag_enabled {
@@ -1619,12 +1596,12 @@ pub fn quick_buff(app: &mut App) -> bool {
             if quick_buff_ladder_step(app, QuickSlot::VoidBag(j), &mut last_sound) {
                 used = true;
                 if quick_buff_bar_full(app) {
-                    break; // `:5835-5838`
+                    break; // `:5832-5835`
                 }
             }
         }
     }
-    // `:5842-5845`: `SoundEngine.PlaySound(legacySoundStyle, base.position)`
+    // `:5839-5842`: `SoundEngine.PlaySound(legacySoundStyle, base.position)`
     // — ONE play of the last used item's sound, at the top-left.
     if let Some((idx, pitch)) = last_sound {
         let pos = app.player.as_ref().map(|p| (p.x, p.y));
@@ -1643,18 +1620,22 @@ pub fn quick_buff(app: &mut App) -> bool {
 // after the `itemAnimation--` at `:43224` and BEFORE the mid-swing heal
 // window at `:43279`) once per tick while `itemAnimation >= 1` (`:44144` /
 // `:44163` return on 0). The port folds the mid-swing ticks onto the press
-// tick, so each emitter runs ONCE per use: the per-call body (the colour
-// row, the gate, the mouth draws, the type-284 dust) is verbatim, while a
-// 17-tick drink emits one particle instead of ~17 — a documented reduction
-// in the draw COUNT, not in the per-call draw order.
+// tick, so each emitter runs ONCE per use on the press tick: the per-call
+// body (the colour row, the gate, the mouth draws, the type-284 dust) is
+// verbatim, while the per-tick repeat still needs a hook in the swing tick
+// (`world_sim/editing.rs`, cross-file) - tracked as PARTIAL in the F520
+// report (c1495/a05-380).
 
 /// `Player.MouthPosition` (`Player.cs:4159-4174`), default arm: the mount
 /// override (52/54) has no port seam, so
-/// `RotatedRelativePoint(MountedCenter) + (direction*8, -gravDir*4).RotatedBy(fullRotation)`
-/// with the port's `gravDir == 1`.
+/// `RotatedRelativePoint(MountedCenter, reverseRotation: false,
+/// addGfxOffY: false) + (direction*8, -gravDir*4).RotatedBy(fullRotation)`
+/// with the port `gravDir == 1`. `rotated_relative_point` always adds
+/// `gfx_off_y` to `pos` (`Player.cs:4225-4228`), so pre-subtract it to match
+/// the source `addGfxOffY: false` (`:4172`).
 fn mouth_position(p: &Player) -> Vec2 {
     let (mcx, mcy) = p.mounted_center();
-    let base = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+    let base = p.rotated_relative_point(Vec2::new(mcx, mcy - p.gfx_off_y), 0);
     let spin = Vec2::new(p.facing as f32 * 8.0, -4.0).rotate(Vec2::from_angle(p.full_rotation));
     base + spin
 }
@@ -2141,7 +2122,7 @@ mod tests {
     /// The six `Dust.NewDust` internals one 0x0-box spawn draws on a free
     /// early slot: `Next(1)` x2 (the 5-min jitter box), `Next(-20,21)` x2
     /// (the velocity), `Next(3)` (the frame row) and `Next(-20,21)` (the
-    /// scale) — `Dust.cs:153-193`.
+    /// scale) — `Dust.cs:177-197`.
     fn new_dust_draws(rng: &mut UnifiedRandom) {
         let _ = rng.next_max(1);
         let _ = rng.next_max(1);
@@ -2170,7 +2151,7 @@ mod tests {
 
     #[test]
     fn delay_times_rebuild_matches_the_item_statics() {
-        // `Item.cs:49968-49971` + `Player.cs:25478-25480`.
+        // `Item.cs:86-92` + `Player.cs:25659-25661`.
         let t = PotionDelayTimes::rebuild(false);
         assert_eq!((t.potion, t.restoration, t.mushroom), (3600, 2700, 1800));
         assert_eq!(EGGNOG_DELAY, 2400);
@@ -2178,15 +2159,15 @@ mod tests {
 
     #[test]
     fn p_stone_scales_the_three_rows_by_f32_truncation() {
-        // `Player.cs:25481-25486`: `(int)((float)t * 0.75f)`.
+        // `Player.cs:25662-25667`: `(int)((float)t * 0.75f)`.
         let t = PotionDelayTimes::rebuild(true);
         assert_eq!((t.potion, t.restoration, t.mushroom), (2700, 2025, 1350));
-        // The eggnog field is NOT rebuilt/scaled (`:25478-25480` rebuilds
+        // The eggnog field is NOT rebuilt/scaled (`:25659-25661` rebuilds
         // only the three; `eggnogDelayTime` keeps `Item.eggnogDelay`).
         assert_eq!(EGGNOG_DELAY, 2400);
     }
 
-    // ---- ApplyPotionDelay (Player.cs:51853-51886) -------------------------
+    // ---- ApplyPotionDelay (Player.cs:52508-52543) -------------------------
 
     #[test]
     fn apply_potion_delay_the_per_kind_rows() {
@@ -2194,11 +2175,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         let times = PotionDelayTimes::rebuild(false);
         let rows: [(u16, i32); 5] = [
-            (28, 3600),   // the else arm `:51883`
-            (227, 2700),  // restoration `:51866`
+            (28, 3600),   // the else arm `:52540`
+            (227, 2700),  // restoration `:52523`
             (126, 2700),  // bottled water shares the restoration row
-            (1912, 2400), // eggnog `:51871` (unscaled)
-            (5, 1800),    // mushroom `:51877`
+            (1912, 2400), // eggnog `:52528` (unscaled)
+            (5, 1800),    // mushroom `:52534`
         ];
         for (kind, want) in rows {
             let mut p = Player::spawn(&w);
@@ -2233,7 +2214,7 @@ mod tests {
     #[test]
     fn strange_brew_rolls_the_delay_first_and_scales_it() {
         // Seed 9 (JS-mirror derived): `Next(2400, 4201)` = 3170, then the
-        // pStone truncation `(int)(3170f * 0.75f)` = 2377 (`:51857-51861`).
+        // pStone truncation `(int)(3170f * 0.75f)` = 2377 (`:52514-52518`).
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         let mut rng = UnifiedRandom::new(9);
@@ -2267,7 +2248,7 @@ mod tests {
         assert_eq!(q.potion_delay, 2377);
     }
 
-    // ---- ApplyLifeAndOrMana (Player.cs:51888-51952) -----------------------
+    // ---- ApplyLifeAndOrMana (Player.cs:52545-52612) -----------------------
 
     #[test]
     fn flat_heal_clamps_and_spawns_the_heal_text_amount() {
@@ -2278,15 +2259,15 @@ mod tests {
         let (got, mana_text) = apply_life_and_or_mana(&mut p, registry::get(188).unwrap(), &mut rng);
         assert_eq!(got, Some(100), "the TEXT keeps the raw num (`:52590`)");
         assert_eq!(mana_text, None, "a life-only potion has no ManaEffect");
-        assert_eq!(p.hp, 100, "the life clamps at statLifeMax2 (`:51921`)");
+        assert_eq!(p.hp, 100, "the life clamps at statLifeMax2 (`:52580`)");
         assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_none());
         assert_eq!(rng, UnifiedRandom::new(0), "a flat heal draws NOTHING");
     }
 
     #[test]
     fn mana_potion_restores_clamps_and_grants_buff_94() {
-        // The Lesser Mana Potion 110 (`Item.cs:2680-2692`): healMana 50,
-        // NOT potion-flagged. `:51919-51938`.
+        // The Lesser Mana Potion 110 (`Item.cs:2465-2474`): healMana 50,
+        // NOT potion-flagged. `:52578-52597`.
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.mana = 0;
@@ -2295,7 +2276,7 @@ mod tests {
         let (got, mana_text) = apply_life_and_or_mana(&mut p, registry::get(110).unwrap(), &mut rng);
         assert_eq!(got, None, "healLife 0 -> no HealLife text");
         assert_eq!(p.mana, 50);
-        assert_eq!(p.mana_potion_delay, 0, "`:51937` (ManaPotionDelay off)");
+        assert_eq!(p.mana_potion_delay, 0, "`:52596` (ManaPotionDelay off)");
         let i = p
             .buffs
             .find_buff_index(MANA_SICKNESS)
@@ -2304,7 +2285,7 @@ mod tests {
         assert_eq!(mana_text, Some(50), "the inline ManaEffect amount (`:52610`)");
         assert_eq!(p.take_mana_effect(), None, "no next-tick queue on the drink path");
         assert_eq!(p.potion_delay, 0, "no Potion Sickness from a mana potion");
-        // The clamp arm (`:51925-51928`).
+        // The clamp arm (`:52584-52587`).
         let mut q = Player::spawn(&w);
         q.mana = 190;
         q.mana_max = 200;
@@ -2316,12 +2297,12 @@ mod tests {
     fn strange_brew_heal_roll_then_iframe_roll_in_order() {
         // Seed 9: delay 3170 (consumed by ApplyPotionDelay first), then
         // `Next(70, 121)` = 93 and `NextFloat()` = 0.0589 <= 0.1 -> 240
-        // i-frames (`:51895-51915`). RNG ORDER: heal roll BEFORE the float.
+        // i-frames (`:52553-52573`). RNG ORDER: heal roll BEFORE the float.
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.hp = 10;
         p.max_hp = 400; // headroom: the rolled heal must not clamp
-        // `Player.cs:18388` — ResetEffects derives `statLifeMax2 = statLifeMax`
+        // `Player.cs:18489` — ResetEffects derives `statLifeMax2 = statLifeMax`
         // each tick; the headless rig bypasses it, so mirror it or the heal
         // clamps through the field's 100 default.
         p.stat_life_max2 = p.max_hp;
@@ -2354,7 +2335,7 @@ mod tests {
         // JS-mirror values 0.166/0.467/0.865 mis-modelled the subtractive
         // index pair): after the heal roll `Next(70,121)`, the floats are
         // 0.11074 / 0.40416 / 0.69758 -> the 120 / 60 / none arms
-        // (`:51900-51911`).
+        // (`:52558-52569`).
         let w = crate::test_world_helpers::ground();
         for (seed, want) in [(1i32, 120i32), (2, 60), (3, 0)] {
             let mut p = Player::spawn(&w);
@@ -2373,7 +2354,7 @@ mod tests {
 
     #[test]
     fn mana_sickness_arm_assigns_the_quarter_scale_reduction() {
-        // `:10324-10326`: `0.25f * buffTime / 300`.
+        // `:10399-10401`: `0.25f * buffTime / 300`.
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         apply_mana_sickness_arm(&mut p, 300);
@@ -2385,7 +2366,7 @@ mod tests {
 
     #[test]
     fn magic_damage_tail_multiplies_the_sickness_and_heat() {
-        // `:25900-25907` (the i19 fold's consumer; exported here).
+        // `:26082-26089` (the i19 fold's consumer; exported here).
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.magic_damage = 1.2;
@@ -2399,7 +2380,7 @@ mod tests {
 
     #[test]
     fn adjust_remaining_potion_sickness_rescales_both_directions() {
-        // `:28939-28952`: pStone ? t*0.75 : t/0.75, truncated.
+        // `:29178-29191`: pStone ? t*0.75 : t/0.75, truncated.
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(POTION_SICKNESS, 3600);
@@ -2418,12 +2399,12 @@ mod tests {
 
     #[test]
     fn the_stone_family_grants_p_stone_and_a_change_rescales_the_live_buff() {
-        // 535 (`:15574-15577`), 860 (`:15150-15153`), 6185 (`:14615-14620`).
+        // 535 (`:15675-15678`), 860 (`:15251-15254`), 6185 (`:14708-14712`).
         for kind in [535u16, 860, 6185] {
             let p = player_with(kind);
             assert!(p.p_stone, "kind {kind} arms pStone");
         }
-        // Equip mid-sickness: the `:25640-25643` change hook rescales the
+        // Equip mid-sickness: the `:25821-25824` change hook rescales the
         // live buff-21 timer. Tick order: the buff decrements FIRST
         // (`update_buffs_tick`), the scan mirrors it, then the post-equip
         // adjust reads the decremented value — 3600 -> 3599 (tick 1) ->
@@ -2432,7 +2413,7 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(POTION_SICKNESS, 3600);
         p.update(&w, PlayerInput::default()); // tick: 3599, no pStone
-        assert_eq!(p.potion_delay, 3599, "the buff-21 mirror (`:11721`)");
+        assert_eq!(p.potion_delay, 3599, "the buff-21 mirror (`:11796`)");
         p.equipped[3] = 535;
         p.update(&w, PlayerInput::default());
         let i = p.buffs.find_buff_index(POTION_SICKNESS).unwrap();
@@ -2454,7 +2435,7 @@ mod tests {
         // buffTime decremented to 299 before the scan read it.
         assert!((p.mana_sick_reduction - 0.25 * 299.0 / 300.0).abs() < 1e-5);
         // Expiry tick: the decremented slot still runs its arm with time 0
-        // (`Player.cs:9940-9950`, `:10393-10401`), so the flag is set with a
+        // (`Player.cs:9946-9949`, `:10393-10401`), so the flag is set with a
         // zero reduction this tick and drops on the next one.
         let i = p.buffs.find_buff_index(MANA_SICKNESS).unwrap();
         p.buffs.buff_time[i] = 1;
@@ -2465,7 +2446,7 @@ mod tests {
 
     #[test]
     fn the_dead_tick_zeroes_both_sickness_clocks() {
-        // `Player.UpdateDead` `:17018-17019`.
+        // `Player.UpdateDead` `:17119-17120`.
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.potion_delay = 1234;
@@ -2484,7 +2465,7 @@ mod tests {
         let buff = registry::get(292).unwrap();
         assert!(!potion_use_blocked(&p, heal));
         p.potion_delay = 1;
-        assert!(potion_use_blocked(&p, heal), "`:52217-52220`");
+        assert!(potion_use_blocked(&p, heal), "`:52878-52881`");
         assert!(
             !potion_use_blocked(&p, buff),
             "buff potions are NOT potion-flagged"
@@ -2520,6 +2501,33 @@ mod tests {
         twin.next_range(-10, 11);
         twin.next_range(-21, 22);
         assert_eq!(*app.rngs.stream(crate::app::RngKey::UpdatePlayers), twin);
+    }
+
+    /// `ApplyLifeAndOrMana` ManaV2 `UndoSlowMagicUse` arm (`Player.cs:52606-
+    /// 52609`) runs before the inline `ManaEffect` text (`:52610`) whenever
+    /// `healMana > 0` (`:52592-52595`). Every drink path - ItemCheck,
+    /// QuickHeal (`:5516`) and QuickMana (`:5613`) - shares this arm; a
+    /// mana-0 heal potion leaves the slow-cast timers untouched. No retail
+    /// row carries both healLife and healMana, so the unit witness drives the
+    /// shared helper directly with the mana amount.
+    #[test]
+    fn undo_slow_magic_use_for_mana_shrinks_timers_only_when_mana_restored() {
+        let mut app = drink_app();
+        app.swing = 25.0 / 60.0;
+        app.swing_max = 25.0 / 60.0;
+        app.item_time = 25.0 / 60.0;
+        app.player.as_mut().unwrap().slow_magic_use = true;
+        // healMana 0 -> no arm.
+        undo_slow_magic_use_for_mana(&mut app, 0);
+        assert!((app.swing - 25.0 / 60.0).abs() < 1e-6, "no mana, no shrink");
+        assert!(app.player.as_ref().unwrap().slow_magic_use);
+        // healMana > 0 -> the `:52606-52609` arm fires (25 -> 10 ticks).
+        undo_slow_magic_use_for_mana(&mut app, 50);
+        let tick = 1.0 / 60.0;
+        assert_eq!((app.swing / tick).round() as i32, 10);
+        assert_eq!((app.swing_max / tick).round() as i32, 10);
+        assert_eq!((app.item_time / tick).round() as i32, 10);
+        assert!(!app.player.as_ref().unwrap().slow_magic_use);
     }
 
     /// a08-po01-1 — `ItemCheck_EmitDrinkParticles` (`Player.cs:44161-44178`):
@@ -2615,6 +2623,24 @@ mod tests {
         );
     }
 
+    /// `Player.MouthPosition` (`Player.cs:4172`): passes `addGfxOffY: false`,
+    /// so `RotatedRelativePoint(MountedCenter, false, false)` does NOT add the
+    /// `gfxOffY` to the mouth vector (the pivot still carries it, `:4221`).
+    /// With `fullRotation == 0` the rotation drops out, so the mouth is
+    /// exactly `MountedCenter + (direction*8, -4)` even with a nonzero
+    /// `gfx_off_y`.
+    #[test]
+    fn mouth_position_matches_mouthposition_with_add_gfx_off_y_false() {
+        let w = crate::test_world_helpers::ground();
+        let mut p = Player::spawn(&w);
+        p.gfx_off_y = 17.0;
+        p.full_rotation = 0.0;
+        let (mcx, mcy) = p.mounted_center();
+        let got = mouth_position(&p);
+        assert!((got.x - (mcx + p.facing as f32 * 8.0)).abs() < 1e-4);
+        assert!((got.y - (mcy - 4.0)).abs() < 1e-4, "no gfxOffY added: {got:?}");
+    }
+
     #[test]
     fn use_is_blocked_while_the_sickness_clock_runs() {
         let mut app = drink_app();
@@ -2635,7 +2661,7 @@ mod tests {
 
     #[test]
     fn buff_potions_grant_their_buff_and_drink_through_sickness() {
-        // Ironskin 292: buffType 5, buffTime 28800 (`Item.cs:4858-4871`),
+        // Ironskin 292: buffType 5, buffTime 28800 (`Item.cs:4281-4292`),
         // NOT potion-flagged — the sickness clock does not gate it.
         let mut app = drink_app();
         app.inventory[0] = slot(292, 2);
@@ -3295,34 +3321,36 @@ mod tests {
         assert_eq!(app.inventory[0].count, 1);
     }
 
-    /// The mana-pay arm (`:5879-5890`): the scaled cost pays, the delay
-    /// re-arms from the PRE-pay bar, and an unaffordable cost refuses
-    /// WITHOUT draining (no ManaV2 empty-arm on this path).
+    /// 1.4.6.2 has NO mana-pay arm in `QuickBuff_ShouldUseItem`
+    /// (`Player.cs:5863-5901`): the mana cost is paid inside
+    /// `ItemCheck_TryStartUse` (`:5870`) -> `ItemCheck_CheckCanUse_Inner`
+    /// (`:52886-52889`) -> `ItemCheck_ActuallyPayMana` (`:53299-53316`) ->
+    /// `CheckMana` (`:53237-53278`), whose ManaV2 empty arm drains the bar
+    /// to 0, arms the slow cast and returns TRUE (`:53271-53276`) - never a
+    /// silent refusal. A buff potion carries mana 0, so `quick_buff` leaves
+    /// the bar untouched; the App-level `CheckMana` twin keeps the V2
+    /// empty-arm semantics (F553 c1499 rewrote the old helper witness).
     #[test]
-    fn quick_buff_pay_mana_scales_pays_and_refuses_without_draining() {
-        let w = crate::test_world_helpers::ground();
-        let mut p = Player::spawn(&w);
-        p.mana = 100;
-        p.mana_max = 200;
-        p.mana_cost = 0.5;
-        assert!(quick_buff_pay_mana(&mut p, 40));
-        assert_eq!(p.mana, 80, "(int)(40 * 0.5) = 20 paid");
-        // The delay read the PRE-pay 100/200 bar: (0.5*240+45)*0.7 = 115
-        // → the ManaV2 cap pins 4 (any-mana row).
-        assert_eq!(p.regen.mana_regen_delay, 4.0);
-        // Unaffordable: refuse, no drain, no delay rewrite.
-        p.mana = 5;
-        p.regen.mana_regen_delay = 0.0;
-        assert!(!quick_buff_pay_mana(&mut p, 40));
-        assert_eq!(p.mana, 5, "no ManaV2 drain-to-0 on this path");
-        assert_eq!(p.regen.mana_regen_delay, 0.0);
-        // The truncation: (int)(15 * 0.94) = 14 (14.1 → 14).
-        let mut q = Player::spawn(&w);
-        q.mana = 100;
-        q.mana_max = 200;
-        q.mana_cost = 0.94;
-        assert!(quick_buff_pay_mana(&mut q, 15));
-        assert_eq!(q.mana, 86);
+    fn quick_buff_has_no_mana_pay_arm_and_check_mana_takes_the_v2_empty_arm() {
+        let mut app = drink_app();
+        app.inventory[0] = slot(292, 1);
+        app.player.as_mut().unwrap().mana = 10;
+        let before = app.player.as_ref().unwrap().regen.mana_regen_delay;
+        assert!(quick_buff(&mut app));
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.mana, 10, "mana 0 buff item leaves the bar untouched");
+        assert_eq!(p.regen.mana_regen_delay, before, "no QuickBuff pay arm");
+        assert!(p.buffs.find_buff_index(5).is_some());
+        // `CheckMana` (the 53237 two-arg form) with a short bar and no
+        // flower: the ManaV2 empty arm (`:53271-53276`) drains to 0, arms
+        // `DoRunOutOfManaEffect` (`:53280-53283`) and returns true.
+        let mut app2 = drink_app();
+        app2.player.as_mut().unwrap().mana = 5;
+        app2.player.as_mut().unwrap().mana_cost = 0.5;
+        assert!(check_mana_with_flower(&mut app2, 40, true, false));
+        let p = app2.player.as_ref().unwrap();
+        assert_eq!(p.mana, 0, "the V2 empty arm drains to 0");
+        assert!(p.slow_magic_use, "DoRunOutOfManaEffect armed");
     }
 
     /// Silence refuses a mana-carrying buff item inside TryStartUse
