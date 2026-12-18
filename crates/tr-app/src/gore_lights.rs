@@ -106,8 +106,12 @@ pub(crate) fn feed_gore_lights(
                 let (base_rgb, base_num33) = if gore.gore_type == 716 {
                     ([1.0f32, 0.5, 0.1], 0.6f32)
                 } else {
-                    let tx = (anchor.x / TILE_PX) as i32;
-                    let ty = (anchor.y / TILE_PX) as i32;
+                    // `Gore.cs:948`: `position.ToTileCoordinates()` =
+                    // `(int)position.X >> 4, (int)position.Y >> 4`
+                    // (`Utils.cs:1891-1894`) — the arithmetic shift, NOT a
+                    // truncating divide: x in (-16, 0) lands on tile -1.
+                    let tx = (anchor.x as i32) >> 4;
+                    let ty = (anchor.y as i32) >> 4;
                     (
                         tr_core::tile_light::shimmer_base_color(tx, ty, time_for_visuals),
                         0.7f32,
@@ -463,5 +467,44 @@ mod tests {
         lights.end_frame();
         assert_eq!(lights.visible().len(), 1);
         assert!(lights.visible()[0].rgb.iter().all(|c| c.abs() < 1e-6));
+    }
+
+    /// c0635 — `Gore.cs:948`: the shimmer sample is
+    /// `position.ToTileCoordinates()` = `(int)X >> 4, (int)Y >> 4`
+    /// (`Utils.cs:1891-1894`). An anchor in (-16, 0) lands on tile -1, not 0
+    /// (the old `/ 16` truncating divide sampled tile 0).
+    #[test]
+    fn c0635_drip_1383_samples_the_arithmetic_shift_tile() {
+        let mut pool = GorePool::new();
+        let clock = 1234.0f32;
+        {
+            let g = slot(&mut pool, 0);
+            g.active = true;
+            g.gore_type = 1383;
+            g.light = 0.0;
+            g.scale = 1.0;
+            g.position = Vec2::new(-8.0, -8.0);
+            g.emit_position = Vec2::new(-8.0, -8.0);
+        }
+        let mut lights = EntityLights::default();
+        feed_gore_lights(&mut pool, &mut lights, clock);
+        lights.end_frame();
+        let got = lights.visible();
+        assert_eq!(got.len(), 1, "the shimmer drip's own light");
+        let base = tr_core::tile_light::shimmer_base_color(-1, -1, clock);
+        let wrong = tr_core::tile_light::shimmer_base_color(0, 0, clock);
+        assert!(
+            (base[0] - wrong[0]).abs() > 1e-4,
+            "fixture: tile (-1,-1) and (0,0) sample different colours"
+        );
+        let num33 = 0.7 * 0.1;
+        for c in 0..3 {
+            assert!(
+                (got[0].rgb[c] - base[c] * num33).abs() < 1e-6,
+                "channel {c}: base sampled at the arithmetic-shift tile (-1, -1)"
+            );
+        }
+        // `Gore.cs:1013` `AddLight(position + (8,8))` -> (0,0) / 16 = 0.
+        assert_eq!((got[0].x, got[0].y), (0, 0));
     }
 }

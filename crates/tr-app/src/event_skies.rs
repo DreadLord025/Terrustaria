@@ -160,7 +160,14 @@ impl EventSkies {
         if !self.party_workaround && day_rate == 0 {
             return;
         }
-        self.party_workaround = false;
+        // `PartySky.cs:131` clears `MultipleSkyWorkaroundFix`, but
+        // `Main.DoUpdate` re-arms it at the top of every 60 Hz tick
+        // (`Main.cs:17116`) before `SkyManager.Update` (`Main.cs:17414`,
+        // `SkyManager.cs:24-46`), so every tick's update sees it set. The
+        // port arms once per rendered frame (`app/frame/world.rs:1198`) and
+        // calls this once per banked 60 Hz step at `dayRate == 0`; clearing
+        // the latch here made the second step of a multi-step frame return
+        // early (`c0633`). Keeping it armed matches the per-step re-arm.
         for i in 0..self.balloons.len() {
             if !self.balloons[i].active {
                 continue;
@@ -189,11 +196,13 @@ impl EventSkies {
         self.party_active = true;
     }
 
-    /// `Main.cs:16841`: `PartySky.MultipleSkyWorkaroundFix = true` is assigned
-    /// every `DoUpdate` frame. `PartySky.Update` (`:127-131`) only skips on
-    /// `dayRate == 0` when the flag is already `false`, so the per-frame re-arm
-    /// is what lets a `dayRate == 0` tick (creative FreezeTime / `TR_DAY`) still
-    /// advance the sky once. Without re-arming the flag the port froze the
+    /// `Main.cs:17116`: `PartySky.MultipleSkyWorkaroundFix = true` is assigned
+    /// at the top of every 60 Hz `DoUpdate`, before `SkyManager.Update`
+    /// (`Main.cs:17414`). `PartySky.Update` (`PartySky.cs:127-131`) only skips
+    /// on `dayRate == 0` when the flag is already `false`; the latch stays
+    /// armed across the port's banked fixed steps (see `update_party`), so a
+    /// `dayRate == 0` tick (creative FreezeTime / `TR_DAY`) still advances
+    /// the sky once per step. Without arming the flag the port froze the
     /// balloons on every frozen-time tick (B8/F6). Call this at the
     /// `SkyManager.Update` slot, before the update loop.
     pub(crate) fn arm_party_workaround(&mut self) {
@@ -570,5 +579,43 @@ mod tests {
             skies.ramp_party_opacity(false);
         }
         assert!(skies.party_opacity <= 1e-4);
+    }
+
+    /// c0633 — `Main.DoUpdate` sets `PartySky.MultipleSkyWorkaroundFix = true`
+    /// every 60 Hz tick (`Main.cs:17116`) before `SkyManager.Update`
+    /// (`Main.cs:17414`, `SkyManager.cs:24-46`). At `dayRate == 0` that loop
+    /// runs one `PartySky.Update` per tick (`SkyManager.cs:26-31`), so every
+    /// banked fixed step of one rendered frame must advance the sky
+    /// (`PartySky.cs:127-131`). The old per-frame latch made the second step
+    /// return early.
+    #[test]
+    fn c0633_every_banked_day_rate_zero_step_advances_the_party_sky() {
+        let mut skies = EventSkies::new(7);
+        skies.activate_party(&ctx());
+        // One rendered frame arms the latch once (`world.rs:1198`), then two
+        // 60 Hz steps run with dayRate == 0.
+        skies.arm_party_workaround();
+        for step in 0..2 {
+            skies.update_party(0, 0.0, &ctx());
+            for (i, b) in skies.balloons.iter().enumerate() {
+                assert_eq!(
+                    b.frame_counter,
+                    (step + 1) as i32,
+                    "balloon {i} must advance on banked step {step}"
+                );
+            }
+        }
+    }
+
+    /// c0633 — the `PartySky.cs:127-129` early return still holds when
+    /// `MultipleSkyWorkaroundFix` is false and `dayRate == 0`.
+    #[test]
+    fn c0633_an_unarmed_latch_still_skips_at_day_rate_zero() {
+        let mut skies = EventSkies::new(7);
+        skies.activate_party(&ctx());
+        let before: Vec<i32> = skies.balloons.iter().map(|b| b.frame_counter).collect();
+        skies.update_party(0, 0.0, &ctx());
+        let after: Vec<i32> = skies.balloons.iter().map(|b| b.frame_counter).collect();
+        assert_eq!(before, after, "latch false + dayRate 0 returns before the loop");
     }
 }
