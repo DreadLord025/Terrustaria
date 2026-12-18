@@ -47,6 +47,13 @@ pub fn pass_names_from_payload(payload: &[u8]) -> Result<Vec<String>> {
 /// `DyeInitializer.cs:423-441`).
 fn pass_names_from_blob(blob: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
+    let mut push_run = |start: Option<usize>, end: usize| {
+        if let Some(s) = start.and_then(|s| std::str::from_utf8(&blob[s..end]).ok()) {
+            if is_pass_name(s) {
+                names.push(s.to_owned());
+            }
+        }
+    };
     let mut start: Option<usize> = None;
     let mut run = 0usize;
     for (i, b) in blob.iter().enumerate() {
@@ -58,14 +65,15 @@ fn pass_names_from_blob(blob: &[u8]) -> Vec<String> {
             run += 1;
         } else {
             if run >= 4 {
-                if let Some(s) = start.and_then(|s| std::str::from_utf8(&blob[s..i]).ok()) {
-                    if is_pass_name(s) {
-                        names.push(s.to_owned());
-                    }
-                }
+                push_run(start, i);
             }
             run = 0;
         }
+    }
+    // A printable run that reaches the end of the blob has no terminator to
+    // trigger the `else` branch; flush it with the same checks.
+    if run >= 4 {
+        push_run(start, blob.len());
     }
     names
 }
@@ -126,10 +134,14 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../assets/Content/ScreenShader.xnb"
         );
-        let Ok(names) = load_effect_pass_names(path) else {
+        // Skip only when the retail asset is absent; a present but corrupt or
+        // unparseable asset must fail the test instead of being swallowed.
+        if !std::path::Path::new(path).exists() {
             eprintln!("ScreenShader.xnb not present; skipping");
             return;
-        };
+        }
+        let names = load_effect_pass_names(path)
+            .expect("ScreenShader.xnb is present but failed to load/parse");
         for pass in INITIALIZER_PASSES {
             assert!(
                 names.iter().any(|n| n == pass),
@@ -148,8 +160,41 @@ mod tests {
         ] {
             assert!(names.contains(&pass.to_owned()), "{pass} missing: {names:?}");
         }
-        // 22 initializer passes + FilterColor + those five.
-        assert_eq!(names.len(), 28, "{names:?}");
+        // Pin the full extracted set by name in blob order — the 22 initializer
+        // passes plus `FilterColor` and the five non-`Filter` techniques — not
+        // by raw length, so a heuristic change that drops or admits an
+        // identifier fails on the name instead of a brittle count.
+        const PINNED_PASSES: [&str; 28] = [
+            "Default",
+            "OverlayGlow",
+            "FilterColor",
+            "FilterInvert",
+            "FilterMoonLord",
+            "FilterGraveyard",
+            "FilterSepia",
+            "FilterNoir",
+            "FilterTower",
+            "MonoFix",
+            "FilterBloodMoon",
+            "FilterMiniTower",
+            "FilterMoonLordShake",
+            "FilterSandstormForeground",
+            "FilterSandstormBackground",
+            "FilterBlizzardForeground",
+            "FilterBlizzardBackground",
+            "FilterHeatDistortion",
+            "FilterWaterDistortion",
+            "WaterDebugDraw",
+            "FilterCrystalDestructionColor",
+            "FilterCrystalDestructionVortex",
+            "FilterCrystalWin",
+            "FilterTest",
+            "FilterTest2",
+            "FilterTest3",
+            "FilterCRT",
+            "Technique1",
+        ];
+        assert_eq!(names, PINNED_PASSES, "{names:?}");
     }
 
     /// Pure scan on a synthetic payload: CamelCase identifiers are kept in
@@ -180,6 +225,23 @@ mod tests {
             names,
             ["FilterGraveyard", "Default", "FilterTower", "FilterTest2"]
         );
+    }
+
+    /// A printable identifier run reaching the end of the blob without a
+    /// terminator is still flushed and checked by the same length/shape gate
+    /// (c2949).
+    #[test]
+    fn test_pass_names_from_blob_flushes_unterminated_trailing_run() {
+        assert_eq!(
+            pass_names_from_blob(b"uColor\0FilterGraveyard\0FilterTrailing"),
+            ["FilterGraveyard", "FilterTrailing"]
+        );
+        // The flushed tail must pass the same `run >= 4` + `is_pass_name` gate.
+        assert_eq!(
+            pass_names_from_blob(b"uColor\0FilterGraveyard\0Fil"),
+            ["FilterGraveyard"]
+        );
+        assert!(pass_names_from_blob(b"uColor\0filter").is_empty());
     }
 
     /// Malformed blobs are errors, not garbage lists.
