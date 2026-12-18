@@ -50447,7 +50447,7 @@ mod audit3_f514_tests {
         while tr_core::UnifiedRandom::new(seed).next_max(20) != 0 {
             seed += 1;
         }
-        let bubble = |p: &mut Player, seed: u64| -> StickyDust {
+        let bubble = |p: &mut Player, seed: i32| -> StickyDust {
             p.pending_sticky_dust.clear();
             p.check_drowning(&w, &mut tr_core::UnifiedRandom::new(seed));
             let mut dusts = p.take_sticky_dust();

@@ -11498,7 +11498,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].hp = 0;
                         }
                         if let Some((x, y, rgb)) = out.light {
-                            entity_lights.add(x as i32, y as i32, rgb);
+                            // `Lighting.AddLight(Center, ...)` divides by 16
+                            // with truncation (`Lighting.cs:139-142`); the
+                            // pooled style-127 arm reads pixel centres (F617
+                            // c0881).
+                            entity_lights.add((x / 16.0) as i32, (y / 16.0) as i32, rgb);
                         }
                         for (name, x, y) in out.sounds {
                             npcs[i].wants_sound.push(crate::npc::NpcSoundRequest {
