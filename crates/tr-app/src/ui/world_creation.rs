@@ -22,7 +22,6 @@ use tr_core::unified_random::UnifiedRandom;
 use tr_render::SpriteRenderer;
 
 use super::cards::{fat_button_style, fat_button_style_after_hover_out};
-use super::char_creation::lerp_rgb;
 use super::color;
 use super::in_rect;
 use super::panel;
@@ -604,12 +603,49 @@ fn select_random_text(rng: &mut UnifiedRandom, prefix: &str, check_conditions: b
 }
 
 /// `LocalizedText.FormatWith(new { Adjective, Location, Noun })`
-/// (`UIWorldCreation.cs:1010-1015`) over the composition template.
+/// (`UIWorldCreation.cs:1010-1015` → `LocalizedText.cs:100-107`): the template
+/// is a `VariableText` whose every `{Name}` match (`VariableText.cs:29`) is a
+/// lookup; an unknown name fails `CheckConditionsAndLoadArgs` (`:85-95`), so
+/// `FormatWith` falls back to `Value` — the raw template
+/// (`LocalizedText.cs:17-27`, `VariableText.cs:115-118`). The substitution is
+/// all-or-nothing, never partial.
 fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &str) -> String {
-    composition
-        .replace("{Adjective}", adjective)
-        .replace("{Location}", location)
-        .replace("{Noun}", noun)
+    let mut out = String::with_capacity(composition.len());
+    let mut rest = composition;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inner = &after[..close];
+        // `_substitutionRegex = new Regex("{(\\?!?)?([a-zA-Z][\\w\\.]*)}")`
+        // (`VariableText.cs:29`).
+        let name = inner
+            .strip_prefix('?')
+            .or_else(|| inner.strip_prefix('!'))
+            .unwrap_or(inner);
+        let mut chars = name.chars();
+        let is_placeholder = matches!(chars.next(), Some(c) if c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+        if is_placeholder {
+            match inner {
+                "Adjective" => out.push_str(adjective),
+                "Location" => out.push_str(location),
+                "Noun" => out.push_str(noun),
+                // A lookup the anonymous object lacks: `FormatWith` returns
+                // `Value`, the untouched template.
+                _ => return composition.to_string(),
+            }
+        } else {
+            // Not matched by the regex: the brace text stays literal.
+            out.push_str(&rest[open..open + close + 2]);
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// One `AssignRandomWorldName` iteration (`UIWorldCreation.cs:1004-1021`) —
@@ -648,10 +684,10 @@ pub const DIFFICULTY_ROW_IDS: [u8; 4] = [3, 0, 1, 2];
 /// `:454-459`) — row index == draft id.
 pub const EVIL_ROW_IDS: [u8; 3] = [0, 1, 2];
 
-/// (label, title tint) per size button (`:366-383`): `Lang.menu[92..94]`
-/// ("Small"/"Medium"/"Large") with `Color.Cyan`,
-/// `Color.Lerp(Cyan, LimeGreen, 0.5)`, `Color.LimeGreen`. The lerp truncates
-/// through the vector space like every XNA `Color.Lerp` (`lerp_rgb`).
+/// (label, title tint) per size button (`UIWorldCreation.cs:368-385`):
+/// `Lang.menu[92..94]` ("Small"/"Medium"/"Large") with `Color.Cyan`,
+/// `Color.Lerp(Cyan, LimeGreen, 0.5)`, `Color.LimeGreen`. The lerp is XNA's
+/// byte-space `Color.Lerp` (`color::lerp`): `(0, 255, 255)` -> `(25, 230, 152)`.
 pub fn size_row_label(k: usize) -> String {
     crate::lang::menu(92 + k as usize)
 }
@@ -740,7 +776,9 @@ pub fn option_button_colors(selected: bool, hovered: bool, color: [u8; 4]) -> ([
     // the lerp with 1.0 is `color` itself.
     let fill = super::color::mul(color, 0.7);
     // `Color.Lerp(color, Color.White, this._whiteLerp) * num` (`:236`/`:247`).
-    let rim = super::color::mul(lerp_rgb(color, [255, 255, 255, 255], 0.7), 0.7);
+    // XNA `Color.Lerp` is byte-space (`color::lerp`, 1.4.6.2 semantics):
+    // (63,65,151) -> (197,198,223) -> `* 0.7` truncates to [137,138,156,178].
+    let rim = super::color::mul(super::color::lerp(color, [255, 255, 255, 255], 0.7), 0.7);
     let accent = match (selected, hovered) {
         // `:240` — the hovered border is `_borderColor` = White; it is a
         // separate pass over the rim, not a recolour of it.
@@ -1328,16 +1366,19 @@ pub fn draw_preview(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &Layou
 
 // --- World creation (`FinishCreatingWorld`) ------------------------------------------
 
-/// The `(width, height)` pair per size row (`WorldSizeId`): the legacy
-/// `menuMode == 16` table's `maxTilesX/maxTilesY` — Small 4200x1200
-/// (`Main.cs:50990-50991`), Medium 6400x1800 (`:50995-50996`), Large
-/// 8400x2400 (`:51000-51001`) — the tile counts the modern Create button
-/// generates with.
+/// The `(width, height)` pair per size row (`WorldSizeId`), mirroring
+/// `WorldGen.SetWorldSize` (`WorldGen.cs:6518-6535`): `case 0` Small
+/// 4200x1200 (`:6522-6525`), `case 1` Medium 6400x1800 (`:6526-6529`),
+/// `default` Large 8400x2400 (`:6530-6533`). The legacy `menuMode == 16`
+/// table's `maxTilesX/maxTilesY` (`Main.cs:5143-5161`, `:52367-52381`) carries
+/// the same three pairs — the tile counts the modern Create button generates
+/// with (`_optionSize` setter -> `WorldGen.SetWorldSize`, `UIWorldCreation.cs:
+/// 109-119`).
 pub fn size_dimensions(size: u8) -> (i32, i32) {
     match size {
         0 => (4200, 1200),
-        2 => (8400, 2400),
-        _ => (6400, 1800),
+        1 => (6400, 1800),
+        _ => (8400, 2400),
     }
 }
 
@@ -1512,6 +1553,19 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // the save's native v7 section (`SaveChests`, `WorldFile.cs:1606-1676`).
     let remix = flags.contains(tr_core::seeds::SeedFlags::REMIX);
     let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
+    // c0429 (sync path, follow-up of F383): `WorldFile.CreateMetadata`
+    // (`WorldFile.cs:600-608`) stamps `CreationTime = DateTime.Now` (`:604`),
+    // the generator version and the GUID at creation start —
+    // `FinishCreatingWorld` calls it at `UIWorldCreation.cs:985` BEFORE
+    // `WorldGen.CreateNewWorld` (`:1004`) starts generation. Capture that
+    // stamp here through the shared `stamp_created_identity` on a throwaway
+    // 1x1 world (the `capture_created_identity` shape `WorldGenJob` uses);
+    // the generated world receives it below. The identity stream is the fresh
+    // clock-seeded `identity_rng`, never a frozen worldgen contract stream
+    // (ANALYSIS "The world identity stamp").
+    let mut identity = tr_core::wld::identity_rng();
+    let mut created = tr_core::world::World::new(String::new(), 1, 1);
+    tr_core::wld::stamp_created_identity(&mut created, &mut identity);
     let mut world = tr_core::worldgen::generate_with_chest_stock(
         &tr_core::worldgen::GenOptions {
             name: name.to_string(),
@@ -1543,13 +1597,14 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     } else {
         seed_text.clone()
     });
-    // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the created world
-    // owns its identity — CreationTime (Utc stand-in), the generator-version
-    // literal, the GUID. The WorldId roll is the `genRand.Next(int.MaxValue)`
-    // stand-in (`WorldGen.cs:11337`): a fresh clock-seeded stream, never the
-    // frozen worldgen contract streams (ANALYSIS "The world identity stamp").
-    let mut identity = tr_core::wld::identity_rng();
-    tr_core::wld::stamp_created_identity(&mut world, &mut identity);
+    // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the generated
+    // world takes the creation-start identity captured before the pipeline
+    // ran (c0429 sync path) — CreationTime (Utc stand-in), the generator
+    // version literal and the GUID. The WorldId roll stays the
+    // `genRand.Next(int.MaxValue)` stand-in (`WorldGen.cs:11337`).
+    world.creation_time = created.creation_time;
+    world.generator_version = created.generator_version;
+    world.unique_id = created.unique_id;
     world.world_id = identity.next_max(i32::MAX);
     // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
     // (`WorldFile.cs:851-855`): the new-world save applies
@@ -1678,11 +1733,11 @@ fn random_base_seed_text(name: &str) -> String {
 }
 
 /// `SetSeedToRandomWithCurrentEvents`'s Halloween prefix
-/// (`WorldFileData.cs:404-412`, A10-7b): inside the window a random base is
-/// written as `pumpkinseason|<random>` (`SecretSeed.halloweenGen` is enabled
-/// and the `pumpkinseason` plaintext rides the joined text, so
-/// `resolve_seed_text` resolves `HALLOWEEN_GEN`). Outside the window the plain
-/// random base is returned.
+/// (`WorldFileData.cs:407-415`, A10-7b): inside the window `SecretSeed.Enable`
+/// turns `halloweenGen` on (`:412`) and the seed text becomes
+/// `pumpkinseason|<random>` (`:413`), the plaintext the `.wld` stores and
+/// `ParseSecretSeedCodes` splits on load. Outside the window the plain random
+/// base is returned.
 fn halloween_random_base(name: &str, halloween: bool) -> String {
     if halloween {
         format!("pumpkinseason|{}", random_base_seed_text(name))
@@ -2504,10 +2559,12 @@ mod tests {
         assert_eq!(plain.finish_seed_text_on("W", false), "12345");
     }
 
-    /// A10-7b — `SetSeedToRandomWithCurrentEvents` (`WorldFileData.cs:404-412`):
-    /// inside the Halloween window a random base is `pumpkinseason|<random>`,
-    /// which resolves the `halloweenGen` micro seed; outside the window the
-    /// base stays the plain random hash (a blank/no-seed base stays `""`).
+    /// A10-7b — `SetSeedToRandomWithCurrentEvents` (`WorldFileData.cs:407-415`):
+    /// inside the Halloween window a random base is `pumpkinseason|<random>`
+    /// (`:413`) while `SecretSeed.Enable(halloweenGen)` turns the micro seed on
+    /// (`:412`, the draft state read by `creation_seed_identity`); outside the
+    /// window the base stays the plain random hash (a blank/no-seed base
+    /// stays `""`).
     #[test]
     fn a10_7b_halloween_prepends_pumpkinseason() {
         let mut blank = NewWorldDraft::new(0, 0);
@@ -2522,10 +2579,18 @@ mod tests {
             !base.is_empty() && base.chars().all(|c| c.is_ascii_digit()),
             "{base}"
         );
-        let (_classic, micro) = seed_identity(&on);
+        // `SetSeedToRandomWithCurrentEvents` enables the micro seed through
+        // the registry state (`SecretSeed.Enable(halloweenGen)`,
+        // `WorldFileData.cs:410-413`) and only then writes the
+        // `pumpkinseason|` prefix into the seed text (`:413`). The creation
+        // authority is that draft state (`creation_seed_identity`, c2616),
+        // not a re-parse of the joined text (c3140 follow-up: the raw-text
+        // leading-`|` split in `resolve_seed_text` is not the C# creation
+        // path; the remaining caller is `worldgen_job.rs`, not F419).
+        let (_classic, micro) = blank.creation_seed_identity(true);
         assert!(
             micro.contains(tr_core::seeds::MicroSeedFlags::HALLOWEEN_GEN),
-            "the prefix resolves halloweenGen"
+            "the Halloween window enables halloweenGen"
         );
         // A special-seed text also gets the prefix.
         let mut special = NewWorldDraft::new(0, 0);
@@ -2767,7 +2832,10 @@ mod tests {
     }
 
     /// The composition template's `LocalizedText.FormatWith` substitution
-    /// (`UIWorldCreation.cs:1010-1015`).
+    /// (`UIWorldCreation.cs:1010-1015`, `LocalizedText.cs:100-107`): every
+    /// placeholder is a `VariableText` lookup (`VariableText.cs:29,85-95`), so
+    /// an unknown name fails `TryFormat` and `FormatWith` returns `Value` —
+    /// the raw template (`LocalizedText.cs:17-27`, `VariableText.cs:115-118`).
     #[test]
     fn random_world_name_format_replaces_the_composition_placeholders() {
         assert_eq!(
@@ -2783,10 +2851,18 @@ mod tests {
             format_world_name("{Adjective} {Location}", "Ancient", "Acropolis", "Doom"),
             "Ancient Acropolis"
         );
-        // Only the three named placeholders substitute.
+        // `{Other}` has no property on the anonymous object -> `FormatWith`
+        // returns the raw template: no partial substitution.
         assert_eq!(
             format_world_name("{Adjective} of {Noun} {Other}", "A", "L", "N"),
-            "A of N {Other}"
+            "{Adjective} of {Noun} {Other}"
+        );
+        // Replacement text is not re-scanned for placeholders (the template's
+        // variables become `{0}`..`{n}` before `AppendFormat`,
+        // `VariableText.cs:49-69,109`).
+        assert_eq!(
+            format_world_name("{Adjective} of {Noun}", "{Noun}", "L", "N"),
+            "{Noun} of N"
         );
     }
 
@@ -2817,11 +2893,12 @@ mod tests {
         let (fill, _) = option_button_colors(false, false, inv);
         assert_eq!(fill, [44, 45, 105, 178]);
         // The selected rim: `Lerp(color, White, 0.7) * 0.7` (`:236`), through
-        // the f32 vector-space chain (the exact-math G byte 198.0 rounds just
-        // under and truncates to 197 — `lerp_rgb`'s pinned behaviour).
+        // XNA's byte-space `Color.Lerp` (`color::lerp`): (63,65,151) ->
+        // (197,198,223), `* 0.7` -> [137,138,156,178]. The G byte is 138 —
+        // the old vector-space `lerp_rgb` got 197.99998 and truncated to 197.
         let (_, rim) = option_button_colors(true, false, inv);
-        assert_eq!(rim, color::mul(lerp_rgb(inv, [255, 255, 255, 255], 0.7), 0.7));
-        assert_eq!(rim, [137, 137, 156, 178]);
+        assert_eq!(rim, color::mul(color::lerp(inv, [255, 255, 255, 255], 0.7), 0.7));
+        assert_eq!(rim, [137, 138, 156, 178]);
         // The hovered border: `_borderColor` White (`:120`, `:240`).
         let (_, hover) = option_button_colors(false, true, inv);
         assert_eq!(hover, [255, 255, 255, 255]);
@@ -2911,10 +2988,15 @@ mod tests {
 
     #[test]
     fn size_dimensions_match_the_vanilla_tile_counts() {
-        // `Main.cs:50990-50991`, `:50995-50996`, `:51000-51001`.
+        // `WorldGen.SetWorldSize` (`WorldGen.cs:6518-6535`): case 0 4200x1200,
+        // case 1 6400x1800, default 8400x2400. The legacy table's copies are
+        // `Main.cs:5143-5161`, `:52367-52381`.
         assert_eq!(size_dimensions(0), (4200, 1200));
         assert_eq!(size_dimensions(1), (6400, 1800));
         assert_eq!(size_dimensions(2), (8400, 2400));
+        // c2614: the `default:` arm is Large (8400x2400), not Medium.
+        assert_eq!(size_dimensions(3), (8400, 2400));
+        assert_eq!(size_dimensions(u8::MAX), (8400, 2400));
     }
 
     #[test]
