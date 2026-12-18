@@ -225,9 +225,11 @@ pub mod id {
     /// host→client only).
     pub const MOONLORD_COUNTDOWN: u8 = 103;
     /// `104 ShopOverride` (W4-g50, S1-I-4): `(byte)` slot, `(short)` type,
-    /// `(short)` stack, `(byte)` prefix, `(int)` value, BitsByte buyOnce
-    /// (`MessageID.cs:222`, `NetMessage.cs:1387-1394`,
-    /// `MessageBuffer.cs:3715-3735`, host→client only).
+    /// `(short)` stack, `(byte)` prefix, `(int)` value, BitsByte buyOnce —
+    /// the **reader** shape (`MessageBuffer.cs:3715-3735`). The 1.4.6.2
+    /// writer (`NetMessage.cs:1417-1424`) writes the stack as a **float**
+    /// (`:1420`, 13 bytes); the port follows the reader (11 bytes) — see the
+    /// deviation note on the `ShopOverride` codec. Host→client only.
     pub const SHOP_OVERRIDE: u8 = 104;
     /// `105 GemLockToggle` (W4-g50, S1-I-4): `(short)x, (short)y, (bool)on`
     /// (`MessageID.cs:224`, `NetMessage.cs:1395-1399`,
@@ -2063,19 +2065,35 @@ pub struct NpcInfo {
 }
 
 impl NpcInfo {
-    /// `NPCID.Sets.SyncAnchor` (`NPCID.cs:10457`): the only non-zero row is
+    /// `NPCID.Sets.SyncAnchor` (`ID/NPCID.cs:4823`): the only non-zero row is
     /// vanilla type 50 (King Slime) → `(0.5, 1)`. The offset is
-    /// `Size * anchor` — the port uses the kind's base `size()` (the C#'s
-    /// live `Size` rides King Slime's hp-scaled `size_override`, a render
-    /// detail the wire snapshot does not carry; deviation in ANALYSIS).
-    fn sync_anchor_px(kind: i16) -> (f32, f32) {
+    /// `Size * anchor` (`NetMessage.cs:697` / `MessageBuffer.cs:1687`), so it
+    /// must use King Slime's **live** hp-scaled box (`AI_015_KingSlime`,
+    /// `NPC.cs:43863-43875`), never the fixed base box (AUDIT 18/a18-085).
+    fn sync_anchor_px(kind: i16, hp: i32, life_max: i32) -> (f32, f32) {
         match crate::npc::kind_from_wire_id(kind.max(0)) {
             Some(k) if k == crate::npc::NpcKind::KingSlime => {
-                let (w, h) = k.size();
+                let (w, h) = Self::king_slime_box(hp, life_max);
                 (w * 0.5, h)
             }
             _ => (0.0, 0.0),
         }
+    }
+
+    /// King Slime's live box from the hp ratio (`NPC.cs:43863-43875`):
+    /// `scale = life / lifeMax * 0.5 + 0.75`, `width = (int)(98f * scale)`,
+    /// `height = (int)(92f * scale)`. Full hp gives (122, 115) — the kind's
+    /// base box; a dead/unknown hp (`<= 0`, including the decoded
+    /// `life_full` `-1` sentinel) falls back to that base.
+    fn king_slime_box(hp: i32, life_max: i32) -> (f32, f32) {
+        let base = crate::npc::NpcKind::KingSlime.size();
+        if hp <= 0 || life_max <= 0 {
+            return base;
+        }
+        let scale = hp as f32 / life_max as f32 * 0.5 + 0.75;
+        let w = (98.0 * scale) as i32 as f32;
+        let h = (92.0 * scale) as i32 as f32;
+        (w, h)
     }
 
     /// `Main.npcCatchable[type]` (`Main.cs:9326-9418`) keyed on the vanilla
@@ -2104,7 +2122,7 @@ impl NpcInfo {
         flags2.set(2, self.difficulty != 1.0);
         flags2.set(3, self.spawn);
         flags2.set(4, self.spawn && self.shimmer);
-        let (ax, ay) = Self::sync_anchor_px(self.kind);
+        let (ax, ay) = Self::sync_anchor_px(self.kind, self.hp, self.life_max);
         let mut w = w
             .u8(self.slot)
             .u8(self.generation)
@@ -2181,7 +2199,15 @@ impl NpcInfo {
             }
         };
         let release_owner = if Self::catchable(kind) { r.u8()? } else { 255 };
-        let (ax, ay) = Self::sync_anchor_px(kind);
+        // The width byte is re-derived from the local kind on re-encode
+        // (the client's lifeMax, `MessageBuffer.cs:1657-1660`); an
+        // unknown kind keeps the narrow byte-1 arm. The live King Slime
+        // anchor also keys on this `life_max` + the decoded `hp` (a
+        // `life_full` body carries the `-1` sentinel → the full-hp box).
+        let life_max = crate::npc::kind_from_wire_id(kind.max(0))
+            .map(|k| k.max_hp())
+            .unwrap_or(1);
+        let (ax, ay) = Self::sync_anchor_px(kind, hp, life_max);
         Some(Self {
             slot,
             generation,
@@ -2198,12 +2224,7 @@ impl NpcInfo {
             sprite_right: flags1.get(6),
             life_full: flags1.get(7),
             hp,
-            // The width byte is re-derived from the local kind on re-encode
-            // (the client's lifeMax, `MessageBuffer.cs:1657-1660`); an
-            // unknown kind keeps the narrow byte-1 arm.
-            life_max: crate::npc::kind_from_wire_id(kind.max(0))
-                .map(|k| k.max_hp())
-                .unwrap_or(1),
+            life_max,
             ai,
             spawned_from_statue: flags2.get(1),
             difficulty,
@@ -7214,14 +7235,22 @@ impl S2c {
             // `NetMessage.cs:1383-1386`: the two NPC statics as raw ints,
             // MaxMoonLordCountdown first.
             Self::MoonlordCountdown(m) => w.i32(m.max).i32(m.countdown),
-            // `104 ShopOverride` is `MessageBuffer.cs:3719-3724`'s reader
-            // shape: byte slot, short type, **short** stack, byte prefix, int
-            // value, buyOnce byte (11 bytes). The decompiled writer
-            // (`NetMessage.cs:1387-1394`) writes the stack as a **float**
-            // (`(short)number3 < 0 ? 0f : number3`, 13 bytes), which is dead
-            // code — its own reader would mis-parse it. The port follows the
-            // reader for interop; the stack is floored on the writer per
-            // `NetMessage.cs:1391`.
+            // `104 ShopOverride` — documented deviation: the C# 1.4.6.2
+            // **writer** (`NetMessage.cs:1417-1424`) writes
+            //   `writer.Write((byte)number); writer.Write((short)number2);`
+            //   `writer.Write(((short)number3 < 0) ? 0f : number3);` // :1420, float = 4 bytes
+            //   `writer.Write((byte)number4); writer.Write(number5);`
+            //   `writer.Write((byte)number6);`
+            // (13 body bytes), while its own **reader**
+            // (`MessageBuffer.cs:3811-3830`) reads
+            //   byte slot, `ReadInt16` type, `ReadInt16` stack (`:3817`),
+            //   byte prefix, int value, byte buyOnce
+            // (11 body bytes). The writer's float form cannot be consumed by
+            // that reader (prefix/value/buyOnce shift out of place), so the
+            // port follows the reader — the only shape a client parses — and
+            // floors a negative stack to 0 (`(short)number3 < 0 -> 0f`). The
+            // 13-byte writer form is pinned in
+            // `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`.
             Self::ShopOverride(s) => w
                 .u8(s.slot)
                 .i16(s.kind)
@@ -8405,8 +8434,24 @@ pub struct TileBlock {
     pub tile_entities: Vec<tr_core::tile_entities::TileEntity>,
 }
 
+/// Upper bound on the decompressed inner body of a `10 TileBlock`: a full
+/// 200x150 section is at most 30 000 records of <= 17 bytes (~510 KB) plus its
+/// chest/sign/TE trailer. The C# `DecompressTileBlock` reads the DeflateStream
+/// incrementally (`NetMessage.cs:2355-2369`) and never inflates more than the
+/// parser consumes; capping the port's `read_to_end` keeps a decompression
+/// bomb (a tiny blob expanding to gigabytes) from exhausting memory
+/// (AUDIT 18/a18-100).
+const MAX_TILE_BLOCK_INNER: usize = 8 << 20;
+
 impl TileBlock {
     /// Builds the wire frame `[u16 len][u8 10][deflate blob]`.
+    ///
+    /// An over-cap body is a logged drop returning an empty frame, matching
+    /// `SendData`'s `Maximum packet length exceeded` throw
+    /// (`NetMessage.cs:1782-1786`) caught by `TrySendData` (`:70-81`) and
+    /// `SendSection`'s try/catch (`:2852-2870`): the packet is never sent, the
+    /// process keeps running, and no wrapped `u16` length header is emitted
+    /// (AUDIT 18/a18-082).
     pub fn frame(&self) -> Vec<u8> {
         let mut inner: Vec<u8> = Vec::new();
         inner.extend_from_slice(&self.x.to_le_bytes());
@@ -8455,20 +8500,43 @@ impl TileBlock {
         let _ = enc.write_all(&inner);
         let blob = enc.finish().unwrap_or_default();
         let total = 2 + 1 + blob.len();
+        if total > MAX_PACKET {
+            // `NetMessage.cs:1782-1786`: `SendData` throws
+            // `Maximum packet length exceeded`; `TrySendData` (`:70-81`) and
+            // `SendSection` (`:2852-2870`) catch it and drop the packet. Same
+            // logged drop as `NetWriter::finish` — an empty frame the writer
+            // skips, never a truncated header.
+            log::error!(
+                "net: tile block over {MAX_PACKET} bytes ({total}); dropped \
+                 (Maximum packet length exceeded)"
+            );
+            return Vec::new();
+        }
         let mut frame = Vec::with_capacity(total);
         frame.extend_from_slice(&(total as u16).to_le_bytes());
         frame.push(id::TILE_BLOCK);
         frame.extend_from_slice(&blob);
-        assert!(total <= MAX_PACKET, "net: tile block over the frame cap");
         frame
     }
 
     /// Parses a `10` body (the reader threads strip the length+id already).
     pub fn decode_from(r: &mut NetReader) -> Option<Self> {
         let blob = r.rest()?;
-        let mut dec = DeflateDecoder::new(blob);
+        let dec = DeflateDecoder::new(blob);
+        // Bound the inflation (decompression bomb, AUDIT 18/a18-100): the C#
+        // reads the DeflateStream incrementally and stops at the section's
+        // fields (`NetMessage.cs:2355-2369`), so a hostile blob must not be
+        // inflated past any genuine section body.
         let mut inner = Vec::new();
-        dec.read_to_end(&mut inner).ok()?;
+        dec.take(MAX_TILE_BLOCK_INNER as u64 + 1)
+            .read_to_end(&mut inner)
+            .ok()?;
+        if inner.len() > MAX_TILE_BLOCK_INNER {
+            log::warn!(
+                "net: tile block inflates past {MAX_TILE_BLOCK_INNER} bytes; dropped"
+            );
+            return None;
+        }
         let mut b = NetReader::new(&inner);
         let x = b.i32()?;
         let y = b.i32()?;
@@ -9132,6 +9200,8 @@ pub enum ServerEvent {
 pub enum ClientEvent {
     Frame(S2c),
     // AUDIT a14-n17-10: unreachable `BadFrame` removed (same skip policy).
+    /// The peer went away (reader EOF, kick) **or** the background connect
+    /// attempt in [`Client::connect`] failed / timed out.
     Closed,
 }
 
@@ -9182,6 +9252,12 @@ impl Outbox {
             }
             q = self.cv.wait(q).expect("net outbox lock");
         }
+    }
+    /// Whether [`Outbox::close`] has been called (the peer was cancelled or
+    /// dropped). The client connector checks it once the TCP connect returns
+    /// so a cancelled join does not spawn reader/writer threads.
+    fn is_closed(&self) -> bool {
+        self.queue.lock().map(|q| q.closed).unwrap_or(true)
     }
     /// Releases the peer **without** a packet: the blocked writer wakes, shuts
     /// the socket down and exits — the C# `Socket.Close()`
@@ -9302,10 +9378,22 @@ impl Server {
             // a few hundred cumulative joins.
             const LAST_CLIENT_ID: u32 = MAX_CONNECTIONS as u32 - 2;
             loop {
-                let Ok(stream) = listener_accept.accept() else {
-                    break;
+                let (stream, _) = match listener_accept.accept() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        if stop_accept.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        // `TcpSocket.ListenLoop` (`TcpSocket.cs:203-217`):
+                        // the C# wraps `AcceptTcpClient` in try/catch and keeps
+                        // looping while `_isListening && !Netplay.Disconnect`.
+                        // A transient accept error must not kill the listener
+                        // for the rest of the session (AUDIT 18/a18-101).
+                        log::warn!("net: accept failed ({e}); listener continues");
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
                 };
-                let (stream, _) = stream;
                 if stop_accept.load(Ordering::SeqCst) {
                     // The throw-away connection `Server::stop` dials to wake
                     // this blocking accept: drop it and leave the loop so the
@@ -10025,6 +10113,33 @@ impl Server {
     }
 }
 
+/// Per-address TCP connect timeout for the background connector. The C#
+/// `TcpConnectLoop` (`Netplay.cs:644-676`) runs `TcpSocket.Connect` on the
+/// `TCP Client Thread` (`StartTcpClient`, `:902-937`) and the connecting
+/// overlay's Cancel sets `Netplay.Disconnect = true` / closes the socket
+/// (`Main.cs:49961-49966`), so the game loop never blocks on the dial
+/// (AUDIT 18/a18-084).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One bounded TCP connect attempt per resolved address.
+fn connect_with_timeout(addr: &str) -> std::io::Result<TcpStream> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<std::net::SocketAddr> = addr.to_socket_addrs()?.collect();
+    let mut last_err = None;
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, CONNECT_TIMEOUT) {
+            Ok(s) => return Ok(s),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("no addresses resolved for {addr}"),
+        )
+    }))
+}
+
 /// Client side: the reader/writer threads plus the event queue for the game
 /// loop (`Netplay.Connection`'s socket pair, `Netplay.cs:447`).
 pub struct Client {
@@ -10033,53 +10148,86 @@ pub struct Client {
 }
 
 impl Client {
+    /// Starts a client connection **without blocking the caller** (AUDIT
+    /// 18/a18-084). The TCP connect runs on a worker thread like the C#
+    /// `TCP Client Thread` (`Netplay.cs:621-676`, `:920-926`), so the game
+    /// loop stays responsive; each attempt is bounded by [`CONNECT_TIMEOUT`]
+    /// and a failure surfaces as [`ClientEvent::Closed`]. Dropping the
+    /// `Client` closes the outbox; the connector notices it when the attempt
+    /// returns and closes the socket instead of spawning the I/O threads
+    /// (the C# Cancel path, `Main.cs:49961-49966`).
     pub fn connect(addr: &str) -> std::io::Result<Client> {
-        let stream = TcpStream::connect(addr)?;
-        let _ = stream.set_nodelay(true);
-        let mut reader = stream.try_clone()?;
-        let mut writer = stream;
-        let out = Arc::new(Outbox::new());
-        let out_writer = out.clone();
-        thread::spawn(move || loop {
-            let Some((frame, close)) = out_writer.pop() else {
-                // `Drop for Client` closed the outbox: shut the socket down so
-                // the reader clone wakes and the fd is released
-                // (`Netplay.cs:798-805`), AUDIT a14-n17-1.
-                let _ = writer.shutdown(std::net::Shutdown::Both);
-                break;
-            };
-            if write_frame(&mut writer, &frame).is_err() {
-                break;
-            }
-            if close {
-                let _ = writer.shutdown(std::net::Shutdown::Both);
-                break;
-            }
-        });
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || loop {
-            let frame = match read_frame(&mut reader) {
-                Ok(f) => f,
-                // A sub-3 length is a corrupted stream: the C# `CheckBytes`
-                // resets the whole buffer (`NetMessage.cs:2664-2701`),
-                // AUDIT 18/a18-268.
-                Err(_) => {
+        let out = Arc::new(Outbox::new());
+        let out_connector = out.clone();
+        let target = addr.to_string();
+        thread::spawn(move || {
+            let stream = match connect_with_timeout(&target) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("net: connect to {target} failed: {e}");
                     let _ = tx.send(ClientEvent::Closed);
+                    return;
+                }
+            };
+            if out_connector.is_closed() {
+                // Cancelled while the connect was in flight.
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+            let _ = stream.set_nodelay(true);
+            let mut reader = match stream.try_clone() {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!("net: connect to {target} failed: {e}");
+                    let _ = tx.send(ClientEvent::Closed);
+                    return;
+                }
+            };
+            let mut writer = stream;
+            let out_writer = out_connector;
+            thread::spawn(move || loop {
+                let Some((frame, close)) = out_writer.pop() else {
+                    // `Drop for Client` closed the outbox: shut the socket down so
+                    // the reader clone wakes and the fd is released
+                    // (`Netplay.cs:798-805`), AUDIT a14-n17-1.
+                    let _ = writer.shutdown(std::net::Shutdown::Both);
+                    break;
+                };
+                if write_frame(&mut writer, &frame).is_err() {
                     break;
                 }
-            };
-            let msg_id = frame[0];
-            // L7-8: an unknown id or a malformed body is logged and skipped,
-            // never a disconnect (`MessageBuffer.cs:140-143`,
-            // `NetMessage.cs:2659`).
-            match S2c::decode(msg_id, &mut NetReader::new(&frame[1..])) {
-                Some(msg) => {
-                    if tx.send(ClientEvent::Frame(msg)).is_err() {
+                if close {
+                    let _ = writer.shutdown(std::net::Shutdown::Both);
+                    break;
+                }
+            });
+            thread::spawn(move || loop {
+                let frame = match read_frame(&mut reader) {
+                    Ok(f) => f,
+                    // A sub-3 length is a corrupted stream: the C# `CheckBytes`
+                    // resets the whole buffer (`NetMessage.cs:2664-2701`),
+                    // AUDIT 18/a18-268.
+                    Err(_) => {
+                        let _ = tx.send(ClientEvent::Closed);
                         break;
                     }
+                };
+                let msg_id = frame[0];
+                // L7-8: an unknown id or a malformed body is logged and skipped,
+                // never a disconnect (`MessageBuffer.cs:140-143`,
+                // `NetMessage.cs:2659`).
+                match S2c::decode(msg_id, &mut NetReader::new(&frame[1..])) {
+                    Some(msg) => {
+                        if tx.send(ClientEvent::Frame(msg)).is_err() {
+                            break;
+                        }
+                    }
+                    None => {
+                        log::warn!("net: ignored undecodable message id {msg_id} from host")
+                    }
                 }
-                None => log::warn!("net: ignored undecodable message id {msg_id} from host"),
-            }
+            });
         });
         Ok(Client { events: rx, out })
     }
@@ -10508,6 +10656,72 @@ mod tests {
         let mut r = NetReader::new(&frame[3..]);
         let back = TileBlock::decode_from(&mut r).expect("tile block");
         assert_eq!(back, block);
+    }
+
+    /// AUDIT 18/a18-082: a `10` frame over the u16 cap is dropped (empty
+    /// frame, like `NetWriter::finish`), never a panic — `SendData` throws
+    /// `Maximum packet length exceeded` (`NetMessage.cs:1782-1786`),
+    /// `TrySendData` (`:70-81`) and `SendSection` (`:2852-2870`) catch it.
+    #[test]
+    fn tile_block_over_the_frame_cap_is_a_logged_drop_not_a_panic() {
+        let small = TileBlock {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            records: vec![blank_tile_record()],
+            chests: Vec::new(),
+            signs: Vec::new(),
+            tile_entities: Vec::new(),
+        };
+        let frame = small.frame();
+        assert!(!frame.is_empty());
+        assert_eq!(&frame[0..2], &(frame.len() as u16).to_le_bytes());
+        assert_eq!(frame[2], id::TILE_BLOCK);
+        // An incompressible ~150 KB chest name pushes the deflate blob past
+        // MAX_PACKET (u16::MAX).
+        let mut seed = 0x1234_5678u32;
+        let mut name = String::with_capacity(150_000);
+        for _ in 0..150_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            name.push((32 + (seed >> 24) % 95) as u8 as char);
+        }
+        let huge = TileBlock {
+            chests: vec![BlockChest {
+                index: 1,
+                x: 0,
+                y: 0,
+                name,
+            }],
+            ..small
+        };
+        let dropped = huge.frame();
+        assert!(dropped.is_empty(), "over-cap tile block is an empty frame");
+        assert!(S2c::TileBlock(Box::new(huge)).encode().is_empty());
+    }
+
+    /// AUDIT 18/a18-100: `TileBlock::decode_from` bounds the deflate
+    /// expansion — a tiny bomb blob must be rejected (`None`), not allocated
+    /// into gigabytes. The C# `DecompressTileBlock` reads the stream
+    /// incrementally (`NetMessage.cs:2355-2369`).
+    #[test]
+    fn tile_block_decode_rejects_a_deflate_bomb() {
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+        let zeros = vec![0u8; MAX_TILE_BLOCK_INNER + (1 << 20)];
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&zeros).expect("deflate");
+        let blob = enc.finish().expect("deflate finish");
+        assert!(
+            blob.len() < 64 * 1024,
+            "the bomb compresses small ({} bytes)",
+            blob.len()
+        );
+        assert!(
+            TileBlock::decode_from(&mut NetReader::new(&blob)).is_none(),
+            "an over-cap inflation is dropped"
+        );
     }
 
     /// L7-4: the `10` record has NO wall-frame byte — a following wall
@@ -11438,6 +11652,41 @@ mod tests {
         h.join().expect("waiter thread");
     }
 
+    /// AUDIT 18/a18-084: `Client::connect` hands the TCP dial to a worker
+    /// thread (`Netplay.cs:621-676`, `:920-926`) and reports a refused
+    /// attempt as `ClientEvent::Closed` instead of blocking the game loop.
+    #[test]
+    fn client_connect_is_async_and_reports_a_refused_port_as_closed() {
+        // A bound-then-dropped listener gives a loopback port that refuses.
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr").to_string();
+        drop(l);
+        let t0 = Instant::now();
+        let client = Client::connect(&addr).expect("connect starts");
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "connect returns without waiting for the dial"
+        );
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut closed = false;
+        while Instant::now() < deadline {
+            match client.events.try_recv() {
+                Ok(ClientEvent::Closed) => {
+                    closed = true;
+                    break;
+                }
+                Ok(ClientEvent::Frame(m)) => {
+                    panic!("unexpected frame {:?}", m.msg_id())
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+        assert!(closed, "the refused dial surfaces as ClientEvent::Closed");
+    }
+
     /// AUDIT a14-n01-3: `GetData` drops every frame whose id reaches
     /// `MessageID.Count` (`MessageBuffer.cs:140-143`; 166 at
     /// `MessageID.cs:346`), so the port's internal event stand-ins must ride
@@ -12060,6 +12309,55 @@ mod tests {
         assert_eq!(back.encode(), f);
     }
 
+    /// AUDIT 18/a18-085: the SyncAnchor offset rides the **live** King Slime
+    /// box (`NetMessage.cs:697` adds `NPC.Size * SyncAnchor[type]`,
+    /// `MessageBuffer.cs:1687` subtracts it). At half hp the AI's box is
+    /// `(int)(98 * 1.0) x (int)(92 * 1.0)` = 98x92 (`NPC.cs:43863-43875`),
+    /// so the anchor is (49, 92), not the full-hp base (61, 115).
+    #[test]
+    fn s1_i_1_npc_info_sync_anchor_king_slime_follows_the_live_size() {
+        let n = NpcInfo {
+            slot: 1,
+            generation: 1,
+            spawn: false,
+            kind: 50,
+            stats_scaled_for_players: 1,
+            x: 100.0,
+            y: 200.0,
+            vx: 0.0,
+            vy: 0.0,
+            target: 255,
+            dir_right: true,
+            dir_y_down: false,
+            sprite_right: true,
+            life_full: false,
+            hp: 1000,
+            life_max: 2000,
+            ai: [0.0; 4],
+            spawned_from_statue: false,
+            difficulty: 1.0,
+            shimmer: false,
+            release_owner: 255,
+        };
+        let f = S2c::NpcInfo(Box::new(n)).encode();
+        let mut r = NetReader::new(&f[3..]);
+        assert_eq!(r.u8(), Some(1));
+        assert_eq!(r.u8(), Some(1));
+        assert_eq!(r.f32(), Some(100.0 + 49.0));
+        assert_eq!(r.f32(), Some(200.0 + 92.0));
+        let back = S2c::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode");
+        match &back {
+            S2c::NpcInfo(d) => {
+                assert_eq!(d.x, 100.0);
+                assert_eq!(d.y, 200.0);
+                assert_eq!(d.hp, 1000);
+                assert_eq!(d.life_max, 2000);
+            }
+            other => panic!("expected 23, got {:?}", other.msg_id()),
+        }
+        assert_eq!(back.encode(), f);
+    }
+
     #[test]
     fn s1_i_1_projectile_verbatim_body() {
         // `NetMessage.cs:776-841` — key, position, velocity, (short)type,
@@ -12425,9 +12723,6 @@ mod tests {
         }
     }
 
-    /// W4-g49 `63/64 SyncTilePaintOrCoating / SyncWallPaintOrCoating`
-    /// (`NetMessage.cs:1081-1087`): 63 and 64 share the case — (short)x +
-    /// (short)y + (byte)paint + (byte)coat. Byte-verbatim from W4-d90.
     #[test]
     fn w4_d99_request_teleport_round_trips() {
         // `NetMessage.cs:1142-1144` (case 73), verbatim: one (byte)kind —
@@ -12459,6 +12754,11 @@ mod tests {
         }
         assert_eq!(r.remaining(), 0);
     }
+
+    /// W4-g49 `63/64 SyncTilePaintOrCoating / SyncWallPaintOrCoating`
+    /// (`NetMessage.cs:1081-1087`): 63 and 64 share the case — (short)x +
+    /// (short)y + (byte)paint + (byte)coat. Byte-verbatim from W4-d90.
+    #[test]
     fn w4_g49_tile_and_wall_paint_round_trip() {
         let p = TilePaint {
             x: 4210,
@@ -12503,10 +12803,6 @@ mod tests {
         assert_eq!(*c.last().unwrap(), 0);
     }
 
-    /// W4-g49 `65 TeleportEntity` (`NetMessage.cs:1088-1103`): BitsByte27
-    /// (bit0/1 = kind low bits, bit2 = getPosFromPlayer, bit3 = extraInfo
-    /// gate), (short)entity, float x, float y, (byte)style, gated (int)extra.
-    /// Byte-verbatim from W4-d99.
     #[test]
     fn w4_d99_temporary_animation_round_trips() {
         // `NetMessage.cs:1154-1159` (case 77), verbatim: (short)number
@@ -12533,6 +12829,12 @@ mod tests {
             other => panic!("expected 77, got {:?}", other.msg_id()),
     }
     }
+
+    /// W4-g49 `65 TeleportEntity` (`NetMessage.cs:1088-1103`): BitsByte27
+    /// (bit0/1 = kind low bits, bit2 = getPosFromPlayer, bit3 = extraInfo
+    /// gate), (short)entity, float x, float y, (byte)style, gated (int)extra.
+    /// Byte-verbatim from W4-d99.
+    #[test]
     fn w4_g49_teleport_entity_round_trips() {
         // Kind 0 with extraInfo 0 writes NO tail (`number7 != 0` gate) —
         // the rod-of-discord send (`Player.cs:45513`, style 1).
@@ -12605,6 +12907,7 @@ mod tests {
     // Same convention as wave A: pin the frame's id byte, the exact C# body
     // bytes (`NetMessage.cs`'s writer arms) and both decode round trips.
 
+    #[test]
     fn w4_g49_heal_player_round_trips() {
         let h = HealPlayer {
             player_id: 2,
@@ -12627,10 +12930,6 @@ mod tests {
         }
     }
 
-    /// W4-g49 `68 Unknown68` (`NetMessage.cs:1114-1116`): one
-    /// BinaryWriter.Write(string) — Main.clientUUID, a Guid string, so the
-    /// wire is the 7-bit byte count (36 = 0x24) + the ASCII. Byte-verbatim
-    /// from W4-d95.
     #[test]
     fn w4_d99_invasion_progress_round_trips() {
         // `NetMessage.cs:1160-1165` (case 78), verbatim: (int)number
@@ -12729,6 +13028,12 @@ mod tests {
             other => panic!("expected 99, got {:?}", other.msg_id()),
         }
     }
+
+    /// W4-g49 `68 Unknown68` (`NetMessage.cs:1114-1116`): one
+    /// BinaryWriter.Write(string) — Main.clientUUID, a Guid string, so the
+    /// wire is the 7-bit byte count (36 = 0x24) + the ASCII. Byte-verbatim
+    /// from W4-d95.
+    #[test]
     fn w4_g49_client_uuid_round_trips() {
         let uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
         let u = ClientUuid {
@@ -12889,6 +13194,7 @@ mod tests {
         assert!(S2c::decode(57, &mut NetReader::new(&[1, 2])).is_none());
     }
 
+    #[test]
     fn w4_g49_instrument_sound_round_trips_both_directions() {
         // `NetMessage.cs:1059-1062`: (byte)number + raw float number2 (no
         // cast — the pitch rides as a full float, `Player.cs:46544`'s num6).
@@ -12927,8 +13233,6 @@ mod tests {
         assert!(C2s::decode(58, &mut NetReader::new(&[4, 0, 0])).is_none());
     }
 
-    /// W4-g49 F21-TAIL `76 QuestsCountSync` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 6 (`w4_f21_quests_count_sync_round_trips_both_directions`).
     #[test]
     fn s1_i_1_d94_tower_shields_round_trips() {
         // `NetMessage.cs:1371-1376`: four ushorts in the written order —
@@ -12968,6 +13272,10 @@ mod tests {
         }
         assert_eq!(unpack_half_vector2(packed), (1024.0, -2.5));
     }
+
+    /// W4-g49 F21-TAIL `76 QuestsCountSync` — byte-pin transplanted verbatim
+    /// from W4-f21 batch 6 (`w4_f21_quests_count_sync_round_trips_both_directions`).
+    #[test]
     fn w4_g49_quests_count_sync_round_trips_both_directions() {
         // `NetMessage.cs:1149-1153`: (byte)number + raw int
         // anglerQuestsFinished + raw int golferScoreAccumulated.
@@ -12999,8 +13307,6 @@ mod tests {
         assert!(S2c::decode(76, &mut NetReader::new(&body[..8])).is_none());
     }
 
-    /// W4-g49 F21-TAIL `79 PlaceObject` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 6 (`w4_f21_place_object_round_trips_both_directions`).
     #[test]
     fn s1_i_1_d94_half_codec_pins() {
         // HalfTypeHelper.Convert both ways (FNA's verbatim tables):
@@ -13042,6 +13348,9 @@ mod tests {
         assert_eq!(half_unpack(0x7e00).to_bits(), 0x47c0_0000); // 98304.0
     }
 
+    /// W4-g49 F21-TAIL `79 PlaceObject` — byte-pin transplanted verbatim
+    /// from W4-f21 batch 6 (`w4_f21_place_object_round_trips_both_directions`).
+    #[test]
     fn w4_g49_place_object_round_trips_both_directions() {
         // `NetMessage.cs:1166-1174`: (short)x + (short)y + (short)type +
         // (short)style + (byte)alt + (sbyte)random + (number7 == 1) bool.
@@ -13090,8 +13399,6 @@ mod tests {
         assert!(C2s::decode(79, &mut NetReader::new(&body[..10])).is_none());
     }
 
-    /// W4-g49 F21-TAIL `48 LiquidUpdate` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 3 (`w4_f21_liquid_update_round_trips_both_directions`).
     #[test]
     fn w4_d99_moonlord_countdown_round_trips() {
         // `NetMessage.cs:1383-1386` (case 103), verbatim: the raw
@@ -13145,6 +13452,10 @@ mod tests {
         let back = PlayerDeathReason::read_from(&mut NetReader::new(&f[3..])).expect("decode");
         assert_eq!(back, by_npc);
     }
+
+    /// W4-g49 F21-TAIL `48 LiquidUpdate` — byte-pin transplanted verbatim
+    /// from W4-f21 batch 3 (`w4_f21_liquid_update_round_trips_both_directions`).
+    #[test]
     fn w4_g49_liquid_update_round_trips_both_directions() {
         // `NetMessage.cs:987-995`: (short)x + (short)y + tile.liquid byte +
         // tile.liquidType() byte (`Tile.cs:235-238`: (bTileHeader & 0x60)
@@ -13188,9 +13499,6 @@ mod tests {
         assert!(S2c::decode(48, &mut NetReader::new(&body[..5])).is_none());
     }
 
-    /// W4-g49 F21-TAIL `52 LockAndUnlock` — byte-pin transplanted from
-    /// W4-f21 batch 3 (`w4_f21_lock_and_unlock_round_trips`), extended with
-    /// the S2c direction the host relay (`MessageBuffer.cs:2541`) needs.
     #[test]
     fn w4_d97_player_death_v2_byte_pin() {
         // `NetMessage.cs:1447-1453`: (byte)number, the reason block,
@@ -13417,6 +13725,11 @@ mod tests {
             other => panic!("expected 134, got {:?}", other.msg_id()),
     }
     }
+
+    /// W4-g49 F21-TAIL `52 LockAndUnlock` — byte-pin transplanted from
+    /// W4-f21 batch 3 (`w4_f21_lock_and_unlock_round_trips`), extended with
+    /// the S2c direction the host relay (`MessageBuffer.cs:2541`) needs.
+    #[test]
     fn w4_g49_lock_and_unlock_round_trips_both_directions() {
         // `NetMessage.cs:1014-1018`: (byte)number2 + (short)number3 +
         // (short)number4 — the player id `number` is NOT on the wire (the
@@ -14261,6 +14574,7 @@ mod tests {
             records: vec![r; (w as usize) * (h as usize)],
         }))
     }
+    #[test]
     fn s1_i_1b_the_1_to_16_region_is_fully_mapped() {
         // The census against `MessageID.cs:9-41`: every id 1..=16 has a
         // constant in `id` (11/15 landed with wave B). 17-19 stay outside
@@ -14392,6 +14706,7 @@ mod tests {
         assert!(drained_ids(&mut socks[0]).is_empty());
         assert_eq!(drained_ids(&mut socks[1]), vec![id::PING]);
     }
+    #[test]
     fn s1_i_1b_section_request_round_trips() {
         // `NetMessage.cs:1662-1665` writes two (short)s; the reader reads two
         // ReadUInt16 (`MessageBuffer.cs:4460`) — the non-negative section
@@ -14464,6 +14779,7 @@ mod tests {
         assert_eq!(drained_ids(&mut socks[0]), vec![id::SECTION_RANGE]);
         assert!(drained_ids(&mut socks[1]).is_empty());
     }
+    #[test]
     fn s1_i_1d93_murder_portal_round_trips() {
         // `NetMessage.cs:1333-1336` (case 95): (ushort)number (the peer's
         // owner id) + (byte)number2 (the portal form, ai[1]). Client→server
@@ -14480,6 +14796,7 @@ mod tests {
         assert!(S2c::decode(95, &mut NetReader::new(&[3, 0, 1])).is_none());
     }
 
+    #[test]
     fn s1_i_1d93_golf_ball_in_cup_body_bytes() {
         // `NetMessage.cs:1521-1527` (case 128): (byte)owner, (ushort)x,
         // (ushort)y, (ushort)hits, (ushort)type. The writer's field order is
@@ -14693,6 +15010,7 @@ mod tests {
             other => panic!("expected 108, got {:?}", other.msg_id()),
     }
     }
+    #[test]
     fn s1_i_1d93_mass_wire_operation_body_bytes() {
         // `NetMessage.cs:1412-1418` (case 109): (short)ps.X, (short)ps.Y,
         // (short)pe.X, (short)pe.Y, (byte)ToolMode. Client→server only — the
@@ -14866,9 +15184,12 @@ mod tests {
             other => panic!("expected 14, got {:?}", other.msg_id()),
         }
 
-        }    // ---- W4-c27: the entity-state ids — byte-verbatim witnesses ----
+    }
+
+    // ---- W4-c27: the entity-state ids — byte-verbatim witnesses ----
     // Each test pins the frame's id byte, the exact C# body bytes
     // (`NetMessage.cs`'s writer arms) and the decode round trip.
+    #[test]
     fn w4_c27_set_time_round_trips() {
         // `NetMessage.cs:531-536`: (byte)dayTime + (int)Main.time +
         // sunModY/moonModY, both `short` (`Main.cs:1185`/`:1187`).
@@ -14902,6 +15223,7 @@ mod tests {
         // Truncated bodies are malformed.
         assert!(S2c::decode(18, &mut NetReader::new(&[1, 0, 0])).is_none());
     }
+    #[test]
     fn w4_c27_mana_effect_round_trips() {
         // `NetMessage.cs:966-969`: (byte)number + (short)number2.
         let m = ManaEffect {
@@ -14926,6 +15248,7 @@ mod tests {
         }
         assert!(C2s::decode(43, &mut NetReader::new(&[5])).is_none());
     }
+    #[test]
     fn w4_c27_misc_data_sync_round_trips() {
         // `NetMessage.cs:1010-1013`: (byte)number + (byte)number2.
         let d = MiscDataSync {
@@ -14948,6 +15271,7 @@ mod tests {
         }
         assert!(C2s::decode(51, &mut NetReader::new(&[3])).is_none());
     }
+    #[test]
     fn w4_c27_sync_dodge_round_trips() {
         // `NetMessage.cs:1077-1080`: (byte)number + (byte)number2.
         let d = SyncDodge {
@@ -15227,6 +15551,7 @@ mod tests {
     /// (`NetMessage.cs:182-184` / `MessageBuffer.cs:343-345`): bit 0
     /// UsingBiomeTorches, bit 1 happyFunTorchTime, bit 2
     /// unlockedBiomeTorches ride the identity push's flags2.
+    #[test]
     fn w4_f33_the_player_info_torch_trio_round_trips() {
         let mut pi = PlayerInfo::with_name(1, "TorchBearer");
         pi.flags2.set(0, true); // UsingBiomeTorches
@@ -16447,9 +16772,12 @@ mod tests {
         }
     }
 
-    /// `104 ShopOverride` (`NetMessage.cs:1387-1394`): byte slot, short
-    /// type, short stack (negative floored at 0), byte prefix, int value,
-    /// the buyOnce BitsByte. Host→client only (`MessageBuffer.cs:3715-3735`).
+    /// `104 ShopOverride` — the **reader** shape (`MessageBuffer.cs:3811-3830`):
+    /// byte slot, short type, short stack (`ReadInt16`, `:3817`), byte prefix,
+    /// int value, the buyOnce BitsByte; the port encoder emits this 11-byte
+    /// body (the C# writer's 13-byte float form is a documented deviation, see
+    /// `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`).
+    /// Host→client only (`MessageBuffer.cs:3715-3735`).
     #[test]
     fn w4_g50_shop_override_round_trips() {
         let s = ShopOverride {
@@ -16473,10 +16801,62 @@ mod tests {
             S2c::ShopOverride(d) => assert_eq!(d, s),
             other => panic!("expected 104, got {:?}", other.msg_id()),
         }
-        // The writer floors a negative stack at 0 (`:1390`).
+        // The writer floors a negative stack at 0 (`(short)number3 < 0 -> 0f`).
         let neg = ShopOverride { stack: -3, ..s };
         let f = S2c::ShopOverride(neg).encode();
-        assert_eq!(&f[5..7], &0i16.to_le_bytes());
+        // slot @3, kind @4..6, stack @6..8.
+        assert_eq!(&f[6..8], &0i16.to_le_bytes());
+    }
+
+    /// The C# **writer** writes `104` as 13 body bytes: the stack is a float —
+    /// `writer.Write(((short)number3 < 0) ? 0f : number3);` (`NetMessage.cs:1420`)
+    /// — while the C# **reader** reads `reader.ReadInt16()`
+    /// (`MessageBuffer.cs:3817`), 11 body bytes. The two arms disagree in
+    /// 1.4.6.2; the port's codec follows the reader. This witness pins the
+    /// writer's 13-byte form literally and proves the 11-byte port encoder is
+    /// not it (AUDIT 18/a18-086 / a18-223).
+    #[test]
+    fn w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes() {
+        // The writer arm, byte for byte: slot, short type, FLOAT stack,
+        // prefix, int value, buyOnce (`NetMessage.cs:1417-1424`).
+        let mut writer_body = vec![3u8];
+        writer_body.extend_from_slice(&88i16.to_le_bytes());
+        writer_body.extend_from_slice(&5.0f32.to_le_bytes()); // writer.Write(number3)
+        writer_body.push(81);
+        writer_body.extend_from_slice(&40000i32.to_le_bytes());
+        writer_body.push(1);
+        assert_eq!(writer_body.len(), 13);
+        // Negative stack: `(short)number3 < 0 ? 0f : number3` writes float 0.
+        let neg = if (-3i16) < 0 { 0.0f32 } else { -3.0 };
+        assert_eq!(neg.to_bits(), 0f32.to_bits());
+        // The port encoder emits the reader's 11-byte shape, not the writer's.
+        let s = ShopOverride {
+            slot: 3,
+            kind: 88,
+            stack: 5,
+            prefix: 81,
+            value: 40000,
+            buy_once: true,
+        };
+        let f = S2c::ShopOverride(s).encode();
+        assert_eq!(f.len(), 3 + 11);
+        assert_ne!(&f[3..], &writer_body[..]);
+        assert_eq!(&f[6..8], &5i16.to_le_bytes());
+        // Parsing the writer's 13 bytes as the reader shape mis-reads the
+        // fields (stack = low half of 5.0f32 = 0, prefix = 0xA0) and leaves a
+        // 2-byte tail — the proof the C# writer/reader pair is inconsistent.
+        let mut r = NetReader::new(&writer_body);
+        match S2c::decode(104, &mut r).expect("the 11-byte reader still consumes") {
+            S2c::ShopOverride(d) => {
+                assert_eq!(d.slot, 3);
+                assert_eq!(d.kind, 88);
+                assert_eq!(d.stack, 0);
+                assert_eq!(d.prefix, 0xA0);
+                assert!(!d.buy_once);
+            }
+            other => panic!("expected 104, got {:?}", other.msg_id()),
+        }
+        assert_eq!(r.remaining(), 2, "the writer's 13 bytes leave a float tail");
     }
 
     /// `105 GemLockToggle` (`NetMessage.cs:1395-1399`): short x, short y,
@@ -18616,9 +18996,12 @@ mod tests {
 
     #[test]
     fn w4_f21_shop_override_keeps_the_writer_reader_mismatch_verbatim() {
-        // The body (`NetMessage.cs:1387-1394`): byte slot + short type +
-        // short stack (negative floored at 0) + byte prefix + int value +
-        // byte buyOnce = 11 body bytes.
+        // The port's body follows the C# reader (`MessageBuffer.cs:3815-3820`):
+        // byte slot + short type + short stack (`ReadInt16`, `:3817`, negative
+        // floored at 0) + byte prefix + int value + byte buyOnce = 11 body
+        // bytes. The 1.4.6.2 writer (`NetMessage.cs:1420`) writes the stack as
+        // a float (13 bytes) — see
+        // `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`.
         let s = ShopOverride {
             slot: 3,
             kind: 757,
@@ -19803,13 +20186,19 @@ impl ItemTweaker {
 
 
 
-/// `msg 104 ShopOverride`'s body (`NetMessage.cs:1387-1394`): `(byte)number`
-/// the shop slot, `(short)number2` the item type, `(short)number3` the stack
-/// (the writer floors a negative at 0, `:1390`), `(byte)number4` the prefix,
-/// `(int)number5` the value, `(byte)number6` the `BitsByte{bit0 buyOnce}`.
-/// The client rebuilds the open shop's slot (`SetDefaults(type)`, stack,
-/// `Prefix(prefix)`, value, buyOnce) when a shop is open and the slot is in
-/// range (`MessageBuffer.cs:3715-3735`). Server→client only.
+/// `msg 104 ShopOverride`'s body — the **reader** shape
+/// (`MessageBuffer.cs:3811-3830`): `(byte)number` the shop slot,
+/// `(short)number2` the item type, `(short)` stack (`ReadInt16`, `:3817`),
+/// `(byte)number4` the prefix, `(int)number5` the value, `(byte)number6` the
+/// `BitsByte{bit0 buyOnce}`.
+///
+/// Deviation: the 1.4.6.2 writer (`NetMessage.cs:1417-1424`) writes the stack
+/// as a float — `writer.Write(((short)number3 < 0) ? 0f : number3);` (`:1420`,
+/// 4 bytes, 13 body bytes total) — which its own reader would mis-parse; the
+/// port follows the reader for interop. The client rebuilds the open shop's
+/// slot (`SetDefaults(type)`, stack, `Prefix(prefix)`, value, buyOnce) when a
+/// shop is open and the slot is in range (`MessageBuffer.cs:3715-3735`).
+/// Server→client only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShopOverride {
     pub slot: u8,
