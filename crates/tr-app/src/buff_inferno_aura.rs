@@ -50,15 +50,25 @@ fn can_npc_be_hit(n: &Npc, dont_hurt_critters: bool) -> bool {
     if is_critter_that_is_hostile_to_players(n) {
         return true;
     }
-    !crate::projectile::counts_as_critter(n)
+    !counts_as_critter(n)
 }
 
-/// `NPC.IsCritterThatIsHostileToPlayers` (`NPC.cs:19810-19817`):
+/// `NPCID.Sets.CountsAsCritter[npc.type]` (`NPCID.cs:10460`) — indexed by
+/// the vanilla `NPC.type` (`cs_id`), NOT the port-local protocol id
+/// (`to_u16`: WallOfFlesh 46 / BrainOfCthulhu 55 / GolemHead 74 collide
+/// with critter ids, while Goldfish 22 / Bunny 270 miss theirs). The shared
+/// id set is `projectile::COUNTS_AS_CRITTER`.
+fn counts_as_critter(n: &Npc) -> bool {
+    crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id())
+}
+
+/// `NPC.IsCritterThatIsHostileToPlayers` (`NPC.cs:19861-19868`):
 /// `CritterThatCanTurnOnPlayers[type] && aiStyle == 3`. The set is the ten-id
-/// `TURN_CRITTERS` (`NPCID.cs:10436`) shared with the aiStyle-3 chase gate;
-/// the port's `aiStyle` is kind-static, so a built critter is never `3`.
+/// `TURN_CRITTERS` (`NPCID.cs:10436`) indexed by the vanilla `type`
+/// (`cs_id`); the port's `aiStyle` is kind-static, so a built critter is
+/// never `3`.
 fn is_critter_that_is_hostile_to_players(n: &Npc) -> bool {
-    crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.to_u16()) && n.kind.ai_style() == 3
+    crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.cs_id()) && n.kind.ai_style() == 3
 }
 
 /// The Inferno aura ring (`Player.cs:10224-10238`): one pass over the NPC
@@ -386,6 +396,51 @@ mod tests {
             &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert_eq!(strikes.len(), 1, "no book -> the critter is hittable");
+    }
+
+    /// F026 c0512 / a05-088 — `Player.CanNPCBeHitByPlayerOrPlayerProjectile`
+    /// (`Player.cs:20658-20674`) indexes `NPCID.Sets.CountsAsCritter` by the
+    /// vanilla `npc.type` (`NPCID.cs:10460`), not the port-local protocol id
+    /// (`to_u16`): hostile NPCs whose protocol id collides with a critter id
+    /// (ZombieDoctor to_u16 230; WallOfFlesh 46; BrainOfCthulhu 55; GolemHead
+    /// 74) stay hittable under the critter book, while real critters whose
+    /// protocol id misses the set (Bunny to_u16 270 / cs_id 46, Goldfish 22 /
+    /// 55) are refused.
+    #[test]
+    fn w4_f12_inferno_critter_gate_uses_the_vanilla_type_not_to_u16() {
+        let mut p = player();
+        p.inferno = true;
+        p.dont_hurt_critters = true;
+        let (cx, cy) = p.center();
+        // ZombieDoctor: to_u16 230 is in the critter set, cs_id 319 is not a
+        // critter — the hostile zombie must still take the Hellfire strike.
+        let doctor = Npc::new(NpcKind::ZombieDoctor, cx, cy, 1, 0.0);
+        assert_eq!(doctor.kind.to_u16(), 230);
+        assert_eq!(doctor.kind.cs_id(), 319);
+        assert!(!doctor.friendly, "the holiday zombie is hostile");
+        let mut npcs = vec![doctor];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1, "the to_u16 230 collision must not hide the zombie");
+        assert!(npcs[0].buffs.has_buff(323), "Hellfire lands on the zombie");
+        // Real critters: clear the catchable `friendly` flag so only the
+        // critter-book gate is under test.
+        for kind in [NpcKind::Bunny, NpcKind::Goldfish] {
+            let mut critter = Npc::new(kind, cx, cy, 1, 0.0);
+            critter.friendly = false;
+            critter.damage_override = Some(10);
+            let mut npcs = vec![critter];
+            let mut texts = Vec::new();
+            let mut rng = UnifiedRandom::new(0);
+            let strikes = inferno_aura_scan(
+                &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            );
+            assert!(strikes.is_empty(), "{kind:?} is a critter (cs_id in the set)");
+            assert!(!npcs[0].buffs.has_buff(323), "{kind:?} takes no Hellfire");
+        }
     }
 
     /// `Player.cs:20444` + `NPC.cs:81148-81160`: the ichor debuff's +15

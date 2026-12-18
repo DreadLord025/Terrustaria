@@ -678,6 +678,36 @@ pub fn try_entry_for_npc(
         // entry (`ContentSamples.cs:1052` — the 198 row is keyed on the 199
         // name) — one entry per family (the SleepingGolfer precedent).
         NpcKind::LihzahrdCrawler => NpcKind::Lihzahrd,
+        // 1.4.6.2 `ContentSamples.ModifyNPCIds` Hide-variant credit folds
+        // (`ContentSamples.cs:1005-1040`; the roster keeps only the visible
+        // rows, so `entry_for_npc` must fold these kinds instead of panic).
+        // The net-id-safe subset also folds here, where the port already
+        // carries the kind's own `cs_id` hand row and `texture_net_id` arm
+        // (so `net_id()` folds onto the credit row without moving the type);
+        // the death hook credits the visible twin's entry.
+        NpcKind::BlackRecluse => NpcKind::BlackRecluseWall, // 163 -> 238 (`:1022`)
+        NpcKind::Crawdad2 => NpcKind::Crawdad, // 495 -> 494 (`:1006`)
+        NpcKind::GiantShelly2 => NpcKind::GiantShelly, // 497 -> 496 (`:1005`)
+        // 498..=506 all credit 499 (`:1007-1011`).
+        NpcKind::Salamander
+        | NpcKind::Salamander3
+        | NpcKind::Salamander4
+        | NpcKind::Salamander5
+        | NpcKind::Salamander6
+        | NpcKind::Salamander7
+        | NpcKind::Salamander8
+        | NpcKind::Salamander9 => NpcKind::Salamander2,
+        NpcKind::BoneThrowingSkeleton2 => NpcKind::HeadacheSkeleton, // 450 -> 201 (`:1026`)
+        NpcKind::BoneThrowingSkeleton3 => NpcKind::MisassembledSkeleton, // 451 -> 202 (`:1027`)
+        NpcKind::BoneThrowingSkeleton4 => NpcKind::PantlessSkeleton, // 452 -> 203 (`:1028`)
+        // W4-d43 — the Owl Mimic 689 is Hide=true (`NPCID.cs:755-761`) and
+        // its kill credit folds onto the visible Owl 611
+        // (`ContentSamples.cs:1040`); the world-draw sheet stays NPC_689
+        // (`draw_npcs`'s explicit arm), `cs_id` stays 689.
+        NpcKind::OwlMimic => NpcKind::Owl,
+        // The remaining ModifyNPCIds folds are `entry_for_npc`-only for now
+        // (see the block there): their `net_id()`/`cs_id()` fallbacks are
+        // type-keyed and need a cross-file hand row first.
         other => other,
     };
     ENTRIES.iter().find(|e| {
@@ -857,6 +887,43 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
         // entry (`ContentSamples.cs:1052` — the 198 row is keyed on the 199
         // name) — one entry per family (the SleepingGolfer precedent).
         NpcKind::LihzahrdCrawler => NpcKind::Lihzahrd,
+        // 1.4.6.2 `ContentSamples.ModifyNPCIds` Hide-variant credit folds
+        // (`ContentSamples.cs:1005-1055`): the visible twins below carry the
+        // roster rows; the Hide variants fold onto them.
+        NpcKind::VampireBat => NpcKind::Vampire, // 158 -> 159 (`:1039`)
+        NpcKind::BlackRecluse => NpcKind::BlackRecluseWall, // 163 -> 238 (`:1022`)
+        NpcKind::WallCreeper => NpcKind::WallCreeperWall, // 164 -> 165 (`:1020`)
+        NpcKind::Crawdad2 => NpcKind::Crawdad, // 495 -> 494 (`:1006`)
+        NpcKind::GiantShelly2 => NpcKind::GiantShelly, // 497 -> 496 (`:1005`)
+        // 498..=506 all credit 499 (`:1007-1011`).
+        NpcKind::Salamander
+        | NpcKind::Salamander3
+        | NpcKind::Salamander4
+        | NpcKind::Salamander5
+        | NpcKind::Salamander6
+        | NpcKind::Salamander7
+        | NpcKind::Salamander8
+        | NpcKind::Salamander9 => NpcKind::Salamander2,
+        NpcKind::DesertScorpionWalk => NpcKind::DesertScorpionWall, // 530 -> 531 (`:1024`)
+        NpcKind::BoneThrowingSkeleton2 => NpcKind::HeadacheSkeleton, // 450 -> 201 (`:1026`)
+        NpcKind::BoneThrowingSkeleton3 => NpcKind::MisassembledSkeleton, // 451 -> 202 (`:1027`)
+        NpcKind::BoneThrowingSkeleton4 => NpcKind::PantlessSkeleton, // 452 -> 203 (`:1028`)
+        // W4-d43 — the Owl Mimic 689 folds onto the visible Owl 611
+        // (`ContentSamples.cs:1040`).
+        NpcKind::OwlMimic => NpcKind::Owl,
+        // The Old One's Army tiers: every T1/T2 row credits its T3 twin
+        // (`ContentSamples.cs:1041-1055`).
+        NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 => NpcKind::DD2GoblinT3, // 552/553 -> 554
+        NpcKind::DD2GoblinBomberT1 | NpcKind::DD2GoblinBomberT2 => NpcKind::DD2GoblinBomberT3, // 555/556 -> 557
+        NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 => NpcKind::DD2WyvernT3, // 558/559 -> 560
+        NpcKind::DD2JavelinT1 | NpcKind::DD2JavelinT2 => NpcKind::DD2JavelinT3, // 561/562 -> 563
+        NpcKind::DD2DarkMage => NpcKind::DD2DarkMageT3, // 564 -> 565
+        NpcKind::DD2SkeletonT1 => NpcKind::DD2SkeletonT3, // 566 -> 567
+        NpcKind::DD2WitherBeast => NpcKind::DD2WitherBeastT3, // 568 -> 569
+        NpcKind::DD2DrakinT2 => NpcKind::DD2DrakinT3, // 570 -> 571
+        NpcKind::DD2KoboldWalkerT2 => NpcKind::DD2KoboldWalkerT3, // 572 -> 573
+        NpcKind::DD2KoboldFlyerT2 => NpcKind::DD2KoboldFlyerT3, // 574 -> 575
+        NpcKind::DD2OgreT2 => NpcKind::DD2OgreT3, // 576 -> 577
         other => other,
     };
     ENTRIES
@@ -1497,6 +1564,112 @@ mod tests {
         // The spawn keeps its own row (the Transform(479) target).
         let (kind, _) = crate::npc::kind_from_net_id(479).expect("the spawn row");
         assert_eq!(kind, NpcKind::MothronSpawn);
+    }
+
+    /// W4-d43 retire (F026 c0481 / a04-006) — the Owl Mimic 689 is
+    /// Hide=true (`NPCID.cs:755-761`) and folds its kill credit onto the
+    /// visible Owl 611 (`ContentSamples.cs:1040`,
+    /// `npcBestiaryCreditIdsByNpcNetIds[689] = ...[611]`): both resolvers
+    /// fold, the 689 keeps its own `cs_id` for the catch/release chain and
+    /// takes no bestiary grid slot (the world-draw sheet stays packed).
+    #[test]
+    fn w4_d43_the_owl_mimic_folds_its_credit_and_takes_no_grid_slot() {
+        let e = entry_for_npc(NpcKind::OwlMimic, SlimeVariant::Blue);
+        assert_eq!(e.net_id, 611, "the credit folds onto Owl 611");
+        assert_eq!(e.credit_id, "Owl");
+        assert_eq!(e.kind, NpcKind::Owl);
+        let folded = try_entry_for_npc(NpcKind::OwlMimic, SlimeVariant::Blue)
+            .expect("try_entry_for_npc folds onto the Owl row too");
+        assert_eq!(folded.net_id, 611);
+        assert_eq!(folded.credit_id, "Owl");
+        assert_eq!(NpcKind::OwlMimic.cs_id(), 689);
+        // Hide=true (`NPCID.cs:755-761`) — no bestiary grid slot.
+        assert!(
+            !crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&689),
+            "the Hide=true OwlMimic takes no bestiary sheet slot"
+        );
+        // The world-draw sheet stays packed (only the grid slot drops).
+        assert!(
+            crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_689"),
+            "the NPC_689 world sheet stays packed"
+        );
+    }
+
+    /// F026 c0481 / a04-007 — the `ContentSamples.ModifyNPCIds` Hide-variant
+    /// credit folds the roster alignment dropped with the Hide rows
+    /// (`ContentSamples.cs:1005-1055`): `entry_for_npc` folds every listed
+    /// kind onto its visible twin, and the net-id-safe subset (the kinds the
+    /// port already carries a `cs_id` hand row + `texture_net_id` arm for)
+    /// also folds in `try_entry_for_npc`, so the death hook credits the twin.
+    /// The entry-only set needs cross-file hand rows before `try_entry_for_npc`
+    /// can fold it (`npc_ai_style14.rs` reads `net_id` 158; `data.rs` has no
+    /// `cs_id` rows for the DD2 tiers; `texture_net_id` falls through to
+    /// `net_id`).
+    #[test]
+    fn w4_c0481_the_modify_npc_ids_folds_credit_the_visible_twins() {
+        // The folds live in both resolvers:
+        // (kind, twin, twin net id, credit, kind's own vanilla type).
+        let both = [
+            (NpcKind::BlackRecluse, NpcKind::BlackRecluseWall, 238, "BlackRecluseWall", 163u16),
+            (NpcKind::Crawdad2, NpcKind::Crawdad, 494, "Crawdad", 495),
+            (NpcKind::GiantShelly2, NpcKind::GiantShelly, 496, "GiantShelly", 497),
+            (NpcKind::Salamander, NpcKind::Salamander2, 499, "Salamander2", 498),
+            (NpcKind::Salamander3, NpcKind::Salamander2, 499, "Salamander2", 500),
+            (NpcKind::Salamander4, NpcKind::Salamander2, 499, "Salamander2", 501),
+            (NpcKind::Salamander5, NpcKind::Salamander2, 499, "Salamander2", 502),
+            (NpcKind::Salamander6, NpcKind::Salamander2, 499, "Salamander2", 503),
+            (NpcKind::Salamander7, NpcKind::Salamander2, 499, "Salamander2", 504),
+            (NpcKind::Salamander8, NpcKind::Salamander2, 499, "Salamander2", 505),
+            (NpcKind::Salamander9, NpcKind::Salamander2, 499, "Salamander2", 506),
+            (NpcKind::BoneThrowingSkeleton2, NpcKind::HeadacheSkeleton, 201, "HeadacheSkeleton", 450),
+            (NpcKind::BoneThrowingSkeleton3, NpcKind::MisassembledSkeleton, 202, "MisassembledSkeleton", 451),
+            (NpcKind::BoneThrowingSkeleton4, NpcKind::PantlessSkeleton, 203, "PantlessSkeleton", 452),
+        ];
+        for (kind, twin, net, credit, own) in both {
+            let e = entry_for_npc(kind, SlimeVariant::Blue);
+            assert_eq!(e.kind, twin, "{kind:?} entry fold");
+            assert_eq!(e.net_id, net, "{kind:?} net id");
+            assert_eq!(e.credit_id, credit, "{kind:?} credit");
+            let t = try_entry_for_npc(kind, SlimeVariant::Blue)
+                .unwrap_or_else(|| panic!("{kind:?} must resolve in try_entry_for_npc"));
+            assert_eq!(t.kind, twin, "{kind:?} try fold");
+            assert_eq!(t.net_id, net, "{kind:?} try net id");
+            // The fold is the CREDIT's only: the kind's own vanilla type and
+            // draw sheet stay put (the d40/d41/fishron-hazard precedent).
+            assert_eq!(kind.cs_id(), own, "{kind:?} cs_id stays own");
+            assert_eq!(
+                crate::render::entities::texture_net_id(kind),
+                own,
+                "{kind:?} draw sheet stays own"
+            );
+        }
+        // The entry-only folds (cross-file rows pending, see the doc comment).
+        let entry_only = [
+            (NpcKind::VampireBat, NpcKind::Vampire, 159, "Vampire"),
+            (NpcKind::WallCreeper, NpcKind::WallCreeperWall, 165, "WallCreeperWall"),
+            (NpcKind::DesertScorpionWalk, NpcKind::DesertScorpionWall, 531, "DesertScorpionWall"),
+            (NpcKind::DD2GoblinT1, NpcKind::DD2GoblinT3, 554, "DD2GoblinT3"),
+            (NpcKind::DD2GoblinT2, NpcKind::DD2GoblinT3, 554, "DD2GoblinT3"),
+            (NpcKind::DD2GoblinBomberT1, NpcKind::DD2GoblinBomberT3, 557, "DD2GoblinBomberT3"),
+            (NpcKind::DD2GoblinBomberT2, NpcKind::DD2GoblinBomberT3, 557, "DD2GoblinBomberT3"),
+            (NpcKind::DD2WyvernT1, NpcKind::DD2WyvernT3, 560, "DD2WyvernT3"),
+            (NpcKind::DD2WyvernT2, NpcKind::DD2WyvernT3, 560, "DD2WyvernT3"),
+            (NpcKind::DD2JavelinT1, NpcKind::DD2JavelinT3, 563, "DD2JavelinstT3"),
+            (NpcKind::DD2JavelinT2, NpcKind::DD2JavelinT3, 563, "DD2JavelinstT3"),
+            (NpcKind::DD2DarkMage, NpcKind::DD2DarkMageT3, 565, "DD2DarkMageT3"),
+            (NpcKind::DD2SkeletonT1, NpcKind::DD2SkeletonT3, 567, "DD2SkeletonT3"),
+            (NpcKind::DD2WitherBeast, NpcKind::DD2WitherBeastT3, 569, "DD2WitherBeastT3"),
+            (NpcKind::DD2DrakinT2, NpcKind::DD2DrakinT3, 571, "DD2DrakinT3"),
+            (NpcKind::DD2KoboldWalkerT2, NpcKind::DD2KoboldWalkerT3, 573, "DD2KoboldWalkerT3"),
+            (NpcKind::DD2KoboldFlyerT2, NpcKind::DD2KoboldFlyerT3, 575, "DD2KoboldFlyerT3"),
+            (NpcKind::DD2OgreT2, NpcKind::DD2OgreT3, 577, "DD2OgreT3"),
+        ];
+        for (kind, twin, net, credit) in entry_only {
+            let e = entry_for_npc(kind, SlimeVariant::Blue);
+            assert_eq!(e.kind, twin, "{kind:?} entry fold");
+            assert_eq!(e.net_id, net, "{kind:?} net id");
+            assert_eq!(e.credit_id, credit, "{kind:?} credit");
+        }
     }
 
     #[test]
