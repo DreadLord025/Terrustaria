@@ -390,6 +390,30 @@ fn apply_scene_forces(
     }
 }
 
+/// `Main.Camera.ScaledPosition` / `ScaledSize` (`Graphics/Camera.cs:12-14`)
+/// for the port's camera CENTRE and screen size: `UnscaledPosition` is
+/// `Main.screenPosition`, the truncated top-left (`Main.cs:64357-64358`),
+/// and `Translation` comes from `SpriteViewMatrix.Rebuild`
+/// (`Graphics/SpriteViewMatrix.cs:149-151`: `round(V/2 - V/(2q))` with
+/// `q = round(render_zoom * 128) / 128`, banker's rounding). The render zoom
+/// is the C# `GameViewMatrix.Zoom = ForcedMinimumZoom * Clamp(GameZoomTarget,
+/// 1, 2)` (`Main.cs:63704`) — the `world_sim/camera.rs` `view_frame` twin
+/// (private there, `:82-92`).
+fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
+    let render_zoom = App::forced_minimum_zoom((screen.x, screen.y)) * zoom;
+    let q = (render_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+    let half = screen * 0.5;
+    let translation = Vec2::new(
+        (half.x - half.x / q).round_ties_even(),
+        (half.y - half.y / q).round_ties_even(),
+    );
+    let unscaled_position = (camera - half).trunc();
+    (
+        unscaled_position + translation,
+        screen - translation * 2.0,
+    )
+}
+
 /// The per-frame scene update, fused from three C# sites: the TR_ pins; the
 /// `snowing` (`Main.cs:17238`) / `Sandstorm.EmitDust` (`:17247`) emitter pair
 /// (vanilla: post-pause, BEFORE `DoUpdateInWorld`); and the
@@ -457,6 +481,11 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // `rain.rs` `Snowflake` stand-in is gone. The env reads the STORED
     // metrics (vanilla's last-scan persistence — the rescan below overwrites
     // them after both emitters, exactly the `EmitDust` convention).
+    // The stored-metrics `Main.snowing()` view rect: `Camera.ScaledPosition`
+    // / `ScaledSize` (`Graphics/Camera.cs:12-14`) at the render zoom
+    // `ForcedMinimumZoom * zoom` (`Main.cs:63704`), with the C#
+    // `SpriteViewMatrix` translation rounding — `camera_scaled_rect` below.
+    let (scaled_position, scaled_size) = camera_scaled_rect(*camera, screen, *zoom);
     let snow_env = crate::main_dust::SnowingEnv {
         remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
         game_paused: app.game_paused,
@@ -464,10 +493,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         surface_atmospherics: app.scene_metrics.surface_atmospherics,
         cloud_alpha: rain.intensity_value(),
         // `Main.Camera.ScaledPosition`/`ScaledSize` — the world-space view
-        // rect (the `spawn_ctx_from` convention: `camera - screen*0.5/zoom`,
-        // `screen/zoom`).
-        scaled_size: screen / *zoom,
-        scaled_position: *camera - screen * 0.5 / *zoom,
+        // rect (`Main.cs:13303-13304`, `Graphics/Camera.cs:12-14`).
+        scaled_size,
+        scaled_position,
         gfx_quality: app.gfx_quality.quality,
         // `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537`):
         // `npcsFoundForCheckActive[668]` — any ACTIVE Deerclops in the list
@@ -501,14 +529,12 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         .as_ref()
         .map(|p| [p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5])
         .unwrap_or([camera.x, camera.y]);
-    // `Main.GetAreaToLight()` (`Main.cs:63926-63936`) then `.Inflate(28, 28)`
+    // `Main.GetAreaToLight()` (`Main.cs:65645-65658`) then `.Inflate(28, 28)`
     // (`:62537`): the view rect in tiles, one tile of slack on the leading
     // edges and two on the trailing ones. `ScaledPosition`/`ScaledSize` are
-    // the unscaled screen rect (the port draws at `zoom` inside the same
-    // pixels), so `screen / zoom` is the world-space view.
-    let half = screen * 0.5 / *zoom;
-    let view_min = *camera - half;
-    let view_max = *camera + half;
+    // the world-space view rect built above (not `screen / bare_zoom`).
+    let view_min = scaled_position;
+    let view_max = scaled_position + scaled_size;
     let visual_area = (
         (view_min.x / 16.0).floor() as i32 - 1 - 28,
         (view_min.y / 16.0).floor() as i32 - 1 - 28,
@@ -1660,5 +1686,33 @@ mod tests {
         world.tile_mut(300, 50).unwrap().frame_x = 300;
         let metrics = scan_scene_full(&world, center, false, false, false, None, &[]);
         assert_eq!(metrics.best_ore_type, 227);
+    }
+
+    /// `Graphics/Camera.cs:12-14` + `SpriteViewMatrix.cs:149-151` +
+    /// `Main.cs:63704`: the scaled view rect is built from the render zoom
+    /// `ForcedMinimumZoom * zoom` (not the bare zoom) with the `1/128`
+    /// quantized zoom and banker's-rounded translation. On a 2560x1200
+    /// screen the floor is 2560/1920 = 4/3: q = round(128 * 4/3)/128 =
+    /// 171/128, translation = (round(1280 - 1280/q), round(600 - 600/q)) =
+    /// (322, 151), so ScaledSize = (1916, 898) — NOT the bare screen/zoom
+    /// (2560, 1200) the old code used.
+    #[test]
+    fn the_scaled_view_rect_uses_the_render_zoom_and_translation_rounding() {
+        let screen = Vec2::new(2560.0, 1200.0);
+        let camera = Vec2::new(10000.0, 5000.0);
+        let (pos, size) = camera_scaled_rect(camera, screen, 1.0);
+        assert_eq!(size, Vec2::new(1916.0, 898.0), "ScaledSize at floor 4/3");
+        assert_eq!(pos, Vec2::new(9042.0, 4551.0), "ScaledPosition = screenPosition + translation");
+        // Zoom 2: render zoom 8/3 -> q = round(341.33)/128 = 341/128,
+        // translation = (800, 375), ScaledSize = (960, 450).
+        let (pos, size) = camera_scaled_rect(camera, screen, 2.0);
+        assert_eq!(size, Vec2::new(960.0, 450.0));
+        assert_eq!(pos, Vec2::new(9520.0, 4775.0));
+        // At or below 1920x1200 the floor is 1: translation 0 and the view
+        // is the plain screen rect around the camera.
+        let small = Vec2::new(1280.0, 720.0);
+        let (pos, size) = camera_scaled_rect(camera, small, 1.0);
+        assert_eq!(size, small);
+        assert_eq!(pos, camera - small * 0.5);
     }
 }

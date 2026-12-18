@@ -66,6 +66,65 @@ fn copper_slime_pickup(npcs: &[crate::npc::Npc], drop: &ItemDrop) -> bool {
     })
 }
 
+/// `PopupText.NewText(context, newItem, Player.Center, stack, noStack: false,
+/// longText: false)` (`PopupText.cs:194-393`) as `Player.GetItem`'s fill arms
+/// call it under `GetItemSettings.PickupItemFromWorld`
+/// (`GetItemSettings.cs:13`: `NoText: false`, `LongText: false`,
+/// `CanGoIntoVoidVault: true`). `newItem` is the WORLD drop: `name` is
+/// `Item.Name` (`Lang.GetItemNameValue`, `Item.cs:331`), `affix_name` is
+/// `Item.AffixName()` (`Item.cs:1189-1196`), and `rare` is the PREFIXED
+/// item's rarity (`Item.Prefix`, `Item.cs:587-613`). The `Main.showItemText`
+/// gate rides `show_item_text` (`settings.pickup_text`); the spawn draws no
+/// RNG and `netMode == 2` never holds in the single-player port.
+#[allow(clippy::too_many_arguments)]
+fn spawn_pickup_popup(
+    popup_texts: &mut crate::popup_text::Pool,
+    lookups: &crate::assets::Lookups,
+    show_item_text: bool,
+    bottom_world: f32,
+    context: crate::popup_text::Context,
+    kind: u16,
+    prefix: u16,
+    stack: u32,
+    position: [f32; 2],
+) {
+    if stack == 0 {
+        return;
+    }
+    let name = crate::lang::item_name(kind);
+    let affix_name = crate::lang::prefixed_item_name(kind, prefix);
+    let rare = crate::prefix::prefixed_stats(kind, prefix).map_or(0, |s| s.rare);
+    let item = crate::popup_text::ItemPopup {
+        name: &name,
+        affix_name: &affix_name,
+        type_id: i32::from(kind),
+        rare,
+        expert: false, // the port's item table carries no expert flag
+    };
+    // `FontAssets.MouseText.MeasureString` (`PopupText.cs:222-223`/`:253`/
+    // `:317`): the renderer-free `ui_font_*` twins with the bitmap estimate
+    // fallback (`app/frame/world.rs`'s `update_popup_texts` convention).
+    let mut measure = |s: &str| -> [f32; 2] {
+        [
+            crate::ui::text::ui_font_width(lookups, s, 1.0)
+                .unwrap_or(s.chars().count() as f32 * 8.0),
+            crate::ui::text::ui_font_height(lookups, 1.0).unwrap_or(8.0),
+        ]
+    };
+    let _ = crate::popup_text::spawn_item_pickup(
+        popup_texts,
+        context,
+        &item,
+        position,
+        stack as i32,
+        false,
+        false,
+        show_item_text,
+        bottom_world,
+        &mut measure,
+    );
+}
+
 pub(crate) fn update_items(app: &mut App, dt: f32) {
     if app.is_client() {
         // The host owns the drops: ask it to collect whatever lies in our
@@ -165,6 +224,10 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // `Main.netMode` for the event-site sends (`HealEffect`'s `35` is a
     // client send, `Player.cs:4514-4517`); read before the field borrows.
     let net_mode = u8::from(app.is_client());
+    // `Main.showItemText` (`PopupText.cs:196-199`, the port's
+    // `settings.pickup_text`) and `Main.bottomWorld` for the pickup popups.
+    let show_item_text = app.settings.pickup_text;
+    let bottom_world = app.world.height as f32 * TILE_PX;
     let world = &app.world;
     let player = &mut app.player;
     let items = &mut app.items;
@@ -632,13 +695,41 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                                 ); // `:39491` — before the fill
                                 if remaining <= room {
+                                    let moved = remaining;
                                     s.count += remaining;
                                     remaining = 0;
+                                    // `GetItem_FillIntoOccupiedSlot`'s
+                                    // `!settings.NoText` (`Player.cs:39887-
+                                    // 39890`), BEFORE `DoCoins`.
+                                    spawn_pickup_popup(
+                                        &mut app.popup_texts,
+                                        &app.lookups,
+                                        show_item_text,
+                                        bottom_world,
+                                        crate::popup_text::Context::RegularItemPickup,
+                                        kind,
+                                        drop.prefix,
+                                        moved,
+                                        [pc.x, pc.y],
+                                    );
                                     crate::item::do_coins(&mut slots, i); // `:39503`
                                     break;
                                 }
+                                let moved = room;
                                 s.count = cap;
                                 remaining -= room;
+                                // The partial fill's popup (`:39902-39905`).
+                                spawn_pickup_popup(
+                                    &mut app.popup_texts,
+                                    &app.lookups,
+                                    show_item_text,
+                                    bottom_world,
+                                    crate::popup_text::Context::RegularItemPickup,
+                                    kind,
+                                    drop.prefix,
+                                    moved,
+                                    [pc.x, pc.y],
+                                );
                                 crate::item::do_coins(&mut slots, i); // `:39519`
                             }
                         }
@@ -655,6 +746,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     true,
                                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                                 ); // `:39559`
+                                let moved = remaining;
                                 *slots[i] = crate::item::ItemSlot {
                                     kind,
                                     name: registry::name(kind),
@@ -662,6 +754,19 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     prefix: drop.prefix,
                                 };
                                 remaining = 0;
+                                // `GetItem_FillEmptyInventorySlot`'s popup
+                                // (`Player.cs:39953-39956`), BEFORE `DoCoins`.
+                                spawn_pickup_popup(
+                                    &mut app.popup_texts,
+                                    &app.lookups,
+                                    show_item_text,
+                                    bottom_world,
+                                    crate::popup_text::Context::RegularItemPickup,
+                                    kind,
+                                    drop.prefix,
+                                    moved,
+                                    [pc.x, pc.y],
+                                );
                                 crate::item::do_coins(&mut slots, i); // `:39569`
                             }
                         }
@@ -688,6 +793,22 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             audio,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
+                        // `GetItem_FillIntoOccupiedSlot_VoidBag` /
+                        // `GetItem_FillEmptyInventorySlot_VoidBag`'s
+                        // `ItemPickupToVoidContainer` popup (`:39840-39855`).
+                        // The vault fills merge in the pool to one popup whose
+                        // stack is the total moved (`taken`).
+                        spawn_pickup_popup(
+                            &mut app.popup_texts,
+                            &app.lookups,
+                            show_item_text,
+                            bottom_world,
+                            crate::popup_text::Context::ItemPickupToVoidContainer,
+                            kind,
+                            drop.prefix,
+                            taken,
+                            [pc.x, pc.y],
+                        );
                         remaining -= taken;
                     }
                     if remaining == 0 {
@@ -711,11 +832,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 let count = items[i].count;
                 let prefix = items[i].prefix;
                 let favorite = |idx: usize| app.favorite_slots.contains(&idx);
-                // K1-6: snapshot the grid so the pickup walk can mark the
-                // slots it filled as `Item.newAndShiny` (`GetItemSettings.
-                // MakeNewAndShiny`, `GetItemSettings.cs:47-49`).
-                let before_slots: [(u16, u32); crate::item::INV] =
-                    std::array::from_fn(|i| (inventory[i].kind, inventory[i].count));
                 let mut remaining = crate::item::deposit_pickup(
                     inventory,
                     ammo_rows,
@@ -733,7 +849,25 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             false,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
-                        let _ = moved;
+                        // `Player.PickupItem` uses
+                        // `GetItemSettings.PickupItemFromWorld`
+                        // (`GetItemSettings.cs:13`): every accepted fill
+                        // spawns `PopupText.NewText(RegularItemPickup,
+                        // newItem, Center, moved, noStack: false, LongText:
+                        // false)` (`:39671`/`:39685`/`:39704` ammo,
+                        // `:39889`/`:39904`/`:39955` grid) — no
+                        // `MakeNewAndShiny` on this settings row.
+                        spawn_pickup_popup(
+                            &mut app.popup_texts,
+                            &app.lookups,
+                            show_item_text,
+                            bottom_world,
+                            crate::popup_text::Context::RegularItemPickup,
+                            kind,
+                            prefix,
+                            moved,
+                            [pc.x, pc.y],
+                        );
                         if let Some(_done) = app
                             .achievements
                             .notify(achievements::CondKind::ItemPickup(kind))
@@ -742,13 +876,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         }
                     },
                 );
-                for i in 0..crate::item::INV {
-                    if inventory[i].count > before_slots[i].1
-                        || (inventory[i].count > 0 && inventory[i].kind != before_slots[i].0)
-                    {
-                        app.new_and_shiny[i] = true;
-                    }
-                }
                 // `:39395-39398` — the vault is the LAST resort, after every
                 // inventory pass failed (the old port routed it FIRST).
                 // S1-P-i43 — the fills chime per accepted slot INSIDE the
@@ -778,6 +905,20 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         registry::is_coin(kind),
                         audio,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                    // The void-bag fills' `ItemPickupToVoidContainer` popup
+                    // (`Player.cs:39840-39855`): the fills merge to one pool
+                    // slot whose stack is the total moved (`taken`).
+                    spawn_pickup_popup(
+                        &mut app.popup_texts,
+                        &app.lookups,
+                        show_item_text,
+                        bottom_world,
+                        crate::popup_text::Context::ItemPickupToVoidContainer,
+                        kind,
+                        prefix,
+                        taken,
+                        [pc.x, pc.y],
                     );
                     remaining -= taken;
                 }
@@ -3374,6 +3515,122 @@ mod pickup_tests {
             .expect("stone landed in inventory");
         assert_eq!(slot.count, 5, "the stack transferred once");
         assert_eq!(app.inventory.iter().filter(|s| s.kind == 3).count(), 1);
+    }
+
+    /// S13 (c2791) — `GetItemSettings.PickupItemFromWorld` has `NoText: false`
+    /// (`GetItemSettings.cs:13`), so `Player.GetItem`'s fill arms call
+    /// `PopupText.NewText(RegularItemPickup, newItem, Center, moved,
+    /// noStack: false, LongText: false)` (`Player.cs:39671`/`:39685`/`:39704`
+    /// ammo, `:39889`/`:39904`/`:39955` grid) under `Main.showItemText`
+    /// (`PopupText.cs:196-199`). The pick-up settings row carries no
+    /// `MakeNewAndShiny` (`GetItemSettings.cs:47-50` is only
+    /// `ReturnItemShowAsNew`), so `new_and_shiny` stays clear.
+    #[test]
+    fn s13_item_pickup_spawns_the_popup_text() {
+        let mut app = pickup_world();
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(3, 5, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        let active: Vec<_> = app.popup_texts.texts.iter().filter(|t| t.active).collect();
+        assert_eq!(active.len(), 1, "one popup for the accepted slot");
+        let t = active[0];
+        assert_eq!(t.name, crate::lang::item_name(3), "Item.AffixName()/Name");
+        assert_eq!(t.display_text, format!("{} (5)", crate::lang::item_name(3)));
+        assert_eq!(t.stack, 5);
+        assert_eq!(t.context, crate::popup_text::Context::RegularItemPickup);
+        assert_eq!(t.life_time, crate::popup_text::LIFE_TICKS, "longText false");
+        let w = crate::ui::text::ui_font_width(&app.lookups, &t.display_text, 1.0)
+            .unwrap_or(t.display_text.chars().count() as f32 * 8.0);
+        let h = crate::ui::text::ui_font_height(&app.lookups, 1.0).unwrap_or(8.0);
+        assert_eq!(
+            t.position,
+            [pc.0 - w * 0.5, pc.1 - h * 0.5],
+            "centred on Player.Center (`PopupText.cs:321-322`)"
+        );
+        assert!(
+            app.new_and_shiny.iter().all(|&s| !s),
+            "GetItemSettings.PickupItemFromWorld has no MakeNewAndShiny"
+        );
+        // `Main.showItemText == false` (`settings.pickup_text`) suppresses it.
+        let mut app = pickup_world();
+        app.settings.pickup_text = false;
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(3, 5, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "the pickup itself still happens");
+        assert!(
+            app.popup_texts.texts.iter().all(|t| !t.active),
+            "showItemText off (`PopupText.cs:196-199`)"
+        );
+    }
+
+    /// S13 (c2791) — the coin deposit calls
+    /// `PopupText.NewText(RegularItemPickup, ...)` on each accepted fill
+    /// (`Player.cs:39889`/`:39955`) and the pool builds the coin text
+    /// (`PopupText.cs:334-388`): `coinText` set, `name` = `ValueToName`, the
+    /// stack collapsed to 1 (`:355`).
+    #[test]
+    fn s13_coin_pickup_spawns_the_coin_popup_text() {
+        let mut app = pickup_world();
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(71, 30, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        let active: Vec<_> = app.popup_texts.texts.iter().filter(|t| t.active).collect();
+        assert_eq!(active.len(), 1, "one coin popup");
+        let t = active[0];
+        assert!(t.coin_text, "coinText (`PopupText.cs:333`)");
+        assert_eq!(t.coin_value, 30, "30 copper in the coin popup");
+        assert_eq!(t.context, crate::popup_text::Context::RegularItemPickup);
+        assert_eq!(t.stack, 1, "coin text collapses the stack (`:355`)");
+    }
+
+    /// S13 (c2791) — `GetItem_FillIntoOccupiedSlot_VoidBag` /
+    /// `GetItem_FillEmptyInventorySlot_VoidBag` pass
+    /// `PopupTextContext.ItemPickupToVoidContainer` (`Player.cs:39842`/
+    /// `:39854`); the vault is `GetItem`'s LAST resort (`:39784`).
+    #[test]
+    fn s13_void_vault_pickup_uses_the_void_container_context() {
+        let mut app = pickup_world();
+        let mut player = app.player.take().unwrap();
+        player.void_vault_enabled = true;
+        let max_stack = crate::registry::max_stack(3);
+        for slot in player.banks[3].iter_mut() {
+            *slot = crate::item::ItemSlot {
+                kind: 2,
+                name: crate::registry::name(2),
+                count: max_stack,
+                prefix: 0,
+            };
+        }
+        player.banks[3][0] = crate::item::ItemSlot {
+            kind: 3,
+            name: crate::registry::name(3),
+            count: max_stack.saturating_sub(3),
+            prefix: 0,
+        };
+        app.player = Some(player);
+        for s in app.inventory.iter_mut() {
+            *s = crate::item::ItemSlot {
+                kind: 2,
+                name: crate::registry::name(2),
+                count: crate::registry::max_stack(2),
+                prefix: 0,
+            };
+        }
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(3, 5, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        let active: Vec<_> = app.popup_texts.texts.iter().filter(|t| t.active).collect();
+        assert_eq!(active.len(), 1, "the merged void-bag popup");
+        let t = active[0];
+        assert_eq!(
+            t.context,
+            crate::popup_text::Context::ItemPickupToVoidContainer,
+            "the void container context (`Player.cs:39842`)"
+        );
+        assert_eq!(t.name, crate::lang::item_name(3));
+        assert_eq!(t.stack, 3, "the 3-stack the vault took");
+        assert_eq!(t.display_text, format!("{} (3)", crate::lang::item_name(3)));
     }
 
     #[test]
