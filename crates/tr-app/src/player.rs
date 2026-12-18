@@ -19432,10 +19432,13 @@ impl Player {
             self.pending_step_sound = Some((sound_type, style, self.x, self.y));
             self.run_sound_delay = cooldown;
         }
-        // `:20348-20429`: the arm picker. `wings` is the look id — the port's
-        // `wings_logic` (same field, the wing grant's note); the gravDir == -1
-        // foot-offset fold (`:20338-20342`) collapses to 0 (no gravity flip).
-        let arm = if self.wings_logic == 3 || self.vanity_rocket_boots == 6 {
+        // `:20348-20429`: the arm picker. `wings` is the VISIBLE wing slot —
+        // the port's `visible_wings()` (a hidden grounded functional wing is
+        // zero here, the wet merman clears it at `:25762`/`:25901`, and a
+        // vanity wing shows while `wings_logic` differs) — NOT `wings_logic`;
+        // the gravDir == -1 foot-offset fold (`:20338-20342`) collapses to 0
+        // (no gravity flip).
+        let arm = if self.visible_wings() == 3 || self.vanity_rocket_boots == 6 {
             FastRunArm::WingsRocket
         } else if self.sail_dash {
             FastRunArm::Sail
@@ -19742,18 +19745,18 @@ impl Player {
         let left_edge = allow_double_tap && input.left && !self.left_prev;
         if right_edge {
             if self.dash_time > 0 {
-                // `:21578`: the dash start zeroes the dash timer.
+                // `:21740`: the dash start zeroes the dash timer.
                 self.dash_time = 0;
-                // `:21579`: the dash start zeroes the dash-age counter.
+                // `:21741`: the dash start zeroes the dash-age counter.
                 self.time_since_last_dash_started = 0;
                 return Some((1, true));
             }
             self.dash_time = 15;
         } else if left_edge {
             if self.dash_time < 0 {
-                // `:21593`: the dash start zeroes the dash timer.
+                // `:21755`: the dash start zeroes the dash timer.
                 self.dash_time = 0;
-                // `:21593`: the dash start zeroes the dash-age counter.
+                // `:21756`: the dash start zeroes the dash-age counter.
                 self.time_since_last_dash_started = 0;
                 return Some((-1, true));
             }
@@ -19763,7 +19766,7 @@ impl Player {
     }
 
     /// `WorldGen.SolidOrSlopedTile` on the two launch-probe points
-    /// (`Player.cs:21412-21414`): the hitbox's leading edge at the upper
+    /// (`Player.cs:21574-21576`): the hitbox's leading edge at the upper
     /// body and the center rows.
     fn solid_ahead(&self, world: &World, dir: i32) -> bool {
         let cx = self.x + self.width * 0.5;
@@ -19774,18 +19777,18 @@ impl Player {
         [ty0, ty1].into_iter().any(|ty| {
             world
                 .tile(tx, ty)
-                // `WorldGen.SolidOrSlopedTile` (`WorldGen.cs:70747-70769`):
+                // `WorldGen.SolidOrSlopedTile` (`WorldGen.cs:70745-70770`):
                 // platforms (`tileSolidTop`) are NOT solid here, and actuated
                 // tiles are excluded by the helper (a08-p39-4).
                 .is_some_and(|t| collision::solid_or_sloped_tile(t, false))
         })
     }
 
-    /// `Player.Update`'s stealth machine (`Player.cs:25733-25899`): the
+    /// `Player.Update`'s stealth machine (`Player.cs:25914-26081`): the
     /// Psycho-Knife (3106) / Shroomite / Vortex if-else-if chain over the
-    /// shared `stealth` value, then the `stealth = 1f` fallback (`:25896-
-    /// 25899`). The Vortex arm's `flag11`
-    /// transition dust (`:25872-25893`) queues its snapshot; the drain
+    /// shared `stealth` value, then the `stealth = 1f` fallback (`:26078-
+    /// 26081`). The Vortex arm's `flag11`
+    /// transition dust (`:26054-26075`) queues its snapshot; the drain
     /// (`player_dust::drain_vortex_stealth`) replays the two ring gates.
     /// The four `NetMessage.SendData(84)` edge sites (`:25932-25936`
     /// psychoscope clamp, `:25979-25983` shroomite clamp, `:26023-26026` /
@@ -19795,14 +19798,14 @@ impl Player {
     /// the sends themselves are netMode-1-only).
     fn update_stealth(&mut self) {
         if self.frame_inputs.item_type == 3106 {
-            // `:25733-25783` — the Psycho Knife: swinging reveals (+0.1, the
+            // `:25914-25965` — the Psycho Knife: swinging reveals (+0.1, the
             // 15-tick grace), standing still fades (-0.02 once the grace
             // runs out), moving reveals; the melee ×(1 + (1-stealth)*3) /
             // +30 crit (capped 100) / -750 aggro bonuses ride the fade.
             if self.frame_inputs.swing_active {
-                self.stealth_timer = 15; // `:25737`
+                self.stealth_timer = 15; // `:25918`
                 if self.stealth > 0.0 {
-                    self.stealth += 0.1; // `:25740`
+                    self.stealth += 0.1; // `:25921`
                 }
             } else if self.vx > -0.1
                 && self.vx < 0.1
@@ -19810,7 +19813,7 @@ impl Player {
                 && self.vy < 0.1
                 && !self.mount.is_active()
             {
-                // `:25743-25757`: the still fade.
+                // `:25924-25938`: the still fade.
                 if self.stealth_timer == 0 && self.stealth > 0.0 {
                     let before = self.stealth;
                     self.stealth -= 0.02;
@@ -19821,7 +19824,7 @@ impl Player {
                     }
                 }
             } else {
-                // `:25758-25768`: moving reveals; a mount pins full.
+                // `:25939-25949`: moving reveals; a mount pins full.
                 if self.stealth > 0.0 {
                     self.stealth += 0.1;
                 }
@@ -19830,24 +19833,24 @@ impl Player {
                 }
             }
             if self.stealth > 1.0 {
-                self.stealth = 1.0; // `:25769-25772`
+                self.stealth = 1.0; // `:25950-25953`
             }
-            self.melee_damage += (1.0 - self.stealth) * 3.0; // `:25773`
-            self.melee_crit += ((1.0 - self.stealth) * 30.0) as i32; // `:25774`
+            self.melee_damage += (1.0 - self.stealth) * 3.0; // `:25954`
+            self.melee_crit += ((1.0 - self.stealth) * 30.0) as i32; // `:25955`
             if self.melee_crit > 100 {
-                self.melee_crit = 100; // `:25775-25778`
+                self.melee_crit = 100; // `:25956-25959`
             }
-            self.aggro -= ((1.0 - self.stealth) * 750.0) as i32; // `:25779`
+            self.aggro -= ((1.0 - self.stealth) * 750.0) as i32; // `:25960`
             if self.stealth_timer > 0 {
-                self.stealth_timer -= 1; // `:25780-25783`
+                self.stealth_timer -= 1; // `:25961-25964`
             }
         } else if self.shroomite_stealth {
-            // `:25785-25825` — the Shroomite set: still (inside the run-speed
+            // `:25966-26007` — the Shroomite set: still (inside the run-speed
             // dead-band, unmounted) fades -0.015 and re-arms the 30-tick
             // grace; moving recovers at (|vx|+|vy|)*0.0075. The ranged
             // ×(1 + remap*0.5) / +10 crit / -750 aggro bonuses ride the
-            // 1→0.75 remap (`:25817-25820`).
-            let num24 = self.max_run_speed - 0.1; // `:25788`
+            // 1→0.75 remap (`:25999-26002`).
+            let num24 = self.max_run_speed - 0.1; // `:25969`
             if self.vx > -num24
                 && self.vx < num24
                 && self.vy > -num24
@@ -19856,16 +19859,16 @@ impl Player {
             {
                 if self.stealth > 0.0 {
                     let before = self.stealth;
-                    self.stealth -= 0.015; // `:25793`
-                    self.stealth_timer = 30; // `:25794`
+                    self.stealth -= 0.015; // `:25974`
+                    self.stealth_timer = 30; // `:25975`
                     if self.stealth <= 0.0 {
-                        self.stealth = 0.0; // `:25797`
+                        self.stealth = 0.0; // `:25978`
                         // `:25979-25983` — the shroomite 0 clamp sends 84.
                         self.pending_stealth_edge = Some((before, self.stealth));
                     }
                 }
             } else {
-                // `:25805-25816`: the moving recovery.
+                // `:25986-25998`: the moving recovery.
                 self.stealth += (self.vx.abs() + self.vy.abs()) * 0.0075;
                 if self.stealth > 1.0 {
                     self.stealth = 1.0;
@@ -19874,18 +19877,18 @@ impl Player {
                     self.stealth = 1.0;
                 }
             }
-            // `:25817`: `Utils.Remap(stealth, 1, 0.75, 1, 0)` (clamped) —
+            // `:25999`: `Utils.Remap(stealth, 1, 0.75, 1, 0)` (clamped) —
             // the inverted ramp: stealth 1 → 1, stealth 0.75 → 0.
             let t = ((self.stealth - 1.0) / (0.75 - 1.0)).clamp(0.0, 1.0);
             let num25 = 1.0 + t * (0.0 - 1.0);
-            self.ranged_damage += (1.0 - num25) * 0.5; // `:25818`
-            self.ranged_crit += ((1.0 - num25) * 10.0) as i32; // `:25819`
-            self.aggro -= ((1.0 - num25) * 750.0) as i32; // `:25820`
+            self.ranged_damage += (1.0 - num25) * 0.5; // `:26000`
+            self.ranged_crit += ((1.0 - num25) * 10.0) as i32; // `:26001`
+            self.aggro -= ((1.0 - num25) * 750.0) as i32; // `:26002`
             if self.stealth_timer > 0 {
-                self.stealth_timer -= 1; // `:25821-25824`
+                self.stealth_timer -= 1; // `:26003-26006`
             }
         } else if self.set_vortex {
-            // `:25826-25895` — the Vortex set: the down-double-tap toggle
+            // `:26008-26077` — the Vortex set: the down-double-tap toggle
             // (`key_double_tap_down`) drives `vortexStealthActive`; active
             // fades -0.04 toward 0 (the ranged ×(1+(1-stealth)*0.8) / +20
             // crit / -1200 aggro bonuses + the 0.3 run-speed cut), inactive
@@ -19894,41 +19897,49 @@ impl Player {
             let mut flag11 = false;
             if self.vortex_stealth_active {
                 let before = self.stealth;
-                self.stealth -= 0.04; // `:25832` (num26 feeds only the MP send)
+                self.stealth -= 0.04; // `:26014` (num27 feeds only the MP send)
                 if self.stealth < 0.0 {
                     self.stealth = 0.0;
-                    // `:26023-26026` — `stealth == 0 && num27 != stealth`.
-                    self.pending_stealth_edge = Some((before, self.stealth));
                 } else {
-                    flag11 = true; // `:25839`
+                    flag11 = true; // `:26021`
                 }
-                self.ranged_damage += (1.0 - self.stealth) * 0.8; // `:25845`
-                self.ranged_crit += ((1.0 - self.stealth) * 20.0) as i32; // `:25846`
-                self.aggro -= ((1.0 - self.stealth) * 1200.0) as i32; // `:25847`
-                self.acc_run_speed *= 0.3; // `:25848`
-                self.max_run_speed *= 0.3; // `:25849`
+                // `:26023-26026` — `stealth == 0 && num27 != stealth`, tested
+                // AFTER the clamp: an exact 0.04 → 0.0 hit skips `flag11` but
+                // still sends 84.
+                if self.stealth == 0.0 && before != self.stealth {
+                    self.pending_stealth_edge = Some((before, self.stealth));
+                }
+                self.ranged_damage += (1.0 - self.stealth) * 0.8; // `:26027`
+                self.ranged_crit += ((1.0 - self.stealth) * 20.0) as i32; // `:26028`
+                self.aggro -= ((1.0 - self.stealth) * 1200.0) as i32; // `:26029`
+                self.acc_run_speed *= 0.3; // `:26030`
+                self.max_run_speed *= 0.3; // `:26031`
                 if self.mount.is_active() {
-                    self.vortex_stealth_active = false; // `:25850-25853`
+                    self.vortex_stealth_active = false; // `:26032-26035`
                 }
             } else {
                 let before = self.stealth;
-                self.stealth += 0.04; // `:25858` (num27 feeds only the MP send)
+                self.stealth += 0.04; // `:26040` (num28 feeds only the MP send)
                 if self.stealth > 1.0 {
                     self.stealth = 1.0;
-                    // `:26049-26052` — `stealth == 1 && num28 != stealth`.
-                    self.pending_stealth_edge = Some((before, self.stealth));
                 } else {
-                    flag11 = true; // `:25865`
+                    flag11 = true; // `:26047`
+                }
+                // `:26049-26052` — `stealth == 1 && num28 != stealth`, tested
+                // AFTER the clamp: an exact 0.96 → 1.0 hit skips `flag11` but
+                // still sends 84.
+                if self.stealth == 1.0 && before != self.stealth {
+                    self.pending_stealth_edge = Some((before, self.stealth));
                 }
             }
             if flag11 {
-                // `:25872-25893`: the transition ring — the two Next(2)
+                // `:26054-26075`: the transition ring — the two Next(2)
                 // gates + the spins + the NewDust chains ride the drain.
                 let (cx, cy) = self.center();
                 self.pending_vortex_stealth_dust = Some(VortexStealthDust { cx, cy });
             }
         } else {
-            self.stealth = 1.0; // `:25896-25899`
+            self.stealth = 1.0; // `:26078-26081`
         }
     }
 
@@ -19941,8 +19952,8 @@ impl Player {
 
 
 
-    /// The raw `Main.tileRope[tile.type]` probe (`Player.cs:19665` /
-    /// `:24250`): active + rope kind — NOT `WorldGen.IsRope` (no
+    /// The raw `Main.tileRope[tile.type]` probe (`Player.cs:19777` /
+    /// `:24427`): active + rope kind — NOT `WorldGen.IsRope` (no
     /// platform/track column probe). The C# null-tile arms (`new Tile()`)
     /// read as inactive here. The rope kinds are the SAME `td::TILE_ROPE`
     /// set the rope-coil placement writes (W4-g82/d4) and the g83 census
@@ -19954,24 +19965,24 @@ impl Player {
             .is_some_and(|t| t.active() && td::TILE_ROPE.has(t.kind))
     }
 
-    /// `Player.FindPulley` (`Player.cs:19644-19749`): the rope attach —
-    /// called at `:26122` when up/down is held over a rope cell. Picks the
+    /// `Player.FindPulley` (`Player.cs:19756-19861`): the rope attach —
+    /// called at `:26306` when up/down is held over a rope cell. Picks the
     /// nearest of the three hang offsets (+6 / centre / -6), then falls back
     /// +6 → -6 on a solid-body refusal. `portableStoolInfo.IsInUse`
-    /// (`:19646`) is unported (the Portable Stool has no row). The
-    /// `Main.cameraX` compensation snaps (`:19706`/`:19723`/`:19740`) are
+    /// (`:19758`) is unported (the Portable Stool has no row). The
+    /// `Main.cameraX` compensation snaps (`:19818`/`:19835`/`:19852`) are
     /// render seams — the port's camera follows the position each frame.
     fn find_pulley(&mut self, world: &World) {
-        // `:19646-19649`: the stool gate folds false; needs up OR down.
+        // `:19758-19761`: the stool gate folds false; needs up OR down.
         if !self.control_up && !self.control_down {
             return;
         }
-        let num = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:19650`
-        let num2 = ((self.y - 8.0) / TILE_PX) as i32; // `:19651`
+        let num = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:19762`
+        let num2 = ((self.y - 8.0) / TILE_PX) as i32; // `:19763`
         if !crate::render::ropes::is_rope(world, num, num2).0 {
-            return; // `:19652-19655`
+            return; // `:19764-19767`
         }
-        // `:19656-19668`: a lone rope cell (no rope-kind neighbour above or
+        // `:19768-19780`: a lone rope cell (no rope-kind neighbour above or
         // below) hangs the player at `row*16 + 22`; a column keeps the Y.
         let mut num3 = self.y;
         if !Self::tile_rope_kind(world, num, num2 - 1)
@@ -19979,7 +19990,7 @@ impl Player {
         {
             num3 = (num2 * 16 + 22) as f32;
         }
-        // `:19669-19684`: the nearest-of-three pick (strict `<` ties keep
+        // `:19781-19796`: the nearest-of-three pick (strict `<` ties keep
         // the earlier candidate). `num4`'s direction-scaled init is dead —
         // every pick arm overwrites it.
         let centre = (num * 16 + 8) as f32 - self.width / 2.0;
@@ -20010,7 +20021,7 @@ impl Player {
             self.pulley_dir = 2;
             self.facing = -1;
         }
-        // `:19702-19748`: the three attach attempts — the picked offset,
+        // `:19814-19860`: the three attach attempts — the picked offset,
         // then +6 (dir 2, facing right), then -6 (dir 2, facing left). The
         // dir/facing writes land BEFORE each probe and stay even when all
         // three refuse (the C# leaves them mutated).
@@ -20034,7 +20045,7 @@ impl Player {
     }
 
     /// The shared attach tail of `FindPulley`'s three arms
-    /// (`Player.cs:19708-19714` et al.): `pulley = true`, the X snap, the
+    /// (`Player.cs:19820-19826` et al.): `pulley = true`, the X snap, the
     /// `gfxOffY` capture of the OLD Y minus the new, `stepSpeed = 2.5`, the
     /// Y snap, `velocity.X = 0`.
     fn attach_pulley(&mut self, x: f32, y: f32) {
@@ -20046,9 +20057,9 @@ impl Player {
         self.vx = 0.0;
     }
 
-    /// `Player.CanMoveForwardOnRope` (`Player.cs:24247-24266`): the pulley's
+    /// `Player.CanMoveForwardOnRope` (`Player.cs:24424-24443`): the pulley's
     /// lateral rope-step gate — the next column cell is a rope kind and the
-    /// hang box there is not solid. The `y2` neighbour arm (`:24255-24258`)
+    /// hang box there is not solid. The `y2` neighbour arm (`:24432-24435`)
     /// re-assigns the SAME `y*16+22` the unconditional write already set —
     /// a no-op, folded.
     fn can_move_forward_on_rope(&self, world: &World, dir: i32, x: i32, y: i32) -> bool {
@@ -20061,26 +20072,26 @@ impl Player {
         !Self::solid_collision(world, num2, y2, self.width, self.height)
     }
 
-    /// The pulley direction/dismount block (`Player.cs:26128-26287`): runs
-    /// every tick `pulley` is set. The `:26135` `CancelAllJumpVisualEffects`
+    /// The pulley direction/dismount block (`Player.cs:26312-26471`): runs
+    /// every tick `pulley` is set. The `:26319` `CancelAllJumpVisualEffects`
     /// host NOW FIRES (the W4-f3 wall batch cited it folded while this
-    /// machine was unported). `gravDir != 1` (`:26269-26272`) folds — the
-    /// port keeps gravDir 1. The `Main.cameraX` deltas (`:26237`) are render
+    /// machine was unported). `gravDir != 1` (`:26453-26456`) folds — the
+    /// port keeps gravDir 1. The `Main.cameraX` deltas (`:26421`) are render
     /// seams.
     fn update_pulley_direction(&mut self, world: &World, gravity: f32) {
         if self.mount.is_active() {
-            self.pulley = false; // `:26130-26133` — the block still runs
+            self.pulley = false; // `:26314-26317` — the block still runs
         }
-        self.sand_storm = false; // `:26134`
+        self.sand_storm = false; // `:26318`
         self.cancel_all_jump_visual_effects(true); // `:26319`
-        let num29 = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:26136`
-        let num30 = ((self.y - 8.0) / TILE_PX) as i32; // `:26137`
+        let num29 = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:26320`
+        let num30 = ((self.y - 8.0) / TILE_PX) as i32; // `:26321`
         let mut flag12 = false;
         if self.pulley_dir == 0 {
-            self.pulley_dir = 1; // `:26139-26142`
+            self.pulley_dir = 1; // `:26323-26326`
         }
         if self.pulley_dir == 1 {
-            // `:26143-26168`: facing the hang side, a fresh press (or a
+            // `:26327-26352`: facing the hang side, a fresh press (or a
             // hold past the 7-tick timer) swings to the side hang (dir 2);
             // the opposite key just turns the facing.
             if self.facing == -1
@@ -20092,7 +20103,7 @@ impl Player {
             } else if (self.facing == 1 && self.control_right && self.release_right)
                 || self.right_timer == 0
             {
-                // `:26150` — the `|| rightTimer == 0` sits OUTSIDE the
+                // `:26334` — the `|| rightTimer == 0` sits OUTSIDE the
                 // direction/control parens: the C#'s own quirk, verbatim.
                 self.pulley_dir = 2;
                 flag12 = true;
@@ -20107,7 +20118,7 @@ impl Player {
                 }
             }
         } else if self.pulley_dir == 2 {
-            // `:26169-26191`: the side hang swings back to centre (dir 1)
+            // `:26353-26375`: the side hang swings back to centre (dir 1)
             // when the centre box is free.
             let probe_x = (num29 * 16 + 8) as f32 - self.width / 2.0;
             if self.facing == 1 && self.control_left {
@@ -20127,9 +20138,9 @@ impl Player {
                 }
             }
         }
-        // `:26192-26205`: the rope-step accumulator — the only C# consumer
+        // `:26376-26389`: the rope-step accumulator — the only C# consumer
         // is the accStopwatch readout in `Main.DrawInfoAccs` (`Main.cs:48022`,
-        // field read `:48371`; unported info-acc pass — no Rust reader).
+        // field read `:48367`; unported info-acc pass — no Rust reader).
         let num31 = if self.control_left { -1 } else { 1 };
         let flag13 = self.can_move_forward_on_rope(world, num31, num29, num30);
         if (self.control_left && self.facing == -1) & flag13 {
@@ -20138,10 +20149,10 @@ impl Player {
         if (self.control_right && self.facing == 1) & flag13 {
             self.instant_movement_accumulated_x += 1.0;
         }
-        // `:26206-26244`: the lateral rope step — a fresh press toward a
+        // `:26390-26428`: the lateral rope step — a fresh press toward a
         // rope column snaps the hang one tile over (the side-hang fallback
-        // on a solid box). The `y` init + neighbour re-assign (`:26215-
-        // 26228`) both write `num30*16+22` — folded to the one value.
+        // on a solid box). The `y` init + neighbour re-assign (`:26399-
+        // 26412`) both write `num30*16+22` — folded to the one value.
         let mut flag14 = false;
         if !flag12
             && ((self.control_left && (self.release_left || self.left_timer == 0))
@@ -20165,7 +20176,7 @@ impl Player {
                 flag14 = true;
             }
         }
-        // `:26245-26256`: a released run key steps OFF the rope (the ±1
+        // `:26429-26440`: a released run key steps OFF the rope (the ±1
         // nudge when standing still).
         if !flag14
             && !flag12
@@ -20182,29 +20193,29 @@ impl Player {
             }
         }
         if self.vx != 0.0 {
-            self.pulley = false; // `:26257-26260`
+            self.pulley = false; // `:26441-26444`
         }
         if !crate::render::ropes::is_rope(world, num29, num30).0 {
-            self.pulley = false; // `:26261-26268`
+            self.pulley = false; // `:26445-26452`
         }
         if self.cced() {
-            self.pulley = false; // `:26273-26276`
+            self.pulley = false; // `:26457-26460`
         }
         if !self.pulley {
-            // `:26277-26280`: the dismount tick cancels the plain-gravity
+            // `:26461-26464`: the dismount tick cancels the plain-gravity
             // add the movement block applies later this same tick.
             self.vy -= gravity;
         }
         if self.control_jump {
-            // `:26281-26286`: the jump-off — the full jump impulse.
+            // `:26465-26470`: the jump-off — the full jump impulse.
             self.pulley = false;
             self.jump = self.jump_height;
             self.vy = -self.jump_speed;
         }
     }
 
-    /// The pulley ride's side-step fallback (`Player.cs:26337-26363` /
-    /// `:26388-26414` — the two arms' bodies are identical): the centre
+    /// The pulley ride's side-step fallback (`Player.cs:26521-26547` /
+    /// `:26572-26598` — the two arms' bodies are identical): the centre
     /// hang box is solid, so try +6 (dir 2, facing right) then -6 (dir 2,
     /// facing left) at the extended height. The `Main.cameraX` deltas are
     /// render seams.
@@ -20226,31 +20237,31 @@ impl Player {
         }
     }
 
-    /// The pulley ride (`Player.cs:26300-26493`): the climb/descend velocity
+    /// The pulley ride (`Player.cs:26484-26677`): the climb/descend velocity
     /// machine, the X snap + 2-frame cadence, and the per-tick flight
     /// refills. `wingFrame` reads the VISIBLE wing slot (`visible_wings()`,
     /// the C# `wings`, `:26488`). The refill block clears `rocket_frame`
     /// (`:26672`); `canCarpet = true`
-    /// (`:26483`) lands with the carpet machine; `DashMovement` (`:26491`)
+    /// (`:26667`) lands with the carpet machine; `DashMovement` (`:26675`)
     /// rides the port's unconditional dash call; `UpdateControlHolds`
-    /// (`:26492`) is the `releaseUp` latch — no port consumer (the grapple
+    /// (`:26676`) is the `releaseUp` latch — no port consumer (the grapple
     /// jump-off reads `input.up` directly), a cited seam.
     fn pulley_ride(&mut self, world: &World, max_fall_speed: f32) {
-        self.fall_start = self.y as i32 / 16; // `:26302` — `(int)Y / 16`
+        self.fall_start = self.y as i32 / 16; // `:26486` — `(int)Y / 16`
         // `:26487-26491`: the wing frame keys on the VISIBLE wing slot
         // (`wings`, i.e. `visible_wings()`), not `wingsLogic` (a cosmetic-only
         // wing leaves them unequal).
         let wings = self.visible_wings();
         self.wing_frame = if wings == 4 { 3 } else { 0 };
-        let num34 = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:26308`
-        let num35 = ((self.y - 16.0) / TILE_PX) as i32; // `:26309`
-        let num36 = ((self.y - 8.0) / TILE_PX) as i32; // `:26310`
+        let num34 = ((self.x + self.width / 2.0) / TILE_PX) as i32; // `:26492`
+        let num35 = ((self.y - 16.0) / TILE_PX) as i32; // `:26493`
+        let num36 = ((self.y - 8.0) / TILE_PX) as i32; // `:26494`
         let mut flag15 = true;
-        // `:26311-26316`: flag16 — a rope cell above or below the hang row.
+        // `:26495-26500`: flag16 — a rope cell above or below the hang row.
         let flag16 = crate::render::ropes::is_rope(world, num34, num36 - 1).0
             || crate::render::ropes::is_rope(world, num34, num36 + 1).0;
         if !crate::render::ropes::is_rope(world, num34, num35).0 {
-            flag15 = false; // `:26321-26328` — no rope at the head row
+            flag15 = false; // `:26505-26512` — no rope at the head row
             if self.vy < 0.0 {
                 self.vy = 0.0;
             }
@@ -20258,7 +20269,7 @@ impl Player {
         let h_ext = (self.height + self.vy.abs() + 2.0) as i32 as f32;
         if flag16 {
             if self.control_up & flag15 {
-                // `:26331-26381`: the climb — the head-room probe at
+                // `:26515-26565`: the climb — the head-room probe at
                 // `y - |vy| - 2` (the plain height), the side-step fallback
                 // at the extended height, then the -0.2/-0.2 climb capped
                 // at -8 (the falling brake ×0.7 first).
@@ -20278,7 +20289,7 @@ impl Player {
                     self.vy = -8.0;
                 }
             } else if self.control_down {
-                // `:26382-26432`: the descend — the foot-room probe at the
+                // `:26566-26616`: the descend — the foot-room probe at the
                 // CURRENT y with the extended height, the +0.2/+0.1 descent
                 // capped at maxFallSpeed (the rising brake ×0.7 first).
                 if Self::solid_collision(world, self.x, self.y, self.width, h_ext) {
@@ -20296,7 +20307,7 @@ impl Player {
                     self.vy = max_fall_speed;
                 }
             } else {
-                // `:26433-26440`: the rest damp — ×0.7 with the ±0.1
+                // `:26617-26624`: the rest damp — ×0.7 with the ±0.1
                 // dead-band snap to zero.
                 self.vy *= 0.7;
                 if self.vy > -0.1 && self.vy < 0.1 {
@@ -20304,18 +20315,18 @@ impl Player {
                 }
             }
         } else if self.control_down {
-            // `:26442-26447`: the rope END — down drops off with the
+            // `:26626-26631`: the rope END — down drops off with the
             // 10-tick re-attach lockout and a 1 px/tick start.
             self.rope_count = 10;
             self.pulley = false;
             self.vy = 1.0;
         } else {
-            // `:26448-26452`: the lone-cell rest snap.
+            // `:26632-26636`: the lone-cell rest snap.
             self.vy = 0.0;
             self.y = (num35 * 16 + 22) as f32;
         }
-        // `:26453-26467`: the X snap — centre for dir 1, ±6 for dir 2. The
-        // `Main.cameraX` delta + ±32 clamp (`:26462-26466`) is a render seam.
+        // `:26637-26651`: the X snap — centre for dir 1, ±6 for dir 2. The
+        // `Main.cameraX` delta + ±32 clamp (`:26646-26650`) is a render seam.
         let mut num37 = (num34 * 16 + 8) as f32 - self.width / 2.0;
         if self.pulley_dir == 1 {
             num37 = (num34 * 16 + 8) as f32 - self.width / 2.0;
@@ -20324,7 +20335,7 @@ impl Player {
             num37 = (num34 * 16 + 8) as f32 - self.width / 2.0 + 6.0 * self.facing as f32;
         }
         self.x = num37;
-        // `:26468-26481`: the 2-frame climb cadence.
+        // `:26652-26665`: the 2-frame climb cadence.
         self.pulley_frame_counter += (self.vy * 0.75).abs();
         if self.vy != 0.0 {
             self.pulley_frame_counter += 0.75;
@@ -20336,11 +20347,11 @@ impl Player {
         if self.pulley_frame > 1 {
             self.pulley_frame = 0;
         }
-        // `:26482-26490`: the per-tick refills — the extra jumps, the carpet
+        // `:26666-26674`: the per-tick refills — the extra jumps, the carpet
         // pose clear, the wing/rocket budgets.
         self.refresh_double_jumps();
-        self.can_carpet = true; // `:26483`
-        self.carpet_frame = -1; // `:26484`
+        self.can_carpet = true; // `:26667`
+        self.carpet_frame = -1; // `:26668`
         self.wing_time = self.wing_time_max as f32;
         self.rocket_time = self.rocket_time_max;
         self.rocket_delay = 0;
@@ -20362,7 +20373,7 @@ impl Player {
     /// `Item.wingSlot` (`Item.cs`'s `SetDefaults` cases — the 47 wings whose
     /// `case` carries the assignment; the three that set it from a shared
     /// helper stay 0 for now). The port reads it where the C# reads
-    /// `currentItem.wingSlot` (`Player.cs:15593-15602`).
+    /// `currentItem.wingSlot` (`Player.cs:15696-15704`).
     pub fn wing_slot(item: i32) -> i32 {
         match item {
             492 => 1,
@@ -20393,7 +20404,7 @@ impl Player {
             2609 => 26,
             2770 => 27,
             3228 => 28,
-            // `Item.cs:31096-31105`: the four Nebula wing cases share
+            // `Item.cs:26285-26293`: the four Nebula wing cases share
             // `wingSlot = 29 + type - 3468` (S1-P-i40).
             3468 => 29,
             3469 => 30,
@@ -20446,7 +20457,7 @@ impl Player {
             // 3, 16-19, 28, 33-43 AND 47/50/51 (Chicken Bones/Kazzymodus/
             // Lunas) plus 48/49 (`:59-60`).
             3 | 16..=19 | 28 | 33..=43 | 47..=51 => (150, 7.0, 1.0, false, -1.0, 1.0),
-            // `WingStats.cs:7-8`: the struct's primary-constructor defaults
+            // `WingStats.cs:3-7`: the struct's primary-constructor defaults
             // (`flyTime = 100`) are NOT applied by `default(WingStats)` — a
             // default-constructed struct has `FlyTime = 0`. `GetWingStats`
             // (`Player.cs:14426-14433`) returns `default` for an out-of-range
@@ -20456,19 +20467,19 @@ impl Player {
         }
     }
 
-    /// `WingMovement`'s per-tier constants (`Player.cs:22023-22243`):
+    /// `WingMovement`'s per-tier constants (`Player.cs:22188-22408`):
     /// `(num, num2, num3, num4, num5)` — the ascent impulse, the falling
     /// brake, the upward cap multiplier, the rising brake threshold, the
     /// rising impulse.
     fn wing_constants(id: i32) -> (f32, f32, f32, f32, f32) {
-        // The C# assigns the tier ifs in order (`:22062-22198`): the base
-        // 0.1/0.5/1.5/0.5/0.1, then 26 (`:22067-22074`), the 1.66 cap group
-        // (`:22075-22078`), the 1.805 cap group (`:22079-22082`), 37
-        // (`:22083-22090`), 44 (`:22091-22097` — its OWN row: 0.125 impulse,
-        // 0.85 brake, 2.75 cap, NOT the 45 numbers), 45 (`:22137-22142` —
-        // keeps the 0.1 impulse), 29/32 (`:22182-22189`), 30/31
-        // (`:22190-22198` — only num4/num3 here; the 0.15 impulse is
-        // hover-down-gated at the call site, `:22194-22197`).
+        // The C# assigns the tier ifs in order (`:22227-22363`): the base
+        // 0.1/0.5/1.5/0.5/0.1, then 26 (`:22232-22239`), the 1.66 cap group
+        // (`:22240-22243`), the 1.805 cap group (`:22244-22247`), 37
+        // (`:22248-22255`), 44 (`:22256-22262` — its OWN row: 0.125 impulse,
+        // 0.85 brake, 2.75 cap, NOT the 45 numbers), 45 (`:22302-22307` —
+        // keeps the 0.1 impulse), 29/32 (`:22347-22354`), 30/31
+        // (`:22355-22363` — only num4/num3 here; the 0.15 impulse is
+        // hover-down-gated at the call site, `:22359-22362`).
         match id {
             26 | 37 => (0.125, 0.75, 2.5, 1.0, 0.15),
             8 | 11 | 22 | 24 | 27 => (0.1, 0.5, 1.66, 0.5, 0.1),
@@ -20486,7 +20497,7 @@ impl Player {
         matches!(id, 22 | 28 | 30 | 31 | 33 | 35 | 37 | 45)
     }
 
-    /// `Player.WingAirLogicTweaks` (`Player.cs:29304-29328`): the wing's run
+    /// `Player.WingAirLogicTweaks` (`Player.cs:29547-29571`): the wing's run
     /// speed override and acceleration multiplier, the hover variants while
     /// hold-down-hovering, and the Long Trail Rainbow wings' (45) ×6
     /// run-slowdown once 60 ticks passed since the last dash. Runs before
@@ -20509,19 +20520,19 @@ impl Player {
             }
             self.run_acceleration *= accel_mult;
         }
-        // `:29324-29327`: the wings-45 dash-cooldown slowdown.
+        // `:29567-29570`: the wings-45 dash-cooldown slowdown.
         if self.wings_logic == 45 && self.time_since_last_dash_started >= 60 {
             self.run_slowdown *= 6.0;
         }
     }
 
-    /// `Player.TryingToHoverDown` (`Player.cs:3934-3941`): controlDown or the
+    /// `Player.TryingToHoverDown` (`Player.cs:3923-3933`): controlDown or the
     /// latch.
     fn trying_to_hover_down(&self) -> bool {
         self.control_down || self.try_keeping_hovering_down
     }
 
-    /// `Player.TryingToHoverUp` (`Player.cs:3924-3933`): `controlUp` OR the
+    /// `Player.TryingToHoverUp` (`Player.cs:3911-3921`): `controlUp` OR the
     /// up latch. The held-Up term was missing, so jetpack/wing hover-up and
     /// the featherfall cap were unreachable from the keyboard (F1-6).
     fn trying_to_hover_up(&self) -> bool {
@@ -20529,7 +20540,7 @@ impl Player {
     }
 
     /// The `isPerformingJump_DownDash` stand-in: the flag lands with the
-    /// Dead-Cells down-dash (`Player.cs:20697-20722`), so it is always
+    /// Dead-Cells down-dash (`Player.cs:20716-20752`), so it is always
     /// false until that mechanic is ported. Every `!is_performing_down_dash`
     /// gate (CanUseWingAbilities `:3977-3987`, the `flag20` cancel at
     /// `:26979-26983`, the rocket gates) is therefore unconditionally true —
@@ -20559,16 +20570,16 @@ impl Player {
         self.frozen || self.webbed || self.stoned
     }
 
-    /// `Player.TrySwitchingLoadout` (`Player.cs:5661-5682`) — the swap core.
+    /// `Player.TrySwitchingLoadout` (`Player.cs:5658-5679`) — the swap core.
     /// The local-player gate is `!UsingOrReusingItem && !CCed && !dead`
-    /// (`:5663`); `using_or_reusing` is the caller's summary of
-    /// `UsingOrReusingItem` (`:4068-4078` — itemAnimation/reuseDelay/channel/
+    /// (`:5660`); `using_or_reusing` is the caller's summary of
+    /// `UsingOrReusingItem` (`:4055-4065` — itemAnimation/reuseDelay/channel/
     /// pendingItemReuse). The index must differ from the current one and lie
     /// in `0..Loadouts.Length`. On success the current set swaps INTO its
-    /// slot and the target set swaps OUT (`:5665-5666`), the index advances,
+    /// slot and the target set swaps OUT (`:5662-5663`), the index advances,
     /// and the caller runs the local tails (`clientCloneLoadouts`, the 12 cue,
-    /// `RecordLoadoutChange`, the `147` send, `:5670-5679`). Returns `true`
-    /// when the swap ran. The particle tail (`:5675-5679`) is the visual
+    /// `RecordLoadoutChange`, the `147` send, `:5667-5676`). Returns `true`
+    /// when the swap ran. The particle tail (`:5672-5676`) is the visual
     /// system's (ANALYSIS).
     pub fn try_switching_loadout(
         &mut self,
@@ -20579,12 +20590,12 @@ impl Player {
         using_or_reusing: bool,
     ) -> bool {
         if using_or_reusing || self.cced() || self.dead {
-            return false; // `:5663`
+            return false; // `:5660`
         }
         if loadout_index == self.current_loadout_index
             || loadout_index >= self.loadouts.len()
         {
-            return false; // `:5663`
+            return false; // `:5660`
         }
         let current = self.current_loadout_index;
         self.loadouts[current].swap(
@@ -20603,7 +20614,7 @@ impl Player {
         true
     }
 
-    /// `Player.TrySwitchingToNextLoadout` (`Player.cs:5651-5654`):
+    /// `Player.TrySwitchingToNextLoadout` (`Player.cs:5646-5650`):
     /// `(CurrentLoadoutIndex + 1) % Loadouts.Length`.
     pub fn try_switching_to_next_loadout(
         &mut self,
@@ -20616,7 +20627,7 @@ impl Player {
         self.try_switching_loadout(next, armor, dye, live_favorited, using_or_reusing)
     }
 
-    /// `Player.TrySwitchingToPreviousLoadout` (`Player.cs:5656-5659`):
+    /// `Player.TrySwitchingToPreviousLoadout` (`Player.cs:5652-5656`):
     /// `(CurrentLoadoutIndex - 1 + Loadouts.Length) % Loadouts.Length`.
     pub fn try_switching_to_previous_loadout(
         &mut self,
@@ -20630,7 +20641,7 @@ impl Player {
         self.try_switching_loadout(prev, armor, dye, live_favorited, using_or_reusing)
     }
 
-    /// `Player.GetEffectiveArmor` (`Player.cs:5690-5710`): when the live
+    /// `Player.GetEffectiveArmor` (`Player.cs:5687-5707`): when the live
     /// `armor[slot]` is air, the FIRST loadout whose stored `Armor[slot]` is a
     /// favorited (shared) non-air item that `CanShareArmor` accepts supplies
     /// it; the returned `Option<usize>` is the sharing loadout's index
@@ -20655,7 +20666,7 @@ impl Player {
                 let item = loadout.armor[slot];
                 if item.count != 0 && loadout.is_shared(slot) {
                     if !self.can_share_armor(&item, slot) {
-                        break; // `:5699-5702` — the first shared item refuses
+                        break; // `:5696-5699` — the first shared item refuses
                     }
                     return (item, Some(i));
                 }
@@ -20675,7 +20686,7 @@ impl Player {
         (live, None)
     }
 
-    /// `Player.CanShareArmor` (`Player.cs:5712-5740`): the shared item must
+    /// `Player.CanShareArmor` (`Player.cs:5709-5737`): the shared item must
     /// fit the slot (`CanEquipInArmorSlot`), and walking the accessory rows
     /// below it (`slot % 10 > 3`), every air live row's first shared loadout
     /// item must be co-equippable (`CanEquipBothAccessories`) — a non-air live
@@ -20711,7 +20722,7 @@ impl Player {
         true
     }
 
-    /// `Player.GetEffectiveDye` (`Player.cs:5748-5764`): when the live
+    /// `Player.GetEffectiveDye` (`Player.cs:5739-5761`): when the live
     /// `dye[slot]` is air, the FIRST loadout whose stored `Dye[slot]` is a
     /// favorited non-air item supplies it (no `CanShare` gate — dyes always
     /// share). Reads the live `dye_items` snapshot.
@@ -20731,18 +20742,18 @@ impl Player {
         (live, None)
     }
 
-    /// `Player.ClearBuff` (`Player.cs:5472-5481`): every slot whose
+    /// `Player.ClearBuff` (`Player.cs:5467-5476`): every slot whose
     /// `buffType == type` dels — NO `buffImmune` or `buffTime >= 1` gate
-    /// (those are `FindBuffIndex`'s, `:5249-5255`; the old port looped
+    /// (those are `FindBuffIndex`'s, `:5242-5256`; the old port looped
     /// `find_buff_index`, which skipped immune/expired slots the C# clears).
     fn clear_buff_type(&mut self, bt: i32) {
         self.buffs.clear_buff(bt);
     }
 
-    /// W4-f6 wiring — `Mount.DoSpawnDust`'s request (`Mount.cs:6371`): the
-    /// resolved box `r` (`:6439-6459`) computed at the C# read moment (the
+    /// W4-f6 wiring — `Mount.DoSpawnDust`'s request (`Mount.cs:6448`): the
+    /// resolved box `r` (`:6516-6536`) computed at the C# read moment (the
     /// GROWN hitbox for a mount, the pre-restore box for a dismount —
-    /// `Dismount` calls it BEFORE `Reset` + the 20×42 restore, `:6167-6176`).
+    /// `Dismount` calls it BEFORE `Reset` + the 20×42 restore, `:6240-6249`).
     /// The emitter itself drains on the `UpdatePlayers` stream via
     /// `mount_dust::drain_mount_dust` (the `pending_sticky_dust` convention).
     fn queue_spawn_dust(&mut self, kind: i32, is_dismounting: bool) {
@@ -20753,12 +20764,12 @@ impl Player {
         let vel = Vec2::new(self.vx, self.vy);
         let (cx, cy) = self.center();
         let center = Vec2::new(cx, cy);
-        // `:6439` — the default box: `(int)position.X - 20, (int)position.Y,
+        // `:6516` — the default box: `(int)position.X - 20, (int)position.Y,
         // width + 40, height` (the truncating int casts).
         let mut r_top_left = Vec2::new(pos.x as i32 as f32 - 20.0, pos.y as i32 as f32);
         let mut r_w = self.width as i32 + 40;
         let mut r_h = self.height as i32;
-        // `:6440-6452` — the Bat (56) / Pixie (61) box: the dismount reads
+        // `:6517-6529` — the Bat (56) / Pixie (61) box: the dismount reads
         // the Bottom-anchored DefaultSize (20×42), the mount the live
         // hitbox; both inflate (10, 10).
         if kind == 56 || kind == 61 {
@@ -20779,7 +20790,7 @@ impl Player {
             r_w += 20;
             r_h += 20;
         }
-        // `:6453-6459` — the roller skates' bottom strip.
+        // `:6530-6536` — the roller skates' bottom strip.
         if kind > 0 && crate::mount::is_roller_skates(kind) {
             let num3 = self.width as i32 / 2;
             r_top_left = Vec2::new(
@@ -20794,7 +20805,7 @@ impl Player {
                 kind,
                 spawn_dust: row.spawn_dust,
                 spawn_dust_no_gravity: row.spawn_dust_no_gravity,
-                // `MountID.Sets.Cart` (`:6462`) — the full 27-cart set.
+                // `MountID.Sets.Cart` (`:6539`) — the full 27-cart set.
                 is_cart: crate::mount::is_cart(kind),
                 is_dismounting,
                 pos,
@@ -20819,17 +20830,17 @@ impl Player {
 
     /// W4-f6 wiring (wave 7, c0648 B4) — takes the basilisk `FloorVisuals`
     /// sandwich marker: the world_sim drain then emits the run half, the
-    /// floor burst, and the trail half in C# order (`Mount.cs:4103-4139`).
+    /// floor burst, and the trail half in C# order (`Mount.cs:4111-4171`).
     pub(crate) fn take_basilisk_floor_split(&mut self) -> bool {
         std::mem::take(&mut self.pending_basilisk_floor_split)
     }
 
     /// W4-f6 wiring — `Mount.UpdateEffects`' dust-bearing switch arms
-    /// (`Mount.cs:4804-5165`): the gem carts 25-31 (`:4858-4878`), the Witch
-    /// Broom 23 sparkle + trail (`:4815-4856`), the Drill-mount 11 trail
-    /// (`:5016-5078`), the Lava-cart 22 trail (`:5080-5114`), the
-    /// steam/exhaust/confetti carts 36/32/34 (`:5124-5132`) and the Pixie 61
-    /// tail (`:5142-5165`). The caller folds the `RotatedRelativePoint`
+    /// (`Mount.cs:4856-5266`): the gem carts 25-31 (`:4922-4942`), the Witch
+    /// Broom 23 sparkle + trail (`:4877-4921`), the Drill-mount 11 trail
+    /// (`:5080-5143`), the Lava-cart 22 trail (`:5144-5179`), the
+    /// steam/exhaust/confetti carts 36/32/34 (`:5188-5196`) and the Pixie 61
+    /// tail (`:5206-5232`). The caller folds the `RotatedRelativePoint`
     /// anchors (`player.rs::rotated_relative_point`); the emitters draw on
     /// `UpdatePlayers` via the drain. `Directions` = `(facing, 1)` (no
     /// gravity flip). The `Lighting.AddLight` heads + the shader writes are
@@ -20842,21 +20853,21 @@ impl Player {
         let vel = Vec2::new(self.vx, self.vy);
         let dir = Vec2::new(self.facing as f32, 1.0);
         match kind {
-            // `:4858-4878` — the gem carts (the per-cart dust id).
+            // `:4922-4942` — the gem carts (the per-cart dust id).
             25..=31 => {
                 let dust_type = match kind {
                     25 => 86, 26 => 87, 27 => 88, 28 => 89,
                     29 => 90, 30 => 91, _ => 262,
                 };
-                // `:4701-4703` — Center + (0,10)*Directions, UN-rotated: the
+                // `:4754-4757` — Center + (0,10)*Directions, UN-rotated: the
                 // emitter adds the jitter then folds through
                 // `RotatedRelativePoint` (the C# puts the jitter inside).
                 let spawn_point = center + Vec2::new(0.0, 10.0) * dir;
                 self.pending_mount_dust.push(Req::GemSparkle { spawn_point, dust_type });
             }
-            // `:4815-4856` — the Witch Broom sparkle + trail.
+            // `:4877-4921` — the Witch Broom sparkle + trail.
             23 => {
-                // `:4817-4819` — the trinket point (the RNG-free swing).
+                // `:4879-4881` — the trinket point (the RNG-free swing).
                 let rot = crate::mount_dust::witch_broom_trinket_rotation(
                     self.vx, self.misc_counter, self.wind_for_visuals, self.wind_in_place,
                 );
@@ -20867,8 +20878,8 @@ impl Player {
                 );
                 let trinket_point = self.rotated_relative_point(center + offset + rv * 11.0, 0);
                 self.pending_mount_dust.push(Req::BroomSparkle { trinket_point });
-                // `:4834-4838` — the trail anchors. The pos4 jitter NextFloat
-                // draws inside the emitter (BEFORE the gate, :4835) and the
+                // `:4896-4902` — the trail anchors. The pos4 jitter NextFloat
+                // draws inside the emitter (BEFORE the gate, :4898) and the
                 // drain folds it through `rotated_relative_point`; the caller
                 // passes the un-jittered base + the rotated pos5.
                 let pos4_base = center + Vec2::new(18.0, 12.0);
@@ -20878,19 +20889,19 @@ impl Player {
                     full_rotation: self.full_rotation, vel_len: vel.length(),
                 });
             }
-            // `:5016-5078` — the Drill-mount trail (the vector6/7 folds).
+            // `:5080-5143` — the Drill-mount trail (the vector6/7 folds).
             11 => {
                 let (anchor_now, anchor_old) = self.drill_trail_anchors();
                 self.pending_mount_dust.push(Req::DrillTrail { center, anchor_now, anchor_old });
             }
-            // `:5080-5114` — the Lava-cart trail (the shadow-offset anchors).
+            // `:5144-5179` — the Lava-cart trail (the shadow-offset anchors).
             22 => {
                 let (value, anchor, delta) = self.lava_trail_anchors();
                 self.pending_mount_dust.push(Req::LavaTrail { value, anchor, delta, vel_len: vel.length() });
             }
-            // `:5124-5132` — the steam/exhaust/confetti carts.
+            // `:5188-5196` — the steam/exhaust/confetti carts.
             36 => {
-                // `:4717-4719` — Center + (-10,-4)*Directions, UN-rotated; the
+                // `:4772-4774` — Center + (-10,-4)*Directions, UN-rotated; the
                 // emitter adds the jitter then folds.
                 let spawn_point = center + Vec2::new(-10.0, -4.0) * dir;
                 self.pending_mount_dust.push(Req::SteamPuff {
@@ -20905,7 +20916,7 @@ impl Player {
             34 => {
                 self.pending_mount_dust.push(Req::ConfettiBurst { center, facing: self.facing, vel });
             }
-            // `:5142-5165` — the Pixie tail.
+            // `:5206-5232` — the Pixie tail.
             61 => {
                 self.pending_mount_dust.push(Req::PixieTail {
                     center, vel, time_for_visuals: self.time_for_visuals,
@@ -20915,7 +20926,7 @@ impl Player {
         }
     }
 
-    /// W4-f6 wiring — the Drill-mount trail anchors (`Mount.cs:5035-5051`):
+    /// W4-f6 wiring — the Drill-mount trail anchors (`Mount.cs:5099-5115`):
     /// `vector6 = (num9*num8, -19).RotatedBy(fullRotation)`, `vector7` the
     /// Lerp pair (scaled when `num8 == Sign(fullRotation)`), `vector8 =
     /// Bottom + vector6 + vector7`, `vector9 = oldPosition + Size*(0.5,1) +
@@ -20925,18 +20936,18 @@ impl Player {
         let sign_i = |v: f32| if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 };
         let mut num8 = sign_i(self.vx);
         if num8 == 0 {
-            num8 = self.facing; // `:5021-5024`
+            num8 = self.facing; // `:5085-5088`
         }
         let mut num9 = -24.0f32;
         if self.facing != num8 {
-            num9 = -22.0; // `:5036-5039`
+            num9 = -22.0; // `:5100-5103`
         }
         if num8 == -1 {
-            num9 += 1.0; // `:5040-5043`
+            num9 += 1.0; // `:5104-5107`
         }
         let rot = self.full_rotation;
         let vector6 = crate::bow_launch::rotated_by(Vec2::new(num9 * num8 as f32, -19.0), rot as f64);
-        // `:5045` — the Lerp pair, both rotated by fullRotation.
+        // `:5109` — the Lerp pair, both rotated by fullRotation.
         let t = rot / (std::f32::consts::PI / 4.0);
         let mut vector7 = crate::bow_launch::rotated_by(
             Vec2::new(
@@ -20945,19 +20956,19 @@ impl Player {
             ),
             rot as f64,
         );
-        // `:5046-5049` — the scale when num8 == Sign(fullRotation).
+        // `:5110-5113` — the scale when num8 == Sign(fullRotation).
         if num8 == sign_i(rot) {
             vector7 *= 1.0 + (0.6 - 1.0) * t.abs();
         }
         let bottom = Vec2::new(self.x + self.width * 0.5, self.y + self.height);
-        let anchor_now = bottom + vector6 + vector7; // `:5050`
+        let anchor_now = bottom + vector6 + vector7; // `:5114`
         let anchor_old = Vec2::new(self.old_x, self.old_y)
             + Vec2::new(self.width * 0.5, self.height)
-            + vector6 + vector7; // `:5051`
+            + vector6 + vector7; // `:5115`
         (anchor_now, anchor_old)
     }
 
-    /// W4-f6 wiring — the Lava-cart trail anchors (`Mount.cs:5083-5093`):
+    /// W4-f6 wiring — the Lava-cart trail anchors (`Mount.cs:5147-5157`):
     /// `vector2 = Center + (20,10)*Directions`, `pos = vector2 + velocity`,
     /// `pos2 = vector2 + (-1,-0.5)*Directions`, all folded through
     /// `RotatedRelativePoint`; `value = shadowPos[2] - position + vector2`,
@@ -20976,23 +20987,23 @@ impl Player {
         let vector2 = self.rotated_relative_point(vector2, 0);
         let pos = self.rotated_relative_point(pos, 0);
         let pos2 = self.rotated_relative_point(pos2, 0);
-        // `:5089` — `shadowPos[2] - position + vector2` (a08-p42-1: the
+        // `:5153` — `shadowPos[2] - position + vector2` (a08-p42-1: the
         // ring is filled by `update_social_shadow`; it was 0 before).
         let mut value = self.shadow_pos[2] - Vec2::new(self.x, self.y) + vector2;
         let vector3 = pos - vector2;
-        let anchor = vector2 + vector3; // `:5091`
-        value += vector3; // `:5092`
-        let delta = pos - pos2; // `:5093`
+        let anchor = vector2 + vector3; // `:5155`
+        value += vector3; // `:5156`
+        let delta = pos - pos2; // `:5157`
         (value, anchor, delta)
     }
 
-    /// `Mount.SetMount` (`Mount.cs:6196-6305`) via the player: the state
-    /// swap, the buff clear/add (`:6203`/`:6226`), the swap resets
-    /// (`:6205-6213`), the pirate-ship dash reset (`:6228-6235`), the
-    /// PlayerSize-delegate resize (`:6244-6263` — Rat 14×14, Bat 20×18,
+    /// `Mount.SetMount` (`Mount.cs:6269-6379`) via the player: the state
+    /// swap, the buff clear/add (`:6277`/`:6299`), the swap resets
+    /// (`:6275-6286`), the pirate-ship dash reset (`:6301-6308`), the
+    /// PlayerSize-delegate resize (`:6317-6336` — Rat 14×14, Bat 20×18,
     /// Pixie 8×14) or the bottom-anchored `42 + heightBoost` growth
-    /// (`:6264-6277`), and the Chillet sound queue (`:6283-6286`).
-    /// W4-f6: the `DoSpawnDust` queue (`:6300`) runs after the growth.
+    /// (`:6337-6350`), and the Chillet sound queue (`:6356-6360`).
+    /// W4-f6: the `DoSpawnDust` queue (`:6374`) runs after the growth.
     pub fn set_mount(&mut self, m: i32, wet: bool) -> bool {
         let Some(equip) = self.mount.set_mount(m, wet) else {
             return false;
@@ -21000,7 +21011,7 @@ impl Player {
         if let Some(old) = equip.clear_buff {
             self.clear_buff_type(old);
         }
-        // `:6205-6213` — the swap branch: a track rider clears the cart flip
+        // `:6275-6286` — the swap branch: a track rider clears the cart flip
         // and the last boost, every mount clears the full rotation.
         if equip.was_active {
             if equip.track_rider {
@@ -21011,7 +21022,7 @@ impl Player {
             self.full_rotation_origin = (0.0, 0.0);
         }
         self.buffs.add_buff(equip.add_buff, 3600);
-        // `:6228-6235` — the pirate ship (44) drops the dash and damps the
+        // `:6301-6308` — the pirate ship (44) drops the dash and damps the
         // velocity on mount.
         if m == 44 {
             self.vx *= 0.2;
@@ -21022,7 +21033,7 @@ impl Player {
             self.dash_time = 0;
         }
         if let Some((w, h)) = equip.size_override {
-            // `:6244-6263` — the PlayerSize delegate branch: the bottom
+            // `:6317-6336` — the PlayerSize delegate branch: the bottom
             // point is captured BEFORE the resize, then the new box is
             // bottom-center anchored on it (`position = (bottom.X - w/2,
             // bottom.Y - h)`). a08-p42-1: the two shadowPos loops shift the
@@ -21045,7 +21056,7 @@ impl Player {
                 p.y -= h;
             }
         } else {
-            // `:6264-6277` — the height-boost growth, bottom-anchored; the
+            // `:6337-6350` — the height-boost growth, bottom-anchored; the
             // shadowPos ring follows the same +old/-new Y shifts.
             let old_h = self.height;
             for p in &mut self.shadow_pos {
@@ -21057,39 +21068,39 @@ impl Player {
                 p.y -= new_h;
             }
         }
-        // `:6278` — `ResetAdvancedShadows()` after the hitbox resize (the old
+        // `:6351` — `ResetAdvancedShadows()` after the hitbox resize (the old
         // comment claimed the port had no advanced shadows; the method exists
         // and the teleport lane already calls it).
         self.reset_advanced_shadows();
-        // `:6279-6282` - the UFO (7) and the drill (8) centre the full
+        // `:6352-6355` - the UFO (7) and the drill (8) centre the full
         // rotation on the grown box (`width / 2, height / 2`).
         if m == 7 || m == 8 {
             self.full_rotation_origin = (self.width / 2.0, self.height / 2.0);
         }
-        // `:6283-6286` — the Chillemt family (62-65) plays
+        // `:6356-6360` — the Chillemt family (62-65) plays
         // `SoundID.PalChillet` at `mountedPlayer.Center`; the queue drains
         // on the tick's audio seam (the `pending_flap_sound` convention).
         if matches!(m, 62..=65) {
             let (cx, cy) = self.center();
             self.pending_chillet_sound = Some((cx, cy));
         }
-        // W4-c36 DOC-SWEEP — `:6301-6304`: `if (_type == 38 &&
+        // W4-c36 DOC-SWEEP — `:6375-6378`: `if (_type == 38 &&
         // mountedPlayer.whoAmI == Main.myPlayer)` fires progression 32
         // (ROLLIN_IN_YOUR_GRAVE, the Coffin Minecart mount). The local player
         // is this `Player` in the port's single-player pass; the queue drains
         // in `world_sim/player.rs` (the `pending_lucky_break` convention).
         // The same-type re-mount never reaches here (`MountState::set_mount`'s
-        // `kind == m` guard returns None), matching the C# `:6198` early-out.
+        // `kind == m` guard returns None), matching the C# `:6271` early-out.
         if m == 38 {
             self.pending_grave_cart = true;
         }
-        // `:6300` — `DoSpawnDust(mountedPlayer, isDismounting: false)` after
+        // `:6374` — `DoSpawnDust(mountedPlayer, isDismounting: false)` after
         // `FinalizeMountData`, on the GROWN hitbox (W4-f6 wiring).
         self.queue_spawn_dust(m, false);
         true
     }
 
-    /// `:6270-6275`: the height change anchors the bottom (position.Y += h;
+    /// `:6339-6345`: the height change anchors the bottom (position.Y += h;
     /// height = new; position.Y -= h).
     fn grow_hitbox(&mut self, new_height: f32) {
         self.y += self.height;
@@ -21105,8 +21116,8 @@ impl Player {
     /// hitbox restore (`:6249-6266`). `ignore_effect` suppresses the spawn
     /// dust.
     pub fn dismount(&mut self, world: &World, ignore_effect: bool) -> bool {
-        // `:6148` — `bool cart = this.Cart` is read BEFORE the state clears
-        // (`Mount.Cart` = `Minecart && _active`, `Mount.cs:530-540`).
+        // `:6220` — `bool cart = this.Cart` is read BEFORE the state clears
+        // (`Mount.Cart` = `Minecart && _active`, `Mount.cs:534-544`).
         let was_cart = self.mount.is_active()
             && self
                 .mount
@@ -21114,10 +21125,10 @@ impl Player {
                 .is_some_and(|d| d.minecart);
         let was_type = self.mount.kind();
         if !self.mount.is_active() {
-            return false; // `:6144-6147`
+            return false; // `:6216-6219`
         }
-        // `:6167-6170` — `DoSpawnDust(isDismounting: true)` runs while the
-        // mount data is still live (`Reset` is `:6171`), on the mounted box.
+        // `:6240-6243` — `DoSpawnDust(isDismounting: true)` runs while the
+        // mount data is still live (`Reset` is `:6244`), on the mounted box.
         if !ignore_effect {
             self.queue_spawn_dust(was_type, true);
         }
@@ -21125,42 +21136,45 @@ impl Player {
             return false;
         };
         self.clear_buff_type(buff);
-        // `:6152-6155` — the Rat (55) / Bat (56) transformation mounts free
+        // `:6225-6228` — the Rat (55) / Bat (56) transformation mounts free
         // the item lock unless Cursed keeps it.
         if matches!(was_type, 55 | 56) && self.no_items && !self.cursed {
             self.no_items = false;
         }
-        // `:6156-6160` — a cart dismount clears the flip and the last boost.
+        // `:6229-6233` — a cart dismount clears the flip and the last boost.
         if was_cart {
             self.cart_flip = false;
             self.last_boost = (0, 0);
         }
-        // `Mount.Cart` is DERIVED from `_active` (`Mount.cs:534-543`): at
+        // `Mount.Cart` is DERIVED from `_active` (`Mount.cs:534-544`): at
         // `:6220-6221` `bool cart = Cart; _active = false;` the ride flag dies
         // with the mount, so the port's latch must fall with it too — otherwise
         // `body_height()` keeps returning the 52-px cart box on a 42-px body.
         self.cart_mounted = false;
-        // `:6161-6162` — the dismount clears the full rotation.
+        // `:6234-6235` — the dismount clears the full rotation.
         self.full_rotation = 0.0;
         self.full_rotation_origin = (0.0, 0.0);
-        // `:6163-6166` — petting the MOUNT itself stops on the dismount
+        // `:6236-6239` — petting the MOUNT itself stops on the dismount
         // (petting an NPC while riding keeps going — the `petting.mount`
         // gate; W4-g10 FINAL).
         if self.petting.is_petting && self.petting.mount {
             self.stop_petting_animal();
         }
-        // `:6176-6193`: the restore — the 20x42 box from the bottom center;
+        // `:6249-6266`: the restore — the 20x42 box from the bottom center;
         // on failure the Y patch accepts the overlap (the collision step
         // resolves it next tick, as in the original). The resize goes through
         // the single `TryChangingSizeFromBottomCenter` port (world-aware).
-        // The C# restores BOTH width and height (`:6180-6181`/`:6190-6191`).
+        // The C# restores BOTH width and height (`:6253-6254`/`:6263-6264`),
+        // and passes the int `mountedPlayer.Hitbox` (`Entity.cs:171-175`), so
+        // the probes start at the truncated top-left and the success arm sets
+        // `position` to the integer `changedHitbox.TopLeft()` (`:6251-6252`).
         if let Some([nx, ny]) = collision::try_changing_size_from_bottom_center(
             world,
-            [self.x, self.y],
-            [self.width, self.height],
+            [self.x as i32 as f32, self.y as i32 as f32],
+            [self.width as i32 as f32, self.height as i32 as f32],
             [WIDTH, HEIGHT],
         ) {
-            // a08-p42-1 — `Mount.cs:6178-6188`: `vector = changedHitbox
+            // a08-p42-1 — `Mount.cs:6251-6258`: `vector = changedHitbox
             // .TopLeft() - position`, then `shadowPos += vector` after the
             // resize. (The no-space else arm leaves the ring untouched.)
             let dx = nx - self.x;
@@ -21182,8 +21196,8 @@ impl Player {
         true
     }
 
-    /// `Mount.CanDismountWithResult` (`Mount.cs:6611-6624`): the
-    /// `DontDismountWhenCCed` gate ({55, 56, 61}, `MountID.cs:47`) refuses
+    /// `Mount.CanDismountWithResult` (`Mount.cs:6690-6703`): the
+    /// `DontDismountWhenCCed` gate ({55, 56, 61}, `MountID.cs:31`) refuses
     /// while CCed; otherwise the 20×42 shrink probe decides. A shrink always
     /// fits vertically, but the transformation mounts GROW in width on the
     /// restore (Pixie 8 → 20), so the probe can genuinely fail.
@@ -21191,10 +21205,11 @@ impl Player {
         if crate::mount::dont_dismount_when_cced(self.mount.kind()) && self.cced() {
             return crate::mount::DismountCheck::FailedCCed;
         }
+        // `mountingPlayer.Hitbox` is the int-truncated box (`Entity.cs:171-175`).
         if collision::try_changing_size_from_bottom_center(
             world,
-            [self.x, self.y],
-            [self.width, self.height],
+            [self.x as i32 as f32, self.y as i32 as f32],
+            [self.width as i32 as f32, self.height as i32 as f32],
             [WIDTH, HEIGHT],
         )
         .is_none()
@@ -21204,14 +21219,14 @@ impl Player {
         crate::mount::DismountCheck::Succeeded
     }
 
-    /// `Player.GamepadEnableGrappleCooldown` (`Player.cs:24157-24160`):
+    /// `Player.GamepadEnableGrappleCooldown` (`Player.cs:24333-24336`):
     /// `_quickGrappleCooldown = 3` — the monolith/party-box use arms and
     /// the fullscreen-map tick call it (W4-c42 final, the g78 request).
     pub fn gamepad_enable_grapple_cooldown(&mut self) {
         self.quick_grapple_cooldown = 3;
     }
 
-    /// `Mount.TryDismount` (`Mount.cs:6127-6140`) → `TryDismountWithResult`:
+    /// `Mount.TryDismount` (`Mount.cs:6199-6212`) → `TryDismountWithResult`:
     /// dismount only when `CanDismountWithResult` succeeds.
     pub fn try_dismount(&mut self, world: &World) -> bool {
         if self.can_dismount_with_result(world) == crate::mount::DismountCheck::Succeeded {
@@ -21232,23 +21247,23 @@ impl Player {
         }
     }
 
-    /// `Mount.CanMount` (`Mount.cs:6581-6604`): the grown box must fit in
+    /// `Mount.CanMount` (`Mount.cs:6660-6683`): the grown box must fit in
     /// space (`CanFitInSpaceWithSize` → `Collision.IsClearSpotTest`, the four
-    /// cardinal 16-px sweeps), the bat (56) refuses water (`:6595`) and a
+    /// cardinal 16-px sweeps), the bat (56) refuses water (`:6674`) and a
     /// grapple in flight blocks every mount outside `Cart`/`CanUseHooks`
-    /// (`:6599-6601`). The PlayerSize delegate (Rat/Bat/Pixie) overrides the
-    /// probe size (`:6585-6590`).
+    /// (`:6678-6681`). The PlayerSize delegate (Rat/Bat/Pixie) overrides the
+    /// probe size (`:6664-6669`).
     pub(crate) fn can_mount(&self, world: &World, m: i32) -> bool {
         let Some(row) = crate::mount::mount_data(m) else {
             return false;
         };
-        // `:6584` — `Size + (0, heightBoost)`; the delegate (`:6585-6590`)
+        // `:6663` — `Size + (0, heightBoost)`; the delegate (`:6664-6669`)
         // replaces both components with its own size.
         let (size_w, size_h) = match row.player_size_override {
             Some((w, h)) => (w, h),
             None => (self.width, self.height + row.height_boost as f32),
         };
-        // `Player.CanFitInSpaceWithSize` (`Player.cs:6108-6111`): the probe
+        // `Player.CanFitInSpaceWithSize` (`Player.cs:6093-6096`): the probe
         // top-left is `(Center.X - size.X/2, Bottom.Y - size.Y) + velocity`,
         // the four cardinal 16-px sweeps with fallThrough/fall2 true.
         let probe_x = self.x + self.width * 0.5 - size_w / 2.0 + self.vx;
@@ -21257,7 +21272,7 @@ impl Player {
         {
             return false;
         }
-        // `:6595`: `Collision.WetCollision(Bottom - size * 0.5, size)` — the
+        // `:6674`: `Collision.WetCollision(Bottom - size * 0.5, size)` — the
         // probe is the sized box centred on the body's bottom point.
         if m == 56
             && (self.wet
@@ -21272,29 +21287,32 @@ impl Player {
         {
             return false;
         }
-        // `:6599`: `!Cart[m] && !CanUseHooks[m] && grappling[0] >= 0`.
+        // `:6678`: `!Cart[m] && !CanUseHooks[m] && grappling[0] >= 0`.
         if !crate::mount::is_cart(m) && !crate::mount::can_use_hooks(m) && self.grappling_active {
             return false;
         }
         true
     }
 
-    /// `Player.dripping` (`Player.cs:11743-11747`): buff 103 (`Wet`) keeps the
+    /// `Player.dripping` (`Player.cs:11815-11826`): buff 103 (`Wet`) keeps the
     /// player dripping until lava deletes it; the bat's wet gate reads it.
     fn dripping(&self) -> bool {
         self.holding(103) && !self.lava_wet
     }
 
     /// `WorldGen.InAPlaceWithWind(position, width, height)`
-    /// (`WorldGen.cs:86841-86846`): the tile rectangle the body covers.
+    /// (`WorldGen.cs:88437-88442`): the tile rectangle the body covers.
     fn wind_here(&self, world: &World, wind: Option<&tr_core::wind::Wind>) -> bool {
         let Some(wind) = wind else {
             return false;
         };
-        let x0 = (self.x / TILE_PX) as i32;
-        let y0 = (self.y / TILE_PX) as i32;
-        let x1 = ((self.x + self.width) / TILE_PX) as i32;
-        let y1 = ((self.y + self.height) / TILE_PX) as i32;
+        // `WorldGen.InAPlaceWithWind` (`WorldGen.cs:88437-88442`): both
+        // corners go through `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`)
+        // — `((int)x) >> 4` (an arithmetic floor shift), not `(x / 16) as i32`.
+        let x0 = (self.x as i32) >> 4;
+        let y0 = (self.y as i32) >> 4;
+        let x1 = ((self.x + self.width) as i32) >> 4;
+        let y1 = ((self.y + self.height) as i32) >> 4;
         wind.in_a_place_with_wind(world, x0, y0, 1 + x1 - x0, 1 + y1 - y0)
     }
 
@@ -21318,8 +21336,8 @@ impl Player {
         true
     }
 
-    /// `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52140-
-    /// 52148`): `flag3 = ignoreCursed`, widened when a dismounts-on-item-use
+    /// `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52801-
+    /// 52809`): `flag3 = ignoreCursed`, widened when a dismounts-on-item-use
     /// mount is up, can dismount, and the player is Cursed-lock free; the
     /// `noItems && !flag3` pair refuses the use. The mount item-use arm and
     /// `QuickMount`'s `ItemCheck_TryStartUse` both ride it.
@@ -21336,14 +21354,14 @@ impl Player {
         !(self.no_items && !flag3)
     }
 
-    /// `Player.QuickMount` (`Player.cs:6045-6100`): the toggle — dismount
-    /// (with the FailedNoSpace 3-strike ladder, `:6049-6070`), or equip the
-    /// first non-cart saddle (`QuickMount_GetItemToUse` `:6179-6198`: the
+    /// `Player.QuickMount` (`Player.cs:6030-6085`): the toggle — dismount
+    /// (with the FailedNoSpace 3-strike ladder, `:6032-6056`), or equip the
+    /// first non-cart saddle (`QuickMount_GetItemToUse` `:6165-6184`: the
     /// `miscEquips[3]` slot first, then the inventory). The `QuickMinecartSnap`
-    /// track-hook branch (`:6081`, `:6145-6177`) and the `QuickMinecart`
-    /// fallback (`:6097`) are unported (M2-MOUNT-3 / grapple) — constants-off,
+    /// track-hook branch (`:6066`, `:6131-6163`) and the `QuickMinecart`
+    /// fallback (`:6082`) are unported (M2-MOUNT-3 / grapple) — constants-off,
     /// so `flag` stays true. `trying_to_use_item` is the caller's
-    /// `TryingToUseItem()` read (`:6082`); the `DismountsOnItemUse` mount
+    /// `TryingToUseItem()` read (`:6067`); the `DismountsOnItemUse` mount
     /// refuses to equip while an item use is in flight. Returns the saddle
     /// item kind used (for the use animation).
     pub fn quick_mount(
@@ -21354,7 +21372,7 @@ impl Player {
         trying_to_use_item: bool,
     ) -> Option<u16> {
         if self.mount.is_active() {
-            // `:6049-6052`: a successful (or CCed-refused) dismount returns;
+            // `:6032-6037`: a successful (or CCed-refused) dismount returns;
             // only FailedNoSpace falls into the ladder.
             let result = self.can_dismount_with_result(world);
             if result == crate::mount::DismountCheck::Succeeded {
@@ -21364,18 +21382,19 @@ impl Player {
             if result != crate::mount::DismountCheck::FailedNoSpace {
                 return None;
             }
-            // `:6053-6060`: the no-space ladder — record the tile, count the
+            // `:6038-6045`: the no-space ladder — record the tile, count the
             // strike; the first two play the tink + dust and keep the mount.
-            self.failed_no_space_location =
-                ((self.x / TILE_PX) as i32, (self.y / TILE_PX) as i32);
+            // `:6038`: `FailedNoSpaceLocation = position.ToTileCoordinates()`
+            // (`Utils.cs:1891-1894` — `((int)x) >> 4`).
+            self.failed_no_space_location = ((self.x as i32) >> 4, (self.y as i32) >> 4);
             self.failed_no_space_count += 1;
             if self.failed_no_space_count < 3 {
-                // `:6057` — `PlaySound(0, (int)position.X, (int)position.Y)`;
+                // `:6042` — `PlaySound(0, (int)position.X, (int)position.Y)`;
                 // the case-0 Dig draws ride the drain's stream.
                 self.pending_no_space_sound = Some((self.x.trunc(), self.y.trunc()));
-                // `:6058` — `DoFailedDismountDust(this, FailedNoSpaceCount *
+                // `:6043` — `DoFailedDismountDust(this, FailedNoSpaceCount *
                 // 20)` (W4-f6 wiring): the hitbox inflates (10, 10)
-                // (`Mount.cs:6335-6336`); the emitter drains on the tick's
+                // (`Mount.cs:6409-6410`); the emitter drains on the tick's
                 // `UpdatePlayers` stream AFTER the tink's case-0 draws.
                 if let Some(row) = crate::mount::mount_data(self.mount.kind()) {
                     let (cx, cy) = self.center();
@@ -21385,7 +21404,7 @@ impl Player {
                             spawn_dust: row.spawn_dust,
                             spawn_dust_no_gravity: row.spawn_dust_no_gravity,
                             // `Player.Hitbox` is the integer-truncated box
-                            // (`(int)position.X/Y`, `Player.cs:3222`), then
+                            // (`(int)position.X/Y`, `Entity.cs:171-175`), then
                             // `Inflate(10, 10)` (`Mount.cs:6409-6410`).
                             hitbox_top_left: Vec2::new(
                                 self.x as i32 as f32 - 10.0,
@@ -21401,19 +21420,19 @@ impl Player {
                 }
                 return None;
             }
-            // `:6061-6066`: the third strike forces the dismount
+            // `:6046-6051`: the third strike forces the dismount
             // (ignoreEffect) and teleports to the nearest open spot.
             self.dismount(world, true);
             self.failed_no_space_count = 0;
             self.pending_no_space_teleport = true;
             return None;
         }
-        // `:6074-6077`: CCed / tongued / gravDir==-1 / dead / noItems refuse.
+        // `:6059-6062`: CCed / tongued / gravDir==-1 / dead / noItems refuse.
         // The port keeps gravDir = 1 (no flip), so that arm folds out.
         if self.cced() || self.tongued || self.dead || self.no_items {
             return None;
         }
-        // `QuickMount_GetItemToUse` (`:6179-6198`): miscEquips[3] first (a
+        // `QuickMount_GetItemToUse` (`:6165-6184`): miscEquips[3] first (a
         // non-cart mount), then the inventory scan skipping cart rows.
         let pick = misc_equips
             .get(3)
@@ -21433,15 +21452,15 @@ impl Player {
                 })
             });
         let Some((kind, m)) = pick else {
-            return None; // `:6097` `QuickMinecart` — M2-MOUNT-3
+            return None; // `:6082` `QuickMinecart` — M2-MOUNT-3
         };
-        // `:6079`: `CanMount && ItemCheck_TryStartUse`. For a saddle the
+        // `:6064`: `CanMount && ItemCheck_TryStartUse`. For a saddle the
         // TryStartUse cascade reduces to the noItems gate (no mana/potion/
         // shoot) — the full cascade rides the editing.rs use path.
         if !self.can_mount(world, m) || !self.can_use_item_past_no_items(world, false) {
             return None;
         }
-        // `:6081-6085`: `flag = !QuickMinecartSnap()` (unported → true); a
+        // `:6066-6070`: `flag = !QuickMinecartSnap()` (unported → true); a
         // dismounts-on-item-use mount refuses while an item use is in flight.
         let mut flag = true;
         if crate::mount::mount_data(m).is_some_and(|d| d.dismounts_on_item_use)
@@ -21461,24 +21480,25 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateFailedDismount` (`Player.cs:6037-6043`): the no-space
+    /// `Player.UpdateFailedDismount` (`Player.cs:6022-6028`): the no-space
     /// strike count clears on death, a dismount, or moving off the recorded
-    /// tile. Called from the player tick (`:24728`).
+    /// tile. Called from the player tick (`:24906`).
     pub fn update_failed_dismount(&mut self) {
         if self.failed_no_space_count > 0
             && (self.dead
                 || !self.mount.is_active()
-                || self.failed_no_space_location
-                    != ((self.x / TILE_PX) as i32, (self.y / TILE_PX) as i32))
+                // `:6024` — `FailedNoSpaceLocation != position.ToTileCoordinates()`
+                // (`Utils.cs:1891-1894`).
+                || self.failed_no_space_location != ((self.x as i32) >> 4, (self.y as i32) >> 4))
         {
             self.failed_no_space_count = 0;
         }
     }
 
-    /// `Player.PlayerNoSpaceTeleport` (`Player.cs:6019-6035`): the third
+    /// `Player.PlayerNoSpaceTeleport` (`Player.cs:6004-6020`): the third
     /// no-space strike — find the closest open spot and teleport there
     /// (style 11), else fall back to the world spawn (`Shellphone_Spawn`).
-    /// The net sends (`:6025-6029`) have no port counterpart.
+    /// The net sends (`:6010-6014`) have no port counterpart.
     /// The invalid-area force-clear (`Spawn_ForceClearArea`) rewrites tiles
     /// and rolls drops, so it rides the pending-request convention — the
     /// drain (`world_sim/player.rs`) runs `editing::spawn_force_clear_area`
@@ -48928,5 +48948,173 @@ mod audit3_f340_tests {
         let mut r = Player::spawn(&w);
         r.apply_item_composite_arms(&held);
         assert!(!r.composite_back.enabled && !r.composite_front.enabled);
+    }
+}
+
+#[cfg(test)]
+mod audit3_f341_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// c1329 — `Player.cs:20348`: `SpawnFastRunParticles` tests the VISIBLE
+    /// wing slot (`wings == 3`), not `wingsLogic`. A hidden grounded functional
+    /// wing (`wings_logic == 3`, `visible_wings() == 0`) takes the plain arm,
+    /// while a vanity-only wing slot 3 (visible 3, `wings_logic` 0) takes the
+    /// wings/rocket arm.
+    #[test]
+    fn audit3_c1329_fast_run_wing_arm_reads_visible_wings() {
+        let w = ground_world();
+        // Functional slot-3 wing, hidden while grounded: wings_logic 3,
+        // visible 0 (`:15698-15702` / `:37123-37128`).
+        let mut p = Player::spawn(&w);
+        for _ in 0..60 {
+            p.update(&w, PlayerInput::default());
+        }
+        p.equipped[3] = 665; // wingSlot 3
+        p.hide_visible_accessory[3] = true;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.wings_logic, 3, "wingsLogic still granted");
+        assert_eq!(
+            p.visible_wings(),
+            0,
+            "a hidden grounded functional wing draws nothing"
+        );
+        p.spawn_fast_run_particles();
+        assert_eq!(
+            p.take_fast_run_dust().expect("fast-run queues").arm,
+            FastRunArm::Plain,
+            "wings == 3 is false -> the plain arm, not wingsLogic 3"
+        );
+        // Vanity-only slot-3 wing: visible 3, wingsLogic 0 -> the rocket arm.
+        let mut q = Player::spawn(&w);
+        for _ in 0..60 {
+            q.update(&w, PlayerInput::default());
+        }
+        q.equipped[13] = 665; // social wing slot 3
+        q.update(&w, PlayerInput::default());
+        assert_eq!(q.wings_logic, 0, "a vanity wing never arms wingsLogic");
+        assert_eq!(q.visible_wings(), 3, "the social wing draws slot 3");
+        q.spawn_fast_run_particles();
+        assert_eq!(
+            q.take_fast_run_dust().expect("fast-run queues").arm,
+            FastRunArm::WingsRocket,
+            "wings == 3 -> the wings/rocket arm"
+        );
+    }
+
+    /// c1330 — `Player.cs:26015-26026` / `:26041-26052`: the Vortex 84 edge is
+    /// tested AFTER the clamp (`stealth == 0f && num27 != stealth` /
+    /// `stealth == 1f && num28 != stealth`), so an exact 0.04 → 0.0 or
+    /// 0.96 → 1.0 hit (which skips the clamp branch) still queues the edge; an
+    /// already-at-bound tick (before == after) does not.
+    #[test]
+    fn audit3_c1330_vortex_edge_latches_on_exact_zero_and_one() {
+        let w = ground_world();
+        // Exact hit to 0.0: 0.04 - 0.04 == 0.0. `stealth < 0f` is false, so
+        // flag11 is true, AND the post-clamp edge fires.
+        let mut p = Player::spawn(&w);
+        p.set_vortex = true;
+        p.vortex_stealth_active = true;
+        p.stealth = 0.04;
+        p.update_stealth();
+        assert_eq!(p.stealth, 0.0, "the exact hit lands on 0");
+        assert!(
+            p.take_vortex_stealth_dust().is_some(),
+            "exact 0 takes the else arm -> flag11 (:26021)"
+        );
+        assert_eq!(
+            p.take_stealth_edge(),
+            Some((0.04, 0.0)),
+            "84 edge on exact 0 (:26023-26026)"
+        );
+        // Exact hit to 1.0: 0.96 + 0.04 == 1.0.
+        let mut q = Player::spawn(&w);
+        q.set_vortex = true;
+        q.vortex_stealth_active = false;
+        q.stealth = 0.96;
+        q.update_stealth();
+        assert_eq!(q.stealth, 1.0, "the exact hit lands on 1");
+        assert!(
+            q.take_vortex_stealth_dust().is_some(),
+            "exact 1 takes the else arm -> flag11 (:26047)"
+        );
+        assert_eq!(
+            q.take_stealth_edge(),
+            Some((0.96, 1.0)),
+            "84 edge on exact 1 (:26049-26052)"
+        );
+        // Already at the bound: the clamp arm runs, flag11 stays false and
+        // `num27 == stealth` / `num28 == stealth` sends nothing.
+        let mut a = Player::spawn(&w);
+        a.set_vortex = true;
+        a.vortex_stealth_active = true;
+        a.stealth = 0.0;
+        a.update_stealth();
+        assert_eq!(a.stealth, 0.0);
+        assert!(a.take_vortex_stealth_dust().is_none(), "clamped — no ring");
+        assert_eq!(a.take_stealth_edge(), None, "num27 == stealth — no 84");
+        let mut b = Player::spawn(&w);
+        b.set_vortex = true;
+        b.vortex_stealth_active = false;
+        b.stealth = 1.0;
+        b.update_stealth();
+        assert_eq!(b.stealth, 1.0);
+        assert!(b.take_vortex_stealth_dust().is_none(), "clamped — no ring");
+        assert_eq!(b.take_stealth_edge(), None, "num28 == stealth — no 84");
+    }
+
+    /// c1332 — `Mount.Dismount` (`Mount.cs:6249-6258`) passes the int
+    /// `mountedPlayer.Hitbox` (`Entity.cs:171-175`) and sets `position` to the
+    /// integer `changedHitbox.TopLeft()`, with `shadowPos += vector`.
+    #[test]
+    fn audit3_c1332_dismount_snaps_fractional_position_to_int_hitbox() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..60 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(p.set_mount(10, false));
+        p.x += 0.37;
+        p.y += 0.37;
+        let old_x = p.x;
+        let old_y = p.y;
+        let shadow_before = p.shadow_pos[0];
+        // Shrink 76 -> 42: the int hitbox top-left is `(int)p.x`, `(int)p.y`,
+        // and the vertical shrink moves the top down by `height - HEIGHT`.
+        let expected_x = old_x as i32 as f32;
+        let expected_y = old_y as i32 as f32 + (p.height - HEIGHT);
+        assert!(p.dismount(&w, true));
+        assert_eq!((p.x, p.y), (expected_x, expected_y), "position = int TopLeft()");
+        let dx = expected_x - old_x;
+        let dy = expected_y - old_y;
+        assert!(
+            (p.shadow_pos[0].x - (shadow_before.x + dx)).abs() < 1e-3
+                && (p.shadow_pos[0].y - (shadow_before.y + dy)).abs() < 1e-3,
+            "shadowPos += vector (the fractional delta stays in the ring shift)"
+        );
+    }
+
+    /// c1333 — `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`) is
+    /// `((int)x) >> 4` (arithmetic floor), not `(x / 16.0) as i32`: for
+    /// negative coords `-1` maps to tile `-1` (and `-17` to `-2`).
+    #[test]
+    fn audit3_c1333_to_tile_coordinates_floors_negative_coords() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(10, false));
+        p.failed_no_space_count = 2;
+        p.x = -1.0;
+        p.failed_no_space_location = (-1, (p.y as i32) >> 4);
+        p.update_failed_dismount();
+        assert_eq!(
+            p.failed_no_space_count, 2,
+            "(-1 as i32) >> 4 == -1: same tile, the count stays"
+        );
+        p.x = -17.0;
+        p.update_failed_dismount();
+        assert_eq!(
+            p.failed_no_space_count, 0,
+            "(-17 as i32) >> 4 == -2: a moved tile clears the count"
+        );
     }
 }
