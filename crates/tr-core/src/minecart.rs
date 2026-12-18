@@ -1,22 +1,23 @@
 //! The minecart track-switch machinery — `Terraria.Minecart`'s connection
 //! tables (`Minecart.cs:103-547` `Initialize`), `GetNearbyTilesSetLookupIndex`
-//! (`:1170-1198`), `FrameTrack` (`:943-1168`) and `FlipSwitchTrack`
-//! (`:1296-1319`).
+//! (`:1185-1213`), `FrameTrack` (`:958-1183`) and `FlipSwitchTrack`
+//! (`:1313-1336`).
 //!
 //! **DEPRECATED-BY-UNION (research/95 §6 + research/71 §1-2, EXECUTED on
 //! e20 `cf0b8f9c`)**: this WHOLE module is the f11 duplicate half — the
 //! merger drops it for e20's `TRACK_FRAMES` superset + `flip_switch_track`/
-//! `frame_track_pound` (assert-on-front-absent; this module's `.max(0)`
-//! clamp silently diverges) and the `CheckMech(5)` → `switch_track_flips`
+//! `frame_track_pound` (assert-on-front-absent — this module now asserts the
+//! same at `:1100`, c3111) and the `CheckMech(5)` → `switch_track_flips`
 //! request seam. The OnceLock cache shape (`track_switch_options`) already
 //! merged into e20 (`6336e3b4`) over the e20 table; the table/cooldown
 //! witnesses were rebased there (`5272cd52`). Kept, NOT deleted (the
 //! pushed-history consumers); the `frame_track` non-pound branch + `flag4`/
 //! `KillTile(fail)` half is the hammer-placement follow-up salvage note
-//! (95 §8.8), not wiring code. See `docs/research/133-f11-unique-folds.md`
-//! §4b.
+//! (95 §8.8), not wiring code — the fail half runs the tr-core 3×3
+//! `SquareTileFrame` wake (`c3112`; the cue/dust/refit are app-layer seams). See
+//! `docs/research/133-f11-unique-folds.md` §4b.
 //!
-//! W4-f11 ports the slice the wiring switch-track arm (`Wiring.cs:1744-1749`,
+//! W4-f11 ports the slice the wiring switch-track arm (`Wiring.cs:1748-1753`,
 //! tile 314) needs: `FlipSwitchTrack` and the `FrameTrack(pound: true, mute:
 //! true)` it calls. The tables are hand-transcribed from `Initialize`'s
 //! sequential `num++` writes (the C# builds them imperatively; the port keeps
@@ -27,8 +28,8 @@
 
 use crate::world::World;
 
-/// `Minecart._leftSideConnection` (`Minecart.cs:109`, the `Initialize` writes
-/// `:125-427`): per track frame, the left neighbour's vertical offset class
+/// `Minecart._leftSideConnection` (`Minecart.cs:110`, the `Initialize` writes
+/// `:125-419`): per track frame, the left neighbour's vertical offset class
 /// (−1 = no left connection, 0/1/2 = up/level/down). Index = `tile.frameX`.
 /// Hand-transcribed from the sequential `num++` rows (frame 0 at `:125`,
 /// frame 35 at `:419`); the pin test below replays the C# row order.
@@ -37,8 +38,8 @@ pub const LEFT_SIDE_CONNECTION: [i32; 36] = [
     -1, 0, -1, 1, 1, 0, 2, 0, 2,
 ];
 
-/// `Minecart._rightSideConnection` (`Minecart.cs:110`, `Initialize`
-/// `:126-426`): the right neighbour's offset class. Index = `tile.frameX`.
+/// `Minecart._rightSideConnection` (`Minecart.cs:109`, `Initialize`
+/// `:126-420`): the right neighbour's offset class. Index = `tile.frameX`.
 pub const RIGHT_SIDE_CONNECTION: [i32; 36] = [
     -1, 1, 1, -1, 1, 2, 0, 1, 2, 0, -1, 2, -1, 0, 1, -1, -1, 2, -1, 0, -1, 1, 1, -1, 1, -1, -1,
     2, -1, 0, 1, 1, 2, 0, 2, 0,
@@ -76,7 +77,7 @@ pub const FIRST_LEFT_BOOST_FRAME: i16 = 31;
 /// track_type-2 frame whose `_boostLeft` is false — 30.
 pub const FIRST_RIGHT_BOOST_FRAME: i16 = 30;
 
-/// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1170-1198`): the
+/// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1185-1213`): the
 /// 6-bit mask of which of the six diagonal/side neighbours are track tiles
 /// (314). Bit order: (i−1,j−1)=1, (i−1,j)=2, (i−1,j+1)=4, (i+1,j−1)=8,
 /// (i+1,j)=16, (i+1,j+1)=32. The C# tests `.type == 314` WITHOUT an `active()`
@@ -160,7 +161,7 @@ fn track_switch_options() -> &'static [Option<Vec<i32>>] {
     })
 }
 
-/// `Minecart.FrameTrack` (`Minecart.cs:943-1168`): re-derive the track's
+/// `Minecart.FrameTrack` (`Minecart.cs:958-1183`): re-derive the track's
 /// front/back frames from its neighbours. `pound` selects the switch-cycle
 /// branch (the hammer/wire path); `mute` suppresses the fail-tile kill and
 /// gates non-314 tiles. Returns the C# bool (false = no valid switch).
@@ -168,7 +169,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     let Some(tile) = world.tile(i, j).copied() else {
         return false;
     };
-    // `:955-958` — `mute && type != 314` refuses.
+    // `:970-973` — `mute && type != 314` refuses.
     if mute && tile.kind != 314 {
         return false;
     }
@@ -184,7 +185,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     let array = match options.get(lookup as usize).and_then(|o| o.as_deref()) {
         Some(a) => a,
         None => {
-            // `:966-975` — no options: pound refuses, else reset to (0, −1).
+            // `:981-990` — no options: pound refuses, else reset to (0, −1).
             if pound {
                 return false;
             }
@@ -196,7 +197,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     let mut num4 = -1i32; // the chosen front index
     let mut num5 = -1i32; // the chosen back index
     if !pound {
-        // `:976-1038` — the placement branch.
+        // `:991-1054` — the placement branch.
         let mut num6 = -1i32;
         let mut num7 = -1i32;
         let mut flag = false;
@@ -242,7 +243,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
             num5 = -1;
         }
     } else {
-        // `:1040-1108` — the pound (switch-cycle) branch.
+        // `:1055-1124` — the pound (switch-cycle) branch.
         for (l, &opt) in array.iter().enumerate() {
             if num == opt {
                 num4 = l as i32;
@@ -270,7 +271,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
         let flag2 = num9 == 0;
         let mut flag3 = false;
         if !flag2 {
-            // `:1077-1089` — advance the back index to a different two-sided
+            // `:1090-1105` — advance the back index to a different two-sided
             // connection of the same type.
             while !flag3 {
                 num5 += 1;
@@ -279,11 +280,17 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
                     break;
                 }
                 let a = array[num5 as usize] as usize;
-                // `array[num4]` — the C# assumes the current front frame is
-                // in the options list here (num4 >= 0); the `.max(0)` is a
-                // defensive clamp for the degenerate front-not-in-list state
-                // (the C# would throw IndexOutOfRange, `:1085`).
-                let b = array[num4.max(0) as usize] as usize;
+                // `array[num4]` (`:1100`) — the C# indexes the front frame
+                // UNGUARDED: a front frame absent from the option list leaves
+                // `num4 == -1` and throws IndexOutOfRangeException here. Same
+                // assert as e20's `c0773`; it sits AFTER the exhausted-back
+                // break (`:1095-1099`) so that break path still reaches the
+                // front shift (`:1106-1123`) with `num4 == -1` in the C#.
+                assert!(
+                    num4 >= 0,
+                    "FrameTrack: front frame absent from the switch options (C# IndexOutOfRange)"
+                );
+                let b = array[num4 as usize] as usize;
                 if (LEFT_SIDE_CONNECTION[a] != LEFT_SIDE_CONNECTION[b]
                     || RIGHT_SIDE_CONNECTION[a] != RIGHT_SIDE_CONNECTION[b])
                     && TRACK_TYPE[a] == num3
@@ -295,7 +302,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
             }
         }
         if !flag3 {
-            // `:1093-1107` — advance the front index to a matching connection
+            // `:1106-1123` — advance the front index to a matching connection
             // class (one-sided when flag2, two-sided otherwise).
             loop {
                 num4 += 1;
@@ -323,7 +330,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
             }
         }
     }
-    // `:1110-1142` — did the front/back change? (the fail-tile gate).
+    // `:1125-1157` — did the front/back change? (the fail-tile gate).
     let mut flag4 = false;
     let front_now = world.tile_frame_x(i, j);
     let back_now = world.tile_frame_y(i, j);
@@ -351,7 +358,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     } else if back_now != array[num5 as usize] {
         flag4 = true;
     }
-    // `:1143-1162` — the writes.
+    // `:1158-1177` — the writes.
     match num4 {
         -2 => world.set_tile_frame_x(i, j, i32::from(FIRST_PRESSURE_FRAME)),
         -1 => world.set_tile_frame_x(i, j, 0),
@@ -362,26 +369,35 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     } else {
         world.set_tile_frame_y(i, j, array[num5 as usize]);
     }
-    // `:1163-1166` — `(pound & flag4) && !mute` → KillTile(fail: true). The
-    // wire/hammer callers pass mute: true, so this never fires there. The
-    // net-17 reader (`MessageBuffer.cs:1229`) passes the DEFAULT mute: false
-    // — the branch fires, but the C# fail-tile KillTile never removes the
-    // tile (`WorldGen.cs:63709-63737`: the grass/moss conversions + the
-    // SquareTileFrame wake, dust/sound only). W4-g48 fix over the f11 body:
-    // the old `kill_tile(world, i, j, true)` mapped `true` to no_item and
-    // KILLED the track — the port's kill seam has no fail flavour, so the
-    // fail tick skips the break (the kind-0 `net_apply` precedent; the
-    // fail-dust/sound is the visual seam, ANALYSIS). The framing wake the
-    // C# fail arm runs is the caller's (`reframe_area` after the call).
+    // `:1178-1181` — `(pound & flag4) && !mute` → `WorldGen.KillTile(i, j,
+    // fail: true)` (`WorldGen.cs:64145`). The wire/hammer callers pass mute:
+    // true, so this never fires there. The net-17 reader
+    // (`MessageBuffer.cs:1281`) passes the DEFAULT mute: false — the branch
+    // fires, and for tile 314 the fail tick plays the KillTile cue
+    // (`:64186`), spawns `KillTile_GetTileDustAmount(fail: true)` dusts
+    // (`:64328-64332`), converts nothing (`:64344-64362` has no 314 row) and
+    // runs `SquareTileFrame(i, j)` (`:64364` → `:81694-81705`) before
+    // returning without removing the cell (`:64365`). W4-g48 fix over the
+    // f11 body: the old `kill_tile(world, i, j, true)` mapped `true` to
+    // no_item and KILLED the track; the port's kill seam has no fail
+    // flavour, so the fail tick skips the break. c3112 adds the tr-core part
+    // of the fail tick — the 3×3 `SquareTileFrame` wake — via the
+    // `legacy_gen_rng` stand-in (`square_tile_frame_gen_legacy`). Three
+    // app-layer pieces of that fail tick remain outside this tr-core seam:
+    // the cue (314 → `(2, 52)`, `edit::kill_tile_sound`), the type-213 fail
+    // dusts (`WorldGen.cs:69877-69883`), and the `TileFrameImportant` case
+    // 314 refit of the wake (`FrameTrack(pound: false)`,
+    // `WorldGen.cs:86801-86805` — the app's `refit_tracks_around`). The
+    // net-17 callers (`net_apply.rs:711`/`:975`) do not run them yet.
     if (pound & flag4) && !mute {
-        // KillTile(fail: true) — no world-state change (see above).
+        crate::edit::square_tile_frame_gen_legacy(world, i, j);
     }
     true
 }
 
-/// `Minecart.FlipSwitchTrack` (`Minecart.cs:1296-1319`): the wiring
-/// switch-track arm (`Wiring.cs:1747`). `FrontTrack` = frameX, `BackTrack` =
-/// frameY (`:1632-1650`). A plain rail (type 0) with a back connection swaps
+/// `Minecart.FlipSwitchTrack` (`Minecart.cs:1313-1336`): the wiring
+/// switch-track arm (`Wiring.cs:1748-1753`). `FrontTrack` = frameX, `BackTrack` =
+/// frameY (`:1650-1668`). A plain rail (type 0) with a back connection swaps
 /// front/back; a booster (type 2) re-frames via `FrameTrack(pound, mute)`.
 pub fn flip_switch_track(world: &mut World, i: i32, j: i32) {
     let Some(tile) = world.tile(i, j).copied() else {
@@ -412,7 +428,7 @@ pub fn flip_switch_track(world: &mut World, i: i32, j: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tile::{Tile, FLAG_ACTIVE};
+    use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 
     fn world() -> World {
         World::new("t".into(), 64, 64)
@@ -446,7 +462,7 @@ mod tests {
         assert!(BOOST_LEFT[31]);
     }
 
-    /// `FlipSwitchTrack`'s type-0 arm (`Minecart.cs:1306-1313`): a plain rail
+    /// `FlipSwitchTrack`'s type-0 arm (`Minecart.cs:1323-1330`): a plain rail
     /// with a back connection swaps front/back.
     #[test]
     fn w4_f11_a_plain_rail_swaps_front_and_back() {
@@ -458,7 +474,7 @@ mod tests {
         assert_eq!(w.tile_frame_y(10, 20), 2, "back took the front");
     }
 
-    /// `FlipSwitchTrack`'s no-back guard (`:1307`): a plain rail with back −1
+    /// `FlipSwitchTrack`'s no-back guard (`:1324`): a plain rail with back −1
     /// does nothing.
     #[test]
     fn w4_f11_a_plain_rail_without_a_back_connection_is_a_no_op() {
@@ -470,18 +486,22 @@ mod tests {
     }
 
     /// W4-g48 f11-tail-fix pin: the `(pound & flag4) && !mute` fail tail
-    /// (`:1163-1166`) NEVER removes the track — the C# `KillTile(fail: true)`
-    /// converts grass/moss + wakes framing and returns (`WorldGen.cs:63709-63737`),
+    /// (`:1178-1181`) NEVER removes the track — the C# `KillTile(fail: true)`
+    /// converts grass/moss + wakes framing and returns (`WorldGen.cs:64145-64365`),
     /// and tile 314 matches none of the conversion rows. The f11 body's
     /// `kill_tile(world, i, j, true)` mapped `true` to no_item and KILLED the
     /// tile; the net-17 reader passes the DEFAULT `mute: false`
-    /// (`MessageBuffer.cs:1229`), so the branch fires there. The isolated rail
-    /// (front 0, both sides −1) with level neighbours both sides (mask 18)
-    /// cycles the front 0 → 1 under pound, flag4 fires — the tile survives.
+    /// (`MessageBuffer.cs:1281`), so the branch fires there. c3111 note: the
+    /// old front 0 / back −1 setup is the front-absent state that throws at
+    /// `:1100` in C# (frame 0 has num28 0 and is excluded from the mask-18
+    /// options); this witness now uses front 2 / back 3 (both in the options
+    /// list, `:1057-1067`) so the back scan (`:1090-1105`) and front shift
+    /// (`:1106-1123`) complete legally: front 2 → 1, back 3 → −1, flag4
+    /// fires — the tile survives.
     #[test]
     fn w4_g48_the_pound_fail_tail_never_removes_the_track() {
         let mut w = world();
-        put_track(&mut w, 10, 20, 0, -1);
+        put_track(&mut w, 10, 20, 2, 3);
         put_track(&mut w, 9, 20, 1, -1);
         put_track(&mut w, 11, 20, 1, -1);
         assert!(frame_track(&mut w, 10, 20, true, false), "the pound cycles");
@@ -489,10 +509,10 @@ mod tests {
         assert_eq!(t.kind, 314, "KillTile(fail:true) never removes");
         assert!(t.flags & FLAG_ACTIVE != 0, "still active");
         assert_eq!(t.frame_x, 1, "front cycled to the level straight");
-        assert_eq!(t.frame_y, -1, "back unchanged (flag2 one-sided branch)");
+        assert_eq!(t.frame_y, -1, "back cleared (flag2 one-sided branch)");
     }
 
-    /// `GetNearbyTilesSetLookupIndex` (`:1170-1198`): the six-neighbour mask.
+    /// `GetNearbyTilesSetLookupIndex` (`:1185-1213`): the six-neighbour mask.
     #[test]
     fn w4_f11_the_lookup_index_masks_the_six_track_neighbours() {
         let mut w = world();
@@ -501,5 +521,72 @@ mod tests {
         put_track(&mut w, 9, 20, 1, -1); // (i−1, j) → bit 2
         put_track(&mut w, 11, 20, 1, -1); // (i+1, j) → bit 16
         assert_eq!(nearby_tiles_set_lookup_index(&w, 10, 20), 2 + 16);
+    }
+
+    /// c3111 — the front-absent `num4 == -1` state at `Minecart.cs:1100`:
+    /// the C# indexes `array[num4]` UNGUARDED inside the back-advance loop
+    /// and throws `IndexOutOfRangeException`; the port now asserts (e20's
+    /// `c0773` shape) instead of the old `.max(0)` clamp that silently read
+    /// `array[0]`. Reachable with front 20 (type 1, both sides −1 → num28 0,
+    /// so it is excluded from the mask-63 options) and all six neighbours
+    /// track (mask 63: num9 = 1 (frame 21), num10 = 2 (frames 22/23) →
+    /// passes the `:1084` gate with `flag2 = false`).
+    #[test]
+    #[should_panic(
+        expected = "FrameTrack: front frame absent from the switch options (C# IndexOutOfRange)"
+    )]
+    fn c3111_pound_with_front_absent_from_the_options_panics_like_csharp() {
+        let mut w = world();
+        put_track(&mut w, 10, 20, 20, -1);
+        for (x, y) in [
+            (9, 19),
+            (9, 20),
+            (9, 21),
+            (11, 19),
+            (11, 20),
+            (11, 21),
+        ] {
+            put_track(&mut w, x, y, 1, -1);
+        }
+        let _ = frame_track(&mut w, 10, 20, true, true);
+    }
+
+    /// c3112 — the `(pound & flag4) && !mute` fail tail (`Minecart.cs:1178-1181`)
+    /// runs `WorldGen.KillTile(i, j, fail: true)` (`WorldGen.cs:64145`), whose
+    /// fail arm ends in `SquareTileFrame(i, j)` (`:64364` → `:81694-81705`).
+    /// The tr-core half now runs that 3×3 wake: an inactive neighbour carrying
+    /// the `TileFrame` cleanup flags (half-brick / paint / slope,
+    /// `WorldGen.cs:81338-81351`) is cleared when the fail tail fires (mute
+    /// false) and left untouched when mute suppresses it (wire/hammer callers,
+    /// `Minecart.cs:1332`). The wake's 314 refit
+    /// (`TileFrameImportant` case 314, `WorldGen.cs:86801-86805`) remains the
+    /// app's `refit_tracks_around` seam (tr-core's `square_tile_frame` has no
+    /// 314 arm).
+    #[test]
+    fn c3112_the_fail_tail_runs_the_square_tile_frame_wake() {
+        for (mute, cleared) in [(false, true), (true, false)] {
+            let mut w = world();
+            // front 2 / back 3 are both in the mask-18 option list (a legal
+            // C# state; frame 0 would throw at `:1100`, c3111): front 2 → 1,
+            // back 3 → −1, so flag4 is true and the fail tail is reached.
+            put_track(&mut w, 10, 20, 2, 3);
+            put_track(&mut w, 9, 20, 1, -1);
+            put_track(&mut w, 11, 20, 1, -1);
+            let idx = w.index(10, 21);
+            w.tiles[idx].flags |= FLAG_HALF_BRICK;
+            w.tiles[idx].set_paint(7);
+            w.tiles[idx].set_slope(1);
+            assert!(frame_track(&mut w, 10, 20, true, mute));
+            let n = w.tiles[idx];
+            if cleared {
+                assert!(!n.half_brick(), "SquareTileFrame cleaned the half-brick");
+                assert_eq!(n.paint(), 0, "SquareTileFrame cleared the paint");
+                assert_eq!(n.slope(), 0, "SquareTileFrame cleared the slope");
+            } else {
+                assert!(n.half_brick(), "mute suppresses the fail tail");
+                assert_eq!(n.paint(), 7, "mute keeps the paint");
+                assert_eq!(n.slope(), 1, "mute keeps the slope");
+            }
+        }
     }
 }
