@@ -65,9 +65,9 @@ fn enumerate_item_icon_ids(images_dir: &Path) -> Vec<u16> {
     enumerate_prefixed_ids(images_dir, "Item_", |_| true)
 }
 
-/// `ItemID.Sets.TextureCopyLoad` (`ItemID.cs:1314`), transcribed verbatim in
+/// `ItemID.Sets.TextureCopyLoad` (`ItemID.cs:1094`), transcribed verbatim in
 /// source order: each `(id, source)` pair means `TextureAssets.Item[id] =
-/// TextureAssets.Item[source]` (`AssetInitializer.cs:117-120`) — the alias id
+/// TextureAssets.Item[source]` (`AssetInitializer.cs:420-424`) — the alias id
 /// borrows the source item's sprite instead of loading its own
 /// `Images/Item_<id>` file. The `-1` in the C# set is the "load the file"
 /// sentinel and is represented here by a missing pair. `3705`/`3706` name
@@ -153,7 +153,7 @@ fn texture_copy_load_source(id: u16) -> Option<u16> {
 }
 
 /// Walks `TextureCopyLoad` aliases to the id whose file actually exists.
-/// `3705`/`3706` -> `3665` -> `48` (`ItemID.cs:1314`); the C# fills the
+/// `3705`/`3706` -> `3665` -> `48` (`ItemID.cs:1094`); the C# fills the
 /// texture array in ascending id order, so by the time an alias is assigned its
 /// source is already the file-backed sprite, not another alias.
 fn resolve_texture_copy_load(id: u16) -> u16 {
@@ -169,7 +169,7 @@ fn resolve_texture_copy_load(id: u16) -> u16 {
 }
 
 /// Applies `TextureCopyLoad` to the file-backed `Item_<id>` rect map: every
-/// alias id receives its resolved source's rect (`AssetInitializer.cs:117-120`).
+/// alias id receives its resolved source's rect (`AssetInitializer.cs:420-424`).
 /// An alias file that happens to exist is overridden — the C# `if/else` never
 /// loads the alias's own file when `TextureCopyLoad[i] != -1`.
 fn apply_texture_copy_load(icons: &mut HashMap<u16, tr_render::SheetRect>) {
@@ -187,7 +187,7 @@ fn enumerate_buff_icon_ids(images_dir: &Path) -> Vec<u16> {
 }
 
 /// The `Images/Gore_<id>.xnb` sheet ids (`enumerate_item_icon_ids`'s shape) —
-/// `AssetInitializer.cs:135-137` fills `TextureAssets.Gore[l]` with
+/// `AssetInitializer.cs:438-441` fills `TextureAssets.Gore[l]` with
 /// `Images/Gore_<l>` for the whole range. The two ambient leaf gores
 /// (910/911) are excluded: they already ride `STATIC_SHEET_NAMES` at their
 /// fixed slot, so a second decode would double-pack them.
@@ -697,7 +697,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Background_22",
         "Background_26",
         "Background_27",
-        // `Main.cloudBG = new int[2] { 112, 113 }` (`Main.cs:66676`): the two
+        // `Main.cloudBG = new int[2] { 112, 113 }` (`Main.cs:634`): the two
         // storm cloud banks (`Main.cs:59376-59444`) - not the desert dunes.
         "Background_112",
         "Background_113",
@@ -845,7 +845,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Glow_25",
         "Glow_217",
         "Glow_310",
-        // `TextureAssets.Gem[j]` (`AssetInitializer.cs:455-458`) — the CTG
+        // `TextureAssets.Gem[j]` (`AssetInitializer.cs:760-763`) — the CTG
         // orbiting large-gem icons (`DrawPlayer_36_CTG`, `:3928-4005`).
         "Gem_0",
         "Gem_1",
@@ -855,7 +855,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Gem_5",
         "Gem_6",
         // W4-c46 — `TextureAssets.Ghost` (`Images/Ghost`,
-        // `AssetInitializer.cs:318`): the hardcore ghost's 4-row sheet
+        // `AssetInitializer.cs:623`): the hardcore ghost's 4-row sheet
         // (`LegacyPlayerRenderer.DrawGhost`, `:514-524`).
         "Ghost",
         // The mount sheets of the M2-MOUNT-1 ground set (`MountData`
@@ -923,7 +923,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Mount_DrillDiode",
         // S1-L-8b: the glow strips the mount rows now name (data-only until
         // the glow draw pass lands). The Drill's three `DrillMount[3..5]`
-        // (`Mount.cs:1323`/`:1327`/`:1329`, `AssetInitializer.cs:449-451`).
+        // (`Mount.cs:1323`/`:1327`/`:1329`, `AssetInitializer.cs:754-756`).
         "Mount_Glow_DrillRing",
         "Mount_Glow_DrillSeat",
         "Mount_Glow_DrillDiode",
@@ -954,7 +954,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // S1-L-8b: the `TextureAssets.GlowMask` strips the mount rows name —
         // SpookyWood 283 (`Mount.cs:1980`), WoF goat 284 (`:2095`), LavaShark
         // 285 (`:2187`), Bat 370 (`:2474`). They load as `Images/Glow_{id}`
-        // (`AssetInitializer.cs:352-354`). Data-only until the glow draw pass.
+        // (`AssetInitializer.cs:657-660`). Data-only until the glow draw pass.
         "Glow_283",
         "Glow_284",
         "Glow_285",
@@ -962,7 +962,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // The minecart rows and their `Mount.SetAsMinecart` cosmetic variants
         // (`Mount.cs:912-1110`): the base cart, the mech body + glow, wood and
         // fish cart textures, then the `Extra_*` strip per variant. S1-L-8b:
-        // the names are the actual content files (`AssetInitializer.cs:435-441`)
+        // the names are the actual content files (`AssetInitializer.cs:740-746`)
         // — the old `MinecartMechMount*`/`MinecartWoodMount`/`Mount_FishMinecart`/
         // `Mount_DesertMinecart` spellings matched no `.xnb`.
         "Mount_Minecart",
@@ -1059,7 +1059,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // the 592 suspended brazier's `GlowMask[294]` (`:9437`).
         "Extra_260",
         // W4-f50 deviation 3: `TextureAssets.Beetle` = `Images/BeetleOrb`
-        // (`AssetInitializer.cs:578`), the Beetle orb's 3-frame wing sheet
+        // (`AssetInitializer.cs:883`), the Beetle orb's 3-frame wing sheet
         // (`DrawPlayer_37_BeetleBuff`, `PlayerDrawLayers.cs:4007-4031`).
         "BeetleOrb",
         // W4-c39: the lantern-night sky (`LanternSky.cs:79`,
@@ -1072,23 +1072,23 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_71",
         "Extra_72",
         // W4-g12 doc-sweep: the glowing-mushroom-tree cap
-        // (`TextureAssets.ShroomCap`, `AssetInitializer.cs:532` —
+        // (`TextureAssets.ShroomCap`, `AssetInitializer.cs:837` —
         // `Images/Shroom_Tops`, the 3-frame 62x42 strip
         // `TileDrawing.cs:994-1006` draws over a type-72 trunk top).
         "Shroom_Tops",
         // W4-g12 doc-sweep: the coin spin strips (`TextureAssets.Coin[0..4]`,
-        // `AssetInitializer.cs:369` — `Images/Coin_<i>`, 1x8 frames,
-        // `CoinSlot.DrawItemCoin` `CoinSlot.cs:242-243`).
+        // `AssetInitializer.cs:674` — `Images/Coin_<i>`, 1x8 frames,
+        // `CoinSlot.DrawItemCoin` `CoinSlot.cs:254-258`).
         "Coin_0",
         "Coin_1",
         "Coin_2",
         "Coin_3",
         // Armor sheets: the whole `ArmorHead`/`ArmorBodyComposite`/`ArmorLeg`
         // families are enumerated in `load_static_sheets` (the `AssetInitializer.cs:
-        // 163-186` slot array — file number == armor slot), not hand-listed here.
+        // 466-489` slot array — file number == armor slot), not hand-listed here.
         // W4-d115 wiring round — the Acc_Neck layer family
         // (`TextureAssets.AccNeck[n]` = `Images/Acc_Neck_{n}`,
-        // `AssetInitializer.cs:223-226`; `ArmorIDs.Neck.Count` = 15,
+        // `AssetInitializer.cs:526-529`; `ArmorIDs.Neck.Count` = 15,
         // `ArmorIDs.cs:2325`). Index 0 has no file (the empty slot —
         // `DrawPlayer_20_NeckAcc` gates `neck > 0`, `PlayerDrawLayers.cs:
         // 2028`); 1..14 are the fourteen neck accessories (the Cross
@@ -1108,7 +1108,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Acc_Neck_12",
         "Acc_Neck_13",
         "Acc_Neck_14",
-        // The visible shield strips (`AssetInitializer.cs:219-221`,
+        // The visible shield strips (`AssetInitializer.cs:522-525`,
         // `TextureAssets.AccShield[slot]` = `Images/Acc_Shield_{slot}`,
         // slots 1..12; `DrawPlayer_25_Shield`, PlayerDrawLayers.cs:2954).
         "Acc_Shield_1",
@@ -1124,7 +1124,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Acc_Shield_11",
         "Acc_Shield_12",
         // The beard slots (`TextureAssets.AccBeard`, `ArmorIDs.Beard.Count`
-        // = 5, `AssetInitializer.cs:235-238`; files 1..4, index 0 empty). No
+        // = 5, `AssetInitializer.cs:538-541`; files 1..4, index 0 empty). No
         // draw arm consumes them yet, but the port carries the slot data
         // (`id_tables.rs`'s `ARMOR_BEARD`), so the atlas must agree.
         "Acc_Beard_1", "Acc_Beard_2", "Acc_Beard_3", "Acc_Beard_4",
@@ -1134,10 +1134,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `Acc_Front_{n}` (ArmorIDs.*.Count bounds each table).
         //
         // Retail ships only the plain `Images/Acc_HandsOff_1..13` and
-        // `Images/Acc_HandsOn_1..21` sheets (`AssetInitializer.cs:187-202`
+        // `Images/Acc_HandsOn_1..21` sheets (`AssetInitializer.cs:490-505`
         // loads those arrays from `Images/Acc_*`); the higher ArmorIDs slots
         // exist solely as the 360x224 composites under `Images/Accessories`
-        // (`:195-202`), which are not this atlas's plain-slot sheets. The
+        // (`:498-505`), which are not this atlas's plain-slot sheets. The
         // plain draw path already resolves `None` past 13/21, so the array
         // count must not enumerate them here (B18).
         "Acc_Back_1", "Acc_Back_2", "Acc_Back_3", "Acc_Back_4", "Acc_Back_5",
@@ -1509,7 +1509,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Logo",
         "Inventory_Back",
         "Inventory_Back2",
-        // W4-g56 — `ItemSlot.cs:2155-2158`: the favorited void-vault slot
+        // W4-g56 — `ItemSlot.cs:2130-2137`: the favorited void-vault slot
         // (context 32) swaps to `Inventory_Back19`.
         "Inventory_Back19",
         // K1-23/K1-5: the blocked-slot pulse (`ItemSlot.cs:2368`) and the
@@ -1525,16 +1525,16 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `ItemSlot.cs:2210-2216`: the closed hotbar's white frame for
         // `slot == Player.selectedItemState.Hotbar`.
         "Inventory_Back20",
-        // `ItemSlot.cs:2154`: the gold frame a *favorited* stack draws
+        // `ItemSlot.cs:2130-2132`: the gold frame a *favorited* stack draws
         // (`Main.OurFavoriteColor` is only the tooltip tint).
         "Inventory_Back10",
-        // K7-12: `ItemSlot.cs:2160-2165` — the new-and-shiny duplication cell.
+        // K7-12: `ItemSlot.cs:2138-2144` — the new-and-shiny duplication cell.
         "Inventory_Back15",
         // `Main.DrawNPCHousesInUI`'s empty housing cell (`:42080`) and the head
         // sheets it fills them with — one per town NPC the port ships
         // (`NPC.TypeToDefaultHeadIndex`, `NPC.cs:7510-7553`).
         "Inventory_Back11",
-        // `TextureAssets.NpcHead[0..NPCHeadID.Count]` (`AssetInitializer.cs:406-409`):
+        // `TextureAssets.NpcHead[0..NPCHeadID.Count]` (`AssetInitializer.cs:711-714`):
         // the full town-head range. The housing page and the map's town-head
         // overlay (`Main.DrawNPCHeadFriendly`, `Main.cs:56553`) both index it by
         // the vanilla head id; the shimmer variants (54-80) and the pet heads
@@ -1620,10 +1620,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_Head_78",
         "NPC_Head_79",
         "NPC_Head_80",
-        // `TextureAssets.NpcHeadBoss[0..40]` (`AssetInitializer.cs:410-413`):
+        // `TextureAssets.NpcHeadBoss[0..40]` (`AssetInitializer.cs:715-718`):
         // the boss-head overlay sheets (`Main.DrawNPCHeadBoss`,
         // `Main.cs:56562`), indexed by `GetBossHeadTextureIndex`
-        // (`NPCID.Sets.BossHeadTextures`, `NPCID.cs:10479`).
+        // (`NPCID.Sets.BossHeadTextures`, `NPCID.cs:4867`).
         "NPC_Head_Boss_0",
         "NPC_Head_Boss_1",
         "NPC_Head_Boss_2",
@@ -1670,10 +1670,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // DrawLife`, `:112-119`).
         "Heart2",
         "Bubble",
-        // `TextureAssets.Flame` (`AssetInitializer.cs:496`): the lava-budget
+        // `TextureAssets.Flame` (`AssetInitializer.cs:801`): the lava-budget
         // meter's flame (`Main.DrawInterface_Resources_Breath`, `Main.cs:43511`).
         "Flame",
-        // `TextureAssets.Hb1`/`Hb2` (`AssetInitializer.cs:404-405`): the
+        // `TextureAssets.Hb1`/`Hb2` (`AssetInitializer.cs:709-710`): the
         // ordinary NPC health bar's fill and depleted strips
         // (`Main.DrawHealthBar`, `Main.cs:22328-22418`).
         "HealthBar1",
@@ -1688,7 +1688,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/UI_quickicon1",
         // The map overlay layers (`Main.cs:66551`'s `Main.MapIcons`): the
         // spawn/bed markers, the ping animation and the layer Extras
-        // (`TextureAssets.Extra[n] = Images/Extra_n`, AssetInitializer.cs:365).
+        // (`TextureAssets.Extra[n] = Images/Extra_n`, AssetInitializer.cs:668-671).
         "UI/SpawnPoint",
         "UI/SpawnBed",
         "UI/MapPing",
@@ -1719,7 +1719,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_308",
         // S1-W4-g81 residuals: the builder-toggle column's sheets —
         // `TextureAssets.InfoIcon[13]` the hover ring (`Main.cs:47566`),
-        // `blockReplaceIcon[0]` (`UI/BlockReplace_0`, `AssetInitializer.cs:477`)
+        // `blockReplaceIcon[0]` (`UI/BlockReplace_0`, `AssetInitializer.cs:782`)
         // and `Extra[211]` the torch-swap icon (`Main.cs:42573`).
         "UI/InfoIcon_13",
         "UI/BlockReplace_0",
@@ -1741,7 +1741,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Cursor_9",
         "UI/Cursor_10",
         // The Main.DrawMap icon passes (W4-e17): the death marker
-        // (`TextureAssets.MapDeath`, `AssetInitializer.cs:338`) and the
+        // (`TextureAssets.MapDeath`, `AssetInitializer.cs:643`) and the
         // Potion-of-Return portals + golf marker (`DrawMiscMapIcons`,
         // `Main.cs:56466-56539`). The boss-head set rides the
         // `NPC_Head_Boss_0..39` block above (a8b02614).
@@ -1778,9 +1778,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Tick_Off",
         // `UI/ChestStack_0..3` — the quick-stack-all button's 4 frames
         // (`Main.cs:41838-41867`, `TextureAssets.ChestStack`,
-        // `AssetInitializer.cs:245-248`); `UI/Sort_0..1` — the sort-inventory
+        // `AssetInitializer.cs:548-551`); `UI/Sort_0..1` — the sort-inventory
         // button's idle/hover frames (`Main.cs:41891`, `TextureAssets.InventorySort`,
-        // `AssetInitializer.cs:275-278`). W4-g21 batch 3 hosts 62/63/64.
+        // `AssetInitializer.cs:580-583`). W4-g21 batch 3 hosts 62/63/64.
         "UI/ChestStack_0",
         "UI/ChestStack_1",
         "UI/ChestStack_2",
@@ -1788,14 +1788,14 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Sort_0",
         "UI/Sort_1",
         // `UI/House_Banner` — the world housing banner (`Main.cs:40783`,
-        // `TextureAssets.HouseBanner`, `AssetInitializer.cs:265`, W4-g21
+        // `TextureAssets.HouseBanner`, `AssetInitializer.cs:568`, W4-g21
         // batch 4 host 53).
         "UI/House_Banner",
         // W4-g21 batch 5 hosts 71/72/73 — the hotbar-lock icon
-        // (`TextureAssets.HbLock[0/1]`, `AssetInitializer.cs:475-476`), the
+        // (`TextureAssets.HbLock[0/1]`, `AssetInitializer.cs:780-781`), the
         // block-replacement icon (`TextureAssets.blockReplaceIcon[0]`,
-        // `:477`) and the torch-biome-swap icon (`TextureAssets.Extra[211]`,
-        // the `ExtrasID.Count` loop `:362-365`).
+        // `:782`) and the torch-biome-swap icon (`TextureAssets.Extra[211]`,
+        // the `ExtrasID.Count` loop `:668-671`).
         "Lock_0",
         "Lock_1",
         "UI/DisplaySlots_0",
@@ -1873,30 +1873,30 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Bestiary/Button_Search",
         "Text_Back",
         // W4-f28: the yoyo tooltip's OneDropLogo (`TextureAssets.OneDropLogo`,
-        // `AssetInitializer.cs:310` — `Images/OneDropLogo`): the 5-copy
+        // `AssetInitializer.cs:615` — `Images/OneDropLogo`): the 5-copy
         // shadow + tinted logo the tooltip draws over the yoyo row's " "
         // placeholder (`Main.cs:20834`).
         "OneDropLogo",
         // S1-E-10b: the town-chatter bubble (`TextureAssets.Chat`,
         // `Main.DrawNPCChatBubble` `Main.cs:43158`) and the dialogue
         // panel's back splices (`TextureAssets.ChatBack`,
-        // `NPCChatPanel.cs:71-72`; `AssetInitializer.cs:563-565`).
+        // `NPCChatPanel.cs:71-72`; `AssetInitializer.cs:868-870`).
         "Chat",
         "Chat_Back",
         // W4-f22: the placed-sign bubble (`TextureAssets.Chat2`,
         // `Main.DrawInterface_19_SignTileBubble` `Main.cs:45739-45760`;
-        // `AssetInitializer.cs:564`).
+        // `AssetInitializer.cs:869`).
         "Chat2",
         // W4-g58: the shop happiness icon strip (`TextureAssets.NPCHappiness`,
         // `Main.cs:41792-41796` — `Images/UI/NPCHappiness`, 4 frames).
         "UI/NPCHappiness",
         // W4-g58 retire: the chat-portrait backdrop
         // (`TextureAssets.NpcPortraitBackground`,
-        // `AssetInitializer.cs:650` — `Images/TownNPCs/Portraits/
+        // `AssetInitializer.cs:955` — `Images/TownNPCs/Portraits/
         // Portrait_Window`). The per-NPC portrait sheets pack in
         // `load_static_sheets` through
         // `ui::chat_portrait_data::packed_sheet_names` (the provider
-        // table's expansion — `NPCID.cs:5894-6073`).
+        // table's expansion — `NPCID.cs:216-391`).
         "TownNPCs/Portraits/Portrait_Window",
         // The emote sheet (`TextureAssets.Extra[48]`, `EmoteButton.cs:24`:
         // `Images/Extra_48`). The shop happiness strip is `UI/NPCHappiness`
@@ -1912,7 +1912,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Bestiary",
         "UI/Emotes",
         // The reforge button's idle/hover sheets (`TextureAssets.Reforge[0/1]`,
-        // `AssetInitializer.cs:293-296`; drawn at `Main.cs:41642-41647`, W4-g57).
+        // `AssetInitializer.cs:596-599`; drawn at `Main.cs:41642-41647`, W4-g57).
         "UI/Reforge_0",
         "UI/Reforge_1",
         "UI/Bestiary/Slot_Back",
@@ -2025,7 +2025,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Minimap/Valkyrie/MinimapButton_Reset",
         "UI/Minimap/Valkyrie/MinimapButton_ZoomIn",
         "UI/Minimap/Valkyrie/MinimapButton_ZoomOut",
-        // P4 map-style icon row (`AssetInitializer.cs:386-389`).
+        // P4 map-style icon row (`AssetInitializer.cs:691-694`).
         "Map_0",
         "Map_1",
         "Map_2",
@@ -2038,7 +2038,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // 928x248; `Main.cs:55434-55485`).
         "Map",
         // The biome backdrops behind the fullscreen map: `TextureAssets.MapBGs[i]
-        // = "Images/MapBG" + (i + 1)` (`AssetInitializer.cs:341-343`). Only the
+        // = "Images/MapBG" + (i + 1)` (`AssetInitializer.cs:646-649`). Only the
         // indices `map_bg_index` can select are listed; the unreachable `false`
         // guards (dungeon, glowshroom, corrupt/crimson/hallow/jungle, bloodMoon,
         // graveyard) can never pick theirs.
@@ -2100,10 +2100,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "MapBGOverlay7", // meteor
         "MapBGOverlay8", // pumpkin moon
         "MapBGOverlay9", // frost moon
-        // P5 settings sliders (`AssetInitializer.cs:345-349`): the
+        // P5 settings sliders (`AssetInitializer.cs:650-654`): the
         // `IngameOptions.DrawValueBar` chrome and the `Main.DrawMenu` HSL colour
         // sliders. `ColorHighlight` is `Images/UI/Slider_Highlight`, NOT
-        // `Images/ColorHighlight` (`AssetInitializer.cs:349`).
+        // `Images/ColorHighlight` (`AssetInitializer.cs:654`).
         "Hue",
         "ColorBar",
         "ColorBlip",
@@ -2810,7 +2810,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`Main.DrawProjDirect`, `Main.cs:28546`/`:28601-28605`/
         // `:28660-28666`): Chain16 for 171, Chain38/39 for 475,
         // Chains_4/5 for 505, Chains_6/7 for 506 (`TextureAssets.Chains`
-        // loads `Images/Chains_<i>`, `AssetInitializer.cs:579-581`).
+        // loads `Images/Chains_<i>`, `AssetInitializer.cs:884-887`).
         "Chain16",
         "Chain38",
         "Chain39",
@@ -2960,7 +2960,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // portal portrait strips (plus the Truffle's NPC_118). They are
         // bestiary-table rows (`BESTIARY_NPC_SHEET_IDS`) but were never in
         // the static pack list, so `atlas.sheet` answered `None` and the
-        // portrait drew blank. The C# `AssetInitializer.cs:127-130` loads
+        // portrait drew blank. The C# `AssetInitializer.cs:430-433` loads
         // `Images/NPC_<id>` for the bestiary's `TextureAssets.Npc[id]`.
         "NPC_118",
         "NPC_549",
@@ -2979,7 +2979,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // portrait strips for the bestiary slots appended to
         // `BESTIARY_NPC_SHEET_IDS` above whose `Images/NPC_<id>` file was not
         // packed yet (`BestiaryDatabaseNPCsPopulator.cs:765-800`: every
-        // non-Hide NPC has bestiary art; `AssetInitializer.cs:127-130` loads
+        // non-Hide NPC has bestiary art; `AssetInitializer.cs:430-433` loads
         // `Images/NPC_<id>` for the bestiary icon).
         "NPC_86",
         "NPC_87",
@@ -3031,6 +3031,28 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_627",
         "NPC_628",
         "NPC_629",
+        // AUDIT 3 follow-ups — sheets the NPC pass already asks for through
+        // `npc_tex_if_packed` and the player-layer follow-ups; appended last
+        // so the earlier slots keep their indexes.
+        // `TextureAssets.WraithEye` (`Images/Wraith_Eyes`, AssetInitializer.cs:627).
+        "Wraith_Eyes",
+        // `TextureAssets.EyeLaser` (`Images/Eye_Laser`, AssetInitializer.cs:874).
+        "Eye_Laser",
+        // `TextureAssets.BoneArm` / `BoneArm3` (`Images/Arm_Bone`, `Arm_Bone_3`,
+        // AssetInitializer.cs:934, :938).
+        "Arm_Bone",
+        "Arm_Bone_3",
+        // `TextureAssets.Npc[119]` / `Npc[248]` (the NPC loop,
+        // AssetInitializer.cs:430-433).
+        "NPC_119",
+        "NPC_248",
+        // `TextureAssets.Extra[153]`, `Extra[261]`, `Extra[289]` (the ExtrasID
+        // loop, AssetInitializer.cs:668-671).
+        "Extra_153",
+        "Extra_261",
+        "Extra_289",
+        // `TextureAssets.Logo2` (`Images/Logo2`, AssetInitializer.cs:788).
+        "Logo2",
 ];
 
 
@@ -3076,9 +3098,9 @@ pub(crate) const PLAYER_DISPLAY_DOLL_ALIAS_PARTS: [u8; 9] = [1, 2, 4, 6, 8, 11, 
 /// owns every piece the character-creation screen reads.
 pub(crate) const PLAYER_VARIANT_PARENT: [u8; 12] = [0, 0, 0, 0, 0, 4, 4, 4, 0, 4, 0, 10];
 
-/// `TextureAssets.PlayerHair.Length` (`GameContent/TextureAssets.cs:693`):
+/// `TextureAssets.PlayerHair.Length` (`GameContent/TextureAssets.cs:588`):
 /// 228 entries, index `i` = `Images/Player_Hair_{i+1}`
-/// (`Initializers/AssetInitializer.cs:155-158`).
+/// (`Initializers/AssetInitializer.cs:458-461`).
 pub(crate) const PLAYER_HAIR_SHEETS: usize = 228;
 
 /// The world-independent half of [`load_world_images`]: the backgrounds, the
@@ -3150,8 +3172,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             }
         }
     }
-    // `TextureAssets.PlayerHair` (`GameContent/TextureAssets.cs:693`,
-    // `Initializers/AssetInitializer.cs:155-158`): the 228 hairstyle strips,
+    // `TextureAssets.PlayerHair` (`GameContent/TextureAssets.cs:588`,
+    // `Initializers/AssetInitializer.cs:458-461`): the 228 hairstyle strips,
     // file `index + 1`. The creation hair grid builds one
     // `UIHairStyleButton` per available style (`UICharacterCreation.cs:291-302`)
     // and each cell draws `TextureAssets.PlayerHair[HairStyleId]` through
@@ -3208,7 +3230,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             images.push(img);
         }
     }
-    // The armor texture arrays (`Initializers/AssetInitializer.cs:163-186`):
+    // The armor texture arrays (`Initializers/AssetInitializer.cs:466-489`):
     // `TextureAssets.ArmorHead/ ArmorBodyComposite / ArmorLeg` are indexed by
     // the vanilla armor slot itself, and the file number equals the slot —
     // `Armor_Head_{slot}`, `Armor_Legs_{slot}` and the 1.4.4+ body composite
@@ -3239,7 +3261,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // W4-g58 retire: the chat-portrait sheets (`NPCID.Sets.NPCPortraits`,
-    // `NPCID.cs:5894-6073`). The C# requests each lazily on first draw
+    // `NPCID.cs:216-391`). The C# requests each lazily on first draw
     // (`BasicNPCPortrait.GetDrawData`, `NPCID.cs:77-80`); the port packs
     // the ported roster's stems + `_shimmer` twins + the Zoologist `b`
     // pair up front (the eager static-pack precedent, E-4b) — a missing
@@ -3271,7 +3293,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
 
-    // Every item icon the content carries: `AssetInitializer.cs:111-125` fills
+    // Every item icon the content carries: `AssetInitializer.cs:418-429` fills
     // `TextureAssets.Item[i]` with `Images/Item_<i>` for the whole `ItemID`
     // range, so the loader enumerates the files instead of a hand-list — an id
     // whose file is absent simply never registers and its draw code falls
@@ -3280,9 +3302,9 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // sort breaks size ties by input order. C5: decoded on Rayon's pool,
     // `par_iter().collect()` keeps iterator order.
     //
-    // The `TextureCopyLoad` aliases (`ItemID.cs:1314`) are excluded here — the
+    // The `TextureCopyLoad` aliases (`ItemID.cs:1094`) are excluded here — the
     // C# `if/else` copies the source texture and never loads the alias's own
-    // file (`AssetInitializer.cs:117-125`), even where one exists on disk; the
+    // file (`AssetInitializer.cs:420-428`), even where one exists on disk; the
     // alias rects are added by `apply_texture_copy_load` in `Lookups::build`.
     let item_ids: Vec<u16> = enumerate_item_icon_ids(dir)
         .into_iter()
@@ -3301,8 +3323,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     }
 
     // W4-d122: the coin spin sheets (`TextureAssets.Coin[0..3]`,
-    // `Images/Coin_0..3`, `AssetInitializer.cs:369`) — the savings draw's
-    // `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:242`), one 8-frame
+    // `Images/Coin_0..3`, `AssetInitializer.cs:674`) — the savings draw's
+    // `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:254-258`), one 8-frame
     // vertical strip per denomination. A missing file falls back to the
     // static `Item_71..74` icon (`coin_anim_uv`).
     for i in 0..4 {
@@ -3324,7 +3346,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // The gore sheets (`TextureAssets.Gore[type]`, `Images/Gore_<id>`,
-    // `AssetInitializer.cs:135-137`): the `Main.DrawGore` source
+    // `AssetInitializer.cs:438-441`): the `Main.DrawGore` source
     // (`Main.cs:21873-21907`). The C# `LoadGore` requests them lazily
     // (`Main.cs:59100-59106`); the port packs the whole ~0.7 MB set up front
     // like the items — a missing file just leaves that type undrawn.
@@ -3426,7 +3448,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
 
-    // `TextureAssets.Flames` (`AssetInitializer.cs:382-384`): the tile-flame
+    // `TextureAssets.Flames` (`AssetInitializer.cs:687-690`): the tile-flame
     // overlays `DrawSingleTile_Flames` draws over torches and furniture.
     for i in 0..18u16 {
         let name = format!("Flame_{i}");
@@ -3453,11 +3475,11 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     }
 
     // S1-W4-g81 residuals: the wiring-UI sheets. `TextureAssets.WireUi[0..12]`
-    // loads as `Images/UI/Wires_<i>` (`AssetInitializer.cs:299-302`) — the
+    // loads as `Images/UI/Wires_<i>` (`AssetInitializer.cs:604-607`) — the
     // multicolor wrench's radial petals (`WiresUI.WiresRadial`,
     // `WiresUI.cs:266-281`/`:438-453`) and the kite ghost's actuator stamp
     // (`WireUi[11]`, `Main.cs:31665+`); `TextureAssets.BuilderAcc` is
-    // `Images/UI/BuilderIcons` (`:303`) — the cursor-area channel badges
+    // `Images/UI/BuilderIcons` (`:608`) — the cursor-area channel badges
     // (`WiresUI.cs:531-535`) and the builder-toggle column
     // (`Main.DrawBuilderAccToggles`, `Main.cs:47384`).
     for i in 0..12u16 {
@@ -3469,7 +3491,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     if let Ok(img) = load_png(dir, "UI/BuilderIcons", SheetLayout::Raw) {
         images.push(img);
     }
-    // `TextureAssets.HighlightMask[type]` (`AssetInitializer.cs:356-362`):
+    // `TextureAssets.HighlightMask[type]` (`AssetInitializer.cs:661-667`):
     // the smart-cursor selection-outline sheets, one per `HasOutlines` id
     // (`TileID.cs:551`, 95 ids), loaded from `Images/Misc/TileOutlines/
     // Tiles_<id>` — W4-g86 seam 2, the atlas feed of
@@ -3488,7 +3510,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
 
     // The tile-side glow sheets of `DrawSingleTile_Flames`
     // (`TileDrawing.cs:2684-2825`, `:3463-3491`): `TextureAssets.GlowMask`
-    // loads as `Images/Glow_{id}` (`AssetInitializer.cs:352-354`) and the
+    // loads as `Images/Glow_{id}` (`AssetInitializer.cs:657-660`) and the
     // named single sheets keep their own names.
     for name in GLOW_SHEET_NAMES {
         match load_png(dir, name, SheetLayout::Raw) {
@@ -3581,7 +3603,7 @@ impl UiFont {
     }
 }
 
-/// The decoded retail fonts (`AssetInitializer.cs:89-93` requests the same
+/// The decoded retail fonts (`AssetInitializer.cs:112-116` requests the same
 /// five) plus the packed BC2 page array they upload into. `atlas` is `None`
 /// only when every font failed to decode (PNG-only fallback).
 pub struct LoadedFonts {
@@ -3652,7 +3674,7 @@ pub fn load_fonts() -> LoadedFonts {
     };
 
     // One slot per name (the C# keeps five independent `FontAssets` slots —
-    // `AssetInitializer.cs:89-93`), so a failed decode leaves that slot empty
+    // `AssetInitializer.cs:112-116`), so a failed decode leaves that slot empty
     // instead of shifting every later font up by one.
     let mut decoded: Vec<Option<tr_content::DynamicSpriteFont>> =
         Vec::with_capacity(names.len());
@@ -3770,9 +3792,10 @@ pub struct FrameTex {
     pub opaque: bool,
 }
 
-/// The named non-`GlowMask` sheets looked up by texture name: the
-/// `DrawSingleTile_Flames` branches (`AssetInitializer.cs:312-331`, `:576-577`)
-/// plus the Acorn Slingshot's `Extra_285` held sprite.
+/// The named sheets looked up by texture name: the `DrawSingleTile_Flames`
+/// branches (`TextureAssets.GlowMask[id]`, `AssetInitializer.cs:657-660`)
+/// plus the Acorn Slingshot's `Extra_285` held sprite (ExtrasID loop,
+/// `AssetInitializer.cs:668-671`).
 const GLOW_SHEET_NAMES: &[&str] = &[
     // `TextureAssets.Extra[285]` — the Acorn Slingshot's held sprite
     // (`PlayerDrawLayers.cs:3072-3076`), resolved through the keyed
@@ -4026,7 +4049,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     // `TextureAssets.CageTop[style]` — the critter-cage caps the cage-lid arm
     // draws (`TileDrawing.cs:1667-1672`, `LookupCageTopDrawTexture :1494-1505`,
     // `render/tiles.rs`'s `glow_uv("CageTop_<style>")`). The C# array is five
-    // entries (`TextureAssets.cs:688`, `AssetInitializer.cs:516-518`) and the
+    // entries (`TextureAssets.cs:434`, `AssetInitializer.cs:821-824`) and the
     // `CritterCageLidStyle` table only holds 0..4.
     "CageTop_0",
     "CageTop_1",
@@ -4260,14 +4283,18 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // E8 merge: the c10 12-critter slot tail dropped (d40/c8's slots above).
         // W4-d33 — the dragonfly family's TWO visible bestiary cards: the
         // Red 599 "Dragonfly" (the five Hide=true colours fold onto it,
-        // `ContentSamples.cs:1043-1047`) + the Gold 601 "Gold Dragonfly".
+        // `ContentSamples.cs:1029-1033`) + the Gold 601 "Gold Dragonfly".
         // Appended last for the same reason.
         599, 601,
         // W4-d33 wiring — the three fairy critters' OWN visible cards
-        // (583/584/585, no Hide rows — `NPCID.cs:5148-5169`). The windy
-        // balloon 594 takes NO sheet slot: its card draws the
-        // CustomTexturePath portrait (`bestiary_custom_portraits`,
-        // `NPCID.cs:5232-5239` — the 7/10/13 custom rows' precedent).
+        // (583/584/585, no Hide rows — `NPCID.cs:9716-9739`). The windy
+        // balloon 594 takes its own sheet slot below like every NPC (the C#
+        // NPC loop at `AssetInitializer.cs:430-433` loads `Images/NPC_594`),
+        // but its bestiary card draws the CustomTexturePath portrait first
+        // (`bestiary_custom_portraits`; `NPCID.cs:9801-9808`,
+        // `UnlockableNPCEntryIcon.cs:74-81,197-200`) — the same precedence as
+        // the 7/10/13 custom rows (`NPCID.cs:5873-5883`, `:5897-5907`,
+        // `:5921-5931`).
         // Appended last for the same reason. d42 batch-2/3's rows,
         // constants-copy (keep-one d37c-E3).
         583, 584, 585,
@@ -4451,7 +4478,7 @@ pub struct Lookups {
     pub liquid_parts: Vec<Option<tr_render::SheetRect>>,
     /// `Waterfall_0..27` (`WaterfallManager.waterfallTexture`).
     pub waterfalls: [Option<tr_render::SheetRect>; tr_core::waterfall::MAX_TYPES],
-    /// `TextureAssets.Flames` (`Images/Flame_0..17`, `AssetInitializer.cs:382-384`).
+    /// `TextureAssets.Flames` (`Images/Flame_0..17`, `AssetInitializer.cs:687-690`).
     pub flames: [Option<tr_render::SheetRect>; 18],
     /// The named sheets keyed by C# texture name (`Images/Glow_{id}` and the
     /// other named single sheets, incl. the held-item `Extra_285`).
@@ -4475,11 +4502,11 @@ pub struct Lookups {
     /// `Main.cs:28546`/`:28601-28605`/`:28660-28666`).
     pub coil_chains: HashMap<&'static str, tr_render::SheetRect>,
     /// M4-PROJ-4c: the yoyo and counterweight sprite sheets, keyed by the
-    /// projectile id (`Projectile_<id>` naming, the `AssetInitializer.cs:124`
+    /// projectile id (`Projectile_<id>` naming, the `AssetInitializer.cs:436`
     /// convention the `item_icons` scan uses).
     pub yoyo_sprites: std::collections::HashMap<u16, tr_render::SheetRect>,
     /// `TextureAssets.Gore[type]` — one packed sheet per gore id whose
-    /// `Images/Gore_<id>` file exists (`AssetInitializer.cs:135-137`), the
+    /// `Images/Gore_<id>` file exists (`AssetInitializer.cs:438-441`), the
     /// `Main.DrawGore` source (`Main.cs:21873-21907`). Includes the leaf
     /// gores 910/911 (packed via `STATIC_SHEET_NAMES`) and every other
     /// leaf style (914 &c.) — W4-g68 draws all leaf gores through this map.
@@ -4487,14 +4514,14 @@ pub struct Lookups {
     /// `Item_71..74`: copper/silver/gold/platinum coin sprites — the
     /// INVENTORY icons; the revenge map markers draw [`Self::coin_anim`].
     pub coins: [Option<tr_render::SheetRect>; 4],
-    /// `Coin_0..3` (`TextureAssets.Coin`, `AssetInitializer.cs:367-370`):
+    /// `Coin_0..3` (`TextureAssets.Coin`, `AssetInitializer.cs:672-675`):
     /// the coin SPIN strips — 8 vertical frames each, the
-    /// `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:242-243`). The shop
+    /// `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:254-258`). The shop
     /// savings pile draws these (`ItemSlot.DrawSavings`, W4-g58 D5).
     pub coin_strips: [Option<tr_render::SheetRect>; 4],
     /// W4-d122: `TextureAssets.Coin[0..3]` (`Images/Coin_0..3`,
-    /// `AssetInitializer.cs:369`) — the 8-frame vertical spin strips
-    /// `CoinSlot.DrawItemCoin` reads (`CoinSlot.cs:242-243`'s
+    /// `AssetInitializer.cs:674`) — the 8-frame vertical spin strips
+    /// `CoinSlot.DrawItemCoin` reads (`CoinSlot.cs:254-258`'s
     /// `Frame(1, 8, 0, coinFrame)`); the savings draw's coin icons.
     pub coin_anim: [Option<tr_render::SheetRect>; 4],
     /// Vanilla HUD textures (`Images/Inventory_Back`, `Heart`, ...).
@@ -4507,21 +4534,21 @@ pub struct Lookups {
     /// `Inventory_Back9`: the hotbar row frame inside the open inventory.
     pub ui_back_hotbar: Option<tr_render::SheetRect>,
     /// `Inventory_Back10`: the gold frame a favorited stack draws
-    /// (`ItemSlot.cs:2154`).
+    /// (`ItemSlot.cs:2130-2132`).
     pub ui_back10: Option<tr_render::SheetRect>,
     /// `Inventory_Back11`: the empty cell of the housing page
-    /// (`Main.cs:42080`).
+    /// (`Main.cs:43172`).
     pub ui_back11: Option<tr_render::SheetRect>,
     /// `Inventory_Back15`: the new-and-shiny frame
-    /// (`ItemSlot.cs:2160-2165`, the duplication grid's override).
+    /// (`ItemSlot.cs:2138-2144`, the duplication grid's override).
     pub ui_back15: Option<tr_render::SheetRect>,
     /// `TextureAssets.NpcHead[head]`, indexed by the vanilla head id
     /// (`NPCHeadID`): the town heads the housing page draws. Absent entries are
     /// heads the port ships no NPC for.
     pub npc_heads: Vec<Option<tr_render::SheetRect>>,
-    /// `TextureAssets.MapDeath` (`AssetInitializer.cs:338`): the player
+    /// `TextureAssets.MapDeath` (`AssetInitializer.cs:643`): the player
     /// death marker (`Main.DrawPlayerDeathMarker`, `Main.cs:56446-56464`)
-    /// and the revenge marker's fallback sheet (`CoinLossRevengeSystem.cs:261`).
+    /// and the revenge marker's fallback sheet (`CoinLossRevengeSystem.cs:285`).
     pub map_death: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[173/175/176]` — `DrawMiscMapIcons`'
     /// Potion-of-Return exit/home portals + the golf marker
@@ -4529,9 +4556,9 @@ pub struct Lookups {
     pub extra_173: Option<tr_render::SheetRect>,
     pub extra_175: Option<tr_render::SheetRect>,
     pub extra_176: Option<tr_render::SheetRect>,
-    /// `TextureAssets.NpcHeadBoss[0..40]` (`AssetInitializer.cs:410-413`):
+    /// `TextureAssets.NpcHeadBoss[0..40]` (`AssetInitializer.cs:715-718`):
     /// the boss-head overlay sheets, indexed by `GetBossHeadTextureIndex`
-    /// (`NPCID.Sets.BossHeadTextures`, `NPCID.cs:10479`). Absent entries are
+    /// (`NPCID.Sets.BossHeadTextures`, `NPCID.cs:4867`). Absent entries are
     /// heads whose sheet file the atlas never packed.
     pub npc_boss_heads: Vec<Option<tr_render::SheetRect>>,
     /// `TextureAssets.BlackTile` (`Images/Black_Tile`): the white tintable
@@ -4575,7 +4602,7 @@ pub struct Lookups {
     /// builder-toggle column's hover ring (`Main.cs:47566`). S1-W4-g81.
     pub info_icon_13: Option<tr_render::SheetRect>,
     /// `Images/UI/BlockReplace_0` (`TextureAssets.blockReplaceIcon[0]`,
-    /// `AssetInitializer.cs:477`): the block-replacer toggle's 3-frame
+    /// `AssetInitializer.cs:782`): the block-replacer toggle's 3-frame
     /// sheet (`Main.cs:42533-42534`). S1-W4-g81.
     pub block_replace_0: Option<tr_render::SheetRect>,
     /// `Images/Extra_211` (`TextureAssets.Extra[211]`): the torch-biome
@@ -4644,7 +4671,7 @@ pub struct Lookups {
     /// every Life-Fruit heart (`ClassicPlayerResourcesDisplaySet.cs:112-119`).
     pub ui_heart2: Option<tr_render::SheetRect>,
     pub ui_bubble: Option<tr_render::SheetRect>,
-    /// `TextureAssets.Flame` (`Images/Flame`, `AssetInitializer.cs:496`): the
+    /// `TextureAssets.Flame` (`Images/Flame`, `AssetInitializer.cs:801`): the
     /// lava-budget meter's flame (`Main.DrawInterface_Resources_Breath`,
     /// `Main.cs:43511`), 22x22 like the Bubble.
     pub ui_flame: Option<tr_render::SheetRect>,
@@ -4657,7 +4684,7 @@ pub struct Lookups {
     pub ui_boss_bar: Option<tr_render::SheetRect>,
     /// `NPC_Head_Boss_7` — the boss-bar icon (`CommonBossBigProgressBar.cs:34`).
     /// King Slime (NPC 50) is head index 7 in `BossHeadTextures`
-    /// (`NPCID.cs:10479`: `... 50, 7, ...`), which is the head sheet
+    /// (`NPCID.cs:4867`: `... 50, 7, ...`), which is the head sheet
     /// `GetBossHeadTextureIndex` resolves for it (`NPC.cs:7557-7585`).
     pub ui_boss_head: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_0` / `Cursor_1`: the vanilla mouse cursor
@@ -4670,11 +4697,11 @@ pub struct Lookups {
     /// (the 4/5 gap collapsed) — see [`Lookups::cursor_override`]. W4-e19.
     pub cursor_overrides: [Option<tr_render::SheetRect>; 6],
     /// `Images/UI/Wires_0..11` (`TextureAssets.WireUi`,
-    /// `AssetInitializer.cs:299-302`): the wiring radial's petals/glyphs and
+    /// `AssetInitializer.cs:604-607`): the wiring radial's petals/glyphs and
     /// the kite ghost's actuator stamp (`[11]`). S1-W4-g81 residuals.
     pub wire_ui: [Option<tr_render::SheetRect>; 12],
     /// `Images/UI/BuilderIcons` (`TextureAssets.BuilderAcc`,
-    /// `AssetInitializer.cs:303`): the cursor-area channel badges + the
+    /// `AssetInitializer.cs:608`): the cursor-area channel badges + the
     /// builder-toggle column. S1-W4-g81 residuals.
     pub builder_acc: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_11` (`TextureAssets.Cursors[11]`): the thick-cursor
@@ -4689,7 +4716,7 @@ pub struct Lookups {
     /// `Inventory_Back13`: the tooltip panel 9-slice (`Utils.DrawInvBG`).
     pub ui_inv_bg13: Option<tr_render::SheetRect>,
     /// `Images/OneDropLogo` (`TextureAssets.OneDropLogo`,
-    /// `AssetInitializer.cs:310`): the yoyo tooltip's logo — the 5-copy
+    /// `AssetInitializer.cs:615`): the yoyo tooltip's logo — the 5-copy
     /// shadow + tinted draw over the yoyo row's " " placeholder
     /// (`Main.cs:20834`).
     pub one_drop_logo: Option<tr_render::SheetRect>,
@@ -4703,7 +4730,7 @@ pub struct Lookups {
     /// 2218-2221` — contexts 4 AND 32, W4-g56).
     pub ui_back2: Option<tr_render::SheetRect>,
     /// `Inventory_Back19`: the favorited void-vault slot frame
-    /// (`ItemSlot.cs:2155-2158` — context 32's favorite swap, W4-g56).
+    /// (`ItemSlot.cs:2130-2137` — context 32's favorite swap, W4-g56).
     pub ui_back19: Option<tr_render::SheetRect>,
     /// `Inventory_Back6`: shop slot frame (`ItemSlot.cs:2292`).
     pub ui_back6: Option<tr_render::SheetRect>,
@@ -4741,12 +4768,12 @@ pub struct Lookups {
     /// W4-g21 batch 4 host 53).
     pub house_banner: Option<tr_render::SheetRect>,
     /// `Images/Lock_0`/`Lock_1` (`TextureAssets.HbLock[0/1]`,
-    /// `AssetInitializer.cs:475-476`): the hotbar-lock icon's locked/unlocked
+    /// `AssetInitializer.cs:780-781`): the hotbar-lock icon's locked/unlocked
     /// frames (`Main.DrawHotbarLockIcon`, `Main.cs:42488`, W4-g21 batch 5
     /// host 71). Index 0 = locked, 1 = unlocked.
     pub hb_lock: [Option<tr_render::SheetRect>; 2],
     /// `Images/UI/BlockReplace_0` (`TextureAssets.blockReplaceIcon[0]`,
-    /// `AssetInitializer.cs:477`): the block-replacement icon's 3-frame
+    /// `AssetInitializer.cs:782`): the block-replacement icon's 3-frame
     /// strip (`Main.DrawBlockReplacementIcon`, `Main.cs:42533`, W4-g21
     /// batch 5 host 72).
     pub block_replace: Option<tr_render::SheetRect>,
@@ -4841,13 +4868,13 @@ pub struct Lookups {
     /// (`DrawBestiaryIcon`, `Main.cs:43599`).
     pub ui_bestiary_button: Option<tr_render::SheetRect>,
     /// `Images/UI/Emotes` (`TextureAssets.EmoteMenuButton`,
-    /// `AssetInitializer.cs:313`): the emote bubbles button's 2-frame sheet
+    /// `AssetInitializer.cs:618`): the emote bubbles button's 2-frame sheet
     /// (`DrawEmoteBubblesButton`, `Main.cs:43543`). The button had a hitbox
     /// and a click handler but no sprite until §14 because the sheet was
     /// never packed.
     pub ui_emote_button: Option<tr_render::SheetRect>,
     /// `Images/UI/Reforge_0`/`Reforge_1` (`TextureAssets.Reforge[0/1]`,
-    /// `AssetInitializer.cs:293-296`): the reforge menu's hammer button —
+    /// `AssetInitializer.cs:596-599`): the reforge menu's hammer button —
     /// `[0]` idle, `[1]` hovered (`Main.cs:41642-41647`, W4-g57).
     pub ui_reforge: [Option<tr_render::SheetRect>; 2],
     /// The bestiary card stack (`UIBestiaryEntryButton.cs:40-86`): the cell
@@ -4929,15 +4956,15 @@ pub struct Lookups {
     pub ach_categories: Option<tr_render::SheetRect>,
     /// `Images/Text_Back`: the chat input strip (`Main.cs:40947-40976`).
     pub ui_text_back: Option<tr_render::SheetRect>,
-    /// `Images/Chat` (`TextureAssets.Chat`, `AssetInitializer.cs:563`):
+    /// `Images/Chat` (`TextureAssets.Chat`, `AssetInitializer.cs:868`):
     /// the town-NPC hover bubble (`Main.DrawNPCChatBubble`,
     /// `Main.cs:43135-43161`).
     pub ui_chat_bubble: Option<tr_render::SheetRect>,
     /// `Images/Chat_Back` (`TextureAssets.ChatBack`,
-    /// `AssetInitializer.cs:565`): the dialogue panel's top/bottom
+    /// `AssetInitializer.cs:870`): the dialogue panel's top/bottom
     /// splices (`NPCChatPanel.cs:71-72`).
     pub ui_chat_back: Option<tr_render::SheetRect>,
-    /// `Images/Chat2` (`TextureAssets.Chat2`, `AssetInitializer.cs:564`):
+    /// `Images/Chat2` (`TextureAssets.Chat2`, `AssetInitializer.cs:869`):
     /// the placed-sign bubble (`Main.DrawInterface_19_SignTileBubble`,
     /// `Main.cs:45739-45760`). W4-f22.
     pub ui_sign_bubble: Option<tr_render::SheetRect>,
@@ -4947,12 +4974,12 @@ pub struct Lookups {
     /// (`:41794`).
     pub ui_npc_happiness: Option<tr_render::SheetRect>,
     /// `Images/TownNPCs/Portraits/Portrait_Window`
-    /// (`TextureAssets.NpcPortraitBackground`, `AssetInitializer.cs:650`):
+    /// (`TextureAssets.NpcPortraitBackground`, `AssetInitializer.cs:955`):
     /// the chat portrait's backdrop (`Main.DrawNPCPortrait`,
     /// `Main.cs:40338`/`:40373`).
     pub npc_portrait_background: Option<tr_render::SheetRect>,
     /// The per-NPC chat-portrait sheets (`NPCID.Sets.NPCPortraits`,
-    /// `NPCID.cs:5894-6073`) keyed by sheet name (`Portrait_Merchant`,
+    /// `NPCID.cs:216-391`) keyed by sheet name (`Portrait_Merchant`,
     /// `Portrait_Merchant_shimmer`, … — `ui::chat_portrait` resolves the
     /// provider's name). The Detailed arm draws them (`Main.cs:40377`).
     pub chat_portraits: std::collections::HashMap<String, tr_render::SheetRect>,
@@ -4975,7 +5002,7 @@ pub struct Lookups {
     /// icon sheets, indexed by [`INVASION_ICON_EXTRAS`] (`Main.cs:49071-49115`).
     pub invasion_icons: [Option<tr_render::SheetRect>; 7],
     /// `Images/UI/Slider_Highlight`: the hover overlay — `TextureAssets.ColorHighlight`
-    /// (`AssetInitializer.cs:349`; NOT `Images/ColorHighlight`), 178x16.
+    /// (`AssetInitializer.cs:654`; NOT `Images/ColorHighlight`), 178x16.
     pub ui_slider_highlight: Option<tr_render::SheetRect>,
     // --- P6 front-end sheets (the character/world select + creation screens) ---
     /// P6 card buttons (`UICharacterListItem.cs:52-60`): Play,
@@ -5135,7 +5162,7 @@ pub struct Lookups {
     /// `UI/Minimap/<style>/MinimapButton_{ZoomIn,ZoomOut,Reset}` (`:33-35`), the
     /// index order of `MinimapFrame.cs:189-191` (`BUTTON_*`).
     pub minimap_buttons: [[Option<tr_render::SheetRect>; 3]; 9],
-    /// `Images/Map_0..7` (`AssetInitializer.cs:386-389`).
+    /// `Images/Map_0..7` (`AssetInitializer.cs:691-694`).
     pub map_icons: [Option<tr_render::SheetRect>; 8],
     /// Frames that do not sit on the 18 px grid (furniture and other important
     /// tiles). Populated lazily; bounded by the number of distinct visible frames.
@@ -5273,7 +5300,7 @@ impl Lookups {
                 })
                 .collect(),
             // Every `Gore_<id>` sheet that made it into the atlas, keyed by
-            // the parsed id (`AssetInitializer.cs:135-137` names them
+            // the parsed id (`AssetInitializer.cs:438-441` names them
             // `Images/Gore_<l>`) — the same prefix scan as `item_icons`; an
             // id without a texture file never registers, so `DrawGore`
             // skips it like the lazy `LoadGore` never resolving.
@@ -5321,9 +5348,9 @@ impl Lookups {
                 )
             }),
             // Every `Item_<id>` sheet that made it into the atlas, keyed by the
-            // parsed id (`AssetInitializer.cs:124` names them
+            // parsed id (`AssetInitializer.cs:427` names them
             // `Images/Item_<i>`), plus the `TextureCopyLoad` aliases resolved
-            // to their source rect (`AssetInitializer.cs:117-120`). An id
+            // to their source rect (`AssetInitializer.cs:420-424`). An id
             // without a texture file stays absent unless it aliases one, so the
             // draw code's coin/wall/tile fallbacks (`item.rs`) stay reachable;
             // the map content is iteration-order independent, so building it
@@ -5904,7 +5931,7 @@ impl Lookups {
     }
 
     /// One frame of a coin SPIN strip (`CoinSlot.DrawItemCoin`,
-    /// `CoinSlot.cs:242-243`: `TextureAssets.Coin[coinType-71].Frame(1, 8,
+    /// `CoinSlot.cs:254-258`: `TextureAssets.Coin[coinType-71].Frame(1, 8,
     /// 0, coinFrame)`). Returns `(uv, frame_w, frame_h)` — the frame is
     /// `width × height/8` (`Utils.Frame`, `Utils.cs:1356-1385`). `kind` is
     /// 0 copper .. 3 platinum; `frame` is the 0..7 spin row.
@@ -5946,7 +5973,7 @@ impl Lookups {
 
     /// W4-d122: one spin frame of a coin strip — `CoinSlot.DrawItemCoin`'s
     /// `TextureAssets.Coin[coinType - 71].Value.Frame(1, 8, 0, coinFrame)`
-    /// (`CoinSlot.cs:242-243`). Returns the UV + the frame's pixel size;
+    /// (`CoinSlot.cs:254-258`). Returns the UV + the frame's pixel size;
     /// the static `Item_71..74` icon stands in when the strip is absent
     /// (frame 0's whole sheet — the no-animation fallback).
     pub fn coin_anim_uv(&self, kind: usize, frame: i32) -> Option<([f32; 4], f32, f32)> {
@@ -5986,11 +6013,12 @@ impl Lookups {
         ))
     }
 
-    /// UV and frame size of a projectile sprite - `Main.DrawProj`'s
-    /// `TextureAssets.Projectile[type].Value.Frame(1, Main.projFrames[type], 0,
-    /// frame)` (`Main.cs:27929-27943`): the sheet sliced into `frames` equal
-    /// rows. `None` when the kind's sheet is not packed (the shuriken fallback
-    /// covers it).
+    /// UV and frame size of a projectile sprite - `Main.DrawProjDirect`'s
+    /// `num160 = TextureAssets.Projectile[proj.type].Height() / projFrames[proj.type]`
+    /// and `y10 = num160 * proj.frame` (`Main.cs:30888-30890`; the matching
+    /// `Frame(1, projFrames[proj.type], 0, proj.frame)` form at `:32788`): the
+    /// sheet sliced into `frames` equal rows. `None` when the kind's sheet is
+    /// not packed (the shuriken fallback covers it).
     pub fn proj_frame(&self, kind: u16, frame: u32) -> Option<([f32; 4], f32, f32)> {
         let rect = self.proj_sheets.get(&kind)?;
         let frames = crate::projectile::proj_frames(kind).max(1);
@@ -6764,7 +6792,7 @@ mod tests {
     /// source (`enumerate_buff_icon_ids` → `Lookups.buff_icons`, the
     /// `draw_buffs`/`DrawBuffIcon` reader, `Main.cs:43310-43315`): sorted,
     /// non-`Buff_`/non-numeric ignored — the `test_DW_4_1` shape
-    /// for the `Buff_` prefix (`AssetInitializer.cs:420` loads one
+    /// for the `Buff_` prefix (`AssetInitializer.cs:723-726` loads one
     /// `Images/Buff_<id>` per id; no frame metadata exists).
     #[test]
     fn w4_f12_seal_buff_icon_enumeration_sorted() {
@@ -7099,7 +7127,7 @@ mod tests {
         eprintln!("static-half reuse: {first_ms} ms then {second_ms} ms");
     }
 
-    /// The `TextureCopyLoad` table itself (`ItemID.cs:1314`): every alias walks
+    /// The `TextureCopyLoad` table itself (`ItemID.cs:1094`): every alias walks
     /// to a file-backed id, the known chain resolves, and the pair count matches
     /// the C# set. Pure — no retail content needed.
     #[test]
@@ -7107,7 +7135,7 @@ mod tests {
         assert_eq!(
             TEXTURE_COPY_LOAD.len(),
             67,
-            "ItemID.cs:1314 declares 67 copy-load aliases"
+            "ItemID.cs:1094 declares 67 copy-load aliases"
         );
         // a19-assets-tests-1-9 — pinned expectations, not the tautological
         // `resolve(id) == resolve(source)` (that equality is guaranteed by
@@ -7147,7 +7175,7 @@ mod tests {
         let registered: BTreeSet<u16> = lookups.item_icons.keys().copied().collect();
         // Every file-backed id registers, and every `TextureCopyLoad` alias
         // registers through its resolved source — together those are the whole
-        // key set (`AssetInitializer.cs:113-126`). The five aliases that also
+        // key set (`AssetInitializer.cs:418-429`). The five aliases that also
         // ship a file (4713/5167/5188/5209/5708) are counted once.
         let aliases: BTreeSet<u16> = TEXTURE_COPY_LOAD.iter().map(|&(id, _)| id).collect();
         let expected: BTreeSet<u16> = enumerated.union(&aliases).copied().collect();
@@ -7174,7 +7202,7 @@ mod tests {
 
     /// M4-PROJ-6b: the projectile sprites — every kind `proj_data` carries
     /// packs its `Projectile_{id}` sheet, and [`Lookups::proj_frame`] slices it
-    /// into the `Main.projFrames[type]` rows (`Main.cs:8441-8816`), returning
+    /// into the `Main.projFrames[type]` rows (`Main.cs:8725-9013`), returning
     /// the frame's own pixel size so the draw no longer falls back to the
     /// 16 px shuriken quad.
     #[test]
@@ -7182,28 +7210,70 @@ mod tests {
         require_retail_content!();
         let (_, lookups) = content_lookups();
         // The real set: every `proj_data` row (the C# `Projectile_<id>` load
-        // covers the animated followup kinds too, `Main.cs:8441-8816`). A
-        // `> 100` floor let most missing sheets pass, so require them all.
+        // covers the animated followup kinds too, `AssetInitializer.cs:434-437`).
+        // A `> 100` floor let most missing sheets pass, so require them all.
         let kinds = crate::projectile::spawnable_kinds();
         let mut packed = 0;
+        let mut multi_frame = 0usize;
         for &kind in &kinds {
             if let Some((_, w, h)) = lookups.proj_frame(kind, 0) {
                 packed += 1;
-                let frames = crate::projectile::proj_frames(kind);
+                let frames = crate::projectile::proj_frames(kind).max(1);
                 let rect = lookups.proj_sheets.get(&kind).expect("the sheet packs");
+                let h_px = (rect.height / frames).max(1);
+                let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
                 assert_eq!(
                     h,
-                    (rect.height / frames.max(1)).max(1) as f32,
+                    h_px as f32,
                     "kind {kind}: {frames} frames slice the sheet's {} px",
                     rect.height
                 );
                 assert_eq!(w, rect.width as f32);
-                // Every frame stays inside the sheet.
-                if let Some((_, _, last)) = lookups.proj_frame(kind, frames - 1) {
-                    assert!(last <= h);
+                if frames > 1 {
+                    multi_frame += 1;
+                }
+                // `Main.DrawProj` slices frame k at `num160 * proj.frame`
+                // (`Main.cs:30888-30890`): assert the vertical UV offset of
+                // every row, its width and that it stays inside the sheet —
+                // not just the returned height.
+                for k in 0..frames {
+                    let (uv, fw, fh) = lookups
+                        .proj_frame(kind, k)
+                        .unwrap_or_else(|| panic!("kind {kind}: frame {k} must resolve"));
+                    assert_eq!(fw, rect.width as f32, "kind {kind} frame {k} width");
+                    assert_eq!(fh, h_px as f32, "kind {kind} frame {k} height");
+                    let y0 = rect.y + k * h_px;
+                    assert!(
+                        (uv[1] * ah - y0 as f32).abs() <= 0.01,
+                        "kind {kind} frame {k}: uv[1] at {} px must be the \
+                         `num160 * proj.frame` row offset ({y0} px, Main.cs:30889)",
+                        uv[1] * ah
+                    );
+                    assert!(
+                        (uv[0] * aw - rect.x as f32).abs() <= 0.01
+                            && (uv[2] * aw - (rect.x + rect.width) as f32).abs() <= 0.01,
+                        "kind {kind} frame {k}: horizontal uv spans the sheet"
+                    );
+                    assert!(
+                        (uv[3] * ah - (y0 + h_px) as f32).abs() <= 0.01,
+                        "kind {kind} frame {k}: uv[3] at {} px must end one \
+                         frame row past uv[1]",
+                        uv[3] * ah
+                    );
+                    assert!(
+                        uv[3] * ah <= (rect.y + rect.height) as f32 + 0.01,
+                        "kind {kind} frame {k}: uv[3] at {} px leaves the sheet \
+                         bottom {} px",
+                        uv[3] * ah,
+                        rect.y + rect.height
+                    );
                 }
             }
         }
+        assert!(
+            multi_frame > 0,
+            "at least one packed sheet must exercise the k > 0 row offsets"
+        );
         assert_eq!(
             packed,
             kinds.len(),
@@ -7229,9 +7299,9 @@ mod tests {
     fn test_DW_4_3_copy_load_alias_resolves_to_source() {
         require_retail_content!();
         let (_, lookups) = content_lookups();
-        // 3665 opens the C# `TextureCopyLoad` block (`ItemID.cs:1314`) and has
+        // 3665 opens the C# `TextureCopyLoad` block (`ItemID.cs:1094`) and has
         // no `Item_3665.xnb` in content; the port now copies its source (48)
-        // like `AssetInitializer.cs:117-120`, so the icon registers.
+        // like `AssetInitializer.cs:420-424`, so the icon registers.
         assert_eq!(
             lookups.item_icon(3665),
             lookups.item_icon(48),
@@ -7280,7 +7350,7 @@ mod tests {
 
     #[test]
     fn the_favorite_slot_sheet_packs() {
-        // `ItemSlot.cs:2154`: the gold frame a favorited stack swaps in. The
+        // `ItemSlot.cs:2130-2132`: the gold frame a favorited stack swaps in. The
         // sheet used to be absent from the pack list, so the draw code tinted
         // the default background instead (`slot::favorited_slot_tint`).
         require_retail_content!();
@@ -7294,7 +7364,7 @@ mod tests {
 
     #[test]
     fn the_housing_page_sheets_pack() {
-        // `Main.cs:42079-42095`: an `Inventory_Back11` cell per town NPC plus
+        // `Main.cs:43172-43189`: an `Inventory_Back11` cell per town NPC plus
         // the head sheet centred in it. The guide head (1) is the sheet the
         // page draws for the port's most common town NPC.
         require_retail_content!();
@@ -7377,7 +7447,7 @@ mod tests {
         assert!(lookups.ui_quickicon1.is_some(), "the notification quickicon");
         // W4-f29 fix F4 (research/140 §5): the revenge markers' Coin_0..3
         // animation strips pack, each an 8-row strip (`value.Frame(1, 8)`,
-        // `CoinLossRevengeSystem.cs:263`).
+        // `CoinLossRevengeSystem.cs:287`).
         for (i, sheet) in lookups.coin_anim.iter().enumerate() {
             let sheet = sheet.unwrap_or_else(|| panic!("Coin_{i}"));
             assert_eq!(sheet.height % 8, 0, "Coin_{i} is an 8-row strip");
@@ -7423,8 +7493,8 @@ mod tests {
     }
 
     /// W4-g58 D5: the coin SPIN strips (`TextureAssets.Coin[0..3]`,
-    /// `AssetInitializer.cs:367-370`) pack and slice into 8 vertical frames
-    /// (`CoinSlot.DrawItemCoin`, `CoinSlot.cs:242-243`: `Frame(1, 8, 0,
+    /// `AssetInitializer.cs:672-675`) pack and slice into 8 vertical frames
+    /// (`CoinSlot.DrawItemCoin`, `CoinSlot.cs:254-258`: `Frame(1, 8, 0,
     /// coinFrame)`). The shop savings pile draws these. Both the strip API
     /// (`coin_strips`/`coin_strip_frame`) and the `coin_anim` alias are
     /// exercised (the old second `let` group shadowed the first, so the strip
@@ -7597,7 +7667,7 @@ mod tests {
     }
 
     /// Bug 29 — the armor texture arrays pack on their vanilla slots.
-    /// `AssetInitializer.cs:163-186` indexes `TextureAssets.ArmorHead/
+    /// `AssetInitializer.cs:466-489` indexes `TextureAssets.ArmorHead/
     /// ArmorBodyComposite/ArmorLeg` by the `ArmorIDs.*` slot, the file number
     /// equal to the slot. The old pack list carried only slots 1-4, so an
     /// equipped Ebonwood set (head 53 / body 33 / legs 32) suppressed the
@@ -7689,7 +7759,7 @@ mod tests {
     }
 
     /// W4-f28 — the yoyo tooltip's OneDropLogo packs
-    /// (`TextureAssets.OneDropLogo`, `AssetInitializer.cs:310`): the sheet
+    /// (`TextureAssets.OneDropLogo`, `AssetInitializer.cs:615`): the sheet
     /// the 5-copy shadow + tinted draw reads (`Main.cs:20834`).
     #[test]
     fn w4_f28_the_one_drop_logo_packs() {
@@ -7824,6 +7894,31 @@ mod tests {
         }
     }
 
+    /// AUDIT 3 follow-ups — the sheet rows the NPC pass already asks for by
+    /// name (`npc_tex_if_packed`: WraithEye, EyeLaser, BoneArm/BoneArm3,
+    /// NPC_119/248, Extra_289) plus the Extra_153/Extra_261 player-layer rows
+    /// and Logo2 stay in the static pack list.
+    #[test]
+    fn followup_sheets_ride_the_static_list() {
+        for name in [
+            "Wraith_Eyes",
+            "Eye_Laser",
+            "Arm_Bone",
+            "Arm_Bone_3",
+            "NPC_119",
+            "NPC_248",
+            "Extra_153",
+            "Extra_261",
+            "Extra_289",
+            "Logo2",
+        ] {
+            assert!(
+                STATIC_SHEET_NAMES.contains(&name),
+                "{name} is asked for by the draw arms but never packed"
+            );
+        }
+    }
+
     /// a19-assets-budget-load-7 (content-independent half) — the lookup consts
     /// must stay wired to whatever packs them. `AMBIENCE_SHEETS` resolves
     /// through `STATIC_SHEET_NAMES`, so dropping a row from the hand-maintained
@@ -7831,10 +7926,10 @@ mod tests {
     ///
     /// `WORLD_ICON_SHEETS` does NOT resolve through the static list:
     /// `load_static_sheets` packs it with its own loop
-    /// (`crates/tr-app/src/assets.rs:3044-3055`, which skips the names already
+    /// (`crates/tr-app/src/assets.rs:3123-3131`, which skips the names already
     /// in `STATIC_SHEET_NAMES`). The only world icon that MUST ride the static
     /// list is the plain `UI/IconCrimson` — the sheet `Lookups::ui_world_icon`
-    /// binds directly (`assets.rs:5484`). Packing of the whole cycling set is
+    /// binds directly (`assets.rs:5607`). Packing of the whole cycling set is
     /// proven end to end by the content half,
     /// [`every_static_sheet_name_packs`]. What is content-independent here is
     /// the list's shape: the C# builds every name from the `"Images/UI/Icon"`
