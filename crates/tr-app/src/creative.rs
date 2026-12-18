@@ -38,25 +38,25 @@ pub enum PowerId {
     Godmode,
     FarPlacementRange,
     StopBiomeSpread,
-    /// `ModifyWindDirectionAndStrength` (`CreativePowers.cs:1179-1309`,
+    /// `ModifyWindDirectionAndStrength` (`CreativePowers.cs:1198-1328`,
     /// vanilla id 6): the slider state is the *derived* wind target
-    /// (`Lerp(-0.8, 0.8, cache)`, `:1190`) — not per-world content.
+    /// (`Lerp(-0.8, 0.8, cache)`, `:1209`) — not per-world content.
     WindStrength,
-    /// `ModifyRainPower` (`:1311-1439`, vanilla id 7): the raw [0,1] cache
+    /// `ModifyRainPower` (`:1330-1458`, vanilla id 7): the raw [0,1] cache
     /// (`GetSliderValueInner` reads the live `Main.cloudAlpha`, `:1332-1335`,
     /// so the cache itself is the state) — not per-world content.
     RainStrength,
-    /// `FreezeRainPower` (`:1507-1538`, vanilla id 9).
+    /// `FreezeRainPower` (`:1528-1560`, vanilla id 9).
     FreezeRain,
-    /// `FreezeWindDirectionAndStrength` (`:1474-1505`, vanilla id 10).
+    /// `FreezeWindDirectionAndStrength` (`:1494-1526`, vanilla id 10).
     FreezeWind,
-    /// `DifficultySliderPower` (`:1002-1177`, vanilla id 12): the derived
+    /// `DifficultySliderPower` (`:1007-1196`, vanilla id 12): the derived
     /// `StrengthMultiplierToGiveNPCs` (`UpdateInfoFromSliderValueCache`,
-    /// `:1018-1028`), consumed by `Main.UpdateCreativeGameModeOverride`
+    /// `:1023-1035`), consumed by `Main.UpdateCreativeGameModeOverride`
     /// (`Main.cs:17294-17305`).
     Difficulty,
-    /// `SpawnRateSliderPerPlayerPower` (`:1573-1737`, vanilla id 14): the
-    /// raw [0,1] cache, default 0.5 (`_sliderDefaultValue`, `:1580`).
+    /// `SpawnRateSliderPerPlayerPower` (`:1596-1760`, vanilla id 14): the
+    /// raw [0,1] cache, default 0.5 (`_sliderDefaultValue`, `:1603`).
     SpawnRate,
 }
 
@@ -69,7 +69,7 @@ pub enum PowerState {
     /// The button's momentary press (`_shouldBeActive`'s one-shot).
     Button,
     /// The slider's *derived* value: `ModifyTimeRate.TargetTimeRate`'s
-    /// 1..24 (`CreativePowers.cs:877-880`'s remap of the `[0,1]`
+    /// 1..24 (`CreativePowers.cs:882-885`'s remap of the `[0,1]`
     /// `_sliderCurrentValueCache`), not the cache itself — the codec
     /// (`tr_core::wld::sections::creative_powers`) owns that remap.
     Slider(f32),
@@ -139,7 +139,7 @@ pub fn wire_power(id: u16) -> Option<PowerId> {
         .map(|p| p.port)
 }
 
-/// `ModifyTimeRate.UpdateInfoFromSliderValueCache` (`CreativePowers.cs:882-885`):
+/// `ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885`:
 /// `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))` — the [0,1] wire cache
 /// to the ported 1..24 rate; `Utils.Remap` clamps the lerp factor
 /// (`Utils.cs:345-348`) and `Math.Round` is banker's.
@@ -228,7 +228,7 @@ impl CreativePowers {
     }
 
     /// `ModifyTimeRate`'s effect on the clock tick (`CreativePowers.cs:
-    /// 861-1000`): the slider 0..24x, plus `FreezeTime`'s full stop.
+    /// 866-1005`): the slider 0..24x, plus `FreezeTime`'s full stop.
     /// Returns the world clock's tick multiplier (0 = frozen).
     pub fn time_rate(&self) -> f32 {
         if self.toggle(PowerId::FreezeTime) {
@@ -237,19 +237,19 @@ impl CreativePowers {
         self.slider(PowerId::TimeRate)
     }
 
-    /// `GodmodePower` (`CreativePowers.cs:692-727`): the toggle the sim reads
+    /// `GodmodePower` (`CreativePowers.cs:695-732`): the toggle the sim reads
     /// as `Player.creativeGodMode` (`Player.cs:25493-25497`).
     pub fn god_mode(&self) -> bool {
         self.toggle(PowerId::Godmode)
     }
 
-    /// `FarPlacementRangePower` (`CreativePowers.cs:730-767`): while it is on,
+    /// `FarPlacementRangePower` (`CreativePowers.cs:734-772`): while it is on,
     /// `Player.ResetEffects` doubles the tile range (`Player.cs:18815-18828`).
     pub fn far_placement_range(&self) -> bool {
         self.toggle(PowerId::FarPlacementRange)
     }
 
-    /// `StopBiomeSpreadPower.Enabled` (`CreativePowers.cs:1540-1571`).
+    /// `StopBiomeSpreadPower.Enabled` (`CreativePowers.cs:1562-1594`).
     pub fn stop_biome_spread(&self) -> bool {
         self.toggle(PowerId::StopBiomeSpread)
     }
@@ -265,7 +265,7 @@ impl CreativePowers {
     }
 
     /// `StartDayImmediately`/`StartNightImmediately`'s targets
-    /// (`CreativePowers.cs:769-860`): the day and the night endpoints
+    /// (`CreativePowers.cs:774-864`): the day and the night endpoints
     /// (`Main.time = 0` with `dayTime` flipped).
     pub fn button_target(&self, id: PowerId) -> Option<(bool, f64)> {
         match id {
@@ -277,20 +277,20 @@ impl CreativePowers {
         }
     }
 
-    /// `FreezeRainPower.Enabled` (`CreativePowers.cs:1507-1538`) — the rain
+    /// `FreezeRainPower.Enabled` (`CreativePowers.cs:1528-1560`) — the rain
     /// event machine's gate (`Main.cs:64866`/`:64893`).
     pub fn freeze_rain(&self) -> bool {
         self.toggle(PowerId::FreezeRain)
     }
 
-    /// `FreezeWindDirectionAndStrength.Enabled` (`:1474-1505`) — the wind
+    /// `FreezeWindDirectionAndStrength.Enabled` (`:1494-1526`) — the wind
     /// target-walk gate (`Main.cs:58854`).
     pub fn freeze_wind(&self) -> bool {
         self.toggle(PowerId::FreezeWind)
     }
 
     /// `DifficultySliderPower.StrengthMultiplierToGiveNPCs`
-    /// (`:1004`, `UpdateInfoFromSliderValueCache` `:1018-1028`): the derived
+    /// (`:1009`, `UpdateInfoFromSliderValueCache` `:1023-1035`): the derived
     /// NPC strength multiplier, the `Main._gameModeDifficultyOverride`
     /// source (`Main.cs:17294-17305`).
     pub fn difficulty_strength(&self) -> f32 {
@@ -306,7 +306,7 @@ impl CreativePowers {
     }
 
     /// `SpawnRateSliderPerPlayerPower.GetShouldDisableSpawnsFor`
-    /// (`:1584-1595`): the local player's cache at exactly 0 disables
+    /// (`:1607-1618`): the local player's cache at exactly 0 disables
     /// enemy spawns (`NPC.CanSpawnEnemiesNear`, `NPC.cs:350-357`).
     pub fn spawn_rate_disabled(&self) -> bool {
         self.slider(PowerId::SpawnRate) == 0.0
@@ -321,13 +321,13 @@ impl CreativePowers {
 }
 
 /// `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
-/// (`CreativePowers.cs:1188-1191`):
+/// (`CreativePowers.cs:1207-1210`):
 /// `windSpeedCurrent = windSpeedTarget = Lerp(-0.8, 0.8, cache)`.
 pub fn wind_target_from_cache(v: f32) -> f32 {
     -0.8 + 1.6 * v
 }
 
-/// `ModifyWindDirectionAndStrength.GetSliderValueInner` (`:1193-1196`):
+/// `ModifyWindDirectionAndStrength.GetSliderValueInner` (`:1212-1215`):
 /// `Utils.GetLerpValue(-0.8, 0.8, Main.windSpeedTarget)` — UNCLAMPED
 /// (`Utils.cs:315-343`'s default `clamped = false`): the target walk can
 /// push past ±0.8 (`Main.cs:58935`'s ±0.85 draws), and the slider reads
@@ -337,7 +337,7 @@ pub fn wind_cache_from_target(target: f32) -> f32 {
 }
 
 /// `DifficultySliderPower.UpdateInfoFromSliderValueCache`
-/// (`CreativePowers.cs:1018-1028`): cache <= 0.33 remaps [0,0.33]→[0.5,1],
+/// (`CreativePowers.cs:1023-1035`): cache <= 0.33 remaps [0,0.33]→[0.5,1],
 /// else [0.33,1]→[1,3] (`Utils.Remap` clamps, `Utils.cs:345-348`); then
 /// `Math.Round(strength * 20f) / 20f` — banker's rounding to 1/20 steps.
 /// The codec owns the math (`wld::sections::creative_powers`) so the wire
@@ -347,7 +347,7 @@ pub fn difficulty_strength_from_cache(v: f32) -> f32 {
 }
 
 /// `SpawnRateSliderPerPlayerPower.RemapSliderValueToPowerValue`
-/// (`CreativePowers.cs:1601-1608`): cache < 0.5 remaps [0,0.5]→[0.1,1],
+/// (`CreativePowers.cs:1624-1631`): cache < 0.5 remaps [0,0.5]→[0.1,1],
 /// else [0.5,1]→[1,10]. NO rounding — the consumers divide/multiply the
 /// raw float (`NPC.cs:767-768`).
 pub fn spawn_rate_multiplier(v: f32) -> f32 {
@@ -372,10 +372,10 @@ pub struct PersistentPowerId {
     /// The u16 on the wire — `Register`'s counter
     /// (`CreativePowerManager.cs:35-55`).
     pub vanilla_id: u16,
-    /// The C# power class (`CreativePowers.cs`): `FreezeTime` at `:1441`,
-    /// `ModifyTimeRate` at `:861`, `FreezeRainPower` at `:1507`,
-    /// `FreezeWindDirectionAndStrength` at `:1474`, `DifficultySliderPower` at
-    /// `:1002`, `StopBiomeSpreadPower` at `:1540`.
+    /// The C# power class (`CreativePowers.cs`): `FreezeTime` at `:1460`,
+    /// `ModifyTimeRate` at `:866`, `FreezeRainPower` at `:1528`,
+    /// `FreezeWindDirectionAndStrength` at `:1494`, `DifficultySliderPower` at
+    /// `:1007`, `StopBiomeSpreadPower` at `:1562`.
     pub class_name: &'static str,
     /// The `Register` name — the server-config key (`time_setfrozen`, …).
     pub config_name: &'static str,
@@ -445,9 +445,9 @@ impl CreativePowers {
 ///
 /// The payload's shape is the state's own variant, which is the same split the
 /// C# expresses through the class's interface membership: a toggle's
-/// `Enabled` is a `bool` (`FreezeTime.Save:1458`), a slider's
-/// `_sliderCurrentValueCache` an `f32` (`ModifyTimeRate.Save:967`,
-/// `DifficultySliderPower.Save:1162`). A slider's f32 here is the **derived
+/// `Enabled` is a `bool` (`FreezeTime.Save:1477-1480`), a slider's
+/// `_sliderCurrentValueCache` an `f32` (`ModifyTimeRate.Save:972-975`,
+/// `DifficultySliderPower.Save:1181-1184`). A slider's f32 here is the **derived
 /// rate** (1..24, `ModifyTimeRate.TargetTimeRate`); the section codec remaps
 /// it to the `[0,1]` cache the file carries in both directions — this seam
 /// never sees the cache.
@@ -542,6 +542,9 @@ impl CreativePowers {
             // `APerPlayerTogglePower.DeserializeNetMessage` (`:53-76`):
             // SyncEveryone (32 bytes for the 255 flags, `:78-102`) or
             // SyncOnePlayer (the player byte + the bool, `:60-73`).
+            // The C# `switch` has no `default` arm: an unknown subtype is
+            // ignored and `NetCreativePowersModule.Deserialize` still
+            // returns true (`NetCreativePowersModule.cs:23-24`).
             PowerId::Godmode | PowerId::FarPlacementRange => {
                 let Some(sub) = r.u8() else { return false };
                 match sub {
@@ -562,7 +565,7 @@ impl CreativePowers {
                             self.set(power, PowerState::Toggle(on));
                         }
                     }
-                    _ => return false,
+                    _ => {}
                 }
             }
             // `ASharedButtonPower.DeserializeNetMessage` (`:407-413`): no
@@ -652,8 +655,8 @@ mod tests {
     #[test]
     fn the_sim_powers_read_back_through_their_accessors() {
         // `GodmodePower`/`FarPlacementRangePower`/`StopBiomeSpreadPower` —
-        // the three toggles the sim consumes (`CreativePowers.cs:692`,
-        // `:730`, `:1540`).
+        // the three toggles the sim consumes (`CreativePowers.cs:695`,
+        // `:734`, `:1562`).
         let mut p = CreativePowers::new();
         assert!(!p.god_mode());
         // `FarPlacementRangePower._defaultToggleState = true` (`:736`) — the
@@ -673,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_time_buttons_target_the_clock_endpoints() {
-        // `StartDayImmediately` etc. (`CreativePowers.cs:769-860`): the
+        // `StartDayImmediately` etc. (`CreativePowers.cs:774-864`): the
         // (dayTime, time) endpoints.
         let p = CreativePowers::new();
         assert_eq!(p.button_target(PowerId::SetDay), Some((true, 0.0)));
@@ -814,9 +817,9 @@ mod tests {
 
     #[test]
     fn test_DW_6_3_the_slider_stores_the_rate_and_the_codec_remaps_it() {
-        // F3 (Phase-6 review N1): `ModifyTimeRate.Save:967` writes the
+        // F3 (Phase-6 review N1): `ModifyTimeRate.Save:972-975` writes the
         // `[0,1]` `_sliderCurrentValueCache`, which the C# derives the rate
-        // from (`UpdateInfoFromSliderValueCache:877-880`). The port's state
+        // from (`UpdateInfoFromSliderValueCache:882-885`). The port's state
         // (this seam's input) holds the *rate* — `TargetTimeRate`'s port — so
         // the seam passes 0.5 through as-is and the section codec owns the
         // cache. This test pins the seam's half; the wire half is
@@ -866,8 +869,8 @@ mod tests {
     fn test_DW_6_3_the_payload_shape_follows_the_state_variant() {
         // The C# decides the payload through the class's interface membership;
         // the port reads it off the state's variant — a toggle writes the
-        // `bool Enabled` of `FreezeTime.Save:1458`, a slider the raw f32 of
-        // `ModifyTimeRate.Save:967`. The two shapes must not cross.
+        // `bool Enabled` of `FreezeTime.Save:1477-1480`, a slider the raw f32 of
+        // `ModifyTimeRate.Save:972-975`. The two shapes must not cross.
         let toggles = CreativePowers::new();
         let toggles = persistent_powers(&toggles)
             .records
@@ -881,7 +884,7 @@ mod tests {
 
     // ---- W4-c24 phase 4: the weather / spawn-rate / difficulty powers ------
 
-    /// `ModifyWindDirectionAndStrength` (`CreativePowers.cs:1188-1196`):
+    /// `ModifyWindDirectionAndStrength` (`CreativePowers.cs:1207-1215`):
     /// the cache ↔ target lerp pair, the UNCLAMPED read-back.
     #[test]
     fn the_wind_slider_lerps_the_target_both_ways() {
@@ -900,7 +903,7 @@ mod tests {
     }
 
     /// `DifficultySliderPower.UpdateInfoFromSliderValueCache`
-    /// (`CreativePowers.cs:1018-1028`): the two-segment remap + the
+    /// (`CreativePowers.cs:1023-1035`): the two-segment remap + the
     /// banker's-rounded 1/20 quantisation.
     #[test]
     fn the_difficulty_slider_remaps_and_quantises() {
@@ -927,8 +930,8 @@ mod tests {
     }
 
     /// `SpawnRateSliderPerPlayerPower.RemapSliderValueToPowerValue`
-    /// (`CreativePowers.cs:1601-1608`) + `GetShouldDisableSpawnsFor`
-    /// (`:1584-1595`): the x0.1..10 remap and the exact-zero disable.
+    /// (`CreativePowers.cs:1624-1631`) + `GetShouldDisableSpawnsFor`
+    /// (`:1607-1618`): the x0.1..10 remap and the exact-zero disable.
     #[test]
     fn the_spawn_rate_slider_remaps_and_disables_at_zero() {
         assert!((spawn_rate_multiplier(0.0) - 0.1).abs() < 1e-6);
@@ -937,10 +940,10 @@ mod tests {
         assert!((spawn_rate_multiplier(0.75) - 5.5).abs() < 1e-6);
         assert!((spawn_rate_multiplier(1.0) - 10.0).abs() < 1e-6);
         let mut p = CreativePowers::new();
-        // The fresh default 0.5 (`_sliderDefaultValue`, `:1580`) is x1.
+        // The fresh default 0.5 (`_sliderDefaultValue`, `:1603`) is x1.
         assert!(!p.spawn_rate_disabled());
         assert!((p.spawn_rate_multiplier() - 1.0).abs() < 1e-6);
-        // Exactly 0 disables (`GetShouldDisableSpawnsFor`, `:1592`).
+        // Exactly 0 disables (`GetShouldDisableSpawnsFor`, `:1615`).
         p.set(PowerId::SpawnRate, PowerState::Slider(0.0));
         assert!(p.spawn_rate_disabled());
         // A near-zero cache does NOT disable — only the exact 0.
@@ -950,8 +953,8 @@ mod tests {
     }
 
     /// The freeze toggles ride the registry and the per-world seam
-    /// (`FreezeRainPower.Save:1524`, `FreezeWindDirectionAndStrength
-    /// .Save:1491`).
+    /// (`FreezeRainPower.Save:1545-1548`, `FreezeWindDirectionAndStrength
+    /// .Save:1511-1514`).
     #[test]
     fn the_weather_freezes_toggle_and_persist() {
         let mut p = CreativePowers::new();
@@ -969,24 +972,32 @@ mod tests {
     }
 
     /// The house rule's citation probe for this module's half of the section:
-    /// the anchors the golden rule demands for the ported blocks.
+    /// the anchors the golden rule demands for the ported blocks. Only the
+    /// production text is scanned (everything before `#[cfg(test)]`) so the
+    /// anchor literals in this test cannot satisfy the probe by themselves.
     #[test]
     fn test_DW_6_4_the_citations_are_present() {
         let src = include_str!("creative.rs");
+        let source = src
+            .split_once("#[cfg(test)]")
+            .map_or(src, |(production, _)| production);
         assert!(
-            src.contains("CreativePowerManager.cs:86-104"),
+            source.contains("CreativePowerManager.cs:86-104"),
             "the registration order"
         );
         for anchor in [
             "CreativePowerManager.cs:35-48",
             "`SaveToWorld:125-137`",
             "`LoadFromWorld:139-151`",
-            "FreezeTime.Save:1458",
-            "ModifyTimeRate.Save:967",
-            "DifficultySliderPower.Save:1162",
-            "ModifyTimeRate.UpdateInfoFromSliderValueCache:877-880",
+            "FreezeTime.Save:1477-1480",
+            "ModifyTimeRate.Save:972-975",
+            "DifficultySliderPower.Save:1181-1184",
+            "ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885",
+            "CreativePowers.cs:1207-1210",
+            "CreativePowers.cs:1624-1631",
+            "`:1607-1618`",
         ] {
-            assert!(src.contains(anchor), "missing {anchor}");
+            assert!(source.contains(anchor), "missing {anchor}");
         }
     }
 
@@ -1000,7 +1011,7 @@ mod tests {
 
     #[test]
     fn test_a14_m01_3_the_wire_ids_match_the_registration_order() {
-        // `CreativePowerManager.Initialize` (`CreativePowerManager.cs:90-104`)
+        // `CreativePowerManager.Initialize` (`CreativePowerManager.cs:86-104`)
         // in `Register`'s counter order (`:35-48`).
         let rows: Vec<(u16, PowerId)> = WIRE_POWERS
             .iter()
@@ -1078,6 +1089,31 @@ mod tests {
         assert!(!p2.god_mode());
         // A short SyncEveryone body is refused.
         assert!(!p2.deserialize_net_message(&power_body(5, &[0]), 0));
+    }
+
+    /// `APerPlayerTogglePower.DeserializeNetMessage` (`CreativePowers.cs:53-76`):
+    /// the `switch` on `SubMessageType` has no `default` arm, so an unknown
+    /// sub-message is a no-op and `NetCreativePowersModule.Deserialize`
+    /// still returns true (`NetCreativePowersModule.cs:23-24`).
+    #[test]
+    fn test_a14_m01_3_unknown_per_player_toggle_subtype_is_ignored() {
+        for id in [5u16, 11u16] {
+            let mut p = CreativePowers::new();
+            let before = persistent_powers(&p);
+            assert!(
+                p.deserialize_net_message(&power_body(id, &[2]), 0),
+                "unknown subtype on power {id} is ignored, not refused"
+            );
+            assert!(
+                !p.toggle(PowerId::Godmode),
+                "the default godmode state is untouched"
+            );
+            assert!(
+                p.far_placement_range(),
+                "the default far-placement state is untouched"
+            );
+            assert_eq!(persistent_powers(&p), before, "no persisted state moved");
+        }
     }
 
     #[test]

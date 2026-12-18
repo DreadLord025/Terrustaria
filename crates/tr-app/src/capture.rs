@@ -574,6 +574,26 @@ impl CaptureInterface {
         ((x as i32) >> 4, (y as i32) >> 4)
     }
 
+    /// `Main.ReverseGravitySupport(Rectangle)` (`Main.cs:3378-3386`): the
+    /// identity unless `gravDir == -1f`; then `box.Y = screenHeight - box.Y -
+    /// box.Height`. The port reads the gravity state from the input snapshot
+    /// instead of `Main.player[Main.myPlayer].gravDir`.
+    fn reverse_gravity_support(
+        rect: CaptureRect,
+        screen_height: i32,
+        gravity_reversed: bool,
+    ) -> CaptureRect {
+        if !gravity_reversed {
+            return rect;
+        }
+        CaptureRect::new(
+            rect.x,
+            screen_height - rect.y - rect.height,
+            rect.width,
+            rect.height,
+        )
+    }
+
     /// `PointWorldClamp` (`CaptureInterface.cs:1473-1491`): the fluff-40
     /// world-boundary clamp on one pinned edge.
     fn point_world_clamp(point: &mut (i32, i32), fluff: i32, info: &CaptureWorldInfo) {
@@ -661,16 +681,22 @@ impl CaptureInterface {
         let value = input.gravity_reversed;
         let num5 = if value { 0 } else { 1 };
         let num6 = if value { 1 } else { 0 };
-        // The world arm's marked-area/screen intersection (`:432-442`).
-        // `ReverseGravitySupport` is the identity without reversed gravity
-        // (the port's gravity potion is unported — the flag rides in for
-        // the caught-edge pick only).
-        let value2 = CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16);
-        let value3 = CaptureRect::new(
-            info.screen_position_x as i32,
-            info.screen_position_y as i32,
-            info.screen_width + 1,
-            info.screen_height + 1,
+        // The world arm's marked-area/screen intersection (`:427-436`): both
+        // rects go through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`).
+        let value2 = Self::reverse_gravity_support(
+            CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
+            info.screen_height,
+            value,
+        );
+        let value3 = Self::reverse_gravity_support(
+            CaptureRect::new(
+                info.screen_position_x as i32,
+                info.screen_position_y as i32,
+                info.screen_width + 1,
+                info.screen_height + 1,
+            ),
+            info.screen_height,
+            value,
         );
         let mut result2 = value3.intersect(&value2);
         if result2.width == 0 || result2.height == 0 {
@@ -1071,12 +1097,17 @@ impl CaptureInterface {
     }
 
     /// The marked-area draw rect both selection modes share
-    /// (`ModeEdgeSelection.DrawMarkedArea`, `CaptureInterface.cs:141-183`;
-    /// `ModeDragBounds.DrawMarkedArea`, `:579-639`): the tile span ×16,
-    /// intersected with the screen, offset into screen space. `None` when
-    /// an edge is unpinned or the intersection is empty. The world arm
+    /// (`ModeEdgeSelection.DrawMarkedArea`, `CaptureInterface.cs:133-176`;
+    /// `ModeDragBounds.DrawMarkedArea`, `:574-634`): the tile span ×16,
+    /// intersected with the screen, offset into screen space. Both rects go
+    /// through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`). `None`
+    /// when an edge is unpinned or the intersection is empty. The world arm
     /// only (the map arm is the GetMapCoords gap).
-    pub(crate) fn marked_area_screen_rect(&self, info: &CaptureWorldInfo) -> Option<CaptureRect> {
+    pub(crate) fn marked_area_screen_rect(
+        &self,
+        info: &CaptureWorldInfo,
+        gravity_reversed: bool,
+    ) -> Option<CaptureRect> {
         if !self.edge_a_pinned || !self.edge_b_pinned {
             return None;
         }
@@ -1084,12 +1115,20 @@ impl CaptureInterface {
         let num2 = self.edge_a.1.min(self.edge_b.1);
         let num3 = (self.edge_a.0 - self.edge_b.0).abs();
         let num4 = (self.edge_a.1 - self.edge_b.1).abs();
-        let value = CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16);
-        let value2 = CaptureRect::new(
-            info.screen_position_x as i32,
-            info.screen_position_y as i32,
-            info.screen_width + 1,
-            info.screen_height + 1,
+        let value = Self::reverse_gravity_support(
+            CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
+            info.screen_height,
+            gravity_reversed,
+        );
+        let value2 = Self::reverse_gravity_support(
+            CaptureRect::new(
+                info.screen_position_x as i32,
+                info.screen_position_y as i32,
+                info.screen_width + 1,
+                info.screen_height + 1,
+            ),
+            info.screen_height,
+            gravity_reversed,
         );
         let mut result = value2.intersect(&value);
         if result.width == 0 || result.height == 0 {
@@ -2412,24 +2451,72 @@ mod tests {
         assert_eq!(now.len(), "Capture 2026-11-18 06_05_09".len());
     }
 
-    /// The marked-area screen rect (`:141-183`): the tile span ×16
-    /// intersected with the screen, offset into screen space.
+    /// The marked-area screen rect (`CaptureInterface.cs:133-176` /
+    /// `:574-634`): the tile span ×16 intersected with the screen, offset
+    /// into screen space.
     #[test]
     fn s1_e_17_marked_area_screen_rect() {
         let mut i = CaptureInterface::default();
         let inf = info();
-        assert_eq!(i.marked_area_screen_rect(&inf), None, "unpinned");
+        assert_eq!(i.marked_area_screen_rect(&inf, false), None, "unpinned");
         i.edge_a_pinned = true;
         i.edge_b_pinned = true;
         // Tiles (1000,250)-(1010,260): pixels (16000,4000)-(16176,4176).
         i.edge_a = (1000, 250);
         i.edge_b = (1010, 260);
-        let r = i.marked_area_screen_rect(&inf).unwrap();
+        let r = i.marked_area_screen_rect(&inf, false).unwrap();
         assert_eq!(r, CaptureRect::new(0, 0, 176, 176));
         // Fully offscreen: no rect.
         i.edge_a = (0, 0);
         i.edge_b = (10, 10);
-        assert_eq!(i.marked_area_screen_rect(&inf), None);
+        assert_eq!(i.marked_area_screen_rect(&inf, false), None);
+    }
+
+    /// `Main.ReverseGravitySupport` (`Main.cs:3378-3386`): with
+    /// `gravDir == -1f` both rects flip Y about `screenHeight`
+    /// (`CaptureInterface.cs:429-430`, marked area `:587-588`).
+    #[test]
+    fn s1_e_17_reverse_gravity_flips_the_marked_area_and_drag_rects() {
+        let inf = info();
+        assert_eq!(
+            CaptureInterface::reverse_gravity_support(CaptureRect::new(10, 100, 20, 30), 900, false),
+            CaptureRect::new(10, 100, 20, 30)
+        );
+        assert_eq!(
+            CaptureInterface::reverse_gravity_support(CaptureRect::new(10, 100, 20, 30), 900, true),
+            CaptureRect::new(10, 770, 20, 30)
+        );
+        let mut i = CaptureInterface::default();
+        i.edge_a_pinned = true;
+        i.edge_b_pinned = true;
+        i.edge_a = (1000, 250);
+        i.edge_b = (1010, 260);
+        // Normal gravity: the screen-space rect starts at the origin.
+        assert_eq!(
+            i.marked_area_screen_rect(&inf, false),
+            Some(CaptureRect::new(0, 0, 176, 176))
+        );
+        // Reversed: tile rect 4000..4176 -> 900-4000-176 = -3276..-3100;
+        // screen rect 4000..4901 -> 900-4000-901 = -4001..-3100; after the
+        // offset into screen space the rect starts at y = -3276 + 4001 = 725.
+        assert_eq!(
+            i.marked_area_screen_rect(&inf, true),
+            Some(CaptureRect::new(0, 725, 176, 176))
+        );
+        // The drag machine's drawbox uses the same flipped rects: the top
+        // edge strip sits at screen y = 725 - 2 = 723 (not 0).
+        i.active = true;
+        i.selected_mode = 1;
+        let input = CaptureInput {
+            mouse_x: 50.0,
+            mouse_y: 724.0,
+            gravity_reversed: true,
+            ..Default::default()
+        };
+        i.update(SelectionContext::World, &input, &inf);
+        assert_eq!(i.drag_bounds.current_aim, 0, "the flipped top edge caught");
+        // Reversed gravity -> num6 = 1 -> edge B moves (`:518`/`:522`).
+        assert_eq!(i.drag_bounds.caught_edge, 1);
     }
 
     /// The Settings ctor's MarkedAreaColor (`CaptureInterface.cs:37`):
