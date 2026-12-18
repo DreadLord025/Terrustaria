@@ -64,6 +64,35 @@ fn image_button(
     }
 }
 
+/// `UIText.DrawSelf`'s shadowed label (`UIText.cs:156-159`) and the
+/// `UITextBox`/`UITextPanel` small arm (`UITextPanel.cs:160-169` →
+/// `Utils.DrawBorderString`, `Utils.cs:2679`): the four `ShadowDirections`
+/// passes at `spread = 1.5f` (`ChatManager.cs:335-345`) in
+/// `_shadowColor * (color.A / 255)` (default `_shadowColor = Color.Black`,
+/// `UIText.cs:25`) through `FontAssets.MouseText`, then the colour pass.
+/// Same shape as the info page's `shadowed_ui_text` (`bestiary.rs`).
+fn ui_text(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    text_in: &str,
+) {
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        x,
+        y,
+        scale,
+        &text::BORDER_STRING_SHADOW,
+        color,
+        text_in,
+    );
+}
+
 /// The top strip: Back/Forward page buttons, the range panel, the
 /// sort/filter toggles with their live labels, the wrapped search bar.
 pub fn draw_top_strip(
@@ -77,18 +106,23 @@ pub fn draw_top_strip(
     let (back, forward) = screen::page_buttons_rects(scr);
     image_button(r, lookups, back, lookups.ui_bestiary_page_back, lookups.ui_bestiary_page_border, in_rect(mouse, back));
     image_button(r, lookups, forward, lookups.ui_bestiary_page_forward, lookups.ui_bestiary_page_border, in_rect(mouse, forward));
-    // The range panel: `(35, 40, 83)` bg AND border (`:244-245`), padding 0;
-    // the range text centres at scale 0.8 (`:248-252`).
+    // The range panel: a `UIPanel` with BackgroundColor = BorderColor =
+    // `(35, 40, 83)` and `SetPadding(0)` (`UIBestiaryTest.cs:240-250`);
+    // `UIPanel.DrawSelf` (`UIPanel.cs:68-77`) 9-slices the panel background
+    // then the border (corner 12, bar 4). The old flat white quad skipped
+    // both textures and the corners (c2420). The range text centres at
+    // scale 0.8 (`:251-257`).
     let range_panel = screen::range_panel_rect(scr);
     let dark = color::tint([35, 40, 83, 255]);
-    r.push_ui_sprite([range_panel[0], range_panel[1]], [range_panel[2], range_panel[3]], r.white_uv(), dark);
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, range_panel, dark);
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, range_panel, dark);
     let range = ui.range_text(scr);
     let rw = text::hud_text_width(r, lookups, &range, 0.8);
     // The `UIText` box height, not the font's line spacing: `InternalSetText`
     // pins `_textSize.Y = 16f * _textScale` for the small font (`UIText.cs:187`)
     // and `DrawSelf` centres by it (`:155`).
     let rh = 16.0 * 0.8;
-    text::hud_text(
+    ui_text(
         r,
         lookups,
         range_panel[0] + (range_panel[2] - rw) * 0.5,
@@ -109,10 +143,10 @@ pub fn draw_top_strip(
     let lh = 16.0 * 0.8;
     let sort_label = ui.sorter.display_name();
     let p = screen::button_label_pos(sort_btn, lh);
-    text::hud_text(r, lookups, p[0], p[1], 0.8, [1.0; 4], &sort_label);
+    ui_text(r, lookups, p[0], p[1], 0.8, [1.0; 4], &sort_label);
     let filter_label = ui.filterer.display_name();
     let p = screen::button_label_pos(filter_btn, lh);
-    text::hud_text(r, lookups, p[0], p[1], 0.8, [1.0; 4], &filter_label);
+    ui_text(r, lookups, p[0], p[1], 0.8, [1.0; 4], &filter_label);
 
     draw_search_bar(r, lookups, scr, ui, mouse);
 }
@@ -153,7 +187,7 @@ fn draw_search_bar(
         lookups,
         0.8,
     );
-    text::hud_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &shown);
+    ui_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &shown);
     // `UISearchBar.ToggleTakingText` mirrors `IsWritingText` into the inner
     // box's `ShowInputTicker` (`UISearchBar.cs:172`); `UITextBox.DrawSelf`
     // (`UITextBox.cs:88-114`) advances `_frameCount` each draw while the
@@ -170,7 +204,7 @@ fn draw_search_bar(
         if caret_visible(frame) {
             let w = text::hud_text_width(r, lookups, &shown, 0.8);
             let pos = search_caret_pos(box_rect, w);
-            text::hud_text(r, lookups, pos[0], pos[1], 0.8, tc, "|");
+            ui_text(r, lookups, pos[0], pos[1], 0.8, tc, "|");
         }
     }
     // The cancel button: never SetVisibility — 0.4 at rest, White hovered.
@@ -193,10 +227,29 @@ pub fn draw_option_grid(
     ui: &BestiaryUi,
     mouse: Vec2,
 ) {
+    draw_option_grid_pulsed(r, lookups, scr, tracker, ui, mouse, super::UiPulse::default());
+}
+
+/// [`draw_option_grid`] with the frame's live `UiPulse` (c2423): the filter
+/// button tooltip is `ShowButtonName` → `MouseText` → `MouseTextInner`
+/// (`UIBestiaryFilteringOptionsGrid.cs:218-225`, `Main.cs:20536-20537`), whose
+/// base colour is the pulsing `Main.mouseTextColor` and whose offset reads
+/// `Main.ThickMouse` (`:20489`). The bestiary screen caller must forward the
+/// HUD pulse here; [`draw_option_grid`] keeps the old call-site shape until
+/// `ui/mod.rs` + `ui/bestiary.rs` are wired (cross-file seam, outside F539).
+pub fn draw_option_grid_pulsed(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    scr: Vec2,
+    _tracker: &WorldBestiary,
+    ui: &BestiaryUi,
+    mouse: Vec2,
+    pulse: super::UiPulse,
+) {
     match ui.options {
         OptionsGrid::None => {}
         OptionsGrid::Sorting => draw_sorting_grid(r, lookups, scr, ui, mouse),
-        OptionsGrid::Filtering => draw_filtering_grid(r, lookups, scr, tracker, ui, mouse),
+        OptionsGrid::Filtering => draw_filtering_grid(r, lookups, scr, ui, mouse, pulse),
     }
 }
 
@@ -294,7 +347,7 @@ fn draw_sorting_grid(
         let lw = text::hud_text_width(r, lookups, &label, 0.8);
         // The title `UIText`'s 16 px box (`UIText.cs:187`), scale 0.8.
         let lh = 16.0 * 0.8;
-        text::hud_text(
+        ui_text(
             r,
             lookups,
             rect[0] + (rect[2] - lw) * 0.5,
@@ -315,9 +368,9 @@ fn draw_filtering_grid(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     scr: Vec2,
-    tracker: &WorldBestiary,
     ui: &BestiaryUi,
     mouse: Vec2,
+    pulse: super::UiPulse,
 ) {
     let container = screen::filter_grid_rect(scr);
     option_panel_chrome(r, lookups, scr, container);
@@ -326,7 +379,9 @@ fn draw_filtering_grid(
         let rect = screen::filter_button_rect(scr, i);
         let hovered = in_rect(mouse, rect);
         let f = bf::filter_at(i);
-        let available = bf::filter_available(i, tracker);
+        // c2419 — the availability is the `UpdateAvailability` snapshot
+        // (`UIBestiaryFilteringOptionsGrid.cs:80-150`), not a live tracker test.
+        let available = ui.filter_available(i);
         if available {
             let active = ui.filterer.is_active(i);
             let (c, opacity, _) = layout::filter_button_selection(active, i as i32);
@@ -375,7 +430,7 @@ fn draw_filtering_grid(
         }
     }
     if let Some(label) = hover_label {
-        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, scr, super::UiPulse::default());
+        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, scr, pulse);
     }
 }
 
@@ -468,5 +523,61 @@ mod tests {
         // The unlock filter's (14, 3) frame: linear 62 -> (420, 90).
         let f = bf::filter_icon_frame(bf::Filter::UnlockState).unwrap();
         assert_eq!(((f % 16) * fw, (f / 16) * fh), (420, 90));
+    }
+
+    #[test]
+    fn the_top_strip_uses_the_panel_9slice_and_shadowed_ui_text() {
+        // c2420 — the range panel is a `UIPanel` (`UIBestiaryTest.cs:240-250`:
+        // BackgroundColor = BorderColor = (35, 40, 83), SetPadding(0));
+        // `UIPanel.DrawSelf` (`UIPanel.cs:68-77`) 9-slices the background then
+        // the border. Every text is a `UIText` (`UIText.cs:156-159`: four
+        // 1.5 px shadow passes before the colour) or `UITextBox`/`UITextPanel`
+        // (`UITextPanel.cs:160-169` -> `Utils.DrawBorderString`, `Utils.cs:2679`,
+        // same spread through `ChatManager.cs:335-345`).
+        let src = include_str!("bestiary_screen_draw.rs");
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let top = slice(src, "pub fn draw_top_strip(", "/// The wrapped search bar");
+        assert!(top.contains("panel::draw_panel(r, lookups, lookups.ui_panel_bg, range_panel, dark)"));
+        assert!(top.contains("panel::draw_panel(r, lookups, lookups.ui_panel_border, range_panel, dark)"));
+        assert!(!top.contains("r.white_uv()"), "the flat white quad is gone");
+        assert!(!top.contains("text::hud_text("), "top-strip texts are shadowed");
+        assert_eq!(top.matches("ui_text(").count(), 3, "range + sort + filter labels");
+        let search = slice(src, "fn draw_search_bar(", "/// The attached option grid");
+        assert!(!search.contains("text::hud_text("));
+        assert_eq!(search.matches("ui_text(").count(), 2, "contents + caret");
+        let sorting = slice(src, "fn draw_sorting_grid(", "/// `UIBestiaryFilteringOptionsGrid`");
+        assert!(!sorting.contains("text::hud_text("));
+        assert_eq!(sorting.matches("ui_text(").count(), 1, "sort step label");
+        let helper = slice(src, "fn ui_text(", "/// The top strip");
+        assert!(helper.contains("text::draw_border_string_faded("));
+        assert!(helper.contains("text::BORDER_STRING_SHADOW"));
+        assert!(helper.contains("text::BorderFont::Ui"));
+    }
+
+    #[test]
+    fn the_filter_tooltip_reads_the_passed_pulse_not_the_default() {
+        // c2423 — `ShowButtonName` (`UIBestiaryFilteringOptionsGrid.cs:218-225`)
+        // calls `MouseText` -> `MouseTextInner` (`Main.cs:20536-20537`), whose
+        // base colour is the pulsing `Main.mouseTextColor` and whose `+6/+6`
+        // offset reads `Main.ThickMouse` (`:20489`). The grid must forward the
+        // pulse argument, not `UiPulse::default()`.
+        let src = include_str!("bestiary_screen_draw.rs");
+        let start = src.find("fn draw_filtering_grid(").expect("draw_filtering_grid");
+        let rest = &src[start..];
+        let end = rest.find("/// The filter icon's destination").expect("end marker");
+        let body = &rest[..end];
+        assert!(body.contains("draw_mouse_text(r, lookups, mouse, &label, scr, pulse)"));
+        assert!(!body.contains("UiPulse::default()"));
+        // c2419 — availability is the UpdateAvailability snapshot, not live.
+        assert!(body.contains("ui.filter_available(i)"));
+        assert!(!body.contains("bf::filter_available"));
+        // The pulsed entry point exists for the cross-file wiring; the old
+        // `draw_option_grid` shape stays for the unmigrated call site.
+        assert!(src.contains("pub fn draw_option_grid_pulsed("));
     }
 }
