@@ -497,10 +497,6 @@ const DEACTIVE_SOLID_EXCEPTIONS: [u16; 7] = [314, 379, 386, 387, 388, 389, 476];
 /// sensor family (an actuated support would pop them through
 /// `SquareTileFrame`).
 const PREVENTS_ACTUATION_UNDER: [u16; 11] = [21, 467, 26, 77, 88, 470, 475, 237, 597, 441, 468];
-/// `TileID.Sets.IsATreeTrunk` (`TileID.cs:487`).
-const IS_A_TREE_TRUNK: [u16; 12] = [5, 72, 583, 584, 585, 586, 587, 588, 589, 596, 616, 634];
-/// `TileID.Sets.Boulders` (`TileID.cs:504`) — 138 is the actuator itself.
-const BOULDERS: [u16; 10] = [138, 484, 664, 665, 711, 712, 713, 714, 715, 716];
 /// The empty `cap_ids` list: the app caps on the request's own `npc_id`.
 const NO_CAPS: &[i16] = &[];
 /// Style 28's `Utils.SelectRandom` list (`Wiring.cs:2354`): the cap is 74, the
@@ -908,12 +904,14 @@ impl Wiring {
                     }
                 }
             }
-            // `WorldGen.TileFrame(num6, num7)` (`:366`) — the port has no
-            // single-cell `TileFrame` entry (only the 3×3 `SquareTileFrame`
-            // walk, which would frame eight cells the C# call does not
-            // touch), so the wake is not run here; the lever/detonator has
-            // no support cascade (a wall-mounted device) — noted in
-            // research-23's D5 closure.
+            // `WorldGen.TileFrame(num6, num7)` (`:366`) — the lever 132 /
+            // detonator 411 single-cell wake: `TileFrameImportant` →
+            // `Check2x2` (`WorldGen.cs:48865-49275`) re-checks the 2×2
+            // frames/support (±72 band for 132) and destroys the object with
+            // its 513 / 3545 drop when it lost a cell or its floor.
+            let mut drops = Vec::new();
+            check_2x2_lever(world, num6, num7, &mut drops);
+            self.actuation_drops.extend(drops);
             self.switch_clicks.push((i * 16, j * 16)); // `PlaySound(28)` `:375`
             self.trip_wire(world, num6, num7, 2, 2); // `:368`
         }
@@ -2966,7 +2964,7 @@ impl Wiring {
                 let mut skips = Vec::new();
                 // `forced: true` skips the entity gate entirely, so the
                 // closure is never consulted (the always-free stand-in).
-                if crate::edit::close_door(
+                let closed = crate::edit::close_door(
                     world,
                     i,
                     j,
@@ -2975,8 +2973,13 @@ impl Wiring {
                     &mut drops,
                     if self.running { Some(&mut skips) } else { None },
                     self.rand_mut(),
-                ) {
-                    self.actuation_drops.extend(drops);
+                );
+                // `WorldGen.cs:32178-32181`: `ValidateTileSquareIsActiveAndOfType`
+                // runs its `KillTile` loop (`:38319-38338`) and the drops spawn
+                // even when the `false` return refuses the close — queue them
+                // outside the success gate (like arm 10).
+                self.actuation_drops.extend(drops);
+                if closed {
                     for cell in skips {
                         self.skip.insert(cell);
                     }
@@ -3622,82 +3625,20 @@ impl Wiring {
         self.actuation_drops.extend(drops);
     }
 
-    /// `WorldGen.CanKillTile(i, j)` (`WorldGen.cs:62213-62326` for the
-    /// DeActive call site) — the anchored-tile slice: the bounds, the
-    /// inactive/air tiles refuse, wall 350 (the C#'s kill-protected echo
-    /// wall) refuses, the tree-trunk / cactus / chest / lantern anchors
-    /// above block, boulders (whose buried-chest scan `CheckBoulderChest`
-    /// is content-gated out — the port spawns no buried-chest boulders)
-    /// block, the locked door 10 refuses. The chest-inventory cases
-    /// (`CanDestroyChest`) pass: the port's chests hold no inventories yet
-    /// (M7-TE-2). `pub(crate)`: the trapdoor close guard reads the same
-    /// slice (`edit::shift::shift_trapdoor`, W4-c42 — the i34 keep-one).
+    /// `WorldGen.CanKillTile(i, j)` (`WorldGen.cs:62816-62929`) — the
+    /// `Wiring.DeActive` call (`Wiring.cs:3297`) and the trapdoor close guard
+    /// (`edit::shift::shift_trapdoor`) delegate to the full ported function:
+    /// the anchor refusals above (tree trunks, cacti, containers, lanterns),
+    /// the boulder gate `TileID.Sets.Boulders[type] && CheckBoulderChest(i, j)`
+    /// (`:62886-62890`), the locked door 10 (`:62893-62898`), the 3×1
+    /// teleporter 235 three-column scan (`:62900-62913`) and the chest/dresser
+    /// inventory gate (`:62914-62926`). `chest_holds_items` answers false here
+    /// (the core has no app chest store); the `World::stocked_chests`
+    /// snapshot still covers the stocked-container refusals. `pub(crate)`: the
+    /// trapdoor close guard reads the same slice (`edit::shift::shift_trapdoor`,
+    /// W4-c42 — the i34 keep-one).
     pub(crate) fn can_kill_tile(&self, world: &World, i: i32, j: i32) -> bool {
-        if i < 0 || j < 0 || i >= world.width || j >= world.height {
-            return false;
-        }
-        let Some(tile) = world.tile(i, j) else {
-            return false;
-        };
-        if !tile.active() {
-            return false;
-        }
-        if tile.wall == 350 {
-            return false;
-        }
-        // The anchor above: trees, cacti, chests and lanterns hold the tile.
-        if j >= 1 {
-            if let Some(above) = world.tile(i, j - 1) {
-                if above.active() {
-                    let kind = above.kind;
-                    if IS_A_TREE_TRUNK.contains(&kind)
-                        && tile.kind != kind
-                        && (above.frame_x != 66 || above.frame_y < 0 || above.frame_y > 44)
-                        && (above.frame_x != 88 || above.frame_y < 66 || above.frame_y > 110)
-                        && above.frame_y < 198
-                    {
-                        return false;
-                    }
-                    match kind {
-                        // 323 = the cactus: the base anchors the column.
-                        323 => {
-                            if tile.kind != kind && (above.frame_x == 66 || above.frame_x == 220) {
-                                return false;
-                            }
-                        }
-                        // 21/26/72/77/88/467/488 = the chest family.
-                        21 | 26 | 72 | 77 | 88 | 467 | 488 => {
-                            if tile.kind != kind {
-                                return false;
-                            }
-                        }
-                        // 80 = the hanging lantern: the anchor slots
-                        // `frameX / 18` in {0, 1, 4, 5} (`:70270-70278`).
-                        80 => {
-                            if tile.kind != kind {
-                                let num = above.frame_x / 18;
-                                if (0..=1).contains(&num) || (4..=5).contains(&num) {
-                                    return false;
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        // `TileID.Sets.Boulders[tile.type] && CheckBoulderChest(i, j)`
-        // (`:70280-70285`): the buried-chest scan is out of the port's
-        // content (see the doc comment).
-        if BOULDERS.contains(&tile.kind) {
-            return false;
-        }
-        // `case 10`: `WorldGen.IsLockedDoor` refuses (`WorldGen.cs:62290-62295`);
-        // `edit::is_locked_door` is the ported lock test (`WorldGen.cs:69191-69197`).
-        if crate::edit::is_locked_door(tile) {
-            return false;
-        }
-        true
+        crate::edit::can_kill_tile(world, i, j, |_, _| false)
     }
 }
 
@@ -3716,6 +3657,183 @@ fn corner_from_frame(frame_x: i16, frame_y: i16, i: i32, j: i32) -> (i32, i32) {
         wrap(-(frame_x as i32 / 18)) + i,
         -(frame_y as i32 / 18) + j,
     )
+}
+
+/// `WorldGen.TileFrame(num6, num7)`'s `Check2x2` slice for the lever 132 /
+/// detonator 411 arm (`Wiring.cs:374` → `WorldGen.cs:82837-82868` →
+/// `TileFrameImportant` → `Check2x2` `:48865-49275`). The port's single-cell
+/// `TileFrame` entry is private to `edit/kill.rs`, so this free function
+/// carries the 132/411 part of `Check2x2`:
+/// * the edge guard and inactive head (`:82839-82852`);
+/// * the 2×2 origin/frame validation and the 411 floor gate (solid or table,
+///   no half-brick, `:48920-48931`);
+/// * the 132 own-origin/floor rule: a bad floor with a missing wall breaks
+///   the object, with walls present shifts the style band +72 (`styleX < 72`)
+///   and a good floor strips −72 (`styleX >= 72`) (`:48950-49022`);
+/// * the destroy loop (`:49027-49038`) and the single drop 411 → 3545
+///   (`:49161-49164`) / 132 → 513 (`:49196-49199`) at the checked cell.
+///
+/// The 4×4 single-cell `TileFrame` ring (`:49268-49274`) and the per-cell
+/// `KillTile` framing tails stay in the private single-cell entry; the cells
+/// are cleared through `edit::remove_tile` (same clear as `KillTile`, no
+/// per-cell loot — `KillTile_DropItems` is empty for 132/411).
+fn check_2x2_lever(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    drops: &mut Vec<crate::edit::ObjectDrop>,
+) {
+    // `WorldGen.TileFrame` (`WorldGen.cs:82839`): no framing within five tiles
+    // of an edge, an absent cell is a no-op.
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        return;
+    }
+    let Some(tile) = world.tile(x, y).copied() else {
+        return;
+    };
+    if !tile.active() {
+        // `:82847-82852` — the inactive head clears the stale bits before the
+        // `!active` return (`:82857-82860`).
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+            t.set_paint(0);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+        return;
+    }
+    let kind = tile.kind;
+    if !matches!(kind, 132 | 411) {
+        return;
+    }
+    let frame_x = i32::from(tile.frame_x);
+    let frame_y = i32::from(tile.frame_y);
+    // `Check2x2` (`WorldGen.cs:48878-48893`): the origin decode.
+    let mut ox = x - frame_x / 18;
+    let mut num = 0i32;
+    if ox < x - 1 {
+        ox += 2;
+        num = 36;
+    }
+    let mut num4 = frame_y;
+    let mut style_row = 0i32;
+    while num4 >= 36 {
+        num4 -= 36;
+        style_row += 1;
+    }
+    let mut oy = y - num4 / 18;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(4);
+    if kind == 411 {
+        // `:48901-48931` — the 411 generic 2×2 arm: matching frames plus the
+        // solid-or-table, non-half-brick floor under both columns.
+        for k in ox..ox + 2 {
+            for l in oy..oy + 2 {
+                region.push((k, l));
+                let expected = (
+                    ((k - ox) * 18 + num) as i16,
+                    ((l - oy) * 18 + style_row * 36) as i16,
+                );
+                if world.tile(k, l).is_none_or(|c| {
+                    !c.active() || c.kind != 411 || (c.frame_x, c.frame_y) != expected
+                }) {
+                    broken = true;
+                }
+            }
+            let floor_ok = world.tile(k, oy + 2).is_some_and(|f| {
+                f.active()
+                    && (crate::tiledata::TILE_SOLID.has(f.kind)
+                        || crate::tileobject::is_tile_table(f.kind))
+                    && !f.half_brick()
+            });
+            if !floor_ok {
+                broken = true;
+            }
+        }
+    } else {
+        // `:48950-49022` — the 132 own-origin/floor rule.
+        oy = y - frame_y / 18;
+        let mut style_x = 0i32;
+        let mut ox2 = x - frame_x / 18;
+        while ox2 < x - 1 {
+            ox2 += 2;
+            style_x += 36;
+        }
+        ox = ox2;
+        style_row = 0;
+        for m in ox..ox + 2 {
+            for n in oy..oy + 2 {
+                region.push((m, n));
+                if let Some(c) = world.tile(m, n) {
+                    if !c.active()
+                        || c.kind != 132
+                        || i32::from(c.frame_x) != (m - ox) * 18 + style_x
+                        || i32::from(c.frame_y) != (n - oy) * 18
+                    {
+                        broken = true;
+                    }
+                }
+            }
+        }
+        let mut floor_bad = false;
+        for cx in [ox, ox + 1] {
+            let bad = world.tile(cx, oy + 2).is_none_or(|f| {
+                !f.active()
+                    || (!crate::tiledata::TILE_SOLID.has(f.kind)
+                        && !crate::tiledata::TILE_SOLID_TOP.has(f.kind))
+                    || f.half_brick()
+                    || (f.slope() != 0 && !f.bottom_slope())
+            });
+            if bad {
+                floor_bad = true;
+            }
+        }
+        if floor_bad {
+            let wall_missing = (ox..ox + 2)
+                .any(|m| (oy..oy + 2).any(|n| world.tile(m, n).is_none_or(|c| c.wall < 1)));
+            if wall_missing {
+                broken = true;
+            } else if style_x < 72 {
+                for m in ox..ox + 2 {
+                    for n in oy..oy + 2 {
+                        if let Some(c) = world.tile_mut(m, n) {
+                            c.frame_x += 72;
+                        }
+                    }
+                }
+            }
+        } else if style_x >= 72 {
+            for m in ox..ox + 2 {
+                for n in oy..oy + 2 {
+                    if let Some(c) = world.tile_mut(m, n) {
+                        c.frame_x -= 72;
+                    }
+                }
+            }
+        }
+    }
+    if !broken {
+        return;
+    }
+    // `:49027-49038` — destroyObject = true; KillTile every active same-kind
+    // cell of the 2×2 (`KillTile_DropItems` has no 132/411 arm), then the
+    // single item drop (`:49161-49199`).
+    for (cx, cy) in region {
+        if world
+            .tile(cx, cy)
+            .is_some_and(|c| c.active() && c.kind == kind)
+        {
+            let _ = crate::edit::remove_tile(world, cx, cy);
+        }
+    }
+    drops.push(crate::edit::ObjectDrop {
+        tile_kind: kind,
+        x,
+        y,
+        item: Some(if kind == 411 { 3545 } else { 513 }),
+        style: style_row,
+    });
 }
 
 fn dx_y_to_dir(dx: i32, dy: i32) -> u8 {
@@ -6819,6 +6937,54 @@ mod actuation_tests {
         let drops = wiring.take_actuation_drops();
         assert!(drops.iter().any(|d| d.tile_kind == 18), "the bench drop queued");
     }
+
+    #[test]
+    fn c3179_a_boulder_actuates_unless_a_buried_container_blocks_it() {
+        // `WorldGen.CanKillTile` `:62886-62890`: `TileID.Sets.Boulders[type] &&
+        // CheckBoulderChest(i, j)` refuses — a plain boulder is killable and
+        // actuates; one with a container above either column does not.
+        let mut w = world();
+        put_actuated(&mut w, 10, 20, 138);
+        trip(&mut w, 10, 20);
+        assert!(
+            w.tile(10, 20).unwrap().flags & FLAG_INACTIVE != 0,
+            "a bare boulder actuates"
+        );
+        // `CheckBoulderChest` (`WorldGen.cs:49277-49296`) scans the two cells
+        // above the 2×2 origin; a chest over the RIGHT column (not directly
+        // above the actuated cell) still refuses.
+        let mut w = world();
+        put_actuated(&mut w, 10, 20, 138);
+        put(&mut w, 11, 19, 21);
+        trip(&mut w, 10, 20);
+        assert!(
+            w.tile(10, 20).unwrap().flags & FLAG_INACTIVE == 0,
+            "a boulder with a buried container refuses"
+        );
+    }
+
+    #[test]
+    fn c3179_the_teleporter_refuses_actuation_when_a_column_has_a_blocker() {
+        // `WorldGen.CanKillTile` `:62900-62913` (`case 235`): a blocker above
+        // any of the teleporter's three columns refuses.
+        let mut w = world();
+        put_actuated(&mut w, 10, 20, 235);
+        trip(&mut w, 10, 20);
+        assert!(
+            w.tile(10, 20).unwrap().flags & FLAG_INACTIVE != 0,
+            "a bare 3×1 teleporter actuates"
+        );
+        let mut w = world();
+        put_actuated(&mut w, 10, 20, 235);
+        // Column 3 of the 3×1 teleporter (x 10..12): a chest sits over the
+        // far column, not over the actuated cell itself.
+        put(&mut w, 12, 19, 21);
+        trip(&mut w, 10, 20);
+        assert!(
+            w.tile(10, 20).unwrap().flags & FLAG_INACTIVE == 0,
+            "the teleporter's third column blocker refuses"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -8305,18 +8471,128 @@ mod s1_l6_tests {
         w.frame_important
             .resize(crate::tiledata::TILE_COUNT, false);
         w.frame_important[132] = true;
+        // `Wiring.cs:374` → `WorldGen.TileFrame(num6, num7)` → `Check2x2`
+        // (`WorldGen.cs:48950-49022`): the 2×2 must be complete and rest on
+        // a valid floor, otherwise the 132 object is destroyed with its 513
+        // drop instead of surviving the toggle.
         put(&mut w, 10, 20, 132, 0, 0);
-        put(&mut w, 10, 21, 132, 0, 0);
-        put(&mut w, 11, 21, 132, 0, 0);
+        put(&mut w, 11, 20, 132, 18, 0);
+        put(&mut w, 10, 21, 132, 0, 18);
+        put(&mut w, 11, 21, 132, 18, 18);
+        put(&mut w, 10, 22, 1, 0, 0);
+        put(&mut w, 11, 22, 1, 0, 0);
         put(&mut w, 12, 20, 421, 0, 0);
-        // The rect's wire on (11, 20) (no tile), the lamp's own cell wire.
+        // The rect's wire on (11, 20), the lamp's own cell wire.
         w.wires.set(10, 20, WireColor::Red, true);
         w.wires.set(11, 20, WireColor::Red, true);
         w.wires.set(12, 20, WireColor::Red, true);
         let mut wiring = Wiring::new();
         wiring.hit_switch(&mut w, 10, 20);
         assert_eq!(w.tile_frame_x(10, 20), 36, "the lever shifted");
+        assert!(w.tile_active(10, 20), "the supported lever survives Check2x2");
         assert_eq!(w.tile(12, 20).unwrap().kind, 422, "the lamp swapped");
+    }
+
+    #[test]
+    fn c3176_unsupported_lever_and_detonator_are_rechecked_and_dropped() {
+        // `Wiring.cs:374` → `WorldGen.TileFrame(num6, num7)` →
+        // `Check2x2`: the 411 floor gate (`WorldGen.cs:48920-48931`) and the
+        // 132 own-origin/floor arm (`:48950-49022`) destroy a 2×2 whose
+        // floor is gone and drop 3545 / 513 (`:49161-49164` / `:49196-49199`).
+        for (kind, drop_item) in [(132u16, 513i32), (411, 3545)] {
+            let mut w = world();
+            for dx in 0..2i32 {
+                for dy in 0..2i32 {
+                    put(
+                        &mut w,
+                        10 + dx,
+                        20 + dy,
+                        kind,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            let mut wiring = Wiring::new();
+            wiring.hit_switch(&mut w, 10, 20);
+            for dx in 0..2i32 {
+                for dy in 0..2i32 {
+                    assert!(
+                        !w.tile_active(10 + dx, 20 + dy),
+                        "kind {kind} unsupported cell ({dx},{dy}) killed"
+                    );
+                }
+            }
+            let drops = wiring.take_actuation_drops();
+            assert!(
+                drops.iter().any(|d| {
+                    d.tile_kind == kind
+                        && d.item == Some(drop_item)
+                        && (d.x, d.y) == (10, 20)
+                }),
+                "kind {kind} queues its {drop_item} drop at the anchor"
+            );
+            assert_eq!(
+                wiring.take_switch_clicks(),
+                vec![(10 * 16, 20 * 16)],
+                "the click still queues after the Check2x2 kill"
+            );
+        }
+        // A 411 detonator standing on a solid floor survives the toggle.
+        let mut w = world();
+        for dx in 0..2i32 {
+            for dy in 0..2i32 {
+                put(&mut w, 10 + dx, 20 + dy, 411, (dx * 18) as i16, (dy * 18) as i16);
+            }
+            put(&mut w, 10 + dx, 22, 1, 0, 0);
+        }
+        let mut wiring = Wiring::new();
+        wiring.hit_switch(&mut w, 10, 20);
+        assert_eq!(w.tile_frame_x(10, 20), 36, "the supported detonator shifted");
+        assert!(w.tile_active(10, 20), "the supported detonator survives");
+        assert!(wiring.take_actuation_drops().is_empty());
+    }
+
+    #[test]
+    fn c3176_lever_bad_floor_shifts_the_132_frame_band_by_72() {
+        // `WorldGen.cs:48995-49021`: a 132 with a bad floor but a wall behind
+        // every cell keeps its 2×2 and shifts frameX +72 (style < 72) or −72
+        // (good floor, style >= 72).
+        let mut w = world();
+        for dx in 0..2i32 {
+            for dy in 0..2i32 {
+                put(&mut w, 10 + dx, 20 + dy, 132, (dx * 18) as i16, (dy * 18) as i16);
+                w.tile_mut(10 + dx, 20 + dy).unwrap().wall = 1;
+            }
+        }
+        let mut wiring = Wiring::new();
+        wiring.hit_switch(&mut w, 10, 20);
+        // Toggle +36 → 36/54 (style 1); bad floor + wall → +72 → 108/126.
+        assert_eq!(w.tile_frame_x(10, 20), 108, "walled bad floor +72 (left)");
+        assert_eq!(w.tile_frame_x(11, 20), 126, "walled bad floor +72 (right)");
+        assert!(w.tile_active(10, 20), "the 132 survives the band shift");
+        assert!(wiring.take_actuation_drops().is_empty());
+        // A good floor + style >= 72 strips the band: 72/90 → toggle +36 →
+        // 108/126 (style 108) → Check2x2 −72 → 36/54.
+        let mut w = world();
+        for dx in 0..2i32 {
+            for dy in 0..2i32 {
+                put(
+                    &mut w,
+                    10 + dx,
+                    20 + dy,
+                    132,
+                    (72 + dx * 18) as i16,
+                    (dy * 18) as i16,
+                );
+            }
+            put(&mut w, 10 + dx, 22, 1, 0, 0);
+        }
+        let mut wiring = Wiring::new();
+        wiring.hit_switch(&mut w, 10, 20);
+        assert_eq!(w.tile_frame_x(10, 20), 36, "supported style ≥72 strips −72");
+        assert_eq!(w.tile_frame_x(11, 20), 54, "supported style ≥72 strips −72 (right)");
+        assert!(w.tile_active(10, 20), "the supported 132 survives");
     }
 
     #[test]
@@ -8560,6 +8836,41 @@ mod w4_c42_batch1_tests {
             assert!(wiring.skip.contains(&(10, 17 + row)), "hinge row {row} skipped");
         }
         assert_eq!(wiring.take_door_cues(), vec![(false, 11 * 16, 18 * 16)]);
+    }
+
+    #[test]
+    fn c3178_the_open_door_validate_kills_queue_drops_even_when_close_refuses() {
+        // `WorldGen.CloseDoor` (`WorldGen.cs:32178-32181`) calls
+        // `ValidateTileSquareIsActiveAndOfType` (`:38294-38341`) before its
+        // write; a broken 2×3 open door kills its standing 11 cells there and
+        // the `false` return refuses the close — the kills' drops still spawn.
+        let mut w = world();
+        for row in 0..3i32 {
+            put(&mut w, 10, 17 + row, 11, 0, (row * 18) as i16);
+            if row != 2 {
+                put(&mut w, 11, 17 + row, 11, 18, (row * 18) as i16);
+            }
+        }
+        // (11, 19) is missing → the validate fails and kills the 11 cells.
+        let mut wiring = Wiring::new();
+        wiring.hit_wire_single(&mut w, 11, 18);
+        assert!(
+            !w.tile_active(10, 18),
+            "the validate killed the standing open-door cells"
+        );
+        let drops = wiring.take_actuation_drops();
+        assert!(
+            drops.iter().any(|d| d.tile_kind == 11),
+            "the validate kills' door drop queued despite the refused close"
+        );
+        assert!(
+            wiring.take_door_echoes().is_empty(),
+            "the refused close queues no SendData(19) echo"
+        );
+        assert!(
+            wiring.take_door_cues().is_empty(),
+            "the refused close plays no door cue"
+        );
     }
 
     /// The f11-unique actuator-precedence pin (research/95 §4 witness
