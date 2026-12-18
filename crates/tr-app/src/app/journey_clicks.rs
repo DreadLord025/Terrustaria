@@ -45,7 +45,10 @@ impl App {
         self.active_player_difficulty() == 3
             && !j::blocked(
                 self.talk_npc.is_some(),
-                self.open_container() >= 0,
+                // `CreativeUI.Blocked` (`CreativeUI.cs:59-63`): only `chest == -1`
+                // is unblocked — the port's banks (-2..-5, `bank.rs:16-27`)
+                // block like the world chests.
+                self.open_container() != crate::bank::CHEST_CLOSED,
                 self.crafting_open,
             )
             // `CreativeUI.Blocked`'s `tileEntityAnchor` arm (`:61`): an
@@ -84,14 +87,31 @@ impl App {
     /// sacrifice slot's item (`GetOrDropItem`, `:211-216`).
     pub(crate) fn journey_toggle_menu(&mut self) {
         self.journey.enabled = !self.journey.enabled;
+        // `_powersUI.EscapeElements()` (`CreativeUI.cs:201` →
+        // `UserInterface.cs:136-139`): the powers-UI hover state restarts
+        // (`toggle_hovered` stays: the toggle button sits outside `_powersUI`).
+        // `UISliderBase.EscapeElements()` (`:202`, `UISliderBase.cs:31-35`)
+        // clears the locked slider.
+        self.journey.slider_lock = false;
+        self.journey.hovered_button = -1;
+        self.journey.hovered_slider_label = -1;
+        self.journey.confirm_hovered = false;
+        self.journey.hovered_difficulty_icon = -1;
+        self.journey.hovered_filter = -1;
+        self.journey.search_button_hovered = false;
+        self.journey.search_cancel_hovered = false;
+        self.journey.scroll_hover = false;
         self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:203`)
         if self.journey.enabled {
             // `:204-210`: `NewCraftingUI.Close(quiet, returnToInventory)`,
-            // `chest = -1`, the TE anchor clear (no port surface).
+            // `chest = -1`, `tileEntityAnchor.Clear()`, the link-point change
+            // (no port surface).
             self.crafting_open = false;
             if let Some(p) = self.player.as_mut() {
                 p.chest = crate::bank::CHEST_CLOSED;
             }
+            // `Main.LocalPlayer.tileEntityAnchor.Clear()` (`:208`).
+            self.net_te_anchors.remove(&(self.local_id as u8));
         } else {
             // `CreativeUI.ToggleMenu`'s close arm never deactivates the powers
             // UI, so the search bar's `IsWritingText` persists
@@ -167,7 +187,7 @@ impl App {
         if self.inventory_open
             && !j::blocked(
                 self.talk_npc.is_some(),
-                self.open_container() >= 0,
+                self.open_container() != crate::bank::CHEST_CLOSED,
                 self.crafting_open,
             )
             && !self.net_te_anchors.contains_key(&(self.local_id as u8))
@@ -203,8 +223,9 @@ impl App {
             self.journey.slider_lock = false;
         }
         // `DrawInterface_27_Inventory` (`Main.cs:45643-45664`): a chest open
-        // or the inventory closed force-closes the menu.
-        if !self.inventory_open || self.open_container() >= 0 {
+        // (any `chest != -1`, banks -2..-5 included, `Main.cs:46871-46873`) or
+        // the inventory closed force-closes the menu.
+        if !self.inventory_open || self.open_container() != crate::bank::CHEST_CLOSED {
             self.journey_close_menu();
         }
         let (sw, sh) = self.hud_screen_size();
@@ -254,8 +275,11 @@ impl App {
                 self.journey.remembered = (0, 0, 0);
             }
         }
-        // `UITextBox._frameCount++` while the ticker shows (`UITextBox.cs:95`).
-        if self.journey.search_writing {
+        // `UITextBox._frameCount++` while the ticker shows (`UITextBox.cs:88-99`):
+        // the counter advances only in `DrawSelf` while `ShowInputTicker` is
+        // on, i.e. only while the search bar is actually drawn (`UISearchBar.cs:
+        // 169-172` + `CreativeUI.cs:102-117` unblocked duplication page).
+        if self.journey.search_writing && self.journey_search_drawn() {
             self.journey.caret_frames = self.journey.caret_frames.wrapping_add(1);
         }
         // The search box's outside-click stop (`UIWrappedSearchBar.Update`,
@@ -433,6 +457,7 @@ impl App {
         {
             let bar = j::time_slider_bar(j::time_slider_panel(&l));
             let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            let was_locked = self.journey.slider_lock;
             self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
             if self.journey.slider_lock {
                 let v = if on_bar {
@@ -446,6 +471,11 @@ impl App {
                         PowerId::TimeRate,
                         PowerState::Slider(j::time_rate_from_cache(v)),
                     );
+                }
+                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                if !was_locked {
+                    self.audio.play("Menu_Tick");
                 }
             }
         }
@@ -462,6 +492,7 @@ impl App {
             let panel = j::weather_slider_panel(&l);
             let bar = j::slider_bar(panel);
             let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            let was_locked = self.journey.slider_lock;
             self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
             if self.journey.slider_lock {
                 let v = if on_bar {
@@ -492,6 +523,11 @@ impl App {
                     }
                     _ => {}
                 }
+                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                if !was_locked {
+                    self.audio.play("Menu_Tick");
+                }
             }
         }
         // The spawn-rate slider's held drag — the per-player cache
@@ -503,6 +539,7 @@ impl App {
         {
             let bar = j::slider_bar(j::spawn_slider_panel(&l));
             let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            let was_locked = self.journey.slider_lock;
             self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
             if self.journey.slider_lock {
                 let v = if on_bar {
@@ -515,6 +552,11 @@ impl App {
                     self.creative_powers
                         .set(PowerId::SpawnRate, PowerState::Slider(v));
                 }
+                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                if !was_locked {
+                    self.audio.play("Menu_Tick");
+                }
             }
         }
         // The difficulty slider's held drag — the cache + the derived
@@ -523,6 +565,7 @@ impl App {
         if self.journey.category == 5 && self.mine_down {
             let bar = j::slider_bar(j::difficulty_slider_panel(&l));
             let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            let was_locked = self.journey.slider_lock;
             self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
             if self.journey.slider_lock {
                 let v = if on_bar {
@@ -536,6 +579,11 @@ impl App {
                         PowerId::Difficulty,
                         PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
                     );
+                }
+                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                if !was_locked {
+                    self.audio.play("Menu_Tick");
                 }
             }
         }
@@ -614,14 +662,11 @@ impl App {
     /// The menu's click dispatch. Returns true when the press was consumed
     /// (`Player.mouseInterface` — the inventory handler stands down).
     pub(crate) fn handle_journey_clicks(&mut self) -> bool {
-        if !self.journey_available() {
-            return false;
-        }
-        // `DrawToggleButton` is only reached from `DrawInventory`, which
-        // `DrawInterface_27_Inventory` calls under `if (playerInventory)`
-        // (`Main.cs:46869-46877`): with the inventory closed the toggle is
-        // neither drawn nor clickable (the else arm only runs
-        // `CreativeMenu.CloseMenu()`, `:46890`).
+        // `CreativeUI.Update` (`CreativeUI.cs:84-90`) drives the powers UI's
+        // click routing while `Enabled && Main.playerInventory`; `Blocked`
+        // gates only `Draw` (`:98-117`), so the menu elements keep taking
+        // clicks while blocked (`UserInterface.cs:206-222`). The toggle button
+        // is draw-hit-tested, so it keeps the `journey_available()` gate.
         if !self.inventory_open {
             return false;
         }
@@ -633,9 +678,12 @@ impl App {
         let l = j::layout(screen, self.journey.enabled, ts, ps, pis);
         // The toggle button (`DrawToggleButton`, `CreativeUI.cs:153-170`):
         // the press edge flips the menu, hovered or not enabled — but only
-        // while `!PlayerInput.IgnoreMouseInterface` (the hitbox arm at
-        // `:153`, which also owns the `:166` press).
-        if left && !self.ignoring_mouse_interface() && crate::ui::in_rect(self.hud_pointer(), l.toggle)
+        // while `!Blocked`/difficulty 3 and `!PlayerInput.IgnoreMouseInterface`
+        // (the hitbox arm at `:153`, which also owns the `:166` press).
+        if self.journey_available()
+            && left
+            && !self.ignoring_mouse_interface()
+            && crate::ui::in_rect(self.hud_pointer(), l.toggle)
         {
             self.journey_toggle_menu();
             self.ui_left_press = false;
@@ -706,8 +754,16 @@ impl App {
         // the whole-stack swap/merge (`LeftClick` case 0, `:934-1017`),
         // sound 7 when either side holds an item.
         if (left || right) && crate::ui::in_rect(self.hud_pointer(), l.slot) {
+            // The busy gates: `LeftClick` refuses the press edge while
+            // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
+            // `RightClick` returns whenever `itemAnimation > 0` (`:1622-1625`).
+            // `App::swing` is `player.itemAnimation > 0`, `App::item_time` the
+            // `player.itemTime` countdown.
             if left {
                 self.ui_left_press = false;
+                if self.swing > 0.0 || self.item_time > 0.0 {
+                    return true;
+                }
                 let mut held = self.mouse_item;
                 let mut slot = self.journey.sacrifice;
                 std::mem::swap(&mut held, &mut slot);
@@ -735,6 +791,9 @@ impl App {
                 self.mouse_item = held;
                 self.journey.sacrifice = slot;
             } else {
+                if self.swing > 0.0 {
+                    return true;
+                }
                 // `RightClick` context 30: the paced one-per-frame pickup
                 // (`ItemSlot.cs:1700-1713`), no drain on the source? — the
                 // sacrifice slot DOES drain (`context != 29`, `:1739-1742`).
@@ -1265,12 +1324,13 @@ impl App {
     /// `UIList.cs:107-114`: `ViewPosition -= ScrollWheelValue`). Returns
     /// true when the notch was consumed.
     pub(crate) fn journey_wheel(&mut self, notches: i32) -> bool {
+        // `CreativeUI.Update` (`CreativeUI.cs:84-90`) is gated only by
+        // `Enabled && Main.playerInventory`; `Blocked` gates `Draw` only
+        // (`:102`), while `UserInterface.Update` routes the wheel
+        // (`UserInterface.cs:223-226`).
         if !self.journey.enabled
             || !self.inventory_open
             || self.journey.category != j::CATEGORY_DUPLICATION
-            // `CreativeUI.Draw`'s `!Blocked` gate (`:98-117`): the panel is
-            // not drawn while blocked, so its wheel does not scroll either.
-            || !self.journey_available()
         {
             return false;
         }
@@ -2158,5 +2218,212 @@ mod tests {
         assert!(app.journey.toggle_hovered, "paused restores the hover");
         assert!(app.handle_journey_clicks());
         assert!(!app.journey.enabled, "paused clicks flip the menu");
+    }
+
+    /// c0171 — `CreativeUI.Blocked` tests `chest == -1` (`CreativeUI.cs:59-63`)
+    /// and `DrawInterface_27_Inventory` force-closes on `chest != -1`
+    /// (`Main.cs:46871-46873`): the banks (`Player.chest` -2..-5,
+    /// `bank.rs:16-27`) block and close the Journey menu like world chests.
+    #[test]
+    fn the_open_bank_blocks_and_closes_the_menu() {
+        let mut app = journey_app();
+        app.player.as_mut().unwrap().chest = -2; // the piggy bank bank index
+        assert!(!app.journey_available(), "a bank (chest -2) blocks the menu");
+        assert!(!app.journey_search_drawn());
+        app.journey_tick();
+        assert!(!app.journey.enabled, "an open bank force-closes the menu");
+    }
+
+    /// c0172 — `CreativeUI.ToggleMenu` calls `_powersUI.EscapeElements()` and
+    /// `UISliderBase.EscapeElements()` (`CreativeUI.cs:200-202` →
+    /// `UserInterface.cs:136-139`, `UISliderBase.cs:31-35`): the slider lock
+    /// and the powers-UI hover latches reset on both arms.
+    #[test]
+    fn the_toggle_menu_clears_the_slider_lock_and_hover_latches() {
+        let mut app = journey_app();
+        app.journey.slider_lock = true;
+        app.journey.hovered_button = 3;
+        app.journey.hovered_slider_label = 1;
+        app.journey.confirm_hovered = true;
+        app.journey.hovered_difficulty_icon = 2;
+        app.journey.hovered_filter = 4;
+        app.journey.search_button_hovered = true;
+        app.journey.search_cancel_hovered = true;
+        app.journey.scroll_hover = true;
+        app.journey_toggle_menu();
+        assert!(!app.journey.enabled);
+        assert!(!app.journey.slider_lock, "UISliderBase.EscapeElements");
+        assert_eq!(app.journey.hovered_button, -1);
+        assert_eq!(app.journey.hovered_slider_label, -1);
+        assert!(!app.journey.confirm_hovered);
+        assert_eq!(app.journey.hovered_difficulty_icon, -1);
+        assert_eq!(app.journey.hovered_filter, -1);
+        assert!(!app.journey.search_button_hovered);
+        assert!(!app.journey.search_cancel_hovered);
+        assert!(!app.journey.scroll_hover);
+        // The open arm repeats the reset.
+        app.journey.slider_lock = true;
+        app.journey.hovered_button = 1;
+        app.journey_toggle_menu();
+        assert!(app.journey.enabled);
+        assert!(!app.journey.slider_lock);
+        assert_eq!(app.journey.hovered_button, -1);
+    }
+
+    /// c0172 — `ToggleMenu`'s open arm clears the tile-entity anchor
+    /// (`CreativeUI.cs:208` `Main.LocalPlayer.tileEntityAnchor.Clear()`).
+    #[test]
+    fn the_toggle_open_arm_clears_the_tile_entity_anchor() {
+        let mut app = journey_app();
+        app.journey.enabled = false;
+        app.net_te_anchors.insert(app.local_id as u8, (7, 10, 20));
+        assert!(!app.journey_available(), "the in-use anchor blocks the menu");
+        app.journey_toggle_menu();
+        assert!(app.journey.enabled);
+        assert!(
+            !app.net_te_anchors.contains_key(&(app.local_id as u8)),
+            "tileEntityAnchor.Clear clears the local anchor entry"
+        );
+        assert!(app.journey_available(), "the menu is unblocked after the clear");
+    }
+
+    /// c0173 — `UITextBox._frameCount++` runs only in `DrawSelf` while
+    /// `ShowInputTicker` is on (`UITextBox.cs:88-99`), i.e. only while the
+    /// search bar is drawn on the unblocked duplication page
+    /// (`UISearchBar.cs:169-172`, `CreativeUI.cs:98-117`).
+    #[test]
+    fn the_search_caret_advances_only_while_the_bar_is_drawn() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.journey.search_writing = true;
+        app.journey_tick();
+        assert_eq!(app.journey.caret_frames, 1, "the drawn bar advances");
+        // Blocked: the powers UI is not drawn (`CreativeUI.cs:102`).
+        app.talk_npc = Some(0);
+        app.journey_tick();
+        assert_eq!(app.journey.caret_frames, 1, "blocked: the bar is not drawn");
+        app.talk_npc = None;
+        // Another page does not mount the search bar.
+        app.journey.category = j::CATEGORY_TIME;
+        app.journey_tick();
+        assert_eq!(app.journey.caret_frames, 1, "off-page: the bar is not drawn");
+        // Back on the unblocked duplication page the caret advances again.
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.journey_tick();
+        assert_eq!(app.journey.caret_frames, 2);
+    }
+
+    /// c0174 — `UIVerticalSlider.DrawSelf` plays sound 12 once when the held
+    /// drag locks the slider (`UIVerticalSlider.cs:57-64`: `if (!_soundedUsage)
+    /// SoundEngine.PlaySound(12); _soundedUsage = true;`). The bar hover-enter
+    /// sound (`:123-130`) needs a JourneyMenu latch (cross-file).
+    #[test]
+    fn the_slider_drag_start_ticks_once() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_TIME;
+        app.journey.time_sub = 1;
+        let l = lay(&app);
+        let bar = j::time_slider_bar(j::time_slider_panel(&l));
+        let hit = j::slider_hit_rect(bar);
+        app.mouse_pos = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.25);
+        app.mine_down = true;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert!(app.journey.slider_lock, "the press locks the slider");
+        assert_eq!(app.audio.played_count() - before, 1, "drag start ticks once");
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "the held drag is silent");
+        // Release drops the lock (`:42-45`, `:66-69`); a new press sounds again.
+        app.mine_down = false;
+        app.journey_tick();
+        app.mine_down = true;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "a new drag re-arms the cue");
+    }
+
+    /// c0175 — `ItemSlot.LeftClick` returns on the press edge while
+    /// `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
+    /// `RightClick` returns while `itemAnimation > 0` (`:1622-1625`), for the
+    /// context-30 sacrifice slot too (`UIItemSlot.cs:24-31`).
+    #[test]
+    fn the_context_30_slot_clicks_honour_the_busy_gates() {
+        for (swing, item_time) in [(0.5_f32, 0.0_f32), (0.0, 0.2)] {
+            let mut app = journey_app();
+            app.journey.category = j::CATEGORY_RESEARCH;
+            app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+            let l = lay(&app);
+            app.mouse_pos = centre(l.slot);
+            app.swing = swing;
+            app.item_time = item_time;
+            app.ui_left_press = true;
+            assert!(app.handle_journey_clicks());
+            assert_eq!(
+                app.mouse_item.count, 0,
+                "left swap refused: swing={swing} item_time={item_time}"
+            );
+            assert_eq!(app.journey.sacrifice.count, 5);
+        }
+        // Right click: itemAnimation (swing) refuses the pickup.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        let l = lay(&app);
+        app.mouse_pos = centre(l.slot);
+        app.swing = 0.5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 0, "right pickup refused while swinging");
+        assert_eq!(app.journey.sacrifice.count, 5);
+        // itemTime alone does not gate RightClick (`:1622` reads itemAnimation only).
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        let l = lay(&app);
+        app.mouse_pos = centre(l.slot);
+        app.item_time = 0.2;
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 1, "the right pickup still takes one");
+        assert_eq!(app.journey.sacrifice.count, 4);
+    }
+
+    /// c0177 — `CreativeUI.Update` (`CreativeUI.cs:84-90`) runs `_powersUI.Update`
+    /// while `Enabled && Main.playerInventory` regardless of `Blocked`, which
+    /// gates only `Draw` (`:102`): click and wheel routing keep working while
+    /// blocked (`UserInterface.cs:206-226`). The toggle button is draw-hit-tested
+    /// (`:102-112`), so it still refuses while blocked.
+    #[test]
+    fn the_menu_keeps_clicking_and_wheeling_while_blocked() {
+        let mut app = journey_app();
+        app.talk_npc = Some(0); // `Blocked` (`CreativeUI.cs:51-54`)
+        assert!(!app.journey_available());
+        let l = lay(&app);
+        // A main-strip category button click is routed while blocked.
+        app.mouse_pos = centre(j::strip_button(l.main_strip, 1)); // research
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.journey.category, j::CATEGORY_RESEARCH);
+        assert!(!app.ui_left_press);
+        // The toggle button is drawn only while `!Blocked` (`:102-112`).
+        app.mouse_pos = centre(l.toggle);
+        app.ui_left_press = true;
+        assert!(!app.handle_journey_clicks(), "the blocked toggle does not take the press");
+        assert!(app.ui_left_press);
+        // The duplication list wheel routes while blocked too.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        for k in 0..200u16 {
+            app.research.register_sacrifice(k + 1, 1);
+        }
+        app.talk_npc = Some(0);
+        assert!(!app.journey_available());
+        let l = lay(&app);
+        app.mouse_pos = centre(l.list);
+        assert!(app.journey_wheel(-3));
+        assert_eq!(app.journey.scroll, 360.0);
     }
 }
