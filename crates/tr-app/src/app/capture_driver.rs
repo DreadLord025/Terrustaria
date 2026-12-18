@@ -100,15 +100,15 @@ impl App {
             map_fullscreen,
             mouse_item_empty: self.mouse_item.kind == 0,
             player_dead: self.player.as_ref().is_some_and(|p| p.dead),
-            // `Player.ghost` is unported (the master-mode ghost); false.
-            player_ghost: false,
+            // `Main.player[Main.myPlayer].ghost` (`CaptureInterface.cs:998`).
+            player_ghost: self.player.as_ref().is_some_and(|p| p.ghost),
             // `Player.gravDir` is unported (the gravity potion); normal.
             gravity_reversed: false,
             is_fullscreen: false,
             map_enabled: self.settings.map_enabled,
-            // `WiresUI.Settings.DrawWires` is unported (the port always
-            // draws wires, `frame/draw.rs:816`); CaptureMech reads true.
-            draw_wires: true,
+            // `WiresUI.Settings.DrawWires` (`WiresUI.cs:27-45`) via the common
+            // `wire_view` resolver (`render/wires.rs:72`).
+            draw_wires: self.wires_visible(),
         };
         let info = CaptureWorldInfo {
             max_tiles_x: self.world.width,
@@ -144,6 +144,33 @@ impl App {
         }
     }
 
+    /// `WiresUI.Settings.DrawWires` (`WiresUI.cs:27-45`): a held mech tool
+    /// shows the wires, else the Mechanical Lens / Wire Kite
+    /// (`InfoAccMechShowWires`) shows them while `builderAccStatus[8] == 0`;
+    /// a no-traps world hides them until Skeletron falls. Resolved through
+    /// the rendered overlay's `wire_view` (`frame/draw.rs:4091-4100`).
+    fn wires_visible(&self) -> bool {
+        let held = self
+            .inventory
+            .get(self.selected)
+            .copied()
+            .unwrap_or(crate::item::EMPTY_SLOT);
+        let held_mech = crate::registry::get(held.kind).is_some_and(|d| d.mech);
+        let Some(player) = self.player.as_ref() else {
+            return false;
+        };
+        crate::render::wires::wire_view(
+            held.kind,
+            held.count,
+            held_mech,
+            player.info_acc_mech_show_wires,
+            &player.builder_acc_status,
+            self.world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS),
+            self.world.downed_skeletron,
+        )
+        .is_some()
+    }
+
     /// The toolbar actions `UpdateButtons` reports
     /// (`CaptureInterface.cs:1075-1134`). The capture-start actions build
     /// the `CaptureSettings` and call `StartCamera`; the mode picks
@@ -165,12 +192,14 @@ impl App {
                     scaled_position,
                     (info.screen_width as f32 / zoom, info.screen_height as f32 / zoom),
                 );
-                self.start_capture_with_area(area);
+                // `QuickScreenshot` has no shimmer reset (unlike `:1104-1107`).
+                self.start_capture_with_area(area, false);
             }
             ToolbarAction::CaptureArea => {
-                // The area capture (`:1079-1095`): the pinned selection.
+                // The area capture (`:1079-1095`): the pinned selection; a
+                // non-Ocean biome clears the live shimmer fade (`:1104-1107`).
                 let area = self.capture.interface.get_area();
-                self.start_capture_with_area(area);
+                self.start_capture_with_area(area, true);
             }
             ToolbarAction::SelectMode(mode) => {
                 // `SoundEngine.PlaySound(12)` + the mode pick + ToggleCamera
@@ -187,10 +216,13 @@ impl App {
                 self.capture.interface.reset_focus();
             }
             ToolbarAction::ToggleMapFullscreen => {
+                // `SoundEngine.PlaySound(12)` + `Main.mapFullscreen =
+                // !Main.mapFullscreen` (`:1113-1117`): a bare toggle — the
+                // recentre/scale/pylon resets belong to the inventory-icon
+                // open (`:41101-41104`), not this button.
                 self.audio.play_menu("Menu_Tick");
                 if let Some(m) = self.map.as_mut() {
-                    let open = !m.open;
-                    m.set_open(open);
+                    m.open = !m.open;
                 }
             }
             ToolbarAction::OpenFolder => {
@@ -200,11 +232,15 @@ impl App {
                 self.audio.play_menu("Menu_Tick");
             }
             ToolbarAction::Close => {
-                // `ToggleCamera(false)` + blockMouse (`:1129-1134`).
+                // `ToggleCamera(false)` + `Main.blockMouse = true` +
+                // `Main.mouseLeftRelease = false` (`:1129-1134`): the closing
+                // frame consumes the press so it cannot click through.
                 if let Some(cue) = self.capture.interface.toggle_camera(false) {
                     // W4-d79 — ToggleCamera's 10/11 edge (`:517`), the pool.
                     self.audio.play_menu(cue);
                 }
+                self.block_mouse = true;
+                self.capture_left_release = false;
             }
         }
     }
@@ -212,8 +248,14 @@ impl App {
     /// `StartCamera` (`CaptureInterface.cs:1589-1596`) over the resolved
     /// area: the settings pick the biome (`CaptureBiome.GetCaptureBiome`),
     /// the entity/background/mech flags read the interface settings, and
-    /// the camera locks. The shutter cue (sound 40) plays.
-    fn start_capture_with_area(&mut self, area: crate::capture::CaptureRect) {
+    /// the camera locks. The shutter cue (sound 40) plays. `reset_shimmer`
+    /// carries the area-capture-only `Main.liquidAlpha[13] = 0f`
+    /// (`:1104-1107`, absent from `QuickScreenshot` `:1176-1184`).
+    fn start_capture_with_area(
+        &mut self,
+        area: crate::capture::CaptureRect,
+        reset_shimmer: bool,
+    ) {
         let settings = &self.capture.interface.settings;
         let bg_style = self.preferred_bg_style();
         let water_style = crate::biome::calculate_water_style(
@@ -239,15 +281,15 @@ impl App {
             use_scaling: settings.pack_image,
             capture_entities: settings.include_entities,
             capture_background: !settings.transparent_background,
-            // `WiresUI.Settings.DrawWires` is unported (wires always draw).
-            capture_mech: true,
+            // `WiresUI.Settings.DrawWires` (`:1103`/`:1185`).
+            capture_mech: self.wires_visible(),
             biome,
             ..CaptureSettings::now()
         };
-        // `CaptureInterface.cs:1090-1094` — a non-Ocean area capture resets
+        // `CaptureInterface.cs:1104-1107` — a non-Ocean area capture resets
         // the live shimmer fade before the camera starts (the chunk render
-        // uses its own local array).
-        if capture_settings.biome.water_style != 13 {
+        // uses its own local array); `QuickScreenshot` does not.
+        if reset_shimmer && capture_settings.biome.water_style != 13 {
             self.liquid_alpha[13] = 0.0;
         }
         let full_screen = crate::capture::CaptureInterface::full_screen_area(
@@ -621,5 +663,181 @@ mod tests {
             (1280.0, 720.0),
         );
         assert_ne!(parked.area, unscaled, "the unscaled box must not leak in");
+    }
+
+    /// a13-027 — the F6 toggle is gated on `!Main.player[Main.myPlayer].ghost`
+    /// (`CaptureInterface.cs:998`); `Player.ghost` is ported
+    /// (`Player.cs:1350`).
+    #[test]
+    fn a13_027_a_ghost_player_cannot_toggle_the_capture_overlay() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.player.as_mut().unwrap().ghost = true;
+        let screen = Vec2::new(1280.0, 720.0);
+        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.update_capture(screen);
+        assert!(
+            !app.capture.interface.active,
+            "CaptureInterface.cs:998 ignores the toggle while ghost"
+        );
+        // Ghost cleared + release/re-press edge: the toggle works again.
+        app.player.as_mut().unwrap().ghost = false;
+        app.keys.remove(&winit::keyboard::KeyCode::F6);
+        app.update_capture(screen);
+        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.update_capture(screen);
+        assert!(app.capture.interface.active);
+    }
+
+    /// a13-026 / a13-028 — the Close button's `Main.blockMouse = true` and
+    /// `Main.mouseLeftRelease = false` (`CaptureInterface.cs:1132-1133`):
+    /// the closing frame consumes the press. The map button is the bare
+    /// `Main.mapFullscreen = !Main.mapFullscreen` (`:1116`), NOT the
+    /// inventory-icon open's `set_open` (scale `2.5`, pylon clear,
+    /// recentre — `Main.cs:41101-41104`).
+    #[test]
+    fn a13_026_close_consumes_the_press_and_a13_028_map_toggle_keeps_map_state() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        let screen = Vec2::new(1280.0, 720.0);
+        // Button 8 (`24 + 46*8, 24`, `CaptureInterface.cs:1079`): press.
+        app.mouse_pos = Vec2::new(24.0 + 46.0 * 8.0 + 10.0, 30.0);
+        app.mine_down = true;
+        app.capture_left_release = true;
+        app.capture.interface.active = true;
+        app.update_capture(screen);
+        assert!(!app.capture.interface.active, "Close toggles the camera off");
+        assert!(app.block_mouse, "CaptureInterface.cs:1132 Main.blockMouse = true");
+        assert!(
+            !app.capture_left_release,
+            "CaptureInterface.cs:1133 Main.mouseLeftRelease = false"
+        );
+
+        // Button 5: toggle the fullscreen map without resetting its state.
+        let mut map = crate::map::WorldMap::new(&app.world);
+        map.open = false;
+        map.scale = 4.0;
+        map.pos = [12.0, 34.0];
+        map.pylon_tile = (5, 6);
+        app.map = Some(map);
+        let info = CaptureWorldInfo {
+            max_tiles_x: app.world.width,
+            max_tiles_y: app.world.height,
+            screen_width: 1280,
+            screen_height: 720,
+            screen_position_x: 0.0,
+            screen_position_y: 0.0,
+        };
+        app.run_capture_toolbar(ToolbarAction::ToggleMapFullscreen, &info);
+        let m = app.map.as_ref().unwrap();
+        assert!(m.open, "CaptureInterface.cs:1116 toggles mapFullscreen on");
+        assert_eq!(m.scale, 4.0, "no mapFullscreenScale reset (:1116)");
+        assert_eq!(m.pos, [12.0, 34.0]);
+        assert_eq!(m.pylon_tile, (5, 6), "no MapPylonTile clear (:1116)");
+        app.run_capture_toolbar(ToolbarAction::ToggleMapFullscreen, &info);
+        let m = app.map.as_ref().unwrap();
+        assert!(!m.open, "second press toggles mapFullscreen off");
+        assert_eq!(m.scale, 4.0);
+    }
+
+    /// a13-024 — `CaptureMech = WiresUI.Settings.DrawWires`
+    /// (`CaptureInterface.cs:1103`/`:1185`) and the `draw_wires` input:
+    /// a held mech tool, else `InfoAccMechShowWires && builderAccStatus[8] == 0`
+    /// (`WiresUI.cs:27-45`), and the no-traps seed until Skeletron falls.
+    #[test]
+    fn a13_024_capture_mech_and_wire_visibility_follow_wires_ui_settings() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.capture.interface.edge_a_pinned = true;
+        app.capture.interface.edge_b_pinned = true;
+        app.capture.interface.edge_a = (100, 200);
+        app.capture.interface.edge_b = (150, 250);
+        let info = CaptureWorldInfo {
+            max_tiles_x: app.world.width,
+            max_tiles_y: app.world.height,
+            screen_width: 1280,
+            screen_height: 720,
+            screen_position_x: 0.0,
+            screen_position_y: 0.0,
+        };
+        // Empty hand, no lens: DrawWires is false (WiresUI.cs:35-43).
+        assert!(!app.wires_visible());
+        app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
+        assert!(
+            !app.capture.interface.camera_settings.as_ref().unwrap().capture_mech,
+            "empty hand: CaptureMech = false"
+        );
+        // A held mech tool (Wrench 509) draws the wires (WiresUI.cs:35-41).
+        let sel = app.selected;
+        app.inventory[sel] = crate::item::ItemSlot {
+            kind: 509,
+            name: "Wrench",
+            count: 1,
+            prefix: 0,
+        };
+        assert!(app.wires_visible());
+        app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
+        assert!(
+            app.capture.interface.camera_settings.as_ref().unwrap().capture_mech,
+            "held mech tool: CaptureMech = true"
+        );
+        // No-traps world hides the wires until Skeletron falls.
+        app.world.seeds.insert(tr_core::seeds::SeedFlags::NO_TRAPS);
+        app.world.downed_skeletron = false;
+        assert!(!app.wires_visible(), "WiresUI.cs:31-34 no-traps gate");
+        app.world.downed_skeletron = true;
+        assert!(app.wires_visible());
+        app.world.seeds = tr_core::seeds::SeedFlags::none();
+        // Mechanical Lens toggle: builderAccStatus[8] == 0 shows the wires.
+        app.inventory[sel] = crate::item::EMPTY_SLOT;
+        let p = app.player.as_mut().unwrap();
+        p.info_acc_mech_show_wires = true;
+        p.builder_acc_status[8] = 0;
+        assert!(app.wires_visible());
+        app.player.as_mut().unwrap().builder_acc_status[8] = 1;
+        assert!(!app.wires_visible(), "builderAccStatus[8] off hides them");
+    }
+
+    /// a13-025 — the live shimmer fade reset `Main.liquidAlpha[13] = 0f` is
+    /// in the area-capture arm only and skipped for the Ocean biome
+    /// (`CaptureInterface.cs:1104-1107`); `QuickScreenshot`
+    /// (`:1176-1184`) never resets it.
+    #[test]
+    fn a13_025_only_the_non_ocean_area_capture_resets_the_live_shimmer() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.capture.interface.settings.biome_choice_index = 2; // Corruption (water 2)
+        app.capture.interface.edge_a_pinned = true;
+        app.capture.interface.edge_b_pinned = true;
+        app.capture.interface.edge_a = (100, 200);
+        app.capture.interface.edge_b = (150, 250);
+        let info = CaptureWorldInfo {
+            max_tiles_x: app.world.width,
+            max_tiles_y: app.world.height,
+            screen_width: 1280,
+            screen_height: 720,
+            screen_position_x: 0.0,
+            screen_position_y: 0.0,
+        };
+        app.liquid_alpha[13] = 0.75;
+        app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);
+        assert_eq!(
+            app.liquid_alpha[13], 0.75,
+            "QuickScreenshot has no shimmer reset (CaptureInterface.cs:1176-1184)"
+        );
+        app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
+        assert_eq!(
+            app.liquid_alpha[13], 0.0,
+            "non-Ocean area capture resets shimmer (CaptureInterface.cs:1104-1107)"
+        );
+        // Ocean (water style 13) skips the reset.
+        app.liquid_alpha[13] = 0.6;
+        app.capture.interface.settings.biome_choice_index = 11; // Ocean
+        app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
+        assert_eq!(app.liquid_alpha[13], 0.6, "WaterStyle 13 keeps the fade");
     }
 }
