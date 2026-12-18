@@ -3601,6 +3601,11 @@ impl App {
         if !menu_open {
             self.bg_instant = instant;
         }
+        // `Main.cs:63642-63646`: `if (gameMenu || netMode == 2) bgDelay = 1000;`
+        // (F568 c3144 — the menu/server pin of the background delay).
+        if menu_open || matches!(self.net, crate::app::NetRole::Host(_)) {
+            self.bg_delay = 1000;
+        }
         // `Main.cs:65727-65762` — the `gameMenu` background override:
         // `backgroundLayerTransitionSpeed = 0.02f`; `!dayTime` forces style 1
         // (night), else not-the-bees (non-remix) style 3, else 0; the drunk
@@ -8037,7 +8042,7 @@ impl App {
         // reproduce anyway (the recorded NamedRngs deviation).
         let _boot_cave_roll = {
             let mut rng = tr_core::UnifiedRandom::new(world_seed as i32);
-            tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 0, [0; 4])
+            tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 8401, [0; 4])
         };
         // `WorldFile.cs:164-179` (`SetOngoingToTemps`): the load path RESTORES
         // the schedulers from the file's `_temp*` values — the cultist delay,

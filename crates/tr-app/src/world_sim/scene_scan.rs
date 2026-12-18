@@ -790,7 +790,16 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         world.world_surface,
         world.width,
     );
-    let back = tr_core::sky_color::set_back_color(&tr_core::sky_color::inputs_from(
+    // `Main.cs:63642-63646`: the menu / listen-server `EvilTileCount`
+    // overwrite from `bgAlphaFrontLayer[1]` + `bgDelay = 1000` before
+    // `SetBackColor` (F568 c3144).
+    let in_game_menu_or_server = app.menu.is_some()
+        || app.front.is_some()
+        || matches!(app.net, crate::app::NetRole::Host(_));
+    if in_game_menu_or_server {
+        *bg_delay = 1000;
+    }
+    let mut back_inputs = tr_core::sky_color::inputs_from(
         world,
         &app.scene_metrics,
         scene_state.graveyard_visual_intensity,
@@ -805,8 +814,13 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             app.light_mode,
             tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
         ),
-        matches!(app.net, crate::app::NetRole::Host(_)),
-    ));
+        in_game_menu_or_server,
+    );
+    tr_core::sky_color::apply_menu_server_corruption(
+        &mut back_inputs,
+        app.bg_alpha_front[1],
+    );
+    let back = tr_core::sky_color::set_back_color(&back_inputs);
     let mut c = back.bg;
     // `ModifyHorizonLight` (`Main.cs:63921`) — the same blend the frame's
     // light-map sky colour takes, so the filters see the tinted tileColor.

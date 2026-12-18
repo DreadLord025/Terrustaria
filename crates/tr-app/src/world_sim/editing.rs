@@ -9239,42 +9239,18 @@ fn item_use_arms(
                 remaining_anim_ticks,
                 scale,
             );
-            // c2677 — `Player.cs:47847-47873`: the gun `ItemCheck_Shoot`
-            // writes `itemRotation` from num4/num5 = MouseWorld - pointPosition
-            // BEFORE the per-gun spread arms. The frame geometry lives inside
-            // `gun_launch::fire`; rebuild its `pointPosition`/aim here (the
-            // Chain Gun/Gatligator aim jitter at `:47799-47803` is not
-            // observable outside the launcher and folds into the LOW bucket).
-            // The zero aim takes the launcher's `(direction, 0)` fallback.
+            // c2677 — `gun_launch::fire` already wrote the C# `itemRotation`
+            // from the post-jitter frame (`Player.cs:47847-47873`; the frame
+            // geometry + the Chain Gun/Gatligator jitter live inside the
+            // launcher). Mirror it back into `swing_aim` so the per-frame
+            // `player.rs` derivation keeps it (the bow half above) — F543
+            // c2677: the old non-jittered recompute is removed.
             if crate::item::use_style(held.kind) == 5 {
-                let shot_rot = app.player.as_ref().map(|p| {
-                    let (mcx, mcy) = p.mounted_center();
-                    let point = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
-                    let aim = world_pos - point;
-                    let aim = if aim == Vec2::ZERO || aim.is_nan() {
-                        Vec2::new(p.facing as f32, 0.0)
-                    } else {
-                        aim
-                    };
-                    let rotation = crate::player::item_rotation_for_aim_xy(
-                        aim.x,
-                        aim.y,
-                        p.facing,
-                        p.full_rotation,
-                    );
-                    (
-                        rotation,
-                        swing_aim_for_item_rotation(rotation, p.facing, p.full_rotation),
-                        p.facing,
-                    )
+                let aim = app.player.as_ref().map(|p| {
+                    swing_aim_for_item_rotation(p.item_rotation, p.facing, p.full_rotation)
                 });
-                if let Some((rotation, aim, facing)) = shot_rot {
+                if let Some(aim) = aim {
                     app.swing_aim = aim;
-                    if let Some(p) = app.player.as_mut() {
-                        p.item_rotation = rotation;
-                        p.frame_inputs.item_rotation = rotation;
-                        p.frame_inputs.aim_relative = rotation * facing as f32;
-                    }
                 }
             }
         } else {

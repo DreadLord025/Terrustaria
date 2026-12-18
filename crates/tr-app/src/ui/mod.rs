@@ -1024,7 +1024,7 @@ pub fn draw_hud(
     auto_actuator: bool,
     auto_paint: bool,
     hotbar_lock_hover: &mut bool,
-    toggle_acc_hover: &mut i32,
+    _toggle_acc_hover: &mut i32,
     // The buff bar (`Main.DrawInterface_Resources_Buffs`, `Main.cs:43203`):
     // the per-slot alpha (`Main.buffAlpha`), the cancel gate
     // (`Main.mouseRight && Main.mouseRightRelease`, `:43333`) and the
@@ -1930,28 +1930,16 @@ pub fn draw_hud(
         }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
         // (`Main.cs:47575-47588`): the shared `toggleAccMouseOver` int latch
-        // (`DoStatefulTickSound(ref int, state)`, `:3249-3259`) — the block icon
-        // is state `num`, the torch icon `num + 1` (the wire/ruler/actuator
-        // icons before them are unported, so `num` starts at 0). W4-g21 batch 5
-        // hosts 72/73.
-        let mut acc_state = -1i32;
-        if chrome::draw_block_replace_icon(
+        // (`DoStatefulTickSound(ref int, state)`, `:3249-3259`) lives in
+        // `builder_toggles::draw_builder_acc_toggles_with_latch` (F539 c2424,
+        // `app/frame/draw.rs`); draw_hud only paints the two side icons.
+        let _ = chrome::draw_block_replace_icon(
             r, lookups, push_side_tools_up, tile_replacement_enabled, mouse_pos,
-        ) {
-            acc_state = 0;
-        }
-        if unlocked_biome_torches
-            && chrome::draw_torch_biome_icon(
+        );
+        if unlocked_biome_torches {
+            let _ = chrome::draw_torch_biome_icon(
                 r, lookups, push_side_tools_up, using_biome_torches, mouse_pos,
-            )
-        {
-            acc_state = 1;
-        }
-        if *toggle_acc_hover != acc_state {
-            *toggle_acc_hover = acc_state;
-            if acc_state != -1 {
-                chest_panel.audio.play("Menu_Tick"); // `:47588` → `:3256`
-            }
+            );
         }
         // `Main.DrawInventory`'s map-style icon row (`Main.cs:41055-41126`),
         // after `DrawHotbarLockIcon` (`:41046`) and before the crafting panel

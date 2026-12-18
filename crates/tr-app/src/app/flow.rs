@@ -6937,7 +6937,7 @@ pub(crate) mod front_flow_tests {
             new_and_shiny: [false; crate::item::INV],
             ui_right_release_latch: true,
             ui_left_release: false,
-            buff_alpha: [0.4; crate::buffs::MAX_BUFFS],
+            buff_alpha: [0.0; crate::buffs::MAX_BUFFS],
             buff_removals: Vec::new(),
             focus_recipe: 0,
             selected_recipe: None,

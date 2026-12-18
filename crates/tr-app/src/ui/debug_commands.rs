@@ -406,14 +406,16 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     Click::None
 }
 
-/// The wheel target: the list rect or the attached scrollbar
-/// (`UserInterface.Update`'s dispatch, `:219-221`).
+/// The wheel target: the list rect (`UserInterface.Update`'s dispatch,
+/// `:219-226`; the attached scrollbar is a sibling and does not pass the
+/// wheel through to the list — F591 c2475; same fix as F591's own
+/// `wheel_target`).
 pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
     let list = list_rect(&panel);
-    let attaches = content_height(rows) > list[3];
-    in_rect(mouse, list) || (attaches && in_rect(mouse, scrollbar_rect(&panel)))
+    let _ = rows;
+    in_rect(mouse, list)
 }
 
 /// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) applied after the

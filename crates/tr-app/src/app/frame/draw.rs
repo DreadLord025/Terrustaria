@@ -1288,25 +1288,36 @@ impl App {
                         *light_mode,
                         tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
                     );
-                    let back = tr_core::sky_color::set_back_color(
-                        &tr_core::sky_color::inputs_from(
-                            world,
-                            &self.scene_metrics,
-                            scene_state.graveyard_visual_intensity,
-                            self.mushroom_light_influence,
-                            self.eclipse_light,
-                            rain_alpha,
-                            atmo_prev,
-                            rain.flash(),
-                            quantised,
-                            is_day,
-                            not_retro,
-                            // `info.isInGameMenuOrIsServer` (`Main.cs:63677`).
-                            menu.is_some()
-                                || front.is_some()
-                                || matches!(self.net, crate::app::NetRole::Host(_)),
-                        ),
+                    // `Main.cs:63642-63646`: in the menu / listen-server the
+                    // draw pins `bgDelay = 1000` and overwrites `EvilTileCount`
+                    // from `bgAlphaFrontLayer[1]` before `SetBackColor` reads
+                    // CorruptionBiomeInfluence (F568 c3144).
+                    let menu_or_server = menu.is_some()
+                        || front.is_some()
+                        || matches!(self.net, crate::app::NetRole::Host(_));
+                    if menu_or_server {
+                        self.bg_delay = 1000;
+                    }
+                    // `info.isInGameMenuOrIsServer` (`Main.cs:63677`).
+                    let mut back_inputs = tr_core::sky_color::inputs_from(
+                        world,
+                        &self.scene_metrics,
+                        scene_state.graveyard_visual_intensity,
+                        self.mushroom_light_influence,
+                        self.eclipse_light,
+                        rain_alpha,
+                        atmo_prev,
+                        rain.flash(),
+                        quantised,
+                        is_day,
+                        not_retro,
+                        menu_or_server,
                     );
+                    tr_core::sky_color::apply_menu_server_corruption(
+                        &mut back_inputs,
+                        bg_alpha_front[1],
+                    );
+                    let back = tr_core::sky_color::set_back_color(&back_inputs);
                     self.eclipse_light = back.eclipse_light;
                     // `Main.instance.HorizonRenderer.ModifyHorizonLight`
                     // (`Main.cs:63921`, the LAST step of SetBackColor): the
@@ -2104,8 +2115,35 @@ impl App {
                         {
                             self.entity_lights.add(x, y, rgb);
                         }
+                        // F585 c1514 + F205 c1511/c1513 — the storm-lightning
+                        // micro-seed flags, the 490 CultistRitual `ai[1]` NPC
+                        // slice and the local player's `miscCounter` for the
+                        // 1101/1102 phaseblades ride `proj_lights_a_ctx`.
+                        let more_lightning = world
+                            .micro_seeds
+                            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING);
+                        let no_lightning = world
+                            .micro_seeds
+                            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
+                        let cultist_npc = if p.kind == 490 && p.ai[1] >= 0.0 {
+                            let idx = p.ai[1] as usize;
+                            Some(npcs.get(idx).map_or((false, 0), |n| {
+                                (n.hp > 0, n.kind.cs_id())
+                            }))
+                        } else {
+                            None
+                        };
+                        let misc_counter = player.as_ref().map_or(0, |pl| pl.misc_counter);
+                        let light_ctx = crate::proj_lights_a::ProjLightCtx {
+                            mounted_center,
+                            disco: self.disco,
+                            more_lightning,
+                            no_lightning,
+                            cultist_npc,
+                            misc_counter,
+                        };
                         for (x, y, rgb) in
-                            crate::proj_lights_a::proj_lights_a(p, mounted_center, self.disco)
+                            crate::proj_lights_a::proj_lights_a_ctx(p, light_ctx)
                         {
                             self.entity_lights.add(x, y, rgb);
                         }
@@ -5699,7 +5737,8 @@ impl App {
                         // destructure — the draw tail folds it into the
                         // `last_mouse_interface` latch.)
                         if let Some(p) = player.as_mut() {
-                            let (hovered, toggled) = ui::builder_toggles::draw_builder_acc_toggles(
+                            let (hovered, toggled, toggle_tick) =
+                                ui::builder_toggles::draw_builder_acc_toggles_with_latch(
                                 renderer,
                                 lookups,
                                 p,
@@ -5738,13 +5777,14 @@ impl App {
                                         expert_mode: p.buffs.expert_mode,
                                     },
                                 },
+                                &mut self.toggle_acc_hover,
                             );
                             // `Main.cs:47405` et al. — a builder-toggle hover
                             // sets `mouseInterface`, so the same press cannot
                             // also fire the held item. Applied after the player
                             // borrow ends.
                             builder_toggle_hover = hovered;
-                            if toggled == Some(true) {
+                            if toggled == Some(true) || toggle_tick {
                                 self.audio.play("Menu_Tick");
                             }
                         }
