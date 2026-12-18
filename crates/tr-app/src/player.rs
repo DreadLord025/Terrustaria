@@ -16743,12 +16743,10 @@ impl Player {
             // non-cart mount is in the Cart set).
             self.update_mount(world, raining, wind);
             // W4-e1 - `Player.cs:20307-20310`: the Lawn Mower (4049) swing
-            // puff fires at the HorizontalMovement tail (the mount-collision
-            // block). The swing phase reads the frame inputs the world_sim
-            // seam fed before the tick.
-            if self.held_item_kind == 4049 {
-                self.mow_the_lawn(self.frame_inputs.swing_anim, self.frame_inputs.swing_anim_max);
-            }
+            // puff rides the `horizontal_movement` tail (c1355), after the
+            // mount-dash / digger-cart tail blocks the C# runs first, so the
+            // dust anchor reads the post-turn facing; the swing phase reads
+            // the frame inputs the world_sim seam fed before the tick.
             // W4-c40: the Strong Wind push reads `Main.windSpeedCurrent`
             // (`Player.cs:19908`); the calm default (no wind model) is 0.0.
             let wind_speed_current = wind.map(|w| w.speed_current).unwrap_or(0.0);
@@ -23041,7 +23039,7 @@ impl Player {
         // the grounded 0. The machine sits behind the C#'s exclusion gate
         // (`:27021`: wings 4/22/0/24/28/30/33/45 — the early-return arms own
         // their frames; the gap-fill adds 38/47/49/50 — their `WingFrame`
-        // arms early-return at `:30446`/`:30021`/`:30092`/`:30163`). a08-p47-3:
+        // arms early-return at `:30650`/`:30195`/`:30281`/`:30367`). a08-p47-3:
         // 34/39/44/45 are NOT on that list — their arms are gate-qualified,
         // so when `ShouldDrawWingsThatAreAlwaysAnimated()` is false control
         // falls through to THIS machine (`:30736-30815`), exactly as in the
@@ -23051,21 +23049,23 @@ impl Player {
         // rocket→wing conversion below, in the C# order; wings 43/44 read
         // frame 4 and 49 reads frame 5 — 49's machine landed with the
         // gap-fill, 43/44's tables stay unported (the documented deviation).
-        // The 12/51 machines (`:29907-29945`/`:30151-30194`) and the 28
-        // always-animated return are the newest additions to this list. The
-        // gate reads the DRAWN wing id (`wings`, `visible_wings()` — C#
-        // `WingFrame` keys every arm on `wings`, a08-p47-2).
-        // 34/44 carry the same gate-qualified early return (`:30104`/`:30494`)
-        // as 39/45: only when `ShouldDrawWingsThatAreAlwaysAnimated()` is
-        // true does the arm own the frame; otherwise control falls through to
-        // the default machine (`:30736-30815`) as in the C#.
+        // The 12/51 machines (`:29907-29945`/`:30151-30194`) stay
+        // unconditional exclusions. The gate reads the DRAWN wing id
+        // (`wings`, `visible_wings()` — C# `WingFrame` keys every arm on
+        // `wings`, a08-p47-2).
+        // 28/34/39/44/45 carry a gate-qualified early return
+        // (`:29786`/`:30104`/`:30532`/`:30494`/`:30453`): only when
+        // `ShouldDrawWingsThatAreAlwaysAnimated()` is true does the arm own
+        // the frame; otherwise control falls through to the default machine
+        // (`:30736-30814`) as in the C# (c1348: wings 28 — `:29786` returns
+        // only inside the gate, so a false gate must reach the machine).
         let wings = self.visible_wings();
-        let gated_always_animated = matches!(wings, 34 | 39 | 44 | 45)
+        let gated_always_animated = matches!(wings, 28 | 34 | 39 | 44 | 45)
             && self.should_draw_wings_that_are_always_animated(false);
         if !gated_always_animated
             && !matches!(
                 wings,
-                4 | 12 | 22 | 0 | 24 | 28 | 30 | 33 | 38 | 47 | 49 | 50 | 51
+                4 | 12 | 22 | 0 | 24 | 30 | 33 | 38 | 47 | 49 | 50 | 51
             )
         {
             if flag19 || self.jump > 0 {
@@ -23385,32 +23385,32 @@ impl Player {
     }
 
     /// W4-g66 — the `WingFrame` dust arms' frame machines
-    /// (`Player.cs:29471-30527`): the jetpack-4 flap flames (2 or 4 per tick,
+    /// (`Player.cs:29711-30815`): the jetpack-4 flap flames (2 or 4 per tick,
     /// the hover-up pick), the Bat-30 sparkle machine, the Rainbow-45 glow
     /// cadence, the Spooky-39 shadow puffs and (gap-fill) the wings-33/38
     /// appearance arms + the 47/49/50 `justSwitched` machines. The dust
     /// rolls queue one snapshot; the drain replays them on `UpdatePlayers`.
-    /// The wings-4/45 Item13/Item24 cadences (`:29475-29480`, `:30167-30175`)
+    /// The wings-4/45 Item13/Item24 cadences (`:29718-29723`, `:30457-30462`)
     /// queue on the `pending_rocket_sound` seam (gap-fill).
     fn wing_frame_visuals(&mut self, wing_flap: bool) {
         // a08-p47-2 — the C# `WingFrame` keys EVERY arm on `wings` (the drawn
-        // slot, `Player.cs:29713-30734`); `wingsLogic` only feeds
+        // slot, `Player.cs:29713-30815`); `wingsLogic` only feeds
         // `noLightEmittance` and `GetWingsFunctionalityForVisuals`.
         match self.visible_wings() {
-            // `:29471-29541`: the jetpack — flames while flapping or in the
+            // `:29714-29785`: the jetpack — flames while flapping or in the
             // initial jump burst; the rest frame 3 otherwise.
             4 => {
                 if wing_flap || self.jump > 0 {
                     self.rocket_delay2 -= 1;
                     if self.rocket_delay2 <= 0 {
-                        // `:29478`: the Item13 flap cue (gap-fill).
+                        // `:29721`: the Item13 flap cue (gap-fill).
                         self.queue_rocket_sound("Item13");
                         self.rocket_delay2 = 60;
                     }
                     let mut b = WingFrameDust::base(4, self);
                     b.hover_up = self.trying_to_hover_up();
                     self.pending_wing_frame_dust = Some(b);
-                    // `:29526-29535`: counter > 4 wraps the frame 0..2.
+                    // `:29769-29778`: counter > 4 wraps the frame 0..2.
                     self.wing_frame_counter += 1;
                     if self.wing_frame_counter > 4 {
                         self.wing_frame += 1;
@@ -23598,7 +23598,7 @@ impl Player {
                 }
             }
 
-            // `:30015-30106` (old `:29772-29859`): the Bat wings — the 2-tick rows 1..3 machine
+            // `:30015-30103`: the Bat wings — the 2-tick rows 1..3 machine
             // while flapping / hold-jumping airborne; the sparkles ride the
             // drain only when the machine ran (flag2).
             30 => {
@@ -23628,7 +23628,7 @@ impl Player {
                     self.pending_wing_frame_dust = Some(WingFrameDust::base(30, self));
                 }
             }
-            // `:29861-29907`: the Stardust wings (34) — the always-animated
+            // `:30104-30150`: the Stardust wings (34) — the always-animated
             // gate and the 4/9/6-tick rows (no dust in this arm).
             34 if self.should_draw_wings_that_are_always_animated(false) => {
                 if wing_flap || self.jump > 0 {
@@ -23652,7 +23652,7 @@ impl Player {
                     self.wing_frame = self.wing_frame_counter / 4;
                 }
             }
-            // `:30206-30243`: the Bee wings (44) — the 5-tick 1..6 rows while
+            // `:30494-30531`: the Bee wings (44) — the 5-tick 1..6 rows while
             // flapping, and the 2 / 0 (float-in-water) / 3 airborne states.
             44 if self.should_draw_wings_that_are_always_animated(false) => {
                 if wing_flap || self.jump > 0 {
@@ -23677,13 +23677,13 @@ impl Player {
                     self.wing_frame = 1 + self.wing_frame_counter / 5;
                 }
             }
-            // `:30165-30204`: the Rainbow wings — the always-animated gate,
+            // `:30453-30493`: the Rainbow wings — the always-animated gate,
             // the Item24 cadence while the budget lasts, the 3/5-tick rows.
             45 if self.should_draw_wings_that_are_always_animated(false) => {
                 if self.wing_time > 0.0 {
                     self.rocket_delay2 -= 1;
                     if self.rocket_delay2 <= 0 {
-                        // `:30172`: the Item24 flutter cue (gap-fill).
+                        // `:30460`: the Item24 flutter cue (gap-fill).
                         self.queue_rocket_sound("Item24");
                         self.rocket_delay2 = 30;
                     }
@@ -23701,7 +23701,7 @@ impl Player {
                 }
                 self.pending_wing_frame_dust = Some(WingFrameDust::base(45, self));
             }
-            // `:30244-30307`: the Spooky wings — the 4/9/6-tick rows and the
+            // `:30532-30596`: the Spooky wings — the 4/9/6-tick rows and the
             // 0/1/5 shadow-puff count at the foot box.
             39 if self.should_draw_wings_that_are_always_animated(false) => {
                 if wing_flap || self.jump > 0 {
@@ -23732,7 +23732,7 @@ impl Player {
                 b.count = count;
                 self.pending_wing_frame_dust = Some(b);
             }
-            // W4-g66 gap-fill — `:30309-30360`: the Fairy wings (33) — the
+            // W4-g66 gap-fill — `:30597-30649`: the Fairy wings (33) — the
             // eye-colour HSL pair. No frame machine; the flap/jump/held-jump
             // gate only, the drain reads `eye_color`.
             33 => {
@@ -23743,7 +23743,7 @@ impl Player {
                     self.pending_wing_frame_dust = Some(WingFrameDust::base(33, self));
                 }
             }
-            // W4-g66 gap-fill — `:30362-30446`: the Leaf wings (38) — the
+            // W4-g66 gap-fill — `:30650-30735`: the Leaf wings (38) — the
             // 8-tick rows 1..3 (frame 4 folds to 2) machine, the under-shirt
             // orbit triples ride the drain when the machine ran (flag10).
             38 => {
@@ -23779,21 +23779,21 @@ impl Player {
                     self.pending_wing_frame_dust = Some(WingFrameDust::base(38, self));
                 }
             }
-            // W4-g66 gap-fill — `:29952-30021`: the Chicken Bones wings (47)
+            // W4-g66 gap-fill — `:30195-30280`: the Chicken Bones wings (47)
             // — the shared 2/3/4/6-tick machine (`justSwitched` at the row
             // boundary), the burst + rest roll ride the drain.
             47 => {
                 let b = self.dev_wing_frame_machine(wing_flap, 6, 10, 2, 3, 10);
                 self.pending_wing_frame_dust = Some(b);
             }
-            // W4-g66 gap-fill — `:30023-30092`: the Heroicis wings (49) —
+            // W4-g66 gap-fill — `:30281-30366`: the Heroicis wings (49) —
             // the SAME machine as 47; the drain gates its rolls on the
             // mounted-centre light sample.
             49 => {
                 let b = self.dev_wing_frame_machine(wing_flap, 6, 10, 2, 3, 10);
                 self.pending_wing_frame_dust = Some(b);
             }
-            // W4-g66 gap-fill — `:30094-30163`: the Kazzymodus wings (50) —
+            // W4-g66 gap-fill — `:30367-30452`: the Kazzymodus wings (50) —
             // the 5-tick falling step, the 1→3 / 2→1 / wrap-at-9 ladder.
             50 => {
                 let b = self.dev_wing_frame_machine(wing_flap, 5, 9, 2, 2, 3);
@@ -23804,13 +23804,13 @@ impl Player {
     }
 
     /// W4-g66 gap-fill — the dev-wing `justSwitched` frame machine
-    /// (`Player.cs:29952-30021` wings 47, `:30023-30092` wings 49,
-    /// `:30094-30163` wings 50 — one shape, three constant sets).
+    /// (`Player.cs:30195-30280` wings 47, `:30281-30366` wings 49,
+    /// `:30367-30452` wings 50 — one shape, three constant sets).
     /// `fall_step` = num22/23/24's airborne step (6/6/5), `wrap` = the
     /// `++wingFrame > wrap` ceiling (10/10/9), `restart` = the wrapped-to
     /// frame (2), `jump_from` = the flag3 ladder edge's source frame
     /// (47/49: 3→1; 50: 2→1) and `fold_to` = the `wingFrame == 1` fold
-    /// target (10/10/3). `GetWingsFunctionalityForVisuals` (`:29461-29466`)
+    /// target (10/10/3). `GetWingsFunctionalityForVisuals` (`:29704-29709`)
     /// returns canHover/canBoost false for 47/49/50 (none is in the
     /// 22/30/31/28/33/35/44/45 or 44/45 lists) and the stats' hover override
     /// is −1 (`WingStatsInitializer.cs:59-61`), so the flap-step ladder
@@ -23828,14 +23828,14 @@ impl Player {
         let mut animate = true;
         let step;
         if wing_flap {
-            // `:29963`/`:30034`/`:30105`: the collapsed ladder.
+            // `:30208`/`:30294`/`:30380`: the collapsed ladder.
             step = if self.vy > 0.0 { 2 } else { 4 };
         } else if self.vy != 0.0 {
             let mut s = fall_step;
             if self.vy > 0.0 {
                 flag3 = self.control_jump && !self.is_performing_down_dash();
                 if flag3 {
-                    // `:29973`/`:30044`/`:30115`: the held-jump step is 3.
+                    // `:30231`/`:30317`/`:30403`: the held-jump step is 3.
                     s = 3;
                     if self.wing_frame == 1 {
                         animate = false;
@@ -23846,7 +23846,7 @@ impl Player {
             }
             step = s;
         } else {
-            // `:29987-29988`: grounded — the machine rests at 0.
+            // `:30246`/`:30332`/`:30418`: grounded — the machine rests at 0.
             step = fall_step;
             animate = false;
             self.wing_frame = 0;
@@ -23874,13 +23874,13 @@ impl Player {
         } else {
             self.wing_frame_counter = 0;
         }
-        // The snapshot reads the POST-machine frame (`:30531` et al.).
+        // The snapshot reads the POST-machine frame (`:30815` et al.).
         let mut b = WingFrameDust::base(self.visible_wings(), self);
         b.just_switched = just_switched;
         b
     }
 
-    /// W4-g66 — the wing-glide frame pins (`Player.cs:27149-27333`): the
+    /// W4-g66 — the wing-glide frame pins (`Player.cs:27335-27523`): the
     /// wings-4 flame machine (the Item13 cadence — gap-fill — then counter
     /// > 4 wraps 0..2) and the per-wing rest frames the glide arm owns. No
     /// draws — the dust rolls ride `player_dust::drain_wing_glide`; the
@@ -23888,12 +23888,12 @@ impl Player {
     /// `WingFrame` arms are separate).
     fn wing_glide_frames(&mut self) {
         // a08-p47-2 — the glide block keys its arms on `wings` (the drawn
-        // slot, `:27194-27333`), `wingsLogic` only for `noLightEmittance`.
+        // slot, `:27226-27523`), `wingsLogic` only for `noLightEmittance`.
         match self.visible_wings() {
-            // `:27149-27190`: the glide flame's Item13 cadence (gap-fill)
+            // `:27335-27377`: the glide flame's Item13 cadence (gap-fill)
             // then counter > 4 → frame++ wrap at 3.
             4 => {
-                // `:27151-27156`: the SAME rocketDelay2 the WingFrame arm
+                // `:27337-27342`: the SAME rocketDelay2 the WingFrame arm
                 // ticks — the glide arm runs on the non-flag19 falling
                 // ticks, so the two never double-tick.
                 self.rocket_delay2 -= 1;
@@ -23910,7 +23910,7 @@ impl Player {
                     }
                 }
             }
-            // `:27194-27203`: 5-tick rows 1..3.
+            // `:27380-27389`: 5-tick rows 1..3.
             30 => {
                 self.wing_frame_counter += 1;
                 if self.wing_frame_counter >= 15 {
@@ -23918,7 +23918,7 @@ impl Player {
                 }
                 self.wing_frame = 1 + self.wing_frame_counter / 5;
             }
-            // `:27204-27213`: 7-tick rows 0..5.
+            // `:27390-27399`: 7-tick rows 0..5.
             34 => {
                 self.wing_frame_counter += 1;
                 if self.wing_frame_counter >= 42 {
@@ -23926,10 +23926,10 @@ impl Player {
                 }
                 self.wing_frame = self.wing_frame_counter / 7;
             }
-            48 => self.wing_frame = 3,   // `:27216-27219`
-            40 => self.wing_frame = 0,   // `:27222-27225`
-            44 => self.wing_frame = 2,   // `:27226-27229`
-            // `:27230-27239`: 12-tick rows 0..5.
+            48 => self.wing_frame = 3,   // `:27402-27405`
+            40 => self.wing_frame = 0,   // `:27408-27411`
+            44 => self.wing_frame = 2,   // `:27412-27415`
+            // `:27416-27425`: 12-tick rows 0..5.
             39 => {
                 self.wing_frame_counter += 1;
                 if self.wing_frame_counter >= 72 {
@@ -23937,12 +23937,12 @@ impl Player {
                 }
                 self.wing_frame = self.wing_frame_counter / 12;
             }
-            // `:27240-27273` / `:27274-27316`: the Beetle/Festive glide dust
+            // `:27426-27459` / `:27460-27502`: the Beetle/Festive glide dust
             // arms pin frame 2 after their rolls.
             26 | 37 => self.wing_frame = 2,
-            43 => self.wing_frame = 1,   // `:27319-27322`
-            12 => self.wing_frame = 3,   // `:27325-27328`
-            // `:27329-27332`: the default glide rest frame — 22/28/51/47/45/
+            43 => self.wing_frame = 1,   // `:27505-27508`
+            12 => self.wing_frame = 3,   // `:27511-27514`
+            // `:27515-27518`: the default glide rest frame — 22/28/51/47/45/
             // 24/49/50 keep theirs (the else-if chain's exclusion gates).
             w if !matches!(w, 22 | 28 | 51 | 47 | 45 | 24 | 49 | 50) => {
                 self.wing_frame = 2;
@@ -23951,23 +23951,23 @@ impl Player {
         }
     }
 
-    /// `Player.WingMovement` (`Player.cs:22023-22243`): the ascent physics —
+    /// `Player.WingMovement` (`Player.cs:22188-22408`): the ascent physics —
     /// the impulse, the falling brake, the rising brake, the upward cap, the
     /// budget countdown (half while hover-down with no horizontal input, 2x
     /// for the jetpack hover-up), the wings-44/45 hover thrusts and the
-    /// Empress Brooch's infinite flight (`:22239-22242`).
+    /// Empress Brooch's infinite flight (`:22404-22407`).
     fn wing_movement(&mut self) {
         let (mut num, num2, num3, num4, num5) = Self::wing_constants(self.wings_logic);
-        // `:22230`: the half-drain reads the CONTROL fields (post-Confused
+        // `:22395`: the half-drain reads the CONTROL fields (post-Confused
         // swap), not the raw input.
         let hover_down =
             self.trying_to_hover_down() && !self.control_left && !self.control_right;
         if self.wings_logic == 4 && self.trying_to_hover_up() {
-            // `:22025-22058`: the jetpack hover-up — the 0.2 impulse, the
-            // FULL 1.0 falling brake (`:22032` `velocity.Y--`), the 0.2
-            // rising assist above `-jumpSpeed` (`:22034`, the full static,
+            // `:22190-22224`: the jetpack hover-up — the 0.2 impulse, the
+            // FULL 1.0 falling brake (`:22197` `velocity.Y--`), the 0.2
+            // rising assist above `-jumpSpeed` (`:22199-22202`, the full static,
             // not half), the 3x cap — burns 2 ticks per tick. The arm
-            // RETURNS out of the shared ascent (the C# else at `:22060`).
+            // RETURNS out of the shared ascent (the C# else at `:22225`).
             self.vy -= 0.2;
             if self.vy > 0.0 {
                 self.vy -= 1.0;
@@ -23978,18 +23978,18 @@ impl Player {
                 self.vy = -self.jump_speed * 3.0;
             }
             self.wing_time -= 2.0;
-            // `:22239-22242`: the brooch refill runs for the jetpack arm too.
+            // `:22404-22407`: the brooch refill runs for the jetpack arm too.
             if self.empress_brooch && self.wing_time != 0.0 {
                 self.wing_time = self.wing_time_max as f32;
             }
             return;
         }
-        // `:22098-22135` (44) / `:22143-22180` (45): the hover thrusts run
+        // `:22256-22301` (44) / `:22302-22346` (45): the hover thrusts run
         // INSIDE the tier arms, BEFORE the shared ascent (which still
         // applies after them). The falling brake is the FULL 1.0
-        // (`:22105`/`:22150` `velocity.Y--`), the rising assist 0.2 above
+        // (`:22270`/`:22315` `velocity.Y--`), the rising assist 0.2 above
         // `-jumpSpeed`, the cap 3x — all on the per-tick rebased
-        // `Player.jumpSpeed` static (`UpdateJumpHeight`, `:19618-19641`).
+        // `Player.jumpSpeed` static (`UpdateJumpHeight`, `:19699-19754`).
         if matches!(self.wings_logic, 44 | 45) {
             if self.trying_to_hover_up() {
                 self.vy -= 0.4;
@@ -24002,20 +24002,20 @@ impl Player {
                     self.vy = -self.jump_speed * 3.0;
                 }
             }
-            // `:22132`/`:22177`: the hover-down nudge needs jump RELEASED.
+            // `:22297`/`:22342`: the hover-down nudge needs jump RELEASED.
             if self.trying_to_hover_down() && !self.control_jump && self.vy != 0.0 {
                 self.vy += 0.4;
             }
         }
-        // `:22194-22197`: the 30/31 boosters only take the 0.15 impulse
+        // `:22355-22363`: the 30/31 boosters only take the 0.15 impulse
         // while NOT hover-down (the base 0.1 otherwise).
         if matches!(self.wings_logic, 30 | 31) && !self.trying_to_hover_down() {
             num = 0.15;
         }
-        // `:22199-22213`: the shared ascent — impulse, falling brake,
+        // `:22364-22394`: the shared ascent — impulse, falling brake,
         // rising assist above `-jumpSpeed * num4`, the `-jumpSpeed * num3`
         // cap. The C# reads the `Player.jumpSpeed` STATIC, which
-        // `UpdateJumpHeight` (`:19618-19641`) has already rebased this tick
+        // `UpdateJumpHeight` (`:19699-19754`) has already rebased this tick
         // (boosts/mount/sticky/dazed) — the port's per-tick `jump_speed`.
         self.vy -= num;
         if self.vy > 0.0 {
@@ -24026,14 +24026,14 @@ impl Player {
         if self.vy < -self.jump_speed * num3 {
             self.vy = -self.jump_speed * num3;
         }
-        // `:22230-22237`: the budget countdown — half for the hover set
+        // `:22395-22402`: the budget countdown — half for the hover set
         // while hover-down with no horizontal input, else 1.
         if hover_down && matches!(self.wings_logic, 22 | 28 | 30 | 31 | 37 | 45) {
             self.wing_time -= 0.5;
         } else {
             self.wing_time -= 1.0;
         }
-        // `:22239-22242`: the Empress Brooch refills the budget to max on
+        // `:22404-22407`: the Empress Brooch refills the budget to max on
         // every flying tick it stays non-zero (infinite flight; at exactly
         // 0 the refill does NOT fire — the tick that spends the last point
         // ends the flight).
@@ -24045,7 +24045,7 @@ impl Player {
     /// `Player.cs:27591-27611`: the post-block hover dampening — the hover
     /// wings holding down multiply vy toward the float. Runs AFTER the whole
     /// flight else-if chain (both the flying and the glide paths reach it),
-    /// gated on `CanUseWingAbilities` (`:3990-4000`: `!merman &&
+    /// gated on `CanUseWingAbilities` (`:3977-3987`: `!merman &&
     /// !isPerformingJump_DownDash`). The wings-37 arm (`:27604-27611`)
     /// applies a SECOND ×0.92 pass after the shared ×0.9 (`:27591-27602`).
     fn hover_dampening(&mut self) {
@@ -24072,21 +24072,21 @@ impl Player {
     /// `Player.GrappleMovement` (`Player.cs:22780-22907`): the pull replaces
     /// the velocity; the jump-off detaches. `hook` is `(center, type)` of the
     /// attached hook (the param already filters to the attached state).
-    /// `Player.GrappleMovement`'s Track Hook hand-over (`Player.cs:22659-22693`):
+    /// `Player.GrappleMovement`'s Track Hook hand-over (`Player.cs:22829-22859`):
     /// the Track Hook (403) gives the player to the minecart when its box
     /// overlaps the player over a track tile.
     ///
-    /// The C# removes every grappling hook first (`:22675`), snaps the player
-    /// onto the track's rail sub-column (`Minecart.GetOnTrack` `:1200-1241`),
-    /// refuses a solid body (`Collision.SolidCollision` `:22683`) and then
-    /// mounts the cart (`Mount.SetMount` `:22687`) with the wheel-sparks
-    /// burst (`:22689-22690`).
+    /// The C# removes every grappling hook first (`:22842`), snaps the player
+    /// onto the track's rail sub-column (`Minecart.GetOnTrack` `:1215-1258`),
+    /// refuses a solid body (`Collision.SolidCollision` `:22849`) and then
+    /// mounts the cart (`Mount.SetMount` `:22854`) with the wheel-sparks
+    /// burst (`:22855`).
     pub(crate) fn track_hook_cart_transfer(
         &mut self,
         world: &World,
         hooks: &[(u16, Vec2, f32)],
     ) -> bool {
-        // `:22646-22653`: the C# loop keeps the LAST 403 in the grappling
+        // `:22813-22820`: the C# loop keeps the LAST 403 in the grappling
         // registry (the assignment is not broken), so the reversed scan mirrors
         // that; a `.find` would take the first.
         let Some((_, center, _)) = hooks
@@ -24101,7 +24101,7 @@ impl Player {
         };
         let hook_x = center.x - data.w * 0.5;
         let hook_y = center.y - data.h * 0.5;
-        // `:22664-22666` — the hook's box against the player's box.
+        // `:22832` — the hook's box against the player's box.
         if !(hook_x < self.x + WIDTH as f32
             && hook_x + data.w >= self.x
             && hook_y < self.y + self.height
@@ -24109,7 +24109,7 @@ impl Player {
         {
             return false;
         }
-        // `:22668-22670` — the tile under the hook's centre.
+        // `:22834-22835` — the tile under the hook's centre.
         let tx = (center.x as i32) / 16;
         let ty = (center.y as i32) / 16;
         self.vx = 0.0;
@@ -24120,7 +24120,7 @@ impl Player {
         {
             return false;
         }
-        // `:22675` — the hooks go before the probe.
+        // `:22842` — the hooks go before the probe.
         self.release_grappling_hooks = true;
         let mut position = Vec2::new(
             center.x - WIDTH as f32 * 0.5,
@@ -24130,7 +24130,7 @@ impl Player {
             .map(|row| row.height_boost)
             .unwrap_or(0);
         let height = self.height + height_boost as f32;
-        // `:22680-22683` — the on-track snap and the solid-body refusal.
+        // `:22848-22849` — the on-track snap and the solid-body refusal.
         if !crate::minecart::get_on_track(
             world,
             tx,
@@ -24144,14 +24144,14 @@ impl Player {
         if collides_rect(world, position.x, position.y, WIDTH as f32, height - 20.0) {
             return false;
         }
-        // `:22684-22688` — the position, the rotation and the mount.
+        // `:22851-22854` — the position, the rotation and the mount.
         self.x = position.x;
         self.y = position.y;
         self.prev_x = position.x;
         self.prev_y = position.y;
         self.cart_mounted = true;
         self.set_mount(self.cart_mount, self.wet);
-        // `:22689-22690` — the wheel-sparks burst (25 sparks). The C# passes
+        // `:22855` — the wheel-sparks burst (25 sparks). The C# passes
         // `base.width, base.height` (not the boosted `num5`) at the
         // POST-`SetMount` `position` field (a08-p48-3: the set_mount above
         // grew the box bottom-anchored, so read the live position).
@@ -24175,12 +24175,12 @@ impl Player {
         input: PlayerInput,
         item_in_use: bool,
     ) {
-        // `:22615-22618` — `grappling[0] < 0` returns. The caller hands the
+        // `:22782-22785` — `grappling[0] < 0` returns. The caller hands the
         // registered (attached) set, so an empty set is the early return.
         if hooks.is_empty() {
             return;
         }
-        // `:22619` — `StopVanityActions` (`Player.cs:33778-33783`): stop the
+        // `:22786` — `StopVanityActions` (`Player.cs:33778-33783`): stop the
         // petting animal, sit up and stop sleeping (W4-g10 FINAL: all three
         // live).
         self.stop_petting_animal();
@@ -24189,34 +24189,34 @@ impl Player {
         // `Player.cs:36832` (PlayerFrame's grappling arm): the jump visuals
         // cancel while hooked.
         self.cancel_all_jump_visual_effects(true);
-        // `:22620-22623` — a mount not in the `MountID.Sets.CanUseHooks` set
+        // `:22787-22790` — a mount not in the `MountID.Sets.CanUseHooks` set
         // ({54, 57-60}) dismounts while the hooks are out.
         if self.mount.is_active() && !crate::mount::can_use_hooks(self.mount.kind()) {
             self.try_dismount(world);
         }
-        // `:22624-22640` — the carpet/wing frame head: `canCarpet` re-arms
-        // while grappling (`:22624`, the carpet machine's launch gate),
+        // `:22791-22807` — the carpet/wing frame head: `canCarpet` re-arms
+        // while grappling (`:22791`, the carpet machine's launch gate),
         // `carpetFrame = -1` and the wing frame ladder are the visual seam
         // (the wings-4/30 overrides ride the wing draw). `rocketFrame`
-        // (`:22643`) is cleared with the rocket state below (a08-p48-1).
+        // (`:22809`) is cleared with the rocket state below (a08-p48-1).
         // a08-p48-2: the two overlapping doc sweeps had stored `canCarpet =
         // true` twice here; the duplicate store and its stale comment block
         // are gone.
-        self.can_carpet = true; // `:22624`
+        self.can_carpet = true; // `:22791`
         self.carpet_frame = -1;
         self.wing_frame = 1;
-        // `:22627-22628` — `flag` (nearly stationary) and `flag2` (floating in
+        // `:22794-22795` — `flag` (nearly stationary) and `flag2` (floating in
         // ANY liquid with near-zero vy) read the PRE-pull velocity. The C#
         // `base.wet` is WetCollision (any liquid), so the port uses the union.
         let flag = Vec2::new(self.vx, self.vy).length() < 2.0;
         let any_wet = self.wet || self.lava_wet || self.honey_wet || self.shimmer_wet;
         let flag2 = any_wet && self.vy > -0.02 && self.vy < 0.02;
-        // `:22629-22632` — the wing frame zeroes when nearly still / floating /
+        // `:22796-22799` — the wing frame zeroes when nearly still / floating /
         // grounded (visual; the port keeps the field current).
         if (flag2 | flag) || self.vy == 0.0 {
             self.wing_frame = 0;
         }
-        // `:22633-22640` — the wings-4/30 frame overrides read the DRAWN wing
+        // `:22800-22807` — the wings-4/30 frame overrides read the DRAWN wing
         // id (`wings`), not the functional `wingsLogic` (a08-p48-4).
         let wings = self.visible_wings();
         if wings == 4 {
@@ -24225,62 +24225,71 @@ impl Player {
         if wings == 30 {
             self.wing_frame = 0;
         }
-        // `:22641` — `RefreshMovementAbilities` (`:22858-22867`): the flight
+        // `:22808` — `RefreshMovementAbilities` (`:23027-23036`): the flight
         // budgets refill every tick while grappling.
 
-        // `RefreshMovementAbilities` (`Player.cs:22858-22867`): the flight
-        // budgets refill every tick while grappling; `:22642-22644` clears
+        // `RefreshMovementAbilities` (`Player.cs:23027-23036`): the flight
+        // budgets refill every tick while grappling; `:22809-22811` clears
         // the rocket state with them.
         self.wing_time = self.wing_time_max as f32;
         self.rocket_time = self.rocket_time_max;
         self.rocket_delay = 0;
         self.can_rocket = false;
         self.rocket_release = false;
-        // `:22643` — `rocketFrame = false`: the thrust pose must not survive
+        // `:22809` — `rocketFrame = false`: the thrust pose must not survive
         // a grapple attach (a08-p48-1).
         self.rocket_frame = false;
         self.refresh_double_jumps();
-        // `:22645`: the fall origin refreshes per tick — no fall damage.
+        // `:22812`: the fall origin refreshes per tick — no fall damage.
         self.fall_start = (self.y / TILE_PX) as i32;
 
-        // `:22654` — `GetGrapplingForces` (`Player.cs:22757-22856`): the
+        // `:22821` — `GetGrapplingForces` (`Player.cs:22926-23025`): the
         // steering-adjusted average of every registered hook's center, clamped
         // to `grappling[0]`'s type pull speed. The steering reads `controlUp`
-        // (`:22775`/`:22792`); the tuple's third element is the hook's rotation
+        // (`:22944`/`:22961`); the tuple's third element is the hook's rotation
         // (only the Squirrel Hook reads it).
         let pull = crate::grapple::grapple_pull(
             hooks,
             Vec2::new(self.x + self.width * 0.5, self.y + self.height * 0.5),
             crate::grapple::steering_stick(input.left, input.right, input.up, input.down),
         );
-        let Some(pull) = pull else {
-            // `:22820-22824`: no attached hook carries the velocity through.
-            return;
+        // c1352 — `GetGrapplingForces` (`:22989-22994`): when `num3 == 0` (no
+        // attached non-NaN hook) the helper sets `preferedPlayerVelocity*` to
+        // the CURRENT velocity and returns from the helper only;
+        // `GrappleMovement` (`:22821-22906`) keeps going — the Track Hook,
+        // direction and jump-off blocks below still run. Here the `None`
+        // arm hands back the current velocity (a no-op replacement) and a
+        // `None` preferred direction.
+        let (pull_vel, pull_dir) = match pull {
+            Some(p) => (p.vel, p.dir),
+            None => (Vec2::new(self.vx, self.vy), None),
         };
-        // `:22655-22658` — `GoingDownWithGrapple` is SET only when the pull
-        // points down; `ResetEffects` (`:18506`) clears it per tick, so a
+        // `:22822-22825` — `GoingDownWithGrapple` is SET only when the pull
+        // points down; `ResetEffects` (`:18607`) clears it per tick, so a
         // non-down pull leaves it false (the reset runs at the tick head).
-        if pull.vel.y > 0.0 {
+        // With no attached hook the "pull" is the current velocity, so a
+        // falling player still sets the flag, exactly like the C#.
+        if pull_vel.y > 0.0 {
             self.going_down_with_grapple = true;
         }
-        // `:22659`: `flag3` = the pull points down while the PRE-pull velocity
+        // `:22826`: `flag3` = the pull points down while the PRE-pull velocity
         // Y is zero (a grounded pull) — read before the replacement.
-        let flag3 = pull.vel.y > 0.0 && self.vy == 0.0;
-        // `:22660-22661`: the pull replaces the velocity outright.
-        self.vx = pull.vel.x;
-        self.vy = pull.vel.y;
-        // `:22662-22692`: the Track Hook (403) hands the player to the minecart
+        let flag3 = pull_vel.y > 0.0 && self.vy == 0.0;
+        // `:22827-22828`: the pull replaces the velocity outright.
+        self.vx = pull_vel.x;
+        self.vy = pull_vel.y;
+        // `:22829-22859`: the Track Hook (403) hands the player to the minecart
         // when its box overlaps the player over a track tile.
         self.track_hook_cart_transfer(world, hooks);
 
-        // `:22693-22707`: the direction follows the pull; an exactly-zero X
+        // `:22860-22874`: the direction follows the pull; an exactly-zero X
         // takes the Squirrel Hook's preferred direction instead. The C# gates
         // the block on `itemAnimation == 0`, which the sim passes in. c1353:
         // every write goes through `ChangeDir` (`:42491-42516`) — the pulley
         // snap and the composite/item mirrors ride it.
         if !item_in_use {
             if self.vx == 0.0 {
-                if let Some(d) = pull.dir {
+                if let Some(d) = pull_dir {
                     self.change_dir(world, d);
                 }
             }
@@ -24292,45 +24301,45 @@ impl Player {
             }
         }
 
-        // `:22708-22739`: the jump-off.
+        // `:22875-22906`: the jump-off.
         if input.jump {
             if self.release_jump {
-                // `:22712` — `flag4 = flag2 | flag` (the PRE-pull reads above).
+                // `:22879` — `flag4 = flag2 | flag` (the PRE-pull reads above).
                 let mut flag4 = flag2 | flag;
-                // `:22713-22716` — holding DOWN cancels the stationary jump.
+                // `:22880-22883` — holding DOWN cancels the stationary jump.
                 if input.down {
                     flag4 = false;
                 }
-                // `:22717-22720` — a grounded down-pull cancels it unless UP is
+                // `:22884-22887` — a grounded down-pull cancels it unless UP is
                 // held (`!controlUp`, NOT `!controlJump`).
                 if flag3 && !input.up {
                     flag4 = false;
                 }
                 if flag4 {
-                    // `:22723-22724` — the full jump impulse. `oldStyleParkour`
+                    // `:22890-22891` — the full jump impulse. `oldStyleParkour`
                     // halves the height; the parkour gate is unported (false).
                     self.vy = -self.jump_speed;
                     self.jump = self.jump_height;
                     self.release_jump = false;
                 } else {
-                    // `:22729` — the nudge path detaches without the jump.
+                    // `:22896` — the nudge path detaches without the jump.
                     self.vy += 0.01;
                     self.release_jump = false;
                 }
-                // `:22732` — `RefreshDoubleJumps`.
+                // `:22899` — `RefreshDoubleJumps`.
                 self.refresh_double_jumps();
-                // `:22733` — `RemoveAllGrapplingHooks`: the caller drops the
-                // owner's hooks (`Player.cs:33562-33574`).
+                // `:22900` — `RemoveAllGrapplingHooks`: the caller drops the
+                // owner's hooks (`Player.cs:33882-33894`).
                 self.release_grappling_hooks = true;
                 self.grappling_active = false;
             }
         } else {
-            // `:22738` — `releaseJump = true`.
+            // `:22905` — `releaseJump = true`.
             self.release_jump = true;
         }
     }
 
-    /// `Player.CanBePushedByWind` (`Player.cs:19751-19770`): the Strong Wind
+    /// `Player.CanBePushedByWind` (`Player.cs:19863-19882`): the Strong Wind
     /// push gate — a tile-locked player never drifts (`isLockedToATile` has
     /// no port system, constant false — ANALYSIS W4-c40), the roller skates
     /// grip the ground (`MountID.Sets.IsRollerSkates`), and a mounted player
@@ -24339,13 +24348,13 @@ impl Player {
     /// operands are side-effect-free). W4-c40.
     fn can_be_pushed_by_wind(&self) -> bool {
         let flag = self.control_left || self.control_right;
-        // `:19754-19757`: isLockedToATile — unported (constant false).
+        // `:19866-19869`: isLockedToATile — unported (constant false).
         if self.mount.is_active() {
-            // `:19760-19763`: the roller skates refuse the push.
+            // `:19872-19875`: the roller skates refuse the push.
             if crate::mount::is_roller_skates(self.mount.kind()) {
                 return false;
             }
-            // `:19764-19767`: `(velocity.Y == 0f) & flag`.
+            // `:19876-19879`: `(velocity.Y == 0f) & flag`.
             if self.vy == 0.0 && flag {
                 return false;
             }
@@ -24353,20 +24362,24 @@ impl Player {
         true
     }
 
-    /// tails close the chain (`:20059-20087`). `wind_speed_current` is
-    /// `Main.windSpeedCurrent` — the Strong Wind push arm (`:19795-19817`)
-    /// and its flag2 tail (`:20089-20107`) read it (W4-c40; the plain
+    /// `Player.HorizontalMovement` (`Player.cs:19884-20311`): the run
+    /// acceleration/decay chain closes with the Strong Wind tails
+    /// (`:20172-20201`); the mount-dash / digger-cart C# tail
+    /// (`:20221-20306`) is a cited BLOCKED-CROSSFILE seam and `MowTheLawn`
+    /// (`:20307-20310`) rides this tail (c1355). `wind_speed_current` is
+    /// `Main.windSpeedCurrent` — the Strong Wind push arm (`:19908-19930`)
+    /// and its flag2 tail (`:20202-20220`) read it (W4-c40; the plain
     /// `update` harness passes 0.0 = calm).
     fn horizontal_movement(&mut self, world: &World, input: PlayerInput, wind_speed_current: f32) {
-        // `Player.cs:19779`: the fast-run threshold — halfway between the
+        // `Player.cs:19891`: the fast-run threshold — halfway between the
         // boot top speed and the base run speed.
         let mut fast_run_threshold = (self.acc_run_speed + self.max_run_speed) / 2.0;
-        // `Player.cs:19778-19780`: `flag`/`num2`/`flag2` — the push arm's
+        // `Player.cs:19890-19893`: `flag`/`num2`/`flag2` — the push arm's
         // carry-outs to the threshold penalty and the velocity tail.
         let flag = self.control_left || self.control_right;
         let mut num2 = 0.0f32;
         let mut flag2 = false;
-        // `Player.cs:19782-19793` — the Pogo Stick (mount 43) hop: a run
+        // `Player.cs:19894-19907` — the Pogo Stick (mount 43) hop: a run
         // key on the grounded pogo with no jump held plays Item168 at the
         // centre and launches a half jump (`jumpSpeed * gravDir * 0.5`,
         // floored at 2, +0.01), arms the hold boost and levels the tilt.
@@ -24391,28 +24404,28 @@ impl Player {
             self.full_rotation = 0.0;
             return;
         }
-        // `Player.cs:19795-19817`: the Strong Wind push — `windPushed &&
+        // `Player.cs:19908-19930`: the Strong Wind push — `windPushed &&
         // CanBePushedByWind()`.
         if self.wind_pushed && self.can_be_pushed_by_wind() {
-            // `:19797`: `Math.Sign(windSpeedCurrent) * 0.06f`.
+            // `:19910`: `Math.Sign(windSpeedCurrent) * 0.06f`.
             let wind_sign = (wind_speed_current > 0.0) as i32 - (wind_speed_current < 0.0) as i32;
             num2 = wind_sign as f32 * 0.06;
-            // `:19798-19801`: the gale tier ×1.37.
+            // `:19911-19914`: the gale tier ×1.37.
             if wind_speed_current.abs() > 0.5 {
                 num2 *= 1.37;
             }
-            // `:19802-19805`: airborne ×1.5.
+            // `:19915-19918`: airborne ×1.5.
             if self.vy != 0.0 {
                 num2 *= 1.5;
             }
-            // `:19806-19811`: while steering, ×0.8 then clamp ±0.072.
+            // `:19919-19924`: while steering, ×0.8 then clamp ±0.072.
             if flag {
                 num2 *= 0.8;
                 let num4 = 0.072f32;
                 num2 = num2.clamp(0.0 - num4, num4);
             }
             flag2 = true;
-            // `:19813-19816`: facing against the push lowers the fast-run
+            // `:19926-19929`: facing against the push lowers the fast-run
             // threshold by `|num2| * 40` — the C# compares
             // `Math.Sign(direction)` to `Math.Sign(num2)` (Sign(0)=0 differs
             // from a ±1 facing, but num2==0 makes the penalty a no-op).
@@ -24422,7 +24435,7 @@ impl Player {
                 fast_run_threshold -= num2.abs() * 40.0;
             }
         }
-        // `Player.cs:19818-19833`: the boost applies before any input reads
+        // `Player.cs:19931-19946`: the boost applies before any input reads
         // the velocity, then clamps.
         if self.track_boost != 0.0 {
             self.vx += self.track_boost;
@@ -24435,7 +24448,7 @@ impl Player {
                 self.vx = self.max_run_speed;
             }
         }
-        // `Player.cs:19835-19845`: the direction lock — `flag3 =
+        // `Player.cs:19947-19959`: the direction lock — `flag3 =
         // (itemAnimation == 0 || inventory[selectedItem].useTurn) &&
         // mount.AllowDirectionChange && !sandStorm`; a cart additionally
         // demands the roll direction match (`Math.Sign(velocity.X) == num5`,
@@ -24471,7 +24484,7 @@ impl Player {
                 }
                 self.vx -= self.run_acceleration;
             }
-            // `:19858-19865`: the off-track brake.
+            // `:19970-19980`: the off-track brake.
             if self.on_wrong_ground {
                 if self.vx < -self.run_slowdown {
                     self.vx += self.run_slowdown;
@@ -24518,7 +24531,7 @@ impl Player {
                 }
                 self.vx += self.run_acceleration;
             }
-            // `:19948-19956`: the off-track brake.
+            // `:20028-20038`: the off-track brake.
             if self.on_wrong_ground {
                 if self.vx > self.run_slowdown {
                     self.vx -= self.run_slowdown;
@@ -24555,7 +24568,7 @@ impl Player {
                 );
             }
         } else if self.control_left && self.vx > -self.acc_run_speed && self.dash_delay >= 0 {
-            // `:19960-19972`: the over-max refine — the inner gate carries the
+            // `:20076-20089`: the over-max refine — the inner gate carries the
             // airborne-wings and mount.CanFly terms (`wingsLogic > 0 ||
             // mount.CanFly`; carts zero the former above).
             if self.vy == 0.0 || self.wings_logic > 0 || self.mount.can_fly() {
@@ -24567,8 +24580,8 @@ impl Player {
                     self.vx -= self.run_acceleration * 0.2;
                 }
             }
-            // `:19973-19980`: the off-track brake — unreachable for carts
-            // (maxRunSpeed == accRunSpeed, `:26652-26653`), kept verbatim.
+            // `:20090-20100`: the off-track brake — unreachable for carts
+            // (maxRunSpeed == accRunSpeed, `:26836-26837`), kept verbatim.
             if self.on_wrong_ground {
                 if self.vx < self.run_slowdown {
                     self.vx += self.run_slowdown;
@@ -24576,13 +24589,13 @@ impl Player {
                     self.vx = 0.0;
                 }
             }
-            // `:19987-19990`: past the fast-run threshold, grounded and
+            // `:20101-20104`: past the fast-run threshold, grounded and
             // unmounted — the Hermes-boot footstep + dust trail.
             if self.vx < -fast_run_threshold && self.vy == 0.0 && !self.mount.is_active() {
                 self.spawn_fast_run_particles();
             }
         } else if self.control_right && self.vx < self.acc_run_speed && self.dash_delay >= 0 {
-            // `:19992-20005`: the mirror arm.
+            // `:20106-20119`: the mirror arm.
             if self.vy == 0.0 || self.wings_logic > 0 || self.mount.can_fly() {
                 if self.vx < -self.run_slowdown {
                     self.vx += self.run_slowdown;
@@ -24592,7 +24605,7 @@ impl Player {
                     self.vx += self.run_acceleration * 0.2;
                 }
             }
-            // `:20006-20013`: the off-track brake (see above).
+            // `:20120-20130`: the off-track brake (see above).
             if self.on_wrong_ground {
                 if self.vx > self.run_slowdown {
                     self.vx -= self.run_slowdown;
@@ -24600,7 +24613,7 @@ impl Player {
                     self.vx = 0.0;
                 }
             }
-            // `:20017-20020`: the mirror fast-run arm.
+            // `:20131-20134`: the mirror fast-run arm.
             if self.vx > fast_run_threshold && self.vy == 0.0 && !self.mount.is_active() {
                 self.spawn_fast_run_particles();
             }
@@ -24631,7 +24644,7 @@ impl Player {
                 self.vx = -self.max_run_speed;
             }
         } else if self.vy == 0.0 {
-            // `:20059-20072`: the grounded friction — `runSlowdown` is 0.04
+            // `:20172-20186`: the grounded friction — `runSlowdown` is 0.04
             // on-track and 0.2 off-track via the on-track check.
             if self.vx > self.run_slowdown {
                 self.vx -= self.run_slowdown;
@@ -24641,7 +24654,7 @@ impl Player {
                 self.vx = 0.0;
             }
         } else {
-            // `:20074-20087`: the airborne friction, halved.
+            // `:20187-20201`: the airborne friction, halved.
             // (`PortalPhysicsEnabled` has no port system.)
             if self.vx > self.run_slowdown * 0.5 {
                 self.vx -= self.run_slowdown * 0.5;
@@ -24651,7 +24664,7 @@ impl Player {
                 self.vx = 0.0;
             }
         }
-        // `Player.cs:20089-20107`: the flag2 tail — the Strong Wind push
+        // `Player.cs:20202-20220`: the flag2 tail — the Strong Wind push
         // approaches the velocity toward num2 ONE-SIDED: a leftward push
         // only fires while `velocity.X > num2` (dragging rightward motion
         // down to the wind speed, never accelerating past it), the mirror
@@ -24671,27 +24684,43 @@ impl Player {
                 }
             }
         }
+        // `Player.cs:20221-20305`: the mount-dash `CollideWithNPCs` blocks
+        // (types 10/47/40-42, 44, 45, 14, 17) and `TryUsingDiggerCart`
+        // (`:20306`, `MinecartDiggerHelper`) stay BLOCKED-CROSSFILE — this
+        // helper holds no NPC roster or digger-helper context; the C# runs
+        // them after the wind tail and before MowTheLawn.
+        // `Player.cs:20307-20310`: the Lawn Mower (4049) swing puff at the
+        // HorizontalMovement tail (`HeldItem.type == 4049 && whoAmI ==
+        // Main.myPlayer`, the port's single player). It runs AFTER the
+        // motion writes, so the dust anchor reads the post-turn `direction`
+        // (c1355: it used to fire before `horizontal_movement` on the stale
+        // facing and outside the C# tail order).
+        if self.held_item_kind == 4049 {
+            let anim = self.frame_inputs.swing_anim;
+            let anim_max = self.frame_inputs.swing_anim_max;
+            self.mow_the_lawn(anim, anim_max);
+        }
     }
 
-    /// `Player.FloorVisuals` (`Player.cs:23708-23743`) + `GetFloorTile`
-    /// (`:23755-23783`): the tile row at the feet, center column first, then
-    /// the neighbors, solid tiles only. W4-f3: the slope carve-out (`:23736`)
-    /// and the dry/non-cart `MakeFloorDust` call (`:23740-23742`) now ride here;
-    /// the buff-120 grant (`:23732-23735`, tiles 666/712) is a cited seam.
+    /// `Player.FloorVisuals` (`Player.cs:23884-23920`) + `GetFloorTile`
+    /// (`:23931-23959`): the tile row at the feet, center column first, then
+    /// the neighbors, solid tiles only. W4-f3: the slope carve-out (`:23912`)
+    /// and the dry/non-cart `MakeFloorDust` call (`:23916-23919`) now ride here;
+    /// the buff-120 grant (`:23908-23911`, tiles 666/712) is a cited seam.
     /// the neighbors, solid tiles only. The dust visuals (MakeFloorDust) and
     /// the slope dust carve-out stay with the particle tasks.
     /// the neighbors, solid tiles only. W4-f3 canonical host (the e1b-141
-    /// reconcile): the slope carve-out (`:23736`) and the `MakeFloorDust`
-    /// call (`:23740-23742`) ride here; the e1 KEEP rows fold in — the
-    /// Stinky buff-120 grant (`:23732-23735`, tiles 666/712, pre-carve-out)
+    /// reconcile): the slope carve-out (`:23912`) and the `MakeFloorDust`
+    /// call (`:23916-23919`) ride here; the e1 KEEP rows fold in — the
+    /// Stinky buff-120 grant (`:23908-23911`, tiles 666/712, pre-carve-out)
     /// and the ANY-liquid wet gate (`base.wet` = WetCollision).
     /// the neighbors, solid tiles only. W4-g66: the Stinky-tile buff grant
-    /// (`:23732-23735`), the slope dust carve-out (`:23912-23915`) and the
-    /// `MakeFloorDust` snapshot (`:23740-23743`) — the drain replays the
+    /// (`:23908-23911`), the slope dust carve-out (`:23912-23915`) and the
+    /// `MakeFloorDust` snapshot (`:23916-23919`) — the drain replays the
     /// per-puff chain on `UpdatePlayers` (`player_dust::drain_floor_dust`).
     fn floor_visuals(&mut self, world: &World, falling: bool) {
         let x = ((self.x + self.width * 0.5) / TILE_PX) as i32;
-        // `Player.GetFloorTile` (`Player.cs:23755-23783`) reads `base.height` —
+        // `Player.GetFloorTile` (`Player.cs:23931-23959`) reads `base.height` —
         // the live hitbox height (the mount framework's equip; the cart's 52).
         let y = ((self.y + self.body_height()) / TILE_PX) as i32;
         let mut floor = None;
@@ -24713,9 +24742,9 @@ impl Player {
             return;
         };
         let kind = tile.kind;
-        // `Player.cs:23727-23731`: cobweb 229, the IceSkateSlippery set
-        // (`TileID.cs:481`), FrozenSlimeBlock 197, Asphalt 198, and the sand
-        // conversions (`TileID.cs:92-94`).
+        // `Player.cs:23903-23907`: cobweb 229, the IceSkateSlippery set
+        // (`TileID.cs:149`), FrozenSlimeBlock 197, Asphalt 198, and the sand
+        // conversions (`TileID.cs:30-34`).
         self.sticky = kind == 229;
         self.slippy = tr_core::tiledata::SET_ICE_SKATE_SLIPPERY.has(tile.kind);
         self.slippy2 = kind == 197;
@@ -24723,7 +24752,7 @@ impl Player {
         self.running_on_sand = tr_core::tiledata::SET_CONVERSION_SAND.has(tile.kind)
             || tr_core::tiledata::SET_CONVERSION_SANDSTONE.has(tile.kind)
             || tr_core::tiledata::SET_CONVERSION_HARDENED_SAND.has(tile.kind);
-        // W4-e1 KEEP (the e1b-141 reconcile) — `:23732-23735`: the Stinky
+        // W4-e1 KEEP (the e1b-141 reconcile) — `:23908-23911`: the Stinky
         // tiles (666/712) grant buff 120 for 180 ticks (`whoAmI ==
         // Main.myPlayer` is the port's single player). The grant reads the
         // REAL tile, so it runs BEFORE the slope carve-out.
@@ -24739,7 +24768,7 @@ impl Player {
         if sloped {
             dust_kind = -1;
         }
-        // `Player.cs:23740-23742`: `!base.wet && !mount.Cart` → MakeFloorDust.
+        // `Player.cs:23916-23919`: `!base.wet && !mount.Cart` → MakeFloorDust.
         // W4-e1 KEEP: `base.wet` is WetCollision — ANY liquid — so the gate
         // is the four-flag union (the water-only `wet` let lava/honey/shimmer
         // feet spawn floor dust); the cart check covers `cart_mounted` + the
@@ -24756,8 +24785,8 @@ impl Player {
     /// The tick snapshots the tile + box/velocity + `Falling` flag; the drain
     /// (`player_dust::drain_floor_dust`) replays the per-iteration gate rolls +
     /// the `Dust.NewDust` chain on the `UpdatePlayers` stream. The shimmer-block
-    /// orchestrator arm (`:23792-23818`, tiles 659/667) is a cited seam (the
-    /// ParticleOrchestrator lane's); the `Item177` landing cue (`:23830`,
+    /// orchestrator arm (`:23968-23994`, tiles 659/667) is a cited seam (the
+    /// ParticleOrchestrator lane's); the `Item177` landing cue (`:24006`,
     /// tiles 666/712) is an audio seam.
     fn make_floor_dust(&mut self, falling: bool, kind: i32, frame_x: i32, frame_y: i32, paint: i32) {
         self.pending_floor_dust = Some(FloorDust {
@@ -24774,11 +24803,11 @@ impl Player {
             vy: self.vy,
         });
 
-        // W4-e10 — `MakeFloorDust`'s hive-landing cue (`Player.cs:23825-
-        // 23831`): the `Falling` arm on the Hive 666 / Honey Block 712
+        // W4-e10 — `MakeFloorDust`'s hive-landing cue (`Player.cs:24004-
+        // 24007`): the `Falling` arm on the Hive 666 / Honey Block 712
         // plays `SoundID.Item177` at `((int)Center.X, (int)Bottom.Y)`.
         // The `!wet && !mount.Cart` gate is `FloorVisuals`' own
-        // (`:23740`); the slope carve-out (`:23912-23915`) zeroes the
+        // (`:23916`); the slope carve-out (`:23912-23915`) zeroes the
         // type before the call — the port's floor scan has no slope
         // read yet, so the carve-out folds out with the dust visuals
         // (the particle task). The style façade's case-2 pitch draw
@@ -24793,18 +24822,18 @@ impl Player {
         }
     }
 
-    /// `Player.luck` (`Player.cs:3086`) — the value the roll consumers read
-    /// (`Luck.RollLuck(this.luck, range)`, `Player.cs:18188`; `DamageVar`
-    /// `:44342`; `NPCLoot_DropMoney` `NPC.cs:79622`). Never clamped — the
-    /// −0.7/1.0 caps are UI-only (`NormalizedLuck`, `:4107-4122`).
+    /// `Player.luck` (`Player.cs:3070`) — the value the roll consumers read
+    /// (`Luck.RollLuck(this.luck, range)`, `Player.cs:18291`; `DamageVar`
+    /// `Main.cs:67959`; `NPCLoot_DropMoney` `NPC.cs:80594`). Never clamped — the
+    /// −0.7/1.0 caps are UI-only (`NormalizedLuck`, `:4094-4109`).
     pub fn luck(&self) -> f32 {
         self.luck_state.luck
     }
 
 
 
-    /// `Player.UpdateLuck` → `UpdateLuckFactors` (`Player.cs:29041-29135`),
-    /// called from the post-buff-effects position (`:25645`): the ladybug and
+    /// `Player.UpdateLuck` → `UpdateLuckFactors` (`Player.cs:29364-29378`),
+    /// called from the post-buff-effects position (`:25826`): the ladybug and
     /// coin decays run for every player, the torch scan + the broken-mirror
     /// decay for `Main.myPlayer` only (the port's single player). The torch
     /// slot fills with the 1-row-per-tick scan in the M2-BUFF-6 phase 2. The
@@ -24815,7 +24844,7 @@ impl Player {
         let day_rate = world.day_rate();
         self.luck_state.update_lady_bug_decay(day_rate);
         self.luck_state.update_coin_decay(day_rate);
-        // `TryRecalculatingTorchLuck` + the diff check (`Player.cs:29126-29130`
+        // `TryRecalculatingTorchLuck` + the diff check (`Player.cs:29370-29375`
         // — the diff raises `luckNeedsSync`, landed a08-p49-1):
         // `Main.myPlayer`-only in the C#, which
         // is the port's single player. W4-f33: the event head/trigger tail
@@ -24861,18 +24890,18 @@ impl Player {
             self.luck_needs_sync = true;
         }
         // W4-a6 — the Galaxy Pearl mirror: `RecalculateLuck`
-        // (`Player.cs:29142-29145`) reads the player-file flag directly; the
+        // (`Player.cs:29385-29388`) reads the player-file flag directly; the
         // port's consumer lives in `LuckState.used_galaxy_pearl`, so the
         // persistence owner (`Player.used_galaxy_pearl`, the 5340 use) seeds
         // it before every recalculation (the g90 lane-7 shape, research/138).
         // W4-g88 v10 fold (g90b `e76ee133`'s mirror) — the Galaxy Pearl:
-        // `RecalculateLuck` (`Player.cs:29142-29145`) reads the player-file
+        // `RecalculateLuck` (`Player.cs:29385-29388`) reads the player-file
         // flag directly; the port's consumer lives in
         // `LuckState.used_galaxy_pearl`, so the persistence owner
         // (`Player.used_galaxy_pearl`, the sidecar's token 6) seeds it
         // before every recalculation.
         // W4-g90 lane 7 — the Galaxy Pearl mirror: `RecalculateLuck`
-        // (`Player.cs:29142-29145`) reads the player-file flag directly; the
+        // (`Player.cs:29385-29388`) reads the player-file flag directly; the
         // port's consumer lives in `LuckState.used_galaxy_pearl`, so the
         // persistence owner (`Player.used_galaxy_pearl`, the 5340 use) seeds
         // it before every recalculation.
@@ -24891,8 +24920,8 @@ impl Player {
         }
     }
 
-    /// `Player.AddCoinLuck` (`Player.cs:18090-18101`): the shimmer-coin feed
-    /// (`WorldItem.cs:1692-1716` is its only C# caller; the coin-shimmer chain
+    /// `Player.AddCoinLuck` (`Player.cs:18191-18202`): the shimmer-coin feed
+    /// (`WorldItem.cs:1747` is its only C# caller; the coin-shimmer chain
     /// is unported — the callable is unit-tested per the plan). The
     /// `luckNeedsSync` raise (`:18200`) landed with a08-p49-1.
     pub fn add_coin_luck(&mut self, coin_position: (f32, f32), coin_amount: i32) {
@@ -24908,7 +24937,7 @@ impl Player {
         }
     }
 
-    /// `NPC.LadyBugKilled`'s player half (`NPC.cs:81566-81598`) — see
+    /// `NPC.LadyBugKilled`'s player half (`NPC.cs:82558-82590`) — see
     /// `luck::on_lady_bug_killed`; returns the `ladyBugRainBoost` add for the
     /// future Rain writer (the critter row, M4).
     pub fn on_lady_bug_killed(&mut self, position: (f32, f32), gold: bool) -> i32 {
@@ -24916,7 +24945,7 @@ impl Player {
         crate::luck::on_lady_bug_killed(&mut self.luck_state, position, (cx, cy), self.dead, gold)
     }
 
-    /// `NPC.LadyBugLuck`'s player half (`NPC.cs:81600-81626`) — see
+    /// `NPC.LadyBugLuck`'s player half (`NPC.cs:82592-82619`) — see
     /// `luck::on_lady_bug_nearby`; the `releaseOwner == 255` wild-only gate
     /// stays with the NPC (M4 critter row).
     pub fn on_lady_bug_nearby(&mut self, position: (f32, f32), gold: bool) {
@@ -24924,28 +24953,28 @@ impl Player {
         crate::luck::on_lady_bug_nearby(&mut self.luck_state, position, (cx, cy), gold);
     }
 
-    /// `NPC.NPCLuck` (`NPC.cs:81628-81652`) — see `luck::on_town_npc_death`.
+    /// `NPC.NPCLuck` (`NPC.cs:82621-82645`) — see `luck::on_town_npc_death`.
     pub fn on_town_npc_death(&mut self, npc_type: i32) {
         crate::luck::on_town_npc_death(&mut self.luck_state, npc_type, self.dead);
     }
 
-    /// `Player.MinionNPCTargetAim` (`Player.cs:56914-56933`): the summon
+    /// `Player.MinionNPCTargetAim` (`Player.cs:57668-57687`): the summon
     /// staff's right-click picks the nearest chaseable NPC to the mouse world
     /// point; a second click on the same target clears it.
     ///
     /// S1-P-i27 fixes (verbatim against the C#):
     /// * the distance is `NPC.Hitbox.Distance(mouseWorld)` — the
-    ///   rectangle-to-point distance (`Utils.cs:1507-1542`, 0 inside the box),
+    ///   rectangle-to-point distance (`Utils.cs:1548-1583`, 0 inside the box),
     ///   NOT a centre-to-centre distance. A wide NPC's edge can be nearer to
     ///   the cursor than a small NPC's centre even when the small one's centre
     ///   is closer.
     /// * the scan re-evaluates the CURRENT best's hitbox distance each
-    ///   iteration (`Main.npc[num].Hitbox.Distance(mouseWorld)`, `:56920`) —
+    ///   iteration (`Main.npc[num].Hitbox.Distance(mouseWorld)`, `:57674`) —
     ///   equivalent to tracking it, kept as a re-read for clarity.
-    /// * `do_not_disable_if_the_target_is_the_same` (`:56925`): the toggle-off
+    /// * `do_not_disable_if_the_target_is_the_same` (`:57679`): the toggle-off
     ///   only fires when the flag is false. The use path passes false
-    ///   (`ItemCheck_MinionAltFeatureUse`, `:49777`). The whip's aiStyle-165
-    ///   on-hit retarget is a PLAIN WRITE (`Projectile.cs:14261`,
+    ///   (`ItemCheck_MinionAltFeatureUse`, `:50396`). The whip's aiStyle-165
+    ///   on-hit retarget is a PLAIN WRITE (`Projectile.cs:14253`,
     ///   `whip_on_hit` — it never calls this method), so no caller passes
     ///   true today; the parameter mirrors the C# signature.
     pub fn minion_npc_target_aim(
@@ -24970,7 +24999,7 @@ impl Player {
             if !n.can_be_chased_by() {
                 continue;
             }
-            // `:56920` — `num == -1 || Main.npc[i].Hitbox.Distance(mouseWorld)
+            // `:57674` — `num == -1 || Main.npc[i].Hitbox.Distance(mouseWorld)
             // < Main.npc[num].Hitbox.Distance(mouseWorld)`.
             if best == -1 || hitbox_dist(n) < hitbox_dist(&npcs[best as usize]) {
                 best = i as i32;
@@ -24983,13 +25012,13 @@ impl Player {
         }
     }
 
-    /// `Player.Update`'s tank-pet decay (`Player.cs:24539-24548`): while
+    /// `Player.Update`'s tank-pet decay (`Player.cs:24717-24727`): while
     /// `tankPet >= 0`, the first tick arms the one-tick grace latch
     /// (`tankPetReset = true`); a tick where the pet did NOT re-pin the
     /// claim (AI_120 writes `tankPetReset = false` every non-idle tick,
-    /// `Projectile.cs:44683`) drops it to -1. The callers run it inside
+    /// `Projectile.cs:45479`) drops it to -1. The callers run it inside
     /// both fixed-step branches — the C# block sits ahead of the
-    /// dead-player early return (`:24749-24754`), so the dead player's
+    /// dead-player early return (`:24927-24933`), so the dead player's
     /// claim decays too. S1-P-i56.
     pub fn tank_pet_decay(&mut self) {
         if self.tank_pet >= 0 {
@@ -25001,29 +25030,29 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateMinionTarget` (`Player.cs:56999-57028`) — the per-tick
+    /// `Player.UpdateMinionTarget` (`Player.cs:57753-57782`) — the per-tick
     /// minion-target maintenance (the `whoAmI == Main.myPlayer` gate,
-    /// `:57001-57004`, folds to the local player: the port runs one).
+    /// `:57755-57758`, folds to the local player: the port runs one).
     ///
     /// S1-P-i27 fixes (verbatim against the C#):
     /// * the rest target drops when the player drifts past 1000 px
-    ///   (`base.Distance(MinionRestTargetPoint) > 1000f`, `:57005-57007`) —
+    ///   (`base.Distance(MinionRestTargetPoint) > 1000f`, `:57759-57762`) —
     ///   `base.Distance` is CENTRE-to-point (`Entity.cs:195-198`). The port
     ///   gates the compare on `has_minion_rest_target` — outcome-identical
     ///   (a ZERO point is re-assigned ZERO) and it routes the property
     ///   (a08-p50-6).
     /// * the attack target drops when unchaseable OR its HITBOX is past
     ///   3000 px (`Main.npc[..].Hitbox.Distance(base.Center) > 3000f`,
-    ///   `:57009-57011`) — rectangle-to-CENTRE, not centre-to-position.
+    ///   `:57763-57766`) — rectangle-to-CENTRE, not centre-to-position.
     ///
-    /// The stardust-guardian rest-spot dust ring (`:57013-57027`) is the
+    /// The stardust-guardian rest-spot dust ring (`:57767-57781`) is the
     /// visual layer (deferred, ANALYSIS). Gate-merge: supersedes i56's
     /// `invalidate_minion_target` (same halves; the i56 name stays as an
     /// alias for its witnesses).
     pub fn update_minion_target(&mut self, npcs: &[Npc]) {
         let (cx, cy) = self.center();
         let player_center = Vec2::new(cx, cy);
-        // `:57005-57007` — the rest target's 1000-px centre-distance drop. The
+        // `:57759-57762` — the rest target's 1000-px centre-distance drop. The
         // `HasMinionRestTarget` gate is outcome-identical (a ZERO point is
         // re-assigned ZERO) and routes the C# property (a08-p50-6).
         if self.has_minion_rest_target()
@@ -25031,7 +25060,7 @@ impl Player {
         {
             self.minion_rest_target_point = Vec2::ZERO;
         }
-        // `:57009-57011` — the attack target's chaseable + 3000-px hitbox drop.
+        // `:57763-57766` — the attack target's chaseable + 3000-px hitbox drop.
         if self.has_minion_attack_target_npc() {
             let ok = npcs
                 .get(self.minion_attack_target_npc as usize)
@@ -25062,13 +25091,13 @@ impl Player {
         self.update_minion_target(npcs);
     }
 
-    /// `Player.HasMinionRestTarget` (`Player.cs:4060`): the rest spot is set
+    /// `Player.HasMinionRestTarget` (`Player.cs:4047`): the rest spot is set
     /// (non-zero). The idle minions read it to choose their return point.
     pub fn has_minion_rest_target(&self) -> bool {
         self.minion_rest_target_point != Vec2::ZERO
     }
 
-    /// `Player.HasMinionAttackTargetNPC` (`Player.cs:4062`).
+    /// `Player.HasMinionAttackTargetNPC` (`Player.cs:4049`).
     pub fn has_minion_attack_target_npc(&self) -> bool {
         self.minion_attack_target_npc != -1
     }
@@ -49978,5 +50007,135 @@ mod audit3_f512_tests {
                 "kind {kind} sets vanityRocketBoots in its item branch"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod audit3_f513_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// c1348 — `Player.cs:29786-29793`: `WingFrame`'s wings-28 arm returns
+    /// only inside `if (wings == 28 && ShouldDrawWingsThatAreAlwaysAnimated())`
+    /// (`:29786-29793`); with the gate false control falls through to the
+    /// default machine (`:30736-30814`: grounded → `wingFrame = num38 = 0` at
+    /// `:30813`; airborne → `num39 = 1` at `:30772`).
+    #[test]
+    fn audit3_c1348_wings_28_default_machine_runs_only_when_gate_false() {
+        let w = ground_world();
+        // Gate true (airborne, unmounted): the 28 arm owns the frame — the
+        // default machine must not overwrite `wingFrame`.
+        let mut p = Player::spawn(&w);
+        p.equipped[3] = 3228; // Bejeweled Valkyrie Wing -> wingSlot 28
+        p.wings_logic = 28;
+        p.vy = 1.0;
+        p.control_jump = false;
+        p.jump = 0;
+        p.wing_time = 100.0;
+        p.wing_time_max = 100;
+        p.wing_frame = 2;
+        p.wing_frame_counter = 1;
+        let mut g = 0.4f32;
+        let _ = p.flight_section(&mut g, 10.0);
+        assert_eq!(p.visible_wings(), 28, "the drawn slot is 28");
+        assert_eq!(
+            p.wing_frame, 2,
+            "gate true: the wings-28 return keeps the frame (:29786-29793)"
+        );
+        assert_eq!(p.wing_frame_counter, 1, "gate true: counter untouched");
+
+        // Gate false (grounded): `:29786` does not return, so the default
+        // machine runs and its grounded branch sets `wingFrame = num38 = 0`
+        // (`:30811-30814`).
+        let mut q = Player::spawn(&w);
+        q.equipped[3] = 3228;
+        q.wings_logic = 28;
+        q.vy = 0.0;
+        q.control_jump = false;
+        q.jump = 0;
+        q.wing_time = 100.0;
+        q.wing_time_max = 100;
+        q.wing_frame = 2;
+        q.wing_frame_counter = 1;
+        let mut g2 = 0.4f32;
+        let _ = q.flight_section(&mut g2, 10.0);
+        assert_eq!(q.visible_wings(), 28);
+        assert_eq!(
+            q.wing_frame, 0,
+            "gate false: the default machine resets the grounded frame (:30813)"
+        );
+        assert_eq!(
+            q.wing_frame_counter, 1,
+            "the grounded branch keeps the counter"
+        );
+    }
+
+    /// c1352 — `Player.cs:22821-22906` + `:22989-22994`: with `num3 == 0`
+    /// (no attached non-NaN hook) `GetGrapplingForces` sets
+    /// `preferedPlayerVelocity*` to the CURRENT velocity and returns from the
+    /// helper only; `GrappleMovement` still runs the Track Hook, direction
+    /// and jump-off blocks.
+    #[test]
+    fn audit3_c1352_grapple_no_attached_hook_keeps_running() {
+        let w = World::new("t".into(), 64, 128);
+        let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 100.0;
+        p.vx = -3.0;
+        p.vy = 2.0;
+        p.facing = 1;
+        p.release_jump = true;
+        // Registered hook with a NaN centre: skipped by the pull scan, so
+        // `grapple_pull` returns None (the C# `num3 == 0` branch).
+        let hooks = [(crate::projectile::HOOK, Vec2::new(f32::NAN, 0.0), 0.0)];
+        p.grapple_movement(&w, &hooks, PlayerInput::default(), false);
+        assert_eq!(p.vx, -3.0, "the velocity is kept (:22991-22992)");
+        assert_eq!(p.vy, 2.0, "the velocity is kept (:22991-22992)");
+        assert!(
+            p.going_down_with_grapple,
+            "preferedPlayerVelocityY = velocity.Y > 0 still sets GoingDownWithGrapple (:22822-22824)"
+        );
+        assert_eq!(
+            p.facing, -1,
+            "the direction block still runs: vx < 0 -> ChangeDir(-1) (:22870-22872)"
+        );
+        assert!(
+            p.release_jump,
+            "input.jump false -> releaseJump = true (:22905)"
+        );
+    }
+
+    /// c1355 — `Player.cs:20307-20310`: the Lawn Mower (4049) puff runs at
+    /// the HorizontalMovement tail, after the direction writes, so the dust
+    /// anchor reads the post-turn facing (`ChangeDir`, `:19957`).
+    #[test]
+    fn audit3_c1355_mow_lawn_runs_at_horizontal_movement_tail() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.held_item_kind = 4049;
+        p.misc_counter = 0;
+        p.vy = 0.0;
+        p.x = 100.0;
+        p.y = 100.0;
+        p.facing = 1;
+        p.control_left = true;
+        p.control_right = false;
+        p.frame_inputs.swing_anim = 0.5;
+        p.frame_inputs.swing_anim_max = 1.0;
+        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
+        assert_eq!(p.facing, -1, "the left key turned the player first");
+        let dust = p
+            .take_mow_lawn_dust()
+            .expect("the puff is queued at the horizontal_movement tail");
+        let (mcx, _) = p.mounted_center();
+        // `:20438`: vector = MountedCenter + (direction * 38, ...);
+        // `:20450-20451`: a = vector + (direction * -16, -4). The direction
+        // is -1 after the turn, so a.x = mcx - 38 + 16 = mcx - 22.
+        let expected_a_x = mcx - 22.0;
+        assert!(
+            (dust.a.x - expected_a_x).abs() < 1e-3,
+            "post-turn anchor: expected {expected_a_x}, got {}",
+            dust.a.x
+        );
     }
 }
