@@ -309,7 +309,7 @@ fn draw_button(
     };
     let num = p.button_scales[id];
     // `ChestUI.cs:225`: `MeasureString(text)`.
-    let w = text::hud_text_width(r, lookups, label, 1.0);
+    let w = text::hud_text_width(r, lookups, &label, 1.0);
     let h = font_height(lookups);
     // `ChestUI.cs:226-228`: `Color.White * 0.97f * (1 - (255 - mouseTextColor)
     // / 255 * 0.5)`, alpha forced opaque.
@@ -340,7 +340,7 @@ fn draw_button(
         y - h * num / 2.0,
         num,
         color,
-        label,
+        &label,
     );
     // `ChestUI.cs:266-271` + `UpdateHover` (`:53-77`): the hover-start edge
     // plays 12 (`SoundID.MenuTick`, `SoundID.cs:46`). (The click dispatch
@@ -557,7 +557,7 @@ pub(crate) fn chest_button_hit(
         let Some(label) = button_label(id, editing) else {
             continue; // ids outside `button_label`'s table take no clicks
         };
-        let w = button_text_width(lookups, label);
+        let w = button_text_width(lookups, &label);
         let (_, y) = button_anchor(id);
         let num = scales[id];
         // `ChestUI.cs:231-235`: `(X - num2, Y - 12, vector.X * num, 24)` — the
@@ -590,29 +590,28 @@ fn button_visible(id: usize, chest: i32, editing: bool) -> bool {
     !((id == BUTTON_RENAME && chest < -1) || (id == BUTTON_RENAME_CANCEL && !editing))
 }
 
-/// `ChestUI.cs:201-224`: the text buttons' labels. The transfers 0-3 are the
-/// `Lang.inter[29]/[30]/[31]/[82]` en-US strings the bank row already
-/// hardcodes (`ui/inventory.rs`'s M3-STORE-1 row — `:203`/:206/:209/:212);
-/// Sort (4) is `Lang.inter[122]` (`ChestUI.cs:221`). The rename strings are
-/// the vanilla en-US localization (`Lang.inter[Main.editChest ? 47 : 61]`/`Lang.inter[63]`,
-/// `:215-216`/:218 — inter[47] "Save", inter[61] "Rename", inter[63] "Cancel"),
-/// carried like the port's hardcoded "Inventory"/"Coins"/"Ammo" labels.
-fn button_label(id: usize, editing: bool) -> Option<&'static str> {
+/// `ChestUI.DrawButton`'s label switch (`ChestUI.cs:200-224`): every row reads
+/// `Lang.inter[...]` live each draw — transfers 0-3 are `[29]/[30]/[31]/[82]`
+/// (`:204`/`:207`/`:210`/`:213`), Sort (4) is `[122]` (`:222`), the rename
+/// pair is `[Main.editChest ? 47 : 61]`/`[63]` (`:216`/`:219`). The port's
+/// `lang::inter` reads the same `LegacyInterface.N` rows the bank row uses
+/// (`ui/inventory.rs:1699-1706`).
+fn button_label(id: usize, editing: bool) -> Option<String> {
     match id {
-        // `Lang.inter[29]` (:203).
-        0 => Some("Loot All"),
-        // `Lang.inter[30]` (:206).
-        1 => Some("Deposit All"),
-        // `Lang.inter[31]` (:209).
-        2 => Some("Quick Stack"),
-        // `Lang.inter[82]` (:212).
-        3 => Some("Restock"),
-        // `Lang.inter[122]` (:221).
-        BUTTON_SORT => Some("Sort"),
-        // `Lang.inter[Main.editChest ? 47 : 61]` (:221).
-        BUTTON_RENAME => Some(if editing { "Save" } else { "Rename" }),
-        // `Lang.inter[63]` (:218).
-        BUTTON_RENAME_CANCEL => Some("Cancel"),
+        // `Lang.inter[29]` (:204).
+        0 => Some(crate::lang::inter(29)),
+        // `Lang.inter[30]` (:207).
+        1 => Some(crate::lang::inter(30)),
+        // `Lang.inter[31]` (:210).
+        2 => Some(crate::lang::inter(31)),
+        // `Lang.inter[82]` (:213).
+        3 => Some(crate::lang::inter(82)),
+        // `Lang.inter[122]` (:222) — "Sort Items".
+        BUTTON_SORT => Some(crate::lang::inter(122)),
+        // `Lang.inter[Main.editChest ? 47 : 61]` (:216).
+        BUTTON_RENAME => Some(crate::lang::inter(if editing { 47 } else { 61 })),
+        // `Lang.inter[63]` (:219).
+        BUTTON_RENAME_CANCEL => Some(crate::lang::inter(63)),
         _ => None,
     }
 }
@@ -807,13 +806,17 @@ mod tests {
     /// answer.
     #[test]
     fn test_DW_3_5_transfer_button_labels_and_hit_regions() {
-        // The labels are the bank row's hardcoded English strings
-        // (`ui/inventory.rs`'s M3-STORE-1 row).
-        assert_eq!(button_label(0, false), Some("Loot All"));
-        assert_eq!(button_label(1, false), Some("Deposit All"));
-        assert_eq!(button_label(2, false), Some("Quick Stack"));
-        assert_eq!(button_label(3, false), Some("Restock"));
-        assert_eq!(button_label(4, false), Some("Sort"));
+        // AUDIT-3 c2456: every label is the live `Lang.inter[...]` row
+        // (`ChestUI.cs:200-224`), so pin the English culture — `inter[122]`
+        // is "Sort Items", not the old hard-coded "Sort".
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(button_label(0, false).as_deref(), Some("Loot All"));
+        assert_eq!(button_label(1, false).as_deref(), Some("Deposit All"));
+        assert_eq!(button_label(2, false).as_deref(), Some("Quick Stack"));
+        assert_eq!(button_label(3, false).as_deref(), Some("Restock"));
+        assert_eq!(button_label(4, false).as_deref(), Some("Sort Items"));
+        assert_eq!(button_label(4, true).as_deref(), Some("Sort Items"));
         // The anchors are the reserved rows: (506, invBottom + 40 + ID*26)
         // (`ChestUI.cs:198`).
         assert_eq!(button_anchor(0), (506.0, 298.0));
@@ -957,14 +960,22 @@ mod tests {
 
     #[test]
     fn button_label_shows_save_while_editing() {
-        // `ChestUI.cs:215-216` — `Lang.inter[Main.editChest ? 47 : 61]`:
-        // inter[47] "Save", inter[61] "Rename" (the en-US localization;
-        // the dispatch's "Cancel" note was the pre-verification guess).
-        assert_eq!(button_label(BUTTON_RENAME, false), Some("Rename"));
-        assert_eq!(button_label(BUTTON_RENAME, true), Some("Save"));
-        // `Lang.inter[63]` (:218) — the cancel button's label never changes.
-        assert_eq!(button_label(BUTTON_RENAME_CANCEL, false), Some("Cancel"));
-        assert_eq!(button_label(BUTTON_RENAME_CANCEL, true), Some("Cancel"));
+        // `ChestUI.cs:216`/`:219` — `Lang.inter[Main.editChest ? 47 : 61]`
+        // and `Lang.inter[63]`: the labels are the live localized rows
+        // (AUDIT-3 c2456), pinned against the English culture.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(button_label(BUTTON_RENAME, false).as_deref(), Some("Rename"));
+        assert_eq!(button_label(BUTTON_RENAME, true).as_deref(), Some("Save"));
+        // `Lang.inter[63]` (:219) — the cancel button's label never changes.
+        assert_eq!(
+            button_label(BUTTON_RENAME_CANCEL, false).as_deref(),
+            Some("Cancel")
+        );
+        assert_eq!(
+            button_label(BUTTON_RENAME_CANCEL, true).as_deref(),
+            Some("Cancel")
+        );
     }
 
     #[test]

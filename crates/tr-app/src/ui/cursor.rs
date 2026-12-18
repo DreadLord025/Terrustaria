@@ -2,27 +2,26 @@
 //! branch the cursor is `Images/UI/Cursor_0` (`Cursor_1` when smart-selecting),
 //! drawn as a shadow plus the sprite itself in `Main.cursorColor`.
 
-use std::time::Instant;
-
 use glam::Vec2;
 use tr_render::SpriteRenderer;
 
 use crate::assets;
 
 /// One `Main.DoUpdate` tick: the C# game runs the update loop at a fixed
-/// 60 Hz, and `DoUpdate_AnimateCursorColors` (`Main.cs:17144`) advances the
-/// pulse inside it.
+/// 60 Hz, and `Main.DoUpdate_AnimateCursorColors` (`Main.cs:17419`) advances
+/// the pulse inside it (`Main.CursorColor`, `Main.cs:53927-53947`).
 const ONE_TICK: f32 = 1.0 / 60.0;
 
-/// `Main.cursorAlpha` / `Main.cursorColorDirection` (`Main.cs:52479-52491`).
+/// `Main.cursorAlpha` / `Main.cursorColorDirection` (`Main.cs:2255-2257`,
+/// stepped by `Main.CursorColor` `Main.cs:53927-53947`).
 pub struct CursorState {
     /// `Main.mouseColor` (`Main.cs:67199`): the stored cursor colour, edited by
     /// the cursor-colour screen (menuMode 25, `Main.cs:50324`). `CursorColor`
-    /// reads only R/G/B (`Main.cs:52490`), so the stored alpha byte is unused
-    /// here.
+    /// reads only R/G/B (`Main.cs:53941-53943`), so the stored alpha byte is
+    /// unused here.
     pub mouse_color: [u8; 4],
-    /// Oscillates in `0.6..=1.0` (starts at `0.6`; `Main.cs:67201` sets the
-    /// direction to `+1`).
+    /// Oscillates in `0.6..=1.0` (starts at `0.6`; `Main.cs:67199-67201` sets
+    /// the direction to `+1`).
     pub alpha: f32,
     /// `+1` while fading in, `-1` while fading out.
     pub direction: f32,
@@ -31,8 +30,6 @@ pub struct CursorState {
     /// runs every rendered frame (500+ FPS under no vsync), so stepping per
     /// frame made the pulse many times too fast.
     accum: f32,
-    /// The wall-clock stamp of the previous [`Self::update`] sample.
-    last_sample: Option<Instant>,
 }
 
 impl Default for CursorState {
@@ -54,32 +51,30 @@ impl CursorState {
             alpha: 0.6,
             direction: 1.0,
             accum: 0.0,
-            last_sample: None,
         }
     }
 
-    /// The per-frame entry the draw loop calls. `Main.CursorColor`
-    /// (`Main.cs:52477`) runs once per 60 Hz `DoUpdate` tick
-    /// (`Main.cs:17144`), so the port accumulates the frame step and
-    /// advances only the whole 60 Hz ticks it covers.
-    ///
-    /// `TR_SHOT` pins the frame step to `1/60` (`app/frame.rs::frame_head`),
-    /// so a capture advances exactly one tick per frame - the same
-    /// deterministic clock the sky/atmosphere passes read.
-    pub fn update(&mut self) {
-        let dt = if crate::env::shot_set() {
-            ONE_TICK
-        } else {
-            let now = Instant::now();
-            match self.last_sample.replace(now) {
-                // The C# replays every missed fixed update (the frame loop
-                // runs `DoUpdate` enough times to catch up); clamping the
-                // wall-clock step would lose pulse phase for good.
-                Some(prev) => now.duration_since(prev).as_secs_f32().max(0.0),
-                None => 0.0,
-            }
-        };
+    /// One accepted fixed-step frame's cursor pulse: `Main.DoUpdate_AnimateCursorColors`
+    /// → `Main.CursorColor` (`Main.cs:17419`, `:53927-53947`) runs once per
+    /// fixed 60 Hz `Main.Update` and is skipped by the focus-pause early
+    /// return (`Main.cs:17402-17413`). `dt` is the accepted frame step, zeroed
+    /// while unfocused/paused (the same `anim_dt` the neighbouring global
+    /// oscillators read); there is no wall-clock sample and no backlog replay
+    /// (AUDIT-3 c2467).
+    pub fn tick(&mut self, dt: f32) {
         self.advance(dt);
+    }
+
+    /// The no-arg entry the draw call site still calls: one accepted 1/60
+    /// step per call (`Main.Update` runs `DoUpdate_AnimateCursorColors` once
+    /// per fixed update), never a wall-clock catch-up (AUDIT-3 c2467).
+    ///
+    /// NOTE c2467 (cross-file): `app/frame/draw.rs` must switch this call to
+    /// [`Self::tick`] with the frame's `anim_dt` (`if self.window_focused { dt }
+    /// else { 0.0 }`) so a focus-paused frame advances the pulse by zero like
+    /// the C# early return does.
+    pub fn update(&mut self) {
+        self.advance(ONE_TICK);
     }
 
     /// Advance by `dt` seconds, applying the C# `0.015` step for each whole
@@ -523,11 +518,12 @@ pub(crate) fn gamepad_cursor_rect(lookups: &assets::Lookups) -> Option<tr_render
 /// The gamepad cursor's two geometry pieces, all top-left positions for the
 /// renderer's no-origin sprite API:
 ///
-/// * `ring` — the four `DrawThickCursor` copies at `mouse + Vector2.One`
-///   (`Main.cs:48124-48129`: `vector = Vector2.One`, origin
-///   `Cursors[15].Size()/2`, scale `cursorScale * 1.1`).
-/// * `main` — the `DrawCursor` sprite at `mouse + bonus` where the thick pass
-///   returns `(2, 2)` (`Main.cs:48131`, consumed at `:48041`), origin
+/// * `ring` — the four `DrawThickCursor` copies at `mouse + (1, 1)`
+///   (`Main.cs:49450-49468`: the gamepad arm sets `vector = Vector2.One`,
+///   origin `Cursors[15].Size()/2`, scale `cursorScale * 1.1`).
+/// * `main` — the `DrawCursor` sprite at `mouse + bonus` (`Main.cs:49379`),
+///   where `DrawThickCursor` returns `(2, 2)` under `ThickMouse`
+///   (`Main.cs:49470`) and `Vector2.Zero` otherwise (`Main.cs:49472`), origin
 ///   `Size()/2`, scale `cursorScale`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GamepadCursorGeometry {
@@ -536,10 +532,14 @@ pub(crate) struct GamepadCursorGeometry {
     pub size: [f32; 2],
 }
 
-/// `Main.DrawCursor`'s gamepad branch (`Main.cs:48039-48041`) plus the
-/// gamepad `DrawThickCursor` ring (`Main.cs:48111-48129`): four `Cursors[15]`
-/// copies at `mouse + (1, 1)` tinted `Main.MouseBorderColor`
-/// (`:48126-48129`), then the white main cursor at `mouse + (2, 2)`.
+/// `Main.DrawCursor`'s gamepad branch (`Main.cs:49337-49381`) plus the
+/// gamepad `DrawThickCursor` ring (`Main.cs:49402-49473`): when `ThickMouse`
+/// (`MouseBorderColor != Color.Transparent`, `:2599`/`:49404`) four
+/// `Cursors[15]` copies at `mouse + (1, 1)` tinted `Main.MouseBorderColor`
+/// (`:49450-49468`) and the main cursor at `mouse + (2, 2)`; with a
+/// transparent border the ring pass and its `(2, 2)` bonus are skipped
+/// (`:49472` returns `Vector2.Zero`), so only the white main cursor at
+/// `mouse` is drawn (`:49377-49379`).
 pub fn draw_gamepad(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -553,23 +553,34 @@ pub fn draw_gamepad(
     let Some(uv) = lookups.hud_uv(Some(&rect)) else {
         return false;
     };
-    let geometry = gamepad_cursor_geometry([pos.x, pos.y], [rect.width as f32, rect.height as f32], scale);
-    let ring_scale = scale * 1.1;
-    let ring_size = [
-        geometry.size[0] * ring_scale,
-        geometry.size[1] * ring_scale,
-    ];
-    let ring_tint = [
-        border_color[0] as f32 / 255.0,
-        border_color[1] as f32 / 255.0,
-        border_color[2] as f32 / 255.0,
-        border_color[3] as f32 / 255.0,
-    ];
-    // `Main.cs:48111-48129`: four identical copies in gamepad non-smart mode.
-    for _ in 0..4 {
-        r.push_ui_sprite(geometry.ring, ring_size, uv, ring_tint);
+    // `Main.DrawThickCursor`'s `ThickMouse` gate (`Main.cs:49404`, `:49472`):
+    // the bonus is `(2, 2)` only when the border is opaque (`:49470`).
+    let bonus = thick_cursor_bonus(border_color);
+    let geometry = gamepad_cursor_geometry(
+        [pos.x, pos.y],
+        [rect.width as f32, rect.height as f32],
+        scale,
+        [bonus.x, bonus.y],
+    );
+    if bonus != Vec2::ZERO {
+        let ring_scale = scale * 1.1;
+        let ring_size = [
+            geometry.size[0] * ring_scale,
+            geometry.size[1] * ring_scale,
+        ];
+        let ring_tint = [
+            border_color[0] as f32 / 255.0,
+            border_color[1] as f32 / 255.0,
+            border_color[2] as f32 / 255.0,
+            border_color[3] as f32 / 255.0,
+        ];
+        // `Main.cs:49427-49469`: four identical copies in gamepad non-smart mode.
+        for _ in 0..4 {
+            r.push_ui_sprite(geometry.ring, ring_size, uv, ring_tint);
+        }
     }
-    // `Main.cs:48039-48041`: white, centre origin, `cursorScale`.
+    // `Main.cs:49375-49380`: white, centre origin, `cursorScale`, at
+    // `mouse + bonus`.
     r.push_ui_sprite(
         geometry.main,
         [
@@ -583,11 +594,14 @@ pub fn draw_gamepad(
 }
 
 /// The ring/main top-left positions after the centre origin
-/// (`Main.cs:48041`/`:48126`): `pos - size*scale/2`.
+/// (`Main.cs:49379`/`:49468`): `pos - size*scale/2`; `bonus` is
+/// `DrawThickCursor`'s return — `(2, 2)` under `ThickMouse` (`:49470`) or
+/// zero (`:49472`), so the main sprite sits at `pos + bonus`.
 pub(crate) fn gamepad_cursor_geometry(
     pos: [f32; 2],
     size: [f32; 2],
     scale: f32,
+    bonus: [f32; 2],
 ) -> GamepadCursorGeometry {
     let centre = |p: [f32; 2], s: f32| {
         [
@@ -597,7 +611,7 @@ pub(crate) fn gamepad_cursor_geometry(
     };
     GamepadCursorGeometry {
         ring: centre([pos[0] + 1.0, pos[1] + 1.0], scale * 1.1),
-        main: centre([pos[0] + 2.0, pos[1] + 2.0], scale),
+        main: centre([pos[0] + bonus[0], pos[1] + bonus[1]], scale),
         size,
     }
 }
@@ -638,10 +652,11 @@ mod tests {
         assert!((c.alpha - 1.0).abs() < 1e-3 || (c.alpha - 0.6).abs() < 1e-3);
     }
 
-    /// `Main.CursorColor` is called from `DoUpdate_AnimateCursorColors`
-    /// (`Main.cs:17144`) once per fixed 60 Hz update, not once per rendered
-    /// frame. A sub-tick frame step must not advance the pulse, and a
-    /// multi-tick step must apply exactly one `0.015` per tick.
+    /// `Main.DoUpdate_AnimateCursorColors` (`Main.cs:17419`) is called once per
+    /// fixed 60 Hz `Main.Update` and skipped by the focus-pause early return
+    /// (`Main.cs:17402-17413`), so a zero step (unfocused/paused) leaves the
+    /// pulse untouched and there is no wall-clock backlog to replay
+    /// (AUDIT-3 c2467).
     #[test]
     fn cursor_pulse_advances_at_the_csharp_60hz_tick_rate() {
         let mut c = CursorState::with_mouse_color([255, 50, 95, 255]);
@@ -661,15 +676,25 @@ mod tests {
             "three ticks = +0.045 (got {})",
             c.alpha
         );
-        // The wall-clock entry replays every missed fixed update, as the C#
-        // frame loop does — 200 ms covers twelve 60 Hz ticks, no clamp.
-        c.last_sample = Some(Instant::now() - std::time::Duration::from_millis(200));
+        // AUDIT-3 c2467: a focused step advances one tick; a focus-paused /
+        // unfocused frame (`dt = 0`) does not pulse and banks no backlog, and
+        // the legacy no-arg entry is one accepted 1/60 step, never a
+        // wall-clock replay of a long gap.
+        let before = c.alpha;
+        c.tick(0.0);
+        assert_eq!(c.alpha, before, "a paused frame (dt = 0) must not pulse");
+        c.tick(ONE_TICK);
+        assert!(
+            (c.alpha - (before + 0.015)).abs() < 1e-5,
+            "one focused 1/60 step = +0.015 (got {})",
+            c.alpha
+        );
         let before = c.alpha;
         c.update();
-        let advanced = (c.alpha - before).abs();
         assert!(
-            advanced >= 11.0 * 0.015 && advanced <= 13.0 * 0.015,
-            "a 200 ms frame replays ~12 60 Hz ticks (got {advanced})"
+            (c.alpha - (before + 0.015)).abs() < 1e-5,
+            "the no-arg entry is one 1/60 tick, not a wall-clock replay (got {})",
+            c.alpha
         );
     }
 
@@ -680,7 +705,6 @@ mod tests {
             alpha: 1.0,
             direction: 1.0,
             accum: 0.0,
-            last_sample: None,
         };
         assert!((c.scale() - 1.1).abs() < 1e-6); // 1.0*0.3+0.7+0.1
     }
@@ -693,7 +717,6 @@ mod tests {
             alpha: 1.0,
             direction: -1.0,
             accum: 0.0,
-            last_sample: None,
         };
         assert_eq!(c.color(), [1.0, 50.0 / 255.0, 95.0 / 255.0, 1.0]);
     }
@@ -708,7 +731,6 @@ mod tests {
             alpha: 0.8,
             direction: 1.0,
             accum: 0.0,
-            last_sample: None,
         };
         // `Main.cs:52490` builds an XNA `Color` with `(byte)` casts on every
         // channel: 10*0.8=8, 20*0.8=16, 30*0.8=24 and
@@ -773,10 +795,11 @@ mod tests {
         assert_eq!(thick_cursor_bonus([1, 0, 0, 0]), Vec2::new(2.0, 2.0));
     }
 
-    /// `TextureAssets.Cursors[15]` + `Main.cs:48041`/`:48126`: the gamepad
-    /// cursor comes from the `UI/Cursor_15` slot, the ring sits at
-    /// `mouse + (1,1)` scaled `cursorScale * 1.1`, and the main cursor at
-    /// `mouse + (2,2)` scaled `cursorScale`, both with the sheet's centre as
+    /// `TextureAssets.Cursors[15]` + `Main.cs:49379`/`:49468-49470`: the
+    /// gamepad cursor comes from the `UI/Cursor_15` slot, and under `ThickMouse`
+    /// (`bonus = DrawThickCursor() = (2, 2)`, `:49470`) the ring sits at
+    /// `mouse + (1, 1)` scaled `cursorScale * 1.1` and the main cursor at
+    /// `mouse + (2, 2)` scaled `cursorScale`, both with the sheet's centre as
     /// origin (`pos - size*scale/2`).
     #[test]
     fn the_gamepad_cursor_uses_cursor_15_centred_and_scaled() {
@@ -797,9 +820,12 @@ mod tests {
             (got.x, got.y, got.width, got.height),
             (0, 0, 20, 10)
         );
+        // `ThickMouse` on (`Main.cs:49470`): `DrawThickCursor` returns (2, 2).
+        let thick = thick_cursor_bonus([64, 64, 64, 64]);
+        assert_eq!([thick.x, thick.y], [2.0, 2.0]);
         // scale 2: ring = 2.2, main = 2.0, both centred on the 20x10 sheet.
         assert_eq!(
-            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 2.0),
+            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 2.0, [2.0, 2.0]),
             GamepadCursorGeometry {
                 // (101, 51) - (20*2.2/2, 10*2.2/2) = (79, 40).
                 ring: [79.0, 40.0],
@@ -810,12 +836,27 @@ mod tests {
         );
         // scale 1: ring = 1.1, main = 1.0.
         assert_eq!(
-            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 1.0),
+            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 1.0, [2.0, 2.0]),
             GamepadCursorGeometry {
                 // (101, 51) - (11, 5.5) = (90, 45.5).
                 ring: [90.0, 45.5],
                 // (102, 52) - (10, 5) = (92, 47).
                 main: [92.0, 47.0],
+                size: [20.0, 10.0],
+            }
+        );
+        // `ThickMouse` off (`MouseBorderColor == Transparent`, `:49472`):
+        // `DrawThickCursor` returns `Vector2.Zero`, so the main cursor sits at
+        // `mouse` (no (2, 2) bonus) and the ring pass is skipped.
+        let none = thick_cursor_bonus([0, 0, 0, 0]);
+        assert_eq!([none.x, none.y], [0.0, 0.0]);
+        assert_eq!(
+            gamepad_cursor_geometry([100.0, 50.0], [20.0, 10.0], 1.0, [0.0, 0.0]),
+            GamepadCursorGeometry {
+                // ring position is unused when the gate is off.
+                ring: [90.0, 45.5],
+                // (100, 50) - (10, 5) = (90, 45).
+                main: [90.0, 45.0],
                 size: [20.0, 10.0],
             }
         );
