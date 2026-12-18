@@ -3152,9 +3152,11 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:75159-75178` — the 723: 10× dust-88 Direct speed vel×0.1 alpha
-        // 150 scale 1.2 noGravity X×2; 3 gore-Direct rows (the
-        // SelectRandom(16,17,17) type + the kicks, vel×2 body skipped);
+        // `:76706-76726` — the 723: 10× dust-88 Direct speed vel×0.1 alpha
+        // 150 scale 1.2 noGravity X×2; the 3 gore-Direct rows
+        // (`:76717-76722`, `Next(3)` SelectRandom(16,17,17) + kicks) belong
+        // to `projectile_gore_i::shadow_kill_gores` — staged, wiring pending
+        // in `gore_death_arms` (c2018), so this arm must not census them;
         // the owner-gated ai[2]==1 item request draws nothing.
         723 => {
             for _ in 0..10 {
@@ -3163,15 +3165,12 @@ fn death_bursts(
                 d.no_gravity = true;
                 d.velocity.x *= 2.0;
             }
-            for _ in 0..3 {
-                let _ = rng.next_from_slice(&[16, 17, 17]);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-            }
         }
-        // `:75179-75210` — the 724/725/726/907/1133: 10× dust-58 (1133 →
-        // 57) speed vel×0.1 alpha 150 scale 1.2 (907 → vel×0.75); 3 gore
-        // rows Next(16,18) type + the kicks (907 → vel×0.5 body skipped).
+        // `:76728-76761` — the 724/725/726/907/1133: 10× dust-58 (1133 →
+        // 57) speed vel×0.1 alpha 150 scale 1.2 (907 → vel×0.75); the 3 gore
+        // rows (`:76752-76760`, `Next(16,18)` type + kicks, 907 → vel×0.5)
+        // belong to `projectile_gore_i::falling_star_kill_gores` — staged,
+        // wiring pending in `gore_death_arms` (c2018), not censused here.
         724 | 725 | 726 | 907 | 1133 => {
             let dust_type = if s.kind == 1133 { 57 } else { 58 };
             for _ in 0..10 {
@@ -3180,39 +3179,14 @@ fn death_bursts(
                     dust.slot_mut(idx).velocity *= 0.75;
                 }
             }
-            for _ in 0..3 {
-                let _ = rng.next_range(16, 18);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-            }
         }
-        // `:74877-74920` — the 1053 lava boulder: resize 64×64 centred;
-        // 25× dust-31 alpha 100 scale 2 vel×1.4 (gravity ON); 40 PAIRS
-        // dust-6 alpha 100 (scale 3 noGravity vel×5, then scale 2 vel×3
-        // GRAVITY ON); 4 gores at Center−(24,24) (the Next(61,64) type +
-        // the kicks, the ±1.5 nudges are body writes); the 31-resize +
-        // LavaBoulderExplosion (PlaceLiquid, no draws) stay unported.
-        1053 => {
-            let center = resize_center(s);
-            let pos = center - Vec2::splat(32.0);
-            for _ in 0..25 {
-                let idx = dust.new_dust(rng, ctx, world, pos, 64, 64, 31, 0.0, 0.0, 100, Color::default(), 2.0);
-                dust.slot_mut(idx).velocity *= 1.4;
-            }
-            for _ in 0..40 {
-                let idx = dust.new_dust(rng, ctx, world, pos, 64, 64, 6, 0.0, 0.0, 100, Color::default(), 3.0);
-                let d = dust.slot_mut(idx);
-                d.no_gravity = true;
-                d.velocity *= 5.0;
-                let idx = dust.new_dust(rng, ctx, world, pos, 64, 64, 6, 0.0, 0.0, 100, Color::default(), 2.0);
-                dust.slot_mut(idx).velocity *= 3.0;
-            }
-            for _ in 0..4 {
-                let _ = rng.next_range(61, 64);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-            }
-        }
+        // 1053 (LAVA_BOULDER): no arm — the dust body + 4-gore burst are
+        // owned by the live-slot `boulder_kill` -> `lava_death_dust` /
+        // `lava_death_gore` (`projectile.rs:37929-37958`,
+        // `projectile_ai_boulder.rs:2468-2525`, `Projectile.cs:76405-76451`),
+        // the d3 keep-one (`projectile_ai_boulder.rs` module doc :75-83).
+        // The old arm here duplicated both and its 4-gore census double-fed
+        // the live gore draws (c2018).
         // `:70749-70757` — the 1098/1123: 50× dust-306 Direct alpha 0
         // (100,210,255,127) defaults, vel×2 X×0.5.
         1098 | 1123 => {
@@ -3751,11 +3725,14 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:74983-75036` — the 1078 meteor: a Next(16)==0 loot gate (→ a
+        // `:76519-76578` — the 1078 meteor: a Next(16)==0 loot gate (→ a
         // Next(2,7) stack draw); a Next(1,4) sound-count (no draws); the
         // double resize (192×scale then 64) centred; 6× dust-31 alpha 100
         // scale 1.5; the !wet-gated 24 pairs dust-6 + 4 SelectRandom fan;
-        // THEN 3 circular-scatter gores. The owner-gated Damage unported.
+        // the 3 circular-scatter gores (`:76569-76577`) belong to
+        // `projectile_gore_i::kill1078_gores` — staged, wiring pending in
+        // `gore_death_arms` (c2018), not censused here. The owner-gated
+        // Damage unported.
         1078 => {
             if rng.next_max(16) == 0 {
                 let _ = rng.next_range(2, 7);
@@ -3789,16 +3766,6 @@ fn death_bursts(
                     d.velocity *= 2.4;
                     d.scale += rng.next_float();
                 }
-            }
-            for _ in 0..3 {
-                let _ = rng.next_max(100);
-                let _ = rng.next_max(100);
-                let _ = rng.next_range(61, 64);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
-                let _ = next_vector2_circular(rng, 25.0, 25.0);
-                let _ = rng.next_range(-10, 11);
-                let _ = rng.next_range(-10, 11);
             }
         }
         // `:75533-75553` — the 80: gated ai[0] >= 0, 10× dust-67 defaults.
@@ -4503,12 +4470,15 @@ fn death_bursts(
                 d.no_light = true;
             }
         }
-        // `:73675-73687` — the 502: walk the ring (skip ZERO, no break),
-        // per non-ZERO entry a dust-66 at ring+Size/2 box 0×0 alpha 150
-        // Transparent scale 0.7, colour hsl(NextFloat,1,0.5) noGravity.
+        // `:75094-75106` — the 502: walk `0..oldPos.Length` (25 —
+        // `TrailCacheLength[502] = 25`, `ProjectileID.cs:387`, resolved to
+        // `s.trail_len`), skip ZERO (no break), per non-ZERO entry a dust-66
+        // at ring+Size/2 box 0×0 alpha 150 Transparent scale 0.7, colour
+        // hsl(NextFloat,1,0.5) noGravity.
         502 => {
             let size_half = Vec2::new(s.w as f32 * 0.5, s.h as f32 * 0.5);
-            for i in 0..10 {
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            for i in 0..trail_len {
                 let ring = s.old_pos_ring[i];
                 if ring != Vec2::ZERO {
                     let idx = dust.new_dust(rng, ctx, world, ring + size_half, 0, 0, 66, 0.0, 0.0, 150, Color::TRANSPARENT, 0.7);
@@ -7100,38 +7070,63 @@ mod tests {
         assert_eq!(rng, rng2);
     }
 
-    /// The 723/724-family: 10 dust each (88 / 58 / 57), the gore census
-    /// draws ride the stream (determinism).
+    /// The 723/724-family: 10 dust each (88 / 58 / 57); the 3-gore rows
+    /// (`Projectile.cs:76717-76722` / `:76752-76760`) belong to
+    /// `projectile_gore_i` (staged, wiring pending) and are NOT censused on
+    /// the drain (c2018/a08-072) — the arm spends only the dust internals.
     #[test]
     fn w4_g65_the_723_family() {
         let w = world();
+        let c = ctx();
         for (kind, dust_type) in [(723u16, 88), (724, 58), (725, 58), (726, 58), (907, 58), (1133, 57)] {
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
-            drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
+            drain(&[snap(kind)], &mut dust, &mut rng, &c, &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
             assert_eq!(active.len(), 10, "kind {kind}");
             assert!(active.iter().all(|d| d.dust_type == dust_type), "kind {kind}");
             let mut dust2 = DustPool::new();
             let mut rng2 = UnifiedRandom::new(7);
-            drain(&[snap(kind)], &mut dust2, &mut rng2, &ctx(), &w);
+            drain(&[snap(kind)], &mut dust2, &mut rng2, &c, &w);
             assert_eq!(dust.slots(), dust2.slots());
             assert_eq!(rng, rng2);
+            // Dust-only replay: no gore census draw (the 3-gore row is the
+            // gore lane's, `projectile_gore_i`).
+            let mut ref_dust = DustPool::new();
+            let mut ref_rng = UnifiedRandom::new(7);
+            let s = snap(kind);
+            for _ in 0..10 {
+                if kind == 723 {
+                    let idx = ref_dust.new_dust_direct(&mut ref_rng, &c, &w, s.pos, s.w, s.h, 88, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
+                    let d = ref_dust.slot_mut(idx);
+                    d.no_gravity = true;
+                    d.velocity.x *= 2.0;
+                } else {
+                    let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, s.pos, s.w, s.h, dust_type, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
+                    if kind == 907 {
+                        ref_dust.slot_mut(idx).velocity *= 0.75;
+                    }
+                }
+            }
+            assert_eq!(rng, ref_rng, "kind {kind}: no gore census draws");
+            assert_eq!(dust.slots(), ref_dust.slots(), "kind {kind}");
         }
     }
 
-    /// The 1053 lava boulder: 25 dust-31 (gravity) + 80 dust-6 = 105; the
-    /// pair-seconds keep gravity (40 of the 80).
+    /// The 1053 lava boulder: the dust + 4-gore body lives in `boulder_kill`
+    /// (`lava_death_dust` / `lava_death_gore`, `projectile.rs:37929-37958`,
+    /// `Projectile.cs:76405-76451`); the death-dust arm was a duplicate and
+    /// is dropped (c2018; the d3 keep-one, `projectile_ai_boulder.rs` module
+    /// doc :75-83), so the snapshot drain spends nothing for 1053.
     #[test]
     fn w4_g65_the_1053_lava_boulder() {
         let w = world();
         let mut dust = DustPool::new();
-        drain(&[snap(1053)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
-        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.len(), 105);
-        assert_eq!(active.iter().filter(|d| d.dust_type == 31).count(), 25);
-        assert!(active[..25].iter().all(|d| !d.no_gravity));
-        assert_eq!(active[25..].iter().filter(|d| d.no_gravity).count(), 40);
+        let mut rng = UnifiedRandom::new(7);
+        let before = rng.clone();
+        drain(&[snap(1053)], &mut dust, &mut rng, &ctx(), &w);
+        assert!(dust.slots().iter().all(|d| !d.active), "1053 is the boulder lane's");
+        assert_eq!(rng, before, "no draw at the drain");
     }
 
     /// The 1098/1123: 50 dust-306, the (100,210,255,127) colour.
@@ -7471,26 +7466,63 @@ mod tests {
         assert_eq!(active.iter().filter(|d| d.no_gravity).count(), 20);
     }
 
-    /// The 1078: dry → 6 + 48 + 4 = 58 dust; wet → 6. The loot/sound/gore
-    /// census draws ride the stream (determinism).
+    /// The 1078: dry → 6 + 48 + 4 = 58 dust; wet → 6. The loot/sound gates
+    /// stay; the 3-gore rows (`Projectile.cs:76569-76577`) belong to
+    /// `projectile_gore_i::kill1078_gores` (staged, wiring pending) and are
+    /// NOT censused on the drain (c2018/a08-072).
     #[test]
     fn w4_g65_the_1078_meteor() {
         let w = world();
+        let c = ctx();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
-        drain(&[snap(1078)], &mut dust, &mut rng, &ctx(), &w);
+        drain(&[snap(1078)], &mut dust, &mut rng, &c, &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 58);
         let mut s = snap(1078);
         s.wet = true;
         let mut dust = DustPool::new();
-        drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &c, &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 6);
         let mut dust2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(7);
-        drain(&[snap(1078)], &mut dust2, &mut rng2, &ctx(), &w);
+        drain(&[snap(1078)], &mut dust2, &mut rng2, &c, &w);
         assert_eq!(rng, rng2);
+        // Dust-only replay (dry path): no gore census draws.
+        let s = snap(1078);
+        let mut ref_dust = DustPool::new();
+        let mut ref_rng = UnifiedRandom::new(7);
+        if ref_rng.next_max(16) == 0 {
+            let _ = ref_rng.next_range(2, 7);
+        }
+        let _ = ref_rng.next_range(1, 4);
+        let w192 = (192.0 * s.scale) as i32;
+        let mid_frac = w192 as f32 * 0.5 - (w192 / 2) as f32;
+        let pos = resize_center(&s) + Vec2::splat(mid_frac) - Vec2::splat(32.0);
+        for _ in 0..6 {
+            ref_dust.new_dust(&mut ref_rng, &c, &w, pos, 64, 64, 31, 0.0, 0.0, 100, Color::default(), 1.5);
+        }
+        for _ in 0..24 {
+            let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, pos, 64, 64, 6, 0.0, 0.0, 100, Color::default(), 2.5);
+            let d = ref_dust.slot_mut(idx);
+            d.no_gravity = true;
+            d.velocity *= 3.0;
+            let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, pos, 64, 64, 6, 0.0, 0.0, 100, Color::default(), 1.5);
+            let d = ref_dust.slot_mut(idx);
+            d.velocity *= 2.0;
+            d.no_gravity = true;
+        }
+        for _ in 0..4 {
+            let dust_type = ref_rng.next_from_slice(&[6, 259, 158]);
+            let idx = ref_dust.new_dust(&mut ref_rng, &c, &w, pos, 64, 64, dust_type, 2.5 * s.direction as f32, -2.5, 0, Color::default(), 1.0);
+            let d = ref_dust.slot_mut(idx);
+            d.alpha = 200;
+            d.velocity *= 2.4;
+            d.scale += ref_rng.next_float();
+        }
+        assert_eq!(rng, ref_rng, "1078: no gore census draws");
+        assert_eq!(dust2.slots(), ref_dust.slots());
     }
 
     /// The 80/474/172: 10 dust-67 (ai0>=0) / 20 dust-26 / 20 dust-135.
@@ -7846,11 +7878,13 @@ mod tests {
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 10);
         assert!(active.iter().all(|d| d.alpha == 200));
-        // The 502: 10 dust-66 (the filled ring), noGravity.
+        // The 502: oldPos.Length = 25 (`TrailCacheLength[502] = 25`,
+        // `ProjectileID.cs:387`); `Projectile.cs:75097` walks
+        // `0..oldPos.Length` — 25 dust-66, noGravity (c2016/a08-006).
         let mut dust = DustPool::new();
         drain(&[trail_snap(502)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.len(), 10);
+        assert_eq!(active.len(), 25, "the full 25-entry oldPos ring");
         assert!(active.iter().all(|d| d.dust_type == 66 && d.no_gravity));
         // The 502's ZERO ring spawns nothing.
         let mut dust = DustPool::new();
