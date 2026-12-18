@@ -186,10 +186,15 @@
 //!   request carries the spawn, the caller stores the returned key);
 //!   `NPC.NewNPC` places the 440 at `Bottom = (X, Y)`
 //!   (`NPC.cs:81749`) — the request's Y is already
-//!   `(int)center6.Y + height / 2` (INTEGER half, `:65937`). The 522
+//!   `(int)center6.Y + height / 2` (INTEGER half, `:65936`). The 522
 //!   request carries the post-spawn `velocity`/`ai1..ai3` writes
-//!   (`:66115-66117`); `NPC.NewNPC`'s own `getGoodWorld` `Next(3)`
-//!   roll is not modelled, exactly as for the existing 440 spawns.
+//!   (`:66115-66117`). `NPC.NewNPC`'s own `getGoodWorld` `Next(3)`
+//!   roll (`NPC.cs:81731-81741`) is paid per drained spawn by the
+//!   `wants_npc_spawn` drain (`world_sim/npcs.rs`, `ftw_new_npc_draws`)
+//!   in the step's push order — this covers the 522/523 requests; the
+//!   solo path emits no 440 clone spawns yet (`fx.clone_spawns` is
+//!   ignored by `npc.rs::ai_084_cultist`), so their roll lands only once
+//!   kind 440 spawning is wired.
 
 // a04-s012-7: NO module-wide `#![allow(dead_code)]` — the step's seam
 // structs are `pub` (reachable, so no lint fires) and the only remaining

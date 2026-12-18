@@ -504,7 +504,7 @@ pub fn body_gravity(y: f32, max_tiles_x: i32, world_surface: f64) -> f32 {
     0.3 * num2
 }
 
-/// The attached head's eye-beam trigger (`NPC.cs:31278`):
+/// The attached head's eye-beam trigger (`NPC.cs:31541`):
 /// `ai[2] > 60 + Main.rand.Next(600)`. The v1 folded this to a flat 300
 /// average; the draw is restored (one `Next(600)` per trigger check —
 /// the C# evaluates the right side EVERY tick while phase 1 runs).
@@ -512,14 +512,14 @@ pub fn head_beam_trigger(rng: &mut UnifiedRandom) -> f32 {
     (60 + rng.next_max(600)) as f32
 }
 
-/// The free head's barrage trigger (`NPC.cs:31506`):
+/// The free head's barrage trigger (`NPC.cs:31773`):
 /// `ai[2] > 100 + Main.rand.Next(4800)` — one draw per tick, every tick.
 /// The v1 folded this to a flat 1500 average.
 pub fn free_head_barrage_trigger(rng: &mut UnifiedRandom) -> f32 {
     (100 + rng.next_max(4800)) as f32
 }
 
-/// The blocked-line lead on the free head's beams (`NPC.cs:31555-31556`):
+/// The blocked-line lead on the free head's beams (`NPC.cs:31822-31823`):
 /// `target += player.velocity.X * Main.rand.NextFloat() * 50` then the Y
 /// with a SECOND `NextFloat` — two draws per beam, X before Y, only while
 /// `flag54`. Returns the (x, y) lead offsets.
@@ -966,20 +966,53 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_rng_triggers_draw_once_per_check() {
-        // `NPC.cs:31278` / `:31506`: the triggers are 60 + Next(600) and
-        // 100 + Next(4800) — the bounds pin the ranges; two consecutive
-        // draws from one stream differ (the v1's flat folds drew nothing).
+        // `NPC.cs:31541` / `:31773`: the triggers are 60 + Next(600) and
+        // 100 + Next(4800) — one draw per check on the caller's stream.
+        // Pin the exact drawn values against a mirror stream (a flat fold
+        // inside the range is not the rolled value) and pin the stream
+        // advance with `peek()`.
         let mut rng = UnifiedRandom::new(12345);
+        let mut mirror = UnifiedRandom::new(12345);
         let a = head_beam_trigger(&mut rng);
+        let want_a = (60 + mirror.next_max(600)) as f32;
+        assert_eq!(a, want_a, "60 + Next(600)");
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "the head-beam trigger draw advanced the stream"
+        );
         assert!((60.0..660.0).contains(&a));
         let b = free_head_barrage_trigger(&mut rng);
+        let want_b = (100 + mirror.next_max(4800)) as f32;
+        assert_eq!(b, want_b, "100 + Next(4800)");
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "the barrage trigger draw advanced the stream"
+        );
         assert!((100.0..4900.0).contains(&b));
-        // The blocked lead draws X then Y (`:31555-31556`): with a zero
-        // player velocity the offsets are zero but the draws still land.
+        // The blocked lead draws X then Y (`NPC.cs:31822-31823`): with a
+        // zero player velocity the offsets are zero but the two draws still
+        // land, and a non-zero velocity carries both drawn fractions.
         let (lx, ly) = free_head_blocked_lead(0.0, 0.0, &mut rng);
         assert_eq!((lx, ly), (0.0, 0.0));
-        let (lx2, _) = free_head_blocked_lead(10.0, 0.0, &mut rng);
+        let _ = (mirror.next_float(), mirror.next_float());
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "zero-velocity lead still consumes both draws"
+        );
+        let want_lx2 = 10.0f32 * mirror.next_float() * 50.0;
+        let want_ly2 = 4.0f32 * mirror.next_float() * 50.0;
+        let (lx2, ly2) = free_head_blocked_lead(10.0, 4.0, &mut rng);
+        assert_eq!((lx2, ly2), (want_lx2, want_ly2));
         assert!((0.0..500.0).contains(&lx2));
+        assert!((0.0..200.0).contains(&ly2));
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "the trigger + lead draws match the mirror stream (no missing/extra draws)"
+        );
     }
 
     #[test]

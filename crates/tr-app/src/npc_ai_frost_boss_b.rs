@@ -890,7 +890,8 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// Everscream dust arm rolls the live pool through it), copies the state
 /// back, drains the shot requests into `wants_hostile_shot(_ai)` and
 /// integrates the raw velocity (both bosses set `noGravity`/`noTileCollide`
-/// inside the arm, `:32764-32765` / `:33684-33685` — `NPC.cs:90495-90498`).
+/// inside the arm, `:32764-32765` / `:33684-33685` — `NPC.cs:91729-91742`
+/// via `Npc::integrate_no_tile_collide`).
 ///
 /// The day flee's `EncourageDespawn(10)` maps onto the port's
 /// `despawn_timer` (the `encourage_despawn` helper, the MourningWood
@@ -987,9 +988,11 @@ pub fn frost_boss_b_step(
             });
         }
     }
-    // `NPC.cs:90495-90498` — the noTileCollide integration.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `NPC.cs:91733-91742` — the noTileCollide integration tail
+    // (`oldPosition`/`oldDirection` stamp, position += velocity,
+    // WetCollision buff strip) + the `:91712-91715` X dead-band, via the
+    // shared helper (the ice_queen_step precedent).
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]
@@ -1862,8 +1865,9 @@ mod tests {
     /// `:33058-33061` / `:34023-34026` (the night-only retarget),
     /// `:34060-34065` (the Santa idle→volley flip + its second
     /// `TargetClosest`), `:34050` + `:33081` (the day `EncourageDespawn(10)`
-    /// write-back) and `NPC.cs:90495-90498` (the raw velocity
-    /// integration). `:33854-33863` — the shot-lane split.
+    /// write-back) and `NPC.cs:91733-91742` (the noTileCollide UpdateNPC
+    /// tail: `oldPosition`/`oldDirection`, `position += velocity`,
+    /// `WetCollision` buff strip). `:33854-33863` — the shot-lane split.
     #[test]
     fn frost_boss_b_step_wires_target_flip_despawn_and_integration() {
         let w = air();
@@ -1885,7 +1889,15 @@ mod tests {
         assert_eq!(e.target, 0, "the night TargetClosest picked slot 0");
         assert_eq!(e.despawn_timer, -1, "night never encourages despawn");
         assert_eq!(e.vx, 3.0 * 0.9, "the arm's damp survived the copy-back");
-        assert_eq!(e.x, x0 + e.vx, "the raw integration (`npc.x += npc.vx`)");
+        assert_eq!(
+            e.old_x, x0,
+            "oldPosition = position before position += velocity (`NPC.cs:91735-91737`)"
+        );
+        assert_eq!(
+            e.x,
+            x0 + e.vx,
+            "the noTileCollide integration (`position += velocity`, `NPC.cs:91737`)"
+        );
         let needles = e.wants_hostile_shot.iter().filter(|s| s.0 == 345).count()
             + e.wants_hostile_shot_ai.iter().filter(|s| s.kind == 345).count();
         assert_eq!(needles, 1, "the needle drained");
