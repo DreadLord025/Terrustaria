@@ -4177,6 +4177,14 @@ pub struct Npc {
     /// `pub` for the transform seams (`npc_ai_frost_mob`'s Nutcracker
     /// re-roll resets it, `NPC.cs:8529`; the style42 wiring convention).
     pub frame_counter: f32,
+    /// `NPC.frame.Y`'s PIXEL offset for the Shimmerfly's `case 677` quirk
+    /// (`NPC.cs:73656-73667`): `if (++frame.Y >= 5) frame.Y = 0` advances the
+    /// source-rect Y by ONE PIXEL per 6-tick reset (not `num`), so it cycles
+    /// 1→2→3→4→0 while the row (`frame.Y / num`) stays 0. The Shimmerfly draw
+    /// must add it to the source rectangle's Y (`render/entities.rs` — the
+    /// cross-file half still owed).
+    #[allow(dead_code)] // read by the Shimmerfly draw once the cross-file source-Y add lands
+    pub frame_y_px: u32,
     /// `NPC.rotation`: the aim tilt. The demon eye sets it
     /// (`NPC.cs:74019-74031`: `atan2(velocity.Y, velocity.X)`, `+ π` when
     /// `velocity.X < 0`); the Poltergeist tilts at `velocity.X * 0.15`
@@ -4810,6 +4818,15 @@ pub struct Npc {
     /// shape): the living 391's centre in pixels, (-1, -1) = none.
     pub carrier_x: f32,
     pub carrier_y: f32,
+    /// The aiStyle-75 drakomire rider's parent-row mirror (`NPC.cs:71088-71110`
+    /// case 416): `frame.Y = Main.npc[(int)ai[0]].frame.Y / rowH * num` while
+    /// the linked slot is an active 415 SolarDrakomire. The sim's carrier-link
+    /// pre-pass writes `Some(parent.frame)` when that gate holds and `None`
+    /// otherwise; the rider's `FindFrame` copies the row and leaves `frame`
+    /// untouched on `None` (the C# `if (active && type == 415)` guard).
+    /// Cross-file: the `world_sim/npcs.rs::carrier_link_pre_pass` write is
+    /// still owed.
+    pub carrier_frame: Option<u32>,
     /// `NPC.whoAmI` (`NPC.cs:6145`) — the NPC's stable slot id. The C#'s
     /// boss-part links (`ai[3]`, `localAI[0..2]`) point at these ids; the
     /// port's `App::npcs` compacts every frame, so the ids — not the Vec
@@ -7317,6 +7334,7 @@ impl Npc {
             buffs: NpcBuffs::for_kind(kind),
             frame: 0,
             frame_counter: 0.0,
+            frame_y_px: 0,
             rotation: 0.0,
             scale: spawn_scale,
             net_offset: Vec2::ZERO,
@@ -7550,6 +7568,7 @@ impl Npc {
             wants_force_bubble: false,
             carrier_x: -1.0,
             carrier_y: -1.0,
+            carrier_frame: None,
             uid: 0,
             gen_rand: None,
             carrier_uid: 0,
@@ -14581,11 +14600,11 @@ impl Npc {
     /// `Next`/`NextFloat` and `TargetClosest` is RNG-free, so no stream
     /// parameter. The noGravity/noTileCollide writes ride the outcome; the
     /// movement integration mirrors the C#'s UpdateNPC tail: noTileCollide
-    /// is always true (`:34960`) so the direct add runs, with the gravity
-    /// term (`NPC.cs:90465-90471` + `UpdateNPC_UpdateGravity`
-    /// `:90877-90881`: the DEFAULT 0.3 / maxFallSpeed 10 — the pair has
-    /// no per-type gravity arm) when the arm returns gravity at
-    /// `ai[1] >= 60` (`:35069-35072`).
+    /// is always true (`:35323`) so the direct add runs, with the gravity
+    /// term (`NPC.cs:91704-91711` + `UpdateNPC_UpdateGravity`
+    /// `:92134-92212`: the DEFAULT 0.3 depth-scaled by `num2` + the wet
+    /// rows, maxFallSpeed 10/7/4/5.5 — the pair has no per-type gravity
+    /// arm) when the arm returns gravity at `ai[1] >= 60` (`:35432-35435`).
     fn ai_071_sharkron(&mut self, world: &World, player: &Player) {
         let cand = crate::npc_target::session_candidate(player);
         // The vanilla type for the 373-only sway gate — NOT `cs_id()`
@@ -14622,13 +14641,15 @@ impl Npc {
                 y: cy,
             });
         }
-        // `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90877-90881`): the
-        // DEFAULT gravity 0.3 / maxFallSpeed 10 — the 372/373 types have
-        // no per-type arm (the port's walker GRAVITY 0.4 / MAX_FALL 8
-        // constants are the fighter rows, NOT these). The arm's
-        // noGravity outcome gates the term.
+        // `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:92134-92212`) + the
+        // post-AI add (`:91704-91711`): the 372/373 types have no per-type
+        // gravity arm, so the default 0.3 is depth-scaled by `num2`
+        // (`:92182-92193`) and the wet rows override it (`:92194-92211`:
+        // shimmer 0.15/5.5, honey 0.1/4, water 0.2/7). The shared
+        // `apply_depth_gravity` is that whole arm. The arm's noGravity
+        // outcome gates the term (`:91704` `if (!noGravity)`).
         if !out.no_gravity {
-            self.vy = (self.vy + 0.3).min(10.0);
+            self.apply_depth_gravity(world);
         }
         // The noTileCollide integration (`NPC.cs:91733-91742`): the arm
         // sets noTileCollide = true every tick (`:34960`), so the tail's
@@ -15310,9 +15331,13 @@ impl Npc {
     /// (542-545) swim through sand — `Collision.AdvancedTileCollision` with
     /// the `ForSandshark` set, skipped entirely under `Main.remixWorld`
     /// (`:94013`). The generic solid-AABB flyer stand-in would block the
-    /// desert the sharks live in. The C# then runs `Collision_MoveWhileDry`
-    /// (`:93874-93891`: the collide latches + the oldPosition stamp + the
-    /// move). `fall` is `Collision_DecideFallThroughPlatforms()` — for a
+    /// desert the sharks live in. `UpdateCollision` (`NPC.cs:93805-93850`):
+    /// the lava/water probe writes `wet` (+ the honey/shimmer latches, a dry
+    /// probe clears them, `:93810-93815`) BEFORE `oldVelocity` is captured;
+    /// `ApplyTileCollision` then runs the sandshark collision and the
+    /// dry/wet move picks `Collision_MoveWhileDry` (`:93874-93891`) or
+    /// `Collision_MoveWhileWet` (`:94068-94088`, per-liquid slowdown).
+    /// `fall` is `Collision_DecideFallThroughPlatforms()` — for a
     /// non-aiStyle-7 body it stays false (the port's platform fold).
     fn sandshark_move_tail(&mut self, world: &World) {
         // `NPC.cs:91704-91715` — gravity, then the unconditional X
@@ -15324,6 +15349,12 @@ impl Npc {
             self.vx = 0.0;
         }
         let (w, h) = self.size();
+        // `NPC.cs:93808-93815` — `Collision_LavaCollision` /
+        // `Collision_WaterCollision` re-probe at the current position,
+        // write `wet` and latch honey/shimmer (a dry probe clears them).
+        self.stamp_wet(world, w, h);
+        self.collide_x = false;
+        self.collide_y = false;
         let old_vx = self.vx;
         let old_vy = self.vy;
         let mut hit_up = false;
@@ -15343,19 +15374,53 @@ impl Npc {
             self.vy = c.vel[1];
             hit_up = c.up;
         }
-        // `Collision_MoveWhileDry` (`:93876-93890`): `Collision.up` snaps
-        // the ceiling velocity to 0.01, then the collide latches, the
-        // stamps and the move.
-        if hit_up {
-            self.vy = 0.01;
+        if self.wet {
+            // `NPC.cs:93828-93846` + `Collision_MoveWhileWet`
+            // (`:94068-94088`): `Collision.up` snaps the ceiling velocity to
+            // 0.01, the per-liquid slowdown halves the free axes (shimmer
+            // 0.375 / honey 0.25 / water+lava 0.5, `:6029-6035`) and a
+            // clipped axis moves at full clipped speed, raising its collide
+            // flag.
+            if hit_up {
+                self.vy = 0.01;
+            }
+            let slow = if self.shimmer_wet {
+                0.375
+            } else if self.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
+            let mut mx = self.vx * slow;
+            let mut my = self.vy * slow;
+            if self.vx != old_vx {
+                mx = self.vx;
+                self.collide_x = true;
+            }
+            if self.vy != old_vy {
+                my = self.vy;
+                self.collide_y = true;
+            }
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.x += mx;
+            self.y += my;
+        } else {
+            // `Collision_MoveWhileDry` (`NPC.cs:93874-93891`):
+            // `Collision.up` snaps the ceiling velocity to 0.01, then the
+            // collide latches, the stamps and the move.
+            if hit_up {
+                self.vy = 0.01;
+            }
+            self.collide_x = old_vx != self.vx;
+            self.collide_y = old_vy != self.vy;
+            self.old_x = self.x;
+            self.old_y = self.y;
+            self.old_direction = self.facing;
+            self.x += self.vx;
+            self.y += self.vy;
         }
-        self.collide_x = old_vx != self.vx;
-        self.collide_y = old_vy != self.vy;
-        self.old_x = self.x;
-        self.old_y = self.y;
-        self.old_direction = self.facing;
-        self.x += self.vx;
-        self.y += self.vy;
     }
 
     /// The `AI()` aiStyle-86 arm (`NPC.cs:37221-37470`), the shadow-flame
@@ -17900,7 +17965,14 @@ impl Npc {
     /// rows 0/1/2/1 on the strip's three rows.
     fn walker_frame(&mut self) {
         if self.vy == 0.0 {
-            self.sprite_dir = self.facing;
+            // `NPC.cs:77299-77309` — only `direction` ±1 writes the flip
+            // (the C# has no direct `spriteDirection = direction` write).
+            if self.facing == 1 {
+                self.sprite_dir = 1;
+            }
+            if self.facing == -1 {
+                self.sprite_dir = -1;
+            }
         }
         if self.vy != 0.0
             || (self.facing == -1 && self.vx > 0.0)
@@ -18068,10 +18140,11 @@ impl Npc {
         self.rows().saturating_sub(back)
     }
 
-    /// `case 415`'s machine (`NPC.cs:70119-70168`), shared with the 416 rider:
-    /// `ai[2] < 0` is the charge that flips rows 8/9 off the 18-tick counter,
-    /// the grounded walk climbs rows 2..(count-2) at `|vx| * 0.5` a tick, and
-    /// the air holds row 1.
+    /// `case 415`'s machine (`NPC.cs:71035-71087`): `ai[2] < 0` is the charge
+    /// that flips rows 8/9 off the 18-tick counter, the grounded walk climbs
+    /// rows 2..(count-2) at `|vx| * 0.5` a tick, and the air holds row 1.
+    /// The 416 rider does NOT ride this machine (`NPC.cs:71088-71110` copies
+    /// the parent's row through `carrier_frame`).
     fn drakomire_frame(&mut self) {
         let count = self.rows();
         if self.ai[2] < 0.0 {
@@ -18379,13 +18452,18 @@ impl Npc {
             0
         };
         match self.kind {
-            // `case 36` (`NPC.cs:66773-66778`): the same red-hat pin as
-            // the head (`NPC.cs`'s `RedHatSkeletronAdjustmentsEnabled`),
-            // so row 0 always rides in the port. The strip is 2 rows
+            // `case 36` (`NPC.cs:67644-67649`):
+            // `if (RedHatSkeletronAdjustmentsEnabled()) frame.Y = num;` —
+            // the red-hat row 1 when `localAI[3] == 1f`
+            // (`NPC.cs:67535-67546`), else row 0. The strip is 2 rows
             // (`Main.npcFrameCount[36]` = 2): the normal hand and its
             // red-hat row.
             NpcKind::SkeletronHand => {
-                self.frame = 0;
+                self.frame = if self.red_hat_skeletron_adjustments_enabled() {
+                    1
+                } else {
+                    0
+                };
             }
             // The small-kinds wiring wave: the BlazingWheel's `case 72`
             // (`NPC.cs:74642-74653`) — the 3-tick counter over the
@@ -18911,20 +18989,25 @@ impl Npc {
                 }
                 self.frame = row;
             }
-            // W4-c7 — `case 677` (`NPC.cs:72710-72720`): the double
+            // W4-c7 — `case 677` (`NPC.cs:73656-73667`): the double
             // counter increment, the 6-tick reset and the wrap at 5.
-            // THE VANILLA QUIRK: `frame.Y` is PIXELS but the wrap
-            // compares the literal 5 — with NPC_677 88x110 over
-            // `npcFrameCount[677]` = 4 (`Main.cs:67142`), `num` = 27, so
-            // the first advance (27 >= 5) wraps straight back to 0: the
-            // Shimmerfly shows row 0 forever, verbatim.
+            // THE VANILLA QUIRK: `frame.Y` is PIXELS and `++frame.Y` adds ONE
+            // pixel (not `num` = 27), so the source-rect Y cycles 1→2→3→4→0
+            // while the row (`frame.Y / num`) stays 0; the pixel offset rides
+            // `frame_y_px` for the draw (cross-file `render/entities.rs`).
             NpcKind::Shimmerfly => {
                 self.sprite_dir = self.facing;
                 self.frame_counter += 1.0;
                 self.frame_counter += 1.0;
                 if self.frame_counter >= 6.0 {
                     self.frame_counter = 0.0;
-                    // `++this.frame.Y >= 5` on the pixel value (num = 27).
+                    // `if (++frame.Y >= 5) frame.Y = 0;` — one pixel per
+                    // reset, wrapped at 5 (`:73662-73665`).
+                    self.frame_y_px += 1;
+                    if self.frame_y_px >= 5 {
+                        self.frame_y_px = 0;
+                    }
+                    // The 1..4 px offsets are sub-row (row = Y / 27 = 0).
                     self.frame = 0;
                 }
             }
@@ -19672,15 +19755,21 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            // 415 (the solar drakomire, `NPC.cs:70119-70168`): the
+            // 415 (the solar drakomire, `NPC.cs:71035-71087`): the
             // `ai[2] < 0` charge state rides the 8/9 flip pair off the 18-tick
             // counter, the grounded walk rides rows 2..(count-2) with the
             // `|vx| * 0.5` accumulator, and the air holds row 1.
             NpcKind::SolarDrakomire => self.drakomire_frame(),
-            // 416 (the drakomire's rider, `NPC.cs:70172-70193`) copies its
-            // 415's ROW (`Main.npc[num140].frame.Y / row * num`), so the same
-            // machine reproduces it.
-            NpcKind::SolarDrakomireRider => self.drakomire_frame(),
+            // 416 (the drakomire's rider, `NPC.cs:71088-71110`): its OWN arm
+            // copies the parent 415's row (`Main.npc[(int)ai[0]].frame.Y /
+            // rowH * num`) when `active && type == 415`; otherwise `frame.Y`
+            // is left untouched. The parent-row mirror rides `carrier_frame`
+            // (the sim's carrier-link pre-pass writes it; cross-file).
+            NpcKind::SolarDrakomireRider => {
+                if let Some(row) = self.carrier_frame {
+                    self.frame = row;
+                }
+            }
             // 417 (the solar sroller, `NPC.cs:70195-70263`): `ai[0] == 0`
             // rolls rows `(counter / 6)` over the 48-tick loop, the `ai[0] ==
             // 1` / `5` attack states climb 9..14 off `ai[1] / 6`, and every
@@ -54127,6 +54216,198 @@ mod s1_d_3g_tests {
         assert!((t.x - t.old_x - t.vx).abs() < 1e-3, "position += velocity");
         assert!((t.y - t.old_y - t.vy).abs() < 1e-3);
     }
+
+    /// F333 c0872 — aiStyle 71 Sharkron: `UpdateNPC_UpdateGravity`
+    /// (`NPC.cs:92134-92212`) scales the base 0.3 by the depth factor
+    /// `num2 = clamp((position.Y/16 - (60 + 10*num^2)) / (worldSurface/6),
+    /// 0.25, 1.0)` (`:92182-92193`) and overrides with the wet rows
+    /// (`:92194-92211`); the old flat `(vy + 0.3).min(10.0)` skipped both.
+    #[test]
+    fn f333_c0872_sharkron_gravity_is_depth_scaled() {
+        let mut w = tr_core::World::new("t".into(), 64, 128);
+        w.compute_column_surface();
+        w.compute_chunks();
+        w.world_surface = 120.0; // worldSurface / 6 = 20
+        let mut player = Player::spawn(&w);
+        player.x = 50.0 * TILE_PX;
+        player.y = 20.0 * TILE_PX;
+        let mut shark = Npc::new(NpcKind::Sharkron, 10.0 * TILE_PX, 70.0 * TILE_PX, 1, 0.0);
+        shark.hp = shark.max_hp;
+        shark.ai[0] = 1.0;
+        shark.ai[1] = 59.0; // the armed increment reaches 60 -> noGravity = false
+        shark.vy = 0.0;
+        let mut rng = UnifiedRandom::new(5);
+        shark.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(shark.ai[1], 60.0, "the armed counter increments");
+        let num = 64.0f32 / 4200.0;
+        let num2 =
+            ((70.0f32 - (60.0 + 10.0 * (num * num))) as f64 / (w.world_surface / 6.0)) as f32;
+        let want = 0.3 * num2.clamp(0.25, 1.0);
+        assert!(
+            (shark.vy - want).abs() < 1e-4,
+            "depth-scaled gravity: want {want}, got {} (the flat 0.3 was the bug)",
+            shark.vy
+        );
+        assert!(shark.vy < 0.2, "the flat 0.3 is gone");
+        // Before the 60-tick return (ai[1] 58 -> 59) the noGravity gate still
+        // skips the term (`:91704`).
+        let mut held = Npc::new(NpcKind::Sharkron, 10.0 * TILE_PX, 70.0 * TILE_PX, 1, 0.0);
+        held.hp = held.max_hp;
+        held.ai[0] = 1.0;
+        held.ai[1] = 58.0;
+        let mut rng2 = UnifiedRandom::new(5);
+        held.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng2);
+        assert_eq!(held.ai[1], 59.0);
+        assert_eq!(held.vy, 0.0, "noGravity holds until the 60th tick");
+    }
+
+    /// F333 c0875 — the sandshark tail runs `UpdateCollision`'s water probe
+    /// (`NPC.cs:93808-93815`) and picks `Collision_MoveWhileWet`
+    /// (`:94068-94088`) under water/honey/shimmer instead of always
+    /// `Collision_MoveWhileDry` (`:93874-93891`).
+    #[test]
+    fn f333_c0875_sandshark_wet_move_slows_and_latches() {
+        let mut w = tr_core::World::new("t".into(), 32, 32);
+        let i = w.index(10, 10);
+        w.tiles[i].liquid = 255;
+        // Dry body (100x24): no water overlap -> full-speed MoveWhileDry.
+        let mut dry = Npc::new(NpcKind::SandShark, 20.0, 20.0, 1, 0.0);
+        dry.hp = dry.max_hp;
+        dry.vx = 2.0;
+        dry.vy = 0.0;
+        dry.sandshark_move_tail(&w);
+        assert!(!dry.wet, "dry probe");
+        assert!((dry.x - 22.0).abs() < 1e-4, "MoveWhileDry: full vx");
+        // Wet body: the 10x12 centre probe overlaps the (10,10) water cell.
+        let mut wet = Npc::new(NpcKind::SandShark, 110.0, 150.0, 1, 0.0);
+        wet.hp = wet.max_hp;
+        wet.vx = 2.0;
+        wet.vy = 0.0;
+        let x0 = wet.x;
+        wet.sandshark_move_tail(&w);
+        assert!(wet.wet, "the water probe writes wet");
+        assert!(
+            (wet.x - x0 - 1.0).abs() < 1e-4,
+            "MoveWhileWet: water 0.5 slowdown (moved {})",
+            wet.x - x0
+        );
+        // Honey 0.25 / shimmer 0.375 (`:6033-6035`).
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Honey);
+        let mut honey = Npc::new(NpcKind::SandShark, 110.0, 150.0, 1, 0.0);
+        honey.hp = honey.max_hp;
+        honey.vx = 2.0;
+        honey.vy = 0.0;
+        honey.sandshark_move_tail(&w);
+        assert!(honey.wet && honey.honey_wet, "honey latch");
+        assert!(
+            (honey.x - 110.0 - 0.5).abs() < 1e-4,
+            "honey 0.25 slowdown (moved {})",
+            honey.x - 110.0
+        );
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+        let mut shimmer = Npc::new(NpcKind::SandShark, 110.0, 150.0, 1, 0.0);
+        shimmer.hp = shimmer.max_hp;
+        shimmer.vx = 2.0;
+        shimmer.vy = 0.0;
+        shimmer.sandshark_move_tail(&w);
+        assert!(shimmer.wet && shimmer.shimmer_wet, "shimmer latch");
+        assert!(
+            (shimmer.x - 110.0 - 0.75).abs() < 1e-4,
+            "shimmer 0.375 slowdown (moved {})",
+            shimmer.x - 110.0
+        );
+    }
+
+    /// F333 c0884 — `FindFrame`'s walker group (`NPC.cs:77299-77309`):
+    /// `if (direction == 1) spriteDirection = 1; if (direction == -1)
+    /// spriteDirection = -1;` — direction 0 writes nothing.
+    #[test]
+    fn f333_c0884_walker_frame_writes_sprite_dir_only_for_facing_pm1() {
+        let mut z = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        z.vy = 0.0;
+        z.facing = 0;
+        z.sprite_dir = -1;
+        z.find_frame();
+        assert_eq!(z.sprite_dir, -1, "direction 0 does not overwrite the flip");
+        z.facing = 1;
+        z.find_frame();
+        assert_eq!(z.sprite_dir, 1, "direction 1 writes 1");
+        z.facing = 0;
+        z.find_frame();
+        assert_eq!(z.sprite_dir, 1, "direction 0 keeps the previous flip");
+        z.facing = -1;
+        z.sprite_dir = 1;
+        z.find_frame();
+        assert_eq!(z.sprite_dir, -1, "direction -1 writes -1");
+    }
+
+    /// F333 c0885 — `FindFrame` case 36 (`NPC.cs:67644-67649`):
+    /// `if (RedHatSkeletronAdjustmentsEnabled()) frame.Y = num;` — row 1
+    /// when `localAI[3] == 1` (`NPC.cs:67535-67546`), else row 0.
+    #[test]
+    fn f333_c0885_skeletron_hand_picks_the_red_hat_row() {
+        let mut hand = Npc::new(NpcKind::SkeletronHand, 100.0, 100.0, 1, 0.0);
+        hand.local_ai[3] = 0.0;
+        hand.find_frame();
+        assert_eq!(hand.frame, 0, "no red-hat head: row 0");
+        hand.local_ai[3] = 1.0;
+        hand.find_frame();
+        assert_eq!(hand.frame, 1, "red-hat pin: row 1");
+        hand.local_ai[3] = 0.0;
+        hand.find_frame();
+        assert_eq!(hand.frame, 0, "back to row 0");
+    }
+
+    /// F333 c0886 — `FindFrame` case 677 (`NPC.cs:73656-73667`):
+    /// `if (++frame.Y >= 5) frame.Y = 0` increments the source-rect Y by ONE
+    /// PIXEL per 6-tick reset (1→2→3→4→0); the row stays 0 and the offset
+    /// rides `frame_y_px` (the Shimmerfly draw still owes the source-Y add).
+    #[test]
+    fn f333_c0886_shimmerfly_frame_y_px_cycles_one_to_four() {
+        let mut f = Npc::new(NpcKind::Shimmerfly, 0.0, 0.0, -1, 0.0);
+        for _ in 0..2 {
+            f.find_frame();
+            assert_eq!(f.frame_y_px, 0, "no advance before the 6-tick reset");
+        }
+        f.find_frame();
+        assert_eq!(f.frame_counter, 0.0, "the reset at 6");
+        assert_eq!(f.frame_y_px, 1, "the first +1 px (:73662)");
+        assert_eq!(f.frame, 0, "the row stays 0");
+        for want in [2u32, 3, 4, 0, 1] {
+            for _ in 0..3 {
+                f.find_frame();
+            }
+            assert_eq!(f.frame_y_px, want, "frame.Y pixel cycle");
+            assert_eq!(f.frame, 0, "the row never leaves 0");
+        }
+    }
+
+    /// F333 c0890 — `FindFrame` case 416 (`NPC.cs:71088-71110`): the rider
+    /// copies the parent 415's row (via the `carrier_frame` mirror) and
+    /// leaves `frame` untouched when the parent gate fails; the 415 machine
+    /// (`:71035-71087`) no longer runs on the rider.
+    #[test]
+    fn f333_c0890_drakomire_rider_copies_parent_row() {
+        let mut rider = Npc::new(NpcKind::SolarDrakomireRider, 100.0, 100.0, 1, 0.0);
+        // The 415 charge state would rewrite the rider's frame to 0/8/9.
+        rider.ai = [0.0, 0.0, -1.0, 0.0];
+        rider.carrier_frame = None;
+        rider.frame = 3;
+        rider.find_frame();
+        assert_eq!(rider.frame, 3, "no parent mirror: frame.Y untouched");
+        rider.carrier_frame = Some(7);
+        rider.find_frame();
+        assert_eq!(rider.frame, 7, "the parent's row is copied verbatim");
+        // The 415 still runs its own machine: 12 charge ticks reach row 9.
+        let mut drak = Npc::new(NpcKind::SolarDrakomire, 100.0, 100.0, 1, 0.0);
+        drak.ai[2] = -1.0;
+        drak.frame = 0;
+        drak.frame_counter = 0.0;
+        for _ in 0..12 {
+            drak.find_frame();
+        }
+        assert_eq!(drak.frame, 9, "the 415 charge rows stay on 415");
+    }
 }
 
 #[cfg(test)]
@@ -62566,15 +62847,20 @@ mod w4_c9_snail_wiring_tests {
         }
         assert_eq!(m.frame, 1, "the second 10-tick phase");
         // The Shimmerfly: spriteDirection = direction, the double
-        // counter, the row-0 fold.
+        // counter, row 0 with the 1-px sub-row offset (`frame_y_px`).
         let mut f = Npc::new(NpcKind::Shimmerfly, 0.0, 0.0, -1, 0.0);
         f.find_frame();
         assert_eq!(f.sprite_dir, -1);
         assert_eq!(f.frame_counter, 2.0);
+        assert_eq!(f.frame_y_px, 0, "no pixel advance before the reset");
         f.find_frame();
         f.find_frame();
         assert_eq!(f.frame_counter, 0.0, "the reset at 6");
         assert_eq!(f.frame, 0, "the pixel-quirk row stays 0");
+        assert_eq!(
+            f.frame_y_px, 1,
+            "the 6-tick reset advances frame.Y by one pixel (:73662)"
+        );
     }
 
     /// The sheets + the bestiary order table: all four strips are packed
