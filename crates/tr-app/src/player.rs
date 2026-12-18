@@ -16430,9 +16430,9 @@ impl Player {
                     self.max_run_speed *= max;
                 }
             }
-            // W4-g66 final (f3 keep-one input) -- `Player.cs:26613-26617`: the
+            // W4-g66 final (f3 keep-one input) -- `Player.cs:26797-26801`: the
             // Magic Carpet glide boosts the run (acceleration x1.25, max x1.5).
-            // The rest re-arm above (`Player.cs:26284-26294`) runs before this
+            // The rest re-arm above (`Player.cs:26284-26295`) runs before this
             // arm, so a resting tick clears the stale frame first.
             if self.carpet_frame != -1 {
                 self.run_acceleration *= 1.25;
@@ -16860,19 +16860,6 @@ impl Player {
         // unconditional copies were misplaced). The DownDash flag is a
         // separate port predicate (`is_performing_down_dash`), untouched —
         // the C# excludes it here too.
-
-        // W4-g66 gap-fill — `Player.cs:26100-26115`: the carpet latch — no
-        // carpet clears it; a rest tick (vy 0 or sliding) re-arms the launch
-        // and zeroes the glide state. The gravDir −1 clear folds away.
-        if !self.carpet {
-            self.can_carpet = false;
-            self.carpet_frame = -1;
-        } else if self.vy == 0.0 || self.sliding {
-            self.can_carpet = true;
-            self.carpet_time = 0;
-            self.carpet_frame = -1;
-            self.carpet_frame_counter = 0.0;
-        }
 
         // `Player.cs:26753-26756` (the hold-boost cancel) is the same gated
         // `CancelAllJumpVisualEffects(includeDownDash: false)` call as the
@@ -20393,7 +20380,7 @@ impl Player {
         }
     }
 
-    /// The hold-down hover wing set (`Player.cs:27405`, the dampening list).
+    /// The hold-down hover wing set (`Player.cs:27591`, the dampening list).
     fn hover_dampening_wing(id: i32) -> bool {
         matches!(id, 22 | 28 | 30 | 31 | 33 | 35 | 37 | 45)
     }
@@ -23739,12 +23726,12 @@ impl Player {
         }
     }
 
-    /// `Player.cs:27404-27425`: the post-block hover dampening — the hover
+    /// `Player.cs:27591-27611`: the post-block hover dampening — the hover
     /// wings holding down multiply vy toward the float. Runs AFTER the whole
     /// flight else-if chain (both the flying and the glide paths reach it),
     /// gated on `CanUseWingAbilities` (`:3990-4000`: `!merman &&
-    /// !isPerformingJump_DownDash`). The wings-37 arm (`:27418-27425`)
-    /// applies a SECOND ×0.92 pass after the shared ×0.9.
+    /// !isPerformingJump_DownDash`). The wings-37 arm (`:27604-27611`)
+    /// applies a SECOND ×0.92 pass after the shared ×0.9 (`:27591-27602`).
     fn hover_dampening(&mut self) {
         let can_use = !self.merman && !self.is_performing_down_dash();
         if !can_use || !self.trying_to_hover_down() || !self.control_jump || self.wing_time <= 0.0 {
@@ -23757,7 +23744,7 @@ impl Player {
                 self.vy = 1e-5;
             }
         }
-        // `:27418-27425`: Betsy's wings (37) damp AGAIN at 0.92.
+        // `:27604-27611`: Betsy's wings (37) damp AGAIN at 0.92.
         if self.wings_logic == 37 {
             self.vy *= 0.92;
             if self.vy > -2.0 && self.vy < 1.0 {
@@ -43521,7 +43508,7 @@ mod s1_player_composite_tests {
         assert!(p.immune && p.immune_time == 180, "180 revive i-frames");
     }
 
-    /// W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17045-17055`):
+    /// W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17146-17155`):
     /// a permadeath hardcore player's timer expiry sets the ghost, never
     /// the respawn; the ghost refuses the respawn skip (`:38964`).
     #[test]
@@ -44191,8 +44178,8 @@ mod s1_player_composite_tests {
         assert!(q.vy < 3.0, "non-merman hover damps the descent: vy={}", q.vy);
     }
 
-    /// `Player.cs:27418-27425`: Betsy's wings (37) apply a SECOND ×0.92 damp
-    /// after the shared ×0.9 — the port dropped it.
+    /// `Player.cs:27604-27611`: Betsy's wings (37) apply a SECOND ×0.92 damp
+    /// after the shared ×0.9 (`:27591-27602`): 3.0 → 2.7 (shared) → 2.484.
     #[test]
     fn s1_p_i40_betsy_wings_damp_twice() {
         let w = ground_world();
@@ -44200,12 +44187,31 @@ mod s1_player_composite_tests {
         p.equipped[3] = 3883; // Betsy's Wings (slot 37)
         p.update(&w, PlayerInput::default()); // the grant runs
         assert_eq!(p.wings_logic, 37);
+        // Probe the damp seam directly: a full `update` runs `wing_movement`
+        // first (which already reduces vy below 2.6), masking the second pass.
+        p.merman = false;
+        p.is_performing_jump_down_dash = false;
+        p.control_jump = true;
+        p.control_down = true;
+        p.try_keeping_hovering_down = false;
         p.wing_time = 150.0;
         p.vy = 3.0;
-        let held = PlayerInput { jump: true, down: true, ..Default::default() };
-        p.update(&w, held);
+        p.hover_dampening();
         // 3.0 * 0.9 * 0.92 = 2.484 (both passes), vs 2.7 with only the first.
-        assert!(p.vy < 2.6, "the second damp fires: vy={}", p.vy);
+        assert!(
+            (p.vy - 2.484).abs() < 1e-4,
+            "the second damp fires: vy={} (expected 2.484)",
+            p.vy
+        );
+        // Control: a non-Betsy hover wing (22) takes the shared ×0.9 only.
+        p.wings_logic = 22;
+        p.vy = 3.0;
+        p.hover_dampening();
+        assert!(
+            (p.vy - 2.7).abs() < 1e-4,
+            "single shared damp: vy={} (expected 2.7)",
+            p.vy
+        );
     }
 }
 
@@ -44456,7 +44462,11 @@ mod s1_p_i27_tests {
         assert!(p.acc_silver_bracer, "(:14606)");
         assert_eq!(p.tag_effects.max_tag_effects(), 2);
         assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4);
-}
+    }
+
+    /// S1-P-i04 — the sandstorm locks the direction even at rest
+    /// (`Player.cs:19950`'s `!sandStorm` term).
+    #[test]
     fn s1_p_i04_the_sandstorm_locks_the_direction() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -44798,7 +44808,6 @@ mod s1_p_i27_tests {
         assert!(!p.set_stardust, "(:18743)");
     }
 
-}
     /// W4-d12 — the Solar triple's flag grant + the per-tick reset
     /// (`ArmorSetBonuses.cs:479`, `ApplySetBonus_Solar` `Player.cs:16369`,
     /// the `Player.Update` clear `:25620`): the 2763/2764/2765 triple arms
@@ -44806,7 +44815,7 @@ mod s1_p_i27_tests {
     /// `set_stardust` flag-only precedent).
     #[test]
     fn w4_d12_the_solar_flag_grants_and_resets() {
-        let w = tests::ground_world();
+        let w = ground_world();
         let mut p = Player::spawn(&w);
         p.equipped[0] = 2763;
         p.equipped[1] = 2764;
@@ -44821,6 +44830,7 @@ mod s1_p_i27_tests {
     }
 
     // ---- W4-d21 fold 2: the petting machine (WRITTEN NOT RUN) -------------
+}
 
 /// W4-d8 retire (1) — the mount HeightOffset family
 /// (`Player.cs:3237-3371`): the five accessors + `BaseHeight` +
@@ -44908,15 +44918,22 @@ mod w4_d8_height_offset_tests {
         assert_eq!(p.mounted_center(), (p.x + 10.0, p.y + 21.0));
         assert_eq!(p.mounted_top(), (p.x + 10.0, p.y));
         assert_eq!(p.height_map_offset(), 18, "the Scutlix head offset");
-    // -----------------------------------------------------------------------
-    // W4-e1b — the f3-reconcile witnesses (research/141). Each pins one
-    // KEEP/DROP verdict row against the cited C# window. WRITTEN NOT RUN
-    // (code-only mode). The wall machines / vortex machine / stealth spawn
-    // are DROP-at-merge (f3-canonical); these witnesses keep e1's copy honest
-    // until the merge lifts f3's, and pin the KEEP-E1 rows (falling capture,
-    // drain order, the disjoint lanes' fidelity fixes).
-    // -----------------------------------------------------------------------
+    }
 }
+
+// -----------------------------------------------------------------------
+// W4-e1b — the f3-reconcile witnesses (research/141). Each pins one
+// KEEP/DROP verdict row against the cited C# window. The wall machines /
+// vortex machine / stealth spawn are DROP-at-merge (f3-canonical); these
+// witnesses keep e1's copy honest until the merge lifts f3's, and pin the
+// KEEP-E1 rows (falling capture, drain order, the disjoint lanes' fidelity
+// fixes).
+// -----------------------------------------------------------------------
+#[cfg(test)]
+mod w4_e1b_witness_tests {
+    use super::*;
+    use super::tests::ground_world;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
 
     /// A wall column at tile x=30, rows 40..58, on the ground_world. The
     /// player rests just left of it (right edge ≈ tile 30) at a row inside the
@@ -45021,28 +45038,26 @@ mod w4_d8_height_offset_tests {
     }
 
     /// KEEP-E1 (verdict (f)) — the `falling` flag is captured at the movement
-    /// HEAD (`:28073-28081`, |vy| > gravity BEFORE the collision resolve), so
-    /// a landing tick reaches FloorVisuals with vy==0 but falling=true and the
-    /// 20-dust burst fires. f3's rest-path capture (vy==0 gate) never fires.
-    /// This pins the head-capture expression the port uses (`player.rs:7912`).
+    /// HEAD (`Player.cs:28267-28275`, |vy| > gravity BEFORE the collision
+    /// resolve), so a landing tick reaches FloorVisuals with vy==0 but
+    /// falling=true and the 20-dust burst fires. The port's capture lives at
+    /// `player.rs:17307` (update_with_grapple) and its `move_vanilla` mirror
+    /// at `player.rs:25895`; driven through the ported `Player::update` path.
     #[test]
     fn w4_e1b_falling_head_capture_fires_on_landing() {
-        let gravity = GRAVITY;
-        // The head capture: |vy| > gravity at the pre-collision velocity.
-        let falling_head = |vy: f32| vy > gravity || vy < -gravity;
-        assert!(falling_head(1.0), "a fast fall captures falling=true");
-        assert!(falling_head(-1.0), "a fast rise captures falling=true");
-        assert!(!falling_head(0.0), "rest captures falling=false");
-        // The REST-path capture (f3's, the wrong one): gated on vy==0 first,
-        // so |vy|>gravity is always false there — the landing burst never fires.
-        let falling_rest = |vy: f32| vy == 0.0 && (vy > gravity || vy < -gravity);
-        assert!(!falling_rest(0.0), "the rest path can never capture falling");
-        // A landing tick: pre-collision vy=1.0 (falling=true captured), the
-        // resolve zeroes vy, FloorVisuals still sees falling=true → 20 puffs.
-        let pre_vy = 1.0;
-        let captured = falling_head(pre_vy);
-        let post_vy = 0.0; // the collision resolve
-        assert!(captured && post_vy == 0.0, "the landing tick fires the burst");
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        // Seat the body on the row-60 surface with a pre-collision fall past
+        // gravity (0.4): the head capture reads falling = true, the collision
+        // resolve zeroes vy, and FloorVisuals queues falling=true.
+        p.x = 10.0 * 16.0;
+        p.y = 60.0 * 16.0 - p.height;
+        p.vx = 0.0;
+        p.vy = 5.0;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.vy, 0.0, "the landing tick rests");
+        let b = p.take_floor_dust().expect("FloorVisuals queues on the landing tick");
+        assert!(b.falling, "the head capture reaches FloorVisuals with falling=true");
     }
 
     /// KEEP-E1 — the floor-dust gate `:23740` is `!base.wet && !mount.Cart`,
@@ -46345,52 +46360,65 @@ mod w4_f3_carpet_tests {
         assert!(p.carpet_frame <= 5, "the frame caps at 5 (:21876-21879)");
     }
 
-    /// `:26100-26115` — the re-arm: resting (vy == 0) or sliding re-arms
-    /// `canCarpet` and zeroes the budget/cadence; without the accessory the
-    /// gate + pose clear.
+    /// `Player.cs:26284-26295` — the re-arm: resting (vy == 0) or sliding
+    /// re-arms `canCarpet` and zeroes the budget/cadence; without the
+    /// accessory the gate + pose clear. Driven through the ported full tick
+    /// (`Player::update` -> the reset at `player.rs:16287`).
     #[test]
     fn w4_f3_the_carpet_rearm_on_rest() {
         let w = ground_world();
-        let mut p = carpet_ready(&w);
-        p.carpet = true;
+        let mut p = Player::spawn(&w);
+        p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15034)
         p.can_carpet = false;
         p.carpet_time = 100;
         p.carpet_frame = 3;
         p.carpet_frame_counter = 5.0;
         p.vy = 0.0; // resting
-        // The re-arm block runs in update_with_grapple; exercise it directly
-        // via the same predicate the port uses.
-        if !p.carpet {
-            p.can_carpet = false;
-            p.carpet_frame = -1;
-        } else if p.vy == 0.0 || p.sliding {
-            p.can_carpet = true;
-            p.carpet_time = 0;
-            p.carpet_frame = -1;
-            p.carpet_frame_counter = 0.0;
-        }
-        assert!(p.can_carpet, "resting re-arms (:26107)");
-        assert_eq!(p.carpet_time, 0, "(:26108)");
-        assert_eq!(p.carpet_frame, -1, "(:26109)");
-        assert_eq!(p.carpet_frame_counter, 0.0, "(:26110)");
+        p.update(&w, PlayerInput::default());
+        assert!(p.carpet, "the accessory grants (:15036)");
+        assert!(p.can_carpet, "resting re-arms (:26291)");
+        assert_eq!(p.carpet_time, 0, "(:26292)");
+        assert_eq!(p.carpet_frame, -1, "(:26293)");
+        assert_eq!(p.carpet_frame_counter, 0.0, "(:26294)");
+        // Without the accessory the reset clears the gate + pose (:26284-26287).
+        let mut q = carpet_ready(&w);
+        q.equipped[3] = 0; // ResetEffects clears `carpet` this tick (:18657)
+        q.can_carpet = true;
+        q.carpet_time = 100;
+        q.carpet_frame = 3;
+        q.carpet_frame_counter = 5.0;
+        q.vy = 0.0;
+        q.update(&w, PlayerInput::default());
+        assert!(!q.carpet, "unequipped: ResetEffects clears (:18657)");
+        assert!(!q.can_carpet, "no carpet clears the gate (:26286)");
+        assert_eq!(q.carpet_frame, -1, "no carpet clears the pose (:26287)");
     }
 
-    /// `:26613-26617` — the glide run boost: acceleration ×1.25, max ×1.5
-    /// while `carpetFrame != -1`.
+    /// `Player.cs:26797-26801` — the glide run boost: acceleration ×1.25,
+    /// max ×1.5 while `carpetFrame != -1`, driven through the full tick
+    /// (the run-stat chain in `Player::update`).
     #[test]
     fn w4_f3_the_carpet_glide_boosts_the_run() {
         let w = ground_world();
-        let mut p = Player::spawn(&w);
-        p.carpet_frame = 2; // gliding
-        p.run_acceleration = 0.08;
-        p.max_run_speed = 3.0;
-        // The boost rides the run-modifier chain; exercise the predicate.
-        if p.carpet_frame != -1 {
-            p.run_acceleration *= 1.25;
-            p.max_run_speed *= 1.5;
-        }
-        assert!((p.run_acceleration - 0.1).abs() < 1e-6, "×1.25 (:26615)");
-        assert!((p.max_run_speed - 4.5).abs() < 1e-6, "×1.5 (:26616)");
+        let input = PlayerInput::default();
+        let setup = |frame: i32| {
+            let mut p = Player::spawn(&w);
+            p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15034)
+            p.x = 10.0 * TILE_PX;
+            p.y = 20.0 * TILE_PX; // airborne: vy != 0, not sliding
+            p.vx = 0.0;
+            p.vy = 1.0;
+            p.carpet_frame = frame;
+            p
+        };
+        let mut base = setup(-1);
+        base.update(&w, input);
+        let acc0 = base.run_acceleration_value();
+        let max0 = base.max_run_speed_value();
+        let mut p = setup(2); // gliding
+        p.update(&w, input);
+        assert_eq!(p.run_acceleration_value(), acc0 * 1.25, "×1.25 (:26799)");
+        assert_eq!(p.max_run_speed_value(), max0 * 1.5, "×1.5 (:26800)");
     }
 
     /// W4-f3 — `Player.UpdateControlHolds` (`Player.cs:29080-29101`): the
@@ -46464,13 +46492,14 @@ mod w4_f3_carpet_tests {
         let b = p.take_floor_dust().expect("FloorVisuals queues on the landing tick");
         assert!(b.falling, "the head capture survives the collision (the 20-dust burst)");
         assert_eq!(b.kind, 147, "the snow floor");
+    }
 
-        }
     // W4-e7 DOC-SWEEP lane 23 — the Snapping Stone accessory trio
     // (`Player.cs:1226-1232`, `:14494-14496`/`:14580-14587`, `:18476-18478`,
-    // `:24564`/`:28385-28410`, `:3391-3396`). WRITTEN NOT RUN (code-only).
+    // `:24564`/`:28385-28410`, `:3391-3396`).
     /// The three grant rows: 6167 → accSnappingStone, 6178 → magmaStone +
     /// accPyroclast, 6179 → accWickedArmlet + accArmletOfRuin.
+    #[test]
     fn w4_e7_the_snapping_stone_trio_grants_its_flags() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -46496,6 +46525,7 @@ mod w4_f3_carpet_tests {
     /// accessory off drops them; the cooldown is NOT cleared (a countdown,
     /// the `accSentryBackpackGrabCooldown` shape — `Player::update` never
     /// touches it; the world-sim pass ticks it via `update_snapping_stone`).
+    #[test]
     fn w4_e7_the_snapping_stone_flags_clear_but_the_cooldown_persists() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -46513,6 +46543,7 @@ mod w4_f3_carpet_tests {
     /// `Update_SnappingStone` (`:28385-28410`): the cooldown decrements one
     /// per tick and stops at 0 (the `<= 0` early return); the light-up getter
     /// (`:3391-3396`) is `cooldown == 0`.
+    #[test]
     fn w4_e7_the_snapping_stone_cooldown_counts_down_to_the_light_up() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -46531,9 +46562,6 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.acc_snapping_stone_cooldown, 0, "the early return (:28387)");
     }
 
-// balance-close (union shared delimiter)
-
-// balance-close (union shared delimiter)
     /// W4-g78 DOC-SWEEP lane 4 — the Spectre Goggles (4409) slot-split
     /// verification. C# grants `CanSeeInvisibleBlocks` for 4409 ONLY in
     /// `ApplyEquipFunctional` case 4409 (`Player.cs:14548-14550`, the
@@ -47098,9 +47126,9 @@ mod w4_f3_carpet_tests {
     // -- W4-g66 final: the f3 wall/carpet keep-one inputs --------------------
     // Witnesses WRITTEN NOT RUN (code-only mode).
 
-    /// `:26613-26617` — the glide run boost reads `carpetFrame` after the
-    /// `:26284-26294` rest re-arm: with the carpet equipped and airborne (the
-    /// re-arm's rest arm does not fire) a live glide pose multiplies accel
+    /// `Player.cs:26797-26801` — the glide run boost reads `carpetFrame` after the
+    /// `Player.cs:26284-26295` rest re-arm: with the carpet equipped and airborne
+    /// (the re-arm's rest arm does not fire) a live glide pose multiplies accel
     /// ×1.25 / max ×1.5. Without the accessory the re-arm clears the stale
     /// frame first, so no boost applies.
     #[test]
