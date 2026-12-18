@@ -19,7 +19,7 @@ use super::color;
 use super::in_rect;
 use super::panel;
 use super::slot;
-use super::text::{draw_border_string, draw_border_string_shadow, hud_text_width, line_height, BorderFont};
+use super::text::{draw_border_string, draw_border_string_shadow, hud_text_width, BorderFont};
 use super::uistate::draw_spliced_panel;
 use crate::assets;
 use crate::craft_filter::FilterBoard;
@@ -1461,6 +1461,16 @@ fn push_sheet_rect(
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, tint);
 }
 
+/// `UIText.InternalSetText` (`UIText.cs:181-188`) — a non-wrapped `UIText`
+/// forces `_textSize.Y = (large ? 32f : 16f) * _textScale` (the labels here
+/// are all small), NOT the measured `MouseText` line spacing (29 px): the
+/// element's `MinHeight` / VAlign box is that fixed height, so centring and
+/// HAlign-1 anchors use it. A wrapped `UIText` adds
+/// `WrappedTextBottomPadding * scale` (`:183`), unused by these labels.
+fn ui_text_height(scale: f32) -> f32 {
+    16.0 * scale
+}
+
 /// `UIText.DrawSelf`'s shadowed label (`UIText.cs:138,158`): the draw origin
 /// shifts up 2*scale, the shadow spreads 1.5 in four directions.
 fn ui_text(
@@ -1773,7 +1783,7 @@ fn draw_research_page(
     // panel's inner rect.
     let label = progress_text(&m.sacrifice, m.remembered, tracker);
     let tw = hud_text_width(r, lookups, &label, 0.8);
-    let th = line_height(lookups) * 0.8;
+    let th = ui_text_height(0.8);
     let inner = [l.research_panel[0] + 12.0, l.research_panel[1] + 12.0, 146.0, 146.0];
     ui_text(
         r,
@@ -1798,7 +1808,7 @@ fn draw_research_page(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.confirm, cborder);
     let text = crate::lang::text("CreativePowers.ConfirmInfiniteItemSacrifice");
     let tw = hud_text_width(r, lookups, &text, 0.8);
-    let th = line_height(lookups) * 0.8;
+    let th = ui_text_height(0.8);
     // The label centres in the button's inner rect (padding 12 → 100x6).
     ui_text(
         r,
@@ -2516,7 +2526,7 @@ fn draw_time_slider(
     let sizes: [[f32; 2]; 3] = std::array::from_fn(|i| {
         [
             hud_text_width(r, lookups, labels[i], 1.0),
-            line_height(lookups),
+            ui_text_height(1.0),
         ]
     });
     let rects = time_label_rects(panel, sizes);
@@ -2591,7 +2601,7 @@ fn draw_slider_labels(
     let sizes: [[f32; 2]; 3] = std::array::from_fn(|i| {
         [
             hud_text_width(r, lookups, labels[i], 1.0),
-            line_height(lookups),
+            ui_text_height(1.0),
         ]
     });
     let rects = slider_label_rects(panel, sizes);
@@ -3001,6 +3011,45 @@ mod tests {
         assert_eq!(l.list, [92.0, 392.0, 431.0, 432.0]);
         assert_eq!(l.scrollbar, [528.0, 396.0, 20.0, 424.0]);
         assert_eq!(l.filter_strip, [100.0, 318.0, 440.0, 40.0]);
+    }
+
+    /// c2510 (`UIText.cs:185-188`) — the progress/confirm labels and the
+    /// x24/x12/x1 slider labels are non-wrapped `UIText`s whose height is
+    /// fixed at `(large ? 32 : 16) * _textScale` (12.8 at 0.8, 16 at 1.0),
+    /// NOT the measured `MouseText` line spacing (29 px). With the DrawSelf
+    /// `-2 * scale` origin (`:137-138`), the C# baselines land as
+    /// `UICreativeInfiniteItemsDisplay.cs:256-263` / `:275-280` and
+    /// `CreativePowers.cs:898-927` place them.
+    #[test]
+    fn c2510_ui_text_height_is_the_fixed_16px_scaled_box() {
+        assert_eq!(ui_text_height(1.0), 16.0);
+        assert!((ui_text_height(0.8) - 12.8).abs() < 1e-6);
+        let l = lay();
+        let th = ui_text_height(0.8);
+        // Progress label: inner (92,502,146,146), Top 10, VAlign 0.5.
+        let progress_draw_y =
+            (l.research_panel[1] + 12.0) + (146.0 - th) * 0.5 + 10.0 - 2.0 * 0.8;
+        assert!(
+            (progress_draw_y - 577.0).abs() < 1e-4,
+            "progress y {progress_draw_y}"
+        );
+        // Confirm label: confirm.y+12 inner (100x6), VAlign 0.5.
+        let confirm_draw_y = l.confirm[1] + 12.0 + (6.0 - th) * 0.5 - 2.0 * 0.8;
+        assert!(
+            (confirm_draw_y - (l.confirm[1] + 7.0)).abs() < 1e-4,
+            "confirm y {confirm_draw_y}"
+        );
+        // x24/x12/x1 (scale 1, no large): top/middle/bottom VAlign anchors in
+        // the inner 63x156 strip, then DrawSelf's -2*scale origin.
+        let rects = time_label_rects(l.research_panel, [[0.0, ui_text_height(1.0)]; 3]);
+        let inner_y = l.research_panel[1] + 12.0;
+        assert!((rects[0][1] - inner_y).abs() < 1e-6);
+        assert!((rects[1][1] - (inner_y + (156.0 - 16.0) * 0.5)).abs() < 1e-6);
+        assert!((rects[2][1] - (inner_y + 156.0 - 16.0)).abs() < 1e-6);
+        // DrawSelf's `-2 * scale` origin: top baseline 500, bottom 640, the
+        // C# `inner.y + 68` / `inner.y + 138` from the finding.
+        assert!((rects[0][1] - 2.0 - 500.0).abs() < 1e-6);
+        assert!((rects[2][1] - 2.0 - 640.0).abs() < 1e-6);
     }
 
     /// W6-UI-CRAFT-1: the duplication tabs are 40x46 frames hung off a 40 px

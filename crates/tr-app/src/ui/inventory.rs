@@ -594,6 +594,14 @@ pub fn super_cart_tick_pos(screen_w: f32, base_y: f32, _tick: (f32, f32)) -> Vec
     misc_tick_pos(screen_w, base_y, 2)
 }
 
+/// `Main.cs:42311-42312` + `:42344-42353`: the super-cart hover box is the
+/// `InventoryTickOn` `r2` built before the `Extra[255]/[256]` sprite swap —
+/// the `flag2` arm only recentres it (`:42351-42352`, integer half-offsets
+/// cancel) and draws `value2` at `r2.TopLeft()` (`:42388`), never resizing.
+pub fn super_cart_tick_hit(mouse: Vec2, pos: Vec2, tick: (f32, f32)) -> bool {
+    in_tick(mouse, tick_rect(pos, tick))
+}
+
 /// The misc-page tick hit (`Main.cs:41228-41283`), in the C#'s order: the
 /// pet/light tick first (rows 0/1, `num25 != -1`), then the super-cart tick
 /// (row 2, `flag2 = unlockedSuperCart`). Returns `(row, super_cart)`.
@@ -615,7 +623,7 @@ pub fn misc_tick_click(
         }
     }
     if unlocked_super_cart
-        && in_tick(mouse, tick_rect(super_cart_tick_pos(screen_w, base_y, tick), tick))
+        && super_cart_tick_hit(mouse, super_cart_tick_pos(screen_w, base_y, tick), tick)
     {
         return Some((2, true));
     }
@@ -1232,7 +1240,10 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0; 4]);
-                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    // c2504 (`Main.cs:42351-42353`): the hit box stays the
+                    // `InventoryTickOn`-sized `r2` (`:42312`); the `Extra`
+                    // sheet size only controls the drawn sprite.
+                    if super_cart_tick_hit(mouse, pos, tick) {
                         hit.hovered = Some(HoverRef::SuperCart);
                     }
                 }
@@ -2203,6 +2214,57 @@ mod tests {
         assert_eq!(misc_row_y(174.0, 2), 268.0);
         assert_eq!(misc_row_y(174.0, 3), 315.0);
         assert_eq!(misc_row_y(174.0, 4), 362.0);
+    }
+
+    /// c2504 (`Main.cs:42311-42312`, `:42351-42353`) — the Super Cart tick's
+    /// box is the `InventoryTickOn` 16x12 rect `r2` was built with, NOT the
+    /// 18x18 `Extra[255]/[256]` sprite drawn into it (`:42388`): the recentre
+    /// only re-anchors it (integer half-offsets cancel exactly).
+    #[test]
+    fn c2504_super_cart_hit_uses_the_inventory_tick_box() {
+        let pos = Vec2::new(14.0, 172.0);
+        let tick = (16.0, 12.0);
+        assert!(super_cart_tick_hit(
+            Vec2::new(pos.x + 15.9, pos.y + 11.9),
+            pos,
+            tick
+        ));
+        // Inside the 18x18 Extra sprite but outside the 16x12 box.
+        assert!(!super_cart_tick_hit(
+            Vec2::new(pos.x + 16.0, pos.y + 6.0),
+            pos,
+            tick
+        ));
+        assert!(!super_cart_tick_hit(
+            Vec2::new(pos.x + 8.0, pos.y + 12.0),
+            pos,
+            tick
+        ));
+        // The click path shares the same box (`:42353`).
+        let base_y = 174.0;
+        let p = super_cart_tick_pos(1600.0, base_y, tick);
+        assert_eq!(
+            misc_tick_click(
+                1600.0,
+                base_y,
+                Vec2::new(p.x + 2.0, p.y + 2.0),
+                tick,
+                true,
+                true
+            ),
+            Some((2, true))
+        );
+        assert_eq!(
+            misc_tick_click(
+                1600.0,
+                base_y,
+                Vec2::new(p.x + tick.0, p.y + 2.0),
+                tick,
+                true,
+                true
+            ),
+            None
+        );
     }
 
     #[test]

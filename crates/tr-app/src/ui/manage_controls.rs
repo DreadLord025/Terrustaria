@@ -455,9 +455,11 @@ pub struct ManageControlsState {
     /// (`UIManageControls.cs:744`/`:780`): `click_screen` records the cue, the
     /// host drains it through [`Self::take_click_cue`].
     pub click_cue: bool,
-    /// The trigger the last accepted bind wrote (`PlayerInput.cs:1646-1652`
-    /// writes only that one row). Consumed by [`Self::sync_action_binds`].
-    pub last_bound: Option<&'static str>,
+    /// The trigger + listening mode the last accepted bind wrote
+    /// (`PlayerInput.cs:1646-1652`/`:1667-1673`/`:1685-1691` write only that
+    /// one row of that one `InputModes[mode]` table). Consumed by
+    /// [`Self::sync_action_binds`] / [`Self::sync_map_binds`].
+    pub last_bound: Option<(&'static str, InputMode)>,
     /// The two tab-border colours of each pair. The C# stores them on the
     /// `_buttonBorder*` elements and mutates them only inside the hover
     /// `On`/`Off` handlers (`UIManageControls.cs:839-861`, `:879-901`), so a
@@ -650,25 +652,35 @@ impl ManageControlsState {
         } else {
             *list = vec![key.to_string()]; // `:1652`
         }
-        self.last_bound = Some(bind);
+        self.last_bound = Some((bind, mode));
         self.fix_derped_rebinds();
     }
 
     /// `CheckRebindingProcessKeyboard` writes the live
     /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1646-1652`) —
-    /// the table `Processkey` reads immediately — for the ONE rebound trigger.
-    /// The port keeps that live table in `settings.keybinds`/`App.keybinds`,
-    /// so push only the row [`Self::bind_key`] changed; rewriting every row
-    /// would clobber config binds that legitimately differ from the
-    /// boot-seeded profile (and clears the unseeded `Throw`). Returns whether
-    /// a row changed (the caller then re-seeds `App.keybinds`).
+    /// the table `Processkey` reads immediately — only for the ONE rebound
+    /// trigger and ONLY when the row's mode is `InputMode.Keyboard`
+    /// (`:1662-1679`); a `KeyboardUI` row writes `InputModes[KeyboardUI]`
+    /// (`:1680-1697`), which the in-game `Processkey` read
+    /// (`:1506-1510` reads `Keyboard` outside the menu) never consults. The
+    /// port keeps the live gameplay table in `settings.keybinds`/`App.keybinds`,
+    /// so push only the row [`Self::bind_key`] changed in the Keyboard table;
+    /// rewriting every row would clobber config binds that legitimately differ
+    /// from the boot-seeded profile (and clears the unseeded `Throw`).
+    /// `KeyboardUI`/gamepad edits stay in the profile (`registry.current()`).
+    /// Returns whether a row changed (the caller then re-seeds `App.keybinds`).
     pub fn sync_action_binds(
         &self,
         out: &mut [String; crate::input_map::BIND_COUNT],
     ) -> bool {
-        let Some(bind) = self.last_bound else {
+        let Some((bind, mode)) = self.last_bound else {
             return false;
         };
+        // `PlayerInput.cs:1662-1679` vs `:1506-1510`: only the Keyboard-mode
+        // table feeds the live gameplay keybinds.
+        if mode != InputMode::Keyboard {
+            return false;
+        }
         let Some(&(_, action)) = ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
             return false;
         };
@@ -690,15 +702,20 @@ impl ManageControlsState {
     /// (`UIKeybindingListItem.cs:28-41` → `PlayerInput.cs:1673` writes
     /// `InputModes[Keyboard].KeyStatus`, `PlayerInput.cs:1539` reads it), so the
     /// port must push the changed row into `settings.map_binds`/`App.map_binds`
-    /// just like [`Self::sync_action_binds`] does for `ACTION_BINDS`. Returns
-    /// whether a row changed (the caller then re-seeds `App.map_binds`).
+    /// just like [`Self::sync_action_binds`] does for `ACTION_BINDS`. A
+    /// `KeyboardUI` edit writes `InputModes[KeyboardUI]` (`:1685-1691`) and must
+    /// not touch the gameplay map table. Returns whether a row changed (the
+    /// caller then re-seeds `App.map_binds`).
     pub fn sync_map_binds(
         &self,
         out: &mut [String; crate::input_map::MAP_BIND_COUNT],
     ) -> bool {
-        let Some(bind) = self.last_bound else {
+        let Some((bind, mode)) = self.last_bound else {
             return false;
         };
+        if mode != InputMode::Keyboard {
+            return false;
+        }
         let Some(&(_, action)) = MAP_ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
             return false;
         };
@@ -2938,6 +2955,58 @@ mod tests {
         assert!(s.begin_bind("Jump", InputMode::Keyboard));
         s.bind_key("Q");
         assert!(!s.sync_map_binds(&mut out));
+    }
+
+    /// c2521 (`PlayerInput.cs:1662-1697`) — the bind row's mode picks the
+    /// `InputModes[mode]` table: a `KeyboardUI` row writes
+    /// `InputModes[KeyboardUI]` (`:1680-1693`) and must not overwrite the live
+    /// gameplay `settings.keybinds`/`map_binds` tables (the in-game
+    /// `Processkey` read consults `InputModes[Keyboard]`, `:1506-1510`).
+    #[test]
+    fn c2521_keyboard_ui_rebinds_stay_out_of_the_live_gameplay_tables() {
+        let mut s = ManageControlsState::new();
+        let keyboard_jump = s
+            .registry
+            .current()
+            .keys(InputMode::Keyboard, "Jump")
+            .to_vec();
+        let mut actions = crate::input_map::default_binds();
+        let before_actions = actions.clone();
+        // A KeyboardUI gameplay row writes slot 1 only.
+        assert!(s.begin_bind("Jump", InputMode::KeyboardUi));
+        s.bind_key("Z");
+        assert_eq!(
+            s.registry.current().keys(InputMode::KeyboardUi, "Jump"),
+            ["Z"]
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Jump"),
+            keyboard_jump.as_slice(),
+            "the Keyboard slot is untouched"
+        );
+        assert!(!s.sync_action_binds(&mut actions));
+        assert_eq!(actions, before_actions, "gameplay keybinds unchanged");
+        // The Keyboard row still updates the live table (existing path).
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        s.bind_key("Q");
+        assert!(s.sync_action_binds(&mut actions));
+        assert_eq!(actions[crate::input_map::Action::Jump.index()], "Q");
+        // A KeyboardUI map row writes slot 1 and leaves `map_binds` alone.
+        let mut map = crate::input_map::default_map_binds();
+        let before_map = map.clone();
+        assert!(s.begin_bind("MapStyle", InputMode::KeyboardUi));
+        s.bind_key("L");
+        assert_eq!(
+            s.registry.current().keys(InputMode::KeyboardUi, "MapStyle"),
+            ["L"]
+        );
+        assert!(!s.sync_map_binds(&mut map));
+        assert_eq!(map, before_map, "gameplay map binds unchanged");
+        // The Keyboard map row still updates the live table.
+        assert!(s.begin_bind("MapStyle", InputMode::Keyboard));
+        s.bind_key("K");
+        assert!(s.sync_map_binds(&mut map));
+        assert_eq!(map[crate::input_map::MapAction::Style.index()], "K");
     }
 
     /// `FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): a rebind that removes

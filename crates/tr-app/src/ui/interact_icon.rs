@@ -31,10 +31,12 @@
 //!   `ItemSlot.GetItemLight(ref currentColor, num)` (`Main.cs:46237-46246`) feed
 //!   `DrawItemIcon`, which runs `DrawItem_GetColorAndScale`'s `GetItemLight`
 //!   and `item.GetAlpha(itemLight)` a second time (`UI/ItemSlot.cs:2880`,
-//!   `:2887`) — see [`cursor_icon_tint`]. The feeds the slot HUD pass does not
-//!   carry stay at the `UiPulse` defaults (`Main.gFade` 255, `essScale` 1.0,
-//!   `Main.Disco` stock 255/0/0). The local pulse supplies only the frame clock
-//!   (`Player.miscCounter`).
+//!   `:2887`) — see [`cursor_icon_tint`]. The live `UiPulse` feeds
+//!   (`Main.essScale`/`Main.DiscoR/G/B`/`Main.gFade`) ride through
+//!   [`draw_with_pulse`]; [`draw`] is the compatibility wrapper whose fallback
+//!   pulse keeps the `UiPulse` defaults (`gFade` 255, `essScale` 1.0, stock
+//!   `Disco` 255/0/0) + the frame clock (`Player.miscCounter`) until the
+//!   `draw_hud` caller passes its live pulse (c2502 cross-file tail).
 //! * `Item.GetDrawHitbox` (`Item.cs:49595-49632`) is ported
 //!   (`slot::item_draw_hitbox_size`) for the icon's CENTRE, and the icon
 //!   source is `DrawItemIcon`'s live `Main.itemAnimations` frame
@@ -172,11 +174,14 @@ fn cursor_icon_tint(
 
 /// The pass itself — the layer-40 draw (`Main.cs:46201-46280`), called
 /// from `draw_hud` after the mouse-item layer (38) like the C#'s layer
-/// order (`:44899-44913`). `icon_cache` is the `(kind, time)` pair the
-/// S1-W4-g81 `ItemIconCacheVerification` left (the batch-H keep-one
-/// compose — the C#'s ONE pass carries both lanes' halves).
+/// order (`:44899-44913`). `pulse` is the frame's live `UiPulse` from
+/// `draw_hud` (the feeds `Main.essScale` / `Main.DiscoR/G/B` / `Main.gFade`
+/// that `Main.cs:46237-46246` reads through `Item.GetAlpha` and
+/// `ItemSlot.GetItemLight`; see [`cursor_icon_tint`]). `icon_cache` is the
+/// `(kind, time)` pair the S1-W4-g81 `ItemIconCacheVerification` left (the
+/// batch-H keep-one compose — the C#'s ONE pass carries both lanes' halves).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(
+pub(crate) fn draw_with_pulse(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     inventory: &[ItemSlot; INV],
@@ -194,6 +199,7 @@ pub(crate) fn draw(
     icon_id: i32,
     icon_push: i32,
     icon_reversed: bool,
+    pulse: super::UiPulse,
 ) {
     let Some(p) = player else {
         return;
@@ -222,14 +228,6 @@ pub(crate) fn draw(
     // override; it is never drawn. The icon is ALWAYS `num` — the current
     // post-biome, post-override `kind`, in both the flag and linger lanes.
 
-    // W4-g35 clock: `Main.itemAnimations[*].Frame` advances once per tick, the
-    // same rate as `Player.miscCounter` — the clock every other slot draw's
-    // `UiPulse` carries. The essScale/disco/gFade feeds stay the recorded
-    // deviation (default pulse), so only the frame rides in here.
-    let pulse = super::UiPulse {
-        misc_counter: p.misc_counter,
-        ..super::UiPulse::default()
-    };
     // `Main.cs:46237-46246` — the first tint pass (held-item GetAlpha, the
     // `cursorItemIconID != 0` white override, the drawn-kind GetItemLight);
     // `ItemSlot.DrawItemIcon` (`:46257`) applies GetItemLight + GetAlpha a
@@ -292,6 +290,61 @@ pub(crate) fn draw(
             }
         }
     }
+}
+
+/// Compatibility wrapper for callers that do not pass the live HUD pulse yet:
+/// it rebuilds only the frame clock (`Player.miscCounter`) and leaves the
+/// other `UiPulse` feeds at their defaults (`Main.gFade` 255, `essScale` 1.0,
+/// stock `Main.Disco` 255/0/0, c2502). `draw_hud` (`ui/mod.rs`, `pulse:
+/// UiPulse` param) already holds the frame's live pulse and should call
+/// [`draw_with_pulse`] with it; `app/frame/draw.rs`'s `draw_hud` pulse should
+/// likewise set `g_fade: crate::item::main_g_fade(anim_time)` — both are
+/// cross-file follow-ups.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    inventory: &[ItemSlot; INV],
+    equip: &inv::EquipSlots,
+    selected: usize,
+    player: Option<&Player>,
+    world: &tr_core::world::World,
+    mouse_item: &ItemSlot,
+    mouse: [f32; 2],
+    cursor_scale: f32,
+    icon_cache: (u16, i32),
+    icon_id: i32,
+    icon_push: i32,
+    icon_reversed: bool,
+) {
+    let Some(p) = player else {
+        return;
+    };
+    // W4-g35 clock fallback: `Main.itemAnimations[*].Frame` advances once per
+    // tick, the same rate as `Player.miscCounter` — the clock every other slot
+    // draw's `UiPulse` carries. The essScale/disco/gFade feeds stay the recorded
+    // deviation (default pulse), so only the frame rides in here.
+    let pulse = super::UiPulse {
+        misc_counter: p.misc_counter,
+        ..super::UiPulse::default()
+    };
+    draw_with_pulse(
+        r,
+        lookups,
+        inventory,
+        equip,
+        selected,
+        player,
+        world,
+        mouse_item,
+        mouse,
+        cursor_scale,
+        icon_cache,
+        icon_id,
+        icon_push,
+        icon_reversed,
+        pulse,
+    );
 }
 
 #[cfg(test)]
@@ -409,6 +462,34 @@ mod tests {
         let expect = 127.0 / 255.0; // `(int)(255 * 0.5)`
         for c in &t[..3] {
             assert!((*c - expect).abs() < 1e-6, "GetItemLight: {t:?}");
+        }
+    }
+
+    /// c2502 — the cursor icon's tint reads the live `UiPulse` feeds when the
+    /// caller supplies them (the `draw_with_pulse` seam): `Main.gFade` for
+    /// the ghost-item `Item.GetAlpha` arm (`Item.cs:41437-41443`),
+    /// `Main.DiscoR/G/B` for the `ItemSlot.GetItemLight` disco arms
+    /// (`UI/ItemSlot.cs:3791-3806`) and `Main.essScale` for the pulse arms
+    /// (`:3807-3815`).
+    #[test]
+    fn c2502_cursor_icon_tint_reads_the_live_pulse_feeds() {
+        let mut pulse = super::super::UiPulse::default();
+        // Ghost item 1446: `GetAlpha` returns `(r, g, b, Main.gFade)`.
+        pulse.g_fade = 120;
+        let t = cursor_icon_tint(1446, 1, 0, pulse);
+        assert!((t[3] - 120.0 / 255.0).abs() < 1e-6, "gFade alpha: {t:?}");
+        // Rainbow glowstick 662: `GetItemLight` overwrites RGB with Disco.
+        pulse.disco = [10, 20, 30];
+        let t = cursor_icon_tint(1, 662, 0, pulse);
+        assert!((t[0] - 10.0 / 255.0).abs() < 1e-6, "disco R: {t:?}");
+        assert!((t[1] - 20.0 / 255.0).abs() < 1e-6, "disco G: {t:?}");
+        assert!((t[2] - 30.0 / 255.0).abs() < 1e-6, "disco B: {t:?}");
+        // `essScale` pulse arm 520 on the drawn kind.
+        pulse.ess_scale = 0.7;
+        let t = cursor_icon_tint(1, 520, 0, pulse);
+        let expect = (255.0f32 * 0.7) as u8 as f32 / 255.0;
+        for c in &t[..3] {
+            assert!((*c - expect).abs() < 1e-6, "essScale: {t:?}");
         }
     }
 }
