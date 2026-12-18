@@ -108,10 +108,13 @@ impl LocalizedText {
         self.value = value;
     }
 
-    /// `SetValue(localizedText.Key)` from `SetAllTextValuesToKeys`.
-    fn set_value_to_key(&mut self) {
+    /// `SetValue(localizedText.Key)` from `SetAllTextValuesToKeys`
+    /// (`LanguageManager.cs:79-85`): `LocalizedText.SetValue` records
+    /// `EnglishValue = value` while `ActiveCulture == DefaultCulture`
+    /// (`LocalizedText.cs:60-63`).
+    fn set_value_to_key(&mut self, english: bool) {
         let key = self.key.clone();
-        self.set_value(key, false);
+        self.set_value(key, english);
     }
 
     /// `LocalizedText.Value`: the raw value with `{Name}` substitutions applied, or the
@@ -255,7 +258,15 @@ impl LanguageManager {
         // `OnLanguageChanged` has no subscriber yet.
     }
 
-    /// `LanguageManager.LoadLanguage`.
+    /// `LanguageManager.LoadLanguage` (`LanguageManager.cs:120-127`).
+    ///
+    /// Documented deviation (AUDIT 3 c3093): the C# also calls
+    /// `LoadFromContentSources` (`LanguageManager.cs:125`, `:192-230`),
+    /// which reads `Localization/<culture>/*.json` / `*.csv` from every
+    /// registered `IContentSource` (resource packs / mods). The port has no
+    /// content-source or zip-content layer (`resource_pack.rs` carries only
+    /// the pack manifest/UI list), so the embedded-equivalent `sources` are
+    /// the only localization input and there is no pack step to run.
     fn load_language(&mut self, culture: GameCulture) {
         self.active_culture = Some(culture);
         self.text_variations.clear();
@@ -286,10 +297,15 @@ impl LanguageManager {
         }
     }
 
-    /// `LanguageManager.SetAllTextValuesToKeys`.
+    /// `LanguageManager.SetAllTextValuesToKeys` (`LanguageManager.cs:79-85`):
+    /// each `SetValue(key)` is evaluated with the CURRENT `ActiveCulture`
+    /// (the previous language, before `LoadLanguage(target)` runs), so the
+    /// English value is recorded only while that previous culture is the
+    /// default (`LocalizedText.cs:60-63`).
     fn set_all_text_values_to_keys(&mut self) {
+        let english = self.active_culture == Some(GameCulture::DEFAULT);
         for text in self.localized_texts.values_mut() {
-            text.set_value_to_key();
+            text.set_value_to_key(english);
         }
     }
 
@@ -875,6 +891,40 @@ mod tests {
         assert_eq!(last.value_with(&|n| m.substitution(n)), "plain");
         let first = m.select_random_from_dialog("Chatter.", 1);
         assert_eq!(first.value_with(&|n| m.substitution(n)), "hi Bob");
+    }
+
+    /// AUDIT 3 c3092 — `ReloadLanguage` -> `SetAllTextValuesToKeys` ->
+    /// `SetValue(key)` while `ActiveCulture` is still English (the default):
+    /// `SetValue` (`LocalizedText.cs:60-63`) sets `EnglishValue = value`, so
+    /// `EnglishValue` becomes the key (`HasValue` false) for the row that the
+    /// German load leaves keyed. The old port passed `false` unconditionally
+    /// and kept "Stone Block" as the English value.
+    #[test]
+    fn set_all_text_values_to_keys_records_english_value_under_default_culture() {
+        let mut m = LanguageManager::new();
+        m.add_source(
+            "Terraria.Localization.Content.en-US.json",
+            r#"{"ItemName":{"DirtBlock":"Dirt Block","StoneBlock":"Stone Block"}}"#,
+        );
+        m.add_source(
+            "Terraria.Localization.Content.de-DE.json",
+            r#"{"ItemName":{"DirtBlock":"Erdblock"}}"#,
+        );
+        m.set_language(GameCulture::English);
+        assert_eq!(
+            m.get_text("ItemName.StoneBlock").english_value(),
+            Some("Stone Block")
+        );
+        m.set_fallback_culture(GameCulture::German);
+        m.reload_language(GameCulture::German);
+        assert_eq!(m.get_text_value("ItemName.DirtBlock"), "Erdblock");
+        assert_eq!(
+            m.get_text_value("ItemName.StoneBlock"),
+            "ItemName.StoneBlock"
+        );
+        let stone = m.get_text("ItemName.StoneBlock");
+        assert_eq!(stone.english_value(), Some("ItemName.StoneBlock"));
+        assert!(!stone.has_value());
     }
 
     #[test]

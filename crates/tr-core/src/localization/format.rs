@@ -23,8 +23,10 @@ impl Substitution {
             Substitution::Bool(b) => if *b { "True" } else { "False" }.to_string(),
             Substitution::Int(i) => i.to_string(),
             // `string.Format` boxes the value and calls `double.ToString()`
-            // (`VariableText.cs:108`): .NET Framework `G15`, not Rust's
-            // shortest-round-trip `Display`.
+            // (`VariableText.cs:109` -> `StringBuilder.AppendFormat`): Terraria
+            // 1.4.6.2 runs on .NET Core, whose `double.ToString()` is the
+            // shortest round-trippable string (`.NET Core 3.0+`), not the
+            // .NET Framework `G15` and not Rust's fixed-notation `Display`.
             Substitution::Float(f) => format_net_double(*f),
             Substitution::Text(t) => t.clone(),
         }
@@ -214,10 +216,15 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// or the custom positive;negative;zero grammar Terraria's tooltip rows use
 /// (`{0:+0;-#}`, `CommonItemTooltip.PrefixArmorPenetration`/`PrefixTagDamage`).
 /// Any other spec keeps the argument unchanged instead of throwing
-/// `FormatException`. Decimal rounding follows .NET Framework: the value is
-/// first rounded to 15 significant decimal digits and that decimal is then
-/// rounded half away from zero, so `2.675` prints "2.68" (Rust's `{:.2}`
-/// rounds the exact binary value ties-to-even and would print "2.67").
+/// `FormatException`.
+///
+/// Numeric rounding follows .NET Core 3.0+ (the Terraria 1.4.6.2 runtime:
+/// `LanguageManager.cs:308` already uses the .NET Core-only
+/// `string.Contains(char)` overload, while the `net40` in the decompiled
+/// `.csproj` is a decompiler artifact): standard specifiers round the exact
+/// binary value and break ties to even, so `2.675` prints "2.67" and `0.125`
+/// prints "0.12"; the default `ToString()`/`G` is the shortest
+/// round-trippable string (`FormatDouble` -> `Dragon4Double`, precision -1).
 ///
 /// An out-of-range index keeps the original token instead of throwing
 /// `FormatException`, so a malformed language file cannot crash the renderer.
@@ -322,14 +329,13 @@ pub fn format_net(format: &str, args: &[String]) -> String {
     out
 }
 
-/// .NET Framework `double.ToString()` (`G15`): 15 significant digits with
-/// trailing zeros dropped, fixed-point while the decimal exponent is in
-/// `-4..15` and scientific (`1.5E+15`, minimum two exponent digits) outside
-/// it. `NaN`/`Infinity` use the en-US symbols. No culture parameter exists
-/// here, so the separator is `.` (documented deviation from
-/// `string.Format`'s thread culture).
+/// .NET Core `double.ToString()`: the shortest round-trippable decimal
+/// (`Number.Formatting.cs` `FormatDouble` -> `Dragon4Double` with precision
+/// -1), printed by the general rule. `NaN`/`Infinity` use the en-US symbols.
+/// No culture parameter exists here, so the separator is `.` (documented
+/// deviation from `string.Format`'s thread culture).
 fn format_net_double(value: f64) -> String {
-    format_net_general(value, 15)
+    format_net_general_shortest(value)
 }
 
 /// The en-US `PositiveInfinitySymbol`/`NaN` text .NET prints for special
@@ -346,34 +352,79 @@ fn format_net_special(value: f64) -> Option<&'static str> {
     }
 }
 
-/// `value.ToString("G<precision>")`: the general specifier's fixed/scientific
-/// switch (exponent `< -4` or `>= precision` is scientific).
+/// `double.ToString()` / `double.ToString("G")` / `"G0"` on .NET Core 3.0+:
+/// shortest round-trippable digits (`FormatDouble` precision -1). The
+/// scientific switch uses `nMaxDigits = Math.Max(number.DigitsCount, 17)`
+/// (`DoublePrecision`), so `1e15` stays fixed while a 17-digit value with
+/// scale 18 switches to `E`.
+fn format_net_general_shortest(value: f64) -> String {
+    if let Some(special) = format_net_special(value) {
+        return special.to_string();
+    }
+    let negative = value.is_sign_negative();
+    if value == 0.0 {
+        // .NET Core keeps the sign of -0.0 (`(-0.0).ToString()` is "-0").
+        return if negative { "-0".to_string() } else { "0".to_string() };
+    }
+    let (digits, exponent) = shortest_decimal_parts(value.abs());
+    let max_digits = digits.len().max(17);
+    format_net_general_parts(negative, &digits, exponent, max_digits)
+}
+
+/// Split Rust's shortest scientific form (`{:e}`, one leading digit, no
+/// trailing zeros) into `(digits, exponent)`, with
+/// `value == 0.digits * 10^(exponent + 1)`.
+fn shortest_decimal_parts(abs: f64) -> (String, i32) {
+    let sci = format!("{:e}", abs);
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let digits: String = mantissa.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    (digits.to_string(), exponent.parse().unwrap_or(0))
+}
+
+/// `value.ToString("G<precision>")` on .NET Core 3.0+ (`precision >= 1`):
+/// the exact binary value rounded to `precision` significant digits
+/// (`Dragon4Double` with `isSignificantDigits` true), trailing zeros
+/// dropped, then the general fixed/scientific rule with
+/// `max_digits = precision`. Precision is capped at 99 like .NET Core 3.x
+/// (Terraria only uses small values and `G0`).
 fn format_net_general(value: f64, precision: usize) -> String {
     if let Some(special) = format_net_special(value) {
         return special.to_string();
     }
-    if value == 0.0 {
-        return "0".to_string();
-    }
-    let precision = precision.clamp(1, 17);
     let negative = value.is_sign_negative();
-    let abs = value.abs();
-    let sci = format!("{:.*e}", precision - 1, abs);
-    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let mut exponent: i32 = exponent.parse().unwrap_or(0);
-    let mut digits: String = mantissa.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.len() > precision {
-        // The rounded mantissa carried into a second integer digit.
-        digits.truncate(precision);
-        exponent += 1;
+    if value == 0.0 {
+        return if negative { "-0".to_string() } else { "0".to_string() };
     }
+    let precision = precision.clamp(1, 99);
+    // Rust's `{:.*e}` rounds the exact binary value ties-to-even, the same
+    // rule as Dragon4.
+    let sci = format!("{:.*e}", precision - 1, value.abs());
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let digits: String = mantissa.chars().filter(|c| c.is_ascii_digit()).collect();
     let digits = digits.trim_end_matches('0');
     let digits = if digits.is_empty() { "0" } else { digits };
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    format_net_general_parts(negative, digits, exponent, precision)
+}
+
+/// `Number.Formatting.cs` `FormatGeneral` (`:3704-3750`): print `digits`
+/// with the decimal point after `scale = exponent + 1` digits; scientific
+/// (`E±dd`, at least two exponent digits) outside `-3..=max_digits`.
+fn format_net_general_parts(
+    negative: bool,
+    digits: &str,
+    exponent: i32,
+    max_digits: usize,
+) -> String {
+    let scale = exponent + 1;
+    let scientific = scale > max_digits as i32 || scale < -3;
     let mut out = String::new();
     if negative {
         out.push('-');
     }
-    if exponent < -4 || exponent >= precision as i32 {
+    if scientific {
         out.push_str(&digits[..1]);
         if digits.len() > 1 {
             out.push('.');
@@ -386,14 +437,14 @@ fn format_net_general(value: f64, precision: usize) -> String {
             out.push('0');
         }
         out.push_str(&magnitude.to_string());
-    } else if exponent < 0 {
+    } else if scale <= 0 {
         out.push_str("0.");
-        for _ in 0..(-exponent - 1) {
+        for _ in 0..(-scale) {
             out.push('0');
         }
         out.push_str(digits);
     } else {
-        let int_len = exponent as usize + 1;
+        let int_len = scale as usize;
         if digits.len() <= int_len {
             out.push_str(digits);
             for _ in digits.len()..int_len {
@@ -429,54 +480,18 @@ fn group_digits(digits: &str) -> String {
 }
 
 /// A non-negative finite value with exactly `precision` decimals (the `F`/`N`
-/// body). .NET Framework first rounds the value to 15 significant decimal
-/// digits and then rounds that decimal half away from zero, so `2.675` prints
-/// "2.68" (it is not an exact binary tie, unlike Rust's `{:.2}` ties-to-even).
+/// body). .NET Core 3.0+ rounds the exact binary value and breaks exact ties
+/// to even (`Number.Formatting.cs` `Dragon4Double` / `RoundNumber`), so
+/// `2.675` prints "2.67" and `0.125` prints "0.12"; Rust's `{:.*}` uses the
+/// same exact conversion and ties-to-even rule.
 fn format_fixed_magnitude(value: f64, precision: usize, group: bool) -> String {
     if let Some(special) = format_net_special(value) {
         return special.to_string();
     }
-    // 15 significant digits, `d.dddddddddddddd` and a decimal exponent.
-    let sci = format!("{:.14e}", value);
-    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let significand: u128 = mantissa
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .collect::<String>()
-        .parse()
-        .unwrap_or(0);
-    // `value ≈ significand × 10^(exponent - 14)`; `scaled` is
-    // `value × 10^precision` rounded to an integer half away from zero.
-    let shift = exponent - 14 + precision as i32;
-    let mut scaled = if shift >= 0 {
-        let mut s = significand.to_string();
-        s.push_str(&"0".repeat(shift as usize));
-        s
-    } else {
-        match 10u128.checked_pow((-shift) as u32) {
-            Some(divisor) => {
-                let mut q = significand / divisor;
-                if (significand % divisor) * 2 >= divisor {
-                    q += 1;
-                }
-                q.to_string()
-            }
-            // More than ~38 decimal places down: below 0.5, so it rounds to 0.
-            None => "0".to_string(),
-        }
-    };
-    if precision > 0 {
-        if scaled.len() <= precision {
-            let pad = precision + 1 - scaled.len();
-            scaled.insert_str(0, &"0".repeat(pad));
-        }
-        let split = scaled.len() - precision;
-        scaled.insert(split, '.');
-    }
-    let (int_digits, frac_digits) = match scaled.split_once('.') {
+    let rendered = format!("{:.*}", precision, value);
+    let (int_digits, frac_digits) = match rendered.split_once('.') {
         Some((int_digits, frac_digits)) => (int_digits, frac_digits),
-        None => (scaled.as_str(), ""),
+        None => (rendered.as_str(), ""),
     };
     let mut out = String::new();
     if group {
@@ -487,9 +502,6 @@ fn format_fixed_magnitude(value: f64, precision: usize, group: bool) -> String {
     if precision > 0 {
         out.push('.');
         out.push_str(frac_digits);
-        for _ in frac_digits.len()..precision {
-            out.push('0');
-        }
     }
     out
 }
@@ -573,7 +585,7 @@ fn format_exponential(value: f64, precision: usize, upper: bool) -> String {
     let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let mut out = String::new();
-    if value.is_sign_negative() && value != 0.0 {
+    if value.is_sign_negative() {
         out.push('-');
     }
     out.push_str(mantissa);
@@ -624,9 +636,36 @@ fn format_net_percent(arg: &str, precision: usize) -> Option<String> {
     if negative {
         out.push('-');
     }
-    out.push_str(&format_fixed_magnitude(value * 100.0, precision, true));
+    out.push_str(&format_percent_magnitude(value, precision));
     out.push('%');
     Some(out)
+}
+
+/// `value.ToString("P<precision>")`'s floating-point body: `NumberToString`
+/// (`Number.Formatting.cs:3003-3018`) shifts `number.Scale` by 2 — a decimal
+/// shift of the exact binary digits, NOT a binary `* 100.0` — then rounds to
+/// `precision` decimals. Formatting `value` to `precision + 2` decimals with
+/// Rust's exact converter and moving the point two digits right is that same
+/// single rounding step (no double rounding, no multiply error).
+fn format_percent_magnitude(value: f64, precision: usize) -> String {
+    let rendered = format!("{:.*}", precision + 2, value);
+    let (int_digits, frac_digits) = match rendered.split_once('.') {
+        Some((int_digits, frac_digits)) => (int_digits, frac_digits),
+        None => (rendered.as_str(), "00"),
+    };
+    let mut shifted = String::with_capacity(int_digits.len() + 2);
+    shifted.push_str(int_digits);
+    shifted.push_str(&frac_digits[..2]);
+    // `0.001` at P0 renders "0.00" + "1..." -> shift "000": normalise.
+    let trimmed = shifted.trim_start_matches('0');
+    let int_part = if trimmed.is_empty() { "0" } else { trimmed };
+    let mut out = String::new();
+    out.push_str(&group_digits(int_part));
+    if precision > 0 {
+        out.push('.');
+        out.push_str(&frac_digits[2..]);
+    }
+    out
 }
 
 /// One .NET standard numeric specifier (`[DdFfNnGgEePpXx][precision]`) applied
@@ -665,17 +704,16 @@ fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
             ))
         }
         'G' | 'g' => {
-            // .NET formats `G` through the same general rule as a double
-            // (even for an integral argument: `long.MaxValue.ToString("G15")`
-            // is `9.22337203685478E+18`). A zero precision means the type's
-            // default precision, not zero significant digits
-            // (`(1234.5).ToString("G0")` is "1234.5").
-            let p = match precision {
-                Some(0) | None => 15,
-                Some(p) => p,
-            };
+            // .NET Core 3.0+ (`Number.Formatting.cs:521-536`): `G`/`G0` is
+            // the shortest round-trippable string; `G<n>` keeps `n`
+            // significant digits (even for an integral argument, which .NET
+            // formats through the double path: `long.MaxValue.ToString("G15")`
+            // is `9.22337203685478E+18`).
             let value: f64 = arg.parse().ok()?;
-            Some(format_net_general(value, p))
+            Some(match precision {
+                Some(0) | None => format_net_general_shortest(value),
+                Some(p) => format_net_general(value, p),
+            })
         }
         'P' | 'p' => format_net_percent(arg, precision.unwrap_or(2)),
         _ => None,
@@ -908,16 +946,60 @@ mod w4_f28_tests {
         assert_eq!(format_net("{0:+0;-#;}", &["-5".into()]), "-5");
     }
 
-    /// `G0` means the default precision, and `F`/`N` round .NET Framework's
-    /// 15-significant-digit decimal half away from zero.
+    /// .NET Core 3.0+ (`VariableText.cs:109` -> `StringBuilder.AppendFormat`):
+    /// `G0`/`G` is the shortest round-trippable string, and standard
+    /// specifiers round the exact binary value ties-to-even (`.NET Core`
+    /// `Dragon4Double`/`RoundNumber`), so `2.675` -> "2.67" and the exact tie
+    /// `0.125` -> "0.12", `2.5` at `N0` -> "2" (never the .NET Framework G15
+    /// double rounding, which printed "2.68"/"0.13"/"3").
     #[test]
-    fn standard_precision_and_rounding_follow_dotnet() {
+    fn standard_precision_and_rounding_follow_dotnet_core() {
         assert_eq!(format_net("{0:G0}", &["1234.5".into()]), "1234.5");
         assert_eq!(format_net("{0:G0}", &["1234".into()]), "1234");
-        assert_eq!(format_net("{0:F2}", &["2.675".into()]), "2.68");
-        assert_eq!(format_net("{0:F2}", &["0.125".into()]), "0.13");
+        assert_eq!(format_net("{0:F2}", &["2.675".into()]), "2.67");
+        assert_eq!(format_net("{0:F2}", &["0.125".into()]), "0.12");
         assert_eq!(format_net("{0:F2}", &["0.135".into()]), "0.14");
-        assert_eq!(format_net("{0:N0}", &["2.5".into()]), "3");
+        assert_eq!(format_net("{0:N0}", &["2.5".into()]), "2");
+        // Rust's exact formatter and .NET Core both use ties-to-even.
+        assert_eq!(format_net("{0:F0}", &["0.5".into()]), "0");
+        assert_eq!(format_net("{0:F0}", &["1.5".into()]), "2");
+        // `P` shifts the exact decimal digits by two places (no binary *100):
+        // 0.125 * 100 = 12.5 -> ties-to-even 12%.
+        assert_eq!(format_net("{0:P0}", &["0.125".into()]), "12%");
+        assert_eq!(format_net("{0:P2}", &["0.29".into()]), "29.00%");
+    }
+
+    /// .NET Core 3.0+ `double.ToString()` (`VariableText.cs:109`): the
+    /// shortest round-trippable string, not .NET Framework `G15`:
+    /// `1/3` has 16 significant digits, the general fixed/scientific switch
+    /// uses `-3..=max(digits, 17)` (`FormatGeneral`), and `-0.0` keeps its
+    /// sign.
+    #[test]
+    fn default_double_format_is_shortest_round_trip() {
+        use super::format_net_double;
+        use super::Substitution;
+        assert_eq!(
+            Substitution::Float(1.0 / 3.0).display(),
+            "0.3333333333333333"
+        );
+        assert_eq!(
+            Substitution::Float(std::f64::consts::PI).display(),
+            "3.141592653589793"
+        );
+        assert_eq!(format_net_double(2.675), "2.675");
+        assert_eq!(format_net_double(1e15), "1000000000000000");
+        assert_eq!(format_net_double(1e-4), "0.0001");
+        assert_eq!(format_net_double(1e-5), "1E-05");
+        assert_eq!(format_net_double(-0.0), "-0");
+        // `G<n>` respects the precision and keeps exact binary digits:
+        // `G17` of 1 trims to "1"; `G20` of PI is the documented .NET Core
+        // output `3.141592653589793116`.
+        assert_eq!(format_net("{0:G17}", &["1".into()]), "1");
+        assert_eq!(format_net("{0:G3}", &["1234.5".into()]), "1.23E+03");
+        assert_eq!(
+            format_net("{0:G20}", &["3.141592653589793".into()]),
+            "3.141592653589793116"
+        );
     }
 
     /// `{(?!?)?([a-zA-Z][\w\.]*)}`: the name body is Unicode `\w`, so a

@@ -302,6 +302,10 @@ impl ChainKind {
 pub struct ChainRule {
     pub kind: ChainKind,
     pub rule: Box<dyn ItemDropRule>,
+    /// `TryIfFailedRandomRoll.hideLootReport` / `TryIfSucceeded.hideLootReport`
+    /// / `TryIfDoesntFillConditions.hideLootReport` (`Chains.cs:9,35,61`):
+    /// when true the chain is skipped in `ReportDroprates` (`:26,52,78`).
+    pub hide_loot_report: bool,
 }
 
 /// The downcast hook the chain sugar needs to reach a concrete rule's
@@ -350,9 +354,9 @@ impl DropRateInfoChainFeed {
 /// `Chains.ReportDroprates` (`Chains.cs:24-30`, `:50-56`, `:76-82`): the
 /// chain attempt's own scaling — `TryIfFailedRandomRoll` reports its rule
 /// with the feed scaled by `1 - the parent's own rate`; `TryIfSucceeded` and
-/// `TryIfDoesntFillConditions` scale by the parent's rate itself. The C#'s
-/// `hideLootReport` flag (the chains that stay out of the report) is not
-/// modelled by the port's `ChainRule` — the chained rows are always reported.
+/// `TryIfDoesntFillConditions` scale by the parent's rate itself. A chain with
+/// `hide_loot_report` true reports nothing (`if (!hideLootReport)` in all
+/// three attempts, `Chains.cs:26,52,78`).
 fn report_chained_rules(
     chains: &[ChainRule],
     personal_drop_rate: f32,
@@ -360,6 +364,9 @@ fn report_chained_rules(
     feed: &DropRateInfoChainFeed,
 ) {
     for chain in chains {
+        if chain.hide_loot_report {
+            continue;
+        }
         let scale = match chain.kind {
             ChainKind::OnFailedRoll => 1.0 - personal_drop_rate,
             ChainKind::OnSuccess | ChainKind::OnDoesntFillConditions => personal_drop_rate,
@@ -438,11 +445,18 @@ pub struct ItemDropDatabase {
     /// `ItemDropDatabase._globalEntries` — applied to EVERY npc before the
     /// per-net-id entries (`GetRulesForNPCID`, `ItemDropDatabase.cs:41-52`).
     globals: Vec<Box<dyn ItemDropRule>>,
-    rules: std::collections::BTreeMap<i32, Vec<Box<dyn ItemDropRule>>>,
+    /// One shared `Arc` per registered entry: `RegisterToMultipleNPCs`
+    /// (`ItemDropDatabase.cs:83-90`) registers the SAME object under every
+    /// id, so `RemoveFromMultipleNPCs` removes it from all of them by
+    /// reference (`:110-138`).
+    rules: std::collections::BTreeMap<i32, Vec<std::sync::Arc<dyn ItemDropRule>>>,
 }
 
 #[allow(dead_code)]
-fn _db_key_type_check(db: &ItemDropDatabase, net_id: i32) -> &[Box<dyn ItemDropRule>] {
+fn _db_key_type_check(
+    db: &ItemDropDatabase,
+    net_id: i32,
+) -> &[std::sync::Arc<dyn ItemDropRule>] {
     db.rules.get(&net_id).map(|v| v.as_slice()).unwrap_or(&[])
 }
 
@@ -451,34 +465,52 @@ impl ItemDropDatabase {
         Self::default()
     }
 
-    /// `RegisterToNPC` (`ItemDropDatabase.cs:33`).
+    /// `RegisterToNPC` (`ItemDropDatabase.cs:61-72`).
+    ///
+    /// The C# expands a positive `type` to every negative net id in
+    /// `_npcNetIdsByType`; this port has no runtime type→family map — the
+    /// family expansion is the table generator's job (`tools/gen_loot.py`
+    /// via `NPCID.NetIdMap`, and the hand-written slime slice lists the
+    /// negative ids explicitly), so this container stores exactly the
+    /// `net_id` it is given.
     pub fn register_to_npc(&mut self, net_id: i32, rule: Box<dyn ItemDropRule>) {
-        self.rules.entry(net_id).or_default().push(rule);
+        self.rules
+            .entry(net_id)
+            .or_default()
+            .push(std::sync::Arc::from(rule));
     }
 
-    /// `RegisterToMultipleNPCs`.
+    /// `RegisterToMultipleNPCs` (`ItemDropDatabase.cs:83-90`): creates ONE
+    /// entry (`make_rule` runs once) and registers that same object under
+    /// every id, returning its handle like the C# returns `entry`.
     pub fn register_to_multiple(
         &mut self,
         net_ids: &[i32],
         make_rule: &dyn Fn() -> Box<dyn ItemDropRule>,
-    ) {
+    ) -> std::sync::Arc<dyn ItemDropRule> {
+        let entry: std::sync::Arc<dyn ItemDropRule> = std::sync::Arc::from(make_rule());
         for id in net_ids {
-            self.rules.entry(*id).or_default().push(make_rule());
+            self.rules
+                .entry(*id)
+                .or_default()
+                .push(std::sync::Arc::clone(&entry));
         }
+        entry
     }
 
-    /// `RemoveFromMultipleNPCs` (`ItemDropDatabase.cs:108-116`): removes the
-    /// EXACT registered `entry` (the C# `List.Remove(entry)` reference match)
-    /// wherever it sits in each id's list — not whichever rule happened to be
-    /// registered last.
+    /// `RemoveFromMultipleNPCs` (`ItemDropDatabase.cs:131-138`, `:110-116`):
+    /// removes the EXACT registered `entry` (the C# `List.Remove(entry)`
+    /// reference match) wherever it sits in each id's list — because
+    /// `register_to_multiple` shares one `Arc`, the same handle is removed
+    /// from EVERY listed id, not just one.
     pub fn remove_from_multiple(&mut self, net_ids: &[i32], entry: &dyn ItemDropRule) {
+        let wanted: *const dyn ItemDropRule = entry;
         for id in net_ids {
             if let Some(list) = self.rules.get_mut(id) {
-                if let Some(pos) = list.iter().position(|rule| {
-                    let registered: *const dyn ItemDropRule = &**rule;
-                    let wanted: *const dyn ItemDropRule = entry;
-                    std::ptr::eq(registered, wanted)
-                }) {
+                if let Some(pos) = list
+                    .iter()
+                    .position(|rule| std::ptr::eq(std::sync::Arc::as_ptr(rule), wanted))
+                {
                     list.remove(pos);
                 }
             }
@@ -503,7 +535,10 @@ impl ItemDropDatabase {
         drops
     }
 
-    pub fn rules_for_npc(&self, net_id: i32) -> &[Box<dyn ItemDropRule>] {
+    pub fn rules_for_npc(
+        &self,
+        net_id: i32,
+    ) -> &[std::sync::Arc<dyn ItemDropRule>] {
         self.rules.get(&net_id).map(|v| v.as_slice()).unwrap_or(&[])
     }
 }
@@ -1529,6 +1564,7 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
         self.chains_mut().push(ChainRule {
             kind: ChainKind::OnFailedRoll,
             rule,
+            hide_loot_report: false,
         });
         self
     }
@@ -1536,6 +1572,7 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
         self.chains_mut().push(ChainRule {
             kind: ChainKind::OnSuccess,
             rule,
+            hide_loot_report: false,
         });
         self
     }
@@ -1546,6 +1583,7 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
         self.chains_mut().push(ChainRule {
             kind: ChainKind::OnDoesntFillConditions,
             rule,
+            hide_loot_report: false,
         });
         self
     }
@@ -1555,40 +1593,71 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
 /// `Chains.OnSuccess`/`OnFailedRoll`/`OnFailedConditions` over `IItemDropRule`
 /// references; the `self: Box<Self>` receivers do not erase across `dyn`).
 ///
-/// These return the PARENT (`rule`) so a builder chain keeps the root to
-/// register — the C# methods `return ruleToChain` instead (`Chains.cs:93-109`).
-/// That is why the generated table nests them
-/// (`chain_on_failed_roll(chain_on_failed_roll(root, a), b)`) and stays
-/// equivalent to the C# even though the returned object differs.
+/// C# `rule.OnFailedRoll(A).OnFailedRoll(B)` mutates the chain list and
+/// returns `ruleToChain` (`Chains.cs:93-97`), so the fluent chain is serial
+/// `rule -> A -> B`. A Rust `Box<dyn ItemDropRule>` builder that returned the
+/// newly chained sub-rule would lose the registered root, so these return the
+/// PARENT (`rule`) and the caller expresses the C# serial chain by
+/// RIGHT-nesting: `chain_on_failed_roll(root, chain_on_failed_roll(a, b))`
+/// builds `root -> a -> b`. The LEFT-nested form
+/// `chain_on_failed_roll(chain_on_failed_roll(root, a), b)` attaches `a` and
+/// `b` as independent siblings on `root` (the AUDIT 3 c3095 / F074
+/// flattening bug) — always right-nest.
 pub fn chain_on_success(
-    mut rule: Box<dyn ItemDropRule>,
+    rule: Box<dyn ItemDropRule>,
     sub: Box<dyn ItemDropRule>,
 ) -> Box<dyn ItemDropRule> {
-    rule.chains_mut().push(ChainRule {
-        kind: ChainKind::OnSuccess,
-        rule: sub,
-    });
-    rule
+    push_chain(rule, ChainKind::OnSuccess, sub, false)
 }
 
 pub fn chain_on_failed_roll(
-    mut rule: Box<dyn ItemDropRule>,
+    rule: Box<dyn ItemDropRule>,
     sub: Box<dyn ItemDropRule>,
 ) -> Box<dyn ItemDropRule> {
-    rule.chains_mut().push(ChainRule {
-        kind: ChainKind::OnFailedRoll,
-        rule: sub,
-    });
-    rule
+    push_chain(rule, ChainKind::OnFailedRoll, sub, false)
 }
 
 pub fn chain_on_failed_conditions(
-    mut rule: Box<dyn ItemDropRule>,
+    rule: Box<dyn ItemDropRule>,
     sub: Box<dyn ItemDropRule>,
 ) -> Box<dyn ItemDropRule> {
+    push_chain(rule, ChainKind::OnDoesntFillConditions, sub, false)
+}
+
+/// The same builders with C#'s `hideLootReport: true` (`Chains.cs:93-109`,
+/// `ItemDropDatabase.cs:218,219,356,363,365,434,435,663`): the chain still
+/// fires in the drop roll, but its rows stay out of the bestiary report.
+pub fn chain_on_success_hidden(
+    rule: Box<dyn ItemDropRule>,
+    sub: Box<dyn ItemDropRule>,
+) -> Box<dyn ItemDropRule> {
+    push_chain(rule, ChainKind::OnSuccess, sub, true)
+}
+
+pub fn chain_on_failed_roll_hidden(
+    rule: Box<dyn ItemDropRule>,
+    sub: Box<dyn ItemDropRule>,
+) -> Box<dyn ItemDropRule> {
+    push_chain(rule, ChainKind::OnFailedRoll, sub, true)
+}
+
+pub fn chain_on_failed_conditions_hidden(
+    rule: Box<dyn ItemDropRule>,
+    sub: Box<dyn ItemDropRule>,
+) -> Box<dyn ItemDropRule> {
+    push_chain(rule, ChainKind::OnDoesntFillConditions, sub, true)
+}
+
+fn push_chain(
+    mut rule: Box<dyn ItemDropRule>,
+    kind: ChainKind,
+    sub: Box<dyn ItemDropRule>,
+    hide_loot_report: bool,
+) -> Box<dyn ItemDropRule> {
     rule.chains_mut().push(ChainRule {
-        kind: ChainKind::OnDoesntFillConditions,
+        kind,
         rule: sub,
+        hide_loot_report,
     });
     rule
 }
@@ -2783,6 +2852,48 @@ mod report_tests {
     }
 
     #[test]
+    fn hidden_chains_are_skipped_in_the_drop_report() {
+        // `Chains.cs:24-30`, `:50-56`, `:76-82`: `if (!hideLootReport)` skips
+        // the chained rule's `ReportDroprates` for all three chain attempts.
+        let mut drops = Vec::new();
+        let rule = chain_on_success_hidden(
+            CommonDrop::new(1835, 1, 1, 1),
+            CommonDrop::new(1836, 1, 30, 60),
+        );
+        rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].item_id, 1835);
+
+        // Control: without `hideLootReport` the chained row is reported.
+        let mut drops = Vec::new();
+        let rule = chain_on_success(
+            CommonDrop::new(1835, 1, 1, 1),
+            CommonDrop::new(1836, 1, 30, 60),
+        );
+        rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(
+            drops.iter().map(|d| d.item_id).collect::<Vec<_>>(),
+            vec![1835, 1836]
+        );
+
+        // The other two chain kinds honour the same flag.
+        let mut drops = Vec::new();
+        let rule = chain_on_failed_roll_hidden(
+            CommonDrop::new(1, 10, 1, 1),
+            CommonDrop::new(2, 1, 1, 1),
+        );
+        rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+        let mut drops = Vec::new();
+        let rule = chain_on_failed_conditions_hidden(
+            CommonDrop::new(1, 10, 1, 1),
+            CommonDrop::new(2, 1, 1, 1),
+        );
+        rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(drops.len(), 1);
+    }
+
+    #[test]
     fn the_database_reports_the_rows_of_one_npc() {
         // `BestiaryDatabase.ExtractDropsForNPC` (`BestiaryDatabase.cs:70-88`).
         let mut db = ItemDropDatabase::new();
@@ -3306,16 +3417,59 @@ mod tests {
     #[test]
     fn database_registers_and_removes_per_net_id() {
         let mut db = ItemDropDatabase::new();
-        db.register_to_multiple(&[1, -3], &|| CommonDrop::new(23, 1, 1, 2));
+        let entry = db.register_to_multiple(&[1, -3], &|| CommonDrop::new(23, 1, 1, 2));
         db.register_to_npc(1, CommonDrop::new(99, 1, 1, 1));
         assert_eq!(db.rules_for_npc(1).len(), 2);
         assert_eq!(db.rules_for_npc(-3).len(), 1);
         assert_eq!(db.rules_for_npc(50).len(), 0);
-        // `RemoveFromMultipleNPCs` is the C# `List.Remove(entry)` REFERENCE match
-        // (`ItemDropDatabase.cs:108-116`), so a value-equal rule is not removed.
+        // `RegisterToMultipleNPCs` registers one shared entry
+        // (`ItemDropDatabase.cs:83-90`): a value-equal rule is a different
+        // object and is NOT removed (`List.Remove(entry)` is a reference
+        // match, `:110-116`).
         let other = CommonDrop::new(23, 1, 1, 2);
         db.remove_from_multiple(&[1], &*other);
         assert_eq!(db.rules_for_npc(1).len(), 2);
+        // The returned entry handle IS the registered object, so
+        // `RemoveFromMultipleNPCs` removes it from every listed id.
+        db.remove_from_multiple(&[1, -3], entry.as_ref());
+        assert_eq!(db.rules_for_npc(1).len(), 1);
+        assert_eq!(db.rules_for_npc(-3).len(), 0);
+        let rows = db.report_droprates(1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_id, 99);
+    }
+
+    #[test]
+    fn right_nested_chains_are_serial_like_the_fluent_csharp() {
+        // Chains.cs:93-97 returns `ruleToChain`, so C#
+        // `root.OnSuccess(a).OnFailedRoll(b)` is the serial chain
+        // root -> a -> b. The builder returns the parent, so the right-nested
+        // form `chain_on_success(root, chain_on_failed_roll(a, b))` must
+        // reach `b` after `a` fails; the old left-nested form attached both
+        // as siblings on root and never ran `b` (AUDIT 3 c3095).
+        let mut rng = crate::tile_light::FastRandom::new(21);
+        let root = CommonDrop::new(1, 1, 1, 1);
+        let a = CommonDrop::with_numerator(2, 1, 1, 1, 0);
+        let b = CommonDrop::new(3, 1, 1, 1);
+        let rule = chain_on_success(root, chain_on_failed_roll(a, b));
+        let mut out = Vec::new();
+        resolve_rule(rule.as_ref(), &mut info(&mut rng), &mut out);
+        assert_eq!(
+            out.iter().map(|d| d.item).collect::<Vec<_>>(),
+            vec![1, 3],
+            "a fails, so its OnFailedRoll chain b must fire"
+        );
+
+        // Control: the flattened sibling form leaves root's OnFailedRoll
+        // sibling keyed on root's SUCCESS result, so it never fires.
+        let mut rng = crate::tile_light::FastRandom::new(21);
+        let root = CommonDrop::new(1, 1, 1, 1);
+        let a = CommonDrop::with_numerator(2, 1, 1, 1, 0);
+        let b = CommonDrop::new(3, 1, 1, 1);
+        let rule = chain_on_failed_roll(chain_on_success(root, a), b);
+        let mut out = Vec::new();
+        resolve_rule(rule.as_ref(), &mut info(&mut rng), &mut out);
+        assert_eq!(out.iter().map(|d| d.item).collect::<Vec<_>>(), vec![1]);
     }
 
     #[test]

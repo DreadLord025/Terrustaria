@@ -2,9 +2,9 @@
 //! resolves to.
 //!
 //! Ports the per-tile half of `MapHelper.CreateMapTile`
-//! (`decompiled/Terraria/Map/MapHelper.cs:1900-1923`): `GetTileType`
-//! (`:1925-1985`), `GetTileBaseOption` (`:2083-3005`), `GetWallType`
-//! (`:1987-2025`) and `GetBackgroundType` (`:2027-2076`).
+//! (`decompiled/Terraria/Map/MapHelper.cs:1901-1924`): `GetTileType`
+//! (`:1926-1986`), `GetTileBaseOption` (`:2085-3029`), `GetWallType`
+//! (`:1988-2026`) and `GetBackgroundType` (`:2028-2077`).
 
 use crate::drawdata::cactus_type;
 use crate::mapdata::WALL_COUNT;
@@ -17,15 +17,18 @@ use crate::world::World;
 use super::colors::{calc_sky_gradient, color_table};
 use super::{liquid_index, MapTile};
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`): set once in the static
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`): set once in the static
 /// constructor, 380 on every world size.
 const BEACH_DISTANCE: i32 = 380;
 
-/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:932`): `CaptureSceneState`
+/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:46`): `CaptureSceneState`
 /// divides the scene snow count by this to get `sceneSnowiness`.
 const SNOW_TILE_MAX: i32 = 6000;
 
 /// `Main.Map[x, y].Type` read from our row-major map slice (`World::index`).
+/// Out-of-bounds coordinates read 0 instead of throwing like the C#
+/// `WorldMap` indexer (`WorldMap.cs:20` `_tiles[x, y]`); real callers stay in
+/// bounds, and the scan test below uses in-bounds coordinates.
 fn map_type_at(world: &World, map: &[MapTile], x: i32, y: i32) -> u16 {
     if !world.in_bounds(x, y) {
         return 0;
@@ -33,7 +36,7 @@ fn map_type_at(world: &World, map: &[MapTile], x: i32, y: i32) -> u16 {
     map.get(world.index(x, y)).map_or(0, |t| t.ty)
 }
 
-/// `MapHelper.GetTileType` (`MapHelper.cs:1925-1985`).
+/// `MapHelper.GetTileType` (`MapHelper.cs:1926-1986`).
 ///
 /// `fullbrightBlock()` (`bTileHeader3 & 0x80`) maps to [`FLAG_FULLBRIGHT`]
 /// (ruling 2); `invisibleBlock()` (`bTileHeader3 & 0x20`) lives in
@@ -60,9 +63,9 @@ pub(super) fn get_tile_type(
         .get(tile.kind as usize)
         .copied()
         .unwrap_or(0) as i32;
-    // `MapHelper.cs:1933` `tile.invisibleBlock()` lives in `World.extras`.
+    // `MapHelper.cs:1934` `tile.invisibleBlock()` lives in `World.extras`.
     let invisible = world.invisible_block(i, j);
-    // `MapHelper.cs:1934`: glow-coated Echo blocks must NOT force full light.
+    // `MapHelper.cs:1935`: glow-coated Echo blocks must NOT force full light.
 
     if tile.flags & FLAG_FULLBRIGHT != 0 && !invisible {
         *new_light = 255;
@@ -73,10 +76,11 @@ pub(super) fn get_tile_type(
     }
     match num {
         5 => {
-            // `MapHelper.cs:1945-1951`: mushroom-tree trunks use option 1.
+            // `MapHelper.cs:1946-1952`: mushroom-tree trunks use option 1.
             // `WorldGen.IsThisAMushroomTree` = `GetTreeType(i,j) ==
-            // TreeTypes.Mushroom` (`WorldGen.cs:63121-63124`), i.e. the
-            // trunk column's ground tile is 70.
+            // TreeTypes.Mushroom` (`WorldGen.cs:63747-63750`; `GetTreeType`
+            // case 70 at `:63711-63712`), i.e. the trunk column's ground tile
+            // is 70.
             if tree_type_and_bottom(world, i, j).0 == TreeType::Mushroom {
                 *base_option = 1;
             }
@@ -106,7 +110,7 @@ pub(super) fn get_tile_type(
         _ => {}
     }
     if *base_type != 0 {
-        // `MapHelper.GetTileBaseOption` (MapHelper.cs:1975).
+        // `MapHelper.GetTileBaseOption` (MapHelper.cs:1976).
         *base_option = get_tile_base_option_scene(i, j, num as u16, tile, world, scene) as i32;
         if num == 160 {
             *new_color = 0;
@@ -116,7 +120,7 @@ pub(super) fn get_tile_type(
     }
 }
 
-/// `MapHelper.GetTileBaseOption` (`MapHelper.cs:2083-3005`): the colour variant
+/// `MapHelper.GetTileBaseOption` (`MapHelper.cs:2085-3029`): the colour variant
 /// within a tile's option list, added to `baseType` to index the packed
 /// `colorLookup`.
 ///
@@ -124,11 +128,11 @@ pub(super) fn get_tile_type(
 /// scene-dependent cases read data from the live `SceneMetrics` /
 /// `WorldGen` helpers:
 /// - `461`  — `Main.SceneMetrics.ZoneCorrupt/ZoneCrimson/ZoneHallow`
-///   (`MapHelper.cs:2109-2122`)
-/// - `80`   — `WorldGen.GetCactusType` (`MapHelper.cs:2123-2143`)
+///   (`MapHelper.cs:2111-2124`)
+/// - `80`   — `WorldGen.GetCactusType` (`MapHelper.cs:2125-2145`)
 /// - `529`  — `WorldGen.GetBiomeInfluence` + the beach arm
-///   (`MapHelper.cs:2144-2162`)
-/// - `530`  — `WorldGen.GetBiomeInfluence` (`MapHelper.cs:2163-2178`)
+///   (`MapHelper.cs:2146-2174`)
+/// - `530`  — `WorldGen.GetBiomeInfluence` (`MapHelper.cs:2175-2193`)
 #[allow(unused_assignments)] // `case 4` mirrors the source's assign-then-overwrite.
 pub fn get_tile_base_option(
     x: i32,
@@ -166,7 +170,7 @@ pub fn get_tile_base_option_scene(
             base_option = (x + y) % 9;
         }
         461 => {
-            // MapHelper.cs:2109-2122: the scene zone flags pick the tint.
+            // MapHelper.cs:2111-2124: the scene zone flags pick the tint.
             if let Some(s) = scene {
                 if s.zone_corrupt {
                     base_option = 1;
@@ -178,7 +182,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         80 => {
-            // MapHelper.cs:2123-2143: `WorldGen.GetCactusType(x, y, frameX,
+            // MapHelper.cs:2125-2145: `WorldGen.GetCactusType(x, y, frameX,
             // frameY, out evil, out good, out crimson)` then 1/2/3/0.
             let (evil, good, crimson) =
                 cactus_type(world, x, y, tile.frame_x, tile.frame_y);
@@ -193,7 +197,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         529 => {
-            // MapHelper.cs:2144-2162: one-tile influence at (x, y+1).
+            // MapHelper.cs:2146-2174: one-tile influence at (x, y+1).
             let num = y + 1;
             let (corrupt, crimson, hallowed) = biome_influence(world, x, x, num, num);
             let max = corrupt.max(crimson).max(hallowed);
@@ -212,7 +216,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         530 => {
-            // MapHelper.cs:2163-2178: the plant's 4-wide ground rect.
+            // MapHelper.cs:2175-2193: the plant's 4-wide ground rect.
             let num2 = y - tile.frame_y as i32 % 36 / 18 + 2;
             let num3 = x - tile.frame_x as i32 % 54 / 18;
             let (corrupt, crimson, hallowed) =
@@ -231,7 +235,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         19 => {
-            // MapHelper.cs:2179-2188.
+            // MapHelper.cs:2194-2203.
             let num = frame_y / 18;
             base_option = 0;
             if num == 48 {
@@ -239,7 +243,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         15 => {
-            // MapHelper.cs:2189-2198.
+            // MapHelper.cs:2204-2213.
             let num = frame_y / 40;
             base_option = 0;
             if num == 1 || num == 20 {
@@ -247,22 +251,22 @@ pub fn get_tile_base_option_scene(
             }
         }
         518 | 519 => {
-            // MapHelper.cs:2199-2202.
+            // MapHelper.cs:2214-2217.
             base_option = frame_y / 18;
         }
         4 => {
-            // MapHelper.cs:2203-2209: assigns 1 then unconditionally 0.
+            // MapHelper.cs:2218-2224: assigns 1 then unconditionally 0.
             if frame_x < 66 {
                 base_option = 1;
             }
             base_option = 0;
         }
         572 => {
-            // MapHelper.cs:2210-2212.
+            // MapHelper.cs:2225-2227.
             base_option = frame_y / 36;
         }
         21 | 441 => {
-            // MapHelper.cs:2213-2239.
+            // MapHelper.cs:2228-2254.
             base_option = match frame_x / 36 {
                 1 | 2 | 10 | 13 | 15 => 1,
                 3 | 4 => 2,
@@ -272,7 +276,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         467 | 468 => {
-            // MapHelper.cs:2240-2278.
+            // MapHelper.cs:2255-2293.
             let num = frame_x / 36;
             base_option = match num {
                 0..=11 => num,
@@ -283,7 +287,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         560 => {
-            // MapHelper.cs:2279-2291.
+            // MapHelper.cs:2294-2306.
             let num = frame_x / 36;
             if (0..=2).contains(&num) {
                 base_option = num;
@@ -292,7 +296,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         28 | 653 => {
-            // MapHelper.cs:2292-2342.
+            // MapHelper.cs:2307-2357.
             base_option = if frame_y < 144 {
                 0
             } else if frame_y < 252 {
@@ -320,19 +324,19 @@ pub fn get_tile_base_option_scene(
             };
         }
         27 => {
-            // MapHelper.cs:2343-2352.
+            // MapHelper.cs:2358-2367.
             base_option = if frame_y < 34 { 1 } else { 0 };
         }
         31 | 696 => {
-            // MapHelper.cs:2353-2363.
+            // MapHelper.cs:2368-2378.
             base_option = if frame_x >= 36 { 1 } else { 0 };
         }
         26 | 695 => {
-            // MapHelper.cs:2364-2374.
+            // MapHelper.cs:2379-2389.
             base_option = if frame_x >= 54 { 1 } else { 0 };
         }
         137 => {
-            // MapHelper.cs:2375-2391.
+            // MapHelper.cs:2390-2406.
             base_option = match frame_y / 18 {
                 1 | 2 | 3 | 4 => 1,
                 5 => 2,
@@ -340,7 +344,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         82 | 83 | 84 => {
-            // MapHelper.cs:2392-2423.
+            // MapHelper.cs:2407-2438.
             base_option = if frame_x < 18 {
                 0
             } else if frame_x < 36 {
@@ -358,11 +362,11 @@ pub fn get_tile_base_option_scene(
             };
         }
         591 => {
-            // MapHelper.cs:2424-2426.
+            // MapHelper.cs:2439-2441.
             base_option = frame_x / 36;
         }
         105 => {
-            // MapHelper.cs:2427-2440.
+            // MapHelper.cs:2442-2455.
             base_option = if frame_x >= 1548 && frame_x <= 1654 {
                 1
             } else if frame_x >= 1656 && frame_x <= 1798 {
@@ -372,19 +376,19 @@ pub fn get_tile_base_option_scene(
             };
         }
         133 => {
-            // MapHelper.cs:2441-2450.
+            // MapHelper.cs:2456-2465.
             base_option = if frame_x < 52 { 0 } else { 1 };
         }
         134 => {
-            // MapHelper.cs:2451-2460.
+            // MapHelper.cs:2466-2475.
             base_option = if frame_x < 28 { 0 } else { 1 };
         }
         149 => {
-            // MapHelper.cs:2461-2463.
+            // MapHelper.cs:2476-2478.
             base_option = y % 3;
         }
         165 | 693 | 694 => {
-            // MapHelper.cs:2464-2487.
+            // MapHelper.cs:2479-2502.
             base_option = if frame_x < 54 {
                 0
             } else if frame_x < 106 {
@@ -398,7 +402,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         178 => {
-            // MapHelper.cs:2488-2517.
+            // MapHelper.cs:2503-2532.
             base_option = if frame_x < 18 {
                 0
             } else if frame_x < 36 {
@@ -416,7 +420,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         184 => {
-            // MapHelper.cs:2518-2563 (no final else: >= 242 leaves it untouched).
+            // MapHelper.cs:2533-2578 (no final else: >= 242 leaves it untouched).
             if frame_x < 22 {
                 base_option = 0;
             } else if frame_x < 44 {
@@ -442,7 +446,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         650 => {
-            // MapHelper.cs:2564-2600 (no final else).
+            // MapHelper.cs:2579-2615 (no final else).
             let num = frame_x / 18;
             if num < 6 || num == 28 || num == 29 || num == 30 || num == 31 || num == 32 {
                 base_option = 0;
@@ -463,7 +467,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         649 => {
-            // MapHelper.cs:2601-2637 (no final else).
+            // MapHelper.cs:2616-2654 (no final else).
             let num = frame_x / 36 + (frame_y / 18 - 1) * 18;
             if num < 6
                 || num == 19
@@ -495,7 +499,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         185 => {
-            // MapHelper.cs:2638-2711: frame Y selects the 650 or 649 layout.
+            // MapHelper.cs:2655-2731: frame Y selects the 650 or 649 layout.
             if frame_y < 18 {
                 let num = frame_x / 18;
                 if num < 6 || num == 28 || num == 29 || num == 30 || num == 31 || num == 32 {
@@ -548,7 +552,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         186 | 647 => {
-            // MapHelper.cs:2712-2737 (no final else).
+            // MapHelper.cs:2732-2757 (no final else).
             let num = frame_x / 54;
             if num < 7 {
                 base_option = 2;
@@ -563,7 +567,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         187 | 648 => {
-            // MapHelper.cs:2738-2791 (no final else).
+            // MapHelper.cs:2758-2813 (no final else).
             let num = frame_x / 54 + frame_y / 36 * 36;
             if num < 3 || num == 14 || num == 15 || num == 16 {
                 base_option = 0;
@@ -592,15 +596,15 @@ pub fn get_tile_base_option_scene(
             }
         }
         227 => {
-            // MapHelper.cs:2792-2794.
+            // MapHelper.cs:2814-2816.
             base_option = frame_x / 34;
         }
         129 => {
-            // MapHelper.cs:2795-2804.
+            // MapHelper.cs:2817-2826.
             base_option = if frame_x >= 324 { 1 } else { 0 };
         }
         240 => {
-            // MapHelper.cs:2805-2868.
+            // MapHelper.cs:2827-2892.
             let num = frame_x / 54 + frame_y / 54 * 36;
             if (0..=11).contains(&num)
                 || (47..=53).contains(&num)
@@ -627,7 +631,7 @@ pub fn get_tile_base_option_scene(
             }
         }
         242 => {
-            // MapHelper.cs:2869-2881.
+            // MapHelper.cs:2893-2905.
             let num = frame_y / 72;
             base_option = if frame_x / 106 == 0 && (22..=24).contains(&num) {
                 1
@@ -636,7 +640,7 @@ pub fn get_tile_base_option_scene(
             };
         }
         440 => {
-            // MapHelper.cs:2882-2891.
+            // MapHelper.cs:2906-2915.
             let mut num = frame_x / 54;
             if num > 6 {
                 num = 6;
@@ -644,7 +648,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         457 => {
-            // MapHelper.cs:2892-2901.
+            // MapHelper.cs:2916-2925.
             let mut num = frame_x / 36;
             if num > 4 {
                 num = 4;
@@ -652,7 +656,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         453 => {
-            // MapHelper.cs:2902-2911.
+            // MapHelper.cs:2926-2935.
             let mut num = frame_x / 36;
             if num > 2 {
                 num = 2;
@@ -660,7 +664,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         419 => {
-            // MapHelper.cs:2912-2921.
+            // MapHelper.cs:2936-2945.
             let mut num = frame_x / 18;
             if num > 2 {
                 num = 2;
@@ -668,7 +672,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         428 => {
-            // MapHelper.cs:2922-2931.
+            // MapHelper.cs:2946-2955.
             let mut num = frame_y / 18;
             if num > 3 {
                 num = 3;
@@ -676,7 +680,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         420 => {
-            // MapHelper.cs:2932-2941.
+            // MapHelper.cs:2956-2965.
             let mut num = frame_y / 18;
             if num > 5 {
                 num = 5;
@@ -684,7 +688,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         423 => {
-            // MapHelper.cs:2942-2951.
+            // MapHelper.cs:2966-2975.
             let mut num = frame_y / 18;
             if num > 6 {
                 num = 6;
@@ -692,7 +696,7 @@ pub fn get_tile_base_option_scene(
             base_option = num;
         }
         493 => {
-            // MapHelper.cs:2952-2977.
+            // MapHelper.cs:2976-3001.
             base_option = if frame_x < 18 {
                 0
             } else if frame_x < 36 {
@@ -708,11 +712,11 @@ pub fn get_tile_base_option_scene(
             };
         }
         548 => {
-            // MapHelper.cs:2978-2987.
+            // MapHelper.cs:3002-3011.
             base_option = if frame_x / 54 < 7 { 0 } else { 1 };
         }
         597 => {
-            // MapHelper.cs:2988-3000.
+            // MapHelper.cs:3012-3024.
             let num = frame_x / 54;
             if (0..=10).contains(&num) {
                 base_option = num;
@@ -721,14 +725,14 @@ pub fn get_tile_base_option_scene(
             }
         }
         _ => {
-            // MapHelper.cs:3001-3003.
+            // MapHelper.cs:3025-3029.
             base_option = 0;
         }
     }
     base_option as u8
 }
 
-/// `WorldGen.GetBiomeInfluence` (`WorldGen.cs:47750-47775`): count the tiles
+/// `WorldGen.GetBiomeInfluence` (`WorldGen.cs:48216-48243`): count the tiles
 /// whose `TileID.Sets` membership is corrupt/crimson/hallow in the inclusive
 /// rect.
 fn biome_influence(
@@ -760,7 +764,7 @@ fn biome_influence(
     (corrupt, crimson, hallowed)
 }
 
-/// `MapHelper.GetWallType` (`MapHelper.cs:1987-2025`).
+/// `MapHelper.GetWallType` (`MapHelper.cs:1988-2026`).
 ///
 /// `invisibleWall()` (`bTileHeader3 & 0x40`) and `fullbrightWall()`
 /// (`sTileHeader & 0x8000`) both ride `World.extras` (`World::invisible_wall`
@@ -775,19 +779,19 @@ pub(super) fn get_wall_type(
     base_type: &mut i32,
     base_option: &mut i32,
 ) {
-    // `MapHelper.cs:1989` `tileCache.invisibleWall()`.
+    // `MapHelper.cs:1990` `tileCache.invisibleWall()`.
     let invisible = world.invisible_wall(i, j);
-    // `MapHelper.cs:1990-1993`: only a shown wall can force full light.
+    // `MapHelper.cs:1991-1994`: only a shown wall can force full light.
     if tile.wall > 0 && world.fullbright_wall(i, j) && !invisible {
         *new_light = 255;
     }
     if tile.liquid > 32 {
-        // Tile.liquidType() -> LIQUID_COLORS slot (MapHelper.cs:1996-1998).
+        // Tile.liquidType() -> LIQUID_COLORS slot (MapHelper.cs:1995-1998).
         *base_type = color_table().liquid_position as i32 + liquid_index(tile.liquid_kind()) as i32;
     } else if !invisible && tile.wall > 0 && (tile.wall as usize) < WALL_COUNT {
         let wall = tile.wall as usize;
         *base_type = color_table().wall_lookup[wall] as i32;
-        // `tile.wallColor()` — `MapHelper.cs:2002`; the wall paint lives in
+        // `tile.wallColor()` — `MapHelper.cs:2004`; the wall paint lives in
         // `World.extras` (`World::wall_paint`), not in the packed `Tile`.
         *new_color = world.wall_paint(i, j) as i32;
         match tile.wall {
@@ -798,7 +802,7 @@ pub(super) fn get_wall_type(
     }
 }
 
-/// `MapHelper.GetBackgroundType` (`MapHelper.cs:2027-2076`).
+/// `MapHelper.GetBackgroundType` (`MapHelper.cs:2028-2077`).
 pub(super) fn get_background_type(
     world: &World,
     map: &[MapTile],
@@ -817,16 +821,16 @@ pub(super) fn get_background_type(
         *new_light = 255;
         return calc_sky_gradient(j, world.world_surface);
     }
-    // Main.UnderworldLayer == Main.maxTilesY - 200 (Main.cs:2790).
+    // Main.UnderworldLayer == Main.maxTilesY - 200 (Main.cs:3000).
     let underworld_layer = world.height - 200;
     if j < underworld_layer {
         let mut b = 0u8;
-        // `MapHelper.cs:2042-2067`: `WorldGen.generatingWorld` is moot (the
+        // `MapHelper.cs:2042-2068`: `WorldGen.generatingWorld` is moot (the
         // port creates no map tiles during worldgen). Inside
         // `MapHelper.sceneArea` the source uses the proportional
         // `sceneSnowiness`; outside it scans the ±(36..30) map window.
         if let Some(s) = scene.filter(|s| scene_area_contains(*s, i, j)) {
-            // `:2066`: `(byte)(Utils.Clamp(sceneSnowiness, 0f, 1f) * 255f)`.
+            // `:2067`: `(byte)(Utils.Clamp(sceneSnowiness, 0f, 1f) * 255f)`.
             let snowiness =
                 (s.snow_tile_count as f32 / SNOW_TILE_MAX as f32).clamp(0.0, 1.0);
             b = (snowiness * 255.0) as u8;
@@ -853,7 +857,7 @@ pub(super) fn get_background_type(
 
 /// `MapHelper.sceneArea.Contains(i, j)`: the half-open
 /// `Utils.CenteredRectangle(metrics.TileCenter, SceneMetrics.ZoneScanSize)`
-/// rect (`Utils.cs:952-955`; XNA `Rectangle.Contains` is `Left <= x < Right`).
+/// rect (`Utils.cs:961-969`; XNA `Rectangle.Contains` is `Left <= x < Right`).
 fn scene_area_contains(scene: &SceneMetrics, i: i32, j: i32) -> bool {
     let (w, h) = ZONE_SCAN_SIZE;
     let left = scene.tile_center.0 - w / 2;
@@ -895,7 +899,7 @@ mod tests {
 
     #[test]
     fn tile_518_options_use_frame_row() {
-        // MapHelper.cs:2199-2202: `baseOption = frameY / 18`. (The task brief
+        // MapHelper.cs:2214-2217: `baseOption = frameY / 18`. (The task brief
         // wrote `frameY = 36 -> 1`; `36 / 18 == 2`, so the source-true values
         // are used here.)
         assert_eq!(base_option_of(518, 0, 0), 0);
@@ -905,14 +909,14 @@ mod tests {
 
     #[test]
     fn tile_19_options_use_the_waterfall_row() {
-        // MapHelper.cs:2179-2188: `frameY / 18 == 48`.
+        // MapHelper.cs:2194-2203: `frameY / 18 == 48`.
         assert_eq!(base_option_of(19, 0, 864), 1);
         assert_eq!(base_option_of(19, 0, 0), 0);
     }
 
     #[test]
     fn tile_21_options_use_frame_column() {
-        // MapHelper.cs:2213-2239: `switch (frameX / 36)`.
+        // MapHelper.cs:2228-2254: `switch (frameX / 36)`.
         assert_eq!(base_option_of(21, 0, 0), 0);
         assert_eq!(base_option_of(21, 36, 0), 1);
         assert_eq!(base_option_of(21, 108, 0), 2); // 3
@@ -922,7 +926,7 @@ mod tests {
 
     #[test]
     fn tile_89_options_special_case() {
-        // MapHelper.cs:2087-2102: `switch (frameX / 54)`.
+        // MapHelper.cs:2089-2104: `switch (frameX / 54)`.
         assert_eq!(base_option_of(89, 0, 0), 0);
         assert_eq!(base_option_of(89, 54, 0), 1); // default
         assert_eq!(base_option_of(89, 43 * 54, 0), 2); // case 43
@@ -930,7 +934,7 @@ mod tests {
 
     #[test]
     fn tile_160_repeats_every_nine() {
-        // MapHelper.cs:2103-2108: `(x + y) % 9`.
+        // MapHelper.cs:2105-2110: `(x + y) % 9`.
         let world = option_world();
         let tile = framed(160, 0, 0);
         assert_eq!(get_tile_base_option(4, 5, 160, &tile, &world), 0); // 9 % 9
@@ -940,14 +944,14 @@ mod tests {
 
     #[test]
     fn tile_4_always_zero() {
-        // MapHelper.cs:2203-2209: assigns 1 then unconditionally 0.
+        // MapHelper.cs:2218-2224: assigns 1 then unconditionally 0.
         assert_eq!(base_option_of(4, 0, 0), 0);
         assert_eq!(base_option_of(4, 999, 0), 0);
     }
 
     #[test]
     fn unknown_tile_is_zero() {
-        // MapHelper.cs:3001-3003: default.
+        // MapHelper.cs:3025-3029: default.
         assert_eq!(base_option_of(12345, 0, 0), 0);
     }
 
@@ -979,7 +983,7 @@ mod tests {
 
     #[test]
     fn e4_1_echo_blocks_are_hidden_from_the_map() {
-        // `MapHelper.cs:1933,1938-1942`: an Echo-coated block returns with
+        // `MapHelper.cs:1934,1939-1943`: an Echo-coated block returns with
         // `baseType = 0`, so the map falls through to the wall/background.
         let mut world = World::new("test".into(), 20, 20);
         {
@@ -1001,7 +1005,7 @@ mod tests {
 
     #[test]
     fn e4_1_glow_coated_echo_block_does_not_force_full_light() {
-        // `MapHelper.cs:1934`: `fullbrightBlock() && !flag`.
+        // `MapHelper.cs:1935`: `fullbrightBlock() && !flag`.
         let mut world = World::new("test".into(), 20, 20);
         {
             let t = world.tile_mut(5, 5).unwrap();
@@ -1022,7 +1026,7 @@ mod tests {
 
     #[test]
     fn e4_1_echo_and_glow_walls_follow_invisible_block_gates() {
-        // `MapHelper.cs:1989-2001`: echo walls hide, glow walls force 255.
+        // `MapHelper.cs:1990-2004`: echo walls hide, glow walls force 255.
         let mut world = World::new("test".into(), 20, 20);
         world.tile_mut(5, 5).unwrap().wall = 1;
         let map = blank_map(&world);
@@ -1071,9 +1075,9 @@ mod tests {
 
     #[test]
     fn e4_4_mushroom_tree_trunk_uses_option_one() {
-        // `MapHelper.cs:1945-1951`: `WorldGen.IsThisAMushroomTree(i,j)` ->
+        // `MapHelper.cs:1946-1952`: `WorldGen.IsThisAMushroomTree(i,j)` ->
         // `baseOption = 1`, i.e. the trunk column's ground tile is 70
-        // (`WorldGen.cs:63121-63124`).
+        // (`WorldGen.cs:63747-63750; case 70 at :63711-63712`).
         let mut world = world_with(5, 5, 5);
         world_with_ground(&mut world, 70);
         let map = blank_map(&world);
@@ -1096,7 +1100,7 @@ mod tests {
 
     #[test]
     fn e4_5_sand_drip_reads_the_scene_zone_flags() {
-        // `MapHelper.cs:2109-2122`: corrupt -> 1, crimson -> 2, hallow -> 3.
+        // `MapHelper.cs:2111-2124`: corrupt -> 1, crimson -> 2, hallow -> 3.
         let world = option_world();
         let tile = framed(461, 0, 0);
         let option = |s: &SceneMetrics| {
@@ -1112,8 +1116,8 @@ mod tests {
 
     #[test]
     fn e4_6_cactus_reads_the_ground_sand() {
-        // `MapHelper.cs:2123-2143`: `GetCactusType` -> evil 1 / pearl 2 /
-        // crimson 3 (`WorldGen.cs:47687-47735`).
+        // `MapHelper.cs:2125-2145`: `GetCactusType` -> evil 1 / pearl 2 /
+        // crimson 3 (`WorldGen.cs:48153-48214`).
         let tile = framed(80, 0, 0);
         let option = |ground: u16| {
             let mut world = world_with(80, 5, 5);
@@ -1128,7 +1132,7 @@ mod tests {
 
     #[test]
     fn e4_7_sea_oats_and_oasis_plants_read_biome_influence() {
-        // `MapHelper.cs:2144-2162` (529) and `:2163-2178` (530).
+        // `MapHelper.cs:2146-2174` (529) and `:2175-2193` (530).
         let tile529 = framed(529, 0, 0);
         let option529 = |ground: Option<u16>, x: i32| {
             let mut world = World::new("test".into(), 1000, 100);
@@ -1163,7 +1167,7 @@ mod tests {
 
     #[test]
     fn e4_3_scene_area_uses_proportional_snowiness() {
-        // `MapHelper.cs:2064-2066`: inside `sceneArea` the background gradient
+        // `MapHelper.cs:2065-2068`: inside `sceneArea` the background gradient
         // index is `(byte)(Clamp(sceneSnowiness,0,1) * 255f)`.
         let world = World::new("test".into(), 64, 2000); // surface 500, rock 900
         let map = blank_map(&world);
@@ -1187,34 +1191,40 @@ mod tests {
 
     #[test]
     fn e4_3_outside_the_scene_area_the_neighbour_scan_still_runs() {
-        // `MapHelper.cs:2044-2063`: outside `sceneArea` the C# scans the map
-        // window even when scene metrics exist.
-        let world = World::new("test".into(), 64, 2000);
+        // `MapHelper.cs:2045-2064`: outside `sceneArea` the C# scans the map
+        // window even when scene metrics exist. The coordinates stay inside
+        // the world (the C# `Main.Map[k, l]` indexer has no bounds check, so
+        // (5, 600) would throw `IndexOutOfRangeException` on `k = -31` before
+        // testing anything; AUDIT 3 c3108).
+        let world = World::new("test".into(), 128, 2000);
         let mut map = blank_map(&world);
         let mut scene = SceneMetrics::new();
-        scene.tile_center = (500, 600); // left = 416; i = 5 is outside
+        // `sceneArea` half-width is ZONE_SCAN_SIZE.0 / 2 == 84: left = 66,
+        // so i = 40 is outside while its scan window k = 4..=64 is in bounds.
+        scene.tile_center = (150, 600);
         scene.snow_tile_count = 6000;
         let mut light = 0;
-        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        let ty = get_background_type(&world, &map, 40, 600, &mut light, Some(&scene));
         assert_eq!(ty, color_table().dirt_position);
 
         // A snow tile at one of the scan's sample points yields the hard 255
-        // edge. `MapHelper.cs:2046-2048` walks `k = i-36 ..= i+30` and
-        // `l = j-36 ..= j+30` in steps of 10: for (5, 600) the near-edge
-        // column samples are k = 9, 19, 29 and l = 594 is the last row
-        // sample. The map stores the PACKED type (`MapHelper.snowTypes` =
-        // `tileLookup[147..200]`), not the raw tile id 147, so seed the
-        // packed snow code.
-        map[world.index(9, 594)] =
+        // edge. `MapHelper.cs:2047-2051` walks `k = i-36 ..= i+30` and
+        // `l = j-36 ..= j+30` in steps of 10: for (40, 600) the column samples
+        // are k = 4, 14, 24, 34, 44, 54, 64 and the row samples are
+        // l = 564, 574, 584, 594, 604, 614, 624 (l = 594 is one of them; the
+        // last is 624). The map stores the PACKED type
+        // (`MapHelper.snowTypes` = `tileLookup[147..200]`), not the raw tile
+        // id 147, so seed the packed snow code.
+        map[world.index(44, 594)] =
             MapTile::create(color_table().snow_types[0], 255, 0);
         let mut light = 0;
-        let ty = get_background_type(&world, &map, 5, 600, &mut light, Some(&scene));
+        let ty = get_background_type(&world, &map, 40, 600, &mut light, Some(&scene));
         assert_eq!(ty, color_table().dirt_position + 255);
     }
 
     #[test]
     fn e4_8_liquid_and_zero_colour_walls_keep_new_colour_zero() {
-        // `MapHelper.cs:1994-1998` (liquid branch) and `:2004-2015` (the
+        // `MapHelper.cs:1995-1998` (liquid branch) and `:2005-2016` (the
         // zero-colour wall list): neither writes `wallColor`, so the caller's
         // `newColor = 0` survives even when the wall is painted.
         let mut world = World::new("test".into(), 20, 20);
@@ -1232,8 +1242,8 @@ mod tests {
         // Every wall in the C# zero-colour list (21/88/89/90/91/92/93/168/241)
         // has NO map-colour row: `array4[21]` is never assigned, so
         // `GetWallType` leaves baseType 0 and `CreateMapTile` falls through
-        // to the background type (`MapHelper.cs:1916-1921`). The zero-colour
-        // switch still clears newColor (`:2004-2016`).
+        // to the background type (`MapHelper.cs:1917-1922`). The zero-colour
+        // switch still clears newColor (`:2005-2017`).
         world.tile_mut(5, 5).unwrap().liquid = 0;
         world.tile_mut(5, 5).unwrap().wall = 21;
         let glass = create_map_tile(&world, &map, 5, 5, 255, 0);
@@ -1246,7 +1256,7 @@ mod tests {
     #[test]
     fn e4_8_painted_wall_reads_the_world_wall_paint() {
         // `tile.wallColor()` is `World.extras`'s wall paint, independent of
-        // the tile's block paint (`MapHelper.cs:2002`).
+        // the tile's block paint (`MapHelper.cs:2004`).
         let mut world = World::new("test".into(), 20, 20);
         world.tile_mut(5, 5).unwrap().wall = 1;
         world.tile_mut(5, 5).unwrap().set_paint(13); // block paint, not wall
