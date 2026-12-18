@@ -26,20 +26,21 @@ fn effective_armor_slot(p: &Player, armor: &[ItemSlot; ARMOR], slot: usize) -> I
 /// C#'s `Player.ResetEffects` clear + `UpdateBuffs`/`UpdateEquips` re-derive of
 /// the ten ammo flags and the cycling mode.
 ///
-/// The clear (`ResetEffects`, `Player.cs:18390-18393`, `:18450-18451`, `:18479`,
-/// `:18605`, `:18664`) and the two grant families run in the C#'s own order:
-/// `UpdateBuffs` (`:25566`) before `UpdateEquips` (`:25633`). The seam lives in
+/// The clear (`ResetEffects`, `Player.cs:18491-18494`, `:18497-18498`,
+/// `:18551-18552`, `:18576`, `:18580`, `:18624`, `:18706-18708`, `:18765`)
+/// and the two grant families run in the C#'s own order:
+/// `UpdateBuffs` (`:25747`) before `UpdateEquips` (`:25814`). The seam lives in
 /// `world_sim` rather than inside `Player::update` because it reads the App's
 /// equipment arrays (`App.equip`), which the fixed-step tick does not see — the
 /// vanilla hosts it inside `Player.Update` over `this.armor`/`this.miscEquips`.
 ///
-/// Scan scopes, transcribed from `UpdateEquips` (`Player.cs:12892-12960`):
+/// Scan scopes, transcribed from `UpdateEquips` (`Player.cs:12983-13035`):
 /// - the buff flags (16/93/112) from the buff slots, like the C#'s buff loop
-///   (`:10018`, `:10080`, `:10195`);
+///   (`:10091-10095`, `:10153-10156`, `:10268-10271`);
 /// - the ammo-cost armor-set flags from `GetEffectiveArmor(0..10)` — the port's
 ///   `equip.armor[0..10]` (3 armor + 7 accessories, `ui/inventory.rs:395-421`);
 /// - the quiver / Sharp Barb / cycler accessories from `ApplyEquipFunctional`'s
-///   accessory slots 3..10 (`:12946-12951`) — extended with the port's five
+///   accessory slots 3..10 (`:13029-13035`) — extended with the port's five
 ///   `misc_equips` rows, the functional-accessory host the C#'s `miscEquips`
 ///   (pet/light/cart/mount/hook) does not carry. The superset is a documented
 ///   deviation: a quiver in `miscEquips[0]` grants nothing in the vanilla,
@@ -56,7 +57,7 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     p.magic_quiver = false;
     p.has_molten_quiver = false;
     p.acc_sharp_barb = false;
-    // A6 — `ResetEffects`' `accAmmoCyclerDamage = false` (`Player.cs:18523`).
+    // A6 — `ResetEffects`' `accAmmoCyclerDamage = false` (`Player.cs:18624`).
     p.acc_ammo_cycler_damage = false;
     p.ammo_box = false;
     p.ammo_potion = false;
@@ -66,7 +67,7 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     p.ammo_cost75 = false;
     p.archery = false;
     p.ammo_cycling.mode = crate::ammo::AmmoCyclingMode::None;
-    // `UpdateBuffs` first (`Player.cs:25566`, before `UpdateEquips` `:25633`):
+    // `UpdateBuffs` first (`Player.cs:25747`, before `UpdateEquips` `:25814`):
     // the three buff flags the C# grants inside the buff loop's `else if` chain.
     // `buff_types` is the snapshot taken at the START of `UpdateBuffs` (the
     // guard `if (buffType[j] <= 0 || buffTime[j] <= 0) continue;` runs BEFORE
@@ -74,16 +75,16 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     // still arms its flag — the post-purge `active_types()` would drop it.
     for &bt in buff_types {
         match bt {
-            // `:10018-10019` — the Archery Potion: the speed flag and its
+            // `:10091-10095` — the Archery Potion: the speed flag and its
             // `arrowDamage *= 1.1f` half (S1-C-4: the multiplier's bow arm
             // reads it now).
             16 => {
                 p.archery = true;
                 p.arrow_damage *= 1.1;
             }
-            // `:10080` — the Ammo Box buff.
+            // `:10153-10156` — the Ammo Box buff.
             93 => p.ammo_box = true,
-            // `:10195` — the Ammo Reservation buff.
+            // `:10268-10271` — the Ammo Reservation buff.
             112 => p.ammo_potion = true,
             _ => {}
         }
@@ -117,18 +118,18 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
             continue;
         }
         match effective.kind {
-            // `:13179`, `:13634` — the Huntress's Jerkin / the Crystal Ninja set.
+            // `:13262-13266`, `:13715-13722` — the Huntress's Jerkin / the Crystal Ninja set.
             3804 | 4983 => p.huntress_ammo_cost90 = true,
-            // `:13649` — the Chlorophyte Helmet.
+            // `:13733-13737` — the Chlorophyte Helmet.
             1002 => p.chloro_ammo_cost80 = true,
-            // `:13697-13712` — the Shroomite helmets' STAT halves (+5 ranged
+            // `:13783-13797` — the Shroomite helmets' STAT halves (+5 ranged
             // crit and the ammo-family `*Damage *= 1.12f`) are applied ONCE
             // by the per-piece `ARMOR_STATS` fold in `update_equips`
             // (`player.rs`); review P1 removed the duplicate stat grant that
             // lived here so the full tick does not double them (+10/×1.2544).
-            // `:13715`, `:13222` — the Shroomite Breastplate / the Huntress set.
+            // `:13798-13803`, `:13305-13309` — the Shroomite Breastplate / the Huntress set.
             1549 | 3878 => p.ammo_cost80 = true,
-            // `:13908` — the Vortex Breastplate.
+            // `:13993-13998` — the Vortex Breastplate.
             2758 => p.ammo_cost75 = true,
             _ => {}
         }
@@ -136,9 +137,9 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     // `ApplyEquipFunctional`'s accessory switch arms shared by the armor
     // accessory slots 3..10 and the port's `misc_equips` host.
     let apply_accessory = |p: &mut Player, kind: u16| match kind {
-        // `:14465`, `:14483`, `:14596`, `:15333` — the Magic Quiver family.
-        // 4002 Molten / 6181 Phoenix also convert the wooden arrow
-        // (`hasMoltenQuiver`, `:14467`, `:14596`); 4006 Stalker's also
+        // `:14557-14561`, `:14686-14692`, `:14574-14578`, `:15432-15436` — the
+        // Magic Quiver family. 4002 Molten / 6181 Phoenix also convert the wooden
+        // arrow (`hasMoltenQuiver`, `:14560`, `:14689`); 4006 Stalker's also
         // carries the `aggro -= 400` row (`:14574-14578`); 1321 the plain
         // quiver only grants the speed/roll flag.
         4002 | 6181 => {
@@ -157,9 +158,9 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
             p.magic_quiver = true;
             p.arrow_damage_additive_stack += 0.1;
         }
-        // `:14501` — the Sharp Barb.
+        // `:14593-14595` — the Sharp Barb.
         6160 => p.acc_sharp_barb = true,
-        // `:14528-14544` — the cycler accessories grant the mode (a later
+        // `:14621-14636` — the cycler accessories grant the mode (a later
         // matching slot wins, like the C#'s `switch` in slot order) AND
         // `accAmmoCyclerDamage` (A6 — every one of the four arms sets it,
         // including 6194's "no cycling"; the +8% ranged fold rides the
@@ -176,8 +177,8 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
             p.ammo_cycling.mode = crate::ammo::AmmoCyclingMode::Random;
             p.acc_ammo_cycler_damage = true;
         }
-        // `:14540-14543` — the "no cycling" accessory resets the mode
-        // but STILL grants the damage flag (`:14542`).
+        // `:14633-14636` — the "no cycling" accessory resets the mode
+        // but STILL grants the damage flag (`:14635`).
         6194 => {
             p.ammo_cycling.mode = crate::ammo::AmmoCyclingMode::None;
             p.acc_ammo_cycler_damage = true;
@@ -211,17 +212,17 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     // (`ArmorSetBonuses.Benefits.Fossil`/`CobaltRanged`/`MythrilRanged` →
     // `ammoCost80`, `AdamantiteRanged` → `ammoCost75`,
     // `ArmorSetBonuses.cs:337-340`/`:174-177`/`:189-192`/`:205-208`). The
-    // C# grants them inside `UpdateArmorSets` (`Player.cs:25685`), but the
+    // C# grants them inside `UpdateArmorSets` (`Player.cs:25866`), but the
     // port's clear above runs AFTER that update in the tick — so the grant
     // lives here, after the clear, before the shoot path reads the flags.
     crate::armor_sets::grant_set_ammo_flags(p, armor);
     // A6 — the `UpdateEquips` post-loop stat folds for the flags granted
-    // above (`Player.cs:12958-12961` cycler +8% ranged, `:12966-12969`
+    // above (`Player.cs:13041-13044` cycler +8% ranged, `:13050-13054`
     // Sharp Barb +8 ranged crit), in the C#'s statement order. Both are
     // ADDITIVE stat adds with no RNG; the barb's +1-arrow-damage half is
-    // the `ammo.rs` resolver's (`:53548-53551`), untouched here. The C#
-    // runs them between the manaFlower fold (`:12962-12965`, ported in
-    // `player.rs`) and the sky-stone bundle (`:12989`) — the adds touch
+    // the `ammo.rs` resolver's (`:54212-54216`), untouched here. The C#
+    // runs them between the manaFlower fold (`:13045-13049`, ported in
+    // `player.rs`) and the sky-stone bundle (`:13075-13089`) — the adds touch
     // disjoint stats, so the seam-tail position is order-identical.
     if p.acc_ammo_cycler_damage {
         crate::accessory_combat::apply_ammo_cycler_damage(p);
@@ -246,61 +247,75 @@ pub(crate) fn grant_ammo_mastery(
 
 /// The mechanical-accessory half of `Player.UpdateEquips` (S1-P-i34) — the
 /// wire-visibility goggles and the auto-actuator. The flags clear in
-/// `ResetEffects` (`Player.cs:18524`/`:18534`, run inside `Player::update`)
+/// `ResetEffects` (`Player.cs:18625`, `:18634-18635`, `:18793-18794`, run inside `Player::update`)
 /// and re-derive here from this tick's equipment, in the C#'s scan order.
 ///
-/// `RefreshMechanicalAccsFromItemType` (`Player.cs:12799-12820`) is called
+/// `RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`) is called
 /// from three places: the 58-slot inventory scan (`UpdateEquips`,
-/// `:12900-12914`), `GrantArmorBenefits` over the ten functional armor slots
-/// (`:12919-12930` → `:13103-13107`), and `ApplyEquipFunctional` over the
-/// accessory slots (`:12946-12951`). The port folds the inventory + armor
+/// `:12983-12997`), `GrantArmorBenefits` over the ten functional armor slots
+/// (`:13002-13013`), and `ApplyEquipFunctional` over the
+/// accessory slots (`:13029-13035`). The port folds the inventory + armor
 /// scopes into one pass (the flags are idempotent ORs, so order is immaterial);
 /// the held-item arm (`ApplyEquipFunctional`'s `currentItem.type == 3624`,
-/// `:15295-15298`) runs on the selected slot.
+/// `:15396-15399`) runs on the selected slot.
 ///
 /// Scope: the Mechanical Lens (3619) and Wire Kite (3611) grant
-/// `InfoAccMechShowWires` (`:12801-12804`); the Ruler (486) / Wire Kite grant
-/// `rulerLine` (`:12805-12808`), the Laser Ruler (2799) / Wire Kite
-/// `rulerGrid` (`:12809-12812`), the Paint Sprayer (2216) / Architect Gizmo
-/// Pack (3061) / Presserator (5126) `autoPaint` (`:12813-12816`); the
-/// Actuation Accessory (3624) grants `autoActuator` (`:12817-12820`). The
+/// `InfoAccMechShowWires` (`:12884-12887`); the Ruler (486) / Wire Kite grant
+/// `rulerLine` (`:12888-12891`), the Laser Ruler (2799) / Wire Kite
+/// `rulerGrid` (`:12892-12895`), the Paint Sprayer (2216) / Architect Gizmo
+/// Pack (3061) / Presserator (5126) `autoPaint` (`:12896-12899`); the
+/// Actuation Accessory (3624) grants `autoActuator` (`:12900-12903`). The
 /// `autoActuator` placement consumer
-/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40594`) is a recorded
+/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991`) is a recorded
 /// follow-up — the flag is granted and read by the visibility gate, but the
 /// auto-place-on-build pass is not ported (ANALYSIS "The wiring tools").
-/// `InfoAccMechShowWires` (`:12801-12804`); the Actuation Accessory (3624)
-/// grants `autoActuator` (`:12817-12820`); the Paint Sprayer (2216) / Gizmo
-/// Pack (3061) / Hand of Creation (5126) grant `autoPaint` (`:12813-12816`,
-/// W4-g79). The Wire Kite's ruler-line/grid halves (`:12805-12812`) are out
+/// `InfoAccMechShowWires` (`:12884-12887`); the Actuation Accessory (3624)
+/// grants `autoActuator` (`:12900-12903`); the Paint Sprayer (2216) / Gizmo
+/// Pack (3061) / Hand of Creation (5126) grant `autoPaint` (`:12896-12899`,
+/// W4-g79). The Wire Kite's ruler-line/grid halves (`:12888-12895`) are out
 /// of this wiring wave. The `autoActuator`/`autoPaint` placement consumers
-/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40594`) are recorded
+/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991`) are recorded
 /// follow-ups — the flags are granted and read by the visibility/builder
 /// gates, but the auto-place-on-build pass is not ported (ANALYSIS "The
 /// wiring tools" / "Tile paint use paths (W4-g79)").
-/// `InfoAccMechShowWires` (`:12801-12804`); the Paint Sprayer (2216) /
+/// `InfoAccMechShowWires` (`:12884-12887`); the Paint Sprayer (2216) /
 /// Architect Gizmo Pack (3061) / Hand Of Creation (5126) grant `autoPaint`
-/// (`:12813-12816`); the Actuation Accessory (3624) grants `autoActuator`
-/// (`:12817-12820`). The Wire Kite's ruler-line/grid halves (`:12805-12812`)
+/// (`:12896-12899`); the Actuation Accessory (3624) grants `autoActuator`
+/// (`:12900-12903`). The Wire Kite's ruler-line/grid halves (`:12888-12895`)
 /// stay out of this wiring wave. The placement consumer
-/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40594-40669`) is
+/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991-41067`) is
 /// PORTED — both halves (`world_sim/editing/auto_actuator.rs` +
 /// `auto_paint.rs`, wired at the `place_tile` tail); the block-swap
-/// consumer (`:39892/:39909`) is ported in `block_swap.rs`.
+/// consumer (`:40297-40306`) is ported in `block_swap.rs`.
 pub(crate) fn grant_mechanical_accs(
     p: &mut Player,
     inventory: &[ItemSlot],
     armor: &[ItemSlot; ARMOR],
     held_kind: u16,
 ) {
-    // The inventory scan (`UpdateEquips`, `Player.cs:12900-12914`): the port's
+    // The inventory scan (`UpdateEquips`, `Player.cs:12983-12997`): the port's
     // 50-slot grid plus the coin/ammo rows the C# keeps in the same 58-slot
     // array. The caller hands the grid; the coin/ammo rows carry no mech
     // accessory, so the grid scan is the whole reachable set.
     for slot in inventory {
         refresh_mechanical_acc_from_item_type(p, slot.kind);
     }
+    // c2852 — `Player.cs:12993-12996` + `:13014-13025`: while the Void Bag
+    // (4131) sits in the 58-slot inventory (`flag`), the `UpdateEquips` bank4
+    // walk refreshes every item that `ItemID.Sets.WorksInVoidBag` allows
+    // (all but 4346/5095, `ItemID.cs:80`). `void_vault_enabled` is the tick's
+    // 4131 flag (`Player.cs:24730`, the port's 58-slot stand-in).
+    if p.void_vault_enabled {
+        for i in 0..p.banks[3].len() {
+            let slot = p.banks[3][i];
+            if slot.kind == 4346 || slot.kind == 5095 {
+                continue;
+            }
+            refresh_mechanical_acc_from_item_type(p, slot.kind);
+        }
+    }
     // `GrantArmorBenefits` over the ten functional armor slots
-    // (`GetEffectiveArmor(0..10)`, `Player.cs:13002-13012`): 3 armor + 7
+    // (`GetEffectiveArmor(0..10)`, `Player.cs:13002-13013`): 3 armor + 7
     // accessories. The vanity half (slots 10..20) grants nothing here.
     // The call site gates each row: `IsItemSlotUnlockedAndUsable(k)`,
     // `(!effectiveArmor.expertOnly || Main.expertMode)` and
@@ -329,47 +344,47 @@ pub(crate) fn grant_mechanical_accs(
         }
         refresh_mechanical_acc_from_item_type(p, effective.kind);
     }
-    // The held-item arm (`ApplyEquipFunctional`, `Player.cs:15295-15298`):
+    // The held-item arm (`ApplyEquipFunctional`, `Player.cs:15396-15399`):
     // the Actuation Accessory in hand also grants `autoActuator`.
     refresh_mechanical_acc_from_item_type(p, held_kind);
 }
 
-/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12799-12820`),
-/// the builder-toggle arms (the `preventAllItemPickups` arm `:12821-12824`
+/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`),
+/// the builder-toggle arms (the `preventAllItemPickups` arm `:12904-12907`
 /// stays out of the wiring scope).
-/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12799-12841`),
+/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`),
 /// the wiring-relevant arms only.
 fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
-    // `:12801-12804` — the Mechanical Lens / Wire Kite show the wires.
+    // `:12884-12887` — the Mechanical Lens / Wire Kite show the wires.
     if kind == 3619 || kind == 3611 {
         p.info_acc_mech_show_wires = true;
     }
-    // `:12805-12808` — the Ruler / Wire Kite show the ruler line.
+    // `:12888-12891` — the Ruler / Wire Kite show the ruler line.
     if kind == 486 || kind == 3611 {
         p.ruler_line = true;
     }
-    // `:12809-12812` — the Laser Ruler / Wire Kite show the ruler grid.
+    // `:12892-12895` — the Laser Ruler / Wire Kite show the ruler grid.
     if kind == 2799 || kind == 3611 {
         p.ruler_grid = true;
     }
-    // `:12813-12816` — the Paint Sprayer / Architect Gizmo Pack / Hand Of
-    // Creation auto-paint. The held-item arms (`:15271-15274`/:15279-15285/
-    // :15286-15294) grant the same flag for the same three kinds — the
+    // `:12896-12899` — the Paint Sprayer / Architect Gizmo Pack / Hand Of
+    // Creation auto-paint. The held-item arms (`:15372-15379`/:15380-15386/
+    // :15387-15395) grant the same flag for the same three kinds — the
     // caller's held-kind pass covers them (the 3624 precedent).
     if kind == 2216 || kind == 3061 || kind == 5126 {
         p.auto_paint = true;
     }
-    // `:12817-12820` — the Actuation Accessory auto-places actuators.
+    // `:12900-12903` — the Actuation Accessory auto-places actuators.
     if kind == 3624 {
         p.auto_actuator = true;
     }
-    // `:12825-12828` — the Guide to Critter Companions (4767) and its
+    // `:12908-12911` — the Guide to Critter Companions (4767) and its
     // upgrade (5323) arm `dontHurtCritters` (the Inferno aura's critter
-    // refusal reads it, `Player.cs:20515`).
+    // refusal reads it, `Player.cs:20660`).
     if kind == 4767 || kind == 5323 {
         p.dont_hurt_critters = true;
     }
-    // `:12908-12915` — the Guide to Critter Companions' upgrade (5323) also
+    // `:12912-12915` — the Guide to Critter Companions' upgrade (5323) also
     // stops nature tiles; the DontHurtNatureBook (5309) does it alone.
     if kind == 5309 || kind == 5323 {
         p.dont_hurt_nature = true;
@@ -382,20 +397,20 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
 
 /// The summon-cap half of `Player.UpdateEquips` (M4-PROJ-8 phase 2): the
 /// armor rows (`GrantArmorBenefits` over `GetEffectiveArmor(0..10)`,
-/// `Player.cs:13258-13948`) and the held items (`ApplyEquipFunctional` over
-/// the accessory slots 3..10, `:15324-15329`)
+/// `Player.cs:13189-14038`) and the held items (`ApplyEquipFunctional` over
+/// the accessory slots 3..10, `:15421-15431`)
 /// raise `maxMinions`/`maxTurrets`. ONLY the budget deltas port — the
 /// `minionDamage`/`whipRange`/`minionKB` halves have no port consumer yet
-/// (M3-EQUIP-3 / the M4 follow-ups) and the DD2 turret-set rows (`:13007`,
-/// `:13133-13230`, the `dd2Accessory` flag `:13010-13013`) sit outside the
+/// (M3-EQUIP-3 / the M4 follow-ups) and the DD2 turret-set rows (`:13218-13222`,
+/// `:13258-13319`, the `dd2Accessory` flag `:14467-14470`/`:13090-13094`) sit outside the
 /// phase's cited scope (M4-EVENT-5). Recorded in the phase discovery.
 ///
 /// The armor scan carries the C# call-site gates: `IsItemSlotUnlockedAndUsable`
-/// (`:12922`), `(!expertOnly || Main.expertMode)` (`:12922`) and
-/// `UpdateEquips_CanItemGrantBenefits` (`:12869-12890`: head/body/leg class for
+/// (`:13005`), `(!expertOnly || Main.expertMode)` (`:13005`) and
+/// `UpdateEquips_CanItemGrantBenefits` (`:12952-12973`: head/body/leg class for
 /// slots 0-2, `item.accessory` for 3-9). The held scan is the
-/// `ApplyEquipFunctional` call site (`:12946-12951`): `IsItemSlotUnlockedAndUsable`
-/// plus that function's `expertOnly` early return (`:14370`). `miscEquips` is not
+/// `ApplyEquipFunctional` call site (`:13029-13035`): `IsItemSlotUnlockedAndUsable`
+/// plus that function's `expertOnly` early return (`:14463-14466`). `miscEquips` is not
 /// a functional-accessory host in the C# and is not scanned.
 pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world: &tr_core::World) {
     // `Main.tenthAnniversaryWorld` — the port reads the world's seed flag
@@ -405,7 +420,7 @@ pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world
     let tenth_anniversary = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    // `GrantArmorBenefits` (`:13103+`): the armor-piece and accessory slots
+    // `GrantArmorBenefits` (`:13189+`): the armor-piece and accessory slots
     // 0..10, each row once per equipped kind. The C# reads
     // `GetEffectiveArmor(k)` (`Player.cs:13004`) with the `:13005` gate trio.
     for slot_index in 0..10 {
@@ -430,30 +445,30 @@ pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world
             continue;
         }
         match effective.kind {
-            238 if tenth_anniversary => p.max_minions += 1, // :13256-13259
+            238 if tenth_anniversary => p.max_minions += 1, // :13339-13345
             3777 | 3778 | 4873 | 4899 | 5524 | 5068 | 2361 | 2362 | 3267 | 1832 | 1834 => {
                 p.max_minions += 1
             }
             1158..=1161 | 2370..=2371 | 2372 => p.max_minions += 1,
             3381 => {
-                // `:13871-13876`: +1 minion and +1 turret together.
+                // `:13957-13962`: +1 minion and +1 turret together.
                 p.max_minions += 1;
                 p.max_turrets += 1;
             }
             // F4-11 — the DD2 per-piece `maxTurrets` rows (`GrantArmorBenefits`
             // per-piece switch): Squire/Huntress/Monk T2 heads +1
-            // (`:13133`/`:13147`/`:13173`/`:13160`); T3 heads +2
-            // (`:13186`/`:13200`/`:13215`/`:13230`). The completed-set +1
+            // (`:13218`/`:13232`/`:13245`/`:13258`); T3 heads +2
+            // (`:13271`/`:13285`/`:13300`/`:13315`). The completed-set +1
             // rides the armor-set match in `player.rs`.
             3797 | 3800 | 3803 | 3806 => p.max_turrets += 1,
             3871 | 3874 | 3877 | 3880 => p.max_turrets += 2,
-            3382 | 3383 => p.max_minions += 2, // :13877-13881
-            1833 => p.max_minions += 2,        // :13941-13945
+            3382 | 3383 => p.max_minions += 2, // :13963-13968
+            1833 => p.max_minions += 2,        // :14027-14031
             _ => {}
         }
         // S1-P-i27 — the whip-range armor halves beside the cap rows:
-        // `:13852-13855` the Tiki Mask (1159) `whipRangeMultiplier +=
-        // 0.1f`; `:13876-13881` the Stardust Plate/Leggings (3382/3383)
+        // `:13939-13942` the Tiki Mask (1159) `whipRangeMultiplier +=
+        // 0.1f`; `:13963-13968` the Stardust Plate/Leggings (3382/3383)
         // `+= 0.15f`. (The rows' `minionDamage` halves ride the
         // `set_stats`/combat folds; the cap halves above.)
         match effective.kind {
@@ -462,7 +477,7 @@ pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world
             _ => {}
         }
     }
-    // `ApplyEquipFunctional`'s held summon items (`:15322-15331`): the
+    // `ApplyEquipFunctional`'s held summon items (`:15421-15431`): the
     // Pygmy Necklace (1845) and the Papyrus Scarab (1864) — the 1167 row's
     // minionKB/minionDamage halves carry no budget delta. The call site wraps
     // the effective row (`GetEffectiveArmor(m)`, `:13033`) with
@@ -505,15 +520,15 @@ pub(crate) fn player_input(
     hold_right: bool,
     hold_jump: bool,
 ) -> PlayerInput {
-    // The `useTurn` direction lock's inputs (`Player.cs:19837`): the swing
+    // The `useTurn` direction lock's inputs (`Player.cs:19950`): the swing
     // state and the held item's `useTurn` flag, both read fresh each tick.
     let item_in_use = app.swing > 0.0;
     let held_use_turn = crate::registry::get(app.inventory[app.selected].kind)
         .is_some_and(|d| d.use_turn);
     if map_open || text_input {
-        // `PlayerInput.cs:1495-1497`: while `WritingText` the C# clears the
+        // `PlayerInput.cs:1516-1519`: while `WritingText` the C# clears the
         // pressed-key list, so every movement/mana/buff trigger is inert. The
-        // map's fullscreen branch (`Player.cs:24772-24803`) zeroes the same
+        // map's fullscreen branch (`Player.cs:24950-24986`) zeroes the same
         // movement half; keep the use/turn state either way.
         return PlayerInput {
             left: false,
@@ -528,12 +543,12 @@ pub(crate) fn player_input(
         };
     }
     // `Player.controlLeft`/`controlRight`/`controlJump`/`controlDown` off
-    // `Main.cLeft`/`cRight`/`cJump`/`cDown` (`Main.cs:67164-67167`). The
+    // `Main.cLeft`/`cRight`/`cJump`/`cDown` (`Main.cs:2161-2187`). The
     // vanilla keyboard profile binds only these four `c*` rows (the arrows are
     // menu keys — `input_profiles.rs`'s `KB_UI`); `is_bound` already covers an
     // arrow the player explicitly rebinds, so there is no hard-coded arrow
     // fallback. `is_bound_hold` also sees the tracked mouse buttons, so a
-    // `Mouse1`/`Mouse2` rebind fires here (`PlayerInput.cs:1506-1521`, drain
+    // `Mouse1`/`Mouse2` rebind fires here (`PlayerInput.cs:1511-1521`, drain
     // `a19-input-map-1`).
     let mouse = mouse_held(app);
     let any = |action: crate::input_map::Action| {
@@ -542,16 +557,16 @@ pub(crate) fn player_input(
     PlayerInput {
         left: any(crate::input_map::Action::Left),
         right: hold_right || any(crate::input_map::Action::Right),
-        // `Player.controlJump` off `Main.cJump` (`Main.cs:67165`, default
+        // `Player.controlJump` off `Main.cJump` (`Main.cs:2169`, default
         // `Space`) — the Up trigger never feeds it (`TriggersSet.cs:786-790`
         // copies `Up` to `controlUp` and `Jump` to `controlJump`; no
         // `controlJump = controlUp` exists in the decompile). F5-2: the old
         // `any(Action::Up)` made the default `W` jump; `W` only pans/climbs.
         jump: hold_jump || any(crate::input_map::Action::Jump),
         down: any(crate::input_map::Action::Down),
-        // `Player.controlUp` on `Main.cUp` (`Main.cs:67163`, default `W`).
+        // `Player.controlUp` on `Main.cUp` (`Main.cs:2161`, default `W`).
         up: any(crate::input_map::Action::Up),
-        // `Player.controlHook` on `Main.cHook` (`Main.cs:67172`, default `E`).
+        // `Player.controlHook` on `Main.cHook` (`Main.cs:2179`, default `E`).
         // `G` is not a vanilla grapple key (`grep Keys.G` in Player.cs is
         // empty) and could not be rebound away, so the hard-coded extra is gone.
         hook: any(crate::input_map::Action::Hook),
@@ -602,11 +617,11 @@ pub(crate) fn update_golf_state(
 }
 
 /// W4-d80 — `Player.UpdateSunScorchValues`' play/follow half
-/// (`Player.cs:28590-28603`): the vampire sizzle loop's ensure + volume +
+/// (`Player.cs:28807-28835`): the vampire sizzle loop's ensure + volume +
 /// position-follow against the tracked pool. Runs on BOTH the live and
 /// dead paths (the counter ticks in `Player::tick_sun_scorch`; the C#
-/// calls `UpdateSunScorchValues` from `UpdateSunScorch` `:25634` AND
-/// `UpdateDead` `:17079`). The `VampireSizzleTracker` condition
+/// calls `UpdateSunScorchValues` from `UpdateSunScorch` `:25815` AND
+/// `UpdateDead` `:17180`). The `VampireSizzleTracker` condition
 /// (`VampireSizzleTracker.cs:12-19`: `!gameMenu && vampireSeed &&
 /// sunScorchCounter > 0`) folds to a shared atomic the sim refreshes per
 /// tick (the pool cannot hand a live player reference to a `Send`
@@ -629,7 +644,7 @@ fn update_sizzle_audio(app: &mut App) {
     let handle = p.sizzle_audio_handle;
     let active = app.audio.get_active_sound(handle).is_some();
     if !active && lerp != 0.0 {
-        // The ensure-play (`:28591-28597`): the volume override is the
+        // The ensure-play (`:28821-28829`): the volume override is the
         // lerp; the condition reads the shared atomic.
         if let Some(style) = crate::tracked_sound::TrackedStyle::by_name("VampireSizzle") {
             let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(condition_live));
@@ -644,7 +659,7 @@ fn update_sizzle_audio(app: &mut App) {
             p.sizzle_audio_handle = id;
         }
     }
-    // The follow (`:28599-28603`): every tick the live handle's volume +
+    // The follow (`:28830-28834`): every tick the live handle's volume +
     // position ride the player. The condition mirror refreshes too.
     if let Some(alive) = &p.sizzle_alive {
         alive.store(condition_live, std::sync::atomic::Ordering::Relaxed);
@@ -661,7 +676,7 @@ fn update_sizzle_audio(app: &mut App) {
 /// 1000 cap while the Timer Crit is worn, plays Item28 (`:28548`, pitch
 /// -0.9 / volume 0.04) and spawns the five type-228 dusts (`:28549-28563`).
 /// Both the dead and the live branches run it (the C# block sits ABOVE the
-/// `dead` early return at `:24927-24929`).
+/// `dead` early return at `:24927-24933`).
 fn myplayer_tail(
     audio: &mut crate::audio::Audio,
     rngs: &mut crate::app::NamedRngs,
@@ -702,6 +717,10 @@ fn myplayer_tail(
     // `:28549-28563` — five `Dust.NewDustPerfect(position, 228, null, 255)`
     // bodies. Each consumes the NewDust draws (0×0 box) and then the
     // `NextFloat()` X pick; the position/velocity overrides follow the C#.
+    // c2854 — the C# also sets `dust.customData = this` (`Player.cs:28561`)
+    // so the five particles follow the player (`Dust.cs:908-912`);
+    // `tr_core::particles::Dust` has no `customData` follower yet (S1-E-3),
+    // so the port spawns them at the static position.
     let (pw, ph) = (crate::player::WIDTH as i32, p.height as i32);
     let pos = glam::Vec2::new(p.x, p.y);
     let charge_frac = p.acc_timer_crit_charge / 1000.0;
@@ -741,9 +760,9 @@ fn myplayer_tail(
 
 macro_rules! drain_hurt_tail {
     ($app:ident, $p:ident, $spawn_ctx:ident, $npc_buff_drain:ident) => {{
-                    // `Player.ManaEffect` (`Player.cs:4531-4538`): the cuffs' restore
+                    // `Player.ManaEffect` (`Player.cs:4520-4527`): the cuffs' restore
                     // spawns `CombatText.NewText(playerRect, HealMana, amount)` at the
-                    // hurt position (`:4533`); the NetMessage 43 send (`:4534-4537`)
+                    // hurt position (`:4522`); the NetMessage 43 send (`:4523-4526`)
                     // is MP-only. Same `UpdatePlayers` stream as the other player-tick
                     // spawns (S1-A-10); the placement draws run inside `spawn`.
                     if let Some(amount) = $p.take_mana_effect() {
@@ -826,9 +845,9 @@ macro_rules! drain_hurt_tail {
                     }
                     if let Some(req) = $p.take_retaliate() {
                         // S1-C-7 wave B — the retaliate block
-                        // (`Player.cs:38401-38517`): the fall/petrify lane's hit
+                        // (`Player.cs:38769-38896`): the fall/petrify lane's hit
                         // runs inside `Player.Update` under the `UpdatePlayers`
-                        // swap (`Main.cs:17754`) on the General counter (a
+                        // swap (`Main.cs:18034`) on the General counter (a
                         // Retaliate member). The lava/tile/bug-net lanes'
                         // counters are not Retaliate members and never queue.
                         let expert = $p.buffs.expert_mode;
@@ -842,11 +861,11 @@ macro_rules! drain_hurt_tail {
                             $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         // W4-c28: the brain's Confused AddBuff queued its net
-                        // intent (`NPC.cs:89932-89935`/`:89979`) — drain here.
+                        // intent (`NPC.cs:91190-91198`) — drain here.
                         $npc_buff_drain = true;
                     }
                     // F2-6 / W4-g17 — the dodge visual bursts (`Player.cs:
-                    // 38060-38160`, `player_gore_c`): the sash (`kind 5`) and ninja
+                    // 38566-38588`, `player_gore_c`): the sash (`kind 5`) and ninja
                     // (`kind 1`) handlers queued the kind + hit-moment state.
                     if let Some((kind, state)) = $p.take_dodge_gores() {
                         match kind {
@@ -875,7 +894,7 @@ macro_rules! drain_hurt_tail {
                     // The C# plays the local player's hurt sound non-positionally
                     // (`Player.cs:38951-38954`). Every gameplay draw rides the
                     // `UpdatePlayers` stream (`Player.Hurt` runs under the
-                    // `Main.cs:17754` swap).
+                    // `Main.cs:18034` swap).
                     if $p.take_hurt_sound().is_some() {
                         let dont_starve = $app
                             .world
@@ -936,7 +955,7 @@ macro_rules! drain_hurt_tail {
                     );
                     if $p.take_death_sound().is_some() {
                         // W4-e10 — `Player.PlayDeathSound`'s decision tree
-                        // (`Player.cs:38715-38746`), at `base.position` (the
+                        // (`Player.cs:39094-39126`), at `base.position` (the
                         // TOP-LEFT, not the centre). Case 5 draws nothing; the
                         // style arms ride the wave-A façade (the NextFloat on
                         // the audio-only stream).
@@ -962,18 +981,22 @@ macro_rules! drain_hurt_tail {
 }
 
 pub(crate) fn update_player(app: &mut App, dt: f32) {
-    // a04-s112-1 — `Main.expertMode` (`Main.cs:2700`) is a live getter of the
-    // world's difficulty (the Journey slider can change it mid-session). The
-    // session player's buff flag mirrors it every tick so the NPC seams that
-    // read `player.buffs.expert_mode` (aiStyle-55's expert steering, the
-    // Creeper lunge, the cultist damage remap) see the world truth.
+    // a04-s112-1 / F330 c0655 — `Main.expertMode` (`Main.cs:2899`) and
+    // `Main.masterMode` (`Main.cs:2897`) are live getters of the world's
+    // difficulty (the Journey slider can change them mid-session). The
+    // session player's buff flags mirror both every tick so the seams that
+    // read `player.buffs.expert_mode`/`player.buffs.master_mode` (aiStyle-55's
+    // expert steering, the Creeper lunge, the cultist damage remap, the
+    // star-cloak/bee-cloak `:38832` master multipliers) see the world truth.
     let expert_now = app.expert_mode();
+    let master_now = app.master_mode();
     if let Some(pl) = app.player.as_mut() {
         pl.buffs.expert_mode = expert_now;
+        pl.buffs.master_mode = master_now;
     }
     // a08-r01-4 — `Player.ZoneDesert`/`ZoneSnow` are `SceneMetrics` copies
     // (`Player.cs:167xx`); the starving drain's doubling arm
-    // (`:19447-19449`) reads them. Stamp from the scan every tick (the
+    // (`:19443-19450`) reads them. Stamp from the scan every tick (the
     // `zone_graveyard` precedent).
     let (zone_desert, zone_snow) = (app.scene_metrics.zone_desert, app.scene_metrics.zone_snow);
     if let Some(pl) = app.player.as_mut() {
@@ -982,10 +1005,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     }
     // Deterministic held input for screenshots (`TR_HOLD=right,jump`).
     let (hold_right, hold_jump) = crate::env::hold_input();
-    // `Player.cs:24772-24803`: while the map is fullscreen every movement control
+    // `Player.cs:24950-24986`: while the map is fullscreen every movement control
     // is zeroed, so the player stands still and the WASD keys pan the map.
     let map_open = app.map.as_ref().is_some_and(|m| m.open);
-    // `PlayerInput.WritingText` (`PlayerInput.cs:1495-1497`): while the chat or
+    // `PlayerInput.WritingText` (`PlayerInput.cs:1516-1519`): while the chat or
     // a search box owns the keyboard the C# clears the pressed list, so held
     // keys must not feed movement or the quick-use edges (L3-6). The full
     // `Player.cs:24946` gate is `!drawingPlayerChat && !editSign && !editChest
@@ -994,54 +1017,38 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     let text_input =
         app.text_input_active() || app.sign_editing() || app.chest_editing();
     // The bind table, copied out so the player borrow below does not conflict
-    // (`Main.cUp`..`Main.cMount`, `Main.cs:67163-67176`).
+    // (`Main.cUp`..`Main.cMount`, `Main.cs:2161-2187`).
     let binds = app.keybinds.clone();
     // `Player.Update`'s journey-power reads, copied out of the registry
     // before the player borrow: `ResetEffects` clears `creativeGodMode`
-    // (`Player.cs:18789`) and the tick immediately re-reads the power
-    // (`:25493-25497`); the same `ResetEffects` block rebuilds
-    // `tileRangeX/Y` from `FarPlacementRangePower` (`:18815-18828`).
+    // (`Player.cs:18890`) and the tick immediately re-reads the power
+    // (`:25674-25677`); the same `ResetEffects` block rebuilds
+    // `tileRangeX/Y` from `FarPlacementRangePower` (`:18916-18928`).
     let power_god_mode = app.creative_powers.god_mode();
     let power_far_placement = app.creative_powers.far_placement_range();
     let input = player_input(app, &binds, map_open, text_input, hold_right, hold_jump);
-    // `Player.cs:24834-24845`: the `controlQuickMana` press edge fires
-    // `QuickMana` once (the `releaseQuickMana` latch); the port keeps the
-    // edge on the App like `mine_prev_down`. The QuickHeal twin
-    // (`:24822-24833`) is the i54 hotbar worker's seam — not duplicated.
+    // c2855 — `Player.cs:24946-25023`: the quick-use block runs in the live
+    // player's control copy — `TriggersSet.CopyInto` (`:24948`, the
+    // `TriggersSet.cs:801-804` QuickBuff call), then `QuickHeal`
+    // (`:25000-25011`), then `QuickMana` (`:25012-25023`) — in that
+    // Buff -> Heal -> Mana order. It sits AFTER the ghost (`:24922-24926`)
+    // and dead (`:24927-24933`) early returns in the C#, so a dead/ghost
+    // tick neither fires a quick action nor touches the `releaseQuickHeal`/
+    // `releaseQuickMana` latches (`quick_heal_prev`/`quick_mana_prev`).
     // The C# zeroes the movement controls while the map is fullscreen
-    // (`:24772-24808`) but NOT the quick-use controls, so the key stays
+    // (`:24950-24986`) but NOT the quick-use controls, so the keys stay
     // live under the open map. A text field, by contrast, clears the whole
-    // pressed list (`PlayerInput.cs:1495-1497`), so these edges are gated.
-    let mana_key = !text_input
-        && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickMana, app.keys.iter(), mouse_held(app));
-    let mana_edge = mana_key && !app.quick_mana_prev;
-    app.quick_mana_prev = mana_key;
-    if mana_edge {
-        crate::potions::quick_mana(app);
-    }
-    // W4-a5 — the B-key (`Main.cBuff`) buff hotkey: `TriggersSet.CopyInto`
-    // (`GameInput/TriggersSet.cs:801-804`) calls `Player.QuickBuff()` on
-    // *every* tick the QuickBuff trigger is held (`if (this.QuickBuff)
-    // p.QuickBuff();`) — it is not an edge latch. `QuickBuff` itself is
-    // idempotent while every usable buff is up (the `CountBuffs`/per-item
-    // gates inside `Player.cs:5766-5846`), and re-arms when a buff lapses.
-    // The C# zeroes only the MOVEMENT controls under the open map
-    // (`:24794-24807`), so this key stays live there too — but the
-    // `WritingText` list clear gates it like the mana edge.
-    let buff_key = !text_input
-        && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickBuff, app.keys.iter(), mouse_held(app));
-    if buff_key {
-        crate::potions::quick_buff(app);
-    }
+    // pressed list (`PlayerInput.cs:1516-1519`), so these edges are gated.
+    let live_player = app.player.as_ref().is_some_and(|p| !p.dead && !p.ghost);
     let (sw, sh) = app.screen_size();
     let mouse_world = app.mouse_world(Vec2::new(sw, sh));
-    // `Main.MouseOversClear` (`Main.cs:17035` -> `:46511-46512`) + the sign
+    // `Main.MouseOversClear` (`Main.cs:17310` -> `:47742-47752`) + the sign
     // hover scan (`Player.LookForTileInteractions` -> the long-distance
-    // arm's `tileSign` block, `Player.cs:32098-32115`) — W4-f22: the
+    // arm's `tileSign` block, `Player.cs:32393-32411`) — W4-f22: the
     // bubble/tooltip latches re-derive every player tick.
     crate::signs::mouse_overs_clear(app);
     crate::signs::sign_hover_scan(app, mouse_world);
-    // S1-P-i27 — `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:273`), copied
+    // S1-P-i27 — `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:276`), copied
     // out before the player borrow (the rest-target command reads it).
     let reversed_armor_bonuses = app.settings.reversed_armor_bonuses;
     let hook_type = crate::env::hook_type();
@@ -1069,7 +1076,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // state and the pause flag cannot change inside the player tick.
     let spawn_ctx = app.spawn_ctx();
     // The `59 HitSwitch` sends the tick's switch scans queue
-    // (`Collision.cs:3304`/`:3318`/`:3324`/`:3347`): collected here because
+    // (`Collision.cs:3317`/`:3331`/`:3337`/`:3360`): collected here because
     // the C# fires them from inside `Player.Update` but the port's closure
     // holds `app` — they go out once it releases the borrow.
     let mut switch_sends: Vec<(i32, i32)> = Vec::new();
@@ -1080,40 +1087,70 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         app.block_mouse = false;
     }
     // ---- S1-P-i54: the quick-heal key (`Main.cHeal`, default H) ----
-    // `Player.cs:24822-24833`: the `controlQuickHeal` press edge fires
-    // `QuickHeal` once (the `releaseQuickHeal` latch); the port keeps the
-    // edge on the App like `mount_prev`. The C# order puts QuickHeal
-    // (`:24826`) before QuickMount (`:25064-25075`) and QuickGrapple (`:27670-27681`),
-    // so the drink runs before the main player borrow below. The player
-    // is taken out for the call (the fn reads the banks and writes the
-    // App's audio/combat-text/rng halves).
+    // `Player.cs:25000-25011` (inside the live `:24946` input block): the
+    // `controlQuickHeal` press edge fires `QuickHeal` once (the
+    // `releaseQuickHeal` latch); the port keeps the edge on the App like
+    // `mount_prev`. The C# order puts QuickHeal (`:25004`) after QuickBuff
+    // (`:24948`), before QuickMana (`:25016`), QuickMount (`:25064-25075`)
+    // and QuickGrapple (`:27670-27681`), so the drink runs before the main
+    // player borrow below. The player is taken out for the call (the fn
+    // reads the banks and writes the App's audio/combat-text/rng halves).
     //
-    // The map-fullscreen block (`:24794-24807`) zeroes only the movement
+    // The map-fullscreen block (`:24950-24986`) zeroes only the movement
     // controls and does NOT clear `controlQuickHeal`, so the heal still
     // fires while the map is open. A text field clears the whole pressed
-    // list (`PlayerInput.cs:1495-1497` / `:24768`), so the edge is gated on
-    // text input, not on `map_open`.
-    let heal_key = !text_input
-        && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickHeal, app.keys.iter(), mouse_held(app));
-    let heal_edge = heal_key && !app.quick_heal_prev;
-    app.quick_heal_prev = heal_key;
-    if heal_edge {
-        // The canonical S1-P-i37 drink (`potions::quick_heal`) — it reads
-        // the player through `app.player` (the banks, the gates) and owns
-        // the whole `:5501-5547` chain incl. the cursed gate + the pStone
-        // delay scaling. Keep-one reconciliation (gate V4): the i54 inline
-        // copy is retired.
-        crate::potions::quick_heal(app);
+    // list (`PlayerInput.cs:1516-1519` / `:24946`), so the edge is gated on
+    // text input, not on `map_open`. Dead/ghost ticks skip the whole block
+    // (the `:24922`/`:24927` early returns) and freeze both latches.
+    if live_player {
+        // W4-a5 — the B-key (`Main.cBuff`) buff hotkey: `TriggersSet.CopyInto`
+        // (`GameInput/TriggersSet.cs:801-804`) calls `Player.QuickBuff()` on
+        // *every* tick the QuickBuff trigger is held (`if (this.QuickBuff)
+        // p.QuickBuff();`) — it is not an edge latch. `QuickBuff` itself is
+        // idempotent while every usable buff is up (the `CountBuffs`/per-item
+        // gates inside `Player.cs:5763-5843`), and re-arms when a buff lapses.
+        // The C# zeroes only the MOVEMENT controls under the open map
+        // (`:24950-24986`), so this key stays live there too — but the
+        // `WritingText` list clear gates it like the mana edge.
+        let buff_key = !text_input
+            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickBuff, app.keys.iter(), mouse_held(app));
+        if buff_key {
+            crate::potions::quick_buff(app);
+        }
+        let heal_key = !text_input
+            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickHeal, app.keys.iter(), mouse_held(app));
+        let heal_edge = heal_key && !app.quick_heal_prev;
+        app.quick_heal_prev = heal_key;
+        if heal_edge {
+            // The canonical S1-P-i37 drink (`potions::quick_heal`) — it reads
+            // the player through `app.player` (the banks, the gates) and owns
+            // the whole `:5496-5542` chain incl. the cursed gate + the pStone
+            // delay scaling. Keep-one reconciliation (gate V4): the i54 inline
+            // copy is retired.
+            crate::potions::quick_heal(app);
+        }
+        // `Player.cs:25012-25023`: the `controlQuickMana` press edge fires
+        // `QuickMana` once (the `releaseQuickMana` latch); the port keeps the
+        // edge on the App like `mine_prev_down`. The C# runs it AFTER
+        // QuickHeal (`:25000-25011`) and QuickBuff (`:24948`) — the
+        // Buff -> Heal -> Mana order.
+        let mana_key = !text_input
+            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::QuickMana, app.keys.iter(), mouse_held(app));
+        let mana_edge = mana_key && !app.quick_mana_prev;
+        app.quick_mana_prev = mana_key;
+        if mana_edge {
+            crate::potions::quick_mana(app);
+        }
     }
     // `TriggersSet.cs:837-843` — snapshot `p.mouseInterface` BEFORE the
     // mounts/selection/player borrow; the quick-mount use gate reads it below
-    // (and the parry tail reads the same predicate, `:3739`).
+    // (and the parry tail reads the same predicate, `mouseInterface` `:1436`).
     let mouse_interface = app.mouse_interface_now();
     // ---- `Player.Update`'s `controlMount` edge (`Player.cs:25064-25075`) ----
     // The C# runs `QuickMount()` BEFORE `selectedItemState.Update()`
     // (`:25397`) and `QuickGrapple()` (`:27670-27681`), so a simultaneous
     // R+E tick mounts first and the hook's CanUseHooks dismount sees the new
-    // mount. `Main.cMount` (`Main.cs:67176`, default `R`). The previous edge
+    // mount. `Main.cMount` (`Main.cs:2187`, default `R`). The previous edge
     // is an `App` field, not a `static`, so two headless apps in one test
     // process cannot share it. `PlayerInput.WritingText` clears the pressed
     // list (`PlayerInput.cs:1516-1519`), so a text field gates the edge.
@@ -1158,15 +1195,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if let Some(kind) =
                 p.quick_mount(&app.world, &app.inventory, &app.equip.misc_equips, trying_to_use_item)
             {
-                // S1-P-i54 — `QuickMount` (`Player.cs:6086-6093`) plays the
+                // S1-P-i54 — `QuickMount` (`Player.cs:6063-6078`) plays the
                 // saddle's `UseSound` at `base.Center` after `SetMount`;
                 // there is NO item animation — `ItemCheck_TryStartUse`
-                // (`:52021-52040`) only gates, and `SetMount`
-                // (`Mount.cs:6196-6305`) never touches itemAnimation/
+                // (`:52681-52700`) only gates, and `SetMount`
+                // (`Mount.cs:6269-6379`) never touches itemAnimation/
                 // itemTime. The port's old swing/attack_cd arming was an
                 // invention and is gone. The case-2 pitch draws ride the
                 // `UpdatePlayers` stream (the fire runs inside
-                // `Player.Update`, `Main.cs:17754`), as the grapple's.
+                // `Player.Update`, `Main.cs:18034`), as the grapple's.
                 if let Some((idx, pitch)) = crate::item::initial_use_sound(kind) {
                     let (cx, cy) = p.center();
                     app.audio.play_use_sound(
@@ -1183,11 +1220,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // ---- S1-P-i54: the selection machine (`Player.selectedItemState`) ----
     // `Player.Update`'s `selectedItemState.Update()` (`Player.cs:25397`)
     // applies the buffered switch only when idle, then resets the use
-    // timers (`OnSelectionChanged`, `:551-567`). The digit/wheel/click
-    // handlers buffer the request (`Select`, `:486-518`); this is the
-    // apply half. `CanChangeSelectedItemImmediately` (`:428-438`) =
+    // timers (`OnSelectionChanged`, `:535-551`). The digit/wheel/click
+    // handlers buffer the request (`Select`, `:470-502`); this is the
+    // apply half. `CanChangeSelectedItemImmediately` (`:412-422`) =
     // `!UsingOrReusingItem && ItemTimeIsZero`; `UsingOrReusingItem`
-    // (`:4068-4078`) = `itemAnimation > 0 || reuseDelay > 0 || channel ||
+    // (`:4055-4065`) = `itemAnimation > 0 || reuseDelay > 0 || channel ||
     // pendingItemReuse` (the last has no port field).
     {
         // `CanChangeSelectedItemImmediately` reads the channel state as
@@ -1196,14 +1233,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // interrupt below (ItemCheck's arm) cannot unblock the switch on
         // the same tick; the switch lands the NEXT tick.
         let channel = app.player.as_ref().is_some_and(|p| p.channel);
-        // `Player.cs:428-438` + `:4068-4078` (F3-6): `UsingOrReusingItem`
+        // `Player.cs:412-422` + `:4055-4065` (F3-6): `UsingOrReusingItem`
         // includes `pendingItemReuse`, so a buffered switch waits for it.
         let can_change = app.swing <= 0.0
             && app.reuse_delay <= 0.0
             && !channel
             && app.item_time <= 0.0
             && !app.pending_item_reuse;
-        // `ItemCheck` (`Player.cs:42800-42807`): a buffered change forces
+        // `ItemCheck` (`Player.cs:43210-43217`): a buffered change forces
         // `flag5 = false`, and `!flag5` clears `channel` the SAME tick —
         // the switch itself then lands next tick once `channel` is off.
         // The interrupt clears MAIN's channel seam (`Player.channel` /
@@ -1221,15 +1258,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
             }
         }
-        // `PickItemSelectionOverride` (`Player.cs:17410-17432`): the
-        // mouse-item arm (`:17412-17416`, slot 58) has no port (the live
+        // `PickItemSelectionOverride` (`Player.cs:17511-17533`): the
+        // mouse-item arm (`:17513-17517`, slot 58) has no port (the live
         // slot indexes the 50-grid); the smart-select arm is the override,
-        // then the afk auto-kite arm (`:17421-17428`, W4-d16 residual 8 —
+        // then the afk auto-kite arm (`:17522-17530`, W4-d16 residual 8 —
         // the 3600-tick gate + the holdStyle-0 use-button force).
         // `controlTorch` = the LeftShift auto-select key (`Main.cTorch`).
-        // `TriggersSet.CopyInto` (`:24768`) is skipped while a text field
+        // `TriggersSet.CopyInto` (`:24946`) is skipped while a text field
         // owns the keyboard, and the map-fullscreen block zeroes
-        // `controlTorch` (`:24803`), so the flag is false under either gate.
+        // `controlTorch` (`:24981`), so the flag is false under either gate.
         // `TriggersSet.cs:792-795`: `controlTorch` arms only under the pointer
         // gate (`if (!p.mouseInterface) p.controlTorch = SmartSelect;`) — the
         // smart-select/afk auto-fire must not run while the cursor hovers an
@@ -1239,16 +1276,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             && !app.mouse_interface_now()
             && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Torch, app.keys.iter(), mouse_held(app));
         // `Player.controlTorch` lands on the player for the afk gate
-        // (`Player.cs:25497` — W4-d15 final phase); the C# sets it in
+        // (`Player.cs:25678` — W4-d15 final phase); the C# sets it in
         // `TriggersSet.CopyInto` ahead of `Player.Update`.
         if let Some(p) = app.player.as_mut() {
             p.control_torch = control_torch;
         }
         // W4-d16 residual 8 — `UpdateEquips`' `RefreshAutoKitingFromItemTypeAndSlot`
-        // scan (`Player.cs:12898`/`:12905`): the C# `ResetEffects` clears
-        // `selectedKite = -1` (`:18432`, `:25491`) AFTER the `:25397`
+        // scan (`Player.cs:12981`/`:12988`): the C# `ResetEffects` clears
+        // `selectedKite = -1` (`:18533`) AFTER the `:25397`
         // selection update reads it, so the override sees LAST tick's
-        // `UpdateEquips` pin (`:25633`). The port's `update_with_grapple`
+        // `UpdateEquips` pin (`:25814`). The port's `update_with_grapple`
         // ResetEffects clear runs later in this pass; re-pinning here
         // (pre-override, against this tick's inventory) gives the gate a
         // live slot — the one-tick-early deviation is observation-identical
@@ -1272,8 +1309,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 };
                 crate::hotbar::smart_select_lookup(&ctx, control_torch, app.selected)
             });
-            // `:17417-17420` — SmartSelectLookup wins; the afk arm is the
-            // else (`:17421`).
+            // `:17518-17521` — SmartSelectLookup wins; the afk arm is the
+            // else (`:17522`).
             smart.or_else(|| super::editing::kites::afk_auto_kite_override(app))
         } else {
             None
@@ -1283,22 +1320,22 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 .update(app.selected, can_change, &app.inventory, override_slot)
         {
             app.selected = new_sel;
-            // `OnSelectionChanged` (`Player.cs:551-567`):
-            // `itemTime = itemTimeMax = 0` (`:553`). The switch only
+            // `OnSelectionChanged` (`Player.cs:535-551`):
+            // `itemTime = itemTimeMax = 0` (`:537`). The switch only
             // applies when idle, so the swing is already 0 — the reset
             // clears any stale action accumulator the same way.
-            // `lastItemUseAttemptSuccess = true` (`:554`) has no port
-            // field (the net-sync latch, `:6902`).
+            // `lastItemUseAttemptSuccess = true` (`:538`) has no port
+            // field (the net-sync latch, `:43156-43160`).
             app.item_time = 0.0;
             if app.mine_down {
                 if continue_auto_reuse {
-                    // `:557-560`: `releaseUseItem = true` — the non-
+                    // `:541-544`: `releaseUseItem = true` — the non-
                     // autoReuse gate reads the prev-edge pair, so arm both
                     // halves of the "was released" state for this tick.
                     app.mine_released = true;
                     app.mine_prev_down = false;
                 } else if !app.mine_released {
-                    // `:561-565`: `Main.blockMouse = true; controlUseItem
+                    // `:545-549`: `Main.blockMouse = true; controlUseItem
                     // = false`. The port folds controlUseItem into
                     // mine_down (no re-press event arrives while held, so
                     // it stays false until the release — the C# re-arms
@@ -1310,7 +1347,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             }
         }
         // W4-d16 residual 8 — `Player.Update`'s afk-counter tail
-        // (`Player.cs:25497-25514`): AFTER the `:25397` selection update
+        // (`Player.cs:25678-25691`): AFTER the `:25397` selection update
         // (the override gate read the pre-increment counter) and BEFORE
         // the movement block — the standing-still read is the PREVIOUS
         // tick's velocity, exactly the C# order. The counters are not
@@ -1323,7 +1360,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     }
 
     // `Player.Shellphone_Spawn`'s invalid-area force-clear request
-    // (`Player.cs:56169-56172`): collected in the tick, run after the player
+    // (`Player.cs:56896-56899`): collected in the tick, run after the player
     // borrow releases `app` (the kills + drop rolls need `&mut App`).
     let mut force_clear: Option<(i32, i32)> = None;
     // W4-g11 — the `Player.Teleport` effect pair, collected the same way (the
@@ -1341,38 +1378,38 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     let mut npc_buff_drain = false;
     let (scr_w, scr_h) = app.screen_size();
     if let Some(p) = app.player.as_mut() {
-        // `Player.ResetEffects` (`Player.cs:18789`/`:18802-18804`/`:18815-18828`)
-        // runs at `:25672`, i.e. AFTER `Update`'s ghost (`:24744-24748`) and
+        // `Player.ResetEffects` (`Player.cs:18890`/`:18903-18906`/`:18916-18928`)
+        // runs at `:25672`, i.e. AFTER `Update`'s ghost (`:24922-24926`) and
         // dead (`:24927-24933`) early returns, so the fragment must not tick on
         // a ghost/dead frame.
         if !p.dead && !p.ghost {
-            // `Player.cs:18802-18804`: `ResetEffects` clears the Actuation Rod's
+            // `Player.cs:18903-18906`: `ResetEffects` clears the Actuation Rod's
             // lock ONLY while `releaseUseItem` rides. `releaseUseItem` is
             // `!controlUseItem` latched at the tail of the previous ItemCheck
-            // (`:42829`); the port's `mine_released` holds that state (refreshed
+            // (`:43239`); the port's `mine_released` holds that state (refreshed
             // every tick by `update_editing`). A held button keeps the lock across
             // ticks — one actuation per hold, not per tick (the v1 cleared it
             // unconditionally, which let a held rod re-flip every tick).
             if app.mine_released {
                 p.actuation_rod_lock = false;
             }
-            // `Player.cs:18798-18800` (W4-f11, fold-133): the mass-wire operation
+            // `Player.cs:18899-18901` (W4-f11, fold-133): the mass-wire operation
             // cooldown ticks down beside the rod lock in `ResetEffects`.
             if p.wire_operations_cooldown > 0 {
                 p.wire_operations_cooldown -= 1;
             }
         }
-        // `Player.cs:24439-24448` (W4-c42 final): the quick-grapple cooldown
-        // — the fullscreen-map arm RE-ARMS it every tick (`:24441-24443`),
-        // otherwise it decrements while positive (`:24445-24448`).
+        // `Player.cs:24618-24627` (W4-c42 final): the quick-grapple cooldown
+        // — the fullscreen-map arm RE-ARMS it every tick (`:24620-24623`),
+        // otherwise it decrements while positive (`:24624-24627`).
         if map_open {
             p.gamepad_enable_grapple_cooldown();
         } else if p.quick_grapple_cooldown > 0 {
             p.quick_grapple_cooldown -= 1;
         }
         // `Player.ResetEffects`' journey block, re-run every live tick: the
-        // godmode flag (`:18789` clears, `:25493-25497` sets) and the
-        // far-placement tile-range toggle (`:18815-18828`). Same dead/ghost
+        // godmode flag (`:18890` clears, `:25674-25677` sets) and the
+        // far-placement tile-range toggle (`:18916-18928`). Same dead/ghost
         // gate as the block above (`:25672` after the early returns).
         if !p.dead && !p.ghost {
             p.creative_god_mode = power_god_mode || p.debug_god_mode;
@@ -1382,26 +1419,26 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // global the source reads): the frame's `update_scene` scan feeds
         // the per-tick aura copy.
         p.auras = app.scene_metrics.auras();
-        // `Player.SceneMetrics.NPCBannerBuff` (`Player.cs:44197-44199`):
+        // `Player.SceneMetrics.NPCBannerBuff` (`Player.cs:44636-44638`):
         // the per-banner strength flags the strike lanes' `GetBannerBuffEffect`
         // reads. The C# reads the live global mid-tick; the port snapshots it
         // beside the auras (the same one-tick scene-scan latency).
         p.npc_banner_buff = app.scene_metrics.npc_banner_buff.clone();
         // The zone flags (`Player.ZoneSnow`-family) — the torch-luck table's
-        // inputs (`Player.cs:17924-18036`), refreshed beside the auras.
+        // inputs (`Player.cs:18013-18189`), refreshed beside the auras.
         p.zones = app.scene_metrics.zones();
-        // `Player.HasGardenGnomeNearby` (`Player.cs:16726-16730`,
+        // `Player.HasGardenGnomeNearby` (`Player.cs:16828-16831`,
         // `UpdateBiomes`): the SceneMetrics tile-567 marker copies into
-        // the player's +0.2 luck input (`RecalculateLuck` `:29150-29153`).
+        // the player's +0.2 luck input (`RecalculateLuck` `:29393-29396`).
         // The `luckNeedsSync` diff half is net-only. W4-e26.
         p.luck_state.has_garden_gnome_nearby = app.scene_metrics.has_garden_gnome;
         // `LanternNight.LanternsUp` (`LanternNight.cs:17-27`) — the
-        // +0.3 lantern-night luck input (`RecalculateLuck` `:29146-29149`):
+        // +0.3 lantern-night luck input (`RecalculateLuck` `:29389-29392`):
         // the S1-F-14 scheduler state reads through the same property the
         // C# formula reads. W4-e26.
         p.luck_state.lantern_night = crate::world_events::lanterns_up(&app.world_events);
         // `UpdateEquips`' first-loop inventory scan input (`Player.cs:
-        // 12900-12914`): the grid + coin/ammo kinds (the port's halves of
+        // 12983-12997`): the grid + coin/ammo kinds (the port's halves of
         // the C# inventory[0..58]) — the clover/feather luck family arms
         // from carried items (W4-e26).
         p.carried_kinds.clear();
@@ -1414,12 +1451,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 .map(|sl| sl.kind),
         );
         // W4-d70 DOC-SWEEP: the sun-scorch exposure gates
-        // (`Player.cs:28681-28685`) read `ZoneGraveyard` and the Moon Lord's
+        // (`Player.cs:28913-28917`) read `ZoneGraveyard` and the Moon Lord's
         // sky dim (`SceneMetrics.cs:299-310`, the closest core 398) live off
         // `scene_metrics`; the old per-tick `Player` mirrors had no reader
         // and were removed.
         // The held torch's style (`inventory[selectedItem].createTile == 4`,
-        // `Player.cs:17917-17920`).
+        // `Player.cs:18018-18021`).
         p.held_torch_style = app
             .inventory
             .get(app.selected)
@@ -1430,9 +1467,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             })
             .map(|def| def.place_style as u8);
         // W4-f33 — the Torch God trigger's inventory scan
-        // (`Player.cs:18069-18076`): ANY inventory slot holding the favor
+        // (`Player.cs:18167-18177`): ANY inventory slot holding the favor
         // (5043) blocks the event. The C# walks all 59 `inventory` slots
-        // (`Player.cs:1576` — the 50-grid + coins + ammo); the port's
+        // (`Player.cs:1560` — the 50-grid + coins + ammo); the port's
         // mouse item (slot 58) joins the scan (the drop-item convention).
         p.has_torch_gods_favor = app
             .inventory
@@ -1447,11 +1484,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // overwrite the buff and prefix arms the tick had just added, so an
         // Ironskin potion or a Warding accessory changed nothing.
         // The buff bar's removal requests (`Main.TryRemovingBuff`,
-        // `Main.cs:43348`'s draw-pass mutation — the draw pushed the slots,
+        // `Main.cs:44515`'s draw-pass mutation — the draw pushed the slots,
         // the tick applies them): non-debuffs only, the mount's own buff
         // dismounts through `TryDismount`'s gates, the pet/light hide arms
         // read `miscEquips[0..2].buffType`, and `SoundEngine.PlaySound(12)`
-        // (`:43382`) is the MenuTick cue. The C# draw runs alive or dead
+        // (`:44527`) is the MenuTick cue. The C# draw runs alive or dead
         // (`DrawInterface_Resources_Buffs` has no dead gate), so the drain
         // sits BEFORE the dead branch — it used to live inside it, which
         // made every living player's cancel requests pile up unapplied.
@@ -1488,7 +1525,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         if let Some(draft) = app.session_draft.as_ref() {
             p.difficulty = draft.difficulty;
         }
-        // `Player.Update`'s ghost arm (`Player.cs:24744-24748`): the hardcore
+        // `Player.Update`'s ghost arm (`Player.cs:24922-24926`): the hardcore
         // ghost flies INSTEAD of `UpdateDead` — the early return precedes the
         // dead branch. `Ghost()` reads the live controls and the world bounds.
         if p.ghost {
@@ -1497,22 +1534,22 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // stepper (the C# slot: after the pause gate, before
             // `WorldUpdateStepper.ShouldUpdateWorld`), so the ghost/dead/live
             // branches no longer call it (the per-tick calls are gone).
-            // `AllowsRespawnTimerSkip`'s ghost refusal (`Player.cs:38964`)
+            // `AllowsRespawnTimerSkip`'s ghost refusal (`Player.cs:39345-39348`)
             // reads live in the death-screen draw — the ghost never shows the
             // skip prompt. Clear the cached flag so a stale `true` from the
-            // pre-ghost dead tick cannot draw it (`Main.cs:45348`'s gate).
+            // pre-ghost dead tick cannot draw it (`Main.cs:46513-46514`'s gate).
             app.respawn_skip_available = false;
             app.player_step.tick(dt, |_| {
                 p.ghost_tick(&app.world, input);
             });
             return;
         }
-        // `Player.Update` -> `UpdateDead` (`Player.cs:16919`): the dead player
+        // `Player.Update` -> `UpdateDead` (`Player.cs:17023`): the dead player
         // runs the respawn-timer tick instead of the normal simulation. The
         // boss check reads the live NPC list; the danger-NPC gate has no
         // `DangerThatPreventsOtherDangers` members in the ported set yet.
         if p.dead {
-            // `Player.AllowsRespawnTimerSkip`'s two NPC gates (`Player.cs:38962-38987`):
+            // `Player.AllowsRespawnTimerSkip`'s two NPC gates (`Player.cs:39343-39370`):
             // a boss hindering the respawn, and any NPC that blocks it
             // (`NearAnyNPCsThatBlockRespawn` — the live invasion's members;
             // the danger-set arm has no ported members yet).
@@ -1520,7 +1557,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let invasion_live = app.world.invasion_size > 0;
             let danger_near = p.near_any_npcs_that_block_respawn(&app.npcs, invasion_live);
             // `Main.snowMoon || Main.pumpkinMoon || DD2Event.Ongoing`
-            // (`Player.cs:38984-38986`).
+            // (`Player.cs:39365-39368`).
             let moon_event_live =
                 app.world.snow_moon || app.world.pumpkin_moon || app.world.dd2_event_ongoing;
             let mut respawn_now = false;
@@ -1528,8 +1565,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 std::mem::replace(&mut app.player_step, crate::world_sim::step::FixedStepper::new(0.0, 0));
             player_step.tick(dt, |_| {
                 // S1-P-i56 — `Player.Update`'s tank-pet decay
-                // (`Player.cs:24539-24548`): the C# block sits AHEAD of the
-                // dead-player early return (`:24749-24754`), so the dead
+                // (`Player.cs:24717-24726`): the C# block sits AHEAD of the
+                // dead-player early return (`:24927-24933`), so the dead
                 // player's claim decays too — the Guardian's own dead-owner
                 // arm clears the summon flag, the 2-tick despawn follows
                 // and the claim drops one grace tick later.
@@ -1538,9 +1575,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // in `update_world_frame` (above the stepper), so the dead
                 // branch no longer needs its own call.
                 // `Player.Update`'s pre-dead-branch per-tick block
-                // (`Player.cs:24550-24570`) runs on the dead tick too — the
+                // (`Player.cs:24736-24748`) runs on the dead tick too — the
                 // C# has it before the `UpdateDead` early return at
-                // `:24922-24929`. Ported members: the void-vault refresh, the
+                // `:24922-24933`. Ported members: the void-vault refresh, the
                 // chat-overhead timer, the snapping-stone/harpy-charm/ammo-
                 // cycler/snake-band/sentry-backpack cooldowns, and (at the
                 // block's tail, `:24738-24747`) the snowball-launcher lock +
@@ -2223,6 +2260,101 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let pre_hp = p.hp;
             let pre_lava_cd =
                 p.hurt_cooldowns[crate::id_tables::IMMUNITY_LAVA as usize];
+            // c2858 — `Player.cs:24717-24748` + `:24916`: the `Main.myPlayer`
+            // head/tail (`tankPet` decay, the Snowball Launcher lock,
+            // SnappingStone, HarpyCharm, AmmoCycler, SnakeBand, SentryBackpack,
+            // TimerCrit) and `UpdateMinionTarget` run BEFORE `ResetEffects`
+            // (`:25672`), `UpdateBuffs` (`:25747`), `UpdateEquips` (`:25814`)
+            // and the movement block — in the C# they sit above the ghost/dead
+            // early returns (`:24922-24933`) and before the whole tick body.
+            // `update_with_grapple_pooled` below is that body, so the whole
+            // tail runs here, against the PREVIOUS tick's re-granted flags
+            // (the C# read point) and on the `UpdatePlayers` stream.
+            // `tankPet` first (`:24717-24726`).
+            p.tank_pet_decay();
+            // W4-e7 lane 23 — `Player.Update_SnappingStone`
+            // (`Player.cs:28600-28625`, called at `:24742`):
+            // the shared Snapping Stone strike cooldown counts down one per
+            // tick. At the zero-crossing the first worn member's recharge
+            // cue fires (`:28607-28625`): the sound at MountedCenter + the
+            // particle burst's draws, both on the `UpdatePlayers` stream
+            // (`Main.cs:18034`). The strike machine (`snapping_stone.rs`)
+            // arms the 360-tick cooldown; the ready lights
+            // (`player_lights_b::snapping_stone_lights`) read the live value.
+            let was_cooling = p.acc_snapping_stone_cooldown > 0;
+            p.update_snapping_stone();
+            if was_cooling && p.acc_snapping_stone_cooldown == 0 {
+                let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                if let Some(cue) = crate::snapping_stone::snapping_stone_recharge(p, recharge_rng) {
+                    let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::snapping_stone::play_striking_sound(&mut app.audio, cue, sound_rng);
+                }
+            }
+            // W4-f20 F7 — `Player.Update_HarpyCharm` (`Player.cs:28651-28662`,
+            // called at `:24743` right after Update_SnappingStone): the charm
+            // cooldown decrements, then the nearest-arrow charm scan runs
+            // (`HarpyCharmEffect` `:28664-28715` → `ApplyHarpyCharm`
+            // `Projectile.cs:57796-57824`). The scan itself draws nothing, but
+            // a landed charm's `ParticleOrchestrator.Spawn_HarpyCharm` burns
+            // 36 (6166) / 71 (6180, 6181) `Main.rand` values on the
+            // `UpdatePlayers` stream, and its cue plays on `app.audio`
+            // (`Projectile.cs:57819-57823`, `ParticleOrchestrator.cs:512`).
+            crate::projectile_harpy_charm::update_harpy_charm(
+                p,
+                &mut app.projectiles,
+                &app.world,
+                &app.npcs,
+                app.local_id as u8,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.audio,
+            );
+            // `Player.Update_AmmoCycler` (`Player.cs:28635-28641`, called at
+            // `:24744` right after Update_HarpyCharm).
+            p.ammo_cycling.tick();
+            // `Player.Update_SnakeBand` (`Player.cs:28627-28633`, called at
+            // `:24745` right after Update_AmmoCycler): the whip-repeat
+            // reset cooldown counts down one per tick; at 0 the swing
+            // counter returns to −1 (the next whip throw is swing #0).
+            p.update_snake_band();
+            // `Player.Update_SentryBackpack` (`Player.cs:28643-28649`, called
+            // at `:24746` right after Update_SnakeBand): the
+            // sentry-backpack grab cooldown counts down one per tick. The
+            // pickup gate (`Projectile.CanGetPickedUpBySentryBackpack`,
+            // `Projectile.cs:78796`) reads it; `SetAsSelectedSentryBackpackTarget`
+            // (`:78809`) re-arms it to 2 on a grab.
+            if p.acc_sentry_backpack_grab_cooldown > 0 {
+                p.acc_sentry_backpack_grab_cooldown -= 1;
+            }
+            // `Player.cs:24738-24747` — the snowball-launcher interaction
+            // lock (`:24738-24741`) + `Update_TimerCrit` (`:28524-28565`,
+            // called at `:24747`), the last members of the `Main.myPlayer`
+            // tail. `UsingOrReusingItem` (`:4055-4065`) is the
+            // itemAnimation/reuseDelay/channel/pendingItemReuse composite:
+            // swing/reuse_delay/pending_item_reuse are the App timers,
+            // channel the player's hold latch.
+            let using_or_reusing = app.swing > 0.0
+                || app.reuse_delay > 0.0
+                || p.channel
+                || app.pending_item_reuse;
+            myplayer_tail(
+                    &mut app.audio,
+                    &mut app.rngs,
+                    &mut app.dust,
+                    &app.world,
+                    p,
+                    &spawn_ctx,
+                    using_or_reusing,
+                );
+            // S1-P-i27 — `Player.UpdateMinionTarget` (`Player.cs:57753-57782`,
+            // called at `:24916` inside the myPlayer block BEFORE the
+            // ghost/dead early returns `:24922-24933`):
+            // the per-tick minion-target maintenance. The rest target drops
+            // past 1000 px (`:57759-57760`), the attack target drops when
+            // unchaseable or its HITBOX drifts past 3000 px (`:57763-57765`).
+            // (Replaces the old invalidation-only half, which measured
+            // centre-to-position instead of hitbox-to-centre; supersedes
+            // i56's invalidate call — same halves, one canonical fn.)
+            p.update_minion_target(&app.npcs);
             p.update_with_grapple_pooled(
                 &app.world,
                 input,
@@ -2341,128 +2473,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 &mut app.items,
                 app.local_id as u8,
             );
-            // `Player.cs:28273-28276`: the switch-tile bridge — the player's
-            // box reaching a pressure plate trips the wiring (the C#'s call
-            // sits right after `FloorVisuals`, inside `Player.Update`). The
-            // whole `Collision.SwitchTiles` call is inside
-            // `whoAmI == Main.myPlayer && !this.shimmering`;
-            // `PressurePlateHelper.UpdatePlayerPosition` below still runs.
-            // The §8.1 stamp (parts form — inside the player borrow): the
-            // trip can shift a wired trapdoor/gate.
-            app.wiring.set_entity_boxes(
-                crate::world_sim::wiring::collect_entity_boxes(
-                    Some(&*p),
-                    &app.npcs,
-                    &app.remote_players,
-                ),
-            );
-            if !p.shimmering {
-                let switch = crate::collision::switch_tiles(
-                    &mut app.wiring,
-                    &mut app.world,
-                    p.x,
-                    p.y,
-                    p.old_x,
-                    p.old_y,
-                    p.width as i32,
-                    p.height as i32,
-                    5, // the player's objType (`Collision.SwitchTiles`)
-                    // W4-g83: the plate kill's framing dispatch rides the
-                    // UpdatePlayers stream (the active genRand of the tick).
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-                if let Some((item, x, y)) = switch.dropped {
-                    // `WorldGen.KillTile`'s drop for the broken plate.
-                    crate::world_sim::items::spawn_item_drop_fields(
-                        &mut app.items,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        item,
-                        1,
-                        x,
-                        y,
-                    );
-                }
-                // The `59 HitSwitch` send sites (`Collision.cs:3304`/`:3318`/
-                // `:3324`/`:3347`).
-                switch_sends.extend(switch.switches.iter().copied());
-                // S1-E-21i — the tripped switches' Mech-28 clicks
-                // (`Wiring.cs:267` et al.): the pitch draws ride the
-                // `UpdatePlayers` stream — `Collision.SwitchTiles` runs inside
-                // `Player.Update` under the `Main.cs:17754` swap.
-                for (px, py) in app.wiring.take_switch_clicks() {
-                    app.audio.play_switch_click(
-                        px as f32,
-                        py as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                // W4-c42 — the player-tripped wired door cues (same stream).
-                for (open, px, py) in app.wiring.take_door_cues() {
-                    app.audio.play_door_sound(
-                        open,
-                        px as f32,
-                        py as f32,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-                // The §8.2 echoes: SP discards (the netMode-0 return).
-                for (n, x, y, d) in app.wiring.take_door_echoes() {
-                    door_echoes.push((n as u8, x, y, d));
-                }
-            }
-            // `PressurePlateHelper.UpdatePlayerPosition(this)`
-            // (`Player.cs:28276`): the weighted pressure plates (428) the
-            // player stands on. The §8.1 stamp (parts form): the poke can
-            // shift a wired trapdoor/gate on the plate's line.
-            // `PressurePlateHelper.PlayerLastPosition` (`PressurePlateHelper.cs:16`)
-            // is the previous tick's POST-movement box, stored at the END of
-            // `UpdatePlayerPosition` (`:91`); after this tick's head write
-            // (`prev_x = x`) `p.prev_x/y` hold exactly that value, so capture
-            // the old box here (the old read sat before the tick and was one
-            // tick stale).
-            let plate_last = (p.prev_x, p.prev_y);
-            app.wiring.set_entity_boxes(
-                crate::world_sim::wiring::collect_entity_boxes(
-                    Some(&*p),
-                    &app.npcs,
-                    &app.remote_players,
-                ),
-            );
-            crate::world_sim::wiring::update_pressure_plates(
-                &mut app.wiring,
-                &mut app.world,
-                p.x,
-                p.y,
-                plate_last.0,
-                plate_last.1,
-                p.width,
-                p.height,
-            );
-            // S1-E-21i — the weighted plates' clicks: `PressurePlateHelper.
-            // Update` runs under its own `UpdatePressurePlates` swap
-            // (`Main.cs:17763-17765`), so the press/release trips' pitch
-            // draws ride that stream, not the player's.
-            for (px, py) in app.wiring.take_switch_clicks() {
-                app.audio.play_switch_click(
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-                );
-            }
-            // W4-c42 — the weighted plates' wired door cues (the
-            // UpdatePressurePlates stream, the click precedent).
-            for (open, px, py) in app.wiring.take_door_cues() {
-                app.audio.play_door_sound(
-                    open,
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-                );
-            }
-            // The §8.2 echoes: SP discards (the netMode-0 return).
-            for (n, x, y, d) in app.wiring.take_door_echoes() {
-                door_echoes.push((n as u8, x, y, d));
-            }
             if run_eligible && p.vy == 0.0 {
                 run_pixels += (p.x - run_x0).abs();
             }
@@ -2686,101 +2696,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 );
                 p.max_turrets_old = p.max_turrets;
             }
-            // W4-e7 lane 23 — `Player.Update_SnappingStone`
-            // (`Player.cs:28385-28410`, called at `:24564` BEFORE
-            // `Update_HarpyCharm` `:24565` / `Update_AmmoCycler` `:24566`):
-            // the shared Snapping Stone strike cooldown counts down one per
-            // tick. At the zero-crossing the first worn member's recharge
-            // cue fires (`:28392-28408`): the sound at MountedCenter + the
-            // particle burst's draws, both on the `UpdatePlayers` stream
-            // (`Main.cs:17754`). The strike machine (`snapping_stone.rs`)
-            // arms the 360-tick cooldown; the ready lights
-            // (`player_lights_b::snapping_stone_lights`) read the live value.
-            let was_cooling = p.acc_snapping_stone_cooldown > 0;
-            p.update_snapping_stone();
-            if was_cooling && p.acc_snapping_stone_cooldown == 0 {
-                let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                if let Some(cue) = crate::snapping_stone::snapping_stone_recharge(p, recharge_rng) {
-                    let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    crate::snapping_stone::play_striking_sound(&mut app.audio, cue, sound_rng);
-                }
-            }
-            p.ammo_cycling.tick();
-            // `Player.Update_SentryBackpack` (`Player.cs:28428-28434`, called
-            // at `:24568` right after `Update_AmmoCycler` `:24566`): the
-            // sentry-backpack grab cooldown counts down one per tick. The
-            // pickup gate (`Projectile.CanGetPickedUpBySentryBackpack`,
-            // `Projectile.cs:78796`) reads it; `SetAsSelectedSentryBackpackTarget`
-            // (`:78809`) re-arms it to 2 on a grab.
-            if p.acc_sentry_backpack_grab_cooldown > 0 {
-                p.acc_sentry_backpack_grab_cooldown -= 1;
-            }
-            // S1-P-i56 — `Player.Update`'s tank-pet decay
-            // (`Player.cs:24539-24548`, `Player::tank_pet_decay`): while a
-            // tank pet is claimed, the first tick arms the one-tick grace
-            // latch; a tick where the pet did NOT re-pin it (AI_120 writes
-            // `tankPetReset = false` every non-idle tick,
-            // `Projectile.cs:44683`) drops the claim to -1. The projectile
-            // pass runs AFTER the player pass (`frame/world.rs` players →
-            // projectiles), so the previous tick's re-pin is what this
-            // reads — the vanilla order. The C# runs it ahead of
-            // `UpdateMinionTarget` (`:24738`), mirrored here.
-            p.tank_pet_decay();
-            // `Player.Update_SnakeBand` (`Player.cs:28412-28418`, called at
-            // `:24567` right after `Update_AmmoCycler`): the whip-repeat
-            // reset cooldown counts down one per tick; at 0 the swing
-            // counter returns to −1 (the next whip throw is swing #0).
-            p.update_snake_band();
-            // W4-f20 F7 — `Player.Update_HarpyCharm` (`Player.cs:28436-28446`,
-            // called at `:24565` between `Update_SnappingStone` `:24564` and
-            // `Update_AmmoCycler` `:24566`): the charm cooldown decrements,
-            // then the nearest-arrow charm scan runs (`HarpyCharmEffect`
-            // `:28448-28490` → `ApplyHarpyCharm` `Projectile.cs:57796-57824`).
-            // The C# order is charm BEFORE snake-band; the port's split-frame
-            // fold seats it after (the `grant_ammo_mastery` precedent — the
-            // two are disjoint: the charm writes projectile ai[2]/velocity,
-            // the snake-band writes the player's whip counter). The scan
-            // itself draws nothing, but a landed charm's
-            // `ParticleOrchestrator.Spawn_HarpyCharm` burns 36 (6166) /
-            // 71 (6180, 6181) `Main.rand` values on the `UpdatePlayers`
-            // stream, and its cue plays on `app.audio`
-            // (`Projectile.cs:57819-57823`, `ParticleOrchestrator.cs:512`).
-            crate::projectile_harpy_charm::update_harpy_charm(
-                p,
-                &mut app.projectiles,
-                &app.world,
-                &app.npcs,
-                app.local_id as u8,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                &app.audio,
-            );
-            // `Player.cs:24738-24747` — the snowball-launcher interaction
-            // lock + `Update_TimerCrit` (`:28524-28565`), the last members of
-            // the `Main.myPlayer` tail. `UsingOrReusingItem` (`:4055-4065`)
-            // is the itemAnimation/reuseDelay/channel/pendingItemReuse
-            // composite: swing/reuse_delay/pending_item_reuse are the App
-            // timers, channel the player's hold latch.
-            let using_or_reusing = app.swing > 0.0
-                || app.reuse_delay > 0.0
-                || p.channel
-                || app.pending_item_reuse;
-            myplayer_tail(
-                    &mut app.audio,
-                    &mut app.rngs,
-                    &mut app.dust,
-                    &app.world,
-                    p,
-                    &spawn_ctx,
-                    using_or_reusing,
-                );
-            // S1-P-i27 — `Player.UpdateMinionTarget` (`Player.cs:57753-57782`):
-            // the per-tick minion-target maintenance. The rest target drops
-            // past 1000 px (`:57759-57760`), the attack target drops when
-            // unchaseable or its HITBOX drifts past 3000 px (`:57763-57765`).
-            // (Replaces the old invalidation-only half, which measured
-            // centre-to-position instead of hitbox-to-centre; supersedes
-            // i56's invalidate call — same halves, one canonical fn.)
-            p.update_minion_target(&app.npcs);
             // S1-P-i27 — the rest-target command's input edge
             // (`Player.cs:25022-25073`, the down-cardinal double-tap/hold):
             // the Forbidden set bonus aims the rest spot on the down
@@ -3657,6 +3572,131 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         &app.world,
                     );
                 }
+            }
+            // c2858 — `Player.cs:28483-28487`: the switch-tile bridge — the
+            // player's box reaching a pressure plate trips the wiring. The
+            // C# order is touch damage (`:27801-27809`, the post-movement
+            // drain above) → wet/splash (`:27943+`) → `FloorVisuals`
+            // (`:28481`, the floor-dust drain above) → `Collision.SwitchTiles`
+            // (`:28485`) → `PressurePlateHelper.UpdatePlayerPosition`
+            // (`:28487`). The whole `Collision.SwitchTiles` call is inside
+            // `whoAmI == Main.myPlayer && !this.shimmering`;
+            // `PressurePlateHelper.UpdatePlayerPosition` still runs.
+            // The §8.1 stamp (parts form — inside the player borrow): the
+            // trip can shift a wired trapdoor/gate.
+            app.wiring.set_entity_boxes(
+                crate::world_sim::wiring::collect_entity_boxes(
+                    Some(&*p),
+                    &app.npcs,
+                    &app.remote_players,
+                ),
+            );
+            if !p.shimmering {
+                let switch = crate::collision::switch_tiles(
+                    &mut app.wiring,
+                    &mut app.world,
+                    p.x,
+                    p.y,
+                    p.old_x,
+                    p.old_y,
+                    p.width as i32,
+                    p.height as i32,
+                    5, // the player's objType (`Collision.SwitchTiles`)
+                    // W4-g83: the plate kill's framing dispatch rides the
+                    // UpdatePlayers stream (the active genRand of the tick).
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+                if let Some((item, x, y)) = switch.dropped {
+                    // `WorldGen.KillTile`'s drop for the broken plate.
+                    crate::world_sim::items::spawn_item_drop_fields(
+                        &mut app.items,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        item,
+                        1,
+                        x,
+                        y,
+                    );
+                }
+                // The `59 HitSwitch` send sites (`Collision.cs:3317`/`:3331`/
+                // `:3337`/`:3360`).
+                switch_sends.extend(switch.switches.iter().copied());
+                // S1-E-21i — the tripped switches' Mech-28 clicks
+                // (`Wiring.cs:267` et al.): the pitch draws ride the
+                // `UpdatePlayers` stream — `Collision.SwitchTiles` runs inside
+                // `Player.Update` under the `Main.cs:18034` swap.
+                for (px, py) in app.wiring.take_switch_clicks() {
+                    app.audio.play_switch_click(
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // W4-c42 — the player-tripped wired door cues (same stream).
+                for (open, px, py) in app.wiring.take_door_cues() {
+                    app.audio.play_door_sound(
+                        open,
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // The §8.2 echoes: SP discards (the netMode-0 return).
+                for (n, x, y, d) in app.wiring.take_door_echoes() {
+                    door_echoes.push((n as u8, x, y, d));
+                }
+            }
+            // `PressurePlateHelper.UpdatePlayerPosition(this)`
+            // (`Player.cs:28487`): the weighted pressure plates (428) the
+            // player stands on. The §8.1 stamp (parts form): the poke can
+            // shift a wired trapdoor/gate on the plate's line.
+            // `PressurePlateHelper.PlayerLastPosition` (`PressurePlateHelper.cs:16`)
+            // is the previous tick's POST-movement box, stored at the END of
+            // `UpdatePlayerPosition` (`:91`); after this tick's head write
+            // (`prev_x = x`) `p.prev_x/y` hold exactly that value, so capture
+            // the old box here (the old read sat before the tick and was one
+            // tick stale).
+            let plate_last = (p.prev_x, p.prev_y);
+            app.wiring.set_entity_boxes(
+                crate::world_sim::wiring::collect_entity_boxes(
+                    Some(&*p),
+                    &app.npcs,
+                    &app.remote_players,
+                ),
+            );
+            crate::world_sim::wiring::update_pressure_plates(
+                &mut app.wiring,
+                &mut app.world,
+                p.x,
+                p.y,
+                plate_last.0,
+                plate_last.1,
+                p.width,
+                p.height,
+            );
+            // S1-E-21i — the weighted plates' clicks: `PressurePlateHelper.
+            // Update` runs under its own `UpdatePressurePlates` swap
+            // (`Main.cs:18043-18045`), so the press/release trips' pitch
+            // draws ride that stream, not the player's.
+            for (px, py) in app.wiring.take_switch_clicks() {
+                app.audio.play_switch_click(
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                );
+            }
+            // W4-c42 — the weighted plates' wired door cues (the
+            // UpdatePressurePlates stream, the click precedent).
+            for (open, px, py) in app.wiring.take_door_cues() {
+                app.audio.play_door_sound(
+                    open,
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+                );
+            }
+            // The §8.2 echoes: SP discards (the netMode-0 return).
+            for (n, x, y, d) in app.wiring.take_door_echoes() {
+                door_echoes.push((n as u8, x, y, d));
             }
             // S1-P-i41 — the Chillemt mounts' equip cue (`Mount.cs:6285`):
             // the case-42 trackable façade, the NextFloat on the audio-only
@@ -8058,5 +8098,206 @@ mod w4_d80_vampire_sizzle_tests {
     }
 
 }
+
+    /// F546 c2852 — `Player.cs:12993-12996` + `:13014-13025`: the
+    /// `UpdateEquips` bank4 walk. While the Void Bag (4131) sits in the
+    /// 58-slot inventory, the mechanical-accessory refresh also reads the
+    /// void bag's slots, except the `ItemID.Sets.WorksInVoidBag` refusals
+    /// 4346/5095 (`ItemID.cs:80`).
+    #[test]
+    fn c2852_void_bag_mechanical_accessories_grant_flags() {
+        let mut app = ammo_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(3619); // Mechanical Lens
+            p.banks[3][1] = slot(4767); // Guide to Critter Companions
+            p.banks[3][2] = slot(5095); // Lucy the Axe (WorksInVoidBag false)
+            p.banks[3][3] = slot(3624); // Actuation Accessory
+        }
+        // Without the Void Bag the bank4 slots are inert.
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(!p.info_acc_mech_show_wires, "bank4 needs 4131");
+            assert!(!p.dont_hurt_critters, "bank4 needs 4131");
+            assert!(!p.auto_actuator, "bank4 needs 4131");
+            assert!(!p.has_lucy_the_axe);
+        }
+        // The Void Bag (4131) in the inventory arms the bank4 walk.
+        app.inventory[0] = stocked(4131, 1);
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(p.info_acc_mech_show_wires, "3619 in the void bag shows the wires");
+            assert!(p.dont_hurt_critters, "4767 in the void bag arms the critter book");
+            assert!(p.auto_actuator, "3624 in the void bag auto-actuates");
+            assert!(!p.has_lucy_the_axe, "5095 is not WorksInVoidBag (ItemID.cs:80)");
+        }
+        // Drop the Void Bag: the flags clear again next tick.
+        app.inventory[0] = EMPTY_SLOT;
+        tick_ammo(&mut app);
+        assert!(!app.player.as_ref().unwrap().info_acc_mech_show_wires);
+    }
+
+    /// F546 c2855 — `Player.cs:25000-25023`: the QuickHeal/QuickMana block
+    /// sits after the ghost (`:24922-24926`) and dead (`:24927-24933`) early
+    /// returns, so a dead/ghost tick freezes the `releaseQuickHeal`/
+    /// `releaseQuickMana` latches; holding the key through death fires the
+    /// first live tick after the revive.
+    #[test]
+    fn c2855_dead_and_ghost_ticks_freeze_the_quick_use_latches() {
+        let mut app = ammo_app();
+        app.inventory[4] = stocked(188, 3); // Healing Potion
+        app.inventory[5] = stocked(110, 3); // Lesser Mana Potion
+        {
+            let p = app.player.as_mut().unwrap();
+            p.hp = 50;
+            p.max_hp = 200;
+            p.stat_life_max2 = 200;
+            p.mana = 0;
+            p.mana_max = 200;
+            p.mana_max_base = 200;
+            p.dead = true;
+        }
+        app.keys.insert(KeyCode::KeyH);
+        app.keys.insert(KeyCode::KeyJ);
+        tick_ammo(&mut app); // dead tick: no quick use, latches frozen
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(app.inventory[4].count, 3, "no heal while dead");
+            assert_eq!(app.inventory[5].count, 3, "no mana drink while dead");
+            assert_eq!(p.hp, 0, "the dead tick zeroes the life pool (UpdateDead)");
+            assert!(!app.quick_heal_prev, "releaseQuickHeal latch frozen");
+            assert!(!app.quick_mana_prev, "releaseQuickMana latch frozen");
+        }
+        // Revive with both keys still held: the first live tick fires both
+        // (the C# releaseQuickHeal/releaseQuickMana are still true).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.dead = false;
+            p.hp = 50;
+            p.stat_life_max2 = 200;
+            p.mana = 0;
+            p.mana_max = 200;
+            p.mana_max_base = 200;
+        }
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(app.inventory[4].count, 2, "the held H heals after revive");
+            assert_eq!(app.inventory[5].count, 2, "the held J drinks after revive");
+            assert!(p.hp >= 150, "the 100-point heal landed: {}", p.hp);
+            assert!(p.mana >= 50, "the 50-point mana restore landed: {}", p.mana);
+        }
+        // Ghost ticks freeze the latches the same way (the `:24922-24926`
+        // early return precedes the quick-use block).
+        let mut g = ammo_app();
+        g.inventory[4] = stocked(188, 3);
+        {
+            let p = g.player.as_mut().unwrap();
+            p.hp = 50;
+            p.stat_life_max2 = 200;
+            p.ghost = true;
+        }
+        g.keys.insert(KeyCode::KeyH);
+        tick_ammo(&mut g);
+        assert_eq!(g.inventory[4].count, 3, "no heal while ghost");
+        assert!(!g.quick_heal_prev, "latch frozen on a ghost tick");
+    }
+
+    /// F546 c2855 — `Player.cs:24948`/`:25000-25023`: the quick-use order is
+    /// QuickBuff (`TriggersSet.cs:801-804`) -> QuickHeal -> QuickMana. The
+    /// held-key tick must leave the same state (inventory, stats, RNG stream)
+    /// as the same three calls run in that order before the tick.
+    #[test]
+    fn c2855_quick_use_runs_buff_then_heal_then_mana() {
+        let setup = || {
+            let mut app = ammo_app();
+            app.inventory[4] = stocked(292, 2); // Ironskin Potion, buff 5
+            app.inventory[5] = stocked(188, 2); // Healing Potion
+            app.inventory[6] = stocked(110, 2); // Lesser Mana Potion
+            {
+                let p = app.player.as_mut().unwrap();
+                p.hp = 50;
+                p.max_hp = 200;
+                p.stat_life_max2 = 200;
+                p.mana = 0;
+                p.mana_max = 200;
+                p.mana_max_base = 200;
+            }
+            app
+        };
+        let mut keyed = setup();
+        keyed.keys.insert(KeyCode::KeyB);
+        keyed.keys.insert(KeyCode::KeyH);
+        keyed.keys.insert(KeyCode::KeyJ);
+        tick_ammo(&mut keyed);
+        let mut manual = setup();
+        assert!(crate::potions::quick_buff(&mut manual), "quick_buff ran");
+        assert!(crate::potions::quick_heal(&mut manual), "quick_heal ran");
+        assert!(crate::potions::quick_mana(&mut manual), "quick_mana ran");
+        tick_ammo(&mut manual);
+        assert_eq!(keyed.inventory[4].count, 1, "Ironskin consumed");
+        assert_eq!(keyed.inventory[5].count, 1, "Healing Potion consumed");
+        assert_eq!(keyed.inventory[6].count, 1, "Mana Potion consumed");
+        assert_eq!(
+            keyed.inventory[4].count, manual.inventory[4].count,
+            "the buff stack matches"
+        );
+        assert_eq!(keyed.inventory[5].count, manual.inventory[5].count);
+        assert_eq!(keyed.inventory[6].count, manual.inventory[6].count);
+        let (a, b) = (
+            keyed.player.as_ref().unwrap(),
+            manual.player.as_ref().unwrap(),
+        );
+        assert_eq!(a.hp, b.hp, "same heal outcome");
+        assert_eq!(a.mana, b.mana, "same mana outcome");
+        assert_eq!(
+            a.buffs.find_buff_index(5),
+            b.buffs.find_buff_index(5),
+            "Ironskin applied in both"
+        );
+        assert_eq!(
+            *keyed.rngs.stream(RngKey::UpdatePlayers),
+            *manual.rngs.stream(RngKey::UpdatePlayers),
+            "the Buff -> Heal -> Mana order draws the same stream"
+        );
+    }
+
+    /// F546 c2858 — `Player.cs:24736-24748`: the myPlayer tail
+    /// (`Update_SnappingStone`, `Update_HarpyCharm`, `Update_AmmoCycler`,
+    /// `Update_SnakeBand`, `Update_SentryBackpack`, `Update_TimerCrit`) runs
+    /// BEFORE `ResetEffects` (`:25672`) / `UpdateEquips` (`:25814`), so it
+    /// reads the previous tick's re-granted accessory flags. A Timer Crit
+    /// flag set by hand (no wearable accessory re-granting it this tick)
+    /// still fires its five type-228 dusts and the Item28 cue.
+    #[test]
+    fn c2858_myplayer_tail_reads_flags_before_reset_effects() {
+        let mut app = ammo_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.acc_timer_crit = true;
+            p.acc_timer_crit_charge = 997.0;
+            p.vx = 0.0;
+            p.vy = 0.0;
+        }
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.acc_timer_crit_charge, 1000.0, "the charge clamps at 1000");
+        let dusts = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 228)
+            .count();
+        assert_eq!(
+            dusts, 5,
+            "Update_TimerCrit fires before ResetEffects clears accTimerCrit"
+        );
+        assert!(
+            !p.acc_timer_crit,
+            "ResetEffects cleared the flag later in the same tick, after the tail read it"
+        );
+    }
 
 }
