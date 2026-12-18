@@ -81,12 +81,13 @@ fn window_size_pin() -> Option<PhysicalSize<u32>> {
 }
 
 /// Whether the live window is vanilla's *exclusive* fullscreen (the internal
-/// backbuffer stretch) rather than its borderless form — both are winit
-/// `Fullscreen::Borderless`. The persisted `settings.fullscreen`
-/// (`Main.startFullscreen`/`graphics.IsFullScreen`) distinguishes them, not
-/// the winit surface state; `TR_FORCE_FULLSCREEN` keeps the QA stretch
-/// capture. (`SetDisplayMode`, `Main.cs:66268-66392`,
-/// `SetDisplayModeAsBorderless`, `:52315-52338`.)
+/// backbuffer stretch) rather than its borderless form. Exclusive fullscreen
+/// maps to winit's `Fullscreen::Borderless`; the C# borderless form is a
+/// windowed decoration-free form (`IsFullScreen == false`) and carries no
+/// winit fullscreen state. The persisted `settings.fullscreen`
+/// (`Main.startFullscreen`/`graphics.IsFullScreen`) picks the exclusive arm;
+/// `TR_FORCE_FULLSCREEN` keeps the QA stretch capture. (`SetDisplayMode`,
+/// `Main.cs:66268-66392`, `SetDisplayModeAsBorderless`, `:52315-52338`.)
 fn exclusive_fullscreen_state(has_fullscreen: bool, persisted_fullscreen: bool, forced: bool) -> bool {
     has_fullscreen && (persisted_fullscreen || forced)
 }
@@ -246,6 +247,34 @@ fn surface_size_for(
     }
 }
 
+/// The boot window's client size for the decorated `Windowed`/`Maximized`
+/// arms: `Main.ClientInitialize` clamps the `LoadSettings` pair to
+/// `GraphicsAdapter.DefaultAdapter.CurrentDisplayMode` (`Main.cs:10923-10929`)
+/// after `SetDisplayMode`'s `maxScreenW/H` cap, even mask and 800x600 floor
+/// (`:68160-68171` proportional on the borderless/maximized/fullscreen arm,
+/// `:68200-68201` per-axis `Math.Min` on the plain window, `:68219-68222`).
+fn boot_window_size(
+    width: u32,
+    height: u32,
+    monitor: PhysicalSize<u32>,
+    max_screen: (i32, i32),
+    proportional: bool,
+) -> (u32, u32) {
+    let w = width.min(i32::MAX as u32) as i32;
+    let h = height.min(i32::MAX as u32) as i32;
+    let (w, h) = if proportional {
+        clamped_display_size(w, h, max_screen)
+    } else {
+        (
+            backbuffer_width(w, max_screen),
+            backbuffer_height(h, max_screen),
+        )
+    };
+    // `Main.cs:10923-10929`: `if (screenWidth > CurrentDisplayMode.Width)
+    // screenWidth = ...` (each axis independently).
+    (w.min(monitor.width.max(1)), h.min(monitor.height.max(1)))
+}
+
 /// `TR_SHOT`/`TR_BENCH` (and the `TR_WINDOWED=1` dev escape hatch) keep the
 /// legacy 1600×900 windowed start so the deterministic capture baselines and
 /// benchmark numbers stay resolution-stable.
@@ -276,7 +305,10 @@ enum BootWindowMode {
     /// `screenBorderless && screenMaximized` — vanilla's first-run default
     /// (`Main.cs:67004-67005`), which `SetDisplayModeAsBorderless`
     /// (`:52315-52338`) sizes to the monitor: borderless on the whole screen.
-    BorderlessFullscreen,
+    /// Carries the monitor bounds: the C# borderless form is a decoration-free
+    /// *windowed* form at `Screen.Bounds` (`ApplyBorderlessResolution`,
+    /// `:53729-53740`), not a winit fullscreen state.
+    BorderlessFullscreen { width: u32, height: u32 },
     /// `screenBorderless` at the saved `DisplayWidth/DisplayHeight`
     /// (`Main.cs:4316-4327`).
     BorderlessWindow { width: u32, height: u32 },
@@ -314,12 +346,24 @@ fn boot_window_mode(
     }
     let width = display.width.max(1);
     let height = display.height.max(1);
+    // `LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`) runs before
+    // `ClientInitialize` -> `LoadSettings` -> `SetDisplayMode` (`:6785-6786`),
+    // so the boot cap is the selected profile's `maxScreenW/H` (Reach
+    // 1920x1200, HiDef 4096). The adapter HiDef probe needs the GPU, which is
+    // created after the window in `resumed`; desktop wgpu adapters clear the
+    // 4096 texture limit and `sync_surface_size` re-checks the live adapter.
+    let max_screen =
+        selected_graphics_profile(SUPPORT_4K, true, (monitor.width, monitor.height)).max_screen();
     if display.borderless {
         if maximized {
             // `screenBorderless` + `screenMaximized`: the borderless form is
             // styled first and fills the monitor (`:4301-4304`,
-            // `SetDisplayModeAsBorderless` `:52315-52338`).
-            BootWindowMode::BorderlessFullscreen
+            // `SetDisplayModeAsBorderless` `:52315-52338`,
+            // `ApplyBorderlessResolution` `:53729-53740`).
+            BootWindowMode::BorderlessFullscreen {
+                width: monitor.width.max(1),
+                height: monitor.height.max(1),
+            }
         } else {
             // `Main.cs:52315-52338` (`SetDisplayModeAsBorderless`): a
             // borderless window takes the monitor bounds, not the saved
@@ -331,8 +375,16 @@ fn boot_window_mode(
             }
         }
     } else if maximized {
+        // The borderless/maximized/fullscreen arm of `SetDisplayMode`
+        // (`Main.cs:68139-68186`): proportional over-cap clamp, even mask,
+        // 800x600 floor, then the adapter's `CurrentDisplayMode` clamp.
+        let (width, height) = boot_window_size(width, height, monitor, max_screen, true);
         BootWindowMode::MaximizedWindow { width, height }
     } else {
+        // Plain resizable window (`Main.cs:68190-68222`): per-axis `Math.Min`
+        // to `maxScreenW/H`, even mask, 800x600 floor, then the
+        // `CurrentDisplayMode` clamp (`:10923-10929`).
+        let (width, height) = boot_window_size(width, height, monitor, max_screen, false);
         BootWindowMode::Windowed { width, height }
     }
 }
@@ -392,6 +444,18 @@ fn chat_lines_inserted(
         .unwrap_or(0)
 }
 
+/// The un-pinned logical front-end pointer: `PlayerInput.SetZoom_UI` calls
+/// `SetZoom_Scaled(1f / Main.UIScale)` (`PlayerInput.cs:2537-2540`) and
+/// `SetZoom_Scaled` multiplies `_originalMouse` by that reciprocal
+/// (`Main.mouseX = (int)((float)_originalMouseX * scale)`, `:2583-2584`).
+/// The port must multiply by `1.0 / ui_scale` instead of dividing by
+/// `ui_scale`: in f32 `600 / 1.2f = 499.99997 -> 499` while
+/// `600 * (1f / 1.2f) = 500.0 -> 500`.
+fn scaled_front_pointer(src: Vec2, ui_scale: f32) -> Vec2 {
+    let inv = 1.0 / ui_scale;
+    Vec2::new((src.x * inv).trunc(), (src.y * inv).trunc())
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -440,15 +504,22 @@ impl ApplicationHandler for App {
         attrs = match mode {
             BootWindowMode::DeterministicWindowed => attrs
                 .with_inner_size(window_size_pin().unwrap_or(PhysicalSize::new(1600, 900))),
-            BootWindowMode::Fullscreen | BootWindowMode::BorderlessFullscreen => {
-                // winit's borderless arm is the same window state as vanilla's
-                // borderless form and still delivers `Resized` when the monitor
-                // layout changes. `fullscreen=true` uses the same arm as the
-                // settings page's `apply_display` (`:50218-50223`); the saved
+            BootWindowMode::Fullscreen => {
+                // Exclusive fullscreen maps to winit's borderless-fullscreen
+                // arm (no exclusive video mode is selected); the saved
                 // windowed size stays the restore size in `DisplayState`.
                 attrs.with_fullscreen(Some(Fullscreen::Borderless(event_loop.primary_monitor())))
             }
-            BootWindowMode::BorderlessWindow { width, height } => attrs
+            // `SetDisplayModeAsBorderless`/`ApplyBorderlessResolution`
+            // (`Main.cs:53717-53740`): the C# borderless form is a
+            // decoration-free *windowed* form at the monitor bounds
+            // (`FormBorderStyle.None`, `form.Width/Height = bounds`,
+            // `IsFullScreen == false`), not winit's `Fullscreen::Borderless`
+            // state. It still delivers `Resized` when the monitor layout
+            // changes, and `sync_surface_size` gives it the proportional
+            // backbuffer cap (`Main.cs:68139`).
+            BootWindowMode::BorderlessFullscreen { width, height }
+            | BootWindowMode::BorderlessWindow { width, height } => attrs
                 .with_decorations(false)
                 // `Main.SetBorderlessFormStyle` (`Main.cs:52340-52344`):
                 // `form.Location = new Point(0, 0)` for the borderless window.
@@ -684,6 +755,20 @@ impl ApplicationHandler for App {
                             self.keys.remove(&code);
                             return;
                         }
+                        // `PlayerInput.KeyboardInput` (`PlayerInput.cs:1506-
+                        // 1510`): with `Main.gameMenu && !WritingText` the UI
+                        // profile's `KeyStatus["MouseLeft"]` maps BOTH `Mouse1`
+                        // and `Space` (`:2128-2130`), and `Main.mouseLeft =
+                        // Triggers.Current.MouseLeft` (`:906`) — Space clicks
+                        // the legacy menu / 888 front screen exactly like the
+                        // left button. Writing states (the 888 keyboard, the
+                        // legacy IP/port/password pages) keep Space as text.
+                        if code == KeyCode::Space && self.space_is_mouse_left() {
+                            self.mouse_down = true;
+                            if self.menu_front_mouse_left(true, event_loop) {
+                                return;
+                            }
+                        }
                         self.keys.insert(code);
                         self.physical_keys.insert(code);
                         self.sync_chat_held_keys(code, true);
@@ -899,6 +984,27 @@ impl ApplicationHandler for App {
                         self.keys.remove(&code);
                         self.physical_keys.remove(&code);
                         self.sync_chat_held_keys(code, false);
+                        // The Space -> MouseLeft release: `Triggers.Current.
+                        // MouseLeft` drops with the key (`PlayerInput.cs:2128-
+                        // 2130`, `:906`), so the menu/front left-release edges
+                        // run (`Main.mouseLeftRelease`). If the press opened a
+                        // legacy text-input page the released Space is no
+                        // longer MouseLeft (`WritingText`), but the `m.mouse_down`
+                        // latch the press set still drops like `Main.mouseLeft`
+                        // (`:906`).
+                        if code == KeyCode::Space
+                            && (self.menu.is_some() || self.front.is_some())
+                        {
+                            self.mouse_down = false;
+                            // `TriggersSet.cs:844-847`: a released left
+                            // trigger clears `Main.blockMouse`.
+                            self.block_mouse = false;
+                            if self.space_is_mouse_left() {
+                                self.menu_front_mouse_left(false, event_loop);
+                            } else if let Some(m) = self.menu.as_mut() {
+                                m.mouse_down = false;
+                            }
+                        }
                         // The Alt+Enter latch re-arms on any key-up (the C#
                         // else-arm runs on every frame without the chord).
                         self.alt_enter_key(code, false);
@@ -1234,204 +1340,15 @@ impl ApplicationHandler for App {
                             // press arms `controlUseItem` again.
                             self.block_mouse = false;
                         }
-                        // `PlayerInput.MouseKeys` (`PlayerInput.cs:1500-1511`):
-                        // a listening manage-controls row binds Mouse1/Mouse2
-                        // like any keyboard key (`CheckRebindingProcessKeyboard`).
-                        if pressed
-                            && self.ingame_options.open
-                            && self.ingame_options.controls_open
-                            && self.ingame_options.controls.listening.is_some()
-                        {
-                            self.ingame_options.controls.bind_key("Mouse1");
-                            // `PlayerInput.cs:1645`/`:1663` (MouseKeys arm):
-                            // `SoundEngine.PlaySound(12)` on the accepted input.
-                            self.audio.play_menu("Menu_Tick");
-                            self.sync_controls_binds();
+                        // `PlayerInput.MouseKeys` (`PlayerInput.cs:1435-1459`):
+                        // a listening manage-controls row binds any of the five
+                        // mouse names (`Mouse1`-`Mouse5`) like a keyboard key
+                        // (`:1532` -> `CheckRebindingProcessKeyboard`,
+                        // `:1655-1674`). L3-10.
+                        if pressed && self.bind_listening_mouse(button) {
                             return;
                         }
-                        // The flag belongs to whichever side owns the input;
-                        // while a legacy page is live the 888 side is closed,
-                        // so a release here must not leak a stale `true` into
-                        // a restored front screen.
-                        if self.menu.is_some() {
-                            self.front_mouse_down = false;
-                        }
-                        if self.menu.is_some() {
-                            // `Main.mouseLeft` (`Main.cs:51101`): the value
-                            // bars drag off this flag (`Main.cs:51533-51576`),
-                            // held between the press and release events.
-                            if let Some(m) = self.menu.as_mut() {
-                                m.mouse_down = pressed;
-                            }
-                            if !pressed {
-                                // `UIScrollbar.LeftMouseUp` — the achievements
-                                // bar's drag latch clears on release in the
-                                // menu arm too (the world arm's twin below).
-                                self.achievements_scroll_drag = None;
-                            }
-                            if pressed {
-                                // `UIAchievementsMenu` rides over the legacy menu
-                                // (`Main.MenuUI.SetState`), so its Back and filter
-                                // toggles take the press first (M6-ACH-2).
-                                if pressed && self.achievements_open {
-                                    self.ui_left_press = true;
-                                    self.handle_achievements_clicks();
-                                    return;
-                                }
-                                if pressed && self.debug_commands_open {
-                                    self.ui_left_press = true;
-                                    self.handle_debug_commands_clicks();
-                                    return;
-                                }
-                                if pressed && self.debug_loadouts_open {
-                                    self.ui_left_press = true;
-                                    self.handle_debug_loadouts_clicks();
-                                    return;
-                                }
-                                // `IssueReportsIndicator.Draw`'s click arm
-                                // (`IssueReportsIndicator.cs:64-68`): the
-                                // menu-tail button draws over the rows
-                                // (`Main.cs:51886`), so its hover takes the
-                                // press first — `OpenReportsMenu` + `Hide`.
-                                if pressed && self.issue_indicator_click() {
-                                    return;
-                                }
-                                let menu_pointer = self.menu_pointer();
-                                let action = {
-                                    let m = self.menu.as_mut().unwrap();
-                                    m.update_hover(menu_pointer);
-                                    m.click()
-                                };
-                                // W4-g22 — the per-site cue the activation
-                                // queued (`Main.DrawMenu`'s inline plays:
-                                // 10 forward / 11 Back / 12 toggles, the
-                                // g22 window `Main.cs:48489-49727`). The
-                                // old blanket `Menu_Tick` on every non-None
-                                // action is gone — the C# never plays a
-                                // uniform tick (the Quit row `:48975-48978`
-                                // is silent). The hover tick above stays:
-                                // it is `DoStatefulTickSound` (`:3244`/
-                                // `:3256`), g21's site.
-                                if let Some(cue) = self.menu.as_mut().unwrap().take_cue() {
-                                    self.audio.play(cue);
-                                }
-                                self.apply_menu_action(action, event_loop);
-                            }
-                            return;
-                        }
-                        if self.front.is_some() {
-                            // The indicator draws over the 888 screens too
-                            // (`DrawMenu`'s tail, `Main.cs:51886` — after
-                            // `MenuUI.Draw` at `:51063`), so its hover takes
-                            // the press before the card table.
-                            if pressed && self.issue_indicator_click() {
-                                return;
-                            }
-                            // The 888 screens are click-driven: the press
-                            // routes through the card-hit table (`Main.
-                            // MouseUI`'s click while `MenuUI` is live). The
-                            // held flag rides along for the creation screen's
-                            // HSL drags (`Main.mouseLeft`, `Main.cs:51101`).
-                            self.front_mouse_down = pressed;
-                            if !pressed {
-                                // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`):
-                                // the drag latch clears on release.
-                                self.front_scroll_drag = None;
-                            }
-                            // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`):
-                            // a press on the attached bar grabs the handle or
-                            // jumps the track — `evt.Target == this` keeps it
-                            // off the cards, so no click table runs.
-                            if pressed
-                                && !self.pointer.clicks_disabled()
-                                && self.front_scrollbar_press()
-                            {
-                                return;
-                            }
-                            // `UserInterface.HandleClick` (`:230-255`)'s front
-                            // path: the machine owns the press/release →
-                            // click/`DoubleClick` edges. The single-click
-                            // activation waits for the **release** `ClickEvent`
-                            // (the C# `ClickEvent` at `:243-250`, produced only
-                            // when `lastDown.ContainsPoint(MousePosition)`);
-                            // the double-click still fires on the press, where
-                            // the C# raises `DoubleClickEvent` (`:236-240`).
-                            let now = self.anim_time as f64 * 1000.0;
-                            // The element under the pointer — the framework's
-                            // `GetElementAt` (`UIElement.cs:324-352`), the id
-                            // the machine's `LastClicked` compares.
-                            let hit = self.front_hit();
-                            if pressed {
-                                // `IngameFancyUI.Draw`'s `GUIChatDraw` arm
-                                // (`:212-215`): the sign dialog keeps drawing
-                                // (and clicking — `DrawButtons`' inline
-                                // `mouseLeft && mouseLeftRelease`,
-                                // `NPCChatPanel.cs:150-154`) while the ctx-1
-                                // keyboard is up. The dialog's Save/Close
-                                // take the press before the keyboard's own
-                                // click table (the rects never overlap —
-                                // the dialog sits at y≈100, the keys at
-                                // y≈270+). W4-f22.
-                                if self.sign_editing() {
-                                    self.ui_left_press = true;
-                                    self.handle_npc_chat_clicks();
-                                    let consumed = !self.ui_left_press;
-                                    self.ui_left_press = false;
-                                    if consumed {
-                                        return;
-                                    }
-                                }
-                                if !self.pointer.clicks_disabled() {
-                                    let rect = self.front_press_rect(hit);
-                                    self.pointer_event = self.pointer.press_at(
-                                        now,
-                                        crate::ui::pointer::PointerButton::Left,
-                                        hit,
-                                        rect,
-                                    );
-                                }
-                                // The C# raises `MouseDown` **and**
-                                // `DoubleClick` on the second press
-                                // (`:234-240`): only the latter is a card
-                                // action, so dispatch it now.
-                                if self.pointer_event
-                                    == Some(crate::ui::pointer::PointerEvent::DoubleClick)
-                                {
-                                    self.handle_front_click();
-                                }
-                            } else {
-                                // `lastDown.ContainsPoint(this.MousePosition)`
-                                // (`:246`) against the pressed element's
-                                // stored rect; `hit` is the legacy fallback.
-                                // A double press already dispatched on the
-                                // press, so its trailing `ClickEvent` (the C#
-                                // raises it on the same old element) must not
-                                // run the NEW screen's table.
-                                let double_press = self.pointer.last_press_also_down();
-                                let mouse = self.front_pointer();
-                                // `lastDown.ContainsPoint(this.MousePosition)`
-                                // (`UserInterface.cs:246`) reads the LIVE
-                                // `UIElement._dimensions`, so resolve the pressed
-                                // element's current rect here instead of testing the
-                                // press-time capture (a12-s03-4).
-                                let pressed_id = self
-                                    .pointer
-                                    .last_down(crate::ui::pointer::PointerButton::Left);
-                                let live_rect = self.front_press_rect(pressed_id);
-                                self.pointer_event = self.pointer.release_at_live(
-                                    now,
-                                    crate::ui::pointer::PointerButton::Left,
-                                    mouse,
-                                    hit,
-                                    live_rect,
-                                );
-                                if self.pointer_event
-                                    == Some(crate::ui::pointer::PointerEvent::Click)
-                                    && !double_press
-                                {
-                                    self.handle_front_click();
-                                }
-                            }
+                        if self.menu_front_mouse_left(pressed, event_loop) {
                             return;
                         }
                         if !pressed {
@@ -1503,18 +1420,11 @@ impl ApplicationHandler for App {
                     }
                     MouseButton::Right => {
                         // The Mouse2 half of the listening pass above.
-                        if pressed
-                            && self.ingame_options.open
-                            && self.ingame_options.controls_open
-                            && self.ingame_options.controls.listening.is_some()
-                        {
-                            self.ingame_options.controls.bind_key("Mouse2");
+                        if pressed && self.bind_listening_mouse(button) {
                             // `PlayerInput.CheckRebindingProcessKeyboard`
                             // (`PlayerInput.cs:1645`/`:1663`): the mouse keys
                             // are appended to the keyboard scan (`:1500`) and
                             // play the accepted-bind tick 12. L3-10.
-                            self.audio.play_menu("Menu_Tick");
-                            self.sync_controls_binds();
                             return;
                         }
                         self.place_down = pressed;
@@ -1526,13 +1436,30 @@ impl ApplicationHandler for App {
                             self.ui_right_release = true;
                         }
                     }
+                    // `PlayerInput.cs:1445-1458`: middle = `Mouse3`,
+                    // XButton1 = `Mouse4`, XButton2 = `Mouse5`. c0663 PARTIAL:
+                    // the port still has no App held fields for Mouse3/Mouse5
+                    // (`input_map::MouseHeld` covers left/right/back only; the
+                    // cross-file remainder is `app/mod.rs`, `input_map.rs`,
+                    // `world_sim/player.rs`), so the middle/forward hold is
+                    // not fed yet — the listening rebind below still accepts
+                    // both names.
+                    MouseButton::Middle | MouseButton::Forward => {
+                        if pressed && self.bind_listening_mouse(button) {
+                            return;
+                        }
+                    }
                     // `PlayerInput.MouseInfo.XButton1 == ButtonState.Pressed`'s
                     // held state (`WorldUpdateStepper.cs:48` — the step key's
                     // mouse arm; `GetStepKeyState` ORs it with End/NumpadAdd).
-                    // Nothing reads it until the Phase-2 stepper lands; the
-                    // held flag tracks the physical button either way.
+                    // The held flag tracks the physical button either way; the
+                    // listening rebind captures it as `Mouse4` like any
+                    // `MouseKeys` entry.
                     MouseButton::Back => {
                         self.mouse_back_held = pressed;
+                        if pressed && self.bind_listening_mouse(button) {
+                            return;
+                        }
                     }
                     _ => {}
                 }
@@ -1660,10 +1587,11 @@ impl ApplicationHandler for App {
                     }
                 }
                 // L3-8 — `Mouse3` is only pushed into `PlayerInput.MouseKeys`
-                // (`PlayerInput.cs:1424-1427`); the decompiled source has no
-                // consumer (`grep Mouse3` → that line only), so vanilla has no
-                // middle-button camera pan. The camera stays player-locked;
-                // the old drag was a port invention.
+                // (`PlayerInput.cs:1445-1449`); the decompiled source has no
+                // camera consumer (`grep Mouse3`), so vanilla has no
+                // middle-button camera pan (the manage-controls rebind and
+                // bound-trigger pass is the MouseInput arm above). The camera
+                // stays player-locked; the old drag was a port invention.
             }
             _ => {}
         }
@@ -1833,22 +1761,278 @@ impl App {
     pub(crate) fn front_pointer(&self) -> Vec2 {
         // `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2546-2549`) scales
         // `_originalMouse`, an `int` field (`PlayerInput.cs:318-320`), so the
-        // source coordinate is truncated BEFORE the division — a
+        // source coordinate is truncated BEFORE the scaling — a
         // fractional-DPI winit cursor (x=100.9, scale=1/1.2 → 84) otherwise
         // crosses the next integer the C# never reaches.
         let src = Vec2::new(self.mouse_pos.x.trunc(), self.mouse_pos.y.trunc());
         // `TR_MOUSE` is documented as the logical pointer pin.
-        let p = if crate::env::mouse_pin().is_some() {
+        if crate::env::mouse_pin().is_some() {
             src
         } else {
-            src / self.front_ui_scale()
-        };
-        // `Main.mouseX/Y = (int)(_originalMouse*scale)` — truncate toward zero.
-        Vec2::new(p.x.trunc(), p.y.trunc())
+            scaled_front_pointer(src, self.front_ui_scale())
+        }
     }
 
     pub(crate) fn menu_pointer(&self) -> Vec2 {
         self.front_pointer()
+    }
+
+    /// `PlayerInput.WritingText` inside the game menu (`PlayerInput.cs:1506-
+    /// 1510`: `if (Main.gameMenu && !WritingText) keyConfiguration =
+    /// InputModes[InputMode.KeyboardUI]`): the 888 virtual keyboard
+    /// (`UIVirtualKeyboard.cs:823`/`:932`) and the legacy input pages
+    /// (`Main.cs:49892`/`:50015`/`:52112` run `GetInputText` with
+    /// `WritingText = true`; the connecting overlay branch `:49948-49985` does
+    /// not) keep the Keyboard profile, so Space stays text instead of
+    /// `MouseLeft`.
+    fn menu_front_writing_text(&self) -> bool {
+        if let Some(front) = self.front.as_ref() {
+            return matches!(front, crate::app::flow::FrontScreen::Keyboard(_));
+        }
+        self.menu.as_ref().is_some_and(|m| {
+            !m.connecting
+                && matches!(
+                    m.page,
+                    crate::menu::Page::JoinIp
+                        | crate::menu::Page::JoinPort
+                        | crate::menu::Page::HostPassword
+                        | crate::menu::Page::JoinPassword
+                )
+        })
+    }
+
+    /// `KeyboardUI`'s `KeyStatus["MouseLeft"] = ["Mouse1", "Space"]`
+    /// (`PlayerInput.cs:2128-2130`) selected while `Main.gameMenu &&
+    /// !WritingText` (`:1506-1510`): Space is the left click on the legacy
+    /// menu and the 888 front screens. The bind-capture page
+    /// (`Menu::set_key`, `Main.cs:50569-50576`) receives the raw key first
+    /// (`CheckRebindingProcessKeyboard`, `PlayerInput.cs:1532`), so it is
+    /// excluded.
+    fn space_is_mouse_left(&self) -> bool {
+        if self.menu.is_none() && self.front.is_none() {
+            return false;
+        }
+        if self.menu.as_ref().is_some_and(|m| m.in_game_keybinds) {
+            // The in-game Manage Controls menu is `IngameFancyUI`
+            // (`Main.gameMenu == false`): the Keyboard profile keeps Space as
+            // Jump, never MouseLeft.
+            return false;
+        }
+        if self.menu_front_writing_text() {
+            return false;
+        }
+        !self.menu.as_ref().is_some_and(|m| m.set_key.is_some())
+    }
+
+    /// `PlayerInput.CheckRebindingProcessKeyboard` (`PlayerInput.cs:1655-1674`)
+    /// for the five `MouseKeys` names (`:1435-1459`, joined into the keyboard
+    /// scan at `:1521`): while a manage-controls row listens, the pressed
+    /// button's XNA name (`Mouse1`-`Mouse5`) is the bind, the accepted-input
+    /// tick 12 plays and the profile rows are pushed live. Returns true when
+    /// the press was consumed by the capture.
+    fn bind_listening_mouse(&mut self, button: MouseButton) -> bool {
+        if self.ingame_options.open
+            && self.ingame_options.controls_open
+            && self.ingame_options.controls.listening.is_some()
+        {
+            if let Some(name) = crate::input_map::mouse_key_name(button) {
+                self.ingame_options.controls.bind_key(name);
+                // `PlayerInput.cs:1645`/`:1663` (MouseKeys arm):
+                // `SoundEngine.PlaySound(12)` on the accepted input.
+                self.audio.play_menu("Menu_Tick");
+                self.sync_controls_binds();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The menu/front halves of `WindowEvent::MouseInput`'s left button, shared
+    /// with the `KeyboardUI` Space -> MouseLeft mapping (`PlayerInput.cs:
+    /// 2128-2130`, `:1506-1510`; `Main.mouseLeft = Triggers.Current.MouseLeft`,
+    /// `:906`). Returns true when the legacy menu or a front screen owned the
+    /// input.
+    fn menu_front_mouse_left(&mut self, pressed: bool, event_loop: &ActiveEventLoop) -> bool {
+        // The flag belongs to whichever side owns the input;
+        // while a legacy page is live the 888 side is closed,
+        // so a release here must not leak a stale `true` into
+        // a restored front screen.
+        if self.menu.is_some() {
+            self.front_mouse_down = false;
+        }
+        if self.menu.is_some() {
+            // `Main.mouseLeft` (`Main.cs:51101`): the value
+            // bars drag off this flag (`Main.cs:51533-51576`),
+            // held between the press and release events.
+            if let Some(m) = self.menu.as_mut() {
+                m.mouse_down = pressed;
+            }
+            if !pressed {
+                // `UIScrollbar.LeftMouseUp` — the achievements
+                // bar's drag latch clears on release in the
+                // menu arm too (the world arm's twin below).
+                self.achievements_scroll_drag = None;
+            }
+            if pressed {
+                // `UIAchievementsMenu` rides over the legacy menu
+                // (`Main.MenuUI.SetState`), so its Back and filter
+                // toggles take the press first (M6-ACH-2).
+                if pressed && self.achievements_open {
+                    self.ui_left_press = true;
+                    self.handle_achievements_clicks();
+                    return true;
+                }
+                if pressed && self.debug_commands_open {
+                    self.ui_left_press = true;
+                    self.handle_debug_commands_clicks();
+                    return true;
+                }
+                if pressed && self.debug_loadouts_open {
+                    self.ui_left_press = true;
+                    self.handle_debug_loadouts_clicks();
+                    return true;
+                }
+                // `IssueReportsIndicator.Draw`'s click arm
+                // (`IssueReportsIndicator.cs:64-68`): the
+                // menu-tail button draws over the rows
+                // (`Main.cs:51886`), so its hover takes the
+                // press first — `OpenReportsMenu` + `Hide`.
+                if pressed && self.issue_indicator_click() {
+                    return true;
+                }
+                let menu_pointer = self.menu_pointer();
+                let action = {
+                    let m = self.menu.as_mut().unwrap();
+                    m.update_hover(menu_pointer);
+                    m.click()
+                };
+                // W4-g22 — the per-site cue the activation
+                // queued (`Main.DrawMenu`'s inline plays:
+                // 10 forward / 11 Back / 12 toggles, the
+                // g22 window `Main.cs:48489-49727`). The
+                // old blanket `Menu_Tick` on every non-None
+                // action is gone — the C# never plays a
+                // uniform tick (the Quit row `:48975-48978`
+                // is silent). The hover tick above stays:
+                // it is `DoStatefulTickSound` (`:3244`/
+                // `:3256`), g21's site.
+                if let Some(cue) = self.menu.as_mut().unwrap().take_cue() {
+                    self.audio.play(cue);
+                }
+                self.apply_menu_action(action, event_loop);
+            }
+            return true;
+        }
+        if self.front.is_some() {
+            // The indicator draws over the 888 screens too
+            // (`DrawMenu`'s tail, `Main.cs:51886` — after
+            // `MenuUI.Draw` at `:51063`), so its hover takes
+            // the press before the card table.
+            if pressed && self.issue_indicator_click() {
+                return true;
+            }
+            // The 888 screens are click-driven: the press
+            // routes through the card-hit table (`Main.
+            // MouseUI`'s click while `MenuUI` is live). The
+            // held flag rides along for the creation screen's
+            // HSL drags (`Main.mouseLeft`, `Main.cs:51101`).
+            self.front_mouse_down = pressed;
+            if !pressed {
+                // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`):
+                // the drag latch clears on release.
+                self.front_scroll_drag = None;
+            }
+            // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`):
+            // a press on the attached bar grabs the handle or
+            // jumps the track — `evt.Target == this` keeps it
+            // off the cards, so no click table runs.
+            if pressed && !self.pointer.clicks_disabled() && self.front_scrollbar_press() {
+                return true;
+            }
+            // `UserInterface.HandleClick` (`:230-255`)'s front
+            // path: the machine owns the press/release →
+            // click/`DoubleClick` edges. The single-click
+            // activation waits for the **release** `ClickEvent`
+            // (the C# `ClickEvent` at `:243-250`, produced only
+            // when `lastDown.ContainsPoint(MousePosition)`);
+            // the double-click still fires on the press, where
+            // the C# raises `DoubleClickEvent` (`:236-240`).
+            let now = self.anim_time as f64 * 1000.0;
+            // The element under the pointer — the framework's
+            // `GetElementAt` (`UIElement.cs:324-352`), the id
+            // the machine's `LastClicked` compares.
+            let hit = self.front_hit();
+            if pressed {
+                // `IngameFancyUI.Draw`'s `GUIChatDraw` arm
+                // (`:212-215`): the sign dialog keeps drawing
+                // (and clicking — `DrawButtons`' inline
+                // `mouseLeft && mouseLeftRelease`,
+                // `NPCChatPanel.cs:150-154`) while the ctx-1
+                // keyboard is up. The dialog's Save/Close
+                // take the press before the keyboard's own
+                // click table (the rects never overlap —
+                // the dialog sits at y≈100, the keys at
+                // y≈270+). W4-f22.
+                if self.sign_editing() {
+                    self.ui_left_press = true;
+                    self.handle_npc_chat_clicks();
+                    let consumed = !self.ui_left_press;
+                    self.ui_left_press = false;
+                    if consumed {
+                        return true;
+                    }
+                }
+                if !self.pointer.clicks_disabled() {
+                    let rect = self.front_press_rect(hit);
+                    self.pointer_event = self.pointer.press_at(
+                        now,
+                        crate::ui::pointer::PointerButton::Left,
+                        hit,
+                        rect,
+                    );
+                }
+                // The C# raises `MouseDown` **and**
+                // `DoubleClick` on the second press
+                // (`:234-240`): only the latter is a card
+                // action, so dispatch it now.
+                if self.pointer_event == Some(crate::ui::pointer::PointerEvent::DoubleClick) {
+                    self.handle_front_click();
+                }
+            } else {
+                // `lastDown.ContainsPoint(this.MousePosition)`
+                // (`:246`) against the pressed element's
+                // stored rect; `hit` is the legacy fallback.
+                // A double press already dispatched on the
+                // press, so its trailing `ClickEvent` (the C#
+                // raises it on the same old element) must not
+                // run the NEW screen's table.
+                let double_press = self.pointer.last_press_also_down();
+                let mouse = self.front_pointer();
+                // `lastDown.ContainsPoint(this.MousePosition)`
+                // (`UserInterface.cs:246`) reads the LIVE
+                // `UIElement._dimensions`, so resolve the pressed
+                // element's current rect here instead of testing the
+                // press-time capture (a12-s03-4).
+                let pressed_id = self
+                    .pointer
+                    .last_down(crate::ui::pointer::PointerButton::Left);
+                let live_rect = self.front_press_rect(pressed_id);
+                self.pointer_event = self.pointer.release_at_live(
+                    now,
+                    crate::ui::pointer::PointerButton::Left,
+                    mouse,
+                    hit,
+                    live_rect,
+                );
+                if self.pointer_event == Some(crate::ui::pointer::PointerEvent::Click)
+                    && !double_press
+                {
+                    self.handle_front_click();
+                }
+            }
+            return true;
+        }
+        false
     }
 
     /// The space the active interface layout lives in: the front grid +
@@ -1893,13 +2077,13 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        // winit models vanilla's exclusive fullscreen and its borderless form
-        // through the same `Fullscreen::Borderless` state. `screenBorderless`
-        // (the persisted `WindowBorderless`) tells them apart: only the true
-        // fullscreen arm stretches the chosen internal resolution
-        // (`SetDisplayMode`'s `IsFullScreen` branch, `Main.cs:66374-66392`);
-        // borderless sizes its backbuffer to the monitor
-        // (`SetDisplayModeAsBorderless`, `Main.cs:52315-52338`).
+        // The C# borderless form is a windowed decoration-free window at the
+        // monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:52315-52338`,
+        // `IsFullScreen == false`); only the persisted `Fullscreen`/forced arm
+        // carries winit's `Fullscreen::Borderless` state and stretches the
+        // chosen internal resolution (`SetDisplayMode`'s `IsFullScreen`
+        // branch, `Main.cs:66374-66392`). Borderless sizes its backbuffer to
+        // the monitor (proportional cap, `Main.cs:68139`).
         let exclusive_fullscreen = exclusive_fullscreen_state(
             window.fullscreen().is_some(),
             self.settings.fullscreen,
@@ -1944,9 +2128,15 @@ impl App {
             internal,
             size,
             // The proportional over-cap clamp belongs to the
-            // fullscreen/borderless/maximized arm (`Main.cs:68160-68171`);
-            // a plain resizable window uses per-axis `Math.Min` (`:68200`).
-            window.fullscreen().is_some() || window.is_maximized(),
+            // borderless/maximized/fullscreen arm (`Main.cs:68139`,
+            // `:68160-68171`); a plain resizable window uses per-axis
+            // `Math.Min` (`:68200`). The borderless form is a windowed
+            // borderless window in the port (no winit fullscreen state), so
+            // `screenBorderless` (`settings.window_borderless`) selects this
+            // arm directly.
+            window.fullscreen().is_some()
+                || window.is_maximized()
+                || self.settings.window_borderless,
             max_screen,
         );
         let Some(gpu) = self.gpu.as_mut() else {
@@ -2699,8 +2889,12 @@ impl App {
     /// `TriggersSet.cs:844-847`), the held triggers (`Triggers.Reset()` twice)
     /// and the text-field hold (`inputText`/`oldInputText` re-sampled) — while
     /// the first-press latches re-arm (each `release*` local sees the key as up
-    /// on the next update). The smart-cursor press latch follows the released
-    /// use button (`Player.cs:28829-28839`).
+    /// on the next update). The smart-cursor flag follows
+    /// `Player.TryToToggleSmartCursor` (`Player.cs:29053-29083`): toggle mode
+    /// keeps `SmartCursorWanted_Mouse` (the C# reset never touches it, so a
+    /// `controlSmart = false` update returns early, `:29055-29062`); hold mode
+    /// clears it once `!controlSmart && !controlUseItem` (`:29072-29078`, the
+    /// port's `SmartCursorHoldCanReleaseMidUse = false`).
     fn reset_held_input(&mut self) {
         self.keys.clear();
         self.physical_keys.clear();
@@ -2725,7 +2919,12 @@ impl App {
         self.net_release = true;
         self.frame_release = true;
         self.alt_enter_latch = true;
-        self.smart_cursor_used = false;
+        // Toggle mode: `TryToToggleSmartCursor` returns without touching the
+        // wanted flag while `controlSmart` is false (`Player.cs:29055-29062`).
+        // Hold mode: the released use button clears it (`:29072-29078`).
+        if !self.settings.smart_cursor_toggle {
+            self.smart_cursor_used = false;
+        }
     }
 
     /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`): the
@@ -3210,6 +3409,11 @@ mod tests {
     /// keys, the mouse buttons, the held triggers and the chat hold — and
     /// re-arms the one-shot latches, so nothing stays pressed across the
     /// switch (a release event is never delivered for a key held across it).
+    /// The smart-cursor flag follows `TryToToggleSmartCursor`
+    /// (`Player.cs:29053-29083`): a toggle-mode `controlSmart = false` update
+    /// keeps `SmartCursorWanted_Mouse` (`:29055-29062`); hold mode clears it
+    /// because both `controlSmart` and `controlUseItem` are released
+    /// (`:29072-29078`).
     #[test]
     fn focus_loss_releases_the_held_input_and_rearms_the_latches() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -3241,7 +3445,25 @@ mod tests {
         assert!(!app.chat.backspace_held, "inputText re-sampled (`:515-516`)");
         assert!(app.release_ui && app.draw_release && app.net_release);
         assert!(app.frame_release && app.alt_enter_latch);
-        assert!(!app.smart_cursor_used, "Player.cs:28829-28839");
+        // Toggle mode (`Main.cSmartCursorModeIsToggleAndNotHold`, default
+        // true): `TryToToggleSmartCursor` returns on `controlSmart = false`
+        // without touching the wanted flag (`Player.cs:29055-29062`), and
+        // `ResetInputsOnActiveStateChange` never clears it (`PlayerInput.cs:
+        // 507-529`).
+        assert!(
+            app.smart_cursor_used,
+            "toggle mode keeps SmartCursorWanted_Mouse (`Player.cs:29055-29062`)"
+        );
+        // Hold mode: `!controlSmart && !controlUseItem` clears it (the use
+        // button is released above; `SmartCursorHoldCanReleaseMidUse` is the
+        // port's false, `Player.cs:29068-29078`).
+        app.settings.smart_cursor_toggle = false;
+        app.smart_cursor_used = true;
+        app.reset_held_input();
+        assert!(
+            !app.smart_cursor_used,
+            "hold mode clears on the released use button (`Player.cs:29072-29078`)"
+        );
     }
 
     /// A headless App with the map live and open (`M` while `mapEnabled`),
@@ -3535,6 +3757,123 @@ mod tests {
         );
         assert!(app.is_bound(crate::input_map::Action::Inventory, KeyCode::KeyI));
         assert!(!app.is_bound(crate::input_map::Action::Inventory, KeyCode::Escape));
+    }
+
+    /// a13-159 — `MouseKeys` carries all five buttons (`Mouse1`-`Mouse5`,
+    /// `PlayerInput.cs:1435-1459`: Left `Mouse1`, Right `Mouse2`, Middle
+    /// `Mouse3`, XButton1 `Mouse4`, XButton2 `Mouse5`) and `KeyboardInput`
+    /// runs them through `CheckRebindingProcessKeyboard` (`:1521`/`:1532`,
+    /// `:1655-1674`): the listening manage-controls row binds
+    /// `Mouse3`/`Mouse4`/`Mouse5` like `Mouse1`/`Mouse2`.
+    #[test]
+    fn a13_159_listening_row_binds_all_mousekeys_names() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.ingame_options.open = true;
+        app.ingame_options.controls_open = true;
+        for (button, expected) in [
+            (MouseButton::Middle, "Mouse3"),
+            (MouseButton::Back, "Mouse4"),
+            (MouseButton::Forward, "Mouse5"),
+        ] {
+            app.ingame_options.controls.listening =
+                Some(("Jump", crate::input_profiles::InputMode::Keyboard));
+            assert!(
+                app.bind_listening_mouse(button),
+                "{expected} is captured while listening"
+            );
+            assert_eq!(
+                app.settings.keybinds[crate::input_map::Action::Jump.index()],
+                expected,
+                "the live bind table took {expected}"
+            );
+            assert!(
+                !app.is_bound(crate::input_map::Action::Jump, KeyCode::Space),
+                "the old Space bind is replaced"
+            );
+        }
+        app.ingame_options.controls.listening = None;
+        assert!(!app.bind_listening_mouse(MouseButton::Middle));
+    }
+
+    /// a13-161 — `KeyboardUI`'s `KeyStatus["MouseLeft"] = ["Mouse1", "Space"]`
+    /// (`PlayerInput.cs:2128-2130`) is selected while `Main.gameMenu &&
+    /// !WritingText` (`:1506-1510`) and `Main.mouseLeft = Triggers.Current.
+    /// MouseLeft` (`:906`): Space clicks the legacy menu and the 888 front
+    /// screens, but stays text on the virtual keyboard / legacy input pages
+    /// and stays Jump in-world.
+    #[test]
+    fn a13_161_space_maps_to_mouse_left_only_in_non_writing_game_menu() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(
+            !app.space_is_mouse_left(),
+            "in-world Keyboard profile: Space is Jump"
+        );
+        app.menu = Some(crate::menu::Menu::new(
+            crate::settings::Settings::default(),
+            String::new(),
+        ));
+        assert!(app.space_is_mouse_left(), "legacy menu page");
+        for page in [
+            crate::menu::Page::JoinIp,
+            crate::menu::Page::JoinPort,
+            crate::menu::Page::HostPassword,
+            crate::menu::Page::JoinPassword,
+        ] {
+            app.menu.as_mut().unwrap().page = page;
+            assert!(!app.space_is_mouse_left(), "WritingText page {page:?}");
+        }
+        app.menu.as_mut().unwrap().page = crate::menu::Page::Settings;
+        app.menu.as_mut().unwrap().set_key = Some(0);
+        assert!(!app.space_is_mouse_left(), "bind capture takes the raw key");
+        app.menu.as_mut().unwrap().set_key = None;
+        app.menu.as_mut().unwrap().in_game_keybinds = true;
+        assert!(
+            !app.space_is_mouse_left(),
+            "in-game Manage Controls is IngameFancyUI, not gameMenu"
+        );
+        app.menu.as_mut().unwrap().in_game_keybinds = false;
+        app.menu.as_mut().unwrap().page = crate::menu::Page::JoinPassword;
+        app.menu.as_mut().unwrap().connecting = true;
+        assert!(
+            app.space_is_mouse_left(),
+            "the connecting overlay is menuMode 14 (WritingText false) and clicking Cancel is MouseLeft"
+        );
+        app.menu = None;
+        app.front = Some(crate::app::flow::FrontScreen::CharSelect);
+        assert!(app.space_is_mouse_left(), "888 front screen");
+        let sign = sign_edit_app();
+        assert!(
+            !sign.space_is_mouse_left(),
+            "UIVirtualKeyboard sets WritingText (`UIVirtualKeyboard.cs:823`)"
+        );
+    }
+
+    /// a13-228 — `front_pointer` scales by `1f / UIScale` (`PlayerInput.cs:
+    /// 2539`, `:2579-2587`): the C# multiplies by the reciprocal, and in f32
+    /// `600 * (1f / 1.2f) = 500.0 -> 500` while `600 / 1.2f = 499.99997 ->
+    /// 499`.
+    #[test]
+    fn a13_228_front_pointer_multiplies_by_the_reciprocal_ui_scale() {
+        assert_eq!(
+            scaled_front_pointer(Vec2::new(600.0, 600.0), 1.2),
+            Vec2::new(500.0, 500.0),
+            "SetZoom_Scaled: (int)(600 * (1f / 1.2f)) = 500"
+        );
+        assert_eq!(
+            (600.0f32 / 1.2f32).trunc(),
+            499.0,
+            "the old division truncates one pixel short"
+        );
+        // The source int fields truncate BEFORE scaling (`_originalMouseX`):
+        // 100.9 -> 100; 100 * (1 / 1.2) = 83.33 -> 83.
+        assert_eq!(
+            scaled_front_pointer(Vec2::new(100.9f32.trunc(), 1200.0), 1.2),
+            Vec2::new(83.0, 1000.0)
+        );
+        assert_eq!(
+            scaled_front_pointer(Vec2::new(640.0, 360.0), 1.0),
+            Vec2::new(640.0, 360.0)
+        );
     }
 
     /// W4-e10 — the ToggleInv/menu sound witnesses: the inventory open plays
@@ -4331,8 +4670,11 @@ mod tests {
         assert!(!d.fullscreen && d.borderless);
         assert_eq!(
             boot_window_mode(&d, true, false, monitor),
-            BootWindowMode::BorderlessFullscreen,
-            "borderless + maximized fills the monitor"
+            BootWindowMode::BorderlessFullscreen {
+                width: 2560,
+                height: 1440
+            },
+            "borderless + maximized fills the monitor with a borderless window"
         );
         // `SetDisplayModeAsBorderless` (`Main.cs:52315-52338`): a borderless
         // window without maximize takes the MONITOR bounds, not the saved pair.
@@ -4374,6 +4716,94 @@ mod tests {
         assert_eq!(
             boot_window_mode(&d, true, true, monitor),
             BootWindowMode::DeterministicWindowed
+        );
+    }
+
+    /// a13-152/a13-153 — the boot windowed/maximized arms clamp the saved
+    /// `DisplayWidth/Height` like the C#: `SetDisplayMode`'s profile ceiling
+    /// (plain window per-axis `Math.Min`, `Main.cs:68200-68201`; the
+    /// borderless/maximized arm proportional, `:68160-68171`), the even mask
+    /// and 800x600 floor (`:68219-68222`), then the adapter's
+    /// `CurrentDisplayMode` clamp (`:10923-10929`). The Reach profile caps at
+    /// 1920x1200 (`:3927-3929`), HiDef at 4096 (`:3921-3923`).
+    #[test]
+    fn a13_152_boot_windowed_sizes_clamp_to_monitor_and_profile() {
+        let mut d = crate::ui::ingame_options::DisplayState::default();
+        d.fullscreen = false;
+        d.borderless = false;
+        d.width = 5000;
+        d.height = 3000;
+        // 1920x1080 monitor: Reach cap 1920x1200, then the CurrentDisplayMode
+        // clamp (1920x1080).
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            BootWindowMode::Windowed {
+                width: 1920,
+                height: 1080
+            },
+            "windowed clamps to monitor + Reach ceiling"
+        );
+        // 2560x1440 monitor: HiDef (4096) ceiling, monitor clamp 2560x1440.
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(2560, 1440)),
+            BootWindowMode::Windowed {
+                width: 2560,
+                height: 1440
+            }
+        );
+        // 5120x2880 monitor (HiDef): the plain window hard-clamps each axis
+        // (`Math.Min`, :68200-68201) -> 4096x3000; the maximized arm
+        // proportionally scales 5000x3000 -> 4096x2456 (:68160-68171).
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880)),
+            BootWindowMode::Windowed {
+                width: 4096,
+                height: 3000
+            }
+        );
+        assert_eq!(
+            boot_window_mode(&d, true, false, PhysicalSize::new(5120, 2880)),
+            BootWindowMode::MaximizedWindow {
+                width: 4096,
+                height: 2456
+            }
+        );
+        // The even mask + 800x600 floor (:68219-68222).
+        d.width = 801;
+        d.height = 601;
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            BootWindowMode::Windowed {
+                width: 800,
+                height: 600
+            }
+        );
+        d.width = 799;
+        d.height = 599;
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            BootWindowMode::Windowed {
+                width: 800,
+                height: 600
+            }
+        );
+        // `boot_window_size` unit checks with explicit profile ceilings.
+        let reach = GraphicsProfile::Reach.max_screen();
+        let hidef = GraphicsProfile::HiDef.max_screen();
+        assert_eq!(
+            boot_window_size(5000, 3000, PhysicalSize::new(5120, 2880), reach, false),
+            (1920, 1200),
+            "plain Math.Min on Reach"
+        );
+        assert_eq!(
+            boot_window_size(5000, 3000, PhysicalSize::new(5120, 2880), reach, true),
+            (1920, 1152),
+            "proportional on Reach (:68160-68171)"
+        );
+        assert_eq!(
+            boot_window_size(5000, 3000, PhysicalSize::new(2560, 1440), hidef, false),
+            (2560, 1440),
+            "CurrentDisplayMode clamp (:10923-10929)"
         );
     }
 
