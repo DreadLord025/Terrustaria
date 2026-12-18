@@ -2451,9 +2451,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     if s.leg_armor == 140 {
         if !s.invis && s.mount.is_none() {
             if let Some(tex) = a.extra_73 {
-                // `flag` = the leg frame is off row 0 (`legFrame.Y !=
-                // legFrame.Height`); `Main.gameMenu` is never true in-world.
-                let flag = s.leg_frame != 0;
+                // `PlayerDrawLayers.cs:1509-1515`: `flag = legFrame.Y !=
+                // legFrame.Height` — `legFrame.Y` is the row index times 56
+                // and `Height` is 56, so the row is off the airborne row 1
+                // (`Player.cs:36963-36976`: row 1 when `velocity.Y != 0`,
+                // row 0 at rest, row 7 for the zero-offset headgear rows);
+                // `Main.gameMenu` is never true in-world.
+                let flag = s.leg_frame != 1;
                 let num = if flag {
                     s.misc_counter / 4 % 8
                 } else {
@@ -4921,6 +4925,11 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         return None;
     }
     let tex = tex_slot.as_ref()?;
+    // `Mount.cs:5618-5621`: Rudolph's and Scutlix's extra strip (drawType
+    // 3) does not draw while `shadow != 0`.
+    if matches!(m.id, 0 | 9) && draw_type == 3 && s.shadow != 0.0 {
+        return None;
+    }
     // `:5520-5523`: Rudolph hides its FRONT strip (drawType 2) while idle;
     // the front extra (drawType 3) still draws.
     if draw_type == 2 && m.id == 0 && m.is_idle {
@@ -4939,43 +4948,80 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         v0 + (tex.uv[3] - tex.uv[1]) * (band_h / tex.h),
     ];
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
-    let height = 42.0 + row.height_boost as f32;
-    let cx = s.origin[0] + 20.0 + row.x_offset as f32 * dir;
-    // `Mount.cs:5554-5561` from the already-`HeightOffsetVisual`-shifted
-    // `Position`: the body anchor carries `+heightBoost − PlayerOffset`, so
-    // the mount centre recovers `Position.Y = origin.y + 10 − heightBoost`
-    // and then adds `YOffset + PlayerOffset`.
-    let cy = s.origin[1]
-        + 10.0
-        - row.height_boost as f32
-        + height / 2.0
+    // `Mount.cs:5622-5629`: `Position += (drawPlayer.width / 2 + XOffset *
+    // direction, drawPlayer.height / 2 + YOffset + PlayerOffset)` on the
+    // already-`HeightOffsetVisual`-shifted `drawinfo.Position`. `width` and
+    // `height` are the LIVE hitbox (the `PlayerSize` delegates shrink Rat to
+    // 14x14, Bat to 20x18 and Pixie to 8x14, `Mount.cs:6317-6330`,
+    // `DelegateMethods.cs:165-175,191-195`), not `20 x (42 + heightBoost)`.
+    let cx = s.position[0] + s.player_size[0] * 0.5 + row.x_offset as f32 * dir;
+    let cy = s.position[1]
+        + s.player_size[1] * 0.5
         + row.y_offset as f32
         + m.player_offset as f32
-        + s.gfx_off_y
         // `DrawPlayer_23_MountFront` sits inside the TorsoPlus/Minus pair
         // (`LegacyPlayerRenderer.cs:205-234`), so the seated drop rides the
         // front passes (2/3) only; drawType 0/1 are outside it.
         + if draw_type >= 2 { seat_drop(s) } else { 0.0 };
     let pos = [cx - tex.w / 2.0, cy - frame_h / 2.0];
-    // `Mount.cs:5723-5756`: Rudolph's `drawType 3` uses `Color.White`; type 7
-    // (`:5742-5746`) is `(250,250,250,255) * stealth * (1 - shadow)` on the
-    // extra strip. Type 9 (Scutlix) and type 61 need inputs this state does not
-    // carry yet (ability charge / the Fairy-Queen colour helper).
-    let stealth_shadow = s.stealth * (1.0 - s.shadow);
-    let (color, alpha) = match (m.id, draw_type) {
-        (0, 3) => ([1.0, 1.0, 1.0], 1.0),
+    // `Mount.cs:5791-5824`: the per-type `drawColor` overrides. Type 9
+    // (Scutlix) additionally needs `_abilityCharge` (not in the draw state)
+    // and type 61's `drawType 3` reads the local player's `whoAmI` name.
+    let base = [s.light[0], s.light[1], s.light[2], 1.0];
+    let mut color = base;
+    match (m.id, draw_type) {
+        (0, 3) => color = [1.0, 1.0, 1.0, 1.0],
         (7, 3) => {
-            let c = 250.0 / 255.0 * stealth_shadow;
-            ([c, c, c], stealth_shadow)
+            // `:5810-5815`: `new Color(250, 250, 250, 255) * stealth * (1 - shadow)`.
+            let sc = s.stealth * (1.0 - s.shadow);
+            let c = 250.0 / 255.0 * sc;
+            color = [c, c, c, sc];
         }
-        _ => ([s.light[0], s.light[1], s.light[2]], 1.0),
+        (61, _) => {
+            // `:5816-5824`: `new Color(drawColor.ToVector4() * 0.5 + 0.5)`;
+            // drawType 3 replaces it with
+            // `GetFairyQueenWeaponsColorFull(whoAmI, Center, 0.41, 1, 0.15, 1, 0.7)`
+            // with `A *= 0.65`, then `drawColor *= stealth * (1 - shadow)`.
+            let mut c = [
+                base[0] * 0.5 + 0.5,
+                base[1] * 0.5 + 0.5,
+                base[2] * 0.5 + 0.5,
+                base[3] * 0.5 + 0.5,
+            ];
+            if draw_type == 3 {
+                // The local player's name is not threaded into the draw
+                // state (`player_lights`' stand-in: the generic colour path).
+                let center = player_center(s);
+                let p = Vec2::new(center[0], center[1]);
+                let fq = crate::mount_dust::fairy_queen_weapons_color_full(
+                    "Player", true, p, p, 0.41, 1.0, 0.15, 1.0, 0.7,
+                );
+                c = [
+                    fq.r as f32 / 255.0,
+                    fq.g as f32 / 255.0,
+                    fq.b as f32 / 255.0,
+                    fq.a as f32 / 255.0 * 0.65,
+                ];
+            }
+            let sc = s.stealth * (1.0 - s.shadow);
+            color = [c[0] * sc, c[1] * sc, c[2] * sc, c[3] * sc];
+        }
+        _ => {}
+    }
+    // `Mount.cs:5895-5904`: the `spriteEffects` override — type 7 is never
+    // flipped, type 8 flips only the right-facing front pass. (The Cart
+    // reverse flip needs `velocity.X`, which the draw state does not carry.)
+    let flip = match m.id {
+        7 => false,
+        8 => dir > 0.0 && draw_type == 2,
+        _ => dir < 0.0,
     };
     Some(LayerSprite {
         part: PlayerPart::Mount,
         pos,
         size: [tex.w, band_h],
-        uv: flip_uv(uv, dir < 0.0),
-        color: [color[0], color[1], color[2], alpha],
+        uv: flip_uv(uv, flip),
+        color,
         rotation: 0.0,
         dye: 0,
     })
@@ -5976,12 +6022,19 @@ fn magilum_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
     if color == [0.0, 0.0, 0.0, 0.0] {
         return None;
     }
-    let anchor = body_anchor(s);
+    // `PlayerDrawLayers.cs:2673-2688` (`:2601-2614` in the cited list): the
+    // `bodyFrame` 40x56 cell at the body anchor (`Position + (width/2,
+    // height - 24)`) minus the `bodyVect` (20, 28) pivot. The call sits
+    // inside the `TorsoPlus/Minus` pair (`LegacyPlayerRenderer.cs:205-216`),
+    // so the seated `torsoOffset` rides it.
+    let flip = s.facing < 0.0;
+    let mut anchor = body_anchor(s);
+    anchor[1] += seat_drop(s);
     Some(LayerSprite {
         part: PlayerPart::Magilum,
-        pos: [anchor[0] - tex.w / 2.0, anchor[1] - tex.h / 2.0],
-        size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        pos: [anchor[0] - 20.0, anchor[1] - 28.0],
+        size: [40.0, 56.0],
+        uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
         color,
         rotation: s.body_rotation,
         dye: 0,
@@ -8844,7 +8897,12 @@ mod tests {
         // band (`frameH = textureHeight / totalFrames`, `Height -= 2`), the
         // flip mirrors both the UV and the `xOffset * direction` offset.
         let a = fixture(); // sheet(): uv [0,0,1,1], 360x224
-        let mut s = state(); // origin [100, 200], facing 1
+        let mut s = state();
+        // The `entities.rs` invariants for the unicorn row (heightBoost 34):
+        // origin [100, 200] = position - (10, 10) + heightBoost, and the
+        // live hitbox is 20 x (42 + 34).
+        s.position = [110.0, 176.0];
+        s.player_size = [20.0, 76.0];
         s.mount = Some(MountDraw {
             id: 10,
             frame: 3,
@@ -8859,12 +8917,10 @@ mod tests {
         let dv = 1.0 / 16.0;
         assert!((sprite.uv[1] - dv * 3.0).abs() < 1e-6);
         assert!((sprite.uv[3] - (dv * 3.0 + 12.0 / 224.0)).abs() < 1e-6);
-        // The center: origin.x + 20 + xOffset(5) * dir(1); F6-3 — the body
-        // anchor carries `+heightBoost − PlayerOffset`, so the mount centre
-        // recovers `Position.Y = origin.y + 10 − heightBoost` before adding
-        // `YOffset + PlayerOffset`.
-        let cx = 100.0 + 20.0 + 5.0;
-        let cy = 200.0 + 10.0 - 34.0 + 38.0 + 1.0 + 30.0;
+        // The center (`Mount.cs:5622-5629`): Position + (width/2 + xOffset(5)
+        // * dir(1), height/2 + yOffset(1) + PlayerOffset(30)).
+        let cx = 110.0 + 10.0 + 5.0;
+        let cy = 176.0 + 38.0 + 1.0 + 30.0;
         assert!((sprite.pos[0] - (cx - 180.0)).abs() < 1e-5);
         assert!(
             (sprite.pos[1] - (cy - 7.0)).abs() < 1e-5,
@@ -8873,7 +8929,7 @@ mod tests {
         // Facing away: the offset mirrors and the UV flips.
         s.facing = -1.0;
         let flipped = mount_layer(&s, &a, false).unwrap();
-        assert!((flipped.pos[0] - (100.0 + 20.0 - 5.0 - 180.0)).abs() < 1e-5);
+        assert!((flipped.pos[0] - (110.0 + 10.0 - 5.0 - 180.0)).abs() < 1e-5);
         assert_eq!(flipped.uv[0], sprite.uv[2], "the UV mirrors");
         // The empty-back rows (Pogo 43 draws front only) skip the back pass.
         let mut s = state();
@@ -8886,6 +8942,143 @@ mod tests {
         });
         assert!(mount_layer(&s, &a, false).is_none(), "no back sheet");
         assert!(mount_layer(&s, &a, true).is_some(), "the front strip draws");
+    }
+
+    /// A16 c2167 (a16-005) — `Mount.Draw` anchors on the live hitbox
+    /// (`Mount.cs:5622-5629`; the `PlayerSize` delegates shrink Rat to
+    /// 14x14, Bat to 20x18, Pixie to 8x14, `:6317-6330`,
+    /// `DelegateMethods.cs:165-175,191-195`), not `20 x (42 + heightBoost)`.
+    #[test]
+    fn a16_mount_strip_anchor_uses_the_live_hitbox() {
+        let a = fixture();
+        let mut s = state();
+        s.position = [100.0, 200.0];
+        // Rat (55): front strip `Extra_273`, xOffset 0, yOffset -2, 16 frames.
+        s.player_size = [14.0, 14.0];
+        s.mount = Some(MountDraw {
+            id: 55,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let rat = mount_strip(&s, &a, 2).expect("the rat front strip");
+        // cx = 100 + 14/2 + 0; cy = 200 + 14/2 - 2; origin (180, frameH/2=7).
+        assert!((rat.pos[0] - (107.0 - 180.0)).abs() < 1e-5);
+        assert!((rat.pos[1] - (205.0 - 7.0)).abs() < 1e-5);
+        // Seated: the torsoOffset drop rides the front passes only.
+        s.sitting = true;
+        s.seat_y_offset = -4;
+        let seated = mount_strip(&s, &a, 2).unwrap();
+        assert!((seated.pos[1] - (201.0 - 7.0)).abs() < 1e-5);
+        s.sitting = false;
+        s.seat_y_offset = 0;
+        // Bat (56): front strip `Extra_274`, xOffset -4, yOffset -1.
+        s.player_size = [20.0, 18.0];
+        s.mount = Some(MountDraw {
+            id: 56,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let bat = mount_strip(&s, &a, 2).expect("the bat front strip");
+        assert!((bat.pos[0] - (100.0 + 10.0 - 4.0 - 180.0)).abs() < 1e-5);
+        assert!((bat.pos[1] - (200.0 + 9.0 - 1.0 - 7.0)).abs() < 1e-5);
+        // Pixie (61): front strip `Extra_290`, xOffset -2, yOffset -1.
+        s.player_size = [8.0, 14.0];
+        s.mount = Some(MountDraw {
+            id: 61,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let pixie = mount_strip(&s, &a, 2).expect("the pixie front strip");
+        // frameH = 224 / 4 = 56; cx = 100 + 4 - 2; cy = 200 + 7 - 1.
+        assert!((pixie.pos[0] - (100.0 + 4.0 - 2.0 - 180.0)).abs() < 1e-5);
+        assert!((pixie.pos[1] - (200.0 + 7.0 - 1.0 - 28.0)).abs() < 1e-5);
+    }
+
+    /// A16 c2167 (a16-049, a16-051) — the per-type `drawColor` /
+    /// `spriteEffects` overrides and the drawType 3 shadow skip
+    /// (`Mount.cs:5618-5621`, `:5791-5824`, `:5895-5904`).
+    #[test]
+    fn a16_mount_strip_per_type_color_and_effects() {
+        let a = fixture();
+        let mut s = state();
+        // Pixie (61) base: `new Color(drawColor * 0.5 + 0.5) * stealth`.
+        s.player_size = [8.0, 14.0];
+        s.light = [0.4, 0.5, 0.6];
+        s.stealth = 1.0;
+        s.mount = Some(MountDraw {
+            id: 61,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        let base = mount_strip(&s, &a, 2).expect("pixie front");
+        assert!((base.color[0] - 0.7).abs() < 1e-5);
+        assert!((base.color[1] - 0.75).abs() < 1e-5);
+        assert!((base.color[2] - 0.8).abs() < 1e-5);
+        assert!((base.color[3] - 1.0).abs() < 1e-5);
+        // Pixie drawType 3: the Fairy Queen colour with `A *= 0.65`.
+        let extra = mount_strip(&s, &a, 3).expect("pixie extra");
+        let center = player_center(&s);
+        let p = glam::Vec2::new(center[0], center[1]);
+        let fq = crate::mount_dust::fairy_queen_weapons_color_full(
+            "Player", true, p, p, 0.41, 1.0, 0.15, 1.0, 0.7,
+        );
+        assert!((extra.color[0] - fq.r as f32 / 255.0).abs() < 1e-6);
+        assert!((extra.color[3] - (fq.a as f32 / 255.0 * 0.65)).abs() < 1e-6);
+        // Type 7 drawType 3: `(250,250,250,255) * stealth * (1 - shadow)`.
+        s.light = [1.0, 1.0, 1.0];
+        s.stealth = 0.5;
+        s.mount = Some(MountDraw {
+            id: 7,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 16,
+            is_idle: false,
+        });
+        let glow = mount_strip(&s, &a, 3).expect("UFO glow");
+        let c = 250.0 / 255.0 * 0.5;
+        assert!((glow.color[0] - c).abs() < 1e-6);
+        assert!((glow.color[3] - 0.5).abs() < 1e-6);
+        // Type 7 never flips (`SpriteEffects.None`), even facing left.
+        s.facing = -1.0;
+        let ufo = mount_strip(&s, &a, 2).expect("UFO front");
+        assert!(ufo.uv[0] < ufo.uv[2], "type 7 keeps the unflipped UV");
+        // Type 8 flips only the right-facing front pass (`:5898`).
+        s.facing = 1.0;
+        s.mount = Some(MountDraw {
+            id: 8,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 4,
+            is_idle: false,
+        });
+        let front = mount_strip(&s, &a, 2).expect("drill seat");
+        assert!(front.uv[0] > front.uv[2], "type 8 right-facing front flips");
+        let ring = mount_strip(&s, &a, 0).expect("drill ring");
+        assert!(ring.uv[0] < ring.uv[2], "type 8 back stays unflipped");
+        // `(type == 0 || type == 9) && drawType == 3 && shadow != 0` returns.
+        s.facing = 1.0;
+        s.shadow = 1.0;
+        for id in [0, 9] {
+            s.mount = Some(MountDraw {
+                id,
+                frame: 0,
+                frame_extra: 0,
+                player_offset: 0,
+                is_idle: false,
+            });
+            assert!(
+                mount_strip(&s, &a, 3).is_none(),
+                "mount {id} drawType 3 skips at shadow != 0"
+            );
+        }
     }
 
     #[test]
@@ -10581,6 +10774,67 @@ mod w5_player_visual_tests {
         assert!(magilum_layer(&s, &a).is_none(), "full light → Transparent");
         s.light = [0.0, 0.0, 0.0];
         assert!(magilum_layer(&s, &a).is_some(), "dark → the aura draws");
+    }
+
+    /// A16 c2171 (a16-006, a16-053) — `PlayerDrawLayers.cs:2673-2688`: the
+    /// aura draws the `bodyFrame` 40x56 cell (not the whole `Glow_310` sheet)
+    /// at `bodyVect` (20, 28) off the body anchor, and rides the seated
+    /// `TorsoPlus/Minus` drop (`LegacyPlayerRenderer.cs:205-216`).
+    #[test]
+    fn a16_magilum_uses_the_body_frame_cell_and_seat_drop() {
+        let mut a = base_assets();
+        a.magilum = tex(40.0, 1120.0);
+        let mut s = base();
+        s.neck = 11;
+        s.light = [0.0, 0.0, 0.0];
+        s.body_frame = 9;
+        s.facing = -1.0;
+        let m = magilum_layer(&s, &a).expect("dark aura");
+        assert_eq!(m.size, [40.0, 56.0]);
+        let tex = a.magilum.unwrap();
+        assert_eq!(m.uv, flip_uv(player_frame_uv(&tex, 9), true));
+        let anchor = body_anchor(&s);
+        assert!((m.pos[0] - (anchor[0] - 20.0)).abs() < 1e-6);
+        assert!((m.pos[1] - (anchor[1] - 28.0)).abs() < 1e-6);
+        s.sitting = true;
+        s.seat_y_offset = -4;
+        let seated = magilum_layer(&s, &a).expect("seated aura");
+        assert!((seated.pos[1] - (m.pos[1] - 4.0)).abs() < 1e-6);
+    }
+
+    /// A16 c2156 (a16-004) — `PlayerDrawLayers.cs:1509-1515`: Moon Lord legs
+    /// (140) take `flag = legFrame.Y != legFrame.Height` = row != 1 — row 0
+    /// and row 7 use column 18 with `miscCounter / 4`, row 1 column 0 with
+    /// `miscCounter / 3` (`Player.cs:36963-36976`).
+    #[test]
+    fn a16_moon_lord_legs_frame_flag_follows_the_airborne_row() {
+        let mut a = base_assets();
+        a.extra_73 = tex(360.0, 224.0);
+        let mut s = base();
+        s.leg_armor = 140;
+        s.misc_counter = 12;
+        let legs = |s: &PlayerCompositeState| {
+            body_layers(s, &a)
+                .into_iter()
+                .find(|l| l.part == PlayerPart::Pants)
+                .expect("the Extra_73 legs")
+        };
+        // Row 0: flag true → col 18, num = 12 / 4 = 3.
+        s.leg_frame = 0;
+        let l0 = legs(&s);
+        assert_eq!(l0.size, [16.0, 24.0]);
+        assert!((l0.uv[0] - 18.0 / 360.0).abs() < 1e-6);
+        assert!((l0.uv[1] - 3.0 * 26.0 / 224.0).abs() < 1e-6);
+        // Row 1 (airborne): flag false → col 0, num = 12 / 3 = 4.
+        s.leg_frame = 1;
+        let l1 = legs(&s);
+        assert_eq!(l1.uv[0], 0.0);
+        assert!((l1.uv[1] - 4.0 * 26.0 / 224.0).abs() < 1e-6);
+        // Row 7 (zero-offset headgear): flag true → col 18, /4.
+        s.leg_frame = 7;
+        let l7 = legs(&s);
+        assert!((l7.uv[0] - 18.0 / 360.0).abs() < 1e-6);
+        assert!((l7.uv[1] - 3.0 * 26.0 / 224.0).abs() < 1e-6);
     }
 
     #[test]
