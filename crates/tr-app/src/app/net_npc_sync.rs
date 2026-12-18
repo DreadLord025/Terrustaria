@@ -303,7 +303,9 @@ fn stream_updates_to_nearby_players(
         } else {
             0
         };
-        st.sync[i].stream_counter += add; // NPC.cs:90651 (byte add)
+        // NPC.cs:91907: `playerNetSyncState[i].streamCounter += (byte)num2`
+        // — the C# byte add wraps mod 256 (`NPC.cs:36` `public byte streamCounter`).
+        st.sync[i].stream_counter = st.sync[i].stream_counter.wrapping_add(add);
         if st.sync[i].stream_counter >= 8 {
             // NPC.cs:90654 — the targeted send resets the counter via
             // NetMessage.cs:1819.
@@ -442,38 +444,72 @@ pub(crate) fn client_strike(
 }
 
 /// The server's `28` path: `SendData`'s pre-switch cascade
-/// (`NetMessage.cs:102-107` — a `spawnNeedsSyncing` NPC gets a full `23`
-/// FIRST) then the `case 28` relay (`NetMessage.cs:1751-1762` — every
+/// (`NetMessage.cs:104-109` — a `spawnNeedsSyncing` NPC gets a full `23`
+/// FIRST) then the `case 28` relay (`NetMessage.cs:1856-1866` — every
 /// connected client except the striker (`ignore_client`, the C#
-/// `ignoreClient`), whose section is active, or all when the NPC died). The
-/// `MessageBuffer` `28` handler then sends an immediate full `23` when the
-/// relayed strike killed the NPC (`MessageBuffer.cs:1807-1810`).
+/// `ignoreClient` of `TrySendData(28, -1, whoAmI, ...)`, `MessageBuffer.cs:1882`),
+/// whose section is active, or all when the NPC died). The `MessageBuffer`
+/// `28` handler then sends an immediate full `23` when the relayed strike
+/// killed the NPC (`MessageBuffer.cs:1883-1886`) and a second `23` for the
+/// `realLife` carrier when the carrier's life <= 0 (`:1887-1890`).
+///
+/// `real_life` is the carrier `(slot, life, state)` when `nPC6.realLife >= 0`
+/// (`None` otherwise); the carrier `23` is emitted after the struck slot's
+/// death `23`, in that exact C# order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn server_relay_strike(
     st: &mut NpcNetState,
     view: &NpcView,
     slot: i16,
     ignore_client: Option<u32>,
     players: &[PlayerView; 256],
+    real_life: Option<(i16, i32, &mut NpcNetState)>,
     out: &mut Vec<NpcSend>,
 ) {
     if st.spawn_needs_syncing {
-        send_state(st, view, slot, None, players, out); // NetMessage.cs:105
+        send_state(st, view, slot, None, players, out); // NetMessage.cs:105-108
     }
     for (i, p) in players.iter().enumerate() {
         if Some(i as u32) != ignore_client && p.connected && (view.life <= 0 || p.section_active) {
             out.push(NpcSend::Strike {
                 slot,
                 to: Some(i as u32),
-            }); // NetMessage.cs:1756-1758
+            }); // NetMessage.cs:1856-1866
         }
     }
     if view.life <= 0 {
-        send_state(st, view, slot, None, players, out); // MessageBuffer.cs:1808-1811
+        send_state(st, view, slot, None, players, out); // MessageBuffer.cs:1883-1886
+    }
+    if let Some((carrier, carrier_life, carrier_st)) = real_life {
+        if carrier_life <= 0 {
+            // MessageBuffer.cs:1887-1890: `nPC6.realLife >= 0 &&
+            // Main.npc[nPC6.realLife].life <= 0` -> a second `23` for the
+            // carrier slot. `SendData`'s `case 23` reads `flag4` from
+            // `Main.npc[number]` (`NetMessage.cs:1826-1827`), which is
+            // priority because the carrier's life <= 0, so it reaches every
+            // connected client and clears the carrier's sync state.
+            let mut carrier_view = *view;
+            carrier_view.life = 0;
+            send_state(carrier_st, &carrier_view, carrier, None, players, out);
+        }
     }
 }
 
-/// `NPC.AddBuff`'s send sites (`NPC.cs:89926-89983`). `immune` is the C#
-/// `buffImmune[type]` check (`:89928-89931`), which returns BEFORE the
+/// One push target for the buff send sites: production appends to the
+/// `Vec<NpcSend>` outbox; the ordering tests pass a unified journal so the
+/// wire send and the local mutation share one ordered log.
+pub(crate) trait SendSink {
+    fn push_send(&mut self, send: NpcSend);
+}
+
+impl SendSink for Vec<NpcSend> {
+    fn push_send(&mut self, send: NpcSend) {
+        self.push(send);
+    }
+}
+
+/// `NPC.AddBuff`'s send sites (`NPC.cs:91190-91247`). `immune` is the C#
+/// `buffImmune[type]` check (`:91192-91195`), which returns BEFORE the
 /// client's `53`; `apply` runs the later mutation (the longer-existing-time
 /// early return included) between the two sends and returns whether the buff
 /// was actually written.
@@ -485,33 +521,33 @@ pub(crate) fn add_buff(
     net_mode: u8,
     quiet: bool,
     immune: bool,
-    out: &mut Vec<NpcSend>,
+    out: &mut impl SendSink,
     apply: impl FnOnce() -> bool,
 ) {
     if immune {
-        return; // NPC.cs:89928-89931
+        return; // NPC.cs:91192-91195
     }
     if !quiet && net_mode == 1 {
-        out.push(NpcSend::AddBuff { slot, buff, time }); // NPC.cs:89932-89935
+        out.push_send(NpcSend::AddBuff { slot, buff, time }); // NPC.cs:91196-91199
     }
     let written = apply();
     if written && !quiet && net_mode == 2 {
-        out.push(NpcSend::BuffList { slot }); // NPC.cs:89979-89982
+        out.push_send(NpcSend::BuffList { slot }); // NPC.cs:91243-91246
     }
 }
 
-/// `NPC.DelBuff`'s send site (`NPC.cs:90002-90023`): the compaction runs
+/// `NPC.DelBuff`'s send site (`NPC.cs:91266-91287`): the compaction runs
 /// first, then the server pushes the full list.
 pub(crate) fn del_buff(
     slot: i16,
     net_mode: u8,
     quiet: bool,
-    out: &mut Vec<NpcSend>,
+    out: &mut impl SendSink,
     compact: impl FnOnce(),
 ) {
     compact();
     if !quiet && net_mode == 2 {
-        out.push(NpcSend::BuffList { slot }); // NPC.cs:90019-90022
+        out.push_send(NpcSend::BuffList { slot }); // NPC.cs:91283-91286
     }
 }
 
@@ -522,7 +558,7 @@ pub(crate) fn can_be_removed_by_net_message(_buff: u16) -> bool {
     false
 }
 
-/// `NPC.RequestBuffRemoval` (`NPC.cs:89985-90000`): gate → find → `DelBuff`
+/// `NPC.RequestBuffRemoval` (`NPC.cs:91249-91264`): gate → find → `DelBuff`
 /// (local, quiet-by-omission: the C# calls the non-quiet overload, so on a
 /// server it would also push `54`) → the client's `137`.
 pub(crate) fn request_buff_removal(
@@ -530,16 +566,16 @@ pub(crate) fn request_buff_removal(
     buff: u16,
     net_mode: u8,
     found: bool,
-    out: &mut Vec<NpcSend>,
+    out: &mut impl SendSink,
     compact: impl FnOnce(),
 ) {
     if !can_be_removed_by_net_message(buff) {
-        return; // NPC.cs:89987-89990
+        return; // NPC.cs:91251-91254
     }
     if found {
-        del_buff(slot, net_mode, false, out, compact); // NPC.cs:89994
+        del_buff(slot, net_mode, false, out, compact); // NPC.cs:91258
         if net_mode == 1 {
-            out.push(NpcSend::RemoveBuff { slot, buff }); // NPC.cs:89995-89998
+            out.push_send(NpcSend::RemoveBuff { slot, buff }); // NPC.cs:91259-91262
         }
     }
 }
@@ -577,27 +613,39 @@ pub(crate) fn transform_sends(
     }
 }
 
-/// `NPC.ApplyEelWhipDoT` (`NPC.cs:91843-91862`): every 60th tick the
-/// server applies 50 debuff damage and sends `153`. Returns the damage
-/// amount when the tick fires (the caller runs `GetHurtByDebuff`).
+/// `NPC.ApplyEelWhipDoT` (`NPC.cs:93105-93124`): every 60th tick `counter`
+/// resets and `SoundEngine.PlaySound(HitSound, Center)` (`:93114`) fires in
+/// EVERY net mode; `GetHurtByDebuff(50)` (`:93118`) and the `153` send
+/// (`:93121`) are gated on `netMode != 1`. Returns whether the 60th tick
+/// fired (`true` on clients too) so the caller plays the HitSound at the NPC
+/// centre; on `true` with `net_mode != 1` the caller runs
+/// `GetHurtByDebuff(EEL_WHIP_DOT_DAMAGE)`, and `out` carries the `153` only
+/// on `net_mode == 2`.
+pub(crate) const EEL_WHIP_DOT_DAMAGE: i32 = 50; // NPC.cs:93108
+
 pub(crate) fn eel_whip_dot(
     counter: &mut i32,
     slot: i16,
     net_mode: u8,
     out: &mut Vec<NpcSend>,
-) -> Option<i32> {
-    *counter += 1; // NPC.cs:91847 (++electricEelCounter)
+    play_hit_sound: impl FnOnce(),
+) -> bool {
+    *counter += 1; // NPC.cs:93109 (++electricEelCounter)
     if *counter < 60 {
-        return None;
+        return false; // NPC.cs:93109-93112
     }
-    *counter = 0; // NPC.cs:91851
+    *counter = 0; // NPC.cs:93113
+    play_hit_sound(); // NPC.cs:93114 — HitSound fires on the client too
     if net_mode == 1 {
-        return None; // NPC.cs:91853
+        return true; // NPC.cs:93115 — no GetHurtByDebuff / 153 on netMode 1
     }
     if net_mode == 2 {
-        out.push(NpcSend::DebuffDot { slot, amount: 50 }); // NPC.cs:91857-91860
+        out.push(NpcSend::DebuffDot {
+            slot,
+            amount: EEL_WHIP_DOT_DAMAGE,
+        }); // NPC.cs:93119-93122
     }
-    Some(50)
+    true
 }
 
 /// `NPC.PendingDamage` (`NPC.cs:39-57`): one client-side predicted strike
@@ -805,7 +853,21 @@ mod tests {
             out.clear();
             st.net_update = true;
             update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-            assert_eq!(out.len(), 2, "burst send {}", k + 1);
+            assert_eq!(
+                out,
+                vec![
+                    NpcSend::State {
+                        slot: 0,
+                        to: Some(0)
+                    },
+                    NpcSend::State {
+                        slot: 0,
+                        to: Some(1)
+                    },
+                ],
+                "burst send {}",
+                k + 1
+            );
         }
         assert_eq!(st.net_spam, 116);
         // Tick 5 defers (116 > 90) and arms the pending cooldown.
@@ -843,14 +905,40 @@ mod tests {
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
         assert_eq!(st.net_spam, 4); // +5 then -1 (NPC.cs:90604)
-        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ]
+        );
         // Continuously flagged: the 3*5 gate lets 4 packets burst, then the
         // sustained rate is one per 5 ticks.
         for k in 0..3 {
             out.clear();
             st.net_update = true;
             update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-            assert_eq!(out.len(), 2, "boss burst send {}", k + 2);
+            assert_eq!(
+                out,
+                vec![
+                    NpcSend::State {
+                        slot: 0,
+                        to: Some(0)
+                    },
+                    NpcSend::State {
+                        slot: 0,
+                        to: Some(1)
+                    },
+                ],
+                "boss burst send {}",
+                k + 2
+            );
         }
         assert_eq!(st.net_spam, 16); // 4 packets * 5 - 4 decrements
         out.clear();
@@ -860,7 +948,20 @@ mod tests {
         out.clear();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        assert_eq!(out.len(), 2, "spam decayed to 15 -> the 6th tick sends");
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ],
+            "spam decayed to 15 -> the 6th tick sends"
+        );
     }
 
     #[test]
@@ -925,7 +1026,20 @@ mod tests {
         assert!(out.is_empty());
         st.net_spam = 0;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        assert_eq!(out.len(), 2, "low-priority update fires at netSpam 0");
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ],
+            "low-priority update fires at netSpam 0"
+        );
     }
 
     #[test]
@@ -1034,7 +1148,20 @@ mod tests {
         let mut out = Vec::new();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        assert_eq!(out.len(), 2, "spawnNeedsSyncing forces both clients");
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ],
+            "spawnNeedsSyncing forces both clients"
+        );
         assert!(!st.spawn_needs_syncing && !st.pending_spam_cooldown);
         assert_eq!(st.sync[1], PlayerNetSyncState::default());
     }
@@ -1146,11 +1273,54 @@ mod tests {
         assert!(out.is_empty(), "npcStreamSpeed 0 disables the stream");
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
         assert_eq!(
-            out.len(),
-            2,
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ],
             "moving proximity NPC streams to both near players"
         );
         assert_eq!(st.net_stream, 0);
+    }
+
+    /// `NPC.cs:91907`: `playerNetSyncState[i].streamCounter += (byte)num2`
+    /// is a `byte` add and wraps mod 256 (`NPC.cs:36` `public byte
+    /// streamCounter`). An active-but-not-connected `PlayerView` keeps
+    /// adding +8 every stream tick because the targeted `send_state` skips
+    /// the reset for an unconnected slot (`NetMessage.cs:1919`); the old
+    /// plain `+=` panicked in debug on the 32nd fired stream tick.
+    #[test]
+    fn the_stream_counter_byte_add_wraps_instead_of_panicking() {
+        let mut p = players_none();
+        p[0] = PlayerView {
+            active: true,
+            connected: false, // active but not connected: no reset, no send
+            camera: Vec2::ZERO,
+            section_active: true,
+        };
+        let mut v = mob();
+        v.proximity_sync = true;
+        let mut st = NpcNetState::default();
+        st.net_stream = NPC_STREAM_SPEED - 1; // one tick from firing
+        st.sync[0].stream_counter = 250;
+        let mut out = Vec::new();
+        update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
+        // 250 + 8 = 258 -> wraps to 2 (C# byte add), below the >= 8 gate.
+        assert_eq!(st.sync[0].stream_counter, 2);
+        assert!(out.is_empty());
+        // 40 more fired stream ticks (1200 cadence ticks): the counter keeps
+        // wrapping (250 + 8 * 41 = 578 mod 256 = 66) and never panics.
+        for _ in 0..40 * NPC_STREAM_SPEED {
+            update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
+        }
+        assert_eq!(st.sync[0].stream_counter, 66);
+        assert!(out.is_empty(), "an unconnected slot is never sent to");
     }
 
     // --- the 28 strike path (NPC.cs:81218, NetMessage.cs:102-107/1751-1762) ---
@@ -1220,9 +1390,11 @@ mod tests {
         st.spawn_needs_syncing = true;
         let v = mob();
         let mut out = Vec::new();
-        server_relay_strike(&mut st, &v, 5, None, &p, &mut out);
-        // Order: the priority 23 to BOTH clients (NetMessage.cs:105), then
-        // the 28 only to the section-active client (NetMessage.cs:1756).
+        // Client 1 is the striker (`ignoreClient = whoAmI`,
+        // MessageBuffer.cs:1882), so the relay skips it.
+        server_relay_strike(&mut st, &v, 5, Some(1), &p, None, &mut out);
+        // Order: the priority 23 to BOTH clients (NetMessage.cs:105-108),
+        // then the 28 only to the section-active client (NetMessage.cs:1861).
         assert_eq!(
             out,
             vec![
@@ -1244,25 +1416,23 @@ mod tests {
     }
 
     #[test]
-    fn a_killing_strike_relays_to_every_client_regardless_of_section() {
+    fn a_killing_strike_relays_to_every_client_except_the_striker() {
         let mut p = players_two();
         p[1].section_active = false;
         let mut st = NpcNetState::default();
         let mut v = mob();
         v.life = 0;
         let mut out = Vec::new();
-        server_relay_strike(&mut st, &v, 5, None, &p, &mut out);
-        // Order: the priority 28 to BOTH clients (life <= 0 bypasses the
-        // section gate, NetMessage.cs:1751-1761), then the server's death
-        // `23` to every client (`ignoreClient == -1` skips nobody,
-        // MessageBuffer.cs:1808-1811).
+        // Client 0 is the striker: `NetMessage.TrySendData(28, -1, whoAmI,
+        // null, num214, ...)` (`MessageBuffer.cs:1882`) relays the 28 with
+        // ignoreClient = striker, while its `life <= 0` bypasses the section
+        // gate (`NetMessage.cs:1861`). The death 23 is
+        // `TrySendData(23, -1, -1, null, num214)` (`MessageBuffer.cs:1883-1886`):
+        // ignoreClient = -1 skips nobody, so it reaches BOTH clients.
+        server_relay_strike(&mut st, &v, 5, Some(0), &p, None, &mut out);
         assert_eq!(
             out,
             vec![
-                NpcSend::Strike {
-                    slot: 5,
-                    to: Some(0)
-                },
                 NpcSend::Strike {
                     slot: 5,
                     to: Some(1)
@@ -1279,54 +1449,264 @@ mod tests {
         );
     }
 
-    // --- the buff sites (NPC.cs:89926-90023, 91890-91909, 81131-81135) ---
+    /// `MessageBuffer.cs:1883-1890`: after the struck slot's death `23`,
+    /// `if (nPC6.realLife >= 0 && Main.npc[nPC6.realLife].life <= 0)`
+    /// `NetMessage.TrySendData(23, -1, -1, null, nPC6.realLife)` — a second
+    /// priority `23` for the carrier slot, in that exact order, independent
+    /// of the struck NPC's own life (`:1883` and `:1887` are separate `if`s).
+    #[test]
+    fn a_dead_real_life_carrier_gets_a_second_23_after_the_struck_slot() {
+        let mut p = players_two();
+        p[1].section_active = false;
+        let mut v = mob();
+        v.life = 0;
+        let mut st = NpcNetState::default();
+        let mut carrier_st = NpcNetState {
+            spawn_needs_syncing: true,
+            ..NpcNetState::default()
+        };
+        carrier_st.sync[1].skipped_syncs = 2;
+        let mut out = Vec::new();
+        // Striker = client 0; struck slot 5, realLife carrier slot 9 (life 0).
+        server_relay_strike(
+            &mut st,
+            &v,
+            5,
+            Some(0),
+            &p,
+            Some((9, 0, &mut carrier_st)),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            vec![
+                // 28 relay (`MessageBuffer.cs:1882`, ignoreClient = striker):
+                // life <= 0 bypasses the section gate (`NetMessage.cs:1861`).
+                NpcSend::Strike {
+                    slot: 5,
+                    to: Some(1)
+                },
+                // Struck slot's death 23 (`MessageBuffer.cs:1883-1886`).
+                NpcSend::State {
+                    slot: 5,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 5,
+                    to: Some(1)
+                },
+                // Carrier's death 23 (`MessageBuffer.cs:1887-1890`).
+                NpcSend::State {
+                    slot: 9,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 9,
+                    to: Some(1)
+                },
+            ]
+        );
+        // The carrier's `23` is priority (`flag4` reads the CARRIER's
+        // life <= 0, NetMessage.cs:1826-1827) and clears the carrier's sync
+        // state (`NetMessage.cs:1828-1835`), leaving the struck `st` alone.
+        assert!(!carrier_st.spawn_needs_syncing);
+        assert_eq!(carrier_st.sync, [PlayerNetSyncState::default(); 256]);
+        // A live carrier emits no second 23.
+        let mut alive_carrier = NpcNetState::default();
+        out.clear();
+        server_relay_strike(
+            &mut st,
+            &v,
+            5,
+            Some(0),
+            &p,
+            Some((9, 50, &mut alive_carrier)),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::Strike {
+                    slot: 5,
+                    to: Some(1)
+                },
+                NpcSend::State {
+                    slot: 5,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 5,
+                    to: Some(1)
+                },
+            ]
+        );
+        // A dead carrier still gets its 23 when the struck NPC is alive.
+        let p3 = players_two();
+        let alive_struck = mob();
+        let mut st3 = NpcNetState::default();
+        let mut dead_carrier = NpcNetState::default();
+        out.clear();
+        server_relay_strike(
+            &mut st3,
+            &alive_struck,
+            5,
+            Some(0),
+            &p3,
+            Some((9, 0, &mut dead_carrier)),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::Strike {
+                    slot: 5,
+                    to: Some(1)
+                },
+                NpcSend::State {
+                    slot: 9,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 9,
+                    to: Some(1)
+                },
+            ]
+        );
+    }
+
+    // --- the buff sites (NPC.cs:91190-91287, 93152-93171, 81131-81135) ---
+
+    /// One unified event journal for the buff ordering tests: the `SendSink`
+    /// outbox and the mutation closure both append to the same `Vec<Ev>`, so
+    /// a swapped send/mutation order fails the assertion.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Ev {
+        Send(NpcSend),
+        Apply(&'static str),
+    }
+
+    #[derive(Clone)]
+    struct Journal(std::rc::Rc<std::cell::RefCell<Vec<Ev>>>);
+
+    impl Journal {
+        fn new() -> Self {
+            Self(std::rc::Rc::new(std::cell::RefCell::new(Vec::new())))
+        }
+        fn apply(&self, name: &'static str) {
+            self.0.borrow_mut().push(Ev::Apply(name));
+        }
+        fn snapshot(&self) -> Vec<Ev> {
+            self.0.borrow().clone()
+        }
+        fn clear(&self) {
+            self.0.borrow_mut().clear();
+        }
+    }
+
+    impl SendSink for Journal {
+        fn push_send(&mut self, send: NpcSend) {
+            self.0.borrow_mut().push(Ev::Send(send));
+        }
+    }
 
     #[test]
     fn add_buff_sends_53_before_the_mutation_on_a_client_and_54_after_on_a_server() {
-        let mut log: Vec<&str> = Vec::new();
-        let mut out = Vec::new();
-        add_buff(2, 20, 300, 1, false, false, &mut out, || {
-            log.push("apply");
+        let mut journal = Journal::new();
+        let mark = journal.clone();
+        // Client: `NetMessage.SendData(53, -1, -1, null, whoAmI, type, time)`
+        // (`NPC.cs:91196-91199`) precedes the buff write (`:91241-91242`).
+        add_buff(2, 20, 300, 1, false, false, &mut journal, || {
+            mark.apply("apply");
             true
         });
         assert_eq!(
-            out,
-            vec![NpcSend::AddBuff {
-                slot: 2,
-                buff: 20,
-                time: 300
-            }]
+            journal.snapshot(),
+            vec![
+                Ev::Send(NpcSend::AddBuff {
+                    slot: 2,
+                    buff: 20,
+                    time: 300
+                }),
+                Ev::Apply("apply"),
+            ]
         );
-        assert_eq!(log, vec!["apply"]);
-        out.clear();
-        add_buff(2, 20, 300, 2, false, false, &mut out, || true);
-        assert_eq!(out, vec![NpcSend::BuffList { slot: 2 }]);
-        // The C# early-return (a longer existing buff) skips the server 54
-        // but NOT the client 53 (NPC.cs:89941-89944 sits after :89934).
-        out.clear();
-        add_buff(2, 20, 100, 2, false, false, &mut out, || false);
-        assert!(out.is_empty());
-        out.clear();
-        add_buff(2, 20, 100, 1, false, false, &mut out, || false);
-        assert_eq!(out.len(), 1);
-        // quiet suppresses both (NPC.cs:89932/89979).
-        out.clear();
-        add_buff(2, 20, 100, 2, true, false, &mut out, || true);
-        add_buff(2, 20, 100, 1, true, false, &mut out, || true);
-        assert!(out.is_empty());
+        // Server: the write (`:91241-91242`) precedes the 54
+        // (`:91243-91246`).
+        journal.clear();
+        add_buff(2, 20, 300, 2, false, false, &mut journal, || {
+            mark.apply("apply");
+            true
+        });
+        assert_eq!(
+            journal.snapshot(),
+            vec![
+                Ev::Apply("apply"),
+                Ev::Send(NpcSend::BuffList { slot: 2 }),
+            ]
+        );
+        // The longer-existing-time early return (`NPC.cs:91205-91208`) sits
+        // AFTER the client 53 (`:91196-91199`) and BEFORE the server 54
+        // (`:91243-91246`).
+        journal.clear();
+        add_buff(2, 20, 100, 2, false, false, &mut journal, || {
+            mark.apply("apply");
+            false
+        });
+        assert_eq!(journal.snapshot(), vec![Ev::Apply("apply")]);
+        journal.clear();
+        add_buff(2, 20, 100, 1, false, false, &mut journal, || {
+            mark.apply("apply");
+            false
+        });
+        assert_eq!(
+            journal.snapshot(),
+            vec![
+                Ev::Send(NpcSend::AddBuff {
+                    slot: 2,
+                    buff: 20,
+                    time: 100
+                }),
+                Ev::Apply("apply"),
+            ]
+        );
+        // quiet suppresses both (`NPC.cs:91196/91243`).
+        journal.clear();
+        add_buff(2, 20, 100, 2, true, false, &mut journal, || {
+            mark.apply("apply");
+            true
+        });
+        add_buff(2, 20, 100, 1, true, false, &mut journal, || {
+            mark.apply("apply");
+            true
+        });
+        assert_eq!(
+            journal.snapshot(),
+            vec![Ev::Apply("apply"), Ev::Apply("apply")]
+        );
     }
 
     #[test]
     fn del_buff_pushes_the_full_list_after_the_compaction_on_the_server() {
-        let mut order: Vec<&str> = Vec::new();
-        let mut out = Vec::new();
-        del_buff(4, 2, false, &mut out, || order.push("compact"));
-        assert_eq!(order, vec!["compact"]);
-        assert_eq!(out, vec![NpcSend::BuffList { slot: 4 }]);
-        out.clear();
-        del_buff(4, 1, false, &mut out, || {});
-        del_buff(4, 2, true, &mut out, || {});
-        assert!(out.is_empty(), "client and quiet deletions send nothing");
+        let mut journal = Journal::new();
+        let mark = journal.clone();
+        // Server: `DelBuff` compacts first (`NPC.cs:91268-91282`), then
+        // sends the 54 (`:91283-91286`).
+        del_buff(4, 2, false, &mut journal, || mark.apply("compact"));
+        assert_eq!(
+            journal.snapshot(),
+            vec![
+                Ev::Apply("compact"),
+                Ev::Send(NpcSend::BuffList { slot: 4 }),
+            ]
+        );
+        journal.clear();
+        del_buff(4, 1, false, &mut journal, || mark.apply("compact"));
+        del_buff(4, 2, true, &mut journal, || mark.apply("compact"));
+        assert_eq!(
+            journal.snapshot(),
+            vec![Ev::Apply("compact"), Ev::Apply("compact")],
+            "client and quiet deletions send nothing"
+        );
     }
 
     #[test]
@@ -1378,34 +1758,51 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    // --- the 153 DoT site (NPC.cs:91843-91862) ---
+    // --- the 153 DoT site (NPC.cs:93105-93124) ---
 
     #[test]
-    fn the_eel_whip_dot_fires_every_60th_tick_on_the_server() {
+    fn the_eel_whip_dot_fires_every_60th_tick_on_the_server_and_client() {
         let mut counter = 0;
         let mut out = Vec::new();
+        let mut hit_sounds = 0;
         for _ in 0..59 {
-            assert_eq!(eel_whip_dot(&mut counter, 8, 2, &mut out), None);
+            assert!(!eel_whip_dot(&mut counter, 8, 2, &mut out, || {
+                hit_sounds += 1;
+            }));
         }
-        assert!(out.is_empty());
-        assert_eq!(eel_whip_dot(&mut counter, 8, 2, &mut out), Some(50));
+        assert!(out.is_empty() && hit_sounds == 0);
+        assert!(eel_whip_dot(&mut counter, 8, 2, &mut out, || hit_sounds += 1));
         assert_eq!(
             out,
             vec![NpcSend::DebuffDot {
                 slot: 8,
-                amount: 50
+                amount: EEL_WHIP_DOT_DAMAGE
             }]
         );
         assert_eq!(counter, 0);
-        // The client counts but neither damages nor sends (NPC.cs:91853).
+        assert_eq!(hit_sounds, 1, "HitSound fires on the server's 60th tick");
+        // The client counts, resets the counter and plays HitSound on the
+        // 60th tick too (`NPC.cs:93113-93114`), but neither damages nor
+        // sends (`:93115`).
         out.clear();
-        for _ in 0..60 {
-            assert_eq!(eel_whip_dot(&mut counter, 8, 1, &mut out), None);
+        for tick in 1..=60 {
+            let fired = eel_whip_dot(&mut counter, 8, 1, &mut out, || hit_sounds += 1);
+            assert_eq!(fired, tick == 60, "tick {tick}");
         }
         assert!(out.is_empty() && counter == 0);
+        assert_eq!(hit_sounds, 2, "the client's 60th tick plays HitSound");
+        // Single-player (netMode 0): fires and applies damage, no wire send.
+        out.clear();
+        for _ in 0..60 {
+            if eel_whip_dot(&mut counter, 8, 0, &mut out, || hit_sounds += 1) {
+                assert!(out.is_empty(), "netMode 0 never sends 153");
+            }
+        }
+        assert_eq!(counter, 0);
+        assert_eq!(hit_sounds, 3);
     }
 
-    // --- the town home tail (NPC.cs:90621-90630) ---
+    // --- the town home tail (NPC.cs:91860-91870) ---
 
     #[test]
     fn the_town_home_change_sends_60_once_per_change_after_the_23() {
@@ -1422,13 +1819,23 @@ mod tests {
         // defaults 0/false; the port's None differs only on the very first
         // tick of a homeless-at-(0,0) NPC, which never has a head index).
         assert_eq!(
-            out.last(),
-            Some(&NpcSend::TownHome {
-                slot: 0,
-                homeless: false,
-                x: 100,
-                y: 200
-            })
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+                NpcSend::TownHome {
+                    slot: 0,
+                    homeless: false,
+                    x: 100,
+                    y: 200
+                },
+            ]
         );
         out.clear();
         st.net_update = true;
@@ -1474,7 +1881,19 @@ mod tests {
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
         // Clamped to 30 first (NPC.cs:90596), so the gate passes.
-        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out,
+            vec![
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(0)
+                },
+                NpcSend::State {
+                    slot: 0,
+                    to: Some(1)
+                },
+            ]
+        );
         assert_eq!(st.net_spam, 59); // 30 + 30 - 1
     }
 
