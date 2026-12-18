@@ -1,11 +1,12 @@
 //! World-side `Gore.NewGore*` sites, wave B: the `WorldGen.CheckPot`
-//! gore switch (`WorldGen.cs:56878-56954`). WIRED (W4-g17 wiring
-//! wave): `world_sim::editing::break_tile` drains the edit lane's
-//! `PotEvent`s (`tr_core::edit::kill::check_pot`) through
-//! [`pot_break_gores`] after the break sound and BEFORE the
-//! `SpawnThingsFromPot` loot — the C# `CheckPot` order
-//! (`:56856-56867` sound → `:56868-56877` kill loop → `:56878-56954`
-//! gore switch → `:57011-57014` loot).
+//! gore switch (`WorldGen.cs:57434-57510`). **Port status (c2647): NOT
+//! WIRED** — the intended drain, `world_sim::editing::pot_gore_drain`
+//! (which calls [`pot_break_gores`] per `PotEvent`), has NO caller in
+//! `world_sim/editing.rs`: `break_tile_inner` must invoke it after the pot
+//! break sound and BEFORE the loot loop (`break_drop_events`). The C#
+//! `CheckPot` order is sound → kill loop → gore switch → `SpawnThingsFromPot`
+//! (`:57414-57433` → `:57434-57510` → `:57569`). Until that call lands,
+//! pots spawn no gore.
 //!
 //! ## Scope — this wave's sites so far (source order)
 //!

@@ -80,12 +80,20 @@ pub(crate) fn hills_from_styles(styles: &[u8; 4]) -> [[i32; 2]; 4] {
 }
 
 /// `WorldGen.BackgroundsCache` (`BackgroundChangeFlashInfo.cs:5-58`): the
-/// 13-area variation snapshot and its change flash. `UpdateCache` runs on
-/// world load (`WorldGen.cs:7892`); the C# also refreshes it when the net
-/// world-info arrives (`MessageBuffer.cs:557`), which the port does not wire —
-/// only the world-load snapshot is ported. `UpdateFlashValues` decays every
-/// power 0.05 per update (`Main.cs:17493`); the draw path reads `GetFlashPower`
-/// through `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:62780-62789`).
+/// 13-area variation snapshot and its change flash. The C# `UpdateCache`
+/// runs only from the tail of `WorldGen.RandomizeBackgroundBasedOnPlayer`
+/// (`WorldGen.cs:7892`, called by the WorldGlobe projectile 869,
+/// `Projectile.cs:75139-75140`) and when the net world-info arrives
+/// (`MessageBuffer.cs:557`); `ValueChanged` latches only when
+/// `!Main.gameMenu` (`BackgroundChangeFlashInfo.cs:38-44`).
+///
+/// **Port status (c2651):** neither C# call site is wired yet. `App::new`
+/// snapshots the loaded styles once (`app/mod.rs:7861`), which latches a
+/// full-power flash on boot-with-world because `ValueChanged` has no
+/// game-menu gate; this snapshot must be removed and replaced by the two C#
+/// callers. `UpdateFlashValues` decays every power 0.05 per update
+/// (`Main.cs:17493`); the draw path reads `GetFlashPower` through
+/// `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:62780-62789`).
 #[derive(Default)]
 pub(crate) struct BackgroundChangeFlash {
     variations: [i32; 13],
@@ -118,7 +126,10 @@ impl BackgroundChangeFlash {
     }
 
     /// `UpdateVariation` + `ValueChanged` (`:28-44`): a changed variation
-    /// latches the power to 1 (the `!Main.gameMenu` gate holds in-world).
+    /// latches the power to 1. The C# `!Main.gameMenu` gate
+    /// (`BackgroundChangeFlashInfo.cs:40`) is not carried here — the port's
+    /// only caller today is the `App::new` boot snapshot, where the C# sees
+    /// `gameMenu == true` and would skip the latch (c2651).
     fn update_variation(&mut self, area: usize, value: i32) {
         let old = self.variations[area];
         self.variations[area] = value;
