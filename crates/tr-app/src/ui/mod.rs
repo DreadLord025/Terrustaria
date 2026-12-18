@@ -696,7 +696,7 @@ pub(crate) fn draw_invasion_progress(
             ],
             [icon_w * icon_scale, icon_h * icon_scale],
             uv,
-            [1.0, 1.0, 1.0, alpha],
+            white_alpha(alpha),
         );
     }
     // `DrawBorderString(text, Utils.Right(r) + UnitX * num * -22f, White*alpha,
@@ -731,6 +731,14 @@ pub(crate) fn invasion_bar_alpha(progress: i32, alpha: f32) -> Option<f32> {
     Some(alpha)
 }
 
+/// XNA `Color.White * alpha` (`Main.cs:49134`, `:49135`, `:49154`,
+/// `:49165`, `:49180`, `:49181`): the `Color * float` operator truncates
+/// every channel, RGB included (`(byte)(255 * alpha)`), so the tint fades
+/// as a whole instead of only its alpha (c2527).
+fn white_alpha(alpha: f32) -> [f32; 4] {
+    color::tint(color::mul([255, 255, 255, 255], alpha))
+}
+
 /// The `ColorBar` track of both arms: `Draw(value, vector, null, White*alpha,
 /// 0f, new Vector2(value.Width / 2, 0f), num, ...)` (`Main.cs:49135`,
 /// `:49154`) — the 178x16 sheet centred on `vector.x`, its top edge at
@@ -757,7 +765,7 @@ fn push_color_bar(
             [vector[0] - bar_w / 2.0 * num, vector[1]],
             [bar_w * num, bar_h * num],
             uv,
-            [1.0, 1.0, 1.0, alpha],
+            white_alpha(alpha),
         );
     }
 }
@@ -852,7 +860,7 @@ fn draw_anchored_text(
         y,
         scale,
         &text::BORDER_STRING_SHADOW,
-        [1.0, 1.0, 1.0, alpha],
+        white_alpha(alpha),
         text,
     );
 }
@@ -1190,25 +1198,22 @@ pub fn draw_hud(
             emote_local_id, emote_remote_players, npcs, emote_projectiles,
         );
         npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
-        // `Main.DrawPendingMouseText` (`:46185-46199`) runs after the layer-8
-        // stop too: the cursor still draws while F11 hides the interface.
-        if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw_thick_cursor(
-                r,
-                lookups,
-                cursor_state,
-                mouse_pos,
-                rainbow_cursor,
-                pulse.global_time,
-                mouse_border_color,
-            );
-        }
+        // `DrawInterface_8_CheckF11UIHideToggle` (`Main.cs:47408-47416`)
+        // stops the layer loop after the layer-1_1 bubbles, so layer 33
+        // (MouseText) and layer 36 (Cursor) never run; the tail cursor in
+        // `DrawPendingMouseText` is gated on `_mouseTextCache.isValid`
+        // (`Main.cs:46190-46196`), cleared every update by `MouseOversClear`
+        // (`:17310`, `:47742-47745`), so F11 hides the game cursor too (c2530).
         return;
     }
     // `Main.ingameOptionsWindow`: layer 11 returns `false` while the window is
     // up (`Main.cs:46160-46173`), so the resource/inventory/hotbar layers after
     // it never draw.
     let options_window_open = ingame_options.is_some_and(|(_, o)| o.open);
+    // `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:272`): the
+    // layer-33 `hoverItemName` arm passes `(mouseX + 6, mouseY + 6)` through
+    // `MouseText` while it is on (`Main.cs:46586-46589`).
+    let opaque_tooltip_box = ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box);
     // K10-13/K10-14: the emote/NPC/sign bubbles (layers 1_1/2/19) come
     // BEFORE the layer-25 resources; the resources block now follows the sign
     // bubble below.
@@ -2148,25 +2153,30 @@ pub fn draw_hud(
     // `Main.cs:41704`: `Main.CreativeMenu.Draw` runs at `DrawInventory`'s
     // tail (the port draws it after the inventory/hotbar block; the crafting
     // panel never coexists — opening the powers menu closes crafting,
-    // `CreativeUI.cs:206`).
+    // `CreativeUI.cs:206`). `DrawInventory` only runs while `playerInventory`
+    // (`Main.cs:46869-46878`), and the layer-11 options stop returns before
+    // layer 27 (`:46160-46173`), so the Journey panel and Creative toggle draw
+    // only under `journey_draw_visible` (c2534).
     let mut journey_hover: Option<journey::Hover> = None;
-    if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
-        journey_hover = Some(journey::draw(
-            r,
-            lookups,
-            screen,
-            mouse_pos,
-            jm,
-            tracker,
-            powers,
-            inventory_open,
-            pulse,
-            wind_current,
-            wind_target,
-            cloud_alpha,
-            max_raining,
-            player,
-        ));
+    if journey_draw_visible(inventory_open, options_window_open) {
+        if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
+            journey_hover = Some(journey::draw(
+                r,
+                lookups,
+                screen,
+                mouse_pos,
+                jm,
+                tracker,
+                powers,
+                inventory_open,
+                pulse,
+                wind_current,
+                wind_target,
+                cloud_alpha,
+                max_raining,
+                player,
+            ));
+        }
     }
     // K10-3: the selected-item name (`Main.DrawInterface_30_Hotbar` layer 30)
     // is drawn ONCE, in the closed-hotbar arm above
@@ -2420,20 +2430,44 @@ pub fn draw_hud(
                 } else {
                     crate::lang::inter(59)
                 };
-                tooltip::draw_mouse_text(r, lookups, mouse_pos, &label, screen, pulse);
+                tooltip::draw_mouse_text(
+                    r,
+                    lookups,
+                    hover_name_mouse(mouse_pos, opaque_tooltip_box),
+                    &label,
+                    screen,
+                    pulse,
+                );
                 None
             }
-            // `Main.cs:41294-41298`: the misc tick's mouse text is
-            // `Lang.inter[58 + num26]` — `num26 = hideMisc ? 2 : 1` for the
-            // pet/light rows, `enabledSuperCart ? 2 : 1` for the cart.
+            // `Main.cs:42341` / `:42383`: the misc tick's mouse text is
+            // `Lang.inter[58 + num26]` — `num26 = hideMisc ? 2 : 1` (so
+            // `[60]` "Hidden" / `[59]` "Visible"). The Super Cart tick is the
+            // separate `flag2` arm: `num26 = enabledSuperCart ? 2 : 1` and
+            // `hoverItemName = GameUI.SuperCartDisabled/Enabled`
+            // (`:42367`, `:42392`), not the `Lang.inter` pair (c2536).
             Some(inventory::HoverRef::HideMisc(m)) => {
                 let label = crate::lang::inter(if hide_misc[m] { 60 } else { 59 });
-                tooltip::draw_mouse_text(r, lookups, mouse_pos, &label, screen, pulse);
+                tooltip::draw_mouse_text(
+                    r,
+                    lookups,
+                    hover_name_mouse(mouse_pos, opaque_tooltip_box),
+                    &label,
+                    screen,
+                    pulse,
+                );
                 None
             }
             Some(inventory::HoverRef::SuperCart) => {
-                let label = crate::lang::inter(if enabled_super_cart { 60 } else { 59 });
-                tooltip::draw_mouse_text(r, lookups, mouse_pos, &label, screen, pulse);
+                let label = super_cart_hover_label(enabled_super_cart);
+                tooltip::draw_mouse_text(
+                    r,
+                    lookups,
+                    hover_name_mouse(mouse_pos, opaque_tooltip_box),
+                    &label,
+                    screen,
+                    pulse,
+                );
                 None
             }
             // `Main.cs:41860-41863`: the quick-stack button's MouseText is the
@@ -2487,6 +2521,20 @@ pub fn draw_hud(
         // F4 — a hovered chat item snippet (`ItemTagHandler.cs:29-33`) is
         // `Main.HoverItem`; context 0 (the plain inventory tooltip chain).
         .or_else(|| chat_state.hover_item.as_ref().map(|item| (0, item)));
+    // c2537 — the air-slot `Main.hoverItemName` label: only an inventory panel
+    // cell whose item is air (and not superseded by a journey/crafting/chat
+    // `HoverItem`, nor drawn while a cursor stack is carried — layer 33's
+    // `MouseDisplayItem.IsAir` gate, `Main.cs:46583`). `hover_item_for` still
+    // maps the hovered cell to the air slot, so its context is available even
+    // though `tooltip::draw_item_tooltip` returns on `count == 0`.
+    let air_slot_label: Option<String> = if inventory_open
+        && hover_name_cursor_is_air(mouse_item)
+        && hover_item.is_some_and(|(_, item)| !slot_non_empty(item))
+    {
+        open_hover.and_then(air_slot_hover_label)
+    } else {
+        None
+    };
     // W4-f28 — the hovered instance's `ItemSlot.MouseHover` stamps
     // (`ItemSlot.cs:3183-3198`) + the full HoverRef→context map (the e16
     // salvage, research/128 §4.3): context 8 stamps wornArmor, 9/11 stamp
@@ -2626,7 +2674,7 @@ pub fn draw_hud(
             shop_lines,
             ..Default::default()
         },
-        ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
+        opaque_tooltip_box,
     );
     // The closed hotbar's hover name — `GUIHotbarDrawInner` stamps
     // `Main.hoverItemName` (AffixName + " (N)", `Main.cs:44770-44774`) and
@@ -2634,14 +2682,19 @@ pub fn draw_hud(
     // then layer 33 draws `MouseText(hoverItemName, rare, 0)` (`:46583-46594`).
     // Name only: the C# never raises `Main.HoverItem` here, so no stat rows.
     // `MouseTextInner` still skips the whole pass while a housing head rides
-    // the cursor (`:20192`). An empty slot's `AffixName()` is `""`, which the
-    // layer-33 gate (`hoverItemName != "" && MouseDisplayItem.IsAir`,
+    // the cursor (`:20478-20481`). An empty slot's `AffixName()` is `""`, which
+    // the layer-33 gate (`hoverItemName != "" && MouseDisplayItem.IsAir`,
     // `Main.cs:46583`) refuses — and only when the tooltip item itself is
     // absent (`c2535`). The inventory-open early-return above already clears
     // `closed_hotbar_hover` (`:44733`); the `hover_item.is_none()` gate covers
-    // the remaining hover sources (journey/crafting/chat).
+    // the remaining hover sources (journey/crafting/chat), and the
+    // `MouseDisplayItem.IsAir` gate refuses the name while a stack rides the
+    // cursor (c2539 / a03-005).
     let hotbar_name = closed_hotbar_hover.filter(|&i| {
-        !mouse_npc.carried() && slot_non_empty(&inventory[i]) && hover_item.is_none()
+        hover_name_cursor_is_air(mouse_item)
+            && !mouse_npc.carried()
+            && slot_non_empty(&inventory[i])
+            && hover_item.is_none()
     });
     if let Some(i) = hotbar_name {
         let slot = &inventory[i];
@@ -2656,7 +2709,7 @@ pub fn draw_hud(
                 tooltip::draw_mouse_text_block(
                     r,
                     lookups,
-                    mouse_pos,
+                    hover_name_mouse(mouse_pos, opaque_tooltip_box),
                     &[(name, color)],
                     screen,
                     pulse,
@@ -2664,14 +2717,35 @@ pub fn draw_hud(
             }
         }
     }
+    // c2537 — `ItemSlot.MouseHover` stamps `Main.hoverItemName` with the
+    // context's `Lang.inter` label for an air equipment/dye/misc/trash cell
+    // (`ItemSlot.cs:3178-3263`); layer 33 draws it through the same
+    // `hoverItemName` arm (`Main.cs:46583-46594`) as the hotbar name.
+    if let Some(label) = air_slot_label.as_deref() {
+        tooltip::draw_mouse_text(
+            r,
+            lookups,
+            hover_name_mouse(mouse_pos, opaque_tooltip_box),
+            label,
+            screen,
+            pulse,
+        );
+    }
     if let Some(text) = pvp_hover_text.as_deref().filter(|_| !mouse_npc.carried()) {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
     if let Some(text) = defense_hover_text
         .as_deref()
-        .filter(|_| !mouse_npc.carried())
+        .filter(|_| hover_name_cursor_is_air(mouse_item) && !mouse_npc.carried())
     {
-        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+        tooltip::draw_mouse_text(
+            r,
+            lookups,
+            hover_name_mouse(mouse_pos, opaque_tooltip_box),
+            text,
+            screen,
+            pulse,
+        );
     }
     // `Main.cs:43199-43201`: the housing label draws only while the cursor
     // carries no item (`mouseItem.type == 0`).
@@ -2688,8 +2762,18 @@ pub fn draw_hud(
     // (Batch-H keep-one: the g81 inline icon block dropped — g79's
     // `interact_icon::draw` above is the ONE `DrawInterface_40_InteractItemIcon`
     // port, now carrying g81's cache-linger arm; the C# has one pass.)
-    if let Some(text) = reforge_hover_text.as_ref().filter(|_| !mouse_npc.carried()) {
-        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+    if let Some(text) = reforge_hover_text
+        .as_ref()
+        .filter(|_| hover_name_cursor_is_air(mouse_item) && !mouse_npc.carried())
+    {
+        tooltip::draw_mouse_text(
+            r,
+            lookups,
+            hover_name_mouse(mouse_pos, opaque_tooltip_box),
+            text,
+            screen,
+            pulse,
+        );
     }
 
     // `DrawBestiaryIcon` (`Main.cs:42473-42476`): `MouseTextNoOverride(
@@ -2727,6 +2811,7 @@ pub fn draw_hud(
     // gate), so they take part in the earlier-text test too.
     let hover_item_nonempty = hover_item.is_some_and(|(_, h)| slot_non_empty(h));
     let earlier_text = hover_item_nonempty
+        || air_slot_label.is_some()
         || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
@@ -2782,6 +2867,7 @@ pub fn draw_hud(
     // / chest panel / dialog box under the cursor, and the fullscreen bestiary.
     // W4-f22.
     let mouse_text_drawn = hover_item_nonempty
+        || air_slot_label.is_some()
         || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
@@ -2850,7 +2936,7 @@ pub fn draw_hud(
             text,
             screen,
             pulse,
-            ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
+            opaque_tooltip_box,
         );
     }
     // K10-1: the layer-40 ICON is drawn exactly once, by
@@ -2947,6 +3033,88 @@ fn has_coin_gun(inventory: &[ItemSlot; INV], equip: &inv::EquipSlots) -> bool {
     inventory.iter().any(carries)
         || equip.coins.iter().any(carries)
         || equip.ammo.iter().any(carries)
+}
+
+/// `DrawInterface_27_Inventory` → `DrawInventory` → `CreativeMenu.Draw`
+/// (`Main.cs:46869-46878`, `:42798`): the Journey powers panel / Creative
+/// toggle draws only while the inventory is open, and the layer-11 options
+/// stop (`Main.cs:46160-46173`) prevents layer 27 from running at all.
+fn journey_draw_visible(inventory_open: bool, options_window_open: bool) -> bool {
+    inventory_open && !options_window_open
+}
+
+/// `Main.cs:42392` — the Super Cart tick's `hoverItemName`:
+/// `Language.GetTextValue((num26 == 1) ? "GameUI.SuperCartDisabled" :
+/// "GameUI.SuperCartEnabled")` with `num26 = enabledSuperCart ? 2 : 1`
+/// (`:42367`). Not the misc tick's `Lang.inter[58 + num26]` pair (`:42383`).
+fn super_cart_hover_label(enabled_super_cart: bool) -> String {
+    crate::lang::text(if enabled_super_cart {
+        "GameUI.SuperCartEnabled"
+    } else {
+        "GameUI.SuperCartDisabled"
+    })
+}
+
+/// `MouseDisplayItem.IsAir` (`Main.cs:3167-3177` + `Item.cs:385`) for the
+/// layer-33 `hoverItemName` gate (`Main.cs:46583`): the hover name, defense
+/// and reforge `hoverItemName` texts draw only while no stack rides the cursor.
+fn hover_name_cursor_is_air(mouse_item: &ItemSlot) -> bool {
+    mouse_item.count == 0
+}
+
+/// `DrawInterface_33_MouseText`'s `hoverItemName` origin offset under
+/// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:46583-46594`):
+/// with the box on the `MouseText` call passes `(mouseX + 6, mouseY + 6)`,
+/// and `MouseTextInner`'s `x != -1` arm starts at `x + 10` = `mouse + 16`
+/// (`Main.cs:20482-20488`) — a `+2,+2` delta over the plain `mouse + 14`
+/// origin (`:20482-20483`). The same delta is already folded into
+/// `tooltip.rs`'s item-tooltip layout (`hacked_origin`).
+fn hover_name_mouse(mouse: Vec2, opaque_box: bool) -> Vec2 {
+    if opaque_box {
+        Vec2::new(mouse.x + 2.0, mouse.y + 2.0)
+    } else {
+        mouse
+    }
+}
+
+/// `ItemSlot.MouseHover`'s air-slot `Main.hoverItemName` labels
+/// (`ItemSlot.cs:3178-3263`): the context-based `Lang.inter` names an empty
+/// trash/equipment/dye/misc cell stamps, drawn by layer 33 through the
+/// pending-mouse-text tail (`Main.cs:46583-46594`). Contexts without an air
+/// stamp (grid, coins, ammo, banks, shop, hotbar) return `None`.
+fn air_slot_hover_label(hit: inventory::HoverRef) -> Option<String> {
+    use inventory::HoverRef as H;
+    match hit {
+        // `context == 6`: `Lang.inter[3]` ("Trash Can", `ItemSlot.cs:3178-3181`).
+        H::Trash => Some(crate::lang::inter(3)),
+        // Contexts 8/9: `Lang.inter[12]/[13]/[14]` Helmet/Shirt/Pants for
+        // slots 0-2 (armour) and 10-12 (vanity) (`ItemSlot.cs:3221-3234`);
+        // context 10: `Lang.inter[9]` Accessory (`:3213-3216`); context 11:
+        // `Lang.inter[11] + " " + Lang.inter[9]` ("Social Accessory",
+        // `:3217-3220`).
+        H::Armor(i) => match i {
+            0 | 10 => Some(crate::lang::inter(12)),
+            1 | 11 => Some(crate::lang::inter(13)),
+            2 | 12 => Some(crate::lang::inter(14)),
+            3..=9 => Some(crate::lang::inter(9)),
+            13..=19 => Some(format!("{} {}", crate::lang::inter(11), crate::lang::inter(9))),
+            _ => None,
+        },
+        // Context 12 (dye) / 33 (misc dye): `Lang.inter[57]` ("Dye",
+        // `ItemSlot.cs:3240-3243`).
+        H::Dye(_) | H::MiscDye(_) => Some(crate::lang::inter(57)),
+        // Contexts (16 grap., 17 mount, 19 pet, 18 minecart, 20 light pet) map
+        // by `MISC_CONTEXT = [19, 20, 18, 17, 16]` (`ItemSlot.cs:3244-3263`).
+        H::MiscEquip(i) => Some(crate::lang::inter(match i {
+            0 => 92, // context 19: Pet
+            1 => 94, // context 20: Light Pet
+            2 => 93, // context 18: Minecart
+            3 => 91, // context 17: Mount
+            4 => 90, // context 16: Grappling Hook
+            _ => return None,
+        })),
+        _ => None,
+    }
 }
 
 /// `!Item.IsAir` (`Item.cs:385`: `type > 0 && stack > 0`). The pending-mouse-
@@ -3634,6 +3802,124 @@ mod tests {
         let tag = alias.iter().find(|s| s.kind == crate::chat::ChatSnippetKind::Item).unwrap();
         let normalized = tag.text_original.replacen("[item", "[i", 1);
         assert_eq!(crate::chat::item_from_tag(&normalized).unwrap().kind, 2);
+    }
+
+    /// c2527 — `Color.White * invasionProgressAlpha` truncates every channel
+    /// (`(byte)(255 * alpha)`), RGB included, so the icon, ColorBar and text
+    /// tints fade as a whole (`Main.cs:49134`, `:49135`, `:49154`, `:49165`,
+    /// `:49180`, `:49181`), not only the alpha channel.
+    #[test]
+    fn c2527_white_alpha_scales_every_channel_like_xna() {
+        assert_eq!(white_alpha(1.0), [1.0, 1.0, 1.0, 1.0]);
+        // 255 * 0.5f = 127.5 -> truncated to 127 on each channel.
+        assert_eq!(white_alpha(0.5), color::tint([127, 127, 127, 127]));
+        assert_eq!(white_alpha(0.2), color::tint([51, 51, 51, 51]));
+    }
+
+    /// c2530 — F11 (`hideUI`) stops the layer loop at layer 8
+    /// (`Main.cs:47408-47416`); the tail cursor sits inside
+    /// `if (_mouseTextCache.isValid)` (`Main.cs:46190-46196`), and
+    /// `MouseOversClear` resets that flag every update (`:17310`,
+    /// `:47742-47745`), so the hide_ui arm must draw only the two layer-1_1
+    /// bubbles — no cursor / cursor override.
+    #[test]
+    fn c2530_hide_ui_arm_draws_no_cursor() {
+        let src = include_str!("mod.rs");
+        let start = src.find("if hide_ui {").expect("the hide_ui arm");
+        let end = src[start..].find("return;").expect("the arm return") + start;
+        let arm = &src[start..end];
+        assert!(!arm.contains("cursor::draw_"), "F11 must not draw the game cursor");
+        assert!(arm.contains("emotes::draw("), "emotes stay (layer 1_1)");
+        assert!(arm.contains("npc_chat::draw_bubble("), "the NPC bubble stays (layer 1_1)");
+    }
+
+    /// c2534 — `CreativeMenu.Draw` runs inside `DrawInventory`
+    /// (`Main.cs:42798`), which only runs while `playerInventory`
+    /// (`:46869-46878`), and the layer-11 options stop keeps layer 27 from
+    /// running (`:46160-46173`).
+    #[test]
+    fn c2534_journey_panel_needs_open_inventory_without_options() {
+        assert!(journey_draw_visible(true, false));
+        assert!(!journey_draw_visible(false, false), "closed inventory");
+        assert!(!journey_draw_visible(true, true), "IngameOptions stop");
+        assert!(!journey_draw_visible(false, true));
+    }
+
+    /// c2536 — the Super Cart tick's `hoverItemName` is
+    /// `GameUI.SuperCartDisabled` / `GameUI.SuperCartEnabled` (`Main.cs:42392`,
+    /// en-US "Minecart: Normal" / "Minecart: Boosted"), not the misc tick's
+    /// `Lang.inter[58 + num26]` Visible/Hidden pair.
+    #[test]
+    fn c2536_super_cart_hover_uses_the_gameui_keys() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(super_cart_hover_label(true), "Minecart: Boosted");
+        assert_eq!(super_cart_hover_label(false), "Minecart: Normal");
+    }
+
+    /// c2537 — `ItemSlot.MouseHover`'s air-slot `Lang.inter` labels
+    /// (`ItemSlot.cs:3178-3263`): trash `[3]`, armour/vanity `[12]/[13]/[14]`,
+    /// accessory `[9]`, social accessory `[11] [9]`, dye `[57]`, misc
+    /// `[90..94]`; grid/bank contexts stamp nothing.
+    #[test]
+    fn c2537_air_slot_labels_follow_item_slot_mouse_hover() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        use inventory::HoverRef as H;
+        assert_eq!(air_slot_hover_label(H::Trash).as_deref(), Some("Trash Can"));
+        assert_eq!(air_slot_hover_label(H::Armor(0)).as_deref(), Some("Helmet"));
+        assert_eq!(air_slot_hover_label(H::Armor(1)).as_deref(), Some("Shirt"));
+        assert_eq!(air_slot_hover_label(H::Armor(2)).as_deref(), Some("Pants"));
+        assert_eq!(air_slot_hover_label(H::Armor(3)).as_deref(), Some("Accessory"));
+        assert_eq!(air_slot_hover_label(H::Armor(9)).as_deref(), Some("Accessory"));
+        assert_eq!(air_slot_hover_label(H::Armor(10)).as_deref(), Some("Helmet"));
+        assert_eq!(air_slot_hover_label(H::Armor(11)).as_deref(), Some("Shirt"));
+        assert_eq!(air_slot_hover_label(H::Armor(12)).as_deref(), Some("Pants"));
+        assert_eq!(
+            air_slot_hover_label(H::Armor(13)).as_deref(),
+            Some("Social Accessory")
+        );
+        assert_eq!(air_slot_hover_label(H::Armor(19)).as_deref(), Some("Social Accessory"));
+        assert_eq!(air_slot_hover_label(H::Dye(0)).as_deref(), Some("Dye"));
+        assert_eq!(air_slot_hover_label(H::MiscDye(0)).as_deref(), Some("Dye"));
+        assert_eq!(air_slot_hover_label(H::MiscEquip(0)).as_deref(), Some("Pet"));
+        assert_eq!(air_slot_hover_label(H::MiscEquip(1)).as_deref(), Some("Light Pet"));
+        assert_eq!(air_slot_hover_label(H::MiscEquip(2)).as_deref(), Some("Minecart"));
+        assert_eq!(air_slot_hover_label(H::MiscEquip(3)).as_deref(), Some("Mount"));
+        assert_eq!(
+            air_slot_hover_label(H::MiscEquip(4)).as_deref(),
+            Some("Grappling Hook")
+        );
+        // Contexts with no air-slot stamp (`ItemSlot.cs:3178-3263`).
+        assert_eq!(air_slot_hover_label(H::Grid(0)), None);
+        assert_eq!(air_slot_hover_label(H::Coin(0)), None);
+        assert_eq!(air_slot_hover_label(H::Ammo(0)), None);
+        assert_eq!(air_slot_hover_label(H::Bank(0)), None);
+    }
+
+    /// c2539 — layer 33's `hoverItemName` gate requires
+    /// `MouseDisplayItem.IsAir` (`Main.cs:46583`), so the hotbar name and the
+    /// defense/reforge `hoverItemName` texts are skipped while a stack rides
+    /// the cursor; with `SettingsEnabled_OpaqueBoxBehindTooltips` the call
+    /// passes `mouse + 6` → `MouseTextInner` starts at `mouse + 16`
+    /// (`Main.cs:46586-46589`, `:20484-20488`), a `+2,+2` delta over
+    /// `mouse + 14` (`:20482-20483`).
+    #[test]
+    fn c2539_hover_item_name_gates_and_opaque_box_offset() {
+        assert!(hover_name_cursor_is_air(&EMPTY_SLOT));
+        assert!(!hover_name_cursor_is_air(&ItemSlot {
+            kind: 2,
+            name: "",
+            count: 1,
+            prefix: 0
+        }));
+        let mouse = Vec2::new(100.0, 50.0);
+        assert_eq!(hover_name_mouse(mouse, false), mouse);
+        assert_eq!(hover_name_mouse(mouse, true), Vec2::new(102.0, 52.0));
     }
 }
 
