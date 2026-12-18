@@ -28,16 +28,12 @@
 //! the `buffs.master_mode` mirror (`Main.masterMode`, `Main.cs:2897` — the same
 //! mirror the callers read for `Main.expertMode`); the
 //! `GetProjectileSource_Accessory` entity sources have no port model (the Item
-//! references fold to armed bools). Three more LOW deviations ride the same
+//! references fold to armed bools). Two more LOW deviations ride the same
 //! deferred-drain seam:
 //! - the brain aura's NPC distance (`Player.cs:38783`) reads the NPC centers
 //!   at drain time, after the `UpdateNPCs` pass has advanced them, instead of
 //!   the hit-moment centers (the pending request would need to carry the
 //!   centers — `player.rs`/`npcs.rs`, cross-file);
-//! - `p.buffs.master_mode` is stamped per-NPC tick (`npc.rs:8075-8076`) but
-//!   `world_sim/player.rs::update_player` still stamps `expert_mode` only, so
-//!   a hit drained before any NPC tick (zero-NPC world / fall lane) can see
-//!   the stale mirror (cross-file `player.rs`);
 //! - the hit-dust and football drains read the live player box/center at the
 //!   drain instead of the hit-moment `position`/box (`Player.cs:38915` /
 //!   `:38613`; the pending requests would need to carry `x/y/width/height` —
@@ -334,7 +330,7 @@ pub fn drain_dismount(p: &mut Player, world: &tr_core::world::World) {
 /// Deviation (documented, c0657): the C# reads `position`/`width`/`height`
 /// inline inside `Hurt` (`:38915`), BEFORE the `UpdatePlayers` lane
 /// integrates gravity; the port drains at the pass tail and reads the live
-/// `p.x/p.y/p.width/p.height` (`:355-357`). Carrying the hit-moment box in
+/// `p.x/p.y/p.width/p.height` (`:385-387`). Carrying the hit-moment box in
 /// `pending_hurt_dust` is a cross-file `player.rs` change.
 pub fn drain_hurt_dust(
     p: &mut Player,
@@ -1028,9 +1024,11 @@ mod tests {
         // 10 damage / 100 max * 100 = 10 particles, default dust 5.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
-        // F2-5: `spawn` leaves `stat_life_max2` 0 until the first
-        // `ResetEffects`; the hit reads it, so seed the effective max.
-        p.stat_life_max2 = p.max_hp;
+        // c0660: `Player::spawn` initializes `stat_life_max2: 100`
+        // (`player.rs:6419`, the C# field initializer `statLifeMax2 = 100`,
+        // `Player.cs:1910`) beside `max_hp: 100` (`player.rs:6002`), so the
+        // old F2-5 "spawn leaves it 0" seed is gone; the default is pinned.
+        assert_eq!((p.max_hp, p.stat_life_max2), (100, 100));
         p.hurt_cd = 0.0;
         p.immune = false;
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
@@ -1093,7 +1091,7 @@ mod tests {
         };
         let key = |frost: bool, bone: bool, stoned: bool| -> i32 {
             let mut p = Player::spawn(&w);
-            p.stat_life_max2 = p.max_hp; // F2-5: seed the effective max
+            // `spawn` initializes `stat_life_max2` to 100 (`player.rs:6419`).
             p.frost_armor = frost;
             p.bone_armor = bone;
             if stoned {
