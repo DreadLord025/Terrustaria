@@ -51,14 +51,22 @@ pub struct SearchBar {
 }
 
 impl SearchBar {
-    /// The ctor (`:48-65`): empty contents, the placeholder shown in Gray,
-    /// cap 50, ticker off (`ShowInputTicker = false`, `:61`).
+    /// The ctor (`:48-65`): empty contents, the placeholder shown in Gray
+    /// (trimmed to the 50-unit cap — `UIWrappedSearchBar.cs:86`'s
+    /// `SetContents(null, forced: true)` reaches `UITextBox.SetText`,
+    /// `UITextBox.cs:44-49`), cap 50, ticker off (`ShowInputTicker = false`,
+    /// `:61`).
     pub fn new(empty_text: &str, scale: f32) -> Self {
+        let max_input_length = 50;
         Self {
             actual_contents: String::new(),
-            display_text: empty_text.to_string(),
+            // `UISearchBar.cs:75`: `_text.SetText(_textToShowWhenEmpty.Value,
+            // _textScale, large: false)` → `UITextBox.SetText` overrides and
+            // does `Utils.TrimUserString(text ?? "", _maxLength)` first
+            // (`UITextBox.cs:44-47`).
+            display_text: trim_user_string(empty_text, max_input_length),
             text_scale: scale,
-            max_input_length: 50,
+            max_input_length,
             is_writing_text: false,
             empty_text: empty_text.to_string(),
         }
@@ -83,20 +91,26 @@ impl SearchBar {
     /// no-op (returns `false`, no `OnContentsChanged`); otherwise the
     /// contents swap, an empty string shows the placeholder in Gray, a
     /// non-empty one goes through the box's max-length trim and reads back
-    /// (`:81` `actualContents = _text.Text`). Returns `true` when the
-    /// change event fires. This is only the `:67-82` half of the body: the
-    /// `:83` `TrimDisplayIfOverElementDimensions(0)` needs the caller's
-    /// measurement, so [`Self::set_contents_trimmed`] is the one-call port for
-    /// callers that can measure at set time; the bestiary instead clips only
-    /// the drawn copy in `bestiary_screen_draw::draw_search_bar`
-    /// (`crafting::trim_search_display`, `a10-s12-1`).
+    /// (`:81` `actualContents = _text.Text`). Both `_text.SetText` calls go
+    /// through `UITextBox.SetText`'s `TrimUserString(..., _maxLength)`
+    /// (`UITextBox.cs:44-49`), so the placeholder is capped too (`:75`).
+    /// Returns `true` when the change event fires. This is only the `:67-82`
+    /// half of the body: the `:83` `TrimDisplayIfOverElementDimensions(0)`
+    /// needs the caller's measurement, so [`Self::set_contents_trimmed`] is the
+    /// one-call port for callers that can measure at set time; the bestiary
+    /// still calls the untrimmed form in `app/mod.rs` and clips only the drawn
+    /// copy in `bestiary_screen_draw::draw_search_bar`
+    /// (`crafting::trim_search_display`, `a10-s12-1`) — wiring the live
+    /// callers is cross-file.
     pub fn set_contents(&mut self, contents: &str, forced: bool) -> bool {
         if self.actual_contents == contents && !forced {
             return false; // `:69`
         }
         self.actual_contents = contents.to_string();
         if self.actual_contents.is_empty() {
-            self.display_text = self.empty_text.clone(); // `:74-75`
+            // `:74-75`: `_text.SetText(_textToShowWhenEmpty.Value, ...)` —
+            // `UITextBox.SetText` trims to the 50-unit cap (`UITextBox.cs:44-47`).
+            self.display_text = trim_user_string(&self.empty_text, self.max_input_length);
         } else {
             // `SetText` → `Utils.TrimUserString(text, _maxLength)`
             // (`UITextBox.cs:44-49`), then the read-back (`:81`).
@@ -179,6 +193,14 @@ impl SearchBar {
         } else {
             false
         }
+    }
+
+    /// `OnActivate` (`:198-201`): `SetContents(actualContents, forced: true)`
+    /// — the same-string forced pass still runs the display trim and fires
+    /// `OnContentsChanged`. Returns `true` (the change event fires).
+    pub fn on_activate(&mut self) -> bool {
+        let contents = self.actual_contents.clone();
+        self.set_contents(&contents, true)
     }
 }
 
@@ -293,6 +315,28 @@ impl WrappedSearchBar {
         } else {
             search_box_color(self.theme) // `:206-210`
         };
+    }
+
+    /// `UISearchBar.OnDeactivate` (`UISearchBar.cs:190-196`) through the
+    /// wrapper: a writing latch toggles off and `OnEndTakingInput`
+    /// (`UIWrappedSearchBar.cs:205-212`) restores the theme border.
+    pub fn on_deactivate(&mut self) -> bool {
+        let fired = self.bar.on_deactivate();
+        if fired {
+            self.sync_focus_border();
+        }
+        fired
+    }
+
+    /// `UISearchBar.OnActivate` (`UISearchBar.cs:198-201`) through the
+    /// wrapper: `SetContents(actualContents, forced: true)` fires
+    /// `UpdateSearchContents` (`UIWrappedSearchBar.cs:214-221`) so
+    /// `search_string` re-takes the contents, and the border re-syncs.
+    pub fn on_activate(&mut self) -> bool {
+        let contents = self.bar.actual_contents.clone();
+        let changed = self.set_contents(&contents, true);
+        self.sync_focus_border();
+        changed
     }
 
     /// `searchCancelButton_OnClick` (`:153-164`): with contents, clear
@@ -414,6 +458,31 @@ mod wrapped_tests {
         assert_eq!(w.border_color, [35, 40, 83, 255]);
     }
 
+    /// `UISearchBar.OnActivate`/`OnDeactivate` (`UISearchBar.cs:190-201`):
+    /// deactivate closes the writing latch and restores the theme border
+    /// (`OnEndTakingInput`, `UIWrappedSearchBar.cs:205-212`); activate
+    /// re-sets the contents with `forced: true`, refreshing `search_string`
+    /// through `UpdateSearchContents` (`:214-221`).
+    #[test]
+    fn the_activate_and_deactivate_hooks_sync_the_latch_and_border() {
+        let mut w = WrappedSearchBar::new("Name:", SearchTheme::Blue);
+        w.set_contents("sword", false);
+        w.search_area_click(false);
+        assert!(w.bar.is_writing_text);
+        assert_eq!(w.border_color, [255, 231, 69, 255]);
+        assert!(w.on_deactivate(), "leaving while writing toggles it off");
+        assert!(!w.bar.is_writing_text);
+        assert_eq!(w.border_color, [35, 40, 83, 255]);
+        assert!(!w.on_deactivate(), "idle deactivate does nothing");
+        // `OnActivate`: `SetContents(actualContents, forced: true)`.
+        w.search_string.clear();
+        assert!(w.on_activate());
+        assert_eq!(w.bar.actual_contents, "sword");
+        assert_eq!(w.bar.display_text, "sword");
+        assert_eq!(w.search_string, "sword");
+        assert_eq!(w.border_color, [35, 40, 83, 255]);
+    }
+
     /// `UIWrappedSearchBar.SetContents` (`:56-59`) delegates to the inner
     /// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`), whose `:83` trim
     /// precedes `UpdateSearchContents` (`:213-220`) — the raw payload lands
@@ -479,6 +548,24 @@ mod tests {
         assert!(!bar.has_contents(), "whitespace is not contents (`:23`)");
         bar.set_contents("", false);
         assert_eq!(bar.display_text, "Name:", "empty shows the placeholder");
+    }
+
+    /// The placeholder goes through `UITextBox.SetText`'s
+    /// `TrimUserString(text ?? "", _maxLength)` (`UITextBox.cs:44-49`) on
+    /// both `:75` sites: the ctor state (`UIWrappedSearchBar.cs:86`'s forced
+    /// empty `SetContents`) and every later empty write.
+    #[test]
+    fn the_placeholder_is_capped_by_the_max_input_length() {
+        let long = "p".repeat(60);
+        let mut bar = SearchBar::new(&long, 0.8);
+        assert_eq!(bar.display_text.len(), 50, "ctor placeholder trimmed");
+        assert_eq!(bar.empty_text.len(), 60, "the raw localized text stays");
+        assert!(bar.set_contents("x", false));
+        assert!(bar.set_contents("", false));
+        assert_eq!(bar.display_text.len(), 50, "empty write trimmed");
+        let mut short = SearchBar::new("Name:", 0.8);
+        short.set_contents("", true);
+        assert_eq!(short.display_text, "Name:", "fits: unchanged");
     }
 
     /// The display trim (`:91-114`): the loop drops characters until the

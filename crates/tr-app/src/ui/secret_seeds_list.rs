@@ -305,6 +305,18 @@ const PANEL_BG: [u8; 4] = [26, 34, 63, 204];
 /// The description highlight — `Color.LightGray * 0.7f` (`:146`).
 const DESC_HIGHLIGHT: [u8; 4] = [147, 147, 147, 178];
 
+/// `UIScrollbar.DrawSelf`'s handle tint (`UIScrollbar.cs:113-123`) for the
+/// attached bar: `_isHoveringOverHandle` (`:117`) brightens the handle to
+/// full white, the resting tint stays 0.85 (`:122` `Color.White *
+/// ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`). The hover-edge
+/// sound 12 (`:118-121`) is the shared front hover tick: `front_hit` reports
+/// `SCROLLBAR` over the handle and `front_hit_sounds` ticks it.
+fn scrollbar_handle_alpha(inner: &[f32; 4], content: f32, scroll: f32, mouse: Vec2) -> f32 {
+    let bar = scrollbar_rect(inner);
+    let (hovering, _) = panel::scrollbar_hover_tick(bar, inner[3], content, scroll, mouse, false);
+    panel::scrollbar_handle_tint(false, hovering)[0]
+}
+
 /// `UIWorldCreationAdvancedSecretSeedsList.Draw` (`:431-436`, minus the
 /// gamepad points and the particle systems).
 pub fn draw_screen(
@@ -350,7 +362,21 @@ pub fn draw_screen(
     r.pop_clip();
 
     if attached {
-        panel::draw_scrollbar(r, lookups, scrollbar_rect(&inner), inner[3], content, scroll, false);
+        let bar = scrollbar_rect(&inner);
+        let handle_alpha = scrollbar_handle_alpha(&inner, content, scroll, mouse);
+        // `new UIScrollbar()` defaults to the Blue theme
+        // (`UIScrollbar.cs:56-67`): `Images/UI/Scrollbar` = `ui_scrollbar_blue`.
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            bar,
+            inner[3],
+            content,
+            scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            handle_alpha,
+        );
     }
 
     // The description panel (`AddDescriptionPanel`, `:133-162`): the
@@ -639,5 +665,41 @@ mod tests {
         // 6 rows (270) overflow the 218 inner → the bar attaches.
         assert!(content_height(6) > 218.0);
         assert!(content_height(4) < 218.0);
+    }
+
+    /// `UIScrollbar.DrawSelf` (`UIScrollbar.cs:113-123`): the attached
+    /// handle is full white while hovered and the resting 0.85 otherwise,
+    /// and its rect travels with the view (`GetHandleRectangle`).
+    #[test]
+    fn the_attached_scrollbar_handle_brightens_on_hover() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let panel = panel_rect(&root);
+        let inner = list_container_inner(&panel);
+        let content = content_height(6);
+        // Handle at scroll 0: [1022, 216, 20, 174] — y 250 is on it.
+        let idle = panel::scrollbar_handle_tint(false, false)[0];
+        let lit = panel::scrollbar_handle_tint(false, true)[0];
+        assert_ne!(idle, lit);
+        assert_eq!(
+            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(1030.0, 250.0)),
+            lit,
+            "hovering the handle brightens it"
+        );
+        assert_eq!(
+            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(700.0, 250.0)),
+            idle,
+            "a point over the list leaves the handle at rest"
+        );
+        // Scrolled to the bottom (52 px): the handle moves down to y 256..430,
+        // so the old top position is off-handle and the new one is lit.
+        let bar = scrollbar_rect(&inner);
+        let handle = panel::scrollbar_handle_at(bar, inner[3], content, 52.0);
+        let mid = Vec2::new(bar[0] + 5.0, handle[1] + handle[3] * 0.5);
+        assert_eq!(scrollbar_handle_alpha(&inner, content, 52.0, mid), lit);
+        assert_eq!(
+            scrollbar_handle_alpha(&inner, content, 52.0, Vec2::new(1030.0, 250.0)),
+            idle
+        );
     }
 }

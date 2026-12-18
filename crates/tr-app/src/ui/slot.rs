@@ -549,9 +549,12 @@ fn draw_item_icon_pulse_ctx(
     // `ItemSlot.cs:2889-2897`: a non-`Color.Transparent` `item.color` draws the
     // icon a second time, tinted `item.GetColor(newColor).MultiplyRGBA(White) *
     // itemFade`, with context 13 forcing `newColor.A = 255` (`:2892-2894`).
-    // Only kinds whose `SetDefaults` sets a non-transparent colour reach it
-    // ([`item_color`]; a `[255,255,255,0]` row equals `Color.Transparent`).
-    if let Some(item_color) = item_color(item.kind) {
+    // The gate is `item.color != Color.Transparent` (`:2889`), where XNA's
+    // `Color.Transparent` / `Item.ResetStats`'s `color = default`
+    // (`Item.cs:41195`) is `(0, 0, 0, 0)` — the `(255, 255, 255, 0)` rows are
+    // NOT Transparent and draw an alpha-0 env-light copy ([`item_color`]).
+    let item_color = item_color(item.kind);
+    if item_color != [0, 0, 0, 0] {
         let mut new_color = color_bytes(tint);
         if context == 13 {
             new_color[3] = 255;
@@ -651,21 +654,33 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
 }
 
 /// `Item.SetDefaults`'s non-`Color.Transparent` `item.color` rows — the kinds
-/// whose `DrawItemIcon` second pass actually renders (`ItemSlot.cs:2889`): 22
-/// `[160,145,130,110]` (`Item.cs:1600`), 23 Gel `[0,80,255,100]` (`:1614`), 65
-/// `[150,150,150,0]` (`:2028`) and 319 `[123,167,163,255]` (`:4546`). The
-/// `[255,255,255,0]` rows (`:4164/4204/9438/23336/24285/33220`) equal
-/// `Color.Transparent` and are skipped. The player-colour rows 269/270/271
-/// (shirt/pants/hair), 5104-5106 (hair), 5136/5305 (skin) need the live
-/// `Main.player[Main.myPlayer]` colours and are not reachable from here.
-fn item_color(kind: u16) -> Option<[u8; 4]> {
-    Some(match kind {
+/// whose `DrawItemIcon` second pass renders (`ItemSlot.cs:2889`), with RAW
+/// `Item.SetDefaults` colours (`Item.GetColor`, `Item.cs:41535-41574`, then
+/// applies the environment light):
+///   * 22 `[160,145,130,110]` (`Item.cs:1600`), 23 Gel `[0,80,255,100]`
+///     (`:1614`), 65 `[150,150,150,0]` (`:2028`), 319 `[123,167,163,255]`
+///     (`:4546`);
+///   * 282/286/823/3002/3112/4776 `[255,255,255,0]`
+///     (`Item.cs:4164/4204/9438/23336/24285/33220`) — NOT `Color.Transparent`
+///     (that is `(0,0,0,0)`, the `ResetStats` `color = default` at `:41195`):
+///     `item.color != Color.Transparent` is true, so the second pass draws the
+///     alpha-0 env-light copy.
+///
+/// `[0, 0, 0, 0]` is `Color.Transparent` (skip; do not use `Option::is_some`).
+/// The player-colour rows 269/270/271 (shirt/pants/hair, `Item.cs:4008-4020`),
+/// 5104-5106 (hair, `:34614-34621`), 5136 (`:34841-34846`) and 5305
+/// (`:35636-35641`) read `Main.player[Main.myPlayer]`'s live colours, which
+/// this pure `kind` table does not receive — threading the local player's
+/// colours into the slot draw path is a cross-file follow-up.
+fn item_color(kind: u16) -> [u8; 4] {
+    match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],
         65 => [150, 150, 150, 0],
         319 => [123, 167, 163, 255],
-        _ => return None,
-    })
+        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        _ => [0, 0, 0, 0],
+    }
 }
 
 /// `ItemSlot.cs:2891-2929` (W4-g35): the item's glowMask overlay, drawn at
@@ -2894,5 +2909,35 @@ mod tests {
         );
         // A static white caller leaves it unchanged.
         assert_eq!(scale_glow_by_inv_alpha(glow, [1.0; 4]), glow);
+    }
+
+    /// `ItemSlot.DrawItemIcon`'s second pass (`ItemSlot.cs:2889`): the
+    /// `(255, 255, 255, 0)` `SetDefaults` rows are NOT `Color.Transparent`
+    /// `(0, 0, 0, 0)` (`Item.cs:41195`), so they draw the alpha-0 env-light
+    /// copy through `Item.GetColor` (`Item.cs:41535-41574`); an unset colour
+    /// (and the still-cross-file player-colour rows) stays transparent.
+    #[test]
+    fn k1_item_color_second_pass_includes_the_alpha_zero_rows() {
+        assert_eq!(item_color(22), [160, 145, 130, 110]);
+        assert_eq!(item_color(23), [0, 80, 255, 100]);
+        assert_eq!(item_color(65), [150, 150, 150, 0]);
+        assert_eq!(item_color(319), [123, 167, 163, 255]);
+        for kind in [282, 286, 823, 3002, 3112, 4776] {
+            assert_eq!(item_color(kind), [255, 255, 255, 0], "kind {kind}");
+            assert_ne!(item_color(kind), [0, 0, 0, 0], "not Color.Transparent");
+            assert_eq!(
+                crate::render::te_furniture::item_get_color(
+                    item_color(kind),
+                    [200, 150, 100, 255]
+                ),
+                [200, 150, 100, 0],
+                "GetColor keeps the env-light RGB at alpha 0"
+            );
+        }
+        assert_eq!(item_color(1), [0, 0, 0, 0], "plain item: Transparent");
+        assert_eq!(item_color(269), [0, 0, 0, 0], "player-colour row: cross-file");
+        assert_eq!(item_color(5106), [0, 0, 0, 0], "player-colour row: cross-file");
+        assert_eq!(item_color(5136), [0, 0, 0, 0], "player-colour row: cross-file");
+        assert_eq!(item_color(5305), [0, 0, 0, 0], "player-colour row: cross-file");
     }
 }

@@ -5,10 +5,10 @@
 //! W4-d122 fifth round.
 //!
 //! The C# counts the four banks' coin stacks (`Utils.CoinsCount`,
-//! `Utils.cs:1019-1046`), combines them capped at 9,999,999,999
-//! (`CoinsCombineStacks`, `:1062-1076`), and on a non-zero total draws the
+//! `Utils.cs:1054-1079`), combines them with no cap (`CoinsCombineStacks`,
+//! `:1095-1103`), and on a non-zero total draws the
 //! bank-furniture pile (one icon per bank that holds coins) + the "Savings"
-//! label + the four-denomination coin row (`CoinsSplit`, `:1048-1060`).
+//! label + the four-denomination coin row (`CoinsSplit`, `:1081-1093`).
 //!
 //! Deviations (recorded, ANALYSIS "the savings draw" +
 //! research/142-savings-keep-one.md): the reforge call site draws only
@@ -31,7 +31,7 @@ use crate::item::ItemSlot;
 use super::coin_slot::{draw_item_coin, CoinDrawState, CoinSlotState};
 use super::text::{draw_border_string, hud_text_width, BorderFont};
 
-/// `Utils.CoinsCount` (`Utils.cs:1019-1046`): the copper total of one
+/// `Utils.CoinsCount` (`Utils.cs:1054-1079`): the copper total of one
 /// container's coin stacks (71/72/73/74 → ×1/×100/×10000/×1000000). No
 /// ignore slots on the savings calls (`DrawSavings` passes none).
 fn coins_count(slots: &[ItemSlot]) -> i64 {
@@ -49,20 +49,17 @@ fn coins_count(slots: &[ItemSlot]) -> i64 {
     num
 }
 
-/// `Utils.CoinsCombineStacks` (`Utils.cs:1062-1076`): the running sum,
-/// clamped at 9,999,999,999 the moment it reaches the cap (`>=`).
+/// `Utils.CoinsCombineStacks` (`Utils.cs:1095-1103`): the bare running sum
+/// (`num += num2;` per bank), with no cap.
 fn coins_combine(counts: &[i64]) -> i64 {
     let mut num = 0i64;
     for c in counts {
         num += c;
-        if num >= 9_999_999_999 {
-            return 9_999_999_999;
-        }
     }
     num
 }
 
-/// `Utils.CoinsSplit` (`Utils.cs:1048-1060`): the four-denomination split,
+/// `Utils.CoinsSplit` (`Utils.cs:1081-1093`): the four-denomination split,
 /// platinum first (`num2 = 1000000`, `num2 /= 100` per step) — index 0
 /// copper .. index 3 platinum.
 pub(crate) fn coins_split(count: i64) -> [i32; 4] {
@@ -77,7 +74,7 @@ pub(crate) fn coins_split(count: i64) -> [i32; 4] {
     array
 }
 
-/// `ItemSlot.DrawSavings`'s bank counts (`ItemSlot.cs:3712-3716`): the four
+/// `ItemSlot.DrawSavings`'s bank counts (`ItemSlot.cs:3737-3741`): the four
 /// banks in bank/bank2/bank3/bank4 order (the port's `Player.banks[0..4]`,
 /// `bank.rs`'s `bank_for_chest` resolver), each counted then combined.
 /// Returns `(per_bank, combined)`.
@@ -465,8 +462,8 @@ mod tests {
     }
 
     /// `CoinsCount`/`CoinsCombineStacks`/`CoinsSplit` — the denomination
-    /// multipliers, the 9,999,999,999 running clamp, the platinum-first
-    /// split (`Utils.cs:1019-1076`).
+    /// multipliers, the uncapped combine (`Utils.cs:1095-1103`), the
+    /// platinum-first split (`Utils.cs:1054-1093`).
     #[test]
     fn the_savings_arithmetic_matches_utils() {
         let b = banks_with([(71, 5), (72, 3), (73, 2), (74, 1)]);
@@ -474,12 +471,19 @@ mod tests {
         assert_eq!(counts, [5, 300, 20_000, 1_000_000]);
         assert_eq!(total, 1_020_305);
         assert_eq!(coins_split(total), [5, 3, 2, 1]);
-        // The combine clamp: two near-cap banks clamp at the cap.
-        assert_eq!(coins_combine(&[9_000_000_000, 2_000_000_000]), 9_999_999_999);
-        assert_eq!(coins_combine(&[9_999_999_998, 1]), 9_999_999_999, "the >= trips at the cap");
+        // `CoinsCombineStacks` has no cap: a bare running sum (`:1097-1102`).
+        assert_eq!(
+            coins_combine(&[9_000_000_000, 2_000_000_000]),
+            11_000_000_000,
+            "no clamp at 9,999,999,999"
+        );
+        assert_eq!(coins_combine(&[9_999_999_998, 1]), 9_999_999_999);
         assert_eq!(coins_combine(&[1, 2, 3]), 6);
-        // The split of the cap: 9999 platinum, 99 gold, 99 silver, 99 copper.
+        // The split of the former cap and of a >cap total: `(int)` truncates
+        // on the 32-bit cast exactly as C# `(int)((count - num) / num2)` does
+        // (`Utils.cs:1088`); `DrawMoney` clamps each displayed cell at 999.
         assert_eq!(coins_split(9_999_999_999), [99, 99, 99, 9999]);
+        assert_eq!(coins_split(11_000_000_000), [0, 0, 0, 11000]);
         assert_eq!(coins_split(0), [0, 0, 0, 0]);
         assert_eq!(coins_split(100), [0, 1, 0, 0]);
     }
