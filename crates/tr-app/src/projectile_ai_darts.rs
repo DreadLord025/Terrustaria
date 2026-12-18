@@ -10,7 +10,11 @@
 //! - 477 Crystal Dart (`:5518-5528`, aiStyle 1, penetrate 5, extraUpdates 1),
 //! - 478 Cursed Dart (`:5529-5539`, aiStyle 1, penetrate 3, timeLeft 300),
 //! - 479 Ichor Dart (`:5540-5548`, aiStyle 1),
-//! - 442 Electrosphere Launcher bolt (`:5126-5136`, aiStyle 1, timeLeft 600),
+//! - 442 Electrosphere Launcher bolt (`:5126-5136`, aiStyle 1, timeLeft 600) —
+//!   owned by the dispatcher's earlier `ELECTROSPHERE_MISSILE` arm
+//!   (`Projectile::ai_electrosphere_missile`, `Projectile.cs:54726-54771`);
+//!   removed from `DART_KINDS` here (c1919 — the duplicate arm below was
+//!   unreachable and shadowed the live one),
 //! - 443 Electrosphere sphere (`:5137-5149`, aiStyle 77),
 //! - 167-170 the Fireworks Launcher's rockets (`:2558-2569`, aiStyle 34).
 //! The Cursed Dart's flame drop 480 (`:5549-5560`, aiStyle 14) rides the
@@ -24,7 +28,8 @@
 //!   `:55945-56041` (none of 267/477/478/479/442 is on the skip list — the
 //!   counter runs), the clamp `:57753-57768`.
 //! - The 442 bolt's `AI_001` block `:54726-54771` (the alpha fade, the
-//!   tile-target arrival kill, the 120-tick hover kill).
+//!   tile-target arrival kill, the 120-tick hover kill) — ported once in
+//!   `projectile.rs::ai_electrosphere_missile`, not in this module (c1919).
 //! - The 477 crystal bounce `HandleMovement` `:18644-18697` (the penetrate
 //!   spend, the reflection, the ×0.85 damage, the post-bounce retarget).
 //! - `AI()`'s aiStyle-77 arm `:30671-30761` (the sphere pulse) and
@@ -47,7 +52,9 @@
 //!   split one `Next(2, 4)` + one `Next(4)` + per shard a
 //!   `Next(-100, 101)` pair (`:57327-57334`).
 //! - 442: ZERO AI draws (the fade/arrival/hover are deterministic); the
-//!   Kill arm one `Next(3, 7)` dust-count (`:73531`).
+//!   Kill arm one `Next(3, 7)` dust-count (`:73531`) — both live in
+//!   `projectile.rs` (`ai_electrosphere_missile` / `dart_electro_firework_kill`),
+//!   not in this module (c1919).
 //! - 443: the pulse's dust draws — `NextDouble` angle + `NextDouble`
 //!   radius per dust (`:30742`), the `Next(2)` clone gate (`:30744`, a
 //!   second angle+radius pair when taken), the `Next(4)` gate (`:30752`,
@@ -79,8 +86,11 @@ use crate::projectile::{
 
 /// The dart/bolt kinds this module owns (aiStyle 1 — the dispatch gates
 /// them ahead of the generic `ai_arrow` flight, kind-disjoint from the
-/// A/B/C slices and the rider/frostmoon/moonlord sets).
-pub(crate) const DART_KINDS: [u16; 5] = [267, 477, 478, 479, 442];
+/// A/B/C slices and the rider/frostmoon/moonlord sets). 442 is NOT listed:
+/// the dispatcher's earlier `ELECTROSPHERE_MISSILE` arm owns it
+/// (`Projectile::ai_electrosphere_missile`, the C# `:54726-54771` block);
+/// the duplicate arm that lived here was unreachable (c1919).
+pub(crate) const DART_KINDS: [u16; 4] = [267, 477, 478, 479];
 
 /// Whether this module owns the kind's aiStyle-1 arm.
 pub(crate) fn covers(kind: u16) -> bool {
@@ -104,9 +114,10 @@ fn kill(p: &mut Projectile) {
 
 /// `AI_001`'s dart/bolt body for one slot, in the C#'s own block order:
 /// the per-type hooks above the counter, the `flag3` counter (`:56038`),
-/// the dart gravity arm (`:57292-57364`) or the 442 block (`:54726-54771`),
-/// the rotation tail (`:57684-57695` / `:57750`), the clamp (`:57753`) and
-/// the movement stand-in.
+/// the dart gravity arm (`:57292-57364`) (the 442 block `:54726-54771` is
+/// the dispatcher's `ai_electrosphere_missile`, not here), the rotation
+/// tail (`:57684-57695` / `:57750`), the clamp (`:57753`) and the movement
+/// stand-in.
 ///
 /// `local_owner` is the pool's `Main.myPlayer` (the Ichor/Cursed owner
 /// gates `:57307`/`:57351`); the split/drop spawns ride
@@ -119,10 +130,6 @@ pub(crate) fn step(
     local_owner: u8,
     immune: &[i32],
 ) {
-    if p.kind == 442 {
-        electrosphere_bolt(p, world);
-        return;
-    }
     // `:56038-56041` — `flag3` is true for every dart kind (none is on the
     // `:55947-56032` skip list): the counter runs.
     p.ai[0] += 1.0;
@@ -276,67 +283,15 @@ fn cursed_dart(p: &mut Projectile, rng: &mut dyn DropRng) {
     }
 }
 
-/// The 442 Electrosphere bolt's `AI_001` block (`Projectile.cs:54726-54771`):
-/// the alpha fade (the localAI[0] 4-tick cadence, the <0 → 0 + latch-2
-/// snap), the tile-target arrival kill (the ai[0]/ai[1] tile coords the
-/// shoot path seeds, `Player.cs:49388-49392`), the 120-tick hover kill.
-/// The block sits ABOVE the counter in C# and `return`s on both kills —
-/// the counter/rotation/clamp never run for this kind on a kill tick; on
-/// the live ticks the generic tail runs with NO gravity (the `:57520`
-/// chain guard excludes 442).
-fn electrosphere_bolt(p: &mut Projectile, world: &World) {
-    // `:54728` — the frame pin.
-    p.frame = 0;
-    // `:54729-54741` — the fade.
-    if p.alpha != 0 {
-        p.local_ai[0] += 1.0;
-        if p.local_ai[0] >= 4.0 {
-            p.alpha -= 90;
-            if p.alpha < 0 {
-                p.alpha = 0;
-                p.local_ai[0] = 2.0;
-            }
-        }
-    }
-    // `:54742-54746` — the arrival: within 16 px of the target tile's
-    // centre (`(ai[0], ai[1]) * 16 + (8, 8)`).
-    let target = Vec2::new(p.ai[0], p.ai[1]) * 16.0 + Vec2::splat(8.0);
-    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    if center.distance(target) <= 16.0 {
-        kill(p);
-        return;
-    }
-    // `:54747-54770` — the hover: once visible, 120 ticks then die. The
-    // light (`:54755`) and the 8-dust ring (`:54760-54768`) draw nothing
-    // explicit — skipped.
-    if p.alpha == 0 {
-        p.local_ai[1] += 1.0;
-        if p.local_ai[1] >= 120.0 {
-            kill(p);
-            return;
-        }
-        p.local_ai[0] += 1.0;
-        if p.local_ai[0] == 3.0 {
-            p.local_ai[0] = 0.0;
-        }
-    }
-    // The generic tail: 442 IS on the `flag3 = false` skip list
-    // (`:55996`) — the counter RESTS (ai[0] keeps the target tile X the
-    // shoot path seeded), no gravity (the `:57520` guard excludes 442
-    // too), the default rotation (`:57750`), the +16 clamp, the movement.
-    p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-    if p.vel.y > 16.0 {
-        p.vel.y = 16.0;
-    }
-    move_kill_on_tile(p, world);
-}
-
 /// The 477 Crystal Dart's tile bounce (`HandleMovement`
-/// `Projectile.cs:18644-18697`): a blocked axis spends one penetrate (the
-/// kill at 0), reflects at −1, re-aims the rotation and decays the damage
-/// ×0.85; then (penetrate > 0, owner-local) the retarget scan picks a
-/// random chaseable NPC 20-700 px out with a clear line and steers at the
-/// current speed.
+/// `Projectile.cs:18661-18715` in 1.4.6.2): a blocked axis spends one
+/// penetrate (the kill at 0), reflects at −1, re-aims the rotation and
+/// decays the damage ×0.85; then (penetrate > 0, owner-local) the retarget
+/// scan picks a random chaseable NPC 20-700 px out with a clear line and
+/// steers at the current speed. The bounce tick does NOT return early: the
+/// `HandleMovement` tail still calls `UpdatePosition` (`:19878`) with the
+/// reflected (possibly retargeted) velocity (`:20460-20467`), so the dart
+/// advances on the bounce tick too (c1920).
 fn crystal_bounce(
     p: &mut Projectile,
     world: &World,
@@ -373,6 +328,12 @@ fn crystal_bounce(
         if p.penetrate > 0 && p.owner == local_owner {
             retarget(p, npcs, world, rng, None);
         }
+        // c1920 — `:19878` (1.4.6.2): `HandleMovement` always calls
+        // `UpdatePosition(wetVelocity)` after the tile-collision switch and
+        // the 477 arm does not return, so the bounce tick integrates the
+        // REFLECTED (and possibly retargeted) velocity: `position +=
+        // wetVelocity` when wet else `position += velocity` (`:20460-20467`).
+        p.pos += crate::projectile_wet::wet_velocity(p, world);
     } else {
         // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
         // (`wet_velocity`: the `:17612-17655` drag while wet).
@@ -785,37 +746,20 @@ mod tests {
         assert_eq!((s.3, s.4), (0.0, 0.0), "the flame spawns at rest");
     }
 
-    /// The 442 bolt (`:54726-54771`): the fade cadence, the arrival kill
-    /// and the 120-tick hover kill.
+    /// c1919 — the 442 bolt is owned by the dispatcher's earlier
+    /// `ELECTROSPHERE_MISSILE` arm (`Projectile::ai_electrosphere_missile`,
+    /// `Projectile.cs:54726-54771`): this module no longer lists it, so the
+    /// dead duplicate `step` arm is gone and the live arm is the only owner.
     #[test]
-    fn s1_p_i16_the_electrosphere_bolt_fades_arrives_and_hovers() {
-        let w = world();
-        let mut p = proj(442, 6.0, 0.0);
-        p.ai[0] = 100.0; // the target tile x
-        p.ai[1] = 10.0; // the target tile y
-        let mut rng = Recorder::new(0);
-        // Four ticks: alpha 255 → 165 at the fourth (localAI[0] hits 4).
-        for _ in 0..4 {
-            step(&mut p, &w, &[], &mut rng, 0, &[]);
-        }
-        assert_eq!(p.alpha, 165, ":54734 — the 90 fade at localAI[0] >= 4");
-        // The arrival: place the bolt at the target centre.
-        p.pos = Vec2::new(100.0 * 16.0 + 8.0 - 7.0, 10.0 * 16.0 + 8.0 - 7.0);
-        step(&mut p, &w, &[], &mut rng, 0, &[]);
-        assert!(!p.active, ":54742-54745 — the arrival kill");
-        // The hover: a visible bolt (alpha 0) dies at localAI[1] 120.
-        let mut h = proj(442, 0.0, 0.0);
-        h.alpha = 0;
-        h.ai[0] = 1000.0; // far target — no arrival
-        h.ai[1] = 1000.0;
-        h.local_ai[1] = 119.0;
-        step(&mut h, &w, &[], &mut rng, 0, &[]);
-        assert!(!h.active, ":57350-57353 — the 120-tick hover kill");
-        assert!(rng.draws.is_empty(), "the bolt spends no draws");
+    fn s1_p_i16_the_electrosphere_bolt_is_owned_by_the_dispatcher() {
+        assert!(!covers(442), "442 is owned by ai_electrosphere_missile");
+        assert!(!DART_KINDS.contains(&442), "442 is not a dart-module kind");
+        assert_eq!(DART_KINDS, [267, 477, 478, 479], "the four dart kinds remain");
     }
 
-    /// The 477 bounce (`:18644-18663`): the penetrate spend, the
-    /// reflection and the ×0.85 damage.
+    /// The 477 bounce (`:18661-18715` in 1.4.6.2): the penetrate spend, the
+    /// reflection, the ×0.85 damage, and the same-tick `UpdatePosition`
+    /// integration of the reflected velocity (`:19878`/`:20460-20467`, c1920).
     #[test]
     fn s1_p_i16_the_crystal_dart_bounces_and_decays() {
         // A wall one tile to the right of the dart.
@@ -825,12 +769,20 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = proj(477, 6.0, 0.0);
         p.pos = Vec2::new(11.0 * TILE_PX + 2.0, 10.0 * TILE_PX);
+        let start = p.pos;
         p.damage = 40;
         let mut rng = Recorder::new(0);
         step(&mut p, &w, &[], &mut rng, 0, &[]);
-        assert_eq!(p.penetrate, 4, ":18648 — one bounce spends one");
-        assert_eq!(p.vel.x, -6.0, ":18655 — the reflection");
-        assert_eq!(p.damage, 34, "(int)(40 * 0.85) = 34 (:18662)");
+        assert_eq!(p.penetrate, 4, ":18665 — one bounce spends one");
+        assert_eq!(p.vel.x, -6.0, ":18672 — the reflection");
+        assert_eq!(p.damage, 34, "(int)(40 * 0.85) = 34 (:18679)");
+        // c1920 — the bounce tick still integrates `UpdatePosition`
+        // (`:19878`) with the reflected velocity (`:20460-20467`).
+        assert_eq!(
+            p.pos,
+            start + Vec2::new(-6.0, 0.0),
+            "the reflected velocity moves the dart on the bounce tick"
+        );
         assert!(p.active, "penetrate 4 > 0 — alive");
     }
 

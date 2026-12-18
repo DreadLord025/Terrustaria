@@ -44,18 +44,23 @@
 //!   764 `Opacity` write (`:70155`) and the 708 `Lighting.AddLight`
 //!   (`:69885`) ARE ported (alpha view / `wants_ai_light`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
-//!   (`:70217-70219`) — the dust body is the d54/g14 lane's
-//!   (`worldgen_dust_tile::kill_tile_make_tile_dust`) and the pass drain
-//!   now CALLS it at `:70218`; the sound plays through the break-cue
-//!   table in the same drain; the `KillTile_DropItems` (`:70228`) rides
-//!   the queued [`Dd2Shake`] request (the pass resolves the per-cell
-//!   rolls WITHOUT killing the tile — `editing::dd2_shake_tile_drops`).
-//!   The walk + ALL its `Main.rand` draws stay (`Next(100)`, the
-//!   conditional `Next(20)`, the conditional `Next(5)`).
+//!   (`Projectile.cs:71301-71303` in 1.4.6.2) — the dust body is the
+//!   d54/g14 lane's (`worldgen_dust_tile::kill_tile_make_tile_dust`) and
+//!   the pass drain CALLS it; the sound plays through the break-cue table
+//!   in the same drain; the `KillTile_DropItems` (`:71312`) rides the
+//!   queued [`Dd2Shake`] request (the pass resolves the per-cell rolls
+//!   WITHOUT killing the tile — `editing::dd2_shake_tile_drops`).
+//!   The walk + ALL its `Main.rand` draws stay (`Next(100)` `:71304`, the
+//!   conditional `Next(20)` `:71305`, the conditional `Next(5)` `:71309`).
 //!   `KillTile_MakeTileDust`'s own rolls for the shakeable kinds ride
 //!   the `frame_rng` mirror (C# aliases `WorldGen.genRand => Main.rand`,
-//!   `WorldGen.cs:4445`) or `Main.rand` (the pool), in the C# order dust
-//!   (`:70218`) -> sounds (`:70219`) -> drops (`:70228`).
+//!   `WorldGen.cs:4445`) or `Main.rand` (the pool).
+//!   ORDER DEVIATION (c1923, cross-file BLOCKED): the three inline draws
+//!   run in THIS arm BEFORE the drain's `KillTile_MakeTileDust`, while C#
+//!   runs dust (`:71302`) -> PlaySounds (`:71303`) -> Next(100) ->
+//!   Next(20) -> Next(5) -> KillTile_DropItems (`:71312`) in this slot's
+//!   turn. Restoring it needs `world_sim/projectiles.rs` (the drain must
+//!   own the rolls) and/or the arm receiving the dust pool + ctx.
 //!   `TileID.Sets.IsShakeable` (`TileID.cs:488`) rides the generated
 //!   `tr_core::tiledata::SET_IS_SHAKEABLE`.
 //! - `AI_148`'s `Star.StarFall` (`Star.cs:63-84`) picks a BACKGROUND star
@@ -174,11 +179,16 @@ pub(crate) struct Dd2Tick {
 
 /// One queued 1050 shake-tick effect request — the
 /// `KillTile_MakeTileDust`/`PlaySounds`/`DropItems` trio
-/// (`Projectile.cs:70217-70229`) the arm runs on the shake frame. The
-/// three `Main.rand` draws (`Next(100)`, the conditional `Next(20)`, the
-/// conditional `Next(5)`) stay INLINE in the arm (the `UpdateProjectiles`
-/// stream); the effects resolve in the world-sim pass where the tile
-/// cascade + the item-drop seam live (the `pending_catches` precedent).
+/// (`Projectile.cs:71301-71313` in 1.4.6.2) the arm runs on the shake
+/// frame. The three `Main.rand` draws (`Next(100)` `:71304`, the
+/// conditional `Next(20)` `:71305`, the conditional `Next(5)` `:71309`)
+/// stay INLINE in the arm (the `UpdateProjectiles` stream); the effects
+/// resolve in the world-sim pass where the tile cascade + the item-drop
+/// seam live (the `pending_catches` precedent).
+/// c1923 DEVIATION (cross-file BLOCKED): these inline draws land BEFORE
+/// the drain's `KillTile_MakeTileDust` (`:71302`), whereas C# runs the
+/// dust rolls first (then PlaySounds `:71303`, Next(100), Next(20),
+/// Next(5), DropItems `:71312`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Dd2Shake {
     pub x: i32,
@@ -784,10 +794,12 @@ pub(crate) fn ai_dd2_pet(
                         num4 = 16;
                         num5 = 8;
                         num2 = 3;
-                        // `:70215-70230` — the shake tick: the dust/sound/
-                        // drop EFFECTS ride the queued request (the pass
-                        // resolves them on the same stream); the three
-                        // Main.rand draws stay in order.
+                        // `:71299-71313` (1.4.6.2) — the shake tick: the
+                        // dust/sound/drop EFFECTS ride the queued request
+                        // (the pass resolves them on the same stream); the
+                        // three Main.rand draws stay in order here (c1923:
+                        // inline BEFORE the drain's dust, unlike the C#
+                        // `:71302` dust-first order — cross-file blocked).
                         if p.frame_counter == 0 && (p.frame == 8 || p.frame == 12) {
                             let mut num10 = 200 + rng.next_range(0, 100);
                             if rng.next_range(0, 20) == 0 {
