@@ -1,11 +1,11 @@
 //! W4-d115 lane 19 — the dodge family's DRAW-side maths
-//! (`LegacyPlayerRenderer.DrawPlayers` `:433-467` + the shield layer
+//! (`LegacyPlayerRenderer.DrawPlayerFull` `:437-474` + the shield layer
 //! `PlayerDrawLayers.DrawPlayer_25_Shield` `:3057-3128`).
 //!
 //! ## Census (the dust side is NOT here)
 //!
-//! The dodge handlers' dust/gore bursts (`Player.cs:38060-38112` sash
-//! 50x type-267 + CloneDust pairs / 5-gore fan, `:38122-38160` ninja
+//! The dodge handlers' dust/gore bursts (`Player.cs:38409-38469` sash
+//! 50x type-267 + CloneDust pairs / 5-gore fan, `:38471-38517` ninja
 //! 100x type-31 jitter dusts / 5-gore fan) are owned by **W4-g17 wave C**
 //! (`player_gore_c.rs`, branch task/W4-g17-gore-world-sites, commit
 //! 3ff14a0a) — this module never spawns particles. What vanilla draws
@@ -15,23 +15,25 @@
 //! draw wiring is the follow-up round, the renderer runs per-frame
 //! outside the fixed step).
 //!
-//! ## The two afterimages (`LegacyPlayerRenderer.cs:433-467`)
+//! ## The two afterimages (`LegacyPlayerRenderer.cs:437-474`)
 //!
-//! * **Shadow dodge** (`:433-454`): `shadowDodgeCount` (a `Player`
-//!   float, `Player.cs:1166`) climbs +1/frame while `shadowDodge` is
+//! * **Shadow dodge** (`:437-460`): `shadowDodgeCount` (a `Player`
+//!   float, `Player.cs:1152`) climbs +1/frame while `shadowDodge` is
 //!   armed (cap 30), decays -1/frame otherwise (floor 0) — the counter
 //!   is DRAW-owned (the renderer mutates it; `ResetEffects` never
 //!   touches it). While > 0, TWO ghost copies draw at ±count on X,
 //!   each with `shadow = 0.5 + Next(-10,11) * 0.005` — one `Main.rand`
-//!   draw PER GHOST, left (+count) first (`:452-453`).
-//! * **Brain of Confusion** (`:455-467`): while the 300-tick animation
-//!   counter (`Player.cs:1158`, set by `BrainOfConfusionDodge`
-//!   `:38049`) is > 0, `lerp = GetLerpValue(300, 270, counter)`
+//!   draw PER GHOST, left (+count) first (`:456-459`).
+//! * **Brain of Confusion** (`:461-474`): while the 300-tick animation
+//!   counter (`Player.cs:1144`, set by `BrainOfConfusionDodge`
+//!   `:38401`) is > 0, `lerp = GetLerpValue(300, 270, counter)`
 //!   (UNclamped, `Utils.cs:315-343` — the default `clamped = false`),
 //!   `y = Lerp(2, 120, lerp)`; only while `0 <= lerp <= 1` (the first
-//!   30 ticks, counter 300..=270) SIX ghosts ring the player: offset
-//!   `(0, y).RotatedBy(2π·lerp·0.5 + k·π/3)`, `shadow = lerp`. The
-//!   float accumulator steps `π/3` six times (0, π/3, … 5π/3).
+//!   30 ticks, counter 300..=270) a SEVEN-iteration ghost ring spawns:
+//!   offset `(0, y).RotatedBy(2π·lerp·0.5 + k·π/3)`, `shadow = lerp`.
+//!   The C# f32 accumulator `for (num9 = 0f; num9 < 2π; num9 += π/3)`
+//!   steps `π/3` seven times: the sixth sum 6.2831853 is still below
+//!   the f32 2π (6.2831855), so a seventh ghost (angle ≈ 2π again) draws.
 //!
 //! `shadow` is `DrawPlayer`'s ghost-alpha parameter
 //! (`LegacyPlayerRenderer.cs:132`, fed to `BoringSetup` `:142` →
@@ -42,19 +44,19 @@
 //! The fns are LIVE: `render::entities::draw_dodge_afterimages` draws the
 //! ghost copies before the main player copy (`render::tiles`' player
 //! pass), and `Player::step_shadow_dodge_draw_counter` runs the
-//! `:433-448` step once per rendered frame in `App::draw_region` (the
+//! `:437-452` step once per rendered frame in `App::draw_region` (the
 //! C# mutates the live Player inside the renderer — the port steps the
-//! live field before the render clone). Writer census: `Player.cs:1166`
+//! live field before the render clone). Writer census: `Player.cs:1152`
 //! is the field's ONLY Player.cs mention — no dodge proc sets the count
-//! (Holy Protection/Titanium arm the buff-59 flag `:6938-6941`/`:10076`,
-//! the brain arms the animation counter `:38049`); the renderer is the
+//! (Holy Protection/Titanium arm the buff-59 flag `:6928-6931`/`:10149-10152`,
+//! the brain arms the animation counter `:38401`); the renderer is the
 //! sole writer.
 //!
 //! ## The shield layer (`PlayerDrawLayers.cs:3057-3128`)
 //!
 //! The Cross Necklace's parry visual rides the Squire/Brand shield
 //! layer, NOT the necklace itself (the necklace only arms
-//! `longInvince`, `Player.cs:15587-15590`). The parry MACHINE
+//! `longInvince`, `Player.cs:15688-15691`). The parry MACHINE
 //! (`CanParryAgainst` / `TryTogglingShield` / `shieldParryTimeLeft`)
 //! is **W4-f48**-owned (branch task/W4-f48-dodge-2, 64ca5fad…69d499c6);
 //! this module ports only the layer's pulse/ghost maths:
@@ -104,7 +106,7 @@ pub struct DodgeGhost {
     pub shadow: f32,
 }
 
-/// `LegacyPlayerRenderer.cs:433-448` — the per-frame counter step:
+/// `LegacyPlayerRenderer.cs:437-452` — the per-frame counter step:
 /// +1 while `shadowDodge` (cap 30), −1 otherwise (floor 0). The C#
 /// mutates `drawPlayer.shadowDodgeCount` in the renderer; the port
 /// keeps the field on `Player` and steps it here at draw time.
@@ -116,7 +118,7 @@ pub fn step_shadow_dodge_count(count: f32, shadow_dodge: bool) -> f32 {
     }
 }
 
-/// `LegacyPlayerRenderer.cs:449-454` — the two shadow-dodge ghosts at
+/// `LegacyPlayerRenderer.cs:453-460` — the two shadow-dodge ghosts at
 /// ±count on X, `shadow = 0.5 + Next(-10,11) * 0.005` each (the +count
 /// copy draws FIRST, so its roll rides the stream first). `None` while
 /// the counter is 0.
@@ -143,8 +145,9 @@ fn brain_lerp(counter: i32) -> f32 {
     (counter as f32 - 300.0) / (270.0 - 300.0)
 }
 
-/// `LegacyPlayerRenderer.cs:455-467` — the brain dodge's six-ghost
-/// ring. Empty while the counter is ≤ 0 or the lerp leaves [0, 1]
+/// `LegacyPlayerRenderer.cs:461-474` — the brain dodge's SEVEN-iteration
+/// ghost ring (the f32 π/3 accumulator's sixth sum is below f32 2π).
+/// Empty while the counter is ≤ 0 or the lerp leaves [0, 1]
 /// (counter < 270 — the aura only shows for the window's first 30
 /// ticks). Offsets `(0, y).RotatedBy(2π·lerp·0.5 + k·π/3)` with
 /// `y = Lerp(2, 120, lerp)`; every ghost's shadow IS the lerp.
@@ -158,13 +161,15 @@ pub fn brain_dodge_ghosts(counter: i32) -> Vec<DodgeGhost> {
         return Vec::new();
     }
     let y = 2.0 + (120.0 - 2.0) * lerp; // `MathHelper.Lerp(2f, 120f, lerp)`
-    let mut out = Vec::with_capacity(6);
+    let mut out = Vec::with_capacity(7);
     // The C# float accumulator: `for (num9 = 0f; num9 < 2π; num9 += π/3)`.
+    // Its sixth sum (6.2831853f) is still below f32 2π (6.2831855f), so
+    // the loop runs SEVEN iterations — the seventh ghost closes the ring.
     let mut angle = 0.0f32;
     let step = std::f32::consts::PI / 3.0;
     while angle < std::f32::consts::PI * 2.0 {
         let rot = std::f32::consts::PI * 2.0 * lerp * 0.5 + angle;
-        // `Utils.RotatedBy` (`Utils.cs:1675-1684`): the double-precision
+        // `Utils.RotatedBy` (`Utils.cs:1744-1753`): the double-precision
         // rotation the port's `bow_launch::rotated_by` mirrors.
         let offset = crate::bow_launch::rotated_by(Vec2::new(0.0, y), rot as f64);
         out.push(DodgeGhost {
@@ -221,7 +226,7 @@ pub fn shield_raise_pulses(global_time: f32) -> (f32, f32, f32) {
 /// square for alpha (the live `render/player_layers::shield_layers`
 /// does exactly that).
 /// `num4 = timeLeft / 20` — the 20-tick parry window
-/// (`TryTogglingShield`, `Player.cs:31741-31764`, W4-f48).
+/// (`TryTogglingShield`, `Player.cs:32036-32059`, W4-f48).
 pub fn shield_parry_ghost(parry_time_left: i32) -> Option<(f32, f32, f32)> {
     if parry_time_left <= 0 {
         return None;
@@ -231,28 +236,28 @@ pub fn shield_parry_ghost(parry_time_left: i32) -> Option<(f32, f32, f32)> {
     Some((num5, 1.0 + num5, 1.0 - num4))
 }
 
-/// `Player.UpdateVisibleAccessories` (`Player.cs:36770-36777`) — the
+/// `Player.UpdateVisibleAccessories` (`Player.cs:37109-37116`) — the
 /// raised-shield slot pick: while `shieldRaised` and no shield is
 /// drawn yet (`shield == -1`), the FIRST accessory (slots 3..10 in
 /// order) with a `shieldSlot != -1` becomes the drawn shield. The
-/// `eocDash > 0` twin (`:36762-36769`) shares the arm; the port folds
+/// `eocDash > 0` twin (`:37101-37108`) shares the arm; the port folds
 /// both gates into one predicate (the caller ORs them). Returns the
 /// slot id to draw, `None` keeps the current one.
 ///
 /// W4-d115 lane 19 census: the Cross Necklace 554 itself draws NO
-/// shield — its `neckSlot = 2` (`Item.cs:7992`) rides the Acc_Neck
+/// shield — its `neckSlot = 2` (`Item.cs:6891`) rides the Acc_Neck
 /// layer (the whole visible-accessory layer family is unported, no
 /// `Acc_*` sheets in `assets.rs`); the necklace's only combat write is
-/// `longInvince` (`:15587-15590`, landed 41323c7c on the f48 branch).
+/// `longInvince` (`:15688-15691`, landed 41323c7c on the f48 branch).
 /// The "shield-raise sprite" is the SQUIRE/BRAND shield the parry
 /// machine raises (`hasRaisableShield`, the eleven `shieldSlot` rows
-/// `:13123-13126` + held 4760 — W4-f48-owned); this fn is its draw-side
+/// `:13209-13212` + held 4760 — W4-f48-owned); this fn is its draw-side
 /// slot selection.
 ///
-/// Dye fallback: the C# pick body (`Player.cs:36762-36777`) also writes
+/// Dye fallback: the C# pick body (`Player.cs:37101-37116`) also writes
 /// `cShield` inside the same arm — after `shield = shieldSlot`, if
 /// `cShieldFallback != -1` then `cShield = cShieldFallback`
-/// (`:36765-36768` for the `eocDash` twin, `:36773-36776` for the
+/// (`:37104-37107` for the `eocDash` twin, `:37112-37115` for the
 /// `shieldRaised` arm). This fn returns only the slot id; a caller
 /// wiring the layer must mirror that two-line write. The live
 /// `render/player_layers::shield_layers` currently has no `cShield`
@@ -334,7 +339,7 @@ mod tests {
         UnifiedRandom::new(12345)
     }
 
-    /// `:433-448` — the counter climbs to 30 and decays to 0, never
+    /// `:437-452` — the counter climbs to 30 and decays to 0, never
     /// past either rail; the decay runs even from a mid value.
     #[test]
     fn w4_d115_lane19_the_shadow_counter_clamps_at_30_and_0() {
@@ -351,14 +356,14 @@ mod tests {
         assert_eq!(step_shadow_dodge_count(10.0, false), 9.0);
     }
 
-    /// `:449-454` — two ghosts at ±count, one Next(-10,11) roll each,
+    /// `:453-460` — two ghosts at ±count, one Next(-10,11) roll each,
     /// the +count copy first; alpha stays in [0.45, 0.55].
     #[test]
     fn w4_d115_lane19_the_shadow_ghosts_mirror_and_roll_in_order() {
         assert!(shadow_dodge_ghosts(0.0, &mut rng()).is_none());
         let mut r = rng();
         let g = shadow_dodge_ghosts(12.0, &mut r).unwrap();
-        assert_eq!(g[0].offset, Vec2::new(12.0, 0.0), "+count first (:452)");
+        assert_eq!(g[0].offset, Vec2::new(12.0, 0.0), "+count first (:456-457)");
         assert_eq!(g[1].offset, Vec2::new(-12.0, 0.0));
         for ghost in g {
             assert!(
@@ -371,16 +376,17 @@ mod tests {
         assert_eq!(g, g2);
     }
 
-    /// `:455-467` — the ring shows only for counter 300..=270 (the
-    /// unclamped lerp gate), six ghosts, shadow = lerp; at 300 the
-    /// radius is 2 and the spin 0, at 270 the radius 120 and spin π.
+    /// `:461-474` — the ring shows only for counter 300..=270 (the
+    /// unclamped lerp gate), seven iterations (the f32 π/3 quirk), shadow
+    /// = lerp; at 300 the radius is 2 and the spin 0, at 270 the radius
+    /// 120 and spin π.
     #[test]
     fn w4_d115_lane19_the_brain_ring_gates_on_the_first_30_ticks() {
         assert!(brain_dodge_ghosts(0).is_empty());
         assert!(brain_dodge_ghosts(269).is_empty(), "lerp > 1 gates off");
         assert!(brain_dodge_ghosts(-5).is_empty());
         let start = brain_dodge_ghosts(300);
-        // `LegacyPlayerRenderer.cs:462` accumulates π/3 in f32: the sixth sum
+        // `LegacyPlayerRenderer.cs:468` accumulates π/3 in f32: the sixth sum
         // is 6.2831853 < the f32 2π (6.2831855), so the loop takes a seventh
         // step — the source's float quirk, not six exact iterations.
         assert_eq!(start.len(), 7, "the f32 π/3 accumulator takes seven steps");
@@ -442,7 +448,7 @@ mod tests {
         assert!((color - 0.5).abs() < 1e-6);
     }
 
-    /// `Player.cs:36770-36777` — the first shieldSlot accessory wins,
+    /// `Player.cs:37109-37116` — the first shieldSlot accessory wins,
     /// only while raised (or eoc-dashing) and nothing drawn yet. The
     /// Cross Necklace's neckSlot never feeds this arm.
     #[test]

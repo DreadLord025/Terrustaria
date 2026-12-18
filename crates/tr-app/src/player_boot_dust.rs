@@ -1,7 +1,7 @@
 ﻿//! W4-g66 — the rocket-boots flame drain (`Player.RocketBootVisuals`,
-//! `Player.cs:29330-29458`). Same queue convention as `player_dust`
+//! `Player.cs:29573-29702`). Same queue convention as `player_dust`
 //! (W4-d51): the tick snapshots at the C# read moment (the flame pair BEFORE
-//! the thrust velocity writes, `:26918`); this module replays on the shared
+//! the thrust velocity writes, `:27104`); this module replays on the shared
 //! `UpdatePlayers` stream in exact C# draw order.
 //!
 //! `netOffset` folds to zero (no net smoothing on the local player);
@@ -32,18 +32,18 @@ fn ndd(
         .new_dust_direct(rng, &ctx, &app.world, pos, w, h, ty, 0.0, 0.0, alpha, color, scale)
 }
 
-/// Drain `RocketBootVisuals` (`Player.cs:29330-29458`): the two flame puffs
+/// Drain `RocketBootVisuals` (`Player.cs:29573-29702`): the two flame puffs
 /// (i=0 left, i=1 right) at the foot boxes `(x−4 | x+width−4, y+height−10)`,
 /// 8×8, shifted −4 more while facing left. The per-tier switch picks
 /// type/scale/alpha, the shared Direct spawn runs, then the per-tier
 /// post-arms; the fairyBoots tail forces noGravity + noLightEmittance.
 pub(crate) fn drain_rocket_flames(app: &mut App, b: RocketFlameDust) {
-    // `:29332-29335`: no vanity tier → no flames at all.
+    // `:29575-29578`: no vanity tier → no flames at all.
     if b.vanity == 0 {
         return;
     }
     for i in 0..2 {
-        // `:29343-29349`: the box + the facing shift; `num2` is the outward
+        // `:29586-29592`: the box + the facing shift; `num2` is the outward
         // kick sign (i=0 → +2, i=1 → −2).
         let num2: f32 = if i == 0 { 2.0 } else { -2.0 };
         let mut rx = if i != 0 {
@@ -55,13 +55,13 @@ pub(crate) fn drain_rocket_flames(app: &mut App, b: RocketFlameDust) {
         if b.facing == -1 {
             rx -= 4;
         }
-        // `:29350-29354`: the defaults + the kick vector.
+        // `:29593-29597`: the defaults + the kick vector.
         let mut ty = 6;
         let mut scale = 2.5f32;
         let mut alpha = 100;
         let mut num3 = 1.0f32;
         let kick = Vec2::new(-num2 - b.vx * 0.3, 2.0 - b.vy * 0.3);
-        // `:29356-29423`: the per-tier pre-switch.
+        // `:29599-29666`: the per-tier pre-switch.
         match b.vanity {
             5 => {
                 ty = 6;
@@ -99,7 +99,7 @@ pub(crate) fn drain_rocket_flames(app: &mut App, b: RocketFlameDust) {
                 }
             }
             4 => {
-                // `:29393-29421`: the Flame Waker roll — `Next(6)` ALWAYS
+                // `:29636-29664`: the Flame Waker roll — `Next(6)` ALWAYS
                 // draws, then the dye pin, then the +2 box shift.
                 let mut num4 = {
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -140,14 +140,14 @@ pub(crate) fn drain_rocket_flames(app: &mut App, b: RocketFlameDust) {
             }
             _ => {}
         }
-        // `:29424-29427`: the shared Direct spawn + the kick folds.
+        // `:29667-29670`: the shared Direct spawn + the kick folds.
         let idx = ndd(app, Vec2::new(rx as f32, ry as f32), 8, 8, ty, alpha, Color::default(), scale);
         {
             let d = app.dust.slot_mut(idx);
             d.velocity += kick;
             d.velocity *= num3;
         }
-        // `:29428-29452`: the per-tier post-switch.
+        // `:29671-29695`: the per-tier post-switch.
         match b.vanity {
             5 | 1 => {
                 app.dust.slot_mut(idx).no_gravity = true;
@@ -168,7 +168,7 @@ pub(crate) fn drain_rocket_flames(app: &mut App, b: RocketFlameDust) {
             }
             _ => {}
         }
-        // `:29453-29457`: the fairyBoots tail.
+        // `:29696-29700`: the fairyBoots tail.
         if b.fairy_boots {
             let d = app.dust.slot_mut(idx);
             d.no_gravity = true;
@@ -185,17 +185,17 @@ fn roll(app: &mut App, n: i32) -> bool {
         == 0
 }
 
-/// Drain the `PlayerFrame` walking-effect rolls (`Player.cs:35996-36136`).
+/// Drain the `PlayerFrame` walking-effect rolls (`Player.cs:36334-36474`).
 /// The arms are sequential ifs in source order; the non-matching armor
 /// gates short-circuit BEFORE their rolls. The `isDisplayDollOrInanimate`
-/// wrapper (`:36013`) is always false for the live player.
+/// wrapper (`:36351`) is always false for the live player.
 pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
     let (h, bo, l) = (b.head, b.body, b.legs);
     let pos = Vec2::new(b.x, b.y);
     let trail = Vec2::new(b.x - b.vx * 2.0, b.y - 2.0 - b.vy * 2.0);
     let bw = b.width as i32;
     let bh = b.height as i32;
-    // `:35996-36012`: the Red's armor sparkle — head 267 / body 236 / legs
+    // `:36334-36350`: the Red's armor sparkle — head 267 / body 236 / legs
     // 219|220, miscCounter % 15, then 1/3. The scale sign roll, the offset,
     // the rotation draw, alpha 254, velocity.X, noGravity.
     if h == 267 && bo == 236 && (l == 219 || l == 220) && b.misc_counter % 15 == 0 && roll(app, 3) {
@@ -212,7 +212,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.velocity.x = num2 * 0.2;
         d.no_gravity = true;
     }
-    // `:36015-36022`: the Jim/Crowno set sparkle — 1/10 type-43 magenta.
+    // `:36353-36360`: the Jim/Crowno set sparkle — 1/10 type-43 magenta.
     if ((bo == 68 && l == 57 && h == 106) || (bo == 74 && l == 63 && h == 106)) && roll(app, 10) {
         let idx = nd(app, trail, bw, bh, 43, 0.0, 0.0, 100, Color::new(255, 0, 255, 255), 0.3);
         let d = app.dust.slot_mut(idx);
@@ -220,7 +220,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.no_gravity = true;
         d.velocity *= 2.0;
     }
-    // `:36023-36027`: the Vortex (27) stealth glow — no draws, the centre
+    // `:36361-36365`: the Vortex (27) stealth glow — no draws, the centre
     // light feeds `entity_lights` (the Chillet convention). The gate needs
     // the VISIBLE wing (`wings`) to equal the gameplay wing (`wingsLogic`):
     // a hidden wing accessory on the ground/mount, or a vanity-only wing,
@@ -230,16 +230,16 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         app.entity_lights
             .add((b.cx / 16.0) as i32, (b.cy / 16.0) as i32, [num4, num4 * 0.9, num4 * 0.2]);
     }
-    // `:36028-36036`: the full Shadow set (5/5/5) — 1/10 type-14. (The
+    // `:36366-36374`: the full Shadow set (5/5/5) — 1/10 type-14. (The
     // socialShadowRocketBoots grant is the tick's, `update_frames`.)
     if h == 5 && bo == 5 && l == 5 && roll(app, 10) {
         let _ = nd(app, pos, bw, bh, 14, 0.0, 0.0, 200, Color::default(), 1.2);
     }
-    // `:36041-36049`: the Ancient Shadow set (74/48/44) — the same roll.
+    // `:36379-36387`: the Ancient Shadow set (74/48/44) — the same roll.
     if h == 74 && bo == 48 && l == 44 && roll(app, 10) {
         let _ = nd(app, pos, bw, bh, 14, 0.0, 0.0, 200, Color::default(), 1.2);
     }
-    // `:36050-36066`: the Chlorophyte set (57/37/35) — 1/10, or 1/2 while
+    // `:36388-36404`: the Chlorophyte set (57/37/35) — 1/10, or 1/2 while
     // walking; type-115, fadeIn 1.5, the velocity folds.
     if h == 57 && bo == 37 && l == 35 {
         let max = if b.walking { 2 } else { 10 };
@@ -252,7 +252,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
             d.velocity += Vec2::new(b.vx, b.vy) * 0.2;
         }
     }
-    // `:36067-36078`: the Molten set (6/6/6) — two type-6 fires while
+    // `:36405-36416`: the Molten set (6/6/6) — two type-6 fires while
     // walking and NOT rocket-framed.
     if h == 6 && bo == 6 && l == 6 && b.walking && !b.rocket_frame {
         for _ in 0..2 {
@@ -264,7 +264,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
             d.velocity.y -= b.vy * 0.5;
         }
     }
-    // `:36079-36086`: the Necro set (8/8/8) — one type-40 while walking.
+    // `:36417-36424`: the Necro set (8/8/8) — one type-40 while walking.
     if h == 8 && bo == 8 && l == 8 && b.walking {
         let idx = nd(app, trail, bw, bh, 40, 0.0, 0.0, 50, Color::default(), 1.4);
         let d = app.dust.slot_mut(idx);
@@ -272,7 +272,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.velocity.x = b.vx * 0.25;
         d.velocity.y = b.vy * 0.25;
     }
-    // `:36087-36098`: the Ninja set (9/9/9) — the Molten shape.
+    // `:36425-36436`: the Ninja set (9/9/9) — the Molten shape.
     if h == 9 && bo == 9 && l == 9 && b.walking && !b.rocket_frame {
         for _ in 0..2 {
             let idx = nd(app, trail, bw, bh, 6, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -283,7 +283,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
             d.velocity.y -= b.vy * 0.5;
         }
     }
-    // `:36099-36105`: the Wizard set (body 18 / legs 17 / head 32-34) —
+    // `:36437-36443`: the Wizard set (body 18 / legs 17 / head 32-34) —
     // 1/10 type-43, velocity zeroed.
     if bo == 18 && l == 17 && (h == 32 || h == 33 || h == 34) && roll(app, 10) {
         let idx = nd(app, trail, bw, bh, 43, 0.0, 0.0, 100, Color::default(), 0.3);
@@ -291,7 +291,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.fade_in = 0.8;
         d.velocity *= 0.0;
     }
-    // `:36106-36112`: the Hallowed/Titanium sets — airborne + walking +
+    // `:36444-36450`: the Hallowed/Titanium sets — airborne + walking +
     // 1/10 type-43, velocity zeroed.
     if (bo == 24 || bo == 229)
         && (l == 23 || l == 212)
@@ -305,7 +305,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.fade_in = 0.8;
         d.velocity *= 0.0;
     }
-    // `:36113-36123`: the Turtle set (body 36 / head 56) — two type-106
+    // `:36451-36461`: the Turtle set (body 36 / head 56) — two type-106
     // shell motes at the foot line while grounded + walking.
     if bo == 36 && h == 56 && b.walking && b.vy == 0.0 {
         for _ in 0..2 {
@@ -316,7 +316,7 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
             d.velocity *= 0.2;
         }
     }
-    // `:36124-36136`: the Frost set (27/46/26) — two type-76 motes on the
+    // `:36462-36474`: the Frost set (27/46/26) — two type-76 motes on the
     // even misc ticks while grounded + walking (the coldDash shape).
     if bo == 27 && h == 46 && l == 26 && b.walking && b.vy == 0.0 && b.misc_counter % 2 == 0 {
         for j in 0..2 {
@@ -391,7 +391,7 @@ mod tests {
         (Vec2::new(px, py), Vec2::new(vx, vy), sc)
     }
 
-    /// `:29332-29335` — vanity 0 spawns nothing, draws nothing.
+    /// `:29575-29578` — vanity 0 spawns nothing, draws nothing.
     #[test]
     fn w4_g66_no_vanity_no_flames() {
         let mut app = rig(0x5EED);
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), UnifiedRandom::new(0x5EED));
     }
 
-    /// `:29358-29435` — the tier-5 pair: two type-6 flames, the kick folds,
+    /// `:29601-29604`/`:29667-29675` — the tier-5 pair: two type-6 flames, the kick folds,
     /// noGravity; the type-6 tweak chain rides each spawn (7 draws each).
     #[test]
     fn w4_g66_the_hellfire_flame_pair_kicks_outward() {
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:29369-29373` + `:29442-29451` — the tier-3 pair: type 76, ×0.05 +
+    /// `:29612-29616` + `:29685-29694` — the tier-3 pair: type 76, ×0.05 +
     /// Y+0.15, noLight, the 1/2 noGravity/scale-1.75 roll per puff.
     #[test]
     fn w4_g66_the_frost_flame_pair_rolls_the_float() {
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:29379-29392` — the tier-2 fairy arm: ONE Next(6) type roll per
+    /// `:29622-29635` — the tier-2 fairy arm: ONE Next(6) type roll per
     /// puff, the ×0.1 fold, the fairyBoots noGravity/noLightEmittance tail.
     #[test]
     fn w4_g66_the_fairy_flame_pair_rolls_per_puff() {
@@ -480,7 +480,7 @@ mod tests {
             let (pos, mut vel, mut sc) = default_block(&mut rng, Vec2::new(rx, 632.0), 8, 8, 2.0);
             let kick = Vec2::new(-num2 - b.vx * 0.3, 2.0 - b.vy * 0.3);
             if matches!(ty, 61 | 64 | 63 | 242) {
-                // The type-6-family tweak (`Dust.cs:214-219`; the list
+                // The type-6-family tweak (`Dust.cs:221-226`; the list
                 // includes 242 as well as 59..=65). It runs INSIDE NewDust,
                 // i.e. on the jitter velocity BEFORE the kick fold.
                 let vy = rng.next_range(-10, 6) as f32 * 0.1;
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:29393-29421` — the tier-4 Flame Waker: the Next(6) always draws;
+    /// `:29636-29664` — the tier-4 Flame Waker: the Next(6) always draws;
     /// 0/1 → the green 278 spark (the colour float + the 1/5 fadeIn), else
     /// the 107 flame at ×0.5. The dye pin forces the 107 arm.
     #[test]
@@ -602,7 +602,7 @@ mod tests {
         }
     }
 
-    /// `:35996-36012` — the Red's sparkle: the %15 cadence + 1/3 gate, the
+    /// `:36334-36350` — the Red's sparkle: the %15 cadence + 1/3 gate, the
     /// scale float, the sign roll, the rotation draw; alpha 254.
     #[test]
     fn w4_g66_the_reds_sparkle_rotates_and_signs() {
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), UnifiedRandom::new(seed));
     }
 
-    /// `:36050-36066` — the Chlorophyte aura: 1/2 while walking, 1/10 at
+    /// `:36388-36404` — the Chlorophyte aura: 1/2 while walking, 1/10 at
     /// rest; the velocity folds.
     #[test]
     fn w4_g66_the_chlorophyte_aura_widens_while_walking() {
@@ -670,7 +670,7 @@ mod tests {
         }
     }
 
-    /// `:36067-36098` — the Molten/Ninja fire pair: two type-6 puffs with
+    /// `:36405-36436` — the Molten/Ninja fire pair: two type-6 puffs with
     /// the tweak chain, the −vel/2 folds; the rocketFrame gate skips them.
     #[test]
     fn w4_g66_the_molten_fire_pair_skips_on_rocket_frame() {
@@ -709,7 +709,7 @@ mod tests {
         assert!(live(&app).iter().all(|d| d.dust_type == 6));
     }
 
-    /// `:36023-36027` — the Vortex stealth glow: no draws, the centre light
+    /// `:36361-36365` — the Vortex stealth glow: no draws, the centre light
     /// scales with stealth.
     #[test]
     fn w4_g66_the_vortex_stealth_glow_draws_nothing() {
@@ -756,7 +756,7 @@ mod tests {
         p.update(&w, crate::player::PlayerInput::default());
         assert!(!p.social_shadow_rocket_boots);
     }
-    /// `:36106-36112` — the Hallowed aura: airborne + walking + 1/10; the
+    /// `:36444-36450` — the Hallowed aura: airborne + walking + 1/10; the
     /// grounded tick refuses without a draw.
     #[test]
     fn w4_g66_the_hallowed_aura_needs_air() {
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), UnifiedRandom::new(seed));
     }
 
-    /// `:36113-36136` — the Turtle shell motes and the Frost %2 pair.
+    /// `:36451-36474` — the Turtle shell motes and the Frost %2 pair.
     #[test]
     fn w4_g66_the_turtle_and_frost_foot_motes() {
         // Turtle: two type-106 at the foot line, fadeIn 1, velocity x0.2.
