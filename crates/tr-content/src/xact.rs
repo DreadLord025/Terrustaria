@@ -94,7 +94,9 @@ impl MiniFormat {
                 ];
                 // `wBlockAlign` is an 8-bit field but the conversion table has
                 // only 17 rows; `xwbdump.cpp` falls through to `return 0`.
-                WMA.get((self.block_align_field & 0x1F) as usize)
+                // Index the full 0..=255 field (masking with `& 0x1F` aliased
+                // 32/48/64/... back onto rows 0/16/... instead of returning 0).
+                WMA.get(self.block_align_field as usize)
                     .copied()
                     .unwrap_or(0)
             }
@@ -315,17 +317,26 @@ impl XactSoundBank {
             bail!("not a sound bank");
         }
         let u16_at = |o: usize| -> Result<u16> {
-            raw.get(o..o + 2)
+            raw.get(o..)
+                .and_then(|b| b.get(..2))
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
                 .context("sound bank truncated")
         };
         let u32_at = |o: usize| -> Result<u32> {
-            raw.get(o..o + 4)
+            raw.get(o..)
+                .and_then(|b| b.get(..4))
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .context("sound bank truncated")
         };
 
         let simple_count = u16_at(0x13)? as usize;
+        let complex_count = u16_at(0x15)?;
+        let variation_count = u16_at(0x17)?;
+        if complex_count != 0 || variation_count != 0 {
+            bail!(
+                "sound bank has unsupported complex cues/variations ({complex_count} complex, {variation_count} variations)"
+            );
+        }
         let simple_off = u32_at(0x22)? as usize;
         let name_entries_off = u32_at(0x42)? as usize;
 
@@ -340,20 +351,35 @@ impl XactSoundBank {
 
         let mut cues = Vec::with_capacity(simple_count);
         for i in 0..simple_count {
-            let cue = simple_off + i * 5;
-            let Some(sound_off) = raw
-                .get(cue + 1..cue + 5)
+            // File-supplied offsets are raw u32 values; checked arithmetic keeps
+            // them from wrapping a 32-bit `usize` past the bounds checks below.
+            let Some(cue) = i.checked_mul(5).and_then(|row| simple_off.checked_add(row)) else {
+                break;
+            };
+            let Some(sound_off) = cue
+                .checked_add(1)
+                .zip(cue.checked_add(5))
+                .and_then(|(start, end)| raw.get(start..end))
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
             else {
                 break;
             };
             // Tolerate a truncated name-table record the same way the cue-record
             // loop above does, instead of discarding every cue already parsed.
-            let Ok(name_off) = u32_at(name_entries_off + i * 6) else {
+            let Some(name_entry) = i
+                .checked_mul(6)
+                .and_then(|row| name_entries_off.checked_add(row))
+            else {
+                break;
+            };
+            let Ok(name_off) = u32_at(name_entry) else {
                 break;
             };
             let name_off = name_off as usize;
-            if name_off >= raw.len() || sound_off + 12 > raw.len() {
+            let Some(sound_end) = sound_off.checked_add(12) else {
+                continue;
+            };
+            if name_off >= raw.len() || sound_end > raw.len() {
                 continue;
             }
             let name = read_cstr(name_off);
@@ -404,12 +430,41 @@ pub fn parse_wave_bank_entry(path: &Path, index: usize) -> Result<Option<XactWav
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     fn content_dir() -> Option<std::path::PathBuf> {
         let dir = std::env::var_os("TR_CONTENT").map(std::path::PathBuf::from)?;
         let wb = dir.join("Wave Bank.xwb");
         wb.exists().then_some(dir)
+    }
+
+    fn with_temp_xsb(bytes: &[u8], f: impl FnOnce(&std::path::Path)) {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "tr-content-xact-{}-{}.xsb",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        f(&path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Minimal synthetic SDBK with one simple cue `Music_1` -> bank 0, track 5.
+    fn minimal_sound_bank() -> Vec<u8> {
+        let mut raw = vec![0u8; 0xB0];
+        raw[0..4].copy_from_slice(b"SDBK");
+        raw[0x13..0x15].copy_from_slice(&1u16.to_le_bytes()); // simpleCueCount
+        raw[0x22..0x26].copy_from_slice(&0x90u32.to_le_bytes()); // simpleCues
+        raw[0x42..0x46].copy_from_slice(&0x96u32.to_le_bytes()); // cue name entries
+        raw[0x91..0x95].copy_from_slice(&0xA4u32.to_le_bytes()); // simple cue soundOffset
+        raw[0x96..0x9A].copy_from_slice(&0x9Cu32.to_le_bytes()); // nameOffset
+        raw[0x9C..0xA4].copy_from_slice(b"Music_1\0");
+        raw[0xAD..0xAF].copy_from_slice(&5u16.to_le_bytes()); // trackIndex @+9
+        raw[0xAF] = 0; // waveBankIndex @+11
+        raw
     }
 
     #[test]
@@ -430,8 +485,66 @@ mod tests {
         // returns 0 outside it instead of indexing out of bounds.
         let in_range = MiniFormat::decode(0b11 | (16 << 23));
         assert_eq!(in_range.block_align(), 1280);
-        assert_eq!(MiniFormat::decode(0b11 | (17 << 23)).block_align(), 0);
-        assert_eq!(MiniFormat::decode(0b11 | (0xFF << 23)).block_align(), 0);
+        // The full 0..=255 field indexes the 17-row table: 32/48/64/80/96 used
+        // to alias onto rows 0/16/0/16/0 through an `& 0x1F` mask (32 -> 929).
+        for field in [17u32, 31, 32, 33, 48, 63, 64, 80, 96, 0xFF] {
+            assert_eq!(
+                MiniFormat::decode(0b11 | (field << 23)).block_align(),
+                0,
+                "wBlockAlign {field} is outside the 17-row WMA table"
+            );
+        }
+    }
+
+    #[test]
+    fn sound_bank_loads_a_simple_cue_and_rejects_complex_or_variation_tables() {
+        let raw = minimal_sound_bank();
+        with_temp_xsb(&raw, |path| {
+            let bank = XactSoundBank::load(path).expect("simple bank loads");
+            assert_eq!(bank.cues, vec![("Music_1".to_string(), 0, 5)]);
+        });
+        // complexCueCount @0x15 and variationCount @0x17: retail is 104/0/0, and
+        // the loader only implements the simple-cue table, so a non-zero count
+        // must be rejected instead of silently producing a truncated cue list.
+        for (complex, variation) in [(1u16, 0u16), (0, 1), (3, 4)] {
+            let mut raw = minimal_sound_bank();
+            raw[0x15..0x17].copy_from_slice(&complex.to_le_bytes());
+            raw[0x17..0x19].copy_from_slice(&variation.to_le_bytes());
+            with_temp_xsb(&raw, |path| {
+                let err = XactSoundBank::load(path).expect_err("complex/variation bank must bail");
+                let msg = format!("{err:#}");
+                assert!(
+                    msg.contains("complex cues/variations"),
+                    "unexpected error: {msg}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn sound_bank_offsets_do_not_overflow_or_panic_on_malformed_files() {
+        // `soundOffset` near u32::MAX: `sound_off + 12` wrapped on a 32-bit
+        // `usize` and slipped past the old `> raw.len()` guard.
+        for sound_off in [0xFFFF_FFF5u32, u32::MAX] {
+            let mut raw = minimal_sound_bank();
+            raw[0x91..0x95].copy_from_slice(&sound_off.to_le_bytes());
+            with_temp_xsb(&raw, |path| {
+                let bank =
+                    XactSoundBank::load(path).expect("malformed cue record is skipped");
+                assert!(bank.cues.is_empty());
+            });
+        }
+        // Header offsets at u32::MAX: `simple_off + i * 5` and
+        // `name_entries_off + i * 6` overflowed a 32-bit `usize`.
+        for field in [0x22usize..0x26, 0x42..0x46] {
+            let mut raw = minimal_sound_bank();
+            raw[field].copy_from_slice(&u32::MAX.to_le_bytes());
+            with_temp_xsb(&raw, |path| {
+                let bank =
+                    XactSoundBank::load(path).expect("out-of-range offset stops the loop");
+                assert!(bank.cues.is_empty());
+            });
+        }
     }
 
     #[test]
