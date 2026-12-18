@@ -1077,7 +1077,16 @@ impl App {
                     // and `FreezeTime`, while both the AmbienceServer and the
                     // slime sky walk `max(1, dayRate)` iterations.
                     let day_rate = crate::world_sim::weather::weather_day_rate(self);
-                    {
+                    // `Main.cs:17489`: `if ((dedServ || (netMode != 1 &&
+                    // !gameMenu && !gamePaused)) && AmbienceServer != null)
+                    // AmbienceServer.Update();` — a client (`netMode == 1`)
+                    // never updates the server-side scheduler. The in-world
+                    // branch already implies `!gameMenu` and this phase runs
+                    // under `!gamePaused`; a dedicated server (`dedServ`) has
+                    // no port counterpart. `SkyManager.Instance.Update`
+                    // (`:17414`) has no netMode gate, so the slime sky below
+                    // stays outside this arm.
+                    if !self.is_client() {
     let ambience = &mut self.ambience;
     // The scheduler's draws ride the bare-`Main.rand` stand-in
     // (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
@@ -1159,7 +1168,11 @@ impl App {
     fn event_skies_phase(&mut self, dt: f32) {
         self.phase("event_skies");
         let wind = self.wind.speed_current;
-        let day_rate = self.world.day_rate();
+        // `SkyManager.Update` (`SkyManager.cs:26`: `int num = Main.dayRate;`)
+        // reads the folded `Main.dayRate` (`Main.UpdateTimeRate`,
+        // `Main.cs:6199-6219` — the `ModifyTimeRate` slider and `FreezeTime`),
+        // not the bare `World::day_rate()`.
+        let day_rate = crate::world_sim::weather::weather_day_rate(self);
         let sh = self.screen_size().1;
         // `GenerateBalloons` reads `Main.screenPosition.Y` (`PartySky.cs:103`),
         // which is the UNSCALED view top — `Camera.UnscaledSize` is
@@ -1212,7 +1225,7 @@ impl App {
     // itself runs before the frame's pause gate (F-04), so the fold is
     // explicit here.
     if self.window_focused && !self.game_paused {
-        let sky_iters = self.world.day_rate().max(1);
+        let sky_iters = day_rate.max(1);
         for _ in 0..sky_iters {
             self.sandstorm_sky.update(dt);
         }
@@ -1229,10 +1242,10 @@ impl App {
         let lanterns_up = crate::world_events::lanterns_up(&self.world_events);
         let wind = self.wind.speed_current;
         let (max_x, surface) = (self.world.width, self.world.world_surface);
-        let day_rate = self.world.day_rate().max(1);
+        let lantern_iters = day_rate.max(1);
         let sky = &mut self.lantern_sky;
         self.lantern_sky_step.tick(dt, |_| {
-            for _ in 0..day_rate {
+            for _ in 0..lantern_iters {
                 sky.update(lanterns_up, wind, max_x, surface);
             }
         });
@@ -1587,19 +1600,16 @@ impl App {
         drawn
     }
 
-    /// The world-branch tail's camera walks (`Main.cs:17814-17815`, S1-B-4)
-    /// and `SceneState.Update` (`:17816`) — they freeze with the world step.
-    fn camera_scene_tail(&mut self, dt: f32, screen: Vec2) {
-                    // `Chest.UpdateChestFrames()` (`Main.cs:17810`): the lid
-                    // animation ticks after `UpdateWorld_ServerOrClient` and
-                    // before the camera walks — the port's slot is the head
-                    // of this step-gated tail (S1-P-i43). The eat chime
-                    // (`Chest.cs:3628-3631`, `PlaySound(7, chest centre)`)
-                    // plays for every cue the walk reports — the int overload
-                    // consumes one case-7 `Next(-10, 11)` pitch draw on the
-                    // BARE stream (the `:17810` call site sits outside every
-                    // SwapRandom block, the Lead's faithful-cue decision).
-                    // Dormant until the eat timer's producer lands.
+    /// `Chest.UpdateChestFrames()` (`Main.cs:18090`): the lid animation ticks
+    /// after `UpdateWorld_ServerOrClient` (`:18088`) and before
+    /// `_ambientWindSys.Update()` (`:18091`) — the C# order. The eat chime
+    /// (`Chest.cs:3628-3631`, `PlaySound(7, chest centre)`)
+    /// plays for every cue the walk reports — the int overload
+    /// consumes one case-7 `Next(-10, 11)` pitch draw on the
+    /// BARE stream (the `:18090` call site sits outside every
+    /// SwapRandom block, the Lead's faithful-cue decision).
+    /// Dormant until the eat timer's producer lands.
+    fn chest_frames_phase(&mut self) {
                     let open = self.open_container();
                     let eat_cues =
                         crate::chest::update_chest_frames(&mut self.world_chests, open);
@@ -1611,6 +1621,11 @@ impl App {
                             self.rngs.global(),
                         );
                     }
+    }
+
+    /// The world-branch tail's camera walks (`Main.cs:17814-17815`, S1-B-4)
+    /// and `SceneState.Update` (`:17816`) — they freeze with the world step.
+    fn camera_scene_tail(&mut self, dt: f32, screen: Vec2) {
                     let mut camera_state = std::mem::take(&mut self.camera_state);
                     crate::world_sim::camera::update_camera_pan(self, &mut camera_state);
                     crate::world_sim::camera::update_camera_lerp(self, &mut camera_state);
@@ -1760,6 +1775,13 @@ impl App {
             // before `UpdateWorld_Time` (`:17797`).
             self.floating_text_phase(screen);
             self.time_phase(dt);
+            // `Main.cs:18079`: `tileSolid[379] = true` after `UpdateWorld_Time`
+            // and BEFORE the `if (!gameMenu || netMode == 2)` WorldGen gate
+            // (`:18080`). The bubble re-arm is unconditional, so a client
+            // (`netMode == 1`, which skips the WorldGen/liquid half below)
+            // still restores it; the old restore lived only in
+            // `LiquidSystem::update_world_tick`, which a client never reaches.
+            self.liquids.set_bubble_solid(true);
             // `UpdateWorld_WorldGenAndInvasion` returns on a client
             // (`Main.cs:18101-18104`): the WorldGen group is local/server
             // only, so a client never runs wiring/tile-entities/lunar/liquid/
@@ -1775,6 +1797,11 @@ impl App {
             // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806-17808`): the
             // net sync after `WorldGen.UpdateWorld`, on the step gate.
             self.net_phase(dt);
+            // `Main.cs:18090`: `Chest.UpdateChestFrames()` runs after the
+            // `UpdateServerOrClient` scope and BEFORE `_ambientWindSys.Update()`
+            // (`:18091`), so the chest eat chime's pitch draw precedes the
+            // wind-gore `Main.rand` draws.
+            self.chest_frames_phase();
             // `Main.cs:18091` — `_ambientWindSys.Update()`: after the
             // `UpdateServerOrClient` scope, before the camera walks.
             self.ambient_wind_phase();
@@ -2027,5 +2054,136 @@ mod w4_e18_reveal_driver_tests {
         app.map.as_mut().unwrap().update_map = Some([40, 40, 100, 60]);
         app.map_reveal_consume(false);
         assert!(!app.map.as_ref().unwrap().changes_queued());
+    }
+}
+
+/// F207 (AUDIT 3) witnesses for the `app/frame/world.rs` clusters.
+#[cfg(test)]
+mod fix_f207_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::creative::{PowerId, PowerState};
+    use crate::player::Player;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app
+    }
+
+    /// c0160 — `Main.cs:18033` clears `tileSolid[379]` at the tick head and
+    /// `:18079` re-arms it unconditionally after `UpdateWorld_Time`, BEFORE
+    /// the `!gameMenu || netMode == 2` gate (`:18080`). The port restores it
+    /// in `update_world_frame`, so a client (whose WorldGen/liquid half is
+    /// skipped, `:18101-18104`) and a full entity half both leave 379 solid.
+    #[test]
+    fn fix_f207_bubble_379_is_rearmed_before_the_client_gate() {
+        let mut app = in_world_app();
+        let mut bubble = tr_core::Tile {
+            kind: 379,
+            ..Default::default()
+        };
+        bubble.flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(
+            app.liquids.tile_is_solid(&bubble),
+            "stock tileSolid[379] is true (`Main.cs:9468`)"
+        );
+        app.world_step_head();
+        assert!(
+            !app.liquids.tile_is_solid(&bubble),
+            "`Main.cs:18033`: the entity half runs with 379 non-solid"
+        );
+        app.frame();
+        assert!(
+            app.liquids.tile_is_solid(&bubble),
+            "`Main.cs:18079`: 379 is re-armed after UpdateWorld_Time"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+        // The restore must sit AFTER `UpdateWorld_Time` and BEFORE the
+        // client-gated WorldGen half (`Main.cs:18079` vs `:18080`), which is
+        // the arm a client (`netMode == 1`) actually reaches — the runtime
+        // frame above cannot observe that separation on a single-player app
+        // (its liquid phase re-arms too). The needles are assembled at run
+        // time so this test's own source never matches the scan.
+        let src = include_str!("world.rs");
+        let time_needle = ["self.time_phase", "(dt);"].concat();
+        let restore_needle = ["self.liquids.set_bubble_solid", "(true);"].concat();
+        let gate_needle = ["self.wiring_phase", "(dt);"].concat();
+        let time = src.find(time_needle.as_str()).expect("time phase call");
+        let restore = src.find(restore_needle.as_str()).expect("bubble re-arm");
+        let gate = src.find(gate_needle.as_str()).expect("client-gated WorldGen half");
+        assert!(
+            time < restore && restore < gate,
+            "`Main.cs:18079` tileSolid[379] = true sits after UpdateWorld_Time and before the `:18080` client gate"
+        );
+    }
+
+    /// c0166 — `Main.cs:17489`: `if ((dedServ || (netMode != 1 && !gameMenu &&
+    /// !gamePaused)) && AmbienceServer != null) AmbienceServer.Update();` —
+    /// the server-side scheduler is skipped on a client (`netMode == 1`).
+    /// Source pin: the `!self.is_client()` arm wraps `ambience.update` inside
+    /// `ambience_phase`; the slime sky below it stays outside the arm.
+    #[test]
+    fn fix_f207_ambience_server_update_skips_clients() {
+        let src = include_str!("world.rs");
+        let phase_needle = ["fn ambience_phase", "(&mut self, dt: f32)"].concat();
+        let gate_needle = ["if !self.is_client()", " {"].concat();
+        let update_needle = ["ambience.update", "(dt, &ctx, ambience_rng);"].concat();
+        let phase = src.find(phase_needle.as_str()).expect("ambience_phase");
+        let gate = src.find(gate_needle.as_str()).expect("client gate");
+        let update = src.find(update_needle.as_str()).expect("ambience.update call");
+        assert!(
+            phase < gate && gate < update,
+            "`Main.cs:17489`: ambience.update is gated on !is_client()"
+        );
+    }
+
+    /// c0167 — `SkyManager.Update` (`SkyManager.cs:26`) reads `Main.dayRate`
+    /// (folded by `Main.UpdateTimeRate`, `Main.cs:6199-6219`), not the bare
+    /// `World::day_rate()`. With the creative 5x slider, `max(1, dayRate)`
+    /// walks the sandstorm sky five times per call.
+    #[test]
+    fn fix_f207_event_skies_walk_the_folded_main_day_rate() {
+        let mut app = in_world_app();
+        app.creative_powers
+            .set(PowerId::TimeRate, PowerState::Slider(5.0));
+        assert_eq!(crate::world_sim::weather::weather_day_rate(&app), 5);
+        app.sandstorm_sky.activate();
+        // 5 iterations of 0.1: opacity 0 -> 0.5.
+        app.event_skies_phase(0.1);
+        // Back to 1x; deactivate and fade 0.3 in one iteration: 0.5 - 0.3 =
+        // 0.2 stays active. The unfolded World::day_rate() == 1 would have
+        // left 0.1 after the first call and deactivated on the fade.
+        app.creative_powers
+            .set(PowerId::TimeRate, PowerState::Slider(1.0));
+        app.sandstorm_sky.deactivate();
+        app.event_skies_phase(0.3);
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+        assert!(
+            app.sandstorm_sky.is_active(),
+            "SkyManager.Update walks max(1, Main.dayRate) = the folded weather_day_rate"
+        );
+    }
+
+    /// c0170 — `Main.cs:18090-18091`: `Chest.UpdateChestFrames()` precedes
+    /// `_ambientWindSys.Update()`. Source pin: the call in
+    /// `update_world_frame` must sit before the wind phase (the chest block
+    /// used to be the head of `camera_scene_tail`, after it).
+    #[test]
+    fn fix_f207_chest_frames_run_before_ambient_wind() {
+        let src = include_str!("world.rs");
+        // Assembled at run time so this test's own source never matches.
+        let chest_needle = ["self.chest_frames_phase", "();"].concat();
+        let wind_needle = ["self.ambient_wind_phase", "();"].concat();
+        let chest = src
+            .find(chest_needle.as_str())
+            .expect("update_world_frame calls chest_frames_phase");
+        let wind = src
+            .find(wind_needle.as_str())
+            .expect("update_world_frame calls ambient_wind_phase");
+        assert!(
+            chest < wind,
+            "`Main.cs:18090` Chest.UpdateChestFrames() must run before `:18091` _ambientWindSys.Update()"
+        );
     }
 }
