@@ -116,12 +116,21 @@ impl<'a> Reader<'a> {
     }
 
     /// A 7-bit-encoded length prefix followed by that many payload bytes.
+    ///
+    /// The length accumulates in a 32-bit word with wrapping semantics, like
+    /// .NET `BinaryReader.Read7BitEncodedInt` (`int count; count |= (b & 0x7F)
+    /// << shift`): a five-byte terminator whose low nibble is 0 (e.g. `0x10`)
+    /// shifts its high bits past bit 31, so `[0x80, 0x80, 0x80, 0x80, 0x10]` is
+    /// length 0 (C# `ReadString` returns `""`) rather than 2^32. A negative
+    /// `int` result is rejected like `ReadString`'s `if (stringLength < 0)
+    /// throw new IOException(...)`, and a sixth continuation byte is rejected
+    /// like `Read7BitEncodedInt`'s `shift == 35` `FormatException`.
     fn cs_string_bytes(&mut self) -> Option<&'a [u8]> {
-        let mut len = 0usize;
+        let mut len = 0u32;
         let mut shift = 0u32;
         loop {
             let b = self.u8()?;
-            len |= ((b & 0x7f) as usize) << shift;
+            len |= ((b & 0x7f) as u32) << shift;
             if b & 0x80 == 0 {
                 break;
             }
@@ -130,7 +139,11 @@ impl<'a> Reader<'a> {
                 return None;
             }
         }
-        self.take(len)
+        // `ReadString` throws IOException on a negative length (`int` sign).
+        if (len as i32) < 0 {
+            return None;
+        }
+        self.take(len as usize)
     }
 }
 
@@ -151,17 +164,17 @@ const MAX_TILES_Y: i32 = 2400;
 /// The port's own container format (`tr_core::save`), not a decompiled layout:
 /// `save.rs:740-747` writes it and `save.rs:1508-1528` reads it, `Main.cs` has
 /// no counterpart — the listing stands in for `WorldFileData`
-/// (`WorldFileData.cs:75`'s `IsValid` is `LoadStatus == Ok`, the port's `valid`
+/// (`WorldFileData.cs:87`'s `IsValid` is `LoadStatus == Ok`, the port's `valid`
 /// below).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TrwldHeader {
     /// The world name; `None` when the prefix is truncated before it.
     pub name: Option<String>,
     /// The world width; 1 when the prefix is truncated (`FromInvalidWorld`'s
-    /// 1x1 world, `WorldFileData.cs:357`).
+    /// 1x1 world, `WorldFileData.cs:360`).
     pub width: i32,
     /// `WorldFileData.GameMode` (`Main.GameMode`) from the v19 header
-    /// (`save.rs`'s writer / `WorldFile.cs:1240`); a pre-v19 `.trwld` has no
+    /// (`save.rs`'s writer / `WorldFile.cs:1257`); a pre-v19 `.trwld` has no
     /// field and reports 0/Classic (the pre-K5-1 hard-code).
     pub game_mode: u8,
     /// v22: the classic seed bitmask (`World.seeds`, the C#
@@ -176,14 +189,14 @@ pub struct TrwldHeader {
     /// false.
     pub defeated_moon_lord: bool,
     /// v23: `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks (the
-    /// `WorldFile.cs:1250` value), duplicated into the fixed prefix so the
+    /// `WorldFile.cs:1267` value), duplicated into the fixed prefix so the
     /// listing can render the "Created:" panel without reading the tile body.
     /// `0` when the header predates v23 (the loader's `File.GetCreationTime`
-    /// fallback, `WorldFile.cs:301-310`).
+    /// fallback, `WorldFile.cs:309`).
     pub creation_time: i64,
     /// v23: `WorldFileData.LastPlayed` as `DateTime.ToBinary` ticks (the
-    /// `WorldFile.cs:1251` / `:313` value). `0` pre-v23 (the loader's
-    /// `File.GetLastWriteTimeUtc` fallback, `:315-317`).
+    /// `WorldFile.cs:1268` / `:317` value). `0` pre-v23 (the loader's
+    /// `File.GetLastWriteTimeUtc` fallback, `:319-321`).
     pub last_played: i64,
     /// The prefix parses and passes the plausibility guard.
     pub valid: bool,
@@ -192,8 +205,9 @@ pub struct TrwldHeader {
 /// Reads the `.trwld` header prefix over `data`, applying the same guards
 /// `tr_core::save::parse` applies (`save.rs:1508-1528`): the 8-byte magic, a
 /// version of 0 or beyond `version_ceiling` refused (vanilla refuses later
-/// versions the same way, `WorldFile.cs:190-194`, `StatusID.LaterVersion`),
-/// and the width/height plausibility band. The tile body is never read.
+/// versions the same way, `WorldFile.cs:198-200`, `StatusID.LaterVersion`),
+/// the UTF-8 name check, and the width/height plausibility band. The tile body
+/// is never read.
 pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
     let mut r = Reader::new(data);
     // magic (`save.rs:128-130`)
@@ -214,7 +228,14 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
         return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     let name = match r.take(name_len as usize) {
-        Some(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        // `save::parse` rejects a non-UTF-8 name (`world name is not UTF-8`),
+        // so the listing rejects it too: a listed-valid `.trwld` must be one
+        // the loader accepts. (C# `BinaryReader.ReadString`, `WorldFile.cs:216`,
+        // would decode with U+FFFD replacement instead of throwing.)
+        Some(bytes) => match std::str::from_utf8(bytes) {
+            Ok(name) => Some(name.to_owned()),
+            Err(_) => return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() },
+        },
         // An over-long name is fatal, like `save.rs:1518-1519`'s `r.take(name_len)?`
         // (and the C# `ReadString`, `WorldFile.cs:1981`): a failed take leaves the
         // cursor unmoved, so parsing on would read the size out of the name bytes
@@ -232,7 +253,7 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
     if width <= 0 || height <= 0 || width > MAX_TILES_X || height > MAX_TILES_Y {
         return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
-    // v19: `Main.GameMode` (`WorldFile.cs:1240`/`:1985`); a pre-v19 header
+    // v19: `Main.GameMode` (`WorldFile.cs:1257`/`:2011`); a pre-v19 header
     // stops at the size block and reports Classic.
     let game_mode = if version >= 19 {
         match r.u32() {
@@ -263,9 +284,9 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
         }
     }
     // v23: the listing dates in the fixed prefix (the C# loader's
-    // `CreationTime`/`LastPlayed` reads, `WorldFile.cs:301-313`). A pre-v23
+    // `CreationTime`/`LastPlayed` reads, `WorldFile.cs:303-317`). A pre-v23
     // header keeps the 0 sentinels and the listing falls back to the
-    // filesystem stamps (`:305-317`).
+    // filesystem stamps (`:309`/`:321`).
     let (mut creation_time, mut last_played) = (0i64, 0i64);
     if version >= 23 {
         match (r.u64(), r.u64()) {
@@ -373,16 +394,21 @@ impl Writer {
 }
 
 /// One byte addressed as eight LSB-first flags — the port of `Terraria.BitsByte`
-/// (`BitsByte.cs:7-52`): `this[key]` is `value & (1 << key)`, so bit 0 is the
+/// (`BitsByte.cs:7-99`): `this[key]` is `value & (1 << key)`, so bit 0 is the
 /// first flag and bit 7 the last. C#'s shift is a 32-bit `int` masked to five
 /// bits and cast back to `byte`, so `bb[32]` is bit 0 and `bb[32] = true` sets
 /// it, while a key whose masked count is 8..=31 reads `false` and its write is
 /// dropped (the cast clears those bits). This type mirrors that.
 ///
-/// The bool ctor / `Retrieve` overloads / `ComposeBitsBytesChain` /
-/// `DecomposeBitsBytesChain` helpers are omitted on purpose: no 1.4.5.8 caller
-/// uses them. The `net` wire code keeps its own `get`/`set` copy
-/// (`net.rs:961`), because the save-file and network cursors are separate.
+/// The bool ctor (`BitsByte.cs:32-42`) is [`BitsByte::from_flags`] and the
+/// `Retrieve` overloads (`:54-99`) are [`BitsByte::retrieve`]; in 1.4.6.2 the
+/// bool ctor is used outside the save/load reader (`Chest.cs:316`,
+/// `NetMessage.cs:39`, `Projectile.cs:25621`), while the `Retrieve` overloads
+/// have no caller in the decompiled tree. `ComposeBitsBytesChain` /
+/// `DecomposeBitsBytesChain` (`:114-161`) stay omitted: no caller uses them.
+/// The `net` wire code keeps its own `get`/`set` copy (`net.rs:998`, without
+/// this type's five-bit key mask), because the save-file and network cursors
+/// are separate.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct BitsByte(pub u8);
 
@@ -390,6 +416,22 @@ impl BitsByte {
     /// An all-clear byte.
     pub fn new() -> Self {
         Self(0)
+    }
+
+    /// The bool ctor `BitsByte(bool b1 = false, ..., bool b8 = false)`
+    /// (`BitsByte.cs:32-42`): flag `i` fills bit `i` through the indexer.
+    pub fn from_flags(flags: [bool; 8]) -> Self {
+        let mut bb = Self::new();
+        for (i, &flag) in flags.iter().enumerate() {
+            bb.set(i, flag);
+        }
+        bb
+    }
+
+    /// `Retrieve(ref b0, ..., ref b7)` (`BitsByte.cs:89-99`): the eight-flag
+    /// unpack (the shorter overloads at `:54-87` pass the unused `Null` flags).
+    pub fn retrieve(&self) -> [bool; 8] {
+        std::array::from_fn(|i| self.bit(i))
     }
 
     /// `this[key]` (`BitsByte.cs:13-20`).
@@ -548,6 +590,46 @@ mod tests {
         assert!(!wrap.bit(40), "masked count 8 -> no such byte bit");
     }
 
+    /// c2966: `Read7BitEncodedInt` accumulates in a 32-bit `int`, so a 5-byte
+    /// terminator with low nibble 0 (e.g. `0x10`) shifts its high bits past
+    /// bit 31 (`0x10 << 28` is 0 in C#): `[0x80, 0x80, 0x80, 0x80, 0x10]` is
+    /// length 0 and `ReadString` returns `""`, while a negative `int` result
+    /// throws `IOException`.
+    #[test]
+    fn cs_string_wraps_a_five_byte_length_prefix_like_read7_bit_encoded_int() {
+        // 0x10 << 28 = 0x1_0000_0000 -> 0 in a 32-bit wrapped word.
+        let wrap_zero = [0x80, 0x80, 0x80, 0x80, 0x10, b'x'];
+        let mut r = Reader::new(&wrap_zero);
+        assert_eq!(r.cs_string(), Some(String::new()));
+        assert_eq!(r.pos(), 5, "only the 5-byte prefix is consumed");
+        assert_eq!(r.u8(), Some(b'x'));
+        // Low nibble 8..=15 sets the sign bit (`0x08 << 28 = int.MinValue`),
+        // where `ReadString` throws IOException (`stringLength < 0`).
+        let negative = [0x80, 0x80, 0x80, 0x80, 0x08];
+        assert_eq!(Reader::new(&negative).cs_string(), None);
+        // Low nibble 1..=7 stays a huge positive `int` -> short read -> None.
+        let huge = [0x80, 0x80, 0x80, 0x80, 0x11];
+        assert_eq!(Reader::new(&huge).cs_string(), None);
+    }
+
+    /// c2969: the bool ctor (`BitsByte.cs:32-42`) and `Retrieve`
+    /// (`BitsByte.cs:89-99`) mirror the C# flag order: bit `i` is flag `i`.
+    #[test]
+    fn bits_byte_from_flags_and_retrieve_mirror_the_bool_ctor() {
+        let flags = [true, false, true, false, false, false, false, true];
+        let bb = BitsByte::from_flags(flags);
+        assert_eq!(u8::from(bb), 0b1000_0101);
+        assert_eq!(bb.retrieve(), flags);
+        assert_eq!(BitsByte::from_flags([false; 8]), BitsByte::new());
+        assert_eq!(BitsByte::from_flags([true; 8]), BitsByte(u8::MAX));
+        // The 1.4.6.2 bool-ctor calls only set the leading flags: the 3-arg
+        // `NetMessage.cs:39` and the 4-arg `Chest.cs:316`.
+        let three = BitsByte::from_flags([true, false, true, false, false, false, false, false]);
+        assert_eq!(u8::from(three), 0b0000_0101);
+        let four = BitsByte::from_flags([false, true, false, true, false, false, false, false]);
+        assert_eq!(u8::from(four), 0b0000_1010);
+    }
+
     #[test]
     fn truncated_cs_strings_are_rejected() {
         // A 7-bit prefix that keeps going past five bytes.
@@ -652,7 +734,7 @@ mod tests {
     #[test]
     fn trwld_header_reads_the_v23_listing_dates() {
         // v23 duplicates CreationTime/LastPlayed into the fixed prefix (the
-        // `WorldFile.cs:301-313` reads) so the listing needs no tile body.
+        // `WorldFile.cs:303-317` reads) so the listing needs no tile body.
         let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
         let played = created + 10_000_000; // +1 s of ticks
         let mut data = trwld_header_bytes(23, "Dated", 6400, 1800);
@@ -681,7 +763,7 @@ mod tests {
         // Garbage fails the magic (`WorldFileData.FromInvalidWorld`).
         assert!(!read_trwld_header(b"not a world at all", 4).valid);
         // Version 0 and versions past the ceiling are refused
-        // (`save.rs:131-134`, `WorldFile.cs:190-194`'s `StatusID.LaterVersion`).
+        // (`save.rs:131-134`, `WorldFile.cs:198-200`'s `StatusID.LaterVersion`).
         assert!(!read_trwld_header(&trwld_header_bytes(0, "X", 4200, 1200), 4).valid);
         assert!(!read_trwld_header(&trwld_header_bytes(5, "X", 4200, 1200), 4).valid);
         // Implausible sizes fail the plausibility guard (`save.rs:1522-1528`):
@@ -715,10 +797,29 @@ mod tests {
         assert_eq!(h.width, 1, "the width parsed out of the name bytes is not kept");
     }
 
+    /// A non-UTF-8 name fails `save::parse` (`world name is not UTF-8`), so the
+    /// listing prefix rejects it too: a listed-valid `.trwld` is one the
+    /// loader accepts.
+    #[test]
+    fn trwld_header_rejects_a_non_utf8_name() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"TRWLD01\0");
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&[0xff, 0xfe]); // not UTF-8
+        buf.extend_from_slice(&6400i32.to_le_bytes());
+        buf.extend_from_slice(&1800i32.to_le_bytes());
+        let h = read_trwld_header(&buf, 4);
+        assert!(!h.valid, "a non-UTF-8 name must not list as valid");
+        assert_eq!(h.name, None);
+        assert_eq!(h.width, 1);
+    }
+
     #[test]
     fn trwld_header_truncation_reports_the_partial_state() {
         // Truncated before the size block: the name is known, the width falls
-        // back to `FromInvalidWorld`'s 1x1 (`WorldFileData.cs:357`).
+        // back to `FromInvalidWorld`'s 1x1 (`WorldFileData.cs:360`).
         let mut short = trwld_header_bytes(2, "Alpha", 4200, 1200);
         short.truncate(short.len() - 4);
         let h = read_trwld_header(&short, 4);
