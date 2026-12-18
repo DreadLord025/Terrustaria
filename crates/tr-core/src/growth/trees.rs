@@ -313,6 +313,9 @@ pub fn attempt_grow_tree_from_sapling(
 /// overload (`WorldGen.cs:73617`): the fertilizer cloud's call passes the
 /// +15 addon and `ignoreWalls: true` (`Projectile.cs:24425/24427`), so both
 /// args thread down to the height roll and the wall gate (a07-powder-01-2).
+/// This is the single-player (`Main.netMode == 0`) shape; the `netMode == 1`
+/// refusal and the `PlayerLOS` → `TreeGrowFXCheck` tail (`:73619-73622`,
+/// `:73661-73664`) ride [`attempt_grow_tree_from_sapling_fx`].
 pub fn attempt_grow_tree_from_sapling_ext(
     world: &mut World,
     x: i32,
@@ -388,6 +391,66 @@ pub fn attempt_grow_tree_from_sapling_ext(
         }
         _ => false,
     }
+}
+
+/// `AttemptToGrowTreeFromSapling` (`WorldGen.cs:73617-73732`) with the
+/// `Main.netMode` gate and the `flag && PlayerLOS(x, y)` → `TreeGrowFXCheck(x, y)`
+/// tail:
+/// - `:73619-73622` — `if (Main.netMode == 1) return false;` (no world read,
+///   no draw);
+/// - `:73661-73664` (and the 595/615/590 twins `:73674-73677`, `:73687-73690`,
+///   `:73724-73727`) — on a successful grow, `if (flag && PlayerLOS(x, y))`
+///   short-circuits to `TreeGrowFXCheck(x, y)`. The port queues the FX request
+///   `(x, y)` when `tree::player_los` holds and `tree::tree_grow_fx_check`
+///   resolves a style; the app plays `world_gore_a::tree_grow_fx` from the
+///   request (the `growth::grass` `TreeFxRequests` precedent, single-player
+///   `netMode == 0`; the `netMode == 2` `SendData(112)` arm is MP's job,
+///   `:29674-29677`).
+///
+/// `players` is the `(active, x, y, width, height)` roster
+/// [`crate::tree::player_los`] reads. The single-player wrappers
+/// [`attempt_grow_tree_from_sapling`] / [`attempt_grow_tree_from_sapling_ext`]
+/// keep `net_mode = 0`, `players = &[]`, no FX sink until the callers switch
+/// (cross-file, F359 c3056).
+#[allow(dead_code)] // growth.rs / app call sites switch here (F359 c3056 cross-file)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attempt_grow_tree_from_sapling_fx(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    underground: bool,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    net_mode: u8,
+    players: &[(bool, f32, f32, f32, f32)],
+    fx: &mut Vec<(i32, i32)>,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    // `:73619-73622` — the MP-client refusal runs before `InWorld` and the
+    // switch (no `genRand` draw).
+    if net_mode == 1 {
+        return false;
+    }
+    let grew = attempt_grow_tree_from_sapling_ext(
+        world,
+        x,
+        y,
+        underground,
+        tree_height_addon,
+        ignore_walls,
+        rng,
+    );
+    // `:73661-73664` — `if (flag && PlayerLOS(x, y)) { TreeGrowFXCheck(x, y); }`.
+    // `&&` short-circuit: LOS is read only on success; `TreeGrowFXCheck` fires
+    // the local FX only under `netMode == 0` (`:29672-29681`).
+    if grew
+        && net_mode == 0
+        && crate::tree::player_los(x, y, players)
+        && crate::tree::tree_grow_fx_check(world, x, y).is_some()
+    {
+        fx.push((x, y));
+    }
+    grew
 }
 
 /// The trunk/branch/fork field write (`Main.tile[x, y].active(true); .type =
@@ -671,28 +734,29 @@ fn grow_tree_phase<R: WorldGenRand>(
         world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
     }
     world.frame_important[5] = true;
-    // `RangeFrame(i - 2, j - num2 - 1, i + 2, j + 1)` (`:30248`): the port
-    // tiles the one-beyond rectangle with the radius-3 square helper.
+    // `RangeFrame(i - 2, j - num2 - 1, i + 2, j + 1)` (`WorldGen.cs:30550`):
+    // the exact one-beyond rectangle `[j - num2 - 2, j + 2] × [i - 3, i + 3]`.
     reframe_tree_span(world, i, j - num2 - 2, j + 2);
     true
 }
 
-/// `WorldGen.RangeFrame(startX - 1..=endX + 1, startY - 1..=endY + 1)`
-/// (`WorldGen.cs:80400-80411`) over the trunk rectangle, tiled with the port's
-/// radius-3 square helper (`reframe_area` caps its radius at 4, so a tall
-/// trunk needs overlapping squares). Tree tiles are `frame_important`, so
-/// their explicit frames are preserved; only the surrounding ground/walls
-/// refresh. `top..=bottom` is the C# `startY - 1..=endY + 1` span; the helper's
-/// vertical footprint makes this a documented superset.
+/// `WorldGen.RangeFrame(startX, startY, endX, endY)` (`WorldGen.cs:81909-81922`)
+/// over the trunk rectangle: the C# walks `i = startX - 1 ..= endX + 1`
+/// (x-outer) and `j = startY - 1 ..= endY + 1` (y-inner) calling
+/// `TileFrame(i, j)` + `Framing.WallFrame(i, j)` with `resetFrame: false`.
+/// The callers pass `startX = cx - 2`, `endX = cx + 2`, so the exact rectangle
+/// is `cx - 3 ..= cx + 3` × `top ..= bottom` (`top`/`bottom` are the already
+/// widened `startY - 1` / `endY + 1`). [`crate::framing::reframe_rect`] walks
+/// that exact rectangle in the same x-outer/y-inner order (`reset` false: no
+/// variant rolls). The old radius-3 square tiling over-covered the top by 3
+/// rows and missed the bottom rows when `bottom - top` was 4/5 mod 6
+/// (c3058). Tree tiles are `frame_important`, so their explicit frames are
+/// preserved; only the surrounding ground/walls refresh.
 fn reframe_tree_span(world: &mut World, cx: i32, top: i32, bottom: i32) {
     if bottom < top {
         return;
     }
-    let mut cy = top;
-    while cy <= bottom {
-        crate::framing::reframe_area(world, cx, cy, 3, false);
-        cy += 6;
-    }
+    crate::framing::reframe_rect(world, cx - 3, top, cx + 3, bottom, false);
 }
 
 /// `WorldGen.GrowTreeSettings.Profiles.TryGetFromTreeId` (`:3853-3884`): the
@@ -1178,8 +1242,9 @@ fn grow_tree_with_settings_phase<R: WorldGenRand>(
     }
     world.frame_important[settings.tree_tile_type as usize] = true;
     // `RangeFrame(checkedX - 2, num - num3 - 1, checkedX + 2, num + 1)`
-    // (`:30841`) — the whole trunk rectangle, tiled with the radius-3 square
-    // helper (reset: false, no draw).
+    // (`WorldGen.cs:31144`) — the exact trunk rectangle
+    // `[num - num3 - 2, num + 2] × [checked_x - 3, checked_x + 3]`
+    // (reset false, no draw).
     reframe_tree_span(world, checked_x, num - num3 - 2, num + 2);
     true
 }
@@ -1216,11 +1281,14 @@ fn write_tree_frame(
 /// same frame table.
 ///
 /// `treeHeightAddon`/`ignoreWalls` thread into the height roll, the clear box
-/// and the wall gate (`:27428/27437/27419`); the `RangeFrame`/`NetMessage` closing arms are the framer's /
-/// MP's job (the `grow_tree` convention). The lean walk's `num5 != num4`
+/// and the wall gate (`:27428/27437/27419`); `RangeFrame` runs at the tail
+/// through [`reframe_tree_span`] and the `NetMessage` closing arm is MP's job
+/// (the `grow_tree` convention). The lean walk's `num5 != num4`
 /// gate (`:27185`) is verbatim (W4-g42 tail). The tenthAnniversary paint roll
-/// (`:27408-27412`) runs only for the runtime callers that reach
-/// [`grow_palm_tree_phase`] with `generating = false`.
+/// (`:27408-27412`) draws BEFORE the ground gate (`:27415-27418`), so a palm
+/// refused on an invalid ground still burns its `Next(1, 13)` draw (c3059);
+/// it runs only for the runtime callers that reach [`grow_palm_tree_phase`]
+/// with `generating = false`.
 pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
     // The worldgen plants pass (`isGeneratingOrLoadingWorld`); the C# default
     // args.
@@ -1253,18 +1321,22 @@ fn grow_palm_tree_phase<R: WorldGenRand>(
             return false;
         }
     }
-    let ground = match world.tile(i, num) {
-        Some(t) if t.active() && !t.half_brick() && t.slope() == 0 => t,
-        _ => return false,
+    let Some(ground) = world.tile(i, num) else {
+        return false;
     };
-    // `BlockColorAndCoating` (`:27408`): the ground's paint rides the trunk.
-    // The tenthAnniversary colour roll (`:27408-27412`) is runtime-only
-    // (`!isGeneratingOrLoadingWorld`), has no other seed gate, and is drawn
-    // BEFORE the wall/liquid/sand gates — a failed palm still burns it.
+    // `TileColorCache cache = Main.tile[i, num].BlockColorAndCoating()` and the
+    // tenthAnniversary colour roll (`:27408-27412`) run BEFORE the ground gate
+    // (`:27413-27418` `if (!tile.active() || tile.halfBrick() || tile.slope() != 0)
+    // return false;`): runtime-only (`!isGeneratingOrLoadingWorld`), with no
+    // seed gate beyond the flag, so a failed palm still burns the
+    // `Next(1, 13)` draw (c3059).
     let tenth = world
         .seeds
         .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
     let paint = tree_paint(ground.paint(), rng, generating, tenth);
+    if !ground.active() || ground.half_brick() || ground.slope() != 0 {
+        return false;
+    }
     // The `BlockColorAndCoating` source cell (`:27408`).
     let src = world.index(i, num);
     // The wall test + the liquid gate (`:27142-27146`); `ignoreWalls ||
@@ -1392,7 +1464,8 @@ fn grow_palm_tree_phase<R: WorldGenRand>(
 /// and wired into nothing (the faithful state); the witnesses pin its draws.
 /// `isGeneratingOrLoadingWorld` is true at the port's worldgen call sites;
 /// the runtime path (no caller today) would pass false — the parameter keeps
-/// the C# shape. `RangeFrame`/`NetMessage` close arms are the framer/MP-only.
+/// the C# shape. `RangeFrame` runs at the tail through [`reframe_tree_span`];
+/// the `NetMessage` close arm is MP-only.
 pub fn grow_shroom<R: WorldGenRand>(
     world: &mut World,
     i: i32,
@@ -1464,12 +1537,17 @@ pub fn grow_shroom<R: WorldGenRand>(
         t.frame_x = 36;
         t.frame_y = (num3 * 18) as i16;
     }
-    // `RangeFrame(i-2, y-num-1, i+2, y+1)` (`:31354`) is the framer's job;
-    // the frame-important boot bit serves the runtime path.
+    // The frame-important boot bit (`Main.tileFrameImportant[72]`, the
+    // `grow_tree`/`grow_palm_tree` precedent) MUST precede the reframe so the
+    // explicit trunk frames survive the `TileFrame` walk (a bare `World::new`
+    // world carries no boot mirror).
     if world.frame_important.len() <= 72 {
         world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
     }
     world.frame_important[72] = true;
+    // `RangeFrame(i - 2, y - num - 1, i + 2, y + 1)` (`WorldGen.cs:31657`):
+    // the exact rectangle `[y - num - 2, y + 2] × [i - 3, i + 3]` (c3060).
+    reframe_tree_span(world, i, y - num - 2, y + 2);
     true
 }
 
@@ -1995,5 +2073,253 @@ mod tests {
             !attempt_grow_tree_from_sapling(&mut w2, 100, 209, true, &mut rng2),
             "the actuated ground refuses (nactive is false)"
         );
+    }
+
+    /// F359 c3056 / a15-102 (`WorldGen.cs:73619-73622`, `:73661-73664`): the
+    /// `AttemptToGrowTreeFromSapling` net-mode gate and the
+    /// `flag && PlayerLOS(x, y)` → `TreeGrowFXCheck(x, y)` tail. `netMode == 1`
+    /// (MP client) refuses before any world read/draw; `netMode == 0` queues
+    /// the FX request when a player is in LOS and `tree_grow_fx_check` resolves
+    /// a style; no player / an off-screen player / `netMode == 2` queue nothing.
+    #[test]
+    fn c3056_attempt_grow_tree_from_sapling_fx_gates_client_and_queues_los_fx() {
+        let sapling_world = || {
+            let mut w = world();
+            put(&mut w, 100, 200, 2, 0); // the grass
+            put(&mut w, 101, 200, 2, 0); // the neighbour soil
+            put(&mut w, 100, 199, 20, 0); // the sapling
+            w
+        };
+        // A player box containing tile (100, 199): rx 1600..1616, ry 3184..3200
+        // inside bx 458..2762, by 2501..3941 (`NPC.sWidth/sHeight` 1920/1200).
+        let near: [(bool, f32, f32, f32, f32); 1] = [(true, 1600.0, 3200.0, 20.0, 42.0)];
+        // The `tree::player_los` far fixture: tile (100, 199) is off screen.
+        let far: [(bool, f32, f32, f32, f32); 1] = [(true, 1000.0, 1000.0, 20.0, 42.0)];
+        // `if (Main.netMode == 1) return false;` (`:73619-73622`): no grow,
+        // no FX, no draw.
+        let mut w = sapling_world();
+        let mut rng = UnifiedRandom::new(7);
+        let mut oracle = UnifiedRandom::new(7);
+        let mut fx = Vec::new();
+        assert!(
+            !attempt_grow_tree_from_sapling_fx(
+                &mut w, 100, 199, false, 0, false, 1, &near, &mut fx, &mut rng,
+            ),
+            "a MP client never grows the sapling"
+        );
+        assert!(fx.is_empty(), "no FX request on the client");
+        assert!(
+            w.tile(100, 199).is_some_and(|t| t.kind == 20 && t.active()),
+            "the sapling stays untouched on the client"
+        );
+        assert_eq!(
+            rng.next_max(1_000_000),
+            oracle.next_max(1_000_000),
+            "the netMode == 1 refusal draws nothing"
+        );
+        // `netMode == 0` with no player in LOS: the grow succeeds, no FX.
+        let mut w = sapling_world();
+        let mut rng = UnifiedRandom::new(7);
+        let mut fx = Vec::new();
+        assert!(
+            attempt_grow_tree_from_sapling_fx(
+                &mut w, 100, 199, false, 0, false, 0, &[], &mut fx, &mut rng,
+            ),
+            "the single-player grow succeeds"
+        );
+        assert!(fx.is_empty(), "PlayerLOS is false with an empty roster");
+        // `netMode == 0` with an off-screen player: still no LOS → no FX.
+        let mut w = sapling_world();
+        let mut rng = UnifiedRandom::new(7);
+        let mut fx = Vec::new();
+        assert!(attempt_grow_tree_from_sapling_fx(
+            &mut w, 100, 199, false, 0, false, 0, &far, &mut fx, &mut rng,
+        ));
+        assert!(fx.is_empty(), "PlayerLOS refuses an off-screen player");
+        // `netMode == 2` (server): the grow succeeds, `SendData(112)` is the
+        // MP layer's job and no local TreeGrowFX fires.
+        let mut w = sapling_world();
+        let mut rng = UnifiedRandom::new(7);
+        let mut fx = Vec::new();
+        assert!(attempt_grow_tree_from_sapling_fx(
+            &mut w, 100, 199, false, 0, false, 2, &near, &mut fx, &mut rng,
+        ));
+        assert!(fx.is_empty(), "the server queues no local FX");
+        // `netMode == 0` with a player in LOS: the grow succeeds and the FX
+        // request `(x, y)` is queued (the trunk base 199, forest leaf 910).
+        let mut w = sapling_world();
+        let mut rng = UnifiedRandom::new(7);
+        let mut fx = Vec::new();
+        assert!(attempt_grow_tree_from_sapling_fx(
+            &mut w, 100, 199, false, 0, false, 0, &near, &mut fx, &mut rng,
+        ));
+        assert!(
+            crate::tree::tree_grow_fx_check(&w, 100, 199).is_some(),
+            "the grown tree resolves a TreeGrowFXCheck style"
+        );
+        assert_eq!(fx, vec![(100, 199)], "the LOS FX request is (x, y)");
+    }
+
+    /// F359 c3058 / a15-101 (`WorldGen.cs:81909-81922`): `RangeFrame` walks
+    /// `i = startX - 1 ..= endX + 1` (x-outer) and `j = startY - 1 ..= endY + 1`
+    /// (y-inner) with `resetFrame: false`. The helper must cover the EXACT
+    /// rectangle `[top, bottom] × [cx - 3, cx + 3]` — no 3-row overshoot above
+    /// `top` and no missed bottom rows when `bottom - top` is 4/5 mod 6.
+    #[test]
+    fn c3058_reframe_tree_span_covers_the_exact_range_frame_rectangle() {
+        let stale = |w: &mut World, x: i32, y: i32| {
+            let idx = w.index(x, y);
+            w.tiles[idx].set_paint(7);
+            w.tiles[idx].set_slope(1);
+        };
+        let is_cleared = |w: &World, x: i32, y: i32| {
+            w.tile(x, y).is_some_and(|t| t.paint() == 0 && t.slope() == 0)
+        };
+        // GrowTree with num2 = 6: top = j - num2 - 2 = 92, bottom = j + 2 = 102
+        // (D = 10 ≡ 4 mod 6 — the old radius-3 tiling stopped at row 101 and
+        // reached 3 rows above `top`, rows 89-91).
+        let mut w = world();
+        for row in [89, 91, 92, 101, 102, 103] {
+            stale(&mut w, 100, row);
+        }
+        stale(&mut w, 97, 92); // cx - 3: inside the widened x range
+        stale(&mut w, 96, 92); // cx - 4: outside
+        stale(&mut w, 103, 92); // cx + 3: inside
+        stale(&mut w, 104, 92); // cx + 4: outside
+        reframe_tree_span(&mut w, 100, 92, 102);
+        assert!(is_cleared(&w, 100, 92), "the top row is covered");
+        assert!(is_cleared(&w, 100, 102), "the bottom row j + 2 is covered");
+        assert!(is_cleared(&w, 100, 101), "the inner bottom row is covered");
+        assert!(is_cleared(&w, 97, 92), "x = cx - 3 is covered");
+        assert!(is_cleared(&w, 103, 92), "x = cx + 3 is covered");
+        assert!(!is_cleared(&w, 100, 91), "the row above top is not over-covered");
+        assert!(!is_cleared(&w, 100, 89), "no 3-row overshoot above top");
+        assert!(!is_cleared(&w, 100, 103), "the row below bottom is untouched");
+        assert!(!is_cleared(&w, 96, 92), "x = cx - 4 is untouched");
+        assert!(!is_cleared(&w, 104, 92), "x = cx + 4 is untouched");
+        // GrowTree with num2 = 7: top = 80, bottom = 91 (D = 11 ≡ 5 mod 6 —
+        // the old tiling missed both bottom - 1 and bottom).
+        let mut w2 = world();
+        for row in [79, 80, 90, 91, 92] {
+            stale(&mut w2, 100, row);
+        }
+        reframe_tree_span(&mut w2, 100, 80, 91);
+        assert!(is_cleared(&w2, 100, 80), "num2 = 7: top covered");
+        assert!(is_cleared(&w2, 100, 90), "num2 = 7: bottom - 1 covered");
+        assert!(is_cleared(&w2, 100, 91), "num2 = 7: bottom covered");
+        assert!(!is_cleared(&w2, 100, 79), "num2 = 7: row above top untouched");
+        assert!(!is_cleared(&w2, 100, 92), "num2 = 7: row below bottom untouched");
+    }
+
+    /// F359 c3059 / a15-103 (`WorldGen.cs:27408-27418`): `GrowPalmTree` draws
+    /// `cache.Color = (byte)genRand.Next(1, 13)` BEFORE the ground gate
+    /// (`if (!tile.active() || tile.halfBrick() || tile.slope() != 0) return false;`),
+    /// so an invalid ground still spends the draw; the runtime repaint then
+    /// paints the grown trunk.
+    #[test]
+    fn c3059_palm_tenth_anniversary_roll_draws_before_the_ground_gate() {
+        let seed = 11i32;
+        // Invalid ground (inactive sand cell): the ground gate refuses AFTER
+        // the `Next(1, 13)` repaint draw was spent.
+        let mut w = world();
+        w.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        put(&mut w, 100, 219, 20, 6 * 54);
+        put(&mut w, 100, 220, 53, 0);
+        let gi = w.index(100, 220);
+        w.tiles[gi].flags &= !FLAG_ACTIVE;
+        let mut rng = UnifiedRandom::new(seed);
+        assert!(
+            !grow_palm_tree_phase(&mut w, 100, 219, 0, false, &mut rng, false),
+            "the inactive ground refuses the palm"
+        );
+        let mut oracle = UnifiedRandom::new(seed);
+        let _ = oracle.next_max(12);
+        assert_eq!(
+            rng.next_max(1_000_000_000),
+            oracle.next_max(1_000_000_000),
+            "the ground-gate refusal still burned exactly the repaint draw"
+        );
+        assert_eq!(
+            rng.next_double().to_bits(),
+            oracle.next_double().to_bits(),
+            "the streams stay aligned after the repaint draw"
+        );
+        // The worldgen phase (`generating = true`) never rolls the repaint:
+        // the same invalid-ground call spends nothing.
+        let mut w_gen = world();
+        w_gen.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        put(&mut w_gen, 100, 219, 20, 6 * 54);
+        put(&mut w_gen, 100, 220, 53, 0);
+        let gi = w_gen.index(100, 220);
+        w_gen.tiles[gi].flags &= !FLAG_ACTIVE;
+        let mut rng_gen = UnifiedRandom::new(seed);
+        let mut oracle_gen = UnifiedRandom::new(seed);
+        assert!(!grow_palm_tree_phase(&mut w_gen, 100, 219, 0, false, &mut rng_gen, true));
+        assert_eq!(
+            rng_gen.next_max(1_000_000_000),
+            oracle_gen.next_max(1_000_000_000),
+            "generating = true skips the repaint draw"
+        );
+        // Valid sand + runtime: the repaint value is `1 + Next(12)` on the trunk.
+        let mut w2 = world();
+        w2.seeds.insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        for dx in -3i32..=3 {
+            put(&mut w2, 100 + dx, 220, 53, 0);
+        }
+        put(&mut w2, 100, 219, 20, 6 * 54);
+        let mut rng2 = UnifiedRandom::new(seed);
+        let mut oracle2 = UnifiedRandom::new(seed);
+        let expected_paint = (1 + oracle2.next_max(12)) as u8;
+        assert!(grow_palm_tree_phase(&mut w2, 100, 219, 0, false, &mut rng2, false));
+        assert_eq!(
+            w2.tile(100, 219).map(|t| t.paint()),
+            Some(expected_paint),
+            "the runtime palm paints the tenthAnniversary roll"
+        );
+    }
+
+    /// F359 c3060 / a15-104 (`WorldGen.cs:31657`): `GrowShroom` closes with
+    /// `RangeFrame(i - 2, y - num - 1, i + 2, y + 1)` — the exact rectangle
+    /// `[y - num - 2, y + 2] × [i - 3, i + 3]` (`:81909-81922` widens ±1); the
+    /// stale ring cells inside it are re-framed and the trunk frames survive
+    /// the frame-important gate.
+    #[test]
+    fn c3060_grow_shroom_reframes_the_range_frame_rectangle() {
+        let mut w = world();
+        for dx in -2i32..=2 {
+            put(&mut w, 100 + dx, 200, 70, 0);
+        }
+        let stale = |w: &mut World, x: i32, y: i32| {
+            let idx = w.index(x, y);
+            w.tiles[idx].set_paint(9);
+            w.tiles[idx].set_slope(1);
+        };
+        // The i ± 3 columns sit outside both clear boxes (`i - 2 ..= i + 2`)
+        // and inside the RangeFrame rectangle; row 199 is within
+        // `[y - num - 2, y + 2]` for every num in 4..=10.
+        stale(&mut w, 97, 199); // x = i - 3: inside
+        stale(&mut w, 103, 200); // x = i + 3: inside
+        stale(&mut w, 96, 199); // x = i - 4: outside
+        stale(&mut w, 100, 203); // y = y + 3: below the rectangle
+        let mut rng = UnifiedRandom::new(7);
+        assert!(grow_shroom(&mut w, 100, 200, &mut rng, true));
+        let is_cleared = |w: &World, x: i32, y: i32| {
+            w.tile(x, y).is_some_and(|t| t.paint() == 0 && t.slope() == 0)
+        };
+        assert!(is_cleared(&w, 97, 199), "the i - 3 column inside RangeFrame is reframed");
+        assert!(is_cleared(&w, 103, 200), "the i + 3 column inside RangeFrame is reframed");
+        assert!(!is_cleared(&w, 96, 199), "the i - 4 column stays stale");
+        assert!(!is_cleared(&w, 100, 203), "the row below y + 2 stays stale");
+        let trunk: Vec<(i16, i16)> = (185..200)
+            .filter(|&row| w.tile(100, row).is_some_and(|t| t.active() && t.kind == 72))
+            .map(|row| {
+                let t = w.tile(100, row).unwrap();
+                (t.frame_x, t.frame_y)
+            })
+            .collect();
+        assert!((4..=10).contains(&trunk.len()), "the Next(4, 11) height ({})", trunk.len());
+        let cap = w.tile(100, 200 - trunk.len() as i32).unwrap();
+        assert_eq!(cap.frame_x, 36, "the cap keeps its explicit frameX after the RangeFrame");
+        assert!(trunk.iter().skip(1).all(|&(fx, _)| fx == 0), "the trunk keeps frameX 0 after the RangeFrame");
     }
 }
