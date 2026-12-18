@@ -98,8 +98,10 @@ fn calculate_water_style_impl(
                 }
             } else {
                 if (metrics.tile_center.1 as f64) > world.rock_layer + 40.0 {
-                    // `ZoneGlowshroom` picks 7 (`Main.cs:57441-57445`).
-                    if metrics.enough_tiles_for_glowing_mushroom() {
+                    // `ZoneGlowshroom` picks 7 (`Main.cs:59050-59053`); the
+                    // flag is `EnoughTilesForGlowingMushroom` overridden by
+                    // the dual-dungeons scan (`SceneMetrics.cs:716-724`).
+                    if metrics.zone_glowshroom {
                         return 7;
                     }
                     return 8;
@@ -134,7 +136,7 @@ fn calculate_water_style_impl(
 /// `treeBG` values collide.
 ///
 /// [`advance_bg_style`] is the pre-a13 seam its single caller
-/// (`app::update_bg_visibility`, `app/mod.rs:3398`) still uses: it has no
+/// (`app::update_bg_visibility`, `app/mod.rs:3594`) still uses: it has no
 /// instant counter / tree slots, so it passes distinct stand-in slots and the
 /// instant arm stays unreachable — the remaining a13-mod-04-3 wiring half.
 pub(crate) fn advance_bg_style(style: &mut i32, delay: &mut i32, preferred: i32) {
@@ -160,13 +162,35 @@ fn current_bg_of_style(style: i32, forest_bgs: [i32; 4]) -> i32 {
 /// `Main.instantBGTransitionCounter` (`App::bg_instant`), `forest_bgs` is
 /// `WorldGen.treeBG1..4` (`World::forest_bg_styles`); the caller adopts a set
 /// counter on the same frame (`Main.cs:65763-65768`).
-#[allow(dead_code)] // caller swap at app/mod.rs:3398 is the a13-mod-04-3 remainder
+///
+/// This 5-arg entry keeps `game_menu = false` for the existing caller
+/// (`app/mod.rs:3594`); [`advance_bg_style_with_instant_menu`] carries the
+/// C#'s `!gameMenu` gate on the instant arm (`Main.cs:65793`).
+#[allow(dead_code)] // caller swap at app/mod.rs:3594 is the a13-mod-04-3 remainder
 pub(crate) fn advance_bg_style_with_instant(
     style: &mut i32,
     delay: &mut i32,
     preferred: i32,
     instant: &mut i32,
     forest_bgs: [i32; 4],
+) {
+    advance_bg_style_with_instant_menu(style, delay, preferred, instant, forest_bgs, false);
+}
+
+/// [`advance_bg_style_with_instant`] with the `Main.gameMenu` input
+/// (`Main.cs:65793`): the forest instant arm is `!gameMenu & flag & flag2`.
+/// While the menu is open the arm is skipped and the handler falls through to
+/// the delay path (`bgDelay++`, `:65803-65813`). Wiring `app/mod.rs:3594` to
+/// pass `menu_open` (and drop the scratch-counter stand-in) is the remaining
+/// cross-file half.
+#[allow(dead_code)]
+pub(crate) fn advance_bg_style_with_instant_menu(
+    style: &mut i32,
+    delay: &mut i32,
+    preferred: i32,
+    instant: &mut i32,
+    forest_bgs: [i32; 4],
+    game_menu: bool,
 ) {
     // `SurfaceBackgroundID.Sets.IsForest`: 0 and the four forest set styles.
     fn is_forest(style: i32) -> bool {
@@ -175,9 +199,12 @@ pub(crate) fn advance_bg_style_with_instant(
     if *delay < 0 {
         *delay += 1;
     } else if preferred != *style {
-        // `Main.cs:65791-65802` — both forest with the same current background
-        // means the swap is instant; the delay never accrues.
-        if is_forest(*style)
+        // `Main.cs:65791-65802` — `!gameMenu & flag & flag2` and the same
+        // current background means the swap is instant; the delay never
+        // accrues. With `game_menu` true the arm is skipped and the delay
+        // path below runs.
+        if !game_menu
+            && is_forest(*style)
             && is_forest(preferred)
             && current_bg_of_style(*style, forest_bgs) == current_bg_of_style(preferred, forest_bgs)
         {
@@ -403,6 +430,24 @@ mod water_style_tests {
         assert_eq!(calculate_water_style(&w, &metrics_at(450), 0), 8);
     }
 
+    #[test]
+    fn the_cave_arm_reads_zone_glowshroom_not_the_raw_tile_count() {
+        // `Main.cs:59050-59053`: the default arm tests `SceneMetrics.ZoneGlowshroom`,
+        // which `SceneMetrics.cs:716-724` overwrites from the dual-dungeons scan.
+        let w = test_world();
+        let mut m = metrics_at(450);
+        m.mushroom_tile_count = 100; // `EnoughTilesForGlowingMushroom` is true
+        m.zone_glowshroom = false; // the dual-dungeon override cleared the zone
+        assert!(m.enough_tiles_for_glowing_mushroom());
+        assert_eq!(
+            calculate_water_style(&w, &m, 0),
+            8,
+            "the raw tile count must not pick sheet 7"
+        );
+        m.zone_glowshroom = true;
+        assert_eq!(calculate_water_style(&w, &m, 0), 7, "ZoneGlowshroom picks 7");
+    }
+
     /// E6-4 numeric: the scene scan's tile counts decide the band. Snow needs
     /// `SnowTileCount >= 1500` (300 on skyblock); desert needs
     /// `max(0, SandTileCount - OceanSandTileCount) >= 1500`
@@ -565,6 +610,45 @@ mod bg_transition_tests {
         // no delay accrued. Slots 1 and 2 collide (an imported/edited world).
         let (mut style, mut delay, mut instant) = (10, 0, 0);
         advance_bg_style_with_instant(&mut style, &mut delay, 11, &mut instant, [3, 7, 7, 9]);
+        assert_eq!((style, delay, instant), (10, 0, 1));
+    }
+
+    #[test]
+    fn game_menu_skips_the_forest_instant_swap_and_accrues_delay() {
+        // `Main.cs:65793`: `!gameMenu & flag & flag2` — with the menu open the
+        // colliding-slot forest pair falls through to `bgDelay++` (`:65803-65813`)
+        // instead of setting `instantBGTransitionCounter = 1`.
+        let (mut style, mut delay, mut instant) = (10, 0, 0);
+        advance_bg_style_with_instant_menu(
+            &mut style,
+            &mut delay,
+            11,
+            &mut instant,
+            [3, 7, 7, 9],
+            true,
+        );
+        assert_eq!((style, delay, instant), (10, 1, 0));
+        // The 60-frame forest delay still applies to the colliding pair.
+        let (mut style, mut delay, mut instant) = (10, 60, 0);
+        advance_bg_style_with_instant_menu(
+            &mut style,
+            &mut delay,
+            11,
+            &mut instant,
+            [3, 7, 7, 9],
+            true,
+        );
+        assert_eq!((style, delay, instant), (11, 0, 0));
+        // A closed menu keeps the instant arm.
+        let (mut style, mut delay, mut instant) = (10, 0, 0);
+        advance_bg_style_with_instant_menu(
+            &mut style,
+            &mut delay,
+            11,
+            &mut instant,
+            [3, 7, 7, 9],
+            false,
+        );
         assert_eq!((style, delay, instant), (10, 0, 1));
     }
 

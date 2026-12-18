@@ -10,7 +10,7 @@
 //! (`ContentSamples.BestiaryHelper.GetSortedBestiaryEntriesList`,
 //! `ContentSamples.cs:765-773`).
 //!
-//! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.5.8).
+//! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.6.2).
 
 /// One `SpawnCondition*` tag (`FilterProviderInfoElement.cs:24-29`): the
 /// language key + the `Icon_Tags_Shadow` frame index (`frame % 16`,
@@ -38,7 +38,7 @@ pub struct TagDef {
     /// (`UIBestiaryNPCEntryPortrait.cs:53`).
     pub overlay_color: Option<[u8; 4]>,
     /// `DisplayTextPriority` (`FilterProviderInfoElement.cs:20`) — the
-    /// biome-flavor fallback's `>=` scan (`:788-792`).
+    /// biome-flavor fallback's `>=` scan (`:700-704`).
     pub text_priority: i32,
     /// `HideInPortraitInfo` (`FilterProviderInfoElement.cs:22`, `:57-60`)
     /// — the Misc info row is suppressed (Blizzard only, `:109`).
@@ -54,79 +54,79 @@ pub struct TagDef {
 }
 
 /// The tag catalog in id order. Ids 0..56 are the
-/// `GetCommonInfoElementsForFilters` list (`:327`), the
+/// `GetCommonInfoElementsForFilters` list (`:239`), the
 /// order `GetLowestBiomeGroupIndex` scans (`ContentSamples.cs:775-786`);
 /// the remaining ids are catalog tags outside the filter list (Oasis,
 /// SlimeRain, Blizzard, the eight Visuals), ctor order.
 pub const TAGS: &[TagDef] = &[
-    TagDef { key: "Bestiary_Biomes.Surface", frame: 0, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Surface (:208)
-    TagDef { key: "Bestiary_Times.DayTime", frame: 36, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: -1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -1.0 }, // Times.DayTime (:258)
-    TagDef { key: "Bestiary_Events.Party", frame: 48, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Party (:101)
-    TagDef { key: "Bestiary_Events.WindyDay", frame: 41, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.WindyDay (:71)
-    TagDef { key: "Bestiary_Events.Rain", frame: 40, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Rain (:86)
-    TagDef { key: "Bestiary_Times.NightTime", frame: 37, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: -1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -1.0 }, // Times.NightTime (:263)
-    TagDef { key: "Bestiary_Events.BloodMoon", frame: 38, bg: Some("MapBG26"), bg_color: Some([200, 190, 180, 255]), overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.BloodMoon (:76)
-    TagDef { key: "Bestiary_Biomes.Graveyard", frame: 35, bg: Some("MapBG27"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Graveyard (:209)
-    TagDef { key: "Bestiary_Biomes.Underground", frame: 1, bg: Some("MapBG2"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Underground (:213)
-    TagDef { key: "Bestiary_Biomes.Caverns", frame: 2, bg: Some("MapBG32"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Caverns (:217)
-    TagDef { key: "Bestiary_Biomes.Granite", frame: 30, bg: Some("MapBG17"), bg_color: Some([100, 100, 100, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Granite (:234)
-    TagDef { key: "Bestiary_Biomes.Marble", frame: 29, bg: Some("MapBG18"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Marble (:238)
-    TagDef { key: "Bestiary_Biomes.UndergroundMushroom", frame: 25, bg: Some("MapBG21"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundMushroom (:215)
-    TagDef { key: "Bestiary_Biomes.SpiderNest", frame: 34, bg: Some("MapBG19"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SpiderNest (:226)
-    TagDef { key: "Bestiary_Biomes.Snow", frame: 5, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Snow (:222)
-    TagDef { key: "Bestiary_Biomes.UndergroundSnow", frame: 6, bg: Some("MapBG4"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundSnow (:218)
-    TagDef { key: "Bestiary_Biomes.Desert", frame: 3, bg: Some("MapBG10"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Desert (:223)
-    TagDef { key: "Bestiary_Biomes.UndergroundDesert", frame: 4, bg: Some("MapBG15"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundDesert (:221)
-    TagDef { key: "Bestiary_Events.Sandstorm", frame: 43, bg: None, bg_color: None, overlay: Some("MapBGOverlay1"), overlay_color: Some([255, 255, 255, 255]), text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Sandstorm (:112)
-    TagDef { key: "Bestiary_Biomes.Ocean", frame: 28, bg: Some("MapBG11"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Ocean (:219)
-    TagDef { key: "Bestiary_Biomes.Jungle", frame: 22, bg: Some("MapBG9"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Jungle (:216)
-    TagDef { key: "Bestiary_Biomes.UndergroundJungle", frame: 23, bg: Some("MapBG13"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundJungle (:210)
-    TagDef { key: "Bestiary_Biomes.Meteor", frame: 44, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Meteor (:224)
-    TagDef { key: "Bestiary_Biomes.TheDungeon", frame: 32, bg: Some("MapBG5"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheDungeon (:212)
-    TagDef { key: "Bestiary_Biomes.TheUnderworld", frame: 33, bg: Some("MapBG3"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheUnderworld (:211)
-    TagDef { key: "Bestiary_Biomes.Sky", frame: 26, bg: Some("MapBG33"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Sky (:242)
-    TagDef { key: "Bestiary_Biomes.TheCorruption", frame: 7, bg: Some("MapBG6"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheCorruption (:206)
-    TagDef { key: "Bestiary_Biomes.UndergroundCorruption", frame: 8, bg: Some("MapBG23"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundCorruption (:235)
-    TagDef { key: "Bestiary_Biomes.CorruptIce", frame: 11, bg: Some("MapBG34"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptIce (:239)
-    TagDef { key: "Bestiary_Biomes.CorruptDesert", frame: 9, bg: Some("MapBG37"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptDesert (:231)
-    TagDef { key: "Bestiary_Biomes.CorruptUndergroundDesert", frame: 10, bg: Some("MapBG40"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptUndergroundDesert (:228)
-    TagDef { key: "Bestiary_Biomes.Crimson", frame: 12, bg: Some("MapBG7"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheCrimson (:207)
-    TagDef { key: "Bestiary_Biomes.UndergroundCrimson", frame: 13, bg: Some("MapBG24"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundCrimson (:236)
-    TagDef { key: "Bestiary_Biomes.CrimsonIce", frame: 16, bg: Some("MapBG35"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonIce (:241)
-    TagDef { key: "Bestiary_Biomes.CrimsonDesert", frame: 14, bg: Some("MapBG38"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonDesert (:232)
-    TagDef { key: "Bestiary_Biomes.CrimsonUndergroundDesert", frame: 15, bg: Some("MapBG41"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonUndergroundDesert (:229)
-    TagDef { key: "Bestiary_Biomes.TheHallow", frame: 17, bg: Some("MapBG8"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheHallow (:214)
-    TagDef { key: "Bestiary_Biomes.UndergroundHallow", frame: 18, bg: Some("MapBG22"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundHallow (:237)
-    TagDef { key: "Bestiary_Biomes.HallowIce", frame: 21, bg: Some("MapBG36"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowIce (:240)
-    TagDef { key: "Bestiary_Biomes.HallowDesert", frame: 19, bg: Some("MapBG39"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowDesert (:233)
-    TagDef { key: "Bestiary_Biomes.HallowUndergroundDesert", frame: 20, bg: Some("MapBG42"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowUndergroundDesert (:230)
-    TagDef { key: "Bestiary_Biomes.SurfaceMushroom", frame: 24, bg: Some("MapBG20"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SurfaceMushroom (:220)
-    TagDef { key: "Bestiary_Biomes.TheTemple", frame: 31, bg: Some("MapBG14"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheTemple (:227)
-    TagDef { key: "Bestiary_Invasions.Goblins", frame: 49, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Goblins (:32)
-    TagDef { key: "Bestiary_Invasions.OldOnesArmy", frame: 55, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.OldOnesArmy (:35)
-    TagDef { key: "Bestiary_Invasions.Pirates", frame: 50, bg: Some("MapBG11"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Pirates (:33)
-    TagDef { key: "Bestiary_Invasions.Martian", frame: 53, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Martian (:34)
-    TagDef { key: "Bestiary_Events.Eclipse", frame: 39, bg: Some("MapBG1"), bg_color: Some([60, 30, 0, 255]), overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Eclipse (:96)
-    TagDef { key: "Bestiary_Invasions.PumpkinMoon", frame: 51, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.PumpkinMoon (:36)
-    TagDef { key: "Bestiary_Invasions.FrostMoon", frame: 52, bg: Some("MapBG12"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.FrostMoon (:37)
-    TagDef { key: "Bestiary_Events.Halloween", frame: 45, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Halloween (:81)
-    TagDef { key: "Bestiary_Events.Christmas", frame: 46, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Christmas (:91)
-    TagDef { key: "Bestiary_Invasions.FrostLegion", frame: 54, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.FrostLegion (:38)
-    TagDef { key: "Bestiary_Biomes.NebulaPillar", frame: 58, bg: Some("MapBG28"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.NebulaPillar (:243)
-    TagDef { key: "Bestiary_Biomes.SolarPillar", frame: 56, bg: Some("MapBG29"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SolarPillar (:244)
-    TagDef { key: "Bestiary_Biomes.VortexPillar", frame: 57, bg: Some("MapBG30"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.VortexPillar (:245)
-    TagDef { key: "Bestiary_Biomes.StardustPillar", frame: 59, bg: Some("MapBG31"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.StardustPillar (:246)
-    TagDef { key: "Bestiary_Events.SlimeRain", frame: 47, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.SlimeRain (:66)
-    TagDef { key: "Bestiary_Events.Blizzard", frame: 42, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: true, display_priority: 0.0, order_priority: -2.0 }, // Events.Blizzard (:106)
-    TagDef { key: "Bestiary_Biomes.Oasis", frame: 27, bg: Some("MapBG10"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Oasis (:225)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay3"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Sun (:291)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay4"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Moon (:295)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay5"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.EclipseSun (:299)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay8"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.PumpkinMoon (:303)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay9"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.FrostMoon (:307)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay7"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Meteor (:311)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay2"), overlay_color: Some([200, 200, 200, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Rain (:315)
-    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay6"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Blizzard (:319)
+    TagDef { key: "Bestiary_Biomes.Surface", frame: 0, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Surface (:101)
+    TagDef { key: "Bestiary_Times.DayTime", frame: 36, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: -1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -1.0 }, // Times.DayTime (:182)
+    TagDef { key: "Bestiary_Events.Party", frame: 48, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Party (:75)
+    TagDef { key: "Bestiary_Events.WindyDay", frame: 41, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.WindyDay (:39)
+    TagDef { key: "Bestiary_Events.Rain", frame: 40, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Rain (:57)
+    TagDef { key: "Bestiary_Times.NightTime", frame: 37, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: -1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -1.0 }, // Times.NightTime (:188)
+    TagDef { key: "Bestiary_Events.BloodMoon", frame: 38, bg: Some("MapBG26"), bg_color: Some([200, 190, 180, 255]), overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.BloodMoon (:45)
+    TagDef { key: "Bestiary_Biomes.Graveyard", frame: 35, bg: Some("MapBG27"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Graveyard (:103)
+    TagDef { key: "Bestiary_Biomes.Underground", frame: 1, bg: Some("MapBG2"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Underground (:111)
+    TagDef { key: "Bestiary_Biomes.Caverns", frame: 2, bg: Some("MapBG32"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Caverns (:119)
+    TagDef { key: "Bestiary_Biomes.Granite", frame: 30, bg: Some("MapBG17"), bg_color: Some([100, 100, 100, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Granite (:153)
+    TagDef { key: "Bestiary_Biomes.Marble", frame: 29, bg: Some("MapBG18"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Marble (:161)
+    TagDef { key: "Bestiary_Biomes.UndergroundMushroom", frame: 25, bg: Some("MapBG21"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundMushroom (:115)
+    TagDef { key: "Bestiary_Biomes.SpiderNest", frame: 34, bg: Some("MapBG19"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SpiderNest (:137)
+    TagDef { key: "Bestiary_Biomes.Snow", frame: 5, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Snow (:129)
+    TagDef { key: "Bestiary_Biomes.UndergroundSnow", frame: 6, bg: Some("MapBG4"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundSnow (:121)
+    TagDef { key: "Bestiary_Biomes.Desert", frame: 3, bg: Some("MapBG10"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Desert (:131)
+    TagDef { key: "Bestiary_Biomes.UndergroundDesert", frame: 4, bg: Some("MapBG15"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundDesert (:127)
+    TagDef { key: "Bestiary_Events.Sandstorm", frame: 43, bg: None, bg_color: None, overlay: Some("MapBGOverlay1"), overlay_color: Some([255, 255, 255, 255]), text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Sandstorm (:88)
+    TagDef { key: "Bestiary_Biomes.Ocean", frame: 28, bg: Some("MapBG11"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Ocean (:123)
+    TagDef { key: "Bestiary_Biomes.Jungle", frame: 22, bg: Some("MapBG9"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Jungle (:117)
+    TagDef { key: "Bestiary_Biomes.UndergroundJungle", frame: 23, bg: Some("MapBG13"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundJungle (:105)
+    TagDef { key: "Bestiary_Biomes.Meteor", frame: 44, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Meteor (:133)
+    TagDef { key: "Bestiary_Biomes.TheDungeon", frame: 32, bg: Some("MapBG5"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheDungeon (:109)
+    TagDef { key: "Bestiary_Biomes.TheUnderworld", frame: 33, bg: Some("MapBG3"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheUnderworld (:107)
+    TagDef { key: "Bestiary_Biomes.Sky", frame: 26, bg: Some("MapBG33"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Sky (:169)
+    TagDef { key: "Bestiary_Biomes.TheCorruption", frame: 7, bg: Some("MapBG6"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheCorruption (:97)
+    TagDef { key: "Bestiary_Biomes.UndergroundCorruption", frame: 8, bg: Some("MapBG23"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundCorruption (:155)
+    TagDef { key: "Bestiary_Biomes.CorruptIce", frame: 11, bg: Some("MapBG34"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptIce (:163)
+    TagDef { key: "Bestiary_Biomes.CorruptDesert", frame: 9, bg: Some("MapBG37"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptDesert (:147)
+    TagDef { key: "Bestiary_Biomes.CorruptUndergroundDesert", frame: 10, bg: Some("MapBG40"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CorruptUndergroundDesert (:141)
+    TagDef { key: "Bestiary_Biomes.Crimson", frame: 12, bg: Some("MapBG7"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheCrimson (:99)
+    TagDef { key: "Bestiary_Biomes.UndergroundCrimson", frame: 13, bg: Some("MapBG24"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundCrimson (:157)
+    TagDef { key: "Bestiary_Biomes.CrimsonIce", frame: 16, bg: Some("MapBG35"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonIce (:167)
+    TagDef { key: "Bestiary_Biomes.CrimsonDesert", frame: 14, bg: Some("MapBG38"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonDesert (:149)
+    TagDef { key: "Bestiary_Biomes.CrimsonUndergroundDesert", frame: 15, bg: Some("MapBG41"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.CrimsonUndergroundDesert (:143)
+    TagDef { key: "Bestiary_Biomes.TheHallow", frame: 17, bg: Some("MapBG8"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheHallow (:113)
+    TagDef { key: "Bestiary_Biomes.UndergroundHallow", frame: 18, bg: Some("MapBG22"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.UndergroundHallow (:159)
+    TagDef { key: "Bestiary_Biomes.HallowIce", frame: 21, bg: Some("MapBG36"), bg_color: Some([200, 200, 200, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowIce (:165)
+    TagDef { key: "Bestiary_Biomes.HallowDesert", frame: 19, bg: Some("MapBG39"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowDesert (:151)
+    TagDef { key: "Bestiary_Biomes.HallowUndergroundDesert", frame: 20, bg: Some("MapBG42"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.HallowUndergroundDesert (:145)
+    TagDef { key: "Bestiary_Biomes.SurfaceMushroom", frame: 24, bg: Some("MapBG20"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SurfaceMushroom (:125)
+    TagDef { key: "Bestiary_Biomes.TheTemple", frame: 31, bg: Some("MapBG14"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.TheTemple (:139)
+    TagDef { key: "Bestiary_Invasions.Goblins", frame: 49, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Goblins (:16)
+    TagDef { key: "Bestiary_Invasions.OldOnesArmy", frame: 55, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.OldOnesArmy (:22)
+    TagDef { key: "Bestiary_Invasions.Pirates", frame: 50, bg: Some("MapBG11"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Pirates (:18)
+    TagDef { key: "Bestiary_Invasions.Martian", frame: 53, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.Martian (:20)
+    TagDef { key: "Bestiary_Events.Eclipse", frame: 39, bg: Some("MapBG1"), bg_color: Some([60, 30, 0, 255]), overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Eclipse (:69)
+    TagDef { key: "Bestiary_Invasions.PumpkinMoon", frame: 51, bg: Some("MapBG1"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.PumpkinMoon (:24)
+    TagDef { key: "Bestiary_Invasions.FrostMoon", frame: 52, bg: Some("MapBG12"), bg_color: Some([35, 40, 40, 255]), overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.FrostMoon (:26)
+    TagDef { key: "Bestiary_Events.Halloween", frame: 45, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Halloween (:51)
+    TagDef { key: "Bestiary_Events.Christmas", frame: 46, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.Christmas (:63)
+    TagDef { key: "Bestiary_Invasions.FrostLegion", frame: 54, bg: Some("MapBG12"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Invasions.FrostLegion (:28)
+    TagDef { key: "Bestiary_Biomes.NebulaPillar", frame: 58, bg: Some("MapBG28"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.NebulaPillar (:171)
+    TagDef { key: "Bestiary_Biomes.SolarPillar", frame: 56, bg: Some("MapBG29"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.SolarPillar (:173)
+    TagDef { key: "Bestiary_Biomes.VortexPillar", frame: 57, bg: Some("MapBG30"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.VortexPillar (:175)
+    TagDef { key: "Bestiary_Biomes.StardustPillar", frame: 59, bg: Some("MapBG31"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.StardustPillar (:177)
+    TagDef { key: "Bestiary_Events.SlimeRain", frame: 47, bg: Some("MapBG1"), bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: false, display_priority: 0.0, order_priority: -2.0 }, // Events.SlimeRain (:33)
+    TagDef { key: "Bestiary_Events.Blizzard", frame: 42, bg: None, bg_color: None, overlay: None, overlay_color: None, text_priority: 1, hide_in_portrait_info: true, display_priority: 0.0, order_priority: -2.0 }, // Events.Blizzard (:81)
+    TagDef { key: "Bestiary_Biomes.Oasis", frame: 27, bg: Some("MapBG10"), bg_color: None, overlay: None, overlay_color: None, text_priority: 0, hide_in_portrait_info: false, display_priority: 0.0, order_priority: 0.0 }, // Biomes.Oasis (:135)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay3"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Sun (:197)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay4"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Moon (:202)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay5"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.EclipseSun (:207)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay8"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.PumpkinMoon (:212)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay9"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.FrostMoon (:217)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay7"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Meteor (:222)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay2"), overlay_color: Some([200, 200, 200, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Rain (:227)
+    TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay6"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Blizzard (:232)
 ];
 
 /// The filter-list length — `AvailableFilters` carries the three named
@@ -136,7 +136,7 @@ pub const COMMON_FILTER_COUNT: usize = 57;
 
 /// One entry's tag: the tag id + whether the populator wrapped it in a
 /// `BestiaryPortraitBackgroundProviderPreferenceInfoElement`
-/// (`ModifyEntriesThatNeedIt:603-636` — the preferred background wins the
+/// (`ModifyEntriesThatNeedIt:515-548` — the preferred background wins the
 /// portrait pick, `UIBestiaryEntryButton.cs:104-129`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryTag {
@@ -148,7 +148,7 @@ pub struct EntryTag {
 /// AddRange/AddTags replayed in Populate order (relationships ->
 /// decorations -> modify) with the eleven `Info.Remove` rows applied
 /// (first-occurrence removal, C# `List.Remove`). The decorations pass
-/// (`AddNPCBiomeRelationships_AddDecorations_Automated:2028-2071`) appends
+/// (`AddNPCBiomeRelationships_AddDecorations_Automated:1942-1985`) appends
 /// the Visuals overlay rows. Entries without tags carry no row.
 pub static ENTRY_TAGS: &[(i32, &[EntryTag])] = &[
     (-10, &[EntryTag { tag: 20, preferred: false }, EntryTag { tag: 1, preferred: false }, EntryTag { tag: 60, preferred: false }]),
@@ -834,38 +834,38 @@ pub static ENTRY_TAGS: &[(i32, &[EntryTag])] = &[
     (694, &[EntryTag { tag: 23, preferred: false }]),
 ];
 
-/// `SearchAliasInfoElement` rows (`ModifyEntriesThatNeedIt:731-748`):
+/// `SearchAliasInfoElement` rows (`ModifyEntriesThatNeedIt:643-661`):
 /// the raw alias string searches match once the entry is known
 /// (`SearchAliasInfoElement.cs:14-21`).
 pub static SEARCH_ALIASES: &[(i32, &str)] = &[
-    (4, "eoc"), // :731
-    (13, "eow"), // :732
-    (50, "slime king"), // :735
-    (113, "wof"), // :734
-    (125, "the twins"), // :736
-    (125, "mech boss"), // :743
-    (126, "the twins"), // :737
-    (126, "mech boss"), // :744
-    (127, "mech boss"), // :745
-    (134, "mech boss"), // :746
-    (222, "qb"), // :738
-    (222, "bee queen"), // :739
-    (266, "boc"), // :733
-    (398, "moonlord"), // :740
-    (398, "cthulhu"), // :741
-    (398, "ml"), // :742
-    (636, "eol"), // :748
-    (636, "fairy"), // :749
-    (657, "slime queen"), // :747
+    (4, "eoc"), // :643
+    (13, "eow"), // :644
+    (50, "slime king"), // :647
+    (113, "wof"), // :646
+    (125, "the twins"), // :648
+    (125, "mech boss"), // :655
+    (126, "the twins"), // :649
+    (126, "mech boss"), // :656
+    (127, "mech boss"), // :657
+    (134, "mech boss"), // :658
+    (222, "qb"), // :650
+    (222, "bee queen"), // :651
+    (266, "boc"), // :645
+    (398, "moonlord"), // :652
+    (398, "cthulhu"), // :653
+    (398, "ml"), // :654
+    (636, "eol"), // :660
+    (636, "fairy"), // :661
+    (657, "slime queen"), // :659
 ];
 
-/// `TryGivingEntryFlavorTextIfItIsMissing` (`:773-800`, run at `:637`):
+/// `TryGivingEntryFlavorTextIfItIsMissing` (`:685-714`, run at `:549`):
 /// the entries whose factory found no `Bestiary_FlavorText.npc_<Const>`
 /// row get a `Bestiary_BiomeText.biome_<Tail>` flavor element from their
-/// spawn-condition tags — the first preference-wrapped tag wins (`:783-787`,
+/// spawn-condition tags — the first preference-wrapped tag wins (`:695-698`,
 /// the world-evil wrap class excepted), else the plain tag with the
-/// highest `DisplayTextPriority` (`>=`, ties to the later row, `:788-792`).
-/// The element is added WITHOUT an Exists check (`:798`) — the runtime
+/// highest `DisplayTextPriority` (`>=`, ties to the later row, `:700-704`).
+/// The element is added WITHOUT an Exists check (`:712`) — the runtime
 /// `Language.GetText` shows the key itself when the row is missing.
 pub static FLAVOR_FALLBACK: &[(i32, &str)] = &[
     (-2, "Bestiary_BiomeText.biome_TheCorruption"),
@@ -997,7 +997,7 @@ pub fn flavor_fallback_key(net_id: i32) -> Option<&'static str> {
         .ok()
 }
 
-/// `NPCID.Sets.TownNpcBestiaryPriority` (`NPCID.cs:10106`) —
+/// `NPCID.Sets.TownNpcBestiaryPriority` (`NPCID.cs:4429`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
 /// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
 /// but stays -1 for the boss list (`:822-825`).
@@ -1009,7 +1009,7 @@ pub const TOWN_NPC_BESTIARY_PRIORITY: &[i32] = &[
     687,
 ];
 
-/// `NPCID.Sets.NormalGoldCritterBestiaryPriority` (`NPCID.cs:10088`) —
+/// `NPCID.Sets.NormalGoldCritterBestiaryPriority` (`NPCID.cs:4409`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
 /// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
 /// but stays -1 for the boss list (`:822-825`).
@@ -1021,7 +1021,7 @@ pub const NORMAL_GOLD_CRITTER_BESTIARY_PRIORITY: &[i32] = &[
     627, 612, 613, 604, 605, 669, 677,
 ];
 
-/// `NPCID.Sets.BossBestiaryPriority` (`NPCID.cs:10096`) —
+/// `NPCID.Sets.BossBestiaryPriority` (`NPCID.cs:4418`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
 /// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:802-820`)
 /// but stays -1 for the boss list (`:822-825`).
