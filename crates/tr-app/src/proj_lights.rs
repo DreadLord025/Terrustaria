@@ -12,15 +12,34 @@
 //! (`npc_lights.rs::npc_light`); the tile-anchor vocabulary is shared from
 //! there too.
 //!
-//! Ported here: `Projectile.ProjLight` (`Projectile.cs:16153-16661`) — the
+//! Ported here: `Projectile.ProjLight` (`Projectile.cs:16175-16686`) — the
 //! per-type colour chain that multiplies the slot's `light` amount into one
-//! `AddLight` at the integer-halved centre (`:16659`), called from `Update`
-//! (`:17031`) once per movement sub-step, after `HandleMovement` and the
-//! active re-check (`:17027-17030`). The `light > 0f` early return
-//! (`:16155-16158`) is [`proj_light`]'s first gate; the amounts ride
+//! `AddLight` at the integer-halved centre (`:16684`), called from `Update`
+//! (`:17041`) once per movement sub-step, after `HandleMovement` (`:17025`)
+//! and the active re-check (`:17037-17040`). The `light > 0f` early return
+//! (`:16177-16180`) is [`proj_light`]'s first gate; the amounts ride
 //! `projectile.rs::set_defaults_light` (the `SetDefaults` slice) onto the
 //! slot at spawn, and the aiStyle-24 arm rewrites its shard's amount every
 //! tick (`:25953`, `ai_crystal_storm`).
+//!
+//! **Feed cadence — documented deviation (c1508).** In C# `ProjLight()` sits
+//! inside `Update`'s `while (numUpdates >= 0)` sub-step loop
+//! (`Projectile.cs:16710-17041`, one `numUpdates--` at `:16712`), so a
+//! projectile with `extraUpdates > 0` appends one `AddLight` **per sub-step**
+//! at each sub-step's post-movement box; `LightingEngine` max-merges the whole
+//! per-frame list (`LightingEngine.cs:208-235`), so the multi-step trail
+//! lights its intermediate tile cells. The port's only caller
+//! (`crates/tr-app/src/app/frame/draw.rs`, the `Projectile.ProjLight` feed
+//! after the step) walks the active slots once per frame at the **final**
+//! post-step `pos` and emits a single entry per slot — the same one-frame
+//! `EntityLights` feed as the item/NPC families. A sub-stepped projectile
+//! therefore lights only its last sub-step cell (the trail footprint is
+//! narrower than the C#). Closing this needs a per-sub-step capture inside
+//! `projectile.rs::update`'s `while num_updates >= 0` body (after the active
+//! re-check, beside `HandleMovement`/`kill_step`) plus a drain into
+//! `EntityLights`; both files are outside this module, which stays the pure
+//! per-call `proj_light` function (`:17041` call payload) ready for that
+//! hook. Recorded as a deviation in the F519 report (c1508, LOW).
 //!
 //! **Which arms are absent, exactly** (of the 107 `Projectile.cs` call
 //! sites, this chain's `:16659` is the one ported — see ANALYSIS "Entity
@@ -90,8 +109,10 @@ use crate::projectile::{
     EIGHTH_NOTE, MUSHROOM_SPORE, QUARTER_NOTE, TIED_EIGHTH_NOTE, WISP,
 };
 
-/// `Projectile.ProjLight` (`Projectile.cs:16153-16661`): the `AddLight`
+/// `Projectile.ProjLight` (`Projectile.cs:16175-16686`): the `AddLight`
 /// source this projectile contributes for one movement sub-step, or `None`.
+/// (The port's frame feed calls it once per active slot per frame at the
+/// final post-step box — see the module doc's c1508 deviation note.)
 ///
 /// `light` is the slot's current amount (`SetDefaults` at spawn, rewritten
 /// per tick by the aiStyle-24 arm); `pos`/`width`/`height` are the slot's

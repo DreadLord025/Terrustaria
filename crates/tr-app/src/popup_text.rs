@@ -706,6 +706,43 @@ fn popup_fill_color(color: [u8; 4], num2: f32, alpha: f32, num6: f32) -> [f32; 4
     crate::ui::color::tint(c)
 }
 
+/// The popup's `DrawString` anchor in final screen pixels
+/// (`PopupText.cs:965-974`, drawn inside `GameViewMatrix.ZoomMatrix`,
+/// `Main.cs:64045`). The C# maps a pre-zoom `position - screenPosition +
+/// offset` point through `Z(u) = (u - translation) * zoom`
+/// (`SpriteViewMatrix.cs:149-154`: `translation = Utils.Round(screen/2 -
+/// (screen/2)/zoom)`, `Utils.cs:112-115`; `Math.Round` is banker's). The
+/// port's `camera` is `screenPosition + translation + (screen/2)/zoom`
+/// (`app/frame/draw.rs::draw_cam_for`), so `Z(u)` is `raw * zoom + screen/2`
+/// with `raw = position - camera + offset`. `gravDir == -1` mirrors the
+/// pre-zoom Y around `screenHeight` *before* `Z` (`PopupText.cs:965-969`):
+/// `Z(screenHeight - rawCs)` with `rawCs = raw + translation +
+/// (screen/2)/zoom`, i.e. `(screenHeight - raw - 2*translation -
+/// (screen/2)/zoom) * zoom` (c1489: the old `screen.y - raw` measured from
+/// the centred `camera` and landed a full `screen.y * zoom` off).
+fn screen_origin(
+    position: [f32; 2],
+    camera: Vec2,
+    offset: [f32; 2],
+    zoom: f32,
+    screen: Vec2,
+    grav_dir: f32,
+) -> [f32; 2] {
+    let raw = [
+        position[0] - camera.x + offset[0],
+        position[1] - camera.y + offset[1],
+    ];
+    let x = raw[0] * zoom + screen.x * 0.5;
+    let y = if grav_dir == -1.0 && zoom > 0.0 {
+        let half_zoom_y = screen.y * 0.5 / zoom;
+        let translation_y = (screen.y * 0.5 - half_zoom_y).round_ties_even();
+        (screen.y - raw[1] - 2.0 * translation_y - half_zoom_y) * zoom
+    } else {
+        raw[1] * zoom + screen.y * 0.5
+    };
+    [x, y]
+}
+
 /// `PopupText.DrawItemTextPopups(scaleTarget)` (`PopupText.cs:775-983`),
 /// non-effect path. The C# draws inside the world-zoom batch with
 /// `TargetScale = UIScale / RenderZoom` (`:88`), so the effective glyph
@@ -788,15 +825,16 @@ pub fn draw(
                 num22 *= 1.3 + 1.3 * num21;
                 num23 *= 1.3 + 1.3 * num21;
             }
-            // `:951-955` — the screen position; the gravDir mirror flips
-            // the screen-space Y before the zoom (the C# runs inside the
-            // zoom batch). The port's player gravDir is unported (always 1).
-            let mut sy = t.position[1] - camera.y + num23;
-            if env.grav_dir == -1.0 {
-                sy = screen.y - sy;
-            }
-            let x = (t.position[0] - camera.x + num22) * zoom + screen.x * 0.5;
-            let y = sy * zoom + screen.y * 0.5;
+            // `:951-955` / `:965-969` — the screen anchor, with the gravDir
+            // pre-zoom mirror applied inside `screen_origin`.
+            let [x, y] = screen_origin(
+                t.position,
+                camera,
+                [num22, num23],
+                zoom,
+                screen,
+                env.grav_dir,
+            );
             // The C# origin is the text's half-size (`:960`/`:965`), the
             // scale `popup.scale` inside the zoom batch.
             let gx = x + half[0] * zoom - half[0] * t.scale * zoom;
@@ -1557,6 +1595,66 @@ mod tests {
         assert_eq!(
             popup_fill_color([200, 100, 50, 255], 0.5, 1.0, 1.0),
             crate::ui::color::tint([100, 50, 25, 127])
+        );
+    }
+
+    /// c1489 — `PopupText.cs:965-969` mirrors the pre-zoom Y around
+    /// `screenHeight` BEFORE the `ZoomMatrix` (`Main.cs:64045`;
+    /// `SpriteViewMatrix.cs:149-154`: `Z(u) = (u - translation) * zoom`).
+    /// The old `sy = screen.y - sy` measured from the centred `camera`
+    /// (already `- screen.y/2`) and landed a full `screen.y * zoom` low.
+    #[test]
+    fn c1489_grav_dir_minus_one_mirrors_the_pre_zoom_y_through_the_zoom_matrix() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let zoom = 2.0f32;
+        let screen_pos = Vec2::new(1000.0, 500.0);
+        // `draw_cam_for` (`app/frame/draw.rs`): translation =
+        // round(screen/2 - (screen/2)/zoom), camera = screenPosition +
+        // translation + (screen/2)/zoom.
+        let half = screen * 0.5;
+        let translation = Vec2::new(
+            (half.x - half.x / zoom).round_ties_even(),
+            (half.y - half.y / zoom).round_ties_even(),
+        );
+        let camera = screen_pos + translation + half / zoom;
+        let position = [1200.0, 800.0];
+        let offset = [4.0, -6.0];
+        // C#: num25 = position.Y - screenPosition.Y + num24 = 294;
+        // gravDir == -1 -> num25 = 1080 - 294 = 786; the ZoomMatrix maps
+        // u -> (u - 270) * 2 = 1032. X passes through unchanged:
+        // (1200 - 1000 + 4 - 480) * 2 = -552.
+        let got = screen_origin(position, camera, offset, zoom, screen, -1.0);
+        assert!((got[0] - (-552.0)).abs() < 1e-3, "x {}", got[0]);
+        assert!((got[1] - 1032.0).abs() < 1e-3, "y {}", got[1]);
+        // gravDir == 1 leaves the unflipped anchor: (294 - 270) * 2 = 48.
+        let normal = screen_origin(position, camera, offset, zoom, screen, 1.0);
+        assert!((normal[1] - 48.0).abs() < 1e-3, "normal y {}", normal[1]);
+    }
+
+    /// c1489 — the rounded translation (`Utils.Round`, banker's rounding)
+    /// enters the mirror formula; a zoom whose `half/zoom` is fractional
+    /// still matches `Z(screenHeight - raw)` to the C# pixel.
+    #[test]
+    fn c1489_grav_dir_minus_one_matches_the_rounded_translation() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let zoom = 166.0 / 128.0; // a 1/128-quantized zoom
+        let screen_pos = Vec2::ZERO;
+        let half = screen * 0.5;
+        let half_zoom = half / zoom;
+        let translation = Vec2::new(
+            (half.x - half_zoom.x).round_ties_even(),
+            (half.y - half_zoom.y).round_ties_even(),
+        );
+        let camera = screen_pos + translation + half_zoom;
+        let position = [100.0, 100.0];
+        let got = screen_origin(position, camera, [0.0, 0.0], zoom, screen, -1.0);
+        let cs_raw = 100.0 - screen_pos.y;
+        let cs_y = (screen.y - cs_raw - translation.y) * zoom;
+        assert!((got[1] - cs_y).abs() < 0.05, "got {} want {cs_y}", got[1]);
+        // The rounding does not collapse to a plain sign flip here.
+        assert!(
+            (got[1] - (screen.y * 0.5 - 100.0 * zoom)).abs() > 0.1,
+            "translation term is live at this zoom"
         );
     }
 }

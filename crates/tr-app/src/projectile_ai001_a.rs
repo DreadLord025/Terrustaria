@@ -315,11 +315,15 @@ pub(crate) fn ai001_slice_a_dust(
                     rng, dust, dust_ctx, world,
                 );
             }
-            // `:55191-55195` — `ai[1] = 1f` + `SoundID.Item42`: the
-            // trackable custom cue has no legacy-Item facade (the D3
-            // trackable pool, wave A) — DEFERRED (S1-E-21h), the latch
-            // state rides alone.
-            latch_ai1_no_cue(p);
+            // `:55191-55195` — `ai[1] = 1f` + `SoundID.Item42`: a plain
+            // legacy id-2 style (`new LegacySoundStyle(2, 42)`,
+            // `SoundID.cs:498`), NOT a trackable — `LegacySoundPlayer` case 2
+            // plays `Item_42` and draws the default
+            // `Main.rand.Next(-6, 7) * 0.01f` pitch (`LegacySoundPlayer.cs:
+            // 607`, `:631-633`). The S1-E-21h "trackable" deferral was a
+            // misclassification (c1881); the queue payload is the same
+            // legacy id-2 pair the other arms queue.
+            latch_ai1(p, 42);
             finish(p, world, false, Gravity::Rest, Rot::FlamingWood, npcs, immune);
         }
         // `:55296-55300` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
@@ -382,14 +386,6 @@ pub(crate) fn ai001_slice_a_dust(
 fn latch_ai1(p: &mut Projectile, style: i32) {
     if p.ai[1] == 0.0 {
         p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
-        p.ai[1] = 1.0;
-    }
-}
-
-/// The cue-less latch — the arms whose C# cue is a deferred family
-/// (the Flaming Wood's `SoundID.Item42` trackable, `:55191-55195`).
-fn latch_ai1_no_cue(p: &mut Projectile) {
-    if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
     }
 }
@@ -828,13 +824,24 @@ mod tests {
     fn s1_d_5a_the_flaming_wood_fades_fast_and_faces_minus_half_pi() {
         let w = world();
         let mut p = proj(FLAMING_WOOD, 2.0, 0.0);
+        let (px, py) = (p.pos.x, p.pos.y);
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.alpha, 155);
+        // c1881 — `Projectile.cs:56140-56144`: the first-tick latch queues
+        // `SoundEngine.PlaySound(SoundID.Item42, position)` — the legacy id-2
+        // style 42 (`SoundID.cs:498`) at `base.position`.
+        assert_eq!(
+            p.wants_sound,
+            Some((2, 42, px, py, 0.0, 1.0)),
+            "the Item42 cue queues with the latch (`:55191-55195`)"
+        );
+        p.wants_sound = None;
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.alpha, 55);
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.alpha, 0, "55 − 100 clamps at 0");
         assert_eq!(p.ai[1], 1.0, "the `:55191` latch");
+        assert_eq!(p.wants_sound, None, "one cue per life (ai[1] latched)");
         assert!(
             (p.rot + std::f32::consts::FRAC_PI_2).abs() < 1e-6,
             "atan2(0, 2) − π/2"
