@@ -61,15 +61,17 @@ pub fn value_bar_rects(right_x: f32, center_y: f32) -> ([f32; 4], [f32; 4]) {
 }
 
 /// [`value_bar_rects`] at the C#'s `scale` (`DrawValueBar`'s second argument):
-/// `vector = (Width, Height) * scale` (`:1544`), the rect is
-/// `(valuePosition.X - vector.X, valuePosition.Y - vector.Y / 2, vector.X,
-/// vector.Y)` with the int truncations of `:1545-1546`, and the hit rect is
-/// `Inflate((int)(-5f * scale), 0)` (`:1556`).
+/// `vector = (Width, Height) * scale` (`IngameOptions.cs:1571`). After
+/// `valuePosition.X -= (int)vector.X` (`:1572`), the rect is
+/// `((int)valuePosition.X, (int)valuePosition.Y - (int)vector.Y / 2,
+/// (int)vector.X, (int)vector.Y)` (`:1573`) — the Y term truncates the centre
+/// first and then int-divides the truncated height by 2 — and the hit rect is
+/// `Inflate((int)(-5f * scale), 0)` (`:1584`).
 pub fn value_bar_rects_at(right_x: f32, center_y: f32, scale: f32) -> ([f32; 4], [f32; 4]) {
     let w = (BAR_W * scale) as i32 as f32;
     let h = (BAR_H * scale) as i32 as f32;
     let x = (right_x - w) as i32 as f32;
-    let y = (center_y - h / 2.0) as i32 as f32;
+    let y = ((center_y as i32) - (h as i32) / 2) as f32;
     let rect = [x, y, w, h];
     let inflate = (5.0 * scale) as i32 as f32;
     let hit = [rect[0] + inflate, rect[1], rect[2] - inflate * 2.0, rect[3]];
@@ -246,9 +248,11 @@ pub fn color_slider_tops(top: f32) -> [f32; 4] {
     [top, top + 26.0, top + 52.0, top + 78.0]
 }
 
-/// Bar left edge: `screenWidth/2 - Hue.Width()/2` (`Main.cs:51120`).
+/// Bar left edge: `screenWidth / 2 - TextureAssets.Hue.Width() / 2`
+/// (`Main.cs:52499`) — both operands are ints, so the divisions truncate
+/// before the float cast (`int num54 = screenWidth / 2 - TextureAssets.Hue.Width() / 2;`).
 pub fn color_slider_left(screen_w: f32) -> f32 {
-    screen_w / 2.0 - BAR_W / 2.0
+    ((screen_w as i32) / 2 - (BAR_W as i32) / 2) as f32
 }
 
 /// Hit box: the bar rect inflated by 4 px on every side (`Main.cs:51142` and the
@@ -954,6 +958,13 @@ mod tests {
         let (rect, hit) = value_bar_rects(797.0, 332.0);
         assert_eq!(rect, [619.0, 324.0, 178.0, 16.0]);
         assert_eq!(hit, [624.0, 324.0, 168.0, 16.0]);
+        // Odd truncated height: `(int)valuePosition.Y - (int)vector.Y / 2`
+        // (`IngameOptions.cs:1573`) truncates the centre first, then
+        // int-divides the truncated height by 2. Scale 0.7: h = (int)11.2 = 11,
+        // y = 332 - 11/2 = 327 (not trunc(332 - 5.5) = 326).
+        let (rect, hit) = value_bar_rects_at(797.0, 332.0, 0.7);
+        assert_eq!(rect, [673.0, 327.0, 124.0, 11.0]);
+        assert_eq!(hit, [676.0, 327.0, 118.0, 11.0]);
     }
 
     #[test]
@@ -993,8 +1004,11 @@ mod tests {
         // `Main.cs:51118` (`num52 = num9`) and the `+= 26` steps (`:51167`,
         // `:51199`, `:51239`).
         assert_eq!(color_slider_tops(320.0), [320.0, 346.0, 372.0, 398.0]);
-        // `Main.cs:51120`: screenWidth/2 - Hue.Width()/2 = 800 - 89.
+        // `Main.cs:52499`: screenWidth/2 - Hue.Width()/2 = 800 - 89.
         assert_eq!(color_slider_left(1600.0), 711.0);
+        // Odd width: `int num54 = screenWidth / 2 - TextureAssets.Hue.Width() / 2;`
+        // (`Main.cs:52499`) int-divides: 1601 / 2 = 800, 800 - 89 = 711 (not 711.5).
+        assert_eq!(color_slider_left(1601.0), 711.0);
         // `Main.cs:51146`: the C# int-divides the sheet sizes before the float
         // cast (11/2 = 5, 25/2 = 12, 16/2 = 8), so
         // x = 711 + 176*0.5 - 5 = 794 and y = 320 - 12 + 8 = 316.
