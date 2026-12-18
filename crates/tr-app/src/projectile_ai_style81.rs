@@ -289,35 +289,259 @@ pub(crate) fn influx_waver_tile_bounce(p: &mut Projectile, last_velocity: Vec2) 
     p.vel = last_velocity / 2.0;
 }
 
-/// The 451's `HandleMovement` half — the port's `kill_step` destination-box
-/// probe stand-in (`Projectile.cs:19851-19855`), with the type-451 bounce
-/// (`:18111-18117`) replacing the default kill on a tile contact. The
-/// free-move branch (`tileCollide = false`, the homing/strike legs)
-/// integrates the velocity; the launch/pulse legs keep `tileCollide` true
-/// and bounce. On a contact the C# halves the velocity in `HandleMovement`
-/// and `UpdatePosition` (`:20445`) then adds that HALVED value; the port
-/// therefore advances after the bounce, not before it. The probe still
-/// detects with the full swept step (`:19851-19855`).
+/// The 451's `HandleMovement` half (`Projectile.cs:17483-19885`), faithful
+/// to the source: `lastVelocity = velocity` (`:17601`) + the default
+/// `GetCollisionParams` box (`vector = position`, anchor 0.5/0.5); `flag6 =
+/// true` (`:17492-17600`: not a pet, not in the `:17554` list, not
+/// `decidesManualFallThrough`); the wet arm (`:17626-17713`: `TileCollision`
+/// + the `wetVelocity` factor with the changed-axis restore + the
+/// `!correctSlopeCollision` slope post-pass); the dry arm (`:17716-17910`:
+/// `num2 = Clamp(Min(w,h), 3, 16)` = 16 px; `|velocity| > num2` runs the
+/// hoik sub-step loop, else the single `TileCollision` + `SlopeCollision`
+/// pass); the `flag` accumulator (`:17485` + `:17912-17915`: any slope pass
+/// that shifts the box/velocity, or `lastVelocity != velocity`); the type-451
+/// bounce arm (`:18127-18133`: `ai[0] = 1`, `ai[1] = 0`, `netUpdate = true`,
+/// `velocity = lastVelocity / 2`); then `UpdatePosition`'s wet/dry integrate
+/// (`:20454-20467`). `tileCollide = false` (the homing/strike legs) skips
+/// the whole collision/flag block — only the integrate runs.
+///
+/// Residual cross-file (this function's signature has no `rng` /
+/// `local_owner`): the flag block's tile-cut prologue (`:17926-18001`, the
+/// `Next(3)` first-operand draw + the 484/cracked-brick walks) and the
+/// `SwitchTiles(..., 4)` calls (`:17803-17806` per step, `:19879-19884`
+/// tail) need the dispatch (`projectile.rs:44397-44400`) to thread them.
 pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     if !p.tile_collide {
+        // `UpdatePosition` (`:20454-20467`): the free move integrates the
+        // (un-collided) velocity.
         p.pos += p.vel;
         return;
     }
-    let last_vel = p.vel;
-    let nx = p.pos.x + p.vel.x;
-    let ny = p.pos.y + p.vel.y;
-    let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-    let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-    if hit_x || hit_y {
-        influx_waver_tile_bounce(p, last_vel);
+    let last = p.vel;
+    let w = p.w;
+    let h = p.h;
+    let mut vector = p.pos;
+    let mut velocity = p.vel;
+    let mut wet_vel = p.vel;
+    let mut blocked = false;
+    if p.wet {
+        // `:17626-17713` — the wet arm: one `TileCollision` pass, the
+        // `wetVelocity` factor (shimmer ×0.375 / honey ×0.25 / else ×0.5)
+        // with the changed-axis restore, then the slope post-pass.
+        let before = velocity;
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+            true,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let f = if p.shimmer_wet {
+            0.375
+        } else if p.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        wet_vel = velocity * f;
+        if velocity.x != before.x {
+            wet_vel.x = velocity.x;
+        }
+        if velocity.y != before.y {
+            wet_vel.y = velocity.y;
+        }
+        // `:17670-17712` — `!correctSlopeCollision` (451 is not a pet and
+        // not 1098/1105/1123), both axes (`aiStyle != 137`).
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            w,
+            h,
+            true,
+        );
+        if vector.x != sc.pos[0] {
+            blocked = true;
+        }
+        if vector.y != sc.pos[1] {
+            blocked = true;
+        }
+        if velocity.x != sc.vel[0] {
+            blocked = true;
+        }
+        if velocity.y != sc.vel[1] {
+            blocked = true;
+        }
+        let delta = p.pos - vector;
+        vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        p.pos = vector + delta;
+        velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+    } else {
+        // `:17716-17910` — the dry arm.
+        let num2 = (w.min(h) as i32).clamp(3, 16) as f32;
+        if velocity.length() > num2 {
+            // `:17725-17862` — the hoik sub-step loop.
+            let probe = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+                true,
+            );
+            let mut num3 = velocity.length();
+            let mut dir = crate::projectile::safe_normalize(velocity);
+            if probe.vel[1] == 0.0 {
+                dir.y = 0.0;
+            }
+            let mut zero = Vec2::ZERO;
+            let mut steps = 0;
+            while num3 > 0.0 {
+                steps += 1;
+                if steps > 300 {
+                    break;
+                }
+                let num6 = num3.min(num2);
+                num3 -= num6;
+                let chunk = dir * num6;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [chunk.x, chunk.y],
+                    w,
+                    h,
+                    true,
+                    true,
+                );
+                vector += Vec2::new(tc.vel[0], tc.vel[1]);
+                velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+                // `:17761-17801` — the per-step slope pass.
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    w,
+                    h,
+                    true,
+                );
+                if vector.x != sc.pos[0] {
+                    blocked = true;
+                }
+                if vector.y != sc.pos[1] {
+                    blocked = true;
+                }
+                if velocity.x != sc.vel[0] {
+                    blocked = true;
+                }
+                if velocity.y != sc.vel[1] {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+                zero += velocity;
+            }
+            velocity = zero;
+            // `:17811-17818` — the near-equal snap back to last.
+            if (velocity.x - last.x).abs() < 0.0001 {
+                velocity.x = last.x;
+            }
+            if (velocity.y - last.y).abs() < 0.0001 {
+                velocity.y = last.y;
+            }
+            // `:17819-17861` — the post-loop slope pass.
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            if vector.x != sc.pos[0] {
+                blocked = true;
+            }
+            if vector.y != sc.pos[1] {
+                blocked = true;
+            }
+            if velocity.x != sc.vel[0] {
+                blocked = true;
+            }
+            if velocity.y != sc.vel[1] {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17865-17909` — the single collision + slope pass.
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+                true,
+            );
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                w,
+                h,
+                true,
+            );
+            if vector.x != sc.pos[0] {
+                blocked = true;
+            }
+            if vector.y != sc.pos[1] {
+                blocked = true;
+            }
+            if velocity.x != sc.vel[0] {
+                blocked = true;
+            }
+            if velocity.y != sc.vel[1] {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+        }
     }
-    p.pos += p.vel;
+    // `:17912-17915` — `lastVelocity != velocity` flags the move.
+    if last != velocity {
+        blocked = true;
+    }
+    p.vel = velocity;
+    if blocked {
+        // `:18127-18133` — the type-451 arm: arm the homing leg and halve
+        // the LAST velocity.
+        influx_waver_tile_bounce(p, last);
+    }
+    // `UpdatePosition` (`:20454-20467`): wet integrates the scaled
+    // `wetVelocity`, dry the (post-bounce) velocity.
+    if p.wet {
+        p.pos += wet_vel;
+    } else {
+        p.pos += p.vel;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::projectile::proj_data;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+    use tr_core::World;
     use tr_core::TILE_PX;
 
     struct Recorder {
@@ -479,5 +703,115 @@ mod tests {
         let nc = npc_center(&npcs[0]);
         let d = (center(&p) - nc).length();
         assert!((d - 100.0).abs() < 1.0, "the teleport lands 100 px out: {d}");
+    }
+
+    /// c1981 — `Collision.TileCollision` clips to the tile face and the
+    /// `:18127-18133` arm halves the LAST velocity; `UpdatePosition` adds
+    /// the halved value (`Projectile.cs:17865`, `:20454-20467`).
+    #[test]
+    fn c1981_the_influx_single_pass_clips_and_bounces_on_last() {
+        let mut w = World::new("t".into(), 512, 256);
+        for y in 18..24 {
+            let i = w.index(22, y);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut p = proj(11.0, 0.0);
+        p.pos = Vec2::new(330.0, 320.0); // right edge 346, wall at 352
+        p.tile_collide = true;
+        influx_waver_move(&mut p, &w);
+        // TileCollision: 352 − (330 + 16) = 6.0 (clip); last = 11.
+        // flag: last != velocity → 451 arm: vel = 11 / 2 = 5.5.
+        // UpdatePosition: 330 + 5.5 = 335.5.
+        assert_eq!(p.vel, Vec2::new(5.5, 0.0), "the 451 arm halves the last X");
+        assert_eq!(p.pos, Vec2::new(335.5, 320.0), "UpdatePosition adds the halved X");
+        assert_eq!(p.ai[0], 1.0, "the homing leg arms");
+        assert_eq!(p.ai[1], 0.0);
+        assert!(p.net_update);
+    }
+
+    /// c1981 — a slope shift alone marks `flag` (`:17886-17900`,
+    /// `:17912-17915`) even when the velocity is unchanged, so the 451 arm
+    /// still fires; the box follows the ramp (`Collision.SlopeCollision`).
+    #[test]
+    fn c1981_the_influx_slope_shift_flags_and_arms_the_homing_leg() {
+        let mut w = World::new("t".into(), 512, 256);
+        let i = w.index(20, 28);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        let mut p = proj(0.0, 0.0);
+        p.pos = Vec2::new(320.0, 433.0); // 16×16 box, feet 449, ramp 448
+        p.tile_collide = true;
+        influx_waver_move(&mut p, &w);
+        assert_eq!(p.pos, Vec2::new(320.0, 432.0), "pulled up onto the ramp");
+        assert_eq!(p.ai[0], 1.0, "the slope shift flags the move");
+        assert_eq!(p.vel, Vec2::ZERO, "0 / 2 stays zero");
+    }
+
+    /// c1981 — the wet arm (`Projectile.cs:17626-17713` + `:20454-20467`):
+    /// `wetVelocity` is the post-collision velocity scaled by the liquid
+    /// factor, `velocity` keeps the full value, and `UpdatePosition` adds
+    /// `wetVelocity` (shimmer ×0.375 / honey ×0.25 / water ×0.5).
+    #[test]
+    fn c1981_the_influx_wet_arm_scales_the_integrate() {
+        let w = World::new("t".into(), 512, 256);
+        let mut p = proj(10.0, 2.0);
+        p.pos = Vec2::new(320.0, 320.0);
+        p.tile_collide = true;
+        p.wet = true; // water ×0.5
+        influx_waver_move(&mut p, &w);
+        assert_eq!(p.vel, Vec2::new(10.0, 2.0), "velocity keeps the full value");
+        assert_eq!(p.pos, Vec2::new(325.0, 321.0), "UpdatePosition adds ×0.5");
+        assert_eq!(p.ai[0], 0.0, "a free wet move does not bounce");
+        let mut s = proj(10.0, 2.0);
+        s.pos = Vec2::new(320.0, 320.0);
+        s.tile_collide = true;
+        s.wet = true;
+        s.shimmer_wet = true; // ×0.375
+        influx_waver_move(&mut s, &w);
+        assert_eq!(s.pos, Vec2::new(323.75, 320.75), "shimmer ×0.375");
+        let mut h = proj(10.0, 2.0);
+        h.pos = Vec2::new(320.0, 320.0);
+        h.tile_collide = true;
+        h.wet = true;
+        h.honey_wet = true; // ×0.25
+        influx_waver_move(&mut h, &w);
+        assert_eq!(h.pos, Vec2::new(322.5, 320.5), "honey ×0.25");
+    }
+
+    /// c1981 — the dry sub-step loop (`:17725-17810`): a 20 px free move
+    /// runs two 16 px chunks, snaps back to `lastVelocity` (no flag → no
+    /// bounce), and `UpdatePosition` integrates the full 20 px.
+    #[test]
+    fn c1981_the_influx_fast_move_takes_the_substep_loop() {
+        let w = World::new("t".into(), 512, 256);
+        let mut p = proj(20.0, 0.0);
+        p.pos = Vec2::new(320.0, 100.0);
+        p.tile_collide = true;
+        influx_waver_move(&mut p, &w);
+        assert_eq!(p.pos, Vec2::new(340.0, 100.0), "the full 20 px integrates");
+        assert_eq!(p.vel, Vec2::new(20.0, 0.0), "the snap restores last");
+        assert_eq!(p.ai[0], 0.0, "no flag, no bounce");
+        assert!(!p.net_update);
+    }
+
+    /// c1981 — the free-move leg (`tileCollide = false`) skips the whole
+    /// collision block and integrates raw.
+    #[test]
+    fn c1981_the_influx_free_move_integrates_raw() {
+        let mut w = World::new("t".into(), 512, 256);
+        for y in 18..24 {
+            let i = w.index(22, y);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut p = proj(11.0, -3.0);
+        p.pos = Vec2::new(330.0, 320.0);
+        p.tile_collide = false;
+        influx_waver_move(&mut p, &w);
+        assert_eq!(p.pos, Vec2::new(341.0, 317.0));
+        assert_eq!(p.vel, Vec2::new(11.0, -3.0));
+        assert_eq!(p.ai[0], 0.0);
     }
 }

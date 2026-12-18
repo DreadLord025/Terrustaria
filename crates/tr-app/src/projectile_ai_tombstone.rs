@@ -46,6 +46,12 @@
 //!   aiStyle-3-ONLY (`:17900`) — the tombstones bounce off tiles, not
 //!   the world edge. `AutomaticallyChangesDirection` (`:17283`) does
 //!   NOT exclude 17 — the direction follows the X sign after the move.
+//!   The probe is the faithful `HandleMovement` seam — `Collision.
+//!   TileCollision` (`flag6 = true`) + `SlopeCollision` with the
+//!   `Clamp(Min(w,h), 3, 16)` sub-step loop, the wet drag arm
+//!   (`:17626-17713`), `UpdatePosition`'s wet/dry integrate
+//!   (`:20454-20467`) and the tail `SwitchTiles(..., 4)` window
+//!   (`:19879-19884`, parked on `wants_boulder_switches`).
 //! * **The wind tail** (`ShouldUseWindPhysics` `:22118` lists 17): the
 //!   dispatch's `uses_wind_physics` gains 17 (the tombstones are the
 //!   first wind-eligible kind of this slice).
@@ -77,11 +83,14 @@
 //!
 //! Deliberate skips (ANALYSIS "The aiStyle-17 tombstones"): the
 //! `NetMessage.SendObjectPlacement`/`SendData(47)` wires (the sign
-//! text lands locally), the wet movement half (the generic Update wet
-//! block is unported for these kinds — the Shimmer buoyancy
-//! `:22504-22515` is unreachable without it), the `DateTime.Now` date
+//! text lands locally), the `DateTime.Now` date
 //! suffix on the epitaph (wall-clock, non-deterministic — the death
-//! text alone is stored). The tile-cut bodies (`:17910-17985`) are
+//! text alone is stored). The generic wet block (`wet_block`) and
+//! `Shimmer()` run in the pool dispatch ahead of the arm
+//! (`projectile.rs:41624-41670`): the wet flags, the splash queue and
+//! the aiStyle-17 buoyancy arm (`Projectile.cs:22641-22652`) are
+//! live there; this file owns the `HandleMovement` wet drag
+//! (`:17626-17713`). The tile-cut bodies (`:17910-17985`) are
 //! ported now through the shared walk: the classic-world tombstone's
 //! damage 0 fails the gate exactly as the C# `damage > 0` does, the
 //! For-the-Worthy one (damage 70) cuts 484 first and 481-483 on the
@@ -122,6 +131,9 @@ pub(crate) fn tombstone_step(
     local_owner: u8,
     get_good: bool,
 ) {
+    // `Projectile.cs:16775` — `Vector2 wetVelocity = velocity` latched
+    // BEFORE `AI()`; the `!tileCollide` free move's `UpdatePosition` reads it.
+    let wet_velocity_capture = p.vel;
     // `:25318-25321` — the grounded X friction.
     if p.vel.y == 0.0 {
         p.vel.x *= 0.98;
@@ -193,56 +205,300 @@ pub(crate) fn tombstone_step(
             }
         }
     }
-    // The movement half. The blocked-move probe (the port's
-    // `collides_rect` stand-in for `Collision.TileCollision`, the
-    // M4-PROJ-3 deviation) — the world-edge flag is aiStyle-3-only
-    // (`:17900`), so the tombstones probe tiles only.
+    // The movement half — `HandleMovement` (`Projectile.cs:17483-19885`)
+    // for aiStyle 17: `lastVelocity` + the default `GetCollisionParams`
+    // box (`vector = position`, anchor 0.5/0.5), the wet arm
+    // (`:17626-17713`), the dry `TileCollision`/`SlopeCollision` seam with
+    // the `Clamp(Min(w,h), 3, 16)` = 16 px sub-step loop (`:17716-17910`),
+    // the `flag` accumulator (`:17485`/`:17912-17915`), the blocked-move
+    // tile-cut prologue (`:17926-18001`), the aiStyle-17 bounce
+    // (`:19329-19339`), `UpdatePosition`'s wet/dry integrate
+    // (`:20454-20467`) and the tail `SwitchTiles(..., 4)` window
+    // (`:19879-19884`). `flag6` (`:17492-17600`) is true: aiStyle 17 is
+    // not a pet, not in the `:17554` list and `decidesManualFallThrough`
+    // is false — both `fallThrough` and `fall2` get `true`.
     let last = p.vel;
+    let old_pos = p.pos;
+    let col_w = p.w;
+    let col_h = p.h;
+    let mut vector = p.pos;
+    let mut velocity = p.vel;
+    let mut wet_vel = wet_velocity_capture;
+    let mut blocked = false;
+    let mut flag2 = false;
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-        if hit_x || hit_y {
-            // `Collision.TileCollision` zeroes the blocked axis; the
-            // changed-axis test below reads that effect.
-            if hit_x {
-                p.vel.x = 0.0;
+        let fall = true;
+        if p.wet {
+            // `:17626-17713` — the wet arm: one `TileCollision` pass, the
+            // `wetVelocity` factor (shimmer ×0.375 / honey ×0.25 / else
+            // ×0.5) with the changed-axis restore, then the slope post-pass.
+            let before = velocity;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                col_w,
+                col_h,
+                fall,
+                fall,
+            );
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            let f = if p.shimmer_wet {
+                0.375
+            } else if p.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
+            wet_vel = velocity * f;
+            if velocity.x != before.x {
+                wet_vel.x = velocity.x;
             }
-            if hit_y {
-                p.vel.y = 0.0;
+            if velocity.y != before.y {
+                wet_vel.y = velocity.y;
             }
-            // `:17926-17963` — the 484 cut runs on EVERY blocked move
-            // FIRST (no call-site rand), through the shared walk. Its
-            // gate is `owner == Main.myPlayer` + `CanCutTiles()` (passes:
-            // aiStyle 17 is not on the style refusal list and no tomb
-            // kind is on the type list) + `damage > 0`; the FTW-only
-            // spawn damage (`Player.cs:39510-39513`) stands in for the
-            // `(friendly || hostile)` flip that the same For-the-Worthy
-            // arm sets (`:1295-1299`/`:2913-2917`/`:6018-6022`).
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
-            // `:17948` — the prologue's Next(3) is the FIRST operand: it
-            // fires on EVERY blocked move even when the cut gates fail;
-            // the cracked-brick pass (`:17964-18001`, `TileID.Sets.
-            // CrackedBricks` = 481-483) runs on the `== 0` roll, AFTER
-            // the 484 block (the C#'s own order).
-            let cut_roll = rng.next_range(0, 3);
-            if cut_roll == 0 {
-                crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            // `:17670-17712` — `!correctSlopeCollision` (aiStyle 17 is
+            // neither a pet nor 1098/1105/1123), both axes (`aiStyle != 137`).
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                col_w,
+                col_h,
+                true,
+            );
+            if vector.x != sc.pos[0] {
+                blocked = true;
             }
-            // `:19310-19320` — the aiStyle-17 bounce: the changed X
-            // reverses ×−0.75; the changed Y ×−0.7 only when the LAST
-            // Y cleared 1.5.
-            if p.vel.x != last.x {
-                p.vel.x = last.x * -0.75;
+            if vector.y != sc.pos[1] {
+                blocked = true;
             }
-            if p.vel.y != last.y && last.y > 1.5 {
-                p.vel.y = last.y * -0.7;
+            if velocity.x != sc.vel[0] {
+                blocked = true;
+            }
+            if velocity.y != sc.vel[1] {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17716-17910` — the dry arm.
+            let num2 = (col_w.min(col_h) as i32).clamp(3, 16) as f32;
+            if velocity.length() > num2 {
+                // `:17725-17862` — the hoik sub-step loop: each chunk
+                // resolves <= num2 px through `TileCollision` + the slope
+                // pass; the per-step `SwitchTiles` compares the box
+                // (`vector` vs `vector9`).
+                let probe = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    col_w,
+                    col_h,
+                    fall,
+                    fall,
+                );
+                let mut num3 = velocity.length();
+                let mut dir = crate::projectile::safe_normalize(velocity);
+                if probe.vel[1] == 0.0 {
+                    dir.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut steps = 0;
+                while num3 > 0.0 {
+                    steps += 1;
+                    if steps > 300 {
+                        break;
+                    }
+                    let vector9 = vector;
+                    let num6 = num3.min(num2);
+                    num3 -= num6;
+                    let chunk = dir * num6;
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [chunk.x, chunk.y],
+                        col_w,
+                        col_h,
+                        fall,
+                        fall,
+                    );
+                    vector += Vec2::new(tc.vel[0], tc.vel[1]);
+                    velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+                    // `:17761-17801` — the per-step slope pass.
+                    let sc = crate::collision::slope_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [velocity.x, velocity.y],
+                        col_w,
+                        col_h,
+                        true,
+                    );
+                    if vector.x != sc.pos[0] {
+                        blocked = true;
+                    }
+                    if vector.y != sc.pos[1] {
+                        blocked = true;
+                    }
+                    if velocity.x != sc.vel[0] {
+                        blocked = true;
+                    }
+                    if velocity.y != sc.vel[1] {
+                        blocked = true;
+                    }
+                    let delta = p.pos - vector;
+                    vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                    p.pos = vector + delta;
+                    velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+                    // `:17803-17806` — the per-step `SwitchTiles(..., 4)`.
+                    if p.owner == local_owner && vector != vector9 {
+                        p.wants_boulder_switches.push((
+                            vector.x,
+                            vector.y,
+                            vector9.x,
+                            vector9.y,
+                            col_w as i32,
+                            col_h as i32,
+                            4,
+                        ));
+                    }
+                    flag2 = true;
+                    zero += velocity;
+                }
+                velocity = zero;
+                // `:17811-17818` — the near-equal snap back to last.
+                if (velocity.x - last.x).abs() < 0.0001 {
+                    velocity.x = last.x;
+                }
+                if (velocity.y - last.y).abs() < 0.0001 {
+                    velocity.y = last.y;
+                }
+                // `:17819-17861` — the post-loop slope pass.
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                if vector.x != sc.pos[0] {
+                    blocked = true;
+                }
+                if vector.y != sc.pos[1] {
+                    blocked = true;
+                }
+                if velocity.x != sc.vel[0] {
+                    blocked = true;
+                }
+                if velocity.y != sc.vel[1] {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+            } else {
+                // `:17865-17909` — the single collision + slope pass.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    col_w,
+                    col_h,
+                    fall,
+                    fall,
+                );
+                velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                if vector.x != sc.pos[0] {
+                    blocked = true;
+                }
+                if vector.y != sc.pos[1] {
+                    blocked = true;
+                }
+                if velocity.x != sc.vel[0] {
+                    blocked = true;
+                }
+                if velocity.y != sc.vel[1] {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                velocity = Vec2::new(sc.vel[0], sc.vel[1]);
             }
         }
     }
-    // `UpdatePosition` (`:20445`): integrate the POST-bounce velocity.
-    p.pos += p.vel;
+    // `:17912-17915` — `lastVelocity != velocity` marks the move blocked.
+    if last != velocity {
+        blocked = true;
+    }
+    p.vel = velocity;
+    if blocked {
+        // `:17926-17963` — the 484 cut runs on EVERY blocked move
+        // FIRST (no call-site rand), through the shared walk. Its
+        // gate is `owner == Main.myPlayer` + `CanCutTiles()` (passes:
+        // aiStyle 17 is not on the style refusal list and no tomb
+        // kind is on the type list) + `damage > 0`; the FTW-only
+        // spawn damage (`Player.cs:39510-39513`) stands in for the
+        // `(friendly || hostile)` flip that the same For-the-Worthy
+        // arm sets (`:1295-1299`/`:2913-2917`/`:6018-6022`).
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        // `:17948` — the prologue's Next(3) is the FIRST operand: it
+        // fires on EVERY blocked move even when the cut gates fail;
+        // the cracked-brick pass (`:17964-18001`, `TileID.Sets.
+        // CrackedBricks` = 481-483) runs on the `== 0` roll, AFTER
+        // the 484 block (the C#'s own order).
+        let cut_roll = rng.next_range(0, 3);
+        if cut_roll == 0 {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+        }
+        // `:19329-19339` — the aiStyle-17 bounce: the changed X
+        // reverses ×−0.75; the changed Y ×−0.7 only when the LAST
+        // Y cleared 1.5.
+        if p.vel.x != last.x {
+            p.vel.x = last.x * -0.75;
+        }
+        if p.vel.y != last.y && last.y > 1.5 {
+            p.vel.y = last.y * -0.7;
+        }
+    }
+    // `UpdatePosition` (`:20454-20467`): the wet arm integrates the scaled
+    // `wetVelocity`, the dry arm the post-bounce velocity.
+    if p.wet {
+        p.pos += wet_vel;
+    } else {
+        p.pos += p.vel;
+    }
+    // `:19879-19884` — the tail `SwitchTiles(..., 4)`: `!flag2` (the hoik
+    // loop already handled its steps), `flag4`/`flag5` false (no tombstone
+    // kind is in `ProjectileID.Sets.ForcePlateDetection`,
+    // `ProjectileID.cs:434-520`), the local owner, `tileCollide`, and a
+    // moved box. Parked for the world-sim drain (the boulder precedent).
+    if !flag2 && p.owner == local_owner && p.tile_collide && p.pos != old_pos {
+        // `:19882` — `Size/2 - (colW, colH) * anchor` (zero for the
+        // default 0.5/0.5 anchor of the tombstone rows).
+        let v25 = Vec2::new(p.w * 0.5 - col_w * 0.5, p.h * 0.5 - col_h * 0.5);
+        p.wants_boulder_switches.push((
+            p.pos.x + v25.x,
+            p.pos.y + v25.y,
+            old_pos.x + v25.x,
+            old_pos.y + v25.y,
+            col_w as i32,
+            col_h as i32,
+            4,
+        ));
+    }
     // `AutomaticallyChangesDirection` (`:17283` — 17 not excluded).
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
@@ -400,7 +656,12 @@ mod tests {
         assert!((p.vel.x - 4.0).abs() < 1e-6, "the clear X holds");
         assert!((p.vel.y - (8.2 * -0.7)).abs() < 1e-4, "the Y bounce ×−0.7");
         assert!(p.active, "the bounce does not kill");
-        // A slow fall (last.Y ≤ 1.5) zeroes Y without the bounce.
+        // A slow fall (last.Y ≤ 1.5) keeps the clipped velocity, no bounce.
+        // C# `Collision.TileCollision` (`Collision.cs:2401/2418/2438` via
+        // `Projectile.cs:17865`) returns the residual clip (bottom 479 →
+        // floor 480 = vy 1.0), `:17912-17915` flags it, and the aiStyle-17
+        // arm (`:19329-19339`) changes Y only when `lastVelocity.Y > 1.5`
+        // (`1.2` fails) — so the clip stands (not zero).
         let mut q = tomb(201);
         q.owner = 1; // the foreign-owner placement skip (above)
         q.pos = Vec2::new(320.0, 455.0);
@@ -408,7 +669,139 @@ mod tests {
         let mut rng2 = Recorder { draws: Vec::new(), next: 1 };
         tombstone_step(&mut q, &mut w, &mut rng2, 0, false);
         assert_eq!(rng2.draws, vec![(0, 3)]);
-        assert_eq!(q.vel.y, 0.0, "last.Y 1.2 ≤ 1.5 — no bounce, the zero stands");
+        assert_eq!(q.vel.y, 1.0, "the clip stands: 480 − (455 + 24) = 1.0");
+        assert!((q.pos.y - 456.0).abs() < 1e-5, "UpdatePosition adds the clip");
+    }
+
+    /// c1999 — the `Collision.TileCollision` clip-to-contact + slope pass
+    /// (`Projectile.cs:17865-17909`, `Collision.cs:2401/2418/2438`): a
+    /// slope-1 ramp at (20, 28) (px 320, 448) pulls the 24×24 box's feet
+    /// from 449 up to the ramp line 448 (pos.y 425 → 424) and the slope
+    /// shift alone flags the move (`:17485`/`:17886-17900`) — one Next(3),
+    /// the aiStyle-17 arm only touches CHANGED axes (`:19329-19339`).
+    #[test]
+    fn the_slope_pass_pulls_to_the_ramp_and_flags_the_move() {
+        let mut w = air_world();
+        let i = w.index(20, 28);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        let mut p = tomb(43);
+        p.owner = 1;
+        p.pos = Vec2::new(320.0, 425.0);
+        p.vel = Vec2::ZERO;
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        // Head: vy 0 → gravity 0.2 (last). TileCollision lets the slope
+        // through (flag3), SlopeCollision lifts the box 1 px and zeroes vy.
+        assert_eq!(rng.draws, vec![(0, 3)], "the slope shift flags the move");
+        assert_eq!(p.pos, Vec2::new(320.0, 424.0), "pulled onto the ramp");
+        assert_eq!(p.vel, Vec2::ZERO, "the ramp zeroes the fall");
+    }
+
+    /// c1999 — the wet arm (`Projectile.cs:17626-17713` + `:20454-20467`):
+    /// with `wet` set the `TileCollision` result is scaled (shimmer ×0.375,
+    /// honey ×0.25, else ×0.5) with the changed-axis restore, and
+    /// `UpdatePosition` integrates `wetVelocity` while `velocity` stays the
+    /// post-collision value.
+    #[test]
+    fn the_wet_arm_scales_the_integrate_by_the_liquid_factor() {
+        let mut w = air_world();
+        let mut p = tomb(43);
+        p.pos = Vec2::new(320.0, 320.0);
+        p.vel = Vec2::new(4.0, 2.0);
+        p.wet = true; // water: ×0.5
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        // Head: vy 2 → 2.2 (last/velocity); wv = (2.0, 1.1); no block.
+        assert!((p.vel.y - 2.2).abs() < 1e-5, "velocity keeps the full value");
+        assert!((p.pos.x - 322.0).abs() < 1e-5, "4 × 0.5 = 2.0");
+        assert!((p.pos.y - 321.1).abs() < 1e-5, "2.2 × 0.5 = 1.1");
+        assert!(rng.draws.is_empty(), "a free wet move is not flagged");
+        // Honey: ×0.25.
+        let mut q = tomb(43);
+        q.pos = Vec2::new(320.0, 320.0);
+        q.vel = Vec2::new(4.0, 2.0);
+        q.wet = true;
+        q.honey_wet = true;
+        tombstone_step(&mut q, &mut w, &mut rng, 0, false);
+        assert!((q.pos.x - 321.0).abs() < 1e-5, "4 × 0.25 = 1.0");
+        assert!((q.pos.y - 320.55).abs() < 1e-5, "2.2 × 0.25 = 0.55");
+        // Shimmer: ×0.375.
+        let mut s = tomb(43);
+        s.pos = Vec2::new(320.0, 320.0);
+        s.vel = Vec2::new(4.0, 2.0);
+        s.wet = true;
+        s.shimmer_wet = true;
+        tombstone_step(&mut s, &mut w, &mut rng, 0, false);
+        assert!((s.pos.x - 321.5).abs() < 1e-5, "4 × 0.375 = 1.5");
+        assert!((s.pos.y - 320.825).abs() < 1e-5, "2.2 × 0.375 = 0.825");
+    }
+
+    /// c1999 — the dry sub-step loop (`Projectile.cs:17725-17810`): a
+    /// 16×16-clamped chunked move into a wall clips via the chunks (vector
+    /// advances 8 + 0 px to the wall face), flags the velocity change
+    /// (`:17912-17915`), bounces ×−0.75 (`:19329-19339`) and integrates the
+    /// post-bounce velocity from the pre-move position.
+    #[test]
+    fn the_fast_move_runs_the_16px_substep_loop_to_the_wall() {
+        let mut w = air_world();
+        for y in 18..24 {
+            let i = w.index(22, y);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut p = tomb(43);
+        p.owner = 1; // skip placement; the tail pad scan stays local-only
+        p.pos = Vec2::new(320.0, 320.0); // gap to the wall at 352 is 8 px
+        p.vel = Vec2::new(20.0, 0.0);
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        // Head: grounded X ×0.98 → 19.6, vy 0.2; |v| 19.6 > 16 → two
+        // chunks (16 + 3.6): chunk 1 clips to the wall face (8 px), chunk 2
+        // is already flush (0 px), so the loop velocity is (8.0, 0.2) ≠
+        // last (19.6, 0.2) → flag (`:17912-17915`) → aiStyle-17 bounce
+        // −0.75 × 19.6 = −14.7; UpdatePosition adds the post-bounce
+        // velocity (the box position only advances by the Entering integrate,
+        // not by the chunk offsets — the C# `position = vector + vector13`).
+        assert_eq!(rng.draws, vec![(0, 3)], "one Next(3) on the flagged move");
+        assert!(
+            (p.vel.x - (19.6 * -0.75)).abs() < 1e-4,
+            "the aiStyle-17 X bounce on last: {}",
+            p.vel.x
+        );
+        assert!(
+            (p.pos.x - (320.0 + 19.6 * -0.75)).abs() < 0.01,
+            "UpdatePosition adds the post-bounce velocity: {}",
+            p.pos.x
+        );
+        assert!((p.pos.y - 320.2).abs() < 0.01, "the 0.2 gravity rides along");
+    }
+
+    /// c1999 — the tail `SwitchTiles(..., 4)` (`Projectile.cs:19879-19884`):
+    /// a moved local-owner tileCollide box parks `(new, old, w, h, 4)` on
+    /// `wants_boulder_switches`; a foreign owner parks nothing.
+    #[test]
+    fn the_tail_switch_tiles_parks_the_local_move() {
+        let mut w = air_world();
+        let mut p = tomb(43);
+        p.pos = Vec2::new(320.0, 320.0);
+        p.vel = Vec2::new(3.0, 1.0);
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        // Head: vy 1 → 1.2; free move to (323, 321.2).
+        assert!(rng.draws.is_empty(), "the free move is not flagged");
+        assert_eq!(
+            p.wants_boulder_switches,
+            vec![(323.0, 321.2, 320.0, 320.0, 24, 24, 4)],
+            "position + Size/2 − (colW,colH)·anchor = position (anchor 0.5)"
+        );
+        let mut q = tomb(43);
+        q.owner = 1; // foreign: no pad scan
+        q.pos = Vec2::new(320.0, 320.0);
+        q.vel = Vec2::new(3.0, 1.0);
+        tombstone_step(&mut q, &mut w, &mut rng, 0, false);
+        assert!(q.wants_boulder_switches.is_empty(), "foreign owner parks nothing");
     }
 
     #[test]
