@@ -108,6 +108,11 @@ impl ObjectDrop {
             // (`:87772` → `KillTile_DropItems` `:64584`, 16x16) rides the same
             // rect: the actuation cascade records it as tile_kind 4.
             4 | 10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
+            // `TELeashedEntityAnchorWithItem.DropItemForTileBreak`
+            // (`TELeashedEntityAnchorWithItem.cs:26`): `Item.NewItem(…,
+            // Position.X * 16, Position.Y * 16, 16, 16, itemType)` — the 16x16
+            // rect at the anchor → centre +8 x, +8 y.
+            723 | 724 => (8.0, 8.0),
             // The 16x32 rects: the Check1x2 390 (:43461), the hanging lamp
             // 453 (:37860), the gnome 567 (`:54520`) and the stalactite echo
             // 693/694 (`:39352`) → centre +8 x, +16 y.
@@ -699,7 +704,21 @@ pub fn actuation_square_frame_3x3(
         ..Default::default()
     };
     square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, false);
-    super::after_edit_3x3(world, x, y);
+    // ED-06 / a18-e4-1: the 3x3 `SquareTileFrame` tail's `CheckTorch` removes
+    // a support-less torch with a full `KillTile` (`WorldGen.cs:87772` ->
+    // `KillTile_DropItems` `:64584`); its item must not be lost. Mirror
+    // [`actuation_square_frame`]: the `TorchKill`s ride back as `ObjectDrop`s
+    // (the app resolves `registry::object_drop(4, frame_y / 22)` -> the style
+    // torch).
+    for tk in super::after_edit_3x3(world, x, y) {
+        kill.object_drops.push(ObjectDrop {
+            tile_kind: tk.kind,
+            x: tk.x,
+            y: tk.y,
+            item: None,
+            style: i32::from(tk.frame_y) / 22,
+        });
+    }
     kill.object_drops
 }
 
@@ -1774,14 +1793,11 @@ fn square_tile_frame_ordered(
             if let Some(inner) = check_lily_pad(world, cx, cy, |k| {
                 (k as usize) < td::TILE_COUNT && td::TILE_SOLID.has(k)
             }, rng) {
-                kill.object_drops.extend(inner.object_drops);
-                kill.events.extend(inner.events);
-                kill.herb_events.extend(inner.herb_events);
-                kill.pile_events.extend(inner.pile_events);
-                kill.tree_events.extend(inner.tree_events);
-                kill.palm_frame_rolls.extend(inner.palm_frame_rolls);
-                kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
-                kill.poke_gates.extend(inner.poke_gates);
+                // c2987 — fold the WHOLE nested `KillTile` record: the hand
+                // copy lost pigronata_events, bulb_summons, brick_debris,
+                // mannequin_drops, check_sounds, check_cues, cell_kills and
+                // ghost_summons.
+                merge_cascade_record(kill, inner);
             }
             continue;
         }
@@ -2222,21 +2238,9 @@ fn kill_plan_cells(
                     });
                 }
             }
-            kill.object_drops.extend(inner.object_drops);
-            kill.events.extend(inner.events);
-            kill.herb_events.extend(inner.herb_events);
-            kill.pile_events.extend(inner.pile_events);
-            kill.pigronata_events.extend(inner.pigronata_events);
-            kill.tree_events.extend(inner.tree_events);
-            kill.palm_frame_rolls.extend(inner.palm_frame_rolls);
-            kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
-            kill.bulb_summons.extend(inner.bulb_summons);
-            kill.brick_debris.extend(inner.brick_debris);
-            kill.mannequin_drops.extend(inner.mannequin_drops);
-            kill.check_sounds.extend(inner.check_sounds);
-            kill.check_cues.extend(inner.check_cues);
-            kill.poke_gates.extend(inner.poke_gates);
-            kill.cell_kills.extend(inner.cell_kills);
+            // c2987 (same defect class): fold every channel, not the 15-field
+            // hand copy (which lost `ghost_summons`).
+            merge_cascade_record(kill, inner);
         }
     }
 }
@@ -2292,7 +2296,7 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:70320-70338`): an active,
+/// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:71081-71099`): an active,
 /// non-actuated solid (or planter-box 380) tile whose BOTTOM is not a slope —
 /// a platform passes only as a half-brick. An out-of-range read throws into
 /// the `catch` → false (no `InWorld` guard here, unlike the bottom-slope
@@ -2301,6 +2305,12 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    // c2990 — the `Liquid.tilesIgnoreWater` window strips the grate 546 and
+    // the boulders from `Main.tileSolid` (`Liquid.cs:69-73`), and the C# reads
+    // `Main.tileSolid[tile.type]` (`WorldGen.cs:71090`).
+    if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
+        return false;
+    }
     t.active()
         && (td::TILE_SOLID.has(t.kind) || t.kind == 380)
         && ((!td::SET_PLATFORMS.has(t.kind) && !t.bottom_slope())
@@ -2308,7 +2318,7 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowLeftSlope` (`WorldGen.cs:70340-70358`): an active,
+/// `WorldGen.SolidTileAllowLeftSlope` (`WorldGen.cs:71101-71119`): an active,
 /// non-actuated solid, non-platform, non-halfBrick tile whose RIGHT is not a
 /// slope (`rightSlope` = slope 1 or 3, `Tile.cs:320-328`). OOB → false (the
 /// `catch`).
@@ -2316,6 +2326,12 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    // c2990 — `Main.tileSolid` is stripped by `Liquid.tilesIgnoreWater`
+    // (`Liquid.cs:69-73`); the C# reads `Main.tileSolid[tile.type]`
+    // (`WorldGen.cs:71110`).
+    if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && !t.half_brick()
@@ -2324,13 +2340,19 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowRightSlope` (`WorldGen.cs:70360-70378`): the mirror
+/// `WorldGen.SolidTileAllowRightSlope` (`WorldGen.cs:71121-71139`): the mirror
 /// of [`solid_tile_allow_left_slope`] — the LEFT side must not be a slope
 /// (`leftSlope` = slope 2 or 4, `Tile.cs:310-318`).
 pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    // c2990 — `Main.tileSolid` is stripped by `Liquid.tilesIgnoreWater`
+    // (`Liquid.cs:69-73`); the C# reads `Main.tileSolid[tile.type]`
+    // (`WorldGen.cs:71130`).
+    if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && !t.half_brick()
@@ -4994,21 +5016,9 @@ fn kill_tree_cell(
                 });
             }
         }
-        kill.object_drops.extend(inner.object_drops);
-        kill.events.extend(inner.events);
-        kill.herb_events.extend(inner.herb_events);
-        kill.pile_events.extend(inner.pile_events);
-        kill.pigronata_events.extend(inner.pigronata_events);
-        kill.tree_events.extend(inner.tree_events);
-        kill.palm_frame_rolls.extend(inner.palm_frame_rolls);
-        kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
-        kill.bulb_summons.extend(inner.bulb_summons);
-        kill.brick_debris.extend(inner.brick_debris);
-        kill.mannequin_drops.extend(inner.mannequin_drops);
-        kill.check_sounds.extend(inner.check_sounds);
-        kill.check_cues.extend(inner.check_cues);
-        kill.poke_gates.extend(inner.poke_gates);
-        kill.cell_kills.extend(inner.cell_kills);
+        // c2987 (same defect class): fold every channel, not the 15-field
+        // hand copy (which lost `ghost_summons`).
+        merge_cascade_record(kill, inner);
     }
 }
 
@@ -16497,5 +16507,116 @@ mod tests {
         assert!(check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).is_none());
         assert_eq!(w.tile(10, 18).unwrap().frame_x, 72);
         assert!(w.tile(10, 18).unwrap().active(), "CheckAnchor never kills");
+    }
+
+    // ---- AUDIT-3 F548: kill.rs c2981/c2983/c2985/c2986/c2987/c2990 ----
+
+    /// c2981 / a15-015: `SquareTileFrame`'s 3x3 tail (`after_edit_3x3`) runs
+    /// `CheckTorch` -> `KillTile` (`WorldGen.cs:87772`) whose
+    /// `KillTile_DropItems` (`:64584`) spawns the torch item. The
+    /// `TorchKill`s must ride back as `ObjectDrop`s exactly like
+    /// [`actuation_square_frame`], not be discarded.
+    #[test]
+    fn audit3_f548_actuation_3x3_keeps_torch_drop() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 11, 18, 4, 0, 0);
+        let drops = actuation_square_frame_3x3(&mut w, 10, 19, &mut rng());
+        let d = drops
+            .iter()
+            .find(|d| d.tile_kind == 4)
+            .expect("the 3x3 SquareTileFrame tail keeps the CheckTorch drop");
+        assert_eq!(
+            d.spawn_center_px(),
+            (11.0 * 16.0 + 8.0, 18.0 * 16.0 + 8.0),
+            "KillTile_DropItems' 16x16 torch rect"
+        );
+        assert!(!w.tile(11, 18).unwrap().active(), "the torch was killed");
+    }
+
+    /// c2983 / a15-021 + c2986 / a15-020: the leashed anchor 723/724 drop is
+    /// the 16x16 rect at the anchor position
+    /// (`TELeashedEntityAnchorWithItem.cs:26` → centre +8/+8), and the pylon
+    /// 597 drop is the 48x64 rect at the origin
+    /// (`TETeleportationPylon.cs:96` → centre +24/+32).
+    #[test]
+    fn audit3_f548_anchor_and_pylon_drop_centres() {
+        let anchor = ObjectDrop { style: 0, tile_kind: 723, x: 10, y: 18, item: Some(4745) };
+        assert_eq!(anchor.spawn_center_px(), (168.0, 296.0), "723 16x16 rect +8/+8");
+        let critter = ObjectDrop { style: 0, tile_kind: 724, x: 10, y: 18, item: Some(4745) };
+        assert_eq!(critter.spawn_center_px(), (168.0, 296.0), "724 16x16 rect +8/+8");
+
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 723, 0, 0);
+        w.tile_entities.place_unchecked(TeKind::KiteAnchor, 10, 18);
+        w.tile_entities.get_at_mut(10, 18).unwrap().data = TeData::Anchor(4745);
+        let kill = kill_tile(&mut w, 10, 18, false, &mut rng()).expect("anchor breaks");
+        let drop = kill
+            .object_drops
+            .iter()
+            .find(|d| d.tile_kind == 723)
+            .expect("the anchor item drop");
+        assert_eq!(drop.item, Some(4745));
+        assert_eq!(drop.spawn_center_px(), (168.0, 296.0));
+
+        let pylon = ObjectDrop { style: 0, tile_kind: 597, x: 10, y: 17, item: Some(4876) };
+        assert_eq!(
+            pylon.spawn_center_px(),
+            (10.0 * 16.0 + 24.0, 17.0 * 16.0 + 32.0),
+            "597 48x64 rect +24/+32"
+        );
+    }
+
+    /// c2987 / a15-028: the lily pad 518 dispatch folds the nested
+    /// `CheckLilyPad` `KillTile` record through `merge_cascade_record`, so
+    /// every channel survives — here the nested kill's `SquareTileFrame` tail
+    /// kills a nearby support-less torch (`WorldGen.cs:87772`) and records it
+    /// in `cell_kills` (the old hand copy dropped `cell_kills`).
+    #[test]
+    fn audit3_f548_lily_pad_folds_full_nested_record() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 20, 18, 518, 0, 0);
+        set_object_cell(&mut w, 21, 18, 4, 0, 0);
+        let kill = square_tile_frame_record(&mut w, 20, 18, &mut rng());
+        assert!(
+            !w.tile(20, 18).unwrap().active(),
+            "the lily pad on stone soil (no matching row) dies"
+        );
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 4 && c.x == 21 && c.y == 18),
+            "the nested record's cell_kills survive the 518 fold"
+        );
+    }
+
+    /// c2990 / a15-029: the `Liquid.tilesIgnoreWater` window strips the grate
+    /// 546 and the nine boulder kinds from `Main.tileSolid` (`Liquid.cs:69-73`
+    /// → `SetBoulderSolidity`, `WorldGen.cs:11035-11046`), and the
+    /// `SolidTileAllowTop/Left/RightSlope` gates read
+    /// `Main.tileSolid[tile.type]` (`WorldGen.cs:71090`/`:71110`/`:71130`).
+    #[test]
+    fn audit3_f548_solids_ignore_window_strips_top_left_right_slopes() {
+        let mut w = object_world();
+        for kind in [546u16, 138, 484, 664, 711, 712, 713, 714, 715, 716] {
+            set_active(&mut w, 10, 18, kind);
+            assert!(solid_tile_allow_top_slope(&w, 10, 18), "stock top kind {kind}");
+            assert!(solid_tile_allow_left_slope(&w, 10, 18), "stock left kind {kind}");
+            assert!(solid_tile_allow_right_slope(&w, 10, 18), "stock right kind {kind}");
+            w.ignore_solids = true;
+            assert!(!solid_tile_allow_top_slope(&w, 10, 18), "ignore top kind {kind}");
+            assert!(!solid_tile_allow_left_slope(&w, 10, 18), "ignore left kind {kind}");
+            assert!(!solid_tile_allow_right_slope(&w, 10, 18), "ignore right kind {kind}");
+            assert!(
+                !solid_tile_allow_bottom_slope(&w, 10, 18),
+                "ignore bottom kind {kind}"
+            );
+            w.ignore_solids = false;
+        }
+        // A non-boulder solid (stone 1) stays solid through the window.
+        set_active(&mut w, 10, 18, 1);
+        w.ignore_solids = true;
+        assert!(solid_tile_allow_top_slope(&w, 10, 18));
+        assert!(solid_tile_allow_left_slope(&w, 10, 18));
+        assert!(solid_tile_allow_right_slope(&w, 10, 18));
     }
 }
