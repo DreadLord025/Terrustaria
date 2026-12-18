@@ -28,8 +28,8 @@ use tr_render::SpriteRenderer;
 use crate::render::BgTex;
 use crate::render::entities::PlayerAssets;
 use crate::render::player_layers::{
-    flip_uv, front_arm_cell, hair_settings, hair_uv, hair_uv_height, headgear_composite_shift,
-    player_cell_uv, player_frame_uv,
+    flip_uv, front_arm_cell, hair_draw_offset, hair_settings, hair_uv, hair_uv_height,
+    headgear_composite_shift, player_cell_uv, player_frame_uv,
 };
 
 use super::cards::{fat_button_style, fat_button_style_after_hover_out};
@@ -475,6 +475,11 @@ pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32)
         head: player_part_sheet(r, variant, 0),       // `PlayerTextureID.Head`
         eye_whites: player_part_sheet(r, variant, 1), // `PlayerTextureID.EyeWhites`
         eyes: player_part_sheet(r, variant, 2),       // `PlayerTextureID.Eyes`
+        // Part 15 is the eyelid strip `Players[skinVar, 15]`, drawn right
+        // after the eyes by `DrawPlayer_21_Head_TheFace_Eyelid`
+        // (`PlayerDrawLayers.cs:2625,2642-2671`; a fresh player's
+        // `EyeFrameToShow` is 0).
+        eyelid: player_part_sheet(r, variant, 15),
         torso: player_part_sheet(r, variant, 3),      // `PlayerTextureID.TorsoSkin`
         // `PlayerTextureID.Undershirt`: the composite torso's part 4, drawn by
         // `draw_player_preview`'s chest sandwich. (The creation twin resolves
@@ -753,6 +758,42 @@ pub fn preview_body_top_left(pos: [f32; 2], scale: f32) -> [f32; 2] {
     [pos[0] + 10.0 - 20.0 * scale, pos[1] + 42.0 - 52.0 * scale]
 }
 
+/// The hair layer anchor in the preview: `body_pos` plus `drawinfo.hairOffset`
+/// = `GetHairDrawOffset(hair, hatHair)` (`Player.cs:4538-4550`; added at
+/// `PlayerDrawLayers.cs:203,2125`) scaled with the preview
+/// (`DrawPlayer_ScaleDrawData`, `:4251-4264`). Hair 163 (without `hatHair`)
+/// lifts 2 px, 164 steps 2 px towards the facing.
+pub fn preview_hair_pos(
+    body_pos: [f32; 2],
+    hair_style: i32,
+    hat_hair: bool,
+    flip: bool,
+    scale: f32,
+) -> [f32; 2] {
+    let off = hair_draw_offset(hair_style, hat_hair, if flip { -1.0 } else { 1.0 });
+    [body_pos[0] + off[0] * scale, body_pos[1] + off[1] * scale]
+}
+
+/// `DrawPlayer_21_Head_TheFace_Eyelid` (`PlayerDrawLayers.cs:2642-2671`): the
+/// eyelid strip `Players[skinVar, 15]` draws right after the eyes when loaded,
+/// in `colorHead`, on frame row `eyeHelper.EyeFrameToShow` (0 for a fresh
+/// player, `player.rs:4404-4406`), at the head anchor plus
+/// `OffsetsPlayerHeadgear[row] - (0, 2)` (`:2649-2650`) — the same
+/// `headgear_composite_shift` the composite torso carries. Returns the
+/// `(offset, uv)` pair for the 40x56 frame.
+fn preview_eyelid_layer(
+    assets: &PlayerAssets,
+    body_frame: u32,
+    scale: f32,
+    flip: bool,
+) -> Option<([f32; 2], [f32; 4])> {
+    let tex = assets.eyelid.as_ref()?;
+    Some((
+        [0.0, headgear_composite_shift(body_frame) * scale],
+        flip_uv(player_frame_uv(tex, 0), flip),
+    ))
+}
+
 /// `Main.PlayerRenderer.DrawPlayer` in UI space for one skin variant — the
 /// variant-aware twin of `render::entities::draw_player_preview`, which reads
 /// the fixed `Player_0_*` set. Same layer order, tints, scale, anchor and
@@ -890,6 +931,9 @@ fn draw_character_preview(
     // `PlayerHair` when `head == -1 || fullHair || drawsBackHairWithoutHeadgear`,
     // else the ALT strip for `hatHair` (`:196-207`).
     let hair_set = hair_settings(head_armor, -1, -1, hair_style);
+    // `PlayerDrawLayers.cs:203,2125`: every hair layer rides
+    // `GetHairDrawOffset(hair, hatHair)` (`Player.cs:4538-4550`).
+    let hair_pos = preview_hair_pos(body_pos, hair_style, hair_set.hat_hair, flip, scale);
     if hair_set.back_hair_draw && !hair_set.hide_hair {
         let back_tex = if head_armor < 0
             || hair_set.full_hair
@@ -903,7 +947,7 @@ fn draw_character_preview(
         };
         if let Some(tex) = back_tex {
             let uv = flip_uv(hair_uv(tex, body), flip);
-            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            r.push_ui_sprite(hair_pos, [40.0 * scale, 54.0 * scale], uv, hair);
             quads += 1;
         }
     }
@@ -1176,13 +1220,26 @@ fn draw_character_preview(
         eye,
         body_pos,
     );
+    // `DrawPlayer_21_Head_TheFace_Eyelid` (`PlayerDrawLayers.cs:2625,
+    // 2642-2671`): the eyelid strip `Players[skinVar, 15]` right after the
+    // eyes, in `colorHead`, frame row 0 (`EyeFrameToShow` for a fresh
+    // player), on the composite headgear shift (`:2649-2650`).
+    if let Some((off, uv)) = preview_eyelid_layer(assets, body, scale, flip) {
+        r.push_ui_sprite(
+            [body_pos[0] + off[0], body_pos[1] + off[1]],
+            size,
+            uv,
+            skin,
+        );
+        quads += 1;
+    }
     if head_armor < 0 {
         if let Some(tex) = assets.hair.as_ref() {
             // K4-4: a `backHairDraw` style's front fringe is 26 px; the rest of
             // the strip already drew behind the body above.
             let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
             let uv = flip_uv(hair_uv_height(tex, body, hair_h), flip);
-            r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+            r.push_ui_sprite(hair_pos, [40.0 * scale, hair_h * scale], uv, hair);
             quads += 1;
         }
     } else if let Some(tex) = armor_head_tex.as_ref() {
@@ -1201,7 +1258,7 @@ fn draw_character_preview(
                 if let Some(hair_tex) = assets.hair.as_ref() {
                     let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
                     let uv = flip_uv(hair_uv_height(hair_tex, body, hair_h), flip);
-                    r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+                    r.push_ui_sprite(hair_pos, [40.0 * scale, hair_h * scale], uv, hair);
                     quads += 1;
                 }
             }
@@ -1209,7 +1266,7 @@ fn draw_character_preview(
             if let Some(hair_tex) = assets.hair_alt.as_ref() {
                 let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
                 let uv = flip_uv(hair_uv_height(hair_tex, body, hair_h), flip);
-                r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+                r.push_ui_sprite(hair_pos, [40.0 * scale, hair_h * scale], uv, hair);
                 quads += 1;
             }
         }
@@ -2125,15 +2182,23 @@ pub const CLOTH_STYLE_SIZE: [f32; 2] = [44.0, 80.0];
 
 /// The inner `UICharacter`'s rect (`UIClothStyleButton.cs:42-46`): a 59x58
 /// child (`UICharacter.cs:43-44`) at `HAlign 0.5, VAlign 0.5` of the 44x80
-/// button — it overhangs 7.5 px each side horizontally and sits 11 px down.
-/// `hasBackPanel: false` (`:42`) so no `PlayerBackground` draws behind it.
+/// button. `MaxWidth`/`MaxHeight` default to `StyleDimension.Fill`
+/// (`UIElement.cs:33-35`), so `GetDimensionsBasedOnParentDimensions` clamps the
+/// size to the parent's inner 44x80 (`UIElement.cs:317-322`): the resolved
+/// rect is 44x58 at `(button.x, button.y + 11)` (the 59 px width overhangs
+/// nothing; C# resolves 44x58, not 59x58). `hasBackPanel: false` (`:42`) so no
+/// `PlayerBackground` draws behind it.
 #[allow(dead_code)] // the menu draws no per-variant bodies (documented)
 pub fn cloth_style_preview_rect(button: [f32; 4]) -> [f32; 4] {
+    // `MathHelper.Clamp(Width, MinWidth 0, MaxWidth = parent inner width)`
+    // (`UIElement.cs:321`) and the same for Height (`:322`).
+    let w = UI_CHARACTER_SIZE[0].min(button[2]);
+    let h = UI_CHARACTER_SIZE[1].min(button[3]);
     [
-        button[0] + (button[2] - UI_CHARACTER_SIZE[0]) * 0.5,
-        button[1] + (button[3] - UI_CHARACTER_SIZE[1]) * 0.5,
-        UI_CHARACTER_SIZE[0],
-        UI_CHARACTER_SIZE[1],
+        button[0] + (button[2] - w) * 0.5,
+        button[1] + (button[3] - h) * 0.5,
+        w,
+        h,
     ]
 }
 
@@ -2906,6 +2971,51 @@ fn hsl_slider_value(hit: [f32; 4], mouse_x: f32) -> f32 {
     1.0
 }
 
+/// One bar's draw-time drag row — the `UIColoredSlider.DrawSelf` latch
+/// (`UIColoredSlider.cs:50-90`) driving `UpdateHSLValue` (`:1102-1124`) for
+/// row `k`: while the button is held a row latches on hover (`hsl_grab` 1..=3)
+/// and re-writes its HSL component every frame, the conversion landing back in
+/// the draft's colour through `ScaledHslToRgb`/`ApplyPendingColor`; releasing
+/// clears the latch. Returns whether the row is aimed (its `ColorHighlight`
+/// flag), computed from the lock BEFORE this row's latch (`GetUsageLevel`).
+fn hsl_slider_row_update(
+    l: &Layout,
+    state: &mut CreationState,
+    k: usize,
+    color_id: usize,
+    mouse: Vec2,
+    mouse_down: bool,
+) -> bool {
+    let [right_x, centre_y] = l.hsl_sliders[k];
+    let (_, hit) = hsl_slider_rects(right_x, centre_y);
+    let in_bar = in_rect(mouse, hit);
+    // `UIColoredSlider.cs:87` — the write gate is the lock held from a
+    // PREVIOUS pass; the latch lands at `:104-107`, AFTER the test, so the
+    // frame that first aims the bar writes nothing (the C# defers by one
+    // frame).
+    let locked = state.hsl_grab == (k + 1) as u8;
+    // `(CurrentLockedSlider == this) | wasInBar` aims this row.
+    let active = locked || (in_bar && state.hsl_grab == 0);
+    if active && mouse_down {
+        if locked {
+            // `UpdateHSLValue(id, obj)` (`:1102-1124`): the one dragged
+            // component writes into the retained `_currentColorHSL`, the
+            // colour converts, `ApplyPendingColor` lands it. The other two
+            // components keep their exact values (never re-derived from
+            // the quantised RGB).
+            state.color_hsl[k] = hsl_slider_value(hit, mouse.x);
+            state
+                .draft
+                .set_color_of(color_id, hsl_to_rgb_scaled(state.color_hsl));
+        } else if in_bar && state.hsl_grab == 0 {
+            // `:104-107` — latch only from an unlocked state.
+            state.hsl_grab = (k + 1) as u8;
+            state.hsl_latched = true;
+        }
+    }
+    active
+}
+
 /// The draw-time drag half of the HSL menu — `UIColoredSlider.DrawSelf`'s
 /// `CurrentAimedSlider`/`CurrentLockedSlider` latch (`UIColoredSlider.cs:50-90`)
 /// driving `UpdateHSLValue` (`:1102-1124`): while the button is held a row
@@ -2935,34 +3045,7 @@ pub fn hsl_sliders_update(
         state.hsl_grab = 0;
     }
     for k in 0..3 {
-        let [right_x, centre_y] = l.hsl_sliders[k];
-        let (_, hit) = hsl_slider_rects(right_x, centre_y);
-        let in_bar = in_rect(mouse, hit);
-        // `UIColoredSlider.cs:87` — the write gate is the lock held from a
-        // PREVIOUS pass; the latch lands at `:104-107`, AFTER the test, so the
-        // frame that first aims the bar writes nothing (the C# defers by one
-        // frame).
-        let locked = state.hsl_grab == (k + 1) as u8;
-        // `(CurrentLockedSlider == this) | wasInBar` aims this row.
-        let active = locked || (in_bar && state.hsl_grab == 0);
-        highlight[k] = active;
-        if active && mouse_down {
-            if locked {
-                // `UpdateHSLValue(id, obj)` (`:1102-1124`): the one dragged
-                // component writes into the retained `_currentColorHSL`, the
-                // colour converts, `ApplyPendingColor` lands it. The other two
-                // components keep their exact values (never re-derived from
-                // the quantised RGB).
-                state.color_hsl[k] = hsl_slider_value(hit, mouse.x);
-                state
-                    .draft
-                    .set_color_of(color_id, hsl_to_rgb_scaled(state.color_hsl));
-            } else if in_bar && state.hsl_grab == 0 {
-                // `:104-107` — latch only from an unlocked state.
-                state.hsl_grab = (k + 1) as u8;
-                state.hsl_latched = true;
-            }
-        }
+        highlight[k] = hsl_slider_row_update(l, state, k, color_id, mouse, mouse_down);
     }
     highlight
 }
@@ -3629,7 +3712,9 @@ pub fn click_cue(click: Click) -> Option<u32> {
 /// The hover-sounding element under the pointer — the census of the four
 /// DrawSelf-latched buttons (`UIDifficultyButton.cs:49-60`,
 /// `UIHairStyleButton.cs:43-54`, `UIClothStyleButton.cs:67-78` — each plays
-/// 12 once on the hover edge, re-arming on exit) plus the two
+/// 12 once on the hover edge, re-arming on exit; the hair buttons also inherit
+/// `UIImageButton.MouseOver`'s 12, so they tick twice — see
+/// [`hover_tick_count`]) plus the two
 /// `FadedMouseOver` panels (Back/Create, `:1226` — sound on every
 /// `MouseOver` event, which the framework fires on the enter edge only,
 /// `UIElement.cs:510-520`) and the ten `UIColoredImageButton.MouseOver`
@@ -3733,6 +3818,25 @@ pub fn hover_element_scrolled(
         }
     }
     None
+}
+
+/// The number of `SoundEngine.PlaySound(12)` ticks the front-end hover-enter
+/// edge must play for a [`hover_element`]/[`hover_element_scrolled`] id.
+/// Every returned id sounds once (`FadedMouseOver` panels,
+/// `UIImageButton.MouseOver`, `UIColoredImageButton.MouseOver`,
+/// `UICharacterNameButton`), except the hair-grid buttons
+/// (`UIHairStyleButton : UIImageButton`): `UIImageButton.MouseOver` plays 12
+/// (`UIImageButton.cs:58-62`) and `UIHairStyleButton.DrawSelf` plays 12 again
+/// on its `_hovered && !_soundedHover` latch (`UIHairStyleButton.cs:43-49`),
+/// so a hair button ticks TWICE on the enter frame. The App's edge latch
+/// (`front_hover_tick`, `app/loop.rs`) replays one tick per edge; it should
+/// play this count for `hit - 1000` (the CharCreation id base).
+pub fn hover_tick_count(id: u32) -> u32 {
+    if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
+        2
+    } else {
+        1
+    }
 }
 
 /// The click table over the live geometry: the categories bar (always), the
@@ -4094,6 +4198,10 @@ pub fn draw(
     // W4-e10 — the pitch bar's drag + the preview debounce (the same
     // `DrawSelf`/`OnUpdate` chain, `UIColoredSlider.cs:46-102` +
     // `PitchSliderUpdate` `:649-656`). Clears the per-frame preview latch.
+    // `DrawValueBar` (`UIColoredSlider.cs:86`) evaluates `GetPitchSlider`
+    // (`UICharacterCreation.cs:699-701`) BEFORE `_slideKeyboardAction` (`:92`)
+    // = `SetPitchSlider_Keyboard` writes: snapshot the knob's value first.
+    let pitch_knob = get_pitch_slider(&state.draft);
     let mut voice_cues = voice_pitch_update(&l, state, mouse, mouse_down);
 
     // The creation panel: bg `(33, 43, 79) * 0.8` (`:201`), border the
@@ -4244,17 +4352,19 @@ pub fn draw(
     } else {
         match middle {
             MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
-            MiddleMenu::Hsl { color_id } => {
-                // `UIColoredSlider.DrawSelf` paints the bar, the 167 blips and
-                // the knob inside `DrawValueBar` (`:121-159`), THEN applies the
-                // drag (`_slideKeyboardAction`, `:92`) — so the painted bar
-                // carries the PRE-write HSL while the hex text (a later
-                // sibling, `:1016-1029`) carries the updated one.
-                let hsl_before = state.color_hsl;
-                highlight = hsl_sliders_update(&l, state, mouse, mouse_down);
-                draw_hsl_menu(r, lookups, state, &l, color_id, mouse, hsl_before);
+            MiddleMenu::Hsl { .. } => {
+                // `UIColoredSlider.DrawSelf` paints each bar inside
+                // `DrawValueBar` (`:121-159`), THEN applies its drag
+                // (`_slideKeyboardAction`, `:92`), in the append order Hue,
+                // Saturation, Luminance (`UICharacterCreation.cs:1013-1015`).
+                // `draw_hsl_menu` runs that order per bar, so the later bars'
+                // blips see the new component on the drag frame while the hex
+                // text (a later sibling, `:1016-1029`) carries the updated HSL.
+                highlight = draw_hsl_menu(r, lookups, state, &l, mouse, mouse_down);
             }
-            MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
+            MiddleMenu::ClothStyles => {
+                draw_cloth_styles_menu(r, lookups, state, &l, mouse, time, pitch_knob)
+            }
             MiddleMenu::Hairstyles => {}
         }
     }
@@ -4544,18 +4654,20 @@ fn draw_info_menu(
     );
 }
 
-/// `MakeHSLMenu` (`:967-1038`) over `color_id`: the three bars
+/// `MakeHSLMenu` (`:967-1038`): the three bars
 /// (`UIColoredSlider.DrawValueBar`, `UIColoredSlider.cs:83-133`), the hex
-/// panel and the Copy/Paste/Randomize buttons.
+/// panel and the Copy/Paste/Randomize buttons. Runs each bar's drag latch +
+/// write (`hsl_slider_row_update`) right after that bar's `DrawValueBar`,
+/// matching `UIElement.DrawChildren`'s order (Hue, Saturation, Luminance,
+/// `UICharacterCreation.cs:1013-1015`). Returns the three hover flags.
 fn draw_hsl_menu(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    state: &CreationState,
+    state: &mut CreationState,
     l: &Layout,
-    _color_id: usize,
     mouse: Vec2,
-    hsl_before: [f32; 3],
-) {
+    mouse_down: bool,
+) -> [bool; 3] {
     // The slider panel's chrome (`UIPanel` defaults, `:978`).
     panel::draw_panel(
         r,
@@ -4572,16 +4684,26 @@ fn draw_hsl_menu(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    // The value the bar/blips/knob are PAINTED with is the pass-entry HSL:
-    // `DrawValueBar` reads `_getStatusTextAct()`/`GetHSLSliderPosition`
-    // (`:86`) before `DrawSelf` applies `_slideKeyboardAction` (`:92`), so a
-    // drag frame paints the previous frame's component (the write lands in
-    // `state.color_hsl`, which the hex text below reads).
-    let hsl = hsl_before;
+    // `UIColoredSlider.DrawSelf` (`UIColoredSlider.cs:46-112`): each bar
+    // paints from the live `_currentColorHSL` (`_getStatusTextAct()` at `:86`,
+    // `GetHSLSliderColorAt` `:1153-1159`) and THEN runs its
+    // `_slideKeyboardAction` (`:92`). Mirror the DrawSelf head
+    // (`if (!Main.mouseLeft) CurrentLockedSlider = null`, `:49-52`) and run
+    // the bars in append order (Hue, Saturation, Luminance) so the LATER bars'
+    // blips already see the dragged component on the same frame.
+    state.hsl_latched = false;
+    if !mouse_down {
+        state.hsl_grab = 0;
+    }
+    let color_id = state.category;
+    let mut highlight = [false; 3];
 
     for k in 0..3 {
         let [right_x, centre_y] = l.hsl_sliders[k];
-        let (bar, _) = hsl_slider_rects(right_x, centre_y);
+        let (bar, hit) = hsl_slider_rects(right_x, centre_y);
+        // The pre-write snapshot for THIS bar (`DrawValueBar`'s sliderPosition
+        // + `_blipFunc` arguments are read before the row's slide action).
+        let hsl = state.color_hsl;
         // The bar + 167 blips (`UIColoredSlider.cs:96-103`), coloured by
         // `GetHSLSliderColorAt`.
         if let Some(uv) = lookups.hud_uv(lookups.ui_color_bar.as_ref()) {
@@ -4603,8 +4725,8 @@ fn draw_hsl_menu(
         // hit-test is suppressed when **another** bar holds the lock
         // (`lockMode == 2` forces `flag = false`, `UISliderBase.cs:17-29`);
         // the locked bar still draws it (`lockMode == 1`).
-        let (_, hit) = hsl_slider_rects(right_x, centre_y);
         let aimed = (in_rect(mouse, hit) && state.hsl_grab == 0) || state.hsl_grab == (k + 1) as u8;
+        highlight[k] = aimed;
         if aimed {
             if let Some(uv) = lookups.hud_uv(lookups.ui_slider_highlight.as_ref()) {
                 r.push_ui_sprite(
@@ -4628,6 +4750,10 @@ fn draw_hsl_menu(
                 [1.0; 4],
             );
         }
+        // `_slideKeyboardAction(obj)` (`UIColoredSlider.cs:92`) — the row's
+        // latch/write runs AFTER the bar was painted; later rows read the
+        // freshly written `state.color_hsl`.
+        hsl_slider_row_update(l, state, k, color_id, mouse, mouse_down);
     }
 
     // The hex panel (`:992-1005`): the `UIPanel` + the live hex readout
@@ -4683,6 +4809,7 @@ fn draw_hsl_menu(
             in_rect(mouse, l.hsl_buttons[k]),
         );
     }
+    highlight
 }
 
 /// `MakeHairstylesMenu` (`:254-304`): the 46/48 grid of hair buttons and the
@@ -4782,6 +4909,7 @@ fn draw_cloth_styles_menu(
     l: &Layout,
     mouse: Vec2,
     time: f32,
+    pitch_knob: f32,
 ) {
     let colors = PreviewColors::from(&state.draft);
     for (i, style) in VALID_CLOTH_STYLES.iter().enumerate() {
@@ -4948,8 +5076,8 @@ fn draw_cloth_styles_menu(
     hud_text(r, lookups, nx, ny, 0.85, [1.0; 4], &number);
     // W4-e10 — the pitch slider (`:505-517`): the bar + 167 blips coloured by
     // `GetVoicePitchColorAt`, the highlight while aimed, the knob at
-    // `GetPitchSlider`.
-    draw_voice_pitch_slider(r, lookups, state, l, mouse);
+    // `GetPitchSlider` (`pitch_knob`, snapshotted before the drag write).
+    draw_voice_pitch_slider(r, lookups, state, l, mouse, pitch_knob);
 }
 
 /// W4-e10 — one voice prev/next `UIImageButton` (`:452-473`): `col` picks the
@@ -4992,14 +5120,17 @@ fn draw_voice_arrow(
 
 /// W4-e10 — the pitch `UIColoredSlider` (`:505-517`): the bar + 167 blips
 /// (`GetVoicePitchColorAt`, `:703-708`), the `ColorHighlight` while aimed, the
-/// knob at `GetPitchSlider` (`:698-701`). The drag itself runs in
-/// [`voice_pitch_update`]; this only renders the live value.
+/// knob at `GetPitchSlider` (`:698-701`). `pitch_knob` is that value read
+/// BEFORE the frame's drag write (`DrawValueBar` at `UIColoredSlider.cs:86`
+/// precedes `_slideKeyboardAction` at `:92`); the drag itself runs in
+/// [`voice_pitch_update`], this only renders it.
 fn draw_voice_pitch_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &CreationState,
     l: &Layout,
     mouse: Vec2,
+    pitch_knob: f32,
 ) {
     let (bar, hit) = voice_pitch_rects(l.voice_pitch);
     if let Some(uv) = lookups.hud_uv(lookups.ui_color_bar.as_ref()) {
@@ -5027,9 +5158,10 @@ fn draw_voice_pitch_slider(
             );
         }
     }
-    // The knob at `GetPitchSlider` (`:147`), float-half centred.
+    // The knob at `GetPitchSlider` (`:147`), float-half centred. The value is
+    // the pre-write snapshot the caller took before `voice_pitch_update`.
     if let Some(uv) = lookups.hud_uv(lookups.ui_color_slider.as_ref()) {
-        let centre = hsl_slider_knob(bar, get_pitch_slider(&state.draft));
+        let centre = hsl_slider_knob(bar, pitch_knob);
         r.push_ui_sprite(
             [
                 centre[0] - sliders::KNOB_W / 2.0,
@@ -6095,11 +6227,15 @@ mod tests {
     fn the_cloth_style_button_centres_its_preview_and_swaps_the_variant() {
         // The ctor size (`:37-38`).
         assert_eq!(CLOTH_STYLE_SIZE, [44.0, 80.0]);
-        // The 59x58 preview at HAlign/VAlign 0.5 (`:42-46`): over the first
-        // button (560, 335, 44, 80) it overhangs to (552.5, 346).
+        // The 59x58 `UICharacter` at HAlign/VAlign 0.5 (`UICharacter.cs:43-44`,
+        // `UIClothStyleButton.cs:42-46`) is clamped to the button's inner width
+        // by the default `MaxWidth = StyleDimension.Fill` (`UIElement.cs:33,
+        // 317-322`): over the first button (560, 335, 44, 80) the resolved
+        // rect is 44x58 at (560, 346) — not the 59-wide overhang rect
+        // (552.5, 346, 59, 58).
         assert_eq!(
             cloth_style_preview_rect([560.0, 335.0, 44.0, 80.0]),
-            [552.5, 346.0, 59.0, 58.0]
+            [560.0, 346.0, 44.0, 58.0]
         );
         // The Draw swap (`:52-62`): draw as the style id, restore the real one.
         assert_eq!(cloth_style_draw_variant(4, 0), (0, 4));
@@ -6151,9 +6287,11 @@ mod tests {
         assert_eq!(player_texture_source(8, 14), 8);
         assert_eq!(player_texture_source(3, 7), 0);
         // Every part the creation preview draws resolves to an OWNER so the
-        // chain never asks for an unlisted file.
+        // chain never asks for an unlisted file. Part 15 is the eyelid strip
+        // the preview draws right after the eyes (`PlayerDrawLayers.cs:2642-
+        // 2671`); variants 1-9 inherit `Player_0_15`.
         for v in 0..=9u8 {
-            for part in [0u8, 1, 2, 3, 5, 6, 7, 10, 11, 12, 13] {
+            for part in [0u8, 1, 2, 3, 5, 6, 7, 10, 11, 12, 13, 15] {
                 let src = player_texture_source(v, part);
                 assert!(
                     assets::PLAYER_VARIANT_PIECES[src as usize].contains(&part),
@@ -6883,5 +7021,164 @@ mod tests {
             (preview_body_top_left(anchor, 1.5)[1] - (anchor[1] + 18.0 - 28.0 * 1.5)).abs(),
             12.0
         );
+    }
+
+    // --- S04 follow-up clusters c2435/c2436/c2441/c2443/c2444 ----------------
+
+    #[test]
+    fn s04_preview_eyelid_draws_after_eyes_on_the_composite_shift() {
+        // `DrawPlayer_21_Head_TheFace_Eyelid` (`PlayerDrawLayers.cs:2625,
+        // 2642-2671`): `Players[skinVar, 15]` right after the eyes in
+        // `colorHead`, `val.Frame(1, 3, 0, frameY)` with a fresh player's
+        // `EyeFrameToShow = 0` (`player.rs:4404-4406`), positioned with
+        // `OffsetsPlayerHeadgear[row].Y - 2` (`:2649-2650`), the same shift
+        // the composite torso carries.
+        let mut assets = PlayerAssets::default();
+        assert!(preview_eyelid_layer(&assets, 0, 1.5, false).is_none());
+        assets.eyelid = Some(BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 40.0,
+            h: 168.0,
+        });
+        // Frame row 0 of the 3-row strip (40x168): v = [0, 1/3].
+        let (off, uv) = preview_eyelid_layer(&assets, 0, 1.5, false).expect("eyelid");
+        assert_eq!(off, [0.0, 0.0]); // row 0 headgear Y=2 -> shift 0
+        assert_eq!(uv[0], 0.0);
+        assert_eq!(uv[1], 0.0);
+        assert_eq!(uv[2], 1.0);
+        assert!((uv[3] - 1.0 / 3.0).abs() < 1e-6);
+        // Walk-bob rows 7-9 (`OffsetsPlayerHeadgear` Y=0) lift 2 px, scaled.
+        let (off7, uv7) = preview_eyelid_layer(&assets, 7, 1.5, false).expect("eyelid 7");
+        assert_eq!(off7, [0.0, -3.0]);
+        assert_eq!(uv7, uv, "the eyelid stays on EyeFrameToShow row 0");
+        // FlipHorizontally mirrors the quad (`playerEffect`), not the row.
+        let (_, uv_flip) = preview_eyelid_layer(&assets, 7, 1.5, true).expect("flip");
+        assert_eq!(uv_flip, [1.0, uv[1], 0.0, uv[3]]);
+        // Asset lookup: every creation variant inherits the strip (`CopyVariant`).
+        for v in 0..=11u8 {
+            let src = player_texture_source(v, 15);
+            assert!(
+                assets::PLAYER_VARIANT_PIECES[src as usize].contains(&15),
+                "v{v} part 15 -> v{src} which does not own it"
+            );
+        }
+    }
+
+    #[test]
+    fn s04_preview_hair_layers_apply_get_hair_draw_offset() {
+        // `PlayerDrawLayers.cs:203,2125`: every hair layer adds
+        // `drawinfo.hairOffset = GetHairDrawOffset(hair, hatHair)`
+        // (`Player.cs:4538-4550`): 163 (not hatHair) -> (0, -2) * Directions,
+        // 164 -> (-2, 0) * Directions; scaled by the preview scale
+        // (`DrawPlayer_ScaleDrawData`, `:4251-4264`).
+        let body = [770.0, 183.0];
+        assert_eq!(
+            preview_hair_pos(body, 163, false, false, 1.5),
+            [770.0, 180.0]
+        );
+        // `hatHair` suppresses the 163 lift (`!hatHair && hairID == 163`).
+        assert_eq!(preview_hair_pos(body, 163, true, false, 1.5), body);
+        // 164 steps 2 px towards the facing: right (direction 1) is -2 x,
+        // mirrored cloth-style cells (direction -1) are +2 x.
+        assert_eq!(
+            preview_hair_pos(body, 164, false, false, 1.5),
+            [767.0, 183.0]
+        );
+        assert_eq!(
+            preview_hair_pos(body, 164, false, true, 1.5),
+            [773.0, 183.0]
+        );
+        // 164 also shifts under hatHair; other styles are unshifted.
+        assert_eq!(
+            preview_hair_pos(body, 164, true, false, 1.5),
+            [767.0, 183.0]
+        );
+        assert_eq!(preview_hair_pos(body, 0, false, false, 1.5), body);
+        // Scale 1 (the cloth-style cells): the offset is a plain 2 px.
+        assert_eq!(
+            preview_hair_pos(body, 163, false, false, 1.0),
+            [770.0, 181.0]
+        );
+    }
+
+    #[test]
+    fn s04_hair_style_hover_edges_tick_twice() {
+        // `UIHairStyleButton : UIImageButton` (`UIHairStyleButton.cs:9`):
+        // `UIImageButton.MouseOver` plays 12 (`UIImageButton.cs:58-62`) and
+        // `DrawSelf` plays 12 again on the `_hovered && !_soundedHover` edge
+        // (`UIHairStyleButton.cs:43-49`) — two ticks on the enter frame.
+        assert_eq!(HAIRSTYLES.len(), 213);
+        assert_eq!(hover_tick_count(20), 2);
+        assert_eq!(hover_tick_count(20 + 212), 2); // hair 212 -> id 232
+        assert_eq!(hover_tick_count(19), 1);
+        assert_eq!(hover_tick_count(20 + 213), 1);
+        // Other creation hover ids (`hover_element_scrolled`) tick once.
+        assert_eq!(hover_tick_count(10), 1); // Back FadedMouseOver
+        assert_eq!(hover_tick_count(300), 1); // UIClothStyleButton
+        assert_eq!(hover_tick_count(0), 1); // UIColoredImageButton category
+    }
+
+    #[test]
+    fn s04_hsl_later_bars_blips_see_the_same_frame_write() {
+        // `UICharacterCreation.cs:1013-1015` appends Hue, Saturation,
+        // Luminance; `UIColoredSlider.DrawSelf` paints a bar's blips from
+        // `GetHSLSliderColorAt` (`:1153-1159`) over the live
+        // `_currentColorHSL`, then runs its `_slideKeyboardAction`
+        // (`UIColoredSlider.cs:86-92`). On a Saturation drag frame the
+        // Luminance blips already see the new saturation (the old port painted
+        // all three from the pass-entry snapshot — one frame late).
+        let l = layout(SCREEN, 0.0);
+        let mut s = CreationState::new();
+        s.category = 5; // Skin
+        select_color_picker(&mut s, 5);
+        let (_, hit1) = hsl_slider_rects(l.hsl_sliders[1][0], l.hsl_sliders[1][1]);
+        let drag = Vec2::new(hit1[0] + hit1[2] * 0.25, hit1[1] + 1.0);
+        // Press frame: row 2 latches, no write (`UIColoredSlider.cs:104-107`).
+        assert_eq!(
+            hsl_sliders_update(&l, &mut s, drag, true),
+            [false, true, false]
+        );
+        assert_eq!(s.hsl_grab, 2);
+        let before = s.color_hsl;
+        // Locked frame in draw order: row 0 (hue) does not write; row 1
+        // (saturation) paints from `before` then writes; row 2 (luminance)
+        // paints from the already-written saturation.
+        assert!(!hsl_slider_row_update(&l, &mut s, 0, 5, drag, true));
+        assert_eq!(s.color_hsl, before);
+        let lum_before = slider_blip_color(2, 0.5, before);
+        assert!(hsl_slider_row_update(&l, &mut s, 1, 5, drag, true));
+        assert!((s.color_hsl[1] - 0.25).abs() < 1e-6);
+        let lum_after = slider_blip_color(2, 0.5, s.color_hsl);
+        assert_ne!(lum_after, lum_before);
+        assert!(!hsl_slider_row_update(&l, &mut s, 2, 5, drag, true));
+    }
+
+    #[test]
+    fn s04_pitch_knob_paints_before_the_drag_write() {
+        // `UIColoredSlider.DrawSelf` passes `_getStatusTextAct()` =
+        // `GetPitchSlider` (`UICharacterCreation.cs:699-701`) into
+        // `DrawValueBar` (`:86`) and only then runs `_slideKeyboardAction` =
+        // `SetPitchSlider_Keyboard` (`:92`, `:687-697`): the knob on a locked
+        // drag frame sits at the PRE-write `_pitchAmount`. `draw` snapshots
+        // `get_pitch_slider` before `voice_pitch_update`.
+        let l = layout(SCREEN, 0.0);
+        let mut s = CreationState::new();
+        s.category = 1; // ClothStyles
+        let (_, hit) = voice_pitch_rects(l.voice_pitch);
+        let mid = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        voice_pitch_update(&l, &mut s, mid, true); // latch frame: no write
+        assert_eq!(s.draft.voice_pitch_offset, 0.0);
+        let far = Vec2::new(hit[0] + hit[2] + 40.0, hit[1] + 1.0);
+        // The frame's `DrawValueBar` knob value is read before the update.
+        let knob_painted = get_pitch_slider(&s.draft);
+        assert_eq!(knob_painted, 0.5);
+        voice_pitch_update(&l, &mut s, far, true);
+        assert_eq!(s.draft.voice_pitch_offset, 1.0, "the action wrote 1.0");
+        assert_eq!(
+            get_pitch_slider(&s.draft),
+            1.0,
+            "the next frame paints 1.0"
+        );
+        assert_ne!(knob_painted, get_pitch_slider(&s.draft));
     }
 }
