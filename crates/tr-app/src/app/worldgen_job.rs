@@ -58,6 +58,36 @@ pub(crate) struct ProgressSnapshot {
     pub completed_steps: usize,
 }
 
+/// `WorldFile.CreateMetadata`'s identity stamp (`WorldFile.cs:600-608`):
+/// `CreationTime = DateTime.Now`, `WorldGeneratorVersion`, `UniqueId =
+/// Guid.NewGuid()`. `FinishCreatingWorld` runs `CreateMetadata` BEFORE
+/// `WorldGen.CreateNewWorld` launches the worker (`UIWorldCreation.cs:985`,
+/// `:1004`), so the creation clock is the moment the player started creating
+/// the world — not the end of generation (c0429). `WorldId` is rolled
+/// separately out of `genRand` (`WorldGen.cs:11337`).
+#[derive(Clone, Copy, Debug)]
+struct CreatedIdentity {
+    creation_time: i64,
+    generator_version: u64,
+    unique_id: [u8; 16],
+}
+
+/// Takes the `CreateMetadata` stamp (`WorldFile.cs:600-608`) through the
+/// shared `tr_core::wld::stamp_created_identity` (single source for the Utc
+/// creation clock, the `1413044240385` generator-version literal and the
+/// v4-shaped `Guid.NewGuid` stand-in). A throwaway 1×1 `World` carries the
+/// stamp; the real world is built later by the pipeline and stamped from the
+/// captured values.
+fn capture_created_identity(identity: &mut tr_core::UnifiedRandom) -> CreatedIdentity {
+    let mut stamp = tr_core::world::World::new(String::new(), 1, 1);
+    tr_core::wld::stamp_created_identity(&mut stamp, identity);
+    CreatedIdentity {
+        creation_time: stamp.creation_time,
+        generator_version: stamp.generator_version,
+        unique_id: stamp.unique_id,
+    }
+}
+
 /// The live generation job — the App's `WorldGenerator.CurrentController`
 /// + `CurrentGenerationProgress` pair (`WorldGenerator.cs:398-400`) and
 /// the `CreateNewWorld` task handle. One job at a time (the C# statics are
@@ -92,6 +122,10 @@ pub(crate) struct WorldGenJob {
     /// The draft's micro-seed flags — the debug driver's pass-list enable
     /// gate (`pass_disabled_by_special_seeds`, `WorldGen.cs:22493-22509`).
     pub micro_flags: tr_core::seeds::MicroSeedFlags,
+    /// The `WorldFile.CreateMetadata` identity captured when the job started
+    /// (`WorldFile.cs:600-608`) — copied onto the world on the Completed arm
+    /// (c0429).
+    created: CreatedIdentity,
 }
 
 /// The worker-side hook: `RunPass`'s `Start`/`End` bookends
@@ -270,6 +304,33 @@ impl WorldGenJob {
         let current_step = Arc::new(Mutex::new(String::new()));
         let completed_steps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let micro_flags = opts.micro_flags;
+        // `FinishCreatingWorld` calls `WorldFile.CreateMetadata` BEFORE
+        // `WorldGen.CreateNewWorld` starts the worker (`UIWorldCreation.cs:985`,
+        // `:1004`): the creation time, generator version and GUID are stamped
+        // at the creation start, not at the generation's end (c0429). The
+        // `WorldId` roll stays in the Completed arm (`WorldGen.cs:11337`).
+        let mut identity = tr_core::wld::identity_rng();
+        let created = capture_created_identity(&mut identity);
+        // `WorldGen.CreateNewWorld` sets `isGeneratingOrLoadingWorld = true`
+        // before the task starts (`WorldGen.cs:6558`; the synchronous
+        // `GenerateWorld` head sets it at `:11100` and its `finally` clears it
+        // at `:11121`). While it is up the crash report prepends the options
+        // line (`Program.cs:253-262`, c0715): `WorldGenParam_Evil` is
+        // -1 random / 0 corrupt / 1 crimson (`Main.cs:50922-50938`) and
+        // `Main.expertMode` is GameMode >= 1.
+        crate::set_world_gen_crash_context(Some(crate::WorldGenCrashContext {
+            seed_text: seed_text.clone(),
+            width: opts.width,
+            height: opts.height,
+            evil: if random_evil {
+                -1
+            } else if crimson {
+                1
+            } else {
+                0
+            },
+            expert: opts.game_mode >= 1,
+        }));
         let job = WorldGenJob {
             progress: progress.clone(),
             queued_abort: queued_abort.clone(),
@@ -281,11 +342,13 @@ impl WorldGenJob {
             current_step: current_step.clone(),
             completed_steps: completed_steps.clone(),
             micro_flags,
+            created,
         };
         let remix = opts.flags.contains(tr_core::seeds::SeedFlags::REMIX);
         let step_flags = opts.flags;
         let step_micro = opts.micro_flags;
         let seed = opts.seed;
+        let created = job.created;
         std::thread::spawn(move || {
             // `worldGenCallback` (`WorldGen.cs:6591-6605`): GenerateWorld,
             // then SaveNewWorld on the completed arm only (`:6595-6598`).
@@ -320,11 +383,13 @@ impl WorldGenJob {
                         } else {
                             seed_text.clone()
                         });
-                        // `WorldFile.CreateMetadata:600-604` + the WorldId roll
-                        // (`WorldGen.cs:11337`) — the same identity stamp the
-                        // synchronous `create_world_in` tail runs.
-                        let mut identity = tr_core::wld::identity_rng();
-                        tr_core::wld::stamp_created_identity(&mut world, &mut identity);
+                        // `WorldFile.CreateMetadata:600-608` (c0429): the
+                        // identity captured when the job started is applied
+                        // here; the WorldId roll (`WorldGen.cs:11337`) is the
+                        // only draw left in the Completed arm.
+                        world.creation_time = created.creation_time;
+                        world.generator_version = created.generator_version;
+                        world.unique_id = created.unique_id;
                         world.world_id = identity.next_max(i32::MAX);
                         // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
                         // (`WorldFile.cs:851-855`): `ResetTempsToDayTime`
@@ -415,6 +480,11 @@ impl WorldGenJob {
                     GenOutcome::Aborted => JobResult::Aborted,
                 }
             });
+            // `GenerateWorld`'s finally clears `isGeneratingOrLoadingWorld`
+            // (`WorldGen.cs:11121`): the crash report stops carrying the
+            // creating-world context once the worker has returned (a caught
+            // panic's hook ran before this, so it still saw the context).
+            crate::set_world_gen_crash_context(None);
             *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
         });
         job
@@ -478,6 +548,10 @@ mod tests {
         let path = dir.join("job.trwld");
         let micro_flags = opts.micro_flags;
         let seed_text = opts.seed.to_string();
+        // c0429: the creation identity is stamped when the job starts —
+        // before the worker runs (`WorldFile.CreateMetadata`,
+        // `UIWorldCreation.cs:985`) — not on the Completed arm.
+        let before = tr_core::clock::utc_now_binary();
         let job = WorldGenJob::spawn(
             opts,
             path.clone(),
@@ -523,12 +597,24 @@ mod tests {
         // The saved world loads.
         let (world, _) = tr_core::save::load(&path).unwrap();
         assert_eq!(world.width, 512);
-        // W4-c43: the worker's Completed arm stamps the created identity
-        // (`CreateMetadata:600-604` + the WorldId roll's stand-in).
+        // W4-c43 + c0429: `CreateMetadata`'s identity (`WorldFile.cs:600-608`)
+        // is stamped when the job starts — before the worker runs — and the
+        // Completed arm only applies the captured values + rolls the WorldId
+        // stand-in.
         assert_eq!(world.generator_version, tr_core::wld::WORLD_GENERATOR_VERSION);
         assert_ne!(world.unique_id, [0u8; 16], "the GUID is stamped");
         assert!(world.world_id >= 0, "the WorldId roll is in [0, int.MaxValue)");
         assert!(world.creation_time > tr_core::clock::TICKS_AT_UNIX_EPOCH);
+        assert_eq!(
+            world.creation_time, job.created.creation_time,
+            "the saved CreationTime is the pre-spawn stamp, not the worker tail"
+        );
+        assert!(
+            job.created.creation_time >= before,
+            "the stamp was taken after the pre-spawn clock read"
+        );
+        assert_eq!(world.unique_id, job.created.unique_id);
+        assert_eq!(world.generator_version, job.created.generator_version);
         // a4 L6-4 — `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
         // (`WorldFile.cs:851-855`, `ResetTempsToDayTime` `:1006-1038`): the
         // saved new world is 8:15 am, not the generator's noon (`pipeline.rs`

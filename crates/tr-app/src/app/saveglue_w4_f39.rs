@@ -1,5 +1,6 @@
-// W4-f39 census — the menu-return `StopSlimeRain` (`Main.cs:48216-48219`,
-// `DrawMenu`'s `menuMode <= 1 && Main.slimeRain` arm). The port's
+// W4-f39 census — the menu-return `StopSlimeRain` (`Main.cs:49562-49565`,
+// `DrawMenu`'s `menuMode <= 1 && Main.slimeRain` arm, calling
+// `StopSlimeRain` at `Main.cs:66623-66656`). The port's
 // `save_and_quit` is the in-world → menuMode-0 transition. Written-not-run
 // (code-only lane).
 
@@ -15,8 +16,9 @@ fn quit_app(name: &str) -> crate::app::App {
 
 #[test]
 fn w4_f39_save_and_quit_stops_a_running_slime_rain() {
-    // `Main.cs:48216-48219`: returning to the main menu while the event is
-    // up calls `StopSlimeRain` — the flag down, the negative cooldown
+    // `Main.cs:49562-49565` (`DrawMenu`): returning to the main menu while
+    // the event is up calls `StopSlimeRain` (`Main.cs:66623-66656`) — the
+    // flag down, the negative cooldown
     // (`-Next(3024,6048)*100`), the warning armed. The draw rides the bare
     // Main.rand stand-in (`rngs.global()`), the menu frame being outside
     // every SwapRandom block.
@@ -37,7 +39,8 @@ fn w4_f39_save_and_quit_stops_a_running_slime_rain() {
 
 #[test]
 fn w4_f39_save_and_quit_with_no_rain_draws_nothing() {
-    // The `Main.slimeRain` gate (`:48216`): no event up → no stop, no draw.
+    // The `Main.slimeRain` gate (`Main.cs:49562`): no event up → no stop,
+    // no draw.
     let mut app = quit_app("norain");
     app.world.slime_rain = false;
     app.world.slime_rain_time = -100.0; // a live cooldown stays put
