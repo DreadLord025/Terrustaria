@@ -31,9 +31,11 @@
 //!
 //! Every member is a RIDER: it resolves a host slot from `ai[0]`
 //! (`(int)this.ai[0]` → `Main.npc[slot]`), and when the host is alive
-//! with the right type it snaps onto the host's centre with a per-kind
-//! offset (`:35659-35676` — INTEGER half-extents, `Entity.width/height`
-//! are `int`), mirrors `gfxOffY`/`direction`/`spriteDirection`, and runs
+//! with the right type it snaps onto the host's `Center` (float halves,
+//! `Entity.cs:50-55`: `(float)width / 2f`) with the per-kind offset
+//! (`NPC.cs:36039-36052`; the rider's own `position -= width / 2` /
+//! `height / 2` stays INTEGER — `width`/`height` are `int`), mirrors
+//! `gfxOffY`/`direction`/`spriteDirection`, and runs
 //! its own weapon block off the host's state. The 390/416 riders spawn
 //! their own carrier on the first tick (`localAI[0]` latch, `:35508-
 //! 35514`/`:35525-35531`); when the carrier is gone they `Transform`
@@ -134,11 +136,14 @@
 //!   active, the `netMode == 1` client skips never taken.
 //! * The 390/416 first-tick carrier spawn rides
 //!   [`Style75Out::spawn_carrier`] (the `wants_scutlix` shape): the C#
-//!   writes `ai[0] = NewNPC(...)` synchronously and rides the SAME
-//!   tick; the port's caller allocates after the tick, so the spawn
-//!   tick returns early (no ride, NO Transform fallback) — a documented
-//!   one-tick fold. `NewNPC` places by `Bottom = (X, Y)`
-//!   (`NPC.cs:80770`).
+//!   writes `ai[0] = NewNPC(...)` synchronously and falls through to the
+//!   `num1120 != -1` ride block the SAME tick — spawn tick snaps, mirrors
+//!   and increments `ai[1]` (`NPC.cs:35884-35914`, ride `:36035-36065`).
+//!   The port's caller allocates after the tick, so the spawn tick returns
+//!   early (no ride, NO Transform fallback) — a documented, accepted
+//!   one-tick fold (a04-s126-3 / a09-091; pinned by the module witnesses).
+//!   `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:80770` / 1.4.6.2
+//!   `:81749`).
 //! * `Transform(382/518)` rides [`Style75Out::transform`]: the caller
 //!   runs `NPC.Transform` (`NPC.cs:81084-81114` — the bottom-anchored
 //!   reposition, `SetDefaults`, `TargetClosest`, the
@@ -232,20 +237,18 @@ fn host_is(npcs: &[Npc], slot: i32, want: i32) -> bool {
             .map_or(false, |n| n.hp > 0 && pool_type(n) == Some(want))
 }
 
-/// `Entity.Center` — INTEGER half-extents (`Entity.cs:122-125`:
-/// `position + (width / 2, height / 2)`, `width`/`height` are `int`).
-/// Every family box is even, so this equals the float-half centre.
+/// `Entity.Center` (`Entity.cs:50-55`):
+/// `new Vector2(position.X + (float)width / 2f, position.Y + (float)height / 2f)`
+/// — FLOAT half-extents, not the integer `width / 2`.
 fn center(n: &Npc) -> Vec2 {
     let (w, h) = n.size();
-    Vec2::new(
-        n.x + (w as i32 / 2) as f32,
-        n.y + (h as i32 / 2) as f32,
-    )
+    Vec2::new(n.x + w * 0.5, n.y + h * 0.5)
 }
 
-/// `Player.Center` — the same integer halves (20×42 → 10/21).
+/// `Player.Center` — the same inherited `Entity.Center` float halves
+/// (`Entity.cs:50-55`; the stock 20×42 box gives 10/21).
 fn player_center(p: &TargetCandidate) -> Vec2 {
-    Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32)
+    Vec2::new(p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5)
 }
 
 /// The `Main.player[this.target]` read (the style37 convention: an
@@ -1072,6 +1075,26 @@ mod tests {
     /// A two-slot pool: the rider at `me`, its host at slot 1.
     fn pair(rider: NpcKind, host: NpcKind) -> Vec<Npc> {
         vec![member(rider, 1000.0, 1000.0), member(host, 2000.0, 1500.0)]
+    }
+
+    /// `Entity.cs:50-55` — `Center` uses `(float)width / 2f` (FLOAT
+    /// division, not integer `width / 2`), so an odd-width box keeps the
+    /// `.5`; `Player.Center` inherits the same property.
+    #[test]
+    fn center_uses_the_float_half() {
+        let mut n = member(NpcKind::ScutlixRider, 10.0, 20.0);
+        n.size_override = Some((19.0, 41.0));
+        assert_eq!(center(&n), Vec2::new(10.0 + 9.5, 20.0 + 20.5));
+        let p = TargetCandidate {
+            x: 10.0,
+            y: 20.0,
+            width: 19,
+            height: 41,
+            ..cand(0.0, 0.0)
+        };
+        assert_eq!(player_center(&p), Vec2::new(10.0 + 9.5, 20.0 + 20.5));
+        // The stock 20×42 player box is unchanged by the float half.
+        assert_eq!(player_center(&cand(100.0, 200.0)), Vec2::new(110.0, 221.0));
     }
 
     /// The census, split into the six RIDERS (`this.aiStyle = 75;` rows,
