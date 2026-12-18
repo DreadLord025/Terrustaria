@@ -1,13 +1,19 @@
 //! The `TR_*` environment pins: the deterministic screenshot / benchmark / test
 //! instrumentation the app reads from its process environment.
 //!
-//! Every pin lives here as one named accessor so the whole dev surface is
+//! Most pins live here as one named accessor so the dev surface is
 //! discoverable in one file (the 2026-11-01 architecture plan's A6, the
 //! `REFACTOR-env` row of `docs/ROADMAP.md`): a pin is set before the process
 //! starts, so an accessor may resolve it once into a `OnceLock` and hand out
 //! the same value for the rest of the run — the read semantics (`env::var` vs
 //! `env::var_os`, presence vs value, the parse shape) of the original inline
-//! call site are kept per accessor.
+//! call site are kept per accessor. Not every pin lives here yet (c0623):
+//! inline reads remain in `app/loop.rs` (`TR_WINDOW_SIZE`, `TR_WINDOWED`,
+//! `TR_FORCE_FULLSCREEN`, `TR_DEBUG_PANEL`), `world_sim/smart_cursor.rs`
+//! (`TR_SMARTCURSOR`), `tr-render/src/gpu.rs` (`TR_BENCH`, `TR_BACKEND`,
+//! `TR_LATENCY`), `tr-render/src/atlas.rs` (`TR_ATLAS_MAX_WIDTH`,
+//! `TR_BACKEND`), `tr-render/src/sprite.rs` (`TR_PROBE`) and `tr-core`
+//! (`TR_NOCACHE`, `TR_DUMP_LIQUID`, `TR_VANILLA_MAP`).
 //!
 //! Eight pins are deliberately **uncached** because the env-mutation tests
 //! set/remove their flags between cases: [`sundial_pin`]/[`moondial_pin`]
@@ -276,12 +282,6 @@ pin_bool! {
     "TR_DEBUG_COMMANDS"
 }
 
-pin_bool! {
-    /// `TR_PAN` is set — the camera pans deterministically instead of following.
-    pan_set,
-    "TR_PAN"
-}
-
 pin_num! {
     /// `TR_PAN=<tiles/frame>`: the per-frame camera pan step (benchmarks use
     /// it to measure the moving-camera path, where the static-scene caches
@@ -291,24 +291,37 @@ pin_num! {
     f32
 }
 
-pin_bool! {
-    /// `TR_CAM=x,y` is set — the camera is pinned instead of following the player.
-    cam_set,
-    "TR_CAM"
+/// `TR_PAN` is pinned with a parseable step — the camera pans deterministically
+/// instead of following. Derived from the parsed value (c0624), like
+/// [`zoom_pinned`]: an unparsable `TR_PAN=abc` behaves like unset instead of
+/// freezing the follow camera with no pan step applied.
+pub(crate) fn pan_set() -> bool {
+    pan_step().is_some()
+}
+
+/// Parse an `x,y` pair of `f32`s (the first two comma tokens, both trimmed) —
+/// the shared shape of `TR_CAM` and `TR_MOUSE`.
+fn parse_xy_f32(s: &str) -> Option<(f32, f32)> {
+    let mut it = s.split(',').map(|v| v.trim().parse::<f32>());
+    match (it.next(), it.next()) {
+        (Some(Ok(x)), Some(Ok(y))) => Some((x, y)),
+        _ => None,
+    }
 }
 
 /// `TR_CAM=x,y`: the pinned camera centre (`loop.rs`'s startup read) — the
 /// first two comma tokens decide the pin, exactly like the original read.
 pub(crate) fn camera_pin() -> Option<(f32, f32)> {
     static V: OnceLock<Option<(f32, f32)>> = OnceLock::new();
-    *V.get_or_init(|| {
-        let s = std::env::var("TR_CAM").ok()?;
-        let mut it = s.split(',').map(|v| v.trim().parse::<f32>());
-        match (it.next(), it.next()) {
-            (Some(Ok(x)), Some(Ok(y))) => Some((x, y)),
-            _ => None,
-        }
-    })
+    *V.get_or_init(|| std::env::var("TR_CAM").ok().and_then(|s| parse_xy_f32(&s)))
+}
+
+/// `TR_CAM=x,y` is pinned with a parseable pair — the camera is pinned instead
+/// of following the player. Derived from the parsed value (c0624), so an
+/// unparsable `TR_CAM=abc` behaves like unset (the camera keeps following)
+/// instead of freezing at the world centre.
+pub(crate) fn cam_set() -> bool {
+    camera_pin().is_some()
 }
 
 pin_bool! {
@@ -411,11 +424,26 @@ pin_str! {
     "TR_JUMPS"
 }
 
-pin_num! {
-    /// `TR_WINGS=<ArmorIDs.Wing>`: the pinned wing logic (clamped to the table).
-    wings,
-    "TR_WINGS",
-    i32
+/// Clamp a raw `TR_WINGS` id to the wing-stat table: `ArmorIDs.Wing.Count`
+/// is 52 (`ArmorIDs.cs:2102`), so the valid ids are `0..=51`
+/// (`WingStatsInitializer.cs:11` sizes `ArmorIDs.Wing.Sets.Stats` to `Count`;
+/// `Player.GetWingStats`, `Player.cs:14428`, rejects `<= 0 || >= Length`).
+fn clamp_wing_id(id: i32) -> i32 {
+    id.clamp(0, 51)
+}
+
+/// `TR_WINGS=<ArmorIDs.Wing>`: the pinned wing logic, clamped to the wing
+/// table (`0..=51`). The clamp lives here (c0625) so an out-of-table id like
+/// `TR_WINGS=100` saturates to a real wing (51) instead of granting
+/// `has_wings` with a zero `wing_time_max` from `wing_stats`'s default arm.
+pub(crate) fn wings() -> Option<i32> {
+    static V: OnceLock<Option<i32>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_WINGS")
+            .ok()
+            .and_then(|v| v.parse::<i32>().ok())
+            .map(clamp_wing_id)
+    })
 }
 
 pin_num! {
@@ -641,8 +669,10 @@ pin_bool! {
 }
 
 pin_bool! {
-    /// `TR_POSE`: keeps the capture scene empty — a contact-damage NPC
-    /// would knock the pinned player off the furniture.
+    /// `TR_POSE`: adds the chair (tile 15) and bed (tile 79) sheets to the
+    /// atlas usage set so the `TR_POSE=sit|sleep` fixture can draw its
+    /// furniture (`app/mod.rs`'s usage scan); it does not clear the capture
+    /// scene or suppress NPCs (c0627).
     pose_set,
     "TR_POSE"
 }
@@ -786,6 +816,9 @@ pub(crate) fn debug() -> bool {
 
 pin_num! {
     /// `TR_BENCH=<frames>`: the benchmark length (the app's frame gate).
+    /// Parsed, so `TR_BENCH=abc` is `None` and `TR_BENCH=0` is `Some(0)` —
+    /// callers must test this accessor, never raw presence (c0628: `gpu.rs`
+    /// and `saveglue.rs` still read the key raw; cross-file follow-up).
     bench_frames,
     "TR_BENCH",
     u32
@@ -1020,10 +1053,12 @@ pin_str! {
 
 // --- Per-frame sim / render pins --------------------------------------------
 
-pin_bool! {
-    /// `TR_DAY` also freezes the clock: time-of-day advancement pauses.
-    day_pinned,
-    "TR_DAY"
+/// `TR_DAY` also freezes the clock: time-of-day advancement pauses. Derived
+/// from the parsed [`day_override`] (c0630, like [`zoom_pinned`]), so an
+/// unparsable `TR_DAY=abc` leaves the clock running instead of freezing it
+/// with no day override applied.
+pub(crate) fn day_pinned() -> bool {
+    day_override().is_some()
 }
 
 pin_bool! {
@@ -1212,14 +1247,7 @@ pin_bool! {
 /// item tooltip (like `TR_CAM`/`TR_DAY` do for the world).
 pub(crate) fn mouse_pin() -> Option<Vec2> {
     static V: OnceLock<Option<Vec2>> = OnceLock::new();
-    *V.get_or_init(|| {
-        let s = std::env::var("TR_MOUSE").ok()?;
-        let mut it = s.split(',').map(|v| v.trim().parse::<f32>());
-        match (it.next(), it.next()) {
-            (Some(Ok(x)), Some(Ok(y))) => Some(Vec2::new(x, y)),
-            _ => None,
-        }
-    })
+    *V.get_or_init(|| parse_xy_f32(&std::env::var("TR_MOUSE").ok()?).map(|(x, y)| Vec2::new(x, y)))
 }
 
 /// True when a `TR_SHOT` capture runs without an explicit `TR_MOUSE` pin: the
@@ -1357,5 +1385,44 @@ mod tests {
         assert_eq!(parse_moon_phase("256"), None);
         assert_eq!(parse_moon_phase("-1"), None);
         assert_eq!(parse_moon_phase("x"), None);
+    }
+
+    #[test]
+    fn c0624_cam_parse_rejects_garbage_so_the_presence_pin_stays_off() {
+        // a13-202: `cam_set()`/`pan_set()` derive from the parsed value
+        // (like `zoom_pinned`), so an unparsable `TR_CAM=abc` behaves like
+        // unset instead of pinning the camera at the world centre.
+        assert_eq!(parse_xy_f32("1.5,2.5"), Some((1.5, 2.5)));
+        assert_eq!(parse_xy_f32(" 1, 2 "), Some((1.0, 2.0)));
+        assert_eq!(parse_xy_f32("1,2,3"), Some((1.0, 2.0)));
+        assert_eq!(parse_xy_f32("abc"), None);
+        assert_eq!(parse_xy_f32("1"), None);
+        assert_eq!(parse_xy_f32("1,abc"), None);
+    }
+
+    #[test]
+    fn c0625_wing_ids_clamp_to_the_wing_stats_table() {
+        // a13-204: ArmorIDs.Wing.Count = 52 (`ArmorIDs.cs:2102`), so
+        // `WingStatsInitializer.cs:11` sizes `ArmorIDs.Wing.Sets.Stats` to 52
+        // and `Player.GetWingStats` (`Player.cs:14428`) accepts 1..=51.
+        assert_eq!(clamp_wing_id(-1), 0);
+        assert_eq!(clamp_wing_id(0), 0);
+        assert_eq!(clamp_wing_id(50), 50);
+        assert_eq!(clamp_wing_id(51), 51);
+        assert_eq!(clamp_wing_id(100), 51);
+        // The saturated id lands on a real 150/7 wing
+        // (`WingStatsInitializer.cs:61`: 47..=51 share the 150/7 chain), not
+        // on `wing_stats`'s zeroed default arm.
+        assert_eq!(crate::player::Player::wing_stats(clamp_wing_id(100)).0, 150);
+        assert_eq!(crate::player::Player::wing_stats(clamp_wing_id(50)).0, 150);
+    }
+
+    #[test]
+    fn c0630_unparsable_day_has_no_pinned_override() {
+        // a13-192: `day_pinned()` = `day_override().is_some()`, so the same
+        // parse that rejects `TR_DAY=abc` also keeps the clock advancing.
+        assert_eq!(parse_day_override("abc"), None);
+        assert_eq!(parse_day_override("NaN"), None);
+        assert!(parse_day_override("0.5").is_some());
     }
 }
