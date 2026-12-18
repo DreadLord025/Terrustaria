@@ -7,7 +7,8 @@ use glam::Vec2;
 use tr_core::lighting::LightMap;
 use tr_core::map::{
     MapTile, clear_edges, get_map_tile_color, queue_update, reveal_rect_with_scene, section_rect,
-    unlock_map_section, unlock_map_tile_pretty, update_map_lighting, update_type_with_scene,
+    unlock_map_section_with_scene, unlock_map_tile_pretty, update_map_lighting,
+    update_type_with_scene,
 };
 use tr_core::{TILE_PX, World};
 use tr_render::SpriteRenderer;
@@ -226,6 +227,20 @@ pub fn head_icon_pos(center_px: [f32; 2], pos: [f32; 2], scale: f32, screen: Vec
 
 /// `Main.DrawMap` fullscreen geometry (`Main.cs:55425-55430` + `55591-55607`): the
 /// drawn tile window is `[10, 10] ..= [maxTilesX-11, maxTilesY-20]`.
+///
+/// Documented single-quad simplification (AUDIT 3 c0728): the C# draws the
+/// window as 2000x1800 `mapTarget` tiles through `MapRenderer.DrawMap`
+/// (`MapRenderer.cs:393-461`). Horizontally the targets stay continuous
+/// (`num6 = num4`, `:435`, fed by `:453-458`), but vertically each target row
+/// starts at `num7 = Y + (float)(int)((float)j * num3)` (`:412`,
+/// `num3 = 1800 * scale`, `:398`), then subtracts `minSizeY * scale` (`:433`).
+/// For a world taller than 1800 tiles row `j >= 1` therefore starts
+/// `frac(1800 * scale)` px above the continuous single quad (at `scale =
+/// 1.05f`: `1800.0f32 * 1.05f = 1889.99988`, `(int) = 1889`, a ~0.99988 px
+/// overlap with row 0) and the rows overlap by that fraction. This single quad
+/// draws the same `[10, height - 20]` window continuously, so the `y >= 1800`
+/// part sits `< 1 px` lower than vanilla — an accepted LOW visual deviation,
+/// pinned by `c0728_vertical_target_snap_is_a_documented_single_quad_deviation`.
 pub fn map_full_quad(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) -> MapQuad {
     let origin = map_origin(pos, scale, screen);
     let x0 = 10.0;
@@ -251,6 +266,8 @@ pub fn map_full_quad(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) -> 
 /// the style-1 branch). `scale` is `Main.mapOverlayScale` (`:55567`), already
 /// clamped by [`WorldMap::clamp_overlay_axes`]. No `MapScale` batch transform:
 /// `transformMatrix = Matrix.Identity` for `mapStyle != 1` (`:55318-55321`).
+/// Shares [`map_full_quad`]'s documented single-quad vertical 1800-row snap
+/// simplification (c0728).
 pub fn map_overlay_quad(center_tile: [f32; 2], scale: f32, screen: Vec2, world: &World) -> MapQuad {
     // `:55571-55576`: `num = -(viewCentre.x * scale) + screenWidth/2` (+ the
     // `num6 * num5` 10-tile inset at `:55577-55578`) - `map_origin`'s shape.
@@ -357,7 +374,8 @@ pub fn map_frame_rect(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) ->
 /// drawn inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so
 /// the destination rect is the raw one multiplied by it. The full map is a
 /// different scale (`Main.mapFullscreenScale`, `Main.cs:55390`) and does not
-/// read `MapScale`.
+/// read `MapScale`. Shares [`map_full_quad`]'s documented single-quad vertical
+/// 1800-row snap simplification (c0728).
 pub fn map_minimap_quad(
     center_tile: [f32; 2],
     scale: f32,
@@ -1107,8 +1125,32 @@ impl WorldMap {
     /// `UpdateLighting(255)` sweep. The section rect goes dirty: the C# queues
     /// each revealed tile through `MapRenderer.QueueChange`, and re-uploading
     /// the rect is the same pixels for one texture sync.
+    ///
+    /// Scene-less wrapper around [`Self::unlock_section_with_scene`]
+    /// (`scene = None`). The C# `UpdateLighting` -> `CreateMapTile` reads the
+    /// live `Main.SceneMetrics` (`MapHelper.cs:2045-2067`, `:2109-2122`); the
+    /// reveal sweep (`app/frame/world.rs`) should route through the
+    /// `_with_scene` form with the frame snapshot (AUDIT 3 c0729).
     pub fn unlock_section(&mut self, world: &World, sx: i32, sy: i32, pretty: bool) {
-        crate::map::unlock_map_section(world, &mut self.tiles, sx, sy, pretty);
+        self.unlock_section_with_scene(world, sx, sy, pretty, None);
+    }
+
+    /// [`Self::unlock_section`] with the per-frame `Main.SceneMetrics`
+    /// snapshot threaded through the reveal walk
+    /// (`tr_core::map::unlock_map_section_with_scene`): the zone-option tint
+    /// (`MapHelper.cs:2109-2122`) and the `sceneArea`/`sceneSnowiness`
+    /// background arm (`:2045-2067`). The dirty rect is unchanged: the C#
+    /// queues each revealed tile through `MapRenderer.QueueChange`, and
+    /// re-uploading the rect is the same pixels for one texture sync.
+    pub fn unlock_section_with_scene(
+        &mut self,
+        world: &World,
+        sx: i32,
+        sy: i32,
+        pretty: bool,
+        scene: Option<&tr_core::scene::SceneMetrics>,
+    ) {
+        unlock_map_section_with_scene(world, &mut self.tiles, sx, sy, pretty, scene);
         // `:111-119` — the SAME clamped rect the reveal walk used
         // (`crate::map::section_rect`, the max-first `Utils.Clamp`): the
         // dirty push cannot drift from the walk (W4-e18; the old duplicate
@@ -1348,12 +1390,28 @@ impl WorldMap {
         &mut self,
         map_enabled: bool,
     ) -> tr_core::lighting::legacy::MapLightExport<'_> {
-        tr_core::lighting::legacy::MapLightExport::new(
+        self.legacy_light_export_with_scene(map_enabled, None)
+    }
+
+    /// [`Self::legacy_light_export`] with the per-frame `Main.SceneMetrics`
+    /// snapshot (`MapLightExport::scene`, F382 c3065): the legacy export's
+    /// `UpdateLighting` -> `CreateMapTile` reads the live scene statics
+    /// (`MapHelper.cs:2045-2067`, `:2109-2122`). The frame driver passes
+    /// `Some(&self.scene_metrics)` beside its borrow (AUDIT 3 c0729; F382 /
+    /// F568 follow-up — `app/frame/draw.rs` call site, outside this file).
+    pub fn legacy_light_export_with_scene<'a>(
+        &'a mut self,
+        map_enabled: bool,
+        scene: Option<&'a tr_core::scene::SceneMetrics>,
+    ) -> tr_core::lighting::legacy::MapLightExport<'a> {
+        let mut export = tr_core::lighting::legacy::MapLightExport::new(
             &mut self.tiles,
             &mut self.map_time,
             self.map_time_max,
             map_enabled,
-        )
+        );
+        export.scene = scene;
+        export
     }
 
     /// `WorldMap.IsRevealed` (`WorldMap.cs:44-47`): the tile has been
@@ -1801,6 +1859,12 @@ fn load_map_file_outcome(
             world.height as usize,
         ) {
             Ok(tiles) => tiles,
+            // `MapHelper.cs:3588`: `ptr2[n].Type = array7[ptr2[n].Type]` is
+            // unguarded, so an out-of-table `Type` throws
+            // `IndexOutOfRangeException` and `WorldMap.Load` takes the
+            // `.bad` + `Clear` catch arm (`WorldMap.cs:218-230`). tr-core's
+            // remap decode returns `Err` there; this maps it to `Rejected`
+            // (AUDIT 3 c0731).
             Err(_) => return Ok(MapLoadOutcome::Rejected),
         };
         return Ok(outcome_of(finish_load(map, &tiles)?));
@@ -2212,6 +2276,58 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// c0731 — `MapHelper.LoadMapVersionCompressed` (`MapHelper.cs:3588`):
+    /// `ptr2[n].Type = array7[ptr2[n].Type]` is unguarded, so a `Type` past the
+    /// remap table throws `IndexOutOfRangeException`; `WorldMap.Load`'s catch
+    /// (`WorldMap.cs:218-230`) copies `<path>.bad` and clears the map.
+    /// `tr-core`'s `decode_tiles_compressed` (`crates/tr-core/src/map/file.rs`,
+    /// F133) returns `Err` for that index; this pins the app seam: the error is
+    /// `Rejected` -> `.bad` + `Clear`, never a silent raw index.
+    #[test]
+    fn c0731_compressed_chunk_out_of_remap_type_rejects_and_bad_copies() {
+        use std::io::Write;
+        let world = test_world(); // 40x40, name "Terrustaria"
+        let dir = unique_dir("remap_oob");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("oob.map");
+        // Prefix from the real writer, then shrink the file tile table to 10
+        // entries (all count 1) and wall_count 0 so `flag = num13 != num12`
+        // (`:3556`) is set and `array7` is small.
+        let mut bytes = tr_core::map::write_map_header_with_metadata(&world, 1, false);
+        assert_eq!(bytes.len(), 60, "internalSaveMap's fixed prefix");
+        bytes[48..50].copy_from_slice(&10i16.to_le_bytes()); // tile_count
+        bytes[50..52].copy_from_slice(&0i16.to_le_bytes()); // wall_count
+        bytes.extend_from_slice(&[0u8, 0u8]); // 10-bit bitmap, every count = 1
+        bytes[..4].copy_from_slice(
+            &(tr_core::map::MAP_FORMAT_VERSION | tr_core::map::MAP_VERSION_COMPRESSED_FLAG)
+                .to_le_bytes(),
+        );
+        // One 64x64 chunk with cell (2, 3)'s Type = 60_000, past array7.
+        let mut chunk = vec![0u8; 64 * 64 * 4];
+        let n = 3 * 64 + 2;
+        chunk[n * 4..n * 4 + 2].copy_from_slice(&60_000u16.to_le_bytes());
+        chunk[n * 4 + 2] = 200;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+        enc.write_all(&chunk).unwrap();
+        let z = enc.finish().unwrap();
+        bytes.extend_from_slice(&(z.len() as i32).to_le_bytes());
+        bytes.extend_from_slice(&z);
+        std::fs::write(&path, &bytes).unwrap();
+
+        // The decode itself rejects the out-of-range index.
+        let mut loaded = vec![MapTile::create(1, 255, 0); 40 * 40];
+        assert!(!load_map_file(&world, &mut loaded, &path).unwrap());
+
+        // `WorldMap.Load`'s catch arm: `.bad` copy + Clear.
+        let mut wm = WorldMap::new(&world);
+        wm.tiles[0] = MapTile::create(1, 255, 0);
+        assert!(!wm.load(&world, &path));
+        assert!(dir.join("oob.map.bad").exists(), "the `.bad` copy (:228)");
+        assert_eq!(wm.tiles[0], MapTile::default(), "Clear() (:230)");
+        assert!(!wm.needs_full_upload, "the catch arm does not arm the upload");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     #[ignore]
     fn loads_a_real_vanilla_map() {
@@ -2435,9 +2551,11 @@ mod tests {
     }
 
     #[test]
-    fn unlock_map_tile_pretty_falls_off_and_skips_solids_and_lava() {
-        // `WorldMap.cs:135-174`: the 11x11 Manhattan falloff, the solid and
-        // the non-lava-liquid skips, the wall 0.8 / underground 0.7 tints.
+    fn unlock_map_tile_pretty_falls_off_and_skips_solids_and_non_lava_liquids() {
+        // `WorldMap.cs:135-174`: the 11x11 Manhattan falloff, the solid skip
+        // (`:143-146`) and the non-lava-liquid skip (`:150-153`:
+        // `if (tileSafely.liquid > 0 && !tileSafely.lava()) return;` — LAVA
+        // passes the gate and reveals), the wall 0.8 / underground 0.7 tints.
         let mut world = ground_world();
         world.world_surface = 70.0; // the falloff rows sit above it
         let mut m = WorldMap::new(&world);
@@ -2465,13 +2583,32 @@ mod tests {
         unlock_map_tile_pretty(&world, &mut m.tiles, gx, gy);
         assert_eq!(m.tiles[world.index(gx, gy)].light, 0, "the solid skips");
         assert_eq!(m.tiles[world.index(gx, gy - 1)].light, 0, "the ring stays dark");
-        // The lava cell refuses (`:144-147`).
+        // Water and honey both refuse (`:150-153`: `liquid > 0` and not
+        // `lava()`). An inactive air cell holding liquid is not `SolidTile`,
+        // so the liquid gate itself is what refuses the walk.
+        for (flag, name) in [
+            (0u8, "water"),
+            (tr_core::tile::FLAG_LIQUID_HONEY, "honey"),
+        ] {
+            let i = world.index(150, 60);
+            world.tiles[i] = Tile::default();
+            world.tiles[i].liquid = 200;
+            world.tiles[i].flags |= flag;
+            unlock_map_tile_pretty(&world, &mut m.tiles, 150, 60);
+            assert_eq!(m.tiles[i].light, 0, "{name} skips (:150-153)");
+        }
+        // Lava passes the liquid gate (`!tileSafely.lava()` is false) and
+        // reveals its centre and the falloff ring (`:150-153`, `:162-174`).
         let si = world.index(140, 60);
         world.tiles[si] = Tile::default();
         world.tiles[si].liquid = 200;
-        world.tiles[si].flags |= FLAG_ACTIVE | tr_core::tile::FLAG_LIQUID_LAVA;
+        world.tiles[si].flags |= tr_core::tile::FLAG_LIQUID_LAVA;
         unlock_map_tile_pretty(&world, &mut m.tiles, 140, 60);
-        assert_eq!(m.tiles[world.index(140, 60)].light, 0, "the lava skips");
+        assert!(m.tiles[si].light > 0, "lava reveals (:150-153)");
+        assert!(
+            m.tiles[world.index(140, 59)].light > 0,
+            "the lava ring reveals (:162-174)"
+        );
     }
 
     #[test]
@@ -2520,6 +2657,71 @@ mod tests {
         );
         let pretty_darker = (0..p.tiles.len()).any(|i| p.tiles[i].light != m.tiles[i].light);
         assert!(pretty_darker, "the two unlock modes differ");
+    }
+
+    /// c0729 — `WorldMap.UnlockMapSection` -> `UpdateLighting` ->
+    /// `MapHelper.CreateMapTile` reads the live `Main.SceneMetrics`
+    /// (`MapHelper.cs:2045-2067`: inside `sceneArea` the background gradient is
+    /// `(byte)(Clamp(sceneSnowiness, 0, 1) * 255)`; `:2109-2122`: zone
+    /// options). `unlock_section_with_scene` forwards the snapshot; the
+    /// scene-less wrapper keeps the map's own ±(36..30) scan.
+    #[test]
+    fn c0729_unlock_section_with_scene_forwards_the_scene_snapshot() {
+        let mut world = World::new("scene_section".into(), 200, 400);
+        world.world_surface = 100.0; // y=120 sits in the dirt band (rock 180)
+        let table = color_table();
+        let (x, y) = (100, 120);
+        let mut scene = SceneMetrics::new();
+        scene.tile_center = (x, y);
+        scene.snow_tile_count = 3000; // 0.5 * SnowTileMax -> b = 127
+
+        let mut with_scene = WorldMap::new(&world);
+        with_scene.unlock_section_with_scene(&world, 0, 0, false, Some(&scene));
+        assert_eq!(
+            with_scene.tiles[world.index(x, y)].ty,
+            table.dirt_position + 127,
+            "sceneSnowiness rides the flat UpdateLighting(255) sweep"
+        );
+        assert!(
+            with_scene.dirty.contains(&(x, y)),
+            "the scene form keeps the dirty push of the same rect"
+        );
+
+        let mut without_scene = WorldMap::new(&world);
+        without_scene.unlock_section(&world, 0, 0, false);
+        assert_eq!(
+            without_scene.tiles[world.index(x, y)].ty,
+            table.dirt_position,
+            "the scene-less wrapper keeps the map scan (no snow)"
+        );
+
+        // The pretty walk forwards the snapshot too (`:120-129`).
+        let mut pretty = WorldMap::new(&world);
+        pretty.unlock_section_with_scene(&world, 0, 0, true, Some(&scene));
+        assert_eq!(
+            pretty.tiles[world.index(x, y)].ty,
+            table.dirt_position + 127,
+            "sceneSnowiness rides the pretty falloff walk"
+        );
+    }
+
+    /// c0729 — the `Main.SceneMetrics` snapshot rides the legacy export seam:
+    /// `MapLightExport::scene` (F382 c3065) is `None` on the compat wrapper and
+    /// `Some` through `legacy_light_export_with_scene` (the app call site
+    /// `app/frame/draw.rs` passes `Some(&self.scene_metrics)`).
+    #[test]
+    fn c0729_legacy_light_export_with_scene_attaches_the_snapshot() {
+        let world = ground_world();
+        let mut m = WorldMap::new(&world);
+        let scene = SceneMetrics::new();
+        {
+            let e = m.legacy_light_export(true);
+            assert!(e.scene.is_none(), "the scene-less wrapper forwards None");
+        }
+        {
+            let e = m.legacy_light_export_with_scene(true, Some(&scene));
+            assert!(e.scene.is_some(), "the scene form forwards the snapshot");
+        }
     }
 
     /// S1-L-3 — `mapTime`/`mapTimeMax` (`Main.cs:801-803`, `:61818-61821`):
@@ -3510,6 +3712,27 @@ mod tests {
             q.uv,
             [10.0 / 4200.0, 10.0 / 1200.0, 4189.0 / 4200.0, 1180.0 / 1200.0]
         );
+    }
+
+    /// c0728 — the single quad's documented vertical 1800-row snap deviation:
+    /// `MapRenderer.cs:412` places row `j = 1` at
+    /// `Y + (int)(1800 * scale) - 10 * scale` (`:398`/`:433`), while the port's
+    /// continuous single quad puts it at `origin + (1800 - 10) * scale`. At
+    /// `scale = 1.05f` the f32 product is 1889.99988 -> `(int)` 1889, so the
+    /// discrepancy is `frac(1800 * scale)` ~ 0.99988 px (< 1 px).
+    #[test]
+    fn c0728_vertical_target_snap_is_a_documented_single_quad_deviation() {
+        let scale = 1.05f32;
+        let num3 = 1800.0f32 * scale; // `MapRenderer.cs:398`
+        assert_eq!(num3 as i32, 1889, "the C# `(int)(1800 * 1.05f)` truncation");
+        let cs_row1 = (1.0f32 * num3) as i32 as f32 - 10.0 * scale; // `:412`/`:433`
+        let port_row1 = (1800.0 - 10.0) * scale; // the single quad's row start
+        let overshoot = port_row1 - cs_row1;
+        assert!(
+            (overshoot - (num3 - 1889.0)).abs() < 1e-2,
+            "the single quad sits below the snapped row by frac(1800 * scale)"
+        );
+        assert!(overshoot > 0.99 && overshoot < 1.0, "< 1 px: {overshoot}");
     }
 
     #[test]
