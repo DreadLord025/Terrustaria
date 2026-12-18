@@ -1,16 +1,16 @@
 //! W4-d58 (R2 chest slice): the chest draw-frame selection —
 //! `TileDrawing.CacheSpecialDraws_Part2`'s `TileID.Sets.BasicChest` block
-//! (`TileDrawing.cs:4287-4330`), which `DrawSingleTile` runs AFTER
-//! `GetTileDrawData` (`:993`). Pure source-rect decision maths, no engine
+//! (`TileDrawing.cs:4319-4363`), which `DrawSingleTile` runs AFTER
+//! `GetTileDrawData` (`:884`). Pure source-rect decision maths, no engine
 //! state: the caller resolves the chest's lid frame (`Main.chest[i].frame`,
-//! `Chest.cs:86` — 0 closed / 1 half-open / 2 open, advanced by
-//! `Chest.UpdateChestFrames`, `Chest.cs:3603-3662`, the S1-P-i43 sim-side
+//! `Chest.cs:80` — 0 closed / 1 half-open / 2 open, advanced by
+//! `Chest.UpdateChestFrames`, `Chest.cs:3617-3696`, the S1-P-i43 sim-side
 //! animator) and feeds it in. The draw side never rolls RNG.
 //!
 //! Moved here from the UNWIRED `tr-app/src/render/special_tiles.rs` slice
 //! (S1-G-1e) so the frame selection lives in the render crate; the app's
 //! `render/tiles.rs` wires it after the drawdata dispatch (W4-d58). The
-//! `typeCache == 378` training-dummy half (`:4331-4355`) needs
+//! `typeCache == 378` training-dummy half (`:4364-4391`) needs
 //! `TETrainingDummy` + `Main.npc[npc].frame` and stays unported.
 
 /// The chest block's writes to the draw data: `addFrX`/`addFrY`, the
@@ -18,15 +18,16 @@
 /// 48/49).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChestFrameAdjust {
-    /// `drawData.addFrX = num * 18 - tileFrameX` (`TileDrawing.cs:4307`).
+    /// `drawData.addFrX = num4 - drawData.tileFrameX` (`TileDrawing.cs:4340`,
+    /// `num4 = num * 18` at `:4339`).
     pub add_fr_x: i16,
-    /// `drawData.addFrY = num4 - tileFrameY` (`:4321`), `num4` carrying the
-    /// open-frame row shift +38 / +76.
+    /// `drawData.addFrY = num5 - drawData.tileFrameY` (`:4354`), `num5`
+    /// carrying the open-frame row shift +38 / +76 (`:4341-4353`).
     pub add_fr_y: i16,
-    /// `drawData.tileHeight = 18` when `frameY / 18 != 0` (`:4322-4325`);
+    /// `drawData.tileHeight = 18` when `frameY / 18 != 0` (`:4355-4358`);
     /// `None` keeps the incoming height.
     pub height_override: Option<i16>,
-    /// `drawData.glowSourceRect` for tile 21 styles 48/49 (`:4326-4329`):
+    /// `drawData.glowSourceRect` for tile 21 styles 48/49 (`:4359-4362`):
     /// `(16 * (num % 2), tileFrameY + addFrY, tileWidth, tileHeight)` —
     /// the height AFTER the clamp above. The caller (`render/tiles.rs`'s
     /// BasicChest block) applies this onto the second switch's glow record,
@@ -36,11 +37,11 @@ pub struct ChestFrameAdjust {
 }
 
 /// The `_chestPositions` key: the chest's top-left cell
-/// (`TileDrawing.cs:4291-4299`) — step left/up when the frame is not on the
+/// (`TileDrawing.cs:4323-4331`) — step left/up when the frame is not on the
 /// 36 px anchor grid. The caller resolves it through `Chest.FindChest`
-/// (`Chest.cs:513-520`, the port's `chest::find_chest`), caching the result
-/// per draw like the C# dict (`:4300-4303`, cleared by
-/// `ClearLegacyCachedDraws`, `:6613-6615`).
+/// (`Chest.cs:509-516`, the port's `chest::find_chest`), caching the result
+/// per draw like the C# dict (`:4332-4335`, cleared by
+/// `ClearLegacyCachedDraws`, `:6736-6738`).
 pub fn chest_anchor(x: i32, y: i32, frame_x: i16, frame_y: i16) -> (i32, i32) {
     let mut key = (x, y);
     if frame_x % 36 != 0 {
@@ -53,9 +54,9 @@ pub fn chest_anchor(x: i32, y: i32, frame_x: i16, frame_y: i16) -> (i32, i32) {
 }
 
 /// `CacheSpecialDraws_Part2`'s `TileID.Sets.BasicChest` block
-/// (`TileDrawing.cs:4289-4330`). `chest_frame` is `Main.chest[i].frame`
-/// (`Chest.cs:86`): 0 closed, 1 half-open (+38), 2 open (+76); `None` is the
-/// `FindChest == -1` miss (no row shift, `:4309`).
+/// (`TileDrawing.cs:4319-4363`). `chest_frame` is `Main.chest[i].frame`
+/// (`Chest.cs:80`): 0 closed, 1 half-open (+38), 2 open (+76); `None` is the
+/// `FindChest == -1` miss (no row shift, `:4342`).
 pub fn chest_frame_adjust(
     kind: u16,
     frame_x: i16,
@@ -64,13 +65,13 @@ pub fn chest_frame_adjust(
     tile_height: i16,
     chest_frame: Option<i32>,
 ) -> ChestFrameAdjust {
-    // TileDrawing.cs:4304-4308
+    // TileDrawing.cs:4336-4340
     let num = frame_x as i32 / 18;
     let num2 = frame_y as i32 / 18;
     let num3 = frame_x as i32 / 36;
     let add_fr_x = num * 18 - frame_x as i32;
     let mut num4 = num2 * 18;
-    // TileDrawing.cs:4309-4320 — the open-frame row shift.
+    // TileDrawing.cs:4341-4353 — the open-frame row shift.
     if let Some(frame) = chest_frame {
         if frame == 1 {
             num4 += 38;
@@ -80,10 +81,10 @@ pub fn chest_frame_adjust(
         }
     }
     let add_fr_y = num4 - frame_y as i32;
-    // TileDrawing.cs:4322-4325 — the bottom row draws 18 px tall.
+    // TileDrawing.cs:4355-4358 — the bottom row draws 18 px tall.
     let height_override = if num2 != 0 { Some(18) } else { None };
     let height = height_override.unwrap_or(tile_height);
-    // TileDrawing.cs:4326-4329 — the two golden-chest styles glow.
+    // TileDrawing.cs:4359-4362 — the two golden-chest styles glow.
     let glow_src = if kind == 21 && (num3 == 48 || num3 == 49) {
         Some([
             16 * (num % 2),
@@ -131,18 +132,18 @@ mod tests {
 
     #[test]
     fn open_frames_shift_38_and_76() {
-        // frame == 1 → num4 = row*18 + 38 (TileDrawing.cs:4312-4315).
+        // frame == 1 → num5 = row*18 + 38 (TileDrawing.cs:4345-4348).
         let half = chest_frame_adjust(21, 0, 0, 16, 16, Some(1));
         assert_eq!(half.add_fr_y, 38);
         let half_bottom = chest_frame_adjust(21, 18, 18, 16, 16, Some(1));
         assert_eq!(half_bottom.add_fr_y, 38); // 18 + 38 - 18
-        // frame == 2 → +76 (:4316-4319).
+        // frame == 2 → +76 (:4349-4352).
         let open = chest_frame_adjust(21, 0, 0, 16, 16, Some(2));
         assert_eq!(open.add_fr_y, 76);
         let open_bottom = chest_frame_adjust(21, 18, 18, 16, 16, Some(2));
         assert_eq!(open_bottom.add_fr_y, 76);
         assert_eq!(open_bottom.height_override, Some(18));
-        // FindChest miss → no shift (:4309).
+        // FindChest miss → no shift (:4342).
         let miss = chest_frame_adjust(21, 0, 0, 16, 16, None);
         assert_eq!(miss.add_fr_y, 0);
     }
@@ -176,7 +177,7 @@ mod tests {
     }
 
     /// W4-d58 frame-state witness: the three lid states the i43 animator
-    /// produces (`Chest.cs:3648-3659`'s 0/1/2 map) select exactly the
+    /// produces (`Chest.cs:3682-3693`'s 0/1/2 map) select exactly the
     /// +0/+38/+76 sheet rows on BOTH sub-cell rows, and the selection is a
     /// pure function of the frame — no counter, timer or RNG input.
     #[test]
