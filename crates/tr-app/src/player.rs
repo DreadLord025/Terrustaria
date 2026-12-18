@@ -7076,7 +7076,7 @@ impl Player {
         .is_some()
     }
 
-    /// `Mount.Dismount` (`Mount.cs:6142-6194`) for the cart ride: clears the
+    /// `Mount.Dismount` (`Mount.cs:6214-6267`) for the cart ride: clears the
     /// ride state, the mount buff, and resizes 20×52 → 20×42 bottom-center.
     /// Both resize branches (`:6182-6193`) anchor the bottom for a shrink, so
     /// the port lifts the top by the freed heightBoost. The dismount dust is
@@ -21192,7 +21192,7 @@ impl Player {
         }
     }
 
-    /// `Mount.TryEarlyDismount` (`Mount.cs:6626-6632`): the item-use dismount
+    /// `Mount.TryEarlyDismount` (`Mount.cs:6705-6711`): the item-use dismount
     /// — active, `dismountsOnItemUse` and the space check passes.
     pub fn try_early_dismount(&mut self, world: &World) {
         if self.mount.is_active()
@@ -38826,7 +38826,7 @@ mod tests {
         // Every request sits at the pre-call magnet point (rotation 0 on the
         // flat rail): y exactly `pre_y + 52`, x = pre_x + 10 ± 13 — the +4
         // box jitter lands in the pool slot at the drain (`Next(1)` = 0,
-        // `Dust.cs:159-160`).
+        // `Dust.cs:177-178`).
         for s in &p.pending_sparks {
             assert_eq!(s.pos.y, pre_y + 52.0);
             assert!(
@@ -38838,7 +38838,7 @@ mod tests {
     }
 
     /// DW-3.3 (dirty) — the rolling gates are direction-opposite
-    /// (`Player.cs:19981`: the left arm needs `velocity.X >= 0f`; `:19926`:
+    /// (`Player.cs:19981`: the left arm needs `velocity.X >= 0f`; `:20039`:
     /// the right arm `velocity.X <= 0f`): riding forward is silent, braking
     /// a same-sign roll sparks.
     #[test]
@@ -39146,8 +39146,8 @@ mod tests {
 
     #[test]
     fn the_unicorn_arms_its_extra_jump_and_the_chain_consumes_it() {
-        // DW-2.3 — `Mount.cs:4946-4949` arms the option; the PHYS-8 chain
-        // (`Player.cs:20830-21189`) consumes it after the vanilla re-arm.
+        // DW-2.3 — `Mount.cs:5014-5017` arms the option; the PHYS-8 chain
+        // (`Player.cs:20858-21182`) consumes it after the vanilla re-arm.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         for _ in 0..60 {
@@ -39330,7 +39330,7 @@ mod tests {
         assert!(p.mount.fly_time() > 0, "ResetFlightTime refilled (:26965)");
     }
 
-    /// F1-9 — `Player.cs:20790`: the ground-jump gate is
+    /// F1-9 — `Player.cs:20830`: the ground-jump gate is
     /// `releaseJump || (autoJump && (velocity.Y == 0 || sliding))`. The port
     /// only honoured the press edge, so the constant-jump mounts (3/43/50)
     /// stalled when the button stayed held; they must re-trigger the ground
@@ -39441,7 +39441,7 @@ mod tests {
         // Mount.DismountsOnItemUse(mount.Type) && HeldItem.mountType !=
         // mount.Type` → `mount.TryEarlyDismount`. The gate itself lives in
         // `world_sim/editing.rs`; this pins the `TryEarlyDismount` half
-        // (`Mount.cs:6626-6632`), not the unrelated `try_dismount`.
+        // (`Mount.cs:6705-6711`), not the unrelated `try_dismount`.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.set_mount(10, false);
@@ -39550,7 +39550,7 @@ mod tests {
 
     #[test]
     fn s1_l_8_fishron_halves_run_stats_outside_the_special() {
-        // `Player.cs:26655-26659` with the getter at `:3953-3966`.
+        // `Player.cs:26840-26844` with the getter at `:4031-4045`.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.set_mount(12, false); // Cute Fishron
@@ -39583,7 +39583,7 @@ mod tests {
         );
         assert!(p.mount_fishron_special_counter > 0.0);
         // The full tick leaves the mount in its air frame; the `+13.5` arm
-        // (`Mount.cs:461-464`) would mask the halving probe, so put it back
+        // (`Mount.cs:465-468`) would mask the halving probe, so put it back
         // on the ground state the wading case runs in.
         p.mount.test_set_frame_state(crate::mount::FRAME_STANDING);
         // Wading re-arms the 420-tick window (`Mount.cs:5069-5072`).
