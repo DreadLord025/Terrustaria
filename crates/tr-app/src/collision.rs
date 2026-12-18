@@ -3465,7 +3465,7 @@ mod tests {
     #[test]
     fn the_actuated_block_is_walk_through() {
         // `Collision`'s every solid test carries `!tile.inActive()`
-        // (`Collision.cs:445/:471/:549/:574/...`): a falling body passes an
+        // (`Collision.cs:447/:473/:551/:576/...`): a falling body passes an
         // actuated floor and lands on the row below it.
         let mut w = world();
         for x in 8..12 {
@@ -3506,10 +3506,10 @@ mod tests {
     }
 
     /// DW-2.3 (dirty, mechanism level) — `Collision.TryChangingSizeFromBottomCenter`
-    /// (`Collision.cs:2486-2545`): a 42→52 growth under a two-tile ceiling has no
+    /// (`Collision.cs:2495-2545`): a 42→52 growth under a two-tile ceiling has no
     /// room (`FailedNoSpace`), the same growth with headroom shifts the top up,
     /// and the 52→42 dismount shrink always fits (the shrink branch probes no
-    /// tiles, `:2505-2510`).
+    /// tiles, `:2516-2520`/`:2539-2543`).
     #[test]
     fn dismount_space_check_blocks_growth_under_a_two_tile_ceiling() {
         let mut w = world();
@@ -3553,12 +3553,12 @@ mod tests {
         assert_eq!(sy, 20.0 * 16.0 - 42.0, "the bottom-center is kept");
     }
 
-    /// `Collision.StickyTiles` (`:3362-3435`): the cobweb (51) is found under a
+    /// `Collision.StickyTiles` (`:3375-3448`): the cobweb (51) is found under a
     /// resting body, the honey block (229) only when flat, and the half brick's
     /// 8 px shrink makes the probe miss a body standing on the thin lip.
     #[test]
     fn the_sticky_probe_finds_cobwebs_and_flat_honey_only() {
-        // At rest (`Velocity == 0`) the `:3401` puff gate short-circuits before
+        // At rest (`Velocity == 0`) the `:3414` puff gate short-circuits before
         // the `Next(30)` draw, so the probe is deterministic here.
         let mut rng = tr_core::UnifiedRandom::default();
         let (w, h) = (20.0f32, 42.0f32);
@@ -3580,7 +3580,7 @@ mod tests {
         assert_eq!(
             sticky_tiles(&w_honey, 164.0, 20.0 * 16.0 - h + 1.0, w, h, 0.0, 0.0, &mut rng),
             None,
-            "a sloped honey block is not (`:3410`)"
+            "a sloped honey block is not (`:3423`)"
         );
         // Nothing sticky under an empty floor.
         assert_eq!(
@@ -3589,7 +3589,7 @@ mod tests {
         );
     }
 
-    /// `:3418-3422`: the half brick lifts the box' top 8 px and shortens it to
+    /// `:3431-3435`: the half brick lifts the box' top 8 px and shortens it to
     /// 8.01 — a body whose bottom rests on the tile's top edge misses the
     /// shrunken box.
     #[test]
@@ -3623,7 +3623,7 @@ mod tests {
         );
     }
 
-    /// `Collision.cs:3918-4188`: a 16x16 box resting on a belt's top face takes
+    /// `Collision.cs:3934-4213`: a 16x16 box resting on a belt's top face takes
     /// the belt's direction - the 421 (left) belt pushes +X, the 422 (right)
     /// belt pushes -X - and the ramp is `zero * 6f / 60f` per tick, capped at
     /// the 2.5 clamp.
@@ -3660,7 +3660,7 @@ mod tests {
         assert_eq!(vel, [0.0, 0.0], "dirt does not carry the drop");
     }
 
-    /// `Collision.StepConveyorBelt` (`:4190-4320`): a 20x42 body standing on a
+    /// `Collision.StepConveyorBelt` (`:4215-4349`): a 20x42 body standing on a
     /// left belt (421) is walked +X by the 2.5 px diagonal step; the 422 belt
     /// mirrors it. The `gfxOffY`/grapple/pulley guards bail out before any
     /// probing.
@@ -3700,9 +3700,9 @@ mod tests {
         let _ = vel;
     }
 
-    /// `Collision.noSlopeCollision` (`:2033-2133`) vs `Collision.TileCollision`:
+    /// `Collision.noSlopeCollision` (`:2038-2138`) vs `Collision.TileCollision`:
     /// the slope-1 ramp refuses a body sliding into it through the `flag3` gate
-    /// (`:131`-`143` / C# `:4481-4483`), the slope-free variant does not.
+    /// (`:215`-`229` / C# `:4512-4514`), the slope-free variant does not.
     #[test]
     fn the_slope_free_collision_ignores_the_ramp_gate() {
         let mut w = world();
@@ -3718,18 +3718,15 @@ mod tests {
         assert_eq!(free.vel[1], 0.0, "the body lands on the tile's top");
     }
 
-    /// `Collision.AdvancedTileCollision` (`:4422-4566`): the `forcedIgnoredTiles`
-    /// conjunct (`:4449`) and the `gravDir`-dependent `0.01` nudge (`:4507`).
-
-    /// `Collision.AdvancedTileCollision` (`:4422-4566`): the `forcedIgnoredTiles`
-    /// conjunct (`:4449`) and the `gravDir`-dependent `0.01` nudge (`:4507`).
+    /// `Collision.AdvancedTileCollision` (`:4453-4597`): the `forcedIgnoredTiles`
+    /// conjunct (`:4480`) and the `gravDir`-dependent `0.01` nudge (`:4538`).
     #[test]
     fn the_sandshark_collision_skips_its_set_and_nudges_by_gravity() {
         // A 20x20 body 4 px above the floor row, moving 5 px down: the swept
         // box reaches the tile's top at 320.
         let (pos, vel, w, h) = ([128.0f32, 296.0], [0.0f32, 5.0], 20.0f32, 20.0f32);
         // Sand (53) is in `ForAdvancedCollision.ForSandshark`
-        // (`TileID.cs:125`): the shark swims through it.
+        // (`TileID.cs:93`): the shark swims through it.
         let mut sand = world();
         for x in 8..12 {
             put(&mut sand, x, 20, 53);
@@ -3755,10 +3752,10 @@ mod tests {
         let landed =
             advanced_tile_collision(&stone, &td::SET_FOR_SANDSHARK, pos, vel, w, h, false, false, 1);
         assert!(landed.down, "stone is not in the set and stops the body");
-        // `:4507`: `vector4.Y - (vector3.Y + Height)` = 320 - 316, and
+        // `:4538`: `vector4.Y - (vector3.Y + Height)` = 320 - 316, and
         // `gravDir == 1` adds no nudge.
         assert_eq!(landed.vel[1], 4.0, "the body moves exactly onto the tile");
-        // `:4507`: `+ ((gravDir == -1) ? (-0.01f) : 0f)`.
+        // `:4538`: `+ ((gravDir == -1) ? (-0.01f) : 0f)`.
         let flipped = advanced_tile_collision(
             &stone,
             &td::SET_FOR_SANDSHARK,
@@ -3778,10 +3775,7 @@ mod tests {
         );
     }
 
-    /// `Collision.HitTiles` (`:3063-3108`): the swept box's solid overlap is
-    /// inclusive, an empty cell answers nothing.
-
-    /// `Collision.HitTiles` (`:3063-3108`): the swept box's solid overlap is
+    /// `Collision.HitTiles` (`:3076-3121`): the swept box's solid overlap is
     /// inclusive, an empty cell answers nothing.
     #[test]
     fn the_hit_scan_reports_the_solid_cells_under_the_swept_box() {
@@ -3797,12 +3791,8 @@ mod tests {
         assert!(hit_tiles(&w, [160.0, 240.0], [0.0, 0.0], 20, 42).is_empty());
     }
 
-    /// `Collision.HitTilesInACircle` (`:3016-3061`): the same scan plus the
-    /// `(Width + Height) / 4` centre-distance gate (`:3054`). The corner cell
-    /// the box still grazes falls outside the radius.
-
-    /// `Collision.HitTilesInACircle` (`:3016-3061`): the same scan plus the
-    /// `(Width + Height) / 4` centre-distance gate (`:3054`). The corner cell
+    /// `Collision.HitTilesInACircle` (`:3029-3074`): the same scan plus the
+    /// `(Width + Height) / 4` centre-distance gate (`:3067`). The corner cell
     /// the box still grazes falls outside the radius.
     #[test]
     fn the_circle_hit_scan_drops_the_box_corner() {
@@ -3823,31 +3813,78 @@ mod tests {
         );
     }
 
-    /// `Collision.BuildTileContacts` (`:2135-2290`): the four side contacts,
+    /// `Collision.BuildTileContacts` (`:2140-2297`): the four side contacts,
     /// their pixel overlap and the corner fallback.
+    #[test]
+    fn the_contacts_name_the_side_and_the_overlap() {
+        let contacts = |w: &World, pos: [f32; 2], width: i32, height: i32| {
+            let mut c = Vec::new();
+            build_tile_contacts(w, pos, width, height, &mut c);
+            c
+        };
+        let mut w = world();
+        put(&mut w, 10, 20, 1);
+        let (tx, ty) = (160.0f32, 320.0f32);
+        // The body's bottom edge on the tile's top row: a horizontal overlap
+        // of the whole 16 px row plus the source's 0.5 px rounding (`:2198`).
+        let bottom = contacts(&w, [tx, ty - 16.0], 20, 16);
+        assert_eq!(bottom.len(), 1, "one contact");
+        assert_eq!(bottom[0].side, TileContactSide::Bottom);
+        assert_eq!(bottom[0].overlap, 16, "the 16 px horizontal overlap");
+        assert_eq!((bottom[0].x, bottom[0].y), (10, 20));
+        // A body whose top edge is on the tile's bottom edge.
+        let top = contacts(&w, [tx, ty + 16.0], 20, 20);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].side, TileContactSide::Top);
+        // The right edge of the body on the tile's left edge, same row: the
+        // side arms carry the vertical overlap, here the whole 16 px row.
+        let right = contacts(&w, [tx - 20.0, ty], 20, 20);
+        assert_eq!(right.len(), 1);
+        assert_eq!(right[0].side, TileContactSide::Right);
+        assert_eq!(right[0].overlap, 16);
+        // The left edge of the body on the tile's right edge.
+        let left = contacts(&w, [tx + 16.0, ty], 20, 20);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].side, TileContactSide::Left);
+        assert_eq!(left[0].overlap, 16);
+        // Beside the tile and above its top: the diagonal corner contact
+        // (`:2267-2294`) with a zero overlap. The 2 px inset keeps the body's
+        // edges off the tile's, so only the corner arm answers.
+        let corner = contacts(&w, [tx + 18.0, ty - 10.0], 20, 20);
+        assert_eq!(corner.len(), 1);
+        assert_eq!(corner[0].side, TileContactSide::BottomLeft);
+        assert_eq!(corner[0].overlap, 0);
+        // A slope-1 tile excludes the left side contact (`:2182` `b != 3 && b != 1`).
+        let i = w.index(10, 20);
+        w.tiles[i].set_slope(1);
+        assert!(
+            contacts(&w, [tx + 16.0, ty], 20, 20).is_empty(),
+            "the left side of a slope-1 tile is not a wall"
+        );
+    }
 
-    /// `WorldGen.KillTile_GetTileDustAmount` (`:66597-66685`): the switch's
+    /// `WorldGen.KillTile_GetTileDustAmount` (`WorldGen.cs:67235-67323`): the switch's
     /// spot values, including the `fail` split and the gem tree's frame gate.
     #[test]
     fn the_tile_dust_amount_table_matches_the_source() {
-        // The default arm (`:66601-66606`).
+        // The default arm (`:67239-67244`).
         assert_eq!(tile_dust_amount(1, false, 0), 10);
         assert_eq!(tile_dust_amount(1, true, 0), 3);
-        // The explicit no-dust cases (`:66607-66611`) and a listed row
-        // (`:66626-66663`).
+        // The explicit no-dust cases (`:67245-67249`) and a listed row
+        // (`:67264-67301`).
         assert_eq!(tile_dust_amount(654, false, 0), 0);
         assert_eq!(tile_dust_amount(630, true, 0), 0);
         assert_eq!(tile_dust_amount(125, false, 0), 0);
-        // The fail-split arms (`:66612-66617`, `:66664-66673`).
+        // The fail-split arms (`:67250-67255`, `:67302-67311`).
         assert_eq!(tile_dust_amount(231, false, 0), 6);
         assert_eq!(tile_dust_amount(231, true, 0), 3);
         assert_eq!(tile_dust_amount(534, false, 0), 5);
         assert_eq!(tile_dust_amount(534, true, 0), 3);
-        // The fixed counts (`:66618-66625`).
+        // The fixed counts (`:67256-67263`).
         assert_eq!(tile_dust_amount(481, true, 0), 3);
         assert_eq!(tile_dust_amount(541, false, 0), 1);
         assert_eq!(tile_dust_amount(549, false, 0), 2);
-        // The gem tree (`:66674-66683`): `frameX / 22 >= 5` wins over `fail`.
+        // The gem tree (`:67312-67321`): `frameX / 22 >= 5` wins over `fail`.
         assert_eq!(tile_dust_amount(184, false, 110), 5);
         assert_eq!(tile_dust_amount(184, true, 110), 5);
         assert_eq!(tile_dust_amount(184, false, 0), 10);
