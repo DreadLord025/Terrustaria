@@ -710,36 +710,62 @@ fn image_button_tint(tint: [f32; 4], hover: bool) -> [f32; 4] {
     }
 }
 
-/// `UIImageButton.DrawSelf` (`UIImageButton.cs:48-56`): the sheet at `rect`
-/// (the rect is the caller's — the button is texture-sized, `:30-33`) tinted
-/// by `image_button_tint`; the hover border sheet drawn *over* the base at full
-/// tint (`BorderColor`, `:52-55`). `None` sheets draw nothing.
+/// `UIImageButton.DrawSelf` (`UIImageButton.cs:48-56`): the `_texture`'s
+/// `_frame` sub-rect (`None` = whole sheet) at `rect` (the rect is the
+/// caller's — the element is sized from `_frame` at `:31-32`) tinted by
+/// `image_button_tint`; on hover the `_borderTexture`'s `_borderFrame`
+/// sub-rect drawn *over* the base in `BorderColor` (`:25`, `:52-55`, default
+/// `Color.White`). `None` sheets draw nothing.
 ///
 /// Parked (no caller yet — the card buttons use the text-button path), but its
 /// colour decision lives in [`image_button_tint`], which `mod tests` pins.
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub fn draw_image_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     sheet: Option<SheetRect>,
+    frame: Option<[u32; 4]>,
     rect: [f32; 4],
     hover_sheet: Option<SheetRect>,
+    border_frame: Option<[u32; 4]>,
     hover: bool,
     tint: [f32; 4],
+    border_color: [f32; 4],
 ) {
     // `this.Color * (base.IsMouseHovering ? this._visibilityActive : this._visibilityInactive)`
     // (`:51`); `_visibilityActive = 1f`, `_visibilityInactive = 0.4f` (`:13-15`).
     let base = image_button_tint(tint, hover);
     if let Some(sheet) = sheet {
-        let uv = lookups.hud_uv(Some(&sheet)).unwrap_or([0.0; 4]);
+        let uv = image_button_uv(lookups, &sheet, frame);
         r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, base);
     }
-    // `if (this._borderTexture != null && base.IsMouseHovering)` (`:52-55`).
+    // `if (this._borderTexture != null && base.IsMouseHovering)` (`:52-55`):
+    // `spriteBatch.Draw(_borderTexture.Value, dimensions.Position(), _borderFrame, BorderColor)`.
     if hover {
         if let Some(border) = hover_sheet {
-            let uv = lookups.hud_uv(Some(&border)).unwrap_or([0.0; 4]);
-            r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, tint);
+            let uv = image_button_uv(lookups, &border, border_frame);
+            r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, border_color);
         }
+    }
+}
+
+/// The source uv for `spriteBatch.Draw(tex, position, _frame | _borderFrame,
+/// color)` (`UIImageButton.cs:51,54`): the frame sub-rect inside the sheet, or
+/// the whole sheet when the frame is `null` (`_frame`/`_borderFrame`,
+/// `:19-21`, are `Rectangle?` defaults). `assets::uv_rect` clamps the frame
+/// to the sheet (atlas neighbour guard).
+#[allow(dead_code)]
+fn image_button_uv(
+    lookups: &assets::Lookups,
+    sheet: &SheetRect,
+    frame: Option<[u32; 4]>,
+) -> [f32; 4] {
+    match frame {
+        Some([fx, fy, fw, fh]) => {
+            assets::uv_rect(sheet, lookups.atlas_size, fx as i32, fy as i32, fw, fh)
+        }
+        None => lookups.hud_uv(Some(sheet)).unwrap_or([0.0; 4]),
     }
 }
 
@@ -753,30 +779,46 @@ fn centred_dst(cx: f32, cy: f32, w: f32, h: f32) -> [f32; 4] {
     [cx - w * 0.5, cy - h * 0.5, w, h]
 }
 
-/// One centre-origin sprite from a whole sheet (`UIColoredImageButton.cs:72-89`):
-/// `spriteBatch.Draw(tex, position, null, color, 0f, tex.Size() / 2f, 1f, ...)`
-/// with `position = dimensions.Position() + dimensions.Size() / 2f` (`:71`).
+/// One centre-origin sprite from a whole sheet (`UIColoredImageButton.cs:
+/// 79-96`): `spriteBatch.Draw(tex, position, null, color, 0f, tex.Size() / 2f,
+/// scale, ...)` with `position = dimensions.Position() + dimensions.Size() /
+/// 2f` (`:73`). XNA's origin is unscaled, so the destination is
+/// `size * scale` centred on `(cx, cy)`.
 fn push_centred(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     sheet: &SheetRect,
     cx: f32,
     cy: f32,
+    scale: f32,
     color: [f32; 4],
 ) {
     let uv = lookups.hud_uv(Some(sheet)).unwrap_or([0.0; 4]);
-    let dst = centred_dst(cx, cy, sheet.width as f32, sheet.height as f32);
+    let dst = centred_dst(
+        cx,
+        cy,
+        sheet.width as f32 * scale,
+        sheet.height as f32 * scale,
+    );
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, color);
 }
 
-/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-90`): the back
-/// panel, then the border sheet when **hovered** (`:74-77`), then the highlight
-/// sheet when **selected** (`:78-81`), then the middle texture, then the tinted
-/// icon — all centre-origin at `rect`'s centre, scale 1. (The plan's comment
-/// swaps the border/highlight predicates; the C# has border = hovered,
-/// highlight = selected — followed here.) The back panel dims to
-/// `Color.White * 0.4` when not hovered (`:72`); the border/highlight/middle/
-/// icon draw at full strength. Missing sheets draw nothing (Review Focus 7).
+/// `UIColoredImageButton.DrawSelf`'s scale (`UIColoredImageButton.cs:74-78`):
+/// `float scale = 1f; if (RescaleToSize) scale = dimensions.Width /
+/// _backPanelTexture.Size().X;`. `back` is `_backPanelTexture` (the
+/// SmallPanel/CategoryPanel picked by `isSmall`, `:37-44`); a missing sheet
+/// cannot occur in the C# and keeps scale 1, as does a zero width.
+fn colored_button_scale(rect: [f32; 4], back: Option<SheetRect>, rescale_to_size: bool) -> f32 {
+    match (rescale_to_size, back) {
+        (true, Some(back)) if back.width > 0 => rect[2] / back.width as f32,
+        _ => 1.0,
+    }
+}
+
+/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-97`) with the
+/// default `RescaleToSize = false` (`:31`): the wrapper for the callers whose
+/// button keeps scale 1. The full form with the `RescaleToSize` flag is
+/// [`draw_colored_image_button_scaled`].
 #[allow(clippy::too_many_arguments)]
 pub fn draw_colored_image_button(
     r: &mut SpriteRenderer,
@@ -789,39 +831,71 @@ pub fn draw_colored_image_button(
     selected: bool,
     hovered: bool,
 ) {
+    draw_colored_image_button_scaled(
+        r, lookups, small, rect, middle, icon, icon_color, selected, hovered, false,
+    );
+}
+
+/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-97`): the back
+/// panel (`:79`), then the border sheet when **hovered** (`:81-84`), then the
+/// highlight sheet when **selected** (`:85-88`), then the middle texture
+/// (`:89-92`), then the tinted icon (`:93-96`) — all centre-origin at
+/// `rect`'s centre. `rescale_to_size` is `RescaleToSize` (`:31`, `:74-78`):
+/// when true every sprite's scale is `dimensions.Width /
+/// _backPanelTexture.Size().X` = `rect[2] / back.width`; its origin stays
+/// `tex.Size() / 2f`, so the dst is `size * scale`. The back panel dims to
+/// `Color.White * 0.4` when not hovered (`:79`, `:25`); the
+/// border/highlight/middle/icon draw at full strength. Missing sheets draw
+/// nothing (Review Focus 7).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_colored_image_button_scaled(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    small: bool,
+    rect: [f32; 4],
+    middle: Option<SheetRect>,
+    icon: Option<SheetRect>,
+    icon_color: [u8; 4],
+    selected: bool,
+    hovered: bool,
+    rescale_to_size: bool,
+) {
     // `Vector2 position = dimensions.Position() + new Vector2(dimensions.Width,
-    // dimensions.Height) / 2f;` (`:71`).
+    // dimensions.Height) / 2f;` (`:73`).
     let cx = rect[0] + rect[2] * 0.5;
     let cy = rect[1] + rect[3] * 0.5;
-    // The back panel: SmallPanel 32x32 vs CategoryPanel 44x44 (`:35-42`).
+    // The back panel: SmallPanel 32x32 vs CategoryPanel 44x44 (`:37-44`).
     let back = if small { lookups.cc_small_panel } else { lookups.cc_panel };
+    // `float scale = 1f; if (RescaleToSize) scale = dimensions.Width /
+    // _backPanelTexture.Size().X;` (`:74-78`).
+    let scale = colored_button_scale(rect, back, rescale_to_size);
     if let Some(back) = back {
-        // `Color.White * (IsMouseHovering ? 1f : 0.4f)` (`:72`).
+        // `Color.White * (IsMouseHovering ? 1f : 0.4f)` (`:79`).
         let a = if hovered { 1.0 } else { 0.4 };
-        push_centred(r, lookups, &back, cx, cy, [a, a, a, a]);
+        push_centred(r, lookups, &back, cx, cy, scale, [a, a, a, a]);
     }
     if hovered {
-        // `:74-77` — SmallPanelBorder vs CategoryPanelBorder (`:45-52`).
+        // `:81-84` — SmallPanelBorder vs CategoryPanelBorder (`:48-55`).
         let border = if small {
             lookups.cc_small_panel_border
         } else {
             lookups.cc_panel_border
         };
         if let Some(border) = border {
-            push_centred(r, lookups, &border, cx, cy, [1.0; 4]);
+            push_centred(r, lookups, &border, cx, cy, scale, [1.0; 4]);
         }
     }
     if selected {
-        // `:78-81` — CategoryPanelHighlight (both sizes, `:45`).
+        // `:85-88` — CategoryPanelHighlight (both sizes, `:47`).
         if let Some(highlight) = lookups.cc_panel_highlight {
-            push_centred(r, lookups, &highlight, cx, cy, [1.0; 4]);
+            push_centred(r, lookups, &highlight, cx, cy, scale, [1.0; 4]);
         }
     }
     if let Some(middle) = middle {
-        push_centred(r, lookups, &middle, cx, cy, [1.0; 4]);
+        push_centred(r, lookups, &middle, cx, cy, scale, [1.0; 4]);
     }
     if let Some(icon) = icon {
-        push_centred(r, lookups, &icon, cx, cy, super::color::tint(icon_color));
+        push_centred(r, lookups, &icon, cx, cy, scale, super::color::tint(icon_color));
     }
 }
 
@@ -1393,6 +1467,34 @@ mod tests {
         }
     }
 
+    /// `UIImageButton.cs:51,54`: `spriteBatch.Draw(tex, position, _frame,
+    /// ...)` and `_borderFrame` take the source sub-rect inside the sheet; a
+    /// `null` frame uses the whole sheet (`:19-21`).
+    #[test]
+    fn image_button_uv_maps_the_frame_sub_rect_or_the_whole_sheet() {
+        let mut l = assets::Lookups::default();
+        l.atlas_size = (1000, 500);
+        let sheet = SheetRect {
+            x: 100,
+            y: 50,
+            width: 64,
+            height: 32,
+            plain_frame: (0, 0),
+        };
+        // `_frame = new Rectangle(4, 8, 16, 12)` inside the 64x32 sheet:
+        // atlas (104, 58)..(120, 70).
+        let frame = image_button_uv(&l, &sheet, Some([4, 8, 16, 12]));
+        let expect = [104.0 / 1000.0, 58.0 / 500.0, 120.0 / 1000.0, 70.0 / 500.0];
+        for (i, e) in expect.iter().enumerate() {
+            assert!((frame[i] - e).abs() < 1e-6, "channel {i}: {} != {e}", frame[i]);
+        }
+        // `_frame == null` draws the whole sheet, identical to the full rect.
+        let whole = image_button_uv(&l, &sheet, None);
+        let full = image_button_uv(&l, &sheet, Some([0, 0, 64, 32]));
+        assert_eq!(whole, full);
+        assert_ne!(whole, frame, "the frame is a strict sub-rect");
+    }
+
     /// `UIColoredImageButton.cs:71-89`: `position = dimensions.Position() +
     /// dimensions.Size() / 2f` drawn origin-`tex.Size() / 2f`, so a sheet
     /// equal to the rect lands exactly on it and a smaller one is centred.
@@ -1405,6 +1507,36 @@ mod tests {
         // The state-icon sheets (`UIColoredImageButton.cs:72-89`) are not
         // square: the offset is per-axis, never `w` for both.
         assert_eq!(centred_dst(50.0, 60.0, 24.0, 16.0), [38.0, 52.0, 24.0, 16.0]);
+    }
+
+    /// `UIColoredImageButton.cs:74-78`: `float scale = 1f; if (RescaleToSize)
+    /// scale = dimensions.Width / _backPanelTexture.Size().X;` — the flag is
+    /// the field default `false` (`:31`) except where set (the multiplayer
+    /// connect options), and all five draws (`:79-96`) receive `scale`.
+    #[test]
+    fn colored_button_scale_rescales_to_rect_width_only_when_enabled() {
+        let panel = SheetRect {
+            x: 0,
+            y: 0,
+            width: 44,
+            height: 44,
+            plain_frame: (0, 0),
+        };
+        let rect = [10.0, 20.0, 88.0, 40.0];
+        // RescaleToSize defaults false -> scale 1 (the 44x44 panel stays 44).
+        assert_eq!(colored_button_scale(rect, Some(panel), false), 1.0);
+        // Set: dimensions.Width / CategoryPanel.Size().X = 88 / 44 = 2.
+        assert_eq!(colored_button_scale(rect, Some(panel), true), 2.0);
+        // The SmallPanel twin: 32x32 in a 64-wide rect -> 2.
+        let small = SheetRect { width: 32, height: 32, ..panel };
+        assert_eq!(
+            colored_button_scale([0.0, 0.0, 64.0, 64.0], Some(small), true),
+            2.0
+        );
+        // No back sheet (headless Lookups) or a zero-width sheet: keep 1.
+        assert_eq!(colored_button_scale(rect, None, true), 1.0);
+        let zero = SheetRect { width: 0, height: 44, ..panel };
+        assert_eq!(colored_button_scale(rect, Some(zero), true), 1.0);
     }
 
     #[test]
