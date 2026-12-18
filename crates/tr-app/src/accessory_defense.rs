@@ -1,36 +1,36 @@
 //! S1-C-12 wave C — the DEFENSE/IMMUNITY accessory family's
-//! `ApplyEquipFunctional` rows (`Player.cs:14368-15565`), kept in a module
+//! `ApplyEquipFunctional` rows (`Player.cs:14461-16079`), kept in a module
 //! disjoint from wave A (movement, `player.rs`) and wave B (combat,
 //! `accessory_combat.rs`).
 //!
 //! What lands here (the rows the port did not carry yet):
-//! * the Obsidian Shield 397 (`Player.cs:15209-15213`): `noKnockback` +
+//! * the Obsidian Shield 397 (`Player.cs:15310-15314`): `noKnockback` +
 //!   `fireWalk`;
-//! * the Paladin's/Frozen/Hero shields 938/3997/3998 (`:15348-15353`):
+//! * the Paladin's/Frozen/Hero shields 938/3997/3998 (`:15449-15454`):
 //!   `noKnockback` always, `hasPaladinShield` only above 25% life, plus
 //!   the Frozen Shield's half-life Ice Barrier (buff 62, `:14981-14984`,
 //!   shared with the Frozen Turtle Shell 1253);
-//! * the Silver Shield 6183 (`:14605-14609`) and the Restoration Shield
-//!   6188 (`:14629-14631`): the knockback/fire-walk halves;
-//! * the Ankh Shield 1613's `noKnockback` + `fireWalk` (`:15552-15554` —
+//! * the Silver Shield 6183 (`:14698-14702`) and the Restoration Shield
+//!   6188 (`:14722-14724`): the knockback/fire-walk halves;
+//! * the Ankh Shield 1613's `noKnockback` + `fireWalk` (`:15654-15655` —
 //!   its eleven `buffImmune` rows already ride `BUFF_IMMUNITY_ROWS`,
 //!   `player.rs:401-420`);
-//! * the `fireWalk` granters: the Obsidian Skull 193 (`:15130-15133`), the
-//!   Obsidian Horseshoe 396 (`:15203-15208`), the Obsidian Water Walking
-//!   Boots 907 (`:15158-15162`), the Lava Waders 908 / Terraspark Boots
-//!   5000 (`:15167-15173`), the Molten Charm 4038 (`:14448-14450`), the
-//!   Molten Skull Rose 4003 (`:14451-14454`), the Obsidian Skull Rose 4004
-//!   (`:14469-14472`) and the Lava Skull 3999 (`:14473-14475`).
+//! * the `fireWalk` granters: the Obsidian Skull 193 (`:15231-15234`), the
+//!   Obsidian Horseshoe 396 (`:15304-15309`), the Obsidian Water Walking
+//!   Boots 907 (`:15259-15263`), the Lava Waders 908 / Terraspark Boots
+//!   5000 (`:15268-15274`), the Molten Charm 4038 (`:14541-14543`), the
+//!   Molten Skull Rose 4003 (`:14544-14547`), the Obsidian Skull Rose 4004
+//!   (`:14562-14565`) and the Lava Skull 3999 (`:14566-14568`).
 //!
 //! Already ported elsewhere (pinned by the tests below, NOT re-granted
 //! here): the Cobalt Shield 156's `noKnockback` (`player.rs:4129`,
-//! `Player.cs:15025-15028`), every `buffImmune[...]` accessory row — the
+//! `Player.cs:15125-15128`), every `buffImmune[...]` accessory row — the
 //! Hand Warmer 1921, Pocket Mirror 3781, Blindfold 888, Nazar 891,
 //! Megaphone 890, Armor Polish 886, Vitamins 892, Bezoar 887, Adhesive
 //! Bandage 885, Fast Clock 889, Trifold Map 893, the 901-904 combos, the
 //! Ankh Charm/Shield 1612/1613 and the Reflective Shades 5354
-//! (`BUFF_IMMUNITY_ROWS`, `Player.cs:15463-15564`) — and every worn
-//! item's `Item.defense` (`GrantArmorBenefits`, `Player.cs:13121`, the
+//! (`BUFF_IMMUNITY_ROWS`, `Player.cs:15564-15666`) — and every worn
+//! item's `Item.defense` (`GrantArmorBenefits`, `Player.cs:13207`, the
 //! generic sum at `player.rs:3595-3601`).
 //!
 //! The `lavaRose` half of the Lava Waders / Terraspark rows 908/5000
@@ -40,8 +40,8 @@
 //! `lavaImmune |= ashWoodBonus && lavaRose` fold (`:27869`) and the
 //! hit/burn cut (`:27897-27901`). Deliberately out (docs/ANALYSIS.md
 //! "S1-C-12 wave C"): the Paladin's Shield multiplayer team-dust arm
-//! (`:15354-15365`, single player) and the Shimmer Cloak 5355's
-//! `shimmerImmune` (`:15528-15531`, no shimmer float machine). The
+//! (`:15455-15466`, single player) and the Shimmer Cloak 5355's
+//! `shimmerImmune` (`:15629-15632`, no shimmer float machine). The
 //! `waterWalk`/`waterWalk2` halves of 907/908/5000 already ride the main
 //! `apply_equip_functional` match (`player.rs`, consumed by the StepDown
 //! call sites), so this module adds only their `fireWalk` half; the
@@ -51,39 +51,39 @@
 //! exist in `ItemID.cs` — the real family is the one above.
 //!
 //! Order: the C# runs these rows interleaved per slot inside
-//! `UpdateEquips`' 3..10 loop (`Player.cs:14602-14604`); every row here
+//! `UpdateEquips`' 3..10 loop (`Player.cs:13029-13035`); every row here
 //! is a boolean OR grant with no RNG draw, so a second pass after the
 //! main accessory match is behaviour-identical. The pass re-applies the
-//! `IsItemSlotUnlockedAndUsable` gate (`Player.cs:12948`), so a payload in a
+//! `IsItemSlotUnlockedAndUsable` gate (`Player.cs:13031`), so a payload in a
 //! locked slot 8/9 grants nothing.
 
 use crate::player::Player;
 
 /// The wave-C hook: one `ApplyEquipFunctional` pass over the seven
-/// functional accessory slots (`Player.cs:14602-14604`), applying only
+/// functional accessory slots (`Player.cs:13029-13035`), applying only
 /// the defense/immunity rows listed in the module doc. Called from
 /// `Player::update` right after the main accessory match.
 pub fn apply_defense_accessories(p: &mut Player) {
     for slot in 3..10 {
         if !p.is_item_slot_unlocked_and_usable(slot) {
-            continue; // `Player.cs:12948` gate
+            continue; // `Player.cs:13031` gate
         }
         let kind = p.equipped[slot];
         match kind {
-            // `Player.cs:15209-15213` — the Obsidian Shield: the Cobalt
+            // `Player.cs:15310-15314` — the Obsidian Shield: the Cobalt
             // Shield's knockback immunity plus the Obsidian Skull's fire
             // walk. Its +2 defense rides the generic `Item.defense` sum
-            // (`Item.cs:6038`, `Player.cs:13121`).
+            // (`Item.cs:5255`, `Player.cs:13207`).
             397 => {
                 p.no_knockback = true;
                 p.fire_walk = true;
             }
-            // `Player.cs:15348-15353` — the Paladin's Shield (938) and the
+            // `Player.cs:15449-15454` — the Paladin's Shield (938) and the
             // Frozen Shield (3997): `noKnockback` unconditionally;
             // `hasPaladinShield` only while `statLife > statLifeMax2 *
             // 0.25f` (strict >). The multiplayer team-dust arm
-            // (`:15354-15365`) is out; the hurt-side team redirect
-            // (`:38190`) rides C-7.
+            // (`:15455-15466`) is out; the hurt-side team redirect
+            // (`:38700`) rides C-7.
             938 | 3997 => {
                 p.no_knockback = true;
                 if p.hp as f32 > p.max_hp as f32 * 0.25 {
@@ -104,9 +104,9 @@ pub fn apply_defense_accessories(p: &mut Player) {
                     p.buffs.add_buff(62, 5);
                 }
             }
-            // `Player.cs:14445-14447` — the Hero Shield's switch arm:
+            // `Player.cs:14538-14540` — the Hero Shield's switch arm:
             // `aggro += 400` (the knockback/paladin half is the
-            // `:15348-15353` row above).
+            // `:15449-15454` row above).
             3998 => {
                 p.aggro += 400;
                 p.no_knockback = true;
@@ -114,19 +114,19 @@ pub fn apply_defense_accessories(p: &mut Player) {
                     p.has_paladin_shield = true;
                 }
             }
-            // `Player.cs:14605-14609` — the Silver Shield: knockback
+            // `Player.cs:14698-14702` — the Silver Shield: knockback
             // immunity + fire walk + `accSilverBracer` (S1-P-i27 — the
-            // whip-tag fold `:12970-12975` now consumes the flag).
+            // whip-tag fold `:13055-13061` now consumes the flag).
             6183 => {
                 p.no_knockback = true;
                 p.fire_walk = true;
                 p.acc_silver_bracer = true;
             }
-            // `Player.cs:14629-14631` — the Restoration Shield: knockback
+            // `Player.cs:14722-14724` — the Restoration Shield: knockback
             // immunity. Its `lifeRegen = 2` rides the generic
             // `Item.lifeRegen` loop (`player.rs:4181-4195`).
             6188 => p.no_knockback = true,
-            // `Player.cs:15552-15554` — the Ankh Shield's non-immunity
+            // `Player.cs:15654-15655` — the Ankh Shield's non-immunity
             // half: knockback immunity + fire walk (the eleven
             // `buffImmune` rows are `BUFF_IMMUNITY_ROWS`' 1613 entry).
             1613 => {
@@ -134,15 +134,15 @@ pub fn apply_defense_accessories(p: &mut Player) {
                 p.fire_walk = true;
             }
             // The bare `fireWalk` granters: the Obsidian Skull
-            // (`:15130-15133`), the Obsidian Horseshoe (`:15203-15208`,
+            // (`:15231-15234`), the Obsidian Horseshoe (`:15304-15309`,
             // its `noFallDmg`/luck halves ride wave A), the Obsidian
-            // Water Walking Boots (`:15158-15162`, its `waterWalk2`
+            // Water Walking Boots (`:15259-15263`, its `waterWalk2`
             // half rides the main match), the Lava Waders / Terraspark
-            // Boots (`:15167-15173`, the `waterWalk` and `lavaMax += 420`
+            // Boots (`:15268-15274`, the `waterWalk` and `lavaMax += 420`
             // halves also ride the main match), the Molten Charm
-            // (`:14448-14450`), the Molten Skull Rose (`:14451-14454`),
-            // the Obsidian Skull Rose (`:14469-14472`) and the Lava
-            // Skull (`:14473-14475`).
+            // (`:14541-14543`), the Molten Skull Rose (`:14544-14547`),
+            // the Obsidian Skull Rose (`:14562-14565`) and the Lava
+            // Skull (`:14566-14568`).
             193 | 396 | 907 | 908 | 5000 | 3999 | 4003 | 4004 | 4038 => {
                 p.fire_walk = true;
                 // `Player.cs:14544-14546`/`:14562-14564`/`:15268-15274`:
@@ -179,7 +179,7 @@ mod tests {
         p.update(w, PlayerInput::default());
     }
 
-    /// `Player.cs:15025-15028` + `Item.cs:3249` — the Cobalt Shield's
+    /// `Player.cs:15125-15128` + `Item.cs:2940` — the Cobalt Shield's
     /// knockback immunity and +1 defense (the pre-existing port, pinned).
     #[test]
     fn the_cobalt_shield_grants_knockback_immunity_and_one_defense() {
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(p.stat_defense, 1);
     }
 
-    /// `Player.cs:15209-15213` + `Item.cs:6038` — the Obsidian Shield.
+    /// `Player.cs:15310-15314` + `Item.cs:5255` — the Obsidian Shield.
     #[test]
     fn the_obsidian_shield_grants_knockback_immunity_and_fire_walk() {
         let (w, mut p) = rig();
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(p.stat_defense, 2);
     }
 
-    /// `Player.cs:15348-15353` — the three paladin-family shields: the
+    /// `Player.cs:15449-15454` — the three paladin-family shields: the
     /// flag is life-gated at a strict `> 25%`, the immunity is not.
     #[test]
     fn the_paladin_family_shields_gate_the_flag_at_a_quarter_life() {
@@ -247,7 +247,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:14605-14609` + `Item.cs:47616-47620` — the Silver Shield.
+    /// `Player.cs:14698-14702` + `Item.cs:39858-39863` — the Silver Shield.
     #[test]
     fn the_silver_shield_grants_knockback_immunity_and_fire_walk() {
         let (w, mut p) = rig();
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(p.stat_defense, 2);
     }
 
-    /// `Player.cs:14629-14631` + `Item.cs:47642-47647` — the Restoration
+    /// `Player.cs:14722-14724` + `Item.cs:39884-39890` — the Restoration
     /// Shield: knockback immunity and +1 defense (its `lifeRegen = 2`
     /// rides the private `accessory_life_regen` loop, `player.rs` tests).
     #[test]
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(p.stat_defense, 1);
     }
 
-    /// `Player.cs:15550-15564` — the Ankh Shield: the eleven immunities
+    /// `Player.cs:15651-15666` — the Ankh Shield: the eleven immunities
     /// (the pre-existing table) plus the new knockback/fire-walk half.
     #[test]
     fn the_ankh_shield_grants_the_full_immunity_bundle_and_fire_walk() {
@@ -281,7 +281,7 @@ mod tests {
             assert!(p.buffs.buff_immune[id], "the ankh row {id}");
         }
         assert!(!p.buffs.buff_immune[24], "On Fire is not an ankh immunity");
-        // The Ankh Charm (1612, `:15537-15548`) has NO knockback/fire half.
+        // The Ankh Charm (1612, `:15638-15650`) has NO knockback/fire half.
         p.equipped[3] = 1612;
         p.update(&w, PlayerInput::default());
         assert!(!p.no_knockback);
@@ -289,7 +289,7 @@ mod tests {
         assert!(p.buffs.buff_immune[156]);
     }
 
-    /// `Player.cs:15463-15501` — the single-immunity accessories, one
+    /// `Player.cs:15564-15603` — the single-immunity accessories, one
     /// debuff each (the pre-existing `BUFF_IMMUNITY_ROWS`, pinned per
     /// accessory): Armor Polish 886 → Broken Armor 36, Bezoar 887 →
     /// Poisoned 20, Blindfold 888 → Darkness 22, Megaphone 890 → Silenced
@@ -312,13 +312,13 @@ mod tests {
             // Exactly one immunity: the rest of the ankh list stays open.
             let count = p.buffs.buff_immune.iter().filter(|b| **b).count();
             assert_eq!(count, 1, "{kind} grants only buff {immune}");
-            // The gate works: the debuff never lands (`Player.cs:5249`).
+            // The gate works: the debuff never lands (`Player.cs:5260`).
             p.buffs.add_buff(immune as i32, 600);
             assert_eq!(p.buffs.find_buff_index(immune as i32), None);
         }
     }
 
-    /// `Player.cs:15532-15536` — the Hand Warmer: Chilled 46 + Frozen 47,
+    /// `Player.cs:15633-15637` — the Hand Warmer: Chilled 46 + Frozen 47,
     /// and nothing else (On Fire 24 stays open).
     #[test]
     fn the_hand_warmer_blocks_chilled_and_frozen() {
@@ -331,8 +331,8 @@ mod tests {
         assert_eq!(p.buffs.find_buff_index(46), None);
     }
 
-    /// The `fireWalk` granters (`Player.cs:14448-14475`, `:15130-15133`,
-    /// `:15158-15173`, `:15203-15208`): each fires the flag alone.
+    /// The `fireWalk` granters (`Player.cs:14541-14568`, `:15231-15234`,
+    /// `:15259-15274`, `:15304-15309`): each fires the flag alone.
     #[test]
     fn the_fire_walk_family_each_grant_the_flag() {
         for kind in [193u16, 396, 907, 908, 5000, 3999, 4003, 4004, 4038] {
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(p.buffs.find_buff_index(24), None, "no burn either");
     }
 
-    /// `ResetEffects` (`Player.cs:18355-18356`, `:18777`): taking the
+    /// `ResetEffects` (`Player.cs:18456-18457`, `:18878`): taking the
     /// accessory off ends every grant on the next tick.
     #[test]
     fn unequipping_clears_the_grants_next_tick() {
@@ -415,7 +415,7 @@ mod tests {
     }
 
     /// The consumer seam: `Collision.CanTileHurt`'s hot arm
-    /// (`Collision.cs:3220`) through `apply_touch_damage` — the Obsidian
+    /// (`Collision.cs:3233`) through `apply_touch_damage` — the Obsidian
     /// Shield's `fireWalk` stops the hellstone's burn, and the skipped
     /// scan draws NO random numbers (the determinism invariant).
     #[test]
