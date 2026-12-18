@@ -329,6 +329,29 @@ impl NewWorldDraft {
         flags
     }
 
+    /// `FinishCreatingWorld`'s creation-time seed identity — what
+    /// `WorldGen.Reset` reads (`WorldGen.cs:11141-11150`): the live
+    /// `WorldGenerationOptions` Enabled states ([`Self::option_flags`]) and
+    /// the enabled `SecretSeed`s ([`Self::secret_texts`]), never a re-parse
+    /// of the joined seed text. In the Halloween window the random-seed arm
+    /// (`_optionSeed.Length == 0 || _isSpecialSeedText`,
+    /// `UIWorldCreation.cs:987-989` → `SetSeedToRandomWithCurrentEvents`)
+    /// additionally enables `SecretSeed.halloweenGen`
+    /// (`WorldFileData.cs:407-415`).
+    pub fn creation_seed_identity(
+        &self,
+        halloween: bool,
+    ) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
+        let classic = self.option_flags();
+        let mut micro = tr_core::seeds::micro_flags_for_texts(
+            self.secret_texts.iter().map(String::as_str),
+        );
+        if halloween && (self.seed.is_empty() || self.is_special_seed_text) {
+            micro.insert(tr_core::seeds::MicroSeedFlags::HALLOWEEN_GEN);
+        }
+        (classic, micro)
+    }
+
     /// `AWorldGenerationOption.Enabled`'s setter (`AWorldGenerationOption.
     /// cs:16-31`) for one option: the state flips, then
     /// `OnEnabledStateChanged` (the option's own cascade) and the static
@@ -428,19 +451,26 @@ impl NewWorldDraft {
         }
     }
 
-    /// `EnableSecretSeedOptions` (`UIWorldCreation.cs:763-784`): enabling
+    /// `EnableSecretSeedOptions` (`UIWorldCreation.cs:767-788`): enabling
     /// re-adds the parked texts whose seeds are not already enabled;
     /// disabling parks every entered text and clears the entered list.
-    /// The port's `SecretSeed.Enable` state IS the entered-text list
-    /// (`seed_identity` re-derives the flags), so the "not already
-    /// enabled" gate is the list membership.
+    /// The `!secretSeed.Enabled` gate (`:773`) is keyed by the resolved
+    /// `SecretSeed` identity (`CheckInputForSecretSeed`), not raw text
+    /// equality: a parked spelling whose seed is already enabled (by a
+    /// different spelling in the entered list, or earlier in this parked
+    /// walk) is dropped; the entered-text list is the port's `Enabled`
+    /// state.
     pub fn enable_secret_seed_options(&mut self, enabled: bool) {
         if enabled {
             let parked = std::mem::take(&mut self.disabled_secret_texts);
             for text in parked {
-                if tr_core::seeds::check_input_for_secret_seed(&text).is_some()
-                    && !self.secret_texts.contains(&text)
-                {
+                let Some(id) = tr_core::seeds::check_input_for_secret_seed(&text) else {
+                    continue;
+                };
+                let already_enabled = self.secret_texts.iter().any(|active| {
+                    tr_core::seeds::check_input_for_secret_seed(active) == Some(id)
+                });
+                if !already_enabled {
                     self.secret_texts.push(text);
                 }
             }
@@ -1336,11 +1366,17 @@ fn translate_seed(seed_text: &str) -> i32 {
 /// `SetSeed(text)` (`:856-858`) whose translation is `translate_seed`. The
 /// port has no `Main.rand` session, so the blank case hashes the name through
 /// the same `Crc32` — deterministic per name, documented as the random-seed
-/// stand-in. The i32 widens zero-extended to the pipeline's u64 (`as u32 as
-/// u64` — the 32-bit pattern the vanilla seed carries).
+/// stand-in. C#'s `SetSeedToRandom` stores a non-negative `int` text
+/// (`new UnifiedRandom().Next().ToString()`, `0..int.MaxValue`,
+/// `WorldFileData.cs:402-405`) that `SetSeed` parses back through
+/// `TranslateSeed` (`:383-400`), so the stand-in stays in the same positive
+/// i32 band (`& 0x7FFF_FFFF`, as `random_base_seed_text` does): the stored
+/// decimal `seed_text` (`world.set_seed_text(seed.to_string())`) then
+/// reloads to the same seed. The i32 widens zero-extended to the pipeline's
+/// u64 (`as u32 as u64` — the 32-bit pattern the vanilla seed carries).
 pub fn seed_value(name: &str, seed_text: &str) -> u64 {
     if seed_text.is_empty() {
-        return crc32(name) as u32 as u64;
+        return (crc32(name) as u32 & 0x7FFF_FFFF) as u64;
     }
     translate_seed(seed_text) as u32 as u64
 }
@@ -1368,15 +1404,17 @@ pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
     tr_core::seeds::SeedFlags::from_seed_text(seed_text)
 }
 
-/// M5-SEED-2: the combined resolution — the classic options of the base seed
-/// text plus the 37 micro seeds the `|`-separated plaintexts unlock
+/// M5-SEED-2: the pure seed-text splitter — the classic options of the base
+/// seed text plus the micro seeds the `|`-separated plaintexts unlock
 /// (`TryApplyingCopiedSeed`'s tail loop, `WorldFileData.cs:292-308`, and
 /// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The creation
 /// path no longer hashes the raw typed text: `create_world_in` /
 /// `WorldGenJob::start` run [`NewWorldDraft::finish_seed_text`] first (the
 /// 40-unit trim and the blank/special random base, K5-11/K5-12), and
-/// [`seed_value`] hashes that resolved join. This helper stays the pure
-/// splitter for the music flags and the Advanced-tab preview.
+/// [`seed_value`] hashes that resolved join. The creation flags use
+/// [`NewWorldDraft::creation_seed_identity`] (`WorldGen.Reset` reads the live
+/// Enabled states, not the text); this helper stays for the `.wld` load path,
+/// the music flags and the Advanced-tab preview.
 pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
     let (micro, classic, _) = tr_core::seeds::resolve_seed_text(seed_text);
     (classic, micro)
@@ -1459,10 +1497,16 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // W4-d85: the entered micro-seed texts join the base seed
     // (`FinishCreatingWorld`, `UIWorldCreation.cs:991-995`); the Advanced
     // tab's toggled options carry the classic flags.
-    let seed_text = draft.finish_seed_text(name);
+    let (month, day) = tr_core::season::now_month_day();
+    let halloween = tr_core::season::is_halloween_date(month, day);
+    let seed_text = draft.finish_seed_text_on(name, halloween);
     let seed = seed_value(name, &seed_text);
-    let (text_flags, micro_flags) = seed_identity(&seed_text);
-    let flags = text_flags | draft.option_flags();
+    // c2616: `WorldGen.Reset` reads the live `WorldGenerationOptions` and
+    // `SecretSeed` Enabled states (`WorldGen.cs:11141-11150`), not the
+    // joined seed text: a typed `pumpkinseason|...` or a copied
+    // `1.2.1.0.fortheworthy` never enables options/flags the creation flow
+    // did not (`UIWorldCreation.cs:821-843`, `WorldFileData.cs:222-277`).
+    let (flags, micro_flags) = draft.creation_seed_identity(halloween);
     // The chest loot stocks at GENERATION time (S1-A-4): the hook rolls
     // `AddBuriedChest`'s block at each placement site, and the records ride
     // the save's native v7 section (`SaveChests`, `WorldFile.cs:1606-1676`).
@@ -2384,6 +2428,33 @@ mod tests {
         );
     }
 
+    /// c2613 — `EnableSecretSeedOptions(true)` (`UIWorldCreation.cs:771-779`)
+    /// re-adds a parked text only while its resolved `SecretSeed` is not
+    /// already enabled (`!secretSeed.Enabled`), not by raw text membership.
+    #[test]
+    fn c2613_enable_secret_seed_options_gates_by_seed_identity() {
+        let mut d = NewWorldDraft::new(0, 0);
+        d.secret_texts = vec!["Pumpkin Season".into(), "arachnophobia".into()];
+        d.enable_secret_seed_options(false);
+        assert_eq!(d.disabled_secret_texts, ["Pumpkin Season", "arachnophobia"]);
+
+        // A different spelling of the same seed is entered while the first
+        // is parked: the parked twin is dropped, the other parked seed is
+        // restored (`CheckInputForSecretSeed` resolves both to halloweenGen).
+        d.secret_texts.push("pumpkinseason".into());
+        d.enable_secret_seed_options(true);
+        assert_eq!(d.secret_texts, ["pumpkinseason", "arachnophobia"]);
+        assert!(d.disabled_secret_texts.is_empty());
+
+        // The C# walks the parked list in order and `Enable` flips the
+        // shared registry object in the same loop: two parked spellings of
+        // one seed collapse to the first.
+        d.secret_texts.clear();
+        d.disabled_secret_texts = vec!["pumpkinseason".into(), "Pumpkin Season".into()];
+        d.enable_secret_seed_options(true);
+        assert_eq!(d.secret_texts, ["pumpkinseason"]);
+    }
+
     /// K5-11/K5-12 — `FinishCreatingWorld`'s seed resolution
     /// (`UIWorldCreation.cs:983-995`): the typed base is trimmed to 40 UTF-16
     /// units; a blank base with entered micro-seeds randomises before the join
@@ -2852,8 +2923,8 @@ mod tests {
         // i32 + `Math.Abs` (`"-5"` -> 5, `int.MinValue` -> `int.MaxValue`),
         // everything else through `Crc32.Calculate` — the standard CRC-32
         // (`"123456789"` -> 0xCBF43926). The blank case rides the port's
-        // deterministic name stand-in (`crc32(name)`); the i32 widens
-        // zero-extended.
+        // deterministic name stand-in (`crc32(name) & 0x7FFF_FFFF`); the i32
+        // widens zero-extended.
         assert_eq!(seed_value("World 1", "42"), 42);
         assert_eq!(seed_value("World 1", "-5"), 5);
         assert_eq!(seed_value("World 1", "-2147483648"), 2147483647);
@@ -2861,7 +2932,14 @@ mod tests {
         assert_eq!(crc32("123456789") as u32, 0xCBF4_3926);
         assert_eq!(seed_value("World 1", "99999999999"), 4059124685);
         assert_eq!(seed_value("World 1", "corruption"), 2248887921);
-        assert_eq!(seed_value("World 1", ""), 4225370552); // crc32("World 1")
+        // c2615: the blank stand-in sits in the positive `int` band
+        // (`SetSeedToRandom`'s `UnifiedRandom().Next()` text, `:402-405`), so
+        // the stored decimal `seed_text` (`seed.to_string()`) parses back
+        // through `TranslateSeed` to the same seed on reload.
+        let blank = seed_value("World 1", "");
+        assert_eq!(blank, 2077886904); // crc32("World 1") & 0x7FFF_FFFF
+        assert!(blank <= i32::MAX as u64);
+        assert_eq!(translate_seed(&blank.to_string()) as u32 as u64, blank);
     }
 
     #[test]
@@ -2939,6 +3017,100 @@ mod tests {
         let (seed_b, tiles_b) = digest("B");
         assert_ne!(seed_a, seed_b, "the two seed texts hash differently");
         assert_ne!(tiles_a, tiles_b, "and generate two different worlds");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// c2616 — the creation flags come from the draft's live Enabled state
+    /// (`WorldGen.Reset`'s `WorldGenerationOptions` + `SecretSeed` reads,
+    /// `WorldGen.cs:11141-11150`), never from re-parsing the joined seed
+    /// text: `OnFinishedSettingSeed` checks `GetOptionFromSeedText` /
+    /// `CheckInputForSecretSeed` on the WHOLE text (`UIWorldCreation.cs:
+    /// 833-840`) and `TryApplyingCopiedSeed` enables only `value4`'s option
+    /// bits (`WorldFileData.cs:247-277`).
+    #[test]
+    fn c2616_creation_flags_follow_draft_state_not_text_reparse() {
+        use tr_core::seeds::{MicroSeedFlags as M, SeedFlags};
+
+        // Typed `pumpkinseason|12345`: `CheckInputForSecretSeed` does not
+        // match the whole text and no classic option matches; the joined
+        // text is just a seed string.
+        let mut typed = NewWorldDraft::new(0, 0);
+        typed.seed = "pumpkinseason|12345".into();
+        assert_eq!(typed.finish_seed_text_on("W", false), "pumpkinseason|12345");
+        let (flags, micro) = typed.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::none());
+        assert_eq!(micro, M::none());
+        // An explicit non-special seed never takes the Halloween random arm
+        // (`SetSeedToRandomWithCurrentEvents`, `:987-989`).
+        let (flags, micro) = typed.creation_seed_identity(true);
+        assert_eq!(flags, SeedFlags::none());
+        assert_eq!(micro, M::none());
+
+        // Pasted `1.2.1.0.fortheworthy`: `TryApplyingCopiedSeed` reads the
+        // sum 0 (`EnableSeedOptions(0)` leaves only Normal) and skips
+        // `GetOptionFromSeedText`, so ForTheWorthy stays off even though the
+        // base text names it (`WorldFileData.cs:222-277`).
+        let mut copied = NewWorldDraft::new(0, 0);
+        assert!(copied.set_seed_text("1.2.1.0.fortheworthy"));
+        assert_eq!(copied.seed, "fortheworthy");
+        assert!(!copied.is_special_seed_text);
+        let (flags, micro) = copied.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::none());
+        assert_eq!(micro, M::none());
+        // The same for getfixedboi (no Everything cascade from the base text).
+        let mut fixed = NewWorldDraft::new(0, 0);
+        assert!(fixed.set_seed_text("1.2.1.0.getfixedboi"));
+        let (flags, micro) = fixed.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::none());
+        assert_eq!(micro, M::none());
+
+        // The sum's bit 2 (`value4 = 4`) DOES enable ForTheWorthy via the
+        // option state (`EnableSeedOptions`, `WorldFileData.cs:211-220`).
+        let mut summed = NewWorldDraft::new(0, 0);
+        assert!(summed.set_seed_text("1.1.1.4.12345"));
+        let (flags, _) = summed.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::from(SeedFlags::FOR_THE_WORTHY));
+
+        // Entered micro-seed texts ride `SecretSeed` state; in the Halloween
+        // window a blank/special seed takes `SetSeedToRandomWithCurrentEvents`,
+        // which enables `halloweenGen` (`WorldFileData.cs:407-415`).
+        let mut halloween = NewWorldDraft::new(0, 0);
+        halloween.secret_texts = vec!["arachnophobia".into()];
+        let (flags, micro) = halloween.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::none());
+        assert_eq!(micro, M::from_sum(M::NO_SPIDER_CAVES));
+        let (_, micro) = halloween.creation_seed_identity(true);
+        assert!(micro.contains(M::NO_SPIDER_CAVES));
+        assert!(micro.contains(M::HALLOWEEN_GEN));
+
+        let mut special = NewWorldDraft::new(0, 0);
+        special.seed = "for the worthy".into();
+        assert!(special.resolve_seed_option_from_text());
+        let (flags, micro) = special.creation_seed_identity(false);
+        assert_eq!(flags, SeedFlags::from(SeedFlags::FOR_THE_WORTHY));
+        assert_eq!(micro, M::none());
+        let (flags, micro) = special.creation_seed_identity(true);
+        assert_eq!(flags, SeedFlags::from(SeedFlags::FOR_THE_WORTHY));
+        assert_eq!(micro, M::from_sum(M::HALLOWEEN_GEN));
+    }
+
+    /// c2616 through `create_world_in`: the saved world carries no flags for
+    /// a typed `pumpkinseason|12345` seed (`CheckInputForSecretSeed` matches
+    /// only the WHOLE text, `UIWorldCreation.cs:840`), where the old
+    /// `seed_identity(&seed_text)` re-parse enabled HALLOWEEN_GEN.
+    #[test]
+    fn c2616_created_world_flags_come_from_draft_state() {
+        let dir = crate::test_world_helpers::test_scratch("worldcreate-c2616");
+        let mut draft = NewWorldDraft::new(0, 0);
+        draft.name = "C2616".into();
+        draft.size = 0;
+        draft.seed = "pumpkinseason|12345".into();
+        let path = create_world_in(&dir, &draft).expect("the world saves");
+        let (world, _) = tr_core::save::load(&path).unwrap();
+        assert_eq!(world.seeds, tr_core::seeds::SeedFlags::none());
+        assert_eq!(world.micro_seeds, tr_core::seeds::MicroSeedFlags::none());
+        assert_eq!(world.seed_text, "pumpkinseason|12345");
+        assert_eq!(world.seed, seed_value("C2616", "pumpkinseason|12345"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
