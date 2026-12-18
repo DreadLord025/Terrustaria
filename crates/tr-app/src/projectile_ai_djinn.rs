@@ -25,6 +25,17 @@
 //!   FIRST (`Dust.cs:177-197`, six draws, the projection-arm
 //!   `new_dust_60_box`).
 //!
+//! c1928 KNOWN DEVIATION (cross-file BLOCKED): `curse_kill_draws` spends
+//! the six internals unconditionally. In C# `Dust.NewDust` (`Dust.cs:76-256`)
+//! can return 6000 BEFORE any internal draw: the menu/paused/generating
+//! guards (`:78-93`), the off-screen cull (`:102-108`) and the pool-pressure
+//! bands (`:121-155`). The Kill site `projectile.rs::djinn_curse_kill`
+//! (`:37870-37893`) only threads `rng`; fixing it needs `world` +
+//! `DustPool` + `SpawnCtx` passed from `update_dust` (`projectile.rs:41426`)
+//! into `curse_kill_draws`, which then must call `DustPool::new_dust`
+//! (types 31/27 are not ChildSafety-dangerous and have no per-type tweak,
+//! so the pool adds exactly guards -> cull -> pressure bands -> 6 internals).
+//!
 //! `num805 = ai[1] / 180f * 2π` (`:33616`) is computed and never read in
 //! the 596 branch — dead, dropped with this citation.
 
@@ -79,6 +90,11 @@ pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng:
 /// iteration + the first two loops' radius roll; the third loop's placement
 /// `UnitX.RotatedByRandom(π).RotatedBy(velocity.ToRotation()) * width/2`
 /// carries no radius draw). The dust bodies are the module-doc skip.
+///
+/// c1928 DEVIATION: no `SpawnCtx`/pool is threaded here, so the guards,
+/// off-screen cull and pressure bands of `Dust.NewDust` (`Dust.cs:78-108`,
+/// `:121-155`) are skipped and the six internals always draw (the C# call
+/// sites are `:73795`/`:73800`/`:73808`).
 pub fn curse_kill_draws(rng: &mut dyn DropRng) {
     // `:72483-72487` — the four alpha-100 scale-1.5 dust-31s.
     for _ in 0..4 {
@@ -108,8 +124,10 @@ pub fn curse_kill_draws(rng: &mut dyn DropRng) {
 /// `DustPool::new_dust` port order): position X/Y `Next(60 - 4)`, velocity
 /// X/Y `Next(-20, 21)`, frame.Y `Next(3)`, scale `Next(-20, 21)`. Types
 /// 31/27 are not `ChildSafety.DangerousDust` (`Disabled` anyway), so no
-/// extra redraw; the pool-pressure gates (`:121-155`) only advance once a
-/// slot passes 60 % of `maxDustToDraw` and are the pool's business.
+/// extra redraw. c1928: these are the bare internals only — the
+/// `Dust.NewDust` guards (`:78-101`), the off-screen cull (`:102-108`) and
+/// the pool-pressure bands (`:121-155`) are NOT applied here (no ctx/pool;
+/// cross-file blocked, see the module doc).
 fn new_dust_60_box(rng: &mut dyn DropRng) {
     let _ = rng.next_max(56); // position.X — `Next(width - 4)`, width 60
     let _ = rng.next_max(56); // position.Y — `Next(height - 4)`, height 60

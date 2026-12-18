@@ -297,15 +297,21 @@ pub(crate) fn ai_tower_orb(
             p.vel = vector113 * speed;
             p.net_update = true;
         } else {
-            // `:33396-33400` — the 574 fires the 576 laser (the LOS gate;
-            // netMode != 1 is always true single-player) and resets.
+            // `:33953-33957` (1.4.6.2) — the 574 fires the 576 laser (the LOS
+            // gate; netMode != 1 is always true single-player) and resets.
             if crate::projectile::can_hit_line(
                 world, c.x, c.y, 0.0, 0.0, target.0, target.1, 0.0, 0.0,
             ) {
+                // `Projectile.cs:33955`'s `NewProjectile(Center.X, Center.Y,
+                // ..., 576)` stores the TOP-LEFT (`:10943-10944`:
+                // `position = Center - (width, height) * 0.5`); the 576 row
+                // is 4x4 post-scale (`:6300-6301`, `:10727-10728`), so the
+                // spawn sits at `Center - (2, 2)` (c1895).
+                let (sw, sh) = proj_data(spawn_kind).map_or((4.0, 4.0), |d| (d.w, d.h));
                 p.wants_dart_spawns.push((
                     spawn_kind,
-                    c.x,
-                    c.y,
+                    c.x - sw * 0.5,
+                    c.y - sh * 0.5,
                     vector113.x * speed,
                     vector113.y * speed,
                     spawn_dmg,
@@ -882,16 +888,20 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
 /// max(value.Y, vel.Y)` then `++`) and the `vel.X * 0.05` spin.
 ///
 /// `host` is the pool-resolved `ai[0]` NPC slot (the C#
-/// `Main.npc[(int)ai[0]]`). W4-d11 DOC-SWEEP: the `HealEffect`
-/// (`:34089` → `NPC.cs:77433-77448`) rides the `wants_heal_text` intent
-/// — the world-sim pass spawns the HealLife combat text at the host's
-/// hitbox on the `UpdateProjectiles` stream (the C# call sits inside
-/// `UpdateProjectiles`, `Main.cs:17775`; the heal-text seam's
-/// `combat_text::spawn_amount` shape). ZERO `Main.rand` draws in the
-/// arm itself (the text's two placement draws run at the drain).
+/// `Main.npc[(int)ai[0]]`). The catch's `HealEffect` (`Projectile.cs:34657`
+/// -> `NPC.HealEffect(int)`, `NPC.cs:78386-78401`) builds
+/// `new Rectangle((int)position.X, (int)position.Y, width, height)`
+/// (`NPC.cs:78388`) and calls `CombatText.NewText(r, HealLife, amount)`
+/// (`NPC.cs:78399`) INLINE, whose two placement `Main.rand` draws
+/// (`CombatText.cs:88-89`) run in this slot's turn. The port's
+/// `wants_heal_text` intent carries the int-truncated hitbox rect (a07-061
+/// fixed here); the two placement draws still ride the world-sim drain at
+/// the pass tail (`world_sim/projectiles.rs`, the S1-E-21c batch
+/// convention) — a07-060 needs the dispatch to pass `rng` here and the
+/// drain a draw-free spawn (cross-file, see the F471 report).
 ///
-/// Movement: 110 is not on `UpdatePosition`'s skip list (`:20435`), so
-/// the dispatch's `kill_step` integrates the seek velocity.
+/// Movement: 110 is not on `UpdatePosition`'s skip list (`:20456` in
+/// 1.4.6.2), so the dispatch's `kill_step` integrates the seek velocity.
 pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
     // `:34068-34071` — the speed latch.
     if p.local_ai[1] == 0.0 {
@@ -926,11 +936,12 @@ pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
         }
         if num822 > 0 {
             h.hp += num822;
-            // `:34089`'s HealEffect (W4-d11 DOC-SWEEP): the intent carries
-            // the host's hitbox + the healed amount; the world-sim pass
-            // spawns the HealLife text (`NPC.HealEffect`,
-            // `NPC.cs:77433-77448` — the rect is the NPC's position/size).
-            p.wants_heal_text = Some((h.x, h.y, hw, hh, num822));
+            // `Projectile.cs:34657`'s `HealEffect(num822)` -> `NPC.HealEffect(int)`
+            // (`NPC.cs:78386-78401`): the rect is
+            // `new Rectangle((int)position.X, (int)position.Y, width, height)`
+            // (`NPC.cs:78388`) — the float NPC `position` is truncated to int
+            // pixels before the HealLife text placement (a07-061).
+            p.wants_heal_text = Some(((h.x as i32) as f32, (h.y as i32) as f32, hw, hh, num822));
         }
     } else {
         // `:34094-34102` — the seek: normalize to the latched speed, the
@@ -1197,8 +1208,13 @@ mod tests {
         ai_tower_orb(&mut p, &w, Some((0, &h)), Some((900.0, 400.0)), false, 0, &mut rng);
         assert_eq!(p.ai[0], 0.0, ":33400's reset");
         assert_eq!(p.wants_dart_spawns.len(), 1, "the 576 fires");
-        let (kind, _x, _y, _vx, _vy, dmg, kb, ..) = p.wants_dart_spawns[0];
+        let (kind, x, y, _vx, _vy, dmg, kb, ..) = p.wants_dart_spawns[0];
         assert_eq!(kind, 576);
+        // c1895 — `NewProjectile(Center.X, Center.Y, ..., 576)` stores the
+        // TOP-LEFT `Center - (width, height) * 0.5` (`Projectile.cs:10943-10944`);
+        // the 576 row is 4x4 (`:6300-6301`), so `Center - (2, 2)`.
+        let c = slot_center(&p);
+        assert_eq!((x, y), (c.x - 2.0, c.y - 2.0), "the 576 spawn is centred on Center");
         assert_eq!(dmg, 65, ":33258 (non-expert)");
         assert_eq!(kb, 1.0, ":33398");
         // The jitter census: the hold block is skipped (the counter
@@ -1255,15 +1271,21 @@ mod tests {
         assert!(p.net_update, "the release fired");
     }
 
-    /// The 565 row (`Projectile.cs:6161-6171`) + the 4-frame sheet
-    /// (`Main.cs:8478`).
+    /// The 565 row (`Projectile.cs:6201-6211` in 1.4.6.2) + the 4-frame
+    /// sheet (`Main.cs:8478`). F455: the row stores the POST-SCALE box —
+    /// `width = (int)((float)width * scale); height = (int)((float)height * scale);`
+    /// (`:10727-10728`), so 28x28 pre-scale × 0.8 = 22x22.
     #[test]
     fn w4_d11_104_the_brain_row_carries_its_style() {
         let d = proj_data(565).unwrap();
         assert_eq!(d.ai_style, 104);
-        assert_eq!((d.w, d.h, d.penetrate), (28.0, 28.0, -1));
-        assert!(!d.tile_collide, ":6167");
-        assert_eq!((d.alpha, d.scale), (255, 0.8), ":6169-6170");
+        assert_eq!(
+            (d.w, d.h, d.penetrate),
+            (22.0, 22.0, -1),
+            "pre-scale 28x28 (:6203-6204), post-scale (int)(28*0.8)=22 (:10727-10728)"
+        );
+        assert!(!d.tile_collide, ":6207");
+        assert_eq!((d.alpha, d.scale), (255, 0.8), ":6209-6210");
         assert_eq!(crate::projectile::proj_frames(565), 4);
     }
 
@@ -1897,6 +1919,24 @@ mod tests {
         ai_nurse_syringe(&mut p, Some(&mut nurse));
         assert_eq!(nurse.hp, 250, "min(7, 20) = 7");
         assert_eq!(p.wants_heal_text.map(|r| r.4), Some(7));
+        // c1897 a07-061 — `NPC.HealEffect(int)` truncates the float position
+        // to int pixels: `new Rectangle((int)position.X, (int)position.Y,
+        // width, height)` (`NPC.cs:78388`).
+        let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.75, 1000.25);
+        nurse.max_hp = 250;
+        nurse.hp = 200;
+        let mut p = proj(584);
+        p.pos = Vec2::new(1000.0, 1000.0);
+        p.local_ai[1] = 50.0; // wide latch: catch by distance
+        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        assert_eq!(nurse.hp, 220);
+        let (hx, hy, _, _, amount) = p.wants_heal_text.expect("the heal text");
+        assert_eq!(amount, 20);
+        assert_eq!(
+            (hx, hy),
+            (1002.0, 1000.0),
+            "int-truncated NPC position (NPC.cs:78388), not the float 1002.75/1000.25"
+        );
     }
 
     /// `:34094-34102` — the seek: the Y floor (value.Y = max(value.Y,
