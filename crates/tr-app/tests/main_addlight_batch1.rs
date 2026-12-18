@@ -18,6 +18,16 @@
 //! rounds - `Math.Sqrt` computes in double then casts to float, which
 //! equals the correctly-rounded f32 sqrt, so `f32::sqrt` agrees).
 //!
+//! **AUDIT 3 c2942 (a17-037) status - PARTIAL:** this file is a REFERENCE
+//! mirror only. It cannot call the production port:
+//! `tile_lights::christmas_hook_chain_lights` is `pub(crate)` inside the
+//! `tr-app` binary crate and integration tests cannot import it. The
+//! behavioural oracle replaying [`ORACLE_FIXTURES`] against the production fn
+//! must be a `#[cfg(test)]` unit test inside
+//! `crates/tr-app/src/tile_lights.rs` (cross-file, not owned by F305). Keep
+//! these fixtures unchanged - they are the reference that unit test must
+//! consume.
+//!
 //! **Merger obligation:** replay e8's `christmas_hook_chain_lights`
 //! against [`ORACLE_FIXTURES`] below (same inputs, same
 //! `(tile_x, tile_y, [r, g, b])` sequence). The mirror here is the
@@ -29,13 +39,15 @@
 
 use glam::Vec2;
 
-/// The verbatim f32 mirror of `Main.cs:28993-29044`'s light half.
+/// The verbatim f32 reference mirror of `Main.cs:28993-29044`'s light half
+/// (demoted: a reference only, NOT a witness of the production port - see
+/// the module header, AUDIT 3 c2942).
 /// `center` = the hook's `proj.Center` (`:28994`'s
 /// `position + width*0.5f` - `Entity.cs:50-54`'s `/2f` is the same
 /// IEEE product), `mounted_center` = `player.MountedCenter`
 /// (`Main.cs:27936`). The rotation (`:28997`) and the two chain sprite
 /// draws (`:29037-29038`) are draw-only - dropped, the light half kept.
-fn christmas_hook_light_mirror(center: Vec2, mounted_center: Vec2) -> Vec<(i32, i32, [f32; 3])> {
+fn christmas_hook_reference_mirror(center: Vec2, mounted_center: Vec2) -> Vec<(i32, i32, [f32; 3])> {
     let mut vector19 = center; // `:28994`
     let mut num113 = mounted_center.x - vector19.x; // `:28995`
     let mut num114 = mounted_center.y - vector19.y; // `:28996`
@@ -148,7 +160,7 @@ const ORACLE_FIXTURES: &[(Vec2, Vec2, &[(i32, i32, [f32; 3])])] = &[
 #[test]
 fn w4_g18_the_332_walk_replays_the_hand_derived_fixtures() {
     for (center, mount, expected) in ORACLE_FIXTURES {
-        let got = christmas_hook_light_mirror(*center, *mount);
+        let got = christmas_hook_reference_mirror(*center, *mount);
         assert_eq!(got.as_slice(), *expected, "centre {center:?} mount {mount:?}");
     }
 }
@@ -158,7 +170,7 @@ fn w4_g18_the_diagonal_walk_pins_the_f32_boundary_links() {
     // (0,0) -> (300,400): the 500 px diagonal, 16 px strides - 30
     // links (exit when the remaining distance < 30). The tile
     // sequence carries the f32 rounding at the near-boundary links.
-    let got = christmas_hook_light_mirror(Vec2::ZERO, Vec2::new(300.0, 400.0));
+    let got = christmas_hook_reference_mirror(Vec2::ZERO, Vec2::new(300.0, 400.0));
     let tiles: Vec<(i32, i32)> = got.iter().map(|&(x, y, _)| (x, y)).collect();
     assert_eq!(
         tiles,
@@ -186,7 +198,7 @@ fn w4_g18_the_diagonal_walk_pins_the_f32_boundary_links() {
 #[test]
 fn w4_g18_the_nan_hook_stays_dark() {
     // `:29007-29011` - a NaN distance exits before any light.
-    let got = christmas_hook_light_mirror(Vec2::new(f32::NAN, f32::NAN), Vec2::new(160.0, 320.0));
+    let got = christmas_hook_reference_mirror(Vec2::new(f32::NAN, f32::NAN), Vec2::new(160.0, 320.0));
     assert!(got.is_empty());
 }
 
@@ -194,7 +206,7 @@ fn w4_g18_the_nan_hook_stays_dark() {
 fn w4_g18_the_four_colour_literals_are_the_csharp_verbatim() {
     // The rows as written at Main.cs:29016/29020/29024/29028 - the
     // exact float literals, no scaling, no torch-id indirection.
-    let got = christmas_hook_light_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
+    let got = christmas_hook_reference_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
     assert_eq!(got[0].2, [0.0, 0.2, 0.2]); // `0f, 0.2f, 0.2f`
     assert_eq!(got[1].2, [0.1, 0.2, 0.0]); // `0.1f, 0.2f, 0f`
     assert_eq!(got[2].2, [0.2, 0.1, 0.0]); // `0.2f, 0.1f, 0f`
@@ -206,6 +218,6 @@ fn w4_g18_the_light_rides_the_pre_step_position() {
     // The FIRST light is at the hook centre itself (tile 10,10 for
     // (160,160)) - the anchor (:29012) precedes the step (:29030) in
     // source order; a post-step port would start at tile (10,11).
-    let got = christmas_hook_light_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
+    let got = christmas_hook_reference_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
     assert_eq!(got[0], (10, 10, [0.0, 0.2, 0.2]));
 }

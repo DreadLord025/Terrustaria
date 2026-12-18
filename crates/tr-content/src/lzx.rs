@@ -455,10 +455,23 @@ impl LzxDecoder {
 
         if self.read_header {
             if buffer.read_bits(1)? == 1 {
-                // Intel optimization header
+                // Intel E8 call-translation header (LZX spec: bit 1 after the
+                // first block, then a 32-bit intel_file_size).
                 let hi = buffer.read_bits(16)?;
                 let lo = buffer.read_bits(16)?;
                 self.intel_file_size = ((hi << 16) | lo) as i32;
+                // AUDIT 3 c2954 (a01-058): the E8 rel32 translation is NOT
+                // implemented (the source tool left `TODO finish intel E8
+                // decoding`); fail loudly instead of silently emitting
+                // untranslated relative calls when the stream declares an
+                // executable image size.
+                if self.intel_file_size != 0 {
+                    bail!(
+                        "LZX Intel E8 call translation is not implemented \
+                         (intel_file_size = {})",
+                        self.intel_file_size
+                    );
+                }
             }
             self.read_header = false;
         }
@@ -605,13 +618,11 @@ impl LzxDecoder {
         self.r1 = r1;
         self.r2 = r2;
 
-        // intel E8 decoding (C#: "TODO finish intel E8 decoding") — the scan
-        // loop never runs because the absolute output position is always
-        // >= output_length - 10 at this point; keep the bookkeeping faithful.
+        // Intel E8 call translation is not implemented: a nonzero
+        // `intel_file_size` is rejected at the header above (AUDIT 3 c2954).
+        // Game assets never set the Intel flag; keep the frame bookkeeping
+        // faithful to the C# tool.
         self.frames_read += 1;
-        // `LzxDecoder.Decompress` applies Intel E8 call translation when the stream
-        // sets an executable size; game assets never do, so only the position
-        // bookkeeping is ported here.
         if self.frames_read <= 32768 && self.intel_file_size != 0 {
             self.intel_current_position += output_length;
         }
@@ -852,5 +863,23 @@ mod tests {
         // zero-padding reader decoded a block of zero bits to Ok; now the
         // missing input is an error.
         assert!(decompress(&[0x00, 0x04], 32).is_err());
+    }
+
+    #[test]
+    fn intel_e8_header_is_rejected_instead_of_silently_skipped() {
+        // AUDIT 3 c2954 (a01-058): the LZX Intel flag (bit 1 of the first
+        // block) followed by the 32-bit intel_file_size; a nonzero size needs
+        // E8 rel32 translation, which is unimplemented and must error rather
+        // than silently emit untranslated calls.
+        // MSB-first over 16-bit LE words: `1`, hi = 0x0000, lo = 0x0010.
+        let data = [0x00u8, 0x80, 0x08, 0x00, 0x00, 0x00];
+        let mut input = LzxInput::new(&data);
+        let mut decoder = LzxDecoder::new();
+        decoder.reset();
+        let mut out = Vec::new();
+        let err = decoder
+            .decompress_block(&mut input, data.len() as i32, &mut out, 32)
+            .expect_err("a nonzero intel_file_size must error");
+        assert!(err.to_string().contains("Intel E8"), "{err}");
     }
 }

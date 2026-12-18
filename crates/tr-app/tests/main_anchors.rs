@@ -56,6 +56,14 @@ fn every_landed_feature_is_still_in_the_tree() {
         // forever, while the build-time canary accepts it. The two checkers
         // must read the same list the same way.
         let marker = marker.trim();
+        // AUDIT 3 c2944 (a13-225): an empty marker makes `text.contains("")`
+        // always true, so the row can never catch a loss of its flags. Reject
+        // it as malformed (the same rejection belongs in the build-time
+        // checker `crates/tr-core/build.rs`, which is outside this job).
+        if marker.is_empty() {
+            missing.push(format!("malformed anchors.txt row (empty marker): {line}"));
+            continue;
+        }
         let file = root.join(path.trim());
         match std::fs::read_to_string(&file) {
             Ok(text) => {

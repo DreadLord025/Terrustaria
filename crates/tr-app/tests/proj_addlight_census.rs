@@ -11,22 +11,23 @@
 //!   with nothing pushed (the in-flight probe).
 //! * Sites 68-107 (`:55113`...`:80306`) - W4-e6's LANDED second wave
 //!   (`origin/task/W4-e6-addlight-proj-2` `c8b072b6`, commits `3ece0525` /
-//!   `66d75adb` / `fceb64db`): `proj_ai_lights.rs`, 20 ported / 23 lights,
-//!   20 absent (18 unrowed kinds + the `:80306` rand-gated electrification
-//!   scan). This round re-audited every ported arm against its C# window
-//!   (verbatim - colours, anchors, gates, pair order) and every absent
-//!   kind against `projectile/data.rs::proj_data` (no row resolves for any
-//!   of the 19 unrowed kinds; all 20 ported kinds resolve, 442/819 through
-//!   the numeric arms `data.rs:3148`/`:3275`).
+//!   `66d75adb` / `fceb64db`), carried forward by the seal round and audit v2:
+//!   `proj_ai_lights.rs`, **27 ported sites / 30 light contributions, 13
+//!   absent** (10 still-unrowed kinds + the 2 owner-centre seeds 707/708 + the
+//!   `:80306` rand-gated electrification scan). The landed `proj_ai_lights.rs`
+//!   header is the authoritative site register; the earlier 20/23/20 (18
+//!   unrowed) accounting here was stale (AUDIT 3 c2945, a17-043).
 //!
 //! The unclaimed THIRD-batch remainder is therefore EMPTY (the W4-f9
 //! `c2740784` Main.cs precedent). This round adds the missing WITNESS half
 //! (the W4-g19 `8005116f` precedent): the 107-site table frozen line-for-line
 //! against the decompilation, the negative census (no engine-internal write
 //! forms; the light-map delegate forms counted and frozen - they are the
-//! documented skip lanes, NOT zero), the slice-boundary pins and the e6
-//! arm-structure pins. A future decomp refresh or lossy merge cannot
-//! silently move/drop/add a site without this test failing.
+//! documented skip lanes, NOT zero), the slice-boundary pins, the e6
+//! arm-structure pins, and (AUDIT 3 c2945, a17-041) the Rust-witness pins
+//! that read the landed `proj_ai_lights.rs` / `proj_lights.rs` /
+//! `proj_lights_a.rs` sources. A future decomp refresh or lossy merge cannot
+//! silently move/drop/add a site or drop a ported arm without a test failing.
 //!
 //! Reads the gitignored `decompiled/` junction at test time and FAILS when
 //! absent (the S1-L-12d localization precedent, g19's
@@ -47,6 +48,19 @@ fn read_source(rel: &str) -> String {
              `decompiled/` tree; create the junction \
              (`cmd /c mklink /J decompiled ..\\Terraria-Rust\\decompiled`) before \
              running the suite (the S1-L-12d precedent)",
+            path.display()
+        )
+    })
+}
+
+/// Read a Rust port source under `crates/tr-app/src/` (the lossy-merge
+/// witness half, AUDIT 3 c2945).
+fn rust_source(rel: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{} could not be read ({e}) - the Rust port source must ship in \
+             crates/tr-app/src",
             path.display()
         )
     })
@@ -253,6 +267,91 @@ fn the_two_claimed_slices_cover_all_107_sites() {
     // The remainder beyond both claims is EMPTY by construction: 67 + 40
     // = 107 = the whole census. Nothing is left for a fourth batch.
     assert_eq!(67 + 40, nums.len());
+}
+
+#[test]
+fn the_ported_rust_light_sources_keep_their_arms() {
+    // AUDIT 3 c2945 (a17-041): the C# census tests above read only the
+    // decompilation; a lossy merge over the Rust side would pass them
+    // silently. Pin the landed port sources too (functions + every arm
+    // marker the C# site table claims is ported).
+    let ai = rust_source("proj_ai_lights.rs");
+    for marker in [
+        "pub(crate) fn proj_ai_lights(",
+        "if kind == BRAIN_SCRAMBLER {",
+        "} else if kind == CULTIST_BOSS_FIRE_BALL || kind == CULTIST_BOSS_FIRE_BALL_CLONE {",
+        "} else if kind == NEBULA_BLAZE_1 || kind == NEBULA_BLAZE_2 {",
+        "} else if kind == CHARGED_BLASTER_ORB || kind == 709 {",
+        "} else if kind == ELECTROSPHERE_MISSILE {",
+        "} else if kind == SAUCER_LASER {",
+        "} else if kind == 606 {",
+        "} else if kind == RAY_GUNNER {",
+        "} else if kind == 435 {",
+        "} else if kind == MISSILE || kind == FLAMING_WOOD {",
+        "} else if kind == crate::projectile::BLOOD_ARROW {",
+        "} else if kind == 576 {",
+        "} else if kind == 312 {",
+        "if kind == 1094 || kind == 1113 {",
+        "if kind == STARDUST_CELL {",
+        "if kind == LASER_DRILL {",
+        "if kind == FLAME_BURST_TOWER_1 || kind == FLAME_BURST_TOWER_2 || kind == FLAME_BURST_TOWER_3 {",
+        "if kind == EXPLOSIVE_TRAP_1 || kind == EXPLOSIVE_TRAP_2 || kind == EXPLOSIVE_TRAP_3 {",
+    ] {
+        assert!(
+            ai.contains(marker),
+            "proj_ai_lights.rs lost `{marker}` - a lossy merge dropped a \
+             second-wave (sites 68-107) light arm"
+        );
+    }
+
+    let chain = rust_source("proj_lights.rs");
+    for marker in [
+        "pub(crate) fn proj_light(",
+        "if !(light > 0.0) {",
+        "match kind {",
+        "987 => {",
+        "993 => {",
+        "if kind == ANTI_GRAVITY_HOOK {",
+        "} else if kind == CHRISTMAS_HOOK {",
+        "} else if kind == ILLUMINANT_HOOK {",
+        "} else if kind == crate::projectile::RAINBOW_GLOWSTICK {",
+        "} else if kind == RAINBOW_ROD_BULLET {",
+        "} else if matches!(kind, 226 | 221 | 229) {",
+        "} else if kind == 251 {",
+    ] {
+        assert!(
+            chain.contains(marker),
+            "proj_lights.rs lost `{marker}` - a lossy merge dropped a \
+             ProjLight-chain arm"
+        );
+    }
+
+    let first = rust_source("proj_lights_a.rs");
+    for marker in [
+        "pub(crate) fn proj_lights_a(",
+        "pub(crate) fn chillet_mount_light(",
+        "if p.kind == 502 {",
+        "} else if p.kind == ORNAMENT_HOSTILE {",
+        "} else if p.kind == THUNDER_SPEAR_BOLT {",
+        "} else if p.kind == DEADLY_SPHERE {",
+        "} else if p.kind == VORTEX_RITUAL_BOLT {",
+        "} else if p.kind == RAINBOW_CRYSTAL_EXPLOSION {",
+        "} else if p.kind == TERRARIAN_BEAM {",
+        "} else if p.kind == NEBULA_ARCANUM {",
+        "} else if p.kind == MOONLORD_TURRET {",
+        "} else if p.kind == SPARKLE_GUITAR {",
+        "} else if p.kind == CRIMSON_HEART {",
+        "} else if p.kind == ANTI_GRAVITY_HOOK {",
+        "} else if p.kind == LUNAR_HOOK_SOLAR",
+        "} else if p.kind == CANNON_EXPLOSIVE {",
+        "} else if matches!(",
+    ] {
+        assert!(
+            first.contains(marker),
+            "proj_lights_a.rs lost `{marker}` - a lossy merge dropped a \
+             first-wave light arm"
+        );
+    }
 }
 
 #[test]
