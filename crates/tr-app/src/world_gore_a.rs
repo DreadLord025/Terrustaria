@@ -292,7 +292,9 @@ pub fn larva_gores(
     let num13 = (j * 16) as f32;
     let mut num14 = -1.0f32;
     let mut plr = 0usize;
-    for (idx, &(active, dead, px, py)) in players.iter().enumerate() {
+    // `WorldGen.cs:53781`: `for (int num15 = 0; num15 < 255; num15++)` — the
+    // scan covers slots 0..255 only, never a 256th roster entry.
+    for (idx, &(active, dead, px, py)) in players.iter().take(255).enumerate() {
         if active && !dead {
             let num16 = (px - num12).abs() + (py - num13).abs();
             if num16 < num14 || num14 == -1.0 {
@@ -497,5 +499,14 @@ mod tests {
         let mut rng3 = UnifiedRandom::new(5);
         let out3 = larva_gores(20, 30, &mut gore3, &mut rng3, &w, &far, false);
         assert_eq!(out3, None);
+        // `WorldGen.cs:53781`: the scan stops at slot 255 (`num15 < 255`), so
+        // a live player only in the 256th roster entry is not seen; `num14`
+        // keeps its -1f fallback and `plr` stays 0.
+        let mut capped = vec![(false, false, 0.0, 0.0); 256];
+        capped[255] = (true, false, 400.0, 500.0);
+        let mut gore4 = GorePool::new();
+        let mut rng4 = UnifiedRandom::new(5);
+        let out4 = larva_gores(20, 30, &mut gore4, &mut rng4, &w, &capped, false);
+        assert_eq!(out4, Some(0), "slot 255 is outside the C# 0..255 scan");
     }
 }
