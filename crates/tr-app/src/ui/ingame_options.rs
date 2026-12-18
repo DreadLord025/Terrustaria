@@ -317,7 +317,7 @@ pub enum Cycle {
     Quality,
     /// `GameUI.WaveQuality` (`:1022-1036`) → `wave_quality`.
     WaveQuality,
-    /// `Lang.menu[253/224/223]` — the quick-trash key (`:841-862`).
+    /// `Lang.menu[253/224/223]` — the quick-trash key (`:857-886`).
     QuickTrash,
     /// `Lang.menu[215/216]` — smart block placement (`:1381-1389`).
     SmartBlocks,
@@ -326,7 +326,12 @@ pub enum Cycle {
     /// `Lang.menu[214/213]` — the smart-cursor priority (`:1399-1440`).
     SmartCursorPriority,
     /// `UI.SmartDoors{Disabled,Gamepad,Enabled}` — `DoorOpeningHelper`'s
-    /// `PreferenceSettings` (`:644-657`, `DoorOpeningHelper.cs:262-276`).
+    /// `PreferenceSettings` (`IngameOptions.cs:656-668`,
+    /// `DoorOpeningHelper.cs:262-276`). PARKED (c2501): persisted
+    /// (`DoorAutoOpeningMode`), labelled and cycled as vanilla, but no runtime
+    /// code reads `settings.smart_doors` yet — `DoorOpeningHelper.Update` /
+    /// `ShouldTryOpeningDoors` (`DoorOpeningHelper.cs:239-260`, `:252-260`) are
+    /// unported (`docs/ANALYSIS.md` deviation).
     SmartDoors,
     /// `UI.HoverControlSettingIs{Hold,Click}` — `Player.Settings.HoverControl`
     /// (`:659-675`, `Player.cs:379-383`).
@@ -430,8 +435,9 @@ static GENERAL: &[Row] = &[
         label: Label::Menu(220),
         act: RowAct::Toggle(Toggle::ReversedArmorBonuses),
     },
-    // 14 the door-opening preference (`:644-657`) — a cycle over
-    // `DoorAutoOpeningMode`.
+    // 14 the door-opening preference (`IngameOptions.cs:656-668`) — a cycle
+    // over `DoorAutoOpeningMode`. PARKED (c2501): stored and cycled as vanilla
+    // but unread until `DoorOpeningHelper` is ported.
     Row {
         label: Label::Blank,
         act: RowAct::Cycle(Cycle::SmartDoors),
@@ -517,7 +523,7 @@ static INTERFACE: &[Row] = &[
         label: Label::Text("GameUI.HoverTextBoxesOn"),
         act: RowAct::Toggle(Toggle::OpaqueTooltipBox),
     },
-    // 12 the quick-trash key (`:841-862`).
+    // 12 the quick-trash key (`:857-886`).
     Row {
         label: Label::Menu(253),
         act: RowAct::Cycle(Cycle::QuickTrash),
@@ -817,12 +823,12 @@ impl IngameOptions {
         Self::default()
     }
 
-    /// `IngameOptions.Open` (`:56-82`): the reset half — the sound
+    /// `IngameOptions.Open` (`IngameOptions.cs:66-92`): the reset half — the sound
     /// (`PlaySound(10)`) and the chat/inventory clears live at the caller
     /// (`app/clicks.rs`), this is the window state.
     pub fn open(&mut self) {
         self.open = true;
-        // `:65-80`: General, every scale back to 0, no hover/lock, no drag.
+        // `:75-91`: General, every scale back to 0, no hover/lock, no drag.
         self.category = 0;
         self.left_scale = [0.0; LEFT_SLOTS];
         self.right_scale = [0.0; 20];
@@ -838,7 +844,7 @@ impl IngameOptions {
         self.color_state_synced = false;
     }
 
-    /// `IngameOptions.Open` (`:56-83`) / `Close` (`:89-101`).
+    /// `IngameOptions.Open` (`IngameOptions.cs:66-92`) / `Close` (`:94-111`).
     pub fn toggle(&mut self) {
         if self.open {
             self.close();
@@ -847,10 +853,12 @@ impl IngameOptions {
         }
     }
 
+    /// c2498 — `IngameOptions.Close(bool quiet = false)` (`IngameOptions.cs:99-111`)
+    /// only clears `ingameOptionsWindow` (the sound, `playerInventory = true`
+    /// and `SaveSettings()` live at the caller); it does NOT touch `rightLock`.
+    /// The sticky grab is reset by `Open` (`IngameOptions.cs:88`), not here.
     pub fn close(&mut self) {
         self.open = false;
-        self.right_lock = -1;
-        self.right_lock_prev = -1;
         self.controls_open = false;
         // `Main.SaveSettings` (`Main.cs:4475`) → `PlayerInput.Save`
         // (`PlayerInput.cs:769-778`): the manage-controls edits persist to
@@ -2187,8 +2195,8 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             })],
         ),
         // `Lang.menu[253]` Disabled / `[224]` Left Control / `[223]` Left Shift
-        // (`:841-862`): the C# `PreferenceSettings` switch reads the raw
-        // `DisableQuickTrash` / `DisableLeftShiftTrashCan` statics.
+        // (`:857-886`): the C# `DisableQuickTrash` / `DisableLeftShiftTrashCan`
+        // ternary reads the raw statics.
         Cycle::QuickTrash => {
             let idx = if settings.quick_trash {
                 253
@@ -2211,9 +2219,11 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
         Cycle::SmartCursorPriority => {
             crate::lang::menu(if settings.smart_axe_first { 214 } else { 213 })
         }
-        // `:644-657`'s `PreferenceSettings switch` → `UI.SmartDoorsDisabled`
-        // for `_`, `UI.SmartDoorsGamepad` for `EnabledForGamepadOnly` and
-        // `UI.SmartDoorsEnabled` for `EnabledForEverything`.
+        // `IngameOptions.cs:656-668`'s `PreferenceSettings` switch →
+        // `UI.SmartDoorsDisabled` for `_`, `UI.SmartDoorsGamepad` for
+        // `EnabledForGamepadOnly` and `UI.SmartDoorsEnabled` for
+        // `EnabledForEverything`. PARKED (c2501): label only — no runtime
+        // consumer reads `settings.smart_doors` yet.
         Cycle::SmartDoors => crate::lang::text(match settings.smart_doors {
             2 => "UI.SmartDoorsEnabled",
             1 => "UI.SmartDoorsGamepad",
@@ -2294,8 +2304,9 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:1033`).
         Cycle::WaveQuality => settings.wave_quality = (settings.wave_quality + 1) % 4,
         Cycle::QuickTrash => {
-            // Left Control -> Left Shift -> Disabled (`:846-859`; the
-            // `ItemSlot.cs:36-37` defaults are `(F,T)`).
+            // Default (F,T) Left Control -> Left Shift -> Disabled -> Left
+            // Control (`:857-886`; the `UI/ItemSlot.cs:28-30` defaults are
+            // `DisableQuickTrash=false`, `DisableLeftShiftTrashCan=true`).
             if settings.quick_trash {
                 settings.quick_trash = false;
                 settings.disable_left_shift_trash = true;
@@ -2314,6 +2325,9 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         Cycle::SmartCursorPriority => settings.smart_axe_first = !settings.smart_axe_first,
         // `DoorOpeningHelper.CyclePreferences` (`DoorOpeningHelper.cs:262-276`):
         // Disabled -> EnabledForEverything -> EnabledForGamepadOnly -> Disabled.
+        // PARKED (c2501): the runtime `DoorOpeningHelper.Update` consumer
+        // (`DoorOpeningHelper.cs:239-260`) is unported, so the stored value
+        // has no gameplay effect yet.
         Cycle::SmartDoors => {
             settings.smart_doors = match settings.smart_doors {
                 0 => 2,
@@ -4089,9 +4103,11 @@ mod tests {
         );
     }
 
-    /// `Open`/`Close` (`:56-101`): the close clears the sticky grab.
+    /// `Open`/`Close` (`IngameOptions.cs:66-111`): c2498 — `Close` only flips
+    /// the window flag (`:103`), so the sticky grab survives the close; the
+    /// reset happens on the next `Open` (`:88`).
     #[test]
-    fn the_window_toggles_and_resets_on_close() {
+    fn the_window_toggles_and_resets_on_reopen() {
         let mut st = IngameOptions::new();
         assert!(!st.open, "the window starts shut");
         st.toggle();
@@ -4099,7 +4115,16 @@ mod tests {
         st.right_lock = 3;
         st.toggle();
         assert!(!st.open, "the second toggle closes");
-        assert_eq!(st.right_lock, -1, "the close clears the sticky grab");
+        assert_eq!(
+            st.right_lock, 3,
+            "Close (`IngameOptions.cs:99-111`) does not touch rightLock"
+        );
+        st.toggle();
+        assert!(st.open, "re-open");
+        assert_eq!(
+            st.right_lock, -1,
+            "Open resets rightLock = -1 (`IngameOptions.cs:88`)"
+        );
     }
 
     /// The hover pass advances the scales towards their plateaus and emits the
@@ -4288,29 +4313,34 @@ mod tests {
     }
 
     /// The cycles advance through their state ladders, the quick-trash one
-    /// through the C#'s three-way `PreferenceSettings` switch (`:841-862`).
+    /// through the C#'s three-branch `DisableQuickTrash` /
+    /// `DisableLeftShiftTrashCan` ladder (`IngameOptions.cs:857-886`).
     #[test]
     fn the_cycles_advance_through_their_ladders() {
         let mut s = Settings::default();
         s.quick_trash = false;
         s.disable_left_shift_trash = false;
-        // `IngameOptions.cs:846-859`'s three-branch ladder on
-        // `(DisableQuickTrash, DisableLeftShiftTrashCan)`:
-        // (F,F) Left Control -> (T,F) Disabled -> (F,T) Left Shift -> (F,F).
+        // `IngameOptions.cs:857-886`'s three-branch ladder on
+        // `(DisableQuickTrash, DisableLeftShiftTrashCan)`; the label picks
+        // `menu[253]` when quick-trash is disabled, `menu[224]` ("Quick Trash:
+        // Left Control") when `DisableLeftShiftTrashCan` is set and `menu[223]`
+        // ("Quick Trash: Left Shift") otherwise (`:864`;
+        // `Terraria.Localization.Content.en-US.Legacy.json:630-631`):
+        // (F,F) Left Shift -> (T,F) Disabled -> (F,T) Left Control -> (F,F).
         advance_cycle(&mut s, Cycle::QuickTrash);
         assert!(
             s.quick_trash && !s.disable_left_shift_trash,
-            "Left Control -> Disabled"
+            "Left Shift -> Disabled"
         );
         advance_cycle(&mut s, Cycle::QuickTrash);
         assert!(
             !s.quick_trash && s.disable_left_shift_trash,
-            "-> Left Shift"
+            "-> Left Control"
         );
         advance_cycle(&mut s, Cycle::QuickTrash);
         assert!(
             !s.quick_trash && !s.disable_left_shift_trash,
-            "-> Left Control"
+            "-> Left Shift"
         );
 
         s.frame_skip = 0;
@@ -4612,10 +4642,12 @@ mod tests {
         }
     }
 
-    /// The `General` page's three "parked" rows are real now: the doors, hover
-    /// and autofire preferences carry the vanilla keys (`:644-684`) instead of a
-    /// raw `UI.DoorOpeningPreference`, which the language files do not have and
-    /// which therefore drew as the key itself.
+    /// The `General` page's three formerly parked rows: the doors, hover and
+    /// autofire preferences carry the vanilla keys (`IngameOptions.cs:656-696`)
+    /// instead of a raw `UI.DoorOpeningPreference`, which the language files
+    /// do not have and which therefore drew as the key itself. Smart Doors is
+    /// still a parked preference (c2501): label, cycle and persistence match
+    /// C#, but the port has no `DoorOpeningHelper.Update` consumer yet.
     #[test]
     fn the_general_preferences_are_localised_and_clickable() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4629,7 +4661,9 @@ mod tests {
         let rows = page(0);
         // `DoorOpeningHelper.cs:216`: the preference's default is
         // `EnabledForEverything` (`Main.cs:4802` keeps it when the key is
-        // absent); `:644-657` cycles Everything -> Gamepad -> Disabled.
+        // absent); `IngameOptions.cs:656-668` cycles Everything -> Gamepad ->
+        // Disabled. PARKED (c2501): the cycle writes `settings.smart_doors`
+        // only — no runtime code reads it until `DoorOpeningHelper` is ported.
         assert_eq!(
             row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsEnabled")
@@ -4649,7 +4683,7 @@ mod tests {
         );
         advance_cycle(&mut s, Cycle::SmartDoors);
         assert_eq!(s.smart_doors, 2, "back to EnabledForEverything");
-        // `:659-675`: Hold <-> Click.
+        // `IngameOptions.cs:670-687`: Hold <-> Click.
         assert_eq!(
             row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.HoverControlSettingIsHold")
@@ -4659,7 +4693,7 @@ mod tests {
             row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.HoverControlSettingIsClick")
         );
-        // `:677-684`: the autofire toggle.
+        // `IngameOptions.cs:688-696`: the autofire toggle.
         assert_eq!(
             row_label(&rows[16], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.AutoReuseAllOff")
