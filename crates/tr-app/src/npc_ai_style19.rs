@@ -177,7 +177,10 @@ pub fn ai_style19(
     // `:24418-24444` — the directionY < 0 aim block.
     let mut flag28 = false;
     if npc.direction_y < 0 {
-        npc.rotation = (num275.atan2(num274) as f64 + 1.57) as f32;
+        // `NPC.cs:24567` — `rotation = (float)(Math.Atan2(num288, num287) + 1.57);`
+        // Atan2 AND the `+ 1.57` double literal run in f64; only the sum is
+        // narrowed to f32.
+        npc.rotation = ((num275 as f64).atan2(num274 as f64) + 1.57) as f32;
         flag28 = !((npc.rotation as f64) < -1.2) && !((npc.rotation as f64) > 1.2);
         if !p.active || p.dead {
             flag28 = false;
@@ -227,8 +230,11 @@ pub fn ai_style19(
             // `:24470-24483` — the conveyor shot along rotation − 1.57.
             // (`WorldGen.InWorld` folds into the `tile` None check.)
             let num280 = npc.rotation - 1.57;
-            num274 = num280.cos() * num273;
-            num275 = num280.sin() * num273;
+            // `NPC.cs:24620-24623` — `Vector2((float)Math.Cos(num295),
+            // (float)Math.Sin(num295))` then `* num286` (12f): double trig
+            // narrowed to f32 before the multiply.
+            num274 = (num280 as f64).cos() as f32 * num273;
+            num275 = (num280 as f64).sin() as f32 * num273;
             npc.ai[0] = 200.0;
             fx.shots.push(HostileShotAi {
                 kind: 31, x: cx, y: cy, vx: num274, vy: num275,
@@ -410,6 +416,31 @@ mod tests {
         assert_eq!(m.vx, 5.0);
     }
 
+    /// `NPC.cs:24567` — `rotation = (float)(Math.Atan2(num288, num287) + 1.57)`:
+    /// the Atan2 AND the `+ 1.57` literal (a C# double) run in f64 and
+    /// only the sum is narrowed to f32.
+    #[test]
+    fn the_aim_rotation_uses_double_atan2_and_double_157() {
+        let w = air();
+        let mut n = antlion(1600.0, 300.0);
+        n.direction_y = -1;
+        // The player above-right: TargetClosest keeps directionY = -1 and
+        // the aim rotation lands inside the ±0.8 band (no clamp).
+        let p = cand(1620.0, 250.0);
+        let mut rng = UnifiedRandom::new(5);
+        let mut dust = DustPool::new();
+        ai_style19(&mut n, &w, &[p], 0, &mut rng, &mut dust, &dust_ctx());
+        let (cx, cy) = (1600.0f32 + 12.0, 300.0f32 + 12.0);
+        let mut num274 = 1620.0f32 + (20 / 2) as f32 - cx;
+        let mut num275 = 250.0f32 - cy;
+        let num276 = 12.0f32 / (num274 * num274 + num275 * num275).sqrt();
+        num274 *= num276;
+        num275 *= num276;
+        let want = ((num275 as f64).atan2(num274 as f64) + 1.57) as f32;
+        assert_eq!(n.rotation, want);
+        assert_eq!(n.rotation, 0.28175864f32);
+    }
+
     /// `:24445-24484` — the cooldown + the aimed shot: ai[0] counts
     /// down; at 0 with flag28 the SandBall 31 fires (dmg 10, ai0 2) and
     /// re-arms 200; the NEXT tick plays Item5 then decrements.
@@ -454,9 +485,12 @@ mod tests {
         let (_, fx) = ai_style19(&mut n, &w, &[cand(1620.0, 700.0)], 0, &mut rng, &mut dust, &dust_ctx());
         assert_eq!(fx.shots.len(), 1);
         let s = &fx.shots[0];
-        // rotation 0 − 1.57: cos ≈ 0.0008, sin ≈ −1 → vx ≈ 0.0096, vy ≈ −12.
-        assert!((s.vx - (-1.57f32).cos() * 12.0).abs() < 1e-4);
-        assert!((s.vy - (-1.57f32).sin() * 12.0).abs() < 1e-4);
+        // rotation 0 − 1.57: double Cos/Sin narrowed to float, then × 12
+        // (`NPC.cs:24620-24623`).
+        let want_vx = ((-1.57f32) as f64).cos() as f32 * 12.0;
+        let want_vy = ((-1.57f32) as f64).sin() as f32 * 12.0;
+        assert_eq!(s.vx, want_vx);
+        assert_eq!(s.vy, want_vy);
         assert_eq!(n.ai[0], 200.0);
     }
 
