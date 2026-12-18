@@ -160,6 +160,23 @@ pub(crate) trait DrainCellLight {
     fn mouse_text_color(&mut self) -> u8 {
         255
     }
+
+    /// The live `Main.raining` / `Main.cloudAlpha` pair the 83 herb-maturity
+    /// probe reads (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66793`/
+    /// `:66805`): the live weather, NOT the save snapshot. The fused pass
+    /// builds `WeatherCtx { raining: params.raining, cloud_alpha:
+    /// rain_cloud_alpha }` (`tiles.rs:1679-1683`); a binder with the live
+    /// rain (`ShadowInputs`/the pixel merge) must override this from
+    /// `params.raining` / `rain.visual_alpha()`. The default keeps the
+    /// persisted snapshot (`world.raining`/`world.max_raining`), which is
+    /// what the save restores into `Main.raining`/`Main.cloudAlpha`.
+    fn weather_ctx(&self, world: &World) -> tr_core::growth::WeatherCtx {
+        tr_core::growth::WeatherCtx {
+            raining: world.raining,
+            cloud_alpha: world.max_raining,
+            remix_world: false,
+        }
+    }
 }
 
 /// A pass-through light seam for the witnesses (no vision changers, no
@@ -283,11 +300,14 @@ pub(crate) struct DrainGlow {
     pub color: [f32; 4],
 }
 
-/// The 660 fairy-jar bottom row's `Extra_260` pair (`TileDrawing.cs:9505-
-/// 9519`): a white copy BEFORE the tile draw and an HSL glow (A=127) AFTER.
+/// The 660 fairy-jar bottom row's `Extra_260` pair (`TileDrawing.cs:9704-
+/// 9721`): a white copy BEFORE the tile draw and an HSL glow (A=127) AFTER.
 /// The tile draw itself is a normal [`DrainSprite`] in `out`; the wiring
 /// pushes the white copy, then the tile sprite, then this glow — all on the
-/// `Extra_260` sheet at the same transform.
+/// `Extra_260` sheet at the same transform. Both `Extra_260` quads are
+/// UNPAINTED: C# passes the literal `Color.White` (`:9708-9709`) and the
+/// `hslToRgb` colour (`:9715-9720`), never the tile paint (the tile draw is
+/// the only painter, `:9711`), so no paint rides this record.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainFairyJar {
     pub x: i32,
@@ -300,8 +320,7 @@ pub(crate) struct DrainFairyJar {
     pub rot: f32,
     pub origin: [f32; 2],
     pub flip: bool,
-    pub paint: u8,
-    /// The HSL glow colour (`hslToRgb(hue, 1, 0.8)`, A=127, `:9516-9517`).
+    /// The HSL glow colour (`hslToRgb(hue, 1, 0.8)`, A=127, `:9715-9717`).
     pub glow_color: [f32; 4],
 }
 
@@ -382,7 +401,15 @@ pub(crate) fn multi_tile_grass_size(world: &World, kind: u16, x: i32, y: i32) ->
 /// the static table + the half-brick height. The animator row is fed 0 (the
 /// `vines.rs` convention — S1-G-1f binds `Main.tileFrame[type]` at the merge).
 /// `solid_above` mirrors the strip probe (`vines.rs:169-172`).
-fn drain_draw_data(world: &World, x: i32, y: i32, kind: u16, fx: i16, fy: i16) -> (TileDrawData, i16) {
+fn drain_draw_data(
+    world: &World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    fx: i16,
+    fy: i16,
+    wx: &tr_core::growth::WeatherCtx,
+) -> (TileDrawData, i16) {
     let solid_above = world.tile(x, y - 1).is_some_and(|t| {
         t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
     });
@@ -396,18 +423,13 @@ fn drain_draw_data(world: &World, x: i32, y: i32, kind: u16, fx: i16, fy: i16) -
     // after `draw_data` (`tiles.rs:1456-1470`); the drains used to skip it, so
     // the WindyGrass bucket always drew the green sheet.
     //
-    // `wx` is the world's persisted rain snapshot (`world.raining` /
-    // `world.max_raining`, which the save path restores as `Main.raining` /
-    // `Main.cloudAlpha`); the drain seam carries no `App.rain` handle, so the
-    // live-rain half is the `ShadowInputs` extension the pixel merge owns (the
-    // live pass feeds `params.raining` there). `Main.remixWorld` has no port
-    // state — the live pass passes false (`tiles.rs:1453-1459`), same here.
-    let wx = tr_core::growth::WeatherCtx {
-        raining: world.raining,
-        cloud_alpha: world.max_raining,
-        remix_world: false,
-    };
-    dd.apply_world_corrections(world, kind, x, y, fx, fy, 0, &wx);
+    // `wx` is the LIVE `Main.raining` / `Main.cloudAlpha` the 83 probe reads
+    // (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66793`/`:66805`), not
+    // the save snapshot (`world.raining`/`world.max_raining`). The caller builds
+    // it through [`DrainCellLight::weather_ctx`] (the fused pass's
+    // `tiles.rs:1679-1683` convention); `Main.remixWorld` has no port state —
+    // the live pass passes false (`tiles.rs:1682`), same here.
+    dd.apply_world_corrections(world, kind, x, y, fx, fy, 0, wx);
     let half = if world.tile(x, y).is_some_and(|t| t.half_brick()) {
         8
     } else {
@@ -438,31 +460,34 @@ fn has_draw_texture(tile: &tr_core::Tile) -> bool {
 }
 
 /// `GetTileDrawData`'s glow record for the WindyGrass bucket
-/// (`TileDrawing.cs:6064-6079`): among the `SwaysInWindBasic` ids only
+/// (`TileDrawing.cs:6175-6190`): among the `SwaysInWindBasic` ids only
 /// 656/701 (`GlowMask[329]`, white scaled by `Main.mouseTextColor`) and 637
 /// (the tile's own sheet, `Color.Lerp(White, tileLight, 0.75f)`) set a glow;
 /// every other sway id leaves `glowTexture` null and `DrawGrass` skips the
 /// `DrawNatureGlowmask` call (`:8375-8378`). The glow reuses the sprite's
 /// transform, but NOT always its rect: the C# `glowSourceRect` is the full
-/// `tileHeight` for all three (`:6164-6198`) while the sprite is
+/// `tileHeight` for all three (`:6175-6190`) while the sprite is
 /// `tileHeight - halfBrickHeight` (`:8556`), and 656/701 drop `addFrX`
 /// (`:6178`) where 637 keeps it (`:6188`) — hence the two rect flags on
-/// [`DrainGlow`]. `src_y_add = 0`: their `addFrY` is 0 (`:6164-6198`).
+/// [`DrainGlow`]. `src_y_add = 0`: their `addFrY` is 0 (`:6175-6190`).
 fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<DrainGlow> {
     let color = match kind {
-        // `new Color(255, 255, 255, 0) * (mouseTextColor / 255f)` (`:6068`):
+        // `new Color(255, 255, 255, 0) * (mouseTextColor / 255f)` (`:6179`):
         // XNA scales the RGB bytes by the float (truncating) and leaves A = 0.
         656 | 701 => {
             let v = (255.0 * (mouse_text_color as f32 / 255.0)) as u8;
             [v as f32 / 255.0, v as f32 / 255.0, v as f32 / 255.0, 0.0]
         }
-        // `Color.Lerp(Color.White, color, 0.75f)` (`:6078`), where `color` is
+        // `Color.Lerp(Color.White, color, 0.75f)` (`:6189`), where `color` is
         // `GetTileDrawData`'s own `Lighting.GetColor(x, y)` (`:4539`), NOT the
-        // post-vision-changer `tileLight`. The lerp truncates on the byte
-        // write, like XNA.
+        // post-vision-changer `tileLight`. `Lighting.GetColor` truncates:
+        // `(int)(color.X * GlobalBrightness * 255f)` clamped to 255
+        // (`Lighting.cs:230-245`), the same truncation the live tile path uses
+        // (`tiles.rs:1731-1735`). The lerp then truncates on the byte write,
+        // like XNA.
         637 => {
             let lerp = |chan: f32| {
-                let b = (chan * 255.0).round() as u8;
+                let b = (chan * 255.0).min(255.0) as u8;
                 (255.0 + (b as f32 - 255.0) * 0.75) as u8 as f32 / 255.0
             };
             [lerp(base[0]), lerp(base[1]), lerp(base[2]), 1.0]
@@ -494,7 +519,7 @@ fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<D
 
 /// `DrawGrass` (`TileDrawing.cs:8326-8381`): drain the WindyGrass bucket.
 /// Per point: the active+visible gate (`:8338`), `GetTileDrawData`, the
-/// `_rand.Next(4)` dust flag (`:8346`), the light chain, then the wind
+/// `_rand.Next(4)` dust flag (`TileDrawing.cs:8527`), the light chain, then the wind
 /// transform — `GetWindCycle(_grassWindCounter)` zeroed when the wall blocks
 /// wind (`:8360`) or the cell is not in a windy place (`:8364`), plus the
 /// `GetWindGridPush(20, 0.35)` grid push (`:8368`). The sprite anchors at
@@ -518,8 +543,9 @@ pub(crate) fn drain_grass(
             continue;
         }
         let kind = tile.kind;
-        let (dd, half) = drain_draw_data(world, x, y, kind, tile.frame_x, tile.frame_y);
-        // `bool flag = this._rand.Next(4) == 0` (`:8346`) — consumed in order.
+        let wx = seam.weather_ctx(world);
+        let (dd, half) = drain_draw_data(world, x, y, kind, tile.frame_x, tile.frame_y, &wx);
+        // `bool flag = this._rand.Next(4) == 0` (`TileDrawing.cs:8527`) — consumed in order.
         let can_do_dust = rng.next_max(4) == 0;
         let base = base_light(light, x, y);
         let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
@@ -620,8 +646,9 @@ pub(crate) fn drain_any_directional_grass(
             continue; // `:8395`.
         }
         let kind = tile.kind;
-        let (dd, half) = drain_draw_data(world, x, y, kind, tile.frame_x, tile.frame_y);
-        let can_do_dust = rng.next_max(4) == 0; // `:8403`.
+        let wx = seam.weather_ctx(world);
+        let (dd, half) = drain_draw_data(world, x, y, kind, tile.frame_x, tile.frame_y, &wx);
+        let can_do_dust = rng.next_max(4) == 0; // `TileDrawing.cs:8585`.
         let base = base_light(light, x, y);
         let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
         // `position = (x*16, y*16)` (`:8415`).
@@ -793,7 +820,15 @@ pub(crate) fn rising_vine_strip(
             num5 * -0.78
         }; // `:9168`.
         num6 = push;
-        let (dd, half) = drain_draw_data(world, x, num7, tile.kind, tile.frame_x, tile.frame_y);
+        // `DrawRisingVineStrip` has no light seam and its cells are only
+        // `ReverseVineThreads` (never 83), so the 83 weather probe is not
+        // consulted; keep the persisted-snapshot fallback.
+        let wx = tr_core::growth::WeatherCtx {
+            raining: world.raining,
+            cloud_alpha: world.max_raining,
+            remix_world: false,
+        };
+        let (dd, half) = drain_draw_data(world, x, num7, tile.kind, tile.frame_x, tile.frame_y, &wx);
         // `num8 = num2 * (0 - num4) * windCycle + num5` (`:9179`).
         let rot = num2 as f32 * (0.0 - num4) * wind_cycle + num5;
         // `GetTileDrawTexture(...) == null -> break` (`:9180-9184`): an
@@ -914,7 +949,8 @@ pub(crate) fn multi_tile_grass_in_wind(
             if tile.kind != kind || !is_visible(world, i, j, show_invisible) {
                 continue;
             }
-            let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y);
+            let wx = seam.weather_ctx(world);
+            let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y, &wx);
             // `num3 = 1 - (j - topLeftY + 1) / sizeY`, the 0 -> 0.1 guard
             // (`:8964-8968`), then `!flag -> 0` (`:8969-8972`).
             let mut num3 = 1.0 - (j - top_left_y + 1) as f32 / size_y as f32;
@@ -1144,8 +1180,8 @@ pub(crate) enum DrainFlameSheet {
     Glow291,
 }
 
-/// The 698 jar's rarity colour (`TileDrawing.cs:9544-9557` +
-/// `Item.GetPopupRarityColor`, `Item.cs:652-707`). `expert` maps rare to -12
+/// The 698 jar's rarity colour (`TileDrawing.cs:9745-9759` +
+/// `Item.GetPopupRarityColor`, `Item.cs:647-702`). `expert` maps rare to -12
 /// (the disco colour); -13 is the master colour. Returns the raw RGB bytes.
 fn jar_rarity_color(rare: i32, expert: bool, disco: [u8; 3], master_color: f32) -> [u8; 3] {
     let num12 = if expert { -12 } else { rare };
@@ -1169,7 +1205,7 @@ fn jar_rarity_color(rare: i32, expert: bool, disco: [u8; 3], master_color: f32) 
     }
 }
 
-/// `Main.rgbToHsl` (`Main.cs:47944-47980`): the byte colour → `(h, s, l)`.
+/// `Main.rgbToHsl` (`Main.cs:49280-49318`): the byte colour → `(h, s, l)`.
 fn rgb_to_hsl(c: [u8; 3]) -> [f32; 3] {
     let r = c[0] as f32 / 255.0;
     let g = c[1] as f32 / 255.0;
@@ -1320,7 +1356,8 @@ pub(crate) fn multi_tile_vines_in_wind(
             if tile.kind != kind || !is_visible(world, i, j, show_invisible) {
                 continue; // `:9464`.
             }
-            let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y);
+            let wx = seam.weather_ctx(world);
+            let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y, &wx);
             // `num7 = (j - topLeftY + 1) / sizeY`, 0 -> 0.1 (`:9471-9475`),
             // then the style override (`:9476-9479`) and the flag2 top-row
             // zero (`:9480-9483`).
@@ -1381,7 +1418,6 @@ pub(crate) fn multi_tile_vines_in_wind(
                     rot: num8,
                     origin,
                     flip: dd.flip,
-                    paint: tile.paint(),
                     glow_color: [hsl[0], hsl[1], hsl[2], 127.0 / 255.0],
                 });
             }
@@ -1526,28 +1562,37 @@ fn drain_dead_cells_jar(
         2 => (20.0, 0),
         _ => (22.0, -1),
     }; // `:9524-9538`.
-    // The rarity colour (`:9543-9558`): `num12 = item.rare`, forced to -12
-    // when `item.expert` (`:9549-9553`). `TeItem` stores only
-    // type/prefix/stack, but `rare`/`expert` are per-TYPE `Item.SetDefaults`
-    // properties (registry rows), so the lid colour is derivable from
-    // `it.kind` — feeding a hardcoded 0 gave every stored item the rare-0
-    // white lid instead of its popup colour.
+    // The rarity colour (`TileDrawing.cs:9745-9759`): `num12 = item.rare`,
+    // forced to -12 when `item.expert` (`:9750-9753`). The TE stores a
+    // PREFIXED item (`TEDeadCellsDisplayJar.TryPlacing`/`ReadExtraData` call
+    // `Item.Prefix`, `TEDeadCellsDisplayJar.cs:82-83`/`:50-51`), whose
+    // `Item.Prefix` shifts the rarity by +-1/+-2 with the [-1, 11] clamp
+    // (`Item.cs:582-597`); `prefixed_stats` reproduces that shift, so the
+    // base registry `rare` is only the fallback. The `expert` flag stays a
+    // per-type `Item.SetDefaults` registry property.
     let (rare, expert) = match item {
-        Some(it) => crate::registry::get(it.kind).map_or((0, false), |d| (d.rare, d.expert)),
+        Some(it) => crate::registry::get(it.kind).map_or((0, false), |d| {
+            let rare = crate::prefix::prefixed_stats(it.kind, it.prefix as u16)
+                .map_or(d.rare, |s| s.rare);
+            (rare, d.expert)
+        }),
         None => (1, false),
     };
+    // `int num12 = item.rare; if (item.expert) num12 = -12;` (`:9749-9753`):
+    // the fold gates BOTH the HSL recolour and the +46 alpha below.
+    let num12 = if expert { -12 } else { rare };
     let color3 = jar_rarity_color(rare, expert, disco, master_color);
     let hsl = rgb_to_hsl(color3);
     let mut color4 = color3;
-    // `color3 *= 0.25f` (`:9562`) — the XNA byte scale.
+    // `color3 *= 0.25f` (`TileDrawing.cs:9764`) — the XNA byte scale.
     let c3 = [
         (color3[0] as f32 * 0.25) as u8,
         (color3[1] as f32 * 0.25) as u8,
         (color3[2] as f32 * 0.25) as u8,
     ];
     // `if (num12 != -1) color4 = hslToRgb(h, clamp(s+0.5), clamp(l), 127)`
-    // (`:9563-9566`).
-    if rare != -1 {
+    // (`TileDrawing.cs:9765-9768`).
+    if num12 != -1 {
         let s = (hsl[1] + 0.5).clamp(0.0, 1.0);
         let l = hsl[2].clamp(0.0, 1.0);
         let rgb = tr_core::tile_light::hsl_to_rgb(hsl[0], s, l);
@@ -1557,7 +1602,7 @@ fn drain_dead_cells_jar(
             (rgb[2] * 255.0) as u8,
         ];
     }
-    // The +92 row (`value3`, `:9542`, `:9567`): tinted `color3 * 0.25`.
+    // The +92 row (`value3`, `TileDrawing.cs:9769`): tinted `color3 * 0.25`.
     // `Color * float` scales alpha too (`(int)(255 * 0.25)` = 63), so this row
     // is translucent — the plan used to drop that because `tint` was RGB-only.
     let alpha92 = (255.0f32 * 0.25) as u8 as f32 / 255.0;
@@ -1601,10 +1646,10 @@ fn drain_dead_cells_jar(
             context: 40, // `:9580`'s `context:` argument.
         });
     }
-    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`.
-    // A = 127 from `hslToRgb(..., 127)` (`:9565`); the `num12 == -1` arm keeps
-    // `color4 = color3`, i.e. the original opaque alpha.
-    let alpha46 = if rare != -1 { 127.0 / 255.0 } else { 1.0 };
+    // The +46 row (`rectangle2`, `TileDrawing.cs:9741`/`:9787`): tinted `color4`.
+    // A = 127 from `hslToRgb(..., 127)` (`:9767`); the `num12 == -1` arm keeps
+    // `color4 = color3`, i.e. the original opaque alpha (`:9763`).
+    let alpha46 = if num12 != -1 { 127.0 / 255.0 } else { 1.0 };
     let mut dd_mid = dd;
     dd_mid.add_fr_y += 46;
     out.push(DrainSprite {
@@ -2181,6 +2226,65 @@ mod tests {
         assert_eq!(out[0].kind, 83, "the tile id itself stays 83");
     }
 
+    /// Witness: the weather seam hook — `WorldGen.IsAlchemyPlantHarvestable`
+    /// reads the LIVE `Main.raining` / `Main.cloudAlpha` (`WorldGen.cs:66793`/
+    /// `:66805`), not the save snapshot; a waterleaf (83, style 4 =
+    /// `frameX / 18 == 4`) on a dry world draws sheet 84 when the seam reports
+    /// live rain or any cloud, and stays 83 under the dry default.
+    #[test]
+    fn w4_g31_drain_grass_weather_hook_picks_sheet_84() {
+        struct LiveRain {
+            raining: bool,
+            cloud_alpha: f32,
+        }
+        impl DrainCellLight for LiveRain {
+            fn cell_light(
+                &mut self,
+                _world: &World,
+                _x: i32,
+                _y: i32,
+                _kind: u16,
+                _frame_x: i16,
+                _frame_y: i16,
+                base: [f32; 3],
+                _can_do_dust: bool,
+            ) -> [f32; 3] {
+                base
+            }
+            fn weather_ctx(&self, _world: &World) -> tr_core::growth::WeatherCtx {
+                tr_core::growth::WeatherCtx {
+                    raining: self.raining,
+                    cloud_alpha: self.cloud_alpha,
+                    remix_world: false,
+                }
+            }
+        }
+        let mut w = world(20, 40);
+        w.raining = false;
+        w.max_raining = 0.0;
+        put(&mut w, 5, 20, 83, 72, 0); // style 4 = waterleaf (`frameX / 18 == 4`)
+        let wind = calm_wind();
+        let light = LightMap::new();
+        let mut rng = UnifiedRandom::new(1);
+        // The dry world snapshot + default seam -> the green 83 sheet.
+        let mut seam = PlainLight;
+        let mut out = Vec::new();
+        drain_grass(&w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)], &mut out);
+        assert_eq!(out[0].dd.sheet_kind_override, None);
+        assert_eq!(out[0].sheet_kind(), 83);
+        // Live rain from the seam -> sheet 84.
+        let mut seam_rain = LiveRain { raining: true, cloud_alpha: 0.0 };
+        let mut out_rain = Vec::new();
+        drain_grass(&w, &wind, &light, 0.0, &mut rng, &mut seam_rain, false, &[(5, 20)], &mut out_rain);
+        assert_eq!(out_rain[0].dd.sheet_kind_override, Some(84));
+        assert_eq!(out_rain[0].sheet_kind(), 84);
+        // `Main.cloudAlpha > 0f` alone (`WorldGen.cs:66793`) matures it too.
+        let mut seam_cloud = LiveRain { raining: false, cloud_alpha: 0.25 };
+        let mut out_cloud = Vec::new();
+        drain_grass(&w, &wind, &light, 0.0, &mut rng, &mut seam_cloud, false, &[(5, 20)], &mut out_cloud);
+        assert_eq!(out_cloud[0].dd.sheet_kind_override, Some(84));
+    }
+
     // -- DrawAnyDirectionalGrass --------------------------------------------
 
     /// Witness: the four-direction switch (`TileDrawing.cs:8429-8467`) —
@@ -2326,8 +2430,29 @@ mod tests {
             assert!(g.omit_add_fr_x, "{kind} reads the raw tileFrameX (:6178)");
             assert_eq!(g.src_y_add, 0);
         }
-        // Only the three sway ids glow (`:6064-6079`).
+        // Only the three sway ids glow (`:6175-6190`).
         assert!(windy_grass_glow(2, [0.0, 0.0, 0.0], 255).is_none());
+    }
+
+    /// Witness: `Lighting.GetColor` truncates `(int)(color.X * 255f)` and
+    /// clamps at 255 (`Lighting.cs:230-245`); the 637 glow lerp
+    /// (`Color.Lerp(White, color, 0.75f)`, `TileDrawing.cs:6189`) must
+    /// TRUNCATE the light float to a byte, not round it: 0.41 * 255 = 104.55
+    /// -> 104 (`round` gave 105), lerp = 141.75 -> 141 (not 142).
+    #[test]
+    fn w4_g31_windy_grass_glow_637_truncates_the_light_byte() {
+        let g = windy_grass_glow(637, [0.41, 0.41, 0.41], 255).unwrap();
+        let expected = 141.0f32 / 255.0;
+        for ch in 0..3 {
+            assert!(
+                (g.color[ch] - expected).abs() < 1e-5,
+                "channel {ch}: expected {expected} (byte 141), got {}",
+                g.color[ch]
+            );
+        }
+        // The clamp: a float above 1 clamps to 255 before the lerp -> white.
+        let g_hi = windy_grass_glow(637, [1.25, 1.25, 1.25], 255).unwrap();
+        assert!((g_hi.color[0] - 1.0).abs() < 1e-5);
     }
 
     /// Witness: the 493 golf-flag flip (`TileDrawing.cs:8983-8997`) — the
@@ -2421,9 +2546,11 @@ mod tests {
         );
     }
 
-    /// Witness: the 660 fairy-jar bottom row (`TileDrawing.cs:9505-9519`) —
+    /// Witness: the 660 fairy-jar bottom row (`TileDrawing.cs:9704-9721`) —
     /// the bottom-row cell gets an `Extra_260` white+HSL pair (A=127 glow),
-    /// the upper cell does not; BOTH cells still draw their tile sprite.
+    /// the upper cell does not; BOTH cells still draw their tile sprite. Both
+    /// `Extra_260` quads are unpainted (`Color.White` at `:9708-9709`, the
+    /// `hslToRgb` colour at `:9715-9720`), so `DrainFairyJar` carries no paint.
     #[test]
     fn w4_g31_multi_tile_vine_fairy_jar_bottom_glow() {
         let mut w = world(20, 40);
@@ -2668,15 +2795,17 @@ mod tests {
             false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points, &mut sprites, &mut fairy,
             &mut rising, &mut jars, &mut flames,
         );
-        // 4 multi-tile cells (pass 2, `i` then `j`: `:8754`) then the grass
-        // cell (pass 6) — the shared stream is drained in that order.
+        // 4 multi-tile cells (pass 2, x outer / y inner: `TileDrawing.cs:9142-9145`)
+        // then the grass cell (pass 6) — the shared stream is drained in that order.
         let order: Vec<(i32, i32)> = seam.cells.iter().map(|c| (c.0, c.1)).collect();
         assert_eq!(
             order,
             vec![(5, 20), (5, 21), (6, 20), (6, 21), (9, 20)],
             "the per-cell rolls must follow POST_DRAW_DRAIN_ORDER"
         );
-        // The flags are the 5 `Next(4)` draws of one stream (`:8346`/`:8403`).
+        // The flags are the 5 `Next(4)` draws of one stream: the 4
+        // MultiTileGrassInWind cells at `TileDrawing.cs:9165` then DrawGrass at
+        // `:8527` (the AnyDirectionalGrass twin is `:8585`).
         let mut replay = UnifiedRandom::new(1);
         let expected: Vec<bool> = (0..5).map(|_| replay.next_max(4) == 0).collect();
         let flags: Vec<bool> = seam.cells.iter().map(|c| c.2).collect();
@@ -2699,8 +2828,8 @@ mod tests {
 
     // -- The rarity colour + rgbToHsl ---------------------------------------
 
-    /// Witness: `jar_rarity_color` (`TileDrawing.cs:9552-9557` +
-    /// `Item.GetPopupRarityColor`, `Item.cs:652-707`).
+    /// Witness: `jar_rarity_color` (`TileDrawing.cs:9745-9759` +
+    /// `Item.GetPopupRarityColor`, `Item.cs:647-702`).
     #[test]
     fn w4_g31_jar_rarity_color_table() {
         assert_eq!(jar_rarity_color(1, false, [0, 0, 0], 0.0), [150, 150, 255]);
@@ -2714,7 +2843,7 @@ mod tests {
         assert_eq!(jar_rarity_color(0, false, [0, 0, 0], 0.0), [255, 255, 255]);
     }
 
-    /// Witness: `Main.rgbToHsl` (`Main.cs:47944-47980`) — pure red is hue 0,
+    /// Witness: `Main.rgbToHsl` (`Main.cs:49280-49318`) — pure red is hue 0,
     /// the grey axis has saturation 0.
     #[test]
     fn w4_g31_rgb_to_hsl_red_and_grey() {
@@ -2725,5 +2854,118 @@ mod tests {
         let grey = rgb_to_hsl([128, 128, 128]);
         assert_eq!(grey[0], 0.0);
         assert_eq!(grey[1], 0.0);
+    }
+
+    // -- The 698 dead-cells jar lid rarity ----------------------------------
+
+    /// Builds a 698 anchor world with a `TEDeadCellsDisplayJar` TE holding
+    /// `item` (`TileEntity.TryGetAt<TEDeadCellsDisplayJar>(topLeftX, topLeftY)`,
+    /// `TileDrawing.cs:9722`).
+    fn dead_cells_world(item: tr_core::tile_entities::TeItem) -> World {
+        let mut w = world(20, 40);
+        put(&mut w, 5, 20, 698, 0, 0);
+        let id = w
+            .tile_entities
+            .place_unchecked(tr_core::tile_entities::TeKind::DeadCellsDisplayJar, 5, 20);
+        if let Some(e) = w.tile_entities.by_id_mut(id) {
+            e.data = tr_core::tile_entities::TeData::Item(Some(item));
+        }
+        w
+    }
+
+    /// Runs [`drain_dead_cells_jar`] for the anchor at (5, 20): `sprites[0]`
+    /// is the `+92` row and `sprites[1]` the `+46` rarity row
+    /// (`TileDrawing.cs:9769` / `:9787`).
+    fn run_dead_cells_jar(w: &World, disco: [u8; 3]) -> (Vec<DrainSprite>, Vec<DrainJarItem>) {
+        let mut out = Vec::new();
+        let mut items = Vec::new();
+        let dd = draw_data(698, 5, 20, 0, 0, 0, false);
+        drain_dead_cells_jar(
+            w, 5, 20, 5, 20, 0, dd, 0, [0.0, 0.0], 0.0, [0.0, 0.0],
+            [1.0, 1.0, 1.0], disco, 1.0, &mut items, &mut out,
+        );
+        (out, items)
+    }
+
+    /// Witness: the 698 jar lid rarity is the PREFIX-shifted `item.rare`
+    /// (`Item.Prefix`, `Item.cs:582-597`; `TEDeadCellsDisplayJar.TryPlacing`/
+    /// `ReadExtraData` apply it at `TEDeadCellsDisplayJar.cs:82-83`/`:50-51`),
+    /// not the base type's registry rare (`TileDrawing.cs:9749`). Iron Pickaxe
+    /// (kind 1, rare 0) + prefix 4 "Massive" shifts rare to 2 (green lid).
+    #[test]
+    fn w4_g31_dead_cells_jar_lid_uses_the_prefixed_rare() {
+        use tr_core::tile_entities::TeItem;
+        let base = crate::registry::get(1).expect("item 1 row");
+        assert_eq!(base.rare, 0);
+        let shifted = crate::prefix::prefixed_stats(1, 4).expect("item 1 row");
+        assert_eq!(shifted.rare, 2, "prefix 4 shifts rare 0 -> 2 (Item.cs:582-585)");
+        let (plain, _) = run_dead_cells_jar(
+            &dead_cells_world(TeItem { kind: 1, prefix: 0, stack: 1 }),
+            [0, 0, 0],
+        );
+        let (prefixed, _) = run_dead_cells_jar(
+            &dead_cells_world(TeItem { kind: 1, prefix: 4, stack: 1 }),
+            [0, 0, 0],
+        );
+        assert_eq!(plain.len(), 2);
+        assert_eq!(prefixed.len(), 2);
+        // The +46 row is `hslToRgb(hsl(color3), clamp(s+0.5), clamp(l))`
+        // (`TileDrawing.cs:9761-9768`) of the rare-2 green popup colour.
+        let color3 = jar_rarity_color(2, false, [0, 0, 0], 0.0);
+        let hsl = rgb_to_hsl(color3);
+        let rgb = tr_core::tile_light::hsl_to_rgb(
+            hsl[0],
+            (hsl[1] + 0.5).clamp(0.0, 1.0),
+            hsl[2].clamp(0.0, 1.0),
+        );
+        for ch in 0..3 {
+            let expected = (rgb[ch] * 255.0) as u8 as f32 / 255.0;
+            assert!(
+                (prefixed[1].tint[ch] - expected).abs() < 1e-3,
+                "channel {ch}: expected {expected}, got {}",
+                prefixed[1].tint[ch]
+            );
+        }
+        assert_ne!(prefixed[1].tint, plain[1].tint, "prefix 4 must recolour the lid");
+        assert!((prefixed[1].alpha - 127.0 / 255.0).abs() < 1e-6);
+    }
+
+    /// Witness: `num12 != -1` gates the HSL recolour + A=127 (`TileDrawing.cs:
+    /// 9765-9768`), where `num12 = item.rare` then forced to -12 when
+    /// `item.expert` (`:9749-9753`). Item 3097 (EoC Shield, expert, rare 1)
+    /// with prefix 8 shifts its rare to -1 (`Item.cs:590-597`), so the raw
+    /// rare is -1 but `num12` is -12: the +46 row must still recolour and
+    /// carry A=127.
+    #[test]
+    fn w4_g31_dead_cells_jar_expert_gate_uses_num12() {
+        use tr_core::tile_entities::TeItem;
+        let def = crate::registry::get(3097).expect("item 3097 row");
+        assert!(def.expert, "3097 is an expert row");
+        let shifted = crate::prefix::prefixed_stats(3097, 8).expect("item 3097 row");
+        assert_eq!(shifted.rare, -1, "prefix 8 shifts rare 1 -> -1 (Item.cs:590-597)");
+        let (out, _) = run_dead_cells_jar(
+            &dead_cells_world(TeItem { kind: 3097, prefix: 8, stack: 1 }),
+            [10, 20, 30],
+        );
+        assert_eq!(out.len(), 2);
+        // expert -> num12 = -12 -> disco `color3` (`TileDrawing.cs:9750-9756`).
+        let hsl = rgb_to_hsl([10, 20, 30]);
+        let rgb = tr_core::tile_light::hsl_to_rgb(
+            hsl[0],
+            (hsl[1] + 0.5).clamp(0.0, 1.0),
+            hsl[2].clamp(0.0, 1.0),
+        );
+        for ch in 0..3 {
+            let expected = (rgb[ch] * 255.0) as u8 as f32 / 255.0;
+            assert!(
+                (out[1].tint[ch] - expected).abs() < 1e-3,
+                "channel {ch}: expected {expected}, got {}",
+                out[1].tint[ch]
+            );
+        }
+        assert!(
+            (out[1].alpha - 127.0 / 255.0).abs() < 1e-6,
+            "num12 = -12 != -1 must give the A=127 row (raw rare was -1)"
+        );
     }
 }
