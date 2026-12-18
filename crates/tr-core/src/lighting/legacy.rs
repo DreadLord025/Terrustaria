@@ -1,4 +1,4 @@
-//! `Terraria.Graphics.Light.LegacyLighting` (LegacyLighting.cs, 1442 lines) —
+//! `Terraria.Graphics.Light.LegacyLighting` (LegacyLighting.cs, 1517 lines) —
 //! the pre-1.2 per-tile light engine the White/Retro/Trippy modes select
 //! (`Lighting.Mode` setter, `Lighting.cs:29-61`: White → `LegacyEngine.Mode=1`,
 //! Retro → 2, Trippy → 3; Color → the new RGB engine, which stays in
@@ -32,8 +32,8 @@
 //! - `_swipeRandom` / the scanner's `_random` are `CreateWithRandomSeed()` in
 //!   vanilla (session-nondeterministic); the port pins deterministic seeds,
 //!   the S1-A-6 `LightMap.blur_rng` precedent. Stream *order* is exact:
-//!   `NextSeed()` after every swipe pass (`:1082`), `WithModifier(i*1000+j)`
-//!   per wet cell (`:1250`), `Next(98,100)` per wet decay draw.
+//!   `NextSeed()` after every swipe pass (`:1093`), `WithModifier(i*1000+j)`
+//!   per wet cell (`:1306`), `Next(98,100)` per wet decay draw.
 //! - The Wall-of-Flesh `gross` light block (`:678-717`) is ported (S1-E-19d)
 //!   through [`LegacyInputs::wof_gross`] — the driver resolves
 //!   `Main.wofNPCIndex >= 0 && Main.player[Main.myPlayer].gross` and the
@@ -116,6 +116,14 @@ pub struct MapLightExport<'a> {
     /// `Main.updateMap` (`:432`) as `[x, y, w, h]` — set on a completed
     /// export; the C# `try/catch` abort (`:351-357`) leaves it untouched.
     pub update_map: Option<Rect>,
+    /// The per-frame `Main.SceneMetrics` snapshot the export's
+    /// `Main.Map.UpdateLighting` (`:429` → `WorldMap.cs:56` →
+    /// `MapHelper.CreateMapTile`) reads: the `461` zone tint
+    /// (`MapHelper.cs:2111-2124`) and the `sceneArea`/`sceneSnowiness`
+    /// background arm (`:2045-2068`). `None` keeps the old scene-less
+    /// fallback (zone option 0 / map snow scan); the frame driver sets
+    /// `Some(&scene_metrics)` beside its `legacy_light_export` borrow.
+    pub scene: Option<&'a crate::scene::SceneMetrics>,
 }
 
 impl<'a> MapLightExport<'a> {
@@ -132,6 +140,7 @@ impl<'a> MapLightExport<'a> {
             map_enabled,
             changed: Vec::new(),
             update_map: None,
+            scene: None,
         }
     }
 }
@@ -280,7 +289,7 @@ pub struct LegacyLighting {
     /// The latest `Camera.UnscaledSize` snapshot, written at the head of
     /// `ProcessArea`. C# `Clear`/`AddLight` read the live camera
     /// (`:626-627`, `:263`) between frames; the port has no camera handle, so
-    /// this snapshot is the closest equivalent (see `ensure_size`).
+    /// this snapshot is the closest equivalent (see `rebuild`).
     last_size: [f32; 2],
     /// `_swipeRandom` (`:198`, `CreateWithRandomSeed()` at `:1440` — pinned
     /// deterministically here, see the module note).
@@ -477,12 +486,18 @@ impl LegacyLighting {
         lights: &[DynamicLight],
         mut map_export: Option<&mut MapLightExport<'_>>,
     ) {
-        // `Rebuild` runs before the frame's `AddLight` sources reach the
-        // engine (`LegacyLighting.cs:221-256` is a resize-time call), so size
-        // the array FIRST: a realloc here would otherwise clear `_tempLights`
-        // after this frame's sources were accumulated (`:225`).
+        // `Rebuild` (`LegacyLighting.cs:221-256`) is a `Lighting.Initialize`
+        // event (`Lighting.cs:89-98`: startup `Main.cs:6871`, resolution
+        // change `:68265`, capture boundaries `:58332`/`:58692`), NOT a
+        // per-frame call. The port folds it into the first frame and every
+        // camera-size change (the C# sizes from `_camera.UnscaledSize`), BEFORE
+        // this frame's `AddLight` sources reach the engine (`:225` clears the
+        // dictionary even when the arrays already fit, `:236-239`).
+        let rebuild = self.states.is_empty() || self.last_size != camera_size;
         self.last_size = camera_size;
-        self.ensure_size(camera_size);
+        if rebuild {
+            self.rebuild(camera_size);
+        }
         // The between-frame `AddLight` accumulation (`Lighting.cs:157-163`).
         for l in lights {
             self.add_light(l.x, l.y, l.rgb);
@@ -560,13 +575,25 @@ impl LegacyLighting {
         self.last_camera = Some(camera_pos);
     }
 
-    /// `Rebuild`'s array sizing (`:233-256`): `(screen/16 + 90 + 10)` columns
-    /// and rows. The C# guard returns only when BOTH axes already fit and
-    /// otherwise reallocates to the exact `num×num2` (`:236-255`), so a mixed
-    /// resize shrinks the over-large axis. The port folds the call into
-    /// `process_area` (every frame, not only a resize); the cheap early return
-    /// keeps the realloc/dictionary clear (`:225`) to resize frames only.
-    fn ensure_size(&mut self, camera_size: [f32; 2]) {
+    /// `Rebuild` (`:221-256`), called by `Lighting.Initialize`
+    /// (`Lighting.cs:89-98`) at startup, on a resolution change and around a
+    /// camera capture — not every frame. The port folds the event into
+    /// [`Self::process_area`]'s first frame and camera-size changes. C#
+    /// recreates `_tempLights` on EVERY call unless a capture is running,
+    /// BEFORE the array-fit check and early return (`:223-226` vs
+    /// `:236-239`), so a rebuild whose new size still fits (a resolution
+    /// shrink) still drops the dictionary. The C# `_swipe` / `_threadSwipes` /
+    /// `_lightMap.SetSize` resets (`:227-235`) have no state in the
+    /// sequential port. The size guard returns only when BOTH axes already
+    /// fit and otherwise reallocates to the exact `num × num2`
+    /// (`:240-255`), so a mixed resize shrinks the over-large axis.
+    pub fn rebuild(&mut self, camera_size: [f32; 2]) {
+        // `:223-226`: re-create the dictionary only when no capture is
+        // running — a capture keeps the retained `AddLight` entries alive
+        // across the rebuild.
+        if !self.capturing {
+            self.temp_lights.clear();
+        }
         let num = camera_size[0] as i32 / 16 + 90 + 10;
         let num2 = camera_size[1] as i32 / 16 + 90 + 10;
         if self.sw >= num && self.sh >= num2 && !self.states.is_empty() {
@@ -576,12 +603,6 @@ impl LegacyLighting {
         self.states = vec![State::default(); (num * num2) as usize];
         self.sw = num;
         self.sh = num2;
-        // `:223-226`: `Rebuild` re-creates the dictionary only when no
-        // capture is running — a capture keeps the retained `AddLight`
-        // entries alive across the resize.
-        if !self.capturing {
-            self.temp_lights.clear();
-        }
     }
 
     /// `UpdateLightToSkyColor` (`:435-471`): when the sky colour changed, the
@@ -647,6 +668,11 @@ impl LegacyLighting {
     ) {
         // `:373`.
         *m.map_time = m.map_time_max;
+        // The scene snapshot is read through the live `Main.SceneMetrics`
+        // inside `Main.Map.UpdateLighting` (`:429` → `MapHelper.cs:2045-2068`
+        // / `:2111-2124`); copy the borrow out of `m` before the mutable tile
+        // borrow in the walk.
+        let scene = m.scene;
         // `:374-382`: the scaled view rect. `Camera.ScaledSize = UnscaledSize
         // - Translation * 2` (`Camera.cs:14`), `ScaledPosition =
         // UnscaledPosition + Translation` (`:12`).
@@ -730,8 +756,9 @@ impl LegacyLighting {
                 if (b > 18 || old_light > 0) && b < 22 {
                     b = 22;
                 }
-                // `:429`: `Main.Map.UpdateLighting(i, j, b)`.
-                if crate::map::update_map_lighting(world, m.tiles, i, j, b) {
+                // `:429`: `Main.Map.UpdateLighting(i, j, b)` — the shared
+                // `WorldMap.cs:49-63` port with the live scene snapshot.
+                if crate::map::update_map_lighting_with_scene(world, m.tiles, i, j, b, scene) {
                     m.changed.push((i, j));
                 }
             }
@@ -1069,7 +1096,9 @@ impl LegacyLighting {
                 return;
             }
             for l in num5..=num6 {
-                // `:698`: `[l - _expandedRectTop]` — the row IS world-anchored.
+                // `:698`: `[l - _expandedRectTop]` — the index uses the world
+                // row, but `_expandedRectTop` is camera-derived (`:321-324`,
+                // `:720-721`), so the local band stays camera-anchored.
                 let ly = l - self.expanded[2];
                 if ly < 0 || ly >= self.sh {
                     return;
@@ -1507,7 +1536,7 @@ fn swipe_pass(
                         if s.r2 > carry[0] {
                             carry[0] = s.r2;
                         } else {
-                            // `:1229` promotes the f32 `num4` to double before
+                            // `:1285` promotes the f32 `num4` to double before
                             // comparing to the double literal 0.0185, so the
                             // exactly-representable 0.0185f (0.018500000238…)
                             // is NOT `<=` and the cell still takes the carry
@@ -1533,13 +1562,13 @@ fn swipe_pass(
                             } else if s.cracked {
                                 decay.neg3
                             } else if s.wet {
-                                // `:1250-1251`: one WithModifier per wet cell,
+                                // `:1306-1307`: one WithModifier per wet cell,
                                 // one Next(98,100) draw per decay. The cast is
                                 // the C# `(ulong)(i * 1000 + j)` — wrapping.
                                 let mut r = rng.with_modifier_u64(
                                     (outer.wrapping_mul(1000).wrapping_add(j)) as i32 as u64,
                                 );
-                                // `:1251`: `num4 * ((wetLightR * (float)Next(98,100))
+                                // `:1307`: `num4 * ((wetLightR * (float)Next(98,100))
                                 // * 0.01f)` — the draw is multiplied into the wet
                                 // factor BEFORE the single 0.01f scaling (E1-10;
                                 // `wet_r * (roll * 0.01)` differs by ULPs).
@@ -1619,7 +1648,7 @@ mod tests {
 
     #[test]
     fn retro_swipe_falloff_table_is_exact() {
-        // doColors_Mode2_Swipe (`:1273-1329`): a 1.0 seed subtracts 0.04 per
+        // doColors_Mode2_Swipe (`:1329-1396`): a 1.0 seed subtracts 0.04 per
         // air cell; the backward sweep raises from the other side. Hand-derived
         // over one column, forward [0,8), backward [11,4).
         let (sw, sh) = (1, 12);
@@ -1659,7 +1688,7 @@ mod tests {
         for k in 0..12 {
             assert_eq!(states[k].r2, expect[k], "retro cell {k}");
         }
-        // The solid gate subtracts 0.16 instead (`:1315`).
+        // The solid gate subtracts 0.16 instead (`:1373`).
         let mut states2 = vec![State::default(); 12];
         states2[2].r2 = 1.0;
         states2[4].stop = true;
@@ -1688,7 +1717,7 @@ mod tests {
 
     #[test]
     fn white_swipe_multiplies_and_does_not_bleed_colour() {
-        // doColors_Mode1_Swipe (`:1192-1271`): the carry multiplies by 0.9
+        // doColors_Mode1_Swipe (`:1248-1327`): the carry multiplies by 0.9
         // per air cell and ONLY R2 is touched — G2/B2 keep their seed values
         // (the no-colour-bleed property of White mode).
         let mut states = vec![State::default(); 12];
@@ -1727,7 +1756,7 @@ mod tests {
         }
         assert_eq!(states[5].g2, 0.5, "G2 must not bleed");
         assert_eq!(states[5].b2, 0.2, "B2 must not bleed");
-        // The 0.0185 cutoff (`:1229`): 0.9^37 ≈ 0.0203 > 0.0185 >= 0.9^38
+        // The 0.0185 cutoff (`:1285`): 0.9^37 ≈ 0.0203 > 0.0185 >= 0.9^38
         // ≈ 0.0183, so cell 37 is the last lit one on a forward-only sweep.
         let mut long = vec![State::default(); 60];
         long[0].r2 = 1.0;
@@ -1753,7 +1782,7 @@ mod tests {
 
     #[test]
     fn white_wet_decay_uses_the_swipe_random_stream() {
-        // `:1250-1251`: WithModifier((ulong)(i*1000+j)).Next(98,100)*0.01,
+        // `:1306-1307`: WithModifier((ulong)(i*1000+j)).Next(98,100)*0.01,
         // scaled by wet_r. The draw must match the FastRandom reference.
         let mut states = vec![State::default(); 12];
         states[2].r2 = 1.0;
@@ -1786,7 +1815,7 @@ mod tests {
         let mut reference = FastRandom::new(0).with_modifier_u64(3);
         let draw = reference.next_range(98, 100);
         assert!(draw == 98 || draw == 99);
-        // `:1251`: `num4 * ((wetLightR * (float)Next(98,100)) * 0.01f)` — the
+        // `:1307`: `num4 * ((wetLightR * (float)Next(98,100)) * 0.01f)` — the
         // draw is folded into the wet factor FIRST, then one 0.01f (E1-10).
         let expected = 0.9f32 * ((wet_r * draw as f32) * 0.01);
         assert_eq!(states[4].r2, expected, "wet decay must ride the RNG draw");
@@ -1822,7 +1851,7 @@ mod tests {
         let seed = engine.get_color(48, 48);
         assert!(seed[0] > 0.5, "torch seed {seed:?}");
         let s = seed[0];
-        // White multiplies by 0.9 per air cell (`:933`), no colour bleed.
+        // White multiplies by 0.9 per air cell (`:944`), no colour bleed.
         assert_eq!(engine.get_color(49, 48), [s * 0.9; 3]);
         assert_eq!(engine.get_color(48, 49), [s * 0.9; 3]);
         assert_eq!(engine.get_color(49, 49), [s * 0.9 * 0.9; 3]);
@@ -1949,7 +1978,7 @@ mod tests {
     }
 
     /// E1-9: C# `if ((double)num4 <= 0.0185)` promotes the f32 carry to double
-    /// before the compare (`LegacyLighting.cs:1229`). With a unit decay the
+    /// before the compare (`LegacyLighting.cs:1285`). With a unit decay the
     /// carry is held at exactly `0.0185f` (= 0.018500000238…), which is
     /// *greater* than the double literal, so the next cells still take the
     /// carry. The old f32/f32 compare took the `continue` and left them dark.
@@ -2167,6 +2196,34 @@ mod tests {
         assert_eq!(engine.temp_lights.len(), 1, "a paused frame keeps them");
     }
 
+    /// `Rebuild` (`LegacyLighting.cs:221-256`) recreates `_tempLights`
+    /// (`:223-226`) BEFORE the array-fit early return (`:236-239`): a
+    /// resolution shrink that leaves the existing arrays large enough still
+    /// drops the dictionary unless a capture is running. (`Main.cs:68265` is
+    /// the resolution-change `Lighting.Initialize` → `Rebuild` site.)
+    #[test]
+    fn rebuild_clears_temp_lights_even_when_the_array_already_fits() {
+        let w = torch_world();
+        let (pos, size) = camera();
+        let params = LightParams::default();
+        let inputs = LegacyInputs::default();
+        let mut engine = LegacyLighting::new(LightMode::Retro);
+        engine.process_area(&w, pos, size, &params, &inputs, &[], None);
+        engine.add_light(48, 48, [0.5; 3]);
+        assert_eq!(engine.temp_lights.len(), 1);
+        let smaller = [size[0] - 16.0, size[1] - 16.0];
+        engine.process_area(&w, pos, smaller, &params, &inputs, &[], None);
+        assert!(
+            engine.temp_lights.is_empty(),
+            "Rebuild clears the dictionary before the fit early return"
+        );
+        // The same rebuild while capturing keeps the retained entries (`:223`).
+        engine.set_capturing(true);
+        engine.add_light(48, 48, [0.5; 3]);
+        engine.process_area(&w, pos, size, &params, &inputs, &[], None);
+        assert_eq!(engine.temp_lights.len(), 1, "a capture keeps the entries");
+    }
+
     #[test]
     fn actuated_block_does_not_stop_legacy_light() {
         // GetTileMask's `!tile.inActive()` gate (`TileLightScanner.cs:68`) —
@@ -2197,15 +2254,29 @@ mod tests {
         run_cycle(&mut engine, &w, &LegacyInputs::default());
         let lava = engine.get_color(60, 48);
         assert!(lava[0] > 0.3, "lava seed {lava:?}");
-        // Water cells subtract wet_r = neg*1.2 (`:992`).
+        // Water cells subtract wet_r = neg*1.2 (`:1003`).
         let j = w.index(44, 48);
         w.tiles[j].liquid = 255;
         let mut engine2 = LegacyLighting::new(LightMode::Retro);
         run_cycle(&mut engine2, &w, &LegacyInputs::default());
         let seed = engine2.get_color(48, 48)[0];
-        let wet = engine2.get_color(44, 48)[0];
-        // Three air steps left to the water edge, then the wet gate.
-        assert!(wet < seed - 3.0 * 0.04, "water must decay faster: {wet}");
+        // Mode 2 stores the arriving carry into the cell BEFORE subtracting
+        // the decay (`:1369` then `:1379-1381`): (44,48) holds the plain
+        // four-air-step value seed - 4*0.04 regardless of wet_r, and the wet
+        // subtrahend only rides the carry into the cell after the water.
+        let wet_cell = engine2.get_color(44, 48)[0];
+        let after_water = engine2.get_color(43, 48)[0];
+        let mut plain = seed;
+        for _ in 0..4 {
+            plain -= 0.04f32;
+        }
+        let mut after = plain;
+        after -= 0.04f32 * 1.2f32; // _wetLightR = _negLight * 1.2f (`:1003`)
+        assert_eq!(wet_cell, plain, "the water cell keeps the pre-wet carry");
+        assert_eq!(
+            after_water, after,
+            "the wet decay must shift the cell after the water"
+        );
     }
 
     // ---- S1-E-19 wave B: the minimap light export (tests-as-code, code-only
@@ -2242,7 +2313,7 @@ mod tests {
         // run with the seam attached every frame must present byte-identical
         // light AND leave both RNG seeds where the seam-less run left them.
         // Wet cells beside the torch force real `WithModifier`/`Next(98,100)`
-        // swipe draws (`:1250-1251`), so the witness is not vacuous.
+        // swipe draws (`:1306-1307`), so the witness is not vacuous.
         let mut w = torch_world();
         for x in [46, 47] {
             let i = w.index(x, 48);
@@ -2488,6 +2559,49 @@ mod tests {
         assert_eq!(update_map, Some([90, 52, 21, 16]));
     }
 
+    #[test]
+    fn map_export_forwards_the_scene_snapshot() {
+        // `LegacyLighting.cs:429` → `WorldMap.cs:56` → `MapHelper.CreateMapTile`:
+        // inside `sceneArea` the snow background reads
+        // `(byte)(Clamp(sceneSnowiness, 0, 1) * 255)` (`MapHelper.cs:2065-2068`),
+        // not the scene-less map scan. A 400-row world keeps the exported
+        // rows above the underworld layer (`height - 200`); the camera window
+        // is the 200x150 fixture's.
+        let mut w = World::new("export_scene".into(), 200, 400);
+        w.world_surface = 40.0;
+        let pos = [1440.0, 840.0];
+        let size = [320.0, 240.0];
+        let mut engine = LegacyLighting::new(LightMode::White);
+        seed_presented(&mut engine, &w, pos, size);
+        let table = crate::map::color_table();
+        let x = w.index(100, 60);
+
+        // Scene-less export: the map scan sees no snow → b = 0.
+        let mut tiles = vec![crate::map::MapTile::default(); (w.width * w.height) as usize];
+        let mut map_time = 0i32;
+        let mut e = MapLightExport::new(&mut tiles, &mut map_time, 0, true);
+        engine.try_updating_map_with_light(&w, pos, size, &LegacyInputs::default(), &mut e);
+        drop(e);
+        assert_eq!(tiles[x].ty, table.dirt_position, "no scene → map snow scan");
+
+        // With the snapshot centred on the window and snowiness = 1
+        // (`SnowTileMax = 6000`), the sceneArea arm forces b = 255.
+        let mut scene = crate::scene::SceneMetrics::new();
+        scene.tile_center = (100, 60);
+        scene.snow_tile_count = 6000;
+        let mut tiles_scene = vec![crate::map::MapTile::default(); (w.width * w.height) as usize];
+        let mut map_time2 = 0i32;
+        let mut e2 = MapLightExport::new(&mut tiles_scene, &mut map_time2, 0, true);
+        e2.scene = Some(&scene);
+        engine.try_updating_map_with_light(&w, pos, size, &LegacyInputs::default(), &mut e2);
+        drop(e2);
+        assert_eq!(
+            tiles_scene[x].ty,
+            table.dirt_position + 255,
+            "sceneSnowiness = 1 forces b = 255 inside sceneArea"
+        );
+    }
+
     // ---- S1-E-19d: the WoF gross light block (tests-as-code, code-only
     // mode — written, not run; see ANALYSIS "The WoF gross light block").
 
@@ -2563,13 +2677,16 @@ mod tests {
     }
 
     #[test]
-    fn wof_gross_strip_is_screen_anchored_in_x_world_anchored_in_y() {
+    fn wof_gross_strip_is_screen_anchored_in_x_camera_anchored_in_y() {
         // The C# quirk kept verbatim: `:695` indexes `_states[k - num7]` —
         // the strip's COLUMNS are screen-anchored (local 0..8) whatever the
-        // WoF's world x or facing (`:685` only shifts the loop variable),
-        // while `:698`'s rows are world-anchored (`l - _expandedRectTop`).
-        // Two engines with different positions/facings must write the SAME
-        // local cells; a different camera y must move the rows.
+        // WoF's world x or facing (`:685` only shifts the loop variable).
+        // The ROWS index `l - _expandedRectTop` (`:698`), and both
+        // `num5/num6` (`:682-683`) and `_expandedRectTop` (`:321-324`)
+        // derive from the SAME camera, so the local band stays 31..=66 when
+        // the camera moves and only the WORLD rows shift. Two engines with
+        // different positions/facings must write the SAME local cells; a
+        // camera 16 px lower must keep that same local band.
         let (_w, mut a, pos, size) = gross_engine();
         let (_w2, mut b, _p2, _s2) = gross_engine();
         a.wof_gross_light(
@@ -2591,21 +2708,42 @@ mod tests {
                 "cell {i} — x/facing must not move the strip"
             );
         }
-        // Camera 16 px lower → num5/num6 shift one tile → the lit row band
-        // moves down one local row.
-        let (_w3, mut c, _p3, _s3) = gross_engine();
+        // Camera 16 px lower: ProcessArea re-derives `_expandedRectTop`
+        // from the shifted camera (11 -> 12) and num5/num6 shift one tile too
+        // (42..=77 -> 43..=78), so `l - _expandedRectTop` stays local 31..=66.
+        let mut w3 = World::new("gross".into(), 200, 400);
+        w3.world_surface = 0.0;
+        let shifted = [pos[0], pos[1] + 16.0];
+        let params = LightParams::default();
+        let inputs = LegacyInputs::default();
+        let mut c = LegacyLighting::new(LightMode::White);
+        c.process_area(&w3, shifted, size, &params, &inputs, &[], None);
         c.wof_gross_light(
             WofGrossLight { position_x: 1600.0, direction: 1 },
             1.0,
-            [pos[0], pos[1] + 16.0],
+            shifted,
             size,
         );
-        let ly_a = 50;
-        assert!(a.states[(4 * a.sh + ly_a) as usize].r2 > 0.0);
-        // The band's top row: a lit at world y 42 (ly 31), c at 43 (ly 32).
-        assert_eq!(a.states[(4 * a.sh + 31) as usize].r2 > 0.0, true);
-        assert_eq!(c.states[(4 * c.sh + 31) as usize].r2 > 0.0, false);
-        assert_eq!(c.states[(4 * c.sh + 32) as usize].r2 > 0.0, true);
+        assert_eq!(a.expanded[2], 11);
+        assert_eq!(c.expanded[2], 12, "the camera shift moves the rect top");
+        // World rows move with the camera: a lights 42..=77, c lights 43..=78.
+        assert_eq!((a.expanded[2] + 31, a.expanded[2] + 66), (42, 77));
+        assert_eq!((c.expanded[2] + 31, c.expanded[2] + 66), (43, 78));
+        for i in 0..a.states.len() {
+            assert_eq!(
+                [a.states[i].r2, a.states[i].g2, a.states[i].b2],
+                [c.states[i].r2, c.states[i].g2, c.states[i].b2],
+                "cell {i} — the camera shift must keep the same local band"
+            );
+        }
+        for lx in 0..9 {
+            for ly in 0..a.sh {
+                let lit_a = a.states[(lx * a.sh + ly) as usize].r2 > 0.0;
+                assert_eq!(lit_a, (31..=66).contains(&ly), "band {lx},{ly}");
+            }
+        }
+        // The column after the strip stays dark on the shifted engine too.
+        assert_eq!(c.states[(9 * c.sh + 50) as usize].r2, 0.0);
     }
 
     #[test]
