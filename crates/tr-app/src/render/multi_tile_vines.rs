@@ -465,7 +465,7 @@ pub(crate) fn draw_vine_cell(
     if sw.jar_698 {
         quads += draw_dead_cells_jar(
             r, lookups, atlas, world, tile, dd, tf, sw, tlx, tly, tx, ty, tint,
-            vector5, params,
+            anim_time, vector5, params,
         );
     }
     // The 592 glowmask (`:9585-9588`): `Glow_294`, white-alpha-0, same rect.
@@ -504,6 +504,11 @@ pub(crate) fn draw_vine_cell(
             let dx = tr_core::flame::random_int(&mut seed, fd.rx.0, fd.rx.1) as f32 * fd.mx;
             let dy = tr_core::flame::random_int(&mut seed, fd.ry.0, fd.ry.1) as f32 * fd.my;
             if let Some(fuv) = flame_uv(fx, fy) {
+                // `TileDrawing.cs:9803`: the flame tail draws with the cell's
+                // `tileSpriteEffect` — `FlipHorizontally` for 270/271/581 on
+                // even x (`:5643-5670`, 660 `:5672-5696`) — so the flame/glow
+                // uv mirrors with the base tile quad (`:9711`).
+                let fuv = flip_uv(fuv, dd.flip);
                 r.push_sprite_origin_rot(
                     [sw.pos[0] + dx, sw.pos[1] + dy], [dw, dh], fuv, fd.color,
                     sw.rot, sw.origin,
@@ -525,10 +530,29 @@ fn jar_item_scale(it: tr_core::tile_entities::TeItem) -> f32 {
     crate::prefix::prefixed_stats(it.kind, it.prefix as u16).map_or(1.0, |s| s.scale)
 }
 
+/// `ItemSlot.DrawItem_GetColorAndScale`'s size clamp (`ItemSlot.cs:2972-2987`):
+/// the longest side of the item's (animated) `frame` over `size_limit` scales
+/// by `size_limit / longest`, then the 5669 pet item's fixed half-scale at
+/// `sizeLimit == 20f` (`:2982-2985`), multiplied by `item.scale`.
+fn jar_icon_scale(iw: f32, ih: f32, size_limit: f32, kind: u16, item_scale: f32) -> f32 {
+    let longest = iw.max(ih);
+    let mut limit = if longest > size_limit {
+        size_limit / longest
+    } else {
+        1.0
+    };
+    if kind == 5669 && size_limit == 20.0 {
+        limit = 0.5;
+    }
+    item_scale * limit
+}
+
 /// The 698 jar's lid rows + item icon (`TileDrawing.cs:9520-9584`). The TE
 /// lookup is at the ANCHOR (`:9520`); the jar texture draws three stacked
-/// rects (base, +46, +92), the bottom two carrying rarity-derived colours.
-/// The item icon's centre is the rotated `(-2, 24+num11)` offset. The
+/// rects (base, +46, +92), the bottom two carrying rarity-derived colours —
+/// all through `tileDrawTexture` (`:9696`, the painted tile sheet). The item
+/// icon's centre is the rotated `(-2, 24+num11)` offset and its source rect
+/// is the animated `DrawItemIcon` frame. The
 /// `ItemSlot.DrawItemIcon` colour chain (`GetItemLight`/`GetAlpha`/glowMask)
 /// is the d57 furniture lane — the icon draws with the environment tint.
 #[allow(clippy::too_many_arguments)]
@@ -546,6 +570,7 @@ fn draw_dead_cells_jar(
     tx: i32,
     ty: i32,
     tint: [f32; 3],
+    anim_time: f32,
     vector5: [f32; 2],
     params: &tr_core::lighting::LightParams,
 ) -> u32 {
@@ -626,7 +651,11 @@ fn draw_dead_cells_jar(
         })
     };
     if let Some(bottom_uv) = lid_uv(92) {
-        r.push_sprite_origin_rot(
+        // `TileDrawing.cs:9769`: the +92 row draws `tileDrawTexture`
+        // (`GetTileDrawTexture` -> `LookupTileDrawTexture`, `:1500-1511`),
+        // the paint-system recolour when the cell is painted, so it carries
+        // `tile.paint()` like the base tile (`:9711`).
+        r.push_sprite_origin_rot_paint(
             sw.pos, [dw, dh], bottom_uv,
             [
                 c3[0] as f32 / 255.0,
@@ -634,7 +663,7 @@ fn draw_dead_cells_jar(
                 c3[2] as f32 / 255.0,
                 c3_a as f32 / 255.0,
             ],
-            sw.rot, sw.origin,
+            sw.rot, sw.origin, tile.paint(),
         );
         quads += 1;
     }
@@ -655,22 +684,25 @@ fn draw_dead_cells_jar(
             tint[1] + (1.0 - tint[1]) * 0.5,
             tint[2] + (1.0 - tint[2]) * 0.5,
         ];
-        if let Some((iuv, iw, ih)) = lookups.item_icon(it.kind) {
+        // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2861-2871`): a registered
+        // `Main.itemAnimations[type]` replaces the whole `value.Frame()`
+        // sheet with ONE `drawAnimation.GetFrame(value, override)` row — the
+        // food 3-frame strip (`Main.cs:3881-3885`), 75, 520/521/547-549/575,
+        // 3453-3455, 3580/3581, 4068-4070 and 5644 (frame 0 outside context
+        // 31) — and that cropped frame drives the `sizeLimit` clamp
+        // (`:2978-2981`) and the `frame.Size()/2` origin (`:2886`). Context
+        // 40 is the non-31 override arm, which is `item_icon_rect`'s `-1`.
+        // `anim_time * 60` is the global 60 Hz `Main.itemAnimations` clock
+        // (the `te_furniture.rs` convention).
+        let ticks = (anim_time * 60.0) as u32;
+        if let Some((iuv, iw, ih)) = crate::ui::slot::item_icon_rect(&*lookups, it.kind, ticks) {
             // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2972-2987`): the
-            // longest side clamped to `sizeLimit` before the item scale, then
-            // the 5669 pet item's fixed half-scale override (F8). `scale` is
-            // the prefixed `item.scale` (`jar_item_scale`, `Item.cs:577`).
-            let scale = jar_item_scale(it);
-            let longest = iw.max(ih);
-            let mut limit = if longest > num10 { num10 / longest } else { 1.0 };
-            // `if (item.type == 5669 && sizeLimit == 20f) num = 0.5f;`
-            // (`ItemSlot.cs:2971-2974`); `num10` is one of the exact literals
-            // 18/20/22, so the C# `== 20f` test is exact.
-            if it.kind == 5669 && num10 == 20.0 {
-                limit = 0.5;
-            }
-            let s = scale * limit;
-            let (w, h) = (iw * s, ih * s);
+            // frame's longest side clamped to `sizeLimit` before the item
+            // scale, then the 5669 pet item's fixed half-scale override (F8).
+            // `scale` is the prefixed `item.scale` (`jar_item_scale`,
+            // `Item.cs:577`).
+            let draw_scale = jar_icon_scale(iw, ih, num10, it.kind, jar_item_scale(it));
+            let (w, h) = (iw * draw_scale, ih * draw_scale);
             // `TileDrawing.cs:9784` → `ItemSlot.DrawItemIcon` →
             // `spriteBatch.Draw(value, screenPositionForItemCenter, frame,
             // color * itemFade, 0f, origin, finalDrawScale * num, effects, 0f)`
@@ -688,7 +720,8 @@ fn draw_dead_cells_jar(
     // is 127 when the HSL recolour ran and 255 (the unscaled `color3`) when
     // `num12 == -1`.
     if let Some(mid_uv) = lid_uv(46) {
-        r.push_sprite_origin_rot(
+        // `TileDrawing.cs:9787`: same painted `tileDrawTexture` as the +92 row.
+        r.push_sprite_origin_rot_paint(
             sw.pos, [dw, dh], mid_uv,
             [
                 color4[0] as f32 / 255.0,
@@ -696,7 +729,7 @@ fn draw_dead_cells_jar(
                 color4[2] as f32 / 255.0,
                 color4_a,
             ],
-            sw.rot, sw.origin,
+            sw.rot, sw.origin, tile.paint(),
         );
         quads += 1;
     }
@@ -961,5 +994,101 @@ mod tests {
         assert!((jar_item_scale(large) - base * 1.12).abs() < 1e-6);
         assert!((jar_item_scale(massive) - base * 1.18).abs() < 1e-6);
         assert!(jar_item_scale(large) > base);
+    }
+
+    /// Source body of a provider function in this file (from its `fn name(`
+    /// to the test module) — the source-scan witnesses below.
+    fn src_body(name: &str) -> &'static str {
+        let src: &'static str = include_str!("multi_tile_vines.rs");
+        let start = src.find(name).expect("function definition");
+        let end = src[start..].find("\n#[cfg(test)]").expect("end of function");
+        &src[start..start + end]
+    }
+
+    // c2144 (a16-038): `ItemSlot.DrawItemIcon` takes `frame = value.Frame()`
+    // then replaces it with `drawAnimation.GetFrame(value, frameCounterOverride)`
+    // (`ItemSlot.cs:2861-2871`); the cropped frame drives the `sizeLimit`
+    // clamp (`:2978-2981`) and the `frame.Size()/2` origin (`:2886`). The 698
+    // jar icon must read the frame through `ui::slot::item_icon_rect` with
+    // the 60 Hz animation clock, not the whole `Item_<id>` sheet.
+    #[test]
+    fn c2144_jar_item_icon_uses_the_animated_frame() {
+        let body = src_body("fn draw_dead_cells_jar(");
+        assert!(
+            body.contains("item_icon_rect("),
+            "the jar icon must resolve the animated DrawItemIcon frame"
+        );
+        assert!(
+            body.contains("(anim_time * 60.0) as u32"),
+            "the animation frame clock is the global 60 Hz tick count"
+        );
+        assert!(
+            body.contains("jar_icon_scale(iw, ih, num10"),
+            "the sizeLimit clamp must use the cropped frame dimensions"
+        );
+        assert!(
+            !body.contains("lookups.item_icon("),
+            "the whole multi-frame Item_<id> sheet must not be drawn"
+        );
+    }
+
+    // c2144 (a16-038): the clamp over the animated frame size
+    // (`ItemSlot.cs:2878-2881`). A food sheet (16x48,
+    // `DrawAnimationVertical(int.MaxValue, 3)`, `Main.cs:3881-3885`) crops to
+    // a 16x14 frame (`DrawAnimationVertical.cs:65-66`: `Height -= 2`), which
+    // no longer clamps under sizeLimit 22 (the whole strip would be 22/48).
+    #[test]
+    fn c2144_jar_icon_scale_clamps_the_animated_frame() {
+        let whole = jar_icon_scale(16.0, 48.0, 22.0, 1, 1.0);
+        assert!((whole - 22.0 / 48.0).abs() < 1e-6);
+        assert_eq!(jar_icon_scale(16.0, 14.0, 22.0, 1, 1.0), 1.0);
+        assert!((jar_icon_scale(16.0, 30.0, 18.0, 1, 1.0) - 0.6).abs() < 1e-6);
+        // `if (item.type == 5669 && sizeLimit == 20f) num = 0.5f;` (`:2982-2985`).
+        assert_eq!(jar_icon_scale(16.0, 14.0, 20.0, 5669, 1.0), 0.5);
+        // `finalDrawScale = scale * num` (`:2986`), `scale` prefix-multiplied.
+        assert!((jar_icon_scale(16.0, 14.0, 18.0, 1, 1.12) - 1.12).abs() < 1e-6);
+    }
+
+    // c2142 (a16-123): `TileDrawing.cs:9803` draws the flame tail with the
+    // cell's `tileSpriteEffect`; `GetTileDrawData` sets `FlipHorizontally`
+    // for 270/271/581 on even x (`:5643-5670`; 660 `:5672-5696`), so the
+    // flame/glow uv must be mirrored with `flip_uv(fuv, dd.flip)` like the
+    // base tile quad (`:9711`).
+    #[test]
+    fn c2142_flame_tail_honours_the_tile_flip() {
+        let body = src_body("fn draw_vine_cell(");
+        let flame = body
+            .find("if let Some(fuv) = flame_uv(fx, fy)")
+            .expect("flame tail block");
+        let tail = &body[flame..];
+        let push = tail.find("push_sprite_origin_rot(").expect("flame push");
+        assert!(
+            tail[..push].contains("flip_uv(fuv, dd.flip)"),
+            "the flame uv must be horizontally flipped with the cell"
+        );
+    }
+
+    // c2143 (a16-124): both 698 lid rows draw `tileDrawTexture`
+    // (`TileDrawing.cs:9769`, `:9787`) = `GetTileDrawTexture(tile2, i, j)`
+    // (`:9696`) — the paint-system recolour when `tile.color() != 0`
+    // (`:1500-1511`) — so both must push through the painted path with the
+    // cell's PaintID, like the base tile (`:9711`).
+    #[test]
+    fn c2143_painted_jar_lid_rows_use_the_painted_sheet() {
+        let body = src_body("fn draw_dead_cells_jar(");
+        assert_eq!(
+            body.matches("push_sprite_origin_rot_paint(").count(),
+            2,
+            "the +92 and +46 lid rows must both use the painted push"
+        );
+        assert!(
+            !body.contains("push_sprite_origin_rot("),
+            "neither lid row may bypass the paint system"
+        );
+        assert_eq!(
+            body.matches("sw.origin, tile.paint(),").count(),
+            2,
+            "both lid rows pass the cell's PaintID"
+        );
     }
 }
