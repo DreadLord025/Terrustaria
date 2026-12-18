@@ -350,15 +350,21 @@ impl ProjSync {
         sends
     }
 
-    /// The broadcast tail's section bookkeeping (`NetMessage.cs:1782-1799`):
-    /// a flag3 projectile clears all skipped flags; otherwise each client
-    /// with an inactive section is remembered as skipped. The caller runs
-    /// this when it emits a broadcast `Sync` (the actual packet fan-out is
-    /// the server's, this is the C#'s per-projectile flag motion).
-    pub(crate) fn note_broadcast(
+    /// The broadcast tail's section bookkeeping (`NetMessage.cs:1879-1904`,
+    /// `case 27`): `flag3` (`type == 12 || projPet || aiStyle == 11 ||
+    /// netImportant`, `:1882`) clears ALL 255 skipped flags with
+    /// `Array.Clear` (`:1883-1886`) regardless of the client filter. Otherwise
+    /// each client the loop reaches — `receives(c)` is the C#'s
+    /// `num26 != ignoreClient && buffer[num26].broadcast &&
+    /// Netplay.Clients[num26].IsConnected()` (`:1889`) — is parked skipped
+    /// when its section is inactive (`:1895-1898`) and cleared when active
+    /// (`:1900`); clients skipped by the `:1889` continue keep their prior
+    /// flag untouched. The packet fan-out itself is the server's.
+    pub(crate) fn note_broadcast_clients(
         &mut self,
         pool: &ProjectilePool,
         slot: usize,
+        receives: impl Fn(u8) -> bool,
         section_active: impl Fn(u8) -> bool,
     ) {
         let p = &pool.slots()[slot];
@@ -369,8 +375,26 @@ impl ProjSync {
             return;
         }
         for i in 0..255usize {
+            if !receives(i as u8) {
+                continue;
+            }
             self.slots[slot].sync_skipped[i] = !section_active(i as u8);
         }
+    }
+
+    /// Compatibility wrapper over [`Self::note_broadcast_clients`] with an
+    /// all-true client predicate (every slot receives). The live callers in
+    /// `netglue.rs` currently snapshot/restore the unreached flags around
+    /// this call; migrating them to `note_broadcast_clients` with the
+    /// `ignoreClient`/`broadcast`/`IsConnected` predicate is the F193 c0253
+    /// cross-file remainder.
+    pub(crate) fn note_broadcast(
+        &mut self,
+        pool: &ProjectilePool,
+        slot: usize,
+        section_active: impl Fn(u8) -> bool,
+    ) {
+        self.note_broadcast_clients(pool, slot, |_| true, section_active);
     }
 
     /// The despawn-mark site (`Main.cs:37899-37906`): a non-hostile
@@ -756,5 +780,55 @@ mod tests {
         // `(short)70000` truncates to 4464 in the C# unchecked cast.
         assert_eq!(st.damage, 70000i32 as i16);
         assert_eq!(st.original_damage, 70000i32 as i16);
+    }
+
+    /// F193 c0253 — `NetMessage.cs:1889-1901`: the `case 27` loop continues
+    /// past `ignoreClient` / `!broadcast` / `!IsConnected()` BEFORE the flag
+    /// write, so those clients keep their prior flag; the reached clients
+    /// park `true` on `!IsSectionActive` and clear `false` when active.
+    #[test]
+    fn c0253_note_broadcast_writes_only_reached_clients() {
+        let pool = pool_with_arrow(0);
+        let mut sync = ProjSync::default();
+        sync.slots[0].sync_skipped[1] = true; // ignoreClient: preserved
+        sync.slots[0].sync_skipped[2] = false; // reached, inactive: true
+        sync.slots[0].sync_skipped[3] = true; // !broadcast: preserved
+        sync.slots[0].sync_skipped[4] = true; // reached, active: false
+        sync.slots[0].sync_skipped[5] = true; // !IsConnected: preserved
+        sync.note_broadcast_clients(&pool, 0, |c| c != 1 && c != 3 && c != 5, |c| c == 4);
+        assert!(sync.slots[0].sync_skipped[1], "ignoreClient: flag untouched");
+        assert!(sync.slots[0].sync_skipped[2], "reached inactive: parked");
+        assert!(sync.slots[0].sync_skipped[3], "!broadcast: flag untouched");
+        assert!(!sync.slots[0].sync_skipped[4], "reached active: cleared");
+        assert!(sync.slots[0].sync_skipped[5], "!IsConnected: flag untouched");
+    }
+
+    /// F193 c0253 — `NetMessage.cs:1882-1886`: `flag3` clears ALL 255 flags
+    /// (`Array.Clear`) before the per-client loop, regardless of the filter.
+    #[test]
+    fn c0253_note_broadcast_flag3_clears_every_slot() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_owned(
+                crate::projectile::HORNET,
+                0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("a free slot");
+        let mut sync = ProjSync::default();
+        sync.slots[slot].sync_skipped = [true; 255];
+        sync.note_broadcast_clients(&pool, slot, |_| false, |_| false);
+        assert_eq!(
+            sync.slots[slot].sync_skipped,
+            [false; 255],
+            "flag3 clears all 255 flags"
+        );
     }
 }

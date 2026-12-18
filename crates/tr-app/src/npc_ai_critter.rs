@@ -51,13 +51,17 @@
 //! door-bash, talk and sit states are the town system (not the critters'
 //! wander); the shared `npc_ai_town::get_walk_prediction` is called with the
 //! critter's inputs and its `avoidFalling = false` exemption
-//! (`:56338-56345`) is honoured at both gates — no local ledge probe; the C#
-//! `flag17` obstacle tail's stop-and-turn is MODELLED as the state-8
-//! standoff (a04-s010-6: `vx = 0`, `ai[0] = 8`, `ai[1] = 240`, the
-//! `:54893-54922` arm and the `:54177-54186` 8→1 re-face); the Mouse
-//! `flag8` blocked-hop turn (`:54720-54728`) is ported in the hop ladder
-//! (a04-s010-10); the `avoidFalling3` / `flag15` tier tails stay folded;
-//! the `CritterThatCanTurnOnPlayers` transform (`:54005-54027`, the Squirrel's
+//! (`:56338-56345`) is honoured at both gates — no local ledge probe; the
+//! blocked-hop tiers' `flag27`/`flag28` tail (`:54729-54737`/`:54746-54754`/
+//! `:54763-54771`/`:54789-54802`) is ported in the hop ladder: `flag17`
+//! (`critter_danger != 0`) arms `flag28` (the state-8 standoff, `:54791-54795`,
+//! the `:54893-54922` arm and the `:54177-54186` 8→1 re-face) PLUS `flag27`
+//! (`direction *= -1; velocity.X *= -1`, `:54799-54801`), while the non-flag8
+//! no-danger tier arms `flag27` alone (`!flag25` is always true for critters:
+//! `isLikeATownNPC` is `townNPC`, `NPC.cs:6887-6897`); the Mouse `flag8`
+//! blocked-hop turn (`:54720-54728`) is ported in the hop ladder
+//! (a04-s010-10); the `avoidFalling3` / `flag15` tier tails stay folded; the
+//! `CritterThatCanTurnOnPlayers` transform (`:54005-54027`, the Squirrel's
 //! 1/3000 `RollOnlyBadLuckExtreme` + the dynamic `aiStyle = 3`) is not
 //! modelled (the port's AI style is kind-static — it needs a runtime style
 //! field, a04-s010-7 BLOCKED); `wet` reads the carried Entity flag.
@@ -555,8 +559,8 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
         }
         npc.sprite_dir = npc.facing;
         // `:54709-54719` — the probe hop (tileSafely5/4/3 → -6f/-5f/-4.4f,
-        // the flag15/avoidFalling3 tails stay folded; the flag8 turn is
-        // ported in the ladder). The two
+        // the flag15/avoidFalling3 tails stay folded; the flag8 turn and the
+        // flag27/flag28 blocked tail are ported in the ladder). The two
         // ×1.2 boosts (`:54813-54820`) run only on the TAKEOFF tick, inside
         // the grounded gate — not on every rising tick: the wet boost first
         // (`:54813-54816`, any wet critter), then the TownCritter boost
@@ -735,14 +739,17 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
 /// The `:54709-54788` probe-hop ladder: `tileSafely5` (two rows above the
 /// feet, plus `tileSafely4` for a short body, `:54668`/`:54713`) → -6f,
 /// `tileSafely4` → -5f, the sunken `tileSafely3` → -4.4f. Each tier also
-/// requires the `SolidTilesVersatile`/`SolidTiles` clearance pair. The
-/// `flag8` turn, the `flag15`/`avoidFalling3` and the `flag17`/`flag25`
-/// turn arms (`:54720-54788`): the Mouse/GoldMouse `flag8` turn is ported
-/// below, the `flag15`/`flag17`/`flag25` tails stay folded; the takeoff tiers
-/// are the reachable movement. a04-s010-8: the clearance pair calls the
-/// shared `npc_ai_town::solid_tiles_versatile` (the C# `num24 - direction*2,
-/// num24 - direction` bounds are passed unreversed, so the versatile swap
-/// is the correct wrapper) instead of a third copy of `Collision.SolidTiles`.
+/// requires the `SolidTilesVersatile`/`SolidTiles` clearance pair. On a
+/// blocked tier the C# arms `flag27` (turn around: `direction *= -1;
+/// velocity.X *= -1f`, `:54797-54802`) and, on the `flag17` threat arm,
+/// `flag28` (the state-8 standoff, `:54789-54796`); both are applied after
+/// the ladder by [`apply_hop_flags`]. The `flag8` turn (`:54720-54728`) is
+/// ported inline; the `flag15`/`avoidFalling3` tier tails stay folded; the
+/// takeoff tiers are the reachable movement. a04-s010-8: the clearance pair
+/// calls the shared `npc_ai_town::solid_tiles_versatile` (the C#
+/// `num24 - direction*2, num24 - direction` bounds are passed unreversed, so
+/// the versatile swap is the correct wrapper) instead of a third copy of
+/// `Collision.SolidTiles`.
 fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
     let dir = npc.facing;
     let col = ((npc.x + w * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
@@ -773,6 +780,11 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
     // `:54720-54728` turn (now ported below) instead of the state-8 standoff.
     // The probe is `WorldGen.SolidTile`, so a platform ahead counts.
     let flag8 = matches!(npc.kind, NpcKind::Mouse | NpcKind::GoldMouse);
+    // `:54711-54712` — the two blocked-tier flags the tail applies
+    // (`:54789-54802`). `flag25` is false for critters (`isLikeATownNPC` is
+    // `townNPC`, `NPC.cs:6887-6897`), so `!flag25` always holds.
+    let mut flag27 = false;
+    let mut flag28 = false;
     if solid(col, row - 2) && (!short_body || solid(col, row - 1)) {
         // `:54715` — the clearance pair.
         if !crate::npc_ai_town::solid_tiles_versatile(world, col - dir * 2, col - dir, row - 5, row - 1)
@@ -780,10 +792,11 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
         {
             return Some(-6.0);
         }
-        // a04-s010-6/a04-s010-10 — `:54720-54728`: with a blocked first tier
-        // the Mouse/GoldMouse flips and stops when the cell ahead of its
-        // CENTRE is solid; the non-flag8 critter instead arms the state-8
-        // standoff (`flag28`, `:54729-54733`).
+        // a04-s010-6/a04-s010-10 — `:54720-54737`: the blocked first tier.
+        // The Mouse/GoldMouse (flag8) turns and stops only when the cell
+        // ahead of its CENTRE is solid (`:54720-54728`); the other critters
+        // arm `flag28` + `flag27` on the `flag17` threat arm (`:54729-54733`)
+        // or `flag27` alone (`:54734-54737`, `!flag25` always true).
         if flag8 {
             let center_col = ((npc.x + w * 0.5) / 16.0) as i32;
             let center_row = ((npc.y + h * 0.5) / 16.0) as i32;
@@ -793,8 +806,12 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
                 npc.net_update = true;
             }
         } else if npc.critter_danger != 0 {
-            enter_state8(npc);
+            flag28 = true;
+            flag27 = true;
+        } else {
+            flag27 = true;
         }
+        apply_hop_flags(npc, flag27, flag28);
         return None;
     } else if solid(col, row - 1) {
         // `:54743` — the one-shorter wall: -5f.
@@ -803,10 +820,15 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
         {
             return Some(-5.0);
         }
-        // `:54746-54750` — the same standoff arm on the second tier.
+        // `:54746-54754` — the second tier's blocked arm (no flag8 special
+        // case in the C#): danger -> flag28 + flag27, else flag27.
         if npc.critter_danger != 0 {
-            enter_state8(npc);
+            flag28 = true;
+            flag27 = true;
+        } else {
+            flag27 = true;
         }
+        apply_hop_flags(npc, flag27, flag28);
         return None;
     } else if npc.y + h - row as f32 * 16.0 > 20.0
         && solid(col, row)
@@ -818,17 +840,40 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
         if !crate::npc_ai_town::solid_tiles_versatile(world, col - dir * 2, col, row - 3, row - 1) {
             return Some(-4.4);
         }
-        // `:54763-54767` — the third tier's standoff arm.
+        // `:54763-54771` — the third tier's blocked arm, same shape.
         if npc.critter_danger != 0 {
-            enter_state8(npc);
+            flag28 = true;
+            flag27 = true;
+        } else {
+            flag27 = true;
         }
+        apply_hop_flags(npc, flag27, flag28);
         return None;
     }
     None
 }
 
+/// `NPC.cs:54789-54802` — the hop ladder's blocked tail. `flag28` stops the
+/// critter and enters the state-8 standoff (`keepwalking3 = false`,
+/// `velocity.X = 0f`, `ai[0] = 8f`, `ai[1] = 240f`, `netUpdate = true`), then
+/// `flag27` flips `direction`, negates `velocity.X` and re-arms `netUpdate`.
+/// The `flag17` arms set BOTH flags (`:54729-54733`/`:54746-54750`/
+/// `:54763-54767`), so a blocked threatened critter enters state 8 AND turns
+/// (from `vx = 0` the negation stays 0); a plain turn sets only `flag27`.
+fn apply_hop_flags(npc: &mut Npc, flag27: bool, flag28: bool) {
+    if flag28 {
+        enter_state8(npc);
+    }
+    if flag27 {
+        npc.facing *= -1;
+        npc.vx *= -1.0;
+        npc.net_update = true;
+    }
+}
+
 /// `NPC.cs:54789-54796` — the blocked-threat stop-and-turn entry (`flag28`):
 /// stop, switch `ai[0]` to the state-8 standoff and arm its 240-tick timer.
+/// The paired `flag27` direction/velocity flip is [`apply_hop_flags`].
 fn enter_state8(npc: &mut Npc) {
     npc.vx = 0.0;
     npc.ai[0] = 8.0;
@@ -1169,5 +1214,98 @@ mod tests {
         assert_eq!(frog.facing, -1, "faces AWAY from the threat");
         assert_eq!(frog.sprite_dir, -1);
         assert_eq!(rng, mirror, "exactly one Next(120)");
+    }
+
+    /// Solid wall helper for the hop-ladder tests (`cols` × `rows`).
+    fn wall(w: &mut World, cols: std::ops::RangeInclusive<i32>, rows: std::ops::RangeInclusive<i32>) {
+        for c in cols {
+            for r in rows.clone() {
+                let i = w.index(c as usize, r as usize);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+    }
+
+    /// F193 c1055 — the blocked-hop tiers' `flag17` arm
+    /// (`NPC.cs:54729-54733`/`:54746-54750`/`:54763-54767` + `:54789-54802`):
+    /// a blocked non-flag8 critter with a stamped threat arms BOTH `flag28`
+    /// (state-8 standoff: `vx = 0`, `ai[0] = 8`, `ai[1] = 240`) and `flag27`
+    /// (`direction *= -1; velocity.X *= -1`).
+    #[test]
+    fn c1055_blocked_hop_with_danger_enters_state8_and_turns() {
+        let mut w = ground();
+        let (cw, ch) = NpcKind::Squirrel.size();
+        let dir = 1;
+        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
+        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
+        wall(&mut w, col - 2..=col, row - 5..=row - 1);
+        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
+        n.facing = 1;
+        n.vx = 0.5;
+        n.vy = 0.0;
+        n.ai[0] = 1.0;
+        n.critter_danger = -1; // threat on the left; away == +1, facing stays 1
+        let takeoff = hop_velocity(&w, &mut n, cw, ch);
+        assert_eq!(takeoff, None, "the blocked ladder takes no hop");
+        assert_eq!(n.ai[0], 8.0, "flag28 enters the state-8 standoff");
+        assert_eq!(n.ai[1], 240.0, "flag28 arms the 240-tick timer");
+        assert_eq!(n.facing, -1, "flag27 flips direction after flag28");
+        assert_eq!(n.vx, 0.0, "velocity.X stays 0 (-1 * 0)");
+        assert!(n.net_update);
+    }
+
+    /// F193 c1055 — the blocked non-flag8 no-danger arm
+    /// (`NPC.cs:54734-54737`/`:54751-54754`/`:54768-54771` + `:54797-54802`):
+    /// `flag27` alone flips direction and negates velocity.X; no state-8
+    /// standoff is armed.
+    #[test]
+    fn c1055_blocked_hop_without_danger_turns_around() {
+        let mut w = ground();
+        let (cw, ch) = NpcKind::Squirrel.size();
+        let dir = 1;
+        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
+        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
+        wall(&mut w, col - 2..=col, row - 5..=row - 1);
+        let mut n = Npc::new(NpcKind::Squirrel, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
+        n.facing = 1;
+        n.vx = 0.5;
+        n.vy = 0.0;
+        n.ai[0] = 1.0;
+        n.ai[1] = 100.0;
+        n.critter_danger = 0;
+        assert_eq!(hop_velocity(&w, &mut n, cw, ch), None);
+        assert_eq!(n.facing, -1, "flag27 flips direction");
+        assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
+        assert_eq!(n.ai[0], 1.0, "no flag28: the walk state stays");
+        assert_ne!(n.ai[1], 240.0, "the standoff timer is not armed");
+        assert!(n.net_update);
+    }
+
+    /// F193 c1055 — the second/third blocked tiers have NO `flag8` special
+    /// case (`NPC.cs:54739-54754`/`:54756-54771`): a blocked Mouse blocked on
+    /// `tileSafely4` (tier 1 clear) takes the ordinary `flag27` turn instead
+    /// of the tier-1 centre-solid stop (`:54720-54728`).
+    #[test]
+    fn c1055_blocked_second_tier_mouse_takes_flag27_turn() {
+        let mut w = ground();
+        let (cw, ch) = NpcKind::Mouse.size();
+        let dir = 1;
+        let col = ((100.0 * TILE_PX + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
+        let row = ((40.0 * TILE_PX - 16.0) / 16.0) as i32;
+        // tier 1's tileSafely5 (row-2) stays empty; tier 2's tileSafely4
+        // (row-1) is solid and its clearance pair is blocked.
+        wall(&mut w, col - 2..=col - 1, row - 4..=row - 1);
+        wall(&mut w, col..=col, row - 1..=row - 1);
+        let mut n = Npc::new(NpcKind::Mouse, 100.0 * TILE_PX, 40.0 * TILE_PX - ch, 1, 0.0);
+        n.facing = 1;
+        n.vx = 0.5;
+        n.vy = 0.0;
+        n.ai[0] = 1.0;
+        n.critter_danger = 0;
+        assert_eq!(hop_velocity(&w, &mut n, cw, ch), None);
+        assert_eq!(n.facing, -1, "flag27 flips direction");
+        assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
+        assert_eq!(n.ai[0], 1.0, "no state-8 standoff without flag17");
     }
 }
