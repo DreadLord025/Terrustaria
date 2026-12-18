@@ -1672,13 +1672,17 @@ impl LiquidSystem {
 
     /// `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1336-1384`). The
     /// generation branch strips the row's liquid TYPE; the runtime branch
-    /// lands the merge tile. `WorldGen.ReplaceTile` (`:1372`) is unported
-    /// (the TileObjectData-anchor chain — see ANALYSIS), so the port takes
-    /// the C#'s own fallback: `KillTile` + `PlaceTile(mute: true, forced:
-    /// true)`. The `PlayLiquidChangeSound` (`:1368`, R-32-8's liquid-merge
-    /// cues) and the MP tile-square messages have no port consumer; the
-    /// `tileSolid[546]` swap (`:1371-1378`) guards the unported
-    /// `ReplaceTile` path — the forced placement consults no solidity.
+    /// lands the merge tile: an active cell takes `WorldGen.ReplaceTile`
+    /// (`:1372`) through the ported `edit::replace_tile_prepare`/`commit`
+    /// (the no-tails worldgen/liquid form — the C# dust/sound/drops/fossil
+    /// tails are app-side), and `!active || !ReplaceTile` falls back to the
+    /// C#'s own `KillTile` + `PlaceTile(mute: true, forced: true)`
+    /// (`:1374-1375`). The `PlayLiquidChangeSound` (`:1368`, R-32-8's
+    /// liquid-merge cues) and the MP tile-square messages have no port
+    /// consumer. F438 c3081: the `tileSolid[546]` swap (`:1370-1371`,
+    /// `:1378`) forces the grate solid for the ReplaceTile gate; the port's
+    /// static stock `TILE_SOLID` table already holds 546 solid — see the
+    /// swap note in the else arm.
     fn create_liquid_merge_tile(
         &mut self,
         world: &mut World,
@@ -1717,24 +1721,70 @@ impl LiquidSystem {
             }
         } else {
             let here = world.tile(x, y).copied().unwrap_or_default();
-            if here.active() {
-                // W4-g83: the cascade's framing dispatch rides the liquid
-                // tick's ACTIVE genRand stream (the UpdateLiquid swap).
-                // C1-2: `WorldGen.KillTile(x, y)` drops the object's items
-                // inline (`KillTile_DropItems`) — the record rides the
-                // `edit_kills` loot seam instead of being discarded.
-                let no_item = self.generating;
-                let kill = crate::edit::kill_tile(world, x, y, no_item, rng);
-                self.queue_edit_kill(kill);
+            // `Liquid.cs:1370-1378` — `bool t = true; Utils.Swap(ref t, ref
+            // Main.tileSolid[546]); ... Main.tileSolid[546] = t;`: the swap
+            // forces the grate 546 solid for the replacement gate
+            // (`WorldGen.ReplaceTile_IsValidSolid` reads the LIVE
+            // `Main.tileSolid[546]`, which `Liquid.tilesIgnoreWater` cleared
+            // for the pass). The port's `edit::replace` reads the static stock
+            // `td::TILE_SOLID` table (546 = solid; no pass-scoped pokes are
+            // visible to it, `kind_solid`'s `ignore_solids` lives on the
+            // liquid system), so the swapped-in state is what the gate already
+            // sees and there is no live slot to swap or restore.
+            //
+            // F438 c3081: `!tile.active() || !WorldGen.ReplaceTile(x, y,
+            // liquidMergeTileType, 0)` (`:1372`) — the active cell takes the
+            // ported `ReplaceTile` path; `KillTile` + forced `PlaceTile`
+            // (`:1374-1375`) stays the fallback for an inactive cell or a
+            // refused gate.
+            let replaced = here.active()
+                && match crate::edit::replace_tile_prepare(world, x, y, liquid_merge_tile_type) {
+                    Some(mut plan) => {
+                        crate::edit::replace_tile_commit(
+                            world,
+                            &mut plan,
+                            liquid_merge_tile_type,
+                            0,
+                            |_, _| false,
+                            // The sand paints only fire for target 53/396/397
+                            // (`replace.rs` `do_actual_replacement_single`);
+                            // no merge tile type is one of them.
+                            false,
+                            false,
+                            rng,
+                        );
+                        // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x,
+                        // y±1)` (`WorldGen.cs:63263-63270`) — the kills' loot
+                        // records ride the same `edit_kills` seam the fallback
+                        // kill below uses.
+                        for (_, _, kill) in std::mem::take(&mut plan.kills) {
+                            self.queue_edit_kill(Some(kill));
+                        }
+                        true
+                    }
+                    None => false,
+                };
+            if !replaced {
+                if here.active() {
+                    // W4-g83: the cascade's framing dispatch rides the liquid
+                    // tick's ACTIVE genRand stream (the UpdateLiquid swap).
+                    // C1-2: `WorldGen.KillTile(x, y)` drops the object's items
+                    // inline (`KillTile_DropItems`) — the record rides the
+                    // `edit_kills` loot seam instead of being discarded.
+                    let no_item = self.generating;
+                    let kill = crate::edit::kill_tile(world, x, y, no_item, rng);
+                    self.queue_edit_kill(kill);
+                }
+                // `Liquid.cs:1374-1375` — `WorldGen.KillTile(x, y)` then
+                // `WorldGen.PlaceTile(x, y, liquidMergeTileType, mute: true,
+                // forced: true)`: the FORCED placement (the plain `place_tile`
+                // is the support/occupancy-gated route and would refuse the
+                // fresh merge cell).
+                crate::edit::place_tile_forced(world, x, y, liquid_merge_tile_type);
             }
-            // `Liquid.cs:1374-1375` — `WorldGen.KillTile(x, y)` then
-            // `WorldGen.PlaceTile(x, y, liquidMergeTileType, mute: true,
-            // forced: true)`: the FORCED placement (the plain `place_tile`
-            // is the support/occupancy-gated route and would refuse the
-            // fresh merge cell).
-            crate::edit::place_tile_forced(world, x, y, liquid_merge_tile_type);
-            // `WorldGen.SquareTileFrame(x, y)` (`:1377`) — the port's
-            // `place_tile_forced` reframes the ring through `after_edit`.
+            // `WorldGen.SquareTileFrame(x, y)` (`:1377`) — `replace_tile_commit`
+            // (single arm) and `place_tile_forced` already reframe the ring
+            // through `after_edit`.
         }
     }
 
@@ -6562,6 +6612,88 @@ mod cworld_p1_liquid_tests {
             1,
             "the object kill queued its loot record"
         );
+    }
+
+    /// F438 c3081 (`Liquid.cs:1370-1378`): the live merge calls
+    /// `WorldGen.ReplaceTile(x, y, liquidMergeTileType, 0)` on an ACTIVE merge
+    /// cell after swapping `Main.tileSolid[546]` true, and falls back to
+    /// `KillTile` + `PlaceTile` only when the cell is inactive or a gate
+    /// refuses. A grate 546 (in `tileObsidianKill`, non-solid for the pass)
+    /// is a valid solid once the swap lands, so ReplaceTile succeeds: the
+    /// cell becomes obsidian 56 and no `KillTile(546)` loot record is queued
+    /// (the old forced fallback queued one).
+    #[test]
+    fn c3081_active_grate_merge_cell_takes_the_replace_tile_path() {
+        let mut w = World::new("c3081_grate".into(), 40, 40);
+        // The checking cell: an active grate 546 holding lava; the pass clears
+        // its solidity (`tilesIgnoreWater(true)`), so `check_solid` passes.
+        let here = w.index(10, 10);
+        w.tiles[here] = Tile {
+            kind: 546,
+            liquid: 100,
+            ..Default::default()
+        };
+        w.tiles[here].flags |= FLAG_ACTIVE;
+        w.tiles[here].set_liquid_kind(LiquidKind::Lava);
+        // The different-type pool beside it.
+        let right = w.index(11, 10);
+        w.tiles[right].liquid = 100;
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.ignore_solids = true; // `Liquid.UpdateLiquid`'s pass scope
+        sys.liquid_check(&mut w, 10, 10, 1, false, &mut rng());
+        assert_eq!(w.tiles[here].kind, 56, "the grate merged into obsidian");
+        assert_eq!(w.tiles[here].liquid, 0, "the lava consumed");
+        assert!(
+            sys.drain_edit_kills().is_empty(),
+            "ReplaceTile succeeded — no KillTile(546) fallback record"
+        );
+    }
+
+    /// F438 c3081 (`Liquid.cs:1372`/`:1374-1375`): with the container flag the
+    /// down arm reaches an active solid merge cell; `WorldGen.ReplaceTile`
+    /// rewrites it in place and runs `ReplaceTile_EliminateNaturalExtras`'
+    /// `KillTile(x, y+1)` (`WorldGen.cs:63263-63270`) — the lane below is
+    /// queued on `edit_kills`, and no `KillTile` of the old stone cell runs.
+    #[test]
+    fn c3081_replace_tile_extras_kill_queues_and_skips_the_old_cell_kill() {
+        let mut w = World::new("c3081_extras".into(), 40, 40);
+        // The checking cell: a chest (container) holding lava, as in
+        // `the_container_flag_forces_the_down_merge`.
+        let chest = w.index(10, 10);
+        w.tiles[chest] = Tile {
+            kind: 21,
+            ..Default::default()
+        };
+        w.tiles[chest].flags |= FLAG_ACTIVE;
+        w.tiles[chest].liquid = 30;
+        w.tiles[chest].set_liquid_kind(LiquidKind::Lava);
+        // Below: an active solid cell (stone 1) holding water.
+        let stone = w.index(10, 11);
+        w.tiles[stone] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[stone].flags |= FLAG_ACTIVE;
+        w.tiles[stone].liquid = 30;
+        // The lane below the merge cell is in `ReplaceTileBreakDown` (vine 52).
+        let vine = w.index(10, 12);
+        w.tiles[vine] = Tile {
+            kind: 52,
+            ..Default::default()
+        };
+        w.tiles[vine].flags |= FLAG_ACTIVE;
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.liquid_check(&mut w, 10, 10, 1, false, &mut rng());
+        assert_eq!(w.tiles[stone].kind, 56, "ReplaceTile wrote obsidian");
+        assert_eq!(w.tiles[stone].liquid, 0, "the water consumed");
+        assert!(!w.tiles[vine].active(), "the lane below was killed");
+        let kills = sys.drain_edit_kills();
+        assert_eq!(
+            kills.len(),
+            1,
+            "only the extras kill queued — no fallback KillTile(1)"
+        );
+        assert_eq!(kills[0].kind, 52, "the record is the killed lane cell");
     }
 
     /// C3-1 (`Liquid.cs:1447`): the 7×7 underground-desert lava strip is
