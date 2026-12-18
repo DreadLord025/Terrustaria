@@ -326,6 +326,17 @@ pub fn step(
     // sight gate below reads this, not the moved box (the aim/muzzle
     // already use the pre-move `center`).
     let (x0, y0) = (npc.x, npc.y);
+    // c1069 (`NPC.cs:32303-32308`): the phase-2 gore trio is inside AI()
+    // with the PRE-integration `position` (AI() runs at NPC.cs:91657,
+    // `position += velocity` at `:91737`) while carrying the already-updated
+    // `velocity`/`scale`. Spawn it here, before the integration below, so
+    // `fungi_spore_birth_gores` reads `(x0, y0)` — the phase-2 gate is the
+    // exact `life <= lifeMax / 2` negation of the branch below and
+    // `localAI[2]` is not read between here and the old site.
+    if npc.hp <= npc.max_hp / 2 && npc.local_ai[2] == 0.0 {
+        crate::npc_hit_effect_e::fungi_spore_birth_gores(npc, gore, rng, world);
+        npc.local_ai[2] = 1.0;
+    }
     npc.x += npc.vx;
     npc.y += npc.vy;
 
@@ -415,13 +426,9 @@ pub fn step(
         npc.wants_plantera_tentacles = 8;
     }
 
-    // `:32026-32032` — the gore trio 378/379/380: each gore draws
-    // `Next(width)` then `Next(height)` for the position and the NewGore
-    // velocity kicks (E1-E3's `fungi_spore_birth_gores`, the module's body).
-    if npc.local_ai[2] == 0.0 {
-        crate::npc_hit_effect_e::fungi_spore_birth_gores(npc, gore, rng, world);
-        npc.local_ai[2] = 1.0;
-    }
+    // `:32026-32032` — the gore trio 378/379/380 is spawned at the top of
+    // the step (pre-integration `(x0, y0)`, c1069); this phase-2 site keeps
+    // the latch ordering note only.
 
     // `:32037-32074` — the spore cadence.
     let (c, fire) = phase2_cadence(npc.local_ai[1], npc.hp, npc.max_hp);
@@ -774,5 +781,44 @@ mod tests {
         dx *= k;
         dy *= k;
         assert_eq!(pl.wants_plantera_spore, Some((dx, dy)), "stream advanced by 12+2");
+    }
+
+    /// c1069 (`NPC.cs:32303-32308`): the phase-2 gore trio 378/379/380 is
+    /// spawned inside AI() with the PRE-integration `position`
+    /// (`position.X + Next(width)`, `position.Y + Next(height)`) and the
+    /// already-updated `velocity`. The port integrates at the top of the
+    /// step, so the trio must read the captured `(x0, y0)` — not the moved
+    /// `(x0 + vx, y0 + vy)`. The same 12-draw stream is replayed on a twin.
+    #[test]
+    fn c1069_plantera_gore_trio_uses_the_pre_move_position() {
+        let w = world();
+        let mut pl = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        pl.local_ai[0] = 2.0; // the tentacle batch already fired
+        pl.hp = pl.max_hp / 2; // phase 2 (`life <= lifeMax / 2`)
+        pl.local_ai[1] = 349.0; // the spore fires after the burst
+        pl.vx = 5.0; // the approach decelerates ~0.025 px this tick
+        let player = jungle_player(&w);
+        let (x0, y0) = (pl.x, pl.y);
+        let (gw, gh) = pl.size();
+        let mut rng = UnifiedRandom::new(0);
+        let mut gore = GorePool::new();
+        let center = pl.center();
+        step(&mut pl, &w, &player, &mut rng, center, &mut gore);
+        assert!(pl.x != x0, "the integration moved the boss");
+        let mut twin = UnifiedRandom::new(0);
+        for k in 0..3 {
+            let px = x0 + twin.next_max(gw as i32) as f32;
+            let py = y0 + twin.next_max(gh as i32) as f32;
+            let ky = twin.next_range(10, 31);
+            let kx = twin.next_range(-20, 21);
+            let g = gore.slot(k);
+            assert_eq!(g.gore_type, [378, 379, 380][k]);
+            assert_eq!(g.position, glam::Vec2::new(px, py), "pre-move position (c1069)");
+            assert_eq!(
+                g.velocity,
+                glam::Vec2::new(pl.vx + kx as f32 * 0.1, pl.vy - ky as f32 * 0.1),
+                "updated velocity + the NewGore kicks"
+            );
+        }
     }
 }

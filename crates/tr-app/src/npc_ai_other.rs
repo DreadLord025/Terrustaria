@@ -349,12 +349,13 @@ fn contact_damage(n: &Npc) -> i32 {
         .unwrap_or_else(|| n.kind.contact_damage())
 }
 
-/// `NPC.BeHurtByOtherNPC` (`NPC.cs:92449-92478`).
+/// `NPC.BeHurtByOtherNPC` (`NPC.cs:93728-93760`).
 fn be_hurt_by_other_npc(
     npcs: &mut [Npc],
     idx: usize,
     attacker: usize,
     rng: &mut UnifiedRandom,
+    expert: bool,
 ) {
     let self_ty = npcs[idx].kind.cs_id() as i32;
     let num = if self_ty == 548 { 20 } else { 30 };
@@ -369,6 +370,9 @@ fn be_hurt_by_other_npc(
     }
     let (self_cx, _) = npcs[idx].center();
     let (that_cx, _) = npcs[attacker].center();
+    // `NPC.cs:93741` — `num4 = thatNPC.Center.X > Center.X ? -1 : 1`; the
+    // two `num4 *= -1` flips below are cumulative.
+    let mut dir = if that_cx > self_cx { -1 } else { 1 };
     let defense = npcs[idx].defense();
     // `NPC.StrikeNPC_Inner` (`:81239-81249`) applies the defense line, then
     // `takenDamageMultiplier`, then the min-1 clamp; `StrikeNPCNoInteraction`
@@ -376,9 +380,12 @@ fn be_hurt_by_other_npc(
     // `num5`. The strike arm below applies the same multiplier (`npc.rs:11998`).
     let dealt_base = tr_core::damage::strike_npc_damage(num2, defense, false);
     let num5 = ((dealt_base as f32 * npcs[idx].kind.taken_damage_multiplier()) as i32).max(1);
-    // `StrikeNPCNoInteraction(num2, 6, dir)` — the pool arm (carrier
-    // mirror, immortal/takenDamageMultiplier gates), no interaction.
-    Npc::strike_projectile(npcs, idx, dealt_base, that_cx, 6.0, false, None, false);
+    // `StrikeNPCNoInteraction(num2, 6, num4)` (`NPC.cs:93742`) — the pool
+    // arm (carrier mirror, immortal/takenDamageMultiplier gates), no
+    // interaction; the explicit `dir` is C#'s `num4` (`:93741`), and `expert`
+    // is `Main.expertMode` for the strong-hit knockback gate
+    // (`NPC.cs:82410-82415`).
+    Npc::strike_projectile_with_hit_direction(npcs, idx, dealt_base, 6.0, false, None, expert, dir);
     npcs[idx].immune[255] = num;
     // `:92465-92472` — the Dryad's ward reflects `num5 / 3` back. The integer
     // division may be 0; the struck NPC's own `StrikeNPC` applies the min-1
@@ -387,16 +394,21 @@ fn be_hurt_by_other_npc(
         let back = num5 / 3;
         let that_def = npcs[attacker].defense();
         let back = tr_core::damage::strike_npc_damage(back, that_def, false);
-        Npc::strike_projectile(npcs, attacker, back, self_cx, 6.0, false, None, false);
+        // `NPC.cs:93748-93749` — `num4 *= -1` before the reflect strike.
+        dir = -dir;
+        Npc::strike_projectile_with_hit_direction(npcs, attacker, back, 6.0, false, None, expert, dir);
         npcs[attacker].immune[255] = num;
     }
     // `:92473-92477` — a bee that hits something takes the victim's
-    // contact damage back.
+    // contact damage back; `num4 *= -1` floors again (`NPC.cs:93756-93757`),
+    // so alone it is `-orig` and after the Dryad's ward (which already
+    // flipped once) the double flip restores `orig`.
     if hurting_bees(npcs[attacker].kind.cs_id() as i32) {
         let dmg = contact_damage(&npcs[idx]);
         let that_def = npcs[attacker].defense();
         let dmg = tr_core::damage::strike_npc_damage(dmg, that_def, false).max(1);
-        Npc::strike_projectile(npcs, attacker, dmg, self_cx, 6.0, false, None, false);
+        dir = -dir;
+        Npc::strike_projectile_with_hit_direction(npcs, attacker, dmg, 6.0, false, None, expert, dir);
         npcs[attacker].immune[255] = num;
     }
 }
@@ -407,6 +419,7 @@ fn get_hurt_by_other_npcs(
     idx: usize,
     accept: impl Fn(i32) -> bool,
     rng: &mut UnifiedRandom,
+    expert: bool,
 ) {
     let self_ty = npcs[idx].kind.cs_id() as i32;
     let style = npcs[idx].kind.ai_style();
@@ -456,7 +469,7 @@ fn get_hurt_by_other_npcs(
         }
     }
     if let Some(j) = hit {
-        be_hurt_by_other_npc(npcs, idx, j, rng);
+        be_hurt_by_other_npc(npcs, idx, j, rng, expert);
     }
 }
 
@@ -623,6 +636,11 @@ pub fn hostile_regen_drown_slot(
         return;
     }
     let ty = npcs[i].kind.cs_id() as i32;
+    // `Main.expertMode` (`Main.cs:2899`) — the world-only derivation the
+    // `Npc` arms share (`App::expert_mode`'s mirror, the Journey override
+    // being the documented fold); `StrikeNPC_Inner`'s strong-hit knockback
+    // gate reads it (`NPC.cs:82410-82415`).
+    let expert = crate::npc::npc_expert_mode(world);
     // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
     // type != 37 Old Man).
     if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
@@ -630,14 +648,14 @@ pub fn hostile_regen_drown_slot(
             check_drowning(&mut npcs[i], world, &mut *dust, ctx, &mut *rng);
         }
         check_life_regen(&mut npcs[i]);
-        get_hurt_by_other_npcs(&mut *npcs, i, |_| true, &mut *rng);
+        get_hurt_by_other_npcs(&mut *npcs, i, |_| true, &mut *rng, expert);
     }
     // `:90486-90489` — the bee lane.
     if bees_active
         && can_be_hurt_by_bees(ty)
         && (ty != 1 || (npcs[i].ai[1] != 1124.0 && npcs[i].ai[1] != 1125.0))
     {
-        get_hurt_by_other_npcs(&mut *npcs, i, hurting_bees, &mut *rng);
+        get_hurt_by_other_npcs(&mut *npcs, i, hurting_bees, &mut *rng, expert);
     }
 }
 
@@ -779,6 +797,95 @@ mod tests {
         hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, true, &mut rng);
         assert!(npcs[0].hp < vh, "the bee stung the zombie");
         assert!(npcs[1].hp < bh, "the zombie's contact damage reflected");
+    }
+
+    /// c1067 (`NPC.cs:82410-82415`, `:93742`) — `BeHurtByOtherNPC`'s
+    /// `StrikeNPCNoInteraction(num2, 6, num4)` carries `Main.expertMode`
+    /// into `StrikeNPC_Inner`'s `num8 = num * 10` (expert `* 15`) strong-hit
+    /// knockback gate. A Guide victim whose `lifeMax` sits between
+    /// `dealt * 10` and `dealt * 15` takes the WEAK hit under Classic
+    /// (velocity SET: `-num3 * 0.5` / `-num3 * 0.75 * 0.5`, kb resist 0.5)
+    /// and the STRONG hit under Expert (`-num3` / `-num3 * 0.75`, no resist).
+    #[test]
+    fn c1067_hostile_regen_feeds_world_expert_mode_into_the_strike() {
+        let run = |game_mode: i32| -> (f32, f32) {
+            let mut w = World::new("t".into(), 200, 120);
+            w.game_mode = game_mode; // 0 classic, 1 expert (`npc_expert_mode`)
+            let mut victim = npc(NpcKind::Guide);
+            victim.kb_resist_override = Some(0.5);
+            let attacker = {
+                let mut a = npc(NpcKind::Zombie);
+                a.x = 104.0; // right of the guide (x 100), hitboxes overlap
+                a.y = 100.0;
+                a
+            };
+            let seed = 7;
+            let mut twin = UnifiedRandom::new(seed);
+            let num2 =
+                tr_core::damage::damage_var(&mut twin, contact_damage(&attacker) as f32, 0.0);
+            let dealt = tr_core::damage::strike_npc_damage(num2, victim.defense(), false);
+            let dealt = (dealt as f32 * victim.kind.taken_damage_multiplier()) as i32;
+            victim.max_hp = dealt * 10 + 1; // dealt*10 <= max_hp < dealt*15
+            victim.hp = victim.max_hp;
+            let mut npcs = vec![victim, attacker];
+            let mut rng = UnifiedRandom::new(seed);
+            let mut dust = DustPool::new();
+            let ctx = dust_ctx(&w);
+            hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, false, &mut rng);
+            assert_eq!(npcs[0].hp, npcs[0].max_hp - dealt, "the strike landed");
+            (npcs[0].vx, npcs[0].vy)
+        };
+        let (vx_c, vy_c) = run(0);
+        assert!((vx_c + 1.5).abs() < 1e-5, "classic weak-hit vx = -num3*0.5: {vx_c}");
+        assert!((vy_c + 1.125).abs() < 1e-5, "classic weak-hit vy = -num3*0.75*0.5: {vy_c}");
+        let (vx_e, vy_e) = run(1);
+        assert!((vx_e + 3.0).abs() < 1e-5, "expert strong-hit vx = -num3: {vx_e}");
+        assert!((vy_e + 2.25).abs() < 1e-5, "expert strong-hit vy = -num3*0.75: {vy_e}");
+    }
+
+    /// c1068 (`NPC.cs:93741-93759`) — the hit direction is the C#
+    /// `num4 = thatNPC.Center.X > Center.X ? -1 : 1` with two CUMULATIVE
+    /// `num4 *= -1` flips (`:93748` in the Dryad-ward block, `:93756` in the
+    /// bee block). The attacker stands right of the victim → `dir = -1`.
+    /// The bug witness is the BOTH arm: without the ward the bee strike is
+    /// `-orig = +1` (what the old from-victim re-derivation also produced),
+    /// but with the ward also firing the bee strike must flip back to
+    /// `orig = -1` (`:93748` then `:93756`).
+    #[test]
+    fn c1068_bee_retaliation_flips_hit_direction_cumulatively() {
+        // Bee only: the bee arm flips num4 once → +1.
+        let mut npcs = vec![npc(NpcKind::Guide), npc(NpcKind::Bee)];
+        npcs[1].hp = 1000;
+        npcs[1].max_hp = 1000;
+        npcs[0].x = 100.0;
+        npcs[1].x = 140.0;
+        let mut rng = UnifiedRandom::new(9);
+        be_hurt_by_other_npc(&mut npcs, 0, 1, &mut rng, false);
+        assert_eq!(npcs[0].last_hit_dir, -1, "victim pushed away from the bee");
+        assert_eq!(npcs[1].last_hit_dir, 1, "bee arm flips num4 once");
+
+        // Dryad ward only: the reflect uses the flipped dir (+1).
+        let mut npcs = vec![npc(NpcKind::Guide), npc(NpcKind::Zombie)];
+        npcs[0].buffs.add_buff(165, 3600);
+        npcs[0].x = 100.0;
+        npcs[1].x = 140.0;
+        let mut rng = UnifiedRandom::new(9);
+        be_hurt_by_other_npc(&mut npcs, 0, 1, &mut rng, false);
+        assert_eq!(npcs[1].last_hit_dir, 1, "dryad ward flips num4 once");
+
+        // Both: the ward flip (+1) then the bee arm flip returns to (-1).
+        let mut npcs = vec![npc(NpcKind::Guide), npc(NpcKind::Bee)];
+        npcs[1].hp = 1000;
+        npcs[1].max_hp = 1000;
+        npcs[0].buffs.add_buff(165, 3600);
+        npcs[0].x = 100.0;
+        npcs[1].x = 140.0;
+        let mut rng = UnifiedRandom::new(9);
+        be_hurt_by_other_npc(&mut npcs, 0, 1, &mut rng, false);
+        assert_eq!(
+            npcs[1].last_hit_dir, -1,
+            "with the ward also firing the bee arm flips back to orig"
+        );
     }
 
     /// I1-4 — the aiStyle-0 arm runs the generic `UpdateNPC` tail: a bound
