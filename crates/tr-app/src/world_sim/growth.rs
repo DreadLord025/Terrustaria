@@ -178,19 +178,27 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         let rng = app.rngs.stream(RngKey::UpdateWorldGen);
         // W4-c24c — `GetWorldUpdateRate` (`WorldGen.cs:72824-72832`):
         // `min(desiredWorldTilesUpdateRate, 24)`, 0 while FreezeTime is on.
-        // The desired rate is `UpdateTimeRate`'s num (`Main.cs:6210-6220`):
-        // the ModifyTimeRate target ×5 while every player sleeps, 0 frozen;
-        // the dial fast-forward keeps the tiles at 1 (`:6204`). The port's
-        // `World::day_rate` carries the 60/5/1 shape — the 60 arm maps to the
-        // desired 1, the 5 arm to target×5, the 1 arm to the target.
+        // `UpdateTimeRate` (`Main.cs:6484-6488`, `:6490-6504`) sets TWO
+        // fields: the dial fast-forward gives `dayRate = 60` but keeps
+        // `desiredWorldTilesUpdateRate = 1`; otherwise both are the
+        // ModifyTimeRate target ×5 while every player sleeps, 0 frozen.
+        // The port's `World::day_rate` carries the 60/5/1 shape: the tile
+        // rate maps the 60 arm to 1, while `Main.dayRate` (the starfall
+        // loop's count, `WorldGen.cs:72625`) keeps 60.
         let freeze = app.creative_powers.toggle(crate::creative::PowerId::FreezeTime);
         let target = app.creative_powers.slider(crate::creative::PowerId::TimeRate) as i32;
-        let day_rate = match app.world.day_rate() {
-            60 => 1, // the dial arm (`:6204`)
-            5 => target * 5, // the all-asleep ×5 (`:6213`)
+        let base_day_rate = app.world.day_rate();
+        let world_day_rate = match base_day_rate {
+            60 => 1, // the dial arm (`Main.cs:6485-6487`)
+            5 => target * 5, // the all-asleep ×5 (`Main.cs:6493-6494`)
             _ => target,
         };
-        let world_update_rate = tr_core::growth::world_update_rate(day_rate, freeze);
+        let day_rate = match base_day_rate {
+            60 => 60, // `Main.dayRate` under the dial (`Main.cs:6486`)
+            5 => target * 5, // `Main.cs:6493-6494`
+            _ => target,
+        };
+        let world_update_rate = tr_core::growth::world_update_rate(world_day_rate, freeze);
         // `WorldGen.cs:71536-71540`: rate 0 returns BEFORE the town head and
         // every growth loop — with FreezeTime on vanilla never runs
         // `UpdatePrioritizedTownNPC`/`CheckForHousesNearAPlayer` (nor their
@@ -239,6 +247,10 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // kills are `WorldGen.KillTile` default drops — collect their records
         // and resolve them right after the `&mut World` borrow releases, on
         // the same `UpdateWorldGen` stream the C# kill draws under.
+        // F221 c2789 residual: the C# resolves each kill INLINE at the
+        // `KillTile` call inside the tile loops (`WorldGen.cs:72862`,
+        // `:74062`, `:74376`); the per-kill draw interleaving needs a seam
+        // in `tr_core::growth::update_world_ts_split_players` (cross-file).
         let mut growth_kills: Vec<tr_core::edit::TileKill> = Vec::new();
         {
             let world = &mut app.world;
@@ -266,7 +278,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             // the 655 Plantera-thorns kill gate reads (`:72860`, A03-GR3-4).
             tr_core::growth::update_world_ts_split(
                 world,
-                day_rate,
+                world_day_rate,
                 raining,
                 is_it_raining,
                 freeze,
@@ -287,6 +299,63 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // `SpawnFallingObjects`' gate rolls (`:72395`/`:72629`) on the same
         // `Main.rand` stream (the old after-the-starfall order was reversed).
         crate::world_sim::editing::resolve_growth_edit_kills(app, growth_kills);
+        // W4-d119 escalation 1 — drain the walkers' `TrySpawningTownNPC` queue:
+        // each request runs the full `SpawnTownNPC` (`WorldGen.cs:75710`'s
+        // inline call). F221 c2789: the C# runs it INSIDE the tile loop
+        // (`TrySpawningTownNPC` → `SpawnTownNPC`), so the queue drain stays
+        // after the whole pass (cross-file residual in
+        // `tr_core::growth::update_world_ts_split_players`); placing it
+        // BEFORE `SpawnFallingObjects` at least restores the C# `UpdateWorld`
+        // order (the tile loops' town-spawn naming draws precede the starfall
+        // rolls, `WorldGen.cs:72395`/`:72625`). The F278 c2374 seam already
+        // resolved the naming on the `UpdateWorldGen` stream. The NO_HOBO
+        // events fire after the mutable borrows release (the same seam).
+        let requests = std::mem::take(&mut app.town_spawn_requests);
+        if !requests.is_empty() {
+            // `NPC.unlockedTruffleSpawn` (`WorldGen.cs:4974`) — the saved
+            // world flag gates the Truffle's underground-room bypass (I8-7).
+            let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
+            let player = app
+                .player
+                .as_ref()
+                .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+            // `NPC.NewNPC`'s naming seam (`NPC.cs:80769`): the walker drain is
+            // the App-side caller, so a natural arrival names himself and
+            // announces the FULL name (I8-4 moved the arrival here).
+            let mut naming = crate::town_spawn::TownSpawnNaming {
+                rngs: &mut app.rngs,
+                shimmered: &app.shimmered_npcs,
+            };
+            let drained = crate::town_spawn::drain_town_spawn_requests(
+                &requests,
+                &mut app.world,
+                &mut app.npcs,
+                &mut app.town_rooms,
+                &mut app.town_arrival,
+                &mut app.town_spawn,
+                player,
+                unlocked_truffle_spawn,
+                &mut app.chat,
+                Some(&mut naming),
+            );
+            // `:5576`: one NO_HOBO (8) per Successful/RelocatedHomeless
+            // arrival.
+            for _ in 0..drained.nohobo {
+                let _ = app.notify_progression_net(8);
+            }
+            // `:5580`: the Truffle's arrival fires IT_CAN_TALK (event 18)
+            // beside its NO_HOBO. `:5609`: every Successful arrival re-runs
+            // the roster achievement (`CheckAchievement_RealEstateAndTownSlimes`);
+            // the relocation-only arm does not.
+            for kind in &drained.arrivals {
+                if *kind == crate::npc::NpcKind::Truffle {
+                    let _ = app.notify_progression_net(18);
+                }
+            }
+            if !drained.arrivals.is_empty() {
+                crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
+            }
+        }
         // W4-d15 — `WorldGen.SpawnFallingObjects` (`WorldGen.cs:71624` →
         // `:71676-71857`), the LAST call of `UpdateWorld`: the natural
         // starfall's 720 spawner loop (`:72625-72657`). The boulder-rain /
@@ -317,62 +386,15 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
     for _ in 0..relocated {
         let _ = app.notify_progression_net(8);
     }
-    // W4-d119 escalation 1 — drain the walkers' `TrySpawningTownNPC` queue:
-    // each request runs the full `SpawnTownNPC` (`WorldGen.cs:75710`'s inline
-    // call, deferred to this `UpdateWorldGen` slot). The NO_HOBO events fire
-    // after the borrow releases (the same seam).
-    let requests = std::mem::take(&mut app.town_spawn_requests);
-    if !requests.is_empty() {
-        // `NPC.unlockedTruffleSpawn` (`WorldGen.cs:4974`) — the saved world
-        // flag gates the Truffle's underground-room bypass (I8-7).
-        let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
-        let player = app
-            .player
-            .as_ref()
-            .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
-        // `NPC.NewNPC`'s naming seam (`NPC.cs:80769`): the walker drain is
-        // the App-side caller, so a natural arrival names himself and
-        // announces the FULL name (I8-4 moved the arrival here).
-        let mut naming = crate::town_spawn::TownSpawnNaming {
-            rngs: &mut app.rngs,
-            shimmered: &app.shimmered_npcs,
-        };
-        let drained = crate::town_spawn::drain_town_spawn_requests(
-            &requests,
-            &mut app.world,
-            &mut app.npcs,
-            &mut app.town_rooms,
-            &mut app.town_arrival,
-            &mut app.town_spawn,
-            player,
-            unlocked_truffle_spawn,
-            &mut app.chat,
-            Some(&mut naming),
-        );
-        // `:5576`: one NO_HOBO (8) per Successful/RelocatedHomeless arrival.
-        for _ in 0..drained.nohobo {
-            let _ = app.notify_progression_net(8);
-        }
-        // `:5580`: the Truffle's arrival fires IT_CAN_TALK (event 18) beside
-        // its NO_HOBO. `:5609`: every Successful arrival re-runs the roster
-        // achievement (`CheckAchievement_RealEstateAndTownSlimes`); the
-        // relocation-only arm does not.
-        for kind in &drained.arrivals {
-            if *kind == crate::npc::NpcKind::Truffle {
-                let _ = app.notify_progression_net(18);
-            }
-        }
-        if !drained.arrivals.is_empty() {
-            crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
-        }
-    }
 }
 
 /// `WorldGen.SpawnFallingObjects`'s natural-starfall loop
 /// (`WorldGen.cs:72625-72657`): at night (or on remix) the
 /// `Main.dayRate` loop — the FOLDED rate (`UpdateTimeRate`'s
-/// `ModifyTimeRate` target, `Main.cs:6490-6504`) passed in by
-/// `update_growth`, NOT `World::day_rate`'s pinned 60/5/1 base.
+/// `ModifyTimeRate` target, `Main.cs:6490-6504`, or 60 under the dial
+/// fast-forward, `Main.cs:6484-6488`) passed in by `update_growth`, NOT the
+/// tile-update rate (`desiredWorldTilesUpdateRate` stays 1 at fast-forward)
+/// and NOT `World::day_rate`'s pinned 60/5/1 base.
 ///
 /// land-MD merge note: W4-g70 lane 8 also carried a simpler `spawn_starfall`
 /// roll (the live `Star.cs` pool's `starfall_boost` snapshot); it is
@@ -446,7 +468,8 @@ fn spawn_natural_starfall(
         .map(|p| (p.x, p.y, p.luck(), p.afk_counter))
         .unwrap_or((0.0, 0.0, 0.0, 0));
     // `:72625` — `for (int i = 0; i < Main.dayRate; i++)`, the folded rate
-    // the caller threads through (the Journey time slider included).
+    // the caller threads through (the Journey time slider included, and 60
+    // under the dial fast-forward, `Main.cs:6486`).
     for _ in 0..day_rate {
         // `:71834-71835` — the boost-scaled gate roll. `starfallBoost`
         // is the dusk-rolled `World.starfall_boost` (the NightSetup
@@ -980,6 +1003,58 @@ mod w4_d15_starfall_tests {
             *app.rngs.stream(RngKey::UpdateWorldGen),
             twin,
             "the starfall loop consumed exactly this draw prefix"
+        );
+    }
+
+    /// F221 c2788 — the dial fast-forward splits the two `UpdateTimeRate`
+    /// fields: `desiredWorldTilesUpdateRate = 1` (`Main.cs:6487`) keeps the
+    /// growth picks at rate 1 while `Main.dayRate = 60` (`Main.cs:6486`)
+    /// drives the starfall loop's 60 iterations (`WorldGen.cs:72625`). The
+    /// twin replays the C# order on the same stream: picks at rate 1, then
+    /// the starfall with `day_rate = 60`.
+    #[test]
+    fn f221_c2788_fast_forward_runs_the_starfall_loop_60_times() {
+        let night_world = || {
+            let mut w = World::new("starfall".into(), 400, 300);
+            w.world_surface = 75.0;
+            w.day_time = false;
+            w.fast_forward_to_dawn = true;
+            w
+        };
+        let mut ff = flow_app(None, vec![], vec![]);
+        ff.world = night_world();
+        ff.rngs.reset(ff.world.seed as i32);
+        update_growth(&mut ff, 1.0 / 60.0);
+
+        // The hand-driven twin in the C# call order.
+        let mut twin = flow_app(None, vec![], vec![]);
+        let mut twin_world = night_world();
+        let mut stream = UnifiedRandom::new(twin_world.seed as i32);
+        let raining = twin.rain.is_raining();
+        let allowed = twin.creative_powers.allowed_to_spread_infections();
+        tr_core::growth::update_world(
+            &mut twin_world,
+            1,
+            raining,
+            false,
+            allowed,
+            false,
+            twin.rain.max_raining(),
+            twin.wind.speed_current,
+            &mut stream,
+        );
+        spawn_natural_starfall(
+            &twin_world,
+            &mut twin.projectiles,
+            None,
+            0,
+            60,
+            &mut stream,
+        );
+        assert_eq!(
+            *ff.rngs.stream(RngKey::UpdateWorldGen),
+            stream,
+            "fast-forward: tile rate 1 (Main.cs:6487), starfall dayRate 60 (Main.cs:6486)"
         );
     }
 

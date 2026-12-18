@@ -12,19 +12,34 @@ use crate::player;
 /// through `HitSwitch` after the scan (`UpdateEndInternal`'s order), the
 /// PlayerAbove trips blocking the teleporter iteration for their hit.
 pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
-    // The player hitboxes the sensors scan (`TELogicSensor.FillPlayerHitboxes`,
-    // `TELogicSensor.cs:71-78`: every active `!dead && !ghost` player, not
-    // just the local one).
+    // `TELogicSensor.FillPlayerHitboxes` (`TELogicSensor.cs:71-78`): every
+    // active `!dead && !ghost` player's `getRect()` (`Player.cs:42518-42521`
+    // = `new Rectangle((int)position.X, (int)position.Y, width, height)`) —
+    // the LIVE `p.width`/`p.height`, not the 20×42 constants (mounts shrink
+    // the width and boost the height, `player.rs:20601-20635`).
+    // F221 c2911: `TETrainingDummy.FillPlayerHitboxes`
+    // (`TETrainingDummy.cs:83-91`) filters ONLY `Main.player[i].active` — a
+    // dead/ghost player's box still activates a dummy — so that scan keeps
+    // its own all-active slice.
     let mut player_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut dummy_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
     let (pw, ph) = (player::WIDTH as i32, player::HEIGHT as i32);
-    if let Some(p) = app.player.as_ref().filter(|p| !p.dead && !p.ghost) {
-        player_boxes.push((p.x as i32, p.y as i32, pw, ph));
+    if let Some(p) = app.player.as_ref() {
+        let live = (p.x as i32, p.y as i32, p.width as i32, p.height as i32);
+        if !p.dead && !p.ghost {
+            player_boxes.push(live);
+        }
+        // `Main.player[i].active` only (`TETrainingDummy.cs:87`).
+        dummy_boxes.push(live);
     }
     for peer in app.remote_players.values() {
-        // `PlayerNet` carries no `ghost`; `hp > 0` is the port's live gate
-        // (the same one `collect_entity_boxes` uses).
+        // `PlayerNet` carries no `ghost` / live width-height sync; `hp > 0`
+        // is the port's live gate (the same one `collect_entity_boxes` uses)
+        // and the 20×42 constants stand in for the unsynced size.
         if peer.hp > 0 {
-            player_boxes.push((peer.x as i32, peer.y as i32, pw, ph));
+            let peer_box = (peer.x as i32, peer.y as i32, pw, ph);
+            player_boxes.push(peer_box);
+            dummy_boxes.push(peer_box);
         }
     }
     // The §8.2 door echoes defer past the step (the send-half needs `&mut App`).
@@ -32,6 +47,7 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
     app.te_step.tick(dt.min(0.25), |_| {
         let day = app.world.day_time;
         let boxes = player_boxes.clone();
+        let dummy_player_boxes = dummy_boxes.clone();
         // The §8.1 stamp: the sensor trips fire `HitSwitch` after the scan
         // — a wired trapdoor/gate on the line reads the live entity boxes.
         // The parts form: the whole-`app` helper would capture `*app`
@@ -58,7 +74,7 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         let (dummy_spawns, dummy_deactivated) =
             tr_core::tile_entities::update_training_dummies_full(
                 world,
-                &boxes,
+                &dummy_player_boxes,
                 |tie| {
                     app.npcs.iter().any(|n| {
                         n.kind == crate::npc::NpcKind::TargetDummy && n.uid as i32 == tie
@@ -204,5 +220,116 @@ mod w4_c42_final_tests {
         assert!(app.wiring.take_door_cues().is_empty(), "the close cue drained in-pass");
         // The forced close's echo drained too (the §8.2 SP discard).
         assert!(app.wiring.take_door_echoes().is_empty());
+    }
+
+    /// F221 c2910 — `TELogicSensor.FillPlayerHitboxes` (`TELogicSensor.cs:76`)
+    /// and `TETrainingDummy.FillPlayerHitboxes` (`TETrainingDummy.cs:87`) use
+    /// `player.getRect()` = `new Rectangle((int)position.X, (int)position.Y,
+    /// width, height)` (`Player.cs:42518-42521`): the LIVE `p.width`/
+    /// `p.height`, not the 20×42 constants. The PlayerAbove sensor's box
+    /// starts at `x*16 - 33`, so at `px = x*16 - 44` only a 20px-wide player
+    /// overlaps; an 8px mount width misses.
+    #[test]
+    fn f221_c2910_sensor_and_dummy_boxes_use_live_player_size() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        let i = w.index(20, 20);
+        w.tiles[i] = Tile {
+            kind: 423,
+            frame_y: 36, // PlayerAbove (`frameY / 18` = 2)
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tile_entities.place_unchecked(TeKind::LogicSensor, 20, 20);
+        let mut tes = std::mem::take(&mut w.tile_entities);
+        let _ = tr_core::tile_entities::figure_sensor_state(&mut tes, &w, 20, 20, &[], true);
+        w.tile_entities = tes;
+        app.world = w;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * 16.0 - 44.0; // 276: box [276, 276+width) vs [287, 369)
+        p.y = 20.0 * 16.0 - 161.0; // 159: box top of PlayerAbove
+        p.width = 8.0;
+        app.player = Some(p);
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.world.tile(20, 20).unwrap().frame_x,
+            0,
+            "8px width misses the sensor box"
+        );
+        app.player.as_mut().unwrap().width = 20.0;
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.world.tile(20, 20).unwrap().frame_x,
+            18,
+            "20px width reaches into the sensor box"
+        );
+
+        // The same live width on the training-dummy scan: the 32×48 box
+        // inflated by 1600 starts at `-1280`; at `px = -1290` an 8px-wide
+        // player ends at -1282 (no overlap), a 20px player at -1270 does.
+        let dummy_world = || {
+            let mut w = tr_core::world::World::new("t".into(), 64, 64);
+            let i = w.index(20, 30);
+            w.tiles[i] = Tile {
+                kind: 378,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities
+                .place_unchecked(TeKind::TrainingDummy, 20, 30);
+            w
+        };
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = dummy_world();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = -1290.0;
+        p.y = 0.0;
+        p.width = 8.0;
+        app.player = Some(p);
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.iter().all(|n| n.kind != crate::npc::NpcKind::TargetDummy),
+            "8px width misses the inflated dummy box"
+        );
+        app.player.as_mut().unwrap().width = 20.0;
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::TargetDummy),
+            "20px width reaches into the inflated dummy box"
+        );
+    }
+
+    /// F221 c2911 — `TETrainingDummy.FillPlayerHitboxes`
+    /// (`TETrainingDummy.cs:83-91`) takes every `Main.player[i].active`, with
+    /// NO `!dead && !ghost` filter (unlike `TELogicSensor.cs:76`): a dead or
+    /// ghost player still activates an untied dummy.
+    #[test]
+    fn f221_c2911_dummy_scan_keeps_dead_and_ghost_active_players() {
+        for (dead, ghost) in [(true, false), (false, true)] {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut w = tr_core::world::World::new("t".into(), 64, 64);
+            let i = w.index(20, 30);
+            w.tiles[i] = Tile {
+                kind: 378,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tile_entities
+                .place_unchecked(TeKind::TrainingDummy, 20, 30);
+            app.world = w;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 20.0 * 16.0;
+            p.y = 30.0 * 16.0;
+            p.dead = dead;
+            p.ghost = ghost;
+            app.player = Some(p);
+            update_tile_entities(&mut app, 1.0 / 60.0);
+            assert!(
+                app.npcs
+                    .iter()
+                    .any(|n| n.kind == crate::npc::NpcKind::TargetDummy),
+                "dead={dead} ghost={ghost}: TETrainingDummy takes active players only"
+            );
+        }
     }
 }

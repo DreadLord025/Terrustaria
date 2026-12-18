@@ -208,6 +208,13 @@ pub(crate) fn interact_tile_size(kind: u16) -> Option<(i32, i32, i32)> {
     Some((w, h, pad))
 }
 
+/// `Entity.Hitbox` (`Entity.cs:171-176`): `new Rectangle((int)position.X,
+/// (int)position.Y, width, height)` — the top-left truncated to int pixels
+/// (`(int)` truncates toward zero, the same as Rust `as i32`).
+fn hitbox_origin(x: f32, y: f32) -> (f32, f32) {
+    ((x as i32) as f32, (y as i32) as f32)
+}
+
 /// `Utils.ClosestPointInRect` (`Utils.cs:1581-1601`): the point clamped
 /// into the rect `[x, x+w] × [y, y+h]` (the Right/Bottom edges are
 /// INCLUSIVE — `Rectangle.Right = X + Width`).
@@ -263,7 +270,7 @@ fn simple_tile_region(p: &crate::player::Player) -> (i32, i32, i32, i32) {
     let rx = (p.tile_range_x() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let ry = (p.tile_range_y() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let lx = (p.x / 16.0) as i32 - rx;
-    let hx = ((p.x + crate::player::WIDTH) / 16.0).ceil() as i32 - 1 + rx;
+    let hx = ((p.x + p.width) / 16.0).ceil() as i32 - 1 + rx;
     let ly = (p.y / 16.0) as i32 - ry;
     let hy = ((p.y + p.height) / 16.0).ceil() as i32 - 1 + ry;
     (lx, ly, hx, hy)
@@ -396,7 +403,8 @@ fn update_interactable_projectiles(app: &App) -> Vec<i32> {
         // centre, tiled, gated by the Simple reach region (UNCLAMPED —
         // `IsInTileInteractionRange` `:32025-32029` reads GetTileRegion
         // directly, not the lookup's 10-tile-clamped settings).
-        let (cx, cy) = closest_point_in_rect(q.pos.x, q.pos.y, q.w, q.h, pcx, pcy);
+        let (qx, qy) = hitbox_origin(q.pos.x, q.pos.y);
+        let (cx, cy) = closest_point_in_rect(qx, qy, q.w, q.h, pcx, pcy);
         let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
         if in_tile_bounds(tx, ty, lx, ly, hx, hy) {
             out.push(i as i32);
@@ -426,7 +434,8 @@ fn provide_projectile_candidate(app: &App, mouse: (f32, f32), list: &[i32]) -> O
         if !q.active {
             continue;
         }
-        let d = rect_distance(q.pos.x, q.pos.y, q.w, q.h, mouse.0, mouse.1);
+        let (qx, qy) = hitbox_origin(q.pos.x, q.pos.y);
+        let d = rect_distance(qx, qy, q.w, q.h, mouse.0, mouse.1);
         // `:54` — the strict `>` re-read of the stored best: FIRST wins ties.
         if best.is_none_or(|(_, bd)| bd > d) {
             best = Some((slot, d));
@@ -462,11 +471,13 @@ fn provide_npc_candidate(app: &App, mouse: (f32, f32)) -> Option<Candidate> {
             continue;
         }
         let (w, h) = n.size();
-        // `Rectangle.Intersects` — the half-open overlap test.
-        if !(n.x < rx + rw && n.x + w > rx && n.y < ry + rh && n.y + h > ry) {
+        let (nx, ny) = hitbox_origin(n.x, n.y);
+        // `Rectangle.Intersects` — the half-open overlap test (the C#
+        // `nPC.Hitbox` truncates `position` to int, `Entity.cs:171-176`).
+        if !(nx < rx + rw && nx + w > rx && ny < ry + rh && ny + h > ry) {
             continue;
         }
-        let d = rect_distance(n.x, n.y, w, h, mouse.0, mouse.1);
+        let d = rect_distance(nx, ny, w, h, mouse.0, mouse.1);
         // `:53` — strict `>`: FIRST wins ties.
         if best.is_none_or(|(_, bd)| bd > d) {
             best = Some((i as i32, d));
@@ -702,7 +713,7 @@ pub(crate) fn smart_interact_lookup(
         (player.tile_range_y() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let px = (player.x / 16.0) as i32;
     let py = (player.y / 16.0) as i32;
-    let hx0 = ((player.x + crate::player::WIDTH) / 16.0).ceil() as i32 - 1;
+    let hx0 = ((player.x + player.width) / 16.0).ceil() as i32 - 1;
     let hy0 = ((player.y + player.height) / 16.0).ceil() as i32 - 1;
     let (lx, ly, hx, hy) = (px - reach_x, py - reach_y, hx0 + reach_x, hy0 + reach_y);
     let (w, h) = (app.world.width, app.world.height);
@@ -1071,5 +1082,79 @@ mod w4_g86_feed_tests {
         for kind in [1u16, 2, 13, 14, 526, 733, 961, 1119] {
             assert!(!projectile_is_interactable(kind), "{kind} is not interactable");
         }
+    }
+
+    /// F221 c2907 — `Entity.Hitbox` (`Entity.cs:171-176`) truncates
+    /// `position` to int pixels: `new Rectangle((int)position.X,
+    /// (int)position.Y, width, height)`. Both the NPC and projectile
+    /// providers must measure from that int rect (a fractional position
+    /// must not turn an inside-the-hitbox mouse into a non-zero distance).
+    #[test]
+    fn f221_c2907_npc_and_projectile_hitboxes_truncate_positions() {
+        // NPC: the Guide at (568.9, 600.9) has C# Hitbox (568, 600, 18, 40);
+        // the mouse (568, 602) is INSIDE it → distance 0 → the zero-break
+        // suppresses the tile provider's lists.
+        let mut app = altar_app();
+        guide_at(&mut app, 568.9, 600.9);
+        smart_interact_lookup(&mut app, (568.0, 602.0), (35, 37));
+        let s = &app.smart_interact;
+        assert_eq!(s.npc, 0, "the Guide's truncated hitbox contains the mouse");
+        assert!(
+            s.coords.is_empty(),
+            "distance 0 breaks before the tile provider (float pos would give 0.9)"
+        );
+
+        // Projectile: the 525 FlyingPiggyBank (30×24) at (568.9, 600.9) has
+        // C# Hitbox (568, 600, 30, 24) → distance 0 to the same mouse.
+        let mut app = altar_app();
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(525, 0, 568.9, 600.9, 0.0, 0.0, 0, 0.0, -1.0, 0.0)
+            .expect("the piggy bank spawns");
+        let list = update_interactable_projectiles(&app);
+        assert!(list.contains(&(slot as i32)), "the projectile is in the reach list");
+        let cand = provide_projectile_candidate(&app, (568.0, 602.0), &[slot as i32])
+            .expect("the projectile candidate");
+        assert_eq!(cand.distance(), 0.0, "the truncated hitbox contains the mouse");
+    }
+
+    /// F221 c2909 — `TileReachCheckSettings.GetTileRegion`
+    /// (`TileReachCheckSettings.cs:59`) computes HX from the LIVE
+    /// `player.width` (`ceil((position.X + width) / 16) - 1 + x`), not the
+    /// 20 px `player::WIDTH` constant; the lookup's own region (`:705`)
+    /// follows the same live width.
+    #[test]
+    fn f221_c2909_tile_region_and_lookup_use_live_player_width() {
+        let mut probe = Player::spawn(&World::new("w".into(), 120, 120));
+        probe.x = 35.0 * 16.0;
+        probe.y = 40.0 * 16.0;
+        probe.width = 20.0;
+        let wide = simple_tile_region(&probe);
+        probe.width = 8.0;
+        let narrow = simple_tile_region(&probe);
+        assert_eq!(
+            wide.2,
+            narrow.2 + 1,
+            "HX shrinks by one tile when player.width goes 20 → 8"
+        );
+        assert_eq!((wide.0, wide.1, wide.3), (narrow.0, narrow.1, narrow.3));
+
+        // The lookup path (the duplicated hx0 at `:705`): the same 8 px
+        // player at the altar scans HX 40 → the doubled ±10 pad gives 60
+        // (the 20 px default twin in `w4_g86` gives 61).
+        let mut app = altar_app();
+        app.player.as_mut().expect("player").width = 8.0;
+        smart_interact_lookup(
+            &mut app,
+            (40.0 * 16.0 + 8.0, 38.0 * 16.0 + 8.0),
+            (40, 38),
+        );
+        let s = &app.smart_interact;
+        assert!(s.showing_genuine, "the altar tile wins");
+        assert_eq!(
+            (s.lx, s.ly, s.hx, s.hy),
+            (10, 17, 60, 65),
+            "the lookup region right edge follows the live width"
+        );
     }
 }
