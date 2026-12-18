@@ -105,11 +105,20 @@ fn w4_d129_the_035_cap_reads_the_flag_after_the_walk() {
 #[test]
 fn w4_d129_the_rain_start_gate_shares_the_same_flag() {
     // `Main.cs:64894-64909`: the not-raining start gate re-scans
-    // `active && statLifeMax >= 120` before the `:64912` ×5.75 roll; the port
-    // passes the ONE folded flag into `Rain::update_time`'s `any_player_120`
-    // (`rain.rs:961-965`) instead of a second scan. The writer test above pins
-    // the fold; this one exercises the gate itself — with the flag false the
-    // roll is never taken, with it true the same seeded roll starts the rain.
+    // `active && statLifeMax >= 120` before the `:64912` ×5.75 roll. F221
+    // c2925: the C# scans TWICE — `Main.cs:60504-60511` (the wind walk's
+    // `flag`, stored in `app.wind.any_player_120_life`) and
+    // `Main.cs:66734-66741` (`UpdateTime`'s own `flag2` right before the
+    // rain start arms). The port matches: `update_world_weather` writes the
+    // wind flag (`weather.rs:273-274`) for the 0.35 cap, while
+    // `update_world_time` recomputes a LOCAL `any_player_120` from
+    // `p.max_hp >= 120` (`weather.rs:498`) and passes THAT into
+    // `Rain::update_time_named` (`weather.rs:592`) — the wind flag is not
+    // read. This test exercises the gate itself on the legacy
+    // `Rain::update_time` entry (not the production scan; that is pinned by
+    // `w4_d129_update_time_rescans_players_independently_of_the_wind_flag`):
+    // with the flag false the roll is never taken, with it true the same
+    // seeded roll starts the rain.
     let mut app = flow_app(None, vec![], vec![]);
     app.creative_powers.set(
         crate::creative::PowerId::FreezeWind,
@@ -145,6 +154,46 @@ fn w4_d129_the_rain_start_gate_shares_the_same_flag() {
     armed.update_time(60, &mut app.world, true, false, 0.0, false, false, false, 0.0, 100);
     assert!(armed.is_raining(), "the gate passed and the ×5.75 roll hit");
     assert!(armed.max_raining() > 0.0, "StartRain set a strength");
+}
+
+/// F221 c2925 — production `update_world_time` rescan: the C#
+/// `Main.cs:66734-66741` loop recomputes `active && statLifeMax >= 120`
+/// independently of the wind walk's flag (`Main.cs:60504-60511`). With
+/// `max_hp = 120` the ×5.75 start roll (`Next(86400/1 × 5.75)` = 496800) is
+/// drawn even when `wind.any_player_120_life` is false; with `max_hp = 119`
+/// the wind flag true never arms it, so the `UpdateTime` streams stay equal.
+#[test]
+fn w4_d129_update_time_rescans_players_independently_of_the_wind_flag() {
+    let run = |max_hp: i32, wind_flag: bool| {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.world_surface = 200.0;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.max_hp = max_hp;
+        app.player = Some(p);
+        app.wind.any_player_120_life = wind_flag;
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) =
+            tr_core::UnifiedRandom::new(0xD129);
+        update_world_time(&mut app, STEP);
+        (
+            app.rngs.stream(crate::app::RngKey::UpdateTime).clone(),
+            app.rain.is_raining(),
+        )
+    };
+    // max_hp 119: the wind flag is ignored — no ×5.75 draw either way.
+    let (low_with_flag, low_flag_rain) = run(119, true);
+    let (low_no_flag, low_no_flag_rain) = run(119, false);
+    assert_eq!(
+        low_with_flag, low_no_flag,
+        "the wind flag does not feed UpdateTime's rain gate"
+    );
+    assert_eq!(low_flag_rain, low_no_flag_rain);
+    // max_hp 120: UpdateTime's own scan arms the gate even with the wind
+    // flag false, so the stream advances past the 119 twin.
+    let (high_no_flag, _) = run(120, false);
+    assert_ne!(
+        high_no_flag, low_no_flag,
+        "max_hp 120 spends the ×5.75 roll from UpdateTime's own scan"
+    );
 }
 
 /// `Rain::with_forced`'s seed mix plus `Rain`'s first `next_u64` draw —
