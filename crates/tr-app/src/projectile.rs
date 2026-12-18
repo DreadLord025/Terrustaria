@@ -16020,6 +16020,23 @@ impl Projectile {
             [c[0] * fade, c[1] * fade, c[2] * fade, fade],
             self.rot,
         );
+        // `Main.cs:35812-35822` — the `glowMask != -1` overlay draws right
+        // after the generic sprite push (the bobber arm `:35749-35758` and
+        // the 312 jitter copies `:35831-35839` ride inside `draw_glow`).
+        let disco_u8 = [
+            (disco[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (disco[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+            (disco[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+        ];
+        self.draw_glow(
+            r,
+            lookups,
+            camera,
+            zoom,
+            screen,
+            disco_u8,
+            global_time,
+        );
         // F042 c1594 — `Main.cs:32999-33010`: the 633 Last Prism holder's four
         // glow copies (`num283 = cos(2π·ai[0]/30)·2 + 2`, pinned 4 past 120),
         // each at `vector62 + UnitY.RotatedBy(m·2π/4)·num283`, tint
@@ -18533,11 +18550,15 @@ impl Projectile {
         let (pcx, pcy) = p.center();
         let player_center = Vec2::new(pcx, pcy);
         let player_bottom = p.y + p.height;
-        // `:49405-49440` вЂ” the idle home spot beside the owner.
+        // `:49405-49440` — the idle home spot beside the owner.
         let mut vector = player_center;
         if flag {
             vector.x -= (15.0 + crate::player::WIDTH * 0.5) * p.facing as f32;
             vector.x -= self.minion_pos as f32 * 20.0 * p.facing as f32;
+        } else if flag3 {
+            // `:50307-50311` — the Storm Tigers' home spot.
+            vector.x -= (15.0 + crate::player::WIDTH * 0.5) * p.facing as f32;
+            vector.x -= self.minion_pos as f32 * 40.0 * p.facing as f32;
         } else if flag2 {
             vector.x -= (35.0 + crate::player::WIDTH * 0.5) * p.facing as f32;
             vector.x -= self.minion_pos as f32 * 40.0 * p.facing as f32;
@@ -18606,9 +18627,12 @@ impl Projectile {
                     self.ai[1] = 0.0;
                     return;
                 }
+                // `:50530-50542` — the probe column is the NPC's Top column
+                // (`nPC.Top.ToTileCoordinates()`, Top.X = position.X + width/2).
+                let (nw, nh) = n.size();
                 let num5 = 15;
-                let point_x = (n.x / TILE_PX) as i32;
-                let point_y = (n.y / TILE_PX) as i32;
+                let point_x = ((n.x + nw * 0.5) as i32) >> 4;
+                let point_y = (n.y as i32) >> 4;
                 let mut num11 = 0;
                 while num11 < num5 {
                     let tile = world.tile(point_x, point_y + num11);
@@ -18628,7 +18652,6 @@ impl Projectile {
                     self.w as i32,
                     self.h as i32,
                 );
-                let (nw, nh) = n.size();
                 let nhb = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
                 if hb.intersects(nhb) && self.vel.y >= 0.0 {
                     self.vel.y = -8.0;
@@ -18640,7 +18663,9 @@ impl Projectile {
                 if num16 > 0.0 {
                     num16 *= -1.0;
                 }
-                let top = Vec2::new(n.x, n.y + num16 * 40.0);
+                // `:50559-50566` — the bob anchor is `nPC.Top` (X = pos.X +
+                // width/2) with the cosine on Y.
+                let top = Vec2::new(n.x + nw as f32 * 0.5, n.y + num16 * 40.0);
                 let my_center = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
                 let mut vector5 = top - my_center;
                 if vector5.length() > 20.0 {
@@ -18814,6 +18839,7 @@ impl Projectile {
                 if num9 <= 0 {
                     self.ai[1] = 0.0;
                     self.ai[0] = 0.0;
+                    self.net_update = true;
                     return;
                 }
                 self.ai[1] = -num9 as f32;
@@ -18825,6 +18851,7 @@ impl Projectile {
                 self.ai[1] = 0.0;
                 self.ai[0] = 0.0;
                 self.local_ai[0] = 0.0;
+                self.net_update = true;
                 return;
             }
             let n = &npcs[attack_target as usize];
@@ -18886,6 +18913,7 @@ impl Projectile {
                         if self.pos.y % 1.0 < 0.5 {
                             self.ai[0] = 5.0;
                             self.ai[1] = 0.0;
+                            self.net_update = true;
                             return;
                         }
                         let mut num30 = ((vector6.y - my_center.y) * -1.0 * 2.0 * 0.4).sqrt();
@@ -18912,6 +18940,7 @@ impl Projectile {
                     {
                         self.ai[0] = 5.0;
                         self.ai[1] = 0.0;
+                        self.net_update = true;
                         return;
                     }
                 }
@@ -18933,9 +18962,12 @@ impl Projectile {
                 // `:50232-50259` - the Tigers' pursuit bounce: hop at a target
                 // whose top column is buried, else a vertical contact bounce.
                 if flag3 {
+                    // `:51117-51141` — the pursuit bounce probe column is the
+                    // NPC's Top column (`nPC3.Top.ToTileCoordinates()`).
+                    let (nw, nh) = n.size();
                     let num5 = 15;
-                    let point_x = (n.x / TILE_PX) as i32;
-                    let point_y = (n.y / TILE_PX) as i32;
+                    let point_x = ((n.x + nw * 0.5) as i32) >> 4;
+                    let point_y = (n.y as i32) >> 4;
                     let mut num38 = 0;
                     while num38 < num5 {
                         let tile2 = world.tile(point_x, point_y + num38);
@@ -18956,7 +18988,6 @@ impl Projectile {
                         self.w as i32,
                         self.h as i32,
                     );
-                    let (nw, nh) = n.size();
                     let nhb = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
                     if hb.intersects(nhb) && self.vel.y >= 0.0 {
                         self.vel.y = -4.0;
@@ -22073,9 +22104,10 @@ impl Projectile {
     /// none of 360-366/381/382/760/775/986-993 — and none rides the `:17504-
     /// 17582` switch), the dry `Collision.TileCollision` pass (the hoik step
     /// loop above the 14-px clamp — the dry cast caps at 15.9 so the loop IS
-    /// reachable; the wet branch `:17612-17699` takes the single pass, its
-    /// `wetVelocity` damping folded out — the standing wet-velocity
-    /// deviation), then the blocked-move chain: the `Next(3)` tile-cut
+    /// reachable; the wet branch `:17626-17669` takes the single pass and
+    /// scales `wetVelocity` by the liquid factor with the blocked-axis restore
+    /// — `UpdatePosition` `:20460-20467` integrates that vector while wet),
+    /// then the blocked-move chain: the `Next(3)` tile-cut
     /// prologue draw (`:17948` — evaluated FIRST in the `&&`, the bobber's
     /// `damage = 0` skips the cut body but the draw stays), the aiStyle-61
     /// arm ([`crate::projectile_bobber::bobber_bounce`], `:19615-19625` —
@@ -22144,7 +22176,7 @@ impl Projectile {
                 self.vel.y = last_velocity.y;
             }
         } else {
-            // `:17849` (dry, slow) / `:17645` (wet) — the single pass.
+            // `:17849` (dry, slow) / `:17626-17669` (wet) — the single pass.
             let tc = crate::collision::tile_collision(
                 world,
                 [self.pos.x, self.pos.y],
@@ -22156,6 +22188,23 @@ impl Projectile {
             );
             self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         }
+        // `:17626-17669` — the liquid drag: `wetVelocity = velocity * factor`
+        // (shimmer 0.375 / honey 0.25 / else 0.5) with each CHANGED (blocked)
+        // axis restored to the raw post-collision value. Dry keeps `None` so
+        // the integrate below reads the post-bounce `velocity` as before.
+        let wet_vel = if self.wet {
+            let f = crate::projectile_wet::wet_factor(self).unwrap_or(1.0);
+            let mut wv = self.vel * f;
+            if self.vel.x != last_velocity.x {
+                wv.x = self.vel.x;
+            }
+            if self.vel.y != last_velocity.y {
+                wv.y = self.vel.y;
+            }
+            Some(wv)
+        } else {
+            None
+        };
         // `:17896-17898` + `:17904` — a changed velocity enters the
         // blocked-move chain.
         if self.vel != last_velocity {
@@ -22165,9 +22214,9 @@ impl Projectile {
             // `:19615-19625` — the aiStyle-61 bounce.
             crate::projectile_bobber::bobber_bounce(self, last_velocity);
         }
-        // `UpdatePosition` (`:20445`) — the integrate (the wet-velocity
-        // damping folded, the module doc).
-        self.pos += self.vel;
+        // `UpdatePosition` (`:20460-20467`) — while wet the integrate uses
+        // `wetVelocity` (the pre-bounce post-collision drag), else `velocity`.
+        self.pos += wet_vel.unwrap_or(self.vel);
     }
 
     /// `HandleMovement`'s half for the Flairon Bubble (405, W4-d7 F5): the dry
@@ -22512,7 +22561,7 @@ impl Projectile {
         };
         let Some(host) = npcs
             .get(slot)
-            .filter(|h| h.kind == NpcKind::StardustSoldier)
+            .filter(|h| h.kind == NpcKind::StardustSoldier && h.hp > 0)
             .or_else(|| self.host_by_kind(npcs, NpcKind::StardustSoldier).map(|i| &npcs[i]))
         else {
             // `:31422-31428` — no host: the style-84 else-chain kills.
@@ -22546,24 +22595,11 @@ impl Projectile {
         let heading = self.vel.to_angle();
         self.rot = heading - std::f32::consts::FRAC_PI_2;
         self.vel = Vec2::new(heading.cos(), heading.sin());
-        // `:31587-31618` — the 2-sample LaserScan proxy (the port's 32-px
-        // tile ray; width 0), smoothed at the 0.5 lerp.
+        // `:32082-32094`/`:32113` — the 537 LaserScan: `num701 = 2` width-0
+        // samples (`:32088` call) trace the same ray, so the average `num703`
+        // is one `laser_ray_len` walk clamped to 2400; amount 0.5.
         let (ccx, ccy) = self.center();
-        let range = 2400.0f32;
-        let mut hit = range;
-        let mut steps = 0;
-        while (steps as f32) * 32.0 < range {
-            let sx = ccx + self.vel.x * (steps as f32 * 32.0);
-            let sy = ccy + self.vel.y * (steps as f32 * 32.0);
-            if world
-                .tile((sx / TILE_PX) as i32, (sy / TILE_PX) as i32)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-            {
-                hit = steps as f32 * 32.0;
-                break;
-            }
-            steps += 1;
-        }
+        let hit = laser_ray_len(world, Vec2::new(ccx, ccy), self.vel, 2400.0);
         self.local_ai[1] += (hit - self.local_ai[1]) * 0.5;
         // `:31682-31707` — the age-scaled tip emitter.
         let center = Vec2::new(ccx, ccy);
@@ -22913,7 +22949,6 @@ impl Projectile {
         let mut num3 = num;
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         let (pcx, pcy) = player.map_or((center.x, center.y), |p| p.center());
-        let player_center = Vec2::new(pcx, pcy);
         // `:48995-49003` — the owner's whipped target wins outright.
         if respect_owner_target {
             let mark = player.map_or(-1, |p| p.minion_attack_target_npc);
@@ -22945,7 +22980,9 @@ impl Projectile {
             if !chaseable(n) {
                 continue;
             }
-            if !self.is_in_range_of_me_or_my_owner(world, n, num, player) {
+            let (in_range, my_distance, player_distance) =
+                self.is_in_range_of_me_or_my_owner_dist(world, n, num, player);
+            if !in_range {
                 continue;
             }
             if skip_if_cannot_hit && !self.can_hit_with_own_body(world, n) {
@@ -22966,8 +23003,8 @@ impl Projectile {
                 }
             }
             attack_target = i as i32;
-            let my_distance = center.distance(npc_center(n));
-            let player_distance = player_center.distance(npc_center(n));
+            // `:49898-49900` — the IsInRange OUT-PARAMS (the +Infinity
+            // LOS-failure substitution), not raw centre distances.
             if num2 > my_distance {
                 num2 = my_distance;
             }
@@ -24004,8 +24041,7 @@ pub(crate) fn trailing_mode(kind: u16) -> i32 {
         | GEM_BOLT_SAPPHIRE | GEM_BOLT_EMERALD | GEM_BOLT_RUBY | GEM_BOLT_DIAMOND
         | GEM_BOLT_AMBER => 2,
         // `ProjectileID.cs:385` - the Forbidden sign's shot 1120 (`1120, 2`):
-        // the mode-2 triple. Its gem drawer is unported (`trail_family`
-        // returns None), so only the ring is recorded.
+        // the mode-2 triple with the 122 Orange/Orange/White gem drawer.
         1120 => 2,
         // W4-d16 вЂ” the kites' mode 2 (`ProjectileID.cs:521`: every
         // DefaultToKite kind carries 2): `DrawKite`'s tail walk reads
@@ -24074,8 +24110,11 @@ fn trail_family(kind: u16) -> Option<TrailFamily> {
     let gem = |c1, c2, c3| Some(TrailFamily::Gem { c1, c2, c3 });
     match kind {
         // `:28197-28229`'s switch: the amethyst (121) keeps the call site's
-        // default Violet/Purple/White, and 1120 (unported) would take it too.
+        // default Violet/Purple/White.
         GEM_BOLT_AMETHYST => gem(VIOLET, PURPLE, [1.0; 3]),
+        // `:28201-28203` — the 1120 Forbidden sign's shot shares the 122
+        // Topaz row (Orange/Orange/White).
+        1120 => gem(ORANGE, ORANGE, [1.0; 3]),
         // `:28199-28203`.
         GEM_BOLT_TOPAZ => gem(ORANGE, ORANGE, [1.0; 3]),
         // `:28204-28212`.
@@ -25272,60 +25311,164 @@ fn solve_quadratic(a: f32, b: f32, c: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// The width-0 `Collision.LaserScan` fold (`Collision.cs:4599-4621`): with
-/// `samplingWidth = 0` the sample point is the ray origin, and the scan
-/// delegates to `Collision.HitLine` (`Collision.cs:782-`) — a per-TILE DDA
-/// from the origin tile to the `origin + dir*max` tile, not a 32-px point
-/// grid (which skipped every other tile). Returns the hit tile's distance
-/// (`|dx|,|dy|` tiles * 16, `:4613`) or `max` on an open ray.
-fn laser_ray_len(world: &World, from: Vec2, dir: Vec2, max: f32) -> f32 {
-    // `:788-791`: the endpoints clamp to the playable tile bounds.
-    let x1 = ((from.x / TILE_PX) as i32).clamp(1, world.width as i32 - 1);
-    let y1 = ((from.y / TILE_PX) as i32).clamp(1, world.height as i32 - 40);
-    let x2 = (((from.x + dir.x * max) / TILE_PX) as i32).clamp(1, world.width as i32 - 1);
-    let y2 = (((from.y + dir.y * max) / TILE_PX) as i32).clamp(1, world.height as i32 - 40);
-    // `:794-798`: coincident tiles return the hit point immediately, so the
-    // scan reports `maxDistance` (`:4613`, the end tile).
-    if x1 == x2 && y1 == y2 {
-        return max;
+/// `Collision.HitLine` (`Collision.cs:782-973`) with the LaserScan arguments
+/// (`ignoreX = ignoreY = 0`, empty `ignoreTargets`): the fractional-stride
+/// walker that also probes the perpendicular flank tiles (`:846-875` in the
+/// x sweep, `:902-931` in the y sweep). Returns `(hit, col.X, col.Y)` —
+/// `hit` is the C# bool (a null tile returns `false` with the null cell as
+/// `col`; a completed walk returns `true`), `col` the stopping cell.
+fn hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> (bool, i32, i32) {
+    // `:788-791` — the endpoints clamp into the playable bounds.
+    let x2c = x2.clamp(1, world.width as i32 - 1);
+    let y2c = y2.clamp(1, world.height as i32 - 40);
+    let mut value = x1.clamp(1, world.width as i32 - 1);
+    let mut value2 = y1.clamp(1, world.height as i32 - 40);
+    let num = (value - x2c).abs() as f32;
+    let num2 = (value2 - y2c).abs() as f32;
+    if num == 0.0 && num2 == 0.0 {
+        return (true, value, value2);
     }
-    let solid = |x: i32, y: i32| {
-        world.tile(x, y).is_some_and(|t| {
-            // `:871-874` + `Collision.HitLine`: `tileSolid[type] &&
-            // !tileSolidTop[type]` stops the beam; the solid-top-only kinds
-            // (19/239/380/427/435-439) do not.
-            t.active()
-                && !t.inactive()
-                && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-        })
-    };
-    // `:792-830`: the major-axis walk (Bresenham), one tile at a time.
-    let (mut cx, mut cy) = (x1, y1);
-    let (dx, dy) = (x2 - x1, y2 - y1);
-    let (ax, ay) = (dx.abs(), dy.abs());
-    let (sx, sy) = (dx.signum(), dy.signum());
-    let mut err = ax - ay;
+    // `:799-819` — the stride weights.
+    let mut num3 = 1.0f32;
+    let mut num4 = 1.0f32;
+    if num == 0.0 || num2 == 0.0 {
+        if num == 0.0 {
+            num3 = 0.0;
+        }
+        if num2 == 0.0 {
+            num4 = 0.0;
+        }
+    } else if num > num2 {
+        num3 = num / num2;
+    } else {
+        num4 = num2 / num;
+    }
+    // `:820-830` — the accumulators, the opening sweep and the step budget.
+    let mut num5 = 0.0f32;
+    let mut num6 = 0.0f32;
+    let mut sweep = if value2 < y2c { 2 } else { 1 };
+    let mut num8 = num as i32;
+    let mut num9 = num2 as i32;
+    let num10 = (x2c - value).signum();
+    let num11 = (y2c - value2).signum();
+    let mut flag = false;
+    let mut flag2 = false;
     loop {
-        if solid(cx, cy) {
-            // `:4613`: a hit on the end tile reports the full `maxDistance`.
-            if cx == x2 && cy == y2 {
-                return max;
+        match sweep {
+            2 => {
+                // `:839-893` — the x sweep: `num3` fractional x-steps per
+                // row; each checks the [above, below, here] trio, the
+                // direction-facing flank FIRST.
+                num5 += num3;
+                let num13 = num5 as i32;
+                num5 -= num13 as f32;
+                for _ in 0..num13 {
+                    if world.tile(value, value2 - 1).is_none() {
+                        return (false, value, value2 - 1);
+                    }
+                    if world.tile(value, value2 + 1).is_none() {
+                        return (false, value, value2 + 1);
+                    }
+                    let tile4 = world.tile(value, value2 - 1);
+                    let tile5 = world.tile(value, value2 + 1);
+                    let tile6 = world.tile(value, value2);
+                    // `ignoreY == 0` (`:4611`) keeps both directions armed.
+                    if num11 < 0 && tile4.is_some_and(line_solid) {
+                        return (true, value, value2 - 1);
+                    }
+                    if num11 > 0 && tile5.is_some_and(line_solid) {
+                        return (true, value, value2 + 1);
+                    }
+                    if tile6.is_some_and(line_solid) {
+                        return (true, value, value2);
+                    }
+                    if num8 == 0 && num9 == 0 {
+                        flag = true;
+                        break;
+                    }
+                    value += num10;
+                    num8 -= 1;
+                    if num8 == 0 && num9 == 0 && num13 == 1 {
+                        flag2 = true;
+                    }
+                }
+                if num9 != 0 {
+                    sweep = 1;
+                }
             }
-            return ((x1 - cx).abs() as f32).hypot((y1 - cy).abs() as f32) * TILE_PX;
+            _ => {
+                // `:895-949` — the y sweep: `num4` fractional y-steps per
+                // column; each checks the [left, right, here] trio.
+                num6 += num4;
+                let num12 = num6 as i32;
+                num6 -= num12 as f32;
+                for _ in 0..num12 {
+                    if world.tile(value - 1, value2).is_none() {
+                        return (false, value - 1, value2);
+                    }
+                    if world.tile(value + 1, value2).is_none() {
+                        return (false, value + 1, value2);
+                    }
+                    let tile = world.tile(value - 1, value2);
+                    let tile2 = world.tile(value + 1, value2);
+                    let tile3 = world.tile(value, value2);
+                    if num10 < 0 && tile.is_some_and(line_solid) {
+                        return (true, value - 1, value2);
+                    }
+                    if num10 > 0 && tile2.is_some_and(line_solid) {
+                        return (true, value + 1, value2);
+                    }
+                    if tile3.is_some_and(line_solid) {
+                        return (true, value, value2);
+                    }
+                    if num8 == 0 && num9 == 0 {
+                        flag = true;
+                        break;
+                    }
+                    value2 += num11;
+                    num9 -= 1;
+                    if num8 == 0 && num9 == 0 && num12 == 1 {
+                        flag2 = true;
+                    }
+                }
+                if num8 != 0 {
+                    sweep = 2;
+                }
+            }
         }
-        if cx == x2 && cy == y2 {
-            return max;
+        // `:952-962` — the swept cell itself.
+        if world.tile(value, value2).is_none() {
+            return (false, value, value2);
         }
-        let e2 = 2 * err;
-        if e2 > -ay {
-            err -= ay;
-            cx += sx;
+        let tile7 = world.tile(value, value2);
+        if tile7.is_some_and(line_solid) {
+            return (true, value, value2);
         }
-        if e2 < ax {
-            err += ax;
-            cy += sy;
+        if flag || flag2 {
+            return (true, value, value2);
         }
+    }
+}
+
+/// The width-0 `Collision.LaserScan` fold (`Collision.cs:4599-4621`): the
+/// zero-width sample walks `Collision.HitLine` (`:4611`) from the ray origin
+/// tile to the `origin + dir*max` tile with `(int)X / 16` truncating
+/// coordinates, and reports the hit tile's distance (`|Δ tiles| · 16`, `:4613`)
+/// or `max` when the stop cell is the (unclamped) end tile / the walk
+/// completes there (`:4611-4618`).
+fn laser_ray_len(world: &World, from: Vec2, dir: Vec2, max: f32) -> f32 {
+    // `:4605-4609` — `(int)vector.X / 16` truncating division.
+    let start_x = (from.x as i32) / 16;
+    let start_y = (from.y as i32) / 16;
+    let end = from + dir * max;
+    let end_x = (end.x as i32) / 16;
+    let end_y = (end.y as i32) / 16;
+    let (hit, col_x, col_y) = hit_line(world, start_x, start_y, end_x, end_y);
+    let dist = (((start_x - col_x).abs() as f32).hypot((start_y - col_y).abs() as f32)) * TILE_PX;
+    if hit && col_x == end_x && col_y == end_y {
+        max
+    } else {
+        dist
     }
 }
 
@@ -26035,28 +26178,39 @@ impl ProjectilePool {
     /// non-sacrificable path.
     pub fn free_up_pets_and_minions(
         &mut self,
-        p: &crate::player::Player,
+        p: &mut crate::player::Player,
         staff: u16,
         staff_item: u16,
         owner: u8,
     ) -> i32 {
+        // `Player.cs:52433`/`:52445`/`:52464`/`:52499` — every cull is a
+        // `Kill()`, so each victim runs `OnKillOrDespawn` (the 626/627
+        // Stardust Dragon relink, `Projectile.cs:71755-71765`) and
+        // `Kill_Inner`'s channel-cancel head (`:71801-71808`) before the
+        // slot deactivates (`finish_kill`).
         // `:51703-51724` вЂ” the two pet pairs die outright when their staff is
         // re-used: the first pair kills BOTH its kinds, the second
         // cross-kills (a used 1094 kills the 1113s and vice versa).
         if staff == 1093 || staff == 1112 {
-            for s in self.slots.iter_mut() {
-                if s.active && s.owner == owner && s.minion && matches!(s.kind, 1093 | 1112) {
-                    s.active = false;
-                    s.time_left = 0;
+            for i in 0..self.slots.len() {
+                let hit = {
+                    let s = &self.slots[i];
+                    s.active && s.owner == owner && s.minion && matches!(s.kind, 1093 | 1112)
+                };
+                if hit {
+                    self.finish_kill(i, owner, Some(&mut *p));
                 }
             }
         }
         if staff == 1094 || staff == 1113 {
             let cross = if staff == 1094 { 1113 } else { 1094 };
-            for s in self.slots.iter_mut() {
-                if s.active && s.owner == owner && s.minion && s.kind == cross {
-                    s.active = false;
-                    s.time_left = 0;
+            for i in 0..self.slots.len() {
+                let hit = {
+                    let s = &self.slots[i];
+                    s.active && s.owner == owner && s.minion && s.kind == cross
+                };
+                if hit {
+                    self.finish_kill(i, owner, Some(&mut *p));
                 }
             }
         }
@@ -26093,9 +26247,7 @@ impl ProjectilePool {
                     break;
                 }
                 freed += self.slots[i].minion_slots;
-                let s = &mut self.slots[i];
-                s.active = false;
-                s.time_left = 0;
+                self.finish_kill(i, owner, Some(&mut *p));
             }
             // `:51826-51829` вЂ” the C# fires `HandleSpecialEvent(this, 6)` when
             // the kept total is `>= 9` (`Player.cs:52451-52454`); the pool
@@ -26108,19 +26260,82 @@ impl ProjectilePool {
         // refresh вЂ” NO minion gate here), plus the two pet specials (the
         // Slime Staff's shoot 72 в†’ the 86/87 pair, the ITEM 5131 в†’ the
         // 881/934 pair).
-        for s in self.slots.iter_mut() {
-            if !s.active || s.owner != owner {
-                continue;
-            }
-            let kill = s.kind == staff
-                || (staff == 72 && matches!(s.kind, 86 | 87))
-                || (staff_item == 5131 && matches!(s.kind, 881 | 934));
+        for i in 0..self.slots.len() {
+            let kill = {
+                let s = &self.slots[i];
+                s.active
+                    && s.owner == owner
+                    && (s.kind == staff
+                        || (staff == 72 && matches!(s.kind, 86 | 87))
+                        || (staff_item == 5131 && matches!(s.kind, 881 | 934)))
+            };
             if kill {
-                s.active = false;
-                s.time_left = 0;
+                self.finish_kill(i, owner, Some(&mut *p));
             }
         }
         0
+    }
+
+    /// `Projectile.Kill`'s immediate side effects for an off-tick kill
+    /// (`Projectile.cs:71767-71785`): `OnKillOrDespawn` (`:71755-71765` —
+    /// the 626/627 `RemoveStardustDragonSegment` relink `:43829-43850`) and
+    /// `Kill_Inner`'s `TryCancelChannel` head (`:71801-71808`), then the
+    /// deactivation (`self.kill(slot)`). The C# `!active` head (`:71769`)
+    /// guards every nested kill.
+    fn finish_kill(
+        &mut self,
+        slot: usize,
+        local_owner: u8,
+        mut player: Option<&mut crate::player::Player>,
+    ) {
+        if slot >= self.slots.len() || !self.slots[slot].active {
+            return;
+        }
+        let kind = self.slots[slot].kind;
+        let owner = self.slots[slot].owner;
+        if owner == local_owner && matches!(kind, STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2) {
+            self.remove_stardust_dragon_segment(slot, local_owner, player.as_deref_mut());
+        }
+        if let Some(pl) = player.as_deref_mut() {
+            if owner == local_owner && kind != 190 {
+                self.try_cancel_channel(slot, pl);
+            }
+        }
+        self.kill(slot);
+    }
+
+    /// `Projectile.RemoveStardustDragonSegment` (`Projectile.cs:43829-43850`):
+    /// a dying body segment (626/627) relinks its follower (`next.ai[0] =
+    /// ai[0]`, `netUpdate2`) and updates the parent's `localAI[1]` backlink;
+    /// the head+tail collapse kills both, and a 626 followed by a 627 kills
+    /// the 627 (which relinks the tail onward).
+    fn remove_stardust_dragon_segment(
+        &mut self,
+        slot: usize,
+        local_owner: u8,
+        mut player: Option<&mut crate::player::Player>,
+    ) {
+        let Some(next) = self.dragon_next_segment(slot) else {
+            return;
+        };
+        let kind = self.slots[slot].kind;
+        let ai0 = self.slots[slot].ai[0];
+        self.slots[next].ai[0] = ai0;
+        // `netUpdate2 = true` — the port folds it onto `net_update` (the
+        // `loadout.rs` / `net_proj_sync.rs` precedent; no separate field).
+        self.slots[next].net_update = true;
+        if let Some(proj) = self.dragon_parent(ai0) {
+            self.slots[proj].local_ai[1] = next as f32;
+            if self.slots[proj].kind == STARDUST_DRAGON_HEAD
+                && self.slots[next].kind == STARDUST_DRAGON_TAIL
+            {
+                self.finish_kill(proj, local_owner, player.as_deref_mut());
+                self.finish_kill(next, local_owner, player.as_deref_mut());
+            }
+        }
+        if kind == STARDUST_DRAGON_BODY_1 && self.slots[next].kind == STARDUST_DRAGON_BODY_2 {
+            self.finish_kill(next, local_owner, player);
+        }
     }
 
     /// `Player.UpdateMaxTurrets` (`Player.cs:53061-53090`): while the wipable
@@ -27855,6 +28070,10 @@ impl ProjectilePool {
             alpha: data.alpha,
             scale: data.scale,
             light: data.light,
+            // `Projectile.glowMask` (`Projectile.cs:332`, the `SetDefaults`
+            // slice `set_defaults_glow_mask`): the draw_glow overlay reads
+            // this field (W4-g35 data row → slot).
+            glow_mask: data.glow_mask,
             w: data.w,
             h: data.h,
             tile_collide: data.tile_collide,
@@ -27928,11 +28147,21 @@ impl ProjectilePool {
             }
         }
         // `:10991-10995` — the 434 Scutlix laser latches its spawn position
-        // into `ai[0]`/`ai[1]` (the random arms of the `:10970-10990` switch
-        // — 206/335/358/406 — need the `Main.rand` stream the seam does not
-        // carry; see a06-p028-4). Runs after the clamp, as in the C#. The
-        // 907 ornament star's 335 shard spawn rolls both the call-site
-        // argument and the `case 335` override at the call site (F151 c1726).
+        // into `ai[0]`/`ai[1]`, after the aiStyle-1 clamp, as in the C#.
+        // `NewProjectile`'s per-kind random arms of the `:10970-10990` switch
+        // (206/335/358/406) draw `Main.rand` inside the spawn call; this seam
+        // carries no rng (a06-p028-4), so every reachable spawn site rolls
+        // them at the call, in C# order, and passes the result as `ai0/ai1`:
+        //   206 Leaf Blower — editing.rs generic item tail: ai0/ai1 =
+        //       Next(-100,101)*0.0005 after the pointPosition jitter
+        //       (`:10972-10975`, `Player.cs:50036-50039`);
+        //   358 / 406 Water Gun / Slime Gun — editing.rs generic item tail:
+        //       ai1 = Next(10,31)*0.1 / Next(10,21)*0.1 (`:10979-10984`);
+        //   335 Ornament shard — `ai_ornament_star` + this dispatch below:
+        //       the call-site Next(4) argument then the `case 335` Next(4)
+        //       override (F151 c1726, `:10976-10978`).
+        // gun_launch / bow_launch shots are bullets/arrows only and never
+        // reach these four kinds.
         if kind == SCUTLIX_LASER_FRIENDLY {
             let p = &mut self.slots[slot];
             p.ai[0] = p.pos.x;
@@ -49669,6 +49898,19 @@ fn colliding_special_arm(
                 // `Kill()` call) — it never cancels.
                 if !died_out_of_world {
                     if let Some(p) = player.as_deref_mut() {
+                        // `Projectile.cs:11034` — `NewProjectile` runs
+                        // `Main.player[Owner].TryUpdateChannel(projectile)`
+                        // SYNCHRONOUSLY at spawn (`ChannelCancelKey.TryTracking`
+                        // `Player.cs:134-140`). The port queued the spawn
+                        // intent (`pending_channel_tracks`); flush it here,
+                        // BEFORE the death hook's cancel reads the key, so a
+                        // same-pass spawn → `Kill()` matches the fresh
+                        // `channel_index_expected` instead of the previous
+                        // tick's (a same-tick spawn+Kill otherwise cancels
+                        // against a stale index). The world-sim tail's
+                        // `apply_channel_tracks` still applies later spawns
+                        // in order (idempotent).
+                        self.apply_channel_tracks(&mut *p);
                         self.try_cancel_channel(i, p);
                     }
                     // S1-E-21h d77 — `Kill()`'s sound-only / cue-first arms
@@ -71635,6 +71877,13 @@ mod magic_ai_tests {
             Some(TrailFamily::Gem { c1: ORANGE, c2: ORANGE, c3: [1.0; 3] }),
             "the topaz's orange pair"
         );
+        // `:28201-28203` — the Forbidden sign's shot 1120 shares the 122
+        // Topaz row (`case 122: case 1120: Orange/Orange/White`).
+        assert_eq!(
+            trail_family(1120),
+            Some(TrailFamily::Gem { c1: ORANGE, c2: ORANGE, c3: [1.0; 3] }),
+            "the 1120 Forbidden shot's orange pair"
+        );
         assert_eq!(
             trail_family(GEM_BOLT_SAPPHIRE),
             Some(TrailFamily::Gem { c1: SAPPHIRE_GEM, c2: SAPPHIRE_GEM, c3: SAPPHIRE_GEM }),
@@ -76553,7 +76802,7 @@ mod use_path_tests {
         // A third staff (the Slime Staff's shoot 266, item 1309) has no kind in
         // the pool: the sacrificable arm frees one slot (the non-sacrificable
         // tail never runs for a sacrificable staff вЂ” the C# `return`s).
-        pool.free_up_pets_and_minions(&p, 266, 1309, 0);
+        pool.free_up_pets_and_minions(&mut p, 266, 1309, 0);
         assert_eq!(live_minions(&pool), 1, "one sacrificed");
         assert!(
             !pool.slots[a].active || !pool.slots[b].active,
@@ -76562,12 +76811,12 @@ mod use_path_tests {
         // At the base cap of 1 the same use empties the budget: `total(2.0) -
         // freed > 1 - 1 = 0` holds twice.
         p.max_minions = 1;
-        pool.free_up_pets_and_minions(&p, 266, 1309, 0);
+        pool.free_up_pets_and_minions(&mut p, 266, 1309, 0);
         assert_eq!(live_minions(&pool), 0, "both make room");
         // The sacrificable arm at cap 1 with a single Hornet: `total(1.0) -
         // freed > 1 - 1 = 0` holds once, the Hornet (the only entry) dies.
         let hornet = spawn_minion(&mut pool, HORNET, 300.0);
-        pool.free_up_pets_and_minions(&p, 373, 2364, 0);
+        pool.free_up_pets_and_minions(&mut p, 373, 2364, 0);
         assert!(!pool.slots[hornet].active, "the over-budget minion dies");
     }
 
@@ -76585,7 +76834,7 @@ mod use_path_tests {
         let spider = spawn_minion(&mut pool, RETANIMINI, 100.0); // 1.0 slot
         let guardian = spawn_minion(&mut pool, STARDUST_GUARDIAN, 200.0); // 0 slots вЂ” protected
         let hornet = spawn_minion(&mut pool, HORNET, 300.0); // 1.0 slot
-        pool.free_up_pets_and_minions(&p, 266, 1309, 0);
+        pool.free_up_pets_and_minions(&mut p, 266, 1309, 0);
         // Ascending order [guardian 0, spider 1.0, hornet 1.0], total 2.0.
         // `2.0 - 0 > 2 - 1 = 1`: the guardian is skipped (623), the spider
         // (the first 1.0 entry) dies, then `2.0 - 1.0 = 1.0 > 1` is false, so
@@ -76596,7 +76845,7 @@ mod use_path_tests {
         // At cap 1 the hornet follows; the 0-slot protected kind still never
         // dies and never counts.
         p.max_minions = 1;
-        pool.free_up_pets_and_minions(&p, 266, 1309, 0);
+        pool.free_up_pets_and_minions(&mut p, 266, 1309, 0);
         assert!(!pool.slots[hornet].active, "the full slot follows at cap 1");
         assert!(pool.slots[guardian].active, "the protected kind holds");
     }
@@ -76866,7 +77115,7 @@ mod use_path_tests {
             spawn_minion(&mut pool, HORNET, 100.0 + i as f32 * 20.0);
         }
         assert_eq!(
-            pool.free_up_pets_and_minions(&p, 266, 1309, 0),
+            pool.free_up_pets_and_minions(&mut p, 266, 1309, 0),
             9,
             "eight slots plus the staff's required one"
         );
@@ -76876,7 +77125,7 @@ mod use_path_tests {
             spawn_minion(&mut pool, HORNET, 100.0 + i as f32 * 20.0);
         }
         assert_eq!(
-            pool.free_up_pets_and_minions(&p, 266, 1309, 0),
+            pool.free_up_pets_and_minions(&mut p, 266, 1309, 0),
             8,
             "seven slots plus one"
         );
@@ -76885,7 +77134,7 @@ mod use_path_tests {
         for i in 0..12 {
             spawn_minion(&mut pool, HORNET, 100.0 + i as f32 * 20.0);
         }
-        assert_eq!(pool.free_up_pets_and_minions(&p, 9999, 9999, 0), 0);
+        assert_eq!(pool.free_up_pets_and_minions(&mut p, 9999, 9999, 0), 0);
     }
 
 }
@@ -98934,5 +99183,631 @@ mod f087_audit_fixes_tests {
         proj.local_ai[0] = 5.0;
         proj.ai_freaking_pirates_inner(&w, Some(&mut pl), &[], &mut rng, 0.0, (0, 0), 0);
         assert_eq!(proj.local_ai[0], 4.0, "the local owner decrements the timer");
+    }
+}
+
+#[cfg(test)]
+mod f088_audit_fixes_tests {
+    //! AUDIT 3 F088 — the 12 MED clusters of `projectile.rs`: the Storm
+    //! Tigers' flag3 home spot (c1599) + Top-column probes and net_update
+    //! writes (c1600), the bobber wet drag (c1615), the Stardust Soldier
+    //! laser host `hp > 0` gate (c1618) and its LaserScan length (c1619),
+    //! `draw_glow` wired into `draw_with_hand` (c1620), the custom minion
+    //! target search's +Infinity out-params (c1622), the 1120 trail family
+    //! (c1625), the faithful HitLine walker (c1628), the free-up Kill path
+    //! (c1629), the spawn-seam comment re-anchor (c1634) and the same-tick
+    //! channel-track flush before the death hook (c1636).
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile::Tile;
+    use tr_core::tile_light::FastRandom;
+
+    fn world() -> World {
+        World::new("f088".into(), 256, 256)
+    }
+
+    fn ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn put_tile(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    fn player(w: &World) -> Player {
+        let mut p = Player::spawn(w);
+        p.max_minions = 10;
+        p.num_minions = 0;
+        p.slots_minions = 0.0;
+        p.facing = 1;
+        p
+    }
+
+    /// A chaseable NPC by CENTRE with 1000 hp.
+    fn npc_centered(kind: NpcKind, cx: f32, cy: f32) -> Npc {
+        let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+        n.max_hp = 1000;
+        n.hp = 1000;
+        let (w, h) = n.size();
+        n.x = cx - w * 0.5;
+        n.y = cy - h * 0.5;
+        n
+    }
+
+    fn tiger_at(center_x: f32, center_y: f32) -> Projectile {
+        Projectile {
+            active: true,
+            kind: STORM_TIGER_1,
+            owner: 0,
+            w: 26.0,
+            h: 20.0,
+            pos: Vec2::new(center_x - 13.0, center_y - 10.0),
+            damage: 0,
+            time_left: 3600,
+            ..Default::default()
+        }
+    }
+
+    /// c1599 — `Projectile.cs:50307-50311`: the Storm Tigers' idle home
+    /// spot is `(15 + width/2, minionPos * 40)` (the `flag3` arm), distinct
+    /// from the `flag2` frog's `35 + width/2`. A tiger centred on the flag3
+    /// spot holds (`vel.x == 0`); the same tiger with `minion_pos == 0`
+    /// walks right toward the 40-px-shifted spot.
+    #[test]
+    fn f088_c1599_storm_tiger_home_spot_uses_flag3_offset() {
+        let mut w = World::new("f088".into(), 256, 200);
+        let mut p = player(&w);
+        let (cx0, cy0) = p.center();
+        p.x += 1000.0 - cx0;
+        p.y += 992.0 - cy0;
+        let (pcx, pcy) = p.center();
+        p.storm_tiger = true;
+        // A floor one 16-px drop below the spot: the 20-row ground drop
+        // stops at the first step and tile_collision clamps the y delta.
+        let floor_row = ((pcy + 10.0) / TILE_PX).ceil() as i32;
+        let floor_top = floor_row as f32 * TILE_PX;
+        assert!(
+            floor_top >= pcy + 10.0 && floor_top < pcy + 26.0,
+            "fixture: pcy {pcy}, floor row {floor_row}"
+        );
+        for x in 55..=75 {
+            put_tile(&mut w, x, floor_row, 1);
+        }
+        // C# flag3 home x: `player.Center.X - (15 + width/2) - minionPos*40`.
+        let target_x = pcx - (15.0 + crate::player::WIDTH * 0.5) - 40.0;
+        let vec_y = floor_top - 10.0;
+        let mut rng = FastRandom::new(7);
+        let mut tiger = tiger_at(target_x, vec_y);
+        tiger.minion_pos = 1;
+        tiger.ai_freaking_pirates(&w, Some(&mut p), &[], &mut rng);
+        assert_eq!(
+            tiger.vel.x, 0.0,
+            "minion_pos 1 at the flag3 spot holds instead of walking"
+        );
+        let mut tiger0 = tiger_at(target_x, vec_y);
+        tiger0.minion_pos = 0;
+        tiger0.ai_freaking_pirates(&w, Some(&mut p), &[], &mut rng);
+        assert_eq!(
+            tiger0.vel.x, 0.5,
+            "minion_pos 0 walks right toward the unflagged spot"
+        );
+    }
+
+    /// c1600 — the Storm Tiger state-5 probe column is `nPC.Top` (the NPC's
+    /// CENTRE column, `Projectile.cs:50530-50542`), not the left edge
+    /// (`position.X`). A platform in the top-CENTRE tile resets the state;
+    /// the same platform under the left-edge column leaves state 5 live.
+    #[test]
+    fn f088_c1600_tiger_state5_probe_uses_npc_top_column() {
+        let mut w = world();
+        let mut p = player(&w);
+        p.x = 500.0;
+        p.y = 1500.0;
+        p.storm_tiger = true;
+        let (pcx, pcy) = p.center();
+        let (nw, _) = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0).size();
+        // Fixed: the platform is in the CENTRE column tile (33, 100).
+        put_tile(&mut w, 33, 100, 19);
+        let mut rng = FastRandom::new(7);
+        let mut tiger = tiger_at(pcx, pcy);
+        tiger.ai[0] = 5.0;
+        tiger.damage = 0;
+        tiger.local_ai[0] = 10.0;
+        let probe_npc = |nw: f32| {
+            let mut n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+            n.max_hp = 400;
+            n.hp = 400;
+            n.x = 520.0;
+            n.y = 1600.0;
+            assert_eq!((n.x as i32) >> 4, 32, "the NPC's left-edge column");
+            assert_eq!(((n.x + nw * 0.5) as i32) >> 4, 33, "the NPC's Top column");
+            n
+        };
+        let n_a = probe_npc(nw);
+        tiger.ai_freaking_pirates(&w, Some(&mut p), &[n_a], &mut rng);
+        assert_eq!(tiger.ai[0], 0.0, "the Top-column probe resets the state");
+        assert_eq!(tiger.ai[1], 0.0);
+        assert_eq!(tiger.vel, Vec2::ZERO, "the reset returns before the steer");
+        // Control: the platform sits under the LEFT-EDGE column instead
+        // (32, 100); the centre column reads open air so the state survives.
+        let mut w2 = world();
+        put_tile(&mut w2, 32, 100, 19);
+        let mut tiger2 = tiger_at(pcx, pcy);
+        tiger2.ai[0] = 5.0;
+        tiger2.damage = 0;
+        tiger2.local_ai[0] = 10.0;
+        let n_b = probe_npc(nw);
+        tiger2.ai_freaking_pirates(&w2, Some(&mut p), &[n_b], &mut rng);
+        assert_eq!(tiger2.ai[0], 5.0, "the left-edge column is not the probe");
+        assert_ne!(tiger2.vel, Vec2::ZERO, "the state-5 steer runs");
+    }
+
+    /// c1600 — `Kill()`-shaped state transitions set `net_update = true`:
+    /// state 2 bite end (`Projectile.cs:50931`), state 5 without a target
+    /// (`:50944`).
+    #[test]
+    fn f088_c1600_bite_end_and_missing_target_set_net_update() {
+        let w = world();
+        let mut p = player(&w);
+        let mut rng = FastRandom::new(7);
+        // State 2 bite end (pirates: num9 == 0 → the reset return).
+        let mut bite = Projectile {
+            active: true,
+            kind: ONE_EYED_PIRATE,
+            owner: 0,
+            w: 20.0,
+            h: 30.0,
+            pos: Vec2::new(500.0, 500.0),
+            ai: [2.0, 1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        bite.ai_freaking_pirates(&w, Some(&mut p), &[], &mut rng);
+        assert_eq!(bite.ai[0], 0.0, "the bite reset");
+        assert_eq!(bite.ai[1], 0.0);
+        assert!(bite.net_update, "`:50931` — netUpdate = true");
+        // State 5 with attackTarget < 0 (no NPCs): the reset + netUpdate.
+        let mut miss = Projectile {
+            active: true,
+            kind: ONE_EYED_PIRATE,
+            owner: 0,
+            w: 20.0,
+            h: 30.0,
+            pos: Vec2::new(500.0, 500.0),
+            ai: [5.0, 3.0, 0.0, 0.0],
+            local_ai: [2.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        miss.ai_freaking_pirates(&w, Some(&mut p), &[], &mut rng);
+        assert_eq!(miss.ai[0], 0.0, "the missing-target reset");
+        assert_eq!(miss.ai[1], 0.0);
+        assert_eq!(miss.local_ai[0], 0.0);
+        assert!(miss.net_update, "`:50944` — netUpdate = true");
+    }
+
+    /// c1600 — the pirate's high-jump (`:51016`) and far-boss (`:51061`)
+    /// teleports set `net_update = true` on the state-5 transition.
+    #[test]
+    fn f088_c1600_pirate_teleports_set_net_update() {
+        let w = world();
+        let mut p = player(&w);
+        p.x = 1000.0;
+        p.y = 1500.0;
+        let (pcx, pcy) = p.center();
+        let py = (pcy - 20.0).floor();
+        let mut rng = FastRandom::new(7);
+        // High jump: a boss 300 px above, vel.y > 2, integer pos.y.
+        let boss = npc_centered(NpcKind::EyeOfCthulhu, pcx, py - 300.0);
+        let mut high = Projectile {
+            active: true,
+            kind: PIRATE_CAPTAIN,
+            owner: 0,
+            w: 20.0,
+            h: 30.0,
+            pos: Vec2::new(pcx - 10.0, py),
+            vel: Vec2::new(0.0, 3.0),
+            ..Default::default()
+        };
+        high.ai_freaking_pirates(&w, Some(&mut p), &[boss], &mut rng);
+        assert_eq!(high.ai[0], 5.0, "the high-jump teleport arms state 5");
+        assert_eq!(high.ai[1], 0.0);
+        assert!(high.net_update, "`:51016` — netUpdate = true");
+        // Far boss: 715 px away (above), vel.y == 0 (no high jump).
+        let far_boss = npc_centered(NpcKind::EyeOfCthulhu, pcx, py - 700.0);
+        let mut far = Projectile {
+            active: true,
+            kind: PIRATE_CAPTAIN,
+            owner: 0,
+            w: 20.0,
+            h: 30.0,
+            pos: Vec2::new(pcx - 10.0, py),
+            vel: Vec2::ZERO,
+            ..Default::default()
+        };
+        far.ai_freaking_pirates(&w, Some(&mut p), &[far_boss], &mut rng);
+        assert_eq!(far.ai[0], 5.0, "the far-boss teleport arms state 5");
+        assert_eq!(far.ai[1], 0.0);
+        assert!(far.net_update, "`:51061` — netUpdate = true");
+    }
+
+    /// c1615 — `Projectile.cs:17658-17668` + `:20460-20467`: the bobber's
+    /// wet arm scales the integrated `wetVelocity` by the liquid factor
+    /// (water 0.5 / honey 0.25 / shimmer 0.375) and keeps a blocked axis at
+    /// its raw post-collision value; `velocity` itself is not scaled.
+    #[test]
+    fn f088_c1615_bobber_wet_branch_damps_the_integrate() {
+        let w = World::new("f088".into(), 200, 64);
+        let mut rng = FastRandom::new(1);
+        let mk = |wet: bool| Projectile {
+            active: true,
+            kind: BOBBER_WOODEN,
+            owner: 0,
+            w: 14.0,
+            h: 14.0,
+            pos: Vec2::new(1600.0, 400.0),
+            vel: Vec2::new(4.0, 2.0),
+            tile_collide: true,
+            wet,
+            ..Default::default()
+        };
+        let origin = Vec2::new(1600.0, 400.0);
+        let mut dry = mk(false);
+        dry.bobber_movement(&w, &mut rng);
+        assert_eq!(dry.pos - origin, Vec2::new(4.0, 2.0), "dry: full integrate");
+        let mut water = mk(true);
+        water.bobber_movement(&w, &mut rng);
+        assert_eq!(
+            water.pos - origin,
+            Vec2::new(2.0, 1.0),
+            "water ×0.5 (`:17660`)"
+        );
+        assert_eq!(water.vel, Vec2::new(4.0, 2.0), "velocity is not scaled");
+        let mut honey = mk(true);
+        honey.honey_wet = true;
+        honey.bobber_movement(&w, &mut rng);
+        assert_eq!(
+            honey.pos - origin,
+            Vec2::new(1.0, 0.5),
+            "honey ×0.25 (`:17646`)"
+        );
+        let mut shimmer = mk(true);
+        shimmer.shimmer_wet = true;
+        shimmer.bobber_movement(&w, &mut rng);
+        assert_eq!(
+            shimmer.pos - origin,
+            Vec2::new(1.5, 0.75),
+            "shimmer ×0.375 (`:17632`)"
+        );
+        // Fast wet (length > 14) takes the single pass, not the hoik loop.
+        let mut fast = mk(true);
+        fast.vel = Vec2::new(20.0, 0.0);
+        fast.bobber_movement(&w, &mut rng);
+        assert_eq!(
+            fast.pos - origin,
+            Vec2::new(10.0, 0.0),
+            "the wet arm never runs the hoik loop"
+        );
+        // Blocked axis keeps the raw post-collision value: flush against a
+        // wall flying +x, post = (0, 2), wet = (0, 1).
+        let mut w2 = World::new("f088w".into(), 200, 64);
+        for y in 20..30 {
+            put_tile(&mut w2, 102, y, 1);
+        }
+        let mut flush = mk(true);
+        let flush_origin = Vec2::new(102.0 * TILE_PX - 14.0, 400.0);
+        flush.pos = flush_origin;
+        flush.vel = Vec2::new(6.0, 2.0);
+        flush.bobber_movement(&w2, &mut rng);
+        assert_eq!(
+            flush.pos - flush_origin,
+            Vec2::new(0.0, 1.0),
+            "changed x restored raw, unblocked y scaled ×0.5"
+        );
+    }
+
+    /// c1618 — `Projectile.cs:31894`: the exact-slot host needs
+    /// `Main.npc[i].active && type == 411` — the port's `hp > 0`. A dead
+    /// soldier in the exact slot falls through to the `Kill()` (`:31920`).
+    /// c1619 — `:32082-32113`: the 537 length is `Collision.LaserScan` (the
+    /// faithful HitLine walker): one wall tile 3 rows above the beam stops it
+    /// at 48 px (`localAI[1] = 0.5 * 48 = 24`), where the old 32-px stride
+    /// sample grid missed 1-tile walls.
+    #[test]
+    fn f088_c1618_c1619_stardust_soldier_laser_host_and_scan() {
+        let mut w = World::new("f088".into(), 200, 64);
+        // Live host centre (800, 400); beam hangs at (806, 396) → tile
+        // (50, 24); the wall sits at (50, 21), three rows up.
+        put_tile(&mut w, 50, 21, 1);
+        let d = proj_data(STARDUST_SOLDIER_LASER).expect("the 537 row");
+        let mk = || Projectile {
+            active: true,
+            kind: STARDUST_SOLDIER_LASER,
+            owner: 0,
+            w: d.w,
+            h: d.h,
+            ..Default::default()
+        };
+        let mut rng = FastRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = ctx(&w);
+        let mut dead_host = npc_centered(NpcKind::StardustSoldier, 800.0, 400.0);
+        dead_host.hp = 0;
+        let mut p = mk();
+        p.ai_stardust_soldier_laser(&w, &[dead_host], &mut rng, &mut dust, &c);
+        assert!(
+            !p.active,
+            "a dead exact-slot host fails the filter → Kill() (`:31894`/`:31920`)"
+        );
+        let host = npc_centered(NpcKind::StardustSoldier, 800.0, 400.0);
+        let mut live = mk();
+        live.ai_stardust_soldier_laser(&w, &[host], &mut rng, &mut dust, &c);
+        assert!(live.active, "a live Stardust Soldier hosts the beam");
+        assert!((live.pos.x - (806.0 - d.w * 0.5)).abs() < 1e-3, "pos x {}", live.pos.x);
+        assert!((live.pos.y - (396.0 - d.h * 0.5)).abs() < 1e-3, "pos y {}", live.pos.y);
+        assert!(
+            (live.local_ai[1] - 24.0).abs() < 1e-3,
+            "HitLine stops at the wall 3 tiles up: 0.5 × 48 = 24, got {}",
+            live.local_ai[1]
+        );
+    }
+
+    /// c1620 — `Main.cs:35812-35822`: `draw_with_hand` must call the
+    /// `glowMask != -1` overlay after the generic sprite push (the bobber arm
+    /// `:35749-35758` and the 312 jitter `:35831-35839` live inside
+    /// `draw_glow`). `SpriteRenderer` needs a GPU handle, so the wiring is
+    /// pinned from the source text (the `f7_1_draw_with_hand_calls_the_coil_chain`
+    /// precedent).
+    #[test]
+    fn f088_c1620_draw_with_hand_calls_draw_glow() {
+        let src = include_str!("projectile.rs").replace("\r\n", "\n");
+        let start = src.find("pub fn draw_with_hand(").expect("the draw entry");
+        let body = &src[start..];
+        let end = body
+            .find("/// `Main.DrawProj_LightsBane`")
+            .expect("the next item after draw_with_hand");
+        let body = &body[..end];
+        let glow_call = body
+            .find("self.draw_glow(")
+            .expect("draw_with_hand must call draw_glow (c1620)");
+        let generic_emit = body
+            .find("lookups.proj_frame(self.kind")
+            .expect("the generic sprite emit");
+        assert!(
+            generic_emit < glow_call,
+            "the glow overlay draws after the generic sprite (`Main.cs:35811-35822`)"
+        );
+        assert!(
+            body[glow_call..].contains("disco_u8,"),
+            "the 993 bobber tint rides the Disco triple"
+        );
+        assert!(
+            body[glow_call..].contains("global_time,"),
+            "the 312 TileFrameSeed jitter reads the frame clock"
+        );
+        // The overlay only fires when the spawn seam copies the row's
+        // `glowMask` onto the slot (the W4-g35 data row → slot write).
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(CHAINSAW_STARDUST, 300.0, 300.0, 0.0, 0.0, 10, 0.0)
+            .unwrap();
+        assert_eq!(
+            pool.slots()[slot].glow_mask, 179,
+            "the data spawn copies the row's glowMask (CHAINSAW_STARDUST = 179)"
+        );
+    }
+
+    /// c1622 — `Projectile.cs:49898-49900`: the custom minion target search
+    /// must shrink `num2/num3` with the `IsInRangeOfMeOrMyOwner` out-params
+    /// (the +Infinity LOS-failure substitution), not the raw centre
+    /// distances. NPC A (index 0, 100 px from the tiger, 70 px from the
+    /// player behind a wall → player_distance = +Infinity) must not shrink
+    /// the search radius below 100; NPC B at 80 px is then picked. The raw
+    /// distances (old) would shrink num to 70 and drop B, keeping A.
+    #[test]
+    fn f088_c1622_minion_target_shrink_uses_the_out_params() {
+        let mut w = World::new("f088".into(), 200, 120);
+        // Wall column 15 (x 240..256), rows 30..45: blocks the player's LOS
+        // (player centre 230,600; box right edge 240) but not the tiger's.
+        for y in 30..=45 {
+            put_tile(&mut w, 15, y, 1);
+        }
+        let mut p = player(&w);
+        let (cx0, cy0) = p.center();
+        p.x += 230.0 - cx0;
+        p.y += 600.0 - cy0;
+        let a = npc_centered(NpcKind::Zombie, 300.0, 600.0);
+        let b = npc_centered(NpcKind::Zombie, 480.0, 600.0);
+        let npcs = vec![a, b];
+        let tiger = Projectile {
+            active: true,
+            kind: STORM_TIGER_1,
+            owner: 0,
+            w: 26.0,
+            h: 20.0,
+            pos: Vec2::new(400.0 - 13.0, 600.0 - 10.0),
+            ..Default::default()
+        };
+        let pick = tiger.minion_find_target_in_range(&w, &npcs, Some(&p), 450.0, true, true);
+        assert_eq!(
+            pick, 1,
+            "the +Infinity player_distance must not shrink num to the raw 70 px"
+        );
+    }
+
+    /// c1628 — `Collision.HitLine` (`Collision.cs:782-973`): the finding's
+    /// shoulder example hit_line(10,10,12,11) with a solid (10,11) stops on
+    /// the flank cell (10,11) → LaserScan reports 16 px; a head-on wall at
+    /// (12,10) stops at 32 px; open air completes on the end tile → max.
+    #[test]
+    fn f088_c1628_laser_scan_uses_hit_line_with_flank_tiles() {
+        let mut w = World::new("f088".into(), 200, 64);
+        put_tile(&mut w, 10, 11, 1);
+        assert_eq!(
+            hit_line(&w, 10, 10, 12, 11),
+            (true, 10, 11),
+            "the x-sweep's down-flank check catches (10,11)"
+        );
+        let len = laser_ray_len(
+            &w,
+            Vec2::new(10.0 * TILE_PX + 8.0, 10.0 * TILE_PX + 8.0),
+            Vec2::new(2.0, 1.0).normalize(),
+            2400.0,
+        );
+        assert_eq!(len, 16.0, "the shoulder tile stops the 2400 beam at 1 tile");
+        let mut wall = World::new("f088wall".into(), 200, 64);
+        put_tile(&mut wall, 12, 10, 1);
+        assert_eq!(
+            laser_ray_len(&wall, Vec2::new(168.0, 168.0), Vec2::new(1.0, 0.0), 2400.0),
+            32.0,
+            "a head-on tile stops at |10 - 12| × 16"
+        );
+        let open = World::new("f088open".into(), 200, 64);
+        assert_eq!(
+            laser_ray_len(&open, Vec2::new(168.0, 168.0), Vec2::new(1.0, 0.0), 2400.0),
+            2400.0,
+            "open air completes on the end tile → maxDistance"
+        );
+    }
+
+    /// c1629 — `Player.cs:52464`/`:52499` call `Kill()`, not a bare
+    /// deactivate: the channel-cancel head (`Projectile.cs:71801-71808`) drops
+    /// the owner's channel, `kill_time_left` stamps the death, and the
+    /// 626/627 `OnKillOrDespawn` → `RemoveStardustDragonSegment`
+    /// (`:43829-43850`) relinks the chain — the body pair collapse kills the
+    /// head and tail with it.
+    #[test]
+    fn f088_c1629_free_up_kill_runs_channel_cancel_and_dragon_relink() {
+        let w = world();
+        let mut p = player(&w);
+        p.channel = true;
+        let mut pool = ProjectilePool::new();
+        // Non-sacrificable tail (`:52457-52475`): s.kind == staff → Kill().
+        let kind = BOBBER_WOODEN; // not in MINION_SACRIFICABLE
+        let slot = pool
+            .spawn(kind, 0, Vec2::new(100.0, 300.0), Vec2::ZERO, 10, 1.0, false)
+            .unwrap();
+        pool.slots_mut()[slot].time_left = 300;
+        p.channel_proj_expected = kind;
+        p.channel_index_expected = slot as u16;
+        assert_eq!(pool.free_up_pets_and_minions(&mut p, kind, 0, 0), 0);
+        assert!(!pool.slots()[slot].active, "the tail kill deactivates");
+        assert_eq!(pool.slots()[slot].kill_time_left, 300, "Kill() stamps kill_time_left");
+        assert!(!p.channel, "Kill_Inner's TryCancelChannel drops the channel");
+        // Dragon chain: head 625 → body 626 → body 627 → tail 628. Only the
+        // 626 books minion_slots (1.0), so the sacrificable arm kills it.
+        let mut pool = ProjectilePool::new();
+        let head = pool
+            .spawn_with_data_ai_owned(STARDUST_DRAGON_HEAD, 0, 400.0, 300.0, 0.0, 0.0, 40, 0.0, 0.0, 0.0)
+            .unwrap();
+        let b1 = chain_child(&mut pool, head, STARDUST_DRAGON_BODY_1);
+        let b2 = chain_child(&mut pool, b1, STARDUST_DRAGON_BODY_2);
+        let tail = chain_child(&mut pool, b2, STARDUST_DRAGON_TAIL);
+        let mut pd = player(&w);
+        pd.max_minions = 0;
+        pd.channel = false;
+        pool.free_up_pets_and_minions(&mut pd, 266, 1309, 0);
+        assert!(!pool.slots()[b1].active, "the over-cap body dies");
+        assert!(!pool.slots()[b2].active, "the 626→627 arm kills the follower");
+        assert!(!pool.slots()[head].active, "the head+tail collapse kills both");
+        assert!(!pool.slots()[tail].active);
+        let head_key = pool.key_of(head);
+        assert_eq!(
+            pool.slots()[b2].ai[0].to_bits() as i32, head_key,
+            "`next.ai[0] = ai[0]` relinks 627's parent to the head"
+        );
+        assert_eq!(
+            pool.slots()[tail].ai[0].to_bits() as i32, head_key,
+            "the nested 627 kill relinks the tail to the head"
+        );
+        assert_eq!(pool.slots()[head].local_ai[1], tail as f32, "head.localAI[1] = tail");
+        assert!(pool.slots()[b2].net_update, "the relink sets netUpdate2 → net_update");
+        assert!(pool.slots()[tail].net_update);
+    }
+
+    fn chain_child(pool: &mut ProjectilePool, parent: usize, kind: u16) -> usize {
+        let key = pool.key_of(parent);
+        let child = pool
+            .spawn_with_data_ai_owned(
+                kind,
+                0,
+                500.0,
+                300.0,
+                0.0,
+                0.0,
+                40,
+                0.0,
+                f32::from_bits(key as u32),
+                0.0,
+            )
+            .expect("dragon row");
+        pool.slots_mut()[parent].local_ai[1] = child as f32;
+        child
+    }
+
+    /// c1636 — `Projectile.cs:11034` runs `TryUpdateChannel` synchronously at
+    /// spawn; `Kill_Inner` (`:71801-71808`) then cancels against that fresh
+    /// index. A same-tick spawn+Kill must flush the pending tracking intent
+    /// BEFORE the death hook's `try_cancel_channel` (the old pass-tail drain
+    /// left the previous tick's index in place).
+    #[test]
+    fn f088_c1636_same_tick_spawn_kill_cancels_against_fresh_index() {
+        let mut w = world();
+        let mut p = player(&w);
+        p.channel = true;
+        p.channel_item = 113;
+        p.channel_proj_expected = MAGIC_MISSILE;
+        p.channel_index_expected = 99; // stale: no live shot tracked yet
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(
+                MAGIC_MISSILE,
+                300.0,
+                300.0,
+                0.0,
+                0.0,
+                30,
+                7.5,
+                500.0,
+                400.0,
+            )
+            .unwrap();
+        assert_ne!(slot as u16, 99);
+        // Release the held-aim survival floor so the lifetime tail kills.
+        pool.slots_mut()[slot].ai[0] = -1.0;
+        pool.slots_mut()[slot].ai[1] = -1.0;
+        pool.slots_mut()[slot].time_left = 1;
+        let mut rng = FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let center = p.center();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            Some(center),
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            false,
+        );
+        assert!(!pool.slots()[slot].active, "the lifetime tail kills");
+        assert_eq!(
+            p.channel_index_expected, slot as u16,
+            "the death hook flushes the spawn's TryTracking intent"
+        );
+        assert!(!p.channel, "the same-tick kill cancels against the fresh index");
     }
 }
