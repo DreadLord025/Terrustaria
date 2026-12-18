@@ -539,9 +539,24 @@ pub(crate) struct NpcAssets {
     pub(crate) golem: Option<BgTex>,
     pub(crate) golem_head: Option<BgTex>,
     pub(crate) golem_fist: Option<BgTex>,
+    /// F459 c2085 (a16-218) — `TextureAssets.Npc[248]` (`Images/NPC_248`) is
+    /// the RIGHT Golem fist's own sheet (`NPCID.GolemFistRight = 248`,
+    /// `NPCID.cs:11567`); the generic draw keys `TextureAssets.Npc[type]` on
+    /// the type (`Main.cs:26089`). `golem_fist` above is the left fist (247).
+    pub(crate) golem_fist_right: Option<BgTex>,
     pub(crate) golem_head_free: Option<BgTex>,
     pub(crate) deerclops: Option<BgTex>,
     pub(crate) skeletron_hand: Option<BgTex>,
+    /// F459 c2082 (a16-013) — `Images/Arm_Bone` (`TextureAssets.BoneArm`,
+    /// `AssetInitializer.cs:934`): the Skeletron hand's two chain bones
+    /// (`Main.cs:23129-23177`, the `type == 36` arm). Its frame size/origin
+    /// stay `Arm_Bone`'s even when `BoneArm3` is the sampled sheet
+    /// (`Main.cs:23157-23164`).
+    pub(crate) skeletron_arm: Option<BgTex>,
+    /// `Images/Arm_Bone_3` (`TextureAssets.BoneArm3`, `AssetInitializer.cs:938`)
+    /// — the `localAI[3] == 1` red-hat Skeletron hand's chain sheet (28x98,
+    /// clipped to `Arm_Bone`'s 26x98 source rect at the `Arm_Bone` origin).
+    pub(crate) skeletron_arm3: Option<BgTex>,
     pub(crate) wof_eye: Option<BgTex>,
     pub(crate) prime_cannon: Option<BgTex>,
     pub(crate) prime_saw: Option<BgTex>,
@@ -820,8 +835,15 @@ pub(crate) struct NpcAssets {
     pub(crate) servant_of_cthulhu: Option<BgTex>,
     /// `NPC_115.xnb` — the Hungry sheet (3 frames).
     pub(crate) hungry: Option<BgTex>,
-    /// `NPC_117.xnb`/`NPC_118.xnb` — the Leech segments (1 frame).
+    /// `NPC_117.xnb` — the Leech HEAD (`NPCID.LeechHead = 117`,
+    /// `NPCID.cs:11305`; 18x30, 1 frame). The body/tail are their own
+    /// sheets (`NPCID.LeechBody = 118`, `LeechTail = 119`, `:11307-11309`).
     pub(crate) leech: Option<BgTex>,
+    /// `NPC_118.xnb` — the Leech BODY (`NPCID.LeechBody = 118`).
+    pub(crate) leech_body: Option<BgTex>,
+    /// `NPC_119.xnb` — the Leech TAIL (`NPCID.LeechTail = 119`). The retail
+    /// file exists; the `assets.rs` packing row is still pending (F459).
+    pub(crate) leech_tail: Option<BgTex>,
 }
 
 impl NpcAssets {
@@ -829,6 +851,36 @@ impl NpcAssets {
     /// sheet a kind draws from, by its vanilla net id.
     pub(crate) fn npc_sheet(&self, id: u16) -> Option<&BgTex> {
         self.npc_sheets.get(&id)
+    }
+}
+
+/// F459 c2083 (a16-015) — the Leech segment sheet (`NPCID.LeechHead/Body/
+/// Tail = 117/118/119`, `NPCID.cs:11305-11309`), keyed per kind exactly as
+/// `TextureAssets.Npc[type]` (`Main.cs:26089`). The head sheet is the
+/// fallback while NPC_119's packing row is pending in `assets.rs` (NPC_118
+/// is packed).
+fn leech_sheet(assets: &NpcAssets, kind: NpcKind) -> Option<&BgTex> {
+    match kind {
+        NpcKind::LeechHead => assets.leech.as_ref(),
+        NpcKind::LeechBody => assets.leech_body.as_ref().or(assets.leech.as_ref()),
+        NpcKind::LeechTail => assets.leech_tail.as_ref().or(assets.leech.as_ref()),
+        _ => None,
+    }
+}
+
+/// F459 c2085 (a16-218) — `TextureAssets.Npc[247]`/`[248]` per Golem fist
+/// (`NPCID.GolemFistLeft/Right = 247/248`, `NPCID.cs:11565-11567`; the
+/// generic draw keys the sheet on `type`, `Main.cs:26089`). The right
+/// fist's own NPC_248 sheet is still pending in `assets.rs`, so it falls
+/// back to NPC_247 until the packing row lands.
+fn golem_fist_sheet(assets: &NpcAssets, kind: NpcKind) -> Option<&BgTex> {
+    if kind == NpcKind::GolemFistRight {
+        assets
+            .golem_fist_right
+            .as_ref()
+            .or(assets.golem_fist.as_ref())
+    } else {
+        assets.golem_fist.as_ref()
     }
 }
 
@@ -841,6 +893,19 @@ fn npc_tex(atlas: &Atlas, name: &str) -> Option<BgTex> {
         "{name} is asked for by the NPC pass but never packed"
     );
     sky_tex(atlas, name, None)
+}
+
+/// `npc_tex` for a retail sheet whose `assets.rs` packing row is still in
+/// flight (F459 c2082/c2083/c2085: `Arm_Bone`, `Arm_Bone_3`, `NPC_119`,
+/// `NPC_248`). Returns `None` while the name is absent from
+/// `STATIC_SHEET_NAMES` (no debug-assert trip); once the packing row lands
+/// it resolves through the normal `npc_tex` path.
+fn npc_tex_if_packed(atlas: &Atlas, name: &str) -> Option<BgTex> {
+    if crate::assets::STATIC_SHEET_NAMES.contains(&name) {
+        npc_tex(atlas, name)
+    } else {
+        None
+    }
 }
 
 /// The PumpkingBlade chain gate (and the census witnesses): the C#'s generic
@@ -1234,9 +1299,12 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         golem: npc_tex(atlas, "NPC_245"),
         golem_head: npc_tex(atlas, "NPC_246"),
         golem_fist: npc_tex(atlas, "NPC_247"),
+        golem_fist_right: npc_tex_if_packed(atlas, "NPC_248"),
         golem_head_free: npc_tex(atlas, "NPC_249"),
         deerclops: npc_tex(atlas, "NPC_668"),
         skeletron_hand: npc_tex(atlas, "NPC_36"),
+        skeletron_arm: npc_tex_if_packed(atlas, "Arm_Bone"),
+        skeletron_arm3: npc_tex_if_packed(atlas, "Arm_Bone_3"),
         wof_eye: npc_tex(atlas, "NPC_114"),
         prime_cannon: npc_tex(atlas, "NPC_128"),
         prime_saw: npc_tex(atlas, "NPC_129"),
@@ -1284,6 +1352,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             .chain(SPIT_FLARE_SHEETS)
             .chain(FLYER14_SHEETS)
             .chain(PUMPKING_BLADE_SHEET)
+            .chain(DD2_LIGHTNING_BUG_SHEET)
             .chain(D125_SHEETS)
             .chain(KIND_WIRE_1_SHEETS)
             .chain(KIND_WIRE_2_SHEETS)
@@ -1428,6 +1497,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         servant_of_cthulhu: npc_tex(atlas, "NPC_5"),
         hungry: npc_tex(atlas, "NPC_115"),
         leech: npc_tex(atlas, "NPC_117"),
+        leech_body: npc_tex(atlas, "NPC_118"),
+        leech_tail: npc_tex_if_packed(atlas, "NPC_119"),
     }
 }
 
@@ -1915,6 +1986,16 @@ fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
     }
 }
 
+/// F459 c2087 (a16-018) — `Main.cs:23772`'s Goblin Shark (620) origin X
+/// term `new Vector2(-4 * rCurrentNPC.spriteDirection, 0f)`. In XNA the
+/// drawn top-left is `position - origin * scale`, so the `-4 * dir` origin
+/// moves the sprite `+4 * dir * scale`; the rotation pivot (`position`)
+/// stays the frame centre. The draw adds this to `pos` and subtracts it
+/// from the rotation origin so both paths share the one term.
+fn goblin_shark_x_offset(n: &Npc) -> f32 {
+    4.0 * n.sprite_dir as f32 * n.scale
+}
+
 /// The XNA `origin = halfSize` pivot for the rotated body draw, in the
 /// same (already scaled) units as `size`. X is the frame centre for every
 /// kind but the Eye/Twins, whose `halfSize = (55, 107)` is also the centre
@@ -1944,6 +2025,15 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
         // TOP-CENTRE (`origin = frame.Size() * (0.5, 0)`), not the frame
         // centre.
         NpcKind::WindyBalloon => return [size[0] * 0.5, 0.0],
+        // F459 c2087 (a16-018) — `Main.cs:23772`: the Goblin Shark's
+        // afterglow arm overrides `origin` to the frame size * 0.5 plus
+        // `(-4 * spriteDirection, 0)` (source px, scaled by `scale`).
+        NpcKind::GoblinShark => {
+            return [
+                size[0] * 0.5 - goblin_shark_x_offset(n),
+                size[1] * 0.5,
+            ];
+        }
         _ => {}
     }
     let half_y = match boss_half_size(n.kind, frame_h) {
@@ -2068,8 +2158,18 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
         DD2KoboldWalkerT2 | DD2KoboldWalkerT3 => num47 = -4.0,
         DD2WitherBeast | DD2WitherBeastT3 => num47 = -3.0,
         // `:23210` — the skeletons' materialise strip (566/567) overwrites
-        // the base row with -2 (the `case 566/567/578` arm).
+        // the base row with -2 (the `case 566/567` arm; 578 is its own row
+        // below).
         DD2SkeletonT1 | DD2SkeletonT3 => num47 = -2.0,
+        // F459 c2087 (a16-019) — `Main.cs:23647-23649` (the `case 566: case
+        // 567: case 578:` arm): the DD2 Lightning Bug (578) is in the
+        // `:23609` afterglow list and its `num47` is overwritten to -2f.
+        DD2LightningBug => num47 = -2.0,
+        // F459 c2087 (a16-018) — `Main.cs:23770-23771`: the Goblin Shark's
+        // afterglow arm (`case 620` in the `:23609` list) overwrites
+        // `num47 = -9f`; its origin also carries the `-4 * spriteDirection`
+        // X term (`:23772`, see [`goblin_shark_x_offset`]).
+        GoblinShark => num47 = -9.0,
         // `:23232` — the drakins' -2 (570/571).
         DD2DrakinT2 | DD2DrakinT3 => num47 = -2.0,
         // W4-d40: the `Main.cs:23003-23046` num46/num47 else-if overrides
@@ -2857,6 +2957,60 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
     out
 }
 
+/// F459 c2082 (a16-013) — `Main.npc[(int)ai[1]]` for the `type == 36`
+/// Skeletron hand (`Main.cs:23134-23135`): the slot's top-left plus its
+/// INTEGER box halves (`(float)(width / 2)`). The port's hand spawn does not
+/// write `ai[1]` yet, so an invalid or non-head slot falls back to the live
+/// Skeletron head (the Prime-bone convention); with none the C#'s default
+/// empty slot (`(0, 0)`, zero box) is kept.
+fn skeletron_hand_head(npcs: &[Npc], n: &Npc) -> (f32, f32, i32, i32) {
+    let head = if n.ai[1] >= 0.0 {
+        npcs.get(n.ai[1] as usize)
+            .filter(|c| c.kind == NpcKind::SkeletronHead && c.hp > 0)
+    } else {
+        None
+    }
+    .or_else(|| {
+        npcs.iter()
+            .find(|c| c.kind == NpcKind::SkeletronHead && c.hp > 0)
+    });
+    head.map_or((0.0, 0.0, 0, 0), |c| {
+        let (cw, ch) = c.size();
+        (c.x, c.y, cw as i32, ch as i32)
+    })
+}
+
+/// F459 c2082 (a16-013) — `DrawNPCDirect`'s `type == 36` Skeletron hand
+/// chain (`Main.cs:23129-23177`): the selected sheet (`localAI[3] == 1` →
+/// `BoneArm3`, else `BoneArm`, `:23157-23164`), the source rect clipped to
+/// `TextureAssets.BoneArm`'s frame (the C#'s `new Rectangle(0, 0,
+/// BoneArm.Width(), BoneArm.Height())` — `Arm_Bone_3` is 28x98, `Arm_Bone`
+/// 26x98) with that frame size, and the two `(anchor, rotation)` legs from
+/// the shared `bone_arm_sprites` walk (`main_dust_b.rs`, `:23131-23155`).
+fn skeletron_hand_chain<'a>(
+    n: &Npc,
+    arm: Option<&'a BgTex>,
+    arm3: Option<&'a BgTex>,
+    head: Option<(f32, f32, i32, i32)>,
+) -> Option<(&'a BgTex, [f32; 4], [f32; 2], [(Vec2, f32); 2])> {
+    let arm = arm?;
+    let tex = if n.local_ai[3] == 1.0 { arm3? } else { arm };
+    // `Main.cs:23159`/`:23163`: the source rect and origin are BoneArm's
+    // even when BoneArm3 is sampled.
+    let du = (tex.uv[2] - tex.uv[0]) / tex.w;
+    let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
+    let uv = [
+        tex.uv[0],
+        tex.uv[1],
+        tex.uv[0] + arm.w * du,
+        tex.uv[1] + arm.h * dv,
+    ];
+    let (hx, hy, hw, hh) = head.unwrap_or((0.0, 0.0, 0, 0));
+    let (w, _h) = n.size();
+    let legs = crate::main_dust_b::bone_arm_sprites(n.x, n.y, w, n.ai[0], hx, hy, hw, hh);
+    Some((tex, uv, [arm.w, arm.h], legs))
+}
+
 /// fix12-boss-draw (#40) — the C# chain walk shared by the Plantera hook
 /// (263, `Chain26`, `Main.cs:22805-22832`) and tentacle (264, `Chain27`,
 /// `:22833-22865`). Returns one (centre X, centre Y, rotation, source
@@ -3322,6 +3476,13 @@ pub(crate) const GOLD_CRITTER_SHEETS: &[u32] = &[];
 /// [`NpcAssets::npc_sheet`] — the bestiary credit folds onto the Pumpking
 /// (Hide=true) but the DRAW sheet is its own (the fishron-hazard precedent).
 pub(crate) const PUMPKING_BLADE_SHEET: &[u32] = &[328];
+
+/// F459 c2087 — the DD2 Lightning Bug's own sheet (`TextureAssets.Npc[578]`,
+/// the `value3` of the afterglow block, `Main.cs:23611`), keyed by its
+/// vanilla net id in [`NpcAssets::npc_sheets`]. `NPC_578` already rides
+/// `assets.rs`'s `STATIC_SHEET_NAMES`; the `npc_sheets` row was missing, so
+/// the draw arm's `npc_sheet(578)` resolved to `None` and the arm no-drew.
+pub(crate) const DD2_LIGHTNING_BUG_SHEET: &[u32] = &[578];
 
 /// The man-eater family's sheets (W4-d23, aiStyle 13): Man Eater (43),
 /// Snatcher (56), Clinger (101), Angry Trapper (175), Fungi Bulb (259)
@@ -4163,6 +4324,11 @@ fn uses_dd2_centre(kind: NpcKind) -> bool {
             | NpcKind::DD2GoblinBomberT3
             | NpcKind::DD2SkeletonT1
             | NpcKind::DD2SkeletonT3
+            // F459 c2087 (a16-019) — the DD2 Lightning Bug (578) is in the
+            // `Main.cs:23609` afterglow list; its `:23645-23649` case sets
+            // `num47 = -2f` and the body draws at the Centre anchor
+            // (`:23866-23869`), not the generic bottom anchor.
+            | NpcKind::DD2LightningBug
             | NpcKind::DD2WyvernT1
             | NpcKind::DD2WyvernT2
             | NpcKind::DD2WyvernT3
@@ -6519,11 +6685,17 @@ pub(crate) fn draw_npcs(
             // (`Main.npcFrameCount[115]` = 3); the v1 kept the row height but
             // drew a 30x30 box quad.
             NpcKind::Hungry => boss_draw(assets.hungry.as_ref(), 3, n, w, h),
-                        // NPC_117 is 18x30 — one frame (`Main.npcFrameCount[117]` = 1); the
+            // NPC_117 is 18x30 — one frame (`Main.npcFrameCount[117]` = 1); the
             // v1 drew a 14x14 box quad.
-            // W-A2-3: the 119 tail rides the same 1-frame family sheet.
+            // F459 c2083 (a16-015) — `NPC_117`/`NPC_118`/`NPC_119` are the
+            // three distinct Leech sheets (`NPCID.LeechHead/Body/Tail =
+            // 117/118/119`, `NPCID.cs:11305-11309`); the generic draw keys
+            // `TextureAssets.Npc[type]` on the type (`Main.cs:26089`).
+            // NPC_118 is packed; NPC_119's packing row is still pending in
+            // `assets.rs`, and the body/tail fall back to the head sheet
+            // while their own sheet is `None` (the old shared-sheet draw).
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => {
-                boss_draw(assets.leech.as_ref(), 1, n, w, h)
+                boss_draw(leech_sheet(assets, n.kind), 1, n, w, h)
             }
             // The frost trio: the 4/5/7-frame strips over the 26x40 frames.
             NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => {
@@ -7029,7 +7201,7 @@ pub(crate) fn draw_npcs(
                 )
             }
             NpcKind::GolemFistLeft | NpcKind::GolemFistRight => {
-                let t = assets.golem_fist.as_ref();
+                let t = golem_fist_sheet(assets, n.kind);
                 let fh = t.map_or(40.0, |t| t.h);
                 (
                     t,
@@ -9064,8 +9236,13 @@ pub(crate) fn draw_npcs(
         // `Main.cs:25387-25395`'s `case 518` (Solar Spearman) passes
         // `origin = halfSize + (-10, 0)`, so the drawn top-left sits 10 px
         // (scaled) to the right of the generic centre pivot.
+        // F459 c2087 (a16-018) — `Main.cs:23772`'s Goblin Shark origin
+        // `-4 * spriteDirection` shifts the drawn top-left the opposite
+        // `+4 * spriteDirection * scale`; the pivot stays the frame centre.
         let pos = if n.kind == NpcKind::SolarSpearman {
             [pos[0] + 10.0 * scale, pos[1]]
+        } else if n.kind == NpcKind::GoblinShark {
+            [pos[0] + goblin_shark_x_offset(n), pos[1]]
         } else {
             pos
         };
@@ -9541,6 +9718,41 @@ pub(crate) fn draw_npcs(
                         snap_to_screen(top_left, camera, zoom, screen),
                         [arm.w, arm.h],
                         arm.uv,
+                        [ac[0], ac[1], ac[2], 1.0],
+                        rot,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // F459 c2082 (a16-013) — `DrawNPCDirect`'s `type == 36` Skeletron
+        // hand chain (`Main.cs:23129-23177`), drawn AHEAD of the body quad
+        // like the Prime limbs' arm bones above: two BoneArm/BoneArm3 quads
+        // from `(position.X + width*0.5 - 5*ai[0], position.Y + 20)` toward
+        // the head's centre (integer halves), 92/60-px hops, `atan2 - 1.57`
+        // rotation, lit by the tile at each anchor (`:23156`).
+        if n.kind == NpcKind::SkeletronHand {
+            let head = skeletron_hand_head(npcs, n);
+            if let Some((_bone, buv, bsize, legs)) = skeletron_hand_chain(
+                n,
+                assets.skeletron_arm.as_ref(),
+                assets.skeletron_arm3.as_ref(),
+                Some(head),
+            ) {
+                let (hw, hh) = (bsize[0] * 0.5, bsize[1] * 0.5);
+                for (pos, rot) in legs {
+                    let atx = (pos.x / TILE_PX) as i32;
+                    let aty = (pos.y / TILE_PX) as i32;
+                    let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
+                    let (s, co) = rot.sin_cos();
+                    let top_left = [
+                        pos.x - hw * co + hh * s,
+                        pos.y - hw * s - hh * co,
+                    ];
+                    r.push_sprite_rot(
+                        snap_to_screen(top_left, camera, zoom, screen),
+                        bsize,
+                        buv,
                         [ac[0], ac[1], ac[2], 1.0],
                         rot,
                     );
@@ -10329,6 +10541,142 @@ mod anchor_tests {
         // A missing head keeps the C#'s empty-slot (0, 0) read (no NaN).
         let empty = prime_limb_bones(&n, None);
         assert!(empty.iter().all(|l| l.0.is_finite() && l.1.is_finite()));
+    }
+
+    /// F459 c2082 (a16-013) — the Skeletron hand's `type == 36` BoneArm
+    /// chain (`Main.cs:23129-23177`): link 0 steps 92 px along
+    /// `(dx - 200*ai[0], dy + 130)`, the half-step advance, link 1 steps
+    /// 60 px along `(dx - 50*ai[0], dy + 80)`, both rotated `atan2 - 1.57`
+    /// about the hand; the head centre uses INTEGER halves (`:23134-23135`).
+    /// `localAI[3] == 1` selects `BoneArm3` (`:23157-23159`) but the source
+    /// rect/origin stay `BoneArm`'s frame (26x98 clips the 28x98 arm3).
+    #[test]
+    fn f459_the_skeletron_hand_chain_steps_92_then_60() {
+        let arm = BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 26.0,
+            h: 98.0,
+        };
+        // Retail `Arm_Bone_3` is 28x98 — the C# clips it to BoneArm's 26x98.
+        let arm3 = BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 28.0,
+            h: 98.0,
+        };
+        let mut n = bare(NpcKind::SkeletronHand);
+        n.scale = 1.0;
+        n.ai[0] = 1.0;
+        // Hand box 52x52: start = (100 + 26 - 5, 100 + 20) = (121, 120).
+        let head = Some((300.0f32, 200.0f32, 80, 110));
+        let (tex, uv, size, legs) =
+            skeletron_hand_chain(&n, Some(&arm), Some(&arm3), head).unwrap();
+        assert!(std::ptr::eq(tex, &arm), "localAI[3] 0 samples BoneArm");
+        assert!((uv[0] - arm.uv[0]).abs() < 1e-6 && (uv[1] - arm.uv[1]).abs() < 1e-6);
+        assert!((uv[2] - arm.uv[2]).abs() < 1e-5 && (uv[3] - arm.uv[3]).abs() < 1e-5);
+        assert_eq!(size, [26.0, 98.0]);
+        // Head centre = (300 + 40, 200 + 55) = (340, 255) — integer halves.
+        let (sx, sy) = (121.0f32, 120.0f32);
+        let dx0 = 340.0 - sx - 200.0;
+        let dy0 = 255.0 - sy + 130.0;
+        let s0 = 92.0 / (dx0 * dx0 + dy0 * dy0).sqrt();
+        let (x0, y0) = (sx + dx0 * s0, sy + dy0 * s0);
+        assert!((legs[0].0.x - x0).abs() < 1e-3, "x0 {}", legs[0].0.x);
+        assert!((legs[0].0.y - y0).abs() < 1e-3, "y0 {}", legs[0].0.y);
+        let want0 = (dy0 as f64).atan2(dx0 as f64) as f32 - 1.57;
+        assert!((legs[0].1 - want0).abs() < 1e-5);
+        let (ax, ay) = (x0 + dx0 * s0 / 2.0, y0 + dy0 * s0 / 2.0);
+        let dx1 = 340.0 - ax - 50.0;
+        let dy1 = 255.0 - ay + 80.0;
+        let s1 = 60.0 / (dx1 * dx1 + dy1 * dy1).sqrt();
+        assert!((legs[1].0.x - (ax + dx1 * s1)).abs() < 1e-3);
+        assert!((legs[1].0.y - (ay + dy1 * s1)).abs() < 1e-3);
+        let want1 = (dy1 as f64).atan2(dx1 as f64) as f32 - 1.57;
+        assert!((legs[1].1 - want1).abs() < 1e-5);
+        // `localAI[3] == 1` selects BoneArm3, clipped to BoneArm's frame.
+        n.local_ai[3] = 1.0;
+        let (tex3, uv3, size3, _) =
+            skeletron_hand_chain(&n, Some(&arm), Some(&arm3), head).unwrap();
+        assert!(std::ptr::eq(tex3, &arm3), "localAI[3] 1 samples BoneArm3");
+        assert_eq!(size3, [26.0, 98.0], "origin/size stay BoneArm's 26x98");
+        assert!((uv3[2] - 26.0 / 28.0).abs() < 1e-5, "clipped to 26/28 uv");
+        assert!((uv3[3] - 1.0).abs() < 1e-5);
+        // Unpacked BoneArm3 / missing BoneArm -> no chain draw.
+        assert!(skeletron_hand_chain(&n, Some(&arm), None, head).is_none());
+        n.local_ai[3] = 0.0;
+        assert!(skeletron_hand_chain(&n, None, Some(&arm3), head).is_none());
+        // No head keeps the C# default slot (0, 0) with zero halves.
+        let (_, _, _, empty) = skeletron_hand_chain(&n, Some(&arm), None, None).unwrap();
+        assert!(empty
+            .iter()
+            .all(|(p, r)| p.x.is_finite() && p.y.is_finite() && r.is_finite()));
+    }
+
+    /// F459 c2083 (a16-015) and c2085 (a16-218) — the per-kind sheet
+    /// selects (the C# `TextureAssets.Npc[type]`, `Main.cs:26089`): the
+    /// Leech body/tail draw their own `NPC_118`/`NPC_119` sheets (falling
+    /// back to the head only while the sheet is `None`), and the Golem's
+    /// right fist draws `NPC_248` separately from the left's `NPC_247`.
+    #[test]
+    fn f459_leech_and_golem_fist_per_kind_sheets() {
+        let head = BgTex { uv: [0.0, 0.0, 0.1, 0.1], w: 18.0, h: 30.0 };
+        let body = BgTex { uv: [0.1, 0.0, 0.2, 0.1], w: 18.0, h: 30.0 };
+        let tail = BgTex { uv: [0.2, 0.0, 0.3, 0.1], w: 18.0, h: 30.0 };
+        let a = NpcAssets {
+            leech: Some(head),
+            leech_body: Some(body),
+            leech_tail: None,
+            ..Default::default()
+        };
+        assert!(std::ptr::eq(
+            leech_sheet(&a, NpcKind::LeechHead).unwrap(),
+            &head
+        ));
+        assert!(std::ptr::eq(
+            leech_sheet(&a, NpcKind::LeechBody).unwrap(),
+            &body
+        ));
+        // NPC_119's packing row is pending: the tail falls back to the head.
+        assert!(std::ptr::eq(
+            leech_sheet(&a, NpcKind::LeechTail).unwrap(),
+            &head
+        ));
+        let a = NpcAssets {
+            leech_tail: Some(tail),
+            ..a
+        };
+        assert!(std::ptr::eq(
+            leech_sheet(&a, NpcKind::LeechTail).unwrap(),
+            &tail
+        ));
+        let fist_l = BgTex { uv: [0.0, 0.0, 0.1, 0.1], w: 50.0, h: 40.0 };
+        let fist_r = BgTex { uv: [0.1, 0.0, 0.2, 0.1], w: 50.0, h: 40.0 };
+        let a = NpcAssets {
+            golem_fist: Some(fist_l),
+            ..Default::default()
+        };
+        assert!(std::ptr::eq(
+            golem_fist_sheet(&a, NpcKind::GolemFistLeft).unwrap(),
+            &fist_l
+        ));
+        // NPC_248 pending: the right fist falls back to NPC_247.
+        assert!(std::ptr::eq(
+            golem_fist_sheet(&a, NpcKind::GolemFistRight).unwrap(),
+            &fist_l
+        ));
+        let a = NpcAssets {
+            golem_fist_right: Some(fist_r),
+            ..a
+        };
+        assert!(std::ptr::eq(
+            golem_fist_sheet(&a, NpcKind::GolemFistRight).unwrap(),
+            &fist_r
+        ));
+        // The packed retail rows: NPC_118/NPC_578 are in STATIC_SHEET_NAMES;
+        // NPC_119/NPC_248/Arm_Bone/Arm_Bone_3 wait on the assets.rs row.
+        use crate::assets::STATIC_SHEET_NAMES;
+        for name in ["NPC_118", "NPC_578"] {
+            assert!(STATIC_SHEET_NAMES.contains(&name), "{name} packed");
+        }
     }
 
     /// fix12-boss-draw (#40) — the Plantera chain walk
@@ -11563,6 +11911,12 @@ mod anchor_tests {
             assert_eq!(npc_anchor_nudge(&bare(kind)), -5.0, "{kind:?}");
         }
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2WitherBeast)), -3.0);
+        // F459 c2087 (a16-018/a16-019) — the afterglow block's overwrite
+        // rows: the DD2 Lightning Bug (578) `num47 = -2f`
+        // (`Main.cs:23645-23649`) and the Goblin Shark (620) `num47 = -9f`
+        // (`Main.cs:23770-23771`).
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2LightningBug)), -2.0);
+        assert_eq!(npc_anchor_nudge(&bare(NpcKind::GoblinShark)), -9.0);
         // `Main.NPCAddHeight`'s own rows (`Main.cs:22002-22188`): the Twins'
         // 30 (`:22005-22008`/`:22025-22028`), the Eater of Souls' 26
         // (`:22031`), the Devourer's 13 (`:22037-22040` — type 3, the
@@ -11806,6 +12160,28 @@ mod anchor_tests {
         );
         let eye = bare(NpcKind::MoonLordFreeEye);
         assert_eq!(npc_rotation_origin(&eye, 40.0, [78.0, 40.0]), [40.0, 40.0]);
+        // F459 c2087 (a16-018) — `Main.cs:23772`: the Goblin Shark's origin
+        // is `frame.Size() * 0.5 + (-4 * spriteDirection, 0)` (scaled); the
+        // drawn top-left takes the opposite `+4 * dir * scale` shift.
+        let mut shark = bare(NpcKind::GoblinShark);
+        shark.scale = 1.0;
+        shark.sprite_dir = 1;
+        assert_eq!(
+            npc_rotation_origin(&shark, 34.0, [46.0, 34.0]),
+            [19.0, 17.0],
+            "620: half (23, 17) - 4 on the +1 side"
+        );
+        assert_eq!(goblin_shark_x_offset(&shark), 4.0);
+        shark.sprite_dir = -1;
+        assert_eq!(npc_rotation_origin(&shark, 34.0, [46.0, 34.0]), [27.0, 17.0]);
+        assert_eq!(goblin_shark_x_offset(&shark), -4.0);
+        shark.scale = 2.0;
+        assert_eq!(
+            npc_rotation_origin(&shark, 34.0, [92.0, 68.0]),
+            [54.0, 34.0],
+            "scaled: 46 + 8"
+        );
+        assert_eq!(goblin_shark_x_offset(&shark), -8.0);
         // Pivot-only: the unrotated top shift never sees the override.
         let (w, h) = eoc.size();
         assert_eq!(generic_anchor_shift_y(&eoc, h, 166.0), (h - 166.0) * 0.5 + 4.0);
@@ -12493,6 +12869,8 @@ mod hide_layer_tests {
             DD2GoblinBomberT3,
             DD2SkeletonT1,
             DD2SkeletonT3,
+            // F459 c2087 (a16-019): the DD2 Lightning Bug (578).
+            DD2LightningBug,
             DD2WyvernT1,
             DD2WyvernT2,
             DD2WyvernT3,
@@ -12515,6 +12893,8 @@ mod hide_layer_tests {
         assert_eq!(npc_anchor_nudge(&mk(DD2SkeletonT1, 0)), -2.0);
         assert_eq!(npc_anchor_nudge(&mk(DD2WitherBeastT3, 1)), -3.0);
         assert_eq!(npc_anchor_nudge(&mk(DD2GoblinT2, 2)), 0.0);
+        // F459 c2087 (a16-019): the `case 566/567/578` overwrite.
+        assert_eq!(npc_anchor_nudge(&mk(DD2LightningBug, 0)), -2.0);
     }
 
     /// c2104 (a16-001) — `NPCID.Sets.SearchSpawnSlotsInReverse`
