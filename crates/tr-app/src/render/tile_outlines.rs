@@ -1,7 +1,7 @@
 //! The smart-cursor tile-outline overlay — `TileDrawing.GetTileOutlineInfo`
-//! (`TileDrawing.cs:4478-4489`) + its draw tail (`:1404-1408`), gated by
-//! `TileID.Sets.HasOutlines` (`TileID.cs:551`) and fed by
-//! `Main.InSmartCursorHighlightArea` (`Main.cs:3945-3957`).
+//! (`TileDrawing.cs:4518-4529`) + its draw tail (`:1422-1428`), gated by
+//! `TileID.Sets.HasOutlines` (`TileID.cs:277`) and fed by
+//! `Main.InSmartCursorHighlightArea` (`Main.cs:4158-4170`).
 //!
 //! W4-g86 (the demon/crimson altar draw lane), CODE-ONLY MODE — no compiler
 //! invoked; the witnesses below are WRITTEN NOT RUN. The two feed seams
@@ -12,61 +12,61 @@
 //! The altar family (26 DemonAltar / 695 DemonAltarReplica; the crimson
 //! flavour is tile 26's frame columns 54+, NOT a second id) already draws:
 //!
-//! * frames — the height-18 group `TileDrawing.cs:4880-4908` is ported at
-//!   `tr_core::drawdata::draw_data` (`drawdata.rs:327-347`, the d61/d62
+//! * frames — the height-18 group `TileDrawing.cs:4965-4993` is ported at
+//!   `tr_core::drawdata::draw_data` (`drawdata.rs:361-385`, the d61/d62
 //!   census verdict PORTED); 26 has no `Main.tileFrame` animation (no case
 //!   in `AnimateTiles`, no first/second-switch stride) — the static rect is
 //!   the whole frame story;
 //! * glow — the altar's light is the `TileLightScanner` seed
-//!   (`TileLightScanner.cs:2965-2983`), ported at
+//!   (`TileLightScanner.cs:2985-3003`), ported at
 //!   `tile_light/scanner.rs:1051-1061` (the fx≥54 crimson-lamp arm + the
 //!   purple demon arm, one `Next(-5,6)` draw each). There is NO
-//!   `tileGlowMask[26]`/`[695]` row (`Main.cs:10024-10068` census) and no
-//!   glow-switch case (`TileDrawing.cs:6049-6507`) — the scanner seed IS
+//!   `tileGlowMask[26]`/`[695]` row (`Main.cs:10310-10354` census) and no
+//!   glow-switch case (`TileDrawing.cs:6160-6630`) — the scanner seed IS
 //!   the glow;
-//! * ambient particles — `DrawTiles_EmitParticles` `:7348-7361` rides the
-//!   in-flight W4-d60 `tile_draw_particles` module (keep-one at the merge;
-//!   this lane does NOT duplicate it);
+//! * ambient particles — `DrawTiles_EmitParticles` (`TileDrawing.cs:6814-7695`)
+//!   rides the in-flight W4-d60 `tile_draw_particles` module (keep-one at
+//!   the merge; this lane does NOT duplicate it);
 //! * hammer damage — the ≥80-power/hardmode gate + the `HitTile` book +
 //!   the refusal self-hurt are landed (S1-P-i31, `editing.rs::hammer_tile_hit`,
-//!   `Player.cs:45665-45704`); the fail-tick dust type ladder
-//!   (`WorldGen.cs:68970-68973`) rides the in-flight W4-g14
+//!   `Player.cs:46134-46178`); the fail-tick dust type ladder
+//!   (`WorldGen.cs:69716-69719`) rides the in-flight W4-g14
 //!   `worldgen_dust_tile` module. The altar is NOT `tileSolid`
 //!   (`Main.cs` init census — no `tileSolid[26]`), so `DrawTileCracks`
-//!   (`Main.cs:61577`) never cracks it: the damage visual is the dust, not
+//!   (`Main.cs:63218`) never cracks it: the damage visual is the dust, not
 //!   a crack overlay.
 //!
 //! **The MISSING verbatim piece this lane ports**: the smart-cursor
-//! selection outline. 26 IS in `TileID.Sets.HasOutlines` (`TileID.cs:551`,
+//! selection outline. 26 IS in `TileID.Sets.HasOutlines` (`TileID.cs:277`,
 //! the `…, 16, 17, 18, 26, 77, …` tail); 695 is NOT (replicas never
 //! outline). The port had no `GetTileOutlineInfo` counterpart at all
 //! (research/09 row "Dangerous-tile outline … MISSING"; the pylon pass
 //! feeds `selection_mode = 0` — `pylons.rs:35`). The outline texture
 //! `Images/Misc/TileOutlines/Tiles_26` exists in the content dir
-//! (`AssetInitializer.cs:356-360`).
+//! (`AssetInitializer.cs:661-665`).
 //!
 //! ## WIRED — the two feed seams (this commit)
 //!
 //! 1. `Main.SmartInteractTileCoords`/`…Selected` (the highlight-area point
-//!    lists, `Main.cs:2035-2037`) are filled by
+//!    lists, `Main.cs:2217-2219`) are filled by
 //!    `world_sim/smart_interact.rs` (`Player.SmartInteractLookup`,
-//!    `Player.cs:17374-17398`, the `Player.cs:25447` seam right after the
-//!    smart-cursor re-point); [`draw_tile_outlines`] scans the lists and
+//!    `Player.cs:17475-17499`, the `Player.cs:25627-25628` seam right after
+//!    the smart-cursor re-point); [`draw_tile_outlines`] scans the lists and
 //!    resolves each cell's framed rect through the same `draw_data` chain
 //!    the tile pass uses. The pass rides the always-rebuilt world-effect
 //!    range (the `pylons.rs` convention) — the G6 `WorldFrameKey` is
 //!    untouched, so the outline tracks the mouse every frame.
 //! 2. The `HighlightMask` sheets are packed by `assets.rs`
-//!    (`AssetInitializer.cs:356-362`: one `Misc/TileOutlines/Tiles_{kind}`
+//!    (`AssetInitializer.cs:661-666`: one `Misc/TileOutlines/Tiles_{kind}`
 //!    per `HasOutlines` id, 95 sheets); [`tile_outline_quad`] returns the
 //!    sheet name + rect + tint and the pass binds it through `r.uv`.
 //!
 //! ## Z-ORDER DEVIATION (deliberate, ANALYSIS-grade)
 //!
 //! The C# draws the outline at the END of `DrawSingleTile`
-//! (`TileDrawing.cs:1404-1427`, after the base sprite + flames) with
+//! (`TileDrawing.cs:1422-1428`, after the base sprite + flames) with
 //! `Main.tileBatch.Draw(highlightTexture, …)` — it does NOT re-arm the
-//! layer, so the quad lands on whatever `DrawSingleTile` set at `:889-896`
+//! layer, so the quad lands on whatever `DrawSingleTile` set at `:885-896`
 //! (`Layer_BehindTiles` / `Layer_Tiles` / `Layer_OverTiles`): inside the
 //! tile batch and UNDER every later entity draw.
 //!
@@ -87,29 +87,45 @@
 //! ZERO draws — `GetTileOutlineInfo`, `InSmartCursorHighlightArea` and
 //! `GetSelectionGlowColor` are pure reads/integer maths. The outline never
 //! touches a stream.
+//!
+//! ## F587 (audit-16 citation re-anchor + smart-cursor residuals)
+//!
+//! * c2228: every C# line anchor in this module was re-read against the
+//!   1.4.6.2 decompile (`TileDrawing.cs`, `Main.cs`, `NPC.cs`, `TileID.cs`,
+//!   `AssetInitializer.cs`, plus the `Colors.cs`/`Lighting.cs`/`Player.cs`/
+//!   `PlayerInput.cs`/`WorldGen.cs` references).
+//! * c2229: the box/outline light bytes go through [`light_color_bytes`]
+//!   with the non-blind fold (`false`) — the blind flag (`Lighting.cs:109-116`)
+//!   needs `app/frame/draw.rs` to thread `player.blind`. The locked-direction
+//!   arrow gate + geometry is ported in [`smart_cursor_locked_arrow`]
+//!   (`Main.cs:47882-47897`, tested); the draw branch still needs
+//!   `App.smart_cursor.locked_desired_direction` threaded from `draw.rs` and
+//!   `UI/SmartCursorArrow` packed by `assets.rs` (`AssetInitializer.cs:557`).
+//! * c2230: the outline loop gates on `tr_core::scene::tile_is_visible`
+//!   (`DrawSingleTile` `:992-996`/`:1023-1026` before the `:1422-1428` tail).
 
 use tr_core::smart_cursor::in_tile_bounds;
 use tr_core::tiledata as td;
 
-/// `Main.InSmartCursorHighlightArea`'s state (`Main.cs:3945-3957`): the two
+/// `Main.InSmartCursorHighlightArea`'s state (`Main.cs:4158-4170`): the two
 /// smart-interact point lists + the tile-interaction rect + `Main.hideUI`.
 /// The lists are `Vec` membership tests in the C# (`List<Point>.Contains`);
 /// the port keeps slices (order irrelevant, duplicates harmless).
 pub(crate) struct HighlightArea<'a> {
-    /// `Main.SmartInteractTileCoords` (`Main.cs:2035`).
+    /// `Main.SmartInteractTileCoords` (`Main.cs:2217`).
     pub coords: &'a [(i32, i32)],
-    /// `Main.SmartInteractTileCoordsSelected` (`Main.cs:2037`).
+    /// `Main.SmartInteractTileCoordsSelected` (`Main.cs:2219`).
     pub selected: &'a [(i32, i32)],
-    /// `Main.hideUI` (`:3948`).
+    /// `Main.hideUI` (`:4161`).
     pub hide_ui: bool,
-    /// `Main.TileInteractionLX/LY/HX/HY` (`:3952`).
+    /// `Main.TileInteractionLX/LY/HX/HY` (`:4165`).
     pub lx: i32,
     pub ly: i32,
     pub hx: i32,
     pub hy: i32,
 }
 
-/// `Main.InSmartCursorHighlightArea` (`Main.cs:3945-3957`) verbatim: the
+/// `Main.InSmartCursorHighlightArea` (`Main.cs:4158-4170`) verbatim: the
 /// selected-membership out-param is computed FIRST (even when the area
 /// test fails), `hideUI` refuses, then the interaction-rect gate + the
 /// coords membership. Returns `(in_area, actually_selected)`.
@@ -118,7 +134,7 @@ pub(crate) fn in_smart_cursor_highlight_area(
     x: i32,
     y: i32,
 ) -> (bool, bool) {
-    // `:3947` — the out-param precedes every gate.
+    // `:4160` — the out-param precedes every gate.
     let actually_selected = area.selected.contains(&(x, y));
     if area.hide_ui {
         return (false, actually_selected);
@@ -130,7 +146,7 @@ pub(crate) fn in_smart_cursor_highlight_area(
 }
 
 /// The `selection_mode` the pylon/void-lens passes read
-/// (`TileDrawing.cs:8687-8695` / `:8721-8729`): 0 outside the highlight
+/// (`TileDrawing.cs:8875-8882` / `:8909-8916`): 0 outside the highlight
 /// area, 1 inside, 2 when `actuallySelected`. The C# computes it from
 /// `InSmartCursorHighlightArea(p.X, p.Y, out actuallySelected)` at the
 /// special point's ANCHOR cell — the same gate the outline pass uses.
@@ -145,7 +161,7 @@ pub(crate) fn selection_mode(area: &HighlightArea<'_>, x: i32, y: i32) -> u8 {
     }
 }
 
-/// `Colors.GetSelectionGlowColor` (`Colors.cs:89-92`): the integer
+/// `Colors.GetSelectionGlowColor` (`Colors.cs:127-130`): the integer
 /// halves/thirds of the average tile lighting, as XNA bytes. The pylon
 /// pass carries the f32 form (`pylons.rs:134`); this is the byte form the
 /// outline tint needs (the C# `Color` ctor takes ints).
@@ -165,23 +181,23 @@ pub(crate) fn selection_glow_color_bytes(selected: bool, avg: i32) -> [u8; 4] {
 /// anchor is the plain `tileTop` anchor, NOT the half-brick-shifted one).
 pub(crate) struct OutlineQuad {
     /// `TextureAssets.HighlightMask[typeCache]` —
-    /// `Images/Misc/TileOutlines/Tiles_{kind}` (`AssetInitializer.cs:360`).
+    /// `Images/Misc/TileOutlines/Tiles_{kind}` (`AssetInitializer.cs:665`).
     pub sheet: String,
     /// `new Rectangle(tileFrameX + addFrX, tileFrameY + addFrY,
-    /// tileWidth, tileHeight)` (`:1406`) — the FULL height (no
+    /// tileWidth, tileHeight)` (`:1424`) — the FULL height (no
     /// half-brick cut, unlike the base sprite's `rectangle`).
     pub src: [i32; 4],
-    /// `Colors.GetSelectionGlowColor(actuallySelected, num)` (`:4486`).
+    /// `Colors.GetSelectionGlowColor(actuallySelected, num)` (`:4526`).
     pub color: [u8; 4],
 }
 
-/// `TileDrawing.GetTileOutlineInfo` (`TileDrawing.cs:4478-4489`) + the
-/// `HasOutlines` gate (`:893-896`) + the draw tail (`:1404-1408`), one
+/// `TileDrawing.GetTileOutlineInfo` (`TileDrawing.cs:4518-4529`) + the
+/// `HasOutlines` gate (`:901-904`) + the draw tail (`:1422-1428`), one
 /// cell. `light` is `Lighting.GetColor(x, y)` as XNA bytes (the caller's
 /// `cell_bytes` convention, `tiles.rs:725-730`); `fx/fy` are the RESOLVED
 /// `tileFrameX/Y` and `add_fr_x/y`/`width`/`height` the `TileDrawData`
 /// fields. `None` when the kind has no outline set, the cell is outside
-/// the highlight area, or the average light is ≤ 10 (`:4483`).
+/// the highlight area, or the average light is ≤ 10 (`:4523`).
 pub(crate) fn tile_outline_quad(
     kind: u16,
     fx: i32,
@@ -195,7 +211,7 @@ pub(crate) fn tile_outline_quad(
     x: i32,
     y: i32,
 ) -> Option<OutlineQuad> {
-    // `:893` — the HasOutlines gate runs BEFORE GetTileOutlineInfo.
+    // `:901` — the HasOutlines gate runs BEFORE GetTileOutlineInfo.
     if !td::SET_HAS_OUTLINES.has(kind) {
         return None;
     }
@@ -203,20 +219,20 @@ pub(crate) fn tile_outline_quad(
     if !in_area {
         return None;
     }
-    // `:4482` — the integer average of the three light bytes.
+    // `:4522` — the integer average of the three light bytes.
     let num = (light[0] as i32 + light[1] as i32 + light[2] as i32) / 3;
     if num <= 10 {
         return None;
     }
     Some(OutlineQuad {
         sheet: format!("Misc/TileOutlines/Tiles_{kind}"),
-        // `:1406` — the framed rect, full height.
+        // `:1424` — the framed rect, full height.
         src: [fx + add_fr_x, fy + add_fr_y, width, height],
         color: selection_glow_color_bytes(selected, num),
     })
 }
 
-/// `Main.buffColor` (`Main.cs:38069-38076`): each channel is multiplied by the
+/// `NPC.buffColor` (`NPC.cs:92244-92251`): each channel is multiplied by the
 /// float and truncated back to a byte (`(byte)((float)(int)channel * factor)`).
 pub(crate) fn buff_color_bytes(c: [u8; 3], r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
     [
@@ -238,17 +254,145 @@ pub(crate) fn scale_rgba(c: [u8; 4], scale: f32) -> [u8; 4] {
     ]
 }
 
-/// `Main.DrawSmartCursor`'s eight `MagicPixel` quads (`Main.cs:46632-46642`)
+/// `Lighting.GlobalBrightness` (`Lighting.cs:109-116`): 1.2, or 1.0 while
+/// `Main.player[Main.myPlayer].blind` (the Darkness buff).
+///
+/// F587 c2229 (a16-169): `blind` is not an input of the outline pass yet
+/// (`app/frame/draw.rs` would have to thread `player.blind`), so the two
+/// call sites keep the explicit non-blind `false` fold.
+pub(crate) fn global_brightness(blind: bool) -> f32 {
+    if blind {
+        1.0
+    } else {
+        tr_core::lighting::GLOBAL_BRIGHTNESS
+    }
+}
+
+/// `Lighting.GetColor(x, y)` (`Lighting.cs:222-250`) as XNA bytes: the raw
+/// engine cell light multiplied by `GlobalBrightness` (`:230` `float num =
+/// GlobalBrightness * 255f`), truncated by the `(int)` cast and clamped at
+/// 255 (`:234-244`).
+pub(crate) fn light_color_bytes(cell: [f32; 3], blind: bool) -> [u8; 3] {
+    let num = global_brightness(blind) * 255.0;
+    [
+        (cell[0] * num).min(255.0) as u8,
+        (cell[1] * num).min(255.0) as u8,
+        (cell[2] * num).min(255.0) as u8,
+    ]
+}
+
+/// `Main.SmartCursorDirectionLocks` (`Main.cs:2603-2613`): the eight
+/// quantised lock vectors in `Array.IndexOf` order (index 0 = up, 1 = NE,
+/// 2 = right, … clockwise).
+#[allow(dead_code)] // F587 c2229: consumed by the deferred locked-arrow draw call.
+pub(crate) const SMART_CURSOR_DIRECTION_LOCKS: [(i32, i32); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+
+/// `Main.DrawSmartCursor`'s locked-direction arrow (`Main.cs:47882-47897`),
+/// one quad: the `Frame(8, 1, frame)` column index and the world-pixel
+/// offset from the smart-cursor cell's top-left `vector` (`:47894`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(dead_code)] // F587 c2229: the draw branch waits on the draw.rs/assets.rs seam.
+pub(crate) struct SmartCursorArrow {
+    /// `num2 = Array.IndexOf(SmartCursorDirectionLocks, value)` (`:47885`).
+    /// `-1` only for a direction outside the table (the C# still draws it
+    /// when the target is replaceable; the lock sources quantise to the
+    /// eight entries).
+    pub frame: i32,
+    /// `vector2 * (flag ? 16 : 20) + vector2 * num4` (`:47890-47894`).
+    pub offset: [f32; 2],
+}
+
+/// `Main.DrawSmartCursor`'s locked-direction arrow gate + geometry
+/// (`Main.cs:47882-47897`):
+///
+/// ```csharp
+/// Point? lockedDesiredDirection = SmartCursorHelper.LockedDesiredDirection;
+/// if (lockedDesiredDirection.HasValue)
+/// {
+///     int num2 = Array.IndexOf(SmartCursorDirectionLocks, lockedDesiredDirection.Value);
+///     Tile tile = Main.tile[SmartCursorX + lockedDesiredDirection.Value.X,
+///                             SmartCursorY + lockedDesiredDirection.Value.Y];
+///     if ((num2 >= 0 && !tile.active()) || LocalPlayer.PlaceThing_IsReplaceableBlock(tile))
+///     {
+///         Asset<Texture2D> smartCursorArrow = TextureAssets.SmartCursorArrow;
+///         Vector2 vector2 = lockedDesiredDirection.Value.ToVector2();
+///         bool flag = num2 % 2 == 1;
+///         float num3 = (float)((double)GlobalTimeWrappedHourly / 0.9 % 1.0);
+///         float num4 = 2f - 2f * (float)Math.Sin(num3 * (float)Math.PI);
+///         Vector2 position = vector + vector2 * (flag ? 16 : 20) + vector2 * num4;
+///         spriteBatch.Draw(smartCursorArrow.Value, position,
+///             smartCursorArrow.Frame(8, 1, num2), Color.White);
+///     }
+/// }
+/// ```
+///
+/// `global_time_wrapped_hourly` is the port's `anim_time % 3600.0` f32; the
+/// C# reads the double `Main.GlobalTimeWrappedHourly`, so this helper keeps
+/// the C# double division/modulo before casting `num3` to f32
+/// (`:47892-47893`). F587 c2229 (a16-168): the draw call itself is deferred
+/// — `app/frame/draw.rs` does not pass
+/// `App.smart_cursor.locked_desired_direction`, and `assets.rs` does not
+/// pack `UI/SmartCursorArrow` (`AssetInitializer.cs:557`) yet.
+#[allow(dead_code)] // F587 c2229: the draw branch waits on the draw.rs/assets.rs seam.
+pub(crate) fn smart_cursor_locked_arrow(
+    world: &tr_core::World,
+    smart_x: i32,
+    smart_y: i32,
+    locked_direction: Option<(i32, i32)>,
+    global_time_wrapped_hourly: f32,
+) -> Option<SmartCursorArrow> {
+    let (dx, dy) = locked_direction?;
+    // `:47885` — Array.IndexOf(SmartCursorDirectionLocks, value).
+    let num2 = SMART_CURSOR_DIRECTION_LOCKS
+        .iter()
+        .position(|&d| d == (dx, dy))
+        .map_or(-1, |i| i as i32);
+    // `:47886` — the cell one step along the locked direction. The port's
+    // `World::tile` returns None outside the world, treated as air
+    // (inactive, kind 0); the C# array read sits inside valid bounds.
+    let target = world.tile(smart_x + dx, smart_y + dy);
+    let target_active = target.is_some_and(|t| t.active());
+    let target_kind = target.map_or(0, |t| t.kind);
+    // `:47887` — `(num2 >= 0 && !tile.active()) ||
+    // LocalPlayer.PlaceThing_IsReplaceableBlock(tile)`.
+    if !((num2 >= 0 && !target_active)
+        || tr_core::tileobject::is_replaceable_block(target_kind))
+    {
+        return None;
+    }
+    // `:47891` — odd indices are the diagonals (the 16 px placement).
+    let flag = num2 % 2 == 1;
+    // `:47892-47893` — the 0.9 s pulse.
+    let num3 = ((global_time_wrapped_hourly as f64) / 0.9 % 1.0) as f32;
+    let num4 = 2.0f32 - 2.0f32 * ((num3 * std::f32::consts::PI) as f64).sin() as f32;
+    // `:47894` — vector + vector2 * (flag ? 16 : 20) + vector2 * num4.
+    let dist = (if flag { 16.0f32 } else { 20.0f32 }) + num4;
+    Some(SmartCursorArrow {
+        frame: num2,
+        offset: [dx as f32 * dist, dy as f32 * dist],
+    })
+}
+
+/// `Main.DrawSmartCursor`'s eight `MagicPixel` quads (`Main.cs:47871-47881`)
 /// at the smart-cursor cell's top-left, in world pixels:
 ///
 /// * four 8x8 fill quads at `(0,0)`, `(8,0)`, `(0,8)`, `(8,8)`, colour
-///   `buffColor(light, 1, 0.9, 0.1, 1) * 0.6f` (`:46627-46635`) — the
+///   `buffColor(light, 1, 0.9, 0.1, 1) * 0.6f` (`:47866-47874`) — the
 ///   translucent yellow fill (alpha 153);
 /// * four border strips `(-2,0)`/`(16,0)` 2x16 and `(0,-2)`/`(0,16)` 16x2,
-///   colour `buffColor(light, 1, 0.95, 0.3, 1)` (`:46636-46642`) — opaque
+///   colour `buffColor(light, 1, 0.95, 0.3, 1)` (`:47875-47881`) — opaque
 ///   cyan-ish border (alpha 255).
 ///
-/// `light` is `Lighting.GetColor(smartX, smartY)` (`:46625`) as XNA bytes.
+/// `light` is `Lighting.GetColor(smartX, smartY)` (`:47864`) as XNA bytes.
 pub(crate) fn smart_cursor_box_quads(light: [u8; 3]) -> [([f32; 2], [f32; 2], [u8; 4]); 8] {
     let fill = scale_rgba(buff_color_bytes(light, 1.0, 0.9, 0.1, 1.0), 0.6);
     let border = buff_color_bytes(light, 1.0, 0.95, 0.3, 1.0);
@@ -264,13 +408,13 @@ pub(crate) fn smart_cursor_box_quads(light: [u8; 3]) -> [([f32; 2], [f32; 2], [u
     ]
 }
 
-/// `Main.DrawSmartCursor`'s world→screen point (`Main.cs:46616-46620`):
+/// `Main.DrawSmartCursor`'s world→screen point (`Main.cs:47856-47859`):
 /// `(tile*16 + offset - camera) * RenderZoom + screen/2`.
 ///
-/// `zoom` MUST be the RenderZoom the world is drawn at (`Main.cs:61999` =
+/// `zoom` MUST be the RenderZoom the world is drawn at (`Main.cs:63704` =
 /// `ForcedMinimumZoom * GameZoomTarget`) — the exact inverse of
-/// `Main.MouseWorld` (`Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
-/// `PlayerInput.cs:2528-2542`). Using the bare game zoom here makes the box
+/// `Main.MouseWorld` (`Main.cs:2946-2957` + `PlayerInput.SetZoom_MouseInWorld`,
+/// `PlayerInput.cs:2563-2577`). Using the bare game zoom here makes the box
 /// leave the cursor on a forced-minimum-zoom view (bug 44); the mouse seam
 /// (`world_sim/smart_cursor.rs`) uses the same product.
 fn smart_cursor_box_pos(
@@ -376,20 +520,20 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // `WeatherCtx` the fused tile pass builds from `Main.raining`/cloudAlpha).
     weather: &tr_core::growth::WeatherCtx,
     // `Main.player[Main.myPlayer].dead` — the `DrawSmartCursor` refusal
-    // (`Main.cs:46611`).
+    // (`Main.cs:47850`).
     player_dead: bool,
-    // `Main.hideUI` (`Main.cs:3948`) — the `InSmartCursorHighlightArea`
+    // `Main.hideUI` (`Main.cs:4161`) — the `InSmartCursorHighlightArea`
     // refusal (`Main.cs:4161`, `if (hideUI) return false;`): the outline is
     // suppressed while the UI is hidden (the F11 toggle).
     hide_ui: bool,
     // `Main.chest[]` (`App.world_chests`) — the BasicChest lid-frame input.
     chests: &[crate::chest::WorldChest],
 ) -> u32 {
-    // `Main.DrawSmartCursor` (`Main.cs:46609-46658`, layer 2
-    // `DrawInterface_2_SmartCursorTargets` `:46450-46453`): the vanilla
-    // translucent selection box at `Main.SmartCursorX/Y` (`:2017-2019`). The
-    // gate is `Main.SmartCursorShowing` (`:2015`, written by
-    // `SmartCursorHelper.cs:161`) and `!player.dead` (`:46611`).
+    // `Main.DrawSmartCursor` (`Main.cs:47848-47898`, layer 2
+    // `DrawInterface_2_SmartCursorTargets` `:45904-45908`): the vanilla
+    // translucent selection box at `Main.SmartCursorX/Y` (`:2199-2201`). The
+    // gate is `Main.SmartCursorShowing` (`:2197`, written by
+    // `SmartCursorHelper.cs:161`) and `!player.dead` (`:47850`).
     //
     // The box draws BEFORE the outline (it is a separate, always-on overlay;
     // the smart-interact ring only exists when a coords list is filled).
@@ -397,27 +541,25 @@ pub(crate) fn draw_tile_outlines_with_chests(
     if state.smart_cursor_showing && !player_dead {
         let tx = state.smart_cursor_x;
         let ty = state.smart_cursor_y;
-        // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:46625`)
+        // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:47864`)
         // as XNA bytes — `GetColor` multiplies by `GlobalBrightness`
-        // before the `* 255` trunc (`Lighting.cs:224-239`).
+        // before the `* 255` trunc (`Lighting.cs:222-250`). `GlobalBrightness`
+        // drops to 1.0 while `player[myPlayer].blind` (`Lighting.cs:109-116`);
+        // blind is not an input of this pass, so the non-blind fold stands
+        // (F587 c2229 a16-169 — cross-file seam in `app/frame/draw.rs`).
         let cell = light.get(tx, ty);
-        let num = tr_core::lighting::GLOBAL_BRIGHTNESS * 255.0;
-        let cell_bytes = [
-            (cell[0] * num).min(255.0) as u8,
-            (cell[1] * num).min(255.0) as u8,
-            (cell[2] * num).min(255.0) as u8,
-        ];
-        // `TextureAssets.MagicPixel` is a 1x1 white texture (`:46626`'s
+        let cell_bytes = light_color_bytes(cell, false);
+        // `TextureAssets.MagicPixel` is a 1x1 white texture (`:47865`'s
         // `Rectangle(0, 0, 1, 1)`); the renderer's `white_uv()` is its
         // untextured-quad stand-in.
         let white_uv = r.white_uv();
         for (off, size, color) in smart_cursor_box_quads(cell_bytes) {
-            // `:46617-46620`: `vector = new Vector2(SmartCursorX,
+            // `:47856-47859`: `vector = new Vector2(SmartCursorX,
             // SmartCursorY) * 16 - Main.screenPosition` in the
             // `GameViewMatrix.ZoomMatrix` transform, then the quad offsets.
             // The port's world→screen map is the tile pass's
             // `(world - camera) * zoom + screen/2`.
-            // `:46621-46624`: the `gravDir == -1` Y flip is unreachable — the
+            // `:47860-47863`: the `gravDir == -1` Y flip is unreachable — the
             // port's gravDir is always 1 (`player.rs:729`).
             let pos = smart_cursor_box_pos(tx, ty, off, camera, zoom, screen);
             r.push_fx_sprite_rot(
@@ -441,7 +583,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
     let area = HighlightArea {
         coords: &state.coords,
         selected: &state.selected,
-        // `Main.hideUI` (`Main.cs:3948`): `InSmartCursorHighlightArea`
+        // `Main.hideUI` (`Main.cs:4161`): `InSmartCursorHighlightArea`
         // returns false while the UI is hidden (`Main.cs:4161`), so the
         // outline pass draws nothing (a16-to1-2). The caller passes
         // `App::hide_ui` (`app/mod.rs:1331`, the F11 toggle).
@@ -468,6 +610,20 @@ pub(crate) fn draw_tile_outlines_with_chests(
     for &(x, y) in &state.coords {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() || !td::SET_HAS_OUTLINES.has(tile.kind) {
+            continue;
+        }
+        // `TileDrawing.DrawSingleTile` `:992-996` + `:1023-1026`:
+        // `bool flag2 = IsVisible(tile); if (!flag2) flag = false;` then
+        // `if (!flag) return;` exits BEFORE the `:1422-1428` outline draw
+        // tail, so an Echo-coated / always-invisible cell never outlines
+        // (F587 c2230). Same shared gate as the tile pass
+        // (`render/tiles.rs:2430-2437`).
+        if !tr_core::scene::tile_is_visible(
+            tile.kind,
+            tile.frame_y,
+            world.invisible_block(x, y),
+            show_invisible,
+        ) {
             continue;
         }
         // The tile pass's drawdata chain (`tiles.rs:653-734`), verbatim
@@ -517,16 +673,13 @@ pub(crate) fn draw_tile_outlines_with_chests(
         ) {
             dd = cased;
         }
-        // `Lighting.GetColor(x, y)` (`TileDrawing.cs:871`) as XNA bytes —
+        // `Lighting.GetColor(x, y)` (`TileDrawing.cs:879`) as XNA bytes —
         // the `cell_bytes` convention (`tiles.rs:725-730`), the RAW light
-        // with `GlobalBrightness` (`Lighting.cs:224-239`) before the trunc.
+        // with `GlobalBrightness` (`Lighting.cs:222-250`) before the trunc.
+        // Same non-blind fold as the smart-cursor box above (F587 c2229
+        // a16-169).
         let cell = light.get(x, y);
-        let num = tr_core::lighting::GLOBAL_BRIGHTNESS * 255.0;
-        let cell_bytes = [
-            (cell[0] * num).min(255.0) as u8,
-            (cell[1] * num).min(255.0) as u8,
-            (cell[2] * num).min(255.0) as u8,
-        ];
+        let cell_bytes = light_color_bytes(cell, false);
         // The glow result is discarded here (the outline pass draws none), so
         // the disco/tile-frame inputs are the neutral/first-frame values.
         let _glow = crate::drawdata_cases_a::apply_cases_a(
@@ -603,7 +756,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
         // DEVIATION (see the module doc's z-order section): the fx range
         // draws after the fused tile+entity pass, so this quad sits ABOVE
         // the NPC/player sprites. The C# keeps it on `DrawSingleTile`'s
-        // armed layer (`TileDrawing.cs:889-896`, `:1427`) UNDER them.
+        // armed layer (`TileDrawing.cs:885-896`, `:1427`) UNDER them.
         r.push_fx_sprite_rot(
             [
                 (pos[0] - camera.x) * zoom + screen.x * 0.5,
@@ -656,7 +809,7 @@ mod w4_g86_tests {
     }
 
     /// The altar 26 outlines; the replica 695 never does (the HasOutlines
-    /// set census, `TileID.cs:551`).
+    /// set census, `TileID.cs:277`).
     #[test]
     fn w4_g86_the_altar_outlines_but_the_replica_does_not() {
         let a = area(&[(5, 5)], &[]);
@@ -701,7 +854,7 @@ mod w4_g86_tests {
     #[test]
     fn w4_g86_the_highlight_area_gates_match_the_csharp_order() {
         // `actuallySelected` is `SmartInteractTileCoordsSelected.Contains`
-        // (`Main.cs:3947`) - computed BEFORE the bounds/`hideUI` gates, so
+        // (`Main.cs:4160`) - computed BEFORE the bounds/`hideUI` gates, so
         // the probe lists a point outside the interaction rect as selected.
         let mut a = area(&[(5, 5)], &[(5, 5), (200, 200)]);
         assert_eq!(in_smart_cursor_highlight_area(&a, 5, 5), (true, true));
@@ -723,7 +876,7 @@ mod w4_g86_tests {
     }
 
     /// W4-g86 — the pylon/void-lens `selection_mode`
-    /// (`TileDrawing.cs:8687-8695`/`:8721-8729`): 0 outside the area, 1
+    /// (`TileDrawing.cs:8875-8882`/`:8909-8916`): 0 outside the area, 1
     /// inside-but-unselected, 2 when actuallySelected.
     #[test]
     fn w4_g86_the_selection_mode_follows_the_highlight_area() {
@@ -746,7 +899,7 @@ mod w4_g86_tests {
         assert_eq!(selection_mode(&a2, 5, 5), 0);
     }
 
-    /// The byte tint's integer maths (`Colors.cs:89-92`): the selected
+    /// The byte tint's integer maths (`Colors.cs:127-130`): the selected
     /// third and the unselected half both truncate; alpha is the raw avg.
     #[test]
     fn w4_g86_the_selection_tint_uses_integer_division() {
@@ -755,7 +908,7 @@ mod w4_g86_tests {
         assert_eq!(selection_glow_color_bytes(true, 255), [255, 255, 85, 255]);
     }
 
-    /// `Main.DrawSmartCursor`'s eight quads (`Main.cs:46632-46642`): four 8x8
+    /// `Main.DrawSmartCursor`'s eight quads (`Main.cs:47871-47881`): four 8x8
     /// fill tiles in the 16x16 cell, four 2-px border strips flanking it.
     #[test]
     fn w4_g86_the_smart_cursor_box_geometry_matches_the_csharp() {
@@ -796,7 +949,7 @@ mod w4_g86_tests {
         }
         assert_eq!(q[0].2[3], 153, "the fill is the 0.6 alpha");
         assert_eq!(q[4].2[3], 255, "the border is the opaque 1.0 alpha");
-        // `buffColor` truncates each channel (`Main.cs:38069-38076`).
+        // `buffColor` truncates each channel (`NPC.cs:92244-92251`).
         assert_eq!(
             buff_color_bytes([255, 255, 255], 1.0, 0.9, 0.1, 1.0),
             [255, 229, 25, 255]
@@ -808,7 +961,7 @@ mod w4_g86_tests {
     }
 
     /// The ring's own alpha stays the raw `GetSelectionGlowColor` byte
-    /// (`Colors.cs:89-92`) — the box translucency belongs to `DrawSmartCursor`
+    /// (`Colors.cs:127-130`) — the box translucency belongs to `DrawSmartCursor`
     /// only, never to the `HighlightMask` overlay.
     #[test]
     fn w4_g86_the_outline_ring_keeps_the_raw_light_alpha() {
@@ -833,19 +986,19 @@ mod w4_g86_tests {
     }
 
     /// Bug 44 — the smart-cursor box is the exact inverse of `Main.MouseWorld`:
-    /// at the RenderZoom the world is drawn with (`Main.cs:61999`), the cell
-    /// rect drawn by `DrawSmartCursor` (`:46616-46620`) contains the cursor.
+    /// at the RenderZoom the world is drawn with (`Main.cs:63704`), the cell
+    /// rect drawn by `DrawSmartCursor` (`:47856-47863`) contains the cursor.
     /// Using the bare game zoom (the reported ratio bug) moves it away.
     #[test]
     fn bug44_the_smart_cursor_box_inverts_the_mouse_world_transform() {
         use glam::Vec2;
         let camera = Vec2::new(1600.0, 900.0);
         let screen = Vec2::new(1920.0, 1080.0);
-        // ForcedMinimumZoom 2 (`Main.cs:61989-61994`) * GameZoomTarget 1.
+        // ForcedMinimumZoom 2 (`Main.cs:63694-63704`) * GameZoomTarget 1.
         let render_zoom = 2.0;
         let raw = Vec2::new(960.0 + 810.0, 540.0 + 243.0);
-        // `Main.MouseWorld` (`Main.cs:2747-2757` +
-        // `PlayerInput.cs:2528-2542`): divide the offset by RenderZoom.
+        // `Main.MouseWorld` (`Main.cs:2946-2957` +
+        // `PlayerInput.cs:2563-2577`): divide the offset by RenderZoom.
         let mouse_world = camera + (raw - screen * 0.5) / render_zoom;
         let tx = (mouse_world.x / tr_core::TILE_PX).floor() as i32;
         let ty = (mouse_world.y / tr_core::TILE_PX).floor() as i32;
@@ -879,7 +1032,7 @@ mod w4_g86_tests {
     }
 
     /// The wiring witnesses: the atlas pack covers exactly the HasOutlines
-    /// set (`AssetInitializer.cs:356-362`) and the draw hook rides the
+    /// set (`AssetInitializer.cs:661-666`) and the draw hook rides the
     /// per-frame range after the cached tile pass (the crack-overlay
     /// convention, `frame/draw.rs`).
     #[test]
@@ -907,7 +1060,7 @@ mod w4_g86_tests {
         let feed = editing
             .find("smart_interact::smart_interact_lookup")
             .expect("the feed call");
-        assert!(repoint < feed, "Player.cs:25446-25447 order");
+        assert!(repoint < feed, "Player.cs:25627-25628 order");
     }
 }
 
@@ -919,7 +1072,7 @@ mod audit3_c2231_tests {
     /// c2231 (a16-060): the `CacheSpecialDraws_Part2` BasicChest arm
     /// (`TileDrawing.cs:4321-4363`) adjusts `addFrY` by the lid frame
     /// (+38 for frame 1, +76 for frame 2) and clamps the bottom row
-    /// (`num2 != 0`) to `tileHeight = 18`; the `:1406` outline rect reads
+    /// (`num2 != 0`) to `tileHeight = 18`; the `:1424` outline rect reads
     /// `tileFrameY + addFrY` and `tileHeight` after this step.
     #[test]
     fn the_basic_chest_outline_adjust_follows_cache_special_draws_part2() {
@@ -956,5 +1109,194 @@ mod audit3_c2231_tests {
         let mut dd = TileDrawData::default();
         apply_chest_outline_adjust(&mut dd, 21, 20, 0, None);
         assert_eq!(dd.add_fr_x, -2);
+    }
+}
+
+#[cfg(test)]
+mod audit3_f587_tests {
+    use super::*;
+
+    fn world_with_tile(w: i32, h: i32) -> tr_core::World {
+        tr_core::World::new("t".into(), w, h)
+    }
+
+    fn put_active(world: &mut tr_core::World, x: i32, y: i32, kind: u16) {
+        let t = world.tile_mut(x, y).expect("in bounds");
+        t.kind = kind;
+        t.flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    /// F587 c2229 (a16-169) — `Lighting.UpdateGlobalBrightness`
+    /// (`Lighting.cs:109-116`):
+    /// ```csharp
+    /// GlobalBrightness = 1.2f;
+    /// if (Main.player[Main.myPlayer].blind)
+    /// {
+    ///     GlobalBrightness = 1f;
+    /// }
+    /// ```
+    /// and `Lighting.GetColor(int x, int y)` (`Lighting.cs:222-250`):
+    /// `float num = GlobalBrightness * 255f;` then `(int)(color.X * num)`
+    /// clamped at 255 (`:230-244`).
+    #[test]
+    fn f587_c2229_global_brightness_drops_to_one_when_blind() {
+        assert_eq!(global_brightness(false), tr_core::lighting::GLOBAL_BRIGHTNESS);
+        assert_eq!(global_brightness(false), 1.2);
+        assert_eq!(global_brightness(true), 1.0);
+        // Truncation + clamp: 1.2 * 255 = 306 -> clamped, 0.5 -> 153, 0.25 -> 76.
+        assert_eq!(light_color_bytes([0.5, 0.25, 1.0], false), [153, 76, 255]);
+        // Blind: 1.0 * 255 = 255, 0.5 -> 127, 0.25 -> 63.
+        assert_eq!(light_color_bytes([0.5, 0.25, 1.0], true), [127, 63, 255]);
+        assert_eq!(light_color_bytes([1.0, 1.0, 1.0], false), [255, 255, 255]);
+    }
+
+    /// F587 c2230 — `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`):
+    /// the Echo coating hides a 26 outline unless sight is granted; 541/631
+    /// are always invisible and conveyor row 48 hides kind 19.
+    #[test]
+    fn f587_c2230_is_visible_hides_echo_and_always_invisible_tiles() {
+        // Echo-coated altar 26: hidden without sight, shown with sight.
+        assert!(!tr_core::scene::tile_is_visible(26, 0, true, false));
+        assert!(tr_core::scene::tile_is_visible(26, 0, true, true));
+        assert!(tr_core::scene::tile_is_visible(26, 0, false, false));
+        // `case 541: case 631: flag = true;` — invisible regardless of the
+        // coating bit.
+        assert!(!tr_core::scene::tile_is_visible(541, 0, false, false));
+        assert!(!tr_core::scene::tile_is_visible(631, 0, false, false));
+        assert!(tr_core::scene::tile_is_visible(541, 0, false, true));
+        // `case 19: if (tile.frameY / 18 == 48) flag = true;` (864 = 48*18).
+        assert!(!tr_core::scene::tile_is_visible(19, 864, false, false));
+        assert!(tr_core::scene::tile_is_visible(19, 846, false, false));
+    }
+
+    /// F587 c2230 — `TileDrawing.DrawSingleTile` (`TileDrawing.cs:992-996`,
+    /// `:1023-1026`) clears `flag` when `IsVisible` is false and returns
+    /// BEFORE the `:1422-1428` outline draw tail; the outline loop therefore
+    /// carries the shared `scene::tile_is_visible` gate (source witness).
+    #[test]
+    fn f587_c2230_the_outline_loop_gates_on_tile_is_visible() {
+        let raw = include_str!("tile_outlines.rs");
+        let src = raw.replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn draw_tile_outlines(").unwrap();
+        let body = &src[start..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert_eq!(
+            body.matches("tr_core::scene::tile_is_visible(").count(),
+            1,
+            "the outline loop carries the one IsVisible gate"
+        );
+        let loop_head = body
+            .find("for &(x, y) in &state.coords {")
+            .expect("the outline coords loop");
+        let gate = body
+            .find("tr_core::scene::tile_is_visible(")
+            .expect("the IsVisible gate");
+        assert!(loop_head < gate, "the gate sits inside the coords loop");
+        let end = (gate + 300).min(body.len());
+        let gate_block = &body[gate..end];
+        assert!(
+            gate_block.contains("world.invisible_block(x, y),"),
+            "the gate receives the Echo-coating bit"
+        );
+        assert!(
+            gate_block.contains("show_invisible,"),
+            "the gate receives the shared sight value"
+        );
+    }
+
+    /// F587 c2229 (a16-168) — `Main.SmartCursorDirectionLocks`
+    /// (`Main.cs:2603-2613`): eight entries in clockwise order from up;
+    /// `Array.IndexOf` maps the lock vector to the arrow frame.
+    #[test]
+    fn f587_c2229_the_direction_lock_table_matches_main() {
+        assert_eq!(
+            SMART_CURSOR_DIRECTION_LOCKS,
+            [
+                (0, -1),
+                (1, -1),
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+            ]
+        );
+        // The odd indices are the diagonals (`num2 % 2 == 1` -> 16 px offset).
+        for (i, d) in SMART_CURSOR_DIRECTION_LOCKS.iter().enumerate() {
+            assert_eq!(i % 2 == 1, d.0 != 0 && d.1 != 0, "index {i} diagonal");
+        }
+    }
+
+    /// F587 c2229 (a16-168) — `Main.DrawSmartCursor` (`Main.cs:47882-47897`):
+    /// the arrow draws at the cell one step along `LockedDesiredDirection`
+    /// when `(num2 >= 0 && !tile.active()) || PlaceThing_IsReplaceableBlock
+    /// (tile)`, with frame index `num2` and offset
+    /// `dir * ((flag ? 16 : 20) + num4)`, `num4 = 2 - 2 sin(num3 * PI)`,
+    /// `num3 = GlobalTimeWrappedHourly / 0.9 % 1`.
+    #[test]
+    fn f587_c2229_the_locked_direction_arrow_matches_draw_smart_cursor() {
+        let mut w = world_with_tile(16, 16);
+        // No lock -> no arrow.
+        assert_eq!(smart_cursor_locked_arrow(&w, 5, 5, None, 0.0), None);
+
+        // Up (index 0, even -> 20 px base): empty cell above; at t = 0
+        // num4 = 2 - 2 sin(0) = 2 -> offset (0, -22).
+        let up = smart_cursor_locked_arrow(&w, 5, 5, Some((0, -1)), 0.0).unwrap();
+        assert_eq!(up.frame, 0);
+        assert_eq!(up.offset, [0.0, -22.0]);
+
+        // NE (index 1, odd diagonal -> 16 px base): offset (18, -18).
+        let ne = smart_cursor_locked_arrow(&w, 5, 5, Some((1, -1)), 0.0).unwrap();
+        assert_eq!(ne.frame, 1);
+        assert_eq!(ne.offset, [18.0, -18.0]);
+
+        // Down (index 4, even): offset (0, 22).
+        let down = smart_cursor_locked_arrow(&w, 5, 5, Some((0, 1)), 0.0).unwrap();
+        assert_eq!(down.frame, 4);
+        assert_eq!(down.offset, [0.0, 22.0]);
+
+        // Pulse sample at t = 0.3: num3 = 1/3 -> num4 = 2 - 2 sin(PI/3)
+        // ~= 0.26795 -> the even-frame distance is 20.26795.
+        let pulse = smart_cursor_locked_arrow(&w, 5, 5, Some((0, 1)), 0.3).unwrap();
+        assert!(
+            (pulse.offset[1] - 20.26795).abs() < 1e-3,
+            "num4 pulse: {}",
+            pulse.offset[1]
+        );
+
+        // Active non-replaceable tile (stone 1: `!tileCut[1]` and
+        // `!BreakableWhenPlacing[1]`) vetoes the arrow.
+        put_active(&mut w, 5, 4, 1);
+        assert_eq!(smart_cursor_locked_arrow(&w, 5, 5, Some((0, -1)), 0.0), None);
+
+        // `Player.PlaceThing_IsReplaceableBlock` (`Player.cs:40147-40154`):
+        // the drip band 373..=375 is always replaceable, and a non-exempt
+        // `tileCut` tile (3) is too -> the arrow draws over the active cell.
+        put_active(&mut w, 5, 4, 373);
+        assert_eq!(
+            smart_cursor_locked_arrow(&w, 5, 5, Some((0, -1)), 0.0)
+                .unwrap()
+                .frame,
+            0
+        );
+        put_active(&mut w, 5, 4, 3);
+        assert_eq!(
+            smart_cursor_locked_arrow(&w, 5, 5, Some((0, -1)), 0.0)
+                .unwrap()
+                .frame,
+            0
+        );
+
+        // A direction outside the 8-entry table: `Array.IndexOf` = -1, so
+        // `(num2 >= 0 && !active)` is false; an inactive cell gives None,
+        // while a replaceable active cell still enters with frame -1 (the
+        // C# `Frame(8, 1, -1)` quirk).
+        let mut w2 = world_with_tile(16, 16);
+        assert_eq!(smart_cursor_locked_arrow(&w2, 5, 5, Some((2, 0)), 0.0), None);
+        put_active(&mut w2, 7, 5, 373);
+        let odd = smart_cursor_locked_arrow(&w2, 5, 5, Some((2, 0)), 0.0).unwrap();
+        assert_eq!(odd.frame, -1);
+        assert_eq!(odd.offset, [44.0, 0.0]);
     }
 }
