@@ -223,6 +223,34 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
     }
 }
 
+/// The six Feral Bite debuff arms (`Player.cs:11798-11810` Darkness/Cursed,
+/// `:10108-10119` Confused/Slow/Silenced, `:11986-11992` Weak), mirroring the
+/// inline `UpdateBuffs` match. Applied only when the rabid arm's `AddBuff`
+/// creates a slot AFTER the rabid slot, so the C# `for j` loop still reaches
+/// the new slot in the same tick (`Player.cs:9940-9949`).
+fn feral_bite_debuff_arm(p: &mut Player, id: i32) {
+    match id {
+        22 => p.blind = true, // `:11798-11801` Darkness
+        23 => {
+            // `:11806-11810` Cursed
+            p.no_items = true;
+            p.cursed = true;
+        }
+        31 => p.confused = true, // `:10108-10111` Confused
+        32 => p.slow = true,     // `:10112-10115` Slow
+        33 => {
+            // `:11986-11992` Weak
+            p.weak_stacks += 1;
+            p.melee_damage -= 0.051;
+            p.melee_speed_bonus -= 0.051;
+            p.stat_defense -= 4;
+            p.move_speed -= 0.1;
+        }
+        35 => p.silence = true, // `:10116-10119` Silenced
+        _ => {}
+    }
+}
+
 /// The wave-C dispatch: one slot-ordered pass over the buff bar with the C#
 /// `DelBuff(j); j--` rescan (`Player.cs:10986-10988`), covering the arms whose
 /// C# heads start in `10800..11400` (minus the already-ported summon
@@ -368,34 +396,83 @@ pub fn update_accessory_buff_arms(
             }
             // `Player.cs:11307-11320` — Bunny pet (40 → proj 111).
             40 => spawn_pet_if_needed(p, pool, j, 111),
-            // `Player.cs:11321-11354` — Rabid / Feral Bite (148): the flag,
+            // `Player.cs:11396-11429` — Rabid / Feral Bite (148): the flag,
             // the 1/1200 random-debuff roll and the +0.2 all-class damage.
             148 => {
                 p.rabid = true;
                 // RNG order mirrored exactly: `Main.rand.Next(1200)`, then
                 // ONLY on a hit `Next(6)` and `Next(60, 100)`
-                // (`Player.cs:11324-11327`). The stream is the caller's
+                // (`Player.cs:11399-11402`). The stream is the caller's
                 // `UpdatePlayers` stage stream (S1-A-10).
+                let mut arm_id: Option<i32> = None;
                 if rng.next_range(0, 1200) == 0 {
                     let which = rng.next_range(0, 6);
                     let num18 = rng.next_range(60, 100) as f32 * 0.01;
                     let (id, mult) = match which {
-                        0 => (22, 3.0f32), // :11331 Darkness
-                        1 => (23, 0.75),   // :11334 Cursed
-                        2 => (31, 1.5),    // :11337 Confused
-                        3 => (32, 3.5),    // :11340 Slow
-                        4 => (33, 5.0),    // :11343 Weak
-                        _ => (35, 1.0),    // :11346 Silenced
+                        0 => (22, 3.0f32), // :11406 Darkness
+                        1 => (23, 0.75),   // :11409 Cursed
+                        2 => (31, 1.5),    // :11412 Confused
+                        3 => (32, 3.5),    // :11415 Slow
+                        4 => (33, 5.0),    // :11418 Weak
+                        _ => (35, 1.0),    // :11421 Silenced
                     };
                     // `(int)(60f * num18 * mult)` — f32 product, truncating;
                     // the decimal literals are f32 like the C# (`0.75f` etc).
-                    p.buffs.add_buff(id, (60.0f32 * num18 * mult) as i32);
+                    let time = (60.0f32 * num18 * mult) as i32;
+                    // c0495 — the C# rabid arm runs INSIDE the `for j` slot
+                    // loop (`Player.cs:9940-9949`). `AddBuff` (`:11396-11424`)
+                    // places the debuff in a later slot (`k > j`), and the same
+                    // loop reaches it this tick: `buffTime[j]--` (`:9946-9949`)
+                    // and its effect arm (`:10108-10119` / `:11798-11810` /
+                    // `:11986-11992`) both run. The port's timer head
+                    // (`buffs.rs::update_buffs_tick`) and inline wave-A pass
+                    // already ran, so replay the owed tick / arm here for the
+                    // slot the loop has not passed yet. A debuff placed in an
+                    // earlier hole (`k < j`) was already passed by the C# loop
+                    // and stays untouched.
+                    let previous = p
+                        .buffs
+                        .buff_type
+                        .iter()
+                        .position(|&t| t == id)
+                        .map(|k| (k, p.buffs.buff_time[k]));
+                    p.buffs.add_buff(id, time);
+                    if let Some(k) = p.buffs.buff_type.iter().position(|&t| t == id) {
+                        if k > j {
+                            match previous {
+                                Some((pk, before)) if pk == k => {
+                                    // Existing slot: the early timer head
+                                    // already applied the loop's one tick.
+                                    // `AddBuff_TryUpdatingExistingBuffTime`
+                                    // (`Player.cs:5414`) only writes when the
+                                    // timer is below the granted time; the
+                                    // raise still owes the `:9948` decrement.
+                                    if p.buffs.buff_time[k] > before {
+                                        p.buffs.buff_time[k] -= 1; // `:9948`
+                                    }
+                                    // Its arm already ran in the inline pass.
+                                }
+                                None => {
+                                    // Fresh slot: the loop decrements it and
+                                    // runs its arm on the grant tick.
+                                    p.buffs.buff_time[k] -= 1; // `:9948`
+                                    arm_id = Some(id);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                 }
-                // `:11350-11353`: +0.2 to all four class damage adds.
+                // `:11425-11428`: +0.2 to all four class damage adds.
                 p.melee_damage += 0.2;
                 p.magic_damage += 0.2;
                 p.ranged_damage += 0.2;
                 p.minion_damage += 0.2;
+                // The reached slot's arm runs after the rabid +0.2 adds
+                // (`:11986-11992` Weak subtracts from them).
+                if let Some(id) = arm_id {
+                    feral_bite_debuff_arm(p, id);
+                }
             }
             // `Player.cs:11355-11368` — Penguin pet (41 → proj 112).
             41 => spawn_pet_if_needed(p, pool, j, 112),
@@ -522,12 +599,20 @@ fn torch_gods_flavor(
         aim *= inv;
         aim *= 16.0; // `:40623-40625`
         // `:40626` — `NewProjectile(..., 1084, 0, 0f, whoAmI, style, num4, num5)`:
-        // ai0 = style, ai1 = tile X, ai2 = tile Y.
+        // ai0 = style, ai1 = tile X, ai2 = tile Y. `NewProjectile` stores the
+        // top-left `position = (X - width/2, Y - height/2)`
+        // (`Projectile.cs:10943-10944`); the aiStyle-202 helper row is 4x4
+        // (`Projectile.cs:10169-10178`), so the centre `spawn` shifts by `-2`
+        // on both axes (`c0496`).
+        let half_w = crate::projectile::proj_data(crate::projectile::TORCH_GOD_HELPER)
+            .map_or(2.0, |d| d.w * 0.5);
+        let half_h = crate::projectile::proj_data(crate::projectile::TORCH_GOD_HELPER)
+            .map_or(2.0, |d| d.h * 0.5);
         if let Some(slot) = pool.spawn_with_data_ai_owned(
             crate::projectile::TORCH_GOD_HELPER,
             0,
-            spawn.x,
-            spawn.y,
+            spawn.x - half_w,
+            spawn.y - half_h,
             aim.x,
             aim.y,
             0,
@@ -741,9 +826,13 @@ mod tests {
 
     #[test]
     fn s1_e_7c_rabid_adds_damage_and_rolls_the_debuff_in_c_sharp_order() {
-        // `Player.cs:11321-11354`: Next(1200)==0 → Next(6)=3 (Slow) →
+        // `Player.cs:11396-11429`: Next(1200)==0 → Next(6)=3 (Slow) →
         // Next(60,100)=80 → num18=(f32)80*0.01f≈0.80000001 → the f32 product
         // 60f*num18*3.5f lands just UNDER 168 → (int) truncates to 167.
+        // c0495: the rabid arm runs inside the `for j` loop (`:9940-9949`),
+        // so the same tick reaches the new Slow slot, decrements it
+        // (`:9946-9949`, 167 → 166) and runs its arm (`:10112-10115`,
+        // `slow = true`).
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(148, 60);
@@ -761,7 +850,8 @@ mod tests {
         assert!((p.ranged_damage - (r0 + 0.2)).abs() < 1e-6);
         assert!((p.minion_damage - (s0 + 0.2)).abs() < 1e-6);
         let i = p.buffs.find_buff_index(32).expect("the Slow debuff");
-        assert_eq!(p.buffs.buff_time[i], 167, "the f32 truncation, not 168");
+        assert_eq!(p.buffs.buff_time[i], 166, "167 grant decremented same tick (:9948)");
+        assert!(p.slow, "Slow arm ran in the same loop pass (:10112-10115)");
         assert!(rng.0.is_empty(), "exactly three draws, in order");
     }
 
@@ -780,7 +870,10 @@ mod tests {
 
     #[test]
     fn s1_e_7c_rabid_all_six_debuff_cases() {
-        // The six switch arms (`Player.cs:11330-11347`), num18 = 0.70.
+        // The six switch arms (`Player.cs:11403-11423`), num18 = 0.70, each
+        // granted with `(60f * num18 * mult)` and then reached by the same
+        // `for j` loop: one `:9948` decrement and its arm on the grant tick
+        // (c0495; arms `:11798-11810`, `:10108-10119`, `:11986-11992`).
         for (case, id, mult) in [
             (0, 22, 3.0f32),
             (1, 23, 0.75),
@@ -792,14 +885,115 @@ mod tests {
             let mut p = player();
             let mut pool = ProjectilePool::default();
             p.buffs.add_buff(148, 60);
+            let (m0, d0) = (p.melee_damage, p.stat_defense);
             let mut rng = ScriptRng(vec![0, case, 70]);
             run(&mut p, &mut pool, &[], &mut rng);
             let i = p
                 .buffs
                 .find_buff_index(id)
                 .unwrap_or_else(|| panic!("case {case}"));
-            assert_eq!(p.buffs.buff_time[i], (60.0 * 0.70f32 * mult) as i32);
+            assert_eq!(
+                p.buffs.buff_time[i],
+                (60.0 * 0.70f32 * mult) as i32 - 1,
+                "case {case}: granted time minus the same-tick :9948 tick"
+            );
+            match id {
+                22 => assert!(p.blind, "Darkness arm :11798-11801"),
+                23 => assert!(p.no_items && p.cursed, "Cursed arm :11806-11810"),
+                31 => assert!(p.confused, "Confused arm :10108-10111"),
+                32 => assert!(p.slow, "Slow arm :10112-10115"),
+                33 => {
+                    // Weak arm `:11986-11992`: -0.051 meleeDamage after the
+                    // rabid +0.2 add, statDefense -4, weak_stacks += 1.
+                    assert_eq!(p.weak_stacks, 1);
+                    assert!((p.melee_damage - (m0 + 0.2 - 0.051)).abs() < 1e-4);
+                    assert_eq!(p.stat_defense, d0 - 4);
+                }
+                35 => assert!(p.silence, "Silenced arm :10116-10119"),
+                _ => unreachable!(),
+            }
         }
+    }
+
+    #[test]
+    fn c0495_feral_bite_raised_existing_debuff_decrements_once_and_keeps_its_arm() {
+        // A pre-existing Slow at slot 1 is decremented by the early timer
+        // head (100 → 99); the rabid arm's AddBuff raises it to the grant 167
+        // (`Player.cs:5414`, `:11415`) and the C# loop reaches slot 1 in the
+        // SAME pass, decrementing the raised timer once (`:9948`) → 166. The
+        // arm already ran in the inline pass, so the port only replays the
+        // owed decrement (no second arm).
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(148, 60);
+        p.buffs.add_buff(32, 100);
+        p.buffs.update_buffs_tick(); // live timer head: 148→59, 32→99
+        let mut rng = ScriptRng(vec![0, 3, 80]);
+        run(&mut p, &mut pool, &[], &mut rng);
+        let i = p.buffs.find_buff_index(32).expect("the Slow debuff");
+        assert_eq!(p.buffs.buff_time[i], 166, "raised to 167, then :9948 → 166");
+        assert!(!p.slow, "existing slot's arm is not replayed here");
+    }
+
+    #[test]
+    fn c0495_feral_bite_debuff_in_an_earlier_hole_is_not_ticked_or_armed() {
+        // The C# `for j` loop has already passed slot 0 when it reaches the
+        // 148 arm at slot 1; `AddBuff` drops Slow into the empty slot 0
+        // (`Player.cs:5320-5354`) and the loop does not revisit it — no
+        // `:9948` decrement and no `:10112-10115` arm this tick.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.buff_type[1] = 148;
+        p.buffs.buff_time[1] = 60;
+        let mut rng = ScriptRng(vec![0, 3, 80]);
+        run(&mut p, &mut pool, &[], &mut rng);
+        assert_eq!(p.buffs.buff_type[0], 32, "Slow lands in the earlier hole");
+        assert_eq!(p.buffs.buff_time[0], 167, "full grant time, no :9948 tick");
+        assert!(!p.slow, "the loop never revisits slot 0");
+    }
+
+    /// c0496 — `Player.TorchGodsFlavor` (`Player.cs:40626`): `NewProjectile`
+    /// stores the 1084 helper at `spawn - size/2` (`Projectile.cs:10943-10944`);
+    /// the helper row is 4x4 (`Projectile.cs:10169-10178`), so its top-left is
+    /// `spawn - (2, 2)`.
+    #[test]
+    fn c0496_torch_god_helper_spawns_at_half_box_offset() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        let mut world = World::new("t".into(), 64, 800);
+        let (cx, cy) = p.center();
+        let tx = (cx / 16.0) as i32;
+        let ty = (cy / 16.0) as i32;
+        {
+            let t = world.tile_mut(tx, ty).expect("inside the test world");
+            t.kind = 4; // `int type = 4` (`Player.cs:40596`)
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+            // `frameY / 22 == 7` — a biome torch (`TorchID.cs:17`) different
+            // from the player's style 0 (`Player.cs:40614-40615`).
+            t.frame_y = 7 * 22;
+        }
+        p.buffs.add_buff(376, 60);
+        // Next(10) == 0 opens the scan; the first tile draw hits `(tx, ty)`;
+        // the two Next(400, 401) draws both return 400 (`:40621-40622`).
+        let mut rng = ScriptRng(vec![0, tx, ty, 400, 400]);
+        update_accessory_buff_arms(&mut p, &mut pool, &[], &world, &mut rng);
+        assert!(rng.0.is_empty(), "exactly the five draws");
+        let slot = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == crate::projectile::TORCH_GOD_HELPER)
+            .expect("the 1084 helper spawned");
+        let mut dir = Vec2::new(tx as f32 - cx / 16.0, ty as f32 - cy / 16.0);
+        dir /= dir.length();
+        dir *= 1500.0;
+        let sx = cx - dir.x + 400.0;
+        let sy = cy - dir.y + 400.0;
+        assert!((slot.pos.x - (sx - 2.0)).abs() < 1e-3, "X - width/2 (:10943)");
+        assert!((slot.pos.y - (sy - 2.0)).abs() < 1e-3, "Y - height/2 (:10944)");
+        assert_eq!((slot.w, slot.h), (4.0, 4.0));
+        assert_eq!(slot.ai[0], 0.0, "style 0");
+        assert_eq!(slot.ai[1], tx as f32);
+        assert_eq!(slot.ai[2], ty as f32);
     }
 
     #[test]

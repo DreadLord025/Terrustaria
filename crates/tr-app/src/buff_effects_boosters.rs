@@ -1,8 +1,8 @@
 //! S1-E-7 wave G — the SIXTH missing block of `Player.UpdateBuffs`
-//! (`Player.cs:9855-12069`): the BOOSTER block `Player.cs:10328-10485`
+//! (`Player.cs:9930-12143`): the BOOSTER block `Player.cs:10403-10560`
 //! (Mana Heat 396, the Beetle/Solar/Nebula tier boosters 95-100/170-181,
 //! the Ice Barrier 62 completion) plus the two wave-A stragglers
-//! `:9935-9946` (Sugar Rush 192, Brain of Confusion buff 321).
+//! `:10010-10022` (Sugar Rush 192, Brain of Confusion buff 321).
 //!
 //! Disjoint-wave design (ANALYSIS "The booster buff-effect block (S1-E-7
 //! wave G)"): waves A/B edit the `player.rs` effect match, C/D own
@@ -13,7 +13,7 @@
 //! pair (`iceBarrierFrameCounter`/`iceBarrierFrame`) is the only genuinely
 //! per-player persistent counter; `beetleOrbs`, `solarShields` and the three
 //! nebula levels are re-zeroed by `ResetEffects` every frame
-//! (`Player.cs:18501-18505`, `:18755`), so [`BoosterState::reset_effects`]
+//! (`Player.cs:18602-18606`, `:18856`), so [`BoosterState::reset_effects`]
 //! must run before each tick's scan, exactly as the C# does. The slot
 //! mutations (`buffTime[j] = 5`, the
 //! tier `DelBuff` sweeps, the nebula step-down, the ice-barrier delete) run
@@ -25,7 +25,7 @@
 //!   `buff_effects_orbs::apply_orb_arm`: `buff_frame_wiring.rs:273-279` sends
 //!   every orb id there (`is_orb_id`), and only `192|321|396|62` reach
 //!   [`apply_booster_effect_arm`] (`buff_frame_wiring.rs:280-294`). The orb
-//!   arms below therefore mirror the C# `:10342-10461` chain
+//!   arms below therefore mirror the C# `:10417-10536` chain
 //!   (`Player.cs:10417` `else if (buffType[j] >= 95 && buffType[j] <= 97)`
 //!   and its siblings) for parity and unit coverage, but they are UNREACHABLE
 //!   in production; the live counters ride `p.orb_scan`, not [`BoosterState`].
@@ -35,11 +35,11 @@
 //!   `statLifeMax2`, the flag + the 3-tick × 12-frame counter + the
 //!   above-half-life `DelBuff(j); j--` are the missing halves); the merge
 //!   folds the `player.rs` 62 arm into this one.
-//! - Mana Sickness 94 (`:10318-10327`) is already ported
+//! - Mana Sickness 94 (`:10393-10402`) is already ported
 //!   (`potions::apply_mana_sickness_arm`) — NOT re-claimed.
 //!
 //! RNG census: ZERO draws — `Main.rand`/`Next(`/`Random` appear nowhere in
-//! `:10328-10485`, `:9935-9946` or the nebula helper `:12070-12079`. No
+//! `:10403-10560`, `:10010-10022` or the nebula helper `:12145-12155`. No
 //! stream is touched by this wave.
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
@@ -49,20 +49,20 @@ use crate::buffs::{BuffSlots, MAX_BUFFS};
 /// matching every other ported `UpdateBuffs` arm.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoosterEffectContext {
-    /// `statLife` — the Ice Barrier gate (`:10464`).
+    /// `statLife` — the Ice Barrier gate (`:10539`).
     pub stat_life: i32,
     /// `statLifeMax2` — the post-equipment life cap the gate reads
-    /// (`:10464`, NOT the base `statLifeMax`).
+    /// (`:10539`, NOT the base `statLifeMax`).
     pub stat_life_max2: i32,
-    /// `beetleDefense` — the Beetle Shell/Scale Mail set flag (`:10366`).
+    /// `beetleDefense` — the Beetle Shell/Scale Mail set flag (`:10441`).
     pub beetle_defense: bool,
-    /// `beetleOffense` — the Beetle Scale Mail offense set flag (`:10433`).
+    /// `beetleOffense` — the Beetle Scale Mail offense set flag (`:10508`).
     pub beetle_offense: bool,
-    /// `setSolar` — the Solar Flare set flag (`:10401`).
+    /// `setSolar` — the Solar Flare set flag (`:10476`).
     pub set_solar: bool,
-    /// `latestManaPotionDamageBonus` (`:10330`) — the Mana Heat power.
+    /// `latestManaPotionDamageBonus` (`:10405`) — the Mana Heat power.
     pub latest_mana_potion_damage_bonus: f32,
-    /// `latestManaPotionDuration` (`:10331`) — the Mana Heat duration in
+    /// `latestManaPotionDuration` (`:10406`) — the Mana Heat duration in
     /// ticks; the arm's `== 0 → 1` write-back rides the accumulator.
     pub latest_mana_potion_duration: f32,
 }
@@ -70,34 +70,34 @@ pub struct BoosterEffectContext {
 /// The booster counters the block reads/writes — the C# `Player` fields
 /// `beetleOrbs`/`solarShields`/`nebulaLevel*`/`iceBarrierFrameCounter`/
 /// `iceBarrierFrame`. `ResetEffects` re-zeroes the three orb counters every
-/// frame (`Player.cs:18501-18505`, `:18755`), so callers must run
+/// frame (`Player.cs:18602-18606`, `:18856`), so callers must run
 /// [`BoosterState::reset_effects`] before seeding the tick; only the
 /// ice-barrier frame pair survives across ticks (no `ResetEffects` write
-/// touches it — `iceBarrier` itself is cleared at `:18446`, the frames are
+/// touches it — `iceBarrier` itself is cleared at `:18547`, the frames are
 /// not).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoosterState {
-    /// `beetleOrbs` (`:10365`/`:10430`) — shared by BOTH beetle families.
+    /// `beetleOrbs` (`:10440`/`:10505`) — shared by BOTH beetle families.
     pub beetle_orbs: i32,
-    /// `solarShields` (`:10400`).
+    /// `solarShields` (`:10475`).
     pub solar_shields: i32,
-    /// `nebulaLevelLife` (`:10450`).
+    /// `nebulaLevelLife` (`:10525`).
     pub nebula_level_life: i32,
-    /// `nebulaLevelMana` (`:10446`).
+    /// `nebulaLevelMana` (`:10521`).
     pub nebula_level_mana: i32,
-    /// `nebulaLevelDamage` (`:10455`).
+    /// `nebulaLevelDamage` (`:10530`).
     pub nebula_level_damage: i32,
-    /// `iceBarrierFrameCounter` (`:10469-10472`) — the 3-tick divider.
+    /// `iceBarrierFrameCounter` (`:10544-10547`) — the 3-tick divider.
     pub ice_barrier_frame_counter: i32,
-    /// `iceBarrierFrame` (`:10473-10477`) — the 12-frame cycle.
+    /// `iceBarrierFrame` (`:10548-10553`) — the 12-frame cycle.
     pub ice_barrier_frame: i32,
 }
 
 impl BoosterState {
-    /// The `ResetEffects` half of the contract (`Player.cs:18501-18505`,
-    /// `:18755`): the beetle/solar orbs and the three nebula levels start from
+    /// The `ResetEffects` half of the contract (`Player.cs:18602-18606`,
+    /// `:18856`): the beetle/solar orbs and the three nebula levels start from
     /// zero every frame. The ice-barrier frame pair is NOT reset (the C# only
-    /// clears the `iceBarrier` flag at `:18446`). The live wiring already
+    /// clears the `iceBarrier` flag at `:18547`). The live wiring already
     /// builds a fresh state per tick; this is the explicit contract for any
     /// caller that stores one on `Player`.
     #[allow(dead_code)]
@@ -117,44 +117,44 @@ impl BoosterState {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BoosterEffects {
     // Flags.
-    pub beetle_buff: bool,   // 95-97/98-100, `:10374`/`:10441`
-    pub ice_barrier: bool,   // 62, `:10467`
+    pub beetle_buff: bool,   // 95-97/98-100, `:10449`/`:10516`
+    pub ice_barrier: bool,   // 62, `:10542`
     // Stat adds (per-slot, summed like the C# chain).
-    pub mana_heat: f32,      // 396, `:10340` `manaHeat += num6`
-    pub melee_damage: f32,   // 98-100 `:10431`, 179-181 `:10457`, 321 `:9943`
-    pub melee_speed: f32,    // 98-100, `:10432`
-    pub ranged_damage: f32,  // 179-181, `:10458`
-    pub magic_damage: f32,   // 179-181, `:10459`
-    pub minion_damage: f32,  // 179-181 `:10460`, 321 `:9946`
-    pub life_regen: i32,     // 173-175, `:10451` `lifeRegen += 6 * level`
-    pub endurance: f32,      // 62, `:10468` +0.25 at/below half life
-    pub melee_crit: i32,     // 321, `:9943` +10
-    pub ranged_crit: i32,    // 321, `:9944` +10
-    pub magic_crit: i32,     // 321, `:9945` +10
-    pub move_speed: f32,     // 192, `:9938` +0.2
-    pub pick_speed: f32,     // 192, `:9937` −0.2 (the port's positive-bonus
+    pub mana_heat: f32,      // 396, `:10415` `manaHeat += num6`
+    pub melee_damage: f32,   // 98-100 `:10506`, 179-181 `:10532`, 321 `:10018`
+    pub melee_speed: f32,    // 98-100, `:10507`
+    pub ranged_damage: f32,  // 179-181, `:10533`
+    pub magic_damage: f32,   // 179-181, `:10534`
+    pub minion_damage: f32,  // 179-181 `:10535`, 321 `:10021`
+    pub life_regen: i32,     // 173-175, `:10526` `lifeRegen += 6 * level`
+    pub endurance: f32,      // 62, `:10543` +0.25 at/below half life
+    pub melee_crit: i32,     // 321, `:10018` +10
+    pub ranged_crit: i32,    // 321, `:10019` +10
+    pub magic_crit: i32,     // 321, `:10020` +10
+    pub move_speed: f32,     // 192, `:10013` +0.2
+    pub pick_speed: f32,     // 192, `:10012` −0.2 (the port's positive-bonus
     // convention: the caller adds this to `pick_speed_bonus`, like the
     // Mining 104 arm's `pickSpeed -= 0.25` → `+0.25`).
-    /// `latestManaPotionDuration = 1f` (`:10333`) — the zero-duration
+    /// `latestManaPotionDuration = 1f` (`:10408`) — the zero-duration
     /// write-back; `None` leaves the field alone.
     pub latest_mana_potion_duration_set: Option<f32>,
 }
 
-/// The nebula tier window (`UpdateBuffs_NebulaBuffs`, `:12077`): a tier
+/// The nebula tier window (`UpdateBuffs_NebulaBuffs`, `:12153`): a tier
 /// that hits `buffTime == 2` steps down and re-arms at 480 ticks.
-pub const NEBULA_TIER_TIME: i32 = 480; // `:12077`
-/// The beetle/solar orb pin (`:10344`/`:10379`): `buffTime[j] = 5` — the
+pub const NEBULA_TIER_TIME: i32 = 480; // `:12153`
+/// The beetle/solar orb pin (`:10419`/`:10454`): `buffTime[j] = 5` — the
 /// armor set re-grants the buff every tick while worn.
 pub const ORB_BUFF_TIME: i32 = 5;
 
-/// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12070-12079`), verbatim:
+/// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12145-12155`), verbatim:
 /// `nebulaLevel = 1 + buffType[b] - baseBuffId`; at `buffTime[b] == 2` with
 /// `level > 1` the tier steps down (`level--`, `buffType[b]--`,
 /// `buffTime[b] = 480`). Returns the level the caller's stat adds read.
 fn nebula_buffs(slots: &mut BuffSlots, level: &mut i32, base_buff_id: i32, b: usize) -> i32 {
-    *level = 1 + slots.buff_type[b] - base_buff_id; // `:12072`
+    *level = 1 + slots.buff_type[b] - base_buff_id; // `:12147`
     if slots.buff_time[b] == 2 && *level > 1 {
-        // `:12073-12078`
+        // `:12149-12153`
         *level -= 1;
         slots.buff_type[b] -= 1;
         slots.buff_time[b] = NEBULA_TIER_TIME;
@@ -162,38 +162,38 @@ fn nebula_buffs(slots: &mut BuffSlots, level: &mut i32, base_buff_id: i32, b: us
     *level
 }
 
-/// The Mana Heat arm (`Player.cs:10328-10341`): `manaHeat += bonus *
+/// The Mana Heat arm (`Player.cs:10403-10416`): `manaHeat += bonus *
 /// (buffTime / duration)`, the `duration == 0 → 1` write-back included.
-/// The `if (0f == 0f)` at `:10336` is decompilation noise around an
+/// The `if (0f == 0f)` at `:10411` is decompilation noise around an
 /// always-true guard — the multiply always runs.
 fn mana_heat_arm(e: &mut BoosterEffects, ctx: &BoosterEffectContext, buff_time: i32) {
-    let mut bonus = ctx.latest_mana_potion_damage_bonus; // `:10330` num6
-    let mut duration = ctx.latest_mana_potion_duration; // `:10331`
+    let mut bonus = ctx.latest_mana_potion_damage_bonus; // `:10405` num6
+    let mut duration = ctx.latest_mana_potion_duration; // `:10406`
     if duration == 0.0 {
-        duration = 1.0; // `:10331-10334`
+        duration = 1.0; // `:10406-10409`
         e.latest_mana_potion_duration_set = Some(1.0);
     }
-    let ratio = buff_time as f32 / duration; // `:10335` num7
-    bonus *= ratio; // `:10338`
-    e.mana_heat += bonus; // `:10340`
+    let ratio = buff_time as f32 / duration; // `:10410` num7
+    bonus *= ratio; // `:10413`
+    e.mana_heat += bonus; // `:10415`
 }
 
-/// The Sugar Rush arm (`Player.cs:9935-9939`): `pickSpeed -= 0.2f`,
+/// The Sugar Rush arm (`Player.cs:10010-10014`): `pickSpeed -= 0.2f`,
 /// `moveSpeed += 0.2f`. Wave-A range, missed by A — claimed here.
 fn sugar_rush_arm(e: &mut BoosterEffects) {
-    e.pick_speed -= 0.2; // `:9937`
-    e.move_speed += 0.2; // `:9938`
+    e.pick_speed -= 0.2; // `:10012`
+    e.move_speed += 0.2; // `:10013`
 }
 
-/// The Brain of Confusion buff arm (`Player.cs:9940-9947`): `num = 10`,
+/// The Brain of Confusion buff arm (`Player.cs:10015-10022`): `num = 10`,
 /// +10 melee/ranged/magic crit, `minionDamage += num / 100f`. The dodge
-/// GRANT side (`:38046-38055`) is already ported (`player.rs:4233`).
+/// GRANT side (`:38398-38405`) is already ported (`player.rs:4233`).
 fn brain_of_confusion_arm(e: &mut BoosterEffects) {
-    let num = 10; // `:9942`
-    e.melee_crit += num; // `:9943`
-    e.ranged_crit += num; // `:9944`
-    e.magic_crit += num; // `:9945`
-    e.minion_damage += num as f32 / 100.0; // `:9946`
+    let num = 10; // `:10017`
+    e.melee_crit += num; // `:10018`
+    e.ranged_crit += num; // `:10019`
+    e.magic_crit += num; // `:10020`
+    e.minion_damage += num as f32 / 100.0; // `:10021`
 }
 
 /// The result of one arm: either the id is outside this wave (the caller's
@@ -208,7 +208,7 @@ pub enum BoosterArmResult {
 }
 
 /// The shared orb-tier sweep of the Beetle/Solar families
-/// (`Player.cs:10346-10364` / `:10381-10399` / `:10411-10429`): when the
+/// (`Player.cs:10421-10439` / `:10456-10474` / `:10486-10504`): when the
 /// stored orb count differs from this slot's tier `num`, a DOWNGRADE
 /// (`orbs > num`) deletes just this slot (`DelBuff(j); j--`), an UPGRADE
 /// deletes every slot whose tier is `base..=base + num - 1` (the lower
@@ -218,10 +218,10 @@ fn orb_tier_sweep(slots: &mut BuffSlots, j: usize, orbs: i32, num: i32, base: i3
     let mut jj = j as i32;
     if orbs > 0 && orbs != num {
         if orbs > num {
-            slots.del_buff(jj as usize); // `:10350`
-            jj -= 1; // `:10351`
+            slots.del_buff(jj as usize); // `:10425`
+            jj -= 1; // `:10426`
         } else {
-            // `:10355-10362` — the `for m … DelBuff(m); m--` rescan.
+            // `:10430-10437` — the `for m … DelBuff(m); m--` rescan.
             let mut m = 0usize;
             while m < MAX_BUFFS {
                 let bt = slots.buff_type[m];
@@ -238,7 +238,7 @@ fn orb_tier_sweep(slots: &mut BuffSlots, j: usize, orbs: i32, num: i32, base: i3
 }
 
 /// The `!setFlag` tail shared by the three orb families
-/// (`Player.cs:10366-10371` / `:10401-10406` / `:10433-10438`): zero the
+/// (`Player.cs:10441-10446` / `:10476-10481` / `:10508-10513`): zero the
 /// orbs and `DelBuff(j); j--` — using the ALREADY-adjusted `j` from the
 /// sweep. C# quirk preserved: after a downgrade delete `j` was decremented,
 /// so this second delete hits the slot BEFORE the original. When that `j`
@@ -254,7 +254,7 @@ fn orb_unset_tail(slots: &mut BuffSlots, orbs: &mut i32, jj: i32) -> i32 {
     jj
 }
 
-/// The Beetle Endurance arm (`Player.cs:10342-10376`, ids 95-97): pin
+/// The Beetle Endurance arm (`Player.cs:10417-10451`, ids 95-97): pin
 /// `buffTime = 5`, the tier sweep on the shared `beetleOrbs`, then the
 /// `beetleDefense` gate (`beetleBuff = true` when set).
 fn beetle_endurance_arm(
@@ -264,19 +264,19 @@ fn beetle_endurance_arm(
     ctx: &BoosterEffectContext,
     j: usize,
 ) -> i32 {
-    slots.buff_time[j] = ORB_BUFF_TIME; // `:10344`
-    let num = 1 + slots.buff_type[j] - 95; // `:10345` num8
+    slots.buff_time[j] = ORB_BUFF_TIME; // `:10419`
+    let num = 1 + slots.buff_type[j] - 95; // `:10420` num8
     let jj = orb_tier_sweep(slots, j, s.beetle_orbs, num, 95);
-    s.beetle_orbs = num; // `:10365`
+    s.beetle_orbs = num; // `:10440`
     if !ctx.beetle_defense {
-        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10366-10371`
+        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10441-10446`
     } else {
-        e.beetle_buff = true; // `:10374`
+        e.beetle_buff = true; // `:10449`
         jj + 1
     }
 }
 
-/// The Solar Shield arm (`Player.cs:10377-10407`, ids 170-172): the same
+/// The Solar Shield arm (`Player.cs:10452-10482`, ids 170-172): the same
 /// shape on `solarShields`/`setSolar`; NO `beetleBuff` flag, no stat adds.
 fn solar_shield_arm(
     s: &mut BoosterState,
@@ -284,18 +284,18 @@ fn solar_shield_arm(
     ctx: &BoosterEffectContext,
     j: usize,
 ) -> i32 {
-    slots.buff_time[j] = ORB_BUFF_TIME; // `:10379`
-    let num = 1 + slots.buff_type[j] - 170; // `:10380` num9
+    slots.buff_time[j] = ORB_BUFF_TIME; // `:10454`
+    let num = 1 + slots.buff_type[j] - 170; // `:10455` num9
     let jj = orb_tier_sweep(slots, j, s.solar_shields, num, 170);
-    s.solar_shields = num; // `:10400`
+    s.solar_shields = num; // `:10475`
     if !ctx.set_solar {
-        orb_unset_tail(slots, &mut s.solar_shields, jj) // `:10401-10406`
+        orb_unset_tail(slots, &mut s.solar_shields, jj) // `:10476-10481`
     } else {
         jj + 1
     }
 }
 
-/// The Beetle Might arm (`Player.cs:10408-10443`, ids 98-100): NO time pin;
+/// The Beetle Might arm (`Player.cs:10483-10518`, ids 98-100): NO time pin;
 /// the tier sweep on the shared `beetleOrbs`, then `meleeDamage`/`meleeSpeed
 /// += 0.1 * orbs` (read AFTER the assignment, BEFORE the offense gate — the
 /// stats land even on the delete tick), then the `beetleOffense` gate.
@@ -306,23 +306,23 @@ fn beetle_might_arm(
     ctx: &BoosterEffectContext,
     j: usize,
 ) -> i32 {
-    let num = 1 + slots.buff_type[j] - 98; // `:10410` num10
+    let num = 1 + slots.buff_type[j] - 98; // `:10485` num10
     let jj = orb_tier_sweep(slots, j, s.beetle_orbs, num, 98);
-    s.beetle_orbs = num; // `:10430`
-    e.melee_damage += 0.1 * s.beetle_orbs as f32; // `:10431`
-    e.melee_speed += 0.1 * s.beetle_orbs as f32; // `:10432`
+    s.beetle_orbs = num; // `:10505`
+    e.melee_damage += 0.1 * s.beetle_orbs as f32; // `:10506`
+    e.melee_speed += 0.1 * s.beetle_orbs as f32; // `:10507`
     if !ctx.beetle_offense {
-        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10433-10438`
+        orb_unset_tail(slots, &mut s.beetle_orbs, jj) // `:10508-10513`
     } else {
-        e.beetle_buff = true; // `:10441`
+        e.beetle_buff = true; // `:10516`
         jj + 1
     }
 }
 
-/// The Ice Barrier arm (`Player.cs:10462-10485`, id 62): at/below half life
+/// The Ice Barrier arm (`Player.cs:10537-10560`, id 62): at/below half life
 /// (`statLife <= statLifeMax2 * 0.5`, the f64 compare) set the flag, +0.25
 /// endurance and advance the 3-tick × 12-frame counter; above half life
-/// `DelBuff(j); j--`. The `Lighting.AddLight` half (`:10466`) already rides
+/// `DelBuff(j); j--`. The `Lighting.AddLight` half (`:10541`) already rides
 /// `player_lights.rs:280` (the frame feed) — not re-emitted here.
 fn ice_barrier_arm(
     e: &mut BoosterEffects,
@@ -332,12 +332,12 @@ fn ice_barrier_arm(
     j: usize,
 ) -> i32 {
     if (ctx.stat_life as f64) <= (ctx.stat_life_max2 as f64) * 0.5 {
-        // `:10464`
-        e.ice_barrier = true; // `:10467`
-        e.endurance += 0.25; // `:10468`
-        s.ice_barrier_frame_counter += 1; // `:10469`
+        // `:10539`
+        e.ice_barrier = true; // `:10542`
+        e.endurance += 0.25; // `:10543`
+        s.ice_barrier_frame_counter += 1; // `:10544`
         if s.ice_barrier_frame_counter > 2 {
-            // `:10470-10478`
+            // `:10545-10553`
             s.ice_barrier_frame_counter = 0;
             s.ice_barrier_frame += 1;
             if s.ice_barrier_frame >= 12 {
@@ -346,8 +346,8 @@ fn ice_barrier_arm(
         }
         j as i32 + 1
     } else {
-        slots.del_buff(j); // `:10482`
-        j as i32 // `:10483` j-- (+ the loop's j++ → stay).
+        slots.del_buff(j); // `:10557`
+        j as i32 // `:10558` j-- (+ the loop's j++ → stay).
     }
 }
 
@@ -372,41 +372,41 @@ pub fn apply_booster_effect_arm(
     let buff_time = slots.buff_time[j];
     let next = match buff_type {
         396 => {
-            mana_heat_arm(e, ctx, buff_time); // `:10328-10341`
+            mana_heat_arm(e, ctx, buff_time); // `:10403-10416`
             j as i32 + 1
         }
-        95..=97 => beetle_endurance_arm(e, s, slots, ctx, j), // `:10342`
-        170..=172 => solar_shield_arm(s, slots, ctx, j),      // `:10377`
-        98..=100 => beetle_might_arm(e, s, slots, ctx, j),    // `:10408`
+        95..=97 => beetle_endurance_arm(e, s, slots, ctx, j), // `:10417`
+        170..=172 => solar_shield_arm(s, slots, ctx, j),      // `:10452`
+        98..=100 => beetle_might_arm(e, s, slots, ctx, j),    // `:10483`
         176..=178 => {
-            // `:10444-10447` — mana tier, no stat add (the mana-regen
+            // `:10519-10522` — mana tier, no stat add (the mana-regen
             // consumer reads `nebulaLevelMana` elsewhere).
             nebula_buffs(slots, &mut s.nebula_level_mana, 176, j);
             j as i32 + 1
         }
         173..=175 => {
-            // `:10448-10452`
+            // `:10523-10527`
             let level = nebula_buffs(slots, &mut s.nebula_level_life, 173, j);
-            e.life_regen += 6 * level; // `:10451`
+            e.life_regen += 6 * level; // `:10526`
             j as i32 + 1
         }
         179..=181 => {
-            // `:10453-10461`
+            // `:10528-10536`
             let level = nebula_buffs(slots, &mut s.nebula_level_damage, 179, j);
-            let num12 = 0.15 * level as f32; // `:10456`
-            e.melee_damage += num12; // `:10457`
-            e.ranged_damage += num12; // `:10458`
-            e.magic_damage += num12; // `:10459`
-            e.minion_damage += num12; // `:10460`
+            let num12 = 0.15 * level as f32; // `:10531`
+            e.melee_damage += num12; // `:10532`
+            e.ranged_damage += num12; // `:10533`
+            e.magic_damage += num12; // `:10534`
+            e.minion_damage += num12; // `:10535`
             j as i32 + 1
         }
-        62 => ice_barrier_arm(e, s, slots, ctx, j), // `:10462`
+        62 => ice_barrier_arm(e, s, slots, ctx, j), // `:10537`
         192 => {
-            sugar_rush_arm(e); // `:9935-9939`
+            sugar_rush_arm(e); // `:10010-10014`
             j as i32 + 1
         }
         321 => {
-            brain_of_confusion_arm(e); // `:9940-9947`
+            brain_of_confusion_arm(e); // `:10015-10022`
             j as i32 + 1
         }
         _ => return BoosterArmResult::NotHandled,
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_396_mana_heat_decays_the_bonus_by_the_time_ratio() {
-        // `:10330-10340`: bonus 0.2, duration 120, time 60 -> +0.1.
+        // `:10405-10415`: bonus 0.2, duration 120, time 60 -> +0.1.
         let ctx = BoosterEffectContext {
             latest_mana_potion_damage_bonus: 0.2,
             latest_mana_potion_duration: 120.0,
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_396_zero_duration_writes_back_one_and_divides_by_it() {
-        // `:10331-10334`: duration == 0 -> 1f (the field write-back), the
+        // `:10406-10409`: duration == 0 -> 1f (the field write-back), the
         // ratio then reads time / 1.
         let ctx = BoosterEffectContext {
             latest_mana_potion_damage_bonus: 0.25,
@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_192_sugar_rush_pick_and_move() {
-        // `:9937-9938`: pickSpeed -= 0.2, moveSpeed += 0.2.
+        // `:10012-10013`: pickSpeed -= 0.2, moveSpeed += 0.2.
         let mut sl = slots(&[(192, 100)]);
         let (e, r) = run(
             &mut BoosterState::default(),
@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_321_brain_buff_crits_and_minion_damage() {
-        // `:9942-9946`: +10/+10/+10 crit, minionDamage += 0.1.
+        // `:10017-10021`: +10/+10/+10 crit, minionDamage += 0.1.
         let mut sl = slots(&[(321, 240)]);
         let (e, _) = run(
             &mut BoosterState::default(),
@@ -502,12 +502,12 @@ mod tests {
 
     #[test]
     fn s1_e_7g_95_beetle_endurance_pins_five_and_sets_the_flag() {
-        // `:10344-10374`: tier 1, no stored orbs, defense worn.
+        // `:10419-10449`: tier 1, no stored orbs, defense worn.
         let ctx = BoosterEffectContext { beetle_defense: true, ..Default::default() };
         let mut sl = slots(&[(95, 2)]);
         let mut st = BoosterState::default();
         let (e, r) = run(&mut st, &mut sl, &ctx, 0);
-        assert_eq!(sl.buff_time[0], 5, "the orb pin (:10344)");
+        assert_eq!(sl.buff_time[0], 5, "the orb pin (:10419)");
         assert_eq!(st.beetle_orbs, 1);
         assert!(e.beetle_buff);
         assert_eq!(r, BoosterArmResult::NextSlot(1));
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_97_upgrade_sweep_deletes_the_lower_tiers_including_self() {
-        // `:10355-10362`: stored orbs 1, this slot tier 3 (97) -> every
+        // `:10430-10437`: stored orbs 1, this slot tier 3 (97) -> every
         // slot in 95..=97 is DelBuff'd (the m-- rescan), orbs = 3.
         let ctx = BoosterEffectContext { beetle_defense: true, ..Default::default() };
         let mut sl = slots(&[(95, 5), (96, 5), (97, 5), (2, 100)]);
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_95_downgrade_deletes_self_and_rescans() {
-        // `:10348-10352`: stored orbs 3, this slot tier 1 -> DelBuff(j);
+        // `:10423-10427`: stored orbs 3, this slot tier 1 -> DelBuff(j);
         // j-- (the next index stays j), orbs = 1, flag still set.
         let ctx = BoosterEffectContext { beetle_defense: true, ..Default::default() };
         let mut sl = slots(&[(2, 100), (95, 5), (3, 100)]);
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_95_defense_off_zeroes_orbs_and_deletes() {
-        // `:10366-10371`: no set -> orbs = 0, DelBuff(j); j--, no flag.
+        // `:10441-10446`: no set -> orbs = 0, DelBuff(j); j--, no flag.
         let mut sl = slots(&[(96, 5), (2, 100)]);
         let mut st = BoosterState::default();
         let (e, r) = run(&mut st, &mut sl, &BoosterEffectContext::default(), 0);
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_98_beetle_might_no_pin_stats_before_the_gate() {
-        // `:10408-10442`: NO buffTime pin; tier 2 -> +0.2 melee damage and
+        // `:10483-10518`: NO buffTime pin; tier 2 -> +0.2 melee damage and
         // speed; offense worn -> flag.
         let ctx = BoosterEffectContext { beetle_offense: true, ..Default::default() };
         let mut sl = slots(&[(99, 3)]);
@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_98_might_offense_off_still_adds_the_stats_then_deletes() {
-        // `:10431-10432` run BEFORE the `:10433` gate — the stats land on
+        // `:10506-10507` run BEFORE the `:10508` gate — the stats land on
         // the delete tick too.
         let mut sl = slots(&[(100, 3)]);
         let mut st = BoosterState::default();
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_170_solar_shield_pins_and_gates_on_set_solar() {
-        // `:10377-10406`: tier 3 pin 5, shields = 3, set worn -> keep; no
+        // `:10452-10481`: tier 3 pin 5, shields = 3, set worn -> keep; no
         // beetle_buff flag, no stat adds.
         let ctx = BoosterEffectContext { set_solar: true, ..Default::default() };
         let mut sl = slots(&[(172, 2)]);
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_173_nebula_life_tier_steps_down_at_time_two() {
-        // `:12072-12078` via `:10448-10452`: buff 174 (tier 2) at time 2
+        // `:12147-12153` via `:10523-10527`: buff 174 (tier 2) at time 2
         // -> level 1, buffType 173, time 480; lifeRegen += 6 * 1.
         let mut sl = slots(&[(174, 2)]);
         let mut st = BoosterState::default();
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_176_nebula_mana_sets_the_level_only() {
-        // `:10444-10447`: the mana tier writes nebulaLevelMana, no stats.
+        // `:10519-10522`: the mana tier writes nebulaLevelMana, no stats.
         let mut sl = slots(&[(177, 2)]);
         let mut st = BoosterState::default();
         let (e, _) = run(&mut st, &mut sl, &BoosterEffectContext::default(), 0);
@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_179_nebula_damage_quarter_percent_per_level() {
-        // `:10453-10461`: tier 3 -> 0.15 * 3 = 0.45 on all four classes.
+        // `:10528-10536`: tier 3 -> 0.15 * 3 = 0.45 on all four classes.
         let mut sl = slots(&[(181, 50)]);
         let mut st = BoosterState::default();
         let (e, _) = run(&mut st, &mut sl, &BoosterEffectContext::default(), 0);
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn s1_e_7g_62_ice_barrier_at_half_life_flags_and_counts_frames() {
-        // `:10464-10478`: exactly half -> active; the counter divides by
+        // `:10539-10553`: exactly half -> active; the counter divides by
         // 3, the frame wraps at 12.
         let ctx = BoosterEffectContext { stat_life: 100, stat_life_max2: 200, ..Default::default() };
         let mut sl = slots(&[(62, 100)]);
@@ -704,12 +704,12 @@ mod tests {
         assert_eq!(frames[34], 11, "tick 35 -> frame 11");
         let (e, _) = run(&mut st, &mut sl, &ctx, 0);
         assert!(e.ice_barrier);
-        assert_eq!(st.ice_barrier_frame, 0, "tick 36: 12 wraps (:10474-10477)");
+        assert_eq!(st.ice_barrier_frame, 0, "tick 36: 12 wraps (:10549-10552)");
     }
 
     #[test]
     fn s1_e_7g_62_above_half_life_deletes_and_rescans() {
-        // `:10480-10484`: DelBuff(j); j-- — no flag, no endurance.
+        // `:10555-10559`: DelBuff(j); j-- — no flag, no endurance.
         let ctx = BoosterEffectContext { stat_life: 101, stat_life_max2: 200, ..Default::default() };
         let mut sl = slots(&[(62, 100), (2, 100)]);
         let (e, r) = run(&mut BoosterState::default(), &mut sl, &ctx, 0);
