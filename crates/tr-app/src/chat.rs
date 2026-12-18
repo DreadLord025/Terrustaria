@@ -461,20 +461,22 @@ fn try_parse_int(text: &str) -> Option<i32> {
         .then_some(signed as i32)
 }
 
-/// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:58-108`).
-fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) -> ChatSpan {
-    let Some(id) = try_parse_int(text) else {
-        return ChatSpan::plain(text, [255, 255, 255]);
-    };
+/// `ItemTagHandler.ITagHandler.Parse`'s item construction
+/// (`ItemTagHandler.cs:54-97`): the `int.TryParse` id (rejected when it does
+/// not resolve to an item — `if (item.type <= 0) return new TextSnippet(text)`,
+/// `:61-64`), then the comma-split options: `s`/`x` stack clamped to
+/// `1..=maxStack` (`:77-84`), `p` prefix clamped to `0..=PrefixID.Count`
+/// (`:86-93`). An unparsable option is skipped, never fatal. Shared by
+/// [`item_span`] and [`item_from_tag`] so the snippet and its hover item
+/// (`ItemSnippet.OnHover`, `:29-33`) come from the same `Parse` result.
+fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
+    let id = try_parse_int(text)?;
     if id <= 0 || id > u16::MAX as i32 {
-        // `if (item.type <= 0) return new TextSnippet(text);` (`:63-66`).
-        return ChatSpan::plain(text, [255, 255, 255]);
+        return None;
     }
     let id = id as u16;
-    let Some(def) = crate::itemdata::ITEMS.get(id as usize) else {
-        return ChatSpan::plain(text, [255, 255, 255]);
-    };
-    let mut stack = 1u32;
+    let def = crate::itemdata::ITEMS.get(id as usize)?;
+    let mut count = 1u32;
     let mut prefix = 0u16;
     for part in options.split(',') {
         if part.is_empty() {
@@ -492,7 +494,7 @@ fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) ->
             's' | 'x' => {
                 if let Some(v) = try_parse_int(value) {
                     // `Utils.Clamp(result3, 1, item.maxStack)` (`:85-88`).
-                    stack = (v as i64).clamp(1, def.max_stack.max(1) as i64) as u32;
+                    count = (v as i64).clamp(1, def.max_stack.max(1) as i64) as u32;
                 }
             }
             'p' => {
@@ -506,16 +508,33 @@ fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) ->
             _ => {}
         }
     }
+    let mut item = crate::item::EMPTY_SLOT;
+    item.kind = id;
+    item.count = count;
+    item.prefix = prefix;
+    Some(item)
+}
+
+/// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:54-98`): the id
+/// resolves through [`parse_item_slot`]; the `ItemSnippet` ctor (`:18-30`)
+/// renders `[AffixName]`, `(stack)` when > 1, with the post-prefix rarity.
+fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) -> ChatSpan {
+    let Some(item) = parse_item_slot(text, options) else {
+        return ChatSpan::plain(text, [255, 255, 255]);
+    };
+    let Some(def) = crate::itemdata::ITEMS.get(item.kind as usize) else {
+        return ChatSpan::plain(text, [255, 255, 255]);
+    };
     // `ItemSnippet` ctor (`:18-30`): `[AffixName]`, `(stack)` when > 1.
-    let name = crate::lang::prefixed_item_name(id, prefix);
-    let text = if stack > 1 {
-        format!("[{name} ({stack})]")
+    let name = crate::lang::prefixed_item_name(item.kind, item.prefix);
+    let text = if item.count > 1 {
+        format!("[{name} ({})]", item.count)
     } else {
         format!("[{name}]")
     };
     // `ItemSnippet` reads `item.rare` AFTER `Item.Prefix` applied the stat
     // shifts (`Item.cs:587-613`): the rarity multiplier moves the colour.
-    let rare = crate::prefix::prefixed_stats_of(def, prefix).rare;
+    let rare = crate::prefix::prefixed_stats_of(def, item.prefix).rare;
     ChatSpan {
         text,
         color: item_rarity_color(rare, mouse_text_color),
@@ -661,37 +680,48 @@ pub fn item_tag(kind: u16, prefix: u16, stack: u32) -> String {
     text
 }
 
-/// `ItemTagHandler.Parse`'s item half (`ItemTagHandler.cs:58-97`): the
-/// `[i…]` tag back to the hovered item (`Main.HoverItem`, `:29-33`). The
-/// prefix/stack options are the `p{n}`/`s{n}` fields; a bad id yields None.
+/// `ItemTagHandler.Parse`'s item half (`ItemTagHandler.cs:54-98`) over the
+/// raw `TextSnippet.TextOriginal` tag: the item the snippet's
+/// `ItemSnippet.OnHover` puts in `Main.HoverItem` (`:29-33`). The tag is
+/// read through the same `ChatManager.Regexes.Format` scan as
+/// [`parse_message`] (`ChatManager.cs:21`), and the name is the registered
+/// `i`/`item` pair, case-insensitive (`ChatInitializer.cs:12` registers
+/// both, `ChatManager.GetHandler` `:67-75` lowercases). The options run
+/// through the shared [`parse_item_slot`], so the `x` stack alias, the
+/// skipped bad option and the clamps match `Parse` (`:66-96`).
 pub(crate) fn item_from_tag(tag: &str) -> Option<crate::item::ItemSlot> {
-    let body = tag.strip_prefix("[i")?.strip_suffix(']')?;
-    let (opts, kind) = body.split_once(':')?;
-    let kind: u16 = kind.parse().ok()?;
-    if kind == 0 {
+    let chars: Vec<char> = tag.chars().collect();
+    let m = find_tag(&chars, 0)?;
+    // The span's `TextOriginal` is the whole match (`ChatManager.cs:106`).
+    if m.start != 0 || m.end + 1 != chars.len() {
         return None;
     }
-    let mut prefix = 0u16;
-    let mut count = 1u32;
-    for part in opts.split(',').filter(|p| !p.is_empty()) {
-        let part = part.trim_start_matches('/');
-        if let Some(v) = part.strip_prefix('p') {
-            prefix = v.parse().ok()?;
-        } else if let Some(v) = part.strip_prefix('s') {
-            count = v.parse().ok()?;
-        }
+    if !m.tag.eq_ignore_ascii_case("i") && !m.tag.eq_ignore_ascii_case("item") {
+        return None;
     }
-    let mut item = crate::item::EMPTY_SLOT;
-    item.kind = kind;
-    item.count = count.max(1);
-    item.prefix = prefix;
-    Some(item)
+    parse_item_slot(&m.text, &m.options)
 }
 
-/// The achievement name carried by an `[a:NAME]` snippet, for the click's
-/// `OpenAchievementsAndGoto` (`AchievementTagHandler.cs:21-25`).
+/// The achievement name carried by an `[a:NAME]` / `[achievement:NAME]`
+/// snippet, for the click's `OpenAchievementsAndGoto`
+/// (`AchievementTagHandler.cs:21-25`). `AchievementSnippet` stores the
+/// resolved `Achievement` object, not the tag spelling, so the click works
+/// for every registered spelling: `ChatInitializer.cs:14` registers `a` and
+/// `achievement`, `ChatManager.GetHandler` (`ChatManager.cs:67-75`)
+/// lowercases the tag, and `AchievementTagHandler.Parse` (`:28-35`) ignores
+/// the `/options` group (`ChatManager.cs:21`). The `text` group is non-empty
+/// (`.+?`), so an empty name is not a tag.
 pub fn achievement_from_tag(tag: &str) -> Option<&str> {
-    tag.strip_prefix("[a:")?.strip_suffix(']')
+    let inner = tag.strip_prefix('[')?.strip_suffix(']')?;
+    let (head, text) = inner.split_once(':')?;
+    let name = head.split_once('/').map_or(head, |(name, _)| name);
+    if !name.eq_ignore_ascii_case("a") && !name.eq_ignore_ascii_case("achievement") {
+        return None;
+    }
+    if text.is_empty() {
+        return None;
+    }
+    Some(text)
 }
 
 /// `Main.GetInputText`'s Backspace trim (`Main.cs:20108-20112`): parse the
@@ -821,12 +851,12 @@ pub struct ChatRow {
     pub spans: Vec<ChatSpan>,
 }
 
-/// `ChatManager.LayoutSnippets` (`ChatManager.cs:130-177`) reduced to the
-/// chat path: plain snippets (and the port's item-name text spans) flow
-/// through `CreateWrappedText` at the live pen X, glyph snippets are atomic
-/// `UniqueDraw` boxes (`GlyphTagHandler.cs:95-104`, 26 px), and
-/// `Utils.WordwrapStringSmart` (`Utils.cs:840-858`) groups the positioned
-/// snippets into at most `max_lines` rows.
+/// `ChatManager.LayoutSnippets` (`ChatManager.cs:132-179`) over the chat
+/// path: plain snippets flow through `CreateWrappedText` at the live pen X,
+/// while item (`ItemTagHandler.cs:35-51`, 24 px) and glyph
+/// (`GlyphTagHandler.cs:95-104`, 26 px) snippets are atomic `UniqueDraw`
+/// boxes, and `Utils.WordwrapStringSmart` (`Utils.cs:840-858`) groups the
+/// positioned snippets into at most `max_lines` rows.
 fn layout_snippets(
     font: Option<&crate::assets::UiFont>,
     spans: &[ChatSpan],
@@ -855,12 +885,15 @@ fn layout_snippets(
         true
     };
     for span in spans {
-        // `ItemTagHandler`'s `UniqueDraw` is a 24 px icon box; the port has
-        // no chat item slot draw here and renders the `[AffixName]` text
-        // instead, so it flows through `CreateWrappedText` at its measured
-        // width. The glyph span is drawn as nothing, so it keeps the C#
-        // `size = 26 * scale` box (`GlyphTagHandler.cs:95-104`).
+        // `ItemTagHandler.ItemSnippet.UniqueDraw` returns a 24 px box
+        // (`32 * 0.75`, `ItemTagHandler.cs:41-49`) and the glyph snippet a
+        // 26 px one (`GlyphTagHandler.cs:95-104`): `ChatManager.LayoutSnippets`
+        // (`ChatManager.cs:140-149`) lays both out as atomic `UniqueDraw`
+        // boxes and wraps the whole box when `pos.X + size.X > maxWidth`, so
+        // the item icon never flows through `CreateWrappedText` at its
+        // `[AffixName]` text width.
         let atomic = match &span.kind {
+            ChatSnippetKind::Item => Some(24.0f32),
             ChatSnippetKind::Glyph(_) => Some(26.0f32),
             _ => None,
         };
@@ -959,6 +992,25 @@ pub struct ChatMonitor {
     /// (`app/loop.rs`); the port's single-player fold runs Say inside
     /// `send`, so the intent rides here (W4-d121).
     pub pending_overhead: Option<(String, [u8; 3])>,
+    /// `RockPaperScissorsCommand.ProcessOutgoingMessage` (`:22-23`) /
+    /// `EmojiCommand.ProcessOutgoingMessage` (`:80-81`): after the local
+    /// `EmoteBubble.NewBubble(num, …, 360)` the C# runs
+    /// `EmoteBubble.CheckForNPCsToReactToEmoteBubble(num, Main.LocalPlayer)`
+    /// (`EmoteBubble.cs:114-129`), which arms nearby town NPCs' `ai[0..2]`,
+    /// `facing` and `netUpdate`. The monitor has no NPC list, so — like
+    /// [`Self::pending_overhead`] — it records the created bubble's emote id
+    /// here for the frame loop to drain and run the reaction through the
+    /// app's `check_npcs_react_to_emote` helper. `None` on every other
+    /// command (cleared per pass, like the overhead intent).
+    pub pending_npc_emote_react: Option<i32>,
+    /// The active-player roster for the `ListPlayersCommand` (`:12-16`) and
+    /// `AllDeathCommand`/`AllPVPDeathCommand` (`:12-25`) family:
+    /// `(name, numberOfDeathsPVE, numberOfDeathsPVP)` in `Main.player` slot
+    /// order. A local (single-player) send leaves it empty and those
+    /// commands fall back to the sender's own line; the host relay fills it
+    /// from the host player + `remote_players` before
+    /// [`Self::execute_command_with_deaths`].
+    pub command_roster: Vec<(String, i16, i16)>,
     /// W4-g23 — `Main.NewText`/`NewTextMultiline`'s `PlaySound(12)` tails
     /// (`Main.cs:64635`/`:64641`): one legacy id per append, drained by the
     /// App once per frame (`ChatMonitor` has no `Audio` — the pure monitor
@@ -1443,6 +1495,7 @@ impl ChatMonitor {
     ) {
         // One send = one message: a stale intent never survives the pass.
         self.pending_overhead = None;
+        self.pending_npc_emote_react = None;
         // `DoUpdate_HandleChat` (`Main.cs:18355`): the command processor runs
         // only for a non-empty `Main.chatText`; an empty Enter just closes.
         if raw.is_empty() {
@@ -1491,6 +1544,10 @@ impl ChatMonitor {
         player: Option<&crate::player::Player>,
         deaths: Option<(i16, i16)>,
     ) {
+        // One command = one bubble intent: a stale reaction never survives
+        // the pass (also covers direct callers, e.g. the host relay's
+        // scratch monitor).
+        self.pending_npc_emote_react = None;
         // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
         // the overhead both ride the player's difficulty colour (K8-7).
         let say_color = chat_color(player.map_or(0, |p| p.difficulty));
@@ -1527,6 +1584,9 @@ impl ChatMonitor {
                 // `Main.rand.NextFromList<int>(37, 38, 36)` (`RockPaperScissorsCommand.cs:23`).
                 let pick = rng.next_from_slice(&[37i32, 38, 36]);
                 emotes.new_bubble(pick);
+                // `EmoteBubble.CheckForNPCsToReactToEmoteBubble(num,
+                // Main.LocalPlayer)` (`RockPaperScissorsCommand.cs:23`).
+                self.pending_npc_emote_react = Some(pick);
             }
             "Emote" => {
                 // `EmoteCommand.ProcessIncomingMessage` (`EmoteCommand.cs:12-19`):
@@ -1546,6 +1606,9 @@ impl ChatMonitor {
                 }
                 if let Some(id) = resolve_emoji_argument(text.trim()) {
                     emotes.new_bubble(id);
+                    // `EmoteBubble.CheckForNPCsToReactToEmoteBubble(result,
+                    // Main.LocalPlayer)` (`EmojiCommand.cs:81`).
+                    self.pending_npc_emote_react = Some(id);
                 }
             }
             "Help" => {
@@ -1577,10 +1640,22 @@ impl ChatMonitor {
                 self.new_text_local(text, COLOR_SERVER_MESSAGE);
             }
             "Playing" => {
-                // `ListPlayersCommand` (`:8-14`): the online roster joined
-                // with ", " — the port is always the one local player; the
-                // line is targeted at the caller (`SendChatMessageToClient`).
-                self.new_text_local(player_name, COLOR_SERVER_MESSAGE);
+                // `ListPlayersCommand.ProcessIncomingMessage` (`:12-16`):
+                // `string.Join(", ", Main.player where player.active select
+                // player.name)` in `ChatColors.ServerMessage`, targeted at
+                // the caller (`SendChatMessageToClient`). The single-player
+                // send has the one local player; the host relay supplies the
+                // live roster through [`Self::command_roster`].
+                let roster = if self.command_roster.is_empty() {
+                    player_name.to_string()
+                } else {
+                    self.command_roster
+                        .iter()
+                        .map(|(name, _, _)| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                self.new_text_local(roster, COLOR_SERVER_MESSAGE);
             }
             "Death" => {
                 // `DeathCommand` (`:11-18`): the singular/plural keys by the
@@ -1617,11 +1692,14 @@ impl ChatMonitor {
                 );
             }
             "AllDeath" | "AllPVPDeath" => {
-                // `AllDeathCommand`/`AllPVPDeathCommand` (`:11-20`): the
-                // active players ordered by the counter descending — the
-                // port has the one local player.
+                // `AllDeathCommand`/`AllPVPDeathCommand` (`:12-25`): every
+                // active player ordered by the death counter descending, one
+                // `BroadcastChatMessage` line per player. The single-player
+                // send has the one local player (falling back to the sender's
+                // counters); the host relay supplies the live roster through
+                // [`Self::command_roster`].
                 let pvp = command == "AllPVPDeath";
-                let count = match deaths {
+                let fallback = match deaths {
                     Some((pve, pvp_count)) => {
                         (if pvp { pvp_count } else { pve }).max(0) as u32
                     }
@@ -1631,21 +1709,40 @@ impl ChatMonitor {
                         p.deaths_pve
                     }),
                 };
-                let key = if count == 1 {
-                    if pvp {
-                        "LegacyMultiplayer.26"
-                    } else {
-                        "LegacyMultiplayer.25"
-                    }
-                } else if pvp {
-                    "LegacyMultiplayer.24"
+                let mut rows: Vec<(String, u32)> = if self.command_roster.is_empty() {
+                    vec![(player_name.to_string(), fallback)]
                 } else {
-                    "LegacyMultiplayer.23"
+                    self.command_roster
+                        .iter()
+                        .map(|(name, pve, pvp_count)| {
+                            (
+                                name.clone(),
+                                (if pvp { *pvp_count } else { *pve }).max(0) as u32,
+                            )
+                        })
+                        .collect()
                 };
-                self.new_text(
-                    &crate::lang::text_args(key, &[player_name.to_string(), count.to_string()]),
-                    COLOR_DEATH,
-                );
+                // `orderby x.numberOfDeaths… descending` (LINQ
+                // `OrderByDescending`): stable, so ties keep the
+                // `Main.player` slot order.
+                rows.sort_by(|a, b| b.1.cmp(&a.1));
+                for (name, count) in rows {
+                    let key = if count == 1 {
+                        if pvp {
+                            "LegacyMultiplayer.26"
+                        } else {
+                            "LegacyMultiplayer.25"
+                        }
+                    } else if pvp {
+                        "LegacyMultiplayer.24"
+                    } else {
+                        "LegacyMultiplayer.23"
+                    };
+                    self.new_text(
+                        &crate::lang::text_args(key, &[name, count.to_string()]),
+                        COLOR_DEATH,
+                    );
+                }
             }
             "BossDamage" => {
                 // `BossDamageCommand.ProcessIncomingMessage` (`:11-25`)
@@ -2699,5 +2796,269 @@ mod tests {
         chat.backspace_held = false;
         chat.update();
         assert_eq!(chat.text, "abcd");
+    }
+
+    /// c0533 — `ItemTagHandler.Parse` (`ItemTagHandler.cs:54-98`) +
+    /// `ChatInitializer.cs:12` (`i`/`item`) + `ChatManager.GetHandler`
+    /// (`ChatManager.cs:67-75`, lowercase): `item_from_tag` reads the raw
+    /// `TextOriginal` tag through the same regex scan as `parse_message`,
+    /// takes the `item` alias and any tag case, accepts `x` as the stack
+    /// option, skips an unparsable option (`int.TryParse` guards at
+    /// `:80`/`:88`) and clamps stack to `1..=maxStack` and prefix to
+    /// `0..=PrefixID.Count`.
+    #[test]
+    fn item_from_tag_repeats_item_tag_handler_parse() {
+        let plain = |tag: &str| {
+            let item = item_from_tag(tag).unwrap_or_else(|| panic!("{tag} should parse"));
+            (item.kind, item.count, item.prefix)
+        };
+        assert_eq!(plain("[i:2]"), (2, 1, 0));
+        // `ChatInitializer.cs:12` registers `item` as the alias; the handler
+        // lookup lowercases the tag (`ChatManager.cs:69`).
+        assert_eq!(plain("[item:2]"), (2, 1, 0));
+        assert_eq!(plain("[I:2]"), (2, 1, 0));
+        assert_eq!(plain("[ITEM:2]"), (2, 1, 0));
+        // `s` and `x` are the same stack option (`ItemTagHandler.cs:77-84`).
+        assert_eq!(plain("[i/x7:2]"), (2, 7, 0));
+        assert_eq!(plain("[i/p3,s5:2]"), (2, 5, 3));
+        assert_eq!(plain("[i/p3,x7:2]"), (2, 7, 3));
+        // Empty parts are skipped; a bad option never nulls the item — it
+        // just leaves its field alone (`int.TryParse` guards).
+        assert_eq!(plain("[i,s5:2]"), (2, 5, 0));
+        assert_eq!(plain("[i/sabc,pzz,x4:2]"), (2, 4, 0));
+        // `Utils.Clamp(result3, 1, item.maxStack)` and
+        // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:82`/`:90`).
+        assert_eq!(plain("[i/s0:2]"), (2, 1, 0));
+        assert_eq!(plain("[i/s-5:2]"), (2, 1, 0));
+        assert_eq!(plain("[i/s99999:2]"), (2, 9999, 0));
+        assert_eq!(plain("[i/p-5:2]"), (2, 1, 0));
+        assert_eq!(
+            plain("[i/p999:2]"),
+            (2, 1, crate::prefix_id::PREFIX_COUNT as u16)
+        );
+        // `item.type <= 0` (`:61-64`): an unknown or non-numeric id is not
+        // an item snippet, and the tag must be the whole match.
+        assert!(item_from_tag("[i:0]").is_none());
+        assert!(item_from_tag("[i:99999]").is_none());
+        assert!(item_from_tag("[i:abc]").is_none());
+        assert!(item_from_tag("[i:2").is_none());
+        assert!(item_from_tag("[i:2]tail").is_none());
+        assert!(item_from_tag("[n:2]").is_none());
+    }
+
+    /// c0533 — `AchievementTagHandler.AchievementSnippet` stores the
+    /// resolved achievement and its `OnClick` (`AchievementTagHandler.cs:21-25`)
+    /// runs `OpenAchievementsAndGoto` regardless of the tag's spelling;
+    /// `ChatInitializer.cs:14` registers `a` and `achievement`, and
+    /// `ChatManager.GetHandler` (`ChatManager.cs:67-75`) lowercases the
+    /// tag. `achievement_from_tag` therefore accepts every case of both
+    /// spellings (with an optional ignored `/options` group, `:21`).
+    #[test]
+    fn achievement_from_tag_accepts_both_spellings_in_any_case() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(
+            achievement_from_tag("[a:FOUND_GRAVEYARD]"),
+            Some("FOUND_GRAVEYARD")
+        );
+        assert_eq!(
+            achievement_from_tag("[A:FOUND_GRAVEYARD]"),
+            Some("FOUND_GRAVEYARD")
+        );
+        assert_eq!(
+            achievement_from_tag("[achievement:FOUND_GRAVEYARD]"),
+            Some("FOUND_GRAVEYARD")
+        );
+        assert_eq!(
+            achievement_from_tag("[Achievement:FOUND_GRAVEYARD]"),
+            Some("FOUND_GRAVEYARD")
+        );
+        assert_eq!(achievement_from_tag("[a/x:TIMBER]"), Some("TIMBER"));
+        assert_eq!(achievement_from_tag("[a:]"), None);
+        assert_eq!(achievement_from_tag("[n:Belsin]"), None);
+        assert_eq!(achievement_from_tag("plain text"), None);
+        // The `[A:…]` tag the regex scan actually produces is an
+        // Achievement span whose raw tag now resolves for the click.
+        let spans = parse_message("[A:FOUND_GRAVEYARD]", [255, 255, 255]);
+        assert_eq!(spans[0].kind, ChatSnippetKind::Achievement);
+        assert_eq!(
+            achievement_from_tag(&spans[0].text_original),
+            Some("FOUND_GRAVEYARD")
+        );
+    }
+
+    /// c0534 — `ItemTagHandler.ItemSnippet.UniqueDraw` (`ItemTagHandler.cs:35-51`)
+    /// returns `size = new Vector2(32f) * (1 * 0.75f)` = a 24 px atomic box;
+    /// `ChatManager.LayoutSnippets` (`ChatManager.cs:140-149`) positions it
+    /// at `pos.X` and wraps the whole box when `pos.X + size.X > maxWidth`,
+    /// never flowing the `[AffixName]` text through `CreateWrappedText`.
+    #[test]
+    fn item_spans_wrap_as_atomic_24px_boxes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("[i:2][i:2]", COLOR_DEATH);
+        // 30 px holds one 24 px icon per row; the second wraps whole.
+        chat.prepare_wrap(None, 30);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        assert_eq!(rows[0].text, "[Dirt Block]");
+        assert_eq!(rows[0].spans.len(), 1);
+        assert_eq!(rows[0].spans[0].kind, ChatSnippetKind::Item);
+        assert_eq!(rows[1].text, "[Dirt Block]");
+        assert_eq!(rows[1].spans.len(), 1);
+        // 48 px = 2 * 24 fits both icons on one row.
+        chat.prepare_wrap(None, 48);
+        assert_eq!(chat.messages[0].line_count(), 1);
+        assert_eq!(chat.messages[0].spans.len(), 2);
+        assert_eq!(chat.visible_lines(true).next().unwrap().text, "[Dirt Block][Dirt Block]");
+    }
+
+    /// c0536 — `RockPaperScissorsCommand.ProcessOutgoingMessage`
+    /// (`RockPaperScissorsCommand.cs:22-23`) and
+    /// `EmojiCommand.ProcessOutgoingMessage` (`EmojiCommand.cs:80-81`) call
+    /// `EmoteBubble.CheckForNPCsToReactToEmoteBubble(num, Main.LocalPlayer)`
+    /// right after the local `NewBubble`. The monitor records the bubble's
+    /// emote id in `pending_npc_emote_react` for the frame loop to drain; a
+    /// non-emote command — or the dead-player silence gate (`:12-16`/`:46-49`)
+    /// — leaves no intent.
+    #[test]
+    fn local_rps_and_emoji_record_the_npc_reaction_intent() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        let mut emotes = crate::emotes::EmoteSystem::default();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        chat.execute_command_with_deaths("RPS", "", "Belsin", &mut rng, &mut emotes, None, None);
+        let pick = chat
+            .pending_npc_emote_react
+            .expect("`/rps` arms the NPC reaction");
+        assert!(
+            [36, 37, 38].contains(&pick),
+            "RPS pick {pick} must be RPSScissors/RPSRock/RPSPaper"
+        );
+        assert_eq!(emotes.bubbles.last().map(|b| b.emote), Some(pick));
+        // The intent belongs to that one command.
+        chat.execute_command_with_deaths("Roll", "", "Belsin", &mut rng, &mut emotes, None, None);
+        assert_eq!(chat.pending_npc_emote_react, None);
+        // `/emoji` resolves the argument and records its emote id.
+        chat.execute_command_with_deaths(
+            "Emoji",
+            "heart",
+            "Belsin",
+            &mut rng,
+            &mut emotes,
+            None,
+            None,
+        );
+        assert_eq!(chat.pending_npc_emote_react, Some(0));
+        assert_eq!(emotes.bubbles.last().map(|b| b.emote), Some(0));
+        // A dead player is silenced (`:46-49`) and clears any stale intent.
+        let mut dead = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        dead.dead = true;
+        let mut chat2 = ChatMonitor::default();
+        chat2.pending_npc_emote_react = Some(99);
+        chat2.execute_command_with_deaths(
+            "Emoji",
+            "heart",
+            "Belsin",
+            &mut rng,
+            &mut emotes,
+            Some(&dead),
+            None,
+        );
+        assert_eq!(chat2.pending_npc_emote_react, None);
+    }
+
+    /// c0537 — `ListPlayersCommand.ProcessIncomingMessage`
+    /// (`ListPlayersCommand.cs:12-16`): `/playing` replies only to the
+    /// caller (`SendChatMessageToClient`) with
+    /// `string.Join(", ", Main.player where player.active select player.name)`
+    /// in `ChatColors.ServerMessage`. The host relay supplies the live roster
+    /// through `command_roster`; the single-player/sender fallback is
+    /// unchanged.
+    #[test]
+    fn playing_lists_the_active_roster_joined_by_comma() {
+        let mut chat = ChatMonitor::default();
+        chat.command_roster = vec![("Host".into(), 2, 0), ("Client".into(), 0, 1)];
+        chat.send_with(
+            "/players",
+            "Client",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            None,
+        );
+        assert_eq!(chat.messages[0].text, "Host, Client");
+        assert_eq!(chat.messages[0].color, COLOR_SERVER_MESSAGE);
+        assert!(!chat.messages[0].broadcast, "targeted at the caller");
+    }
+
+    /// c0538 — `AllDeathCommand.ProcessIncomingMessage` (`:12-25`) /
+    /// `AllPVPDeathCommand.ProcessIncomingMessage` (`:12-25`): every active
+    /// player in the roster, ordered by the death counter descending (LINQ
+    /// `OrderByDescending` is stable, so ties keep `Main.player` slot order),
+    /// one `BroadcastChatMessage` line per player in `ChatColors.Death`;
+    /// the singular key at exactly 1.
+    #[test]
+    fn all_death_and_all_pvp_death_broadcast_every_roster_player_sorted() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        // `Main.player` slot order: Host, Peer, Tie, Rookie (Host/Tie tie at 4).
+        chat.command_roster = vec![
+            ("Host".into(), 4, 1),
+            ("Peer".into(), 5, 2),
+            ("Tie".into(), 4, 0),
+            ("Rookie".into(), 1, 0),
+        ];
+        let mut emotes = crate::emotes::EmoteSystem::default();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        chat.execute_command_with_deaths(
+            "AllDeath",
+            "",
+            "Host",
+            &mut rng,
+            &mut emotes,
+            None,
+            None,
+        );
+        // The monitor is newest-first; the C# broadcasts in sorted order.
+        let lines: Vec<&str> = chat.messages.iter().rev().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "*Peer was slain 5 times.",
+                "*Host was slain 4 times.",
+                "*Tie was slain 4 times.",
+                "*Rookie was slain 1 time.",
+            ]
+        );
+        assert!(chat
+            .messages
+            .iter()
+            .all(|l| l.color == COLOR_DEATH && l.broadcast));
+        // `AllPVPDeath` reads the PVP counter instead (Host 1 -> singular 26;
+        // Tie/Rookie 0 keep the slot order and the plural 24).
+        chat.messages.clear();
+        chat.execute_command_with_deaths(
+            "AllPVPDeath",
+            "",
+            "Host",
+            &mut rng,
+            &mut emotes,
+            None,
+            None,
+        );
+        let lines: Vec<&str> = chat.messages.iter().rev().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "*Peer was slain by other players 2 times.",
+                "*Host was slain by other players 1 time.",
+                "*Tie was slain by other players 0 times.",
+                "*Rookie was slain by other players 0 times.",
+            ]
+        );
     }
 }
