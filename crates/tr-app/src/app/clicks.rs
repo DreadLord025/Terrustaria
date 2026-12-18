@@ -7494,6 +7494,38 @@ impl App {
         }
     }
 
+    /// The `menuMode 111` Apply row's C# guard (`Main.cs:51585-51592`):
+    /// `if (graphics.IsFullScreen || PendingBorderlessState != screenBorderless
+    /// || PendingResolutionWidth != screenWidth || PendingResolutionHeight !=
+    /// screenHeight) { screenBorderless = PendingBorderlessState;
+    /// screenBorderlessPendingResizes = (screenBorderless ? 6 : 0);
+    /// SetResolution(PendingResolutionWidth, PendingResolutionHeight); }`.
+    /// The pending snapshot is the menu's `DisplayState`; the live
+    /// `screenWidth/Height` is the App's synced `DisplayState` (refreshed from
+    /// the live window on page entry and by each applied `SetDisplayMode`) and
+    /// the live `screenBorderless` is the windowed form style
+    /// (`FormBorderStyle.None`, `Main.cs:68130`) while a window exists. The
+    /// shared `apply_display` persists + applies the pair through
+    /// `SetDisplayMode`'s clamps (`Main.cs:68160-68222`).
+    fn apply_pending_display(&mut self) {
+        let Some(pending) = self.menu.as_ref().map(|m| m.display) else {
+            return;
+        };
+        let live = self.ingame_options.display;
+        let screen_borderless = self
+            .window
+            .as_ref()
+            .map_or(live.borderless, |w| !w.is_decorated());
+        if live.fullscreen
+            || pending.borderless != screen_borderless
+            || pending.width != live.width
+            || pending.height != live.height
+        {
+            self.ingame_options.display = pending;
+            crate::ui::ingame_options::apply_display(self);
+        }
+    }
+
     /// Applies a menu action (start singleplayer, host on a port, join a server).
     pub(crate) fn apply_menu_action(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         use menu::Action;
@@ -7574,14 +7606,13 @@ impl App {
                 self.copy_display_to_menu();
             }
             Action::ApplyDisplay => {
-                // `Main.cs:50216-50227`: `SetResolution(pending)` with the
-                // pending borderless flag. The pending pair lives in the menu's
-                // `DisplayState` snapshot (`PendingResolutionWidth/Height`), so
-                // commit that snapshot before the shared apply runs.
-                if let Some(m) = self.menu.as_ref() {
-                    self.ingame_options.display = m.display;
-                }
-                crate::ui::ingame_options::apply_display(self);
+                // `Main.cs:51585-51592` (menuMode 111 Apply row): the pending
+                // snapshot is committed and `SetResolution` called ONLY when
+                // `graphics.IsFullScreen || PendingBorderlessState !=
+                // screenBorderless || PendingResolutionWidth != screenWidth ||
+                // PendingResolutionHeight != screenHeight`; the click then
+                // opens 1111 (the Video page) either way.
+                self.apply_pending_display();
                 self.copy_display_to_menu();
                 if let Some(m) = self.menu.as_mut() {
                     m.page = menu::Page::Video;
@@ -8585,6 +8616,83 @@ mod tests {
             (1600, 900),
             "an unmatched pair scans from 0 then advances (`:51551-51560`)"
         );
+    }
+
+    /// c0081 — `Main.cs:51585-51592` (menuMode 111 Apply row): the click calls
+    /// `SetResolution(PendingResolutionWidth, PendingResolutionHeight)` only when
+    /// `graphics.IsFullScreen || PendingBorderlessState != screenBorderless ||
+    /// PendingResolutionWidth != screenWidth || PendingResolutionHeight !=
+    /// screenHeight`; otherwise the applied state is left untouched. The clamp
+    /// half lives in `ui::ingame_options::apply_display` (`SetDisplayMode`,
+    /// `Main.cs:68160-68222`).
+    #[test]
+    fn c0081_apply_display_guard_skips_an_unchanged_snapshot() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = Some(menu::Menu::new(app.settings.clone(), "host".into()));
+        if let Some(m) = app.menu.as_mut() {
+            m.page = menu::Page::Resolution;
+        }
+        app.sync_menu_display();
+        let live = app.ingame_options.display;
+        assert!(!live.fullscreen, "default windowed state");
+        // Pending == live: the C# guard is false, so `SetResolution` (the
+        // shared `apply_display`, which `write_to`s Settings) must not run.
+        // The sentinel proves it.
+        app.settings.display_width = 1111;
+        app.apply_pending_display();
+        assert_eq!(
+            app.settings.display_width, 1111,
+            "unchanged Apply is a no-op (no SetResolution)"
+        );
+        app.settings.display_width = live.width as i32;
+
+        // A pending resolution edit satisfies `PendingResolutionWidth !=
+        // screenWidth` -> the guard applies and commits the new pair.
+        if let Some(m) = app.menu.as_mut() {
+            m.display.width = 1920;
+            m.display.height = 1080;
+        }
+        app.apply_pending_display();
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1080)
+        );
+        assert_eq!(
+            (app.settings.display_width, app.settings.display_height),
+            (1920, 1080),
+            "the applied pair is persisted"
+        );
+
+        // A pending borderless flip satisfies `PendingBorderlessState !=
+        // screenBorderless` (headless the live readback is the App's synced
+        // `DisplayState`).
+        let live_borderless = app.ingame_options.display.borderless;
+        if let Some(m) = app.menu.as_mut() {
+            m.display.borderless = !live_borderless;
+        }
+        app.apply_pending_display();
+        assert_eq!(app.ingame_options.display.borderless, !live_borderless);
+        assert_eq!(app.settings.window_borderless, !live_borderless);
+
+        // `graphics.IsFullScreen` alone forces the apply even when the pending
+        // pair equals the live one.
+        let mut pending = app.ingame_options.display;
+        pending.fullscreen = true;
+        app.ingame_options.display = pending;
+        if let Some(m) = app.menu.as_mut() {
+            m.display = pending;
+        }
+        app.settings.display_width = 1111;
+        app.apply_pending_display();
+        assert!(app.ingame_options.display.fullscreen);
+        assert_eq!(
+            app.settings.display_width, 1920,
+            "fullscreen forces the apply"
+        );
+        assert!(app.settings.fullscreen);
     }
 
     /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6921`): the

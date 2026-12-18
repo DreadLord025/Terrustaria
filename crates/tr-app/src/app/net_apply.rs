@@ -25,9 +25,13 @@ fn in_world(world: &tr_core::World, x: i32, y: i32, fluff: i32) -> bool {
 }
 
 /// The `17` reader's `Collision.EmptyTile(i, j)` entity half
-/// (`Collision.cs:1366-1379`): the local player (unless dead/ghost) and every
-/// live NPC refuse an occupied cell. The remote peers' positions are the
-/// host's `remote_players` snapshots (the C# walks all 255 `Main.player`).
+/// (`Collision.cs:1361-1383`): the local player (unless dead/ghost) and every
+/// live NPC refuse an occupied cell; both boxes are built from the TRUNCATED
+/// positions (`(int)position`, `:1370`/`:1377`). The remote peers' positions
+/// are the host's `remote_players` snapshots (the C# walks all 255
+/// `Main.player`); `net::PlayerNet` still lacks the `ghost` flag, so the peers
+/// are gated by `!dead` only (c0232 residual: cross-file `net.rs` +
+/// `netglue.rs`).
 fn cell_blocked(app: &App, x: i32, y: i32) -> bool {
     entity_cell_blocked(app.player.as_ref(), &app.remote_players, &app.npcs, x, y)
 }
@@ -66,7 +70,10 @@ fn entity_cell_blocked(
     }
     for peer in peers.values() {
         // The peer's own box is not carried by `PlayerNet` yet — the constant
-        // 20x42 fallback is the recorded deviation (a14-p01-5).
+        // 20x42 fallback is the recorded deviation (a14-p01-5). The C#'s
+        // `!Main.player[k].ghost` term (`Collision.cs:1370`) is unrepresentable
+        // until `net::PlayerNet` decodes flags_b bit 6 (`NetMessage.cs:473`,
+        // `MessageBuffer.cs:1041`) — c0232 residual, cross-file.
         if !peer.dead
             && overlaps(
                 (peer.x as i32) as f32,
@@ -80,7 +87,10 @@ fn entity_cell_blocked(
     }
     npcs.iter().any(|n| {
         let (w, h) = n.kind.size();
-        overlaps(n.x, n.y, w, h)
+        // `Collision.cs:1377`: `new Rectangle((int)npc.position.X,
+        // (int)npc.position.Y, npc.width, npc.height)` — the NPC box truncates
+        // its position like the player arm above (c0232).
+        overlaps((n.x as i32) as f32, (n.y as i32) as f32, w, h)
     })
 }
 
@@ -602,7 +612,11 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             wall_break_net(app, x, y, fail, true);
         }
         3 => {
-            // `WorldGen.PlaceWall(x, y, num152)` (`:1181`).
+            // `WorldGen.PlaceWall(x, y, num191)` (`MessageBuffer.cs:1233` ->
+            // `WorldGen.cs:75957-75976`): the `wall == 0` write + reframe. The
+            // `!mute` `PlaySound(0, i * 16, j * 16)` tail (`:75971-75974`) is
+            // refused by the legacy player at `netMode == 2`
+            // (`LegacySoundPlayer.cs:386-389`), so only the client arm cues.
             let _ = edit::place_wall(&mut app.world, x, y, e.value as u16);
             app.world_key = None;
         }
@@ -841,7 +855,21 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             wall_break_net(app, x, y, fail, false);
         }
         3 => {
-            let _ = edit::place_wall(&mut app.world, x, y, e.value as u16);
+            // `WorldGen.PlaceWall(x, y, num191)` (`MessageBuffer.cs:1233` ->
+            // `WorldGen.cs:75957-75976`): the `wall == 0` write +
+            // `SquareWallFrame` (the core `edit::place_wall`) then the `!mute`
+            // `SoundEngine.PlaySound(0, i * 16, j * 16)` tail (`:75971-75974`)
+            // — the int-overload case-0 Dig cue with its two bare-global-stream
+            // draws (`LegacySoundPlayer.cs:440-452`; the handler runs outside
+            // every SwapRandom, `Main.cs:16895`).
+            if edit::place_wall(&mut app.world, x, y, e.value as u16) {
+                app.audio.play_place_sound(
+                    (0, 1),
+                    x as f32 * TILE_PX,
+                    y as f32 * TILE_PX,
+                    app.rngs.global(),
+                );
+            }
             app.world_key = None;
         }
         4 => {
@@ -1843,6 +1871,90 @@ mod tests {
         let t = app.world.tile(4, 3).copied().expect("in bounds");
         assert!(!t.active(), "bad soil: the C# flower arm writes nothing");
         assert_ne!(t.kind, 110);
+    }
+
+    /// c0232 — `Collision.EmptyTile` (`Collision.cs:1361-1383`): the NPC box
+    /// is built from the TRUNCATED `npc.position` (`(int)Main.npc[l].position.X`,
+    /// `:1377`), like the player arm (`:1370`). A fractional left edge whose
+    /// raw value reaches the cell must not block once truncated.
+    #[test]
+    fn c0232_entity_cell_blocked_truncates_the_npc_position() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.clear();
+        let kind = crate::npc::NpcKind::Guide;
+        let (w, _h) = kind.size(); // 18x40
+        // Cell (4, 3) is x 64..80, y 48..64. Raw x + w = 64.5 overlaps the
+        // cell; (int)x + w = 64.0 does not.
+        app.npcs.push(crate::npc::Npc::new(
+            kind,
+            4.0 * TILE_PX - w + 0.5,
+            3.0 * TILE_PX + 1.0,
+            1,
+            0.0,
+        ));
+        assert!(
+            !entity_cell_blocked(app.player.as_ref(), &app.remote_players, &app.npcs, 4, 3),
+            "the truncated NPC box ends at the cell edge (64) and does not intersect"
+        );
+        // A box squarely inside the cell still refuses (`:1377`).
+        app.npcs[0].x = 4.0 * TILE_PX + 1.0;
+        assert!(entity_cell_blocked(
+            app.player.as_ref(),
+            &app.remote_players,
+            &app.npcs,
+            4,
+            3
+        ));
+    }
+
+    /// c0236 — `17` kind 3 (`WorldGen.PlaceWall`, `MessageBuffer.cs:1233` ->
+    /// `WorldGen.cs:75957-75976`): a successful wall write plays the `!mute`
+    /// `SoundEngine.PlaySound(0, i * 16, j * 16)` tail (`:75971-75974`) — the
+    /// case-0 Dig cue with its two global-stream draws — and a refused write
+    /// (`wall != 0`, `:75967`) stays silent.
+    #[test]
+    fn c0236_client_place_wall_plays_the_dig_cue_once() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 3,
+                x: 4,
+                y: 3,
+                value: 2,
+                style: 0,
+            },
+        );
+        assert_eq!(app.world.tile(4, 3).map(|t| t.wall), Some(2));
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "PlaceWall's PlaySound(0, i * 16, j * 16) played once"
+        );
+        assert_ne!(
+            app.rngs.global().peek(),
+            rng_before,
+            "case 0 consumed Next(3)+Next(-10,11) on the global stream"
+        );
+        // The second write on the occupied cell is refused (`wall != 0`):
+        // no cue and no draws.
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 3,
+                x: 4,
+                y: 3,
+                value: 3,
+                style: 0,
+            },
+        );
+        assert_eq!(app.world.tile(4, 3).map(|t| t.wall), Some(2));
+        assert_eq!(app.audio.played_count(), played_before, "silent refusal");
+        assert_eq!(app.rngs.global().peek(), rng_before, "no draws on refusal");
     }
 
     /// a18-016 — a successful `17` kind-1 placement runs the

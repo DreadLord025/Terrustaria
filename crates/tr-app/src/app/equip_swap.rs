@@ -92,18 +92,19 @@ fn can_equip_accessory_in_slot(
     }
 }
 
-/// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12579-12604`) over the
+/// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12656-12681`) over the
 /// player's live state: slot 8/18 need the Demon Heart's `extraAccessory`
-/// (`Player.cs:45194-45198`) AND expert mode; slot 9/19 need master mode —
-/// the port has no master difficulty, so they stay locked (ANALYSIS "The
-/// UpdateEquip seam"). The `Main.gameMenu` escape arms read false in play.
+/// (`Player.cs:45194-45198`) AND expert mode; slot 9/19 need master mode
+/// (`Main.masterMode`, mirrored by `p.buffs.master_mode`:
+/// `case 9: case 19: if (!Main.masterMode) return Main.gameMenu; return true;`,
+/// `:12673-12679`). The `Main.gameMenu` escape arms read false in play.
 /// This is the SAME gate `Player::is_item_slot_unlocked_and_usable`
 /// (`player.rs`) applies to the grant loop — the equip machinery must not
 /// place items the sim would refuse (S1-P-i48).
 fn is_item_slot_unlocked_and_usable(slot: usize, p: &Player) -> bool {
     match slot {
         8 | 18 => p.extra_accessory && p.buffs.expert_mode,
-        9 | 19 => false, // `Main.masterMode` — unported difficulty
+        9 | 19 => p.buffs.master_mode, // `Main.masterMode` (`Player.cs:12675`)
         _ => true,
     }
 }
@@ -538,10 +539,11 @@ mod tests {
         assert_eq!(armor_swap_target(&slot(15, 1), &a, &p), Some(3));
     }
 
-    /// S1-P-i48 — `IsItemSlotUnlockedAndUsable` (`Player.cs:12579-12604`)
+    /// S1-P-i48 — `IsItemSlotUnlockedAndUsable` (`Player.cs:12656-12681`)
     /// reads the player's live state: the Demon Heart + expert mode unlock
-    /// slot 8 (and its vanity twin 18), master mode (unported) keeps 9/19
-    /// locked. The equip scan must agree with the sim's grant gate
+    /// slot 8 (and its vanity twin 18), master mode (`Main.masterMode` =
+    /// `buffs.master_mode`, `:12673-12679`) unlocks 9/19. The equip scan must
+    /// agree with the sim's grant gate
     /// (`Player::is_item_slot_unlocked_and_usable`).
     #[test]
     fn armor_swap_respects_the_demon_heart_unlock() {
@@ -561,13 +563,16 @@ mod tests {
         p.extra_accessory = true;
         p.buffs.expert_mode = true;
         assert_eq!(armor_swap_target(&slot(212, 1), &a, &p), Some(8));
-        // Expert without the heart keeps it locked (`:12587-12595`).
+        // Expert without the heart keeps it locked (`:12662-12672`).
         p.extra_accessory = false;
         assert_eq!(armor_swap_target(&slot(212, 1), &a, &p), Some(3));
-        // Slot 9 stays locked in every state (no master mode).
+        // Slot 9 stays locked without master mode (`:12673-12679`).
         p.extra_accessory = true;
         a[8] = slot(212, 1);
         assert_eq!(armor_swap_target(&slot(285, 1), &a, &p), Some(3));
+        // Master mode (`buffs.master_mode` = `Main.masterMode`) opens row 9.
+        p.buffs.master_mode = true;
+        assert_eq!(armor_swap_target(&slot(285, 1), &a, &p), Some(9));
     }
 
     /// S1-P-i48 — `CanEquipBothAccessories`' two-wings arm
@@ -671,6 +676,23 @@ mod tests {
         // A non-dye refuses (`:3544-3547`).
         let mut counter = 0usize;
         assert_eq!(dye_swap_target(&slot(4, 1), &dye, &mut counter, &p), None);
+        // Dye 9 needs master mode (`Player.cs:12673-12679`): a full row with
+        // the counter at 9 keeps slot 0 without master, slot 9 with it.
+        let mut counter = 9usize;
+        assert_eq!(
+            dye_swap_target(&slot(1007, 1), &full, &mut counter, &p),
+            Some(0),
+            "locked dye 9 wraps the counter to 0"
+        );
+        let mut master = player();
+        master.buffs.master_mode = true;
+        let mut counter = 9usize;
+        assert_eq!(
+            dye_swap_target(&slot(1007, 1), &full, &mut counter, &master),
+            Some(9),
+            "master mode opens dye 9"
+        );
+        assert_eq!(counter, 0, "`:3564` wraps (9 + 1) % 10");
     }
 
     /// `SwapEquip`'s ladder (`ItemSlot.cs:3291-3347`): the misc rows.
