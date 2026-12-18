@@ -29,14 +29,14 @@
 //! flight BYTE-IDENTICAL.
 //!
 //! Structure mirrors `AI_001`'s own order (the ai001_b precedent):
-//! 1. the hook group above the counter (638 `:55864-55899`, 639
-//!    `:55415-55429`, 640 `:55430-55482`),
-//! 2. the `flag3` counter switch (`:55945-56041` — 638 `:56018` and 639
-//!    `:56019` REST; 640 is NOT on the list and counts),
-//! 3. the gravity else-if chain (639's own arm `:57542-57548`; 640 takes the
-//!    generic `ai[0] >= 15` arm `:57568-57579` with the C# pin),
-//! 4. the rotation tail (640's own `:57737-57743`, the others the default
-//!    `:57750`) + the ±16 clamp (`:57760-57767`, the port convention) +
+//! 1. the hook group above the counter (638 `:56827-56862`, 639
+//!    `:56364-56378`, 640 `:56379-56431`),
+//! 2. the `flag3` counter switch (`:56908-57004` — 638 `:56981` and 639
+//!    `:56982` REST; 640 is NOT on the list and counts),
+//! 3. the gravity else-if chain (639's own arm `:58507-58513`; 640 takes
+//!    the generic `ai[0] >= 15` arm `:58533-58544` with the C# pin),
+//! 4. the rotation tail (640's own `:58702-58708`, the others the default
+//!    `:58715`) + the ±16 clamp (`:58726-58733`, the port convention) +
 //!    movement (the `HandleMovement` stand-in; 640's stick arm
 //!    `:18308-18316` + the `:17590` collision skip).
 //!
@@ -54,18 +54,38 @@
 //! RNG by construction: this module takes NO rng parameter and draws
 //! nothing. Every C# `Main.rand` draw in the three arms is dust-only and is
 //! SKIPPED with the dust layer (the ai001_a/b convention, cited at each
-//! point): the 638's proximity burst `Next(15, 31)` (`:55889`), the 640's
-//! `Next(extraUpdates)` / `Next(2|6)` / `Next(2)` / `NextDouble` / `Next(10)`
-//! dust gates (`:55453-55470`) and its `numUpdates == 1` trail dust
-//! (`:55473-55481`; the port's `num_updates` field mirrors the C#
-//! `numUpdates`, projectile.rs:933). (The 639/640
-//! `Kill()` dust `Next(5, 10)` (`:73433`) was RECLAIMED by W4-g65 batch 16
-//! and the 638 `Kill()` dust `Next(2, 5)` (`:76123`) by batch 24 — the
-//! death-dust drain now runs the real bodies + those draws,
-//! `projectile_death_dust.rs`.) None of
-//! these draws gates observable state — the dust bodies
-//! are the only consumers — so skipping them keeps every state-bearing
-//! decision identical; the argument is recorded in ANALYSIS.
+//! point). ACCEPTED SKIP recorded explicitly (F377 c1959/c1960, 1.4.6.2):
+//! - 638 MoonlordBullet (`:56827-56862`): after the alpha fade
+//!   (`:56829-56837`), the velocity-offset hitbox NPC scan
+//!   (`:56838-56849`; pure reads, gates only the burst) and, when it hits,
+//!   `Next(15, 31)` (`:56852`) followed by that many
+//!   `Dust.NewDust(Center, 0, 0, 229, 0f, 0f, 100, default, 0.8f)` bodies
+//!   (`:56853-56860`, 6 stream draws each: `Dust.cs:177-197`). All on the
+//!   `UpdateProjectiles` stream (`genRand => Main.rand`); no state is
+//!   written beyond the dust layer.
+//! - 640 MoonlordArrowTrail (`:56379-56431`): inside `velocity == ZERO`
+//!   after the all-equal `Kill(); return` (`:56386-56401`), the at-rest
+//!   dust gate (`:56402-56420`): `Next(extraUpdates)` (`:56402`), and only
+//!   when it is 0 `Next(localAI[1] == 2f ? 2 : 6)`; when both are 0, two
+//!   iterations of `Next(2)` + `NextDouble` + `Dust.NewDust(Center, 0, 0,
+//!   229, vx, vy)` (`:56404-56412`, 6 draws each), then `Next(10)`
+//!   (`:56413`) and on 0 `NextDouble` + `Dust.NewDust(Center +
+//!   velocity.RotatedBy(PI/2) * (NextDouble - 0.5) * width - 4, 8, 8, 31,
+//!   0, 0, 100, default, 1.5f)` (`:56415-56418`, 6 draws). The `else if
+//!   (numUpdates == 1)` trail dust (`:56422-56430`): `Next(2)` +
+//!   `NextDouble` + `Dust.NewDust(position, 0, 0, 229, vx, vy)`
+//!   (`:56427`, 6 draws; the port's `num_updates` field mirrors the C#
+//!   `numUpdates`, projectile.rs:933). None of these draws gates observable
+//!   state — the dust bodies are the only consumers — so skipping them
+//!   keeps every state-bearing decision identical; the argument is recorded
+//!   in ANALYSIS. Re-arming them needs `step` to take the pass `rng` +
+//!   `DustPool` (the `projectile_ai_pets124` signature shape) and the call
+//!   site `projectile.rs:42843-42845` updated — CROSS-FILE (out of F377
+//!   scope; the exact patch is in the F377 report). (The 639/640
+//!   `Kill()` dust `Next(5, 10)` (`:73433`) was RECLAIMED by W4-g65 batch 16
+//!   and the 638 `Kill()` dust `Next(2, 5)` (`:76123`) by batch 24 — the
+//!   death-dust drain now runs the real bodies + those draws,
+//!   `projectile_death_dust.rs`.)
 //!
 //! Other deliberate skips (ANALYSIS "The Moon Lord projectile family"):
 //! - Dust, light, sound, `netUpdate` — no such layers in the pool.
@@ -167,12 +187,13 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
 /// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:57769-57793`).
 pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
     // ---- 1. The hook group above the counter ------------------------------
-    // `:55864-55899` — the Moonlord Bullet (638): the speed-scaled alpha
+    // `:56827-56862` — the Moonlord Bullet (638): the speed-scaled alpha
     // fade `alpha -= (byte)((double)velocity.Length() * 0.3)` (the double
     // product truncated toward zero, then the unchecked byte cast wraps mod
-    // 256), then the velocity-offset hitbox NPC scan and its `Next(15, 31)`
-    // dust-229 burst (`:55875-55898`, SKIPPED — dust-only, the draw goes
-    // with the layer).
+    // 256) `:56829-56837`, then the velocity-offset hitbox NPC scan and its
+    // `Next(15, 31)` dust-229 burst (`:56838-56861`, SKIPPED — dust-only, the
+    // draw goes with the layer; ACCEPTED SKIP F377 c1959, exact draws in the
+    // module doc).
     if p.kind == MOONLORD_BULLET {
         let speed = p.vel.length();
         if p.alpha > 0 {
@@ -184,7 +205,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
             p.alpha = 0;
         }
     }
-    // `:55415-55429` — the Moonlord Arrow (639): the one-shot latch (both
+    // `:56364-56378` — the Moonlord Arrow (639): the one-shot latch (both
     // localAI zero → localAI[0..1] = Centre, ai[0..1] = velocity — the
     // Kill() trail spawn reads them back), then the alpha fade 25.
     if p.kind == MOONLORD_ARROW {
@@ -199,14 +220,15 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
             p.alpha = 0;
         }
     }
-    // `:55430-55482` — the Moonlord Arrow Trail (640): the alpha fade 25,
+    // `:56379-56431` — the Moonlord Arrow Trail (640): the alpha fade 25,
     // then the at-rest block — `ai[0] = 0`, the oldPos all-equal scan
-    // (`:55441-55447`, indices 1..len against [0]) and the `Kill(); return`
-    // when every entry matches. The dust gates (`:55453-55470`: the
-    // `Next(extraUpdates)` roll, the `Next(2|6)` at-rest roll, the two
-    // `Next(2)` sign picks + `NextDouble` speeds, the `Next(10)` dust-31
-    // roll) and the `numUpdates == 1` trail dust (`:55473-55481`) are
-    // SKIPPED — dust-only draws, no observable state.
+    // (`:56386-56401`, indices 1..len against [0]) and the `Kill(); return`
+    // when every entry matches. The dust gates (`:56402-56420`: the
+    // `Next(extraUpdates)` roll, the `Next(2|6)` at-rest roll gated on it,
+    // the two `Next(2)` sign picks + `NextDouble` speeds, the `Next(10)`
+    // dust-31 roll) and the `numUpdates == 1` trail dust (`:56422-56430`)
+    // are SKIPPED — dust-only draws, no observable state (ACCEPTED SKIP
+    // F377 c1960; exact draw order in the module doc).
     if p.kind == MOONLORD_ARROW_TRAIL {
         p.alpha -= 25;
         if p.alpha < 0 {
@@ -214,7 +236,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         }
         if p.vel == Vec2::ZERO {
             p.ai[0] = 0.0;
-            // The C# scans `1..oldPos.Length` (`:55441`) — the slot's live
+            // The C# scans `1..oldPos.Length` (`:56390`) — the slot's live
             // depth `trail_len`, which is 20 for the 640
             // (`TrailCacheLength`, `ProjectileID.cs:387`).
             let settled = p.old_pos[1..p.trail_len].iter().all(|&q| q == p.old_pos[0]);
@@ -503,7 +525,7 @@ mod tests {
         assert!(p.active);
     }
 
-    /// 640 (`:55437-55451`): with every ring entry equal the at-rest trail
+    /// 640 (`:56386-56401`): with every ring entry equal the at-rest trail
     /// dies; the kill captures timeLeft for the death hook's convention.
     #[test]
     fn the_trail_dies_when_the_ring_settles() {
@@ -517,7 +539,7 @@ mod tests {
         p.old_pos = [Vec2::new(1600.0, 800.0); 120];
         p.old_pos[..p.trail_len].fill(Vec2::new(1600.0, 800.0));
         step(&mut p, &w, &[], &[]);
-        assert!(!p.active, "the all-equal Kill (`:55450`)");
+        assert!(!p.active, "the all-equal Kill (`:56399`)");
         assert_eq!(p.kill_time_left, 90, "the Kill() `num` capture (`:70649`)");
     }
 

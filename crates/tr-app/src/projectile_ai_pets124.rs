@@ -111,6 +111,18 @@ fn cast_line_light(
     rgb: [f32; 3],
     out: &mut Vec<(i32, i32, [f32; 3])>,
 ) {
+    // F377 c1961 — `Utils.PlotTileLine` (`Utils.cs:2474-2484`) with
+    // `start == end` (an idle pet/owner, `velocity == 0`): `(end - start)`
+    // is zero so the `val / val.Length()` unit is `(NaN, NaN)`, `(int)NaN`
+    // is `int.MinValue` on x64, every `ToTileCoordinates` is `-134217728`,
+    // and `DelegateMethods.CastLightOpen` (`DelegateMethods.cs:729-744`)
+    // rejects the out-of-bounds cell — no light, no writes. Rust's
+    // saturating `NaN as i32` would clamp the NaN to 0 and light tile
+    // (0, 0) instead, so the zero-length walk is skipped here (the C# net
+    // effect).
+    if start == end {
+        return;
+    }
     let env = crate::tile_lights::CastLightEnv {
         rgb,
         origin: Vec2::ZERO,
@@ -262,12 +274,15 @@ impl Projectile {
                 cast_line_light(world, p_left, p_right, 40.0, rgb, &mut self.wants_ai_lights);
             }
             FAIRY_QUEEN_PET | PUMPKING_PET => {
-                // `:35607-35609`/`:35621-35623` — the base vector is
+                // `:35609`/`:35623` — the base vector is
                 // (`1, 0.6, 1`) for 895 and (`1, 0.7, 0.05`) for 896, ×1.5.
+                // F377 c1961: mirror the C# f32 product (`new Vector3(1f,
+                // 0.6f, 1f) * 1.5f` — the G channel is 0x3F666667, NOT the
+                // decimal literal 0.9f = 0x3F666666, 1 ULP low).
                 let base = if self.kind == FAIRY_QUEEN_PET {
-                    [1.5, 0.9, 1.5]
+                    [1.5, 0.6f32 * 1.5, 1.5]
                 } else {
-                    [1.5, 1.05, 0.075]
+                    [1.5, 0.7f32 * 1.5, 0.05f32 * 1.5]
                 };
                 // `:35611-35617`/`:35625-35631` — `v3_1 = vector * 1.5` for
                 // the pet's own walks, `* 0.75` for the owner pair.
@@ -1436,5 +1451,98 @@ mod w4_d13_style124_tests {
         assert!((off.x - 0.05 * 5.0).abs() < 1e-4, "the pointer faces +X");
         assert!(off.y.abs() < 1e-4);
         assert!((scale - 1.0).abs() < 1e-6);
+    }
+
+    /// F377 c1961 — zero-length `Utils.PlotTileLine` (`Utils.cs:2474-2484`):
+    /// with `start == end` the C# unit vector is `(NaN, NaN)`, `(int)NaN` is
+    /// `int.MinValue` on x64 and the out-of-bounds `CastLightOpen`
+    /// (`DelegateMethods.cs:729-744`) refuses the cell — no light, no
+    /// writes. Rust's saturating `NaN as i32` clamped the NaN to 0 and lit
+    /// tile (0, 0); the zero-length walk must light nothing while a real
+    /// line still lights its band.
+    #[test]
+    fn c1961_the_zero_length_plot_tile_line_lights_nothing() {
+        let w = world();
+        let mut out = Vec::new();
+        cast_line_light(
+            &w,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(100.0, 100.0),
+            20.0,
+            [1.0, 2.0, 3.0],
+            &mut out,
+        );
+        assert!(out.is_empty(), "zero-length walk lights nothing");
+        let mut out2 = Vec::new();
+        cast_line_light(
+            &w,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(160.0, 100.0),
+            20.0,
+            [1.0, 2.0, 3.0],
+            &mut out2,
+        );
+        assert!(!out2.is_empty(), "a real line still lights its band");
+    }
+
+    /// F377 c1961 — the 895/896 light base colours (`Projectile.cs:35609`
+    /// `new Vector3(1f, 0.6f, 1f) * 1.5f` / `:35623` `new Vector3(1f, 0.7f,
+    /// 0.05f) * 1.5f`): the C# f32 product, not the decimal literal
+    /// (`0.6f * 1.5f = 0x3F666667`, one ULP above `0.9f = 0x3F666666`), and
+    /// the at-rest (`velocity == 0`) walks emit no tile (0, 0) light.
+    #[test]
+    fn c1961_the_895_896_light_colours_and_zero_velocity_walks() {
+        let w = world();
+        for kind in [FAIRY_QUEEN_PET, PUMPKING_PET] {
+            let (mut sd, sc) = scratch(&w);
+            let mut pl = player(&w);
+            pl.x = 512.0;
+            pl.y = 512.0;
+            let (mcx, mcy) = pl.mounted_center();
+            // The home spot's offsets (`Projectile.cs:35044-35091`):
+            // 895 → (-36, -50), 896 → (+30, -60) (no Twins owned).
+            let home = Vec2::new(mcx, mcy)
+                + if kind == FAIRY_QUEEN_PET {
+                    Vec2::new(-36.0, -50.0)
+                } else {
+                    Vec2::new(30.0, -60.0)
+                };
+            let mut p = pet(kind, home - Vec2::new(10.0, 10.0));
+            let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
+            p.ai_pets_style124(&w, &[], Some(&pl), &mut rng, 1280.0, &mut sd, &sc);
+            assert_eq!(p.vel, Vec2::ZERO, "kind {kind}: parked at rest");
+            assert!(!p.wants_ai_lights.is_empty(), "kind {kind}: Left/Right walks light");
+            assert!(
+                p.wants_ai_lights.iter().all(|&(x, y, _)| (x, y) != (0, 0)),
+                "kind {kind}: no zero-length (0, 0) light"
+            );
+            let g_base = if kind == FAIRY_QUEEN_PET {
+                0.6f32 * 1.5
+            } else {
+                0.7f32 * 1.5
+            };
+            let b_base = if kind == FAIRY_QUEEN_PET {
+                1.5f32
+            } else {
+                0.05f32 * 1.5
+            };
+            let pet_rgb = [1.5f32 * 1.5, g_base * 1.5, b_base * 1.5];
+            let owner_rgb = [1.5f32 * 0.75, g_base * 0.75, b_base * 0.75];
+            assert!(
+                p.wants_ai_lights.iter().any(|&(_, _, c)| c == pet_rgb),
+                "kind {kind}: the pet walk colour {pet_rgb:?}"
+            );
+            assert!(
+                p.wants_ai_lights.iter().any(|&(_, _, c)| c == owner_rgb),
+                "kind {kind}: the owner walk colour {owner_rgb:?}"
+            );
+            if kind == FAIRY_QUEEN_PET {
+                assert_eq!(
+                    pet_rgb[1].to_bits(),
+                    0x3FAC_CCCD,
+                    "G = (0.6f * 1.5f) * 1.5f, not 0.9f * 1.5f (0x3FACCCCC)"
+                );
+            }
+        }
     }
 }

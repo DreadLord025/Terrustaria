@@ -38,9 +38,12 @@
 //!    netMode 0, so true.
 //! 5. The owner-gated tile scan (`:24157-24223`): the box's overlapping
 //!    cells, the per-type `Convert` (10/11/463), then — for the fertilizer
-//!    pair on an ACTIVE CommonSapling cell — the sapling growth. The growth
-//!    draws `WorldGen.genRand`, so it DEFERS to the world-sim pass via
-//!    `wants_sapling_grow` (the `palm_frame_rolls` precedent).
+//!    pair on an ACTIVE CommonSapling cell — the sapling growth. F377
+//!    c1962: the C# calls `WorldGen.AttemptToGrowTreeFromSapling` INLINE
+//!    here (`Projectile.cs:24423-24427`) on the `UpdateProjectiles` stream
+//!    (`WorldGen.genRand == Main.rand`, `WorldGen.cs:4349`), so the port
+//!    calls `attempt_grow_tree_from_sapling_ext` inline and applies the
+//!    world writes in the same tick (no `wants_sapling_grow` queue).
 //! 6. The fertilizer pair's `velocity.Length() < 0.5f` kill (`:24224-7`).
 //!
 //! Movement: the arm owns its integration — the row's `tileCollide = false`
@@ -56,8 +59,10 @@
 //! - The conversion is rand-free except the type-11 wall 69/70/81 arm: one
 //!   `genRand.Next(10)` per such cell above `worldSurface`
 //!   (`WorldGen.cs:56330-56339`), on this pass's stream (`genRand => Main.rand`,
-//!   `WorldGen.cs:4349`). The sapling growth's genRand rides the deferred
-//!   pass. ZERO on every later tick.
+//!   `WorldGen.cs:4349`). The sapling growth draws its height/step rolls on
+//!   the SAME pass stream, inline at its C# scan position (F377 c1962), and
+//!   its world writes land before the next cell is read. ZERO on every
+//!   later tick.
 //!
 //! The dust types: 10→20, 11→21, 463→231, 1019→0, 1051→309/0 per pick.
 
@@ -198,21 +203,47 @@ fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
             if !(flag4 && flag2) {
                 continue;
             }
-            // `:24212-24220` — the CommonSapling growth. The genRand draw
-            // defers to the pass (`wants_sapling_grow`); the remix double-
-            // call (`:24215-24218`) queues an extra surface growth first.
-            let Some(t) = world.tile(tx, ty) else { continue };
-            // `TileID.Sets.CommonSapling` (`TileID.cs:493`) — the generated
-            // set's `has` carries its own TILE_COUNT bound.
-            if tr_core::tiledata::SET_COMMON_SAPLING.has(t.kind) {
-                if remix
-                    && ty >= world.world_surface as i32 - 1
-                    && ty < world.height - 20
-                {
-                    p.wants_sapling_grow.push((tx, ty, false, addon));
+            // `:24415-24428` — the CommonSapling growth. F377 c1962: the C#
+            // calls `WorldGen.AttemptToGrowTreeFromSapling(..., treeHeightAddon,
+            // ignoreWalls: true)` INLINE at this scan position (`:24425` the
+            // remix first call with underground: false, `:24427` the second),
+            // on the pass stream (`WorldGen.genRand == Main.rand`,
+            // `WorldGen.cs:4349`) and applies the tree writes immediately; the
+            // old `wants_sapling_grow` deferral to `UpdateWorldGen` is gone.
+            let is_sapling = world.tile(tx, ty).is_some_and(|t| {
+                // `TileID.Sets.CommonSapling` (`TileID.cs:493`) — the
+                // generated set's `has` carries its own TILE_COUNT bound.
+                tr_core::tiledata::SET_COMMON_SAPLING.has(t.kind)
+            });
+            if is_sapling {
+                // The live pass stream is a concrete `UnifiedRandom`
+                // (`genRand => Main.rand`); a scripted test stream has none
+                // and falls back to a scratch generator (the
+                // `projectile_ai_misc` H2-1 precedent).
+                let mut scratch;
+                let gen_rng: &mut tr_core::UnifiedRandom = match rng.as_unified_random() {
+                    Some(r) => r,
+                    None => {
+                        scratch = tr_core::UnifiedRandom::default();
+                        &mut scratch
+                    }
+                };
+                let surface_line = world.world_surface as i32 - 1;
+                if remix && ty >= surface_line && ty < world.height - 20 {
+                    let _ = tr_core::growth::attempt_grow_tree_from_sapling_ext(
+                        world, tx, ty, false, addon, true, gen_rng,
+                    );
                 }
-                p.wants_sapling_grow
-                    .push((tx, ty, ty > world.world_surface as i32 - 1, addon));
+                let underground = ty > surface_line;
+                let _ = tr_core::growth::attempt_grow_tree_from_sapling_ext(
+                    world,
+                    tx,
+                    ty,
+                    underground,
+                    addon,
+                    true,
+                    gen_rng,
+                );
             }
         }
     }
@@ -302,6 +333,22 @@ mod tests {
         let i = w.index(x, y);
         w.tiles[i] = Tile { kind, ..Default::default() };
         w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    /// F377 c1962 growable fixture: a classic CommonSapling (kind 20) at
+    /// (101, 49) on three plain-grass soil columns (kind 2, `TREE_SOILS`) at
+    /// y = 50, above the `world_surface = 50` line — `WorldGen.GrowTree`
+    /// passes its liquid/ground/wall/neighbour/clearance gates and grows.
+    fn growable(w: &mut World) {
+        for x in 100..=102 {
+            put(w, x, 50, 2);
+        }
+        put(w, 101, 49, 20);
+    }
+
+    /// The highest (smallest y) tree-trunk tile (kind 5) in column `x`.
+    fn tree_top(w: &World, x: i32) -> Option<i32> {
+        (0..w.height).find(|&y| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 5))
     }
 
     #[test]
@@ -433,36 +480,70 @@ mod tests {
         assert_eq!(w.tile(101, 51).unwrap().kind, 23, "the grass corrupts");
     }
 
+    /// F377 c1962 — `Projectile.cs:24420-24428`: the growth is called INLINE
+    /// inside the tile scan, never queued on `wants_sapling_grow` (the old
+    /// `UpdateWorldGen` deferral is gone). A sapling with no soil below fails
+    /// the `GrowTree` ground gates and writes nothing, but the queue stays
+    /// empty.
     #[test]
-    fn w4_d1_the_fertilizer_queues_sapling_growth() {
-        // `:24203-24220` — the 1019 grows active CommonSapling cells; the
-        // request defers (x, y, underground, addon 0). A non-sapling cell
-        // queues nothing.
+    fn w4_d1_the_fertilizer_does_not_queue_sapling_growth() {
         let mut p = proj(FERTILIZER);
         p.pos = Vec2::new(100.0 * 16.0, 50.0 * 16.0);
         let mut w = world();
         put(&mut w, 101, 51, 20); // the ash sapling (CommonSapling)
         put(&mut w, 102, 51, 2); // plain grass — not a sapling
+        let before = w.index(101, 51);
         let mut rng = census();
         run(&mut p, &mut w, &mut rng);
-        assert_eq!(p.wants_sapling_grow.len(), 1, "only the sapling queues");
-        let (x, y, underground, addon) = p.wants_sapling_grow[0];
-        assert_eq!((x, y, addon), (101, 51, 0));
-        // ty 51 > world_surface(50) - 1 = 49 → underground true.
-        assert!(underground, "below the surface line");
+        assert!(
+            p.wants_sapling_grow.is_empty(),
+            "the C# grows inline (`:24427`), no queue"
+        );
+        assert_eq!(
+            w.tiles[before].kind, 20,
+            "no soil below: the grow gates fail, the sapling survives"
+        );
     }
 
+    /// F377 c1962 witness — `Projectile.cs:24423-24427`: the fertilizer's
+    /// active CommonSapling grows INLINE on the pass stream (`WorldGen.genRand
+    /// == Main.rand`), so the tree is written in the same tick and the
+    /// `UnifiedRandom` draws land at the scan position.
+    #[test]
+    fn w4_d1_the_fertilizer_grows_the_sapling_inline() {
+        let mut p = proj(FERTILIZER);
+        p.pos = Vec2::new(100.0 * 16.0, 48.0 * 16.0);
+        p.ai[1] = 1.0; // past the one-shot burst: the scan is the only worker
+        let mut w = world();
+        growable(&mut w);
+        let mut rng = UnifiedRandom::new(77);
+        run(&mut p, &mut w, &mut rng);
+        assert!(p.wants_sapling_grow.is_empty(), "no deferred queue");
+        let top = tree_top(&w, 101).expect("the tree grew inline");
+        assert!(top < 49, "the trunk replaced the sapling and extends upward");
+        assert_eq!(w.tile(101, 49).unwrap().kind, 5, "the sapling cell is trunk");
+    }
+
+    /// F377 c1962 witness — `Projectile.cs:24416-24419` (+15 addon): with
+    /// the same seed and pass stream, the SuperFertilizer's tree top sits 15
+    /// rows above the Fertilizer's (the addon threads into the inline
+    /// `attempt_grow_tree_from_sapling_ext` height roll).
     #[test]
     fn w4_d1_the_super_fertilizer_addon_is_15() {
-        // `:24208-24211` — the 1051's addon is 15.
-        let mut p = proj(SUPER_FERTILIZER);
-        p.pos = Vec2::new(100.0 * 16.0, 50.0 * 16.0);
-        let mut w = world();
-        put(&mut w, 101, 51, 20);
-        let mut rng = census();
-        run(&mut p, &mut w, &mut rng);
-        assert_eq!(p.wants_sapling_grow.len(), 1);
-        assert_eq!(p.wants_sapling_grow[0].3, 15, "the +15 addon");
+        let run_kind = |kind: u16| {
+            let mut w = world();
+            growable(&mut w);
+            let mut p = proj(kind);
+            p.pos = Vec2::new(100.0 * 16.0, 48.0 * 16.0);
+            p.ai[1] = 1.0;
+            let mut rng = UnifiedRandom::new(77);
+            run(&mut p, &mut w, &mut rng);
+            assert!(p.wants_sapling_grow.is_empty(), "kind {kind}: inline only");
+            tree_top(&w, 101).unwrap_or_else(|| panic!("kind {kind}: tree grew"))
+        };
+        let top_f = run_kind(FERTILIZER);
+        let top_s = run_kind(SUPER_FERTILIZER);
+        assert_eq!(top_f - top_s, 15, "the +15 tree-height addon");
     }
 
     #[test]
