@@ -67,9 +67,14 @@ impl Default for GfxQuality {
             // `Main.maxDustToDraw = 6000` (`Main.cs:1108`);
             // `apply` recomputes it from the live quality every frame.
             max_dust_to_draw: 6000,
-            gore_time: 0,
-            render_phases: 8,
-            map_time_max: 0,
+            // The static declaration seeds (`Gore.cs:16` `goreTime = 600`,
+            // `Graphics/Light/LegacyLighting.cs:112` `RenderPhases = 4`,
+            // `Main.cs:884` `mapTimeMax = 30`); `apply`/`count_frame` overwrite
+            // them with the live quality budgets once the first update/second
+            // runs.
+            gore_time: 600,
+            render_phases: 4,
+            map_time_max: 30,
         }
     }
 }
@@ -219,6 +224,23 @@ impl GfxQuality {
 mod tests {
     use super::*;
 
+    /// c2786 — the `GfxQuality::default` seeds are the C# static field
+    /// initialisers, not the first `apply` products: `Gore.goreTime = 600`
+    /// (`Gore.cs:16`), `LegacyLighting.RenderPhases = 4`
+    /// (`Graphics/Light/LegacyLighting.cs:112`), `Main.mapTimeMax = 30`
+    /// (`Main.cs:884`). Before the first update the map phase and the gore pool
+    /// read these values.
+    #[test]
+    fn c2786_default_seeds_match_the_csharp_statics() {
+        let gfx = GfxQuality::default();
+        assert_eq!(gfx.gore_time, 600, "Gore.cs:16 `goreTime = 600`");
+        assert_eq!(
+            gfx.render_phases, 4,
+            "LegacyLighting.cs:112 `RenderPhases = 4`"
+        );
+        assert_eq!(gfx.map_time_max, 30, "Main.cs:884 `mapTimeMax = 30`");
+    }
+
     /// S1-B-6 — the per-update budgets at the qaStyle pins
     /// (`Main.cs:17329-17388`): the dust floor 1000, the liquid pair
     /// (`17 - 10q` / `maxLiquid * 0.25 + maxLiquid * 0.75q`), the render
@@ -241,7 +263,10 @@ mod tests {
         assert_eq!(gfx.render_phases, 4, "the >= 0.8 phases (`:17360-17379`)");
         assert_eq!(gfx.gore_time, 600);
         assert_eq!(app.gore.gore_time, 600, "J8-1: the pool static follows");
-        assert_eq!(gfx.map_time_max, 0, "the map refresh lives above 0.8");
+        // `Main.mapTimeMax = 30` (`Main.cs:884`) is the static seed; `apply`
+        // does not touch it and the per-second `fpsTimer` block (`:17270-17277`)
+        // has not fired yet.
+        assert_eq!(gfx.map_time_max, 30, "the Main.cs:884 static seed holds");
 
         app.settings.quality = 2;
         gfx.apply(&mut app);
