@@ -5232,6 +5232,11 @@ impl Player {
         // only statMana is capped, at 400, `:55231-55234`).
         self.life_max_base = file.life_max;
         self.max_hp = file.life_max;
+        // aud3 c1250 — the port's `stat_life_max2` (C# `statLifeMax2`):
+        // `ResetEffects` rebases it from `max_hp` (`:18489`); seed it here
+        // so `Spawn`'s revive pool `max(statLifeMax, statLifeMax2)`
+        // (`:37946`) never reads a stale effective cap on a loaded join.
+        self.stat_life_max2 = file.life_max;
         self.hp = file.life;
         self.mana_max_base = file.mana_max;
         self.mana_max = file.mana_max;
@@ -5475,12 +5480,13 @@ impl Player {
         }
         let joining_dead = self.dead;
         if !joining_dead {
-            // `:37596-37611`: the pool is `max(statLifeMax, statLifeMax2)`
-            // (`life_max_base` + the effective `max_hp`). A fresh 100-life
+            // `:37944-37953`: the pool is `max(statLifeMax, statLifeMax2)`
+            // (`max_hp` is the port's `statLifeMax`, `stat_life_max2` the
+            // effective `statLifeMax2` with the buff adds). A fresh 100-life
             // character revives full; the `spawnMax` Journey arm
-            // (`:37608-37610`) has no port counterpart.
+            // (`:37954-37958`) has no port counterpart.
             if self.hp <= 0 {
-                let pool = self.max_hp.max(self.life_max_base);
+                let pool = self.max_hp.max(self.stat_life_max2);
                 self.hp = 100.max(pool / 2);
                 self.breath = BREATH_MAX;
             }
@@ -7944,28 +7950,21 @@ impl Player {
         self.can_carpet = false;
         self.carpet_time = 0;
         self.carpet_frame_counter = 0.0;
-        // `Player.Spawn`'s revive life (`Player.cs:37598-37608`): the pool
-        // is `max(statLifeMax, statLifeMax2)` — the port's single `max_hp`
-        // is the effective max — and the life is `max(pool / 2, 100)`. A
-        // fresh 100-life character revives FULL; the `spawnMax` Journey arm
-        // (`:37609-37611`) has no port counterpart. The write rides the
-        // `statLife <= 0` gate below (`:37596`).
-        // `:37658-37666`: the i-frames — `immune = true` (`:37594`) and the
+        // `Player.Spawn`'s revive life (`Player.cs:37944-37953`): the arm
+        // fires ONLY while `statLife <= 0` — a living spawn keeps its life.
+        // The pool is `max(statLifeMax, statLifeMax2)` — `max_hp` is the
+        // port's unbuffed `statLifeMax` and `stat_life_max2` the effective
+        // `statLifeMax2` (Lifeforce adds) — and the life is `max(pool / 2,
+        // 100)`. A fresh 100-life character revives FULL; the `spawnMax`
+        // Journey arm (`:37954-37958`) has no port counterpart. The breath
+        // refill (`:37953`) rides the same arm.
+        // `:37960-37964`: the i-frames — `immune = true` and the
         // `PlayerSpawnContext.ReviveFromDeath` arm lands 180 (the port's
         // respawn is always the death revive; the 60 arm rides the other
         // `PlayerSpawnContext`s).
-        // `Player.Spawn`'s revive life (`Player.cs:37596-37611`): the arm
-        // fires ONLY while `statLife <= 0` — a living spawn keeps its life.
-        // The pool is `max(statLifeMax, statLifeMax2)` — the port's single
-        // `max_hp` is the effective max — and the life is `max(pool / 2,
-        // 100)`. A fresh 100-life character revives FULL; the `spawnMax`
-        // Journey arm (`:37606-37610`) has no port counterpart. The breath
-        // refill (`:37605`) rides the same arm.
         if self.hp <= 0 {
-            // `:37598-37604`: the pool is `max(statLifeMax, statLifeMax2)`
-            // (`life_max_base` is the permanent statLifeMax, `max_hp` the
-            // effective statLifeMax2) and the life is `max(pool / 2, 100)`.
-            let pool = self.max_hp.max(self.life_max_base);
+            // `:37946-37952`: pool = max(statLifeMax, statLifeMax2).
+            let pool = self.max_hp.max(self.stat_life_max2);
             self.hp = (pool / 2).max(100);
             self.breath = BREATH_MAX;
         }
@@ -8170,6 +8169,11 @@ impl Player {
     pub fn boss_hinders(&self, npcs: &[crate::npc::Npc]) -> bool {
         let (cx, cy) = self.center();
         npcs.iter().any(|n| {
+            // `nPC.active` (`Player.cs:39481`): the port's active is
+            // `hp > 0` (dead NPCs stay in `app.npcs` until the retain pass).
+            if n.hp <= 0 {
+                return false;
+            }
             let is_boss = (n.kind.is_boss_kind() && n.kind != crate::npc::NpcKind::TorchGod)
                 || matches!(
                     n.kind,
@@ -8204,6 +8208,11 @@ impl Player {
         let half_w = VIEW_W * 0.5 + INFLATE;
         let half_h = VIEW_H * 0.5 + INFLATE;
         npcs.iter().any(|n| {
+            // `nPC.active` (`Player.cs:39382`): the port's active is
+            // `hp > 0` (dead NPCs stay in `app.npcs` until the retain pass).
+            if n.hp <= 0 {
+                return false;
+            }
             let (nx, ny) = n.center();
             let (w, h) = n.size();
             // `Rectangle.Intersects` is strict (XNA: `left < right && ...`), so
@@ -8260,36 +8269,40 @@ impl Player {
     /// file deletion, `death.rs::hardcore_permadeath`).
     pub fn hardcore_death_penalty(&mut self, seeds: tr_core::seeds::SeedFlags) -> bool {
         if Self::survive_hardcore_death(seeds) {
+            // `:39158` — `statLifeMax = Math.Max(statLifeMax - 60, 0)`.
+            // `life_max_base` is the persistent `statLifeMax` (what
+            // `saveglue` serializes / `hydrate_from_file` reloads) and
+            // `max_hp` its live mirror; both must drop or the penalty is
+            // lost on save.
+            self.life_max_base = (self.life_max_base - 60).max(0);
             self.max_hp = (self.max_hp - 60).max(0);
-            if self.max_hp > 0 {
+            if self.life_max_base > 0 && self.max_hp > 0 {
                 return true;
             }
         }
         false
     }
 
-    /// `Player.UpdateDead` (`Player.cs:16919-17070`): `deadTime++`, the
+    /// `Player.UpdateDead` (`Player.cs:17023-17181`): `deadTime++`, the
+    /// status/floor/wing/visible-accessory clears (`:17026-17104`), the
     /// respawn decrement clamped to `respawnTimerMax` (3600), and the
     /// jump-press skip while `AllowsRespawnTimerSkip`. Returns true when the
     /// player should respawn now. `seeds` feeds the hardcore arm's
-    /// `Main.surviveHardcoreDeath` crossover gate (`:17044`).
-    /// `Player.UpdateDead`'s visible-accessory clear (`Player.cs:16937` →
-    /// `ResetVisibleAccessories` `:31134`): the dead tick drops the visible
-    /// shield (the `PlayerFrame` re-derive never runs while dead).
+    /// `Main.surviveHardcoreDeath` crossover gate (`:17146`).
     pub fn update_dead(
         &mut self,
         jump: bool,
         boss_near: bool,
         danger_near: bool,
         moon_event_live: bool,
-        // W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17045`):
+        // W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17146`):
         // `difficulty == 2 && (statLifeMax <= 0 || !Main.surviveHardcoreDeath)`.
         // The caller folds the difficulty + the seed predicate; a true value
         // routes the expiry to the ghost instead of the respawn.
         hardcore_permadeath: bool,
     ) -> bool {
         // a08-p17-1: the caller's folded `difficulty == 2 && (...)`
-        // predicate is the C# `:17045` gate — it must reach the body
+        // predicate is the C# `:17146` gate — it must reach the body
         // instead of being dropped and recomputed from a seed-less
         // default (the old shape always kept the crossover gate false).
         self.update_dead_impl(
@@ -8323,7 +8336,7 @@ impl Player {
     }
 
     /// `hardcore_override` carries the bare wrapper's already-folded
-    /// `UpdateDead` hardcore gate (`Player.cs:17045`); `None` recomputes it
+    /// `UpdateDead` hardcore gate (`Player.cs:17146`); `None` recomputes it
     /// from the difficulty + the seed predicate.
     fn update_dead_impl(
         &mut self,
@@ -8335,8 +8348,8 @@ impl Player {
         hardcore_override: Option<bool>,
     ) -> bool {
         self.dead_time += 1;
-        self.shield = -1;
-        // `Player.cs:16993-17001`: the dead tick keeps only the persistent
+        self.clear_dead_tick_flags();
+        // `Player.cs:17097-17104`: the dead tick keeps only the persistent
         // buffs (Main.persistentBuff) and wipes every other slot - the frozen
         // timers never survive the death screen or the revive.
         for i in 0..crate::buffs::MAX_BUFFS {
@@ -8346,14 +8359,14 @@ impl Player {
                 self.buffs.buff_type[i] = 0;
             }
         }
-        // `Player.cs:17011-17013`: `grappling[0..2] = -1` - the dead player
+        // `Player.cs:17112-17114`: `grappling[0..2] = -1` - the dead player
         // drops every attached hook (the world-sim drain removes the
         // projectiles).
         self.grappling_active = false;
         self.release_grappling_hooks = true;
-        // `Player.cs:17016`: the dead tick zeroes the life pool.
+        // `Player.cs:17117`: the dead tick zeroes the life pool.
         self.hp = 0;
-        // `Player.cs:17017`: the dead tick drops the channel.
+        // `Player.cs:17118`: the dead tick drops the channel.
         self.channel = false;
         self.channel_item = 0;
         self.channel_target = Vec2::ZERO;
@@ -8361,46 +8374,39 @@ impl Player {
         self.channel_index_expected = 0;
         // S1-P-i20 seam: the shoot-id field clears with the latch.
         self.channel_shoot = 0;
-        // `Player.cs:17018-17019`: the dead tick zeroes both sickness clocks
+        // `Player.cs:17119-17120`: the dead tick zeroes both sickness clocks
         // (the buff-21 slot itself survives until expiry — only the counters
         // reset, exactly like the source).
         self.potion_delay = 0;
         self.mana_potion_delay = 0;
-        // `Player.cs:17067` — `UpdateDead`'s `resistCold = false` (the dead
-        // tick's status clear list `:17045-17075`; the Warmth buff's grant
-        // rides `buff_frame_wiring`'s `|=`, so nothing else clears it).
-        self.buffs.resist_cold = false;
-        // `Player.cs:17023-17027`: the death fade climbs 2 per tick to 255
+        // `Player.cs:17125-17129`: the death fade climbs 2 per tick to 255
         // (the ghost draw's `GetImmuneAlpha` and the death text read it).
         self.immune_alpha = (self.immune_alpha + 2).min(255);
-        // `Player.UpdateDead`'s counter reset (`Player.cs:17009-17010`): the
+        // `Player.UpdateDead`'s counter reset (`Player.cs:17111`): the
         // budget zeroes while dead — the pool stays until AI_062's dead-owner
         // flag read (M4-PROJ-8 phase 4) despawns the minions.
         self.num_minions = 0;
         self.slots_minions = 0.0;
-        // W4-d12 DOC-SWEEP item 5 — `Player.cs:16992`: the dead tick zeroes
-        // the Killing Deck card-draw cycle.
-        self.killing_card_fire_type = 0;
-        // `Player.cs:17020` — `this.chest = -1`: the dead tick force-closes
+        // `Player.cs:17121` — `this.chest = -1`: the dead tick force-closes
         // the open container SILENTLY (no sound — the range close's 11 never
         // fires; S1-P-i43). `chestX/Y` stay, exactly like the C#.
         self.chest = crate::bank::CHEST_CLOSED;
-        // `Player.cs:17015` — `this.sign = -1`: the dead tick drops the open
-        // sign too (the `Main.editSign = false` half at `:17007` is the
+        // `Player.cs:17115` — `this.sign = -1`: the dead tick drops the open
+        // sign too (the `Main.editSign = false` half at `:17108` is the
         // keyboard session's — the App's `sign_tick` closes the editor when
-        // the index clears, the `Main.cs:17389-17394` gate). Both clears sit
+        // the index clears, the `Main.cs:17667-17672` gate). Both clears sit
         // BEFORE the hardcore arm (`:17146`), so every dead tick runs them.
         self.sign = -1;
         // `Player.cs:17122` — `tileEntityAnchor.Clear()`: the lens tracker
         // clears with the close (the next alive tick's
-        // `HandleBeingInChestRange` else-arm, `:31095`, rewrites it).
+        // `HandleBeingInChestRange` else-arm, `:31383`, rewrites it).
         self.void_lens_chest.clear();
-        // `Player.cs:17044-17066`: the hardcore arm — `difficulty == 2 &&
+        // `Player.cs:17146-17156`: the hardcore arm — `difficulty == 2 &&
         // (statLifeMax <= 0 || !Main.surviveHardcoreDeath)` drains the timer
-        // ONLY while it is positive (`:17047-17050`), then latches `ghost`
-        // (`:17053`, `myPlayer` — the port's single player). No revive, no
+        // ONLY while it is positive (`:17148-17151`), then latches `ghost`
+        // (`:17154`, `myPlayer` — the port's single player). No revive, no
         // skip: the ghost flies until the world reloads. Everyone else
-        // decrements unconditionally and revives at 0 (`:17057-17065`).
+        // decrements unconditionally and revives at 0 (`:17157-17168`).
         let hardcore_permadeath = hardcore_override.unwrap_or_else(|| {
             self.difficulty == 2 && (self.max_hp <= 0 || !Self::survive_hardcore_death(seeds))
         });
@@ -8412,7 +8418,7 @@ impl Player {
                     self.ghost = true;
                 }
             }
-            // The hardcore arm never revives (`Player.cs:17044-17053` has no
+            // The hardcore arm never revives (`Player.cs:17146-17155` has no
             // `Spawn` call); the "no revive" return moves below the tail so
             // `UpdateSunScorchValues` still runs (`:17180` is the last
             // statement, outside the hardcore if/else — a08-p17-3).
@@ -8422,12 +8428,18 @@ impl Player {
         let jump_edge = jump && !self.prev_jump_input;
         self.prev_jump_input = jump;
         let can_skip = self.allows_respawn_timer_skip(boss_near, danger_near, moon_event_live);
-        // W4-d80 — `Player.cs:17079`: `UpdateDead`'s tail ticks the
-        // sun-scorch counter (the dead arm: num 2, burning cleared) —
-        // AFTER the respawn-skip gates, exactly the C#'s placement.
-        self.tick_sun_scorch();
+        // c1255 — `Player.cs:17180`: `UpdateSunScorchValues` runs AFTER the
+        // `Spawn(ReviveFromDeath)` (`:17159-17167`) that clears `dead`
+        // (`:37960-37963`), so the revive tick takes the ALIVE arm (num 6);
+        // the port's `revive()` runs after this method returns, so pass the
+        // post-revive `dead` state explicitly.
+        let will_revive = !hardcore_permadeath && self.respawn_timer <= 0;
+        // W4-d80 — `Player.cs:17180`: `UpdateDead`'s tail ticks the
+        // sun-scorch counter — AFTER the respawn-skip gates, exactly the
+        // C#'s placement.
+        self.tick_sun_scorch_as(!will_revive);
         if hardcore_permadeath {
-            // `Player.cs:17044-17053` — the ghost never revives; the return
+            // `Player.cs:17146-17155` — the ghost never revives; the return
             // sits after the tail so the counter still decays.
             return false;
         }
@@ -8444,11 +8456,115 @@ impl Player {
         self.respawn_timer <= 0
     }
 
-    /// `Player.Ghost` (`Player.cs:6715-6849`): the hardcore dead player's
+    /// `Player.UpdateDead`'s dead-tick clears (`Player.cs:17026-17096`): the
+    /// free-action / floor / wing / visible-accessory resets (`:17026-17039`)
+    /// and the status-flag clear list (`:17040-17096`). `ResetEffects` does
+    /// not run on the dead branch (`Player.Update` returns at `:24927-24933`),
+    /// so the dead tick clears the flags itself.
+    ///
+    /// Unported in the port: `shimmerUnstuckHelper` / `timeShimmering`
+    /// (`:17027-17028`), `forcedGravity` (`:17029`, no field), `_portalPhysicsTime`
+    /// (`:17030`, no field), `gem` (`:17032`), `setForbiddenCooldownLocked`
+    /// (`:17078`), `yoraiz0rDarkness` (`:17084`), `hasFloatingTube`..`leinforsHair`
+    /// (`:17085-17089`), `musicBox` / `musicBoxSilence` (`:17090-17091`,
+    /// audio-env derived) and `gravDir` (`:17093`, always 1 in the port).
+    /// `wings = 0` (`:17036`) has no port field; `wingsLogic`/`hasWings` are
+    /// the gameplay pair (`:17037-17038`).
+    fn clear_dead_tick_flags(&mut self) {
+        // `:17026`: `isPerformingJump_DownDash = false`.
+        self.is_performing_jump_down_dash = false;
+        // `:17031`: `MountFishronSpecialCounter = 0f`.
+        self.mount_fishron_special_counter = 0.0;
+        // `:17033`: `ownedLargeGems = (byte)0`.
+        self.owned_large_gems = 0;
+        // `:17034`: `brainOfConfusionDodgeAnimationCounter = 0`.
+        self.brain_of_confusion_dodge_animation_counter = 0;
+        // `:17035`: `ResetFloorFlags()` (`:23922-23929`).
+        self.slippy = false;
+        self.slippy2 = false;
+        self.sticky = false;
+        self.powerrun = false;
+        self.running_on_sand = false;
+        // `:17037-17038`: `wingsLogic = 0; hasWings = false`.
+        self.wings_logic = 0;
+        self.has_wings = false;
+        // `:17039`: `ResetVisibleAccessories()` (`:31414-31435`) — the
+        // ported visible-id fields (the remaining slots are draw-derived).
+        self.shield = -1;
+        self.neck = -1;
+        self.face = -1;
+        self.face_head = -1;
+        self.face_mask = -1;
+        self.coat = -1;
+        self.voice_override = 0;
+        // `:17040-17066`: the status flag clears.
+        self.poisoned = false;
+        self.accelerate_poisons = false;
+        self.blue_lightning = false;
+        self.red_lightning = false;
+        self.honey = false;
+        self.venom = false;
+        self.chlorophyte_spore = false;
+        self.on_fire = false;
+        self.dripping = false;
+        self.dripping_slime = false;
+        self.dripping_sparkle_slime = false;
+        self.slow_ogre_spit = false;
+        self.hungry = false;
+        self.hearty_meal = false;
+        self.starving = false;
+        self.burned = false;
+        self.suffocating = false;
+        self.on_fire2 = false;
+        self.on_fire3 = false;
+        self.on_frost_burn = false;
+        self.on_frost_burn2 = false;
+        self.shimmering = false;
+        self.blind = false;
+        self.blackout = false;
+        self.love_struck = false;
+        self.dryad_ward = false;
+        // `:17066`: `stinky = false` (the port's luck mirror).
+        self.luck_state.stinky = false;
+        // `:17067`: `resistCold = false` (the Warmth buff's grant rides
+        // `buff_frame_wiring`'s `|=`, so nothing else clears it).
+        self.buffs.resist_cold = false;
+        self.electrified = false;
+        self.moon_leech = false;
+        self.headcovered = false;
+        self.vortex_debuff = false;
+        self.wind_pushed = false;
+        // `:17073-17080`: the armor-set flags.
+        self.set_forbidden = false;
+        self.set_monk_t3 = false;
+        self.set_huntress_t3 = false;
+        self.set_apprentice_t3 = false;
+        self.set_squire_t3 = false;
+        self.set_solar = false;
+        self.set_vortex = false;
+        self.set_nebula = false;
+        self.set_stardust = false;
+        self.set_chlorophyte = false;
+        // `:17081`: `nebulaLevelDamage = (nebulaLevelLife = (nebulaLevelMana = 0))`.
+        self.nebula_level_damage = 0;
+        self.nebula_level_life = 0;
+        self.nebula_level_mana = 0;
+        // `:17082-17083`: `trapDebuffSource = false; yoraiz0rEye = 0`.
+        self.trap_debuff_source = false;
+        self.yoraiz0r_eye = 0;
+        // `:17092`: `overrideFishingBobber = -1`.
+        self.override_fishing_bobber = -1;
+        // `:17094-17096`: `killingCardFireType = 0; manaSick = false; manaHeat = 1f`.
+        self.killing_card_fire_type = 0;
+        self.mana_sick = false;
+        self.mana_heat = 1.0;
+    }
+
+    /// `Player.Ghost` (`Player.cs:6705-6840`): the hardcore dead player's
     /// free flight — the 7 px/s cap with the 0.2 acceleration and the ×0.9
     /// opposite-direction brake, the ±0.1 dead-band snap, the 8-tick frame
     /// animator (4 rows), and the 640 px world-margin clamps (`Main.leftWorld`
-    /// etc. are 0 / width×16 — the `:6822-6847` arms). The controls ride the
+    /// etc. are 0 / width×16 — the `:6811-6838` arms). The controls ride the
     /// live input (the C# copies `PlayerInput.Triggers` after zeroing).
     /// `ResetEffects`/`ResetVisibleAccessories` are the per-tick clears the
     /// living tick already runs — the port's dead branch does not re-derive
@@ -8461,7 +8577,7 @@ impl Player {
         self.control_down = input.down;
         self.control_right = input.right;
         self.control_jump = input.jump;
-        // `:6737-6766`: the vertical flight — up/jump ascend, down descends,
+        // `:6728-6759`: the vertical flight — up/jump ascend, down descends,
         // the ±0.1 band snaps to rest, everything else brakes ×0.9.
         let num = 7.0f32;
         let num2 = 0.2f32;
@@ -8486,7 +8602,7 @@ impl Player {
         } else {
             self.vy = 0.0;
         }
-        // `:6767-6796`: the horizontal twin.
+        // `:6760-6791`: the horizontal twin.
         if self.control_left && !self.control_right {
             if self.vx > 0.0 {
                 self.vx *= 0.9;
@@ -8508,13 +8624,13 @@ impl Player {
         } else {
             self.vx = 0.0;
         }
-        // `:6797`: `position += velocity` — no collision, the ghost passes
+        // `:6792`: `position += velocity` — no collision, the ghost passes
         // through tiles.
         self.prev_x = self.x;
         self.prev_y = self.y;
         self.x += self.vx;
         self.y += self.vy;
-        // `:6798-6819`: the facing follows the velocity sign; the frame
+        // `:6794-6810`: the facing follows the velocity sign; the frame
         // counter ticks every call and rolls the 4-row sheet every 8.
         self.ghost_frame_counter += 1;
         if self.vx < 0.0 {
@@ -8529,9 +8645,9 @@ impl Player {
                 self.ghost_frame = 0;
             }
         }
-        // `:6820-6847`: the 640 px margins. `leftWorld`/`topWorld` are 0,
-        // `rightWorld`/`bottomWorld` the world pixel bounds (`Main.cs:66786-
-        // 66789`'s load-time rebind); the top clamp keeps a −0.1 upward drift.
+        // `:6811-6838`: the 640 px margins. `leftWorld`/`topWorld` are 0,
+        // `rightWorld`/`bottomWorld` the world pixel bounds (`WorldGen.cs:6499-6500`'s
+        // load-time rebind); the top clamp keeps a −0.1 upward drift.
         let num3 = 640.0f32;
         if self.x < num3 {
             self.x = num3;
@@ -8554,16 +8670,27 @@ impl Player {
             self.vy = 0.0;
         }
     }
-    /// `Player.UpdateSunScorchValues`' counter half (`Player.cs:28582-28589`):
+    /// `Player.UpdateSunScorchValues`' counter half (`Player.cs:28813-28819`):
     /// `num = 6` alive, 2 dead (the dead tick also clears the burning flag);
     /// `sunScorchCounter = Clamp(counter + (burning ? 1 : -num), 0, 300)`.
-    /// Runs on BOTH the live (`UpdateSunScorch` `:25634`) and dead
-    /// (`UpdateDead` `:17079`) paths. The sizzle play/follow half rides the
-    /// sim drain (`update_sizzle_audio`) — the player tick holds no `Audio`
-    /// borrow (the `wants_sound` convention). W4-d80 (research/64 site 24).
+    /// Runs on BOTH the live (`UpdateSunScorch` `:28857`, called at `:25815`)
+    /// and dead (`UpdateDead` `:17180`) paths. The sizzle play/follow half
+    /// rides the sim drain (`update_sizzle_audio`) — the player tick holds no
+    /// `Audio` borrow (the `wants_sound` convention). W4-d80 (research/64
+    /// site 24).
     pub fn tick_sun_scorch(&mut self) {
+        self.tick_sun_scorch_as(self.dead);
+    }
+
+    /// [`Self::tick_sun_scorch`] with the `dead` input explicit. `c1255` —
+    /// the C# `UpdateDead` calls `Spawn(ReviveFromDeath)` (which clears
+    /// `dead`, `Player.cs:37960-37963`) BEFORE the tail
+    /// `UpdateSunScorchValues` (`:17180`), so the revive tick takes the
+    /// ALIVE arm (`num = 6`) even though `update_dead_impl` runs before the
+    /// port's `revive()`.
+    fn tick_sun_scorch_as(&mut self, dead: bool) {
         let mut num = 6;
-        if self.dead {
+        if dead {
             self.vampire_burning_in_sunlight = false;
             num = 2;
         }
@@ -8571,7 +8698,7 @@ impl Player {
         self.sun_scorch_counter = (self.sun_scorch_counter + delta).clamp(0, 300);
     }
 
-    /// `Player.UpdateSunScorchValues`' lerp (`Player.cs:28589`):
+    /// `Player.UpdateSunScorchValues`' lerp (`Player.cs:28820`):
     /// `GetLerpValue(0f, 120f, sunScorchCounter, clamped: true)` — the
     /// sizzle loop's volume override.
     pub fn sun_scorch_lerp(&self) -> f32 {
@@ -8592,7 +8719,8 @@ impl Player {
     /// Folds (ANALYSIS): `MoonLordSkyIntensity` is unported (`None` — the
     /// shade gate is vacuous); `ShouldShowInvisibleBlocksAndWalls` reads false
     /// (the `framing.rs` precedent); `base.wet` is `WetCollision` (ANY liquid,
-    /// `Player.cs:27749`/`:27850`) — the port's four wet flags' union;
+    /// `Player.cs:27922`, with `wet = true/false` at `:28044`/`:28057`) — the
+    /// port's four wet flags' union;
     /// `Main.raining` is the live `Rain::is_raining()` (the `raining` arg).
     pub fn vampire_seed_sunlight_exposure(&mut self, world: &World, raining: bool) {
         // `:28906-28907` — the scan anchors: `(int)Center.X / 16` and
@@ -8675,7 +8803,7 @@ impl Player {
         self.respawn();
     }
 
-    /// `Player.LockNetSlot` (`Player.cs:23123-23133`): the quick-stack-to-
+    /// `Player.LockNetSlot` (`Player.cs:23292-23302`): the quick-stack-to-
     /// nearby-chests transfer locks each source slot before the `5` send
     /// (`QuickStacking.SendQuickStackToNearbyChests:293`). A bank4 slot
     /// (`slot >= Bank4_0`) arms `disableVoidBag = slot - Bank4_0` (the vault
@@ -8686,39 +8814,39 @@ impl Player {
     /// bank4 base in the C# slot-id space; the port passes the bank4-relative
     /// index directly (the caller maps it). MP-only — no SP producer. W4-g56.
     pub fn lock_net_slot(&mut self, bank4_slot: i32) {
-        // `:23125-23128` — the bank4 arm. The inventory arm (`:23131`) has no
+        // `:23294-23297` — the bank4 arm. The inventory arm (`:23300`) has no
         // port state; the caller only ever locks bank4 slots for the vault.
         self.disable_void_bag = bank4_slot;
     }
 
-    /// The slot-5 echo clear (`MessageBuffer.cs:432-438`): the server's
+    /// The slot-5 echo clear (`MessageBuffer.cs:457-463`): the server's
     /// `SyncItem` for a bank4 slot clears `disableVoidBag` when it matches the
     /// locked slot (`netMode == 1`, `slot >= Bank4_0 && slot <
     /// Loadout1_Armor_0`). `bank4_slot` is the bank4-relative index the echo
     /// addresses. MP-only — the port's net glue calls this when the slot-sync
     /// producer lands. W4-g56.
     pub fn clear_void_bag_lock_on_echo(&mut self, bank4_slot: i32) {
-        // `:434-437` — `if (disableVoidBag == num26 - Bank4_0) disableVoidBag = -1`.
+        // `:459-462` — `if (disableVoidBag == num25 - Bank4_0) disableVoidBag = -1`.
         if self.disable_void_bag == bank4_slot {
             self.disable_void_bag = -1;
         }
     }
 
-/// `Main.TryRemovingBuff` (`Main.cs:43370-43389`): the buff bar's
+/// `Main.TryRemovingBuff` (`Main.cs:44515-44533`): the buff bar's
     /// right-click removal — non-debuffs only, and not Petrified 60 /
     /// Webbed 151; the mount's own buff dismounts instead of removing the
-    /// buff (`Mount.CheckBuff`, `Mount.cs:2933-2936` — `data.buff == b`).
-    /// The dismount is `mount.TryDismount` (`:43377` → `Mount.cs:6137-6140`
-    /// → `CanDismountWithResult` `:6611-6624`): a refused dismount (CCed on
+    /// buff (`Mount.CheckBuff`, `Mount.cs:2945-2948` — `data.buff == b`).
+    /// The dismount is `mount.TryDismount` (`:44522` → `Mount.cs:6209-6212`
+    /// → `CanDismountWithResult` `Mount.cs:6690-6703`): a refused dismount (CCed on
     /// 55/56/61, or no room for the 20×42 shrink) keeps the buff — the C#
     /// sets `flag = true` regardless of the `TryDismount` result
-    /// (`:43378`), so `DelBuff` never runs on the mount arm. The cart ride
+    /// (`:44523`), so `DelBuff` never runs on the mount arm. The cart ride
     /// hosts its own state (`cart_mounted`), so the cart rows route through
     /// `try_cart_dismount` — the same `TryDismount` gates plus the ride
     /// flags. `misc_buffs` carries `miscEquips[0..2].buffType` (the App
     /// owns the arrays) for the `TryRemovingBuff_CheckBuffHideMisc` arms
-    /// (`:43380-43381`). Returns whether the arm entered (the caller plays
-    /// `SoundEngine.PlaySound(12)`'s MenuTick cue, `:43382`).
+    /// (`:44525-44526`). Returns whether the arm entered (the caller plays
+    /// `SoundEngine.PlaySound(12)`'s MenuTick cue, `:44527`).
     pub fn try_removing_buff(
         &mut self,
         world: &World,
@@ -8727,7 +8855,7 @@ impl Player {
         misc_buffs: [i32; 2],
     ) -> bool {
         if !crate::buffs::is_debuff(b) && b != 60 && b != 151 {
-            // `:43375-43379` — the mount arm; `flag` latches on the
+            // `:44520-44524` — the mount arm; `flag` latches on the
             // CheckBuff match, not on the dismount's success.
             let mut mount_arm = false;
             if self.mount.is_active() && self.mount.data().map(|d| d.buff) == Some(b) {
@@ -8738,23 +8866,23 @@ impl Player {
                 }
                 mount_arm = true;
             }
-            // `:43380-43381` — the pet / light-pet hide arms.
+            // `:44525-44526` — the pet / light-pet hide arms.
             self.check_buff_hide_misc(0, b, misc_buffs[0]);
             self.check_buff_hide_misc(1, b, misc_buffs[1]);
             if !mount_arm {
-                self.buffs.del_buff(i); // `:43385`
+                self.buffs.del_buff(i); // `:44530`
             }
             return true;
         }
         false
     }
 
-        /// `Main.TryRemovingBuff_CheckBuffHideMisc` (`Main.cs:43390-43404`):
+        /// `Main.TryRemovingBuff_CheckBuffHideMisc` (`Main.cs:44535-44549`):
     /// cancelling the equipped pet's / light pet's buff hides the misc
     /// slot's visual (`hideMisc[slot] = true`) — but only while it is not
     /// already hidden. The 101/102 light-pet buffs also match the Fairy
-    /// Bell's legacy `buffType == 27` (`:43395-43398`; item 425,
-    /// `Item.cs:6342`).
+    /// Bell's legacy `buffType == 27` (`:44540-44543`; item 425,
+    /// `Item.cs:5493-5504`).
     fn check_buff_hide_misc(&mut self, slot: usize, buff_id: i32, misc_buff: i32) {
         if !self.hide_misc[slot] {
             let mut matches = misc_buff == buff_id;
@@ -8767,13 +8895,13 @@ impl Player {
         }
     }
 
-    /// `Player.UpdatePet` (`Player.cs:17298-17309`, called at `:25573`
+    /// `Player.UpdatePet` (`Player.cs:17399-17410`, called at `:25754`
     /// right after `UpdateBuffs` in the `myPlayer` block): the equipped
     /// vanity pet's buff re-grants (3600 ticks) whenever it is absent —
     /// the `vanityPet || lightPet` table gate, the `hideMisc[0]` refusal
-    /// and the Carrot-603 collector's-edition gate (`:17303`). Returns
+    /// and the Carrot-603 collector's-edition gate (`:17404`). Returns
     /// the item's `UseSound` style index to play at `base.position`
-    /// (`:17306`, the position overload's `pitchOffset` default 0 —
+    /// (`:17407`, the position overload's `pitchOffset` default 0 —
     /// NOT `useSoundPitch`); `None` when no grant fired. The sound plays
     /// even when `AddBuff` itself refused (immune) — the C# call order.
     /// `Main.runningCollectorsEdition` folds TRUE (the retail copy ships
@@ -8782,10 +8910,10 @@ impl Player {
     pub fn update_pet_grant(&mut self, pet: &ItemSlot) -> Option<u16> {
         let d = registry::get(pet.kind)?;
         if pet.count < 1 || d.buff_type < 1 {
-            return None; // `:17300`
+            return None; // `:17401`
         }
         let num = d.buff_type;
-        // `:17303` — the table gate, the hide refusal, the 603 CE gate
+        // `:17404` — the table gate, the hide refusal, the 603 CE gate
         // (folded true) and the absent-buff test.
         if !(crate::buffs::is_vanity_pet(num) || crate::buffs::is_light_pet(num))
             || self.hide_misc[0]
@@ -8793,18 +8921,18 @@ impl Player {
         {
             return None;
         }
-        self.buffs.add_buff(num, 3600); // `:17305`
-        d.use_sound // `:17306` — PlaySound(item.UseSound, base.position)
+        self.buffs.add_buff(num, 3600); // `:17406`
+        d.use_sound // `:17407` — PlaySound(item.UseSound, base.position)
     }
 
-    /// `Player.UpdatePetLight` (`Player.cs:17311-17340`, called at
-    /// `:25574` right after `UpdatePet`): the light-pet twin, plus the
+    /// `Player.UpdatePetLight` (`Player.cs:17412-17441`, called at
+    /// `:25755` right after `UpdatePet`): the light-pet twin, plus the
     /// Fairy Bell's legacy `buffType == 27` alias — an existing 102/101
-    /// fairy counts as the buff (`:17323-17330`), and a fresh grant picks
-    /// one of {27, 102, 101} via `Utils.SelectRandom` (`:17335`, ONE
+    /// fairy counts as the buff (`:17423-17431`), and a fresh grant picks
+    /// one of {27, 102, 101} via `Utils.SelectRandom` (`:17436`, ONE
     /// `Next(3)` on the caller's stream — `Player.Update` runs under the
-    /// `Main.cs:17754` `UpdatePlayers` swap). Returns the `UseSound`
-    /// style index for `base.position` (`:17338`); `None` when silent.
+    /// `Main.cs:18034` `UpdatePlayers` swap). Returns the `UseSound`
+    /// style index for `base.position` (`:17439`); `None` when silent.
     pub fn update_light_pet_grant(
         &mut self,
         pet: &ItemSlot,
@@ -8812,15 +8940,15 @@ impl Player {
     ) -> Option<u16> {
         let d = registry::get(pet.kind)?;
         if pet.count < 1 || d.buff_type < 1 {
-            return None; // `:17313`
+            return None; // `:17414`
         }
         let mut num = d.buff_type;
         if !(crate::buffs::is_vanity_pet(num) || crate::buffs::is_light_pet(num))
             || self.hide_misc[1]
         {
-            return None; // `:17318` (the 603 CE gate folds true)
+            return None; // `:17419` (the 603 CE gate folds true)
         }
-        // `:17322-17330` — the fairy alias ladder.
+        // `:17423-17431` — the fairy alias ladder.
         let mut found = self.buffs.find_buff_index(num).is_some();
         if num == 27 && !found {
             found = self.buffs.find_buff_index(102).is_some();
@@ -8832,15 +8960,15 @@ impl Player {
             return None;
         }
         if num == 27 {
-            // `:17335` — Utils.SelectRandom(Main.rand, 27, 102, 101).
+            // `:17436` — Utils.SelectRandom(Main.rand, 27, 102, 101).
             num = [27, 102, 101][rng.next_range(0, 3) as usize];
         }
-        self.buffs.add_buff(num, 3600); // `:17337`
-        d.use_sound // `:17338`
+        self.buffs.add_buff(num, 3600); // `:17438`
+        d.use_sound // `:17439`
     }
 
-    /// `Player.TogglePet` (`Player.cs:17342-17349`): the misc-equip page's pet
-    /// tick (`Main.cs:41240-41243`) flips `hideMisc[0]`; hiding clears the
+    /// `Player.TogglePet` (`Player.cs:17443-17450`): the misc-equip page's pet
+    /// tick (`Main.cs:42326-42333`) flips `hideMisc[0]`; hiding clears the
     /// equipped pet's buff (`miscEquips[0].buffType`). The App owns
     /// `equip.misc_equips`, so the caller supplies the equipped kind.
     /// W4-g21 batch 2, host 58.
@@ -8848,27 +8976,27 @@ impl Player {
         self.hide_misc[0] = !self.hide_misc[0];
         if self.hide_misc[0] {
             let bt = crate::registry::get(pet_kind).map_or(0, |d| d.buff_type);
-            self.buffs.clear_buff(bt); // `:17347`
+            self.buffs.clear_buff(bt); // `:17448`
         }
     }
 
-    /// `Player.ToggleLight` (`Player.cs:17351-17363`): the light-pet tick
-    /// (`Main.cs:41244-41247`) flips `hideMisc[1]`; hiding clears the light
+    /// `Player.ToggleLight` (`Player.cs:17452-17464`): the light-pet tick
+    /// (`Main.cs:42326-42333`) flips `hideMisc[1]`; hiding clears the light
     /// pet's buff, and the Fairy Bell's legacy `buffType == 27` also clears
-    /// the 102/101 fairy buffs (`:17357-17360`). W4-g21 batch 2, host 58.
+    /// the 102/101 fairy buffs (`:17458-17462`). W4-g21 batch 2, host 58.
     pub fn toggle_light(&mut self, light_kind: u16) {
         self.hide_misc[1] = !self.hide_misc[1];
         if self.hide_misc[1] {
             let bt = crate::registry::get(light_kind).map_or(0, |d| d.buff_type);
-            self.buffs.clear_buff(bt); // `:17356`
+            self.buffs.clear_buff(bt); // `:17457`
             if bt == 27 {
-                self.buffs.clear_buff(102); // `:17359`
-                self.buffs.clear_buff(101); // `:17360`
+                self.buffs.clear_buff(102); // `:17460`
+                self.buffs.clear_buff(101); // `:17461`
             }
         }
     }
 
-    /// `GetNurseHealCost`'s slot count (`Main.cs:40058-40065`): a debuff
+    /// `GetNurseHealCost`'s slot count (`Main.cs:41125-41132`): a debuff
     /// slot counts when `Main.debuff[b] && buffTime > 60 &&
     /// !NurseCannotRemoveDebuff[b]`.
     pub fn remountable_debuff_count(&self) -> i32 {
@@ -8885,7 +9013,7 @@ impl Player {
         count
     }
 
-    /// `NPCChatText_DoNurseHeal`'s removal pass (`Main.cs:40130-40138`): on each
+    /// `NPCChatText_DoNurseHeal`'s removal pass (`Main.cs:41199-41207`): on each
     /// removable debuff the C# calls `DelBuff(i)` and restarts the `for`
     /// (`i = -1`), because `DelBuff` compacts the bar into the cleared slot.
     pub fn clear_nurse_removable_debuffs(&mut self) {
@@ -8906,16 +9034,16 @@ impl Player {
         }
     }
 
-    /// `Player.ResetProjectileCaches` (`Player.cs:12217-12226`): the recount
-    /// input zeroed — called from the `ResetEffects` seam (`:18810`) and the
-    /// dead path (`:24752`).
+    /// `Player.ResetProjectileCaches` (`Player.cs:12293-12301`): the recount
+    /// input zeroed — called from the `ResetEffects` seam (`:18911`) and the
+    /// dead path (`:24930`).
     pub fn reset_projectile_caches(&mut self) {
         self.highest_storm_tiger_gem_original_damage = 0;
         self.highest_abigail_counter_original_damage = 0;
         self.owned_projectile_counts = [0; PROJ_ID_COUNT];
     }
 
-    /// `Player.UpdateProjectileCaches` (`Player.cs:12184-12215`): the per-tick
+    /// `Player.UpdateProjectileCaches` (`Player.cs:12260-12291`): the per-tick
     /// recount of the live pool's owned projectiles into
     /// `owned_projectile_counts` plus the 831/970 `originalDamage` maxima.
     /// The C# walks `Main.projectile[1000]` for `owner == i`; the port's
@@ -8946,29 +9074,29 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateBuffs`' summon chain (`Player.cs:10483-10947`): the
-    /// slot-ordered keep-alive arms (with the cap effects `:10175-10183` and
-    /// the buff-216 respawn arm `:10697-10726`), driven by
+    /// `Player.UpdateBuffs`' summon chain (`Player.cs:10561-11051`): the
+    /// slot-ordered keep-alive arms (with the cap effects `:10248-10259` and
+    /// the buff-216 respawn arm `:10772-10803`), driven by
     /// `owned_projectile_counts`. Runs inside the fixed step at the
     /// `UpdateBuffs` seam — the pool and the inventory ride in as parameters
     /// because `Player::update` cannot see the App's.
     ///
     /// The ported order, pinned (the plan constraint — verified against the
     /// decompile this phase):
-    /// - `Main.Update` → `UpdatePlayers` (`Main.cs:18034`) → `Player.Update`:
-    ///   `ResetEffects` (`:25491` — `maxMinions`/`maxTurrets` = 1 at
-    ///   `:18549-18550`, the summon flags `:18620-18646`+`:18741`,
-    ///   `ResetProjectileCaches` `:18810`) → the buffImmune reset
-    ///   (`:25562-25564`) → `UpdateProjectileCaches(i)` (`:25565`) →
-    ///   `UpdateBuffs(i)` (`:25566` — ONE `for j` loop: the timer head
-    ///   `:9869-9876`, then the else-if chain: the cap effects
-    ///   `:10175-10183`, the summon arms `:10483-10947`, `DelBuff(j); j--`
+    /// - `Main.Update` → `UpdatePlayers` (`Main.cs:18034-18036`) → `Player.Update`:
+    ///   `ResetEffects` (`:25672` — `maxMinions`/`maxTurrets` = 1 at
+    ///   `:18549-18550`, the summon flags `:18721-18748`,
+    ///   `ResetProjectileCaches` `:18911`) → the buffImmune reset
+    ///   (`:25742-25745`) → `UpdateProjectileCaches(i)` (`:25746`) →
+    ///   `UpdateBuffs` (`:25747`, the `for j` loop at `:9940` — the timer
+    ///   head `:9940-9949`, then the else-if chain: the cap effects
+    ///   `:10248-10259`, the summon arms `:10561-11051`, `DelBuff(j); j--`
     ///   rescanning the slot the compaction filled) → `UpdateEquips`
-    ///   (`:25633` — `grant_summon_caps`) → `numMinions = 0; slotsMinions =
-    ///   0f` (`:28279-28280`, before ItemCheck).
-    /// - `Main.Update` → `UpdateNPCs` (`:17767`) → `UpdateProjectiles`
-    ///   (`:17775` — the pool pass accumulates `numMinions`/`slotsMinions`,
-    ///   `Projectile.cs:16736-16737`, M4-PROJ-8 phase 3). So the value this
+    ///   (`:25814` — `grant_summon_caps`) → `numMinions = 0` (`:28489`,
+    ///   before ItemCheck; `slotsMinions` has no 1.4.6.2 counterpart).
+    /// - `Main.Update` → `UpdateNPCs` (`Main.cs:18047-18050`) → `UpdateProjectiles`
+    ///   (`Main.cs:18055-18058` — the pool pass accumulates `numMinions`,
+    ///   `Projectile.cs:16744-16747`, M4-PROJ-8 phase 3). So the value this
     ///   chain reads for `numMinions` is the last pool pass's accumulation —
     ///   the live pool's owned-minion count (the pool is unchanged between
     ///   the passes).
@@ -8977,7 +9105,7 @@ impl Player {
     /// `grant_*` seams and the pool's update — each counter's read order
     /// matches. The buff timers decrement and the expired slots purge in
     /// `update_with_grapple` before the arms run here; the C# arms run
-    /// before the `:25608` purge, but a summon buff's time is pinned at
+    /// before the `:25793` purge, but a summon buff's time is pinned at
     /// 18000 by the refresh while its minion lives (and a dead-keep-alive
     /// buff is DelBuff'd by the arm either way), so the swap is
     /// unobservable.
@@ -8989,22 +9117,22 @@ impl Player {
         // The slot-ordered chain with the C# `j--` rescan: after `DelBuff(j)`
         // the compaction shifts the later buffs left, so index `j` is
         // re-examined instead of advanced (the shifted-in buff's arm runs in
-        // the same tick, `Player.cs:10483-10947`).
+        // the same tick, `Player.cs:10561-11051`).
         let mut j = 0usize;
         while j < MAX_BUFFS {
             let buff = self.buffs.buff_type[j];
-            // The C# guard (`:9867-9874`) — the decrement already ran in
+            // The C# guard (`:9940-9945`) — the decrement already ran in
             // `update_with_grapple`'s timer tick, but the `buffTime <= 0`
             // skip sits BEFORE it in the source, so a buff at 0 still runs
-            // its arm this tick (F4-6; the purge is at `:25608`).
+            // its arm this tick (F4-6; the purge is at `:25793`).
             if buff <= 0 || self.buffs.buff_time[j] < 0 {
                 j += 1;
                 continue;
             }
             let survives = match buff {
-                // `Player.cs:10175-10183` — the cap effects share the chain,
+                // `Player.cs:10248-10259` — the cap effects share the chain,
                 // slot-ordered with the arms (the buff-216 arm's `maxMinions`
-                // read at `:10706` sees the earlier slots' raises).
+                // read at `:10781` sees the earlier slots' raises).
                 110 | 150 => {
                     self.max_minions += 1;
                     true
@@ -9049,7 +9177,7 @@ impl Player {
         }
     }
 
-    /// `Player.cs:28279-28280`: the per-tick zero right before `ItemCheck`
+    /// `Player.cs:28489`: the per-tick `numMinions = 0` right before `ItemCheck`
     /// (the movement tail) — the pool pass accumulates the values the next
     /// tick's arms read. Split out of [`Self::update_summon_buff_arms`] for
     /// F5-A3: the ARM pass moved into the `UpdateBuffs` slot (before
@@ -9059,10 +9187,10 @@ impl Player {
         self.slots_minions = 0.0;
     }
 
-    /// Buff 216's arm (`Player.cs:10697-10726`): keep-alive on the 759 count;
+    /// Buff 216's arm (`Player.cs:10772-10803`): keep-alive on the 759 count;
     /// otherwise the respawn arm — below cap with the Baby Bird Staff (4281)
     /// in the inventory, spawn the item's shoot at the player's top with the
-    /// item's damage/knockBack (`originalDamage = item.damage` at `:10713` —
+    /// item's damage/knockBack (`originalDamage = item.damage` at `:10788` —
     /// the data-row spawn seam writes it for minion rows); at cap (or without
     /// the staff) `DelBuff(j)` and no refresh (the C# `flag2` guard). Returns
     /// false when the slot was deleted — the caller rescans the index.
@@ -9078,7 +9206,7 @@ impl Player {
             // `base.whoAmI == Main.myPlayer` always holds in the
             // single-player port.
             if self.num_minions < self.max_minions {
-                // `Player.FindItem` (`Player.cs:55972-55981`): the first
+                // `Player.FindItem` (`Player.cs:56699-56709`): the first
                 // inventory slot with the type and a stack.
                 if let Some(idx) = inventory.iter().position(|s| s.kind == 4281 && s.count > 0) {
                     if let Some(def) = registry::get(inventory[idx].kind) {
@@ -30989,6 +31117,151 @@ mod tests {
         assert_eq!(p.respawn_timer, 3600);
     }
 
+    /// audit3 c1255 — the revive tick takes the ALIVE sun-scorch decrement
+    /// (`num = 6`): `UpdateDead` calls `Spawn(ReviveFromDeath)` (`dead = false`,
+    /// `Player.cs:37960-37963`) BEFORE the tail `UpdateSunScorchValues`
+    /// (`:17180`), so the counter drops by 6 (not 2) and the burning flag is
+    /// not cleared on that tick.
+    #[test]
+    fn audit3_c1255_revive_tick_uses_the_alive_sun_scorch_decrement() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.start_death(&w, false, false);
+        p.respawn_timer = 1;
+        p.sun_scorch_counter = 100;
+        p.vampire_burning_in_sunlight = false;
+        assert!(p.update_dead(false, false, false, false, false));
+        assert_eq!(p.sun_scorch_counter, 94, "alive num = 6 on the revive tick");
+        // A still-dead tick keeps the dead num = 2 and clears the burn flag.
+        let mut q = Player::spawn(&w);
+        q.start_death(&w, false, false);
+        q.respawn_timer = 10;
+        q.sun_scorch_counter = 100;
+        q.vampire_burning_in_sunlight = true;
+        assert!(!q.update_dead(false, false, false, false, false));
+        assert_eq!(q.sun_scorch_counter, 98, "dead num = 2");
+        assert!(!q.vampire_burning_in_sunlight);
+    }
+
+    /// audit3 c1254 — `Player.UpdateDead`'s dead-tick status clear block
+    /// (`Player.cs:17026-17096`): the dead branch skips `ResetEffects`
+    /// (`Player.Update` returns at `:24927-24933`), so the dead tick clears
+    /// the free-action/floor/wing/visible-accessory state and the status
+    /// flags itself.
+    #[test]
+    fn audit3_c1254_dead_tick_clears_the_status_flags() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.start_death(&w, false, false);
+        p.is_performing_jump_down_dash = true;
+        p.mount_fishron_special_counter = 60.0;
+        p.owned_large_gems = 0b101;
+        p.brain_of_confusion_dodge_animation_counter = 300;
+        p.slippy = true;
+        p.slippy2 = true;
+        p.sticky = true;
+        p.powerrun = true;
+        p.running_on_sand = true;
+        p.wings_logic = 22;
+        p.has_wings = true;
+        p.shield = 9;
+        p.neck = 3;
+        p.face = 2;
+        p.face_head = 1;
+        p.face_mask = 4;
+        p.coat = 5;
+        p.voice_override = 6;
+        p.poisoned = true;
+        p.accelerate_poisons = true;
+        p.blue_lightning = true;
+        p.red_lightning = true;
+        p.honey = true;
+        p.venom = true;
+        p.chlorophyte_spore = true;
+        p.on_fire = true;
+        p.dripping = true;
+        p.dripping_slime = true;
+        p.dripping_sparkle_slime = true;
+        p.slow_ogre_spit = true;
+        p.hungry = true;
+        p.hearty_meal = true;
+        p.starving = true;
+        p.burned = true;
+        p.suffocating = true;
+        p.on_fire2 = true;
+        p.on_fire3 = true;
+        p.on_frost_burn = true;
+        p.on_frost_burn2 = true;
+        p.shimmering = true;
+        p.blind = true;
+        p.blackout = true;
+        p.love_struck = true;
+        p.dryad_ward = true;
+        p.luck_state.stinky = true;
+        p.buffs.resist_cold = true;
+        p.electrified = true;
+        p.moon_leech = true;
+        p.headcovered = true;
+        p.vortex_debuff = true;
+        p.wind_pushed = true;
+        p.set_forbidden = true;
+        p.set_monk_t3 = true;
+        p.set_huntress_t3 = true;
+        p.set_apprentice_t3 = true;
+        p.set_squire_t3 = true;
+        p.set_solar = true;
+        p.set_vortex = true;
+        p.set_nebula = true;
+        p.set_stardust = true;
+        p.set_chlorophyte = true;
+        p.nebula_level_damage = 3;
+        p.nebula_level_life = 2;
+        p.nebula_level_mana = 1;
+        p.trap_debuff_source = true;
+        p.yoraiz0r_eye = 5;
+        p.override_fishing_bobber = 986;
+        p.killing_card_fire_type = 12;
+        p.mana_sick = true;
+        p.mana_heat = 1.4;
+        p.update_dead(false, false, false, false, false);
+        assert!(!p.is_performing_jump_down_dash);
+        assert_eq!(p.mount_fishron_special_counter, 0.0);
+        assert_eq!(p.owned_large_gems, 0);
+        assert_eq!(p.brain_of_confusion_dodge_animation_counter, 0);
+        assert!(!p.slippy && !p.slippy2 && !p.sticky && !p.powerrun && !p.running_on_sand);
+        assert_eq!(p.wings_logic, 0);
+        assert!(!p.has_wings);
+        assert_eq!(
+            (p.shield, p.neck, p.face, p.face_head, p.face_mask, p.coat),
+            (-1, -1, -1, -1, -1, -1)
+        );
+        assert_eq!(p.voice_override, 0);
+        assert!(!p.poisoned && !p.accelerate_poisons && !p.blue_lightning && !p.red_lightning);
+        assert!(!p.honey && !p.venom && !p.chlorophyte_spore && !p.on_fire);
+        assert!(!p.dripping && !p.dripping_slime && !p.dripping_sparkle_slime);
+        assert!(!p.slow_ogre_spit && !p.hungry && !p.hearty_meal && !p.starving);
+        assert!(!p.burned && !p.suffocating && !p.on_fire2 && !p.on_fire3);
+        assert!(!p.on_frost_burn && !p.on_frost_burn2 && !p.shimmering);
+        assert!(!p.blind && !p.blackout && !p.love_struck && !p.dryad_ward);
+        assert!(!p.luck_state.stinky && !p.buffs.resist_cold && !p.electrified);
+        assert!(!p.moon_leech && !p.headcovered && !p.vortex_debuff && !p.wind_pushed);
+        assert!(!p.set_forbidden && !p.set_monk_t3 && !p.set_huntress_t3);
+        assert!(!p.set_apprentice_t3 && !p.set_squire_t3);
+        assert!(
+            !p.set_solar && !p.set_vortex && !p.set_nebula && !p.set_stardust && !p.set_chlorophyte
+        );
+        assert_eq!(
+            (p.nebula_level_damage, p.nebula_level_life, p.nebula_level_mana),
+            (0, 0, 0)
+        );
+        assert!(!p.trap_debuff_source);
+        assert_eq!(p.yoraiz0r_eye, 0);
+        assert_eq!(p.override_fishing_bobber, -1);
+        assert_eq!(p.killing_card_fire_type, 0);
+        assert!(!p.mana_sick);
+        assert_eq!(p.mana_heat, 1.0);
+    }
+
     /// S1-P-i43 - `Player.UpdateDead`'s `this.chest = -1` (`Player.cs:17121`):
     /// the dead tick force-closes the open container silently (no sound 11),
     /// `chestX/Y` stay. The world chest AND the banks both close.
@@ -31011,9 +31284,10 @@ mod tests {
 
     #[test]
     fn respawn_life_is_half_the_pool_floored_at_100() {
-        // `Player.cs:37598-37608`: the pool is `max(statLifeMax,
-        // statLifeMax2)` — the port's single `max_hp` is the effective max —
-        // and the life is `max(pool / 2, 100)`: a fresh 100-life character
+        // `Player.cs:37946-37952`: the pool is `max(statLifeMax,
+        // statLifeMax2)` — the port's `max_hp` is the unbuffed base cap and
+        // `stat_life_max2` the effective cap — and the life is
+        // `max(pool / 2, 100)`: a fresh 100-life character
         // revives FULL, 400 revives at 200.
         let w = World::new("t".into(), 64, 128);
         let mut p = Player::spawn(&w);
@@ -31027,6 +31301,49 @@ mod tests {
         assert!(p.immune);
         assert_eq!(p.immune_time, 180);
         assert!(p.immune_no_blink);
+    }
+
+    /// audit3 c1250 — `Player.Spawn`'s revive pool (`Player.cs:37946-37952`)
+    /// is `max(statLifeMax, statLifeMax2)`: `max_hp` is the port's unbuffed
+    /// `statLifeMax` and `stat_life_max2` the effective `statLifeMax2`
+    /// (Lifeforce adds). `hydrate_from_file` seeds `stat_life_max2` from the
+    /// loaded base so a join's `spawn_into_world` never reads a stale cap.
+    #[test]
+    fn audit3_c1250_respawn_pool_uses_the_effective_stat_life_max2() {
+        let w = World::new("t".into(), 64, 128);
+        let mut p = Player::spawn(&w);
+        p.max_hp = 400;
+        p.life_max_base = 400;
+        p.stat_life_max2 = 480; // Lifeforce: 400 + 80
+        p.hp = 0;
+        p.respawn();
+        assert_eq!(p.hp, 240, "max(400, 480) / 2 = 240");
+        // spawn_into_world's `statLife <= 0` revive uses the same pool.
+        let mut q = Player::spawn(&w);
+        q.max_hp = 400;
+        q.life_max_base = 400;
+        q.stat_life_max2 = 480;
+        q.hp = 0;
+        q.spawn_into_world(false, 0, 0, 0);
+        assert_eq!(q.hp, 240, "spawn_into_world pool = max(400, 480)");
+        // hydrate_from_file seeds stat_life_max2 with the loaded base.
+        let dir = crate::test_world_helpers::test_scratch("audit3-c1250-hydrate");
+        let path = dir.join("Cap.plr");
+        let fw = crate::player_file::PlayerFileWrite {
+            name: "Cap".into(),
+            life: 0,
+            life_max: 300,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&path, &fw).expect("the .plr writes");
+        let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+        let mut h = Player::spawn(&w);
+        h.stat_life_max2 = 999;
+        h.hydrate_from_file(&file);
+        assert_eq!(h.life_max_base, 300);
+        assert_eq!(h.max_hp, 300);
+        assert_eq!(h.stat_life_max2, 300, "the hydrate rebase");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     #[test]
@@ -31094,7 +31411,7 @@ mod tests {
 
     #[test]
     fn buff_removal_refuses_debuffs_and_dels_the_rest() {
-        // `Main.cs:43370-43389`: the non-debuff arm dels the slot; a debuff
+        // `Main.cs:44515-44533`: the non-debuff arm dels the slot; a debuff
         // (or 60/151) refuses.
         let w = World::new("t".into(), 64, 128);
         let mut p = Player::spawn(&w);
@@ -31362,6 +31679,31 @@ mod tests {
         p.dead_time = 200;
         assert!(p.allows_respawn_timer_skip(false, false, false));
         assert!(!p.allows_respawn_timer_skip(false, true, false));
+    }
+
+    /// audit3 c1251 — `Player.NearAnyNPCsThatBlockRespawn` and
+    /// `NPC.AnyBossHindersRespawnTime` gate on `nPC.active`
+    /// (`Player.cs:39382`, `:39481`): dead NPCs (`hp <= 0`) that the port
+    /// still holds in `app.npcs` must not block the respawn.
+    #[test]
+    fn audit3_c1251_dead_npcs_do_not_block_the_respawn() {
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        let (px, py) = p.center();
+        let mut goblin =
+            crate::npc::Npc::new(crate::npc::NpcKind::GoblinWarrior, px + 200.0, py, 1, 0.0);
+        assert!(p.near_any_npcs_that_block_respawn(&[goblin.clone()], true));
+        goblin.hp = 0;
+        assert!(
+            !p.near_any_npcs_that_block_respawn(&[goblin.clone()], true),
+            "a dead invasion NPC is inactive (:39382)"
+        );
+        // AnyBossHindersRespawnTime's `nPC.active` gate (:39481).
+        let mut boss =
+            crate::npc::Npc::new(crate::npc::NpcKind::EyeOfCthulhu, px + 100.0, py, 1, 0.0);
+        assert!(p.boss_hinders(&[boss.clone()]));
+        boss.hp = 0;
+        assert!(!p.boss_hinders(&[boss]), "a dead boss no longer hinders");
     }
 
     #[test]
@@ -36971,7 +37313,7 @@ mod tests {
         );
     }
 
-    /// W4-c46 — `UpdateDead`'s hardcore arm (`Player.cs:17044-17053`): a
+    /// W4-c46 — `UpdateDead`'s hardcore arm (`Player.cs:17146-17155`): a
     /// difficulty-2 death drains the timer ONLY while positive, then latches
     /// `ghost` — no revive, no jump skip (`AllowsRespawnTimerSkip`'s ghost
     /// gate, `:38964`). The Don't-Starve × anniversary crossover
@@ -37026,7 +37368,7 @@ mod tests {
         assert!(!s.ghost, "the timer drained to 0, the ghost latches next tick");
         assert!(!s.update_dead_seeded(false, false, false, false, ftw));
         assert!(s.ghost);
-        // The dead tick's fade climbs 2/tick to 255 (`:17023-17027`).
+        // The dead tick's fade climbs 2/tick to 255 (`:17125-17129`).
         let mut t = Player::spawn(&w);
         t.start_death(&w, false, false);
         assert_eq!(t.immune_alpha, 0, "KillMe resets the fade (:38911)");
@@ -37049,28 +37391,38 @@ mod tests {
         // No crossover: the pool is UNTOUCHED, the character dies for good.
         let mut p = Player::spawn(&w);
         p.max_hp = 400;
+        p.life_max_base = 400;
         assert!(!p.hardcore_death_penalty(tr_core::seeds::SeedFlags::none()));
         assert_eq!(p.max_hp, 400, "no −60 outside the crossover (:39156)");
-        // Crossover: −60, positive remainder survives.
+        assert_eq!(p.life_max_base, 400);
+        // Crossover: −60, positive remainder survives — statLifeMax is the
+        // persistent `life_max_base` (`:39158`), which saveglue serializes.
         assert!(p.hardcore_death_penalty(crossover));
         assert_eq!(p.max_hp, 340);
+        assert_eq!(p.life_max_base, 340, "statLifeMax -= 60 (:39158)");
         // The floor is 0 (`Math.Max(statLifeMax - 60, 0)`, :39158): 40 → 0,
         // and 0 means KillMeForGood even inside the crossover.
         let mut q = Player::spawn(&w);
         q.max_hp = 40;
+        q.life_max_base = 40;
         assert!(!q.hardcore_death_penalty(crossover));
         assert_eq!(q.max_hp, 0, "the 0 floor, no negative pool");
+        assert_eq!(q.life_max_base, 0);
         // Exactly 60 lands on 0 — no survive at the boundary.
         let mut r = Player::spawn(&w);
         r.max_hp = 60;
+        r.life_max_base = 60;
         assert!(!r.hardcore_death_penalty(crossover));
         assert_eq!(r.max_hp, 0);
+        assert_eq!(r.life_max_base, 0);
         // FTW cancels the crossover — the pool stays, death for good.
         let mut s = Player::spawn(&w);
         s.max_hp = 500;
+        s.life_max_base = 500;
         let ftw = crossover | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
         assert!(!s.hardcore_death_penalty(ftw));
         assert_eq!(s.max_hp, 500);
+        assert_eq!(s.life_max_base, 500);
     }
 
     /// W4-c46 — `Player.Ghost` (`Player.cs:6705-6840`): the 0.2 acceleration
