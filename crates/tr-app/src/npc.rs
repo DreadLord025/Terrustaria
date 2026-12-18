@@ -4177,6 +4177,13 @@ pub struct Npc {
     /// `pub` for the transform seams (`npc_ai_frost_mob`'s Nutcracker
     /// re-roll resets it, `NPC.cs:8529`; the style42 wiring convention).
     pub frame_counter: f32,
+    /// `NPC.frameCounter` is a `double` in the C# (`NPC.cs:6499`): the
+    /// exact f64 accumulator for the cases whose thresholds depend on
+    /// double rounding (case 520 MartianWalker's strict `> 6.0` gate:
+    /// 60 × 0.1f = 6.0000000894… > 6.0 as a double, 5.9999967 as f32).
+    /// Re-seeded from `frame_counter` whenever the f32 mirror was written
+    /// elsewhere; only case 520 reads it.
+    pub frame_counter_f64: f64,
     /// `NPC.frame.Y`'s PIXEL offset for the Shimmerfly's `case 677` quirk
     /// (`NPC.cs:73656-73667`): `if (++frame.Y >= 5) frame.Y = 0` advances the
     /// source-rect Y by ONE PIXEL per 6-tick reset (not `num`), so it cycles
@@ -7334,6 +7341,7 @@ impl Npc {
             buffs: NpcBuffs::for_kind(kind),
             frame: 0,
             frame_counter: 0.0,
+            frame_counter_f64: 0.0,
             frame_y_px: 0,
             rotation: 0.0,
             scale: spawn_scale,
@@ -7598,11 +7606,13 @@ impl Npc {
             // alpha row, `NPC.cs:13281-13487`).
             // R22 G3 (fix/verifier-w1): the Golem BODY 245 carries
             // `alpha = 255` (`NPC.cs:12175`) — the 26-tick spawn fade
-            // (`:19535-19543`) starts at the ctor, not at the resolver;
-            // the parts' spawn-resolver override (`world_sim/npcs.rs`)
-            // stays for the directly-constructed head/fists.
+            // (`:19535-19543`) starts at the ctor, not at the resolver.
+            // F335 c1012: the fists 247/248 carry `alpha = 255` too
+            // (`NPC.cs:12244`) — the 26-tick fade and its `ai[1] = 0`
+            // hold (`:19296-19304`) start at the ctor; the spawn resolver
+            // stays for the directly-constructed attached head.
             alpha: match kind {
-                NpcKind::Golem => 255,
+                NpcKind::Golem | NpcKind::GolemFistLeft | NpcKind::GolemFistRight => 255,
                 _ => kind
                     .pumpkin_moon_defaults()
                     .map(|d| d.alpha)
@@ -19002,15 +19012,13 @@ impl Npc {
                 self.frame = row;
                 self.frame_counter = counter;
             }
-            // The ForceBubble has NO `FindFrame` case (`NPC.cs:66684-
-            // 77370` has no `case 384`; the post-switch tail is aiStyle-39
-            // only, `:77292`) — `Main.npcFrameCount[384]` = 1
-            // (`Main.cs:67122`), the single frame never advances.
-            // (GATE DEDUPE L-B: the smallkinds wave's identical arm below
-            // is the same row-0 pin — one arm kept, the dup removed.)
-            NpcKind::ForceBubble => {
-                self.frame = 0;
-            }
+            // The ForceBubble has NO `FindFrame` case (`NPC.cs:67548-
+            // 78323` has no `case 384`; the post-switch tail is aiStyle-39
+            // only, `:78245`) — `FindFrame` leaves `frame` and
+            // `frameCounter` untouched, so the single frame
+            // (`Main.npcFrameCount[384]` = 1, `Main.cs:67122`) rests at
+            // its SetDefaults 0 and falls through to the no-op default.
+            // F335 c1019: the old row-0 pin was a non-C# reset.
             // W4-c7 — `case 355 : case 358 : case 654` (`NPC.cs:72688-
             // 72708`): the 7-tick flap — row 0 while the counter < 4, row
             // 1 at 4..6 (reset at 7), PLUS two rows while the glow timer
@@ -19257,20 +19265,33 @@ impl Npc {
                 }
             }
             NpcKind::MartianWalker => {
-                // `case 520` (`NPC.cs:71889-71921`): the walk rides rows
+                // `case 520` (`NPC.cs:72831-72863`): the walk rides rows
                 // 1..7 (the wrap returns to 1, not 2 — the `num` band's
-                // floor is row 1 for this sheet) at `|vx| * 1`; the slow
-                // walk (`|vx| < 0.2`) snaps to the idle row 0.
+                // floor is row 1 for this sheet) at `|vx| * 1f`; the slow
+                // walk (`|vx| < 0.2f`) snaps to the idle row 0. C#
+                // `frameCounter` is a `double` (`NPC.cs:6499`) fed a float
+                // delta: 60 × 0.1f sums to 6.0000000894069672 > 6.0 and
+                // trips the strict gate on tick 60 (an f32 accumulator
+                // stalls at 5.9999967 until tick 61), so the double rides
+                // `frame_counter_f64` (re-seeded when the f32 mirror was
+                // written elsewhere).
+                if self.frame_counter_f64 as f32 != self.frame_counter {
+                    self.frame_counter_f64 = self.frame_counter as f64;
+                }
                 if self.vy == 0.0 {
                     self.sprite_dir = self.facing;
-                    self.frame_counter += self.vx.abs();
-                    if self.frame_counter > 6.0 {
+                    let c = self.frame_counter_f64 + self.vx.abs() as f64;
+                    if c > 6.0 {
                         if self.vx.abs() < 0.2 {
                             self.frame = 0;
                         } else {
                             self.frame += 1;
                         }
+                        self.frame_counter_f64 = 0.0;
                         self.frame_counter = 0.0;
+                    } else {
+                        self.frame_counter_f64 = c;
+                        self.frame_counter = c as f32;
                     }
                     if self.frame >= 8 {
                         self.frame = 1;
@@ -19280,6 +19301,7 @@ impl Npc {
                     }
                 } else {
                     self.frame_counter = 0.0;
+                    self.frame_counter_f64 = 0.0;
                     self.frame = 1;
                 }
             }
@@ -22048,10 +22070,13 @@ impl Npc {
             NpcKind::SkeletonAlien => self.find_frame_wave_extra7(
                 crate::npc_findframe_extra7::FindFrameExtra7Kind::SkeletonAlien,
             ),
-            // W4-d38 b6 — case 328 has no FindFrame arm (NPC.cs:66705-77291);
-            // Main.npcFrameCount[328] = 1 — the single frame holds row 0.
-            NpcKind::PumpkingBlade => { self.frame_counter = 0.0; self.frame = 0; }
-            // W4-d38 b5 — case 302/304 (NPC.cs:70801-70846): the slime hop strip
+            // F335 c1020 — `case 328` has no FindFrame arm
+            // (`NPC.cs:67548-78323`: the post-switch tail is aiStyle-39
+            // only, `:78245`); `FindFrame` leaves `frame` and
+            // `frameCounter` untouched (the old row-0/counter-clear pin
+            // was a non-C# reset). `Main.npcFrameCount[328]` = 1 keeps
+            // the sheet at row 0 naturally.
+            // W4-d38 b5 — case 302/304 (`NPC.cs:70801-70846`): the slime hop strip
             // PLUS the type-302/304 spriteDirection = direction snap (:70824).
             NpcKind::SlimeMasked => {
                 self.sprite_dir = self.facing;
@@ -35825,10 +35850,13 @@ impl Npc {
     /// 2 slam-flight, 4 horizontal wind-out, 5 horizontal strike.
     /// B-1 audit fix round (research/51 §4, H1-H5, H7-H11):
     ///
-    /// * H1 — the head-gone cascade (`:22303-22312`): `ai[2] += 10`,
-    ///   `> 50 || netMode != 2` → die. Single-player dies at once; the
-    ///   head check rides the sim's `skeletron_head_present` mirror (the
-    ///   prime limb's `prime_present` pattern).
+    /// * H1 — the head-gone cascade (`NPC.cs:22415-22424`): `ai[2] += 10`,
+    ///   `> 50 || netMode != 2` → `life = -1; HitEffect(); active = false;`.
+    ///   Single-player dies at once with the C# dead sentinel `hp = -1`
+    ///   plus the `moon_despawn_kill` `active = false` bypass; a host
+    ///   (`netMode == 2`) keeps the hand until `ai[2] > 50`. The head
+    ///   check rides the sim's `skeletron_head_present` mirror (the prime
+    ///   limb's `prime_present` pattern).
     /// * H2 — the dock steering only runs while the head spins/enrages
     ///   (`head.ai[1] != 0`, `:22328`); while the head HOVERS the 300-tick
     ///   attack timer runs (`:22381-22395`). The head state rides
@@ -35856,19 +35884,39 @@ impl Npc {
     /// false — the classic solo stand-in, S1). The dust/sound rows and
     /// `netUpdate` MP sends are the documented skips.
     fn update_skeletron_hand(&mut self, world: &World, player: &Player, expert: bool) {
+        // The live axis runs the port's single-player fold
+        // (`Main.netMode == 0` — the `!= 2` arm of the head-gone gate).
+        self.update_skeletron_hand_net(world, player, expert, 0);
+    }
+
+    /// [`Self::update_skeletron_hand`] with the `Main.netMode` seam
+    /// (`0` single-player, `1` client, `2` host) the head-gone cascade
+    /// gates on (`NPC.cs:22415-22424`).
+    fn update_skeletron_hand_net(
+        &mut self,
+        world: &World,
+        player: &Player,
+        expert: bool,
+        net_mode: i32,
+    ) {
         // `:22302` — spriteDirection = -(int)ai[0].
         self.sprite_dir = -(self.ai[0] as i32);
-        // `:22303-22312` — the head-gone cascade. Single-player
-        // (`netMode != 2`) dies immediately; the port's death is hp = 0
-        // (the sim's retain drops it — the prime-limb precedent).
+        // `:22415-22424` — the head-gone cascade: `ai[2] += 10f`, then
+        // `if (ai[2] > 50f || Main.netMode != 2) { life = -1; HitEffect();
+        // active = false; }`. The port's death sentinel is `hp = -1`
+        // (C# `life = -1`) plus the silent `active = false` bypass
+        // (`moon_despawn_kill`, the prime-limb convention).
         if !world.skeletron_head_present {
             self.ai[2] += 10.0;
-            // `> 50 || netMode != 2` — the SP arm always fires.
-            self.hp = 0;
-            return;
+            if self.ai[2] > 50.0 || net_mode != 2 {
+                self.hp = -1;
+                self.moon_despawn_kill = true;
+                return;
+            }
+        } else {
+            // `:22427` — the RAW slot copy (H11).
+            self.local_ai[3] = world.skeletron_head_ai3;
         }
-        // `:22315` — the RAW slot copy (H11).
-        self.local_ai[3] = world.skeletron_head_ai3;
         let flag22 = self.red_hat_skeletron_adjustments_enabled();
         if flag22 {
             // `:22318-22321` — the red-hat damage ×1.3.
@@ -46335,7 +46383,13 @@ mod tests {
         // (`:19535-19543`) from ANY spawn site, not just the resolver.
         let body = Npc::new(NpcKind::Golem, 0.0, 0.0, 1, 0.0);
         assert_eq!(body.alpha, 255, "the body's SetDefaults alpha");
-        // The free head 249 has NO alpha row (`:12207-12220`) — stays 0.
+        // F335 c1012: the fists 247/248 carry `alpha = 255` too
+        // (`NPC.cs:12244`) — the ctor matches SetDefaults there as well.
+        for kind in [NpcKind::GolemFistLeft, NpcKind::GolemFistRight] {
+            let fist = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(fist.alpha, 255, "{kind:?} SetDefaults alpha");
+        }
+        // The free head 249 has NO alpha row (`:12247-12260`) — stays 0.
         let free = Npc::new(NpcKind::GolemHeadFree, 0.0, 0.0, 1, 0.0);
         assert_eq!(free.alpha, 0, "249 writes no alpha");
     }
@@ -46352,7 +46406,9 @@ mod tests {
         w.golem_y = 100.0 * 16.0;
         let mut player = crate::player::Player::spawn(&w);
         let mut fist = Npc::new(NpcKind::GolemFistLeft, 100.0 * 16.0, 100.0 * 16.0, -1, 0.0);
-        fist.alpha = 255;
+        // F335 c1012: the ctor now carries SetDefaults' `alpha = 255`
+        // (`NPC.cs:12244`), so the fade starts without a manual write.
+        assert_eq!(fist.alpha, 255, "the fist's SetDefaults alpha");
         fist.hp = fist.max_hp;
         for t in 1..=26u16 {
             // S1-D-3: the fists ride the aiStyle-47 axis arm now.
@@ -46361,6 +46417,17 @@ mod tests {
             assert_eq!(fist.alpha, want, "the fade at tick {t}");
         }
         assert_eq!(fist.alpha, 0, "the fade completes at 26 ticks");
+        // `AI_047_GolemFist` (`NPC.cs:19296-19304`): every fade tick
+        // resets `ai[1] = 0f` before the state machine — a cadence
+        // carried into the fade dies. Park the fist away from its anchor
+        // so the contact arm does not re-add in the same tick.
+        fist.x = 100.0;
+        fist.y = 100.0;
+        fist.ai[1] = 42.0;
+        fist.alpha = 255;
+        crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+        assert_eq!(fist.alpha, 245, "the fade restarts");
+        assert_eq!(fist.ai[1], 0.0, "the fade reset the cadence counter");
         // The body's fade resets the charge ramp each tick (`ai[1] = 0`,
         // `:19535-19543`) — the grounded arm's `+= 1` then leaves it at
         // 1: the ramp never advances while the fade runs.
@@ -46386,6 +46453,10 @@ mod tests {
         player.x = 130.0 * 16.0;
         player.y = 100.0 * 16.0;
         let mut fist = Npc::new(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0, 1, 0.0);
+        // F335 c1012: the ctor carries `alpha = 255` (`NPC.cs:12244`);
+        // clear the 26-tick fade (`ai[1] = 0` hold, `:19296-19304`) so
+        // this witness pins the cadence layers only.
+        fist.alpha = 0;
         fist.hp = fist.max_hp;
         for _ in 0..400 {
             crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
@@ -46397,6 +46468,7 @@ mod tests {
         w.golem_hp_ratio = 0.5;
         player.x = 60.0 * 16.0;
         let mut fist2 = Npc::new(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0, 1, 0.0);
+        fist2.alpha = 0;
         fist2.hp = fist2.max_hp;
         let mut transition_tick = None;
         for t in 0..45 {
@@ -46436,6 +46508,10 @@ mod tests {
         // center is 1516): the first tick closes the last px and the
         // in-contact cadence starts.
         let mut fist = Npc::new(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0, 1, 0.0);
+        // F335 c1012: the ctor carries `alpha = 255` (`NPC.cs:12244`);
+        // clear the 26-tick fade (`:19296-19304`'s `ai[1] = 0` hold) so
+        // the 92-tick cadence timing below stays the pinned contract.
+        fist.alpha = 0;
         fist.hp = fist.max_hp;
         // The follow: the fist closes the last few px to the anchor.
         crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
@@ -51469,20 +51545,24 @@ mod tests {
             "the walk rides 1..7: {}",
             w.frame
         );
-        // The slow walk's snap rides an ADVANCE tick: at `|vx| * 1` the
-        // counter needs 61 ticks to pass the 6.0 threshold, and that tick
-        // parks the row on the idle 0 (`NPC.cs:71896-71900`).
+        // The slow walk's snap rides an ADVANCE tick: `frameCounter` is a
+        // C# `double` (`NPC.cs:6499`) fed the f32 0.1f delta
+        // (`Math.Abs(velocity.X) * 1f`, `:72835`), so the exact sum
+        // 60 × 0.10000000149… = 6.0000000894 > 6.0 crosses the strict
+        // gate on tick 60 — that tick parks the row on the idle 0
+        // (`:72836-72841`); 59 ticks stay below 6.0.
         w.vx = 0.1;
-        for _ in 0..60 {
+        for _ in 0..59 {
             w.find_frame();
         }
         assert!(
             w.frame >= 1,
-            "the slow walk has not advanced yet: {}",
+            "59 ticks stay under the 6.0 gate: {}",
             w.frame
         );
         w.find_frame();
-        assert_eq!(w.frame, 0, "the slow walk parks on the idle row");
+        assert_eq!(w.frame, 0, "the 60th tick crosses 6.0 and parks on the idle row");
+        assert_eq!(w.frame_counter, 0.0, "the snap resets the accumulator");
         w.vy = 0.2;
         w.find_frame();
         assert_eq!(w.frame, 1, "the air holds row 1");
@@ -59763,8 +59843,11 @@ mod b1_skeletron_tests {
         w.skeletron_head_state = 0.0;
     }
 
-    /// H1 — the kill cascade (`NPC.cs:22303-22312`): head gone →
-    /// `ai[2] += 10`, single-player dies immediately.
+    /// H1 — the kill cascade (`NPC.cs:22415-22424`): head gone →
+    /// `ai[2] += 10`; `ai[2] > 50 || netMode != 2` sets `life = -1`
+    /// (the port's `hp = -1`) and deactivates silently (`active = false`
+    /// → `moon_despawn_kill`); single-player dies on the first tick, a
+    /// host (`netMode == 2`) keeps the hand until the counter passes 50.
     #[test]
     fn b1_the_hand_dies_when_the_head_dies() {
         let mut w = world();
@@ -59774,7 +59857,27 @@ mod b1_skeletron_tests {
         w.skeletron_head_present = false;
         hand.update_skeletron_hand(&w, &player, false);
         assert_eq!(hand.ai[2], 10.0, "the +=10 counter");
-        assert_eq!(hand.hp, 0, "the SP arm dies at once");
+        assert_eq!(hand.hp, -1, "life = -1 (C# dead sentinel, NPC.cs:22420)");
+        assert!(hand.moon_despawn_kill, "active = false bypasses checkDead");
+        // The host (`netMode == 2`) keeps the hand while `ai[2] <= 50f`
+        // (`NPC.cs:22418`): five head-gone ticks reach exactly 50 alive,
+        // the sixth (60 > 50) kills.
+        let mut host = hand_at(1700.0, 1100.0);
+        for tick in 1..=5 {
+            host.update_skeletron_hand_net(&w, &player, false, 2);
+            assert_eq!(host.ai[2], tick as f32 * 10.0, "the host counter at tick {tick}");
+            assert_eq!(host.hp, host.max_hp, "the host hand stays alive at tick {tick}");
+            assert!(!host.moon_despawn_kill);
+        }
+        host.update_skeletron_hand_net(&w, &player, false, 2);
+        assert_eq!(host.ai[2], 60.0);
+        assert_eq!(host.hp, -1, "ai[2] > 50 kills on the host too");
+        assert!(host.moon_despawn_kill);
+        // The client (`netMode == 1`) takes the `!= 2` arm at once.
+        let mut client = hand_at(1700.0, 1100.0);
+        client.update_skeletron_hand_net(&w, &player, false, 1);
+        assert_eq!(client.hp, -1, "netMode != 2 dies at once");
+        assert!(client.moon_despawn_kill);
     }
 
     /// H5 — the slam FLIES: state 2 keeps its 18-speed vector until the
@@ -60107,16 +60210,23 @@ mod s1_f_13d_tests {
         assert_eq!(n.frame, 1, "ai[0] >= 40 triples the accumulator");
     }
 
-    /// The bubble: `FindFrame` carries NO case 384 — the single-frame
-    /// strip (`Main.npcFrameCount[384]` = 1, `Main.cs:67082`) rests row 0.
+    /// The bubble: `FindFrame` carries NO case 384 (`NPC.cs:67548-78323`
+    /// — the post-switch tail is `aiStyle == 39 && type != 417` only,
+    /// `:78245`), so neither `frame.Y` nor `frameCounter` is touched; the
+    /// single-frame strip (`Main.npcFrameCount[384]` = 1, `Main.cs:67082`)
+    /// rests at its SetDefaults row 0 because nothing writes it.
     #[test]
     fn s1_f_13d_the_bubble_frame_pins_zero() {
         let mut n = Npc::new(NpcKind::ForceBubble, 0.0, 0.0, 1, 0.0);
         n.frame = 3;
+        n.frame_counter = 2.5;
         for _ in 0..60 {
             n.find_frame();
-            assert_eq!(n.frame, 0, "no case 384 — the row rests at 0");
         }
+        assert_eq!(n.frame, 3, "no case 384 — FindFrame leaves frame untouched");
+        assert_eq!(n.frame_counter, 2.5, "no case 384 — frameCounter untouched");
+        // The spawn state itself is the SetDefaults row 0.
+        assert_eq!(Npc::new(NpcKind::ForceBubble, 0.0, 0.0, 1, 0.0).frame, 0);
     }
 
     /// The frame-count table + the sheet wiring: NPC_384 is 1 row, NPC_387
@@ -60707,8 +60817,10 @@ mod s1_f_13d_tests {
 
     /// The skeleton variants' humanoid strips (`Main.npcFrameCount` 322 16,
     /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:58322` —
-    /// 322-324 carry no per-type override). The blade's FindFrame holds row 0
-    /// (no case 328 arm; `Main.npcFrameCount[328]` = 1).
+    /// 322-324 carry no per-type override). `FindFrame` has no case 328
+    /// (`NPC.cs:67548-78323`; the post-switch tail is aiStyle-39 only,
+    /// `:78245`) — `frame` and `frameCounter` stay untouched, and
+    /// `Main.npcFrameCount[328]` = 1 keeps the sheet at row 0.
     #[test]
     fn w4_d38_b6_the_skeleton_and_blade_frames() {
         assert_eq!(NpcKind::SkeletonTopHat.humanoid_frame_count(), 16);
@@ -60721,8 +60833,9 @@ mod s1_f_13d_tests {
         b.frame = 0;
         b.frame_counter = 5.0;
         b.find_frame();
+        // F335 c1020: no case 328 — FindFrame leaves frameCounter untouched.
         assert_eq!(b.frame, 0, "the blade holds row 0");
-        assert_eq!(b.frame_counter, 0.0);
+        assert_eq!(b.frame_counter, 5.0, "no case 328 — frameCounter untouched");
     }
 
     // ---- W4-d38 b7 — SlimeRibbonWhite 333, SlimeRibbonYellow 334,
@@ -60845,13 +60958,14 @@ mod s1_f_13d_tests {
             assert!(g.frame >= 2, "{kind:?}: the walk lifts to row 2+");
         }
         // The 328 no-case pin: FindFrame has no case 328 (the :77828
-        // label is DoesntDespawnToInactivity), npcFrameCount[328] = 1.
+        // label is DoesntDespawnToInactivity), npcFrameCount[328] = 1;
+        // the frame and the accumulator are left untouched (F335 c1020).
         let mut blade = bare(NpcKind::PumpkingBlade);
         blade.frame = 0;
         blade.frame_counter = 9.0;
         blade.find_frame();
         assert_eq!(blade.frame, 0);
-        assert_eq!(blade.frame_counter, 0.0);
+        assert_eq!(blade.frame_counter, 9.0);
     }
 }
 
@@ -64198,8 +64312,10 @@ mod w4_d32_seal_tests {
 
     /// The skeleton variants' humanoid strips (`Main.npcFrameCount` 322 16,
     /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:58322` —
-    /// 322-324 carry no per-type override). The blade's FindFrame holds row 0
-    /// (no case 328 arm; `Main.npcFrameCount[328]` = 1).
+    /// 322-324 carry no per-type override). `FindFrame` has no case 328
+    /// (`NPC.cs:67548-78323`; the post-switch tail is aiStyle-39 only,
+    /// `:78245`) — `frame` and `frameCounter` stay untouched, and
+    /// `Main.npcFrameCount[328]` = 1 keeps the sheet at row 0.
     #[test]
     fn w4_d38_b6_the_skeleton_and_blade_frames() {
         assert_eq!(NpcKind::SkeletonTopHat.humanoid_frame_count(), 16);
@@ -64212,8 +64328,9 @@ mod w4_d32_seal_tests {
         b.frame = 0;
         b.frame_counter = 5.0;
         b.find_frame();
+        // F335 c1020: no case 328 — FindFrame leaves frameCounter untouched.
         assert_eq!(b.frame, 0, "the blade holds row 0");
-        assert_eq!(b.frame_counter, 0.0);
+        assert_eq!(b.frame_counter, 5.0, "no case 328 — frameCounter untouched");
     }
 
     // ---- W4-d38 b7 — SlimeRibbonWhite 333, SlimeRibbonYellow 334,
@@ -64336,13 +64453,14 @@ mod w4_d32_seal_tests {
             assert!(g.frame >= 2, "{kind:?}: the walk lifts to row 2+");
         }
         // The 328 no-case pin: FindFrame has no case 328 (the :77828
-        // label is DoesntDespawnToInactivity), npcFrameCount[328] = 1.
+        // label is DoesntDespawnToInactivity), npcFrameCount[328] = 1;
+        // the frame and the accumulator are left untouched (F335 c1020).
         let mut blade = bare(NpcKind::PumpkingBlade);
         blade.frame = 0;
         blade.frame_counter = 9.0;
         blade.find_frame();
         assert_eq!(blade.frame, 0);
-        assert_eq!(blade.frame_counter, 0.0);
+        assert_eq!(blade.frame_counter, 9.0);
     }
 }
 
