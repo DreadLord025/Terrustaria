@@ -177,25 +177,32 @@ pub enum SacrificeResult {
     SacrificedAndDone,
 }
 
-/// `SacrificeWhatYouCan`'s result handling (`:441-458`): both success arms arm
-/// the animation and remember `have + sacrificed`; only `AndDone` sets
-/// `_researchComplete`. Returns `(begin_animation, research_complete, remembered)`
-/// where `remembered` is the `(had, needed)` pair to store (or `None`).
+/// `SacrificeWhatYouCan`'s result handling (`UICreativeInfiniteItemsDisplay.cs:469-486`;
+/// the switch at `:473-485`): both success arms arm the animation and remember
+/// `have + sacrificed`; `AndDone` sets `_researchComplete = true` (`:475-479`)
+/// and `ButNotDone` sets it `false` (`:480-484`). The switch has no
+/// `CannotSacrifice` case, so that outcome leaves `_researchComplete`
+/// untouched — it can still be `true` from an `AndDone` whose 60->40 animation
+/// window is running (`:394-398`'s sound-64 arm). Returns
+/// `(begin_animation, research_complete, remembered)` where
+/// `research_complete` carries `Some(new value)` only for the arms that assign
+/// the flag (`None` = keep the caller's current `_researchComplete`), and
+/// `remembered` is the `(had, needed)` pair to store (or `None`).
 pub fn sacrifice_outcome(
     result: SacrificeResult,
     checked_id: i32,
     have: i32,
     sacrificed: i32,
     needed: i32,
-) -> (bool, bool, Option<(i32, i32, i32)>) {
+) -> (bool, Option<bool>, Option<(i32, i32, i32)>) {
     match result {
         SacrificeResult::SacrificedAndDone => {
-            (true, true, Some((checked_id, have + sacrificed, needed)))
+            (true, Some(true), Some((checked_id, have + sacrificed, needed)))
         }
         SacrificeResult::SacrificedButNotDone => {
-            (true, false, Some((checked_id, have + sacrificed, needed)))
+            (true, Some(false), Some((checked_id, have + sacrificed, needed)))
         }
-        SacrificeResult::CannotSacrifice => (false, false, None),
+        SacrificeResult::CannotSacrifice => (false, None, None),
     }
 }
 
@@ -287,14 +294,19 @@ mod tests {
     fn the_sacrifice_outcome_and_rebuild_gate() {
         let (anim, done, rem) =
             sacrifice_outcome(SacrificeResult::SacrificedAndDone, 8, 50, 50, 100);
-        assert!(anim && done);
+        assert!(anim);
+        assert_eq!(done, Some(true));
         assert_eq!(rem, Some((8, 100, 100)));
         let (anim2, done2, _) =
             sacrifice_outcome(SacrificeResult::SacrificedButNotDone, 8, 50, 10, 100);
-        assert!(anim2 && !done2);
+        assert!(anim2);
+        assert_eq!(done2, Some(false));
+        // `CannotSacrifice` has no switch case (`:473-485`), so the flag keeps
+        // its value (`None`) instead of a fresh `false` that would suppress the
+        // `timeLeft == 40` sound 64 of an in-flight completion animation.
         assert_eq!(
             sacrifice_outcome(SacrificeResult::CannotSacrifice, 8, 50, 0, 100),
-            (false, false, None)
+            (false, None, None)
         );
         let mut checked = -1;
         assert!(
