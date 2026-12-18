@@ -1,13 +1,13 @@
 //! W4-g32 — TileDrawing pass 5, UNION-REDUCED (docs/UNION-CONTRACT-
 //! tilepass.md §1.3): the `Draw` head/tail STEP witnesses (`draw_steps`,
-//! `TileDrawing.cs:465-533`/`:728-741`), `EnsureWindGridSize`
-//! (`:7773-7777`), `DrawSingleTile`'s layer pick (`:877-887`) + the
-//! per-cell `SetLayer` sequence (`:521-526`), the legacy draw caches
-//! (`LegacyCaches`, `:82-102`/`:6588-6622`/`:6606-6611` — the storage
+//! `TileDrawing.cs:470-544`/`:734-748`), `EnsureWindGridSize`
+//! (`:7926-7930`), `DrawSingleTile`'s layer pick (`:885-896`) + the
+//! per-cell `SetLayer` sequence (`:526-531`), the legacy draw caches
+//! (`LegacyCaches`, `:82-102`/`:6711-6745`/`:6724-6734` — the storage
 //! canonical the g29 `LEGACY_CLEAR_ORDER`/`layer_cache_clears` enums bind
 //! onto), `DrawSpecialTilesLegacy`'s empty-cache early return
-//! (`:7895-7899`) and the tile-PHASE frame orders (`frame_tile_draw_order`
-//! / `render_target_tile_order`, `Main.cs:56949-56988`/`:57296-57305`).
+//! (`:8047-8053`) and the tile-PHASE frame orders (`frame_tile_draw_order`
+//! / `render_target_tile_order`, `Main.cs:58570-58601`/`:58938-58978`).
 //!
 //! The union-exec on this branch DROPPED every piece g29's
 //! `render/tile_pass.rs` owns (contract §1.3/§2): the `LAYER_*` /
@@ -35,7 +35,7 @@
 //!   head, a FRESH unpadded area probe);
 //! * [`LegacyCaches::clear_cached_tile_draws`] — its `false`-arm `true`
 //!   return is the g30 `SpecialPoints::clear_special_block_counts` call
-//!   (the non-solid arm, `:6597`); the g29 `LegacyCacheClear`/
+//!   (the non-solid arm, `:6720`); the g29 `LegacyCacheClear`/
 //!   `LayerCacheClear` steps bind onto the fields/methods here;
 //! * [`single_tile_layer`] / [`cell_batch_layers`] — the per-cell
 //!   `SetLayer` pick the port's single atlas pass currently folds away
@@ -50,20 +50,20 @@
 //! Deviations (docs/ANALYSIS.md "The Draw orchestration (W4-g32 pass 5)",
 //! union note appended):
 //! W4-g32 — TileDrawing pass 5: the `Draw` orchestration (the head/tail
-//! sequences around the per-cell loop, `TileDrawing.cs:465-533`/`:728-741`),
-//! the screen-area maths (`GetScreenDrawArea`, `:6549-6586`), the per-call
-//! cache clears (`ClearCachedTileDraws` `:6588-6599` + `ClearLegacyCachedDraws`
-//! `:6613-6622`), the legacy special-point registry (`AddSpecialLegacyPoint`
-//! `:6606-6611`, `MAX_SPECIALS_LEGACY` `:70`), `DrawBlackHelper`
-//! (`DrawBlackHelper.cs:5-38`), `DrawLiquidBehindTiles` (`:444-463`),
-//! `EnsureWindGridSize` (`:7773-7777`), the batch-layer constants (`:791-794`)
-//! + `DrawSingleTile`'s layer pick (`:877-887`), and the **post-pass order**:
-//! `PostDrawTiles` (`:414-442`) with the `Main.cs` caller sequences
-//! (`:56949-56988` drawToScreen, `:63280-63295` DoDraw, `:57329-57358`
+//! sequences around the per-cell loop, `TileDrawing.cs:470-544`/`:734-748`),
+//! the screen-area maths (`GetScreenDrawArea`, `:6672-6709`), the per-call
+//! cache clears (`ClearCachedTileDraws` `:6711-6722` + `ClearLegacyCachedDraws`
+//! `:6736-6745`), the legacy special-point registry (`AddSpecialLegacyPoint`
+//! `:6724-6734`, `MAX_SPECIALS_LEGACY` `:70`), `DrawBlackHelper`
+//! (`DrawBlackHelper.cs:5-39`), `DrawLiquidBehindTiles` (`:449-468`),
+//! `EnsureWindGridSize` (`:7926-7930`), the batch-layer constants (`:797-800`)
+//! + `DrawSingleTile`'s layer pick (`:885-896`), and the **post-pass order**:
+//! `PostDrawTiles` (`:419-447`) with the `Main.cs` caller sequences
+//! (`:58570-58601` drawToScreen, `:64983-65026` DoDraw, `:58938-58978`
 //! render targets).
 //!
 //! The pass family: g28 (pass 1) landed the quality-light tier rebuild
-//! (`tr-render::quality_light`, `:479-495`); g30 (pass 3) landed the
+//! (`tr-render::quality_light`, `:484-500`); g30 (pass 3) landed the
 //! classification switch + `TileCounterType` registry
 //! (`render/special_points.rs`, `:534-723`). g29 (pass 2, the screen-area
 //! loop) and g31 (pass 4) were empty claims at this branch's base — the
@@ -78,11 +78,11 @@
 //!   loop's floor/ceil rect (`tiles.rs:335-341`) with C#'s truncate + clamp
 //!   + the `+4`/`-2`/`+2` walk margins;
 //! * [`draw_steps`] — the head/tail step order around the g30
-//!   `collect_special_points` walk (the two-layer split, `Main.cs:56957-
-//!   56988`);
+//!   `collect_special_points` walk (the two-layer split, `Main.cs:58570-
+//!   58601`);
 //! * [`LegacyCaches::clear_cached_tile_draws`] — its `false` return is the
 //!   g30 `SpecialPoints::clear_special_block_counts` call (the non-solid
-//!   arm, `:6597`); the registry itself stays g30's;
+//!   arm, `:6720`); the registry itself stays g30's;
 //! * [`post_draw_tiles_passes`] + [`post_pass_bucket`] — the drain order
 //!   over the g30 buckets: the pylon/trophy/lens passes (`render/pylons.rs`)
 //!   and the vine strips (`render/vines.rs`) consume their bucket instead
@@ -93,20 +93,22 @@
 //!   atlas pass currently folds away (the S1-G-13 layer-target family).
 //!
 //! Deviations (docs/ANALYSIS.md "The Draw orchestration (W4-g32 pass 5)"):
-//! * `TimeLogger` (FlushLogData/DrawCallLogData, `:467-468`) has no port
+//! * `TimeLogger` (FlushLogData/DrawCallLogData, `:472-473`) has no port
 //!   counterpart — profiling only, no pixels.
-//! * The C# null-tile arm (`:509-514`, lazy `new Tile()` + `mapTime += 60`)
+//! * The C# null-tile arm (`:513-519`, lazy `new Tile()` + `mapTime += 60`)
 //!   has no port counterpart (the tile array is dense) — g30's note.
-//! * `DebugOptions.devLightTilesCheat` (`:487-495`) / `ShowUnbreakableWall`
-//!   (`:517`) have no port toggles — fed `false` like the siblings.
+//! * `DebugOptions.devLightTilesCheat` (`:492-500`) / `ShowUnbreakableWall`
+//!   (`:522`) have no port toggles — fed `false` like the siblings.
 //! * The section-framing side effects inside `GetScreenDrawArea`
-//!   (`:6574-6585`) ride out as flags on g29's `ScreenDrawArea` (the
+//!   (`:6697-6708`) ride out as flags on g29's `ScreenDrawArea` (the
 //!   union fold; the port frames in `tr-core::framing`).
-//!   (`:6574-6585`) are returned as flags for the wiring step (the port's
+//!   (`:6697-6708`) are returned as flags for the wiring step (the port's
 //!   framing runs in `tr-core::framing`, not inside the draw rect query).
-//! * The fixed 1000 legacy slots (`:70`, `:100-102`) grow here instead of
-//!   throwing `IndexOutOfRangeException`; the cap drops the excess (the
-//!   g30 convention).
+//! * The fixed 1000 legacy slots (`:70`, `:100-102`) throw
+//!   `IndexOutOfRangeException` in C# (`AddSpecialLegacyPoint` writes
+//!   `_specialTileX[_specialTilesCount]` with no guard, `:6729-6734`);
+//!   they grow here instead and the port drops the excess — a documented
+//!   deviation (the g30 convention), not C# behaviour.
 #![allow(dead_code)] // UNWIRED — see the module doc; wiring is the family merge step.
 
 // The g29 seam's `LegacyCacheClear` + the per-layer `LayerCacheClear` stay
@@ -117,15 +119,15 @@ use super::tile_pass::{LayerCacheClear, LegacyCacheClear};
 use std::collections::HashSet;
 
 // ---------------------------------------------------------------------------
-// EnsureWindGridSize (TileDrawing.cs:7773-7777) — KEEP (contract §1.3)
+// EnsureWindGridSize (TileDrawing.cs:7926-7930) — KEEP (contract §1.3)
 // ---------------------------------------------------------------------------
 
-/// `EnsureWindGridSize` (`TileDrawing.cs:7773-7777`): re-query the area and
+/// `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`): re-query the area and
 /// `SetSize(lastTileX - firstTileX, lastTileY - firstTileY)` — the
 /// UNPADDED clamped extents, not the walk bounds. `WindGrid::set_size`
 /// (`tr-core::wind`, `WindGrid.cs:25-30`) only grows. The union binds the
 /// g29 seam to this body; the area comes from the canonical
-/// `tile_pass::get_screen_draw_area` (a FRESH probe, `:476`).
+/// `tile_pass::get_screen_draw_area` (a FRESH probe, `:7928`).
 pub(crate) fn ensure_wind_grid_size_for_tile_pass(
     area: &super::tile_pass::ScreenDrawArea,
     grid: &mut tr_core::wind::WindGrid,
@@ -137,7 +139,7 @@ pub(crate) fn ensure_wind_grid_size_for_tile_pass(
 }
 
 // ---------------------------------------------------------------------------
-// The layer pick (TileDrawing.cs:877-887, :521-526) — KEEP (g32-only)
+// The layer pick (TileDrawing.cs:885-896, :526-531) — KEEP (g32-only)
 // ---------------------------------------------------------------------------
 
 use tr_core::World;
@@ -146,13 +148,13 @@ use tr_core::World;
 // Batch layers + registry caps
 // ---------------------------------------------------------------------------
 
-/// `TileDrawing.Layer_LiquidBehindTiles` (`TileDrawing.cs:791`).
+/// `TileDrawing.Layer_LiquidBehindTiles` (`TileDrawing.cs:797`).
 pub(crate) const LAYER_LIQUID_BEHIND_TILES: u32 = 0;
-/// `TileDrawing.Layer_BehindTiles` (`TileDrawing.cs:792`).
+/// `TileDrawing.Layer_BehindTiles` (`TileDrawing.cs:798`).
 pub(crate) const LAYER_BEHIND_TILES: u32 = 1;
-/// `TileDrawing.Layer_Tiles` (`TileDrawing.cs:793`).
+/// `TileDrawing.Layer_Tiles` (`TileDrawing.cs:799`).
 pub(crate) const LAYER_TILES: u32 = 2;
-/// `TileDrawing.Layer_OverTiles` (`TileDrawing.cs:794`).
+/// `TileDrawing.Layer_OverTiles` (`TileDrawing.cs:800`).
 pub(crate) const LAYER_OVER_TILES: u32 = 3;
 
 /// `MAX_SPECIALS_LEGACY` (`TileDrawing.cs:70`): the `_specialTileX/Y`
@@ -160,36 +162,36 @@ pub(crate) const LAYER_OVER_TILES: u32 = 3;
 pub(crate) const MAX_SPECIALS_LEGACY: usize = 1000;
 
 // ---------------------------------------------------------------------------
-// GetScreenDrawArea (TileDrawing.cs:6549-6586)
+// GetScreenDrawArea (TileDrawing.cs:6672-6709)
 // ---------------------------------------------------------------------------
 
-/// `GetScreenDrawArea`'s outputs (`TileDrawing.cs:6549`): the draw offset
+/// `GetScreenDrawArea`'s outputs (`TileDrawing.cs:6672`): the draw offset
 /// plus the clamped first/last tile columns/rows. The `Draw` walk pads
 /// these further ([`draw_loop_bounds`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenDrawArea {
-    /// `drawOffSet` (`:6553`): `(offScreenRange, offScreenRange)` when
+    /// `drawOffSet` (`:6676`): `(offScreenRange, offScreenRange)` when
     /// drawing into targets, else zero.
     pub draw_offset: [f32; 2],
     pub first_x: i32,
     pub last_x: i32,
     pub first_y: i32,
     pub last_y: i32,
-    /// `Main.sectionManager.AnyUnfinishedSections` (`:6574`) — the caller
+    /// `Main.sectionManager.AnyUnfinishedSections` (`:6697`) — the caller
     /// ran `SectionTileFrameWithCheck` over the rect; returned for the
     /// wiring step (the port frames outside the query).
     pub needs_framing: bool,
-    /// `Main.sectionManager.AnyNeedRefresh` (`:6580`) — `RefreshSections`.
+    /// `Main.sectionManager.AnyNeedRefresh` (`:6703`) — `RefreshSections`.
     pub needs_refresh: bool,
 }
 
-/// `GetScreenDrawArea` (`TileDrawing.cs:6549-6573`), the pure rect maths.
+/// `GetScreenDrawArea` (`TileDrawing.cs:6672-6709`), the pure rect maths.
 /// `scaled_pos`/`scaled_size` are `Main.Camera.ScaledPosition/ScaledSize`
 /// (`Camera.cs:8-14`: unscaled + view-matrix translation). C# `(int)f`
 /// truncates toward zero — Rust `as i32` matches (saturating at the i32
 /// bounds, unreachable for screen coordinates). Note the asymmetry: the
-/// `-1f` sits INSIDE the first casts (`:6554`/`:6556`) while `+2`/`+5` sit
-/// OUTSIDE the last casts (`:6555`/`:6557`). The four clamps (`:6558-6573`)
+/// `-1f` sits INSIDE the first casts (`:6677`/`:6679`) while `+2`/`+5` sit
+/// OUTSIDE the last casts (`:6678`/`:6680`). The four clamps (`:6681-6696`)
 /// pin the rect 4 tiles inside each world edge; no first<=last guarantee.
 pub(crate) fn get_screen_draw_area(
     scaled_pos: [f32; 2],
@@ -217,16 +219,16 @@ pub(crate) fn get_screen_draw_area(
     }
 }
 
-/// The `Draw` walk bounds (`TileDrawing.cs:504-506`): rows
+/// The `Draw` walk bounds (`TileDrawing.cs:509-511`): rows
 /// `firstTileY ..< lastTileY + 4`, columns `firstTileX - 2 ..< lastTileX + 2`
 /// — returned as `(x_begin, x_end_exclusive, y_begin, y_end_exclusive)`.
-/// `DrawLiquidBehindTiles` (`:449-451`) and `PrepareForAreaDrawing`
+/// `DrawLiquidBehindTiles` (`:454-456`) and `PrepareForAreaDrawing`
 /// (`:212-214`) use the same padding.
 pub(crate) fn draw_loop_bounds(area: &ScreenDrawArea) -> (i32, i32, i32, i32) {
     (area.first_x - 2, area.last_x + 2, area.first_y, area.last_y + 4)
 }
 
-/// `EnsureWindGridSize` (`TileDrawing.cs:7773-7777`): re-query the area and
+/// `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`): re-query the area and
 /// `SetSize(lastTileX - firstTileX, lastTileY - firstTileY)` — the
 /// UNPADDED clamped extents, not the walk bounds. `WindGrid::set_size`
 /// (`tr-core::wind`, `WindGrid.cs:25-30`) only grows.
@@ -238,10 +240,10 @@ pub(crate) fn ensure_wind_grid_size(
 }
 
 // ---------------------------------------------------------------------------
-// The per-Draw rebuilds (TileDrawing.cs:498-503, :877-887)
+// The per-Draw rebuilds (TileDrawing.cs:501-508, :885-896)
 // ---------------------------------------------------------------------------
 
-/// `_martianGlow` (`TileDrawing.cs:498-499`): `b = (byte)(100f + 150f *
+/// `_martianGlow` (`TileDrawing.cs:503-504`): `b = (byte)(100f + 150f *
 /// Main.martianLight)`, `new Color(b, b, b, 0)`. `martianLight` is clamped
 /// to [0, 1] by its update (`Main.cs:18251-18259`), so the byte cast never
 /// wraps here (100..=250); the truncation still rides `as u8` semantics
@@ -251,7 +253,7 @@ pub(crate) fn martian_glow(martian_light: f32) -> [u8; 4] {
     [b, b, b, 0]
 }
 
-/// `DrawSingleTile`'s batch-layer pick (`TileDrawing.cs:877-887`):
+/// `DrawSingleTile`'s batch-layer pick (`TileDrawing.cs:885-896`):
 /// `tileTop < 0` → OverTiles; else `tileTop + tileHeight <= 16` → Tiles;
 /// else BehindTiles. The inputs are the `GetTileDrawData` outputs.
 pub(crate) fn single_tile_layer(tile_top: i32, tile_height: i32) -> u32 {
@@ -265,9 +267,9 @@ pub(crate) fn single_tile_layer(tile_top: i32, tile_height: i32) -> u32 {
 }
 
 /// The per-cell `SetLayer` sequence before classification
-/// (`TileDrawing.cs:521-526`): the solid layer draws the behind-tile liquid
+/// (`TileDrawing.cs:526-531`): the solid layer draws the behind-tile liquid
 /// first on layer 0, then both layers set `Layer_Tiles` for the cell body.
-/// `waterStyleOverride` rides the liquid call (`:524`), not the layer pick.
+/// `waterStyleOverride` rides the liquid call (`:529`), not the layer pick.
 pub(crate) fn cell_batch_layers(solid_layer: bool) -> &'static [u32] {
     if solid_layer {
         &[LAYER_LIQUID_BEHIND_TILES, LAYER_TILES]
@@ -277,8 +279,8 @@ pub(crate) fn cell_batch_layers(solid_layer: bool) -> &'static [u32] {
 }
 
 // ---------------------------------------------------------------------------
-// LegacyCaches (TileDrawing.cs:82-102, :6588-6622) — the storage canonical
-// The cache clears (TileDrawing.cs:6588-6622, :6606-6611)
+// LegacyCaches (TileDrawing.cs:82-102, :6711-6745) — the storage canonical
+// The cache clears (TileDrawing.cs:6711-6745, :6724-6734)
 // ---------------------------------------------------------------------------
 
 /// The legacy draw caches `ClearLegacyCachedDraws`/`ClearCachedTileDraws`
@@ -286,16 +288,16 @@ pub(crate) fn cell_batch_layers(solid_layer: bool) -> &'static [u32] {
 /// index values); the orchestration only owns the KEYS — the TE lookups
 /// are the d57 furniture slice's seam. `legacy_points` is the
 /// `_specialTileX/Y` pair (`:100-102`) drained by `DrawSpecialTilesLegacy`
-/// (`:7900-7907`). UNION: the g29 `LEGACY_CLEAR_ORDER`/`layer_cache_clears`
+/// (`:8054-8058`). UNION: the g29 `LEGACY_CLEAR_ORDER`/`layer_cache_clears`
 /// enums stay the ORDER canonical and bind step-by-step onto these
 /// fields/methods ([`LegacyCaches::clear_legacy_step`] /
 /// [`LegacyCaches::clear_layer_step`]); g29's `LegacySpecialPoints` and
 /// g28's stand-in legacy Vec both dropped onto this list.
-/// (`:7900-7907`).
+/// (`:8054-8058`).
 #[derive(Default)]
 pub(crate) struct LegacyCaches {
     /// `_chestPositions` (`:96`) — filled by `CacheSpecialDraws_Part2`
-    /// (`:4300-4303`, the d58 slice).
+    /// (`:4332-4334`, the d58 slice).
     pub chest: HashSet<(i32, i32)>,
     /// `_trainingDummyTileEntityPositions` (`:86`).
     pub training_dummy: HashSet<(i32, i32)>,
@@ -316,10 +318,11 @@ pub(crate) struct LegacyCaches {
 }
 
 impl LegacyCaches {
-    /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6606-6611`): append, no
+    /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6724-6734`): append, no
     /// dedup (the per-kind dictionaries dedup upstream). The C# indexes a
-    /// fixed `int[1000]` and would throw past the cap; the port drops the
-    /// excess (the g30 convention).
+    /// fixed `int[1000]` with no guard and would throw
+    /// `IndexOutOfRangeException` past the cap (`:6731-6733`); the port
+    /// drops the excess (the g30 convention — documented deviation).
     pub fn add_special_legacy_point(&mut self, x: i32, y: i32) {
         if self.legacy_points.len() >= MAX_SPECIALS_LEGACY {
             return;
@@ -327,9 +330,9 @@ impl LegacyCaches {
         self.legacy_points.push((x, y));
     }
 
-    /// `ClearLegacyCachedDraws` (`TileDrawing.cs:6613-6622`): the six
+    /// `ClearLegacyCachedDraws` (`TileDrawing.cs:6736-6745`): the six
     /// legacy dictionaries in the C#'s order, then `_specialTilesCount = 0`
-    /// — run at the head of EVERY `Draw` call, both layers (`:477`).
+    /// — run at the head of EVERY `Draw` call, both layers (`:482`).
     pub fn clear_legacy_cached_draws(&mut self) {
         for step in super::tile_pass::LEGACY_CLEAR_ORDER {
             self.clear_legacy_step(step);
@@ -347,15 +350,15 @@ impl LegacyCaches {
             LegacyCacheClear::ItemFrameTileEntityPositions => self.item_frame.clear(),
             LegacyCacheClear::DeadCellsDisplayJarTileEntityPositions => self.dead_cells_jar.clear(),
             LegacyCacheClear::WeaponRackTileEntityPositions => self.weapon_rack.clear(),
-            // `_specialTilesCount = 0` (`:6621`) — the count reset, not
+            // `_specialTilesCount = 0` (`:6744`) — the count reset, not
             // the arrays (C# keeps the stale slots; the port truncates).
             LegacyCacheClear::SpecialTilesCount => self.legacy_points.clear(),
         }
     }
 
-    /// `ClearCachedTileDraws` (`TileDrawing.cs:6588-6599`): the solid arm
+    /// `ClearCachedTileDraws` (`TileDrawing.cs:6711-6722`): the solid arm
     /// clears the display-doll + hat-rack dictionaries; the non-solid arm
-    /// calls `ClearSpecialBlockCounts` (`:6597`) — the g30 registry's
+    /// calls `ClearSpecialBlockCounts` (`:6720`) — the g30 registry's
     /// clear, bound at wiring to `special_points::SpecialPoints::
     /// clear_special_block_counts`. Returns `true` when the caller must
     /// run that seam.
@@ -390,26 +393,26 @@ impl LegacyCaches {
 }
 
 // ---------------------------------------------------------------------------
-// The Draw head/tail step order (TileDrawing.cs:465-533, :728-741) — KEEP
+// The Draw head/tail step order (TileDrawing.cs:470-544, :734-748) — KEEP
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// DrawBlackHelper (DrawBlackHelper.cs:5-38)
+// DrawBlackHelper (DrawBlackHelper.cs:5-39)
 // ---------------------------------------------------------------------------
 
-/// `DrawBlackHelper` (`DrawBlackHelper.cs:5-38`): merges consecutive
+/// `DrawBlackHelper` (`DrawBlackHelper.cs:5-39`): merges consecutive
 /// same-row black cells into one strip quad. The flush returns the quad
 /// `[x, y, w, h]` in screen space (`:34-36`: `(startX << 4, y << 4) -
 /// screenPosition + drawOffset`, width `(endX - startX) << 4`, height 16)
 /// for the wiring step to push on [`LAYER_TILES`] with `Color.Black`.
 /// Faithful quirk: `EndStrip` does NOT reset the strip — calling it twice
 /// emits the same quad twice (the C# struct leaves `startX`/`endX` alone,
-/// `:30-37`); `Draw` constructs a fresh helper per call (`:497`). The quad
+/// `:30-38`); `Draw` constructs a fresh helper per call (`:502`). The quad
 /// is also suppressed entirely while shimmer is at full strength
 /// (`startX != endX && Main.shimmerAlpha != 1f`, `:32`) — the field
 /// [`Self::shimmer_alpha`] mirrors `Main.shimmerAlpha`, fed at wiring.
 pub(crate) struct DrawBlackHelper {
-    /// The ctor's `layer` (`:5`) — `Draw` passes `Layer_Tiles` (`:497`).
+    /// The ctor's `layer` (`:5`) — `Draw` passes `Layer_Tiles` (`:502`).
     pub layer: u32,
     pub draw_offset: [f32; 2],
     /// `Main.shimmerAlpha` (`DrawBlackHelper.cs:32`): a strip emits only
@@ -443,7 +446,7 @@ impl DrawBlackHelper {
         flushed
     }
 
-    /// `EndStrip` (`DrawBlackHelper.cs:30-37`): emit the pending strip iff
+    /// `EndStrip` (`DrawBlackHelper.cs:30-38`): emit the pending strip iff
     /// `startX != endX && Main.shimmerAlpha != 1f` (the same conjunct order
     /// as the C#). No state reset (see the struct doc).
     pub fn end_strip(&mut self, screen_pos: [f32; 2]) -> Option<[f32; 4]> {
@@ -460,7 +463,7 @@ impl DrawBlackHelper {
 }
 
 // ---------------------------------------------------------------------------
-// The Draw head/tail step order (TileDrawing.cs:465-533, :728-741)
+// The Draw head/tail step order (TileDrawing.cs:470-544, :734-748)
 // ---------------------------------------------------------------------------
 
 /// One orchestration step of a `Draw(solidLayer, ..)` call, in C# order.
@@ -471,70 +474,70 @@ impl DrawBlackHelper {
 /// [`DrawStep::QualityLightTiers`] are the g28 seam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawStep {
-    /// `:469` — `_isActiveAndNotPaused = FocusHelper.AllowTileDrawingToEmitEffects`
+    /// `:474` — `_isActiveAndNotPaused = FocusHelper.AllowTileDrawingToEmitEffects`
     /// (`FocusHelper.cs:27`: `!WorldUpdateStepper.DrawnThisUpdate`).
     EffectsActiveGate,
-    /// `:470` — `_perspectivePlayer = Main.SceneMetrics.PerspectivePlayer`.
+    /// `:475` — `_perspectivePlayer = Main.SceneMetrics.PerspectivePlayer`.
     PerspectivePlayer,
-    /// `:472-475` — `Main.critterCage = false`, NON-SOLID only.
+    /// `:477-480` — `Main.critterCage = false`, NON-SOLID only.
     ResetCritterCage,
-    /// `:476` — [`ensure_wind_grid_size`].
+    /// `:481` — [`ensure_wind_grid_size`].
     EnsureWindGridSize,
-    /// `:477` — [`LegacyCaches::clear_legacy_cached_draws`].
+    /// `:482` — [`LegacyCaches::clear_legacy_cached_draws`].
     ClearLegacyCachedDraws,
-    /// `:478` — [`LegacyCaches::clear_cached_tile_draws`] (the non-solid
+    /// `:483` — [`LegacyCaches::clear_cached_tile_draws`] (the non-solid
     /// arm chains the g30 registry clear).
     ClearCachedTileDraws,
-    /// `:479-495` — the g28 `quality_light_tiers` rebuild (+ the
+    /// `:484-500` — the g28 `quality_light_tiers` rebuild (+ the
     /// devLightTilesCheat 255 pin, fed false).
     QualityLightTiers,
-    /// `:496` — `tile_pass::get_screen_draw_area` with `!Main.drawToScreen`.
+    /// `:501` — `tile_pass::get_screen_draw_area` with `!Main.drawToScreen`.
     ScreenDrawArea,
-    /// `:497` — `new DrawBlackHelper(Layer_Tiles, drawOffSet)` (the g29
+    /// `:502` — `new DrawBlackHelper(Layer_Tiles, drawOffSet)` (the g29
     /// `tile_pass::DrawBlackHelper`).
     NewBlackHelper,
-    /// `:498-499` — [`martian_glow`] (+ the `[b,b,b,0]` quad, the seam binding).
+    /// `:503-504` — [`martian_glow`] (+ the `[b,b,b,0]` quad, the seam binding).
     MartianGlow,
-    /// `:500-503` — `_lastPaintLookupKey.TileType = -1` (the paint cache
+    /// `:505-508` — `_lastPaintLookupKey.TileType = -1` (the paint cache
     /// key reset; the paint system itself is unported).
     ResetPaintKey,
-    /// `:504-727` — the padded row-major walk
+    /// `:509-732` — the padded row-major walk
     /// (`tile_pass::draw_loop_bounds`): per-cell layer ops
-    /// ([`cell_batch_layers`]), texture load (`:530-533`), the g30
-    /// classification, `DrawSingleTile` (`:724`).
-    /// `:504-727` — the padded row-major walk ([`draw_loop_bounds`]):
-    /// per-cell layer ops ([`cell_batch_layers`]), texture load (`:530-
-    /// 533`), the g30 classification, `DrawSingleTile` (`:724`).
+    /// ([`cell_batch_layers`]), texture load (`:535-538`), the g30
+    /// classification, `DrawSingleTile` (`:729`).
+    /// `:509-732` — the padded row-major walk ([`draw_loop_bounds`]):
+    /// per-cell layer ops ([`cell_batch_layers`]), texture load (`:535-
+    /// 538`), the g30 classification, `DrawSingleTile` (`:729`).
     CellLoop,
-    /// `:728` — `drawBlackHelper.EndStrip()`.
+    /// `:733` — `drawBlackHelper.EndStrip()`.
     BlackEndStrip,
-    /// `:729` — `base.RestartLayeredBatch()` (`TileDrawingBase.cs:34-40`:
+    /// `:734` — `base.RestartLayeredBatch()` (`TileDrawingBase.cs:34-40`:
     /// `Main.tileBatch.Restart()`).
     RestartLayeredBatch,
-    /// `:732` — `DrawTileCracks(1, hitReplace)`, SOLID only.
+    /// `:737` — `DrawTileCracks(1, hitReplace)`, SOLID only.
     TileCracksHitReplace,
-    /// `:733` — `DrawTileCracks(1, hitTile)`, SOLID only.
+    /// `:738` — `DrawTileCracks(1, hitTile)`, SOLID only.
     TileCracksHitTile,
-    /// `:734` — `base.RestartSpriteBatch()` (`TileDrawingBase.cs:42-50`),
+    /// `:739` — `base.RestartSpriteBatch()` (`TileDrawingBase.cs:42-50`),
     /// SOLID only.
     RestartSpriteBatch,
-    /// `:736` — `DrawSpecialTilesLegacy` (`:7893-8024`): early-returns
-    /// when `_specialTilesCount == 0` (`:7895-7898`), else
-    /// `RestartLayeredBatch` (`:7899`) + per-point `SetLayer(0, 0)`
-    /// (`:7908`). The arms are the S1-G-1e/d57 slices.
+    /// `:741` — `DrawSpecialTilesLegacy` (`:8047-8183`): early-returns
+    /// when `_specialTilesCount == 0` (`:8049-8052`), else
+    /// `RestartLayeredBatch` (`:8053`) + per-point `SetLayer(0, 0)`
+    /// (`:8062`). The arms are the S1-G-1e/d57 slices.
     SpecialTilesLegacy,
-    /// `:737-741` — the placement preview ([`placement_preview_draws`]).
+    /// `:742-747` — the placement preview ([`placement_preview_draws`]).
     PlacementPreview,
 }
 
-/// The full step sequence of one `Draw` call (`TileDrawing.cs:465-741`).
+/// The full step sequence of one `Draw` call (`TileDrawing.cs:470-748`).
 /// `preview_gates` = `(objectPreview.Active, cursorItemIconEnabled,
-/// placementPreview, captureActive)` (`:737`). The TimeLogger selections
-/// (`:467-468`) are profiling-only — omitted (module doc). UNION: this is
+/// placementPreview, captureActive)` (`:742`). The TimeLogger selections
+/// (`:472-473`) are profiling-only — omitted (module doc). UNION: this is
 /// the full head/tail enumeration witness (incl. `EffectsActiveGate`/
 /// `PerspectivePlayer` which g29 folds into `DrawLayerInputs`); the g29
 /// `draw_layer` driver is the executable canonical.
-/// (`:467-468`) are profiling-only — omitted (module doc).
+/// (`:472-473`) are profiling-only — omitted (module doc).
 pub(crate) fn draw_steps(solid_layer: bool, preview_gates: (bool, bool, bool, bool)) -> Vec<DrawStep> {
     use DrawStep::*;
     let mut steps = vec![EffectsActiveGate, PerspectivePlayer];
@@ -564,20 +567,20 @@ pub(crate) fn draw_steps(solid_layer: bool, preview_gates: (bool, bool, bool, bo
     steps
 }
 
-/// The placement-preview gate (`TileDrawing.cs:737`):
+/// The placement-preview gate (`TileDrawing.cs:742`):
 /// `TileObject.objectPreview.Active && Main.LocalPlayer.cursorItemIconEnabled
 /// && Main.placementPreview && !CaptureManager.Instance.Active`. UNION
 /// (contract §1.3): the driver binds to the g29
 /// `tile_pass::PlacementPreviewGate::draws`; this tuple form stays as the
 /// truth-table witness only.
 /// && Main.placementPreview && !CaptureManager.Instance.Active`. The draw
-/// itself (`TileObject.DrawPreview`, `:740`, opacity =
+/// itself (`TileObject.DrawPreview`, `:746`, opacity =
 /// `GetPlacementPreviewOpacity()`) is the wiring step.
 pub(crate) fn placement_preview_draws(gates: (bool, bool, bool, bool)) -> bool {
     gates.0 && gates.1 && gates.2 && !gates.3
 }
 
-/// `DrawSpecialTilesLegacy`'s head (`TileDrawing.cs:7895-7899`): the pass
+/// `DrawSpecialTilesLegacy`'s head (`TileDrawing.cs:8047-8053`): the pass
 /// restarts the layered batch ONLY when at least one legacy point is
 /// cached; an empty cache returns before any batch op.
 pub(crate) fn legacy_restarts_batch(legacy_count: usize) -> bool {
@@ -585,24 +588,25 @@ pub(crate) fn legacy_restarts_batch(legacy_count: usize) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// The tile-phase frame orders (Main.cs:56949-56988, :57296-57305) — KEEP
+// The tile-phase frame orders (Main.cs:58570-58601, :58938-58978) — KEEP
 // ---------------------------------------------------------------------------
 
-/// One tile-draw phase of the drawToScreen frame (`Main.cs:56949-56988` /
-/// the `DoDraw` path `:63280-63295`): NON-SOLID first, its post passes,
-/// the waterfalls, then SOLID and its post passes. UNION: this tile-PHASE
-/// granularity complements the g29 `tile_pass::walls_tiles_npcs_order`
-/// NPC-relative skeleton (its `render_target_layer_order` dropped here).
-// DrawLiquidBehindTiles (TileDrawing.cs:444-463)
+/// One tile-draw phase of the drawToScreen frame (`Main.cs:58570-58601` /
+/// the `DoDraw_WallsTilesNPCs` path `:64983-65026`): NON-SOLID first, its
+/// post passes, the waterfalls, then SOLID and its post passes. UNION: this
+/// tile-PHASE granularity complements the g29
+/// `tile_pass::walls_tiles_npcs_order` NPC-relative skeleton (its
+/// `render_target_layer_order` dropped here).
+// DrawLiquidBehindTiles (TileDrawing.cs:449-468)
 // ---------------------------------------------------------------------------
 
-/// The `DrawLiquidBehindTiles` cell walk (`TileDrawing.cs:449-458`): the
+/// The `DrawLiquidBehindTiles` cell walk (`TileDrawing.cs:454-463`): the
 /// same padded rect as `Draw`, but the ONLY gate is `tile != null` — no
 /// `active()`, no layer match (inactive cells still draw their behind-
-/// liquid). Every cell sets layer 0 (`:456`) and calls
-/// `DrawTile_LiquidBehindTile(solidLayer: false, ..)` (`:457`, the ported
+/// liquid). Every cell sets layer 0 (`:461`) and calls
+/// `DrawTile_LiquidBehindTile(solidLayer: false, ..)` (`:462`, the ported
 /// `render/liquids.rs::draw_tile_liquid_behind`). The head/tail are
-/// `Main.tileBatch.Restart()` (`:446`) / `End()` (`:461`). The dense port
+/// `Main.tileBatch.Restart()` (`:451`) / `End()` (`:466`). The dense port
 /// array maps `tile != null` to an in-bounds read.
 pub(crate) fn draw_liquid_behind_tiles_cells(world: &World, area: &ScreenDrawArea) -> Vec<(i32, i32)> {
     let (x0, x1, y0, y1) = draw_loop_bounds(area);
@@ -618,47 +622,47 @@ pub(crate) fn draw_liquid_behind_tiles_cells(world: &World, area: &ScreenDrawAre
 }
 
 // ---------------------------------------------------------------------------
-// PostDrawTiles + the caller order (TileDrawing.cs:414-442, Main.cs)
+// PostDrawTiles + the caller order (TileDrawing.cs:419-447, Main.cs)
 // ---------------------------------------------------------------------------
 
-/// One `PostDrawTiles` pass (`TileDrawing.cs:414-442`), in C# call order.
+/// One `PostDrawTiles` pass (`TileDrawing.cs:419-447`), in C# call order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PostPass {
-    /// `:421` — `DrawMultiTileVines` (`:8829`).
+    /// `:426` — `DrawMultiTileVines` (`:9016`).
     MultiTileVines,
-    /// `:422` — `DrawMultiTileGrass` (`:8738`).
+    /// `:427` — `DrawMultiTileGrass` (`:8925`).
     MultiTileGrass,
-    /// `:423` — `DrawVoidLenses` (`:8708`).
+    /// `:428` — `DrawVoidLenses` (`:8895`).
     VoidLenses,
-    /// `:424` — `DrawTeleportationPylons` (`:8639`).
+    /// `:429` — `DrawTeleportationPylons` (`:8825`).
     TeleportationPylons,
-    /// `:425` — `DrawMasterTrophies` (`:8597`).
+    /// `:430` — `DrawMasterTrophies` (`:8781`).
     MasterTrophies,
-    /// `:426` — `DrawGrass` (`:8326`).
+    /// `:431` — `DrawGrass` (`:8507`).
     Grass,
-    /// `:427` — `DrawAnyDirectionalGrass` (`:8383`).
+    /// `:432` — `DrawAnyDirectionalGrass` (`:8565`).
     AnyDirectionalGrass,
-    /// `:428` — `DrawTrees` (`:8052`).
+    /// `:433` — `DrawTrees` (`:8211`).
     Trees,
-    /// `:429` — `DrawVines` (`:8890`).
+    /// `:434` — `DrawVines` (`:9077`).
     Vines,
-    /// `:430` — `DrawReverseVines` (`:8903`).
+    /// `:435` — `DrawReverseVines` (`:9092`).
     ReverseVines,
-    /// `:433` — `_natureRenderer.DrawAfterAllObjects(beginner)` (the
-    /// LitNature shader flush, after `spriteBatch.End()` `:431`).
+    /// `:438` — `_natureRenderer.DrawAfterAllObjects(beginner)` (the
+    /// LitNature shader flush, after `spriteBatch.End()` `:436`).
     NatureAfterAll,
-    /// `:438` — `DrawEntities_HatRacks` (`:8039`), SOLID layer, FIRST.
+    /// `:443` — `DrawEntities_HatRacks` (`:8198`), SOLID layer, FIRST.
     HatRacks,
-    /// `:439` — `DrawEntities_DisplayDolls` (`:8026`), SOLID layer, SECOND.
+    /// `:444` — `DrawEntities_DisplayDolls` (`:8185`), SOLID layer, SECOND.
     DisplayDolls,
 }
 
-/// `PostDrawTiles(solidLayer)` (`TileDrawing.cs:414-442`): the non-solid
+/// `PostDrawTiles(solidLayer)` (`TileDrawing.cs:419-447`): the non-solid
 /// arm drains the ten nature/object passes in this exact order inside one
-/// Deferred/AlphaBlend batch (`:419-431`), then the nature flush (`:433`);
+/// Deferred/AlphaBlend batch (`:424-436`), then the nature flush (`:438`);
 /// the solid arm draws ONLY the two clothing TE passes, hat racks BEFORE
-/// display dolls (`:438-439`), each in its own Immediate-mode batch
-/// (`:8028`/`:8041`).
+/// display dolls (`:443-444`), each in its own Immediate-mode batch
+/// (`:8187`/`:8200`).
 pub(crate) fn post_draw_tiles_passes(solid_layer: bool) -> &'static [PostPass] {
     use PostPass::*;
     if solid_layer {
@@ -681,10 +685,13 @@ pub(crate) fn post_draw_tiles_passes(solid_layer: bool) -> &'static [PostPass] {
 }
 
 /// The registry bucket each post pass drains — the `int num = N` head of
-/// each pass (`TileDrawing.cs:8056`/`:8330`/`:8387`/`:8599`/`:8641`/
-/// `:8710`/`:8742`/`:8833`/`:8894`/`:8907`). The indices are the g30
-/// `TileCounterType` discriminants (`:21-35`); spelled as literals here so
-/// this module compiles without the g30 branch — the family merge
+/// each pass (`TileDrawing.cs:8215`/`:8216` Trees, `:8511`/`:8512` Grass,
+/// `:8929`/`:8930` MultiTileGrass, `:9020`/`:9021` MultiTileVines,
+/// `:9081`/`:9082` Vines, `:8897`/`:8898` VoidLenses, `:9096`/`:9097`
+/// ReverseVines, `:8827`/`:8828` TeleportationPylons, `:8783`/`:8784`
+/// MasterTrophies, `:8569`/`:8570` AnyDirectionalGrass). The indices are the
+/// g30 `TileCounterType` discriminants (`:21-35`); spelled as literals here
+/// so this module compiles without the g30 branch — the family merge
 /// keep-ones the enum. `None` = no bucket (the nature flush + the two TE
 /// passes iterate their own dictionaries).
 pub(crate) fn post_pass_bucket(pass: PostPass) -> Option<usize> {
@@ -704,48 +711,52 @@ pub(crate) fn post_pass_bucket(pass: PostPass) -> Option<usize> {
     }
 }
 
-/// One tile-draw phase of the drawToScreen frame (`Main.cs:56949-56988` /
-/// the `DoDraw` path `:63280-63295`): NON-SOLID first, its post passes,
-/// the waterfalls, then SOLID and its post passes.
+/// One tile-draw phase of the drawToScreen frame (`Main.cs:58570-58601` /
+/// the `DoDraw_WallsTilesNPCs` path `:64983-65026`): NON-SOLID first, its
+/// post passes, the waterfalls, then SOLID and its post passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameTileStep {
-    /// `Main.cs:57527` — `DrawLiquidBehindTiles(waterStyle)` inside the
-    /// BACKGROUND `DrawLiquid` (`:57524-57528`), before the tile passes.
+    /// `Main.cs:59136` — `TilesRenderer.DrawLiquidBehindTiles(waterStyle)`
+    /// inside the BACKGROUND `DrawLiquid` (`:59126-59143`, the `if (bg)`
+    /// arm `:59134-59137`), before the tile passes.
     LiquidBehindTilesPass,
-    /// `Main.cs:56957`/`:56961` (`DoDraw_Tiles_NonSolid`, `:63363`).
+    /// `Main.cs:58570`/`:58574` (`DrawTiles(solidLayer: false)`); the DoDraw
+    /// arm is `DoDraw_Tiles_NonSolid` (`:65076`, `:65080-65082`).
     DrawNonSolid,
-    /// `Main.cs:56963` (`DrawTileEntities(false)`, `:21758-21761` →
-    /// `PostDrawTiles(false)`; gated by `!DebugOptions.hideTiles2`
-    /// `:63372-63375` in the DoDraw path).
+    /// `Main.cs:58576` (`DrawTileEntities(solidLayer: false)` →
+    /// `TilesRenderer.PostDrawTiles(false)`, `:22177-22180`; gated by
+    /// `!DebugOptions.hideTiles2` `:65090-65093` in the DoDraw path).
     PostNonSolid,
-    /// `Main.cs:56968-56969` — `FindWaterfalls(forced: true)` + `Draw`
-    /// (`DoDraw_Waterfalls`, `:63310-63319`).
+    /// `Main.cs:58581-58582` — `FindWaterfalls(forced: true)` + `Draw`
+    /// (`DoDraw_Waterfalls`, `:65028-65038`).
     Waterfalls,
-    /// `Main.cs:56982`/`:56986` (`DoDraw_Tiles_Solid`, `:63328`).
+    /// `Main.cs:58595`/`:58599` (`DrawTiles(solidLayer: true)`); the DoDraw
+    /// arm is `DoDraw_Tiles_Solid` (`:65040`, `:65044-65047`).
     DrawSolid,
-    /// `Main.cs:56988` (`DrawTileEntities(true)`; gated by
-    /// `!DebugOptions.hideTiles` `:63341-63344` in the DoDraw path).
+    /// `Main.cs:58601` (`DrawTileEntities(true)`); gated by
+    /// `!DebugOptions.hideTiles` `:65059-65062` in the DoDraw path.
     PostSolid,
 }
 
-/// The drawToScreen tile-phase order (`Main.cs:56949-56988`): the
+/// The drawToScreen tile-phase order (`Main.cs:58570-58601`): the
 /// behind-tile liquid rides the background-water pass, then non-solid
 /// Draw + Post, waterfalls, solid Draw + Post. Each `DrawTiles` wraps
-/// `TilesRenderer.Begin/Draw/End` (`Main.cs:21820-21831`).
+/// `TilesRenderer.Begin/Draw/End` (`Main.cs:22239-22259`).
 pub(crate) fn frame_tile_draw_order() -> &'static [FrameTileStep] {
     use FrameTileStep::*;
     &[LiquidBehindTilesPass, DrawNonSolid, PostNonSolid, Waterfalls, DrawSolid, PostSolid]
 }
 
-/// The render-target capture order (`Main.cs:57296-57305`:
+/// The render-target capture order (`Main.cs:58905-58906`:
 /// `tileTarget.UpdateContent(RenderTiles)` then
-/// `tile2Target.UpdateContent(RenderTiles2)`; the bodies `:57329-57358`):
-/// SOLID first (`RenderTiles`, `:57336`), then non-solid (`RenderTiles2`,
-/// `:57357`) — the REVERSE of the screen path, and NO post passes here
-/// (the `PostDrawTiles` calls run at composite time, `:63343`/`:63374`).
+/// `tile2Target.UpdateContent(RenderTiles2)`; the bodies
+/// `:58938-58978`): SOLID first (`RenderTiles`, `:58945`), then non-solid
+/// (`RenderTiles2`, `:58966`) — the REVERSE of the screen path, and NO
+/// post passes here (the `PostDrawTiles` calls run at composite time,
+/// `:65061`/`:65092`).
 /// The g29 fold (contract §1.3): the solid target is gated on
-/// `!DebugOptions.hideTiles` (`:57334`), the non-solid on
-/// `!DebugOptions.hideTiles2` (`:57355`) — no port toggles, fed true.
+/// `!DebugOptions.hideTiles` (`:58943`), the non-solid on
+/// `!DebugOptions.hideTiles2` (`:58964`) — no port toggles, fed true.
 pub(crate) fn render_target_tile_order() -> &'static [FrameTileStep] {
     use FrameTileStep::*;
     &[DrawSolid, DrawNonSolid]
@@ -771,7 +782,7 @@ mod tests {
         }
     }
 
-    /// Witness: `GetScreenDrawArea` (`TileDrawing.cs:6551-6573`) — the
+    /// Witness: `GetScreenDrawArea` (`TileDrawing.cs:6672-6709`) — the
     /// `-1f` inside the first casts, `+2`/`+5` outside the last, the four
     /// edge clamps, and the offscreen offset only when drawing to targets.
     #[test]
@@ -780,21 +791,21 @@ mod tests {
         // (160+160)/16+2 = 22; last_y = (160+128)/16+5 = 23.
         let a = get_screen_draw_area([160.0, 160.0], [160.0, 128.0], false, 192.0, 1000, 800, false, false);
         assert_eq!((a.first_x, a.last_x, a.first_y, a.last_y), (9, 22, 9, 23));
-        assert_eq!(a.draw_offset, [0.0, 0.0], "drawToScreen: no offset (:6553)");
+        assert_eq!(a.draw_offset, [0.0, 0.0], "drawToScreen: no offset (:6676)");
         // Into targets: off = 192 both axes; first_x = (160-192)/16-1 =
         // -3 -> clamp 4; last_x = (160+160+192)/16+2 = 34.
         let b = get_screen_draw_area([160.0, 160.0], [160.0, 128.0], true, 192.0, 1000, 800, false, false);
         assert_eq!(b.draw_offset, [192.0, 192.0]);
         assert_eq!((b.first_x, b.last_x), (4, 34));
-        // The world-edge clamps (:6562-6573): a tiny world pins last to
+        // The world-edge clamps (:6685-6696): a tiny world pins last to
         // max-4 even when first > last (no reorder in C#).
         let c = get_screen_draw_area([160.0, 160.0], [160.0, 128.0], false, 0.0, 20, 20, true, true);
         assert_eq!((c.first_x, c.last_x, c.first_y, c.last_y), (9, 16, 9, 16));
-        assert!(c.needs_framing && c.needs_refresh, ":6574-6585 flags ride out");
+        assert!(c.needs_framing && c.needs_refresh, ":6697-6708 flags ride out");
     }
 
     /// Witness: C# `(int)f` truncates toward ZERO, not floor
-    /// (`TileDrawing.cs:6554-6557`): pos -100 + size 92 = -8 -> -0.5 ->
+    /// (`TileDrawing.cs:6677-6680`): pos -100 + size 92 = -8 -> -0.5 ->
     /// `(int)(-0.5) = 0`, so last_x = 0+2 = 2 (floor would give 1) and
     /// last_y = 0+5 = 5. The +2/+5 sit OUTSIDE the cast.
     #[test]
@@ -806,13 +817,13 @@ mod tests {
     }
 
     /// Witness: the `Draw` walk pads the clamped area (`TileDrawing.cs:
-    /// 504-506`): rows `firstY ..< lastY+4`, cols `firstX-2 ..< lastX+2`.
+    /// 509-511`): rows `firstY ..< lastY+4`, cols `firstX-2 ..< lastX+2`.
     #[test]
     fn w4_g32_the_walk_bounds_pad_the_area() {
         assert_eq!(draw_loop_bounds(&area(9, 22, 9, 23)), (7, 24, 9, 27));
     }
 
-    /// Witness: `EnsureWindGridSize` (`TileDrawing.cs:7773-7777`) sizes
+    /// Witness: `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`) sizes
     /// the grid to the UNPADDED extents and `SetSize` only grows
     /// (`WindGrid.cs:25-30` — a same-or-smaller size keeps the stamps, a
     /// growth reallocates and zeroes them).
@@ -833,7 +844,7 @@ mod tests {
         assert_eq!(grid.get_wind_time(5, 5, 20).direction_x, 0, "realloc zeroes");
     }
 
-    /// Witness: `_martianGlow` (`TileDrawing.cs:498-499`) — the byte
+    /// Witness: `_martianGlow` (`TileDrawing.cs:503-504`) — the byte
     /// `(byte)(100f + 150f * martianLight)` on all three channels, alpha 0.
     #[test]
     fn w4_g32_the_martian_glow_is_the_byte_ramp() {
@@ -842,7 +853,7 @@ mod tests {
         assert_eq!(martian_glow(1.0), [250, 250, 250, 0]);
     }
 
-    /// Witness: `DrawSingleTile`'s layer pick (`TileDrawing.cs:877-887`)
+    /// Witness: `DrawSingleTile`'s layer pick (`TileDrawing.cs:885-896`)
     /// — tileTop < 0 wins FIRST (OverTiles even for tall tiles), the
     /// <= 16 sum boundary is inclusive, everything else BehindTiles.
     #[test]
@@ -855,12 +866,12 @@ mod tests {
         assert_eq!(
             (LAYER_LIQUID_BEHIND_TILES, LAYER_BEHIND_TILES, LAYER_TILES, LAYER_OVER_TILES),
             (0, 1, 2, 3),
-            "the static ctor values (:791-794)"
+            "the static ctor values (:797-800)"
         );
     }
 
-    /// Witness: the per-cell `SetLayer` sequence (`TileDrawing.cs:521-
-    /// 526`): solid cells draw the behind-liquid on layer 0 first, then
+    /// Witness: the per-cell `SetLayer` sequence (`TileDrawing.cs:526-
+    /// 531`): solid cells draw the behind-liquid on layer 0 first, then
     /// both layers switch to Layer_Tiles for the cell body.
     #[test]
     fn w4_g32_the_cell_layer_sequence() {
@@ -869,11 +880,12 @@ mod tests {
     }
 
     /// Witness (REBIND, contract §3): `AddSpecialLegacyPoint`
-    /// (`TileDrawing.cs:6606-6611`) appends without dedup and honours the
-    /// 1000-slot cap (`:70`) — retargeted onto the `LegacyCaches` storage
-    /// canonical (the g29 `LegacySpecialPoints` dropped).
-    /// Witness: `AddSpecialLegacyPoint` (`TileDrawing.cs:6606-6611`)
-    /// appends without dedup and honours the 1000-slot cap (`:70`).
+    /// (`TileDrawing.cs:6724-6734`) appends without dedup. The C# body
+    /// indexes the fixed `_specialTileX/Y = new int[1000]` arrays with NO
+    /// bounds guard (`:6731-6733`), so index 1000 throws
+    /// `IndexOutOfRangeException`; the Rust port's drop-past-cap is a
+    /// documented DEVIATION (`MAX_SPECIALS_LEGACY` `:70`), not C#
+    /// behaviour.
     #[test]
     fn w4_g32_the_legacy_points_append_and_cap_at_1000() {
         let mut c = LegacyCaches::default();
@@ -883,13 +895,15 @@ mod tests {
         for i in 0..(MAX_SPECIALS_LEGACY + 5) {
             c.add_special_legacy_point(i as i32, 0);
         }
+        // Deviation: C# writes past `int[1000]` and throws; the port keeps
+        // the first `MAX_SPECIALS_LEGACY` points and drops the excess.
         assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
         assert_eq!(c.legacy_points[2], (0, 0));
     }
 
-    /// Witness: `ClearLegacyCachedDraws` (`TileDrawing.cs:6613-6622`)
+    /// Witness: `ClearLegacyCachedDraws` (`TileDrawing.cs:6736-6745`)
     /// clears the six legacy caches + the point count but NOT the two
-    /// clothing dictionaries; `ClearCachedTileDraws(true)` (`:6590-6594`)
+    /// clothing dictionaries; `ClearCachedTileDraws(true)` (`:6713-6717`)
     /// clears exactly those two and does NOT chain the registry clear.
     /// UNION: also pins the per-step g29-enum bindings (the ORDER
     /// canonical driving this storage).
@@ -908,7 +922,7 @@ mod tests {
         assert!(c.legacy_points.is_empty());
         assert!(c.chest.is_empty() && c.training_dummy.is_empty() && c.food_platter.is_empty());
         assert!(c.item_frame.is_empty() && c.dead_cells_jar.is_empty() && c.weapon_rack.is_empty());
-        assert!(!c.display_doll.is_empty() && !c.hat_rack.is_empty(), ":6613-6622 leaves the clothing pair");
+        assert!(!c.display_doll.is_empty() && !c.hat_rack.is_empty(), ":6736-6745 leaves the clothing pair");
         assert!(!c.clear_cached_tile_draws(true), "solid: no registry clear");
         assert!(c.display_doll.is_empty() && c.hat_rack.is_empty());
         // The g29 per-step binding: each LayerCacheClear step clears
@@ -919,7 +933,7 @@ mod tests {
         assert!(c.clear_layer_step(LayerCacheClear::SpecialBlockCounts));
     }
 
-    /// Witness: `ClearCachedTileDraws(false)` (`TileDrawing.cs:6595-6598`)
+    /// Witness: `ClearCachedTileDraws(false)` (`TileDrawing.cs:6718-6721`)
     /// signals the `ClearSpecialBlockCounts` chain (the g30 registry seam)
     /// and leaves the clothing dictionaries alone.
     #[test]
@@ -931,7 +945,7 @@ mod tests {
         assert!(!c.display_doll.is_empty() && !c.hat_rack.is_empty());
     }
 
-    /// Witness: `DrawBlackHelper` (`DrawBlackHelper.cs:17-37`) merges
+    /// Witness: `DrawBlackHelper` (`DrawBlackHelper.cs:17-38`) merges
     /// consecutive same-row cells, flushes on a gap with the `<< 4` pixel
     /// maths, and `EndStrip` does NOT reset (a second call re-emits).
     #[test]
@@ -946,7 +960,7 @@ mod tests {
         assert_eq!(h.end_strip(sp), Some([144.0, 160.0, 16.0, 16.0]));
         // The C# quirk: EndStrip leaves startX/endX, so it re-emits.
         assert_eq!(h.end_strip(sp), Some([144.0, 160.0, 16.0, 16.0]));
-        // A fresh helper (Draw constructs one per call, :497) emits nothing.
+        // A fresh helper (Draw constructs one per call, :502) emits nothing.
         assert_eq!(DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 0.0).end_strip(sp), None);
     }
 
@@ -978,15 +992,15 @@ mod tests {
         let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 1.0);
         assert_eq!(h.draw_black(5, 10, sp), None);
         assert_eq!(h.draw_black(5, 11, sp), None, "row-break flush gated (:24 calls EndStrip)");
-        assert_eq!(h.end_strip(sp), None, "epilogue gated (:728)");
+        assert_eq!(h.end_strip(sp), None, "epilogue gated (:733)");
         // Any partially-transparent shimmer keeps the strip.
         let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 0.5);
         assert_eq!(h.draw_black(5, 10, sp), None);
         assert_eq!(h.end_strip(sp), Some([80.0, 160.0, 16.0, 16.0]));
     }
 
-    /// Witness: the NON-SOLID `Draw` step order (`TileDrawing.cs:465-
-    /// 741`): the critter-cage reset is non-solid only, no crack steps,
+    /// Witness: the NON-SOLID `Draw` step order (`TileDrawing.cs:470-
+    /// 748`): the critter-cage reset is non-solid only, no crack steps,
     /// the legacy pass after RestartLayeredBatch, preview gated off.
     #[test]
     fn w4_g32_the_non_solid_draw_step_order() {
@@ -1002,10 +1016,10 @@ mod tests {
         );
     }
 
-    /// Witness: the SOLID `Draw` step order (`TileDrawing.cs:730-735`):
+    /// Witness: the SOLID `Draw` step order (`TileDrawing.cs:737-739`):
     /// hitReplace cracks BEFORE hitTile, RestartSpriteBatch after both,
     /// then the legacy pass; the preview arm appends when all four gates
-    /// pass (`:737`).
+    /// pass (`:742`).
     #[test]
     fn w4_g32_the_solid_draw_step_order() {
         assert_eq!(
@@ -1021,12 +1035,11 @@ mod tests {
         );
     }
 
-    /// Witness: the placement-preview gate (`TileDrawing.cs:737`) — all
+    /// Witness: the placement-preview gate (`TileDrawing.cs:742`) — all
     /// three flags required, an active capture blocks it; the legacy pass
-    /// restarts the batch only with cached points (`:7895-7899`). UNION:
+    /// restarts the batch only with cached points (`:8047-8053`). UNION:
     /// also pins the tuple form against the g29 gate struct (the driver
     /// binds to `PlacementPreviewGate::draws`).
-    /// restarts the batch only with cached points (`:7895-7899`).
     #[test]
     fn w4_g32_the_preview_gate_truth_table() {
         assert!(placement_preview_draws((true, true, true, false)));
@@ -1054,7 +1067,7 @@ mod tests {
         }
     }
 
-    /// Witness: `DrawLiquidBehindTiles` (`TileDrawing.cs:449-458`) walks
+    /// Witness: `DrawLiquidBehindTiles` (`TileDrawing.cs:454-463`) walks
     /// the same padded rect but gates ONLY on the tile existing — an
     /// INACTIVE cell still draws its behind-liquid; out-of-bounds rows
     /// are skipped (the dense-array stand-in for `tile != null`).
@@ -1070,12 +1083,12 @@ mod tests {
         let cells = draw_liquid_behind_tiles_cells(&world, &a);
         assert_eq!(cells.len(), 16, "4 cols x 4 in-bounds rows");
         assert!(cells.contains(&(3, 4)));
-        assert!(cells.contains(&(4, 4)), "no active() gate (:454)");
+        assert!(cells.contains(&(4, 4)), "no active() gate (:459)");
         assert!(!cells.contains(&(2, 8)), "OOB row skipped");
-        assert_eq!(cells[0], (2, 4), "row-major, y outer (:449-451)");
+        assert_eq!(cells[0], (2, 4), "row-major, y outer (:454-456)");
     }
 
-    /// Witness: `PostDrawTiles(false)` (`TileDrawing.cs:421-433`) — the
+    /// Witness: `PostDrawTiles(false)` (`TileDrawing.cs:426-438`) — the
     /// ten-pass drain order, NatureAfterAll LAST after the batch End.
     #[test]
     fn w4_g32_the_non_solid_post_pass_order() {
@@ -1089,7 +1102,7 @@ mod tests {
         );
     }
 
-    /// Witness: `PostDrawTiles(true)` (`TileDrawing.cs:435-441`) — ONLY
+    /// Witness: `PostDrawTiles(true)` (`TileDrawing.cs:440-446`) — ONLY
     /// the two clothing passes, HAT RACKS FIRST.
     #[test]
     fn w4_g32_the_solid_post_pass_order() {
@@ -1097,8 +1110,11 @@ mod tests {
     }
 
     /// Witness: each post pass drains its `int num = N` bucket
-    /// (`TileDrawing.cs:8056/:8330/:8387/:8599/:8641/:8710/:8742/:8833/
-    /// :8894/:8907`) — the g30 TileCounterType discriminants (`:21-35`).
+    /// (`TileDrawing.cs:8216` Trees / `:8512` Grass / `:8930` MultiTileGrass
+    /// / `:9021` MultiTileVines / `:9082` Vines / `:8898` VoidLenses /
+    /// `:9097` ReverseVines / `:8828` TeleportationPylons / `:8784`
+    /// MasterTrophies / `:8570` AnyDirectionalGrass) — the g30
+    /// TileCounterType discriminants (`:21-35`).
     #[test]
     fn w4_g32_the_post_pass_bucket_indices() {
         assert_eq!(post_pass_bucket(Trees), Some(0));
@@ -1121,8 +1137,8 @@ mod tests {
     }
 
     /// Witness: the frame-level tile phase order — drawToScreen runs
-    /// NON-SOLID first (`Main.cs:56957-56988`), the render-target capture
-    /// runs SOLID first (`Main.cs:57296-57305`) with NO post passes.
+    /// NON-SOLID first (`Main.cs:58570-58601`), the render-target capture
+    /// runs SOLID first (`Main.cs:58938-58978`) with NO post passes.
     #[test]
     fn w4_g32_the_frame_tile_phase_orders() {
         use FrameTileStep::*;
