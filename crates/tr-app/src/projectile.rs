@@ -311,10 +311,11 @@ fn flames_faded(p: &Projectile) -> bool {
 /// rides [`flames_faded`] above, `:12460-12467`). The C# gate wraps
 /// `Damage()` whole (`:12433`); the port carries it in each damage walk.
 ///
-/// Claimed elsewhere (cross-notes, NOT re-ported here):
-/// * 188 `localAI[0] < 5` — W4-d4's DOC-SWEEP gate (tip 509b9943c);
-/// * aiStyle 15 `ai[0] == 0 && localAI[1] <= 12` — already ported in
-///   `flail_damage_adjust` (`:12448`, the hold's first 12 ticks).
+/// F293 c1767: the aiStyle-15 held-state term (`aiStyle == 15 && ai[0] == 0
+/// && localAI[1] <= 12`, `:12448`/`:12394`) is ported HERE, unconditional —
+/// it wraps every damage walk like the C# `Damage_CanDealDamage`, not just
+/// the `flail.is_some()` path of `flail_damage_adjust`. The 188 launch ramp
+/// is ported at the `FLAMES_TRAP` arm below (H1-12).
 ///
 /// PROJ-171 RETIRE: the row-less conditional terms are now ported ARM-TOTAL
 /// (434/451/631/537/261/818/281/511-513/1128/1092 `:12448`, 1091/1122
@@ -408,6 +409,15 @@ fn damage_kind_gate_refuses(p: &Projectile) -> bool {
         return true;
     }
     let style = proj_data(p.kind).map(|d| d.ai_style);
+    // `:12394`/`:12448` — the aiStyle-15 flail family's held state: while
+    // held (`ai[0] == 0`, the `NewProjectile` default, `:10985-10986`) and
+    // inside the first 12 charge ticks (`localAI[1] <= 12`) the head deals
+    // nothing. `Damage_CanDealDamage` wraps the whole `Damage()` (PVE, PVP
+    // and EVP), so the refusal is unconditional here; the copy inside
+    // `flail_damage_adjust` only ran when `FlailInputs` was passed.
+    if style == Some(15) && p.ai[0] == 0.0 && p.local_ai[1] <= 12.0 {
+        return true;
+    }
     // `:12448` — `aiStyle == 31 || aiStyle == 32`: the sprays are
     // harmless (the 145 + the seven W4-d18 solution rows; 32 row-less).
     if matches!(style, Some(31 | 32)) {
@@ -9439,21 +9449,33 @@ impl Projectile {
                 None => self.vel,
             };
         }
-        // `HandleMovement`'s `flag` (`:17896-17899`, the arm at `:17904`):
-        // the per-aiStyle velocity chain вЂ” the flail's bounce handler вЂ” runs
-        // only when the move CHANGED the velocity (a blocked axis). Without
-        // the gate the handler's unconditional state-1 arm would stagger
-        // every fly-out tick.
+        // `HandleMovement`'s `flag` (`:17912-17915`) gates the aiStyle-15
+        // bounce handler (`:19340-19343`): only when the collision CHANGED
+        // the velocity (a blocked axis). Without the gate the handler's
+        // unconditional state-1 arm would stagger every fly-out tick.
+        //
+        // F293 c1778: the C# coordinates at that call are NOT the port's
+        // probe state:
+        //  * `velocity` at `:44434` (`Vector2 vector = velocity`) is the
+        //    CLIPPED DISPLACEMENT accumulated by `Collision.TileCollision`
+        //    (`zero += velocity` / `velocity = zero`, `:17807-17810`), not
+        //    the blocked-axis-zeroed velocity the probe leaves in `self.vel`;
+        //  * `position` is still the PRE-MOVE top-left: the C# never moves
+        //    it in `HandleMovement` (`position = vector + vector13` keeps
+        //    the old top-left plus the slope correction), and `UpdatePosition`
+        //    (`:20460-20466`) adds the final velocity AFTER the bounce. So
+        //    `position -= vector` (`:44472`) subtracts the clipped
+        //    displacement from the pre-move position, then the post-bounce
+        //    velocity is added (`wetVelocity = velocity` at `:44488-44491`
+        //    makes the add identical wet or dry).
+        // Emulate exactly: roll the probe back to `pos_before`, hand the
+        // clipped displacement to the handler as its `vector`, then add the
+        // post-bounce velocity.
         if last_velocity != self.vel {
-            self.ai_flail_bounce(last_velocity);
-            if wet_factor.is_some() {
-                // F086 c1558 — `AI_015_HandleMovementCollision` ends with
-                // `if (wet) { wetVelocity = velocity; }` (`:44488-44491`): the
-                // post-bounce velocity overrides the scaled wet velocity, and
-                // `UpdatePosition` (`:20460-20462`) adds it unscaled. Replace
-                // the displacement with the full post-bounce velocity.
-                self.pos = pos_before + self.vel;
-            }
+            let displaced = self.pos - pos_before;
+            self.pos = pos_before;
+            self.ai_flail_bounce(last_velocity, displaced);
+            self.pos += self.vel;
         }
     }
 
@@ -9474,14 +9496,18 @@ impl Projectile {
         })
     }
 
-    /// `AI_015_HandleMovementCollision` (`Projectile.cs:43655-43717`) вЂ” runs
-    /// after the move, gated on the velocity change above; the pre-move
-    /// velocity is the C# `lastVelocity`.
-    fn ai_flail_bounce(&mut self, last_velocity: Vec2) {
-        // `:43659`: `vector = base.velocity` вЂ” the POST-collision velocity
-        // (blocked axes already zero). The `:43697` rollback subtracts it from
-        // the already-moved position, NOT the pre-move state.
-        let vector = self.vel;
+    /// `AI_015_HandleMovementCollision` (`Projectile.cs:44430-44492` — the
+    /// 1.4.6.2 numbering; `:43655-43717` on the older base) runs after the
+    /// move, gated on the velocity change above. `last_velocity` is the C#
+    /// `lastVelocity` (pre-move); `displaced` is its `vector` (`:44434`:
+    /// `Vector2 vector = velocity`, the CLIPPED displacement from
+    /// `Collision.TileCollision`). F293 c1778: the caller resets `self.pos`
+    /// to the pre-move top-left before this call, and adds the post-bounce
+    /// velocity after it (`UpdatePosition`, `:20460-20466`) — so the
+    /// `:44472` `position -= vector` subtracts the clipped displacement from
+    /// the pre-move position, exactly like the C#.
+    fn ai_flail_bounce(&mut self, last_velocity: Vec2, displaced: Vec2) {
+        let vector = displaced;
         let mut num3 = 0.2;
         if self.ai[0] == 1.0 || self.ai[0] == 5.0 {
             num3 = 0.4;
@@ -9512,8 +9538,9 @@ impl Projectile {
             loud = true;
             // `CreateImpactExplosion` + `CreateImpactExplosion2_
             // FlailTileCollision` are dust-only (no port seam); the
-            // `position -= vector` rollback undoes the free-axis step from the
-            // post-move position (`:43697`).
+            // `position -= vector` (`:44472`) subtracts the clipped
+            // displacement from the PRE-move position (the caller reset
+            // `self.pos` to it), then the caller adds the bounced velocity.
             self.pos -= vector;
         }
         // `:43699-43707` вЂ” the loud bounce nets an update.
@@ -33653,7 +33680,10 @@ impl ProjectilePool {
     ) -> Option<FlailHit> {
         let p = &self.slots[slot];
         // The no-damage window first вЂ” the held head is harmless for the
-        // first 12 ticks of the charge.
+        // first 12 ticks of the charge. F293 c1767: the same term now lives
+        // in `damage_kind_gate_refuses` (C# `Damage_CanDealDamage`,
+        // `:12394`/`:12448`), which `damage_pve` runs at its head for every
+        // path; this copy stays for the ellipse helper's direct safety.
         if p.ai[0] == 0.0 && p.local_ai[1] <= 12.0 {
             return None;
         }
@@ -35733,10 +35763,19 @@ fn colliding_special_arm(
             // `ApplyStatsFromSource` `:11128`). The melee flag is the slot's
             // live `melee` row, so Sharpened reaches the flail/yoyo/boomerang
             // families; the whip sets no class flag and correctly drops out.
-            // W4-a3 half 2: the victim's LIVE debuff table feeds the bonuses
+            // W4-a3 half 2: the victim's buff table feeds the bonuses
             // (ichor 69 +15 / broken armor 36 +20 / Betsy's curse 203 +40,
-            // `NPC.cs:81149-81160`; the C# latches them in
-            // `UpdateNPC_BuffSetFlags`, the port derives them fresh).
+            // `NPC.cs:82127-82151` `checkArmorPenetration`). F293 c1768: C#
+            // reads per-NPC LATCHES (`this.ichor`/`brokenArmor`/
+            // `betsysCurse`) set once per NPC update tick in
+            // `UpdateNPC_BuffSetFlags` (`NPC.cs:91607-91608`; `:93283-93290`
+            // and `:93365`), NOT the buff table: `AddBuff` (`:91190-91247`)
+            // never touches the flags, and only
+            // `ProjectileID.Sets.ImmediatelyUpdatesNPCBuffFlags` (636)
+            // refreshes them mid-hit (`Projectile.cs:13570-13573`). The port
+            // derives them fresh here (the same documented deviation as
+            // `world_sim/editing.rs`); the latch is owed in `npc.rs`
+            // (out of F293's file mandate, see the report - PARTIAL).
             if owned_by_someone && !self.slots[slot].hostile {
                 if let Some(pl) = player.as_deref() {
                     let mut num5 = pl.get_armor_penetration(self.slots[slot].melee)
@@ -41888,10 +41927,17 @@ fn colliding_special_arm(
             // rides f48's pushed tip `69d499c6`, data.rs:3871-3875, the
             // cloak-star block).
             723 => Some((2, 10, x, y, 0.0)),
+            // `:76730-76733` — the 907 Ornament Star's Item27: the C#
+            // `if (type == 907) { SoundEngine.PlaySound(SoundID.Item27,
+            // position); }` sits AHEAD of the cloak family's Item10 else
+            // (`:76736`). F293 c1761 — the row landed (`ORNAMENT_STAR` 907,
+            // 22x22 aiStyle 30, data.rs), so the "rowless sibling" note is
+            // retired; the live map carries the same arm (F292 c1718).
+            907 => Some((2, 27, x, y, 0.0)),
             // `:75187` — the cloak family's else Item10: 724 BeeCloakStar
             // / 725 StarVeilStar / 726 StarCloakStar / 1133 SnakeCloakStar
-            // (the same f48 block; the still-rowless 907 sibling — its
-            // `:75183` Item27 arm — stays out, the PART-arm convention).
+            // (the same f48 block; the 907 sibling carries its own Item27
+            // arm just above, `:76730-76733`).
             724 | 725 | 726 | 1133 => Some((2, 10, x, y, 0.0)),
             // `:75331` — the 128 FrostBlastHostile's Item27 (the frost-bolt
             // family arm's newly-rowed sibling; the row rides g8's pushed
@@ -42399,8 +42445,10 @@ fn colliding_special_arm(
     /// ([`crate::projectile_ai_misc::nebula_arcanum_death_draws`]). The
     /// owner-gated tail (`:72327-72372`): the 618-subshot sweep (every
     /// active 618 whose `ai[1]` carries THIS slot's key bits dies — its
-    /// own `Kill()` runs inline: the `ai[0] = 86` latch + the ten-dust
-    /// census, the `floating_turret_kill` nested-order precedent), then
+    /// own `Kill()` runs inline: the `ai[0] = 86` latch + a death-dust
+    /// snapshot queued BEFORE that write (the lane's `620 | 618` arm owns
+    /// the ten-dust census; F293 c1719, the `floating_turret_kill`
+    /// nested-order precedent), then
     /// the two 620-shard scatter loops (`Next(5,9)` counts, the
     /// `SelectRandom(86, 90)` dust-type pick + its complement, per shard
     /// the `RandomVector2(-30,30)` position pair — two `NextDouble`s —
@@ -42472,12 +42520,21 @@ fn colliding_special_arm(
                 && self.slots[j].ai[1].to_bits() == key_bits
             {
                 self.kill(j);
-                // The swept 618's own `Kill()` (`:72394-72417`): only the
-                // `ai[0] = 86` latch stays inline (the swept slot never
-                // reaches its own death hook). The ten-dust census is the
-                // death-dust lane's `620 | 618` arm
-                // (`projectile_death_dust.rs`); spending it here too would
-                // double the `UpdateProjectiles` stream.
+                // F293 c1719 — the swept 618's `Kill()` (`Projectile.cs:
+                // 73633-73639` calls `Kill()` inline; its `Kill_Inner`
+                // `620 | 618` arm `:73699-73724` writes `ai[0] = 86` and
+                // emits the ten-dust `Next(3)` census + RNG immediately).
+                // The swept slot never reaches its own death hook (the update
+                // loop skips inactive slots, `:43705`; a slot with j < i is
+                // already past), so queue its DeathSnapshot HERE — before the
+                // `ai[0]` write — for the death-dust lane's `620 | 618` arm
+                // (`projectile_death_dust.rs`, the single census consumer).
+                // The snapshot also covers the state the C# reads at the
+                // `Kill_Inner` head (position/width/height/velocity).
+                let snap =
+                    crate::projectile_death_dust::DeathSnapshot::of(&self.slots[j]);
+                self.death_dust.push(snap);
+                // `:72398` — the `ai[0] = 86` latch stays inline.
                 self.slots[j].ai[0] = 86.0;
             }
         }
@@ -51153,9 +51210,11 @@ fn colliding_special_arm(
                     // `:72403-72412` — the shared 620/618 ten-dust census is
                     // the death-dust lane's `620 | 618` arm
                     // (`projectile_death_dust.rs`); drawing it here too would
-                    // double the `UpdateProjectiles` stream. The swept-618
-                    // inline census inside `nebula_arcanum_kill` stays (a
-                    // swept slot never reaches its own death hook).
+                    // double the `UpdateProjectiles` stream. F293 c1719: a
+                    // swept 618 never reaches this hook, so the 617 sweep in
+                    // `nebula_arcanum_kill` pushes its DeathSnapshot itself;
+                    // a 618/620 dying on its own is snapshotted by the death
+                    // hook above, before this `ai[0] = 86` write.
                 }
                 // W4-d78 batch 2 — `Kill()`'s child-spawn family: the 246
                 // Stynger (`:76944`) + its 249 shrapnel's own blast
@@ -54214,6 +54273,16 @@ mod s1_e_21h_sound_tests {
             pool.slots().iter().all(|p| !(p.active && p.kind == NEBULA_ARCANUM_SUBSHOT)),
             "the key-matched 618 dies (`:72331-72334`)"
         );
+        // F293 c1719 — the swept 618's `Kill()` queued its DeathSnapshot at
+        // the inline kill point, BEFORE the `ai[0] = 86` latch; the lane's
+        // `620 | 618` arm emits the ten dusts (`Projectile.cs:73633-73639`
+        // runs `Kill()` inline, `:73699-73724` is the census). The snapshot
+        // is draw-free, so the counts below are unchanged.
+        let snaps = pool.drain_death_dust();
+        assert_eq!(snaps.len(), 1, "the swept 618 is snapshotted for the death-dust lane");
+        assert_eq!(snaps[0].kind, NEBULA_ARCANUM_SUBSHOT);
+        assert_eq!(snaps[0].ai0, 0.0, "snapshot taken BEFORE the ai[0]=86 write (`:73703`)");
+        assert_eq!((snaps[0].pos.x, snaps[0].pos.y), (600.0, 500.0), "the pre-kill slot box");
         // `:72287-72326`'s dust/gore census AND the swept 618's ten-dust
         // census (`:72394-72417`) are the death-dust lane's `617` and
         // `620 | 618` arms (`projectile_death_dust.rs`, a07-dd-03-2) вЂ” the
@@ -54702,24 +54771,28 @@ mod s1_e_21h_sound_tests {
             let queued = pool.drain_proj_sounds();
             assert_eq!(queued, vec![(id, style, 64.0, 64.0, 0.0, 1.0)], "kind {kind}");
         }
-        // The still-rowless sibling stays OUT (the PART-arm convention):
-        // the 907 cloak sibling (its :75183 Item27 arm) rides cue-less.
-        // (RETIRE re-probe: the 706 moved to the Flame Burst arm — its
-        // row landed on d80 `c10fda594`; the payload witness lives in
-        // `s1_e_21h_f1_final_the_flame_burst_shots_play_at_the_derived_recentre`.)
-        for kind in [907u16] {
-            pool.slots_mut()[0] = Projectile {
-                active: true,
-                kind,
-                owner: 0,
-                pos: Vec2::new(64.0, 64.0),
-                w: 16.0,
-                h: 16.0,
-                ..Default::default()
-            };
-            pool.kill_sound_cue(0, false);
-            assert!(pool.drain_proj_sounds().is_empty(), "kind {kind} is rowless");
-        }
+        // F293 c1761 — the 907 Ornament Star row landed (`ORNAMENT_STAR`,
+        // 22x22 aiStyle 30, data.rs; `proj_data(907)` is Some) and the C#
+        // `Kill_Inner` plays `SoundID.Item27` for it (`Projectile.cs:76730-
+        // 76733`: `if (type == 907) { SoundEngine.PlaySound(SoundID.Item27,
+        // position); }`). The old "still-rowless sibling stays OUT" witness
+        // pinned a stale silence; it now queues the same payload the live
+        // tail map carries.
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: 907,
+            owner: 0,
+            pos: Vec2::new(64.0, 64.0),
+            w: 22.0,
+            h: 22.0,
+            ..Default::default()
+        };
+        pool.kill_sound_cue(0, false);
+        assert_eq!(
+            pool.drain_proj_sounds(),
+            vec![(2, 27, 64.0, 64.0, 0.0, 1.0)],
+            "907 plays Item27 at position (`:76732`)"
+        );
     }
 
     /// S1-E-21h f1 owed-arm phase — the NONE-site kinds whose `proj_data`
@@ -56140,6 +56213,17 @@ mod tests {
         // (style 139) is NOT gated.
         assert!(damage_kind_gate_refuses(&bare(EXPLOSIVE_TRAP_1)), "trap sentry refuses (`:12448`)");
         assert!(!damage_kind_gate_refuses(&bare(EXPLOSIVE_TRAP_EXPLOSION_1)), "the blast bites");
+        // F293 c1767 — the aiStyle-15 flails: `ai[0] == 0 && localAI[1] <= 12`
+        // refuses (`:12448`/`:12394`); past the window or thrown it bites.
+        let mut p = bare(BALL_O_HURT);
+        assert!(damage_kind_gate_refuses(&p), "flail held, localAI[1]=0 refuses (`:12448`)");
+        p.local_ai[1] = 12.0;
+        assert!(damage_kind_gate_refuses(&p), "flail held, localAI[1]=12 still refuses");
+        p.local_ai[1] = 13.0;
+        assert!(!damage_kind_gate_refuses(&p), "flail held past 12 bites");
+        let mut q = bare(BALL_O_HURT);
+        q.ai[0] = 1.0;
+        assert!(!damage_kind_gate_refuses(&q), "a thrown flail (ai[0]=1) bites");
         // Untouched kinds keep their pre-gate behaviour (the freeze).
         for kind in [SHURIKEN, WOODEN_ARROW, MAGIC_MISSILE, BONE_JAVELIN, 85, FOXSPARKS_FLAMES] {
             assert!(!damage_kind_gate_refuses(&bare(kind)), "kind {kind}: no census term");
@@ -57784,6 +57868,19 @@ mod tests {
     /// both together (15+20)/2 = 17 (the truncation is per-sum, NOT
     /// per-debuff). The shuriken (ranged, owner pen 0) carries the read so
     /// the melee flag stays out of the difference.
+    ///
+    /// F293 c1768 (PARTIAL / documented deviation): the witness pins the
+    /// port's FRESH buff-table read, NOT the C# timing. In C# `AddBuff`
+    /// (`NPC.cs:91190-91247`) only writes buffType/buffTime; the
+    /// `ichor`/`brokenArmor`/`betsysCurse` flags that
+    /// `checkArmorPenetration` reads (`NPC.cs:82127-82151`) are latched by
+    /// `UpdateNPC_BuffSetFlags` once per NPC tick (`NPC.cs:91607-91608`,
+    /// `:93283-93290`, `:93365`), with `ImmediatelyUpdatesNPCBuffFlags` 636
+    /// the only mid-hit refresh (`Projectile.cs:13570-13573`). A bare
+    /// `AddBuff` + immediate strike (this fixture) would deal 0 bonus in C#.
+    /// The latch needs Npc fields + the NPC update tick (npc.rs / world_sim)
+    /// outside F293's file mandate; the deviation is recorded here and in
+    /// the report.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_a3_ichor_and_broken_armor_pen_join_the_pve_strike() {
@@ -57864,6 +57961,10 @@ mod tests {
     /// `meleeArmorPenetration` (the Sharpened 159 grant, `Player.cs:9929`);
     /// the crit chances are zeroed by the caller so the same-seed runs
     /// draw identically and the pen lift is the ONLY difference.
+    /// F293 c1767: the aiStyle-15 family is put past the held charge window
+    /// (`localAI[1] = 13`, `ai[0]` stays 0) because `Damage_CanDealDamage`'s
+    /// held-state refusal (`Projectile.cs:12394`/`:12448`) is now
+    /// unconditional at `damage_kind_gate_refuses`.
     fn w4_a3_strike(
         kind: u16,
         w: &World,
@@ -57887,6 +57988,16 @@ mod tests {
         let slot = pool
             .spawn_with_data_ai(kind, npc.x, npc.y, 0.0, 0.0, 40, 5.0, 0.0, 0.0)
             .unwrap();
+        // F293 c1767 — `Damage_CanDealDamage`'s held flail refusal
+        // (`Projectile.cs:12394`: `aiStyle == 15 && ai[0] == 0 &&
+        // localAI[1] <= 12`) now runs at the head of `damage_pve` for every
+        // path (not only under `FlailInputs`). Put the head past the 12-tick
+        // charge window; `ai[0]` stays 0 so the held damage/knockback
+        // multipliers (only applied under `FlailInputs`) stay out of the
+        // measurement, exactly as before.
+        if proj_data(kind).is_some_and(|d| d.ai_style == 15) {
+            pool.slots_mut()[slot].local_ai[1] = 13.0;
+        }
         // The spawn copies the `SetDefaults`/`DefaultTo*` melee census flag
         // onto the slot (`Projectile.melee`, the `ApplyStatsFromSource`
         // spawn-stamp convention) — the fold reads THAT, not the item.
@@ -62294,33 +62405,50 @@ mod flail_tests {
 
     #[test]
     fn DW_3_4_the_wall_bounce_reflects_at_the_state_factor() {
-        // `:43655-43698`: state 1 reflects at 0.4, drops into the stagger and
-        // rolls back the CLIPPED velocity (`vector = base.velocity` is the
-        // post-collision value at `:43697`, not the pre-move one): the X face
-        // stop is kept while the still-free Y step is undone.
+        // `:44430-44492` (F293 c1778): state 1 reflects at 0.4, drops into
+        // the stagger and subtracts `vector` — the CLIPPED displacement the
+        // C# `Collision.TileCollision` accumulated (`zero` -> `velocity`,
+        // `:17807-17810`: X clipped to 11, Y 5). `position` is still the
+        // PRE-move top-left at `position -= vector` (`:44472`) — the C#
+        // keeps `position` put inside `HandleMovement` (`position = vector +
+        // vector13` preserves it) and moves it only in `UpdatePosition`
+        // (`:20466`: `position += velocity`, the post-bounce (-8, 5)).
+        // Old expectations: (621, 100) treated the probed face as `position`
+        // and rolled back the zeroed velocity (0, 5); the audit's (610, 100)
+        // likewise assumed the probe position, forgetting the UpdatePosition
+        // add. C# 1.4.6.2: (610,100) - (11,5) + (-8,5) = (591,100).
         let mut w = world();
         wall_at(&mut w, 40);
         // The 19-px head (`SetDefaults`: 22 * scale 0.9 = (int)19.8 = 19,
         // `Projectile.cs:1082-1084` + the post-scale truncation `:10671-10672`)
         // starts on the free side (610 + 19 = 629 < 640) and moves diagonally;
-        // the wall clips X at the face (pos.x = 621 keeps the right edge on
-        // 640) while Y advances the full 5.
+        // the wall clips X at 11 px (right edge on 640) while Y advances 5.
         let (mut pool, slot) = spawn(BALL_O_HURT, 610.0, 100.0);
         pool.slots[slot].ai[0] = 1.0;
         pool.slots[slot].vel = Vec2::new(20.0, 5.0);
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
         tick(&mut w, &mut pool, ins);
-        let p = &pool.slots[slot];
+        let p = &pool.slots()[slot];
         assert_eq!(p.ai[0], 5.0, "the fly-out bounce staggers");
         assert_eq!(
             p.vel,
             Vec2::new(-8.0, 5.0),
             "the blocked axis reflects at 0.4; the free axis keeps its speed"
         );
-        // X stops at the clipped face; the free Y step is subtracted by
-        // `position -= vector` (vector = the post-collision (0, 5)).
-        assert_eq!(p.pos, Vec2::new(621.0, 100.0), "the clipped X stays, the Y step rolls back");
+        assert_eq!(
+            p.pos,
+            Vec2::new(591.0, 100.0),
+            "rollback of the clipped (11,5) from the pre-move (610,100), then the post-bounce (-8,5)"
+        );
         assert_eq!(p.local_hit_cooldown, 10);
+        // The loud state-1 bounce plays Dig at the post-rollback position
+        // (`:44474-44482`: `position` after `position -= vector`) — the
+        // sub-step loop forwards `wants_sound` at the same tick's end.
+        let cues = pool.drain_proj_sounds();
+        assert!(
+            cues.contains(&(0, 0, 599.0, 95.0, 0.0, 1.0)),
+            "the Dig cue at (int)(610-11, 100-5): {cues:?}"
+        );
     }
 
     #[test]
@@ -62992,7 +63120,7 @@ mod flail_tests {
         // A blocked X axis at |lastVelocity.X| > 4 → loud.
         pool.slots_mut()[slot].vel = Vec2::new(-2.0, 0.0);
         pool.slots_mut()[slot].ai[0] = 2.0; // not the state-1 stagger
-        pool.slots_mut()[slot].ai_flail_bounce(Vec2::new(10.0, 0.0));
+        pool.slots_mut()[slot].ai_flail_bounce(Vec2::new(10.0, 0.0), Vec2::new(-2.0, 0.0));
         let req = pool.slots()[slot].wants_sound.expect("the loud bounce cue");
         assert_eq!((req.0, req.1), (0, 0), "the int-id Dig play");
         assert_eq!((req.2, req.3), (100.0, 200.0), "the truncated position");
@@ -63000,7 +63128,7 @@ mod flail_tests {
         let (mut pool2, s2) = spawn(BALL_O_HURT, 100.0, 200.0);
         pool2.slots_mut()[s2].vel = Vec2::new(-1.0, -1.0);
         pool2.slots_mut()[s2].ai[0] = 2.0;
-        pool2.slots_mut()[s2].ai_flail_bounce(Vec2::new(3.0, 3.0));
+        pool2.slots_mut()[s2].ai_flail_bounce(Vec2::new(3.0, 3.0), Vec2::new(-1.0, -1.0));
         assert_eq!(pool2.slots()[s2].wants_sound, None, "the soft bounce is silent");
     }
 
@@ -95965,6 +96093,14 @@ mod w4_d78_child_spawn_tests_extra {
         );
         assert!(pool.slots().iter().any(|s| s.active && s.kind == NEBULA_ARCANUM_SUBSHOT),
             "the foreign subshot lives");
+        // F293 c1719 — the swept 618 queued its death-dust snapshot before
+        // the `ai[0] = 86` latch; the foreign one did not (C#
+        // `Projectile.cs:73633-73639`).
+        let snaps = pool.drain_death_dust();
+        assert_eq!(snaps.len(), 1, "only the keyed subshot is snapshotted");
+        assert_eq!(snaps[0].kind, NEBULA_ARCANUM_SUBSHOT);
+        assert_eq!((snaps[0].pos.x, snaps[0].pos.y), (200.0, 200.0), "the keyed slot's box");
+        assert_eq!(snaps[0].ai0, 0.0, "pre-`ai[0]=86` snapshot");
     }
 
     /// The 620 AI_029 arm (`:37672-37704`): ai[1] ages, the 40-tick kill,
@@ -100067,12 +100203,20 @@ mod f086_audit_fixes_tests {
         let p = &pool.slots()[slot];
         assert_eq!(p.ai[0], 5.0, "the state-1 wall bounce staggers");
         assert!((p.vel.x + 4.0).abs() < 1e-5, "bounce reflects lastVelocity 10 at 0.4: {}", p.vel.x);
-        // `:44488-44491` wetVelocity = velocity (post-bounce -4), then
-        // UpdatePosition (`:20460-20462`) adds it unscaled: 620 + (-4) = 616,
-        // NOT the probed face 621 nor a 0.5-scaled step.
+        // F293 c1778 — corrected to the exact C# 1.4.6.2 sequence (the F086
+        // c1558 half that kept the post-bounce -4 unscaled stays true; the
+        // rollback base was off). The 10 px throw is clipped by the wall to
+        // 1 px: `zero` = the clipped displacement (1, 0), `velocity = zero`
+        // (`:17807-17810`). `AI_015_HandleMovementCollision` takes
+        // `vector = velocity` = (1, 0) (`:44434`), reflects `velocity.X`
+        // to -4 (`:44450`), and `position -= vector` (`:44472`) subtracts
+        // the clipped displacement from the PRE-move position (the C# moves
+        // `position` only in `UpdatePosition`); `if (wet) wetVelocity =
+        // velocity;` (`:44488-44491`) then adds the post-bounce (-4, 0)
+        // unscaled (`:20460-20462`). 620 - 1 - 4 = 615.
         assert!(
-            (p.pos.x - 616.0).abs() < 1e-3,
-            "wet bounce integrates the full post-bounce velocity, got {}",
+            (p.pos.x - 615.0).abs() < 1e-3,
+            "620 - clipped 1 - bounce 4 = 615 (post-bounce velocity unscaled), got {}",
             p.pos.x
         );
         assert_eq!(p.pos.y, 490.5, "the Y axis is untouched");
@@ -103246,5 +103390,260 @@ mod f292_tests {
                 "kind {kind}: at the pre-hook position"
             );
         }
+    }
+
+}
+
+#[cfg(test)]
+mod f293_audit_fixes_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile::Tile;
+    use tr_core::tile_light::FastRandom;
+
+    fn world() -> World {
+        World::new("f293".into(), 256, 256)
+    }
+
+    fn ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn set_tile(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    // ===== F293 (AUDIT 3, part 10) =====
+
+    /// F293 c1719 — the 617's owner-gated sweep (`Projectile.cs:73633-73639`)
+    /// calls `Kill()` inline on every key-matched 618; the 618's
+    /// `Kill_Inner` `620 | 618` arm (`:73699-73724`) writes `ai[0] = 86`
+    /// and emits ten dusts (`Next(3)` gate + fade/scale/type roll + `oldVel`
+    /// kick) immediately. The port's death-dust lane owns those draws, and
+    /// the swept slot never reaches its own death hook, so the sweep queues
+    /// its DeathSnapshot (before the `ai[0]` write) and the lane emits the
+    /// ten dusts.
+    #[test]
+    fn f293_c1719_the_swept_618_queues_the_ten_dust_census() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(NEBULA_ARCANUM, 500.0, 500.0, 0.0, 0.0, 100, 4.0)
+            .expect("the 617 row");
+        let key = pool.key_of(slot) as u32;
+        let _sub = pool
+            .spawn_with_data_ai_owned(
+                NEBULA_ARCANUM_SUBSHOT,
+                0,
+                600.0,
+                500.0,
+                0.0,
+                0.0,
+                50,
+                0.0,
+                0.0,
+                f32::from_bits(key),
+            )
+            .expect("the 618 row");
+        let mut rng = FastRandom::new(7);
+        pool.nebula_arcanum_kill(slot, &mut [], (false, false), &mut rng, 0.0, 0, None);
+        assert!(
+            pool.slots()
+                .iter()
+                .all(|s| !(s.active && s.kind == NEBULA_ARCANUM_SUBSHOT)),
+            "the keyed 618 is killed by the sweep (its slot is reused by the 620 shards)"
+        );
+        let snaps = pool.drain_death_dust();
+        assert_eq!(snaps.len(), 1, "the swept 618 queues one death-dust snapshot");
+        assert_eq!(snaps[0].kind, NEBULA_ARCANUM_SUBSHOT);
+        assert_eq!(snaps[0].ai0, 0.0, "snapshot taken BEFORE the ai[0]=86 write");
+        assert_eq!((snaps[0].pos.x, snaps[0].pos.y), (600.0, 500.0));
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut urng = tr_core::UnifiedRandom::new(7);
+        crate::projectile_death_dust::drain(
+            &snaps,
+            &mut dust,
+            &mut urng,
+            &ctx(&w),
+            &w,
+            [255, 0, 0],
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 10, "ten dusts (`:73705-73723`)");
+        assert!(
+            active.iter().all(|d| d.dust_type == 86 || d.dust_type == 87),
+            "type 86, bumped to 87 on the Next(3)==0 gate (`:73712`)"
+        );
+        assert!(active.iter().all(|d| d.no_gravity), "noGravity (`:73718`)");
+    }
+
+    /// F293 c1767 — `Damage_CanDealDamage`'s aiStyle-15 held-state refusal
+    /// (`Projectile.cs:12394`/`:12448`: `aiStyle == 15 && ai[0] == 0 &&
+    /// localAI[1] <= 12`) wraps the whole `Damage()`, so `damage_pve` refuses
+    /// a held flail even with NO `FlailInputs` (the old refusal sat inside
+    /// `flail_damage_adjust`, reached only under `if let Some(flail)`).
+    #[test]
+    fn f293_c1767_held_flail_refuses_until_the_charge_window_ends() {
+        let w = world();
+        let mut player = Player::spawn(&w);
+        player.melee_crit = 0;
+        player.ranged_crit = 0;
+        player.magic_crit = 0;
+        let strike = |player: &mut Player, ai0: f32, local_ai1: f32| -> i32 {
+            let mut pool = ProjectilePool::new();
+            let mut npc = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+            npc.hp = 500;
+            npc.max_hp = 500;
+            npc.defense_override = Some(24);
+            let slot = pool
+                .spawn_with_data_ai(BALL_O_HURT, npc.x, npc.y, 0.0, 0.0, 40, 5.0, 0.0, 0.0)
+                .expect("the BALL_O_HURT row");
+            pool.slots_mut()[slot].ai[0] = ai0;
+            pool.slots_mut()[slot].local_ai[1] = local_ai1;
+            let mut rng = FastRandom::new(7);
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some(player.center()),
+                Some(player),
+                &mut rng,
+            );
+            500 - npc.hp
+        };
+        assert_eq!(
+            strike(&mut player, 0.0, 0.0),
+            0,
+            "held flail, tick 0: Damage_CanDealDamage refuses (`:12394`)"
+        );
+        assert_eq!(
+            strike(&mut player, 0.0, 12.0),
+            0,
+            "held flail, localAI[1] == 12 still refuses"
+        );
+        assert!(
+            strike(&mut player, 0.0, 13.0) > 0,
+            "past the 12-tick window the held head bites"
+        );
+        assert!(
+            strike(&mut player, 1.0, 0.0) > 0,
+            "a thrown flail (ai[0] == 1) bites immediately"
+        );
+    }
+
+    /// F293 c1778/c1780 — the aiStyle-15 move model against C# 1.4.6.2:
+    /// `flail_move` now hands the CLIPPED displacement (`zero`/`velocity`,
+    /// `Projectile.cs:17807-17810`) to `AI_015_HandleMovementCollision`
+    /// (`:44430-44492`), whose `position -= vector` (`:44472`) runs from the
+    /// PRE-move position; `UpdatePosition` (`:20460-20466`) then adds the
+    /// post-bounce velocity. Also locks the F086 c1558 halves: wet
+    /// `!tileCollide` adds the PRE-AI velocity unscaled, and a wet
+    /// `tileCollide` free move halves the advance (`wetVelocity = velocity
+    /// * 0.5f`, `:17660`) while the velocity stays full.
+    #[test]
+    fn f293_c1778_c1780_flail_bounce_and_wet_move_match_csharp() {
+        // A full wall column at tile 40 (px 640).
+        let mut w = world();
+        for y in 0..64 {
+            set_tile(&mut w, 40, y, 1);
+        }
+        // State 3 (spin) bounce: ai[0] != 1 skips the `position -= vector`
+        // rollback (`:44462-44473`), so the move is pos_old + bounced vel =
+        // (610,100) + (-20*0.2, 5) = (606,105); the Dig cue plays at pos_old.
+        let mut p = Projectile {
+            active: true,
+            kind: BALL_O_HURT,
+            owner: 0,
+            pos: Vec2::new(610.0, 100.0),
+            vel: Vec2::new(20.0, 5.0),
+            w: 19.0,
+            h: 19.0,
+            tile_collide: true,
+            ..Default::default()
+        };
+        p.ai[0] = 3.0;
+        let pre = p.vel;
+        p.flail_move(&w, pre);
+        assert_eq!(p.pos, Vec2::new(606.0, 105.0), "pos_old + bounced (-4, 5)");
+        assert_eq!(p.vel, Vec2::new(-4.0, 5.0), "X reflects at 0.2; free Y keeps 5");
+        assert_eq!(p.ai[0], 3.0, "no state-1 stagger");
+        assert_eq!(p.local_ai[0], 1.0, "one changed axis");
+        assert_eq!(p.wants_sound, Some((0, 0, 610.0, 100.0, 0.0, 1.0)), "Dig at pos_old");
+
+        // The same wall with ai[0] == 1 (fly-out): rollback of the clipped
+        // (11,5) from the PRE-move (610,100) then the bounced (-8,5) ->
+        // (591,100). (Also covered end-to-end by DW_3_4.)
+        let mut q = Projectile {
+            active: true,
+            kind: BALL_O_HURT,
+            owner: 0,
+            pos: Vec2::new(610.0, 100.0),
+            vel: Vec2::new(20.0, 5.0),
+            w: 19.0,
+            h: 19.0,
+            tile_collide: true,
+            ..Default::default()
+        };
+        q.ai[0] = 1.0;
+        let pre = q.vel;
+        q.flail_move(&w, pre);
+        assert_eq!(q.pos, Vec2::new(591.0, 100.0), "(610,100) - (11,5) + (-8,5)");
+        assert_eq!(q.vel, Vec2::new(-8.0, 5.0));
+        assert_eq!(q.ai[0], 5.0, "the state-1 bounce staggers");
+
+        // Water at tile (10,10) (px 160..176); the 19-px head at (162,162)
+        // has its centre in it.
+        let mut ww = world();
+        let i = ww.index(10, 10);
+        ww.tiles[i].liquid = 200;
+        // c1780 fixture: tile_collide = true, free wet move -> the advance
+        // is `wetVelocity = velocity * 0.5f` (5 px for vel 10); velocity
+        // itself is not scaled.
+        let mut m = Projectile {
+            active: true,
+            kind: BALL_O_HURT,
+            owner: 0,
+            pos: Vec2::new(162.0, 162.0),
+            vel: Vec2::new(10.0, 0.0),
+            w: 19.0,
+            h: 19.0,
+            tile_collide: true,
+            ..Default::default()
+        };
+        m.ai[0] = 1.0;
+        let pre = m.vel;
+        m.flail_move(&ww, pre);
+        assert_eq!(m.pos, Vec2::new(167.0, 162.0), "wet free move halves the advance (5 px)");
+        assert_eq!(m.vel, Vec2::new(10.0, 0.0), "velocity stays full");
+
+        // F086 c1558: tile_collide = false skips the whole `if (tileCollide)`
+        // block (`:17490`), so wet `wetVelocity` keeps the PRE-AI snapshot
+        // (`:16775`) and `UpdatePosition` adds it unscaled (`:20460-20463`).
+        let mut n = Projectile {
+            active: true,
+            kind: BALL_O_HURT,
+            owner: 0,
+            pos: Vec2::new(162.0, 162.0),
+            vel: Vec2::new(3.0, 0.0),
+            w: 19.0,
+            h: 19.0,
+            tile_collide: false,
+            ..Default::default()
+        };
+        n.ai[0] = 1.0;
+        n.flail_move(&ww, Vec2::new(10.0, 0.0));
+        assert_eq!(n.pos, Vec2::new(172.0, 162.0), "pre-AI velocity (10) unscaled");
+        assert_eq!(n.vel, Vec2::new(3.0, 0.0), "post-AI velocity untouched");
     }
 }
