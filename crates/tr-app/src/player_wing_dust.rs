@@ -1,5 +1,5 @@
 ﻿//! W4-g66 — the wing-trail dust drains: `WingAirVisuals`
-//! (`Player.cs:30750-31013`, the flag19 flying tick) and the `WingFrame`
+//! (`Player.cs:31038-31301`, the flag19 flying tick) and the `WingFrame`
 //! dust arms, plus the Rudolph flight trail (moved here by F8-2). Same queue
 //! convention
 //! as `player_dust` (W4-d51): the tick snapshots the box/velocity at the C#
@@ -7,10 +7,11 @@
 //! `Dust.NewDust` on the shared `UpdatePlayers` stream in exact C# draw
 //! order.
 //!
-//! The port folds `wings` (the look id) into `wings_logic` (the wing grant's
-//! note), so `wingsLogic != wings` is always false — every
-//! `noLightEmittance = flag` write lands `false` (the default the pool
-//! already writes; the field is set explicitly to keep the mapping). The
+//! The port keeps the drawn `wings` slot (`visible_wings()`) separate from
+//! `wings_logic`, so `wingsLogic != wings` can be true: the `WingAirVisuals`
+//! snapshot carries `no_light_emittance` and its arms write it. The
+//! `WingFrame` arms still write `false` (the `WingFrameDust` snapshot has no
+//! `no_light_emittance` field yet — cross-file follow-up). The
 //! `shader` writes are dropped fields (`particles.rs`'s note). `gravDir` is
 //! the vanilla `1f`, so the `gravDir == -1` height folds collapse. The
 //! mid-body box arms use the C# `(float)(base.height / 2)` / `(float)(base.width / 2)`
@@ -24,18 +25,18 @@ use crate::player_dust::nd;
 use glam::Vec2;
 use tr_core::particles::Color;
 
-/// The back-offset the mid-body arms share (`:30755-30759` et al.): 4 facing
+/// The back-offset the mid-body arms share (`:31043-31047` et al.): 4 facing
 /// left, −40 facing right, from the body centre line.
 fn back_off(facing: i32) -> f32 {
     if facing == 1 { -40.0 } else { 4.0 }
 }
 
-/// The lower-trail offset (`:30832-30836` et al.): 6 / −30.
+/// The lower-trail offset (`:31120-31124` et al.): 6 / −30.
 fn low_off(facing: i32) -> f32 {
     if facing == 1 { -30.0 } else { 6.0 }
 }
 
-/// The second-puff offset (`:30857-30861` et al.): −24 / +12.
+/// The second-puff offset (`:31145-31149` et al.): −24 / +12.
 fn second_off(facing: i32) -> f32 {
     if facing == 1 { 12.0 } else { -24.0 }
 }
@@ -48,14 +49,14 @@ fn roll(app: &mut App, n: i32) -> bool {
         == 0
 }
 
-/// Drain `WingAirVisuals` (`Player.cs:30750-31013`). The arms are sequential
+/// Drain `WingAirVisuals` (`Player.cs:31038-31301`). The arms are sequential
 /// ifs in source order — a wing id matches at most one, and the ROLLS of the
 /// non-matching arms never happen (each gate short-circuits on the id).
 pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
     let cx = b.x + (b.width as i32 / 2) as f32;
     let mid_y = b.y + (b.height as i32 / 2) as f32 - 15.0;
     match b.wings {
-        // `:30753-30766`: wings 10 — 1/2 type-76, fadeIn 1.1, noGravity,
+        // `:31041-31054`: wings 10 — 1/2 type-76, fadeIn 1.1, noGravity,
         // noLight, velocity ×0.3.
         10 => {
             if roll(app, 2) {
@@ -67,7 +68,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.velocity *= 0.3;
             }
         }
-        // `:30767-30781`: wings 34 — the same shape on type 261.
+        // `:31055-31069`: wings 34 — the same shape on type 261.
         34 => {
             if roll(app, 2) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 261, 0.0, 0.0, 50, Color::default(), 0.6);
@@ -79,7 +80,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.velocity *= 0.3;
             }
         }
-        // `:30782-30796`: wings 51 — type 261 tinted (230,130,55).
+        // `:31070-31084`: wings 51 — type 261 tinted (230,130,55).
         51 => {
             if roll(app, 2) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 261, 0.0, 0.0, 50, Color::new(230, 130, 55, 255), 0.6);
@@ -91,7 +92,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.velocity *= 0.3;
             }
         }
-        // `:30805-30817`: wings 9 — 1/2 type-6, alpha 200, scale 2.
+        // `:31093-31105`: wings 9 — 1/2 type-6, alpha 200, scale 2.
         9 => {
             if roll(app, 2) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 6, 0.0, 0.0, 200, Color::default(), 2.0);
@@ -101,7 +102,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.velocity *= 0.3;
             }
         }
-        // `:30818-30829`: wings 6 — 1/4 type-55, alpha 200, default scale.
+        // `:31106-31117`: wings 6 — 1/4 type-55, alpha 200, default scale.
         6 => {
             if roll(app, 4) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 55, 0.0, 0.0, 200, Color::default(), 1.0);
@@ -110,7 +111,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.no_light_emittance = b.no_light_emittance;
             }
         }
-        // `:30830-30841`: wings 5 — 1/3 type-58 at the lower box.
+        // `:31118-31129`: wings 5 — 1/3 type-58 at the lower box.
         5 => {
             if roll(app, 3) {
                 let idx = nd(app, Vec2::new(cx + low_off(b.facing), b.y), 18, b.height as i32, 58, 0.0, 0.0, 255, Color::default(), 1.2);
@@ -119,11 +120,11 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.velocity *= 0.3;
             }
         }
-        // `:30842-30874`: wings 26 — the unconditional type-217 pair.
+        // `:31130-31162`: wings 26 — the unconditional type-217 pair.
         26 => beetle_trail(app, &b),
-        // `:30875-30919`: wings 37 — the Direct type-31 pair.
+        // `:31163-31207`: wings 37 — the Direct type-31 pair.
         37 => festive_trail(app, &b),
-        // `:30920-30936`: wings 29 — 1/3 type-6 scale 2.4 + the 1/10 fadeIn.
+        // `:31208-31224`: wings 29 — 1/3 type-6 scale 2.4 + the 1/10 fadeIn.
         29 => {
             if roll(app, 3) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 6, 0.0, 0.0, 100, Color::default(), 2.4);
@@ -137,13 +138,13 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 }
             }
         }
-        // `:30937-31012`: wings 31 — the four-roll nebula chain.
+        // `:31225-31300`: wings 31 — the four-roll nebula chain.
         31 => nebula_trail(app, &b),
         _ => {}
     }
 }
 
-/// `:30842-30874` — the Beetle (26) trail: one type-217 puff at the lower
+/// `:31130-31162` — the Beetle (26) trail: one type-217 puff at the lower
 /// box, then a 1/2 second at the half-height box. Post: `noGravity`,
 /// `noLight`, `velocity /= 4`, `velocity -= playerVel`.
 fn beetle_trail(app: &mut App, b: &WingAirDust) {
@@ -183,7 +184,7 @@ fn ndd(
         .new_dust_direct(rng, &ctx, &app.world, pos, w, h, ty, 0.0, 0.0, alpha, color, scale)
 }
 
-/// `:30875-30919` — the Festive (37) trail: one `NewDustDirect` of
+/// `:31163-31207` — the Festive (37) trail: one `NewDustDirect` of
 /// `SelectRandom(31,31,31)` at the lower box (24 wide), then a 1/3 second
 /// (16 wide, half height). Post: `noGravity`, `noLight`, `velocity /= 4`,
 /// `velocity -= playerVel/2`. The `type == 55` re-tint arms are DEAD — the
@@ -201,7 +202,7 @@ fn festive_trail(app: &mut App, b: &WingAirDust) {
         d.no_light = true;
         d.velocity /= 4.0;
         d.velocity -= Vec2::new(b.vx, b.vy) / 2.0;
-        // The dead `type == 55` arm (`:30888-30893`): never fires.
+        // The dead `type == 55` arm (`:31176-31181`): never fires.
     }
     if roll(app, 3) {
         let ty = {
@@ -217,7 +218,7 @@ fn festive_trail(app: &mut App, b: &WingAirDust) {
     }
 }
 
-/// `:30937-31012` — the Nebula (31) chain: 1/6 type-86 + 1/3 type-240 at the
+/// `:31225-31300` — the Nebula (31) chain: 1/6 type-86 + 1/3 type-240 at the
 /// mid box, then (1/2 gate) 1/6 type-86 + 1/3 type-240 at the half box.
 fn nebula_trail(app: &mut App, b: &WingAirDust) {
     let cx = b.x + (b.width as i32 / 2) as f32;
@@ -261,7 +262,7 @@ fn nebula_trail(app: &mut App, b: &WingAirDust) {
     }
 }
 
-/// Drain the Rudolph flight trail (`Player.cs:36164-36198`): two 1/4 type-64
+/// Drain the Rudolph flight trail (`Player.cs:36500-36534`): two 1/4 type-64
 /// puffs per flying tick, box `20 × 10` at the facing-mirrored foot boxes,
 /// speed `(vx*0.25, vy*0.25)`, alpha 255. Post: `velocity *= 0.1`, `noLight`.
 /// F8-2: moved here from the retired `player_trail_dust` module (the only
@@ -270,7 +271,7 @@ pub(crate) fn drain_rudolph_trail(app: &mut App, b: RudolphTrail) {
     // `base.Center.X` (`Entity.cs:54`) is the float half, `position.X + width / 2f`.
     let cx = b.x + b.width * 0.5;
     let foot_y = b.y + b.height - 6.0;
-    // `:36168-36197`: facing > 0 → the (-22, +12) pair, else (-32, +2).
+    // `:36504-36533`: facing > 0 → the (-22, +12) pair, else (-32, +2).
     let offsets: [f32; 2] = if b.facing > 0 { [-22.0, 12.0] } else { [-32.0, 2.0] };
     for off in offsets {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -295,12 +296,13 @@ pub(crate) fn drain_rudolph_trail(app: &mut App, b: RudolphTrail) {
     }
 }
 
-/// Drain the `WingFrame` dust arms (`Player.cs:29468-30527`). The tick ran
+/// Drain the `WingFrame` dust arms (`Player.cs:29711-30815`, dust helpers
+/// `:30817-31023`). The tick ran
 /// the frame machines (`wing_frame_visuals`); this replays the rolls.
 pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
     let cx = b.x + (b.width as i32 / 2) as f32;
     match b.wings {
-        // `:29481-29525`: the jetpack flap flames — 2 puffs (4 while
+        // `:29714-29785`: the jetpack flap flames — 2 puffs (4 while
         // hover-up), the i=1/3 inner box (+8/−20, y+6), i>1 adds vy.
         // Post: X ×0.1, Y = Y + 2 − vy*0.3, noGravity; the 4-count adds
         // Y += 6. The type-6 tweak chain rides each spawn.
@@ -333,12 +335,12 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 }
             }
         }
-        // `:29816-29858`: the Bat sparkles — two 4-iteration loops at the
+        // `:30059-30101`: the Bat sparkles — two 4-iteration loops at the
         // centre, 1/4 then 1/8 gates; the rotation-vector offsets, the
         // position/velocity overwrites, the 1/10 fadeIn 0.5 (the else arm
         // sets customData — a dropped field, the draw still happens).
         30 => bat_sparkles(app, &b),
-        // `:30195-30203`: the Rainbow glow — 1/8, the centred 40×24 box at
+        // `:30483-30491`: the Rainbow glow — 1/8, the centred 40×24 box at
         // Bottom, type 43 White×0.5 scale 0.2, fadeIn 0.4, velocity +=
         // playerVel then ×0.35.
         45 => {
@@ -356,7 +358,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 d.velocity *= 0.35;
             }
         }
-        // `:30289-30306`: the Spooky shadow puffs — count 0/1/5 at the
+        // `:30577-30594`: the Spooky shadow puffs — count 0/1/5 at the
         // centred 50×20 box 10 above Bottom, type 31 Black, scale 0.7,
         // velocity ×0.4 then Y += 0.5.
         39 => {
@@ -373,17 +375,17 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 d.velocity.y += 0.5;
             }
         }
-        // W4-g66 gap-fill — `:30309-30360`: the Fairy-33 eye-colour pair.
+        // W4-g66 gap-fill — `:30597-30649`: the Fairy-33 eye-colour pair.
         33 => fairy_eye_pair(app, &b),
-        // W4-g66 gap-fill — `:30408-30445`: the Leaf-38 orbit triples.
+        // W4-g66 gap-fill — `:30696-30733`: the Leaf-38 orbit triples.
         38 => leaf_orbits(app, &b),
-        // W4-g66 gap-fill — `:30529-30607`: the Chicken Bones-47 bursts.
+        // W4-g66 gap-fill — `:30817-30895`: the Chicken Bones-47 bursts.
         47 => chicken_bones(app, &b),
-        // W4-g66 gap-fill — `:30609-30691`: the Heroicis-49 light-gated rolls.
+        // W4-g66 gap-fill — `:30897-30980`: the Heroicis-49 light-gated rolls.
         49 => heroicis(app, &b),
-        // W4-g66 gap-fill — `:30693-30735`: the Kazzymodus-50 sparkle rolls.
+        // W4-g66 gap-fill — `:30982-31023`: the Kazzymodus-50 sparkle rolls.
         50 => kazzymodus(app, &b),
-        // `:30505-30521`: the Nebula-29 rest roll — 1/5 type-6 scale 2.4 at
+        // `:30793-30809`: the Nebula-29 rest roll — 1/5 type-6 scale 2.4 at
         // the mid box, the 1/10 fadeIn 2.
         29 => {
             if roll(app, 5) {
@@ -403,7 +405,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
     }
 }
 
-/// `:29816-29858` — the Bat-30 sparkle loops. Loop 1: 4 iterations, 1/4
+/// `:30059-30101` — the Bat-30 sparkle loops. Loop 1: 4 iterations, 1/4
 /// gate, the `(-0.74539816 + PI/8*j + 0.03*j)` rotation scaled by
 /// `(-direction*20, 20)`; type 229 White scale 0.8, position = centre +
 /// offset, velocity = DirectionTo(position)*2. Loop 2: 1/8 gate, the
@@ -454,7 +456,7 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `:30324-30358`: the Fairy-33 eye-colour pair. The
+/// W4-g66 gap-fill — `:30612-30646`: the Fairy-33 eye-colour pair. The
 /// colour is `hslToRgb(rgbToHsl(eyeColor).X, 1, 0.5)` (the tested
 /// `ui::color` round-trip); TWO type-182 puffs over the body box (speed =
 /// player velocity, alpha 127), each pinned to a foot corner (facing-left
@@ -490,12 +492,12 @@ fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
             d.no_light_emittance = false;
             let corner_x = if m == 0 { b.x + x_off } else { b.x + b.width + x_off };
             d.position = Vec2::new(corner_x, b.y + b.height);
-            // `:30340`/`:30345`: X = X*1 ∓ 2 − vx*0.3 (m0 −2, m1 +2).
+            // `:30628`/`:30633`: X = X*1 ∓ 2 − vx*0.3 (m0 −2, m1 +2).
             let sign = if m == 0 { -2.0 } else { 2.0 };
             d.velocity.x = d.velocity.x + sign - b.vx * 0.3;
             d.velocity.y = d.velocity.y + 2.0 - b.vy * 0.3;
         }
-        // `:30349-30357`: `if (dust5.dustIndex != 6000)` gates on the SOURCE
+        // `:30637-30645`: `if (dust5.dustIndex != 6000)` gates on the SOURCE
         // index, then writes ×0.65 scale/fadeIn + White to the returned slot
         // — which is the source itself when the pool's cap refuses the clone
         // (`Dust.cs:272`), so the writes land in place.
@@ -511,7 +513,7 @@ fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `:30408-30445`: the Leaf-38 orbit triples. THREE
+/// W4-g66 gap-fill — `:30696-30733`: the Leaf-38 orbit triples. THREE
 /// iterations × THREE `NewDustPerfect` type-267 puffs tinted
 /// `underShirtColor`: the orbit anchors (−39,6)/(−23,2)/(−31,−6) scaled by
 /// `(direction, gravDir)` plus a 2-px rotation vector at
@@ -554,7 +556,7 @@ fn leaf_orbits(app: &mut App, b: &WingFrameDust) {
 }
 
 /// W4-g66 gap-fill — the frame-row bob table the Chicken Bones/Heroicis
-/// share (`:30535-30568`/`:30615-30648`): rows 3/6 +0.5, 4/5 +1, 8 −0.5,
+/// share (`:30824-30856`/`:30904-30936`): rows 3/6 +0.5, 4/5 +1, 8 −0.5,
 /// 9 −1, 10 −0.5; the rest 0.
 fn dev_row_bob(frame: i32) -> f32 {
     match frame {
@@ -566,7 +568,7 @@ fn dev_row_bob(frame: i32) -> f32 {
     }
 }
 
-/// W4-g66 gap-fill — `:30529-30607`: the Chicken Bones-47 dust. The
+/// W4-g66 gap-fill — `:30817-30895`: the Chicken Bones-47 dust. The
 /// `justSwitched && frame == 6 && controlJump` burst: 8 type-264 puffs
 /// (10×10 box, tint (50,120,255,200), scale 1.1×(1+0.25×NextFloatDirection))
 /// at the centre ± the (−25/−5)×direction, 20-down offsets; the spawn's
@@ -658,7 +660,7 @@ fn heroicis_light_lum(app: &App, b: &WingFrameDust) -> f32 {
     ((l as f32 - 0.2) / 0.2).clamp(0.0, 1.0)
 }
 
-/// W4-g66 gap-fill — `:30609-30691`: the Heroicis-49 dust — the Chicken
+/// W4-g66 gap-fill — `:30897-30980`: the Heroicis-49 dust — the Chicken
 /// Bones shape gated on the mounted-centre light: the burst's each
 /// iteration draws NextFloat and skips when `lum < draw`; the rest roll
 /// needs `Next(6) == 0` AND `lum >= NextFloat()`. Tint White×200, scale
@@ -670,7 +672,7 @@ fn heroicis(app: &mut App, b: &WingFrameDust) {
         return;
     }
     let bob = dev_row_bob(b.wing_frame);
-    // `:30653`: num4 reads AFTER the frame-0 gate; no RNG draws in it.
+    // `:30941`: num4 reads AFTER the frame-0 gate; no RNG draws in it.
     let lum = heroicis_light_lum(app, b);
     let center = Vec2::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
     let dir = b.facing as f32;
@@ -689,7 +691,7 @@ fn heroicis(app: &mut App, b: &WingFrameDust) {
             } else {
                 Vec2::new(-10.0 * dir, 15.0)
             };
-            // `:30662`: the scale ARGUMENT's NextFloatDirection draw lands
+            // `:30951`: the scale ARGUMENT's NextFloatDirection draw lands
             // BEFORE the spawn's default-block draws (C# argument order).
             let scale = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -732,7 +734,7 @@ fn heroicis(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `:30693-30735`: the Kazzymodus-50 dust. The
+/// W4-g66 gap-fill — `:30982-31023`: the Kazzymodus-50 dust. The
 /// `justSwitched && frame == 1` burst: 16 type-6 puffs (30×10 box at
 /// centre +((−25/−5)×dir, −20), alpha 100, tint (50,120,255,200), scale
 /// 1.2), velocity = (NextFloatDirection×5, NextFloatDirection×2), fadeIn
@@ -896,7 +898,7 @@ mod tests {
         }
     }
 
-    /// `:30818-30829` — wings 6: the 1/4 gate, type 55, velocity ×0.3, no
+    /// `:31106-31117` — wings 6: the 1/4 gate, type 55, velocity ×0.3, no
     /// noGravity (the arm never sets it).
     #[test]
     fn w4_g66_the_bone_wing_arm_keeps_gravity() {
@@ -922,7 +924,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30842-30874` — the Beetle pair: the first puff unconditional, the
+    /// `:31130-31162` — the Beetle pair: the first puff unconditional, the
     /// second on a 1/2 roll; both ÷4 then −playerVel.
     #[test]
     fn w4_g66_the_beetle_trail_folds_the_player_velocity() {
@@ -978,7 +980,7 @@ mod tests {
         assert_eq!(s.wings, 10);
         assert_eq!(s.facing, p.facing);
     }
-    /// `:30875-30919` — the Festive pair: the SelectRandom draws (all 31),
+    /// `:31163-31207` — the Festive pair: the SelectRandom draws (all 31),
     /// the Direct spawn, ÷4 then −playerVel/2; the second on a 1/3 roll.
     #[test]
     fn w4_g66_the_festive_trail_halves_the_velocity_fold() {
@@ -1012,7 +1014,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30920-30936` — wings 29: the 1/3 gate, the type-6 tweak chain, the
+    /// `:31208-31224` — wings 29: the 1/3 gate, the type-6 tweak chain, the
     /// ×0.3 fold and the 1/10 fadeIn 2 roll.
     #[test]
     fn w4_g66_the_nebula_hover_arm_rolls_the_fade() {
@@ -1043,7 +1045,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30937-31012` — the Nebula 31 chain: the four sequential gates ride
+    /// `:31225-31300` — the Nebula 31 chain: the four sequential gates ride
     /// the stream in order; the mirror replays whichever pass.
     #[test]
     fn w4_g66_the_nebula_chain_gates_in_source_order() {
@@ -1119,7 +1121,7 @@ mod tests {
         assert!(g.vy > 0.0, "the pre-integration velocity");
         assert_eq!(p.wing_frame, 2, "the Beetle glide pin");
     }
-    /// `:36164-36198` — the Rudolph trail: two 1/4 gates, the
+    /// `:36500-36534` — the Rudolph trail: two 1/4 gates, the
     /// facing-mirrored boxes, the type-64 tweak chain, the x0.1 fold.
     #[test]
     fn w4_g66_the_rudolph_trail_mirrors_the_facing() {
@@ -1199,7 +1201,7 @@ mod tests {
         }
     }
 
-    /// `:29481-29525` — the jetpack flap flames: 2 puffs (4 hover-up), the
+    /// `:29714-29785` — the jetpack flap flames: 2 puffs (4 hover-up), the
     /// inner-box pick, the type-6 tweak, the Y folds.
     #[test]
     fn w4_g66_the_jetpack_flap_flames_pick_the_inner_box() {
@@ -1240,7 +1242,7 @@ mod tests {
         }
     }
 
-    /// `:29816-29858` — the Bat sparkle loops: the 4+4 gates ride the
+    /// `:30059-30101` — the Bat sparkle loops: the 4+4 gates ride the
     /// stream in order; the passing ones overwrite position/velocity.
     #[test]
     fn w4_g66_the_bat_sparkles_overwrite_the_ring() {
@@ -1259,7 +1261,7 @@ mod tests {
             let off = Vec2::new(ang.cos(), ang.sin()) * Vec2::new(-dir * 20.0, 20.0);
             let (_, _, sc) = default_block(&mut rng, center, 5, 5, 0.8);
             let pos = center + off;
-            // `:29825` - `DirectionTo(dust.position)` is `Normalize(position -
+            // `:30068` - `DirectionTo(dust.position)` is `Normalize(position -
             // Center)`, i.e. the cancellation of the big centre is part of the
             // C# float result (not a bare `off.normalize()`).
             let vel = (pos - center).normalize() * 2.0;
@@ -1293,7 +1295,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30195-30203` + `:30289-30306` — the Rainbow glow and the Spooky
+    /// `:30483-30491` + `:30577-30594` — the Rainbow glow and the Spooky
     /// shadow puffs.
     #[test]
     fn w4_g66_the_rainbow_glow_and_spooky_shadows() {
@@ -1373,7 +1375,7 @@ mod tests {
 
     // -- W4-g66 gap-fill: the wings-33/38/47/49/50 appearance arms ----------
 
-    /// `:30324-30358` — the Fairy-33 pair: the eye-colour HSL round-trip,
+    /// `:30612-30646` — the Fairy-33 pair: the eye-colour HSL round-trip,
     /// the two foot-corner pins, the ±2 velocity folds and the ×0.65 White
     /// clones. Each source spawn = the six default draws + the clone's own
     /// six (the clone re-spawns at scale 1 then overwrites).
@@ -1400,8 +1402,8 @@ mod tests {
             assert!(d.no_gravity && d.no_light);
             assert_eq!(d.fade_in, 1.0);
             assert_eq!(d.scale, 1.0);
-            // `:30329`: the spawn speeds are the player velocity; `:30340`/
-            // `:30345` fold ±2 X / +2 Y minus 0.3× it.
+            // `:30617`: the spawn speeds are the player velocity; `:30628`/
+            // `:30633` fold ±2 X / +2 Y minus 0.3× it.
             let sign = if m == 0 { -2.0 } else { 2.0 };
             let v = Vec2::new(
                 vel.x + b.vx + sign - b.vx * 0.3,
@@ -1419,7 +1421,7 @@ mod tests {
             assert_eq!(cl.color, Color::new(255, 255, 255, 255));
         }
         assert_eq!(stream_of(&mut app), rng);
-        // Facing left shifts both corners −4 (`:30325`).
+        // Facing left shifts both corners −4 (`:30613`).
         let mut app = rig(0x5EED);
         let mut b = frame_burst(33);
         b.facing = -1;
@@ -1429,7 +1431,7 @@ mod tests {
         assert_eq!(slots[2].position.x, 316.0);
     }
 
-    /// `:30408-30445` — the Leaf-38 orbits: nine type-267 perfects tinted
+    /// `:30696-30733` — the Leaf-38 orbits: nine type-267 perfects tinted
     /// underShirtColor, the miscCounter phase, the three anchors/scales,
     /// the −0.33/−0.66 velocity folds.
     #[test]
@@ -1474,7 +1476,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30573-30606` — the Chicken Bones-47 burst + rest roll: the scale
+    /// `:30861-30894` — the Chicken Bones-47 burst + rest roll: the scale
     /// argument's NextFloatDirection precedes the default block; the
     /// X-delta doubles into Y; the rest roll's bob and NextFloat fold.
     #[test]
@@ -1526,7 +1528,7 @@ mod tests {
             assert_eq!(slots.len(), 8);
         }
         assert_eq!(stream_of(&mut app), rng);
-        // Frame 0 never draws (`:30531`).
+        // Frame 0 never draws (`:30819`).
         let mut app = rig(0x5EED);
         let mut b = frame_burst(47);
         b.wing_frame = 0;
@@ -1535,7 +1537,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), UnifiedRandom::new(0x5EED));
     }
 
-    /// `:30653-30690` — the Heroicis-49 light gate: an unlit map (lum 0)
+    /// `:30941-30979` — the Heroicis-49 light gate: an unlit map (lum 0)
     /// draws the per-iteration NextFloat gates and NOTHING else; a lit
     /// map (lum 1) spawns all eight. The gate draw precedes the scale draw.
     #[test]
@@ -1653,7 +1655,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:30700-30734` — the Kazzymodus-50 burst + rest roll: the 16-spawn
+    /// `:30988-31022` — the Kazzymodus-50 burst + rest roll: the 16-spawn
     /// velocity overwrites (direction×5 / direction×2), the Next(2) side
     /// pick and the frame-1 Y row.
     #[test]
