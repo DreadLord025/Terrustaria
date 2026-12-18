@@ -344,10 +344,13 @@ fn eater_of_worlds_bar(npcs: &[Npc], env: &BossBarEnv) -> BossBar {
 }
 
 /// `BrainOfCthuluBigProgressBar.ValidateAndCollectNecessaryInfo` (`:17-44`):
-/// the brain plus every live creeper.
+/// the brain plus every live creeper. The max pool is the SCALED reference
+/// creeper `_creeperForReference.SetDefaults(267, nPC.GetMatchingSpawnParams())`
+/// then `_creeperForReference.lifeMax * count` (`BrainOfCthuluBigProgressBar.cs:29-31`;
+/// `NPC.cs:18180-18186`), not the base `NpcKind::Creeper.max_hp()`.
 fn brain_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> BossBar {
     let creepers = if env.get_good_world { 40 } else { 20 }; // `NPC.cs:50936-50943`
-    let max = aimed.max_hp + NpcKind::Creeper.max_hp() * creepers;
+    let max = aimed.max_hp + scaled_creeper_max(aimed, env) * creepers;
     let current = aimed.hp
         + npcs
             .iter()
@@ -355,6 +358,58 @@ fn brain_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> BossBar {
             .map(|n| n.hp)
             .sum::<i32>();
     BossBar::plain(HEAD_BRAIN, current, max)
+}
+
+/// The reference creeper's `lifeMax` after `NPC.SetDefaults(267,
+/// nPC.GetMatchingSpawnParams())` (`BrainOfCthuluBigProgressBar.cs:29`):
+/// `GetMatchingSpawnParams` hands `ScaleStats` the aimed NPC's `difficulty`
+/// and `statsAreScaledForThisManyPlayers` (`NPC.cs:18180-18186`), and
+/// `ScaleStats` applies them to the type-267 `SetDefaults` row — `lifeMax 100,
+/// damage 20, defense 10, knockBackResist 0.8` (`NPC.cs:12496-12508`).
+/// Type 267 is `DontDoHardmodeScaling` (`NPCID.cs:4442`), so `hardMode` does
+/// not enter the result; the 266/267 tweak is `num2 = 0.85` and
+/// `num3 *= 0.85` (`NPC.cs:18300-18303`): Expert `100 * 2.0 * 0.85 = 170`,
+/// Master `100 * 3.0 * 0.85 * 0.85 = 216.75 -> 217` (banker's round).
+fn scaled_creeper_max(aimed: &Npc, env: &BossBarEnv) -> i32 {
+    let base_life = NpcKind::Creeper.max_hp();
+    let players = aimed.stats_scaled_for_players.max(1) as i32;
+    let mut s = crate::npc_scaling::ScalingStats {
+        npc_type: NpcKind::Creeper.cs_id() as i32,
+        life: base_life,
+        life_max: base_life,
+        damage: NpcKind::Creeper.contact_damage(), // 20 (`NPC.cs:12501`)
+        defense: 10,                               // `NPC.cs:12502`
+        value: 0.0,
+        knockback_resist: 0.8, // `NPC.cs:12508`
+        scale: 1.0,
+        boss: false,
+        friendly: false,
+        town_npc: false,
+        difficulty: aimed.difficulty,
+        def_damage: 0,
+        def_defense: 0,
+        def_life_max: base_life,
+        stats_scaled_for_players: players,
+    };
+    let no_npcs = |_: i32| false;
+    let scaling_env = crate::npc_scaling::ScalingEnv {
+        difficulty: aimed.difficulty,
+        // Type 267 skips `ScaleStats_ForExpertHardmode` (DontDoHardmodeScaling),
+        // so the unmodelled `Main.hardMode` cannot change its lifeMax.
+        hard_mode: false,
+        get_good_world: env.get_good_world,
+        downed_plant_boss: false,
+        net_mode: 0,
+        any_npcs: &no_npcs,
+    };
+    crate::npc_scaling::scale_stats(
+        &mut s,
+        &scaling_env,
+        Some(players),
+        Some(aimed.difficulty),
+        &[],
+    );
+    s.life_max
 }
 
 /// `GolemHeadProgressBar.ValidateAndCollectNecessaryInfo` (`:20-47`): the body
@@ -1268,6 +1323,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(good.life_max, 5250);
+    }
+
+    /// c2384 / `BrainOfCthuluBigProgressBar.cs:29-31`: the max pool is the
+    /// SCALED reference creeper (`SetDefaults(267, nPC.GetMatchingSpawnParams())`,
+    /// `NPC.cs:18180-18190`; tweak `:18300-18303`), never the raw 100: Expert
+    /// 100 * 2.0 * 0.85 = 170, Master 100 * 3.0 * 0.85 * 0.85 = 216.75 → 217
+    /// (banker's round). The aimed brain carries the spawn-scaled `difficulty`.
+    #[test]
+    fn brain_bar_creeper_pool_is_the_scaled_reference() {
+        let mut brain = at(NpcKind::BrainOfCthulhu, 0.0, 0.0);
+        brain.hp = 2125; // 1250 * 2.0 * 0.85 (Expert brain)
+        brain.max_hp = 2125;
+        brain.difficulty = crate::npc_scaling::EXPERT;
+        let npcs = vec![brain.clone()];
+        let expert = select_boss(
+            &npcs,
+            (0.0, 0.0),
+            [0.0, 0.0],
+            [1600.0, 900.0],
+            &BossBarEnv {
+                expert: true,
+                ..env()
+            },
+        )
+        .unwrap();
+        assert_eq!(expert.life_max, 2125 + 170 * 20);
+
+        brain.hp = 2709; // 1250 * 3.0 * 0.85 * 0.85 -> 2709.375 → 2709
+        brain.max_hp = 2709;
+        brain.difficulty = crate::npc_scaling::MASTER;
+        let npcs = vec![brain];
+        let master = select_boss(
+            &npcs,
+            (0.0, 0.0),
+            [0.0, 0.0],
+            [1600.0, 900.0],
+            &BossBarEnv {
+                expert: true,
+                ..env()
+            },
+        )
+        .unwrap();
+        assert_eq!(master.life_max, 2709 + 217 * 20);
     }
 
     /// `GolemHeadProgressBar.cs:31-45`: body 245 + head 246.

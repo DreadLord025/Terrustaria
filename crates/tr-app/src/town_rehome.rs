@@ -43,9 +43,10 @@ use crate::town_arrival::ArrivalState;
 /// The C# writes the static every call; the port parks the kind on
 /// [`ArrivalState::prioritized`].
 ///
-/// The C# reads the vanilla `townNPC` flag; [`NpcKind::is_town_npc_like`] is
-/// the port's C#-faithful set (I8-1 — the housing subset used to miss every
-/// homeless seller, so the relocator never targeted them). RNG-free.
+/// The C# reads the vanilla `townNPC` flag; [`NpcKind::is_town_npc_flag`]
+/// is that set (it excludes the Skeleton Merchant (453), whose `SetDefaults`
+/// row sets only `friendly = true`, never `townNPC`, `NPC.cs:14439-14453`).
+/// RNG-free.
 pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState) {
     // `:72400-72403`: `prioritizedTownNPCType == 37` returns without scanning;
     // the port parks that static on `prioritized`, and `NpcKind::OldMan` is
@@ -56,7 +57,7 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
     for n in npcs {
         // `:72406`: active && homeless && townNPC && timeout == 0 && type
         // != 368 && type != 160. The live list holds only active NPCs.
-        if n.kind.is_town_npc_like()
+        if n.kind.is_town_npc_flag()
             && n.home.is_none()
             && n.look_for_home_timeout == 0
             && !matches!(n.kind.net_id(), 368 | 160)
@@ -94,6 +95,14 @@ fn spawn_town_npc_relocate(
     }
     // `:5335-5336`: the prioritized type + the homeless NPC that can move in.
     let kind = state.prioritized?;
+    // `WorldGen.SpawnTownNPC` relocates only `prioritizedTownNPCType`, which
+    // the C# sets from `townNPC`-flagged NPCs (`WorldGen.cs:72406`; the
+    // arrival ladder `Main.cs:67798-67955`). The Skeleton Merchant (453) is
+    // `isLikeATownNPC` only (`townNPC == false`, `NPC.cs:14439-14453`), so a
+    // stale/foreign priority must not let the mover lookup relocate it.
+    if !kind.is_town_npc_flag() {
+        return None;
+    }
     let net_id = kind.net_id();
     let mover = crate::town::find_npc_looking_for_home_that_can_move_in(
         world,
@@ -285,6 +294,50 @@ mod tests {
         let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
         update_prioritized_town_npc(&[traveller, slime], &mut state);
         assert_eq!(state.prioritized, None, "368 and the slime both skip");
+    }
+
+    /// `UpdatePrioritizedTownNPC` (`WorldGen.cs:72406`) requires the vanilla
+    /// `townNPC` flag; the Skeleton Merchant (453) is `isLikeATownNPC` only
+    /// (`friendly = true`, no `townNPC`, `NPC.cs:14439-14453`), so it never
+    /// qualifies. The relocation arm also refuses a stale 453 priority.
+    #[test]
+    fn the_skeleton_merchant_is_neither_prioritized_nor_relocated() {
+        let mut state = ArrivalState::new();
+        let mut skeleton = Npc::new(NpcKind::SkeletonMerchant, 0.0, 0.0, 1, 0.0);
+        skeleton.home = None;
+        skeleton.hp = skeleton.max_hp;
+        update_prioritized_town_npc(std::slice::from_ref(&skeleton), &mut state);
+        assert_eq!(state.prioritized, None, "453 has townNPC == false");
+
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let mut npcs = vec![Npc::new(
+            NpcKind::SkeletonMerchant,
+            66.0 * 16.0,
+            104.0 * 16.0,
+            1,
+            0.0,
+        )];
+        npcs[0].home = None;
+        npcs[0].hp = npcs[0].max_hp;
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::SkeletonMerchant);
+        let mut rng = UnifiedRandom::new(1234);
+        let moved = check_for_houses_near_a_player(
+            &w,
+            &mut npcs,
+            &mut rooms,
+            &mut state,
+            Some((66.0 * 16.0, 104.0 * 16.0)),
+            false,
+            &mut rng,
+        );
+        assert!(moved.is_none(), "453 is not a relocation target");
+        assert!(
+            npcs[0].home.is_none(),
+            "the Skeleton Merchant stays homeless"
+        );
     }
 
     /// `CheckForHousesNearAPlayer` (`WorldGen.cs:72432-72443`): a house-wall

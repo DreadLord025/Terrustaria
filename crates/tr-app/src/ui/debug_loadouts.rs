@@ -68,17 +68,28 @@ pub fn loadout_matches(lower_contents: &str, entry: &LoadoutEntry) -> bool {
 }
 
 /// `searchbar_OnSearchContentsChanged` (`:88-105`): the same null → "" →
-/// lower+trim → whitespace-shows-all shape as the commands list.
+/// lower+trim → whitespace-shows-all shape as the commands list. The returned
+/// row indices are in display order: every `UIList.Add` runs `UpdateOrder` →
+/// `SortMethod` → `UIDebugLoadoutItem.CompareTo` (`UIList.cs:82-88`,
+/// `:147-163`; `UIDebugLoadoutItem.cs:26-29`), i.e. `Name.CompareTo` order.
 pub fn visible_loadouts(entries: &[LoadoutEntry], search: &str) -> Vec<usize> {
     let text = search.to_lowercase();
     let text = text.trim();
     let all = text.is_empty();
-    entries
+    let mut rows: Vec<usize> = entries
         .iter()
         .enumerate()
         .filter(|(_, e)| all || loadout_matches(text, e))
         .map(|(i, _)| i)
-        .collect()
+        .collect();
+    // `UIList.UpdateOrder` sorts `_items` with `UIDebugLoadoutItem.CompareTo`
+    // (`Name.CompareTo`, `UIList.cs:147-163`, `UIDebugLoadoutItem.cs:26-29`);
+    // the shared element-port comparator carries the port's documented
+    // ordinal-collation deviation (`ui::debug_items::loadout_compare`).
+    rows.sort_by(|&a, &b| {
+        super::debug_items::loadout_compare(&entries[a].name, &entries[b].name)
+    });
+    rows
 }
 
 // --- Geometry (`BuildPage`, `UIDebugLoadoutsList.cs:31-86`) -------------------
@@ -319,30 +330,32 @@ pub fn draw_screen(
     }
     r.pop_clip();
 
+    // The attached `UIScrollbar` (`new UIScrollbar()` — `AutoHide == false`,
+    // `UIDebugLoadoutsList.cs:78-83`; `UIScrollbar.cs:29`): `DrawSelf` draws
+    // the track + handle always (`if (!AutoHide || CanScroll)`, `:105`), and
+    // `SetView` clamps `viewSize` to `maxViewSize` (`UIList.cs:130-137`,
+    // `UIScrollbar.cs:72-78` — folded into `scrollbar_rects_at`). The ctor's
+    // default theme is Blue (`Images/UI/Scrollbar`, `:56-66`).
     let content = content_height(rows.len());
-    if content > list[3] {
-        // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
-        // ? 1f : 0.85f)` (`UIScrollbar.cs:117-123`); this list has no drag
-        // latch yet, so only the hover half feeds the alpha.
-        let (hovering, _) = panel::scrollbar_hover_tick(
-            scrollbar_rect(&panel),
-            list[3],
-            content,
-            scroll,
-            mouse,
-            false,
-        );
-        panel::draw_scrollbar_handle_alpha(
-            r,
-            lookups,
-            scrollbar_rect(&panel),
-            list[3],
-            content,
-            scroll,
-            false,
-            panel::scrollbar_handle_tint(false, hovering)[0],
-        );
-    }
+    let (hovering, _) = panel::scrollbar_hover_tick(
+        scrollbar_rect(&panel),
+        list[3],
+        content,
+        scroll,
+        mouse,
+        false,
+    );
+    panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        scrollbar_rect(&panel),
+        list[3],
+        content,
+        scroll,
+        false,
+        lookups.ui_scrollbar_blue,
+        panel::scrollbar_handle_tint(false, hovering)[0],
+    );
 }
 
 /// The search bar — the commands list's copy (`UIWrappedSearchBar`'s
@@ -417,7 +430,9 @@ fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4], mo
     let rect = back_rect(container);
     let label = lang::text("UI.Back");
     let style = super::cards::fat_button_style();
-    let w = text::hud_text_width(r, lookups, &label, style.text_scale);
+    // `UITextPanel<LocalizedText>(..., 0.7f, large: true)` measures the
+    // DeathText font (`UITextPanel.cs:80-90`, `:126-133`), unscaled.
+    let w = text::large_text_width(r, lookups, &label);
     uistate::draw_text_panel(r, lookups, rect, &style, &label, w, in_rect(mouse, rect));
 }
 
@@ -476,14 +491,30 @@ mod tests {
     }
 
     /// The search matches the NAME only (`DoesCommandMatchSearch`,
-    /// `UIDebugLoadoutsList.cs:107-114`) — unlike the commands list.
+    /// `UIDebugLoadoutsList.cs:107-114`) — unlike the commands list — and the
+    /// rows come back in `UIDebugLoadoutItem.CompareTo` order
+    /// (`UIDebugLoadoutItem.cs:26-29`, `UIList.UpdateOrder` `UIList.cs:147-163`):
+    /// the port's `loadout_compare` is ordinal, so `BossArena` (2) <
+    /// `BossTest` (0) < `arena` (1).
     #[test]
     fn the_search_filter_matches_the_name_only() {
         let entries = vec![entry("BossTest"), entry("arena"), entry("BossArena")];
-        assert_eq!(visible_loadouts(&entries, ""), vec![0, 1, 2]);
-        assert_eq!(visible_loadouts(&entries, "BOSS"), vec![0, 2]);
-        assert_eq!(visible_loadouts(&entries, "  "), vec![0, 1, 2]);
+        assert_eq!(visible_loadouts(&entries, ""), vec![2, 0, 1]);
+        assert_eq!(visible_loadouts(&entries, "BOSS"), vec![2, 0]);
+        assert_eq!(visible_loadouts(&entries, "  "), vec![2, 0, 1]);
         assert!(visible_loadouts(&entries, "zzz").is_empty());
+    }
+
+    /// c2474: `UIList.UpdateOrder` sorts through `UIDebugLoadoutItem.CompareTo`
+    /// (`Name.CompareTo`, `UIDebugLoadoutItem.cs:26-29`) on every add, so the
+    /// display/click order is the name order regardless of directory order.
+    #[test]
+    fn the_rows_are_sorted_by_name_like_ui_list_update_order() {
+        let entries = vec![entry("zeta"), entry("Beta"), entry("alpha")];
+        // Ordinal: Beta (1) < alpha (2) < zeta (0).
+        assert_eq!(visible_loadouts(&entries, ""), vec![1, 2, 0]);
+        // The filter keeps the same sorted order.
+        assert_eq!(visible_loadouts(&entries, "a"), vec![1, 2, 0]);
     }
 
     /// The 70 px row lattice and the shared container geometry.
@@ -539,6 +570,27 @@ mod tests {
         assert_eq!(groups[1][1].count, 250);
         assert_eq!(groups[2].len(), 1); // armor head
         assert_eq!(groups[3].len(), 0); // no accessories
+    }
+
+    /// c2476: the list's `new UIScrollbar()` never sets `AutoHide`
+    /// (`UIDebugLoadoutsList.cs:78-83`), so `DrawSelf` draws the bar even when
+    /// the content does not overflow (`UIScrollbar.cs:105`), with the
+    /// `SetView`-clamped full-height handle (`UIScrollbar.cs:72-78`). The old
+    /// `if content > list[3]` gate hid it on a short list.
+    #[test]
+    fn the_scrollbar_geometry_holds_on_a_non_overflowing_list() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let pnl = panel_rect(&container_rect(screen));
+        let list = list_rect(&pnl);
+        let content = content_height(1); // 70 < 486 viewport
+        assert!(content < list[3]);
+        assert_eq!(panel::clamp_view(list[3], content), (content, content));
+        // inner height = 546 - 10 = 536; handle spans the inner height + 7,
+        // from inner.Y - 3 = 232 + 5 - 3 = 234.
+        assert_eq!(
+            panel::scrollbar_handle_at(scrollbar_rect(&pnl), list[3], content, 0.0),
+            [1168.0, 234.0, 20.0, 543.0]
+        );
     }
 
     /// A row click resolves through the 70 px lattice with the scroll.
