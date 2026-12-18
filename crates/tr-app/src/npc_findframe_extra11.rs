@@ -27,19 +27,27 @@
 //!   motion row-2 pin, the idle row-0 snap, the |vx| accumulator with
 //!   the <8/<16/<24/<32 bands rows 0/1/2/1 and the >=32 reset-tick
 //!   row-HOLD (`:71862-71865` writes no frame). 591 is d42's.
-//! * **550 DD2Bartender** — the humanoid-group TOWN walk (`:69495` →
-//!   `:69422-70571`): townNPC true (`:16303`, aiStyle 7 `:16307`) so num57 =
-//!   `ExtraFramesCount[550]` = 9 (`NPCID.cs:4837`) — the walk wraps at
-//!   25 − 9 = 16 (the e8 SkeletonMerchant precedent); num108 = 6,
-//!   num109 = row 2, idle row 0 (not the 140/489 pair), air row 1 (not
-//!   in the `:69647` pin list). The in-play `ai[0]` poses the town AI
-//!   writes for 550 — sit `== 2f` (`:55329`), talk `== 9f` (`:55415`)
-//!   and the 20-22 pet-idle holds (`:55763`) — are ported (num58 =
-//!   25 − AttackFrameCount 4 = 21). The remaining emote/attack zones
-//!   (`:68662-69488`) stay a documented skip: they branch on
-//!   `Main.rand` chat-bubble/emote draws, `Main.netMode` and the NPC
-//!   table, none of which this pure frame machine receives (the same
-//!   skip the sibling humanoid-walk modules carry).
+//! * **550 DD2Bartender** — the humanoid-group TOWN group (`:69495` →
+//!   `:69422-70571`): townNPC true (`:16303`, aiStyle 7 `:16307`) so
+//!   num59 = `ExtraFramesCount[550]` = 9 (`NPCID.cs:4837`) — the walk
+//!   wraps at 25 − 9 = 16 (the e8 SkeletonMerchant precedent); num111 =
+//!   6, num112 = row 2, idle row 0 (not the 140/489 pair), air row 1
+//!   (not in the `:70562` pin list). num60 = 25 − AttackFrameCount 4 =
+//!   21 (`NPCID.cs:4839`). The FULL grounded `ai[0]` pose ladder is
+//!   ported (the same `NPC.cs:69541-70403` chain the Cyborg arm in
+//!   `npc_findframe_extra3` carries): 23, 20-22 hold, 2, 11, 5, 6,
+//!   7/19, 9, 18, 10/13, 15 (AttackTime[550] = 34, `NPCID.cs:4851`),
+//!   25, 12 (GetShootingFrame, `:67314`), 14/24, 1001, 3/4 and 16/17.
+//!   The shared row ladders come from `npc_findframe_extra3`
+//!   (`humanoid_wave_row` / `humanoid_talk_row` / `humanoid_nod_row`);
+//!   `Main.netMode` and the `ai[0] == 11` `Main.rand.Next(20) == 0`
+//!   roll (`:69840`) are supplied through [`FrameEnv`] on
+//!   [`find_frame_extra11_with_env`] (the default [`find_frame_extra11`]
+//!   wrapper is single-player with the roll false). The EmoteBubble /
+//!   Dust / Gore side effects (`:69821-69838`, `:69879-69893`,
+//!   `:69917`, `:69933`, `:70078`, `:70082`) are skipped — this pure
+//!   machine owns no particle or RNG stream (the sibling humanoid-walk
+//!   modules carry the same skip).
 //! * **552-554 the DD2 goblins** — their shared case (`:68329-68369`):
 //!   the ai[0] > 0 attack ladder rows 10-13 (the ai[1] == 29 reset, the
 //!   ++counter >= 6 step gated on row < 13 — at row 13 the counter
@@ -67,9 +75,11 @@
 //! delegate here in the wiring commits (the 549-fix bridge shape).
 //! 435/436 are NOT in this branch's NpcKind — their machines land pure
 //! (the extra-8 precedent); the wiring seam is
-//! [`find_frame_kind_extra11`]. No arm draws `Main.rand` — verified
-//! mechanically per cited range (the ANALYSIS claim; the 574/575 RNG
-//! dust and the 572/573 emote are the DEFERRED kinds, not this wave's).
+//! [`find_frame_kind_extra11`]. No arm draws `Main.rand`: the only
+//! humanoid roll (`ai[0] == 11`'s `Next(20) == 0`, `NPC.cs:69840`) and
+//! the `Main.netMode` reads arrive pre-resolved in [`FrameEnv`] (the
+//! 574/575 RNG dust and the 572/573 emote are the DEFERRED kinds, not
+//! this wave's).
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -82,6 +92,12 @@
 // 435/436's wiring is a later round (the roster wave owns the kinds) —
 // the `npc_findframe_extra8.rs` precedent.
 #![allow(dead_code)]
+
+/// The humanoid-group non-[`FrameInput`] reads (`Main.netMode` and the
+/// pre-resolved `Main.rand.Next(20) == 0` roll of the `ai[0] == 11`
+/// hold) — the shared type from `npc_findframe_extra3` (the same
+/// `NPC.cs:69422-70571` humanoid case group).
+pub use crate::npc_findframe_extra3::FrameEnv;
 
 /// The extra-wave-11 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
@@ -249,9 +265,60 @@ impl Default for FrameInput {
     }
 }
 
+/// The humanoid-group pose guard repeated by the DD2Bartender `ai[0]`
+/// branches (`NPC.cs:69546-69550`, `:69871-69876`, `:69904-69909`,
+/// `:69945-69950`, `:69967-69972`, `:70099-70104`, `:70199-70204`): a
+/// non-zero row must sit on the `num60` band's edge (`num60-1`, `-2`,
+/// `-4`, `-5`), else the row resets to 0 with the counter.
+fn bartender_pose_guard(s: &mut FrameState, num60: u32) {
+    if s.row != 0 {
+        let d = num60.wrapping_sub(s.row);
+        if d.wrapping_sub(1) > 1 && d.wrapping_sub(4) > 1 {
+            s.row = 0;
+            s.counter = 0.0;
+        }
+    }
+}
+
+/// `NPC.GetShootingFrame` (`NPC.cs:67314-67345`) for 550: the post-shift
+/// block (`:67333-67343`) lists 228/229/209/22/368 only, so 550 returns
+/// the raw four-threshold value (`-4` inside `[-0.1, 0.1]`; the
+/// `< -0.3 → 1` and `< -0.1 → 0` ifs are sequential, so the final is 0
+/// below `-0.1`).
+fn bartender_shooting_frame(circle_y: f32) -> i32 {
+    let mut num: i32 = -4;
+    if circle_y < -0.3 {
+        num = 1;
+    }
+    if circle_y < -0.1 {
+        num = 0;
+    }
+    if circle_y > 0.1 {
+        num = 2;
+    }
+    if circle_y > 0.3 {
+        num = 3;
+    }
+    num
+}
+
 /// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-11 kinds — one
-/// tick.
+/// tick at the single-player / no-roll defaults of [`FrameEnv`] (the
+/// existing `npc.rs` bridge shape). Use [`find_frame_extra11_with_env`]
+/// when the `Main.netMode` client arms or the `ai[0] == 11` roll matter.
 pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &FrameInput) {
+    find_frame_extra11_with_env(kind, s, i, &FrameEnv::default());
+}
+
+/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-11 kinds — one
+/// tick with the humanoid-group `Main.netMode` / pre-resolved
+/// `Main.rand.Next(20) == 0` roll supplied by `env`.
+pub fn find_frame_extra11_with_env(
+    kind: FindFrameExtra11Kind,
+    s: &mut FrameState,
+    i: &FrameInput,
+    env: &FrameEnv,
+) {
     match kind {
         // `case 435`/`case 436` in the `case 430..436/591` group
         // (`NPC.cs:71799-71800` → `:71794-71866`, the VERBATIM d49
@@ -319,20 +386,20 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
             }
         }
         // `case 550` in the humanoid-group case list (`NPC.cs:69495`)
-        // → the shared TOWN walk (`:69422-70571`). The bartender IS
-        // townNPC (`:16303`, aiStyle 7 `:16307`) so num57 =
-        // `ExtraFramesCount[550]` = 9 (`NPCID.cs:4837`) and the walk
-        // wraps at 25 − 9 = 16 (rows 2..15 — the e8 SkeletonMerchant
-        // precedent). Not a town slime (`NPCID.cs:4448`'s set =
-        // 670/678-684 — num108 = 6, num109 = row 2), not the 140/489
-        // idle-row-1 pair (idle snaps row 0), NOT in the `:69647` air
-        // pin list (the air holds row 1). The in-play ai[0] poses (sit
-        // `2`, talk `9`, the `20-22` pet-idle holds) are ported below;
-        // the other pose zones (`:68662-69488`, with the Main.rand
-        // chat-bubble draws) remain the documented skip.
+        // → the shared TOWN group (`:69422-70571`): townNPC true
+        // (`:16303`, aiStyle 7 `:16307`), num59 = ExtraFramesCount[550]
+        // = 9 (`NPCID.cs:4837`) — the walk wraps at 25 − 9 = 16 (rows
+        // 2..15 — the e8 SkeletonMerchant precedent); num111 = 6,
+        // num112 = row 2, not a town slime (`NPCID.cs:4448`'s set =
+        // 670/678-684), not the 140/489 idle-row-1 pair (idle snaps
+        // row 0), NOT in the `:70562` air pin list (the air holds row 1).
+        // num60 = 25 − AttackFrameCount[550] 4 = 21 (`NPCID.cs:4839`).
+        // The FULL grounded `ai[0]` pose ladder (`:69541-70403`) is
+        // ported below; only the EmoteBubble/Dust/Gore side effects are
+        // skipped.
         FindFrameExtra11Kind::DD2Bartender => {
             if i.vy == 0.0 {
-                // `:68649-68656` — the grounded ±1 flip runs BEFORE the
+                // `:69528-69535` — the grounded ±1 flip runs BEFORE the
                 // ai[0] pose chain, so the poses inherit it too.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -340,86 +407,277 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:68661` — num58 = npcFrameCount − AttackFrameCount(550)
-                // = 25 − 4 = 21 (the pose zones use num58, not num57 = 9).
-                let num58 = kind.frame_count() - 4;
-                if i.ai0 == 2.0 {
-                    // `:68918-68935` — the sit pose: counter++, toggle
-                    // rows 0 <-> num58−1 at the 5/40 bands; any other row
+                // `:69540` — num60 = npcFrameCount[550] −
+                // AttackFrameCount[550] = 25 − 4 = 21 (`NPCID.cs:4839`).
+                let num60 = kind.frame_count() - 4;
+                if i.ai0 == 23.0 {
+                    // `:69541-69557` — the two-frame raise: counter++,
+                    // rows num60−4 / num60−5 at the 6-tick switch;
+                    // ai[1] < 6 pins num60−5.
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    let mut num63 = if s.counter < 6.0 { num60 - 5 } else { num60 - 4 };
+                    if i.ai1 < 6.0 {
+                        num63 = num60 - 5;
+                    }
+                    s.row = num63;
+                } else if (20.0..=22.0).contains(&i.ai0) {
+                    // `:69559-69796` — the pet-idle zones are NO-OPs for
+                    // 550 (its type matches none of the 656/637/638/
+                    // town-slime sub-cases), so row + counter HOLD here.
+                } else if i.ai0 == 2.0 {
+                    // `:69797-69815` — the sit pose: counter++, toggle
+                    // rows 0 <-> num60−1 at the 5/40 bands; any other row
                     // snaps to 0. (The town AI sets this at `:55329`.)
                     s.counter += 1.0;
-                    if s.row == num58 - 1 && s.counter >= 5.0 {
+                    if s.row == num60 - 1 && s.counter >= 5.0 {
                         s.row = 0;
                         s.counter = 0.0;
                     } else if s.row == 0 && s.counter >= 40.0 {
-                        s.row = num58 - 1;
+                        s.row = num60 - 1;
                         s.counter = 0.0;
-                    } else if s.row != 0 && s.row != num58 - 1 {
+                    } else if s.row != 0 && s.row != num60 - 1 {
                         s.row = 0;
+                        s.counter = 0.0;
+                    }
+                } else if i.ai0 == 11.0 {
+                    // `:69816-69857` — the raise-and-hold: row 0 ->
+                    // num60−1 at counter >= 20; at row num60−1 the pose
+                    // holds from counter 50, and from counter 100 the
+                    // `Main.rand.Next(20) == 0` roll (`:69840`) resets
+                    // the row + counter. `env.rand_next20_zero` is the
+                    // pre-resolved roll; the counter-50 dust 216 / gore
+                    // 580-582 side effects (`:69821-69838`) and the
+                    // `:69850` emote bubble are skipped.
+                    s.counter += 1.0;
+                    if s.row == num60 - 1 && s.counter >= 50.0 {
+                        if s.counter >= 100.0 && env.rand_next20_zero {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    } else if s.row == 0 && s.counter >= 20.0 {
+                        s.row = num60 - 1;
+                        s.counter = 0.0;
+                    } else if s.row != 0 && s.row != num60 - 1 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    }
+                } else if i.ai0 == 5.0 {
+                    // `:69858-69866` — the fixed midpoint frame (the
+                    // type-637 `:69863` 19-row override is not 550).
+                    s.row = num60 - 3;
+                    s.counter = 0.0;
+                } else if i.ai0 == 6.0 {
+                    // `:69867-69899` — the wave ladder; the dust burst
+                    // at `:69879-69893` is a side effect not taken.
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    s.row = crate::npc_findframe_extra3::humanoid_wave_row(s.counter, num60);
+                    if s.counter >= 300.0 {
+                        s.counter = 0.0;
+                    }
+                } else if i.ai0 == 7.0 || i.ai0 == 19.0 {
+                    // `:69900-69939` — 550 is not a town pet
+                    // (`IsTownPet[550]` false), so the gate passes; the
+                    // emote bubbles at `:69917`/`:69933` are skipped.
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    let c = s.counter;
+                    s.row = if c < 16.0 {
+                        0
+                    } else if c == 16.0 {
+                        0
+                    } else if c < 128.0 {
+                        if c % 16.0 < 8.0 {
+                            num60 - 2
+                        } else {
+                            0
+                        }
+                    } else if c < 160.0 {
+                        0
+                    } else if c == 160.0 {
+                        0
+                    } else if c < 220.0 {
+                        if c % 12.0 < 6.0 {
+                            num60 - 2
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+                    if s.counter >= 220.0 {
                         s.counter = 0.0;
                     }
                 } else if i.ai0 == 9.0 {
-                    // `:69057-69078` — the talk pose: the valid rows are 0
-                    // and num58−1/−2/−4/−5 (`:69062`); the counter drives
-                    // 0 / num58−5 / num58−4, with the ai[1] < 16 / < 10
+                    // `:69941-69962` — the talk pose: the valid rows are 0
+                    // and num60−1/−2/−4/−5 (`:69946`); the counter drives
+                    // 0 / num60−5 / num60−4, with the ai[1] < 16 / < 10
                     // overrides. (The town AI sets this at `:55415`.)
                     s.counter += 1.0;
-                    let r = s.row;
-                    if r != 0
-                        && r != num58 - 1
-                        && r != num58 - 2
-                        && r != num58 - 4
-                        && r != num58 - 5
-                    {
-                        s.row = 0;
-                        s.counter = 0.0;
-                    }
-                    let mut pose = if s.counter < 10.0 {
+                    bartender_pose_guard(s, num60);
+                    let mut num76 = if s.counter < 10.0 {
                         0
                     } else if s.counter < 16.0 {
-                        num58 - 5
+                        num60 - 5
                     } else {
-                        num58 - 4
+                        num60 - 4
                     };
                     if i.ai1 < 16.0 {
-                        pose = num58 - 5;
+                        num76 = num60 - 5;
                     }
                     if i.ai1 < 10.0 {
-                        pose = 0;
+                        num76 = 0;
                     }
-                    s.row = pose;
-                } else if (20.0..=22.0).contains(&i.ai0) {
-                    // `:68680-68916` — the 20/21/22 pet-idle zones are
-                    // NO-OPs for 550 (its type matches none of the
-                    // 656/637/638 sub-cases), so row + counter HOLD here
-                    // instead of falling through to the walk. (The town
-                    // AI sets these at `:55763`.)
+                    s.row = num76;
+                } else if i.ai0 == 18.0 {
+                    // `:69963-69995` — the three-band ladder is then
+                    // overwritten at `:69994` by
+                    // `num78 = Main.npcFrameCount[type] - 2`, so the row
+                    // is the fixed count − 2 (= 23 for 550).
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    s.row = kind.frame_count() - 2;
+                } else if i.ai0 == 10.0 || i.ai0 == 13.0 {
+                    // `:69997-70016` — a 10-tick lead-in then the 6-tick
+                    // sweep over num60..=num60 + 3 (the type-633 0/2
+                    // override is not 550).
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 3 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    let c = s.counter;
+                    s.row = if c < 10.0 {
+                        0
+                    } else if c < 16.0 {
+                        num60
+                    } else if c < 22.0 {
+                        num60 + 1
+                    } else if c < 28.0 {
+                        num60 + 2
+                    } else if c < 34.0 {
+                        num60 + 3
+                    } else {
+                        0
+                    };
+                } else if i.ai0 == 15.0 {
+                    // `:70018-70042` — `ai[1] / AttackTime[550]` (= 34,
+                    // `NPCID.cs:4851`) picks the four attack frames.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 3 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    let num84 = i.ai1 / 34.0;
+                    s.row = if num84 > 0.65 {
+                        num60
+                    } else if num84 > 0.5 {
+                        num60 + 1
+                    } else if num84 > 0.35 {
+                        num60 + 2
+                    } else if num84 > 0.0 {
+                        num60 + 3
+                    } else {
+                        0
+                    };
+                } else if i.ai0 == 25.0 {
+                    // `:70044-70047` — frame.Y = num (row 1).
+                    s.row = 1;
+                } else if i.ai0 == 12.0 {
+                    // `:70048-70060` — `num60 + GetShootingFrame(ai[2])`.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 4 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    s.row = (num60 as i32 + bartender_shooting_frame(i.ai2)) as u32;
+                } else if i.ai0 == 14.0 || i.ai0 == 24.0 {
+                    // `:70061-70088` — the 12-tick alternation over
+                    // num60 / num60+1; the ai[0] == 24 emote bubbles
+                    // (`:70078`/`:70082`) are skipped, and counter >=
+                    // 240 snaps the row to 0.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 1 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    s.row = if (s.counter % 12.0) * 2.0 < 12.0 { num60 } else { num60 + 1 };
+                    if i.ai0 == 24.0 && s.counter >= 240.0 {
+                        s.row = 0;
+                    }
+                } else if i.ai0 == 1001.0 {
+                    // `:70090-70094` — the bow frame, counter zeroed.
+                    s.row = num60 - 1;
+                    s.counter = 0.0;
+                } else if i.ai0 == 3.0 || i.ai0 == 4.0 {
+                    // `:70095-70193` — the talk pair (`CanTalk` holds:
+                    // isLikeATownNPC && aiStyle == 7 && grounded &&
+                    // !IsTownPet[550]); the emote bubbles at `:70182`/
+                    // `:70186` are skipped.
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    s.row = crate::npc_findframe_extra3::humanoid_talk_row(
+                        s.counter,
+                        num60,
+                        i.ai0 == 3.0,
+                        env.net_mode == 1,
+                    );
+                    if s.counter >= 420.0 {
+                        s.counter = 0.0;
+                    }
+                } else if i.ai0 == 16.0 || i.ai0 == 17.0 {
+                    // `:70195-70403` — both halves write the same nod
+                    // strip (`flag6 ? num97 : num97`); the emote pick
+                    // `:70296-70397` is skipped.
+                    s.counter += 1.0;
+                    bartender_pose_guard(s, num60);
+                    s.row = crate::npc_findframe_extra3::humanoid_nod_row(
+                        s.counter,
+                        num60,
+                        env.net_mode == 1,
+                    );
+                    if s.counter >= 420.0 {
+                        s.counter = 0.0;
+                    }
                 } else if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70404-70434` — the idle snap (550 keeps row 0).
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69521-69585` — num108 = 6, num109 = row 2.
-                    // `:69572-69575`.
+                    // `:70436-70499` — num111 = 6, num112 = row 2.
+                    // `:70487-70490`.
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    // `:69552-69553`.
+                    // `:70467-70468`.
                     s.counter += i.vx.abs() * 2.0;
                     s.counter += 1.0;
-                    // `:69576-69580`.
+                    // `:70491-70495`.
                     if s.counter > 6.0 {
                         s.row += 1;
                         s.counter = 0.0;
                     }
-                    // `:69581-69584` — the ExtraFramesCount-9 wrap.
+                    // `:70496-70499` — the ExtraFramesCount-9 wrap.
                     if s.row >= kind.frame_count() - 9 {
                         s.row = 2;
                     }
                 }
             } else {
-                // `:69642-69646` — the group air tail: row 1, the
-                // counter zeroed; 550 is NOT in the `:69647` pin list.
+                // `:70557-70565` — the group air tail: row 1, the
+                // counter zeroed; 550 is NOT in the `:70562` pin list.
                 s.counter = 0.0;
                 s.row = 1;
             }
@@ -768,6 +1026,233 @@ mod tests {
         let mut s = FrameState { rotation: 0.5, ..Default::default() };
         find_frame_extra11(k, &mut s, &input(1.0, 0.0));
         assert_eq!(s.rotation, 0.5);
+    }
+
+    /// 550 DD2Bartender: the humanoid-group `ai[0]` pose ladder
+    /// (`NPC.cs:69541-70403`, num60 = 25 - 4 = 21) — the 10/13 attack
+    /// sweep, the 5 midpoint, the 18 fixed `count - 2` row, the 23
+    /// raise, the 6 wave ladder, the 7/19 blink, the 11 raise/hold with
+    /// the pre-resolved `Next(20) == 0` reset, the 15 attack bands, 25,
+    /// 12 (`GetShootingFrame`), 14/24, 1001, the 3/4 talk and 16/17 nod
+    /// ladders (incl. the `netMode == 1` client arms). Expectations
+    /// re-derived by mechanical replay of the C# transcription.
+    #[test]
+    fn f27s11_bartender_humanoid_pose_ladder() {
+        let k = FindFrameExtra11Kind::DD2Bartender;
+        // 10/13: 10-tick lead-in, then 6 ticks per row over num60..=num60+3
+        // (21, 22, 23, 24), then 0 forever (the counter keeps growing).
+        for ai0 in [10.0f32, 13.0] {
+            let mut s = FrameState::default();
+            let mut rows = Vec::new();
+            for _ in 0..40 {
+                let i = FrameInput { ai0, ..Default::default() };
+                find_frame_extra11(k, &mut s, &i);
+                rows.push(s.row);
+            }
+            assert_eq!(
+                rows,
+                vec![
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 21, 21, 21, 21, 21, 21, 22, 22, 22, 22, 22,
+                    22, 23, 23, 23, 23, 23, 23, 24, 24, 24, 24, 24, 24, 0, 0, 0, 0, 0, 0, 0,
+                ],
+                "ai0 {ai0}"
+            );
+        }
+        // The 10/13 guard: a row outside 0 or num60..=num60+3 resets the
+        // row AND counter before the lead-in; a valid row survives.
+        let i10 = FrameInput { ai0: 10.0, ..Default::default() };
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i10);
+        assert_eq!((s.row, s.counter), (0, 0.0));
+        let mut s = FrameState { row: 24, counter: 32.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i10);
+        assert_eq!((s.row, s.counter), (24, 33.0));
+        // 5: fixed midpoint num60 - 3 = 18, counter zeroed.
+        let mut s = FrameState { row: 4, counter: 9.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 5.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (18, 0.0));
+        // 18: the ladder is overwritten by count - 2 = 23; an invalid
+        // row+counter resets first, the row still lands 23.
+        let mut s = FrameState { row: 5, counter: 3.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 18.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (23, 0.0));
+        let mut s = FrameState { row: 0, counter: 10.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 18.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (23, 11.0));
+        // 25: row 1, counter untouched. 1001: num60 - 1 = 20, counter 0.
+        let mut s = FrameState { row: 4, counter: 9.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 25.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (1, 9.0));
+        let mut s = FrameState { row: 4, counter: 9.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 1001.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (20, 0.0));
+        // 23: the 6-tick switch num60 - 5 (16) -> num60 - 4 (17); ai[1] < 6
+        // pins 16.
+        let mut s = FrameState::default();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            let i = FrameInput { ai0: 23.0, ai1: 6.0, ..Default::default() };
+            find_frame_extra11(k, &mut s, &i);
+            seen.push((s.row, s.counter));
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (16, 1.0),
+                (16, 2.0),
+                (16, 3.0),
+                (16, 4.0),
+                (16, 5.0),
+                (17, 6.0),
+                (17, 7.0),
+                (17, 8.0),
+            ]
+        );
+        let mut s = FrameState { counter: 9.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 23.0, ai1: 5.0, ..Default::default() });
+        assert_eq!(s.row, 16, "ai[1] < 6 pins num60 - 5");
+        // 11: row 0 -> num60 - 1 at counter 20; the hold from 50; the
+        // counter >= 100 reset only when the resolved roll is true.
+        let i11 = FrameInput { ai0: 11.0, ..Default::default() };
+        let mut s = FrameState { row: 0, counter: 19.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i11);
+        assert_eq!((s.row, s.counter), (20, 0.0), "counter 20 raises");
+        let mut s = FrameState { row: 20, counter: 49.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i11);
+        assert_eq!((s.row, s.counter), (20, 50.0), "the hold begins at 50");
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i11);
+        assert_eq!((s.row, s.counter), (20, 100.0), "roll false holds");
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        let env = FrameEnv { net_mode: 0, rand_next20_zero: true };
+        find_frame_extra11_with_env(k, &mut s, &i11, &env);
+        assert_eq!((s.row, s.counter), (0, 0.0), "roll true resets");
+        let mut s = FrameState { row: 5, counter: 3.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i11);
+        assert_eq!((s.row, s.counter), (0, 0.0), "invalid row snaps to 0");
+        // 6: the wave ladder (0 / 16 / 17 at the 10/16/46/... bands) and
+        // the >= 300 counter reset.
+        let i6 = FrameInput { ai0: 6.0, ..Default::default() };
+        let mut s = FrameState::default();
+        let mut seen = Vec::new();
+        for _ in 0..46 {
+            find_frame_extra11(k, &mut s, &i6);
+            seen.push((s.counter, s.row));
+        }
+        assert_eq!(seen[8], (9.0, 0), "9 < 10 -> 0");
+        assert_eq!(seen[9], (10.0, 16), "10 -> num60 - 5");
+        assert_eq!(seen[14], (15.0, 16));
+        assert_eq!(seen[15], (16.0, 17), "16 -> num60 - 4");
+        assert_eq!(seen[44], (45.0, 17));
+        assert_eq!(seen[45], (46.0, 16), "46 -> num60 - 5");
+        let mut s = FrameState { counter: 299.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &i6);
+        assert_eq!((s.row, s.counter), (0, 0.0), ">= 300 resets after the row");
+        // 7/19: the blink ladder.
+        let blink = |ai0: f32, start: f32| {
+            let mut s = FrameState { counter: start, ..Default::default() };
+            let i = FrameInput { ai0, ..Default::default() };
+            find_frame_extra11(k, &mut s, &i);
+            (s.row, s.counter)
+        };
+        for ai0 in [7.0f32, 19.0] {
+            assert_eq!(blink(ai0, 14.0), (0, 15.0), "15 < 16");
+            assert_eq!(blink(ai0, 15.0), (0, 16.0), "16 == 16");
+            assert_eq!(blink(ai0, 16.0), (19, 17.0), "17 % 16 = 1 -> num60 - 2");
+            assert_eq!(blink(ai0, 23.0), (0, 24.0), "24 % 16 = 8");
+            assert_eq!(blink(ai0, 127.0), (0, 128.0));
+            assert_eq!(blink(ai0, 159.0), (0, 160.0), "160 == 160");
+            assert_eq!(blink(ai0, 166.0), (0, 167.0), "167 % 12 = 11");
+            assert_eq!(blink(ai0, 167.0), (19, 168.0), "168 % 12 = 0");
+            assert_eq!(blink(ai0, 219.0), (0, 0.0), "220 resets");
+        }
+        // 15: ai[1] / AttackTime[550] (34) picks the four attack rows.
+        for (ai1, row) in [
+            (0.0f32, 0u32),
+            (1.0, 24),
+            (11.0, 24),
+            (12.0, 23),
+            (17.0, 23),
+            (18.0, 22),
+            (22.0, 22),
+            (23.0, 21),
+            (34.0, 21),
+        ] {
+            let mut s = FrameState { row: 1, counter: 2.0, ..Default::default() };
+            let i = FrameInput { ai0: 15.0, ai1, ..Default::default() };
+            find_frame_extra11(k, &mut s, &i);
+            assert_eq!(s.row, row, "ai1 {ai1}");
+        }
+        // 12: num60 + GetShootingFrame(ai[2]) — 550 is not in the
+        // post-shift type list: -4 in [-0.1, 0.1], 0 below -0.1, 2 in
+        // (0.1, 0.3], 3 above 0.3.
+        for (ai2, row) in [
+            (-0.5f32, 21u32),
+            (-0.1, 17),
+            (0.0, 17),
+            (0.1, 17),
+            (0.2, 23),
+            (0.3, 23),
+            (0.4, 24),
+        ] {
+            let mut s = FrameState { row: 21, counter: 5.0, ..Default::default() };
+            let i = FrameInput { ai0: 12.0, ai2, ..Default::default() };
+            find_frame_extra11(k, &mut s, &i);
+            assert_eq!(s.row, row, "ai2 {ai2}");
+        }
+        // 14/24: the 12-tick alternation num60 / num60 + 1; ai[0] == 24
+        // snaps to 0 from counter 240.
+        let mut s = FrameState::default();
+        let mut rows = Vec::new();
+        for _ in 0..13 {
+            find_frame_extra11(k, &mut s, &FrameInput { ai0: 14.0, ..Default::default() });
+            rows.push(s.row);
+        }
+        assert_eq!(rows, vec![21, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 21, 21]);
+        let mut s = FrameState { counter: 239.0, ..Default::default() };
+        find_frame_extra11(k, &mut s, &FrameInput { ai0: 24.0, ..Default::default() });
+        assert_eq!((s.row, s.counter), (0, 240.0), ">= 240 snaps row 0");
+        // 3/4 talk and 16/17 nod: the C# boundaries at the single-player
+        // default and the netMode == 1 client fall-through.
+        let at = |ai0: f32, target: f32, net_mode: i32| {
+            let mut s = FrameState { counter: target - 1.0, ..Default::default() };
+            let i = FrameInput { ai0, ..Default::default() };
+            let env = FrameEnv { net_mode, rand_next20_zero: false };
+            find_frame_extra11_with_env(k, &mut s, &i, &env);
+            (s.row, s.counter)
+        };
+        assert_eq!(at(3.0, 10.0, 0), (16, 10.0), "10 -> num60 - 5");
+        assert_eq!(at(3.0, 16.0, 0), (17, 16.0), "16 -> num60 - 4");
+        assert_eq!(at(3.0, 60.0, 0), (0, 60.0));
+        assert_eq!(at(3.0, 216.0, 0), (0, 216.0), "single-player 216");
+        assert_eq!(at(3.0, 216.0, 1), (19, 216.0), "client 216 -> %12");
+        assert_eq!(at(3.0, 217.0, 0), (19, 217.0), "217 % 12 = 1");
+        assert_eq!(at(3.0, 222.0, 0), (0, 222.0), "222 % 12 = 6");
+        assert_eq!(at(3.0, 320.0, 0), (0, 320.0), "single-player 320");
+        assert_eq!(at(3.0, 320.0, 1), (19, 320.0), "client 320 -> %16");
+        assert_eq!(at(3.0, 321.0, 0), (19, 321.0), "321 % 16 = 1");
+        assert_eq!(at(4.0, 69.0, 0), (0, 69.0));
+        assert_eq!(at(4.0, 70.0, 0), (0, 70.0), "single-player 70");
+        assert_eq!(at(4.0, 70.0, 1), (19, 70.0), "client 70 -> %16");
+        assert_eq!(at(4.0, 72.0, 0), (0, 72.0), "72 % 16 = 8");
+        assert_eq!(at(4.0, 162.0, 0), (16, 162.0), "162 -> num60 - 5");
+        assert_eq!(at(4.0, 186.0, 0), (16, 186.0), "186 < 200 -> num60 - 5");
+        assert_eq!(at(4.0, 200.0, 0), (0, 200.0));
+        assert_eq!(at(4.0, 321.0, 0), (20, 321.0), "321 -> num60 - 1");
+        assert_eq!(at(4.0, 326.0, 0), (0, 326.0));
+        assert_eq!(at(16.0, 10.0, 0), (16, 10.0));
+        assert_eq!(at(16.0, 16.0, 0), (17, 16.0));
+        assert_eq!(at(16.0, 40.0, 0), (0, 40.0), "single-player 40");
+        assert_eq!(at(16.0, 40.0, 1), (17, 40.0), "client 40 -> num60 - 4");
+        assert_eq!(at(16.0, 41.0, 0), (17, 41.0));
+        assert_eq!(at(16.0, 100.0, 0), (0, 100.0), "single-player 100");
+        assert_eq!(at(16.0, 100.0, 1), (17, 100.0), "client 100 -> num60 - 4");
+        assert_eq!(at(16.0, 160.0, 0), (0, 160.0), "single-player 160");
+        assert_eq!(at(16.0, 160.0, 1), (17, 160.0), "client 160 -> num60 - 4");
+        assert_eq!(at(16.0, 161.0, 0), (17, 161.0));
+        assert_eq!(at(16.0, 220.0, 0), (16, 220.0), "220 -> num60 - 5");
+        assert_eq!(at(16.0, 226.0, 0), (0, 226.0));
+        assert_eq!(at(17.0, 100.0, 1), (17, 100.0), "17 shares the nod strip");
     }
 
     /// 552/553/554 the DD2 goblins: the ai[0] attack ladder rows 10-13

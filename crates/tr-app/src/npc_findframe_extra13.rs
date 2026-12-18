@@ -6,11 +6,19 @@
 //! (`NPC.cs:68436-68460`) is a PURE walk — zero `Main.rand` (grep over
 //! both cited ranges, 70 lines: 0 matches), no ai reads at all. The
 //! drakin arm (`NPC.cs:68589-68633`) is the bomber-shape ladder with
-//! the row-14 long hold. Both npc.rs v1 arms (the M4-EVENT-19
-//! `(vx != 0) + 0.6 >= 8` free strips — the skeletons' `% 14` WRONG
-//! twice: the strip AND the count, the sheet is 9 rows) delegate here
-//! in the wiring commit (the 549-fix bridge shape, the slice-9/10/11/
-//! 12 precedent).
+//! the row-14 long hold.
+//!
+//! WIRING STATUS (AUDIT 3 F198 c1176 — keep-one): this module is a
+//! PARITY / TEST REFERENCE, NOT the live runtime path. The active
+//! 566/567/570/571 dispatch in `npc.rs` (`NpcKind::DD2SkeletonT1/T3`,
+//! `DD2DrakinT2/T3`) calls `find_frame_extra12` with the identical twin
+//! kinds (`npc_findframe_extra12.rs:453-479` and `:561-604` — the same
+//! `NPC.cs:68436-68460`/`:68589-68633` line-for-line machines). The
+//! `npc.rs` bridge `find_frame_wave_extra13` has ZERO call sites and is
+//! a dead bridge to remove (or rewire) from an `npc.rs`-owning task —
+//! this file does not edit `npc.rs`. The parity witness
+//! `f27s13_parity_with_the_live_extra12_twin` pins the two machines
+//! tick-for-tick equal.
 //!
 //! The machines:
 //! * **566/567 the skeletons** (`NPC.cs:68436-68460`, the shared
@@ -52,8 +60,9 @@
 //! `render/entities.rs::NPC_FRAME_COUNT` (the 697-slot table the
 //! slice-11 wave re-diffed with ZERO mismatches).
 
-// The seam fn + vanilla_type ride tests only (the npc.rs arms key on
-// NpcKind directly, the e11/e12 wiring shape) — the e11 precedent.
+// The seam fn + vanilla_type ride tests only — the live npc.rs arms key
+// on NpcKind directly and call `npc_findframe_extra12`'s twin (AUDIT 3
+// F198 c1176); this module stays a pure parity/test reference.
 #![allow(dead_code)]
 
 /// The extra-wave-13 kinds, keyed by their VANILLA `NPC.type`.
@@ -400,6 +409,68 @@ mod tests {
                                     s.row,
                                     k.vanilla_type()
                                 );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parity witness (AUDIT 3 F198 c1176): the live 566/567/570/571
+    /// path is the `npc_findframe_extra12` twin machine (`npc.rs`'s
+    /// `NpcKind::DD2Skeleton*`/`DD2Drakin*` arms call
+    /// `find_frame_extra12`), so this module is a parity/test reference.
+    /// The two machines must agree tick-for-tick over a velocity /
+    /// direction / ai / entry-row grid.
+    #[test]
+    fn f27s13_parity_with_the_live_extra12_twin() {
+        use crate::npc_findframe_extra12::{
+            find_frame_extra12, FindFrameExtra12Kind, FrameInput as E12Input,
+            FrameState as E12State,
+        };
+        for (k13, k12) in [
+            (FindFrameExtra13Kind::DD2SkeletonT1, FindFrameExtra12Kind::DD2SkeletonT1),
+            (FindFrameExtra13Kind::DD2SkeletonT3, FindFrameExtra12Kind::DD2SkeletonT3),
+            (FindFrameExtra13Kind::DD2DrakinT2, FindFrameExtra12Kind::DD2DrakinT2),
+            (FindFrameExtra13Kind::DD2DrakinT3, FindFrameExtra12Kind::DD2DrakinT3),
+        ] {
+            assert_eq!(k13.vanilla_type(), k12.vanilla_type());
+            assert_eq!(k13.frame_count(), k12.frame_count());
+            for row in [0u32, 10, 14, 15] {
+                for vx in [-4.0f32, 0.0, 4.0] {
+                    for vy in [-3.0f32, 0.0] {
+                        for direction in [-1i32, 0, 1] {
+                            for (ai0, ai1) in [
+                                (0.0f32, 0.0f32),
+                                (1.0, 0.0),
+                                (1.0, 1.0),
+                                (1.0, 59.0),
+                                (1.0, 14.0),
+                            ] {
+                                let mut s13 = FrameState {
+                                    row,
+                                    counter: 3.0,
+                                    sprite_dir: 1,
+                                    rotation: 0.5,
+                                };
+                                let mut s12 = E12State {
+                                    row,
+                                    counter: 3.0,
+                                    sprite_dir: 1,
+                                    rotation: 0.5,
+                                };
+                                for tick in 0..60 {
+                                    let i13 = FrameInput { vx, vy, direction, ai0, ai1, ai2: 0.0 };
+                                    let i12 = E12Input { vx, vy, direction, ai0, ai1, ai2: 0.0 };
+                                    find_frame_extra13(k13, &mut s13, &i13);
+                                    find_frame_extra12(k12, &mut s12, &i12);
+                                    assert_eq!(
+                                        (s13.row, s13.counter, s13.sprite_dir, s13.rotation),
+                                        (s12.row, s12.counter, s12.sprite_dir, s12.rotation),
+                                        "{k13:?} row {row} tick {tick} (vx {vx}, vy {vy}, dir {direction}, ai0 {ai0}, ai1 {ai1})"
+                                    );
+                                }
                             }
                         }
                     }

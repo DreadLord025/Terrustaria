@@ -50,17 +50,29 @@
 //!   182; the 210/211 double-increment + `vx * 0.2` tilt
 //!   (`:75809-75813`) and the 49/51/60/634 `num297--` (`:75817-75820`)
 //!   are other kinds' too (182 flaps the FULL 5 rows every 6 ticks);
-//! * the humanoid group's town `ai[0]` pose zones' emote side effects
-//!   (`EmoteBubble.NewBubble*`, with the `Main.rand` pick at
-//!   `:70327`/`:70351`; the 637/638/656 talk pairs only — the port's
-//!   `npc_findframe_pet` owns those kinds). The Cyborg (209) is the
-//!   town member here: his 20-22 zone (`:69559-69796`) has no case
-//!   block, so the current row is held, and the town `ai[0]` ladder
-//!   (`:69541-70402`, [`find_frame_extra3`]) carries the pose strips
-//!   with the emote/dust draws omitted; the walk/idle/air tail
-//!   (`:70404-70570`) is carried too. The aiStyle-3 fighters
-//!   (185/196/198/201/202/203) never leave `ai[0]` 0/1 (the turn
-//!   counter, `NPC.cs:57381-57397` — the wave-B note).
+//! * the humanoid group's town `ai[0]` pose zones' side effects
+//!   (`EmoteBubble.NewBubble*` with the `Main.rand` pick at
+//!   `:70327`/`:70351`, the counter-50 dust/gore of `ai[0] == 11` at
+//!   `:69821-69838`, the `ai[0] == 6` dust at `:69879-69893`; the
+//!   637/638/656 talk pairs only — the port's `npc_findframe_pet`
+//!   owns those kinds). The Cyborg (209) is the town member here: his
+//!   20-22 zone (`:69559-69796`) has no case block, so the current row
+//!   is held, and the town `ai[0]` ladder (`:69541-70402`,
+//!   [`find_frame_extra3`]/[`find_frame_extra3_with`]) carries the pose
+//!   strips with the emote/dust/gore side effects omitted. The two
+//!   humanoid non-`FrameInput` reads — `Main.netMode` (the `3/4` and
+//!   `16/17` ladders' `netMode == 1` client arms at `:70130`/`:70142`/
+//!   `:70154` and `:70232`/`:70260`/`:70288`) and the
+//!   `Main.rand.Next(20) == 0` roll of the `ai[0] == 11` hold
+//!   (`:69840`) — arrive pre-resolved in [`FrameEnv`] on
+//!   [`find_frame_extra3_with`]; the plain [`find_frame_extra3`] is
+//!   their single-player / no-roll default. The walk/idle/air tail
+//!   (`:70404-70570`) is carried too. The row ladders
+//!   [`humanoid_wave_row`]/[`humanoid_talk_row`]/[`humanoid_nod_row`]
+//!   are shared (`pub(crate)`) with `npc_findframe_extra11`'s
+//!   DD2Bartender (the same `NPC.cs:69422-70571` case group). The
+//!   aiStyle-3 fighters (185/196/198/201/202/203) never leave `ai[0]`
+//!   0/1 (the turn counter, `NPC.cs:57381-57397` — the wave-B note).
 
 // `#![allow(dead_code)]` — this module is a dead parity twin: the kinds
 // ARE in `NpcKind`, but `find_frame` routes the 182..202 octet to
@@ -222,6 +234,23 @@ impl Default for FrameInput {
     }
 }
 
+/// The humanoid-group `FindFrame` reads beyond [`FrameInput`]:
+/// `Main.netMode` (the `ai[0] == 3/4` and `16/17` talk ladders branch on
+/// `netMode == 1` at exact counters — `NPC.cs:70130`/`:70142`/`:70154`,
+/// `:70232`/`:70260`/`:70288`) and the `Main.rand.Next(20) == 0` roll
+/// of the `ai[0] == 11` hold (`NPC.cs:69840`, read only while the hold
+/// is active and `frameCounter >= 100`). `Default` is the single-player
+/// (`netMode = 0`) no-roll tick — the behaviour of
+/// [`find_frame_extra3`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameEnv {
+    /// `Main.netMode` (`1` = client).
+    pub net_mode: i32,
+    /// `Main.rand.Next(20) == 0` (pre-resolved; consumed only on the
+    /// `ai[0] == 11` hold ticks with `frameCounter >= 100`).
+    pub rand_next20_zero: bool,
+}
+
 /// The Cyborg town-pose row guard repeated by the `ai[0]` branches
 /// (`NPC.cs:69546-69550` and its five repeats): a non-zero row must sit
 /// on the `num60` band's edge (`num60-1`, `-2`, `-4`, `-5`), else the
@@ -236,11 +265,12 @@ fn cyborg_pose_guard(s: &mut FrameState, num60: u32) {
     }
 }
 
-/// The Cyborg `ai[0] == 6` wave ladder (`NPC.cs:69877-69894`): the row
-/// alternates between `num60 - 5` (hand down) and `num60 - 4` (hand up)
-/// with 6-tick blinks to row 0. The dust burst at `:69879-69893` is a
-/// side effect the machine does not take.
-fn cyborg_wave_row(counter: f32, num60: u32) -> u32 {
+/// The humanoid-group `ai[0] == 6` wave ladder (`NPC.cs:69878-69894`,
+/// the Cyborg 209 and DD2Bartender 550 share the same case group): the
+/// row alternates between `num60 - 5` (hand down) and `num60 - 4` (hand
+/// up) with 6-tick blinks to row 0. The dust burst at `:69879-69893` is
+/// a side effect the machine does not take.
+pub(crate) fn humanoid_wave_row(counter: f32, num60: u32) -> u32 {
     if counter < 10.0 {
         0
     } else if counter < 16.0 {
@@ -294,11 +324,20 @@ fn cyborg_wave_row(counter: f32, num60: u32) -> u32 {
     }
 }
 
-/// The Cyborg `ai[0] == 3/4` talk ladder (`NPC.cs:70105-70193`, the
-/// single-player `Main.netMode == 0` arms; the emote bubbles at
-/// `:70182`/`:70186` are skipped). `three` selects the `ai[0] == 3`
-/// strip (`num92`), else the `ai[0] == 4` strip (`num93`).
-fn cyborg_talk_row(counter: f32, num60: u32, three: bool) -> u32 {
+/// The humanoid-group town `ai[0] == 3/4` talk ladder
+/// (`NPC.cs:70105-70193`), shared with `npc_findframe_extra11`'s
+/// DD2Bartender. `three` selects the `ai[0] == 3` strip (`num92`), else
+/// the `ai[0] == 4` strip (`num93`); `client` is `Main.netMode == 1` —
+/// the `:70130`/`:70142`/`:70154` emote arms are `netMode != 1`, so on
+/// a client those exact counters fall through into the neighbouring
+/// strips (`:70144`/`:70156`). The emote bubbles at `:70182`/`:70186`
+/// are skipped.
+pub(crate) fn humanoid_talk_row(
+    counter: f32,
+    num60: u32,
+    three: bool,
+    client: bool,
+) -> u32 {
     if three {
         if counter < 10.0 {
             0
@@ -310,9 +349,11 @@ fn cyborg_talk_row(counter: f32, num60: u32, three: bool) -> u32 {
             num60 - 5
         } else if counter < 216.0 {
             0
-        } else if counter == 216.0 {
+        } else if counter == 216.0 && !client {
+            // `:70130` — the emote arm (`num94 = 70`): the strip stays 0.
             0
         } else if counter < 286.0 {
+            // `:70136` (a client's 216 falls in here: 216 % 12 = 0).
             if counter % 12.0 < 6.0 {
                 num60 - 2
             } else {
@@ -320,44 +361,58 @@ fn cyborg_talk_row(counter: f32, num60: u32, three: bool) -> u32 {
             }
         } else if counter < 320.0 {
             0
-        } else if counter == 320.0 {
-            0
-        } else if counter < 420.0 {
-            if counter % 16.0 < 8.0 {
-                num60 - 2
+        } else if counter != 320.0 || client {
+            // `:70142` — single-player at 320 is the emote arm
+            // (`num94 = 100`, strip stays 0); a client falls in here.
+            if counter < 420.0 {
+                if counter % 16.0 < 8.0 {
+                    num60 - 2
+                } else {
+                    0
+                }
             } else {
                 0
             }
         } else {
             0
         }
-    } else if counter <= 70.0 {
+    } else if counter < 70.0 {
         0
-    } else if counter < 160.0 {
-        if counter % 16.0 < 8.0 {
-            num60 - 2
+    } else if counter != 70.0 || client {
+        // `:70154` — single-player at 70 is the emote arm (`num95 = 90`,
+        // strip stays 0); a client falls in here.
+        if counter < 160.0 {
+            if counter % 16.0 < 8.0 {
+                num60 - 2
+            } else {
+                0
+            }
+        } else if counter < 166.0 {
+            num60 - 5
+        } else if counter < 186.0 {
+            num60 - 4
+        } else if counter < 200.0 {
+            num60 - 5
+        } else if counter < 320.0 {
+            0
+        } else if counter < 326.0 {
+            num60 - 1
         } else {
             0
         }
-    } else if counter < 166.0 {
-        num60 - 5
-    } else if counter < 186.0 {
-        num60 - 4
-    } else if counter < 200.0 {
-        num60 - 5
-    } else if counter < 320.0 {
-        0
-    } else if counter < 326.0 {
-        num60 - 1
     } else {
         0
     }
 }
 
-/// The Cyborg `ai[0] == 16/17` nod ladder (`NPC.cs:70208-70398`): both
-/// halves write the same `num97` strip, so `flag6` does not matter.
-/// The `localAI`/`Main.rand` emote pick at `:70296-70397` is skipped.
-fn cyborg_nod_row(counter: f32, num60: u32) -> u32 {
+/// The humanoid-group `ai[0] == 16/17` nod ladder
+/// (`NPC.cs:70208-70398`), shared with `npc_findframe_extra11`'s
+/// DD2Bartender: both halves write the same `num97` strip, so `flag6`
+/// does not matter. `client` is `Main.netMode == 1` — the
+/// `:70232`/`:70260`/`:70288` emote arms are `netMode != 1`, so on a
+/// client 40/100/160 fall through into the next strips. The
+/// `localAI`/`Main.rand` emote pick at `:70296-70397` is skipped.
+pub(crate) fn humanoid_nod_row(counter: f32, num60: u32, client: bool) -> u32 {
     if counter < 10.0 {
         0
     } else if counter < 16.0 {
@@ -370,7 +425,7 @@ fn cyborg_nod_row(counter: f32, num60: u32) -> u32 {
         num60 - 4
     } else if counter < 40.0 {
         num60 - 5
-    } else if counter == 40.0 {
+    } else if counter == 40.0 && !client {
         0
     } else if counter < 70.0 {
         num60 - 4
@@ -384,7 +439,7 @@ fn cyborg_nod_row(counter: f32, num60: u32) -> u32 {
         num60 - 4
     } else if counter < 100.0 {
         num60 - 5
-    } else if counter == 100.0 {
+    } else if counter == 100.0 && !client {
         0
     } else if counter < 130.0 {
         num60 - 4
@@ -398,7 +453,7 @@ fn cyborg_nod_row(counter: f32, num60: u32) -> u32 {
         num60 - 4
     } else if counter < 160.0 {
         num60 - 5
-    } else if counter == 160.0 {
+    } else if counter == 160.0 && !client {
         0
     } else if counter < 220.0 {
         num60 - 4
@@ -435,8 +490,25 @@ fn cyborg_shooting_frame(circle_y: f32) -> u32 {
 }
 
 /// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-3 kinds — one
-/// tick.
+/// tick at the single-player (`Main.netMode == 0`) / no-roll defaults of
+/// [`FrameEnv`] (the existing bridge shape). Use
+/// [`find_frame_extra3_with`] when the `Main.netMode` client arms or the
+/// `ai[0] == 11` roll matter.
 pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &FrameInput) {
+    find_frame_extra3_with(kind, s, i, &FrameEnv::default());
+}
+
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-3 kinds — one
+/// tick, with the humanoid-group non-`FrameInput` reads supplied by
+/// `env` (`Main.netMode` for the `3/4`/`16/17` ladders and the
+/// pre-resolved `Main.rand.Next(20) == 0` roll of the `ai[0] == 11`
+/// hold, `NPC.cs:69840`).
+pub fn find_frame_extra3_with(
+    kind: FindFrameExtra3Kind,
+    s: &mut FrameState,
+    i: &FrameInput,
+    env: &FrameEnv,
+) {
     let count = kind.frame_count();
     match kind {
         // `case 182` in the floater group (`NPC.cs:75772-75835`,
@@ -649,8 +721,9 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
         // strips; the 20-22 zone (`:69559-69796`) has no case block for
         // 209 (not a 637/638/656 pet, not a town slime), so the row
         // holds. The EmoteBubble / Dust / Gore side effects and the
-        // `Main.rand` draws (`:69840`, `:70327`, `:70351`) are skipped —
-        // no arm draws `Main.rand` (see the module header).
+        // `Main.rand` emote picks (`:70327`, `:70351`) are skipped; the
+        // `:69840` roll arrives pre-resolved in `env.rand_next20_zero`
+        // and the `Main.netMode == 1` arms through `env.net_mode`.
         FindFrameExtra3Kind::Cyborg => {
             // `:69540` — `npcFrameCount[209] - AttackFrameCount[209]`.
             let num60 = count - 5;
@@ -693,13 +766,20 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                         s.counter = 0.0;
                     }
                 } else if i.ai[0] == 11.0 {
-                    // `:69816-69857` — the raise-and-hold pair. The
-                    // `Main.rand.Next(20) == 0` row reset at `:69840` is
-                    // an RNG draw this machine cannot take (it owns no
-                    // stream), so the raised pose holds instead.
+                    // `:69816-69857` — the raise-and-hold pair: row 0 ->
+                    // `num60 - 1` at counter >= 20; at `num60 - 1` the
+                    // pose holds from counter 50 and from counter 100 the
+                    // `Main.rand.Next(20) == 0` roll (`:69840`) resets
+                    // the row + counter. The roll is a pre-resolved
+                    // input (`env.rand_next20_zero`); the counter-50
+                    // dust 216 / gore 580-582 side effects are skipped.
                     s.counter += 1.0;
                     if s.row == num60 - 1 && s.counter >= 50.0 {
                         // `:69819-69845` — the hold.
+                        if s.counter >= 100.0 && env.rand_next20_zero {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
                     } else if s.row == 0 && s.counter >= 20.0 {
                         s.row = num60 - 1;
                         s.counter = 0.0;
@@ -715,7 +795,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                     // `:69867-69899` — the wave ladder.
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = cyborg_wave_row(s.counter, num60);
+                    s.row = humanoid_wave_row(s.counter, num60);
                     if s.counter >= 300.0 {
                         s.counter = 0.0;
                     }
@@ -864,7 +944,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                     // `:70095-70194` — the talk pair (`CanTalk` holds).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = cyborg_talk_row(s.counter, num60, i.ai[0] == 3.0);
+                    s.row = humanoid_talk_row(s.counter, num60, i.ai[0] == 3.0, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }
@@ -873,7 +953,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                     // strip (`flag6 ? num97 : num97`).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = cyborg_nod_row(s.counter, num60);
+                    s.row = humanoid_nod_row(s.counter, num60, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }
@@ -1166,6 +1246,65 @@ mod tests {
         let i = FrameInput { ai: [20.0, 0.0, 0.0, 0.0], ..Default::default() };
         find_frame_extra3(FindFrameExtra3Kind::Cyborg, &mut s, &i);
         assert_eq!((s.row, s.counter), (7, 3.0));
+    }
+
+    /// 209 Cyborg: the humanoid-group `Main.netMode == 1` client arms
+    /// (`NPC.cs:70130`/`:70142`/`:70154`, `:70232`/`:70260`/`:70288`) —
+    /// on a client the exact-counter emote arms are skipped and the
+    /// counters fall into the neighbouring strips (talk ai[0] == 3 at
+    /// 216 → `216 % 12 = 0` → `num60 - 2`; at 320 → `320 % 16 = 0`;
+    /// talk ai[0] == 4 at 70 → `70 % 16 = 6`; nod ai[0] == 16/17 at
+    /// 40/100/160 → `num60 - 4`) — and the `ai[0] == 11`
+    /// `Main.rand.Next(20) == 0` reset at counter >= 100 (`:69840`).
+    #[test]
+    fn f26_cyborg_client_arms_and_ai11_roll_reset() {
+        let k = FindFrameExtra3Kind::Cyborg;
+        let row_at = |ai0: f32, target: f32, net_mode: i32| {
+            let mut s = FrameState { counter: target - 1.0, ..Default::default() };
+            let i = FrameInput { ai: [ai0, 0.0, 0.0, 0.0], ..Default::default() };
+            let env = FrameEnv { net_mode, rand_next20_zero: false };
+            find_frame_extra3_with(k, &mut s, &i, &env);
+            (s.row, s.counter)
+        };
+        // Talk ai[0] == 3: the 216 and 320 arms (num60 = 21, so -2 = 19).
+        assert_eq!(row_at(3.0, 216.0, 0), (0, 216.0), "single-player 216");
+        assert_eq!(row_at(3.0, 216.0, 1), (19, 216.0), "client 216 → %12");
+        assert_eq!(row_at(3.0, 320.0, 0), (0, 320.0), "single-player 320");
+        assert_eq!(row_at(3.0, 320.0, 1), (19, 320.0), "client 320 → %16");
+        assert_eq!(row_at(3.0, 321.0, 0), (19, 321.0), "321 % 16 = 1 < 8");
+        // Talk ai[0] == 4: the 70 arm.
+        assert_eq!(row_at(4.0, 70.0, 0), (0, 70.0), "single-player 70");
+        assert_eq!(row_at(4.0, 70.0, 1), (19, 70.0), "client 70 → %16");
+        assert_eq!(row_at(4.0, 186.0, 0), (16, 186.0), "186 < 200 → num60 - 5");
+        assert_eq!(row_at(4.0, 321.0, 0), (20, 321.0), "321 < 326 → num60 - 1");
+        // Nod ai[0] == 16/17: the 40/100/160 arms (num60 - 4 = 17).
+        for c in [40.0f32, 100.0, 160.0] {
+            assert_eq!(row_at(16.0, c, 0), (0, c), "single-player {c}");
+            assert_eq!(row_at(16.0, c, 1), (17, c), "client {c}");
+            assert_eq!(row_at(17.0, c, 1), (17, c), "client 17/{c}");
+        }
+        assert_eq!(row_at(16.0, 220.0, 0), (16, 220.0), "220 < 226 → num60 - 5");
+        assert_eq!(row_at(16.0, 226.0, 0), (0, 226.0), "226 falls out");
+        // ai[0] == 11: row num60 - 1 (20) holds from counter 50; at
+        // counter >= 100 the pre-resolved roll resets row + counter.
+        let i = FrameInput { ai: [11.0, 0.0, 0.0, 0.0], ..Default::default() };
+        let hold = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        let mut s = hold;
+        let env = FrameEnv { net_mode: 0, rand_next20_zero: false };
+        find_frame_extra3_with(k, &mut s, &i, &env);
+        assert_eq!((s.row, s.counter), (20, 100.0), "roll false holds");
+        let mut s = hold;
+        let env = FrameEnv { net_mode: 0, rand_next20_zero: true };
+        find_frame_extra3_with(k, &mut s, &i, &env);
+        assert_eq!((s.row, s.counter), (0, 0.0), "roll true resets");
+        // The raise: row 0 + counter 20 → num60 - 1, counter 0.
+        let mut s = FrameState { row: 0, counter: 19.0, ..Default::default() };
+        find_frame_extra3(k, &mut s, &i);
+        assert_eq!((s.row, s.counter), (20, 0.0));
+        // The invalid-row snap.
+        let mut s = FrameState { row: 5, counter: 3.0, ..Default::default() };
+        find_frame_extra3(k, &mut s, &i);
+        assert_eq!((s.row, s.counter), (0, 0.0));
     }
 
     /// 217/218/219 the dye beetles: the crab group's 6-tick stride

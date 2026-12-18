@@ -615,6 +615,40 @@ mod tests {
         }
     }
 
+    /// `NPC.cs:71822-71832`: the grounded flip only writes on direction
+    /// ±1 — direction 0 leaves `spriteDirection` unchanged (the live
+    /// inline `npc.rs` arm still copies `walker_frame`'s unconditional
+    /// `spriteDirection = direction` — AUDIT 3 F198 c1181; routing it
+    /// through this machine is cross-file).
+    #[test]
+    fn armed_zombie_grounded_flip_is_gated_on_unit_direction() {
+        for kind in [
+            FindFrameKind::ArmedZombie,
+            FindFrameKind::ArmedZombieEskimo,
+            FindFrameKind::ArmedZombiePincussion,
+            FindFrameKind::ArmedZombieSlimed,
+            FindFrameKind::ArmedZombieSwamp,
+        ] {
+            let mut s = FrameState { sprite_dir: 1, ..Default::default() };
+            let mut i = input(0.0, 0.0);
+            i.direction = 0;
+            find_frame_high2(kind, &mut s, &i);
+            assert_eq!(s.sprite_dir, 1, "{kind:?}: direction 0 keeps the sprite");
+            i.direction = -1;
+            find_frame_high2(kind, &mut s, &i);
+            assert_eq!(s.sprite_dir, -1, "{kind:?}: direction -1 writes");
+            i.direction = 1;
+            find_frame_high2(kind, &mut s, &i);
+            assert_eq!(s.sprite_dir, 1, "{kind:?}: direction 1 writes");
+            // Airborne: the flip is skipped entirely.
+            let mut s = FrameState { sprite_dir: -1, ..Default::default() };
+            let mut air = input(0.0, -2.0);
+            air.direction = 1;
+            find_frame_high2(kind, &mut s, &air);
+            assert_eq!(s.sprite_dir, -1, "{kind:?}: airborne keeps the sprite");
+        }
+    }
+
     /// `NPC.cs:71833-71843`: the air OR counter-motion pins row 2 with
     /// the counter zeroed; the plain idle pins row 0.
     #[test]
