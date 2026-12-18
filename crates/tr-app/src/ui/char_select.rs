@@ -799,8 +799,61 @@ pub enum CardAction {
 /// The cloud button's hit id for `card`. The cloud ids follow every card's
 /// `PARTS` block and the extras block (`select_hit::card_extra(cards, cards, 0)`),
 /// so [`card_hit`] can tell a cloud press apart before the card decomposition.
-fn cloud_id(card: usize, cards: usize) -> u32 {
+///
+/// NOTE c2448 (cross-file): `app/flow.rs::front_hit_sounds` currently rejects
+/// every id `>= extra_base`, so this trailing block is silent on hover while
+/// the C# cloud button is a `UIImageButton` whose `MouseOver` plays sound 12
+/// (`UIImageButton.cs:58-62`, subscribed at `UICharacterListItem.cs:96`). The
+/// flow arm must treat `[cloud_id(0, cards), cloud_id(0, cards) + cards]` as
+/// sounding.
+pub fn cloud_id(card: usize, cards: usize) -> u32 {
     select_hit::card_extra(cards, cards, 0) + card as u32
+}
+
+// --- Snap points ---------------------------------------------------------------
+
+/// The card buttons' snap points (`UICharacterListItem.cs:135-138`; the cloud
+/// button's `:99`): every button calls
+/// `SetSnapPoint("Play"|"Favorite"|"Cloud"|"Rename"|"Delete", orderInList)`
+/// with the default centre anchor and zero offset (`UIElement.cs:128-139`,
+/// `SnapPoint.cs:19-25`). `orderInList` is the card's row index
+/// (`UICharacterSelect.cs:152-156`: `new UICharacterListItem(item, num++)`),
+/// not the element id; the returned table is keyed by the button's hit-table
+/// id ([`select_hit::card_part`] / [`cloud_id`]) and ordered per card in
+/// `UICharacterListItem` append order (`:67-121`: Play, Favorite, Cloud,
+/// Rename, Delete), so `ui::snap::get_snap_points_all` reproduces the C#
+/// `GetSnapPoints()` pre-order.
+///
+/// The cloud slot exists on the retail `SocialAPI.Cloud != null` build
+/// (`UICharacterListItem.cs:90-100`), so it is included. The link lattice
+/// (`UICharacterSelect.SetupGamepadPoints`, `:219-310`) still waits on the
+/// unported `UILinkPointNavigator` (`ui/snap.rs` module note).
+pub fn card_snap_points(cards: usize) -> Vec<(u32, super::snap::SnapPoint)> {
+    let mut out = Vec::with_capacity(cards * 5);
+    for i in 0..cards {
+        let order = i as i32;
+        out.push((
+            select_hit::card_part(i, select_hit::PART_PLAY),
+            super::snap::SnapPoint::set("Play", order, None, None),
+        ));
+        out.push((
+            select_hit::card_part(i, select_hit::PART_FAVORITE),
+            super::snap::SnapPoint::set("Favorite", order, None, None),
+        ));
+        out.push((
+            cloud_id(i, cards),
+            super::snap::SnapPoint::set("Cloud", order, None, None),
+        ));
+        out.push((
+            select_hit::card_part(i, select_hit::PART_RENAME),
+            super::snap::SnapPoint::set("Rename", order, None, None),
+        ));
+        out.push((
+            select_hit::card_part(i, select_hit::PART_DELETE),
+            super::snap::SnapPoint::set("Delete", order, None, None),
+        ));
+    }
+    out
 }
 
 /// The screen's click table. `favorites` carries one flag per card — the
@@ -1678,6 +1731,99 @@ mod tests {
             card_hit(&l, &favorites, center(c0.cloud), true),
             (Some(0), None)
         );
+    }
+
+    #[test]
+    fn c2448_the_cloud_ids_form_the_trailing_block_flow_must_mark_sounding() {
+        // AUDIT-3 c2448: the cloud element ids are the trailing block after
+        // the extra children (`select_hit::card_extra(cards, cards, 0) + i`).
+        // `front_hit_sounds` (`app/flow.rs`, cross-file) rejects every
+        // `hit >= extra_base`, so the cloud hover is silent while the C#
+        // `UIImageButton` plays sound 12 on MouseOver (`UIImageButton.cs:58-62`,
+        // subscribed `UICharacterListItem.cs:96`). This pins the id contract
+        // the flow.rs arm has to accept.
+        let cards = 3usize;
+        let l = resolved_layout(SCREEN, 100.0, cards);
+        let favorites = [false; cards];
+        let extra_end = select_hit::card_extra(cards, cards, 0);
+        assert_eq!(cloud_id(0, cards), extra_end);
+        for i in 0..cards {
+            let id = cloud_id(i, cards);
+            assert_eq!(id, extra_end + i as u32);
+            // Every extra child id stays below the cloud block.
+            for slot in 0..select_hit::EXTRA_PARTS {
+                assert!(select_hit::card_extra(i, cards, slot) < extra_end);
+            }
+            let c = card_layout(l.list, i);
+            assert_eq!(hit_element(&l, &favorites, center(c.cloud)), Some(id));
+        }
+    }
+
+    #[test]
+    fn c2447_card_snap_points_match_the_csharp_table_and_order() {
+        // `UICharacterListItem.cs:135-138` and `:99`: each button registers
+        // `SetSnapPoint("Play"|"Favorite"|"Cloud"|"Rename"|"Delete", orderInList)`
+        // with the `UIElement.SetSnapPoint` defaults (`UIElement.cs:128-139`:
+        // centre anchor, zero offset); `orderInList` is the row index
+        // (`UICharacterSelect.cs:152-156`).
+        let cards = 2usize;
+        let l = resolved_layout(SCREEN, 100.0, cards);
+        let favorites = [false; cards];
+        let points = card_snap_points(cards);
+        let table: Vec<(u32, &str, i32)> = points
+            .iter()
+            .map(|(id, p)| (*id, p.name.as_str(), p.id))
+            .collect();
+        assert_eq!(
+            table,
+            vec![
+                (select_hit::card_part(0, select_hit::PART_PLAY), "Play", 0),
+                (select_hit::card_part(0, select_hit::PART_FAVORITE), "Favorite", 0),
+                (cloud_id(0, cards), "Cloud", 0),
+                (select_hit::card_part(0, select_hit::PART_RENAME), "Rename", 0),
+                (select_hit::card_part(0, select_hit::PART_DELETE), "Delete", 0),
+                (select_hit::card_part(1, select_hit::PART_PLAY), "Play", 1),
+                (select_hit::card_part(1, select_hit::PART_FAVORITE), "Favorite", 1),
+                (cloud_id(1, cards), "Cloud", 1),
+                (select_hit::card_part(1, select_hit::PART_RENAME), "Rename", 1),
+                (select_hit::card_part(1, select_hit::PART_DELETE), "Delete", 1),
+            ]
+        );
+        for (_, p) in &points {
+            assert_eq!(p.anchor, [0.5, 0.5]);
+            assert_eq!(p.offset, [0.0, 0.0]);
+        }
+        // `ui::snap::get_snap_points_all` over the flat table walks the
+        // points in the C# `GetSnapPoints()` pre-order and calculates each
+        // from its button's `GetDimensions()` box (`SnapPoint.cs:27-31`).
+        let resolved =
+            super::super::snap::get_snap_points_all(&elements(&l, &favorites), &points, &[]);
+        let order: Vec<(&str, i32)> = resolved
+            .iter()
+            .map(|p| (p.name.as_str(), p.id))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("Play", 0),
+                ("Favorite", 0),
+                ("Cloud", 0),
+                ("Rename", 0),
+                ("Delete", 0),
+                ("Play", 1),
+                ("Favorite", 1),
+                ("Cloud", 1),
+                ("Rename", 1),
+                ("Delete", 1),
+            ]
+        );
+        let c0 = card_layout(l.list, 0);
+        let mid = |r: [f32; 4]| [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
+        assert_eq!(resolved[0].position, mid(c0.play));
+        assert_eq!(resolved[1].position, mid(c0.favorite));
+        assert_eq!(resolved[2].position, mid(c0.cloud));
+        assert_eq!(resolved[3].position, mid(c0.rename));
+        assert_eq!(resolved[4].position, mid(c0.delete));
     }
 
     #[test]
