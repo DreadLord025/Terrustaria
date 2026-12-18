@@ -12631,10 +12631,20 @@ impl App {
         if matches!(self.net, NetRole::Off) {
             return;
         }
-        // `Ping.Update` (`Main.cs:17817-17820`) runs once per **frame** in
-        // `UpdateWorld_Client`, not on the 10 Hz net cadence, and needs no
-        // local player object - it only watches its own stopwatch.
-        self.net_ping_tick();
+        // `Ping.Update` (`Main.cs:18097-18100`, the `netMode == 1` call) runs
+        // once per **frame** in `UpdateWorld_Client`, not on the 10 Hz net
+        // cadence, and needs no local player object - it only watches its own
+        // stopwatch. F426 c0324: `Net/Ping.cs:29-34` gates the `154` probe on
+        // `Main.showFrameRate || DebugOptions.Shared_ServerPing > 0`, while the
+        // `_waitingForResponse` arm stays unconditional (it keeps measuring an
+        // in-flight probe even after the gate closes), so the gate rides the
+        // call with the waiting flag reopening it.
+        if self.net_ping_waiting
+            || self.show_frame_rate
+            || self.debug_shared.server_ping > 0
+        {
+            self.net_ping_tick();
+        }
         // `Main.TriggerPing`'s relay (`Main.cs:56546-56549`): the map markers
         // added this frame go out as `NetPingModule` packets.
         let pings = self
@@ -12878,18 +12888,14 @@ impl App {
                     self.net_item_last.remove(&slot);
                     server.broadcast(&S2c::ItemDead { slot });
                 }
-                // `MessageBuffer.cs:1346-1348` — the `18 SetTime` body carries
-                // the live `Main.sunModY`/`moonModY` (both `short`), so the
-                // port's clock beat must ride them too: a zero-offset body
-                // would clobber the offsets a received `18` stored (the reader
-                // applies all four fields, `:1345-1348`).
-                server.broadcast(&S2c::SetTime(net::SetTime {
-                    day_time: self.world.day_time,
-                    // `NetMessage.cs:533`: `(int)Main.time` truncates.
-                    time: self.world.time as i32,
-                    sun_mod_y: self.world.sun_mod_y,
-                    moon_mod_y: self.world.moon_mod_y,
-                }));
+                // F426 c0325: the old 10 Hz `18 SetTime` clock broadcast is
+                // retired. C# 1.4.6.2 has ZERO `SendData(18)` sites (the
+                // writer `NetMessage.cs:531-536` / reader
+                // `MessageBuffer.cs:1342-1349` stay wire-compat only): the
+                // clock rides the `7 WorldInfo` header (`NetMessage.cs:226-233`
+                // written, `MessageBuffer.cs:503-506` read) - the 3600-tick
+                // `UpdateServer` heartbeat above (`Main.cs:66376-66380`) and
+                // the dawn/dusk/event edges (`net_world_repush`).
             }
             NetRole::Client(_client) => {
                 // S1-I-4d: the client's own projectiles already drained through
@@ -18358,6 +18364,11 @@ mod handshake_tests {
     fn the_ping_module_measures_an_rtt() {
         let (mut host_app, mut client_app) = in_world_pair();
         while client_app.net_events_for_test().is_some() {}
+        // F426 c0324: `Ping.Update` (`Net/Ping.cs:29-34`) only sends the 154
+        // probe when `Main.showFrameRate || DebugOptions.Shared_ServerPing > 0`;
+        // the default-off gate is pinned by `f426_fix_tests`. Open it here so
+        // this witness keeps exercising the RTT machine.
+        client_app.show_frame_rate = true;
         // `Ping.Update` (`Net/Ping.cs:29`): under 250 ms NO probe is sent.
         client_app.net_rtt_ms = 42;
         client_app.net_ping_at =
@@ -25185,8 +25196,9 @@ mod message_family_tests {
     #[test]
     fn w4_c27_set_time_applies_the_hosts_clock() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // The host's own 10 Hz clock broadcast rides the same values, so the
-        // assertion holds regardless of which message lands last.
+        // F426 c0325: the host emits no 10 Hz `18` (C# 1.4.6.2 has no
+        // `SendData(18)`; the clock rides `7 WorldInfo`); the frame is injected
+        // directly to pin the 18 reader/apply wire-compat leg.
         host_app.world.day_time = false;
         host_app.world.time = 16_200.0;
         if let NetRole::Host(server) = &host_app.net {
@@ -25210,9 +25222,8 @@ mod message_family_tests {
     #[test]
     fn w4_c27_set_time_apply_stores_the_celestial_offsets() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // The host's own 10 Hz internal-205 broadcast rides the same values
-        // (the landed convention), so the assertion holds regardless of
-        // which message lands last.
+        // F426 c0325: the host no longer sends `18`; the frame is injected
+        // directly to pin the apply arm's stores.
         host_app.world.day_time = false;
         host_app.world.time = 16_200.0;
         host_app.world.sun_mod_y = i16::MIN;
@@ -25256,8 +25267,8 @@ mod message_family_tests {
         // The truncation itself: a host resting at 54000.7 (still day тАФ the
         // strict `>` has not fired) puts 54000 on the wire.
         assert_eq!(54_000.7f64 as i32, 54_000, "(int) truncates toward zero");
-        // The host's own 10 Hz internal-205 broadcast rides the same values
-        // (the landed convention): the host rests exactly ON the boundary.
+        // F426 c0325: no host `18` broadcast to match; the frame is injected
+        // directly with the host resting exactly ON the boundary.
         host_app.world.day_time = true;
         host_app.world.time = 54_000.0;
         if let NetRole::Host(server) = &host_app.net {
@@ -32019,6 +32030,138 @@ mod f317_fix_tests {
                 .collect::<Vec<_>>(),
             vec![Some(100), Some(110), Some(120), Some(130)],
             "each 60 Hz cadence step drains its own body (NetMessage.cs:694-769)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f426_fix_tests {
+    use super::handshake_tests::{in_world_pair, pump};
+    use super::*;
+
+    // c0324 (a18-146): `Ping.Update` (`Net/Ping.cs:29-34`) sends the 154 probe
+    // only when `Main.showFrameRate || DebugOptions.Shared_ServerPing > 0`
+    // (`_waitingForResponse` - the measuring arm - runs before that gate,
+    // `Net/Ping.cs:25-28`).
+    #[test]
+    fn f426_c0324_ping_probe_is_gated_on_show_frame_rate_or_shared_server_ping() {
+        let (_host_app, mut client_app) = in_world_pair();
+        while client_app.net_events_for_test().is_some() {}
+        client_app.show_frame_rate = false;
+        client_app.debug_shared.server_ping = 0;
+        client_app.net_ping_waiting = false;
+        client_app.net_rtt_ms = 0;
+        // Past the 250 ms threshold with the gate off: NO probe goes out.
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(
+            !client_app.net_ping_waiting,
+            "gate off: no 154 probe at 300 ms (`Net/Ping.cs:29`)"
+        );
+        assert_eq!(client_app.net_rtt_ms, 0, "no probe, no RTT");
+        // `Main.showFrameRate == true` opens the probe.
+        client_app.show_frame_rate = true;
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(
+            client_app.net_ping_waiting,
+            "showFrameRate opens the 154 probe (`Net/Ping.cs:29`)"
+        );
+        // `DebugOptions.Shared_ServerPing > 0` opens it too (frame rate off).
+        client_app.show_frame_rate = false;
+        client_app.net_ping_waiting = false;
+        client_app.debug_shared.server_ping = 1;
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(
+            client_app.net_ping_waiting,
+            "Shared_ServerPing > 0 opens the 154 probe (`Net/Ping.cs:29`)"
+        );
+        // A negative Shared_ServerPing does NOT open it (`> 0`, not `!= 0`).
+        client_app.net_ping_waiting = false;
+        client_app.debug_shared.server_ping = -5;
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(
+            !client_app.net_ping_waiting,
+            "Shared_ServerPing must be strictly positive (`Net/Ping.cs:29`)"
+        );
+        // The waiting arm (`if (_waitingForResponse) CurrentPing =
+        // Math.Max(CurrentPing, elapsedMs)`, `Net/Ping.cs:25-28`) precedes the
+        // gate: an in-flight probe keeps measuring with both gates off.
+        client_app.debug_shared.server_ping = 0;
+        client_app.net_rtt_ms = 0;
+        client_app.net_ping_waiting = true;
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(120));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(client_app.net_ping_waiting, "the waiting flag stays armed");
+        assert!(
+            client_app.net_rtt_ms >= 120,
+            "the in-flight stopwatch still measures with the gate closed: {}",
+            client_app.net_rtt_ms
+        );
+    }
+
+    // c0325 (a18-145): C# 1.4.6.2 has ZERO `SendData(18)` sites (the 18
+    // writer `NetMessage.cs:531-536` / reader `MessageBuffer.cs:1342-1349` are
+    // wire-compat only); the host's clock rides the `7 WorldInfo` header
+    // (`NetMessage.cs:226-233`, `MessageBuffer.cs:503-506`) on the 3600-tick
+    // `UpdateServer` heartbeat (`Main.cs:66376-66380`) and the clock edges.
+    #[test]
+    fn f426_c0325_host_sends_no_18_set_time_and_clock_rides_the_7_header() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        while client_app.net_events_for_test().is_some() {}
+        host_app.net_timer = 0.0;
+        host_app.world.day_time = true;
+        host_app.world.time = 12_345.0;
+        // Ten 10 Hz host ticks: the old code broadcast an 18 on each; the C#
+        // sends no 18 at all, so zero `SetTime` frames may cross the wire.
+        let mut seen_frames = 0usize;
+        let mut seen_set_time = 0usize;
+        for _ in 0..10 {
+            host_app.net_tick(0.1);
+            host_app.poll_net();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(msg) = ev {
+                    seen_frames += 1;
+                    if matches!(msg, S2c::SetTime(_)) {
+                        seen_set_time += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen_frames > 0, "the host stream reached the client");
+        assert_eq!(
+            seen_set_time, 0,
+            "no 18 SetTime on the 10 Hz cadence (zero SendData(18) in C# 1.4.6.2)"
+        );
+        // The 3600-tick `UpdateServer` heartbeat (`Main.cs:66376-66380`) sends
+        // the 7 header, which carries the clock (`MessageBuffer.cs:503-506`).
+        client_app.world.day_time = true;
+        client_app.world.time = 0.0;
+        host_app.world.day_time = false;
+        host_app.world.time = 12_345.0;
+        host_app.net_play_counter = 3594;
+        host_app.net_timer = 0.0;
+        host_app.net_tick(0.1);
+        assert_eq!(
+            host_app.net_play_counter, 0,
+            "the +6 batch landed on the 3600-tick wrap (`Main.cs:66376-66380`)"
+        );
+        pump(&mut host_app, &mut client_app, 12);
+        assert!(
+            !client_app.world.day_time,
+            "the 7 header carried the day flag (`MessageBuffer.cs:503-505`)"
+        );
+        assert_eq!(
+            client_app.world.time, 12_345.0,
+            "the 7 header carried Main.time (`MessageBuffer.cs:503-504`)"
         );
     }
 }
