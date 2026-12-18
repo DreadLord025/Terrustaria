@@ -387,6 +387,13 @@ pub(crate) fn legs_draw_offset(legs: i16, facing: f32) -> [f32; 2] {
     }
 }
 
+/// `PlayerDrawLayers.cs:4417-4424`: `IsArmorDrawnWhenInvisible(torsoID)` -
+/// only bodies 21/22 disappear with the invisible player; every other armor
+/// sheet (including the carried coat 251) stays drawn.
+fn armor_drawn_when_invisible(slot: i16, invis: bool) -> bool {
+    !invis || !matches!(slot, 21 | 22)
+}
+
 /// `Player.GetHairSettings` (`Player.cs:16788-16919`): the five hair booleans
 /// the head/back-hair layers read. `hideHair` also flips on a
 /// `PreventHairDraw` face accessory (`:16905-16908`, slots 2/3/4/19) and on
@@ -547,6 +554,16 @@ pub(crate) enum PlayerPart {
     /// with `cCoat`.
     FrontArmCoat,
     FrontShoulderCoat,
+    /// `DrawPlayer_12_SkinComposite_BackArmShirt`'s carried-coat composite
+    /// pieces (`ArmorBodyComposite[coat]`, `PlayerDrawLayers.cs:1406-1420`)
+    /// stamped with `cCoat`: the back shoulder (skipped while
+    /// `hideCompositeShoulders`, which `coat > 0` always raises) and the back
+    /// arm.
+    BackShoulderCoat,
+    BackArmCoat,
+    /// `DrawPlayer_17_TorsoComposite`'s carried-coat torso piece
+    /// (`ArmorBodyComposite[coat]`, `PlayerDrawLayers.cs:2029-2035`), `cCoat`.
+    TorsoCoat,
     FrontArmSkin,
     /// `Players[8]` between the skin arm and the sleeve
     /// (`PlayerDrawLayers.cs:3698`).
@@ -1463,9 +1480,15 @@ pub(crate) const WING_GLOW_IDS: [u16; 7] = [92, 181, 183, 213, 251, 272, 366];
 /// The non-wing `GlowMask` overlays the body/leg/held-item layers read:
 /// `PlayerDrawSet.legsGlowMask` (17/187/199/212/249/250/274/303/306/307,
 /// `PlayerDrawSet.cs:746-806`), the long-coat 363 and held-item 195/218/220,
-/// and the Shimmer Cloak's 331 (`PlayerDrawLayers.cs:3926-3977`).
-pub(crate) const PLAYER_GLOW_IDS: [u16; 15] = [
-    17, 187, 195, 199, 212, 218, 220, 249, 250, 274, 303, 306, 307, 331, 363,
+/// the Shimmer Cloak's 331 (`PlayerDrawLayers.cs:3926-3977`) and the
+/// `Item.glow_mask` sheets of the drawable (non-`noUseGraphic`, `useStyle`/
+/// `holdStyle` non-zero) held items the `PlayerDrawLayers.cs:3499-3510` glow
+/// pass reads: 5/10/36/38/93/98/129/178/194/196/197/198/218/227/234/238/244/
+/// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`). The atlas
+/// packer and `make_player_assets` both walk this list.
+pub(crate) const PLAYER_GLOW_IDS: [u16; 35] = [
+    5, 10, 17, 36, 38, 93, 98, 129, 178, 187, 194, 195, 196, 197, 198, 199, 212, 218, 220, 227, 234,
+    238, 244, 249, 250, 274, 303, 306, 307, 328, 331, 355, 363, 372, 373,
 ];
 
 /// Look up a `GlowMask[id]` sheet from [`PlayerAssets::player_glow`].
@@ -2152,8 +2175,17 @@ fn push_sitting_legs(
     dye: u32,
 ) {
     let Some(tex) = tex else { return };
+    // `DrawSittingLegs` (`PlayerDrawLayers.cs:1587/1592`): `vector += legsOffset`
+    // with `legsOffset = drawinfo.legsOffset = drawPlayer.GetLegsDrawOffset()`
+    // (`PlayerDrawSet.cs:1821`, `Player.cs:4907-4915`), read from
+    // `drawPlayer.legs` (`s.leg_armor`) - NOT the `legIndex` argument, which
+    // the long-coat callers pass as the extension id.
+    let legs_offset = legs_draw_offset(s.leg_armor, s.facing);
     let base = part_pos(s, 0.0, [0.0, 0.0], 0.0);
-    let anchor = [base[0] + offset[0], base[1] + offset[1]];
+    let anchor = [
+        base[0] + legs_offset[0] + offset[0],
+        base[1] + legs_offset[1] + offset[1],
+    ];
     for (x_off, y_off, cell_y, cell_h, row) in
         sitting_leg_strips(s.seat_y_offset as f32, leg_index, skin, s.body_armor, s.leg_frame)
     {
@@ -2368,13 +2400,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         tint(s.light, s.skin_color),
     );
     // The under-shirt sleeve (`Players[8]`, `colorUnderShirt`) and the shirt
-    // sleeve (`Players[13]`) live in the `!flag3` block
-    // (`PlayerDrawLayers.cs:1355-1360`), so a chest armor drops them: the
-    // armor pieces replace them.
+    // sleeve (`Players[13]`) live in the `!flag3` block inside `if (flag)`
+    // (`PlayerDrawLayers.cs:1318-1319`, `:1379-1404`): both `invis` and a
+    // chest armor drop them.
     push_part(
         &mut out,
         PlayerPart::BackUnderArm,
-        if s.body_armor > 0 { None } else { a.under_arm },
+        if s.invis || s.body_armor > 0 { None } else { a.under_arm },
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
@@ -2383,7 +2415,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     push_part(
         &mut out,
         PlayerPart::BackSleeve,
-        if s.body_armor > 0 { None } else { a.arm_shirt },
+        if s.invis || s.body_armor > 0 { None } else { a.arm_shirt },
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
@@ -2415,6 +2447,46 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             &mut out,
             PlayerPart::BackArmArmor,
             a.armor_body.get(s.body_armor as usize).copied().flatten(),
+            |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
+            back_pos,
+            back_rotation,
+            tint(s.light, ARMOR_WHITE),
+        );
+    }
+    // `PlayerDrawLayers.cs:1406-1420`: the carried coat's back composite
+    // pieces (`flag4 && (!invis || IsArmorDrawnWhenInvisible(coat))`): the
+    // shoulder (skipped while `hideCompositeShoulders`, which `coat > 0`
+    // always raises, `PlayerDrawSet.cs:1944-1947`) and the back arm, both
+    // stamped `cCoat`.
+    if s.coat > 0
+        && (s.coat as i32) < crate::id_tables::ARMOR_BODY_COUNT
+        && armor_drawn_when_invisible(s.coat, s.invis)
+    {
+        let coat_tex = a.armor_body.get(s.coat as usize).copied().flatten();
+        if !hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc) {
+            push_part(
+                &mut out,
+                PlayerPart::BackShoulderCoat,
+                coat_tex,
+                |t| {
+                    flip_uv(
+                        player_cell_uv(
+                            t,
+                            BACK_SHOULDER_CELL.0,
+                            BACK_SHOULDER_CELL.1 + female_shift,
+                        ),
+                        flip,
+                    )
+                },
+                part_pos(s, shift, [0.0, 0.0], 0.0),
+                0.0,
+                tint(s.light, ARMOR_WHITE),
+            );
+        }
+        push_part(
+            &mut out,
+            PlayerPart::BackArmCoat,
+            coat_tex,
             |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
             back_pos,
             back_rotation,
@@ -2756,6 +2828,23 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 color,
             );
         }
+    }
+    // `PlayerDrawLayers.cs:2029-2035`: the carried coat's torso composite
+    // piece (`ArmorBodyComposite[coat]`, `cCoat`), gated like the body armor
+    // (`!invis || IsArmorDrawnWhenInvisible(coat)`).
+    if s.coat > 0
+        && (s.coat as i32) < crate::id_tables::ARMOR_BODY_COUNT
+        && armor_drawn_when_invisible(s.coat, s.invis)
+    {
+        push_part(
+            &mut out,
+            PlayerPart::TorsoCoat,
+            a.armor_body.get(s.coat as usize).copied().flatten(),
+            |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
+            torso_pos,
+            0.0,
+            tint(s.light, ARMOR_WHITE),
+        );
     }
     // `DrawPlayer_18_OffhandAcc` (`PlayerDrawLayers.cs:1991-1999`): the
     // LEGACY `AccHandsOff[handoff]` at the body anchor, only when the
@@ -3175,9 +3264,13 @@ fn arm_stack(
     // `:3822-3824` is not).
     let hide_shoulder =
         shoulder && hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc);
-    // `:3828-3848`: the carried coat's composite piece — the shoulder one is
-    // gated by `hideCompositeShoulders`, the arm one always draws.
-    let coat_tex = if s.coat > 0 && (s.coat as i32) < crate::id_tables::ARMOR_BODY_COUNT {
+    // `:3828-3848`: the carried coat's composite piece - the shoulder one is
+    // gated by `hideCompositeShoulders`, the arm one always draws; both sit
+    // behind `(!invis || IsArmorDrawnWhenInvisible(coat))` (`:3828`).
+    let coat_tex = if s.coat > 0
+        && (s.coat as i32) < crate::id_tables::ARMOR_BODY_COUNT
+        && armor_drawn_when_invisible(s.coat, s.invis)
+    {
         a.armor_body.get(s.coat as usize).copied().flatten()
     } else {
         None
@@ -3196,7 +3289,18 @@ fn arm_stack(
             // no-armor branch (`:3670`). Under a chest armor the shoulder
             // slot carries the armor piece alone - the pre-fix draw kept the
             // skin, so a bare shoulder stripe showed through the armor.
-            if s.invis || (shoulder && s.body_armor > 0) {
+            // `PlayerDrawLayers.cs:3716-3739`: under a chest armor the
+            // `Players[7]` skin arm is drawn only in the front-arm iteration,
+            // gated on `!invis`, `!hidesTopSkin` (`flag2`,
+            // `PlayerDrawSet.cs:1795`) and `missingArm` (`PlayerDrawSet.cs:
+            // 377-385`, false only for body 83). The no-armor branch
+            // (`:3782-3820`) keeps the same `!invis && !hidesTopSkin` gate.
+            if s.invis
+                || (shoulder && s.body_armor > 0)
+                || (s.body_armor > 0
+                    && (s.body_armor == 83
+                        || crate::id_tables::hides_top_skin(s.body_armor)))
+            {
                 None
             } else {
                 a.arm
@@ -3233,7 +3337,9 @@ fn arm_stack(
             } else {
                 PlayerPart::FrontArmUnder
             },
-            if s.body_armor > 0 || hide_shoulder {
+            // `:3782`: the whole no-armor under/sleeve/shirt branch is
+            // `else if (!drawinfo.drawPlayer.invis)`.
+            if s.invis || s.body_armor > 0 || hide_shoulder {
                 None
             } else {
                 a.under_arm
@@ -3246,7 +3352,7 @@ fn arm_stack(
             } else {
                 PlayerPart::FrontSleeve
             },
-            if s.body_armor > 0 || hide_shoulder {
+            if s.invis || s.body_armor > 0 || hide_shoulder {
                 None
             } else {
                 a.arm_shirt
@@ -3259,7 +3365,7 @@ fn arm_stack(
             } else {
                 PlayerPart::FrontShirt
             },
-            if s.body_armor > 0 || hide_shoulder {
+            if s.invis || s.body_armor > 0 || hide_shoulder {
                 None
             } else {
                 a.shirt
@@ -4394,11 +4500,17 @@ fn mount_item_anchor_adjust(s: &PlayerCompositeState, dir: f32, anchor: [f32; 2]
 /// `DrawPlayer_27_HeldItem`'s per-item `vector2`/`color` switch
 /// (`PlayerDrawLayers.cs:3094-3159`): the Breaker Blade family's draw nudge
 /// (426/797/1506/5096/5097), the 104/5094/5095 pair, 204, 3349, the 3823/
-/// 3827 vanity pair and the 46 rainbow sword's alpha ramp. The display-doll
-/// arms (1827/3352/5466) and the projectile-phase colours (5669-5671) have
-/// no port input and keep the default colour.
-fn item_draw_offset_color(s: &PlayerCompositeState, dir: f32) -> ([f32; 2], [f32; 4]) {
-    let mut color = [s.light_bright[0], s.light_bright[1], s.light_bright[2], 1.0];
+/// 3827 vanity pair, the 46 rainbow sword's alpha ramp, the 5669-5671 colour
+/// arms and `vector2` values. `item_color_pre` is the pre-GetItemLight
+/// `drawinfo.itemColor` the 46 and 3827 arms read. The 5466 display-doll
+/// `vector3` origin override is applied by `held_item_layers_inner`.
+fn item_draw_offset_color(
+    s: &PlayerCompositeState,
+    dir: f32,
+    item_color_pre: [f32; 4],
+) -> ([f32; 2], [f32; 4]) {
+    // `:3199`: the local glow colour starts `Color.White`.
+    let mut color = [1.0, 1.0, 1.0, 1.0];
     let mut off = [0.0f32, 0.0];
     match s.item_type {
         // `:3114-3118`.
@@ -4408,20 +4520,25 @@ fn item_draw_offset_color(s: &PlayerCompositeState, dir: f32) -> ([f32; 2], [f32
         // `:3126-3128`: `Color.Lerp(Transparent, (255,255,255,127)*0.7,
         // Remap(itemColor.Length/1.731, 0.3, 0.5, 1, 0))`.
         46 => {
-            let len = (color[0] * color[0] + color[1] * color[1] + color[2] * color[2]).sqrt()
+            let len = (item_color_pre[0] * item_color_pre[0]
+                + item_color_pre[1] * item_color_pre[1]
+                + item_color_pre[2] * item_color_pre[2])
+                .sqrt()
                 / 1.731;
             // `Utils.Remap(len, 0.3, 0.5, 1, 0)` = `1 - t`; then the per-channel
             // `Color.Lerp(Color.Transparent, target, amount)` — Transparent is
             // `(255,255,255,0)`, so RGB interpolate 1 → 0.7 (not 0 → 0.7).
             let t = ((len - 0.3) / 0.2).clamp(0.0, 1.0);
             let amount = 1.0 - t;
+            // `new Color(255, 255, 255, 127) * 0.7f` truncates each byte:
+            // `(178, 178, 178, 88)`.
             let target = [
-                255.0 / 255.0 * 0.7,
-                255.0 / 255.0 * 0.7,
-                255.0 / 255.0 * 0.7,
-                127.0 / 255.0 * 0.7,
+                178.0 / 255.0,
+                178.0 / 255.0,
+                178.0 / 255.0,
+                88.0 / 255.0,
             ];
-            color = lerp4([1.0, 1.0, 1.0, 0.0], target, amount);
+            color = lerp_color_bytes([1.0, 1.0, 1.0, 0.0], target, amount);
         }
         // `:3129-3131`.
         204 => off = [4.0 * dir, -6.0],
@@ -4432,12 +4549,10 @@ fn item_draw_offset_color(s: &PlayerCompositeState, dir: f32) -> ([f32; 2], [f32
         // `:3138-3142`: `Color.Lerp(GetAlpha(itemColor), White, 0.6)`, A = 66.
         3827 => {
             off = [13.0 * dir, -13.0];
-            color = [
-                color[0] + (1.0 - color[0]) * 0.6,
-                color[1] + (1.0 - color[1]) * 0.6,
-                color[2] + (1.0 - color[2]) * 0.6,
-                66.0 / 255.0,
-            ];
+            let alpha = item_alpha_color(s, item_color_pre);
+            let mut c = lerp_color_bytes(alpha, [1.0, 1.0, 1.0, 1.0], 0.6);
+            c[3] = 66.0 / 255.0;
+            color = c;
         }
         // `:3143-3155`: the 5462 glow is transparent until its 1040 projectile
         // reports the phase (`SelectedDrawnProjectile` has no port field).
@@ -4445,9 +4560,116 @@ fn item_draw_offset_color(s: &PlayerCompositeState, dir: f32) -> ([f32; 2], [f32
             off = [12.0 * dir, -14.0];
             color = [0.0, 0.0, 0.0, 0.0];
         }
+        // `:3209-3212` (5669): `Utils.WrappedLerp(0.5, 1, LocalPlayer.
+        // miscCounter % 100 / 100)` toward `(180, 85, 30)`, then
+        // `color.A = (byte)heldItem.alpha`; the local player's counter is the
+        // draw state's `misc_counter`.
+        5669 => {
+            let percent = (s.misc_counter % 100) as f32 / 100.0;
+            let mut num = percent * 2.0;
+            if num > 1.0 {
+                num = 2.0 - num;
+            }
+            let amount = 0.5 + (1.0 - 0.5) * num;
+            let target = [180.0 / 255.0, 85.0 / 255.0, 30.0 / 255.0, 1.0];
+            let mut c = lerp_color_bytes([1.0, 1.0, 1.0, 1.0], target, amount);
+            let alpha = crate::registry::get(s.item_type.max(0) as u16).map_or(0, |d| d.alpha);
+            c[3] = (alpha as u8) as f32 / 255.0;
+            color = c;
+        }
+        // `:3218-3220`: `Item.GetPhaseColor(heldItem.shoot)`.
+        5670 | 5671 => {
+            let shoot = crate::registry::get(s.item_type.max(0) as u16)
+                .and_then(|d| d.projectile)
+                .unwrap_or(0);
+            let c = crate::ui::slot::phase_color(shoot, s.misc_counter, false);
+            color = [
+                c[0] as f32 / 255.0,
+                c[1] as f32 / 255.0,
+                c[2] as f32 / 255.0,
+                c[3] as f32 / 255.0,
+            ];
+        }
         _ => {}
     }
     (off, color)
+}
+
+/// `Item.SetDefaults`'s `Item.color` rows (`Item.cs:1600` Iron Bar, `:1614`
+/// Gel, `:2028` Starfury, `:4546` Shark Fin, `:4164/4204/9438/23336/24285/
+/// 33220` the glowsticks/Ghost Wings `(255,255,255,0)` rows). Mirrors
+/// `render/te_furniture.rs`'s `te_item_color` until the registry carries the
+/// `ItemDef.color` column (`a16-f01-3`); `[0; 4]` is `Color.Transparent`
+/// (`default(Color)`), which skips the `PlayerDrawLayers.cs:3467/3494` pass.
+fn held_item_second_color(kind: u16) -> [u8; 4] {
+    match kind {
+        22 => [160, 145, 130, 110],
+        23 => [0, 80, 255, 100],
+        65 => [150, 150, 150, 0],
+        319 => [123, 167, 163, 255],
+        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        _ => [0; 4],
+    }
+}
+
+/// `Color.Lerp(a, b, amount)` in XNA byte space: each channel is
+/// `(byte)(a + (b - a) * amount)`.
+fn lerp_color_bytes(a: [f32; 4], b: [f32; 4], amount: f32) -> [f32; 4] {
+    let bytes = |c: [f32; 4]| -> [u8; 4] {
+        [
+            (c[0] * 255.0) as i32 as u8,
+            (c[1] * 255.0) as i32 as u8,
+            (c[2] * 255.0) as i32 as u8,
+            (c[3] * 255.0) as i32 as u8,
+        ]
+    };
+    let (a, b) = (bytes(a), bytes(b));
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount) as i32 as u8;
+    let out = [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2]), l(a[3], b[3])];
+    [
+        out[0] as f32 / 255.0,
+        out[1] as f32 / 255.0,
+        out[2] as f32 / 255.0,
+        out[3] as f32 / 255.0,
+    ]
+}
+
+/// `heldItem.GetAlpha(drawinfo.itemColor)` (`PlayerDrawLayers.cs:3435`,
+/// `:3451`, `:3465`, `:3492`, `:3883` -> `Item.GetAlpha`,
+/// `Item.cs:41361-41533`). The colour is converted to the C# byte channels
+/// (the port's tints are 0..1 floats), tinted in `te_furniture::item_get_alpha`
+/// with the generated `ItemDef.alpha` (`Item.alpha`), the steady-state
+/// `Main.gFade` triangle at `global_time` (`item::main_g_fade`) and the 0..1
+/// state `disco` triplet as `Main.DiscoR/G/B`.
+fn item_alpha_color(s: &PlayerCompositeState, color: [f32; 4]) -> [f32; 4] {
+    let kind = s.item_type.max(0) as u16;
+    let item_alpha = crate::registry::get(kind).map_or(0, |d| d.alpha);
+    let to_bytes = |c: [f32; 4]| -> [u8; 4] {
+        [
+            (c[0] * 255.0) as i32 as u8,
+            (c[1] * 255.0) as i32 as u8,
+            (c[2] * 255.0) as i32 as u8,
+            (c[3] * 255.0) as i32 as u8,
+        ]
+    };
+    let disco = [
+        (s.disco[0].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+        (s.disco[1].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+        (s.disco[2].clamp(0.0, 1.0) * 255.0) as i32 as u8,
+    ];
+    let out = crate::render::te_furniture::item_get_alpha(
+        kind,
+        item_alpha,
+        crate::item::main_g_fade(s.global_time),
+        disco,
+        to_bytes(color),
+    );
+    [
+        out[0] as f32 / 255.0,
+        out[1] as f32 / 255.0,
+        out[2] as f32 / 255.0,
+        out[3] as f32 / 255.0,
+    ]
 }
 
 /// `ItemSlot.GetItemLight` (`ItemSlot.cs:3760-3801`): the held item's own
@@ -4492,9 +4714,11 @@ pub(crate) fn get_item_light(
 
 /// The `Player.ItemDraw` anchor both `DrawPlayer_27_HeldItem` and
 /// `DrawPlayer_30_BladedGlove` centre on: `ItemLocation`
-/// (`PlayerDrawSet.cs:368`) plus the mount/wolf/seat adjustments
-/// (`PlayerDrawSet.cs:392-412`, `PlayerDrawLayers.cs:18-22`). Returns the
-/// facing, the anchor and the un-adjusted base rotation.
+/// (`PlayerDrawSet.cs:368`) plus the mount/wolf adjustments
+/// (`PlayerDrawSet.cs:392-412`). The seated `torsoOffset` is NOT part of
+/// `ItemLocation`; it is added only inside the `TorsoPlus/Minus` span
+/// (`PlayerDrawLayers.cs:18-28`) by the caller. Returns the facing, the anchor
+/// and the un-adjusted base rotation.
 fn held_item_anchor(s: &PlayerCompositeState) -> (f32, [f32; 2], f32) {
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     let (w, h) = (s.item_size[0], s.item_size[1]);
@@ -4510,24 +4734,52 @@ fn held_item_anchor(s: &PlayerCompositeState) -> (f32, [f32; 2], f32) {
     // mount `VisualPositionOffset` and the wolf/velociraptor adjustments.
     anchor = mount_item_anchor_adjust(s, dir, anchor);
     // `DrawPlayer_extra_TorsoPlus/Minus` (`PlayerDrawLayers.cs:18-28`): the
-    // seated `torsoOffset` is added to `ItemLocation.Y` too.
-    anchor[1] += seat_drop(s);
+    // seated `torsoOffset` reaches `ItemLocation.Y` only inside the TorsoPlus
+    // span - the BehindFrontArm call slot (`LegacyPlayerRenderer.cs:205-238`)
+    // and the bladed glove (`:241`); `assemble_layers` adds it per slot.
     (dir, anchor, rotation)
 }
 
 /// `:3188-3191`: the held-item base colour — item 678 forces `Color.White`,
 /// every other item starts at the body-centre light — then
 /// `ItemSlot.GetItemLight` (`:3222`).
-fn held_item_color(s: &PlayerCompositeState) -> [f32; 4] {
-    let base = if s.item_type == 678 {
+fn held_item_base_color(s: &PlayerCompositeState) -> [f32; 4] {
+    if s.item_type == 678 {
         [1.0, 1.0, 1.0, 1.0]
     } else {
         [s.light_bright[0], s.light_bright[1], s.light_bright[2], 1.0]
-    };
-    get_item_light(base, s.item_type, s.ess_scale, s.disco, s.stealth)
+    }
+}
+
+/// `:3188-3191` base colour -> `ItemSlot.GetItemLight` (`:3334`/`:3222`) ->
+/// `heldItem.GetAlpha(itemColor)` (`:3492`, `:3883`). The
+/// `DrawPlayer_27_HeldItem_ApplyStealthToColor` step (`:3193/3272`, shroomite
+/// / vortex) is not applied: `PlayerCompositeState` carries neither
+/// `shroomiteStealth` nor `setVortex` (cross-file `entities.rs` wiring).
+fn held_item_color(s: &PlayerCompositeState) -> [f32; 4] {
+    let base = held_item_base_color(s);
+    let lit = get_item_light(base, s.item_type, s.ess_scale, s.disco, s.stealth);
+    item_alpha_color(s, lit)
 }
 
 pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
+    held_item_layers_inner(s, None)
+}
+
+/// [`held_item_layers`] with the player assets: the full
+/// `DrawPlayer_27_HeldItem` pass list (`Item.color`, glow-mask / 3870 / 3788
+/// overlays) the assembled draw uses.
+pub(crate) fn held_item_layers_with(
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+) -> Vec<LayerSprite> {
+    held_item_layers_inner(s, Some(a))
+}
+
+fn held_item_layers_inner(
+    s: &PlayerCompositeState,
+    a: Option<&PlayerAssets>,
+) -> Vec<LayerSprite> {
     // `PlayerDrawLayers.cs:3045` + `Mount.cs:5137-5145`: mounts 55/56/61
     // (`MountID.Sets.DontHoldItems`) set `IsAllowedToHoldItems = false`, so
     // neither the swing nor the rest arm draws the held item - not even the
@@ -4575,13 +4827,16 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     }
     let (dir, mut anchor, mut rotation) = held_item_anchor(s);
     let (w, h) = (s.item_size[0], s.item_size[1]);
-    // `PlayerDrawLayers.cs:3094-3159`: the per-item `vector2`, plus the switch
-    // `color` that the glow-mask draw consumes (the port has no held-item glow
-    // pass — see the unassigned B7), so it does not tint the base sprite.
-    let (item_off, _glow_color) = item_draw_offset_color(s, dir);
-    // `:3188-3191`: the item base colour (678 → white) plus
-    // `ItemSlot.GetItemLight` (`:3222`).
-    let item_color = held_item_color(s);
+    // `:3188-3191`: the pre-GetItemLight item colour (678 -> White).
+    let base_color = held_item_base_color(s);
+    // `DrawPlayer_27_HeldItem` switch (`:3094-3159`): the per-item `vector2`
+    // and the local glow `color` (`:3199-3272`).
+    let (item_off, glow_color) = item_draw_offset_color(s, dir, base_color);
+    // `:3334`: `ItemSlot.GetItemLight(ref drawinfo.itemColor, heldItem, ...)`.
+    let lit_color = get_item_light(base_color, s.item_type, s.ess_scale, s.disco, s.stealth);
+    // `:3435` / `:3465` / `:3492` / `:3883`: the base pass colour is
+    // `heldItem.GetAlpha(drawinfo.itemColor)`.
+    let item_color = item_alpha_color(s, lit_color);
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
@@ -4694,6 +4949,12 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
         origin[0] += item_off[0];
         origin[1] += item_off[1];
     }
+    // `:3268-3270`: item 5466 (Dead Cells Swarm Grenade) overrides the grip
+    // origin with `vector3 = ((direction == -1) ? W - 6 : 6, H - 6)`, applied
+    // after `origin += vector2` (`:3303-3306`).
+    if s.item_type == 5466 {
+        origin = [if dir < 0.0 { w - 6.0 } else { 6.0 }, h - 6.0];
+    }
     // `:3195-3216`: the 425/507 vanity swords flip vertically (the default
     // `itemEffect` is `FlipHorizontally`, set by `BoringSetup` `:439`).
     let mut flip_h = dir < 0.0;
@@ -4712,29 +4973,183 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
         anchor[1] -= 22.0;
         rotation = 1.57 * dir;
     }
-    // `:3222`: `ItemSlot.GetItemLight` is folded into `held_item_color`.
+    // `:3222`: `ItemSlot.GetItemLight` + `heldItem.GetAlpha` are folded into
+    // `held_item_color` / `item_alpha_color`.
     let (sin, cos) = rotation.sin_cos();
     let top_left = [
         anchor[0] - (origin[0] * cos - origin[1] * sin),
         anchor[1] - (origin[0] * sin + origin[1] * cos),
     ];
-    vec![LayerSprite {
+    let base_uv = flip_uv_v(flip_uv(uv, flip_h), flip_v);
+    let mut out = vec![LayerSprite {
         part: PlayerPart::HeldItem,
         pos: top_left,
         size: [w, h],
-        uv: flip_uv_v(flip_uv(uv, flip_h), flip_v),
+        uv: base_uv,
         color: item_color,
         rotation,
         dye: 0,
-    }]
+    }];
+    let kind = s.item_type.max(0) as u16;
+    let def = crate::registry::get(kind);
+    // `:3437-3441`: the Apprentice Staff T3 (3870) glow overlay; the C#
+    // staff arm returns right after it (`:3442`).
+    if s.use_style == 5 && is_staff(s.item_type) {
+        if s.item_type == 3870 {
+            if let Some(glow) = a.and_then(|a| player_glow_tex(a, 238)) {
+                out.push(LayerSprite {
+                    part: PlayerPart::HeldItem,
+                    pos: top_left,
+                    size: [w, h],
+                    uv: flip_uv_v(
+                        flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip_h),
+                        flip_v,
+                    ),
+                    color: [1.0, 1.0, 1.0, 127.0 / 255.0],
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
+        return out;
+    }
+    // `:3444-3453`: the charged blaster (5118) draws its single base pass.
+    if s.use_style == 5 && s.item_type == 5118 {
+        return out;
+    }
+    // `:3467-3471` (useStyle-5 generic) / `:3494-3498` (default): the
+    // `heldItem.color != default(Color)` second pass with `Item.GetColor`
+    // over the un-GetAlpha'd `drawinfo.itemColor`.
+    let second = held_item_second_color(kind);
+    if second != [0, 0, 0, 0] {
+        let lit_bytes = [
+            (lit_color[0] * 255.0) as i32 as u8,
+            (lit_color[1] * 255.0) as i32 as u8,
+            (lit_color[2] * 255.0) as i32 as u8,
+            (lit_color[3] * 255.0) as i32 as u8,
+        ];
+        let c = crate::render::te_furniture::item_get_color(second, lit_bytes);
+        out.push(LayerSprite {
+            part: PlayerPart::HeldItem,
+            pos: top_left,
+            size: [w, h],
+            uv: base_uv,
+            color: [
+                c[0] as f32 / 255.0,
+                c[1] as f32 / 255.0,
+                c[2] as f32 / 255.0,
+                c[3] as f32 / 255.0,
+            ],
+            rotation,
+            dye: 0,
+        });
+    }
+    if s.use_style == 5 {
+        // `:3472-3478`: the useStyle-5 generic glow pass uses the local
+        // `color3 = Color.White` (not the switch `color`).
+        if let Some(g) = def.filter(|d| d.glow_mask >= 0) {
+            if let Some(glow) = a.and_then(|a| player_glow_tex(a, g.glow_mask as u16)) {
+                out.push(LayerSprite {
+                    part: PlayerPart::HeldItem,
+                    pos: top_left,
+                    size: [w, h],
+                    uv: flip_uv_v(
+                        flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip_h),
+                        flip_v,
+                    ),
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
+        // `:3479-3489`: the Onyx Blaster (3788) draws four orb copies of
+        // `GlowMask[220]` around the grip, tinted
+        // `new Color(80,40,252,0) * (num10/2*0.3 + 0.85) * 0.5`.
+        if s.item_type == 3788 {
+            if let Some(glow) = a.and_then(|a| player_glow_tex(a, 220)) {
+                let angle = (s.misc_counter as f32 / 75.0) * std::f32::consts::TAU;
+                let num10 = angle.cos();
+                let f1 = num10 / 2.0 * 0.3 + 0.85;
+                let scale_byte = |v: u8| -> f32 {
+                    let c1 = (v as f32 * f1) as i32 as u8;
+                    let c2 = (c1 as f32 * 0.5) as i32 as u8;
+                    c2 as f32 / 255.0
+                };
+                let color = [
+                    scale_byte(80),
+                    scale_byte(40),
+                    scale_byte(252),
+                    scale_byte(0),
+                ];
+                let (sin_r, cos_r) = rotation.sin_cos();
+                let ox = origin[0] * cos_r - origin[1] * sin_r;
+                let oy = origin[0] * sin_r + origin[1] * cos_r;
+                let uv_orb = flip_uv_v(flip_uv(glow.uv, flip_h), flip_v);
+                for k in 0..4u32 {
+                    let a2 = k as f32 * std::f32::consts::FRAC_PI_2 + rotation;
+                    let (s2, c2) = a2.sin_cos();
+                    out.push(LayerSprite {
+                        part: PlayerPart::HeldItem,
+                        pos: [
+                            anchor[0] + c2 * num10 - ox,
+                            anchor[1] + s2 * num10 - oy,
+                        ],
+                        size: [glow.w, glow.h],
+                        uv: uv_orb,
+                        color,
+                        rotation,
+                        dye: 0,
+                    });
+                }
+            }
+        }
+        return out;
+    }
+    // `:3499-3510`: the glowMask pass with the switch `color`; the rainbow
+    // phaseblade/phasesaber pair (5670/5671) draws it once with
+    // `GetPhaseColor(shoot)` and again with `drawColor: true` (A = 127).
+    if let Some(g) = def.filter(|d| d.glow_mask >= 0) {
+        if let Some(glow) = a.and_then(|a| player_glow_tex(a, g.glow_mask as u16)) {
+            let glow_uv = flip_uv_v(
+                flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip_h),
+                flip_v,
+            );
+            let mut colors = vec![glow_color];
+            if matches!(s.item_type, 5670 | 5671) {
+                let shoot = def.and_then(|d| d.projectile).unwrap_or(0);
+                let c = crate::ui::slot::phase_color(shoot, s.misc_counter, true);
+                colors.push([
+                    c[0] as f32 / 255.0,
+                    c[1] as f32 / 255.0,
+                    c[2] as f32 / 255.0,
+                    c[3] as f32 / 255.0,
+                ]);
+            }
+            for color in colors {
+                out.push(LayerSprite {
+                    part: PlayerPart::HeldItem,
+                    pos: top_left,
+                    size: [w, h],
+                    uv: glow_uv,
+                    color,
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
+    }
+    // `:3540-3586`: the `heldItem.flame` ItemFlame pass is not drawn - the
+    // port has neither `Player.itemFlamePos[7]` (`Player.cs:986`, a sim
+    // field) nor an `ItemFlame_{num}` sheet in `PlayerAssets`.
+    out
 }
 
 /// `DrawPlayer_30_BladedGlove` (`PlayerDrawLayers.cs:3749-3766`): the claw
 /// item (`Item.claw`, only 1827 — `Main.cs:6793-6795`) is drawn a second time
 /// at `ItemLocation` with the plain `(0.5W − 0.5W·dir, H)` origin, i.e. no
 /// use-style arc. It sits inside the `TorsoPlus/Minus` pair
-/// (`LegacyPlayerRenderer.cs:205-243`), so `held_item_anchor`'s seated drop
-/// already applies.
+/// (`LegacyPlayerRenderer.cs:205-246`), so the seated drop is applied here.
 fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
     // `:3751`: `type > -1 && Item.claw[type] && shadow == 0`.
     if s.shadow != 0.0 || !(s.item_type > 0 && crate::melee_swing::is_claw(s.item_type)) {
@@ -4753,7 +5168,10 @@ fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
     }
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     let (w, h) = (s.item_size[0], s.item_size[1]);
-    let (_, anchor, _) = held_item_anchor(s);
+    let (_, mut anchor, _) = held_item_anchor(s);
+    // The claw call (`LegacyPlayerRenderer.cs:241`) sits inside the
+    // TorsoPlus/Minus pair (`:205-246`), so the seated torsoOffset applies.
+    anchor[1] += seat_drop(s);
     // `:3754`: `origin = (W*0.5 − W*0.5*dir, H)` (`gravDir` is fixed at 1).
     let origin = [w * 0.5 - w * 0.5 * dir, h];
     let rotation = s.item_rotation;
@@ -5080,9 +5498,13 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             | PlayerPart::BackArmArmor
             | PlayerPart::FrontArmArmor
             | PlayerPart::FrontShoulderArmor => s.c_body,
-            // `PlayerDrawLayers.cs:3837/3844`: the carried coat's composite
-            // pieces take `cCoat`.
-            PlayerPart::FrontArmCoat | PlayerPart::FrontShoulderCoat => s.c_coat,
+            // `PlayerDrawLayers.cs:3837/3844` + `:1413/1418` + `:2034`: the
+            // carried coat's composite pieces take `cCoat`.
+            PlayerPart::FrontArmCoat
+            | PlayerPart::FrontShoulderCoat
+            | PlayerPart::BackShoulderCoat
+            | PlayerPart::BackArmCoat
+            | PlayerPart::TorsoCoat => s.c_coat,
             PlayerPart::Pants => {
                 // `PlayerDrawLayers.cs:1498-1500` vs `:1527-1533`: the armor
                 // legs carry `cLegs`; the plain `Players[11]` pants have no
@@ -6473,7 +6895,7 @@ fn apply_first_fractal(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
 pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let mut body = body_layers(s, a);
     let arms = front_arm_layers(s, a);
-    let item = held_item_layers(s);
+    let mut item = held_item_layers_with(s, a);
     let shield = shield_layers(s, a);
     // `DrawPlayer_02_MountBehindPlayer` (`PlayerDrawLayers.cs:217-218`) draws
     // drawType 0 then 1 (back, back extra); `DrawPlayer_23_MountFront`
@@ -6654,6 +7076,15 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         out.push(solar);
     }
     if order == WeaponDrawOrder::BehindFrontArm {
+        // `DrawPlayer_extra_TorsoPlus` (`PlayerDrawLayers.cs:18-28`) wraps the
+        // 27_HeldItem call at `LegacyPlayerRenderer.cs:237` (the span
+        // `:205-246`), so only this slot carries the seated torsoOffset.
+        let drop = seat_drop(s);
+        if drop != 0.0 {
+            for sp in item.iter_mut() {
+                sp.pos[1] += drop;
+            }
+        }
         out.extend(item.iter().copied());
     }
     out.extend(arms);
@@ -8588,18 +9019,60 @@ mod tests {
                 .abs()
                 < 1e-4
         );
-        // Held item at rest.
-        let mut it = s;
-        it.hold_style = 1;
-        it.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
-        it.item_size = [20.0, 28.0];
-        let mut it_plain = plain;
-        it_plain.hold_style = 1;
-        it_plain.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
-        it_plain.item_size = [20.0, 28.0];
+        // Held item: `DrawPlayer_extra_TorsoPlus` (`PlayerDrawLayers.cs:18-28`,
+        // `LegacyPlayerRenderer.cs:205-246`) wraps the 27_HeldItem call at
+        // `:237` (BehindFrontArm) and the 30_BladedGlove at `:241`, but NOT
+        // the BehindBackArm (`:189-192`) or OverFrontArm (`:246-250`) slots.
+        let with_item = |base: PlayerCompositeState| {
+            let mut it = base;
+            it.hold_style = 1;
+            it.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+            it.item_size = [20.0, 28.0];
+            it
+        };
+        let it = with_item(s);
+        let it_plain = with_item(plain);
+        let item_y = |st: &PlayerCompositeState| {
+            assemble_layers(st, &a)
+                .iter()
+                .find(|l| l.part == PlayerPart::HeldItem)
+                .unwrap()
+                .pos[1]
+        };
         assert!(
-            (held_item_layers(&it)[0].pos[1] - (held_item_layers(&it_plain)[0].pos[1] - 4.0)).abs()
-                < 1e-4
+            (item_y(&it) - (item_y(&it_plain) - 4.0)).abs() < 1e-4,
+            "BehindFrontArm (default) carries the seated torsoOffset"
+        );
+        // 4952 takes the BehindBackArm slot (`PlayerDrawSet.cs:359-361`):
+        // outside the TorsoPlus span, so no seat drop.
+        let it_back = PlayerCompositeState {
+            item_type: 4952,
+            ..it
+        };
+        let it_back_plain = PlayerCompositeState {
+            item_type: 4952,
+            ..it_plain
+        };
+        assert!(
+            (item_y(&it_back) - item_y(&it_back_plain)).abs() < 1e-4,
+            "BehindBackArm is outside TorsoPlus/Minus"
+        );
+        // A golf club at the top of its swing takes OverFrontArm
+        // (`PlayerDrawSet.cs:362-365`): after the TorsoMinus at `:246`, so no
+        // seat drop either.
+        let golf = |base: PlayerCompositeState| PlayerCompositeState {
+            item_type: 4039,
+            use_style: 8,
+            swing: 1.0,
+            swing_anim_ticks: 12.0,
+            swing_max_ticks: 10.0,
+            ..base
+        };
+        let it_over = golf(it);
+        let it_over_plain = golf(it_plain);
+        assert!(
+            (item_y(&it_over) - item_y(&it_over_plain)).abs() < 1e-4,
+            "OverFrontArm is outside TorsoPlus/Minus"
         );
     }
 
@@ -10967,5 +11440,385 @@ mod w5_player_visual_tests {
         s.first_fractal_after_image_opacity = 0.5;
         let out = assemble_layers(&s, &a);
         assert!(out.iter().all(|l| (l.color[3] - 0.4).abs() < 1e-6));
+    }
+
+    /// F463 c2155 — `PlayerDrawLayers.cs:1318-1319`/`:1379-1404`: the back
+    /// under-shirt sleeve (`Players[8]`) and shirt sleeve (`Players[13]`) are
+    /// inside `if (flag)` (`flag = !invis`), so `invis` drops them. The
+    /// carried coat 251 (`:1406-1420`, `:2029-2035`) draws its back arm and
+    /// torso composite pieces (`ArmorBodyComposite[251]`, `cCoat`); the back
+    /// shoulder stays skipped while `hideCompositeShoulders` (`coat > 0`
+    /// raises it, `PlayerDrawSet.cs:1944-1947`).
+    #[test]
+    fn f463_c2155_back_sleeves_invis_gate_and_carried_coat_composites() {
+        let mut a = base_assets();
+        a.torso = tex(80.0, 224.0);
+        a.arm = tex(360.0, 224.0);
+        a.undershirt = tex(80.0, 224.0);
+        a.under_arm = tex(360.0, 224.0);
+        a.arm_shirt = tex(360.0, 224.0);
+        let parts = |v: &[LayerSprite]| -> Vec<PlayerPart> {
+            v.iter().map(|l| l.part).collect()
+        };
+        let mut s = base();
+        s.invis = true;
+        let body = body_layers(&s, &a);
+        assert!(!parts(&body).contains(&PlayerPart::BackUnderArm));
+        assert!(!parts(&body).contains(&PlayerPart::BackSleeve));
+        s.invis = false;
+        let body = body_layers(&s, &a);
+        assert!(parts(&body).contains(&PlayerPart::BackUnderArm));
+        assert!(parts(&body).contains(&PlayerPart::BackSleeve));
+
+        let mut a2 = base_assets();
+        a2.armor_body = (0..crate::id_tables::ARMOR_BODY_COUNT as usize)
+            .map(|i| if i == 251 { tex(360.0, 224.0) } else { None })
+            .collect();
+        let mut sc = base();
+        sc.coat = 251;
+        sc.c_coat = 7;
+        let body = body_layers(&sc, &a2);
+        let ps = parts(&body);
+        assert!(ps.contains(&PlayerPart::BackArmCoat));
+        assert!(ps.contains(&PlayerPart::TorsoCoat));
+        assert!(
+            !ps.contains(&PlayerPart::BackShoulderCoat),
+            "hideCompositeShoulders is true whenever coat > 0"
+        );
+        // `IsArmorDrawnWhenInvisible(251)` is true (`:4417-4424`): the coat
+        // still draws while invisible.
+        sc.invis = true;
+        let invisible = body_layers(&sc, &a2);
+        assert!(parts(&invisible).contains(&PlayerPart::BackArmCoat));
+        assert!(parts(&invisible).contains(&PlayerPart::TorsoCoat));
+        sc.invis = false;
+        let full = assemble_layers(&sc, &a2);
+        for p in [PlayerPart::BackArmCoat, PlayerPart::TorsoCoat] {
+            let l = full.iter().find(|l| l.part == p).unwrap();
+            assert_eq!(l.dye, 7, "cCoat via apply_dye ({p:?})");
+        }
+    }
+
+    /// F463 c2157 — `DrawSittingLegs` (`PlayerDrawLayers.cs:1587/1592`):
+    /// `vector += legsOffset` where `legsOffset = drawinfo.legsOffset =
+    /// drawPlayer.GetLegsDrawOffset()` (`PlayerDrawSet.cs:1821`,
+    /// `Player.cs:4907-4915`, legs 226 = `-6 * direction`). The offset
+    /// follows `drawPlayer.legs` (`s.leg_armor`), not the `legIndex` strip
+    /// key (which the long-coat callers set to the extension id).
+    #[test]
+    fn f463_c2157_sitting_legs_apply_the_legs_draw_offset() {
+        let legs_tex = tex(40.0, 1120.0);
+        let mut s = base();
+        s.facing = 1.0;
+        let mut out_plain = Vec::new();
+        push_sitting_legs(
+            &mut out_plain,
+            PlayerPart::Pants,
+            legs_tex,
+            &s,
+            [1.0; 4],
+            226,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        s.leg_armor = 226;
+        let mut out_226 = Vec::new();
+        push_sitting_legs(
+            &mut out_226,
+            PlayerPart::Pants,
+            legs_tex,
+            &s,
+            [1.0; 4],
+            226,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        assert_eq!(out_plain.len(), out_226.len());
+        for (p0, p1) in out_plain.iter().zip(&out_226) {
+            assert!((p1.pos[0] - (p0.pos[0] - 6.0)).abs() < 1e-4);
+            assert!((p1.pos[1] - p0.pos[1]).abs() < 1e-4);
+        }
+        // Facing left mirrors the -6 to +6.
+        let mut sl = base();
+        sl.facing = -1.0;
+        sl.leg_armor = 226;
+        let mut out_left = Vec::new();
+        push_sitting_legs(
+            &mut out_left,
+            PlayerPart::Pants,
+            legs_tex,
+            &sl,
+            [1.0; 4],
+            226,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        let mut sl0 = sl;
+        sl0.leg_armor = -1;
+        let mut out_left0 = Vec::new();
+        push_sitting_legs(
+            &mut out_left0,
+            PlayerPart::Pants,
+            legs_tex,
+            &sl0,
+            [1.0; 4],
+            226,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        for (p0, p1) in out_left0.iter().zip(&out_left) {
+            assert!((p1.pos[0] - (p0.pos[0] + 6.0)).abs() < 1e-4);
+        }
+        // Long-coat strip (`legIndex` 239) still rides `drawPlayer.legs` 226.
+        let mut coat0 = Vec::new();
+        push_sitting_legs(
+            &mut coat0,
+            PlayerPart::ArmorBackCoat,
+            legs_tex,
+            &sl0,
+            [1.0; 4],
+            239,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        let mut coat1 = Vec::new();
+        push_sitting_legs(
+            &mut coat1,
+            PlayerPart::ArmorBackCoat,
+            legs_tex,
+            &sl,
+            [1.0; 4],
+            239,
+            false,
+            [0.0, 0.0],
+            0,
+        );
+        assert_eq!(coat0.len(), coat1.len());
+        assert!(!coat0.is_empty());
+        assert!((coat1[0].pos[0] - (coat0[0].pos[0] + 6.0)).abs() < 1e-4);
+    }
+
+    /// F463 c2161/c2162 — `DrawPlayer_28_ArmOverItemComposite`
+    /// (`PlayerDrawLayers.cs:3716-3739`, `:3782-3826`):
+    /// `flag2 = !hidesTopSkin` (`PlayerDrawSet.cs:1795`: bodies
+    /// 82/83/93/21/22) and `missingArm` (`PlayerDrawSet.cs:377-385`, false
+    /// only for 83) gate the front-arm skin `Players[7]` under armour; the
+    /// whole no-armor arm/shoulder stack is `else if (!invis)`.
+    #[test]
+    fn f463_c2161_c2162_arm_stack_invis_and_hides_top_skin_gates() {
+        let mut a = base_assets();
+        a.arm = tex(360.0, 224.0);
+        a.under_arm = tex(360.0, 224.0);
+        a.arm_shirt = tex(360.0, 224.0);
+        a.shirt = tex(80.0, 224.0);
+        a.arm_hand = tex(40.0, 1120.0);
+        a.armor_body = (0..crate::id_tables::ARMOR_BODY_COUNT as usize)
+            .map(|i| if i <= 100 { tex(360.0, 224.0) } else { None })
+            .collect();
+        let parts = |v: &[LayerSprite]| -> Vec<PlayerPart> {
+            v.iter().map(|l| l.part).collect()
+        };
+        let mut s = base();
+        s.body_armor = 82;
+        let arms = front_arm_layers(&s, &a);
+        assert!(
+            !parts(&arms).contains(&PlayerPart::FrontArmSkin),
+            "hidesTopSkin body 82 drops the skin arm"
+        );
+        assert!(parts(&arms).contains(&PlayerPart::FrontArmArmor));
+        s.body_armor = 83;
+        let arms = front_arm_layers(&s, &a);
+        assert!(
+            !parts(&arms).contains(&PlayerPart::FrontArmSkin),
+            "body 83 missingArm=false"
+        );
+        s.body_armor = 1;
+        let arms = front_arm_layers(&s, &a);
+        assert!(parts(&arms).contains(&PlayerPart::FrontArmSkin));
+        s.invis = true;
+        let arms = front_arm_layers(&s, &a);
+        assert!(!parts(&arms).contains(&PlayerPart::FrontArmSkin));
+        // No armor + invis: nothing from the `else if (!invis)` branch.
+        s.body_armor = -1;
+        let arms = front_arm_layers(&s, &a);
+        let ps = parts(&arms);
+        for p in [
+            PlayerPart::FrontArmSkin,
+            PlayerPart::FrontArmUnder,
+            PlayerPart::FrontSleeve,
+            PlayerPart::FrontShirt,
+            PlayerPart::FrontShoulderSkin,
+            PlayerPart::FrontShoulderUnder,
+            PlayerPart::FrontShoulderSleeve,
+            PlayerPart::FrontShoulderShirt,
+        ] {
+            assert!(!ps.contains(&p), "invis drops {p:?}");
+        }
+    }
+
+    /// F463 c2164 — `PlayerDrawLayers.cs:3435/3465/3492/3883` draws the held
+    /// item with `heldItem.GetAlpha(drawinfo.itemColor)` (`Item.cs:41361-41533`).
+    #[test]
+    fn f463_c2164_held_item_applies_item_get_alpha() {
+        let mut s = base();
+        s.hold_style = 1;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [16.0, 16.0];
+        s.light_bright = [0.2, 0.2, 0.2];
+        // 75 Fallen Star: `:41378-41383` fixed White.
+        s.item_type = 75;
+        assert_eq!(held_item_color(&s), [1.0, 1.0, 1.0, 1.0]);
+        // 58 Heart: `:41415-41421` fixed (200,200,200,200).
+        s.item_type = 58;
+        let c = held_item_color(&s);
+        for ch in c {
+            assert!((ch - 200.0 / 255.0).abs() < 1e-6, "{c:?}");
+        }
+        // 23 Gel: `Item.alpha = 175`; default arm `:41515-41531` scales RGB by
+        // (255-175)/255 = 80/255 and alpha = 255 - 175 = 80.
+        s.item_type = 23;
+        s.light_bright = [1.0, 1.0, 1.0];
+        let c = held_item_color(&s);
+        for ch in c {
+            assert!((ch - 80.0 / 255.0).abs() < 1e-6, "{c:?}");
+        }
+        let layer = held_item_layers(&s)[0];
+        assert!(
+            (layer.color[3] - 80.0 / 255.0).abs() < 1e-6,
+            "{:?}",
+            layer.color
+        );
+    }
+
+    /// F463 c2165 — `DrawPlayer_27_HeldItem`'s secondary passes: 5466 origin
+    /// override (`:3268-3270`), the `Item.GetColor` pass (`:3494-3498`), the
+    /// GlowMask pass with the 5670/5671 phase colours (`:3499-3510`), the
+    /// staff 3870 GlowMask[238] (`:3437-3441`) and the 3788 four-orb
+    /// GlowMask[220] ring (`:3479-3489`).
+    #[test]
+    fn f463_c2165_held_item_origin_color_and_extra_passes() {
+        // `:3268-3270`: 5466 overrides origin to (6, H-6) at dir 1, so the
+        // top-left moves (-6, +6) from the plain (0, H) origin.
+        let mut s = base();
+        s.hold_style = 1;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [20.0, 28.0];
+        let plain = held_item_layers(&s)[0];
+        s.item_type = 5466;
+        let grenade = held_item_layers(&s)[0];
+        assert!((grenade.pos[0] - (plain.pos[0] - 6.0)).abs() < 1e-4);
+        assert!((grenade.pos[1] - (plain.pos[1] + 6.0)).abs() < 1e-4);
+
+        // `:3494-3498`: item 22 Iron Bar (`Item.cs:1600` color
+        // (160,145,130,110)) adds the `Item.GetColor` copy.
+        let mut s = base();
+        s.hold_style = 1;
+        s.item_type = 22;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [16.0, 16.0];
+        s.light_bright = [0.5, 0.5, 0.5];
+        let layers = held_item_layers(&s);
+        assert_eq!(layers.len(), 2, "base + Item.GetColor pass");
+        // lit = (127,127,127,255); GetColor(22) = (32,17,2,0).
+        let c = layers[1].color;
+        assert!((c[0] - 32.0 / 255.0).abs() < 1e-6, "{c:?}");
+        assert!((c[1] - 17.0 / 255.0).abs() < 1e-6, "{c:?}");
+        assert!((c[2] - 2.0 / 255.0).abs() < 1e-6, "{c:?}");
+        assert_eq!(c[3], 0.0);
+
+        // `:3499-3510`: 5670 Rainbow Phaseblade (glow_mask 372, shoot 1101)
+        // draws two glow copies: the switch colour and `drawColor` A=127.
+        let glow = Some(BgTex {
+            uv: [0.25, 0.5, 0.5, 1.0],
+            w: 32.0,
+            h: 32.0,
+        });
+        let mut a = base_assets();
+        a.player_glow = vec![(372, glow), (373, glow)];
+        let mut s = base();
+        s.hold_style = 1;
+        s.item_type = 5670;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [32.0, 32.0];
+        s.misc_counter = 0;
+        let layers = held_item_layers_with(&s, &a);
+        assert_eq!(layers.len(), 3, "base + two GlowMask[372] passes");
+        let g1 = layers[1];
+        let g2 = layers[2];
+        assert!((g1.color[0] - 25.0 / 255.0).abs() < 1e-6, "{:?}", g1.color);
+        assert!((g1.color[1] - 127.0 / 255.0).abs() < 1e-6);
+        assert!((g1.color[2] - 1.0).abs() < 1e-6);
+        assert!((g1.color[3] - 1.0).abs() < 1e-6);
+        assert!((g2.color[3] - 127.0 / 255.0).abs() < 1e-6, "{:?}", g2.color);
+        assert_eq!(g1.uv, [0.25, 0.5, 0.5, 1.0]);
+
+        // `:3437-3441`: staff 3870 Apprentice Staff T3 adds GlowMask[238]
+        // (white, A=127) at the base sprite's position/rotation.
+        let mut a = base_assets();
+        a.player_glow = vec![(
+            238,
+            Some(BgTex {
+                uv: [0.1, 0.2, 0.3, 0.4],
+                w: 40.0,
+                h: 40.0,
+            }),
+        )];
+        let mut s = base();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.use_style = 5;
+        s.item_type = 3870;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [40.0, 40.0];
+        let layers = held_item_layers_with(&s, &a);
+        assert_eq!(layers.len(), 2, "base + GlowMask[238]");
+        assert_eq!(layers[1].pos, layers[0].pos);
+        assert_eq!(layers[1].size, [40.0, 40.0]);
+        assert_eq!(layers[1].rotation, layers[0].rotation);
+        assert_eq!(layers[1].uv, [0.1, 0.2, 0.3, 0.4]);
+        assert!((layers[1].color[0] - 1.0).abs() < 1e-6);
+        assert!((layers[1].color[1] - 1.0).abs() < 1e-6);
+        assert!((layers[1].color[2] - 1.0).abs() < 1e-6);
+        assert!((layers[1].color[3] - 127.0 / 255.0).abs() < 1e-6);
+
+        // `:3479-3489`: Onyx Blaster 3788 draws four GlowMask[220] orbs;
+        // miscCounter 0 -> num10 = 1 -> (80,40,252,0) * 1.0 * 0.5 =
+        // (40, 20, 126, 0).
+        let mut a = base_assets();
+        a.player_glow = vec![(
+            220,
+            Some(BgTex {
+                uv: [0.0, 0.0, 0.5, 1.0],
+                w: 80.0,
+                h: 40.0,
+            }),
+        )];
+        let mut s = base();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.use_style = 5;
+        s.item_type = 3788;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [50.0, 20.0];
+        s.misc_counter = 0;
+        let layers = held_item_layers_with(&s, &a);
+        assert_eq!(layers.len(), 5, "base + four GlowMask[220] orbs");
+        let orb = layers[1];
+        assert!((orb.color[0] - 40.0 / 255.0).abs() < 1e-6, "{:?}", orb.color);
+        assert!((orb.color[1] - 20.0 / 255.0).abs() < 1e-6);
+        assert!((orb.color[2] - 126.0 / 255.0).abs() < 1e-6);
+        assert_eq!(orb.color[3], 0.0);
+        assert_eq!(orb.size, [80.0, 40.0]);
+        assert_eq!(orb.uv, [0.0, 0.0, 0.5, 1.0]);
+        for k in 2..5 {
+            assert_ne!(layers[k].pos, orb.pos);
+        }
     }
 }
