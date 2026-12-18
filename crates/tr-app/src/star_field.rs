@@ -274,8 +274,13 @@ impl StarField {
         }
     }
 
-    /// `Star.UpdateStars` (`Star.cs:237-317`), called once per tick from
-    /// `Main.cs:17253` (the surface gate is the caller's). The noon
+    /// `Star.UpdateStars` (`Star.cs:239-319`), called once per tick from
+    /// `Main.cs:17253` (the surface gate is the caller's). The C# opens with
+    /// `if (Main.onlyDrawFancyUI) return;` (`Star.cs:241-244`); that flag is
+    /// set ONLY by `UIWorldGenDebug.showMap` (`UIWorldGenDebug.cs:1433`/
+    /// `:1470`), which is unported, so `Main.onlyDrawFancyUI` stays
+    /// permanently false in the port and the early return is a no-op
+    /// (c2348, documented deviation). The noon
     /// respawn scan (`:247-256`) runs while `dayCheck` is false — which
     /// the decompile never sets true, so every day tick past 27000
     /// respawns the hidden slots (the verbatim quirk). The secret-seed

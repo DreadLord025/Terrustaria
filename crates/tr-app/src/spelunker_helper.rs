@@ -43,69 +43,30 @@
 //! clear every 10th `OnPreUpdateAllProjectiles` call (`:19-24`), so a parked
 //! glowstick re-rolls its whole window every 10 ticks.
 //!
-//! The `Main.IsTileSpelunkable(Tile)` overload (`Main.cs:21778-21781`) reads
+//! The `Main.IsTileSpelunkable(Tile)` overload (`Main.cs:22197-22200`) reads
 //! `t.type/frameX/frameY` — the same predicate d9 landed canonically in
 //! `projectile_ai_style90::is_tile_spelunkable` (the `TileSet` bitset) and
-//! d56 in `tr_render::animated_tiles`; this module now carries the d9
-//! bitset VERBATIM (the keep-one intermediate — at the merge this copy
-//! deletes and re-exports d9's, research/77 §4) and the census witness pins
-//! every row against `Main.cs:9420-9467` + `:9651`.
+//! d56 in `tr_render::animated_tiles`; this module now re-exports d9's
+//! `projectile_ai_style90::{TILE_SPELUNKER, is_tile_spelunkable}` (the
+//! keep-one collapse, c2346, research/77 §4) and the census witness pins
+//! every row against `Main.cs:9706-9753` + `:9937`.
 
 use std::collections::HashSet;
 
 use glam::Vec2;
-use tr_core::tiledata::TileSet;
 use tr_core::World;
 
-/// `Main.tileSpelunker[type]` (`Main.cs:9420-9467` + `:9651`): the 49 true
-/// rows as a bitset. **Keep-one (d9 canonical):** these words are VERBATIM
-/// d9's `projectile_ai_style90::TILE_SPELUNKER` (`TileSet::from_words`, the
-/// `SWAYS_IN_WIND_BASIC` hand-transcription precedent) — at the wiring merge
-/// this copy and d9's collapse to one (delete this, re-export d9's; the
-/// d13 `projectile_ai_pets124` inline `[u16]` table and d56's tr-render copy
-/// fold onto the same bitset, research/77 §4). The id list is kept below for
-/// the census witness only.
-static TILE_SPELUNKER: TileSet = TileSet::from_words(&[
-    0x8000_0020_1020_13C0, // 6,7,8,9,12,21,28,37,63
-    0x0000_9A00_0018_001F, // 64,65,66,67,68,83,84,105,107,108,111
-    0x0004_03C0_0000_0000, // 166,167,168,169,178
-    0x0065_1008_E008_0000, // 211,221,222,223,227,236,240,242,245,246
-    0x0000_0000_0000_0000,
-    0x0000_0000_2002_0000, // 337,349
-    0x0200_0000_0090_0000, // 404,407,441
-    0x0400_0000_0018_0000, // 467,468,506
-    0x0040_0000_0008_0000, // 531,566
-    0x8000_0000_0000_0000, // 639
-    0x4000_0000_0000_0000, // 702
-    0x0001_8000_0000_0000, // 751,752
-]);
-
-/// The 49 `tileSpelunker` ids in source order — the census witness's list
-/// (the live lookup is the [`TILE_SPELUNKER`] bitset above).
-const TILE_SPELUNKER_IDS: [u16; 49] = [
-    6, 7, 8, 9, 12, 21, 467, 441, 468, 28, 107, 108, 111, 63, 64, 65, 66, 67, 68, 566, 166, 167,
-    168, 169, 178, 211, 221, 222, 223, 236, 702, 37, 407, 227, 84, 83, 404, 242, 240, 246, 245,
-    105, 349, 337, 531, 506, 751, 752, 639,
-];
-
-/// `Main.IsTileSpelunkable(ushort, short, short)` (`Main.cs:21783-21798`):
-/// the `tileSpelunker` bitset plus the two 185/186 frame windows (the
-/// grave-marker and statue treasure rows). Keep-one: d9's
-/// `projectile_ai_style90::is_tile_spelunkable` is the canonical copy (the
-/// same bitset + windows); d56's tr-render copy and d13's inline table fold
-/// onto it at the wiring merges (research/77 §4).
-pub fn is_tile_spelunkable(type_cache: u16, frame_x: i16, frame_y: i16) -> bool {
-    if TILE_SPELUNKER.has(type_cache) {
-        return true;
-    }
-    if type_cache == 185 && frame_y == 18 && (576..=882).contains(&frame_x) {
-        return true;
-    }
-    if type_cache == 186 && (864..=1170).contains(&frame_x) {
-        return true;
-    }
-    false
-}
+/// `Main.tileSpelunker[type]` (`Main.cs:9706-9753` + `:9937`): the 49 true
+/// rows, plus `Main.IsTileSpelunkable(ushort, short, short)`
+/// (`Main.cs:22202-22217`) — the bitset and the two 185/186 frame windows
+/// (the grave-marker and statue treasure rows). **Keep-one (d9 canonical):**
+/// the canonical copy is `projectile_ai_style90::{TILE_SPELUNKER,
+/// is_tile_spelunkable}` (`TileSet::from_words`, the `SWAYS_IN_WIND_BASIC`
+/// hand-transcription precedent); this module re-exports it (the c2346
+/// collapse, research/77 §4) instead of carrying a fourth copy. The
+/// remaining cross-file duplicates (`projectile_ai_pets124`'s inline `[u16]`
+/// table and `tr_render::animated_tiles`'s copy) live outside this file.
+pub use crate::projectile_ai_style90::{is_tile_spelunkable, TILE_SPELUNKER};
 
 /// One `Dust.NewDustDirect` request the spot check emits
 /// (`SpelunkerProjectileHelper.cs:58-61`): type 204, 16x16 at the tile's
@@ -295,6 +256,14 @@ mod tests {
     use super::*;
     use tr_core::tile::FLAG_ACTIVE;
 
+    /// The 49 `tileSpelunker` ids in source order — the census witness's list
+    /// (the live lookup is the re-exported d9 [`TILE_SPELUNKER`] bitset).
+    const TILE_SPELUNKER_IDS: [u16; 49] = [
+        6, 7, 8, 9, 12, 21, 467, 441, 468, 28, 107, 108, 111, 63, 64, 65, 66, 67, 68, 566, 166, 167,
+        168, 169, 178, 211, 221, 222, 223, 236, 702, 37, 407, 227, 84, 83, 404, 242, 240, 246, 245,
+        105, 349, 337, 531, 506, 751, 752, 639,
+    ];
+
     /// A scripted `DropRng` (the light-items `Recorder` precedent): the
     /// `Next(4)` gate draws are handed back in order, so the witness pins
     /// the exact roll count + the spawn-on-0 arm without a seed hunt.
@@ -326,7 +295,7 @@ mod tests {
         w
     }
 
-    /// `Main.cs:9420-9467` + `:9651`: every listed id is spelunkable; the
+    /// `Main.cs:9706-9753` + `:9937`: every listed id is spelunkable; the
     /// unlisted dirt/stone are not. The 49-row census pins the id list AND
     /// that the d9-canonical bitset agrees with it exactly (the keep-one
     /// dedupe's equivalence proof, research/77 §4).
