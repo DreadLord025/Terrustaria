@@ -169,6 +169,35 @@ fn crossed_boundary(pre_add: f64, post_add: f64, boundary: f64) -> bool {
     pre_add < boundary && post_add >= boundary
 }
 
+/// `UpdateWeather`'s early return (`Main.cs:60490-60493`), negated:
+/// `!(netMode == 1 || (netMode != 2 && gameMenu))`. Also the combined
+/// `updateCloudLayer` gate — the call site's `if (netMode != 1)` (`:17499`)
+/// and the body's `if (netMode == 1 || (netMode == 0 && gameMenu)) return;`
+/// (`:13445-13448`). Host is `netMode == 2`, client `netMode == 1`, `Off`
+/// single-player `netMode == 0`.
+#[inline]
+fn weather_after_early_return(is_client: bool, is_host: bool, game_menu: bool) -> bool {
+    !is_client && (is_host || !game_menu)
+}
+
+/// `Main.cs:60373`: the thunder chain runs inside `UpdateWeather`'s
+/// `if (netMode != 2 && currentDayRateIteration == 0)` arm — a host
+/// (`netMode == 2`) skips it, and the `for (i < dayRate)` loop entry
+/// (`:17503-17506`) skips it at `dayRate == 0`.
+#[inline]
+fn thunder_chain_runs(is_host: bool, day_rate: i32) -> bool {
+    !is_host && day_rate > 0
+}
+
+/// `Star.Fall`'s gate (`Star.cs:162`):
+/// `if (!WorldGen.SecretSeed.anySecretSeedIsActive || Main.starGame)`.
+/// `any_secret_seed` is the micro-seed counter (`MicroSeedFlags::bits != 0`);
+/// `star_game` is the Everything seed's `Main.starGame` (`WorldGen.cs:11238-11241`).
+#[inline]
+fn star_fall_allowed(any_secret_seed: bool, star_game: bool) -> bool {
+    !any_secret_seed || star_game
+}
+
 /// The `Main.time` value the clock will hold after `time_phase` runs this
 /// frame: `Main.time += dt * timeRate * 60 * dayRate` (`Main.cs:64960-64962`,
 /// `UpdateTimeRate`). The weather tick runs before that add (E3-1), so the
@@ -249,6 +278,17 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
     // FreezeTime 0, else the slider × the asleep factor. `World::day_rate`
     // omits the creative branches, so read the folded value once per tick.
     let day_rate = weather_day_rate(app);
+    let is_client = app.is_client();
+    let is_host = matches!(app.net, crate::app::NetRole::Host(_));
+    let game_menu = app.menu.is_some() || app.front.is_some();
+    // `UpdateWeather`'s early return (`Main.cs:60490-60493`):
+    // `if (netMode == 1 || (netMode != 2 && gameMenu)) return;` — the
+    // `windSpeedCurrent` drift (`:60470-60489`) runs first for every role;
+    // then a client, or a non-host in the menu, skips the wind target walk
+    // (`:60494-60591`) and the cloud-count tail (`:60592-60672`). The same
+    // role/menu test gates the `updateCloudLayer` call-site (`:17499-17502`)
+    // together with its own head (`:13445-13448`).
+    let weather_tail_ok = weather_after_early_return(is_client, is_host, game_menu);
     let App {
         world_tick_step,
         world,
@@ -271,7 +311,10 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         // `currentDayRateIteration == 0` arm at all — the delay countdown,
         // the flash rise/decay and `NewLightning` all freeze. `day_rate > 0`
         // is the loop's own entry condition.
-        if day_rate > 0 {
+        // `Main.cs:60373`: `if (netMode != 2 && currentDayRateIteration == 0)`
+        // — a host (`netMode == 2`) never runs the delay/flash/NewLightning
+        // chain (the wind drift and walk below still do).
+        if thunder_chain_runs(is_host, day_rate) {
             if let Some(strike) = rain.thunder_step_gated(
                 weather,
                 &|slot| app.audio.thunder_playing(slot),
@@ -283,7 +326,8 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                         camera_center: (app.camera.x, app.camera.y),
                         sound_volume: app.settings.sound_volume,
                         ambient_volume: app.settings.ambient_volume,
-                        quiet_ambient_sounds: false,
+                        // `FocusHelper.cs:109`: `QuietAmbientSounds => !IsSelectedApplication`.
+                        quiet_ambient_sounds: !app.window_focused,
                         game_menu: app.menu.is_some() || app.front.is_some(),
                         generating_or_loading: false,
                         server: matches!(app.net, crate::app::NetRole::Host(_)),
@@ -310,24 +354,42 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         // (1b) `Main.cs:17226`: `updateCloudLayer` — the overcast state machine
         // runs ONCE per tick, before the dayRate loop, on the bare `Main.rand`
         // stand-in (outside every SwapRandom block). W4-g69.
-        let game_menu = app.menu.is_some() || app.front.is_some();
-        app.cloud_field.update_cloud_layer(
-            app.rngs.global(),
-            rain.raw_alpha(),
-            day_rate,
-            rain.is_raining(),
-            wind.storming,
-            game_menu,
-        );
+        // `Main.cs:17499-17502`: the call is `if (netMode != 1)`; the body
+        // repeats the gate (`:13445-13448`: `netMode == 1 || (netMode == 0 &&
+        // gameMenu)`) — together `weather_tail_ok`. The `game_menu` argument
+        // carries the C# `netMode == 0 && gameMenu` arm only (a host ignores
+        // the menu).
+        if weather_tail_ok {
+            app.cloud_field.update_cloud_layer(
+                app.rngs.global(),
+                rain.raw_alpha(),
+                day_rate,
+                rain.is_raining(),
+                wind.storming,
+                game_menu && !is_host,
+            );
+        }
         for _ in 0..day_rate {
-            wind.update_rain(max_raining);
-            // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:58952-59036`)
+            if weather_tail_ok {
+                wind.update_rain(max_raining);
+            } else {
+                // `Main.cs:60470-60493`: the `windSpeedCurrent` drift runs
+                // for every role before the client/menu early return; the
+                // target walk below it does not. `Wind::frozen` is the port's
+                // drift-only seam (`tr-core/src/wind.rs:243`).
+                let frozen = wind.frozen;
+                wind.frozen = true;
+                wind.update_rain(max_raining);
+                wind.frozen = frozen;
+            }
+            // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60672`)
             // rides the same per-iteration walk, right after the wind part —
-            // but the lantern-night `return` (`Main.cs:58856-58858`) aborts
-            // the whole call before it, so skip the tail whenever the lanterns
-            // are up and the wind is not creative-frozen (`Wind::update_rain`'s
-            // two early-outs, in C# order). W4-c1330.
-            if wind.frozen || !lanterns_up {
+            // behind the `:60490` early return, and the lantern-night `return`
+            // (`Main.cs:60496-60499`) aborts the whole call before it, so skip
+            // the tail whenever the lanterns are up and the wind is not
+            // creative-frozen (`Wind::update_rain`'s two early-outs, in C#
+            // order). W4-c1330.
+            if weather_tail_ok && (wind.frozen || !lanterns_up) {
                 app.cloud_field.update_num_clouds(
                     app.rngs.global(),
                     rain.raw_alpha(),
@@ -335,77 +397,77 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                 );
             }
         }
-        // E3-5: `Main.cs:64825-64831` — the first statements of
-        // `Main.UpdateTime`, which runs after the dayRate `UpdateWeather`
-        // loop and before the ladyBug/rain section: a lantern night clears
-        // the overcast and caps the cloud deck at 30.
-        if lanterns_up {
-            app.cloud_field.cloud_bg_active = 0.0;
-            if app.cloud_field.num_clouds > 30 {
-                app.cloud_field.num_clouds = 30;
-            }
-        }
         // (2c) `Main.cs:17249-17254`: the above-surface branch runs
         // `Star.UpdateStars` FIRST, then `Cloud.UpdateClouds` — the
         // `:17253-17254` order. Both are gated on the view being above the
         // surface line (`Main.screenPosition.Y < worldSurface * 16 + 16`);
-        // `screenPosition` is the zoom-divided view centre, hence the
-        // `/ app.zoom`. Star's pinned twinkle stream, Cloud's private
-        // `Cloud.rand`. The screen size reads the gpu config directly (the
-        // closure holds disjoint field borrows).
+        // `screenPosition.Y` is the UNSCALED view top (`camera.y - sh * 0.5`,
+        // the port's own convention below — no `/zoom`). Star's pinned twinkle
+        // stream, Cloud's private `Cloud.rand`. The screen size reads the gpu
+        // config directly (the closure holds disjoint field borrows). The
+        // whole branch sits under `if (netMode != 2)` (`Main.cs:17524-17550`):
+        // a host skips it, a client runs it.
         let (sw, sh) = app
             .gpu
             .as_ref()
             .map_or((1280.0, 720.0), |g| (g.config.width as f32, g.config.height as f32));
-        let view_top = app.camera.y - sh * 0.5 / app.zoom;
-        if view_top < world.world_surface as f32 * TILE_PX + 16.0 {
-            // `Star.UpdateStars()` (`Main.cs:17253`): the live pool's
-            // twinkle/rotation/fadeIn/falling walk + the noon respawn scan.
-            app.stars.update_stars(world.day_time, world.time, day_rate);
-            // `Cloud.UpdateClouds()` (`Main.cs:17254`): once per tick on the
-            // pool's own private stream.
-            let env = crate::cloud::CloudEnv::gather(
-                world,
-                Vec2::new(sw, sh),
-                wind.speed_current,
-                app.player.as_ref().map(|p| p.vx).unwrap_or(0.0),
-                game_menu,
-                day_rate,
-                rain.raw_alpha(),
-                app.bg_alpha_front[4],
-            );
-            app.cloud_field.update_clouds(&env, &app.lookups);
-        } else if app.scene_state.shimmer_alpha > 0.0 {
-            // `Main.cs:17256-17274`: below the surface line the shimmer
-            // still runs `Star.UpdateStars()` plus the falling-star scan —
-            // one `Next(numStars)` index, a 1-in-90 `Main.rand` roll, the
-            // target's `Fall()` (two draws, gated on
-            // `!anySecretSeedIsActive`), then a respawn of every hidden slot.
-            app.stars.update_stars(world.day_time, world.time, day_rate);
-            let star_rng = app.rngs.global();
-            let num = star_rng.next_max(app.stars.stars.len() as i32) as usize;
-            if star_rng.next_max(90) == 0 {
-                // `Star.Fall` gates on `!WorldGen.SecretSeed.anySecretSeedIsActive`
-                // (`Star.cs:162`), and that counter only increments for the 37
-                // registered MICRO seeds (`WorldGen.cs:419/514`) — the classic
-                // `SeedFlags` registry is separate (`a17-star-01-2`).
-                let any_seed = world.micro_seeds.bits() != 0;
-                let live = app
-                    .stars
-                    .stars
-                    .get(num)
-                    .is_some_and(|s| !s.hidden && !s.falling);
-                if live && !any_seed {
-                    // `Star.Fall()` (`Star.cs:160-169`).
-                    let s = &mut app.stars.stars[num];
-                    s.fall_time = 0;
-                    s.falling = true;
-                    s.fall_speed_y = star_rng.next_range(700, 1001) as f32 * 0.01;
-                    s.fall_speed_x = star_rng.next_range(-400, 401) as f32 * 0.01;
-                }
-                for j in 0..app.stars.stars.len() {
-                    if app.stars.stars[j].hidden {
-                        app.stars.spawn_stars(Some(j));
+        if !is_host {
+            let view_top = app.camera.y - sh * 0.5;
+            if view_top < world.world_surface as f32 * TILE_PX + 16.0 {
+                // `Star.UpdateStars()` (`Main.cs:17253`): the live pool's
+                // twinkle/rotation/fadeIn/falling walk + the noon respawn scan.
+                app.stars.update_stars(world.day_time, world.time, day_rate);
+                // `Cloud.UpdateClouds()` (`Main.cs:17254`): once per tick on the
+                // pool's own private stream.
+                let env = crate::cloud::CloudEnv::gather(
+                    world,
+                    Vec2::new(sw, sh),
+                    wind.speed_current,
+                    app.player.as_ref().map(|p| p.vx).unwrap_or(0.0),
+                    game_menu,
+                    day_rate,
+                    rain.raw_alpha(),
+                    app.bg_alpha_front[4],
+                );
+                app.cloud_field.update_clouds(&env, &app.lookups);
+            } else if app.scene_state.shimmer_alpha > 0.0 {
+                // `Main.cs:17256-17274`: below the surface line the shimmer
+                // still runs `Star.UpdateStars()` plus the falling-star scan —
+                // one `Next(numStars)` index, a 1-in-90 `Main.rand` roll, the
+                // target's `Fall()` (two draws, gated on
+                // `!anySecretSeedIsActive || Main.starGame`), then a respawn of
+                // every hidden slot.
+                app.stars.update_stars(world.day_time, world.time, day_rate);
+                let star_rng = app.rngs.global();
+                let num = star_rng.next_max(app.stars.stars.len() as i32) as usize;
+                if star_rng.next_max(90) == 0 {
+                    // `Star.Fall` gates on `if (!WorldGen.SecretSeed.anySecretSeedIsActive
+                    // || Main.starGame)` (`Star.cs:162`): the secret counter only
+                    // increments for the 37 registered MICRO seeds
+                    // (`WorldGen.cs:419/514`) — the classic `SeedFlags` registry
+                    // is separate (`a17-star-01-2`) — and `Main.starGame` is set
+                    // by the Everything seed (`WorldGen.cs:11238-11241`, the
+                    // port's `SeedFlags::ZENITH`).
+                    let any_seed = world.micro_seeds.bits() != 0;
+                    let star_game =
+                        world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH);
+                    let live = app
+                        .stars
+                        .stars
+                        .get(num)
+                        .is_some_and(|s| !s.hidden && !s.falling);
+                    if live && star_fall_allowed(any_seed, star_game) {
+                        // `Star.Fall()` (`Star.cs:160-169`).
+                        let s = &mut app.stars.stars[num];
+                        s.fall_time = 0;
+                        s.falling = true;
+                        s.fall_speed_y = star_rng.next_range(700, 1001) as f32 * 0.01;
+                        s.fall_speed_x = star_rng.next_range(-400, 401) as f32 * 0.01;
+                    }
+                    for j in 0..app.stars.stars.len() {
+                        if app.stars.stars[j].hidden {
+                            app.stars.spawn_stars(Some(j));
+                        }
                     }
                 }
             }
@@ -420,6 +482,16 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
 /// step-gated `time_phase`, AFTER the entity half, matching
 /// `Main.UpdateWorld_Time` (`Main.cs:18083` -> `Main.UpdateTime`).
 pub(crate) fn update_world_time(app: &mut App, dt: f32) {
+    // `Main.cs:66661-66668`: the first statements of `Main.UpdateTime` — a
+    // lantern night clears the overcast and caps the cloud deck at 30. Runs
+    // after the pre-gate weather + Star/Cloud block (`Main.cs:17503-17550`),
+    // for every role (`:66661` sits outside the `:66682` net/menu gate).
+    if crate::world_events::lanterns_up(&app.world_events) {
+        app.cloud_field.cloud_bg_active = 0.0;
+        if app.cloud_field.num_clouds > 30 {
+            app.cloud_field.num_clouds = 30;
+        }
+    }
     // E3-1 remainder: the post-add clock (`Main.cs:64960-64962`) for every
     // post-add gate below (travelling merchant / homeless bounds/crossings).
     let post = post_tick_time(app, dt);
@@ -430,6 +502,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     let mut max_raining_changed = false;
     let mut homeless_events = 0u32;
     let not_client = !app.is_client();
+    let is_host = matches!(app.net, crate::app::NetRole::Host(_));
     let (scr_w, scr_h) = app.screen_size();
     // The combined `Main.dayRate` (`Main.cs:6199-6219`) — see
     // [`weather_day_rate`]: the slime clock, `Rain::update_time` and every
@@ -574,48 +647,81 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 .npcs
                 .iter()
                 .any(|n| n.hp > 0 && crate::revenge::BOSS_KINDS.contains(&n.kind));
-        if crate::world_events::update_time_cultist(&mut app.world_events, day_rate, any_danger) {
-            // `CultistRitual.UpdateTime` (`CultistRitual.cs:37-47`): the
-            // window just re-armed `recheck`; only the NON-danger arm calls
-            // `TrySpawning(Main.dungeonX, Main.dungeonY)`.
-            if !any_danger {
-                let players: Vec<(bool, f32, f32, f32, f32)> = app
-                    .player
-                    .as_ref()
-                    .map(|p| {
-                        vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)]
-                    })
-                    .unwrap_or_default();
-                let gates = crate::world_events::CultistGates {
-                    delay: app.world_events.cultist_delay,
-                    hard_mode: world.hard_mode,
-                    downed_golem: world.downed_golem,
-                    downed_skeletron: world.downed_skeletron,
-                };
-                if let Some(tablet) = crate::world_events::try_spawning_cultist(
-                    world,
-                    &app.npcs,
-                    &players,
-                    gates,
-                ) {
-                    app.npcs.push(tablet);
+        // `CultistRitual.UpdateTime` (`CultistRitual.cs:21-49`): the head
+        // `if (Main.netMode == 1) return;` (`:23-26`) skips the whole decay and
+        // recheck window on a client.
+        if not_client {
+            if crate::world_events::update_time_cultist(&mut app.world_events, day_rate, any_danger) {
+                // `CultistRitual.UpdateTime` (`CultistRitual.cs:37-47`): the
+                // window just re-armed `recheck`; only the NON-danger arm calls
+                // `TrySpawning(Main.dungeonX, Main.dungeonY)`.
+                if !any_danger {
+                    let players: Vec<(bool, f32, f32, f32, f32)> = app
+                        .player
+                        .as_ref()
+                        .map(|p| {
+                            vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)]
+                        })
+                        .unwrap_or_default();
+                    let gates = crate::world_events::CultistGates {
+                        delay: app.world_events.cultist_delay,
+                        hard_mode: world.hard_mode,
+                        downed_golem: world.downed_golem,
+                        downed_skeletron: world.downed_skeletron,
+                    };
+                    if let Some(tablet) = crate::world_events::try_spawning_cultist(
+                        world,
+                        &app.npcs,
+                        &players,
+                        gates,
+                    ) {
+                        app.npcs.push(tablet);
+                    }
                 }
             }
         }
         // `BirthdayParty.UpdateTime` (`BirthdayParty.cs:183-219`): the
         // `_wasCelebrating` edge + the celebrating-roster prune. The edge
-        // drives the party sky's activate/deactivate (the returned flag);
-        // an emptied roster drops the genuine party with the broadcast.
-        let partyable: Vec<bool> = app
-            .npcs
-            .iter()
-            .map(crate::world_events::can_npc_party)
-            .collect();
+        // drives the party sky's activate/deactivate (the returned flag;
+        // `:185-197`, `netMode != 2` only); the roster prune + farewell run
+        // only off a client (`:198-216`, `netMode != 1`), and an emptied
+        // roster sends `NetMessage.SendData(7)` (`:213`).
+        let celebrating_before = app.world_events.celebrating_npcs.len();
+        let manual_party = app.world_events.manual_party;
+        let partyable: Vec<bool> = if not_client {
+            app.npcs
+                .iter()
+                .map(crate::world_events::can_npc_party)
+                .collect()
+        } else {
+            // `:198`: a `netMode == 1` client skips the prune block. An
+            // all-true roster makes `update_time_party`'s prune a no-op while
+            // its `_wasCelebrating` edge/update still run.
+            let slots = app
+                .world_events
+                .celebrating_npcs
+                .iter()
+                .copied()
+                .max()
+                .map_or(0, |m| m + 1)
+                .max(app.npcs.len());
+            vec![true; slots]
+        };
         let party_edge = crate::world_events::update_time_party(
             &mut app.world_events,
             &partyable,
             &mut app.chat,
         );
+        // `:213`: the `SendData(7)` after the farewell broadcast — the port's
+        // host-only re-push (`App::net_world_repush`) broadcasts the live
+        // `WorldInfo` header to the host's peers.
+        if not_client
+            && celebrating_before > 0
+            && app.world_events.celebrating_npcs.is_empty()
+            && !manual_party
+        {
+            app.net_world_repush();
+        }
         // `LanternNight.UpdateTime`'s persistence gate: the lanterns ride
         // the night (`LanternsCanPersist` = `!dayTime && LanternsCanStart()`,
         // `LanternNight.cs:49-56` — W4-c39 graft, research/114 §13: the full
@@ -643,11 +749,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             max_tiles_y: world.height,
             world_surface: world.world_surface,
         };
-        if let Some(up) = party_edge {
-            if up {
-                app.event_skies.activate_party(&sky_ctx);
-            } else {
-                app.event_skies.deactivate_party();
+        // `BirthdayParty.cs:185-197`: the sky Activate/Deactivate is gated on
+        // `netMode != 2` (the host does not drive the local party sky).
+        if !is_host {
+            if let Some(up) = party_edge {
+                if up {
+                    app.event_skies.activate_party(&sky_ctx);
+                } else {
+                    app.event_skies.deactivate_party();
+                }
             }
         }
         // W4-f40: `LanternNight.UpdateTime`'s sky edges (`LanternNight.cs:
@@ -740,55 +850,56 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 world.hard_mode,
             );
         }
-        // `Main.UpdateSlimeRainWarning` (`Main.cs:65006`'s call, body at
-        // `:65504-65522`): the armed countdown's announcement. The C# ticks it
-        // in every `UpdateTime`, outside the slime block, so it runs here
-        // unconditionally.
-        if let Some(key) = update_slime_rain_warning(world) {
-            crate::chat::broadcast_death_text(
-                &mut app.chat,
-                &crate::lang::text(key),
-                crate::chat::COLOR_WORLD,
-            );
-        }
-        // (7) `Main.cs:65004-65042`: the Travelling Merchant's visit
-        // cycle. `NPC.travelNPC` (`NPC.cs:6541`) is raised alive while a
-        // 368 exists (`NPC.cs:90314-90317`) and this block consumes it
-        // once per tick; the departure runs first, the morning roll
-        // second (the C#'s if/else-if ladder).
-        let travel_present = app
-            .npcs
-            .iter()
-            .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant);
-        if travel_present {
-            if !world.day_time || post > 48600.0 {
-                unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
+        // `Main.UpdateSlimeRainWarning` (`Main.cs:67345-67363`'s body, called
+        // from `Main.cs:66842-66845` inside `if (netMode != 1)`): the armed
+        // countdown's announcement — a client never counts it down.
+        if not_client {
+            if let Some(key) = update_slime_rain_warning(world) {
+                crate::chat::broadcast_death_text(
+                    &mut app.chat,
+                    &crate::lang::text(key),
+                    crate::chat::COLOR_WORLD,
+                );
             }
-        } else if !world.is_fast_forwarding()
-            && world.day_time
-            && post < 27000.0
-            && travel_visit_roll_at(day_rate, app.rngs.stream(crate::app::RngKey::UpdateTime))
-        {
-            // `:65027-65034`'s resident gate — the town NPCs, the Old
-            // Man (37) and the Skeleton Merchant (453) excluded (neither
-            // is ported).
-            let residents = app
+        }
+        // (7) `Main.cs:66846-66881`: the Travelling Merchant's visit cycle,
+        // the whole block inside `if (netMode != 1)`. `NPC.travelNPC`
+        // (`NPC.cs:6541`) is raised alive while a 368 exists
+        // (`NPC.cs:90314-90317`) and this block consumes it once per tick;
+        // the departure runs first, the morning roll second (the C#'s
+        // if/else-if ladder).
+        if not_client {
+            let travel_present = app
                 .npcs
                 .iter()
-                .filter(|n| n.kind.is_town_resident())
-                .count();
-            if residents >= 2 {
-                // `WorldGen.SpawnTravelNPC` is called from `Main.UpdateTime`
-                // (`Main.cs:65037`) — the visit roll, the stock regeneration
-                // and the site pick all ride `UpdateTime`.
-                spawn_travel_npc(
-                    world,
-                    &mut app.npcs,
-                    &app.town_rooms,
-                    app.rngs.stream(crate::app::RngKey::UpdateTime),
-                    app.player.as_ref(),
-                    &mut app.chat,
-                );
+                .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant);
+            if travel_present {
+                if !world.day_time || post > 48600.0 {
+                    unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
+                }
+            } else if !world.is_fast_forwarding()
+                && world.day_time
+                && post < 27000.0
+                && travel_visit_roll_at(day_rate, app.rngs.stream(crate::app::RngKey::UpdateTime))
+            {
+                // `:66869`'s resident gate: `npc[j].townNPC && type != 37 &&
+                // type != 453` — the Old Man (37) is ported and carries the
+                // townNPC flag (`is_town_resident`), so he is excluded here;
+                // the Skeleton Merchant (453) never carries `townNPC`.
+                if travel_residents(&app.npcs) >= 2 {
+                    // `WorldGen.SpawnTravelNPC` is called from
+                    // `Main.UpdateTime` (`Main.cs:66876`) — the visit roll,
+                    // the stock regeneration and the site pick all ride
+                    // `UpdateTime`.
+                    spawn_travel_npc(
+                        world,
+                        &mut app.npcs,
+                        &app.town_rooms,
+                        app.rngs.stream(crate::app::RngKey::UpdateTime),
+                        app.player.as_ref(),
+                        &mut app.chat,
+                    );
+                }
             }
         }
         // (7b) `Main.cs:65043-65062`: the HOMELESS arrival/departure pair,
@@ -917,8 +1028,8 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // spawn-protection rect around their centre — `NPC.sWidth + 2*safeRangeX`
         // x `NPC.sHeight + 2*safeRangeY` = 2044 x 1278 px (±1022 / ±639), NOT
         // the bare 62/39 `safeRange` — NPCs their own hitbox in pixels
-        // (`left, top, w, h`). A client ignores the player rects
-        // (`ignorePlayers`).
+        // (`left, top, w, h`). `WorldGen.dropMeteor` calls `meteor(num8, l)`
+        // with the default `ignorePlayers = false` (`WorldGen.cs:6282`/`:6305`).
         let players: Vec<[f32; 4]> = app
             .player
             .as_ref()
@@ -937,7 +1048,6 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 [cx - w * 0.5, cy - h * 0.5, w, h]
             })
             .collect();
-        let ignore_players = app.is_client();
         // `Main.cs:66978-66982`: the night branch calls
         // `UpdateTime_StartDay(ref stopEvents)` when `time > 32400` FIRST
         // — that zeroes `Main.time` (`:67223`) and flips `dayTime` — and only
@@ -946,14 +1056,32 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // and the `time > 16200` drop is false, so the meteor waits for the
         // next night instead of landing at dawn (`a20-s10-2`).
         let meteor_time = if post > 32400.0 { 0.0 } else { post };
-        tr_core::worldgen::meteor::resolve(
-            &mut app.world,
-            meteor_time,
-            app.rngs.stream(crate::app::RngKey::UpdateTime),
-            &occupied,
-            &players,
-            ignore_players,
-        );
+        if app.is_client() {
+            // `Main.HandleMeteorFall` (`Main.cs:67331-67342`) is NOT
+            // netMode-gated: a client clears the flag and runs the failed
+            // `!WorldGen.dropMeteor()` arm, where `dropMeteor` returns false at
+            // its head `if (Main.netMode == 1) return false;`
+            // (`WorldGen.cs:6188-6191`) before any RNG, and the `Next(3) == 0`
+            // shower roll still draws (`:67338`). No site pick, no stamp.
+            if meteor_time > 16200.0 {
+                app.world.spawn_meteor = false;
+                let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+                if app.world.skyblock_low_tiles {
+                    tr_core::worldgen::meteor::start_meteor_shower(&mut app.world, rng);
+                } else if rng.next_max(3) == 0 {
+                    tr_core::worldgen::meteor::start_meteor_shower(&mut app.world, rng);
+                }
+            }
+        } else {
+            tr_core::worldgen::meteor::resolve(
+                &mut app.world,
+                meteor_time,
+                app.rngs.stream(crate::app::RngKey::UpdateTime),
+                &occupied,
+                &players,
+                false,
+            );
+        }
     }
 }
 
@@ -1205,6 +1333,16 @@ fn travel_visit_roll_at(day_rate: i32, rng: &mut UnifiedRandom) -> bool {
     rng.next_max(num6 * 4) == 0
 }
 
+/// `Main.cs:66869`'s resident count: `npc[j].townNPC && type != 37 &&
+/// type != 453`. The port's `is_town_resident` is the `townNPC` flag — the
+/// Old Man (37) carries it and is excluded here; the Skeleton Merchant (453)
+/// never carries it.
+fn travel_residents(npcs: &[crate::npc::Npc]) -> usize {
+    npcs.iter()
+        .filter(|n| n.kind.is_town_resident() && n.kind != crate::npc::NpcKind::OldMan)
+        .count()
+}
+
 /// `NPC.sWidth`/`sHeight` (`NPC.cs:6767-6769`): the 1920×1200 design box the
 /// town safe range is measured from.
 const NPC_S_WIDTH: i32 = 1920;
@@ -1291,22 +1429,29 @@ pub(crate) fn spawn_travel_npc(
     // layer for it — the World's array rides the same tick).
     let luck = player.map_or(0.0, |p| p.luck());
     world.travel_shop = crate::shop::setup_travel_shop(world, luck, rng);
-    // `:5267-5279`: the anchored homes of the resident town NPCs (the port
-    // carries the home on `Npc.home`).
+    // `:5267-5279` (`WorldGen.cs:5181`): the anchored homes of the resident
+    // town NPCs (the port carries the home on `Npc.home`) —
+    // `nPC.townNPC && nPC.type != 37 && !nPC.homeless`: the Old Man (37) is
+    // excluded.
     let mut homes: Vec<(usize, (i32, i32))> = npcs
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.kind.is_town_resident() && n.home.is_some())
+        .filter(|(_, n)| {
+            n.kind.is_town_resident()
+                && n.kind != crate::npc::NpcKind::OldMan
+                && n.home.is_some()
+        })
         .map(|(i, n)| (i, n.home.unwrap_or((0, 0))))
         .collect();
-    // `:5280-5296`: with no resident housed, the homeless town NPCs that own
-    // a room anywhere — `TownManager.HasRoom(nPC2.type, out roomPosition)`
-    // (`WorldGen.cs:5196`), the port's room registry (`a20-s11-4`). The old
-    // scan re-derived a home with `quick_find_home`, which scores a fresh room
-    // instead of reading the saved one.
+    // `:5280-5296` (`WorldGen.cs:5193`): with no resident housed, the
+    // homeless town NPCs that own a room anywhere — `TownManager.HasRoom(nPC2.type,
+    // out roomPosition)` (`WorldGen.cs:5196`), the port's room registry
+    // (`a20-s11-4`). The old scan re-derived a home with `quick_find_home`,
+    // which scores a fresh room instead of reading the saved one. The C# also
+    // excludes the Old Man (37) here.
     if homes.is_empty() {
         for (i, n) in npcs.iter().enumerate() {
-            if !n.kind.is_town_resident() {
+            if !n.kind.is_town_resident() || n.kind == crate::npc::NpcKind::OldMan {
                 continue;
             }
             if let Some(h) = town_rooms.has_room(n.kind.net_id()) {
@@ -1970,8 +2115,8 @@ mod tests {
 
     #[test]
     fn e3_5_the_lantern_night_clears_the_overcast_and_caps_the_cloud_deck() {
-        // `Main.cs:64825-64831`: the first statements of `Main.UpdateTime` —
-        // after UpdateWeather's cloud walk, before the rain section.
+        // `Main.cs:66661-66668`: the first statements of `Main.UpdateTime` —
+        // after the weather/Star/Cloud block, before the rain section.
         let mut app = flow_app(None, vec![], vec![]);
         app.world_events.manual_lanterns = true;
         app.cloud_field.cloud_bg_active = 5.0;
@@ -2808,7 +2953,9 @@ mod tests {
                 vec![[cx - 1022.0, cy - 639.0, 2044.0, 1278.0]]
             })
             .unwrap_or_default();
-        let ignore_players = app.is_client();
+        // `WorldGen.cs:6305`: `meteor(int i, int j, bool ignorePlayers = false)`
+        // — `dropMeteor`'s call (`:6282`) keeps the default false.
+        let ignore_players = false;
         assert!(tr_core::worldgen::meteor::resolve(
             &mut replay_world,
             meteor_time,
@@ -3402,6 +3549,387 @@ mod tests {
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             UnifiedRandom::new(app.world.seed as i32),
             "UpdateTime untouched by the King's death"
+        );
+    }
+
+    // --- AUDIT3 F300: role gates, lantern clamp order, meteor client arm,
+    // and the F098-c1027 Old Man exclusion follow-up. ---
+
+    /// An `App` in the Host role (`Main.netMode == 2`) on an ephemeral
+    /// loopback listener.
+    fn host_role_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        app.net = crate::app::NetRole::Host(server);
+        app
+    }
+
+    /// An `App` in the Client role (`Main.netMode == 1`), connected to a
+    /// throwaway loopback host.
+    fn client_role_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        app
+    }
+
+    #[test]
+    fn c2913_thunder_chain_gates_off_on_host() {
+        // `Main.cs:60373`: `if (netMode != 2 && currentDayRateIteration == 0)`.
+        assert!(thunder_chain_runs(false, 1), "SP runs the chain");
+        assert!(thunder_chain_runs(false, 60));
+        assert!(!thunder_chain_runs(true, 1), "host (netMode == 2) skips it");
+        assert!(!thunder_chain_runs(true, 60));
+        assert!(!thunder_chain_runs(false, 0), "dayRate == 0 never enters the loop");
+        assert!(!thunder_chain_runs(true, 0));
+        // The role-bearing tick takes the host arm without touching the chain.
+        let mut host = host_role_app();
+        super::update_world_weather(&mut host, STEP);
+    }
+
+    #[test]
+    fn c2914_weather_early_return_role_menu_truth_table() {
+        // `Main.cs:60490-60493`: `if (netMode == 1 || (netMode != 2 && gameMenu))
+        // return;`; `:17499` + `:13445-13448`: `updateCloudLayer` is gated on
+        // `!(netMode == 1 || (netMode == 0 && gameMenu))` — the same test.
+        assert!(weather_after_early_return(false, false, false), "SP in-world runs");
+        assert!(!weather_after_early_return(false, false, true), "SP menu skips");
+        assert!(!weather_after_early_return(true, false, false), "client skips");
+        assert!(!weather_after_early_return(true, false, true), "client in menu skips");
+        assert!(weather_after_early_return(false, true, false), "host runs");
+        assert!(
+            weather_after_early_return(false, true, true),
+            "host ignores gameMenu (netMode == 2)"
+        );
+    }
+
+    #[test]
+    fn c2914_client_drifts_only_and_skips_the_cloud_layer_and_tail() {
+        // Client (`netMode == 1`): the `:60470-60489` drift runs; the `:60490`
+        // early return skips the wind target walk, the cloud-count tail and
+        // `updateCloudLayer` (`:17499`/`:13445`).
+        let mut client = client_role_app();
+        client.camera.y = 50_000.0; // keep the Star/Cloud block out of this witness
+        client.wind.speed_target = 0.5;
+        client.wind.speed_current = 0.0;
+        client.wind.counter = 5;
+        client.cloud_field.cloud_bg_active = 500.0;
+        let global_before = client.rngs.global().peek();
+        super::update_world_weather(&mut client, STEP);
+        assert!(
+            client.wind.speed_current > 0.0,
+            "the windSpeedCurrent drift still runs on a client"
+        );
+        assert_eq!(client.wind.wind_counter(), 5, "the target walk is skipped");
+        assert_eq!(client.wind.speed_target.to_bits(), 0.5f32.to_bits());
+        assert_eq!(
+            client.cloud_field.cloud_bg_active, 500.0,
+            "updateCloudLayer is skipped on a client"
+        );
+        assert_eq!(
+            client.rngs.global().peek(),
+            global_before,
+            "no updateCloudLayer / cloud-count tail draws on a client"
+        );
+
+        let mut host = host_role_app();
+        host.camera.y = 50_000.0;
+        host.wind.speed_target = 0.5;
+        host.wind.speed_current = 0.0;
+        host.wind.counter = 5;
+        host.cloud_field.cloud_bg_active = 500.0;
+        super::update_world_weather(&mut host, STEP);
+        assert_eq!(host.wind.wind_counter(), 4, "the target walk runs on a host");
+        assert!(
+            host.cloud_field.cloud_bg_active < 500.0,
+            "updateCloudLayer runs on a host"
+        );
+    }
+
+    #[test]
+    fn c2914_lantern_clamp_sits_in_update_time_not_in_the_weather_half() {
+        // `Main.cs:66661-66668` is the head of `Main.UpdateTime`, after the
+        // `:17503-17550` weather/Star/Cloud block — the old pre-block clamp
+        // ran before Star/Cloud.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.camera.y = 50_000.0;
+        app.world_events.manual_lanterns = true;
+        app.cloud_field.cloud_bg_active = 5.0;
+        app.cloud_field.num_clouds = 60;
+        super::update_world_weather(&mut app, STEP);
+        assert!(
+            app.cloud_field.cloud_bg_active > 0.0,
+            "the weather half no longer clamps the overcast"
+        );
+        assert_eq!(app.cloud_field.num_clouds, 60);
+        super::update_world_time(&mut app, STEP);
+        assert_eq!(app.cloud_field.cloud_bg_active, 0.0);
+        assert_eq!(app.cloud_field.num_clouds, 30);
+    }
+
+    #[test]
+    fn c2915_star_fall_gate_host_skip_and_unscaled_view_top() {
+        // `Star.cs:162`: `if (!WorldGen.SecretSeed.anySecretSeedIsActive ||
+        // Main.starGame)`.
+        assert!(star_fall_allowed(false, false), "no secret seed: Fall runs");
+        assert!(!star_fall_allowed(true, false), "a micro seed blocks Fall");
+        assert!(
+            star_fall_allowed(true, true),
+            "Main.starGame (Everything) re-opens Fall"
+        );
+
+        // `Main.cs:17524-17550`: the whole Star/Cloud/shimmer branch is
+        // `if (netMode != 2)` — a host skips it.
+        let mut host = host_role_app();
+        host.world.world_surface = 200.0;
+        host.camera.y = 200.0 * TILE_PX - 400.0;
+        host.cloud_field.num_clouds = 1;
+        host.cloud_field.weather_counter = 100;
+        host.cloud_field.slots[0] = crate::cloud::Cloud {
+            active: true,
+            scale: 0.9,
+            alpha: 1.0,
+            position: Vec2::new(100.0, 0.0),
+            ..Default::default()
+        };
+        let host_rand = host.cloud_field.rand.peek();
+        super::update_world_weather(&mut host, STEP);
+        assert_eq!(
+            host.cloud_field.slots[0].position.x, 100.0,
+            "a host skips Cloud.UpdateClouds"
+        );
+        assert_eq!(host.cloud_field.rand.peek(), host_rand, "no Cloud draws on a host");
+
+        // `screenPosition.Y` is the UNSCALED view top (`camera.y - sh * 0.5`):
+        // at zoom 2 the old `/zoom` value sat above the surface line while the
+        // unscaled value sits below it (the Cloud pool ticks).
+        let mut zoomed = flow_app(None, vec![], vec![]);
+        zoomed.zoom = 2.0;
+        zoomed.world.world_surface = 200.0;
+        let threshold = 200.0 * TILE_PX + 16.0;
+        zoomed.camera.y = threshold + 720.0 * 0.5 - 60.0;
+        zoomed.cloud_field.num_clouds = 1;
+        zoomed.cloud_field.weather_counter = 100;
+        zoomed.cloud_field.slots[0] = crate::cloud::Cloud {
+            active: true,
+            scale: 0.9,
+            alpha: 1.0,
+            position: Vec2::new(100.0, 0.0),
+            ..Default::default()
+        };
+        super::update_world_weather(&mut zoomed, STEP);
+        assert_ne!(
+            zoomed.cloud_field.rand.peek(),
+            host_rand,
+            "the unscaled view_top is below the surface line; Cloud.UpdateClouds ran"
+        );
+    }
+
+    #[test]
+    fn c2916_client_skips_cultist_and_party_prune_but_keeps_party_sky() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // `CultistRitual.cs:23-26`: `if (Main.netMode == 1) return;`.
+        let mut client = client_role_app();
+        client.world_events.cultist_delay = 10;
+        client.world_events.cultist_recheck = 5;
+        super::update_world_time(&mut client, STEP);
+        assert_eq!(
+            (client.world_events.cultist_delay, client.world_events.cultist_recheck),
+            (10, 5),
+            "a client leaves CultistRitual.delay/recheck untouched"
+        );
+        let mut sp = flow_app(None, vec![], vec![]);
+        sp.world_events.cultist_delay = 10;
+        sp.world_events.cultist_recheck = 5;
+        super::update_world_time(&mut sp, STEP);
+        assert_eq!(
+            (sp.world_events.cultist_delay, sp.world_events.cultist_recheck),
+            (9, 4),
+            "SP decays both by dayRate"
+        );
+
+        // `BirthdayParty.cs:198-216`: the prune + farewell are `netMode != 1`;
+        // `:185-197`: the sky edge is `netMode != 2`.
+        let roster = |app: &mut App| {
+            app.world_events.genuine_party = true;
+            app.world_events.celebrating_npcs = vec![0];
+            // Slime is not partyable (`can_npc_party` false).
+            app.npcs.push(crate::npc::Npc::new(
+                crate::npc::NpcKind::Slime,
+                0.0,
+                0.0,
+                1,
+                0.0,
+            ));
+        };
+        let mut client = client_role_app();
+        roster(&mut client);
+        super::update_world_time(&mut client, STEP);
+        assert_eq!(
+            client.world_events.celebrating_npcs,
+            vec![0],
+            "a client skips the CelebratingNPCs prune"
+        );
+        assert!(client.world_events.genuine_party, "the client keeps the genuine party");
+        assert!(
+            client.chat.messages.iter().all(|m| m.text != crate::lang::misc(99)),
+            "no farewell broadcast on a client"
+        );
+
+        let mut host = host_role_app();
+        roster(&mut host);
+        super::update_world_time(&mut host, STEP);
+        assert!(
+            host.world_events.celebrating_npcs.is_empty(),
+            "the host prunes the un-partyable celebrant"
+        );
+        assert!(!host.world_events.genuine_party, "the emptied roster drops the party");
+        assert!(
+            host.chat.messages.iter().any(|m| m.text == crate::lang::misc(99)),
+            "the host broadcasts the Lang.misc[99] farewell (and repushes WorldInfo)"
+        );
+    }
+
+    #[test]
+    fn c2917_client_skips_slime_warning_and_travel_block() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let setup = |app: &mut App| {
+            let mut m = crate::npc::Npc::new(
+                crate::npc::NpcKind::TravellingMerchant,
+                64.0,
+                64.0,
+                1,
+                0.0,
+            );
+            m.given_name = "Wilbur".into();
+            app.npcs.push(m);
+            app.world.day_time = false;
+            app.world.time = 5000.0;
+            app.world.slime_warning_time = 2;
+        };
+        // `Main.cs:66842-66845` and `:66846-66881`: both blocks are
+        // `if (netMode != 1)`.
+        let mut client = client_role_app();
+        setup(&mut client);
+        super::update_world_time(&mut client, STEP);
+        assert!(
+            client
+                .npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant),
+            "a client does not run UnspawnTravelNPC"
+        );
+        assert_eq!(
+            client.world.slime_warning_time, 2,
+            "a client does not run UpdateSlimeRainWarning"
+        );
+
+        let mut sp = flow_app(None, vec![], vec![]);
+        setup(&mut sp);
+        super::update_world_time(&mut sp, STEP);
+        assert!(
+            sp.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::TravellingMerchant),
+            "SP departs the merchant at night"
+        );
+        assert_eq!(sp.world.slime_warning_time, 1);
+    }
+
+    #[test]
+    fn f098_travel_merchant_excludes_the_old_man() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // `Main.cs:66869`: `townNPC && type != 37 && type != 453`.
+        let old = crate::npc::Npc::new(crate::npc::NpcKind::OldMan, 64.0, 64.0, 1, 0.0);
+        let guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 64.0, 64.0, 1, 0.0);
+        let skel = crate::npc::Npc::new(
+            crate::npc::NpcKind::SkeletonMerchant,
+            64.0,
+            64.0,
+            1,
+            0.0,
+        );
+        assert_eq!(super::travel_residents(&[old.clone(), guide.clone()]), 1);
+        assert_eq!(super::travel_residents(&[old.clone(), skel]), 0);
+
+        // `WorldGen.cs:5181`/`:5193`: `townNPC && type != 37` on both passes —
+        // an Old Man home is not a travel anchor.
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut old = crate::npc::Npc::new(crate::npc::NpcKind::OldMan, 64.0, 64.0, 1, 0.0);
+        old.home = Some((4, 4));
+        app.npcs.push(old);
+        let mut rng = UnifiedRandom::new(12345);
+        super::spawn_travel_npc(
+            &mut app.world,
+            &mut app.npcs,
+            &app.town_rooms,
+            &mut rng,
+            app.player.as_ref(),
+            &mut app.chat,
+        );
+        assert!(
+            app.npcs
+                .iter()
+                .all(|n| n.kind != crate::npc::NpcKind::TravellingMerchant),
+            "the Old Man is excluded from the homes pick"
+        );
+    }
+
+    #[test]
+    fn c2918_client_meteor_clears_flag_without_pick_or_stamp() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut client = client_role_app();
+        let mut big = tr_core::World::new("t".into(), 400, 400);
+        for x in 0..400 {
+            for y in 120..400 {
+                let i = big.index(x, y);
+                big.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                big.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        big.compute_column_surface();
+        big.time = 17000.0;
+        big.day_time = false;
+        big.spawn_meteor = true;
+        client.world = big;
+        let mut player = crate::player::Player::spawn(&client.world);
+        player.x = -100_000.0;
+        player.y = -100_000.0;
+        client.player = Some(player);
+        // `Main.cs:67331-67342` on a client: the flag clears, `dropMeteor`
+        // returns false at `WorldGen.cs:6188-6191` before any RNG, and the
+        // failed-pick `Next(3) == 0` (`:67338`) still draws; a hit runs
+        // `StartMeteorShower`'s `Next(650, 751)`.
+        let mut twin = UnifiedRandom::new(client.world.seed as i32);
+        twin_sandstorm(&client, &mut twin);
+        if twin.next_max(3) == 0 {
+            let _ = twin.next_range(650, 751);
+        }
+        super::update_world_time(&mut client, STEP);
+        assert!(!client.world.spawn_meteor, "the flag cleared");
+        let ore = client
+            .world
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == tr_core::worldgen::meteor::METEORITE)
+            .count();
+        assert_eq!(ore, 0, "a client never stamps a meteorite locally");
+        assert_eq!(
+            *client.rngs.stream(crate::app::RngKey::UpdateTime),
+            twin,
+            "the client consumed only the failed-pick Next(3) and the shower arm"
         );
     }
 }
