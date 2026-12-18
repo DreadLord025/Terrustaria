@@ -19,10 +19,15 @@ use crate::registry::DamageClass;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
     pub id: u16,
-    /// The item's display name — the `ItemID` identifier de-camel-cased and
-    /// space-split (`"DirtBlock"` → `"Dirt Block"`, `tools/GenItemData/gen.py`'s
-    /// `display_split`); the identifier itself lives in
-    /// [`NAMES`]/`ID/ItemID.cs`.
+    /// Derived fallback name — NOT the C# display name: the `ItemID` identifier
+    /// de-camel-cased and space-split (`"DirtBlock"` → `"Dirt Block"`,
+    /// `tools/GenItemData/gen.py`'s `display_split`), a heuristic that breaks on
+    /// lowercase connectors (`"Bandof Regeneration"`, `"The Horsemans Blade"`,
+    /// `"Wandof Sparking"`). C# `Item.Name` is `_nameOverride ??
+    /// Lang.GetItemNameValue(type)` (`Item.cs:331`); the live name comes from
+    /// `lang::item_name` (the active culture's `ItemName.*` resources) and this
+    /// field is only the fallback when that lookup misses. The raw identifier
+    /// lives in [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
     /// `Item.maxStack` (`Item.cs:49017`, `CommonMaxStack = 9999`).
     pub max_stack: u32,
@@ -89,9 +94,16 @@ pub struct ItemDef {
     pub buff_time: i32,
     /// `Item.shootSpeed` (`Item.cs:48993`, stock 0).
     pub shoot_speed: f32,
-    /// `Item.width` — C# instance-field default 0 (`ResetStats` never resets it).
+    /// Port-local legacy 1.4.5.8 item size (`Item.width` in that source); the
+    /// 1.4.6.2 `Item` has no `width`/`height` members (zero `width =` writes in
+    /// `Item.cs`): `WorldItem` hard-codes 16×16 (`WorldItem.cs:138`) and the
+    /// draw box comes from the texture (`Item.GetDrawHitbox`,
+    /// `Item.cs:41787-41824`). Kept as an intentional fallback for the port's
+    /// icon-lookup miss path (`world_sim/editing.rs`, `def.width`); generator
+    /// drift (`tools/GenItemData/gen.py --check`) is tracked separately
+    /// (a12-083).
     pub width: i32,
-    /// `Item.height` — as `width`.
+    /// Legacy 1.4.5.8 item height — as `width`.
     pub height: i32,
     /// `Item.material` (`Item.cs:48684` reads `ItemID.Sets.IsAMaterial`; the
     /// static set is empty, `ItemID.cs:487` — the value is runtime-filled from
@@ -7540,9 +7552,9 @@ mod tests {
         assert_eq!(ITEMS[3061].rare, 5);
         // Item.cs:27682 buyPrice(0,20) = 20 gold
         assert_eq!(ITEMS[3061].value, 200000);
-        // Item.cs:27678 width = 30
+        // legacy 1.4.5.8 width = 30 (not in 1.4.6.2 Item.cs; see ItemDef::width)
         assert_eq!(ITEMS[3061].width, 30);
-        // Item.cs:27679 height = 30
+        // legacy 1.4.5.8 height = 30
         assert_eq!(ITEMS[3061].height, 30);
         // Item.cs:27680 accessory = true
         assert_eq!(ITEMS[3061].accessory, true);
@@ -7632,9 +7644,9 @@ mod tests {
         assert_eq!(ITEMS[28].use_animation, 17);
         // Item.cs:1721 value = 300
         assert_eq!(ITEMS[28].value, 300);
-        // Item.cs:1718 width = 14
+        // legacy 1.4.5.8 width = 14 (not in 1.4.6.2 Item.cs; see ItemDef::width)
         assert_eq!(ITEMS[28].width, 14);
-        // Item.cs:1719 height = 24
+        // legacy 1.4.5.8 height = 24
         assert_eq!(ITEMS[28].height, 24);
         // ItemID.GolfBallDyedViolet
         // Item.cs case 4254: DefaultToGolfBall(751)

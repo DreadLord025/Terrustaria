@@ -95,13 +95,43 @@ fn compare_with_priority_set(set: &IntSet, ka: u16, kb: u16) -> Ordering {
     va.cmp(&vb)
 }
 
-/// `string.Compare(inv[x].Name, inv[y].Name, OrdinalIgnoreCase)` — ordinal,
-/// case-insensitive; item names are ASCII, so the ASCII lowercase compare is
-/// exactly the invariant upper-casing `OrdinalIgnoreCase` performs.
+/// `char`'s invariant simple upper-case mapping — the fold
+/// `StringComparison.OrdinalIgnoreCase` applies per UTF-16 code unit.
+/// `char::to_uppercase` is the full Unicode mapping and can expand (`ß` →
+/// `SS`); the ordinal table maps one code unit to one code unit, so a
+/// multi-char expansion keeps the original char.
+fn ordinal_upper_char(c: char) -> char {
+    let mut up = c.to_uppercase();
+    let first = up.next().unwrap_or(c);
+    if up.next().is_some() {
+        c
+    } else {
+        first
+    }
+}
+
+/// `string.Compare(..., StringComparison.OrdinalIgnoreCase)`'s key: invariant
+/// simple upper-case folding over UTF-16 code units, compared ordinally
+/// (code-unit order). The active culture is not consulted for the fold even
+/// though the names come from it: Cyrillic `ё` (U+0451) folds to `Ё` (U+0401)
+/// and sorts before `я`/`Я` (U+042F), as C# does.
+fn ordinal_ignore_case_units(s: &str) -> Vec<u16> {
+    let mut units = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        let mapped = ordinal_upper_char(c);
+        let mut buf = [0u16; 2];
+        units.extend_from_slice(mapped.encode_utf16(&mut buf));
+    }
+    units
+}
+
+/// `string.Compare(inv[x].Name, inv[y].Name, OrdinalIgnoreCase)`
+/// (`ItemSorting.cs:1068`, `:1088`, `:1111`) — ordinal, case-insensitive over
+/// UTF-16 code units; `Item.Name` is `Lang.GetItemNameValue(type)`
+/// (`Item.cs:331`), i.e. the active culture's localized name (not only ASCII).
 fn cmp_name(a: &ItemSlot, b: &ItemSlot) -> Ordering {
-    let na = lang::item_name(a.kind).to_ascii_lowercase();
-    let nb = lang::item_name(b.kind).to_ascii_lowercase();
-    na.cmp(&nb)
+    ordinal_ignore_case_units(&lang::item_name(a.kind))
+        .cmp(&ordinal_ignore_case_units(&lang::item_name(b.kind)))
 }
 
 /// One sorting layer: `ItemSortingLayer` (`ItemSorting.cs:11-35`) — a name, the
@@ -1280,9 +1310,21 @@ fn do_coins(inv: &mut InvView<'_>, i: usize) {
 /// (`Player.cs:39719-39789`): `num = 54`, `num2 = -4`, so the occupied merge
 /// walks the coin rows 50..54 first and then the grid 0..50
 /// (`GetItem_FillIntoOccupiedSlot`, `:39875-39914`, with `DoCoins(i)` after
-/// every fill, `:39893`), and the empty-slot fill scans 53 down to 0
-/// (`:39776-39782`). Returns the remainder `GetOrDropItem` would spawn
+/// every fill, `:39893`/`:39909`), and the empty-slot fill scans 53 down to 0
+/// (`:39776-39782`, `GetItem_FillEmptyInventorySlot`, with `DoCoins(i)` at
+/// `:39957-39960`). Returns the remainder `GetOrDropItem` would spawn
 /// (`:39800-39806`).
+///
+/// **Known deviation (a02-069, PARTIAL):** `GetItem`'s tail
+/// (`Player.cs:39784-39787`) also offers the remainder to the void vault when
+/// `settings.CanGoIntoVault && IsVoidVaultEnabled && CanVoidVaultAccept`
+/// (`QuickSpawnItem` passes `GetItemSettings.PickupItemFromWorld`,
+/// `CanGoIntoVault: true`, `GetItemSettings.cs:13`). The port does not thread
+/// `bank4` (`Player.banks[3]`) or `void_vault_enabled`/audio/RNG into
+/// `sort_inventory` — the caller `app/clicks.rs::sort_inventory_click` owns
+/// that state — so the remainder is returned for the caller's world drop
+/// instead of trying `bank::void_vault_take`. Threading the vault is a
+/// cross-file follow-up (clicks.rs → item_sorting.rs).
 fn deposit_coin_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
     let max = def(kind).max_stack;
     let mut left = count;
@@ -1306,6 +1348,11 @@ fn deposit_coin_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
     for i in (0..54).rev() {
         if is_empty(inv.get(i)) {
             inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: left, prefix: 0 });
+            // `GetItem_FillEmptyInventorySlot` writes the whole item and then
+            // calls `DoCoins(i)` when `!settings.NoCoinMerge`
+            // (`Player.cs:39957-39960`); `PickupItemFromWorld` leaves
+            // `NoCoinMerge` false (`GetItemSettings.cs:13`).
+            do_coins(inv, i);
             return 0;
         }
     }
@@ -1466,6 +1513,11 @@ fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, 
 /// the ammo-row `0.31` arm calls (`:1639`) first, then the `withFeedback` Sort
 /// pairs (`:1584-1586`) — for the caller to arm on `slot_glow` with
 /// `chest = false` (F6).
+///
+/// The overflow is what `Player.GetItem` leaves after its coin rows/grid fill
+/// (`deposit_coin_overflow`); the void-vault tail (`Player.cs:39784-39787`) is
+/// not threaded here (cross-file: `clicks.rs` owns `bank4`/`void_vault_enabled`)
+/// — see the deviation note on `deposit_coin_overflow`.
 pub fn sort_inventory(
     grid: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -1606,6 +1658,51 @@ mod tests {
             let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
             assert_eq!(deposit_coin_overflow(&mut inv, 71, 5), 5);
         }
+    }
+
+    /// The empty-slot fill runs `DoCoins(i)` after writing the whole item
+    /// (`GetItem_FillEmptyInventorySlot`, `Player.cs:39951-39960`): a 100-coin
+    /// copper stack landing in an empty coin row upgrades to one silver and
+    /// merges into the existing silver stack.
+    #[test]
+    fn coin_overflow_empty_fill_runs_do_coins() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        coins[0] = slot(72, 5); // existing silver, below maxStack 100
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            assert_eq!(deposit_coin_overflow(&mut inv, 71, 100), 0);
+            // The empty fill picks the top coin row (index 53), then DoCoins
+            // upgrades copper 100 -> silver 1, merges it into slot 50 and
+            // clears 53.
+            assert_eq!(inv.get(50).kind, 72);
+            assert_eq!(inv.get(50).count, 6, "the upgraded silver merged into the existing stack");
+            assert!(is_empty(inv.get(53)), "the filled slot was consumed by the roll-over");
+        }
+    }
+
+    /// `cmp_name`'s `OrdinalIgnoreCase` fold (`ItemSorting.cs:1068`): UTF-16
+    /// code-unit ordinal compare over invariant simple upper-casing, not
+    /// ASCII-only. Cyrillic `ё` (U+0451) folds to `Ё` (U+0401), so it sorts
+    /// before `я` (U+044F → `Я` U+042F), as C# does; ASCII-only lowercasing
+    /// left `ё` (0x451) after `я` (0x44F).
+    #[test]
+    fn ordinal_ignore_case_units_folds_non_ascii() {
+        assert_eq!(ordinal_ignore_case_units("Ё"), ordinal_ignore_case_units("ё"));
+        assert_eq!(ordinal_ignore_case_units("Я"), ordinal_ignore_case_units("я"));
+        assert!(
+            ordinal_ignore_case_units("ё") < ordinal_ignore_case_units("я"),
+            "C# U+0401 < U+042F"
+        );
+        assert_eq!(
+            ordinal_ignore_case_units("Band of Regeneration"),
+            ordinal_ignore_case_units("band of regeneration")
+        );
+        // A multi-char full uppercase expansion (`ß` -> `SS`) is not an
+        // ordinal one-code-unit fold.
+        assert_eq!(ordinal_ignore_case_units("ß"), ordinal_ignore_case_units("ß"));
+        assert_ne!(ordinal_ignore_case_units("ß"), ordinal_ignore_case_units("ss"));
     }
 
     /// `SortCoins` bails when the occupied coin slots are fewer than the
