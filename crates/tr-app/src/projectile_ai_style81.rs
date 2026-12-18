@@ -194,10 +194,15 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             if num639 >= 0 {
                 p.net_update = true;
                 p.ai[0] += num618 as f32;
-                // `:31128` — the teleport: a random angle ×100 around the
-                // target, re-centred. The ONE state-bearing draw.
-                let angle = rng.next_double() * (PI as f64 * 2.0);
-                let offset = Vec2::new(angle.cos() as f32, angle.sin() as f32) * 100.0;
+                // `:31128` / `Projectile.cs:31614` — the teleport: a random
+                // angle ×100 around the target, re-centred. The ONE
+                // state-bearing draw. C#:
+                // `((float)Main.rand.NextDouble() * ((float)Math.PI * 2f)).ToRotationVector2() * 100f`
+                // — the roll rounds to f32 and the 2π multiply stays f32
+                // before Math.Cos/Sin widen the angle to double.
+                let angle = rng.next_double() as f32 * (PI * 2.0);
+                let offset =
+                    Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 100.0;
                 p.pos = vector66 + offset - Vec2::new(p.w, p.h) / 2.0;
                 p.vel = safe_normalize(vector66 - center(p)) * 15.0;
                 p.rot = p.vel.to_angle() + PI / 4.0;
@@ -703,6 +708,48 @@ mod tests {
         let nc = npc_center(&npcs[0]);
         let d = (center(&p) - nc).length();
         assert!((d - 100.0).abs() < 1.0, "the teleport lands 100 px out: {d}");
+    }
+
+    /// c1980 — `Projectile.cs:31614`: the teleport angle is
+    /// `((float)Main.rand.NextDouble() * ((float)Math.PI * 2f))` — the roll
+    /// rounds to f32 and the 2π multiply stays f32 before Math.Cos/Sin
+    /// widen the angle. The old f64 angle lands ~4.7e-5 px off this roll.
+    #[test]
+    fn c1980_the_influx_teleport_angle_rounds_in_f32() {
+        struct RollRng(f64);
+        impl DropRng for RollRng {
+            fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+                1
+            }
+            fn next_float(&mut self) -> f32 {
+                0.5
+            }
+            fn next_double(&mut self) -> f64 {
+                self.0
+            }
+        }
+        let roll = 0.65097037037037_f64;
+        let f_angle = roll as f32 * (PI * 2.0);
+        let expected = Vec2::new(
+            (f_angle as f64).cos() as f32,
+            (f_angle as f64).sin() as f32,
+        ) * 100.0;
+        let old_angle = roll * (PI as f64 * 2.0);
+        let old = Vec2::new(old_angle.cos() as f32, old_angle.sin() as f32) * 100.0;
+        let mut p = proj(11.0, 0.0);
+        p.penetrate = 3;
+        p.ai[0] = 2.0;
+        p.alpha = 250;
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 300.0, 160.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let npcs = vec![n];
+        let mut rng = RollRng(roll);
+        ai_influx_waver(&mut p, &npcs, &mut rng);
+        let nc = npc_center(&npcs[0]);
+        let expected_pos = nc + expected - Vec2::new(p.w, p.h) / 2.0;
+        let old_pos = nc + old - Vec2::new(p.w, p.h) / 2.0;
+        assert_eq!(p.pos, expected_pos, "the f32-angle teleport offset");
+        assert_ne!(p.pos, old_pos, "not the f64-angle teleport offset");
     }
 
     /// c1981 — `Collision.TileCollision` clips to the tile face and the
