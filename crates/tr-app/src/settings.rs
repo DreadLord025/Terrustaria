@@ -349,6 +349,13 @@ pub struct Settings {
     /// toggle (`UIManageControls.cs:651-666`). Persisted as
     /// `"DashControlMode"` (`Main.cs:4461`/`:4804`); like the sibling enum
     /// bytes the load casts it unchecked (`:4804`).
+    ///
+    /// c2287 (BLOCKED on a cross-file type change): the C# enum is `int`
+    /// (`Player.cs:348-352`) and `Preferences.Get<DashPreference>` converts
+    /// through `Enum.GetUnderlyingType` (`IO/Preferences.cs:209-211`), so
+    /// `-1`/`300` survive; widening this field to `i32` also needs
+    /// `ui/ingame_options.rs:2663` (`as u8` → `as i32`) and
+    /// `world_sim/player.rs:2188` (`Player::dash_control: u8`).
     pub dash_control: u8,
     /// `GlyphTagHandler.GlyphStyle` (`Main.cs:4386`/`:4621-4624`, default
     /// -1 = auto): the controller-glyph style the Manage Controls button
@@ -878,6 +885,7 @@ impl Settings {
         // block (`:4824-4837`).
         let last_launched_version = text
             .lines()
+            .rev()
             .find_map(|line| {
                 let (key, value) = line.trim().trim_end_matches(',').split_once(':')?;
                 (key.trim().trim_matches('"') == "LastLaunchedVersion")
@@ -888,7 +896,9 @@ impl Settings {
         // `bool flag = currentValue < 219` (`Main.cs:4540-4544`).
         let legacy_pre_219 = last_launched_version < 219;
         let mut legacy_thick_mouse = false;
-        let mut legacy_packed_color: Option<u32> = None;
+        // `uint currentValue10 = 0u` (`Main.cs:4827`): the pre-1.3 packed
+        // colour seed is 0, so a missing/unconvertible key zeroes the border.
+        let mut legacy_packed_color: u32 = 0;
         let mut legacy_mouse_rgb: [Option<u8>; 3] = [None, None, None];
         let mut legacy_parallax: Option<f32> = None;
         let mut background_parallax_seen = false;
@@ -904,8 +914,40 @@ impl Settings {
         // (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`).
         let mut color_dict: Option<bool> = None;
         let mut color_channels: [Option<&str>; 4] = [None; 4];
-        for line in text.lines() {
-            let line = line.trim().trim_end_matches(',');
+        // `Preferences.Load` deserialises the whole document into a
+        // `Dictionary<string, object>` (`IO/Preferences.cs:78-79`): a repeated
+        // JSON key keeps the **last** value, and `LoadSettings` then reads each
+        // key exactly once, so a failed `Convert.ChangeType` keeps the field's
+        // static default rather than an earlier line's value (`Get`'s
+        // `defaultValue` is the current field, `IO/Preferences.cs:193-224`).
+        // Precompute the last occurrence of each top-level key (channel lines
+        // inside an indented colour dict are skipped, like the walk below) and
+        // apply only that occurrence.
+        let lines: Vec<&str> = text.lines().collect();
+        let mut last_line_of: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        {
+            let mut in_color_dict = false;
+            for (idx, raw) in lines.iter().enumerate() {
+                let line = raw.trim().trim_end_matches(',');
+                if in_color_dict {
+                    if line.starts_with('}') || line.ends_with('}') {
+                        in_color_dict = false;
+                    }
+                    continue;
+                }
+                let Some((key, value)) = line.split_once(':') else {
+                    continue;
+                };
+                let key = key.trim().trim_matches('"');
+                last_line_of.insert(key, idx);
+                if value.trim() == "{" {
+                    in_color_dict = true;
+                }
+            }
+        }
+        for (line_index, raw_line) in lines.iter().enumerate() {
+            let line = raw_line.trim().trim_end_matches(',');
             let Some((key, value)) = line.split_once(':') else {
                 if let Some(border) = color_dict {
                     if line.starts_with('}') {
@@ -932,6 +974,12 @@ impl Settings {
                     apply_buffered_color_channels(&mut me, border, color_channels);
                     color_dict = None;
                 }
+                continue;
+            }
+            // `Preferences.Load`'s dictionary keeps the last duplicate
+            // (`IO/Preferences.cs:78-79`); skip every earlier occurrence so a
+            // failed conversion falls back to the field's default.
+            if last_line_of.get(key) != Some(&line_index) {
                 continue;
             }
             match key {
@@ -986,14 +1034,10 @@ impl Settings {
                 // back to `DefaultCulture` (en-US); `SaveSettings` writes the
                 // normalised `Language.ActiveCulture.Name` (`Main.cs:4371`).
                 "Language" => {
-                    let v = value.trim();
-                    let bare = v
-                        .strip_prefix('"')
-                        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(v);
+                    let bare = json_bare_string(value);
                     me.language = match bare.trim().parse::<i32>() {
                         Ok(id) => legacy_language_name(id).to_string(),
-                        Err(_) => language_from_name(bare).to_string(),
+                        Err(_) => language_from_name(&bare).to_string(),
                     };
                 }
                 // `LoadSettings` reads this before anything else (`Main.cs:4539`)
@@ -1217,15 +1261,21 @@ impl Settings {
                 // InitialMapScale), 0.5f, 1f)` (`Main.cs:4751`) — not gated.
                 "MapScale" => me.map_scale = pref_num::<f32>(value, me.map_scale).clamp(0.5, 1.0),
                 "MinimapFrame" => {
-                    // `Preferences.Put` writes `"MinimapFrame": "Default"`
-                    // (`MinimapFrameManager.cs:18`); the string runs between
-                    // the quotes.
-                    let v = value.trim();
-                    me.minimap_frame = v
-                        .strip_prefix('"')
-                        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(v)
-                        .to_string();
+                    // `MinimapFrameManager.Configuration_OnLoad` reads the key
+                    // (`MinimapFrameManager.cs:13`); `SelectionHolder`
+                    // `SetActiveMinimapFromLoadedConfigKey`/`SetActiveFrame`
+                    // resolves an unknown name to `Options.Values.First()`
+                    // (`SelectionHolder.cs:67-88`) and stores that canonical
+                    // key back into `ActiveSelectionConfigKey`, so a later
+                    // `Configuration_Save` writes `"Default"` (the first
+                    // `CreateAndAdd`, `MinimapFrameManager.cs:25-33`).
+                    let bare = json_bare_string(value);
+                    me.minimap_frame =
+                        if crate::menu::MINIMAP_FRAME_KEYS.contains(&bare.as_str()) {
+                            bare
+                        } else {
+                            crate::menu::MINIMAP_FRAME_KEYS[0].to_string()
+                        };
                 }
                 // `configuration.Put("MouseColor", ...)` (`Main.cs:4164-4176`)
                 // is an R/G/B dict; `LoadSettings` reads the entries
@@ -1261,8 +1311,13 @@ impl Settings {
                 // the version gate is independent of key order.
                 "ThickMouseEdges" => legacy_thick_mouse = pref_bool(value, false),
                 "ThickMouseEdgesPackedColor" => {
-                    if let Ok(v) = value.parse::<u32>() {
-                        legacy_packed_color = Some(v);
+                    // `uint currentValue10 = 0u; configuration.Get(
+                    // "ThickMouseEdgesPackedColor", ref currentValue10)`
+                    // (`Main.cs:4827-4831`): a quoted numeric string converts
+                    // through `Convert.ChangeType` (`IO/Preferences.cs:209-213`);
+                    // an unconvertible token keeps the 0 seed.
+                    if let Some(v) = pref_num_opt::<u32>(value) {
+                        legacy_packed_color = v;
                     }
                 }
                 "MouseColorR" => {
@@ -1338,9 +1393,12 @@ impl Settings {
                 // `configuration.Put("DashControlMode",
                 // Player.Settings.DashControl)` (`Main.cs:4461`, read back at
                 // `:4804`); `AllowDoubleTap` 0 / `OnlyThroughHotkeys` 1
-                // (`Player.cs:348-352`). `Get` casts the stored enum
-                // unchecked, so an out-of-range value is kept (the dash gate's
-                // `== AllowDoubleTap` arm decides on use).
+                // (`Player.cs:348-352`, `:366`), a `DashPreference : int`
+                // (`Player.cs:348-352`). `Preferences.Get<DashPreference>`
+                // converts through `Enum.GetUnderlyingType` → `int`
+                // (`IO/Preferences.cs:209-211`), so the C# keeps `-1`/`300`; the
+                // port stores a `u8` here (c2287 is blocked on the cross-file
+                // `i32` widening noted on the field).
                 "DashControlMode" => {
                     me.dash_control = pref_u8(value, me.dash_control);
                 }
@@ -1409,19 +1467,16 @@ impl Settings {
                 // normalises to the first set (`"New"`) on load, and a later
                 // save writes the normalised value.
                 "PlayerResourcesSet" => {
-                    // `"PlayerResourcesSet": "Default"` — the string runs
-                    // between the quotes. An unknown key resolves to the first
-                    // registered set (`SetActive`, `PlayerResourceSetsManager.cs:67-83`)
-                    // and that resolved key is what a later save writes
-                    // (`SetActiveFrame`, `:86-91`); `_sets` is filled New-first
-                    // (`:42-47`), so the fallback is `"New"`.
-                    let v = value.trim();
-                    let bare = v
-                        .strip_prefix('"')
-                        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(v);
-                    me.resource_sets = if crate::menu::RESOURCE_SET_KEYS.contains(&bare) {
-                        bare.to_string()
+                    // `"PlayerResourcesSet": "Default"` — the JSON string is
+                    // decoded like Json.NET's reader. An unknown key resolves to
+                    // the first registered set (`SetActive`,
+                    // `PlayerResourceSetsManager.cs:67-83`) and that resolved
+                    // key is what a later save writes (`SetActiveFrame`, `:86-91`);
+                    // `_sets` is filled New-first (`:42-47`), so the fallback is
+                    // `"New"`.
+                    let bare = json_bare_string(value);
+                    me.resource_sets = if crate::menu::RESOURCE_SET_KEYS.contains(&bare.as_str()) {
+                        bare
                     } else {
                         crate::menu::RESOURCE_SET_KEYS[0].to_string()
                     };
@@ -1484,15 +1539,19 @@ impl Settings {
             }
         }
         if last_launched_version <= 162 && legacy_thick_mouse {
-            if let Some(packed) = legacy_packed_color {
-                // XNA `Color.PackedValue`: R is the low byte, A the high byte.
-                me.mouse_border_color = [
-                    packed as u8,
-                    (packed >> 8) as u8,
-                    (packed >> 16) as u8,
-                    (packed >> 24) as u8,
-                ];
-            }
+            // `uint currentValue10 = 0u; configuration.Get(
+            // "ThickMouseEdgesPackedColor", ref currentValue10);
+            // MouseBorderColor.PackedValue = currentValue10;`
+            // (`Main.cs:4827-4832`): the packed colour is always assigned, so a
+            // missing or unconvertible key zeroes the border colour.
+            let packed = legacy_packed_color;
+            // XNA `Color.PackedValue`: R is the low byte, A the high byte.
+            me.mouse_border_color = [
+                packed as u8,
+                (packed >> 8) as u8,
+                (packed >> 16) as u8,
+                (packed >> 24) as u8,
+            ];
             for (slot, value) in legacy_mouse_rgb.iter().enumerate() {
                 if let Some(v) = value {
                     me.mouse_color[slot] = *v;
@@ -1545,7 +1604,13 @@ impl Settings {
     /// constant, and only `LoadSettings` (`:4547`) reads a stored `true`. The
     /// interpolated strings (language, resource set, minimap frame, the `Key*`
     /// names) pass through [`json_escape`] so a hand-edited value cannot break
-    /// the document the line parser reads.
+    /// the document the line parser reads. The six `f32` settings (`Zoom`,
+    /// `UIScale`, the audio trio, `MapScale`) go through [`json_f32`] — Rust's
+    /// shortest round-trip float text (Newtonsoft's `EnsureDecimalPlace`
+    /// included), matching `Preferences.Save`'s `JsonConvert.SerializeObject`
+    /// (`IO/Preferences.cs:135`; the live floats are `Put` at
+    /// `Main.cs:4377-4379`, `:4451-4453`) — rounding to 3 decimals would lose
+    /// the stored value.
     pub fn to_json(&self) -> String {
         format!(
             "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"Language\": \"{}\",\n  \
@@ -1563,8 +1628,8 @@ impl Settings {
              \"UseStormEffect\": {},\n  \"UseHeatDistortion\": {},\n  \
              \"ForegroundSunlightEffects\": {},\n  \"WaveQuality\": {},\n  \
              \"FlashyEffectsWorld\": {},\n  \"UseScreenShake\": {},\n  \
-             \"Zoom\": {:.3},\n  \"UIScale\": {:.3},\n  \"VolumeMusic\": {:.3},\n  \"VolumeSound\": {:.3},\n  \
-             \"VolumeAmbient\": {:.3},\n  \"MapScale\": {:.3},\n  \
+             \"Zoom\": {},\n  \"UIScale\": {},\n  \"VolumeMusic\": {},\n  \"VolumeSound\": {},\n  \
+             \"VolumeAmbient\": {},\n  \"MapScale\": {},\n  \
              \"MouseColor\": {{\"R\": {}, \"G\": {}, \"B\": {}}},\n  \
              \"MouseBorderColor\": {{\"R\": {}, \"G\": {}, \"B\": {}, \"A\": {}}},\n  \
              \"SmartCursorToggle\": {},\n  \"UseSmartAxeAfterSmartPickaxe\": {},\n  \
@@ -1621,12 +1686,12 @@ impl Settings {
             self.wave_quality,
             self.flashy_effects_world,
             self.use_screen_shake,
-            self.zoom,
-            self.ui_scale,
-            self.music_volume,
-            self.sound_volume,
-            self.ambient_volume,
-            self.map_scale,
+            json_f32(self.zoom),
+            json_f32(self.ui_scale),
+            json_f32(self.music_volume),
+            json_f32(self.sound_volume),
+            json_f32(self.ambient_volume),
+            json_f32(self.map_scale),
             // `configuration.Put("MouseColor", new Dictionary<string, byte> ...)`
             // (`Main.cs:4164-4176`) — one-line R/G/B dict, `A` only on the
             // border colour (`:4179-4197`).
@@ -1688,7 +1753,10 @@ impl Settings {
     /// is ignored) and an already-tracked seed is a no-op (`:49`); the caller
     /// saves, mirroring the `Main.SaveSettings()` at `:53`. `Disable` never
     /// removes an entry (`WorldGen.cs:527-534`), so the row survives as
-    /// disabled until the config is edited. Returns whether the list changed.
+    /// disabled until the config is edited. The stored text is the
+    /// `CheckInputForSecretSeed` alnum+space-filtered input
+    /// (`WorldGen.cs:505-506`, `:51`) and the list stays sorted like
+    /// `PrepareInterface` leaves it (`:37-39`). Returns whether the list changed.
     pub fn track_secret_seed(&mut self, text: &str) -> bool {
         let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
             return false; // `SeedHasSecret` false (`:49`)
@@ -1699,7 +1767,8 @@ impl Settings {
         if already {
             return false; // `_seedsForInterface.Contains(seed)` (`:49`)
         }
-        self.secret_seeds.push(text.to_string());
+        self.secret_seeds.push(secret_seed_unlock_text(text));
+        sort_secret_seed_texts(&mut self.secret_seeds);
         true
     }
 
@@ -1795,7 +1864,15 @@ fn round_half_even(value: f64) -> f64 {
 /// (`Terraria/IO/Preferences.cs:201-217`); `None` is the `catch` arm's
 /// conversion failure.
 trait PrefNum: Copy {
+    /// `Convert.ChangeType(jsonNumber, typeof(Self))`: `.NET`'s `double → int`
+    /// / `double → uint` / `double → float` conversions round a `double` with
+    /// `Math.Round`'s banker's rounding and throw (→ default) outside range.
     fn from_f64(value: f64) -> Option<Self>;
+    /// `Convert.ChangeType(jsonString, typeof(Self))`: `.NET` parses the string
+    /// with the target type's `Parse` (`Int32.Parse` / `UInt32.Parse` /
+    /// `Single.Parse`), which rejects a fractional or exponent string for the
+    /// integer targets (`"2.5"` throws `FormatException`, it is not rounded).
+    fn from_str(text: &str) -> Option<Self>;
 }
 
 impl PrefNum for i32 {
@@ -1808,35 +1885,55 @@ impl PrefNum for i32 {
             None
         }
     }
+    fn from_str(text: &str) -> Option<Self> {
+        text.trim().parse::<i32>().ok()
+    }
+}
+
+impl PrefNum for u32 {
+    fn from_f64(value: f64) -> Option<Self> {
+        let rounded = round_half_even(value);
+        // `Convert.ToUInt32(double)` throws (→ default) for a negative or
+        // out-of-range result.
+        if rounded >= 0.0 && rounded <= f64::from(u32::MAX) {
+            Some(rounded as u32)
+        } else {
+            None
+        }
+    }
+    fn from_str(text: &str) -> Option<Self> {
+        text.trim().parse::<u32>().ok()
+    }
 }
 
 impl PrefNum for f32 {
     fn from_f64(value: f64) -> Option<Self> {
         Some(value as f32)
     }
-}
-
-/// The numeric token `Preferences.Get` sees: the quotes of a JSON string are
-/// stripped (`'1600'`, `'1.5'`), a bool converts to 1/0, and a number parses.
-fn parse_pref_number(token: &str) -> Option<f64> {
-    let t = token.trim();
-    let t = t
-        .strip_prefix('"')
-        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-        .unwrap_or(t)
-        .trim();
-    if t.eq_ignore_ascii_case("true") {
-        return Some(1.0);
+    fn from_str(text: &str) -> Option<Self> {
+        text.trim().parse::<f32>().ok()
     }
-    if t.eq_ignore_ascii_case("false") {
-        return Some(0.0);
-    }
-    t.parse::<f64>().ok()
 }
 
 /// `Preferences.Get<T>`'s numeric arm, `None` on a failed conversion.
+///
+/// The stored dictionary value is typed (`IO/Preferences.cs:78-79`): a quoted
+/// JSON **string** goes through `Convert.ChangeType(value, typeof(T))` → the
+/// target's `Parse` (`:209-213`), a JSON number through
+/// `Convert.ChangeType(number, typeof(T))` (the `double → integer` cast
+/// rounds), and a JSON bool maps to 1/0 (`Convert.ToInt32(bool)`).
 fn pref_num_opt<T: PrefNum>(token: &str) -> Option<T> {
-    parse_pref_number(token).and_then(T::from_f64)
+    let t = token.trim();
+    if t.starts_with('"') {
+        return T::from_str(&json_bare_string(t));
+    }
+    if t.eq_ignore_ascii_case("true") {
+        return T::from_f64(1.0);
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return T::from_f64(0.0);
+    }
+    T::from_f64(t.parse::<f64>().ok()?)
 }
 
 /// `Preferences.Get<T>`'s numeric arm with the `ref` default: a quoted number,
@@ -1863,6 +1960,20 @@ fn pref_u8(token: &str, default: u8) -> u8 {
 /// the C# `Convert.ChangeType` failure falls into the `catch`/default arm.
 fn pref_bool(token: &str, default: bool) -> bool {
     let t = token.trim();
+    if t.starts_with('"') {
+        // `Convert.ToBoolean(string)` trims and accepts only "True"/"False"
+        // (case-insensitive), never `"1"`; the JSON escapes decode through
+        // [`json_bare_string`] like Json.NET's reader.
+        let s = json_bare_string(t);
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if s.eq_ignore_ascii_case("false") {
+            return false;
+        }
+        return default;
+    }
     if t.eq_ignore_ascii_case("true") {
         return true;
     }
@@ -1874,21 +1985,6 @@ fn pref_bool(token: &str, default: bool) -> bool {
     }
     if let Ok(n) = t.parse::<f64>() {
         return n != 0.0;
-    }
-    // A JSON string keeps its quotes in this line parser; `Convert.ToBoolean`
-    // accepts only "True"/"False" (case-insensitive), never `"1"` — and it
-    // trims the string it converts (` true ` is still true).
-    let inner = t
-        .strip_prefix('"')
-        .and_then(|rest| rest.split_once('"').map(|(s, _)| s));
-    if let Some(s) = inner {
-        let s = s.trim();
-        if s.eq_ignore_ascii_case("true") {
-            return true;
-        }
-        if s.eq_ignore_ascii_case("false") {
-            return false;
-        }
     }
     default
 }
@@ -1937,14 +2033,112 @@ fn language_from_name(name: &str) -> &'static str {
     }
 }
 
-/// The bare text of a JSON string value, as the `parse` pass sees it (the
-/// value arrives including its quotes, e.g. `\"W\"` -> `W`).
+/// The decoded text of a JSON string token, as Json.NET reads it through
+/// `Preferences.Load` (`IO/Preferences.cs:78-79`): a quoted token ends at the
+/// first unescaped `"` and decodes the JSON escapes (`\"`, `\\`, `\/`, `\b`,
+/// `\f`, `\n`, `\r`, `\t`, `\uXXXX` incl. surrogate pairs) that
+/// [`json_escape`] writes; an unquoted token is returned trimmed as-is (the
+/// line parser's raw form, e.g. a legacy unquoted `Language` id).
 fn json_bare_string(value: &str) -> String {
     let v = value.trim();
-    v.strip_prefix('"')
-        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-        .unwrap_or(v)
-        .to_string()
+    let Some(rest) = v.strip_prefix('"') else {
+        return v.to_string();
+    };
+    let chars: Vec<char> = rest.chars().collect();
+    let mut out = String::with_capacity(rest.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '"' => break,
+            '\\' => {
+                i += 1;
+                let Some(&esc) = chars.get(i) else {
+                    out.push('\\');
+                    break;
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let mut code = 0u32;
+                        let mut digits = 0;
+                        while digits < 4 {
+                            let Some(&h) = chars.get(i + 1 + digits) else {
+                                break;
+                            };
+                            let Some(d) = h.to_digit(16) else {
+                                break;
+                            };
+                            code = (code << 4) | d;
+                            digits += 1;
+                        }
+                        if digits != 4 {
+                            // A malformed escape: keep the raw text as-is.
+                            out.push_str("\\u");
+                        } else {
+                            i += 4;
+                            // A UTF-16 surrogate pair `\uD83D\uDE00`.
+                            let mut paired = false;
+                            if (0xD800..=0xDBFF).contains(&code)
+                                && chars.get(i + 1) == Some(&'\\')
+                                && chars.get(i + 2) == Some(&'u')
+                            {
+                                let mut low = 0u32;
+                                let mut low_digits = 0;
+                                while low_digits < 4 {
+                                    let Some(&h) = chars.get(i + 3 + low_digits) else {
+                                        break;
+                                    };
+                                    let Some(d) = h.to_digit(16) else {
+                                        break;
+                                    };
+                                    low = (low << 4) | d;
+                                    low_digits += 1;
+                                }
+                                if low_digits == 4 && (0xDC00..=0xDFFF).contains(&low) {
+                                    let cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                    if let Some(c) = char::from_u32(cp) {
+                                        out.push(c);
+                                        i += 6;
+                                        paired = true;
+                                    }
+                                }
+                            }
+                            if !paired {
+                                out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                            }
+                        }
+                    }
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// One `f32` setting as the JSON number `Preferences.Save` writes through
+/// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`): Rust's shortest
+/// round-trip `Display` plus Newtonsoft's `EnsureDecimalPlace` (`1f` →
+/// `1.0`). Non-finite values keep their plain text (as before).
+fn json_f32(value: f32) -> String {
+    let text = value.to_string();
+    if !value.is_finite() || text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
 }
 
 /// The JSON string *body* for a value [`Settings::to_json`] interpolates
@@ -2041,11 +2235,59 @@ fn secret_seeds_json(seeds: &[String]) -> String {
     .to_string()
 }
 
+/// `SecretSeed.TextThatWasUsedToUnlock` (`WorldGen.cs:505-506`):
+/// `Regex.Replace(worldSeed, "[^a-zA-Z0-9 ]+", "")`.
+fn secret_seed_unlock_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect()
+}
+
+/// `List<string>.Sort()` / `String.CompareTo` (`SecretSeedsTracker.cs:37-39`):
+/// the culture-sensitive compare the port approximates with a case-folded
+/// primary key and an ordinal tie-break (the same rule
+/// `ui::secret_seeds_list::sort_rows` uses for `CustomSort`).
+fn sort_secret_seed_texts(texts: &mut [String]) {
+    texts.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+}
+
+/// `SecretSeedsTracker.PrepareInterface` (`SecretSeedsTracker.cs:21-40`):
+/// resolve every stored text through `CheckInputForSecretSeed`, drop the
+/// unknown ones, de-duplicate by registry seed (`Distinct()`), replace each
+/// entry with the seed's `TextThatWasUsedToUnlock` and sort.
+fn normalise_secret_seeds(seeds: &[String]) -> Vec<String> {
+    let mut resolved: Vec<(&'static str, String)> = Vec::new();
+    for text in seeds {
+        let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
+            continue;
+        };
+        let unlock = secret_seed_unlock_text(text);
+        if let Some(entry) = resolved.iter_mut().find(|(other, _)| *other == id) {
+            // `CheckInputForSecretSeed` writes the text on the shared registry
+            // object, so a later duplicate spelling overwrites it while
+            // `Distinct()` keeps the first slot (`:26-31`, `WorldGen.cs:505-506`).
+            entry.1 = unlock;
+        } else {
+            resolved.push((id, unlock));
+        }
+    }
+    let mut out: Vec<String> = resolved.into_iter().map(|(_, text)| text).collect();
+    sort_secret_seed_texts(&mut out);
+    out
+}
+
 /// `SecretSeedsTracker.SetstringsFromConfig` (`Main.cs:4816`): the
-/// `"SecretSeeds"` string array out of the whole-file value. A missing key or
-/// a non-array keeps the empty start (`SecretSeedsTracker.cs:8`).
+/// `"SecretSeeds"` string array out of the whole-file value, normalised by
+/// `PrepareInterface` (resolve, drop unknown, dedupe, canonical unlock text,
+/// sort). A missing key or a non-array keeps the empty start
+/// (`SecretSeedsTracker.cs:8`).
 fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
-    v.get("SecretSeeds")
+    let raw: Vec<String> = v
+        .get("SecretSeeds")
         .and_then(|seeds| seeds.as_array())
         .map(|seeds| {
             seeds
@@ -2053,7 +2295,8 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
                 .filter_map(|s| s.as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    normalise_secret_seeds(&raw)
 }
 
 /// One R/G/B/A token of a colour dict as a `byte`. Json.NET deserialises the
@@ -2063,12 +2306,8 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
 /// through `Convert.ChangeType` (`"10"` → 10). Anything else is invalid.
 fn dict_channel_byte(token: &str) -> Option<u8> {
     let t = token.trim().trim_end_matches('}').trim();
-    let t = t
-        .strip_prefix('"')
-        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-        .unwrap_or(t)
-        .trim();
-    let value: i64 = t.parse().ok()?;
+    let t = json_bare_string(t);
+    let value: i64 = t.trim().parse().ok()?;
     u8::try_from(value).ok()
 }
 
@@ -2501,6 +2740,39 @@ mod tests {
         assert!(secret_seeds_from_value(&v).is_empty());
     }
 
+    /// c2291: `SecretSeedsTracker.PrepareInterface`
+    /// (`SecretSeedsTracker.cs:21-40`) resolves every stored text through
+    /// `CheckInputForSecretSeed` (`WorldGen.cs:505-506` sets
+    /// `TextThatWasUsedToUnlock = Regex.Replace(input, "[^a-zA-Z0-9 ]+", "")`),
+    /// drops unknown seeds, keeps one entry per registry seed (`Distinct()`),
+    /// replaces the text with the canonical `TextThatWasUsedToUnlock` and
+    /// sorts; `AddSeedToTrack` (`:47-55`) stores the filtered text too.
+    #[test]
+    fn secret_seeds_normalise_like_prepare_interface() {
+        let v: serde_json::Value = serde_json::from_str(
+            "{\"SecretSeeds\":[\"unknown seed\",\"Pumpkin Season!!\",\"arachnophobia\",\
+             \"pumpkinseason\",\"ARACHNOPHOBIA?\"]}",
+        )
+        .unwrap();
+        // `Pumpkin Season!!` and `pumpkinseason` are the same registry seed
+        // (`Distinct()` keeps one); `CheckInputForSecretSeed` writes the text
+        // on the shared registry object, so the later spelling wins; the
+        // result is sorted like `_seedsForConfig.Sort()`.
+        assert_eq!(
+            secret_seeds_from_value(&v),
+            ["ARACHNOPHOBIA", "pumpkinseason"]
+        );
+        let loaded = Settings::from_config_text(
+            "{\"SecretSeeds\":[\"unknown seed\",\"ARACHNOPHOBIA?\"]}",
+        );
+        assert_eq!(loaded.secret_seeds, ["ARACHNOPHOBIA"]);
+        let mut s = Settings::default();
+        assert!(s.track_secret_seed("Arachnophobia!!"));
+        assert!(!s.track_secret_seed("arachnophobia"), "same registry seed");
+        assert!(s.track_secret_seed("pumpkin season"));
+        assert_eq!(s.secret_seeds, ["Arachnophobia", "pumpkin season"]);
+    }
+
     /// a19-settings-tests-1-1 — `Settings::save`/`load` driven end to end
     /// through a scratch file (the real `config.json` is never touched): the
     /// document the writer emits is what the reader parses, including the
@@ -2779,22 +3051,57 @@ mod tests {
                 "{token} follows Preferences.Get<bool>"
             );
         }
-        // A rejected token keeps the value an earlier line set, not a constant:
-        // `configuration.Get(name, ref Player.Settings.CraftFromNearbyChests)`
-        // passes the field itself as the default (`Main.cs:4807`).
+        // c2293: `Preferences.Load` deserialises into
+        // `Dictionary<string, object>` (`IO/Preferences.cs:78-79`), so a
+        // repeated key keeps the LAST value; `configuration.Get(name, ref
+        // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4807`) then reads
+        // it once and a failed `Convert.ChangeType` returns the `ref` default —
+        // the static `true` (`Player.cs:356`), not the earlier line's `false`.
         let s = Settings::parse(
             "{\n \"CraftFromNearbyChests\": false,\n \
              \"CraftFromNearbyChests\": \"maybe\"\n}",
         );
         assert!(
-            !s.craft_from_nearby_chests,
-            "the failed convert keeps the earlier false"
+            s.craft_from_nearby_chests,
+            "the last duplicate wins and its failed convert keeps the static true"
         );
         // A key absent from the file leaves the default alone.
         assert!(
             Settings::parse("{}").craft_from_nearby_chests,
             "Player.cs:406"
         );
+    }
+
+    /// c2293: `Preferences.Load` deserialises the document into
+    /// `Dictionary<string, object>` (`IO/Preferences.cs:78-79`) — one entry
+    /// per key, the last JSON occurrence wins — and `LoadSettings` reads each
+    /// key once via `Get(name, ref field)` (`IO/Preferences.cs:193-224`), so a
+    /// failed conversion keeps the static default instead of an earlier line.
+    #[test]
+    fn duplicate_keys_keep_the_last_value_before_conversion() {
+        // The last duplicate is a valid value: it wins over the earlier one.
+        let s = Settings::parse(
+            "{\n \"WorldRollbacksToKeep\": 5,\n \"WorldRollbacksToKeep\": 7\n}",
+        );
+        assert_eq!(s.world_rollbacks_to_keep, 7);
+        // The last duplicate is unconvertible: `Get<int>` catches and returns
+        // the seed (`WorldRollingBackupsCountToKeep = 2`, `Main.cs:1206`).
+        let s = Settings::parse(
+            "{\n \"WorldRollbacksToKeep\": 5,\n \"WorldRollbacksToKeep\": \"many\"\n}",
+        );
+        assert_eq!(s.world_rollbacks_to_keep, 2);
+        // The whole-file reader gets the same result through serde_json's
+        // last-wins map.
+        let s = Settings::from_config_text(
+            "{\"WorldRollbacksToKeep\":5,\"WorldRollbacksToKeep\":\"many\"}",
+        );
+        assert_eq!(s.world_rollbacks_to_keep, 2);
+        // Distinct alias spellings are two dictionary keys; the line order
+        // still decides which arm runs last (`HidePassword`/`HidePasswords`).
+        let s = Settings::parse(
+            "{\n \"HidePassword\": false,\n \"HidePasswords\": true\n}",
+        );
+        assert!(s.hide_password);
     }
 
     #[test]
@@ -3771,15 +4078,19 @@ mod tests {
                 .quality,
                 255
             );
-            // A failed conversion keeps the *earlier* line's value, not the
-            // zero default — `Get(name, ref qaStyle)` passes the field itself.
+            // c2293: `Preferences.Load` deserialises into
+            // `Dictionary<string, object>` (`IO/Preferences.cs:78-79`), so the
+            // repeated key's LAST value (`"x"`) is the one read; its failed
+            // `Convert.ChangeType` throws inside `Get` and returns the `ref`
+            // default — `qaStyle` is still its static 0 (`Main.cs:776`,
+            // `:4628`), not the earlier line's `1`.
             assert_eq!(
                 Settings::parse(&format!(
                     "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 1,\n \"{key}\": \"x\"\n}}"
                 ))
                 .quality,
-                1,
-                "a bad token keeps the value the earlier line set"
+                0,
+                "the last duplicate wins and its failed convert keeps 0"
             );
             assert_eq!(
                 Settings::parse(&format!(
@@ -3860,11 +4171,17 @@ mod tests {
                 "{key}={token} follows Preferences.Get<bool>"
             );
         }
-        // The rejected token keeps the value an earlier line set — `Get(name,
-        // ref currentValue)` passes the field itself as the default.
+        // c2293: `Preferences.Load` keeps the LAST duplicate key's value
+        // (`IO/Preferences.cs:78-79`); `"TRUE!"` fails `Convert.ToBoolean`, so
+        // `Get("GoreVisualsAllowed", ref ChildSafety.Disabled)` (`Main.cs:4606`)
+        // returns the `ref` default — the static `ChildSafety.Disabled = true`
+        // (`ChildSafety.cs:15`), not the earlier `false`.
         let text = "{\n \"GoreVisualsAllowed\": false,\n \
                     \"GoreVisualsAllowed\": \"TRUE!\"\n}";
-        assert!(!Settings::parse(text).blood, "the failed convert keeps false");
+        assert!(
+            Settings::parse(text).blood,
+            "the failed convert keeps the static true"
+        );
         // A key absent from the file keeps the default.
         assert!(Settings::parse("{}").blood);
         assert!(Settings::parse("{}").pickup_text);
@@ -3901,6 +4218,17 @@ mod tests {
         assert_eq!(pref_u8("300", 9), 9, "byte overflow throws in .NET");
         assert_eq!(pref_u8("-1", 9), 9, "a negative byte throws in .NET");
         assert_eq!(pref_u8("\"42\"", 9), 42, "a quoted byte parses");
+        // c2294: a quoted JSON string goes through `Convert.ChangeType(string,
+        // typeof(int))` → `Int32.Parse` (`IO/Preferences.cs:209-213`), which
+        // throws `FormatException` for `"2.5"`; only a JSON number is rounded by
+        // `Convert.ToInt32(double)`.
+        assert_eq!(pref_num::<i32>("\"2.5\"", 7), 7, "string int parse rejects .5");
+        assert_eq!(pref_num::<i32>("\"3.5\"", 7), 7);
+        assert_eq!(pref_num::<i32>("\"1e3\"", 7), 7, "Int32.Parse rejects exponent");
+        assert_eq!(pref_num::<i32>("\" 7 \"", 0), 7, "Int32.Parse trims whitespace");
+        assert_eq!(pref_num::<i32>("\"true\"", 5), 5, "string \"true\" is not bool 1");
+        assert_eq!(pref_u8("\"42.5\"", 9), 9, "Byte.Parse rejects a fraction");
+        assert_eq!(pref_num::<f32>("\"1.5\"", 0.0), 1.5, "Single.Parse accepts .5");
         // A malformed `FrameSkipMode` must not suppress the `FrameSkip`
         // fallback (`Main.cs:4631-4654`): the mode arm leaves the seen flag
         // clear, so the later bool still resolves On (1).
@@ -4031,5 +4359,169 @@ mod tests {
         );
         // The wanted value is what persists, unclamped (`Main.cs:4201`).
         assert!((s.ui_scale - 1.2).abs() < 1e-6);
+    }
+
+    /// c2286: `MinimapFrameManager.Configuration_OnLoad` reads
+    /// `Get("MinimapFrame", "Default")` (`MinimapFrameManager.cs:13`), then
+    /// `SelectionHolder.SetActiveFrame` resolves the name against `Options`
+    /// (filled Default-first, `:25-33`) and falls back to
+    /// `Options.Values.First()` = `"Default"` (`SelectionHolder.cs:73-88`),
+    /// storing that canonical key back so a later save writes it. An unknown
+    /// name therefore normalises to `"Default"` on load.
+    #[test]
+    fn minimap_frame_normalises_unknown_names_to_default() {
+        assert_eq!(
+            Settings::parse("{\n \"MinimapFrame\": \"Golden\"\n}").minimap_frame,
+            "Golden"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"MinimapFrame\": \"Valkyrie\"\n}").minimap_frame,
+            "Valkyrie"
+        );
+        for bad in ["\"Nope\"", "\"\"", "5", "null", "true"] {
+            let s = Settings::parse(&format!("{{\n \"MinimapFrame\": {bad}\n}}"));
+            assert_eq!(
+                s.minimap_frame, "Default",
+                "{bad} resolves to the first registered frame"
+            );
+            assert!(
+                s.to_json().contains("\"MinimapFrame\": \"Default\""),
+                "{bad} saves the canonical key"
+            );
+        }
+        let compact = Settings::from_config_text("{\"MinimapFrame\":\"Nope\"}");
+        assert_eq!(compact.minimap_frame, "Default");
+    }
+
+    /// c2288: the pre-1.3 `ThickMouseEdges` block (`Main.cs:4824-4837`):
+    /// `uint currentValue10 = 0u; configuration.Get(
+    /// "ThickMouseEdgesPackedColor", ref currentValue10);
+    /// MouseBorderColor.PackedValue = currentValue10;` — the packed colour is
+    /// assigned unconditionally, so a missing/unconvertible key becomes 0
+    /// (`[0, 0, 0, 0]`), and a quoted numeric string converts through
+    /// `Convert.ChangeType` (`IO/Preferences.cs:209-213`).
+    #[test]
+    fn legacy_thick_mouse_edges_packed_color_defaults_to_zero() {
+        let missing = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 162,\n \"ThickMouseEdges\": true\n}",
+        );
+        assert_eq!(missing.mouse_border_color, [0, 0, 0, 0]);
+        // 1234 = 0x000004D2: R in the low byte, G next (XNA PackedValue).
+        let packed = 1234u32;
+        let quoted = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 162,\n \"ThickMouseEdges\": true,\n \
+             \"ThickMouseEdgesPackedColor\": \"1234\"\n}",
+        );
+        assert_eq!(
+            quoted.mouse_border_color,
+            [
+                packed as u8,
+                (packed >> 8) as u8,
+                (packed >> 16) as u8,
+                (packed >> 24) as u8,
+            ]
+        );
+        // A bad token keeps the 0 `ref` seed.
+        let bad = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 162,\n \"ThickMouseEdges\": true,\n \
+             \"ThickMouseEdgesPackedColor\": \"not a number\"\n}",
+        );
+        assert_eq!(bad.mouse_border_color, [0, 0, 0, 0]);
+        // `ThickMouseEdges` false skips the whole block; a v329 file never
+        // enters it (`currentValue <= 162`).
+        let off = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 162,\n \"ThickMouseEdges\": false,\n \
+             \"ThickMouseEdgesPackedColor\": 99\n}",
+        );
+        assert_eq!(off.mouse_border_color, [64, 64, 64, 64]);
+        let current = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 329,\n \"ThickMouseEdges\": true,\n \
+             \"ThickMouseEdgesPackedColor\": 99\n}",
+        );
+        assert_eq!(current.mouse_border_color, [64, 64, 64, 64]);
+    }
+
+    /// c2289: `SaveSettings` puts the live `float`s (`Main.cs:4377-4379`,
+    /// `:4451-4453`) and `Preferences.Save` serialises `_data` through
+    /// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`), which writes
+    /// Newtonsoft's round-trip float text — not `{:.3}`. The 1440p pick
+    /// `1440f / 1080f * 1.1f` (`Main.cs:4513`) is `1.4666667`, not `1.467`.
+    #[test]
+    fn float_settings_save_full_f32_precision() {
+        let mut s = Settings::default();
+        s.ui_scale = 1440.0f32 / 1080.0 * 1.1;
+        s.zoom = 1.234_567_9;
+        s.music_volume = 0.1;
+        s.sound_volume = 0.333_333_34;
+        s.ambient_volume = 0.123_456_79;
+        s.map_scale = 0.7;
+        let json = s.to_json();
+        assert!(
+            json.contains("\"UIScale\": 1.4666667,"),
+            "the 1440p pick keeps its full f32 value: {json}"
+        );
+        assert!(
+            !json.contains("\"UIScale\": 1.467"),
+            "not rounded to 3 decimals"
+        );
+        // Newtonsoft's `EnsureDecimalPlace` writes the default `1f` as `1.0`.
+        assert!(
+            Settings::default().to_json().contains("\"Zoom\": 1.0,"),
+            "a whole f32 keeps its decimal place"
+        );
+        for (key, value) in [
+            ("Zoom", s.zoom),
+            ("VolumeMusic", s.music_volume),
+            ("VolumeSound", s.sound_volume),
+            ("VolumeAmbient", s.ambient_volume),
+            ("MapScale", s.map_scale),
+        ] {
+            assert!(
+                json.contains(&format!("\"{key}\": {value},")),
+                "{key} writes its shortest round-trip f32: {json}"
+            );
+        }
+        let back = Settings::parse(&json);
+        assert_eq!(back.ui_scale, s.ui_scale);
+        assert_eq!(back.zoom, s.zoom);
+        assert_eq!(back.music_volume, s.music_volume);
+        assert_eq!(back.sound_volume, s.sound_volume);
+        assert_eq!(back.ambient_volume, s.ambient_volume);
+        assert_eq!(back.map_scale, s.map_scale);
+    }
+
+    /// c2290: `Preferences.Save` serialises with `JsonConvert.SerializeObject`
+    /// (`IO/Preferences.cs:135`) and `Preferences.Load` deserialises with
+    /// `JsonConvert.DeserializeObject` (`:79`), so the escapes [`json_escape`]
+    /// writes must decode symmetrically on the parse side.
+    #[test]
+    fn json_strings_escape_and_unescape_symmetrically() {
+        for text in [
+            "plain",
+            "a\"b",
+            "a\\b",
+            "line1\nline2",
+            "tab\there",
+            "cr\r",
+            "\u{0001}",
+        ] {
+            let encoded = format!("\"{}\"", json_escape(text));
+            assert_eq!(json_bare_string(&encoded), text, "round trip {text:?}");
+        }
+        // JSON `\uXXXX` and a surrogate pair decode like Json.NET's reader.
+        assert_eq!(json_bare_string("\"\\u0041\\u00e9\""), "Aé");
+        assert_eq!(json_bare_string("\"\\ud83d\\ude00\""), "😀");
+        // The string arms use the decoded text: `Gol\u0064en` is `"Golden"`.
+        assert_eq!(
+            Settings::parse("{\n \"MinimapFrame\": \"Gol\\u0064en\"\n}").minimap_frame,
+            "Golden"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"PlayerResourcesSet\": \"Horizontal\\u0042ars\"\n}")
+                .resource_sets,
+            "HorizontalBars"
+        );
+        // An unquoted token stays raw (the line parser's legacy form).
+        assert_eq!(json_bare_string("174"), "174");
     }
 }
