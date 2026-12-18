@@ -11252,6 +11252,10 @@ pub(crate) struct DropCtx {
     pub underworld_layer: i32,
     pub max_tiles_y: i32,
     pub hard_mode: bool,
+    /// `SavedOreTiers.Silver` (`World.ore_tiers.silver`, `WorldGen.cs:11313-
+    /// 11318`): 168 = the silver roll. The hardmode pot arrow reads it
+    /// (`:58192`: `SavedOreTiers.Silver != 168 ? 278 : 4915`).
+    pub silver_tier: i32,
     /// `Main.expertMode` (`App::expert_mode`: the world GameMode / creative
     /// override + the For-the-Worthy bump) / `Main.dontStarveWorld` (the
     /// `DONT_STARVE` seed bit). Tests still flip them directly.
@@ -11278,8 +11282,25 @@ pub(crate) struct DropCtx {
     /// (`Player.cs:18236-18239` → the closest player's `luck`) — the Coin
     /// Portal roll (`WorldGen.cs:57176`, W4-f32). No player reads 0.
     pub luck: f32,
+    /// `NPC.downed*` (`NPC.cs:6340-6380`, the `World` latches): the twelve
+    /// `SpawnThingsFromPot` coin `×1.1f` flags (`WorldGen.cs:58288-58335`),
+    /// C# order (boss 1/2/3, mech 1-3, plant, queen bee, golem, pirates,
+    /// goblins, frost).
+    pub downed_boss1: bool,
+    pub downed_boss2: bool,
+    pub downed_boss3: bool,
+    pub downed_mech_boss1: bool,
+    pub downed_mech_boss2: bool,
+    pub downed_mech_boss3: bool,
+    pub downed_plant_boss: bool,
+    pub downed_queen_bee: bool,
+    pub downed_golem: bool,
+    pub downed_pirates: bool,
+    pub downed_goblins: bool,
+    pub downed_frost: bool,
     /// `player2.Zone*` — the scene metrics refresh at the player centre;
-    /// `ZoneGlowshroom` has no port metric (false, phase-5 ANALYSIS).
+    /// `ZoneGlowshroom` (`:58155-58159`) rides the player's own `zones`
+    /// snapshot (`Player.ZoneGlowshroom`, the `npcs.rs` spawn-flags read).
     pub zone_hallow: bool,
     pub zone_crimson: bool,
     pub zone_corrupt: bool,
@@ -11399,6 +11420,7 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
         underworld_layer: app.world.height - 200,
         max_tiles_y: app.world.height,
         hard_mode: app.world.hard_mode,
+        silver_tier: app.world.ore_tiers.silver,
         expert_mode: app.expert_mode(),
         // M5-SEED-1: `Main.dontStarveWorld` (`editing.rs`'s fruit/pot
         // branches, `:1437-1474`) — the world's own flag replaces the
@@ -11423,10 +11445,24 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
         // `Player.GetClosestRollLuck`'s luck (`Player.cs:18236-18239`) —
         // the Coin Portal roll's input (W4-f32).
         luck: app.player.as_ref().map_or(0.0, |p| p.luck()),
+        downed_boss1: app.world.downed_eoc, // `NPC.downedBoss1`
+        downed_boss2: app.world.downed_eow, // `NPC.downedBoss2`
+        downed_boss3: app.world.downed_skeletron, // `NPC.downedBoss3`
+        downed_mech_boss1: app.world.downed_mech_boss1,
+        downed_mech_boss2: app.world.downed_mech_boss2,
+        downed_mech_boss3: app.world.downed_mech_boss3,
+        downed_plant_boss: app.world.downed_plant_boss,
+        downed_queen_bee: app.world.downed_queen_bee,
+        downed_golem: app.world.downed_golem,
+        downed_pirates: app.world.downed_pirates,
+        downed_goblins: app.world.downed_goblins,
+        downed_frost: app.world.downed_frost,
         zone_hallow: app.scene_metrics.zone_hallow,
         zone_crimson: app.scene_metrics.zone_crimson,
         zone_corrupt: app.scene_metrics.zone_corrupt,
-        zone_glowshroom: false,
+        // `player2.ZoneGlowshroom` (`WorldGen.cs:58155-58159`) — the player's
+        // own zone snapshot (the `npcs.rs` spawn-flags read).
+        zone_glowshroom: app.player.as_ref().is_some_and(|p| p.zones.glowshroom),
     }
 }
 
@@ -12562,7 +12598,7 @@ fn pot_luck_range(num: f32) -> i32 {
 /// short-circuits): the Beenade (tenth anniversary :57167), the dontStarve
 /// fruit (behind `ctx.dont_starve`), the getGoodWorld bomb, every
 /// remixWorld branch and the netMode-2 wormhole. The boss-downed `×1.1`
-/// flags (:57706-57750) have no port state — all false.
+/// flags (:58288-58335) ride the `ctx.downed_*` world latches (`coin_drops`).
 fn spawn_things_from_pot(
     ctx: &DropCtx,
     style: i32,
@@ -12683,11 +12719,16 @@ fn spawn_things_from_pot(
             arrow = 265;
         } else if ctx.hard_mode {
             // `Main.rand.Next(2) != 0 ? 47 : (SavedOreTiers.Silver != 168 ?
-            // 278 : 4915)` — hardmode ore tiers are not ported.
+            // 278 : 4915)` (`WorldGen.cs:58184-58194`) — the silver tier is
+            // the world's `ore_tiers.silver` (168 = the silver roll, `:11313-
+            // 11318`): 168 pairs with the Tungsten Bullet 4915, else the
+            // Silver Bullet 278.
             arrow = if main_rng.next_range(0, 2) != 0 {
                 47
-            } else {
+            } else if ctx.silver_tier != 168 {
                 278
+            } else {
+                4915
             };
         }
         return (vec![(arrow, stack)], false);
@@ -12897,9 +12938,9 @@ fn torch_drop(
 }
 
 /// The coin tail of [`spawn_things_from_pot`] (`WorldGen.cs:57649-57810`):
-/// the `genRand` base, the depth/roll/expert/style multipliers and the
-/// denomination split. The twelve boss-downed `×1.1` flags have no port
-/// state (all false).
+/// the `genRand` base, the depth/roll/expert/style multipliers, the twelve
+/// boss-downed `×1.1f` flags (`:58288-58335`, the `ctx.downed_*` world
+/// latches) and the denomination split.
 fn coin_drops(
     ctx: &DropCtx,
     num: f32,
@@ -12945,6 +12986,28 @@ fn coin_drops(
         }
     }
     num17 *= num;
+    // `:58288-58335` — the twelve boss-downed `×1.1f` multipliers, in C#
+    // order (boss 1/2/3, mech 1-3, plant, queen bee, golem, pirates,
+    // goblins, frost). Every factor is the same 1.1f, so the loop applies
+    // the C# multiplication count and sequence.
+    for downed in [
+        ctx.downed_boss1,
+        ctx.downed_boss2,
+        ctx.downed_boss3,
+        ctx.downed_mech_boss1,
+        ctx.downed_mech_boss2,
+        ctx.downed_mech_boss3,
+        ctx.downed_plant_boss,
+        ctx.downed_queen_bee,
+        ctx.downed_golem,
+        ctx.downed_pirates,
+        ctx.downed_goblins,
+        ctx.downed_frost,
+    ] {
+        if downed {
+            num17 *= 1.1;
+        }
+    }
     split_coins(num17, main_rng)
 }
 
@@ -13781,15 +13844,20 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
             if !adjust_plants(app, tx, ty) {
                 return false;
             }
-        } else if !cut_plants_for_placement(app, tx, ty, kind) {
+        } else if !cut_plants_for_placement(app, tx, ty, kind) && kind != 3 {
+            // `Player.cs:41745-41756` — the `createTile == 3` flower override
+            // overwrites the flag2 cut rule's `canPlace = false` (`:41723`/
+            // `:41728`) with `IsFitToPlaceFlowerIn(..., 3)`, so the cut rule
+            // never refuses a flower click.
             return false;
         }
         // S1-P-i42 — the torch family's support flatten
         // (`PlaceThing_Tiles_BlockPlacementForAssortedThings`,
-        // `Player.cs:41114-41146`): a sloped/half-brick support below/left/
+        // `Player.cs:41507-41545`): a sloped/half-brick support below/left/
         // right is pounded flat (`WorldGen.SlopeTile`) BEFORE the support
         // type check, so the torch can stand on it. Runs only when no
-        // `SolidTileNoAttach` support already holds (the C#'s outer gate).
+        // `SolidTileNoAttach` support already holds and the target cell has
+        // no wall (the C# `else` arm, `:41507-41513`).
         if kind == 4 {
             flatten_torch_supports(app, tx, ty);
         }
@@ -13797,8 +13865,10 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
     if legacy_precheck_applies(kind, style) && !can_place(app, tx, ty) {
         return false;
     }
-    // `Player.cs:41349-41356`: a fitting flower cell kills the existing plant
-    // (`WorldGen.KillTile`) before `createTile == 3` writes the new one.
+    // `Player.cs:41745-41756`: `createTile == 3` sets `canPlace =
+    // WorldGen.IsFitToPlaceFlowerIn(tileTargetX, tileTargetY, 3)` (enforced by
+    // the legacy `can_place` precheck above) and kills the existing plant
+    // (`WorldGen.KillTile`) before the flower writes.
     if kind == 3 && app.world.tile(tx, ty).is_some_and(|t| t.active()) {
         break_tile(app, tx, ty);
     }
@@ -13807,26 +13877,32 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
 
 /// The torch support flatten of
 /// `PlaceThing_Tiles_BlockPlacementForAssortedThings`
-/// (`Player.cs:41114-41146`): when no `SolidTileNoAttach` support holds the
-/// cell below/left/right, the first sloped/half-brick non-platform support
-/// in the C#'s priority order (below → left → right) is pounded flat
-/// (`WorldGen.SlopeTile`, `:41120`/`:41131`/`:41140`). The Dig sound the
-/// flatten plays (`WorldGen.cs:80782`) rides the `UpdatePlayers` stream
-/// (placement runs under the `Main.cs:17754` swap); the `KillTile(fail,
-/// effectOnly)` dust (`:80780`) is the documented visual skip.
+/// (`Player.cs:41507-41545`): when the target cell has no wall and no
+/// `SolidTileNoAttach` support holds the cell below/left/right, the first
+/// sloped/half-brick non-platform support in the C#'s priority order
+/// (below → left → right) is pounded flat (`WorldGen.SlopeTile`,
+/// `:41519`/`:41530`/`:41539`). The Dig sound the flatten plays
+/// (`WorldGen.cs:80782`) rides the `UpdatePlayers` stream (placement runs
+/// under the `Main.cs:17754` swap); the `KillTile(fail, effectOnly)` dust
+/// (`:80780`) is the documented visual skip.
 fn flatten_torch_supports(app: &mut App, tx: i32, ty: i32) {
-    // `:41114` — the outer gate: any flat attachable support already holds.
+    // `:41507-41510` — a wall-backed target takes the `canPlace = true` arm;
+    // the `else` (this flatten + the support type check) never runs.
+    if app.world.tile(tx, ty).is_some_and(|t| t.wall > 0) {
+        return;
+    }
+    // `:41513` — the outer gate: any flat attachable support already holds.
     if tr_core::edit::solid_tile_no_attach(&app.world, tx, ty + 1)
         || tr_core::edit::solid_tile_no_attach(&app.world, tx - 1, ty)
         || tr_core::edit::solid_tile_no_attach(&app.world, tx + 1, ty)
     {
         return;
     }
-    // The C#'s if/else-if chain (`:41116`/`:41127`/`:41138`): the FIRST
+    // The C#'s if/else-if chain (`:41515`/`:41526`/`:41537`): the FIRST
     // sloped/half-brick support in below → left → right order takes the
     // branch; it is pounded flat only when not a platform (the platform
-    // check sits INSIDE the below/left arms, `:41118`/`:41129`, and in the
-    // right arm's condition, `:41138`). The outer gate already proved all
+    // check sits INSIDE the below/left arms, `:41517`/`:41528`, and in the
+    // right arm's condition, `:41537`). The outer gate already proved all
     // three are not-attach, so the repeated `!SolidTileNoAttach` conjuncts
     // inside are redundant. A platform support consumes its branch without
     // flattening (no fall-through to the next arm).
@@ -14026,7 +14102,7 @@ fn is_bottom_of_tree_trunk_no_roots(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `Player.TryReplantingTree` (`Player.cs:45804-45822`): the Acorn Axe's
+/// `Player.TryReplantingTree` (`Player.cs:46280-46298`): the Acorn Axe's
 /// felled-base replant — `TileObject.CanPlace(tileTargetX, tileTargetY, 20,
 /// 0, direction)` then `TileObject.Place` + `SquareTileFrame`. No item is
 /// consumed (the axe is a tool, not the acorn); the placement rolls ride the
@@ -14053,10 +14129,12 @@ fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
         return;
     };
     let placed = tr_core::tileobject::place(&mut app.world, &instance);
-    // `WorldGen.SquareTileFrame(tileTargetX, tileTargetY)` (:45813) runs
-    // unconditionally after the Place attempt (the C# calls it before the
-    // `if (flag)` net/placement-hook tail).
-    tr_core::framing::reframe_area(&mut app.world, tx, ty, 2, true);
+    // `WorldGen.SquareTileFrame(tileTargetX, tileTargetY)` (`Player.cs:46289`,
+    // `WorldGen.cs:81694-81705`) runs unconditionally after the Place attempt
+    // (the C# calls it before the `if (flag)` net/placement-hook tail) and is
+    // the TILE-only 3×3 reframe: `reframe_tiles_area`, never the wall-framing
+    // `reframe_area` (`SquareWallFrame` is a separate method).
+    tr_core::framing::reframe_tiles_area(&mut app.world, tx, ty, 2, true);
     if placed {
         // `TileObjectData.CallPostPlacementPlayerHook(tileTargetX, tileTargetY,
         // 20, 0, direction, objectData.alternate, objectData)`
@@ -14554,7 +14632,7 @@ fn get_smart_platform_slope(world: &tr_core::World, x: i32, y: i32) -> i32 {
     result
 }
 
-/// `PlaceIt_SpinSmartPlatform` (`Player.cs:40671-40770`).
+/// `PlaceIt_SpinSmartPlatform` (`Player.cs:41068-41164`).
 fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
     if !td::SET_PLATFORMS.has(kind) || !tr_core::smart_cursor::SMART_CURSOR_IS_USED {
         return;
@@ -14581,7 +14659,10 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
         if platform(&app.world, tx + nx, ty + ny)
             && app.world.tile(tx + nx, ty + ny).is_some_and(|t| t.slope() == 0)
         {
-            let next2 = app.world.tile(tx + 2 * nx, ty + 2 * ny);
+            // `Player.cs:41109` — the guard cell is `tile[num + num3 + num3,
+            // num2 + num4]` (one row down), NOT the second-step cell
+            // `(num + 2*num3, num2 + 2*num4)` read at `:41113`.
+            let next2 = app.world.tile(tx + 2 * nx, ty + ny);
             let next2_ok = next2.is_none_or(|t| {
                 !(t.active() && td::SET_PLATFORMS.has(t.kind) && t.half_brick())
             });
@@ -24223,6 +24304,189 @@ mod tests {
         assert_eq!(loot, vec![(8, base)]);
     }
 
+    /// c2716 — the hardmode pot arrow reads `SavedOreTiers.Silver`
+    /// (`WorldGen.cs:58192`): `Next(2) != 0` → 47 (Unholy Arrow), else the
+    /// tier's bullet — 278 Silver when the world did not roll the 168
+    /// tungsten tier (`:11313-11318`) and 4915 Tungsten when it did.
+    #[test]
+    fn pot_hardmode_arrow_follows_the_saved_silver_tier() {
+        let gen_seed = gen_seed_clean();
+        // The first main seed whose replay lands `num11 == 2` and the
+        // hardmode `Next(2)` miss (the 278/4915 arm).
+        let mut seed = 0u64;
+        for cand in 0u64..1_000_000 {
+            let mut main = tr_core::UnifiedRandom::new(cand as i32);
+            if main.next_range(0, 500) == 0 {
+                continue;
+            }
+            if main.next_range(0, 45) == 0 {
+                continue;
+            }
+            if main.next_range(0, 7) != 2 {
+                continue;
+            }
+            let _stack = main.next_range(10, 21);
+            if main.next_range(0, 2) == 0 {
+                seed = cand;
+                break;
+            }
+        }
+        let mut main = tr_core::UnifiedRandom::new(seed as i32);
+        let _ = main.next_range(0, 500);
+        let _ = main.next_range(0, 45);
+        let _ = main.next_range(0, 7);
+        let stack = main.next_range(10, 21);
+        // y 500: below the rock layer (400: `flag` false) and above the
+        // underworld layer (800) — the hardmode arm owns the arrow.
+        let mut silver = pot_ctx();
+        silver.hard_mode = true;
+        silver.silver_tier = 9;
+        let (loot, _) = run_pot(&silver, 0, 500, gen_seed, seed, 0, 0);
+        assert_eq!(loot, vec![(278, stack)], "default silver tier → Silver Bullet");
+        let mut tungsten = pot_ctx();
+        tungsten.hard_mode = true;
+        tungsten.silver_tier = 168;
+        let (loot, _) = run_pot(&tungsten, 0, 500, gen_seed, seed, 0, 0);
+        assert_eq!(loot, vec![(4915, stack)], "tungsten tier (168) → Tungsten Bullet");
+        // `drop_ctx` carries the world's `ore_tiers.silver`.
+        let mut w = object_world();
+        w.ore_tiers.silver = 168;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        assert_eq!(drop_ctx(&app).silver_tier, 168);
+    }
+
+    /// c2717 — the `ZoneGlowshroom` torch arm (`WorldGen.cs:58155-58159`) is
+    /// live: `DropCtx.zone_glowshroom` rides the player's own
+    /// `zones.glowshroom` and `torch_drop` pays the extra `Next(2, 7)` plus
+    /// the Mushroom Torch 5293.
+    #[test]
+    fn pot_glowshroom_torch_arm_is_live() {
+        let seed = 0x1234u64;
+        let mut main = tr_core::UnifiedRandom::new(seed as i32);
+        let base = main.next_range(2, 7);
+        let mut glow = tr_core::UnifiedRandom::new(seed as i32);
+        let want = glow.next_range(2, 7) + glow.next_range(2, 7);
+        let mut ctx = pot_ctx();
+        ctx.zone_glowshroom = true;
+        let mut main = tr_core::UnifiedRandom::new(seed as i32);
+        let (kind, count) = torch_drop(&ctx, 0, 0, &mut main);
+        assert_eq!(kind, 5293, "the Mushroom Torch");
+        assert_eq!(count, want, "base + the glowshroom Next(2, 7)");
+        let plain = pot_ctx();
+        let mut main = tr_core::UnifiedRandom::new(seed as i32);
+        let (kind, count) = torch_drop(&plain, 0, 0, &mut main);
+        assert_eq!((kind, count), (8, base), "no glowshroom: the plain torch");
+        // `drop_ctx` carries `player.zones.glowshroom` (the `npcs.rs`
+        // spawn-flags read).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        let mut p = Player::spawn(&app.world);
+        p.zones.glowshroom = true;
+        app.player = Some(p);
+        assert!(drop_ctx(&app).zone_glowshroom, "the player's glowshroom zone");
+        app.player.as_mut().unwrap().zones.glowshroom = false;
+        assert!(!drop_ctx(&app).zone_glowshroom);
+    }
+
+    /// c2718 — the twelve boss-downed `×1.1f` multipliers of the pot's coin
+    /// tail (`WorldGen.cs:58288-58335`), in C# order between `num16 *= num`
+    /// and the denomination split.
+    #[test]
+    fn pot_coin_drops_apply_the_twelve_boss_down_multipliers() {
+        let gen_seed = gen_seed_clean();
+        let seed = main_seed_for_num11(6, 500, false);
+        // The replay oracle: the same draws, the style factor, then the
+        // twelve multipliers in C# order.
+        let replay = |ctx: &DropCtx| -> i64 {
+            let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
+            let _ = g.next_range(0, 35);
+            let _ = g.next_range(0, 45);
+            let mut num17 = 200.0f32 + g.next_range(-100, 101) as f32;
+            let mut main = UnifiedRandom::new(seed as i32);
+            let _ = main.next_range(0, 500);
+            let _ = main.next_range(0, 45);
+            let _ = main.next_range(0, 7);
+            num17 *= 1.25; // y 900 > maxTilesY 1000 - 250
+            num17 *= 1.0 + main.next_range(-20, 21) as f32 * 0.01;
+            if main.next_range(0, 4) == 0 {
+                num17 *= 1.0 + main.next_range(5, 11) as f32 * 0.01;
+            }
+            if main.next_range(0, 8) == 0 {
+                num17 *= 1.0 + main.next_range(10, 21) as f32 * 0.01;
+            }
+            if main.next_range(0, 12) == 0 {
+                num17 *= 1.0 + main.next_range(20, 41) as f32 * 0.01;
+            }
+            if main.next_range(0, 16) == 0 {
+                num17 *= 1.0 + main.next_range(40, 81) as f32 * 0.01;
+            }
+            if main.next_range(0, 20) == 0 {
+                num17 *= 1.0 + main.next_range(50, 101) as f32 * 0.01;
+            }
+            num17 *= pot_style_multiplier(0, false);
+            for downed in [
+                ctx.downed_boss1,
+                ctx.downed_boss2,
+                ctx.downed_boss3,
+                ctx.downed_mech_boss1,
+                ctx.downed_mech_boss2,
+                ctx.downed_mech_boss3,
+                ctx.downed_plant_boss,
+                ctx.downed_queen_bee,
+                ctx.downed_golem,
+                ctx.downed_pirates,
+                ctx.downed_goblins,
+                ctx.downed_frost,
+            ] {
+                if downed {
+                    num17 *= 1.1;
+                }
+            }
+            num17 as i64
+        };
+        // Classic world: the recorded witness baseline (no flag on).
+        let plain = pot_ctx();
+        let (loot, _) = run_pot(&plain, 0, 900, gen_seed, seed, 0, 0);
+        assert_eq!(coin_value(&loot), replay(&plain), "no flag: the baseline");
+        // One flag on (the first boss): ×1.1.
+        let mut one = pot_ctx();
+        one.downed_boss1 = true;
+        let (loot, _) = run_pot(&one, 0, 900, gen_seed, seed, 0, 0);
+        assert_eq!(coin_value(&loot), replay(&one), "downedBoss1 ×1.1");
+        assert!(
+            coin_value(&loot) > replay(&plain),
+            "the multiplier grows the pile"
+        );
+        // A later flag alone also counts.
+        let mut frost = pot_ctx();
+        frost.downed_frost = true;
+        let (loot, _) = run_pot(&frost, 0, 900, gen_seed, seed, 0, 0);
+        assert_eq!(coin_value(&loot), replay(&frost), "downedFrost ×1.1");
+        // All twelve on: the twelve ×1.1 in C# order.
+        let mut all = pot_ctx();
+        all.downed_boss1 = true;
+        all.downed_boss2 = true;
+        all.downed_boss3 = true;
+        all.downed_mech_boss1 = true;
+        all.downed_mech_boss2 = true;
+        all.downed_mech_boss3 = true;
+        all.downed_plant_boss = true;
+        all.downed_queen_bee = true;
+        all.downed_golem = true;
+        all.downed_pirates = true;
+        all.downed_goblins = true;
+        all.downed_frost = true;
+        let (loot, _) = run_pot(&all, 0, 900, gen_seed, seed, 0, 0);
+        assert_eq!(coin_value(&loot), replay(&all), "all twelve ×1.1");
+        assert!(
+            coin_value(&loot) > replay(&plain),
+            "1.1^12 grows the pile: {} vs {}",
+            coin_value(&loot),
+            replay(&plain)
+        );
+    }
+
     // DW-3.5: the >50 coin shrink — a 51-copper pot splits when the gate
     // roll hits and stays whole otherwise; value is always conserved.
     #[test]
@@ -24415,6 +24679,208 @@ mod tests {
         );
         // The staff item is not consumed.
         assert_eq!(app.inventory[app.selected].count, 1);
+    }
+
+    /// c2720 — the `createTile == 3` flower override (`Player.cs:41745-41756`)
+    /// overwrites the flag2 cut rule's `canPlace = false` (`:41723`/`:41728`):
+    /// a flower click on an existing flower or a potted flower answers
+    /// `canPlace = IsFitToPlaceFlowerIn(..., 3)`, kills the old plant and
+    /// places the fresh flower.
+    #[test]
+    fn flower_click_replaces_the_existing_flower_and_potted_flower() {
+        assert_eq!(registry::place_tile(4041), Some(3), "Flower Packet Blue");
+        // (a) An existing flower on grass.
+        let mut w = grass_floor_world();
+        set_tile(&mut w, 10, 19, 3);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.inventory[app.selected] = slot(4041, 2);
+        assert!(
+            use_tile_item(&mut app, 10, 19),
+            "the flower click is not refused"
+        );
+        let t = *app.world.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 3, "a fresh flower is in the cell");
+        assert_eq!(app.inventory[app.selected].count, 1, "one packet consumed");
+        // (b) A potted flower (clay pot 78 below).
+        let mut w = grass_floor_world();
+        let i = w.index(10, 19);
+        w.tiles[i] = Tile {
+            kind: 78,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.frame_important[78] = true;
+        set_tile(&mut w, 10, 18, 3);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.inventory[app.selected] = slot(4041, 2);
+        assert!(
+            use_tile_item(&mut app, 10, 18),
+            "the potted flower is replaced"
+        );
+        let t = *app.world.tile(10, 18).unwrap();
+        assert!(t.active() && t.kind == 3, "a fresh potted flower");
+        assert_eq!(app.inventory[app.selected].count, 1, "one packet consumed");
+        // (c) A flower click on stone soil still refuses (the override asks
+        // `IsFitToPlaceFlowerIn`).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        app.inventory[app.selected] = slot(4041, 2);
+        assert!(!use_tile_item(&mut app, 10, 19), "stone soil refuses the flower");
+        assert_eq!(app.inventory[app.selected].count, 2, "the packet kept");
+    }
+
+    /// c2720 — the torch flatten sits in the `else` of the wall arm
+    /// (`Player.cs:41507-41513`): a wall-backed target takes `canPlace = true`
+    /// and never pounds the sloped neighbour flat.
+    #[test]
+    fn torch_flatten_skips_wall_backed_targets() {
+        // `object_world` with a sloped dirt support below (10, 19): the
+        // flatten would slope it to 0.
+        let sloped_support = || {
+            let mut w = object_world();
+            let i = w.index(10, 20);
+            w.tiles[i] = Tile {
+                kind: 0, // dirt: solid, not NoAttach
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tiles[i].set_slope(1);
+            w
+        };
+        // Control (no wall): the sloped support is pounded flat ahead of the
+        // support check, then the torch stands on it.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = sloped_support();
+        app.inventory[app.selected] = slot(8, 5); // Torch → tile 4
+        assert!(use_tile_item(&mut app, 10, 19), "the torch places");
+        assert_eq!(
+            app.world.tile(10, 20).unwrap().slope(),
+            0,
+            "the open target flattens the sloped support"
+        );
+        assert!(
+            app.world.tile(10, 19).unwrap().active(),
+            "the torch in the cell"
+        );
+        // Wall-backed target: `canPlace = true` on the wall arm, the flatten
+        // never runs, the sloped support survives and the wall keeps the
+        // torch (`CheckTorch`'s `tile.wall > 0` arm).
+        let mut w = sloped_support();
+        let t = w.index(10, 19);
+        w.tiles[t].wall = 1;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.inventory[app.selected] = slot(8, 5);
+        assert!(use_tile_item(&mut app, 10, 19), "the wall torch places");
+        assert_eq!(
+            app.world.tile(10, 20).unwrap().slope(),
+            1,
+            "a wall-backed target never flattens the support"
+        );
+        assert!(
+            app.world.tile(10, 19).unwrap().active(),
+            "the torch stood on the wall"
+        );
+    }
+
+    /// c2721 — `TryReplantingTree`'s `WorldGen.SquareTileFrame`
+    /// (`Player.cs:46289`, `WorldGen.cs:81694-81705`) is the tile-only 3×3
+    /// pass: a wall inside the reframe square keeps its stored `wallFrame*`
+    /// (`reframe_tiles_area`, not the wall-framing `reframe_area`).
+    #[test]
+    fn try_replanting_tree_reframes_tiles_only() {
+        let mut w = axe_tree_world(5, 2, 4);
+        // Clear the trunk cells (the axe's job in the live loop) so the
+        // sapling's `CanPlace` holds at the base cell.
+        for dy in 0..4i32 {
+            let i = w.index(30, 260 - dy);
+            w.tiles[i].flags &= !FLAG_ACTIVE;
+        }
+        // A wall inside the radius-2 square with its canonical (0, 0) frame:
+        // `reframe_area` would rewrite it to the mask lookup, the C#
+        // `SquareTileFrame` never touches walls.
+        let i = w.index(28, 258);
+        w.tiles[i].wall = 1;
+        assert_eq!((w.tiles[i].wall_col(), w.tiles[i].wall_row()), (0, 0));
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        try_replanting_tree(&mut app, 30, 260);
+        let base = app.world.tile(30, 260).unwrap();
+        assert!(base.active() && base.kind == 20, "the sapling replanted");
+        let wall = *app.world.tile(28, 258).unwrap();
+        assert_eq!(wall.wall, 1, "the wall itself survives");
+        assert_eq!(
+            (wall.wall_col(), wall.wall_row()),
+            (0, 0),
+            "SquareTileFrame never frames the wall"
+        );
+    }
+
+    /// c2723 — the `tile2` guard of `PlaceIt_SpinSmartPlatform`
+    /// (`Player.cs:41108-41110`) reads `(num + 2*num3, num2 + num4)` — one row
+    /// down from the second-step `(num + 2*num3, num2 + 2*num4)` cell at
+    /// `:41113`.
+    #[test]
+    fn spin_smart_platform_guard_reads_the_right_row() {
+        let set_platform = |w: &mut World, x: i32, y: i32, half_brick: bool| {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile {
+                kind: 19,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            if half_brick {
+                w.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+            }
+        };
+        let fresh = || {
+            let mut w = World::new("t".into(), 40, 40);
+            w.frame_important = vec![false; td::TILE_COUNT];
+            w
+        };
+        // (a) The guard cell (tx + 2*nx, ty + ny) = (8, 9) is a half-brick
+        // platform: `!tile2.halfBrick()` is false, the C# skips the branch
+        // and (9, 9) is never sloped. The old ty + 2*ny read (8, 8) — empty —
+        // and sloped it.
+        let mut w = fresh();
+        set_platform(&mut w, 10, 10, false); // target platform
+        set_platform(&mut w, 9, 9, false); // smart slope 1's neighbour
+        set_platform(&mut w, 8, 9, true); // the guard cell
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        spin_smart_platform(&mut app, 10, 10, 19);
+        assert_eq!(
+            app.world.tile(9, 9).unwrap().slope(),
+            0,
+            "the half-brick guard cell blocks the neighbour slope"
+        );
+        assert_eq!(
+            app.world.tile(10, 10).unwrap().slope(),
+            1,
+            "the clicked platform takes the smart slope"
+        );
+        // (b) Control: the guard (8, 9) is empty → the branch runs: (9, 9)
+        // slopes and the second step reads (8, 8) = (tx + 2*nx, ty + 2*ny),
+        // which also slopes.
+        let mut w = fresh();
+        set_platform(&mut w, 10, 10, false);
+        set_platform(&mut w, 9, 9, false);
+        set_platform(&mut w, 8, 8, false);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        spin_smart_platform(&mut app, 10, 10, 19);
+        assert_eq!(
+            app.world.tile(9, 9).unwrap().slope(),
+            1,
+            "the empty guard enters the branch"
+        );
+        assert_eq!(
+            app.world.tile(8, 8).unwrap().slope(),
+            1,
+            "the second step reads num2 + 2*num4"
+        );
     }
 
     // DW-3.6: the Staff-of-Regrowth replant support matrix 78/380/579
