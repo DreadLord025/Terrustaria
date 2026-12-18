@@ -9643,6 +9643,11 @@ impl NpcKind {
                 | NpcKind::SandsharkCorrupt
                 | NpcKind::SandsharkCrimson
                 | NpcKind::SandsharkHallow
+                // F430 c1039 — the Moon Lord Core (398): SetDefaults writes
+                // `behindTiles = true` (`NPC.cs:14177`) next to `hide = true`
+                // (`:14178`); the head 396 (`:14122-14140`) and hand 397
+                // (`:14141-14159`) leave it false.
+                | NpcKind::MoonLordCore
         )
     }
 
@@ -12529,16 +12534,520 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         })
 }
 
-/// `NPCID.FromLegacyName` (`LoadNPCs:2900`) narrowed to the port's family: the
-/// legacy name is the English base name (`NPCID.cs:12085+`'s
-/// `LegacyNameToIdMap`), which the port's bestiary rows already carry. The
-/// "Little/Big <name>" sub-variant names and the unported NPCs map to nothing
-/// here — those records are parsed and discarded (recorded deviation).
+/// `NPCID.LegacyNameToIdMap` (`NPCID.cs:10462-10937`), verbatim: the 65
+/// negative variant ids (-1..-65) and 408 positive `NPCID` types behind
+/// `NPCID.FromLegacyName` (`NPCID.cs:12469-12476`). C# reads it through a
+/// dictionary; the source-order scan keeps the rows traceable to the C# table.
+const LEGACY_NAME_TO_ID: &[(&str, i32)] = &[
+    ("Slimeling", -1),
+    ("Slimer2", -2),
+    ("Green Slime", -3),
+    ("Pinky", -4),
+    ("Baby Slime", -5),
+    ("Black Slime", -6),
+    ("Purple Slime", -7),
+    ("Red Slime", -8),
+    ("Yellow Slime", -9),
+    ("Jungle Slime", -10),
+    ("Little Eater", -11),
+    ("Big Eater", -12),
+    ("Short Bones", -13),
+    ("Big Boned", -14),
+    ("Heavy Skeleton", -15),
+    ("Little Stinger", -16),
+    ("Big Stinger", -17),
+    ("Tiny Moss Hornet", -18),
+    ("Little Moss Hornet", -19),
+    ("Big Moss Hornet", -20),
+    ("Giant Moss Hornet", -21),
+    ("Little Crimera", -22),
+    ("Big Crimera", -23),
+    ("Little Crimslime", -24),
+    ("Big Crimslime", -25),
+    ("Small Zombie", -26),
+    ("Big Zombie", -27),
+    ("Small Bald Zombie", -28),
+    ("Big Bald Zombie", -29),
+    ("Small Pincushion Zombie", -30),
+    ("Big Pincushion Zombie", -31),
+    ("Small Slimed Zombie", -32),
+    ("Big Slimed Zombie", -33),
+    ("Small Swamp Zombie", -34),
+    ("Big Swamp Zombie", -35),
+    ("Small Twiggy Zombie", -36),
+    ("Big Twiggy Zombie", -37),
+    ("Cataract Eye 2", -38),
+    ("Sleepy Eye 2", -39),
+    ("Dialated Eye 2", -40),
+    ("Green Eye 2", -41),
+    ("Purple Eye 2", -42),
+    ("Demon Eye 2", -43),
+    ("Small Female Zombie", -44),
+    ("Big Female Zombie", -45),
+    ("Small Skeleton", -46),
+    ("Big Skeleton", -47),
+    ("Small Headache Skeleton", -48),
+    ("Big Headache Skeleton", -49),
+    ("Small Misassembled Skeleton", -50),
+    ("Big Misassembled Skeleton", -51),
+    ("Small Pantless Skeleton", -52),
+    ("Big Pantless Skeleton", -53),
+    ("Small Rain Zombie", -54),
+    ("Big Rain Zombie", -55),
+    ("Little Hornet Fatty", -56),
+    ("Big Hornet Fatty", -57),
+    ("Little Hornet Honey", -58),
+    ("Big Hornet Honey", -59),
+    ("Little Hornet Leafy", -60),
+    ("Big Hornet Leafy", -61),
+    ("Little Hornet Spikey", -62),
+    ("Big Hornet Spikey", -63),
+    ("Little Hornet Stingy", -64),
+    ("Big Hornet Stingy", -65),
+    ("Blue Slime", 1),
+    ("Demon Eye", 2),
+    ("Zombie", 3),
+    ("Eye of Cthulhu", 4),
+    ("Servant of Cthulhu", 5),
+    ("Eater of Souls", 6),
+    ("Devourer", 7),
+    ("Giant Worm", 10),
+    ("Eater of Worlds", 13),
+    ("Mother Slime", 16),
+    ("Merchant", 17),
+    ("Nurse", 18),
+    ("Arms Dealer", 19),
+    ("Dryad", 20),
+    ("Skeleton", 21),
+    ("Guide", 22),
+    ("Meteor Head", 23),
+    ("Fire Imp", 24),
+    ("Burning Sphere", 25),
+    ("Goblin Peon", 26),
+    ("Goblin Thief", 27),
+    ("Goblin Warrior", 28),
+    ("Goblin Sorcerer", 29),
+    ("Chaos Ball", 30),
+    ("Angry Bones", 31),
+    ("Dark Caster", 32),
+    ("Water Sphere", 33),
+    ("Cursed Skull", 34),
+    ("Skeletron", 35),
+    ("Old Man", 37),
+    ("Demolitionist", 38),
+    ("Bone Serpent", 39),
+    ("Hornet", 42),
+    ("Man Eater", 43),
+    ("Undead Miner", 44),
+    ("Tim", 45),
+    ("Bunny", 46),
+    ("Corrupt Bunny", 47),
+    ("Harpy", 48),
+    ("Cave Bat", 49),
+    ("King Slime", 50),
+    ("Jungle Bat", 51),
+    ("Doctor Bones", 52),
+    ("The Groom", 53),
+    ("Clothier", 54),
+    ("Goldfish", 55),
+    ("Snatcher", 56),
+    ("Corrupt Goldfish", 57),
+    ("Piranha", 58),
+    ("Lava Slime", 59),
+    ("Hellbat", 60),
+    ("Vulture", 61),
+    ("Demon", 62),
+    ("Blue Jellyfish", 63),
+    ("Pink Jellyfish", 64),
+    ("Shark", 65),
+    ("Voodoo Demon", 66),
+    ("Crab", 67),
+    ("Dungeon Guardian", 68),
+    ("Antlion", 69),
+    ("Spike Ball", 70),
+    ("Dungeon Slime", 71),
+    ("Blazing Wheel", 72),
+    ("Goblin Scout", 73),
+    ("Bird", 74),
+    ("Pixie", 75),
+    ("Armored Skeleton", 77),
+    ("Mummy", 78),
+    ("Dark Mummy", 79),
+    ("Light Mummy", 80),
+    ("Corrupt Slime", 81),
+    ("Wraith", 82),
+    ("Cursed Hammer", 83),
+    ("Enchanted Sword", 84),
+    ("Mimic", 85),
+    ("Unicorn", 86),
+    ("Wyvern", 87),
+    ("Giant Bat", 93),
+    ("Corruptor", 94),
+    ("Digger", 95),
+    ("World Feeder", 98),
+    ("Clinger", 101),
+    ("Angler Fish", 102),
+    ("Green Jellyfish", 103),
+    ("Werewolf", 104),
+    ("Bound Goblin", 105),
+    ("Bound Wizard", 106),
+    ("Goblin Tinkerer", 107),
+    ("Wizard", 108),
+    ("Clown", 109),
+    ("Skeleton Archer", 110),
+    ("Goblin Archer", 111),
+    ("Vile Spit", 112),
+    ("Wall of Flesh", 113),
+    ("The Hungry", 115),
+    ("Leech", 117),
+    ("Chaos Elemental", 120),
+    ("Slimer", 121),
+    ("Gastropod", 122),
+    ("Bound Mechanic", 123),
+    ("Mechanic", 124),
+    ("Retinazer", 125),
+    ("Spazmatism", 126),
+    ("Skeletron Prime", 127),
+    ("Prime Cannon", 128),
+    ("Prime Saw", 129),
+    ("Prime Vice", 130),
+    ("Prime Laser", 131),
+    ("Wandering Eye", 133),
+    ("The Destroyer", 134),
+    ("Illuminant Bat", 137),
+    ("Illuminant Slime", 138),
+    ("Probe", 139),
+    ("Possessed Armor", 140),
+    ("Toxic Sludge", 141),
+    ("Santa Claus", 142),
+    ("Snowman Gangsta", 143),
+    ("Mister Stabby", 144),
+    ("Snow Balla", 145),
+    ("Ice Slime", 147),
+    ("Penguin", 148),
+    ("Ice Bat", 150),
+    ("Lava Bat", 151),
+    ("Giant Flying Fox", 152),
+    ("Giant Tortoise", 153),
+    ("Ice Tortoise", 154),
+    ("Wolf", 155),
+    ("Red Devil", 156),
+    ("Arapaima", 157),
+    ("Vampire", 158),
+    ("Truffle", 160),
+    ("Zombie Eskimo", 161),
+    ("Frankenstein", 162),
+    ("Black Recluse", 163),
+    ("Wall Creeper", 164),
+    ("Swamp Thing", 166),
+    ("Undead Viking", 167),
+    ("Corrupt Penguin", 168),
+    ("Ice Elemental", 169),
+    ("Pigron", 170),
+    ("Rune Wizard", 172),
+    ("Crimera", 173),
+    ("Herpling", 174),
+    ("Angry Trapper", 175),
+    ("Moss Hornet", 176),
+    ("Derpling", 177),
+    ("Steampunker", 178),
+    ("Crimson Axe", 179),
+    ("Face Monster", 181),
+    ("Floaty Gross", 182),
+    ("Crimslime", 183),
+    ("Spiked Ice Slime", 184),
+    ("Snow Flinx", 185),
+    ("Lost Girl", 195),
+    ("Nymph", 196),
+    ("Armored Viking", 197),
+    ("Lihzahrd", 198),
+    ("Spiked Jungle Slime", 204),
+    ("Moth", 205),
+    ("Icy Merman", 206),
+    ("Dye Trader", 207),
+    ("Party Girl", 208),
+    ("Cyborg", 209),
+    ("Bee", 210),
+    ("Pirate Deckhand", 212),
+    ("Pirate Corsair", 213),
+    ("Pirate Deadeye", 214),
+    ("Pirate Crossbower", 215),
+    ("Pirate Captain", 216),
+    ("Cochineal Beetle", 217),
+    ("Cyan Beetle", 218),
+    ("Lac Beetle", 219),
+    ("Sea Snail", 220),
+    ("Squid", 221),
+    ("Queen Bee", 222),
+    ("Raincoat Zombie", 223),
+    ("Flying Fish", 224),
+    ("Umbrella Slime", 225),
+    ("Flying Snake", 226),
+    ("Painter", 227),
+    ("Witch Doctor", 228),
+    ("Pirate", 229),
+    ("Jungle Creeper", 236),
+    ("Blood Crawler", 239),
+    ("Blood Feeder", 241),
+    ("Blood Jelly", 242),
+    ("Ice Golem", 243),
+    ("Rainbow Slime", 244),
+    ("Golem", 245),
+    ("Golem Head", 246),
+    ("Golem Fist", 247),
+    ("Angry Nimbus", 250),
+    ("Eyezor", 251),
+    ("Parrot", 252),
+    ("Reaper", 253),
+    ("Spore Zombie", 254),
+    ("Fungo Fish", 256),
+    ("Anomura Fungus", 257),
+    ("Mushi Ladybug", 258),
+    ("Fungi Bulb", 259),
+    ("Giant Fungi Bulb", 260),
+    ("Fungi Spore", 261),
+    ("Plantera", 262),
+    ("Plantera's Hook", 263),
+    ("Plantera's Tentacle", 264),
+    ("Spore", 265),
+    ("Brain of Cthulhu", 266),
+    ("Creeper", 267),
+    ("Ichor Sticker", 268),
+    ("Rusty Armored Bones", 269),
+    ("Blue Armored Bones", 273),
+    ("Hell Armored Bones", 277),
+    ("Ragged Caster", 281),
+    ("Necromancer", 283),
+    ("Diabolist", 285),
+    ("Bone Lee", 287),
+    ("Dungeon Spirit", 288),
+    ("Giant Cursed Skull", 289),
+    ("Paladin", 290),
+    ("Skeleton Sniper", 291),
+    ("Tactical Skeleton", 292),
+    ("Skeleton Commando", 293),
+    ("Blue Jay", 297),
+    ("Cardinal", 298),
+    ("Squirrel", 299),
+    ("Mouse", 300),
+    ("Raven", 301),
+    ("Slime", 302),
+    ("Hoppin' Jack", 304),
+    ("Scarecrow", 305),
+    ("Headless Horseman", 315),
+    ("Ghost", 316),
+    ("Mourning Wood", 325),
+    ("Splinterling", 326),
+    ("Pumpking", 327),
+    ("Hellhound", 329),
+    ("Poltergeist", 330),
+    ("Zombie Elf", 338),
+    ("Present Mimic", 341),
+    ("Gingerbread Man", 342),
+    ("Yeti", 343),
+    ("Everscream", 344),
+    ("Ice Queen", 345),
+    ("Santa", 346),
+    ("Elf Copter", 347),
+    ("Nutcracker", 348),
+    ("Elf Archer", 350),
+    ("Krampus", 351),
+    ("Flocko", 352),
+    ("Stylist", 353),
+    ("Webbed Stylist", 354),
+    ("Firefly", 355),
+    ("Butterfly", 356),
+    ("Worm", 357),
+    ("Lightning Bug", 358),
+    ("Snail", 359),
+    ("Glowing Snail", 360),
+    ("Frog", 361),
+    ("Duck", 362),
+    ("Scorpion", 366),
+    ("Traveling Merchant", 368),
+    ("Angler", 369),
+    ("Duke Fishron", 370),
+    ("Detonating Bubble", 371),
+    ("Sharkron", 372),
+    ("Truffle Worm", 374),
+    ("Sleeping Angler", 376),
+    ("Grasshopper", 377),
+    ("Chattering Teeth Bomb", 378),
+    ("Blue Cultist Archer", 379),
+    ("White Cultist Archer", 380),
+    ("Brain Scrambler", 381),
+    ("Ray Gunner", 382),
+    ("Martian Officer", 383),
+    ("Bubble Shield", 384),
+    ("Gray Grunt", 385),
+    ("Martian Engineer", 386),
+    ("Tesla Turret", 387),
+    ("Martian Drone", 388),
+    ("Gigazapper", 389),
+    ("Scutlix Gunner", 390),
+    ("Scutlix", 391),
+    ("Martian Saucer", 392),
+    ("Martian Saucer Turret", 393),
+    ("Martian Saucer Cannon", 394),
+    ("Moon Lord", 396),
+    ("Moon Lord's Hand", 397),
+    ("Moon Lord's Core", 398),
+    ("Martian Probe", 399),
+    ("Milkyway Weaver", 402),
+    ("Star Cell", 405),
+    ("Flow Invader", 407),
+    ("Twinkle Popper", 409),
+    ("Twinkle", 410),
+    ("Stargazer", 411),
+    ("Crawltipede", 412),
+    ("Drakomire", 415),
+    ("Drakomire Rider", 416),
+    ("Sroller", 417),
+    ("Corite", 418),
+    ("Selenian", 419),
+    ("Nebula Floater", 420),
+    ("Brain Suckler", 421),
+    ("Vortex Pillar", 422),
+    ("Evolution Beast", 423),
+    ("Predictor", 424),
+    ("Storm Diver", 425),
+    ("Alien Queen", 426),
+    ("Alien Hornet", 427),
+    ("Alien Larva", 428),
+    ("Vortexian", 429),
+    ("Mysterious Tablet", 437),
+    ("Lunatic Devote", 438),
+    ("Lunatic Cultist", 439),
+    ("Tax Collector", 441),
+    ("Gold Bird", 442),
+    ("Gold Bunny", 443),
+    ("Gold Butterfly", 444),
+    ("Gold Frog", 445),
+    ("Gold Grasshopper", 446),
+    ("Gold Mouse", 447),
+    ("Gold Worm", 448),
+    ("Phantasm Dragon", 454),
+    ("Butcher", 460),
+    ("Creature from the Deep", 461),
+    ("Fritz", 462),
+    ("Nailhead", 463),
+    ("Crimtane Bunny", 464),
+    ("Crimtane Goldfish", 465),
+    ("Psycho", 466),
+    ("Deadly Sphere", 467),
+    ("Dr. Man Fly", 468),
+    ("The Possessed", 469),
+    ("Vicious Penguin", 470),
+    ("Goblin Summoner", 471),
+    ("Shadowflame Apparation", 472),
+    ("Corrupt Mimic", 473),
+    ("Crimson Mimic", 474),
+    ("Hallowed Mimic", 475),
+    ("Jungle Mimic", 476),
+    ("Mothron", 477),
+    ("Mothron Egg", 478),
+    ("Baby Mothron", 479),
+    ("Medusa", 480),
+    ("Hoplite", 481),
+    ("Granite Golem", 482),
+    ("Granite Elemental", 483),
+    ("Enchanted Nightcrawler", 484),
+    ("Grubby", 485),
+    ("Sluggy", 486),
+    ("Buggy", 487),
+    ("Target Dummy", 488),
+    ("Blood Zombie", 489),
+    ("Drippler", 490),
+    ("Stardust Pillar", 493),
+    ("Crawdad", 494),
+    ("Giant Shelly", 496),
+    ("Salamander", 498),
+    ("Nebula Pillar", 507),
+    ("Antlion Charger", 508),
+    ("Antlion Swarmer", 509),
+    ("Dune Splicer", 510),
+    ("Tomb Crawler", 513),
+    ("Solar Flare", 516),
+    ("Solar Pillar", 517),
+    ("Drakanian", 518),
+    ("Solar Fragment", 519),
+    ("Martian Walker", 520),
+    ("Ancient Vision", 521),
+    ("Ancient Light", 522),
+    ("Ancient Doom", 523),
+    ("Ghoul", 524),
+    ("Vile Ghoul", 525),
+    ("Tainted Ghoul", 526),
+    ("Dreamer Ghoul", 527),
+    ("Lamia", 528),
+    ("Sand Poacher", 530),
+    ("Basilisk", 532),
+    ("Desert Spirit", 533),
+    ("Tortured Soul", 534),
+    ("Spiked Slime", 535),
+    ("The Bride", 536),
+    ("Sand Slime", 537),
+    ("Red Squirrel", 538),
+    ("Gold Squirrel", 539),
+    ("Sand Elemental", 541),
+    ("Sand Shark", 542),
+    ("Bone Biter", 543),
+    ("Flesh Reaver", 544),
+    ("Crystal Thresher", 545),
+    ("Angry Tumbler", 546),
+    ("???", 547),
+    ("Eternia Crystal", 548),
+    ("Mysterious Portal", 549),
+    ("Tavernkeep", 550),
+    ("Betsy", 551),
+    ("Etherian Goblin", 552),
+    ("Etherian Goblin Bomber", 555),
+    ("Etherian Wyvern", 558),
+    ("Etherian Javelin Thrower", 561),
+    ("Dark Mage", 564),
+    ("Old One's Skeleton", 566),
+    ("Wither Beast", 568),
+    ("Drakin", 570),
+    ("Kobold", 572),
+    ("Kobold Glider", 574),
+    ("Ogre", 576),
+    ("Etherian Lightning Bug", 578),
+];
+
+/// `NPCID.FromLegacyName` (`NPCID.cs:12469-12476`) over the 1.4.6.2
+/// `LegacyNameToIdMap` (`NPCID.cs:10462-10937`): the legacy name resolves to
+/// its vanilla id, and a positive id continues through [`kind_from_net_id`]
+/// (the port's `SetDefaults(netID)` seam) — NOT through the bestiary display
+/// names, which differ from the legacy names (legacy `"Vampire"` is 158
+/// `VampireBat`, `NPCID.cs:10658`, while the bestiary `"Vampire"` row is 159
+/// `Vampire`; legacy `"Wall Creeper"` is 164 `WallCreeper`, `NPCID.cs:10663`,
+/// while the bestiary row is 165 `WallCreeperWall`).
+///
+/// The negative ids -1 and -3..-10 are the pre-1.3 slime variant net ids
+/// (`NPCID.cs:10464-10473`), mapped onto the [`SlimeVariant`] table
+/// (`SlimeVariant::net_id`). `-2` "Slimer2" (`NPCID.cs:10465`, base type 81)
+/// has no port variant, and the `Little/Big <name>` sub-variant families
+/// (-11..-65, `NPCID.cs:10474-10528`) stay the documented deviation: they
+/// resolve to `None` and the record is parsed and discarded. A name outside
+/// the map or an unported positive id is also `None` (C# returns 0).
 pub fn kind_from_legacy_name(name: &str) -> Option<(NpcKind, SlimeVariant)> {
-    crate::bestiary::ENTRIES
-        .iter()
-        .find(|e| e.name == name)
-        .map(|e| (e.kind, e.variant.unwrap_or(SlimeVariant::Blue)))
+    let &(_, id) = LEGACY_NAME_TO_ID.iter().find(|&&(n, _)| n == name)?;
+    if id > 0 {
+        return kind_from_net_id(id);
+    }
+    let variant = match id {
+        -1 => SlimeVariant::Slimeling,
+        -3 => SlimeVariant::Green,
+        -4 => SlimeVariant::Pinky,
+        -5 => SlimeVariant::Baby,
+        -6 => SlimeVariant::Black,
+        -7 => SlimeVariant::Purple,
+        -8 => SlimeVariant::Red,
+        -9 => SlimeVariant::Yellow,
+        -10 => SlimeVariant::Jungle,
+        _ => return None,
+    };
+    Some((NpcKind::Slime, variant))
 }
 
 /// The bestiary info-page stat rows for one entry — the same tables
@@ -13255,5 +13764,119 @@ mod f336_audit_tests {
         assert_eq!(NpcKind::Seagull.size(), (22.0, 26.0));
         assert_eq!(NpcKind::Duck2.size(), (28.0, 22.0));
         assert_eq!(NpcKind::Grebe2.size(), (28.0, 22.0));
+    }
+}
+
+#[cfg(test)]
+mod f430_audit_tests {
+    use super::*;
+
+    /// F430 c1039 — the Moon Lord Core (398) SetDefaults row writes
+    /// `behindTiles = true` (`NPC.cs:14177`) next to `hide = true`
+    /// (`:14178`); the head 396 (`:14122-14140`) and hand 397
+    /// (`:14141-14159`) leave it at the `:8520` false default.
+    #[test]
+    fn c1039_moon_lord_core_is_behind_tiles() {
+        assert!(NpcKind::MoonLordCore.behind_tiles());
+        assert!(NpcKind::MoonLordCore.hide_default());
+        assert!(!NpcKind::MoonLordHead.behind_tiles());
+        assert!(!NpcKind::MoonLordHand.behind_tiles());
+    }
+
+    /// F430 c1042 — `kind_from_legacy_name` is `NPCID.FromLegacyName`
+    /// (`NPCID.cs:12469-12476`) over `LegacyNameToIdMap`
+    /// (`NPCID.cs:10462-10937`) -> `kind_from_net_id`, not the bestiary
+    /// display names: legacy `"Vampire"` is 158 `VampireBat`
+    /// (`NPCID.cs:10658`) while the bestiary `"Vampire"` row is 159
+    /// `Vampire`; legacy `"Wall Creeper"` is 164 `WallCreeper`
+    /// (`NPCID.cs:10663`) while the bestiary row is 165 `WallCreeperWall`.
+    #[test]
+    fn c1042_legacy_names_resolve_through_the_legacy_id_map() {
+        for (name, kind) in [
+            ("Vampire", NpcKind::VampireBat),
+            ("Wall Creeper", NpcKind::WallCreeper),
+            ("Black Recluse", NpcKind::BlackRecluse),
+            ("Jungle Creeper", NpcKind::JungleCreeper),
+            ("Blood Crawler", NpcKind::BloodCrawler),
+            ("Sand Poacher", NpcKind::DesertScorpionWalk),
+            ("Nutcracker", NpcKind::Nutcracker),
+            ("Martian Saucer", NpcKind::MartianSaucer),
+            ("Salamander", NpcKind::Salamander),
+            ("Antlion Charger", NpcKind::GiantWalkingAntlion),
+            ("Antlion Swarmer", NpcKind::GiantFlyingAntlion),
+        ] {
+            assert_eq!(
+                kind_from_legacy_name(name).map(|(k, _)| k),
+                Some(kind),
+                "{name}: the LegacyNameToIdMap id through kind_from_net_id"
+            );
+        }
+        // The eleven Etherian legacy names (`NPCID.cs:10925-10935`) resolve
+        // to the ids 552/555/558/561/564/566/568/570/572/574/576, not to the
+        // T3 kinds the bestiary display names carry (554..577).
+        for (name, kind) in [
+            ("Etherian Goblin", NpcKind::DD2GoblinT1),
+            ("Etherian Goblin Bomber", NpcKind::DD2GoblinBomberT1),
+            ("Etherian Wyvern", NpcKind::DD2WyvernT1),
+            ("Etherian Javelin Thrower", NpcKind::DD2JavelinT1),
+            ("Dark Mage", NpcKind::DD2DarkMage),
+            ("Old One's Skeleton", NpcKind::DD2SkeletonT1),
+            ("Wither Beast", NpcKind::DD2WitherBeast),
+            ("Drakin", NpcKind::DD2DrakinT2),
+            ("Kobold", NpcKind::DD2KoboldWalkerT2),
+            ("Kobold Glider", NpcKind::DD2KoboldFlyerT2),
+            ("Ogre", NpcKind::DD2OgreT2),
+        ] {
+            assert_eq!(
+                kind_from_legacy_name(name).map(|(k, _)| k),
+                Some(kind),
+                "{name}"
+            );
+        }
+        // The positive legacy names with no bestiary row of that name
+        // (`NPCID.cs:10547`/`:10614`/`:10718`/`:10814`/`:10892`).
+        for (name, kind) in [
+            ("Burning Sphere", NpcKind::BurningSphere),
+            ("Bound Goblin", NpcKind::BoundGoblin),
+            ("Golem Head", NpcKind::GolemHead),
+            ("Moon Lord", NpcKind::MoonLordHead),
+            ("Solar Flare", NpcKind::SolarFlare),
+        ] {
+            assert_eq!(
+                kind_from_legacy_name(name).map(|(k, _)| k),
+                Some(kind),
+                "{name}"
+            );
+        }
+        // The pre-1.3 slime variants (`NPCID.cs:10464-10473`).
+        for (name, variant) in [
+            ("Slimeling", SlimeVariant::Slimeling),
+            ("Green Slime", SlimeVariant::Green),
+            ("Pinky", SlimeVariant::Pinky),
+            ("Baby Slime", SlimeVariant::Baby),
+            ("Black Slime", SlimeVariant::Black),
+            ("Purple Slime", SlimeVariant::Purple),
+            ("Red Slime", SlimeVariant::Red),
+            ("Yellow Slime", SlimeVariant::Yellow),
+            ("Jungle Slime", SlimeVariant::Jungle),
+        ] {
+            assert_eq!(
+                kind_from_legacy_name(name),
+                Some((NpcKind::Slime, variant)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            kind_from_legacy_name("Blue Slime"),
+            Some((NpcKind::Slime, SlimeVariant::Blue))
+        );
+        // `"Slimer2"` (-2, `NPCID.cs:10465`) has no port SlimeVariant; the
+        // Little/Big sub-variants (-11..-65, `NPCID.cs:10474-10528`) stay a
+        // recorded deviation; unknown names map to nothing (C# 0).
+        assert!(kind_from_legacy_name("Slimer2").is_none());
+        assert!(kind_from_legacy_name("Big Zombie").is_none());
+        assert!(kind_from_legacy_name("Little Eater").is_none());
+        assert!(kind_from_legacy_name("Not An NPC").is_none());
+        assert!(kind_from_legacy_name("").is_none());
     }
 }
