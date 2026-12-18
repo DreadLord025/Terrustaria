@@ -12,19 +12,18 @@
 //! playtime.
 //!
 //! Plan deviations carried here: no cloud button (`SocialAPI.Cloud == null`,
-//! plan §J.2 — `Rename` takes its `Left` 52) and no live seed button — the
-//! ctor walk is modelled by [`conditional_button_lefts`] and
-//! [`card_layout_for`]'s `has_seed`, but `save_list::WorldEntry` carries no
-//! `WorldGeneratorVersion` (`a11-wsel-01-1`). The port DOES stamp a nonzero
-//! generator version for every world it creates (`wld::WORLD_GENERATOR_VERSION`,
-//! `save.rs`), so the C# button should exist and `Rename`/the label should sit
-//! at 76/104; the value lives in the post-tile `[71..79]` identity block, which
-//! the listing deliberately never reads (`HEADER_READ_CAP` + the header-only
-//! prefix). Closing it needs the value in the fixed prefix (a save-format
-//! version bump) or a body scan, plus the seed button's `PART_SEED` hit slot,
-//! click (clipboard `UI.SeedCopied`) and hover label — a cross-file follow-up.
-//! The `IconCompletion`/`IconMixedSeed` overlays stay off (no Moon Lord /
-//! mixed-seed data); their geometry is pinned by [`overlay_rects`].
+//! plan §J.2 — `Rename` takes its `Left` 52). The seed slot rides
+//! `card_layout_for`'s `has_seed` (`WorldEntry::has_seed` stands in for
+//! `WorldGeneratorVersion != 0` — the value lives in the post-tile
+//! `[71..79]` identity block, which the listing deliberately never reads;
+//! `a11-wsel-01-1`): the button draws, hit-tests as its own element block
+//! ([`seed_button_id`], `UIWorldListItem.cs:126-136`) and labels on hover.
+//! Its click (`CardAction::Seed`, `SeedButtonClick` `:452-456`) still needs
+//! the App click arm to write the clipboard and latch `UI.SeedCopied`, and
+//! `WorldEntry` carries no seed text for the `GetFullSeedText` tail — both
+//! cross-file follow-ups (`a02-006`). The `IconCompletion`/`IconMixedSeed`
+//! overlays stay off (no Moon Lord / mixed-seed data); their geometry is
+//! pinned by [`overlay_rects`].
 //!
 //! Same shape as `ui/char_select.rs`: a pure [`layout`], one [`card_layout`]
 //! behind both the hit-tests and the draw (Review Focus 2), and a [`draw`]
@@ -447,6 +446,35 @@ impl GlitchAnimation {
         }
         (self.variation, self.frame) // `SetFrame` (`:40`)
     }
+
+    /// The sheet cell for the current `(variation, frame)` (`:40`'s
+    /// `SetFrame(7, 16, _glitchVariation, _glitchFrame, 0, 0)`).
+    pub fn frame_src(&self, sheet: &tr_render::SheetRect) -> [f32; 4] {
+        glitch_frame_src(sheet, self.variation, self.frame)
+    }
+}
+
+/// The `IconEverythingAnimated` cell `SetFrame(7, 16, variation, frame, 0, 0)`
+/// selects (`AWorldListItem.cs:40`) — `Texture2D.Frame`/`Utils.Frame(7, 16,
+/// variation, frame)` (`Utils.cs:1381-1387`, the `val.Frame(7, 16)` ctor at
+/// `:175-176`): the integer cell `width/7 x height/16` at `(cw*variation,
+/// ch*frame)`, drawn at the cell's own size (`UIImageFramed.cs:16-23,45-49`).
+///
+/// Wiring note (`a02-105`): the animated sheet is not packed by
+/// `assets.rs::WORLD_ICON_SHEETS` yet, and the per-card `GlitchAnimation`
+/// state + `Main.rand` rolls need an App-side carrier (the
+/// `world_creation_advanced::EverythingGlitch` twin) passed into the draw —
+/// cross-file follow-up.
+#[allow(dead_code)] // wiring lands with the App-side glitch state
+pub fn glitch_frame_src(sheet: &tr_render::SheetRect, variation: i32, frame: i32) -> [f32; 4] {
+    let cw = sheet.width / 7;
+    let ch = sheet.height / 16;
+    [
+        (cw * variation as u32) as f32,
+        (ch * frame as u32) as f32,
+        cw as f32,
+        ch as f32,
+    ]
 }
 
 // --- Screen layout ---------------------------------------------------------------
@@ -1004,6 +1032,11 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 pub enum CardAction {
     Play(usize),
     ToggleFavorite(usize),
+    /// `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the clipboard takes
+    /// `GetFullSeedText()` and the label shows `UI.SeedCopied`. The hit slot
+    /// is this module's; the clipboard write and the label latch ride the
+    /// App's click arm (cross-file follow-up — `app/flow.rs`).
+    Seed(usize),
     Rename(usize),
     Delete(usize),
     /// The favourited card's delete click: `:151-154` never *subscribes* the
@@ -1058,12 +1091,24 @@ pub fn card_hit_worlds(
     mouse: Vec2,
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
-    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
-    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
-    let played: Vec<bool> = worlds.iter().map(|e| e.has_been_played).collect();
-    let newly: Vec<bool> = worlds.iter().map(|e| e.newly_generated).collect();
-    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
+    let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
     card_hit_impl(l, &favorites, &mixed, &played, &newly, &seed, mouse, double_click)
+}
+
+/// The per-card columns the entry-fed hit table reads: favourites, mixed-seed
+/// overlays, played-before/newly-generated status icons and the seed slot.
+/// Every `*_worlds` entry point feeds the same columns, so the click table and
+/// the hover/press ids agree (`a13-134`, `a02-086`).
+fn world_card_flags(
+    worlds: &[save_list::WorldEntry],
+) -> (Vec<bool>, Vec<bool>, Vec<bool>, Vec<bool>, Vec<bool>) {
+    (
+        worlds.iter().map(|e| e.is_favorite).collect(),
+        worlds.iter().map(mixed_seed_overlay).collect(),
+        worlds.iter().map(|e| e.has_been_played).collect(),
+        worlds.iter().map(|e| e.newly_generated).collect(),
+        worlds.iter().map(|e| e.has_seed).collect(),
+    )
 }
 
 fn card_hit_impl(
@@ -1102,6 +1147,14 @@ fn card_hit_impl(
     // card as a plain selection.
     let overlay_base = select_hit::mixed_overlay(0, favorites.len());
     let status_base = played_icon_id(0, favorites.len());
+    let seed_base = seed_button_id(0, favorites.len());
+    if id >= seed_base {
+        // The seed `UIImageButton` (`UIWorldListItem.cs:126-136`): its own
+        // child element, so a click routes to `SeedButtonClick` (`:452-456`)
+        // instead of the card body.
+        let card = (id - seed_base) as usize;
+        return (Some(card), Some(CardAction::Seed(card)));
+    }
     if id >= status_base {
         return (Some(((id - status_base) / 2) as usize), None);
     }
@@ -1146,6 +1199,15 @@ pub const fn newly_generated_id(card: usize, cards: usize) -> u32 {
     played_icon_id(card, cards) + 1
 }
 
+/// The seed button's element id for card `i` in a list of `cards` rows — the
+/// conditional `UIImageButton` (`UIWorldListItem.cs:126-136`) appended between
+/// the favourite and rename buttons. Its block follows the played/newly pair
+/// (two ids per card), so the shared `select_hit::PARTS` stride stays the
+/// character card's.
+pub const fn seed_button_id(card: usize, cards: usize) -> u32 {
+    played_icon_id(cards, cards) + card as u32
+}
+
 /// The screen's flat element list in the C# append order. The rows carry the
 /// `UIList`'s viewport: `GetElementAt` cannot descend into a row whose ancestors
 /// do not contain the point (`UIElement.cs:327-341`) and the draw clips at the
@@ -1174,10 +1236,14 @@ fn elements_with(
     seed: &[bool],
 ) -> Vec<super::framework::Element> {
     let mut out =
-        Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 1) + 3);
-    // The rows ride on the translated inner list (`UIList.cs:181`); the
-    // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
-    let rows = l.inner_list();
+        Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 3) + 3);
+    // The rows ride the list's translated inner rect at the LAST DRAWN offset:
+    // `UIList.DrawSelf` (`UIList.cs:179-186`) is what applies `_innerList.Top`
+    // from the scrollbar value, while `UserInterface.Update`'s `GetElementAt`
+    // (`:206`) runs before it, so the input pass tests the previous draw's
+    // `ViewPosition` (`Layout::input_list`, `a02-085`); the viewport stays the
+    // `UIList`'s own rect (`UIList.cs:59`).
+    let rows = l.input_list();
     for i in 0..favorites.len() {
         let played_i = played.get(i).copied().unwrap_or(false);
         let has_seed = seed.get(i).copied().unwrap_or(false);
@@ -1212,6 +1278,18 @@ fn elements_with(
             body,
             l.list,
         ));
+        // The conditional seed button (`UIWorldListItem.cs:126-136`): its own
+        // `UIImageButton` child after the favourite (the cloud slot stays
+        // skipped), with its id in the block after the status icons' so the
+        // shared `PARTS` stride is untouched.
+        if let Some(seed_rect) = c.seed {
+            out.push(super::framework::Element::row_child(
+                seed_rect,
+                seed_button_id(i, favorites.len()),
+                body,
+                l.list,
+            ));
+        }
         out.push(super::framework::Element::row_child(
             c.rename,
             select_hit::card_part(i, select_hit::PART_RENAME),
@@ -1268,21 +1346,24 @@ pub fn hit_element(
     super::framework::get_element_at(&elements(l, favorites, mixed), mouse)
 }
 
-/// [`hit_element`] fed from the live list so the seeded rename slot's hit rect
-/// matches the drawn one (`WorldEntry::has_seed`). The flag-slice form keeps
-/// the seed-less walk for callers that only carry favourites/overlays.
+/// [`hit_element`] fed from the live list so the seeded rename/seed slots
+/// match the drawn ones (`WorldEntry::has_seed`) and the played/newly status
+/// icons are hit-testable like the C# `UIImage` children (`a02-086`; the
+/// flow's `front_hit` routes here). The flag-slice form keeps the seed-less,
+/// status-less walk for callers that only carry favourites/overlays.
 pub fn hit_element_worlds(
     l: &Layout,
     worlds: &[save_list::WorldEntry],
     mouse: Vec2,
 ) -> Option<u32> {
-    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
-    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
-    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
+    let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
     if let Some(handle) = super::char_select::scrollbar_hit(l, favorites.len(), mouse) {
         return Some(handle);
     }
-    super::framework::get_element_at(&elements_with(l, &favorites, &mixed, &[], &[], &seed), mouse)
+    super::framework::get_element_at(
+        &elements_with(l, &favorites, &mixed, &played, &newly, &seed),
+        mouse,
+    )
 }
 
 /// The rect of the element `id` in the live hit table (`UserInterface.cs:246`).
@@ -1293,17 +1374,15 @@ pub fn element_rect(l: &Layout, favorites: &[bool], mixed: &[bool], id: u32) -> 
         .map(|e| e.rect)
 }
 
-/// [`element_rect`] fed from the live list, so the seeded rename slot's rect
-/// matches the drawn one (the `hit_element_worlds` twin).
+/// [`element_rect`] fed from the live list, so the seeded slots and the
+/// status icons resolve to their own rects (the `hit_element_worlds` twin).
 pub fn element_rect_worlds(
     l: &Layout,
     worlds: &[save_list::WorldEntry],
     id: u32,
 ) -> Option<[f32; 4]> {
-    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
-    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
-    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
-    elements_with(l, &favorites, &mixed, &[], &[], &seed)
+    let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
+    elements_with(l, &favorites, &mixed, &played, &newly, &seed)
         .into_iter()
         .find(|e| e.id == id)
         .map(|e| e.rect)
@@ -1502,10 +1581,11 @@ fn draw_card(
         fav_hover,
         if entry.is_favorite { 0.8 } else { 0.4 },
     );
-    // `:126-136` — the seed button (sheet 5, `UI/ButtonSeed`), card-local:
-    // the click/label need `GetFullSeedText` (the seed TEXT lives in the
-    // post-header metadata, not in the listing prefix), so the button draws
-    // and the hover latch exists; a click bubbles to the card body.
+    // `:126-136` — the seed button (sheet 5, `UI/ButtonSeed`). The hit table
+    // carries its own element block ([`seed_button_id`]) and the hover label
+    // formats `UI.CopySeed` from the entry's header fields; the click still
+    // needs the App's clipboard arm and the entry carries no seed-text tail
+    // (cross-file follow-ups, `a02-006`).
     if let Some(seed_rect) = c.seed {
         draw_card_button(
             r,
@@ -1537,11 +1617,10 @@ fn draw_card(
         0.4,
     );
 
-    // The hover labels (`:254-303`): the left label for play/favorite/rename,
-    // the right-aligned one for delete. `UIText.DrawSelf` (`UIText.cs:136-166`)
-    // shifts the text up `2*scale` from the element rect. The played icon's
-    // own hover label (`:182-183`) is not drawn — its hit-test has no action
-    // in the plan's click table.
+    // The hover labels (`:254-303`): the left label for play/favorite/seed/
+    // rename, the right-aligned one for delete. `UIText.DrawSelf`
+    // (`UIText.cs:136-166`) shifts the text up `2*scale` from the element
+    // rect. The played/newly icon labels draw on the right-hand one below.
     let hovered_button = if play_hover {
         Some(BUTTON_PLAY)
     } else if fav_hover {
@@ -1570,6 +1649,12 @@ fn draw_card(
         } else {
             border_string(r, lookups, c.label[0], c.label[1] - 2.0, [1.0; 4], &text);
         }
+    } else if seed_hover {
+        // `SeedMouseOver` (`UIWorldListItem.cs:289-292`): `_buttonLabel` takes
+        // `UI.CopySeed` formatted with `GetFullSeedText(allowCropping: true)`
+        // on the left label (`:161-165`).
+        let text = seed_hover_label(entry);
+        border_string(r, lookups, c.label[0], c.label[1] - 2.0, [1.0; 4], &text);
     }
 
     // The played-status icon, the card's last child (`:171-186`); it carries
@@ -1812,12 +1897,12 @@ pub fn status_icon_label_key(newly_generated: bool) -> &'static str {
     }
 }
 
-/// `SeedButtonClick` (`UIWorldListItem.cs:460-464`): the clipboard takes
+/// `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the clipboard takes
 /// `GetFullSeedText()` (**uncropped**) and the label shows `UI.SeedCopied`.
 /// The full seed text is [`full_seed_text`].
 #[allow(dead_code)] // parked with the seed slot
 pub fn seed_copied_key() -> &'static str {
-    "UI.SeedCopied" // `:463`
+    "UI.SeedCopied" // `:455`
 }
 
 /// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:123-155`): the
@@ -1847,6 +1932,39 @@ pub fn full_seed_text(
         tr_core::seeds::SeedFlags::from_sum(seeds_sum as u16),
         seed_text,
     )
+}
+
+/// `GetFullSeedText` (`WorldFileData.cs:134-167`) over the listing entry's
+/// header fields: the exact size columns (`WorldSizeX/Y`, recovered from
+/// `size_id`), `GameMode`, evil (`HasCorruption`/`HasCrimson` — the port's
+/// `crimson` flag), the serialized seed sum and the seed-text tail.
+/// `seed_text` is the caller's tail: `WorldEntry` carries none (the `.trwld`
+/// writer stores it after the world body, `tr-core/src/save.rs:1501-1508`,
+/// past the listing's header prefix), so the caller passes `""` until the
+/// listing data lands.
+pub fn full_seed_text_from_entry(entry: &save_list::WorldEntry, seed_text: &str) -> String {
+    let world_size = match entry.size_id {
+        0 => (4200, 1200),
+        1 => (6400, 1800),
+        2 => (8400, 2400),
+        _ => (0, 0), // `:137` — any other size reads 0
+    };
+    full_seed_text(
+        world_size,
+        entry.difficulty,
+        !entry.crimson,
+        entry.crimson,
+        serialized_seeds_sum(tr_core::seeds::SeedFlags::from_sum(entry.seeds)),
+        seed_text,
+    )
+}
+
+/// `SeedMouseOver` (`UIWorldListItem.cs:289-292`): `UI.CopySeed` formatted
+/// with `GetFullSeedText(allowCropping: true)`. The 340 px crop
+/// (`WorldFileData.cs:160-164`) applies to the seed-text tail, which the
+/// listing entry does not carry yet (see [`full_seed_text_from_entry`]).
+pub fn seed_hover_label(entry: &save_list::WorldEntry) -> String {
+    crate::lang::text_args("UI.CopySeed", &[full_seed_text_from_entry(entry, "")])
 }
 
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
@@ -2146,6 +2264,64 @@ mod tests {
         assert_eq!(plain.label, [573.0, 303.0, 0.0, 16.0]);
     }
 
+    /// `UIWorldListItem.cs:126-136` (the seed `UIImageButton` child),
+    /// `:452-456` (`SeedButtonClick`) and `:289-292` (`SeedMouseOver`): the
+    /// seed slot is its own hit element (not the card body), the hover label
+    /// formats `UI.CopySeed` with the `GetFullSeedText` five-part string
+    /// (`a02-006`).
+    #[test]
+    fn the_seed_slot_is_a_hit_surface_and_hover_label() {
+        use tr_core::seeds::SeedFlags as F;
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut e = world("W", 0, false, false);
+        e.has_seed = true;
+        let l = resolved_layout(SCREEN, 100.0, 1);
+        let c = card_layout_for(l.input_list(), 0, false, false, true);
+        let seed = c.seed.expect("has_seed adds the slot (`:126-136`)");
+        assert_eq!(seed, [545.0, 300.0, 22.0, 22.0]);
+        // The click resolves to the seed button's own id, not the card body
+        // (`:131` subscribes `SeedButtonClick`, `:452-456`).
+        assert_eq!(
+            card_hit_worlds(&l, &[e.clone()], center(seed), false),
+            (Some(0), Some(CardAction::Seed(0)))
+        );
+        assert_eq!(seed_button_id(0, 1), 11);
+        assert_eq!(
+            hit_element_worlds(&l, &[e.clone()], center(seed)),
+            Some(seed_button_id(0, 1))
+        );
+        assert_eq!(
+            element_rect_worlds(&l, &[e.clone()], seed_button_id(0, 1)),
+            Some(seed)
+        );
+        // Without `HasValidSeed` the slot is absent and the same point is the
+        // rename button (`:138-140`, `num` never advanced by 24).
+        let plain = world("W", 0, false, false);
+        assert_eq!(
+            card_hit_worlds(&l, &[plain], center(seed), false),
+            (Some(0), Some(CardAction::Rename(0)))
+        );
+        // `SeedMouseOver` (`:289-292`): UI.CopySeed with GetFullSeedText(
+        // allowCropping: true) — size 1 small / gameMode 0 + 1 / evil 1 /
+        // seeds 0 / empty tail (`WorldEntry` carries no seed text yet).
+        assert_eq!(seed_hover_label(&e), "Copy Seed: 1.1.1.0.");
+        // Large crimson Master world with drunk|remix|zenith (1+32+128=161):
+        // size 3, gameMode 2 + 1 = 3, crimson overwrites corruption = 2.
+        let mut big = world("B", 2, false, false);
+        big.size_id = 2;
+        big.crimson = true;
+        big.seeds = F::DRUNK | F::REMIX | F::ZENITH;
+        assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.161.");
+        assert_eq!(seed_hover_label(&big), "Copy Seed: 3.3.2.161.");
+        // An unknown/custom size reads 0 (`WorldFileData.cs:137`).
+        let mut custom = world("C", 0, false, false);
+        custom.size_id = 3;
+        assert_eq!(full_seed_text_from_entry(&custom, "abc"), "0.1.1.0.abc");
+    }
+
     #[test]
     fn overlay_rects_pin_the_not_drawn_icon_overlays() {
         // `UIWorldListItem.cs:71-93` + `:187-200`, children/siblings of the
@@ -2400,6 +2576,30 @@ mod tests {
         });
         assert_eq!(rolls, vec![(3, 4), (0, 3)]);
         assert_eq!(pick, (2, 8));
+    }
+
+    /// `SetFrame(7, 16, variation, frame, 0, 0)` (`AWorldListItem.cs:40`):
+    /// `Texture2D.Frame`/`Utils.Frame(7, 16, ...)` picks the integer cell
+    /// `width/7 x height/16` at `(cw*variation, ch*frame)` — the
+    /// `IconEverythingAnimated` glitch sheet's frame (`a02-105`).
+    #[test]
+    fn the_glitch_frame_picks_the_7x16_cell() {
+        let sheet = tr_render::SheetRect {
+            x: 10,
+            y: 20,
+            width: 420,
+            height: 928,
+            plain_frame: (0, 0),
+        };
+        assert_eq!(glitch_frame_src(&sheet, 0, 0), [0.0, 0.0, 60.0, 58.0]);
+        assert_eq!(glitch_frame_src(&sheet, 2, 9), [120.0, 522.0, 60.0, 58.0]);
+        // `UpdateGlitchAnimation` returns this `(variation, frame)` pick.
+        let g = GlitchAnimation {
+            frame: 9,
+            variation: 2,
+            ..Default::default()
+        };
+        assert_eq!(g.frame_src(&sheet), [120.0, 522.0, 60.0, 58.0]);
     }
 
     #[test]
@@ -2827,5 +3027,66 @@ mod tests {
             card_hit(&l, &favorites, &[], Vec2::new(1231.0, 936.0), false),
             (Some(7), Some(CardAction::Delete(7)))
         );
+    }
+
+    /// `UIList.DrawSelf` (`UIList.cs:179-186`) lifts the rows only in the
+    /// draw, while `UserInterface.Update`'s `GetElementAt` (`:206`) runs
+    /// before it: the world hit table reads the last drawn scroll
+    /// (`a02-085`, the `char_select` `a11-cs-02-5` twin), and the entry-fed
+    /// forms carry the played/newly status icons (`a02-086`, `a13-134`).
+    #[test]
+    fn hit_and_rect_read_the_drawn_scroll_and_the_status_icons() {
+        let l = resolved_layout(SCREEN, 100.0, 8);
+        let live = l.with_scroll(120.0, 8);
+        let drawn = live.with_drawn_scroll(40.0, 8);
+        let worlds: Vec<_> = (0..8)
+            .map(|i| world(&format!("W{i}"), 0, false, false))
+            .collect();
+        // The point sits in card 0's DRAWN box (y 232 - 40 = 192..288) and in
+        // card 1's live box (y 232 - 120 + 101 = 213..309): the input pass
+        // must see card 0 at the drawn offset.
+        let p = Vec2::new(787.0, 272.0);
+        assert_eq!(
+            card_hit_worlds(&drawn, &worlds, p, false),
+            (Some(0), None)
+        );
+        assert_eq!(
+            card_hit_worlds(&live, &worlds, p, false),
+            (Some(1), None)
+        );
+        assert_eq!(
+            hit_element_worlds(&drawn, &worlds, p),
+            Some(select_hit::card_part(0, select_hit::PART_BODY))
+        );
+
+        // The played/newly icons are plain `UIImage` children
+        // (`UIWorldListItem.cs:173-200`): their hover/press id and rect are
+        // the icon element, not the card.
+        let mut s = world("S", 0, false, true);
+        s.newly_generated = true;
+        let l1 = resolved_layout(SCREEN, 100.0, 1);
+        let c = card_layout_for(l1.input_list(), 0, true, false, false);
+        let played = unshrink_draw(c.played_icon.expect("the played icon"));
+        let newly = unshrink_draw(overlay_rects_for(c.card, c.icon, true)[2]);
+        for (id, rect) in [
+            (played_icon_id(0, 1), played),
+            (newly_generated_id(0, 1), newly),
+        ] {
+            assert_eq!(hit_element_worlds(&l1, &[s.clone()], center(rect)), Some(id));
+            assert_eq!(element_rect_worlds(&l1, &[s.clone()], id), Some(rect));
+            // Each icon swallows the double click on its own box
+            // (`listeningElement == evt.Target`, `PlayGame :363`).
+            assert_eq!(
+                card_hit_worlds(&l1, &[s.clone()], center(rect), true),
+                (Some(0), None)
+            );
+        }
+        // A world with neither flag resolves the same points to the card body.
+        let plain = world("P", 0, false, false);
+        assert_eq!(
+            hit_element_worlds(&l1, &[plain.clone()], center(played)),
+            Some(select_hit::card_part(0, select_hit::PART_BODY))
+        );
+        assert_eq!(element_rect_worlds(&l1, &[plain], played_icon_id(0, 1)), None);
     }
 }
