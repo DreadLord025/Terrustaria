@@ -72,9 +72,11 @@
 //! damage lane (the M4-HAZARD-1 admission); `gravDir` is the normal 1f;
 //! the catch item's drop box is the port's universal 16×16 (`ItemDrop`,
 //! `WorldItem.cs:138`) centred on the spawn point; the catcher reservation
-//! (`Item.DefaultAssignNewItemsToPlayer`)
-//! has no host-side `22 ItemOwner` sender yet; the release reach gate is
-//! the port's circular `IsInTileInteractionRange` stand-in.
+//! (`Item.DefaultAssignNewItemsToPlayer`) arms the drop's `enemyGrabDelayTime`
+//! and, on the host's own swing, records the hold + broadcasts the
+//! `22 ItemOwner`; the remote `70`→`CatchNPC` host-dispatch path still lacks
+//! its `22` wire frame (cross-file `netglue.rs`, c0523 PARTIAL); the release
+//! reach gate is the port's circular `IsInTileInteractionRange` stand-in.
 
 use glam::Vec2;
 use tr_core::{TILE_PX, UnifiedRandom};
@@ -893,18 +895,64 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             // entry places the port's 16×16 box (`ItemDrop::SIZE`,
             // `WorldItem.cs:138`) at `centre - SIZE/2` with no +1 bias
             // (`spawn_item_drop_px` adds the tile-cell bias).
+            let centre = Vec2::new(cx as i32 as f32, cy as i32 as f32);
+            let drop_pos = centre - Vec2::splat(crate::item::SIZE * 0.5);
+            let before_len = app.items.len();
             crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 rng,
                 ci as u16,
                 1,
-                Vec2::new(cx as i32 as f32, cy as i32 as f32),
+                centre,
             );
-            // The host's `21 ItemDrop` sync rides the item cadence's
-            // state diff (`netglue::net_tick`); the catcher reservation
-            // (`22 ItemOwner`) has no host-side sender yet — the drop is
-            // grabbable by anyone after the port's universal pickup
-            // delay (ANALYSIS).
+            // `Item.cs:41945-41952`: the `DefaultAssignNewItemsToPlayer(who)`
+            // scope makes `ownership = NewItemOwnership.ReserveForLocalPlayer`,
+            // which arms `enemyGrabDelayTime = DefaultGrabDelay` (100) in every
+            // mode. `WorldItem.ApplySpawnOwnership` (`WorldItem.cs:296-314`) +
+            // `ReserveFor(who, DefaultGrabDelay)` (`:282-294`) then hold the
+            // drop for the catcher and, in netMode 2, broadcast the
+            // `22 ItemOwner` (`NPC.cs:80892-80895`, c0523).
+            let slot = if app.items.len() > before_len {
+                before_len
+            } else {
+                app.items
+                    .iter()
+                    .rposition(|d| d.kind == ci as u16 && d.count == 1 && d.pos == drop_pos)
+                    .unwrap_or(0)
+            };
+            if let Some(drop) = app.items.get_mut(slot) {
+                drop.apply_enemy_grab_delay();
+            }
+            // The host's own swing reaches the `NetRole::Host` arm and sends
+            // the `22`; the remote `70` handler runs inside `poll_net`'s
+            // swapped-out role (`NetRole::Off`, `netglue.rs:359`), so only
+            // the per-slot hold is recorded there — the wire `22` for that
+            // path needs the handler's `server` (cross-file follow-up).
+            if matches!(&app.net, crate::app::NetRole::Host(_))
+                || !app.remote_players.is_empty()
+            {
+                app.net_reserved.insert(
+                    slot as i16,
+                    (who, crate::item::DEFAULT_GRAB_DELAY as u32),
+                );
+            }
+            if let crate::app::NetRole::Host(server) = &app.net {
+                let (ox, oy) = app
+                    .items
+                    .get(slot)
+                    .map_or((drop_pos.x, drop_pos.y), |d| (d.pos.x, d.pos.y));
+                server.broadcast(&crate::net::S2c::ItemOwner(Box::new(
+                    crate::net::ItemOwner {
+                        slot: slot as i16,
+                        reserved_for: who,
+                        hold: crate::item::DEFAULT_GRAB_DELAY as u32,
+                        grab_delay_player: crate::item::GRAB_DELAY_ALL,
+                        grab_delay: 0,
+                        x: ox,
+                        y: oy,
+                    },
+                )));
+            }
             true
         }
     }
@@ -1935,5 +1983,54 @@ mod tests {
             assert_eq!(def.id, cage as u16);
             assert_eq!(def.tile, Some(tile), "cage {cage} furniture tile");
         }
+    }
+
+    /// c0523 — `NPC.CatchNPC` wraps `Item.NewItem` in
+    /// `DefaultAssignNewItemsToPlayer(who)` (`NPC.cs:80892-80895`): the drop
+    /// gets `enemyGrabDelayTime = DefaultGrabDelay` in every mode
+    /// (`Item.cs:41945-41952`) and, on a host, the catcher reservation
+    /// (`ReserveFor(who, 100)` → `net_reserved` hold + `22 ItemOwner`).
+    #[test]
+    fn c0523_caught_critter_drop_reserves_for_the_catcher() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let new_app = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = tr_core::World::new("catch".into(), 64, 64);
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 100.0;
+            p.y = 100.0;
+            app.player = Some(p);
+            let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 50.0, 100.0, 1, 0.0);
+            n.hp = n.max_hp;
+            app.npcs.push(n);
+            app
+        };
+        // Single-player: the monster-grab clock is armed, no host hold.
+        let mut app = new_app();
+        assert!(catch_npc(&mut app, 0, 0));
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].kind, 261, "goldfish catch item");
+        assert_eq!(
+            app.items[0].enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY,
+            "`Item.cs:41949-41952` ReserveForLocalPlayer arm"
+        );
+        assert!(app.net_reserved.is_empty(), "SP has no host reservation");
+        // Host: who=1 propagates into the reservation hold and the 22 body.
+        let mut app = new_app();
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).unwrap(),
+        );
+        assert!(catch_npc(&mut app, 0, 1));
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(
+            app.items[0].enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY
+        );
+        assert_eq!(
+            app.net_reserved.get(&0),
+            Some(&(1u8, crate::item::DEFAULT_GRAB_DELAY as u32)),
+            "ReserveFor(who, DefaultGrabDelay) (`WorldItem.cs:282-294`)"
+        );
     }
 }
