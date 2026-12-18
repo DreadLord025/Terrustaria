@@ -76,6 +76,28 @@ fn apply_coating(world: &mut World, x: i32, y: i32, coating: (u8, bool, bool)) {
     world.set_invisible_block(x, y, coating.2);
 }
 
+/// `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint |
+/// TileDataType.Slope)` (`Tile.cs:744-790`): the pre-dispatch clear
+/// `PlaceTile` runs on an inactive target (`WorldGen.cs:60070-60073`).
+/// `Tile` zeroes kind/active/frames, `TilePaint` clears the paint colour and
+/// the Glow/Echo coatings (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`),
+/// `Slope` clears slope and halfBrick (`Tile.cs:773-777`). The wall, liquid,
+/// wiring and the actuator/`inActive` bits survive.
+#[inline]
+fn clear_place_tile_target(world: &mut World, x: i32, y: i32) {
+    let idx = world.index(x, y);
+    {
+        let t = &mut world.tiles[idx];
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.set_paint(0);
+    }
+    world.set_invisible_block(x, y, false);
+}
+
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms: false)`
 /// (`WorldGen.cs:69985-70009`): active, `tileSolid`, not `tileSolidTop` and
 /// not wired-inactive (`!tile.inActive()`).
@@ -1796,6 +1818,9 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
         70 => 90,
         _ => return fail,
     };
+    // `:59332`: `CopyPaintAndCoating(Main.tile[x, num + 1])` — the floor's
+    // paint colour plus its Glow/Echo coatings.
+    let coating = coating_at(world, x, l);
     // `:58724-58731`: the top-slope flatten (the generation-time
     // `isGeneratingOrLoadingWorld` arm) — the `Next(3)` draws only on a
     // top-sloped floor; a surviving slope or a half brick kills.
@@ -1810,7 +1835,8 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
     } else if floor.half_brick() {
         return fail;
     }
-    // `:58732-58741`: the write one row above the floor, the paint copy.
+    // `:58732-58741`: the write one row above the floor, then the floor's
+    // `CopyPaintAndCoating` (`apply_coating` covers paint + both coatings).
     let num = l - 1;
     if let Some(t) = world.tile_mut(x, num) {
         t.kind = 519;
@@ -1819,8 +1845,8 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
         t.frame_y = num4;
         t.flags &= !FLAG_HALF_BRICK;
         t.set_slope(0);
-        t.set_paint(floor.paint());
     }
+    apply_coating(world, x, num, coating);
     (x, num)
 }
 
@@ -1875,21 +1901,27 @@ pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng
     if world.tile(x, num - 1).is_some_and(|t| t.active()) {
         return;
     }
-    let (frame_x, frame_y, paint) = world
+    let (frame_x, frame_y) = world
         .tile(x, num)
-        .map(|t| (t.frame_x, t.frame_y, t.paint()))
-        .unwrap_or((0, 0, 0));
-    // The `CopyPaintAndCoating` target: the new cell inherits the base's
-    // paint (`:59029`/`:59049`/`:59062`/`:59075`).
+        .map(|t| (t.frame_x, t.frame_y))
+        .unwrap_or((0, 0));
+    // `:59625`/`:59645`/`:59658`/`:59671`: each arm's
+    // `CopyPaintAndCoating(Main.tile[x, num])` gives the new cell the base
+    // cell's paint colour plus Glow/Echo coatings.
+    let coating = coating_at(world, x, num);
     let place_above = |world: &mut World, frame_x_above: i16| {
-        if let Some(t) = world.tile_mut(x, num - 1) {
-            t.kind = 519;
-            t.flags |= FLAG_ACTIVE;
-            t.frame_x = frame_x_above;
-            t.frame_y = frame_y;
-            t.flags &= !FLAG_HALF_BRICK;
-            t.set_slope(0);
-            t.set_paint(paint);
+        if world.in_bounds(x, num - 1) {
+            let idx = world.index(x, num - 1);
+            {
+                let t = &mut world.tiles[idx];
+                t.kind = 519;
+                t.flags |= FLAG_ACTIVE;
+                t.frame_x = frame_x_above;
+                t.frame_y = frame_y;
+                t.flags &= !FLAG_HALF_BRICK;
+                t.set_slope(0);
+            }
+            apply_coating(world, x, num - 1, coating);
         }
     };
     if frame_x == 0 {
@@ -2021,7 +2053,10 @@ fn place_bamboo_gen(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     if num4 + i * 2 > rng.range(40, 61) {
         return false;
     }
-    // `:58433-58443`: the write (`UseBlockColors` — the soil's paint).
+    // `:58433-58443`: the write — `TileColorCache cache =
+    // tile2.BlockColorAndCoating()` (`:59024`) and `tile.UseBlockColors(cache)`
+    // (`:59032`) copy the soil's paint colour plus Glow/Echo coatings.
+    let coating = coating_at(world, x, y + 1);
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = 571;
         t.flags |= FLAG_ACTIVE;
@@ -2029,8 +2064,8 @@ fn place_bamboo_gen(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
         t.frame_y = 0;
         t.set_slope(0);
         t.flags &= !FLAG_HALF_BRICK;
-        t.set_paint(tile2.paint());
     }
+    apply_coating(world, x, y, coating);
     true
 }
 
@@ -2300,10 +2335,10 @@ fn oasis_plant_water_check(world: &World, x: i32, y: i32) -> bool {
     num4 / 255 >= num3
 }
 
-/// `WorldGen.PlaceTile(81, …)`'s 1x1 coral slice (`WorldGen.cs:59431-59446`
-/// guards + the case-81 write `:60216-60220`): the tile above must be
-/// inactive, the tile below solid with no half brick or slope; the style is
-/// `frameX = 26 * Next(6)` — one RNG word per coral.
+/// `WorldGen.PlaceTile(81, …)`'s 1x1 coral slice (`WorldGen.cs:60028-60046`
+/// guards + the case-81 write `:60813-60817`): the tile above must be
+/// inactive, the tile below active + solid with no half brick or slope; the
+/// style is `frameX = 26 * Next(6)` — one RNG word per coral.
 fn place_coral(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return false;
@@ -2312,15 +2347,28 @@ fn place_coral(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     if world.tiles[above].active() {
         return false;
     }
+    if y + 1 >= world.height {
+        return false;
+    }
     let below = world.index(x, y + 1);
-    if y + 1 >= world.height
-        || !world.tiles[below].active()
-        || !solid_tile_2(&world.tiles[below])
-        || world.tiles[below].slope() != 0
+    let b = &world.tiles[below];
+    // `:60042`: `!active || !tileSolid[type] || halfBrick || slope != 0` —
+    // the raw table test (not `SolidTile2`'s `nactive`), so a wired-inactive
+    // solid floor is accepted.
+    if !b.active()
+        || (b.kind as usize) >= td::TILE_COUNT
+        || !td::TILE_SOLID.has(b.kind)
+        || b.half_brick()
+        || b.slope() != 0
     {
         return false;
     }
     let idx = world.index(x, y);
+    // `:60070-60073`: `PlaceTile` clears `Tile | TilePaint | Slope` on an
+    // inactive target before the case-81 write (`:60813-60817`).
+    if !world.tiles[idx].active() {
+        clear_place_tile_target(world, x, y);
+    }
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = TILE_CORAL;
@@ -2331,7 +2379,7 @@ fn place_coral(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
 }
 
 /// `WorldGen.PlaceTile(324, …, style)`'s Place1x1 slice
-/// (`WorldGen.cs:45204-45215` via `:60133-60140`): the ground must be solid
+/// (`WorldGen.cs:45642-45650` via `:60732-60736`): the ground must be solid
 /// (or a table — none exist in the port's gen), then frameX re-rolls the
 /// shell style and frameY takes the passed style.
 fn place_beach_piles(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rng) {
@@ -2343,6 +2391,11 @@ fn place_beach_piles(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rn
         return;
     }
     let idx = world.index(x, y);
+    // `:60070-60073`: `PlaceTile` clears `Tile | TilePaint | Slope` on an
+    // inactive target before the 324 `Place1x1` dispatch.
+    if !world.tiles[idx].active() {
+        clear_place_tile_target(world, x, y);
+    }
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = TILE_BEACH_PILES;
@@ -2644,7 +2697,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
         let mut num5 = 0;
         'census: for m in (i - 6)..=(i + 6) {
             for n in (j - 3)..=(j + 1) {
-                if m < 0 || n < 0 || m >= world.width || n >= world.height {
+                // `:57170`: `if (!InWorld(m, n, 5)) continue;` (`:9640-9647`).
+                if m < 5 || n < 5 || m >= world.width - 5 || n >= world.height - 5 {
                     continue;
                 }
                 let idx = world.index(m, n);
@@ -4217,5 +4271,223 @@ mod tests {
                 assert_eq!(stepped, num6 >= 0.25, "the || true step");
             }
         }
+    }
+
+    /// c3324: `PlaceCatTail` copies the floor's paint colour plus its Glow
+    /// and Echo coatings onto the stalk base
+    /// (`Main.tile[x, num].CopyPaintAndCoating(Main.tile[x, num + 1])`,
+    /// `WorldGen.cs:59332`; `Tile.cs:867-872`).
+    #[test]
+    fn place_cat_tail_copies_floor_coating() {
+        let mut world = World::new("ct".into(), 200, 300);
+        let x = 100;
+        // Water rows 55..=60: the surface cell is 55, the entry cell 60.
+        for y in 55..=60 {
+            world.tile_mut(x, y).unwrap().liquid = 255;
+        }
+        // Dirt floor at 61: 6 rows below the surface (2..=7 window).
+        let floor = world.index(x, 61);
+        world.tiles[floor].kind = 2;
+        world.tiles[floor].flags |= FLAG_ACTIVE;
+        world.tiles[floor].set_paint(7);
+        world.tiles[floor].flags |= FLAG_FULLBRIGHT;
+        world.set_invisible_block(x, 61, true);
+        let point = place_cat_tail(&mut world, x, 60, &mut Rng(1));
+        assert_eq!(point, (x, 60), "the stalk base sits above the floor");
+        let t = world.tile(x, 60).unwrap();
+        assert!(t.active() && t.kind == 519, "the cattail 519 is written");
+        assert_eq!(t.frame_y, 0, "the dirt floor's frame row");
+        assert_eq!(t.paint(), 7, "the floor's paint colour");
+        assert!(t.fullbright_block(), "the floor's Glow coating");
+        assert!(world.invisible_block(x, 60), "the floor's Echo coating");
+    }
+
+    /// c3325: `GrowCatTail`'s four write arms each run
+    /// `CopyPaintAndCoating(Main.tile[x, num])` (`WorldGen.cs:59625`,
+    /// `:59645`, `:59658`, `:59671`), so the new tip cell inherits the base
+    /// cell's paint, Glow and Echo coatings.
+    #[test]
+    fn grow_cat_tail_gen_copies_base_coating() {
+        let mut world = World::new("gct".into(), 200, 300);
+        let (x, base_y) = (100, 100);
+        let floor = world.index(x, base_y + 1);
+        world.tiles[floor].kind = TILE_SAND;
+        world.tiles[floor].flags |= FLAG_ACTIVE;
+        {
+            let t = world.tile_mut(x, base_y).unwrap();
+            t.kind = 519;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = 18;
+            t.frame_y = 0;
+            t.set_paint(7);
+            t.flags |= FLAG_FULLBRIGHT;
+        }
+        world.set_invisible_block(x, base_y, true);
+        grow_cat_tail_gen(&mut world, x, base_y, &mut Rng(1));
+        let base = world.tile(x, base_y).unwrap();
+        assert!(
+            base.frame_x == 36 || base.frame_x == 54 || base.frame_x == 72,
+            "the 18 * Next(2, 5) base advance ({})",
+            base.frame_x
+        );
+        let tip = world.tile(x, base_y - 1).unwrap();
+        assert!(
+            tip.active() && tip.kind == 519,
+            "the tip cell 519 is written above the base"
+        );
+        assert_eq!(tip.frame_y, 0, "the base's frameY");
+        assert_eq!(tip.paint(), 7, "the base's paint colour");
+        assert!(tip.fullbright_block(), "the base's Glow coating");
+        assert!(world.invisible_block(x, base_y - 1), "the base's Echo coating");
+    }
+
+    /// c3326: `PlaceBamboo` snapshots `tile2.BlockColorAndCoating()`
+    /// (`WorldGen.cs:59024`) and writes it back with `tile.UseBlockColors(cache)`
+    /// (`:59032`) — paint plus both block coatings.
+    #[test]
+    fn place_bamboo_gen_copies_soil_coating() {
+        let mut world = World::new("bamb".into(), 200, 300);
+        let (x, y) = (100, 100);
+        // Three water rows over the jungle-grass soil at 101 (depth 3).
+        for row in 98..=100 {
+            world.tile_mut(x, row).unwrap().liquid = 255;
+        }
+        let soil = world.index(x, y + 1);
+        world.tiles[soil].kind = 60;
+        world.tiles[soil].flags |= FLAG_ACTIVE;
+        world.tiles[soil].set_paint(9);
+        world.tiles[soil].flags |= FLAG_FULLBRIGHT;
+        world.set_invisible_block(x, y + 1, true);
+        assert!(
+            place_bamboo_gen(&mut world, x, y, &mut Rng(1)),
+            "the bamboo lands on the jungle-grass floor"
+        );
+        let t = world.tile(x, y).unwrap();
+        assert!(t.active() && t.kind == 571, "the bamboo 571 is written");
+        assert_eq!(t.paint(), 9, "the soil's paint colour");
+        assert!(t.fullbright_block(), "the soil's Glow coating");
+        assert!(world.invisible_block(x, y), "the soil's Echo coating");
+    }
+
+    /// c3327: `PlaceTile(81, …)` runs `Tile.Clear(Tile | TilePaint | Slope)`
+    /// on an inactive target (`WorldGen.cs:60070-60073`, `Tile.cs:744-790`)
+    /// before the case-81 write (`:60813-60817`), and its below guard
+    /// (`:60042`) is the raw `tileSolid` test — a wired-inactive solid floor
+    /// is accepted (no `SolidTile2` `!inActive()`).
+    #[test]
+    fn place_coral_clears_stale_target_and_accepts_wired_inactive_floor() {
+        let (x, y) = (100, 100);
+        let mut world = World::new("coral".into(), 200, 300);
+        let below = world.index(x, y + 1);
+        world.tiles[below].kind = TILE_SAND;
+        world.tiles[below].flags |= FLAG_ACTIVE;
+        {
+            let t = world.tile_mut(x, y).unwrap();
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+            t.set_slope(2);
+            t.set_paint(5);
+        }
+        world.set_invisible_block(x, y, true);
+        let mut want_rng = Rng(3);
+        let want_frame_x = (26 * want_rng.range(0, 6)) as i16;
+        assert!(
+            place_coral(&mut world, x, y, &mut Rng(3)),
+            "the coral lands on the flat sand floor"
+        );
+        let t = world.tile(x, y).unwrap();
+        assert!(t.active() && t.kind == TILE_CORAL, "tile 81 is written");
+        assert_eq!(t.frame_x, want_frame_x, "the 26 * Next(6) style");
+        assert_eq!(t.frame_y, 0, "the cleared frameY");
+        assert_eq!(t.slope(), 0, "the cleared slope");
+        assert!(!t.half_brick(), "the cleared half brick");
+        assert_eq!(t.paint(), 0, "the cleared paint");
+        assert!(!t.fullbright_block(), "the cleared Glow coating");
+        assert!(!world.invisible_block(x, y), "the cleared Echo coating");
+
+        let mut wired = World::new("coral2".into(), 200, 300);
+        let below = wired.index(x, y + 1);
+        wired.tiles[below].kind = TILE_SAND;
+        wired.tiles[below].flags |= FLAG_ACTIVE | crate::tile::FLAG_INACTIVE;
+        assert!(
+            place_coral(&mut wired, x, y, &mut Rng(3)),
+            "a wired-inactive solid floor passes the raw tileSolid guard"
+        );
+        assert_eq!(
+            wired.tile(x, y).unwrap().kind,
+            TILE_CORAL,
+            "tile 81 is written over the wired-inactive floor"
+        );
+    }
+
+    /// c3328: `PlaceTile(324, …)` clears `Tile | TilePaint | Slope` on an
+    /// inactive target (`WorldGen.cs:60070-60073`) before the 324 `Place1x1`
+    /// write (`:45642-45650` via `:60732-60736`), resetting stale slope,
+    /// half brick, paint and coatings.
+    #[test]
+    fn place_beach_piles_clears_stale_target() {
+        let mut world = World::new("shell".into(), 200, 300);
+        let (x, y) = (100, 100);
+        let below = world.index(x, y + 1);
+        world.tiles[below].kind = TILE_SAND;
+        world.tiles[below].flags |= FLAG_ACTIVE;
+        {
+            let t = world.tile_mut(x, y).unwrap();
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+            t.set_slope(3);
+            t.set_paint(5);
+        }
+        world.set_invisible_block(x, y, true);
+        let mut want_rng = Rng(3);
+        let want_frame_x = (22 * want_rng.range(0, 3)) as i16;
+        place_beach_piles(&mut world, x, y, 2, &mut Rng(3));
+        let t = world.tile(x, y).unwrap();
+        assert!(
+            t.active() && t.kind == TILE_BEACH_PILES,
+            "tile 324 is written"
+        );
+        assert_eq!(t.frame_x, want_frame_x, "the 22 * Next(3) roll");
+        assert_eq!(t.frame_y, 44, "the passed style (22 * 2)");
+        assert_eq!(t.slope(), 0, "the cleared slope");
+        assert!(!t.half_brick(), "the cleared half brick");
+        assert_eq!(t.paint(), 0, "the cleared paint");
+        assert!(!t.fullbright_block(), "the cleared Glow coating");
+        assert!(!world.invisible_block(x, y), "the cleared Echo coating");
+    }
+
+    /// c3330: `GrowCactus`'s sand-arm census uses `InWorld(m, n, 5)`
+    /// (`WorldGen.cs:57170`, `:9640-9647`), so tiles within 5 columns/rows of
+    /// a world border are not counted.
+    #[test]
+    fn grow_cactus_sand_census_skips_border_fluff_zone() {
+        let (x, j) = (100, 6);
+        let build = |extra_row: i32| {
+            let mut world = World::new("cactus".into(), 200, 300);
+            let base = world.index(x, j);
+            world.tiles[base].kind = TILE_SAND;
+            world.tiles[base].flags |= FLAG_ACTIVE;
+            for m in 94..105 {
+                let i = world.index(m, extra_row);
+                world.tiles[i].kind = TILE_SAND;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            world
+        };
+        // 11 sand tiles in row 4 (n = 4 < 5): skipped by InWorld(m, n, 5),
+        // so the census sees only the base cell and does not grow.
+        let mut border = build(4);
+        grow_cactus(&mut border, x, j, &mut Rng(1));
+        assert!(
+            !border.tile(x, j - 1).unwrap().active(),
+            "border-fluff sand tiles do not count toward the census"
+        );
+        // The same 11 tiles in row 7 (in world) push num5 to 12 > 10, so the
+        // cactus is written above the base.
+        let mut inside = build(7);
+        grow_cactus(&mut inside, x, j, &mut Rng(1));
+        let t = inside.tile(x, j - 1).unwrap();
+        assert!(
+            t.active() && t.kind == TILE_CACTUS,
+            "in-world sand tiles trigger the cactus write"
+        );
     }
 }
