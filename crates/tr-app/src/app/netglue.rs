@@ -3273,14 +3273,14 @@ impl App {
                     }));
                 }
             }
-            // `case 147` тАФ a client switched loadout (`MessageBuffer.cs:
-            // 4328-4343`): the host forces the subject to the sender
-            // (`:4330-4333`), runs `TrySwitchingLoadout` + the accessory-
-            // visibility read (`:4336-4337`), then relays to the OTHERS
-            // (`:4338-4341`, `ignoreClient = num68`). The port has no loadout
-            // system (the swap is unported, `player.rs:1039`); the loadout
-            // index + visibility bits are stored-not-simulated on the peer
-            // snapshot.
+            // `case 147` — a client switched loadout (`MessageBuffer.cs:
+            // 4434-4449`): the host forces the subject to the sender
+            // (`:4437-4440`), runs `TrySwitchingLoadout` + the accessory-
+            // visibility read (`:4442-4443`), then relays to the OTHERS
+            // (`:4444-4447`, `ignoreClient = num109`). The host does not
+            // simulate a remote player's swap (no per-peer equipment arrays);
+            // the loadout index + visibility bits are stored-not-simulated on
+            // the peer snapshot.
             C2s::SyncLoadout(mut l) => {
                 l.player_id = id as u8; // `:4332`
                 self.remote_players.entry(id).or_default().loadout = Some(l);
@@ -3571,7 +3571,7 @@ impl App {
                 server.broadcast_except(&S2c::HatRackItemSync(relay), id);
             }
             // `case 144` (`MessageBuffer.cs:4304-4309`, host-only, bodyless):
-            // `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19184-19229`).
+            // `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19232-19278`).
             // W4-g51 FINAL.
             C2s::RequestQuestEffect => {
                 self.host_dryad_stardew(server);
@@ -5557,7 +5557,7 @@ impl App {
         out
     }
 
-    /// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19184-19229`): the FIRST
+    /// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19232-19278`): the FIRST
     /// active type-20 dryad gets the Stardew ai writes (`localAI[2]=480`,
     /// `ai[0]=24`, `ai[1]=480`, `ai[2]=0`, `localAI[3]=0`, `netUpdate=true`,
     /// `direction=1`, `spriteDirection=1`), then the 995 Jumino projectile
@@ -7967,7 +7967,7 @@ impl App {
                     npc.hp = wire_life - pending; // `:1671`
                     // `MessageBuffer.cs:1672-1675` тАФ the ai[] copy rides the
                     // same !phaseChange gate (the g48 wire body carries ai).
-                    npc.ai = info.ai;
+                    npc.ai = npc_ai_from_wire(npc.kind, info.ai);
                 }
                 // The C#'s despawn gate (`:1661`) reads the WIRE life
                 // (`num175`), not the reconciled one тАФ a predicted-to-death
@@ -8408,7 +8408,10 @@ impl App {
                             _ => None,
                         };
                         if let Some((ctx, local)) = key {
-                            self.slot_glow.add_blocked_pulse(ctx, local);
+                            // C# `AddPulseEffect` refuses an AIR slot
+                            // (`ItemSlot.cs:532-539`, F541 c2483).
+                            self.slot_glow
+                                .add_blocked_pulse_with_air(ctx, local, value.is_air());
                         }
                     }
                     return;
@@ -9632,11 +9635,11 @@ impl App {
                 self.revenge_markers
                     .retain(|x| x.unique_id != m.unique_id as u64);
             }
-            // `case 147`'s client half (`MessageBuffer.cs:4327-4340`):
-            // `TrySwitchingLoadout(num69)` then `ReadAccessoryVisibility`
-            // (`:4337`, bits i -> slot i) on `Main.player[num68]`. The local
-            // player runs the real swap core; a peer's loadout is
-            // stored-not-simulated on its snapshot.
+            // `case 147`'s client half (`MessageBuffer.cs:4434-4449`):
+            // `TrySwitchingLoadout(num110)` (`:4442`) then
+            // `ReadAccessoryVisibility` (`:4443`, `:4654-4661`, bits i -> slot
+            // i) on `Main.player[num109]`. The local player runs the real swap
+            // core; a peer's loadout is stored-not-simulated on its snapshot.
             S2c::SyncLoadout(l) => {
                 if l.player_id as u32 == self.local_id {
                     if self.player.is_some() {
@@ -11356,7 +11359,7 @@ impl App {
             life_full: npc.hp >= npc.max_hp,
             hp: npc.hp,
             life_max: npc.max_hp,
-            ai: npc.ai,
+            ai: npc_ai_to_wire(npc.kind, npc.ai),
             spawned_from_statue: npc.spawned_from_statue,
             // `NPC.statsAreScaledForThisManyPlayers` (`NetMessage.cs:713`):
             // the count the host's spawn-time scale sampled (the per-tick
@@ -15244,6 +15247,32 @@ fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i3
     );
 }
 
+fn npc_ai_to_wire(kind: crate::npc::NpcKind, ai: [f32; 4]) -> [f32; 4] {
+    // F338 c1129: the cultist tablet (437) stores the boss link in `ai[2]`
+    // as the port's slot+1 convention (`npc_ai_style83.rs`), while C# writes
+    // and reads the RAW slot (`NPC.cs:37241`, `:37262`/`:37284`). The `23`
+    // body carries the C# raw slot: convert on the wire boundary only.
+    if kind == crate::npc::NpcKind::CultistTablet && ai[2] > 0.0 {
+        let mut raw = ai;
+        raw[2] -= 1.0;
+        raw
+    } else {
+        ai
+    }
+}
+
+/// The inbound twin of [`npc_ai_to_wire`]: raw C# slot -> the port's slot+1
+/// link (`ai[2] + 1`; a raw 0 is slot 0, i.e. the port's link 1).
+fn npc_ai_from_wire(kind: crate::npc::NpcKind, ai: [f32; 4]) -> [f32; 4] {
+    if kind == crate::npc::NpcKind::CultistTablet && ai[2] >= 0.0 {
+        let mut link = ai;
+        link[2] += 1.0;
+        link
+    } else {
+        ai
+    }
+}
+
 fn npc_from_net(
     world: &World,
     n: &net::NpcInfo,
@@ -15290,7 +15319,7 @@ fn npc_from_net(
     } else {
         n.target as i32
     };
-    npc.ai = n.ai;
+    npc.ai = npc_ai_from_wire(kind, n.ai);
     npc.spawned_from_statue = n.spawned_from_statue;
     if n.spawned_from_statue {
         // `MessageBuffer.cs:1735-1739`: `if (nPC8.SpawnedFromStatue)
@@ -15683,16 +15712,60 @@ mod handshake_tests {
 
     #[test]
     fn the_load_status_reaches_the_client() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let (mut host_app, mut client_app) = connect_pair("", "");
-        // Enough time for the Status line to land with the world stream.
-        drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
-        // Either still streaming (status set) or already complete.
+        // Stop at the spawn request: the host's section stream answers with
+        // the `9 Status` progress line BEFORE the tile blocks and `49
+        // InitialSpawn`; the client reads it at `MessageBuffer.cs:924-935`
+        // (StatusMax += max, StatusText = text) while still SPAWN_REQUESTED.
+        drive_to(&mut host_app, &mut client_app, net::client_state::SPAWN_REQUESTED);
+        assert_eq!(client_app.net_state, net::client_state::SPAWN_REQUESTED);
+        assert!(client_app.net_status_text.is_empty(), "no status before the stream");
+        // Drain the raw frames the stream pushed (no client dispatch): the 9
+        // Status must carry a non-empty text and a positive count, and arrive
+        // BEFORE 49 InitialSpawn in the wire order.
+        let mut status: Option<(String, i32)> = None;
+        let mut saw_initial = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(msg) = ev {
+                    match msg {
+                        S2c::Status { text, max } => {
+                            assert!(status.is_none(), "one 9 Status per stream");
+                            assert!(!saw_initial, "Status precedes InitialSpawn");
+                            status = Some((text, max));
+                        }
+                        S2c::InitialSpawn => saw_initial = true,
+                        _ => {}
+                    }
+                }
+            }
+            if saw_initial {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (text, max) = status.expect("the load-status 9 frame was never received");
         assert!(
-            client_app.net_state == net::client_state::IN_WORLD
-                || !client_app.net_status_text.is_empty(),
-            "no load status was received (state {})",
-            client_app.net_state
+            !text.is_empty(),
+            "StatusText is non-empty (MessageBuffer.cs:927-928)"
         );
+        assert_eq!(
+            text,
+            crate::lang::inter(44),
+            "StatusText is Lang.inter[44] (MessageBuffer.cs:858)"
+        );
+        assert!(max > 0, "StatusMax += the section count (MessageBuffer.cs:927)");
+        assert!(saw_initial, "the stream reached 49 InitialSpawn after 9 Status");
+        assert_ne!(
+            client_app.net_state,
+            net::client_state::IN_WORLD,
+            "the status landed before the client entered IN_WORLD"
+        );
+        assert!(client_app.net_status_text.is_empty(), "raw drain did not dispatch");
     }
 
     /// Pumps both apps at 60 Hz for `frames` frames: the net tick (10 Hz
@@ -15778,54 +15851,90 @@ mod handshake_tests {
     }
 
     /// W4-g51 `125 SyncTilePicking`: the host forces the subject to the
-    /// sender and relays to the others (`MessageBuffer.cs:4029-4040`); the
+    /// sender and relays to the others (`MessageBuffer.cs:4126-4145`); the
     /// receiving client applies the pick damage to its OWN `hitTile`
-    /// (`Main.player[Main.myPlayer].GetOtherPlayersPickTile`, `:4033-4036`).
+    /// (`Main.player[Main.myPlayer].GetOtherPlayersPickTile`, `:4136-4139`).
     #[test]
     fn the_tile_picking_relays_and_lands_on_the_local_pick_book() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // The host arm: the subject is forced to the sender and the relay
-        // goes to the OTHERS (a single client means nobody else receives).
-        // The role is taken out so the handler can borrow `self` mutably
-        // (the `poll_net` convention).
-        let role = std::mem::replace(&mut host_app.net, NetRole::Off);
-        if let NetRole::Host(server) = &role {
-            host_app.host_event(
-                server,
-                net::ServerEvent::Frame {
-                    id: 1,
-                    msg: C2s::TilePicking(net::TilePicking {
-                        player_id: 99, // overridden to the sender (1)
-                        x: 12,
-                        y: 7,
-                        damage: 40,
-                    }),
-                },
-            );
+        let mut second = join_client(&mut host_app, "second");
+        pump3(&mut host_app, &mut client_app, &mut second, 10);
+        let sender = client_app.local_id as u8;
+        // Drain the join-burst frames so only the relay remains.
+        while client_app.net_events_for_test().is_some() {}
+        while second.net_events_for_test().is_some() {}
+        // The client sends a foreign subject (99); the host forces it to the
+        // sender (`:4132-4135`) and relays to the OTHERS (`:4140-4143`,
+        // ignoreClient = num194). No host-side apply.
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::TilePicking(net::TilePicking {
+                player_id: 99, // overridden to the sender
+                x: 12,
+                y: 7,
+                damage: 40,
+            }));
         }
-        host_app.net = role;
-        // The client arm applies to the LOCAL pick book regardless of the
-        // wire subject (`Main.myPlayer`, `:4035`).
-        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
-        if let NetRole::Client(client) = &role {
-            client_app.client_event(
-                client,
-                net::ClientEvent::Frame(S2c::TilePicking(net::TilePicking {
-                    player_id: 1,
-                    x: 12,
-                    y: 7,
-                    damage: 40,
-                })),
-            );
+        let mut relayed: Vec<net::TilePicking> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while relayed.is_empty() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Some(ev) = second.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::TilePicking(p)) = ev {
+                    relayed.push(p);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        client_app.net = role;
-        let id = client_app
+        assert_eq!(relayed.len(), 1, "the 125 relay reached the other client");
+        assert_eq!(
+            relayed[0],
+            net::TilePicking {
+                player_id: sender,
+                x: 12,
+                y: 7,
+                damage: 40,
+            },
+            "the host forced the subject to the sender"
+        );
+        // The sender is excluded (`ignoreClient = num194`, `:4142`).
+        let mut sender_saw = 0;
+        for _ in 0..10 {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if matches!(ev, net::ClientEvent::Frame(S2c::TilePicking(_))) {
+                    sender_saw += 1;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(sender_saw, 0, "the 125 relay excludes the sender");
+        // The host itself applies nothing (`GetOtherPlayersPickTile` is the
+        // netMode == 1 arm, `:4136-4139`).
+        let host_tile = host_app
             .hit_tile
             .hit_object(12, 7, tr_core::hit_tile::TILE);
         assert_eq!(
-            client_app.hit_tile.add_damage(id, 0, false),
+            host_app.hit_tile.add_damage(host_tile, 0, false),
+            0,
+            "the host did not apply the pick"
+        );
+        // The receiving client's arm applies the damage to its LOCAL pick book
+        // regardless of the wire subject (`Main.myPlayer`, `:4138`).
+        let role = std::mem::replace(&mut second.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            second.client_event(
+                client,
+                net::ClientEvent::Frame(S2c::TilePicking(relayed[0])),
+            );
+        }
+        second.net = role;
+        let local_tile = second
+            .hit_tile
+            .hit_object(12, 7, tr_core::hit_tile::TILE);
+        assert_eq!(
+            second.hit_tile.add_damage(local_tile, 0, false),
             40,
-            "the pick damage accumulated on the local book"
+            "the pick damage accumulated on the second client's local book"
         );
     }
 
@@ -16014,27 +16123,92 @@ mod handshake_tests {
                 "sent {sent}"
             );
         }
-        // Kinds 1/2 are host-only тАФ the client ignores them (`:4251`).
-        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
-        if let NetRole::Client(client) = &role {
-            client_app.client_event(
-                client,
-                net::ClientEvent::Frame(S2c::MiscEventValue(net::MiscEventValue {
-                    kind: 1,
-                    value: 0,
-                })),
+        // Kinds 1/2 are host-only: the client ignores them
+        // (`MessageBuffer.cs:4356-4367`). Seed a live value first so a leaked
+        // kind-0 write is visible.
+        client_app.world.credits_roll_remaining_time = 500;
+        for (kind, value) in [(1u8, 0i32), (2u8, 999i32)] {
+            let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+            if let NetRole::Client(client) = &role {
+                client_app.client_event(
+                    client,
+                    net::ClientEvent::Frame(S2c::MiscEventValue(net::MiscEventValue {
+                        kind,
+                        value,
+                    })),
+                );
+            }
+            client_app.net = role;
+            assert_eq!(
+                client_app.world.credits_roll_remaining_time, 500,
+                "kind {kind} is host-only and ignored by the client"
             );
         }
-        client_app.net = role;
-        assert_eq!(client_app.world.credits_roll_remaining_time, 0);
-        // The join push: a live roll on the host reaches a fresh joiner.
+        // The join push itself is witnessed by the test below; the helper
+        // tick stays pinned here.
         host_app.world.credits_roll_remaining_time = 1234;
-        let info = host_app.world_info();
-        let _ = info;
-        // (The push itself is exercised by the join-bundle walk; the
-        // clamp + the field are the arm's observable state.)
         host_app.world.tick_credits_roll();
         assert_eq!(host_app.world.credits_roll_remaining_time, 1233);
+    }
+
+    /// `CreditsRollEvent.SendCreditsRollRemainingTimeToPlayer`
+    /// (`CreditsRollEvent.cs:27-33`) rides `SyncConnectedPlayer`
+    /// (`NetMessage.cs:2978`): the join bundle pushes a live roll (`!= 0`)
+    /// as `140 MiscEventValue` kind 0 and suppresses a zeroed roll.
+    #[test]
+    fn the_credits_roll_join_push_holds_the_live_roll_and_skips_zero() {
+        // Live roll: the host's 1234 reaches the fresh joiner.
+        let (mut host_app, mut client_app) = apps();
+        let server = net::Server::start(0, String::new()).unwrap();
+        let addr = server.addr().to_string();
+        host_app.net = NetRole::Host(server);
+        host_app.player_name = "host".into();
+        host_app.world.credits_roll_remaining_time = 1234;
+        client_app.player_name = "client".into();
+        client_app.net = NetRole::Client(net::Client::connect(&addr).unwrap());
+        client_app.join_target = Some((addr, String::new()));
+        drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
+        pump(&mut host_app, &mut client_app, 8);
+        assert_eq!(
+            client_app.world.credits_roll_remaining_time, 1234,
+            "the join bundle pushed the live roll (NetMessage.cs:2978)"
+        );
+        // Zero gate: a zeroed roll sends no `140` kind 0. Stop the join right
+        // after the client reaches IN_WORLD (it has just sent its 12, the
+        // host has not polled since), plant a sentinel, then let the join
+        // complete.
+        let (mut host_app, mut client_app) = apps();
+        let server = net::Server::start(0, String::new()).unwrap();
+        let addr = server.addr().to_string();
+        host_app.net = NetRole::Host(server);
+        host_app.player_name = "host".into();
+        client_app.player_name = "client".into();
+        client_app.net = NetRole::Client(net::Client::connect(&addr).unwrap());
+        client_app.join_target = Some((addr, String::new()));
+        assert_eq!(host_app.world.credits_roll_remaining_time, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while client_app.net_state != net::client_state::IN_WORLD
+            && !matches!(client_app.net, NetRole::Off)
+            && std::time::Instant::now() < deadline
+        {
+            client_app.poll_net();
+            if client_app.net_state == net::client_state::IN_WORLD {
+                break;
+            }
+            host_app.poll_net();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(
+            client_app.net_state,
+            net::client_state::IN_WORLD,
+            "the client joined"
+        );
+        client_app.world.credits_roll_remaining_time = 777;
+        pump(&mut host_app, &mut client_app, 8);
+        assert_eq!(
+            client_app.world.credits_roll_remaining_time, 777,
+            "the != 0 gate suppressed the 140 kind 0 (CreditsRollEvent.cs:29)"
+        );
     }
 
     /// W4-g51 id-140 kinds 1/2: the host's transform gates тАФ kind 1 needs
@@ -16286,8 +16460,8 @@ mod handshake_tests {
     }
 
     /// W4-g51 `147 SyncLoadout`: the local player's accessory-visibility
-    /// bits unpack from the ushort (`MessageBuffer.cs:4337`, `:4494-4501`,
-    /// bit i per slot); the loadout swap itself is unported.
+    /// bits unpack from the ushort (`MessageBuffer.cs:4443`, `:4654-4661`,
+    /// bit i per slot); the local swap core runs `Player.cs:5658-5660`.
     #[test]
     fn the_sync_loadout_unpacks_the_accessory_visibility() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -16485,6 +16659,46 @@ mod handshake_tests {
         assert_eq!(demon.kind, crate::npc::NpcKind::DemonEye);
     }
 
+    /// F338 c1129: the port stores the cultist tablet's boss link in `ai[2]`
+    /// as slot + 1 (`npc_ai_style83.rs`), while C# writes/reads the RAW slot
+    /// (`NPC.cs:37241`, `:37262`/`:37284`). The `23` wire carries the C# raw
+    /// slot both ways: outbound slot+1 -> raw, inbound raw -> slot+1.
+    #[test]
+    fn f338_c1129_tablet_boss_link_is_the_raw_slot_on_the_23_wire() {
+        let mut tablet =
+            crate::npc::Npc::new(crate::npc::NpcKind::CultistTablet, 100.0, 100.0, 1, 0.0);
+        tablet.ai[2] = 5.0; // boss slot 4 + 1 (the port's link convention)
+        let info = App::npc_info_of(7, &tablet, false, 1);
+        assert_eq!(
+            info.ai[2], 4.0,
+            "the 23 body carries the C# raw slot (`NPC.cs:37241`)"
+        );
+        // Other kinds keep ai[2] verbatim.
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 100.0, 1, 0.0);
+        guide.ai[2] = 5.0;
+        assert_eq!(App::npc_info_of(0, &guide, false, 1).ai[2], 5.0);
+        // Inbound: the client reader converts the raw wire slot back to the
+        // port's slot+1 link.
+        let (mut host_app, mut client_app) = in_world_pair();
+        let _ = &mut host_app;
+        client_app.net_npcs.clear();
+        client_app.net_npc_gen.clear();
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.client_event(
+                client,
+                net::ClientEvent::Frame(S2c::NpcInfo(Box::new(info))),
+            );
+        }
+        client_app.net = role;
+        let stored = client_app
+            .net_npcs
+            .get(&7)
+            .expect("the tablet landed on slot 7");
+        assert_eq!(stored.kind, crate::npc::NpcKind::CultistTablet);
+        assert_eq!(stored.ai[2], 5.0, "the client stores the port's slot+1 link");
+    }
+
     /// c0328 — a PvP buff aimed at a non-local player on a client queues the
     /// `55 AddPlayerBuffPvP` intent (`add_buff_remote_pvp`), the outbox drain
     /// sends `C2s::PlayerBuffPvp`, and the host validates the hostile pair +
@@ -16656,9 +16870,9 @@ mod handshake_tests {
 
     #[test]
     fn the_peer_inventory_slot_relays_to_the_other_clients() {
-        // `MessageBuffer.cs:399-462` тАФ the server stores the client's slot
-        // and relays it to the other clients (`PlayerItemSlotID.CanRelay`
-        // `:454-457`).
+        // `MessageBuffer.cs:399-486` - the server stores the client's slot
+        // under the SENDER's id (`:434-437`), relays it only when `CanRelay`
+        // is set (`:479-483`) and excludes the sender (`:482`).
         let (mut host_app, mut client_app) = apps();
         let server = net::Server::start(0, String::new()).unwrap();
         let addr = server.addr().to_string();
@@ -16696,6 +16910,116 @@ mod handshake_tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(relayed > 0, "the relayed inventory slots");
+        // Drain the residual frames so only the targeted slots are observed.
+        for _ in 0..10 {
+            host_app.poll_net();
+            while client_app.net_events_for_test().is_some() {}
+            while second.net_events_for_test().is_some() {}
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // A relayable grid slot (0..58, `CanRelay` true) with a foreign player
+        // id (99): the host forces the sender (`:434-437`) and the item rides
+        // verbatim.
+        let item = net::NetItem {
+            kind: 3507,
+            stack: 1,
+            prefix: 0,
+            favorited: false,
+            blocked: false,
+        };
+        if let NetRole::Client(client) = &second.net {
+            client.send(&C2s::Inventory {
+                player_id: 99,
+                slot: 0,
+                item,
+            });
+        }
+        let mut got: Vec<(u8, i16, net::NetItem)> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while got.is_empty() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::Inventory {
+                    player_id,
+                    slot,
+                    item,
+                }) = ev
+                {
+                    if item.kind == 3507 {
+                        got.push((player_id, slot, item));
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(
+            got,
+            vec![(second.local_id as u8, 0i16, item)],
+            "the relay carries the forced sender subject and the item value"
+        );
+        assert_eq!(
+            host_app
+                .remote_players
+                .get(&peer)
+                .and_then(|p| p.inventory.get(&0))
+                .map(|i| (i.kind, i.stack)),
+            Some((3507, 1)),
+            "the host stored the slot under the sender"
+        );
+        // The sender is excluded from the relay.
+        let mut sender_saw = 0;
+        for _ in 0..10 {
+            host_app.poll_net();
+            while let Some(ev) = second.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::Inventory { item, .. }) = ev {
+                    if item.kind == 3507 {
+                        sender_saw += 1;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(sender_saw, 0, "the relay excludes the sender");
+        // A non-relayable bank slot (`PlayerItemSlotID.CanRelay` false,
+        // `:479-483`): the host stores it on the peer copy but does NOT
+        // broadcast it.
+        let bank_slot = player_item_slot::BANK_1_0;
+        let bank_item = net::NetItem {
+            kind: 3508,
+            stack: 2,
+            prefix: 0,
+            favorited: false,
+            blocked: false,
+        };
+        if let NetRole::Client(client) = &second.net {
+            client.send(&C2s::Inventory {
+                player_id: 99,
+                slot: bank_slot,
+                item: bank_item,
+            });
+        }
+        let mut bank_hits = 0;
+        for _ in 0..40 {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::Inventory { slot, item, .. }) = ev {
+                    if slot == bank_slot || item.kind == 3508 {
+                        bank_hits += 1;
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(bank_hits, 0, "a bank slot is not relayable (CanRelay)");
+        assert_eq!(
+            host_app
+                .remote_players
+                .get(&peer)
+                .and_then(|p| p.inventory.get(&bank_slot))
+                .map(|i| i.kind),
+            Some(3508),
+            "the host still stored the bank slot on the peer copy"
+        );
     }
 
     /// c0293 — the host mirrors `5 PlayerInventory` into
@@ -17637,20 +17961,63 @@ mod handshake_tests {
     #[test]
     fn the_ping_module_measures_an_rtt() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // `Ping.Reset` runs on connect (`Netplay.cs:474`), so the stopwatch is
-        // already armed; age it past the 250 ms probe threshold
-        // (`Net/Ping.cs:29`) instead of waiting for wall-clock time.
-        client_app.net_ping_at = Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        while client_app.net_events_for_test().is_some() {}
+        // `Ping.Update` (`Net/Ping.cs:29`): under 250 ms NO probe is sent.
+        client_app.net_rtt_ms = 42;
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(100));
         client_app.net_ping_waiting = false;
-        pump(&mut host_app, &mut client_app, 4);
-        assert!(
-            client_app.net_rtt_ms < 10_000,
-            "the ping echo came back: rtt {} ms",
-            client_app.net_rtt_ms
-        );
+        client_app.net_tick(1.0 / 60.0);
         assert!(
             !client_app.net_ping_waiting,
-            "PingRecieved cleared the waiting flag (`Net/Ping.cs:41`)"
+            "no probe before the 250 ms threshold (`Net/Ping.cs:29`)"
+        );
+        assert_eq!(
+            client_app.net_rtt_ms, 42,
+            "no echo was measured under 250 ms"
+        );
+        // Past the threshold the probe goes out, the waiting flag arms and
+        // the stopwatch restarts (`Net/Ping.cs:29-34`).
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(300));
+        client_app.net_tick(1.0 / 60.0);
+        assert!(client_app.net_ping_waiting, "the 154 probe armed after 250 ms");
+        // Receive the host echo raw (`MessageBuffer.cs:4419-4423`), age the
+        // stopwatch to a known round trip, then dispatch it: PingRecieved
+        // reads the elapsed time (`Net/Ping.cs:39`), not the default 0.
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        let mut queued = Vec::new();
+        let mut echo = false;
+        if let NetRole::Client(client) = &role {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !echo && std::time::Instant::now() < deadline {
+                host_app.poll_net();
+                while let Ok(ev) = client.events.try_recv() {
+                    if matches!(&ev, net::ClientEvent::Frame(net::S2c::Ping)) {
+                        echo = true;
+                    }
+                    queued.push(ev);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert!(echo, "the host echoed the 154 probe (`Net/Ping.cs:37-40`)");
+        client_app.net_ping_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(123));
+        if let NetRole::Client(client) = &role {
+            for ev in queued {
+                client_app.client_event(client, ev);
+            }
+        }
+        client_app.net = role;
+        assert!(
+            !client_app.net_ping_waiting,
+            "PingRecieved cleared the waiting flag (`Net/Ping.cs:40`)"
+        );
+        assert!(
+            (123..1000).contains(&client_app.net_rtt_ms),
+            "the echo measured the aged round trip, not the 0 default: rtt {} ms",
+            client_app.net_rtt_ms
         );
     }
 
@@ -18229,14 +18596,12 @@ mod handshake_tests {
         );
     }
 
-    /// S1-I-1 W4-d93: `128 LandGolfBallInCup` тАФ the host only relays, with
-    /// `ignoreClient = owner` (`MessageBuffer.cs:4065-4068`): the owner
-    /// already ran the cup effects locally (`GolfHelper.cs:103`). The client
-    /// apply is parked (M4-GOLF-1), so the witness pins the end-to-end wire:
-    /// an undecodable relay would be a `BadFrame` тЖТ disconnect
-    /// (`netglue.rs`'s client reader), so a surviving IN_WORLD peer proves
-    /// the 128 reached it and decoded. Step 2 keys the ignore on the BODY's
-    /// owner (not the sender): the sender itself receives that relay.
+    /// S1-I-1 W4-d93: `128 LandGolfBallInCup` - the host only relays, with
+    /// `ignoreClient = owner` (`MessageBuffer.cs:4168-4174`): the owner
+    /// already ran the cup effects locally (`GolfHelper.cs:103`). Step 2
+    /// keys the ignore on the BODY's owner (not the sender): the sender
+    /// itself receives that relay. The witness drains the raw 128 frames on
+    /// both clients and pins the recipient set per step.
     #[test]
     fn the_golf_cup_relay_routes_by_the_body_owner() {
         let (mut host_app, mut client_app) = apps();
@@ -18255,8 +18620,26 @@ mod handshake_tests {
         drive_to(&mut host_app, &mut second, net::client_state::IN_WORLD);
         let me = client_app.local_id;
         let peer = second.local_id;
-        // Step 1 тАФ the owner's own cup: ignoreClient = owner, so the relay
-        // goes to the second client only; it decodes (parked arm) and lives.
+
+        let drain_golf = |app: &App| -> Vec<net::GolfBallInCup> {
+            let mut out = Vec::new();
+            while let Some(ev) = app.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::GolfBallInCup(g)) = ev {
+                    out.push(g);
+                }
+            }
+            out
+        };
+        // Drain the join-burst frames so only the 128 relays are observed.
+        for _ in 0..10 {
+            host_app.poll_net();
+            let _ = drain_golf(&client_app);
+            let _ = drain_golf(&second);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // Step 1 - the owner's own cup: ignoreClient = owner, so the relay
+        // goes to the second client only.
         let g = net::GolfBallInCup {
             owner: me as u8,
             x: 40,
@@ -18267,9 +18650,28 @@ mod handshake_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::GolfBallInCup(g));
         }
-        // Step 2 тАФ a cup credited to the SECOND player: the ignore now skips
-        // the second, and the FIRST client (the sender, not the owner)
-        // receives the relay тАФ it must decode and survive too.
+        let (mut to_client, mut to_second) = (Vec::new(), Vec::new());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while to_second.is_empty() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            to_client.extend(drain_golf(&client_app));
+            to_second.extend(drain_golf(&second));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        for _ in 0..10 {
+            host_app.poll_net();
+            to_client.extend(drain_golf(&client_app));
+            to_second.extend(drain_golf(&second));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(to_second, vec![g], "step 1: only the peer received the 128");
+        assert!(
+            to_client.is_empty(),
+            "step 1: the owner was skipped (ignoreClient = owner)"
+        );
+
+        // Step 2 - a cup credited to the SECOND player: the ignore skips the
+        // owner (second), and the sender (first client) receives the relay.
         let g2 = net::GolfBallInCup {
             owner: peer as u8,
             x: 41,
@@ -18280,29 +18682,29 @@ mod handshake_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::GolfBallInCup(g2));
         }
-        for _ in 0..40 {
-            host_app.net_tick(1.0 / 60.0);
-            client_app.net_tick(1.0 / 60.0);
-            second.net_tick(1.0 / 60.0);
+        let (mut to_client, mut to_second) = (Vec::new(), Vec::new());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while to_client.is_empty() && std::time::Instant::now() < deadline {
             host_app.poll_net();
-            client_app.poll_net();
-            second.poll_net();
+            to_client.extend(drain_golf(&client_app));
+            to_second.extend(drain_golf(&second));
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(
-            client_app.net_state,
-            net::client_state::IN_WORLD,
-            "the sender received the peer-owner relay and decoded it (step 2)"
-        );
-        assert_eq!(
-            second.net_state,
-            net::client_state::IN_WORLD,
-            "the peer received the owner-skip relay and decoded it (step 1)"
-        );
+        for _ in 0..10 {
+            host_app.poll_net();
+            to_client.extend(drain_golf(&client_app));
+            to_second.extend(drain_golf(&second));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(to_client, vec![g2], "step 2: the non-owner sender received the 128");
+        assert!(to_second.is_empty(), "step 2: the body owner was skipped");
+        assert_eq!(client_app.net_state, net::client_state::IN_WORLD);
+        assert_eq!(second.net_state, net::client_state::IN_WORLD);
     }
 
     /// The `28` strike: a client's hit is validated and relayed by the host,
-    /// which also pushes the full `23` on death.
+    /// which also acks the striker with `162` and pushes the full `23` on
+    /// death (`MessageBuffer.cs:1841-1893`).
     #[test]
     fn a_strike_is_validated_and_relayed_by_the_host() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -18360,6 +18762,113 @@ mod handshake_tests {
             client_app.net_npcs.get(&0).map(|n| n.hp),
             Some(hp_after),
             "the stale strike was dropped"
+        );
+        // The death cascade (`MessageBuffer.cs:1843-1846`, `:1880-1891`): the
+        // host acks the striker with `162` at the head of `case 28`, applies
+        // the killing blow, relays the `28` excluding the striker and sends
+        // the death `23` to everyone (incl. the striker).
+        while client_app.net_events_for_test().is_some() {}
+        let kill_damage = i16::MAX;
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::NpcStrike(net::NpcStrike {
+                npc: 0,
+                generation,
+                damage: kill_damage,
+                knock_back: 0.0,
+                hit_direction: 1,
+                crit: false,
+            }));
+        }
+        let mut saw_ack = false;
+        let mut saw_28 = false;
+        let mut death_23: Option<net::NpcInfo> = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while death_23.is_none() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                match ev {
+                    net::ClientEvent::Frame(S2c::NpcStrikeAck) => saw_ack = true,
+                    net::ClientEvent::Frame(S2c::NpcInfo(info))
+                        if info.slot == 0 && !info.life_full && info.hp <= 0 =>
+                    {
+                        death_23 = Some(*info);
+                    }
+                    net::ClientEvent::Frame(S2c::NpcStrike(_)) => saw_28 = true,
+                    _ => {}
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(saw_ack, "the 162 ack reached the striker (`:1843-1846`)");
+        let death = death_23.expect("the death 23 reached the striker (`:1883-1885`)");
+        assert!(
+            death.hp <= 0 && !death.life_full,
+            "the 23 body carries the dead life"
+        );
+        assert!(host_app.npcs[0].hp <= 0, "the host killed the NPC");
+        assert!(
+            !saw_28,
+            "the 28 relay excludes the striker (ignoreClient = whoAmI, `:1882`)"
+        );
+        // The `realLife` carrier cascade (`MessageBuffer.cs:1887-1890`): a
+        // segment's death also broadcasts the dead carrier's `23`. Use a worm
+        // chain (head slot 0 + body slot 1 sharing `worm_id`).
+        host_app.npcs.clear();
+        let mut head =
+            crate::npc::Npc::new(crate::npc::NpcKind::TheDestroyer, 100.0, 100.0, 1, 0.0);
+        head.worm_id = 7;
+        head.seg_index = 0;
+        head.hp = 5;
+        let mut body =
+            crate::npc::Npc::new(crate::npc::NpcKind::TheDestroyerBody, 100.0, 100.0, 1, 0.0);
+        body.worm_id = 7;
+        body.seg_index = 1;
+        body.hp = 5;
+        host_app.npcs.push(head);
+        host_app.npcs.push(body);
+        host_app.net_npc_gen.clear();
+        let body_uid = host_app.npcs[1].uid;
+        host_app.net_npc_gen.insert(1, (body_uid, 1));
+        while client_app.net_events_for_test().is_some() {}
+        let role = std::mem::replace(&mut host_app.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            host_app.host_event(
+                server,
+                net::ServerEvent::Frame {
+                    id: 1,
+                    msg: C2s::NpcStrike(net::NpcStrike {
+                        npc: 1,
+                        generation: 1,
+                        damage: i16::MAX,
+                        knock_back: 0.0,
+                        hit_direction: 1,
+                        crit: false,
+                    }),
+                },
+            );
+        }
+        host_app.net = role;
+        let mut dead_slots: Vec<u8> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while dead_slots.len() < 2 && std::time::Instant::now() < deadline {
+            while let Some(ev) = client_app.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::NpcInfo(info)) = ev {
+                    if !info.life_full && info.hp <= 0 {
+                        dead_slots.push(info.slot);
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        dead_slots.sort_unstable();
+        assert_eq!(
+            dead_slots,
+            vec![0, 1],
+            "the death 23 fires for the segment (1) and its realLife carrier (0)"
+        );
+        assert!(
+            host_app.npcs[0].hp <= 0 && host_app.npcs[1].hp <= 0,
+            "the carrier pool died"
         );
     }
 
@@ -18601,22 +19110,68 @@ mod handshake_tests {
         );
     }
 
-    /// W4-d70 DOC-SWEEP тАФ `45 TeamChange`: the client's team click relays
-    /// through the host to the host's own peer copy
-    /// (`MessageBuffer.cs:2325-2342`).
+    /// W4-d70 DOC-SWEEP — `45 TeamChange`: the client's team change forces
+    /// the subject to the sender (`MessageBuffer.cs:2401-2405`), stores the
+    /// team on the sender's peer copy (`:2409`) and relays `45` to the others
+    /// (`:2415`, `ignoreClient = whoAmI`).
     #[test]
     fn a_team_change_relays_to_the_host_peer_copy() {
         let (mut host_app, mut client_app) = in_world_pair();
-        pump(&mut host_app, &mut client_app, 12);
+        let mut second = join_client(&mut host_app, "second");
+        pump3(&mut host_app, &mut client_app, &mut second, 12);
+        let sender = client_app.local_id as u8;
+        // Drain the join-burst frames so only the relay can be seen.
+        while client_app.net_events_for_test().is_some() {}
+        while second.net_events_for_test().is_some() {}
+        // A FOREIGN player id (0 = the host slot) must be overridden to the
+        // sender (`:2401-2405`).
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::TeamChange(net::TeamChange {
-                player_id: 1,
+                player_id: 0,
                 team: 3,
             }));
         }
-        pump(&mut host_app, &mut client_app, 12);
-        let peer = host_app.remote_players.get(&1).expect("client peer stored");
-        assert_eq!(peer.team, 3, "the host applied the relayed team");
+        let mut relayed: Vec<net::TeamChange> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while relayed.is_empty() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Some(ev) = second.net_events_for_test() {
+                if let net::ClientEvent::Frame(S2c::TeamChange(tc)) = ev {
+                    relayed.push(tc);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let peer = host_app
+            .remote_players
+            .get(&(sender as u32))
+            .expect("client peer stored");
+        assert_eq!(peer.team, 3, "the host applied the team to the SENDER's slot");
+        assert_eq!(
+            host_app.player.as_ref().map(|p| p.team),
+            Some(0),
+            "the host's slot 0 was not the wire subject"
+        );
+        assert_eq!(
+            relayed,
+            vec![net::TeamChange {
+                player_id: sender,
+                team: 3,
+            }],
+            "the 45 relay carries the forced sender subject"
+        );
+        // The sender is excluded (`:2415`).
+        let mut sender_saw = 0;
+        for _ in 0..10 {
+            host_app.poll_net();
+            while let Some(ev) = client_app.net_events_for_test() {
+                if matches!(ev, net::ClientEvent::Frame(S2c::TeamChange(_))) {
+                    sender_saw += 1;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(sender_saw, 0, "the 45 relay excludes the sender");
     }
 
     #[test]
@@ -18780,9 +19335,11 @@ mod handshake_tests {
         assert_eq!(l.hide_accessory, 1 << 2, "slot 2 hidden rides the mask");
     }
 
-    /// W4-g55 `147 SyncLoadout` тАФ `WriteAccessoryVisibility`
+    /// W4-g55 `147 SyncLoadout` — `WriteAccessoryVisibility`
     /// (`NetMessage.cs:1882-1893`) packs `bool[10]` bit-i-per-slot into one
-    /// ushort, and the reader (`MessageBuffer.cs:4494-4501`) unpacks it back.
+    /// ushort, and `ReadAccessoryVisibility` (`MessageBuffer.cs:4654-4661`)
+    /// unpacks it back. The witness round-trips the mask through the
+    /// production encode/decode and the client reader's unpack.
     #[test]
     fn w4_g55_the_accessory_visibility_mask_round_trips() {
         let mut hide = [false; 10];
@@ -18791,19 +19348,46 @@ mod handshake_tests {
         hide[9] = true;
         let mask = accessory_visibility_mask(&hide);
         assert_eq!(mask, (1 << 0) | (1 << 3) | (1 << 9));
-        // The unpack (`:4497-4500`): bit i -> slot i.
-        let mut back = [false; 10];
-        for (i, slot) in back.iter_mut().enumerate() {
-            *slot = (mask & (1 << i)) != 0;
-        }
-        assert_eq!(back, hide);
         assert_eq!(accessory_visibility_mask(&[false; 10]), 0);
+        let (mut host_app, mut client_app) = in_world_pair();
+        let _ = &mut host_app;
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        let me = client_app.local_id as u8;
+        let msg = net::SyncLoadout {
+            player_id: me,
+            loadout: 0,
+            hide_accessory: mask,
+        };
+        let frame = S2c::SyncLoadout(msg).encode();
+        assert_eq!(frame[2], net::id::SYNC_LOADOUT);
+        let decoded = S2c::decode(frame[2], &mut net::NetReader::new(&frame[3..]))
+            .expect("the 147 frame decodes");
+        let back = match &decoded {
+            S2c::SyncLoadout(l) => *l,
+            other => panic!("147 decoded to another message: {other:?}"),
+        };
+        assert_eq!(back, msg, "the write/read round trip preserves the mask");
+        // The production reader unpacks bit i -> slot i on the local player
+        // (`MessageBuffer.cs:4654-4661`), even when the swap index is the
+        // current one (`TrySwitchingLoadout` refuses the equal index).
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.client_event(client, net::ClientEvent::Frame(decoded));
+        }
+        client_app.net = role;
+        assert_eq!(
+            client_app.player.as_ref().unwrap().hide_visible_accessory,
+            hide,
+            "the client's production reader unpacked the decoded mask"
+        );
     }
 
-    /// W4-g55 `147 SyncLoadout`'s client half (`MessageBuffer.cs:4336-4337`):
-    /// the LOCAL player runs the real swap core then unpacks the visibility
-    /// bits; the swap gate's `whoAmI != Main.myPlayer` arm passes for a
-    /// network-applied switch (`Player.cs:5663`).
+    /// W4-g55 `147 SyncLoadout`'s client half (`MessageBuffer.cs:4434-4449`):
+    /// `TrySwitchingLoadout(num110)` (`:4442`) then `ReadAccessoryVisibility`
+    /// (`:4443`, `:4654-4661`). C# `Player.TrySwitchingLoadout`
+    /// (`Player.cs:5658-5660`) gates the local player (`whoAmI == Main.myPlayer`)
+    /// on `!UsingOrReusingItem && !CCed && !dead`; a refused swap still reads
+    /// the visibility bits.
     #[test]
     fn w4_g55_the_local_147_runs_the_swap_and_unpacks_visibility() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -18817,18 +19401,68 @@ mod handshake_tests {
             prefix: 0,
         };
         let me = client_app.local_id as u8;
-        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
-        if let NetRole::Client(client) = &role {
-            client_app.client_event(
-                client,
-                net::ClientEvent::Frame(S2c::SyncLoadout(net::SyncLoadout {
-                    player_id: me,
-                    loadout: 1,
-                    hide_accessory: 0b1001, // slots 0 and 3 hidden
-                })),
+        let send_147 = |app: &mut App, loadout: u8, mask: u16| {
+            let role = std::mem::replace(&mut app.net, NetRole::Off);
+            if let NetRole::Client(client) = &role {
+                app.client_event(
+                    client,
+                    net::ClientEvent::Frame(S2c::SyncLoadout(net::SyncLoadout {
+                        player_id: me,
+                        loadout,
+                        hide_accessory: mask,
+                    })),
+                );
+            }
+            app.net = role;
+        };
+        // Negative cases: every C# local gate condition refuses the swap
+        // (`Player.cs:5660`), but `ReadAccessoryVisibility` still unpacks.
+        let gate_cases: [(&str, fn(&mut App)); 6] = [
+            ("UsingOrReusingItem (swing)", |a| a.swing = 1.0),
+            ("UsingOrReusingItem (reuseDelay)", |a| a.reuse_delay = 1.0),
+            ("UsingOrReusingItem (pendingItemReuse)", |a| {
+                a.pending_item_reuse = true
+            }),
+            ("UsingOrReusingItem (channel)", |a| {
+                a.player.as_mut().unwrap().channel = true
+            }),
+            ("CCed (frozen)", |a| a.player.as_mut().unwrap().frozen = true),
+            ("dead", |a| a.player.as_mut().unwrap().dead = true),
+        ];
+        for (i, (name, arm)) in gate_cases.into_iter().enumerate() {
+            arm(&mut client_app);
+            let mask = 1u16 << (i + 1);
+            send_147(&mut client_app, 1, mask);
+            let p = client_app.player.as_ref().unwrap();
+            assert_eq!(p.current_loadout_index, 0, "{name}: the swap was refused");
+            assert_ne!(
+                client_app.equip.armor[0].kind, 954,
+                "{name}: no armour swapped in"
             );
+            let want: [bool; 10] = std::array::from_fn(|slot| slot == i + 1);
+            assert_eq!(
+                p.hide_visible_accessory,
+                want,
+                "{name}: ReadAccessoryVisibility still unpacked the mask"
+            );
+            let p = client_app.player.as_mut().unwrap();
+            p.channel = false;
+            p.frozen = false;
+            p.dead = false;
+            client_app.swing = 0.0;
+            client_app.reuse_delay = 0.0;
+            client_app.pending_item_reuse = false;
         }
-        client_app.net = role;
+        // The same index is refused too (`loadoutIndex != CurrentLoadoutIndex`).
+        send_147(&mut client_app, 0, 0b1001);
+        assert_eq!(client_app.player.as_ref().unwrap().current_loadout_index, 0);
+        assert_ne!(client_app.equip.armor[0].kind, 954);
+        // An out-of-range index is refused too (`loadoutIndex < Loadouts.Length`).
+        send_147(&mut client_app, 3, 0);
+        assert_eq!(client_app.player.as_ref().unwrap().current_loadout_index, 0);
+        assert_ne!(client_app.equip.armor[0].kind, 954);
+        // Idle player, different loadout: the swap runs and the mask unpacks.
+        send_147(&mut client_app, 1, 0b1001);
         let p = client_app.player.as_ref().unwrap();
         assert_eq!(p.current_loadout_index, 1, "the swap core ran");
         assert_eq!(client_app.equip.armor[0].kind, 954, "loadout 1's head is live");
@@ -20802,7 +21436,7 @@ mod message_family_tests {
     /// `144` dryad Stardew: the host writes the dryad's ai + spawns the 995
     /// Jumino projectile, which streams to the client. The ground probe
     /// picks the dryad's own bottom when the first scanned row is solid.
-    /// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19184-19229`).
+    /// `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19232-19278`).
     #[test]
     fn w4_g51_the_dryad_stardew_writes_the_ai_and_spawns_the_jumino() {
         let (mut host_app, mut client_app) = te_world_pair();
