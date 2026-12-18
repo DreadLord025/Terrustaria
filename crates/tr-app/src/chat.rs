@@ -773,9 +773,11 @@ pub struct ChatLine {
     /// snippets `[c/HEX:]`, `[a:]`, `[i:]`, `[n:]` and `[g:]` become.
     pub spans: Vec<ChatSpan>,
     /// The wrapped rows as flat text (the pre-snippet tests and the net
-    /// relay read these). [`ChatMonitor::push_text`] pre-fills them once a
-    /// width limit is known (the C# `SetContents` → `Refresh`); until then
-    /// the unprepared container falls back to its flat text.
+    /// relay read these). [`ChatMonitor::push_text`] fills them immediately
+    /// with the C# `SetContents` → `Refresh` (`ChatMessageContainer.cs:
+    /// 27-35`): at the fixed `_widthLimitInPixels` when it is not `-1`, else
+    /// at the live `Main.ChatLineWidthLimit` once a draw has reported it.
+    /// Before the first draw a `-1` container falls back to its flat text.
     lines: Vec<String>,
     /// The wrapped rows as spans — what the draw walks (`:83`).
     span_lines: Vec<Vec<ChatSpan>>,
@@ -1018,11 +1020,14 @@ pub struct ChatMonitor {
     /// the append; the port's drain preserves the per-line count and order.
     pending_cues: Vec<u32>,
     /// The last live width limit seen by [`Self::prepare_wrap`] (the draw
-    /// computes `Main.ChatLineWidthLimit`). A message appended after the
+    /// computes `Main.ChatLineWidthLimit`). A `-1` message appended after the
     /// first draw wraps immediately at this width (`ChatMessageContainer.
     /// SetContents` → `Refresh`, `ChatMessageContainer.cs:27-35`) so the
-    /// same tick's `total_lines`/offset clamp is not stale. `None` before the
-    /// first draw (no width is known yet).
+    /// same tick's `total_lines`/offset clamp is not stale. A fixed-width
+    /// container (`_widthLimitInPixels != -1`) wraps at once even before the
+    /// first draw: `Refresh` falls back to `Main.ChatLineWidthLimit` only
+    /// when `_widthLimitInPixels == -1` (`:65-69`). `None` before the first
+    /// draw (the monitor has no screen width yet).
     last_width_limit: Option<i32>,
     /// `Main.cs:18322-18330` — the chat scroll polls the **key state** once
     /// per game update: Up wins over Down (`else if`), and `Offset(0)` runs
@@ -1117,12 +1122,19 @@ impl ChatMonitor {
         let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         // `ChatMessageContainer.SetContents` arms `_timeLeft` then calls
         // `Refresh` (`:33-34`), so the `LineCount` the offset clamp walks is
-        // already the wrapped count. The monitor knows the live width once a
-        // draw ran; wrap now at it with the bitmap fallback metric, and let
-        // the next draw re-wrap with the real `MouseText` font.
-        let (lines, span_lines, wrap_width) = match self.last_width_limit {
+        // already the wrapped count. `Refresh` wraps at `_widthLimitInPixels`
+        // when it is not `-1`, else at the live `Main.ChatLineWidthLimit`
+        // (`:65-69`) — a fixed-width line therefore wraps immediately even
+        // before any draw; a `-1` line uses the last live limit the draw
+        // reported. Wrap now with the bitmap fallback metric, and let the
+        // next draw re-wrap with the real `MouseText` font.
+        let live_limit = if width_limit < 0 {
+            self.last_width_limit
+        } else {
+            Some(width_limit)
+        };
+        let (lines, span_lines, wrap_width) = match live_limit {
             Some(limit) => {
-                let limit = if width_limit < 0 { limit } else { width_limit };
                 let span_lines = layout_snippets(
                     None,
                     &spans,
@@ -2476,27 +2488,51 @@ mod tests {
         assert!(chat.text.is_empty());
     }
 
-    /// `ChatMessageContainer.Refresh` (`:60-77`) + `Utils.WordwrapStringSmart`
-    /// (`Utils.cs:840-858`): a long line wraps into several rows at the width
-    /// limit; the unprepared container still draws one flat row.
+    /// `ChatMessageContainer.SetContents` → `Refresh`
+    /// (`ChatMessageContainer.cs:27-35`, `:60-77`): `AddNewMessage` wraps a
+    /// container immediately at the live `Main.ChatLineWidthLimit` (the
+    /// port's draw reports that limit through `prepare_wrap`), so the
+    /// `LineCount` is already the wrapped count before any draw.
     #[test]
     fn chat_lines_wrap_at_the_width_limit() {
         let mut chat = ChatMonitor::default();
         chat.open = true;
-        chat.new_text("aaaa bbbb cccc", COLOR_DEATH);
-        // The C# `_prepared` latch: before `Refresh` the container is one row.
-        assert_eq!(chat.visible_lines(true).count(), 1);
+        // The live `Main.ChatLineWidthLimit` is known once a draw reported
+        // it (`prepare_wrap` mirrors `RemadeChatMonitor.Update`); the append
+        // then wraps at once.
         chat.prepare_wrap(None, 80);
+        chat.new_text("aaaa bbbb cccc", COLOR_DEATH);
+        // `SetContents` calls `Refresh` (`ChatMessageContainer.cs:34`):
+        // `LineCount` is already 2 right after `AddNewMessage`, no separate
+        // prepare pass needed.
         assert_eq!(chat.messages[0].line_count(), 2);
         // `GetSnippetWithInversedIndex` (`ChatMessageContainer.cs:54-58`):
         // row 0 is the LAST wrapped line (the bottom screen row), so the
         // drawn order is bottom-up: "cccc" first, then "aaaa bbbb ".
         let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
         assert_eq!(rows, ["cccc", "aaaa bbbb "]);
-        // A wider limit folds it back to one row.
+        // A wider live limit folds it back to one row.
         chat.prepare_wrap(None, 400);
         assert_eq!(chat.messages[0].line_count(), 1);
         assert_eq!(chat.visible_lines(true).count(), 1);
+    }
+
+    /// `ChatMessageContainer.Refresh` (`ChatMessageContainer.cs:60-77`): a
+    /// fixed `_widthLimitInPixels` (not `-1`) wraps at `SetContents` without
+    /// consulting the live `Main.ChatLineWidthLimit` (`:65-69`), so even a
+    /// container added before the first draw carries its wrapped rows.
+    #[test]
+    fn a_fixed_width_container_wraps_immediately_on_add() {
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text_with_limit("aaaa bbbb cccc", COLOR_DEATH, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).map(|r| r.text).collect();
+        assert_eq!(rows, ["cccc", "aaaa bbbb "]);
+        // `OnWidthLimitChanged` invalidates only `-1` containers (`:37-43`),
+        // so a live-width draw pass leaves the fixed width untouched.
+        chat.prepare_wrap(None, 400);
+        assert_eq!(chat.messages[0].line_count(), 2);
     }
 
     /// `ChatMessageContainer.SetContents(... , 10)` (`:70`): the wrap caps at
