@@ -2882,44 +2882,85 @@ pub(crate) fn ai_bird_droppings(
     }
 }
 
-/// `AI_199_MeteorOre` (`Projectile.cs:40019-40041`) тАФ the meteor ore (1078),
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
+/// the two box `Next(max(w,5)-4)` / `Next(max(h,5)-4)` (dimensions clamped
+/// to 5, `:160-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The dust body is a skipped visual; the
+/// empty-pool assumption drops the pressure bands (`:121-155`) like the
+/// sibling `new_dust_draws` helpers (`projectile_ai_geyser.rs:65`).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
+/// [`new_dust_draws`] plus `Dust.NewDust`'s per-type tweak (`Dust.cs:221-226`):
+/// for the listed types (6 and 228 included) the call ends with one
+/// `Next(-10, 6)` redraw of `velocity.Y` BEFORE returning to the caller's
+/// explicit draws (`dust.velocity.Y = (float)Main.rand.Next(-10, 6) * 0.1f;`).
+fn new_dust_draws_typed(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
+    new_dust_draws(rng, width, height);
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307
+            | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // `:223`
+    }
+}
+
+/// `AI_199_MeteorOre` (`Projectile.cs:40692-40715`) — the meteor ore (1078),
 /// a hostile+friendly+trap falling chunk. The first-tick frame roll, the
 /// dust-31 trail, the `!wet` dust-6 sparkle and the two rotation terms.
 ///
-/// RNG: first tick one `Next(3)` frame roll (`:40024`). Every tick the
-/// dust-31 `scale` `Next(5)` (`:40027`) then `fadeIn` `Next(5)` (`:40028`);
-/// when `!wet` the dust-6 branch's `scale` `Next(5)` (`:40033`) then the
-/// position X/Y `Next(-40,41)` jitters (`:40034-40035`). The `NewDust` /
-/// `NewDustDirect` bodies and their internal rolls are the dust skip.
-/// `Lighting.AddLight` (`:40038`) feeds the light layer only тАФ skipped.
+/// RNG: first tick one `Next(3)` frame roll (`:40697`). Every tick
+/// `Dust.NewDust(position, width, height, 31, 0, 0, 100)` (`:40699`) spends
+/// its six internal draws (`Dust.cs:177-182`, `:197`) BEFORE the explicit
+/// dust-31 `scale` `Next(5)` (`:40700`) and `fadeIn` `Next(5)` (`:40701`);
+/// when `!wet`, `Dust.NewDustDirect(position, width, height, 6, 0, 0, 100)`
+/// (`:40706`) spends six internals plus the type-6 redraw `Next(-10, 6)`
+/// (`Dust.cs:221-226`), then the explicit `scale` `Next(5)` (`:40707`) and
+/// the position X/Y `Next(-40, 41)` jitters (`:40708-40709`). The dust
+/// BODIES stay the documented skip. `Lighting.AddLight` (`:40712`) feeds
+/// the light layer only — skipped.
 ///
-/// `base.direction` is the velocity-sign stand-in (`AutomaticallyChangesDirection`
-/// true for aiStyle 199, `:17283`; the `ai_spray` precedent). The row keeps
-/// stock `tileCollide = true`; the blocked-move default (`:19849-19853`)
-/// kills on contact тАФ `kill_step`'s shape. No gravity in the arm: the spawn
-/// velocity (`WorldGen.cs:71777`) carries the flight.
+/// `direction` is the live field, not a velocity-sign stand-in
+/// (`Projectile.cs:40714` reads `direction`; `Entity.cs:20` initializes it
+/// to 1, `NewProjectile`/`SetDefaults` leave it 1, and
+/// `AutomaticallyChangesDirection` updates it AFTER `HandleMovement`,
+/// `:17026-17035`). The row keeps stock `tileCollide = true`; the
+/// blocked-move default (`:19849-19853`) kills on contact — `kill_step`'s
+/// shape. No gravity in the arm: the spawn velocity (`WorldGen.cs:71777`)
+/// carries the flight.
 pub(crate) fn ai_meteor_ore(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:40021-40025` тАФ the first-tick latch and the 3-frame roll.
+    // `:40694-40698` — the first-tick latch and the 3-frame roll.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         p.frame = rng.next_range(0, 3);
     }
-    // `:40026-40029` тАФ the dust-31 trail: the scale and fadeIn draws stay,
-    // the body (noGravity) is the skip.
-    let _ = rng.next_range(0, 5); // scale = 0.1 + Next(5) * 0.1
-    let _ = rng.next_range(0, 5); // fadeIn = 1.5 + Next(5) * 0.1
-    // `:40030-40037` тАФ the `!wet` dust-6 sparkle: the scale draw and the
-    // two position jitters stay; the body (noGravity) is the skip.
+    // `:40699-40702` — the dust-31 trail: the NewDust internals first, then
+    // the explicit scale and fadeIn draws; the body (noGravity) is the skip.
+    new_dust_draws(rng, p.w as i32, p.h as i32);
+    let _ = rng.next_range(0, 5); // scale = 0.1 + Next(5) * 0.1 (`:40700`)
+    let _ = rng.next_range(0, 5); // fadeIn = 1.5 + Next(5) * 0.1 (`:40701`)
+    // `:40703-40711` — the `!wet` dust-6 sparkle: NewDustDirect internals
+    // (plus the type-6 redraw), the scale draw and the two position
+    // jitters; the body (noGravity) is the skip.
     if !p.wet {
-        let _ = rng.next_range(0, 5); // scale = 1 + Next(5) * 0.1
-        let _ = rng.next_range(-40, 41); // position.X += Next(-40,41) * 0.1
-        let _ = rng.next_range(-40, 41); // position.Y += Next(-40,41) * 0.1
+        new_dust_draws_typed(rng, p.w as i32, p.h as i32, 6);
+        let _ = rng.next_range(0, 5); // scale = 1 + Next(5) * 0.1 (`:40707`)
+        let _ = rng.next_range(-40, 41); // position.X += Next(-40,41) * 0.1 (`:40708`)
+        let _ = rng.next_range(-40, 41); // position.Y += Next(-40,41) * 0.1 (`:40709`)
     }
-    // `:40039-40040` тАФ the two rotation terms. `direction` is the
-    // velocity-sign stand-in (module doc).
-    let direction = if p.vel.x < 0.0 { -1.0 } else { 1.0 };
+    // `:40713-40714` — the two rotation terms. `direction` is the live field
+    // (`Entity.cs:20` starts at 1; updated after HandleMovement).
     p.rot += p.vel.x * 0.06;
-    p.rot += direction * 0.06;
+    p.rot += p.direction as f32 * 0.06;
 }
 
 /// `AI_196_Petal` (`Projectile.cs:40466-40560`) тАФ the Flower Whip's petal
@@ -3669,10 +3710,15 @@ fn flint_emit_spikes(
 /// recomputes it each frame тАФ a documented skip).
 ///
 /// RNG (charge phase, `ai[0] == 0`): one `Next(2)` (the itemLocation jitter,
-/// `:52309`) then one `Next(10)` gate (`:52310`); on the taken branch the
-/// dust's `NextVector2Circular(12,12)` pair + `NextFloat` velocity + `NextFloat`
-/// scale (`:52312`). The release's spike wave rides [`flint_emit_spikes`].
-/// The `DeadCellsFlintCharge` cue (`:52305`) is a tracked sound тАФ skipped (no
+/// `:53209`) then one `Next(10)` gate (`:53210`); on the taken branch the
+/// dust argument draws — the position `NextVector2Circular(12,12)` pair, the
+/// velocity `NextFloat`, the scale `NextFloat` (`:53212`) — are followed by
+/// `Dust.NewDustPerfect`'s `Dust.NewDust(..., 0, 0, 228, ...)` internals:
+/// `Next(max(5,0)-4)` ×2, `Next(-20,21)` ×2, `Next(3)`, `Next(-20,21)`
+/// (`Dust.cs:177-182`, `:197`) plus the type-228 redraw `Next(-10, 6)`
+/// (`Dust.cs:221-226`, the port's `DustPool::new_dust` order). The release's
+/// spike wave rides [`flint_emit_spikes`].
+/// The `DeadCellsFlintCharge` cue (`:53205`) is a tracked sound — skipped (no
 /// tracked-sound layer); the 30-tick charge state still gates the spikes.
 pub(crate) fn ai_flint(
     p: &mut Projectile,
@@ -3781,6 +3827,12 @@ pub(crate) fn ai_flint(
             let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(12,12)
             let _ = rng.next_float(); // velocity.Y = NextFloat * -8 - 2
             let _ = rng.next_float(); // scale = 1.3 + NextFloat
+            // `:53212` — `Dust.NewDustPerfect(..., 228, ..., 127, ...,
+            // 1.3f + NextFloat())`: the NewDust(0,0,228) internals
+            // (`Dust.cs:177-182`, `:197`) plus the type-228 redraw
+            // `Next(-10, 6)` (`Dust.cs:221-226`) run AFTER the four
+            // argument floats. The noGravity body is the skip.
+            new_dust_draws_typed(rng, 0, 0, 228);
         }
     }
     tick
@@ -5482,9 +5534,15 @@ mod tests {
         assert!(d.tile_collide, "the stock true (`:787`)");
     }
 
-    /// The first-tick frame roll + the per-tick dust census (`:40021-40035`):
-    /// dry = Next(3) + 2x Next(5) (dust 31) + Next(5) + 2x Next(-40,41)
-    /// (dust 6). The wet slot skips the dust-6 branch.
+    /// The first-tick frame roll + the per-tick dust census
+    /// (`Projectile.cs:40694-40714`): the `Dust.NewDust` (`:40699`) and
+    /// `Dust.NewDustDirect` (`:40706`) bodies spend their internal draws
+    /// BEFORE the explicit rolls in C# call order. For the 14×14 box each
+    /// default block is `Next(10), Next(10), Next(-20,21)×2, Next(3),
+    /// Next(-20,21)` (`Dust.cs:177-182`, `:197`); the dust-6 call adds the
+    /// type-6 redraw `Next(-10,6)` (`Dust.cs:221-226`). Dry tick 1 = frame
+    /// Next(3) + 6 (dust 31) + Next(5), Next(5) + 7 (dust 6) + Next(5) +
+    /// 2×Next(-40,41) = 19 draws; wet = 9; dry tick 2 = 18.
     #[test]
     fn w4_d20_the_meteor_ore_census_dry_and_wet() {
         let mut p = proj(1078);
@@ -5494,28 +5552,111 @@ mod tests {
         assert_eq!(p.local_ai[0], 1.0, "the first-tick latch");
         assert_eq!(
             rng.ranges,
-            vec![(0, 3), (0, 5), (0, 5), (0, 5), (-40, 41), (-40, 41)],
+            vec![
+                (0, 3),    // `:40697` frame = Next(3)
+                (0, 10),   // `:40699` NewDust(31) internals: pos.X (`Dust.cs:177`)
+                (0, 10),   // pos.Y (`:178`)
+                (-20, 21), // velocity.X (`:179`)
+                (-20, 21), // velocity.Y (`:180`)
+                (0, 3),    // frame.Y (`:182`)
+                (-20, 21), // scale (`:197`)
+                (0, 5),    // `:40700` dust-31 scale
+                (0, 5),    // `:40701` dust-31 fadeIn
+                (0, 10),   // `:40706` NewDustDirect(6) internals: pos.X
+                (0, 10),   // pos.Y
+                (-20, 21), // velocity.X
+                (-20, 21), // velocity.Y
+                (0, 3),    // frame.Y
+                (-20, 21), // scale
+                (-10, 6),  // `Dust.cs:221-223` type-6 velocity.Y redraw
+                (0, 5),    // `:40707` dust-6 scale
+                (-40, 41), // `:40708` dust-6 position.X jitter
+                (-40, 41), // `:40709` dust-6 position.Y jitter
+            ],
             "the dry census in C# order"
         );
-        // The rotation: vel.x * 0.06 + direction * 0.06 (direction = +1).
-        assert!((p.rot - (3.0 * 0.06 + 0.06)).abs() < 1e-6, "`:40039-40040`");
-        // A second tick: no frame roll, the same dust census.
+        // The rotation: vel.x * 0.06 + direction * 0.06; `direction` is the
+        // live field (Entity.cs:20 default 1), not a velocity-sign guess.
+        assert!(
+            (p.rot - (3.0 * 0.06 + 1.0 * 0.06)).abs() < 1e-6,
+            "`:40713-40714`"
+        );
+        // A second tick: no frame roll, the same dust census (18 draws).
         let mut rng2 = census();
         ai_meteor_ore(&mut p, &mut rng2);
         assert_eq!(
             rng2.ranges,
-            vec![(0, 5), (0, 5), (0, 5), (-40, 41), (-40, 41)],
+            vec![
+                (0, 10),
+                (0, 10),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (0, 5),
+                (0, 5),
+                (0, 10),
+                (0, 10),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (-10, 6),
+                (0, 5),
+                (-40, 41),
+                (-40, 41),
+            ],
             "no repeat frame roll"
         );
-        // Wet: the dust-6 branch is skipped.
+        // Wet: the dust-6 branch is skipped (9 draws: frame + dust-31).
         let mut wet = proj(1078);
         wet.wet = true;
         let mut rng3 = census();
         ai_meteor_ore(&mut wet, &mut rng3);
         assert_eq!(
             rng3.ranges,
-            vec![(0, 3), (0, 5), (0, 5)],
-            "the wet census drops the dust-6 draws (`:40030`)"
+            vec![
+                (0, 3),
+                (0, 10),
+                (0, 10),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (0, 5),
+                (0, 5),
+            ],
+            "the wet census drops the dust-6 draws (`:40703`)"
+        );
+    }
+
+    /// `Projectile.cs:40714` — `rotation += (float)direction * 0.06f` reads
+    /// the live `direction` field, not a velocity-sign stand-in: on the spawn
+    /// tick with negative vel.X C# still has `direction == 1` (`Entity.cs:20`
+    /// initializes it to 1; `NewProjectile`/`SetDefaults` never write it for
+    /// 1078), and `AutomaticallyChangesDirection` updates it only after
+    /// `HandleMovement` (`:17026-17035`).
+    #[test]
+    fn w4_d20_the_meteor_ore_rotation_reads_the_direction_field() {
+        let mut p = proj(1078);
+        p.vel = Vec2::new(-3.0, 1.0);
+        assert_eq!(p.direction, 1, "the Entity.cs:20 default on spawn");
+        let mut rng = census();
+        ai_meteor_ore(&mut p, &mut rng);
+        assert!(
+            (p.rot - (-3.0 * 0.06 + 1.0 * 0.06)).abs() < 1e-6,
+            "spawn tick: vel.x*0.06 + direction(1)*0.06 = -0.12, got {}",
+            p.rot
+        );
+        // After the pool's post-movement write direction = -1.
+        p.rot = 0.0;
+        p.direction = -1;
+        let mut rng2 = census();
+        ai_meteor_ore(&mut p, &mut rng2);
+        assert!(
+            (p.rot - (-3.0 * 0.06 + -1.0 * 0.06)).abs() < 1e-6,
+            "direction -1: -0.18 - 0.06 = -0.24, got {}",
+            p.rot
         );
     }
 
@@ -5980,8 +6121,26 @@ mod tests {
         assert_eq!(tick.item_animation_max, Some(20), "`:52307`");
         assert!(tick.writes_held_proj);
         // The census: Next(2) jitter + Next(10) gate (census returns min=0,
-        // so the gate is taken тЖТ the dust's 2+1+1 floats).
-        assert_eq!(rng.ranges, vec![(0, 2), (0, 10)], "the charge census");
+        // so the gate is taken тЖТ the dust's 2+1+1 argument floats), then
+        // `:53212` `Dust.NewDustPerfect(..., 228, ...)` -> `Dust.NewDust(0, 0,
+        // 228)`: `Next(1)` ×2 (`Dust.cs:177-178`), `Next(-20,21)` ×2
+        // (`:179-180`), `Next(3)` (`:182`), `Next(-20,21)` (`:197`) and the
+        // type-228 redraw `Next(-10, 6)` (`Dust.cs:221-226`).
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 2),
+                (0, 10),
+                (0, 1),
+                (0, 1),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (-10, 6),
+            ],
+            "the charge census"
+        );
         assert_eq!(rng.floats, 4, "Circular pair + velocity + scale");
     }
 

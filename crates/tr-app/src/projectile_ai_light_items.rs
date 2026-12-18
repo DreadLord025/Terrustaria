@@ -65,7 +65,10 @@
 //!   trailing gates (`owner == myPlayer && CanCutTiles() && (friendly ||
 //!   hostile) && damage > 0`) fail — the glowsticks' damage −1 skips only
 //!   the cut BODY (`:17950-17985`), never the roll. The flares (damage 2)
-//!   pass the gates too. The cut bodies skip with the unported layer. The
+//!   pass the gates too. The cut bodies skip with the unported layer. Before
+//!   the roll the `:17922-17925` toy-breaker kill (`BreaksFromToyBreaker`
+//!   + tile 740, `TileID.Sets.BreaksToys`) fires and does not return — the
+//!   dead slot still spends the draw and the bounce. The
 //!   fairy's post-flip movement folds the same draw (the aiStyle-170 arm
 //!   keeps `tileCollide`, so its blocked moves roll too).
 //! - The flare's `StatusNPC` OnFire roll (`Next(3)`, `:11680`) is a HIT-time
@@ -114,6 +117,26 @@ pub(crate) const FLARE_KINDS: [u16; 6] = [
     RAINBOW_FLARE,
     SHIMMER_FLARE,
 ];
+
+/// The effective C# `aiStyle` a generic style-keyed pass must read.
+///
+/// The fairy glowstick's `aiStyle = 170` flip (`Projectile.cs:25065-25068`)
+/// is latched in `local_ai[2]` while the row keeps aiStyle 14 for the pool's
+/// style dispatch (the C# mutates `aiStyle` itself):
+/// `if (type == 870 && this.ai[1] > 0f) { aiStyle = 170; }`. Once flipped,
+/// generic aiStyle-keyed code such as `Projectile.Shimmer()` must see 170 —
+/// C#'s `else if (aiStyle == 14 || aiStyle == 16)` arm (`:22633-22640`:
+/// `if (timeLeft > 3000) timeLeft -= 60; velocity.Y -= 0.5f;`) no longer
+/// matches the fairy. The live `Projectile::shimmer` in `projectile.rs` still
+/// computes the style from `proj_data(kind)` (cross-file landing target).
+#[allow(dead_code)] // STAGED: call-site swap in projectile.rs::shimmer (cross-file for F457)
+pub(crate) fn effective_ai_style(p: &Projectile) -> u8 {
+    if p.kind == FAIRY_GLOWSTICK && p.local_ai[2] > 0.0 {
+        170
+    } else {
+        crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style)
+    }
+}
 
 /// The aiStyle-14 flight tail (`Projectile.cs:25142-25160` + the ±16 clamp
 /// `:25303-25306`): the 5-tick gravity delay, the ground friction with the
@@ -381,6 +404,30 @@ fn light_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot
     }
     // `:17896-17899` — a changed velocity is a blocked move.
     if p.vel != last_velocity {
+        // `:17922-17925` — the blocked branch's FIRST statement:
+        // `if (ProjectileID.Sets.BreaksFromToyBreaker[type] &&
+        // Collision.AnyCollisionWithSpecificTiles(vector, lastVelocity,
+        // colWidth, colHeight, TileID.Sets.BreaksToys) != lastVelocity)
+        // { Kill(); }`. `BreaksFromToyBreaker` holds 50/515/473/870/1089
+        // (`ProjectileID.cs:27`; 53 never reaches here — `tileCollide` false),
+        // `BreaksToys` = {740} (`TileID.cs:145`), `vector` is the row box
+        // (`GetCollisionParams` anchor 0.5), `evenActuated` defaults false.
+        // Kill() does NOT return: the `:17964` Next(3) roll and the bounce
+        // arm below still run on the dead slot.
+        if crate::collision::any_collision_with_specific_tiles(
+            world,
+            [p.pos.x, p.pos.y],
+            [last_velocity.x, last_velocity.y],
+            p.w,
+            p.h,
+            |kind| kind == 740,
+            false,
+        ) != [last_velocity.x, last_velocity.y]
+        {
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+        }
         // `:17948` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer &&
         // CanCutTiles() && (friendly || hostile) && damage > 0`: the draw is
         // the FIRST operand of the `&&`, so C#'s left-to-right evaluation
@@ -1012,6 +1059,63 @@ mod tests {
         let mut rng = Recorder { draws: vec![] };
         light_movement(&mut p, &w, &mut rng);
         assert_eq!(rng.draws, vec![(0, 3)], "exactly the :17948 Next(3)");
+        assert!(p.active, "a plain stone block does not break a toy");
+    }
+
+    #[test]
+    fn the_blocked_move_dying_on_a_rainbow_boulder_kills_and_still_rolls() {
+        // `:17922-17925` — `if (ProjectileID.Sets.BreaksFromToyBreaker[type]
+        // && Collision.AnyCollisionWithSpecificTiles(vector, lastVelocity,
+        // colWidth, colHeight, TileID.Sets.BreaksToys) != lastVelocity)
+        // { Kill(); }`. Kill() does not return: the `:17964` Next(3) roll
+        // and the type-50 bounce still execute.
+        let mut w = air();
+        // One tile-740 cell (`TileID.Sets.BreaksToys` = {740},
+        // `TileID.cs:145`) in the path of the 6×6 glowstick at (330, 320).
+        let i = w.index(21, 20);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 740,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = glow(GLOWSTICK);
+        p.pos = Vec2::new(330.0, 320.0);
+        p.vel = Vec2::new(6.0, 0.0);
+        let mut rng = Recorder { draws: vec![] };
+        light_movement(&mut p, &w, &mut rng);
+        assert!(!p.active, "the toy-breaker kill (`:17924`)");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
+        assert_eq!(
+            rng.draws,
+            vec![(0, 3)],
+            "Kill() does not return — the Next(3) roll still runs"
+        );
+        assert!(
+            (p.vel.x - (-1.2)).abs() < 1e-6,
+            "the 50 bounce still runs: 6 × -0.2, got {}",
+            p.vel.x
+        );
+    }
+
+    #[test]
+    fn the_fairy_flip_resolves_the_effective_ai_style_170() {
+        // `Projectile.cs:25065-25068` — `if (type == 870 && this.ai[1] > 0f)
+        // { aiStyle = 170; }`: once flipped, the `Shimmer()` arm
+        // `else if (aiStyle == 14 || aiStyle == 16)` (`:22633-22640`) must
+        // no longer match the fairy.
+        let mut p = glow(FAIRY_GLOWSTICK);
+        assert_eq!(effective_ai_style(&p), 14, "pre-flip: the row style");
+        p.ai[1] = 1.0;
+        let w = air();
+        let mut rng = Recorder { draws: vec![] };
+        glowstick_step(&mut p, &w, &mut rng);
+        assert!(p.local_ai[2] > 0.0, "the flip latch");
+        assert_eq!(effective_ai_style(&p), 170, "post-flip: C# aiStyle 170");
+        for k in [GLOWSTICK, STICKY_GLOWSTICK, SPELUNKER_GLOWSTICK, BOUNCY_GLOWSTICK, RAINBOW_GLOWSTICK] {
+            let q = glow(k);
+            assert_eq!(effective_ai_style(&q), 14, "kind {k} keeps 14");
+        }
+        assert_eq!(effective_ai_style(&glow(FLARE)), 33, "flares keep 33");
     }
 
     #[test]

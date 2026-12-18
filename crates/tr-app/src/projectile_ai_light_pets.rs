@@ -35,16 +35,21 @@
 //!   17026`), ported at the arm's tail (the same-sub-step order).
 //!
 //! RNG by construction:
-//! - The fairy head consumes exactly ONE `Next(6)` per tick (`:24395`);
-//!   on a hit the `Dust.NewDust` default block adds SIX draws that run on
-//!   every spawn regardless of `Main.dust` occupancy — the two box
-//!   `Next(w-4)`/`Next(h-4)` (`Dust.cs:177-178`; dimensions clamped to 5,
-//!   `:160-169`), the velocity `Next(-20, 21)` pair (`:179-180`), the
-//!   frame `Next(3)` (`:182`) and the scale `Next(-20, 21)` (`:197`). The
-//!   pool-pressure bands (`:121-155`) only ADD draws. The `velocity *=
-//!   0.3f` / shader writes (`:24407-24408`) are dust-visual state, skipped
-//!   with the unported dust layer; the six draws are consumed by
-//!   `new_dust_draws` (the `projectile_ai_geyser` helper).
+//! - The fairy head consumes exactly ONE `Next(6)` per tick (`:24613`,
+//!   1.4.6.2 numbering). On a hit the C# calls `Dust.NewDust(base.position,
+//!   width, height, num80, 0f, 0f, 200, default, 0.8f)` (`:24624`;
+//!   num80 = 56 / 73 (PINK_FAIRY 86) / 74 (GREEN_FAIRY 87), `:24615-24623`)
+//!   and `velocity *= 0.3f` (`:24626`). `Dust.NewDust` returns 6000 BEFORE
+//!   any `Main.rand` draw when the menu/paused/loading/invalid-type guards
+//!   fire (`Dust.cs:78-101`) or when the `(pos, 10, 10)` box misses the
+//!   screen+cull rectangle (`:102-108`); only on acceptance do the six
+//!   default-block draws run — the two box `Next(max(w,5)-4)`/`Next(max(h,5)-4)`
+//!   (`:177-178`), the velocity `Next(-20, 21)` pair (`:179-180`), the frame
+//!   `Next(3)` (`:182`) and the scale `Next(-20, 21)` (`:197`). The live
+//!   pool/ctx path is [`light_pet_step_dust`] (`DustPool::new_dust` ports the
+//!   gates and the body verbatim); the legacy [`light_pet_step`] has no
+//!   world/ctx and keeps the empty-pool six-draw mirror (`new_dust_draws`,
+//!   the `projectile_ai_geyser` helper).
 //! - The orb arm draws NOTHING.
 //!
 //! CODE-ONLY MODE (W4-d2): the witness tests at the bottom are WRITTEN
@@ -58,6 +63,8 @@
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
+use tr_core::World;
 
 use crate::player::Player;
 use crate::projectile::{safe_normalize, Projectile, BLUE_FAIRY, GREEN_FAIRY, PINK_FAIRY, SHADOW_ORB};
@@ -85,11 +92,40 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
-/// One aiStyle-11 tick: the AI body (`Projectile.cs:24371-24500`) plus
-/// the free-move integration and the direction flip. `player` is the
-/// owner snapshot (`Main.player[this.owner]` — the C# reads it
+/// One aiStyle-11 tick: the AI body (`Projectile.cs:24371-24500` — 1.4.6.2
+/// `:24589-24709`) plus the free-move integration and the direction flip.
+/// `player` is the owner snapshot (`Main.player[this.owner]` — the C# reads it
 /// unconditionally); `None` kills the orphan (the `ai_drill` guard).
 pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &mut dyn DropRng) {
+    light_pet_step_inner(p, player, rng, None);
+}
+
+/// The live-dust form of the aiStyle-11 tick: the 1-in-6 fairy puff is
+/// emitted through `Dust.NewDust` on the pass's pool/ctx (`Projectile.cs:
+/// 24624`). `DustPool::new_dust` ports the menu/paused/loading/invalid-type
+/// guards and the screen+cull early-out (`Dust.cs:78-108`), which return 6000
+/// with ZERO draws; the six default-block internals and the `velocity *=
+/// 0.3f` post-arm (`:24626`) only run on an accepted spawn. The caller owns
+/// the dispatch wiring (`projectile.rs`'s aiStyle-11 arm — cross-file for
+/// F457; the `glowstick_step_with_spot` landing-target pattern).
+#[allow(dead_code)] // STAGED: call-site swap in projectile.rs's aiStyle-11 arm (cross-file for F457)
+pub(crate) fn light_pet_step_dust(
+    p: &mut Projectile,
+    player: Option<&Player>,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    light_pet_step_inner(p, player, rng, Some((world, dust, ctx)));
+}
+
+fn light_pet_step_inner(
+    p: &mut Projectile,
+    player: Option<&Player>,
+    rng: &mut dyn DropRng,
+    dust_seam: Option<(&World, &mut DustPool, &SpawnCtx)>,
+) {
     let Some(pl) = player else {
         // No owner resolved — the C# cannot read `Main.player[owner]`;
         // the port's orphan guard (the ai026_a dead-owner precedent).
@@ -118,17 +154,42 @@ pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &
         if p.frame >= 4 {
             p.frame = 0;
         }
-        // `:24395-24409` — the 1-in-6 dust gate. The explicit Next(6)
-        // rides the pass's stream; a hit then runs the SAME
+        // `:24613-24627` — the 1-in-6 dust gate. The explicit Next(6)
+        // rides the pass's stream; a hit then runs
         // `Dust.NewDust(base.position, width, height, num80, 0f, 0f, 200,
-        // default, 0.8f)` call (`:24624`), whose six default-block draws
-        // are unconditional, so `new_dust_draws` consumes them here too.
-        // The dust slot / `velocity *= 0.3f` / shader writes stay with the
-        // dust layer (module doc).
+        // default, 0.8f)` (`:24624`) and `velocity *= 0.3f` (`:24626`).
+        // num80 = 56 (BLUE_FAIRY 72) / 73 (PINK_FAIRY 86) / 74
+        // (GREEN_FAIRY 87) (`:24615-24623`). The live pool path emits the
+        // typed dust (with the `Dust.cs:78-108` guards/cull ahead of the
+        // six default-block draws); the legacy no-world path mirrors the
+        // six empty-pool draws. The shader write (`:24627`) stays a skip.
         if rng.next_range(0, 6) == 0 {
-            // num81 = 56 / 73 (86) / 74 (87) — the dust type, visual only.
-            // `width`/`height` are the projectile box (18×18 fairies).
-            new_dust_draws(rng, p.w as i32, p.h as i32);
+            let dust_type = match p.kind {
+                PINK_FAIRY => 73,
+                GREEN_FAIRY => 74,
+                _ => 56,
+            };
+            match dust_seam {
+                Some((world, dust, ctx)) => {
+                    let mut proj_rng = crate::projectile_dust3::ProjDustRng3(rng);
+                    let idx = dust.new_dust(
+                        &mut proj_rng,
+                        ctx,
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        dust_type,
+                        0.0,
+                        0.0,
+                        200,
+                        tr_core::particles::Color::default(),
+                        0.8,
+                    );
+                    dust.slot_mut(idx).velocity *= 0.3;
+                }
+                None => new_dust_draws(rng, p.w as i32, p.h as i32),
+            }
         }
     } else {
         // `:24413` — the orb's spin.
@@ -389,6 +450,118 @@ mod tests {
             "a hit tick adds the six NewDust default-block draws"
         );
         let _ = hits;
+    }
+
+    /// A scripted stream returning exact values in call order (the
+    /// `projectile_ai_light_items::tests::SpotRng` shape) so the dust
+    /// position/velocity/scale arithmetic can be hand-checked.
+    struct Scripted {
+        draws: Vec<(i32, i32)>,
+        values: Vec<i32>,
+        at: usize,
+    }
+    impl DropRng for Scripted {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            let v = self.values[self.at];
+            self.at += 1;
+            v
+        }
+        fn next_float(&mut self) -> f32 {
+            panic!("the fairy puff draws no floats");
+        }
+    }
+
+    #[test]
+    fn the_fairy_puff_emits_the_csharp_dust_type_and_scales_velocity() {
+        // `Projectile.cs:24615-24626` — `int num80 = 56; if (type == 86)
+        // num80 = 73; else if (type == 87) num80 = 74; int num81 =
+        // Dust.NewDust(base.position, width, height, num80, 0f, 0f, 200,
+        // default, 0.8f); Dust dust2 = Main.dust[num81]; dust2.velocity *=
+        // 0.3f;`.
+        let w = World::new("t".into(), 512, 256);
+        let ctx = crate::projectile_dust3::test_dust_ctx(&w);
+        let pl = owner();
+        for (kind, want_type) in [(BLUE_FAIRY, 56), (PINK_FAIRY, 73), (GREEN_FAIRY, 74)] {
+            let mut p = pet(kind);
+            p.pos = Vec2::new(240.0, 240.0);
+            let mut pool = tr_core::particles::DustPool::new();
+            // gate 0 (hit), then the six NewDust internals: pos.X 5, pos.Y 7,
+            // vel.X 10, vel.Y -5, frame 2, scale-draw 5 (18 − 4 = 14 box).
+            let mut rng = Scripted {
+                draws: Vec::new(),
+                values: vec![0, 5, 7, 10, -5, 2, 5],
+                at: 0,
+            };
+            light_pet_step_dust(&mut p, Some(&pl), &mut rng, &w, &mut pool, &ctx);
+            assert_eq!(
+                rng.draws,
+                vec![
+                    (0, 6),    // `:24613` gate
+                    (0, 14),   // `Dust.cs:177` position.X (18 − 4)
+                    (0, 14),   // `:178` position.Y
+                    (-20, 21), // `:179` velocity.X
+                    (-20, 21), // `:180` velocity.Y
+                    (0, 3),    // `:182` frame.Y
+                    (-20, 21), // `:197` scale
+                ],
+                "kind {kind}: gate + six NewDust internals"
+            );
+            let d = pool.slot(0);
+            assert!(d.active, "kind {kind}: the dust spawned");
+            assert_eq!(d.dust_type, want_type, "kind {kind}: `:24615-24623`");
+            assert_eq!(d.alpha, 200, "`:24624` alpha");
+            assert_eq!(
+                d.position,
+                Vec2::new(240.0 + 5.0 + 4.0, 240.0 + 7.0 + 4.0),
+                "`:24624` base.position + Next(w-4) + 4"
+            );
+            assert_eq!(d.frame_y, 20, "`:182` 10 * Next(3)");
+            // velocity = Next(-20,21) * 0.1 → (1.0, -0.5); then the `:24626`
+            // `velocity *= 0.3f` → (0.3, -0.15).
+            assert!((d.velocity.x - 0.3).abs() < 1e-6, "kind {kind} vx {}", d.velocity.x);
+            assert!((d.velocity.y - (-0.15)).abs() < 1e-6, "kind {kind} vy {}", d.velocity.y);
+            // scale = (1 + Next(-20,21) * 0.01) * 0.8 = 1.05 * 0.8 = 0.84.
+            assert!((d.scale - 0.84).abs() < 1e-6, "kind {kind} scale {}", d.scale);
+        }
+    }
+
+    #[test]
+    fn the_fairy_puff_culls_offscreen_and_paused_hits_with_zero_draws() {
+        // `Dust.cs:78-108` — `NewDust` returns 6000 BEFORE the first
+        // `Main.rand` draw on gameMenu/gamePaused/isGeneratingOrLoadingWorld,
+        // an invalid type, or when the `(Position, 10, 10)` box misses the
+        // screen rect expanded by `(int)(400f * (1f - dCount))`. The `:24613`
+        // Next(6) gate has already drawn; the six internals do not.
+        let w = World::new("t".into(), 512, 256);
+        let pl = owner();
+        // Off-screen: the screen rect sits 10 000 px away.
+        let off = tr_core::particles::SpawnCtx {
+            screen_position: Vec2::new(10_000.0, 10_000.0),
+            screen_size: Vec2::new(1280.0, 720.0),
+            ..crate::projectile_dust3::test_dust_ctx(&w)
+        };
+        let mut p = pet(GREEN_FAIRY);
+        p.pos = Vec2::new(320.0, 320.0);
+        let mut pool = tr_core::particles::DustPool::new();
+        let mut rec = Recorder { draws: Vec::new(), next: 0 };
+        light_pet_step_dust(&mut p, Some(&pl), &mut rec, &w, &mut pool, &off);
+        assert_eq!(rec.draws, vec![(0, 6)], "culled: gate only, zero internals");
+        assert!(!pool.slot(0).active, "no dust spawned off-screen");
+        // game_paused: the same zero-draw return even on-screen.
+        let paused = tr_core::particles::SpawnCtx {
+            game_paused: true,
+            ..crate::projectile_dust3::test_dust_ctx(&w)
+        };
+        let mut rec2 = Recorder { draws: Vec::new(), next: 0 };
+        let mut pool2 = tr_core::particles::DustPool::new();
+        light_pet_step_dust(&mut p, Some(&pl), &mut rec2, &w, &mut pool2, &paused);
+        assert_eq!(rec2.draws, vec![(0, 6)], "paused: gate only");
+        assert!(!pool2.slot(0).active, "no dust spawned while paused");
+        // The legacy no-ctx path keeps the six empty-pool draws (unchanged).
+        let mut rec3 = Recorder { draws: Vec::new(), next: 0 };
+        light_pet_step(&mut p, Some(&pl), &mut rec3);
+        assert_eq!(rec3.draws.len(), 7, "legacy mirror: gate + six draws");
     }
 
     #[test]
