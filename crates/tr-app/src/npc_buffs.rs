@@ -254,18 +254,21 @@ impl StackedDotCensus {
 }
 
 /// The NPC identity the DoT pass reads (`NPC.cs:93273`, `:93301`,
-/// `:92946-92960`, `:92942-92945` and `AddFlamable`'s `:108-111`): the C#
-/// tally dereferences `npc.type`, `npc.ai[1]`, `npc.lavaWet` and
-/// `npc.realLife` for the vampire-slime clamps, the supernatural-regeneration
-/// rows and the soul-drain carrier gate. The buff engine owns no NPC, so the
-/// owner hands this snapshot in (the plain entry points pass the default,
-/// which models an ordinary life-owning NPC: the type/ai[1]/lavaWet gates are
-/// false and `has_carrier` is false).
+/// `:92946-92960`, `:92942-92945`, `:92873-92876`, `:92991` and `AddFlamable`'s
+/// `:108-111`): the C# tally dereferences `npc.type`, `npc.ai[1]`,
+/// `npc.lavaWet`, `npc.realLife`, `npc.immortal` and `Main.getGoodWorld` for
+/// the vampire-slime clamps, the supernatural-regeneration rows, the soul-drain
+/// carrier gate, the For the Worthy Torch Slime OnFire exclusion and the
+/// immortal heal/drain gates. The buff engine owns no NPC, so the owner hands
+/// this snapshot in (the plain entry points pass the default, which models an
+/// ordinary life-owning NPC: the type/ai[1]/lavaWet/getGoodWorld gates are
+/// false and `has_carrier`/`immortal` are false).
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct NpcBuffContext {
     /// The C# `NPC.type` (the roster's `cs_id`).
     pub npc_type: i32,
-    /// `NPC.ai[1]` — the vampire-slime marker is `9f` (`:93273`/`:93301`).
+    /// `NPC.ai[1]` — the vampire-slime marker is `9f` (`:93273`/`:93301`), the
+    /// Torch Slime marker is `8f` (`:92873`).
     pub ai1: f32,
     /// `NPC.lavaWet` — the Underworld-slime `:92946` gate.
     pub lava_wet: bool,
@@ -273,6 +276,15 @@ pub struct NpcBuffContext {
     /// owns its life (`:92942`); a linked worm segment is its head's carrier
     /// member and skips it. [`crate::npc::Npc::has_carrier`] answers this.
     pub has_carrier: bool,
+    /// `Main.getGoodWorld` — the `onFire` row skips the For the Worthy Torch
+    /// Slime (`type == 1 && ai[1] == 8f`, `NPC.cs:92873-92876`). The world's
+    /// `SeedFlags::FOR_THE_WORTHY` answers this.
+    pub get_good_world: bool,
+    /// `NPC.immortal` (`NPC.cs:6259`) — gates the heal half's life writes
+    /// (`:92991`) and, on the life pool `GetHurtByDebuff` drains, the
+    /// subtraction (`:93137-93140`) and the kill (`:93142-93149`).
+    /// `Npc.immortal` answers this.
+    pub immortal: bool,
 }
 
 impl NpcBuffContext {
@@ -282,6 +294,19 @@ impl NpcBuffContext {
     fn is_vampire_slime(&self) -> bool {
         self.npc_type == 1 && self.ai1 == 9.0
     }
+}
+
+/// The `Main.npc[num]` life pool `NPC.GetHurtByDebuff` (`NPC.cs:93132-93149`)
+/// mutates: `num = whoAmI`, or `num = realLife` for a linked segment
+/// (`:93132-93136`), i.e. the carrier that owns the segment's life
+/// ([`crate::npc::Npc::carrier_index`]). `immortal` is that pool's
+/// `NPC.immortal`, which suppresses both the subtraction (`:93137-93140`) and
+/// the kill check (`:93142-93149`).
+pub struct NpcDotLife<'a> {
+    /// The pool's `life` (`NPC.cs:93139`).
+    pub hp: &'a mut i32,
+    /// The pool's `immortal` (`NPC.cs:93137`/`:93142`).
+    pub immortal: bool,
 }
 
 /// The world-progression snapshot `NPC.GetDryadsBaneDamagePerSecond`
@@ -1402,11 +1427,13 @@ impl NpcBuffs {
     }
 
     /// [`Self::update_buffs_tick_gated_with_stacks_and_bane`] plus the NPC
-    /// identity the type/ai[1]/lavaWet-gated rows read (`NPC.cs:93273`,
-    /// `:93301`, `:92946-92960`, `AddFlamable`'s `:108-111`): the
-    /// vampire-slime OnFire/Frostburn 60-tick clamps, the `AddFlamable` `+16`
-    /// and the supernatural-regeneration rows. The plain entry above passes
-    /// [`NpcBuffContext::default`] and therefore models none of them.
+    /// identity the type/ai[1]/lavaWet/getGoodWorld/immortal-gated rows read
+    /// (`NPC.cs:93273`, `:93301`, `:92873`, `:92946-92960`, `:92991`,
+    /// `AddFlamable`'s `:108-111`): the vampire-slime OnFire/Frostburn 60-tick
+    /// clamps, the `AddFlamable` `+16`, the supernatural-regeneration rows, the
+    /// For the Worthy Torch Slime OnFire exclusion and the `immortal` heal/drain
+    /// gates. The plain entry above passes [`NpcBuffContext::default`] and
+    /// therefore models none of them.
     pub fn update_buffs_tick_gated_with_stacks_bane_and_context(
         &mut self,
         hp: &mut i32,
@@ -1416,10 +1443,39 @@ impl NpcBuffs {
         bane: DryadBaneInput,
         ctx: NpcBuffContext,
     ) -> NpcBuffFlags {
+        self.update_buffs_tick_gated_with_stacks_bane_context_and_carrier(
+            hp,
+            max_hp,
+            dont_take_damage,
+            stacks,
+            bane,
+            ctx,
+            None,
+        )
+    }
+
+    /// [`Self::update_buffs_tick_gated_with_stacks_bane_and_context`] plus
+    /// the `NPC.realLife` life pool `NPC.GetHurtByDebuff` (`NPC.cs:93132-93149`)
+    /// drains: a linked segment (`ctx.has_carrier`) passes its carrier's
+    /// `life` + `immortal` as `carrier` so the DoT chunk lands on the carrier
+    /// (`num = realLife`, `:93133-93136`) under the carrier's own `immortal`
+    /// gate; `None` falls back to the NPC's own `hp` gated by `ctx.immortal`.
+    /// The heal half (`:92988-93002`) always writes `hp` and is gated by
+    /// `ctx.immortal` (`:92991`).
+    pub fn update_buffs_tick_gated_with_stacks_bane_context_and_carrier(
+        &mut self,
+        hp: &mut i32,
+        max_hp: i32,
+        dont_take_damage: bool,
+        stacks: impl Fn(i32) -> i32,
+        bane: DryadBaneInput,
+        ctx: NpcBuffContext,
+        carrier: Option<NpcDotLife<'_>>,
+    ) -> NpcBuffFlags {
         let flags = self.set_flags_tick(&ctx);
         self.clear_expired_buffs();
         if !dont_take_damage {
-            self.apply_dots(&flags, hp, max_hp, stacks, bane, &ctx);
+            self.apply_dots(&flags, hp, max_hp, stacks, bane, &ctx, carrier);
         }
         flags
     }
@@ -1572,8 +1628,12 @@ impl NpcBuffs {
     /// `realLife != -1` skips. `SuperNaturalLifeRegen` (`:92946-92960`,
     /// `:92974`) comes
     /// from the [`NpcBuffContext`] snapshot (the `lavaWet` 59/174 row and the
-    /// slime ai[1] rows). The spore-particle tail (`:93020-93035`) is
-    /// visual-only.
+    /// slime ai[1] rows). The For the Worthy Torch Slime skips the `onFire`
+    /// row (`:92873-92876`). The drain resolves `GetHurtByDebuff`'s
+    /// `realLife`/`immortal` target (`:93132-93149`): `carrier` when a linked
+    /// segment forwards its life pool, else `hp`; `ctx.immortal` gates the
+    /// heal (`:92991`) and the own-life drain (`:93137-93140`). The
+    /// spore-particle tail (`:93020-93035`) is visual-only.
     fn apply_dots(
         &mut self,
         flags: &NpcBuffFlags,
@@ -1582,6 +1642,7 @@ impl NpcBuffs {
         stacks: impl Fn(i32) -> i32,
         bane: DryadBaneInput,
         ctx: &NpcBuffContext,
+        carrier: Option<NpcDotLife<'_>>,
     ) {
         let mut tally = DotTally::default();
         if flags.poisoned {
@@ -1593,9 +1654,9 @@ impl NpcBuffs {
         if flags.hemorrhage {
             tally.add_blood_loss(200, 40, flags.accelerate_poisons); // NPC.cs:92869-92872
         }
-        // The getGood exclusion of the ai[1]==8 slime (`NPC.cs:92873-92874`)
-        // cannot fire without a getGood world.
-        if flags.on_fire {
+        // `NPC.cs:92873-92876`: the `onFire` row is skipped for the For the
+        // Worthy Torch Slime (`type == 1 && ai[1] == 8f && Main.getGoodWorld`).
+        if flags.on_fire && !(ctx.npc_type == 1 && ctx.ai1 == 8.0 && ctx.get_good_world) {
             tally.add_flamable(8, 0, flags, ctx); // NPC.cs:92875-92876
         }
         if flags.on_fire3 {
@@ -1717,22 +1778,37 @@ impl NpcBuffs {
                 num = default_num;
             }
         }
-        // The heal half (`NPC.cs:92988-93002`): +1 hp per positive 120 count.
-        // The `immortal` gate (`:92991`) has no port flag.
+        // The heal half (`NPC.cs:92988-93002`): +1 hp per positive 120 count;
+        // `if (!immortal)` (`:92991`) wraps the life writes while the count
+        // still drains.
         while self.life_regen_count >= 120 {
             self.life_regen_count -= 120;
-            if *hp < max_hp {
-                *hp += 1;
-            }
-            if *hp > max_hp {
-                *hp = max_hp;
+            if !ctx.immortal {
+                if *hp < max_hp {
+                    *hp += 1;
+                }
+                if *hp > max_hp {
+                    *hp = max_hp;
+                }
             }
         }
+        // `NPC.GetHurtByDebuff`'s target (`NPC.cs:93132-93140`): the carrier's
+        // pool for a linked segment (`realLife >= 0`), else the NPC's own hp.
+        let mut target = match carrier {
+            Some(life) => NpcDotLife {
+                hp: &mut *life.hp,
+                immortal: life.immortal,
+            },
+            None => NpcDotLife {
+                hp: &mut *hp,
+                immortal: ctx.immortal,
+            },
+        };
         if num > 0 {
             while self.life_regen_count <= -120 * num {
                 self.life_regen_count += 120 * num; // NPC.cs:93005-93008
-                get_hurt_by_debuff(hp, num);
-                if *hp <= 0 {
+                get_hurt_by_debuff(&mut target, num);
+                if !target.immortal && *target.hp <= 0 {
                     // Deviation: the C# keeps looping while the kill half of
                     // GetHurtByDebuff (`life = 1` + StrikeNPCNoInteraction(9999),
                     // `NPC.cs:93142-93149`) finishes the job; the port stops at
@@ -1745,8 +1821,8 @@ impl NpcBuffs {
         } else {
             while self.life_regen_count <= -120 {
                 self.life_regen_count += 120; // NPC.cs:93013-93017
-                get_hurt_by_debuff(hp, 1);
-                if *hp <= 0 {
+                get_hurt_by_debuff(&mut target, 1);
+                if !target.immortal && *target.hp <= 0 {
                     break; // see the deviation note above
                 }
             }
@@ -1757,12 +1833,17 @@ impl NpcBuffs {
 /// `NPC.GetHurtByDebuff` (`NPC.cs:93126-93150`): the DoT drain bypasses
 /// `StrikeNPC` — a direct `life -= amount` with no i-frames and no knockback.
 /// The `NPCDamageTracker` (source 255, `:93130`) and the combat text (`:93141`)
-/// have no port systems; `realLife`/`immortal` (`:93133-93140`) have no port
-/// flags. The C# kill half (`life = 1` + `StrikeNPCNoInteraction(9999)`,
-/// `:93142-93149`) is replaced by letting `hp` cross 0 — the existing hp<=0
-/// collect (`world_sim/npcs.rs:30`) runs the normal coin/gel kill path.
-fn get_hurt_by_debuff(hp: &mut i32, amount: i32) {
-    *hp -= amount; // NPC.cs:93139
+/// have no port systems. The `realLife`/`immortal` resolution (`:93132-93140`)
+/// is the `target`: a linked segment's carrier pool when `realLife >= 0`, else
+/// the NPC itself; an `immortal` target neither loses life nor dies
+/// (`:93137-93140`/`:93142-93149`). The C# kill half (`life = 1` +
+/// `StrikeNPCNoInteraction(9999)`, `:93142-93149`) is replaced by letting the
+/// target's hp cross 0 — the existing hp<=0 collect
+/// (`world_sim/npcs.rs:30`) runs the normal coin/gel kill path.
+fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32) {
+    if !target.immortal {
+        *target.hp -= amount; // NPC.cs:93139
+    }
 }
 
 #[cfg(test)]
@@ -2393,6 +2474,8 @@ mod tests {
             ai1: 9.0,
             lava_wet: false,
             has_carrier: false,
+            get_good_world: false,
+            immortal: false,
         };
         let mut b = NpcBuffs::default();
         b.add_buff(24, 100);
@@ -2437,6 +2520,8 @@ mod tests {
                 ai1: 8.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             },
         );
         assert_eq!(plain.buff_time_of(24), 99, "no clamp without ai[1] == 9");
@@ -2469,6 +2554,8 @@ mod tests {
                 ai1: 174.0,
                 lava_wet: true,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             32 - 8
         );
@@ -2478,6 +2565,8 @@ mod tests {
                 ai1: 174.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             -8,
             "no lavaWet → no 32 (`:92946`)"
@@ -2488,6 +2577,8 @@ mod tests {
                 ai1: 29.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             16 - 8
         );
@@ -2497,6 +2588,8 @@ mod tests {
                 ai1: 1104.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             24 - 8
         );
@@ -2506,6 +2599,8 @@ mod tests {
                 ai1: 366.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             24 - 8
         );
@@ -2515,6 +2610,8 @@ mod tests {
                 ai1: 30.0,
                 lava_wet: false,
                 has_carrier: false,
+                get_good_world: false,
+                immortal: false,
             }),
             -8,
             "no supernatural row for other types"
@@ -2729,6 +2826,168 @@ mod tests {
         // Absent → no-op.
         b.remove_buff(353);
         assert_eq!(b.find_buff_index(20), Some(0));
+    }
+
+    #[test]
+    fn c1159_thw_torch_slime_on_fire_row_is_skipped_only_with_get_good_world() {
+        // NPC.cs:92873-92876: `if (onFire && (type != 1 || ai[1] != 8f ||
+        // !Main.getGoodWorld)) { none.AddFlamable(8); }` — the For the Worthy
+        // Torch Slime (type 1, ai[1] == 8f) skips the row; the other fire rows
+        // are not gated.
+        let torch_good = NpcBuffContext {
+            npc_type: 1,
+            ai1: 8.0,
+            get_good_world: true,
+            ..NpcBuffContext::default()
+        };
+        let mut b = NpcBuffs::default();
+        b.add_buff(24, 100);
+        let mut hp = 10_000;
+        b.update_buffs_tick_gated_with_stacks_bane_and_context(
+            &mut hp,
+            10_000,
+            false,
+            |_| 0,
+            DryadBaneInput::default(),
+            torch_good,
+        );
+        assert_eq!(
+            b.life_regen_count, 0,
+            "the getGood Torch Slime skips AddFlamable(8)"
+        );
+
+        // The same slime without getGoodWorld takes the row.
+        let mut plain = NpcBuffs::default();
+        plain.add_buff(24, 100);
+        plain.update_buffs_tick_gated_with_stacks_bane_and_context(
+            &mut hp,
+            10_000,
+            false,
+            |_| 0,
+            DryadBaneInput::default(),
+            NpcBuffContext {
+                npc_type: 1,
+                ai1: 8.0,
+                ..NpcBuffContext::default()
+            },
+        );
+        assert_eq!(plain.life_regen_count, -8, "no getGoodWorld → AddFlamable(8)");
+
+        // Only the onFire row is gated: OnFire3 (323) still lands for the same
+        // Torch Slime context (`:92877-92880` has no getGood gate).
+        let mut fire3 = NpcBuffs::default();
+        fire3.add_buff(323, 100);
+        fire3.update_buffs_tick_gated_with_stacks_bane_and_context(
+            &mut hp,
+            10_000,
+            false,
+            |_| 0,
+            DryadBaneInput::default(),
+            torch_good,
+        );
+        assert_eq!(fire3.life_regen_count, -30);
+    }
+
+    #[test]
+    fn c1161_immortal_npc_skips_heal_and_dot_life_writes() {
+        // NPC.cs:92988-93002 heal: `while (lifeRegenCount >= 120) {
+        // lifeRegenCount -= 120; if (!immortal) { ... } }` — the count still
+        // drains, the life writes are skipped.
+        let immortal = NpcBuffContext {
+            immortal: true,
+            ..NpcBuffContext::default()
+        };
+        let mut heal = NpcBuffs::default();
+        heal.life_regen_count = 240;
+        let mut hp = 10;
+        heal.update_buffs_tick_gated_with_stacks_bane_and_context(
+            &mut hp,
+            20,
+            false,
+            |_| 0,
+            DryadBaneInput::default(),
+            immortal,
+        );
+        assert_eq!(hp, 10, "immortal skips the heal writes");
+        assert_eq!(heal.life_regen_count, 0, "the count still drained");
+
+        // NPC.cs:93137-93140: `if (!Main.npc[num].immortal)
+        // Main.npc[num].life -= amount;` — the chunk loop still consumes the
+        // count, the life subtraction is skipped. Bleeding (30) chunks 4 per
+        // 20 ticks at -480.
+        let mut dot = NpcBuffs::default();
+        dot.add_buff(30, 1000);
+        let mut hp = 100;
+        for _ in 0..20 {
+            dot.update_buffs_tick_gated_with_stacks_bane_and_context(
+                &mut hp,
+                100,
+                false,
+                |_| 0,
+                DryadBaneInput::default(),
+                immortal,
+            );
+        }
+        assert_eq!(hp, 100, "immortal takes no DoT damage");
+        assert_eq!(dot.life_regen_count, 0, "the chunk consumed the count");
+    }
+
+    #[test]
+    fn c1160_linked_segment_dot_drains_the_carrier_pool() {
+        // NPC.cs:93132-93140: `int num = whoAmI; if (realLife >= 0) num =
+        // realLife; if (!Main.npc[num].immortal) Main.npc[num].life -= amount;`
+        // — a segment's DoT chunk lands on the carrier's life under the
+        // carrier's immortal flag.
+        let segment_ctx = NpcBuffContext {
+            has_carrier: true,
+            ..NpcBuffContext::default()
+        };
+        let mut seg = NpcBuffs::default();
+        seg.add_buff(30, 1000); // Bleeding: Add(24, 4), 4-damage chunks at -480
+        let mut seg_hp = 100;
+        let mut carrier_hp = 100;
+        for _ in 0..20 {
+            seg.update_buffs_tick_gated_with_stacks_bane_context_and_carrier(
+                &mut seg_hp,
+                100,
+                false,
+                |_| 0,
+                DryadBaneInput::default(),
+                segment_ctx,
+                Some(NpcDotLife {
+                    hp: &mut carrier_hp,
+                    immortal: false,
+                }),
+            );
+        }
+        assert_eq!(carrier_hp, 96, "the chunk drains the carrier's pool");
+        assert_eq!(seg_hp, 100, "the segment's own hp is untouched");
+
+        // An immortal carrier takes nothing (`:93137`/`:93142`).
+        let mut seg2 = NpcBuffs::default();
+        seg2.add_buff(30, 1000);
+        let mut seg_hp2 = 100;
+        let mut carrier_hp2 = 100;
+        for _ in 0..20 {
+            seg2.update_buffs_tick_gated_with_stacks_bane_context_and_carrier(
+                &mut seg_hp2,
+                100,
+                false,
+                |_| 0,
+                DryadBaneInput::default(),
+                segment_ctx,
+                Some(NpcDotLife {
+                    hp: &mut carrier_hp2,
+                    immortal: true,
+                }),
+            );
+        }
+        assert_eq!(
+            carrier_hp2, 100,
+            "the carrier's immortal skips the subtraction"
+        );
+        assert_eq!(seg_hp2, 100);
+        assert_eq!(seg2.life_regen_count, 0, "the count was consumed");
     }
 }
 
