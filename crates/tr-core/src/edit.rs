@@ -1350,11 +1350,16 @@ pub fn open_door(
             world.set_invisible_block(num6 + dx, num + dy, invisible);
         }
     }
-    // The trailing `WorldGen.TileFrame` 4x4 loop (:37778-37784): door cells
-    // keep their frames (frame-important), neighbours re-derive theirs. The
-    // cited tail is a bare `TileFrame` walk — `Framing.WallFrame` is NOT part
-    // of it (`framing.rs`'s contract), so the tile-only entry is used and the
-    // wall behind the door is left alone (a18-e4-5).
+    // The trailing `WorldGen.TileFrame` 4x4 loop (`WorldGen.cs:38194-38200`:
+    // x `num6-1..=num6+2`, y `num-1..=num+2`, `resetFrame` default false):
+    // door cells keep their frames (frame-important), neighbours re-derive
+    // theirs. The cited tail is a bare `TileFrame` walk — `Framing.WallFrame`
+    // is NOT part of it (`framing.rs`'s contract), so the tile-only entry is
+    // used and the wall behind the door is left alone (a18-e4-5).
+    // Deviation (c2976): the port walks the symmetric radius-2 5x5 square
+    // (one extra cell per side) because `framing::reframe_tiles_area` takes
+    // only a square radius; the exact 4x4 tile-only rectangle needs a
+    // `reframe_tiles_rect` helper in `framing.rs` (cross-file, F567).
     ensure_frame_important(world, 11);
     framing::reframe_tiles_area(world, num6, num, 2, false);
     true
@@ -1482,10 +1487,14 @@ pub fn close_door(
             skips.push((num2, num3 + dy));
         }
     }
-    // The trailing `WorldGen.TileFrame` 3x4 loop (:31900-31905) — a bare
-    // `TileFrame` walk, no `Framing.WallFrame` (`framing.rs`'s contract), so
-    // the tile-only entry: the wall behind the door is not re-autotiled and
-    // keeps its paint/coating (a18-e4-5).
+    // The trailing `WorldGen.TileFrame` 3x4 loop (`WorldGen.cs:32211-32217`:
+    // x `num2-1..=num2+1`, y `num3-1..=num3+2`, `resetFrame` default false) —
+    // a bare `TileFrame` walk, no `Framing.WallFrame` (`framing.rs`'s
+    // contract), so the tile-only entry: the wall behind the door is not
+    // re-autotiled and keeps its paint/coating (a18-e4-5). Deviation (c2976):
+    // the port walks the symmetric radius-2 5x5 square (the exact 3x4
+    // tile-only rectangle needs the `reframe_tiles_rect` helper in
+    // `framing.rs`, cross-file, F567).
     ensure_frame_important(world, 10);
     framing::reframe_tiles_area(world, num2, num3, 2, false);
     // `SoundEngine.PlaySound(9, i*16, j*16)` (:31906) — app-side, via
@@ -1791,13 +1800,15 @@ fn touch(world: &mut World, x: i32, y: i32) {
     world.mark_chunk(x, y);
 }
 
-/// `WorldGen.SolidTileNoAttach(i, j)` (`WorldGen.cs:70511-70528`): active,
+/// `WorldGen.SolidTileNoAttach(i, j)` (`WorldGen.cs:71272-71289`): active,
 /// solid, NOT `tileNoAttach`, flat (`slope == 0`, not half brick), not
-/// actuated. Out-of-world reads TRUE (`:70515-70517`, the null arm). The
-/// torch placement support gate reads it (`Player.cs:41114-41197`,
-/// `WorldGen.cs:59835`'s below arm uses the platform variant instead).
+/// actuated. An out-of-world cell reads FALSE: the C# `Main.tile[i, j]` index
+/// throws and the `catch` (`:71285-71287`) falls through to `return false`
+/// (`:71288`). The null arm (`:71276-71279`) is an in-bounds null slot, which
+/// the dense Rust tile storage has no counterpart of (c2977). The torch
+/// placement support gate reads it (`Player.cs:41513-41537`).
 pub fn solid_tile_no_attach(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_none_or(|t| {
+    world.tile(x, y).is_some_and(|t| {
         t.active()
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::torch::no_attach_pub(t.kind)
@@ -1877,6 +1888,26 @@ mod tests {
         w.compute_column_surface();
         w.compute_chunks();
         w
+    }
+
+    /// c2977 — `WorldGen.SolidTileNoAttach` (`WorldGen.cs:71272-71289`): the
+    /// out-of-world `Main.tile[i, j]` read throws and the `catch`
+    /// (`:71285-71287`) falls through to `return false` (`:71288`). Only an
+    /// in-bounds active solid (not `tileNoAttach`, flat, not actuated) is
+    /// `true`.
+    #[test]
+    fn c2977_solid_tile_no_attach_reads_false_out_of_world() {
+        let mut w = object_world(); // 40x40, kind-1 stone floor at y = 20
+        assert!(solid_tile_no_attach(&w, 10, 20), "active flat stone");
+        assert!(!solid_tile_no_attach(&w, 10, 19), "air");
+        for (x, y) in [(-1, 20), (40, 20), (10, -1), (10, 40)] {
+            assert!(!solid_tile_no_attach(&w, x, y), "out of world ({x}, {y})");
+        }
+        w.tile_mut(10, 20).unwrap().set_slope(1);
+        assert!(!solid_tile_no_attach(&w, 10, 20), "sloped");
+        w.tile_mut(10, 20).unwrap().set_slope(0);
+        w.tile_mut(10, 20).unwrap().flags &= !FLAG_ACTIVE;
+        assert!(!solid_tile_no_attach(&w, 10, 20), "inactive");
     }
 
     /// W4-g24 — `WorldGen.UnlockDoor` (`WorldGen.cs:37599-37628`): the

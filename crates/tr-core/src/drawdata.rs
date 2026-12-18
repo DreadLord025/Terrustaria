@@ -541,9 +541,15 @@ pub fn draw_data(
             data.top -= 16;
             data.flip = flip_x;
         }
-        // `case 579` (RockGolemHead) needs `Main.LocalPlayer.Center.X`
-        // (5104-5130): no static skeleton is ported — default 16x16
-        // (documented deviation).
+        // `case 579` (RockGolemHead) `TileDrawing.cs:5189-5215`: the
+        // unconditional part is `tileWidth = 20`, `tileHeight = 20`,
+        // `tileTop -= 2` (`:5191-5193`); only the eye-row `addFrY` reads
+        // `Main.LocalPlayer.Center.X` (`:5194-5213`). The port currently
+        // carries both halves in `drawdata_cases_b.rs`'s `case_draw_data`
+        // arm (`:327-340`); the static arm is not added here yet because that
+        // arm's `data.top -= 2` must become `data.top = -2` in the same
+        // change or the split subtracts 2 twice (c2975, cross-file — the
+        // default 16x16 here is the documented deviation).
         // `case 567` — GardenGnome: 26x18, top -2 on the first row, flip on
         // even columns (TileDrawing.cs:5131-5142).
         567 => {

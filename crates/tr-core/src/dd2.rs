@@ -934,12 +934,14 @@ pub fn crystal_death_starts_loss_scene(ai1: f32) -> bool {
     ai1 != 1.0
 }
 
-/// `DD2Event.StopInvasion(win: false)` (`DD2Event.cs:293-312`) — the loss
-/// form: only an ongoing event stops; the counters clear
-/// (`totalInvasionPoints = 0`, `waveKills = 0`, `waveNumber = 0`,
-/// `:305-307`) and `WipeEntities` (`:308`) runs. Returns whether the stop
-/// happened (the caller runs the wipe). The `win` arm
-/// (`WinInvasionInternal`, `:314-342` — the downed-tier flags + medals)
+/// `DD2Event.StopInvasion(win: false)` (`DD2Event.cs:294-313`) — the loss
+/// form: only an ongoing event stops; `waveKills = 0` and `waveNumber = 0`
+/// clear here (`:307-308`). `NPC.totalInvasionPoints = 0f` (`:306`) is the
+/// caller's write beside this call: the world owns the field and both call
+/// sites zero it (`world_sim/npcs.rs` `update_dd2_event` / the scene-end
+/// stop — c2817 / a11-055), as does `WipeEntities` (`:309`). Returns whether
+/// the stop happened (the caller runs the wipe). The `win` arm
+/// (`WinInvasionInternal`, `:315-342` — the downed-tier flags + medals)
 /// is the victory slice's scope.
 pub fn stop_invasion_loss(ongoing: &mut bool, wave: &mut i32, wave_kills: &mut f32) -> bool {
     if !*ongoing {
@@ -1113,7 +1115,11 @@ mod loss_tests {
 
     #[test]
     fn the_loss_stop_clears_the_counters_only_while_ongoing() {
-        // `StopInvasion(win: false)` (`DD2Event.cs:293-312`).
+        // `StopInvasion(win: false)` (`DD2Event.cs:294-313`): the
+        // `waveKills`/`waveNumber` half (`:307-308`) is owned here;
+        // `totalInvasionPoints = 0` (`:306`) is the caller's write at both
+        // call sites (c2972 — moving it into this helper needs the
+        // `world_sim/npcs.rs` call-site edit, cross-file).
         let (mut ongoing, mut wave, mut kills) = (true, 3, 45.0);
         assert!(stop_invasion_loss(&mut ongoing, &mut wave, &mut kills));
         assert!(!ongoing);
