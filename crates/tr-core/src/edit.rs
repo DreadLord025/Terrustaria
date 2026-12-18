@@ -20,9 +20,9 @@ mod wall;
 // the i33 copy reads the full 279-wall Main.wallHouse, the C# table the
 // Player.cs:45924 gate actually reads, not the housing room-check subset).
 pub use wall::{
-    break_wall, can_player_smash_wall, kill_wall, kill_wall_drop, kill_wall_sound,
-    kill_wall_with_drops, near_friendly_wall, place_wall, replace_wall, wall_house, WallBreak,
-    WALL_COUNT,
+    break_wall, can_player_smash_wall, kill_wall, kill_wall_drop, kill_wall_fail_deferred,
+    kill_wall_sound, kill_wall_with_drops, near_friendly_wall, place_wall, reframe_failed_wall,
+    replace_wall, wall_house, WallBreak, WALL_COUNT,
 };
 mod hammer;
 pub use hammer::{
@@ -430,6 +430,13 @@ pub enum TileInteraction {
 /// contract §2 — the tile use runs under the `UpdatePlayers` swap,
 /// `Main.cs:17754`): the door ops' validate-cleanup `KillTile`s run their
 /// framing dispatch on it.
+///
+/// The clock read's chat line is localized through the `Game.Time` /
+/// `GameUI.TimeAtMorning` / `GameUI.TimePastMorning` rows
+/// (`Player.cs:33038-33070`): this entry resolves them through the en-US
+/// table ([`clock_lang_en_us`]); the app passes its live
+/// `Language.GetTextValue(key, args)` (`tr-app`'s `lang::text_args`) through
+/// [`interact_at_with_lang`].
 pub fn interact_at(
     world: &mut World,
     i: i32,
@@ -437,6 +444,39 @@ pub fn interact_at(
     direction: i32,
     cell_blocked: &dyn Fn(i32, i32) -> bool,
     rng: &mut UnifiedRandom,
+) -> TileInteraction {
+    let en_us: &dyn Fn(&str, &[String]) -> String = &clock_lang_en_us;
+    interact_at_with_lang(world, i, j, direction, cell_blocked, rng, en_us)
+}
+
+/// The en-US rows the clock read resolves (`Terraria.Localization.Content.
+/// en-US.json:95` `"Game.Time": "Time: {0}"`, `:744-745`
+/// `"TimeAtMorning": "AM"`, `"TimePastMorning": "PM"`). The live culture
+/// rides the [`interact_at_with_lang`] callback.
+fn clock_lang_en_us(key: &str, args: &[String]) -> String {
+    match key {
+        "GameUI.TimeAtMorning" => "AM".to_string(),
+        "GameUI.TimePastMorning" => "PM".to_string(),
+        "Game.Time" => crate::localization::format_net("Time: {0}", args),
+        _ => key.to_string(),
+    }
+}
+
+/// [`interact_at`] with the `Language.GetTextValue(key, args)` lookup threaded
+/// as `lang`: the clock arm formats its message as
+/// `Language.GetTextValue("Game.Time", num46 + ":" + text + " " + textValue)`
+/// where `textValue` is `GameUI.TimeAtMorning` / `GameUI.TimePastMorning`
+/// (`Player.cs:33038-33070`). The app's entry passes
+/// `&|key, args| crate::lang::text_args(key, args)` so the selected culture
+/// (e.g. de-DE `"Zeit: {0}"` / `"Vormittag"` / `"Nachmittag"`) is honoured.
+pub fn interact_at_with_lang(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    direction: i32,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
+    lang: &dyn Fn(&str, &[String]) -> String,
 ) -> TileInteraction {
     // `TileInteractionsCheck` (`Player.cs:32031-32041`): active tiles only.
     let Some(t) = world.tile(i, j).copied() else {
@@ -686,29 +726,38 @@ pub fn interact_at(
             }
         }
         crate::tileobject::Interaction::Clock => {
-            // `Player.cs:32725-32759`: the in-game time, `h:mm AM/PM`.
+            // `Player.cs:33035-33070`: the in-game time, through
+            // `Language.GetTextValue` — `GameUI.TimeAtMorning` /
+            // `GameUI.TimePastMorning` for the suffix, `Game.Time` for the
+            // chat line (`Main.NewText(..., ChatColors.ServerMessage)`).
             let mut num44 = world.time;
             if !world.day_time {
                 num44 += 54000.0;
             }
-            num44 = num44 / 86400.0 * 24.0 - 7.5 - 12.0;
+            num44 = num44 / 86400.0 * 24.0;
+            let num45 = 7.5;
+            num44 = num44 - num45 - 12.0;
             if num44 < 0.0 {
                 num44 += 24.0;
             }
-            let mut am_pm = "AM";
+            let mut text_value = lang("GameUI.TimeAtMorning", &[]);
             if num44 >= 12.0 {
-                am_pm = "PM";
+                text_value = lang("GameUI.TimePastMorning", &[]);
             }
-            let mut num45 = num44 as i32;
-            let num46 = ((num44 - num45 as f64) * 60.0) as i32;
-            if num45 > 12 {
-                num45 -= 12;
+            let mut num46 = num44 as i32;
+            let num47 = ((num44 - num46 as f64) * 60.0) as i32;
+            let mut text = format!("{num47}");
+            if num47 < 10 {
+                text = format!("0{text}");
             }
-            if num45 == 0 {
-                num45 = 12;
+            if num46 > 12 {
+                num46 -= 12;
+            }
+            if num46 == 0 {
+                num46 = 12;
             }
             TileInteraction::ClockRead {
-                text: format!("{num45}:{num46:02} {am_pm}"),
+                text: lang("Game.Time", &[format!("{num46}:{text} {text_value}")]),
             }
         }
         crate::tileobject::Interaction::Extractinator => {
@@ -2456,7 +2505,9 @@ mod tests {
 
     #[test]
     fn the_clock_reads_the_time() {
-        // `Player.cs:32725-32759`: noon (time 27000, day) → 12:00 PM.
+        // `Player.cs:33038-33070`: noon (time 27000, day) → the `Game.Time`
+        // row (`en-US` "Time: {0}") wraps the `GameUI.TimePastMorning`
+        // suffix ("PM") → "Time: 12:00 PM".
         let mut w = object_world();
         w.time = 27000.0;
         w.day_time = true;
@@ -2466,7 +2517,40 @@ mod tests {
         let TileInteraction::ClockRead { text } = hit else {
             panic!("not a clock read");
         };
-        assert_eq!(text, "12:00 PM");
+        assert_eq!(text, "Time: 12:00 PM");
+        // Morning with a leading-zero minute: time 2250 → 5:07 AM.
+        let mut w = object_world();
+        w.time = 2250.0;
+        w.day_time = true;
+        assert!(place_item_tile(&mut w, 10, 19, 104, 0, 1));
+        let hit = interact_at(&mut w, 10, 19, 1, &blocked, &mut rng());
+        let TileInteraction::ClockRead { text } = hit else {
+            panic!("not a clock read");
+        };
+        assert_eq!(text, "Time: 5:07 AM");
+    }
+
+    #[test]
+    fn the_clock_read_resolves_the_live_language_rows() {
+        // `Player.cs:33038-33070` goes through `Language.GetTextValue`:
+        // de-DE "Game.Time" = "Zeit: {0}", "TimeAtMorning" = "Vormittag",
+        // "TimePastMorning" = "Nachmittag".
+        let mut w = object_world();
+        w.time = 27000.0;
+        w.day_time = true;
+        assert!(place_item_tile(&mut w, 10, 19, 104, 0, 1));
+        let blocked = |_: i32, _: i32| false;
+        let de: &dyn Fn(&str, &[String]) -> String = &|key, args| match key {
+            "GameUI.TimeAtMorning" => "Vormittag".to_string(),
+            "GameUI.TimePastMorning" => "Nachmittag".to_string(),
+            "Game.Time" => format!("Zeit: {}", args[0]),
+            _ => key.to_string(),
+        };
+        let hit = interact_at_with_lang(&mut w, 10, 19, 1, &blocked, &mut rng(), de);
+        let TileInteraction::ClockRead { text } = hit else {
+            panic!("not a clock read");
+        };
+        assert_eq!(text, "Zeit: 12:00 Nachmittag");
     }
 
     #[test]

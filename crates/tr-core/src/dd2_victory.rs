@@ -167,16 +167,48 @@ pub struct CrystalDropState {
 /// 3. `num = currentKillCount / requiredKillCount` (f32 divide).
 /// 4. `_alreadyDropped < _toDrop * num` → `_alreadyDropped++`, true.
 ///
-/// Constants-off: the `Main.netMode != 0 && Main.expertMode` balance
-/// rescale (`:901-904`) — single-player + no game mode, so it never fires
-/// (recorded in ANALYSIS). Draws no RNG: the drop's rolls live in
-/// `Item.NewItem` on the caller's stream.
+/// The expert-multiplayer balance rescale (`:903-906`) is ported in
+/// [`should_drop_crystals_mp`]; [`should_drop_crystals`] is its
+/// single-player / non-expert wrapper (`netMode == 0`), so it never fires.
+/// Draws no RNG: the drop's rolls live in `Item.NewItem` on the caller's
+/// stream.
 pub fn should_drop_crystals(
     state: &mut CrystalDropState,
     difficulty: i32,
     current_wave: i32,
     required_kills: i32,
     current_kills: i32,
+) -> bool {
+    should_drop_crystals_mp(
+        state,
+        difficulty,
+        current_wave,
+        required_kills,
+        current_kills,
+        0,
+        false,
+        1.0,
+    )
+}
+
+/// [`should_drop_crystals`] with the C# `Main.netMode != 0 && Main.expertMode`
+/// budget rescale (`DD2Event.cs:903-906`):
+/// `_crystalsDropping_toDrop = (int)((float)_crystalsDropping_toDrop * NPC.GetBalance());`.
+/// The C# runs the rescale on EVERY call (after the wave table block, even
+/// when `_lastWave` did not advance), so repeated calls compound — kept
+/// verbatim. `net_mode` is `Main.netMode` (`0` = singleplayer, non-zero =
+/// multiplayer), `expert_mode` is `Main.expertMode`, `balance` is
+/// `NPC.GetBalance()` (`NPC.cs:18524-18528`).
+#[allow(clippy::too_many_arguments)]
+pub fn should_drop_crystals_mp(
+    state: &mut CrystalDropState,
+    difficulty: i32,
+    current_wave: i32,
+    required_kills: i32,
+    current_kills: i32,
+    net_mode: i32,
+    expert_mode: bool,
+    balance: f32,
 ) -> bool {
     if state.last_wave < current_wave {
         state.last_wave += 1; // `:820`
@@ -204,9 +236,13 @@ pub fn should_drop_crystals(
             _ => state.to_drop,
         };
     }
-    let num = current_kills as f32 / required_kills as f32; // `:905`
+    // `:903-906`: `if (Main.netMode != 0 && Main.expertMode) toDrop = (int)((float)toDrop * NPC.GetBalance());`
+    if net_mode != 0 && expert_mode {
+        state.to_drop = (state.to_drop as f32 * balance) as i32;
+    }
+    let num = current_kills as f32 / required_kills as f32; // `:907`
     if (state.already_dropped as f32) < (state.to_drop as f32) * num {
-        state.already_dropped += 1; // `:908`
+        state.already_dropped += 1; // `:910`
         return true;
     }
     false
@@ -414,6 +450,37 @@ mod tests {
             already_dropped: 0,
         };
         assert!(should_drop_crystals(&mut s, 1, 1, 0, 5), "5/0 = +inf");
+    }
+
+    #[test]
+    fn the_expert_multiplayer_budget_rescales_by_the_npc_balance() {
+        // `DD2Event.cs:903-906`: `if (Main.netMode != 0 && Main.expertMode)
+        // _crystalsDropping_toDrop = (int)((float)_crystalsDropping_toDrop * NPC.GetBalance());`
+        // Two players → balance 1.35 (NPC.cs:18769-18786); tier 1 wave 1's
+        // table value 20 * 1.35 = 27.0.
+        let mut s = CrystalDropState::default();
+        assert!(!should_drop_crystals_mp(&mut s, 1, 1, 60, 0, 1, true, 1.35));
+        assert_eq!(s.to_drop, 27);
+        // The C# applies the rescale on EVERY call (it sits after the
+        // `_lastWave` block, not inside it): 27 * 1.35 = 36.45 → 36.
+        assert!(!should_drop_crystals_mp(&mut s, 1, 1, 60, 0, 1, true, 1.35));
+        assert_eq!(s.to_drop, 36);
+    }
+
+    #[test]
+    fn the_balance_rescale_needs_both_multiplayer_and_expert() {
+        // Singleplayer (`netMode == 0`) with expert: no rescale.
+        let mut s = CrystalDropState::default();
+        should_drop_crystals_mp(&mut s, 1, 1, 60, 0, 0, true, 1.35);
+        assert_eq!(s.to_drop, 20);
+        // Multiplayer without expert: no rescale.
+        let mut s = CrystalDropState::default();
+        should_drop_crystals_mp(&mut s, 1, 1, 60, 0, 1, false, 1.35);
+        assert_eq!(s.to_drop, 20);
+        // The single-player wrapper never rescales (netMode == 0).
+        let mut s = CrystalDropState::default();
+        should_drop_crystals(&mut s, 1, 1, 60, 0);
+        assert_eq!(s.to_drop, 20);
     }
 
     // --- no-double-with-loss witness ---------------------------------------
