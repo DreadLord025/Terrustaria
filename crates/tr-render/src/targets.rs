@@ -5,11 +5,11 @@
 //! layer-cache scheduling (`RenderToTargets`), the background double-buffer
 //! swap and the skyTarget capture gate.
 //!
-//! Ports: `Main.cs:58160-58216` (`InitTargets`), `Main.cs:58093-58150`
-//! (`ReleaseTargets`), `Main.cs:58152-58158` (`EnsureRenderTargetContent`),
-//! `Main.cs:57277-57327` (`RenderToTargets`), `Main.cs:58047-58054`
-//! (`ApplyPendingBackgroundTargetSwap`), `Main.cs:62021-62027` (the skyTarget
-//! gate), `Main.cs:61751-61766` (the `drawToScreen`/`targetSet` transition),
+//! Ports: `Main.cs:59787-59843` (`InitTargets`), `Main.cs:59720-59777`
+//! (`ReleaseTargets`), `Main.cs:59779-59785` (`EnsureRenderTargetContent`),
+//! `Main.cs:58886-58936` (`RenderToTargets`), `Main.cs:59674-59681`
+//! (`ApplyPendingBackgroundTargetSwap`), `Main.cs:63726-63732` (the skyTarget
+//! gate), `Main.cs:63436-63451` (the `drawToScreen`/`targetSet` transition),
 //! `Graphics/WorldSceneLayerTarget.cs:7-70`.
 //!
 //! This module is the seam the capture mode (S1-E-17) waits on. The target
@@ -18,9 +18,9 @@
 //! `RenderToTargets` plan against a live family (driving
 //! [`WorldSceneLayerTarget::update_content`] per layer with the App's
 //! per-layer render callbacks), [`ScreenTarget::clear_transparent`] is the
-//! skyTarget bind's clear (`Main.cs:62025-62026`), and
+//! skyTarget bind's clear (`Main.cs:63730-63731`), and
 //! [`layer_composite_position`] is the six composite sites' destination math
-//! (`Main.cs:62196`/`:62213`/`:62308`/`:63333`/`:63367`/`:63447`). The App
+//! (`Main.cs:63901`/`:63918`/`:64013`/`:65051`/`:65085`/`:65165`). The App
 //! wires the callbacks + the skyTarget gate + `Main.DrawCapture`'s chunk
 //! render (S1-G-13 consumers); the default frame path is unchanged — the
 //! consumers ride an env gate until the draw-pass-order A/B lands (ANALYSIS
@@ -28,10 +28,10 @@
 
 use crate::gpu::offscreen_target_on;
 
-/// `Main.MaxWorldViewSize` (`Main.cs:677-681`, set at `:66714`): 1920×1200.
+/// `Main.MaxWorldViewSize` (`Main.cs:758-762`): 1920×1200.
 pub const MAX_WORLD_VIEW_SIZE: (i32, i32) = (1920, 1200);
 /// `Main._renderTargetMaxSize` per graphics profile
-/// (`SetGraphicsProfileInternal`, `Main.cs:3708-3718`): HiDef 4096, Reach 2048.
+/// (`SetGraphicsProfileInternal`, `Main.cs:3915-3931`): HiDef 4096, Reach 2048.
 pub const RENDER_TARGET_MAX_HIDEF: i32 = 4096;
 pub const RENDER_TARGET_MAX_REACH: i32 = 2048;
 
@@ -40,21 +40,21 @@ pub const RENDER_TARGET_MAX_REACH: i32 = 2048;
 /// every side) and the full-screen size (the raw backbuffer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TargetLayout {
-    /// `num`/`num2` after the padding (`Main.cs:58180-58181`) — every
+    /// `num`/`num2` after the padding (`Main.cs:59807-59808`) — every
     /// `WorldSceneLayerTarget` is this size.
     pub layer_size: (u32, u32),
-    /// `Main.offScreenRange` (`Main.cs:58175-58179`): 192, shrunk so the
+    /// `Main.offScreenRange` (`Main.cs:59802-59806`): 192, shrunk so the
     /// padded width fits `_renderTargetMaxSize`.
     pub offscreen_range: i32,
     /// The backbuffer size — skyTarget/screenTarget/screenTargetSwap
-    /// (`Main.cs:58194-58196`).
+    /// (`Main.cs:59821-59823`).
     pub screen_size: (u32, u32),
 }
 
-/// `Main.InitTargets`' size math (`Main.cs:58167-58181`), pure. `val` is
-/// `MaxWorldViewSize.X` — the C# clamps BOTH axes with the X cap (`:58167-
-/// 58174`) — raised to 4096 only for `SupportWideScreen && HiDef` (`:58169-
-/// 58172`). `offScreenRange` starts at 192 and shrinks to
+/// `Main.InitTargets`' size math (`Main.cs:59794-59808`), pure. `val` is
+/// `MaxWorldViewSize.X` — the C# clamps BOTH axes with the X cap (`:59794-
+/// 59801`) — raised to 4096 only for `SupportWideScreen && HiDef` (`:59796-
+/// 59799`). `offScreenRange` starts at 192 and shrinks to
 /// `(max - num) / 2` (C# int division) when the padded width would exceed
 /// `_renderTargetMaxSize`.
 pub fn init_target_layout(
@@ -63,14 +63,14 @@ pub fn init_target_layout(
     support_wide_screen: bool,
     render_target_max_size: i32,
 ) -> TargetLayout {
-    // Main.cs:58167-58174
+    // Main.cs:59794-59801
     let mut val = MAX_WORLD_VIEW_SIZE.0;
     if support_wide_screen && hidef {
         val = 4096;
     }
     let mut num = (backbuffer.0 as i32).min(val);
     let mut num2 = (backbuffer.1 as i32).min(val);
-    // Main.cs:58175-58181
+    // Main.cs:59802-59808
     let mut offscreen_range = 192;
     if num + offscreen_range * 2 > render_target_max_size {
         offscreen_range = (render_target_max_size - num) / 2;
@@ -244,7 +244,7 @@ impl WorldSceneLayerTarget {
 }
 
 /// A full-screen `RenderTarget2D` (skyTarget / screenTarget /
-/// screenTargetSwap, `Main.cs:58194-58196`): backbuffer-sized, no padding,
+/// screenTargetSwap, `Main.cs:59821-59823`): backbuffer-sized, no padding,
 /// no position.
 pub struct ScreenTarget {
     texture: wgpu::Texture,
@@ -273,7 +273,7 @@ impl ScreenTarget {
     }
 
     /// The skyTarget bind's clear half — `GraphicsDevice.SetRenderTarget(skyTarget)`
-    /// + `Clear(Color.Transparent)` (`Main.cs:62025-62026`, and the capture
+    /// + `Clear(Color.Transparent)` (`Main.cs:63730-63731`, and the capture
     /// `BeginDrawCapture` bind, `CaptureCamera.cs:223-224`). wgpu has no global
     /// "current render target": binding is per-pass, so the port's bind is the
     /// caller passing [`view`](Self::view) to its sky pass; this records the
@@ -304,7 +304,7 @@ impl ScreenTarget {
     }
 }
 
-/// The seven world-space layers, in `Main.cs:765-777` declaration order.
+/// The seven world-space layers, in `Main.cs:848-860` declaration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneLayer {
     Water,
@@ -317,22 +317,22 @@ pub enum SceneLayer {
 }
 
 /// One step of a `RenderToTargets` plan: re-render a layer, or apply the
-/// pending background swap (`Main.cs:57313`).
+/// pending background swap (`Main.cs:58922`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerUpdate {
     Render(SceneLayer),
     ApplyBackgroundSwap,
 }
 
-/// `Main.RenderToTargets` (`Main.cs:57277-57327`), pure scheduling. The
-/// `renderCount` phase arms (`LightingEngine.cs:90-103` drives the count:
+/// `Main.RenderToTargets` (`Main.cs:58886-58936`), pure scheduling. The
+/// `renderCount` phase arms (`LightingEngine.cs:79-111` drives the count:
 /// Scan→1, Blur→2, MinimapUpdate→3) refresh one layer group per lighting
 /// phase; `renderNow` forces the first arm (the C#'s `else if (renderNow ||
-/// ...)` at `:57287`/`:57293` is unreachable when `renderNow` is true — the
+/// ...)` at `:58896`/`:58902` is unreachable when `renderNow` is true — the
 /// first arm already ran — ported as the same if/else chain). Afterwards
 /// every partially-offscreen layer re-renders in the fixed order tile,
 /// tile2, backWater, background (apply the pending swap first, then RE-
-/// CHECK, `:57311-57318`), wall, water.
+/// CHECK, `:58920-58927`), wall, water.
 ///
 /// `offscreen(layer)` answers `IsPartiallyOffscreen` for the CURRENT target
 /// (for `Background` the caller must re-answer after a swap — the closure
@@ -345,26 +345,26 @@ pub fn render_to_targets_plan(
     mut offscreen: impl FnMut(SceneLayer) -> bool,
     offscreen_after_swap: impl FnOnce() -> bool,
 ) -> Vec<LayerUpdate> {
-    // Main.cs:57279-57282
+    // Main.cs:58888-58891
     if !render {
         return Vec::new();
     }
     let mut plan = Vec::new();
-    // Main.cs:57283-57298 — the else-if chain, verbatim.
+    // Main.cs:58892-58907 — the else-if chain, verbatim.
     if render_now || render_count == 1 {
         plan.push(LayerUpdate::Render(SceneLayer::Water));
     } else if render_now || render_count == 2 {
         plan.push(LayerUpdate::Render(SceneLayer::BackWater));
         plan.push(LayerUpdate::Render(SceneLayer::BackgroundSwap));
-        // Main.cs:57291 — backgroundTargetSwapPending = true; the swap is
-        // applied by RenderWallsAndBlacks (:58058) or the background
-        // offscreen arm below (:57313).
+        // Main.cs:58900 — backgroundTargetSwapPending = true; the swap is
+        // applied by RenderWallsAndBlacks (:59685) or the background
+        // offscreen arm below (:58922).
     } else if render_now || render_count == 3 {
         plan.push(LayerUpdate::Render(SceneLayer::Wall));
         plan.push(LayerUpdate::Render(SceneLayer::Tile));
         plan.push(LayerUpdate::Render(SceneLayer::Tile2));
     }
-    // Main.cs:57299-57326 — the partial-offscreen re-render order.
+    // Main.cs:58908-58935 — the partial-offscreen re-render order.
     if offscreen(SceneLayer::Tile) {
         plan.push(LayerUpdate::Render(SceneLayer::Tile));
     }
@@ -389,22 +389,22 @@ pub fn render_to_targets_plan(
     plan
 }
 
-/// `Main.RenderToTargets` (`Main.cs:57277-57327`), EXECUTED against a live
+/// `Main.RenderToTargets` (`Main.cs:58886-58936`), EXECUTED against a live
 /// family — the consumer half of [`render_to_targets_plan`]. The C# drives
 /// each arm with `layerTarget.UpdateContent(this.RenderX)`; the port hands
 /// the same per-layer callbacks to [`WorldSceneLayerTarget::update_content`]
 /// in the same order. `render_layer(layer, view, camera)` is the App's
 /// `RenderTiles`/`RenderTiles2`/`RenderWater`/`RenderBackgroundWater`/
-/// `RenderWallsAndBlacks`/`RenderBackground` dispatch (`Main.cs:57329-57348`,
-/// `:57350-57369`, `:57371-57386`, `:55183-55198`, `:58056-58067`,
-/// `:55200-55218`).
+/// `RenderWallsAndBlacks`/`RenderBackground` dispatch (`Main.cs:58938-58957`,
+/// `:58959-58978`, `:58980-58995`, `:56683-56698`, `:59683-59694`,
+/// `:56700-56718`).
 ///
 /// Two C# side effects live inside the callbacks and are reproduced here so
 /// the executor stays the single ordering authority:
 /// - the phase-2 arm marks the freshly rendered background swap pending
-///   AFTER `backgroundTargetSwap.UpdateContent` returns (`Main.cs:57291`);
+///   AFTER `backgroundTargetSwap.UpdateContent` returns (`Main.cs:58900`);
 /// - `RenderWallsAndBlacks` applies the pending background swap FIRST
-///   (`Main.cs:58058`) — every wall render (phase arm or offscreen re-render)
+///   (`Main.cs:59685`) — every wall render (phase arm or offscreen re-render)
 ///   runs the apply. The C# applies it INSIDE the callback (after the wall
 ///   target's clear + position record); the port applies it just before
 ///   `update_content` — provably equivalent: the swap only exchanges the two
@@ -413,7 +413,7 @@ pub fn render_to_targets_plan(
 /// `camera_center` is `Main.Camera.Center` and `camera_scaled_size` is
 /// `Camera.ScaledSize` (`Camera.cs:14`); the offscreen checks re-answer
 /// `IsPartiallyOffscreen` against the CURRENT target each time (the
-/// background re-check after the swap, `:57314`, included).
+/// background re-check after the swap, `:58923`, included).
 pub fn render_to_targets(
     family: &mut RenderTargetFamily,
     device: &wgpu::Device,
@@ -425,7 +425,7 @@ pub fn render_to_targets(
     camera_scaled_size: [f32; 2],
     mut render_layer: impl FnMut(SceneLayer, &wgpu::TextureView, LayerCamera),
 ) {
-    // Main.cs:57279-57282
+    // Main.cs:58888-58891
     if !render {
         return;
     }
@@ -442,23 +442,23 @@ pub fn render_to_targets(
                 render_layer(layer, view, cam);
             });
     };
-    // Main.cs:57283-57298 — the else-if chain, verbatim (the `renderNow`
+    // Main.cs:58892-58907 — the else-if chain, verbatim (the `renderNow`
     // re-tests are unreachable when the first arm ran; kept like the C#).
     if render_now || render_count == 1 {
         update(family, SceneLayer::Water);
     } else if render_now || render_count == 2 {
         update(family, SceneLayer::BackWater);
         update(family, SceneLayer::BackgroundSwap);
-        // Main.cs:57291 — backgroundTargetSwapPending = true.
+        // Main.cs:58900 — backgroundTargetSwapPending = true.
         family.mark_background_swap_pending();
     } else if render_now || render_count == 3 {
-        // Main.cs:58058 — RenderWallsAndBlacks applies the pending swap first.
+        // Main.cs:59685 — RenderWallsAndBlacks applies the pending swap first.
         family.apply_pending_background_target_swap();
         update(family, SceneLayer::Wall);
         update(family, SceneLayer::Tile);
         update(family, SceneLayer::Tile2);
     }
-    // Main.cs:57299-57326 — the partial-offscreen re-render order.
+    // Main.cs:58908-58935 — the partial-offscreen re-render order.
     if offscreen(family, SceneLayer::Tile) {
         update(family, SceneLayer::Tile);
     }
@@ -469,14 +469,14 @@ pub fn render_to_targets(
         update(family, SceneLayer::BackWater);
     }
     if offscreen(family, SceneLayer::Background) {
-        // Main.cs:57313 — ApplyPendingBackgroundTargetSwap, then RE-CHECK.
+        // Main.cs:58922-58926 — ApplyPendingBackgroundTargetSwap, then RE-CHECK.
         family.apply_pending_background_target_swap();
         if offscreen(family, SceneLayer::Background) {
             update(family, SceneLayer::Background);
         }
     }
     if offscreen(family, SceneLayer::Wall) {
-        // Main.cs:58058 again — the callback's own apply-before-render.
+        // Main.cs:59685 again — the callback's own apply-before-render.
         family.apply_pending_background_target_swap();
         update(family, SceneLayer::Wall);
     }
@@ -486,14 +486,14 @@ pub fn render_to_targets(
 }
 
 /// The layer composite destination math — the six `Main.DoDraw` sites that
-/// draw a cached layer onto the screen: `backWaterTarget` (`Main.cs:62196`),
-/// `backgroundTarget` (`:62213-62214`, the cave-parallax X shift), `waterTarget`
-/// (`:62308`), `tileTarget` (`:63333`), `tile2Target` (`:63367`) and
-/// `wallTarget` (`:63447`). Every site is
+/// draw a cached layer onto the screen: `backWaterTarget` (`Main.cs:63901`),
+/// `backgroundTarget` (`:63918-63919`, the cave-parallax X shift), `waterTarget`
+/// (`:64013`), `tileTarget` (`:65051`), `tile2Target` (`:65085`) and
+/// `wallTarget` (`:65165`). Every site is
 /// `spriteBatch.Draw(target.Texture, target.Position - Main.screenPosition
 /// [+ parallax], Color.White)`; the background alone adds
 /// `(Position + Texture.Size()/2 - Camera.Center) * (caveParallax - 1, 0)`
-/// (`:62213`). Returns the world-px top-left the full-size layer texture is
+/// (`:63918`). Returns the world-px top-left the full-size layer texture is
 /// drawn at (the caller subtracts nothing — `screen_position` is already
 /// `Main.screenPosition`).
 pub fn layer_composite_position(
@@ -509,18 +509,18 @@ pub fn layer_composite_position(
         position[1] - screen_position[1],
     ];
     if layer == SceneLayer::Background {
-        // Main.cs:62213 — the X-only parallax shift about the target centre.
+        // Main.cs:63918 — the X-only parallax shift about the target centre.
         p[0] +=
             (position[0] + layer_size.0 as f32 / 2.0 - camera_center[0]) * (cave_parallax - 1.0);
     }
     p
 }
 
-/// The skyTarget capture gate (`Main.cs:62021-62027`): vanilla binds and
+/// The skyTarget capture gate (`Main.cs:63726-63732`): vanilla binds and
 /// clears `skyTarget` only when a scene filter can capture (or the
 /// foreground sunlight effects need it) AND the frame uses the target
 /// family (`!drawToScreen`), is not the fullscreen map / fancy-UI-only, and
-/// the lighting mode is not Retro. `flag2`/`flag3` at `:62021-62022`
+/// the lighting mode is not Retro. `flag2`/`flag3` at `:63726-63727`
 /// (the C# `&` is non-short-circuiting; same truth value).
 pub fn sky_target_active(
     can_capture: bool,
@@ -534,14 +534,14 @@ pub fn sky_target_active(
     (!draw_to_screen && !map_fullscreen && !only_draw_fancy_ui && lighting_not_retro) && flag2
 }
 
-/// What `DoDraw` does with the family this frame (`Main.cs:61751-61766`):
+/// What `DoDraw` does with the family this frame (`Main.cs:63436-63451`):
 /// `Lighting.UpdateEveryFrame` forces `drawToScreen`; leaving the target
 /// path releases the family, entering it initialises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetTransition {
-    /// `drawToScreen && targetSet` → `ReleaseTargets` (`Main.cs:61759-61762`).
+    /// `drawToScreen && targetSet` → `ReleaseTargets` (`Main.cs:63444-63447`).
     Release,
-    /// `!drawToScreen && !targetSet` → `InitTargets` (`Main.cs:61763-61766`).
+    /// `!drawToScreen && !targetSet` → `InitTargets` (`Main.cs:63448-63451`).
     Init,
     Keep,
 }
@@ -557,7 +557,7 @@ pub fn target_transition(draw_to_screen: bool, target_set: bool) -> TargetTransi
 }
 
 /// The whole family: seven world layers + three full-screen targets +
-/// the pending background swap flag (`Main.cs:765-785`).
+/// the pending background swap flag (`Main.cs:848-868`).
 pub struct RenderTargetFamily {
     pub layout: TargetLayout,
     pub water: WorldSceneLayerTarget,
@@ -570,16 +570,16 @@ pub struct RenderTargetFamily {
     pub sky: ScreenTarget,
     pub screen: ScreenTarget,
     pub screen_swap: ScreenTarget,
-    /// `Main.backgroundTargetSwapPending` (`Main.cs:779`).
+    /// `Main.backgroundTargetSwapPending` (`Main.cs:862`).
     background_swap_pending: bool,
 }
 
 impl RenderTargetFamily {
-    /// `Main.InitTargets` (`Main.cs:58160-58216`): compute the layout, then
-    /// allocate all ten targets in the C#'s creation order (`:58187-58196`).
+    /// `Main.InitTargets` (`Main.cs:59787-59843`): compute the layout, then
+    /// allocate all ten targets in the C#'s creation order (`:59814-59823`).
     /// Deviation (ANALYSIS): the C#'s catch arm falls back to Retro lighting
-    /// + map off (`:58203-58215`); wgpu texture creation aborts on failure,
-    /// so the fallback is not ported. `ReleaseTargets` (`:58093-58150`) is
+    /// + map off (`:59830-59842`); wgpu texture creation aborts on failure,
+    /// so the fallback is not ported. `ReleaseTargets` (`:59720-59777`) is
     /// Rust `Drop` — dropping the family disposes every target.
     pub fn init(
         device: &wgpu::Device,
@@ -614,7 +614,7 @@ impl RenderTargetFamily {
         }
     }
 
-    /// `Main.EnsureRenderTargetContent` (`Main.cs:58152-58158`) for an
+    /// `Main.EnsureRenderTargetContent` (`Main.cs:59779-59785`) for an
     /// `Option`-held family: re-init when absent or when the backbuffer
     /// size changed. wgpu has no `IsContentLost` (device loss recreates
     /// everything), so the null check + size check is the port's equivalent
@@ -644,7 +644,7 @@ impl RenderTargetFamily {
         }
     }
 
-    /// `Main.ApplyPendingBackgroundTargetSwap` (`Main.cs:58047-58054`):
+    /// `Main.ApplyPendingBackgroundTargetSwap` (`Main.cs:59674-59681`):
     /// `Utils.Swap(ref backgroundTarget, ref backgroundTargetSwap)` and
     /// clear the flag.
     pub fn apply_pending_background_target_swap(&mut self) {
@@ -654,7 +654,7 @@ impl RenderTargetFamily {
         }
     }
 
-    /// `Main.cs:57291` — the phase-2 arm marks the freshly rendered
+    /// `Main.cs:58900` — the phase-2 arm marks the freshly rendered
     /// background swap target pending.
     pub fn mark_background_swap_pending(&mut self) {
         self.background_swap_pending = true;
@@ -693,7 +693,7 @@ impl RenderTargetFamily {
 mod tests {
     use super::*;
 
-    // ---- InitTargets layout math (Main.cs:58167-58181) ----
+    // ---- InitTargets layout math (Main.cs:59794-59808) ----
 
     #[test]
     fn layout_1080p_hidef_pads_by_192() {
@@ -706,7 +706,7 @@ mod tests {
 
     #[test]
     fn layout_reach_shrinks_the_offscreen_range() {
-        // Main.cs:58176-58179: 1920+384 > 2048 → osr = (2048-1920)/2 = 64.
+        // Main.cs:59803-59806: 1920+384 > 2048 → osr = (2048-1920)/2 = 64.
         let l = init_target_layout((1920, 1080), false, false, RENDER_TARGET_MAX_REACH);
         assert_eq!(l.offscreen_range, 64);
         assert_eq!(l.layer_size, (2048, 1208));
@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn layout_clamps_both_axes_with_the_x_cap() {
-        // Main.cs:58167-58174: val = MaxWorldViewSize.X clamps HEIGHT too —
+        // Main.cs:59794-59801: val = MaxWorldViewSize.X clamps HEIGHT too —
         // a 2160-tall backbuffer clamps to 1920 without wide-screen.
         let l = init_target_layout((3840, 2160), true, false, RENDER_TARGET_MAX_HIDEF);
         assert_eq!(l.layer_size, (1920 + 384, 1920 + 384));
@@ -730,12 +730,12 @@ mod tests {
 
     #[test]
     fn layout_wide_hidef_raises_the_cap_to_4096() {
-        // Main.cs:58169-58172: SupportWideScreen && HiDef → val = 4096;
+        // Main.cs:59796-59799: SupportWideScreen && HiDef → val = 4096;
         // 3840+384 > 4096 → osr = (4096-3840)/2 = 128.
         let l = init_target_layout((3840, 2160), true, true, RENDER_TARGET_MAX_HIDEF);
         assert_eq!(l.offscreen_range, 128);
         assert_eq!(l.layer_size, (4096, 2416));
-        // Wide-screen without HiDef keeps the 1920 cap (:58169).
+        // Wide-screen without HiDef keeps the 1920 cap (:59796).
         let r = init_target_layout((3840, 2160), false, true, RENDER_TARGET_MAX_REACH);
         assert_eq!(r.layer_size, (2048, 2048));
     }
@@ -803,7 +803,7 @@ mod tests {
         assert_eq!([sp[0] - osr, sp[1] - osr], [-152.0, 1268.0]);
     }
 
-    // ---- RenderToTargets scheduling (Main.cs:57277-57327) ----
+    // ---- RenderToTargets scheduling (Main.cs:58886-58936) ----
 
     fn plan(count: i32, now: bool, off: &[SceneLayer]) -> Vec<LayerUpdate> {
         render_to_targets_plan(
@@ -831,15 +831,15 @@ mod tests {
                 R(SceneLayer::Tile2)
             ]
         );
-        // renderCount 99 (Main.cs:56728/61844): no phase arm fires.
+        // renderCount 99 (Main.cs:63548/63551): no phase arm fires.
         assert_eq!(plan(99, false, &[]), vec![]);
-        // renderNow takes the FIRST arm only — the else-if chain (:57283-57298).
+        // renderNow takes the FIRST arm only — the else-if chain (:58892-58907).
         assert_eq!(plan(2, true, &[]), vec![R(SceneLayer::Water)]);
     }
 
     #[test]
     fn render_false_skips_everything() {
-        // Main.cs:57279-57282.
+        // Main.cs:58888-58891.
         assert!(render_to_targets_plan(false, true, 1, |_| true, || true).is_empty());
     }
 
@@ -848,7 +848,7 @@ mod tests {
         use LayerUpdate::Render as R;
         // All layers offscreen, phase 3: the phase group first, then the
         // offscreen order tile, tile2, backWater, background(swap+recheck),
-        // wall, water (Main.cs:57299-57326).
+        // wall, water (Main.cs:58908-58935).
         let all = [
             SceneLayer::Water,
             SceneLayer::BackWater,
@@ -876,13 +876,13 @@ mod tests {
 
     #[test]
     fn background_swap_can_cancel_the_rerender() {
-        // Main.cs:57311-57318: the swap applies first; if the swapped-in
+        // Main.cs:58920-58927: the swap applies first; if the swapped-in
         // target is NOT offscreen the re-render is skipped.
         let p = render_to_targets_plan(true, false, 99, |l| l == SceneLayer::Background, || false);
         assert_eq!(p, vec![LayerUpdate::ApplyBackgroundSwap]);
     }
 
-    // ---- The skyTarget gate (Main.cs:62021-62027) ----
+    // ---- The skyTarget gate (Main.cs:63726-63732) ----
 
     #[test]
     fn sky_gate_needs_capture_and_the_target_path() {
@@ -891,14 +891,14 @@ mod tests {
         assert!(sky_target_active(false, true, false, false, false, true));
         // No capturable filter and no sunlight effects → no skyTarget.
         assert!(!sky_target_active(false, false, false, false, false, true));
-        // Each veto alone kills it (:62022).
+        // Each veto alone kills it (:63727).
         assert!(!sky_target_active(true, false, true, false, false, true));
         assert!(!sky_target_active(true, false, false, true, false, true));
         assert!(!sky_target_active(true, false, false, false, true, true));
         assert!(!sky_target_active(true, false, false, false, false, false));
     }
 
-    // ---- The drawToScreen/targetSet transition (Main.cs:61751-61766) ----
+    // ---- The drawToScreen/targetSet transition (Main.cs:63436-63451) ----
 
     #[test]
     fn target_transition_matches_the_dodraw_arms() {
@@ -908,11 +908,11 @@ mod tests {
         assert_eq!(target_transition(false, true), TargetTransition::Keep);
     }
 
-    // ---- The layer composite math (Main.cs:62196/62213/62308/63333/63367/63447) ----
+    // ---- The layer composite math (Main.cs:63901/63918/64013/65051/65085/65165) ----
 
     #[test]
     fn composite_position_is_position_minus_screen_position() {
-        // Main.cs:62196/62308/63333/63367/63447: every non-background layer
+        // Main.cs:63901/64013/65051/65085/65165: every non-background layer
         // draws at `Position - screenPosition`, no parallax term.
         for layer in [
             SceneLayer::Water,
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn background_composite_adds_the_cave_parallax_x_shift() {
-        // Main.cs:62213: vector2 = (Position + Size/2 - Camera.Center) *
+        // Main.cs:63918: vector2 = (Position + Size/2 - Camera.Center) *
         // (caveParallax - 1, 0). Position (100,200), size 2304x1464 → centre
         // (1252,932); camera centre (1000,800) → delta (252,132); parallax
         // 0.5 → shift (252 * -0.5, 0) = (-126, 0). Base (60,140) → (-66,140).
@@ -983,8 +983,8 @@ mod tests {
             false,
             RENDER_TARGET_MAX_HIDEF,
         );
-        // InitTargets: every world layer is the padded size (:58187-58193),
-        // every screen target the raw backbuffer (:58194-58196).
+        // InitTargets: every world layer is the padded size (:59814-59820),
+        // every screen target the raw backbuffer (:59821-59823).
         for layer in [
             SceneLayer::Water,
             SceneLayer::BackWater,
@@ -1057,11 +1057,11 @@ mod tests {
         let bg = f.background.position();
         let swap = f.background_swap.position();
         assert_ne!(bg, swap);
-        // No pending flag → no swap (Main.cs:58049).
+        // No pending flag → no swap (Main.cs:59676).
         f.apply_pending_background_target_swap();
         assert_eq!(f.background.position(), bg);
-        // Phase-2 arm marks it pending (:57291), then the swap exchanges
-        // and clears the flag (:58047-58054).
+        // Phase-2 arm marks it pending (:58900), then the swap exchanges
+        // and clears the flag (:59674-59681).
         f.mark_background_swap_pending();
         f.apply_pending_background_target_swap();
         assert_eq!(f.background.position(), swap);
@@ -1124,7 +1124,7 @@ mod tests {
         assert_eq!(f.layout.layer_size, (1984, 1284));
     }
 
-    // ---- The RenderToTargets executor (Main.cs:57277-57327), GPU ----
+    // ---- The RenderToTargets executor (Main.cs:58886-58936), GPU ----
 
     /// A family whose every layer sits far from the camera (all partially
     /// offscreen), so the offscreen arms all fire.
@@ -1138,7 +1138,12 @@ mod tests {
             RENDER_TARGET_MAX_HIDEF,
         );
         // Park every layer at a position far from the test camera centre so
-        // IsPartiallyOffscreen is true for all seven.
+        // IsPartiallyOffscreen is true for all seven. The two background
+        // targets get DISTINCT parks so the swap tests can observe the
+        // exchange (Main.cs:59678 Utils.Swap): backgroundSwap sits 120 px
+        // off — still on-screen at the phase/wall camera [100000,100000]
+        // (120 <= (1664-1280)/2 = 192 margin), still far offscreen at the
+        // recheck camera [0,0].
         for layer in [
             SceneLayer::Water,
             SceneLayer::BackWater,
@@ -1146,11 +1151,12 @@ mod tests {
             SceneLayer::Tile2,
             SceneLayer::Wall,
             SceneLayer::Background,
-            SceneLayer::BackgroundSwap,
         ] {
             f.layer_mut(layer)
                 .update_content(device, queue, [100000.0, 100000.0], 192, |_, _| {});
         }
+        f.background_swap
+            .update_content(device, queue, [100120.0, 100120.0], 192, |_, _| {});
         f
     }
 
@@ -1249,6 +1255,9 @@ mod tests {
         f.mark_background_swap_pending();
         let bg_before = f.background.position();
         let swap_before = f.background_swap.position();
+        // Distinct parks: without a real exchange the assertions below
+        // cannot hold (bg_before stays in background_swap).
+        assert_ne!(bg_before, swap_before);
         let mut seen = Vec::new();
         render_to_targets(
             &mut f,
@@ -1272,7 +1281,7 @@ mod tests {
                 SceneLayer::Water,
             ]
         );
-        // The pending swap applied, then Main.cs:57313 re-checked and
+        // The pending swap applied, then Main.cs:58922-58926 re-checked and
         // re-rendered the swapped-in background (it was still offscreen), so
         // its position is the render position - the same one water gets from
         // the identical camera/osr (proving the re-render happened).
@@ -1288,12 +1297,15 @@ mod tests {
         let Some((device, queue)) = crate::test_gpu::headless() else {
             return;
         };
-        // RenderWallsAndBlacks applies the pending swap FIRST (Main.cs:58058).
+        // RenderWallsAndBlacks applies the pending swap FIRST (Main.cs:59685).
         // Phase 3 with a pending swap: the wall render exchanges the targets.
         let mut f = offscreen_family(&device, &queue);
         f.mark_background_swap_pending();
         let bg_before = f.background.position();
         let swap_before = f.background_swap.position();
+        // Distinct parks (both on-screen at [100000,100000]) → the swap is
+        // observable, not an identity.
+        assert_ne!(bg_before, swap_before);
         render_to_targets(
             &mut f,
             &device,
