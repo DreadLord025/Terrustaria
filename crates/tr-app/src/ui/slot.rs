@@ -5,7 +5,8 @@
 //! 1 (coins), 2 (ammo), 3 (the world-chest panel, `Inventory_Back5`), 5 (reforge),
 //! 6 (trash), 7 (guide), 8-12 (armour/vanity/dye), 13 (the closed hotbar,
 //! `GUIHotbarDrawInner`), 21 (the mouse-carried item, no background —
-//! `Main.cs:45194`), 16-20 (misc equips) and 33 (misc dyes).
+//! `Main.cs:45194`), 22 (crafting materials, `Inventory_Back4`), 16-20 (misc
+//! equips) and 33 (misc dyes).
 
 use tr_render::{SheetRect, SpriteRenderer};
 
@@ -24,34 +25,39 @@ use crate::item::ItemSlot;
 /// Tests assert on this because `SheetRect` has no `PartialEq`.
 fn context_texture_index(context: i32, index: i32) -> u8 {
     match context {
-        // `ItemSlot.cs:2172-2175`: context 0, slot < 10 is `Inventory_Back9`.
+        // `ItemSlot.cs:2152-2155`: context 0, slot < 10 is `Inventory_Back9`.
         0 if index < 10 => 1,
-        // `ItemSlot.cs:2148-2149`: context 0 slot >= 10, coins (1) and ammo (2).
+        // `ItemSlot.cs:2126`: the default `value` (no switch case for these):
+        // context 0 slot >= 10, coins (1) and ammo (2) keep `Inventory_Back`.
         0 | 1 | 2 => 0,
-        // `ItemSlot.cs:2215-2218`: the world-chest slots (3) are
+        // `ItemSlot.cs:2195-2197`: the world-chest slots (3) are
         // `Inventory_Back5`.
         3 => 8,
-        // W4-g56 — `ItemSlot.cs:2218-2221`: the bank (4) AND void-vault (32)
+        // W4-g56 — `ItemSlot.cs:2198-2201`: the bank (4) AND void-vault (32)
         // slots are `Inventory_Back2`.
         4 | 32 => 11,
-        // `ItemSlot.cs:2222-2225`: reforge (5) and guide (7) are `Inventory_Back4`.
+        // `ItemSlot.cs:2202-2205`: reforge (5) and guide (7) are `Inventory_Back4`.
         5 | 7 => 2,
-        // `ItemSlot.cs:2226-2228`: trash (6) is `Inventory_Back7`.
+        // `ItemSlot.cs:2244-2247`: crafting materials (22) are `Inventory_Back4`;
+        // 42/43 share the C# case group but override to `Inventory_Back18`
+        // (`:2248-2258`, handled below), so 22 keeps this sheet.
+        22 => 2,
+        // `ItemSlot.cs:2206-2208`: trash (6) is `Inventory_Back7`.
         6 => 3,
-        // `ItemSlot.cs:2189-2213`: armour (8/10), vanity (9/11) and dye (12) are
-        // `Inventory_Back13`.
+        // `ItemSlot.cs:2169-2173`, `:2181-2185`, `:2191-2194`: armour (8/10),
+        // vanity (9/11) and dye (12) are `Inventory_Back13`.
         8..=12 => 4,
-        // `ItemSlot.cs:2181-2184`: misc equips (16-20) are `Inventory_Back3`.
+        // `ItemSlot.cs:2161-2164`: misc equips (16-20) are `Inventory_Back3`.
         16..=20 => 5,
-        // `ItemSlot.cs:2206-2209`: misc dyes (33) are `Inventory_Back12`.
+        // `ItemSlot.cs:2186-2190`: misc dyes (33) are `Inventory_Back12`.
         33 => 6,
-        // `ItemSlot.cs:2264-2277` / `:2298-2302`: crafting contexts 41/42/43 end up
-        // on `Inventory_Back18` (42/43 start on `_4` and are then overridden).
+        // `ItemSlot.cs:2244-2258` / `:2279-2284`: crafting contexts 41/42/43 end
+        // up on `Inventory_Back18` (42/43 start on `_4` and are then overridden).
         41 | 42 | 43 => 7,
-        // `ItemSlot.cs:2253-2259`: the Journey duplication grid — 29 (fully
+        // `ItemSlot.cs:2233-2240`: the Journey duplication grid — 29 (fully
         // researched) and 34 (partial) both ride `Inventory_Back18`.
         29 | 34 => 7,
-        // `ItemSlot.Draw`'s context-15 arm (`ItemSlot.cs:2250-2252`): the
+        // `ItemSlot.Draw`'s context-15 arm (`ItemSlot.cs:2230-2232`): the
         // shop cells ride `Inventory_Back6`.
         15 => 10,
         // Contexts outside the ported set keep the default `Inventory_Back`.
@@ -2577,6 +2583,9 @@ mod tests {
         // reforge (5) and guide (7) share `Inventory_Back4`.
         assert_eq!(context_texture_index(5, 0), 2);
         assert_eq!(context_texture_index(7, 0), 2);
+        // crafting materials (22) are `Inventory_Back4` (`ItemSlot.cs:2244-2247`).
+        assert_eq!(context_texture_index(22, 0), 2);
+        assert_eq!(context_texture_index(22, 5), 2);
         // trash (6) is `Inventory_Back7`.
         assert_eq!(context_texture_index(6, 0), 3);
         // armour / vanity / dye (8-12) are `Inventory_Back13`.
@@ -2623,6 +2632,7 @@ mod tests {
         assert_eq!(pick(6, 0), Some(13)); // trash
         assert_eq!(pick(10, 0), Some(14)); // accessory
         assert_eq!(pick(20, 0), Some(15)); // misc equip
+        assert_eq!(pick(22, 0), Some(12)); // crafting material (`Inventory_Back4`)
         assert_eq!(pick(33, 0), Some(16)); // misc dye
     }
 
@@ -2897,16 +2907,20 @@ mod tests {
 
     #[test]
     fn crafting_contexts_use_inventory_back18() {
-        // `ItemSlot.cs:2264-2277`: 42/43 start on `Inventory_Back4` then override to
-        // `Inventory_Back18`; `:2298-2302`: 41 is `Inventory_Back18` outright.
+        // `ItemSlot.cs:2244-2247`: 42/43 start on `Inventory_Back4` then override to
+        // `Inventory_Back18` (`:2248-2258`); `:2279-2284`: 41 is `Inventory_Back18`
+        // outright.
         for c in [41, 42, 43] {
             assert_eq!(context_texture_index(c, 0), 7, "context {c}");
             assert_eq!(context_texture_index(c, 5), 7, "context {c} slot 5");
         }
-        // Context 22 is out of P3 scope — deliberately left on the default,
-        // even though the C# maps 22 -> `Inventory_Back4` (`ItemSlot.cs:2264-2267`).
-        assert_eq!(context_texture_index(22, 0), 0);
-        // 34 rides `Inventory_Back18` (`ItemSlot.cs:2253-2259`).
+        // `ItemSlot.cs:2244-2247`: `case 22: case 42: case 43:
+        // value = TextureAssets.InventoryBack4.Value;` — only 42/43 are then
+        // overridden to `Inventory_Back18` (`:2248-2258`), so context 22
+        // (crafting material) stays on `Inventory_Back4` (index 2).
+        assert_eq!(context_texture_index(22, 0), 2);
+        assert_eq!(context_texture_index(22, 5), 2);
+        // 34 rides `Inventory_Back18` (`ItemSlot.cs:2233-2240`).
         assert_eq!(context_texture_index(34, 0), 7);
     }
 
