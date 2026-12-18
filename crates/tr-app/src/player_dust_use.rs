@@ -1,5 +1,5 @@
 //! Player-side `Dust.NewDust*` sites, the ItemCheck use-visual DUST-ONLY
-//! arms (`Player.cs:44754-45046`, `ItemCheck_EmitUseVisuals`), W4-g17
+//! arms (`Player.cs:45217-45518`, `ItemCheck_EmitUseVisuals`), W4-g17
 //! wiring wave 2. These are the arms the gore lane's census listed as
 //! "dust-only skips" — they spawn NO gore, only dust. The co-lane census
 //! (g66/e3/d51/e1/f3/g15) confirmed they are UNCLAIMED (only the
@@ -8,7 +8,7 @@
 //!
 //! WIRED: `world_sim::editing::item_use_visuals_tick` runs these arms in
 //! the C# arm order on the `UpdatePlayers` stream (the ItemCheck swap,
-//! `Main.cs:17754`), interleaved with the gore lane's 65/3065/enchant-7/
+//! `Main.cs:18034`), interleaved with the gore lane's 65/3065/enchant-7/
 //! 1304 arms (`player_gore_d`). Every gate ALWAYS draws (the C# `if`s run
 //! unconditionally when the item-type gate matches).
 //!
@@ -16,31 +16,31 @@
 //!
 //! | C# site | item | arm |
 //! | --- | --- | --- |
-//! | `:44756-44765` | 989 | Next(5) gate, type Next(3)→15/57/58, vel×0.2 |
-//! | `:44766-44771` | 2880 | Next(2) gate, SelectRandom(226,229), noGravity |
-//! | `:44772-44779` | 44/45/103/104, 46 | Next(15) gate, type 14 |
-//! | `:44780-44790` | 273/675 | Next(5) type-14 gate + always type-27 |
-//! | `:44791-44795` | 723 | Next(2) gate, type 64, noGravity |
-//! | `:44818-44827` | 190 / 213/5295 | always type-40 / type-3, noGravity |
-//! | `:44828-44835` | 121 | 2× swung-path type-6 perfect dusts |
-//! | `:44836-44840` | 122/217 | always type-6, noGravity |
-//! | `:44841-44846` | 155 | always type-172, noGravity, vel×0.1 |
-//! | `:44847-44852` | 676 | Next(3) gate, type 67, noGravity, vel×0.2 |
-//! | `:44853-44859` | 3063 | always type-66, hslToRgb colour, vel/2 |
-//! | `:44860-44866` | 3823 | always type-6 direct, noGravity, vel×2, fadeIn 0.9 |
-//! | `:44867-44872` | 724 | Next(5) gate, type 67, noGravity, vel×0.2 |
-//! | `:44873-44890` | 795-802 | 2× swung-path type-5 + Next(20) type-115 |
-//! | `:44891-44907` | 367 | Next(3) type-57 + Next(4) type-43 gates |
-//! | `:44918-44924` | frostBurn melee | Next(2) gate, type 135 |
-//! | `:44925-45015` | meleeEnchant 1-6/8 | the non-7 enchant rows |
-//! | `:45017-45023` | magmaStone melee | Next(3)!=0 gate, type 6 |
+//! | `:45219-45229` | 989 | Next(5) gate, type Next(3)→15/57/58, vel×0.2 |
+//! | `:45230-45236` | 2880 | Next(2) gate, SelectRandom(226,229), noGravity |
+//! | `:45237-45244` | 44/45/103/104, 46 | Next(15) gate, type 14 |
+//! | `:45245-45255` | 273/675 | Next(5) type-14 gate + always type-27 |
+//! | `:45256-45260` | 723 | Next(2) gate, type 64, noGravity |
+//! | `:45283-45292` | 190 / 213/5295 | always type-40 / type-3, noGravity |
+//! | `:45293-45301` | 121 | 2× swung-path type-6 perfect dusts |
+//! | `:45302-45306` | 122/217 | always type-6, noGravity |
+//! | `:45307-45312` | 155 | always type-172, noGravity, vel×0.1 |
+//! | `:45313-45318` | 676 | Next(3) gate, type 67, noGravity, vel×0.2 |
+//! | `:45319-45325` | 3063 | always type-66, hslToRgb colour, vel/2 |
+//! | `:45326-45332` | 3823 | always type-6 direct, noGravity, vel×2, fadeIn 0.9 |
+//! | `:45333-45338` | 724 | Next(5) gate, type 67, noGravity, vel×0.2 |
+//! | `:45339-45356` | 795-802 | 2× swung-path type-5 + Next(20) type-115 |
+//! | `:45357-45373` | 367 | Next(3) type-57 + Next(4) type-43 gates |
+//! | `:45387-45393` | frostBurn melee | Next(2) gate, type 135 |
+//! | `:45394-45486` | meleeEnchant 1-6/8 | the non-7 enchant rows |
+//! | `:45488-45494` | magmaStone melee | Next(3)!=0 gate, type 6 |
 //!
 //! ## RNG contract (the player tick's `Main.rand` stream)
 //!
 //! Every `NewDust` draws the 6 default-block internals (position X/Y
 //! `Next(w-4)`/`Next(h-4)`, velocity X/Y `Next(-20,21)`, frame row
 //! `Next(3)`, scale `Next(-20,21)`), plus the per-type tweak (type 6 hits
-//! the `Dust.cs:214` +1 `Next(-10,6)`; types 57/58/64/67/135/169/172 etc.
+//! the `Dust.cs:221-226` +1 `Next(-10,6)`; types 57/58/64/67/135/169/172 etc.
 //! hit their own — the pool owns them). The argument draws (the type
 //! pick, the swung-path `NextFloat`) ride BEFORE the internals (C#
 //! left-to-right). The post-spawn writes are arithmetic (no draws) except
@@ -51,10 +51,10 @@
 //!
 //! * The melee enchant/frostBurn/magmaStone gates read the C#
 //!   `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic` triple
-//!   (`Player.cs:44918`/`:44925`/`:45017`); `noMelee`/`noUseGraphic` ARE the
+//!   (`Player.cs:45387`/`:45394`/`:45488`); `noMelee`/`noUseGraphic` ARE the
 //!   generated `ItemDef.no_melee`/`.no_use_graphic` columns
-//!   (`itemdata.rs:193,196`) and `item::no_melee` / `item::no_use_graphic`
-//!   simply read them (`item.rs:96/108`). The `:44913-44917` phase-color
+//!   (`itemdata.rs:205,208`) and `item::no_melee` / `item::no_use_graphic`
+//!   simply read them (`item.rs:125/113`). The `:45379-45386` phase-color
 //!   AddLight arm is the light lane's (skipped). The `:45499-45517`
 //!   mount-62-65 AddLight + type-306 dust: the AddLight half rides
 //!   `player_lights_b`'s `chillet_swing_light`; the dust half is
@@ -62,10 +62,10 @@
 //!   `world_sim::editing::item_use_visuals_tick` after its 1304 arm (the C#
 //!   order, a08-pdu01-2).
 //! * The swung-path arms (121, 795-802) read `GetPointOnSwungItemPath`
-//!   (`melee_swing::point_on_swung_item_path`, `Player.cs:44742-44752`)
+//!   (`melee_swing::point_on_swung_item_path`, `Player.cs:45205-45215`)
 //!   with the caller's `itemRotation`/`itemLocation`/`itemScale`; the
 //!   `gravDir` is the port's normal 1f.
-//! * `Main.hslToRgb` (`Main.cs:47890`) is `ui::color::hsl_to_rgb` (the
+//! * `Main.hslToRgb` (`Main.cs:49221`) is `ui::color::hsl_to_rgb` (the
 //!   byte-exact single banker's rounding); the 3063 colour writes the
 //!   result as sRGB bytes (alpha 255 — the 3-arg C# overload defaults
 //!   `a = byte.MaxValue`).
@@ -101,10 +101,10 @@ pub struct ItemUseDustState {
     pub magma_stone: bool,
     /// `sItem.melee` (the enchant/frostBurn/magmaStone gates read it).
     pub melee: bool,
-    /// `sItem.noMelee` (`Item.cs:265`): no melee contact damage — the
+    /// `sItem.noMelee` (`Item.cs:262`): no melee contact damage — the
     /// frostBurn/meleeEnchant/magmaStone dust gates skip it.
     pub no_melee: bool,
-    /// `sItem.noUseGraphic` (`Item.cs:263`): no held-item sprite — the same
+    /// `sItem.noUseGraphic` (`Item.cs:260`): no held-item sprite — the same
     /// three gates skip it (`Item.no_use_graphic`).
     pub no_use_graphic: bool,
 }
@@ -113,13 +113,13 @@ impl ItemUseDustState {
     fn top_left(&self) -> Vec2 {
         Vec2::new(self.rect_x, self.rect_y)
     }
-    /// The C# melee-dust gate triple (`:44918`/`:44925`/`:45017`):
+    /// The C# melee-dust gate triple (`:45387`/`:45394`/`:45488`):
     /// `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic`.
     fn melee_contact(&self) -> bool {
         self.melee && !self.no_melee && !self.no_use_graphic
     }
     /// The `base.velocity.X * 0.2 + direction*3` / `base.velocity.Y * 0.2`
-    /// speed the melee dust arms pass (`:44786` etc.).
+    /// speed the melee dust arms pass (`:45251` etc.).
     fn melee_speed(&self) -> (f32, f32) {
         (
             self.vx * 0.2 + (self.direction * 3) as f32,
@@ -129,7 +129,7 @@ impl ItemUseDustState {
 }
 
 /// `Player.ItemCheck_EmitUseVisuals`' dust-only item arms BEFORE the gore
-/// lane's 65/3065 arms (`Player.cs:44756-44795`): the 989/2880/44-46/103/
+/// lane's 65/3065 arms (`Player.cs:45219-45260`): the 989/2880/44-46/103/
 /// 104/273/675/723 arms, in the C# arm order. Every gate ALWAYS draws.
 pub fn item_use_dust_pre(
     kind: u16,
@@ -142,7 +142,7 @@ pub fn item_use_dust_pre(
     let tl = state.top_left();
     let (w, h) = (state.rect_w, state.rect_h);
     let dir2 = (state.direction * 2) as f32;
-    // `:44756-44765` — item 989 (the Enchanted Sword): Next(5) gate, type
+    // `:45219-45229` — item 989 (the Enchanted Sword): Next(5) gate, type
     // Next(3)→15/57/58, speedX direction*2, alpha 150, scale 1.3, vel×0.2.
     if kind == 989 && rng.next_max(5) == 0 {
         let ty = match rng.next_max(3) {
@@ -153,7 +153,7 @@ pub fn item_use_dust_pre(
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, ty, dir2, 0.0, 150, Color::default(), 1.3);
         dust.slot_mut(idx).velocity *= 0.2;
     }
-    // `:44766-44771` — item 2880: Next(2) gate, SelectRandom(226,229),
+    // `:45230-45236` — item 2880: Next(2) gate, SelectRandom(226,229),
     // noGravity, vel×0.2.
     if kind == 2880 && rng.next_max(2) == 0 {
         let ty = [226i32, 229][rng.next_max(2) as usize];
@@ -162,15 +162,15 @@ pub fn item_use_dust_pre(
         d.velocity *= 0.2;
         d.no_gravity = true;
     }
-    // `:44772-44775` — items 44/45/103/104: Next(15) gate, type 14, scale 1.3.
+    // `:45237-45240` — items 44/45/103/104: Next(15) gate, type 14, scale 1.3.
     if matches!(kind, 44 | 45 | 103 | 104) && rng.next_max(15) == 0 {
         dust.new_dust(rng, ctx, world, tl, w, h, 14, dir2, 0.0, 150, Color::default(), 1.3);
     }
-    // `:44776-44779` — item 46: Next(15) gate, type 14, scale 1.3.
+    // `:45241-45244` — item 46: Next(15) gate, type 14, scale 1.3.
     if kind == 46 && rng.next_max(15) == 0 {
         dust.new_dust(rng, ctx, world, tl, w, h, 14, dir2, 0.0, 150, Color::default(), 1.3);
     }
-    // `:44780-44790` — items 273/675 (the Night's Edge / True Night's Edge):
+    // `:45245-45255` — items 273/675 (the Night's Edge / True Night's Edge):
     // the Next(5) type-14 gate (scale 1.4) THEN the always type-27 dust
     // (melee speed, alpha 100, scale 1.2, noGravity, vel/2).
     if matches!(kind, 273 | 675) {
@@ -184,7 +184,7 @@ pub fn item_use_dust_pre(
         d.velocity.x /= 2.0;
         d.velocity.y /= 2.0;
     }
-    // `:44791-44795` — item 723 (the Terra Blade): Next(2) gate, type 64,
+    // `:45256-45260` — item 723 (the Terra Blade): Next(2) gate, type 64,
     // alpha 150, scale 1.2, noGravity.
     if kind == 723 && rng.next_max(2) == 0 {
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 64, 0.0, 0.0, 150, Color::default(), 1.2);
@@ -194,7 +194,7 @@ pub fn item_use_dust_pre(
 
 /// `Player.ItemCheck_EmitUseVisuals`' dust-only item arms AFTER the gore
 /// lane's 65/3065 arms and BEFORE its enchant-7/1304 arms (`Player.cs:
-/// 44818-44987`): the 190/213/5295/121/122/217/155/676/3063/3823/724/
+/// 45283-45456`): the 190/213/5295/121/122/217/155/676/3063/3823/724/
 /// 795-802/367 arms + frostBurn + the meleeEnchant 1-6 rows. Every gate
 /// ALWAYS draws.
 pub fn item_use_dust_post(
@@ -207,7 +207,7 @@ pub fn item_use_dust_post(
 ) {
     let tl = state.top_left();
     let (w, h) = (state.rect_w, state.rect_h);
-    // `:44818-44827` — item 190 (the Blade of Grass) / 213/5295 (the Staff
+    // `:45283-45292` — item 190 (the Blade of Grass) / 213/5295 (the Staff
     // of Regrowth / Acorn Axe): always type-40 / type-3, melee speed,
     // alpha 0, scale 1.2, noGravity. The else-if: 190 first, then 213/5295.
     if kind == 190 {
@@ -219,7 +219,7 @@ pub fn item_use_dust_post(
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 3, sx, sy, 0, Color::default(), 1.2);
         dust.slot_mut(idx).no_gravity = true;
     }
-    // `:44828-44835` — item 121 (the Muramasa): 2× swung-path type-6 perfect
+    // `:45293-45301` — item 121 (the Muramasa): 2× swung-path type-6 perfect
     // dusts, the outward direction rotated PI/2*direction*gravDir ×4,
     // alpha 100, scale 2.5, noGravity.
     if kind == 121 {
@@ -237,14 +237,14 @@ pub fn item_use_dust_post(
             dust.slot_mut(idx).no_gravity = true;
         }
     }
-    // `:44836-44840` — items 122/217 (the Fiery Greatsword / Volcano): always
+    // `:45302-45306` — items 122/217 (the Fiery Greatsword / Volcano): always
     // type-6, melee speed, alpha 100, scale 1.9, noGravity.
     if matches!(kind, 122 | 217) {
         let (sx, sy) = state.melee_speed();
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 6, sx, sy, 100, Color::default(), 1.9);
         dust.slot_mut(idx).no_gravity = true;
     }
-    // `:44841-44846` — item 155 (the Light's Bane): always type-172, melee
+    // `:45307-45312` — item 155 (the Light's Bane): always type-172, melee
     // speed, alpha 100, scale 0.9, noGravity, vel×0.1.
     if kind == 155 {
         let (sx, sy) = state.melee_speed();
@@ -253,7 +253,7 @@ pub fn item_use_dust_post(
         d.no_gravity = true;
         d.velocity *= 0.1;
     }
-    // `:44847-44852` — item 676 (the True Excalibur): Next(3) gate, type 67,
+    // `:45313-45318` — item 676 (the True Excalibur): Next(3) gate, type 67,
     // melee speed, alpha 90, scale 1.5, noGravity, vel×0.2.
     if kind == 676 && rng.next_max(3) == 0 {
         let (sx, sy) = state.melee_speed();
@@ -262,7 +262,7 @@ pub fn item_use_dust_post(
         d.no_gravity = true;
         d.velocity *= 0.2;
     }
-    // `:44853-44859` — item 3063: always type-66, alpha 150,
+    // `:45319-45325` — item 3063: always type-66, alpha 150,
     // Color.Transparent, scale 0.85, then the hslToRgb(NextFloat(),1,0.5)
     // colour, noGravity, vel/2.
     if kind == 3063 {
@@ -277,7 +277,7 @@ pub fn item_use_dust_post(
         d.no_gravity = true;
         d.velocity /= 2.0;
     }
-    // `:44860-44866` — item 3823: always type-6 DIRECT, melee speed, alpha
+    // `:45326-45332` — item 3823: always type-6 DIRECT, melee speed, alpha
     // 100, Color.Transparent, scale 0.7, noGravity, vel×2, fadeIn 0.9.
     if kind == 3823 {
         let (sx, sy) = state.melee_speed();
@@ -287,7 +287,7 @@ pub fn item_use_dust_post(
         d.velocity *= 2.0;
         d.fade_in = 0.9;
     }
-    // `:44867-44872` — item 724 (the Ice Blade): Next(5) gate, type 67,
+    // `:45333-45338` — item 724 (the Ice Blade): Next(5) gate, type 67,
     // melee speed, alpha 90, scale 1.5, noGravity, vel×0.2.
     if kind == 724 && rng.next_max(5) == 0 {
         let (sx, sy) = state.melee_speed();
@@ -296,7 +296,7 @@ pub fn item_use_dust_post(
         d.no_gravity = true;
         d.velocity *= 0.2;
     }
-    // `:44873-44890` — items 795-802: 2× swung-path type-5 perfect dusts
+    // `:45339-45356` — items 795-802: 2× swung-path type-5 perfect dusts
     // (scale 0.7+NextFloat*0.6) + the Next(20) type-115 gate (melee speed,
     // alpha 140, scale 0.7, position overwritten to the path point, fadeIn
     // 1.2, noGravity, vel×0.25 + vector*5).
@@ -325,7 +325,7 @@ pub fn item_use_dust_post(
             }
         }
     }
-    // `:44891-44907` — item 367: the Next(3) type-57 gate (melee speed,
+    // `:45357-45373` — item 367: the Next(3) type-57 gate (melee speed,
     // alpha 100, scale 1.1, noGravity, vel/2, +direction*2 X) THEN the
     // Next(4) type-43 gate (alpha 254, scale 0.3, vel×0). The `else if
     // (type != 368)` is a no-op (the decompiler's dead `_ = sItem.type`).
@@ -344,8 +344,8 @@ pub fn item_use_dust_post(
             dust.slot_mut(idx).velocity *= 0.0;
         }
     }
-    // (The `:44913-44917` phase-color AddLight arm is the light lane's.)
-    // `:44918-44924` — frostBurn melee: Next(2) gate, type 135, melee speed,
+    // (The `:45379-45386` phase-color AddLight arm is the light lane's.)
+    // `:45387-45393` — frostBurn melee: Next(2) gate, type 135, melee speed,
     // alpha 100, scale 2.5, noGravity, vel×0.7, vel.Y -= 0.5.
     if state.frost_burn && state.melee_contact() && rng.next_max(2) == 0 {
         let (sx, sy) = state.melee_speed();
@@ -355,7 +355,7 @@ pub fn item_use_dust_post(
         d.velocity *= 0.7;
         d.velocity.y -= 0.5;
     }
-    // `:44925-44987` — the meleeEnchant ladder's 1-6 rows (the gore lane
+    // `:45394-45456` — the meleeEnchant ladder's 1-6 rows (the gore lane
     // owns 7, which runs after this in the caller; 8 runs in the tail).
     if state.melee_contact() && state.melee_enchant > 0 && state.melee_enchant <= 6 {
         enchant_dust_rows(state, dust, ctx, rng, world);
@@ -363,7 +363,7 @@ pub fn item_use_dust_post(
 }
 
 /// `Player.ItemCheck_EmitUseVisuals`' dust-only TAIL after the gore lane's
-/// enchant-7 arm and BEFORE its 1304 arm (`Player.cs:45009-45023`): the
+/// enchant-7 arm and BEFORE its 1304 arm (`Player.cs:45480-45494`): the
 /// meleeEnchant-8 row + the magmaStone arm. Every gate ALWAYS draws.
 pub fn item_use_dust_tail(
     state: &ItemUseDustState,
@@ -374,7 +374,7 @@ pub fn item_use_dust_tail(
 ) {
     let tl = state.top_left();
     let (w, h) = (state.rect_w, state.rect_h);
-    // `:45009-45015` — enchant 8 (the type-46 row): Next(4) gate, type 46,
+    // `:45480-45486` — enchant 8 (the type-46 row): Next(4) gate, type 46,
     // alpha 100, noGravity, fadeIn 1.5, vel×0.25.
     if state.melee_contact() && state.melee_enchant == 8 && rng.next_max(4) == 0 {
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 46, 0.0, 0.0, 100, Color::default(), 1.0);
@@ -383,7 +383,7 @@ pub fn item_use_dust_tail(
         d.fade_in = 1.5;
         d.velocity *= 0.25;
     }
-    // `:45017-45023` — magmaStone melee: Next(3)!=0 gate, type 6, melee
+    // `:45488-45494` — magmaStone melee: Next(3)!=0 gate, type 6, melee
     // speed, alpha 100, scale 2.5, noGravity, vel.X×2, vel.Y×2.
     if state.magma_stone && state.melee_contact() && rng.next_max(3) != 0 {
         let (sx, sy) = state.melee_speed();
@@ -430,7 +430,7 @@ pub fn chillet_mount_swing_dust(
     }
     // `:45507` — `Dust.NewDust(itemRectangle, 306, velocity.X*0.2f +
     // direction*3, velocity.Y*0.2f, 100, default, 1.25f)`; the rect and
-    // velocity ride the shared state (the same `:44786` melee speed).
+    // velocity ride the shared state (the same `:45251` melee speed).
     let (sx, sy) = state.melee_speed();
     let tl = state.top_left();
     let idx = dust.new_dust(
@@ -465,7 +465,7 @@ pub fn chillet_mount_swing_dust(
     d.color = lerp_color(base, Color::WHITE, t);
 }
 
-/// The meleeEnchant ladder's dust-only rows (`Player.cs:44927-45015`),
+/// The meleeEnchant ladder's dust-only rows (`Player.cs:45396-45486`),
 /// excluding 7 (the gore lane's `enchant7_use_gore`). Each row's gate
 /// ALWAYS draws when the enchant value matches.
 fn enchant_dust_rows(
@@ -479,7 +479,7 @@ fn enchant_dust_rows(
     let (w, h) = (state.rect_w, state.rect_h);
     let (sx, sy) = state.melee_speed();
     match state.melee_enchant {
-        // `:44927-44936` — enchant 1 (Venom): Next(3) gate, type 171, alpha
+        // `:45396-45405` — enchant 1 (Venom): Next(3) gate, type 171, alpha
         // 100, noGravity, fadeIn 1.5, vel×0.25.
         1 => {
             if rng.next_max(3) == 0 {
@@ -490,7 +490,7 @@ fn enchant_dust_rows(
                 d.velocity *= 0.25;
             }
         }
-        // `:44937-44946` — enchant 2 (Cursed Flames): Next(2) gate, type 75,
+        // `:45406-45415` — enchant 2 (Cursed Flames): Next(2) gate, type 75,
         // melee speed, alpha 100, scale 2.5, noGravity, vel×0.7, vel.Y-=0.5.
         2 => {
             if rng.next_max(2) == 0 {
@@ -501,7 +501,7 @@ fn enchant_dust_rows(
                 d.velocity.y -= 0.5;
             }
         }
-        // `:44947-44956` — enchant 3 (Fire): Next(2) gate, type 6, melee
+        // `:45416-45425` — enchant 3 (Fire): Next(2) gate, type 6, melee
         // speed, alpha 100, scale 2.5, noGravity, vel×0.7, vel.Y-=0.5.
         3 => {
             if rng.next_max(2) == 0 {
@@ -512,7 +512,7 @@ fn enchant_dust_rows(
                 d.velocity.y -= 0.5;
             }
         }
-        // `:44957-44967` — enchant 4 (Frost): Next(2) gate, type 57, melee
+        // `:45426-45436` — enchant 4 (Frost): Next(2) gate, type 57, melee
         // speed, alpha 100, scale 1.1, noGravity, vel/2.
         4 => {
             if rng.next_max(2) == 0 {
@@ -523,7 +523,7 @@ fn enchant_dust_rows(
                 d.velocity.y /= 2.0;
             }
         }
-        // `:44968-44977` — enchant 5 (Confetti? no — the type-169 row):
+        // `:45437-45446` — enchant 5 (Confetti? no — the type-169 row):
         // Next(2) gate, type 169, alpha 100, vel.X+=direction, vel.Y+=0.2,
         // noGravity.
         5 => {
@@ -535,7 +535,7 @@ fn enchant_dust_rows(
                 d.no_gravity = true;
             }
         }
-        // `:44978-44987` — enchant 6 (the type-135 row): Next(2) gate, type
+        // `:45447-45456` — enchant 6 (the type-135 row): Next(2) gate, type
         // 135, alpha 100, vel.X+=direction, vel.Y+=0.2, noGravity.
         6 => {
             if rng.next_max(2) == 0 {
@@ -553,15 +553,15 @@ fn enchant_dust_rows(
     }
 }
 
-/// XNA `Vector2.RotatedBy` (`Utils.cs:1697-1700`): the rotation matrix
-/// (cos/sin in double of the widened float angle). The swung-path arms
+/// XNA `Vector2.RotatedBy` (`Utils.cs:1744-1753`): the rotation matrix
+/// with the C# `(float)Math.Cos(radians)` / `(float)Math.Sin(radians)`
+/// casts — cos/sin computed in double of the widened f32 angle, then cast
+/// to f32 before the products/sums (all in f32). The swung-path arms
 /// rotate the outward direction by `PI/2 * direction * gravDir`.
 fn rotate(v: Vec2, angle: f32) -> Vec2 {
     let (s, c) = (angle as f64).sin_cos();
-    Vec2::new(
-        (v.x as f64 * c - v.y as f64 * s) as f32,
-        (v.x as f64 * s + v.y as f64 * c) as f32,
-    )
+    let (s, c) = (s as f32, c as f32);
+    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
 #[cfg(test)]
@@ -592,7 +592,7 @@ mod tests {
 
     /// F8-5 — the three melee dust arms read the C# triple
     /// `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic`
-    /// (`Player.cs:44918`/`:44925`/`:45017`).
+    /// (`Player.cs:45387`/`:45394`/`:45488`).
     #[test]
     fn f8_5_the_melee_dust_gate_requires_contact() {
         assert!(state(true, false, false).melee_contact());
@@ -603,9 +603,9 @@ mod tests {
     }
 
     /// F8-5 — the censuses behind the gate: Night's Edge 273 is a melee item
-    /// with `noMelee = true` (`Item.cs:4594`, the 972 sword projectile owns
+    /// with `noMelee = true` (`Item.cs:4053`, the 972 sword projectile owns
     /// the contact), the Iron Shortsword 6 has `noUseGraphic = true`
-    /// (`:1452-1462`), and the Iron Broadsword 4 is a plain contact sword.
+    /// (`:1453`), and the Iron Broadsword 4 is a plain contact sword.
     #[test]
     fn f8_5_the_no_melee_and_no_use_graphic_censuses_match_the_source() {
         assert!(crate::item::no_melee(273));
@@ -693,5 +693,30 @@ mod tests {
             lerp_color(Color::new(255, 178, 127, 255), Color::WHITE, t),
             "the 63/65 warm base lerps white by NextFloat^3"
         );
+    }
+
+    /// c1444 — `Utils.cs:1744-1753` `RotatedBy`: the C# casts the double
+    /// cos/sin to float (`float num = (float)Math.Cos(radians); float num2 =
+    /// (float)Math.Sin(radians);`) before the f32 products/sums, so the
+    /// matrix keeps the f32-rounded residual cosine of the widened f32
+    /// `PI/2` (~4.371139e-8), not the f64 6.123e-17.
+    #[test]
+    fn c1444_rotate_casts_cos_sin_to_f32_before_the_products() {
+        let angle = std::f32::consts::FRAC_PI_2;
+        let s32 = (angle as f64).sin() as f32;
+        let c32 = (angle as f64).cos() as f32;
+        assert_eq!(s32, 1.0, "the widened f32 PI/2 sine rounds to 1.0f");
+        assert!(
+            (c32 - 4.371139e-8).abs() < 1e-13,
+            "the widened f32 PI/2 cosine is ~4.371139e-8, got {c32}"
+        );
+        let v = Vec2::new(0.7f32, -0.3f32);
+        let want = Vec2::new(v.x * c32 - v.y * s32, v.x * s32 + v.y * c32);
+        assert_eq!(rotate(v, angle), want, "f32 matrix after the cast");
+        // The swung arms' angle for direction/gravDir ±1 is ±PI/2.
+        let r = rotate(Vec2::new(1.0, 0.0), angle);
+        assert_eq!(r, Vec2::new(c32, s32));
+        let neg = rotate(Vec2::new(1.0, 0.0), -angle);
+        assert_eq!(neg, Vec2::new(c32, -s32));
     }
 }

@@ -1,5 +1,5 @@
 //! Player-side `Gore.NewGore*` sites, wave A: the extra-jump visual
-//! bursts (`Player.JumpMovement`, `Player.cs:20531-21032`). WIRED
+//! bursts (`Player.JumpMovement`, `Player.cs:20676-21192`). WIRED
 //! (W4-g17 wiring wave): the `player.rs` extra-jump chain queues the
 //! committed jump (`pending_jump_gores`) AFTER the velocity/jump
 //! writes; `world_sim::player`'s tick-tail drain runs the burst on the
@@ -10,30 +10,30 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1-3 | `:20855`/`:20858`/`:20861` | the Fart jump's 3× Next(435,438) |
-//! | 4 | `:20989` | the Santank jump's 3× Next(61,63) loop |
-//! | 5-7 | `:21013`/`:21016`/`:21019` | the Cloud jump's 3× Next(11,14) |
+//! | 1-3 | `:21015`/`:21018`/`:21021` | the Fart jump's 3× Next(435,438) |
+//! | 4 | `:21149` | the Santank jump's 3× Next(61,63) loop |
+//! | 5-7 | `:21173`/`:21176`/`:21179` | the Cloud jump's 3× Next(11,14) |
 //!
-//! The dash (`:21427-21434`), sandstorm (`:21922`), hair-dye
-//! (`:24285`) and dodge/death sites land in the follow-up commits.
+//! The dash (`:21589-21596`), sandstorm (`:22087`), hair-dye
+//! (`:24463`) and dodge/death sites land in the follow-up commits.
 //!
 //! ## RNG contract (the player tick's `Main.rand` stream)
 //!
-//! The jump arms run AFTER the velocity/jump writes (`:20847-20848`
+//! The jump arms run AFTER the velocity/jump writes (`:21007-21008`
 //! etc.) — the caller hands the POST-jump velocity in. Per arm:
 //!
 //! * Fart: 10 dusts first — per dust the `NewDust` internals (type
-//!   188 hits no tweak: the 6 default-block draws, `Dust.cs:170-190`)
+//!   188 hits no tweak: the 6 default-block draws, `Dust.cs:170-200`)
 //!   then the two post-write scales (NO draws — the X/Y rewrites are
 //!   arithmetic). Then per gore: `Next(435,438)` type (an argument,
 //!   before the kicks), the kicks (2, pool-side), then the X/Y
 //!   post-writes (no draws). 3 gores × 3 draws + 10 × 6 dust draws.
 //! * Santank: 15 iterations × 2 dusts — the type-4 dust (no tweak, 6
 //!   draws, the colour (250,230,230,150) is data) then the type-6
-//!   dust (the `:214` tweak: +1 `Next(-10,6)`), the even-iteration
+//!   dust (the `Dust.cs:223` tweak: +1 `Next(-10,6)`), the even-iteration
 //!   `fadeIn = NextFloat * 2` (1). Then 3 gores: `Next(61,63)` type,
 //!   kicks (2), the `NextVector2Circular(1,1)` velocity add (2: unit
-//!   `NextFloat` + radius `NextFloat`, `Utils.cs:1261-1269`).
+//!   `NextFloat` + radius `NextFloat`, `Utils.cs:1288-1296`).
 //! * Cloud: 10 type-16 dusts (no tweak, 6 each) + 3 gores of
 //!   `Next(11,14)` (type + 2 kicks each).
 //!
@@ -43,12 +43,12 @@
 //! ## Documented drops / stand-ins (this wave)
 //!
 //! * The arm gates (`flag7`/`flag10`/the Cloud fall-through,
-//!   `:20698-20748`'s priority chain), the `isPerformingJump_*`
+//!   `:20858-20908`'s priority chain), the `isPerformingJump_*`
 //!   latch, the sound cue and the velocity/jump writes are the
 //!   movement lane's — this module runs the visual tail of a
 //!   COMMITTED jump.
 //! * `gravDir` rides [`JumpGoreState`] (the port's Player carries
-//!   only the `grav_control` flag, `player.rs:926`); the `num9`/
+//!   only the `grav_control` flag, `player.rs:1915`); the `num9`/
 //!   `num20`/`num25` height picks (`height`, or 0 when gravDir == -1)
 //!   are computed here exactly.
 //! * `base.width`/`base.height` are C# INTs — the state carries them
@@ -67,19 +67,19 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The player snapshot the jump visuals read — the POST-jump state
-/// (the velocity/jump writes already ran, `:20847-20848`).
+/// (the velocity/jump writes already ran, `:21007-21008`).
 #[derive(Clone, Copy, Debug)]
 pub struct JumpGoreState {
-    /// `base.position` (`Entity.cs:18`).
+    /// `base.position` (`Entity.cs:10`).
     pub x: f32,
     pub y: f32,
-    /// `base.velocity` — post-jump (`:20847`).
+    /// `base.velocity` — post-jump (`:21007`).
     pub vx: f32,
     pub vy: f32,
-    /// `base.width` / `base.height` — C# ints (`Entity.cs:22-26`).
+    /// `base.width` / `base.height` — C# ints (`Entity.cs:22-24`).
     pub width: i32,
     pub height: i32,
-    /// `Player.gravDir` (`Player.cs:1188`).
+    /// `Player.gravDir` (`Player.cs:1940`).
     pub grav_dir: f32,
 }
 
@@ -94,25 +94,25 @@ impl JumpGoreState {
         Vec2::new(self.x + self.width as f32 / 2.0, self.y + self.height as f32)
     }
 
-    /// `Entity.Right` (`Entity.cs:104-114`) — only X is read here.
+    /// `Entity.Right` (`Entity.cs:74-84`) — only X is read here.
     fn right_x(&self) -> f32 {
         self.x + self.width as f32
     }
 
-    /// The `num9`/`num20`/`num25` pick (`:20841-20845` etc.): the
+    /// The `num9`/`num20`/`num25` pick (`:21001-21005` etc.): the
     /// height, or 0 under reversed gravity.
     fn grav_height(&self) -> i32 {
         if self.grav_dir == -1.0 { 0 } else { self.height }
     }
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE `NextFloat`.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE `NextFloat`.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`).
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`).
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     let r = rng.next_float();
@@ -120,7 +120,7 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 }
 
 /// The shared first-dust shape of the Fart/Santank/Cloud arms
-/// (`:20851-20853` / `:20962-20965` / `:21009-21011`): a 102×32 box
+/// (`:21011-21013` / `:21122-21125` / `:21169-21171`): a 102×32 box
 /// at `(x-34, y+gravHeight-16)`, speed `(-vx*0.5, vy*0.5)`, alpha
 /// 100, scale 1.5, then the X/Y half-and-drift rewrite.
 fn jump_puff_dust(
@@ -143,7 +143,7 @@ fn jump_puff_dust(
     idx
 }
 
-/// The Fart/Cloud gore post-write (`:20856-20857` / `:21014-21015`):
+/// The Fart/Cloud gore post-write (`:21016-21017` / `:21174-21175`):
 /// `velocity.X = velocity.X * 0.1 - playerVX * 0.1`, Y the 0.05 twin.
 fn fart_gore_post(gore: &mut GorePool, idx: usize, state: &JumpGoreState) {
     let g = gore.slot_mut(idx);
@@ -151,7 +151,7 @@ fn fart_gore_post(gore: &mut GorePool, idx: usize, state: &JumpGoreState) {
     g.velocity.y = g.velocity.y * 0.1 - state.vy * 0.05;
 }
 
-/// `Player.JumpMovement`'s Fart arm (`Player.cs:20838-20864`): the
+/// `Player.JumpMovement`'s Fart arm (`Player.cs:20998-21024`): the
 /// 10 type-188 puffs then the 3 gores (sites 1-3) at the centre-left
 /// / far-left / far-right anchors, types `Next(435,438)`.
 pub fn fart_jump_gores(
@@ -162,11 +162,11 @@ pub fn fart_jump_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:20849-20854` — the 10 puffs.
+    // `:21009-21014` — the 10 puffs.
     for _ in 0..10 {
         jump_puff_dust(state, dust, ctx, rng, world, 188, Color::default());
     }
-    // `:20855-20863` — the three gores. `(float)(base.width / 2)` is
+    // `:21015-21023` — the three gores. `(float)(base.width / 2)` is
     // INT division; the velocity argument is the negated player vel.
     let gh = state.grav_height() as f32;
     let vel = Vec2::new(-state.vx, -state.vy);
@@ -182,7 +182,7 @@ pub fn fart_jump_gores(
     }
 }
 
-/// `Player.JumpMovement`'s Santank arm (`Player.cs:20949-20995`): the
+/// `Player.JumpMovement`'s Santank arm (`Player.cs:21109-21155`): the
 /// 15×2 dust pairs then the 3-gore loop (site 4), types `Next(61,63)`,
 /// the `Bottom.Y - 22` anchor row and the Circular(1,1) velocity add.
 pub fn santank_jump_gores(
@@ -193,14 +193,14 @@ pub fn santank_jump_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:20960-20972` — the 15 iterations.
+    // `:21120-21132` — the 15 iterations.
     for i in 0..15 {
-        // `:20962-20965` — the type-4 puff, colour (250,230,230,150).
+        // `:21122-21125` — the type-4 puff, colour (250,230,230,150).
         let idx = jump_puff_dust(
             state, dust, ctx, rng, world, 4, Color::new(250, 230, 230, 150),
         );
         dust.slot_mut(idx).no_gravity = true;
-        // `:20966-20971` — the type-6 puff (alpha 20), the Y decrement
+        // `:21126-21131` — the type-6 puff (alpha 20), the Y decrement
         // and the even-iteration fadeIn roll.
         let pos = Vec2::new(state.x - 34.0, state.y + state.grav_height() as f32 - 16.0);
         let idx2 = dust.new_dust(
@@ -213,13 +213,13 @@ pub fn santank_jump_gores(
             d.fade_in = rng.next_float() * 2.0;
         }
     }
-    // `:20973-20994` — the gore row. NOTE: `y = Bottom.Y - 22` reads
+    // `:21133-21154` — the gore row. NOTE: `y = Bottom.Y - 22` reads
     // the FULL height even under reversed gravity (the C# does not
     // use num20 here).
     let y = state.bottom().y - 22.0;
     let vel = Vec2::new(-state.vx, -state.vy);
     for case in 0..3 {
-        // `:20976-20988` — the switch anchors.
+        // `:21136-21148` — the switch anchors.
         let pos = match case {
             0 => Vec2::new(state.center().x - 16.0, y),
             1 => Vec2::new(state.x - 36.0, y),
@@ -227,7 +227,7 @@ pub fn santank_jump_gores(
         };
         let ty = rng.next_range(61, 63);
         let idx = gore.new_gore(rng, world, pos, vel, ty, 1.0);
-        // `:20990-20993` — the sentinel slot included.
+        // `:21150-21153` — the sentinel slot included.
         let g = gore.slot_mut(idx);
         g.velocity *= 0.1;
         g.velocity.x -= state.vx * 0.1;
@@ -236,7 +236,7 @@ pub fn santank_jump_gores(
     }
 }
 
-/// `Player.JumpMovement`'s Cloud fall-through (`Player.cs:20996-21022`):
+/// `Player.JumpMovement`'s Cloud fall-through (`Player.cs:21156-21182`):
 /// the 10 type-16 puffs then the 3 gores (sites 5-7), types
 /// `Next(11,14)` — the Fart shape with the cloud type row.
 pub fn cloud_jump_gores(
@@ -247,11 +247,11 @@ pub fn cloud_jump_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:21007-21012`.
+    // `:21167-21172`.
     for _ in 0..10 {
         jump_puff_dust(state, dust, ctx, rng, world, 16, Color::default());
     }
-    // `:21013-21021`.
+    // `:21173-21181`.
     let gh = state.grav_height() as f32;
     let vel = Vec2::new(-state.vx, -state.vy);
     let anchors = [
@@ -292,7 +292,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:20849-20863` — the Fart arm: 10×6 dust draws then
+    /// `Player.cs:21009-21023` — the Fart arm: 10×6 dust draws then
     /// 3×(type + 2 kicks); the twin replays the exact order.
     #[test]
     fn w4_g17_the_fart_jump_draws_ten_puffs_then_three_gores() {
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(gore.slot(2).position, Vec2::new(124.0, 226.0));
     }
 
-    /// `Player.cs:20841-20845` — reversed gravity zeroes the height
+    /// `Player.cs:21001-21005` — reversed gravity zeroes the height
     /// pick: the gores sit at y-16, not y+26.
     #[test]
     fn w4_g17_the_reversed_gravity_zeroes_the_height_pick() {
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(94.0, 184.0));
     }
 
-    /// `Player.cs:20960-20994` — the Santank arm: 15×(6 + 7 + even
+    /// `Player.cs:21120-21154` — the Santank arm: 15×(6 + 7 + even
     /// fadeIn) dust draws then 3×(type + kicks + circular). The type-6
     /// tweak adds Next(-10,6); the even iterations add one NextFloat.
     #[test]
@@ -361,7 +361,7 @@ mod tests {
         for i in 0..15 {
             dust_block(&mut twin); // type 4: no tweak
             dust_block(&mut twin); // type 6 default block
-            let _tweak = twin.next_range(-10, 6); // the :214 Y rewrite
+            let _tweak = twin.next_range(-10, 6); // the Dust.cs:223 Y rewrite
             if i % 2 == 0 {
                 let _fade = twin.next_float();
             }
@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(gore.slot(2).position, Vec2::new(124.0, 220.0));
     }
 
-    /// `Player.cs:21007-21021` — the Cloud arm: the Fart shape with
+    /// `Player.cs:21167-21181` — the Cloud arm: the Fart shape with
     /// type-16 puffs and Next(11,14) gores.
     #[test]
     fn w4_g17_the_cloud_jump_mirrors_the_fart_shape() {

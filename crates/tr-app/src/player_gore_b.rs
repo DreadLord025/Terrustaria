@@ -1,12 +1,12 @@
 //! Player-side `Gore.NewGore*` sites, wave B: the dash launch + the
 //! sandstorm hold visuals + the team-hair-dye sparkle
-//! (`Player.cs:21034-24294`). W4-g17 wiring wave: the dash==1 tail is
+//! (`Player.cs:21194-24474`). W4-g17 wiring wave: the dash==1 tail is
 //! LIVE — the `player.rs` dash start queues `pending_dash_gores` and
 //! `world_sim::player`'s drain runs [`dash_launch_gores`] on the
 //! `UpdatePlayers` stream. The hair-dye GORE arm is LIVE too:
-//! `UpdateHairDyeDust`'s `:24283-24293` half runs through
+//! `UpdateHairDyeDust`'s `:24461-24472` half runs through
 //! [`hair_dye_gore_arm`] from the same tick-tail drain that calls
-//! `player_dust2::hair_dye_puff` (which owns only the `:24272-24282` dust
+//! `player_dust2::hair_dye_puff` (which owns only the `:24449-24460` dust
 //! half) — gate, argument draws, `NewGore` kicks and post rolls fire exactly
 //! once, in C# order, on the shared stream. [`hair_dye_dust_arm`] is the
 //! unwired twin of that dust half (test-only; never run it beside
@@ -21,15 +21,15 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1-2 | `:21427`/`:21431` | `DashMovement` dash==1 — 2× Next(61,64) |
-//! | 3 | `:21922` | `DoubleJumpVisuals` sandstorm — Next(220,223) |
-//! | 4 | `:24285` | `UpdateHairDyeDust` — Next(276,283) |
+//! | 1-2 | `:21589`/`:21593` | `DashMovement` dash==1 — 2× Next(61,64) |
+//! | 3 | `:22087` | `DoubleJumpVisuals` sandstorm — Next(220,223) |
+//! | 4 | `:24463` | `UpdateHairDyeDust` — Next(276,283) |
 //!
 //! ## RNG contract (the player tick's `Main.rand` stream)
 //!
 //! * Dash: 20 dusts first — per dust the `NewDust` internals (type 31
 //!   hits no tweak: 6 draws) then the position jitter `Next(-5,6)` ×2
-//!   and the scale roll `Next(20)` (`:21422-21425`). Then per gore:
+//!   and the scale roll `Next(20)` (`:21584-21587`). Then per gore:
 //!   `Next(61,64)` type (argument), the kicks (2, pool-side), the
 //!   `Next(-50,51)` ×2 velocity OVERWRITE (the kicks are discarded),
 //!   then the ×0.4 scale. The velocity writes are `X = roll*0.01`,
@@ -57,13 +57,13 @@
 //!   COMMITTED dash. The dust loop's `shader` write is a dropped
 //!   field (the pool's convention).
 //! * Sandstorm: the `isPerformingJump_Sandstorm && hasJumpOption &&
-//!   !canJumpAgain && ascending` gate (`:21905`) is the caller's; the
+//!   !canJumpAgain && ascending` gate (`:22070`) is the caller's; the
 //!   `sandStorm = true` flag write is RETURNED-implicit (the caller
 //!   owns the flag). `jump` rides the state (the `num4` scale reads
-//!   it). The reversed-gravity height pick is -6 (`:21909-21910`).
+//!   it). The reversed-gravity height pick is -6 (`:22073-22076`).
 //! * Hair dye: the `netMode != 2 && !gamePaused && !dead && !ghost &&
 //!   !stoned && !frozen && hairDye == TeamDyeShaderIndex` gate
-//!   (`:24270`) is the caller's — the team-dye shader id resolves
+//!   (`:24447`) is the caller's — the team-dye shader id resolves
 //!   from item 1984 (`ID/ContentSamples.cs:19`). The GORE arm here is the
 //!   live body (`world_sim` runs it after the puff's dust half); the DUST
 //!   arm is the unwired twin of `player_dust2::hair_dye_puff` — never run it
@@ -82,17 +82,17 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The player snapshot the dash visuals read — the POST-launch state
-/// (the 16.9 velocity write already ran, `:21411`).
+/// (the 16.9 velocity write already ran, `:21573`).
 #[derive(Clone, Copy, Debug)]
 pub struct DashGoreState {
     pub x: f32,
     pub y: f32,
-    /// C# int hitbox (`Entity.cs:22-26`).
+    /// C# int hitbox (`Entity.cs:22-24`).
     pub width: i32,
     pub height: i32,
 }
 
-/// `Player.DashMovement`'s dash==1 visual tail (`Player.cs:21419-21434`):
+/// `Player.DashMovement`'s dash==1 visual tail (`Player.cs:21581-21596`):
 /// the 20 type-31 jitter dusts then the 2 gores (sites 1-2) at
 /// centre-(24,34) / centre-(24,14), types `Next(61,64)`, the velocity
 /// OVERWRITE `Next(-50,51)*0.01` per axis then ×0.4.
@@ -104,7 +104,7 @@ pub fn dash_launch_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:21419-21426` — the 20 jitter dusts.
+    // `:21581-21588` — the 20 jitter dusts.
     for _ in 0..20 {
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(state.x, state.y),
@@ -116,7 +116,7 @@ pub fn dash_launch_gores(
         d.velocity *= 0.2;
         d.scale *= 1.0 + rng.next_max(20) as f32 * 0.01;
     }
-    // `:21427-21434` — the two gores. `(float)(base.width / 2)` and
+    // `:21589-21596` — the two gores. `(float)(base.width / 2)` and
     // `(float)(base.height / 2)` keep the C# INT division.
     let cx = state.x + (state.width / 2) as f32;
     let cy = state.y + (state.height / 2) as f32;
@@ -131,7 +131,7 @@ pub fn dash_launch_gores(
     }
 }
 
-/// The sandstorm hold snapshot (`DoubleJumpVisuals`, `:21905-21926`).
+/// The sandstorm hold snapshot (`DoubleJumpVisuals`, `:22070-22091`).
 /// UNWIRED twin state (see [`sandstorm_jump_gore`]) — test-only until the
 /// f42 merge retires the pair together.
 #[allow(dead_code)]
@@ -146,11 +146,11 @@ pub struct SandstormGoreState {
     pub grav_dir: f32,
     /// `Player.jump` — the hold counter the `num4` scale reads.
     pub jump: i32,
-    /// `Player.miscCounter` (`Player.cs:1207` port: u32) — the %3 gate.
+    /// `Player.miscCounter` (`Player.cs:1088` port: u32) — the %3 gate.
     pub misc_counter: u32,
 }
 
-/// `Player.DoubleJumpVisuals`' sandstorm arm (`Player.cs:21905-21926`):
+/// `Player.DoubleJumpVisuals`' sandstorm arm (`Player.cs:22070-22091`):
 /// the 3 type-124 dusts then the `miscCounter % 3` gore (site 3),
 /// type `Next(220,223)`, scale `num4 = (jump/75 + 1)/2`, the velocity
 /// OVERWRITE `playerVel * 0.3 * num4`, alpha 100. The caller owns the
@@ -172,10 +172,10 @@ pub fn sandstorm_jump_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:21907-21912` — the height pick (-6 reversed) and the scale.
+    // `:22072-22077` — the height pick (-6 reversed) and the scale.
     let num3 = if state.grav_dir == -1.0 { -6 } else { state.height };
     let num4 = (state.jump as f32 / 75.0 + 1.0) / 2.0;
-    // `:21913-21918` — the 3 dusts.
+    // `:22078-22083` — the 3 dusts.
     for _ in 0..3 {
         let pos = Vec2::new(state.x, state.y + (num3 / 2) as f32);
         let idx = dust.new_dust(
@@ -186,8 +186,8 @@ pub fn sandstorm_jump_gore(
         d.velocity *= 0.5 * num4;
         d.fade_in = 1.5 * num4;
     }
-    // `:21919` — `sandStorm = true` is the caller's flag write.
-    // `:21920-21925` — the %3 gate (no draw).
+    // `:22084` — `sandStorm = true` is the caller's flag write.
+    // `:22085-22090` — the %3 gate (no draw).
     if state.misc_counter % 3 == 0 {
         let pos = Vec2::new(
             state.x + (state.width / 2) as f32 - 18.0,
@@ -202,7 +202,7 @@ pub fn sandstorm_jump_gore(
     }
 }
 
-/// The hair-dye snapshot (`UpdateHairDyeDust`, `:24268-24294`).
+/// The hair-dye snapshot (`UpdateHairDyeDust`, `:24445-24474`).
 #[derive(Clone, Copy, Debug)]
 pub struct HairDyeGoreState {
     pub x: f32,
@@ -212,7 +212,7 @@ pub struct HairDyeGoreState {
     pub width: i32,
 }
 
-/// `Player.UpdateHairDyeDust`'s DUST arm (`Player.cs:24272-24282`):
+/// `Player.UpdateHairDyeDust`'s DUST arm (`Player.cs:24449-24460`):
 /// the `Next(45)` gate ALWAYS draws; when it hits, one type
 /// `Next(139,143)` dust + the six post rolls. Test-only twin of the live
 /// `player_dust2::hair_dye_puff` dust half; it must run FIRST in C# order
@@ -225,15 +225,15 @@ pub fn hair_dye_dust_arm(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:24272`.
+    // `:24449`.
     if rng.next_max(45) == 0 {
-        // `:24274` — the type draw is an argument, before the internals.
+        // `:24451` — the type draw is an argument, before the internals.
         let ty = rng.next_range(139, 143);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(state.x, state.y),
             state.width, 8, ty, 0.0, 0.0, 0, Color::default(), 1.2,
         );
-        // `:24275-24281` — the six rolls + the arithmetic tail.
+        // `:24452-24459` — the six rolls + the arithmetic tail.
         let d = dust.slot_mut(idx);
         d.velocity.x *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
         d.velocity.y *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
@@ -245,7 +245,7 @@ pub fn hair_dye_dust_arm(
     }
 }
 
-/// `Player.UpdateHairDyeDust`'s GORE arm (`Player.cs:24283-24293`,
+/// `Player.UpdateHairDyeDust`'s GORE arm (`Player.cs:24461-24472`,
 /// site 4): the `Next(225)` gate ALWAYS draws; when it hits, type
 /// `Next(276,283)` at `(x + Next(width), y + Next(8))`, the player
 /// velocity, then the six post rolls. LIVE: `world_sim::player`'s hair-dye
@@ -257,9 +257,9 @@ pub fn hair_dye_gore_arm(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:24283`.
+    // `:24461`.
     if rng.next_max(225) == 0 {
-        // `:24285` — the argument draws in C# order: Type first, then
+        // `:24463` — the argument draws in C# order: Type first, then
         // Position.X's Next(width), then Position.Y's Next(8).
         let ty = rng.next_range(276, 283);
         let pos = Vec2::new(
@@ -268,7 +268,7 @@ pub fn hair_dye_gore_arm(
         );
         let vel = Vec2::new(state.vx, state.vy);
         let idx = gore.new_gore(rng, world, pos, vel, ty, 1.0);
-        // `:24286-24292` — the six rolls + the arithmetic tail.
+        // `:24464-24471` — the six rolls + the arithmetic tail.
         let g = gore.slot_mut(idx);
         g.velocity.x *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
         g.velocity.y *= 1.0 + rng.next_range(-50, 51) as f32 * 0.01;
@@ -299,7 +299,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:21419-21434` — the dash tail: 20×(6 + 3) dust draws
+    /// `Player.cs:21581-21596` — the dash tail: 20×(6 + 3) dust draws
     /// then 2×(type + 2 kicks + 2 overwrite rolls).
     #[test]
     fn w4_g17_the_dash_tail_draws_the_jitter_dusts_then_the_overwrites() {
@@ -339,7 +339,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:21913-21925` — the sandstorm arm: 3×6 dust draws,
+    /// `Player.cs:22078-22090` — the sandstorm arm: 3×6 dust draws,
     /// the %3 gate, then type + kicks; the velocity is OVERWRITTEN.
     #[test]
     fn w4_g17_the_sandstorm_gore_fires_on_the_mod_three_tick() {
@@ -383,7 +383,7 @@ mod tests {
         assert!(!gore2.slot(0).active);
     }
 
-    /// `Player.cs:24272-24293` — both gates ALWAYS draw; the twin
+    /// `Player.cs:24449-24472` — both gates ALWAYS draw; the twin
     /// replays the gate draws and (when they hit) the arm rolls.
     #[test]
     fn w4_g17_the_hair_dye_gates_always_draw() {
