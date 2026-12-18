@@ -40,28 +40,40 @@
 //! `velocity * offset` (`:45864`/`:45880`); the post-AI step adds one more
 //! `velocity`. Both are kept, in order.
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`): the
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! behaviour-feeding draws stay in the C#'s order; the dust/light BODIES are
-//! skipped (no draw layer) and their explicit gate rolls go with them (the
-//! `projectile_ai_frostmoon` zero-RNG convention — no observable state depends
-//! on a skipped dust). Per kind:
+//! skipped (no draw layer), but every explicit gate roll AND the `Dust.NewDust`
+//! internals of the trailing dust blocks ARE consumed in C# order (c1967,
+//! `spear_trailing_dust`, `Projectile.cs:46772-46885`). Each taken dust spends
+//! the six default-block draws (`Dust.cs:177-182`, `:197`) plus the type-135
+//! `Next(-10, 6)` tweak (`:221-226`); the off-screen cull / pressure bands
+//! need `SpawnCtx`, not on this seam (the `new_dust_draws` pool assumption).
+//! Per kind:
 //! - 47 Trident: `wet && Next(2) == 0` gates a dust (`:45884`). The dust BODY
 //!   is skipped, but the `Next(2)` GATE is KEPT (one draw per tick while the
 //!   owner is wet) — it rides the live `UpdateProjectiles` stream.
 //! - 130 MushroomSpear: the spore spawn (`:45891-45895`) is RNG-free (a
 //!   `localAI[0]` cadence). KEPT (it spawns a projectile).
 //! - 730 ThunderSpear: the 732 shot (`:45898-45903`) is RNG-free. KEPT. The
-//!   trailing dust (`:46000-46011`) rolls `Next(5)` twice — dust-only, skipped.
+//!   trailing dust rolls `Next(5)` twice, each pass spending dust-226's
+//!   internals (`:46823-46835`).
 //! - 342 NorthPole: the 343 snowflake (`:45906-45913`) is RNG-free (a
-//!   `Collision.CanHit` gate). KEPT. The dust/light (`:46035-46044`) is
-//!   skipped (its `timeLeft % 2` gate rolls nothing).
+//!   `Collision.CanHit` gate). KEPT. The trailing dust: `timeLeft % 2 == 0`
+//!   spends dust-135's internals + its `Next(-10, 6)` tweak (`:46858-46868`);
+//!   the `AddLight` rides the `proj_lights_a` feed (`:46037`).
 //! - 222 ChlorophytePartisan: the 228 spore (`:45916-45920`) is RNG-free. KEPT.
 //! - 367 ObsidianSwordfish: the bone burst (`:45923-45936`) rolls `Next(1,4)`
 //!   for the count, then per bone `NextFloat`×3 (the velocity jitter) +
 //!   `Next(3)` (the 1107-1109 kind) + `Next(30,150)` (the timeLeft). KEPT, in
 //!   that exact order.
-//! - 46/105/153/730/877-879/1103: the trailing dust blocks (`:45949-46062`)
-//!   roll only dust gates — skipped whole.
+//! - 46 DarkLance: `Next(5)` gate → dust 14, then two unconditional dust 27
+//!   (`:46811-46822`). 105 Gungnir: `Next(3)` → dust 57, `Next(4)` → dust 43
+//!   (`:46836-46850`). 153 RottedFork: unconditional dust 115
+//!   (`:46851-46857`). 1103 SlimeSpear: `Next(3)` gate → dust 4 internals +
+//!   `NextFloat` scale + `Next(4)` (`:46869-46885`).
+//! - 878/879 Jousting Lances: `player.velocity.Length() > 6 && Dot(…, …) >
+//!   0.8` tightens `num10` 8 → 5 → 2; `Next(num10 + 3)` → dust 14|43 and
+//!   `Next(num10)` → two dust 27|57 (`:46772-46809`). 877 is NOT in this arm.
 //! The 877-879 lances' `alpha -= 40` fade-in (`:45871-45878`) and the
 //! channel-hold (`:45939-45942`) are RNG-free state, kept.
 //!
@@ -70,8 +82,10 @@
 //! `AI_001` hook land here so the spear's spawns are not inert; the 1107-1109
 //! bones ride the already-ported generic aiStyle-14 flight (`ai_spear`).
 //!
-//! Deliberate skips (ANALYSIS "The spear family (S1-P-i06)"): dust,
-//! `Lighting.AddLight`, sound, `netUpdate`, `player.heldProj` /
+//! Deliberate skips (ANALYSIS "The spear family (S1-P-i06)"): dust BODIES
+//! (their gate rolls and `Dust.NewDust` internals are consumed — c1967),
+//! `Lighting.AddLight` (`proj_lights_a` owns the 342 feed), sound, `netUpdate`,
+//! `player.heldProj` /
 //! `MatchItemTimeToItemAnimation` (no port consumer — the flail precedent),
 //! `ownerHitCheck`'s `CanHitWithMeleeWeapon` gate is ported (it gates the hit),
 //! `drawLayer`/`usesOwnerLight` (no draw consumer). The 344 snowflake's
@@ -338,11 +352,138 @@ pub(crate) fn owner_can_hit(
         )
 }
 
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`): the
+/// two box `Next(max(w,5)-4)` / `Next(max(h,5)-4)` (dimensions clamped to 5,
+/// `:160-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`, then
+/// the scale `Next(-20, 21)`; plus the `:221-226` per-type tweak `Next(-10, 6)`
+/// for the listed types (135 is the only spear-trail type in it). ChildSafety
+/// (`:201-220`) never fires — none of the spear-trail dust types is dangerous
+/// (`ChildSafety.cs:22-33`). The pool's off-screen cull (`:102-108`) and the
+/// pressure bands (`:121-155`) need the frame's `SpawnCtx`/`DustPool`, which
+/// the `ai_spears` signature does not carry (cross-file); like the sibling
+/// `new_dust_draws` helpers (`projectile_ai_misc.rs:2885`) this assumes a
+/// non-culled, low-pressure `NewDust`.
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307 | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // `:223`
+    }
+}
+
+/// `AI_019_Spears`' trailing dust (`Projectile.cs:46772-46885`): the 878/879
+/// jousting-lance speed trail and the 46/730/105/153/342/1103 blocks. Every
+/// explicit `Main.rand` gate and the `Dust.NewDust` internals run in C# order
+/// on `rng`; the dust bodies stay the documented render skip (c1967).
+fn spear_trailing_dust(p: &Projectile, owner: &SpearOwner, rng: &mut dyn DropRng) {
+    let wi = p.w as i32;
+    let hi = p.h as i32;
+    // `:46772-46809` — types 878/879 only (877 is NOT in the gate).
+    if matches!(p.kind, 878 | 879) {
+        // `:46774-46778` — num6 = 6f, num7 = 0.8f; num8 is the Dot of the
+        // SafeNormalize'd projectile/player velocities (default UnitX *
+        // player.direction); num9 = player.velocity.Length() (double sqrt,
+        // C# Vector2.Length).
+        let unit = Vec2::new(owner.direction as f32, 0.0);
+        let num6 = 6.0f32;
+        let num7 = 0.8f32;
+        let a = crate::bow_launch::safe_normalize(p.vel, unit);
+        let b = crate::bow_launch::safe_normalize(owner.player_vel, unit);
+        let num8 = a.x * b.x + a.y * b.y;
+        let pv = owner.player_vel;
+        let num9 = ((pv.x * pv.x + pv.y * pv.y) as f64).sqrt() as f32;
+        if num9 > num6 && num8 > num7 {
+            // `:46780-46788` — num10 tightens 8 → 5 → 2 with the speed.
+            let mut num10 = 8;
+            if num9 > num6 + 1.0 {
+                num10 = 5;
+            }
+            if num9 > num6 + 2.0 {
+                num10 = 2;
+            }
+            // `:46789-46796` — default dust 14/27, type 879 swaps 43/57.
+            let (num11, num12) = if p.kind == 879 { (43, 57) } else { (14, 27) };
+            let num13 = 4;
+            // `:46797-46800` — `Next(num10 + 3) == 0` → one dust num11.
+            if rng.next_range(0, num10 + 3) == 0 {
+                new_dust_draws(rng, num13 * 2, num13 * 2, num11);
+            }
+            // `:46801-46808` — `Next(num10) == 0` → two dusts num12.
+            if rng.next_range(0, num10) == 0 {
+                new_dust_draws(rng, num13 * 2, num13 * 2, num12);
+                new_dust_draws(rng, num13 * 2, num13 * 2, num12);
+            }
+        }
+    }
+    match p.kind {
+        // `:46811-46822` — 46 DarkLance: `Next(5) == 0` → dust 14; then two
+        // unconditional dust 27 (at position, then at position - velocity*2f).
+        46 => {
+            if rng.next_range(0, 5) == 0 {
+                new_dust_draws(rng, wi, hi, 14);
+            }
+            new_dust_draws(rng, wi, hi, 27);
+            new_dust_draws(rng, wi, hi, 27);
+        }
+        // `:46823-46835` — 730 ThunderSpear: two separate `Next(5)` gates,
+        // each spending a `NewDustDirect` dust 226.
+        730 => {
+            if rng.next_range(0, 5) == 0 {
+                new_dust_draws(rng, wi, hi, 226);
+            }
+            if rng.next_range(0, 5) == 0 {
+                new_dust_draws(rng, wi, hi, 226);
+            }
+        }
+        // `:46836-46850` — 105 Gungnir: `Next(3) == 0` → dust 57;
+        // `Next(4) == 0` → dust 43.
+        105 => {
+            if rng.next_range(0, 3) == 0 {
+                new_dust_draws(rng, wi, hi, 57);
+            }
+            if rng.next_range(0, 4) == 0 {
+                new_dust_draws(rng, wi, hi, 43);
+            }
+        }
+        // `:46851-46857` — 153 RottedFork: unconditional dust 115.
+        153 => {
+            new_dust_draws(rng, wi, hi, 115);
+        }
+        // `:46858-46868` — 342 NorthPole: `timeLeft % 2 == 0` → dust 135 at
+        // the box widened by 10 px on every side (+ its `Next(-10, 6)` tweak).
+        342 => {
+            if p.time_left % 2 == 0 {
+                new_dust_draws(rng, wi + 20, hi + 20, 135);
+            }
+        }
+        // `:46869-46885` — 1103 SlimeSpear: `Next(3) == 0` gate → dust 4
+        // (six internals), `scale = 1 + NextFloat() * 0.3f`, `Next(4)` branch.
+        1103 => {
+            if rng.next_range(0, 3) == 0 {
+                new_dust_draws(rng, wi, hi, 4);
+                let _ = rng.next_float(); // `:46872` scale
+                let _ = rng.next_range(0, 4); // `:46874` velocity branch
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `AI_019_Spears` (`Projectile.cs:45857-46073`) for one slot. Returns the
 /// sub-shots the arm queued (the pool drains them after the AI). The
 /// `owner` snapshot carries the player state; `world` serves the NorthPole's
-/// `Collision.CanHit` gate. The dust/light/sound riders are skipped (module
-/// doc); the behaviour-feeding RNG stays in order on `rng`.
+/// `Collision.CanHit` gate. The light/sound/bodies riders are skipped; the
+/// trailing dust gates + `NewDust` internals and the behaviour-feeding RNG
+/// stay in order on `rng` (module doc).
 pub(crate) fn ai_spears(
     p: &mut Projectile,
     world: &World,
@@ -523,9 +664,10 @@ pub(crate) fn ai_spears(
     }
     // `:45948` — the extension hitbox call (the C# discards the out box here;
     // the damage walk recomputes it). No state rides.
-    // `:45949-46062` — the per-kind trailing dust/light. All dust-only (the
-    // 877-879 speed gate, the 46/730/105/153/342/1103 dust blocks): skipped
-    // whole with their gate rolls (module doc). The 342 light is skipped.
+    // `:46772-46885` — the per-kind trailing dust (878/879 speed trail,
+    // 46/730/105/153/342/1103 blocks): gate rolls + `NewDust` internals in
+    // C# order, bodies skipped (c1967).
+    spear_trailing_dust(p, owner, rng);
     // `:46063-46072` — the age counter and the kill.
     p.ai[0] += 1.0;
     let mut expired = p.ai[0] >= item_animation_max as f32;
@@ -852,6 +994,44 @@ mod tests {
         }
     }
 
+    /// A scripted `DropRng` logging every draw; rolls are consumed in order
+    /// (an exhausted script returns `min`, so a `== 0` gate passes).
+    struct ScriptedRng {
+        rolls: Vec<i32>,
+        draws: Vec<String>,
+    }
+    impl ScriptedRng {
+        fn new(rolls: &[i32]) -> Self {
+            Self { rolls: rolls.to_vec(), draws: Vec::new() }
+        }
+    }
+    impl DropRng for ScriptedRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push(format!("range({min},{max})"));
+            if self.rolls.is_empty() {
+                min
+            } else {
+                self.rolls.remove(0)
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws.push("float".into());
+            0.5
+        }
+    }
+
+    /// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`).
+    fn dust6(w: i32, h: i32) -> Vec<String> {
+        vec![
+            format!("range(0,{})", w.max(5) - 4),
+            format!("range(0,{})", h.max(5) - 4),
+            "range(-20,21)".into(),
+            "range(-20,21)".into(),
+            "range(0,3)".into(),
+            "range(-20,21)".into(),
+        ]
+    }
+
     fn owner_at(anchor: Vec2, anim: i32, anim_max: i32) -> SpearOwner {
         SpearOwner {
             anchor,
@@ -991,6 +1171,150 @@ mod tests {
         lance.ai[0] = 29.0;
         ai_spears(&mut lance, &tr_core::World::new("t".into(), 64, 64), &oc, &mut rng);
         assert!(!lance.active, "the released lance expires");
+    }
+
+    /// c1967 — `Projectile.cs:46811-46822`: 46 DarkLance's trailing dust:
+    /// `Next(5) == 0` → dust 14 (six `NewDust` internals), then two
+    /// unconditional dust 27. The gate draws on every tick either way.
+    #[test]
+    fn the_dark_lance_trailing_dust_draws_match_csharp() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        // Gate passes (Next(5) → 0): 1 + 3×6 = 19 draws.
+        let mut p = spear(46, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,5)".to_string()];
+        want.extend(dust6(22, 22)); // 22×22 box → Next(18) ×2
+        want.extend(dust6(22, 22));
+        want.extend(dust6(22, 22));
+        assert_eq!(rng.draws, want, "46: Next(5) + 3 dust internals");
+        // Gate fails (Next(5) → 1): only the two unconditional dusts.
+        let mut p = spear(46, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[1]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,5)".to_string()];
+        want.extend(dust6(22, 22));
+        want.extend(dust6(22, 22));
+        assert_eq!(rng.draws, want, "46: gate fail → 13 draws");
+    }
+
+    /// c1967 — the remaining spear trailing blocks (`Projectile.cs:46823-
+    /// 46885`): 730 two `Next(5)` gates, 105 `Next(3)`/`Next(4)`, 153
+    /// unconditional dust 115, 342 `timeLeft % 2 == 0` dust 135 (+ its
+    /// `Next(-10,6)` tweak, `Dust.cs:221-226`), 1103 `Next(3)` gate → dust 4,
+    /// `NextFloat`, `Next(4)`.
+    #[test]
+    fn the_spear_trailing_dust_blocks_draw_in_csharp_order() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        // 730 ThunderSpear (18×18): two Next(5) gates, both passing.
+        let mut p = spear(730, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,5)".to_string()];
+        want.extend(dust6(18, 18));
+        want.push("range(0,5)".to_string());
+        want.extend(dust6(18, 18));
+        assert_eq!(rng.draws, want, "730: two dust-226 gates");
+        // 105 Gungnir (23×23): Next(3) dust 57, Next(4) dust 43.
+        let mut p = spear(105, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,3)".to_string()];
+        want.extend(dust6(23, 23));
+        want.push("range(0,4)".to_string());
+        want.extend(dust6(23, 23));
+        assert_eq!(rng.draws, want, "105: dust 57 then 43");
+        // 153 RottedFork (19×19): unconditional dust 115.
+        let mut p = spear(153, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert_eq!(rng.draws, dust6(19, 19), "153: unconditional dust 115");
+        // 342 NorthPole (24×2): even timeLeft → dust 135 at the 44×22 box
+        // (+ Next(-10,6) = 7 draws); odd → nothing.
+        let mut p = spear(342, Vec2::new(4.0, 0.0));
+        p.time_left = 100;
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = dust6(44, 22);
+        want.push("range(-10,6)".to_string());
+        assert_eq!(rng.draws, want, "342: even tick, dust 135 + tweak");
+        let mut p = spear(342, Vec2::new(4.0, 0.0));
+        p.time_left = 101;
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert!(rng.draws.is_empty(), "342: odd tick draws nothing");
+        // 1103 SlimeSpear (21×21): Next(3) gate → dust 4, NextFloat, Next(4).
+        let mut p = spear(1103, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,3)".to_string()];
+        want.extend(dust6(21, 21));
+        want.push("float".to_string());
+        want.push("range(0,4)".to_string());
+        assert_eq!(rng.draws, want, "1103: gate + dust 4 + NextFloat + Next(4)");
+        let mut p = spear(1103, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[1]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert_eq!(rng.draws, vec!["range(0,3)".to_string()], "1103 gate fail");
+    }
+
+    /// c1967 — `Projectile.cs:46772-46809`: the 878/879 speed trail. Gate:
+    /// `player.velocity.Length() > 6 && Dot(SafeNormalize(vel, UnitX*d),
+    /// SafeNormalize(playerVel, UnitX*d)) > 0.8`; num10 = 8/5/2 at 6/7/8
+    /// px/tick; `Next(num10 + 3)` → dust 14|43, `Next(num10)` → two dust
+    /// 27|57. 877 is NOT in the arm.
+    #[test]
+    fn the_lance_speed_trail_gates_and_draws_match_csharp() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        // Fast aligned player (10 px/tick): num9 > 8 → num10 = 2.
+        let mut o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        o.player_vel = Vec2::new(10.0, 0.0);
+        let mut p = spear(878, Vec2::new(10.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,5)".to_string()]; // Next(num10 + 3)
+        want.extend(dust6(8, 8)); // dust 14 at the 8×8 box
+        want.push("range(0,2)".to_string()); // Next(num10)
+        want.extend(dust6(8, 8)); // dust 27
+        want.extend(dust6(8, 8)); // dust 27
+        assert_eq!(rng.draws, want, "878 fast: num10 = 2, dust 14/27");
+        // 879 shares the shape, swapping the dust types 43/57 (same draws).
+        let mut p = spear(879, Vec2::new(10.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert_eq!(rng.draws, want, "879: same draw shape");
+        // 877 is excluded from the arm (zero draws).
+        let mut p = spear(877, Vec2::new(10.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert!(rng.draws.is_empty(), "877 is not in the 878/879 arm");
+        // Slow player (<= 6): zero draws.
+        let mut slow = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        slow.player_vel = Vec2::new(6.0, 0.0);
+        let mut p = spear(878, Vec2::new(10.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &slow, &mut rng);
+        assert!(rng.draws.is_empty(), "num9 <= 6 fails the gate");
+        // Misaligned velocity (dot <= 0.8): zero draws even when fast.
+        let mut side = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        side.player_vel = Vec2::new(0.0, 10.0);
+        let mut p = spear(878, Vec2::new(10.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &side, &mut rng);
+        assert!(rng.draws.is_empty(), "num8 <= 0.8 fails the gate");
+        // 7.5 px/tick: > 7, <= 8 → num10 = 5 (gates Next(8) / Next(5)).
+        let mut mid = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        mid.player_vel = Vec2::new(7.5, 0.0);
+        let mut p = spear(878, Vec2::new(7.5, 0.0));
+        let mut rng = ScriptedRng::new(&[1, 1]);
+        ai_spears(&mut p, &w, &mid, &mut rng);
+        assert_eq!(
+            rng.draws,
+            vec!["range(0,8)".to_string(), "range(0,5)".to_string()],
+            "num10 = 5 → Next(8) then Next(5)"
+        );
     }
 
     /// The ObsidianSwordfish bone burst draws `Next(1,4)` then per bone

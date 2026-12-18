@@ -41,14 +41,19 @@
 //!
 //! ## Skips (documented)
 //!
-//! The particle-orchestrator request is render state (no particle layer) —
-//! the hue chain is ported as [`leaf_shot_hue`] so the wiring draw can
-//! read it. The id-6 sound rides `wants_sound` as `(6, 1, …)` — the int
-//! overload's default `Style = 1` (`SoundEngine.cs:89`), which case 6
-//! ignores (`LegacySoundPlayer.cs:706-716`). The pass-tail drain already
-//! selects it: `world_sim/projectiles.rs:1252-1257` routes `id == 6` to the
-//! Grass façade (`audio.rs:4312-4325`, the one `Next(-30, 31)` pitch). The
-//! death cue is the live 227 `kill_tail_cue` row (`projectile.rs:38033`,
+//! The particle-orchestrator request's BODIES are render state (no particle
+//! layer) — the hue chain is ported as [`leaf_shot_hue`] so the wiring draw
+//! can read it. Its synchronous `Spawn_LeafCrystalShot` side effect
+//! `Lighting.AddLight(PositionInWorld, new Vector3(0.05f, 0.2f, 0.1f) * 1.5f)`
+//! (`ParticleOrchestrator.cs:3151`) IS kept: it queues on `wants_ai_light` at
+//! the truncated `Center / 16` tile (a07-096). The id-6 sound rides
+//! `wants_sound` as `(6, 1, (int)X, (int)Y, …)` — the int overload truncates
+//! the position (`:28197`, `:76035`) and its default `Style = 1`
+//! (`SoundEngine.cs:89`) is ignored by case 6 (`LegacySoundPlayer.cs:706-716`).
+//! The pass-tail drain already selects it: `world_sim/projectiles.rs:1252-1257`
+//! routes `id == 6` to the Grass façade (`audio.rs:4312-4325`, the one
+//! `Next(-30, 31)` pitch).
+//! The death cue is the live 227 `kill_tail_cue` row (`projectile.rs:38033`,
 //! `Projectile.cs:76035`), not the AI cue route — the intent + the −1
 //! latch are the observable state.
 //! The Kill hook's 15× dust-157 bodies + their 15
@@ -163,8 +168,9 @@ pub fn leaf_shot_hue(time_left: i32) -> (u8, [u8; 3]) {
 }
 
 /// `AI()`'s aiStyle-43 arm (`Projectile.cs:28191-28228`), verbatim.
-/// `local_owner` is `Main.myPlayer`; the particle request itself is the
-/// documented render skip — the latch + the hue stay. The dust burst is
+/// `local_owner` is `Main.myPlayer`; the particle request's bodies are the
+/// documented render skip — the latch + the hue stay, and its synchronous
+/// `Lighting.AddLight` rides `wants_ai_light`. The dust burst is
 /// the activated e3 emitter ([`crystal_leaf_burst_227`]).
 #[allow(clippy::too_many_arguments)]
 pub fn leaf_shot_step(
@@ -181,10 +187,19 @@ pub fn leaf_shot_step(
     // generic decrement only runs while positive, `:16778-16780`).
     if p.sound_delay == 0 && p.kind == CRYSTAL_LEAF_SHOT {
         p.sound_delay = -1;
-        // `SoundEngine.PlaySound(6, (int)X, (int)Y)` — the int overload's
-        // default style 1 (case 6 ignores it; the pass-tail `id == 6` arm
-        // routes the Grass façade, `world_sim/projectiles.rs:1252`).
-        p.wants_sound = Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0));
+        // `:28197` — `SoundEngine.PlaySound(6, (int)base.position.X,
+        // (int)base.position.Y)`: the int overload truncates the position
+        // (a07-098); default style 1 (case 6 ignores it; the pass-tail
+        // `id == 6` arm routes the Grass façade,
+        // `world_sim/projectiles.rs:1252`).
+        p.wants_sound = Some((
+            6,
+            1,
+            (p.pos.x as i32) as f32,
+            (p.pos.y as i32) as f32,
+            0.0,
+            1.0,
+        ));
         // `:28198-28207` — the 8× dust-157 burst, pool internals + the
         // POST-spawn NextFloat blend (the e3 emitter, activated).
         crystal_leaf_burst_227(p, world, dust, rng, ctx);
@@ -197,8 +212,22 @@ pub fn leaf_shot_step(
         p.local_ai[0] += p.vel.length();
         if p.local_ai[0] >= 12.0 {
             p.local_ai[0] = 0.0;
-            // The ChlorophyteLeafCrystalShot particle request — render
-            // state, skipped; `leaf_shot_hue(p.time_left)` is its payload.
+            // `:28220-28225` — `ParticleOrchestrator.RequestParticleSpawn`
+            // runs synchronously in SP; `Spawn_LeafCrystalShot` calls
+            // `Lighting.AddLight(settings.PositionInWorld, new Vector3(0.05f,
+            // 0.2f, 0.1f) * 1.5f)` (`ParticleOrchestrator.cs:3151`) at the
+            // Centre tile (`AddLight(Vector2, …)` truncates `position / 16f`,
+            // `Lighting.cs`). The particle bodies stay the render skip; the
+            // glow queues on `wants_ai_light` (a07-096).
+            let cx = p.pos.x + p.w * 0.5;
+            let cy = p.pos.y + p.h * 0.5;
+            p.wants_ai_light = Some((
+                (cx / 16.0) as i32,
+                (cy / 16.0) as i32,
+                [0.05f32 * 1.5, 0.2f32 * 1.5, 0.1f32 * 1.5],
+            ));
+            // `:28224` — `UniqueInfoPiece = (byte)(rgbToHsl(value).X * 255f)`
+            // is the skipped particle's hue payload (draw-side read).
             let _ = leaf_shot_hue(p.time_left);
         }
     }
@@ -213,7 +242,16 @@ pub fn leaf_shot_step(
 /// `UpdateProjectiles` stream); the g65 body-lane supersedes this hook's
 /// former 15-float census, exactly like the AI burst's e3 supersede.
 pub fn leaf_shot_kill(p: &mut Projectile) {
-    p.wants_sound = Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0));
+    // `:76035` — `SoundEngine.PlaySound(6, (int)position.X, (int)position.Y)`:
+    // the int overload truncates the position (a07-098).
+    p.wants_sound = Some((
+        6,
+        1,
+        (p.pos.x as i32) as f32,
+        (p.pos.y as i32) as f32,
+        0.0,
+        1.0,
+    ));
 }
 
 #[cfg(test)]
@@ -279,7 +317,10 @@ mod tests {
         let mut p = shot(Vec2::new(12.0, 0.0));
         leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
         assert_eq!(p.sound_delay, -1);
-        assert_eq!(p.wants_sound, Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0)));
+        assert_eq!(
+            p.wants_sound,
+            Some((6, 1, (p.pos.x as i32) as f32, (p.pos.y as i32) as f32, 0.0, 1.0))
+        );
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 8);
         for d in &active {
@@ -398,8 +439,63 @@ mod tests {
         let mut oracle = UnifiedRandom::new(5);
         let mut p = shot(Vec2::new(3.0, 4.0));
         leaf_shot_kill(&mut p);
-        assert_eq!(p.wants_sound, Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0)));
+        assert_eq!(
+            p.wants_sound,
+            Some((6, 1, (p.pos.x as i32) as f32, (p.pos.y as i32) as f32, 0.0, 1.0))
+        );
         assert_eq!(rng.next_float().to_bits(), oracle.next_float().to_bits(), "zero draws");
         assert_eq!(rng.next_range(0, 999), oracle.next_range(0, 999));
+    }
+
+    /// a07-098 — the id-6 sound int overload truncates both coordinates
+    /// (`Projectile.cs:28197` AI cue, `:76035` Kill cue:
+    /// `SoundEngine.PlaySound(6, (int)position.X, (int)position.Y)`).
+    #[test]
+    fn w4_d5_s43_the_id6_cue_truncates_the_position_to_int() {
+        let (w, c) = (world(), ctx());
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(43);
+        let mut p = shot(Vec2::new(12.0, 0.0));
+        p.pos = Vec2::new(100.9, 50.2);
+        leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
+        assert_eq!(p.wants_sound, Some((6, 1, 100.0, 50.0, 0.0, 1.0)));
+        assert_eq!(p.sound_delay, -1);
+        // Negative truncation is toward zero on both sides (`(int)-3.7f == -3`).
+        p.pos = Vec2::new(-3.7, 9.99);
+        leaf_shot_kill(&mut p);
+        assert_eq!(p.wants_sound, Some((6, 1, -3.0, 9.0, 0.0, 1.0)));
+    }
+
+    /// a07-096 — the synchronous `ParticleOrchestrator.RequestParticleSpawn`
+    /// body adds `Lighting.AddLight(PositionInWorld, (0.05, 0.2, 0.1) * 1.5)`
+    /// (`ParticleOrchestrator.cs:3151`) on every `localAI[0] >= 12` reset
+    /// (`Projectile.cs:28217-28225`); the tile is the truncated `Center / 16`
+    /// (`Lighting.cs` AddLight(Vector2, …)). The accumulator is local-owner
+    /// gated (`:28214`).
+    #[test]
+    fn w4_d5_s43_the_reset_queues_the_leaf_crystal_light() {
+        let (w, c) = (world(), ctx());
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(43);
+        let mut p = shot(Vec2::new(2.0, 0.0));
+        p.sound_delay = -1; // silence the cue's burst
+        p.pos = Vec2::new(100.5, 50.25);
+        for step in 0..5 {
+            leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
+            assert!(p.wants_ai_light.is_none(), "no reset before 12 @{step}");
+        }
+        leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
+        assert_eq!(p.local_ai[0], 0.0);
+        // Centre = (107.5, 57.25) → (6.71875, 3.578125) → tiles (6, 3).
+        assert_eq!(
+            p.wants_ai_light,
+            Some((6, 3, [0.05f32 * 1.5, 0.2f32 * 1.5, 0.1f32 * 1.5]))
+        );
+        // `:28214` — a foreign-owned shot never reaches the request.
+        let mut q = shot(Vec2::new(12.0, 0.0));
+        q.sound_delay = -1;
+        q.owner = 7;
+        leaf_shot_step(&mut q, &w, &mut dust, &mut rng, &c, 0);
+        assert!(q.wants_ai_light.is_none(), "owner gated");
     }
 }
