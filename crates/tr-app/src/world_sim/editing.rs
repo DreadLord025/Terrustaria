@@ -2543,10 +2543,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             p.channel = false;
             p.channel_item = 0;
             p.channel_target = Vec2::ZERO;
-            // S1-P-i23's cancel key + the i20 shoot-id seam clear with the
-            // latch (every clear site carries the full set).
-            p.channel_proj_expected = 0;
-            p.channel_index_expected = 0;
+            // `Player.cs:43003-43007` clears ONLY `channel` (plus the
+            // animation): `_channelShotCache` is written only by
+            // `StartChanneling()` / `StartChanneling(item)`
+            // (`Player.cs:53616-53632`), so the cancel key survives the CC
+            // clear (c2736). S1-P-i20's shoot-id seam still clears with the
+            // latch.
             p.channel_shoot = 0;
         }
         app.swing = 0.0;
@@ -2954,9 +2956,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 p.channel = false;
                 p.channel_item = 0;
                 p.channel_target = Vec2::ZERO;
-                p.channel_proj_expected = 0;
-                p.channel_index_expected = 0;
-                // S1-P-i20 seam: the shoot-id field clears with the latch.
+                // `Player.cs:43210-43217` clears ONLY `channel`; the cancel
+                // key `_channelShotCache` is written only at StartChanneling
+                // (`Player.cs:53616-53632`) and survives the release/switch
+                // (c2736). S1-P-i20 seam: the shoot-id field clears with the
+                // latch.
                 p.channel_shoot = 0;
             }
         }
@@ -22839,6 +22843,152 @@ mod tests {
         );
     }
 
+    /// c2746 — the Eternia Crystal Stand summon (`DD2Event.cs:585-602`): the
+    /// clicked tile supplies the bottom row `num28` (`Player.cs:32706-32719`);
+    /// `SummonCrystalDirect` re-reads `(myX, num28)`, requires it active 466
+    /// and builds the spawn point from THAT tile's frame.
+    #[test]
+    fn c2746_the_stand_summon_rechecks_the_bottom_row_and_uses_its_frame() {
+        let ground = |rows: i32| -> World {
+            let mut w = World::new("t".into(), 300, 200);
+            w.world_surface = 120.0;
+            for x in 0..w.width {
+                for y in 120..w.height {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            // The 4-row stand at x=150, top y=119, frames 0/18/36/54. A
+            // smaller `rows` leaves the lower rows stone (the invalid
+            // fixture the re-check must refuse).
+            for (dy, fy) in [(0i32, 0i16), (1, 18), (2, 36), (3, 54)] {
+                if dy >= rows {
+                    break;
+                }
+                let i = w.index(150, 119 + dy);
+                w.tiles[i] = Tile {
+                    kind: 466,
+                    frame_y: fy,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            w.compute_column_surface();
+            w
+        };
+        let app_for = |w: World| -> App {
+            let mut app = mining_app(w, 150, 119);
+            app.inventory[app.selected] = ItemSlot {
+                kind: 3828,
+                name: "Etherian Crystal".into(),
+                count: 1,
+                prefix: 0,
+            };
+            app
+        };
+        let crystal_point = |app: &App| -> (f32, f32) {
+            let n = app
+                .npcs
+                .iter()
+                .find(|n| n.kind == NpcKind::DD2EterniaCrystal)
+                .expect("the 548 crystal spawned");
+            (n.x + 20.0, n.y + 40.0)
+        };
+        // Click the TOP row (frameY 0): num28 = 119 + 3 = 122; the bottom
+        // tile's frameY 54 gives (150*16+40, 122*16 - 3*16 + 64) = (2440, 1968).
+        let mut app = app_for(ground(4));
+        assert!(use_etherian_crystal_at(&mut app, 150, 119));
+        assert!(app.world.dd2_event_ongoing, "the summon started the event");
+        assert_eq!(app.inventory[app.selected].count, 0, "the 3828 consumed");
+        let (px, py) = crystal_point(&app);
+        assert!(
+            (px - 2440.0).abs() < 1e-3 && (py - 1968.0).abs() < 1e-3,
+            "the bottom-row frame point, got ({px}, {py})"
+        );
+        // Click the frameY-18 row: num28 = 120 + 2 = 122 — the same bottom
+        // row and point (the clicked cell's own frame is not the source).
+        let mut app = app_for(ground(4));
+        assert!(use_etherian_crystal_at(&mut app, 150, 120));
+        let (px, py) = crystal_point(&app);
+        assert!(
+            (px - 2440.0).abs() < 1e-3 && (py - 1968.0).abs() < 1e-3,
+            "the frameY-18 click resolves the same bottom row, got ({px}, {py})"
+        );
+        // Only the top tile is 466 (rows 120..122 stay stone): the re-read of
+        // (150, 122) fails; C# consumed before SummonCrystal and starts
+        // nothing.
+        let mut app = app_for(ground(1));
+        assert!(
+            !use_etherian_crystal_at(&mut app, 150, 119),
+            "SummonCrystalDirect refuses a non-466 bottom row"
+        );
+        assert!(!app.world.dd2_event_ongoing, "no invasion started");
+        assert!(
+            app.npcs.iter().all(|n| n.kind != NpcKind::DD2EterniaCrystal),
+            "no crystal spawned"
+        );
+        assert_eq!(
+            app.inventory[app.selected].count, 0,
+            "C# consumed the 3828 before SummonCrystal"
+        );
+    }
+
+    /// c2747 — `HasItemInInventoryOrOpenVoidBag` (`Player.cs:56645-56656`)
+    /// delegates the void bag to `HasItem(type, bank4.item)`
+    /// (`:56633-56643`), which tests type + stack > 0 only. The per-slot
+    /// `inventory[i]` gate belongs to `FindItem` (`:56735-56745`, used by
+    /// `ConsumeItem` `:9361-9375`) and must not leak into the has-item check.
+    #[test]
+    fn c2747_void_bag_has_item_checks_type_and_stack_not_the_inventory_slot() {
+        let mut app = mining_app(object_world(), 10, 19);
+        app.inventory[app.selected] = ItemSlot {
+            kind: 4131,
+            name: "Void Bag".into(),
+            count: 1,
+            prefix: 0,
+        };
+        app.inventory[7] = crate::item::EMPTY_SLOT;
+        app.player.as_mut().unwrap().banks[3][7] = ItemSlot {
+            kind: 3828,
+            name: "Etherian Crystal".into(),
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(app.inventory[7].count, 0, "inventory[7] is empty");
+        assert!(
+            has_item_in_carry_or_open_void_bag(&app, 3828),
+            "HasItem(type, bank4.item) ignores inventory[i] (`:56633-56643`)"
+        );
+        // ConsumeItem's FindItem keeps the inventory[i] gate.
+        assert!(
+            !consume_item_reverse_incl_void_bag(&mut app, 3828),
+            "FindItem's inventory[i] gate still blocks the consume (`:56735-56745`)"
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[3][7].count, 1,
+            "the vault slot is untouched"
+        );
+        app.inventory[7] = ItemSlot {
+            kind: 1,
+            name: "Dirt Block".into(),
+            count: 1,
+            prefix: 0,
+        };
+        assert!(consume_item_reverse_incl_void_bag(&mut app, 3828));
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[3][7].count, 0,
+            "the vault slot is consumed"
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[3][7].kind, 0,
+            "the emptied vault slot clears"
+        );
+    }
+
     /// S1-P-i31 — the wall pass (`Player.cs:45832-45967`): the hammer on an
     /// exposed HOUSE wall accumulates `(int)(35 * 1.5) = 52` per hit in the
     /// WALL book; two hits (104 ≥ 100) break it and drop the wall item.
@@ -26846,6 +26996,18 @@ mod tests {
         app.mine_down = true;
         update_editing(&mut app, 1.0 / 60.0, screen);
         assert!(app.player.as_ref().unwrap().channel);
+        // The cancel key tracked the press's shot on its own tick
+        // (`Projectile.cs:11097-11100`): the spawn's pool slot.
+        let shot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|s| s.active && s.kind == 16)
+            .expect("the press fired the missile");
+        assert_eq!(
+            app.player.as_ref().unwrap().channel_index_expected, shot as u16,
+            "the use-path tail tracked the spawn"
+        );
         // The switch: the button stays down, the selection changes.
         app.inventory[app.selected] = crate::item::ItemSlot {
             kind: 218,
@@ -26856,8 +27018,14 @@ mod tests {
         update_editing(&mut app, 1.0 / 60.0, screen);
         let p = app.player.as_ref().unwrap();
         assert!(!p.channel, "the buffered switch drops the latch");
-        assert_eq!(p.channel_proj_expected, 0, "the key cleared with it");
-        assert_eq!(p.channel_index_expected, 0);
+        // `Player.cs:43210-43217` clears only `channel`; `_channelShotCache`
+        // is written only at `StartChanneling` (`:53616-53632`), so the
+        // cancel key survives the switch until the next use start (c2736).
+        assert_eq!(p.channel_proj_expected, 16, "the cancel key survives the switch");
+        assert_eq!(
+            p.channel_index_expected, shot as u16,
+            "the tracked slot survives the switch"
+        );
     }
 
     #[test]
@@ -26886,14 +27054,22 @@ mod tests {
             !p.channel,
             "the hoisted clear drops the latch behind the reach gate"
         );
-        assert_eq!(p.channel_proj_expected, 0);
+        // `Player.cs:43214-43217` clears only `channel`; the cancel key
+        // `_channelShotCache` survives the release (c2736).
+        assert_eq!(
+            p.channel_proj_expected, 16,
+            "the cancel key survives the release"
+        );
     }
 
     #[test]
-    fn s1_p_i23_the_cc_head_drops_the_channel_and_the_key() {
-        // `ItemCheck`'s CCed head (`Player.cs:42598-42603`): `channel =
+    fn s1_p_i23_the_cc_head_drops_the_channel_but_keeps_the_key() {
+        // `ItemCheck`'s CCed head (`Player.cs:43003-43007`): `channel =
         // false` before the early return — frozen, webbed OR stoned
-        // (`CCed` `:3377-3387`). The key clears with the latch.
+        // (`CCed` `:3377-3387`). C# clears ONLY `channel` (+ animation);
+        // the cancel key `_channelShotCache` is written only at
+        // `StartChanneling` (`:53616-53632`), so it survives the CC clear
+        // (c2736).
         for cc in ["frozen", "webbed", "stoned"] {
             let mut app = staff_app(113, "Magic Missile");
             let (sw, sh) = app.screen_size();
@@ -26903,6 +27079,16 @@ mod tests {
             app.mine_down = true;
             update_editing(&mut app, 1.0 / 60.0, screen);
             assert!(app.player.as_ref().unwrap().channel);
+            let shot = app
+                .projectiles
+                .slots()
+                .iter()
+                .position(|s| s.active && s.kind == 16)
+                .expect("the press fired the missile");
+            assert_eq!(
+                app.player.as_ref().unwrap().channel_index_expected, shot as u16,
+                "the use-path tail tracked the spawn"
+            );
             {
                 let p = app.player.as_mut().unwrap();
                 match cc {
@@ -26917,16 +27103,28 @@ mod tests {
             let p = app.player.as_ref().unwrap();
             assert!(!p.channel, "the {cc} CC drops the channel");
             assert_eq!(p.channel_item, 0);
-            assert_eq!(p.channel_proj_expected, 0);
-            assert_eq!(p.channel_index_expected, 0);
+            assert_eq!(
+                p.channel_proj_expected, 16,
+                "the cancel key survives the {cc} CC"
+            );
+            assert_eq!(
+                p.channel_index_expected, shot as u16,
+                "the tracked slot survives the {cc} CC"
+            );
         }
     }
 
     #[test]
     fn s1_p_i23_the_dead_tick_drops_the_channel() {
-        // `UpdateDead` (`Player.cs:17017`): the dead tick clears the
+        // `UpdateDead` (`Player.cs:17118`): the dead tick clears the
         // channel — the player-side clear the pool's owner-death kill
-        // (`Projectile.cs:67824`) pairs with.
+        // (`Projectile.cs:67824`) pairs with. NOTE (c2736): C# clears ONLY
+        // `channel` there; `_channelShotCache` is written only at
+        // `StartChanneling` (`:53616-53632`), so the cancel key should
+        // survive death. The zeroing asserted below lives in
+        // `player.rs:8356-8357` (outside F357's assigned file); this witness
+        // stays pinned to the current port until that cross-file clear is
+        // removed (F357 PARTIAL).
         let w = World::new("t".into(), 64, 800);
         let mut p = crate::player::Player::spawn(&w);
         p.channel = true;
@@ -28631,8 +28829,14 @@ mod tests {
         }
     }
 
-    /// The Space Gun's Meteor-set mana skip (`Player.cs:52695-52698`): with
-    /// `spaceGun` armed the shot costs no mana and fires even at zero mana.
+    /// The Space Gun's Meteor-set mana skip (`Player.cs:53306-53310`): with
+    /// `spaceGun` armed, `ItemCheck_ActuallyPayMana`'s `skipUsageCheck` arm
+    /// clears `slowMagicUse` and pays nothing, so the shot costs no mana and
+    /// fires at zero mana with the NORMAL pacing and no regen delay.
+    /// c2738 — the old witness was vacuous: under the shipped ManaV2
+    /// (`DebugOptions.cs:26`) the empty-bar cast fires even WITHOUT the
+    /// skip, with `slowMagicUse` + the 2.5× slow cast + delay 4. The test
+    /// now pins the skip's three effects and contrasts `space_gun=false`.
     #[test]
     fn s1_p_i20_the_space_gun_meteor_set_skips_mana() {
         let mut app = staff_app(127, "Space Gun");
@@ -28644,7 +28848,56 @@ mod tests {
             1,
             "the Meteor set fires the Space Gun at zero mana"
         );
-        assert_eq!(app.player.as_ref().unwrap().mana, 0, "no mana paid");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.mana, 0, "no mana paid");
+        assert!(
+            !p.slow_magic_use,
+            "the skip arm clears slowMagicUse (`Player.cs:53307-53309`)"
+        );
+        // The normal ApplyItemAnimation else branch: `useAnimation + num` =
+        // 17 + 1 = 18 ticks (autoReuse style-5 shooter, `Player.cs:4454-4457`
+        // + `:4483`), NOT the 2.5× slow cast (int)(17×2.5)+1 = 43.
+        assert!(
+            (app.swing_max - 18.0 / 60.0).abs() < 1e-4,
+            "the normal 17+1-tick animation, got {}",
+            app.swing_max
+        );
+        assert!(
+            (app.swing - 17.0 / 60.0).abs() < 1e-4,
+            "the press tick leaves 17 ticks of swing (useAnimation), got {}",
+            app.swing
+        );
+        // `ItemCheck_ApplyManaRegenDelay` (`Player.cs:51290-51296`) exempts
+        // the spaceGun 127, and the skip path never calls the pay-time
+        // install — the delay stays untouched.
+        assert_eq!(
+            p.regen.mana_regen_delay, 0.0,
+            "the spaceGun skip leaves no regen delay"
+        );
+        // Contrast: without the Meteor set the same empty-bar cast still
+        // fires under ManaV2, but `DoRunOutOfManaEffect`
+        // (`Player.cs:53280-53283`) arms the slow cast + the empty-bar
+        // delay 4.
+        let mut control = staff_app(127, "Space Gun");
+        control.player.as_mut().unwrap().space_gun = false;
+        control.player.as_mut().unwrap().mana = 0;
+        fire_once(&mut control);
+        assert_eq!(
+            control.projectiles.slots().iter().filter(|p| p.active).count(),
+            1,
+            "ManaV2 fires even without the skip"
+        );
+        let cp = control.player.as_ref().unwrap();
+        assert!(cp.slow_magic_use, "DoRunOutOfManaEffect armed the slow cast");
+        assert!(
+            (control.swing_max - 43.0 / 60.0).abs() < 1e-4,
+            "the 2.5× slow-cast animation, got {}",
+            control.swing_max
+        );
+        assert_eq!(
+            cp.regen.mana_regen_delay, 4.0,
+            "the empty bar pins the V2 delay at 4"
+        );
     }
 
     // ---- S1-P-i20: the ItemTimeIsZero volley tick + the wet gate -----------
@@ -28873,6 +29126,14 @@ mod tests {
     /// air the first probe passes, so the run is angle + pre-radial +
     /// loop-radial = 3 draws (the resync spawn-crit conversion dropped the
     /// throw-time crit).
+    ///
+    /// c2740 — DEVIATION-PINNED witness, NOT a C# contract: the port's
+    /// generic spawn carries the recorded M4-PROJ-3 `+ dir * 10` lead
+    /// (`editing.rs` `spawn`), while C# `pointPosition =
+    /// RotatedRelativePoint(MountedCenter)` (`Player.cs:47692-47693`) is the
+    /// plain centre for a normal player. The expected ring below is built
+    /// from the deviated `spawn` on purpose; removing the generic +10 lead
+    /// (docs/ANALYSIS.md, M4-PROJ-3) must update the `spawn` line here too.
     #[test]
     fn s1_p_i22_the_sky_fracture_ring_draw_order() {
         let mut app = staff_app(3787, "Sky Fracture");
@@ -28890,6 +29151,8 @@ mod tests {
         let (cx, cy) = app.player.as_ref().unwrap().center();
         let aim = staff_aim(&app);
         let dir = (aim - Vec2::new(cx, cy)).normalize_or_zero();
+        // DEVIATION (M4-PROJ-3): the generic arm spawns at centre + dir*10,
+        // not the C# `RotatedRelativePoint(MountedCenter)` (`:47692-47693`).
         let spawn = Vec2::new(cx, cy) + dir * 10.0;
         let ring = spawn + Vec2::from_angle(face) * radius;
         // The spawn point is the box centre (`Projectile.cs:10943-10944`).
@@ -30261,9 +30524,18 @@ mod loot_summon_tests {
         };
         assert!(use_permanent_powerup(&mut app));
         assert!(done(&app, "TOPPED_OFF"));
-        // The 500 cap refuses further fruit; the 200 mana cap refuses the
-        // crystal.
+        // The 500 cap refuses further fruit; re-seed the stack first (the
+        // last fruit drained the slot to kind 0) so the refusal must come
+        // from the `(400..500)` cap gate (`Player.cs:45764`), not the kind-0
+        // fallthrough (c2744). The 200 mana cap refuses the crystal.
+        app.inventory[app.selected] = ItemSlot {
+            kind: 1291, name: "Life Fruit".into(), count: 1, prefix: 0,
+        };
         assert!(!use_permanent_powerup(&mut app));
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "the 500-cap refusal is free"
+        );
         app.inventory[app.selected] = ItemSlot {
             kind: 109, name: "Mana Crystal".into(), count: 1, prefix: 0,
         };
@@ -31222,16 +31494,19 @@ pub fn use_pirate_map(app: &mut App) -> bool {
     app.mine_timer = 0.0;
     true
 }
-/// `Player.cs:32401-32446`'s Eternia Crystal Stand arm: a right-click on the
+/// `Player.cs:32702-32747`'s Eternia Crystal Stand arm: a right-click on the
 /// stand (466) with the Etherian Crystal (3828) anywhere in the 58-slot
 /// inventory or the open void bag starts the Old One's Army. The gates
 /// verbatim: no ongoing event (`DD2Event.Ongoing`), no crystal alive
 /// (`!NPC.AnyNPCs(548)`), no pumpkin/snow moon, the 3828 in the inventory,
-/// the stand's frame (`frameX/18*16`, `frameY/18*16` — the 3x3 stand anchor)
-/// gives the spawn point (+40, +64), then `ConsumeItem(3828,
+/// `WouldFailSpawningHere(myX, num28)` (the stand's bottom row `num28`, the
+/// clicked frameY bump `:32706-32719`), then `ConsumeItem(3828,
 /// reverseOrder: true, includeVoidBag: true)` and `DD2Event.SummonCrystal`
-/// (`StartInvasion` + the crystal NPC at the point + the starter-crystal
-/// drops).
+/// (`myX, num28, whoAmI`). `SummonCrystalDirect` (`DD2Event.cs:585-602`)
+/// RE-READS the bottom-row tile `(myX, num28)`, requires it active 466 and
+/// computes the spawn point from THAT tile's frame (`x*16 - frameX/18*16 +
+/// 40`, `y*16 - frameY/18*16 + 64`), then `StartInvasion` + the crystal NPC
+/// at the point + the starter-crystal drops (c2746).
 ///
 /// The C# arm is the tile interaction (`TileInteractionsUse`); item 3828 has
 /// no `ItemCheck` use of its own. [`use_etherian_crystal`] is the cursor-cell
@@ -31271,10 +31546,10 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     // of the C# `if (DD2Event.Ongoing)` split (`Player.cs:32720-32730`), so
     // the Ongoing skip-wait arm runs with NO crystal in the inventory (the
     // crystal was consumed at event start).
-    let (fx, fy) = tile
-        .map(|t| (t.frame_x as i32, t.frame_y as i32))
-        .unwrap_or((0, 0));
-    let (sx, sy) = (tx * 16 - fx / 18 * 16 + 40, ty * 16 - fy / 18 * 16 + 64);
+    // The clicked tile's frameY gives `num28`, the stand's bottom row
+    // (`Player.cs:32706-32719`); the spawn point is read from THAT row by
+    // `SummonCrystalDirect` below (`DD2Event.cs:589-596`, c2746).
+    let fy = tile.map_or(0, |t| t.frame_y as i32);
     // `if (DD2Event.Ongoing) DD2Event.RequestToSkipWaitTime(myX, myY);`
     // (`Player.cs:32720-32723`): clicking the stand during the event shortens
     // the between-wave hold (`AttemptToSkipWaitTime`, `DD2Event.cs:1795-1801`)
@@ -31362,6 +31637,24 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     if !consume_item_reverse_incl_void_bag(app, 3828) {
         return false;
     }
+    // `DD2Event.SummonCrystalDirect` (`DD2Event.cs:585-602`, c2746): re-read
+    // the bottom-row tile `(myX, num28)` = `(tx, stand_y)` and require it
+    // active 466; the spawn point `(sx, sy)` comes from THIS tile's frame
+    // (`x*16 - frameX/18*16 + 40`, `y*16 - frameY/18*16 + 64`). C# consumes
+    // before `SummonCrystal`, so a failed re-check leaves the item consumed
+    // and starts nothing. The `!AnyNPCs(548)` half of the re-check is the
+    // earlier `crystal_alive` gate (no NPC appears between there and here).
+    let stand = app.world.tile(tx, stand_y);
+    if !stand.is_some_and(|t| t.active() && t.kind == 466) {
+        return false;
+    }
+    let (sfx, sfy) = stand
+        .map(|t| (t.frame_x as i32, t.frame_y as i32))
+        .unwrap_or((0, 0));
+    let (sx, sy) = (
+        tx * 16 - sfx / 18 * 16 + 40,
+        stand_y * 16 - sfy / 18 * 16 + 64,
+    );
     // `StartInvasion` (`DD2Event.cs:253-291`): the counters and the boss
     // latches start clean (`:268-275`), `LostThisRun`/`WonThisRun` clear
     // (`:271-272`), the 300-tick spawn hold arms (`:288`) and
@@ -31458,11 +31751,13 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     true
 }
 
-/// `Player.HasItemInInventoryOrOpenVoidBag` (`Player.cs:55918-55929`): the
+/// `Player.HasItemInInventoryOrOpenVoidBag` (`Player.cs:56645-56656`): the
 /// 58 carry slots (grid 0..50 + coins 50..54 + ammo 54..58) or, only with
-/// the Void Bag 4131 usable (`useVoidBag`, `:23171-23181`), then bank4 via
-/// `FindItem` (`:56008-56018`: each vault slot gated on the same-index
-/// inventory slot being non-empty).
+/// the Void Bag 4131 usable (`useVoidBag`, `:23341-23351`), then bank4 via
+/// `HasItem(type, bank4.item)` (`:56633-56643`: type + stack > 0 only — NO
+/// inventory[i] gate; that gate belongs to `FindItem` `:56735-56745`, used
+/// by `ConsumeItem` `:9361-9375`, and stays in
+/// [`consume_item_reverse_incl_void_bag`]) (c2747).
 fn has_item_in_carry_or_open_void_bag(app: &App, kind: u16) -> bool {
     let carried = app
         .inventory
@@ -31476,17 +31771,16 @@ fn has_item_in_carry_or_open_void_bag(app: &App, kind: u16) -> bool {
     if !crate::chest::use_void_bag(app) {
         return false;
     }
-    app.player.as_ref().is_some_and(|p| {
-        p.banks[3].iter().enumerate().any(|(i, s)| {
-            s.count > 0 && s.kind == kind && app.inventory.get(i).is_some_and(|inv| inv.count > 0)
-        })
-    })
+    app.player
+        .as_ref()
+        .is_some_and(|p| p.banks[3].iter().any(|s| s.count > 0 && s.kind == kind))
 }
 
 /// `Player.ConsumeItem(type, reverseOrder: true, includeVoidBag: true)`
-/// (`Player.cs:9269-9308`): scan inventory[57..=0] — the ammo row backwards,
+/// (`Player.cs:9338-9377`): scan inventory[57..=0] — the ammo row backwards,
 /// then the coin row backwards, then the grid backwards — and fall back to
-/// `FindItem` over bank4 only when `useVoidBag` holds.
+/// `FindItem` (`:56735-56745`, which gates bank4 slot i on the same-index
+/// `inventory[i]` being non-empty) over bank4 only when `useVoidBag` holds.
 fn consume_item_reverse_incl_void_bag(app: &mut App, kind: u16) -> bool {
     for slot in app
         .equip
