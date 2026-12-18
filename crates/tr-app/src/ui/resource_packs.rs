@@ -337,9 +337,43 @@ pub(crate) struct Layout {
     pub open_folder: [f32; 4],
 }
 
+/// `AddBackAndFolderButtons`' label scale
+/// (`UIResourcePackSelectionMenu.cs:440, 453`:
+/// `new UITextPanel<LocalizedText>(text, 0.7f, large: true)`).
+const FAT_BUTTON_SCALE: f32 = 0.7;
+
+/// `UITextPanel.SetText`'s minimums (`UITextPanel.cs:132-134`) for a fat
+/// button label of unscaled Death width `label_w`: `MinWidth = _textSize.X +
+/// PaddingLeft + PaddingRight` = `0.7 * label_w + 12 + 12`, `MinHeight =
+/// 32 * 0.7 + 12 + 12` = 46.4 — the `UIPanel` ctor's `SetPadding(12)` and
+/// `SetText`'s large `_textSize.Y = 32 * scale`. Returns `(min_w, min_h)`.
+pub(crate) fn fat_button_min(label_w: f32) -> (f32, f32) {
+    const PADDING: f32 = 12.0;
+    (
+        label_w * FAT_BUTTON_SCALE + 2.0 * PADDING,
+        32.0 * FAT_BUTTON_SCALE + 2.0 * PADDING,
+    )
+}
+
 /// The screen's layout (`BuildPage`, `:287-420`). `header_w` is the measured
-/// `UI.ResourcePacks` Death-font width.
+/// `UI.ResourcePacks` Death-font width. Without label measurements the fat
+/// buttons carry `SetText`'s bare padding minimums, which never bind (the
+/// root's 600 px floor keeps `0.5 * 600 - 8 = 292` above any label).
 pub(crate) fn layout(screen: Vec2, header_w: f32) -> Layout {
+    layout_with_button_labels(screen, header_w, 0.0, 0.0)
+}
+
+/// [`layout`] with the measured unscaled Death widths of the Back / Open
+/// Folder labels, feeding `UITextPanel.SetText`'s `MinWidth`/`MinHeight`
+/// (`UITextPanel.cs:132-134`) into each fat button's resolve: the C# panels
+/// are constructed with the label (`UIResourcePackSelectionMenu.cs:440,
+/// 453`), so `Recalculate` clamps their `(-8, 0.5)` box to those minimums.
+fn layout_with_button_labels(
+    screen: Vec2,
+    header_w: f32,
+    back_label_w: f32,
+    open_folder_label_w: f32,
+) -> Layout {
     // `:290-297` — Width (0, 0.8), MaxWidth 800, MinWidth 600, Top 240,
     // Height (-240, 1), HAlign 0.5.
     let root = uistate::resolve(
@@ -509,7 +543,8 @@ pub(crate) fn layout(screen: Vec2, header_w: f32) -> Layout {
         [0.0; 4],
     );
     // `:436-448` — Back: Width (-8, 0.5), Height 50, VAlign 1, HAlign 0,
-    // Top -45 (of the ROOT).
+    // Top -45 (of the ROOT); `MinWidth`/`MinHeight` from `SetText`.
+    let (back_min_w, back_min_h) = fat_button_min(back_label_w);
     let back = uistate::resolve(
         root,
         Style::px(0.0),
@@ -518,12 +553,13 @@ pub(crate) fn layout(screen: Vec2, header_w: f32) -> Layout {
         Style::px(50.0),
         0.0,
         1.0,
-        0.0,
-        0.0,
+        back_min_w,
+        back_min_h,
         root[2],
         [0.0; 4],
     );
     // `:449-461` — Open Folder: the Back twin, HAlign 1.
+    let (open_folder_min_w, open_folder_min_h) = fat_button_min(open_folder_label_w);
     let open_folder = uistate::resolve(
         root,
         Style::px(0.0),
@@ -532,8 +568,8 @@ pub(crate) fn layout(screen: Vec2, header_w: f32) -> Layout {
         Style::px(50.0),
         1.0,
         1.0,
-        0.0,
-        0.0,
+        open_folder_min_w,
+        open_folder_min_h,
         root[2],
         [0.0; 4],
     );
@@ -805,11 +841,12 @@ pub(crate) fn folder_command(
     )
 }
 
-/// `Utils.OpenFolder` (`Utils.cs:1160-1179`): fire-and-forget the shell open.
-/// `Utils.TryCreatingDirectory` already ran in
-/// [`crate::resource_pack::resource_packs_dir`], so a missing folder cannot
-/// reach here. The port never waits for the child (the C# `Process.Start`
-/// does not either); an unavailable launcher is reported, not fatal.
+/// `Utils.OpenFolder`'s `Process.Start` half (`Utils.cs:1187-1206`):
+/// fire-and-forget the shell open. The C# only reaches `Process.Start` inside
+/// `if (TryCreatingDirectory(folderPath))`; the port's gate is
+/// [`open_resource_packs_folder`]. The port never waits for the child (the C#
+/// `Process.Start` does not either); an unavailable launcher is reported, not
+/// fatal.
 pub(crate) fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
     let (program, args) = folder_command(path);
     match std::process::Command::new(&program).args(&args).spawn() {
@@ -832,19 +869,74 @@ pub(crate) fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// `OpenFoldersClick` (`UIResourcePackSelectionMenu.cs:464-469`):
-/// `GetResourcePacksFolderPathAndConfirmItExists` + `Utils.OpenFolder`.
+/// `Utils.TryCreatingDirectory` (`Utils.cs:1169-1185`): an existing directory
+/// passes; otherwise `Directory.CreateDirectory` must succeed. An error is
+/// the `false` arm that skips `Process.Start` in `Utils.OpenFolder`.
+fn try_create_directory(path: &std::path::Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path)
+}
+
+/// `OpenFoldersClick` (`UIResourcePackSelectionMenu.cs:468-473`):
+/// `GetResourcePacksFolderPathAndConfirmItExists` + `Utils.OpenFolder`. The
+/// C# `OpenFolder` calls `TryCreatingDirectory` again and only starts the
+/// launcher when it returns true (`Utils.cs:1189-1205`), so a failed folder
+/// creation returns `Err` here instead of spawning the shell.
 pub(crate) fn open_resource_packs_folder() -> std::io::Result<()> {
-    match crate::resource_pack::resource_packs_dir() {
-        Some(dir) => open_folder(&dir),
-        None => Err(std::io::Error::new(
+    let Some(dir) = crate::resource_pack::resource_packs_dir() else {
+        return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "no save directory for ResourcePacks",
-        )),
-    }
+        ));
+    };
+    try_create_directory(&dir)?;
+    open_folder(&dir)
 }
 
 // --- The draw (UIResourcePackSelectionMenu.Draw -> the element tree) --------
+
+/// `FontAssets.DeathText.MeasureString(text).X` at scale 1 when the retail
+/// sheet is loaded, falling back to the renderer's bitmap width.
+fn death_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str) -> f32 {
+    match &lookups.death_font {
+        Some(f) => font_width(f, text, 1.0),
+        None => r.text_width(text, 1.0),
+    }
+}
+
+/// `CalculatedStyle.ToRectangle()` (`CalculatedStyle.cs:15-18`):
+/// `new Rectangle((int)X, (int)Y, (int)Width, (int)Height)` — truncation
+/// toward zero on all four components.
+fn trunc_rect(rect: [f32; 4]) -> [f32; 4] {
+    [
+        rect[0].trunc(),
+        rect[1].trunc(),
+        rect[2].trunc(),
+        rect[3].trunc(),
+    ]
+}
+
+/// `UIScrollbar.DrawSelf`'s handle alpha (`UIScrollbar.cs:114-123`):
+/// `_isHoveringOverHandle = handleRectangle.Contains((int)mouse.X,
+/// (int)mouse.Y)` recomputed each frame, then
+/// `Color.White * ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`.
+fn scrollbar_handle_alpha(
+    bar: [f32; 4],
+    view: f32,
+    max_view: f32,
+    scroll: f32,
+    mouse: Vec2,
+    dragging: bool,
+) -> f32 {
+    let hovering = panel::scrollbar_hover_tick(bar, view, max_view, scroll, mouse, false).0;
+    if dragging || hovering {
+        1.0
+    } else {
+        0.85
+    }
+}
 
 /// `Draw` (`:537-541` → `base.Draw`): the panel, the two lists of
 /// `UIResourcePack` cards, the titles, the header, the separator and the two
@@ -861,11 +953,18 @@ pub(crate) fn draw(
     mouse: Vec2,
 ) -> Option<&'static str> {
     let header_text = crate::lang::text("UI.ResourcePacks");
-    let header_w = match &lookups.death_font {
-        Some(f) => font_width(f, &header_text, 1.0),
-        None => r.text_width(&header_text, 1.0),
-    };
-    let l = layout(screen, header_w);
+    let header_w = death_width(r, lookups, &header_text);
+    // The two fat buttons are `new UITextPanel<LocalizedText>(label, 0.7f,
+    // large: true)` (`:440, 453`): `SetText` measures each label on the
+    // Death font and sets `MinWidth`/`MinHeight` (`UITextPanel.cs:132-134`).
+    let back_label = crate::lang::text("UI.Back");
+    let open_folder_label = crate::lang::text("GameUI.OpenFileFolder");
+    let l = layout_with_button_labels(
+        screen,
+        header_w,
+        death_width(r, lookups, &back_label),
+        death_width(r, lookups, &open_folder_label),
+    );
     // `UIList.DrawSelf` (`UIList.cs:179-186`) re-runs the scroll clamp every
     // frame (`UpdateScrollbar` -> `UIScrollbar.SetView`, `:132-139` ->
     // `:72-78`), so the painted rows and the hover/click table read the
@@ -881,15 +980,13 @@ pub(crate) fn draw(
 
     // The vertical separator (`:387-393`): (89,116,213)*0.9, 1 px wide —
     // the OnePixel sheet's solid quad (UIVerticalSeparator.cs:19-27), the
-    // white-uv convention the achievements/bestiary bars use.
+    // white-uv convention the achievements/bestiary bars use. `DrawSelf`
+    // draws `dimensions.ToRectangle()` (`UIVerticalSeparator.cs:26-27`), so
+    // all four components truncate to ints (`CalculatedStyle.cs:15-18`).
     let sep_color = color::tint(color::mul([89, 116, 213, 255], 0.9));
     let white = r.white_uv();
-    r.push_ui_sprite(
-        [l.separator[0], l.separator[1]],
-        [l.separator[2], l.separator[3]],
-        white,
-        sep_color,
-    );
+    let sep = trunc_rect(l.separator);
+    r.push_ui_sprite([sep[0], sep[1]], [sep[2], sep[3]], white, sep_color);
 
     // The two lists.
     draw_list(r, lookups, state, &l, &available, false, divider_h, mouse);
@@ -969,10 +1066,7 @@ fn draw_fat_button(
     mouse: Vec2,
 ) {
     let label = crate::lang::text(key);
-    let w = match &lookups.death_font {
-        Some(f) => font_width(f, &label, 1.0),
-        None => r.text_width(&label, 1.0),
-    };
+    let w = death_width(r, lookups, &label);
     uistate::draw_faded_text_panel(
         r,
         lookups,
@@ -1042,6 +1136,12 @@ fn draw_list(
     // (`:382-387`, `:416-420`), so the ctor default **Blue** theme applies —
     // `Images/UI/Scrollbar` (`UIScrollbar.cs:56-66`), not `draw_scrollbar`'s
     // Cyan `Scrollbar2` default (`panel.rs:345-360`).
+    // The handle alpha is live per frame (`UIScrollbar.cs:114-123`): 1.0
+    // while the truncated pointer is inside `GetHandleRectangle()`, else
+    // 0.85. The `_isDragging` half of the C# condition lives on the App
+    // (`front_scroll_drag`/`front_scroll_drag_enabled`) and is not an
+    // argument of this draw yet — cross-file seam, see the report.
+    let handle_alpha = scrollbar_handle_alpha(bar, list[3], content_h, scroll, mouse, false);
     panel::draw_scrollbar_themed(
         r,
         lookups,
@@ -1051,7 +1151,7 @@ fn draw_list(
         scroll,
         false,
         lookups.ui_scrollbar_blue,
-        0.85,
+        handle_alpha,
     );
 }
 
@@ -1086,34 +1186,61 @@ fn draw_pack_card(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, card.card, color::tint(border));
     // The icon block (`DrawIcon`, `:109-114`): the pack's own `icon.png` when
     // decoded, else the fallback icon; then the Achievement_Borders frame. K9-13.
+    // `DrawIcon` builds both rectangles from the int-truncated inner origin
+    // plus int offsets — `new Rectangle((int)innerDimensions.X + 4,
+    // (int)innerDimensions.Y + 4 + 10, 64, 64)` and `new Rectangle((int)
+    // innerDimensions.X, (int)innerDimensions.Y + 10, 72, 72)`
+    // (`UIResourcePack.cs:111-113`) — the shared `icon_rects` helper.
+    let inner = uistate::inner(card.card, [PANEL_PADDING; 4]);
+    let (icon_rect, icon_border_rect) = ResourcePackCard::icon_rects(inner);
+    let icon_f = [
+        icon_rect[0] as f32,
+        icon_rect[1] as f32,
+        icon_rect[2] as f32,
+        icon_rect[3] as f32,
+    ];
+    let border_f = [
+        icon_border_rect[0] as f32,
+        icon_border_rect[1] as f32,
+        icon_border_rect[2] as f32,
+        icon_border_rect[3] as f32,
+    ];
     let icon = lookups
         .pack_icons
         .get(&pack.file_name)
         .or(lookups.default_pack_icon.as_ref());
     if let Some(icon) = icon {
-        crate::ui::push_whole(r, lookups, icon, card.icon, [1.0; 4]);
+        crate::ui::push_whole(r, lookups, icon, icon_f, [1.0; 4]);
     }
     if let Some(borders) = lookups.ach_borders {
-        crate::ui::push_whole(r, lookups, &borders, card.icon_border, [1.0; 4]);
+        crate::ui::push_whole(r, lookups, &borders, border_f, [1.0; 4]);
     }
     // The children clip at the card's INNER rect (`OverflowHidden = true`,
     // `UIResourcePack.cs:53` + the `UIElement.Draw` scissor,
     // `UIElement.cs:226-241`); nested inside the list scissor the two
     // intersect, so a long name stops at the card edge, not the list edge.
-    r.push_clip(uistate::inner(card.card, [PANEL_PADDING; 4]));
+    r.push_clip(inner);
     // Every button probe mirrors the C# hit chain: the list ancestor must
     // contain the pointer too (`UIElement.cs:330-358`).
     let in_list = |rect: [f32; 4]| crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, rect);
     // The name (UIText scale 1, `:61-65`) + the author (0.7, `:68-72`).
     text::border_string(r, lookups, card.name_pos[0], card.name_pos[1] - 2.0, [1.0; 4], &pack.name);
     let author = kit::author_line(pack);
-    text::draw_border_string(
+    // The author is a small `new UIText(..., 0.7f)` (`UIResourcePack.cs:68`);
+    // `UIText.DrawSelf` draws `ChatManager.DrawColorCodedStringShadow(...,
+    // shadowColor, ..., spread: 1.5f)` (`UIText.cs:156-159`) — the four ±1.5
+    // passes of `ShadowDirections` (`ChatManager.cs:30-36`, `:202-207`) with
+    // `_shadowColor * A/255` (default Black, `UIText.cs:25,156`), then the
+    // colour; `Y -= 2 * scale` (`UIText.cs:138`).
+    text::draw_border_string_faded(
         r, lookups, text::BorderFont::Ui, card.author_pos[0], card.author_pos[1] - 2.0 * 0.7,
-        0.7, &[[1.0, 1.0]], [1.0; 4], &author,
+        0.7, &text::BORDER_STRING_SHADOW, [1.0; 4], &author,
     );
-    // The divider (`:74-83`): ScaleToFit over the (-80, 1) box.
+    // The divider (`:74-83`): ScaleToFit over the (-80, 1) box;
+    // `UIImage.DrawSelf` draws `dimensions.ToRectangle()` (`UIImage.cs:86-89`),
+    // so the rectangle truncates to ints.
     if let Some(sheet) = lookups.ui_divider {
-        crate::ui::push_whole(r, lookups, &sheet, card.divider, [1.0; 4]);
+        crate::ui::push_whole(r, lookups, &sheet, trunc_rect(card.divider), [1.0; 4]);
     }
     // The button strip — the content panel's fractions over the card.
     let b = content_buttons(card.content, enabled_row);
@@ -1427,5 +1554,70 @@ mod selection_menu_tests {
         s.populate();
         clamp_scrolls(&mut s, &l);
         assert_eq!(s.available_scroll, 0.0, "3 cards fit the 487 px view");
+    }
+
+    /// c2564: the fat buttons are `new UITextPanel<LocalizedText>(label,
+    /// 0.7f, large: true)` (`UIResourcePackSelectionMenu.cs:440, 453`), and
+    /// `UITextPanel.SetText` (`UITextPanel.cs:132-134`) sets `MinWidth =
+    /// 0.7 * DeathWidth(label) + 12 + 12` and `MinHeight = 32 * 0.7 + 12 +
+    /// 12 = 46.4`. Real labels stay under the `(-8, 0.5)` box; an oversized
+    /// label clamps it.
+    #[test]
+    fn the_fat_buttons_carry_the_uitextpanel_settext_minimums() {
+        assert_eq!(fat_button_min(100.0), (94.0, 46.4));
+        let l = layout(Vec2::new(1600.0, 900.0), 200.0);
+        let same = layout_with_button_labels(Vec2::new(1600.0, 900.0), 200.0, 100.0, 100.0);
+        assert_eq!(same, l, "94 x 46.4 minima do not bind the 392 x 50 box");
+        let clamped = layout_with_button_labels(Vec2::new(1600.0, 900.0), 200.0, 600.0, 100.0);
+        assert_eq!(clamped.back[2], 444.0, "MinWidth 0.7 * 600 + 24 clamps the box");
+        assert_eq!(clamped.back[0], 400.0, "HAlign 0 keeps the left edge");
+        assert_eq!(clamped.back[3], 50.0, "MinHeight 46.4 is under Height 50");
+        assert_eq!(clamped.open_folder[2], 392.0, "the 100 px label does not bind");
+    }
+
+    /// c2565: `Utils.TryCreatingDirectory` (`Utils.cs:1169-1185`) gates
+    /// `Utils.OpenFolder`'s `Process.Start` (`Utils.cs:1189-1205`): an
+    /// existing directory passes, a path that cannot become a directory fails
+    /// so the shell is never spawned.
+    #[test]
+    fn the_open_folder_gate_requires_a_real_directory() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(try_create_directory(dir).is_ok(), "an existing directory passes");
+        let file = dir.join("Cargo.toml");
+        assert!(file.is_file(), "the manifest is a regular file");
+        assert!(
+            try_create_directory(&file).is_err(),
+            "a file path cannot be created as a directory"
+        );
+    }
+
+    /// c2566: `UIScrollbar.DrawSelf` (`UIScrollbar.cs:114-123`) recomputes
+    /// `_isHoveringOverHandle = handleRectangle.Contains((int)mouse)` every
+    /// frame and tints the handle `White * ((_isDragging ||
+    /// _isHoveringOverHandle) ? 1f : 0.85f)`.
+    #[test]
+    fn the_scrollbar_handle_alpha_is_live_on_hover_and_drag() {
+        let bar = [100.0, 50.0, 20.0, 200.0];
+        let (view, max_view, scroll) = (200.0, 400.0, 0.0);
+        let handle = panel::scrollbar_handle_at(bar, view, max_view, scroll);
+        let inside = Vec2::new(handle[0] + handle[2] * 0.5, handle[1] + handle[3] * 0.5);
+        let outside = Vec2::new(bar[0] + 40.0, bar[1] + 10.0);
+        assert_eq!(scrollbar_handle_alpha(bar, view, max_view, scroll, inside, false), 1.0);
+        assert_eq!(scrollbar_handle_alpha(bar, view, max_view, scroll, outside, false), 0.85);
+        assert_eq!(scrollbar_handle_alpha(bar, view, max_view, scroll, outside, true), 1.0);
+    }
+
+    /// c2567: `CalculatedStyle.ToRectangle()` (`CalculatedStyle.cs:15-18`)
+    /// truncates X/Y/Width/Height toward zero — `UIImage` ScaleToFit
+    /// (`UIImage.cs:86-89`), `UIVerticalSeparator.DrawSelf`
+    /// (`UIVerticalSeparator.cs:26-27`) and `DrawIcon`'s `(int)` casts
+    /// (`UIResourcePack.cs:111-113`).
+    #[test]
+    fn the_draw_rects_truncate_like_calculated_style_to_rectangle() {
+        assert_eq!(trunc_rect([10.9, 20.8, 400.7, 3.9]), [10.0, 20.0, 400.0, 3.0]);
+        assert_eq!(trunc_rect([-0.5, -1.2, 5.0, 5.0]), [0.0, -1.0, 5.0, 5.0]);
+        let (icon, border) = ResourcePackCard::icon_rects([10.9, 20.8, 400.0, 92.0]);
+        assert_eq!(icon, [14, 34, 64, 64]);
+        assert_eq!(border, [10, 30, 72, 72]);
     }
 }
