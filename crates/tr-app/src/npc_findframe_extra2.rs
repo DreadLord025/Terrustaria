@@ -22,9 +22,9 @@
 //! `npc_findframe_a.rs` / `npc_findframe_b.rs` S1-D-3 wave-A/B shape).
 //! No RNG is touched (none
 //! of these 15 arms draws `Main.rand` — the bat group's dust spawns are
-//! types 60/634's, the eye group's is type 23's, and the humanoid town
-//! pose zones' chat-bubble draws are the documented skip below), so
-//! the wiring cannot move a stream.
+//! types 60/634's, the eye group's is type 23's; the humanoid town pose
+//! chain is a frame-only port whose C# dust/emote draws are the
+//! documented skip below), so the wiring cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -52,14 +52,17 @@
 //! * the jellyfish group's 256 exclusion from the pulse gate
 //!   (`:73921` — the list is 63/64/103/242, so 103 pulses on
 //!   `ai[1] == 1`);
-//! * the humanoid group's town `ai[0]` pose zones' chat-bubble
-//!   `Main.rand` draws (`:69412`/`:69436`, the 637/638/656 talk pairs
-//!   only — the port's `npc_findframe_pet` owns those kinds). Santa's
-//!   20-22 zone (`:68680-68917`) has no case block for 142: the current
-//!   row is held, so [`find_frame_extra2`] carries that hold; the
-//!   walk/idle/air tail (`:69489-69655`) is carried too, with Santa's
-//!   `ExtraFramesCount[142]` = 9 wrap (`NPCID.cs:4837`,
-//!   `townNPC = true` `NPC.cs:10793`) vs the fighters' 0;
+//! * the humanoid group's town `ai[0]` pose-chain RNG/dust/emote side
+//!   effects (`NPC.cs:69879-69893` `ai[0] == 6` dust,
+//!   `:70296-70397` `16/17` partner emote picks, `:69412`/`:69436`
+//!   chat bubbles for the 637/638/656 talk pairs — the port's
+//!   `npc_findframe_pet` owns those kinds). The full pose chain
+//!   (`:69541-70403`) IS carried for 142 (c1177) through
+//!   `npc_findframe_mid1::humanoid_town_pose_full` (the
+//!   `npc_findframe_extra3`/`extra11` precedent); the walk/idle/air
+//!   tail is carried too, with Santa's `ExtraFramesCount[142]` = 9
+//!   wrap (`NPCID.cs:4837`, `townNPC = true` `NPC.cs:10831-10844`) vs
+//!   the fighters' 0;
 //! * the cursed-hammer group's 83/179 siblings (`:74622-74624`) — the
 //!   Enchanted Sword 84 shares the spin/bonk arm (179 rides d47).
 
@@ -556,37 +559,53 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
             }
         }
         // `case 142` in the humanoid-group case list
-        // (`NPC.cs:68543-68633`) → the shared TOWN walk
-        // (`NPC.cs:68647-69655`). Santa IS `isLikeATownNPC`
-        // (`townNPC = true`, `NPC.cs:10793`), so `num57` =
-        // `ExtraFramesCount[142]` = 9 (`NPCID.cs:4837`) and the walk
-        // band wraps at row 25 - 9 = 16 (rows 2..15). He is not a town
-        // slime (`num108` = 6, `num109` = row 2), not the 140/489
-        // idle-row-1 pair (idle snaps to row 0), and NOT in the
-        // `:69647` air pin list (the air holds row 1). The `ai[0]`
-        // 20-22 pose zone (`:68680-68917`) has no case block for 142
-        // (not a 637/638/656 pet, not a town slime), so the C# keeps
-        // the row it already had (`num62` → `frame.Y = num62 * num`)
-        // and leaves the counter alone; the chat-bubble `Main.rand`
-        // draws belong to the pet kinds' pair (`:69412`/`:69436`).
+        // (`NPC.cs:69447`) → the shared TOWN walk
+        // (`NPC.cs:69513-70570`). Santa IS `isLikeATownNPC`
+        // (`townNPC = true`, `NPC.cs:10831-10844`, aiStyle 7), so
+        // `num59` = `ExtraFramesCount[142]` = 9 (`NPCID.cs:4837`) and
+        // the walk band wraps at row 25 - 9 = 16 (rows 2..15). He is
+        // not a town slime (`num111` = 6, `num112` = row 2), not the
+        // 140/489 idle-row-1 pair (idle snaps to row 0), and NOT in the
+        // `:70562` air pin list (the air holds row 1). The full town
+        // `ai[0]` pose chain (`NPC.cs:69541-70403`, c1177) is carried
+        // through `npc_findframe_mid1::humanoid_town_pose_full`:
+        // `num60` = 25 - AttackFrameCount[142] 4 = 21
+        // (`NPCID.cs:4839`), AttackTime[142] = 34 (`NPCID.cs:4851`) and
+        // `CanTalk` true (`isLikeATownNPC && aiStyle == 7 &&
+        // velocity.Y == 0 && !IsTownPet[142]`, `NPC.cs:6664-6674`). The
+        // RNG/dust/emote side effects are the frame-only skip (the
+        // `npc_findframe_extra3`/`extra11` precedent).
         FindFrameExtra2Kind::SantaClaus => {
             if i.vy == 0.0 {
-                // `:68649-68656` — only direction +/-1 writes.
+                // `:69528-69535` — only direction +/-1 writes.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if (20.0..=22.0).contains(&i.ai[0]) {
-                    // `:68680-68917` — the pose zone: hold the current
-                    // row and counter (no case block matches 142).
+                if let Some((row, counter)) =
+                    crate::npc_findframe_mid1::humanoid_town_pose_full(
+                        i.ai[0],
+                        i.ai[1],
+                        i.ai[2],
+                        s.row,
+                        s.counter,
+                        count,
+                        4,
+                        34,
+                        true,
+                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                    )
+                {
+                    s.row = row;
+                    s.counter = counter;
                 } else if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70430-70434`.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69521-69585` — num108 = 6, num109 = row 2.
+                    // `:70436-70499` — num111 = 6, num112 = row 2.
                     if s.row < 2 {
                         s.row = 2;
                     }
@@ -596,14 +615,14 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                         s.row += 1;
                         s.counter = 0.0;
                     }
-                    // `:69581-69584` — the ExtraFramesCount-9 wrap.
+                    // `:70496-70499` — the ExtraFramesCount-9 wrap.
                     if s.row >= count - 9 {
                         s.row = 2;
                     }
                 }
             } else {
-                // `:69642-69646` — the group's air row 1 (142 is not
-                // in the `:69647` pin list).
+                // `:70557-70561` — the group's air row 1 (142 is not
+                // in the `:70562` pin list).
                 s.counter = 0.0;
                 s.row = 1;
             }
@@ -916,6 +935,100 @@ mod tests {
         find_frame_extra2(FindFrameExtra2Kind::SantaClaus, &mut s, &input(3.0, 0.0));
         assert_eq!(s.row, 3, "|3|*2+1 = 7 > 6 lifts to 2 then steps to 3 on tick 1");
         assert_eq!(s.counter, 0.0);
+    }
+
+    /// S12 c1177 — Santa's (142) full town pose chain
+    /// (`NPC.cs:69541-70403`, `num60` = 25 − AttackFrameCount[142] 4 =
+    /// 21, AttackTime[142] = 34): 2/5/6/7/9/10/12/14/15/18/24/25/1001
+    /// and the CanTalk 3/4 + 16/17 tables write their C# rows.
+    #[test]
+    fn w4_e14_santa_town_pose_chain_covers_the_ai0_states() {
+        let pose = |ai0: f32, ai1: f32, ai2: f32| FrameInput {
+            ai: [ai0, ai1, ai2, 0.0],
+            ..input(0.0, 0.0)
+        };
+        let tick = |s: &mut FrameState, i: FrameInput| {
+            find_frame_extra2(FindFrameExtra2Kind::SantaClaus, s, &i);
+        };
+
+        // ai[0] == 20..=22 (`:69559-69796`): the row + counter hold.
+        for ai0 in [20.0f32, 21.0, 22.0] {
+            let mut s = FrameState { row: 7, counter: 2.0, ..Default::default() };
+            tick(&mut s, pose(ai0, 0.0, 0.0));
+            assert_eq!((s.row, s.counter), (7, 2.0), "ai0 {ai0} holds");
+        }
+        // ai[0] == 2 (`:69797-69815`): the 40-tick bow toggle.
+        let mut s = FrameState { row: 0, counter: 39.0, ..Default::default() };
+        tick(&mut s, pose(2.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (20, 0.0), "40 ticks -> num60 - 1");
+        // ai[0] == 5 (`:69858-69866`): seat row num60 - 3 = 18.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(5.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (18, 0.0));
+        // ai[0] == 6 (`:69867-69899`): wave table at counter 16.
+        let mut s = FrameState { row: 17, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(6.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 16.0), "counter 16 -> num60 - 4");
+        // ai[0] == 7 (`:69900-69940`): 16/17 blink pair.
+        let mut s = FrameState { row: 0, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(7.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 16.0), "emote tick stays 0");
+        tick(&mut s, pose(7.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 17.0), "17 % 16 < 8 -> num60 - 2");
+        // ai[0] == 9 (`:69941-69962`): ai[1] < 16 pins num60 - 5.
+        let mut s = FrameState { row: 0, counter: 4.0, ..Default::default() };
+        tick(&mut s, pose(9.0, 12.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 5.0));
+        // ai[0] == 10 (`:69997-70017`): [10,16) -> num60.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 10.0));
+        // ai[0] == 12 (`:70048-70060`): num60 + GetShootingFrame(ai[2]).
+        let mut s = FrameState::default();
+        tick(&mut s, pose(12.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 1.0), "ai[2] 0 -> num60 - 4");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(12.0, 0.0, 0.4));
+        assert_eq!(s.row, 24, "ai[2] 0.4 -> num60 + 3");
+        // ai[0] == 14 / 24 (`:70061-70089`): the 12-tick alternation and
+        // the ai[0] == 24 >= 240 snap.
+        let mut s = FrameState { row: 0, counter: 17.0, ..Default::default() };
+        tick(&mut s, pose(14.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 18.0), "num60 + 1");
+        let mut s = FrameState { row: 0, counter: 239.0, ..Default::default() };
+        tick(&mut s, pose(24.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 240.0));
+        // ai[0] == 15 (`:70018-70043`): AttackTime[142] = 34.
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 34.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 1.0), "34/34 > 0.65 -> num60");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 17.0, 0.0));
+        assert_eq!(s.row, 23, "17/34 = 0.5 -> num60 + 2");
+        // ai[0] == 18 (`:69963-69996`): the count - 2 override (23).
+        let mut s = FrameState::default();
+        tick(&mut s, pose(18.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (23, 1.0));
+        // ai[0] == 25 (`:70044-70047`): row 1, counter untouched.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(25.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (1, 7.0));
+        // ai[0] == 1001 (`:70090-70094`): bow frame, counter zeroed.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(1001.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (20, 0.0));
+        // CanTalk 3/4 (`:70095-70194`): talker [10,16) -> num60 - 5.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 10.0));
+        // CanTalk 16/17 (`:70195-70398`): nod [10,16) -> num60 - 5.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 10.0));
+        // ai[0] == 23 (`:69541-69557`): ai[1] == 0 pins num60 - 5.
+        let mut s = FrameState::default();
+        tick(&mut s, pose(23.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 1.0));
     }
 
     /// `NPC.cs:76392-76456`: the Penguin's four colour banks offset
