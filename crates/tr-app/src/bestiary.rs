@@ -38,34 +38,42 @@ pub use crate::bestiary_roster::ENTRIES;
 
 /// `CommonEnemyUICollectionInfoProvider.GetEntryUICollectionInfo`
 /// (`CommonEnemyUICollectionInfoProvider.cs:39-46`): the entry's current
-/// unlock tier from the kill tracker. The CRITTER entries never read
-/// this — [`unlock_state_world`] dispatches them to the sight providers
+/// unlock tier from the kill tracker. The provider reads the kill count and
+/// the `GetKillCountNeeded` banner chain of its CREDIT id
+/// (`BestiaryDatabaseNPCsPopulator.cs:613` passes the folded target's
+/// `NpcBestiaryCreditIdsByNpcNetIds[value]` for the minion/boss-credit rows),
+/// so a `Gate::Common` row evaluates `credit_net` — not the entry's own
+/// `credit_id`/net id; a `Gate::Highest` row keeps the max over its Common
+/// halves (the Town/Critter halves need the chat/sight tracker —
+/// [`unlock_state_world`] / [`unlock_state_gate`]). The CRITTER entries never
+/// read this — [`unlock_state_world`] dispatches them to the sight providers
 /// (the W4-c8 sweep census).
 pub fn unlock_state(entry: &BestiaryEntryDef, kills: &KillTracker) -> UnlockState {
-    let full = tr_core::bestiary::kills_needed_for(entry.net_id);
-    // The populator's `quickUnlock: true` overrides
-    // (`BestiaryDatabaseNPCsPopulator.cs:676`, `:679-682`, the `:683-702`
-    // fold dictionary) are provider flags, not the `BestiaryEntry.Enemy`
-    // factory boss flag the roster carries. OR them in here exactly as the
-    // gate path does (`unlock_state_gate` → `eval_gate`), so the legacy
-    // kill-count path needs one kill for those 17 rows too.
-    let quick = entry.quick_unlock
-        || match crate::bestiary_data::gate(entry.net_id) {
-            crate::bestiary_data::Gate::Common { quick, .. } => quick,
-            crate::bestiary_data::Gate::Highest(gates) => gates.iter().any(|g| match *g {
-                crate::bestiary_data::Gate::Common {
-                    credit_net,
-                    quick: true,
-                } => credit_net == entry.net_id,
-                _ => false,
-            }),
-            _ => false,
-        };
-    get_unlock_state_by_kill_count(
-        kills.get_kill_count(entry.credit_id),
-        quick,
-        full,
-    )
+    use crate::bestiary_data::Gate;
+    match crate::bestiary_data::gate(entry.net_id) {
+        Gate::Common { credit_net, quick } => get_unlock_state_by_kill_count(
+            kills.get_kill_count(credit_id_for_net(credit_net)),
+            entry.quick_unlock || quick,
+            tr_core::bestiary::kills_needed_for(credit_net),
+        ),
+        Gate::Highest(gates) => gates
+            .iter()
+            .filter_map(|g| match *g {
+                Gate::Common { credit_net, quick } => Some(get_unlock_state_by_kill_count(
+                    kills.get_kill_count(credit_id_for_net(credit_net)),
+                    entry.quick_unlock || quick,
+                    tr_core::bestiary::kills_needed_for(credit_net),
+                )),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(UnlockState::NotKnownAtAll),
+        _ => get_unlock_state_by_kill_count(
+            kills.get_kill_count(entry.credit_id),
+            entry.quick_unlock,
+            tr_core::bestiary::kills_needed_for(entry.net_id),
+        ),
+    }
 }
 
 /// W4-c8 final — `NPC.CountsAsACritter` (`NPC.cs:6887-6897`): the
@@ -245,14 +253,19 @@ fn gold_critter_unlock_state(
 /// [`GOLD_PEER_TABLE`]) — a merged lane's gold row needs no dispatch
 /// edit.
 pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) -> UnlockState {
+    use crate::bestiary_data::Gate;
     // A Town row reads its chat provider, never the kill ladder
-    // (`TownNPCUICollectionInfoProvider.cs:14-20`). The UI and completion use
-    // [`unlock_state_gate`]; this legacy dispatcher used to fall through to
-    // `unlock_state` for every non-gold/non-critter row, so a Town entry read
-    // through it could look unlocked from kills. Keep the two in step.
+    // (`TownNPCUICollectionInfoProvider.cs:14-20`), and a
+    // `HighestOfMultipleUICollectionInfoProvider` row with a Town/chat branch
+    // (`BestiaryDatabaseNPCsPopulator.cs:676-679`: the 35/37/68/534 triples)
+    // must read the gate evaluator too — the kill-only fallback dropped the
+    // chat half. The critter-twin Highest rows (`:633-642`: 362/364/602/608)
+    // ride the same evaluator so both sight credits are read. The UI and
+    // completion use [`unlock_state_gate`]; keep this legacy dispatcher in
+    // step.
     if matches!(
         crate::bestiary_data::gate(entry.net_id),
-        crate::bestiary_data::Gate::Town { .. }
+        Gate::Town { .. } | Gate::Highest(_)
     ) {
         return unlock_state_gate(entry, bestiary);
     }
@@ -278,41 +291,48 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 ///   its own `SetDefaults` also runs the difficulty scaling, `:682`).
 ///
 /// The SetDefaults half is the C# `RefreshStats` → `instance.SetDefaults(NpcId)`
-/// (`NPCStatsReportInfoElement.cs:46`) → `ScaleStats_ByDifficulty`
-/// (`NPC.cs:18215-18224`): HP/value by the `GameDifficultyData` curves
-/// (`GameDifficultyData.cs:63-71`), damage via `GetAttackDamage_ScaledByDifficulty`
-/// (`:7070`) and KB via `GetKnockbackMultiplier_ScaledByDifficulty` (`:7065`).
-/// `difficulty` is `Main.Difficulty` (`Main.cs:2901-2927`: Journey 0.5 /
-/// Classic 1 / Expert 2 / Master 3, +1 for getGoodWorld). Deviation: the
-/// per-type `ScaleStats_ByDifficulty_Tweaks` boss table (`:18227-18522`) is
-/// not applied — its live-NPC predicates (`AnyNPCs`) have no bestiary
-/// counterpart, so the bare `SetDefaults` body is the scope here.
+/// (`NPCStatsReportInfoElement.cs:46`) → `ScaleStats` (`NPC.cs:18190-18213`):
+/// the gate (`:18192`: `NeedsExpertScaling[type] || (lifeMax > 5 && damage != 0
+/// && !friendly && !townNPC)`), the Expert+hardmode bump (`:18195-18198` →
+/// `ScaleStats_ForExpertHardmode`, `:18557-18605`), the difficulty curves +
+/// the per-type `ScaleStats_ByDifficulty_Tweaks` (`:18215-18522`) and the
+/// one-player count scale (`Main.netMode == 0` → `GetActivePlayerCount()` = 1,
+/// `:18540-18555`). `friendly` / `townNPC` read the kind's SetDefaults flags
+/// ([`NpcKind::is_friendly`] / [`NpcKind::is_town_npc_flag`]); the
+/// `getGoodWorld` twin arms (`:18232-18261`) need `NPC.AnyNPCs` and read false
+/// here (the stat-card snapshot has no live-NPC scan). `difficulty` is
+/// `Main.Difficulty` (`Main.cs:2901-2927`: Journey 0.5 / Classic 1 /
+/// Expert 2 / Master 3, +1 for getGoodWorld).
 ///
 /// Bestiary-only: the NPC world-stat source ([`crate::npc::entry_stats`]) keeps
-/// the raw per-kind values. The ByStat sorts and the info page both read this
-/// (C# `RefreshStats` runs from `ProvideUIElement` and `UpdateBeforeSorting`).
+/// the raw per-kind values. The info page reads this (C# `RefreshStats` runs
+/// from `ProvideUIElement` and `UpdateBeforeSorting`); the ByStat sort mirrors
+/// the same pipeline in `bestiary_filter::sort_stats`.
 pub fn bestiary_stats(entry: &BestiaryEntryDef, difficulty: f32) -> crate::npc::EntryStats {
-    let mut stats = crate::npc::entry_stats(
+    // The bare-difficulty overload reads a non-hardmode, pre-Plantera world:
+    // `BestiaryUi` carries only `Main.Difficulty` today, so `hard_mode` and
+    // `downed_plant_boss` default false — [`bestiary_stats_with_env`] takes
+    // the two flags the world can thread once the caller carries them.
+    bestiary_stats_with_env(entry, difficulty, false, false)
+}
+
+/// [`bestiary_stats`] with the two world flags the difficulty alone cannot
+/// carry: `Main.hardMode` (`ScaleStats_ForExpertHardmode`, `NPC.cs:18195`) and
+/// `NPC.downedPlantBoss` (the bump's `num2` 80/100, `:18589-18593`).
+pub fn bestiary_stats_with_env(
+    entry: &BestiaryEntryDef,
+    difficulty: f32,
+    hard_mode: bool,
+    downed_plant_boss: bool,
+) -> crate::npc::EntryStats {
+    let mut stats = scaled_bestiary_stats(
         entry.kind,
-        entry.variant.unwrap_or(SlimeVariant::Blue),
-    );
-    // `NPC.ScaleStats_ByDifficulty` (`NPC.cs:18215-18224`) — the `(int)`
-    // truncations kept (`npc_scaling`'s curves). The HP/value rows skip the
-    // `NPCID.Sets.ProjectileNPC` types (`:18217`).
-    let life_mult = crate::npc_scaling::linear_curve_sample(
-        &crate::npc_scaling::ENEMY_MAX_LIFE_KEYS,
+        entry.net_id,
+        entry.variant,
         difficulty,
+        hard_mode,
+        downed_plant_boss,
     );
-    let money_mult = crate::npc_scaling::linear_curve_sample(
-        &crate::npc_scaling::ENEMY_MONEY_KEYS,
-        difficulty,
-    );
-    if !crate::npc_scaling::projectile_npc(entry.net_id) {
-        stats.hp = (stats.hp as f32 * life_mult) as i32; // `:18219`
-        stats.value = (stats.value * money_mult) as i32 as f32; // `:18220`
-    }
-    stats.damage = crate::npc_scaling::attack_damage_scaled(stats.damage as f32, difficulty); // `:18222`
-    stats.kb = crate::npc_scaling::knockback_scaled(stats.kb, difficulty); // `:18223`
     // `Main.expertMode` (`Main.cs:2899`) for the EoW segment count.
     let expert = difficulty >= 2.0;
     match entry.net_id {
@@ -323,16 +343,77 @@ pub fn bestiary_stats(entry: &BestiaryEntryDef, difficulty: f32) -> crate::npc::
         // cannon's `SetDefaults(492, spawnparams)` runs the same difficulty
         // scaling (`:678-682`), so its scaled HP is the multiplicand.
         491 => {
-            let cannon = crate::npc::entry_stats(
+            let cannon = scaled_bestiary_stats(
                 NpcKind::FlyingDutchmanCannon,
-                SlimeVariant::Blue,
+                492,
+                None,
+                difficulty,
+                hard_mode,
+                downed_plant_boss,
             );
-            let cannon_hp = (cannon.hp as f32 * life_mult) as i32;
-            stats.hp = 4 * cannon_hp;
+            stats.hp = 4 * cannon.hp;
         }
         _ => {}
     }
     stats
+}
+
+/// One `NPCStatsReportInfoElement.RefreshStats` sample: `SetDefaults(net_id)`
+/// → `ScaleStats(null, null)` (`NPC.cs:17900`, `:18190-18213`) over the raw
+/// [`crate::npc::entry_stats`] rows. Negative net ids scale on their base type
+/// after the variant overrides (`SetDefaultsFromNetId`, `:7688-8382`: `type`
+/// stays the positive base id), and the gate reads the same `lifeMax` /
+/// `damage` / `friendly` / `townNPC` fields as the C#.
+fn scaled_bestiary_stats(
+    kind: NpcKind,
+    net_id: i32,
+    variant: Option<SlimeVariant>,
+    difficulty: f32,
+    hard_mode: bool,
+    downed_plant_boss: bool,
+) -> crate::npc::EntryStats {
+    let raw = crate::npc::entry_stats(kind, variant.unwrap_or(SlimeVariant::Blue));
+    let npc_type = if net_id < 0 {
+        kind.cs_id() as i32
+    } else {
+        net_id
+    };
+    let mut s = crate::npc_scaling::ScalingStats {
+        npc_type,
+        life: raw.hp,
+        life_max: raw.hp,
+        damage: raw.damage,
+        defense: raw.defense,
+        value: raw.value,
+        knockback_resist: raw.kb,
+        scale: 1.0,
+        boss: crate::bestiary_data::set_defaults_boss(npc_type),
+        friendly: kind.is_friendly(),
+        town_npc: kind.is_town_npc_flag(),
+        difficulty: crate::npc_scaling::CLASSIC,
+        def_damage: 0,
+        def_defense: 0,
+        def_life_max: 0,
+        stats_scaled_for_players: 0,
+    };
+    let no_npcs = |_: i32| false;
+    let env = crate::npc_scaling::ScalingEnv {
+        difficulty,
+        hard_mode,
+        get_good_world: false,
+        downed_plant_boss,
+        net_mode: 0,
+        any_npcs: &no_npcs,
+    };
+    let players = [(true, false)];
+    crate::npc_scaling::scale_stats(&mut s, &env, None, None, &players);
+    crate::npc::EntryStats {
+        hp: s.life_max,
+        damage: s.damage,
+        defense: s.defense,
+        value: s.value,
+        kb: s.knockback_resist,
+    }
 }
 
 /// K6-26 — the C# completion denominator: `BestiaryDatabase.Entries.Count`
@@ -456,31 +537,28 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         if !(nx < px + pw && nx + nw as i32 > px && ny < py + ph && ny + nh as i32 > py) {
             continue;
         }
-        // `NPCWasNearPlayerTracker` records the CREDIT id; the `Hide = true`
-        // rows have no `database.Entries` row to read it (`DD2LanePortal`
-        // 549), so the scan skips them (the C# register would write a credit
-        // no entry consumes) — bestiary-roster. The five hidden dragonfly
-        // colours fold onto RedDragonfly 599 (`ContentSamples.cs:1043-1047`);
-        // `try_entry_for_npc` keeps the net-id-safe subset (it also feeds
-        // `NpcKind::net_id`), so the sight scan takes `entry_for_npc`'s fold.
-        let entry = match crate::bestiary::try_entry_for_npc(n.kind, n.slime) {
-            Some(e) => e,
-            None
-                if matches!(
-                    n.kind,
-                    NpcKind::BlackDragonfly
-                        | NpcKind::BlueDragonfly
-                        | NpcKind::GreenDragonfly
-                        | NpcKind::OrangeDragonfly
-                        | NpcKind::YellowDragonfly
-                ) =>
-            {
-                entry_for_npc(n.kind, n.slime)
+        // `NPCWasNearPlayerTracker.RegisterWasNearby` (`:32-41`) keys
+        // `NPC.GetBestiaryCreditId()` (`NPC.cs:96754-96757`) on the live
+        // NPC's OWN net id (`ContentSamples.NpcBestiaryCreditIdsByNpcNetIds`),
+        // not the bestiary entry fold: Duck2 363 registers "Duck2"
+        // (`NPCID.cs:11797`) — the second Critter half of 362's Highest
+        // provider (`BestiaryDatabaseNPCsPopulator.cs:633-642`) — and the
+        // hidden dragonfly colours 595-598/600 register their remapped
+        // "RedDragonfly" (`ContentSamples.cs:1029-1033`).
+        let own_net = if n.kind == NpcKind::Slime {
+            n.slime.net_id()
+        } else {
+            match n.kind.cs_id() {
+                u16::MAX => continue,
+                id => id as i32,
             }
-            None => continue,
         };
-        if !app.bestiary.was_seen_near_player(entry.credit_id) {
-            found.push(entry.credit_id);
+        let credit = credit_id_for_net(own_net);
+        if credit.is_empty() {
+            continue;
+        }
+        if !app.bestiary.was_seen_near_player(credit) {
+            found.push(credit);
         }
     }
     for id in found {
@@ -596,11 +674,16 @@ pub fn try_entry_for_npc(
         | NpcKind::GolemFistLeft
         | NpcKind::GolemFistRight
         | NpcKind::GolemHeadFree => NpcKind::Golem,
-        // S1-D-3 W-9: the Hide=true hazards fold onto the boss (the Golem
-        // parts' precedent); the Sharkron 372 keeps its OWN entry (its
-        // kill credit is "Sharkron" — only the UI provider maps onto 370,
-        // `BestiaryDatabaseNPCsPopulator.cs:691`).
-        NpcKind::DetonatingBubble | NpcKind::Sharkron2 => NpcKind::DukeFishron,
+        // C# `ContentSamples.ModifyNPCIds` (`:949-1067`) remaps neither 371
+        // DetonatingBubble nor 373 Sharkron2: their bestiary credit ids are
+        // their own names (`NPCID.cs:11813`/`:11817`), which no entry
+        // provider reads, and neither has a `database.Entries` row (both
+        // Hide=true). `try_entry_for_npc` feeds the death kill-credit
+        // (`world_sim/npcs.rs`), so returning None stops their deaths from
+        // registering a "DukeFishron" kill (the 372 Sharkron keeps its OWN
+        // entry; only its UI provider maps onto 370,
+        // `BestiaryDatabaseNPCsPopulator.cs:613`).
+        NpcKind::DetonatingBubble | NpcKind::Sharkron2 => return None,
         // W4-d37 — the NPCID 211-280 band's Hide=true exclusions
         // (`NPCID.cs`'s NPCBestiaryDrawOffset): the goldfish walker 230
         // (`:616-620`) folds onto the Goldfish (55) credit, the jungle
@@ -1032,16 +1115,95 @@ fn eval_gate(
 }
 
 /// `ContentSamples.NpcBestiaryCreditIdsByNpcNetIds[netId]`
-/// (`ContentSamples.cs:862-873` + `ModifyNPCIds`): the port's roster rows
-/// carry the credit ids verbatim; an id without a row (the unported
-/// override targets) falls back to the raw net id's name lookup the same
-/// way the roster does — `None` keeps the caller on the default ladder.
+/// (`ContentSamples.cs:846-873`: every net id `-65..NPCID.Count` gets
+/// `NPCID.Search.GetName(nPC.netID)`, then `ModifyNPCIds` `:949-1067` remaps
+/// the fold rows): the visible roster rows carry the credit verbatim (the F1
+/// census pins them to the generated `VANILLA_CREDITS`), and the hidden /
+/// unlisted net ids (the `Hide = true` rows: the waterfowl twins
+/// 363/365/603/609, the dragonflies 595-598/600, the gold walker 593, the
+/// Salamander family 495/497/498/500-506, …) resolve through the generated
+/// `NPCID` const table (`lang_tables::NPC_ID`) plus the same `ModifyNPCIds`
+/// remaps instead of falling back to `""`. Out-of-range net ids keep `""`
+/// (the C# dictionary has no key for them).
 pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
-    ENTRIES
+    // `NPCID.Count` = 697: `Initialize` fills `-65..697` (`:849-858`).
+    if !(-65..697).contains(&net_id) {
+        return "";
+    }
+    if let Some(entry) = ENTRIES.iter().find(|e| e.net_id == net_id) {
+        return entry.credit_id;
+    }
+    let Some(base) = crate::lang_tables::NPC_ID
         .iter()
-        .find(|e| e.net_id == net_id)
-        .map(|e| e.credit_id)
-        .unwrap_or("")
+        .find(|(id, _)| *id == net_id)
+        .map(|(_, name)| *name)
+    else {
+        return "";
+    };
+    // `ContentSamples.ModifyNPCIds` (`:949-1067`) — the target credit ids;
+    // no source is itself a remap target, so a single match is exact.
+    match net_id {
+        // `:1005-1011` — 497→496, 495→494, and the 498..=506 loop → 499.
+        495 => "Crawdad",
+        497 => "GiantShelly",
+        498..=506 => "Salamander2",
+        // `:1012-1040`.
+        591 => "TorchZombie",
+        430 => "Zombie",
+        431 => "ZombieEskimo",
+        432 => "PincushionZombie",
+        433 => "SlimedZombie",
+        434 => "SwampZombie",
+        435 => "TwiggyZombie",
+        436 => "FemaleZombie",
+        164 => "WallCreeperWall",
+        236 => "JungleCreeperWall",
+        163 => "BlackRecluseWall",
+        239 => "BloodCrawlerWall",
+        530 => "DesertScorpionWall",
+        449 => "Skeleton",
+        450 => "HeadacheSkeleton",
+        451 => "MisassembledSkeleton",
+        452 => "PantlessSkeleton",
+        595..=598 | 600 => "RedDragonfly",
+        230 => "Goldfish",
+        593 => "GoldGoldfish",
+        -2 => "Slimer",
+        195 => "Nymph",
+        198 => "LihzahrdCrawler",
+        158 => "Vampire",
+        689 => "Owl",
+        568 => "DD2WitherBeastT3",
+        566 => "DD2SkeletonT3",
+        576 => "DD2OgreT3",
+        558 | 559 => "DD2WyvernT3",
+        552 | 553 => "DD2GoblinT3",
+        564 => "DD2DarkMageT3",
+        570 => "DD2DrakinT3",
+        555 | 556 => "DD2GoblinBomberT3",
+        574 => "DD2KoboldFlyerT3",
+        561 | 562 => "DD2JavelinstT3",
+        572 => "DD2KoboldWalkerT3",
+        14 | 15 => "EaterofWorldsHead",
+        306..=314 => "Scarecrow1",
+        // `:952-1004` — the negative net-id remaps.
+        -65..=-56 => "Hornet",
+        -55 | -54 => "ZombieRaincoat",
+        -53..=-46 => "Skeleton",
+        -45 | -44 => "Zombie",
+        -43..=-38 => "DemonEye",
+        -37..=-32 => "Zombie",
+        -31 | -30 => "PincushionZombie",
+        -27 | -26 => "Zombie",
+        -25 | -24 => "Crimslime",
+        -23 | -22 => "Crimera",
+        -21..=-18 => "MossHornet",
+        -17 | -16 => "Hornet",
+        -15 => "ArmoredSkeleton",
+        -14 | -13 => "AngryBones",
+        -12 | -11 => "EaterofSouls",
+        _ => base,
+    }
 }
 
 /// batch-J (e23/c37) gate-based provider dispatch, kept beside main's
@@ -1049,6 +1211,28 @@ pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
 /// the data-driven `bestiary_data::gate` table is the C# populator's
 /// override walk (`BestiaryDatabaseNPCsPopulator.cs:649-730`).
 pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> UnlockState {
+    unlock_state_gate_inner(entry, tracker, None)
+}
+
+/// [`unlock_state_gate`] with the world's 2×3 `NPC.cavernMonsterType` grid
+/// (`World::cavern_monster_type`, `NPC.cs:6585`/`:95268`) for the
+/// `SalamanderShellyDadUICollectionInfoProvider` override
+/// (`BestiaryDatabaseNPCsPopulator.cs:561-564`). The current filter/completion
+/// callers do not thread the grid yet (cross-file wiring pending).
+#[allow(dead_code)] // the world-grid callers (bestiary_filter/completion) are cross-file
+pub fn unlock_state_gate_world(
+    entry: &BestiaryEntryDef,
+    tracker: &WorldBestiary,
+    cavern_monster_type: &[[i32; 3]; 2],
+) -> UnlockState {
+    unlock_state_gate_inner(entry, tracker, Some(cavern_monster_type))
+}
+
+fn unlock_state_gate_inner(
+    entry: &BestiaryEntryDef,
+    tracker: &WorldBestiary,
+    cavern_monster_type: Option<&[[i32; 3]; 2]>,
+) -> UnlockState {
     let gate = crate::bestiary_data::gate(entry.net_id);
     // The generic sight provider covers critter rows the explicit gate table
     // routes as a plain `Common` ladder or does not list at all (e.g.
@@ -1061,7 +1245,62 @@ pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> U
             return critter_unlock_state(entry.credit_id, tracker);
         }
     }
+    // The cavern-family override (`BestiaryDatabaseNPCsPopulator.cs:561-564`
+    // → `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`): 494 Crawdad
+    // / 496 GiantShelly / 499 Salamander2 read the Common ladder on their own
+    // credit, clamped to the minimum across the world's 2×3
+    // `cavernMonsterType` credits when the entry's credit is absent from the
+    // grid.
+    if let Some(grid) = cavern_monster_type {
+        if matches!(entry.net_id, 494 | 496 | 499) {
+            return salamander_shelly_dad_unlock_state(entry, tracker, grid);
+        }
+    }
     eval_gate(gate, entry.quick_unlock, tracker)
+}
+
+/// `SalamanderShellyDadUICollectionInfoProvider.GetEntryUICollectionInfo`
+/// (`SalamanderShellyDadUICollectionInfoProvider.cs:18-29`): the kill ladder
+/// on the entry's credit (`quickUnlock: false`), then — when
+/// `IsIncludedInCurrentWorld()` (`:51-66`) finds no grid cell whose credit
+/// matches — the minimum of the six cells' ladders (`:31-49`, all with the
+/// entry's own `_killCountNeededToFullyUnlock` threshold).
+fn salamander_shelly_dad_unlock_state(
+    entry: &BestiaryEntryDef,
+    tracker: &WorldBestiary,
+    cavern_monster_type: &[[i32; 3]; 2],
+) -> UnlockState {
+    let full = tr_core::bestiary::kills_needed_for(entry.net_id);
+    let own_credit = credit_id_for_net(entry.net_id);
+    let mut included = false;
+    for row in cavern_monster_type {
+        for &net in row {
+            if credit_id_for_net(net) == own_credit {
+                included = true;
+            }
+        }
+    }
+    if included {
+        return get_unlock_state_by_kill_count(
+            tracker.kills.get_kill_count(own_credit),
+            false,
+            full,
+        );
+    }
+    let mut state = UnlockState::CanShowDropsWithDropRates;
+    for row in cavern_monster_type {
+        for &net in row {
+            let cell = get_unlock_state_by_kill_count(
+                tracker.kills.get_kill_count(credit_id_for_net(net)),
+                false,
+                full,
+            );
+            if state > cell {
+                state = cell;
+            }
+        }
+    }
+    state
 }
 
 /// batch-J (e23/c37) completion over the gate providers (kept beside main's
@@ -1116,8 +1355,11 @@ mod tests {
         // Classic (Main.Difficulty 1): the ×1 HP curve leaves the raw value.
         assert_eq!(bestiary_stats(eow, 1.0).hp, raw.hp * 65);
         // K6-13r: an Expert/Master world reads 70 segments (`:50929-50933`);
-        // at Expert the EnemyMaxLifeMultiplier is ×2 (`GameDifficultyData.cs:63`).
-        assert_eq!(bestiary_stats(eow, 2.0).hp, raw.hp * 2 * 70);
+        // at Expert the EnemyMaxLifeMultiplier is ×2 (`GameDifficultyData.cs:63`)
+        // and `ScaleStats_ByDifficulty_Tweaks` cuts the EoW's life to ×0.7
+        // (`NPC.cs:18278-18284` `num2 = 0.7`; `:18515-18521` the banker's
+        // round): 150 × 2 × 0.7 = 210, × 70 segments = 14700.
+        assert_eq!(bestiary_stats(eow, 2.0).hp, raw.hp * 2 * 7 / 10 * 70);
         let dutch = ENTRIES
             .iter()
             .find(|e| e.net_id == 491)
@@ -2130,10 +2372,9 @@ mod tests {
         // Nothing seen: locked.
         assert_eq!(eval_gate(gate, false, &tracker), UnlockState::NotKnownAtAll);
         // The NORMAL peer's sight alone is not enough — the collection
-        // gate holds the entry at 0 (the C# :46-52 early return). The
-        // 357 credit resolves through ENTRIES once the c8 row lands;
-        // today credit_id_for_net(357) is "" so the peer arm is inert —
-        // the OWN sight carries the same max path.
+        // gate holds the entry at 0 (the C# :46-52 early return).
+        // `credit_id_for_net(357)` resolves to "Worm" (the full
+        // `ContentSamples` map), and the OWN sight carries the same max path.
         tracker.set_was_seen_directly("GoldWorm");
         assert_eq!(
             eval_gate(gate, false, &tracker),
@@ -2163,7 +2404,275 @@ mod tests {
         assert!(matches!(crate::bestiary_data::gate(362), Gate::Highest(_)));
     }
 
+    /// F110 c0478 (a04-009) — the kill-only [`unlock_state`] reads the
+    /// provider's CREDIT id and banner chain (`BestiaryDatabaseNPCsPopulator.
+    /// cs:613` passes the folded target `NpcBestiaryCreditIdsByNpcNetIds[value]`
+    /// to `CommonEnemyUICollectionInfoProvider`), and [`unlock_state_world`]
+    /// reads a `Highest` row's chat branch (`TownNPCUICollectionInfoProvider.
+    /// cs:14-20`; the 35/37/68/534 overrides,
+    /// `BestiaryDatabaseNPCsPopulator.cs:676-678`).
+    #[test]
+    fn f110_c0478_unlock_state_reads_the_gate_credit_and_highest_town_chat() {
+        let creeper = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 267)
+            .expect("the Creeper row");
+        // Creeper 267's provider is Common(BrainofCthulhu 266, quick: true)
+        // (`:597-598` + `:613`): its own credit kill does nothing, a
+        // BrainofCthulhu kill jumps straight to tier 4.
+        let mut kills = KillTracker::new();
+        kills.register_kill("Creeper");
+        assert_eq!(
+            unlock_state(creeper, &kills),
+            UnlockState::NotKnownAtAll,
+            "the fold row reads the boss credit, not its own"
+        );
+        kills.register_kill("BrainofCthulhu");
+        assert_eq!(
+            unlock_state(creeper, &kills),
+            UnlockState::CanShowDropsWithDropRates
+        );
+        // completion_percent rides the same fixed path: the fold entry
+        // counts once its boss credit is killed.
+        let mut world = WorldBestiary::new();
+        world.kills.register_kill("BrainofCthulhu");
+        assert!(completion_percent(&world.kills) >= 1.0 / vanilla_roster_len() as f32);
+        // 534 Tortured Soul = Highest(Common 534, Town TaxCollector 441):
+        // the chat unlocks it through the legacy world dispatcher.
+        let soul = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 534)
+            .expect("the Tortured Soul row");
+        let mut b = WorldBestiary::new();
+        assert_eq!(unlock_state_world(soul, &b), UnlockState::NotKnownAtAll);
+        b.set_was_chat_with_directly("TaxCollector");
+        assert_eq!(
+            unlock_state_world(soul, &b),
+            UnlockState::CanShowDropsWithDropRates
+        );
+        // 37 Old Man = Highest(Town 37, Town 54, Common 35 quick): the chat
+        // proves a Town half; one SkeletronHead kill proves the Common half.
+        let old_man = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 37)
+            .expect("the Old Man row");
+        let mut b2 = WorldBestiary::new();
+        assert_eq!(unlock_state_world(old_man, &b2), UnlockState::NotKnownAtAll);
+        b2.set_was_chat_with_directly("OldMan");
+        assert_eq!(
+            unlock_state_world(old_man, &b2),
+            UnlockState::CanShowDropsWithDropRates
+        );
+        let mut b3 = WorldBestiary::new();
+        b3.kills.register_kill("SkeletronHead");
+        assert_eq!(
+            unlock_state_world(old_man, &b3),
+            UnlockState::CanShowDropsWithDropRates,
+            "the Highest Common(35, quick) half reads SkeletronHead"
+        );
+    }
 
+    /// F110 c0479 (a04-010) — `NPC.ScaleStats`'s gate (`NPC.cs:18192`) and the
+    /// Expert+hardmode bump (`:18195-18198` → `:18557-18605`):
+    /// WindyBalloon 594 (1 HP, 0 damage, no NeedsExpertScaling) is untouched
+    /// at Expert (hp 1, kb 0.3); Zombie 3 scales by the difficulty curves
+    /// alone pre-hardmode (45×2 / 14×2 / 60×2.5) and takes the hardmode bump
+    /// when `Main.hardMode` is set (num = 14+6+45/4 = 31 < 80 → ×2: life 99,
+    /// damage 25, defense 12, value 96; then Expert ×2 / ×2 / ×2.5).
+    #[test]
+    fn f110_c0479_bestiary_stats_applies_the_scale_stats_gate_and_expert_hardmode() {
+        let balloon = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 594)
+            .expect("the Windy Balloon row");
+        let raw = crate::npc::entry_stats(balloon.kind, SlimeVariant::Blue);
+        assert_eq!((raw.hp, raw.damage), (1, 0));
+        assert_eq!(raw.kb, 0.3);
+        let card = bestiary_stats(balloon, 2.0);
+        assert_eq!(card.hp, 1, "594 fails the ScaleStats gate — no ×2 life");
+        assert_eq!(card.damage, 0);
+        assert_eq!(card.kb, raw.kb, "594 kb stays 0.3 (no ×0.9)");
+        // Zombie 3: life 45 / damage 14 / defense 6 / value 60.
+        let zombie = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 3)
+            .expect("the Zombie row");
+        let pre = bestiary_stats_with_env(zombie, 2.0, false, false);
+        assert_eq!((pre.hp, pre.damage, pre.defense), (90, 28, 6));
+        assert_eq!(pre.value, 150.0, "60 × 2.5");
+        let hard = bestiary_stats_with_env(zombie, 2.0, true, false);
+        assert_eq!((hard.hp, hard.damage, hard.defense), (198, 50, 12));
+        assert_eq!(hard.value, 240.0, "96 × 2.5");
+        let hard_plant = bestiary_stats_with_env(zombie, 2.0, true, true);
+        assert_eq!(
+            (hard_plant.hp, hard_plant.damage, hard_plant.defense),
+            (296, 74, 18),
+            "num2 = 100 → ×3 bump: life 148 × 2, damage 37 × 2, defense 18"
+        );
+        assert_eq!(hard_plant.value, 360.0, "144 × 2.5");
+        // A NeedsExpertScaling projectile (371 DetonatingBubble): 1 HP / 100
+        // damage, no HP-curve scaling; the Expert 0.75 tweak hits damage.
+        let bubble = BestiaryEntryDef {
+            credit_id: "DetonatingBubble",
+            net_id: 371,
+            kind: NpcKind::DetonatingBubble,
+            variant: None,
+            quick_unlock: false,
+            name: "Detonating Bubble",
+        };
+        let card = bestiary_stats(&bubble, 2.0);
+        assert_eq!(card.hp, 1, "ProjectileNPC skips the life curve");
+        assert_eq!(card.damage, 150, "100 × 2 × 0.75 tweak");
+    }
+
+    /// F110 c0480 (a04-008) — C# `ContentSamples.ModifyNPCIds`
+    /// (`ContentSamples.cs:949-1067`) remaps neither 371 DetonatingBubble nor
+    /// 373 Sharkron2: their credit ids are their own names
+    /// (`NPCID.cs:11813`/`:11817`) and no entry provider reads them, so a
+    /// death must not credit "DukeFishron" (370). `try_entry_for_npc` feeds
+    /// the death kill-credit (`world_sim/npcs.rs`), so both return None.
+    #[test]
+    fn f110_c0480_sharkron2_and_detonating_bubble_do_not_credit_duke_fishron() {
+        assert!(try_entry_for_npc(NpcKind::Sharkron2, SlimeVariant::Blue).is_none());
+        assert!(try_entry_for_npc(NpcKind::DetonatingBubble, SlimeVariant::Blue).is_none());
+        assert_eq!(credit_id_for_net(373), "Sharkron2");
+        assert_eq!(credit_id_for_net(371), "DetonatingBubble");
+        let duke = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 370)
+            .expect("the Duke Fishron row");
+        assert_eq!(duke.credit_id, "DukeFishron");
+        assert!(duke.quick_unlock, "370 is the boss quick-unlock row");
+    }
+
+    /// F110 c0482 (a04-011) — the hidden waterfowl twins' credit ids come
+    /// from the full `NpcBestiaryCreditIdsByNpcNetIds` map
+    /// (`ContentSamples.cs:846-873`; `ModifyNPCIds` leaves 363/365/603/609
+    /// untouched → "Duck2"/"DuckWhite2"/"Seagull2"/"Grebe2",
+    /// `NPCID.cs:11797`/`:11801`/`:12277`/`:12289`), so each
+    /// `HighestOfMultipleUICollectionInfoProvider` twin half
+    /// (`BestiaryDatabaseNPCsPopulator.cs:633-642`) reads a real sight key.
+    #[test]
+    fn f110_c0482_the_waterfowl_twin_credit_ids_resolve_in_the_highest_gate() {
+        assert_eq!(credit_id_for_net(363), "Duck2");
+        assert_eq!(credit_id_for_net(365), "DuckWhite2");
+        assert_eq!(credit_id_for_net(603), "Seagull2");
+        assert_eq!(credit_id_for_net(609), "Grebe2");
+        for (net, own, hidden) in [
+            (362, "Duck", "Duck2"),
+            (364, "DuckWhite", "DuckWhite2"),
+            (602, "Seagull", "Seagull2"),
+            (608, "Grebe", "Grebe2"),
+        ] {
+            let entry = ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .unwrap_or_else(|| panic!("roster carries net {net}"));
+            assert_eq!(credit_id_for_net(net), own, "net {net} own credit");
+            let mut by_hidden = WorldBestiary::new();
+            by_hidden.set_was_seen_directly(hidden);
+            assert_eq!(
+                unlock_state_gate(entry, &by_hidden),
+                UnlockState::CanShowDropsWithDropRates,
+                "{net}: the hidden twin sight {hidden} unlocks"
+            );
+            assert_eq!(
+                unlock_state_world(entry, &by_hidden),
+                UnlockState::CanShowDropsWithDropRates,
+                "{net}: the world dispatcher agrees"
+            );
+            let mut by_own = WorldBestiary::new();
+            by_own.set_was_seen_directly(own);
+            assert_eq!(
+                unlock_state_gate(entry, &by_own),
+                UnlockState::CanShowDropsWithDropRates,
+                "{net}: the own sight {own} unlocks"
+            );
+            assert_eq!(
+                unlock_state_gate(entry, &WorldBestiary::new()),
+                UnlockState::NotKnownAtAll
+            );
+        }
+        // `ModifyNPCIds` hidden folds: 593 → 592 ("GoldGoldfish", `:1049`),
+        // the 595-598/600 dragonflies → 599 "RedDragonfly" (`:1029-1033`).
+        assert_eq!(credit_id_for_net(593), "GoldGoldfish");
+        assert_eq!(credit_id_for_net(595), "RedDragonfly");
+        assert_eq!(credit_id_for_net(600), "RedDragonfly");
+    }
+
+    /// F110 c0483 (a04-012) — the Salamander/Shelly/Dad provider
+    /// (`BestiaryDatabaseNPCsPopulator.cs:561-564` →
+    /// `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`): 494/496/499
+    /// read their own kill ladder when the credit is in the world's 2×3
+    /// `cavernMonsterType` grid, else the minimum of the six grid credits'
+    /// ladders (same entry threshold).
+    #[test]
+    fn f110_c0483_salamander_family_clamps_to_the_cavern_monster_grid() {
+        let crawdad = ENTRIES.iter().find(|e| e.net_id == 494).unwrap();
+        let shelly = ENTRIES.iter().find(|e| e.net_id == 496).unwrap();
+        let salamander = ENTRIES.iter().find(|e| e.net_id == 499).unwrap();
+        // Grid A: 494/495 both map to "Crawdad", 499/502/506 to "Salamander2".
+        let grid_with_crawdad = [[494, 495, 494], [499, 502, 506]];
+        let mut t = WorldBestiary::new();
+        t.kills.set_kill_count_directly("Crawdad", 10);
+        assert_eq!(
+            unlock_state_gate_world(crawdad, &t, &grid_with_crawdad),
+            UnlockState::CanShowStats,
+            "included → own ladder (10 = 50/5)"
+        );
+        assert_eq!(
+            unlock_state_gate(crawdad, &t),
+            UnlockState::CanShowStats,
+            "the 2-arg gate keeps its plain ladder"
+        );
+        // Grid B: only GiantShelly (496/497) + Salamander2 (498/500/501):
+        // the Crawdad credit is absent → min over the six grid ladders.
+        let grid_without_crawdad = [[496, 497, 496], [498, 500, 501]];
+        let mut t2 = WorldBestiary::new();
+        t2.kills.set_kill_count_directly("Crawdad", 50);
+        t2.kills.set_kill_count_directly("GiantShelly", 50);
+        t2.kills.set_kill_count_directly("Salamander2", 10);
+        assert_eq!(
+            unlock_state_gate_world(crawdad, &t2, &grid_without_crawdad),
+            UnlockState::CanShowStats,
+            "absent family clamps to the weakest grid ladder (10 = fifth)"
+        );
+        let mut t3 = WorldBestiary::new();
+        t3.kills.set_kill_count_directly("GiantShelly", 50);
+        t3.kills.set_kill_count_directly("Salamander2", 50);
+        assert_eq!(
+            unlock_state_gate_world(crawdad, &t3, &grid_without_crawdad),
+            UnlockState::CanShowDropsWithDropRates,
+            "all grid ladders full → tier 4 even with zero Crawdad kills"
+        );
+        // 496 GiantShelly is included when a hidden 497 GiantShelly2 cell is
+        // present (`ContentSamples.cs:1005` [497] = [496]).
+        let grid_shelly_hidden = [[497, 497, 496], [496, 497, 496]];
+        let mut t4 = WorldBestiary::new();
+        t4.kills.set_kill_count_directly("GiantShelly", 1);
+        assert_eq!(
+            unlock_state_gate_world(shelly, &t4, &grid_shelly_hidden),
+            UnlockState::CanShowPortraitOnly,
+            "497 counts as the included GiantShelly credit"
+        );
+        // 499 Salamander2 is included when any 498..=506 cell is present
+        // (every variant folds to "Salamander2", `ContentSamples.cs:1007-1011`).
+        let grid_salamander = [[498, 500, 501], [502, 503, 506]];
+        let mut t5 = WorldBestiary::new();
+        t5.kills.set_kill_count_directly("Salamander2", 25);
+        assert_eq!(
+            unlock_state_gate_world(salamander, &t5, &grid_salamander),
+            UnlockState::CanShowDropsWithoutDropRates,
+            "own ladder: 50/2 = 25 kills → tier 3"
+        );
+        let mut t6 = WorldBestiary::new();
+        t6.kills.set_kill_count_directly("Salamander2", 50);
+        assert_eq!(
+            unlock_state_gate_world(salamander, &t6, &grid_shelly_hidden),
+            UnlockState::NotKnownAtAll,
+            "a grid with no Salamander credit clamps to 0"
+        );
+    }
 }
 
 /// W4-c7 SEAL (research/350) — the critter-family cross-lane receipts,
