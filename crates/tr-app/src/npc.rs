@@ -20992,26 +20992,28 @@ impl Npc {
                 }
             }
             NpcKind::GolemHead => {
-                // `FindFrame`'s case 246 (`NPC.cs:72931-72961`): the mouth
-                // row rides the fireball window (the first/last 20 of the
-                // 300 cadence — `:31178`'s window with the localAI[0]
-                // writes at `:31181`/`:31186` (phase 0) and
-                // `:31240`/`:31244` (phase 1), folded: the port tests the
-                // window directly); in phase 1 the head-turn rows ride
-                // `localAI[1]` (`npc.head_turn`): +4 on the left side
-                // (`:72953-72955`), +2 on the right (`:72957-72959`),
-                // NOTHING in-band (`:31223`'s zero — the three-way the
-                // v1 missed).
-                let mouth = self.ai[1] < 20.0 || self.ai[1] > 280.0;
-                let mut row = if mouth { 1 } else { 0 };
-                if self.ai[0] == 1.0 {
+                // `FindFrame`'s case 246 (`NPC.cs:73879-73910`): the mouth
+                // row reads the STORED `localAI[0]` flag written by the AI
+                // (`:31442`/`:31447` phase 0, `:31500`/`:31504` phase 1) —
+                // NOT recomputed from the post-override `ai[1]`. Both the
+                // `ai[0] == 0` and `ai[0] == 1` arms pick
+                // `localAI[0] == 1f ? num : 0`; only the `ai[0] == 1` arm
+                // adds the head-turn rows off `localAI[1]` (`head_turn`,
+                // mirrored by `golem_head_step`): +4 on the left side
+                // (`:73901-73904`), +2 on the right (`:73905-73908`), NOTHING
+                // in-band. Any other `ai[0]` leaves `frame.Y` untouched
+                // (`:73880-73909`).
+                if self.ai[0] == 0.0 {
+                    self.frame = if self.local_ai[0] == 1.0 { 1 } else { 0 };
+                } else if self.ai[0] == 1.0 {
+                    let mut row = if self.local_ai[0] == 1.0 { 1 } else { 0 };
                     row += match self.head_turn {
                         -1 => 4,
                         1 => 2,
                         _ => 0,
                     };
+                    self.frame = row;
                 }
-                self.frame = row;
             }
             NpcKind::GoblinTinkerer => {
                 // The humanoid-group walk (the Tinkerer 107 rides the
@@ -46286,10 +46288,11 @@ mod tests {
 
     #[test]
     fn the_golem_head_turn_rows_and_free_head_mouth_row() {
-        // `FindFrame` cases 246/249 (`NPC.cs:72931-72981`): the mouth row
-        // rides the 300-cadence window; the attached head's phase-1 rows
-        // add the three-way `localAI[1]` turn (+4 left / +2 right / 0
-        // in-band); the free head carries the mouth row alone.
+        // `FindFrame` cases 246/249 (`NPC.cs:73879-73924`): the mouth row
+        // reads the STORED `localAI[0]` flag (not a recomputed `ai[1]`
+        // window); the attached head's phase-1 rows add the three-way
+        // `localAI[1]` turn (+4 left / +2 right / 0 in-band); the free head
+        // carries the mouth row alone.
         let mut w = ground_air();
         w.golem_present = true;
         w.golem_x = 100.0 * 16.0;
@@ -46310,24 +46313,48 @@ mod tests {
         head.update_golem(&w, &player);
         head.find_frame();
         assert_eq!(head.head_turn, 0, "the in-band turn");
+        assert_eq!(head.local_ai[0], 1.0, "the stored mouth flag");
         assert_eq!(head.frame, 1, "the mouth row without the turn offset");
-        // The player to the left: -1 -> +4; mid-cadence -> the closed
-        // mouth (row 0 + 4).
+        // The player to the left: -1 -> +4. `FindFrame` case 246 reads the
+        // STORED `localAI[0]` flag (`NPC.cs:73882`/`:73893`), NOT a
+        // recomputed `ai[1]` window: the tick stored 1, so overriding
+        // `ai[1]` to mid-cadence keeps the open-mouth base row 1 -> 1 + 4.
         player.x = (100.0 * 16.0 - 200.0) as f32;
         head.update_golem(&w, &player);
+        assert_eq!(head.local_ai[0], 1.0, "the tick stored the open mouth");
         head.ai[1] = 150.0;
         head.find_frame();
         assert_eq!(head.head_turn, -1, "the left turn");
-        assert_eq!(head.frame, 4, "the +4 row");
-        // The player to the right: +1 -> +2 with the mouth open.
+        assert_eq!(head.frame, 5, "the open-mouth +4 row (1 + 4)");
+        // The stored closed flag drops the base row: 0 + 4.
+        head.local_ai[0] = 0.0;
+        head.find_frame();
+        assert_eq!(head.frame, 4, "the closed-mouth +4 row (0 + 4)");
+        // The player to the right: +1 -> +2. The tick stored the closed
+        // flag (pre-override `ai[1]` = 150 was mid-cadence), so overriding
+        // to 295 does not open the mouth: 0 + 2.
         player.x = (100.0 * 16.0 + 200.0) as f32;
         head.update_golem(&w, &player);
+        assert_eq!(head.local_ai[0], 0.0, "the tick stored the closed mouth");
         head.ai[1] = 295.0;
         head.find_frame();
         assert_eq!(head.head_turn, 1, "the right turn");
-        assert_eq!(head.frame, 3, "the mouth +2 row");
+        assert_eq!(head.frame, 2, "the closed-mouth +2 row (0 + 2)");
+        // The stored open flag adds the mouth row: 1 + 2.
+        head.local_ai[0] = 1.0;
+        head.find_frame();
+        assert_eq!(head.frame, 3, "the open-mouth +2 row (1 + 2)");
+        // Phase 0 (`ai[0] == 0`) reads the same stored flag with no turn
+        // offsets (`NPC.cs:73880-73890`).
+        head.ai[0] = 0.0;
+        head.local_ai[0] = 1.0;
+        head.find_frame();
+        assert_eq!(head.frame, 1, "the phase-0 open mouth");
+        head.local_ai[0] = 0.0;
+        head.find_frame();
+        assert_eq!(head.frame, 0, "the phase-0 closed mouth");
         // The free head: case 249's mouth-only rows, no turn — R23 G5:
-        // the row reads the STORED `localAI[0]` flag (`NPC.cs:72963`),
+        // the row reads the STORED `localAI[0]` flag (`NPC.cs:73912`),
         // not a recomputed ai[1] window.
         let mut free = Npc::new(NpcKind::GolemHeadFree, 100.0 * 16.0, 100.0 * 16.0, -1, 0.0);
         free.hp = free.max_hp;
