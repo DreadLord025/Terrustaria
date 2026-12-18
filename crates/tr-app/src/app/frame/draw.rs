@@ -383,6 +383,119 @@ fn cloud_bg_ramp_view_top(draw_cam_y: f32, screen_h: f32, bg_zoom: f32) -> f32 {
     draw_cam_y - screen_h * 0.5 / bg_zoom
 }
 
+/// c0135 — the cached tile pass's `GetTileDrawData` per-frame environment
+/// inputs the G6 `WorldFrameKey` omitted (`drawdata_cases_b.rs`):
+/// `PressurePlateHelper.PressurePlatesPressed` (case 428,
+/// `TileDrawing.cs:5605-5611`) and `BirthdayParty.PartyIsUp` (case 455,
+/// `TileDrawing.cs:5397-5408`; the echo-sight case 541's
+/// `_shouldShowInvisibleBlocks` already rides `light_params.
+/// draw_invisible_walls`). Gated on an active 428/455 cell in the view rect
+/// (the `tile_anim` convention): a plate/monolith-free view returns 0 and
+/// keeps the pre-wiring key bit-for-bit. The hash is FNV-1a over each
+/// relevant cell (kind, coords, pressed/party bit), so the value changes
+/// whenever a visible plate shifts frame or the party gate flips.
+fn tile_wiring_key(
+    world: &tr_core::World,
+    vx0: i32,
+    vx1: i32,
+    vy0: i32,
+    vy1: i32,
+    wiring: &tr_core::wiring::Wiring,
+    party_is_up: bool,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut any = false;
+    let mut h = FNV_OFFSET;
+    let mut mix = |h: &mut u64, v: u64| {
+        for b in v.to_le_bytes() {
+            *h = (*h ^ b as u64).wrapping_mul(FNV_PRIME);
+        }
+    };
+    for ty in vy0..=vy1 {
+        for tx in vx0..=vx1 {
+            let Some(t) = world.tile(tx, ty) else {
+                continue;
+            };
+            if !t.active() {
+                continue;
+            }
+            match t.kind {
+                428 => {
+                    any = true;
+                    mix(&mut h, 428);
+                    mix(&mut h, tx as i64 as u64);
+                    mix(&mut h, ty as i64 as u64);
+                    mix(&mut h, wiring.plate_is_pressed(tx, ty) as u64);
+                }
+                455 => {
+                    any = true;
+                    mix(&mut h, 455);
+                    mix(&mut h, tx as i64 as u64);
+                    mix(&mut h, ty as i64 as u64);
+                    mix(&mut h, party_is_up as u64);
+                }
+                _ => {}
+            }
+        }
+    }
+    if any {
+        h
+    } else {
+        0
+    }
+}
+
+/// c0149 — `Main.frameRate` (`Main.cs:17264`): the `fpsCount` accumulated
+/// over the trailing one-second `fpsTimer` window (`:17237-17265`; each
+/// draw increments the count, the `ElapsedMilliseconds >= 1000` check runs
+/// after the increment so the crossing frame is counted, and `Restart()`
+/// drops the overshoot). The port's `frame_history` holds one wall ms
+/// sample per drawn frame (capped at 240): walk it newest-first until the
+/// accumulated window reaches 1000 ms; fewer than a full second (history
+/// still short of the cap) leaves the rate at 0 like the C#'s pre-first-
+/// second `frameRate`. If the 240-sample cap itself spans under a second
+/// (uncapped > 240 fps) the capped window is scaled to a per-second rate.
+fn frame_rate_from_history(history: &std::collections::VecDeque<f32>) -> u32 {
+    const HISTORY_CAP: usize = 240;
+    let mut acc = 0.0f32;
+    let mut frames = 0u32;
+    for ms in history.iter().rev() {
+        acc += ms.max(0.0);
+        frames += 1;
+        if acc >= 1000.0 {
+            break;
+        }
+    }
+    if acc >= 1000.0 {
+        return frames;
+    }
+    if history.len() >= HISTORY_CAP && acc > 0.0 {
+        return ((frames as f32) * 1000.0 / acc).round() as u32;
+    }
+    0
+}
+
+/// c0149 — `Main.DrawFPS` (`Main.cs:21910-21943`): `frameRate + "fps " +
+/// updateRate + "ups"`, then `" (" + (Liquid.numLiquid +
+/// LiquidBuffer.numLiquidBuffer) + ")"` (`:21915`, the port's
+/// `LiquidSystem::num_liquid_total`), then `" (" + (int)(gfxQuality * 100f)
+/// + "%)"` (`:21916`). `Main.debugWords` (`:686`) has no writer anywhere in
+/// 1.4.6.2 (always `""`), so the `" " + debugWords` tail (`:21930`) adds no
+/// glyphs; the client-only ping/net-diagnostics suffixes (`:21917-21928`)
+/// have no port state.
+fn draw_fps_text(
+    frame_rate: u32,
+    update_rate: u32,
+    liquid_count: usize,
+    gfx_quality: f32,
+) -> String {
+    format!(
+        "{frame_rate}fps {update_rate}ups ({liquid_count}) ({}%)",
+        (gfx_quality * 100.0) as i32
+    )
+}
+
 /// `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149`): `vector2 =
 /// Utils.Round(_zoom / (1f / 128f)) * (1f / 128f)` — the view zoom snapped to
 /// 1/128 with banker's rounding (`Utils.Round` = `Math.Round`,
@@ -2781,7 +2894,7 @@ impl App {
                                     })
                                 })
                             });
-                            if any_cage {
+                            let mut out = if any_cage {
                                 // Mix the cage key into the tile-animator key
                                 // with one more FNV round so the two inputs
                                 // cannot collide with a tile-only state.
@@ -2793,7 +2906,32 @@ impl App {
                                 h
                             } else {
                                 base
+                            };
+                            // c0135: `draw_tiles` also feeds `CaseEnv`'s
+                            // per-frame wiring/party inputs (`&self.wiring`,
+                            // `party_is_up`) into `drawdata_cases_b` — plates
+                            // 428 and monolith 455 (echo sight 541 already
+                            // rides `light_params`). Fold their gated hash into
+                            // this same u64 slot (no `WorldFrameKey` field
+                            // addition: `app/mod.rs` is outside this bin); a
+                            // gated-off view keeps the pre-wiring key
+                            // bit-for-bit.
+                            let wiring = tile_wiring_key(
+                                world,
+                                vx0,
+                                vx1,
+                                vy0,
+                                vy1,
+                                &self.wiring,
+                                crate::world_events::party_is_up(&self.world_events),
+                            );
+                            if wiring != 0 {
+                                for b in wiring.to_le_bytes() {
+                                    out ^= b as u64;
+                                    out = out.wrapping_mul(0x0000_0100_0000_01b3);
+                                }
                             }
+                            out
                         },
                         // W4-d58: the chest lid frames feed the chest
                         // rewrite's source rects inside the cached range
@@ -3183,9 +3321,6 @@ impl App {
                         // (`Main.cs:54282`, a17-bg-02-1/-08-1).
                         if player.as_ref().is_some_and(|p| p.blind) { 1.0 } else { 1.2 },
                     );
-                    // `Main.cs:62217`: `ScreenDarkness.DrawBack` sits right after
-                    // `Overlays.Scene.Draw(Background)`.
-                    crate::render::screen_fx::draw_darkness_back(renderer, screen, scene_state);
                     // The LanternSky is f40's `render/lantern_sky.rs`
                     // depth-band module (the surviving form at the merge,
                     // research/114 §1b); the c39 lantern batch that drew in
@@ -3198,6 +3333,11 @@ impl App {
                     // a front screen. The sky, parallax and menu backdrop above
                     // stay; the front layout's own background comes from B09.
                     if !is_front {
+                    // `Main.cs:63922`: `ScreenDarkness.DrawBack` sits right
+                    // after `Overlays.Scene.Draw(Background)` and AFTER the
+                    // `gameMenu` return (`:63822-63835`), so the wash belongs
+                    // to the world pass only (c0134).
+                    crate::render::screen_fx::draw_darkness_back(renderer, screen, scene_state);
                     draw_phase("world");
                     // S1-G-13 consumers: the gated path renders the world
                     // through the layer family at the present site (the
@@ -3693,14 +3833,17 @@ impl App {
                     // key stay untouched; the C# draws them between the tile
                     // layers — the port's fused pass keeps the documented
                     // z-order approximation (ANALYSIS "The pylon/trophy/
-                    // void-lens passes"). The `tileFrameCounter[597]/[491]`
-                    // stand-ins are the update-count wraps (`Main.cs:19284`,
-                    // `:19227` — the animator is unported).
+                    // void-lens passes"). The pylon/void-lens frame counters
+                    // are the animator's raw `Main.tileFrameCounter[597]`/
+                    // `[491]` (`Main.cs:19564-19567`/`:19507-19510`, ticked
+                    // pre-gate every 60 Hz by `App::animate_tiles_phase`; the
+                    // old `game_update_count` wraps froze with the world-step
+                    // gate and started the lens at 16 — F493 c2183/c2184).
                     {
                         let special_env = crate::render::pylons::SpecialEnv {
                             global_time: anim_time % 3600.0,
-                            pylon_counter: self.game_update_count % 64,
-                            lens_counter: self.game_update_count % 40,
+                            pylon_counter: self.tile_anim.tile_frame_counter[597].max(0) as u32,
+                            lens_counter: self.tile_anim.tile_frame_counter[491].max(0) as u32,
                             show_invisible,
                         };
                         // W4-f6 wiring: the special-tile dust rolls — the
@@ -3995,64 +4138,111 @@ impl App {
                     // the fused `draw_tiles` behind-gore seam, under both tile
                     // layers (`:64998` non-solid / `:65013` solid).
 
-                    // `Main.cs:62316-62317`: `DrawInfernoRings` then
+                    // `Main.cs:64021-64022`: `DrawInfernoRings` then
                     // `DrawPaladinsShield`, after the over-wire cached
-                    // projectiles (`:62315`) and before `DrawLensFlare`.
-                    // `FocusHelper.AllowPlayerToEmitEffects` (`FocusHelper.cs:29`)
-                    // is `!WorldUpdateStepper.DrawnThisUpdate` — the ring
+                    // projectiles and before `DrawLensFlare`. `FocusHelper.
+                    // AllowPlayerToEmitEffects` (`FocusHelper.cs:29`) is
+                    // `!WorldUpdateStepper.DrawnThisUpdate` — the ring
                     // animation advances only on a frame that did not step.
-                    if let Some(p) = player.as_mut() {
-                        crate::render::screen_fx::draw_inferno_rings(
-                            renderer,
-                            lookups,
-                            p,
-                            draw_cam,
-                            world_zoom,
-                            screen,
-                            !self.stepper.drawn_this_update,
-                        );
-                    }
-                    // `Main.cs:66041-66043`: the walk covers every player
-                    // slot, not just `Main.myPlayer`. A remote peer whose
-                    // synced buffs carry `116 Inferno` (`Player.cs:10287-10289`)
-                    // draws its own rings and keeps its own ring counters
-                    // (`flameRingScale`/`flameRingRot`, `Player.cs:934-936`).
+                    //
+                    // c0136 — `Main.DrawInfernoRings` (`Main.cs:66041-66086`)
+                    // is ONE `for (int i = 0; i < 255; i++)` slot walk: the
+                    // local player draws at its own `Main.myPlayer` slot and
+                    // the peers at theirs, in ascending slot order. The
+                    // emitters are therefore collected with their slot ids,
+                    // sorted, drawn once, and each ring's counters written
+                    // back to its own slot. A remote peer whose synced buffs
+                    // carry `116 Inferno` (`Player.cs:10287-10289`) draws its
+                    // own rings; `flameRingScale`/`flameRingRot` live per slot
+                    // (`Player.cs:934-936`).
                     {
                         let allow_emit = !self.stepper.drawn_this_update;
-                        let mut peers: Vec<_> = remote_players
+                        let has_remote_inferno = remote_players
                             .values()
-                            .filter(|rp| rp.buffs.contains(&116) && !rp.dead)
-                            .map(|rp| crate::render::screen_fx::InfernoRingEmitter {
-                                center: [
-                                    rp.x + crate::player::WIDTH * 0.5,
-                                    rp.y + crate::player::HEIGHT * 0.5,
-                                ],
-                                inferno: true,
-                                dead: false,
-                                scale: rp.flame_ring_scale,
-                                rot: rp.flame_ring_rot,
-                            })
-                            .collect();
-                        if !peers.is_empty() {
+                            .any(|rp| rp.buffs.contains(&116) && !rp.dead);
+                        if !has_remote_inferno {
+                            // Lone emitter (the pre-existing fast path; the
+                            // slot order is trivial with no peers).
+                            if let Some(p) = player.as_mut() {
+                                crate::render::screen_fx::draw_inferno_rings(
+                                    renderer,
+                                    lookups,
+                                    p,
+                                    draw_cam,
+                                    world_zoom,
+                                    screen,
+                                    allow_emit,
+                                );
+                            }
+                        } else {
+                            // `(slot, remote map key, emitter)`: `None` = the
+                            // local player.
+                            let mut entries: Vec<(
+                                u32,
+                                Option<u32>,
+                                crate::render::screen_fx::InfernoRingEmitter,
+                            )> = Vec::new();
+                            if let Some(p) = player.as_mut() {
+                                let (cx, cy) = p.center();
+                                entries.push((
+                                    self.local_id,
+                                    None,
+                                    crate::render::screen_fx::InfernoRingEmitter {
+                                        center: [cx, cy],
+                                        inferno: p.inferno,
+                                        dead: p.dead,
+                                        scale: p.flame_ring_scale,
+                                        rot: p.flame_ring_rot,
+                                    },
+                                ));
+                            }
+                            for (&key, rp) in remote_players.iter() {
+                                if rp.buffs.contains(&116) && !rp.dead {
+                                    entries.push((
+                                        rp.id,
+                                        Some(key),
+                                        crate::render::screen_fx::InfernoRingEmitter {
+                                            center: [
+                                                rp.x + crate::player::WIDTH * 0.5,
+                                                rp.y + crate::player::HEIGHT * 0.5,
+                                            ],
+                                            inferno: true,
+                                            dead: false,
+                                            scale: rp.flame_ring_scale,
+                                            rot: rp.flame_ring_rot,
+                                        },
+                                    ));
+                                }
+                            }
+                            entries.sort_by_key(|(slot, _, _)| *slot);
+                            let owners: Vec<Option<u32>> =
+                                entries.iter().map(|(_, key, _)| *key).collect();
+                            let mut emitters: Vec<crate::render::screen_fx::InfernoRingEmitter> =
+                                entries.into_iter().map(|(_, _, e)| e).collect();
                             crate::render::screen_fx::draw_inferno_rings_multi(
                                 renderer,
                                 lookups,
-                                &mut peers,
+                                &mut emitters,
                                 draw_cam,
                                 world_zoom,
                                 screen,
                                 allow_emit,
                             );
-                            // The emitters and this walk use the same filter
-                            // over the same unmodified map, so the zip pairs
-                            // each peer with its own counters.
-                            for (rp, e) in remote_players
-                                .values_mut()
-                                .filter(|rp| rp.buffs.contains(&116) && !rp.dead)
-                                .zip(peers)
-                            {
-                                rp.flame_ring_scale = e.scale;
-                                rp.flame_ring_rot = e.rot;
+                            for (owner, e) in owners.into_iter().zip(emitters.iter()) {
+                                match owner {
+                                    None => {
+                                        if let Some(p) = player.as_mut() {
+                                            p.flame_ring_scale = e.scale;
+                                            p.flame_ring_rot = e.rot;
+                                        }
+                                    }
+                                    Some(key) => {
+                                        if let Some(rp) = remote_players.get_mut(&key) {
+                                            rp.flame_ring_scale = e.scale;
+                                            rp.flame_ring_rot = e.rot;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4202,6 +4392,45 @@ impl App {
                             },
                         );
                     }
+                    // `DrawInterface_7_TownNPCHouseBanners` (`Main.cs:45929-45933`
+                    // layer; body `:47447-47459`; `DrawNPCHousesInWorld`
+                    // `:41791-41915`): the world housing banners draw while
+                    // `EquipPage == 1` (the housing tab). The hover boxes park on
+                    // the App for the right-click kick-out (`Main.cs:41907-41911`,
+                    // W4-g21 batch 4 host 53).
+                    //
+                    // c0139 — C# draws the combat/popup texts (`:64045-64113`)
+                    // BEFORE `DrawInterface` (`:64143`), whose house-banner layer
+                    // (`:45929-45933`) therefore paints OVER them. The port's fx
+                    // range draws before the ui range (`sprite.rs:2460-2499`), so
+                    // the banner quads are queued into fx and immediately moved
+                    // into ui here — after the combat/popup-text pushes above and
+                    // before the layer-13/14 interface passes below (layer 7 <
+                    // 13/14 in the C# list).
+                    if self.equip_page == 1 && !self.hide_ui {
+                        let house_fx_start = renderer.fx.len();
+                        let banners = crate::house_banners::draw_house_banners(
+                            renderer,
+                            lookups,
+                            world,
+                            npcs,
+                            &self.town_rooms,
+                            light,
+                            &style,
+                            anim_time,
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                        );
+                        if renderer.fx.len() > house_fx_start {
+                            let moved: Vec<_> =
+                                renderer.fx.drain(house_fx_start..).collect();
+                            renderer.ui.extend(moved);
+                        }
+                        self.house_banners = banners;
+                    } else {
+                        self.house_banners.clear();
+                    }
                     // `DrawInterface_13_AchievementCompletePopups`
                     // (`:45943-45947` in this revision, body `:47376-47379`):
                     // the unlock toasts draw at layer 13 — AFTER the fancy UI
@@ -4283,28 +4512,8 @@ impl App {
                         // rects so the WaterDistortion filter's water pass is
                         // the identity (the front screen draws no water).
                         scratch.water_rects.clear();
-                    }
-
-                    // `DrawInterface_7_TownNPCHouseBanners` (`Main.cs:46214-46222`,
-                    // `DrawNPCHousesInWorld` `:40711-40832`): the world housing
-                    // banners draw while `EquipPage == 1` (the housing tab). The
-                    // hover boxes park on the App for the right-click kick-out
-                    // (`Main.cs:40824-40829`, W4-g21 batch 4 host 53).
-                    if self.equip_page == 1 && !self.hide_ui && !is_front {
-                        self.house_banners = crate::house_banners::draw_house_banners(
-                            renderer,
-                            lookups,
-                            world,
-                            npcs,
-                            &self.town_rooms,
-                            light,
-                            &style,
-                            anim_time,
-                            draw_cam,
-                            world_zoom,
-                            screen,
-                        );
-                    } else {
+                        // The house banners are a world-pass layer: no stale
+                        // hover boxes survive the `gameMenu` return.
                         self.house_banners.clear();
                     }
 
@@ -4331,12 +4540,14 @@ impl App {
                             self.scene_metrics.close_enough_to_stardust_tower(),
                         ];
                         player.as_ref().and_then(|p| {
-                        // `Main.screenPosition` = the camera centre minus half
-                        // the view (`camera` is the port's view centre).
-                        let half = [
-                            screen.x / (2.0 * *zoom),
-                            screen.y / (2.0 * *zoom),
-                        ];
+                        // c2382 — `Main.screenPosition` for the tracking rect is
+                        // the UNSCALED `PlayerFocusedScreenPosition()` (`Main.cs:
+                        // 63733`/`:64278-64281`, `Camera.UnscaledSize`), truncated,
+                        // with no `/ zoom` — `ui::bars::main_screen_position`
+                        // (`bars.rs:229-239`). The old `screen / (2 * zoom)` half
+                        // mixed a zoom-shrunk top-left with the unzoomed size.
+                        let screen_top_left = ui::bars::main_screen_position(*camera, screen);
+                        let screen_size = [screen.x, screen.y];
                         let shield_max = crate::world_sim::npcs::tower_shield_max(world);
                         // `Main.getGoodWorld` — the FOR THE WORTHY seed.
                         let get_good_world = world
@@ -4357,30 +4568,49 @@ impl App {
                             ],
                             tower_zones,
                         };
-                        // a13-draw-05-2 — `BigProgressBarSystem.Update`
-                        // (`BigProgressBarSystem.cs:82-92`): only re-scan while
-                        // the latch is empty; otherwise re-validate the latched
-                        // slot's bar. The result (the slot) is applied after the
-                        // closure.
-                        if let Some(i) = tracked_boss.get() {
-                            if let Some(bar) = ui::bars::bar_for_npc_index(
-                                npcs,
-                                i,
-                                [camera.x - half[0], camera.y - half[1]],
-                                [screen.x, screen.y],
-                                &env,
-                            ) {
-                                return Some((bar, Some(i)));
+                        // a13-draw-05-2 + F497 c2383 — `BigProgressBarSystem.
+                        // Update` (`BigProgressBarSystem.cs:82-92`): only
+                        // re-scan while the latch is empty; otherwise
+                        // re-validate the latched target. The `Option<usize>`
+                        // cell carries the stable `Npc.uid` (`NPC.whoAmI`, not a
+                        // `Vec` position, which compaction shifts); the
+                        // `_currentBar` class field of `BossBarLatch` needs the
+                        // `App.tracked_boss` type change in `app/mod.rs`
+                        // (outside this bin), so a vanished aimed NPC falls back
+                        // to the nearest-scan below and the redirect rewrite is
+                        // propagated through `bar_for_npc_index_tracked`'s
+                        // resolved slot -> its uid.
+                        if let Some(u) = tracked_boss.get().filter(|&u| u != 0) {
+                            let uid = u as u32;
+                            if let Some(i) = npcs.iter().position(|n| n.uid == uid) {
+                                if let Some((resolved, bar)) =
+                                    ui::bars::bar_for_npc_index_tracked(
+                                        npcs,
+                                        i,
+                                        screen_top_left,
+                                        screen_size,
+                                        &env,
+                                    )
+                                {
+                                    let next = npcs.get(resolved).map_or(0, |n| n.uid);
+                                    return Some((
+                                        bar,
+                                        (next != 0).then_some(next as usize),
+                                    ));
+                                }
                             }
                         }
                         let hit = ui::bars::select_boss_index(
                             npcs,
                             p.center(),
-                            [camera.x - half[0], camera.y - half[1]],
-                            [screen.x, screen.y],
+                            screen_top_left,
+                            screen_size,
                             &env,
                         );
-                        hit.map(|(i, bar)| (bar, Some(i)))
+                        hit.map(|(i, bar)| {
+                            let uid = npcs.get(i).map_or(0, |n| n.uid);
+                            (bar, (uid != 0).then_some(uid as usize))
+                        })
                     })
                     };
                     let (boss_bar, next_track) = match boss_bar {
@@ -5025,7 +5255,6 @@ impl App {
                             let ov_local_team = player.as_ref().map_or(0, |p| p.team);
                             let ov_local_hostile = player.as_ref().is_some_and(|p| p.hostile);
                             let ov_origin = map::map_origin(m.pos, num5, ui_screen);
-                            let mut ov_death_hover: Option<String> = None;
                             for rp in remote_players.values() {
                                 // `Main.cs:57173-57188`: the peer's own
                                 // `CanBeSeen` state, `!dead` gate and
@@ -5058,7 +5287,14 @@ impl App {
                                 // player's death marker draws below.
                             }
                             // The local player's death marker (`i ==
-                            // myPlayer` still runs `:55672`).
+                            // myPlayer` still runs `:55672`). c0146 — the
+                            // style-2 arm's loop only stores `num19 = i` on
+                            // hover (`Main.cs:57207-57210`) and never converts
+                            // `num19` to `text` before the arm ends (`:57215`);
+                            // the death-time conversion lives only in the
+                            // minimap (`:57294-57297`) and fullscreen
+                            // (`:57515-57518`) arms, so no hover text is
+                            // derived here.
                             if let Some(p) = player.as_ref() {
                                 if p.show_last_death {
                                     if let Some(d) = p.last_death_position {
@@ -5069,29 +5305,29 @@ impl App {
                                             num5,
                                             [10.0 * num5, 10.0 * num5],
                                         );
-                                        if crate::map_player_icons::draw_death_marker(
+                                        crate::map_player_icons::draw_death_marker(
                                             renderer, lookups, dp, num37, alpha, ui_mouse,
                                             true,
-                                        ) {
-                                            if let Some(t) = p.last_death_time {
-                                                ov_death_hover = Some(
-                                                    crate::map_player_icons::death_hover_text(
-                                                        &self.player_name, t,
-                                                    ),
-                                                );
-                                            }
-                                        }
+                                        );
                                     }
                                 }
                             }
-                            // `Main.cs:56046-56049`: the shared `MouseText`
-                            // tail — the hover line draws over the overlay.
-                            // The `ref text` write order: layers (`:55625`)
-                            // → revenge/misc (`:55626-55627` + the `:55634`
-                            // UseMouseOver) → the death duration (num19).
-                            let ov_text = ov_death_hover
-                                .or(ov_misc_hover)
-                                .or(layer_hover);
+                            // `Main.cs:57578-57580`: `if (text != "")
+                            // MouseText(text, 0, 0);` — the `ref text` write
+                            // order in the style-2 arm is `MapIcons.Draw`
+                            // (`:57143`) -> revenge (`:57144`, ignored) ->
+                            // `DrawMiscMapIcons` (`:57145`) ->
+                            // `revengeMarker.UseMouseOver(spriteBatch, ref
+                            // text, …)` (`:57152`), whose first statement is
+                            // `mouseTextString = ""`
+                            // (`CoinLossRevengeSystem.cs:294`): a hovered
+                            // revenge marker clears whatever `layer_hover` /
+                            // `ov_misc_hover` had set (c0146).
+                            let ov_text = if ov_revenge_hover.is_some() {
+                                None
+                            } else {
+                                ov_misc_hover.or(layer_hover)
+                            };
                             if let Some(t) = ov_text {
                                 crate::ui::text::hud_text(
                                     renderer,
@@ -5691,30 +5927,29 @@ impl App {
                         // `Main.mouseTextColor` (`ChatManager.cs:37-42`); the
                         // monitor carries it into the pure draw.
                         self.chat.wave_color = self.mouse_text_color;
-                        // a13-draw-07-3 — `Main.DrawFPS` (`Main.cs:21491-21526`,
-                        // the `:64117-64121` UIScale batch): the fps/ups line at
-                        // `(4, screenHeight - 24)` while `showFrameRate` holds.
-                        // `DoUpdate_F7`'s `drawDiag > 0` forces
-                        // `showFrameRate = true` (`:62479-62481`); the DetailedFPS
-                        // graph / TimeLogger draws (`:62485/:62494`) are unported
-                        // (W4-g21 batch 2). The port's fps rides `frame_history`.
+                        // a13-draw-07-3 + c0149 — `Main.DrawFPS` (`Main.cs:
+                        // 21910-21945`, the `:64117-64121` UIScale batch): the
+                        // fps/ups line at `(4, screenHeight - 24)` while
+                        // `showFrameRate` holds. `DoUpdate_F7`'s `drawDiag > 0`
+                        // forces `showFrameRate = true`; the DetailedFPS graph /
+                        // TimeLogger draws are unported (W4-g21 batch 2). The
+                        // rate is `Main.frameRate`'s once-per-second count
+                        // (`:17264`) recovered from the trailing 1 s of
+                        // `frame_history`; the update rate is the 60 Hz step.
                         // This is the pre-interface slot — the C# batch at
                         // `:64117-64121` runs BEFORE `DrawInterface` (`:64143`),
                         // and `DoDraw` returns before it on `mapFullscreen`
                         // (`:63852-63886`; this branch's `!fullscreen_map`).
                         let show_fps = self.show_frame_rate || self.draw_diag > 0;
-                        // `Main.cs:62334`/`:62407`: `DrawFPS` runs inside the
+                        // `Main.cs:64039-64155`: `DrawFPS` runs inside the
                         // `if (!Main.hideUI)` block, so F11 suppresses it too.
                         if show_fps && !crate::env::no_hud() && !self.hide_ui {
-                            let avg = if frame_history.is_empty() {
-                                0.0
-                            } else {
-                                frame_history.iter().sum::<f32>() / frame_history.len() as f32
-                            };
-                            let fps = if avg > 0.0 { 1000.0 / avg } else { 0.0 };
-                            // `Main.frameRate + "fps " + Main.updateRate + "ups"`
-                            // (`:21495`) — the port's update rate is the 60 Hz step.
-                            let text = format!("{fps:.0}fps 60ups");
+                            let text = draw_fps_text(
+                                frame_rate_from_history(frame_history),
+                                60,
+                                liquids.num_liquid_total(),
+                                self.gfx_quality.quality,
+                            );
                             let c = self.mouse_text_color as f32 / 255.0;
                             hud_text(
                                 renderer,
@@ -8714,5 +8949,204 @@ mod audit3_f210_tests {
             src[hud..].contains("self.hide_ui,"),
             "draw_hud still receives the hide_ui seam argument"
         );
+    }
+}
+
+#[cfg(test)]
+mod audit3_f500_tests {
+    use super::{draw_fps_text, frame_rate_from_history, tile_wiring_key};
+
+    /// c0134 — `Main.cs:63822-63835` returns on `gameMenu` BEFORE
+    /// `ScreenDarkness.DrawBack` (`:63922`), so the wash must sit inside the
+    /// `!is_front` world block, ahead of the world pass.
+    #[test]
+    fn c0134_screen_darkness_draw_back_is_inside_the_world_gate() {
+        let src = include_str!("draw.rs");
+        let worlds = src.find("draw_phase(\"world\")").expect("world phase");
+        let gate = src[..worlds]
+            .rfind("if !is_front {")
+            .expect("the !is_front world gate");
+        let darkness = src
+            .find("draw_darkness_back(")
+            .expect("the ScreenDarkness.DrawBack call");
+        assert!(
+            gate < darkness && darkness < worlds,
+            "ScreenDarkness.DrawBack must sit inside the !is_front block, before the world pass (Main.cs:63922)"
+        );
+    }
+
+    /// c0135 — `draw_tiles` feeds `CaseEnv`'s wiring/party inputs into the
+    /// cached pass: plates 428 (`PressurePlatesPressed`) and monolith 455
+    /// (`PartyIsUp`) must change the gated key hash, and a view without any
+    /// 428/455 cell must stay 0 (the pre-wiring key bit-for-bit).
+    #[test]
+    fn c0135_tile_wiring_key_tracks_plates_and_party_only_when_visible() {
+        let mut w = tr_core::World::new("k".into(), 64, 64);
+        let wiring = tr_core::wiring::Wiring::new();
+        assert_eq!(tile_wiring_key(&w, 0, 63, 0, 63, &wiring, false), 0);
+        assert_eq!(tile_wiring_key(&w, 0, 63, 0, 63, &wiring, true), 0);
+        // A PartyMonolith (455): the party gate changes the hash.
+        let i = w.index(10, 10);
+        w.tiles[i] = tr_core::Tile {
+            kind: 455,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let party_off = tile_wiring_key(&w, 0, 63, 0, 63, &wiring, false);
+        let party_on = tile_wiring_key(&w, 0, 63, 0, 63, &wiring, true);
+        assert_ne!(party_off, 0);
+        assert_ne!(party_off, party_on);
+        assert_eq!(tile_wiring_key(&w, 0, 5, 0, 5, &wiring, true), 0);
+        // A WeightedPressurePlate (428): pressed vs released differ.
+        let j = w.index(20, 10);
+        w.tiles[j] = tr_core::Tile {
+            kind: 428,
+            ..Default::default()
+        };
+        w.tiles[j].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut wiring = wiring;
+        let released = tile_wiring_key(&w, 0, 63, 0, 63, &wiring, false);
+        w.frame_important.resize(tr_core::tiledata::TILE_COUNT, false);
+        wiring.press_plate(&mut w, 20, 10);
+        let pressed = tile_wiring_key(&w, 0, 63, 0, 63, &wiring, false);
+        assert_ne!(released, pressed);
+        assert!(wiring.plate_is_pressed(20, 10));
+    }
+
+    /// c0136 — `Main.cs:66041-66086` is one ascending slot walk with the local
+    /// player at its own slot: the port sorts the collected emitters by slot
+    /// before the single `draw_inferno_rings_multi` call.
+    #[test]
+    fn c0136_inferno_walk_is_slot_sorted_with_local_at_its_slot() {
+        let src = include_str!("draw.rs");
+        let multi = src.find("draw_inferno_rings_multi(").expect("multi draw");
+        let sort = ["entries.sort_by_key(|(slot, _, _)| ", "*slot);"].concat();
+        let sort_at = src.find(sort.as_str()).expect("the slot sort");
+        assert!(sort_at < multi, "the emitters are sorted before the draw");
+        let local_slot = ["self.", "local_id,"].concat();
+        let block_start = src[..sort_at]
+            .rfind("let mut entries")
+            .expect("the inferno emitter collection");
+        let build = &src[block_start..sort_at];
+        assert!(
+            build.contains(local_slot.as_str()),
+            "the local player is emitted at its own slot"
+        );
+    }
+
+    /// c0139 — C# draws combat/popup text (`Main.cs:64045-64113`) before
+    /// `DrawInterface` (`:64143`) whose house-banner layer (`:45929-45933`)
+    /// is early in the list: the port moves the banner quads out of `fx` into
+    /// `ui` after the popup text and before the layer-13/14 passes.
+    #[test]
+    fn c0139_house_banners_paint_over_combat_and_popup_text() {
+        let src = include_str!("draw.rs");
+        let popup = src.find("crate::popup_text::draw(").expect("popup text");
+        let banners = src.find("draw_house_banners(").expect("house banners");
+        let toasts = src
+            .find("ui::notifications::draw(")
+            .expect("layer-13 toasts");
+        let health = src.find("draw_npc_health_bars(").expect("layer-14 bars");
+        assert!(popup < banners && banners < toasts && banners < health);
+        let drain = ["renderer.fx.drain(", "house_fx_start..)"].concat();
+        let to_ui = ["renderer.ui.extend(", "moved);"].concat();
+        assert!(src.contains(drain.as_str()), "the banner fx quads are drained");
+        assert!(src.contains(to_ui.as_str()), "the banner quads join the ui range");
+    }
+
+    /// c0146 — the style-2 overlay never converts `num19` to text
+    /// (`Main.cs:57207-57215`) and `RevengeMarker.UseMouseOver` clears `text`
+    /// (`CoinLossRevengeSystem.cs:294`), so the shared MouseText tail is the
+    /// misc/layer hover fallback only when no revenge marker hovered.
+    #[test]
+    fn c0146_style2_overlay_has_no_death_hover_and_revenge_clears_text() {
+        let src = include_str!("draw.rs");
+        let dead = ["ov_death_", "hover"].concat();
+        assert!(!src.contains(dead.as_str()), "style 2 never sets death-hover text");
+        let gate = ["let ov_text = if ov_revenge_hover.", "is_some() {"].concat();
+        assert!(src.contains(gate.as_str()), "UseMouseOver clears the text");
+        let tail = ["ov_misc_hover.or(", "layer_hover)"].concat();
+        assert!(src.contains(tail.as_str()));
+    }
+
+    /// c0149 — `Main.cs:21914-21916`: the fps line appends the liquid count
+    /// (`Liquid.numLiquid + LiquidBuffer.numLiquidBuffer`) and the truncated
+    /// `(int)(gfxQuality * 100f)` percent suffix.
+    #[test]
+    fn c0149_draw_fps_text_appends_liquid_and_quality_suffixes() {
+        assert_eq!(draw_fps_text(60, 60, 12, 0.857), "60fps 60ups (12) (85%)");
+        assert_eq!(draw_fps_text(0, 60, 0, 1.0), "0fps 60ups (0) (100%)");
+        assert_eq!(draw_fps_text(59, 60, 3000, 0.0), "59fps 60ups (3000) (0%)");
+    }
+
+    /// c0149 — `Main.frameRate` (`Main.cs:17264`) is a one-second count:
+    /// 0 before the first full second, then the frame count crossing 1000 ms;
+    /// the 240-sample history cap is rescaled when it spans under a second.
+    #[test]
+    fn c0149_frame_rate_is_the_one_second_window_count() {
+        use std::collections::VecDeque;
+        let mut h: VecDeque<f32> = VecDeque::new();
+        for _ in 0..10 {
+            h.push_back(16.0);
+        }
+        assert_eq!(frame_rate_from_history(&h), 0, "no full second yet");
+        h.clear();
+        for _ in 0..70 {
+            h.push_back(1000.0 / 60.0);
+        }
+        assert_eq!(frame_rate_from_history(&h), 60);
+        h.clear();
+        for _ in 0..30 {
+            h.push_back(100.0);
+        }
+        assert_eq!(frame_rate_from_history(&h), 10);
+        h.clear();
+        for _ in 0..240 {
+            h.push_back(2.0);
+        }
+        assert_eq!(frame_rate_from_history(&h), 500, "240 * 2 ms cap rescaled");
+    }
+
+    /// F493 follow-up (c2183/c2184) — `SpecialEnv` takes the animator's raw
+    /// `Main.tileFrameCounter[597]`/`[491]` (`Main.cs:19564-19567`/
+    /// `:19507-19510`), not the paused `game_update_count` wraps.
+    #[test]
+    fn f493_pylon_and_lens_counters_read_the_tile_animator() {
+        let src = include_str!("draw.rs");
+        let pylon = [
+            "pylon_counter: self.tile_anim.tile_frame_counter[597]",
+            ".max(0) as u32,",
+        ]
+        .concat();
+        let lens = [
+            "lens_counter: self.tile_anim.tile_frame_counter[491]",
+            ".max(0) as u32,",
+        ]
+        .concat();
+        assert!(src.contains(pylon.as_str()));
+        assert!(src.contains(lens.as_str()));
+        let old = ["self.game_update_count % ", "64"].concat();
+        assert!(!src.contains(old.as_str()), "the update-count stand-in is gone");
+    }
+
+    /// F497 follow-up (c2382/c2383) — the tracking rect uses the unzoomed
+    /// `Main.screenPosition` helper and the latch carries the stable NPC uid
+    /// (not a positional index) with the `TryFindingAnother*Piece` rewrite
+    /// propagated through `bar_for_npc_index_tracked`.
+    #[test]
+    fn f497_boss_bar_uses_main_screen_position_and_stable_uid_latch() {
+        let src = include_str!("draw.rs");
+        let helper = [
+            "let screen_top_left = ui::bars::main_screen_position(",
+            "*camera, screen);",
+        ]
+        .concat();
+        assert!(src.contains(helper.as_str()));
+        let zoom_half = ["screen.x / (2.0 * ", "*zoom)"].concat();
+        assert!(!src.contains(zoom_half.as_str()), "no zoom-shrunk top-left");
+        let tracked = ["ui::bars::bar_for_npc_index_tracked", "("].concat();
+        assert!(src.contains(tracked.as_str()));
+        let old = ["ui::bars::", "bar_for_npc_index("].concat();
+        assert!(!src.contains(old.as_str()), "positional latch path removed");
     }
 }
