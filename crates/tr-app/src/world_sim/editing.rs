@@ -1103,10 +1103,16 @@ fn pick_tile_hit(app: &mut App, tx: i32, ty: i32, pick_power: i32) -> bool {
 /// C#'s scan order. The 1123 reads `GetBestPickaxe` (`Player.cs:40095-
 /// 40106`) for the pick power and uses `dealDamageAsIfBaseNumberIs = 36`;
 /// the 1098 uses 26/26. Each cell: `PickTile_DetermineDamage`
-/// (`respectTransformingTiles: false`) gates the `PickTile` call, and the
-/// `dealDamageAsIfBaseNumberIs` clamp (`Player.cs:53765-53768`) caps the
-/// damage. A partially-blocked dig (not every solid cell breakable) returns
-/// the digtoise to the walk state (`ai[1] = 0`, `ai[0] = 4`, `:38795-38800`).
+/// (`respectTransformingTiles: false`) gates the `PickTile` call
+/// (`Projectile.cs:39423`/`:39440`), which then runs its own
+/// `respectTransformingTiles: true` `PickTile_DetermineDamage` and the
+/// `dealDamageAsIfBaseNumberIs` clamp (`Player.cs:53765-53768`,
+/// `:54431-54436`): the grass/moss preview zeroes the damage and the
+/// `KillTile(fail: true)` branch converts the tile, and the trailing
+/// `hitTile.Prune()` runs when the post-preview damage is non-zero
+/// (`Player.cs:54490-54493`). A partially-blocked dig (not every solid cell
+/// breakable) returns the digtoise to the walk state (`ai[1] = 0`,
+/// `ai[0] = 4`, `:38795-38800`).
 pub(crate) fn drain_digtoise_digs(app: &mut App) {
     let digs = app.projectiles.drain_digtoise_digs();
     if digs.is_empty() {
@@ -1171,9 +1177,25 @@ pub(crate) fn drain_digtoise_digs(app: &mut App) {
             // `:38770-38774` — only a positive-damage cell takes the PickTile.
             if damage > 0 {
                 breakable_count += 1;
-                // The dealDamageAsIfBaseNumberIs clamp (`:53765-53768`).
-                let clamped = damage.min((base as f32 * (damage as f32 / pick as f32)) as i32);
-                let total = app.hit_tile.add_damage(buffer_index, clamped, true);
+                // `PickTile` -> `PickTile_DetermineDamage(..., respectTransformingTiles:
+                // true, ...)` (`Player.cs:54431`, `:54508-54511`): the
+                // `DoesPickTargetTransformOnKill` preview (`Player.cs:54762-
+                // 54769`) zeroes the damage when a grass/moss tile would reach
+                // 100 — the `KillTile(fail: true)` fail branch below then
+                // converts it instead of breaking it.
+                let transforms = does_pick_target_transform(&app.world, tx, ty, tile.kind);
+                if transforms {
+                    let preview = app.hit_tile.add_damage(buffer_index, damage, false);
+                    if preview >= 100 {
+                        damage = 0;
+                    }
+                }
+                // The dealDamageAsIfBaseNumberIs clamp (`:54432-54436`) runs
+                // AFTER the transform preview zeroed the damage.
+                if damage > 0 {
+                    damage = damage.min((base as f32 * (damage as f32 / pick as f32)) as i32);
+                }
+                let total = app.hit_tile.add_damage(buffer_index, damage, true);
                 if total >= 100 {
                     app.hit_tile.try_clearing_and_pruning(
                         tx,
@@ -1183,7 +1205,18 @@ pub(crate) fn drain_digtoise_digs(app: &mut App) {
                         |x, y| app.world.tile(x, y).map_or(0, |t| t.wall),
                     );
                     break_tile(app, tx, ty);
-                } else if clamped != 0 {
+                } else {
+                    // `WorldGen.KillTile(x, y, fail: true)` (`Player.cs:54483`):
+                    // the fail cue + the grass/moss conversion
+                    // (`WorldGen.cs:64344-64364`).
+                    play_kill_fail_cue(app, tx, ty);
+                    if transforms {
+                        convert_grass_tile(app, tx, ty, tile.kind);
+                    }
+                }
+                // `Player.cs:54490-54493`: `if (damage != 0) hitTile.Prune();`
+                // — the trailing prune runs after BOTH branches.
+                if damage != 0 {
                     app.hit_tile.prune(
                         |x, y| app.world.tile(x, y).is_some_and(|t| t.active()),
                         |x, y| app.world.tile(x, y).map_or(0, |t| t.wall),
@@ -1647,16 +1680,18 @@ fn hammer_tile_hit(
             .as_ref()
             .map(|p| (p.hp / 2, p.facing))
             .unwrap_or((0, 1));
-        if half_hp > 0 {
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            if let Some(p) = app.player.as_mut() {
-                let from_x = p.x + crate::player::WIDTH * 0.5 + facing as f32 * TILE_PX;
-                // The C# `Hurt(ByOther(4), statLife / 2, -direction)` takes
-                // the default `cooldownCounter = -1` (General) — the
-                // retaliate lane (`ImmunityCooldownID.Sets.Retaliate`
-                // membership, the `hurt` wrapper's true).
-                let _ = p.hurt(half_hp, from_x, rng, true);
-            }
+        // `Player.cs:46149-46153`: `Hurt(ByOther(4), statLife / 2, -direction)`
+        // runs unconditionally — `Hurt` floors the damage at 1
+        // (`Player.cs:38378-38381`; the port's `hurt_inner` clamps likewise),
+        // so a 1-HP smasher still takes the point.
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        if let Some(p) = app.player.as_mut() {
+            let from_x = p.x + crate::player::WIDTH * 0.5 + facing as f32 * TILE_PX;
+            // The C# `Hurt(ByOther(4), statLife / 2, -direction)` takes
+            // the default `cooldownCounter = -1` (General) — the
+            // retaliate lane (`ImmunityCooldownID.Sets.Retaliate`
+            // membership, the `hurt` wrapper's true).
+            let _ = p.hurt(half_hp, from_x, rng, true);
         }
     }
     // `:45681` — the accumulation; `>= 100` breaks.
@@ -2149,14 +2184,15 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
         damage = 0;
     }
     // `:45721-45724` — the Don't Starve cactus chop hurts the chopper on
-    // EVERY damaging hit (not only the break): `Main.DamageVar(6f, 0f -
-    // this.luck)`, hitDirection 0 (no knockback), not quiet, no crit, the
-    // TileContactDamage cooldown (`:45723`). M4-HAZARD-1: the lane rides
-    // its own `hurt_cooldowns` slot (`touch_damage.rs`'s precedent) and
-    // `hitDirection 0` maps to the player's own centre (no directional
-    // kick). The damage draw rides the `UpdatePlayers` stream (the
-    // ItemCheck swap, `Main.cs:17754`), before the kill's own drop draws —
-    // the C# order.
+    // EVERY damaging hit (not only the break): `Hurt(PlayerDeathReason.ByOther(3),
+    // Main.DamageVar(6f, 0f - this.luck), 0, pvp: false, quiet: false,
+    // Crit: false, ImmunityCooldownID.TileContactDamage)` (`Player.cs:46195-
+    // 46197`). M4-HAZARD-1: the lane rides its own `hurt_cooldowns` slot
+    // (`touch_damage.rs`'s precedent); `hitDirection: 0` (`Player.cs:38898-
+    // 38900` only knocks back when `hitDirection != 0`) is `knock_back =
+    // false` — no 4.5/-3.5 pop, no hurt-dust direction. The damage draw rides
+    // the `UpdatePlayers` stream (the ItemCheck swap, `Main.cs:17754`),
+    // before the kill's own drop draws — the C# order.
     if app
         .world
         .seeds
@@ -2169,11 +2205,14 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
         let dmg = tr_core::damage::damage_var(rng, 6.0, -luck);
         if let Some(p) = app.player.as_mut() {
             let (cx, _) = p.center();
-            let _ = p.hurt_cooldown(
+            let _ = p.hurt_inner(
                 dmg,
                 cx,
+                false,
                 rng,
                 true,
+                false,
+                crate::player::HurtSource::Other,
                 crate::id_tables::IMMUNITY_TILE_CONTACT_DAMAGE,
             );
         }
@@ -2735,9 +2774,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `!mine_down` write made the latch false on the press tick itself,
     // which shut every non-autoReuse weapon out of its own press.)
     let prev_mine_down = app.mine_prev_down;
-    // S1-P-i37's press-edge capture: the use-start gate (`:42733`) reads
-    // LAST frame's release latch, not this frame's freshly derived one.
-    let prev_mine_released = app.mine_released;
     app.mine_prev_down = app.mine_down;
     app.mine_released = !prev_mine_down;
     app.place_released = !app.place_down;
@@ -2954,7 +2990,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // So the sweep runs here (before the HUD return) and an in-flight
     // stab completes even with the pointer over the hotbar; the start
     // reads `cursor_blocked`.
-    let thrust_took = thrust_stab_tick(app, prev_mine_released, prev_mine_down, cursor_blocked);
+    let thrust_took = thrust_stab_tick(app, cursor_blocked);
     if cursor_blocked {
         app.edit_target = None;
         app.mine_target = None;
@@ -2967,11 +3003,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // run in the item-use tick, not the cursor/reach path — the mirror fires
     // mid-swing at `itemTime == useTime/2` regardless of where the cursor
     // points. The machine sits with the boss-spawner block (after the
-    // map/HUD/frozen gates, before the reach gate). The press edge is the true
-    // previous-frame pair (the port overwrote `mine_prev_down` to the current
-    // frame at the top). A started use consumes the tick like the boss arms;
-    // a live swing's per-tick arm runs without consuming.
-    if crate::recall_teleport::recall_item_check(app, prev_mine_released && !prev_mine_down) {
+    // map/HUD/frozen gates, before the reach gate). The press edge is the
+    // C# `releaseUseItem` at the gate (`app.mine_released`, which the
+    // autoReuse force above already folded in). A started use consumes the
+    // tick like the boss arms; a live swing's per-tick arm runs without
+    // consuming.
+    if crate::recall_teleport::recall_item_check(app, app.mine_released) {
         return;
     }
     // W4-g87 — the permanent power-up use arms this lane owns
@@ -2986,10 +3023,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // (`:43601`, g90), the Combat Book (`:43604`, g89/g90) and the Peddler's
     // Satchel (`:43605`, g90) at their own C#-order slots; the merge keeps
     // the full `:43595-43607` ladder. A started use consumes the tick.
-    if permanent_upgrades::demon_heart_item_check(app, prev_mine_released && !prev_mine_down) {
+    if permanent_upgrades::demon_heart_item_check(app, app.mine_released) {
         return;
     }
-    if permanent_upgrades::minecart_powerup_item_check(app, prev_mine_released && !prev_mine_down) {
+    if permanent_upgrades::minecart_powerup_item_check(app, app.mine_released) {
         return;
     }
     // W4-f33 — the Torch God's Favor permanent upgrade
@@ -2999,7 +3036,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // consumes the tick.
     if crate::torch_god_favor_use::torch_gods_favor_item_check(
         app,
-        prev_mine_released && !prev_mine_down,
+        app.mine_released,
     ) {
         return;
     }
@@ -3011,31 +3048,31 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `Player.cs:45192-45423`, the full `:43595-43607` ladder). g87's three
     // `permanent_upgrades` arms dedup onto this shape (research/263 §6.5),
     // but the lane-specific arms below stay as the g88 keep-one wiring.
-    if crate::powerups::powerup_item_check(app, prev_mine_released && !prev_mine_down) {
+    if crate::powerups::powerup_item_check(app, app.mine_released) {
         return;
     }
     // W4-g88 — the Life Crystal permanent upgrade (`ItemCheck_UseLifeCrystal`,
     // `Player.cs:45306-45320`, the `:43595` slot BEFORE the fruit). The
     // < 400 statLifeMax gate, +20/+20/+20, HealEffect(20),
     // HandleSpecialEvent(0) — the vanilla no-op.
-    if crate::crystals::life_crystal_item_check(app, prev_mine_released && !prev_mine_down) {
+    if crate::crystals::life_crystal_item_check(app, app.mine_released) {
         return;
     }
     // W4-g88 — the Life Fruit permanent upgrade (`ItemCheck_UseLifeFruit`,
     // `Player.cs:45290-45304`, the `:43596` slot between the Life Crystal
     // and the Mana Crystal). Press edge starts the HoldUp swing, the grant
     // fires at ItemTimeIsZero inside it, one fruit per press.
-    if crate::life_fruit::life_fruit_item_check(app, prev_mine_released && !prev_mine_down) {
+    if crate::life_fruit::life_fruit_item_check(app, app.mine_released) {
         return;
     }
     // W4-g88 — the Mana Crystal permanent upgrade (`ItemCheck_UseManaCrystal`,
     // `Player.cs:45274-45288`, the `:43597` slot AFTER the fruit). The
     // < 200 statManaMax gate, +20/+20/+20, ManaEffect(20) via the queue,
     // HandleSpecialEvent(1) → STAR_POWER + the TOPPED_OFF 500/200 check.
-    if crate::crystals::mana_crystal_item_check(app, prev_mine_released && !prev_mine_down) {
+    if crate::crystals::mana_crystal_item_check(app, app.mine_released) {
         return;
     }
-    if permanent_upgrades::pet_license_item_check(app, prev_mine_released && !prev_mine_down) {
+    if permanent_upgrades::pet_license_item_check(app, app.mine_released) {
         return;
     }
     // The boss spawners (`Player.ItemCheck_UseBossSpawners`,
@@ -3593,12 +3630,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `Player.ItemCheck`'s use-start gate (`Player.cs:42733`): `controlUseItem
     // && releaseUseItem && itemAnimation == 0` — ONE use per press edge
     // (S1-P-i37: the old ungated `mine_down` block re-drank every tick while
-    // LMB was held, draining the stack and re-arming buff 21 forever). The
-    // captured previous-frame edges are the `releaseUseItem` stand-in; the
-    // swing timers are the `itemAnimation == 0` half.
+    // LMB was held, draining the stack and re-arming buff 21 forever).
+    // `app.mine_released` after the tick-head write + the autoReuse force is
+    // the C# `releaseUseItem` at the gate (one idle frame suffices; c2678),
+    // and the swing timers are the `itemAnimation == 0` half.
     let use_press_edge = app.mine_down
-        && prev_mine_released
-        && !prev_mine_down
+        && app.mine_released
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0;
     // W5 arch-dead — the Rod of Discord 1326 / Rod of Harmony 5335 arm
@@ -3834,7 +3871,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let held_pole = registry::get(held.kind).map_or(0, |d| d.fishing_pole);
     if held_pole > 0 && app.mine_down && !app.mouse_interface_now() {
         let pulley = app.player.as_ref().is_some_and(|p| p.pulley);
-        if !pulley && fishing_use(app, held, world_pos, prev_mine_released && !prev_mine_down) {
+        if !pulley && fishing_use(app, held, world_pos, app.mine_released) {
             return;
         }
     }
@@ -3855,7 +3892,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         || (held.kind == 4715 && app.swing > 0.0))
         && held.count > 0
         && app.mine_down
-        && prev_mine_released
         && !prev_mine_down
         && !app.mouse_interface_now()
         && app.reuse_delay <= 0.0
@@ -3889,7 +3925,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if held.kind == 1305
         && held.count > 0
         && app.mine_down
-        && prev_mine_released
         && !prev_mine_down
         && !app.mouse_interface_now()
     {
@@ -3939,8 +3974,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         }
         // The LMB launch (`Player.cs:42733`'s use-start gate).
         if app.mine_down
-            && prev_mine_released
-            && !prev_mine_down
+            && app.mine_released
             && app.attack_cd <= 0.0
             && app.reuse_delay <= 0.0
             && kites::kite_launch(app, held, world_pos)
@@ -4481,8 +4515,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         held_use_ammo,
         held_weapon,
         world_pos,
-        prev_mine_released,
-        prev_mine_down,
         cursor_blocked,
         thrust_took,
         prev_place_released,
@@ -6871,7 +6903,7 @@ fn fire_non_ammo_shot(
             vx += loot_rng.next_range(-40, 41) as f32 * 0.04;
             vy += loot_rng.next_range(-40, 41) as f32 * 0.04;
         }
-        let (ai0, ai1) = if proj == crate::projectile::ICE_BLOCK {
+        let (mut ai0, mut ai1) = if proj == crate::projectile::ICE_BLOCK {
             (
                 (world_pos.x / 16.0) as i32 as f32,
                 (world_pos.y / 16.0) as i32 as f32,
@@ -6919,17 +6951,28 @@ fn fire_non_ammo_shot(
         } else {
             (0.0, 0.0)
         };
-        // `Player.cs:49426-49429` - the Leaf Blower's spawn
-        // jitter rides the generic shot: the point takes
-        // `NextVector2Circular(12, 12)` minus the full
-        // velocity vector. `Utils.cs:1266-1269`: the unit
-        // vector of one angle draw times the half-widths times
-        // a second radial draw — two draws, in that order.
-        let mut leaf_spawn = spawn;
+        // `Player.cs:47692-47693` — `pointPosition =
+        // RotatedRelativePoint(MountedCenter)`: the 206 (Leaf Blower) spawn
+        // takes the exact centre (the generic `spawn` keeps the recorded
+        // M4-PROJ-3 `+dir*10` deviation for OTHER kinds).
+        // `Player.cs:50036-50039` — `projToShoot == 206`:
+        // `pointPosition += Main.rand.NextVector2Circular(12, 12) -
+        // new Vector2(num4, num5)`. `Utils.cs:1266-1269`: one angle draw then
+        // one radial draw, in that order.
+        let mut leaf_spawn = if proj == crate::projectile::LEAF {
+            Vec2::new(pcx, pcy)
+        } else {
+            spawn
+        };
         if proj == crate::projectile::LEAF {
             let angle = loot_rng.next_float() * std::f32::consts::TAU;
             let off = Vec2::from_angle(angle) * 12.0 * loot_rng.next_float();
             leaf_spawn += off - Vec2::new(vx, vy);
+            // `Projectile.cs:10972-10975` — `NewProjectile`'s local-owner
+            // switch `case 206`: `ai[0]`/`ai[1] = Main.rand.Next(-100, 101) *
+            // 0.0005f` (two draws after the jitter, inside the `:50047` call).
+            ai0 = loot_rng.next_range(-100, 101) as f32 * 0.0005;
+            ai1 = loot_rng.next_range(-100, 101) as f32 * 0.0005;
         }
         // `Player.cs:49409-49411` — the Aqua Scepter's spawn
         // `ai[2]` seeds the lava-bounce LCG (`Next(0, 20000)`);
@@ -7020,8 +7063,17 @@ fn fire_non_ammo_shot(
         } else {
             leaf_spawn
         };
+        // `Projectile.cs:10943-10944`: `NewProjectile` subtracts the spawned
+        // kind's half box — applied to the Leaf Blower (206, 14x14) here; the
+        // other generic kinds keep the recorded M4-PROJ-3 top-left convention
+        // (the 4702 override above already centred its own box).
+        let (spawn_x, spawn_y) = if proj == crate::projectile::LEAF {
+            spawn_center(proj, release_spawn.x, release_spawn.y)
+        } else {
+            (release_spawn.x, release_spawn.y)
+        };
         let slot = app.projectiles.spawn_with_data_ai(
-            proj, release_spawn.x, release_spawn.y, vx, vy, raw as i32, fx_kb, ai0, ai1,
+            proj, spawn_x, spawn_y, vx, vy, raw as i32, fx_kb, ai0, ai1,
         );
         if let Some(slot) = slot {
             app.projectiles.set_armor_penetration(slot, arpen);
@@ -7371,8 +7423,6 @@ fn melee_swing_tick(
     thrust_took: bool,
     held_use_ammo: i32,
     held_weapon: bool,
-    prev_mine_released: bool,
-    prev_mine_down: bool,
     cursor_blocked: bool,
     _world_pos: Vec2,
 ) -> bool {
@@ -7397,7 +7447,7 @@ fn melee_swing_tick(
     // start precedes the scan below: the C# use-start (`:42733`) runs ahead
     // of `ItemCheck_UseMiningTools` (`:43593`) AND the melee-hit block
     // (`:43648`).
-    let reuse_ready = def.auto_reuse || (prev_mine_released && !prev_mine_down);
+    let reuse_ready = def.auto_reuse || app.mine_released;
     if app.mine_down
         && reuse_ready
         && !cursor_blocked
@@ -7553,7 +7603,7 @@ fn melee_swing_tick(
         {
             continue;
         }
-        resolve_melee_strike(app, idx, held, held_weapon, held_fx, melee_pen, pcx);
+        resolve_melee_strike(app, idx, held, held_weapon, held_fx, melee_pen, pcx, rect);
     }
     // The C# melee-hit block never consumes `ItemCheck` (`Player.cs:43644-
     // 43686` falls through to the mining/place arms). A pure melee item owns
@@ -7595,8 +7645,6 @@ fn item_use_arms(
     held_use_ammo: i32,
     held_weapon: bool,
     world_pos: Vec2,
-    prev_mine_released: bool,
-    prev_mine_down: bool,
     cursor_blocked: bool,
     thrust_took: bool,
     prev_place_released: bool,
@@ -7636,8 +7684,6 @@ fn item_use_arms(
         thrust_took,
         held_use_ammo,
         held_weapon,
-        prev_mine_released,
-        prev_mine_down,
         cursor_blocked,
         world_pos,
     ) {
@@ -8098,6 +8144,12 @@ fn item_use_arms(
         && app.swing_max > 0.0
         && remaining_anim_ticks > 0
         && !in_reuse_hold
+        // `Player.cs:43922-43925` — `if (type == 4953 && itemAnimation <
+        // itemAnimationMax - useTime * 5) flag = false`: the Fairy Queen
+        // Ranged Item fires only inside the first `useTime * 5` ticks of its
+        // 31-tick animation (remaining 30/28/26/24/22 = 5 arrows per swing).
+        && (held.kind != 4953
+            || remaining_anim_ticks >= anim_max_ticks - use_time_ticks * 5)
     {
         app.shot_fired = true;
         // `Player.ammoCyclingMode`/`ammoCyclingOffset` — per-tick granted by
@@ -14493,6 +14545,10 @@ fn resolve_melee_strike(
     held_fx: Option<crate::prefix::PrefixedStats>,
     melee_pen: i32,
     pcx: f32,
+    // `ProcessHitAgainstNPC`'s `itemRectangle` (`Player.cs:44702`): the
+    // Keybrand centre (`:44779`) and the Bone Sword/Pickaxe spawn cell
+    // (`:44837`) read it.
+    item_rect: crate::melee_swing::MeleeRect,
 ) {
                 // W4-e7 lane 23: the struck NPC's Copy reads, captured up
                 // front so the `n` borrow ends BEFORE the Snapping Stone
@@ -14510,6 +14566,28 @@ fn resolve_melee_strike(
                 // needs `&mut app` — it lands just ahead of the strike below,
                 // still before `StrikeNPC`.
                 let mut flymeal_town_hit = false;
+                // `ItemCheck`'s melee knockback (`Player.cs:44085-44099`):
+                // the item's `knockBack` times `num4` (`1 + kbGlove +
+                // 0.5 * kbBuff`), then the Psycho Knife (3106) adds
+                // `knockBack * (1 - stealth)`. Built here so the Bone
+                // Sword/Pickaxe arm (`:44840`) and the strike share it.
+                let mut kb = held_fx.map_or(
+                    registry::get(held.kind).map_or(0.0, |d| d.knock_back),
+                    |s| s.knock_back,
+                );
+                if let Some(p) = app.player.as_ref() {
+                    let mut num4 = 1.0f32;
+                    if p.kb_glove {
+                        num4 += 1.0;
+                    }
+                    if p.kb_buff {
+                        num4 += 0.5;
+                    }
+                    kb *= num4;
+                    if held.kind == 3106 {
+                        kb += kb * (1.0 - p.stealth);
+                    }
+                }
                 // `Player.ItemCheck_MeleeHitNPCs`: the class multiplier, the
                 // crit roll (`meleeCrit` + the item's crit), `DamageVar`, then
                 // `CalculateDamageNPCsTake` with the NPC's defense
@@ -14567,6 +14645,10 @@ fn resolve_melee_strike(
                 } else {
                     (weapon_damage as f32 * mult + 5e-6) as i32
                 };
+                // `originalDamage` (`Player.cs:44702`): the Bone Sword/Pickaxe
+                // arm's `damage2 = (int)((double)originalDamage * 0.75)`
+                // (`:44839`) reads the pre-rapid/pre-banner value.
+                let original_damage = dmg;
                 // `int dmg = this.ApplyRapidAttackBonus(originalDamage,
                 // sItem.type, !nPC.immortal)` (`Player.cs:44291`): the
                 // rapid-attack weapons ({2608 Falcon Blade, 3349 Dye
@@ -14632,6 +14714,20 @@ fn resolve_melee_strike(
                     }
                     dmg = (dmg as f32 * (1.0 + 0.05 * stacks as f32)) as i32;
                 }
+                // `Player.cs:44777-44780` — `if (sItem.type == 671)
+                // damage = nPC.KeyBrandStrike(whoAmI, damage,
+                // itemRectangle.Center.ToVector2())`: `NPC.KeyBrandStrike`
+                // (`NPC.cs:82153-82165`) scales by `1 + GetLerpValue(1f, 0.1f,
+                // life / lifeMax, clamped: true)` — up to +100% at <= 10% life
+                // (the descending-range `get_lerp_value` matches C#).
+                // The Keybrand particle orchestra (`:82160-82163`,
+                // ParticleOrchestraType 0) is unported in orchestrator_dust.rs.
+                if held.kind == 671 {
+                    let n = &app.npcs[idx];
+                    let t = n.hp as f32 / n.max_hp as f32;
+                    let lerp_value = tr_core::scene::get_lerp_value(1.0, 0.1, t, true);
+                    dmg = (dmg as f32 * (1.0 + lerp_value)) as i32;
+                }
                 let raw = dmg as f32;
                 // `Main.DamageVar(dmg, this.luck)` — the player-dealt roll
                 // passes the raw value (`ProcessHitAgainstNPC`,
@@ -14644,7 +14740,16 @@ fn resolve_melee_strike(
                 // `Player.ItemCheck`'s melee hit runs under the
                 // `UpdatePlayers` swap (`Main.cs:17754`).
                 let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                let crit = tr_core::damage::crit_roll(loot_rng, class_crit + item_crit);
+                let mut crit = tr_core::damage::crit_roll(loot_rng, class_crit + item_crit);
+                // `Player.cs:44744` — `TryConsumingTimerCrit(Rectangle.Intersect(
+                // itemRectangle, rectangle), ref crit)` right after the weapon
+                // crit roll (`:44740`): a full (or spent/recovering) Timer
+                // Crit charge forces the crit and restarts at -15.
+                if let Some(p) = app.player.as_mut() {
+                    if p.try_consuming_timer_crit() {
+                        crit = true;
+                    }
+                }
                 // `if (this.parryDamageBuff && sItem.melee)`
                 // (`Player.cs:44307-44312`): the shield parry's buff 198
                 // ×5s the next MELEE strike and consumes itself — the
@@ -14821,6 +14926,35 @@ fn resolve_melee_strike(
                         &app.world,
                     );
                 }
+                // `Player.cs:44835-44841` — the Bone Sword (1166) / Bone
+                // Pickaxe (1320) arm: the 4 `UpdatePlayers` draws
+                // (`Next(itemRectangle.Width)`, `Next(itemRectangle.Height/2)`,
+                // `NextFloat`, `NextFloat`) spawn the 1111 MeleeBone at
+                // `(rect.Left + Next(Width), rect.Top + Next(Height / 2))` with
+                // velocity `(direction * (1 + NextFloat * 5), -1 - NextFloat *
+                // 3)`, damage `(int)(originalDamage * 0.75)` and `knockBack`.
+                // Runs after the Flymeal/cane arms and BEFORE StatusToNPC
+                // (`:44842`).
+                if matches!(held.kind, 1166 | 1320) {
+                    let (rect_left, rect_top) = (item_rect.x, item_rect.y);
+                    let (rect_w, rect_h2) = (item_rect.width, item_rect.height / 2);
+                    let facing = app.player.as_ref().map_or(1, |p| p.facing);
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    let px = rect_left as f32 + rng.next_max(rect_w) as f32;
+                    let py = rect_top as f32 + rng.next_max(rect_h2) as f32;
+                    let vx = facing as f32 * (1.0 + rng.next_float() * 5.0);
+                    let vy = -1.0 - rng.next_float() * 3.0;
+                    let damage2 = ((original_damage as f64) * 0.75) as i32;
+                    // `NewProjectile` centres the box on the passed point
+                    // (`Projectile.cs:10943-10944`); note `projectile/data.rs`
+                    // has no 1111 (MeleeBone) row yet, so the pool refuses the
+                    // spawn until that row lands (the 4 draws still run).
+                    let (sx, sy) = spawn_center(1111, px, py);
+                    let me = app.local_id as u8;
+                    let _ = app.projectiles.spawn_with_data_ai_owned(
+                        1111, me, sx, sy, vx, vy, damage2, kb, 0.0, 0.0,
+                    );
+                }
                 // `NPC.cs:81250-81254` — the combat text's gate + colour arm
                 // read `lifeMax > 1` and `friendly` (the town pair).
                 let n_friendly = app.npcs[idx].friendly;
@@ -14931,22 +15065,29 @@ fn resolve_melee_strike(
                     app.npcs[idx].buffs.has_buff(203),
                 );
                 let dmg = tr_core::damage::strike_npc_damage(dmg, n_defense, crit);
+                // `NPC.StrikeNPC_Inner` (`NPC.cs:82222-82232`): the dealt
+                // number folds `takenDamageMultiplier` (`:82227-82230`)
+                // BEFORE the combat text (`:82238`/`:82247`) and the
+                // strike-damage tracker (`:82360-82368`); `strike_pooled`
+                // applies the same multiplier to the hp subtraction
+                // (`npc.rs`). (The `RedHatSkeletronAdjustmentsEnabled` 0.7
+                // arm `:82223-82226` is absent from `strike_pooled` --
+                // npc.rs follow-up, not applied here so text matches hp.)
+                let dealt = {
+                    let mult = app.npcs[idx].kind.taken_damage_multiplier();
+                    if mult > 1.0 {
+                        ((dmg as f32) * mult) as i32
+                    } else {
+                        dmg
+                    }
+                };
                 // `NPC.StrikeNPC` plays `this.HitSound` at `base.position`
                 // (`NPC.cs:81546`) so the hit is placed at the NPC corner —
                 // the position/size/cue reads were captured above, before
                 // the StatusToNPC buff borrow.
-                // `ItemCheck_MeleeHitNPCs`' knockback (`Player.cs:43664-43679`):
-                // the item's `knockBack` times the glove/buff multipliers (the
-                // port's 1f — no ported accessory grants them).
-                let mut kb = held_fx.map_or(registry::get(held.kind).map_or(0.0, |d| d.knock_back), |s| s.knock_back);
-                // `Player.cs:43676-43679` — the Psycho Knife (3106) adds
-                // `knockBack * (1 - stealth)`, i.e. the full value at
-                // stealth 0 and nothing at stealth 1.
-                if held.kind == 3106 {
-                    if let Some(p) = app.player.as_ref() {
-                        kb += kb * (1.0 - p.stealth);
-                    }
-                }
+                // (kb already holds the `:44085-44099` multipliers: prefixed
+                // knockBack * num4 (kbGlove +1, kbBuff +0.5), then the 3106
+                // stealth add.)
                 // `NPC.StrikeNPC` (`NPC.cs:81189-81563`): the strike lands on
                 // the carrier's life pool when the hit NPC is a linked
                 // segment (`NPC.realLife`, `NPC.cs:81374-81378`). The owner is
@@ -15048,8 +15189,8 @@ fn resolve_melee_strike(
                 // NO liveness term, so a KILLING blow still fires the
                 // explosion (the 971/975's `CanBeChasedBy` refuses it). The
                 // latch consumes INSIDE the gate (`:44156`). ZERO RNG draws.
-                // The 978's OnFire 24/180 rides its own damage walks
-                // (`Projectile.cs:11359-11362`) — no StatusNPC at spawn.
+                // The 978's OnFire 24/180 rides its own StatusNPC
+                // (`Projectile.cs:11296-11299`) -- no StatusNPC at spawn.
                 if landed && held.kind == 121 {
                     let armed = app
                         .player
@@ -15117,7 +15258,7 @@ fn resolve_melee_strike(
                     // the network arm (`:81261`) never fires on the local
                     // strike. `flag` (the 9999 instakill, `:81237`) is
                     // false on every ported melee lane.
-                    let text = dmg.to_string();
+                    let text = dealt.to_string();
                     let font = if crit {
                         app.lookups.combat_crit_font.as_ref()
                     } else {
@@ -15183,7 +15324,7 @@ fn resolve_melee_strike(
                 // (`NPC.StrikeNPC`'s `fromNet: false` send, `NPC.cs:81218`);
                 // the landed damage folds into the pending-damage entry
                 // (`AddStrikeDamage`, `NPC.cs:81383`, W4-g51 id-162).
-                app.send_npc_strike(idx, dmg, kb, crit, pcx >= nx, if landed { dmg } else { 0 });
+                app.send_npc_strike(idx, dealt, kb, crit, pcx >= nx, if landed { dealt } else { 0 });
                 // `NPC.StrikeNPC`'s sound section (`NPC.cs:81490-81554`,
                 // S1-E-21 wave C + W4-c13): the type-1 voice-override
                 // switch, else the kind's own `HitSound` at
@@ -15295,8 +15436,6 @@ fn resolve_melee_strike(
 /// took the thrust path (the caller skips the cursor melee arm).
 fn thrust_stab_tick(
     app: &mut App,
-    prev_mine_released: bool,
-    prev_mine_down: bool,
     cursor_blocked: bool,
 ) -> bool {
     let held = app.inventory[app.selected];
@@ -15313,7 +15452,7 @@ fn thrust_stab_tick(
     // are `autoReuse: false` (`Item.cs:12320+`) — one stab per press.
     // The cursor gate (`controlUseItem` zeroed over the HUD,
     // `Player.cs:24798-24807`) blocks the START only.
-    let reuse_ready = def.auto_reuse || (prev_mine_released && !prev_mine_down);
+    let reuse_ready = def.auto_reuse || app.mine_released;
     if app.mine_down
         && reuse_ready
         && !cursor_blocked
@@ -15323,7 +15462,14 @@ fn thrust_stab_tick(
         && app.reuse_delay <= 0.0
     {
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        // `Player.cs:43194` / `:43224`: `ApplyItemAnimation` arms
+        // `itemAnimation = itemAnimationMax`, then the SAME tick's
+        // `itemAnimation--` leaves `max - 1` before the hitbox test
+        // (`ItemCheck_GetMeleeHitbox` `:45640`: `itemAnimation >
+        // itemAnimationMax * 0.666` is `dontAttack`). The port's head decay
+        // already ran on the prior zero state, so subtract that one tick
+        // here (c2727; the `start_use_timers` fold's twin).
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         // `ItemCheck_StartActualUse` (`Player.cs:51678-51680`):
         // `attackCD = 0; ResetMeleeHitCooldowns(); ApplyItemAnimation`.
@@ -15436,7 +15582,21 @@ fn thrust_stab_tick(
         {
             continue;
         }
-        resolve_melee_strike(app, idx, held, true, held_fx, melee_pen, pcx);
+        resolve_melee_strike(
+            app,
+            idx,
+            held,
+            true,
+            held_fx,
+            melee_pen,
+            pcx,
+            crate::melee_swing::MeleeRect {
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+            },
+        );
         // W4-a1 phase 2: the walk ends only when the strike LANDED —
         // `strike_melee`'s immune gate (`NPC.StrikeNPC`'s
         // `nPC.immune[whoAmI] == 0`, the port's `hurt_cd` stand-in,
@@ -16259,8 +16419,9 @@ mod tests {
     /// spawns the 978 explosion at the victim's centre
     /// (`Volcano_TrySpawningVolcano` `:44150-44158`): ai0=0 / ai1=2, velocity
     /// (0, -1·gravDir), damage `(int)(dmg * 0.75)` = 30 on the sword's 40
-    /// (`:44487`). NO StatusNPC at spawn (the OnFire rides the explosion's
-    /// own walks) and NO cap.
+    /// (`:44487`). NO StatusNPC at the 978 spawn; the melee hit's own
+    /// StatusToNPC rolls 121's 50% OnFire (`Player.cs:6567-6572`; the 978's
+    /// own StatusNPC is `Projectile.cs:11296-11299`), and NO cap.
     #[test]
     fn w4_d12_final_the_volcano_procs_a_978_at_the_victim_centre() {
         let mut a = melee_app();
@@ -16303,13 +16464,16 @@ mod tests {
             !a.player.as_ref().unwrap().spawn_volcano_explosion,
             "the proc consumes the latch (:44156)"
         );
-        // NO StatusNPC at the proc's spawn — the OnFire 24 seen on the
-        // victim comes from the explosion's own damage walk
-        // (`Projectile.cs:11359-11362`).
-        assert!(
-            a.npcs[0].buffs.find_buff_index(24).is_some(),
-            "the explosion's damage walk applies OnFire"
-        );
+        // The melee hit's OWN `StatusToNPC` (`Player.cs:44842`) runs the 121
+        // case (`Player.cs:6567-6572`): a 50% `Main.rand.Next(2) == 0` roll for
+        // OnFire 24/180 (port `melee_on_hit.rs:178-182`), already table-tested
+        // there. The 978 explosion's OnFire is its own `StatusNPC`
+        // (`Projectile.cs:11296-11299`), not exercised in this one-tick rig.
+        // The melee roll is 50/50, so do not pin the buff here: assert only
+        // that a landed buff carries the C# duration.
+        if let Some(slot) = a.npcs[0].buffs.find_buff_index(24) {
+            assert_eq!(a.npcs[0].buffs.buff_time[slot], 180, "OnFire 24/180");
+        }
     }
 
     /// W4-d12 FINAL item 1 — the killing-blow contrast: the Volcano gate is
@@ -16849,7 +17013,7 @@ mod tests {
         app.swing = 11.0 * ONE_TICK_SECS;
         app.swing_style = 3;
         let (hp0, hp1) = (app.npcs[0].hp, app.npcs[1].hp);
-        assert!(thrust_stab_tick(&mut app, false, false, false));
+        assert!(thrust_stab_tick(&mut app, false));
         assert!(app.npcs[0].hp < hp0, "slot 0 took the stab");
         assert_eq!(app.npcs[1].hp, hp1, "the live attackCD gate skips slot 1");
         // ApplyAttackCooldown: max(1, (int)(22 * 0.33)) = 7 ticks.
@@ -16857,11 +17021,11 @@ mod tests {
         // The swing arm refuses the style-3 item both ways: the
         // thrust_took exclusion AND its own use_style == 1 gate.
         assert!(!melee_swing_tick(
-            &mut app, true, 0, false, false, false, false,
+            &mut app, true, 0, false, false,
             Vec2::new(488.0, 4168.0),
         ));
         assert!(!melee_swing_tick(
-            &mut app, false, 0, false, false, false, false,
+            &mut app, false, 0, false, false,
             Vec2::new(488.0, 4168.0),
         ));
         assert_eq!(app.npcs[1].hp, hp1, "still no second hit");
@@ -16886,7 +17050,7 @@ mod tests {
         app.swing = 11.0 * ONE_TICK_SECS;
         app.swing_style = 3;
         let (hp0, hp1) = (app.npcs[0].hp, app.npcs[1].hp);
-        assert!(thrust_stab_tick(&mut app, false, false, false));
+        assert!(thrust_stab_tick(&mut app, false));
         assert_eq!(app.npcs[0].hp, hp0, "the immune slot refused the strike");
         assert!(app.npcs[1].hp < hp1, "the walk reached the hittable slot");
         assert_eq!(ticks_of(app.attack_cd), 7, "slot 1's landed re-arm");
@@ -16921,10 +17085,65 @@ mod tests {
         app
     }
 
+    /// c2678 — `Player.cs:43143`: the use-start gate is `controlUseItem &&
+    /// releaseUseItem` where `releaseUseItem = !controlUseItem` was written at
+    /// `:43239` of the PREVIOUS tick, so ONE idle frame suffices between a held
+    /// button and the next press.
+    #[test]
+    fn c2678_one_idle_frame_arms_the_next_press() {
+        let mut app = thrust_app();
+        // Held button frame: the latch is false (`!controlUseItem`).
+        app.mine_down = true;
+        app.mine_prev_down = true;
+        app.mine_released = false;
+        mine_frames(&mut app, 1);
+        assert!(
+            app.swing <= 0.0,
+            "a held button does not start a non-autoReuse stab"
+        );
+        // ONE released frame, then the press.
+        app.mine_down = false;
+        mine_frames(&mut app, 1);
+        app.mine_down = true;
+        mine_frames(&mut app, 1);
+        assert!(
+            app.swing > 0.0,
+            "one idle frame arms the press edge (C# :43143)"
+        );
+    }
+
+    /// c2724 — `Player.cs:44744`: `TryConsumingTimerCrit` runs right after the
+    /// weapon crit roll on a melee hit; a full Timer Crit (accTimerCrit)
+    /// forces the crit and restarts the charge at -15.
+    #[test]
+    fn c2724_timer_crit_forces_the_melee_crit() {
+        let mut app = melee_app();
+        app.inventory[app.selected].kind = 24;
+        app.inventory[app.selected].count = 1;
+        let p = app.player.as_mut().unwrap();
+        p.acc_timer_crit = true;
+        p.acc_timer_crit_charge = 1000.0;
+        mine_frames(&mut app, 1);
+        assert!(
+            app.npcs[0].hp < app.npcs[0].max_hp,
+            "the wooden sword hit lands"
+        );
+        let text = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("the landed strike spawns its combat text");
+        assert!(text.crit, "TryConsumingTimerCrit forces the crit (:44744)");
+        assert!(
+            app.player.as_ref().unwrap().acc_timer_crit_charge < 0.0,
+            "the charge restarts at -15 (:28573-28574)"
+        );
+    }
+
     /// The press starts the use (`ItemCheck_StartActualUse`,
     /// `Player.cs:51657-51698`): the swing arms at the umbrella's 22-tick
     /// `useAnimation`, `attackCD` clears and the melee cooldowns reset.
-    /// The wind-up third (ticks 22..15, remaining > 0.666) is `dontAttack`
+    /// The wind-up third (`itemAnimation` 21..15, > max * 0.666) is `dontAttack`
     /// (`:45168-45172`) — no damage before the stab arm.
     #[test]
     fn s1_p_i05_the_press_starts_the_stab_and_the_windup_never_hits() {
@@ -16938,11 +17157,14 @@ mod tests {
         assert!(app.swing > 0.0, "the stab plays");
         assert_eq!(app.swing_style, 3, "the thrust style rides the swing");
         assert_eq!(app.npcs[0].hp, hp0, "the wind-up third never attacks");
-        // The wind-up runs while remaining > 0.666: 22 ticks * 0.666 =
-        // 14.65 — ticks 22 down to 15 stay wind-up (8 ticks).
-        mine_frames(&mut app, 7);
-        assert_eq!(app.npcs[0].hp, hp0, "still the wind-up at tick 8");
-        // Tick 9: remaining = 14/22 = 0.636 < 0.666 — the stab arm hits.
+        // The press tick decrements `itemAnimation` to max - 1 = 21
+        // (`Player.cs:43194`/`:43224`); the wind-up runs while
+        // `itemAnimation > itemAnimationMax * 0.666` (= 14.652, `:45640`):
+        // 21 down to 15 stay wind-up (frames 1..7), anim 14 (frame 8) is the
+        // first stab tick.
+        mine_frames(&mut app, 6);
+        assert_eq!(app.npcs[0].hp, hp0, "still the wind-up at frame 7 (anim 15)");
+        // Frame 8: remaining = 14/22 = 0.636 < 0.666 — the stab arm hits.
         mine_frames(&mut app, 1);
         assert!(app.npcs[0].hp < hp0, "the stab arm lands the hit");
         // The umbrella's 10 through DamageVar ± defence — the same
@@ -17119,7 +17341,7 @@ mod tests {
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
             .clone();
-        assert!(thrust_stab_tick(&mut app, false, false, false));
+        assert!(thrust_stab_tick(&mut app, false));
         let after = app
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
@@ -17134,7 +17356,7 @@ mod tests {
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
             .clone();
-        assert!(thrust_stab_tick(&mut app, false, false, false));
+        assert!(thrust_stab_tick(&mut app, false));
         let after = app
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
@@ -18959,56 +19181,60 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_4_1_the_fairy_queen_drains_eleven_of_fifteen_shots() {
-        // `Player.cs:53635`: `itemAnimation > sItem.useAnimation - 8` — with the
-        // Fairy Queen's anim 30 / useTime 2 the window is the ticks 30/28/26/24
-        // (the first eight), so FOUR of the 15 shots save and ELEVEN drain.
-        // The style-5 `num` bump (`ApplyItemAnimation`, `:4466-4469`) makes
-        // `itemAnimationMax` 31, so the volley runs at 30/28/…/2 — the window
-        // itself still reads the INSTANCE `useAnimation` 30 (boundary 22).
+    fn test_DW_4_1_the_fairy_queen_fires_five_shots_and_drains_one() {
+        // `Player.cs:43922-43925`: `if (type == 4953 && itemAnimation <
+        // itemAnimationMax - useTime * 5) flag = false` — useAnimation 30, the
+        // style-5 `num` bump (`:4466-4469`) makes `itemAnimationMax` 31 and
+        // useTime is 2, so the gate allows itemAnimation >= 31 - 10 = 21: the
+        // volley lands at 30/28/26/24/22 (FIVE shots per swing).
+        // `PickAmmo`'s save (`Player.cs:54302`): `itemAnimation >
+        // sItem.useAnimation - 8` (= 22) — the first four shots save, the 22
+        // shot drains ONE arrow.
         let mut app = shooter_rig(4953, "Fairy Queen Ranged Item", &[(0, 40, 99)]);
         let screen = app.screen_size().into();
         let mut log = Vec::new();
         hold(&mut app, screen, 34, &mut log);
         assert_eq!(
             shot_ticks(&log),
-            (2..=30).rev().step_by(2).collect::<Vec<_>>(),
-            "15 shots at 30/28/…/2 — the vanilla's `itemAnimation` values"
+            vec![30, 28, 26, 24, 22],
+            "5 shots inside the useTime*5 window (itemAnimationMax 31 - 10 = 21)"
         );
-        assert_eq!(app.equip.ammo[0].count, 99 - 11, "eleven ammo drained");
-        // The four saved shots sit exactly inside the window, the eleven
-        // drained ones outside it — the window's boundary is 30 - 8 = 22.
+        assert_eq!(app.equip.ammo[0].count, 99 - 1, "one ammo drained");
+        // The four saved shots sit at 30/28/26/24 (> 22), the drained one at 22.
         let inside: Vec<_> = shot_ticks(&log).into_iter().filter(|&t| t > 22).collect();
         assert_eq!(inside, vec![30, 28, 26, 24], "the free shots");
+        // The centre shot (`num63 == 2`, itemAnimation 26) becomes the 932
+        // prism (`Player.cs:48477-48481`); the others stay the wooden arrow.
+        let fired: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active)
+            .collect();
+        assert_eq!(fired.len(), 5, "five arrows per swing");
         assert_eq!(
-            app.projectiles
-                .slots()
-                .iter()
-                .find(|p| p.active)
-                .map(|p| p.kind),
-            Some(932),
-            "the Fairy Queen's shot (`:53503-53506`, the wooden-arrow default)"
+            fired.iter().filter(|p| p.kind == 932).count(),
+            1,
+            "the centre shot is the 932 prism (`:48477-48481`)"
         );
     }
 
     #[test]
     fn test_DW_4_1_the_fairy_queen_window_edges_are_tick_exact() {
         // The window's two edges, asserted at the gate rather than inferred: a
-        // whole swing's worth of shots, each one stamped with the tick the wire
+        // swing's worth of shots, each one stamped with the tick the wire
         // derived it from, must partition into "saved" (inside the window) and
-        // "drained" (outside) at exactly `remaining > 22`. One tick either way
-        // and the drained count changes — the phase's determinism risk.
+        // "drained" (outside) at exactly `remaining > 22`.
         let mut app = shooter_rig(4953, "Fairy Queen Ranged Item", &[(0, 40, 99)]);
         let screen = app.screen_size().into();
         let mut log = Vec::new();
         hold(&mut app, screen, 34, &mut log);
-        // The vanilla's per-shot save pattern, re-derived from the C# order:
-        // the 4953 arm has no `Main.rand` (`Player.cs:53635`), so the four
-        // window shots save with certainty and the rest drain.
-        assert_eq!(log.len(), 15, "the volley's shot count");
+        // The 4953 arm has no `Main.rand` (`Player.cs:54302`), so the four
+        // window shots save with certainty and the 22 shot drains.
+        assert_eq!(log.len(), 5, "the volley's shot count");
         assert_eq!(log.iter().filter(|&&(t, _)| t > 22).count(), 4);
-        assert_eq!(log.iter().filter(|&&(t, _)| t <= 22).count(), 11);
-        assert_eq!(99 - app.equip.ammo[0].count, 11);
+        assert_eq!(log.iter().filter(|&&(t, _)| t <= 22).count(), 1);
+        assert_eq!(99 - app.equip.ammo[0].count, 1);
     }
 
     /// S1-C-4 — `Player.GetWeaponDamage` (`:53427`) truncates the weapon's own
@@ -21162,6 +21388,47 @@ mod tests {
         // endurance/1 minimum the hurt pipeline applies.
         assert_eq!(hp1, hp0 - hp0 / 2, "the hurt is exactly half the life");
         assert_eq!(app.world.altars_smashed, 0);
+    }
+
+    /// c2745 — `Player.cs:32720-32746`: clicking the Eternia Crystal Stand
+    /// during the event runs `DD2Event.RequestToSkipWaitTime` WITHOUT any
+    /// `HasItemInInventoryOrOpenVoidBag(3828)` check (the crystal was consumed
+    /// at event start). The between-wave hold (`dd2_spawn_hold > 60`) drops to
+    /// 60 with no 3828 in the inventory.
+    #[test]
+    fn c2745_the_eternia_stand_skip_wait_needs_no_crystal_item() {
+        let mut w = World::new("t".into(), 64, 800);
+        let i = w.index(30, 260);
+        w.tiles[i] = Tile {
+            kind: 466,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.compute_column_surface();
+        let mut app = mining_app(w, 30, 260);
+        // No Etherian Crystal (3828) anywhere in the inventory.
+        assert!(app.inventory.iter().all(|s| s.kind != 3828));
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_spawn_hold = 300;
+        // The active crystal's bottom sits on the stand centre (+8, +8):
+        // `IsStandActive` (`DD2Event.cs:1765-1777`) checks `< 36` px.
+        let stand = Vec2::new(30.0 * TILE_PX + 8.0, 260.0 * TILE_PX + 8.0);
+        let crystal = crate::npc::Npc::new(
+            NpcKind::DD2EterniaCrystal,
+            stand.x - 20.0,
+            stand.y - 40.0,
+            1,
+            0.0,
+        );
+        app.npcs.push(crystal);
+        assert!(
+            !use_etherian_crystal_at(&mut app, 30, 260),
+            "the skip-wait arm returns false (no summon)"
+        );
+        assert_eq!(
+            app.world.dd2_spawn_hold, 60,
+            "the wave hold is shortened (:1783)"
+        );
     }
 
     /// S1-P-i31 — the wall pass (`Player.cs:45832-45967`): the hammer on an
@@ -24960,11 +25227,12 @@ mod tests {
 
     #[test]
     fn test_dw_5_1_the_leaf_blower_jitter_is_seed_deterministic() {
-        // `Player.cs:49426-49429`: the Leaf Blower's spawn point takes
-        // `NextVector2Circular(12, 12)` minus the full velocity vector —
-        // the same seed twice gives byte-equal spawns, and the displacement
-        // is the velocity's pull (3..27 px back along the aim) inside the
-        // 12 px circular jitter.
+        // `Player.cs:50036-50039`: the Leaf Blower's spawn point takes
+        // `NextVector2Circular(12, 12)` minus the full velocity vector from
+        // `pointPosition = RotatedRelativePoint(MountedCenter)`
+        // (`Player.cs:47692-47693`), and `NewProjectile` subtracts the 14x14
+        // half box (`Projectile.cs:10943-10944`). The same seed twice gives
+        // byte-equal spawns.
         let run = || {
             let mut app = staff_app(1178, "Leaf Blower");
             seed_stream(&mut app, 0x1EAF);
@@ -24991,38 +25259,51 @@ mod tests {
         let (cx, cy) = app.player.as_ref().unwrap().center();
         let dir = (aim - Vec2::new(cx, cy)).normalize_or_zero();
         assert_eq!(bolt.vel, dir * 15.0, "the velocity keeps the full shootSpeed");
-        let offset = bolt.pos - (Vec2::new(cx, cy) + dir * 10.0);
-        let along = offset.dot(dir);
-        let perp = (offset - dir * along).length();
+        // Replay the two jitter draws (`Utils.cs:1266-1269`): the centre
+        // starts at the player centre (no `+dir*10`), takes the circular
+        // offset minus the velocity, then the box top-left subtracts (7, 7).
+        let mut probe = tr_core::UnifiedRandom::new(0x1EAF);
+        let angle = probe.next_float() * std::f32::consts::TAU;
+        let off = Vec2::from_angle(angle) * 12.0 * probe.next_float();
+        let centre = Vec2::new(cx, cy) + off - dir * 15.0;
+        let expected = centre - Vec2::new(bolt.w * 0.5, bolt.h * 0.5);
         assert!(
-            (-27.0 - 1e-3..=-3.0 + 1e-3).contains(&along),
-            "the velocity vector is subtracted (along={along})"
-        );
-        assert!(
-            perp <= 12.0 + 1e-3,
-            "the circular jitter stays inside 12 (perp={perp})"
+            (bolt.pos - expected).length() < 1e-3,
+            "the spawn is the centred point minus the 14x14 half box ({} vs {})",
+            bolt.pos,
+            expected
         );
     }
 
     #[test]
-    fn test_dw_5_1_the_leaf_blower_jitter_spends_two_circular_draws() {
-        // `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): one angle draw
-        // (`NextVector2Unit`'s NextFloat) then one radial draw — the whole
-        // shot spends exactly the pair (the crit is per-hit now, no spawn
-        // draw).
+    fn test_dw_5_1_the_leaf_blower_jitter_spends_four_draws() {
+        // `Player.cs:50036-50039`: `NextVector2Circular(12, 12)` spends two
+        // draws (angle, radial, `Utils.cs:1266-1269`); then `NewProjectile`'s
+        // local-owner switch `case 206` (`Projectile.cs:10972-10975`) spends
+        // two more for `ai[0]`/`ai[1] = Next(-100, 101) * 0.0005f`.
         let mut app = staff_app(1178, "Leaf Blower");
         let seed = 0x1EAF_B07E as i32;
         seed_stream(&mut app, seed);
         fire_once(&mut app);
-        assert_eq!(
-            app.projectiles.slots().iter().filter(|p| p.active).count(),
-            1,
-            "one shot"
-        );
+        let bolts: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active)
+            .collect();
+        assert_eq!(bolts.len(), 1, "one shot");
+        let bolt = bolts[0];
+        let mut probe = tr_core::UnifiedRandom::new(seed);
+        let _angle = probe.next_float() * std::f32::consts::TAU;
+        let _radial = probe.next_float();
+        let ai0 = probe.next_range(-100, 101) as f32 * 0.0005;
+        let ai1 = probe.next_range(-100, 101) as f32 * 0.0005;
+        assert_eq!(bolt.ai[0], ai0, "Projectile.cs:10973 case 206 ai0");
+        assert_eq!(bolt.ai[1], ai1, "Projectile.cs:10974 case 206 ai1");
         assert_eq!(
             stream_of(&mut app),
-            draws_after(seed, 2),
-            "the circular pair only (crit is per-hit)"
+            draws_after(seed, 4),
+            "two jitter draws + the case-206 ai pair"
         );
     }
 
@@ -26070,28 +26351,28 @@ mod tests {
     // Tests-as-code: WRITTEN NOT RUN (the task's code-only mode).
 
     /// The Aqua Scepter (item 157, `useTime 8 < useAnimation 16`,
-    /// `Item.cs:3252-3268`) fires its whole volley inside ONE swing — the i01
-    /// census item. The C# `itemAnimation > 0 && ItemTimeIsZero` gate
-    /// (`Player.cs:43544`) fires the first shot on the press tick, then
-    /// `ApplyItemTime` (`:47185-47194`) re-arms `itemTime = useTime = 8`, so
-    /// the second shot lands 8 ticks later while the swing still runs. The
-    /// i12 num bump (`:4466-4469`) stretches the swing to 17 ticks, so the
-    /// THIRD re-fire (tick 17, swing 1) still lands inside it — the resync
-    /// re-pin: the gate's pre-i12 16-tick swing held only 2 shots. Mana is
-    /// paid ONCE per swing (`ItemCheck_TryStartUse`, `:52021`), not per shot.
+    /// `Item.cs:2943-2958`) fires TWO shots per swing: the C# decrements
+    /// `itemAnimation` on the start tick (`Player.cs:43194`/`:43224`: 17 -> 16)
+    /// before `ItemCheck_OwnerOnlyCode` (`:43264`) and `ItemCheck_Shoot`
+    /// (`:43982`), so the first shot lands at 16 and the second 8 ticks later
+    /// at 8; AutoReuseLogic zeroes `itemAnimation` at 1 (`:53546-53557`) so
+    /// there is NO third shot in the swing. Mana is paid once per swing
+    /// (`ItemCheck_TryStartUse`, `:52021`); the `attack_cd` start lock keeps
+    /// this rig to one swing (the live loop's `update_npcs` decay would restart
+    /// a new autoReuse swing and pay again).
     #[test]
     fn s1_p_i20_the_aqua_scepter_fires_a_two_shot_volley_per_swing() {
         let mut app = staff_app(157, "Aqua Scepter");
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
         let mut log = Vec::new();
-        // Hold past the 17-tick swing: the volley is 3 shots (press + 8 + 16).
+        // Hold past the 17-tick swing: the volley is 2 shots (press + 8).
         hold(&mut app, screen, 20, &mut log);
-        assert_eq!(log.len(), 3, "three shots per swing (the volley + the num bump)");
-        // The press-frame arming puts the first shot at swing == max (17); the
-        // re-arms fire 8 ticks apart at swing 9 and 1.
-        assert_eq!(shot_ticks(&log), vec![17, 9, 1], "the volley's shot ticks");
-        assert_eq!(shots(&app), 3, "three water streams spawned");
+        assert_eq!(log.len(), 2, "two shots per swing");
+        // The press-frame arming puts the first shot at swing == max - 1 (16);
+        // the re-arm fires 8 ticks later at swing 8.
+        assert_eq!(shot_ticks(&log), vec![16, 8], "the volley's shot ticks");
+        assert_eq!(shots(&app), 2, "two water streams spawned");
         assert!(
             app.projectiles
                 .slots()
@@ -26107,7 +26388,7 @@ mod tests {
     /// Each volley shot re-rolls the Aqua Scepter's lava-bounce LCG seed
     /// (`Next(0,20000)`, `Player.cs:49409-49411`) — the generic tail's per-shot
     /// draw. The resync spawn-crit conversion dropped the throw-time crit, so
-    /// three shots spend exactly three draws, and the `ai[2]` seeds differ
+    /// two shots spend exactly two draws, and the `ai[2]` seeds differ
     /// (the stream advanced between them).
     #[test]
     fn s1_p_i20_the_aqua_volley_rolls_crit_and_seed_per_shot() {
@@ -26118,23 +26399,21 @@ mod tests {
         let screen = Vec2::new(sw, sh);
         let mut log = Vec::new();
         hold(&mut app, screen, 20, &mut log);
-        assert_eq!(log.len(), 3, "the volley fired");
-        // The replay: seed, seed, seed — the per-shot generic-tail order
+        assert_eq!(log.len(), 2, "the volley fired");
+        // The replay: seed, seed — the per-shot generic-tail order
         // (no crit draw; the crit is per-hit on UpdateProjectiles).
         let mut rng = tr_core::UnifiedRandom::new(seed as i32);
         let seed1 = rng.next_range(0, 20000);
         let seed2 = rng.next_range(0, 20000);
-        let seed3 = rng.next_range(0, 20000);
         let bolts: Vec<_> = app
             .projectiles
             .slots()
             .iter()
             .filter(|p| p.active)
             .collect();
-        assert_eq!(bolts.len(), 3, "three streams");
+        assert_eq!(bolts.len(), 2, "two streams");
         assert_eq!(bolts[0].ai[2], seed1 as f32, "the first shot's LCG seed");
         assert_eq!(bolts[1].ai[2], seed2 as f32, "the second shot's LCG seed");
-        assert_eq!(bolts[2].ai[2], seed3 as f32, "the third shot's LCG seed");
         assert_ne!(seed1, seed2, "the stream advanced between the shots");
         assert_eq!(stream_of(&mut app), rng, "the stream is draw-exact");
     }
@@ -28364,19 +28643,20 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         return false;
     }
     // `:32428` — `HasItemInInventoryOrOpenVoidBag(3828)`: the 58 carry slots
-    // or, only with the void bag usable, bank4.
-    if !has_item_in_carry_or_open_void_bag(app, 3828) {
-        return false;
-    }
+    // or, only with the void bag usable, bank4. Checked in the `else` branch
+    // of the C# `if (DD2Event.Ongoing)` split (`Player.cs:32720-32730`), so
+    // the Ongoing skip-wait arm runs with NO crystal in the inventory (the
+    // crystal was consumed at event start).
     let (fx, fy) = tile
         .map(|t| (t.frame_x as i32, t.frame_y as i32))
         .unwrap_or((0, 0));
     let (sx, sy) = (tx * 16 - fx / 18 * 16 + 40, ty * 16 - fy / 18 * 16 + 64);
     // `if (DD2Event.Ongoing) DD2Event.RequestToSkipWaitTime(myX, myY);`
-    // (`Player.cs:32419-32422`): clicking the stand during the event shortens
+    // (`Player.cs:32720-32723`): clicking the stand during the event shortens
     // the between-wave hold (`AttemptToSkipWaitTime`, `DD2Event.cs:1795-1801`)
     // — `TimeLeftBetweenWaves > 60 && IsStandActive(x, y)` play the
-    // `NPCDeath7` cue (`:1783`) and set the hold to 60.
+    // `NPCDeath7` cue (`:1783`) and set the hold to 60. Runs before every item
+    // check (`:32724`'s `else`).
     if app.world.dd2_event_ongoing {
         let target = Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
         // `IsStandActive` (`DD2Event.cs:1765-1777`) returns on the FIRST
@@ -28418,6 +28698,10 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         .iter()
         .any(|n| n.kind == NpcKind::DD2EterniaCrystal);
     if crystal_alive {
+        return false;
+    }
+    // `Player.cs:32726-32730` — `flag6 = HasItemInInventoryOrOpenVoidBag(3828)`.
+    if !has_item_in_carry_or_open_void_bag(app, 3828) {
         return false;
     }
     // B-6c (S1-E-12d): `WouldFailSpawningHere(myX, num28)`
@@ -29854,7 +30138,7 @@ mod sentry_use_tests {
         app.mine_down = true;
         app.mine_prev_down = false;
         // The press edge: the sentry staves are NOT autoReuse, so the fire
-        // gate reads `prev_mine_released && !prev_mine_down`
+        // gate reads `app.mine_released`
         // (`Player.cs:42733` `controlUseItem && releaseUseItem`). The previous
         // frame the button was released (`mine_released = true`,
         // `mine_prev_down = false`); this frame it is pressed. Without the
