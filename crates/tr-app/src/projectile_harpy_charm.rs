@@ -30,6 +30,10 @@
 //!    while charmed-and-unconsumed, the per-sub-step π turn toward the
 //!    1600-px LOS target, the <1 normalize and the <12 ×1.05 accel; a
 //!    lost target sets the Consumed bit (the charm is spent).
+//! 6. [`damage_npc_on_hit`] (`Projectile.cs:13641-13648`): on every
+//!    player-owned aiStyle-1 arrow hit, after `StrikeNPC` (`:13630`) and
+//!    `TagEffectStack.OnHit` (`:13639`), set HarpyCharmConsumed AND
+//!    HarpyCharmed on ai[2] + `netUpdate` (the arrow is spent on impact).
 //!
 //! The ai[2] bits are the `AI_001_Features` FloatIntUnion
 //! (`Projectile.cs:239-290`): bit 0 HarpyCharmed, bit 1
@@ -40,12 +44,26 @@
 //!
 //! RNG: the scan and the tail draw NOTHING (`FindTargetWithLineOf-
 //! Sight` is a deterministic scan, `rotateTowards` pure trig). The
-//! charm application is NOT draw-free, though: the landed
-//! `ParticleOrchestrator.Spawn_HarpyCharm` burns 36 (6166) / 71 (6180,
-//! 6181) `Main.rand` values (`ParticleOrchestrator.cs:529-532`,
-//! `:551-554`, `:561`), so [`apply_harpy_charm`] consumes the same
-//! count on the `UpdatePlayers` stream (its cue draws nothing —
-//! `Variations == 1`). The PhoenixQuivered dust gate
+//! charm application is NOT draw-free, though:
+//! `ParticleOrchestrator.Spawn_HarpyCharm` plays
+//! `SoundEngine.PlaySound(SoundID.Item39/Item20, positionInWorld, 0f, 1f)`
+//! BEFORE the particle loops (`ParticleOrchestrator.cs:512`, loops
+//! `:514-561`). The style facade (`SoundEngine.cs:93-100`) routes to
+//! `LegacySoundPlayer.PlaySound(type = 2, num = 39/20)`, whose default arm
+//! draws `Main.rand.Next(-6, 7) * 0.01` for the pitch
+//! (`LegacySoundPlayer.cs:631-633`) AFTER the attenuation gate
+//! (`:369-436`) — one `Next(-6, 7)` per audible play. The particle loops
+//! then burn 36 (6166) / 71 (6180, 6181) `Main.rand` values
+//! (`ParticleOrchestrator.cs:529-532`, `:551-554`, `:561`). The
+//! C#-faithful [`update_harpy_charm_mut`] therefore consumes 37 (6166) /
+//! 72 (6180, 6181) draws on the `UpdatePlayers` stream in C# order:
+//! sound `:512` (the case-2 roll + the audio-only `GetRandomPitch`
+//! `NextFloat`) then the particles. The legacy [`update_harpy_charm`]
+//! entry (`&Audio`, kept for the two `world_sim/player.rs` `&app.audio`
+//! call sites — cross-file remainder, see F470 report) plays through
+//! `play_at` (draw-free, and its "Item39"/"Item20" cues are not in the
+//! bank; the real names are "Item_39"/"Item_20"). The PhoenixQuivered
+//! dust gate
 //! (`Projectile.cs:54005-54011`, the `Next(3)` + the
 //! `NextVector2Circular(3,3)` pair + the `NextFloat` scale) is a
 //! separate draw site the bits feed; it stays SKIPPED with the dust
@@ -87,6 +105,16 @@ pub(crate) fn bits(p: &Projectile) -> u32 {
     p.ai[2].to_bits()
 }
 
+/// The sound sink the charm cue writes to. The legacy `&Audio` entry
+/// ([`update_harpy_charm`]) keeps `play_at`; the C#-faithful
+/// [`update_harpy_charm_mut`] uses `play_use_sound` so the legacy case-2
+/// pitch roll (`Main.rand.Next(-6, 7)`, `LegacySoundPlayer.cs:631-633`)
+/// rides the `UpdatePlayers` rng after the attenuation gate.
+enum CharmAudio<'a> {
+    Legacy(&'a Audio),
+    Jitter(&'a mut Audio),
+}
+
 /// `Player.Update_HarpyCharm` (`Player.cs:28436-28446`): the cooldown
 /// decrements while positive; at zero the effect scan runs. Called from
 /// `Player.Update`'s `Main.myPlayer == i` block (`:24558-24570`), between
@@ -94,6 +122,10 @@ pub(crate) fn bits(p: &Projectile) -> u32 {
 /// and `Update_AmmoCycler` (`:24566`). `rng` is the `UpdatePlayers`
 /// stream `Main.rand` (the landed charm's `Spawn_HarpyCharm` draws,
 /// `ParticleOrchestrator.cs:529-561`); `audio` plays its cue (`:512`).
+///
+/// Legacy `&Audio` entry kept for the existing `world_sim/player.rs`
+/// callers (they pass `&app.audio`); its cue path is draw-free. Use
+/// [`update_harpy_charm_mut`] for the C#-faithful behaviour.
 pub(crate) fn update_harpy_charm(
     p: &mut Player,
     pool: &mut ProjectilePool,
@@ -102,6 +134,56 @@ pub(crate) fn update_harpy_charm(
     local_owner: u8,
     rng: &mut UnifiedRandom,
     audio: &Audio,
+) {
+    update_harpy_charm_impl(
+        p,
+        pool,
+        world,
+        npcs,
+        local_owner,
+        rng,
+        CharmAudio::Legacy(audio),
+    );
+}
+
+/// C#-faithful entry point of `Player.Update_HarpyCharm` (`Player.cs:
+/// 28436-28446`): identical to [`update_harpy_charm`] but threads
+/// `&mut Audio`, so the landed `Spawn_HarpyCharm` cue plays through
+/// `Audio::play_use_sound` and burns the case-2 `Main.rand.Next(-6, 7)`
+/// pitch draw (`LegacySoundPlayer.cs:631-633`) on `rng` BEFORE the
+/// particle loops (`ParticleOrchestrator.cs:512` precedes `:514-561`).
+/// Cross-file remainder (F470 report): `world_sim/player.rs:1587` and
+/// `:2768` still pass `&app.audio` to the legacy entry and must pass
+/// `&mut app.audio` to this one.
+#[allow(dead_code)] // cross-file call sites in world_sim/player.rs pending (F470)
+pub(crate) fn update_harpy_charm_mut(
+    p: &mut Player,
+    pool: &mut ProjectilePool,
+    world: &World,
+    npcs: &[Npc],
+    local_owner: u8,
+    rng: &mut UnifiedRandom,
+    audio: &mut Audio,
+) {
+    update_harpy_charm_impl(
+        p,
+        pool,
+        world,
+        npcs,
+        local_owner,
+        rng,
+        CharmAudio::Jitter(audio),
+    );
+}
+
+fn update_harpy_charm_impl(
+    p: &mut Player,
+    pool: &mut ProjectilePool,
+    world: &World,
+    npcs: &[Npc],
+    local_owner: u8,
+    rng: &mut UnifiedRandom,
+    audio: CharmAudio<'_>,
 ) {
     if p.acc_harpy_charm_cooldown > 0 {
         p.acc_harpy_charm_cooldown -= 1;
@@ -124,7 +206,7 @@ fn harpy_charm_effect(
     npcs: &[Npc],
     local_owner: u8,
     rng: &mut UnifiedRandom,
-    audio: &Audio,
+    audio: CharmAudio<'_>,
 ) {
     // `:28450-28453` — the flag/cooldown gate.
     if !p.acc_harpy_charm || p.acc_harpy_charm_cooldown > 0 {
@@ -207,13 +289,13 @@ fn harpy_charm_effect(
 /// 57823`) spawns no port particle layer, but keeps `Spawn_HarpyCharm`'s
 /// cue (`ParticleOrchestrator.cs:512`) and its `Main.rand` draws
 /// (`:529-532`, `:551-554`, `:561`).
-pub(crate) fn apply_harpy_charm(
+fn apply_harpy_charm(
     p: &mut Projectile,
     npcs: &[Npc],
     target: usize,
     item_id: u16,
     rng: &mut UnifiedRandom,
-    audio: &Audio,
+    audio: CharmAudio<'_>,
 ) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     // `:57798-57801` — maxChange π, the turn toward the NPC centre.
@@ -240,23 +322,49 @@ pub(crate) fn apply_harpy_charm(
     // unported, but `Spawn_HarpyCharm` plays its cue
     // (`ParticleOrchestrator.cs:512`) and then burns `Main.rand` in the
     // fading/sparkle loops (`:529-532`, `:551-554`, `:561`), so those
-    // draws run here on the `UpdatePlayers` stream. Phoenix (6181) →
-    // `PhoenixQuiver` (Item20, 71 draws); Seraph (6180) →
-    // `SeraphNecklace` (Item39, 71 draws); else `HarpyCharm` (Item39,
-    // 36 draws).
-    play_harpy_charm_sound(audio, center, item_id);
+    // draws run here on the `UpdatePlayers` stream in C# order: sound
+    // `:512` (the legacy case-2 `Next(-6, 7)` on an audible play,
+    // `LegacySoundPlayer.cs:631-633`), then the particle loops. Phoenix
+    // (6181) → `PhoenixQuiver` (Item20, 1 + 71 draws); Seraph (6180) →
+    // `SeraphNecklace` (Item39, 1 + 71 draws); else `HarpyCharm`
+    // (Item39, 1 + 36 draws).
+    match audio {
+        CharmAudio::Jitter(audio) => {
+            let _ = play_harpy_charm_sound(audio, center, item_id, rng);
+        }
+        CharmAudio::Legacy(audio) => {
+            let cue = if item_id == 6181 { "Item20" } else { "Item39" };
+            audio.play_at(cue, center.x, center.y, 1.0);
+        }
+    }
     harpy_charm_particle_draws(rng, item_id);
 }
 
 /// `ParticleOrchestrator.Spawn_HarpyCharm`'s cue
 /// (`ParticleOrchestrator.cs:478-485`, `:512`): `SoundID.Item39` at the
 /// arrow centre, or `SoundID.Item20` for the Phoenix Quiver (itemID
-/// 6181); the Seraph Necklace (6180) keeps Item39. Draw-free: both
-/// styles have `Variations == 1` and no pitch variance (`soundid.rs`),
-/// so the cue rolls no `Main.rand`.
-fn play_harpy_charm_sound(audio: &Audio, center: Vec2, item_id: u16) {
-    let cue = if item_id == 6181 { "Item20" } else { "Item39" };
-    audio.play_at(cue, center.x, center.y, 1.0);
+/// 6181); the Seraph Necklace (6180) keeps Item39. Both are
+/// `LegacySoundStyle(2, 39|20)` rows (`soundid.rs` `Item39`/`Item20`;
+/// `SoundID.cs`), so `SoundEngine.cs:93-100` routes to
+/// `LegacySoundPlayer.PlaySound(type = 2, num = 39/20, ...)`: after the
+/// attenuation gate (`:369-436`) the default arm draws
+/// `Main.rand.Next(-6, 7) * 0.01` for the pitch
+/// (`LegacySoundPlayer.cs:631-633`) — that draw is consumed on `rng`
+/// here, BEFORE the particle loops. The audio-only `GetRandomPitch`
+/// `NextFloat` (`SoundEngine.cs:99`, variance 0) rides
+/// `Audio::sound_style_random` inside `play_use_sound`. Returns the
+/// resolved cue name (`"Item_39"` / `"Item_20"`), the test seam.
+fn play_harpy_charm_sound(
+    audio: &mut Audio,
+    center: Vec2,
+    item_id: u16,
+    rng: &mut UnifiedRandom,
+) -> Option<&'static str> {
+    let style = if item_id == 6181 { 20 } else { 39 };
+    let idx = crate::soundid::SOUND_STYLES
+        .iter()
+        .position(|s| s.sound_id == 2 && s.style == style)?;
+    audio.play_use_sound(idx as u16, center.x, center.y, 0.0, rng)
 }
 
 /// `ParticleOrchestrator.Spawn_HarpyCharm`'s `Main.rand` draws
@@ -327,11 +435,42 @@ pub(crate) fn charm_tail(p: &mut Projectile, world: &World, npcs: &[Npc], immune
     }
 }
 
+/// `Projectile.cs:13641-13648` - DamageNPC's on-hit charm consumption,
+/// immediately after `StrikeNPC` (`:13630`) and `TagEffectStack.OnHit`
+/// (`:13639`):
+/// ```csharp
+/// if ((arrow & ownedBySomeone) && aiStyle == 1) {
+///     AI_001_Features f = new AI_001_Features(ai[2]);
+///     f.HarpyCharmConsumed = true;
+///     f.HarpyCharmed = true;
+///     ai[2] = f.Bits;
+///     netUpdate = true;
+/// }
+/// ```
+/// `owned_by_someone` is the caller's C# `ownedBySomeone` (`!npcProj &&
+/// !trap`, `Projectile.cs:581-591`; the port's damage_pve locals are
+/// `owner < 255 && !trap`). Sets BOTH bits on every hit of a player-owned
+/// aiStyle-1 arrow (preserving the other ai[2] bits) and flags the sync.
+///
+/// Cross-file remainder (F470 report): `projectile.rs`'s DamageNPC
+/// equivalents - `damage_pve` after `tag_on_hit` (`:34745`, C# `:13639`)
+/// and `damage_pve_boxed_world` after the `strike_npc_damage`/`strike_projectile`
+/// strike (`:35351`) - must call this with their `owned_by_someone`.
+#[allow(dead_code)] // cross-file call site in projectile.rs pending (F470)
+pub(crate) fn damage_npc_on_hit(p: &mut Projectile, owned_by_someone: bool) {
+    if p.arrow && owned_by_someone && proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 {
+        let b = bits(p) | HARPY_CHARMED | HARPY_CHARM_CONSUMED;
+        p.ai[2] = f32::from_bits(b);
+        p.net_update = true;
+    }
+}
+
 // =====================================================================
 // Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value below is hand-derived from the cited C# lines;
-// these witnesses pin state, not the draw stream (the rng/audio seams
-// ride `drive_harpy_charm`'s fixed zero-seed stream + headless `Audio`).
+// the state witnesses ride `drive_harpy_charm`'s fixed zero-seed stream +
+// headless `Audio`, and the F470 draw-order witnesses replay the exact
+// `Main.rand` calls on a twin `UnifiedRandom`.
 // =====================================================================
 #[cfg(test)]
 mod tests {
@@ -339,15 +478,15 @@ mod tests {
     use crate::npc::SlimeVariant;
     use crate::projectile::{FlailInputs, YoyoInputs, WOODEN_ARROW};
 
-    /// Test shim for the landed 7-arg [`super::update_harpy_charm`]: the two
-    /// new seams (`UpdatePlayers` rng + audio cue) are not observable in
-    /// these witnesses (no assertion pins a draw count or a played cue), so
-    /// a fixed zero-seed stream and a headless `Audio` keep the call sites
-    /// (and every assertion) unchanged. All witnesses drive owner 0.
+    /// Test shim for the landed 7-arg [`super::update_harpy_charm_mut`]: a
+    /// fixed zero-seed stream and a headless `Audio` keep the call sites
+    /// (and every state assertion) unchanged; the draw-order witnesses
+    /// below drive the same entry with their own explicit rng. All
+    /// witnesses drive owner 0.
     fn drive_harpy_charm(p: &mut Player, pool: &mut ProjectilePool, w: &World, npcs: &[Npc]) {
         let mut rng = UnifiedRandom::new(0);
-        let audio = Audio::new(None);
-        super::update_harpy_charm(p, pool, w, npcs, 0, &mut rng, &audio);
+        let mut audio = Audio::new(None);
+        super::update_harpy_charm_mut(p, pool, w, npcs, 0, &mut rng, &mut audio);
     }
 
     fn world() -> World {
@@ -542,5 +681,137 @@ mod tests {
         // flight integrated it: the arrow moved UP, not right.
         assert!(q.vel.y < 0.0, "the charm steer: {:?}", q.vel);
         assert!(q.pos.y < 800.0 - 5.0, "the upward move: {:?}", q.pos);
+    }
+
+    /// Replay `harpy_charm_particle_draws` on a twin stream (4+3 particles
+    /// for 6166, 8+6 for the doubled 6180/6181: 5 draws each + the
+    /// `Next(20, 40)` sparkle TTL — `ParticleOrchestrator.cs:529-561`).
+    fn replay_particle_draws(rng: &mut UnifiedRandom, doubled: bool) {
+        let (num2, num3): (i32, i32) = if doubled { (8, 6) } else { (4, 3) };
+        for _ in 0..(num2 + num3) {
+            rng.next_double(); // RotatedByRandom (`Utils.cs:1697-1700`)
+            rng.next_double();
+            rng.next_float(); // `:529`/`:551`
+            rng.next_float(); // `:531`/`:553`
+            rng.next_float_direction(); // `:532`/`:554`
+        }
+        rng.next_range(20, 40); // `:561`
+    }
+
+    /// F470 c2031 — `ParticleOrchestrator.cs:512` plays the cue BEFORE the
+    /// particle loops, and `LegacySoundPlayer.cs:631-633` draws
+    /// `Main.rand.Next(-6, 7)` for the case-2 pitch on the audible play.
+    /// The C#-faithful entry therefore burns 37 (6166) / 72 (6180, 6181)
+    /// makes on the `UpdatePlayers` stream: one `Next(-6, 7)` (sound
+    /// `:512`) THEN the 36/71 particle draws (`:514-561`).
+    #[test]
+    fn f470_c2031_the_charm_cue_burns_the_case2_pitch_draw_before_the_particles() {
+        for (phoenix, doubled) in [(false, false), (true, true)] {
+            let w = world();
+            let mut p = charmer(&w);
+            p.has_phoenix_quiver = phoenix;
+            let mut pool = ProjectilePool::new();
+            let a = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+            let npcs = vec![slime_at(1900.0, 800.0)];
+            let mut rng = UnifiedRandom::new(0);
+            let mut audio = Audio::new(None);
+            super::update_harpy_charm_mut(&mut p, &mut pool, &w, &npcs, 0, &mut rng, &mut audio);
+            let mut twin = UnifiedRandom::new(0);
+            let _ = twin.next_range(-6, 7); // LegacySoundPlayer.cs:631-633
+            replay_particle_draws(&mut twin, doubled);
+            assert_eq!(
+                rng.peek(),
+                twin.peek(),
+                "phoenix={phoenix}: sound :512 (Next(-6,7)) then particles :514-561"
+            );
+            assert_eq!(bits(&pool.slots()[a]) & HARPY_CHARMED, HARPY_CHARMED);
+        }
+    }
+
+    /// F470 c2031 — the cue mapping: item 6166 / 6180 play `SoundID.Item39`
+    /// (style 39 → bank cue "Item_39"); 6181 plays `SoundID.Item20`
+    /// (style 20 → "Item_20"). Each audible play consumes exactly ONE
+    /// `Next(-6, 7)` pitch draw (`LegacySoundPlayer.cs:631-633`); the
+    /// attenuation gate (`:369-436`) passes at (1600, 800) against the
+    /// default headless listener (distance 1788 < 2500,
+    /// `SOUND_ATTENUATION_DISTANCE`).
+    #[test]
+    fn f470_c2031_the_charm_sound_maps_item_ids_and_draws_the_pitch() {
+        let mut audio = Audio::new(None);
+        for (item_id, want) in [
+            (6166u16, "Item_39"),
+            (6180u16, "Item_39"),
+            (6181u16, "Item_20"),
+        ] {
+            let mut rng = UnifiedRandom::new(31);
+            let cue = super::play_harpy_charm_sound(
+                &mut audio,
+                Vec2::new(1600.0, 800.0),
+                item_id,
+                &mut rng,
+            );
+            assert_eq!(cue, Some(want), "item_id={item_id}");
+            let mut twin = UnifiedRandom::new(31);
+            let _ = twin.next_range(-6, 7);
+            assert_eq!(
+                rng.peek(),
+                twin.peek(),
+                "item_id={item_id}: exactly one case-2 pitch draw"
+            );
+        }
+    }
+
+    /// F470 c2032 — `Projectile.cs:13641-13648`: on EVERY hit of a
+    /// player-owned aiStyle-1 arrow (`(arrow & ownedBySomeone) && aiStyle
+    /// == 1`), after `StrikeNPC`/`TagEffectStack.OnHit`, set BOTH
+    /// HarpyCharmed and HarpyCharmConsumed on ai[2] (preserving the other
+    /// bits) and `netUpdate = true`. Non-owned, non-arrow and non-aiStyle-1
+    /// shots stay untouched.
+    #[test]
+    fn f470_c2032_the_on_hit_consumes_and_charms_an_owned_arrow() {
+        let mut pool = ProjectilePool::new();
+        let a = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+        pool.slots_mut()[a].ai[2] = f32::from_bits(SERAPH_NECKLACED);
+        pool.slots_mut()[a].net_update = false;
+        damage_npc_on_hit(&mut pool.slots_mut()[a], true);
+        let q = &pool.slots()[a];
+        assert_eq!(bits(q) & HARPY_CHARMED, HARPY_CHARMED, "bit 0");
+        assert_eq!(
+            bits(q) & HARPY_CHARM_CONSUMED,
+            HARPY_CHARM_CONSUMED,
+            "bit 1"
+        );
+        assert_eq!(
+            bits(q) & SERAPH_NECKLACED,
+            SERAPH_NECKLACED,
+            "the other ai[2] bits survive"
+        );
+        assert_eq!(bits(q) & PHOENIX_QUIVERED, 0);
+        assert!(q.net_update, ":13647");
+
+        // ownedBySomeone false: untouched.
+        let b = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+        pool.slots_mut()[b].net_update = false;
+        damage_npc_on_hit(&mut pool.slots_mut()[b], false);
+        assert_eq!(bits(&pool.slots()[b]), 0);
+        assert!(!pool.slots()[b].net_update);
+
+        // Non-arrow (arrow flag false): untouched.
+        let c = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+        pool.slots_mut()[c].arrow = false;
+        pool.slots_mut()[c].net_update = false;
+        damage_npc_on_hit(&mut pool.slots_mut()[c], true);
+        assert_eq!(bits(&pool.slots()[c]), 0);
+        assert!(!pool.slots()[c].net_update);
+
+        // Non-aiStyle-1 (kind 3 SHURIKEN, aiStyle 2) with the arrow flag
+        // still set: untouched.
+        let d = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+        pool.slots_mut()[d].kind = 3;
+        pool.slots_mut()[d].net_update = false;
+        assert!(pool.slots()[d].arrow);
+        damage_npc_on_hit(&mut pool.slots_mut()[d], true);
+        assert_eq!(bits(&pool.slots()[d]), 0);
+        assert!(!pool.slots()[d].net_update);
     }
 }
