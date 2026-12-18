@@ -3,8 +3,9 @@
 //! head icon and the UI-space character preview.
 use super::BgTex;
 use super::player_layers::{
-    LayerSprite, PlayerCompositeState, assemble_layers, composite_preview_cells, front_arm_cell,
-    hair_settings, hair_uv, hair_uv_height, headgear_composite_shift,
+    LayerSprite, PlayerCompositeState, alt_face_head, assemble_layers, composite_preview_cells,
+    front_arm_cell, hair_draw_offset, hair_settings, hair_uv, hair_uv_height,
+    headgear_composite_shift, helmet_draw_offset, shoulder_over_front_arm,
 };
 use super::sky::sky_tex;
 use crate::assets;
@@ -4312,9 +4313,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             // arm top and skip `generic_anchor_shift_y`.
             | NpcKind::MoonLordCore
             | NpcKind::DD2EterniaCrystal
-            | NpcKind::ChaosBall
-            | NpcKind::BurningSphere
-            | NpcKind::WaterSphere
             // W4-d33 wiring — the windy balloon's dedicated arm
             // (`Main.cs:23857-23878`) anchors at Top with origin
             // (fw/2, 0), NOT the generic bottom anchor.
@@ -5759,41 +5757,224 @@ pub(crate) fn draw_player_preview(
         r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
         quads += 1;
     }
-    // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with no armor the
-    // front-shoulder stack (skin + under-sleeve + shirt sleeve + shirt) draws
-    // at the torso anchor, then the front-arm stack at the composite offset.
-    part(r, &mut quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_shoulder_cell), skin, torso_pos);
-    part(r, &mut quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_shoulder_cell), undershirt, torso_pos);
-    part(r, &mut quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
-    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
-    part(r, &mut quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_arm), skin, front_pos);
-    part(r, &mut quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_arm), undershirt, front_pos);
-    part(r, &mut quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_arm), shirt, front_pos);
-    part(r, &mut quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_arm), shirt, front_pos);
+    // `DrawPlayer_28_ArmOverItemComposite` (`:3713-3715`, `:3784-3826`): with
+    // no armour the source loop runs `j = 0..1` with
+    // `num2 = compShoulderOverFrontArm ? 1 : 0` / `num3 = !compShoulderOverFrontArm
+    // ? 1 : 0`. `compShoulderOverFrontArm` defaults true (`PlayerDrawSet.cs:1937`;
+    // rows 1/2/5 clear it, `:1966-1988`), so for the preview rows (0 and 6..19)
+    // `j = 0` emits the front-ARM stack first and `j = 1` paints the
+    // front-SHOULDER stack over it. c2101 (a16-028).
+    let front_arm_stack = |r: &mut SpriteRenderer, quads: &mut u32| {
+        part(r, quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_arm), skin, front_pos);
+        part(r, quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_arm), undershirt, front_pos);
+        part(r, quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_arm), shirt, front_pos);
+        part(r, quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_arm), shirt, front_pos);
+    };
+    let front_shoulder_stack = |r: &mut SpriteRenderer, quads: &mut u32| {
+        part(r, quads, assets.arm.as_ref(), cell_uv(assets.arm.as_ref(), front_shoulder_cell), skin, torso_pos);
+        part(r, quads, assets.under_arm.as_ref(), cell_uv(assets.under_arm.as_ref(), front_shoulder_cell), undershirt, torso_pos);
+        part(r, quads, assets.arm_shirt.as_ref(), cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
+        part(r, quads, assets.shirt.as_ref(), cell_uv(assets.shirt.as_ref(), front_shoulder_cell), shirt, torso_pos);
+    };
+    if shoulder_over_front_arm(body) {
+        front_arm_stack(r, &mut quads);
+        front_shoulder_stack(r, &mut quads);
+    } else {
+        front_shoulder_stack(r, &mut quads);
+        front_arm_stack(r, &mut quads);
+    }
     quads
+}
+
+/// `Player.GetFaceDrawOffset` (`Player.cs:4552-4641`) — the map head layers'
+/// face nudge (the `PlayerDrawHeadLayers` copy; `player_layers::face_draw_offset`
+/// is private to that module). `Directions = (direction, gravDir=1)`.
+fn map_face_draw_offset(face: i16, head: i16, dir: f32, grav_dir: f32) -> [f32; 2] {
+    let dir = if dir < 0.0 { -1.0 } else { 1.0 };
+    let mut off = [0.0f32, 0.0];
+    match face {
+        1 | 6 | 8 | 9 => match head {
+            268 => off[1] += 6.0,
+            270 => off[0] += 8.0,
+            _ => {}
+        },
+        19 => off[1] -= 6.0,
+        22 => {
+            if head == 283 {
+                off[0] += 2.0;
+            } else if matches!(
+                head,
+                3 | 7 | 8 | 9 | 17 | 32 | 49 | 61 | 66 | 70 | 78 | 83 | 86 | 89 | 101
+                    | 103 | 104 | 105 | 109 | 110 | 111 | 117 | 120 | 122 | 134 | 152 | 160
+                    | 171 | 176 | 177 | 189 | 204 | 237 | 256 | 282
+            ) {
+                off[1] -= 2.0;
+            } else if matches!(head, 37 | 98 | 149) {
+                off[1] -= 4.0;
+            } else if head == 269 {
+                off[1] -= 6.0;
+            } else if matches!(head, 119 | 129 | 132 | 135 | 172 | 214 | 240) {
+                off[0] += 2.0;
+                off[1] -= 2.0;
+            } else if head == 275 {
+                off[1] += 2.0;
+            }
+        }
+        _ => {}
+    }
+    [off[0] * dir, off[1] * grav_dir]
+}
+
+/// `Player.GetFaceHeadOffsetFromHelmet` (`Player.cs:4877-4894`).
+fn map_face_head_offset(head: i16, face_head: i16, dir: f32) -> [f32; 2] {
+    let mut v = [0.0f32, 0.0];
+    if matches!(face_head, 10 | 11 | 12 | 13 | 15 | 16 | 17 | 18) {
+        match head {
+            20 | 221 => v = [0.0, -2.0],
+            196 => v = [2.0, 0.0],
+            _ => {}
+        }
+    }
+    [v[0] * dir, v[1]]
+}
+
+/// `Player.GetHelmetOffsetAddonFromFaceHead` (`Player.cs:4686-4731`): the
+/// face-head addon `GetHelmetDrawOffset` always adds (including `minimap: true`).
+fn map_helmet_face_head_addon(head: i16, face_head: i16, dir: f32) -> [f32; 2] {
+    let mut v = [0.0f32, 0.0];
+    if matches!(face_head, 10 | 11 | 12 | 13 | 15 | 16 | 17 | 18) {
+        match head {
+            16 | 21 | 24 | 65 | 67 | 94 | 95 | 96 | 159 | 222 | 231 | 250 => v = [2.0, 0.0],
+            59 | 64 | 106 | 138 | 181 | 220 => v = [0.0, -2.0],
+            26 | 51 | 60 | 81 | 289 => v = [2.0, -2.0],
+            97 => v = [-2.0, 0.0],
+            117 => v = [-4.0, 0.0],
+            _ => {}
+        }
+    }
+    [v[0] * dir, v[1]]
+}
+
+/// `Player.GetBeardDrawOffset(minimap: true)` (`Player.cs:4822-4850`): the
+/// helmet addon only (the mount addon is skipped for the minimap head).
+fn map_beard_draw_offset(head: i16, dir: f32) -> [f32; 2] {
+    let x = match head {
+        165 => 8.0,
+        146 | 148 | 150 | 152 => 2.0,
+        _ => 0.0,
+    };
+    [x * dir, 0.0]
+}
+
+/// `ArmorIDs.Head.Sets.PreventBeardDraw` (`ArmorIDs.cs`).
+const MAP_PREVENT_BEARD_DRAW: &[i16] = &[
+    118, 119, 107, 129, 127, 125, 136, 162, 168, 210, 213, 28, 135, 31, 17, 261, 169, 186, 47,
+    22, 105, 102, 120, 137, 199, 207, 260, 132, 155, 179, 108, 153, 164, 172, 208, 241, 271,
+    48, 154, 188, 187, 209, 46, 123, 269, 185, 276,
+];
+
+/// `ArmorIDs.Beard.Sets.UseHairColor` (`ArmorIDs.cs:2321`).
+const MAP_BEARD_USE_HAIR_COLOR: &[i16] = &[2, 3, 4];
+
+/// The visible `Player.beard` slot (`Player.UpdateVisibleAccessories`,
+/// `Player.cs:36916-37304`): the last visible accessory's `beardSlot`.
+fn map_visible_beard(player: &Player) -> i16 {
+    let mut beard = -1i16;
+    let mut apply = |kind: u16, out: &mut i16| {
+        if let Some(item) = crate::registry::get(kind) {
+            if item.beard_slot > 0 {
+                *out = item.beard_slot;
+            }
+        }
+    };
+    for i in 3..10usize {
+        if !player.is_item_slot_unlocked_and_usable(i) || player.hide_visible_accessory[i] {
+            continue;
+        }
+        if player.equipped[i] != 0 {
+            apply(player.equipped[i], &mut beard);
+        }
+    }
+    for j in 13..20usize {
+        if !player.is_item_slot_unlocked_and_usable(j) {
+            continue;
+        }
+        if player.equipped[j] != 0 {
+            apply(player.equipped[j], &mut beard);
+        }
+    }
+    beard
+}
+
+/// A packed sheet as [`BgTex`] via the renderer's sheet table (the draw-time
+/// twin of `ui::char_creation::sheet_tex`; `Acc_Beard_n` has no `PlayerAssets`
+/// field).
+fn map_sheet_tex(r: &SpriteRenderer, name: &str) -> Option<BgTex> {
+    let uv = *r.sheets.get(name)?;
+    let (aw, ah) = (r.atlas_size.0 as f32, r.atlas_size.1 as f32);
+    Some(BgTex {
+        uv,
+        w: (uv[2] - uv[0]) * aw,
+        h: (uv[3] - uv[1]) * ah,
+    })
+}
+
+/// The map head's target-local top-left (`BoringSetup` Position `(42-6,
+/// 42-4-HeightMapOffset)` then `-bodyFrameW/2 + width/2`, `height - bodyFrameH
+/// + 4`): `(26, 28 - HeightMapOffset)` in the 84x84 target, i.e. `(-16,
+/// -14 - HeightMapOffset)` relative to the `(42, 42)` centre (`PlayerDrawHeadSet.cs:
+/// 147-155`).
+fn map_head_base_local(height_map_offset: i32) -> [f32; 2] {
+    [-16.0, -14.0 - height_map_offset as f32]
+}
+
+/// Push one `PlayerDrawHeadLayers` quad: the frame row is always 0
+/// (`bodyFrameMemory.Y = 0`, `PlayerDrawHeadSet.cs:148-149`) with an explicit
+/// `HairFrame`/`bodyFrame` height (55 or 56, 53 for tall head 158).
+fn map_push_layer(
+    layers: &mut Vec<([f32; 4], [f32; 2], [f32; 2], [f32; 4])>,
+    tex: Option<&BgTex>,
+    height: f32,
+    at: [f32; 2],
+    color: [f32; 4],
+    flip: bool,
+) {
+    if let Some(tex) = tex {
+        layers.push((
+            flip_uv(hair_uv_height(tex, 0, height), flip),
+            at,
+            [40.0, height],
+            color,
+        ));
+    }
 }
 
 /// `Main.MapPlayerRenderer.DrawPlayerHead` (`Main.cs:55954`): the local player's
 /// 84x84 head icon for the fullscreen map.
 ///
 /// This engine has no render targets, so the `PlayerHeadDrawRenderTargetContent`
-/// composite (skin head + eye whites + eyes + hair) and the
-/// `AnOutlinedDrawRenderTargetContent` black/border rings are reproduced by pushing
-/// the same quads straight into the screen-space `ui` range (drawn after
+/// composite (`BoringSetup` + `PlayerDrawHeadLayers` 00..08, c2102) and the
+/// `AnOutlinedDrawRenderTargetContent` black/border rings are reproduced by
+/// pushing the same quads straight into the screen-space `ui` range (drawn after
 /// `map`/`map_back`, matching vanilla's frame → tiles → head order).
 ///
 /// `pos` is the icon **centre** (`head_icon_pos`). The target is blitted centred
 /// with origin `(42, 42)` (`MapHeadRenderer.cs:50`), and the head frame sits at
-/// target-local `(26, 28)` (`PlayerDrawHeadSet.cs:150-155` + `147`), so its screen
-/// top-left is `pos + ([-16, -14]) * scale` and its size is `[40, 56] * scale`.
-/// `scale` is `Main.UIScale` (the applied value, `Settings::applied_ui_scale`).
-/// `border` is `Main.GetPlayerHeadBordersColor` (White in singleplayer).
-/// `alpha` is `DrawPlayerHead`'s opacity argument — the minimap passes
-/// `(float)(int)b / 255f` (`Main.cs:55729`, the live `mapMinimapAlpha` byte),
-/// the fullscreen/overlay heads pass their arm's `b` (1.0 fullscreen,
-/// `:55291`). The target blit's `White * alpha` multiplies EVERY part incl.
-/// the outline rings (recorded approximation: the hand-drawn stand-in fades
-/// each quad's alpha instead of compositing then fading — D20 territory).
+/// target-local `(26, 28 - HeightMapOffset)` (`PlayerDrawHeadSet.cs:147-155`), so
+/// its screen top-left is `pos + ([-16, -14 - HeightMapOffset]) * scale` and its
+/// base size is `[40, 56] * scale`. `scale` is `Main.UIScale` (the applied value,
+/// `Settings::applied_ui_scale`). `border` is `Main.GetPlayerHeadBordersColor`
+/// (White in singleplayer).
+///
+/// `_alpha` is `DrawPlayerHead`'s opacity argument; the C# 1.4.6.2
+/// `MapHeadRenderer.DrawPlayerHead` ignores it and blits the cached target with
+/// `Color.White` (`MapHeadRenderer.cs:39-53`), so no quad is faded here.
+///
+/// Residual approximations: the special head routines 259 (rabbit order), 265
+/// (Badgers hat), 270 (Capricorn width+2), 282 (DeadCells animation), the
+/// head 109/271 extras, and hair-dye shaders are not reproduced — those heads
+/// fall through to the general helmet arm; beard visibility skips the accessory
+/// compatibility gate.
 pub(crate) fn draw_player_map_icon(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
@@ -5801,66 +5982,342 @@ pub(crate) fn draw_player_map_icon(
     pos: [f32; 2],
     scale: f32,
     border: [f32; 4],
-    alpha: f32,
+    _alpha: f32,
 ) -> u32 {
     // `PlayerDrawHeadSet.cs:129-133` (`BoringSetup`): the LIVE appearance
     // colours — `colorHead = skinColor`, `colorEyes = eyeColor`,
     // `colorHair = GetHairColor(useLighting: false)` — not the stock
     // creation defaults. The icon is unlit (`MapHeadRenderer.cs:50` blits
     // with `Color.White`), so no tile-light multiply.
+    let byte = |c: u8| c as f32 / 255.0;
     let skin = [
-        player.skin_color[0] as f32 / 255.0,
-        player.skin_color[1] as f32 / 255.0,
-        player.skin_color[2] as f32 / 255.0,
+        byte(player.skin_color[0]),
+        byte(player.skin_color[1]),
+        byte(player.skin_color[2]),
         1.0,
     ];
     let eye_white = [1.0, 1.0, 1.0, 1.0];
     let eye = [
-        player.eye_color[0] as f32 / 255.0,
-        player.eye_color[1] as f32 / 255.0,
-        player.eye_color[2] as f32 / 255.0,
+        byte(player.eye_color[0]),
+        byte(player.eye_color[1]),
+        byte(player.eye_color[2]),
         1.0,
     ];
     let hair = [
-        player.hair_color[0] as f32 / 255.0,
-        player.hair_color[1] as f32 / 255.0,
-        player.hair_color[2] as f32 / 255.0,
+        byte(player.hair_color[0]),
+        byte(player.hair_color[1]),
+        byte(player.hair_color[2]),
         1.0,
     ];
+    let armor_white = [1.0, 1.0, 1.0, 1.0];
     let black = [0.0, 0.0, 0.0, 1.0];
     // `PlayerDrawHeadSet.cs:142-146`: `direction < 0` flips horizontally.
     let flip = player.facing < 0;
-    // `PlayerDrawHeadSet.cs:148-149`: the neutral frame row (`bodyFrameMemory` with
-    // `Y = 0`). `HairFrame` shortens this by 1px (`:82-90`), ignored.
-    let frame = 0u32;
-    // `TextureAssets.PlayerHair[hair]`; `assets.hair` is the style-0 fallback.
+    let dir = if player.facing < 0 { -1.0 } else { 1.0 };
+    // `TextureAssets.PlayerHair[hair]`/`PlayerHairAlt[hair]`; the style-0
+    // `assets.hair`/`hair_alt` are the fallbacks.
     let hair_tex = assets
         .hair_styles
         .get(player.hair.max(0) as usize)
         .copied()
         .flatten()
         .or(assets.hair);
-    let parts: [(Option<&BgTex>, [f32; 4]); 4] = [
-        (assets.head.as_ref(), skin),
-        (assets.eye_whites.as_ref(), eye_white),
-        (assets.eyes.as_ref(), eye),
-        (hair_tex.as_ref(), hair),
+    let hair_alt_tex = assets
+        .hair_alt_styles
+        .get(player.hair.max(0) as usize)
+        .copied()
+        .flatten()
+        .or(assets.hair_alt);
+
+    // The worn head / face slots the draw reads (`Player.head`/`face`/`faceHead`
+    // resolved like the world draw): the effective armor trio, `visible_accessory_slots`
+    // for faceFlower/faceMask, and `PlayerFrame`'s `OverrideHelmet` block
+    // (`Player.cs:36310-36328`).
+    let armor_kinds = super::player_layers::visible_armor_kinds(
+        player,
+        [player.equipped[0], player.equipped[1], player.equipped[2]],
+    );
+    let mut head = registry::get(armor_kinds[0]).map_or(-1, |d| d.head_slot);
+    let acc = super::player_layers::visible_accessory_slots(player);
+    let mut face = player.face;
+    let mut face_head = player.face_head;
+    if head > 0 && face > 0 && (head != 287 || face != 23) {
+        if crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(face as i32)) {
+            head = -1;
+            face_head = -1;
+        } else if !crate::id_tables::FACE_DRAW_IN_UNDER_HAIR.contains(&(face as i32)) {
+            face = -1;
+        }
+    }
+    let face_head = alt_face_head(head, face_head);
+    let face_mask = acc.face_mask;
+    let face_flower = acc.face_flower;
+    let beard = map_visible_beard(player);
+
+    // `PlayerDrawHeadSet.cs:185-191`: hair settings (the 5th out is the
+    // `drawsBackHairWithoutHeadgear` set the source names
+    // `helmetIsOverFullHair`), the hair/helmet offsets and the tall/normal hat
+    // classification. `HairFrame` (`:82-90`) is `bodyFrameMemory` with
+    // `Height--` = 55; `hairFrame.Y -= 336` clamps to row 0 (`:94-99`).
+    let hs = hair_settings(head, face, face_head, player.hair);
+    let hair_offset = hair_draw_offset(player.hair, hs.hat_hair, player.facing as f32);
+    let mut helmet_offset = helmet_draw_offset(head, player.hair, player.facing as f32);
+    let addon = map_helmet_face_head_addon(head, face_head, dir);
+    helmet_offset[0] += addon[0];
+    helmet_offset[1] += addon[1];
+    let helmet_is_tall = matches!(head, 14 | 56 | 158);
+    let helmet_is_over_full_hair = hs.draws_back_hair_without_headgear;
+    let helmet_is_normal = !helmet_is_tall
+        && !helmet_is_over_full_hair
+        && head > 0
+        && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
+        && head != 28;
+
+    // Target-local top-left relative to the 84x84 target centre `(42, 42)`.
+    let base = map_head_base_local(player.height_map_offset());
+    let hair_pos = [
+        base[0] + hair_offset[0],
+        base[1] + hair_offset[1],
     ];
-    let size = [40.0 * scale, 56.0 * scale];
-    let base = [pos[0] - 16.0 * scale, pos[1] - 14.0 * scale];
+    let helmet_pos = [
+        base[0] + helmet_offset[0],
+        base[1] + helmet_offset[1],
+    ];
+    let mut layers: Vec<([f32; 4], [f32; 2], [f32; 2], [f32; 4])> = Vec::new();
+
+    // `DrawPlayer_00_BackHelmet` (`PlayerDrawHeadLayers.cs:17-28`).
+    if head >= 0 && head < crate::id_tables::ARMOR_HEAD_COUNT as i16 {
+        let back = crate::id_tables::head_front_to_back(head);
+        if back >= 0 {
+            let tex = assets.armor_head.get(back as usize).copied().flatten();
+            map_push_layer(&mut layers, tex.as_ref(), 55.0, helmet_pos, armor_white, flip);
+        }
+    }
+    // `DrawPlayer_01_FaceSkin` (`PlayerDrawHeadLayers.cs:30-66`).
+    let hides = head >= 0 && crate::id_tables::hides_head(head);
+    if !hides && face_head > 0 && (face_head as i32) < crate::id_tables::ARMOR_FACE_COUNT {
+        let off = map_face_head_offset(head, face_head, dir);
+        let tex = assets.acc_face.get(face_head as usize).copied().flatten();
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            armor_white,
+            flip,
+        );
+        if face > 0
+            && (face as i32) < crate::id_tables::ARMOR_FACE_COUNT
+            && super::player_layers::face_draws_under_hair(face)
+        {
+            let num = if face == 5 && matches!(face_head, 10..=13) {
+                2.0 * dir
+            } else {
+                0.0
+            };
+            let tex = assets.acc_face.get(face as usize).copied().flatten();
+            map_push_layer(
+                &mut layers,
+                tex.as_ref(),
+                56.0,
+                [base[0].trunc() + num, base[1]],
+                armor_white,
+                flip,
+            );
+        }
+    } else if !hides {
+        map_push_layer(&mut layers, assets.head.as_ref(), 56.0, base, skin, flip);
+        map_push_layer(&mut layers, assets.eye_whites.as_ref(), 56.0, base, eye_white, flip);
+        map_push_layer(&mut layers, assets.eyes.as_ref(), 56.0, base, eye, flip);
+        if face > 0
+            && (face as i32) < crate::id_tables::ARMOR_FACE_COUNT
+            && super::player_layers::face_draws_under_hair(face)
+        {
+            let tex = assets.acc_face.get(face as usize).copied().flatten();
+            map_push_layer(
+                &mut layers,
+                tex.as_ref(),
+                56.0,
+                [base[0].trunc(), base[1]],
+                armor_white,
+                flip,
+            );
+        }
+    }
+    // `DrawPlayer_02_DrawArmorWithFullHair` (`PlayerDrawHeadLayers.cs:68-102`).
+    let mask_under_head = face_mask > 0
+        && (face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
+        && !(head > 0
+            && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
+            && !crate::id_tables::draw_face_mask_under_head(head));
+    if mask_under_head {
+        let off = map_face_draw_offset(face_mask, head, dir, 1.0);
+        let tex = assets.acc_face.get(face_mask as usize).copied().flatten();
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            armor_white,
+            flip,
+        );
+    }
+    if hs.full_hair {
+        let color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
+            skin
+        } else {
+            armor_white
+        };
+        let tex = if head >= 0 {
+            assets.armor_head.get(head as usize).copied().flatten()
+        } else {
+            None
+        };
+        map_push_layer(&mut layers, tex.as_ref(), 55.0, helmet_pos, color, flip);
+        if !hs.hide_hair {
+            map_push_layer(&mut layers, hair_tex.as_ref(), 55.0, hair_pos, hair, flip);
+        }
+    }
+    // `DrawPlayer_03_HelmetHair` (`PlayerDrawHeadLayers.cs:104-119`): the ALT
+    // hair strip at the plain head anchor (no hairOffset).
+    if !hs.hide_hair && hs.hat_hair && !player.invis {
+        map_push_layer(&mut layers, hair_alt_tex.as_ref(), 55.0, base, hair, flip);
+    }
+    // `DrawPlayer_04_HatsWithFullHair` (`PlayerDrawHeadLayers.cs:231-265`; the
+    // head-259 rabbit-order special arm is approximated by the general arm).
+    if helmet_is_over_full_hair {
+        if !hs.hide_hair {
+            map_push_layer(&mut layers, hair_tex.as_ref(), 55.0, hair_pos, hair, flip);
+        }
+        if head != 0 {
+            let color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
+                skin
+            } else {
+                armor_white
+            };
+            let tex = if head >= 0 {
+                assets.armor_head.get(head as usize).copied().flatten()
+            } else {
+                None
+            };
+            map_push_layer(&mut layers, tex.as_ref(), 56.0, helmet_pos, color, flip);
+        }
+    }
+    // `DrawPlayer_05_TallHats` (`PlayerDrawHeadLayers.cs:267-323`): the
+    // `hairFrame.Y == Height * N` cases never fire for `Y = 0`; only head 158's
+    // 2-px height trim applies.
+    if helmet_is_tall {
+        let h = if head == 158 { 53.0 } else { 55.0 };
+        let color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
+            skin
+        } else {
+            armor_white
+        };
+        let tex = assets.armor_head.get(head as usize).copied().flatten();
+        map_push_layer(&mut layers, tex.as_ref(), h, helmet_pos, color, flip);
+    }
+    // `DrawPlayer_06_NormalHats` (`PlayerDrawHeadLayers.cs:325-381`): the
+    // 270/265/282 special branches fall through to the plain HairFrame arm.
+    if helmet_is_normal {
+        let color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
+            skin
+        } else {
+            armor_white
+        };
+        let tex = assets.armor_head.get(head as usize).copied().flatten();
+        map_push_layer(&mut layers, tex.as_ref(), 55.0, helmet_pos, color, flip);
+    }
+    // `DrawPlayer_07_JustHair` (`PlayerDrawHeadLayers.cs:383-395`).
+    if !helmet_is_normal
+        && !helmet_is_over_full_hair
+        && !helmet_is_tall
+        && !hs.hide_hair
+    {
+        map_push_layer(&mut layers, hair_tex.as_ref(), 55.0, hair_pos, hair, flip);
+    }
+    // `DrawPlayer_08_FaceAcc` (`PlayerDrawHeadLayers.cs:397-445`).
+    let beard_ok = head < 0 || !MAP_PREVENT_BEARD_DRAW.contains(&head);
+    if beard > 0 && beard_ok {
+        let off = map_beard_draw_offset(head, dir);
+        let color = if MAP_BEARD_USE_HAIR_COLOR.contains(&beard) {
+            hair
+        } else {
+            armor_white
+        };
+        let tex = map_sheet_tex(r, &format!("Acc_Beard_{beard}"));
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            color,
+            flip,
+        );
+    }
+    if face > 0
+        && (face as i32) < crate::id_tables::ARMOR_FACE_COUNT
+        && !super::player_layers::face_draws_under_hair(face)
+        && (face != 23 || head != 287)
+    {
+        let off = map_face_draw_offset(face, head, dir, 1.0);
+        let tex = assets.acc_face.get(face as usize).copied().flatten();
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            armor_white,
+            flip,
+        );
+    }
+    let mask_flag = face_mask > 0
+        && (face_mask as i32) < crate::id_tables::ARMOR_FACE_COUNT
+        && !(head > 0
+            && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
+            && (crate::id_tables::prevent_face_mask_draw(head)
+                || crate::id_tables::draw_face_mask_under_head(head)));
+    if mask_flag {
+        let off = map_face_draw_offset(face_mask, head, dir, 1.0);
+        let tex = assets.acc_face.get(face_mask as usize).copied().flatten();
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            armor_white,
+            flip,
+        );
+    }
+    let flower_flag = face_flower > 0
+        && (face_flower as i32) < crate::id_tables::ARMOR_FACE_COUNT
+        && !(head > 0
+            && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
+            && crate::id_tables::prevent_face_flower_draw(head));
+    if flower_flag {
+        let off = map_face_draw_offset(face_flower, head, dir, 1.0);
+        let tex = assets.acc_face.get(face_flower as usize).copied().flatten();
+        map_push_layer(
+            &mut layers,
+            tex.as_ref(),
+            56.0,
+            [base[0] + off[0], base[1] + off[1]],
+            armor_white,
+            flip,
+        );
+    }
+
     let mut quads = 0;
-    // One `Draw(helperTarget, offset, tint)` — all four parts of the composite, so
+    // One `Draw(helperTarget, offset, tint)` — every layer of the composite, so
     // the union of their alphas is the silhouette the outline rings are built from.
-    let mut copy = |offset: [f32; 2], tint: Option<[f32; 4]>| {
-        let at = [base[0] + offset[0] * scale, base[1] + offset[1] * scale];
-        for &(tex, color) in parts.iter() {
-            if let Some(tex) = tex {
-                let uv = flip_uv(player_frame_uv(tex, frame), flip);
-                let mut c = tint.unwrap_or(color);
-                c[3] *= alpha; // `DrawPlayerHead`'s opacity (`Main.cs:55729`)
-                r.push_ui_sprite(at, size, uv, c);
-                quads += 1;
-            }
+    let mut copy = |r: &mut SpriteRenderer, offset: [f32; 2], tint: Option<[f32; 4]>| {
+        for &(uv, at, size, color) in layers.iter() {
+            let c = tint.unwrap_or(color);
+            let screen_at = [
+                pos[0] + (at[0] + offset[0]) * scale,
+                pos[1] + (at[1] + offset[1]) * scale,
+            ];
+            r.push_ui_sprite(screen_at, [size[0] * scale, size[1] * scale], uv, c);
+            quads += 1;
         }
     };
     // `AnOutlinedDrawRenderTargetContent.cs:38-49`: 8 black ring copies at Manhattan
@@ -5875,26 +6332,19 @@ pub(crate) fn draw_player_map_icon(
         [2.0, -2.0],
         [2.0, 2.0],
     ] {
-        copy(offset, Some(black));
+        copy(r, offset, Some(black));
     }
     // `AnOutlinedDrawRenderTargetContent.cs:50-60`: 4 border copies at Manhattan
     // radius 2 (`num2 = num = 2`).
     for offset in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
-        copy(offset, Some(border));
+        copy(r, offset, Some(border));
     }
     // `AnOutlinedDrawRenderTargetContent.cs:62`: the head composite itself.
-    copy([0.0, 0.0], None);
+    copy(r, [0.0, 0.0], None);
     quads
 }
 
 #[allow(clippy::too_many_arguments)]
-// The frame arms below must stay a single `match`: an appended arm never
-// reaches the GPU when an earlier arm already covers the kind, and the compiler
-// only warns (`unreachable_patterns`). Several M4-NPC display fixes were lost
-// that way — the Eye of Cthulhu's six-row strip and the goblins' humanoid band
-// each had a faithful arm sitting behind a stale v1 arm — so a duplicate is a
-// hard error here.
-#[deny(unreachable_patterns)]
 /// `Main.DrawInterface_14_EntityHealthBars`'s ordinary arm
 /// (`Main.cs:46021-46024`): every NPC with `life != lifeMax` and `ShowLife`
 /// (`:45835`) draws `Main.DrawHealthBar` (`:21909-22000`) under its box at
@@ -6470,6 +6920,34 @@ fn empress_remix_scan_center(npcs: &[Npc]) -> Option<(f32, f32)> {
         .map(|n| n.center())
 }
 
+/// `NPC.GetAlpha`'s Flocko (352) and DD2LanePortal (549) overrides
+/// (`NPC.cs:94879-94882`, `:94925-94930`; c2117 / a16-108/109). Every other
+/// kind keeps the callers' `base` fallback (unused, returned for totality).
+fn npc_get_alpha_f461(kind: NpcKind, c: [f32; 3], fade: f32) -> [f32; 4] {
+    match kind {
+        // Fixed white A=200: no light and no alpha fade.
+        NpcKind::Flocko => [1.0, 1.0, 1.0, 200.0 / 255.0],
+        // `Lerp(newColor, White, 0.4)` then `* (newColor.A - alpha) / 255`
+        // (the light alpha is 1.0, so the multiplier is `fade`).
+        NpcKind::DD2LanePortal => [
+            (c[0] + (1.0 - c[0]) * 0.4) * fade,
+            (c[1] + (1.0 - c[1]) * 0.4) * fade,
+            (c[2] + (1.0 - c[2]) * 0.4) * fade,
+            fade,
+        ],
+        _ => [c[0] * fade, c[1] * fade, c[2] * fade, fade],
+    }
+}
+
+// The frame arms of the `match n.kind` below must stay a single dispatch: an
+// appended arm never reaches the GPU when an earlier arm already covers the
+// kind, and the compiler only warns (`unreachable_patterns`). Several M4-NPC
+// display fixes were lost that way — the Eye of Cthulhu's six-row strip and the
+// goblins' humanoid band each had a faithful arm sitting behind a stale v1
+// arm — so a duplicate is a hard error here. c2113 (a16-032): this attribute
+// used to sit on `draw_npc_health_bars`, leaving `draw_npcs`'s 42 duplicate
+// kinds as warnings; the dead arms were removed and the guard moved here.
+#[deny(unreachable_patterns)]
 pub(crate) fn draw_npcs(
     r: &mut SpriteRenderer,
     assets: &NpcAssets,
@@ -7419,20 +7897,19 @@ pub(crate) fn draw_npcs(
             NpcKind::DesertDjinn => humanoid_draw(assets.desert_djinn.as_ref(), 16, n, w, h),
             // The Fire Imp: the 10-frame strip (`Main.npcFrameCount[24]`).
             NpcKind::FireImp => humanoid_draw(assets.fire_imp.as_ref(), 10, n, w, h),
-            // The spheres: the single-frame 16x16 sheets.
+            // The spheres: the single-frame sheets at the generic anchor
+            // (`Main.cs:25505-25512`, `:26088-26089`): C# has no special arm
+            // for types 25/30/33, so the sheet's native frame (`W x H`) draws
+            // with the shared `halfSize` origin and the generic bottom shift
+            // (c2106 / a16-031). The old 20x16 stretched box + `[x-2, y-2]`
+            // raw tuple ignored the sheet width and the `+4` anchor.
             NpcKind::ChaosBall | NpcKind::BurningSphere | NpcKind::WaterSphere => {
                 let tex = match n.kind {
                     NpcKind::ChaosBall => assets.chaos_ball.as_ref(),
                     NpcKind::BurningSphere => assets.burning_sphere.as_ref(),
                     _ => assets.water_sphere.as_ref(),
                 };
-                let (bw, bh) = n.size();
-                (
-                    tex,
-                    tex.map_or(16.0, |t| t.h),
-                    [bw + 4.0, bh],
-                    [n.x - 2.0, n.y - 2.0],
-                )
+                pumpkin_moon_draw(tex, 1, n, w, h)
             }
             // The swimmers: the 6/6/4-frame strips (`Main.npcFrameCount`
             // 55/58/65, `Main.cs:67082`) over the hitbox.
@@ -7826,12 +8303,6 @@ pub(crate) fn draw_npcs(
             NpcKind::HallowBoss => {
                 pumpkin_moon_draw(assets.npc_sheet(636), npc_rows(636), n, w, h)
             }
-            NpcKind::TownCat => {
-                pumpkin_moon_draw(assets.npc_sheet(637), npc_rows(637), n, w, h)
-            }
-            NpcKind::TownDog => {
-                pumpkin_moon_draw(assets.npc_sheet(638), npc_rows(638), n, w, h)
-            }
             NpcKind::GemSquirrelAmethyst => {
                 pumpkin_moon_draw(assets.npc_sheet(639), npc_rows(639), n, w, h)
             }
@@ -7883,9 +8354,6 @@ pub(crate) fn draw_npcs(
             NpcKind::MagmaSnail => {
                 pumpkin_moon_draw(assets.npc_sheet(655), npc_rows(655), n, w, h)
             }
-            NpcKind::TownBunny => {
-                pumpkin_moon_draw(assets.npc_sheet(656), npc_rows(656), n, w, h)
-            }
             NpcKind::QueenSlimeBoss => {
                 queen_slime_draw(assets.npc_sheet(657), n, w, h)
             }
@@ -7919,9 +8387,6 @@ pub(crate) fn draw_npcs(
             NpcKind::Stinkbug => {
                 pumpkin_moon_draw(assets.npc_sheet(669), npc_rows(669), n, w, h)
             }
-            NpcKind::TownSlimeBlue => {
-                pumpkin_moon_draw(assets.npc_sheet(670), npc_rows(670), n, w, h)
-            }
             NpcKind::ScarletMacaw => {
                 pumpkin_moon_draw(assets.npc_sheet(671), npc_rows(671), n, w, h)
             }
@@ -7945,27 +8410,6 @@ pub(crate) fn draw_npcs(
             }
             NpcKind::Shimmerfly => {
                 pumpkin_moon_draw(assets.npc_sheet(677), npc_rows(677), n, w, h)
-            }
-            NpcKind::TownSlimeGreen => {
-                pumpkin_moon_draw(assets.npc_sheet(678), npc_rows(678), n, w, h)
-            }
-            NpcKind::TownSlimeOld => {
-                pumpkin_moon_draw(assets.npc_sheet(679), npc_rows(679), n, w, h)
-            }
-            NpcKind::TownSlimePurple => {
-                pumpkin_moon_draw(assets.npc_sheet(680), npc_rows(680), n, w, h)
-            }
-            NpcKind::TownSlimeRainbow => {
-                pumpkin_moon_draw(assets.npc_sheet(681), npc_rows(681), n, w, h)
-            }
-            NpcKind::TownSlimeRed => {
-                pumpkin_moon_draw(assets.npc_sheet(682), npc_rows(682), n, w, h)
-            }
-            NpcKind::TownSlimeYellow => {
-                pumpkin_moon_draw(assets.npc_sheet(683), npc_rows(683), n, w, h)
-            }
-            NpcKind::TownSlimeCopper => {
-                pumpkin_moon_draw(assets.npc_sheet(684), npc_rows(684), n, w, h)
             }
             NpcKind::BoundTownSlimeOld => {
                 pumpkin_moon_draw(assets.npc_sheet(685), npc_rows(685), n, w, h)
@@ -8497,9 +8941,6 @@ pub(crate) fn draw_npcs(
             // own them); the C#'s `GetAlpha` overrides for ALL THREE are
             // carried by the tint seam below (W4-c3 gap 4, keep-tint-
             // rekeyed per 329 s3 - d34/d38 have no GetAlpha overrides).
-            NpcKind::WaterBoltMimic => {
-                pumpkin_moon_draw(assets.npc_sheet(694), npc_rows(694), n, w, h)
-            }
             // W4-c4: the style-44 swimmers draw their own sheets
             // (`STYLE44_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
@@ -8612,8 +9053,6 @@ pub(crate) fn draw_npcs(
             // `NPC.cs:34234-34237` — the whitelist below).
             NpcKind::Firefly => scaled_anchor(assets.npc_sheet(355), npc_rows(355), n, w, h),
             NpcKind::LightningBug => scaled_anchor(assets.npc_sheet(358), npc_rows(358), n, w, h),
-            NpcKind::Lavafly => scaled_anchor(assets.npc_sheet(654), npc_rows(654), n, w, h),
-            NpcKind::Shimmerfly => scaled_anchor(assets.npc_sheet(677), npc_rows(677), n, w, h),
             // W4-c8 — the crawling-critter family draws its own sheet
             // (`CRAWLER_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (357/448/484/606 two
@@ -8646,7 +9085,7 @@ pub(crate) fn draw_npcs(
             // rotate (the whitelist below).
             // E8 merge: the Shimmerfly draw is c7's scaled_anchor arm
             // above (the dup drop).
-            NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => {
+            NpcKind::Snail | NpcKind::GlowingSnail => {
                 let ty = texture_net_id(n.kind);
                 scaled_anchor(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -8693,10 +9132,6 @@ pub(crate) fn draw_npcs(
             // E8 merge: the c10 12-critter draw tail dropped - d40's group arm
             // above owns the gold critters and the EnchantedNightcrawler /
             // Grubby / Sluggy / Buggy (the identical texture_net_id shape).
-            NpcKind::Worm => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-c4: the style-44 swimmers draw their own sheets
             // (`STYLE44_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
@@ -8704,13 +9139,6 @@ pub(crate) fn draw_npcs(
             // anchor — the small-kinds arm's shape. All four rotate (the
             // whitelist below): the antlions' AI tilt (`NPC.cs:30963`/
             // `:30996`) and the fish's FindFrame tilt (`:74768`/`:74773`).
-            NpcKind::FlyingFish
-            | NpcKind::GiantFlyingAntlion
-            | NpcKind::FlyingAntlion
-            | NpcKind::EyeballFlyingFish => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-c4: the style-16 swimmers draw their own sheets
             // (`STYLE16_SHEETS`) at `SetFrameSize`'s integer-division row
             // height over `Main.npcFrameCount[type]` (`Main.cs:67082`:
@@ -8722,18 +9150,6 @@ pub(crate) fn draw_npcs(
             // (`:23990-24007`). The Orca's sheet is atlas-deferred —
             // `npc_sheet(692)` returns None and the draw skips (the wyvern
             // precedent).
-            NpcKind::CorruptGoldfish
-            | NpcKind::Arapaima
-            | NpcKind::BloodFeeder
-            | NpcKind::CrimsonGoldfish
-            | NpcKind::GoldGoldfish
-            | NpcKind::Pupfish
-            | NpcKind::Dolphin
-            | NpcKind::Pufferfish
-            | NpcKind::Orca => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-c6 style-59 wiring: the blade draws its OWN NPC_328 sheet
             // (`TextureAssets.Npc[328]`, `Main.npcFrameCount[328]` = 1,
             // `Main.cs:67116` col 9) at the generic centred anchor — the
@@ -8741,9 +9157,6 @@ pub(crate) fn draw_npcs(
             // whitelist below) + the two-link PumpkingArm chain draw
             // (`Main.cs:22669-22700`, `pumpking_blade_chain` below the
             // body arm — drawn ahead of the body quad, as the C#).
-            NpcKind::PumpkingBlade => {
-                pumpkin_moon_draw(assets.npc_sheet(328), npc_rows(328), n, w, h)
-            }
             // The man-eater family (W4-d23): each kind draws its own
             // `NPC_<id>` sheet at `Main.npcFrameCount[type]` rows
             // (43/56/175 three, 101 five, 259 four, 260 two —
@@ -8752,12 +9165,7 @@ pub(crate) fn draw_npcs(
             // frame machines rest the bulbs at row 0 (no FindFrame case);
             // the chomp/Clinger strips animate. All six rotate (the
             // aiStyle-13 aim writes, the whitelist below).
-            NpcKind::ManEater
-            | NpcKind::Snatcher
-            | NpcKind::Clinger
-            | NpcKind::AngryTrapper
-            | NpcKind::FungiBulb
-            | NpcKind::GiantFungiBulb => {
+            NpcKind::AngryTrapper => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -8766,7 +9174,7 @@ pub(crate) fn draw_npcs(
             // one, 516 four — `Main.cs:67082`) with the generic centred
             // anchor. The spits rest at row 0; the flare's strip animates.
             // The 516 AI writes `rotation` every tick (the whitelist below).
-            NpcKind::VileSpit | NpcKind::VileSpitEoW | NpcKind::SolarFlare => {
+            NpcKind::VileSpitEoW | NpcKind::SolarFlare => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -8777,20 +9185,12 @@ pub(crate) fn draw_npcs(
             // generic centred anchor — the pumpkin arm's shape. The
             // FindFrame machines animate the flap/counter strips; all
             // fourteen tilt (the vx×0.1 writes, the whitelist below).
-            NpcKind::Harpy
-            | NpcKind::Demon
-            | NpcKind::GiantBat
-            | NpcKind::Slimer
-            | NpcKind::IlluminantBat
-            | NpcKind::IceBat
+            NpcKind::IceBat
             | NpcKind::Lavabat
             | NpcKind::GiantFlyingFox
             | NpcKind::RedDevil
             | NpcKind::VampireBat
-            | NpcKind::Vampire
-            | NpcKind::FlyingSnake
-            | NpcKind::SporeBat
-            | NpcKind::QueenSlimeMinionPurple => {
+            | NpcKind::Vampire => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -8801,9 +9201,6 @@ pub(crate) fn draw_npcs(
             // whitelist below) + the two-link PumpkingArm chain draw
             // (`Main.cs:22669-22700`, `pumpking_blade_chain` below the
             // body arm — drawn ahead of the body quad, as the C#).
-            NpcKind::PumpkingBlade => {
-                pumpkin_moon_draw(assets.npc_sheet(328), npc_rows(328), n, w, h)
-            }
             // W4-d25 STYLE-26 wiring: the gallopers' draw arms. **Sheet
             // deferral**: NPC_86/155 are NOT packed — the full-set
             // skyline measurement (tools/atlas_sim.js, the L-8b ref
@@ -8838,14 +9235,6 @@ pub(crate) fn draw_npcs(
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
-            // The bound Tavernkeep: the flat 34x8 body, one row (the
-            // Sleeping Angler's shape; sheet deferred).
-            NpcKind::BartenderUnconscious => (
-                assets.npc_sheet(579),
-                assets.npc_sheet(579).map_or(8.0, |t| t.h),
-                [34.0, 8.0],
-                [n.x, n.y],
-            ),
             // W4-d125 empress wiring — the boss's dedicated draw
             // (`DrawNPCDirect_HallowBoss`, `Main.cs:26471-26652`) runs
             // below as its own pass (the Deerclops precedent: the arm
@@ -8874,19 +9263,14 @@ pub(crate) fn draw_npcs(
             NpcKind::RuneWizard => {
                 pumpkin_moon_draw(assets.npc_sheet(172), npc_rows(172), n, w, h)
             }
-            NpcKind::LibrarianSkeleton => {
-                pumpkin_moon_draw(assets.npc_sheet(693), npc_rows(693), n, w, h)
-            }
             // W4-g8 lane 1 batch 1 — the d22-d33 machines' kinds draw their
             // OWN sheets (`KIND_WIRE_1_SHEETS`) at `SetFrameSize`'s integer-
             // division row height over `Main.npcFrameCount[type]` with the
             // generic centred anchor (`Main.cs:25511-25516`) — the small-
             // kinds wave's shape. The Spike Ball's 1.5 scale rides
             // `scaled_anchor` (the BlazingWheel convention).
-            NpcKind::Vulture
-            | NpcKind::PinkJellyfish
-            | NpcKind::Antlion
-            | NpcKind::Mimic => {
+            NpcKind::PinkJellyfish
+            | NpcKind::Antlion => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -8896,9 +9280,7 @@ pub(crate) fn draw_npcs(
             // W4-g8 lane 1 batch 2 — the d22-d33 machines' kinds draw their
             // OWN sheets (`KIND_WIRE_2_SHEETS`) at the generic centred
             // anchor — the batch-1 shape.
-            NpcKind::GreenJellyfish
-            | NpcKind::Gastropod
-            | NpcKind::WallCreeper
+            NpcKind::WallCreeper
             | NpcKind::WallCreeperWall
             | NpcKind::IceElemental
             | NpcKind::Herpling
@@ -8914,59 +9296,27 @@ pub(crate) fn draw_npcs(
             // draw their OWN sheets (`KIND_WIRE_3_SHEETS`) at the generic
             // centred anchor. The Slimer's 1.1 / the Lavabat's 1.15 scale
             // ride `scaled_anchor` (the Spike Ball convention).
-            NpcKind::CursedSkull
-            | NpcKind::FlyingSnake => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
-            NpcKind::Slimer | NpcKind::Lavabat => {
-                let ty = texture_net_id(n.kind);
-                scaled_anchor(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-g8 lane 1 batch 4 — the last three kinds draw their OWN
             // sheets (`KIND_WIRE_4_SHEETS`) at the generic centred anchor.
-            NpcKind::Squid | NpcKind::Harpy | NpcKind::RedDevil => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-g8 machine round 3 — the Vampire draws its OWN sheet
             // (`VAMPIRE_SHEET`) at the generic centred anchor.
-            NpcKind::Vampire => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // The dragonfly / fairy-critter / windy-balloon arms above own
             // these rows; this merge copy was unreachable (W4-f18 dedupe).
             // W4-e21 — the bunny pair draws its own sheet (the
             // `SMALL_KIND_SHEETS` rows 46/540) at `SetFrameSize`'s row height
             // over `Main.npcFrameCount[46/540]` = 7 with the generic centred
             // anchor — the small-kinds' shape.
-            NpcKind::Bunny | NpcKind::PartyBunny => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-f42 — the sandstorm debris + desert family draw their own
             // sheets (`DESERT_SHEETS`) at `Main.npcFrameCount[type]` rows
             // with the generic centred anchor (the wave-A shape). The
             // Tumbleweed's rotation rides `n.rotation` (the AI tail).
-            NpcKind::Tumbleweed
-            | NpcKind::Mummy
-            | NpcKind::DarkMummy
-            | NpcKind::BloodMummy
-            | NpcKind::LightMummy
-            | NpcKind::WalkingAntlion
-            | NpcKind::FlyingAntlion => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-d9 wiring (d40 rows): the Phantasm Dragon's chain draws
             // its own sheets (`CULTIST_DRAGON_SHEETS`) at the vanilla row
             // counts (`Main.npcFrameCount` 454 = 3, 455-459 = 1) with the
             // generic centred anchor — the small-kinds shape. The 521
             // squidhead's 4-row strip (`npcFrameCount[521]` = 4) rides the
             // same arm.
-            NpcKind::CultistDragonHead
-            | NpcKind::AncientCultistSquidhead => {
+            NpcKind::AncientCultistSquidhead => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -9109,9 +9459,7 @@ pub(crate) fn draw_npcs(
             // the generic centred anchor. The tumbler rotates with its
             // roll (the rotation whitelist).
             NpcKind::SquirrelRed
-            | NpcKind::SquirrelGold
-            | NpcKind::PartyBunny
-            | NpcKind::Tumbleweed => {
+            | NpcKind::SquirrelGold => {
                 let ty = texture_net_id(n.kind);
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
@@ -9130,92 +9478,34 @@ pub(crate) fn draw_npcs(
             // Doc-sweep lane 36 — the ShimmerSlime draws its own 2-frame
             // strip (`Main.npcFrameCount[676]` = 2) at the generic
             // centred anchor (the small-kinds shape).
-            NpcKind::ShimmerSlime => {
-                pumpkin_moon_draw(assets.npc_sheet(676), npc_rows(676), n, w, h)
-            }
             // W4-f18 first-20 port — batch 1's critters: the generic
             // anchor (`Main.cs:25511-25516`), the sheet's own row height
             // over `Main.npcFrameCount[type]`. The three scale-rolled
             // kinds (355/356/358/359 — the AI latches `scale` from
             // `Next(75,111)`/`Next(80,111)`) ride `scaled_anchor` (the
             // BlazingWheel's shape); the worm's scale stays 1.
-            NpcKind::Firefly => {
-                scaled_anchor(assets.npc_sheet(355), npc_rows(355), n, w, h)
-            }
-            NpcKind::Butterfly => {
-                scaled_anchor(assets.npc_sheet(356), npc_rows(356), n, w, h)
-            }
-            NpcKind::Worm => {
-                pumpkin_moon_draw(assets.npc_sheet(357), npc_rows(357), n, w, h)
-            }
-            NpcKind::LightningBug => {
-                scaled_anchor(assets.npc_sheet(358), npc_rows(358), n, w, h)
-            }
-            NpcKind::Snail => {
-                scaled_anchor(assets.npc_sheet(359), npc_rows(359), n, w, h)
-            }
             // W4-f18 batch 2 — the GlowingSnail's scale stays 1 (the 359
             // scale roll is type-359-only, `NPC.cs:34361`); the Frog and
             // the walker ducks are grounded (scale 1); the Duck2's flight
             // scale stays 1 too. All ride the generic anchor.
-            NpcKind::GlowingSnail => {
-                pumpkin_moon_draw(assets.npc_sheet(360), npc_rows(360), n, w, h)
-            }
-            NpcKind::Frog => {
-                pumpkin_moon_draw(assets.npc_sheet(361), npc_rows(361), n, w, h)
-            }
-            NpcKind::Duck => {
-                pumpkin_moon_draw(assets.npc_sheet(362), npc_rows(362), n, w, h)
-            }
-            NpcKind::Duck2 => {
-                pumpkin_moon_draw(assets.npc_sheet(363), npc_rows(363), n, w, h)
-            }
-            NpcKind::DuckWhite => {
-                pumpkin_moon_draw(assets.npc_sheet(364), npc_rows(364), n, w, h)
-            }
             // W4-f18 batch 3 — the DuckWhite2 (flight, scale 1), the
             // scorpion pair + the TruffleWorm (grounded, scale 1) and the
             // TruffleWormDigger (the burrower, scale 1) ride the generic
             // anchor.
-            NpcKind::DuckWhite2 => {
-                pumpkin_moon_draw(assets.npc_sheet(365), npc_rows(365), n, w, h)
-            }
-            NpcKind::ScorpionBlack => {
-                pumpkin_moon_draw(assets.npc_sheet(366), npc_rows(366), n, w, h)
-            }
-            NpcKind::Scorpion => {
-                pumpkin_moon_draw(assets.npc_sheet(367), npc_rows(367), n, w, h)
-            }
-            NpcKind::TruffleWorm => {
-                pumpkin_moon_draw(assets.npc_sheet(374), npc_rows(374), n, w, h)
-            }
-            NpcKind::TruffleWormDigger => {
-                pumpkin_moon_draw(assets.npc_sheet(375), npc_rows(375), n, w, h)
-            }
             // W4-f18 batch 4 — the ArmedZombie rides the generic anchor
             // (scale 1 — it carries no scale-rolled draw). The Grasshopper,
             // ChatteringTeethBomb and cultist archers are already drawn by
             // the W4-d39/c4 arms above; their later copies were unreachable.
-            NpcKind::ArmedZombie => {
-                pumpkin_moon_draw(assets.npc_sheet(430), npc_rows(430), n, w, h)
-            }
             // W4-c9 — the Shimmerfly draws its own sheet (`SNAIL_SHEETS`)
             // at `Main.npcFrameCount[677]` rows (four — `Main.cs:67125`)
             // with the generic centred anchor. The 677 scale latch
             // (`Next(75,111) * 0.01f`) rides `n.scale` — `scaled_anchor`
             // (the BlazingWheel/stardust-cells convention). It rotates
             // (the whitelist below). The snail trio's arm stays c9's.
-            NpcKind::Shimmerfly => {
-                let ty = texture_net_id(n.kind);
-                scaled_anchor(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
             // W4-d42 - the roster's draw arms ride the generic anchor over
             // their own NPC_<id> sheets. The sheets are NOT packed yet
             // (the atlas headroom - the wyvern deferral precedent), so
             // `npc_sheet` returns None and the arm no-draws.
-            NpcKind::GoblinShark => {
-                generic_anchor(assets.npc_sheet(620), npc_rows(620), n, w, h)
-            }
             // W4-d36 census batch 0 draw — own sheets at npc_rows, the
             // generic anchor (the repack wave packs the strips).
             NpcKind::ToxicSludge
@@ -9223,8 +9513,6 @@ pub(crate) fn draw_npcs(
             | NpcKind::PenguinBlack
             | NpcKind::GiantTortoise
             | NpcKind::IceTortoise
-            // W4-d36 E4 — the Wolf's own 13-row strip (`Main.cs:67082`).
-            | NpcKind::Wolf
             // W4-d36 E4b — Frankenstein's own 15-row strip (`Main.cs:67082`).
             | NpcKind::Frankenstein
             // W4-d36 E4 batch 2 — the remaining fighters' own strips
@@ -9282,34 +9570,16 @@ pub(crate) fn draw_npcs(
             // (`SMALL_KIND_SHEETS`' 619 row) at the 6-frame strip
             // (`Main.npcFrameCount[619]` = 6) with the generic centred
             // anchor — the small-kinds shape.
-            NpcKind::BloodSquid => {
-                pumpkin_moon_draw(assets.npc_sheet(619), npc_rows(619), n, w, h)
-            }
             // W4-d103 WG-POST RETIRE — the Wraith draws its own NPC_82
             // sheet at `SetFrameSize`'s integer-division row height over
             // `Main.npcFrameCount[82]` = 4 (`Main.cs:67092`) with the
             // generic centred anchor — the small-kinds wave's shape (the
             // g8 constants-copy). The vx*0.1 tilt rides the rotation
             // whitelist below.
-            NpcKind::Wraith => {
-                pumpkin_moon_draw(assets.npc_sheet(82), npc_rows(82), n, w, h)
-            }
             // W4-f42 — the sandstorm debris + desert family draw their own
             // sheets (`DESERT_SHEETS`) at `Main.npcFrameCount[type]` rows
             // with the generic centred anchor (the wave-A shape). The
             // Tumbleweed's rotation rides `n.rotation` (the AI tail).
-            NpcKind::Tumbleweed
-            | NpcKind::Vulture
-            | NpcKind::Antlion
-            | NpcKind::Mummy
-            | NpcKind::DarkMummy
-            | NpcKind::BloodMummy
-            | NpcKind::LightMummy
-            | NpcKind::WalkingAntlion
-            | NpcKind::FlyingAntlion => {
-                let ty = texture_net_id(n.kind);
-                pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
-            }
         };
         let Some(tex) = tex else {
             continue;
@@ -9686,18 +9956,23 @@ pub(crate) fn draw_npcs(
             NpcKind::CursedHammer | NpcKind::EnchantedSword | NpcKind::CrimsonAxe => {
                 [1.0, 1.0, 1.0, 1.0]
             }
+            // `NPC.cs:94879-94882`: Flocko (352) draws fixed white with
+            // A=200 (no light/fade).
+            // `NPC.cs:94925-94930`: DD2LanePortal (549) Lerp(newColor, White,
+            // 0.4) then `* (newColor.A - alpha)/255` — the light RGB lerped and
+            // the whole colour faded by `fade` (c2117 / a16-108/109).
+            NpcKind::Flocko | NpcKind::DD2LanePortal => {
+                npc_get_alpha_f461(n.kind, c, fade)
+            }
             _ => base,
         };
-        let tint = if n.hurt_cd > 0.0 {
-            [
-                c[0].max(0.8) * fade,
-                c[1].max(0.8) * fade,
-                c[2].max(0.8) * fade,
-                fade,
-            ]
-        } else {
-            base
-        };
+        // c2117 (a16-074): the C# `NPC.GetAlpha` (`NPC.cs:94689-94967`) and
+        // `GetNPCColorTintedByBuffs` (`:92282-92401`, called at `Main.cs:23379`)
+        // have no hurt/justHit term, and `Main.DrawNPCDirect` never reads
+        // `justHit`/`hurtCooldown`: the port's `hurt_cd` is the 0.18 s
+        // strike/immunity lockout, not a draw input, so no white-flash tint is
+        // applied here.
+        let tint = base;
         // W4-d70: `Main.GetMoonLordColoring` (`Main.cs:26323-26332`) — the
         // Moon Lord family (396/397/398/400) draws with `Color.Lerp(White,
         // (183, 255, 255), LatestFilterStrength)` instead of the light colour
@@ -13395,5 +13670,114 @@ mod f460_tests {
         // immuneAlpha 51: num = 204/255, body cut 0.5.
         let immune = ghost_color(light, mtc, 51, 0.0);
         assert!((immune[3] - (204.0 / 255.0) * 0.5).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod f461_tests {
+    use super::*;
+
+    fn bare(kind: NpcKind) -> Npc {
+        Npc::new(kind, 100.0, 100.0, 1, 0.0)
+    }
+
+    fn sheet(w: f32, h: f32) -> BgTex {
+        BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w,
+            h,
+        }
+    }
+
+    /// c2106 (a16-031) — `Main.cs:26088-26089`: ChaosBall/BurningSphere/
+    /// WaterSphere have no special draw arm; the generic block draws the
+    /// sheet's native WxH frame at `[x + w/2 - W/2, y + h - H + 4]` (origin
+    /// halfSize, scale 1), i.e. `pumpkin_moon_draw(tex, 1, ...)` plus the
+    /// shared `generic_anchor_shift_y` bottom shift.
+    #[test]
+    fn f461_spheres_use_the_generic_anchor() {
+        for kind in [
+            NpcKind::ChaosBall,
+            NpcKind::BurningSphere,
+            NpcKind::WaterSphere,
+        ] {
+            assert!(uses_generic_anchor(kind), "{kind:?} rides the shared shift");
+            let n = bare(kind);
+            assert_eq!(n.scale, 1.0, "{kind:?} default scale");
+            let (w, h) = n.size();
+            let tex = sheet(20.0, 20.0);
+            let (_, fh, size, pos) = pumpkin_moon_draw(Some(&tex), 1, &n, w, h);
+            assert_eq!(fh, 20.0);
+            assert_eq!(size, [20.0, 20.0]);
+            let x = pos[0] + npc_anchor_nudge_x(&n);
+            let top = pos[1] + generic_anchor_shift_y(&n, h, fh);
+            assert!((x - (n.x + w * 0.5 - 10.0)).abs() < 1e-4, "{kind:?} x {x}");
+            assert!(
+                (top - (n.y + h - 20.0 + 4.0)).abs() < 1e-4,
+                "{kind:?} top {top}"
+            );
+        }
+    }
+
+    /// c2117 (a16-108/109) — `NPC.GetAlpha`'s Flocko (352) and DD2LanePortal
+    /// (549) arms (`NPC.cs:94879-94882`, `:94925-94930`).
+    #[test]
+    fn f461_flocko_and_lane_portal_get_alpha() {
+        let c = [0.2f32, 0.4, 0.6];
+        let fade = 0.5f32;
+        let flocko = npc_get_alpha_f461(NpcKind::Flocko, c, fade);
+        assert_eq!(flocko, [1.0, 1.0, 1.0, 200.0 / 255.0]);
+        let portal = npc_get_alpha_f461(NpcKind::DD2LanePortal, c, fade);
+        for i in 0..3 {
+            let want = (c[i] + (1.0 - c[i]) * 0.4) * fade;
+            assert!((portal[i] - want).abs() < 1e-6, "channel {i}: {}", portal[i]);
+        }
+        assert!((portal[3] - fade).abs() < 1e-6, "A {}", portal[3]);
+    }
+
+    /// c2102 (a16-029/a16-093) — the `PlayerDrawHeadLayers` helpers ported for
+    /// the map head icon (`Player.cs:4552-4950`, `PlayerDrawHeadSet.cs:147-155`).
+    #[test]
+    fn f461_map_head_offsets_and_base() {
+        // HeightMapOffset lifts the head anchor (`PlayerDrawHeadSet.cs:155`).
+        assert_eq!(map_head_base_local(0), [-16.0, -14.0]);
+        assert_eq!(map_head_base_local(34), [-16.0, -48.0]);
+        // GetFaceHeadOffsetFromHelmet (`Player.cs:4877-4894`), mirrored by dir.
+        assert_eq!(map_face_head_offset(20, 10, 1.0), [0.0, -2.0]);
+        assert_eq!(map_face_head_offset(221, 17, -1.0), [0.0, -2.0]);
+        assert_eq!(map_face_head_offset(196, 13, -1.0), [-2.0, 0.0]);
+        assert_eq!(map_face_head_offset(196, 1, 1.0), [0.0, 0.0]);
+        // GetHelmetOffsetAddonFromFaceHead (`Player.cs:4686-4731`).
+        assert_eq!(map_helmet_face_head_addon(16, 12, 1.0), [2.0, 0.0]);
+        assert_eq!(map_helmet_face_head_addon(59, 10, -1.0), [0.0, -2.0]);
+        assert_eq!(map_helmet_face_head_addon(26, 18, 1.0), [2.0, -2.0]);
+        assert_eq!(map_helmet_face_head_addon(117, 11, 1.0), [-4.0, 0.0]);
+        // GetBeardDrawOffset(minimap: true) (`Player.cs:4822-4850`).
+        assert_eq!(map_beard_draw_offset(165, 1.0), [8.0, 0.0]);
+        assert_eq!(map_beard_draw_offset(146, -1.0), [-2.0, 0.0]);
+        assert_eq!(map_beard_draw_offset(1, 1.0), [0.0, 0.0]);
+        // GetFaceDrawOffset (`Player.cs:4552-4641`): face 19 y -6, face 22
+        // +2 x on head 283, face 22 y -2 on the listed heads.
+        assert_eq!(map_face_draw_offset(19, 1, 1.0, 1.0), [0.0, -6.0]);
+        assert_eq!(map_face_draw_offset(22, 283, -1.0, 1.0), [-2.0, 0.0]);
+        assert_eq!(map_face_draw_offset(22, 3, 1.0, 1.0), [0.0, -2.0]);
+    }
+
+    /// c2101 (a16-028) — the front-arm/front-shoulder order gate
+    /// (`PlayerDrawLayers.cs:3713-3715`, `PlayerDrawSet.cs:1937-1988`).
+    #[test]
+    fn f461_preview_shoulder_gate_matches_the_preview_rows() {
+        for row in [0u32, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] {
+            assert!(
+                shoulder_over_front_arm(row),
+                "row {row} draws the shoulder over the arm"
+            );
+        }
+        for row in [1u32, 2, 5] {
+            assert!(
+                !shoulder_over_front_arm(row),
+                "row {row} draws the shoulder under the arm"
+            );
+        }
     }
 }
