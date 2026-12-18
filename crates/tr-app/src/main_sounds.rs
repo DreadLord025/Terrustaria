@@ -40,8 +40,9 @@
 //! (`LegacySoundPlayer.cs:725`, one `Main.rand.Next(-10, 11) * 0.01`) and the
 //! case-20 `Next(3)` slot pick (`:913`). The menu ids 10/11 draw nothing
 //! (`:750-769`); id 12 draws nothing and gates on
-//! `FocusHelper.AllowInputProcessing` (`:770-782`) — the port always claims
-//! focus (the standing D12 deviation), so the gate is constants-on. No
+//! `FocusHelper.AllowInputProcessing` (`:770-782`) — `Audio::play_single_voice`
+//! mirrors the gate by refusing `Menu_Tick` when the listener's
+//! `quiet_ambient_sounds` (`!window_focused`) is set (AUDIT-3 c0455). No
 //! gameplay stream is touched by this batch: the two drawing cases keep
 //! their rolls on the caller's stream behind the audibility gate, and the
 //! unwired machines draw nothing at all.
