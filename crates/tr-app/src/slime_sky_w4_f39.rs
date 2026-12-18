@@ -80,8 +80,9 @@ fn w4_f39_generate_scatters_max_tiles_y_over_6_slimes_in_the_exact_draw_order() 
 fn w4_f39_the_frame_counter_wraps_at_24_and_the_source_row_is_frame_over_6() {
     // The `Frame` setter (`:55`): `value % 24`; `GetSourceRectangle`
     // (`:61`): row `_frame / 6` of 4. 24 ticks of falling (the slimes
-    // spawn above the surface line and fall < 8 px/tick, none resets in
-    // 24 ticks from y <= 2388 vs the 4800 line) wrap every counter to 0.
+    // spawn above the surface line and fall <9 px/tick (rare variants;
+    // <8 otherwise), none resets in 24 ticks from y <= 2388 vs the 4800
+    // line) wrap every counter to 0.
     let mut sky = SlimeSky::new(7);
     let c = ctx();
     sky.update(STEP, true, 1, &c); // generate + the activation tick's first fall
@@ -254,6 +255,30 @@ fn w4_f39_the_day_rate_loop_runs_the_update_max_one_day_rate_times() {
     let f1 = sky.slimes[1].frame;
     sky.update(STEP, true, 0, &c);
     assert_eq!(sky.slimes[1].frame, (f1 + 1) % 24);
+}
+
+#[test]
+fn w4_f39_activate_from_load_generates_once_and_consumes_the_edge() {
+    // `SlimeSky.Activate` (`SlimeSky.cs:230-235`) through the load tail
+    // (`WorldFile.cs:783-786` → `StartSlimeRain(announce: false)`). c2306: the
+    // caller only invokes this when `start_slime_rain_announce` returned true
+    // (`app/mod.rs` c0228 — `Main.cs:66580-66583`, `:66597-66600` skip the
+    // `netMode == 0` `Activate` at `:66609`); `was_up = true` consumes the
+    // `World.slime_rain` edge so the first live update does not regenerate.
+    let mut sky = SlimeSky::new(7);
+    let c = ctx();
+    sky.activate_from_load(&c);
+    assert!(sky.is_active());
+    assert_eq!(sky.slimes.len(), 200);
+    assert_eq!(sky.remaining, 200);
+    let generated = sky.rng.clone();
+    let (y0, v0) = (sky.slimes[0].position.y, sky.slimes[0].speed);
+    // The first update with the rain flagged up steps the slimes but draws
+    // NOTHING (the load activation already consumed the rising edge).
+    sky.update(STEP, true, 1, &c);
+    assert_eq!(sky.slimes[0].frame, 1, "one live fall step");
+    assert_eq!(sky.slimes[0].position.y, y0 + v0);
+    assert_eq!(sky.rng, generated, "no regenerate: the edge was consumed");
 }
 
 #[test]
