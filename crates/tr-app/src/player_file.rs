@@ -13,7 +13,10 @@
 //! `PaddingMode.None` read 55074 -> 55797, the mtime fallback 55096-55099 ->
 //! 55820-55823, `KillMeForGood` 38789-38805 -> 39168-39184 and
 //! `PlayerFileData.Rename` 207-214 -> 210-217. Re-verify against the restored
-//! tree with that offset, not by following the cited number literally.
+//! tree with that offset, not by following the cited number literally. The
+//! test module's citations are re-anchored to the restored 1.4.6.2 tree
+//! (c1458-c1460); the production comments keep the 1.4.5.8 base unless a
+//! citation carries a fresh 1.4.6.2 number.
 //!
 //! The vanilla files are AES-128-CBC encrypted with the fixed key
 //! `"h3y_gUyZ"` in UTF-16-LE (`Player.cs:796-798` тАФ the key doubles as the
@@ -663,7 +666,7 @@ pub fn read_player_name(path: &Path) -> Option<String> {
         }
         r.skip(12)?; // revision u32 + favourites u64
     }
-    // `BinaryReader.ReadString` (`:55137`) decodes invalid UTF-8 with U+FFFD
+    // `BinaryReader.ReadString` (`:55861`) decodes invalid UTF-8 with U+FFFD
     // instead of failing, so a later-version card still shows its name (B9).
     r.cs_string_lossy()
 }
@@ -681,7 +684,7 @@ fn read_player_file_at(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     // the file's last-write time (`File.GetLastWriteTimeUtc(path).ToBinary()`,
     // local files only тАФ the port has no cloud saves). `PlayerFileData.LastPlayed`
     // (`PlayerFileData.cs:38`) reads through it. The port's own writers stamp
-    // `utc_now_binary()` when the carrier is 0 (see [`write_player_file`]), so
+    // `utc_now_binary()` on every save (see [`write_player_file`]), so
     // this fallback only fires for a legacy/foreign file whose in-file stamp is 0.
     with_mtime_fallback(&mut file, path);
     Ok(file)
@@ -704,7 +707,7 @@ fn promote_backup(path: &Path) -> bool {
 /// `LoadPlayer:55820-55823`: a zero `lastTimePlayerWasSaved` falls back to
 /// `File.GetLastWriteTimeUtc(playerPath).ToBinary()` — the local-file arm
 /// (`!cloudSave`; the port has no cloud saves). The port's own writer stamps
-/// `utc_now_binary()` when the carrier is 0 ([`write_player_file`]), so this
+/// `utc_now_binary()` on every save ([`write_player_file`]), so this
 /// fallback only fires for a legacy/foreign file whose in-file stamp is 0.
 /// The named helper keeps the byte-level walk caller-stamped and applies the
 /// mtime only on the DISK read (the W4-c43 canonical shape).
@@ -1169,7 +1172,7 @@ fn read_player_fields(
     // the header fields land on it too; defaults for the sections a shallower
     // port-only depth (or an older release gate) never reaches.
     let mut tail = PlayerTail::default();
-    // `Deserialize:55137`: `BinaryReader.ReadString` replaces invalid UTF-8
+    // `Deserialize:55861`: `BinaryReader.ReadString` replaces invalid UTF-8
     // with U+FFFD and keeps the walk aligned instead of rejecting the file (B9).
     let name = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("name"))?;
     // `Deserialize:55139-55149`: difficulty is a byte at release >= 17, a
@@ -3020,22 +3023,14 @@ pub fn set_favorite_marker(path: &Path, favorite: bool) -> std::io::Result<()> {
 }
 
 pub fn write_player_file(path: &Path, file: &PlayerFileWrite) -> Result<(), PlayerFileError> {
-    // `Player.cs:55632`: `Serialize` always writes a fresh
-    // `DateTime.UtcNow.ToBinary()`. The codec keeps a caller stamp so the
-    // C#-written golden fixture reproduces byte-for-byte; a disk save of a
-    // character that carries no stamp (the in-world re-save passes 0) gets
-    // the wall clock here, exactly like the C# (F2).
-    let stamped;
-    let file = if file.last_saved_binary == 0 {
-        stamped = {
-            let mut f = file.clone();
-            f.last_saved_binary = utc_now_binary();
-            f
-        };
-        &stamped
-    } else {
-        file
-    };
+    // `Player.cs:55632-55633`: `Serialize` always writes a FRESH
+    // `DateTime.UtcNow.ToBinary()` (`InternalSavePlayerFile` calls it
+    // unconditionally, `:55463`), so a disk save never carries a caller stamp
+    // (c1462). The pinned fixture stamp stays available on the pure codec
+    // (`serialize_plaintext` / `write_player_bytes`).
+    let mut stamped = file.clone();
+    stamped.last_saved_binary = utc_now_binary();
+    let file = &stamped;
     // `Player.SavePlayer` (`Player.cs:55440-55458`) streams through
     // `FileUtilities.WriteAllBytes` after the path's directory exists — the
     // Players dir may not exist yet on a first run.
@@ -3112,14 +3107,15 @@ pub fn kill_player_files(path: &Path) {
 /// The C# rename goes through `SavePlayer`, i.e. a full re-`Serialize`: the
 /// in-file `lastTimePlayerWasSaved` therefore moves to the wall clock
 /// (`:55632`) and the envelope is PKCS7 over the *logical* body, padded ONCE.
-/// The splice strips the read-side pad and re-stamps the field in place
-/// (a08-f03-1).
+/// The splice strips the read-side pad and re-stamps the field in place,
+/// located by the serialized field layout rather than the old value (a08-f03-1,
+/// c1457).
 pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileError> {
     let raw = std::fs::read(path)?;
     // D3-9: a ragged ciphertext is a failed load, not a prefix parse.
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
-    let parsed = read_player_bytes(&plain)?;
+    read_player_bytes(&plain)?;
     // The splice offset: `Serialize`'s first field (`Player.cs:55475`) sits
     // after the 4-byte release + the 20-byte `FileMetadata` when release >= 135
     // (`LoadPlayer:55804-55811`, `FileMetadata.cs:22-27`); a pre-135 file has
@@ -3139,8 +3135,10 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
     // the C# re-serializes the logical body, never a double-padded one.
     strip_pkcs7(&mut spliced);
     // `Serialize:55632` stamps `DateTime.UtcNow.ToBinary()` on every save; a
-    // rename is a save in the C# (`PlayerFileData.cs:210-217`).
-    restamp_last_saved(&mut spliced, parsed.last_saved_binary, utc_now_binary());
+    // rename is a save in the C# (`PlayerFileData.cs:210-217`). The stamp is
+    // located by walking the field layout, not by searching for the old
+    // value, so a zero or duplicated old stamp is re-stamped too (c1457).
+    restamp_last_saved(&mut spliced, version, utc_now_binary());
     // `InternalSavePlayerFile:55453-55456`: `FileUtilities.Copy(path, path +
     // ".bak")` when the file exists тАФ it does (the read above succeeded).
     let mut bak = path.as_os_str().to_os_string();
@@ -3166,25 +3164,236 @@ fn strip_pkcs7(plain: &mut Vec<u8>) {
     }
 }
 
-/// Re-stamp the in-file `lastTimePlayerWasSaved` (`Serialize:55632`) in place.
-/// The splice keeps every other byte, so the field is located by its OLD
-/// value: a full 8-byte `ToBinary` (kind bits 01 in bits 62-63, so ~`0x48..`)
-/// occurs exactly once in a character body. Ambiguous / absent / zero stamps
-/// are left alone rather than risk corrupting another field.
-fn restamp_last_saved(plain: &mut [u8], old: i64, new: i64) -> bool {
-    if old == 0 || plain.len() < 8 {
-        return false;
-    }
-    let needle = old.to_le_bytes();
-    let mut hits = plain.windows(8).enumerate().filter(|(_, w)| *w == &needle[..]);
-    let Some((at, _)) = hits.next() else {
+/// Re-stamp the in-file `lastTimePlayerWasSaved` (`Serialize:55632-55633`) in
+/// place. The splice keeps every other byte, so the field is located
+/// STRUCTURALLY by walking the serialized layout ([`last_saved_field_offset`])
+/// — a zero stamp or a stamp value that also occurs elsewhere in the body is
+/// still the real field (c1457). A release below the 202 gate carries no
+/// stamp field (`Deserialize:56411-56415`) and a port-only shallow shim does
+/// not reach it, so those are left unchanged.
+fn restamp_last_saved(plain: &mut [u8], version: i32, new: i64) -> bool {
+    let Some(at) = last_saved_field_offset(plain, version) else {
         return false;
     };
-    if hits.next().is_some() {
-        return false; // several candidates: do not guess
+    if at + 8 > plain.len() {
+        return false;
     }
     plain[at..at + 8].copy_from_slice(&new.to_le_bytes());
     true
+}
+
+/// Byte offset of `Serialize`'s `lastTimePlayerWasSaved` field (the
+/// `fileIO.Write(value)` at `Player.cs:55633`, right after the conditional
+/// `respawnTimer`, `:55627-55631`) in a decrypted body of the given release.
+/// Mirrors the read gates of [`read_player_fields`] up through the stamp
+/// (`Deserialize:55858-56410`: name .. dead + respawnTimer). `None` when the
+/// release is below the 202 gate (no field, `:56411-56415`) or the buffer
+/// does not carry the full layout (a port-only shallow shim).
+fn last_saved_field_offset(plain: &[u8], version: i32) -> Option<usize> {
+    if version < 202 || version > RELEASE {
+        return None;
+    }
+    let mut r = Reader::new(plain);
+    // Prologue: the release i32 + the 20-byte FileMetadata at >= 135
+    // (`InternalSavePlayerFile:55461-55462`, `LoadPlayer:55804-55811`).
+    r.skip(if version >= 135 { 4 + 20 } else { 4 })?;
+    r.cs_string_lossy()?; // name (`:55861`)
+    if version >= 17 {
+        r.u8()?; // difficulty (`:55867`)
+    } else if version >= 10 {
+        r.boolean()?;
+    }
+    if version >= 138 {
+        r.u64()?; // playTime (`:55876`)
+    }
+    r.i32()?; // hair
+    if version >= 82 {
+        r.u8()?; // hairDye
+    }
+    if version >= 283 {
+        r.u8()?; // team
+    }
+    if version >= 124 {
+        r.u8()?; // hideVisibleAccessory[0..8]
+        r.u8()?; // hideVisibleAccessory[8..10]
+    } else if version >= 83 {
+        r.u8()?;
+    }
+    if version >= 119 {
+        r.u8()?; // hideMisc
+    }
+    if version >= 107 {
+        r.u8()?; // skinVariant
+    } else if version >= 18 {
+        r.boolean()?; // Male
+    }
+    r.i32()?; // statLife
+    r.i32()?; // statLifeMax
+    r.i32()?; // statMana
+    r.i32()?; // statManaMax
+    if version >= 125 {
+        r.boolean()?; // extraAccessory
+    }
+    if version >= 229 {
+        r.boolean()?; // unlockedBiomeTorches
+        r.boolean()?; // UsingBiomeTorches
+        if version >= 256 {
+            r.boolean()?; // ateArtisanBread
+        }
+        if version >= 324 {
+            r.boolean()?; // the dead 324 slot
+        }
+        if version >= 260 {
+            for _ in 0..6 {
+                r.boolean()?; // usedAegisCrystal .. usedAmbrosia
+            }
+        }
+    }
+    if version >= 182 {
+        r.boolean()?; // downedDD2EventAnyDifficulty
+    }
+    if version >= 128 {
+        r.i32()?; // taxMoney
+    }
+    if version >= 254 {
+        r.i32()?; // numberOfDeathsPVE
+        r.i32()?; // numberOfDeathsPVP
+    }
+    for _ in 0..7 * 3 {
+        r.u8()?; // hair/skin/eye/shirt/underShirt/pants/shoe RGB
+    }
+    if version >= 124 {
+        for _ in 0..20 {
+            r.i32()?; // armor type
+            r.u8()?; // armor prefix
+            if version >= 322 {
+                r.boolean()?; // armor favorited
+            }
+        }
+    } else {
+        let count = if version >= 81 { 16 } else { 11 };
+        for _ in 0..count {
+            r.i32()?;
+            r.u8()?;
+        }
+    }
+    if version >= 47 {
+        let count = if version >= 124 {
+            10
+        } else if version >= 81 {
+            8
+        } else {
+            3
+        };
+        for _ in 0..count {
+            r.i32()?; // dye type
+            r.u8()?; // dye prefix
+            if version >= 322 {
+                r.boolean()?; // dye favorited
+            }
+        }
+    }
+    let inv_count = if version >= 58 { 58 } else { 48 };
+    for _ in 0..inv_count {
+        r.i32()?; // inventory type
+        r.i32()?; // inventory stack
+        r.u8()?; // inventory prefix
+        if version >= 114 {
+            r.boolean()?; // inventory favorited
+        }
+    }
+    if version >= 117 {
+        for i in 0..5 {
+            if version < 136 && i == 1 {
+                continue; // `:56117` — no bytes for slot 1 below 136
+            }
+            r.i32()?; // miscEquips type
+            r.u8()?; // miscEquips prefix
+            r.i32()?; // miscDyes type
+            r.u8()?; // miscDyes prefix
+        }
+    }
+    let bank_count = if version >= 58 { 40 } else { 20 };
+    let bank_loops = bank_count * 2 + if version >= 182 { 40 } else { 0 };
+    for _ in 0..bank_loops {
+        r.i32()?; // bank type
+        r.i32()?; // bank stack
+        r.u8()?; // bank prefix
+    }
+    if version >= 198 {
+        for _ in 0..40 {
+            r.i32()?; // bank4 type
+            r.i32()?; // bank4 stack
+            r.u8()?; // bank4 prefix
+            if version >= 255 {
+                r.boolean()?; // bank4 favorited
+            }
+        }
+    }
+    if version >= 199 {
+        r.u8()?; // voidVaultInfo
+    }
+    if version >= 11 {
+        let count = if version >= 252 {
+            44
+        } else if version < 74 {
+            10
+        } else {
+            22
+        };
+        for _ in 0..count {
+            r.i32()?; // buffType
+            r.i32()?; // buffTime
+        }
+    }
+    for _ in 0..200 {
+        if r.i32()? == -1 {
+            break; // the spawn-point sentinel (`:55604`, `:56327`)
+        }
+        r.i32()?; // spY
+        r.i32()?; // spI
+        r.cs_string_lossy()?; // spN
+    }
+    if version >= 16 {
+        r.boolean()?; // hbLocked
+    }
+    if version >= 115 {
+        for _ in 0..13 {
+            r.boolean()?; // hideInfo
+        }
+    }
+    if version >= 98 {
+        r.i32()?; // anglerQuestsFinished
+    }
+    if version >= 162 {
+        for _ in 0..4 {
+            r.i32()?; // DpadRadial.Bindings
+        }
+    }
+    if version >= 164 {
+        let count = if version >= 230 {
+            12
+        } else if version >= 197 {
+            11
+        } else if version >= 167 {
+            10
+        } else {
+            8
+        };
+        for _ in 0..count {
+            r.i32()?; // builderAccStatus
+        }
+    }
+    if version >= 181 {
+        r.i32()?; // bartenderQuestLog
+    }
+    if version >= 200 {
+        let dead = r.boolean()?;
+        if dead {
+            r.i32()?; // respawnTimer (`:55630`, `:56408`)
+        }
+    }
+    Some(r.pos())
 }
 
 /// The name-field splice [`rename_player_file`] runs: `Serialize`'s first
@@ -3373,7 +3582,7 @@ mod tests {
         );
     }
 
-    /// `Item.favorited`'s bitfield round-trips (`Player.cs:54820-54824`'s
+    /// `Item.favorited`'s bitfield round-trips (`Player.cs:55547-55553`'s
     /// write order тАФ type, stack, prefix, favorited): toggling two slots,
     /// saving and loading leaves the same two starred (BUG-03). Before this
     /// the writer emitted a hardcoded `false` and the reader dropped it, so
@@ -3393,12 +3602,12 @@ mod tests {
         // The set bit lands on the slot the C# reads it for.
         assert_eq!(file.inventory[1], (3, 50, 0));
         // The empty slots read false тАФ their favourited byte is consumed with
-        // the rest of the triple (`:55363`).
+        // the rest of the triple (`:56087`).
         assert_eq!(file.inventory[30], (0, 0, 0));
     }
 
     /// W4-f44 ph3: playTime ticks / hairDye / team round-trip and sit at the
-    /// `Serialize:54754-54757` offsets (right after difficulty, before hair).
+    /// `Serialize:55477-55480` offsets (right after difficulty, before hair).
     #[test]
     fn the_header_fields_round_trip() {
         let written = PlayerFileWrite {
@@ -3412,16 +3621,16 @@ mod tests {
         let mut r = Reader::new(&plain);
         r.skip(24).unwrap();
         assert_eq!(r.cs_string().unwrap(), "Belsin");
-        assert_eq!(r.u8().unwrap(), 0); // difficulty `:54753`
-        assert_eq!(r.u64().unwrap(), 123_456_789_012); // playTime `:54754`
-        assert_eq!(r.i32().unwrap(), 0); // hair `:54755`
-        assert_eq!(r.u8().unwrap(), 7); // hairDye `:54756`
-        assert_eq!(r.u8().unwrap(), 3); // team `:54757`
+        assert_eq!(r.u8().unwrap(), 0); // difficulty `:55476`
+        assert_eq!(r.u64().unwrap(), 123_456_789_012); // playTime `:55477`
+        assert_eq!(r.i32().unwrap(), 0); // hair `:55478`
+        assert_eq!(r.u8().unwrap(), 7); // hairDye `:55479`
+        assert_eq!(r.u8().unwrap(), 3); // team `:55480`
         let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
         assert_eq!(file.play_time_ticks, 123_456_789_012);
         assert_eq!(file.hair_dye, 7);
         assert_eq!(file.team, 3);
-        // A fresh write keeps the golden zeros (`:54754-54757`).
+        // A fresh write keeps the golden zeros (`:55477-55480`).
         let fresh = read_player_bytes(&cbc_decrypt(&write_player_bytes(&sample()))).unwrap();
         assert_eq!((fresh.play_time_ticks, fresh.hair_dye, fresh.team), (0, 0, 0));
     }
@@ -3901,10 +4110,10 @@ mod tests {
         assert_eq!(r.i32().unwrap(), 1200);
         assert_eq!(r.i32().unwrap(), 3);
         assert_eq!(r.cs_string().unwrap(), "Beta");
-        assert_eq!(r.i32().unwrap(), -1); // the sentinel `:54881`
+        assert_eq!(r.i32().unwrap(), -1); // the sentinel `:55604`
         let file = read_player_bytes(&plain).unwrap();
         assert_eq!(file.spawn_points, points);
-        // The 200 cap: record 201 never reaches the file (`:54877`).
+        // The 200 cap: record 201 never reaches the file (`:55600`).
         let many: Vec<_> = (0..205).map(|i| (i, i, 0, format!("W{i}"))).collect();
         let written = PlayerFileWrite { spawn_points: many.clone(), ..sample() };
         let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
@@ -3921,7 +4130,7 @@ mod tests {
     #[test]
     fn the_buffs_round_trip_compacted_and_no_save_types_zero() {
         // Interleaved zero padding: the read compaction keeps only the live
-        // pairs in file order (`:55589-55598`).
+        // pairs in file order (`:56313-56322`).
         let buffs = vec![(26, 3600), (113, 60), (1, 999)];
         let written = PlayerFileWrite { buffs: buffs.clone(), ..sample() };
         let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
@@ -3946,11 +4155,14 @@ mod tests {
         for id in [20, 22, 28, 30, 38, 80, 120, 139, 172, 173, 177, 181, 182, 90, 118, 384] {
             assert!(buff_no_save(id), "buff {id} is in Main.buffNoSave");
         }
-        // The range's neighbours outside every table stay savable.
-        for id in [0, 1, 26, 169, 183, 500] {
+        // The range's neighbours outside every table stay savable. In-range
+        // ids only: `Main.buffNoSave` is `bool[BuffID.Count]` with Count = 401
+        // (`BuffID.cs:973`), so the C# would throw IndexOutOfRange on an id
+        // >= 401 (c1458).
+        for id in [0, 1, 26, 169, 183, 385] {
             assert!(!buff_no_save(id), "buff {id} is NOT in Main.buffNoSave");
         }
-        // Over-long list: only the first 44 slots exist (`:54864`).
+        // Over-long list: only the first 44 slots exist (`:55587`).
         let long: Vec<(i32, i32)> = (0..50).map(|i| (i + 500, i)).collect();
         let written = PlayerFileWrite { buffs: long.clone(), ..sample() };
         let file = read_player_bytes(&cbc_decrypt(&write_player_bytes(&written))).unwrap();
@@ -3959,7 +4171,7 @@ mod tests {
     }
 
     /// W4-f44 ph3: the piggy bank / safe / forge slots round-trip, the write
-    /// span is byte-faithful at the `:54838-54855` offsets, and an over-count
+    /// span is byte-faithful at the `:55561-55578` offsets, and an over-count
     /// id airs id+prefix while the stack rides (no desync).
     #[test]
     fn the_banks_round_trip_and_stay_byte_faithful() {
@@ -3988,7 +4200,7 @@ mod tests {
         assert_eq!(file.bank2[7], (3507, 3, 0), "the legacy -15 maps to 3507 (D3-8)");
         assert_eq!(file.bank3, bank3);
         // An over-count id airs id+prefix, the stack rides (`SetDefaults`
-        // `Item.cs:40853-40864` then `Prefix` no-ops on air `:515-518`); the
+        // `Item.cs:40853-40864` then `Prefix` no-ops on air `:509-512`); the
         // later slots stay aligned.
         let mut over = [(0i32, 0i32, 0u8); 40];
         over[0] = (ITEM_ID_COUNT + 5, 42, 9);
@@ -4001,7 +4213,7 @@ mod tests {
     }
 
     /// W4-g89 — `usedAegisFruit` round-trips through the vanilla `Serialize`
-    /// slot (`Player.cs:54782` write / `:55256` read, the 260+ unlock block's
+    /// slot (`Player.cs:55505` write / `:55980` read, the 260+ unlock block's
     /// SECOND bool): the permanent unlock survives a .plr save + load, and
     /// the surrounding five unlock bools stay aligned (the inventory and
     /// favourites after the block read unchanged).
@@ -4013,7 +4225,7 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the unlock file reads");
-        assert!(file.used_aegis_fruit, "the :54782 bool survived");
+        assert!(file.used_aegis_fruit, "the :55505 bool survived");
         // The walk stayed aligned through the unlock block — the fields
         // AFTER it match the sample's.
         assert_eq!(file.inventory, sample().inventory);
@@ -4025,7 +4237,7 @@ mod tests {
     }
 
     /// W4-g89 — `usedGummyWorm` round-trips through its `Serialize` slot
-    /// (`Player.cs:54785` write / `:55259` read, the 260+ unlock block's
+    /// (`Player.cs:55508` write / `:55983` read, the 260+ unlock block's
     /// FIFTH bool — after usedAegisCrystal/usedAegisFruit/usedArcaneCrystal/
     /// usedGalaxyPearl). The walk stays aligned: the Aegis Fruit bool before
     /// it and the inventory/favourites after the block read unchanged.
@@ -4037,7 +4249,7 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the unlock file reads");
-        assert!(file.used_gummy_worm, "the :54785 bool survived");
+        assert!(file.used_gummy_worm, "the :55508 bool survived");
         assert!(!file.used_aegis_fruit, "the second bool stayed false");
         assert_eq!(file.inventory, sample().inventory);
         assert_eq!(file.inv_favorites, sample().inv_favorites);
@@ -4056,7 +4268,7 @@ mod tests {
     }
 
     /// W4-g89c — `usedAmbrosia` round-trips through its `Serialize` slot
-    /// (`Player.cs:54786` write / `:55260` read, the 260+ unlock block's
+    /// (`Player.cs:55509` write / `:55984` read, the 260+ unlock block's
     /// SIXTH and LAST bool). The walk stays aligned through the whole
     /// block: the two kept bools before it and the inventory/favourites
     /// after read unchanged.
@@ -4068,7 +4280,7 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the unlock file reads");
-        assert!(file.used_ambrosia, "the :54786 bool survived");
+        assert!(file.used_ambrosia, "the :55509 bool survived");
         assert!(!file.used_aegis_fruit && !file.used_gummy_worm);
         assert_eq!(file.inventory, sample().inventory);
         assert_eq!(file.inv_favorites, sample().inv_favorites);
@@ -4088,7 +4300,7 @@ mod tests {
     }
 
     /// W4-g89i — `usedAegisCrystal` round-trips through its `Serialize` slot
-    /// (`Player.cs:54781` write / `:55255` read, the 260+ unlock block's
+    /// (`Player.cs:55504` write / `:55979` read, the 260+ unlock block's
     /// FIRST bool — previously hardcoded false). The walk stays aligned:
     /// the fruit bool after it and the inventory/favourites read unchanged.
     #[test]
@@ -4099,7 +4311,7 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the unlock file reads");
-        assert!(file.used_aegis_crystal, "the :54781 bool survived");
+        assert!(file.used_aegis_crystal, "the :55504 bool survived");
         assert!(!file.used_aegis_fruit && !file.used_gummy_worm && !file.used_ambrosia);
         assert_eq!(file.inventory, sample().inventory);
         assert_eq!(file.inv_favorites, sample().inv_favorites);
@@ -4203,7 +4415,7 @@ mod tests {
 
     /// S1-J-5 golden layout: the plaintext through `hideInfo` matches the
     /// C# `Serialize` field order byte-for-byte at the documented offsets
-    /// (`Player.cs:54738-54893`), with every unmodelled field at its fresh
+    /// (`Player.cs:55475-55616`), with every unmodelled field at its fresh
     /// default. The inventory is the sample's; everything else is pinned.
     #[test]
     fn golden_layout_through_hide_info() {
@@ -4218,27 +4430,27 @@ mod tests {
         assert_eq!(&plain[16..24], &[0; 8]);
         let mut r = Reader::new(&plain);
         r.skip(24).unwrap();
-        assert_eq!(r.cs_string().unwrap(), "Belsin"); // `:54752`
-        assert_eq!(r.u8().unwrap(), 0); // difficulty `:54753`
-        assert_eq!(r.u64().unwrap(), 0); // playtime `:54754`
-        assert_eq!(r.i32().unwrap(), 0); // hair `:54755`
-        assert_eq!(r.u8().unwrap(), 0); // hairDye `:54756`
-        assert_eq!(r.u8().unwrap(), 0); // team `:54757`
-        assert_eq!(r.u8().unwrap(), 0); // hideVisible[0..8] `:54758-54763`
-        assert_eq!(r.u8().unwrap(), 0); // hideVisible[8..10] `:54764-54769`
-        assert_eq!(r.u8().unwrap(), 0); // hideMisc `:54770`
-        assert_eq!(r.u8().unwrap(), 0); // skinVariant `:54771`
-        assert_eq!(r.i32().unwrap(), 100); // statLife `:54772`
-        assert_eq!(r.i32().unwrap(), 100); // statLifeMax `:54773`
-        assert_eq!(r.i32().unwrap(), 20); // statMana `:54774`
-        assert_eq!(r.i32().unwrap(), 20); // statManaMax `:54775`
+        assert_eq!(r.cs_string().unwrap(), "Belsin"); // `:55475`
+        assert_eq!(r.u8().unwrap(), 0); // difficulty `:55476`
+        assert_eq!(r.u64().unwrap(), 0); // playtime `:55477`
+        assert_eq!(r.i32().unwrap(), 0); // hair `:55478`
+        assert_eq!(r.u8().unwrap(), 0); // hairDye `:55479`
+        assert_eq!(r.u8().unwrap(), 0); // team `:55480`
+        assert_eq!(r.u8().unwrap(), 0); // hideVisible[0..8] `:55481-55486`
+        assert_eq!(r.u8().unwrap(), 0); // hideVisible[8..10] `:55487-55492`
+        assert_eq!(r.u8().unwrap(), 0); // hideMisc `:55493`
+        assert_eq!(r.u8().unwrap(), 0); // skinVariant `:55494`
+        assert_eq!(r.i32().unwrap(), 100); // statLife `:55495`
+        assert_eq!(r.i32().unwrap(), 100); // statLifeMax `:55496`
+        assert_eq!(r.i32().unwrap(), 20); // statMana `:55497`
+        assert_eq!(r.i32().unwrap(), 20); // statManaMax `:55498`
         for _ in 0..12 {
-            // `:54776-54787`: extra, torch pair, bread, dead-324, 6 unlocks, dd2.
+            // `:55499-55510`: extra, torch pair, bread, dead-324, 6 unlocks, dd2.
             assert_eq!(r.u8().unwrap(), 0);
         }
-        assert_eq!(r.i32().unwrap(), 0); // taxMoney `:54788`
-        assert_eq!(r.i32().unwrap(), 0); // deathsPVE `:54789`
-        assert_eq!(r.i32().unwrap(), 0); // deathsPVP `:54790`
+        assert_eq!(r.i32().unwrap(), 0); // taxMoney `:55511`
+        assert_eq!(r.i32().unwrap(), 0); // deathsPVE `:55512`
+        assert_eq!(r.i32().unwrap(), 0); // deathsPVP `:55513`
         for expected in [
             [215, 90, 55],
             [255, 125, 90],
@@ -4248,62 +4460,62 @@ mod tests {
             [255, 230, 175],
             [160, 105, 60],
         ] {
-            assert_eq!(r.take(3).unwrap(), expected); // `:54791-54811`
+            assert_eq!(r.take(3).unwrap(), expected); // `:55514-55534`
         }
         for _ in 0..20 {
-            // armor `:54812-54817`: (0, 0, false).
+            // armor `:55535-55540`: (0, 0, false).
             assert_eq!(r.i32().unwrap(), 0);
             assert_eq!(r.u8().unwrap(), 0);
             assert_eq!(r.u8().unwrap(), 0);
         }
         for _ in 0..10 {
-            // dye `:54818-54823`.
+            // dye `:55541-55546`.
             assert_eq!(r.i32().unwrap(), 0);
             assert_eq!(r.u8().unwrap(), 0);
             assert_eq!(r.u8().unwrap(), 0);
         }
         let sample = sample();
         for (i, (id, stack, prefix)) in sample.inventory.iter().enumerate() {
-            // inventory `:54824-54830`.
+            // inventory `:55547-55553`.
             assert_eq!(r.i32().unwrap(), *id);
             assert_eq!(r.i32().unwrap(), *stack);
             assert_eq!(r.u8().unwrap(), *prefix);
             assert_eq!(r.u8().unwrap(), u8::from(sample.inv_favorites & (1 << i) != 0));
         }
         for _ in 0..5 {
-            // miscEquips/miscDyes `:54831-54837`: (0, 0, 0, 0).
+            // miscEquips/miscDyes `:55554-55560`: (0, 0, 0, 0).
             assert_eq!(r.take(10).unwrap(), &[0; 10]);
         }
-        // banks 1-3 `:54838-54855`: 120 x (0, 0, 0) = 1080 zero bytes.
+        // banks 1-3 `:55561-55578`: 120 x (0, 0, 0) = 1080 zero bytes.
         assert_eq!(r.take(1080).unwrap(), vec![0u8; 1080].as_slice());
         for _ in 0..40 {
-            // bank4 `:54856-54862`: (0, 0, 0, false) = 10 zero bytes.
+            // bank4 `:55579-55585`: (0, 0, 0, false) = 10 zero bytes.
             assert_eq!(r.take(10).unwrap(), &[0; 10]);
         }
-        assert_eq!(r.u8().unwrap(), 0); // voidVaultInfo `:54863`
-        // --- increment 2: buffs through hideInfo (`:54864-54893`) ---------
-        // buffs `:54864-54876`: 44 (maxBuffs, `:1492`) x (0, 0) pairs.
+        assert_eq!(r.u8().unwrap(), 0); // voidVaultInfo `:55586`
+        // --- increment 2: buffs through hideInfo (`:55587-55616`) ---------
+        // buffs `:55587-55599`: 44 (maxBuffs, `:1492`) x (0, 0) pairs.
         assert_eq!(r.take(44 * 8).unwrap(), vec![0u8; 44 * 8].as_slice());
-        // spawn points `:54877-54888`: fresh spN[0] == null (`:2488`) writes
+        // spawn points `:55600-55611`: fresh spN[0] == null (`:2472`) writes
         // the -1 sentinel and breaks тАФ exactly one i32.
         assert_eq!(r.i32().unwrap(), -1);
-        // hbLocked `:54889`: false (`:1436`).
+        // hbLocked `:55612`: false (`:1420`).
         assert_eq!(r.u8().unwrap(), 0);
-        // hideInfo[13] `:54890-54893`: fresh bool[13] (`:812`), all false.
+        // hideInfo[13] `:55613-55616`: fresh bool[13] (`:798`), all false.
         assert_eq!(r.take(13).unwrap(), &[0; 13]);
-        // --- increment 3: the Serialize tail (`:54894-54933`) -------------
-        assert_eq!(r.i32().unwrap(), 0); // anglerQuestsFinished `:54894`
-        assert_eq!(r.take(16).unwrap(), &[0xFF; 16]); // DpadRadial -1 x4 `:54895-54898`
+        // --- increment 3: the Serialize tail (`:55617-55656`) -------------
+        assert_eq!(r.i32().unwrap(), 0); // anglerQuestsFinished `:55617`
+        assert_eq!(r.take(16).unwrap(), &[0xFF; 16]); // DpadRadial -1 x4 `:55618-55621`
         assert_eq!(r.i32().unwrap(), 1); // builderAccStatus[0] `:56819`
         assert_eq!(r.take(44).unwrap(), &[0; 44]); // builderAccStatus[1..12]
-        assert_eq!(r.i32().unwrap(), 0); // bartenderQuestLog `:54903`
-        assert_eq!(r.u8().unwrap(), 0); // dead `:54904` (no respawnTimer)
+        assert_eq!(r.i32().unwrap(), 0); // bartenderQuestLog `:55626`
+        assert_eq!(r.u8().unwrap(), 0); // dead `:55627` (no respawnTimer)
         assert_eq!(r.u64().unwrap(), 0); // the sample's last_saved_binary `:55632`
-        assert_eq!(r.i32().unwrap(), 0); // golferScoreAccumulated `:54910`
-        assert_eq!(r.u8().unwrap(), 0); // creativeTracker flag `:54911`
+        assert_eq!(r.i32().unwrap(), 0); // golferScoreAccumulated `:55634`
+        assert_eq!(r.u8().unwrap(), 0); // creativeTracker flag `:55635`
         assert_eq!(r.i32().unwrap(), 0); // sacrifice count
-        assert_eq!(r.u8().unwrap(), 0); // temp-slot BitsByte `:54912`
-                                        // creative powers `:54913`: (true, 5, false) (true, 11, true)
+        assert_eq!(r.u8().unwrap(), 0); // temp-slot BitsByte `:55636`
+                                        // creative powers `:55637`: (true, 5, false) (true, 11, true)
                                         // (true, 14, 0f) then the false terminator. far_placement is
                                         // true after ResetDataForNewPlayer (`CreativePowers.cs:740`,
                                         // `:131-137`; `CreativePowerManager.cs:239-249`; c1446).
@@ -4317,17 +4529,17 @@ mod tests {
         assert_eq!(r.u16().unwrap(), 14);
         assert_eq!(r.f32().unwrap(), 0.0);
         assert_eq!(r.u8().unwrap(), 0);
-        assert_eq!(r.u8().unwrap(), 2); // superCart BitsByte `:54914-54918`
-        assert_eq!(r.i32().unwrap(), 0); // CurrentLoadoutIndex `:54919`
+        assert_eq!(r.u8().unwrap(), 2); // superCart BitsByte `:55638-55642`
+        assert_eq!(r.i32().unwrap(), 0); // CurrentLoadoutIndex `:55643`
         for _ in 0..3 {
-            // EquipmentLoadout.Serialize `:54920-54923`: 30 x 10 zero bytes
+            // EquipmentLoadout.Serialize `:55644-55647`: 30 x 10 zero bytes
             // + Hide[10] false = 310 zero bytes per loadout.
             assert_eq!(r.take(310).unwrap(), vec![0u8; 310].as_slice());
         }
-        assert_eq!(r.u8().unwrap(), 1); // voiceVariant `:54924` (ctor `:56772`)
-        assert_eq!(r.f32().unwrap(), 0.0); // voicePitchOffset `:54925`
-        assert_eq!(r.i32().unwrap(), 0); // refunds `:54926`
-        assert_eq!(r.i32().unwrap(), 0); // dialogues `:54927-54932`
+        assert_eq!(r.u8().unwrap(), 1); // voiceVariant `:55648` (ctor `:56772`)
+        assert_eq!(r.f32().unwrap(), 0.0); // voicePitchOffset `:55649`
+        assert_eq!(r.i32().unwrap(), 0); // refunds `:55650`
+        assert_eq!(r.i32().unwrap(), 0); // dialogues `:55651-55656`
         assert_eq!(r.pos(), plain.len());
         // The C#-written fixture (tools/WldFixtureHarness, real Serialize)
         // is byte-identical to the port over the owned tail block. In the
@@ -4434,7 +4646,7 @@ mod tests {
     }
 
     /// W4-g90: `ateArtisanBread` round-trips through the release-329
-    /// sections — the write at `:54779`, the read at `:55245` (gate 256).
+    /// sections — the write at `:55502`, the read at `:55969` (gate 256).
     /// The permanent 5326 unlock survives a `.plr` save/load.
     #[test]
     fn the_artisan_bread_bool_survives_a_save_and_a_load() {
@@ -4444,16 +4656,16 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the bread file must read");
-        assert!(file.ate_artisan_bread, "the flag at `:55245` reads back");
-        // The default sample carries false (the ctor, `:56077`).
+        assert!(file.ate_artisan_bread, "the flag at `:55969` reads back");
+        // The default sample carries false (the ctor, `:56804`).
         let plain = read_player_bytes(&cbc_decrypt(&write_player_bytes(&sample())))
             .expect("the plain file must read");
         assert!(!plain.ate_artisan_bread);
     }
 
     /// W4-g90 lane 7: the five shimmer unlocks round-trip through the
-    /// release-329 sections — the writes at `:54781-54786` (the fruit slot
-    /// `:54782` stays the g89 lane's false), the reads at `:55979-55984`
+    /// release-329 sections — the writes at `:55504-55509` (the fruit slot
+    /// `:55505` stays the g89 lane's false), the reads at `:55979-55984`
     /// (gate 260). The walk stays aligned: the inventory past the block
     /// reads back unchanged.
     #[test]
@@ -4468,14 +4680,14 @@ mod tests {
         };
         let bytes = write_player_bytes(&written);
         let file = read_player_bytes(&cbc_decrypt(&bytes)).expect("the unlock file must read");
-        assert!(file.used_aegis_crystal, "`:55255` reads back");
-        assert!(file.used_arcane_crystal, "`:55257`");
-        assert!(file.used_galaxy_pearl, "`:55258`");
-        assert!(file.used_gummy_worm, "`:55259`");
-        assert!(file.used_ambrosia, "`:55260`");
+        assert!(file.used_aegis_crystal, "`:55979` reads back");
+        assert!(file.used_arcane_crystal, "`:55981`");
+        assert!(file.used_galaxy_pearl, "`:55982`");
+        assert!(file.used_gummy_worm, "`:55983`");
+        assert!(file.used_ambrosia, "`:55984`");
         // The walk alignment: the slot past the unlock block is untouched.
         assert_eq!(file.inventory[1], (3, 50, 0));
-        // The default sample carries all false (the ctor `:56078-56083`).
+        // The default sample carries all false (the ctor `:56805-56810`).
         let plain = read_player_bytes(&cbc_decrypt(&write_player_bytes(&sample())))
             .expect("the plain file must read");
         assert!(!plain.used_aegis_crystal);
@@ -4487,7 +4699,7 @@ mod tests {
 
     /// PKCS7 itself: the pad is 1..16 bytes of value n, and an aligned
     /// plaintext gains a FULL block of 0x10 (`RijndaelManaged` default,
-    /// `Player.cs:54734`; `FlushFinalBlock`, `:55465`).
+    /// `Player.cs:55457`; `FlushFinalBlock`, `:55465`).
     #[test]
     fn the_write_envelope_is_pkcs7() {
         for len in [0usize, 1, 15, 16, 17, 31, 32, 3827] {
@@ -4529,7 +4741,7 @@ mod tests {
     #[test]
     fn the_increment_two_files_still_load() {
         // The increment-2 layout is the current one minus the final 1055
-        // bytes (the inc3 Serialize tail, `:54894-54933`). The shim requires a
+        // bytes (the inc3 Serialize tail, `:55617-55656`). The shim requires a
         // completed PKCS7 envelope at the cut (a15-tw06-3).
         let plain = serialize_plaintext(&sample());
         let inc2 = cbc_decrypt(&cbc_encrypt(&plain[..plain.len() - 1055]));
@@ -4693,7 +4905,7 @@ mod tests {
     /// a15-tw06-4 — the metadata's revision (u32) and favourite bit (u64)
     /// round-trip: `FileMetadata.Write` writes `Revision` verbatim and
     /// `(IsFavorite.ToInt() & 1)` (`FileMetadata.cs:22-27`), and
-    /// `FileMetadata.Read` restores both (`:83-84`). Before this the test only
+    /// `FileMetadata.Read` restores both (`:79-81`). Before this the test only
     /// re-asserted the writer's own constants, so a revision/favourite drop
     /// could not fail.
     #[test]
@@ -4729,7 +4941,7 @@ mod tests {
 
     #[test]
     fn the_vanilla_key_is_the_utf16_of_h3y_guyz() {
-        // Player.cs:798: `UnicodeEncoding().GetBytes("h3y_gUyZ")` тАФ UTF-16-LE,
+        // Player.cs:782: `UnicodeEncoding().GetBytes("h3y_gUyZ")` тАФ UTF-16-LE,
         // 8 chars x 2 bytes = the 128-bit key.
         let expected: [u8; 16] = [
             b'h', 0, b'3', 0, b'y', 0, b'_', 0, b'g', 0, b'U', 0, b'y', 0, b'Z', 0,
@@ -4741,8 +4953,8 @@ mod tests {
 
     /// A file carrying all three per-player payloads round-trips them: the
     /// loadout index + slots (`:55643-55647` / `:56444-56451`), the void
-    /// vault's bank4 + info byte (`:54856-54863` / `:55488-55504`) and the
-    /// Journey research pairs (`:54911` / `:56420-56423`).
+    /// vault's bank4 + info byte (`:55579-55586` / `:56212-56228`) and the
+    /// Journey research pairs (`:55635` / `:56420-56423`).
     #[test]
     fn the_per_player_tail_round_trips() {
         let mut file = sample();
@@ -4754,7 +4966,7 @@ mod tests {
         file.loadouts[2].dye[0] = (1007, 1, 0, false);
         file.loadouts[2].hide[4] = true;
         file.loadouts[0].armor[0] = (89, 1, 0, false); // a second loadout keeps its own
-        file.void_vault_info = 1; // IsVoidVaultEnabled (`Player.cs:3900-3910`)
+        file.void_vault_info = 1; // IsVoidVaultEnabled (`Player.cs:3887-3897`)
         file.bank4[0] = (71, 250, 0, true); // copper coins, starred
         file.bank4[39] = (2, 999, 0, false);
         file.research = vec![("Torch".into(), 100), ("DirtBlock".into(), 37)];
@@ -4771,7 +4983,7 @@ mod tests {
         // `Item.FixAgainstExploit` (`Item.cs:41687-41690`): `if (stack >
         // maxStack) stack = maxStack` — copper coins cap at 100, so the read
         // clamps the file's 250 back to the legal stack (the write emits the
-        // raw value, `Player.cs:55488-55504`).
+        // raw value, `Player.cs:56212-56228`).
         assert_eq!(read.bank4[0], (71, 100, 0, true));
         assert_eq!(read.bank4[39], (2, 999, 0, false));
         assert_eq!(read.bank4[1], (0, 0, 0, false));
@@ -4911,9 +5123,9 @@ mod tests {
         assert!(inc1.research.is_empty(), "inc1 never reached the research");
         assert_eq!(inc1.loadouts, [LoadoutData::default(), LoadoutData::default(), LoadoutData::default()]);
         // W4-f44 ph2: the armor/hide BitsBytes sit BEFORE the cut тАФ captured.
-        // Armour is NOT prefixable (`Item.CanHavePrefixes`, `Item.cs:493-496`),
+        // Armour is NOT prefixable (`Item.CanHavePrefixes`, `Item.cs:487-490`),
         // so the C# load's `netDefaults` + no-op `Prefix(81)` leaves the stored
-        // prefix at 0 (`Item.cs:515-518`) — the id/favorited still ride.
+        // prefix at 0 (`Item.cs:509-512`) — the id/favorited still ride.
         assert_eq!(inc1.armor[0], (89, 0, true));
         assert_eq!(inc1.hide_info, [false; 13], "inc1 never reached hideInfo");
         // W4-f44 ph3: team/bank sit before the cut; buffs/spawn/angler after.
@@ -4976,10 +5188,10 @@ mod tests {
     // --- W4-f44 phase 2: the equip/dye tails + the Journey powers -----------
 
     /// The three equipment tails + the hide flags round-trip: armor[20] /
-    /// dye[10] `(type, prefix, favorited)` (`:54812-54823` / `:55306-55340`),
-    /// the interleaved misc pairs (`:54831-54837` / `:55420-55447`), the two
-    /// hide BitsBytes (`:54758-54769` / `:55171-55183`), hideMisc (`:54770`)
-    /// and hideInfo[13] (`:54890-54893` / `:56340-56347`).
+    /// dye[10] `(type, prefix, favorited)` (`:55535-55546` / `:56032-56063`),
+    /// the interleaved misc pairs (`:55554-55560` / `:56146-56170`), the two
+    /// hide BitsBytes (`:55481-55492` / `:55895-55907`), hideMisc (`:55493`)
+    /// and hideInfo[13] (`:55613-55616` / `:56340-56347`).
     #[test]
     fn the_equip_and_hide_tails_round_trip() {
         let mut file = sample();
@@ -4991,12 +5203,12 @@ mod tests {
         file.misc[4] = (3224, 0, 0, 0); // the hook slot, no dye
         file.hide_visible_accessory =
             [true, false, true, false, false, false, false, true, true, false];
-        file.hide_misc = 0b11; // pet + light-pet hidden (`:17344`/`:17353`)
+        file.hide_misc = 0b11; // pet + light-pet hidden (`:17445`/`:17454`)
         file.hide_info[0] = true;
         file.hide_info[12] = true;
         let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
         // Armour takes no prefix: `netDefaults` resets it and `Prefix(81)`
-        // no-ops (`Item.cs:493-518`), so the loaded prefix is 0.
+        // no-ops (`Item.cs:487-512`), so the loaded prefix is 0.
         assert_eq!(read.armor[0], (89, 0, true));
         assert_eq!(read.armor[19], (2326, 0, false));
         assert_eq!(read.armor[1], (0, 0, false));
@@ -5030,7 +5242,7 @@ mod tests {
         assert_eq!(read.armor[5], (0, 0, false), "the later duplicate airs");
         // The loadout armour: `EquipmentLoadout.FixLoadedData` reuses the same
         // `Player.FixLoadedData_EliminiateDuplicateAccessories(Armor)`
-        // (`EquipmentLoadout.cs:104`); `TurnToAir` zeroes stack too (`Item.cs:40875`).
+        // (`EquipmentLoadout.cs:104`); `TurnToAir` zeroes stack too (`Item.cs:42076-42082`).
         file.loadouts[0].armor[3] = (908, 1, 0, false);
         file.loadouts[0].armor[4] = (908, 1, 0, false);
         let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
@@ -5103,9 +5315,9 @@ mod tests {
     }
 
     /// Out-of-range equip ids air WITHOUT desyncing: the C# `netDefaults`
-    /// airs the id, `Prefix` no-ops on air (`Item.cs:515-518`) but favorited
-    /// is set unconditionally (`:55315`); the misc `>= ItemID.Count` arm
-    /// drops the prefix byte (`:55425-55439`). The legacy -1..-48 ids ride
+    /// airs the id, `Prefix` no-ops on air (`Item.cs:509-512`) but favorited
+    /// is set unconditionally (`:56039`); the misc `>= ItemID.Count` arm
+    /// drops the prefix byte (`:56149-56169`). The legacy -1..-48 ids ride
     /// verbatim (`Item.netDefaults`, `Item.cs:1213-1360`).
     #[test]
     fn over_count_equip_items_air_without_desyncing() {
@@ -5287,7 +5499,7 @@ mod tests {
         let file = read_player_bytes(&cbc_decrypt(&cbc_encrypt_legacy(&w.into_inner())))
             .expect("the legacy subset reads");
         // No favourited bool at 279, and the armour prefix airs (non-prefixable
-        // `Item.cs:493-518` — `netDefaults` zeroes it, `Prefix(81)` no-ops).
+        // `Item.cs:487-512` — `netDefaults` zeroes it, `Prefix(81)` no-ops).
         assert_eq!(file.armor[0], (89, 0, false), "no favourited bool at 279");
         assert_eq!(file.dye[3], (1007, 0, false));
         assert!(file.hide_visible_accessory[0] && file.hide_visible_accessory[2]);
@@ -5302,7 +5514,7 @@ mod tests {
     // (docs/research/99-plr-complete-audit.md)
 
     /// The verify-sweep's newly-modelled header fields round-trip: the
-    /// unlock/seed block (`Serialize:54776-54790`), hbLocked (`:54889`) and
+    /// unlock/seed block (`Serialize:55499-55513`), hbLocked (`:55612`) and
     /// the save timestamp's read side (`:55632` / `:56411-56415`). They used
     /// to be read-dropped and written fresh тАФ a vanilla character's Demon
     /// Heart slot, torch unlock, upgrade flags, tax coin, death counters,
@@ -5340,7 +5552,7 @@ mod tests {
         assert_eq!(plain[2758], 1);
         let file = read_player_bytes(&plain).unwrap();
         assert!(file.extra_accessory);
-        // The :55242 read lands on the UsingBiomeTorches SETTER
+        // The :55966 read lands on the UsingBiomeTorches SETTER
         // (`Player.cs:3947-3950`): builderAccStatus[11] = !value тАФ the bool
         // byte does NOT ride a field of its own. The getter (:3939-3945)
         // recomputes unlocked && builderAccStatus[11] == 0.
@@ -5363,10 +5575,10 @@ mod tests {
 
     /// The final re-diff fix тАФ `UsingBiomeTorches` is a PROPERTY over
     /// `builderAccStatus[11]` (`Player.cs:3937-3951`), not a persisted field.
-    /// WRITE (`:54778`): the getter `unlocked && builderAccStatus[11] == 0`
+    /// WRITE (`:55501`): the getter `unlocked && builderAccStatus[11] == 0`
     /// тАФ a locked character writes false even at the ctor's slot-11 == 0;
     /// an unlocked+disabled character (slot 11 == 1) writes false. READ
-    /// (`:55242`): the setter `builderAccStatus[11] = !value`; the later
+    /// (`:55966`): the setter `builderAccStatus[11] = !value`; the later
     /// builder-array read (`:56359-56377`) overwrites slot 11 from the file
     /// at >= 230 тАФ the C# order. The raw `using_biome_torches` field is the
     /// file-verbatim byte only.
@@ -5380,7 +5592,7 @@ mod tests {
             ..sample()
         };
         let plain = serialize_plaintext(&locked);
-        assert_eq!(&plain[67..69], &[0, 0], "locked writes false at :54778");
+        assert_eq!(&plain[67..69], &[0, 0], "locked writes false at :55501");
         // 2. Unlocked + slot 11 == 0 (using): the getter is TRUE.
         let using = PlayerFileWrite {
             unlocked_biome_torches: true,
@@ -5405,7 +5617,7 @@ mod tests {
         // (the >= 230 overwrite) AND the raw byte rides verbatim.
         let file = read_player_bytes(&plain).unwrap();
         assert!(file.unlocked_biome_torches);
-        assert!(!file.using_biome_torches, "the raw :54778 byte");
+        assert!(!file.using_biome_torches, "the raw :55501 byte");
         assert_eq!(file.builder_acc_status[11], 1, "the file's slot 11 wins");
         // 4. The using file reads back with slot 11 == 0 and re-writes
         //    byte-identical (the property round-trip closes).
@@ -5458,7 +5670,7 @@ mod tests {
             let misc_pairs = if version >= 136 { 5 } else { 4 };
             for _ in 0..misc_pairs {
                 // misc pairs (gate 117); the < 136 arm skips slot 1
-                // (`:55391-55393`) тАФ four pairs, not five.
+                // (`:56117`) тАФ four pairs, not five.
                 w.bytes(&[0; 10]);
             }
             for _ in 0..80 {
@@ -5591,7 +5803,7 @@ mod tests {
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.refunds, vec![(8, 99, 0), (0, 6, 0)]);
         // inventory slot 0 at 291: (6300, 5, 9, true) тЖТ the >= Count arm
-        // (`Player.cs:55346-55355`) drops stack AND prefix AND the star.
+        // (`Player.cs:56070-56080`) drops stack AND prefix AND the star.
         let mut w = Writer::new();
         w.bytes(&plain[..291]);
         w.i32(6300);
@@ -5634,7 +5846,9 @@ mod tests {
     /// `tr_core::clock` (a15-plr02-4 / a20-s03-5).
     #[test]
     fn the_utc_binary_encoding_pins_the_epoch_and_the_fixture_clock() {
-        use tr_core::clock::{to_binary_utc, unix_to_ticks};
+        use tr_core::clock::{
+            from_binary_ticks, to_binary_utc, unix_to_ticks, TICKS_AT_UNIX_EPOCH,
+        };
         assert_eq!(to_binary_utc(unix_to_ticks(0, 0)), 0x489F_7FF5_F7B5_8000u64 as i64);
         // 2026-11-18T00:00:00Z = Unix 1794960000.
         assert_eq!(
@@ -5642,15 +5856,19 @@ mod tests {
             0x48DF_4506_E391_C000u64 as i64
         );
         // utc_now_binary (the module wrapper) carries the Utc kind bits and a
-        // post-2026 stamp.
+        // real post-1970 wall-clock stamp. No fixed future date: the check
+        // must hold on any machine clock (c1461).
         let now = utc_now_binary();
         assert_eq!(now as u64 >> 62, 1, "kind bits 01 = DateTimeKind.Utc");
-        assert!(now > 0x48DF_4506_E391_C000u64 as i64, "after the fixture clock");
+        assert!(
+            from_binary_ticks(now) > TICKS_AT_UNIX_EPOCH,
+            "the wall clock sits after the Unix epoch"
+        );
     }
 
     /// `LoadPlayer:55820-55823`: a zero lastTimePlayerWasSaved falls back to
     /// the FILE's last-write time тАФ the port's historical 0-stamp files
-    /// surface a real stamp on the disk read; a nonzero stamp rides verbatim
+    /// surface a real stamp on the disk read. A disk save always re-stamps
     /// (the byte-level `read_player_bytes` keeps the raw 0 тАФ the fallback is
     /// the disk reader's, exactly like the C#'s placement inside LoadPlayer).
     #[test]
@@ -5681,14 +5899,25 @@ mod tests {
         // The raw byte walk keeps the file's 0 (no fallback below LoadPlayer).
         let raw = read_player_bytes(&cbc_decrypt(&std::fs::read(&path).unwrap())).unwrap();
         assert_eq!(raw.last_saved_binary, 0);
-        // A nonzero stamp rides verbatim through the disk read.
+        // A nonzero caller stamp is REPLACED by the fresh wall clock on a disk
+        // save (`Serialize` writes `DateTime.UtcNow.ToBinary()` on every call,
+        // `Player.cs:55632-55633`; c1462). A pinned stamp survives only the
+        // pure byte codec (`write_player_bytes`).
         let stamped = PlayerFileWrite {
             last_saved_binary: 0x48DF_4506_E391_C000,
             ..sample()
         };
+        let fixed = read_player_bytes(&cbc_decrypt(&write_player_bytes(&stamped))).unwrap();
+        assert_eq!(fixed.last_saved_binary, 0x48DF_4506_E391_C000);
         write_player_file(&path, &stamped).unwrap();
         let file = read_player_file(&path).unwrap();
-        assert_eq!(file.last_saved_binary, 0x48DF_4506_E391_C000);
+        assert_ne!(file.last_saved_binary, 0x48DF_4506_E391_C000, "the disk save re-stamps");
+        assert_eq!(file.last_saved_binary as u64 >> 62, 1, "kind Utc");
+        assert!(
+            tr_core::clock::from_binary_ticks(file.last_saved_binary)
+                >= tr_core::clock::TICKS_AT_UNIX_EPOCH,
+            "a real UTC stamp, not the pinned old value"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -5727,7 +5956,9 @@ mod tests {
             "the first write has no previous file"
         );
         let first = std::fs::read(&path).unwrap();
-        // A second write (different timestamp bytes) must keep the first file.
+        // A second write must keep the first file as .bak; the disk save
+        // re-stamps the timestamp to the wall clock (`Serialize:55632`), so
+        // the caller's pinned stamp does not reach the file (c1462).
         let second = PlayerFileWrite {
             last_saved_binary: 0x48DF_4506_E391_C000,
             ..sample()
@@ -5738,9 +5969,10 @@ mod tests {
             first,
             "the previous .plr becomes <path>.bak"
         );
-        // The live file is the new write.
+        // The live file is the new write; its stamp is the fresh UtcNow.
         let file = read_player_file(&path).unwrap();
-        assert_eq!(file.last_saved_binary, 0x48DF_4506_E391_C000);
+        assert_ne!(file.last_saved_binary, 0x48DF_4506_E391_C000, "the disk save re-stamps");
+        assert_eq!(file.last_saved_binary as u64 >> 62, 1, "kind Utc");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -5786,7 +6018,7 @@ mod tests {
         let enc = cbc_encrypt(&full_plain);
         // 3827 plaintext bytes + a 13-byte pad = 3840. Cutting 208 bytes (13
         // whole blocks) leaves 3632 bytes of genuine vanilla data that end
-        // inside the inc3 tail (`:54894-54933`) -- the audit's repro shape.
+        // inside the inc3 tail (`:55617-55656`) -- the audit's repro shape.
         let mut chopped = enc.clone();
         chopped.truncate(enc.len() - 208);
         let plain = cbc_decrypt(&chopped);
@@ -5892,8 +6124,12 @@ mod tests {
             "the legacy zero pad is 279-only"
         );
         assert!(
-            !envelope_ends_at(&vec![0xAAu8; 48], 32, RELEASE),
+            !envelope_ends_at(&vec![0u8; 48], 32, RELEASE),
             "16 zero bytes at an aligned stop is not a completed modern write"
+        );
+        assert!(
+            !envelope_ends_at(&vec![0xABu8; 32], 32, RELEASE),
+            "an empty tail at an aligned stop is not a completed modern write"
         );
         // Wrong lengths / non-zero "zero" pads are not completed writes.
         assert!(
@@ -6012,7 +6248,7 @@ mod tests {
     }
 
     /// A complete `release < 38` legacy string-item body for `version`, built
-    /// field-for-field from `Player.Deserialize` (`Player.cs:55858-56503`,
+    /// field-for-field from `Player.Deserialize` (`Player.cs:55858-56489`,
     /// legacy branch `:56230-56293`). Item names are empty strings
     /// (`ItemID.FromLegacyName` returns 0 for an unknown name, never throws).
     fn legacy_pre_38_body(version: i32, name: &str) -> Vec<u8> {
@@ -6269,6 +6505,72 @@ mod tests {
             read_player_bytes(&cbc_decrypt(&std::fs::read(&modern_path).unwrap())).unwrap();
         assert_eq!(renamed.name, "New");
         assert_eq!(renamed.inventory, sample().inventory);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c1457 — a rename is a C# `SavePlayer` -> `Serialize` (`Player.cs:55632-
+    /// 55633`), so `lastTimePlayerWasSaved` is re-stamped on every rename.
+    /// The field is located by the serialized layout (not by searching for the
+    /// old value), so an old stamp of 0 or one that also occurs elsewhere in
+    /// the body is still replaced.
+    #[test]
+    fn c1457_rename_restamps_the_saved_timestamp_structurally() {
+        use tr_core::clock::{from_binary_ticks, TICKS_AT_UNIX_EPOCH};
+        let dir = crate::test_world_helpers::test_scratch("plr-rename-restamp");
+        // 1. Zero old stamp (the fresh sample): the old value search returned
+        // early; the structural walk must still stamp the field.
+        let zero_path = dir.join("Zero.plr");
+        let zero = write_player_bytes(&PlayerFileWrite {
+            name: "Old".into(),
+            ..sample()
+        });
+        std::fs::write(&zero_path, &zero).unwrap();
+        rename_player_file(&zero_path, "New").unwrap();
+        let zero_plain = cbc_decrypt(&std::fs::read(&zero_path).unwrap());
+        let zero_renamed = read_player_bytes(&zero_plain).unwrap();
+        assert_eq!(zero_renamed.name, "New");
+        assert_ne!(zero_renamed.last_saved_binary, 0, "the zero stamp is replaced");
+        assert_eq!(zero_renamed.last_saved_binary as u64 >> 62, 1, "kind Utc");
+        assert!(
+            from_binary_ticks(zero_renamed.last_saved_binary) >= TICKS_AT_UNIX_EPOCH,
+            "the fresh stamp sits after the Unix epoch"
+        );
+        assert_eq!(zero_renamed.inventory, sample().inventory);
+        // The stamp sits at the structural offset 2842 (the 3-byte name is 3
+        // bytes shorter than "Belsin"'s 2845; `Serialize:55632-55633` is right
+        // after the dead bool at 2841).
+        assert_eq!(
+            i64::from_le_bytes(zero_plain[2842..2850].try_into().unwrap()),
+            zero_renamed.last_saved_binary,
+            "the refreshed bytes are the file's lastTimePlayerWasSaved field"
+        );
+        // 2. Non-unique old stamp: the 8 bytes of the old stamp also appear in
+        // a dialogue string, so the old windows() search bailed out. The
+        // structural walk still restamps the real field and leaves the
+        // dialogue untouched.
+        let old_stamp: i64 = 0x0001_0000_0000_0100;
+        let decoy = String::from_utf8(old_stamp.to_le_bytes().to_vec()).unwrap();
+        let dup = PlayerFileWrite {
+            name: "Old".into(),
+            last_saved_binary: old_stamp,
+            dialogues: vec![decoy.clone()],
+            ..sample()
+        };
+        let dup_plain = serialize_plaintext(&dup);
+        assert!(
+            dup_plain.windows(8).filter(|w| *w == &old_stamp.to_le_bytes()[..]).count() >= 2,
+            "the old stamp value occurs at least twice before the rename"
+        );
+        let dup_path = dir.join("Dup.plr");
+        std::fs::write(&dup_path, write_player_bytes(&dup)).unwrap();
+        rename_player_file(&dup_path, "New").unwrap();
+        let dup_renamed =
+            read_player_bytes(&cbc_decrypt(&std::fs::read(&dup_path).unwrap())).unwrap();
+        assert_eq!(dup_renamed.name, "New");
+        assert_ne!(dup_renamed.last_saved_binary, old_stamp, "the duplicate value does not block");
+        assert_eq!(dup_renamed.last_saved_binary as u64 >> 62, 1, "kind Utc");
+        assert_eq!(dup_renamed.dialogues, vec![decoy], "the decoy dialogue is untouched");
+        assert_eq!(dup_renamed.inventory, sample().inventory);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
