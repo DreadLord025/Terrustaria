@@ -32,22 +32,23 @@
 //! 5. the `flag8` clamp (`:57753-57768` — the C#'s exact bounds: −16 only
 //!    for `flag4` kinds, +16 for all), then the movement stand-in.
 //!
-//! RNG: the module takes NO rng parameter, so the `UpdateProjectiles`
-//! stream (`Main.cs:17775-17777`) is untouched BY CONSTRUCTION for the
-//! flight. Every `Main.rand` draw in these kinds' C# AI blocks feeds
-//! dust/gore only and is SKIPPED with the dust layer (the ai001_a/b/c
-//! convention, cited at each point):
+//! RNG: the flight body takes no rng parameter, so the scratch-pool
+//! [`step`] wrapper is stream-free; the `UpdateProjectiles` stream
+//! (`Main.cs:17775-17777`) reaches the live machine only through
+//! [`step_dust`]. The per-tick AI dusts re-armed there: 41's two dusts,
+//! 282's `Next(1,10)` scale, 120's gravity-arm trail, 1006's 1/8 sparkle,
+//! and — F486 c2340 — 225's 1/2 gate (`Projectile.cs:55974-55980`), 91's
+//! 1/2 gate + 1/2 type pick (`:56536-56540`) and 495's dust-27 inside the
+//! gravity arm (`:58444-58454`). Remaining `Main.rand` draws in these
+//! kinds' C# AI blocks feed dust/gore only and stay SKIPPED with the dust
+//! layer (the ai001_a/b/c convention, cited at each point):
 //! - 5's rainbow dust `Next(3)` type pick (`:17071-17076`, the Update
-//!   chain), 4's 1/5 dust gate (`:17064`), 41's two dusts (no draws,
-//!   `:55483-55489`), 91's 1/2 + 1/2 dust gates (`:55587-55590`), 103's
-//!   1/2 dust gate (`:17047`), 278's 1/2 dust gate (`:17056`), 282's
-//!   `Next(1,10)` dust scale (`:55006`), 225's 1/2 dust gate (`:55025`),
-//!   120's dust (no explicit draws, `:57251`), 495's dust (no explicit
-//!   draws, `:57481`), 819 keeps the generic flight (its own arm
+//!   chain), 4's 1/5 dust gate (`:17064`),
+//!   103's 1/2 dust gate (`:17047`), 278's 1/2 dust gate (`:17056`),
+//!   819 keeps the generic flight (its own arm
 //!   `:56388-56422` is dust/alpha/light only — ANALYSIS records the
 //!   deferral; the Blood Rain Bow's rain is a SHOOT-side effect,
-//!   `Player.cs:47466-47499`), 1006's 1/8 dust gate +
-//!   the burst's floats (`:56042-56055`).
+//!   `Player.cs:47466-47499`).
 //! The STATUS (hit-time) and KILL (death-time) halves DO draw — their
 //! rolls are gameplay (debuff durations, spawn positions, bee counts) and
 //! ride the caller's `UpdateProjectiles` stream in the C#'s exact order;
@@ -175,7 +176,10 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 /// `:55003-55011`) and the 120's gravity-arm trail (`:57251-57253`) are
 /// RE-ARMED at their C# statement positions; F2-S1 W5 adds the
 /// `AI_001_Features` PhoenixQuivered dust gate (`:54005-54010`) at the
-/// head. Every other kind's stream stays untouched (no emitter fires).
+/// head. F486 c2340 adds the 225 1/2 gate (`Projectile.cs:55974-55980`),
+/// the 91 1/2 + 1/2 pair (`:56536-56540`) and the 495 dust-27
+/// (`:58444-58454`). Every other kind's stream stays untouched (no emitter
+/// fires).
 pub(crate) fn step_dust(
     p: &mut Projectile,
     world: &World,
@@ -223,6 +227,32 @@ pub(crate) fn step_dust(
             rng, dust, dust_ctx, world,
         );
     }
+    // `Projectile.cs:55974-55980` — F486 c2340: the 225 Chlorophyte Arrow's
+    // 1/2 dust-40 gate, drawn EVERY tick at the C# slot (after the 282 arm
+    // `:55952-55960`, before the 469 hook `:56146`). Taken → one dust 40 at
+    // position, box w×h, defaults; noGravity, scale 1.3, velocity ×0.5.
+    // No explicit argument draw: the gate `Next(2)` then the six NewDust
+    // internals ride the pass stream.
+    if p.kind == CHLOROPHYTE_ARROW && rng.next_range(0, 2) == 0 {
+        let idx = dust.new_dust(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            40,
+            0.0,
+            0.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true; // `:55977`
+        d.scale = 1.3; // `:55978`
+        d.velocity *= 0.5; // `:55979`
+    }
     // `:55197-55208` — the Bee Arrow (469): `localAI[1]++`, then from the
     // 3rd sub-step the alpha loses 50 with the 0 floor (the row seeds
     // alpha 255, `:5437`).
@@ -242,6 +272,30 @@ pub(crate) fn step_dust(
             &crate::projectile_trail_dust::TrailSlot::of(p),
             rng, dust, dust_ctx, world,
         );
+    }
+    // `Projectile.cs:56536-56540` — F486 c2340: the 91 Holy Arrow's 1/2
+    // dust gate in the C# `else if` chain (after the 41 arm `:56432`, before
+    // the flag3 counter `:56908`). Gate `Next(2)`; taken → the named-argument
+    // Type expression `Next(2) != 0 ? 58 : 15` draws FIRST, then NewDust at
+    // position, box w×h, speed = velocity ×0.25, alpha 150, scale 0.9, then
+    // velocity ×0.25.
+    if p.kind == HOLY_ARROW && rng.next_range(0, 2) == 0 {
+        let dust_type = if rng.next_range(0, 2) != 0 { 58 } else { 15 };
+        let idx = dust.new_dust(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            dust_type,
+            p.vel.x * 0.25,
+            p.vel.y * 0.25,
+            150,
+            tr_core::particles::Color::default(),
+            0.9,
+        );
+        dust.slot_mut(idx).velocity *= 0.25; // `:56539`
     }
     // The 469's water kill (1.4.6.2 `:54952`, `wet && !honeyWet &&
     // !shimmerWet`) needs the world's liquid flags, so it rides the pool's
@@ -300,6 +354,28 @@ pub(crate) fn step_dust(
             }
         }
         Gravity::Shadowflame => {
+            // `Projectile.cs:58444-58454` — F486 c2340: the 495's dust-27
+            // runs EVERY tick inside the gravity arm, BEFORE the 30-tick pin:
+            // at position − velocity, box w×h, speed = velocity, alpha 100,
+            // scale 1.2; noGravity, velocity ×0.3. No explicit draw (the six
+            // NewDust internals ride the pass stream).
+            let idx = dust.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                p.pos - p.vel,
+                p.w as i32,
+                p.h as i32,
+                27,
+                p.vel.x,
+                p.vel.y,
+                100,
+                tr_core::particles::Color::default(),
+                1.2,
+            );
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:58447`
+            d.velocity *= 0.3; // `:58448`
             if p.ai[0] >= 30.0 {
                 p.ai[0] = 30.0;
                 p.vel.y += 0.04;
@@ -578,8 +654,11 @@ fn phoenix_quivered(p: &Projectile) -> bool {
 /// `Player.frostBurn` (`ArmorSetBonuses.cs:271`), `Player.catalystBand`
 /// (`Player.cs:14618`) and `Player.accPoisonBarb` (`Player.cs:1158`, the
 /// Poison Barb 6165) are all ported fields; the live damage path fills
-/// `acc_poison_barb` + `catalyst_band` (a07-arrows-02-3) and leaves
-/// `frost_burn` at [`PlayerHitFlags::NONE`] until its own head is threaded.
+/// `acc_poison_barb` + `catalyst_band` (a07-arrows-02-3); `frost_burn` is
+/// still passed as false by the live callers (`projectile.rs:34214-34225`
+/// spreads `..NONE`; the boxed walk at `:35502` calls the all-NONE wrapper)
+/// — F486 c2342 tracks that cross-file wiring against C# `:11456-11459`
+/// here so the arm below is ready.
 /// `Projectile.noEnchantments` (`Projectile.cs:445`) has no port field, so
 /// the C#'s `!noEnchantments` gate stays open.
 #[derive(Clone, Copy, Default)]
@@ -761,26 +840,58 @@ pub(crate) fn hellfire_hit_clamp(p: &mut Projectile) {
 // Kill() — the death spawns
 // ---------------------------------------------------------------------------
 
-/// The Holy Arrow's `Kill()` arm (`Projectile.cs:75212-75248`): the star
+/// `Kill()`'s 91/92 dust+gore prefix (`Projectile.cs:76765-76773`), drawn
+/// BEFORE the star spawn's positional rolls (`:76776-76777`; F486 c2343):
+/// 10 × `Dust.NewDust(position, width, height, 58, velocity.X * 0.1f,
+/// velocity.Y * 0.1f, 150, default, 1.2f)` (the 6 `Dust.cs:153-193`
+/// default-block internals per dust: X/Y position jitter, the two velocity
+/// jitters, the frame row and the scale roll) and 3 × `Gore.NewGore(position,
+/// new Vector2(velocity.X * 0.05f, velocity.Y * 0.05f), Main.rand.Next(16,
+/// 18))` (the argument type draw, then `Gore.cs:1401-1402`'s `Next(10, 31)`
+/// and `Next(-20, 21)` kicks). The bodies themselves stay on the dust/gore
+/// lanes (`projectile_death_dust.rs` seals 91/92 as deferred; the gore lane
+/// owns `falling_star_kill_gores`); this census restores the
+/// `UpdateProjectiles` stream position. `width`/`height` are the post-scale
+/// boxes (`:10727-10728`): 10×10 for 91, 19×19 for 92.
+fn star_kill_census(p: &Projectile, rng: &mut dyn DropRng) {
+    let w = (p.w as i32).max(5);
+    let h = (p.h as i32).max(5);
+    // `:76766-76769` — the 10 dust-58 default blocks.
+    for _ in 0..10 {
+        let _ = rng.next_range(0, w - 4); // position.X: `Next(width - 4) + 4`
+        let _ = rng.next_range(0, h - 4); // position.Y
+        let _ = rng.next_range(-20, 21); // velocity.X: `Next(-20, 21) * 0.1`
+        let _ = rng.next_range(-20, 21); // velocity.Y
+        let _ = rng.next_range(0, 3); // frame.Y: `10 * Next(3)`
+        let _ = rng.next_range(-20, 21); // scale: `Next(-20, 21) * 0.01`
+    }
+    // `:76770-76773` — the 3 `Next(16, 18)` type draws + NewGore's kicks.
+    for _ in 0..3 {
+        let _ = rng.next_range(16, 18);
+        let _ = rng.next_range(10, 31);
+        let _ = rng.next_range(-20, 21);
+    }
+}
+
+/// The Holy Arrow's `Kill()` arm (`Projectile.cs:76763-76802`): the star
 /// spawn. Returns the spawn request `(x, y, vx, vy, damage, ai0, ai1)`
 /// for the pool to resolve through `spawn_with_data_ai_owned` (the slot
 /// array is the pool's). `None` for every other kind.
 ///
-/// The C# block (`:75223-75247`): `x = position.X + Next(-400, 400)`,
+/// The C# block (`:76774-76801`): `x = position.X + Next(-400, 400)`,
 /// `y = position.Y - Next(600, 900)`; the velocity aims from (x, y) at
 /// the arrow's CENTRE (`position + width/2, position + height/2`),
 /// normalized to 22 (`22f / sqrt(dx² + dy²)`); the star's damage is the
-/// arrow's `damage / 3` (integer division, `:75236`); `ai[1] =
-/// position.Y` (the tile-collision floor) and `ai[0] = 1f` (the
-/// "spawned by a Holy Arrow" marker — the star's OWN death re-spawn
-/// `:75223` gates on `ai[0] > 0` for kind 92, so a Holy star chains ONE
-/// more star at full star damage).
+/// arrow's `damage / 3` (integer division, `:76786-76790`); `ai[1] =
+/// position.Y` (the tile-collision floor, `:76794`) and `ai[0] = 1f` (the
+/// "spawned by a Holy Arrow" marker, `:76795` — the star's OWN death
+/// re-spawn `:76774` gates on `ai[0] > 0` for kind 92, so a Holy star
+/// chains ONE more star at full star damage).
 ///
-/// RNG: 2 draws — `Next(-400, 400)` then `Next(600, 900)` (`:75225-
-/// 75226`). The 10-dust + 3-gore burst above it (`:75215-75222`) is the
-/// documented dust/gore skip (its `Next(16, 18)` gore-type draws ×3 and
-/// the NewDust/NewGore internals go with the layer, the pool-wide
-/// convention). The `SoundID.Item10` cue is the sound skip.
+/// RNG: the 10-dust + 3-gore burst runs FIRST (`:76765-76773`; F486 c2343,
+/// [`star_kill_census`]), then the 2 positional draws — `Next(-400, 400)`
+/// then `Next(600, 900)` (`:76776-76777`). The `SoundID.Item10` cue is the
+/// sound skip.
 pub(crate) fn holy_arrow_kill(
     p: &Projectile,
     rng: &mut dyn DropRng,
@@ -788,6 +899,7 @@ pub(crate) fn holy_arrow_kill(
     if p.kind != HOLY_ARROW {
         return None;
     }
+    star_kill_census(p, rng);
     let x = p.pos.x + rng.next_range(-400, 400) as f32;
     let y = p.pos.y - rng.next_range(600, 900) as f32;
     let mut dx = p.pos.x + p.w * 0.5 - x;
@@ -799,16 +911,22 @@ pub(crate) fn holy_arrow_kill(
     Some((x, y, dx, dy, damage, 1.0, p.pos.y))
 }
 
-/// The falling star's OWN `Kill()` re-spawn (`Projectile.cs:75223`,
-/// the `type == 92 && ai[0] > 0f` arm): the same spawn shape as the Holy
-/// Arrow's but at FULL damage (`num646 = this.damage`, no /3) and NO
-/// `ai[0] = 1` write (`:75246` sets only `ai[1]`) — so the chain is
-/// exactly two stars deep. Same 2 draws.
+/// The falling star's OWN `Kill()` re-spawn (`Projectile.cs:76774`,
+/// the `type == 92 && ai[0] > 0f` spawn gate inside the 91/92 arm): the
+/// same spawn shape as the Holy Arrow's but at FULL damage (`num673 =
+/// this.damage`, no /3, `:76786-76790`) and NO `ai[0] = 1` write (`:76799`
+/// sets only `ai[1]`) — so the chain is exactly two stars deep. The
+/// dust+gore census (`:76765-76773`) runs BEFORE the spawn gate on EVERY
+/// 92 death (even `ai[0] <= 0`); the spawn adds the same 2 positional draws.
 pub(crate) fn falling_star_kill(
     p: &Projectile,
     rng: &mut dyn DropRng,
 ) -> Option<(f32, f32, f32, f32, i32, f32, f32)> {
-    if p.kind != FALLING_STAR || p.ai[0] <= 0.0 {
+    if p.kind != FALLING_STAR {
+        return None;
+    }
+    star_kill_census(p, rng);
+    if p.ai[0] <= 0.0 {
         return None;
     }
     let x = p.pos.x + rng.next_range(-400, 400) as f32;
@@ -1122,10 +1240,11 @@ mod tests {
         let ho = proj_data(HOLY_ARROW).unwrap();
         assert_eq!(ho.penetrate, 1);
         assert_eq!(ho.time_left, 1200);
-        // `:1753-1764` — the star: 24x24 aiStyle 5, alpha 50, scale 0.8,
-        // tileCollide FALSE.
+        // `:1784-1795` — the star: 24x24 PRE-scale, (int)(24x0.8) = 19x19
+        // post-scale (`:10727-10728`, F455 c1862), aiStyle 5, alpha 50,
+        // scale 0.8, tileCollide FALSE.
         let s = proj_data(FALLING_STAR).unwrap();
-        assert_eq!((s.w, s.h), (24.0, 24.0));
+        assert_eq!((s.w, s.h), (19.0, 19.0));
         assert_eq!(s.ai_style, 5);
         assert_eq!(s.penetrate, 1);
         assert_eq!(s.alpha, 50);
@@ -1261,6 +1380,108 @@ mod tests {
         assert_eq!(p.sprite_direction, 1);
     }
 
+    /// F486 c2340 — the per-tick RNG dusts AI_001 draws for 225/91/495 are
+    /// re-armed on the pass stream at the C# statement positions:
+    /// 225's `Next(2)` gate + dust-40 (`Projectile.cs:55974-55980`), 91's
+    /// `Next(2)` gate + `Next(2)` type pick + dust-15/58 (`:56536-56540`)
+    /// and 495's dust-27 before the 30-tick pin (`:58444-58454`).
+    #[test]
+    fn f486_the_225_91_495_per_tick_dusts_draw_on_the_pass_stream() {
+        let w = air();
+        let c = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * tr_core::TILE_PX,
+                w.height as f32 * tr_core::TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        };
+
+        // 225 Chlorophyte (`:55974-55980`): gate `Next(2)`, taken → dust 40
+        // at position, box 10×10, defaults; noGravity, scale 1.3, vel ×0.5.
+        let mut p = shot(CHLOROPHYTE_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![0, 0, 0, 0, 0, 0, 0]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        assert_eq!(
+            r.ranges,
+            vec![(0, 2), (0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "225: the gate then the dust-40 NewDust internals"
+        );
+        let d = dust.slots().iter().find(|d| d.active).expect("225 dust 40");
+        assert_eq!(d.dust_type, 40);
+        assert!(d.no_gravity, ":55977");
+        assert_eq!(d.scale, 1.3, ":55978");
+        assert_eq!(d.position, Vec2::new(1604.0, 804.0));
+        assert_eq!(d.velocity, Vec2::ZERO, ":55979 velocity ×0.5");
+        // Gate failure draws only the gate.
+        let mut p = shot(CHLOROPHYTE_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![1]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        assert_eq!(r.ranges, vec![(0, 2)]);
+        assert!(dust.slots().iter().all(|d| !d.active));
+
+        // 91 Holy (`:56536-56540`): gate → type pick `Next(2) != 0 ? 58 : 15`
+        // → NewDust at position, box 10×10, speed = vel × 0.25, alpha 150,
+        // scale 0.9; velocity × 0.25.
+        let mut p = shot(HOLY_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![0, 1, 0, 0, 0, 0, 0, 0]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        assert_eq!(
+            r.ranges,
+            vec![
+                (0, 2), (0, 2), (0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+            ],
+            "91: gate, type pick, NewDust internals"
+        );
+        let d = dust.slots().iter().find(|d| d.active).expect("91 dust 58");
+        assert_eq!(d.dust_type, 58, ":56538 type pick != 0 → 58");
+        assert_eq!(d.alpha, 150);
+        assert!((d.scale - 0.9).abs() < 1e-6);
+        assert!((d.velocity.x - 0.625).abs() < 1e-6, ":56538-56539");
+        assert_eq!(d.velocity.y, 0.0);
+        // Type pick 0 → dust 15.
+        let mut p = shot(HOLY_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![0, 0, 0, 0, 0, 0, 0, 0]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        let d = dust.slots().iter().find(|d| d.active).expect("91 dust 15");
+        assert_eq!(d.dust_type, 15, ":56538 type pick 0 → 15");
+        // Gate failure draws only the gate.
+        let mut p = shot(HOLY_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![1]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        assert_eq!(r.ranges, vec![(0, 2)]);
+        assert!(dust.slots().iter().all(|d| !d.active));
+
+        // 495 Shadowflame (`:58444-58454`): dust-27 EVERY tick inside the
+        // gravity arm before the pin — position − velocity, box 10×10,
+        // speed = velocity, alpha 100, scale 1.2; noGravity, velocity × 0.3.
+        let mut p = shot(SHADOWFLAME_ARROW);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut r = ScriptRng::new(vec![0, 0, 0, 0, 0, 0]);
+        step_dust(&mut p, &w, &[], &mut r, &mut dust, &c, &[]);
+        assert_eq!(
+            r.ranges,
+            vec![(0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "495: the dust-27 NewDust internals"
+        );
+        let d = dust.slots().iter().find(|d| d.active).expect("495 dust 27");
+        assert_eq!(d.dust_type, 27);
+        assert_eq!(d.alpha, 100);
+        assert!(d.no_gravity);
+        assert_eq!(d.position, Vec2::new(1594.0, 804.0));
+        assert!((d.velocity.x - 3.0).abs() < 1e-6, ":58448 velocity ×0.3");
+        assert!((d.velocity.y).abs() < 1e-6);
+        assert_eq!(p.ai[0], 1.0, "first tick below the 30 pin");
+    }
+
     /// StatusNPC's draw order and durations: the Shadowflame roll
     /// (`Next(120,300)`), the FlameArrow 1/3, the Frostburn 1/3, and the
     /// draw-free Cursed/Ichor/Venom arms.
@@ -1392,19 +1613,47 @@ mod tests {
         assert!(!hellfire_kill_resize(&mut q));
     }
 
-    /// The Holy Arrow's star spawn (`:75223-75247`): the 2 draws in
-    /// order, the 22-speed aim at the centre, damage/3, ai0 = 1,
-    /// ai1 = position.Y.
+    /// `Kill()`'s 91/92 dust+gore census (`Projectile.cs:76766-76773`): the
+    /// 10 dust-58 NewDust default blocks (6 rolls each) then the 3 gores
+    /// (`Next(16, 18)` + the two NewGore kicks each).
+    fn star_kill_census_ranges(w: i32, h: i32) -> Vec<(i32, i32)> {
+        let mut v = Vec::new();
+        for _ in 0..10 {
+            v.extend_from_slice(&[
+                (0, w - 4),
+                (0, h - 4),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+            ]);
+        }
+        for _ in 0..3 {
+            v.extend_from_slice(&[(16, 18), (10, 31), (-20, 21)]);
+        }
+        v
+    }
+
+    /// The Holy Arrow's star spawn (`:76763-76802`): the 10-dust + 3-gore
+    /// census FIRST (`:76765-76773`), then the 2 positional draws in order,
+    /// the 22-speed aim at the centre, damage/3, ai0 = 1, ai1 = position.Y.
     #[test]
     fn the_holy_arrow_spawns_a_third_damage_star() {
         let mut p = shot(HOLY_ARROW);
         p.damage = 30;
-        // Next(-400,400) → 0, Next(600,900) → 600: the star at
-        // (1600, 200), aiming straight down at (1605, 805).
-        let mut r = ScriptRng::new(vec![0, 600]);
+        // `:76766-76773` — the census precedes the two spawn rolls: 10×
+        // dust-58 NewDust internals (6 rolls each, box 10×10) + 3× gore
+        // (`Next(16, 18)` + the NewGore kicks). Script 69 zeros, then the
+        // positional rolls: Next(-400, 400) → 0, Next(600, 900) → 600 → the
+        // star at (1600, 200), aiming down at (1605, 805).
+        let mut rolls = vec![0i32; 69];
+        rolls.extend_from_slice(&[0, 600]);
+        let mut r = ScriptRng::new(rolls);
         let (x, y, vx, vy, dmg, ai0, ai1) =
             holy_arrow_kill(&p, &mut r).expect("the star");
-        assert_eq!(r.ranges, vec![(-400, 400), (600, 900)]);
+        let mut want = star_kill_census_ranges(10, 10);
+        want.extend_from_slice(&[(-400, 400), (600, 900)]);
+        assert_eq!(r.ranges, want);
         assert_eq!((x, y), (1600.0, 200.0));
         let len = (vx * vx + vy * vy).sqrt();
         assert!((len - 22.0).abs() < 1e-4, "the 22 speed");
@@ -1412,18 +1661,32 @@ mod tests {
         assert_eq!(dmg, 10, "30 / 3");
         assert_eq!(ai0, 1.0);
         assert_eq!(ai1, 800.0);
-        // The star's own re-spawn: full damage, ai0 = 0 (no third star).
+        // The star's own re-spawn (`ai[0] > 0`, `:76774`): full damage,
+        // ai0 = 0 (no third star). F455: the 92 box is 19×19 post-scale, so
+        // the dust-58 `Next(width - 4)` rolls are (0, 15).
         let mut s = shot(FALLING_STAR);
+        assert_eq!((s.w, s.h), (19.0, 19.0), "F455 c1862 post-scale box");
         s.damage = 10;
         s.ai[0] = 1.0;
-        let mut r = ScriptRng::new(vec![0, 600]);
+        let mut rolls = vec![0i32; 69];
+        rolls.extend_from_slice(&[0, 600]);
+        let mut r = ScriptRng::new(rolls);
         let (_, _, _, _, dmg, ai0, _) = falling_star_kill(&s, &mut r).expect("the chain");
+        let mut want = star_kill_census_ranges(19, 19);
+        want.extend_from_slice(&[(-400, 400), (600, 900)]);
+        assert_eq!(r.ranges, want);
         assert_eq!(dmg, 10, "the star chains at FULL damage");
         assert_eq!(ai0, 0.0, "the chain stops at two");
+        // `ai[0] <= 0`: the spawn gate (`:76774`) is closed, but `Kill()`'s
+        // 91/92 arm still runs the dust+gore census above it (`:76765-76773`).
         s.ai[0] = 0.0;
-        let mut r = ScriptRng::new(vec![]);
+        let mut r = ScriptRng::new(vec![0i32; 69]);
         assert!(falling_star_kill(&s, &mut r).is_none(), "ai0 = 0: no spawn");
-        assert!(r.ranges.is_empty(), "the gate draws nothing");
+        assert_eq!(
+            r.ranges,
+            star_kill_census_ranges(19, 19),
+            "the census still draws"
+        );
     }
 
     /// PP1 — the falling star's `:24058-24061` gore half is connected to
