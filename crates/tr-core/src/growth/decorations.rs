@@ -35,13 +35,13 @@ fn nactive(t: &crate::tile::Tile) -> bool {
 }
 
 /// `WorldGen.TileFrame(i, j, resetFrame: true)` on ONE cell — `GrowWeb`'s
-/// framing tail (`WorldGen.cs:74940`) and the `PlaceTile`/`SquareTileFrame`
-/// centre (`:60858` -> `:81700`). Unlike `SquareTileFrame` this frames the
+/// framing tail (`WorldGen.cs:74940`) and the centre cell of
+/// [`square_tile_frame_runtime`]. Unlike `SquareTileFrame` this frames the
 /// centre cell only and never runs `Framing.WallFrame`; the body is the
 /// `reframe_area_inner` active/non-important path for a single centre: the
-/// five-tile edge guard (`:81330`), the inactive clear (`:81338-81343`), the
+/// five-tile edge guard (`:82839`), the inactive clear (`:82847-82852`), the
 /// `tileFrameImportant` early return and the variant roll + `frameX/frameY`
-/// write. The reset roll is `genRand.Next(0, 3)` (`:81705-81709`) drawn from
+/// write. The reset roll is `genRand.Next(0, 3)` (`:83215-83223`) drawn from
 /// the CALLER's `genRand` stream (`rng`) — not `world.frame_rng` — because the
 /// C# `GrowWeb` and the `TileFrame` it calls share the one `WorldGen.genRand`.
 /// The port drops `TileFrame`'s `Liquid.AddWater` wake (no liquid engine here —
@@ -71,6 +71,89 @@ fn tile_frame_single(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom)
         let t = &mut world.tiles[idx];
         t.frame_x = fx;
         t.frame_y = fy;
+    }
+}
+
+/// `WorldGen.SquareTileFrame(i, j, resetFrame)` (`WorldGen.cs:81694-81705`)
+/// on the caller's `genRand` stream (`rng`): the nine `TileFrame` cells in
+/// x-outer order (`:81696-81704`), `resetFrame` passed only to the centre
+/// (`:81700`, default `true`), the ring defaulting to `false` (`:82837`).
+/// The `TileFrameImportant` / `Check*` dispatch (`:82862-82868`, `:86473+`)
+/// runs through the edit seam [`crate::edit::square_tile_frame_gen`] — the
+/// 519 `CheckCatTail` (`:86480-86481`), 549 `CheckUnderwaterPlant`
+/// (`:86483-86485`), 227 `CheckDye` (`:86753-86755`) arms included — and the
+/// non-important cells then take the cosmetic path: the five-tile edge guard
+/// (`:82839`), the inactive clear (`:82847-82852`), the centre
+/// `genRand.Next(0, 3)` reset roll (`:83215-83223`) and the stored-variant
+/// read for the ring. `reframe_tiles_area` is cosmetic-only and skipped
+/// frame-important tiles, so the `Check*` dispatch runs here (c3046/c3048/
+/// c3049). The reset roll is drawn from the CALLER's `genRand` stream, like
+/// the C# `WorldGen.genRand` (W4-g83 contract §2).
+fn square_tile_frame_runtime(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    reset: bool,
+    rng: &mut UnifiedRandom,
+) {
+    // `SquareTileFrame(i, j)` (`:81695-81705`) walks x-outer, y-inner.
+    const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 0),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ];
+    // The `TileFrameImportant` `Check*` dispatch on the same 3×3 (`:86473+`).
+    // The worldgen seam discards the loot records (the growth convention) and
+    // threads the caller's `genRand`.
+    crate::edit::square_tile_frame_gen(world, cx, cy, rng);
+    for (dx, dy) in SQUARE_FRAME_ORDER {
+        let (x, y) = (cx + dx, cy + dy);
+        if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+            continue;
+        }
+        let Some(t) = cell(world, x, y) else { continue };
+        if !t.active() {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                t.set_paint(0);
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+                t.set_slope(0);
+            }
+            world.set_invisible_block(x, y, false);
+            continue;
+        }
+        // `Main.tileFrameImportant[type]` (`:82862`) is the boot-static
+        // table (`Main.cs:7655`/`:7659`/`:7680`) mirrored per world; fall
+        // back to the boot truth so an unseeded fixture table cannot clobber
+        // the stored frames of 519/549/227.
+        let important = crate::tileobject::frame_important(t.kind)
+            || world
+                .frame_important
+                .get(t.kind as usize)
+                .copied()
+                .unwrap_or(false);
+        if important {
+            continue;
+        }
+        let idx = world.index(x, y);
+        let variant = if reset && dx == 0 && dy == 0 {
+            let rolled = rng.next_range(0, 3) as usize;
+            world.set_frame_number(idx, rolled as u8);
+            rolled
+        } else {
+            world.frame_number(idx) as usize
+        };
+        if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
+            let t = &mut world.tiles[idx];
+            t.frame_x = fx;
+            t.frame_y = fy;
+        }
     }
 }
 
@@ -227,8 +310,12 @@ pub fn check_cat_tail(
                         q.push(kill);
                     }
                 }
-                // `SquareTileFrame(x, i)` (`:59488`) — tiles only, no wall half.
-                crate::framing::reframe_tiles_area(world, x, i, 1, true);
+                // `SquareTileFrame(x, i)` (`:59488`, `:81694-81705`): the 3×3
+                // walk dispatches its 519 cells to `CheckCatTail`
+                // (`TileFrameImportant` case 519, `:86480-86481`); the
+                // cosmetic-only `reframe_tiles_area` skipped frame-important
+                // tiles and made this a no-op (c3046).
+                square_tile_frame_runtime(world, x, i, true, rng);
             }
         }
     } else {
@@ -320,7 +407,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = 18;
         }
-        crate::framing::reframe_tiles_area(world, x, num, 1, true);
+        square_tile_frame_runtime(world, x, num, true, rng);
     } else if frame_x == 18 {
         // `:59013-59030`: the stalk grows its paired tip cell above.
         let len = 18 * rng.next_range(2, 5) as i16;
@@ -328,7 +415,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
             t.frame_x = len;
         }
         place_above(world, 90);
-        crate::framing::reframe_tiles_area(world, x, num, 1, true);
+        square_tile_frame_runtime(world, x, num, true, rng);
     } else if frame_x == 90 {
         // `:59031-59078`: the tip arms — the submerged arm takes the 108 tip,
         // the dry arm dies at `Next(3)` or takes a 126/144/162 tip with its
@@ -343,28 +430,29 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
                     t.frame_x = 108;
                 }
                 place_above(world, 90);
-                // `SquareTileFrame(x, num)` (`:59050`).
-                crate::framing::reframe_tiles_area(world, x, num, 1, true);
+                // `SquareTileFrame(x, num)` (`:59646`).
+                square_tile_frame_runtime(world, x, num, true, rng);
             } else {
                 let pick = rng.next_max(3) as i16;
                 if let Some(t) = world.tile_mut(x, num) {
                     t.frame_x = 126 + pick * 18;
                 }
                 place_above(world, 180 + pick * 18);
-                // `SquareTileFrame(x, num)` (`:59063`).
-                crate::framing::reframe_tiles_area(world, x, num, 1, true);
+                // `SquareTileFrame(x, num)` (`:59659`).
+                square_tile_frame_runtime(world, x, num, true, rng);
             }
         } else {
             if let Some(t) = world.tile_mut(x, num) {
                 t.frame_x = 108;
             }
             place_above(world, 90);
-            // `SquareTileFrame(x, num)` (`:59076`).
-            crate::framing::reframe_tiles_area(world, x, num, 1, true);
+            // `SquareTileFrame(x, num)` (`:59672`).
+            square_tile_frame_runtime(world, x, num, true, rng);
         }
     }
-    // `:59080`: the final reframe of the cell pair, `resetFrame: false`.
-    crate::framing::reframe_tiles_area(world, x, num - 1, 1, false);
+    // `:59675`: the final reframe of the cell pair, `resetFrame: false`,
+    // still dispatching the 519 `CheckCatTail` (`:86480-86481`).
+    square_tile_frame_runtime(world, x, num - 1, false, rng);
 }
 
 /// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:59113-59131`) at its
@@ -521,17 +609,33 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
         }
     }
     if flag && !world.tile(i, j).is_some_and(|t| t.active()) {
+        // `PlaceTile(i, j, 51, mute: true)` (`:74939`): the inactive-seat
+        // pre-arm `Clear(Tile | TilePaint | Slope)` (`:60070-60073`,
+        // `Tile.cs:744-790`) wipes the stale frames/paint/coating/half-brick/
+        // slope before the default-arm write (`:60831-60833`: active, type
+        // 51). The liquid veto (`:60065` lists 51) is already enforced by
+        // the `wall == 62 && liquid == 0` dispatcher gate.
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.flags &= !(crate::tile::FLAG_FULLBRIGHT | crate::tile::FLAG_HALF_BRICK);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(i, j, false);
         if let Some(t) = world.tile_mut(i, j) {
             t.kind = 51;
             t.flags |= FLAG_ACTIVE;
         }
-        // `PlaceTile(i, j, 51, mute: true)` (`:74939`) ends with a bare
-        // `SquareTileFrame(i, j)` (`:60858`): its centre cell runs
+        // `SquareTileFrame(i, j)` (`:60858`, `:81694-81705`): the full 3×3
+        // walk — frame-important neighbours dispatch their checks and the
+        // non-important ring re-frames; the centre cell runs
         // `TileFrame(i, j, resetFrame: true)` (`:81700`), drawing the FIRST
-        // `genRand.Next(0, 3)` reset roll (`:81705-81709`). The `GrowWeb`
+        // `genRand.Next(0, 3)` reset roll (`:83215-83223`). The `GrowWeb`
         // tail then calls `TileFrame(i, j, resetFrame: true)` again
         // (`:74940`), consuming a SECOND roll on the same `genRand` stream.
-        tile_frame_single(world, i, j, rng);
+        square_tile_frame_runtime(world, i, j, true, rng);
         tile_frame_single(world, i, j, rng);
     }
 }
@@ -612,6 +716,49 @@ pub fn place_dye(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         t.frame_x = (34 * style) as i16;
     }
     true
+}
+
+/// `WorldGen.PlaceTile(i, j, 227, mute: true, style: style)` at the
+/// `plantDye` call sites (`:72092`/`:72099`/`:72103`/... `:72221`): the
+/// inactive-seat pre-arm `Clear(Tile | TilePaint | Slope)` (`:60070-60073`,
+/// `Tile.cs:744-790`), the `PlaceDye` write (case 227, `:60639-60642` /
+/// `:54530-54606`), the case-227 `SquareTileFrame(i, j)` (`:60641`,
+/// unconditional after `PlaceDye`) and the common active tail
+/// `SquareTileFrame(i, j)` (`:60852-60859`). Both `SquareTileFrame`s walk the
+/// 3×3 and dispatch its frame-important 227 cells to `CheckDye`
+/// (`TileFrameImportant` case 227, `:86753-86755`; `CheckDye` `:54336-54359`),
+/// which the direct `place_dye` call skipped (c3049).
+fn place_dye_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let Some(prev) = cell(world, x, y) else {
+        return false;
+    };
+    if !prev.active() {
+        // `:60070-60073` `Clear(TileDataType.Tile | TilePaint | Slope)`:
+        // type = 0, frames 0, paint/coating clear, slope/half-brick clear.
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.flags &= !(crate::tile::FLAG_FULLBRIGHT | crate::tile::FLAG_HALF_BRICK);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+    }
+    let placed = place_dye(world, x, y, style);
+    // `:60641` — the case arm frames unconditionally (even on a refusal).
+    square_tile_frame_runtime(world, x, y, true, rng);
+    // `:60852-60858` — the common tail frames again while the cell is active.
+    if world.tile(x, y).is_some_and(|t| t.active()) {
+        square_tile_frame_runtime(world, x, y, true, rng);
+    }
+    placed
 }
 
 /// `WorldGen.TryGrowingAbigailsFlower` (`WorldGen.cs:73049-73073`): the
@@ -774,19 +921,19 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
             }
             if ok {
                 let style = rng.next_range(8, 12);
-                place_dye(world, i, j - 1, style);
+                place_dye_tile(world, i, j - 1, style, rng);
             }
         } else if here.kind == 2 || here.kind == 109 {
             // `:71339-71347`: the dirt/grass pair rolls 3 or 4.
             let style = if rng.next_max(4) == 0 { 4 } else { 3 };
-            place_dye(world, i, j - 1, style);
+            place_dye_tile(world, i, j - 1, style, rng);
         } else if here.kind == 60 {
             // `:71348-71356`: the jungle grass rolls 2 or 4.
             let style = if rng.next_max(2) == 0 { 2 } else { 4 };
-            place_dye(world, i, j - 1, style);
+            place_dye_tile(world, i, j - 1, style, rng);
         } else if here.kind == 53 && water_above_full {
             // `:71357-71360`: the sand arm's water style.
-            place_dye(world, i, j - 1, 2);
+            place_dye_tile(world, i, j - 1, 2, rng);
         } else if here.kind == 80
             && !cell(world, i - 1, j - 1).is_some_and(|t| t.active())
             && !cell(world, i + 1, j - 1).is_some_and(|t| t.active())
@@ -801,7 +948,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 }
             }
             if ok {
-                place_dye(world, i, j - 1, 6);
+                place_dye_tile(world, i, j - 1, 6, rng);
             }
         }
     }
@@ -823,24 +970,24 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 || here.kind == 0
             {
                 let style = rng.next_range(8, 12);
-                place_dye(world, i, j - 1, style);
+                place_dye_tile(world, i, j - 1, style, rng);
             }
         } else if here.kind == 60 {
             // `:71394-71405`: the jungle arm's 2 / 0 / 1 cascade.
             if rng.next_max(2) == 0 {
-                place_dye(world, i, j - 1, 2);
+                place_dye_tile(world, i, j - 1, 2, rng);
             } else if rng.next_max(2) == 0 {
-                place_dye(world, i, j - 1, 0);
+                place_dye_tile(world, i, j - 1, 0, rng);
             } else {
-                place_dye(world, i, j - 1, 1);
+                place_dye_tile(world, i, j - 1, 1, rng);
             }
         } else if matches!(here.kind, 0 | 1 | 59) {
             // `:71406-71414`: the dirt/stone/clay arm rolls 0 or 1.
             let style = if rng.next_max(2) == 0 { 0 } else { 1 };
-            place_dye(world, i, j - 1, style);
+            place_dye_tile(world, i, j - 1, style, rng);
         } else if water_above_full {
             // `:71415-71418`: the full-water style.
-            place_dye(world, i, j - 1, 5);
+            place_dye_tile(world, i, j - 1, 5, rng);
         }
     }
     // `:71420-71436`: the hanging pass — only below an empty cell, refused by
@@ -856,7 +1003,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
         }
     }
     if here.kind == 0 {
-        place_dye(world, i, j + 1, 7);
+        place_dye_tile(world, i, j + 1, 7, rng);
     }
 }
 
@@ -948,7 +1095,11 @@ mod tests {
         }
         // A non-default colour + frameY on the base so the tip's
         // `CopyPaintAndCoating` / `frameY = tile[x, num].frameY` copies
-        // (`:59616-59625`) are observable.
+        // (`:59622-59625`) are observable. The first `GrowCatTail` step's
+        // `SquareTileFrame(x, num)` (`:59610`, `:81694-81705`) dispatches
+        // `TileFrameImportant` case 519 -> `CheckCatTail` (`:86480-86481`),
+        // whose soil-row writeback (`:59494-59508`) normalizes the base's
+        // `frameY` from 22 to the sand row 18 before the tip copies it.
         let bi = w.index(100, 201);
         w.tiles[bi].set_paint(7);
         w.tiles[bi].frame_y = 22;
@@ -974,7 +1125,10 @@ mod tests {
             .expect("a stalk cell");
         let top = w.tile(100, top_y).unwrap();
         assert_eq!(top.frame_x, 90, "the tip cell's frameX (`:59622`)");
-        assert_eq!(top.frame_y, 22, "frameY copied from the base");
+        assert_eq!(
+            top.frame_y, 18,
+            "frameY copied from the base, normalized to the sand soil row 18 (`:59494-59508` via `:59610` -> `:86480-86481`)"
+        );
         assert_eq!(top.paint(), 7, "CopyPaintAndCoating colour");
     }
 
@@ -1642,5 +1796,186 @@ mod tests {
             break;
         }
         assert!(placed, "some seed places the seaweed");
+    }
+
+    /// c3046 — `GrowCatTail`/`CheckCatTail` call `SquareTileFrame`
+    /// (`WorldGen.cs:59610`/`:59626`/`:59646`/`:59659`/`:59672`/`:59675`,
+    /// `:59488`; `:81694-81705`), whose `TileFrameImportant` case 519
+    /// (`:86480-86481`) dispatches every 519 in the 3×3 to `CheckCatTail`
+    /// (`:59337-59510`). The cosmetic `reframe_tiles_area` skipped
+    /// frame-important tiles, so the nested check never ran.
+    #[test]
+    fn c3046_cat_tail_reframe_dispatches_check_cat_tail() {
+        // Grow arm: one `frame_x == 0` step sets 18 and frames the 3×3; the
+        // 519 dispatch's `CheckCatTail` writes the sand soil row 18 into the
+        // base's stale `frameY` 22 (`:59494-59508`).
+        let mut w = world();
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[519] = true;
+        put(&mut w, 100, 202, 53, 0); // sand ground
+        put(&mut w, 100, 201, 519, 0); // the stalk
+        for y in 196..=201 {
+            let i = w.index(100, y);
+            w.tiles[i].liquid = 200;
+        }
+        let bi = w.index(100, 201);
+        w.tiles[bi].frame_y = 22;
+        let mut rng = UnifiedRandom::new(11);
+        grow_cat_tail(&mut w, 100, 201, &mut rng);
+        let base = *w.tile(100, 201).unwrap();
+        assert_eq!(base.frame_x, 18, "the 0 -> 18 growth step");
+        assert_eq!(
+            base.frame_y, 18,
+            "CheckCatTail's soil-row writeback rides the GrowCatTail SquareTileFrame"
+        );
+
+        // Kill arm (`:59488`): the invalid dry stalk dies and its 3×3
+        // `SquareTileFrame` dispatches the horizontal 519 neighbour to
+        // `CheckCatTail`, which kills it too (only the nested dispatch can
+        // reach the neighbour — `reframe_tiles_area` skipped 519).
+        let mut w2 = world();
+        w2.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w2.frame_important[519] = true;
+        put(&mut w2, 100, 202, 2, 0); // dry dirt
+        put(&mut w2, 100, 201, 519, 0); // the dry stalk
+        put(&mut w2, 101, 201, 519, 0); // the unsupported 3×3 neighbour
+        let mut died_together = false;
+        for seed in 0..64i32 {
+            let mut r = UnifiedRandom::new(seed);
+            check_cat_tail(&mut w2, 100, 201, &mut r, None);
+            if !w2.tile(100, 201).is_some_and(|t| t.active() && t.kind == 519) {
+                assert!(
+                    !w2.tile(101, 201).is_some_and(|t| t.active() && t.kind == 519),
+                    "seed {seed}: the nested 519 dispatch kills the 3x3 neighbour"
+                );
+                died_together = true;
+                break;
+            }
+        }
+        assert!(died_together, "some seed kills the dry stalk");
+    }
+
+    /// c3048 — `GrowWeb`'s `PlaceTile(i, j, 51, mute: true)` (`:74939`): the
+    /// inactive-seat `Clear(Tile | TilePaint | Slope)` (`:60070-60073`), the
+    /// default-arm write (`:60831-60833`) and the 3×3 `SquareTileFrame(i, j)`
+    /// (`:60858`, `:81694-81705`) that reframes the plain neighbours and
+    /// re-rolls the centre (`:83215-83223`), before the GrowWeb tail
+    /// `TileFrame(i, j, resetFrame: true)` (`:74940`).
+    #[test]
+    fn c3048_grow_web_clears_the_seat_and_reframes_the_3x3() {
+        let mut placed = false;
+        for seed in 1..64u64 {
+            let mut w = world();
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            // Ring block with stale frames (also satisfies the solid-in-box
+            // test so no floor is needed).
+            put(&mut w, 99, 205, 1, 999);
+            let ri = w.index(99, 205);
+            w.tiles[ri].frame_y = 888;
+            // Stale inactive seat: paint 5, slope 2, half brick, fullbright,
+            // echo coating, frames 777/888.
+            let ti = w.index(100, 205);
+            w.tiles[ti].kind = 0;
+            w.tiles[ti].frame_x = 777;
+            w.tiles[ti].frame_y = 888;
+            w.tiles[ti].set_paint(5);
+            w.tiles[ti].set_slope(2);
+            w.tiles[ti].flags |=
+                crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+            w.set_invisible_block(100, 205, true);
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_web(&mut w, 100, 205, &mut rng);
+            let Some(web) = w.tile(100, 205).filter(|t| t.active() && t.kind == 51) else {
+                continue;
+            };
+            placed = true;
+            assert_eq!(web.paint(), 0, "Clear(TilePaint) wiped the stale paint");
+            assert_eq!(web.slope(), 0, "Clear(Slope) wiped the stale slope");
+            assert!(!web.half_brick(), "Clear(Slope) dropped the half brick");
+            assert!(
+                !web.fullbright_block(),
+                "ClearBlockPaintAndCoating dropped the coating"
+            );
+            assert!(!w.invisible_block(100, 205), "the echo coating is cleared");
+            assert_ne!(
+                (web.frame_x, web.frame_y),
+                (777, 888),
+                "Clear(Tile) reset the stale frames before the variant roll"
+            );
+            let ring = *w.tile(99, 205).unwrap();
+            assert_ne!(ring.frame_x, 999, "the 3x3 ring block is reframed");
+            assert_ne!(ring.frame_y, 888, "the 3x3 ring block's frameY is reframed");
+            break;
+        }
+        assert!(placed, "some seed places the web");
+    }
+
+    /// c3049 — `plantDye` places through `PlaceTile(i, j - 1, 227, mute:
+    /// true, style)` (`:72092`/`:72099`/... `:72221`): the inactive-seat
+    /// `Clear(Tile | TilePaint | Slope)` (`:60070-60073`) and the case-227 +
+    /// common-tail `SquareTileFrame(i, j)` (`:60639-60642`, `:60852-60859`),
+    /// whose 3×3 `CheckDye` dispatch (`TileFrameImportant` case 227,
+    /// `:86753-86755`; `CheckDye` `:54336-54359`) kills an unsupported 227.
+    #[test]
+    fn c3049_plant_dye_place_tile_clears_the_seat_and_frames_3x3() {
+        // Clear + 3×3 ring reframe around the planted 227.
+        let mut w = world();
+        w.world_surface = 250.0;
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[227] = true; // boot statics `Main.cs:7680`
+        put(&mut w, 100, 220, 2, 0); // grass soil
+        put(&mut w, 99, 219, 1, 999); // ring block with stale frames
+        w.tiles[w.index(99, 219)].frame_y = 888;
+        let ti = w.index(100, 219);
+        w.tiles[ti].kind = 0;
+        w.tiles[ti].frame_x = 777;
+        w.tiles[ti].frame_y = 888;
+        w.tiles[ti].set_paint(5);
+        w.tiles[ti].set_slope(2);
+        w.tiles[ti].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(100, 219, true);
+        let mut rng = UnifiedRandom::new(7);
+        plant_dye(&mut w, 100, 220, false, &mut rng);
+        let plant = *w.tile(100, 219).unwrap();
+        assert!(plant.active() && plant.kind == 227, "the dye plant placed");
+        assert!(
+            matches!(plant.frame_x, 102 | 136),
+            "style 3/4 column, got {}",
+            plant.frame_x
+        );
+        assert_eq!(plant.paint(), 0, "Clear(TilePaint) wiped the stale paint");
+        assert_eq!(plant.slope(), 0, "Clear(Slope) wiped the stale slope");
+        assert!(!plant.half_brick(), "Clear(Slope) dropped the half brick");
+        assert!(
+            !plant.fullbright_block(),
+            "ClearBlockPaintAndCoating dropped the coating"
+        );
+        assert!(!w.invisible_block(100, 219), "the echo coating is cleared");
+        let ring = *w.tile(99, 219).unwrap();
+        assert_ne!(ring.frame_x, 999, "the 3x3 ring block is reframed");
+        assert_ne!(ring.frame_y, 888, "the 3x3 ring block's frameY is reframed");
+
+        // `CheckDye` dispatch: an unsupported 227 next to the new plant is
+        // killed by the 3×3 `SquareTileFrame`. The exotic arm's density scan
+        // ignores the normal-family (frameX < 272) neighbour, so the plant
+        // still lands.
+        let mut w2 = world();
+        w2.world_surface = 250.0;
+        w2.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w2.frame_important[227] = true; // boot statics `Main.cs:7680`
+        put(&mut w2, 100, 220, 2, 0); // grass soil
+        put(&mut w2, 101, 219, 227, 170); // style 5 with no solid below (101,220 empty)
+        let mut rng2 = UnifiedRandom::new(9);
+        plant_dye(&mut w2, 100, 220, true, &mut rng2);
+        assert!(
+            w2.tile(100, 219).is_some_and(|t| t.active()
+                && t.kind == 227
+                && (272..=374).contains(&t.frame_x)),
+            "the exotic 227 landed"
+        );
+        assert!(
+            !w2.tile(101, 219).is_some_and(|t| t.active() && t.kind == 227),
+            "CheckDye killed the unsupported 227 neighbour via the 3x3 SquareTileFrame"
+        );
     }
 }
