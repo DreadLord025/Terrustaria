@@ -317,10 +317,14 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::Truffle => w.hard_mode,
         // W4-f45: `unlockedDyeTraderSpawn` OR the gate (`NPC.SpawnAllowed_DyeTrader`).
         // W4-d119 phase 2b adds the four-resident term (`Main.cs:67701-67704`).
+        // c2371: the resident term is ANDed OUTSIDE `flag4` in both the
+        // canSpawn table (`:67701` `if (flag4 && num16 < 1 && num40 >= 4)`)
+        // and the ladder (`:67871` `((num42 == 0 && num40 >= 4) & flag4)`),
+        // so the unlock does NOT bypass it.
         NpcKind::DyeTrader => {
-            w.unlocked_dye_trader_spawn
-                || (spawn_allowed_dye_trader(ctx.inventory, ctx.equipped_dyes)
-                    && ctx.residents >= 4)
+            (w.unlocked_dye_trader_spawn
+                || spawn_allowed_dye_trader(ctx.inventory, ctx.equipped_dyes))
+                && ctx.residents >= 4
         }
         // `num40 >= 8` residents (`:67721`).
         NpcKind::Painter => ctx.residents >= 8,
@@ -875,6 +879,26 @@ mod tests {
         state.check_for_spawns = 7199;
         update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
         assert!(state.can_spawn(NpcKind::DyeTrader), "the fourth opens it");
+        // c2371 — `Main.cs:67701` `if (flag4 && num16 < 1 && num40 >= 4)` and
+        // the ladder `:67871` `((num42 == 0 && num40 >= 4) & flag4)`: the
+        // `unlockedDyeTraderSpawn` unlock does NOT bypass the 4 residents.
+        let mut unlocked_world = World::new("t".into(), 50, 50);
+        unlocked_world.unlocked_dye_trader_spawn = true;
+        let mut c = ctx(&unlocked_world, &[]);
+        c.residents = 3;
+        state.check_for_spawns = 7199;
+        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        assert!(
+            !state.can_spawn(NpcKind::DyeTrader),
+            "unlocked still waits for four residents"
+        );
+        c.residents = 4;
+        state.check_for_spawns = 7199;
+        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        assert!(
+            state.can_spawn(NpcKind::DyeTrader),
+            "unlocked opens at the fourth resident"
+        );
         // The Zoologist: below 10% closed, at 10% open (the f32 compare).
         assert!(!state.can_spawn(NpcKind::Zoologist));
         c.bestiary_completion = 0.1;
