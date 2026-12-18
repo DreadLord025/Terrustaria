@@ -1,5 +1,5 @@
-//! The armor set bonuses — `ArmorSetBonuses.Benefits` +
-//! `ArmorSetBonuses.Initialize` (`DataStructures/ArmorSetBonuses.cs:10-493`)
+//! The armor set bonuses — `ArmorSetBonuses.Benefits` (`DataStructures/ArmorSetBonuses.cs:10-386`) +
+//! `ArmorSetBonuses.Initialize` (`:392-484`)
 //! and the defense consumer (`Player.Hurt`'s `statDefense * 0.5` reduction).
 //! The scalar stat rows live in [`SET_STATS`]; the flag-only benefits
 //! (Shadow/Crimson/Meteor/Frost's frostBurn/Molten's fireWalk + gated
@@ -39,7 +39,7 @@ pub const WOOD: [(i32, i32, i32); 7] = [
 ];
 
 /// The set-bonus defense for an equipped `(head, body, legs)` triple — the
-/// `statDefense +=` the benefit fns carry (`ArmorSetBonuses.cs:355-378`).
+/// `statDefense +=` the benefit fns carry (`ArmorSetBonuses.cs:357-380`).
 pub fn set_bonus_defense(head: i32, body: i32, legs: i32) -> i32 {
     if head <= 0 || body <= 0 || legs <= 0 {
         return 0;
@@ -61,16 +61,16 @@ pub fn set_bonus_defense(head: i32, body: i32, legs: i32) -> i32 {
     }
 }
 
-/// `Main.CalculateDamagePlayersTake` (`Main.cs:66167-66183`): the classic
+/// `Main.CalculateDamagePlayersTake` (`Main.cs:68008-68024`): the classic
 /// `damage - defense * 0.5` arm, or — with `expert` — the
 /// `damage - defense * 0.75` arm (`Main.expertMode`). F2-7 passes the port's
 /// `Player.buffs.expert_mode` (the difficulty flag; the master ×1 arm
-/// `Main.cs:66170-66173` stays unported — see the audit's R-03-6 cross-ref,
+/// `Main.cs:68011-68014` stays unported — see the audit's R-03-6 cross-ref,
 /// so there is no writer for `Main.masterMode`). The return stays the C#
-/// `double` `num2` (`Player.cs:38247`): NO int floor here, only the
+/// `double` `num2` (`Player.cs:38599`): NO int floor here, only the
 /// `num < 1 -> 1` clamp the C# function already applies
-/// (`Main.cs:66178-66181`). `Hurt` truncates the fraction at the endurance
-/// step (`:38304`) and floors again at `:38378-38381`.
+/// (`Main.cs:68019-68022`). `Hurt` truncates the fraction at the endurance
+/// step (`:38657`) and floors again at `:38733-38736`.
 pub fn reduce_damage(damage: i32, defense: i32, expert: bool) -> f64 {
     let num = if expert {
         damage as f64 - defense as f64 * 0.75
@@ -99,8 +99,8 @@ mod tests {
 
     #[test]
     fn the_defense_reduction_keeps_the_csharp_double() {
-        // `Main.cs:66169`: `Damage - Defense * 0.5` as a double; the function's
-        // own `num < 1 -> 1` clamp (`:66178-66181`) — no int floor.
+        // `Main.cs:68010`: `Damage - Defense * 0.5` as a double; the function's
+        // own `num < 1 -> 1` clamp (`:68019-68022`) — no int floor.
         assert_eq!(reduce_damage(20, 10, false), 15.0);
         assert_eq!(reduce_damage(12, 21, false), 1.5, "the fractional num2 survives");
         assert_eq!(reduce_damage(5, 5, false), 2.5);
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(reduce_damage(1, 40, false), 1.0);
     }
 
-    /// F2-7 — `Main.cs:66174-66176`: `Main.expertMode` uses
+    /// F2-7 — `Main.cs:68015-68018`: `Main.expertMode` uses
     /// `Damage - Defense * 0.75` (the master ×1 arm stays unported).
     #[test]
     fn f2_7_expert_uses_the_three_quarter_defense_arm() {
@@ -127,9 +127,9 @@ mod tests {
     // triples; these pin the full expansions.
     // -----------------------------------------------------------------------
 
-    /// `ArmorSetBonuses.cs:443` — the Jungle set's 2×2×2 product: every mix
+    /// `ArmorSetBonuses.cs:438` — the Jungle set's 2×2×2 product: every mix
     /// of the regular (228/229/230) and ancient (960/961/962) pieces grants
-    /// `manaCost -= 0.16f` (`Benefits.Jungle`, `:276-279`).
+    /// `manaCost -= 0.16f` (`Benefits.Jungle`, `:278-281`).
     #[test]
     fn s1_c_12d_the_jungle_set_mixes_regular_and_ancient_pieces() {
         for head in [228, 960] {
@@ -146,10 +146,10 @@ mod tests {
         assert!(set_stats(228, 229, 233).is_none());
     }
 
-    /// `ArmorSetBonuses.cs:446` — the Mining set's 3×2×2 product: the three
+    /// `ArmorSetBonuses.cs:441` — the Mining set's 3×2×2 product: the three
     /// helmets (88 Mining, 5588 UpgradedMining/Prospector, 4008 Ultrabright
     /// — `ItemID.cs`) against the two bodies (410/5589) and legs (411/5590)
-    /// — `pickSpeed -= 0.1f` (`Benefits.Mining`, `:297-300`).
+    /// — `pickSpeed -= 0.1f` (`Benefits.Mining`, `:299-302`).
     #[test]
     fn s1_c_12d_the_mining_set_expands_all_twelve_triples() {
         for head in [88, 5588, 4008] {
@@ -165,9 +165,9 @@ mod tests {
         assert!(set_stats(88, 410, 233).is_none());
     }
 
-    /// `ArmorSetBonuses.cs:445` — the Snow set's 2×2×2 product: every mix of
+    /// `ArmorSetBonuses.cs:440` — the Snow set's 2×2×2 product: every mix of
     /// the regular (803/804/805) and ancient (978/979/980) pieces grants the
-    /// Chilled 46 + Frozen 47 immunity (`Benefits.Snow`, `:291-295`).
+    /// Chilled 46 + Frozen 47 immunity (`Benefits.Snow`, `:293-297`).
     #[test]
     fn s1_c_12d_the_snow_set_mixes_regular_and_ancient_pieces() {
         for head in [803, 978] {
@@ -183,7 +183,7 @@ mod tests {
         }
         assert!(set_buff_immunity(803, 804, 233).is_empty());
         // The Molten `buffImmune[24]` row is gated on
-        // `!vampireBurningInSunlight` (`:285-288`) and rides the app-side
+        // `!vampireBurningInSunlight` (`:287-290`) and rides the app-side
         // seam — this ungated table must NOT carry it (no double-apply).
         assert!(set_buff_immunity(231, 232, 233).is_empty());
         assert!(set_buff_immunity(231, 232, 980).is_empty());
@@ -191,8 +191,8 @@ mod tests {
 
     #[test]
     fn the_whip_armor_rows_carry_their_range_and_speed() {
-        // The Tiki head (1159) adds +0.1 reach (`Player.cs:13854`); the
-        // Stardust body/legs (3382/3383) add +0.15 (`:13879`).
+        // The Tiki head (1159) adds +0.1 reach (`Player.cs:13941`); the
+        // Stardust body/legs (3382/3383) add +0.15 (`:13966`).
         assert_eq!(armor_stats(1159).unwrap().whip_range, 0.1);
         assert_eq!(armor_stats(3382).unwrap().whip_range, 0.15);
         assert_eq!(armor_stats(3383).unwrap().whip_range, 0.15);
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(tiki.whip_range, 0.2);
         assert_eq!(tiki.max_minions, 1);
         // The Obsidian Outlaw set: +0.3 reach, ×1/1.15 use-time, +0.15 minion
-        // damage (`ArmorSetBonuses.cs:120-125`).
+        // damage (`ArmorSetBonuses.cs:120-127`).
         let (name, outlaw) = set_stats(3266, 3267, 3268).unwrap();
         assert_eq!(name, "ObsidianOutlaw");
         assert_eq!(outlaw.whip_range, 0.3);
@@ -218,7 +218,7 @@ mod tests {
     /// Chlorophyte melee set carry the C# scalars.
     #[test]
     fn f4_armor_stats_carry_crit_damage_and_multipliers() {
-        // F4-8 — Solar Flare Helmet (2763) +26 melee crit (`Player.cs:13885`).
+        // F4-8 — Solar Flare Helmet (2763) +26 melee crit (`Player.cs:13972`).
         assert_eq!(armor_stats(2763).unwrap().melee_crit, 26);
         // F4-8 — a sample of the restored crit rows.
         assert_eq!(armor_stats(231).unwrap().melee_crit, 7);
@@ -259,7 +259,7 @@ mod tests {
 // ---------------------------------------------------------------------------
 
 /// The `Player`-scalar effects of a completed set — only the rows of
-/// `ArmorSetBonuses.Benefits` (`DataStructures/ArmorSetBonuses.cs:10-384`)
+/// `ArmorSetBonuses.Benefits` (`DataStructures/ArmorSetBonuses.cs:10-386`)
 /// whose targets the port models. Flag rows (`shadowArmor`, `fireWalk`,
 /// `buffImmune`, `ammoCost80`, `spaceGun`, `onHitDodge`, the Beetle/Solar/
 /// Vortex machinery) belong to their own systems and are not represented
@@ -283,10 +283,10 @@ pub struct SetStats {
     pub dash_type: i32,
     /// `Player.manaCost -= x` (the casters' set bonuses).
     pub mana_cost: f32,
-    /// `Player.whipRangeMultiplier += x` (the Tiki head `Player.cs:13854`,
-    /// the Stardust body/legs `:13879`, the Tiki set
+    /// `Player.whipRangeMultiplier += x` (the Tiki head `Player.cs:13941`,
+    /// the Stardust body/legs `:13966`, the Tiki set
     /// `ArmorSetBonuses.cs:15`, the Obsidian Outlaw set `:123`) — S1-P-i27
-    /// wired the consumer (the whip sweep, `Projectile.cs:48301`);
+    /// wired the consumer (the whip sweep, `Projectile.cs:49161`);
     /// gate-merged with i24's identical field.
     pub whip_range: f32,
     /// `Player.endurance += x` (the Turtle/Chlorophyte/Solar rows).
@@ -297,14 +297,14 @@ pub struct SetStats {
     pub turtle_thorns: bool,
     pub cactus_thorns: bool,
     /// `Player.whipUseTimeMultiplier *= x` — a MULTIPLIER (1.0 = no change),
-    /// the Obsidian Outlaw set's `1/1.15` (`ArmorSetBonuses.cs:124`).
+    /// the Obsidian Outlaw set's `1/1.15` (`ArmorSetBonuses.cs:124-126`).
     pub whip_use_time_mult: f32,
-    /// `Player.arrowDamage *= x` (Shroomite Headgear 1546, `Player.cs:13699`).
+    /// `Player.arrowDamage *= x` (Shroomite Headgear 1546, `Player.cs:13786`).
     /// A MULTIPLIER (1.0 = no change).
     pub arrow_damage: f32,
-    /// `Player.bulletDamage *= x` (Shroomite Mask 1547, `Player.cs:13704`).
+    /// `Player.bulletDamage *= x` (Shroomite Mask 1547, `Player.cs:13791`).
     pub bullet_damage: f32,
-    /// `Player.rocketDamage *= x` (Shroomite Helmet 1548, `Player.cs:13709`).
+    /// `Player.rocketDamage *= x` (Shroomite Helmet 1548, `Player.cs:13796`).
     pub rocket_damage: f32,
 }
 
@@ -337,12 +337,12 @@ const fn stats() -> SetStats {
 }
 
 /// `(name, (head, body, legs), stats)` — the registration triples of
-/// `ArmorSetBonuses.Initialize` (`:390-493`) for the sets whose benefit is a
+/// `ArmorSetBonuses.Initialize` (`:392-484`) for the sets whose benefit is a
 /// scalar stat. A `0` triple field is a don't-care wildcard, exactly like the
-/// C# `TryCounting` (`ArmorSetBonus.cs:183-193`); the Wizard Hat/Magic Hat
+/// C# `TryCounting` (`ArmorSetBonus.cs:189-199`); the Wizard Hat/Magic Hat
 /// pairs use it for the unneeded legs slot, so any greaves complete the set.
 pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
-    // `:417` Benefits.Necro — `rangedCrit += 10`.
+    // `:415` Benefits.Necro — `rangedCrit += 10`.
     (
         "Necro",
         (151, 152, 153),
@@ -353,7 +353,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (959, 152, 153),
         SetStats { ranged_crit: 10, ..stats() },
     ),
-    // `:413` Benefits.Pumpkin — every damage class `+= 0.1f`.
+    // `:411` Benefits.Pumpkin — every damage class `+= 0.1f`.
     (
         "Pumpkin",
         (1731, 1732, 1733),
@@ -365,13 +365,13 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
             ..stats()
         },
     ),
-    // `:415` Benefits.Ninja — `moveSpeed += 0.2f`.
+    // `:413` Benefits.Ninja — `moveSpeed += 0.2f`.
     (
         "Ninja",
         (256, 257, 258),
         SetStats { move_speed: 0.2, ..stats() },
     ),
-    // `:421-428` Benefits.Wizard (head-only rows).
+    // `:418-424` Benefits.Wizard (head-only rows).
     (
         "Wizard",
         (238, 1282, 0),
@@ -412,7 +412,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (238, 4256, 0),
         SetStats { magic_crit: 10, ..stats() },
     ),
-    // `:429-436` Benefits.MagicHat — `statManaMax2 += 60`.
+    // `:425-431` Benefits.MagicHat — `statManaMax2 += 60`.
     (
         "MagicHat",
         (2275, 1282, 0),
@@ -453,7 +453,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (2275, 4256, 0),
         SetStats { mana_max: 60, ..stats() },
     ),
-    // `:439` Benefits.SpectreHealing — `magicDamage -= 0.4f` (`:253-257`;
+    // `:434` Benefits.SpectreHealing — `magicDamage -= 0.4f` (`:255-259`;
     // the `ghostHeal` flag half rides the app-side `armor_sets.rs` seam —
     // its consumer is the PVE damage walk's heal-orb spawn, W4-d6 residual).
     (
@@ -461,9 +461,9 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (1503, 1504, 1505),
         SetStats { magic_damage: -0.4, ..stats() },
     ),
-    // `:440` Benefits.SpectreDamage is flag-only (`ghostHurt`, `:259-262`)
+    // `:435` Benefits.SpectreDamage is flag-only (`ghostHurt`, `:261-264`)
     // — no SET_STATS row, like Crimson/Meteor; the app seam's SETS carries it.
-    // `:444` Benefits.Molten — `meleeDamage += 0.1f` (`:281-289`; the
+    // `:439` Benefits.Molten — `meleeDamage += 0.1f` (`:283-291`; the
     // `fireWalk` and the GATED `buffImmune[24]` halves ride the app-side
     // `armor_sets.rs` seam — the gate needs the player flag).
     (
@@ -471,15 +471,15 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (231, 232, 233),
         SetStats { melee_damage: 0.1, ..stats() },
     ),
-    // `:442` Benefits.Frost — `meleeDamage += 0.1f; rangedDamage += 0.1f`
-    // (`:269-274`; the `frostBurn` flag half rides the app-side seam — its
+    // `:437` Benefits.Frost — `meleeDamage += 0.1f; rangedDamage += 0.1f`
+    // (`:271-276`; the `frostBurn` flag half rides the app-side seam — its
     // on-hit consumers are unported, ANALYSIS "S1-C-12 wave D").
     (
         "Frost",
         (684, 685, 686),
         SetStats { melee_damage: 0.1, ranged_damage: 0.1, ..stats() },
     ),
-    // `:446` Benefits.Mining — `pickSpeed -= 0.1f` (the port's bonus is the
+    // `:441` Benefits.Mining — `pickSpeed -= 0.1f` (the port's bonus is the
     // negation). The registration is `Set(new int[3]{88,5588,4008},
     // new int[2]{410,5589}, new int[2]{411,5590})` — the array overload's
     // cartesian product (`ArmorSetBonus.cs:98-126`): 12 triples.
@@ -543,25 +543,25 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (4008, 5589, 5590),
         SetStats { pick_speed: 0.1, ..stats() },
     ),
-    // `:455` Benefits.CobaltMelee — `meleeSpeed += 0.15f`.
+    // `:449` Benefits.CobaltMelee — `meleeSpeed += 0.15f`.
     (
         "CobaltMelee",
         (372, 374, 375),
         SetStats { melee_speed: 0.15, ..stats() },
     ),
-    // `:458` Benefits.MythrilMelee — `meleeCrit += 10`.
+    // `:452` Benefits.MythrilMelee — `meleeCrit += 10`.
     (
         "MythrilMelee",
         (377, 379, 380),
         SetStats { melee_crit: 10, ..stats() },
     ),
-    // `:461` Benefits.AdamantiteMelee — `meleeSpeed += 0.2f; moveSpeed += 0.2f`.
+    // `:455` Benefits.AdamantiteMelee — `meleeSpeed += 0.2f; moveSpeed += 0.2f`.
     (
         "AdamantiteMelee",
         (401, 403, 404),
         SetStats { melee_speed: 0.2, move_speed: 0.2, ..stats() },
     ),
-    // `:474` Benefits.CrystalAssassin — every class `+= 0.1f`, every crit
+    // `:465` Benefits.CrystalAssassin — every class `+= 0.1f`, every crit
     // `+= 10`, `dashType = 5`.
     (
         "CrystalAssassin",
@@ -578,14 +578,14 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
             ..stats()
         },
     ),
-    // `:475` Benefits.Tiki — `maxMinions++` + `whipRangeMultiplier +=
+    // `:466` Benefits.Tiki — `maxMinions++` + `whipRangeMultiplier +=
     // 0.2f` (`:15`; S1-P-i27 wired the whip sweep's consumer).
     (
         "Tiki",
         (1159, 1160, 1161),
         SetStats { max_minions: 1, whip_range: 0.2, ..stats() },
     ),
-    // S1-P-i25 — `:472` Benefits.HallowedSummoner (`:225-229`):
+    // S1-P-i25 — `:463` Benefits.HallowedSummoner (`:227-231`):
     // `maxMinions += 2` (the `onHitDodge` half has no port consumer). The
     // registration is `Set(new int[2]{4873,4899}, new int[2]{551,4900},
     // new int[2]{552,4901})` — the array overload's cartesian product
@@ -631,7 +631,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (4899, 4900, 4901),
         SetStats { max_minions: 2, ..stats() },
     ),
-    // S1-P-i25 — `:448` Benefits.ChlorophyteSummon (`:134-139`):
+    // S1-P-i25 — `:443` Benefits.ChlorophyteSummon (`:136-141`):
     // `maxMinions += 2` (the `AddBuff(60,5)` leaf-crystal half and the
     // `setChlorophyte` flag ride the app-side set seam, `apply_armor_set_bonuses`).
     // The concrete triple (5524 chlorophyte headgear, 1004 shirt, 1005 greaves).
@@ -640,7 +640,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (5524, 1004, 1005),
         SetStats { max_minions: 2, ..stats() },
     ),
-    // F4-16 — `:447`/`ArmorSetBonuses.cs:127-132` Benefits.ChlorophyteMelee:
+    // F4-16 — `:442`/`ArmorSetBonuses.cs:129-134` Benefits.ChlorophyteMelee:
     // `AddBuff(60, 5); setChlorophyte = true; endurance += 0.05f`. The buff +
     // flag ride the app seam; the 5% damage reduction is this scalar row.
     (
@@ -648,19 +648,19 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (1001, 1004, 1005),
         SetStats { endurance: 0.05, ..stats() },
     ),
-    // `:476` Benefits.Spooky — `minionDamage += 0.25f`.
+    // `:467` Benefits.Spooky — `minionDamage += 0.25f`.
     (
         "Spooky",
         (1832, 1833, 1834),
         SetStats { minion_damage: 0.25, ..stats() },
     ),
-    // `:478` Benefits.Spider — `minionDamage += 0.12f`.
+    // `:469` Benefits.Spider — `minionDamage += 0.12f`.
     (
         "Spider",
         (2370, 2371, 2372),
         SetStats { minion_damage: 0.12, ..stats() },
     ),
-    // `:492` Benefits.ObsidianOutlaw (`ArmorSetBonuses.cs:120-125`):
+    // `:483` Benefits.ObsidianOutlaw (`ArmorSetBonuses.cs:120-127`):
     // `minionDamage += 0.15f`, `whipRangeMultiplier += 0.3f`,
     // `whipUseTimeMultiplier *= 1/1.15`.
     (
@@ -673,7 +673,7 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
             ..stats()
         },
     ),
-    // `:158` Benefits.Turtle — `endurance += 0.15f; thorns = 1f;
+    // `:159` Benefits.Turtle — `endurance += 0.15f; thorns = 1f;
     // turtleThorns = true`.
     (
         "Turtle",
@@ -685,13 +685,13 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
             ..stats()
         },
     ),
-    // `:452` Benefits.Cactus — `cactusThorns = true`.
+    // `:446` Benefits.Cactus — `cactusThorns = true`.
     (
         "Cactus",
         (894, 895, 896),
         SetStats { cactus_thorns: true, ..stats() },
     ),
-    // `:443` Benefits.Jungle — `manaCost -= 0.16f` (`:276-279`). The
+    // `:438` Benefits.Jungle — `manaCost -= 0.16f` (`:278-281`). The
     // registration is `Set(new int[2]{228,960}, new int[2]{229,961},
     // new int[2]{230,962})` — `Builder.Set`'s array overload expands the
     // cartesian product (`ArmorSetBonus.cs:98-126`), so the ancient-jungle
@@ -736,25 +736,25 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
         (960, 961, 962),
         SetStats { mana_cost: -0.16, ..stats() },
     ),
-    // `:454` Benefits.CobaltCaster — `manaCost -= 0.14f`.
+    // `:448` Benefits.CobaltCaster — `manaCost -= 0.14f`.
     (
         "CobaltCaster",
         (371, 374, 375),
         SetStats { mana_cost: -0.14, ..stats() },
     ),
-    // `:457` Benefits.MythrilCaster — `manaCost -= 0.17f`.
+    // `:451` Benefits.MythrilCaster — `manaCost -= 0.17f`.
     (
         "MythrilCaster",
         (376, 379, 380),
         SetStats { mana_cost: -0.17, ..stats() },
     ),
-    // `:460` Benefits.AdamantiteCaster — `manaCost -= 0.19f`.
+    // `:454` Benefits.AdamantiteCaster — `manaCost -= 0.19f`.
     (
         "AdamantiteCaster",
         (400, 403, 404),
         SetStats { mana_cost: -0.19, ..stats() },
     ),
-    // `:477` Benefits.Bee — `minionDamage += 0.1f`.
+    // `:468` Benefits.Bee — `minionDamage += 0.1f`.
     (
         "Bee",
         (2361, 2362, 2363),
@@ -763,19 +763,19 @@ pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
 ];
 
 /// `ArmorSetBonuses.Benefits`' UNGATED immunity rows: the Snow set's
-/// `buffImmune[46]` and `buffImmune[47]` (`ArmorSetBonuses.cs:291-295`).
+/// `buffImmune[46]` and `buffImmune[47]` (`ArmorSetBonuses.cs:293-297`).
 /// Returns the debuff ids the completed set makes the player immune to.
 ///
-/// The Snow registration (`:445`) is `Set(new int[2]{803,978},
+/// The Snow registration (`:440`) is `Set(new int[2]{803,978},
 /// new int[2]{804,979}, new int[2]{805,980})` — the array overload's cartesian
 /// product (`ArmorSetBonus.cs:98-126`): the ancient pieces (978/979/980) mix
 /// freely with the regular ones, 8 triples.
 ///
-/// The Molten `buffImmune[24]` row (`:285-288`) is GATED on
+/// The Molten `buffImmune[24]` row (`:287-290`) is GATED on
 /// `!vampireBurningInSunlight` and therefore does NOT live here — the gate
 /// needs the player flag, so the row rides the app-side `armor_sets.rs`
 /// seam (`SetFlag::MoltenFireImmune`, S1-C-12 wave D). The flag's granter
-/// (`VampireSeedSunlightExposure`, `Player.cs:28672-28719`) is unported and
+/// (`VampireSeedSunlightExposure`, `Player.cs:28904-28951`) is unported and
 /// never set, so the gate always passes today (ANALYSIS "S1-C-12 wave D").
 pub fn set_buff_immunity(head: i32, body: i32, legs: i32) -> &'static [i32] {
     const SNOW: [(i32, i32, i32); 8] = [
@@ -795,29 +795,29 @@ pub fn set_buff_immunity(head: i32, body: i32, legs: i32) -> &'static [i32] {
     }
 }
 
-/// `ArmorSetBonuses.GetCompleteSet` (`:521-540`) over [`SET_STATS`]: the
+/// `ArmorSetBonuses.GetCompleteSet` (`:512-531`) over [`SET_STATS`]: the
 /// benefit of the worn triple, if the port models one. `head`/`body`/`legs`
 /// are the raw item ids (0 = empty slot).
 pub fn set_stats(head: i32, body: i32, legs: i32) -> Option<(&'static str, SetStats)> {
     SET_STATS
         .iter()
         .find(|(_, (h, b, l), _)| {
-            // `ArmorSetBonus.TryCounting` (`:183-193`) only counts a set part
+            // `ArmorSetBonus.TryCounting` (`:189-199`) only counts a set part
             // whose registration id is non-zero, so a `0` triple field is a
-            // don't-care wildcard (Wizard/Magic Hat legs, `:421-436`).
+            // don't-care wildcard (Wizard/Magic Hat legs, `:418-431`).
             (*h == 0 || *h == head) && (*b == 0 || *b == body) && (*l == 0 || *l == legs)
         })
         .map(|(name, _, stats)| (*name, *stats))
 }
 
 /// The per-piece stat rows of `GrantArmorBenefits`' `switch (armorPiece.type)`
-/// (`Player.cs:13126-13950`) — the damage/crit/speed scalars every ported armor
+/// (`Player.cs:13189-14038`) — the damage/crit/speed scalars every ported armor
 /// piece adds while worn. The `manaCost` rows are in `Player::update`'s piece
 /// match (they predate this table) and the `maxMinions` rows belong to
 /// `grant_summon_caps`, so neither appears here.
 pub const ARMOR_STATS: &[(u16, SetStats)] = &[
     // F4-8/F4-9 — regenerated verbatim from `Player.GrantArmorBenefits`'
-    // `switch (armorPiece.type)` (`Player.cs:13127-13951`): the per-piece
+    // `switch (armorPiece.type)` (`Player.cs:13189-14038`): the per-piece
     // damage/crit/speed rows the equip fold consumes. `manaCost`/`statManaMax2`
     // and `maxMinions`/`maxTurrets` stay in their own seams; `pickSpeed -= 0.1`
     // is stored as the positive port bonus (+0.1). The three Shroomite ammo

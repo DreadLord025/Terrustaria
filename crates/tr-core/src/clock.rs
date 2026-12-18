@@ -49,24 +49,42 @@ pub fn utc_now_binary() -> i64 {
     to_binary_utc(unix_to_ticks(now.as_secs(), now.subsec_nanos()))
 }
 
+/// One `SystemTime` stamp as .NET ticks without the Unix-epoch floor: a
+/// pre-1970 stamp subtracts its distance before the epoch from
+/// [`TICKS_AT_UNIX_EPOCH`] instead of flooring to the epoch (C#
+/// `File.GetLastWriteTimeUtc`/`GetCreationTime` return a valid `DateTime` for
+/// every representable stamp; ticks count from 0001-01-01).
+fn system_time_to_ticks(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(since) => unix_to_ticks(since.as_secs(), since.subsec_nanos()),
+        Err(before_epoch) => {
+            let before = before_epoch.duration();
+            TICKS_AT_UNIX_EPOCH
+                - (before.as_secs() as i64) * 10_000_000
+                - (before.subsec_nanos() as i64) / 100
+        }
+    }
+}
+
 /// `File.GetLastWriteTimeUtc(path).ToBinary()` — the load-side fallbacks
 /// (`WorldFile.cs:321`, `Player.cs:55822`). `GetLastWriteTimeUtc` returns a
-/// Utc-kind DateTime, so the stamp carries bit 62. `None` when the file's
-/// mtime cannot be read.
+/// Utc-kind DateTime, so the stamp carries bit 62. A pre-1970 mtime stays a
+/// valid stamp below [`TICKS_AT_UNIX_EPOCH`] ([`system_time_to_ticks`]).
+/// `None` only when the file's mtime cannot be read.
 pub fn file_mtime_binary(path: &Path) -> Option<i64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let since = modified.duration_since(UNIX_EPOCH).ok()?;
-    Some(to_binary_utc(unix_to_ticks(since.as_secs(), since.subsec_nanos())))
+    Some(to_binary_utc(system_time_to_ticks(modified)))
 }
 
 /// `File.GetCreationTime(path).ToBinary()` — the pre-141 `.wld` fallback
 /// (`WorldFile.cs:733`). `GetCreationTime` returns a Local-kind DateTime;
 /// the port's Utc stand-in matches [`utc_now_binary`]'s documented deviation.
-/// `None` when the platform/filesystem does not expose a creation time.
+/// A pre-1970 creation stamp (Windows FILETIME starts 1601-01-01) stays a
+/// valid stamp below [`TICKS_AT_UNIX_EPOCH`] ([`system_time_to_ticks`]).
+/// `None` only when the platform/filesystem does not expose a creation time.
 pub fn file_created_binary(path: &Path) -> Option<i64> {
     let created = std::fs::metadata(path).ok()?.created().ok()?;
-    let since = created.duration_since(UNIX_EPOCH).ok()?;
-    Some(to_binary_utc(unix_to_ticks(since.as_secs(), since.subsec_nanos())))
+    Some(to_binary_utc(system_time_to_ticks(created)))
 }
 
 #[cfg(test)]
@@ -101,5 +119,38 @@ mod tests {
         let a = utc_now_binary();
         assert_ne!(a & KIND_UTC, 0, "the Utc kind bit is set");
         assert!(from_binary_ticks(a) > TICKS_AT_UNIX_EPOCH);
+    }
+
+    /// c2970 — `WorldFile.cs:321` `File.GetLastWriteTimeUtc` and `:733`
+    /// `File.GetCreationTime` yield a valid `DateTime` for pre-1970 stamps, so
+    /// the file seams must not floor to `None` (and the callers must not fall
+    /// back to the epoch / `utc_now_binary` / 0).
+    #[test]
+    fn c2970_pre_epoch_stamps_convert_to_valid_ticks() {
+        use std::time::Duration;
+        assert_eq!(system_time_to_ticks(UNIX_EPOCH), TICKS_AT_UNIX_EPOCH);
+        assert_eq!(
+            system_time_to_ticks(UNIX_EPOCH + Duration::from_secs(1)),
+            TICKS_AT_UNIX_EPOCH + 10_000_000
+        );
+        // 1969-12-31T23:59:59Z: one second before the epoch subtracts.
+        let before = UNIX_EPOCH - Duration::from_secs(1);
+        assert_eq!(
+            system_time_to_ticks(before),
+            TICKS_AT_UNIX_EPOCH - 10_000_000
+        );
+        // A pre-epoch sub-second remainder truncates to whole 100 ns ticks.
+        let near = UNIX_EPOCH - Duration::from_nanos(999_999_900);
+        assert_eq!(
+            system_time_to_ticks(near),
+            TICKS_AT_UNIX_EPOCH - 9_999_999
+        );
+        // The ToBinary round-trip keeps only the Utc kind bit set.
+        let binary = to_binary_utc(system_time_to_ticks(before));
+        assert_eq!(binary & KIND_UTC, KIND_UTC);
+        assert_eq!(
+            from_binary_ticks(binary),
+            TICKS_AT_UNIX_EPOCH - 10_000_000
+        );
     }
 }
