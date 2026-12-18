@@ -715,11 +715,10 @@ pub(crate) fn ai_spore(p: &mut Projectile) {
 /// (`:27913`) is RE-ARMED on the live pool (`trail_732`, the gate draw every
 /// tick, the kill tick included — the C# spawns after `Kill()` on the same
 /// tick); its light (`:27920`) is skipped and `rotation = velocity.ToRotation()`
-/// (`:27919`) is pinned. The 229's four dust-157 spawns with their
-/// `NextVector2Square(-4, 4)` draws (`:27934-27939`, TWO `NextFloat` each)
-/// are dust-only too — skipped with their draws (the module's zero-
-/// observable-state convention; the kept-draw families are the ones whose
-/// rolls feed behaviour).
+/// (`:27919`) is pinned. The 229's four dust-157 spawns
+/// (`Projectile.cs:28271-28276`, two `NextDouble` draws via
+/// `NextVector2Square(-4, 4)` each) run through the live pool in C# order
+/// (c1968).
 pub(crate) fn ai_spear_subshot_44(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
@@ -780,8 +779,31 @@ pub(crate) fn ai_spear_subshot_44(
                 p.vel.y += 0.3;
                 p.vel.x *= 0.98;
             }
-            // `:27934-27939` — the 4× dust 157 (NextVector2Square draws) —
-            // dust-only, skipped with the draws.
+            // `Projectile.cs:28271-28276` — the 4× dust 157 loop:
+            // `NewDustPerfect(Center + Main.rand.NextVector2Square(-4f, 4f),
+            // 157, velocity * 0.25f, 0, default, 0.4f)` then `noGravity = true`
+            // and `scale = 1.4f` on the returned slot. `NextVector2Square` is
+            // TWO `NextDouble` draws (X then Y, `Utils.cs:1278-1281`) taken
+            // BEFORE the pool's `NewDust` internals (C# argument order).
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            for _ in 0..4 {
+                let jitter =
+                    crate::projectile_trail_dust::next_vector2_square(rng, -4.0, 4.0);
+                let idx = dust.new_dust_perfect(
+                    &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    center + jitter,
+                    157,
+                    Some(p.vel * 0.25),
+                    0,
+                    tr_core::particles::Color::default(),
+                    0.4,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.scale = 1.4;
+            }
             6
         }
         _ => 6,
@@ -796,6 +818,17 @@ pub(crate) fn ai_spear_subshot_44(
             p.frame = 0;
         }
     }
+}
+
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) for the 344 tile
+/// probe: `Main.tile` is `Tile[,]` (`Main.cs:1714`), so an out-of-range
+/// index throws into the surrounding `try/catch` and returns `false`; only an
+/// in-array solid tile (or a null in-array cell) is `true`.
+/// `projectile::solid_tile` maps `None` (out of bounds) to solid for callers
+/// that front it with `WorldGen.InWorld`; this probe has no such guard
+/// (c1969), so bound the lookup here.
+fn solid_tile_344(world: &World, x: i32, y: i32) -> bool {
+    world.in_bounds(x, y) && crate::projectile::solid_tile(world, x, y)
 }
 
 /// `AI()`'s aiStyle-57 arm (`Projectile.cs:28867-28905`) — the NorthPole's
@@ -872,16 +905,15 @@ pub(crate) fn ai_north_pole_snowflake(
     // the type hook in the C#; the hook reads no ai[0], so the order is
     // kept for fidelity.
     p.ai[0] += 1.0;
-    // `:57064-57068` — the tile-kill probe: a solid tile under either bottom
-    // corner of the next step kills.
+    // `Projectile.cs:58028` — the tile-kill probe: a solid tile under either
+    // bottom corner of the next step kills. `WorldGen.SolidTile`
+    // (`WorldGen.cs:70872-70893`) returns `false` for an out-of-range array
+    // index (the `Tile[,]` lookup throws into the catch) and `true` only for
+    // an in-array solid (or null) cell; `solid_tile_344` bounds the probe.
     let nx = p.pos.x;
     let ny = p.pos.y + p.vel.y;
-    if crate::projectile::solid_tile(world, (nx / 16.0) as i32, (ny / 16.0) as i32 + 1)
-        || crate::projectile::solid_tile(
-            world,
-            ((nx + p.w) / 16.0) as i32,
-            (ny / 16.0) as i32 + 1,
-        )
+    if solid_tile_344(world, (nx / 16.0) as i32, (ny / 16.0) as i32 + 1)
+        || solid_tile_344(world, ((nx + p.w) / 16.0) as i32, (ny / 16.0) as i32 + 1)
     {
         kill(p);
         return;
@@ -992,6 +1024,10 @@ mod tests {
             self.draws.push("float".into());
             0.5
         }
+        fn next_double(&mut self) -> f64 {
+            self.draws.push("double".into());
+            0.5
+        }
     }
 
     /// A scripted `DropRng` logging every draw; rolls are consumed in order
@@ -1016,6 +1052,10 @@ mod tests {
         }
         fn next_float(&mut self) -> f32 {
             self.draws.push("float".into());
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            self.draws.push("double".into());
             0.5
         }
     }
@@ -1392,20 +1432,151 @@ mod tests {
         assert!((push - (-0.5)).abs() < 1e-6, "push = {push}");
     }
 
-    /// The pool dispatch wires aiStyle 19 to the spear arm (the coverage pin
-    /// `s1_d_4c_every_rowed_style_has_exactly_one_live_arm` reads the source).
+    /// c1968 — `Projectile.cs:28271-28276` (1.4.6.2, aiStyle 44 type 229):
+    /// the four dust-157 spawns per live tick. Each iteration draws
+    /// `NextVector2Square(-4f, 4f)` (two `NextDouble`, X then Y) for the
+    /// position, then `NewDustPerfect`'s `NewDust(..., 0, 0, ...)` six
+    /// default-block draws (clamped 5×5 → `Next(1)`×2), then overwrites
+    /// position/velocity and writes `noGravity = true`, `scale = 1.4f`.
+    #[test]
+    fn the_orb_dusts_four_times_with_next_vector2_square() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(64.0 * 16.0, 64.0 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut p = spear(229, Vec2::new(2.0, 0.0));
+        p.pos = Vec2::new(190.0, 190.0);
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spear_subshot_44(&mut p, &mut rng, &mut dust, &ctx, &w);
+        assert_eq!(p.ai[0], 1.0, "the age counter advanced");
+        let mut want = Vec::new();
+        for _ in 0..4 {
+            want.push("double".to_string());
+            want.push("double".to_string());
+            want.extend(dust6(0, 0)); // NewDustPerfect forwards 0×0 → clamp 5
+        }
+        assert_eq!(rng.draws, want, "229: 4 × (2 double + 6 NewDust draws)");
+        for i in 0..4 {
+            let d = dust.slot(i);
+            assert!(d.active, "dust slot {i} live");
+            assert_eq!(d.dust_type, 157, "dust slot {i} type");
+            assert_eq!(d.position, center, "dust slot {i} at Center (jitter 0)");
+            assert_eq!(d.velocity, Vec2::new(0.5, 0.0), "velocity * 0.25");
+            assert!(d.no_gravity, "noGravity set after the spawn");
+            assert_eq!(d.scale, 1.4, "scale overwritten to 1.4");
+        }
+    }
+
+    /// c1969 — `Projectile.cs:58028` (1.4.6.2): the 344 tile-kill probe
+    /// calls `WorldGen.SolidTile` with no `InWorld` guard.
+    /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) returns `false` when
+    /// the `Tile[,]` index is out of range (the try/catch) and `true` only
+    /// for an in-array solid (or null) cell, so an out-of-world flake
+    /// survives the probe; an in-world solid tile under the next step still
+    /// kills.
+    #[test]
+    fn the_snowflake_tile_probe_is_false_out_of_bounds() {
+        let mut w = tr_core::World::new("t".into(), 64, 64);
+        // Out-of-bounds probes: negative Y (row -1) and X past the array.
+        for pos in [Vec2::new(16.0, -32.0), Vec2::new(64.0 * 16.0 + 1.0, 16.0)] {
+            let mut p = spear(343, Vec2::new(0.0, -1.0));
+            p.pos = pos;
+            ai_north_pole_snowflake(&mut p, &w, f32::NAN);
+            assert!(p.active, "OOB probe is not solid ({pos:?})");
+            assert_eq!(p.local_ai[1], 1.0, "the arm ran past the probe");
+        }
+        // In-array solid tile under the next step: pos (16,15), vel (0,1) →
+        // ny 16 → row 16/16 + 1 = 2; x 16/16 = 1 → tile (1, 2).
+        {
+            let t = w.tile_mut(1, 2).unwrap();
+            t.kind = 1; // Stone (TILE_SOLID)
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = spear(343, Vec2::new(0.0, 1.0));
+        p.pos = Vec2::new(16.0, 15.0);
+        ai_north_pole_snowflake(&mut p, &w, f32::NAN);
+        assert!(!p.active, "an in-world solid tile kills the flake");
+        assert_eq!(p.time_left, 0, "kill clears time_left");
+    }
+
+    /// The pool dispatch wires aiStyle 19 to the spear arm: one pool step
+    /// with an owner snapshot runs `ai_spears` through the dispatcher and
+    /// advances the age counter (`Projectile.cs:25738-25740` arm
+    /// aiStyle == 19 -> `AI_019_Spears`, `:46886-46895` `ai[0]++` and the
+    /// `itemAnimationMax` expiry). Without the snapshot the arm is skipped
+    /// (the orphan guard). The coverage pin
+    /// `s1_d_4c_every_rowed_style_has_exactly_one_live_arm` reads the source.
     #[test]
     fn the_spear_dispatches_through_the_pool() {
-        let mut pool = ProjectilePool::new();
         let mut w = tr_core::World::new("t".into(), 64, 64);
+        let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai(49, 200.0, 200.0, 3.7, 0.0, 8, 6.5, 0.0, 0.0)
             .unwrap();
-        // No owner snapshot → the dispatch's None-owner path holds the slot
-        // (the orphan guard). With an owner it would extend; here we only pin
-        // that the row exists and the slot is active pre-step.
-        assert!(pool.slots()[slot].active);
         assert_eq!(proj_data(49).unwrap().ai_style, 19);
-        let _ = &mut w;
+        pool.set_spear_owner(Some(owner_at(Vec2::new(200.0, 200.0), 20, 30)));
+        let mut rng = RecordRng::default();
+        pool.update(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            None,
+            crate::projectile::YoyoInputs::default(),
+            crate::projectile::FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+        );
+        // The dispatched arm incremented ai[0] and set direction from the
+        // snapshot (`:46683`, `:46886-46895`).
+        assert!(pool.slots()[slot].active);
+        assert_eq!(
+            pool.slots()[slot].ai[0], 1.0,
+            "ai_spears ran through the pool dispatch"
+        );
+        assert_eq!(pool.slots()[slot].direction, 1, "direction = player.direction");
+        // Expiry through the dispatcher: ai[0] 29 -> 30 >= itemAnimationMax 30.
+        pool.slots_mut()[slot].ai[0] = 29.0;
+        pool.update(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            None,
+            crate::projectile::YoyoInputs::default(),
+            crate::projectile::FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+        );
+        assert!(!pool.slots()[slot].active, "the spear expires at itemAnimationMax");
+        // No owner snapshot → the dispatch's None-owner path skips the arm
+        // (the orphan guard): ai[0] stays 0 and the slot holds.
+        let mut orphan = ProjectilePool::new();
+        let oslot = orphan
+            .spawn_with_data_ai(49, 200.0, 200.0, 3.7, 0.0, 8, 6.5, 0.0, 0.0)
+            .unwrap();
+        orphan.update(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            None,
+            crate::projectile::YoyoInputs::default(),
+            crate::projectile::FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+        );
+        assert!(orphan.slots()[oslot].active, "orphan slot holds");
+        assert_eq!(orphan.slots()[oslot].ai[0], 0.0, "no owner snapshot → arm skipped");
     }
 }
