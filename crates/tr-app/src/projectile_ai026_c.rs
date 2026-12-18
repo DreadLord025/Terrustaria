@@ -868,23 +868,44 @@ fn ladder_solid_tile(world: &World, x: i32, y: i32) -> bool {
     solid_tile(world, x, y)
 }
 
+/// `HandleMovement`'s wet drag (`Projectile.cs:17656-17669`, the water arm
+/// `:17660-17668`; the shimmer/honey arms are byte-identical):
+/// scale the POST-collision velocity by the liquid factor, then restore each
+/// CHANGED axis to the full collision offset. The `projectile_wet::wet_drag`
+/// mirror is private to its module; c1892 keeps this local copy so the 266
+/// wet arm can pass the PRE-collision velocity (the C# `vector4`) instead of
+/// re-colliding the post-collision velocity.
+fn wet_drag(post: Vec2, before: Vec2, factor: f32) -> Vec2 {
+    let mut wet = post * factor;
+    if post.x != before.x {
+        wet.x = post.x;
+    }
+    if post.y != before.y {
+        wet.y = post.y;
+    }
+    wet
+}
+
 /// `HandleMovement`'s half for the 266 (`Projectile.cs:17469-19865`):
 /// the `Main.projPet[266]` fall-through decision (`:17479-17487` -
-/// false unless the owner's feet are 12+ px below the pet's), the dry
-/// collision branch - the >16 px/tick hoik step loop
-/// (`:17711-17846`, the `pirate_movement` port) else the single
+/// false unless the owner's feet are 12+ px below the pet's), the wet arm
+/// (`:17658-17669`: one `TileCollision` on the saved PRE-collision velocity
+/// with `ignoreDoors = Main.projPet[266] = true`, `:17493`, then
+/// `wetVelocity = post * factor` with each changed axis restored to the full
+/// collision offset), else the dry collision branch - the >16 px/tick hoik
+/// step loop (`:17711-17846`, the `pirate_movement` port) else the single
 /// `TileCollision` (`:17849`) - then the blocked-move chain: the
 /// CONSUMED `Next(3)` (`:17948`, module doc) and NO kill - the default
 /// `position += velocity; Kill()` (`:19851-19852`) sits inside the
 /// `!correctSlopeCollision` gate (`:18398`), which the 266's
 /// `Main.projPet` true closes: a blocked move only stops it (the
 /// `pirate_movement` precedent). Then `UpdatePosition`'s integrate
-/// (`:20445`) and its slope pass (`:20447-20474`, full box,
-/// `fall = false`). SKIPPED (ANALYSIS): the inner `SlopeCollision`
-/// passes (`correctSlopeCollision` true), the `SwitchTiles` plate
-/// presses (`:17788-17791`/`:19859-19864`, no plate layer), the
+/// (`:20439-20446`: `wet ? wetVelocity : velocity`) and its slope pass
+/// (`:20447-20474`, full box, `fall = false`). SKIPPED (ANALYSIS): the inner
+/// `SlopeCollision` passes (`correctSlopeCollision` true), the `SwitchTiles`
+/// plate presses (`:17788-17791`/`:19859-19864`, no plate layer), the
 /// tile-cut bodies (`:17910-17985`, no cutting layer - the ROLL stays).
-/// The `ignoreDoors = Main.projPet[266]` pass rides `tile_collision_ignore_doors`.
+/// Both the wet and dry tile passes ride `tile_collision_ignore_doors`.
 fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         // `:17476`'s gate - no tile pass, just the integrate (the
@@ -899,7 +920,28 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
     let last_velocity = p.vel;
     // `:17702-17710` - the step size clamp.
     let num2 = (p.w.min(p.h) as i32).clamp(3, 16) as f32;
-    if p.vel.length() > num2 {
+    // `:17658-17669` - the C# `else if (wet)` arm. It saves the
+    // PRE-collision velocity (`vector4 = velocity`), runs ONE
+    // `Collision.TileCollision` against the collision box with `flag6` both
+    // and `ignoreDoors = Main.projPet[266] = true` (`:17493`), assigns
+    // `velocity = post`, then builds `wetVelocity = post * factor` with each
+    // CHANGED axis restored to the full collision offset (`:17661-17668`).
+    // The hoik/dry branches are the C# `else`, so they never run while wet.
+    let mut wet_dispatch: Option<Vec2> = None;
+    if let Some(factor) = crate::projectile_wet::wet_factor(p) {
+        let before = p.vel;
+        let tc = crate::collision::tile_collision_ignore_doors(
+            world,
+            [p.pos.x, p.pos.y],
+            [before.x, before.y],
+            p.w,
+            p.h,
+            fall,
+            fall,
+        );
+        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        wet_dispatch = Some(wet_drag(p.vel, before, factor));
+    } else if p.vel.length() > num2 {
         // `:17711-17846` - the hoik step loop. `:17603`/`:17728` - the C#
         // query anchor `vector` (`Center - (colWidth, colHeight) *
         // resizeAnchor`, the 0.5/0.5 full box puts it ON `position`) is a
@@ -991,10 +1033,12 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
         // precedent). No kill, no extra step.
     }
     // `UpdatePosition` (`:20439-20446`) - `wet ? wetVelocity : velocity`.
-    // S1-P-i57: the wet branch rides `wet_velocity` (the `:17612-17655`
-    // factor on the POST-collision velocity — the collision pass above
-    // already resolved `p.vel`).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    // c1892: the wet displacement is the HandleMovement wet arm's
+    // `wetVelocity` built above (pre-collision velocity, one TileCollision,
+    // changed-axis restore); a dry tick integrates `p.vel`. Re-colliding the
+    // already-resolved velocity (the old `wet_velocity` call) compared the
+    // post-collision value against itself and halved the blocked offset.
+    p.pos += wet_dispatch.unwrap_or(p.vel);
     // `:20447-20474` - the slope pass: `correctSlopeCollision` is true
     // for the 266 via `Main.projPet` (`Main.cs:8739` -> `:707`) and the
     // tile pass above only reaches here with `tileCollide`; the `fall`
@@ -1394,5 +1438,94 @@ mod tests {
         );
         assert_ne!(pool.slots()[slot].pos, before, "the slime moves now");
         assert!(pool.slots()[slot].vel.x > 0.0, "it walks toward the owner");
+    }
+
+    /// c1892 / a07-045 (`Projectile.cs:17658-17669`): the wet
+    /// `HandleMovement` arm saves the PRE-collision velocity, runs ONE
+    /// `Collision.TileCollision`, and restores every CHANGED axis of
+    /// `wetVelocity` to the full collision offset (`:17661-17668`) instead of
+    /// scaling it by 0.5. The old `wet_velocity` re-collision halved the
+    /// blocked offset.
+    #[test]
+    fn the_wet_blocked_axis_keeps_the_full_collision_offset() {
+        let mut w = ground_world();
+        // A wall at tile x = 24 (px 384-400), rows 36-39 (px 576-640).
+        for y in 36..40 {
+            let i = w.index(24, y);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut slot = slime(401.0, 640.0 - 16.0); // 1 px off the wall
+        slot.wet = true;
+        slot.vel = Vec2::new(-3.2, -5.6);
+        let mut rng = RecordRng::default();
+        ground_movement(&mut slot, &w, 640.0, &mut rng);
+        // Pre-collision (-3.2, -5.6): the single TileCollision snaps X to
+        // the wall offset -1.0 (rx + 16 - pos.x = 400 - 401) and keeps the
+        // unblocked Y -5.6. X changed -> wetVelocity.X = -1.0 (not -0.5);
+        // Y unchanged -> wetVelocity.Y = -5.6 * 0.5 = -2.8.
+        assert!(
+            (slot.vel.x - -1.0).abs() < 1e-5,
+            "post-collision vel.x: {}",
+            slot.vel.x
+        );
+        assert!((slot.vel.y - -5.6).abs() < 1e-5, "vel.y: {}", slot.vel.y);
+        assert!(
+            (slot.pos.x - 400.0).abs() < 1e-4,
+            "the full 1.0 offset, not the halved 0.5: {}",
+            slot.pos.x
+        );
+        assert!(
+            (slot.pos.y - (624.0 - 2.8)).abs() < 1e-4,
+            "the unblocked axis stays scaled: {}",
+            slot.pos.y
+        );
+        assert_eq!(
+            rng.draws,
+            vec!["range(0,3)".to_string()],
+            "the blocked move still draws the :17948 Next(3)"
+        );
+    }
+
+    /// c1892 / a07-046 (`Projectile.cs:17659`, `:17493`): the wet
+    /// `TileCollision` passes `ignoreDoors = Main.projPet[266] = true`
+    /// (`Main.cs:9025`), so a closed door (tile 10) does not block the wet
+    /// 266 — the same `tile_collision_ignore_doors` predicate as the dry
+    /// pass.
+    #[test]
+    fn the_wet_tile_pass_ignores_closed_doors() {
+        let mut w = ground_world();
+        for y in 36..40 {
+            let i = w.index(24, y);
+            w.tiles[i] = Tile {
+                kind: 10, // closed door
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut slot = slime(401.0, 640.0 - 16.0);
+        slot.wet = true;
+        slot.vel = Vec2::new(-3.2, -5.6);
+        let mut rng = RecordRng::default();
+        ground_movement(&mut slot, &w, 640.0, &mut rng);
+        // The door is skipped: post == before, so wetVelocity =
+        // (-3.2, -5.6) * 0.5 = (-1.6, -2.8) and no blocked-move draw fires.
+        assert!(
+            (slot.vel.x - -3.2).abs() < 1e-5,
+            "the door does not block the velocity: {}",
+            slot.vel.x
+        );
+        assert!(
+            (slot.pos.x - (401.0 - 1.6)).abs() < 1e-4,
+            "the scaled free move: {}",
+            slot.pos.x
+        );
+        assert!(
+            rng.draws.is_empty(),
+            "an unblocked move draws no Next(3)"
+        );
     }
 }
