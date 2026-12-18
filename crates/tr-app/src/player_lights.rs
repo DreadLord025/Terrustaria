@@ -2,10 +2,10 @@
 //!
 //! C# `Lighting.AddLight` funnels every overload into
 //! `Lighting.AddLight(int i, int j, float r, float g, float b)`
-//! (`Lighting.cs:157-163`), which appends to the active engine's per-frame
+//! (`Lighting.cs:161-167`), which appends to the active engine's per-frame
 //! list behind `!Main.gamePaused && Main.netMode != 2`
-//! (`LightingEngine.cs:51-54`). The engine then max-merges that list onto the
-//! working light map (`LightingEngine.cs:208-235`), one frame late. There is
+//! (`LightingEngine.cs:51-57`). The engine then max-merges that list onto the
+//! working light map (`LightingEngine.cs:211-238`), one frame late. There is
 //! ONE list pair per engine — [`crate::entity_lights::EntityLights`] — and
 //! this family feeds the same pair as the item family
 //! (`entity_lights.rs::item_light`) and the NPC family (`npc_lights.rs`).
@@ -13,92 +13,92 @@
 //! Ported here — **32 of Player.cs's 46 `AddLight` call sites**, every
 //! RNG-free one (the remaining 14 are listed under "what stays dropped"):
 //!
-//! * **Shine (buff 11)** — `UpdateBuffs`' arm (`Player.cs:9993-9996`):
+//! * **Shine (buff 11)** — `UpdateBuffs`' arm (`Player.cs:10068-10071`):
 //!   `(int)(position.X + (float)(width / 2)) / 16` — the **int** division
 //!   inside the cast, so width 20 folds to exactly 10. The LIVE feed is
 //!   S1-E-7a's `entity_lights::shine_light`; this family's arm is a
 //!   documented skip (no double-feed), witnessed against the live feed.
-//! * **Inferno (116)** `:10215`, **Electrified (144)** `:10316`, **Ice
-//!   Barrier (62)** `:10466` — the other three buff-arm lights. Inferno's
+//! * **Inferno (116)** `:10290`, **Electrified (144)** `:10391`, **Ice
+//!   Barrier (62)** `:10541` — the other three buff-arm lights. Inferno's
 //!   and Electrified's RGBs also ride `buff_effects.rs`'s accumulator
 //!   (S1-E-7b); that accumulator has no consumer yet, so this module's
 //!   `buff_time > 0` scan is the live wiring — when the accumulator's scan
 //!   lands, these two arms move to it (the RGBs already agree).
 //! * **The Jellyfish Necklace family** — `UpdateEquips`' accessory walk
-//!   (`Player.cs:15224-15262`, reached by the slot-3..10
+//!   (`Player.cs:15325-15363`, reached by the slot-3..10
 //!   `ApplyEquipFunctional` loop `:13029-13035`): 1303 / 1860 light
 //!   (0.225, 0.05, 0.15) dry and (1.8, 0.4, 1.2) wet; 1861 the arctic pair.
 //!   `(int)Center.X / 16` truncates **before** dividing
 //!   ([`XAnchor::CenterTruncated`]).
-//! * **`ItemCheck_EmitHeldItemLight`** (`Player.cs:49810-50194`) — the
+//! * **`ItemCheck_EmitHeldItemLight`** (`Player.cs:50429-50889`) — the
 //!   held-light family: the biome torch (the `num3` → `num2` torch-id
-//!   chain `:49824-49893`, `TorchID.TorchColor` at full amount), the
+//!   chain `:50442-50512`, `TorchID.TorchColor` at full amount), the
 //!   candles 105/713, the Water/Peace/Shadow candles 148/3117/5322, the
 //!   glowsticks 282/286/3112/3002/4776/5643 and the Fairy Queen's magic
-//!   item 4952 (holdStyle 6 at rest, `:50563-50573`; while `itemAnimation`
-//!   runs the anchors are the live use-style ones, `:50712-50864` /
-//!   `:51349-51359`). `num` is the C#'s local `float num = 1f` (`:49812`,
+//!   item 4952 (holdStyle 6 at rest, `:51263-51276`; while `itemAnimation`
+//!   runs the anchors are the live use-style ones, `:51420-51567` /
+//!   `:52070-52083`). `num` is the C#'s local `float num = 1f` (`:50431`,
 //!   never rewritten), so every `x * num` product is the literal.
 //!
 //! **What stays dropped, exactly** (see ANALYSIS "Entity lights (S1-E-5)"):
 //!
 //! * **The dust halves are skipped, and the vanilla stream is the loser.**
-//!   `flag = this.stealth >= 1f` (`:49813`) is the dust gate, and
-//!   `Player.stealth` initialises to `1f` (`:1562`; the port's `player.rs`
+//!   `flag = this.stealth >= 1f` (`:50432`) is the dust gate, and
+//!   `Player.stealth` initialises to `1f` (`:1546`; the port's `player.rs`
 //!   field defaults to `1.0`), so `flag` is TRUE in the default case. The
 //!   torch / candle 105/713 / Water Candle 148 / Peace Candle 3117 arms
-//!   each draw `Main.rand.Next(maxValue)` per tick (`:49902`/`:49922`/
-//!   `:49950`/`:49965`/`:49988`/`:50003`/`:50027`/`:50042`; 30/20/10 by
-//!   arm, or 7 while `itemAnimation > 0`, `:49895-49899`/`:49943-49947`/
-//!   `:49981-49985`/`:50020-50024`), then on a 0 the `Next(3)` noGravity
-//!   roll plus `Dust.NewDust`'s own internals (`Dust.cs:114-148` pool roll,
-//!   `:170-175`/`:190` field rolls). The Shadow Candle 5322 arm
-//!   (`:50056-50068`) draws nothing. 3542's four-iteration `NewDust` loop
-//!   (`Next(2)`, `Utils.RandomVector2`, `NextFloat`, `:50152-50172`) and
+//!   each draw `Main.rand.Next(maxValue)` per tick (`:50521`/`:50546`/
+//!   `:50579`/`:50599`/`:50627`/`:50647`/`:50676`/`:50695`; 30/20/10 by
+//!   arm, or 7 while `itemAnimation > 0`, `:50514-50518`/`:50572-50576`/
+//!   `:50620-50624`/`:50669-50673`), then on a 0 the `Next(3)` noGravity
+//!   roll plus `Dust.NewDust`'s own internals (`Dust.cs:110-159` pool roll,
+//!   `:177-182`/`:197` field rolls). The Shadow Candle 5322 arm
+//!   (`:50713-50726`) draws nothing. 3542's four-iteration `NewDust` loop
+//!   (`Next(2)`, `Utils.RandomVector2`, `NextFloat`, `:50847-50867`) and
 //!   4952's `Next(40)` + `NextVector2Circular` + `NewDustPerfect`
-//!   (`:50182-50193`) sit behind the same `flag`. The port emits only the
+//!   (`:50877-50888`) sit behind the same `flag`. The port emits only the
 //!   `AddLight` half of each arm and consumes NONE of those draws, so a
 //!   held torch/candle/Shellphone/Fairy Queen item SHIFTS the
 //!   `UpdatePlayers` stream against vanilla — the stream is not exact
-//!   here. (The glowstick `if` arms, `:50070-50150`, and 4776's
-//!   `FloodFillTile`, `:50135`, draw nothing, so those kinds are
+//!   here. (The glowstick `if` arms, `:50727-50846`, and 4776's
+//!   `FloodFillTile`, `:50826`, draw nothing, so those kinds are
 //!   parity-safe.) Replaying the gate draws in the player tick — the
 //!   `player_dust.rs::gore_type_draws` pattern — is the behavioural fix;
-//!   its call site is the `ItemCheck` tail (`:42846-42849`) in
+//!   its call site is the `ItemCheck` tail (`:43257-43260`) in
 //!   `world_sim/editing.rs`, so it is NOT wired from this module yet. The
 //!   `AddLight` lines themselves are RNG-free and land.
-//! * **4776's `Utils.FloodFillTile` spread** (`:50135`) is not ported —
-//!   only the `AddLight(pos2, rgb)` line (`:50136`) lands. FloodFill
+//! * **4776's `Utils.FloodFillTile` spread** (`:50826`) is not ported —
+//!   only the `AddLight(pos2, rgb)` line (`:50827`) lands. FloodFill
 //!   writes the light map directly, not the entity list.
-//! * **5643's Rainbow Glowstick** reads `Main.DiscoR/G/B` (`:50140-50142`);
+//! * **5643's Rainbow Glowstick** reads `Main.DiscoR/G/B` (`:50831-50833`);
 //!   the port's `LightParams.disco` carries them.
 //! * **The light pets** (Fairy Bell / Wisp in a Bottle / Magic Lantern /
 //!   Suspicious Looking Tentacle / …) emit their lights from
 //!   `Projectile.AI`, not Player.cs — none of Player.cs's 46 sites is a
 //!   pet light; they belong to the projectile family (another worker).
-//!   **NightOwl (12)** sets `nightVision` only (`:9997-10000`) — no
+//!   **NightOwl (12)** sets `nightVision` only (`:10072-10075`) — no
 //!   `AddLight`, nothing to port.
 //! * The remaining **14 dropped sites** (each needs a mount/armor/stealth
-//!   system the port does not carry yet): the mount lights (`:21354`,
-//!   `:24495-24497` Rudolph's three-tile trail, `:45032`), the armor
+//!   system the port does not carry yet): the mount lights (`:21515`,
+//!   `:24674-24676` Rudolph's three-tile trail, `:45504`), the armor
 //!   lights (`UpdateArmorLights`, the three Vortex-stealth chains
-//!   `:31279`/`:31297`/`:31315`), the wing-28/27 lights (`:29547`,
-//!   `:36026`), the Snapping Stone trio (`:24575-24583`, gated on
+//!   `:31569`/`:31589`/`:31609`), the wing-28/27 lights (`:29790`,
+//!   `:36364`), the Snapping Stone trio (`:24753-24761`, gated on
 //!   `accSnappingStoneLightUp`), and the phase-blade held light
-//!   (`:44916`, needs `Item.GetPhaseColor`). The gemspark `essScale`
+//!   (`:45385`, needs `Item.GetPhaseColor`). The gemspark `essScale`
 //!   rows are WorldItem's (already documented).
 //!   `Mount.UpdateFrame`'s row `emitsLight` (`Mount.cs:3662-3666`, W7) and
 //!   the Pixie's unconditional case-61 fairy light (`:3669-3673`) are fed by
 //!   [`mount_light`] above.
 //! * `happyFunTorchTime` (the Torch God event, W4-f33) now has a port field
 //!   (`p.torch_god.happy_fun_torch_time`): the held-torch light gate
-//!   (`Player.cs:49817`) reads it — during the event the held torch emits
+//!   (`Player.cs:50436`) reads it — during the event the held torch emits
 //!   no light. `Player.UsingBiomeTorches`
-//!   (`Player.cs:3950-3959`) is `unlockedBiomeTorches &&
+//!   (`Player.cs:3937-3951`) is `unlockedBiomeTorches &&
 //!   builderAccStatus[11] == 0`; the port reads
 //!   `p.using_biome_torches()` — both halves wired, the builder toggle
 //!   flips on the live `DrawTorchBiomeSwapIcon` click
-//!   (`app/clicks.rs:4875-4876`, mirroring `Main.cs:43691`'s
+//!   (`app/clicks.rs:4875-4876`, mirroring `Main.cs:43718`'s
 //!   `builderAccStatus[11] = enabled ? 1 : 0`; the old "toggle folds to 0"
 //!   deviation retired).
 
@@ -112,8 +112,8 @@ use crate::player::{Player, WIDTH};
 
 /// The `AddLight` gate of `Player.ItemCheck` (`Player.cs:43257`):
 /// `!JustDroppedAnItem && IsAllowedToHoldItems`. `JustDroppedAnItem` is
-/// ported (S1-P-i51: the drop sets it, `Player.cs:5213`, the animation
-/// expiry clears it, `:43338-43339` — `p.just_dropped_an_item`).
+/// ported (S1-P-i51: the drop sets it, `Player.cs:5208`, the animation
+/// expiry clears it, `:43748-43751` — `p.just_dropped_an_item`).
 /// `IsAllowedToHoldItems` initialises true and `ResetEffects` re-sets it
 /// true (`Player.cs:2412`/`:18378`); the ONLY writers that clear it are
 /// the mount rows 55/56/61 (`Mount.cs:5203`/`:5208`, which also set
@@ -124,18 +124,18 @@ fn held_items_allowed(p: &Player) -> bool {
     !(p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61))
 }
 
-/// `Player.BiomeTorchHoldStyle` (`Player.cs:40291-40346`): the plain torch
+/// `Player.BiomeTorchHoldStyle` (`Player.cs:40688-40743`): the plain torch
 /// (8) becomes the biome torch while `UsingBiomeTorches`
-/// (`:3950-3959` — `unlockedBiomeTorches && builderAccStatus[11] == 0`;
+/// (`:3937-3951` — `unlockedBiomeTorches && builderAccStatus[11] == 0`;
 /// the port reads `p.using_biome_torches()`, the builder toggle wired by
 /// the `DrawTorchBiomeSwapIcon` click, W4-g21 batch 5 host 73). The caller
 /// passes `p.using_biome_torches()` (W4-f33 — the builder toggle click is
 /// LIVE, `app/clicks.rs:4875-4876`). The arm order is
 /// the C#'s verbatim — ALL twelve arms now live (W4-f33:
-/// `ZoneShimmer` `:40297` and `ZoneUndergroundDesert` `:40337` were skipped
+/// `ZoneShimmer` `:40694` and `ZoneUndergroundDesert` `:40734` were skipped
 /// while the `Zones` snapshot dropped the flags; the snapshot carries them
-/// now, `scene.rs::zones`). `ZoneLihzhardTemple` (`:40305`) rides
-/// `Zones.temple` and the remix-world desert arm (`:40341`) reads the
+/// now, `scene.rs::zones`). `ZoneLihzhardTemple` (`:40702`) rides
+/// `Zones.temple` and the remix-world desert arm (`:40738`) reads the
 /// world's REMIX seed flag (S1-P-i42: both restored — the pre-fix port
 /// dropped them, so a temple/remix torch held the wrong colour).
 pub(crate) fn biome_torch_hold_style(
@@ -145,55 +145,55 @@ pub(crate) fn biome_torch_hold_style(
     pos_y: f32,
     world: &tr_core::world::World,
 ) -> u16 {
-    // `:40293` — `!UsingBiomeTorches || itemType != 8` returns unchanged.
+    // `:40690` — `!UsingBiomeTorches || itemType != 8` returns unchanged.
     if !using_biome_torches || kind != 8 {
         return kind;
     }
-    // `:40297-40300` — the shimmer arm comes FIRST (the Aether torch 5353).
+    // `:40694-40697` — the shimmer arm comes FIRST (the Aether torch 5353).
     if zones.shimmer {
         return 5353;
     }
-    // `:40301-40304` — the dungeon arm comes BEFORE the temple/underworld.
+    // `:40698-40701` — the dungeon arm comes BEFORE the temple/underworld.
     if zones.dungeon {
         return 3004;
     }
-    // `:40305-40308` — `ZoneLihzhardTemple` → the Jungle torch 4388.
+    // `:40702-40705` — `ZoneLihzhardTemple` → the Jungle torch 4388.
     if zones.temple {
         return 4388;
     }
-    // `:40309` — below `Main.UnderworldLayer * 16` (`Main.cs:2790`:
+    // `:40706` — below `Main.UnderworldLayer * 16` (`Main.cs:3000`:
     // `maxTilesY - 200`).
     let underworld_px = (world.height - 200) as f32 * TILE_PX;
     if pos_y > underworld_px {
         return 433;
     }
     if zones.glowshroom {
-        return 5293; // `:40313-40316`
+        return 5293; // `:40710-40713`
     }
     if zones.hallow {
-        return 4387; // `:40317-40320`
+        return 4387; // `:40714-40717`
     }
     if zones.corrupt {
-        return 4385; // `:40321-40324`
+        return 4385; // `:40718-40721`
     }
     if zones.crimson {
-        return 4386; // `:40325-40328`
+        return 4386; // `:40722-40725`
     }
     if zones.snow {
-        return 974; // `:40329-40332`
+        return 974; // `:40726-40729`
     }
     if zones.jungle {
-        return 4388; // `:40333-40336`
+        return 4388; // `:40730-40733`
     }
-    // `:40337-40340` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // `:40734-40737` — `(ZoneDesert && (double)position.Y < Main.worldSurface * 16.0) ||
     // ZoneUndergroundDesert` (W4-f33: the underground half restored — the
     // `Zones` snapshot carries `underground_desert` now).
-    if (zones.desert && pos_y < world.world_surface as f32 * TILE_PX)
+    if (zones.desert && (pos_y as f64) < world.world_surface * TILE_PX as f64)
         || zones.underground_desert
     {
         return 4383;
     }
-    // `:40341-40344` — `ZoneDesert && Main.remixWorld`: the remix seed's
+    // `:40738-40741` — `ZoneDesert && Main.remixWorld`: the remix seed's
     // inverted world grows its desert below the surface line, so the
     // surface gate above never fires there.
     if zones.desert && world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
@@ -202,11 +202,11 @@ pub(crate) fn biome_torch_hold_style(
     kind
 }
 
-/// `Player.BiomeCampfireHoldStyle` (`Player.cs:40403-40458`): the campfire
+/// `Player.BiomeCampfireHoldStyle` (`Player.cs:40800-40855`): the campfire
 /// 966's biome conversion under `UsingBiomeTorches` — the cursor icon pass
-/// (`DrawInterface_40_InteractItemIcon`, `Main.cs:45053`) reads it. The arm
+/// (`DrawInterface_40_InteractItemIcon`, `Main.cs:46201-46217`) reads it. The arm
 /// order is the C#'s verbatim; all arms live — `Zones` carries `shimmer`
-/// (`:40409`) and `underground_desert` (`:40449`) (the
+/// (`:40806`) and `underground_desert` (`:40846`) (the
 /// `biome_torch_hold_style` snapshot precedent).
 pub(crate) fn biome_campfire_hold_style(
     kind: u16,
@@ -215,63 +215,63 @@ pub(crate) fn biome_campfire_hold_style(
     pos_y: f32,
     world: &tr_core::world::World,
 ) -> u16 {
-    // `:40405` — `!UsingBiomeTorches || itemType != 966` returns unchanged.
+    // `:40802` — `!UsingBiomeTorches || itemType != 966` returns unchanged.
     if !using_biome_torches || kind != 966 {
         return kind;
     }
-    // `:40409-40412` — the shimmer (Aether) arm comes FIRST.
+    // `:40806-40809` — the shimmer (Aether) arm comes FIRST.
     if zones.shimmer {
         return 5357;
     }
-    // `:40413-40416` — the glowshroom arm comes BEFORE the temple/dungeon
+    // `:40810-40813` — the glowshroom arm comes BEFORE the temple/dungeon
     // (the torch chain's order differs here).
     if zones.glowshroom {
         return 5299;
     }
-    // `:40417-40420` — `ZoneLihzhardTemple` → the Jungle campfire 4694.
+    // `:40814-40817` — `ZoneLihzhardTemple` → the Jungle campfire 4694.
     if zones.temple {
         return 4694;
     }
-    // `:40421-40424` — the dungeon arm.
+    // `:40818-40821` — the dungeon arm.
     if zones.dungeon {
         return 3724;
     }
-    // `:40425-40428` — below `Main.UnderworldLayer * 16` (`Main.cs:2790`:
+    // `:40822-40825` — below `Main.UnderworldLayer * 16` (`Main.cs:3000`:
     // `maxTilesY - 200`).
     let underworld_px = (world.height - 200) as f32 * TILE_PX;
     if pos_y > underworld_px {
         return 3047;
     }
     if zones.hallow {
-        return 4693; // `:40429-40432`
+        return 4693; // `:40826-40829`
     }
     if zones.corrupt {
-        return 4691; // `:40433-40436`
+        return 4691; // `:40830-40833`
     }
     if zones.crimson {
-        return 4692; // `:40437-40440`
+        return 4692; // `:40834-40837`
     }
     if zones.snow {
-        return 3048; // `:40441-40444`
+        return 3048; // `:40838-40841`
     }
     if zones.jungle {
-        return 4694; // `:40445-40448`
+        return 4694; // `:40842-40845`
     }
-    // `:40449-40452` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // `:40846-40849` — `(ZoneDesert && (double)position.Y < Main.worldSurface * 16.0) ||
     // ZoneUndergroundDesert`; the `Zones` snapshot carries both flags.
-    if (zones.desert && pos_y < world.world_surface as f32 * TILE_PX)
+    if (zones.desert && (pos_y as f64) < world.world_surface * TILE_PX as f64)
         || zones.underground_desert
     {
         return 4689;
     }
-    // `:40453-40456` — `ZoneDesert && Main.remixWorld`.
+    // `:40850-40853` — `ZoneDesert && Main.remixWorld`.
     if zones.desert && world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
         return 4689;
     }
     kind
 }
 
-/// The `num3` → `num2` torch-id chain (`Player.cs:49824-49893`): the
+/// The `num3` → `num2` torch-id chain (`Player.cs:50442-50512`): the
 /// biome-torch hold style maps to its `TorchID` row. The final
 /// `num3 >= 427` arm covers 427-432 (the six gem torches) as
 /// `num3 - 426`; the explicit arms above it shadow the ids they name.
@@ -296,22 +296,22 @@ fn torch_id_for_hold_style(style: u16) -> i32 {
         n if n >= 427 => n as i32 - 426,
         _ => 0,
     };
-    // `:49892` — `MathHelper.Clamp(num2, 0, TorchID.Count - 1)`.
+    // `:50511` — `MathHelper.Clamp(num2, 0, TorchID.Count - 1)`.
     id.clamp(0, crate::luck::TORCH_ID_COUNT as i32 - 1)
 }
 
 /// The held item's `itemLocation` at **rest** for the lights' arms —
-/// `ItemCheck_ApplyHoldStyle` (`Player.cs:50240-50585`). Every lit kind
+/// `ItemCheck_ApplyHoldStyle` (`Player.cs:50935-51288`). Every lit kind
 /// except 4952 has `holdStyle = 1` (Item.cs SetDefaults), so the generic
-/// arm (`:50400-50414`) places them — the same anchor the draw layer uses
+/// arm (`:51096-51110`) places them — the same anchor the draw layer uses
 /// (`render/player_layers.rs::hold_item_placement`). The glowstick
-/// X nudges (`:50405`/`:50410`) are the C#'s: 282/286/3112/4776/5643 shift
+/// X nudges (`:51101`/`:51106`) are the C#'s: 282/286/3112/4776/5643 shift
 /// `-2·dir`, the Spelunker Glowstick 3002 `-4·dir`. The `Y += 4`/`Y += 2`
-/// in that block (`:50406`/`:50411`) are dead — `:50414` unconditionally
+/// in that block (`:51102`/`:51107`) are dead — `:51110` unconditionally
 /// sets `itemLocation.Y = position.Y + 24 + mountOffset` after it, so the
 /// Y is the same for every kind.
 /// **4952 has `holdStyle = 6`** (Item.cs case 4952): its location comes
-/// from the `:50563-50573` arm — `Center.X + 8·dir`,
+/// from the `:51263-51276` arm — `Center.X + 8·dir`,
 /// `position.Y + 40 − 2 + mountOffset`, plus the headgear-row offset
 /// (`Main.OffsetsPlayerHeadgear[bodyFrame.Y / 56]`, X = 0 always).
 /// `frame_w` is the held item's atlas frame width (the draw's
@@ -319,7 +319,7 @@ fn torch_id_for_hold_style(style: u16) -> i32 {
 fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     let dir = p.facing as f32;
     if kind == 4952 {
-        // `:50568-50570` — holdStyle 6.
+        // `:51268-51270` — holdStyle 6.
         let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
         return Vec2::new(
             p.x + WIDTH * 0.5 + 8.0 * dir,
@@ -329,25 +329,25 @@ fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     let mut x = p.x + WIDTH * 0.5 + (frame_w * 0.5 + 2.0) * dir;
     match kind {
         282 | 286 | 3112 | 4776 | 5643 => {
-            x -= dir * 2.0; // `:50405`
+            x -= dir * 2.0; // `:51101`
         }
         3002 => {
-            x -= 4.0 * dir; // `:50410`
+            x -= 4.0 * dir; // `:51106`
         }
         _ => {}
     }
-    // `:50414` — the unconditional `Y = position.Y + 24 + mountOffset`
+    // `:51110` — the unconditional `Y = position.Y + 24 + mountOffset`
     // (mountOffset folds to 0) discards the block's `Y += 4`/`+= 2`.
     Vec2::new(x, p.y + 24.0)
 }
 
 /// The held item's **live** `itemLocation` for the light arms (B470-2). C#
-/// `AnimatePlayerAndGetItemFrame` (`Player.cs:43372-43387`) recomputes the
+/// `AnimatePlayerAndGetItemFrame` (`Player.cs:43783-43798`) recomputes the
 /// field every tick — `ItemCheck_ApplyUseStyle` while `itemAnimation > 0`,
 /// `ItemCheck_ApplyHoldStyle` at rest — and `ItemCheck_EmitHeldItemLight`
-/// (`:49810`) then reads it, so the light follows a swung torch/candle.
+/// (`:50429`) then reads it, so the light follows a swung torch/candle.
 /// Every lit kind but 4952 is `useStyle = 1` (the generic swing arm,
-/// `:50712-50864`); 4952's `useStyle = 14` arm is `:51349-51359`.
+/// `:51420-51567`); 4952's `useStyle = 14` arm is `:52070-52083`.
 fn held_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     if p.frame_inputs.swing_active {
         if kind == 4952 {
@@ -361,14 +361,14 @@ fn held_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
 }
 
 /// `ItemCheck_ApplyUseStyle`'s useStyle-1 generic `itemLocation`
-/// (`Player.cs:50712-50864`). The lit kinds' `Item_<id>` sprites are all
+/// (`Player.cs:51420-51567`). The lit kinds' `Item_<id>` sprites are all
 /// under the cascade's first 32 px height threshold (the torches, candles
 /// and glowsticks are small icons), so it always takes its `10` row; the
 /// light feed carries only the frame WIDTH, so pin that `<= 32` bound
 /// (`swing_height_num`, `melee_swing.rs`). `mountOffset` folds to 0 like
 /// the rest anchor (the module convention).
 fn swing_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
-    // `:50775`/`:50831` — the first height threshold is `> 32`.
+    // `:51483`/`:51539` — the first height threshold is `> 32`.
     const LIT_FRAME_H_BOUND: f32 = 32.0;
     let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
     let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
@@ -389,10 +389,10 @@ fn swing_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
 }
 
 /// 4952's `ItemCheck_ApplyUseStyle` `useStyle = 14` arm
-/// (`Player.cs:51349-51359`): `Center.X + 6·dir`,
+/// (`Player.cs:52070-52083`): `Center.X + 6·dir`,
 /// `position.Y + 40 − 8 + mountOffset` (folded to 0), plus the
 /// headgear-row offset. The at-rest holdStyle-6 anchor is
-/// [`rest_item_location`] (`:50568-50570`).
+/// [`rest_item_location`] (`:51268-51270`).
 fn fairy_queen_use_location(p: &Player) -> Vec2 {
     let dir = p.facing as f32;
     let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
@@ -402,22 +402,22 @@ fn fairy_queen_use_location(p: &Player) -> Vec2 {
     )
 }
 
-/// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:140-143`):
+/// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:139-142`):
 /// `(int)(v / 16f)` per axis — truncate the quotient, not the pixel.
 fn light_tile(v: Vec2) -> (i32, i32) {
     ((v.x / TILE_PX) as i32, (v.y / TILE_PX) as i32)
 }
 
-/// The buff-arm lights of `Player.UpdateBuffs` (`Player.cs:9993-10466`),
+/// The buff-arm lights of `Player.UpdateBuffs` (`Player.cs:10068-10541`),
 /// in slot order like the C#'s `for j` scan. Returns the (tile x, tile y,
 /// rgb) triples the arms add this tick.
 ///
-/// * Shine 11 (`:9995`): `(int)(position.X + (float)(width / 2)) / 16` —
+/// * Shine 11 (`:10070`): `(int)(position.X + (float)(width / 2)) / 16` —
 ///   SKIPPED here: S1-E-7a's `entity_lights::shine_light` is the live
 ///   feed (same anchor form); emitting twice would double-feed.
-/// * Inferno 116 (`:10215`) / Ice Barrier 62 (`:10466`):
+/// * Inferno 116 (`:10290`) / Ice Barrier 62 (`:10541`):
 ///   `(int)(Center.X / 16f)` — truncate the quotient.
-/// * Electrified 144 (`:10316`): `(int)Center.X / 16` — truncate first.
+/// * Electrified 144 (`:10391`): `(int)Center.X / 16` — truncate first.
 /// * Ice Barrier's half-life gate (`:10539`): `statLife <= statLifeMax2 *
 ///   0.5` — the buff-modified EFFECTIVE cap (`stat_life_max2`, the stat
 ///   `buff_effects_boosters.rs` reads; Lifeforce raises it above `max_hp`),
@@ -431,27 +431,27 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             continue;
         }
         match bt {
-            // `:9993-9996` — Shine. The LIVE feed is S1-E-7a's
+            // `:10068-10071` — Shine. The LIVE feed is S1-E-7a's
             // `entity_lights::shine_light` (draw.rs feeds it before this
             // family); emitting it here too would double-feed the same
             // `EntityLights` pair. Skipped in the feed path only — the
             // module's own witness tests still pin the C# int-division
             // anchor form (`width / 2` = 20 → 10, height 42 → 21).
             11 => {}
-            // `:10212-10215` — Inferno: the flag arm's light half (the
+            // `:10287-10290` — Inferno: the flag arm's light half (the
             // RGB matches `buff_effects.rs::DebuffEffects.inferno_light`).
             116 => {
                 let x = tile_x(pos, WIDTH, XAnchor::Center);
                 let y = tile_y(pos, p.height, XAnchor::Center);
                 out.push((x, y, [0.65, 0.4, 0.1]));
             }
-            // `:10313-10316` — Electrified.
+            // `:10388-10391` — Electrified.
             144 => {
                 let x = tile_x(pos, WIDTH, XAnchor::CenterTruncated);
                 let y = tile_y(pos, p.height, XAnchor::CenterTruncated);
                 out.push((x, y, [0.3, 0.8, 1.1]));
             }
-            // `:10462-10466` — Ice Barrier, only at half life or below.
+            // `:10537-10541` — Ice Barrier, only at half life or below.
             62 => {
                 if p.hp as f64 <= p.stat_life_max2 as f64 * 0.5 {
                     let x = tile_x(pos, WIDTH, XAnchor::Center);
@@ -466,7 +466,7 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 }
 
 /// The Jellyfish Necklace family's accessory lights
-/// (`Player.UpdateEquips`, `Player.cs:15224-15262`): one light per worn
+/// (`Player.UpdateEquips`, `Player.cs:15325-15363`): one light per worn
 /// kind, `(int)Center.X / 16` (truncate first), dry/wet colour pairs.
 /// The C# reaches `ApplyEquipFunctional` through the **slot-3..10**
 /// accessory loop (`:13029-13035`), gated per slot by
@@ -490,7 +490,7 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             continue;
         }
         let rgb = match kind {
-            // `:15224-15234` — the Jellyfish Necklace.
+            // `:15325-15335` — the Jellyfish Necklace.
             1303 => {
                 if p.wet {
                     [1.8, 0.4, 1.2]
@@ -498,7 +498,7 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
                     [0.225, 0.05, 0.15]
                 }
             }
-            // `:15235-15247` — the Jellyfish Diving Gear (same colours).
+            // `:15336-15348` — the Jellyfish Diving Gear (same colours).
             1860 => {
                 if p.wet {
                     [1.8, 0.4, 1.2]
@@ -506,7 +506,7 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
                     [0.225, 0.05, 0.15]
                 }
             }
-            // `:15248-15262` — the Arctic Diving Gear (the blue pair).
+            // `:15349-15363` — the Arctic Diving Gear (the blue pair).
             1861 => {
                 if p.wet {
                     [0.4, 1.2, 1.8]
@@ -521,13 +521,13 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     out
 }
 
-/// `Player.ItemCheck_EmitHeldItemLight` (`Player.cs:49810-50194`): the
+/// `Player.ItemCheck_EmitHeldItemLight` (`Player.cs:50429-50889`): the
 /// held item's light contributions this tick, in the C#'s arm order.
 ///
 /// `kind` is the selected item (0/empty = no light), `frame_w` its atlas
 /// frame width (`heldItemFrame.Width`, the live anchor's X base). The dust
 /// halves are skipped wholesale (module docs) — no arm here draws RNG.
-/// `RotatedRelativePoint` (`Player.cs:4225-4251`) rides the player's own
+/// `RotatedRelativePoint` (`Player.cs:4212-4239`) rides the player's own
 /// ported method, so the sleeping/grav/mount folds match the draw.
 pub(crate) fn held_item_lights(
     p: &Player,
@@ -539,13 +539,13 @@ pub(crate) fn held_item_lights(
 ) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = Vec::new();
     if kind == 0 || !held_items_allowed(p) || p.just_dropped_an_item || p.pulley {
-        // Every arm below gates on `!this.pulley` (`:49817` etc.); the
-        // one exception (4952) gates on it too (`:50174`).
+        // Every arm below gates on `!this.pulley` (`:50436` etc.); the
+        // one exception (4952) gates on it too (`:50869`).
         return out;
     }
     let dir = p.facing as f32;
     let loc = held_item_location(p, kind, frame_w);
-    // `pos` — `ApplyItemPositionOffsetFromMount` (`:49816`): zero while
+    // `pos` — `ApplyItemPositionOffsetFromMount` (`:50435`): zero while
     // unmounted; the port's mount offset table is unported (folds to 0).
     let pos = Vec2::ZERO;
     let mut emit = |v: Vec2, rgb: [f32; 3]| {
@@ -553,7 +553,7 @@ pub(crate) fn held_item_lights(
         out.push((x, y, rgb));
     };
 
-    // `:49817-49940` — the torch family: `(Torches[type] && !wet) ||
+    // `:50436-50569` — the torch family: `(Torches[type] && !wet) ||
     // WaterTorches[type]`, `!pulley && !happyFunTorchTime` (W4-f33: the
     // event flag now exists — during the Torch God event the held torch
     // emits no light, the favor burn).
@@ -563,7 +563,7 @@ pub(crate) fn held_item_lights(
         let style = biome_torch_hold_style(kind, p.using_biome_torches(), zones, p.y, world);
         let id = torch_id_for_hold_style(style);
         let rgb = tr_core::tile_light::torch_color(id, params);
-        // `:49918` / `:49938` — the light rides `velocity` (the dust
+        // `:50537` / `:50562` — the light rides `velocity` (the dust
         // anchor does not); ±12 off the item location, -14 up.
         let off = if dir < 0.0 { -12.0 } else { 12.0 };
         emit(
@@ -572,25 +572,25 @@ pub(crate) fn held_item_lights(
         );
     }
 
-    // `:49941-50069` — the candle else-if chain.
+    // `:50570-50726` — the candle else-if chain.
     if (kind == 105 || kind == 713) && !p.wet {
-        // `:49961` / `:49976` — the plain candles: -16/+6, (1, .95, .8).
+        // `:50590` / `:50610` — the plain candles: -16/+6, (1, .95, .8).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
             [1.0, 0.95, 0.8],
         );
     } else if kind == 148 {
-        // `:49999` / `:50014` — the Water Candle: (0, .5, 1).
+        // `:50638` / `:50658` — the Water Candle: (0, .5, 1).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
             [0.0, 0.5, 1.0],
         );
     } else if kind == 3117 && !p.wet {
-        // `:50017-50054` — the Peace Candle nudges the location itself
-        // (`:50019` `itemLocation.X -= direction * 4`); the light rides
-        // `velocity.X` (`:50038` / `:50053`) but NOT the mount `+ pos`.
+        // `:50666-50712` — the Peace Candle nudges the location itself
+        // (`:50668` `itemLocation.X -= direction * 4`); the light rides
+        // `velocity.X` (`:50687` / `:50706`) but NOT the mount `+ pos`.
         let loc = Vec2::new(loc.x - dir * 4.0, loc.y);
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
@@ -598,8 +598,8 @@ pub(crate) fn held_item_lights(
             [0.9, 0.1, 0.75],
         );
     } else if kind == 5322 && !p.wet {
-        // `:50056-50068` — the Shadow Candle: (.2, .3, .32); rides
-        // `velocity.X`, no mount `+ pos` (`:50063` / `:50067`).
+        // `:50713-50726` — the Shadow Candle: (.2, .3, .32); rides
+        // `velocity.X`, no mount `+ pos` (`:50720` / `:50724`).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0),
@@ -607,10 +607,10 @@ pub(crate) fn held_item_lights(
         );
     }
 
-    // `:50070-50122` — the glowstick `if`s (not else-if: each is its own
+    // `:50727-50813` — the glowstick `if`s (not else-if: each is its own
     // statement, but the kinds are disjoint so only one fires).
     if kind == 282 {
-        // `:50074` / `:50078` — the Glowstick: (.7, 1, .8).
+        // `:50736` / `:50745` — the Glowstick: (.7, 1, .8).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -618,7 +618,7 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 3002 {
-        // `:50761-50763` / `:50088` / `:50092` — the Spelunker Glowstick:
+        // `:50750-50752` / `:50757` / `:50763` — the Spelunker Glowstick:
         // (1.05, .95, .55). The `spelunkerTimer` half (`:50765-50770`)
         // is the ore-spot helper, NOT a light: the ported
         // `SpelunkerProjectileHelper::held_3002_tick`
@@ -633,7 +633,7 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 286 {
-        // `:50105` / `:50109` — the Sticky Glowstick: (.7, .8, 1).
+        // `:50781` / `:50790` — the Sticky Glowstick: (.7, .8, 1).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -641,7 +641,7 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 3112 {
-        // `:50116` / `:50120` — the Bouncy Glowstick: (1, .6, .85).
+        // `:50802` / `:50811` — the Bouncy Glowstick: (1, .6, .85).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -649,8 +649,8 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 4776 {
-        // `:50123-50136` — the Fairy Glowstick: (.9, .35, 1). The
-        // `FloodFillTile` spread (`:50135`) is dropped (module docs);
+        // `:50814-50828` — the Fairy Glowstick: (.9, .35, 1). The
+        // `FloodFillTile` spread (`:50826`) is dropped (module docs);
         // the `AddLight` line lands at the same rotated point.
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
@@ -659,7 +659,7 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 5643 {
-        // `:50138-50150` — the Rainbow Glowstick: `Main.DiscoR/G/B / 255`.
+        // `:50829-50846` — the Rainbow Glowstick: `Main.DiscoR/G/B / 255`.
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -670,15 +670,15 @@ pub(crate) fn held_item_lights(
             ],
         );
     }
-    // `:50152-50173` — 3542 (the Shellphone's beacon) is dust-only
+    // `:50847-50868` — 3542 (the Shellphone's beacon) is dust-only
     // (four `Dust.NewDust` draws, no `AddLight`) — skipped wholesale.
     if kind == 4952 && !p.petting.is_petting {
-        // `:50174-50181` — the Fairy Queen's magic item: the light rides
+        // `:50869-50876` — the Fairy Queen's magic item: the light rides
         // `itemLocation + (8·dir, -10·gravDir)` (gravDir = 1 in the port)
         // on top of the live anchor (`held_item_location` — the
         // holdStyle-6 rest arm or the useStyle-14 use arm),
         // colour (1, .7, .8) × 1.3. W4-g10 FINAL: the `petting.isPetting`
-        // gate is LIVE (`:50174` refuses while petting); the `Next(40)`
+        // gate is LIVE (`:50869` refuses while petting); the `Next(40)`
         // dust half is skipped.
         let v = loc + Vec2::new(8.0 * dir, -10.0) + pos;
         emit(v, [1.0 * 1.3, 0.7 * 1.3, 0.8 * 1.3]);
@@ -688,8 +688,8 @@ pub(crate) fn held_item_lights(
 
 /// The frame feed's whole player family: buff lights + accessory lights +
 /// the held-item lights, in that order. The C# runs the buff scan inside
-/// `UpdateBuffs` (`:25566`), the accessory walk inside `UpdateEquips`
-/// (`:25633`) and the held light inside `ItemCheck` — all before the draw;
+/// `UpdateBuffs` (`:25747`), the accessory walk inside `UpdateEquips`
+/// (`:25814`) and the held light inside `ItemCheck` — all before the draw;
 /// the port collects them after the step like the item/NPC feeds. No arm
 /// draws RNG, so the placement cannot move any stream.
 pub(crate) fn player_lights(
@@ -725,7 +725,11 @@ fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
     let kind = p.mount.kind();
     let row = crate::mount::mount_data(kind)?;
     let (cx, cy) = p.center();
-    let (tx, ty) = ((cx / 16.0) as i32, (cy / 16.0) as i32);
+    // `Mount.cs:3664`/`:3671` -> `Center.ToTileCoordinates()`
+    // (`Utils.cs:1891-1894`): `(int)v >> 4` per axis, NOT truncating
+    // `(v / 16) as i32` — they differ for negative non-multiples of 16
+    // (Center.Y = -5 -> C# -1, truncation 0).
+    let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
     if row.emits_light {
         return Some((
             tx,
@@ -817,7 +821,7 @@ mod tests {
 
     #[test]
     fn shine_is_skipped_here_and_agrees_with_the_live_feed() {
-        // `:9995` — `(int)(position.X + (float)(width / 2)) / 16`: the
+        // `:10070` — `(int)(position.X + (float)(width / 2)) / 16`: the
         // int division makes width 20 fold to 10. At (160, 176):
         // x = (160+10)/16 = 10, y = (176+21)/16 = 12. The LIVE feed is
         // S1-E-7a's `entity_lights::shine_light` — this family skips
@@ -854,7 +858,7 @@ mod tests {
 
     #[test]
     fn inferno_and_electrified_use_their_own_anchor_forms() {
-        // Inferno `:10215` truncates the quotient; Electrified `:10316`
+        // Inferno `:10290` truncates the quotient; Electrified `:10391`
         // truncates the pixel first. At a fractional centre they differ.
         let mut p = player();
         p.x = 150.5; // centre x = 160.5
@@ -921,11 +925,18 @@ mod tests {
         // The Drill (8) keeps its row colour.
         p.mount.set_mount(8, false);
         assert_eq!(mount_light(&p), Some((10, 12, [0.3, 0.3, 0.4])));
+        // `Mount.cs:3664`/`:3671` -> `Center.ToTileCoordinates()`
+        // (`Utils.cs:1891-1894`): `(int)v >> 4`. A negative non-multiple of
+        // 16 floors on the high bits: Center (-15, -4) -> tile (-1, -1);
+        // truncating `(v / 16) as i32` would have given (0, 0).
+        p.x = -25.0; // Center.X = -25 + 10 = -15
+        p.y = -25.0; // Center.Y = -25 + 21 = -4
+        assert_eq!(mount_light(&p), Some((-1, -1, [0.3, 0.3, 0.4])));
     }
 
     #[test]
     fn night_owl_emits_no_light() {
-        // `:9997-10000` — NightOwl sets nightVision only.
+        // `:10072-10075` — NightOwl sets nightVision only.
         let mut p = player();
         p.buffs.buff_type[0] = 12;
         p.buffs.buff_time[0] = 600;
@@ -1027,19 +1038,19 @@ mod tests {
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(20, &params()));
         // Below the underworld line the Demon torch wins over everything
-        // except the dungeon (`:40301` comes before `:40309`).
+        // except the dungeon (`:40698` comes before `:40706`).
         p.y = (w.height - 100) as f32 * TILE_PX;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(7, &params()));
-        // The dungeon arm (`:40301-40304`) shadows even the underworld.
+        // The dungeon arm (`:40698-40701`) shadows even the underworld.
         z.dungeon = true;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(13, &params()));
     }
 
-    /// W4-f33 — the RESTORED hold arms: shimmer (`:40297-40300`, the Aether
+    /// W4-f33 — the RESTORED hold arms: shimmer (`:40694-40697`, the Aether
     /// torch 5353 → id 23) shadows everything; the underground-desert half
-    /// of `:40337` converts below the surface line without the remix seed.
+    /// of `:40734` converts below the surface line without the remix seed.
     #[test]
     fn w4_f33_the_shimmer_and_underground_desert_hold_arms() {
         let mut p = player();
@@ -1055,29 +1066,29 @@ mod tests {
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(23, &params()));
         // Underground desert: below the surface line, no remix, no snow —
-        // the `|| ZoneUndergroundDesert` half fires (`:40337`).
+        // the `|| ZoneUndergroundDesert` half fires (`:40734`).
         let mut z = zones();
         z.underground_desert = true;
         p.y = (w.world_surface as f32 + 10.0) * TILE_PX;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(16, &params()));
-        // The jungle arm (`:40333-40336`) → 4388 → id 21.
+        // The jungle arm (`:40730-40733`) → 4388 → id 21.
         let mut z = zones();
         z.jungle = true;
         p.y = 176.0;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(21, &params()));
-        // The temple arm (`:40305-40308`) shares the jungle torch 4388.
+        // The temple arm (`:40702-40705`) shares the jungle torch 4388.
         let mut z = zones();
         z.temple = true;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(21, &params()));
-        // The glowshroom arm (`:40313-40316`) → 5293 → id 22.
+        // The glowshroom arm (`:40710-40713`) → 5293 → id 22.
         let mut z = zones();
         z.glowshroom = true;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(22, &params()));
-        // The corrupt/crimson pair (`:40321-40328`) → 4385/4386 → 18/19.
+        // The corrupt/crimson pair (`:40718-40725`) → 4385/4386 → 18/19.
         let mut z = zones();
         z.corrupt = true;
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
@@ -1088,11 +1099,27 @@ mod tests {
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(19, &params()));
     }
 
+    /// c1472 — the desert surface gate is a DOUBLE compare in C#
+    /// (`Player.cs:40734`/`:40846`: `(ZoneDesert && (double)position.Y <
+    /// Main.worldSurface * 16.0)`). At the f32-rounded surface line the old
+    /// f32 compare refused the gate; the f64 compare opens it because
+    /// 3200.0 < 200.000001 * 16.0 (the f32 product rounds down to 3200.0).
+    #[test]
+    fn biome_desert_surface_compare_is_f64_like_csharp() {
+        let mut w = World::new("t".into(), 64, 800);
+        w.world_surface = 200.000001; // f32-rounds down to 200.0
+        let pos_y = 3200.0;
+        let mut z = zones();
+        z.desert = true;
+        assert_eq!(biome_torch_hold_style(8, true, z, pos_y, &w), 4383);
+        assert_eq!(biome_campfire_hold_style(966, true, z, pos_y, &w), 4689);
+    }
+
     #[test]
     fn the_biome_torch_needs_the_torch_god_unlock() {
-        // `UsingBiomeTorches` (`:3950-3959`) reads `unlockedBiomeTorches`
+        // `UsingBiomeTorches` (`:3937-3951`) reads `unlockedBiomeTorches`
         // first — without the unlock the plain torch stays plain even in
-        // a biome zone (`:40293` returns the item type unchanged).
+        // a biome zone (`:40690` returns the item type unchanged).
         let mut p = player();
         p.x = 160.0;
         p.y = 176.0;
@@ -1105,11 +1132,11 @@ mod tests {
     }
 
     /// W4-f33 — the builder-toggle half of `UsingBiomeTorches`
-    /// (`Player.cs:3958`): the unlock alone is not enough —
+    /// (`Player.cs:3945`): the unlock alone is not enough —
     /// `builderAccStatus[11] == 1` (the toggle OFF) keeps the plain torch
     /// plain even with the favor used. The 5043 use sets the slot to 0
-    /// (`:45232` → the setter `:3960-3963`); the toggle click is LIVE
-    /// (`app/clicks.rs:4875-4876` mirroring `Main.cs:43691`), so this
+    /// (`:45704` → the setter `:3947-3950`); the toggle click is LIVE
+    /// (`app/clicks.rs:4875-4876` mirroring `Main.cs:43718`), so this
     /// pins the current gate, not a future shape.
     #[test]
     fn w4_f33_the_builder_toggle_gates_the_hold_conversion() {
@@ -1125,12 +1152,12 @@ mod tests {
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(9, &params()));
         // Toggle OFF (`builderAccStatus[11] = 1`): the property reads
-        // false (`:3958`) and the torch stays plain (`:40293`).
+        // false (`:3945`) and the torch stays plain (`:40690`).
         p.builder_acc_status[11] = 1;
         assert!(!p.using_biome_torches());
         let lights = held_item_lights(&p, 8, 20.0, z, &w, &params());
         assert_eq!(lights[0].2, tr_core::tile_light::torch_color(0, &params()));
-        // The setter pair (`:3960-3963`): true → 0, false → 1.
+        // The setter pair (`:3947-3950`): true → 0, false → 1.
         p.set_using_biome_torches(true);
         assert_eq!(p.builder_acc_status[11], 0);
         p.set_using_biome_torches(false);
@@ -1143,7 +1170,7 @@ mod tests {
 
     #[test]
     fn w4_f33_the_torch_god_event_kills_the_held_torch_light() {
-        // `Player.cs:49817` — `!happyFunTorchTime`: during the Torch God
+        // `Player.cs:50436` — `!happyFunTorchTime`: during the Torch God
         // event the held torch (plain OR water) emits no light. The candle
         // family is unaffected (the gate is torch-only).
         let mut p = player();
@@ -1164,7 +1191,7 @@ mod tests {
         assert_eq!(held_item_lights(&p, 8, 20.0, zones(), &w, &params()).len(), 1);
     }
 
-    /// W4-g79 — `BiomeCampfireHoldStyle` (`Player.cs:40403-40458`): the
+    /// W4-g79 — `BiomeCampfireHoldStyle` (`Player.cs:40800-40855`): the
     /// campfire 966's zone ladder, the glowshroom-before-temple order (the
     /// torch chain differs), the underworld line and the unlock gate.
     #[test]
@@ -1178,10 +1205,10 @@ mod tests {
         // Snow → 3048 (the Snow campfire).
         z.snow = true;
         assert_eq!(biome_campfire_hold_style(966, true, z, 176.0, &w), 3048);
-        // Hallow shadows snow (`:40429` before `:40441`).
+        // Hallow shadows snow (`:40826` before `:40838`).
         z.hallow = true;
         assert_eq!(biome_campfire_hold_style(966, true, z, 176.0, &w), 4693);
-        // The glowshroom arm (`:40413`) shadows even the hallow.
+        // The glowshroom arm (`:40810`) shadows even the hallow.
         z.glowshroom = true;
         assert_eq!(biome_campfire_hold_style(966, true, z, 176.0, &w), 5299);
         // Below the underworld line the Demon campfire 3047 wins over the
@@ -1189,10 +1216,10 @@ mod tests {
         let deep_y = (w.height - 100) as f32 * TILE_PX;
         z.glowshroom = false;
         assert_eq!(biome_campfire_hold_style(966, true, z, deep_y, &w), 3047);
-        // The dungeon arm (`:40421`) shadows the underworld.
+        // The dungeon arm (`:40818`) shadows the underworld.
         z.dungeon = true;
         assert_eq!(biome_campfire_hold_style(966, true, z, deep_y, &w), 3724);
-        // The temple arm (`:40417`) shadows the dungeon.
+        // The temple arm (`:40814`) shadows the dungeon.
         z.temple = true;
         assert_eq!(biome_campfire_hold_style(966, true, z, deep_y, &w), 4694);
     }
@@ -1258,8 +1285,8 @@ mod tests {
 
     #[test]
     fn the_fairy_queen_item_lights_at_the_gravity_offset() {
-        // `:50178-50181` — loc + (8·dir, -10), colour ×1.3. The location
-        // is the holdStyle-6 arm (`:50568-50570`): Center.X + 8·dir,
+        // `:50873-50876` — loc + (8·dir, -10), colour ×1.3. The location
+        // is the holdStyle-6 arm (`:51268-51270`): Center.X + 8·dir,
         // y + 40 − 2 + headgear (row 0 → +2).
         let mut p = player();
         p.x = 160.0;
@@ -1312,7 +1339,7 @@ mod tests {
         assert_eq!(held_item_lights(&p, 8, 20.0, zones(), &w, &params()).len(), 1);
     }
 
-    /// W4-d21 fold 2 — the petting gate on the 4952 light (`:50174`):
+    /// W4-d21 fold 2 — the petting gate on the 4952 light (`:50869`):
     /// while petting, the Fairy Queen item's light refuses; the other
     /// held lights keep burning (their gates read pulley only).
     #[test]
@@ -1323,7 +1350,7 @@ mod tests {
         p.petting.is_petting = true;
         assert!(
             held_item_lights(&p, 4952, 20.0, zones(), &w, &params()).is_empty(),
-            ":50174 — the petting refusal"
+            ":50869 — the petting refusal"
         );
         assert!(
             !held_item_lights(&p, 8, 20.0, zones(), &w, &params()).is_empty(),
@@ -1333,7 +1360,7 @@ mod tests {
 
     #[test]
     fn the_torch_id_chain_matches_the_csharp_arms() {
-        // Every explicit arm of `:49824-49891` plus the `>= 427` tail.
+        // Every explicit arm of `:50442-50510` plus the `>= 427` tail.
         assert_eq!(torch_id_for_hold_style(523), 8);
         assert_eq!(torch_id_for_hold_style(974), 9);
         assert_eq!(torch_id_for_hold_style(1245), 10);
@@ -1353,7 +1380,7 @@ mod tests {
         assert_eq!(torch_id_for_hold_style(427), 1);
         assert_eq!(torch_id_for_hold_style(432), 6);
         assert_eq!(torch_id_for_hold_style(8), 0);
-        // The clamp (`:49892`): an out-of-range tail id clamps to 23.
+        // The clamp (`:50511`): an out-of-range tail id clamps to 23.
         assert_eq!(torch_id_for_hold_style(4389), 23);
     }
 }
