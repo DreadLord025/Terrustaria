@@ -4216,20 +4216,29 @@ pub(crate) fn pass_sword_shrines_protected(
 /// (`EnchantedSwordBiome.cs:85-88`): the `GenVars.dungeonGenVars` bounds the
 /// dual-dungeon `SecretSeed` exposes. The port's `settle_liquids::dungeon_context`
 /// stores the one right-side quad (`DungeonUtils.cs:2067-2087`); a
-/// `dualDungeons` world adds the mirrored left quad, so test both.
+/// `dualDungeons` world adds the mirrored left quad, so test both. The stored
+/// quads come from `CreatePotentialDungeonBounds` (`DungeonCrawler.cs:109`)
+/// with the default `percentOnTop`: `(GenVars.worldSurfaceHigh + 10.0) /
+/// maxTilesY` when `SpecialSeedFeatures.DungeonEntranceIsUnderground` (drunk
+/// or noSurface, `SpecialSeedFeatures.cs:65-75`), else
+/// `(Main.worldSurface + 10.0) / maxTilesY` (`DungeonUtils.cs:2115-2118`).
 fn intersects_any_potential_dungeon_bounds(
     world: &World,
     rects: &[(i32, i32, i32, i32)],
 ) -> bool {
+    let entrance_underground = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
     for left_dungeon in [false, true] {
         let (_inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
             world.width,
             world.height,
             world.world_surface,
-            world.world_surface,
+            world.surface_high,
             world.height - 200,
             left_dungeon,
-            false,
+            entrance_underground,
         );
         for &(x, y, w, h) in rects {
             if x < outer.right() && x + w > outer.left() && y < outer.bottom() && y + h > outer.top()
@@ -5536,13 +5545,13 @@ pub(crate) fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile2(int i, int j)` (`WorldGen.cs:71253-71270`) — the
-/// overload the call sites below use (`SolidTile2(x, y + 1)` in
-/// `WorldGen.cs:45654`, `Place2x2Horizontal`'s `SolidTile2(x, y + 1)` at
-/// `:44336-44337`): active, `tileSolid`, `(Platforms && (halfBrick ||
-/// topSlope)) || slope == 0`, not a half-brick, not inactive; an unwritten
-/// cell reads as solid. NOTE: the `SolidTile2(Tile)` overload
-/// (`:70895-70912`) has no platform arm — a02-MB4-3 compared against that
-/// one, but the coordinates overload is the one this helper mirrors.
+/// overload the coordinates call sites below use (`SolidTile2(x, y + 1)` in
+/// `WorldGen.cs:45652`, `Place3x2`'s `SolidTile2(i, y + 1)` at `:52656-52659`,
+/// `PlaceStatueTrap` at `:4394-4417`): active, `tileSolid`, `(Platforms &&
+/// (halfBrick || topSlope)) || slope == 0`, not a half-brick, not inactive;
+/// an unwritten cell reads as solid. NOTE: the `SolidTile2(Tile)` overload
+/// (`:70895-70912`, mirrored by [`solid_tile2_tile`]) has no platform arm —
+/// `Place2x2` (`:51903`) calls that one.
 /// (The `tileSolid[162/232/229]` toggles the Larva/MicroBiomes pass heads
 /// flip (`WorldGen.cs:20897-20909`) are not modelled — the port's boot
 /// table stands, the same deferral the temple's `solid_tile2_p2`
@@ -5556,6 +5565,23 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         && ((crate::tiledata::SET_PLATFORMS.has(t.kind)
             && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
+        && !t.half_brick()
+        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+}
+
+/// `WorldGen.SolidTile2(Tile testTile)` (`WorldGen.cs:70895-70912`) — the
+/// overload `Place2x2` calls at `:51903`: active, `tileSolid`, `slope() ==
+/// 0`, not a half-brick, not inactive; a null tile reads as solid
+/// (`:70899-70902`). Unlike the coordinates overload [`solid_tile2`] there is
+/// no `Platforms && (halfBrick || topSlope)` arm, so a top-sloped platform
+/// fails here (and `Place2x2` then falls back to `tileTable`).
+fn solid_tile2_tile(t: Option<&Tile>) -> bool {
+    let Some(t) = t else {
+        return true;
+    };
+    t.active()
+        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && t.slope() == 0
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
@@ -5703,40 +5729,61 @@ pub(crate) fn can_place_general(
     true
 }
 
-/// `WorldGen.Place1x1(x, y, 141, style 0)` (`WorldGen.cs:45626-45673`): the
-/// explosives write — `InWorld(x, y, 2)`, the
-/// `(!IsAMechanism[type] || !Boulders[floor.type])` clause (`:45652`; 141 IS
-/// a mechanism, so a boulder floor refuses), a `SolidTile2` floor and an empty
-/// cell, then active + kind 141 + `frameY = style * 18` (the default branch,
-/// `:45668-45670`). Before the write the generic `PlaceTile` body has already
-/// run `Tile.Clear(Tile | TilePaint | Slope)` on the empty cell (`:60070-60073`)
-/// — frames, paint, slope and half-brick zeroed, wall/liquid/wiring kept. The
-/// 141 `PlaceTile` arm (`WorldGen.cs:60129-60140`) dispatches here;
-/// `forced: true` only bypasses the outer `PlaceTile` gate (`:59970`), not
-/// this one.
+/// `WorldGen.PlaceTile(x, y, 141, mute: true, forced: true)`
+/// (`MiningExplosivesBiome.cs:79`, `WorldGen.cs:59939-60737`) →
+/// `Place1x1` (`WorldGen.cs:45626-45673`): the explosives write. `PlaceTile`'s
+/// outer gate is plain in-world (`i >= 0 && j >= 0 && i < maxTilesX && j <
+/// maxTilesY`, `:59951`), then the inactive target cell takes
+/// `Tile.Clear(Tile | TilePaint | Slope)` (`:60070-60073`) BEFORE the `case
+/// 141 → Place1x1` dispatch (`:60728-60735`), so a refused placement still
+/// leaves the cell cleared: `Clear` zeroes type/frames, the block paint and
+/// both coatings (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`: `color(0)`,
+/// `fullbrightBlock(false)`, `invisibleBlock(false)`) and the slope/half-brick
+/// (`Tile.cs:773-777`), keeping wall/liquid/wiring/actuator/inActive. The
+/// `Place1x1` gate (`:45652`) is then `InWorld(x, y, 2)`, the boulder-floor
+/// veto (`!IsAMechanism[141]` is false, so `!Boulders[floor.type]` survives),
+/// `SolidTile2(x, y + 1)` and `!tile.active()`; on success it writes active +
+/// kind 141 + `frameY = style * 18` (the default arm, `:45668-45670`), with
+/// `forced: true` only bypassing the outer `PlaceTile` gate (`:59970`).
 fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
-    if !in_world_fluff(world, x, y, 2) {
+    // `WorldGen.cs:59951`: `if (i >= 0 && j >= 0 && i < maxTilesX && j < maxTilesY)`.
+    if !in_world_fluff(world, x, y, 0) {
         return;
     }
-    // `:45652`: `!IsAMechanism[141]` is false, so the surviving conjunct is
-    // `!TileID.Sets.Boulders[floor.type]`.
-    if world
-        .tile(x, y + 1)
-        .is_some_and(|t| crate::tiledata::SET_BOULDERS.has(t.kind))
-    {
+    // An active cell skips `Clear` (`:60070`) and fails `Place1x1`'s
+    // `!tile.active()` (`:45652`): no state change.
+    if active_at(world, x, y) {
         return;
     }
-    if !solid_tile2(world, x, y + 1) || active_at(world, x, y) {
-        return;
-    }
+    // `:60070-60073`: `tile.Clear(Tile | TilePaint | Slope)` on the inactive
+    // cell. `Tile.Clear(Tile)` sets `type = 0`, `active(false)`, frames 0
+    // (`Tile.cs:746-752`); `TilePaint` runs `ClearBlockPaintAndCoating`
+    // (`Tile.cs:759-762`, `:904-909`); `Slope` sets `slope(0)` +
+    // `halfBrick(false)` (`Tile.cs:773-777`).
+    world.set_invisible_block(x, y, false);
     let i = world.index(x, y);
     let t = &mut world.tiles[i];
-    // `:60070-60073`: the empty cell's `Clear(Tile | TilePaint | Slope)`.
+    t.kind = 0;
+    t.flags &= !(FLAG_ACTIVE
+        | crate::tile::FLAG_HALF_BRICK
+        | crate::tile::FLAG_FULLBRIGHT);
     t.frame_x = 0;
     t.frame_y = 0;
     t.set_paint(0);
     t.set_slope(0);
-    t.flags &= !crate::tile::FLAG_HALF_BRICK;
+    // `Place1x1` (`WorldGen.cs:45628-45652`): `InWorld(x, y, 2)` and the gate
+    // `(!IsAMechanism[141] || !Boulders[floor.type]) && SolidTile2(x, y + 1)
+    // && !tile.active()` (`tile.active()` is already false here).
+    if !in_world_fluff(world, x, y, 2)
+        || world
+            .tile(x, y + 1)
+            .is_some_and(|t| crate::tiledata::SET_BOULDERS.has(t.kind))
+        || !solid_tile2(world, x, y + 1)
+    {
+        return;
+    }
+    let i = world.index(x, y);
+    let t = &mut world.tiles[i];
     t.flags |= FLAG_ACTIVE;
     t.kind = 141;
     // `:45668-45670` default arm: `frameY = style * 18` (style 0 here).
@@ -5746,10 +5793,11 @@ fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
 /// `WorldGen.Place2x2(x, y, kind, style 0)` (`WorldGen.cs:51859-51952`): the
 /// floor-supported 2×2 write — the 5-tile bounds gate, the 2×2 body
 /// `(x-1..=x, y-1..=y)` empty, both floor columns `(x-1, y+1)`/`(x, y+1)`
-/// active and `SolidTile2` OR `tileTable` (the default arm `:51371-51378`),
-/// then the 2×2 at `(x-1, y-1)` with `frameX = k*18`, `frameY = l*18`.
-/// The detonator 411 site (`MiningExplosivesBiome.cs:79`) and the boulder
-/// 138 site (`DeadMansChestBiome.cs:612`) share it.
+/// active and `SolidTile2(tileSafely)` — the Tile overload (`:70895-70912`),
+/// not the coordinates one — OR `tileTable` (the default arm `:51902-51906`,
+/// `:51371-51378`), then the 2×2 at `(x-1, y-1)` with `frameX = k*18`,
+/// `frameY = l*18`. The detonator 411 site (`MiningExplosivesBiome.cs:80`)
+/// and the boulder 138 site (`DeadMansChestBiome.cs:612`) share it.
 fn place_2x2_floor_tile(world: &mut World, x: i32, y: i32, kind: u16) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -5761,11 +5809,13 @@ fn place_2x2_floor_tile(world: &mut World, x: i32, y: i32, kind: u16) {
             }
         }
         let floor = world.tile(i, y + 1);
-        // `nactive()` (`Tile.cs:240-247`): active AND not actuated.
+        // `nactive()` (`Tile.cs:240-247`) + `!SolidTile2(tileSafely) &&
+        // !Main.tileTable[type]` (`WorldGen.cs:51903`), with the Tile
+        // overload `SolidTile2(Tile)` (`:70895-70912`).
         let floor_ok = floor.is_some_and(|t| {
             t.active()
                 && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-                && (solid_tile2(world, i, y + 1) || crate::tileobject::is_table(t.kind))
+                && (solid_tile2_tile(Some(t)) || crate::tileobject::is_table(t.kind))
         });
         if !floor_ok {
             return;
@@ -7315,6 +7365,155 @@ mod tests {
         assert_eq!(run(), run());
     }
 
+    /// c3314: `WorldGen.PlaceTile(result.X, result.Y, 141, mute: true,
+    /// forced: true)` (`MiningExplosivesBiome.cs:79`) runs
+    /// `tile.Clear(Tile | TilePaint | Slope)` on the inactive target cell
+    /// (`WorldGen.cs:60070-60073`) BEFORE the `case 141 → Place1x1` dispatch
+    /// (`:60728-60735`). `Tile.Clear` zeroes type/frames (`Tile.cs:746-752`),
+    /// block paint + Glow/Echo coatings (`ClearBlockPaintAndCoating`,
+    /// `Tile.cs:759-762`, `:904-909`) and slope/half-brick (`Tile.cs:773-777`),
+    /// keeping wall/liquid/wiring/actuator; a refused `Place1x1` (`:45652`)
+    /// therefore still leaves the cell cleared.
+    #[test]
+    fn c3314_place_explosives_clears_before_the_place1x1_gate() {
+        fn stale_cell_world() -> World {
+            let mut w = World::new("ex".into(), 40, 40);
+            let i = w.index(20, 20);
+            let t = &mut w.tiles[i];
+            t.kind = 53;
+            t.wall = 27;
+            t.frame_x = 18;
+            t.frame_y = 36;
+            t.set_paint(5);
+            t.set_slope(2);
+            t.liquid = 100;
+            t.set_liquid_kind(crate::tile::LiquidKind::Lava);
+            t.flags |= crate::tile::FLAG_HALF_BRICK
+                | crate::tile::FLAG_FULLBRIGHT
+                | crate::tile::FLAG_ACTUATOR
+                | crate::tile::FLAG_INACTIVE;
+            w.set_invisible_block(20, 20, true);
+            w
+        }
+
+        // Air below (not SolidTile2): Place1x1 refuses, the Clear stays.
+        let mut w = stale_cell_world();
+        assert!(!solid_tile2(&w, 20, 21));
+        place_explosives_tile(&mut w, 20, 20);
+        let t = *w.tile(20, 20).unwrap();
+        assert!(!t.active(), "active(false)");
+        assert_eq!(t.kind, 0, "Clear(Tile) zeroes type");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "Clear(Tile) zeroes frames");
+        assert_eq!(t.paint(), 0, "Clear(TilePaint) clears block paint");
+        assert!(!t.fullbright_block(), "ClearBlockPaintAndCoating clears Glow");
+        assert!(
+            !w.invisible_block(20, 20),
+            "ClearBlockPaintAndCoating clears Echo"
+        );
+        assert_eq!(t.slope(), 0, "Clear(Slope) zeroes the slope");
+        assert!(!t.half_brick(), "Clear(Slope) clears the half-brick");
+        assert_eq!(t.wall, 27, "wall survives");
+        assert_eq!(t.liquid, 100, "liquid survives");
+        assert_eq!(t.liquid_kind(), crate::tile::LiquidKind::Lava);
+        assert!(t.actuator(), "actuator survives");
+        assert!(t.inactive(), "inActive survives Tile.Clear(Tile)");
+
+        // The boulder-floor veto (`:45652`) also refuses after the Clear.
+        let mut w = stale_cell_world();
+        let f = w.index(20, 21);
+        w.tiles[f].kind = 138;
+        w.tiles[f].flags |= FLAG_ACTIVE;
+        assert!(crate::tiledata::SET_BOULDERS.has(138));
+        place_explosives_tile(&mut w, 20, 20);
+        let t = *w.tile(20, 20).unwrap();
+        assert!(!t.active() && t.kind == 0, "boulder floor: cleared, not placed");
+        assert!(!t.fullbright_block());
+
+        // An active target cell is untouched: Clear is skipped (`:60070`) and
+        // Place1x1's `!tile.active()` refuses (`:45652`).
+        let mut w = stale_cell_world();
+        let f = w.index(20, 21);
+        w.tiles[f].kind = 1;
+        w.tiles[f].flags |= FLAG_ACTIVE;
+        let target = w.index(20, 20);
+        w.tiles[target].kind = 53;
+        w.tiles[target].flags |= FLAG_ACTIVE;
+        let before = w.tiles[target];
+        place_explosives_tile(&mut w, 20, 20);
+        assert_eq!(w.tiles[target], before, "active cell: no Clear, no write");
+
+        // PlaceTile's outer gate is plain in-world (`:59951`), so x=1 still
+        // takes Clear; Place1x1 then refuses via `InWorld(x, y, 2)` (`:45628`).
+        let mut w = World::new("exb".into(), 40, 40);
+        let cell = w.index(1, 20);
+        w.tiles[cell].kind = 53;
+        w.tiles[cell].flags |= crate::tile::FLAG_FULLBRIGHT;
+        let f = w.index(1, 21);
+        w.tiles[f].kind = 1;
+        w.tiles[f].flags |= FLAG_ACTIVE;
+        place_explosives_tile(&mut w, 1, 20);
+        let t = *w.tile(1, 20).unwrap();
+        assert!(!t.active() && t.kind == 0, "Clear ran before InWorld(x, y, 2)");
+        assert!(!t.fullbright_block());
+
+        // A valid placement: solid floor, inactive cell → active 141.
+        let mut w = stale_cell_world();
+        let f = w.index(20, 21);
+        w.tiles[f].kind = 1;
+        w.tiles[f].flags |= FLAG_ACTIVE;
+        place_explosives_tile(&mut w, 20, 20);
+        let t = *w.tile(20, 20).unwrap();
+        assert!(t.active() && t.kind == 141, "Place1x1 writes active 141");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!(t.paint(), 0);
+        assert!(!t.fullbright_block() && !w.invisible_block(20, 20));
+        assert_eq!(t.slope(), 0);
+        assert!(!t.half_brick());
+    }
+
+    /// c3315: `Place2x2`'s default floor gate (`WorldGen.cs:51902-51906`)
+    /// calls the Tile overload `SolidTile2(tileSafely)` (`:70895-70912`:
+    /// active && tileSolid && slope()==0 && !halfBrick && !inActive — NO
+    /// `Platforms && topSlope` arm), not the coordinates overload
+    /// (`:71253-71270`). A top-sloped platform (19) passes the coords
+    /// overload but fails the Tile one; `Place2x2` then accepts it only via
+    /// `Main.tileTable[19]` (`Main.cs:8321`).
+    #[test]
+    fn c3315_place_2x2_floor_gate_uses_the_tile_overload() {
+        let mut w = World::new("p2".into(), 40, 40);
+        for x in 0..40 {
+            let i = w.index(x, 20);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        for x in [19, 20] {
+            let i = w.index(x, 20);
+            w.tiles[i].kind = 19; // platform: tileSolid + Platforms + tileTable
+            w.tiles[i].set_slope(1); // topSlope
+        }
+        assert!(solid_tile2(&w, 19, 20), "coords overload: platform top-slope arm");
+        assert!(!solid_tile2_tile(w.tile(19, 20)), "Tile overload: slope != 0 fails");
+        assert!(solid_tile2_tile(None), "null tile reads as solid");
+        place_2x2_floor_tile(&mut w, 20, 19, 411);
+        assert!(
+            w.tile(19, 18).is_some_and(|t| t.active() && t.kind == 411),
+            "Place2x2 accepts the platform via tileTable[19]"
+        );
+        assert!(w.tile(20, 19).is_some_and(|t| t.active() && t.kind == 411));
+
+        // Half-bricked stone is refused by both overloads.
+        let mut w2 = World::new("p2b".into(), 40, 40);
+        for x in 0..40 {
+            let i = w2.index(x, 20);
+            w2.tiles[i].kind = 1;
+            w2.tiles[i].flags |= FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK;
+        }
+        assert!(!solid_tile2(&w2, 19, 20));
+        assert!(!solid_tile2_tile(w2.tile(19, 20)));
+        place_2x2_floor_tile(&mut w2, 20, 19, 411);
+        assert!(!w2.tile(19, 18).is_some_and(|t| t.active()));
+    }
+
     #[test]
     fn the_mining_pass_skips_the_sub_vanilla_width() {
         // `WorldGen.cs:27113`: `Next(380, maxTilesX - 380)` throws on a
@@ -7750,6 +7949,33 @@ mod tests {
         assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
         assert!(intersects_any_potential_dungeon_bounds(&w, &[(500, 400, 40, 40)]));
         assert!(!intersects_any_potential_dungeon_bounds(&w, &[(50, 400, 40, 40)]));
+    }
+
+    /// c3311: `DungeonUtils.IntersectsAnyPotentialDungeonBounds`
+    /// (`EnchantedSwordBiome.cs:85-88`) reads the stored `GenVars.dungeonGenVars`
+    /// bounds built by `CreatePotentialDungeonBounds` (`DungeonCrawler.cs:109`),
+    /// whose default `percentOnTop` is `(GenVars.worldSurfaceHigh + 10.0) /
+    /// maxTilesY` under `SpecialSeedFeatures.DungeonEntranceIsUnderground`
+    /// (drunk or noSurface, `SpecialSeedFeatures.cs:65-75`) and
+    /// `(Main.worldSurface + 10.0) / maxTilesY` otherwise
+    /// (`DungeonUtils.cs:2115-2118`).
+    #[test]
+    fn c3311_dual_dungeon_veto_uses_surface_high_under_underground_entrance() {
+        let mut w = World::new("dd2".into(), 4200, 1200);
+        w.world_surface = 300.0;
+        w.surface_high = 500.0;
+        // Classic: top = worldSurface + 10 = 310 — the y 400 rect intersects.
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
+        // noSurface lifts the top band to worldSurfaceHigh + 10 = 510: the
+        // y 400 rect now lies above the potential bounds.
+        w.micro_seeds |= MicroSeedFlags::NO_SURFACE;
+        assert!(!intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 505, 40, 40)]));
+        // Drunk alone also selects the underground entrance arm.
+        w.micro_seeds = MicroSeedFlags::default();
+        w.seeds |= crate::seeds::SeedFlags::DRUNK;
+        assert!(!intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 505, 40, 40)]));
     }
 
     #[test]
@@ -8563,6 +8789,14 @@ mod tests {
         );
         // World-bounds gate on the ORIGINAL area (`StructureMap.cs:28`).
         assert!(!can_place_shrine(&w, 95, 30, 10, 10, 0, &[]));
+        // c3312: the gate runs BEFORE the padding inflation
+        // (`StructureMap.cs:28-32`). (92,30,6,10) fits (98 <= 99), while its
+        // padding-2 inflation (90,28,10,14) would reach x=100 and trip the
+        // old inflated-rect check; the scan stays in-world (90..100).
+        assert!(
+            can_place_shrine(&w, 92, 30, 6, 10, 2, &[]),
+            "bounds check uses the raw area, not the padded rect"
+        );
     }
 
     /// c3313: `HoneyPatchBiome.Place` calls `structures.CanPlace(new Rectangle(
