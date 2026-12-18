@@ -18,20 +18,24 @@ use crate::player::{Player, collides_rect};
 pub(crate) const GRAVITY: f32 = 0.3;
 pub(crate) const MAX_FALL: f32 = 10.0;
 
-/// `Collision.WetCollision` (simplified): any water tile overlapping the body.
+/// `Collision.WetCollision` (`Collision.cs:1575-1655`): the faithful probe —
+/// the centre `min(10, width) x min(height/2, height)` inset box
+/// (`:1579-1590`), the `(256 - liquid) / 32 * 2` surface offset
+/// (`:1612-1616`), the dry sloped-tile-under-liquid else arm
+/// (`:1630-1651`) and the honey/shimmer out-flags. The shared
+/// `npc_ai_slime::wet_collision` port carries the 1:1 body; the C#
+/// `Width`/`Height` arguments are ints, so the integral `size()` floats
+/// truncate exactly like the C# call.
 pub(crate) fn is_wet(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
-    let x0 = (x / TILE_PX).floor() as i32;
-    let x1 = ((x + w - 0.01) / TILE_PX).floor() as i32;
-    let y0 = (y / TILE_PX).floor() as i32;
-    let y1 = ((y + h - 0.01) / TILE_PX).floor() as i32;
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            if world.tile(tx, ty).is_some_and(|t| t.liquid > 0) {
-                return true;
-            }
-        }
-    }
-    false
+    wet_flags(world, x, y, w, h).0
+}
+
+/// `Collision.WetCollision`'s `(wet, honey, shimmer)` triple
+/// (`Collision.cs:1575-1655`, `:1619-1626`, `:1641-1648`): the out-params
+/// `NPC.Collision_WaterCollision` latches onto `honeyWet`/`shimmerWet`
+/// (`NPC.cs:94346-94358`).
+pub(crate) fn wet_flags(world: &World, x: f32, y: f32, w: f32, h: f32) -> (bool, bool, bool) {
+    crate::npc_ai_slime::wet_collision(world, x, y, w as i32, h as i32)
 }
 
 /// `Main.Difficulty` (`Main.cs:2901-2924`) read from the world alone: the
@@ -6136,6 +6140,18 @@ pub(crate) fn ai_attempt_find_teleport_spot(
     found
 }
 
+/// The sight-line origin of a King Slime teleport candidate
+/// (`AddKingSlimeTeleportCacheTiles`, `NPC.cs:43553`):
+/// `new Vector2(i * 16 + 8, j * 16 - height / 2)` — `height` is the int
+/// `NPC.height` (`:43873` `(int)(92f * scale)`), so `/ 2` is the INTEGER
+/// half (an odd 115-high body anchors at 57, not 57.5).
+fn king_slime_teleport_origin(x: i32, y: i32, npc_height: f32) -> Vec2 {
+    Vec2::new(
+        x as f32 * 16.0 + 8.0,
+        y as f32 * 16.0 - ((npc_height as i32) / 2) as f32,
+    )
+}
+
 /// `AI_015_KingSlime_FindTeleportSpot` + `BuildKingSlimeTeleportCache`
 /// (`NPC.cs:43056-43119`): the tile the King Slime teleports onto — a
 /// solid (or platform) tile with clear air below and a line of sight to
@@ -6207,7 +6223,7 @@ pub(crate) fn king_slime_find_teleport_spot(
                     // `:43065-43066` — the spot's position and the sight
                     // line, behind the LAVA gate (`!tile.lava()`,
                     // `Tile.cs:345-348` — the lava bit alone, any amount).
-                    let pos = Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 - npc_height / 2.0);
+                    let pos = king_slime_teleport_origin(x, y, npc_height);
                     if t.liquid_kind() != tr_core::tile::LiquidKind::Lava
                         && crate::projectile::can_hit_line(
                             world, pos.x, pos.y, 0.0, 0.0, pcx, pcy, 0.0, 0.0,
@@ -6298,7 +6314,7 @@ pub(crate) fn king_slime_find_teleport_spot_at(
                     // `:43065-43066` — the spot's position and the sight
                     // line, behind the LAVA gate (`!tile.lava()`,
                     // `Tile.cs:345-348` — the lava bit alone, any amount).
-                    let pos = Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 - npc_height / 2.0);
+                    let pos = king_slime_teleport_origin(x, y, npc_height);
                     if t.liquid_kind() != tr_core::tile::LiquidKind::Lava
                         && crate::projectile::can_hit_line(
                             world, pos.x, pos.y, 0.0, 0.0, pcx, pcy, 0.0, 0.0,
@@ -6550,23 +6566,32 @@ impl Npc {
             return;
         }
         let (w, h) = self.size();
-        let (cx, cy) = self.center();
-        // `:77902` `rectangle`: the NPC-centred active-range box,
-        // `activeRangeX/Y = (int)(sWidth/sHeight * 2.1)` (`:95181-95182`);
-        // the 2.1 factor must be the C# double multiply (f32 2.1 truncates
-        // 1920*2.1 to 4031 instead of 4032).
-        let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as f32;
-        let active_range_y = (crate::spawner::S_HEIGHT as f64 * 2.1) as f32;
-        let active_left = cx - active_range_x;
-        let active_top = cy - active_range_y;
-        let active_right = cx + active_range_x;
-        let active_bottom = cy + active_range_y;
-        // `:77903` `rectangle2`: the NPC-centred `sWidth x sHeight` screen
-        // box inflated by its own hitbox twice.
-        let screen_left = cx - crate::spawner::S_WIDTH as f32 * 0.5 - w;
-        let screen_top = cy - crate::spawner::S_HEIGHT as f32 * 0.5 - h;
-        let screen_right = screen_left + crate::spawner::S_WIDTH as f32 + w * 2.0;
-        let screen_bottom = screen_top + crate::spawner::S_HEIGHT as f32 + h * 2.0;
+        let (wi, hi) = (w as i32, h as i32);
+        // `:77902` `rectangle`: `Rectangle((int)(position.X + (float)(width / 2)
+        // - (float)activeRangeX), (int)(position.Y + (float)(height / 2) -
+        // (float)activeRangeY), activeRangeX * 2, activeRangeY * 2)`
+        // (`NPC.cs:78858`). `width / 2` is the INTEGER half; the origin is
+        // `(int)`-truncated; `activeRangeX/Y = (int)(sWidth/sHeight * 2.1)`
+        // (`:6183-6185`, the double multiply).
+        let active_range_x = (crate::spawner::S_WIDTH as f64 * 2.1) as i32;
+        let active_range_y = (crate::spawner::S_HEIGHT as f64 * 2.1) as i32;
+        let active_x = (self.x + (wi / 2) as f32 - active_range_x as f32) as i32;
+        let active_y = (self.y + (hi / 2) as f32 - active_range_y as f32) as i32;
+        let active_w = active_range_x * 2;
+        let active_h = active_range_y * 2;
+        // `:77903` `rectangle2`: `Rectangle((int)((double)(position.X +
+        // (float)(width / 2)) - (double)sWidth * 0.5 - (double)width),
+        // (int)((double)(position.Y + (float)(height / 2)) - (double)sHeight *
+        // 0.5 - (double)height), sWidth + width * 2, sHeight + height * 2)`
+        // (`NPC.cs:78859`) — every term in f64 before the `(int)` cast.
+        let screen_x = ((self.x + (wi / 2) as f32) as f64
+            - crate::spawner::S_WIDTH as f64 * 0.5
+            - wi as f64) as i32;
+        let screen_y = ((self.y + (hi / 2) as f32) as f64
+            - crate::spawner::S_HEIGHT as f64 * 0.5
+            - hi as f64) as i32;
+        let screen_w = crate::spawner::S_WIDTH + wi * 2;
+        let screen_h = crate::spawner::S_HEIGHT + hi * 2;
         // `:77901` `flag2`. The review's keep-alive contract (W5-NPC-ACTIVE):
         // a player anywhere inside the ±2.1-screen active range, a boss, or
         // one of the `:77943` switch kinds keeps the window from expiring.
@@ -6577,22 +6602,27 @@ impl Npc {
         // the `despawn_timer <= 0` early return above.)
         let mut keep_alive = false;
         if let Some(players) = players {
-            for &(px, py, pw, ph) in players {
+            for &(pxf, pyf, pwf, phf) in players {
+                // `Player.Hitbox` (`Entity.cs`): the int rect
+                // `((int)position.X, (int)position.Y, width, height)`;
+                // `Rectangle.Intersects` compares `other.X < X + Width &&
+                // X < other.X + other.Width` (Y likewise).
+                let (px, py, pw, ph) = (pxf as i32, pyf as i32, pwf as i32, phf as i32);
                 // `:77911-77914` - `rectangle.Intersects(player.Hitbox)`.
-                if px + pw > active_left
-                    && px < active_right
-                    && py + ph > active_top
-                    && py < active_bottom
+                if px < active_x + active_w
+                    && active_x < px + pw
+                    && py < active_y + active_h
+                    && active_y < py + ph
                 {
                     keep_alive = true;
                 }
                 // `:77930-77933` - `rectangle2.Intersects` refreshes the
                 // window and clears `despawnEncouraged` (the port has no
                 // separate discouraged flag).
-                if px + pw > screen_left
-                    && px < screen_right
-                    && py + ph > screen_top
-                    && py < screen_bottom
+                if px < screen_x + screen_w
+                    && screen_x < px + pw
+                    && py < screen_y + screen_h
+                    && screen_y < py + ph
                 {
                     self.despawn_timer = Self::ACTIVE_TIME;
                 }
@@ -6812,11 +6842,13 @@ impl Npc {
         Some(npc)
     }
 
-    /// `NPC.SpawnOnPlayer(plr, 4)` (`NPC.cs:80475+`): the boss spawn scan
-    /// looks for open space around the player's tile; the flying,
-    /// no-tile-collide eye only needs an in-bounds spot above the player —
-    /// the AI flies to the target from wherever it appears (the tile-scan
-    /// fidelity is the M4-BOSS polish follow-up).
+    /// Legacy EoC spawn entry (`NPC.SpawnOnPlayer(plr, 4)`): the boss spawn
+    /// scan's uploaded shortcut — an in-bounds spot 600 px above the
+    /// player's centre, no RNG and no tile scan. The faithful
+    /// SpawnOnPlayer/SpawnBoss scan is [`Self::spawn_eye_of_cthulhu_on_player`];
+    /// this wrapper stays for the cross-file `App` callers
+    /// (`world_sim/npcs.rs` / `world_sim/editing.rs`) that do not thread the
+    /// shared RNG stream + player position yet.
     pub fn spawn_eye_of_cthulhu(world: &World, player_x: f32, player_y: f32) -> Option<Self> {
         let (w, h) = NpcKind::EyeOfCthulhu.size();
         // SpawnBoss' tile-anchored position: the player's centre column,
@@ -6833,6 +6865,97 @@ impl Npc {
             return None;
         }
         let mut npc = Self::new(NpcKind::EyeOfCthulhu, x, y, -1, 0.0);
+        npc.hp = npc.max_hp;
+        Some(npc)
+    }
+
+    /// `NPC.SpawnOnPlayer(plr, 4)`'s generic ground scan
+    /// (`NPC.cs:81542-81612`) through `SpawnBoss`'s bottom-centre anchor
+    /// (`:81608-81610`, `NewNPC` `:81729`): `Spawner.GetSpawnArea`'s 500×50
+    /// attempts, each drawing `Next(left, right)` / `Next(top, bottom)`,
+    /// refusing `nactive && tileSolid` cells and house walls (non-final
+    /// attempts), descending to the first solid row, refusing the safe area
+    /// unless the LAST attempt (`flag2`), the `HasTileSpawnSpace` 2×3 clear
+    /// rect (`:81592`), the skyblock low-tile midair arm (`:81558-81561`;
+    /// type 4 is in `SpawnOnPlayerCanSpawnInMidairOnSkyblock`, `NPCID.cs:4438`)
+    /// and the `CheckNotSpawningOnScreen` off-screen gate (`:81601`).
+    /// Returns the Eye at `(x*16+8 - w/2, y*16 - h)`.
+    pub fn spawn_eye_of_cthulhu_on_player(
+        world: &World,
+        player_pos: (f32, f32),
+        player_center: (f32, f32),
+        rng: &mut UnifiedRandom,
+    ) -> Option<Self> {
+        let (spawn_area, safe_area) = crate::spawner::spawn_area_rects(world, player_pos);
+        if spawn_area.right <= spawn_area.left || spawn_area.bottom <= spawn_area.top {
+            return None;
+        }
+        let solid = |x: i32, y: i32| {
+            world.tile(x, y).is_some_and(|t| {
+                t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            })
+        };
+        let num12 = 500; // `:81545`
+        let num13 = 50; // `:81546`
+        let num14 = num12 / 2; // `:81552`
+        // `NPCID.Sets.SpawnOnPlayerCanSpawnInMidairOnSkyblock[4]` (`NPCID.cs:4438`).
+        let can_spawn_midair = true;
+        let mut flag = false;
+        let mut num10 = 0;
+        let mut num11 = 0;
+        for m in 0..num12 {
+            let flag2 = m == num12 - 1; // `:81556`
+            let flag3 = m >= num14 && world.skyblock_low_tiles && can_spawn_midair; // `:81558-81561`
+            for _n in 0..num13 {
+                let num15 = rng.next_range(spawn_area.left, spawn_area.right); // `:81564`
+                let num16 = rng.next_range(spawn_area.top, spawn_area.bottom); // `:81565`
+                // `:81566` — the solid / house-wall refusal. The type-50
+                // `Main.tile[num16, num16]` wall quirk is the King's own arm.
+                let house_wall = world
+                    .tile(num15, num16)
+                    .is_some_and(|t| tr_core::edit::wall_house(t.wall));
+                if solid(num15, num16) || (house_wall && m < num12 - 1) {
+                    continue;
+                }
+                // `:81570-81580` — walk down to the first solid row; a miss
+                // leaves the held candidate (`flag`/`num10`/`num11` live
+                // outside the `m` loop).
+                for num17 in num16..spawn_area.bottom {
+                    if (flag3 || solid(num15, num17))
+                        && (flag2 || !safe_area.contains_tile(num15, num16))
+                    {
+                        num10 = num15;
+                        num11 = num17;
+                        flag = true;
+                        break;
+                    }
+                }
+                // `:81592-81595` — the 2×3 clear rect on non-final attempts.
+                if flag && !flag2 && !crate::spawner::has_tile_spawn_space(world, num10, num11) {
+                    flag = false;
+                }
+                if flag {
+                    break; // `:81596-81599`
+                }
+            }
+            // `:81601-81604` — `(!flag || flag2 || CheckNotSpawningOnScreen) && flag`.
+            if flag && (flag2 || crate::spawner::not_on_player_screen(player_center, num10, num11)) {
+                break;
+            }
+        }
+        if !flag {
+            return None;
+        }
+        // `:81608-81610` — `SpawnBoss(num10 * 16 + 8, num11 * 16, 4, plr)`:
+        // `NewNPC`'s bottom-centre anchor (`:81729`).
+        let (w, h) = NpcKind::EyeOfCthulhu.size();
+        let mut npc = Self::new(
+            NpcKind::EyeOfCthulhu,
+            num10 as f32 * TILE_PX + 8.0 - w * 0.5,
+            num11 as f32 * TILE_PX - h,
+            -1,
+            0.0,
+        );
         npc.hp = npc.max_hp;
         Some(npc)
     }
@@ -7862,6 +7985,22 @@ impl Npc {
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.local_ai[0] = s.local_ai0;
+    }
+
+    /// `NPC.Collision_WaterCollision`'s wet stamp (`NPC.cs:94346-94358`,
+    /// `:93810-93815`): probe `Collision.WetCollision` at the current
+    /// position (`Collision.cs:1575-1655`), write `wet`, and latch the
+    /// honey/shimmer flags — they set on a hit and clear only once dry.
+    pub(crate) fn stamp_wet(&mut self, world: &World, w: f32, h: f32) {
+        let (wet, honey, shimmer) = wet_flags(world, self.x, self.y, w, h);
+        self.wet = wet;
+        if wet {
+            self.honey_wet |= honey;
+            self.shimmer_wet |= shimmer;
+        } else {
+            self.honey_wet = false;
+            self.shimmer_wet = false;
+        }
     }
 
     /// `NPC.UpdateNPC`'s post-AI movement (`NPC.cs:90465-90493`): gravity
@@ -8921,7 +9060,7 @@ impl Npc {
             // `Collision_WaterCollision`'s, `:92526`).
             44 => {
                 let (w, h) = self.size();
-                self.wet = is_wet(world, self.x, self.y, w, h);
+                self.stamp_wet(world, w, h);
                 self.integrate_flyer_collision(world);
             }
             // `else if (this.aiStyle == 47) { this.AI_047_GolemFist(); }`
@@ -9671,7 +9810,7 @@ impl Npc {
         // `Entity.wet` (`Collision.WetCollision`, `NPC.cs:90499` — the
         // port latches it pre-AI, the `update_cave_bat` convention) — the
         // wet tail (`:52718-52730`) reads it.
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // The session player as slot 0 (the S1-D-3p convention); the
         // per-kind `npcTypeNoAggro` flag rides `session_candidate_for`
         // (the zombie wiring's seam).
@@ -9728,7 +9867,7 @@ impl Npc {
         // `NPC.cs:92526`) — the Frog's swim / the ducks' drown gates read
         // it (the `update_cave_bat` precedent).
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let ctx = crate::npc_ai_town_critter::TownCritterCtx {
             players: &[cand],
@@ -9873,7 +10012,7 @@ impl Npc {
         let (w, h) = self.size();
         // `NPC.UpdateNPC`'s wet stamp (`NPC.cs:92526`) — the flee gate's
         // `!base.wet` term + the wet tail read it.
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let ctx = crate::npc_ai_slime::SlimeCtx {
             players: &[cand],
@@ -13598,7 +13737,7 @@ impl Npc {
             self.y += self.vy;
         } else {
             let (w, h) = self.size();
-            self.wet = is_wet(world, self.x, self.y, w, h);
+            self.stamp_wet(world, w, h);
             self.integrate_flyer_collision(world);
         }
     }
@@ -13983,11 +14122,11 @@ impl Npc {
         self.wof_band_top = top;
         self.wof_band_bottom = bottom;
         self.wof_npc_index_out = index;
-        // `noTileCollide` (`NPC.cs:10394`): `UpdateNPC` integrates after
-        // `AI()` (`NPC.cs:91657`, the tail `:91737`) — the module leaves the
-        // step to the caller, so the arm integrates here like the retired v1.
-        self.x += self.vx;
-        self.y += self.vy;
+        // `noTileCollide` (`NPC.cs:10394`): `UpdateNPC`'s tail
+        // (`:91712-91715` the X dead-band, `:91733-91741` `oldPosition =
+        // position; oldDirection = direction; position += velocity` +
+        // `WetCollision` → `TryRemovingWaterPerishableEffects`).
+        self.integrate_no_tile_collide(world);
     }
 
     /// S1-D-3 W-1: the aiStyle-28 family arm — the WoF Eye
@@ -14013,9 +14152,10 @@ impl Npc {
             ticker: 0,
         };
         crate::npc_ai_style28::style28_step(self, world, &ctx, &players);
-        // `noTileCollide` — the `UpdateNPC` integration tail.
-        self.x += self.vx;
-        self.y += self.vy;
+        // `noTileCollide` — the `UpdateNPC` tail (`NPC.cs:91712-91715`,
+        // `:91733-91741`): X dead-band, oldPosition/oldDirection stamps,
+        // `position += velocity`, wet buff strip.
+        self.integrate_no_tile_collide(world);
     }
 
     /// S1-D-3 W-1: the aiStyle-29 family arm — the Hungry
@@ -14044,9 +14184,9 @@ impl Npc {
             ticker: 0,
         };
         crate::npc_ai_style29::style29_step(self, world, &ctx, &players);
-        // `noTileCollide` (`NPC.cs:10390`) — the `UpdateNPC` tail.
-        self.x += self.vx;
-        self.y += self.vy;
+        // `noTileCollide` (`NPC.cs:10390`) — the `UpdateNPC` tail
+        // (`:91712-91715`, `:91733-91741`).
+        self.integrate_no_tile_collide(world);
     }
 
     /// S1-D-3-wire-plantera-minions: the aiStyle-50 family arm — the spore
@@ -14173,16 +14313,17 @@ impl Npc {
     /// digger preserves the +16 sink (a deferred transform would let the
     /// crawler's ground collision snap the worm back to the surface). The
     /// transform is RNG-free (the module's census), so the inline call
-    /// cannot move the stream. The digger's movement is the worm pass's
-    /// (`AI_006`, the lone-worm routing) — it runs after the per-NPC loop,
-    /// so this arm returns without integrating on the transform tick (a
-    /// single move; AI_006 lands one tick early, the pool-pass fold).
+    /// cannot move the stream. After the swap the `UpdateNPC` tail
+    /// (`:91712-91715`, `:91733-91741`) runs the noTileCollide integration
+    /// for the new 375 (`integrate_no_tile_collide`; F332 c0871). The
+    /// sim's worm pass still steps the fresh 375 in the same tick (the
+    /// pool-pass fold, cross-file remainder in world_sim/npcs.rs).
     ///
     /// The integration tail is `NPC.UpdateNPC`'s post-AI movement
     /// (`NPC.cs:90459-90503`): the crawlers are noGravity=false /
     /// noTileCollide=false, so the default depth-scaled gravity
-    /// (`UpdateNPC_UpdateGravity`, `:90878-90955` — `body_gravity`, the
-    /// ForceBubble precedent) + the 10 fall cap, the dead-band X snap
+    /// (`UpdateNPC_UpdateGravity`, `:90878-90955` — `apply_depth_gravity`,
+    /// wet/honey/shimmer rows included) + the fall cap, the dead-band X snap
     /// (`:90473-90476`) and the ground `UpdateCollision` stand-in
     /// (`integrate_flyer_collision`, the blocked-axis latches the NEXT
     /// tick's `collideX` reversal reads).
@@ -14210,29 +14351,31 @@ impl Npc {
         // rescale carries (both maxima 5), the ai zeroes — all RNG-free.
         // The inline swap is what preserves the +16 sink: a deferred
         // transform would let the crawler's ground collision below snap the
-        // worm back to the surface. The digger's movement is the worm
-        // pass's (`AI_006`, the lone-worm routing) — it runs after the
-        // per-NPC loop, so this arm returns without integrating (the
-        // pool-pass owns the movement; AI_006 lands one tick early on the
-        // transform tick, the documented pool-pass fold — a single move,
-        // the sink intact).
+        // worm back to the surface. After the swap the C# `UpdateNPC` tail
+        // (`:91733-91741`) takes the noTileCollide branch for the new 375
+        // (noGravity/noTileCollide from SetDefaults): X dead-band,
+        // oldPosition/oldDirection stamps, `position += velocity`, wet buff
+        // strip — `integrate_no_tile_collide` (F332 c0871). NOTE: the sim's
+        // worm pass still steps the fresh 375 in the same tick (the
+        // pool-pass fold, world_sim/npcs.rs — cross-file remainder).
         if outcome.transform_to_digger {
             self.transform_to_kind(world, player, NpcKind::TruffleWormDigger);
+            self.integrate_no_tile_collide(world);
             return;
         }
         // `NPC.UpdateNPC`'s post-AI movement (`NPC.cs:90459-90503`). The
         // eight crawlers walk on gravity (noGravity false, `:8535`): the
-        // default depth-scaled gravity + the 10 fall cap, the dead-band X
-        // snap and the ground `UpdateCollision` stand-in.
-        self.vy = (self.vy
-            + crate::npc_ai_golem::body_gravity(self.y, world.width as i32, world.world_surface))
-        .min(10.0);
+        // full `UpdateNPC_UpdateGravity` (`:90878-90955`, the wet/honey/
+        // shimmer 0.15/5.5 · 0.1/4 · 0.2/7 rows included), the dead-band X
+        // snap and the ground `UpdateCollision` stand-in. F332 c0871: the
+        // dry-only `body_gravity` + 10 cap dropped the three wet rows.
+        self.apply_depth_gravity(world);
         // `:90473-90476` — the dead-band X snap (double f64 compare).
         if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
             self.vx = 0.0;
         }
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         self.integrate_flyer_collision(world);
     }
 
@@ -14769,7 +14912,7 @@ impl Npc {
     #[allow(dead_code)] // S1-D-4c: the axis-24 arm routes `ai_024_bird_family`
     fn ai_024_bird(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [crate::npc_ai_style24::Style24Player {
             candidate: cand,
@@ -15158,7 +15301,7 @@ impl Npc {
                 self.apply_depth_gravity(world);
             }
             let (w, h) = self.size();
-            self.wet = is_wet(world, self.x, self.y, w, h);
+            self.stamp_wet(world, w, h);
             self.integrate_flyer_collision_fall(world, fall);
         }
     }
@@ -15756,7 +15899,7 @@ impl Npc {
     /// by construction (the module's witness pins it).
     fn axis_style17(&mut self, world: &World, player: &Player) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let players = [crate::npc_target::session_candidate_for(player, self.kind)];
         let no_gravity = crate::npc_ai_style17::ai_style17(self, world, &players, 0);
         self.axis_band_integrate(world, self.kind.no_tile_collide(), no_gravity);
@@ -15770,7 +15913,7 @@ impl Npc {
     /// flyer-collision body).
     fn axis_style18(&mut self, world: &World, player: &Player) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         let players = [cand];
         let ctx = crate::npc_ai_style18::Ai18Ctx {
@@ -15915,7 +16058,7 @@ impl Npc {
             self.integrate_no_tile_collide(world);
         } else {
             let (w, h) = self.size();
-            self.wet = is_wet(world, self.x, self.y, w, h);
+            self.stamp_wet(world, w, h);
             self.integrate_flyer_collision(world);
         }
     }
@@ -15971,7 +16114,7 @@ impl Npc {
         let out = crate::npc_ai_style113::style113_step(self, &mut env);
         self.drain_style113_out(out);
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // `NPC.cs:92812-92820`: the 594 string-extended collision box.
         let ext = crate::npc_ai_style113::balloon_collision_box(
             self.x,
@@ -16025,7 +16168,7 @@ impl Npc {
     /// noGravity true with tile collision (the Goldfish/ladybug shape).
     fn ai_114_dragonfly(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let p = crate::npc_target::session_candidate(player);
         let players = [crate::npc_ai_style114::DragonflyPlayer {
             active: p.active,
@@ -17226,7 +17369,7 @@ impl Npc {
             // (direct kind-dispatch fallback only).
             NpcKind::GoldBunny | NpcKind::GoldFrog | NpcKind::GoldMouse => {
                 let (w, h) = self.size();
-                self.wet = is_wet(world, self.x, self.y, w, h);
+                self.stamp_wet(world, w, h);
                 crate::npc_ai_critter::critter_ai(self, world, player, rng);
             }
             // W4-c10 roster tail — the GoldGrasshopper (446, aiStyle 1):
@@ -24752,7 +24895,7 @@ impl Npc {
     /// feed lands with its wave). RNG: the arm draws NOTHING.
     fn update_jellyfish(&mut self, world: &World, player: &Player) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [cand];
         // `:24155-24163` — flag26: the expert shock latch never arms in
@@ -26276,7 +26419,7 @@ impl Npc {
     /// module's wiring step.
     fn waterfowl_walker_step(&mut self, world: &World, player: &mut Player, dt: f32, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // `:53180-53184` — the takeoff gate (the port runs netMode 0).
         if self.vy > 4.0 || self.vy < -4.0 || self.wet {
             let old_ty = self.kind.cs_id() as i32;
@@ -26643,7 +26786,7 @@ impl Npc {
     /// order); the three bat kinds draw nothing.
     fn update_cave_bat(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [cand];
         let players_wet = [player.wet];
@@ -26683,7 +26826,7 @@ impl Npc {
     /// none). The noGravity flyer integration rides the shared tail.
     fn update_flying_fish(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [cand];
         let players_wet = [player.wet];
@@ -26942,7 +27085,7 @@ impl Npc {
         // convention — the C# latches it in UpdateCollision, a tick later;
         // the documented stand-in granularity, ANALYSIS "The bat/fish
         // reconcile").
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let (pcx, pcy) = player.center();
         // `NPC.GetTargetData` (`NPC.cs:6932-6943`, `HasValidTarget`
         // `:6688-6702`): a stale/sentinel target or a dead/ghost player
@@ -28485,7 +28628,7 @@ impl Npc {
             ticker: 0,
         };
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // The module carries the Ghost's opacity through this seam; the seven
         // kinds here never touch it, but the signature needs a slot.
         let mut opacity = 1.0f32;
@@ -37441,7 +37584,7 @@ impl Npc {
     /// (the module's witnesses pin both).
     fn update_swimmer(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [cand];
         let ctx = crate::npc_ai_style16::Ai16Ctx {
@@ -39022,7 +39165,7 @@ impl Npc {
         let (w, h) = self.size();
         // `Entity.wet` - the port latches it pre-AI (the eye convention);
         // the wet flee/drown tails read it (`:53644`/`:53725`).
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // F194 c0864/c0882 — the C# `AI_007_TownEntities` critter head
         // (`NPC.cs:53891-53908`) sits inside `town_npc_ai` but its block was
         // an empty stub; the kinds outside `is_town_critter_kind` (Bunny 46,
@@ -39498,7 +39641,7 @@ impl Npc {
         // conjunct (`NPC.cs:62618`) and the case-86 sprite latch read
         // it; the wrapper owns the stamp (the `update_cave_bat` shape).
         let (w, h) = self.size();
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         let players = [crate::npc_target::session_candidate(player)];
         // The 546-only ctx inputs (`wind_speed_target` / `zone_desert` /
         // `zone_sandstorm` / `siblings`) are never read on the 86 path —
@@ -39725,7 +39868,7 @@ impl Npc {
         // `:92525` — the UpdateCollision wet stamp runs BEFORE the
         // move (Collision_WaterCollision reads the pre-move position);
         // the NEXT tick's AI wet tail and gravity term read it.
-        self.wet = is_wet(world, self.x, self.y, w, h);
+        self.stamp_wet(world, w, h);
         // `:92538-92540` — oldVelocity latch + the collide-flag reset,
         // then UpdateCollision's X-then-Y stand-in (the d38 tail).
         self.old_vx = self.vx;
@@ -53711,6 +53854,278 @@ mod s1_d_3g_tests {
         d.no_gravity = true;
         d.velocity *= 0.5;
         assert_eq!(rng.peek(), mirror.peek(), "the shrink ring + body drip census");
+    }
+
+    #[test]
+    fn f332_c0854_is_wet_ports_collision_wet_collision() {
+        // `Collision.WetCollision` (`Collision.cs:1575-1655`): the probe is the
+        // centre `min(10, w) x min(h/2, h)` box (`:1579-1590`), the liquid
+        // surface drops by `(256 - liquid) / 32 * 2` px (`:1612-1616`), the
+        // dry sloped tile under liquid counts (`:1630-1651`), and
+        // honey/shimmer ride the out-flags (`:1619-1626`).
+        let mut w = tr_core::World::new("t".into(), 32, 32);
+        let i = w.index(10, 10);
+        w.tiles[i].liquid = 128; // half-full water: surface at y = 160 + 8
+        // 20x20 body -> 10x10 centre probe at (x + 5, y + 5).
+        assert!(
+            !is_wet(&w, 155.0, 143.0, 20.0, 20.0),
+            "the old row-box probe false-positived; the inset probe (y 148..158) sits above the 168 surface"
+        );
+        assert!(
+            !is_wet(&w, 155.0, 153.0, 20.0, 20.0),
+            "probe y 158..168 does not enter 168..176"
+        );
+        assert!(
+            is_wet(&w, 155.0, 154.0, 20.0, 20.0),
+            "probe y 159..169 overlaps the 168..176 water"
+        );
+        // Honey/shimmer out-flags (`:1619-1626`).
+        w.tiles[i].liquid = 255;
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Honey);
+        assert_eq!(wet_flags(&w, 150.0, 150.0, 20.0, 20.0), (true, true, false));
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+        assert_eq!(wet_flags(&w, 150.0, 150.0, 20.0, 20.0), (true, false, true));
+        // The dry sloped tile under liquid (`:1630-1651`): honey wins the
+        // else-if.
+        w.tiles[i].liquid = 0;
+        w.tiles[i].clear_liquid_kind();
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        let above = w.index(10, 9);
+        w.tiles[above].liquid = 255;
+        w.tiles[above].set_liquid_kind(tr_core::tile::LiquidKind::Honey);
+        assert_eq!(wet_flags(&w, 160.0, 160.0, 20.0, 20.0), (true, true, false));
+        // The latch (`NPC.cs:94346-94358`, `:93810-93815`): honey/shimmer
+        // set on a hit and clear only once dry.
+        let mut n = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        let (nw, nh) = n.size();
+        n.stamp_wet(&w, nw, nh);
+        assert!(
+            n.wet && n.honey_wet && !n.shimmer_wet,
+            "the honey latch sets on the sloped-under-honey cell"
+        );
+        n.x = 0.0;
+        n.y = 0.0;
+        n.stamp_wet(&w, nw, nh);
+        assert!(
+            !n.wet && !n.honey_wet && !n.shimmer_wet,
+            "dry clears the latches"
+        );
+    }
+
+    #[test]
+    fn f332_c0855_king_slime_sight_origin_uses_integer_height_half() {
+        // `AddKingSlimeTeleportCacheTiles` (`NPC.cs:43553`):
+        // `new Vector2(i * 16 + 8, j * 16 - height / 2)` — `height` is the int
+        // `NPC.height` (`:43873` `(int)(92f * scale)`), so `/ 2` truncates:
+        // an odd 115-high body anchors at 57, not 57.5.
+        assert_eq!(
+            king_slime_teleport_origin(10, 40, 115.0),
+            Vec2::new(10.0 * 16.0 + 8.0, 40.0 * 16.0 - 57.0)
+        );
+        assert_eq!(
+            king_slime_teleport_origin(10, 40, 92.0),
+            Vec2::new(10.0 * 16.0 + 8.0, 40.0 * 16.0 - 46.0)
+        );
+    }
+
+    #[test]
+    fn f332_c0857_tick_despawn_uses_the_csharp_int_rectangles() {
+        // `NPC.CheckActive` (`NPC.cs:78858-78859`): the `Rectangle` origins
+        // are `(int)`-truncated with `width / 2` the integer half, and
+        // `Rectangle.Intersects` is the strict int
+        // `other.X < X + Width && X < other.X + other.Width` against the int
+        // `Player.Hitbox`.
+        let (zw, zh) = NpcKind::Zombie.size();
+        let (wi, _hi) = (zw as i32, zh as i32);
+        let (nx, ny) = (5000.3f32, 2000.0f32);
+        let screen_x = ((nx + (wi / 2) as f32) as f64
+            - crate::spawner::S_WIDTH as f64 * 0.5
+            - wi as f64) as i32;
+        let screen_right = screen_x + crate::spawner::S_WIDTH + wi * 2;
+        // A player hitbox whose LEFT edge sits exactly on the int right edge:
+        // the int rect does NOT intersect (`px < X + W` is false), while the
+        // pre-fix float right edge (`nx.3` fraction) did.
+        let mut n = Npc::new(NpcKind::Zombie, nx, ny, 1, 0.0);
+        n.despawn_timer = 5;
+        let at_edge = [(screen_right as f32, ny, 20.0, 42.0)];
+        n.tick_despawn(Some(&at_edge), false, false, true);
+        assert_eq!(n.despawn_timer, 4, "the int rect2 does not refresh at the edge");
+        // One pixel inside the int rect refreshes (`:77930-77933`).
+        let mut on = Npc::new(NpcKind::Zombie, nx, ny, 1, 0.0);
+        on.despawn_timer = 5;
+        let inside = [(screen_right as f32 - 1.0, ny, 20.0, 42.0)];
+        on.tick_despawn(Some(&inside), false, false, true);
+        assert_eq!(
+            on.despawn_timer,
+            Npc::ACTIVE_TIME - 1,
+            "the int rect refreshes inside the box"
+        );
+    }
+
+    #[test]
+    fn f332_c0858_spawn_eye_of_cthulhu_scans_like_spawn_on_player() {
+        // `NPC.SpawnOnPlayer(plr, 4)` (`NPC.cs:81542-81612`):
+        // `Spawner.GetSpawnArea`'s 500x50 tile scan lands the Eye on a solid
+        // ground tile (`SpawnBoss` bottom-centre `:81608-81610`), not 600 px
+        // above the player.
+        let mut w = tr_core::World::new("t".into(), 300, 200);
+        for x in 0..300 {
+            for y in 120..200 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        let mut player = Player::spawn(&w);
+        player.x = 150.0 * TILE_PX - crate::player::WIDTH * 0.5;
+        player.y = 120.0 * TILE_PX - crate::player::HEIGHT;
+        let pos = (player.x, player.y);
+        let center = player.center();
+        let mut rng = UnifiedRandom::new(1234);
+        let eye = Npc::spawn_eye_of_cthulhu_on_player(&w, pos, center, &mut rng)
+            .expect("the 500x50 scan finds a ground tile");
+        let (ew, eh) = NpcKind::EyeOfCthulhu.size();
+        assert_eq!(eye.size(), (ew, eh));
+        // Bottom-centre anchor: `(x * 16 + 8, y * 16)`.
+        let bottom_x = eye.x + ew * 0.5;
+        let bottom_y = eye.y + eh;
+        assert_eq!((bottom_x - 8.0) % 16.0, 0.0, "the tile column anchor x*16+8");
+        assert_eq!(bottom_y % 16.0, 0.0, "the tile row anchor y*16");
+        let tx = ((bottom_x - 8.0) / 16.0) as i32;
+        let ty = (bottom_y / 16.0) as i32;
+        let t = w.tile(tx, ty).expect("in bounds");
+        assert!(
+            t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind),
+            "the spawn sits on a solid tile"
+        );
+        let above = w.tile(tx, ty - 1).expect("in bounds");
+        assert!(!above.active(), "the tile above the ground is open air");
+        assert!(
+            bottom_y >= 120.0 * TILE_PX && bottom_y < 200.0 * TILE_PX,
+            "the scanned spot is in the ground rows, not 600 px above"
+        );
+        // An all-solid world has no scan target -> None (the C# spawns nothing).
+        let mut solid_w = tr_core::World::new("s".into(), 16, 16);
+        for i in 0..solid_w.tiles.len() {
+            solid_w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            solid_w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut rng2 = UnifiedRandom::new(5);
+        assert!(Npc::spawn_eye_of_cthulhu_on_player(
+            &solid_w,
+            (32.0, 32.0),
+            (40.0, 40.0),
+            &mut rng2
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn f332_c0870_wof_family_tail_runs_the_update_npc_integration() {
+        // aiStyle 27/28/29 (`NPC.cs:91712-91715`, `:91733-91741`): the tail
+        // is the X dead-band + oldPosition/oldDirection stamps + `position +=
+        // velocity` (+ wet buff strip), not a bare add.
+        let mut w = world();
+        w.wof_present = true;
+        w.wof_x = 20.0 * TILE_PX;
+        w.wof_width = 30;
+        w.wof_vx = 1.5;
+        w.wof_center_x = 20.0 * TILE_PX + 15.0;
+        w.wof_draw_top = 10 * 16;
+        w.wof_draw_bottom = 40 * 16;
+        w.wof_life = 8000;
+        w.wof_life_max = 8000;
+        let mut player = Player::spawn(&w);
+        player.x = 24.0 * TILE_PX;
+        player.y = 20.0 * TILE_PX;
+        let mut rng = UnifiedRandom::new(3);
+        let mut wof = Npc::new(
+            NpcKind::WallOfFlesh,
+            20.0 * TILE_PX,
+            25.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        wof.hp = wof.max_hp;
+        wof.ai_027_wof_family(&w, &player, &mut rng);
+        assert_eq!(wof.old_direction, wof.facing, "aiStyle 27 stamps oldDirection");
+        assert!((wof.x - wof.old_x - wof.vx).abs() < 1e-3, "aiStyle 27 position += velocity");
+        assert!((wof.y - wof.old_y - wof.vy).abs() < 1e-3);
+        let mut eye = Npc::new(
+            NpcKind::WallOfFleshEye,
+            20.0 * TILE_PX,
+            25.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        eye.hp = eye.max_hp;
+        eye.ai_028_wof_eye_family(&w, &player);
+        assert_eq!(eye.old_direction, eye.facing, "aiStyle 28 stamps oldDirection");
+        assert!((eye.x - eye.old_x - eye.vx).abs() < 1e-3);
+        assert!((eye.y - eye.old_y - eye.vy).abs() < 1e-3);
+        let mut hungry = Npc::new(NpcKind::Hungry, 20.0 * TILE_PX, 25.0 * TILE_PX, 1, 0.0);
+        hungry.hp = hungry.max_hp;
+        hungry.ai_029_hungry_family(&w, &player);
+        assert_eq!(hungry.old_direction, hungry.facing, "aiStyle 29 stamps oldDirection");
+        assert!((hungry.x - hungry.old_x - hungry.vx).abs() < 1e-3);
+        assert!((hungry.y - hungry.old_y - hungry.vy).abs() < 1e-3);
+    }
+
+    #[test]
+    fn f332_c0871_crawler_gravity_uses_the_wet_rows_and_transform_tick_integrates() {
+        // The wet gravity ladder (`NPC.cs:92194-92211`): shimmer 0.15/5.5,
+        // honey 0.1/4.0, water 0.2/7.0 — the old dry-only body_gravity + 10
+        // cap dropped all three rows.
+        let mut w = world();
+        let mut player = Player::spawn(&w);
+        for (wet, honey, shimmer, cap) in [
+            (true, true, false, 4.0f32),
+            (true, false, true, 5.5),
+            (true, false, false, 7.0),
+        ] {
+            let mut n = Npc::new(NpcKind::Worm, 5.0 * TILE_PX, 10.0 * TILE_PX, 1, 0.0);
+            n.wet = wet;
+            n.honey_wet = honey;
+            n.shimmer_wet = shimmer;
+            n.vy = 9.9;
+            n.vx = 0.0;
+            let mut rng = UnifiedRandom::new(1);
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            assert_eq!(
+                n.vy, cap,
+                "the wet cap (honey={honey}, shimmer={shimmer}) overrides the 9.9 vy"
+            );
+        }
+        // The 374 dig tick: `position.Y += 16f; Transform(375);` (`:34701-34705`)
+        // then `UpdateNPC`'s tail (`:91733-91741`) still integrates:
+        // `oldPosition = position; oldDirection = direction; position += velocity`.
+        let mut t = Npc::new(NpcKind::TruffleWorm, 20.0 * TILE_PX, 29.0 * TILE_PX, 1, 0.0);
+        t.local_ai[1] = 5000.0;
+        t.ai[1] = 89.0;
+        t.hp = 5;
+        player.x = t.x;
+        player.y = t.y;
+        let y0 = t.y;
+        let mut rng3 = UnifiedRandom::new(11);
+        t.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng3);
+        assert_eq!(t.kind, NpcKind::TruffleWormDigger, "the inline transform");
+        assert_eq!(
+            t.old_y,
+            y0 + 16.0,
+            "the UpdateNPC tail stamped the post-+16 position"
+        );
+        assert_eq!(t.old_direction, t.facing, "oldDirection stamped");
+        assert!((t.x - t.old_x - t.vx).abs() < 1e-3, "position += velocity");
+        assert!((t.y - t.old_y - t.vy).abs() < 1e-3);
     }
 }
 
