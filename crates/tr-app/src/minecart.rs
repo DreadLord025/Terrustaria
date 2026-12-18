@@ -1008,16 +1008,20 @@ pub(crate) struct CartCue {
 /// `DelegateMethods.cs:225-227` and its four variants): the ±13 side offset
 /// rotated by `Minecart.rotation` (the `Dust.NewDust` position argument) and
 /// the two `Next(-2,3)` speed arguments the C# evaluates before the call. The
-/// `world_sim` drain turns it into the pool slot ([`spawn_spark`]); the pool's
-/// own rolls then ride the same stream. `variant` is the row's delegate
-/// (`Mount.cs:122`/`:916`/`:1013`/`:1099`/`:1107`/`:1487`); the base `Sparks`
-/// keeps the type-213 body byte-for-byte.
+/// `world_sim` drain turns it into the pool slot ([`spawn_spark`]); as of
+/// c0781 the drain-time body rolls are already recorded inline in `wheel_sparks`
+/// ([`SparkBodyRolls`]) so the C# gate/body interleaving is preserved.
+/// `variant` is the row's delegate (`Mount.cs:122`/`:916`/`:1013`/`:1099`/
+/// `:1107`/`:1487`); the base `Sparks` keeps the type-213 body byte-for-byte.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SparkSpawn {
     pub(crate) pos: Vec2,
     pub(crate) speed_x: f32,
     pub(crate) speed_y: f32,
     body: SparkBody,
+    /// The inline-recorded drain-time body draws; `None` is the direct test
+    /// constructors' drain-time-rolling path.
+    body_rolls: Option<SparkBodyRolls>,
 }
 
 /// The cart's `MinecartDust` delegate (`MountDelegatesData.MinecartDust`,
@@ -1071,6 +1075,163 @@ enum SparkBody {
     Dust107,
 }
 
+/// The 6 `Dust.NewDust` defaults-block rolls (`Dust.cs:177-197`) plus the
+/// widest delegate body: 7 rolls (`SparksTerraFart`'s green arm: the colour
+/// `NextFloat`, two alpha `Next(2)`, gravity `Next(3)`, three velocity rolls;
+/// `DelegateMethods.cs:357-370`).
+const SPARK_BODY_ROLLS: usize = 13;
+
+/// The results of one spark's drain-time body calls, recorded inline at queue
+/// time (c0781): the C# runs `Minecart.WheelSparks` → the `MinecartDust`
+/// delegate → `Dust.NewDust` synchronously after each gate roll
+/// (`Player.cs:19988-19999`, `Minecart.cs:1644`, `DelegateMethods.cs:226-242`),
+/// so its 11/12/13 rolls sit between the gate rolls. The port queues the
+/// request and replays these values at the pool drain instead of spending the
+/// stream draws there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SparkBodyRolls {
+    /// Call results in body order (`next_max`/`next_range` as integer-valued
+    /// f32, `next_float` exact); entries past `len` stay 0.0.
+    vals: [f32; SPARK_BODY_ROLLS],
+    len: u8,
+}
+
+/// Records each `DustRng` call result while drawing on the splitmix stream
+/// with `SplitmixRand`'s exact conversions.
+struct SparkRollRecorder<'a> {
+    rng: crate::app::SplitmixRand<'a>,
+    vals: [f32; SPARK_BODY_ROLLS],
+    len: usize,
+}
+
+impl SparkRollRecorder<'_> {
+    fn push(&mut self, v: f32) {
+        assert!(self.len < SPARK_BODY_ROLLS, "spark body roll overflow");
+        self.vals[self.len] = v;
+        self.len += 1;
+    }
+}
+
+impl tr_core::particles::DustRng for SparkRollRecorder<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        let v = tr_core::particles::DustRng::next_max(&mut self.rng, max);
+        self.push(v as f32);
+        v
+    }
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        let v = tr_core::particles::DustRng::next_range(&mut self.rng, min, max);
+        self.push(v as f32);
+        v
+    }
+    fn next_float(&mut self) -> f32 {
+        let v = tr_core::particles::DustRng::next_float(&mut self.rng);
+        self.push(v);
+        v
+    }
+}
+
+/// Replays a recorded [`SparkBodyRolls`] through the `DustRng` seam.
+struct SparkReplayRand<'a> {
+    rolls: &'a SparkBodyRolls,
+    pos: usize,
+    /// The `pos` at which `Dust.NewDust` makes its pressure-band roll (after
+    /// the TerraFart green arm's colour `NextFloat`, so 1 there, else 0).
+    band_at: usize,
+}
+
+impl SparkReplayRand<'_> {
+    fn next_val(&mut self) -> f32 {
+        assert!(
+            self.pos < self.rolls.len as usize,
+            "spark body replay ran past its recorded rolls"
+        );
+        let v = self.rolls.vals[self.pos];
+        self.pos += 1;
+        v
+    }
+}
+
+impl tr_core::particles::DustRng for SparkReplayRand<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        // The C# pressure-band roll (`Dust.cs:114-152`) precedes `NewDust`'s
+        // six default-block draws, i.e. precedes the inline-recorded body.
+        // Under pool pressure (>50% of slots live by scan index) the port
+        // cannot know it at queue time; pass the band without consuming a
+        // recorded value so the body stays aligned (documented residual: a
+        // pre-rolled spark is not refused by a pressure band).
+        if self.pos == self.band_at && max != 1 {
+            return 1;
+        }
+        self.next_val() as i32
+    }
+    fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+        self.next_val() as i32
+    }
+    fn next_float(&mut self) -> f32 {
+        self.next_val()
+    }
+}
+
+/// Roll one spark's drain-time body inline (`DelegateMethods.cs:226-242`,
+/// `:330-345`, `:355-370`, `:376-391` + `Dust.cs:177-197`): the 6 `NewDust`
+/// internal draws then the delegate's post-spawn arms, in the exact order
+/// [`spawn_spark`] replays them.
+fn roll_spark_body(rng: &mut u64, body: SparkBody) -> SparkBodyRolls {
+    let mut rec = SparkRollRecorder {
+        rng: crate::app::SplitmixRand(rng),
+        vals: [0.0; SPARK_BODY_ROLLS],
+        len: 0,
+    };
+    // `DelegateMethods.cs:357`: the TerraFart green arm evaluates the colour
+    // `NextFloat()*0.3f` argument BEFORE `Dust.NewDust` is called.
+    if body == SparkBody::Dust107 {
+        let _ = tr_core::particles::DustRng::next_float(&mut rec);
+    }
+    // `Dust.cs:177-197`: the 6 `NewDust` defaults-block rolls (1×1 box → the
+    // two `Next(1)` position jitters; the two velocity draws; the frame row;
+    // the spawn scale).
+    let _ = tr_core::particles::DustRng::next_max(&mut rec, 1);
+    let _ = tr_core::particles::DustRng::next_max(&mut rec, 1);
+    let _ = tr_core::particles::DustRng::next_range(&mut rec, -20, 21);
+    let _ = tr_core::particles::DustRng::next_range(&mut rec, -20, 21);
+    let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
+    let _ = tr_core::particles::DustRng::next_range(&mut rec, -20, 21);
+    match body {
+        // `:227-242` (`Sparks`) / `:376-391` (`SparksMech`): fadeIn, the three
+        // velocity rolls, gravity.
+        SparkBody::Dust213 | SparkBody::Dust260 => {
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 51);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 51);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 25, 101);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 31);
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
+        }
+        // `:332-345` (`SparksFart`): two alpha bumps, gravity, three velocity.
+        SparkBody::Dust211 => {
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 51);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 25, 101);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 31);
+        }
+        // `:357-370` (`SparksTerraFart`'s green arm): same as Fart after the
+        // colour `NextFloat` (drawn above before `NewDust`).
+        SparkBody::Dust107 => {
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
+            let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 51);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 25, 101);
+            let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 31);
+        }
+    }
+    SparkBodyRolls {
+        vals: rec.vals,
+        len: rec.len as u8,
+    }
+}
+
 /// Live population of one dust type in the pool — the tests' read and the
 /// sand budget's `Dust.SandStormCount` stand-in (`Sandstorm.cs:166`).
 pub(crate) fn live_type(pool: &tr_core::particles::DustPool, ty: i32) -> usize {
@@ -1082,11 +1243,33 @@ pub(crate) fn live_type(pool: &tr_core::particles::DustPool, ty: i32) -> usize {
 
 /// The drain-time half of the cart's `MinecartDust` delegate
 /// (`DelegateMethods.Minecart.Sparks` `DelegateMethods.cs:227-242` and its
-/// variants): the pool's verbatim spawn — its rolls ride the client's stream —
+/// variants): the pool's verbatim spawn — its rolls ride the client's stream
+/// (or replay the inline [`SparkBodyRolls`] recorded by [`wheel_sparks`]) —
 /// then the delegate's post-spawn arms. The arms roll even when the pool
 /// refused: the C# blindly writes `Main.dust[6000]`, the sentinel slot
 /// (`Dust.cs:79`), which is never scanned or drawn.
 pub(crate) fn spawn_spark<R: tr_core::particles::DustRng>(
+    pool: &mut tr_core::particles::DustPool,
+    rng: &mut R,
+    ctx: &tr_core::particles::SpawnCtx,
+    world: &World,
+    spawn: SparkSpawn,
+) -> usize {
+    match spawn.body_rolls {
+        Some(rolls) => {
+            let band_at = if spawn.body == SparkBody::Dust107 { 1 } else { 0 };
+            let mut replay = SparkReplayRand {
+                rolls: &rolls,
+                pos: 0,
+                band_at,
+            };
+            spawn_spark_body(pool, &mut replay, ctx, world, spawn)
+        }
+        None => spawn_spark_body(pool, rng, ctx, world, spawn),
+    }
+}
+
+fn spawn_spark_body<R: tr_core::particles::DustRng>(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut R,
     ctx: &tr_core::particles::SpawnCtx,
@@ -1500,17 +1683,52 @@ fn tick_with_light(
 }
 
 /// `Main.DrawDust`'s draw over the pool's cart-spark slots (213/260/211/107).
-/// The 213/260 sparks are self-lit (`Dust.cs:2498-2501`: a scale-scaled gray
+/// The 213/260 sparks are self-lit (`Dust.cs:2575-2579`: a scale-scaled gray
 /// with no light term; the `GetColor` overlay never fires — the spawn colour is
-/// default-black, `Main.cs:39006`); 213 forces draw scale 1 (`:38974-38977`),
-/// 260 keeps `GetVisualScale`. The 211/107 variants are light-tinted: the
-/// generic base + `GetColor` overlay path (`Main.cs:40035-40081`) with the
-/// full-dark kill (`:40082-40085`), the `sand::draw` convention.
+/// default-black); 213 forces draw scale 1 (`Main.cs:40041-40044`), 260 keeps
+/// `GetVisualScale`. The 211/107 variants are light-tinted: the generic base +
+/// `GetColor` overlay path (`Main.cs:40035-40081`) with the full-dark kill
+/// (`:40082-40085`) after the draws, the `sand::draw` convention.
+///
+/// The `(4, 4)` sprite origin (`Main.cs:40072` `new Vector2(4f, 4f)`) is
+/// applied to every quad (audit c0769): the renderer rotates about the
+/// top-left, so the anchor shifts by the rotated `4 * scale * zoom` pivot.
+///
+/// `draw` keeps the historical 7-argument signature and applies the default
+/// `GlobalBrightness` (`1.2`); the live callers should switch to
+/// [`draw_with_brightness`] with `LightStyle::brightness` (`1.0` under the
+/// Darkness debuff; cross-file F012/c0769 follow-up).
 pub(crate) fn draw(
     pool: &mut tr_core::particles::DustPool,
     r: &mut tr_render::sprite::SpriteRenderer,
     lookups: &crate::assets::Lookups,
     light: &tr_core::lighting::LightMap,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    draw_with_brightness(
+        pool,
+        r,
+        lookups,
+        light,
+        tr_core::lighting::GLOBAL_BRIGHTNESS,
+        camera,
+        zoom,
+        screen,
+    );
+}
+
+/// [`draw`] with the frame's `GlobalBrightness` (`Lighting.cs:229-233`:
+/// `num = GlobalBrightness * 255f`): `brightness` is
+/// `LightStyle::brightness` (`1.2` default, `1.0` under the Darkness debuff,
+/// `Lighting.cs:108-116`).
+pub(crate) fn draw_with_brightness(
+    pool: &mut tr_core::particles::DustPool,
+    r: &mut tr_render::sprite::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    light: &tr_core::lighting::LightMap,
+    brightness: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -1522,7 +1740,7 @@ pub(crate) fn draw(
         ]
     };
     for i in 0..tr_core::particles::DUST_SENTINEL {
-        let d = pool.slot(i);
+        let d = *pool.slot(i);
         if !d.active {
             continue;
         }
@@ -1535,49 +1753,51 @@ pub(crate) fn draw(
                 else {
                     continue;
                 };
-                // `Dust.cs:2498-2501` — the 213|260 arm: `int num2 =
+                // `Dust.cs:2575-2579` — the 213|260 arm: `int num2 =
                 // (int)(scale / 2.5f * 255f)` through the ctor's byte cast. The
                 // arm ignores the light colour, so the argument is arbitrary.
                 let a = tr_core::dust_table::get_alpha(d, tr_core::particles::Color::WHITE).a
                     as f32
                     / 255.0;
-                // `Main.cs:38974-38977`: 213 forces draw scale 1; 260 keeps
-                // `GetVisualScale` (= scale, `Dust.cs:2782-2789`).
+                // `Main.cs:40041-40044`: 213 forces draw scale 1; 260 keeps
+                // `GetVisualScale` (= scale, `Dust.cs:2861-2868`).
                 let scale = if d.dust_type == 213 { 1.0 } else { d.scale };
                 let size = 8.0 * scale * zoom;
-                r.push_fx_sprite_rot(to_screen(d.position), [size, size], uv, [a, a, a, a], d.rotation);
+                let p = to_screen(d.position);
+                let off = spark_origin_offset(scale, zoom, d.rotation);
+                r.push_fx_sprite_rot(
+                    [p[0] - off[0], p[1] - off[1]],
+                    [size, size],
+                    uv,
+                    [a, a, a, a],
+                    d.rotation,
+                );
             }
             211 | 107 => {
                 // The light-tinted generic path (`Main.cs:40035-40085`).
                 let pos = d.position;
                 // `:40035` samples at the sprite centre + 4.0 (`(int)((double)
                 // dust.position.X + 4.0) / 16`) — the dust_draw convention.
-                let c = crate::rain::light_at(light, pos + Vec2::splat(4.0));
-                let light_color = tr_core::particles::Color::new(
-                    (c[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (c[1].clamp(0.0, 1.0) * 255.0) as u8,
-                    (c[2].clamp(0.0, 1.0) * 255.0) as u8,
-                    255,
-                );
+                let raw = crate::rain::light_at(light, pos + Vec2::splat(4.0));
+                let light_color = spark_light_color(raw, brightness);
                 let base = tr_core::dust_table::get_alpha(d, light_color);
-                // `Main.cs:40082-40085`: `newColor == Color.Black` deactivates.
-                if base.r == 0 && base.g == 0 && base.b == 0 && base.a == 0 {
-                    pool.slot_mut(i).active = false;
-                    continue;
-                }
                 let Some(uv) =
                     lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
                 else {
                     continue;
                 };
-                let size = 8.0 * d.scale * zoom;
+                let scale = d.scale;
+                let size = 8.0 * scale * zoom;
+                let p = to_screen(pos);
+                let off = spark_origin_offset(scale, zoom, d.rotation);
+                let tl = [p[0] - off[0], p[1] - off[1]];
                 let tint = [
                     base.r as f32 / 255.0,
                     base.g as f32 / 255.0,
                     base.b as f32 / 255.0,
                     base.a as f32 / 255.0,
                 ];
-                r.push_fx_sprite_rot(to_screen(pos), [size, size], uv, tint, d.rotation);
+                r.push_fx_sprite_rot(tl, [size, size], uv, tint, d.rotation);
                 // `Main.cs:40073-40080`: the `GetColor` overlay when the spawn
                 // colour is non-zero (the 107 green lerp; 211 keeps default).
                 if d.color.r != 0 || d.color.g != 0 || d.color.b != 0 || d.color.a != 0 {
@@ -1589,13 +1809,42 @@ pub(crate) fn draw(
                             oc.b as f32 / 255.0,
                             oc.a as f32 / 255.0,
                         ];
-                        r.push_fx_sprite_rot(to_screen(pos), [size, size], uv, ot, d.rotation);
+                        r.push_fx_sprite_rot(tl, [size, size], uv, ot, d.rotation);
                     }
+                }
+                // `Main.cs:40082-40085`: `newColor == Color.Black` deactivates
+                // — AFTER both draws; XNA Black is `(0, 0, 0, 255)` (opaque),
+                // not the packed-zero transparent colour.
+                if dust_black_kill(base) {
+                    pool.slot_mut(i).active = false;
                 }
             }
             _ => {}
         }
     }
+}
+
+/// The rotated `(4, 4)` origin pivot of `Main.DrawDust`'s sprite draws
+/// (`Main.cs:40072` `new Vector2(4f, 4f)`): the top-left offset from the
+/// anchor in screen pixels (`4 * scale * zoom`, rotated by `rot`).
+fn spark_origin_offset(scale: f32, zoom: f32, rot: f32) -> [f32; 2] {
+    let ox = 4.0 * scale * zoom;
+    let (sn, cs) = rot.sin_cos();
+    [ox * cs - ox * sn, ox * sn + ox * cs]
+}
+
+/// `Lighting.GetColor` (`Lighting.cs:228-248`) over the raw engine colour:
+/// `(int)(channel * GlobalBrightness * 255)`, clamped to 255, alpha 255.
+fn spark_light_color(raw: [f32; 3], brightness: f32) -> tr_core::particles::Color {
+    let num = brightness * 255.0;
+    let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+    tr_core::particles::Color::new(byte(raw[0]), byte(raw[1]), byte(raw[2]), 255)
+}
+
+/// `Main.cs:40082`: `newColor == Color.Black` — XNA `Color.Black` is
+/// `(0, 0, 0, 255)` (opaque), not `Color.Transparent` (`(0, 0, 0, 0)`).
+fn dust_black_kill(c: tr_core::particles::Color) -> bool {
+    c == tr_core::particles::Color::new(0, 0, 0, 255)
 }
 
 /// `Main.rand.Next(max)` over the port's splitmix stream (the sand.rs
@@ -1610,11 +1859,10 @@ fn next_range(rng: &mut u64, min: i32, max_exclusive: i32) -> i32 {
 }
 
 /// `Minecart.WheelSparks` (`Minecart.cs:1640-1648`): the magnet-formula spark
-/// point, then `spark_count` delegate calls. Each call queues one request —
-/// the pre-`NewDust` rolls of the row's `MinecartDust` delegate
-/// (`DelegateMethods.cs:225-226` and variants) on the client's stream; the
-/// pool's rolls ride the same stream at drain time ([`spawn_spark`]), NOT here
-/// (the recorded batch-order deviation, S1-E-1).
+/// point, then `spark_count` delegate calls. Each call records the full
+/// delegate body inline (`DelegateMethods.cs:225-242` and the `Dust.NewDust`
+/// draws): the C# runs `DustAction` synchronously per iteration, so every
+/// spark's 11/12/13 body rolls sit before the next spark's rolls (c0781).
 /// `variant` is the row's delegate ([`spark_variant_of`]); the TerraFart 50%
 /// branch (`:350`) rolls HERE, before the side offset + speed rolls (the C#
 /// `if (Main.rand.Next(2) == 0)` precedes the `SparksFart`/green-arm body).
@@ -1656,11 +1904,16 @@ pub(crate) fn wheel_sparks(
         // `NewDust` args before the call.
         let speed_x = next_range(rng, -2, 3) as f32;
         let speed_y = next_range(rng, -2, 3) as f32;
+        // The delegate body runs synchronously in the C# (`WheelSparks` calls
+        // `DustAction(obj)` per iteration): record its `Dust.NewDust` +
+        // post-spawn draws inline before the next spark/gate roll.
+        let body_rolls = roll_spark_body(rng, body);
         sparks.push(SparkSpawn {
             pos: at + rotated,
             speed_x,
             speed_y,
             body,
+            body_rolls: Some(body_rolls),
         });
     }
 }
@@ -1927,6 +2180,9 @@ pub(crate) fn minecart_landing_sound_fart(
 /// `right` (0→8, 1→0x10, 2→0x20); a dead-end side (−1) contributes 0. With
 /// fewer than 2 neighbour tracks the mask must match exactly; otherwise it
 /// must be a non-zero subset. `None` when no frame fits (the C# null array).
+/// `_trackSwitchOptions[0]` is `{0, 20}`: the isolated rail (frame 0,
+/// `Minecart.cs:125-129`) and the pressure lone piece (frame 20, `:295-300`)
+/// both have left/right −1, so both fit mask 0 (`:489-499`, `:507-517`).
 /// Built ONCE for all 64 masks (the C# `Initialize` loop; the W4-f11 OnceLock
 /// shape merged per research-71 §3b.2 — output identical, no per-hit Vec).
 fn track_switch_options(mask: u32) -> Option<&'static [i32]> {
@@ -1950,13 +2206,7 @@ fn track_switch_options(mask: u32) -> Option<&'static [i32]> {
                         2 => frame_mask |= 0x20,
                         _ => {}
                     }
-                    let fits = if mask == 0 {
-                        // The isolated-rail slot: the witness pins frame 0
-                        // as the only mask-0 option (the pressure lone
-                        // piece shares the empty mask in the C# table; the
-                        // kept port option set narrows to 0).
-                        frame == 0
-                    } else if neighbour_count < 2 {
+                    let fits = if neighbour_count < 2 {
                         mask == frame_mask
                     } else {
                         frame_mask != 0 && (mask & frame_mask) == frame_mask
@@ -2657,8 +2907,10 @@ mod tests {
         assert!(!TRACK_FRAMES[30].boost_left);
         assert!(TRACK_FRAMES[31].boost_left);
         // Mask 0 (no neighbours, popcount 0) needs an EXACT frame-mask match:
-        // only the isolated frame 0 (mask 0) fits.
-        assert_eq!(track_switch_options(0), Some(&[0i32][..]));
+        // frames 0 (isolated rail) and 20 (pressure lone piece) both have
+        // left/right −1 (`Minecart.cs:125-129`, `:295-300`), so the C#
+        // `_trackSwitchOptions[0]` is `{0, 20}` (`:489-499`, `:507-517`).
+        assert_eq!(track_switch_options(0), Some(&[0i32, 20i32][..]));
         // Mask 18 (bits 2+16, popcount 2): the frame's mask must be a
         // non-zero subset — frame 1 (2|16 = 18) fits; frame 0 (mask 0) never.
         let opts = track_switch_options(18).expect("the straight fits");
@@ -3936,7 +4188,13 @@ mod tests {
             &mut crate::app::SplitmixRand(&mut rng),
             &ctx,
             &world,
-            SparkSpawn { pos: SPARK_POS, speed_x: 0.0, speed_y: 0.0, body: SparkBody::Dust213 },
+            SparkSpawn {
+                pos: SPARK_POS,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                body: SparkBody::Dust213,
+                body_rolls: None,
+            },
         );
         assert_ne!(idx, tr_core::particles::DUST_SENTINEL, "the spawn landed");
         {
@@ -4053,6 +4311,7 @@ mod tests {
                     speed_x: 0.0,
                     speed_y: 0.0,
                     body: SparkBody::Dust213,
+                    body_rolls: None,
                 },
             );
             assert_eq!(
@@ -4173,6 +4432,7 @@ mod tests {
                 speed_x: 0.0,
                 speed_y: 0.0,
                 body: SparkBody::Dust213,
+                body_rolls: None,
             },
         );
         assert_eq!(live_type(&pool, 213), 0, "the band refused the spawn");
@@ -4194,6 +4454,7 @@ mod tests {
             speed_x: 0.0,
             speed_y: 0.0,
             body: SparkBody::Dust213,
+            body_rolls: None,
         };
         // Bands inactive: 6 + 5 = 11 draws, no band roll.
         let mut pool = tr_core::particles::DustPool::new();
@@ -4346,12 +4607,12 @@ mod tests {
         );
         assert_eq!(sparks.len(), 1);
         let mut twin = 12345u64;
-        for _ in 0..3 {
+        for _ in 0..14 {
             crate::app::next_rand(&mut twin);
         }
         assert_eq!(
             rng, twin,
-            "one spark = the 3 request rolls (side + speeds); the pool's              11 rolls ride the same stream at drain time (S1-E-1 phase 2)"
+            "one 213 spark = 14 inline rolls: side + 2 speeds + 6 NewDust + 5 Sparks (Player.cs:19988 → Minecart.cs:1644 → DelegateMethods.cs:226-242)"
         );
     }
 
@@ -4448,13 +4709,12 @@ mod tests {
         assert_eq!(sparks.len(), 1, "0.33·max takes the guaranteed branch");
     }
 
-    /// DW-3.2 — the gate rolls and the per-spark request rolls consume ONE
-    /// stream: the hi branch burns 3 gate rolls plus the 3 pre-`NewDust`
-    /// request rolls per accepted spark (`Player.cs:19986-20017` interleaved
-    /// with `DelegateMethods.cs:225-226`). This is a BATCH drain, not the C#
-    /// order: the pool's 11 spawn rolls run later, at drain time (S1-E-1
-    /// phase 2), whereas the C# runs each spark's 11 rolls immediately after
-    /// its gate roll (`Minecart.cs:1644-1647`).
+    /// c0781 — the gate rolls and each spark's full body consume ONE stream in
+    /// C# order: after an accepted gate (`Player.cs:19988-19999`) the C# runs
+    /// `Minecart.WheelSparks` → the `MinecartDust` delegate → `Dust.NewDust`
+    /// synchronously (`Minecart.cs:1644`, `DelegateMethods.cs:226-242`), i.e.
+    /// 14 rolls (side + 2 speeds + 6 `NewDust` internals + 5 `Sparks` arms)
+    /// before the next gate roll.
     #[test]
     fn the_gate_rolls_and_spark_rolls_share_one_stream_in_order() {
         let max = 13.0f32;
@@ -4476,14 +4736,20 @@ mod tests {
             SparkVariant::Sparks,
         );
         assert_eq!(sparks.len(), 2);
+        // Replay the C# gate positions: each accepted gate is followed by its
+        // 14 inline body rolls before the next gate roll.
         let mut twin = seed;
-        for _ in 0..(3 + 2 * 3) {
-            crate::app::next_rand(&mut twin);
+        let mut passed = 0;
+        for _ in 0..3 {
+            if (crate::app::next_rand(&mut twin) % 2) == 0 {
+                passed += 1;
+                for _ in 0..14 {
+                    crate::app::next_rand(&mut twin);
+                }
+            }
         }
-        assert_eq!(
-            rng, twin,
-            "3 gate rolls + 2 sparks of 3 request rolls; the batch drain's 11-roll bodies continue the same stream later"
-        );
+        assert_eq!(passed, 2, "2 accepted gates at the post-body positions");
+        assert_eq!(rng, twin, "3 gate rolls + 2 × 14 inline body rolls");
         // hi branch, all gates fail → the 3 rolls only.
         let seed = seed_with_spark_count(10.4, 0);
         let mut sparks = Vec::new();
@@ -4506,6 +4772,103 @@ mod tests {
             crate::app::next_rand(&mut twin);
         }
         assert_eq!(rng, twin, "3 failed gates = 3 rolls");
+    }
+
+    /// c0781 — the inline-recorded body ([`SparkBodyRolls`]) replays the exact
+    /// draws the old drain-time rolling produced from the post-request stream
+    /// position, and a `Sparks` spark spends 14 inline rolls (side + 2 speeds
+    /// + 6 `NewDust` + 5 delegate arms). The recorded replay also leaves the
+    /// stream where the C# leaves it, before the next gate/spark roll.
+    #[test]
+    fn c0781_inline_body_rolls_replay_the_drain_draws() {
+        let world = World::new("spark".into(), 8, 8);
+        let ctx = spark_ctx();
+        let seed = 12345u64;
+        let mut rng = seed;
+        let mut queue = Vec::new();
+        wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.25, SparkVariant::Sparks);
+        assert_eq!(queue.len(), 1);
+        assert!(queue[0].body_rolls.is_some(), "wheel_sparks records the body inline");
+        let mut twin = seed;
+        for _ in 0..14 {
+            crate::app::next_rand(&mut twin);
+        }
+        assert_eq!(rng, twin, "14 inline rolls for one Sparks spark");
+        let mut pool_a = tr_core::particles::DustPool::new();
+        spawn_spark(
+            &mut pool_a,
+            &mut crate::app::SplitmixRand(&mut rng),
+            &ctx,
+            &world,
+            queue[0],
+        );
+        // Direct drain path: the same request with body_rolls None draws the
+        // 11 body rolls from the stream position after the 3 request rolls.
+        let mut rng_b = seed;
+        for _ in 0..3 {
+            crate::app::next_rand(&mut rng_b);
+        }
+        let mut direct = queue[0];
+        direct.body_rolls = None;
+        let mut pool_b = tr_core::particles::DustPool::new();
+        spawn_spark(
+            &mut pool_b,
+            &mut crate::app::SplitmixRand(&mut rng_b),
+            &ctx,
+            &world,
+            direct,
+        );
+        assert_eq!(pool_a.slot(0), pool_b.slot(0), "replayed dust equals the drain-time draw");
+        assert_eq!(rng, rng_b, "both paths end at the same stream position");
+        // Under pool pressure the replay passes the band without consuming a
+        // recorded value, so the body values stay aligned (the documented
+        // residual: a pre-rolled spark is not refused by a pressure band).
+        let mut pool_p = tr_core::particles::DustPool::new();
+        for i in 0..=5400 {
+            pool_p.slot_mut(i).active = true;
+        }
+        spawn_spark(
+            &mut pool_p,
+            &mut crate::app::SplitmixRand(&mut rng),
+            &ctx,
+            &world,
+            queue[0],
+        );
+        let da = pool_a.slot(0);
+        let dp = pool_p.slot(5401);
+        assert!(dp.active && dp.dust_type == 213, "the band passed");
+        assert_eq!(dp.position, da.position);
+        assert_eq!(dp.velocity, da.velocity);
+        assert_eq!(dp.scale, da.scale);
+        assert_eq!(dp.fade_in, da.fade_in);
+    }
+
+    /// c0769 — the generic draw's `(4, 4)` origin pivot, `GlobalBrightness`
+    /// light quantisation and the opaque-Black kill (`Main.cs:40072`,
+    /// `:40082-40085`, `Lighting.cs:228-248`).
+    #[test]
+    fn c0769_spark_origin_and_light_follow_the_c_sharp_generic_draw() {
+        use tr_core::particles::Color;
+        assert_eq!(spark_origin_offset(1.0, 1.0, 0.0), [4.0, 4.0]);
+        let o = spark_origin_offset(2.0, 1.5, std::f32::consts::FRAC_PI_2);
+        assert!((o[0] + 12.0).abs() < 1e-4 && (o[1] - 12.0).abs() < 1e-4, "rotated origin {o:?}");
+        // Lighting.cs:230-248: channel * GlobalBrightness * 255, clamp 255.
+        assert_eq!(
+            spark_light_color([0.5, 0.5, 0.5], 1.2),
+            Color::new(153, 153, 153, 255)
+        );
+        assert_eq!(
+            spark_light_color([0.5, 0.5, 0.5], 1.0),
+            Color::new(127, 127, 127, 255)
+        );
+        assert_eq!(
+            spark_light_color([1.0, 2.0, -0.5], 1.2),
+            Color::new(255, 255, 0, 255)
+        );
+        // Main.cs:40082: Color.Black is (0, 0, 0, 255), not transparent.
+        assert!(dust_black_kill(Color::new(0, 0, 0, 255)));
+        assert!(!dust_black_kill(Color::new(0, 0, 0, 0)));
+        assert!(!dust_black_kill(Color::new(0, 0, 0, 254)));
     }
 
     /// DW-3.3 (the replay half) — the named stream is seed-deterministic:
@@ -4673,7 +5036,13 @@ mod tests {
             &mut counting,
             &ctx,
             &world,
-            SparkSpawn { pos: SPARK_POS, speed_x: 0.0, speed_y: 0.0, body: SparkBody::Dust260 },
+            SparkSpawn {
+                pos: SPARK_POS,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                body: SparkBody::Dust260,
+                body_rolls: None,
+            },
         );
         assert_ne!(idx, tr_core::particles::DUST_SENTINEL);
         let d = pool.slot(idx);
@@ -4710,7 +5079,13 @@ mod tests {
             &mut counting,
             &ctx,
             &world,
-            SparkSpawn { pos: SPARK_POS, speed_x: 0.0, speed_y: 0.0, body: SparkBody::Dust211 },
+            SparkSpawn {
+                pos: SPARK_POS,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                body: SparkBody::Dust211,
+                body_rolls: None,
+            },
         );
         assert_ne!(idx, tr_core::particles::DUST_SENTINEL);
         let d = pool.slot(idx);
@@ -4741,7 +5116,13 @@ mod tests {
             &mut counting,
             &ctx,
             &world,
-            SparkSpawn { pos: SPARK_POS, speed_x: 0.0, speed_y: 0.0, body: SparkBody::Dust107 },
+            SparkSpawn {
+                pos: SPARK_POS,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                body: SparkBody::Dust107,
+                body_rolls: None,
+            },
         );
         assert_ne!(idx, tr_core::particles::DUST_SENTINEL);
         let d = pool.slot(idx);
@@ -4777,12 +5158,13 @@ mod tests {
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::TerraFart);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].body, SparkBody::Dust211, "first Next(2)==0 → Fart");
-        // The stream moved 4 rolls: branch + side + 2 speeds.
+        // The stream moved 4 request rolls + the inline 12-roll Dust211 body:
+        // branch + side + 2 speeds + 6 NewDust + 6 SparksFart arms.
         let mut twin = fart_seed;
-        for _ in 0..4 {
+        for _ in 0..16 {
             crate::app::next_rand(&mut twin);
         }
-        assert_eq!(rng, twin, "branch + side + 2 speeds = 4 queue rolls");
+        assert_eq!(rng, twin, "4 request rolls + 12 inline body rolls = 16");
         // A seed whose first Next(2) == 1 takes the green arm.
         let green_seed = (1u64..)
             .find(|&s| {
@@ -4794,6 +5176,12 @@ mod tests {
         let mut rng = green_seed;
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::TerraFart);
         assert_eq!(queue[0].body, SparkBody::Dust107, "first Next(2)==1 → green");
+        // Green arm: 4 request + NextFloat colour + 6 NewDust + 6 delegate = 17.
+        let mut twin = green_seed;
+        for _ in 0..17 {
+            crate::app::next_rand(&mut twin);
+        }
+        assert_eq!(rng, twin, "4 request rolls + 13 inline green-arm rolls = 17");
     }
 
     /// The variant tick arms (`Dust.cs`): 260 shares the 213 fall/drag/rotation/
