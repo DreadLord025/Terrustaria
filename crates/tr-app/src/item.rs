@@ -27,6 +27,10 @@ pub(crate) const INV: usize = 50;
 /// and the ResetStats 100 stands. (The old 15 was a `SetDefaults1` block
 /// value — torches etc. — not the default.)
 pub(crate) const DEFAULT_USE_ANIMATION_TICKS: u16 = 100;
+/// `Item.ResetStats`'s `useTime` default (`Item.cs:41218`: `useTime = 100;`):
+/// the value a type clamped to 0 keeps (`Item.SetDefaults` `:40861-40864` /
+/// `:40875-40878`), read verbatim by `ApplyItemTime` (`Player.cs:4404-4407`).
+pub(crate) const DEFAULT_USE_TIME_TICKS: u16 = 100;
 
 /// The held item's raw `useAnimation` in seconds — `itemAnimation =
 /// itemAnimationMax = useAnimation` at the 60 Hz simulation rate
@@ -62,18 +66,19 @@ pub(crate) fn use_animation_secs_of(kind: u16, prefix: u16) -> f32 {
         .unwrap_or_else(|| use_animation_secs(kind))
 }
 
-/// `Player.ApplyItemTime(sItem)` (`Player.cs:4416-4419` →
-/// `SetItemTime(sItem.useTime)`, `:4406-4413`): the kind's `useTime` in
-/// seconds at the 60 Hz rate — the ACTION cadence re-arm the mid-swing use
-/// arms (the boss spawners / event items, `Player.cs:43759`/`:43925`) read.
-/// A kind with no positive `useTime` falls back to its animation length
-/// (the port's swing-paced stand-in, same as [`use_animation_secs`]).
+/// `Player.ApplyItemTime(sItem)` (`Player.cs:4404-4407` →
+/// `SetItemTime(sItem.useTime)`, `:4394-4402`: `itemTime = itemTimeMax =
+/// frames`): the kind's `useTime` in seconds at the 60 Hz rate — the ACTION
+/// cadence re-arm the mid-swing use arms (the boss spawners / event items,
+/// `Player.cs:43759`/`:43925`) read. A kind with `useTime == 0` yields 0.0
+/// (`itemTime = 0` immediately, with no animation fallback; e.g. the
+/// Grappling Hook 84, `itemdata.rs:354`); an unregistered kind keeps
+/// `ResetStats`'s 100 ticks (`Item.cs:41218`, [`DEFAULT_USE_TIME_TICKS`]).
 pub(crate) fn use_time_secs(kind: u16) -> f32 {
-    registry::get(kind)
-        .map(|d| d.use_time)
-        .filter(|t| *t > 0)
-        .map(|t| t as f32 / 60.0)
-        .unwrap_or_else(|| use_animation_secs(kind))
+    match registry::get(kind) {
+        Some(d) => d.use_time as f32 / 60.0,
+        None => DEFAULT_USE_TIME_TICKS as f32 / 60.0,
+    }
 }
 
 /// `Item.useStyle` of the kind (`Item.SetDefaults`; the
@@ -195,21 +200,23 @@ impl ItemSlot {
         self.name = registry::name(self.kind);
     }
 
-    /// `Item.TryAddStack(itemType, ref amountLeftToAdd)` (`Item.cs:49543-49570`,
-    /// W4-e24): merge `amount` of `kind` into this slot. An air slot takes the
-    /// kind (`SetDefaults`) and absorbs up to `maxStack`; a matching kind
-    /// absorbs up to its remaining room; a mismatched kind or a full stack
-    /// refuses. Returns whether ANY was added and decrements `amount` by the
-    /// absorbed count (the C#'s `ref` out param). The caller drops the
-    /// remainder (`HandleBannerClaimResponse`'s `QuickSpawnItem` overflow).
+    /// `Item.TryAddStack(itemType, ref amountLeftToAdd)` (`Item.cs:41734-41763`,
+    /// W4-e24): merge `amount` of `kind` into this slot. `IsAir`
+    /// (`kind == 0 || count == 0`) is checked FIRST — an air slot takes the
+    /// kind (`SetDefaults`) and absorbs up to `maxStack`, even for a zero
+    /// request (`SetDefaults(itemType); amountLeftToAdd -= (stack =
+    /// Math.Min(amountLeftToAdd, maxStack)); return true;`, `:41740-41745`);
+    /// a matching kind absorbs up to its remaining room; a mismatched kind or
+    /// a full stack refuses. Returns whether ANY was added and decrements
+    /// `amount` by the absorbed count (the C#'s `ref` out param; the C#
+    /// negative clamp `:41736-41739` is vacuous for `u32`). The caller drops
+    /// the remainder (`HandleBannerClaimResponse`'s `QuickSpawnItem` overflow).
     pub(crate) fn try_add_stack(&mut self, kind: u16, amount: &mut u32) -> bool {
-        if *amount == 0 {
-            return false;
-        }
         let max = registry::max_stack(kind);
         if self.kind == 0 || self.count == 0 {
-            // `IsAir` → `SetDefaults(itemType)`; the fresh slot's stack is the
-            // min of the request and the kind's cap.
+            // `IsAir` (`Item.cs:41740-41745`) → `SetDefaults(itemType)`; the
+            // fresh slot's stack is the min of the request and the kind's cap
+            // (a zero request writes stack 0 and still returns true).
             *self = ItemSlot {
                 kind,
                 name: registry::name(kind),
@@ -325,14 +332,19 @@ pub(crate) fn slot_for_pickup_fav(
     let max = registry::max_stack(kind);
     let is_a_coin = registry::is_coin(kind);
     // `FillAmmo` (`Player.cs:39655-39660`) merges on the plain `CanStack`
-    // triple — no favorite guard.
+    // triple — no favorite guard. Emptiness is `type <= 0` (`kind == 0`),
+    // not `stack == 0`: a `type > 0` stack-0 slot is an occupied match and
+    // still merges (`inventory[i].type <= 0 || inventory[i].stack >=
+    // inventory[i].maxStack || !Item.CanStack(newItem, inventory[i])`).
     let stacks = |s: &ItemSlot| {
-        s.count > 0 && s.count < max && s.kind == kind && s.prefix == prefix
+        s.kind != 0 && s.count < max && s.kind == kind && s.prefix == prefix
     };
     // The occupied pass: `type > 0` (an air slot is not an occupied match)
-    // + `stack < maxStack` + `CanItemSlotAcceptPickup`.
+    // + `stack < maxStack` + `CanItemSlotAcceptPickup` (`:39877`). A
+    // `type > 0` stack-0 slot IS occupied here (`IsAir` is not this gate),
+    // so only `kind != 0` is required — no `count > 0`.
     let merge = |s: &ItemSlot, idx: usize| {
-        s.kind != 0 && s.count > 0 && can_item_slot_accept_pickup(s, kind, prefix, favorite(idx))
+        s.kind != 0 && can_item_slot_accept_pickup(s, kind, prefix, favorite(idx))
     };
     // `FillAmmo` (`Player.cs:39266-39326`).
     if fits_ammo_slot(kind) {
@@ -342,7 +354,7 @@ pub(crate) fn slot_for_pickup_fav(
             }
         }
         if can_fill_empty_ammo_slot(kind) {
-            if let Some(j) = ammo.iter().position(|s| s.count == 0) {
+            if let Some(j) = ammo.iter().position(|s| s.kind == 0) {
                 return Some(PickupSlot::Ammo(j));
             }
         }
@@ -360,25 +372,27 @@ pub(crate) fn slot_for_pickup_fav(
             return Some(PickupSlot::Inventory(i));
         }
     }
-    // The usable-kind hotbar arm (`:39365-39374`), coin-gated.
+    // The usable-kind hotbar arm (`:39365-39374`), coin-gated. Empty is
+    // `type == 0` (`GetItem_FillEmptyInventorySlot` refuses `type != 0`,
+    // `:39943-39946`), not `stack == 0`.
     if !is_a_coin && use_style(kind) != 0 {
         for i in 0..HOTBAR {
-            if inventory[i].count == 0 {
+            if inventory[i].kind == 0 {
                 return Some(PickupSlot::Inventory(i));
             }
         }
     }
     // The non-favorited empty reverse scan (`:39387-39394`): the coin rows
-    // (`num = 54`) precede the grid (`num = 50`).
+    // (`num = 54`) precede the grid (`num = 50`); empty is `type == 0`.
     if is_a_coin {
         for j in (0..coins.len()).rev() {
-            if coins[j].count == 0 {
+            if coins[j].kind == 0 {
                 return Some(PickupSlot::Coin(j));
             }
         }
     }
     for i in (0..INV).rev() {
-        if inventory[i].count == 0 {
+        if inventory[i].kind == 0 {
             return Some(PickupSlot::Inventory(i));
         }
     }
@@ -429,12 +443,14 @@ pub(crate) fn fill_pickup_with_favorite(
         };
         {
             let slot = target.get_mut(inventory, coins, ammo);
-            if slot.count == 0 {
-                // `GetItem_FillEmptyInventorySlot` (`Player.cs:39551-39561`):
+            if slot.kind == 0 {
+                // `GetItem_FillEmptyInventorySlot` (`Player.cs:39941-39951`,
+                // refuses `inventory[i].type != 0` at `:39943`):
                 // `this.inventory[i] = returnItem` — the WHOLE remaining grant
                 // lands in the empty slot, with NO `maxStack` clamp (C# keeps
                 // an over-max stack as-is). Mirrored by `deposit_pickup`'s
-                // empty arm; unlike a split, the empty pass then stops.
+                // empty arm; unlike a split, the empty pass then stops. A
+                // `type > 0` stack-0 slot is NOT empty — it merges below.
                 *slot = ItemSlot {
                     kind,
                     name: registry::name(kind),
@@ -862,10 +878,11 @@ fn item_space_scan(
     let d = registry::get(kind);
     if d.is_some_and(|d| d.ammo > 0) && !not_ammo(kind) {
         for j in 0..crate::inv::AMMO {
-            // `CanGoIntoAmmoOnPickup`: an empty ammo slot needs
-            // `CanFillEmptyAmmoSlot`; the rest ride the normal accept.
+            // `CanGoIntoAmmoOnPickup` (`Player.cs:39626-39633`): an empty
+            // (`type == 0`) ammo slot needs `CanFillEmptyAmmoSlot`; the rest
+            // ride the normal accept (`CanItemSlotAcceptPickup`).
             let slot = &ammo[j];
-            let ok = if slot.count == 0 {
+            let ok = if slot.kind == 0 {
                 can_fill_empty_ammo_slot(kind)
             } else {
                 can_item_slot_accept_pickup(slot, kind, prefix, favorite(crate::inv::ammo_slot_index(j)))
@@ -875,9 +892,11 @@ fn item_space_scan(
             }
         }
     }
-    // The ungated merge scan over the ammo rows (`:39185-39191`).
+    // The ungated merge scan over the ammo rows (`Player.cs:39574-39580`:
+    // `inventory[k].type > 0 && inventory[k].stack < inventory[k].maxStack
+    // && Item.CanStack(newItem, inventory[k])`).
     for slot in ammo.iter() {
-        if slot.count > 0
+        if slot.kind != 0
             && slot.count < registry::max_stack(slot.kind)
             && slot.kind == kind
             && slot.prefix == prefix
@@ -927,12 +946,15 @@ pub(crate) fn deposit_pickup(
         return 0;
     }
     let max = registry::max_stack(kind);
-    // `FillAmmo` (`Player.cs:39264-39328`).
+    // `FillAmmo` (`Player.cs:39653-39717`): `inventory[i].type <= 0 ||
+    // inventory[i].stack >= inventory[i].maxStack || !Item.CanStack(...)`
+    // continues — `slot.kind != kind` already covers `type <= 0` (kind != 0
+    // here), and a `type > 0` stack-0 slot still merges.
     if fits_ammo_slot(kind) {
         for j in 0..crate::inv::AMMO {
             let slot = &mut ammo[j];
-            if slot.count == 0 || slot.count >= max || slot.kind != kind || slot.prefix != prefix {
-                continue; // `:39268`
+            if slot.count >= max || slot.kind != kind || slot.prefix != prefix {
+                continue;
             }
             let moved = left.min(max - slot.count);
             slot.count += moved;
@@ -944,7 +966,7 @@ pub(crate) fn deposit_pickup(
         }
         if can_fill_empty_ammo_slot(kind) {
             for slot in ammo.iter_mut() {
-                if slot.count == 0 {
+                if slot.kind == 0 {
                     *slot = ItemSlot { kind, name: registry::name(kind), count: left, prefix };
                     on_fill(left); // `:39321`
                     return 0;
@@ -1457,11 +1479,16 @@ pub struct ItemDrop {
     /// for its own consumers.
     pub age_ticks: i32,
     /// `Main.itemFrameCounter[slot]` (`Main.cs:66999`, the 401-entry draw
-    /// counter): advanced once per active-drop tick by
-    /// [`advance_item_frame_counter`], mirroring the C# `DrawItem_AnimateSlot`
-    /// call (`Main.cs:38594-38600`) — every active drop is drawn every frame,
-    /// so the per-tick advance is the same stream. The `itemTemplate` frame
-    /// index itself is derived by [`item_anim_frame`].
+    /// counter): advanced once per active-drop fixed tick by
+    /// [`advance_item_frame_counter`]. DEVIATION (c0669): the C#
+    /// `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) runs in
+    /// `DrawItem_GetBasics` (`:39577-39623`) from the world `DrawItem`
+    /// (`:39649`) once per RENDERED frame for each visible drop; the port
+    /// advances in the 60 Hz items pass (`ItemDrop::tick_age`) for every
+    /// active drop. At 60 FPS the drawn sequence matches; at other refresh
+    /// rates the phase differs, and an offscreen drop keeps advancing
+    /// (invisible until drawn). The `itemTemplate` frame index itself is
+    /// derived by [`item_anim_frame`].
     pub item_frame_counter: i32,
     /// `WorldItem.instanced` (`WorldItem.cs:36`): a per-player loot split drop.
     /// The `SendData(21)` pre-switch refuses to sync it (`NetMessage.cs:92-95`)
@@ -1494,6 +1521,10 @@ fn item_frame_wrap(kind: u16) -> Option<i32> {
 }
 
 /// Advance the per-slot `Main.itemFrameCounter` for one active-drop tick.
+/// The C# `DrawItem_AnimateSlot` (`Main.cs:39634-39640`) instead runs once
+/// per RENDERED frame from `DrawItem_GetBasics` (`:39577-39623`); advancing
+/// on the fixed 60 Hz tick is the c0669 accepted cadence deviation (see the
+/// [`ItemDrop::item_frame_counter`] field note).
 pub(crate) fn advance_item_frame_counter(kind: u16, counter: &mut i32) {
     if let Some(wrap) = item_frame_wrap(kind) {
         *counter += 1;
@@ -1856,10 +1887,21 @@ impl ItemDrop {
             }
         }
         if self.shimmer_wet && !self.shimmered && self.can_shimmer_at_position(world) {
-            self.shimmer_time = (self.shimmer_time + 0.01).min(1.0);
-            // `:518-536` — the crossing is checked inside the same update, so
-            // the value is capped at 0.9 and the transform fires this tick.
-            self.shimmer_pending = self.shimmer_time > 0.9;
+            // `WorldItem.cs:529-533` — `shimmerTime += 0.01f; if (> 1f) = 1f`.
+            self.shimmer_time += 0.01;
+            if self.shimmer_time > 1.0 {
+                self.shimmer_time = 1.0;
+            }
+            // `:540-544` — `else if (shimmerTime > 0.9f) { shimmerTime = 0.9f;
+            // GetShimmered(); }`: the trigger caps the ramp at exactly 0.9
+            // BEFORE the call, so a refused `GetShimmered` (early return) keeps
+            // 0.9 and decays from 0.9, not from the raw 0.91..1.0.
+            if self.shimmer_time > 0.9 {
+                self.shimmer_time = 0.9;
+                self.shimmer_pending = true;
+            } else {
+                self.shimmer_pending = false;
+            }
         } else if self.shimmer_time > 0.0 {
             // `:538-545` — the decay is NOT gated on `!shimmered`: a
             // transformed drop's 1.0 ramp dries back to 0 over 100 ticks,
@@ -1905,11 +1947,10 @@ impl ItemDrop {
             return drained;
         }
         for j in i + 1..drops.len() {
-            // NOTE: the C# re-checks no fullness inside the loop — a
-            // survivor that filled mid-scan keeps "merging" 0 with
-            // `amount = 0`, lerping its position onto each further
-            // same-kind neighbour (`:169-174`, the vanilla quirk kept).
-            // `Item.CanStack` (`Item.cs:49865-49872`) is type + prefix
+            // `WorldItem.cs:184-187` — `if (stack >= maxStack) { break; }`
+            // right after the merge/net-sync tail; the port's `Push`/`Sync` is
+            // net-only, so the break follows the drained-source push below.
+            // `Item.CanStack` (`Item.cs:42057-42064`) is type + prefix
             // equality; the `!IsAir` gate is `count > 0` (the port's list
             // has no air slots, but a drained source keeps count 0 until
             // the caller removes it). The reservation-equality term
@@ -1940,6 +1981,10 @@ impl ItemDrop {
             drops[i].vel = drops[i].vel.lerp(src_vel, amount);
             if drops[j].count == 0 {
                 drained.push(j); // `TurnToAir` (`:175-178`)
+            }
+            // `:184-187` — the survivor filled: stop scanning.
+            if drops[i].count >= max {
+                break;
             }
         }
         drained
@@ -2243,7 +2288,9 @@ impl ItemDrop {
     /// included). The C# runs it AFTER `UpdateItem_VisualEffects` (`:436`),
     /// so the `% 12` sparkle gate and the 4143 `> 300` expiry read the
     /// PRE-increment value this tick; the items pass calls this after the
-    /// visual drains (W4-g15).
+    /// visual drains (W4-g15). Also advances `item_frame_counter` per fixed
+    /// tick (c0669 cadence deviation vs the C# per-rendered-frame
+    /// `DrawItem_AnimateSlot`, `Main.cs:39634-39640`).
     pub fn tick_age(&mut self) {
         if self.age_ticks < 2147483547 {
             self.age_ticks += 1;
@@ -2968,6 +3015,25 @@ mod tests {
         assert!((use_animation_secs(8) - 15.0 / 60.0).abs() < 1e-6);
     }
 
+    /// Audit 3 F501 c0667 (`12/a12-060`): `Player.ApplyItemTime(sItem)` →
+    /// `SetItemTime(sItem.useTime)` (`Player.cs:4404-4407`, `:4394-4402`);
+    /// `itemTime = itemTimeMax = frames`, so `useTime == 0` gives `itemTime =
+    /// 0` immediately — no animation-length fallback. An unregistered kind
+    /// keeps `ResetStats`'s 100 (`Item.cs:41218`, the c0666 default).
+    #[test]
+    fn c0667_use_time_secs_is_the_use_time_with_zero_rather_than_animation() {
+        // Grappling Hook 84: use_time 0 (`itemdata.rs:354`), itemTime 0.
+        assert_eq!(use_time_secs(84), 0.0, "useTime 0 → itemTime 0, no fallback");
+        // Iron Pickaxe 1: useTime 13 vs useAnimation 20 — reads useTime.
+        assert!((use_time_secs(1) - 13.0 / 60.0).abs() < 1e-6);
+        // Torch 8: useTime 10 vs useAnimation 15 — reads useTime.
+        assert!((use_time_secs(8) - 10.0 / 60.0).abs() < 1e-6);
+        // Out-of-range kind: SetDefaults clamps to type 0, ResetStats 100.
+        assert!(
+            (use_time_secs(9999) - DEFAULT_USE_TIME_TICKS as f32 / 60.0).abs() < 1e-6
+        );
+    }
+
     /// G3-9: the held-item draw gate reads the generated `no_use_graphic`
     /// column, so the drills/chainsaws that inherit the 2773/2774 template are
     /// included. The old hand census stopped at 398 kinds and missed
@@ -3337,10 +3403,13 @@ mod tests {
         inv[2] = slot(169, 5);
         assert_eq!(paint_tool_preview(4460, &inv, &equip), None);
     }
-    /// W4-e24 — `Item.TryAddStack` (`Item.cs:49543-49570`): the air slot takes
+    /// W4-e24 — `Item.TryAddStack` (`Item.cs:41734-41763`): the air slot takes
     /// the kind up to its cap, a matching kind absorbs its remaining room, a
     /// mismatched kind or a full stack refuses; the `ref` amount decrements by
     /// the absorbed count (the banner-claim delivery's cursor merge).
+    /// c0677: `IsAir` is checked BEFORE any amount check (`:41740-41745`), so
+    /// an air slot with amount 0 still runs `SetDefaults(itemType)`, sets
+    /// `stack = Math.Min(0, maxStack) = 0` and returns true.
     #[test]
     fn w4_e24_try_add_stack_merges_up_to_the_cap() {
         // The Slime Banner 1683 stacks to 9999 (`itemdata.rs`).
@@ -3367,7 +3436,15 @@ mod tests {
         assert!(big.try_add_stack(1683, &mut amount));
         assert_eq!(big.count, registry::max_stack(1683));
         assert_eq!(amount, 10);
-        // A zero request is a no-op.
+        // `Item.cs:41740-41745`: on an air slot `TryAddStack(type, 0)` still
+        // runs `SetDefaults(itemType)`, writes `stack = Math.Min(0, maxStack)
+        // = 0` and returns true (`IsAir` is checked before the clamp/amount).
+        let mut fresh = EMPTY_SLOT;
+        amount = 0;
+        assert!(fresh.try_add_stack(1683, &mut amount));
+        assert_eq!((fresh.kind, fresh.count, amount), (1683, 0, 0));
+        // A full non-air stack refuses through `stack >= maxStack`
+        // (`:41750-41753`), not through an early `amount == 0` check.
         amount = 0;
         assert!(!big.try_add_stack(1683, &mut amount));
     }
@@ -3633,13 +3710,22 @@ mod tests {
         assert_eq!(inv[1].kind, 12);
         assert_eq!(inv[1].name, "Copper Ore");
         assert_eq!(inv[1].count, 1);
+        // A full inventory: every slot holds a full unrelated kind. C#
+        // emptiness is `type == 0` (`GetItem_FillEmptyInventorySlot` refuses
+        // `inventory[i].type != 0`, `Player.cs:39943-39946`), so a `kind == 0`
+        // slot is empty even if its stack were non-zero; fill real kinds.
         for slot in &mut inv {
-            slot.count = 1;
+            *slot = ItemSlot {
+                kind: 2,
+                name: registry::name(2),
+                count: registry::max_stack(2),
+                prefix: 0,
+            };
         }
         assert_eq!(
             slot_for_pickup(&mut inv, &mut coins, &mut ammo, 53, 0),
             None,
-            "full hotbar must refuse"
+            "full inventory must refuse"
         );
         // A useStyle-0 kind (the Lens 38) skips the hotbar arm and lands on
         // the LAST empty grid slot (`:39387-39394`'s reverse scan).
@@ -4508,6 +4594,76 @@ mod s1_p_i47_tests {
         assert_eq!(left, 5, "nothing fit — the remainder returns");
     }
 
+    /// Audit 3 F501 c0668 (`12/a12-061`): C# inventory emptiness is `type ==
+    /// 0` (`Player.cs:39943` `if (inventory[i].type != 0) return false;`,
+    /// `:39698` `if (inventory[j].type == 0)`, `:39877` `type > 0 && stack <
+    /// maxStack && CanItemSlotAcceptPickup`), NOT `stack == 0`. A saved `.plr`
+    /// slot can carry `type > 0` with `stack <= 0` (F616 c0200,
+    /// `Player.cs:56070-56084`): it is occupied (merges into itself) and is
+    /// never an empty-slot destination. Also covers the sibling
+    /// `item_space_scan` / `deposit_pickup` (`FillAmmo`) scans.
+    #[test]
+    fn c0668_inventory_emptiness_is_kind_zero_not_count_zero() {
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        let full_dirt: [ItemSlot; INV] = std::array::from_fn(|_| slot(2, 9999));
+        // (a) A `kind != 0, count == 0` slot is NOT an empty destination:
+        // kind 53 (Cloudina Bottle, useStyle 0) has no matching stack and no
+        // empty hotbar/reverse slot (the only count-0 slot has kind 3) → None.
+        let mut inv = full_dirt;
+        inv[0] = slot(3, 0);
+        assert_eq!(
+            slot_for_pickup(&mut inv, &mut coins, &mut ammo, 53, 0),
+            None,
+            "a type>0 stack-0 slot is occupied, not empty"
+        );
+        // (b) The same slot is an OCCUPIED merge target for its own kind:
+        // `GetItem_FillIntoOccupiedSlot` (`:39877`) accepts `type > 0`,
+        // `stack 0 < maxStack`, `CanStack` → it merges up to maxStack
+        // (`:39883-39898`) and the remainder (1) stays unplaced (no empty).
+        let mut inv = full_dirt;
+        inv[0] = slot(3, 0);
+        let left = fill_pickup(&mut inv, &mut coins, &mut ammo, 3, 0, 10_000);
+        assert_eq!(inv[0].kind, 3);
+        assert_eq!(inv[0].count, registry::max_stack(3), "merged up to maxStack");
+        assert_eq!(left, 10_000 - registry::max_stack(3), "overflow returns");
+        // (c) `FillAmmo` (`Player.cs:39655-39693`): `type > 0` stack-0 merges
+        // in place (not the `type == 0` empty assign), splitting at
+        // maxStack; the overflow has no empty type-0 ammo row left.
+        let mut inv = full_dirt;
+        let mut ammo = [slot(2, 9999); crate::inv::AMMO];
+        ammo[0] = slot(40, 0); // Wooden Arrow type>0, stack 0
+        let left = fill_pickup(&mut inv, &mut coins, &mut ammo, 40, 0, 10_000);
+        assert_eq!(ammo[0].count, registry::max_stack(40), "arrow stack filled");
+        assert_eq!(left, 10_000 - registry::max_stack(40), "remainder returns");
+        // (d) `deposit_pickup`'s FillAmmo mirror: same stack-0 merge and the
+        // empty-ammo scan checks `kind == 0` (C# `type == 0`, `:39698`).
+        let mut inv = full_dirt;
+        let mut ammo = [slot(2, 9999); crate::inv::AMMO];
+        ammo[0] = slot(40, 0);
+        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 10_000, |_| false, &mut |_| {});
+        assert_eq!(ammo[0].count, registry::max_stack(40));
+        assert_eq!(left, 10_000 - registry::max_stack(40));
+        // (e) `item_space`'s `CanGoIntoAmmoOnPickup` empty gate is
+        // `type == 0` (`Player.cs:39626-39633`): a type-2 stack-0 ammo slot
+        // is not an empty slot for an arrow (CanFillEmptyAmmoSlot(40) true),
+        // and fails CanStack; the same kind type-40 stack-0 slot accepts.
+        let no_fav = |_: usize| false;
+        let ammo_mismatch = [slot(2, 0); 4];
+        let s = item_space(&full_dirt, &ammo_mismatch, 40, 0, no_fav, None, no_fav);
+        assert!(!s.can_take, "type-2 stack-0 ammo slot is not an empty type-0 slot");
+        let mut ammo_zero_arrow = [slot(2, 9999); 4];
+        ammo_zero_arrow[0] = slot(40, 0);
+        let s = item_space(&full_dirt, &ammo_zero_arrow, 40, 0, no_fav, None, no_fav);
+        assert!(s.can_take, "type>0 stack-0 same-kind ammo still accepts");
+        // (f) The ungated ammo merge scan (`:39574-39580`, `type > 0`) is not
+        // gated on `ammo > 0` and accepts a type>0 stack-0 same-kind slot
+        // even when the pickup's own ammo value is 0 (kind 2 in an ammo row).
+        let ammo_zero_dirt = [slot(2, 0); 4];
+        let s = item_space(&full_dirt, &ammo_zero_dirt, 2, 0, no_fav, None, no_fav);
+        assert!(s.can_take, "ungated type>0 stack-0 ammo merge");
+    }
+
     /// `GetItem_FillIntoOccupiedSlot` gates the merge on
     /// `CanItemSlotAcceptPickup` (`Player.cs:39877` → `:39615-39618`): a
     /// FAVORITED partial stack of a `OnlyNeedOneInInventory` kind refuses the
@@ -4939,6 +5095,40 @@ mod s1_p_i47_tests {
                 d.shimmer_time
             );
         }
+    }
+
+    /// Audit 3 F501 c0671 (`12/a12-090`): `WorldItem.UpdateShimmer`
+    /// (`WorldItem.cs:540-544`) caps `shimmerTime = 0.9f` BEFORE calling
+    /// `GetShimmered()`, so a refused transform (`Refused` early return) keeps
+    /// exactly 0.9 and the dry decay starts from 0.9 (not from the raw
+    /// 0.91..1.0 the old port kept).
+    #[test]
+    fn c0671_shimmer_trigger_caps_at_09_before_the_transform_fires() {
+        let w = shimmer_pool();
+        let (px, py) = (10.0 * TILE_PX, 19.0 * TILE_PX);
+        // Stone Block 3: CanShimmer true (`ShimmerTransformToItem` → 2).
+        let mut d = ItemDrop::new(3, 1, 0, px, py, 0.0, 0.0, 0.0);
+        d.shimmer_wet = true;
+        d.shimmer_time = 0.9;
+        d.update(&w, 1.0 / 60.0);
+        assert_eq!(d.shimmer_time, 0.9, "WorldItem.cs:542 caps at exactly 0.9");
+        assert!(d.shimmer_pending, "the transform armed");
+        assert!(d.shimmer_transform_due());
+        // Still wet and untransformed (a refused GetShimmered): the next
+        // tick re-crosses 0.9, caps to 0.9 again and re-arms (C# `> 0.9f`).
+        d.update(&w, 1.0 / 60.0);
+        assert_eq!(d.shimmer_time, 0.9, "refused drop stays capped at 0.9");
+        assert!(d.shimmer_pending);
+        // Dry: the decay subtracts 0.01 from exactly 0.9 (`:547-554`).
+        let dry = ground();
+        let mut dry_drop = ItemDrop::new(3, 1, 0, px, py, 0.0, 0.0, 0.0);
+        dry_drop.shimmer_time = 0.9;
+        dry_drop.update(&dry, 1.0 / 60.0);
+        assert!(
+            (dry_drop.shimmer_time - 0.89).abs() < 1e-6,
+            "the dry decay starts from 0.9: {}",
+            dry_drop.shimmer_time
+        );
     }
     #[test]
     fn w4_e19_the_shimmer_wet_gravity_is_0065_cap_4() {
