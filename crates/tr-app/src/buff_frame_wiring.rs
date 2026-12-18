@@ -248,6 +248,25 @@ pub fn update_buff_frame(
     // scratch stream is safe -- the misc module's only draw is that arm.
     let mut misc_rng = tr_core::UnifiedRandom::default();
 
+    // F609 c0510 — `UpdateBuffs`' moveSpeed writes are ONE slot-ordered
+    // chain in C# (`Player.cs:9991` Kite 383 `+= 0.15`, `:10013` Sugar Rush
+    // 192 `+= 0.2`, `:10029` Swiftness 3 `+= 0.25`, `:10207` Panic 63 `++`,
+    // `:11076-11077` Sunflower 146 `+= 0.1; *= 1.1`, `:11951` Webbed 149
+    // `= 0`, `:11978` Werewolf 28 `+= 0.05`, `:11991` Weak 33 `-= 0.1`,
+    // `:12019`/`:12035`/`:12051` WellFed 26/206/207 `+= 0.2/0.3/0.4`),
+    // interleaved with every other buff arm of the same `for (j = 0; j <
+    // MAX_BUFFS; j++)` pass. The inline wave-A match in `player.rs` runs
+    // BEFORE this function and applies the INLINE_OWNED ids' moveSpeed ops
+    // (3/26/33/149/206/207/383) out of slot order relative to 63/146/192;
+    // `ResetEffects` (`Player.cs:18449`) set `moveSpeed = 1f` at the tick
+    // head and NOTHING else between that reset and this slot loop touches
+    // `move_speed` (equipment runs later in `update_equips`), so reset to
+    // the C# base here and replay every moveSpeed arm in the one slot loop
+    // below. The inline writes stay for the no-pool `Player::update` test
+    // wrapper (which skips this pass); in production this reset replaces
+    // them with the faithful single-pass result.
+    p.move_speed = 1.0;
+
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
@@ -259,6 +278,20 @@ pub fn update_buff_frame(
             continue;
         }
         let time = p.buffs.buff_time[j];
+
+        // F609 c0510 — the inline-owned moveSpeed arms at THIS slot, in the
+        // same C# chain order (their other writes stay inline-owned: only the
+        // `move_speed` mutation is applied here, once).
+        match buff {
+            3 => p.move_speed += 0.25,   // `:10029`
+            33 => p.move_speed -= 0.1,   // `:11991`
+            26 => p.move_speed += 0.2,   // `:12019`
+            206 => p.move_speed += 0.3,  // `:12035`
+            207 => p.move_speed += 0.4,  // `:12051`
+            383 => p.move_speed += 0.15, // `:9991`
+            149 => p.move_speed = 0.0,   // `:11951`
+            _ => {}
+        }
 
         // Ids the live passes own -- the chain leaves the slot alone here.
         if INLINE_OWNED.contains(&buff)
@@ -292,13 +325,15 @@ pub fn update_buff_frame(
             ) {
                 next = n;
             }
-        } else if buff == 146 {
-            // `:10999-11004` -- the Sunflower movement tier: `moveSpeed +=
-            // 0.1f; moveSpeed *= 1.1f`, evaluated at THIS slot. Flush any
-            // pending 192 `moveSpeed += 0.2` first so a lower-slot Sugar Rush
-            // is multiplied like the C# slot chain (the rest of the booster
-            // accumulator still folds after the loop).
+            // F609 c0510 — Sugar Rush 192's `moveSpeed += 0.2` (`:10013`) is
+            // applied AT THIS SLOT (not deferred to `fold_booster`) so a
+            // lower-slot 192 is multiplied by a higher-slot 146 and an
+            // upper-slot one is added after the multiply, like the C# chain.
             p.move_speed += std::mem::take(&mut booster_e.move_speed);
+        } else if buff == 146 {
+            // `:11074-11079` -- the Sunflower movement tier: `moveSpeed +=
+            // 0.1f; moveSpeed *= 1.1f`, evaluated at THIS slot. Lower-slot
+            // inline adds / 63 / 192 have already landed in this slot loop.
             p.move_speed += 0.1;
             p.move_speed *= 1.1;
         } else if buff == 63 {
@@ -569,7 +604,8 @@ fn fold_booster(p: &mut Player, e: &BoosterEffects, s: &BoosterState) {
     p.melee_crit += e.melee_crit;
     p.ranged_crit += e.ranged_crit;
     p.magic_crit += e.magic_crit;
-    p.move_speed += e.move_speed;
+    // F609 c0510 — Sugar Rush 192's `move_speed` is taken at its own slot in
+    // the loop (`buff == 192` branch), never folded here.
     p.pick_speed_bonus -= e.pick_speed; // the positive-bonus convention
     if let Some(d) = e.latest_mana_potion_duration_set {
         p.latest_mana_potion_duration = d;
@@ -1131,13 +1167,98 @@ mod tests {
 
     #[test]
     fn w4_f12_no_double_grant_on_inline_owned_ids() {
-        // The inline wave-A match owns Swiftness (3): the wiring skips it, so
-        // the moveSpeed add is NOT applied twice (the wiring alone adds 0).
+        // F609 c0510 — Swiftness (3) is inline-owned for its non-moveSpeed
+        // effects, but its `moveSpeed += 0.25`/`0.25f` (`Player.cs:10029`) is
+        // replayed once in this slot-ordered pass: direct wiring gives +0.25
+        // (not +0.50); a pre-mutated `move_speed` (the inline wave-A value)
+        // is reset to the `ResetEffects` base (`:18449`) first, so production
+        // never doubles it either.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let base_move = p.move_speed;
         p.buffs.add_buff(3, 600);
         run(&mut p, &mut pool);
-        assert!((p.move_speed - base_move).abs() < 1e-6, "the wiring skips id 3");
+        assert!(
+            (p.move_speed - (base_move + 0.25)).abs() < 1e-6,
+            "ONE +0.25 in the slot loop (got {})",
+            p.move_speed
+        );
+        // Simulate the inline pass having already added the same +0.25.
+        p.move_speed = base_move + 0.25;
+        run(&mut p, &mut pool);
+        assert!(
+            (p.move_speed - (base_move + 0.25)).abs() < 1e-6,
+            "the inline transient is replaced, not stacked (got {})",
+            p.move_speed
+        );
+    }
+
+    /// F609 c0510 — the C# `UpdateBuffs` slot chain interleaves the 146
+    /// Sunflower multiply with the inline-owned adds and the 149 Webbed zero
+    /// (`Player.cs:11074-11079`, `:11938-11951`, `:12006-12053`). Slots:
+    /// [146, 26] -> `(1 + 0.1) * 1.1 + 0.2 = 1.41` (not `(1 + 0.2 + 0.1) *
+    /// 1.1 = 1.43`); [146, 149] -> `0` (not `0.11`); [149, 146] -> `(0 + 0.1)
+    /// * 1.1 = 0.11`.
+    #[test]
+    fn c0510_sunflower_webbed_and_fed_share_the_slot_ordered_move_speed_chain() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(146, 480); // slot 0 — Sunflower
+        p.buffs.add_buff(26, 480); // slot 1 — Well Fed (+0.2)
+        run(&mut p, &mut pool);
+        let expect = (1.0 + 0.1) * 1.1 + 0.2;
+        assert!(
+            (p.move_speed - expect).abs() < 1e-5,
+            "146 then 26: expect {expect}, got {}",
+            p.move_speed
+        );
+
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(146, 480);
+        p.buffs.add_buff(149, 480); // Webbed zeroes AFTER the multiply
+        run(&mut p, &mut pool);
+        assert_eq!(p.move_speed, 0.0, "146 then 149: `:11951` zeroes");
+
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(149, 480);
+        p.buffs.add_buff(146, 480); // Sunflower adds after the zero
+        run(&mut p, &mut pool);
+        let expect = (0.0 + 0.1) * 1.1;
+        assert!(
+            (p.move_speed - expect).abs() < 1e-5,
+            "149 then 146: expect {expect}, got {}",
+            p.move_speed
+        );
+    }
+
+    /// F609 c0510 — Sugar Rush 192's `moveSpeed += 0.2` (`:10013`) also rides
+    /// the slot loop: slot order decides whether it is multiplied by 146.
+    #[test]
+    fn c0510_sugar_rush_and_sunflower_follow_slot_order() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(192, 480);
+        p.buffs.add_buff(146, 480);
+        run(&mut p, &mut pool);
+        let expect = (1.0 + 0.2 + 0.1) * 1.1;
+        assert!(
+            (p.move_speed - expect).abs() < 1e-5,
+            "192 then 146: expect {expect}, got {}",
+            p.move_speed
+        );
+
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(146, 480);
+        p.buffs.add_buff(192, 480);
+        run(&mut p, &mut pool);
+        let expect = (1.0 + 0.1) * 1.1 + 0.2;
+        assert!(
+            (p.move_speed - expect).abs() < 1e-5,
+            "146 then 192: expect {expect}, got {}",
+            p.move_speed
+        );
     }
 }
