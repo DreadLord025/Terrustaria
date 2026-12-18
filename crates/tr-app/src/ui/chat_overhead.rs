@@ -1,7 +1,8 @@
 //! The overhead chat text — `Main.DrawPlayerChatBubbles`
-//! (`Main.cs:63248-63263`) + `Main.GetChatDrawPosition` (`:63243-63246`),
-//! drawn from the `DrawInterface` head under `Main.UIScaleMatrix`
-//! (`:63237-63239`) while `!Main.hideUI` (`:63334`).
+//! (`Main.cs:64965-64981`) + `Main.GetChatDrawPosition` (`:64960-64963`),
+//! drawn from the `DrawInterface` head under `Main.UIScaleMatrix` while
+//! `!Main.hideUI` (`Main.cs:64039-64043` wraps the
+//! `spriteBatch.Begin`/`DrawPlayerChatBubbles`/`End` block).
 //!
 //! The state half rides [`crate::player::OverheadMessage`]
 //! (`Player.cs:765-784`): `ChatHelper.DisplayMessage`'s author arm
@@ -9,10 +10,14 @@
 //! timer (`Player.cs:24554-24557`).
 //!
 //! Deferred (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"):
-//! remote players' overheads (`Main.player[i]`, i ≠ myPlayer — the port's
-//! `net::PlayerNet` carries no `chatOverhead`), the `[c:...]` snippet
-//! markup (flat text like `chat.rs`), the gravity-flip anchor arm
-//! (`gravDir` stays 1) and `Main.hideUI` (no port field).
+//! remote players' overheads (`Main.player[i]`, i != myPlayer — the C#
+//! `DrawPlayerChatBubbles` walks `for (int i = 0; i < 255; i++)`,
+//! `Main.cs:64967-64970`; the port's `net::PlayerNet` carries no
+//! `chatOverhead`), the `[c:...]` snippet markup (flat text like `chat.rs`),
+//! the gravity-flip anchor arm (`gravDir` stays 1) and the F11 gate: the
+//! caller (`ui/mod.rs:1182`) still draws this pass before its `if hide_ui`
+//! branch — moving the call behind that branch (c2452) is a cross-file
+//! `ui/mod.rs` edit, not owned by this file.
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -48,11 +53,10 @@ pub(crate) fn overhead_origin(anchor: Vec2, size: Vec2) -> Vec2 {
     (lifted - size * 0.5).floor()
 }
 
-/// `Main.DrawPlayerChatBubbles` (`Main.cs:63248-63263`) for the local
-/// player: `active && timeLeft > 0 && (!dead || ghost)` (`:63253`) — the
-/// port has no ghosts (`player.rs::ghost_like`), so the gate collapses to
-/// `!dead`. The text draws through
-/// `ChatManager.DrawColorCodedStringWithShadow` at scale 1 (`:63260`):
+/// `Main.DrawPlayerChatBubbles` (`Main.cs:64965-64981`) for the local
+/// player: `active && timeLeft > 0 && (!dead || ghost)` (`:64970`). The
+/// text draws through
+/// `ChatManager.DrawColorCodedStringWithShadow` at scale 1 (`:64978`):
 /// the four ±2 px black shadow passes (`ShadowDirections`,
 /// `ChatManager.cs:376-382`, spread 2 `:246`) then the colour.
 pub(crate) fn draw(
@@ -65,9 +69,8 @@ pub(crate) fn draw(
     ui_scale: f32,
 ) {
     let Some(p) = player else { return };
-    // `:63253` — the overhead arms only while the timer runs and the
-    // player lives (the ghost arm is unported).
-    if p.chat_overhead.time_left <= 0 || p.dead {
+    // `Main.cs:64970` — timer, life, or the hardcore ghost arm.
+    if !overhead_visible(p) {
         return;
     }
     let msg = &p.chat_overhead;
@@ -103,6 +106,15 @@ pub(crate) fn draw(
     );
 }
 
+/// `Main.DrawPlayerChatBubbles`'s per-player gate (`Main.cs:64970`):
+/// `player.active && player.chatOverhead.timeLeft > 0 && (!player.dead ||
+/// player.ghost)`. The draw caller only hands over the existing local
+/// player (`active` by construction); `Player.ghost` (`Player.cs:1350`)
+/// keeps the hardcore ghost's bubble live.
+fn overhead_visible(p: &Player) -> bool {
+    p.chat_overhead.time_left > 0 && (!p.dead || p.ghost)
+}
+
 /// `OverheadMessage.messageSize` (`Player.cs:781`) re-derived at draw
 /// time — the port stores flat text, not the cached snippets.
 fn text_wrap_size(lookups: &Lookups, text: &str) -> (f32, f32) {
@@ -123,9 +135,10 @@ pub(crate) fn arm_overhead(p: &mut Player, text: &str, color: [u8; 3]) {
 mod tests {
     use super::*;
 
-    /// `Main.cs:63253` — a live player with a running timer draws; the
-    /// dead/expired gates hold. (`draw` itself needs a renderer; the
-    /// gates are the pure part.)
+    /// `Main.cs:64970` — a live player with a running timer draws; the
+    /// dead/expired gates hold, except the hardcore ghost arm
+    /// (`!dead || ghost`). (`draw` itself needs a renderer; the gates are
+    /// the pure part.)
     #[test]
     fn the_overhead_gates_on_timer_and_life() {
         let w = tr_core::World::new("t".into(), 64, 800);
@@ -139,11 +152,17 @@ mod tests {
         assert_eq!(p.chat_overhead.time_left, 399);
         // Expired: no draw.
         p.chat_overhead.time_left = 0;
-        assert!(p.chat_overhead.time_left <= 0);
-        // Dead: no draw (the ghost arm is unported).
+        assert!(!overhead_visible(&p));
+        // Dead: no draw unless the hardcore ghost is out (`Main.cs:64970`
+        // `(!player.dead || player.ghost)`).
         p.chat_overhead.time_left = 400;
         p.dead = true;
-        assert!(p.dead);
+        assert!(!overhead_visible(&p), "dead without ghost");
+        p.ghost = true;
+        assert!(overhead_visible(&p), "the ghost arm draws");
+        p.ghost = false;
+        p.dead = false;
+        assert!(overhead_visible(&p), "alive + timer draws");
     }
 
     /// `GetChatDrawPosition` (`Main.cs:63245`): the player's top-centre
