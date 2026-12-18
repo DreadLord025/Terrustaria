@@ -8,10 +8,11 @@
 //! (`Main.cs:63675-63687`).
 //!
 //! Deliberate remainders (documented in `docs/research/79-doc-sweep-sky.md`):
-//! the Don't Starve hooks (`DontStarveSeed.cs:9-59`) and the aurora tint
-//! (`AuroraSky.ModifyTileColor`, `Main.cs:65641`). The Don't Starve arms are
-//! coded behind the world's seed flag; the aurora is noted at its C# site. The
-//! menu/server flat-35 night (`Main.cs:65278-65283`) is live through
+//! the aurora tint (`AuroraSky.ModifyTileColor`, `Main.cs:65641`) is ported
+//! as [`aurora_modify_tile_color`], but tr-app has no Aurora sky state
+//! (`_opacity` / `_lastSkyColor`) to feed it yet. The Don't Starve arms are
+//! coded behind the world's seed flag. The menu/server flat-35 night
+//! (`Main.cs:65278-65283`) is live through
 //! [`BackColorInputs::in_game_menu_or_server`].
 
 use crate::World;
@@ -75,7 +76,9 @@ pub struct BackColorInputs {
     /// Trippy.
     pub not_retro: bool,
     /// `info.isInGameMenuOrIsServer` = `gameMenu || netMode == 2`
-    /// (`Main.cs:63677`): gates the flat-35 night sky (`:65278-65283`).
+    /// (`Main.cs:63677`): gates the flat-35 night sky (`:65278-65283`) and is
+    /// the snapshot's stand-in for the `!gameMenu` half of the remix flatten
+    /// (`:65618`).
     pub in_game_menu_or_server: bool,
 }
 
@@ -151,11 +154,16 @@ fn minimal_light(moon_phase: u8) -> u8 {
 }
 
 /// `DontStarveSeed.ModifyMinimumLightColorAtNight` (`DontStarveSeed.cs:22-49`):
-/// every phase but full floors at 1, full at 45; `Main.bloodMoon` lifts to 35.
-/// The phase test is the raw `Main.GetMoonPhase() == MoonPhase.Full` (0), not a
-/// masked value.
+/// every phase but full floors at 1, full at 45; an out-of-range phase keeps
+/// the caller's seed 15 (the `switch` has no `default`, `Main.cs:65510`), and
+/// `Main.bloodMoon` lifts to 35. The phase test is the raw
+/// `Main.GetMoonPhase() == MoonPhase.Full` (0), not a masked value.
 fn dont_starve_minimal_light(moon_phase: u8, main_blood_moon: bool) -> u8 {
-    let m = if moon_phase == 0 { 45 } else { 1 };
+    let m = match moon_phase {
+        0 => 45,
+        1..=7 => 1,
+        _ => 15,
+    };
     if main_blood_moon { m.max(35) } else { m }
 }
 
@@ -390,7 +398,11 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     }
     // --- remix override (`:65618-65623`) and the lightning flash
     // (`:65624-65635`, `MathHelper.Lerp` toward white).
-    if i.remix {
+    // C#: `if ((remixWorld && !gameMenu) || WorldGen.remixWorldGen)` — the
+    // generation-time `remixWorldGen` term is already over by the frame loop
+    // (`Main.remixWorld` only, see [`BackColorInputs::remix`]), so the gate is
+    // the `!gameMenu` half against the snapshot's `isInGameMenuOrIsServer`.
+    if i.remix && !i.in_game_menu_or_server {
         bg = [1, 1, 1];
     }
     if i.lightning > 0.0 {
@@ -405,6 +417,37 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         moon = [255, 255, 255];
     }
     BackColors { bg, sun, moon, eclipse_light }
+}
+
+/// `AuroraSky.ModifyTileColor` (`AuroraSky.cs:410-422`): the final tint of
+/// `Main.SetBackColor` (`Main.cs:65641`, intensity `0.08f`), applied after
+/// `ModifyHorizonLight` (`:65640`) and before `ColorOfTheSkies` is stored
+/// (`:65642`). With an active Aurora sky (`SkyManager["Aurora"]`) and
+/// `_opacity > 0`, every phase except `MoonPhase.QuarterAtLeft` (3) lerps the
+/// colour toward the aurora's `_lastSkyColor` by `opacity * intensity`
+/// (`Color.Lerp`; `lastSkyColor.A = 255` only fixes alpha, which the RGB
+/// [`BackColors`] does not carry). `opacity <= 0` (no active sky) leaves the
+/// colour unchanged. The port has no Aurora sky state yet, so nothing calls
+/// this from the frame loop; the horizon-cloud caller uses intensity `1f`
+/// (`NextHorizonRenderer.cs:343`).
+pub fn aurora_modify_tile_color(
+    tile: [u8; 3],
+    last_sky_color: [u8; 3],
+    opacity: f32,
+    moon_phase: u8,
+    intensity: f32,
+) -> [u8; 3] {
+    if opacity <= 0.0 || moon_phase == 3 {
+        return tile;
+    }
+    // XNA `Color.Lerp`: clamp the amount, per-channel float lerp, then the
+    // truncating byte cast (`b`).
+    let t = (opacity * intensity).clamp(0.0, 1.0);
+    std::array::from_fn(|c| {
+        let from = tile[c] as f32;
+        let to = last_sky_color[c] as f32;
+        b(from + (to - from) * t)
+    })
 }
 
 /// `Main.SmoothedMushroomLightInfluence`'s per-draw walk
@@ -793,6 +836,87 @@ mod tests {
         // (`ModifyNightColor` amount 1 at f = 0.5, back 0).
         i.moon_phase = 4;
         assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
+        // Out-of-range phase: C# seeds `minimalLight = 15` (`Main.cs:65510`)
+        // and the Don't Starve switch has no `default` (`DontStarveSeed.cs:26-46`),
+        // so the floor stays 15; the raw `Main.bloodMoon` still lifts to 35.
+        i.moon_phase = 8;
+        assert_eq!(set_back_color(&i).bg, [15, 15, 15]);
+        let w = WorldBackColorInputs {
+            inputs: i,
+            main_blood_moon: true,
+        };
+        assert_eq!(set_back_color(&w).bg, [35, 35, 35]);
+    }
+
+    #[test]
+    fn dont_starve_out_of_range_phase_keeps_the_15_seed() {
+        // `DontStarveSeed.cs:26-46`: the switch enumerates the eight
+        // `MoonPhase` values with no `default`; `Main.cs:65510` seeds 15.
+        for p in 1u8..=7 {
+            assert_eq!(dont_starve_minimal_light(p, false), 1);
+            assert_eq!(dont_starve_minimal_light(p, true), 35);
+        }
+        assert_eq!(dont_starve_minimal_light(0, false), 45);
+        assert_eq!(dont_starve_minimal_light(0, true), 45);
+        // Out-of-range raw `(MoonPhase)moonPhase` falls through both arms:
+        // 15, then the blood-moon max(35) (`DontStarveSeed.cs:47-50`).
+        assert_eq!(dont_starve_minimal_light(8, false), 15);
+        assert_eq!(dont_starve_minimal_light(255, false), 15);
+        assert_eq!(dont_starve_minimal_light(8, true), 35);
+    }
+
+    #[test]
+    fn remix_flatten_is_skipped_in_the_game_menu() {
+        // `Main.cs:65618-65623`: `(remixWorld && !gameMenu) || remixWorldGen`.
+        // On the title/front screen `gameMenu` is true
+        // (`isInGameMenuOrIsServer`, `:63677`), so the normal ramp stands;
+        // in-world the remix world flattens to (1,1,1).
+        let mut i = base();
+        i.remix = true;
+        assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
+        i.in_game_menu_or_server = true;
+        assert_eq!(set_back_color(&i).bg, [255, 255, 255]);
+        // Front-screen night keeps the flat 35 (`:65278-65283`), not remix 1.
+        i.day = false;
+        i.time = 16200.0;
+        assert_eq!(set_back_color(&i).bg, [35, 35, 35]);
+        // In-world remix night still flattens (the override runs after the
+        // moon-phase floor, `:65510-65623`).
+        i.in_game_menu_or_server = false;
+        assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
+    }
+
+    #[test]
+    fn aurora_tint_lerps_after_the_horizon_and_skips_quarter_left() {
+        // `AuroraSky.cs:410-422`: `opacity <= 0` (no active sky) leaves the
+        // tile colour; `MoonPhase.QuarterAtLeft` (3) skips the tint; every
+        // other phase lerps toward `_lastSkyColor` by `opacity * intensity`.
+        let tile = [100, 150, 201];
+        let sky = [2, 10, 250];
+        assert_eq!(aurora_modify_tile_color(tile, sky, 0.0, 0, 0.08), tile);
+        assert_eq!(aurora_modify_tile_color(tile, sky, -0.5, 4, 0.08), tile);
+        assert_eq!(aurora_modify_tile_color(tile, sky, 1.0, 3, 0.08), tile);
+        // `Main.cs:65641` intensity 0.08 at opacity 1: t = 0.08.
+        // R: 100 + (2 - 100) * 0.08 = 92.16 -> 92
+        // G: 150 + (10 - 150) * 0.08 = 138.8 -> 138
+        // B: 201 + (250 - 201) * 0.08 = 204.92 -> 204
+        assert_eq!(
+            aurora_modify_tile_color(tile, sky, 1.0, 0, 0.08),
+            [92, 138, 204]
+        );
+        // Half opacity: t = 0.04 -> R 96.08 -> 96, G 144.4 -> 144, B 202.96 -> 202.
+        assert_eq!(
+            aurora_modify_tile_color(tile, sky, 0.5, 7, 0.08),
+            [96, 144, 202]
+        );
+        // The horizon-cloud caller passes intensity 1.0
+        // (`NextHorizonRenderer.cs:343`); t = 0.5 -> R 51, G 80, B 225.5 -> 225.
+        assert_eq!(
+            aurora_modify_tile_color(tile, sky, 0.5, 0, 1.0),
+            [51, 80, 225]
+        );
+        // `Color.Lerp` clamps the amount: opacity 2 * 1.0 lands on sky.
+        assert_eq!(aurora_modify_tile_color(tile, sky, 2.0, 0, 1.0), sky);
     }
 
     #[test]
