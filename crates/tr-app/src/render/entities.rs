@@ -846,7 +846,7 @@ fn npc_tex(atlas: &Atlas, name: &str) -> Option<BgTex> {
 /// The PumpkingBlade chain gate (and the census witnesses): the C#'s generic
 /// draw rotates EVERY NPC by `npc.rotation` (`Main.cs:25512`), and the body
 /// does too (J3-2 removed the old second whitelist). This list survives as
-/// the gate on the blade's two-link chain arm (`Main.cs:22669-22700`, drawn
+/// the gate on the blade's two-link chain arm (`Main.cs:23093-23127`, drawn
 /// ahead of the body) and as the per-wave rotation census pinned by the
 /// W4-d38/W4-d42 tests. The census itself lives in `docs/ANALYSIS.md`.
 pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
@@ -854,6 +854,15 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
         kind,
         NpcKind::DemonEye
             | NpcKind::WanderingEye
+            // The five demon-eye variants (190-194): FindFrame's eye group
+            // writes `rotation = atan2(vy, vx)` (+ the 3.14 literal flying
+            // left, `NPC.cs:74942-74979`; the port arm is
+            // `npc_findframe_a.rs:361-392`).
+            | NpcKind::CataractEye
+            | NpcKind::SleepyEye
+            | NpcKind::DialatedEye
+            | NpcKind::GreenEye
+            | NpcKind::PurpleEye
             | NpcKind::GolemFistLeft
             | NpcKind::GolemFistRight
             | NpcKind::Goldfish
@@ -1263,7 +1272,6 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             .chain(STYLE10_SHEETS)
             .chain(STYLE44_SHEETS)
             .chain(STYLE16_SHEETS)
-            .chain(G5_CASTER_SHEETS)
             .chain(DRAGONFLY_SHEETS)
             .chain(FAIRY_BALLOON_SHEETS)
             .chain(FIREFLY_SHEETS)
@@ -1282,13 +1290,10 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             .chain(KIND_WIRE_3_SHEETS)
             .chain(KIND_WIRE_4_SHEETS)
             .chain(VAMPIRE_SHEET)
-            .chain(DRAGONFLY_SHEETS)
-            .chain(FAIRY_BALLOON_SHEETS)
             .chain(DESERT_SHEETS)
             .chain(CULTIST_DRAGON_SHEETS)
             .chain(CRITTER_SHEETS)
             .chain(CAVERN_SHEETS)
-            .chain(DESERT_SHEETS)
             .chain(TOMB_SOLAR_SHEETS)
             .chain(ANCIENT_GHOUL_SHEETS)
             .chain(LAMIA_SCORPION_SHEETS)
@@ -1296,21 +1301,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             .chain(CRITTER_TUMBLER_SHEETS)
             .chain(LUCK_CRITTER_SHEETS)
             .chain(TOWN_PET_SHEETS)
-            .chain(CRITTER_SHEETS)
-            .chain(SNAIL_SHEETS)
             .chain(W4_D43_SHEETS)
             .chain(D36_SHEETS)
-            .chain(TOWN_PET_SHEETS)
-            .chain(WATERFOWL_SHEETS)
-            .chain(CRITTER_TAIL_SHEETS)
-            .chain(STYLE44_SHEETS)
-            .chain(STYLE16_SHEETS)
-            .chain(PUMPKING_BLADE_SHEET)
-            .chain(MANEATER_SHEETS)
-            .chain(SPIT_FLARE_SHEETS)
-            .chain(FLYER14_SHEETS)
-            .chain(CRITTER_SHEETS)
-            .chain(DESERT_SHEETS)
             .filter_map(|&id| {
                 npc_tex(atlas, &format!("NPC_{id}")).map(|t| (id as u16, t))
             })
@@ -2189,6 +2181,9 @@ fn draw_empress(
     zoom: f32,
     screen: Vec2,
     ctx: Option<EmpressDrawCtx>,
+    // `ShouldEmpressBeEnraged`'s first-636 scan centre (c2088) — the call
+    // site resolves it from the NPC list; `None` = no scan.
+    remix_scan_center: Option<(f32, f32)>,
 ) -> u32 {
     use crate::render::empress_draw as ed;
     let Some(tex) = assets.npc_sheet(636) else {
@@ -2203,7 +2198,8 @@ fn draw_empress(
     let global_time = anim_time % 3600.0;
     let opacity = 1.0 - n.alpha as f32 / 255.0;
     // The enrage gate (`NPC.ShouldEmpressBeEnraged`, the sim's own fn):
-    // the state carries the position the remix scan reads.
+    // the remix arm scans the FIRST type-636 slot (`NPC.cs:46494-46502`),
+    // resolved at the call site from the NPC list (c2088).
     let enraged = if let Some(ctx) = ctx {
         let s = crate::npc_ai_empress::EmpressState {
             x: n.x,
@@ -2215,6 +2211,7 @@ fn draw_empress(
             remix_world: ctx.remix_world,
             empress_rage_mode: ctx.empress_rage_mode,
             world_surface: ctx.world_surface,
+            remix_scan_center,
             ..Default::default()
         };
         crate::npc_ai_empress::should_empress_be_enraged(&s, &env).0
@@ -2782,11 +2779,11 @@ const PILLAR_SHEETS: &[u32] = &[
 ];
 
 /// W4-c6 style-59 — the Pumpking blade's two-link chain geometry
-/// (`Main.cs:22669-22700`). Returns the two link quads' (centre X,
+/// (`Main.cs:23093-23127`). Returns the two link quads' (centre X,
 /// centre Y, rotation): from (position.X + width·0.5 − 5·ai[0],
 /// position.Y + 20), link 0 steps 92 px along (dx − 200·ai[0], dy + 130)
 /// toward the carrier's centre −30 Y; link 1 steps 60 px along
-/// (dx − 50·ai[0], dy + 80) from the HALF-ADVANCED point (`:22696-22697`
+/// (dx − 50·ai[0], dy + 80) from the HALF-ADVANCED point (`:23124-23125`
 /// moves the origin a further half-step after link 0's draw). Each
 /// rotation is `atan2(dy, dx) − 1.57f` (the literal). `carrier` is the
 /// linked slot's centre — `None` reads (0, 0), the C#'s inactive-NPC
@@ -2813,7 +2810,7 @@ fn pumpking_blade_chain(n: &Npc, carrier: Option<(f32, f32)>) -> [(f32, f32, f32
         vy += dy * scale;
         *slot = (vx, vy, dy.atan2(dx) - 1.57);
         if i == 0 {
-            // `:22696-22697` — the half-step advance before link 1 (the
+            // `:23124-23125` — the half-step advance before link 1 (the
             // origin ends 1.5× the 92-step from the start).
             vx += dx * scale / 2.0;
             vy += dy * scale / 2.0;
@@ -2823,7 +2820,7 @@ fn pumpking_blade_chain(n: &Npc, carrier: Option<(f32, f32)>) -> [(f32, f32, f32
 }
 
 /// fix12-boss-draw (#39) — the Skeletron Prime limbs' two-bone arm chain
-/// (`Main.cs:22786-22824`, the `aiStyle 33..36` block). Returns the two
+/// (`Main.cs:23219-23261`, the `aiStyle 33..36` block). Returns the two
 /// quads' (centre X, centre Y, rotation): from
 /// `(position.X + width/2 − 5·ai[0], position.Y + 20)` toward the head's
 /// centre, link 0 steps 92 px along `(dx − 200·ai[0], dy + 130)` and
@@ -2843,7 +2840,7 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
         } else {
             (50.0, 80.0, 60.0)
         };
-        // `:22791-22798` — the head deltas, then the segment bent by the
+        // `:23224-23245` — the head deltas, then the segment bent by the
         // seat side before the length scale.
         let dx = hx - vx - side * n.ai[0];
         let dy = hy - vy + down;
@@ -2852,7 +2849,7 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
         vy += dy * scale;
         *slot = (vx, vy, dy.atan2(dx) - 1.57);
         if i == 0 {
-            // `:22736-22738` — the half-step advance before link 1.
+            // `:23248-23252` — the half-step advance before link 1.
             vx += dx * scale / 2.0;
             vy += dy * scale / 2.0;
         }
@@ -2861,8 +2858,8 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
 }
 
 /// fix12-boss-draw (#40) — the C# chain walk shared by the Plantera hook
-/// (263, `Chain26`, `Main.cs:22383-22409`) and tentacle (264, `Chain27`,
-/// `:22411-22442`). Returns one (centre X, centre Y, rotation, source
+/// (263, `Chain26`, `Main.cs:22805-22832`) and tentacle (264, `Chain27`,
+/// `:22833-22865`). Returns one (centre X, centre Y, rotation, source
 /// height) per link: the 16-px leading height, the 32-px approach band
 /// shrinking the final link to the remainder, the FIRST-vector
 /// `atan2(dy, dx) − 1.57` rotation (the C# never re-aims inside the
@@ -2881,7 +2878,7 @@ fn plantera_chain_links(
     let mut out = Vec::new();
     let mut more = true;
     while more {
-        // `:22392-22398` — num9 = 16, num10 = 32; the short tail shrinks
+        // `:22814-22821` — num9 = 16, num10 = 32; the short tail shrinks
         // to `(int)num11 − 32 + 16`.
         let mut h = 16.0f32;
         let mut dist = (dx * dx + dy * dy).sqrt();
@@ -3368,7 +3365,7 @@ pub(crate) const CRITTER_SHEETS: &[u32] = &[
     377, 378, 379, 380, 430, // batch 4 (the folded 380 draws its own)
 ];
 /// `NPC.SetFrameSize`'s frame height: `TextureAssets.Npc[type].Height() /
-/// Main.npcFrameCount[type]` in INTEGER division (`NPC.cs:90780-90800`), so a
+/// Main.npcFrameCount[type]` in INTEGER division (`NPC.cs:67525-67533`), so a
 /// sheet whose height is not a multiple of its row count loses the leftover
 /// pixels at the bottom instead of bleeding them into the last frame.
 fn vanilla_row_h(tex: &BgTex, rows: u32) -> f32 {
@@ -5262,6 +5259,28 @@ pub(crate) fn draw_ghost(
     quads
 }
 
+/// The 40x56 preview stacks' top-lefts for [`draw_player_preview`]:
+/// `(body, torso/back-arm/front-arm)`. `DrawPlayer_ScaleDrawData`
+/// (`PlayerDrawLayers.cs:4251-4265`) pivots on
+/// `C = Position + Size * (0.5, 1)` (`Player.cs:56765-56766`) and XNA scales
+/// the origin too, so the untransformed 40x56 top-left is
+/// `C + (dataPos - C) * s - origin * s = pos + (10 - 20s, 42 - 52s)`
+/// (`dataPos = pos + (10, 18)`, `origin = bodyVect = (20, 28)`,
+/// `PlayerDrawSet.cs:1757`). The composite `OffsetsPlayerHeadgear - 2` shift
+/// (`PlayerDrawLayers.cs:1259-1261`) is unscaled data and therefore scales by
+/// `s`; `GetCompositeOffset_BackArm` / `_FrontArm` (`:4208-4216`) are added
+/// to BOTH position and origin (`:1267-1272`, `:1313-1316`, `:3702-3705`)
+/// and cancel at rotation 0, so the torso and both arm stacks share `torso`
+/// at every scale. c2099 (a16-002).
+fn preview_stack_positions(pos: [f32; 2], scale: f32, body: u32) -> ([f32; 2], [f32; 2]) {
+    let body_pos = ui::char_creation::preview_body_top_left(pos, scale);
+    let torso_pos = [
+        body_pos[0],
+        body_pos[1] + headgear_composite_shift(body) * scale,
+    ];
+    (body_pos, torso_pos)
+}
+
 /// `Main.PlayerRenderer.DrawPlayer` in UI space (`UICharacter.cs:118`): the
 /// existing frame-UV machinery of [`draw_player`] at a fixed screen rect,
 /// full-white light (the preview is unlit), the draft's colours, `scale` =
@@ -5270,8 +5289,9 @@ pub(crate) fn draw_ghost(
 /// animated_frame_row(time)` animated, `:85-95`). `pos` is
 /// `GetPlayerPosition`'s hitbox anchor (`UICharacter.cs:122-130` — the port's
 /// `preview_anchor`); the 40x56 art box rides the hitbox through the C#
-/// `DrawPlayer_ScaleDrawData` pair (`pos + (10 - 20s, 18 - 28s)`, equal to the
-/// world's `(-10, -10)` at s = 1). The preview faces right —
+/// `DrawPlayer_ScaleDrawData` pivot (`pos + (10 - 20s, 42 - 52s)`, equal to
+/// the world's `(-10, -10)` at s = 1 — see
+/// [`crate::ui::char_creation::preview_body_top_left`]). The preview faces right —
 /// `PreparePreview_Main`'s `direction = 1` (`UICharacterCreation.cs:616`).
 ///
 /// The caller passes the variant's own [`PlayerAssets`] (`ui::char_creation::
@@ -5336,36 +5356,30 @@ pub(crate) fn draw_player_preview(
         1.0,
     ];
 
-    // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4121-4133`) scales the
-    // torso draw pair (position `pos + (10, 18)`, `bodyVect` origin `(20, 28)`,
-    // `PlayerDrawSet.cs:1751-1753`) around the UI character scale, giving the
-    // top-left `pos + (10 - 20s, 18 - 28s)` — the s = 1 card preview is
-    // unchanged.
-    let body_pos = [pos[0] + 10.0 - 20.0 * scale, pos[1] + 18.0 - 28.0 * scale];
-    let size = [40.0 * scale, 56.0 * scale];
+    // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4251-4265`) scales the
+    // whole DrawData cache around `C = Position + Size * (0.5, 1)` — the
+    // 40x56 art top-left is `pos + (10 - 20s, 42 - 52s)` at every scale
+    // ([`preview_stack_positions`]; the s = 1 card preview is unchanged).
     let body = frame_row;
+    let (body_pos, torso_pos) = preview_stack_positions(pos, scale, body);
+    let size = [40.0 * scale, 56.0 * scale];
     // `PlayerDrawSet.CreateCompositeData` forces `usesCompositeTorso = true`
-    // for the fresh player (`PlayerDrawSet.cs:1937-1944`, `body = 0`): the
+    // for the fresh player (`PlayerDrawSet.cs:1916-1926`, `body = 0`): the
     // torso is a 9x4 composite sheet, not the bodyFrame strip. Sampling cell
     // (0,0) twice for the torso/undershirt (the old path) put the chest
     // garment on the wrong layer (BUG-15).
     let (torso_cell, front_shoulder_cell, back_shoulder_cell, front_arm, back_arm) =
         composite_preview_cells(female, body);
-    // `DrawPlayer_12_Skin_Composite`'s `OffsetsPlayerHeadgear - 2` shift
-    // (`PlayerDrawLayers.cs:1217-1219`, `:1263-1265`, `:1940-1942`): the
-    // torso and both arm stacks move; legs and head do not.
-    let shift = headgear_composite_shift(body) * scale;
-    let torso_pos = [body_pos[0], body_pos[1] + shift];
-    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0) are added
-    // to BOTH the position and the origin (`PlayerDrawLayers.cs:1225-1230`,
-    // `:1270-1275`), so at rotation 0 the arm stacks sit on the torso anchor
-    // plus `offset * (1 - s)`. The preview faces right, so the X mirror is 1
-    // (`PreparePreview_Main`'s `direction = 1`, `UICharacterCreation.cs:616`).
-    let back_pos = [
-        torso_pos[0] + 6.0 * (1.0 - scale),
-        torso_pos[1] + 2.0 * (1.0 - scale),
-    ];
-    let front_pos = [torso_pos[0] - 5.0 * (1.0 - scale), torso_pos[1]];
+    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0)
+    // (`PlayerDrawLayers.cs:4208-4216`, X-mirrored by `direction`) are added
+    // to BOTH the draw position and the origin (`:1267-1272`, `:1313-1316`,
+    // `:3702-3705`), so at rotation 0 they cancel under `ScaleDrawData`
+    // (position scaled around C, origin placed `origin * scale`): the arm
+    // stacks share the torso's top-left at every scale. The preview faces
+    // right, so the X mirror is 1 (`PreparePreview_Main`'s `direction = 1`,
+    // `UICharacterCreation.cs:616`).
+    let back_pos = torso_pos;
+    let front_pos = torso_pos;
     let mut quads = 0;
     // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
     // `backHairDraw` style (Player.cs:16913-16918) draws its full 54-px strip
@@ -6135,6 +6149,41 @@ fn npc_in_pass(npc: &Npc, moon_moon: &[bool], idx: usize, pass: NpcDrawPass) -> 
     }
 }
 
+/// The non-MoonMoon draw order: `Main.DrawNPCs` walks `maxNPCs - 1 -> 0`
+/// (`Main.cs:22748`), so the lowest slot draws last (on top). The dense port
+/// Vec stores the Golem body (245) before the head/fists it spawns, while
+/// `NPCID.Sets.SearchSpawnSlotsInReverse` (`NPCID.cs:4811`, types 222 and
+/// 245) makes the C# `GetAvailableNPCSlot` (`NPC.cs:81776-81807`) hand the
+/// body the highest free slot and its `NPC.NewNPC` parts (246/247/248,
+/// `NPC.cs:19573-19575`; 249, `:86072`) the lowest, so the body draws first
+/// and the parts draw on top. Key the body ahead of everything and its parts
+/// behind everything; every other kind keeps the plain reversed walk. The
+/// stable sort preserves that reversed order among equal keys. c2104
+/// (a16-001).
+fn npc_draw_order(npcs: &[Npc]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..npcs.len()).rev().collect();
+    order.sort_by_key(|&idx| match npcs[idx].kind {
+        NpcKind::Golem => 0u8,
+        NpcKind::GolemHead
+        | NpcKind::GolemFistLeft
+        | NpcKind::GolemFistRight
+        | NpcKind::GolemHeadFree => 2,
+        _ => 1,
+    });
+    order
+}
+
+/// `NPC.ShouldEmpressBeEnraged`'s remix scan (`NPC.cs:46494-46502`): the
+/// FIRST `Main.npc` slot with `type == 636` (no active/life check) and its
+/// `Center`. The port's dense list order stands in for the slot order; the
+/// draw passes it through `EmpressEnv::remix_scan_center` instead of letting
+/// the gate fall back to the drawn boss's own centre. c2088 (a16-219).
+fn empress_remix_scan_center(npcs: &[Npc]) -> Option<(f32, f32)> {
+    npcs.iter()
+        .find(|n| n.kind == NpcKind::EmpressOfLight)
+        .map(|n| n.center())
+}
+
 pub(crate) fn draw_npcs(
     r: &mut SpriteRenderer,
     assets: &NpcAssets,
@@ -6175,15 +6224,19 @@ pub(crate) fn draw_npcs(
     } else {
         (Vec::new(), Vec::new())
     };
-    // R-23: `Main.cs:22329` walks `maxNPCs-1 -> 0`, so the lowest slot is
+    // R-23: `Main.cs:22748` walks `maxNPCs-1 -> 0`, so the lowest slot is
     // drawn last (on top). The ascending walk reversed the overlap order.
     // The MoonMoon pass is the exception: `DrawCachedNPCs` walks its cached
-    // list forward (`Main.cs:38191`).
+    // list forward (`Main.cs:38191`). The Golem family's reverse spawn slot
+    // is restored by `npc_draw_order` (c2104).
     let order: Vec<usize> = if pass == NpcDrawPass::MoonMoon {
         moon_order
     } else {
-        (0..npcs.len()).rev().collect()
+        npc_draw_order(npcs)
     };
+    // c2088: the HallowBoss draw's remix enrage scan (`NPC.cs:46494-46502`)
+    // reads the FIRST type-636 slot, resolved from the live NPC list.
+    let empress_scan_center = empress_remix_scan_center(npcs);
     for &idx in &order {
         let npc = &npcs[idx];
         // `Main.cs:22333-22336` - the `hide` + `behindTiles` filter, plus
@@ -8509,7 +8562,7 @@ pub(crate) fn draw_npcs(
             // `D125_SHEETS` — the real 166x352 strip, 2 whole 176-px
             // rows, `Main.npcFrameCount[636]` = 2, `Main.cs:67147`).
             NpcKind::EmpressOfLight => {
-                quads += draw_empress(r, assets, n, &c, anim_time, camera, zoom, screen, empress_ctx);
+                quads += draw_empress(r, assets, n, &c, anim_time, camera, zoom, screen, empress_ctx, empress_scan_center);
                 continue;
             }
             // The Prismatic Lacewing — the butterfly group's generic draw
@@ -11894,6 +11947,66 @@ mod anchor_tests {
         assert_eq!(vector2_from_elipse([0.0, 1.0], [30.0, 66.0]), [0.0, 33.0]);
         assert_eq!(vector2_from_elipse([0.0, 0.0], [30.0, 66.0]), [0.0, 0.0]);
     }
+
+    /// c2099 (a16-002) — `draw_player_preview` follows the C#
+    /// `DrawPlayer_ScaleDrawData` pivot (`PlayerDrawLayers.cs:4251-4265`):
+    /// `C = anchor + (10, 42)`, `dataPos = anchor + (10, 18)`, `origin =
+    /// bodyVect = (20, 28)`; scaling the origin too gives the top-left
+    /// `anchor + (10 - 20s, 42 - 52s)` — at s = 1.5 that is `anchor + (-20,
+    /// -36)`, 12 px above the old unscaled `18 - 28s` formula. The composite
+    /// `OffsetsPlayerHeadgear - 2` shift scales by `s`; the arm offsets are
+    /// added to both position and origin (`PlayerDrawLayers.cs:1267-1272`,
+    /// `:3702-3705`) and cancel, so both arm stacks sit on the torso anchor.
+    #[test]
+    fn draw_player_preview_scale_pivots_on_the_ui_anchor() {
+        let anchor = [790.0f32, 219.0];
+        let (body, torso) = preview_stack_positions(anchor, 1.5, 8);
+        // Row 8 is a headgear-zero row (`OffsetsPlayerHeadgear[8].Y == 0`),
+        // so the composite shift is the -2 scaled by 1.5 -> -3.
+        assert_eq!(body, [770.0, 183.0]);
+        assert_eq!(torso, [770.0, 180.0]);
+        // s = 1 is the card preview: the old `pos + (-10, -10)` holds.
+        let (body1, torso1) = preview_stack_positions(anchor, 1.0, 0);
+        assert_eq!(body1, [780.0, 209.0]);
+        assert_eq!(torso1, body1);
+        // The old unscaled formula lands 24*(s - 1) = 12 px lower at s = 1.5.
+        assert_eq!(
+            (body[1] - (anchor[1] + 18.0 - 28.0 * 1.5)).abs(),
+            12.0
+        );
+    }
+
+    /// c2084 (a16-200) — FindFrame's eye group writes `rotation` for the
+    /// five demon-eye variants 190-194 (`NPC.cs:74942-74979`: `atan2(vy, vx)`
+    /// right, `+ 3.14` literal left), so the draw gate must admit them like
+    /// DemonEye/WanderingEye.
+    #[test]
+    fn the_five_eye_variants_are_in_the_rotation_gate() {
+        for kind in [
+            NpcKind::CataractEye,
+            NpcKind::SleepyEye,
+            NpcKind::DialatedEye,
+            NpcKind::GreenEye,
+            NpcKind::PurpleEye,
+        ] {
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.vx = 2.0;
+            n.vy = 1.0;
+            n.find_frame();
+            assert!(
+                (n.rotation - 1.0f32.atan2(2.0)).abs() < 1e-6,
+                "{kind:?}: right-flight aim"
+            );
+            assert!(npc_rotation_allowed(kind), "{kind:?}: admitted");
+            n.vx = -2.0;
+            n.find_frame();
+            assert!(
+                (n.rotation - (1.0f32.atan2(-2.0) + 3.14)).abs() < 1e-6,
+                "{kind:?}: left-flight aim + 3.14"
+            );
+            assert!(npc_rotation_allowed(kind), "{kind:?}: still admitted");
+        }
+    }
 }
 
 /// The task/offsets pins: the three audit claims the branch fixes, each
@@ -12402,5 +12515,60 @@ mod hide_layer_tests {
         assert_eq!(npc_anchor_nudge(&mk(DD2SkeletonT1, 0)), -2.0);
         assert_eq!(npc_anchor_nudge(&mk(DD2WitherBeastT3, 1)), -3.0);
         assert_eq!(npc_anchor_nudge(&mk(DD2GoblinT2, 2)), 0.0);
+    }
+
+    /// c2104 (a16-001) — `NPCID.Sets.SearchSpawnSlotsInReverse`
+    /// (`NPCID.cs:4811`) gives the Golem body 245 the highest spawn slot and
+    /// its parts 246-249 the lowest (`NPC.GetAvailableNPCSlot`,
+    /// `NPC.cs:81776-81807`), so the C# `maxNPCs-1 -> 0` walk
+    /// (`Main.cs:22748`) draws the body first and the head/fists on top. The
+    /// dense port Vec stores the body before the parts, so `npc_draw_order`
+    /// keys the body ahead and the parts behind.
+    #[test]
+    fn golem_body_draws_before_its_head_and_fists() {
+        use NpcKind::*;
+        let npcs = vec![
+            mk(Zombie, 1),
+            mk(Golem, 2),
+            mk(GolemFistLeft, 3),
+            mk(GolemFistRight, 4),
+            mk(GolemHead, 5),
+            mk(GolemHeadFree, 6),
+        ];
+        let order = npc_draw_order(&npcs);
+        assert_eq!(order.len(), 6);
+        let pos = |kind: NpcKind| {
+            order
+                .iter()
+                .position(|&i| npcs[i].kind == kind)
+                .unwrap_or(usize::MAX)
+        };
+        let body = pos(Golem);
+        assert_eq!(body, 0, "the body is the topmost slot");
+        for part in [GolemFistLeft, GolemFistRight, GolemHead, GolemHeadFree] {
+            assert!(
+                body < pos(part),
+                "{part:?} draws after the Golem body"
+            );
+        }
+        // The unrelated zombie keeps its place between the two groups.
+        assert_eq!(pos(Zombie), 1);
+    }
+
+    /// c2088 (a16-219) — `NPC.ShouldEmpressBeEnraged`'s remix arm scans the
+    /// FIRST `Main.npc` slot with `type == 636` (`NPC.cs:46494-46502`); the
+    /// draw feeds that slot's centre as `EmpressEnv::remix_scan_center`.
+    #[test]
+    fn empress_remix_scan_uses_the_first_636_slot() {
+        use NpcKind::*;
+        let first = mk(EmpressOfLight, 1);
+        let expected = first.center();
+        let mut second = mk(EmpressOfLight, 2);
+        second.x += 400.0;
+        second.y += 4000.0;
+        let list = vec![mk(Zombie, 3), first, second];
+        assert_eq!(empress_remix_scan_center(&list), Some(expected));
+        let no_empress = vec![mk(Zombie, 4), mk(Golem, 5)];
+        assert_eq!(empress_remix_scan_center(&no_empress), None);
     }
 }
