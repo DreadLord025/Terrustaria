@@ -136,11 +136,137 @@ pub fn check_falling(world: &World, x: i32, y: i32) -> Option<FallSpawn> {
 /// spawns a local sandfall projectile (the host's spawn is replicated). The
 /// pure [`check_falling`] carries no net-mode input (the projectile probe and
 /// the tests use it), so the tile-frame/edit callers go through this guard.
+///
+/// This is the pre-split guard: it returns the single-player [`FallSpawn`]
+/// shape for every non-client mode. The full `netMode == 0` / `netMode == 2`
+/// split (`.41` vs `.5` launch, `position.Y += 2`, `netUpdate`,
+/// `SendTileSquare`, dedup scan) is [`fall_spawn_plan`] +
+/// [`server_fall_duplicate`].
 pub fn check_falling_for_net(world: &World, x: i32, y: i32, net_mode: u8) -> Option<FallSpawn> {
     if net_mode == 1 {
         return None;
     }
     check_falling(world, x, y)
+}
+
+/// `WorldGen.cs:87676` — the server branch's `NewProjectile` `velocity.Y`
+/// argument, overwritten to [`SERVER_FALL_VELOCITY_Y`] on `:87677`.
+pub const SERVER_FALL_SPAWN_VELOCITY_Y: f32 = 2.5;
+/// `WorldGen.cs:87677` — `Main.projectile[num2].velocity.Y = 0.5f`.
+pub const SERVER_FALL_VELOCITY_Y: f32 = 0.5;
+/// `WorldGen.cs:87678` — `Main.projectile[num2].position.Y += 2f`.
+pub const SERVER_FALL_POSITION_Y_OFFSET: f32 = 2.0;
+/// `WorldGen.cs:87666` — the server dedup scan's fixed slot bound:
+/// `for (int k = 0; k < 1000; k++)`.
+pub const SERVER_FALL_DEDUP_SLOTS: usize = 1000;
+/// `WorldGen.cs:87668` — `Math.Abs(timeLeft - 3600) < 60`.
+pub const SERVER_FALL_DEDUP_TIME_LEFT_WINDOW: i32 = 60;
+/// `WorldGen.cs:87668` — `Distance(new Vector2(i * 16 + 8, j * 16 + 10)) < 4f`.
+pub const SERVER_FALL_DEDUP_RADIUS: f32 = 4.0;
+
+/// The `Projectile.NewProjectile` arguments and the post-spawn writes
+/// `WorldGen.SpawnFallingBlockProjectile` performs for a net mode
+/// (`WorldGen.cs:87655-87685`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallSpawnPlan {
+    /// The `NewProjectile` centre (`i*16+8, j*16+8`).
+    pub spawn: FallSpawn,
+    /// The `NewProjectile` `velocity.X` argument (`0f` in both branches).
+    pub spawn_velocity_x: f32,
+    /// The `NewProjectile` `velocity.Y` argument (`0.41f` SP, `2.5f` server).
+    pub spawn_velocity_y: f32,
+    /// `Main.projectile[num].velocity.Y = 0.5f` (`:87677`), server only.
+    pub post_velocity_y: Option<f32>,
+    /// `Main.projectile[num].position.Y += 2f` (`:87678`), server only.
+    pub position_y_offset: f32,
+    /// `Main.projectile[num].netUpdate = true` (`:87679`), server only.
+    pub net_update: bool,
+    /// `Main.projectile[num].ai[0] = 1f` (`:87658`), single-player only — the
+    /// server branch never writes `ai[0]`.
+    pub tile_fall_ai0: bool,
+    /// `SquareTileFrame(i, j)` (`:87659` / `:87681`), both branches.
+    pub square_tile_frame: bool,
+    /// `NetMessage.SendTileSquare(-1, i, j)` (`:87682`), server only.
+    pub send_tile_square: bool,
+    /// `ExploitDestroyQueue.Enqueue((i, j))` and `(i, j - 1)`
+    /// (`:87660-87661` / `:87683-87684`), both branches.
+    pub exploit_destroy_queue: [(i32, i32); 2],
+}
+
+/// One projectile slot's fields read by the server dedup scan
+/// (`WorldGen.cs:87668`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallDedupProbe {
+    pub active: bool,
+    pub owner: u8,
+    pub kind: u16,
+    pub time_left: i32,
+    /// `Projectile.Center.X` in pixels (`Entity.Center`).
+    pub center_x: f32,
+    /// `Projectile.Center.Y` in pixels (`Entity.Center`).
+    pub center_y: f32,
+}
+
+/// `WorldGen.cs:87665-87673`: the server's 1000-slot duplicate scan. Matches
+/// when a slot is active, owned by `my_player`, of `proj_kind`, within
+/// `|timeLeft - 3600| < 60` and closer than 4 px to `(i*16+8, j*16+10)`.
+pub fn server_fall_duplicate(
+    probes: &[FallDedupProbe],
+    tile_x: i32,
+    tile_y: i32,
+    proj_kind: u16,
+    my_player: u8,
+) -> bool {
+    let target_x = tile_x as f32 * 16.0 + 8.0;
+    let target_y = tile_y as f32 * 16.0 + 10.0;
+    probes.iter().take(SERVER_FALL_DEDUP_SLOTS).any(|p| {
+        let dx = p.center_x - target_x;
+        let dy = p.center_y - target_y;
+        p.active
+            && p.owner == my_player
+            && p.kind == proj_kind
+            && (p.time_left - TIME_LEFT_DEFAULT).abs() < SERVER_FALL_DEDUP_TIME_LEFT_WINDOW
+            && (dx * dx + dy * dy).sqrt() < SERVER_FALL_DEDUP_RADIUS
+    })
+}
+
+/// The non-client `SpawnFallingBlockProjectile` branch split
+/// (`WorldGen.cs:87633-87687`): `netMode == 0` spawns at `velocity.Y = 0.41`
+/// with `ai[0] = 1` (`:87655-87662`); `netMode == 2` spawns at `velocity.Y =
+/// 0.5` with `position.Y += 2` and `netUpdate = true` after the
+/// [`server_fall_duplicate`] gate (`:87663-87685`). `None` for `netMode == 1`
+/// (`:87635-87638`) or a mode neither `if` matches.
+pub fn fall_spawn_plan(world: &World, x: i32, y: i32, net_mode: u8) -> Option<FallSpawnPlan> {
+    let spawn = check_falling(world, x, y)?;
+    match net_mode {
+        0 => Some(FallSpawnPlan {
+            spawn,
+            spawn_velocity_x: 0.0,
+            // `:87657` `0f, 0.41f`.
+            spawn_velocity_y: TILE_FALL_GRAVITY,
+            post_velocity_y: None,
+            position_y_offset: 0.0,
+            net_update: false,
+            tile_fall_ai0: true,
+            square_tile_frame: true,
+            send_tile_square: false,
+            exploit_destroy_queue: [(x, y), (x, y - 1)],
+        }),
+        2 => Some(FallSpawnPlan {
+            spawn,
+            spawn_velocity_x: 0.0,
+            // `:87676` `0f, 2.5f`, then `:87677` `velocity.Y = 0.5f`.
+            spawn_velocity_y: SERVER_FALL_SPAWN_VELOCITY_Y,
+            post_velocity_y: Some(SERVER_FALL_VELOCITY_Y),
+            position_y_offset: SERVER_FALL_POSITION_Y_OFFSET,
+            net_update: true,
+            tile_fall_ai0: false,
+            square_tile_frame: true,
+            send_tile_square: true,
+            exploit_destroy_queue: [(x, y), (x, y - 1)],
+        }),
+        _ => None,
+    }
 }
 
 // W4-d1 retired the frozen-tail flight helpers when the natural-fall
@@ -274,5 +400,127 @@ mod tests {
         assert!(!w.tiles[w.index(10, 20)].active());
         assert_eq!(w.tiles[w.index(10, 20)].kind, 53, "the kind survives");
         assert!(check_falling(&w, 10, 20).is_none());
+    }
+
+    /// `SpawnFallingBlockProjectile` (`WorldGen.cs:87655-87685`): the
+    /// single-player and server branches differ in spawn velocity, position
+    /// offset, `ai[0]`/`netUpdate` and `SendTileSquare`.
+    #[test]
+    fn the_fall_spawn_plan_splits_single_player_and_server() {
+        let mut w = world();
+        put(&mut w, 10, 20, 53);
+        let expected_spawn = check_falling(&w, 10, 20).unwrap();
+
+        let sp = fall_spawn_plan(&w, 10, 20, 0).expect("netMode 0 spawns");
+        assert_eq!(sp.spawn, expected_spawn);
+        assert_eq!(sp.spawn_velocity_x, 0.0);
+        assert_eq!(sp.spawn_velocity_y, 0.41, "`:87657` 0f, 0.41f");
+        assert_eq!(sp.post_velocity_y, None);
+        assert_eq!(sp.position_y_offset, 0.0);
+        assert!(!sp.net_update);
+        assert!(sp.tile_fall_ai0, "`:87658` ai[0] = 1f");
+        assert!(sp.square_tile_frame, "`:87659` SquareTileFrame");
+        assert!(!sp.send_tile_square, "SP sends no tile square");
+        assert_eq!(sp.exploit_destroy_queue, [(10, 20), (10, 19)]);
+
+        let server = fall_spawn_plan(&w, 10, 20, 2).expect("netMode 2 spawns");
+        assert_eq!(server.spawn, expected_spawn);
+        assert_eq!(server.spawn_velocity_y, 2.5, "`:87676` 0f, 2.5f");
+        assert_eq!(server.post_velocity_y, Some(0.5), "`:87677` velocity.Y = 0.5f");
+        assert_eq!(server.position_y_offset, 2.0, "`:87678` position.Y += 2f");
+        assert!(server.net_update, "`:87679` netUpdate = true");
+        assert!(!server.tile_fall_ai0, "the server branch never writes ai[0]");
+        assert!(server.square_tile_frame, "`:87681` SquareTileFrame");
+        assert!(server.send_tile_square, "`:87682` SendTileSquare(-1, i, j)");
+        assert_eq!(server.exploit_destroy_queue, [(10, 20), (10, 19)]);
+
+        // `if (Main.netMode == 1) return false;` (`:87635-87638`); no other
+        // mode matches either branch.
+        assert!(fall_spawn_plan(&w, 10, 20, 1).is_none());
+        assert!(fall_spawn_plan(&w, 10, 20, 3).is_none());
+        // The tile checks still gate the plan: sand on solid ground skips.
+        put(&mut w, 10, 21, 1);
+        assert!(fall_spawn_plan(&w, 10, 20, 0).is_none());
+        assert!(fall_spawn_plan(&w, 10, 20, 2).is_none());
+    }
+
+    /// `WorldGen.cs:87665-87673`: the server dedup scan matches active,
+    /// `myPlayer`-owned, same-kind projectiles within `|timeLeft-3600| < 60`
+    /// and `Distance(Center, (i*16+8, j*16+10)) < 4f`.
+    #[test]
+    fn the_server_dedup_scan_matches_the_csharp_filter() {
+        // Target for tile (10, 20): (10*16+8, 20*16+10) = (168, 330).
+        let hit = FallDedupProbe {
+            active: true,
+            owner: 0,
+            kind: 31,
+            time_left: 3600,
+            center_x: 168.0,
+            center_y: 333.0, // 3 px below the target: < 4
+        };
+        assert!(server_fall_duplicate(&[hit], 10, 20, 31, 0));
+        // Strict radius: exactly 4 px is not a match.
+        let edge = FallDedupProbe {
+            center_y: 334.0,
+            ..hit
+        };
+        assert!(!server_fall_duplicate(&[edge], 10, 20, 31, 0));
+        // The target Y is j*16+10, not the spawn centre j*16+8: a slot at
+        // (168, 328) is 2 px from (168, 330) — matches.
+        let spawn_centre = FallDedupProbe {
+            center_y: 328.0,
+            ..hit
+        };
+        assert!(server_fall_duplicate(&[spawn_centre], 10, 20, 31, 0));
+        // `Math.Abs(timeLeft - 3600) < 60`: 3541..=3659 pass, the edges fail.
+        for time_left in [3541, 3659] {
+            assert!(server_fall_duplicate(
+                &[FallDedupProbe { time_left, ..hit }],
+                10,
+                20,
+                31,
+                0
+            ));
+        }
+        for time_left in [3540, 3660] {
+            assert!(!server_fall_duplicate(
+                &[FallDedupProbe { time_left, ..hit }],
+                10,
+                20,
+                31,
+                0
+            ));
+        }
+        // active / owner / kind gates.
+        assert!(!server_fall_duplicate(
+            &[FallDedupProbe { active: false, ..hit }],
+            10,
+            20,
+            31,
+            0
+        ));
+        assert!(!server_fall_duplicate(&[hit], 10, 20, 31, 1));
+        assert!(!server_fall_duplicate(
+            &[FallDedupProbe { owner: 1, ..hit }],
+            10,
+            20,
+            31,
+            0
+        ));
+        assert!(!server_fall_duplicate(&[hit], 10, 20, 32, 0));
+        // `for (int k = 0; k < 1000; k++)`: the 1001st slot is not scanned.
+        let mut probes = vec![
+            FallDedupProbe {
+                active: false,
+                ..hit
+            };
+            1001
+        ];
+        probes[1000] = hit;
+        assert!(!server_fall_duplicate(&probes, 10, 20, 31, 0));
+        probes[999] = hit;
+        assert!(server_fall_duplicate(&probes, 10, 20, 31, 0));
+        // No active matching slot: no duplicate, spawn proceeds.
+        assert!(!server_fall_duplicate(&[], 10, 20, 31, 0));
     }
 }

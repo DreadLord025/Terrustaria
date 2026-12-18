@@ -1584,10 +1584,15 @@ pub struct FishRule {
 }
 
 impl FishRule {
-    /// `FishDropRule.IsStopper` (`:15-29`): the empty item list is the
-    /// stopper (a full-rate Any rule with items is a normal drop).
+    /// `FishDropRule.IsStopper` (`:15-29`): an empty item list is always the
+    /// stopper; otherwise a `Rarity.Any` rule (`HackedIsAny`,
+    /// `AFishDropRulePopulator.cs:43-47`) is a stopper exactly when
+    /// `ChanceDenominator == ChanceNumerator` (a full-rate Any drop).
     pub fn is_stopper(&self) -> bool {
-        self.items.is_empty()
+        if self.items.is_empty() {
+            return true;
+        }
+        self.rarity == FishRarity::Any && self.den == self.num
     }
 
     /// `FishDropRule.Attempt` (`:31-51`) — the exact order: conditions,
@@ -2357,8 +2362,40 @@ mod drop_rule_tests {
             &[FishCondition::AnyEnemies],
             "the first rule is the enemy stopper"
         );
-        // Six stoppers in all: AnyEnemies, InLava, InHoney, Junk, Crate, Ocean.
-        assert_eq!(rules.rules.iter().filter(|r| r.is_stopper()).count(), 6);
+        // `FishDropRule.IsStopper` (`FishDropRule.cs:15-29`): six empty-item
+        // stoppers (AnyEnemies, InLava, InHoney, Junk, Crate, Ocean) plus the
+        // seven full-rate `Rarity.Any` rules with items (`HackedIsAny`,
+        // `AFishDropRulePopulator.cs:43-47`: 2334/3979 crate, 2337-2339 junk,
+        // 4401 desert + hallowed desert, 2297 ocean, 2290 surface).
+        assert_eq!(rules.rules.iter().filter(|r| r.is_stopper()).count(), 13);
+    }
+
+    /// `FishDropRule.IsStopper` (`FishDropRule.cs:15-29`) with
+    /// `Rarity.Any.HackedIsAny` (`AFishDropRulePopulator.cs:43-47`): a
+    /// full-rate `Any` rule with items (`ChanceDenominator ==
+    /// ChanceNumerator`) is a stopper; a partial-rate `Any` rule and a
+    /// non-`Any` full-rate rule are not.
+    #[test]
+    fn full_rate_any_rules_are_stoppers_like_the_csharp_hacked_is_any() {
+        let rule = |items: &'static [u16], num: i32, den: i32, rarity: FishRarity| FishRule {
+            items,
+            num,
+            den,
+            rarity,
+            conditions: &[],
+        };
+        assert!(rule(&[], 1, 1, FishRarity::Any).is_stopper());
+        assert!(rule(&[2290], 1, 1, FishRarity::Any).is_stopper());
+        assert!(!rule(&[2290], 1, 3, FishRarity::Any).is_stopper());
+        assert!(!rule(&[2290], 1, 1, FishRarity::Legendary).is_stopper());
+        let rules = vanilla_drop_rules();
+        assert!(
+            rules
+                .rules
+                .iter()
+                .any(|r| r.items == [2290u16].as_slice() && r.is_stopper()),
+            "the surface 2290 Any 1/1 row is a full-rate stopper"
+        );
     }
 
     #[test]
