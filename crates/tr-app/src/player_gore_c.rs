@@ -1,5 +1,5 @@
 //! Player-side `Gore.NewGore*` sites, wave C: the dodge bursts —
-//! `DoMysticSashDodge` + `NinjaDodge` (`Player.cs:38057-38165`).
+//! `DoMysticSashDodge` + `NinjaDodge` (`Player.cs:38409-38517`).
 //! WIRED (W4-g17 wiring wave): the `player.rs` dodge handlers queue
 //! `pending_dodge_gores` (the immunity write stays inline, the C#
 //! order); `world_sim::player`'s drain runs the burst on the
@@ -10,8 +10,8 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1-5 | `:38083`-`:38107` | Mystic Sash — 5× Next(11,14), alpha 100 |
-//! | 6-10 | `:38136`-`:38156` | Ninja — 5× Next(61,64), no alpha |
+//! | 1-5 | `:38435`-`:38464` | Mystic Sash — 5× Next(11,14), alpha 100 |
+//! | 6-10 | `:38488`-`:38512` | Ninja — 5× Next(61,64), no alpha |
 //!
 //! Both bursts share the 5-gore velocity fan: centre, (+1.5,+1.5),
 //! (-1.5,+1.5), (+1.5,-1.5), (-1.5,-1.5) — each axis carries its own
@@ -25,7 +25,7 @@
 //!   `NextFloat` (1), the scale `NextFloat` (1), the colour-lerp
 //!   `NextFloat` (1), then the `CloneDust` — a fresh `NewDust` of the
 //!   same type at 0×0/scale 1 (6 more draws; the sentinel early
-//!   return, `Dust.cs:265-268`, is the pool's). 16 draws × 50. Then
+//!   return, `Dust.cs:272-275`, is the pool's). 16 draws × 50. Then
 //!   per gore: `Next(11,14)` type, kicks (2), the X/Y fan rolls (2),
 //!   scale = 1.5 / alpha = 100 / ×0.4 (no draws).
 //! * Ninja: 100 type-31 dusts first — per dust the internals (6),
@@ -42,12 +42,12 @@
 //! * The immunity grant (`SetImmuneTimeForAllTypes(longInvince ?
 //!   120 : 80)`), the `brainOfConfusionDodgeAnimationCounter`, the
 //!   `AddBuff(321, 240)` and the `NetMessage.SendData(62, …)` dodge
-//!   syncs (`:38048-38054`, `:38113-38116`, `:38121`, `:38161-38164`)
+//!   syncs (`:38400-38406`, `:38465-38468`, `:38473`, `:38513-38516`)
 //!   are the caller's / the net lane's — this module runs the visual
 //!   burst only.
 //! * The dust `shader` writes (`GameShaders.Armor.GetSecondaryShader`,
-//!   `:38129`) are dropped fields (the pool's convention).
-//! * `Color.Lerp` (`:38070`) is XNA's per-channel `MathHelper.Lerp`
+//!   `:38481`) are dropped fields (the pool's convention).
+//! * `Color.Lerp` (`:38422`) is XNA's per-channel `MathHelper.Lerp`
 //!   with the ctor's truncating cast — [`lerp_color`] mirrors the
 //!   `dust_table.rs` helper (private there).
 //!
@@ -64,14 +64,14 @@ use tr_core::{UnifiedRandom, World};
 pub struct DodgeGoreState {
     pub x: f32,
     pub y: f32,
-    /// C# int hitbox (`Entity.cs:22-26`).
+    /// C# int hitbox (`Entity.cs:22-24`).
     pub width: i32,
     pub height: i32,
 }
 
 impl DodgeGoreState {
     /// The shared gore anchor: centre - (24, 24) with INT division
-    /// (`:38083` / `:38136`).
+    /// (`:38435` / `:38488`).
     fn anchor(&self) -> Vec2 {
         Vec2::new(
             self.x + (self.width / 2) as f32 - 24.0,
@@ -91,7 +91,7 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// The 5-gore velocity fan (`:38085-38111` / `:38138-38160`): the
+/// The 5-gore velocity fan (`:38437-38463` / `:38490-38512`): the
 /// per-axis offsets `(0,0)`, `(+1.5,+1.5)`, `(-1.5,+1.5)`,
 /// `(+1.5,-1.5)`, `(-1.5,-1.5)` — the negative arms SUBTRACT the roll
 /// (`-1.5 - roll`), the positive arms ADD it. Each axis rolls its own
@@ -113,7 +113,7 @@ fn fan_gore_velocity(g: &mut tr_core::gore::Gore, rng: &mut UnifiedRandom, ox: f
     g.velocity *= 0.4;
 }
 
-/// `Player.DoMysticSashDodge`'s visual burst (`Player.cs:38060-38112`):
+/// `Player.DoMysticSashDodge`'s visual burst (`Player.cs:38412-38464`):
 /// the 50 type-267 dust + clone pairs then the 5 gores (sites 1-5),
 /// types `Next(11,14)`, scale 1.5, alpha 100.
 pub fn mystic_sash_dodge_gores(
@@ -124,15 +124,15 @@ pub fn mystic_sash_dodge_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:38060-38079` — the 50 dust + clone iterations.
+    // `:38412-38431` — the 50 dust + clone iterations.
     for _ in 0..50 {
-        // `:38062` — the scale argument draw rides BEFORE the internals.
+        // `:38414` — the scale argument draw rides BEFORE the internals.
         let scale = rng.next_range(10, 26) as f32 * 0.1;
         let idx = dust.new_dust_direct(
             rng, ctx, world, Vec2::new(state.x, state.y),
             state.width, state.height, 267, 0.0, 0.0, 255, Color::default(), scale,
         );
-        // `:38063-38072` — the post-writes (3 NextFloat draws).
+        // `:38415-38424` — the post-writes (3 NextFloat draws).
         let d = dust.slot_mut(idx);
         d.no_light = true;
         d.no_gravity = true;
@@ -148,7 +148,7 @@ pub fn mystic_sash_dodge_gores(
         );
         d.alpha = 200;
         d.position.y += 5.0;
-        // `:38073-38078` — the clone (its own NewDust draws) + copies.
+        // `:38425-38430` — the clone (its own NewDust draws) + copies.
         let idx2 = dust.clone_dust(rng, ctx, world, idx);
         let d2 = dust.slot_mut(idx2);
         d2.no_light = true;
@@ -157,7 +157,7 @@ pub fn mystic_sash_dodge_gores(
         d2.fade_in *= 0.35;
         d2.color = Color::WHITE;
     }
-    // `:38080-38112` — the 5-gore fan.
+    // `:38432-38464` — the 5-gore fan.
     let pos = state.anchor();
     for (ox, oy) in FAN {
         let ty = rng.next_range(11, 14);
@@ -169,7 +169,7 @@ pub fn mystic_sash_dodge_gores(
     }
 }
 
-/// `Player.NinjaDodge`'s visual burst (`Player.cs:38122-38160`): the
+/// `Player.NinjaDodge`'s visual burst (`Player.cs:38474-38512`): the
 /// 100 type-31 jitter dusts then the 5 gores (sites 6-10), types
 /// `Next(61,64)`, scale 1.5, NO alpha write.
 pub fn ninja_dodge_gores(
@@ -180,7 +180,7 @@ pub fn ninja_dodge_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:38122-38135` — the 100 jitter dusts.
+    // `:38474-38487` — the 100 jitter dusts.
     for _ in 0..100 {
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(state.x, state.y),
@@ -191,13 +191,13 @@ pub fn ninja_dodge_gores(
         d.position.y += rng.next_range(-20, 21) as f32;
         d.velocity *= 0.4;
         d.scale *= 1.0 + rng.next_max(40) as f32 * 0.01;
-        // `:38130-38134` — the Next(2) gate ALWAYS draws.
+        // `:38482-38486` — the Next(2) gate ALWAYS draws.
         if rng.next_max(2) == 0 {
             d.scale *= 1.0 + rng.next_max(40) as f32 * 0.01;
             d.no_gravity = true;
         }
     }
-    // `:38136-38160` — the 5-gore fan (no alpha).
+    // `:38488-38512` — the 5-gore fan (no alpha).
     let pos = state.anchor();
     for (ox, oy) in FAN {
         let ty = rng.next_range(61, 64);
@@ -241,7 +241,7 @@ mod tests {
         let _scale = r.next_range(-20, 21);
     }
 
-    /// `Player.cs:38060-38112` — the Mystic Sash burst: 50×16 dust
+    /// `Player.cs:38412-38464` — the Mystic Sash burst: 50×16 dust
     /// draws then 5×(type + kicks + 2 fan rolls).
     #[test]
     fn w4_g17_the_mystic_sash_burst_draws_the_clone_pairs_then_the_fan() {
@@ -279,7 +279,7 @@ mod tests {
         assert!(gore.slot(4).velocity.x < 0.0 && gore.slot(4).velocity.y < 0.0);
     }
 
-    /// `Player.cs:38122-38160` — the Ninja burst: 100×(6 + 2 jitter +
+    /// `Player.cs:38474-38512` — the Ninja burst: 100×(6 + 2 jitter +
     /// scale + gate [+ second scale]) dust draws then the fan.
     #[test]
     fn w4_g17_the_ninja_burst_draws_the_jitter_gate_then_the_fan() {
