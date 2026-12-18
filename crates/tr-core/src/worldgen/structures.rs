@@ -529,17 +529,32 @@ fn altar_in_mid_band(width: i32, x: i32) -> bool {
     (x as f64) > w * 0.45 && (x as f64) < w * 0.55
 }
 
+/// `DemonAndCrimsonAltars` count (`WorldGen.cs:15844-15852`):
+/// `(int)(maxTilesX * maxTilesY * 3.3E-06)`, remix `*= 3`, then
+/// dualDungeons `/= 2` in that order.
+fn altar_count(width: i32, height: i32, remix: bool, dual: bool) -> i32 {
+    let mut count = ((width as f64 * height as f64) * 3.3e-6) as i32;
+    // `:15845-15848`: remix triples the count.
+    if remix {
+        count *= 3;
+    }
+    // `:15849-15852`: dualDungeons halves it after the remix triple.
+    if dual {
+        count /= 2;
+    }
+    count
+}
+
 /// `DemonAndCrimsonAltars` (`WorldGen.cs:15836-15897`): the count
-/// `tiles × 3.3e-6` (`×3` on remix), the 3×2 altar 26 placed in the
-/// cavern band, skipping the middle 10 % of the world and the ocean bands
-/// (`oceanDepths`), the shimmer safety radius and (absent from the port)
-/// the dual-dungeon bounds; the style rides the evil flavour in the X
-/// stride (`Place3x2`'s `frameX = 54 · style`), with the drunk half split
-/// over `crimson_left`. The remix y band `Next(100, height·0.9)` is
-/// reproduced; the dualDungeons count/`InAnyPotentialDungeonBounds` arms
-/// have no port model (repo-wide inactive, `mini_biomes.rs:2746`). The
-/// `Place3x2` body/floor anchor and the 26 boulder-under veto are the C#'s
-/// (`:52616-52659`); the pass head's `tileSolid[484] = false` (`:15842`)
+/// `tiles × 3.3e-6` (`×3` on remix, `/2` on `dualDungeons`), the 3×2 altar 26
+/// placed in the cavern band, skipping the middle 10 % of the world, the
+/// ocean bands (`oceanDepths`), the shimmer safety radius and the
+/// dual-dungeon inner potential bounds (`InAnyPotentialDungeonBounds`,
+/// `inner: true`); the style rides the evil flavour in the X stride
+/// (`Place3x2`'s `frameX = 54 · style`), with the drunk half split over
+/// `crimson_left`. The remix y band `Next(100, height·0.9)` is reproduced.
+/// The `Place3x2` body/floor anchor and the 26 boulder-under veto are the
+/// C#'s (`:52616-52659`); the pass head's `tileSolid[484] = false` (`:15842`)
 /// is carried by that same `Sets.Boulders` veto.
 pub(crate) fn pass_altars(
     world: &mut World,
@@ -548,14 +563,10 @@ pub(crate) fn pass_altars(
     shimmer_position: Option<(i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
-    let mut count = ((world.width as f64 * world.height as f64) * 3.3e-6) as i32;
-    // `:15845-15848`: remix triples the count; the dualDungeons `/2`
-    // (`:15849-15852`) stays out with the dungeon-bounds model.
     let remix = world.seeds.contains(SeedFlags::REMIX);
+    let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
     let drunk = world.seeds.contains(SeedFlags::DRUNK);
-    if remix {
-        count *= 3;
-    }
+    let count = altar_count(world.width, world.height, remix, dual);
     let mut placed = 0u32;
     // `:15858`: `Next(281, maxTilesX - 3 - 280)` — the 281-tile ocean
     // margins; the tiny worlds collapse to the inner band without them.
@@ -568,8 +579,10 @@ pub(crate) fn pass_altars(
         return placed;
     }
     // `:15868`: `oceanDepths(num2, num3)` (`:10963-10974`, the
-    // `oceanLevel` `:4351`) and the shimmer safety radius. The
-    // dualDungeons `InAnyPotentialDungeonBounds` arm is not modelled.
+    // `oceanLevel` `:4351`), the shimmer safety radius, and the dualDungeons
+    // inner potential-bounds arm (`InAnyPotentialDungeonBounds(num2, num3, 0,
+    // inner: true)` — the outer rect shrunk by `innerBuffer` 10,
+    // `DungeonUtils.cs:2113-2133`).
     let ocean_level = (world.world_surface + world.rock_layer) / 2.0 + 40.0;
     let shimmer = shimmer_position.unwrap_or((0, 0));
     // Sub-vanilla guard: the beach predicate can only re-roll when inland
@@ -589,11 +602,9 @@ pub(crate) fn pass_altars(
                 // `:15864-15867`: the remix y band.
                 y = rng.range(100, ((world.height as f64) * 0.9) as i32);
             }
-            // `:15868-15880`: the re-roll off the beach/shimmer band.
-            while inland
-                && (super::traps::ocean_depths_trap(world, x, y, ocean_level)
-                    || distance((x, y), shimmer) < super::shimmer::SHIMMER_SAFETY_DISTANCE)
-            {
+            // `:15868-15880`: the re-roll off the beach/shimmer band and the
+            // dualDungeons inner bounds.
+            while altar_needs_reroll(world, x, y, inland, ocean_level, shimmer, dual) {
                 x = rng.range(x_lo, x_hi);
                 while keep_mid_band && altar_in_mid_band(world.width, x) {
                     x = rng.range(x_lo, x_hi);
@@ -676,26 +687,59 @@ fn distance(a: (i32, i32), b: (i32, i32)) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// The `:15868` re-roll predicate: `oceanDepths || shimmerDistance ||
+/// (dualDungeons && InAnyPotentialDungeonBounds(..., inner: true))`. The port's
+/// sub-vanilla `inland` guard only gates the beach arm.
+fn altar_needs_reroll(
+    world: &World,
+    x: i32,
+    y: i32,
+    inland: bool,
+    ocean_level: f64,
+    shimmer: (i32, i32),
+    dual: bool,
+) -> bool {
+    (inland
+        && (super::traps::ocean_depths_trap(world, x, y, ocean_level)
+            || distance((x, y), shimmer) < super::shimmer::SHIMMER_SAFETY_DISTANCE))
+        || (dual && in_any_inner_potential_dungeon_bounds(world, x, y, 0))
+}
+
 /// The port's single-dungeon `DungeonBounds` hitbox — the
 /// `settle_liquids::potential_dungeon_bounds` copy (0.1 middle / 0.05 edge
 /// widths, the surface+10 / underworld−10 rows, the dungeon side fixed
 /// Right, the `DungeonBounds.cs:53-98` `10..max−10` clamp and the
 /// `CalculateHitbox` degenerate bump). Returns the half-open
 /// `(left, top, right, bottom)`.
-fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
+///
+/// `buffer` is `CreatePotentialDungeonBounds`'s `innerBuffer`
+/// (`DungeonUtils.cs:2113-2133`: `SetBounds(num2 + innerBuffer, num4 +
+/// innerBuffer, num3 - innerBuffer, num5 - innerBuffer)` — 0 for the outer
+/// bounds, 10 for the inner bounds).
+fn potential_dungeon_bounds_with_buffer(world: &World, buffer: i32) -> (i32, i32, i32, i32) {
     let (w, h) = (world.width, world.height);
     let percent_on_top = (world.world_surface + 10.0) / h as f64;
     let percent_on_bottom = (h - 200 - 10) as f64 / h as f64;
     let num = 0.1 / 2.0;
     let clamp_x = |v: i32| v.clamp(10, w - 10);
     let clamp_y = |v: i32| v.clamp(10, h - 10);
-    let left = clamp_x((w as f64 * (0.5 + num)) as i32);
-    let right = clamp_x(w - (w as f64 * 0.05) as i32);
-    let top = clamp_y((h as f64 * percent_on_top) as i32);
-    let bottom = clamp_y((h as f64 * percent_on_bottom) as i32);
+    let left = clamp_x((w as f64 * (0.5 + num)) as i32 + buffer);
+    let right = clamp_x(w - (w as f64 * 0.05) as i32 - buffer);
+    let top = clamp_y((h as f64 * percent_on_top) as i32 + buffer);
+    let bottom = clamp_y((h as f64 * percent_on_bottom) as i32 - buffer);
     let right = if right <= left { left + 1 } else { right };
     let bottom = if bottom <= top { top + 1 } else { bottom };
     (left, top, right, bottom)
+}
+
+fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
+    potential_dungeon_bounds_with_buffer(world, 0)
+}
+
+/// The `inner` potential bounds (`CreatePotentialDungeonBounds`'s default
+/// `innerBuffer = 10`, `DungeonUtils.cs:2113/2131-2132`).
+fn potential_dungeon_bounds_inner(world: &World) -> (i32, i32, i32, i32) {
+    potential_dungeon_bounds_with_buffer(world, 10)
 }
 
 /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y, fluff)`
@@ -704,6 +748,15 @@ fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
 /// single `potential_dungeon_bounds` rect plus the XNA half-open test.
 fn in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     let (left, top, right, bottom) = potential_dungeon_bounds(world);
+    x >= left - fluff && x < right + fluff && y >= top - fluff && y < bottom + fluff
+}
+
+/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y, fluff, inner: true)`
+/// (`DungeonUtils.cs:2141-2154`) — the point against the inner potential
+/// bounds (the outer rect shrunk by `innerBuffer` 10,
+/// `DungeonUtils.cs:2131-2132`), inflated by `fluff`.
+fn in_any_inner_potential_dungeon_bounds(world: &World, x: i32, y: i32, fluff: i32) -> bool {
+    let (left, top, right, bottom) = potential_dungeon_bounds_inner(world);
     x >= left - fluff && x < right + fluff && y >= top - fluff && y < bottom + fluff
 }
 
@@ -718,7 +771,8 @@ fn in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32, fluff: i32) ->
 /// sand-column descent (`:15463-15465`), the surface-line + sand gate
 /// (`:15466`), the nearest-slot 220 spacing (`:15468-15482`; the drunk
 /// seed halves it — the port carries that flag) and the `j--` before the
-/// `Pyramid` call (`:15484`). The
+/// `Pyramid` call (`:15484`) plus the dualDungeons bounds shift/skip
+/// (`:15485-15496`). The
 /// `surfaceIsDesert`/`errorWorld` extra-pyramid loops (`:15502-15544`) and
 /// the tenth-anniversary pre-loop (`:15444-15449`) run here too: the
 /// `Next(5, 8) * width/4200` count, the `0.47..0.53` re-rolls, the
@@ -771,7 +825,7 @@ pub(crate) fn pass_pyramids(
         let num = pyr_x[i];
         let mut j = pyr_y[i];
         let pyramid_min_depth = 75;
-        let num2 = 125;
+        let mut num2 = 125;
         // `:15461`: the margin + dungeon-side gate. `dungeonSide` is fixed
         // Right in the port (M5-BIOME), so `dungeonSide > Left` is always
         // true and `dungeonSide < Right` always false — the second clause
@@ -811,8 +865,20 @@ pub(crate) fn pass_pyramids(
         if num3 >= num5 {
             // `:15484`: the one-row lift before the call.
             j -= 1;
+            // `:15485-15496`: on the dualDungeons seed a probe that hits the
+            // potential dungeon bounds lifts the start 50 tiles and shortens
+            // the depth to 100; a probe that still hits skips this anchor.
+            if dual {
+                if in_any_potential_dungeon_bounds(world, num, j + num2, 5) {
+                    j -= 50;
+                    num2 = 100;
+                }
+                if in_any_potential_dungeon_bounds(world, num, j + num2, 5) {
+                    continue;
+                }
+            }
             // `:15456-15460`: the `dualDungeons` seed's chamber-only arm.
-            let no_tunnel = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
+            let no_tunnel = dual;
             if pyramid(
                 world,
                 num,
@@ -2320,10 +2386,13 @@ fn hell_fort_attempt_to_crumble_wall(
 //
 // Deviations (documented, all flag-gated or port-model seams — a classic
 // world draws exactly the C# schedule):
-// - `Main.tileSolid[379] = false` for the pass (`:18790`) and the
-//   `SetBoulderSolidity` toggles (`:11035-11046`) ride a pass-local
-//   `boulder_solid` flag threaded into [`trap_solid`] (the port's
-//   `TILE_SOLID` is a static set; the bubble 379 is always non-solid here).
+// - `Main.tileSolid[379] = false` for the pass (`:18790`, restored
+//   `:18914`) and the `SetBoulderSolidity` toggles (`:11035-11046`) ride
+//   pass-local flags: [`trap_solid_window`] / [`trap_solid2_window`] /
+//   [`trap_solid2_tile_window`] carry the Traps-pass 379 window and the
+//   `boulder_solid` parameter carries the boulder window. Outside the pass
+//   ([`trap_solid`], the HellFort `SolidTile` probes `:33472`/`:33422`) the
+//   bubble 379 is solid through `TILE_SOLID` (`Main.cs:9754`).
 // - `WorldGen.placingTraps` (`:18791`/`:18913`) is a UI-only flag
 //   (`UIWorldLoad.cs:93`/`:108`) — no worldgen tile/RNG effect, not ported.
 // - `Main.starGame` / `starGameMath` (`:18806-18808`) is the runtime
@@ -2350,19 +2419,19 @@ fn trap_in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70889`) under the
-/// Traps window: the bubble 379 is non-solid for the whole pass
-/// (`Main.tileSolid[379] = false`, `:18790`), and the boulder family is
-/// non-solid while `boulder_solid` is false (the `SetBoulderSolidity(false)`
-/// windows). Out-of-bounds reads false (the C# catch); the walks guard
-/// bounds before calling.
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): active +
+/// `Main.tileSolid[type]` + `!tileSolidTop[type]` + `!halfBrick` + `slope == 0`
+/// + `!inActive`. `boulder_solid` is the port's `SetBoulderSolidity` window
+/// (`:11035-11046`, false while a trap placement drops boulder solidity);
+/// the Traps-pass `Main.tileSolid[379] = false` window (`:18790`) is the
+/// separate [`trap_solid_window`] wrapper, so callers outside the pass (the
+/// HellFort `SolidTile` probes) keep the default `tileSolid[379] = true`
+/// (`Main.cs:9754`, restored `:18914`). Out-of-bounds reads false (the C#
+/// catch); the walks guard bounds before calling.
 fn trap_solid(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if t.kind == 379 {
-        return false;
-    }
     if !boulder_solid && TRAP_BOULDERS.contains(&t.kind) {
         return false;
     }
@@ -2372,6 +2441,13 @@ fn trap_solid(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
         && !t.half_brick()
         && t.slope() == 0
         && !t.inactive()
+}
+
+/// [`trap_solid`] under the Traps pass's `Main.tileSolid[379] = false`
+/// window (`WorldGen.cs:18790`): the bubble 379 reads non-solid for the pass.
+fn trap_solid_window(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
+    !world.tile(x, y).is_some_and(|t| t.kind == 379)
+        && trap_solid(world, x, y, boulder_solid)
 }
 
 /// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`): the
@@ -2833,7 +2909,7 @@ fn place_trap(
     let mut near_underworld = false;
     // `:8939-8942`: noTraps drops boulder solidity for the floor walk.
     let walk_solid = !seeds.no_traps;
-    while !trap_solid(world, x2, num, walk_solid) {
+    while !trap_solid_window(world, x2, num, walk_solid) {
         num += 1;
         if num > world.height - 10 {
             return false;
@@ -2950,7 +3026,7 @@ fn place_trap_dart(
     // Walk left to the first solid/cracked cell (`:9066-9074`).
     let mut num10 = x2;
     loop {
-        let stuck = trap_solid(world, num10, num11, boulder_solid)
+        let stuck = trap_solid_window(world, num10, num11, boulder_solid)
             || world
                 .tile(num10, num11)
                 .is_some_and(|t| t.active() && TRAP_CRACKED.contains(&t.kind));
@@ -2966,7 +3042,7 @@ fn place_trap_dart(
     // Walk right the same way (`:9077-9085`).
     num10 = x2;
     loop {
-        let stuck = trap_solid(world, num10, num11, boulder_solid)
+        let stuck = trap_solid_window(world, num10, num11, boulder_solid)
             || world
                 .tile(num10, num11)
                 .is_some_and(|t| t.active() && TRAP_CRACKED.contains(&t.kind));
@@ -2983,10 +3059,10 @@ fn place_trap_dart(
     let right_dist = num13 - x2;
     let mut left_ok = left_dist > 5 && left_dist < 50;
     let mut right_ok = right_dist > 5 && right_dist < 50;
-    if left_ok && !trap_solid(world, num12, num11 + 1, boulder_solid) {
+    if left_ok && !trap_solid_window(world, num12, num11 + 1, boulder_solid) {
         left_ok = false;
     }
-    if right_ok && !trap_solid(world, num13, num11 + 1, boulder_solid) {
+    if right_ok && !trap_solid_window(world, num13, num11 + 1, boulder_solid) {
         right_ok = false;
     }
     let bad = |w: &World, x: i32| {
@@ -3090,7 +3166,7 @@ fn place_trap_boulder(
         let mut dirt_stone_mud = 0i32;
         for i in (num21 - 2)..=(num21 + 3) {
             for j in num22..=(num22 + 3) {
-                if !trap_solid(world, i, j, true) {
+                if !trap_solid_window(world, i, j, true) {
                     all_solid = false;
                 }
                 if !trap_can_continue(world, i, j) {
@@ -3146,7 +3222,7 @@ fn place_trap_boulder(
     // Stone-ring the 6×6 headroom (`:9301-9310`).
     for i in (num21 - 2)..=(num21 + 3) {
         for j in (num22 - 2)..=(num22 + 3) {
-            if trap_solid(world, i, j, true) {
+            if trap_solid_window(world, i, j, true) {
                 if let Some(t) = world.tile_mut(i, j) {
                     t.kind = 1;
                 }
@@ -3223,7 +3299,7 @@ fn place_trap_explosive(
     for _ in 0..depth {
         num6 += 1;
         if !trap_in_world(world, num5, num6, 5)
-            || !trap_solid(world, num5, num6, boulder_solid)
+            || !trap_solid_window(world, num5, num6, boulder_solid)
             || !trap_can_continue(world, num5, num6)
         {
             return false;
@@ -3232,7 +3308,7 @@ fn place_trap_explosive(
     for i in (num5 - 2)..=(num5 + 2) {
         for j in (num6 - 2)..=(num6 + 2) {
             if !trap_in_world(world, i, j, 0)
-                || !trap_solid(world, i, j, boulder_solid)
+                || !trap_solid_window(world, i, j, boulder_solid)
                 || !trap_can_continue(world, i, j)
             {
                 return false;
@@ -3287,7 +3363,7 @@ fn place_trap_geyser(
     }
     for k in x2..=(x2 + 1) {
         if !trap_in_world(world, k, num + 1, 5)
-            || !trap_solid(world, k, num + 1, !seeds.no_traps)
+            || !trap_solid_window(world, k, num + 1, !seeds.no_traps)
             || !trap_can_continue(world, k, num + 1)
         {
             return false;
@@ -4849,23 +4925,58 @@ mod trap_tests {
         }
     }
 
-    /// W4-g38 C2: `trap_solid` honours the pass-local bubble/boulder
-    /// solidity windows (`Main.tileSolid[379]=false`, `SetBoulderSolidity`).
+    /// W4-g38 C2 (+ c3391): `trap_solid` is `WorldGen.SolidTile`
+    /// (`WorldGen.cs:70872-70893`): the bubble 379 follows `Main.tileSolid`
+    /// (`Main.cs:9754` = true; only the Traps pass clears it `:18790` and
+    /// restores `:18914`), so the HellFort `SolidTile` probes (`:33472`,
+    /// `:33422`) see 379 solid, while the Traps-pass wrapper
+    /// [`trap_solid_window`] sees it non-solid; the boulder family rides the
+    /// `SetBoulderSolidity` window (`:11035-11046`).
     #[test]
     fn w4_g38_c2_trap_solid_bubble_and_boulder_windows() {
         let mut w = floor_world();
         // Stone is solid in both windows.
         assert!(trap_solid(&w, 60, 40, true));
         assert!(trap_solid(&w, 60, 40, false));
-        // A bubble 379 is never solid during the pass.
+        // A bubble 379 is solid outside the Traps pass (`tileSolid[379] =
+        // true`, Main.cs:9754) and non-solid inside it (`:18790`).
         let i = w.index(60, 40);
         w.tiles[i].kind = 379;
-        assert!(!trap_solid(&w, 60, 40, true));
-        assert!(!trap_solid(&w, 60, 40, false));
+        assert!(trap_solid(&w, 60, 40, true));
+        assert!(trap_solid(&w, 60, 40, false));
+        assert!(!trap_solid_window(&w, 60, 40, true));
+        assert!(!trap_solid_window(&w, 60, 40, false));
         // A boulder 138 is solid only while boulder_solid is true.
         w.tiles[i].kind = 138;
         assert!(trap_solid(&w, 60, 40, true));
         assert!(!trap_solid(&w, 60, 40, false));
+        assert!(trap_solid_window(&w, 60, 40, true));
+        assert!(!trap_solid_window(&w, 60, 40, false));
+    }
+
+    /// c3391 / `WorldGen.cs:33470-33488`: `HellFort_AttemptToPlaceDoor` runs
+    /// from `AddHellHouses` (`:32474`), where `Main.tileSolid[379]` is true
+    /// (`Main.cs:9754`; the Traps pass's `:18790` clear is long restored at
+    /// `:18914`). Both `SolidTile(..., noDoors: true)` probes must accept a
+    /// bubble 379 and the door lands at `doorY - 1`.
+    #[test]
+    fn c3391_hell_fort_door_probes_treat_bubble_379_as_solid() {
+        let mut w = floor_world();
+        let i = w.index(60, 36);
+        w.tiles[i] = Tile {
+            kind: 379,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let i = w.index(60, 40);
+        w.tiles[i].kind = 379;
+        let door_x = [60i32; 5];
+        let door_y = [40i32; 10];
+        assert!(
+            hell_fort_try_door(&mut w, 0, 0, &door_x, &door_y, 0, 0),
+            "379 is solid for the HellFort SolidTile probes"
+        );
+        assert!(w.tile(60, 39).is_some_and(|t| t.active() && t.kind == 10));
     }
 
     /// W4-g38 C2: `trap_place_1x1` — the pressure plate needs a solid floor
@@ -5446,6 +5557,139 @@ mod tests {
             expect.next_u32(),
             "only the x + y draws: the nearby centre altar breaks out"
         );
+    }
+
+    /// c3383 / `WorldGen.cs:15844-15852`: the altar count is
+    /// `(int)(maxTilesX * maxTilesY * 3.3E-06)`, remix `*= 3`, then
+    /// dualDungeons `/= 2` (integer division, in that order).
+    #[test]
+    fn c3383_altar_count_halves_under_dual_dungeons() {
+        // 4200x1200 -> 16; x3 remix -> 48; /2 dual -> 24.
+        assert_eq!(altar_count(4200, 1200, false, false), 16);
+        assert_eq!(altar_count(4200, 1200, true, false), 48);
+        assert_eq!(altar_count(4200, 1200, false, true), 8);
+        assert_eq!(altar_count(4200, 1200, true, true), 24);
+        // 1000x1000 -> 3; dual truncates to 1; remix 9 -> dual 4.
+        assert_eq!(altar_count(1000, 1000, false, false), 3);
+        assert_eq!(altar_count(1000, 1000, false, true), 1);
+        assert_eq!(altar_count(1000, 1000, true, true), 4);
+    }
+
+    /// c3383 / `WorldGen.cs:15868` + `DungeonUtils.cs:2113-2133/2141-2154`:
+    /// the dualDungeons re-roll tests the inner potential bounds — the outer
+    /// rect shrunk by `innerBuffer` 10 on every side — and is not gated by
+    /// the port's sub-vanilla `inland` guard.
+    #[test]
+    fn c3383_altar_rerolls_inside_dual_dungeon_inner_bounds() {
+        let w = sand_world(1400, 600);
+        let (ol, ot, orr, ob) = potential_dungeon_bounds(&w);
+        let (il, it, ir, ib) = potential_dungeon_bounds_inner(&w);
+        assert_eq!((il, it, ir, ib), (ol + 10, ot + 10, orr - 10, ob - 10));
+        assert!(in_any_potential_dungeon_bounds(&w, il - 1, it, 0));
+        assert!(!in_any_inner_potential_dungeon_bounds(&w, il - 1, it, 0));
+        assert!(in_any_inner_potential_dungeon_bounds(&w, il, it, 0));
+        assert!(in_any_inner_potential_dungeon_bounds(&w, ir - 1, ib - 1, 0));
+        assert!(!in_any_inner_potential_dungeon_bounds(&w, ir, ib - 1, 0));
+        assert!(!in_any_inner_potential_dungeon_bounds(&w, il, ib, 0));
+        let (x, y) = (il + 10, it + 10);
+        let ocean_level = (w.world_surface + w.rock_layer) / 2.0 + 40.0;
+        assert!(
+            !altar_needs_reroll(&w, x, y, true, ocean_level, (0, 0), false),
+            "classic accepts an inner-bounds point"
+        );
+        assert!(
+            altar_needs_reroll(&w, x, y, true, ocean_level, (0, 0), true),
+            "dualDungeons re-rolls an inner-bounds point"
+        );
+        assert!(
+            !altar_needs_reroll(&w, x, y, false, ocean_level, (0, 0), false),
+            "sub-vanilla guard still skips the beach arm"
+        );
+        assert!(
+            altar_needs_reroll(&w, x, y, false, ocean_level, (0, 0), true),
+            "the dualDungeons inner arm runs even when the beach guard is off"
+        );
+    }
+
+    /// c3386 / `WorldGen.cs:15485-15496`: on the dualDungeons seed the
+    /// pyramid anchor probes `InAnyPotentialDungeonBounds(num, k + num2, 5)`
+    /// after `k--`; a hit lifts `k` by 50 and shortens `num2` to 100, and a
+    /// probe that still hits skips the anchor (`continue`).
+    #[test]
+    fn c3386_pyramid_dual_dungeon_bounds_shift_and_continue() {
+        // Outer bounds for 1200x600 (surface 110): x [660, 1140), y [120, 390);
+        // fluff 5 -> x [655, 1145), y [115, 395).
+        // 1) Anchor 700, first sand row 100: after `k--` k = 99, probe y =
+        //    99 + 125 = 224 hits; the shift gives k = 49, num2 = 100, probe
+        //    y = 149 still hits -> `continue` (no pyramid).
+        let mut dual_skip = sand_world(1200, 600);
+        dual_skip.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        let mut rng = super::super::Rng(7);
+        let placed = pass_pyramids(
+            &mut dual_skip,
+            &[700],
+            &[100],
+            1,
+            1100,
+            false,
+            None,
+            None,
+            &mut rng,
+            None,
+        );
+        assert_eq!(placed, 0, "still in bounds after the shift -> continue");
+        assert!(!dual_skip
+            .tiles
+            .iter()
+            .any(|t| t.active() && t.kind == TILE_PYRAMID_BRICK));
+
+        // 2) First sand row 60: after `k--` k = 59, probe y = 184 hits; the
+        //    shift gives k = 9, num2 = 100, probe y = 109 < 115 misses ->
+        //    the pyramid builds (its own dual veto at 9 + 100 = 109 misses).
+        let mut dual_shift = sand_world(1200, 600);
+        dual_shift.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        for x in 0..1200 {
+            for y in 60..100 {
+                let i = dual_shift.index(x, y);
+                dual_shift.tiles[i].kind = super::super::TILE_SAND;
+                dual_shift.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut rng = super::super::Rng(7);
+        let placed = pass_pyramids(
+            &mut dual_shift,
+            &[700],
+            &[60],
+            1,
+            1100,
+            false,
+            None,
+            None,
+            &mut rng,
+            None,
+        );
+        assert_eq!(placed, 1, "the 50-tile lift + num2=100 clears the bounds");
+        assert!(dual_shift
+            .tiles
+            .iter()
+            .any(|t| t.active() && t.kind == TILE_PYRAMID_BRICK));
+
+        // 3) The same 100-row anchor is accepted on a classic world.
+        let mut classic = sand_world(1200, 600);
+        let mut rng = super::super::Rng(7);
+        let placed = pass_pyramids(
+            &mut classic,
+            &[700],
+            &[100],
+            1,
+            1100,
+            false,
+            None,
+            None,
+            &mut rng,
+            None,
+        );
+        assert_eq!(placed, 1, "classic has no dual dungeon bounds veto");
     }
 }
 
