@@ -42,10 +42,12 @@
 //!   Y)`) maps to top-left `(X - w/2, Y - h)`; `timeLeft = activeTime*1.25`
 //!   = 937 (`NPC.cs:95186` activeTime 750) maps to `despawn_timer`. The
 //!   `CanBeReplacedByOtherNPCs` flag (the jungle bee `:63319`) is unported.
-//! * `Projectile.NewProjectile` for the getGood bomb (28/75) and the jungle
-//!   hive (655) rides `spawn_with_data_ai`; the `npcProj = true` flag
-//!   (`:63177`) is unported (no projectile field). Unrowed kinds (75/655)
-//!   consume their rolls then spawn nothing (`proj_data` returns None).
+//! * `Projectile.NewProjectile` for the getGood bomb (1136 `TrapBomb`/75) and
+//!   the jungle hive (655) rides `spawn_with_data_ai`; the `npcProj = true`
+//!   flag (`:63177`) is unported (no projectile field). Unrowed kinds
+//!   (75/655 and 1136 until the `TrapBomb` row lands in
+//!   `projectile/data.rs` — a cross-file follow-up) consume their rolls then
+//!   spawn nothing (`proj_data` returns None).
 
 use glam::Vec2;
 use tr_core::tree::{ShakeTreeSite, TreeType, is_palm_oasis_tree};
@@ -118,6 +120,20 @@ impl ShakeFlags {
     }
 }
 
+/// `WorldGen.ShakeTree`'s getGood bomb gate + projectile type
+/// (`WorldGen.cs:63789-63795`): `int num2 = 17; int type = 1136`
+/// (`ProjectileID.TrapBomb`, `ProjectileID.cs:2724`); a tenth-anniversary
+/// non-remix world doubles the gate and swaps the type to 75.
+fn get_good_bomb(flags: &ShakeFlags) -> (i32, u16) {
+    let mut num2 = 17;
+    let mut bomb_type: u16 = 1136;
+    if flags.tenth && !flags.remix {
+        num2 *= 2;
+        bomb_type = 75;
+    }
+    (num2, bomb_type)
+}
+
 /// `WorldGen.ShakeTree`'s loot ladder (`WorldGen.cs:63163-63403`): the full
 /// genRand else-if chain. `gen_rand` is the per-shake genRand stand-in, `rng` the
 /// `UpdatePlayers` stream (`Main.rand`). Runs after `shake_tree_resolve`
@@ -133,13 +149,9 @@ pub(super) fn shake_tree_loot(
     let flags = ShakeFlags::from_app(app);
     let tt = site.tree_type;
     let (bx, by) = (site.bottom_x, site.bottom_y);
-    // `:63163-63169` — the getGood bomb's gate range + type.
-    let mut num2 = 17;
-    let mut bomb_type: u16 = 28;
-    if flags.tenth && !flags.remix {
-        num2 *= 2;
-        bomb_type = 75;
-    }
+    // `:63163-63169` (1.4.6.2 `:63789-63795`) — the getGood bomb's gate range
+    // + type: 1136 `TrapBomb`, or 75 on the tenth-anniversary non-remix world.
+    let (num2, bomb_type) = get_good_bomb(&flags);
     // The forest/snow/hallowed/ash band the acorn + fruit arms read.
     let fsha = matches!(tt, TreeType::Forest | TreeType::Snow | TreeType::Hallowed | TreeType::Ash);
     let fh = matches!(tt, TreeType::Forest | TreeType::Hallowed);
@@ -634,4 +646,39 @@ fn shake_tree_drops(
     // `:66255-66260` — the bonus wood roll draws (the stack bump is discarded).
     let _bonus = gen_rand.next(35) <= flags.axe || rng.next_max(3) == 0;
     drop_item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags(tenth: bool, remix: bool) -> ShakeFlags {
+        ShakeFlags {
+            tenth,
+            remix,
+            not_the_bees: false,
+            drunk: false,
+            get_good: true,
+            day_time: true,
+            raining: false,
+            too_windy: false,
+            max_tiles_y: 400,
+            max_tiles_x: 400,
+            luck: 0.0,
+            axe: 0,
+        }
+    }
+
+    /// `WorldGen.cs:63789-63795`: `int type = 1136` (`ProjectileID.TrapBomb`,
+    /// `ProjectileID.cs:2724`) with `num2 = 17`; the tenth-anniversary
+    /// non-remix world doubles the gate and uses 75. The old port spawned
+    /// projectile 28 (Bomb) as the base type.
+    #[test]
+    fn get_good_shake_bomb_type_is_the_1_4_6_2_trap_bomb() {
+        assert_eq!(get_good_bomb(&flags(false, false)), (17, 1136));
+        assert_eq!(get_good_bomb(&flags(true, false)), (34, 75));
+        // Remix keeps the base type even on the tenth-anniversary world.
+        assert_eq!(get_good_bomb(&flags(true, true)), (17, 1136));
+        assert_eq!(get_good_bomb(&flags(false, true)), (17, 1136));
+    }
 }

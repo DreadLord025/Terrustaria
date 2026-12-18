@@ -744,7 +744,8 @@ pub fn lane_spawn_roll_d3(
                 LaneSpawn::one(560)
             } else if rng01() * 8.0 < 1.0 && count(563) < cap_t3 {
                 LaneSpawn::one(563)
-            } else if count(554) < cap_squire {
+            } else if count(554) + count(557) < cap_squire {
+                // `:1636-1639`: `NPC.CountNPCS(554) + NPC.CountNPCS(557) < num`.
                 LaneSpawn::one(554)
             } else {
                 LaneSpawn::none()
@@ -1153,5 +1154,44 @@ mod loss_tests {
         // `CheckProgress`'s gate (`DD2Event.cs:364`): LostThisRun refuses
         // the whole kill — no worth, no wave advance during the loss scene.
         assert!(check_progress(true, true, false, 0, 1, 59.0, 59.0, 1.0, false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod lane_d3_tests {
+    use super::*;
+
+    /// `DD2Event.Difficulty_3_SpawnMonsterFromGate` case 3
+    /// (`DD2Event.cs:1636-1639`): the squire arm's cap is
+    /// `NPC.CountNPCS(554) + NPC.CountNPCS(557) < num` (num = 60, `:1536`) —
+    /// the live bombers (557) count against the squires' cap. All four roll
+    /// gates miss at `rng01 = 0.9` (`Next(13)`/`Next(7)`/`Next(10)`/`Next(8)`).
+    #[test]
+    fn d3_wave3_squire_arm_counts_both_554_and_557() {
+        let miss = || 0.9f32;
+        // 59 squires, no bombers: under the cap, the squire spawns.
+        let only_squire = |t: u16| if t == 554 { 59 } else { 0 };
+        assert_eq!(
+            lane_spawn_roll_d3(3, &only_squire, miss),
+            LaneSpawn::one(554)
+        );
+        // 59 squires + 1 bomber = 60: the arm is capped.
+        let capped = |t: u16| match t {
+            554 => 59,
+            557 => 1,
+            _ => 0,
+        };
+        assert_eq!(
+            lane_spawn_roll_d3(3, &capped, miss),
+            LaneSpawn::none(),
+            "the live 557 counts against the 60 cap"
+        );
+        // 60 bombers with no squires: still capped.
+        let bombers = |t: u16| if t == 557 { 60 } else { 0 };
+        assert_eq!(
+            lane_spawn_roll_d3(3, &bombers, miss),
+            LaneSpawn::none(),
+            "the bomber count alone fills the cap"
+        );
     }
 }
