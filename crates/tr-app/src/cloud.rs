@@ -11,12 +11,14 @@
 //! (`new UnifiedRandom()`); the port pins it to the world seed (the
 //! `make_stars` precedent) so sessions stay deterministic. The `Main.rand`
 //! draws of `updateCloudLayer`/the `numClouds` walk run outside every
-//! `SwapRandom` block (`Main.DoUpdate` `:17226`/`:17228-17231`, before
-//! `DoUpdateInWorld` `:17280`), so the caller passes the bare-stream stand-in
-//! (`NamedRngs::global`).
+//! `SwapRandom` block (`Main.DoUpdate`: `updateCloudLayer` `:17501`, the
+//! `UpdateWeather` walk `:17503-17506`, `Cloud.UpdateClouds` `:17529`; all
+//! before `DoUpdateInWorld` `:18006-18014`, whose `SwapRandom` is at `:18012`),
+//! so the caller passes the bare-stream stand-in (`NamedRngs::global`).
 //!
 //! Draw side: `render/sky.rs`'s three `DrawClouds_*` passes consume this pool
-//! (`Main.cs:61002-61382` + `NextHorizonRenderer.DrawCloud` `:241-252`);
+//! (`Main.cs:61002-61382` + `NextHorizonRenderer.DrawCloud`
+//! `GameContent/Drawing/NextHorizonRenderer.cs:246-257`);
 //! W4-g69 wired them plus the tick glue — `updateCloudLayer`/the numClouds
 //! tail/`UpdateClouds` ride `world_sim::weather::update_world_tick`,
 //! `UpdateCloudParallax` + the `DrawBG` `resetClouds` latch ride the draw head
@@ -76,6 +78,12 @@ pub(crate) struct CloudEnv {
     pub player_vx: f32,
     /// `Main.gameMenu`.
     pub game_menu: bool,
+    /// `Main.netMode` (`0` single-player, `1` client, `2` host/server):
+    /// `Cloud.addCloud`/`Cloud.UpdateClouds` return early on `2`
+    /// (`Cloud.cs:62-65`, `:252-255`). [`CloudEnv::gather`] leaves it at `0`
+    /// (the world carries no role); net callers set it from
+    /// `bug_net::app_net_mode` (`NetRole::Host => 2`, `Client => 1`).
+    pub net_mode: i32,
     /// `Main.dayRate`.
     pub day_rate: i32,
     /// `Main.cloudAlpha` — the RAW intensity (can exceed 1), not the clamped
@@ -127,6 +135,7 @@ impl CloudEnv {
             wind_speed_current,
             player_vx,
             game_menu,
+            net_mode: 0,
             day_rate,
             cloud_alpha,
             bg_alpha_front_4,
@@ -345,10 +354,14 @@ impl CloudField {
         }
     }
 
-    /// `Cloud.addCloud` (`Cloud.cs:60-178`) — the spawn recipe in its exact
-    /// RNG order, short-circuits included. The `netMode == 2` head is the
-    /// dedicated server (never the port's single-player session).
+    /// `Cloud.addCloud` (`Cloud.cs:60-182`) — the spawn recipe in its exact
+    /// RNG order, short-circuits included. The `netMode == 2` head
+    /// (`Cloud.cs:62-65`) is the host/server role (`CloudEnv::net_mode`).
     pub(crate) fn add_cloud(&mut self, env: &CloudEnv, lookups: &assets::Lookups) {
+        // `:62-65`: the host/server never spawns clouds (nor draws rand).
+        if env.net_mode == 2 {
+            return;
+        }
         // `:66-78`: first inactive slot.
         let Some(num) = self.slots.iter().position(|c| !c.active) else {
             return;
@@ -489,7 +502,12 @@ impl CloudField {
     /// `Cloud.UpdateClouds` (`Cloud.cs:250-301`): the per-slot update + alive
     /// count, the two-neighbour bubble pass (note `j > 1`, not `j > 0` —
     /// verbatim), then ONE add or ONE kill-mark per tick to track `numClouds`.
+    /// The `netMode == 2` head (`Cloud.cs:252-255`) skips it on a host/server.
     pub(crate) fn update_clouds(&mut self, env: &CloudEnv, lookups: &assets::Lookups) {
+        // `:252-255`: the host/server skips the update and its rand draws.
+        if env.net_mode == 2 {
+            return;
+        }
         let mut num = 0;
         for i in 0..CLOUD_SLOTS {
             if self.slots[i].active {
@@ -641,19 +659,24 @@ impl CloudField {
     }
 
     /// `Main.updateCloudLayer` (`Main.cs:13443-13500`) — the `cloudBGActive`
-    /// overcast state machine, on the bare `Main.rand` stream. `netMode == 1`
-    /// (client) and the single-player main menu skip it; the port's session
-    /// is netMode 0 in-world.
-    pub(crate) fn update_cloud_layer(
+    /// overcast state machine, on the bare `Main.rand` stream. `net_mode` is
+    /// `Main.netMode` (`0` single-player, `1` client, `2` host/server): the
+    /// C# head `if (netMode == 1 || (netMode == 0 && gameMenu)) return;`
+    /// (`Main.cs:13445-13448`) skips the machine for a client and for the
+    /// single-player menu; a host (`2`) runs it even in the menu (the C#
+    /// `NetMessage.SendData(7)` repushes at `:13465-13468`/`:13487-13498`
+    /// are the unported net glue).
+    pub(crate) fn update_cloud_layer_with_net_mode(
         &mut self,
         rng: &mut UnifiedRandom,
         cloud_alpha: f32,
         day_rate: i32,
         raining: bool,
         storming: bool,
+        net_mode: i32,
         game_menu: bool,
     ) {
-        if game_menu {
+        if net_mode == 1 || (net_mode == 0 && game_menu) {
             return;
         }
         let num = 86400;
@@ -693,6 +716,30 @@ impl CloudField {
         } else if storming {
             self.cloud_bg_active = rng.next_range(num2, num2 * 4) as f32;
         }
+    }
+
+    /// The folded-gate entry: `game_menu` is the port caller's already-combined
+    /// `netMode == 0 && gameMenu` term (`world_sim/weather.rs` passes
+    /// `game_menu && !is_host` behind `weather_after_early_return`, matching
+    /// `Main.cs:17499` + `:13445-13448`), so this delegates as single-player.
+    pub(crate) fn update_cloud_layer(
+        &mut self,
+        rng: &mut UnifiedRandom,
+        cloud_alpha: f32,
+        day_rate: i32,
+        raining: bool,
+        storming: bool,
+        game_menu: bool,
+    ) {
+        self.update_cloud_layer_with_net_mode(
+            rng,
+            cloud_alpha,
+            day_rate,
+            raining,
+            storming,
+            0,
+            game_menu,
+        );
     }
 
     /// `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60672`) — runs once
@@ -814,6 +861,7 @@ mod tests {
             wind_speed_current: 0.3,
             player_vx: 0.0,
             game_menu: false,
+            net_mode: 0,
             day_rate: 1,
             cloud_alpha: 0.0,
             bg_alpha_front_4: 0.0,
@@ -1424,5 +1472,99 @@ mod tests {
             assert_eq!(x.alpha, y.alpha);
         }
         assert_eq!(a.rand.peek(), b.rand.peek());
+    }
+
+    #[test]
+    fn c0569_add_cloud_and_update_clouds_return_early_on_the_host_role() {
+        // `Cloud.cs:62-65` / `:252-255`: `if (Main.netMode == 2) return;` —
+        // a host/server never spawns or updates clouds and never draws
+        // `Cloud.rand` (`NetRole::Host` is netMode 2, `bug_net::app_net_mode`).
+        let l = lookups();
+        let mut e = env();
+        e.net_mode = 2;
+        let mut f = field();
+        let rand_before = f.rand.peek();
+        f.add_cloud(&e, &l);
+        assert!(
+            f.slots.iter().all(|c| !c.active),
+            "addCloud is a no-op on netMode == 2"
+        );
+        assert_eq!(f.rand.peek(), rand_before, "no spawn draws on the host");
+        // update_clouds: the active cloud is left untouched (no drift, no
+        // jitter draw) and the count balance spawns nothing even though
+        // numClouds (5) is above the alive count (1).
+        f.num_clouds = 5;
+        f.slots[0] = Cloud {
+            active: true,
+            scale: 0.9,
+            position: Vec2::new(100.0, 0.0),
+            alpha: 1.0,
+            ..Default::default()
+        };
+        f.update_clouds(&e, &l);
+        assert_eq!(f.slots[0].position.x, 100.0, "no wind drift on the host");
+        assert_eq!(f.slots[0].alpha, 1.0);
+        assert!(!f.slots[0].kill);
+        assert_eq!(
+            f.slots.iter().filter(|c| c.active).count(),
+            1,
+            "no balance spawn on the host"
+        );
+        assert_eq!(f.rand.peek(), rand_before, "no update draws on the host");
+        // resetClouds (`Cloud.cs:39-58`) still clears active and sets every
+        // Alpha to 1, but its addCloud calls return on netMode == 2.
+        f.reset_clouds(&e, &l);
+        assert!(f.slots.iter().all(|c| !c.active));
+        assert!(f.slots.iter().all(|c| c.alpha == 1.0));
+        assert_eq!(f.rand.peek(), rand_before, "no reset draws on the host");
+        // Single-player env: gather leaves `net_mode` at 0 and add_cloud runs.
+        let w = World::new("t".into(), 64, 64);
+        let g = CloudEnv::gather(&w, Vec2::new(1280.0, 720.0), 0.3, 0.0, false, 1, 0.0, 0.0);
+        assert_eq!(g.net_mode, 0, "gather defaults to single-player");
+        let mut sp = field();
+        sp.add_cloud(&g, &l);
+        assert!(
+            sp.slots.iter().any(|c| c.active),
+            "netMode 0 still spawns clouds"
+        );
+    }
+
+    #[test]
+    fn c0570_update_cloud_layer_net_mode_head() {
+        // `Main.cs:13445-13448`: `if (netMode == 1 || (netMode == 0 &&
+        // gameMenu)) return;` — a client never steps the machine, the
+        // single-player menu skips it, and a host runs it even in the menu.
+        let mut rng = UnifiedRandom::new(9);
+        let before = rng.peek();
+        // Client (1): no decay, no Main.rand draw.
+        let mut f = field();
+        f.cloud_bg_active = 5.0;
+        f.update_cloud_layer_with_net_mode(&mut rng, 0.0, 1, false, false, 1, false);
+        assert_eq!(f.cloud_bg_active, 5.0, "a client skips updateCloudLayer");
+        assert_eq!(rng.peek(), before, "no Main.rand draws on a client");
+        // Single-player menu (0 && gameMenu): skipped.
+        let mut f = field();
+        f.cloud_bg_active = 5.0;
+        f.update_cloud_layer_with_net_mode(&mut rng, 0.0, 1, false, false, 0, true);
+        assert_eq!(f.cloud_bg_active, 5.0, "the single-player menu skips it");
+        assert_eq!(rng.peek(), before, "no Main.rand draws in the menu");
+        // Host (2): runs even with gameMenu true; 5.0 decays by
+        // dayRate/num3 = 1/1 -> 4.0 (above 1, so no end-roll draw).
+        let mut f = field();
+        f.cloud_bg_active = 5.0;
+        f.update_cloud_layer_with_net_mode(&mut rng, 0.0, 1, false, false, 2, true);
+        assert_eq!(f.cloud_bg_active, 4.0, "a host runs updateCloudLayer");
+        assert_eq!(rng.peek(), before, "the decay itself draws nothing");
+        // The folded legacy entry keeps the old `game_menu` head (`weather.rs`
+        // supplies `weather_after_early_return` + `game_menu && !is_host`).
+        let mut f = field();
+        f.cloud_bg_active = 5.0;
+        f.update_cloud_layer(&mut rng, 0.0, 1, false, false, true);
+        assert_eq!(f.cloud_bg_active, 5.0, "the folded game_menu gate holds");
+        // ...and runs single-player in-world (`netMode == 0`, no menu).
+        let mut f = field();
+        f.cloud_bg_active = 5.0;
+        f.update_cloud_layer(&mut rng, 0.0, 1, false, false, false);
+        assert_eq!(f.cloud_bg_active, 4.0);
     }
 }
