@@ -1,5 +1,5 @@
 //! Player-side `Gore.NewGore*` sites, wave D: the death confetti + the
-//! item-use visuals (`Player.cs:38869-45027`). WIRED (W4-g17 wiring
+//! item-use visuals (`Player.cs:39186-39274, 45217-45518`). WIRED (W4-g17 wiring
 //! wave) for the item-use arms only: 65 / 3065 / meleeEnchant-7 / 1304
 //! ride
 //! `world_sim::editing::item_use_visuals_tick` — the per-tick ItemCheck
@@ -9,7 +9,7 @@
 //! rows stay the dust lane's (documented).
 //!
 //! The KillMe confetti is WIRED (a08-pgd01-1): the death seam in
-//! `world_sim::npcs` (`:14368-14403`) calls `death_confetti_gores` after
+//! `world_sim::npcs` (`world_sim/npcs.rs:15802-15842`) calls `death_confetti_gores` after
 //! `on_player_death_attributed` (the `DropItems`/`PlayDeathSound` pair,
 //! `Player.cs:39242-39247`) and before the head/body/leg velocity rolls
 //! (`:39275-39280`), behind the tenth-anniversary seed gate, on the
@@ -20,10 +20,10 @@
 //! | # | C# site | arm |
 //! | --- | --- | --- |
 //! | 1 | `:39248` | `KillMe` tenth-anniversary — 40× Next(276,283) |
-//! | 2 | `:44804` | `ItemCheck_EmitUseVisuals` type 65 — Next(16,18) |
-//! | 3 | `:44813` | type 3065 — gore 16 |
-//! | 4 | `:45001` | meleeEnchant 7 — Next(276,283) |
-//! | 5 | `:45026` | item 1304 (ChildSafety) — Next(3,6) |
+//! | 2 | `:45269` | `ItemCheck_EmitUseVisuals` type 65 - Next(16,18) |
+//! | 3 | `:45278` | type 3065 - gore 16 |
+//! | 4 | `:45471` | meleeEnchant 7 - Next(276,283) |
+//! | 5 | `:45497` | item 1304 (ChildSafety) - Next(3,6) |
 //!
 //! ## RNG contract (the player tick's `Main.rand` stream)
 //!
@@ -37,7 +37,7 @@
 //! * Type 65: the `Next(5)` dust gate ALWAYS draws (type 58, no
 //!   tweak); the `Next(10)` gore gate ALWAYS draws; when it hits,
 //!   `Next(16,18)` type + kicks (the 16/17 arm writes alpha/scale/
-//!   light, NO draws, `Gore.cs:1361-1366`).
+//!   light, NO draws, `Gore.cs:1435-1440`).
 //! * Type 3065: one type-58 dust ALWAYS (velocity ×0.5, no draw);
 //!   the `Next(8)` gate ALWAYS draws; when it hits, gore 16 + kicks,
 //!   velocity ×0.5 + `(direction, 0)`.
@@ -62,13 +62,13 @@
 //!   `!noMelee && !noUseGraphic` flags and `meleeEnchant > 0` are the
 //!   caller's; `itemRectangle` rides the state (the swing hitbox the
 //!   item lane computes). `ChildSafety.Disabled` defaults true
-//!   (`ChildSafety.cs:33`); the 1304 gate reads it.
+//!   (`GameContent/ChildSafety.cs:15`); the 1304 gate reads it.
 //! * The dust `shader` writes are dropped fields (the pool's
 //!   convention). netMode: single-player port.
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave D)".
 // W4-g17 wiring: the four item-use arms are live; the KillMe confetti is
-// wired at the death seam (a08-pgd01-1, world_sim/npcs.rs:14368-14403).
+// wired at the death seam (a08-pgd01-1, world_sim/npcs.rs:15802-15842).
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -128,7 +128,7 @@ pub fn death_confetti_gores(
     }
 }
 
-/// The item-use snapshot (`ItemCheck_EmitUseVisuals`, `:44754-45046`).
+/// The item-use snapshot (`ItemCheck_EmitUseVisuals`, `:45217-45518`).
 #[derive(Clone, Copy, Debug)]
 pub struct ItemUseGoreState {
     /// `itemRectangle` top-left (`Rectangle.X`/`.Y`).
@@ -148,7 +148,7 @@ impl ItemUseGoreState {
     }
     fn center(&self) -> Vec2 {
         // `Rectangle.Center` = `X + Width / 2` with C# INTEGER division
-        // (`Player.cs:44813`), and `Player.cs:45026` spells the same
+        // (`Player.cs:45278`), and `Player.cs:45497` spells the same
         // `Left + Width / 2` — halve before the float cast so odd rect
         // sizes match (0.5 px offset otherwise).
         Vec2::new(
@@ -158,7 +158,7 @@ impl ItemUseGoreState {
     }
 }
 
-/// `ItemCheck_EmitUseVisuals`' type-65 arm (`Player.cs:44796-44806`,
+/// `ItemCheck_EmitUseVisuals`' type-65 arm (`Player.cs:45261-45271`,
 /// site 2): the `Next(5)` type-58 dust gate then the `Next(10)` gore
 /// gate, type `Next(16,18)` at the rect top-left.
 pub fn item65_use_gore(
@@ -169,21 +169,21 @@ pub fn item65_use_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:44798-44801` — the dust gate ALWAYS draws.
+    // `:45263-45266` — the dust gate ALWAYS draws.
     if rng.next_max(5) == 0 {
         dust.new_dust(
             rng, ctx, world, state.top_left(), state.rect_w, state.rect_h,
             58, 0.0, 0.0, 150, Color::default(), 1.2,
         );
     }
-    // `:44802-44805` — the gore gate ALWAYS draws.
+    // `:45267-45270` — the gore gate ALWAYS draws.
     if rng.next_max(10) == 0 {
         let ty = rng.next_range(16, 18);
         gore.new_gore(rng, world, state.top_left(), Vec2::ZERO, ty, 1.0);
     }
 }
 
-/// `ItemCheck_EmitUseVisuals`' type-3065 arm (`Player.cs:44807-44817`,
+/// `ItemCheck_EmitUseVisuals`' type-3065 arm (`Player.cs:45272-45282`,
 /// site 3): one type-58 dust (velocity ×0.5) then the `Next(8)` gore
 /// gate, gore 16 at the rect centre, velocity ×0.5 + `(direction, 0)`.
 pub fn item3065_use_gore(
@@ -194,13 +194,13 @@ pub fn item3065_use_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:44809-44810` — the dust ALWAYS spawns.
+    // `:45274-45275` — the dust ALWAYS spawns.
     let idx = dust.new_dust(
         rng, ctx, world, state.top_left(), state.rect_w, state.rect_h,
         58, 0.0, 0.0, 150, Color::default(), 1.2,
     );
     dust.slot_mut(idx).velocity *= 0.5;
-    // `:44811-44816` — the gore gate ALWAYS draws.
+    // `:45276-45281` — the gore gate ALWAYS draws.
     if rng.next_max(8) == 0 {
         let idx = gore.new_gore(rng, world, state.center(), Vec2::ZERO, 16, 1.0);
         let g = gore.slot_mut(idx);
@@ -209,7 +209,7 @@ pub fn item3065_use_gore(
     }
 }
 
-/// `ItemCheck_EmitUseVisuals`' meleeEnchant-7 arm (`Player.cs:44988-45008`,
+/// `ItemCheck_EmitUseVisuals`' meleeEnchant-7 arm (`Player.cs:45457-45479`,
 /// site 4): the `Next(20)` confetti-dust gate then the `Next(40)` gore
 /// gate, type `Next(276,283)` at the rect top-left with the player vel.
 /// The caller owns the `melee && !noMelee && !noUseGraphic &&
@@ -222,7 +222,7 @@ pub fn enchant7_use_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:44990-44998` — the dust gate ALWAYS draws.
+    // `:45459-45468` — the dust gate ALWAYS draws.
     if rng.next_max(20) == 0 {
         let ty = rng.next_range(139, 143);
         let idx = dust.new_dust(
@@ -236,7 +236,7 @@ pub fn enchant7_use_gore(
         d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
         d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
     }
-    // `:44999-45007` — the gore gate ALWAYS draws.
+    // `:45469-45478` — the gore gate ALWAYS draws.
     if rng.next_max(40) == 0 {
         let ty = rng.next_range(276, 283);
         let idx = gore.new_gore(
@@ -251,7 +251,7 @@ pub fn enchant7_use_gore(
     }
 }
 
-/// `ItemCheck_EmitUseVisuals`' item-1304 arm (`Player.cs:45024-45027`,
+/// `ItemCheck_EmitUseVisuals`' item-1304 arm (`Player.cs:45495-45498`,
 /// site 5): the `Next(60)` gate ALWAYS draws; when it hits AND
 /// ChildSafety is disabled, the velocity's two `NextFloat`s ride
 /// BEFORE the `Next(3,6)` type, at the rect centre.
@@ -262,9 +262,9 @@ pub fn item1304_use_gore(
     world: &World,
     child_safety_disabled: bool,
 ) {
-    // `:45024` — the gate ALWAYS draws; ChildSafety gates the spawn.
+    // `:45495` — the gate ALWAYS draws; ChildSafety gates the spawn.
     if rng.next_max(60) == 0 && child_safety_disabled {
-        // `:45026` — argument order: Velocity.X NextFloat, Velocity.Y
+        // `:45497` — argument order: Velocity.X NextFloat, Velocity.Y
         // NextFloat, then Type Next(3,6).
         let vx = state.direction as f32 * (2.0 + rng.next_float() * 3.0);
         let vy = -2.0 - rng.next_float() * 3.0;
@@ -339,7 +339,7 @@ mod tests {
         assert!(active.iter().all(|g| (276..=282).contains(&g.gore_type)));
     }
 
-    /// `Player.cs:44796-44817` — the type-65 / 3065 gates ALWAYS draw;
+    /// `Player.cs:45261-45282` — the type-65 / 3065 gates ALWAYS draw;
     /// a both-miss seed consumes exactly the gate rolls.
     #[test]
     fn w4_g17_the_item_use_gates_always_draw() {
@@ -389,7 +389,7 @@ mod tests {
         assert!(!gore2.slots().iter().any(|g| g.active));
     }
 
-    /// `Player.cs:45024-45027` — the 1304 gate ALWAYS draws; the
+    /// `Player.cs:45495-45498` — the 1304 gate ALWAYS draws; the
     /// velocity floats ride BEFORE the type; ChildSafety gates spawn.
     #[test]
     fn w4_g17_the_1304_gate_draws_and_the_floats_precede_the_type() {
