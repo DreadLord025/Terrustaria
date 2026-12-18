@@ -1,20 +1,20 @@
 //! The vampire seed's sun-scorch system (W4-f30, progression 33 FEAR_THE_SUN).
 //!
-//! `Player.UpdateSunScorch` (`Player.cs:28626-28670`), its exposure scan
-//! `VampireSeedSunlightExposure` (`:28672-28719`) and the counter ramp
-//! `UpdateSunScorchValues` (`:28580-28604`). The C# call sits between
-//! `UpdateEquips` (`:25633`) and `UpdateArmorSets` (`:25685`) — the port hosts
+//! `Player.UpdateSunScorch` (`Player.cs:28857-28902`), its exposure scan
+//! `VampireSeedSunlightExposure` (`:28904-28951`) and the counter ramp
+//! `UpdateSunScorchValues` (`:28807-28835`). The C# call sits between
+//! `UpdateEquips` (`:25814`) and `UpdateArmorSets` (`:25866`) — the port hosts
 //! it at the `update_equips` tail in `world_sim/player.rs`, right before the
 //! armor-set bonus fold (the Molten `buffImmune[24]` gate reads the flag the
-//! scan arms here, `ArmorSetBonuses.cs:285-288`).
+//! scan arms here, `ArmorSetBonuses.cs:287-290`).
 //!
 //! Deferred halves (cited, docs/ANALYSIS.md "The vampire sun-scorch (W4-f30)"):
-//! the sizzle looped sound (`SoundID.VampireSizzle`, `:28590-28603`), the
-//! `ParticleOrchestraType.VampireOnFire` request (`:28654-28660`) and the
-//! `PlayerFrame()` side effects (`:28644` — the visible-accessory / robe /
+//! the sizzle looped sound (`SoundID.VampireSizzle`, `:28820-28834`), the
+//! `ParticleOrchestraType.VampireOnFire` request (`:28885-28892`) and the
+//! `PlayerFrame()` side effects (`:28875` — the visible-accessory / robe /
 //! cape recompute). The progression-33 check reads the effective-armor fold
-//! the port's `PlayerFrame` head uses (`:35765-35767`); the `SetMatch` robe
-//! rewrites (`:35774-35812`) never touch the vampire set's 124/85/72 ids, so
+//! the port's `PlayerFrame` head uses (`:36103-36105`); the `SetMatch` robe
+//! rewrites (`:36112-36150`) never touch the vampire set's 124/85/72 ids, so
 //! the check's outcome is identical without them.
 
 use tr_core::World;
@@ -25,7 +25,7 @@ use crate::player::Player;
 /// `SceneMetrics.MoonLordSkyIntensity` (`SceneMetrics.cs:299-310`):
 /// `1 - Utils.SmoothStep(3000, 6000, DistanceToMoonLord)` while a Moon Lord
 /// (net id 398, the port's `MoonLordCore`) is scanned — `None` otherwise.
-/// `DistanceToMoonLord` (`:283-296`) is the Euclidean distance from the scan
+/// `DistanceToMoonLord` (`:286-297`) is the Euclidean distance from the scan
 /// centre to `ClosestNPCPosition[398]`; the port reads the live NPC list at
 /// the player centre (the metrics scan's perspective player).
 fn moon_lord_sky_intensity(npcs: &[Npc], cx: f32, cy: f32) -> Option<f32> {
@@ -42,8 +42,8 @@ fn moon_lord_sky_intensity(npcs: &[Npc], cx: f32, cy: f32) -> Option<f32> {
     best.map(|d| 1.0 - ((d - 3000.0) / (6000.0 - 3000.0)).clamp(0.0, 1.0))
 }
 
-/// `WorldGen.SolidTile3` (`WorldGen.cs:70465-70483`): the `InWorld(i, j, 1)`
-/// border guard (`:70467`, body `:9688-9695`) then `nactive() &&
+/// `WorldGen.SolidTile3` (`WorldGen.cs:71226-71245`): the `InWorld(i, j, 1)`
+/// border guard (`:71228`, body `:9640-9647`) then `nactive() &&
 /// tileSolid[type] && !tileSolidTop[type]` — the loosest solid test (the
 /// `stray.rs` precedent; the null-tile arm maps to out-of-bounds false).
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
@@ -61,7 +61,7 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
         && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
 }
 
-/// `Player.VampireSeedSunlightExposure` (`Player.cs:28672-28719`): the
+/// `Player.VampireSeedSunlightExposure` (`Player.cs:28904-28951`): the
 /// 15-tile sky scan above the player's feet. Sets
 /// `vampireBurningInSunlight` when the column is open to the sun.
 ///
@@ -81,20 +81,20 @@ fn vampire_seed_sunlight_exposure(
     zone_glowshroom: bool,
     show_invisible: bool,
 ) {
-    // `Player.cs:18730` — `ResetEffects` clears the flag every tick BEFORE
+    // `Player.cs:18831` — `ResetEffects` clears the flag every tick BEFORE
     // `UpdateSunScorch`'s scan; the port has no ResetEffects pass, so the
     // per-tick entry owns the clear.
     p.vampire_burning_in_sunlight = false;
-    // `:28674-28675` — the tile column at the centre X, the feet row minus 1.
+    // `:28906-28907` — the tile column at the centre X, the feet row minus 1.
     let (cx, cy) = p.center();
     let (_, by) = p.bottom();
     let num = (cx as i32) / 16;
     let mut num2 = ((by - 1.0) as i32) / 16;
-    // `:28676-28679` — `!Main.vampireSeed` returns.
+    // `:28908-28911` — `!Main.vampireSeed` returns.
     if !vampire_seed {
         return;
     }
-    // `:28680-28685` — the surface/day/weather/zone gate, then the Moon Lord
+    // `:28912-28917` — the surface/day/weather/zone gate, then the Moon Lord
     // sky's shade (`> 0.5` intensity cancels the burn).
     let mut flag = (num2 as f64) < world.world_surface
         && day_time
@@ -105,14 +105,14 @@ fn vampire_seed_sunlight_exposure(
     if flag && moon_lord_sky_intensity(npcs, cx, cy).is_some_and(|v| v > 0.5) {
         flag = false;
     }
-    // `:28686-28689` — wet players never burn. `base.wet` is any liquid
-    // (`Collision.WetCollision`, `Collision.cs:1605-1623`), but the port
+    // `:28918-28921` — wet players never burn. `base.wet` is any liquid
+    // (`Collision.WetCollision`, `Collision.cs:1575-1628`), but the port
     // splits it into `wet` (water) + the lava/honey/shimmer flags, so test
     // the union (the `player.rs:8056` duplicate does the same).
     if !flag || p.wet || p.lava_wet || p.honey_wet || p.shimmer_wet {
         return;
     }
-    // `:28690-28698` — the Umbrella (946) / Tragic Umbrella (4707) shade the
+    // `:28922-28930` — the Umbrella (946) / Tragic Umbrella (4707) shade the
     // holder; the Bat mount (56) cancels the shade (it flies above it).
     let mut flag2 = p.held_item_kind == 946 || p.held_item_kind == 4707;
     if p.mount.is_active() && p.mount.kind() == 56 {
@@ -121,20 +121,20 @@ fn vampire_seed_sunlight_exposure(
     if flag2 {
         return;
     }
-    // `:28699-28718` — the 15-step climb. The wall test reads the CURRENT
+    // `:28931-28950` — the 15-step climb. The wall test reads the CURRENT
     // cell; the solid test reads the cell AFTER the decrement (the C# keeps
     // the stale `tile` reference for its type/invisible terms — the port
     // re-reads both cells to mirror it).
     let mut num4 = 15;
     while num4 > 0 {
         let Some(tile) = world.tile(num, num2) else {
-            break; // `:28703-28706` — the null tile breaks the climb.
+            break; // `:28934-28938` — the null tile breaks the climb.
         };
         let wall = tile.wall;
         let kind = tile.kind;
         let invis_block = world.invisible_block(num, num2);
         let invis_wall = world.invisible_wall(num, num2);
-        // `:28707-28711` — no wall, glass (21) / echo-coated (318) walls, or
+        // `:28939-28943` — no wall, glass (21) / echo-coated (318) walls, or
         // an invisible wall while invisibility is hidden: open sky.
         if wall == 0 || wall == 21 || wall == 318 || (!show_invisible && invis_wall) {
             p.vampire_burning_in_sunlight = true;
@@ -142,7 +142,7 @@ fn vampire_seed_sunlight_exposure(
         }
         num4 -= 1;
         num2 -= 1;
-        // `:28714-28717` — a solid non-platform block above stops the climb,
+        // `:28944-28949` — a solid non-platform block above stops the climb,
         // EXCEPT glass (54), invisible blocks while hidden, and the bubble
         // (541) while hidden. The type/invisible terms read the PRE-decrement
         // cell (the C#'s stale `tile`); the SolidTile3 test reads the new one.
@@ -156,9 +156,9 @@ fn vampire_seed_sunlight_exposure(
     }
 }
 
-/// `Player.UpdateSunScorchValues` (`Player.cs:28580-28604`): the counter
+/// `Player.UpdateSunScorchValues` (`Player.cs:28807-28835`): the counter
 /// ramps +1 while burning, −6 (−2 dead) otherwise, clamped to [0, 300].
-/// The sizzle sound's volume lerp (`:28589-28603`) is the deferred audio half.
+/// The sizzle sound's volume lerp (`:28820-28834`) is the deferred audio half.
 pub fn update_sun_scorch_values(p: &mut Player) {
     let mut num = 6;
     if p.dead {
@@ -170,7 +170,7 @@ pub fn update_sun_scorch_values(p: &mut Player) {
 }
 
 /// The effective-armor slot fold `PlayerFrame`'s head uses
-/// (`Player.cs:35765-35767`): the vanity slot's id when it carries one
+/// (`Player.cs:36103-36105`): the vanity slot's id when it carries one
 /// (`>= 0`), else the functional slot's. The port has no loadouts, so
 /// `equipped[slot]` IS the effective kind (the `update_player` armor-tail
 /// precedent).
@@ -178,13 +178,13 @@ fn effective_slot(p: &Player, slot: usize, pick: fn(&crate::registry::ItemDef) -
     crate::registry::get(p.equipped[slot]).map_or(-1, |d| pick(d) as i32)
 }
 
-/// `Player.UpdateSunScorch` (`Player.cs:28626-28670`) — the local-player
+/// `Player.UpdateSunScorch` (`Player.cs:28857-28902`) — the local-player
 /// per-tick pass. Returns `true` on the tick the counter crosses 120 while
 /// the full vampire vanity set (head 124 / body 85 / legs 72) is worn — the
-/// caller fires `NotifyProgressionEvent(33)` (`:28647`, FEAR_THE_SUN).
+/// caller fires `NotifyProgressionEvent(33)` (`:28878`, FEAR_THE_SUN).
 ///
 /// The C# runs `PlayerFrame()` inside the crossing branch and restores the
-/// head/body/legs afterwards (`:28641-28651`); the port reads the effective
+/// head/body/legs afterwards (`:28870-28883`); the port reads the effective
 /// slots directly (the `SetMatch` rewrites never touch the vampire ids).
 #[allow(clippy::too_many_arguments)]
 pub fn update_sun_scorch(
@@ -199,8 +199,8 @@ pub fn update_sun_scorch(
     zone_glowshroom: bool,
     show_invisible: bool,
 ) -> bool {
-    // `:28632-28634` — the exposure scan, then the counter ramp (the old
-    // counter is captured first, `:28633`).
+    // `:28863-28865` — the exposure scan, then the counter ramp (the old
+    // counter is captured first, `:28864`).
     vampire_seed_sunlight_exposure(
         p,
         world,
@@ -215,12 +215,12 @@ pub fn update_sun_scorch(
     );
     let num = p.sun_scorch_counter;
     update_sun_scorch_values(p);
-    // `:28635-28638` — no burn, or below the 120 threshold: nothing fires.
+    // `:28866-28869` — no burn, or below the 120 threshold: nothing fires.
     if !p.vampire_burning_in_sunlight || p.sun_scorch_counter < 120 {
         return false;
     }
     let mut notify33 = false;
-    // `:28639-28652` — the crossing tick (old < 120, new >= 120): the
+    // `:28870-28883` — the crossing tick (old < 120, new >= 120): the
     // vampire-set check fires 33 once.
     if num < 120 {
         let head_v = effective_slot(p, 10, |d| d.head_slot);
@@ -233,21 +233,21 @@ pub fn update_sun_scorch(
             notify33 = true;
         }
     }
-    // `:28653` — `Array.Clear(buffImmune, 0, BuffID.Count)`: the burn strips
+    // `:28884` — `Array.Clear(buffImmune, 0, BuffID.Count)`: the burn strips
     // every immunity (the Molten set's fire immunity included).
     p.buffs.reset_buff_immune();
-    // `:28654-28660` — the VampireOnFire particle request: cited skip (the
+    // `:28885-28892` — the VampireOnFire particle request: cited skip (the
     // particle orchestrator is unported). The `!onFire` gate reads the
     // OnFire [24] buff slot.
-    // `:28661-28663` — the three 3-tick debuffs: OnFire 24, Cursed 23, Slow 32.
+    // `:28893-28895` — the three 3-tick debuffs: OnFire 24, Cursed 23, Slow 32.
     p.buffs.add_buff(24, 3);
     p.buffs.add_buff(23, 3);
     p.buffs.add_buff(32, 3);
-    // `:28664-28667` — the mount dismounts (the space check applies).
+    // `:28896-28899` — the mount dismounts (the space check applies).
     if p.mount.is_active() {
         p.try_dismount(world);
     }
-    // `:28668-28669` — the flight aids die.
+    // `:28900-28901` — the flight aids die.
     p.wings_logic = 0;
     p.rocket_boots = 0;
     notify33
@@ -275,7 +275,7 @@ mod tests {
         update_sun_scorch(p, w, &[], true, true, false, false, false, false, false)
     }
 
-    /// `:28699-28718` — the open sky arms the burn; the counter ramps +1
+    /// `:28931-28950` — the open sky arms the burn; the counter ramps +1
     /// per tick and the 120 crossing fires the debuff triple exactly once.
     #[test]
     fn the_open_sky_burns_and_the_120_crossing_arms_the_debuffs() {
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(p.sun_scorch_counter, 121);
     }
 
-    /// `:28641-28651` — the crossing tick with the vampire vanity set
+    /// `:28870-28883` — the crossing tick with the vampire vanity set
     /// (1763/1764/1765 → head 124 / body 85 / legs 72) fires 33.
     #[test]
     fn the_vampire_set_on_the_crossing_tick_fires_33() {
@@ -322,8 +322,8 @@ mod tests {
         assert!(!scorch(&mut q, &w2), "two of three refuses");
     }
 
-    /// `:28681` — night, rain, eclipse, graveyard, glowshroom and the
-    /// below-surface row each refuse the burn; `:28686` wet refuses.
+    /// `:28913` — night, rain, eclipse, graveyard, glowshroom and the
+    /// below-surface row each refuse the burn; `:28918` wet refuses.
     #[test]
     fn the_weather_and_zone_gates_refuse_the_burn() {
         let (mut p, w) = rig();
@@ -356,7 +356,7 @@ mod tests {
         assert!(!r.vampire_burning_in_sunlight);
     }
 
-    /// `:28690-28698` — the Umbrella (946) / Tragic Umbrella (4707) shade
+    /// `:28922-28930` — the Umbrella (946) / Tragic Umbrella (4707) shade
     /// the holder; the Bat mount (56) cancels the shade. The witness drives
     /// the shade predicate directly (the mount's private fields are the
     /// `mount.rs` animator's; `set_mount`'s box growth would move the scan
@@ -370,7 +370,7 @@ mod tests {
         p.held_item_kind = 4707;
         assert!(!scorch(&mut p, &w));
         assert!(!p.vampire_burning_in_sunlight);
-        // The shade predicate (`:28690-28694`): umbrella && !bat-mount.
+        // The shade predicate (`:28922-28926`): umbrella && !bat-mount.
         let shade = |held: u16, mount_active: bool, mount_kind: i32| {
             let mut f = held == 946 || held == 4707;
             if mount_active && mount_kind == 56 {
@@ -384,14 +384,14 @@ mod tests {
         assert!(!shade(0, false, -1), "no umbrella, no shade");
     }
 
-    /// `:28707-28717` — a stone wall blocks the sky; glass (21) / echo (318)
+    /// `:28939-28949` — a stone wall blocks the sky; glass (21) / echo (318)
     /// walls and a hidden invisible wall stay open; a solid block above
     /// stops the climb, glass (54) does not.
     #[test]
     fn the_wall_and_block_scan_follows_the_source() {
         // A stone wall in EVERY climbed row leaves no open cell in the
         // 15-step column (the C# opens the sky on the first `wall == 0/21/
-        // 318` cell, `:28707-28711`) — the climb exhausts without burning.
+        // 318` cell, `:28939-28943`) — the climb exhausts without burning.
         let wall_column = |w: &mut World, x: i32, bottom: i32, wall: u16| {
             for y in 0..=bottom {
                 if let Some(t) = w.tile_mut(x, y) {
@@ -433,7 +433,7 @@ mod tests {
         assert!(!scorch(&mut s, &ws));
         assert!(!s.vampire_burning_in_sunlight);
         // A glass block (54) does not stop the climb. The C#'s type check
-        // reads the PRE-decrement `tile` reference (`:28715`), so the
+        // reads the PRE-decrement `tile` reference (`:28946`), so the
         // exception only fires while the traversed cells themselves are
         // glass: wall+glass row-2..=row, leaving row-3 open so the climb
         // reaches it.
@@ -449,7 +449,7 @@ mod tests {
         assert!(u.vampire_burning_in_sunlight, "glass is transparent");
     }
 
-    /// `:28580-28604` — the counter ramps −6 alive / −2 dead, clamped at 0;
+    /// `:28807-28835` — the counter ramps −6 alive / −2 dead, clamped at 0;
     /// the dead tick clears the burn flag. The cap is 300.
     #[test]
     fn the_counter_ramp_and_cap_follow_the_source() {
