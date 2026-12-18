@@ -70,9 +70,12 @@
 //!   `+0.3` accel and an FTW world draws the `Next(10)` reflect re-roll +
 //!   `+4` accel. [`good_world_flag`] still ORs the flag with the world seed
 //!   (idempotent). a04-s111-4, closed.
-//! * `reflectsProjectiles` has no `Npc` field yet — the ftw per-tick
-//!   re-roll leaves as [`Ai53Effects::reflects_projectiles`]; the DRAW
-//!   is kept in-stream regardless (the gate is `getGoodWorld` alone).
+//! * `reflectsProjectiles` (`:32524-32534`): the arm writes
+//!   [`Npc::reflects_projectiles`] directly on every getGoodWorld tick
+//!   (`Next(10) == 0`); the draw is kept in-stream regardless (the gate
+//!   is `getGoodWorld` alone) and [`Ai53Effects::reflects_projectiles`]
+//!   mirrors the write for the pure-seam tests. A non-ftw tick leaves the
+//!   field untouched, matching the C# `if (Main.getGoodWorld)` outer gate.
 //! * `this.active = false` (`:32296-32300`, the anchor-lost deactivation) →
 //!   `Npc::encourage_despawn(0)` — `despawn_timer = 0`, the silent
 //!   `despawn_expired` retain cull (`world_sim/npcs.rs:11217-11242`: no
@@ -83,12 +86,11 @@
 //! ## RNG by construction
 //!
 //! The arm's ONLY `Main.rand` draws, in C# order:
-//! 1. the ftw reflect re-roll `Next(10)` (`:32245`) — EVERY tick while
+//! 1. the ftw reflect re-roll `Next(10)` (`:32526`) — EVERY tick while
 //!    `Main.getGoodWorld`, drawn BEFORE the `NPC.plantBoss < 0` early
-//!    return (`:32254-32259`): an orphan tentacle on a getGood world
-//!    still consumes one draw on its death tick. Kept even though the
-//!    reflect flag itself is an effect (the flag write is not a draw
-//!    gate — the draw happens on both branches of `== 0`).
+//!    return (`:32535-32540`): an orphan tentacle on a getGood world
+//!    still consumes one draw on its death tick. The draw happens on both
+//!    branches of `== 0` (the roll then writes `npc.reflects_projectiles`).
 //! 2. the rearm triple (`:32270-32272`), only when `localAI[0]` counts
 //!    down to `<= 0`: `Next(120, 480)` (the timer), then
 //!    `Next(-100, 101)` (ai[0]), then `Next(-100, 101)` (ai[1]) — in
@@ -101,7 +103,7 @@
 //! cloned stream and compare state (`PartialEq`), so a drifted order or
 //! a skipped draw fails by construction.
 
-#![allow(dead_code)] // the ftw/reflect seams stay parked; the arm is WIRED (S1-D-3-wire-plantera-minions)
+#![allow(dead_code)] // the orphan-strike seam stays parked; the arm is WIRED (S1-D-3-wire-plantera-minions)
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -186,11 +188,11 @@ pub struct Ai53Effects {
     /// damage path instead (the
     /// 262/263/264 `HitEffect` dust/gore is the documented skip).
     pub orphan_strike: Option<(i32, f32, i32)>,
-    /// The ftw per-tick `reflectsProjectiles` re-roll (`:32243-32253`):
+    /// The ftw per-tick `reflectsProjectiles` re-roll (`:32524-32534`):
     /// `Some(true)` on `Next(10) == 0`, `Some(false)` otherwise, `None`
-    /// on a non-ftw tick (the C# leaves the flag untouched). The port's
-    /// `Npc` has no `reflects_projectiles` field yet — the wiring adds
-    /// it and applies this write.
+    /// on a non-ftw tick (the C# leaves the flag untouched). Mirrors the
+    /// arm's direct write to [`Npc::reflects_projectiles`]; the live
+    /// projectile/NPC collision path reads the `Npc` field itself.
     pub reflects_projectiles: Option<bool>,
 }
 
@@ -249,12 +251,16 @@ pub fn ai_053_arm(
     // live sim passes `false`; see [`good_world_flag`]).
     let get_good_world = good_world_flag(world, ctx);
 
-    // `:32243-32253` — the ftw reflect re-roll. The `Next(10)` draw runs
+    // `:32524-32534` — the ftw reflect re-roll. The `Next(10)` draw runs
     // on EVERY ftw tick, BEFORE the orphan check below; both branches
-    // write the flag (true on 0, false otherwise — it is a per-tick
-    // re-roll, not a latch).
+    // write the live `NPC.reflectsProjectiles` field (true on 0, false
+    // otherwise — a per-tick re-roll, not a latch). `fx.reflects_projectiles`
+    // mirrors the write for the pure-seam witnesses; the projectile/NPC
+    // collision consumer reads `Npc::reflects_projectiles` directly.
     if get_good_world {
-        fx.reflects_projectiles = Some(rng.next_max(10) == 0);
+        let reflects = rng.next_max(10) == 0;
+        npc.reflects_projectiles = reflects;
+        fx.reflects_projectiles = Some(reflects);
     }
 
     // `:32254-32259` — no Plantera: the instant-kill strike + netUpdate,
@@ -529,6 +535,7 @@ mod tests {
         let fx = ai_053_step(&mut n, &w, &c, &mut rng);
         assert_eq!(rng, mirror, "exactly one Next(10), before the return");
         assert_eq!(fx.reflects_projectiles, Some(want_reflect));
+        assert_eq!(n.reflects_projectiles, want_reflect, "the live Npc field follows the roll");
         assert_eq!(fx.orphan_strike, Some((9999, 0.0, 0)));
         assert_eq!(n.hp, 0);
     }
@@ -849,9 +856,55 @@ mod tests {
         let fx = ai_053_step(&mut n, &w, &c, &mut rng);
         assert_eq!(rng, mirror, "reflect first, then the rearm triple");
         assert_eq!(fx.reflects_projectiles, Some(reflect));
+        assert_eq!(n.reflects_projectiles, reflect, "the live Npc field follows the roll");
         assert_eq!(n.local_ai[0], timer as f32);
         assert_eq!(n.ai[0], ax as f32);
         assert_eq!(n.ai[1], ay as f32);
+    }
+
+    /// `NPC.cs:32524-32534` — the getGoodWorld outer gate: a classic tick
+    /// leaves `Npc::reflects_projectiles` untouched (no draw), while an
+    /// ftw tick overwrites it with the per-tick `Next(10) == 0` result on
+    /// both outcomes (the live field the projectile collision reads).
+    #[test]
+    fn s1_d_3_s53_the_reflect_field_is_written_only_on_ftw_ticks() {
+        let w = air();
+        let players = [cand(1600.0, 1000.0)];
+        let boss = view(1000.0, 1000.0);
+        let mut n = tentacle(1000.0, 1000.0);
+        n.local_ai[0] = 50.0; // live timer: no rearm draw
+        n.reflects_projectiles = true;
+        let mut rng = UnifiedRandom::new(1);
+        let untouched = rng.clone();
+        let fx = ai_053_step(&mut n, &w, &ctx(&players, boss, boss), &mut rng);
+        assert_eq!(rng, untouched, "classic draws nothing");
+        assert_eq!(fx.reflects_projectiles, None);
+        assert!(n.reflects_projectiles, "classic leaves the field untouched");
+        let mut c = ctx(&players, boss, boss);
+        c.get_good_world = true;
+        let mut saw_true = false;
+        let mut saw_false = false;
+        for seed in 1..=200i32 {
+            let mut n = tentacle(1000.0, 1000.0);
+            n.local_ai[0] = 50.0;
+            n.reflects_projectiles = true; // must be overwritten on a false roll
+            let mut rng = UnifiedRandom::new(seed);
+            let mut mirror = rng.clone();
+            let want = mirror.next_max(10) == 0;
+            let fx = ai_053_step(&mut n, &w, &c, &mut rng);
+            assert_eq!(rng, mirror, "one Next(10) (seed {seed})");
+            assert_eq!(fx.reflects_projectiles, Some(want));
+            assert_eq!(n.reflects_projectiles, want, "the live field follows the roll");
+            if want {
+                saw_true = true;
+            } else {
+                saw_false = true;
+            }
+            if saw_true && saw_false {
+                break;
+            }
+        }
+        assert!(saw_true && saw_false, "the roll produces both outcomes");
     }
 
     /// `NPC.cs:32327-32342` — the Y steering is a SEPARATE if/else-if

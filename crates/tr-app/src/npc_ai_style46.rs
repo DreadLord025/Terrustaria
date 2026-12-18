@@ -56,9 +56,14 @@
 //! - `this.noTileCollide = true` (`:31400`): the port models it as the
 //!   raw `position += velocity` integration at the tail (the
 //!   `integrate_no_tile_collide` shape); `Npc` has no runtime flag.
-//! - `StrikeNPCNoInteraction(9999, 0f, 0)` (`:31403`): the
-//!   no-interaction kill folds to `hp = 0` (the `world_sim/npcs.rs`
-//!   golemBoss-gone precedent — no gore/loot/kill credit).
+//! - `StrikeNPCNoInteraction(9999, 0f, 0)` (`:31403`) is ported through
+//!   `StrikeNPC_Inner`'s damage line (`NPC.cs:82220-82232`): the head
+//!   takes `9999 - defense * 0.5 = 9989` (defense 20, `:12226`) per tick
+//!   and dies on the third tick (25000 -> 15011 -> 5022 -> 0); the
+//!   `Damage >= 9999 && owner == 255` flag (`:82220`) only suppresses the
+//!   damage tracker/text, not the hp loss. `justHit = true` and the low
+//!   net-update flag ride along; the arm returns before any velocity or
+//!   counter write, and the caller's death pass owns removal at hp <= 0.
 //! - `Main.netMode != 1` (`:31463`/`:31519`/`:31568`/`:31595`): the port
 //!   is single-player-hostile — the shots always request.
 //! - `GetSpawnSource_ForProjectile()`: unported spawn-source tracking,
@@ -121,10 +126,15 @@ pub fn balance_factor(flags: Style46Flags, player_center_y: f32, world_surface: 
 
 /// `NPC.AI()`'s aiStyle-46 arm (`NPC.cs:31389-31611`) — the attached
 /// Golem head's whole tick. `world.golem_present/golem_x/golem_y` carry
-/// `NPC.golemBoss` + `Main.npc[golemBoss].Center` (the sim's
-/// write-through, `NPC.cs:19558`); the head's tether does NOT fold the
-/// body's velocity (the fists' `golem_vx` term is aiStyle-47 only,
-/// `World.golem_vx`'s doc).
+/// `NPC.golemBoss` + `Main.npc[golemBoss].Center` (the sim's pre-pass
+/// snapshot, `NPC.cs:19558`). KNOWN CROSS-FILE GAP (audit 3 c1117 /
+/// a09-082): that snapshot is the body's end-of-previous-tick centre,
+/// while the C# arm reads `Main.npc[golemBoss].Center` live after the
+/// lower-slot body's `position += velocity` (`NPC.cs:91737`) in the same
+/// tick, so the tether here is one body-move stale; fixing it needs the
+/// caller's per-slot anchor write in `world_sim/npcs.rs`, not this module
+/// (the fists' `golem_vx/vy` term is aiStyle-47 only, `World.golem_vx`'s
+/// doc).
 pub fn golem_head_step(
     npc: &mut Npc,
     world: &World,
@@ -158,11 +168,30 @@ pub fn golem_head_step(
         balance_factor(flags, pcy, world.world_surface)
     };
     // `:31400` — `noTileCollide = true`: the raw integration at the tail.
-    // `:31401-31405` — the body-gone kill: StrikeNPCNoInteraction(9999,
-    // 0f, 0) folds to hp = 0, and the C# RETURNS before any velocity or
-    // counter write.
+    // `:31401-31405` — the body-gone strike: `StrikeNPCNoInteraction(
+    // 9999, 0f, 0)` routes through `StrikeNPC_Inner` (`NPC.cs:82220-82232`,
+    // `:82352-82369`): `max(1, CalculateDamageNPCsTake(9999, defense))`
+    // = 9999 - 20 * 0.5 = 9989 for the 246 row (defense 20, `:12226`),
+    // and the `Damage >= 9999 && owner == 255` flag only suppresses the
+    // damage text/tracker — there is NO instant-kill branch. The 25000-HP
+    // head therefore survives two ticks and dies on the third
+    // (25000 -> 15011 -> 5022 -> 0). The arm returns before any velocity
+    // or counter write on each of those ticks; the caller's retirement
+    // pass owns removal once hp <= 0.
     if !world.golem_present {
-        npc.hp = 0;
+        let mut dmg = tr_core::damage::strike_npc_damage(9999, npc.defense(), false);
+        if npc.red_hat_skeletron_adjustments_enabled() {
+            dmg = (((dmg as f32) * 0.7) as i32).max(1);
+        }
+        if npc.taken_damage_multiplier > 1.0 {
+            dmg = ((dmg as f32) * npc.taken_damage_multiplier) as i32;
+        }
+        let dmg = dmg.max(1);
+        if !npc.immortal {
+            npc.hp = (npc.hp - dmg).max(0);
+        }
+        npc.just_hit = true;
+        npc.net_update_low = true;
         return;
     }
     let (w, _h) = npc.size();
@@ -492,8 +521,11 @@ mod tests {
         assert_eq!(head.ai[1], 33.0, "the pin lifts after the fade");
     }
 
-    /// `NPC.cs:31401-31405` — golemBoss < 0: the 9999 no-interaction
-    /// strike (the hp = 0 fold) and the RETURN before any write.
+    /// `NPC.cs:31401-31405` + `:82220-82232` - golemBoss < 0: the 9999
+    /// StrikeNPCNoInteraction deals 9999 - 20 * 0.5 = 9989 (defense 20,
+    /// `:12226`), so the 25000-HP head survives two ticks and dies on the
+    /// third (25000 -> 15011 -> 5022 -> 0), returning before any velocity
+    /// or counter write / integration on each tick.
     #[test]
     fn s1_d_3_s46_the_body_gone_arm_kills_without_moving() {
         let (mut w, player, mut head) = docked();
@@ -502,11 +534,17 @@ mod tests {
         head.vx = 3.0;
         head.ai[1] = 7.0;
         let mut rng = UnifiedRandom::new(1);
-        golem_head_step(&mut head, &w, &player, flags(), &mut rng);
-        assert_eq!(head.hp, 0, "the silent death");
-        assert_eq!(head.vx, 3.0, "no velocity write before the return");
-        assert_eq!(head.ai[1], 7.0, "no counter write");
-        assert_eq!(head.x, 1597.0 - 35.0 + 50.0, "no integration");
+        let x0 = head.x;
+        for (tick, want_hp) in [15011, 5022, 0].into_iter().enumerate() {
+            golem_head_step(&mut head, &w, &player, flags(), &mut rng);
+            assert_eq!(head.hp, want_hp, "the 9989 strike, tick {}", tick + 1);
+            assert_eq!(head.vx, 3.0, "no velocity write before the return");
+            assert_eq!(head.ai[1], 7.0, "no counter write");
+            assert_eq!(head.x, x0, "no integration");
+            assert!(head.just_hit, "StrikeNPC_Inner sets justHit (:82258)");
+            assert!(head.net_update_low, "NetUpdateLowPriority (:82221)");
+        }
+        assert_eq!(head.hp, 0, "the third strike kills");
     }
 
     /// `NPC.cs:31603-31610` — the tail gate is life < lifeMax / 2

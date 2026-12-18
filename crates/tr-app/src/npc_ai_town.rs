@@ -1360,13 +1360,20 @@ pub(crate) fn solid_tiles_versatile(world: &World, x0: i32, x1: i32, y0: i32, y1
     solid_tiles(world, x0, x1, y0, y1)
 }
 
-/// `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70891`): a
-/// missing tile reads true; otherwise active, not actuated, `tileSolid`,
-/// NOT `tileSolidTop` (platforms), not a half-brick and unsloped
-/// (`noDoors` is false at the callers here).
+/// `WorldGen.SolidTile` as the two in-file callers invoke it —
+/// `SolidTile(Tile)` with `Framing.GetTileSafely(...)` at
+/// `NPC.cs:55575`/`55591` and `SolidTile(int, int)` at `NPC.cs:54722`
+/// (`WorldGen.cs:70717-70734`, `:70872-70893`): out-of-world reads
+/// FALSE (GetTileSafely returns a fresh inactive `Tile` for OOB, and the
+/// int overload's array access throws into its `catch { }` returning
+/// false; the port's `tile_at` is `None` only out of bounds); otherwise
+/// `nactive() && tileSolid[type] && !tileSolidTop[type] && !halfBrick()
+/// && slope() == 0` (the `SolidTile(int, int)` door branch is `noDoors ==
+/// false` at both callers; `nactive()` already folds `active() &&
+/// !inActive()`).
 fn worldgen_solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = tile_at(world, x, y) else {
-        return true; // `if (Main.tile[i, j] == null) return true;` (:70876-70878)
+        return false;
     };
     nactive(t)
         && raw_solid(t.kind)
@@ -6274,14 +6281,20 @@ mod tests {
         assert!((f3 - b3v * 0.8).abs() < 1e-5, "one ×0.8 num3 row");
     }
 
-    /// `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70891`):
-    /// absent/OOB reads true; `active && tileSolid && !tileSolidTop &&
-    /// !halfBrick && slope == 0 && !inActive` (:70880) is the whole test.
+    /// WorldGen.SolidTile as the in-file callers invoke it
+    /// (WorldGen.cs:70717-70734 SolidTile(Tile) via Framing.GetTileSafely
+    /// at NPC.cs:55575/55591, and WorldGen.cs:70872-70893 SolidTile(int,
+    /// int) at NPC.cs:54722): out-of-world reads false (GetTileSafely's
+    /// fresh inactive Tile; the int overload's caught OOB throw), and
+    /// in-bounds the whole test is `nactive && tileSolid && !tileSolidTop
+    /// && !halfBrick && slope == 0` (:70725 / :70880).
     #[test]
     fn s1_d_3_town_worldgen_solid_tile_matches_the_csharp_predicate() {
         let mut w = ground();
-        // Out of bounds: the C# `Main.tile[i, j] == null` branch is true.
-        assert!(worldgen_solid_tile(&w, -1, 0), "OOB reads solid");
+        // Out of bounds: GetTileSafely returns a new inactive Tile (false)
+        // and the int overload's Main.tile[i, j] OOB throws into the catch
+        // (also false).
+        assert!(!worldgen_solid_tile(&w, -1, 0), "OOB reads not solid");
         // The ground() stone floor at row 120 is solid.
         assert!(worldgen_solid_tile(&w, 60, 120));
         // Air (inactive): false.

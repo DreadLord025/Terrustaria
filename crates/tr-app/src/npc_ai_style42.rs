@@ -215,8 +215,11 @@ pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
             // `:30394-30395` — num616 aims at the player's centre X,
             // num617 at the player's TOP edge (`position.Y`, NOT the
             // centre — the C# asymmetry is kept verbatim).
-            let dx = player.x + crate::player::WIDTH * 0.5 - cx;
+            let dx = player.x + player.width * 0.5 - cx;
             let dy = player.y - cy;
+            // The C# `Collision.CanHit` target box is the LIVE instance
+            // `Main.player[target].width/height` (`:30397`); the stock
+            // constants are wrong for mounts (`npc_target.rs:107-108`).
             // `:30397` — `(float)Math.Sqrt(dx*dx + dy*dy) < 200f` AND
             // `Collision.CanHit(position, width, height, player.position,
             // player.width, player.height)` (`Collision.cs:381-479`,
@@ -230,8 +233,8 @@ pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
                     h,
                     player.x,
                     player.y,
-                    crate::player::WIDTH,
-                    crate::player::HEIGHT,
+                    player.width,
+                    player.height,
                 )
             {
                 npc.ai[0] = 1.0;
@@ -332,6 +335,52 @@ mod tests {
         let mut n2 = girl(gx, gy);
         lost_girl_ai(&mut n2, &w, &p2);
         assert_eq!(n2.ai[0], 1.0, "199 px triggers");
+    }
+
+    /// `NPC.cs:30393-30397` — the calm-state trigger reads the LIVE
+    /// player hitbox (`Main.player[target].width/height`), not the stock
+    /// 20x42 constants: `width * 0.5` enters `dx`, and CanHit's target
+    /// box centre Y rides `height * 0.5`.
+    #[test]
+    fn s1_d_3_s42_the_trigger_uses_the_live_player_hitbox() {
+        let w = air();
+        let gx = 100.0 * TILE_PX;
+        let gy = 40.0 * TILE_PX;
+        // Width: a 60-wide player at gx+180 has dx = 180 + 30 - 9 = 201
+        // (stock width 20 would give 181 < 200); 2 px closer hits 199.
+        let mut p = player_at(gx + 180.0, gy + 20.0);
+        p.width = 60.0;
+        let mut n = girl(gx, gy);
+        lost_girl_ai(&mut n, &w, &p);
+        assert_eq!(n.ai[0], 0.0, "dx 201 with the live width 60");
+        let mut p2 = player_at(gx + 178.0, gy + 20.0);
+        p2.width = 60.0;
+        let mut n2 = girl(gx, gy);
+        lost_girl_ai(&mut n2, &w, &p2);
+        assert_eq!(n2.ai[0], 1.0, "dx 199 triggers");
+        // Height: CanHit computes the target box centre Y as
+        // `player.y + height/2`. A solid row at tile y = 43 lies on the
+        // walk only for a tall player (height 80 -> centre tile 43;
+        // stock 42 -> centre tile 42, clear).
+        let mut w2 = air();
+        for x in 90..120 {
+            let i = w2.index(x, 43);
+            w2.tiles[i] = tr_core::tile::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w2.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut tall = player_at(gx + 180.0, gy + 20.0);
+        tall.height = 80.0;
+        let mut n3 = girl(gx, gy);
+        lost_girl_ai(&mut n3, &w2, &tall);
+        assert_eq!(n3.ai[0], 0.0, "the live height drags the box onto row 43");
+        let mut stock = player_at(gx + 180.0, gy + 20.0);
+        stock.height = 42.0;
+        let mut n4 = girl(gx, gy);
+        lost_girl_ai(&mut n4, &w2, &stock);
+        assert_eq!(n4.ai[0], 1.0, "stock height 42 ends on row 42, clear");
     }
 
     /// `NPC.cs:30397` — `Collision.CanHit` gates the trigger: a solid
