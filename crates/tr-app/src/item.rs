@@ -515,18 +515,22 @@ pub(crate) fn find_paint_or_coating(
     None
 }
 
-/// `Main.TryGetAmmo`'s brush/roller arm (`Main.cs:45117-45136`), the paint
+/// `Main.TryGetAmmo`'s brush/roller arm (`Main.cs:46282-46309`), the paint
 /// preview riding the cursor beside the held tool icon
 /// (`DrawInterface_40_InteractItemIcon` `:45093-45099`): the brush
 /// (1071/1543) offsets the preview by (22, 22), the roller (1072/1544) by
 /// (28, 28); the previewed item is `FindPaintOrCoating`'s pick. The C#
-/// out-defaults are `Color.White` / scale `0.8f` (`:45120-45121`); the draw
+/// out-defaults are `Color.White` / scale `0.8f` (`:46285-46286`); the draw
 /// site re-reads them through `ammoItem.GetAlpha(ammoColor)`
 /// (`:45096`; the spectre tools themselves ride the gFade alpha arm
 /// `Item.cs:49246-49252` — `Main.gFade` unported — while a previewed paint
 /// takes `GetAlpha`'s default arm, `Item.cs:49324-49339`, white at alpha 0).
-/// `None` for every other kind — the `FlexibleTileWand` arm (`:45137-45142`)
-/// is unported (no wand placement cycle).
+///
+/// The `FlexibleTileWand` arm (`Main.cs:46302-46307`): a wand whose
+/// `ShowsHoverAmmoIcon` is true (`5324/5329/5330/5464/5481`,
+/// `FlexibleTileWand.cs:40-98`) previews the first non-air accepted
+/// consumable `TryGetPlacementOption` finds (`FlexibleTileWand.cs:176-197`),
+/// at offset (28, 28).
 pub(crate) fn paint_tool_preview(
     held_kind: u16,
     inventory: &[ItemSlot; INV],
@@ -535,9 +539,55 @@ pub(crate) fn paint_tool_preview(
     let offset = match held_kind {
         1071 | 1543 => [22.0, 22.0],
         1072 | 1544 => [28.0, 28.0],
-        _ => return None,
+        _ => {
+            // `Main.cs:46302-46307`: `flexibleTileWand != null &&
+            // flexibleTileWand.ShowsHoverAmmoIcon && TryGetPlacementOption`.
+            let types = flexible_wand_preview_items(held_kind)?;
+            // `FlexibleTileWand.cs:182-195`: scan `inventory[0..59]` skipping
+            // the coin rows 50..53; the port's split arrays put the ammo rows
+            // at 54..57 (the C# 59th slot is unused).
+            let picked = inventory
+                .iter()
+                .chain(equip.ammo.iter())
+                .find(|s| s.count > 0 && types.contains(&s.kind))?;
+            return Some((*picked, [28.0, 28.0]));
+        }
     };
     Some((find_paint_or_coating(inventory, equip)?, offset))
+}
+
+/// The consumable item-type sets of the flexible wands whose
+/// `ShowsHoverAmmoIcon` stays true (`Item.GetFlexibleTileWand`,
+/// `Item.cs:41697-41731`; `FlexibleTileWand.cs:40-98`: the
+/// `WithoutAmmoIcon` wands never reach `Main.TryGetAmmo`'s arm). Mirrors
+/// `ui::slot::flexible_wand_consumables`' tables (`FlexibleTileWand.cs:199-377`); the consuming-hover set is 5324 Rubble Small, 5329 Rubble Medium,
+/// 5330 Rubble Large, 5464 Mitey Titey and 5481 Portable Kiln (4460
+/// SandCastleBucket is `WithoutAmmoIcon()`, `:48`).
+fn flexible_wand_preview_items(kind: u16) -> Option<&'static [u16]> {
+    const RUBBLE_SMALL_ITEMS: [u16; 19] = [
+        3, 2, 154, 9, 593, 664, 150, 3271, 3086, 3081, 62, 169, 276, 5114, 5333, 208, 331, 223,
+        165,
+    ];
+    const RUBBLE_MEDIUM_ITEMS: [u16; 24] = [
+        195, 62, 331, 3, 154, 71, 72, 73, 181, 180, 177, 179, 178, 182, 593, 9, 150, 3271, 3086,
+        3081, 169, 276, 1291, 5667,
+    ];
+    const RUBBLE_LARGE_ITEMS: [u16; 24] = [
+        154, 3, 71, 72, 73, 9, 593, 183, 195, 174, 4144, 150, 989, 1101, 3271, 3086, 3081, 62,
+        331, 501, 276, 369, 2171, 59,
+    ];
+    const MITEY_TITEY_ITEMS: [u16; 13] =
+        [664, 3, 1124, 409, 61, 836, 3271, 3086, 3081, 834, 833, 835, 150];
+    const PORTABLE_KILN_ITEMS: [u16; 12] =
+        [133, 664, 4564, 154, 173, 61, 150, 836, 3272, 1101, 3081, 3271];
+    Some(match kind {
+        5324 => &RUBBLE_SMALL_ITEMS,
+        5329 => &RUBBLE_MEDIUM_ITEMS,
+        5330 => &RUBBLE_LARGE_ITEMS,
+        5464 => &MITEY_TITEY_ITEMS,
+        5481 => &PORTABLE_KILN_ITEMS,
+        _ => return None,
+    })
 }
 
 /// `Item.FitsAmmoSlot` (`Item.cs:1369-1376`): the `GetItem` ammo pre-pass
@@ -938,12 +988,9 @@ pub(crate) fn deposit_pickup(
 /// 144 (the e19 round-3 fold, `e2003946b`): the old 14 px stand-in is
 /// retired; every probe (grab rect, WetCollision, LavaCollision, conveyor,
 /// TileCollision, the repulsion span, the splash width+12) reads the C#
-/// 16. The DRAW quad keeps the 14 px visual centred in the box
-/// `base.width = (base.height = 16)`) — the drop's hitbox side. W4-e19 round
-/// 3: the old 14 px stand-in is retired; every probe (grab rect, WetCollision,
-/// LavaCollision, conveyor, TileCollision, the repulsion span) reads the C#
-/// 16. The DRAW quad keeps the 14 px visual stand-in centred in the box
-/// ([`ItemDrop::draw`]'s `pos + 1`, `SIZE - 2` — pixels unchanged).
+/// 16. The DRAW uses the native frame size anchored bottom-centre in the
+/// 16 px box (`Main.cs:39650-39652`); the 14 px stand-in survives only as
+/// the synthetic-shader fallback when no sheet size exists.
 pub const SIZE: f32 = 16.0;
 /// `Player.defaultItemGrabRange = 42` (`Player.cs:57121`), the base of
 /// `GetItemGrabRange` (`Player.cs:35130-35166`) — the px margin the grab
@@ -1471,8 +1518,9 @@ fn vertical_frame(counter: i32, ticks: i32, frames: i32, ping_pong: bool) -> (i3
 ///   never moves it, frame 0 of three rows;
 /// * `DrawAnimationScryingOrb` 5644 `(7, 9)` — its state machine is unported,
 ///   so it draws frame 0 (`TicksPerFrame = 7`, `Frame(..., 0, -2)`).
-/// 3858 is the full `texture.Frame()` (its `glowmaskFrame` is the animated
-/// half, `Main.cs:38567-38569`).
+/// 3858 is the full `texture.Frame()`; its glowmask half is the animated
+/// `Glow_233.Frame(1, 3, 0, itemFrameCounter/5)` (`Main.cs:39604-39610`,
+/// resolved by [`world_item_glow_frame`]).
 pub(crate) fn item_anim_frame(kind: u16, counter: i32) -> Option<(i32, i32, i32)> {
     match kind {
         71..=74 | 3858 => None,
@@ -1488,10 +1536,12 @@ pub(crate) fn item_anim_frame(kind: u16, counter: i32) -> Option<(i32, i32, i32)
     }
 }
 
-/// Whether the drop's `itemAnimations` frame actually changes per tick — the
-/// G6 key must carry the counter for these (coins, the fallen star and the
-/// soul/nebula strips). 3858's sprite frame is static (only its glowmask
-/// animates, unported); food/4068-4070/5644 do not advance.
+/// Whether the drop's `itemAnimations` frame (or its glowmask frame) actually
+/// changes per tick — the G6 key must carry the counter for these (coins, the
+/// fallen star and the soul/nebula strips). 3858's sprite frame is static but
+/// its glowmask strip row is `itemFrameCounter / 5` (resolved by
+/// [`world_item_glow_frame`], `Main.cs:39608-39609`), so the counter must
+/// ride the key; food/4068-4070/5644 do not advance.
 pub(crate) fn item_frame_visible_animates(kind: u16) -> bool {
     matches!(
         kind,
@@ -1508,7 +1558,92 @@ pub(crate) fn item_frame_visible_animates(kind: u16) -> bool {
             | 3455
             | 3580
             | 3581
+            | 3858
     )
+}
+
+/// `Glow_233.Frame(1, 3, 0, itemFrameCounter / 5)` with `Height -= 2`
+/// (`Main.cs:39608-39609`, the 3858 glowmask rect): returns the row and the
+/// trimmed row height in pixels.
+fn glow_233_row(counter: i32, sheet_h: u32) -> (i32, u32) {
+    let row_h = sheet_h / 3;
+    let row = (counter / 5).clamp(0, 2);
+    (row, row_h.saturating_sub(2))
+}
+
+/// `Main.DrawItem_GetBasics`'s `glowmaskFrame` on the `Glow_<glowMask>`
+/// sheet (`Main.cs:39604-39631`) for the world drop. The rect is the item's
+/// own frame (`frame = glowmaskFrame = ...` at `:39626`/`:39630`), EXCEPT
+/// 3858's animated three-row `Glow_233` strip (`:39608-39609`). The gate is
+/// `item.glowMask != -1 && item.type != 46 && item.type != 5462` with 3779
+/// forced to -1 (`:39676`, `:39773-39776`, `:39786`) —
+/// [`crate::ui::slot::item_glow_active`]. Returns `(uv, frame_w, frame_h)`.
+fn world_item_glow_frame(
+    lookups: &assets::Lookups,
+    kind: u16,
+    frame_src: Option<[i32; 4]>,
+    frame_counter: i32,
+) -> Option<([f32; 4], f32, f32)> {
+    if !crate::ui::slot::item_glow_active(kind) {
+        return None;
+    }
+    let def = registry::get(kind)?;
+    if kind == 3858 {
+        let rect = lookups.glow_sheets.get("Glow_233")?;
+        let (row, h) = glow_233_row(frame_counter, rect.height);
+        let row_h = rect.height / 3;
+        let uv = lookups.glow_uv(
+            "Glow_233",
+            0,
+            row * row_h as i32,
+            rect.width,
+            h,
+        )?;
+        return Some((uv, rect.width as f32, h as f32));
+    }
+    let name = format!("Glow_{}", def.glow_mask);
+    if let Some([sx, sy, sw, sh]) = frame_src {
+        if sw <= 0 || sh <= 0 {
+            return None;
+        }
+        let uv = lookups.glow_uv(&name, sx, sy, sw as u32, sh as u32)?;
+        return Some((uv, sw as f32, sh as f32));
+    }
+    lookups.glow_frame_uv(&name)
+}
+
+/// `Main.DrawItem`'s frame anchor (`Main.cs:39650-39652`): `vector =
+/// frame.Size()/2`, `vector2 = (item.width/2 - vector.X, item.height -
+/// frame.Height)`, `vector3 = item.position + vector + vector2`. A
+/// `WorldItem`'s box is 16×16 (`WorldItem.cs:138`), so a frame of height
+/// `frame_h` lands bottom-centre at `(pos.x + 8, pos.y + 16 - frame_h/2)`.
+fn world_drop_center(pos: Vec2, frame_h: f32) -> [f32; 2] {
+    [pos.x + SIZE * 0.5, pos.y + SIZE - frame_h * 0.5]
+}
+
+/// `Vector2.RotatedBy(angle)` (`Utils.cs:1744-1753`) in f32.
+fn rotated_by(v: [f32; 2], angle: f32) -> [f32; 2] {
+    let (s, c) = angle.sin_cos();
+    [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
+}
+
+/// `Item.SetDefaults`'s non-`Color.Transparent` `item.color` rows for the
+/// `Main.DrawItem` second pass (`Main.cs:39782-39785`): 22 `[160,145,130,110]`
+/// (`Item.cs:1600`), 23 Gel `[0,80,255,100]` (`:1614`), 65
+/// `[150,150,150,0]` (`:2028`) and 319 `[123,167,163,255]` (`:4546`). The
+/// `[255,255,255,0]` rows (`:4164/4204/9438/23336/24285/33220`) equal
+/// `Color.Transparent` and are skipped; the player-colour rows 269/270/271
+/// (shirt/pants/hair), 5104-5106 (hair) and 5136/5305 (skin) need the live
+/// `Main.player[Main.myPlayer]` colours, which the world-drop record does not
+/// carry (same limitation as `ui::slot::item_color`).
+fn world_item_color(kind: u16) -> Option<[u8; 4]> {
+    Some(match kind {
+        22 => [160, 145, 130, 110],
+        23 => [0, 80, 255, 100],
+        65 => [150, 150, 150, 0],
+        319 => [123, 167, 163, 255],
+        _ => return None,
+    })
 }
 
 impl ItemDrop {
@@ -2248,18 +2383,22 @@ impl ItemDrop {
         ess_scale: f32,
         disco: [u8; 3],
     ) -> u32 {
-        // `Main.cs:38537-38591` — the frame. Coins use the `Coin_<n>` strip
-        // (`TextureAssets.Coin`, `:38558-38561`); every `itemAnimations`
-        // kind uses its vertical frame (`:38584-38591`); everything else the
+        // `Main.cs:39604-39631` — the frame. Coins use the `Coin_<n>` strip
+        // (`TextureAssets.Coin`, `:39593-39603`); every `itemAnimations`
+        // kind uses its vertical frame (`:39624-39631`); everything else the
         // whole sheet (`texture.Frame()`).
         let mut frame_dims: Option<(f32, f32)> = None;
+        let mut frame_src: Option<[i32; 4]> = None;
         let uv = if let Some(coin) = registry::coin_index(self.kind) {
             // `DrawItem_AnimateSlot(slot, 6, 8)` + `_coinOnWorldAnimation`
-            // (`Main.cs:38560-38561`): frame = counter / 6 mod 8.
+            // (`Main.cs:39598-39602`): frame = counter / 6 mod 8.
             let frame = self.item_frame_counter / 6 % 8;
             match lookups.coin_anim_world_uv(coin, frame) {
                 Some((uv, w, h)) => {
                     frame_dims = Some((w, h));
+                    // `_coinOnWorldAnimation` is `DrawAnimationVertical(6, 8)`:
+                    // the trimmed frame height is `fh - 2`, so `fh = h + 2`.
+                    frame_src = Some([0, frame * (h as i32 + 2), w as i32, h as i32]);
                     Some(uv)
                 }
                 None => lookups.coin_uv(coin),
@@ -2270,11 +2409,20 @@ impl ItemDrop {
             match lookups.item_icon_frame(self.kind, frame_y, rows, trim) {
                 Some((uv, w, h)) => {
                     frame_dims = Some((w, h));
+                    frame_src = lookups.item_icon(self.kind).map(|(_, iw, ih)| {
+                        let fh = ih as i32 / rows;
+                        [0, frame_y * fh, w as i32, h as i32]
+                    });
                     Some(uv)
                 }
                 None => lookups.item_icon(self.kind).map(|(uv, _, _)| uv),
             }
-        } else if let Some((uv, _, _)) = lookups.item_icon(self.kind) {
+        } else if let Some((uv, w, h)) = lookups.item_icon(self.kind) {
+            // Non-animated drops keep the native texture frame
+            // (`frame = texture.Frame()`, `Main.cs:39630`): size and
+            // bottom-centre anchor both come from the real sheet.
+            frame_dims = Some((w, h));
+            frame_src = Some([0, 0, w as i32, h as i32]);
             Some(uv)
         } else if registry::projectile(self.kind).is_some() {
             lookups.shuriken_uv()
@@ -2300,14 +2448,14 @@ impl ItemDrop {
         } else {
             self.vel.x * 0.2
         };
-        // `Main.cs:38610-38612` — the frame anchor: `vector = frame.Size()/2`,
-        // `vector2 = (16/2 - vector.X, 16 - frame.Height)`, so the sprite is
-        // bottom-centre anchored in the 16 px box; the whole-sheet stand-in
-        // keeps the 14 px visual.
+        // `Main.cs:39650-39652` — the frame anchor: `vector = frame.Size()/2`,
+        // `vector2 = (16/2 - vector.X, 16 - frame.Height)`, so the native
+        // frame is bottom-centre anchored in the 16 px box. The 14 px
+        // stand-in is only the synthetic-shader fallback (no sheet size).
         const VIS: f32 = SIZE - 2.0;
         let (vis_w, vis_h) = frame_dims.unwrap_or((VIS, VIS));
         let center = if frame_dims.is_some() {
-            [self.pos.x + SIZE * 0.5, self.pos.y + SIZE - vis_h * 0.5]
+            world_drop_center(self.pos, vis_h)
         } else {
             [self.pos.x + SIZE * 0.5, self.pos.y + SIZE * 0.5]
         };
@@ -2445,6 +2593,145 @@ impl ItemDrop {
                 );
             }
             quads += 1;
+        }
+        // `Main.cs:39782-39785` — a non-`Color.Transparent` `item.color`
+        // draws the drop a second time tinted `item.inner.GetColor(color)`
+        // over the RAW lighting `color` (`:39659`, before GetAlpha/shimmer).
+        if let Some(item_color) = world_item_color(self.kind) {
+            let g = crate::render::te_furniture::item_get_color(item_color, lit_bytes);
+            let c2 = [
+                g[0] as f32 / 255.0,
+                g[1] as f32 / 255.0,
+                g[2] as f32 / 255.0,
+                g[3] as f32 / 255.0,
+            ];
+            if rot == 0.0 && scale == 1.0 {
+                r.push_sprite(
+                    [center[0] - vis_w * 0.5, center[1] - vis_h * 0.5],
+                    [vis_w, vis_h],
+                    uv,
+                    c2,
+                );
+            } else {
+                r.push_sprite_origin_rot(
+                    [center[0] - half[0], center[1] - half[1]],
+                    [vis_w * scale, vis_h * scale],
+                    uv,
+                    c2,
+                    rot,
+                    half,
+                );
+            }
+            quads += 1;
+        }
+        // `Main.cs:39676` / `:39786-39825` — the glow-mask overlay: the
+        // `Glow_<Item.glowMask>` sheet over `glowmaskFrame` at the item
+        // anchor, origin `glowmaskFrame.Size()/2`, the main `scale`, tinted
+        // `color2` (White, the 5670/5671 phase pair, 5146 Disco, 5669 lerp,
+        // 3858 `(255,255,255,63)*0.75`, the Trusty Pal hue).
+        if let Some((glow_uv, gw, gh)) = world_item_glow_frame(
+            lookups,
+            self.kind,
+            frame_src,
+            self.item_frame_counter,
+        ) {
+            let shoot = registry::get(self.kind)
+                .and_then(|d| d.projectile)
+                .unwrap_or(0);
+            let pulse = crate::ui::UiPulse {
+                // `Player.miscCounter` (`Player.cs:29540-29543`): the draw
+                // callback has no Player handle, so derive the 0..300 tick
+                // count from the app clock (`anim_time` seconds at 60 Hz).
+                misc_counter: ((anim_time.max(0.0) * 60.0) as u32) % 300,
+                disco,
+                global_time: anim_time % 3600.0,
+                ess_scale,
+                g_fade,
+                ..Default::default()
+            };
+            let to_col = |c: [u8; 4]| {
+                [
+                    c[0] as f32 / 255.0,
+                    c[1] as f32 / 255.0,
+                    c[2] as f32 / 255.0,
+                    c[3] as f32 / 255.0,
+                ]
+            };
+            let glow_size = [gw * scale, gh * scale];
+            let glow_origin = [glow_size[0] * 0.5, glow_size[1] * 0.5];
+            let glow_pos = [
+                center[0] - glow_origin[0],
+                center[1] - glow_origin[1],
+            ];
+            let tint = crate::ui::slot::item_glow_tint(self.kind, shoot, pulse);
+            r.push_sprite_origin_rot(
+                glow_pos,
+                glow_size,
+                glow_uv,
+                to_col(tint),
+                rot,
+                glow_origin,
+            );
+            quads += 1;
+            if matches!(self.kind, 5670 | 5671) {
+                // `:39819-39823`: the second copy at `GetPhaseColor(shoot,
+                // drawColor: true)` (A 127).
+                let second =
+                    crate::ui::slot::phase_color(shoot, pulse.misc_counter, true);
+                r.push_sprite_origin_rot(
+                    glow_pos,
+                    glow_size,
+                    glow_uv,
+                    to_col(second),
+                    rot,
+                    glow_origin,
+                );
+                quads += 1;
+            }
+        }
+        // `Main.cs:39826-39829` — the TrapSigned wire badge: the Wires
+        // `(4,58,8,8)` cell at `center + frame.Size().RotatedBy(num - π/2) *
+        // 0.45 * item.scale`, origin (4,4), rotation 0.
+        if crate::id_tables::item_trap_signed(self.kind) {
+            if let Some(wire) = lookups.wire.as_ref() {
+                let item_scale = registry::get(self.kind).map_or(1.0, |d| d.scale);
+                let off = rotated_by(
+                    [vis_w, vis_h],
+                    rot - std::f32::consts::FRAC_PI_2,
+                );
+                let px = center[0] + off[0] * 0.45 * item_scale;
+                let py = center[1] + off[1] * 0.45 * item_scale;
+                let uv_w = crate::assets::uv_rect(wire, lookups.atlas_size, 4, 58, 8, 8);
+                r.push_sprite([px - 4.0, py - 4.0], [8.0, 8.0], uv_w, col);
+                quads += 1;
+            }
+        }
+        // `Main.cs:39830-39836` — the `Extra[258]` unsafe indicator: whole
+        // frame at `center + (frame.Size()*0.45 + (-4,-4)).RotatedBy(num -
+        // π/2) * item.scale`, origin frame.Size()/2, rotation num.
+        if crate::id_tables::item_draw_unsafe_indicator(self.kind) {
+            if let Some(rect) = lookups.extra_258.as_ref() {
+                if let Some(uv_u) = lookups.hud_uv(Some(rect)) {
+                    let item_scale = registry::get(self.kind).map_or(1.0, |d| d.scale);
+                    let off = rotated_by(
+                        [vis_w * 0.45 - 4.0, vis_h * 0.45 - 4.0],
+                        rot - std::f32::consts::FRAC_PI_2,
+                    );
+                    let (w, h) = (rect.width as f32, rect.height as f32);
+                    let half_u = [w * 0.5, h * 0.5];
+                    let px = center[0] + off[0] * item_scale - half_u[0];
+                    let py = center[1] + off[1] * item_scale - half_u[1];
+                    r.push_sprite_origin_rot(
+                        [px, py],
+                        [w, h],
+                        uv_u,
+                        col,
+                        rot,
+                        half_u,
+                    );
+                    quads += 1;
+                }
+            }
         }
         quads
     }
@@ -2589,16 +2876,22 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
 ///
 /// W4-g15 lane 5 — the new draw inputs ride the key ONLY when a drop
 /// consumes them (the waterfall/vine zero-when-absent convention):
-/// * `shimmer_time`'s bits while a fade is live (`:38621-38634`),
+/// * the `shimmered` flag itself ALWAYS (it zeroes the spin, forces the flat
+///   `(byte)(255*(1-t))` fade and adds the A=0 copy, `Main.cs:39654-39657`/
+///   `:39661-39667`/`:39778-39781`), plus `shimmer_time`'s bits while a
+///   fade is live;
 /// * the aura families' `age_ticks` + the full `GlobalTimeWrappedHourly`
 ///   (`anim_time % 3600`, the `:38669` phase / radius pulse) — a boss bag /
 ///   fallen star / mana-cloak star on screen animates every frame, so the
 ///   world range rebuilds every frame while one lies in view;
+/// * the gFade ghost kinds' clock (1446/1506/1507/1543-1545,
+///   `Item.cs:49246-49252`'s `A = Main.gFade`), same wrapped `anim_time`;
 /// * the large-gem/amber pulse reads `mouseTextColor`, already covered by
 ///   `light_params` (`LightParams::identity` hashes it).
 pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
     let mut h = items.len() as u32 ^ (anim_step << 24);
     let mut aura = false;
+    let mut g_fade = false;
     for it in items {
         h = h.wrapping_mul(31).wrapping_add(it.kind as u32);
         h = h.wrapping_mul(31).wrapping_add(it.pos.x.to_bits());
@@ -2606,6 +2899,7 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
         h = h.wrapping_mul(31).wrapping_add(it.count);
         h = h.wrapping_mul(31).wrapping_add(it.vel.x.to_bits());
         h = h.wrapping_mul(31).wrapping_add(it.on_conveyor as u32);
+        h = h.wrapping_mul(31).wrapping_add(it.shimmered as u32);
         if it.shimmered || it.shimmer_time > 0.0 {
             h = h.wrapping_mul(31).wrapping_add(it.shimmer_time.to_bits());
         }
@@ -2618,8 +2912,11 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
             aura = true;
             h = h.wrapping_mul(31).wrapping_add(it.age_ticks as u32);
         }
+        if matches!(it.kind, 1446 | 1506 | 1507 | 1543 | 1544 | 1545) {
+            g_fade = true;
+        }
     }
-    if aura {
+    if aura || g_fade {
         h = h.wrapping_mul(31).wrapping_add((anim_time % 3600.0).to_bits());
     }
     h
@@ -2796,6 +3093,96 @@ mod tests {
         assert_ne!(k2, render_key(&[conv], 0, 1.0), "on_conveyor rides the key");
     }
 
+    /// F111 c0675 — the G6 key must separate a `shimmered` drop from a
+    /// ramping one at the same `shimmer_time` (`Main.cs:39654-39657` zeroes
+    /// the spin, `:39661-39667` the flat fade and `:39778-39781` the extra
+    /// A=0 copy), a shimmered t=0 drop from a plain t=0 drop, the gFade
+    /// ghost kinds' clock (1446/1506/1507/1543-1545, `Item.cs:49246-49252`
+    /// `A = Main.gFade`) and 3858's animated glowmask counter
+    /// (`Main.cs:39608-39609`).
+    #[test]
+    fn f111_render_key_covers_shimmered_and_g_fade_clock() {
+        let mut ramping = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        ramping.shimmer_time = 0.5;
+        let mut shimmered = ramping.clone();
+        shimmered.shimmered = true;
+        assert_ne!(
+            render_key(&[ramping.clone()], 0, 1.0),
+            render_key(&[shimmered.clone()], 0, 1.0),
+            "shimmered vs ramping at the same time"
+        );
+        let plain = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        shimmered.shimmer_time = 0.0;
+        assert_ne!(
+            render_key(&[plain.clone()], 0, 1.0),
+            render_key(&[shimmered], 0, 1.0),
+            "shimmered t=0 vs plain t=0"
+        );
+        for kind in [1446u16, 1506, 1507, 1543, 1544, 1545] {
+            let ghost = vec![ItemDrop::new(kind, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0)];
+            assert_ne!(
+                render_key(&ghost, 0, 1.0),
+                render_key(&ghost, 0, 2.0),
+                "ghost {kind} reads the gFade clock"
+            );
+        }
+        assert!(item_frame_visible_animates(3858));
+        let mut staff = ItemDrop::new(3858, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        let k = render_key(&[staff.clone()], 0, 1.0);
+        staff.item_frame_counter = 5;
+        assert_ne!(k, render_key(&[staff], 0, 1.0), "3858 glowmask row counter");
+    }
+
+    /// F111 c0674 — `Main.DrawItem`'s native frame anchor
+    /// (`Main.cs:39650-39652`): `vector = frame.Size()/2`, `vector2 =
+    /// (item.width/2 - vector.X, item.height - frame.Height)` over the 16 px
+    /// `WorldItem` box (`WorldItem.cs:138`) puts `(pos.x + 8, pos.y + 16 -
+    /// frame_h/2)`, not the old 14 px stand-in centred at `pos + (8, 8)`.
+    #[test]
+    fn f111_world_drop_frame_is_native_sized_and_bottom_center_anchored() {
+        let c = world_drop_center(Vec2::new(100.0, 200.0), 28.0);
+        assert_eq!(c, [108.0, 202.0]);
+        let c = world_drop_center(Vec2::new(0.0, 0.0), 10.0);
+        assert_eq!(c, [8.0, 11.0]);
+        assert_ne!(c, [8.0, 8.0], "the 14 px stand-in centre is retired");
+    }
+
+    /// F111 c0670 — 3858's glowmask rect: `Glow_233.Frame(1, 3, 0,
+    /// itemFrameCounter/5)` with `Height -= 2` (`Main.cs:39608-39609`).
+    #[test]
+    fn f111_glow_233_row_and_trim_follow_the_counter() {
+        assert_eq!(glow_233_row(0, 48), (0, 14));
+        assert_eq!(glow_233_row(4, 48), (0, 14));
+        assert_eq!(glow_233_row(5, 48), (1, 14));
+        assert_eq!(glow_233_row(10, 48), (2, 14));
+        assert_eq!(glow_233_row(14, 48), (2, 14));
+    }
+
+    /// F111 c0673 — the static `item.color` rows (`Item.cs:1600/1614/2028/
+    /// 4546`), the transparent rows skipped (`Main.cs:39782-39785`), the
+    /// `GetColor` math (`Item.cs:41535-41574`) and the rotated badge offsets
+    /// (`Main.cs:39828`/`:39832-39835`).
+    #[test]
+    fn f111_world_item_color_and_badge_rotation_follow_csharp() {
+        assert_eq!(world_item_color(22), Some([160, 145, 130, 110]));
+        assert_eq!(world_item_color(23), Some([0, 80, 255, 100]));
+        assert_eq!(world_item_color(65), Some([150, 150, 150, 0]));
+        assert_eq!(world_item_color(319), Some([123, 167, 163, 255]));
+        assert_eq!(world_item_color(2), None);
+        assert_eq!(world_item_color(282), None, "[255,255,255,0] is Transparent");
+        // Gel 23 over half-lit (128,128,128,255): (0,0,128,100).
+        let g =
+            crate::render::te_furniture::item_get_color([0, 80, 255, 100], [128, 128, 128, 255]);
+        assert_eq!(g, [0, 0, 128, 100]);
+        // RotatedBy(-π/2) maps (x, y) -> (y, -x) (`Utils.cs:1744-1753`).
+        let off = rotated_by([16.0, 16.0], -std::f32::consts::FRAC_PI_2);
+        assert!((off[0] - 16.0).abs() < 1e-5);
+        assert!((off[1] + 16.0).abs() < 1e-5);
+        let off = rotated_by([3.2, 3.2], -std::f32::consts::FRAC_PI_2);
+        assert!((off[0] - 3.2).abs() < 1e-5);
+        assert!((off[1] + 3.2).abs() < 1e-5);
+    }
+
     fn slot(kind: u16, count: u32) -> ItemSlot {
         ItemSlot { kind, name: "", count, prefix: 0 }
     }
@@ -2851,10 +3238,63 @@ mod tests {
             assert_eq!(off, offset, "tool {tool}");
         }
         assert_eq!(paint_tool_preview(8, &inv, &equip), None, "a torch: no arm");
-        assert_eq!(paint_tool_preview(5324, &inv, &equip), None, "the wand arm unported");
-        // No paint in the inventory: the arm returns false (`:45135`).
+        // C# `Main.cs:46302-46307`: RubblePlacementSmall's placement options
+        // (`FlexibleTileWand.cs:276-301`) do not contain Red Paint 1073, so
+        // `TryGetPlacementOption` refuses this inventory (`:187`).
+        assert_eq!(
+            paint_tool_preview(5324, &inv, &equip),
+            None,
+            "paint 1073 is not a rubble option"
+        );
+        // No paint in the inventory: the arm returns false (`:46299-46300`).
         inv[0] = EMPTY_SLOT;
         assert_eq!(paint_tool_preview(1071, &inv, &equip), None);
+    }
+
+    /// F111 c0676 — `Main.TryGetAmmo`'s `FlexibleTileWand` arm
+    /// (`Main.cs:46302-46307`): a `ShowsHoverAmmoIcon` wand previews the
+    /// first non-air accepted consumable `TryGetPlacementOption` finds
+    /// (`FlexibleTileWand.cs:176-197`) at offset `(28, 28)`.
+    #[test]
+    fn f111_paint_tool_preview_ports_the_flexible_wand_arm() {
+        let mut inv = [EMPTY_SLOT; INV];
+        let mut equip = crate::inv::EquipSlots::empty();
+        // 5324 RubblePlacementSmall accepts item 3 (`:280`).
+        inv[1] = slot(3, 10);
+        for wand in [5324u16, 5329, 5330] {
+            let (item, off) = paint_tool_preview(wand, &inv, &equip)
+                .expect("the wand previews an accepted rubble item");
+            assert_eq!(item.kind, 3, "wand {wand}");
+            assert_eq!(off, [28.0, 28.0], "Main.cs:46305");
+        }
+        // 5464 MiteyTitey also accepts item 3 (`FlexibleTileWand.cs:316`).
+        let (item, off) =
+            paint_tool_preview(5464, &inv, &equip).expect("the wand previews");
+        assert_eq!(item.kind, 3);
+        assert_eq!(off, [28.0, 28.0]);
+        // 133 is overall in PortableKiln's table only (`:364`): 5324 refuses
+        // it, 5481 previews it.
+        inv[1] = slot(133, 4);
+        assert_eq!(paint_tool_preview(5324, &inv, &equip), None);
+        assert_eq!(
+            paint_tool_preview(5481, &inv, &equip).map(|(s, o)| (s.kind, o)),
+            Some((133, [28.0, 28.0]))
+        );
+        // `TryGetPlacementOption` skips the coin slots 50..54
+        // (`FlexibleTileWand.cs:184`): coin item 71 is a RubbleLarge option
+        // (`:205`) but sits in the coin row here.
+        inv[1] = EMPTY_SLOT;
+        equip.coins[0] = slot(71, 99);
+        assert_eq!(paint_tool_preview(5330, &inv, &equip), None);
+        // The same option in an ammo slot (54..57) is scanned (`:182-186`).
+        equip.ammo[0] = slot(71, 99);
+        let (item, off) = paint_tool_preview(5330, &inv, &equip).expect("ammo slot scanned");
+        assert_eq!(item.kind, 71);
+        assert_eq!(off, [28.0, 28.0]);
+        // 4460 SandCastleBucket is `WithoutAmmoIcon()` (`FlexibleTileWand.cs:48`):
+        // the `ShowsHoverAmmoIcon` gate refuses it even with its 169 option.
+        inv[2] = slot(169, 5);
+        assert_eq!(paint_tool_preview(4460, &inv, &equip), None);
     }
     /// W4-e24 — `Item.TryAddStack` (`Item.cs:49543-49570`): the air slot takes
     /// the kind up to its cap, a matching kind absorbs its remaining room, a
