@@ -155,8 +155,15 @@ fn nine_slice_layout(m: usize) -> (f32, f32, f32, f32, i32, i32) {
 /// row-major slice array.
 const FOUR_SLICE_OFFSETS: [[f32; 2]; 4] = [[0.0, 0.0], [8.0, 0.0], [0.0, 8.0], [8.0, 8.0]];
 
+/// `Lighting.GetColor`'s per-channel byte (`Lighting.cs:222-249`):
+/// `(int)(c * GlobalBrightness * 255)` clamped to 255. Every cave tint
+/// (flat, 9-/4-slice, corner) starts from this byte, not the raw float.
+fn lit_byte(v: f32, brightness: f32) -> i32 {
+    (v * brightness * 255.0).min(255.0) as i32
+}
+
 /// Pick the rock/magma cell's light mode exactly as the C# thresholds do
-/// (`Main.cs:53157-53262`, `:52911-53007`).
+/// (`Main.cs:54569-54619` / `:54319-54373`).
 ///
 /// The gate is `Lighting.NotRetro`, every `Lighting.GetColor` byte `< 230`,
 /// no `ugBackTransition` (rock only) and no `localShimmerAlpha` (rock only).
@@ -177,8 +184,11 @@ fn cave_slice_mode(
         return CaveLight::Flat;
     }
     // `Lighting.GetColor` folds `GlobalBrightness * 255` and truncates.
-    let byte = |v: f32| (v * brightness * 255.0).min(255.0) as i32;
-    let (r, g, b) = (byte(light[0]), byte(light[1]), byte(light[2]));
+    let (r, g, b) = (
+        lit_byte(light[0], brightness),
+        lit_byte(light[1], brightness),
+        lit_byte(light[2], brightness),
+    );
     if r >= 230 || g >= 230 || b >= 230 {
         return CaveLight::Flat;
     }
@@ -278,6 +288,26 @@ fn ug_old_sheet_tint(light: [f32; 3], brightness: f32, dim: f32, transition: f32
     )
 }
 
+/// The flat cave-arm tint (`Main.cs:54781-54787`, `:54508-54510`,
+/// `:55100-55105`, `:55176-55183`, `:55220-55226`, `:54826-54830`): the
+/// `Lighting.GetColor` byte, the `backgroundColor` 0.9 `(byte)` cast, then
+/// `if (localShimmerAlpha > 0f) color *= 1f - localShimmerAlpha` — XNA
+/// `Color * float` truncates every channel including alpha.
+fn flat_cave_tint(light: [f32; 3], brightness: f32, shimmer: f32) -> [f32; 4] {
+    let channel = |v: f32| -> u8 {
+        let lit = lit_byte(v, brightness) as u8; // `Lighting.GetColor`
+        let shaded = (lit as f32 * 0.9) as u8; // `(byte)((int)color.R * x)`
+        (shaded as f32 * (1.0 - shimmer)) as u8 // `color *= 1f - alpha`
+    };
+    let alpha = (255.0 * (1.0 - shimmer)) as u8;
+    [
+        channel(light[0]) as f32 / 255.0,
+        channel(light[1]) as f32 / 255.0,
+        channel(light[2]) as f32 / 255.0,
+        alpha as f32 / 255.0,
+    ]
+}
+
 /// One 16x16 cell of the underground backdrop, lit by the world tile behind it.
 ///
 /// `pos` is the screen-space top-left of the cell (C#'s
@@ -313,9 +343,11 @@ fn push_cave_cell(
     // `Lighting.GetColor((int)((num3 + screenPosition.X) / 16f), ...)`: the light is read on
     // the *unscaled* grid (`Main.screenPosition = camera - screenSize / 2`), not at the tile
     // actually behind the pixel. The light map stores unscaled colours; the callback folds in
-    // the (ramped) `GlobalBrightness` and `backgroundColor` (0.9). The flat path multiplies
-    // every channel by 0.9, while the J5-11 corner path multiplies only the bottom corners
-    // (`Main.cs:53464-53465`); `cave_cell_vertex_colors` owns that split.
+    // the (ramped) `GlobalBrightness` and `backgroundColor` (0.9). The flat path
+    // truncates to the `GetColor` byte, applies the byte 0.9 multiply and the
+    // shimmer byte cast (`flat_cave_tint`), while the J5-11 corner path
+    // multiplies only the bottom corners (`Main.cs:54926-54927`);
+    // `cave_cell_vertex_colors` owns that split.
     // `(int)((num3 + screenPosition.X) / 16f)` truncates toward zero (C#), so a
     // sample in (-16, 0) maps to tile 0, not -1.
     let sp = camera - screen * 0.5;
@@ -324,7 +356,6 @@ fn push_cave_cell(
     let c = light.get(wx, wy);
     let du = (tex.uv[2] - tex.uv[0]) / tex.w;
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
-    let k = bg_brightness * 0.9;
     let wpos = [
         camera.x + (pos[0] - screen.x * 0.5) / zoom,
         camera.y + (pos[1] - screen.y * 0.5) / zoom,
@@ -332,8 +363,6 @@ fn push_cave_cell(
     let size = [16.0 / zoom, 16.0 / zoom];
     match light_mode {
         CaveLight::Flat => {
-            // `color *= 1f - localShimmerAlpha` (`Main.cs:53322-25`).
-            let a = 1.0 - shimmer;
             push_cave_span(
                 r,
                 wpos,
@@ -347,7 +376,7 @@ fn push_cave_cell(
                 sy,
                 16.0,
                 16.0,
-                [c[0] * k * a, c[1] * k * a, c[2] * k * a, a],
+                flat_cave_tint(c, bg_brightness, shimmer),
             );
         }
         CaveLight::Corners => {
@@ -370,21 +399,39 @@ fn push_cave_cell(
             );
         }
         CaveLight::Slice9 => {
-            // `Main.cs:53161-53258` (rock) / `:52915-53004` (magma): nine
-            // sub-quads, each flat `(color + slice) / 2` and the slice only
-            // when the matching neighbour tile is INACTIVE. `LightMap::slice9`
-            // already averages the centre with each neighbour; the active
-            // arm therefore falls back to the centre colour.
-            let slices = light.slice9(wx, wy);
+            // `Main.cs:54724-54760` (rock) / `:54377-54466` (magma): nine
+            // sub-quads. Both `color` (the centre `Lighting.GetColor` byte) and
+            // each `GetColor9Slice` sample are bytes; the C# averages them with
+            // integer division `(byte)((color.R + color3.R) / 2)`
+            // (`:54704-54706`), and only then applies the 0.9
+            // `backgroundColor` (`:54707-54709`). The slice applies only while
+            // the matching neighbour tile is INACTIVE; the active arm keeps
+            // `color3 = color`.
+            let slices = light.slice9_raw(wx, wy);
+            let own = [
+                lit_byte(c[0], bg_brightness),
+                lit_byte(c[1], bg_brightness),
+                lit_byte(c[2], bg_brightness),
+            ];
             for (m, slice) in slices.iter().enumerate() {
                 let (ox, oy, w, h, dx, dy) = nine_slice_layout(m);
                 let neighbor_active = world
                     .tile(wx + dx, wy + dy)
                     .is_some_and(|t| t.active());
-                let tint = if neighbor_active { c } else { *slice };
+                let tint = if neighbor_active {
+                    own
+                } else {
+                    slice_sub_quad_tint(
+                        own,
+                        [
+                            lit_byte(slice[0], bg_brightness),
+                            lit_byte(slice[1], bg_brightness),
+                            lit_byte(slice[2], bg_brightness),
+                        ],
+                    )
+                };
                 push_cave_sub_quad(
                     r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint,
-                    bg_brightness,
                 );
             }
             // The slice arms are gated on `ugBackTransition == 0`, so there is
@@ -392,14 +439,28 @@ fn push_cave_cell(
             return;
         }
         CaveLight::Slice4 => {
-            // `Main.cs:53262-53298` (rock) / `:53007-53034` (magma): four 8×8
-            // quadrants, `quad4` = `(center + darker axis neighbour) / 2`.
-            let slices = light.quad4(wx, wy);
+            // `Main.cs:54722-54760` (rock) / `:54467-54496` (magma): four 8×8
+            // quadrants; `GetColor4Slice` picks the darker axis neighbour and
+            // quantizes it to a byte, then the C# averages it with the centre
+            // byte (`(byte)((color.R + color6.R) / 2)`, `:54744-54746`).
+            let slices = light.quad4_raw(wx, wy);
+            let own = [
+                lit_byte(c[0], bg_brightness),
+                lit_byte(c[1], bg_brightness),
+                lit_byte(c[2], bg_brightness),
+            ];
             for (n, slice) in slices.iter().enumerate() {
                 let [ox, oy] = FOUR_SLICE_OFFSETS[n];
+                let tint = slice_sub_quad_tint(
+                    own,
+                    [
+                        lit_byte(slice[0], bg_brightness),
+                        lit_byte(slice[1], bg_brightness),
+                        lit_byte(slice[2], bg_brightness),
+                    ],
+                );
                 push_cave_sub_quad(
-                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, *slice,
-                    bg_brightness,
+                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, tint,
                 );
             }
             return;
@@ -441,9 +502,29 @@ fn push_cave_cell(
     }
 }
 
+/// `(byte)((color.R + color3.R) / 2)` (`Main.cs:54704-54706`,
+/// `:54458-54460`, `:55015-55017`): integer average of two
+/// `Lighting.GetColor` bytes (truncation toward zero = floor here; both are
+/// non-negative bytes).
+fn slice_sub_quad_tint(own: [i32; 3], slice: [i32; 3]) -> [i32; 3] {
+    [
+        (own[0] + slice[0]) / 2,
+        (own[1] + slice[1]) / 2,
+        (own[2] + slice[2]) / 2,
+    ]
+}
+
+/// The averaged 9-/4-slice byte after the `backgroundColor` 0.9 re-truncation
+/// (`(byte)((float)(int)color2.R * x)`, `Main.cs:54707-54709` / `:54461-54463`).
+fn cave_sub_quad_tint(avg: [i32; 3]) -> [f32; 4] {
+    let byte = |b: i32| ((b as f32 * 0.9) as u8) as f32 / 255.0;
+    [byte(avg[0]), byte(avg[1]), byte(avg[2]), 1.0]
+}
+
 /// Push one rock/magma 9-/4-slice sub-quad (J5-11). The caller's `sx`/`sy`
 /// already carry the pass's half-tile jitter, so the sub-quad is a plain
 /// `(offset, size)` shift of the cell (`Main.cs:53248`/`:53288`, `:53002`/`:53033`).
+/// `tint` is the already byte-averaged `Lighting.GetColor` colour.
 #[allow(clippy::too_many_arguments)]
 fn push_cave_sub_quad(
     r: &mut SpriteRenderer,
@@ -460,27 +541,13 @@ fn push_cave_sub_quad(
     h: f32,
     du: f32,
     dv: f32,
-    tint: [f32; 3],
-    // `Lighting.GlobalBrightness` folded into `Lighting.GetColor` — NOT the
-    // `backgroundColor * GlobalBrightness` product: the C# truncates the
-    // `GetColor` byte first, then re-truncates after the 0.9 (`Main.cs:54458`).
-    bg_brightness: f32,
+    tint: [i32; 3],
 ) {
     let wpos = [
         camera.x + (pos[0] + ox - screen.x * 0.5) / zoom,
         camera.y + (pos[1] + oy - screen.y * 0.5) / zoom,
     ];
     let size = [w / zoom, h / zoom];
-    // `Main.cs:54458-54463` / `:54745`: the C# averages the `Lighting.GetColor`
-    // BYTES (`(byte)((color.R + color3.R) / 2)`, `GlobalBrightness` and its
-    // truncation already folded in), then re-truncates after the `backgroundColor`
-    // 0.9 (`(byte)((float)(int)color2.R * x)`, `x = backgroundColor.X`).
-    // `LightMap::slice9` / `quad4` average raw floats, so the `GetColor` byte is
-    // rebuilt here before the 0.9 truncation.
-    let byte = |v: f32| {
-        let lit = (v.clamp(0.0, 1.0) * bg_brightness * 255.0) as u8; // `GetColor`
-        ((lit as f32 * 0.9) as u8) as f32 / 255.0 // `* backgroundColor.X`
-    };
     push_cave_span(
         r,
         wpos,
@@ -494,23 +561,24 @@ fn push_cave_sub_quad(
         sy + oy,
         w,
         h,
-        [byte(tint[0]), byte(tint[1]), byte(tint[2]), 1.0],
+        cave_sub_quad_tint(tint),
     );
 }
 
-/// The dirt backdrop cell's four vertex tints (J5-11, `Main.cs:53463-53465`):
-/// `Lighting.GetCornerColors` already/also applies `GlobalBrightness`
-/// (`bg_brightness`, `Lighting.cs:299`), then the C# multiplies ONLY the
-/// bottom corners by `backgroundColor` (0.9). Order TL, TR, BL, BR. Pure so
-/// the corner geometry is test-pinned without a GPU.
+/// The dirt backdrop cell's four vertex tints (J5-11, `Main.cs:54923-54928`):
+/// `Lighting.GetCornerColors` (`Lighting.cs:297-382`) quantizes each corner's
+/// four-sample sum × `GlobalBrightness * 63.75` to a BYTE (truncated, capped at
+/// 255), then the C# multiplies ONLY the bottom corners by `backgroundColor`
+/// 0.9 — `new Color(byteVector * backgroundColor)` truncates the byte again
+/// (`Main.cs:54926-54927`). Order TL, TR, BL, BR. Pure so the corner geometry
+/// is test-pinned without a GPU.
 fn cave_cell_vertex_colors(corners: [[f32; 3]; 4], bg_brightness: f32) -> [[f32; 4]; 4] {
     let corner = |c: [f32; 3], bottom: f32| {
-        [
-            (c[0] * bg_brightness).min(1.0) * bottom,
-            (c[1] * bg_brightness).min(1.0) * bottom,
-            (c[2] * bg_brightness).min(1.0) * bottom,
-            1.0,
-        ]
+        let byte = |v: f32| -> f32 {
+            let lit = lit_byte(v, bg_brightness) as u8; // `GetCornerColors` byte
+            ((lit as f32 * bottom) as u8) as f32 / 255.0
+        };
+        [byte(c[0]), byte(c[1]), byte(c[2]), 1.0]
     };
     [
         corner(corners[0], 1.0),
@@ -636,6 +704,30 @@ fn pass_prologue(screen: Vec2, screen_pos: Vec2, block_w: f32, cave_parallax: f3
         loops,
         jitter,
     }
+}
+
+/// The old dirt sheet's `ugBackTransition` prologue (`Main.cs:55113-55122`):
+/// recomputed whenever the fade is active — BEFORE the `num11 < bgLoopsY`
+/// loop — so the band at `:55165-55184` reuses the OLD sheet's jitter even
+/// when `loops_y <= 0` leaves the overlay loop empty. Returns
+/// `(onum, start_x, loops, jitter)`; `None` when the fade is off, the old
+/// sheet is unresolved, or its block collapses below 16 px.
+fn old_dirt_fade_prologue(
+    old_transition: f32,
+    old_sheet_w: Option<f32>,
+    screen: Vec2,
+    screen_pos: Vec2,
+    cave_parallax: f32,
+) -> Option<(f32, f32, i32, f32)> {
+    if old_transition <= 0.0 {
+        return None;
+    }
+    let onum = old_sheet_w? - 32.0;
+    if onum < 16.0 {
+        return None;
+    }
+    let p = pass_prologue(screen, screen_pos, onum, cave_parallax);
+    Some((onum, p.start_x, p.loops, p.jitter))
 }
 
 /// `Main.DrawBackground_UpdateBackgroundStyles` (`Main.cs:53802`): the
@@ -1353,16 +1445,23 @@ fn draw_background_dirt_background(
     // transition rides each corner's rgb AND the alpha. The light gate is
     // `InWorld` + any-channel-nonzero (`:53672-53679`), NOT the base pass's
     // wall-light gate; the row count is the base pass's `bgLoopsY`.
-    if old.transition > 0.0 && loops_y > 0 {
+    // `Main.cs:55113-55122`: the old-sheet prologue and the shared `num2`
+    // jitter recompute run on `ugBackTransition > 0` alone — BEFORE the
+    // `num11 < bgLoopsY` loop — so a collapsed `loops_y <= 0` still leaves the
+    // OLD sheet's jitter for the band below (`:55184`).
+    let old_fade = old_dirt_fade_prologue(
+        old.transition,
+        old.sheets[1].map(|t| t.w),
+        screen,
+        screen_pos,
+        cave_parallax,
+    );
+    if let Some(f) = old_fade.as_ref() {
+        band_jitter = f.3; // `:55118` overwrites the shared `num2`
+    }
+    if let Some((onum, osx, oloops, on2)) = old_fade {
         if let Some(old_tex) = old.sheets[1] {
-            let onum = old_tex.w - 32.0;
-            if onum >= 16.0 {
-                let PassPrologue {
-                    start_x: osx,
-                    loops: oloops,
-                    jitter: on2,
-                } = pass_prologue(screen, screen_pos, onum, cave_parallax);
-                band_jitter = on2; // `:53656` overwrites the shared `num2`
+            {
                 let a = ((255.0 * old.transition) as u8) as f32 / 255.0;
                 for i in 0..oloops {
                     for j in 0..loops_y {
@@ -2139,6 +2238,10 @@ pub(crate) fn front_layers(
 /// ACCUMULATE (`bgStartX -= …`), so a later per-id write (`175`: `-1000`,
 /// `:61969`) must add to the menu shift rather than replace it.
 ///
+/// The `bgTopY = <top> + pushBGTopHack` write is a direct override: it
+/// discards the `backgroundTopMagicNumber * k` term the row carried in
+/// (`Main.cs:61728` etc.), so `row.k` is zeroed here too (c2070).
+///
 /// The live wiring lives in `crate::render::sky.rs`, which keeps its own
 /// per-chain copy (`menu_front_rows`, plus the inline crimson block): all eight
 /// non-forest chains (corrupt, desert, jungle, GoodEvilDesert, hallow, snow,
@@ -2153,6 +2256,7 @@ pub(crate) fn apply_game_menu_front_tops(
 ) {
     for (i, row) in rows.iter_mut().enumerate() {
         row.top = tops[i] + hack;
+        row.k = 0.0;
         row.x_shift += shifts[i];
     }
 }
@@ -2260,9 +2364,12 @@ pub(crate) fn forest_layers(
         _ => {}
     }
     // B09 — `if (Main.gameMenu) bgTopY = 320 + pushBGTopHack`
-    // (`Main.cs:61323-61326`): between the id rewrite and the id nudges.
+    // (`Main.cs:63005-63008`): between the id rewrite and the id nudges. The
+    // override discards the `backgroundTopMagicNumber * k` term, so `k` is
+    // zeroed (draw_front_trees still adds `magic * l.k`).
     if game_menu {
         rows[0].top = 320.0 + hack;
+        rows[0].k = 0.0;
     }
     rows[0].top += match ids[0] {
         50 => -50.0,
@@ -2285,9 +2392,11 @@ pub(crate) fn forest_layers(
         }
         _ => {}
     }
-    // B09 — `Main.cs:61412-61416`: top 400 + hack and `bgStartX -= 80`.
+    // B09 — `Main.cs:63097-63101`: top 400 + hack and `bgStartX -= 80`; the
+    // override drops `magic * k`.
     if game_menu {
         rows[1].top = 400.0 + hack;
+        rows[1].k = 0.0;
         rows[1].x_shift = -80.0;
     }
     rows[1].top += match ids[1] {
@@ -2317,9 +2426,11 @@ pub(crate) fn forest_layers(
         }
         _ => {}
     }
-    // B09 — `Main.cs:61482-61486`: top 480 + hack and `bgStartX -= 120`.
+    // B09 — `Main.cs:63167-63171`: top 480 + hack and `bgStartX -= 120`; the
+    // override drops `magic * k`.
     if game_menu {
         rows[2].top = 480.0 + hack;
+        rows[2].k = 0.0;
         rows[2].x_shift = -120.0;
     }
     rows[2].top += match ids[2] {
@@ -2345,15 +2456,18 @@ pub(crate) fn forest_173_frame_id(counter: u32) -> i32 {
     251 + (counter / 10 % 4) as i32
 }
 
-/// The Mushroom chain's per-row colour (`Main.cs:60001-60035` / `:60065-60099` /
-/// `:60127-60157`): each channel lifted to the glow value, kept at or above the
+/// The Mushroom chain's per-row colour (`Main.cs:61679-61715`, `:61746-61780`,
+/// `:61809-61840`): each channel lifted to the glow value, kept at or above the
 /// base colour's byte.
 ///
 /// `mul` is the row's `num` (0.5 / 0.625 / 0.75), `rgb` the row's `Vector3`
 /// (already `* 3f`), `num5` the `Main.rand.Next(28, 42) * 0.001f +
 /// (270 - Main.mouseTextColor) / divisor` roll, `alpha` the biome's
-/// `bgAlphaFrontLayer[9]` — the C#'s `num4 = ColorOfSurfaceBackgroundsModified.A
-/// / 255f`, i.e. that alpha (the base colour's own alpha is 255).
+/// `bgAlphaFrontLayer[9]` — `ColorOfSurfaceBackgroundsModified = base * alpha`
+/// (`Main.cs:61202`) both scales the base bytes by the RAW alpha and leaves
+/// the alpha byte `(byte)(255 * alpha)`, which is the C#'s
+/// `num4 = (float)(int)ColorOfSurfaceBackgroundsModified.A / 255f`
+/// (`:61679`).
 pub(crate) fn mushroom_tint(
     base: [f32; 3],
     alpha: f32,
@@ -2363,12 +2477,17 @@ pub(crate) fn mushroom_tint(
 ) -> [f32; 3] {
     let v = [rgb[0], rgb[1] + num5 * 0.5, rgb[2] + num5];
     // `Main.cs:61679`: `num4 = (float)(int)ColorOfSurfaceBackgroundsModified.A / 255f`
-    // — the alpha is the BYTE `(byte)(255 * alpha)`, not the raw float.
+    // — the alpha BYTE `(byte)(255 * alpha)` drives the glow term and the
+    // `x > (int)colorOfSurfaceBackgroundsModified.R` compare (`:61704-61715`).
     let a = ((alpha * 255.0) as u8) as f32 / 255.0;
     std::array::from_fn(|i| {
-        let x = (v[i] * 255.0 * mul * a).min(255.0) as i32;
-        // `ColorOfSurfaceBackgroundsModified` = base * alpha, byte-truncated.
-        let base_byte = (base[i] * a * 255.0) as i32;
+        // `x *= 255f; x *= num * num4;` (`Main.cs:61686-61691`): the C# groups
+        // `num * num4` first, clamps at 255 and truncates `(byte)x`.
+        let x = ((v[i] * 255.0) * (mul * a)).min(255.0) as i32;
+        // `ColorOfSurfaceBackgroundsModified = base * alpha` (`Main.cs:61202`):
+        // XNA `Color * float` truncates `baseByte * raw_alpha` — NOT
+        // `baseByte * quantized_alpha` (alpha 0.3, base byte 200 -> 60, not 59).
+        let base_byte = (base[i] * alpha * 255.0) as i32;
         base_byte.max(x) as f32 / 255.0
     })
 }
@@ -2993,11 +3112,12 @@ mod underground_bg_tests {
         assert!((cave_parallax(100) - 0.8).abs() < 1e-6);
     }
 
-    /// J5-11 colour geometry: the dirt backdrop's four vertex tints keep the
-    /// TL/TR/BL/BR `GetCornerColors` order, scale by `GlobalBrightness`, and
-    /// multiply ONLY the bottom corners by `backgroundColor` 0.9
-    /// (`Main.cs:53464-53465`); alpha is 1. The `GetCornerColors` clamp happens
-    /// before the 0.9 (the C# writes the clamped Color, then `Color * 0.9`).
+    /// J5-11 colour geometry (c2067): the dirt backdrop's four vertex tints keep
+    /// the TL/TR/BL/BR `GetCornerColors` order. `Lighting.GetCornerColors`
+    /// (`Lighting.cs:297-382`) returns BYTES (`(int)(sum * GlobalBrightness *
+    /// 63.75)`, capped at 255), then `Main.cs:54926-54927` scales ONLY the
+    /// bottom corners by the 0.9 `backgroundColor` with a second byte
+    /// truncation (`new Color(bytes * backgroundColor)`); alpha is 1.
     #[test]
     fn dirt_backdrop_corners_apply_brightness_and_the_bottom_scale() {
         let b = 0.8f32;
@@ -3008,20 +3128,93 @@ mod underground_bg_tests {
             [0.2, 0.4, 0.6],
         ];
         let v = cave_cell_vertex_colors(corners, b);
-        for i in 0..3 {
-            assert!((v[0][i] - (corners[0][i] * b).min(1.0)).abs() < 1e-6);
-            assert!((v[1][i] - (corners[1][i] * b).min(1.0)).abs() < 1e-6);
-            assert!((v[2][i] - (corners[2][i] * b).min(1.0) * 0.9).abs() < 1e-6);
-            assert!((v[3][i] - (corners[3][i] * b).min(1.0) * 0.9).abs() < 1e-6);
-        }
-        for c in v {
+        // `(int)(corner * 0.8 * 255)` per channel; the bottom corners are then
+        // `(byte)(byte * 0.9)`.
+        let expect: [[f32; 3]; 4] = [
+            [20.0, 40.0, 61.0],
+            [81.0, 102.0, 122.0],
+            [127.0, 146.0, 164.0],
+            [36.0, 72.0, 109.0],
+        ];
+        for (c, e) in v.iter().zip(expect) {
+            for i in 0..3 {
+                assert_eq!(c[i], e[i] / 255.0, "channel {i}");
+            }
             assert_eq!(c[3], 1.0, "the cell quad is opaque");
         }
-        assert!(v[2][0] < corners[2][0] * b, "bottom corner takes the 0.9");
-        // A saturated corner clamps to 1.0 before the bottom 0.9.
+        // A saturated corner clamps to the byte 255 before the bottom 0.9:
+        // `(byte)(255 * 0.9) = 229`, not the continuous 0.9.
         let white = cave_cell_vertex_colors([[2.0; 3]; 4], 1.0);
         assert_eq!(white[0], [1.0, 1.0, 1.0, 1.0]);
-        assert!((white[2][0] - 0.9).abs() < 1e-6);
+        assert_eq!(white[2][0], 229.0 / 255.0);
+    }
+
+    /// c2066: the Flat cave arm truncates `Lighting.GetColor` to a byte, then
+    /// `(byte)((int)color.R * 0.9)` (`Main.cs:54781-54783` / `:55220-55222`),
+    /// then `color *= 1f - localShimmerAlpha` truncates every channel incl.
+    /// alpha (`:54784-54787`, `:55223-55226`).
+    #[test]
+    fn flat_cave_tint_truncates_getcolor_0_9_and_shimmer_to_bytes() {
+        // 0.999 * 255 = 254.745 -> 254; 254 * 0.9 = 228.6 -> 228.
+        let t = flat_cave_tint([0.999; 3], 1.0, 0.0);
+        assert_eq!(t[0], 228.0 / 255.0);
+        assert_eq!(t[3], 1.0);
+        // The old one-step float sat 1 LSB bright: trunc(0.999 * 0.9 * 255) = 229.
+        assert_eq!((0.999f32 * 0.9 * 255.0) as i32, 229);
+        // shimmer 0.5: 228 * 0.5 = 114; alpha (byte)(255 * 0.5) = 127.
+        let half = flat_cave_tint([0.999; 3], 1.0, 0.5);
+        assert_eq!(half[0], 114.0 / 255.0);
+        assert_eq!(half[3], 127.0 / 255.0);
+        // A saturated channel clamps at the GetColor byte: 255 * 0.9 = 229.5 -> 229.
+        let full = flat_cave_tint([4.0; 3], 1.0, 0.0);
+        assert_eq!(full[0], 229.0 / 255.0);
+    }
+
+    /// c2067: the 9-/4-slice tints average `Lighting.GetColor` BYTES with
+    /// integer division (`(byte)((color.R + color3.R) / 2)`,
+    /// `Main.cs:54704-54706` / `:54458-54460`), then re-truncate after the 0.9
+    /// (`:54707-54709`), instead of averaging raw light floats.
+    #[test]
+    fn slice_tints_average_quantized_bytes_and_retruncate_the_0_9() {
+        // 0.5 -> byte 127; 0.52 -> byte 132. C#: (127 + 132) / 2 = 129.
+        let own = [lit_byte(0.5, 1.0), 0, 0];
+        let slice = [lit_byte(0.52, 1.0), 0, 0];
+        assert_eq!((own[0], slice[0]), (127, 132));
+        let avg = slice_sub_quad_tint(own, slice);
+        assert_eq!(avg[0], 129);
+        // The old raw-float average quantized to 130 (one LSB brighter).
+        let raw = ((0.5f32 + 0.52) * 0.5) * 255.0;
+        assert_eq!(raw as i32, 130);
+        // `(byte)(129 * 0.9) = (byte)116.1 = 116`.
+        assert_eq!(cave_sub_quad_tint(avg)[0], 116.0 / 255.0);
+    }
+
+    /// c2069: the old dirt sheet's `ugBackTransition` prologue and `num2`
+    /// jitter recompute are gated on the transition alone, BEFORE the
+    /// `num11 < bgLoopsY` loop (`Main.cs:55113-55122`); the band at `:55184`
+    /// reuses that `num2` even when `loops_y <= 0`.
+    #[test]
+    fn old_dirt_fade_recomputes_the_band_jitter_even_with_zero_rows() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let screen_pos = Vec2::new(123.0, 456.0);
+        let parallax = 0.88f32;
+        // New sheet 128 px -> num 96 -> jitter +1; old 144 px -> num 112 -> -7.
+        let base = pass_prologue(screen, screen_pos, 96.0, parallax).jitter;
+        assert_eq!(base, 1.0);
+        let Some((onum, _, _, jitter)) =
+            old_dirt_fade_prologue(0.75, Some(144.0), screen, screen_pos, parallax)
+        else {
+            panic!("old-sheet prologue must run on ugBackTransition > 0");
+        };
+        assert_eq!(onum, 112.0);
+        assert_eq!(jitter, -7.0);
+        assert_ne!(jitter, base);
+        // transition 0 or an unresolved/too-narrow old sheet keeps the new jitter.
+        assert!(old_dirt_fade_prologue(0.0, Some(144.0), screen, screen_pos, parallax).is_none());
+        assert!(old_dirt_fade_prologue(0.75, None, screen, screen_pos, parallax).is_none());
+        assert!(
+            old_dirt_fade_prologue(0.75, Some(40.0), screen, screen_pos, parallax).is_none()
+        );
     }
 
     #[test]
@@ -3429,6 +3622,11 @@ mod underground_bg_tests {
         assert_eq!(rows[0].top, 170.0);
         assert_eq!(rows[1].top, 250.0);
         assert_eq!(rows[2].top, 330.0);
+        // c2070: the menu `bgTopY = <top> + pushBGTopHack` override discards
+        // the `backgroundTopMagicNumber * k` term, so `k` is zeroed too.
+        for row in &rows {
+            assert_eq!(row.k, 0.0, "the menu rewrite discards the magic term");
+        }
         assert_eq!(rows[0].x_shift, 0.0);
         assert_eq!(rows[1].x_shift, -80.0);
         assert_eq!(rows[2].x_shift, -120.0);
@@ -3437,6 +3635,7 @@ mod underground_bg_tests {
         apply_game_menu_front_tops(&mut desert, -150.0, [320.0, 480.0, 480.0], [0.0, -120.0, -120.0]);
         assert_eq!((desert[0].top, desert[1].top, desert[2].top), (170.0, 330.0, 330.0));
         assert_eq!((desert[1].x_shift, desert[2].x_shift), (-120.0, -120.0));
+        assert_eq!((desert[0].k, desert[1].k, desert[2].k), (0.0, 0.0, 0.0));
         // The shift accumulates: crimson 175 applies `bgStartX -= 1000` after
         // the menu's `-= 120` (`Main.cs:61969`).
         desert[2].x_shift += -1000.0;
@@ -3757,6 +3956,21 @@ mod surface_variant_bg_tests {
         let faded = mushroom_tint(base, 0.25, 0.5, [0.3, 0.45, 0.9], num5);
         assert!(faded[2] < t[2] * 0.3, "faded b = {}", faded[2] * 255.0);
     }
+
+    /// c2071: `ColorOfSurfaceBackgroundsModified = base * alpha`
+    /// (`Main.cs:61202`) truncates `baseByte * raw_alpha` (XNA
+    /// `Color * float`); the byte-quantized `num4` (`:61679`) only drives the
+    /// glow term / the `x > (int)modified.R` compare (`:61704-61715`).
+    #[test]
+    fn mushroom_tint_truncates_the_base_with_raw_alpha_not_the_quantized_alpha() {
+        let base = [200.0 / 255.0, 0.0, 0.0];
+        let t = mushroom_tint(base, 0.3, 0.5, [0.0, 0.0, 0.0], 0.0);
+        // C#: (int)(200 * 0.3f) = 60; the quantized alpha gave trunc(200*76/255) = 59.
+        assert_eq!((t[0] * 255.0) as i32, 60);
+        // The same base channel in G takes the same raw-alpha path.
+        let t_g = mushroom_tint([0.0, 200.0 / 255.0, 0.0], 0.3, 0.5, [0.0, 0.0, 0.0], 0.0);
+        assert_eq!((t_g[1] * 255.0) as i32, 60);
+    }
 }
 
 /// W4-g70: `DrawSurfaceBG_Forest`'s per-id parallax math (`Main.cs:61273-61519`)
@@ -3933,6 +4147,28 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(layer_y_offset(281), -300.0);
         assert_eq!(layer_y_offset(331), 0.0);
         assert_eq!(layer_y_offset(336), 0.0);
+    }
+
+    /// c2070 (a17-026): `if (gameMenu) bgTopY = 320/400/480 + pushBGTopHack`
+    /// (`Main.cs:63005-63008`, `:63097-63101`, `:63167-63171`) discards the
+    /// `backgroundTopMagicNumber * k` term — the menu rows must carry `k = 0`
+    /// so `draw_front_trees`' `magic * l.k + l.top` drops the magic term.
+    #[test]
+    fn game_menu_drops_the_magic_k_term_for_the_forest_rows() {
+        let magic = 80.0f32;
+        let rows = forest_layers([9, 10, 11], [tex(); 3], HACK, None, true);
+        assert_eq!((rows[0].k, rows[1].k, rows[2].k), (0.0, 0.0, 0.0));
+        assert_eq!(magic * rows[0].k + rows[0].top, 320.0 + HACK);
+        assert_eq!(magic * rows[1].k + rows[1].top, 400.0 + HACK);
+        assert_eq!(magic * rows[2].k + rows[2].top, 480.0 + HACK);
+        assert_eq!((rows[1].x_shift, rows[2].x_shift), (-80.0, -120.0));
+        // Style 11's table/rewrite k values (1750/1900/2600) are discarded too;
+        // the post-menu id nudges (-150 on every row) still apply.
+        let rows11 = forest_layers([330, 329, 328], [tex(); 3], HACK, None, true);
+        assert_eq!((rows11[0].k, rows11[1].k, rows11[2].k), (0.0, 0.0, 0.0));
+        assert_eq!(magic * rows11[0].k + rows11[0].top, 320.0 + HACK - 150.0);
+        assert_eq!(magic * rows11[1].k + rows11[1].top, 400.0 + HACK - 150.0);
+        assert_eq!(magic * rows11[2].k + rows11[2].top, 480.0 + HACK - 150.0);
     }
 
     /// c2074 (a17-071) — the surface-BG `bgStartX` phases use the double
