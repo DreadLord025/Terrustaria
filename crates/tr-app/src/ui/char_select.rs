@@ -78,8 +78,9 @@ pub const CARD_PADDING: [f32; 4] = [6.0; 4];
 pub const BUTTON_PLAY: usize = 0;
 /// The favourite toggle (`:80-87`).
 pub const BUTTON_FAVORITE: usize = 1;
-/// The cloud-save button (`:90-100`) — drawn inert: the port has no cloud
-/// saves (`a11-cs-01-1`).
+/// The cloud-save button (`:90-100`) — hover labels `UI.MoveToCloud`
+/// (`CloudMouseOver`, `:158-168`) but the click is inert: the port has no
+/// cloud saves (`a11-cs-01-1`).
 pub const BUTTON_CLOUD: usize = 2;
 /// The rename button (`:101-107`).
 pub const BUTTON_RENAME: usize = 3;
@@ -711,28 +712,52 @@ pub fn card_name_text(name: &str, load_status: i32) -> (String, bool) {
     }
 }
 
-/// The hover-label table (`:140-194`): the `UI.*` string a hovered button
-/// shows. The favourite arm flips (`:147-154`) and the delete arm is the
-/// favourited gate's label (`:174-184`) — drawn on the right-hand
-/// [`CardLayout::delete_label`], not the left one.
+/// The hover-label table (`UICharacterListItem.cs:140-194`): the `UI.*` string
+/// a hovered button shows. The favourite arm flips (`:146-156`), the cloud arm
+/// flips on `_data.IsCloudSave` (`CloudMouseOver`, `:158-168`) and the delete
+/// arm is the favourited gate's label (`DeleteMouseOver`, `:175-185`) — drawn
+/// on the right-hand [`CardLayout::delete_label`], not the left one.
+///
+/// The port's cards carry no cloud flag (`PlayerEntry` is always local,
+/// `a11-cs-01-1`), so [`button_label`] fixes `is_cloud_save = false`
+/// (`UI.MoveToCloud`); [`button_label_with_cloud`] keeps the full C# table.
 pub fn button_label(button: usize, is_favorite: bool) -> String {
+    button_label_with_cloud(button, is_favorite, false)
+}
+
+/// [`button_label`] with the `CloudMouseOver` branch (`:160-167`):
+/// `_data.IsCloudSave` selects `UI.MoveOffCloud` (`:162`) or `UI.MoveToCloud`
+/// (`:166`).
+pub fn button_label_with_cloud(
+    button: usize,
+    is_favorite: bool,
+    is_cloud_save: bool,
+) -> String {
     match button {
-        BUTTON_PLAY => crate::lang::text("UI.Play"), // `UI.Play` (`:171`)
+        BUTTON_PLAY => crate::lang::text("UI.Play"), // `UI.Play` (`:172`)
         BUTTON_FAVORITE => {
             if is_favorite {
-                crate::lang::text("UI.Unfavorite") // `UI.Unfavorite` (`:149`)
+                crate::lang::text("UI.Unfavorite") // `UI.Unfavorite` (`:150`)
             } else {
-                crate::lang::text("UI.Favorite") // `UI.Favorite` (`:153`)
+                crate::lang::text("UI.Favorite") // `UI.Favorite` (`:154`)
             }
         }
-        BUTTON_RENAME => crate::lang::text("UI.Rename"), // `UI.Rename` (`:142`)
-        _ => {
+        BUTTON_CLOUD => {
+            if is_cloud_save {
+                crate::lang::text("UI.MoveOffCloud") // `UI.MoveOffCloud` (`:162`)
+            } else {
+                crate::lang::text("UI.MoveToCloud") // `UI.MoveToCloud` (`:166`)
+            }
+        }
+        BUTTON_RENAME => crate::lang::text("UI.Rename"), // `UI.Rename` (`:143`)
+        BUTTON_DELETE => {
             if is_favorite {
-                crate::lang::text("UI.CannotDeleteFavorited") // `UI.CannotDeleteFavorited` (`:178`)
+                crate::lang::text("UI.CannotDeleteFavorited") // `UI.CannotDeleteFavorited` (`:179`)
             } else {
-                crate::lang::text("UI.Delete") // `UI.Delete` (`:182`)
+                crate::lang::text("UI.Delete") // `UI.Delete` (`:183`)
             }
         }
+        _ => String::new(),
     }
 }
 
@@ -1027,6 +1052,45 @@ fn preview_variant_inputs(appearance: &save_list::Appearance) -> (bool, i32) {
     )
 }
 
+/// The card hover `UserInterface.Update`'s `GetElementAt` produces
+/// (`UserInterface.cs:206-215`): the header/Back/New are appended above the
+/// list (`UICharacterSelect.cs:59-84`) and the scrollbar is a `_containerPanel`
+/// child only while `_scrollbar.CanScroll` (`:92-103`) — a detached scrollbar
+/// is not in the tree (the port still resolves its attach rect, [`layout`]),
+/// so the right 20 px of a card stay the card's own hover.
+fn card_hovered(l: &Layout, cards: usize, card: [f32; 4], mouse: Vec2) -> bool {
+    let scrollbar_attached = scrollbar_attaches(l.list[3], list_content_height(cards));
+    in_rect(mouse, card)
+        && in_rect(mouse, l.list)
+        && !in_rect(mouse, l.header)
+        && !in_rect(mouse, l.back)
+        && !in_rect(mouse, l.new)
+        && !(scrollbar_attached && in_rect(mouse, l.scrollbar))
+}
+
+/// Which card button owns the pointer while the card is `hovered` (ctor order,
+/// `:73-121`). `CloudMouseOver` (`UICharacterListItem.cs:158-168`) feeds the
+/// same left-hand `_buttonLabel` as play/favourite/rename, so the cloud button
+/// surfaces here too; delete keeps its own right-hand [`CardLayout::delete_label`].
+fn hovered_card_button(mouse: Vec2, hovered: bool, c: &CardLayout) -> Option<usize> {
+    if !hovered {
+        return None;
+    }
+    if in_rect(mouse, c.play) {
+        Some(BUTTON_PLAY)
+    } else if in_rect(mouse, c.favorite) {
+        Some(BUTTON_FAVORITE)
+    } else if in_rect(mouse, c.cloud) {
+        Some(BUTTON_CLOUD)
+    } else if in_rect(mouse, c.rename) {
+        Some(BUTTON_RENAME)
+    } else if in_rect(mouse, c.delete) {
+        Some(BUTTON_DELETE)
+    } else {
+        None
+    }
+}
+
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
 /// `DrawSelf` first (the `UIPanel` slice, then the name/divider/info-panel
 /// extras of `:317-380`), then the appended children — the preview and the
@@ -1035,6 +1099,7 @@ fn draw_card(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
+    cards: usize,
     index: usize,
     entry: &save_list::PlayerEntry,
     mouse: Vec2,
@@ -1044,13 +1109,10 @@ fn draw_card(
     // The hover is the ELEMENT under the pointer: `UserInterface.Update` raises
     // MouseOver on exactly one `GetElementAt` hit (`UserInterface.cs:206-215`),
     // so the header/Back/New chrome that overlaps a card keeps it unhovered
-    // (`a11-cs-01-5`).
-    let hovered = in_rect(mouse, c.card)
-        && in_rect(mouse, l.list)
-        && !in_rect(mouse, l.header)
-        && !in_rect(mouse, l.back)
-        && !in_rect(mouse, l.new)
-        && !in_rect(mouse, l.scrollbar);
+    // (`a11-cs-01-5`) and the attached scrollbar takes its own strip, while a
+    // detached bar is not a panel child (`UICharacterSelect.cs:92-103`).
+    let hovered = card_hovered(l, cards, c.card, mouse);
+    let hovered_button = hovered_card_button(mouse, hovered, &c);
     let (bg, border) = card_colors(hovered);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, c.card, color::tint(bg));
@@ -1200,10 +1262,11 @@ fn draw_card(
     );
     // The buttons (`:71-121`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
-    let play_hover = hovered && in_rect(mouse, c.play);
-    let fav_hover = hovered && in_rect(mouse, c.favorite);
-    let rename_hover = hovered && in_rect(mouse, c.rename);
-    let delete_hover = hovered && in_rect(mouse, c.delete);
+    let play_hover = hovered_button == Some(BUTTON_PLAY);
+    let fav_hover = hovered_button == Some(BUTTON_FAVORITE);
+    let cloud_hover = hovered_button == Some(BUTTON_CLOUD);
+    let rename_hover = hovered_button == Some(BUTTON_RENAME);
+    let delete_hover = hovered_button == Some(BUTTON_DELETE);
     draw_card_button(
         r,
         lookups,
@@ -1223,13 +1286,14 @@ fn draw_card(
     );
     // The cloud button (`:90-100`): the inactive sheet (the port has no cloud
     // saves), at the default `_visibilityInactive = 0.4`; the hover tint still
-    // applies but the click is inert (`a11-cs-01-1`).
+    // applies and now labels `UI.MoveToCloud` (`CloudMouseOver`, `:158-168`) but
+    // the click is inert (`a11-cs-01-1`).
     draw_card_button(
         r,
         lookups,
         lookups.card_cloud[1],
         c.cloud,
-        hovered && in_rect(mouse, c.cloud),
+        cloud_hover,
         0.4,
     );
     // Rename is ctor ordinal 3 but sheet 3 — the favourite's second sheet
@@ -1253,20 +1317,11 @@ fn draw_card(
         0.4,
     );
 
-    // The hover labels (`:140-194`): the left label for play/favorite/rename,
-    // the right-aligned one for delete. `UIText.DrawSelf` (`UIText.cs:136-166`)
-    // shifts the text up `2*scale` from the element rect.
-    let hovered_button = if play_hover {
-        Some(BUTTON_PLAY)
-    } else if fav_hover {
-        Some(BUTTON_FAVORITE)
-    } else if rename_hover {
-        Some(BUTTON_RENAME)
-    } else if delete_hover {
-        Some(BUTTON_DELETE)
-    } else {
-        None
-    };
+    // The hover labels (`:140-194`): the left label for play/favorite/cloud/
+    // rename (the cloud `CloudMouseOver` sets `_buttonLabel`, `:158-168`), the
+    // right-aligned one for delete (`DeleteMouseOver` sets `_deleteButtonLabel`,
+    // `:175-185`). `UIText.DrawSelf` (`UIText.cs:136-166`) shifts the text up
+    // `2*scale` from the element rect.
     if let Some(button) = hovered_button {
         let text = button_label(button, entry.is_favorite);
         if button == BUTTON_DELETE {
@@ -1321,7 +1376,7 @@ pub fn draw(
     // zero-padding `UIList` is the same rect.
     r.push_clip(l.list);
     for (i, entry) in players.iter().enumerate() {
-        draw_card(r, lookups, &l, i, entry, mouse, time);
+        draw_card(r, lookups, &l, players.len(), i, entry, mouse, time);
     }
     r.pop_clip();
     // The scrollbar draws only while attached (a `Recalculate`-appended panel
@@ -1676,13 +1731,28 @@ mod tests {
     fn button_labels_match_the_hover_table() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // `:140-194`.
+        // `UICharacterListItem.cs:140-194`.
         assert_eq!(button_label(BUTTON_PLAY, false), "Play");
         assert_eq!(button_label(BUTTON_FAVORITE, false), "Favorite");
         assert_eq!(button_label(BUTTON_FAVORITE, true), "Unfavorite");
         assert_eq!(button_label(BUTTON_RENAME, false), "Rename");
         assert_eq!(button_label(BUTTON_DELETE, false), "Delete");
         assert_eq!(button_label(BUTTON_DELETE, true), "Cannot Delete (Favorited)");
+        // `CloudMouseOver` (`UICharacterListItem.cs:158-168`): `_data.IsCloudSave`
+        // selects `UI.MoveOffCloud` (`:162`) / `UI.MoveToCloud` (`:166`); the
+        // port has no cloud saves, so `button_label` takes the local branch.
+        assert_eq!(button_label(BUTTON_CLOUD, false), "Move to cloud");
+        assert_eq!(button_label(BUTTON_CLOUD, true), "Move to cloud");
+        assert_eq!(
+            button_label_with_cloud(BUTTON_CLOUD, false, false),
+            "Move to cloud"
+        );
+        assert_eq!(
+            button_label_with_cloud(BUTTON_CLOUD, true, true),
+            "Move off cloud"
+        );
+        // The delete arm is explicit (`BUTTON_DELETE`), not the `_` catch-all.
+        assert_eq!(button_label(BUTTON_DELETE + 1, false), "");
     }
 
     #[test]
@@ -2229,5 +2299,58 @@ mod tests {
             ),
             "Player_4_3"
         );
+    }
+
+    #[test]
+    fn c2449_a_detached_scrollbar_does_not_steal_the_card_hover() {
+        // `UICharacterSelect.cs:92-103`: the scrollbar is appended to
+        // `_containerPanel` only while `_scrollbar.CanScroll`; when detached it
+        // is not in the hit tree, so the list's right 20 px (where the attach
+        // rect sits, `layout :263-275`) stays the card's own hover.
+        let two = resolved_layout(SCREEN, 100.0, 2); // detached: list 626 wide
+        let c0 = card_layout(two.list, 0);
+        assert_eq!(two.list, [487.0, 232.0, 626.0, 546.0]);
+        // The attach rect (`1093..1113`) overlaps the card's right 20 px.
+        let in_strip = Vec2::new(1103.0, 280.0);
+        assert!(in_rect(in_strip, c0.card));
+        assert!(in_rect(in_strip, two.scrollbar));
+        assert!(card_hovered(&two, 2, c0.card, in_strip));
+        // The HAlign-1 delete button sits inside that strip: its centre must
+        // still hover the card (and hence the delete label).
+        assert!(card_hovered(&two, 2, c0.card, center(c0.delete)));
+        // A point just left of the strip is hovered too.
+        assert!(card_hovered(&two, 2, c0.card, Vec2::new(1080.0, 280.0)));
+
+        // With 6 cards the bar attaches (`UICharacterSelect.cs:98-103`): the
+        // list narrows to 601 and the scrollbar column is no longer the card's.
+        let six = resolved_layout(SCREEN, 100.0, 6);
+        let c6 = card_layout(six.list, 0);
+        assert_eq!(six.list, [487.0, 232.0, 601.0, 546.0]);
+        assert!(card_hovered(&six, 6, c6.card, Vec2::new(1080.0, 280.0)));
+        assert!(!card_hovered(&six, 6, c6.card, Vec2::new(1103.0, 280.0)));
+        // Whatever the row width, the ATTACHED bar's own column is excluded:
+        // the same point and card rect resolve false once the bar is attached.
+        assert!(!card_hovered(&two, 6, c0.card, in_strip));
+        // The chrome still beats the card (`UICharacterSelect.cs:59-84`): the
+        // header overlaps the first card's top strip (`y 232..235.6`).
+        assert!(!card_hovered(&two, 2, c0.card, Vec2::new(800.0, 234.0)));
+    }
+
+    #[test]
+    fn c2451_the_cloud_button_hover_shows_the_move_to_cloud_label() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let l = resolved_layout(SCREEN, 100.0, 2);
+        let c = card_layout(l.list, 0);
+        // `CloudMouseOver` (`UICharacterListItem.cs:158-168`) subscribed on the
+        // cloud button (`:96`): hovering it selects the cloud arm.
+        assert_eq!(hovered_card_button(center(c.play), true, &c), Some(BUTTON_PLAY));
+        assert_eq!(hovered_card_button(center(c.favorite), true, &c), Some(BUTTON_FAVORITE));
+        assert_eq!(hovered_card_button(center(c.cloud), true, &c), Some(BUTTON_CLOUD));
+        assert_eq!(hovered_card_button(center(c.rename), true, &c), Some(BUTTON_RENAME));
+        assert_eq!(hovered_card_button(center(c.delete), true, &c), Some(BUTTON_DELETE));
+        assert_eq!(hovered_card_button(center(c.cloud), false, &c), None);
+        let button = hovered_card_button(center(c.cloud), true, &c).unwrap();
+        assert_eq!(button_label(button, false), "Move to cloud");
     }
 }
