@@ -24,7 +24,7 @@ impl App {
     // `DrawEmoteBubblesButton`), so the latch block below reads the frame-ENTRY
     // `playerInventory`, the state the C# draw call saw.
     let inventory_was_open = self.inventory_open;
-    // `Main.Draw`'s stack-split accelerator (`Main.cs:61781-61807`),
+    // `Main.Draw`'s stack-split accelerator (`Main.cs:63466-63511`),
     // ticked before the interface handlers read the state.
     self.tick_stack_split();
     // `MinimapFrame.Update` runs before the inventory's click handling
@@ -772,15 +772,15 @@ impl App {
     self.update_items(dt);
     }
 
-    /// `Main.UpdateWorld_Dust` (`Main.cs:18047`) inside its
+    /// `Main.UpdateWorld_Dust` (`Main.cs:18326`) inside its
     /// `SwapRandom("UpdateDust")` block (`Main.cs:18063-18066`): the whole
     /// dust pool rides this per-frame slot — the W4-d50 wiring dispatches the
     /// per-type physics chain (`tr_core::dust_physics::type_chain`) as the
     /// shared loop's hook (`minecart::tick`).
-    fn dust_phase(&mut self, dt: f32) {
-    // `Main.UpdateWorld_Dust` (`Main.cs:18047`): the minecart sparks
-    // ride this per-frame slot (the same slot the rain/sand dust get in
-    // `world_sim::scene_scan::update_scene`).
+    fn dust_phase(&mut self, _dt: f32) {
+    // `Main.UpdateWorld_Dust` (`Main.cs:18326`, called at `:18063-18066`):
+    // the minecart sparks ride this per-frame slot (the same slot the
+    // rain/sand dust get in `world_sim::scene_scan::update_scene`).
     self.phase("dust");
     let (sw, sh) = self.screen_size();
     // `Main.SwapRandom("UpdateDust") { UpdateWorld_Dust(); }`
@@ -822,17 +822,20 @@ impl App {
         light_style.brightness = 1.0;
     }
     let light_brightness = light_style.brightness;
-    // world_1501 — the dust pass rides its own fixed stepper like the
-    // items/npc passes (`items.rs:208`, `npcs.rs:9099`): the C# calls
-    // `Dust.UpdateDust` once per `UpdateWorld` tick, not once per rendered
-    // frame. The accumulator moves out so the closure can borrow the rest of
+    // c0164 (AUDITS3) — the C# calls `Dust.UpdateDust` once per
+    // `DoUpdateInWorld_Inner` tick (`Main.cs:18063-18066`), and the outer
+    // `in_world_step_gate` already selects exactly those ticks. Feed the
+    // inner accumulator its own fixed 1/60 step instead of the frame `dt`,
+    // so a harness/bench `dt` far from 1/60 neither skips the pass (dt <
+    // 1/60) nor runs it several times inside one traced `dust` phase (dt >
+    // 1/60). The accumulator moves out so the closure can borrow the rest of
     // `App` (the same `mem::replace` dance `player.rs` uses for `player_step`):
     // the body touches `self.dust` and `self.rngs`.
     let mut dust_step = std::mem::replace(
         &mut self.dust_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
     );
-    dust_step.tick(dt.min(0.25), |_| {
+    dust_step.tick(1.0 / 60.0, |_| {
         let dust = &mut self.dust;
         let rng = self.rngs.stream(crate::app::RngKey::UpdateDust);
         crate::minecart::tick_lit(
@@ -854,20 +857,26 @@ impl App {
     self.dust_step = dust_step;
     }
 
-    /// `Main.UpdateWorld_Time` (`Main.cs:18083`) — the clock's own named
-    /// stream carries the dawn/dusk event rolls.
-    fn time_phase(&mut self, dt: f32) {
-    // `Main.UpdateWorld_Time` (`Main.cs:18083`) — `Main.UpdateTime`
-    // runs after the entity half, never before it.
+    /// `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
+    /// the clock's own named stream carries the dawn/dusk event rolls.
+    fn time_phase(&mut self, _dt: f32) {
+    // `Main.UpdateWorld_Time` (`Main.cs:18363`, called at `:18075-18077`) —
+    // `Main.UpdateTime` runs after the entity half, never before it.
     self.phase("time");
     // F-06b: `Main.UpdateTime`'s rain/slime/event/travel block — now inside
     // the step-gated time phase (it used to ride the `!paused`-only weather
     // cluster, so a stepper-blocked frame still advanced it).
     // weather_383: `Main.UpdateTime` is one C# tick — it is called from the
-    // once-per-game-update `Main.cs:18087`, never per rendered frame — so the
-    // whole `UpdateTime` half (the rain/slime/event block, the credits roll,
-    // the time add with its boundary rolls and the post-add Moon-Lord/tax
-    // statements) rides a 60 Hz `FixedStepper` instead of the raw frame `dt`.
+    // once-per-game-update `UpdateWorld_Time` (`Main.cs:18075-18077`), never
+    // per rendered frame — so the whole `UpdateTime` half (the rain/slime/
+    // event block, the credits roll, the time add with its boundary rolls and
+    // the post-add Moon-Lord/tax statements) rides a 60 Hz `FixedStepper`
+    // instead of the raw frame `dt`.
+    // c0164 (AUDITS3): the outer `in_world_step_gate` already selects the C#
+    // `DoUpdateInWorld` ticks, so feed the accumulator its own fixed 1/60
+    // step: on a harness/bench `dt` far from 1/60 the old `step.tick(dt)`
+    // skipped the whole `time` phase or ran it several times per traced
+    // phase. One forced 1/60 step keeps exactly one `UpdateTime` per tick.
     // `Main.UpdateTimeRate` (`Main.cs:64960`) computes `Main.dayRate` at the
     // top of `UpdateTime`, BEFORE the day/night boundary clears a dial's
     // fast-forward flag; the tax pump (`:64997`) reads that pre-boundary
@@ -885,7 +894,7 @@ impl App {
         &mut self.time_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
     );
-    step.tick(dt, |s| {
+    step.tick(1.0 / 60.0, |s| {
         crate::world_sim::weather::update_world_time(self, s);
         // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
         // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
@@ -1028,16 +1037,18 @@ impl App {
     /// S1-B-3: the post-gate weather cluster (`Main.cs:17222`'s
     /// `Rain.MakeRain`, `:17228-17231`'s dayRate walks) — frozen while the
     /// pause gate holds, live on stepper-blocked frames.
-    fn weather_cluster(&mut self, dt: f32, screen: Vec2, world_tick: bool) {
-                    // `WorldGen.BackgroundsCache.UpdateFlashValues`
+    fn weather_cluster(&mut self, dt: f32, screen: Vec2) {
+                    // c0165 (AUDITS3) — `WorldGen.BackgroundsCache.UpdateFlashValues`
                     // (`Main.cs:17493`): the style-change flash decay, ahead
                     // of the `Rain.MakeRain` slot (`:17495`). The C# runs it
-                    // once per 60 Hz update, so it rides the world tick gate —
-                    // a per-frame call drained the 0.33 s flash in 0.14 s at
-                    // 144 fps.
-                    if world_tick {
-                        self.update_bg_flash_values();
-                    }
+                    // once per `DoUpdate` in the `!gamePaused` arm, ABOVE the
+                    // `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`
+                    // gate (`:17553`), so a stepper-blocked frame decays it
+                    // too. `weather_cluster` itself only runs under
+                    // `!paused`; the fused frame is one `DoUpdate` per
+                    // accepted tick (not one per display refresh), so an
+                    // unconditional call here is once per update like the C#.
+                    self.update_bg_flash_values();
                     self.phase("weather");
                     // F-06a: only the pre-gate weather half (MakeRain /
                     // updateCloudLayer / UpdateWeather / clouds / stars). The
@@ -1192,7 +1203,7 @@ impl App {
         // producer is `SceneState.Update` (one walk per 60 Hz update, not per
         // rendered frame), with `skipTransitions` still the pre-update value
         // there before `update_scene` clears it (`SceneState.cs:61`).
-        // `Main.cs:16841`: re-arm `PartySky.MultipleSkyWorkaroundFix` every
+        // `Main.cs:17116`: re-arm `PartySky.MultipleSkyWorkaroundFix` every
         // frame so a `dayRate == 0` tick still advances the sky once
         // (`PartySky.cs:127-131`) instead of freezing it (B8/F6).
         self.event_skies.arm_party_workaround();
@@ -1341,21 +1352,21 @@ impl App {
         crate::popup_text::update_all(&mut self.popup_texts, target_scale, env, &sizes);
     }
 
-    /// `Main.cs:61818-61821`/`:61862` — the map countdown, export and
+    /// `Main.cs:63522-63529`/`:63566` — the map countdown, export and
     /// `MapUpdateQueue.Update` run from `DoDraw`, so they are NOT frozen by
     /// the update pause gate (only the reveal consume arm checks
-    /// `!gamePaused`, `:61886`).
+    /// `!gamePaused`, `:63590`).
     fn map_phase(&mut self, dt: f32) {
                     self.phase("map");
                     if let Some(m) = self.map.as_mut() {
     // `Main.mapTimeMax` (`Main.cs:801`) — the gfx-quality
-    // budget the countdown re-arms from (`:61818-61821`).
+    // budget the countdown re-arms from (`:63522-63529`).
     m.map_time_max = self.gfx_quality.map_time_max;
     if self.light_mode != tr_core::lighting::LightMode::Color {
         // S1-E-19 wave B: the legacy engine exports from its own
         // `ProcessArea` (`LegacyLighting.cs:341-358`, wired in
         // `frame/draw.rs`); the update side only runs the per-frame
-        // `Main.mapTime` countdown (`Main.cs:61818-61821`). The modern
+        // `Main.mapTime` countdown (`Main.cs:63522-63529`). The modern
         // `ExportToMiniMap` countdown lives inside `WorldMap::update`.
         m.tick_map_time();
     } else {
@@ -1370,14 +1381,27 @@ impl App {
             Some(&self.scene_metrics),
         );
     }
-    // `PingMapLayer.Draw`'s expiry (`PingMapLayer.cs:34-45`): the markers
-    // older than 15 s drop while the map overlay is UP — the C# only ages
-    // them from the draw pass, so a closed map never consumes the timer
-    // (a13-world-03-4).
-    if m.open {
+    // c0169 (AUDITS3) — `PingMapLayer.Draw`'s expiry (`PingMapLayer.cs:35-46`):
+    // the C# registers `Pings` in `MapIcons` (`Main.cs:378-381`), and
+    // `MapIcons.Draw` runs from `DrawMap` for the style-2 overlay
+    // (`Main.cs:57143`), the style-1 minimap (`:57223`) and the fullscreen
+    // map (`:57528`). The 15 s expiry therefore ticks whenever any map style
+    // is drawn, not only while the fullscreen map is open. Mirror the
+    // draw-side gates (`frame/draw.rs`): `DrawMap`'s own `!mapEnabled ||
+    // !mapReady` head (`Main.cs:56783`), `!no_hud()`, and for the minimap the
+    // `!hideUI` / bestiary coverage of interface layer 16.
+    let map_drawn = self.settings.map_enabled
+        && self.menu.is_none()
+        && self.front.is_none()
+        && !crate::env::no_hud()
+        && m.map_ready
+        && (m.open
+            || self.map_style == 2
+            || (self.map_style == 1 && !self.hide_ui && !self.bestiary_open));
+    if map_drawn {
         m.age_pings(dt);
     }
-    // `MapUpdateQueue.Update()` (`Main.cs:61862`): the edit-side
+    // `MapUpdateQueue.Update()` (`Main.cs:63566`): the edit-side
     // refresh drains through `WorldMap.UpdateType`; the changed
     // tiles re-upload (`MapRenderer.QueueChange`'s analog). The drain
     // carries `Main.sectionManager.TileLoaded` (`WorldMap.cs:81-84`).
@@ -1397,14 +1421,14 @@ impl App {
                     }
     }
 
-    /// `Main.cs:61863-61899` — the reveal queue's driver, on the DRAW half
-    /// (`DoDraw`, after `MapUpdateQueue.Update()` `:61862` — the call site
+    /// `Main.cs:63566-63604` — the reveal queue's driver, on the DRAW half
+    /// (`DoDraw`, after `MapUpdateQueue.Update()` `:63566` — the call site
     /// is `frame/draw.rs`, W4-f46 salvage per research/84 §3): the sweep
-    /// (`:61865`) gates only on `!gameMenu && !generatingWorld`, so it
+    /// (`:63569`) gates only on `!gameMenu && !generatingWorld`, so it
     /// keeps walking while paused; only the `updateMap` consume arm
-    /// (`:61886`) checks `!gamePaused`. The draw site's in-world gate
+    /// (`:63590`) checks `!gamePaused`. The draw site's in-world gate
     /// implies the menu/gen gates; the staged `.map` upload (`load_map`)
-    /// rides the `!Main.loadMap` gate (`:61863`). The field-borrow shape:
+    /// rides the `!Main.loadMap` gate (`:63567`). The field-borrow shape:
     /// the draw region's 55-field destructure holds `map`/`world`/
     /// `settings` out of `&mut self` reach, so the call site passes the
     /// parts; `section_manager`/`debug_unlock_map` stay disjoint `self`
@@ -1421,13 +1445,13 @@ impl App {
         gpu: &tr_render::Gpu,
     ) {
         if !Self::map_reveal_load_gate(map) {
-            return; // `:61863`'s `!Main.loadMap` — blocks the WHOLE block
+            return; // `:63567`'s `!Main.loadMap` — blocks the WHOLE block
         }
         // `MapRenderer.checkMap` (`MapRenderer.cs:322`, inside
         // `DrawToMap_Section`): the target exists before the first paint —
         // `ensure_map_texture` is idempotent, so it arms ahead of the walk
         // even when `mapEnabled` is off (the C# sweep gates on menu/gen
-        // only, `Main.cs:61865`).
+        // only, `Main.cs:63569`).
         r.ensure_map_texture(gpu, world.width as u32, world.height as u32);
         // `Main.cs:63575-63582`: the 5 ms Stopwatch window wraps the WHOLE
         // `GetNextMapDraw` + `DrawToMap_Section` body — the paint is inside the
@@ -1435,7 +1459,7 @@ impl App {
         // old separate unbudgeted paint loop billed only the field sweep).
         {
             let mut paint = |m: &mut crate::map::WorldMap, x: i32, y: i32| {
-                // `:61877`/`Main.cs:63575`: `MapRenderer.DrawToMap_Section(x,
+                // `:63581`/`Main.cs:63575`: `MapRenderer.DrawToMap_Section(x,
                 // y)` — the section's row-major colour cache blits into the map
                 // texture (`MapRenderer.cs:306-355`, W4-f46 salvage).
                 m.draw_to_map_section(r, gpu, world, x, y);
@@ -1447,21 +1471,21 @@ impl App {
                 debug_unlock_map,
                 world,
                 player_pos,
-                5.0, // `:61871`'s 5 ms `Stopwatch`
+                5.0, // `:63575`'s 5 ms `Stopwatch`
                 Some(paint_ref),
             );
         }
         Self::map_reveal_consume_fields(map, section_manager, map_enabled, paused);
     }
 
-    /// `Main.cs:61863`: the driver's `!Main.loadMap` head gate — a staged
+    /// `Main.cs:63567`: the driver's `!Main.loadMap` head gate — a staged
     /// `.map` upload blocks the WHOLE block (sweep + consume). Shared by
     /// the live path and the GPU-free witness.
     pub(crate) fn map_reveal_load_gate(map: &Option<crate::map::WorldMap>) -> bool {
         map.as_ref().is_some_and(|m| !m.load_map)
     }
 
-    /// The `updateMap` / `ChangesQueued` consumer (`Main.cs:61886-61898`),
+    /// The `updateMap` / `ChangesQueued` consumer (`Main.cs:63590-63603`),
     /// GPU-free — the driver's flag-lifecycle half; the witnesses exercise
     /// it without a renderer (the live path calls the field form directly).
     #[cfg(test)]
@@ -1483,7 +1507,7 @@ impl App {
     ) {
         // `MapRenderer.DrawToMap`'s first gate (`MapRenderer.cs:130-133`):
         // `!Main.mapEnabled` returns before any queue work — the
-        // `updateMap` slot still nulls (`Main.cs:61894` runs after the
+        // `updateMap` slot still nulls (`Main.cs:63598` runs after the
         // call), but the change lists keep their entries.
         // W4-f46 salvage (research/84 §3): the C# `else if (ChangesQueued)`
         // attaches to the WHOLE `HasValue && !gamePaused` condition — a
@@ -1491,19 +1515,19 @@ impl App {
         // empty-rect draw. The old `if paused { return }` skipped it.
         let consume = map.as_ref().is_some_and(|m| m.update_map.is_some()) && !paused;
         if consume {
-            // `:61888-61892`: the `refreshMap` consume rides INSIDE the
+            // `:63592-63596`: the `refreshMap` consume rides INSIDE the
             // `updateMap.HasValue && !gamePaused` arm, BEFORE the DrawToMap
             // call — clear the flag, reset the section sweep, then draw.
             // The C# runs these regardless of `mapEnabled` (the gate is
             // inside DrawToMap).
             if map.as_ref().is_some_and(|m| m.refresh_map) {
                 if let Some(m) = map.as_mut() {
-                    m.refresh_map = false; // `:61890`
+                    m.refresh_map = false; // `:63594`
                 }
-                section_manager.clear_map_draw(); // `:61891`
+                section_manager.clear_map_draw(); // `:63595`
             }
             if let Some(m) = map.as_mut() {
-                // `MapRenderer.DrawToMap(updateMap.Value)` (`:61893`):
+                // `MapRenderer.DrawToMap(updateMap.Value)` (`:63597`):
                 // the port's texture sync rides the dirty list in
                 // `prepare`; the queue half clears the change lists and
                 // completes the staged upload (`MapRenderer.cs:148-160`,
@@ -1511,10 +1535,10 @@ impl App {
                 if map_enabled {
                     m.draw_to_map_queues();
                 }
-                m.update_map = None; // `:61894`
+                m.update_map = None; // `:63598`
             }
         } else if map.as_ref().is_some_and(|m| m.changes_queued()) {
-            // `:61896-61898`: `else if (MapRenderer.ChangesQueued)` →
+            // `:63600-63603`: `else if (MapRenderer.ChangesQueued)` →
             // `DrawToMap(Rectangle.Empty)` — runs while paused too (the
             // pause blocked the first arm) and whenever no rect is armed;
             // same queue drain, no area walk.
@@ -1526,13 +1550,13 @@ impl App {
         }
     }
 
-    /// The GPU-free STATE half of the sweep (`Main.cs:61867-61883`): mark
+    /// The GPU-free STATE half of the sweep (`Main.cs:63571-63587`): mark
     /// sections drawn, unlock each while `DebugOptions.unlockMap != 0 &&
     /// SectionLoaded`, zero the option on an empty pass without a pending
     /// refresh. Returns the drawn sections for the paint wrapper; the
     /// witnesses exercise this core (no renderer needed — the live path
     /// calls the field form directly). `budget_ms`
-    /// stands in for the C# `Stopwatch`'s 5 ms (`:61871`) — the driver
+    /// stands in for the C# `Stopwatch`'s 5 ms (`:63575`) — the driver
     /// passes 5.0; a test passes a large budget to drain the whole spiral
     /// in one call (W4-f46 salvage, research/84 §3).
     #[cfg(test)]
@@ -1574,14 +1598,14 @@ impl App {
             let Some((x, y)) = section_manager.get_next_map_draw(player_pos) else {
                 break;
             };
-            // `:61873-61876`: `DebugOptions.unlockMap != 0 &&
+            // `:63577-63580`: `DebugOptions.unlockMap != 0 &&
             // Main.sectionManager.SectionLoaded(x, y)`.
             if *debug_unlock_map != 0 && section_manager.section_loaded(x, y) {
                 if let Some(m) = map.as_mut() {
                     m.unlock_section(world, x, y, *debug_unlock_map == 2);
                 }
             }
-            // `:61877`: `MapRenderer.DrawToMap_Section(x, y)` inside the
+            // `:63581`: `MapRenderer.DrawToMap_Section(x, y)` inside the
             // timed body — a slow paint consumes the remaining budget.
             if let Some(paint) = paint.as_deref_mut() {
                 if let Some(m) = map.as_mut() {
@@ -1591,7 +1615,7 @@ impl App {
             drawn.push((x, y));
             num3 += 1;
         }
-        // `:61880-61883`: the exhausted sweep disarms the debug option
+        // `:63584-63587`: the exhausted sweep disarms the debug option
         // unless a refresh is still pending.
         let refresh = map.as_ref().is_some_and(|m| m.refresh_map);
         if num3 == 0 && !refresh {
@@ -1745,7 +1769,7 @@ impl App {
             // are pre-gate and now BEFORE the entity step, so the players/NPCs
             // read the weather state C# has already advanced. The
             // `Main.UpdateTime` half moved to `time_phase` (F-06b).
-            self.weather_cluster(dt, screen, step_allowed);
+            self.weather_cluster(dt, screen);
             // S1-P-i55 / a13-world-04-7 — `Main.LocalGolfState.Update()`
             // (`Main.cs:17494`): once per frame AFTER the pause gate and
             // BEFORE `WorldUpdateStepper.ShouldUpdateWorld()` (`:17553`), so a
@@ -1811,21 +1835,21 @@ impl App {
             self.party_opacity_phase();
         }
         // W4-f46 salvage (research/84 §3): the reveal driver
-        // (`Main.cs:61863-61899`) sits in `DoDraw`, after
-        // `MapUpdateQueue.Update()` (`:61862`) - the call moved to the
+        // (`Main.cs:63566-63604`) sits in `DoDraw`, after
+        // `MapUpdateQueue.Update()` (`:63566`) - the call moved to the
         // draw half (`frame/draw.rs`, ahead of `WorldMap::prepare`).
         if step_allowed {
             self.camera_scene_tail(dt, screen);
         }
-        // B2/F4: `Main.mapTime--` (`Main.cs:61818-61821`),
-        // `MapUpdateQueue.Update()` (`:61862`) and the map export live in
+        // B2/F4: `Main.mapTime--` (`Main.cs:63522-63529`),
+        // `MapUpdateQueue.Update()` (`:63566`) and the map export live in
         // `DoDraw`, which keeps running under an auto-pause; only the reveal
-        // driver's `updateMap` consume arm checks `!gamePaused` (`:61886`).
+        // driver's `updateMap` consume arm checks `!gamePaused` (`:63590`).
         // So the map half must not sit under the update pause gate.
         // a13-world-04-5: it also runs AFTER the step-gated camera/scene tail
         // — the C# camera walks are inside `DoUpdateInWorld_Inner`
         // (`Main.cs:18094-18096`), the map block in `DoDraw`
-        // (`:61818-61821`, `:61862`), so pan/lerp/scene come first and the
+        // (`:63522-63529`, `:63566`), so pan/lerp/scene come first and the
         // countdown/queue drain last (the map's scene snapshot is the
         // post-`SceneState.Update` view).
         self.map_phase(dt);
@@ -1837,7 +1861,7 @@ impl App {
     /// The draw-half pre-snapshot spine (S1-B-8 phase 2): the drawn-flag,
     /// the surface-background cross-fade and the single draw-time camera walk
     /// (the C#'s named steps between the world branch and the draw region,
-    /// `Main.cs:61832`). The net receive (`poll_net` / `net_interp_tick`) is
+    /// `Main.cs:63536`). The net receive (`poll_net` / `net_interp_tick`) is
     /// NOT here: `Netplay.UpdateInMainThread` (`Main.cs:17170`) consumes the
     /// packets at the top of the update, so `frame()` owns it. The pure field
     /// snapshots between them stay inline in the orchestrator — they are the
@@ -1865,12 +1889,12 @@ impl App {
             // the camera snaps/lerps/clamps at DRAW time, ahead of every read
             // this frame's render makes of it — the update half above kept the
             // previous frame's position (the C#'s update reads it too).
-            // E6-7: the C# calls it ONCE (`Main.cs:61832`); the old duplicate
+            // E6-7: the C# calls it ONCE (`Main.cs:63536`); the old duplicate
             // pair doubled the lerp/decay rate.
             let mut camera_state = std::mem::take(&mut self.camera_state);
             crate::world_sim::camera::update_camera_at_draw(self, &mut camera_state);
             self.camera_state = camera_state;
-            // `Main.cs:61841`: `FindWaterfalls(instantBGTransitionCounter ==
+            // `Main.cs:63545`: `FindWaterfalls(instantBGTransitionCounter ==
             // 10)` right after the draw-time camera update (E6-12 — the scan
             // now runs once per drawn frame, not on the 60 Hz accumulator).
             let (sw, sh) = self.screen_size();
@@ -1910,11 +1934,11 @@ mod w4_e18_reveal_driver_tests {
     }
 
     /// W4-e18 first half (written, not run — code-only): the sweep
-    /// (`Main.cs:61871-61879`) walks `GetNextMapDraw` and marks each section
+    /// (`Main.cs:63575-63583`) walks `GetNextMapDraw` and marks each section
     /// drawn; with `DebugOptions.unlockMap != 0` it reveals every loaded
-    /// section (`:61873-61876`). The 2x2 grid exhausts in one 5 ms pass —
+    /// section (`:63577-63580`). The 2x2 grid exhausts in one 5 ms pass —
     /// the option zeroes only on the NEXT pass, where `num3 == 0`
-    /// (`:61880-61883`): the frame that draws the last sections keeps it.
+    /// (`:63584-63587`): the frame that draws the last sections keeps it.
     #[test]
     fn w4_e18_the_sweep_walks_and_reveals_every_loaded_section() {
         let mut app = rig();
@@ -1932,7 +1956,7 @@ mod w4_e18_reveal_driver_tests {
         let m = app.map.as_ref().unwrap();
         assert!(m.tiles.iter().any(|t| t.light > 0), "the unlock arm revealed");
         // The pass that drew the last sections had num3 > 0 — the option
-        // stays armed until an empty pass (`:61880`).
+        // stays armed until an empty pass (`:63584`).
         assert_eq!(app.debug_unlock_map, 1);
         assert!(app.map_reveal_sweep_core(10_000.0).is_empty());
         assert_eq!(app.debug_unlock_map, 0, "the empty pass zeroes it");
@@ -1940,7 +1964,7 @@ mod w4_e18_reveal_driver_tests {
 
     /// W4-e18 first half (written, not run — code-only): an EMPTY sweep pass
     /// does NOT zero `DebugOptions.unlockMap` while a refresh is pending
-    /// (`:61880`'s `&& !Main.refreshMap`); clearing the refresh lets the
+    /// (`:63584`'s `&& !Main.refreshMap`); clearing the refresh lets the
     /// next empty pass zero it.
     #[test]
     fn w4_e18_a_pending_refresh_keeps_the_debug_option_armed() {
@@ -1956,9 +1980,9 @@ mod w4_e18_reveal_driver_tests {
     }
 
     /// W4-e18 first half (written, not run — code-only): the `updateMap`
-    /// consume (`Main.cs:61886-61894`) — with `refreshMap` armed it clears
-    /// the flag and resets the section sweep (`ClearMapDraw`, `:61890-61891`)
-    /// BEFORE the draw, then nulls `updateMap` (`:61894`). The reset refills
+    /// consume (`Main.cs:63590-63598`) — with `refreshMap` armed it clears
+    /// the flag and resets the section sweep (`ClearMapDraw`, `:63594-63595`)
+    /// BEFORE the draw, then nulls `updateMap` (`:63598`). The reset refills
     /// the budget so the next sweep re-walks from the player's section.
     #[test]
     fn w4_e18_the_refresh_consume_resets_the_sweep_and_nulls_update_map() {
@@ -1971,8 +1995,8 @@ mod w4_e18_reveal_driver_tests {
         m.update_map = Some([40, 40, 100, 60]);
         app.map_reveal_consume(false);
         let m = app.map.as_ref().unwrap();
-        assert!(!m.refresh_map, "`:61890`");
-        assert!(m.update_map.is_none(), "`:61894`");
+        assert!(!m.refresh_map, "`:63594`");
+        assert!(m.update_map.is_none(), "`:63598`");
         // ClearMapDraw refilled the budget + cleared the drawn bits.
         assert!(!app.section_manager.map_section_drawn(0, 0));
         assert_eq!(app.section_manager.sections_left(), 4, "the budget refilled");
@@ -1980,10 +2004,10 @@ mod w4_e18_reveal_driver_tests {
 
     /// W4-e18 first half, EXTENDED by the W4-f46 union (written, not run —
     /// code-only, research/84 §7): while paused the sweep still runs
-    /// (`:61865` gates only menu/gen) but the `updateMap` consume is
-    /// skipped (`:61886`'s `!Main.gamePaused`) — the slot stays armed and
+    /// (`:63569` gates only menu/gen) but the `updateMap` consume is
+    /// skipped (`:63590`'s `!Main.gamePaused`) — the slot stays armed and
     /// `refreshMap` is not consumed. The `else if (ChangesQueued)` arm
-    /// (`:61896-61898`) attaches to the WHOLE condition: a paused frame
+    /// (`:63600-63603`) attaches to the WHOLE condition: a paused frame
     /// with queued changes STILL drains them (the f46 fall-through).
     #[test]
     fn w4_e18_paused_skips_the_consume_but_not_the_sweep() {
@@ -2009,7 +2033,7 @@ mod w4_e18_reveal_driver_tests {
     }
 
     /// W4-e18 first half (written, not run — code-only): the staged `.map`
-    /// upload gate (`Main.cs:61863`'s `!Main.loadMap`) blocks the whole
+    /// upload gate (`Main.cs:63567`'s `!Main.loadMap`) blocks the whole
     /// driver while `load_map` is armed — no sweep, no consume.
     #[test]
     fn w4_e18_the_load_map_gate_blocks_the_driver() {
@@ -2019,7 +2043,7 @@ mod w4_e18_reveal_driver_tests {
         m.update_map = Some([40, 40, 100, 60]);
         // The gate predicate refuses — the driver returns before BOTH
         // halves (the GPU wrapper's first `if` reads this same fn).
-        assert!(!App::map_reveal_load_gate(&app.map), "`:61863`'s !Main.loadMap");
+        assert!(!App::map_reveal_load_gate(&app.map), "`:63567`'s !Main.loadMap");
         assert!(!app.section_manager.map_section_drawn(0, 0), "no sweep");
         assert!(app.map.as_ref().unwrap().update_map.is_some(), "no consume");
         // The tail's `loadMap = false` (`MapRenderer.cs:198`) lifts it.
@@ -2029,8 +2053,8 @@ mod w4_e18_reveal_driver_tests {
 
     /// W4-e18 first half (written, not run — code-only): `DrawToMap`'s first
     /// gate is `Main.mapEnabled` (`MapRenderer.cs:130-133`). With the map
-    /// disabled the `refreshMap` consume still runs (`Main.cs:61888-61892`
-    /// sits OUTSIDE DrawToMap) and `updateMap` still nulls (`:61894` runs
+    /// disabled the `refreshMap` consume still runs (`Main.cs:63592-63596`
+    /// sits OUTSIDE DrawToMap) and `updateMap` still nulls (`:63598` runs
     /// after the call), but the change lists keep their entries — the
     /// queue drain is skipped.
     #[test]
@@ -2047,7 +2071,7 @@ mod w4_e18_reveal_driver_tests {
         app.map_reveal_consume(false);
         let m = app.map.as_ref().unwrap();
         assert!(!m.refresh_map, "the refresh consume runs regardless");
-        assert!(m.update_map.is_none(), "`:61894` nulls after the call");
+        assert!(m.update_map.is_none(), "`:63598` nulls after the call");
         assert!(m.changes_queued(), "the disabled DrawToMap keeps the lists");
         // Enabling lets the next consume drain them.
         app.settings.map_enabled = true;
@@ -2185,5 +2209,173 @@ mod fix_f207_tests {
             chest < wind,
             "`Main.cs:18090` Chest.UpdateChestFrames() must run before `:18091` _ambientWindSys.Update()"
         );
+    }
+}
+
+/// F573 (AUDIT 3) witnesses for the `app/frame/world.rs` clusters.
+#[cfg(test)]
+mod fix_f573_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::player::Player;
+    use glam::Vec2;
+    use winit::keyboard::KeyCode;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app
+    }
+
+    fn seed_dust(app: &mut crate::app::App) -> Vec2 {
+        let camera = app.camera;
+        let slot = &mut app.dust.slots_mut()[0];
+        *slot = tr_core::particles::Dust {
+            dust_index: 0,
+            position: camera,
+            velocity: Vec2::new(2.0, 0.0),
+            no_gravity: true,
+            scale: 1.0,
+            active: true,
+            dust_type: 9999,
+            alpha: 255,
+            first_frame: false,
+            ..Default::default()
+        };
+        slot.position
+    }
+
+    /// c0164 — `UpdateWorld_Dust` (`Main.cs:18063-18066`) and `UpdateWorld_Time`
+    /// (`Main.cs:18075-18077` -> `:18363`) run once per `DoUpdateInWorld` tick,
+    /// and the outer `in_world_step_gate` already selects those ticks. The
+    /// inner `FixedStepper` must therefore advance exactly one 1/60 step per
+    /// phase call regardless of the frame `dt` (no skip on dt < 1/60, no
+    /// multi-step on dt > 1/60).
+    #[test]
+    fn fix_f573_dust_and_time_phases_tick_once_per_gated_world_step() {
+        let mut app = in_world_app();
+        let start = seed_dust(&mut app);
+        app.dust_phase(0.001);
+        let d_small = app.dust.slots()[0].position.x - start.x;
+        let start = seed_dust(&mut app);
+        app.dust_phase(0.1);
+        let d_large = app.dust.slots()[0].position.x - start.x;
+        assert!(
+            (d_small - 2.0).abs() < 1e-4,
+            "dt < 1/60 still ticks dust once (dx {d_small})"
+        );
+        assert!(
+            (d_large - d_small).abs() < 1e-4,
+            "dt > 1/60 ticks dust once, not six times (dx {d_large} vs {d_small})"
+        );
+
+        let mut t = in_world_app();
+        t.world.time = 1000.0;
+        t.time_phase(0.001);
+        let dt_small = t.world.time - 1000.0;
+        t.world.time = 1000.0;
+        t.time_phase(0.1);
+        let dt_large = t.world.time - 1000.0;
+        assert!(
+            dt_small > 0.0,
+            "dt < 1/60 still ticks the clock once ({dt_small})"
+        );
+        assert!(
+            (dt_large - dt_small).abs() < 1e-6,
+            "dt > 1/60 ticks the clock once, not six times ({dt_large} vs {dt_small})"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+
+    /// c0165 — `WorldGen.BackgroundsCache.UpdateFlashValues` (`Main.cs:17493`)
+    /// runs in the `!gamePaused` arm ABOVE the
+    /// `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()` gate
+    /// (`Main.cs:17553`), so a stepper-blocked frame still decays the flash.
+    #[test]
+    fn fix_f573_bg_flash_decays_on_a_stepper_blocked_frame() {
+        let mut app = in_world_app();
+        app.bg_flash.update_cache(&app.world); // first snapshot: no flash
+        let mut styles = app.world.forest_bg_styles;
+        styles[0] = styles[0].wrapping_add(1);
+        app.world.forest_bg_styles = styles;
+        app.bg_flash.update_cache(&app.world);
+        assert_eq!(app.bg_flash.get_flash_power(0), 1.0, "change latches 1.0");
+
+        app.stepper.toggle_paused(app.game_update_count);
+        app.keys.insert(KeyCode::End);
+        let before = app.game_update_count;
+        app.frame();
+        assert_eq!(
+            app.game_update_count, before,
+            "held frame 1 is stepper-blocked (WorldUpdateStepper.cs:17-37)"
+        );
+        let power = app.bg_flash.get_flash_power(0);
+        assert!(
+            (power - 0.95).abs() < 1e-6,
+            "UpdateFlashValues decays by 0.05 even on a blocked world tick (power {power})"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+
+    /// c0169 — `Pings` is registered in `MapIcons` (`Main.cs:378-381`), whose
+    /// `Draw` runs from `DrawMap` for the style-2 overlay (`Main.cs:57143`),
+    /// the style-1 minimap (`:57223`) and the fullscreen map (`:57528`);
+    /// `PingMapLayer.Draw` (`PingMapLayer.cs:35-46`) expires markers after
+    /// 15 s whenever the map is drawn, not only while it is fullscreen-open.
+    #[test]
+    fn fix_f573_pings_age_when_any_map_style_is_drawn() {
+        let mut app = in_world_app();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.settings.map_enabled = true;
+        app.map_style = 1;
+        {
+            let m = app.map.as_mut().unwrap();
+            m.map_ready = true;
+            m.open = false;
+            m.add_ping([10.0, 10.0]);
+        }
+        app.map_phase(0.25);
+        let age = app.map.as_ref().unwrap().pings[0].1;
+        assert!(
+            (age - 0.25).abs() < 1e-6,
+            "style-1 minimap ages pings ({age})"
+        );
+        app.map_style = 2;
+        app.map_phase(0.25);
+        let age = app.map.as_ref().unwrap().pings[0].1;
+        assert!(
+            (age - 0.5).abs() < 1e-6,
+            "style-2 overlay ages pings ({age})"
+        );
+        app.map_style = 0;
+        app.map.as_mut().unwrap().open = true;
+        app.map_phase(0.25);
+        let age = app.map.as_ref().unwrap().pings[0].1;
+        assert!(
+            (age - 0.75).abs() < 1e-6,
+            "fullscreen map ages pings ({age})"
+        );
+        app.map.as_mut().unwrap().open = false;
+        app.map_phase(1.0);
+        let age = app.map.as_ref().unwrap().pings[0].1;
+        assert!(
+            (age - 0.75).abs() < 1e-6,
+            "closed map with mapStyle 0 does not age pings ({age})"
+        );
+        app.map_style = 1;
+        app.hide_ui = true;
+        app.map_phase(1.0);
+        let age = app.map.as_ref().unwrap().pings[0].1;
+        assert!(
+            (age - 0.75).abs() < 1e-6,
+            "F11-hidden minimap does not age pings ({age})"
+        );
+        app.hide_ui = false;
+        app.map_phase(20.0);
+        assert!(
+            app.map.as_ref().unwrap().pings.is_empty(),
+            "the 15 s expiry drops the marker on a drawn map"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
     }
 }
