@@ -805,22 +805,63 @@ pub fn detail_slot_rect(l: &Layout) -> [f32; 4] {
     [l.detail[0], l.detail[1], 52.0, 52.0]
 }
 
+/// The search-hit layout with the active station filter's title width
+/// (`NewCraftingUI.UpdateText`, `NewCraftingUI.cs:419-427`): one tree serves
+/// draw and hit tests, so an open filter must inset the search bar identically.
+fn search_layout(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+) -> Layout {
+    layout(screen, title_width(lookups, filter), false)
+}
+
 /// The search area's three click targets (`UIWrappedSearchBar.cs:102-150`):
 /// the magnifier button, the box panel (the whole `UISearchBar` area) and the
 /// cancel button. `in_rect` is the port's `Rectangle.Contains` convention
 /// (`UIElement.ContainsPoint`, `UIElement.cs:354-357`).
+///
+/// The `_for` forms take the active `CraftingFilter`; the plain forms keep
+/// the unfiltered layout (`filter == None`).
 pub fn search_button_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups, None), false);
+    search_button_hit_for(screen, lookups, None, mouse)
+}
+
+pub fn search_button_hit_for(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+    mouse: Vec2,
+) -> bool {
+    let l = search_layout(screen, lookups, filter);
     in_rect(mouse, l.search_button)
 }
 
 pub fn search_box_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups, None), false);
+    search_box_hit_for(screen, lookups, None, mouse)
+}
+
+pub fn search_box_hit_for(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+    mouse: Vec2,
+) -> bool {
+    let l = search_layout(screen, lookups, filter);
     in_rect(mouse, l.search_box)
 }
 
 pub fn search_cancel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups, None), false);
+    search_cancel_hit_for(screen, lookups, None, mouse)
+}
+
+pub fn search_cancel_hit_for(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+    mouse: Vec2,
+) -> bool {
+    let l = search_layout(screen, lookups, filter);
     in_rect(mouse, l.search_cancel)
 }
 
@@ -1864,12 +1905,26 @@ pub(crate) fn panel_transition(panel_state: bool) -> (bool, bool) {
 /// filter tab handler). Returns only the newly-entered elements, so the caller
 /// plays sound 12 once per entry. Bit 0 = magnifier, bit 1 = cancel (the C#
 /// fires that one twice), bits 2..=12 = tabs 0..=10.
+///
+/// The plain form keeps the unfiltered layout; [`hover_sound_cues_for`] takes
+/// the active station filter (`NewCraftingUI.UpdateText`, `:419-427`).
 pub(crate) fn hover_sound_cues(
     screen: Vec2,
     lookups: &assets::Lookups,
     mouse: Vec2,
 ) -> u32 {
-    let l = layout(screen, title_width(lookups, None), false);
+    hover_sound_cues_for(screen, lookups, None, mouse)
+}
+
+/// Filter-aware [`hover_sound_cues`]: the magnifier's hover bit rides the same
+/// filtered layout as the draw pass (`search_layout`).
+pub(crate) fn hover_sound_cues_for(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+    mouse: Vec2,
+) -> u32 {
+    let l = search_layout(screen, lookups, filter);
     let mut now = 0u32;
     if in_rect(mouse, l.search_button) {
         now |= 1 << 0;
@@ -2834,6 +2889,71 @@ mod tests {
             Vec2::new(l.search_cancel[0] + 1.0, l.search_cancel[1] + 1.0)
         ));
         assert!(!search_box_hit(screen, &lookups, Vec2::new(0.0, 0.0)));
+    }
+
+    /// `NewCraftingUI.UpdateText` (`NewCraftingUI.cs:419-427`): an active
+    /// station filter retitles the panel (`_filter.GetWindowDescription()`)
+    /// and right-insets the search bar by the measured title, so the hit boxes
+    /// and the hover cue must be built from the same filtered layout as draw.
+    #[test]
+    fn the_station_filter_title_re_insets_the_search_hit_boxes() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let screen = Vec2::new(1600.0, 900.0);
+        let lookups = assets::Lookups::default();
+        let filter = crate::craft::CraftingFilter::Station { tile: 18 };
+        let plain = layout(screen, title_width(&lookups, None), false);
+        let filtered = layout(screen, title_width(&lookups, Some(&filter)), false);
+        assert!(
+            title_width(&lookups, Some(&filter)) > title_width(&lookups, None),
+            "the work-bench title is wider than Lang.inter[25]"
+        );
+        // Wider title -> narrower bar -> the search row's left edge moves right.
+        let moved = filtered.search_button[0] - plain.search_button[0];
+        assert!(
+            moved > 22.0,
+            "the filtered title must move the magnifier clear of the unfiltered button"
+        );
+        let button = Vec2::new(
+            filtered.search_button[0] + 1.0,
+            filtered.search_button[1] + 1.0,
+        );
+        assert!(search_button_hit_for(screen, &lookups, Some(&filter), button));
+        assert!(
+            !search_button_hit(screen, &lookups, button),
+            "the unfiltered layout puts the magnifier elsewhere"
+        );
+        // A point in the unfiltered box that the filtered bar no longer covers:
+        // the stale helper says box, the filtered one does not.
+        let stale_box = Vec2::new(plain.search_box[0] + 1.0, plain.search_box[1] + 1.0);
+        assert!(search_box_hit(screen, &lookups, stale_box));
+        assert!(!search_box_hit_for(screen, &lookups, Some(&filter), stale_box));
+        let box = Vec2::new(filtered.search_box[0] + 1.0, filtered.search_box[1] + 1.0);
+        assert!(search_box_hit_for(screen, &lookups, Some(&filter), box));
+        // The cancel cross is anchored to the box's right edge, which does not
+        // move with the title width.
+        assert_eq!(filtered.search_cancel, plain.search_cancel);
+        let cancel = Vec2::new(
+            filtered.search_cancel[0] + 1.0,
+            filtered.search_cancel[1] + 1.0,
+        );
+        assert!(search_cancel_hit_for(screen, &lookups, Some(&filter), cancel));
+        assert!(search_cancel_hit(screen, &lookups, cancel));
+        // The magnifier's hover bit follows the same filtered rect.
+        reset_hover_latches();
+        assert_ne!(
+            hover_sound_cues_for(screen, &lookups, Some(&filter), button) & 1,
+            0
+        );
+        reset_hover_latches();
+        assert_eq!(
+            hover_sound_cues(screen, &lookups, button) & 1,
+            0,
+            "the unfiltered magnifier is inset to the right of the filtered one"
+        );
+        reset_hover_latches();
     }
 
     /// Task 10: `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:399-415`)
