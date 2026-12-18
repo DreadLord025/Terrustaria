@@ -11,7 +11,7 @@ use crate::app::flow::{FlowClick, FrontScreen, next_flow_state};
 use crate::app::{App, NetRole};
 use crate::chest;
 use crate::craft;
-use crate::item::{EMPTY_SLOT, HOTBAR, ItemSlot, MAX_STACK};
+use crate::item::{EMPTY_SLOT, HOTBAR, ItemSlot};
 use crate::menu;
 use crate::net;
 use crate::registry;
@@ -124,6 +124,24 @@ fn row_favorite_index(context: i32, k: usize) -> usize {
 /// (`ItemSlot.PickItemMovementAction` `:1369-1371`).
 fn is_coin_kind(kind: u16) -> bool {
     (71..=74).contains(&kind)
+}
+
+/// `DebugMessage`'s arguments slice (`Testing/ChatCommands/DebugMessage.cs:
+/// 44-47`): `Arguments = message.Substring(num + 1)` — the raw remainder
+/// after the command's first space, never trimmed. The C# guard
+/// `num < message.Length - 1` drops a trailing space with no argument, which
+/// is exactly the empty remainder `split_once` yields at the end of the
+/// string (`"loadout "` → `""`).
+fn chat_command_arguments(rest: &str) -> &str {
+    rest.split_once(' ').map_or("", |(_, r)| r)
+}
+
+std::thread_local! {
+    /// The search-button hover latch for the station-filter layout
+    /// (`NewCraftingUI.UpdateText`, `NewCraftingUI.cs:419-428` sets the bar's
+    /// width from the active filter's title; `ui::crafting::hover_sound_cues`
+    /// builds the unfiltered layout, so only its magnifier bit 0 moves).
+    static CRAFT_SEARCH_BUTTON_HOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The shop row as the `ItemSlot` the movement/stack gates read — the
@@ -1488,6 +1506,25 @@ impl App {
             self.minimap_hover = None;
             return;
         }
+        // `MinimapFrame.Update` (`MinimapFrame.cs:154-161`): every update
+        // clears the highlight flags first (`:154-156`), then returns when
+        // `PlayerInput.IgnoreMouseInterface` or `Main.LocalPlayer.controlTorch`
+        // is up — before the `buttonUnderMouse.IsHighlighted`/`mouseInterface`
+        // writes (`:163-164`), the hover and click cues (`:165-175`) and
+        // `Click()` (`:171`). `minimap_hover` is the port's `mouseInterface`
+        // suppression, `minimap_button_flag` the cleared `IsHighlighted` latch.
+        let ignore_mouse_interface = (self.swing > 0.0
+            || self.reuse_delay > 0.0
+            || self.pending_item_reuse
+            || self.player.as_ref().is_some_and(|p| p.channel))
+            && !self.game_paused; // `PlayerInput.cs:406-413`
+        if ignore_mouse_interface
+            || self.player.as_ref().is_some_and(|p| p.control_torch)
+        {
+            self.minimap_hover = None;
+            self.minimap_button_flag = None;
+            return;
+        }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         // `Main.MapScale` (`Main.cs:67297`, clamp `:4494`) — the same value the
@@ -1849,6 +1886,9 @@ impl App {
             self.audio.play_menu("Menu_Tick");
         }
         if !panel_visible {
+            // The filtered-layout search-button hover latch resets with the
+            // panel's `reset_hover_latches` (`OnActivate`).
+            CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
             if !closed_toggles {
                 return false;
             }
@@ -1894,7 +1934,28 @@ impl App {
         // vanilla plays sound 12 on the enter edge, not on the click (K2-10).
         // Bit 0 = magnifier, bit 1 = cancel (fired twice by the C#),
         // bits 2..=12 = filter tabs.
-        let cues = ui::crafting::hover_sound_cues(screen, &self.lookups, self.hud_pointer());
+        // `NewCraftingUI.UpdateText` (`NewCraftingUI.cs:419-428`): the search
+        // bar's width is inset by the ACTIVE station filter's title, the same
+        // `title_width_for(..., self.craft_filter.as_ref())` the draw passes
+        // (`:2422`, `frame/draw.rs:5164`). The hit rects and the magnifier
+        // hover bit follow that layout; cancel and the filter strip are fixed,
+        // so `hover_sound_cues`'s other bits stay valid.
+        let craft_l = ui::crafting::layout(
+            screen,
+            ui::crafting::title_width_for(&self.lookups, self.craft_filter.as_ref()),
+            false,
+        );
+        let pointer = self.hud_pointer();
+        let search_button_hit = ui::in_rect(pointer, craft_l.search_button);
+        let search_box_hit = ui::in_rect(pointer, craft_l.search_box);
+        let cancel_hit = ui::crafting::search_cancel_hit(screen, &self.lookups, pointer);
+        let mut cues = ui::crafting::hover_sound_cues(screen, &self.lookups, pointer) & !1;
+        if CRAFT_SEARCH_BUTTON_HOVER.with(|c| {
+            let prev = c.replace(search_button_hit);
+            search_button_hit && !prev
+        }) {
+            cues |= 1;
+        }
         if cues != 0 {
             self.audio.play_menu("Menu_Tick"); // SoundEngine.PlaySound(12)
             if cues & (1 << 1) != 0 {
@@ -1909,9 +1970,7 @@ impl App {
         // `crafting::SEARCH_TEXT` store is independent of the Journey
         // duplication bar's `journey.search` (`UICreativeInfiniteItemsDisplay
         // .cs:173-178`); neither mirrors the other.
-        let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
-            || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
-            || ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer());
+        let over_search = search_button_hit || search_box_hit || cancel_hit;
         // `Click_SearchArea`/`searchCancelButton_OnClick` are LEFT-only
         // (`UIWrappedSearchBar.cs:135-136`, `:148-149`); the box's right click
         // clears but never stops input (`SearchBox_OnRightClick:222-237`:
@@ -1921,17 +1980,15 @@ impl App {
         // RELEASE, and only on the element the press landed on while the
         // pointer is still inside it (`lastDown.ContainsPoint`). Record that
         // element on the press edge; the dispatch is on the release edge below.
-        let search_area = ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
-            || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer());
-        let cancel_hit = ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer());
-        let filter_hit = ui::crafting::filter_hit(screen, self.hud_pointer());
+        let search_area = search_button_hit || search_box_hit;
+        let filter_hit = ui::crafting::filter_hit(screen, pointer);
         if self.ui_left_press || self.ui_right_press {
             // `ui::crafting`'s encoded element: 0 = search area (left), 1 =
             // cancel (left), `2 + i` = filter tab `i` (left), 100 = the box's
             // right-click arm, 101 = a right press the bar swallows (its
             // magnifier/cancel have no right handler).
             let target = if self.ui_right_press {
-                if ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer()) {
+                if search_box_hit {
                     Some(100)
                 } else if search_area || cancel_hit {
                     Some(101)
@@ -1966,11 +2023,7 @@ impl App {
                     // `SearchBox_OnRightClick` (`:230-237`): forced clear, then
                     // only START input if idle.
                     100 => {
-                        if ui::crafting::search_box_hit(
-                            screen,
-                            &self.lookups,
-                            self.hud_pointer(),
-                        ) {
+                        if search_box_hit {
                             ui::crafting::clear_search();
                             ui::crafting::set_search_focused(true);
                             self.journey.search_writing = false;
@@ -1981,15 +2034,7 @@ impl App {
                     // `Click_SearchArea` (`:222-228`): a click on the
                     // magnifier/box toggles input.
                     0 => {
-                        if ui::crafting::search_button_hit(
-                            screen,
-                            &self.lookups,
-                            self.hud_pointer(),
-                        ) || ui::crafting::search_box_hit(
-                            screen,
-                            &self.lookups,
-                            self.hud_pointer(),
-                        ) {
+                        if search_area {
                             let now = !ui::crafting::search_focused();
                             ui::crafting::set_search_focused(now);
                             // Focus handoff: the Journey bar is a separate
@@ -3078,8 +3123,11 @@ impl App {
             }
             ui::debug_commands::Click::SearchCancel => {
                 // `searchCancelButton_OnClick` (`:153-164`): contents clear
-                // with sound 11, an empty box just ticks 12.
-                if self.debug_commands_search.is_empty() {
+                // with sound 11, an empty box just ticks 12. `HasContents`
+                // (`UISearchBar.cs:23`) is `!IsNullOrWhiteSpace`, so a
+                // whitespace-only query counts as empty: `SetContents` is not
+                // called and the text stays.
+                if self.debug_commands_search.trim().is_empty() {
                     self.audio.play_menu("Menu_Tick");
                 } else {
                     self.debug_commands_search.clear();
@@ -3206,7 +3254,10 @@ impl App {
                 );
             }
             ui::debug_loadouts::Click::SearchCancel => {
-                if self.debug_loadouts_search.is_empty() {
+                // `HasContents` is `!IsNullOrWhiteSpace` (`UISearchBar.cs:23`):
+                // whitespace-only ticks 12 and leaves the search store (and
+                // `_lastSearch`) untouched (`UIWrappedSearchBar.cs:154-164`).
+                if self.debug_loadouts_search.trim().is_empty() {
                     self.audio.play_menu("Menu_Tick");
                 } else {
                     self.set_debug_loadouts_search(String::new());
@@ -3396,9 +3447,12 @@ impl App {
                 true
             }
             // `LoadoutLoadCommand` (`:862-882`): no argument lists the
-            // available loadouts; a named one applies it.
+            // available loadouts; a named one applies it. `DebugMessage.cs:
+            // 44-47` stores `Arguments = message.Substring(num + 1)` — the raw
+            // remainder, never trimmed (`TryReadFromFriendlyName` uses the
+            // name as-is, `ScenarioTestLoadout.cs:210-213`).
             "loadout" => {
-                let arg = rest.split_once(' ').map(|(_, r)| r.trim()).unwrap_or("");
+                let arg = chat_command_arguments(rest);
                 if arg.is_empty() {
                     self.chat.new_text("Available loadouts:", crate::chat::COLOR_COMMAND);
                     if let Some(dir) = crate::loadout::loadouts_dir() {
@@ -5215,7 +5269,8 @@ impl App {
             return;
         }
         // The `:1707` pickup gate: an air cursor, or the same kind/prefix with
-        // cursor room. This decides pickup vs the port's press-edge carry.
+        // cursor room. `RightClick` has no place/merge arm — the source loop
+        // (`ItemSlot.cs:1685-1691`) only runs `PickupItemIntoMouse`.
         let can_stack = crate::bank::can_stack(&held, &target);
         let can_take = held.count == 0 || (can_stack && held.count < registry::max_stack(target.kind));
         // `RightClick`'s `OpenableBag` arm (`ItemSlot.cs:1660-1667`, W4-f35):
@@ -5313,10 +5368,12 @@ impl App {
                 self.inventory[slot].kind,
                 self.inventory[slot].count,
             );
-        } else if can_take {
-            // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`): the paced
-            // one-per-transfer `PickupItemIntoMouse` split (held-repeat
-            // included).
+        } else if can_take && self.stack_split <= 1 && !target.is_air() {
+            // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`,
+            // `:1700-1713`): the `stackSplit > 1 || inv[slot].IsAir` gate
+            // returns before the paced one-per-transfer
+            // `PickupItemIntoMouse` split (held-repeat included); the
+            // `ForceSlotState` tail (`:1725`) runs per actual pickup only.
             self.inventory[slot] = self.right_click_split(target);
             self.coin_slot.force_slot_state(
                 slot as i32,
@@ -5324,30 +5381,6 @@ impl App {
                 self.inventory[slot].kind,
                 self.inventory[slot].count,
             );
-        } else if right_edge {
-            // The port's press-edge place-one / merge-one carry (research/20
-            // §5, the flat-`MAX_STACK` deviation) — not the C#'s pickup
-            // direction, kept on the edge so a held button cannot spam it.
-            if target.count == 0 {
-                target = ItemSlot {
-                    kind: held.kind,
-                    name: held.name,
-                    count: 1,
-                    prefix: held.prefix,
-                };
-                held.count -= 1;
-                if held.count == 0 {
-                    held = EMPTY_SLOT;
-                }
-            } else if target.kind == held.kind && target.count < MAX_STACK {
-                target.count += 1;
-                held.count -= 1;
-                if held.count == 0 {
-                    held = EMPTY_SLOT;
-                }
-            }
-            self.mouse_item = held;
-            self.inventory[slot] = target;
         }
     }
 
@@ -6832,19 +6865,66 @@ impl App {
     /// belongs to the in-game `IngameOptions` page (`IngameOptions.cs:911-933`),
     /// not this front-end row.
     ///
-    /// The C# walks the adapter's `displayWidth[]`/`displayHeight[]`; the
-    /// port's live ladder helper is private to `ui::ingame_options`, so the
-    /// front-end cycles this static header set (the same one the headless
-    /// `cycle_resolution` fallback walks).
+    /// The C# scans `Main.displayWidth/displayHeight[0..numDisplayModes]` —
+    /// `CacheSupportedDisplaySizes`' `CollectDisplayResolutionsFromAdapter`
+    /// (`Main.cs:10961-11011`): the current monitor's supported modes inside
+    /// `minScreenW/H..maxScreenW/H`, deduplicated, in enumeration order, with
+    /// the `800x600` floor when none survive. Without a window (headless) the
+    /// static header set stands.
     fn cycle_pending_resolution(&mut self) {
-        const LADDER: [(u32, u32); 4] =
-            [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)];
+        let modes: Vec<(u32, u32)> = match self.window.as_ref() {
+            Some(window) => {
+                let monitor = window.current_monitor();
+                let (mon_w, mon_h) = monitor
+                    .as_ref()
+                    .map(|m| {
+                        let s = m.size();
+                        (s.width, s.height)
+                    })
+                    .unwrap_or((0, 0));
+                let adapter_supports_hidef = self.gpu.as_ref().is_some_and(|g| {
+                    g.adapter.limits().max_texture_dimension_2d >= 4096
+                });
+                // `Main.maxScreenW/H` (`Main.cs:764-770`, `:3915-3932`): the
+                // HiDef profile's 4096x4096 takes over only when the monitor
+                // exceeds the 1920x1200 Reach ceiling (`ui::ingame_options::
+                // screen_cap`).
+                let max_screen = if adapter_supports_hidef && (mon_w > 1920 || mon_h > 1200) {
+                    (4096u32, 4096u32)
+                } else {
+                    (1920u32, 1200u32)
+                };
+                let mut modes: Vec<(u32, u32)> = Vec::new();
+                if let Some(monitor) = monitor.as_ref() {
+                    for mode in monitor.video_modes() {
+                        let size = mode.size();
+                        let (w, h) = (size.width, size.height);
+                        // `Main.cs:10982`: the adapter window, then the
+                        // same-resolution skip (`IsModeOfSameResolutionRegistered`,
+                        // `:11001-11011`).
+                        if w >= 800
+                            && w <= max_screen.0
+                            && h >= 600
+                            && h <= max_screen.1
+                            && !modes.contains(&(w, h))
+                        {
+                            modes.push((w, h));
+                        }
+                    }
+                }
+                if modes.is_empty() {
+                    modes.push((800, 600)); // `:10972-10975`
+                }
+                modes
+            }
+            None => vec![(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)],
+        };
         if let Some(m) = self.menu.as_mut() {
-            let idx = LADDER
+            let idx = modes
                 .iter()
                 .position(|&(w, h)| w == m.display.width && h == m.display.height)
                 .unwrap_or(0);
-            let next = LADDER[(idx + 1) % LADDER.len()];
+            let next = modes[(idx + 1) % modes.len()];
             m.display.width = next.0;
             m.display.height = next.1;
         }
@@ -7846,6 +7926,42 @@ mod tests {
         }
         app.sync_menu_display();
         assert!(!app.menu.as_ref().unwrap().display_synced, "leaving unlatches");
+    }
+
+    /// F452/c0080 — `menuMode 111`'s resolution row cycles the adapter's
+    /// `displayWidth/Height` (`Main.cs:51551-51562`); headless (`window ==
+    /// None`) keeps the static fallback ladder. An unmatched pending pair
+    /// starts the scan at index 0 and advances one (`int num33 = 0;`).
+    #[test]
+    fn resolution_row_cycles_the_headless_ladder_and_wraps() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = Some(menu::Menu::new(app.settings.clone(), "host".into()));
+        if let Some(m) = app.menu.as_mut() {
+            m.page = menu::Page::Resolution;
+            m.display.width = 1280;
+            m.display.height = 720;
+        }
+        app.cycle_pending_resolution();
+        let d = app.menu.as_ref().unwrap().display;
+        assert_eq!((d.width, d.height), (1600, 900), "the next rung");
+        if let Some(m) = app.menu.as_mut() {
+            m.display.width = 2560;
+            m.display.height = 1440;
+        }
+        app.cycle_pending_resolution();
+        let d = app.menu.as_ref().unwrap().display;
+        assert_eq!((d.width, d.height), (1280, 720), "wraps around");
+        if let Some(m) = app.menu.as_mut() {
+            m.display.width = 1366;
+            m.display.height = 768;
+        }
+        app.cycle_pending_resolution();
+        let d = app.menu.as_ref().unwrap().display;
+        assert_eq!(
+            (d.width, d.height),
+            (1600, 900),
+            "an unmatched pair scans from 0 then advances (`:51551-51560`)"
+        );
     }
 
     /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6921`): the
@@ -9291,6 +9407,90 @@ mod tests {
         assert_eq!(app.debug_commands_scroll, 0.0);
     }
 
+    /// F452/c0056 — `HasContents` is `!string.IsNullOrWhiteSpace`
+    /// (`UISearchBar.cs:23`): the cancel button on a whitespace-only query
+    /// plays only sound 12 (`UIWrappedSearchBar.cs:154-164`) and leaves the
+    /// text in place (`SetContents` is not called).
+    #[test]
+    fn search_cancel_treats_whitespace_only_text_as_empty() {
+        // Debug commands overlay (`UIDebugCommandsList`).
+        let mut app = inv_app();
+        app.debug_commands_open = true;
+        app.debug_commands_search = "   ".into();
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let ui_scale = app.hud_ui_scale();
+        let container = ui::debug_commands::container_rect(screen);
+        let panel = ui::debug_commands::panel_rect(&container);
+        let search = ui::debug_commands::search_rect(&panel);
+        // The 24x24 cancel cross sits at the box's right edge (`right-26..-2`).
+        let cancel = Vec2::new(search[0] + search[2] - 14.0, search[1] + 12.0);
+        let rows = ui::debug_commands::visible_commands(&app.debug_commands_search);
+        assert_eq!(
+            ui::debug_commands::click_at(screen, cancel, 0.0, &rows),
+            ui::debug_commands::Click::SearchCancel,
+            "the probe lands on the cancel cross"
+        );
+        app.mouse_pos = cancel * ui_scale;
+        app.ui_left_press = true;
+        let before = app.audio.played_count();
+        app.handle_debug_commands_clicks();
+        assert_eq!(
+            app.debug_commands_search, "   ",
+            "whitespace is `HasContents == false`: the text stays"
+        );
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 12 tick");
+        // A real query still clears (`HasContents` true).
+        app.debug_commands_search = "snap".into();
+        app.ui_left_press = true;
+        let before = app.audio.played_count();
+        app.handle_debug_commands_clicks();
+        assert!(app.debug_commands_search.is_empty(), "real contents clear");
+        assert_eq!(app.audio.played_count(), before + 1);
+
+        // Debug loadouts overlay (`UIDebugLoadoutsList`).
+        let mut app = inv_app();
+        app.debug_loadouts_open = true;
+        app.debug_loadouts_search = "   ".into();
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let ui_scale = app.hud_ui_scale();
+        let container = ui::debug_loadouts::container_rect(screen);
+        let panel = ui::debug_loadouts::panel_rect(&container);
+        let search = ui::debug_loadouts::search_rect(&panel);
+        let cancel = Vec2::new(search[0] + search[2] - 14.0, search[1] + 12.0);
+        app.mouse_pos = cancel * ui_scale;
+        app.ui_left_press = true;
+        let before = app.audio.played_count();
+        app.handle_debug_loadouts_clicks();
+        assert_eq!(app.debug_loadouts_search, "   ", "whitespace stays");
+        assert_eq!(
+            app.debug_loadouts_last_search, "",
+            "no OnContentsChanged: `_lastSearch` untouched"
+        );
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 12 tick");
+    }
+
+    /// F452/c0058 — `DebugMessage` takes `Arguments = message.Substring(num
+    /// + 1)` without trimming (`DebugMessage.cs:44-47`): `/loadout  name`
+    /// passes `" name"` (the leading space is part of the file name).
+    #[test]
+    fn chat_command_arguments_keep_whitespace() {
+        assert_eq!(chat_command_arguments("loadout  name"), " name");
+        assert_eq!(chat_command_arguments("loadout name "), "name ");
+        assert_eq!(
+            chat_command_arguments("loadout  "),
+            " ",
+            "two spaces leave one argument char"
+        );
+        assert_eq!(
+            chat_command_arguments("loadout "),
+            "",
+            "a trailing space alone is no argument (`num < Length - 1`)"
+        );
+        assert_eq!(chat_command_arguments("loadout"), "");
+    }
+
     /// W4-g55 — a left press-edge on a loadout button switches the set
     /// (`Main.DrawLoadoutButtons:41975-41977` → `Player.TrySwitchingLoadout`).
     /// At the headless 1280x720 the buttons sit at x 1236, y 174/210/246.
@@ -9504,6 +9704,184 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item.count, 3, "three one-item transfers");
         assert_eq!(app.inventory[5].count, 7);
+    }
+
+    /// F452/c0070 — `RightClick` has no place/merge arm (`ItemSlot.cs:
+    /// 1636-1691`): a cursor item that cannot stack does nothing (no drop
+    /// into air, no merge across kinds/prefixes), and a same-kind/prefix
+    /// cursor picks ONE item UP into itself.
+    #[test]
+    fn right_click_never_places_or_merges_into_the_grid() {
+        // Different-kind cursor over an empty cell: no place-one.
+        let mut app = inv_app();
+        app.inventory[5] = EMPTY_SLOT;
+        app.mouse_item = slot(9, 5);
+        app.mouse_pos = INV_SLOT_5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[5], EMPTY_SLOT, "no place-one into air");
+        assert_eq!(app.mouse_item, slot(9, 5), "the cursor keeps its stack");
+
+        // Alien cursor over an occupied cell: no place/merge.
+        let mut app = inv_app();
+        app.inventory[5] = slot(3, 2); // Dirt
+        app.mouse_item = slot(9, 5); // Wood
+        app.mouse_pos = INV_SLOT_5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[5], slot(3, 2), "no merge across kinds");
+        assert_eq!(app.mouse_item, slot(9, 5));
+
+        // Same kind, different prefix: `Item.CanStack` refuses (`Item.cs:
+        // 42057-42064` — same type AND prefix).
+        let mut app = inv_app();
+        app.inventory[5] = prefixed(9, 2, 1);
+        app.mouse_item = prefixed(9, 5, 0);
+        app.mouse_pos = INV_SLOT_5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[5], prefixed(9, 2, 1), "no cross-prefix merge");
+        assert_eq!(app.mouse_item, prefixed(9, 5, 0));
+
+        // Same kind + prefix below the cursor's max: pickup, not place
+        // (`PickupItemIntoMouse`, `ItemSlot.cs:1725-1742`).
+        let mut app = inv_app();
+        app.inventory[5] = slot(9, 2);
+        app.mouse_item = slot(9, 5);
+        app.mouse_pos = INV_SLOT_5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(9, 6), "one item UP onto the cursor");
+        assert_eq!(app.inventory[5], slot(9, 1), "the cell keeps the rest");
+        assert!(app.stack_split > 1, "the pickup armed the split cooldown");
+    }
+
+    /// F452/c0070 (a13-190) — `RightClick` returns at `stackSplit > 1 ||
+    /// inv[slot].IsAir` (`ItemSlot.cs:1678-1681`) BEFORE
+    /// `PickupItemIntoMouse`, so its `CoinSlot.ForceSlotState` tail (`:1725`)
+    /// does not run while the split cooldown is armed.
+    #[test]
+    fn right_click_pickup_skips_force_slot_state_while_split_cools() {
+        let mut app = inv_app();
+        app.inventory[5] = slot(71, 5); // Copper Coin
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = INV_SLOT_5;
+        // Seed the cell's coin rank with a distinct pair.
+        app.coin_slot.force_slot_state(5, 0, 72, 99);
+        app.stack_split = 30; // the cooldown gate
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[5], slot(71, 5), "the gate refuses the pickup");
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "nothing moved");
+        assert_eq!(
+            app.coin_slot.entry_rank(5, 0),
+            (72, 99),
+            "the refused pickup never ForceSlotState'd the cell"
+        );
+        // Once the cooldown drains the pickup runs and refreshes the rank.
+        app.stack_split = 1;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(71, 1));
+        assert_eq!(app.inventory[5], slot(71, 4));
+        assert_eq!(app.coin_slot.entry_rank(5, 0), (71, 4));
+    }
+
+    /// F452/c0047 — `MinimapFrame.Update` (`MinimapFrame.cs:154-161`):
+    /// `PlayerInput.IgnoreMouseInterface` or a held `controlTorch` returns
+    /// after the highlight flags clear, before the highlight/`mouseInterface`,
+    /// the hover/click cues and `Click()`.
+    #[test]
+    fn minimap_gates_ignore_mouse_interface_and_control_torch() {
+        fn minimap_app() -> App {
+            let mut app = inv_app();
+            let mut map = crate::map::WorldMap::new(&app.world);
+            map.map_ready = true;
+            app.map = Some(map);
+            app.map_style = 1;
+            app.settings.map_enabled = true;
+            app.settings.map_scale = 1.0;
+            app.settings.minimap_frame = "Default".into();
+            app
+        }
+        fn zoom_in_mouse(app: &App) -> Vec2 {
+            let (sw, sh) = app.hud_screen_size();
+            let screen = Vec2::new(sw, sh);
+            let map_scale = app.settings.map_scale;
+            let pos =
+                ui::minimap::draw_to_position(ui::minimap::minimap_origin_raw(screen, map_scale));
+            let s = ui::minimap::style_index(&app.settings.minimap_frame);
+            let frame_pos = ui::minimap::frame_position(pos, &ui::minimap::FRAME_STYLES[s]);
+            let sizes = ui::minimap::button_sizes(&app.lookups, s);
+            let (center, _) = ui::minimap::button_hitbox(
+                ui::minimap::FRAME_STYLES[s].zoom_in,
+                frame_pos,
+                sizes[ui::minimap::BUTTON_ZOOM_IN],
+            );
+            let ui_scale = app.hud_ui_scale();
+            Vec2::new(center[0] * ui_scale * map_scale, center[1] * ui_scale * map_scale)
+        }
+        // Baseline: hovering ZoomIn sets the hover + highlight latch.
+        let mut app = minimap_app();
+        assert!(app.minimap_frame_live());
+        app.mouse_pos = zoom_in_mouse(&app);
+        app.handle_minimap_clicks();
+        assert_eq!(app.minimap_hover, Some(ui::minimap::MinimapButton::ZoomIn));
+        assert_eq!(
+            app.minimap_button_flag,
+            Some(ui::minimap::MinimapButton::ZoomIn)
+        );
+        let baseline_scale = app.map.as_ref().unwrap().minimap_scale;
+        assert_eq!(baseline_scale, 1.05);
+
+        // `PlayerInput.IgnoreMouseInterface`: `channel` with the game running
+        // (`UsingOrReusingItem && !Main.gamePaused`, `PlayerInput.cs:406-413`).
+        let mut app = minimap_app();
+        app.player.as_mut().unwrap().channel = true;
+        app.mouse_pos = zoom_in_mouse(&app);
+        app.mine_down = true;
+        app.ui_left_press = true;
+        app.minimap_hover = Some(ui::minimap::MinimapButton::ZoomIn);
+        app.minimap_button_flag = Some(ui::minimap::MinimapButton::ZoomIn);
+        let before = app.audio.played_count();
+        app.handle_minimap_clicks();
+        assert_eq!(app.minimap_hover, None, "no mouseInterface");
+        assert_eq!(app.minimap_button_flag, None, "the highlights cleared");
+        assert_eq!(app.audio.played_count(), before, "no hover/click cue");
+        assert_eq!(
+            app.map.as_ref().unwrap().minimap_scale,
+            1.05,
+            "no zoom click"
+        );
+
+        // `Main.LocalPlayer.controlTorch` (the LeftShift auto-select hold).
+        let mut app = minimap_app();
+        app.player.as_mut().unwrap().control_torch = true;
+        app.mouse_pos = zoom_in_mouse(&app);
+        app.mine_down = true;
+        let before = app.audio.played_count();
+        app.handle_minimap_clicks();
+        assert_eq!(app.minimap_hover, None);
+        assert_eq!(app.minimap_button_flag, None);
+        assert_eq!(app.audio.played_count(), before);
+        assert_eq!(app.map.as_ref().unwrap().minimap_scale, 1.05);
+
+        // Ungated, the same held press clicks (zoom * 1.025).
+        let mut app = minimap_app();
+        app.mouse_pos = zoom_in_mouse(&app);
+        app.mine_down = true;
+        app.handle_minimap_clicks();
+        assert_eq!(app.minimap_hover, Some(ui::minimap::MinimapButton::ZoomIn));
+        assert!(
+            (app.map.as_ref().unwrap().minimap_scale - 1.05 * 1.025).abs() < 1e-6,
+            "the zoom-in click applied"
+        );
     }
 
     /// S1-C-10 — the bank panel's right click takes one item (the same
@@ -10897,6 +11275,108 @@ mod tests {
         assert_eq!(app.mouse_item, slot(40, 1), "one onto the cursor (`:1707`)");
         assert_eq!(app.equip.ammo[0].count, 0, "the cell drained, nothing equipped");
         assert_eq!(app.equip_page_selected, 0, "no equip-page jump");
+    }
+
+    /// F452/c0050 — the search hit tests follow the ACTIVE station filter's
+    /// title (`NewCraftingUI.UpdateText`, `NewCraftingUI.cs:419-428`): the bar
+    /// is right-aligned and inset by the title, so with a filter open the
+    /// title strip left of the drawn bar is NOT the search area, while the
+    /// drawn magnifier still toggles input and cues.
+    #[test]
+    fn crafting_search_hits_use_the_active_filter_title_layout() {
+        let filter = crate::craft::CraftingFilter::Station { tile: 18 };
+        let mut app = craft_app();
+        app.craft_filter = Some(filter);
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let ui_scale = app.hud_ui_scale();
+        let unfiltered = ui::crafting::layout(
+            screen,
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+        );
+        let filtered = ui::crafting::layout(
+            screen,
+            ui::crafting::title_width_for(&app.lookups, Some(&filter)),
+            false,
+        );
+        assert!(
+            filtered.search_button[0] > unfiltered.search_button[0] + 22.0,
+            "the station title widens, shifting the magnifier past the old button"
+        );
+        // Prime the panel transition/latches with the pointer off every cell.
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        ui::crafting::set_search_focused(false);
+        ui::crafting::set_last_down(None);
+        CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
+        ui::crafting::reset_hover_latches();
+
+        // A press on the title strip (inside the OLD unfiltered magnifier but
+        // left of the drawn bar) is not the search area: no `last_down` is
+        // recorded (the panel swallow is the only thing a press there does).
+        let old_button_center = Vec2::new(
+            unfiltered.search_button[0] + 11.0,
+            unfiltered.search_button[1] + 11.0,
+        );
+        app.mouse_pos = old_button_center * ui_scale;
+        app.ui_left_press = true;
+        let _ = app.handle_crafting_clicks();
+        assert!(
+            ui::crafting::take_last_down().is_none(),
+            "not the search area"
+        );
+        app.ui_left_press = false;
+        assert!(
+            !ui::crafting::search_focused(),
+            "the title strip never toggles the bar"
+        );
+
+        // The drawn magnifier (filtered layout) still toggles input.
+        let drawn_button_center = Vec2::new(
+            filtered.search_button[0] + 11.0,
+            filtered.search_button[1] + 11.0,
+        );
+        app.mouse_pos = drawn_button_center * ui_scale;
+        app.ui_left_press = true;
+        assert!(
+            app.handle_crafting_clicks(),
+            "the drawn magnifier consumed the press"
+        );
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        assert!(app.handle_crafting_clicks(), "the release toggled the bar");
+        app.ui_left_release = false;
+        assert!(ui::crafting::search_focused(), "the drawn magnifier toggled input on");
+
+        // The magnifier enter cue fires at the DRAWN rect, not the old one.
+        CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
+        ui::crafting::reset_hover_latches();
+        ui::crafting::set_last_down(None);
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        let before = app.audio.played_count();
+        app.mouse_pos = drawn_button_center * ui_scale;
+        app.handle_crafting_clicks();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "entering the drawn magnifier cues sound 12"
+        );
+        // And the old (unfiltered) rect is inert.
+        CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
+        ui::crafting::reset_hover_latches();
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.handle_crafting_clicks();
+        let before = app.audio.played_count();
+        app.mouse_pos = old_button_center * ui_scale;
+        app.handle_crafting_clicks();
+        assert_eq!(app.audio.played_count(), before, "the title strip never cues");
+        ui::crafting::set_search_focused(false);
     }
 }
 
