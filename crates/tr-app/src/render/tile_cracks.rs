@@ -1,15 +1,15 @@
-//! The tile-crack overlay — `Main.DrawTileCracks` (`Main.cs:61533-61626`):
+//! The tile-crack overlay — `Main.DrawTileCracks` (`Main.cs:63218-63311`):
 //! the mining-progress crack drawn on damaged tiles from the local player's
 //! `HitTile` books. The solid-layer draw sites are
-//! `TileDrawing.cs:732-733` (`hitReplace` first, then `hitTile`, crack type
-//! 1); the wall sites are `WallDrawing.cs:203-204` (crack type 2).
+//! `TileDrawing.cs:737-738` (`hitReplace` first, then `hitTile`, crack type
+//! 1); the wall sites are `WallDrawing.cs:206-207` (crack type 2).
 //!
 //! S1-G-1 wave C; W4-g77 re-armed onto the i29 `HitTile` book. The draw
 //! pass is the verbatim `DrawTileCracks` walk over the REAL per-player
 //! book (`App.hit_tile`, `tr_core::hit_tile::HitTile` — the S1-P-i29
 //! mining hit-buffer): every one of the 501 `data` slots in index order
-//! (`Main.cs:61541`), so abandoned hits keep drawing their crack stage
-//! while the 60-tick TTL decay (`HitTile.cs:285-333`) drains the damage
+//! (`Main.cs:63226`), so abandoned hits keep drawing their crack stage
+//! while the 60-tick TTL decay (`HitTile.cs:283-331`) drains the damage
 //! back under the 20 floor. Recorded deviations (ANALYSIS "The tile-crack
 //! overlay (S1-G-1 wave C)" — the W4-g77 book re-arm supersedes its
 //! single-accumulator paragraph; the list below is current):
@@ -19,16 +19,16 @@
 //!   ([`CrackStyles::replace_styles`] — slot indices are per-book) chained
 //!   through the one `HitTile.lastCrack` static (`HitTile.cs:80`); the
 //!   wall-layer sites
-//!   (`WallDrawing.cs:203-204`,
-//!   crack type 2) run BEFORE the tile-layer sites (`TileDrawing.cs:732-733`)
+//!   (`WallDrawing.cs:206-207`,
+//!   crack type 2) run BEFORE the tile-layer sites (`TileDrawing.cs:737-738`)
 //!   and `hitReplace` runs before `hitTile` in each pair. The port's fused
 //!   cached range
 //!   paints walls and tiles together, so a wall crack under a covering
 //!   solid tile would paint over it — the same z-order approximation the
 //!   pylon pass records; in practice `PickWall` only lands on exposed
-//!   walls (`Player.cs:45832-45967`), so the cracked cell has no active
+//!   walls (`Player.cs:46384-46444`), so the cracked cell has no active
 //!   block;
-//! - `HitTileObject.Clear`'s `crackStyle` roll (`HitTile.cs:29-46`, a static
+//! - `HitTileObject.Clear`'s `crackStyle` roll (`HitTile.cs:29-44`, a static
 //!   `UnifiedRandom` + the no-repeat-of-`lastCrack` loop) is seeded from the
 //!   world seed instead of `DateTime.Now.Ticks` (the port's determinism
 //!   rule, same deviation class as `NamedRngs::global`). The sim book is
@@ -38,7 +38,7 @@
 //!   still rerolls (the generation, not the `kind == 0` draw edge, is the
 //!   reuse detector; a clear that is never reused still draws no roll in
 //!   the port's lazy seam);
-//! - `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`) reads
+//! - `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`) reads
 //!   the echo monolith / `CanSeeInvisibleBlocks` — the port stands it in
 //!   with the `TR_SHOW_INVISIBLE` pin (`env::show_invisible`, the pylons
 //!   pass's convention); the echo-coating bits are real
@@ -57,9 +57,9 @@ use tr_core::tiledata::{SET_IS_A_TREE_TRUNK, TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{TILE_PX, UnifiedRandom, World};
 use tr_render::sprite::SpriteRenderer;
 
-/// `HitTile.TILE` (`HitTile.cs:72`).
+/// `HitTile.TILE` (`HitTile.cs:70`).
 pub(crate) const CRACK_TILE: i32 = 1;
-/// `HitTile.WALL` (`HitTile.cs:74`).
+/// `HitTile.WALL` (`HitTile.cs:72`).
 pub(crate) const CRACK_WALL: i32 = 2;
 
 /// `HitTile.HitTileObject`'s draw inputs (`HitTile.cs:11-27`): the cell, the
@@ -74,7 +74,7 @@ pub(crate) struct CrackRecord {
     pub(crate) crack_style: i32,
 }
 
-/// `HitTileObject.Clear`'s style roll (`HitTile.cs:40-45`): `rand.Next(4)`
+/// `HitTileObject.Clear`'s style roll (`HitTile.cs:40-43`): `rand.Next(4)`
 /// re-rolled while it equals `lastCrack`. The port seeds the stream from the
 /// world seed (see the module deviations) and keeps the last style per book.
 pub(crate) fn roll_crack_style(rng: &mut UnifiedRandom, last_crack: &mut i32) -> i32 {
@@ -86,21 +86,21 @@ pub(crate) fn roll_crack_style(rng: &mut UnifiedRandom, last_crack: &mut i32) ->
     style
 }
 
-/// The `flag3`/`flag4` tile-shape classification (`Main.cs:61571-61598`):
+/// The `flag3`/`flag4` tile-shape classification (`Main.cs:63258-63283`):
 /// does the crack draw on this tile, and does it use the tree columns?
 /// Returns `(draw, tree_style)`.
 pub(crate) fn crack_tile_shape(kind: u16, frame_x: i32, frame_y: i32) -> (bool, bool) {
     let mut flag3 = false;
     let mut flag4 = false;
     if kind == 10 {
-        // The door never cracks (`:61573-61576`).
+        // The door never cracks (`:63258-63261`).
         flag3 = false;
     } else if TILE_SOLID.has(kind) && !TILE_SOLID_TOP.has(kind) {
         flag3 = true;
     } else if SET_IS_A_TREE_TRUNK.has(kind) {
         // `WorldGen.IsTreeType` (`WorldGen.cs`, `TileID.Sets.IsATreeTrunk`):
         // the trunk cells crack, the branch/root cells do not — the 22 px
-        // frame-grid exclusion windows (`:61584-61589`).
+        // frame-grid exclusion windows (`:63269-63274`).
         flag4 = true;
         let num = frame_x / 22;
         let num2 = frame_y / 22;
@@ -111,9 +111,9 @@ pub(crate) fn crack_tile_shape(kind: u16, frame_x: i32, frame_y: i32) -> (bool, 
                 && (num != 5 || num2 < 6 || num2 > 8);
         }
     } else if kind == 72 {
-        // The giant glowing mushroom's stem (`:61591-61598`). Kept verbatim
+        // The giant glowing mushroom's stem (`:63276-63283`). Kept verbatim
         // even though 72 is in `IsATreeTrunk` (bits 71-77), so the tree arm
-        // above claims it first and this arm is unreachable in 1.4.5.8.
+        // above claims it first and this arm is unreachable in 1.4.6.2.
         flag4 = true;
         if frame_x <= 34 {
             flag3 = true;
@@ -122,7 +122,7 @@ pub(crate) fn crack_tile_shape(kind: u16, frame_x: i32, frame_y: i32) -> (bool, 
     (flag3, flag4)
 }
 
-/// The damage → crack row ladder (`Main.cs:61601-61617`): <20 draws nothing
+/// The damage → crack row ladder (`Main.cs:63286-63302`): <20 draws nothing
 /// (checked by the caller), 20..39 row 0, 40..59 row 1, 60..79 row 2, 80+
 /// row 3.
 pub(crate) fn crack_row(damage: i32) -> i32 {
@@ -137,7 +137,7 @@ pub(crate) fn crack_row(damage: i32) -> i32 {
     }
 }
 
-/// The crack source rect (`Main.cs:61618-61622`): `crackStyle * 18` column
+/// The crack source rect (`Main.cs:63303-63307`): `crackStyle * 18` column
 /// on the `row * 18` row of the 16 px `TileCrack` sheet; the tree arm
 /// shifts to column `4 + crackStyle / 2`.
 pub(crate) fn crack_source_rect(crack_style: i32, row: i32, tree_style: bool) -> [f32; 4] {
@@ -149,18 +149,18 @@ pub(crate) fn crack_source_rect(crack_style: i32, row: i32, tree_style: bool) ->
 }
 
 /// One record's draw decision — every `continue` arm of
-/// `Main.DrawTileCracks` (`Main.cs:61541-61622`) plus the source rect, so
+/// `Main.DrawTileCracks` (`Main.cs:63226-63307`) plus the source rect, so
 /// the whole pass is unit-testable without a renderer. `None` = the record
 /// draws nothing; `Some((sx, sy, sw, sh))` = the `TileCrack` source rect.
 /// `show_invisible` stands in for `Main.ShouldShowInvisibleBlocksAndWalls`
-/// (`Main.cs:58023-58030`, the `TR_SHOW_INVISIBLE` pin — module deviations).
+/// (`Main.cs:59650-59657`, the `TR_SHOW_INVISIBLE` pin — module deviations).
 pub(crate) fn crack_draw_plan(
     world: &World,
     hit: &CrackRecord,
     crack_type: i32,
     show_invisible: bool,
 ) -> Option<[f32; 4]> {
-    // `:61543-61551`: the book-type filter and the <20 damage skip.
+    // `:63228-63236`: the book-type filter and the <20 damage skip.
     if hit.kind != crack_type {
         return None;
     }
@@ -169,12 +169,12 @@ pub(crate) fn crack_draw_plan(
         return None;
     }
     let (x, y) = (hit.x, hit.y);
-    // `WorldGen.InWorld(x, y)` (`WorldGen.cs:9688-9695`, fluff 0).
+    // `WorldGen.InWorld(x, y)` (`WorldGen.cs:9640-9648`, fluff 0).
     if x < 0 || x >= world.width || y < 0 || y >= world.height {
         return None;
     }
     let tile = world.tile(x, y)?;
-    // `:61558-61566`: the tile arm needs an active block that is not
+    // `:63243-63251`: the tile arm needs an active block that is not
     // echo-hidden (`flag || !invisibleBlock()`), the wall arm a wall
     // that is not echo-hidden (`flag || !invisibleWall()`).
     let visible = match crack_type {
@@ -186,7 +186,7 @@ pub(crate) fn crack_draw_plan(
         return None;
     }
     let (flag3, flag4) = crack_tile_shape(tile.kind, tile.frame_x as i32, tile.frame_y as i32);
-    // `:61599`: slopes and half-bricks never crack.
+    // `:63284`: slopes and half-bricks never crack.
     if flag3 && tile.slope() == 0 && !tile.half_brick() {
         let row = crack_row(damage);
         Some(crack_source_rect(hit.crack_style, row, flag4))
@@ -196,11 +196,11 @@ pub(crate) fn crack_draw_plan(
 }
 
 /// One emitted crack sprite — the C#'s `spriteBatch.Draw` arguments
-/// (`Main.cs:61623`) minus the texture handle: the world position
+/// (`Main.cs:63308`) minus the texture handle: the world position
 /// (`x*16, y*16`; the C# `- (int)screenPosition` is the renderer's camera
 /// transform and the `offScreenRange` padding is the layer-target composite,
-/// `:61535-61539` — the batch consumes world pixels), the `TileCrack` source
-/// rect (`:61618-61622`) and the `Lighting.GetColor` tint at alpha 1
+/// `:63220-63224` — the batch consumes world pixels), the `TileCrack` source
+/// rect (`:63303-63307`) and the `Lighting.GetColor` tint at alpha 1
 /// (`Color` is opaque). The quad list is the sprite-draw witness seam
 /// (W4-g77): the emit is testable without a renderer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,11 +211,11 @@ pub(crate) struct CrackQuad {
 }
 
 /// The per-record sprite quads of one `DrawTileCracks` call
-/// (`Main.cs:61533-61626`): the plan walk in `hitter.data` index order,
-/// then the `:61623` draw arguments per drawing record. `pos` is the cell's
+/// (`Main.cs:63218-63311`): the plan walk in `hitter.data` index order,
+/// then the `:63308` draw arguments per drawing record. `pos` is the cell's
 /// WORLD origin (`x*16, y*16`): this pass pushes into the world sprite batch,
 /// whose vertex shader subtracts the camera (`sprite.wgsl`), and the
-/// non-`drawToScreen` `offScreenRange` padding (`:61535-61539`) is the
+/// non-`drawToScreen` `offScreenRange` padding (`:63220-63224`) is the
 /// padded layer-target composite — so the C#'s screen-space arithmetic is
 /// already applied downstream, not per sprite. The `camera` argument is kept
 /// only for the call-site/test shape.
@@ -234,7 +234,7 @@ pub(crate) fn crack_quads(
         let Some(src) = crack_draw_plan(world, hit, crack_type, show_invisible) else {
             continue;
         };
-        // `Lighting.GetColor(x, y)` tint (`:61623`) — the port's light
+        // `Lighting.GetColor(x, y)` tint (`:63308`) — the port's light
         // style shade, the same seam every tile pass uses.
         let c = style.shade(light.get(hit.x, hit.y), hit.x, hit.y, anim_time);
         out.push(CrackQuad {
@@ -246,9 +246,9 @@ pub(crate) fn crack_quads(
     out
 }
 
-/// `Main.DrawTileCracks` (`Main.cs:61533-61626`) over one record list —
+/// `Main.DrawTileCracks` (`Main.cs:63218-63311`) over one record list —
 /// the sprite push of [`crack_quads`]: one 16×16 quad per drawing record,
-/// rotation 0, scale 1, `SpriteEffects.None`, layer 0 (`:61623`), paint 0
+/// rotation 0, scale 1, `SpriteEffects.None`, layer 0 (`:63308`), paint 0
 /// (the crack is never painted — the C# draws the raw sheet).
 pub(crate) fn draw_tile_cracks(
     r: &mut SpriteRenderer,
@@ -281,13 +281,13 @@ pub(crate) fn draw_tile_cracks(
 /// The render-side per-slot `crackStyle` memory (`HitTile.cs:23`): the sim
 /// book (`tr_core::hit_tile`) is RNG-free (i29), so the style rolls here
 /// against the slot's `clear_generation` — the C# rolls on
-/// `HitTileObject.Clear` (`HitTile.cs:40-45`), and every `clear()` site
-/// (ctor `:120-124`, `SortSlots` `:230-232`, the TTL/gone-tile prune
-/// `:285-333`) bumps that counter, so a same-frame clear + reuse rerolls
+/// `HitTileObject.Clear` (`HitTile.cs:40-43`), and every `clear()` site
+/// (ctor `:120`, `SortSlots` `:213`, the TTL/gone-tile prune
+/// `:283-331`) bumps that counter, so a same-frame clear + reuse rerolls
 /// too. A clear that is never reused still draws no roll in the port (the
 /// lazy seam deviation). The style HOLDS through `AddDamage`, the TTL
 /// decay and `UpdatePosition` (the mannequin/weapon-rack redirects call
-/// `SetPosition` only, `:181-187` — no Clear, no bump). `styles[i] == -1`
+/// `SetPosition` only, `:179-185` — no Clear, no bump). `styles[i] == -1`
 /// = the slot is/was unoccupied.
 #[derive(Clone, Debug)]
 pub(crate) struct CrackStyles {
@@ -296,8 +296,7 @@ pub(crate) struct CrackStyles {
     /// against. A bump rerolls before the next draw, even when the slot is
     /// cleared and re-prepared inside one frame.
     pub(crate) generations: [u32; MAX_HITTILES + 1],
-    /// `HitTile.lastCrack` (`HitTile.cs:82`, static ctor `:473-476`
-    /// initialises it to -1).
+    /// `HitTile.lastCrack` (`HitTile.cs:80`, field initialiser `= -1`).
     pub(crate) last_crack: i32,
     /// The `hitReplace` book's per-slot `crackStyle` (`HitTile.cs:23`) and
     /// `clear_generation` — one column per book (slot indices are per-book).
@@ -330,11 +329,11 @@ impl CrackStyles {
     }
 
     /// Refresh the per-slot styles against the book and return the draw
-    /// records in the C#'s `hitter.data` INDEX order (`Main.cs:61541` —
+    /// records in the C#'s `hitter.data` INDEX order (`Main.cs:63226` —
     /// NOT the LRU order walk; the draw is index-order and the overlap of
     /// two records on one cell paints in slot order). A slot rerolls when
     /// its `clear_generation` advances (the C#'s `Clear` roll,
-    /// `HitTile.cs:40-45`) — including a clear + reuse between two calls,
+    /// `HitTile.cs:40-43`) — including a clear + reuse between two calls,
     /// which the old `kind == 0` edge missed.
     pub(crate) fn records(&mut self, book: &HitTile, rng: &mut UnifiedRandom) -> Vec<CrackRecord> {
         let mut last = self.last_crack;
@@ -361,7 +360,7 @@ impl CrackStyles {
     /// The `hitReplace` book's records (`a16-tc1-1`): rolls into the
     /// [`replace_styles`](Self::replace_styles) column while chaining the
     /// same `HitTile.lastCrack` static as the `hitTile` column, exactly like
-    /// the two books in `Main.DrawTileCracks` (`TileDrawing.cs:732-733`).
+    /// the two books in `Main.DrawTileCracks` (`TileDrawing.cs:737-738`).
     pub(crate) fn records_replace(
         &mut self,
         book: &HitTile,
@@ -418,8 +417,8 @@ impl CrackStyles {
 }
 
 /// The frame hook: run all four draw sites in the C# layer order — the
-/// wall layer first (`WallDrawing.cs:203-204`, crack type 2, `hitReplace`
-/// then `hitTile`), then the solid tile layer (`TileDrawing.cs:732-733`,
+/// wall layer first (`WallDrawing.cs:206-207`, crack type 2, `hitReplace`
+/// then `hitTile`), then the solid tile layer (`TileDrawing.cs:737-738`,
 /// crack type 1, same pair) — over the local player's two real `HitTile`
 /// books (i29; each book holds both `TILE` and `WALL` kinds). The
 /// `hitReplace` book's styles ride [`CrackStyles::replace_styles`], chained
@@ -443,7 +442,7 @@ pub(crate) fn draw_mining_cracks(
     // The replace book's roll chain runs AFTER the tile book's, so the
     // `hitTile` column keeps the stream it had before the wiring.
     let replace_records = crack_styles.records_replace(replace, rng);
-    // The wall layer's pair first (`WallDrawing.cs:203-204`):
+    // The wall layer's pair first (`WallDrawing.cs:206-207`):
     // `DrawTileCracks(2, hitReplace)` then `DrawTileCracks(2, hitTile)`
     // (the WALL-kind slots of each book).
     draw_tile_cracks(
@@ -468,7 +467,7 @@ pub(crate) fn draw_mining_cracks(
         &records,
         show_invisible,
     );
-    // The solid tile layer's pair (`TileDrawing.cs:732-733`):
+    // The solid tile layer's pair (`TileDrawing.cs:737-738`):
     // `DrawTileCracks(1, hitReplace)` then `DrawTileCracks(1, hitTile)`
     // (the TILE-kind slots of each book).
     draw_tile_cracks(
@@ -498,11 +497,26 @@ pub(crate) fn draw_mining_cracks(
 /// `HitTile.data[i].animationTimeElapsed` (`HitTile.cs:25`) as the render
 /// layer keeps it. The port's sim book (`tr_core::hit_tile`) takes no frame
 /// clock, so the counter lives beside the book. The C# resets it in
-/// `AddDamage` (`:63`) and increments EVERY slot on each
-/// `DrawFreshAnimations` call (`:337`, even with the wobble setting off);
-/// the port detects the `AddDamage` edge by the damage INCREASE — the TTL
-/// decay only ever lowers `damage` (`HitTile.cs:296-311`), so a hit is the
-/// one step that raises it.
+/// `HitTileObject.AddDamage` (`HitTile.cs:59-65`: `animationTimeElapsed =
+/// 0;` at `:63` — on EVERY `AddDamage`, not only on a damage increase) and
+/// increments EVERY slot on each `DrawFreshAnimations` call (`:337`, even
+/// with the wobble setting off).
+///
+/// c2214 PARTIAL: the exact edge lives in the sim book
+/// (`tr_core::hit_tile::HitTileObject::add_damage`), which has no per-slot
+/// hit generation yet (the cross-file completion: bump a counter beside
+/// `clear_generation` and test it here). Until then the edge is rebuilt
+/// from the book's observable resets:
+/// - `damage` increase (`AddDamage` adds damage, `:61`);
+/// - `time_to_live` increase (`AddDamage` sets it to 60, `:62`; only
+///   `Prune`/`Clear` ever lower it, `:283-331`);
+/// - `clear_generation` advance on a re-occupied slot (`Clear` does NOT
+///   reset `animationTimeElapsed`, `:29-44`; the new `Prepare`+`AddDamage`
+///   does, `:46-51`/`:59-65`) — covers a clear + re-hit between two draws
+///   whose new damage is at or below the last drawn damage.
+/// Residual gap: a zero-damage `AddDamage` (`Player.cs:46145-46155`,
+/// `:46199`) on a non-buffer slot whose TTL is already 60 and whose
+/// damage/generation did not move is indistinguishable from this file.
 ///
 /// One instance per book ([`CrackStyles::wobble`] /
 /// [`CrackStyles::replace_wobble`]): `data[i].animationTimeElapsed` is per
@@ -513,6 +527,12 @@ pub(crate) struct FreshWobble {
     pub(crate) elapsed: [i32; MAX_HITTILES + 1],
     /// The `damage` the previous call saw — the `AddDamage` edge detector.
     pub(crate) last_damage: [i32; MAX_HITTILES + 1],
+    /// The `timeToLive` the previous call saw — `AddDamage` resets it to
+    /// 60 (`HitTile.cs:62`), so a rise is an `AddDamage` edge.
+    pub(crate) last_ttl: [i32; MAX_HITTILES + 1],
+    /// The `clear_generation` of the previous OCCUPIED observation — a
+    /// bump means `Clear` + re-`Prepare` + `AddDamage` happened since.
+    pub(crate) generations: [u32; MAX_HITTILES + 1],
 }
 
 impl Default for FreshWobble {
@@ -526,14 +546,18 @@ impl FreshWobble {
         Self {
             elapsed: [0; MAX_HITTILES + 1],
             last_damage: [0; MAX_HITTILES + 1],
+            last_ttl: [0; MAX_HITTILES + 1],
+            generations: [0; MAX_HITTILES + 1],
         }
     }
 }
 
 /// One `DrawFreshAnimations` sprite (`HitTile.cs:451-467`): the wobbling
 /// tile itself or its `-2`-inflated crack rect, both at the pulsing scale
-/// about the cell centre. `kind` names the tile sheet (`Tiles_<kind>`);
-/// `crack` selects the `TileCracks` sheet instead.
+/// about the cell centre. `pos` is the XNA origin-scaled top-left
+/// `centre - 8*scale` (`:463-466`) — fractional, not floored. `kind` names
+/// the tile sheet (`Tiles_<kind>`); `crack` selects the `TileCracks` sheet
+/// instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WobbleQuad {
     pub(crate) kind: u16,
@@ -582,15 +606,28 @@ pub(crate) fn fresh_wobble_quads(
         for i in 0..=MAX_HITTILES {
             let obj = &book.data[i];
             if obj.kind == 0 {
+                // `Clear` (`HitTile.cs:29-44`) zeroes the slot but leaves
+                // `animationTimeElapsed` alone; the clock keeps advancing.
                 wobble.last_damage[i] = 0;
+                wobble.last_ttl[i] = 0;
                 wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
                 continue;
             }
-            if obj.damage > wobble.last_damage[i] {
-                // `HitTileObject.AddDamage` (`:63`) resets the clock.
+            // `HitTileObject.AddDamage` (`HitTile.cs:59-65`) resets the clock
+            // on every call (`:63`). The sim book has no hit counter yet
+            // (c2214 PARTIAL), so detect the call from its observable resets:
+            // damage adds (`:61`), TTL jumps back to 60 (`:62`), or the slot
+            // was cleared and re-prepared (`clear_generation` advanced,
+            // `:29-44`; `ttl > 0` rules out a Prepare without AddDamage).
+            let add_damage_edge = obj.damage > wobble.last_damage[i]
+                || obj.time_to_live > wobble.last_ttl[i]
+                || (obj.clear_generation != wobble.generations[i] && obj.time_to_live > 0);
+            if add_damage_edge {
                 wobble.elapsed[i] = 0;
             }
             wobble.last_damage[i] = obj.damage;
+            wobble.last_ttl[i] = obj.time_to_live;
+            wobble.generations[i] = obj.clear_generation;
             wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
         }
     }
@@ -658,11 +695,14 @@ pub(crate) fn fresh_wobble_quads(
         let c = style.shade(light.get(x, y), x, y, anim_time);
         let tint = [c[0] * 0.8, c[1] * 0.8, c[2] * 0.8, 0.8];
         let size = [TILE_PX * scale, TILE_PX * scale];
-        // `:463`: `(x*16, y*16) + (8,8)` with XNA origin `(8,8)` — the
-        // scaled quad stays centred on the cell.
+        // `HitTile.cs:456-466`: `vector2` is the origin `(8,8)` and
+        // `position` is the FLOORED cell centre `(x*16, y*16) + vector(0) +
+        // (8,8) + zero(0)` (`:463`, the camera is downstream); the draw then
+        // scales about `(8,8)` (`:464`/`:466`), so the top-left is
+        // `x*16 + 8 - 8*num8` — fractional, NOT floored.
         let pos = [
-            (x as f32 * TILE_PX + 8.0 - size[0] * 0.5).floor(),
-            (y as f32 * TILE_PX + 8.0 - size[1] * 0.5).floor(),
+            x as f32 * TILE_PX + 8.0 - 8.0 * scale,
+            y as f32 * TILE_PX + 8.0 - 8.0 * scale,
         ];
         let row = crack_row(obj.damage);
         let style_id = styles[i].max(0);
@@ -806,7 +846,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:61601-61617`: the four damage bands and the <20 skip.
+    /// `Main.cs:63286-63302`: the four damage bands and the <20 skip.
     #[test]
     fn s1_g_1c_the_damage_ladder_picks_the_four_rows() {
         assert_eq!(crack_row(20), 0);
@@ -819,7 +859,7 @@ mod tests {
         assert_eq!(crack_row(100), 3);
     }
 
-    /// `Main.cs:61618-61622`: the 18 px grid rects and the tree column shift.
+    /// `Main.cs:63303-63307`: the 18 px grid rects and the tree column shift.
     #[test]
     fn s1_g_1c_the_source_rects_ride_the_18px_grid() {
         assert_eq!(crack_source_rect(0, 0, false), [0.0, 0.0, 16.0, 16.0]);
@@ -832,7 +872,7 @@ mod tests {
         assert_eq!(crack_source_rect(3, 1, true), [90.0, 18.0, 16.0, 16.0]);
     }
 
-    /// `Main.cs:61573-61598`: the door skip, the solid/solid-top split, the
+    /// `Main.cs:63258-63283`: the door skip, the solid/solid-top split, the
     /// tree frame windows and the glowing-mushroom stem.
     #[test]
     fn s1_g_1c_the_tile_shape_classification_is_verbatim() {
@@ -846,7 +886,7 @@ mod tests {
         // Tree trunk (5): the trunk cells crack with the tree columns.
         assert_eq!(crack_tile_shape(5, 0, 0), (true, true));
         assert_eq!(crack_tile_shape(5, 66, 66), (true, true)); // col 3 row 3
-        // The branch/root exclusion windows (`:61588`).
+        // The branch/root exclusion windows (`:63273`).
         assert_eq!(crack_tile_shape(5, 66, 0), (false, true)); // col 3 row 0
         assert_eq!(crack_tile_shape(5, 22, 132), (false, true)); // col 1 row 6
         assert_eq!(crack_tile_shape(5, 44, 176), (false, true)); // col 2 row 8
@@ -862,7 +902,7 @@ mod tests {
         assert_eq!(crack_tile_shape(5, 0, 198), (false, true));
         // Giant glowing mushroom (72): it is in `TileID.Sets.IsATreeTrunk`
         // (bits 71-77), so the tree arm claims it BEFORE the C#'s
-        // `type == 72` arm (`Main.cs:61591`, unreachable in 1.4.5.8 — the
+        // `type == 72` arm (`Main.cs:63276`, unreachable in 1.4.6.2 — the
         // port keeps the arm verbatim). The tree windows apply.
         assert_eq!(crack_tile_shape(72, 0, 0), (true, true));
         assert_eq!(crack_tile_shape(72, 36, 0), (true, true)); // col 1 row 0
@@ -871,7 +911,7 @@ mod tests {
         assert_eq!(crack_tile_shape(4, 0, 0), (false, false));
     }
 
-    /// `HitTile.cs:40-45`: the style is 0..3 and never repeats the last one.
+    /// `HitTile.cs:40-43`: the style is 0..3 and never repeats the last one.
     #[test]
     fn s1_g_1c_the_style_roll_never_repeats_the_last_crack() {
         let mut rng = UnifiedRandom::new(42);
@@ -896,7 +936,7 @@ mod tests {
     }
 
     /// W4-g77 — the book-driven records: every occupied slot draws a
-    /// record in `data` INDEX order (`Main.cs:61541`), the style holds
+    /// record in `data` INDEX order (`Main.cs:63226`), the style holds
     /// across the damage climb, and the WALL book keeps its own slot.
     #[test]
     fn w4_g77_the_records_walk_the_book_in_index_order() {
@@ -912,7 +952,7 @@ mod tests {
         book.add_damage(wid, 60, true);
         let recs = styles.records(&book, &mut rng);
         assert_eq!(recs.len(), 3);
-        // INDEX order (`Main.cs:61541`), NOT the LRU order: the i29
+        // INDEX order (`Main.cs:63226`), NOT the LRU order: the i29
         // SortSlots rotations put the three occupancies at data slots
         // 0 (first hit), 500 (second), 499 (third) — the LRU order is
         // [499(buffer), wid, b, a] but the draw walks 0, 499, 500.
@@ -940,7 +980,7 @@ mod tests {
         assert_eq!(recs2[0].damage, 85);
         assert_eq!(recs2[1].crack_style, s1);
         assert_eq!(recs2[2].crack_style, s2);
-        // UpdatePosition (the mannequin redirect, `HitTile.cs:181-187`)
+        // UpdatePosition (the mannequin redirect, `HitTile.cs:179-185`)
         // moves the cell WITHOUT a Clear — the style holds.
         book.update_position(a, 9, 6);
         let recs3 = styles.records(&book, &mut rng);
@@ -949,7 +989,7 @@ mod tests {
     }
 
     /// W4-g77 — the TTL decay keeps drawing: an abandoned hit's damage
-    /// drains through the ladder (`HitTile.cs:297-313`) and the record
+    /// drains through the ladder (`HitTile.cs:296-311`) and the record
     /// still draws every stage until the <20 floor, then vanishes when
     /// the slot clears — the multi-tile decay the single-accumulator
     /// projection could never show.
@@ -980,7 +1020,7 @@ mod tests {
         // The slot cleared: no records left.
         assert!(styles.records(&book, &mut rng).is_empty());
         // A re-Prepare rolls a FRESH style (the C#'s Clear roll,
-        // `HitTile.cs:40-45`) — never the immediately-previous roll (the
+        // `HitTile.cs:40-43`) — never the immediately-previous roll (the
         // no-repeat loop), and the old slot's memory reset to -1.
         assert_eq!(styles.styles[id], -1, "the cleared slot forgot its style");
         let last = styles.last_crack;
@@ -993,7 +1033,7 @@ mod tests {
     }
 
     /// The per-pass draw decision — every `continue` arm of
-    /// `Main.DrawTileCracks` (`Main.cs:61541-61622`) in order, plus the
+    /// `Main.DrawTileCracks` (`Main.cs:63226-63307`) in order, plus the
     /// emitted source rect for the drawing arm.
     #[test]
     fn s1_g_1c_the_draw_pass_gates_match_the_csharp_continues() {
@@ -1004,7 +1044,7 @@ mod tests {
             Some([36.0, 54.0, 16.0, 16.0])
         );
         // The wall book draws on the same cell only via crack type 2 when
-        // a wall exists (`:61563-61566`).
+        // a wall exists (`:63248-63251`).
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_WALL, false),
             None,
@@ -1015,12 +1055,12 @@ mod tests {
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_WALL, false),
             Some([36.0, 54.0, 16.0, 16.0])
         );
-        // `:61543`: the book-type filter.
+        // `:63228`: the book-type filter.
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_TILE, false),
             None
         );
-        // `:61548`: the <20 damage floor (19 skips, 20 draws row 0).
+        // `:63233`: the <20 damage floor (19 skips, 20 draws row 0).
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 19, CRACK_TILE, 0), CRACK_TILE, false),
             None
@@ -1029,14 +1069,14 @@ mod tests {
             crack_draw_plan(&w, &rec(3, 3, 20, CRACK_TILE, 0), CRACK_TILE, false),
             Some([0.0, 0.0, 16.0, 16.0])
         );
-        // `:61554` InWorld (fluff 0): every out-of-bounds cell skips.
+        // `:63239` InWorld (fluff 0): every out-of-bounds cell skips.
         for (x, y) in [(-1, 3), (40, 3), (3, -1), (3, 40)] {
             assert_eq!(
                 crack_draw_plan(&w, &rec(x, y, 85, CRACK_TILE, 0), CRACK_TILE, false),
                 None
             );
         }
-        // `:61561`: an inactive block skips the tile arm.
+        // `:63246`: an inactive block skips the tile arm.
         w.tile_mut(3, 3).unwrap().flags &= !FLAG_ACTIVE;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_TILE, 0), CRACK_TILE, false),
@@ -1048,7 +1088,7 @@ mod tests {
             Some([0.0, 54.0, 16.0, 16.0])
         );
         w.tile_mut(3, 3).unwrap().flags |= FLAG_ACTIVE;
-        // `:61599`: slope 1 skips…
+        // `:63284`: slope 1 skips…
         w.tile_mut(3, 3).unwrap().meta = 1;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_TILE, 0), CRACK_TILE, false),
@@ -1062,7 +1102,7 @@ mod tests {
             None
         );
         w.tile_mut(3, 3).unwrap().flags &= !FLAG_HALF_BRICK;
-        // `:61573`: the door never cracks; `:61577`: solid-top never cracks.
+        // `:63258`: the door never cracks; `:63262`: solid-top never cracks.
         w.tile_mut(3, 3).unwrap().kind = 10;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_TILE, 0), CRACK_TILE, false),
@@ -1073,7 +1113,7 @@ mod tests {
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_TILE, 0), CRACK_TILE, false),
             None
         );
-        // The tree arm shifts the column (`:61619-61622`): trunk 5, style 3
+        // The tree arm shifts the column (`:63304-63307`): trunk 5, style 3
         // → column (4 + 3/2) * 18 = 90.
         w.tile_mut(3, 3).unwrap().kind = 5;
         assert_eq!(
@@ -1082,7 +1122,7 @@ mod tests {
         );
     }
 
-    /// W4-g77 — the echo-coating gates (`Main.cs:61561`/`:61565`): an
+    /// W4-g77 — the echo-coating gates (`Main.cs:63246`/`:63250`): an
     /// invisible block/wall skips its crack unless
     /// `ShouldShowInvisibleBlocksAndWalls` (the `TR_SHOW_INVISIBLE` pin
     /// stand-in) is on. The bits are real now (`Tile.cs:528`/`:545`).
@@ -1101,7 +1141,7 @@ mod tests {
             Some([0.0, 54.0, 16.0, 16.0]),
             "show-invisible reveals it"
         );
-        // The wall gate is independent (`:61565`).
+        // The wall gate is independent (`:63250`).
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 0), CRACK_WALL, false),
             Some([0.0, 54.0, 16.0, 16.0]),
@@ -1118,7 +1158,7 @@ mod tests {
         );
     }
 
-    /// The hook's book walk (`TileDrawing.cs:732-733`): `hitReplace` first
+    /// The hook's book walk (`TileDrawing.cs:737-738`): `hitReplace` first
     /// (empty in the port), then `hitTile` — one dig's hits climb the
     /// damage ladder through the book without rerolling the style, and
     /// the determinism holds for the world-seeded stream.
@@ -1165,7 +1205,7 @@ mod tests {
         lm
     }
 
-    /// W4-g77 — the SPRITE draw (`Main.cs:61623`): one quad per drawing
+    /// W4-g77 — the SPRITE draw (`Main.cs:63308`): one quad per drawing
     /// record at the cell's WORLD origin `x*16, y*16` (the C# `- screenPosition`
     /// is the renderer's camera transform, applied by the world batch's
     /// `sprite.wgsl` vertex shader), the plan's source rect, the light tint at
@@ -1181,16 +1221,16 @@ mod tests {
         let cam = Vec2::new(13.0, 29.0);
         let recs = [rec(5, 6, 85, CRACK_TILE, 2), rec(7, 6, 19, CRACK_TILE, 0)];
         let quads = crack_quads(&w, &lm, &style, cam, 0.0, CRACK_TILE, &recs, false);
-        // The <20 record draws nothing (`:61548`); the 85 one draws row 3.
+        // The <20 record draws nothing (`:63233`); the 85 one draws row 3.
         assert_eq!(quads.len(), 1);
         let q = quads[0];
         assert_eq!(q.pos, [5.0 * TILE_PX, 6.0 * TILE_PX]);
         assert_eq!(q.src, [36.0, 54.0, 16.0, 16.0]);
         let c = style.shade(lm.get(5, 6), 5, 6, 0.0);
         assert_eq!(q.tint, [c[0], c[1], c[2], 1.0], "the opaque light tint");
-        // The wall type emits nothing from TILE records (`:61543`).
+        // The wall type emits nothing from TILE records (`:63228`).
         assert!(crack_quads(&w, &lm, &style, cam, 0.0, CRACK_WALL, &recs, false).is_empty());
-        // The tree column shift reaches the quad (`:61619-61622`).
+        // The tree column shift reaches the quad (`:63304-63307`).
         w.tile_mut(5, 6).unwrap().kind = 5; // tree trunk
         let quads = crack_quads(
             &w,
@@ -1205,7 +1245,7 @@ mod tests {
         assert_eq!(quads[0].src, [90.0, 54.0, 16.0, 16.0]);
     }
 
-    /// W4-g77 — the wall-layer sites (`WallDrawing.cs:203-204`) draw the
+    /// W4-g77 — the wall-layer sites (`WallDrawing.cs:206-207`) draw the
     /// WALL-kind slots through the SAME hook, and the wall pair's quads
     /// push BEFORE the tile pair's (the C#'s wall layer draws first).
     #[test]
@@ -1248,7 +1288,7 @@ mod tests {
     }
 
     /// W4-g77 — the wall crack gates ride the wall visibility arm
-    /// (`Main.cs:61563-61566`): a gone wall or an echo-coated wall draws
+    /// (`Main.cs:63248-63251`): a gone wall or an echo-coated wall draws
     /// nothing, and the tile book never feeds the wall site.
     #[test]
     fn w4_g77_the_wall_quads_gate_on_the_wall_not_the_block() {
@@ -1308,10 +1348,18 @@ mod tests {
         assert_eq!(q[0].kind, 1);
         assert!((q[0].size[0] - TILE_PX * 1.08).abs() < 1e-4, "the pulse scale");
         assert_eq!(q[0].size, [q[0].size[0], q[0].size[0]]);
-        // Centred on the cell: `pos = floor(x*16 + 8 - size/2)` (`:463`).
+        // `HitTile.cs:463-466`: `position` is the FLOORED cell centre
+        // `(x*16 + 8, y*16 + 8)` and the draw origin is `(8,8)` (`vector2`),
+        // so the scaled top-left is `x*16 + 8 - 8*num8` — fractional, NOT
+        // floored (c2215).
+        let expect_x = 5.0 * TILE_PX + 8.0 - q[0].size[0] * 0.5;
+        assert!((q[0].pos[0] - expect_x).abs() < 1e-4);
         assert!(
-            (q[0].pos[0] - (5.0 * TILE_PX + 8.0 - q[0].size[0] * 0.5).floor()).abs() < 1e-3
+            (q[0].pos[0] - expect_x.floor()).abs() > 0.3,
+            "the origin-scaled top-left must stay fractional"
         );
+        let expect_y = 6.0 * TILE_PX + 8.0 - q[0].size[1] * 0.5;
+        assert!((q[0].pos[1] - expect_y).abs() < 1e-4);
         // The crack rect is inflated -2 on every side (`:432`).
         assert!(q[1].crack);
         assert_eq!(q[1].src, [(styles.styles[id] * 18 + 2) as f32, 56.0, 12.0, 12.0]);
@@ -1356,5 +1404,74 @@ mod tests {
             true
         )
         .is_empty());
+    }
+
+    /// c2214 PARTIAL — the `AddDamage` edge is not only a damage rise:
+    /// `HitTileObject.AddDamage` resets `animationTimeElapsed` on every call
+    /// (`HitTile.cs:59-65`, `animationTimeElapsed = 0;` at `:63`), sets
+    /// `timeToLive = 60` (`:62`) and adds damage (`:61`); `Prune` lowers
+    /// both (`:283-331`). A hit whose added damage lands at or below the
+    /// last drawn damage still restarts the pulse because the TTL jumped
+    /// back to 60; a same-slot `Clear` + re-`Prepare` + `AddDamage` with
+    /// the same damage/TTL restarts it because `clear_generation` advanced.
+    #[test]
+    fn a16_tc1_2_the_wobble_restarts_on_a_ttl_reset_and_a_clear_reuse() {
+        let w = world_with(1, 5, 6);
+        let lm = lit_map(&w);
+        let style = LightStyle::for_mode(LightMode::Color);
+        let mut book = HitTile::new();
+        let mut styles = CrackStyles::new();
+        let mut rng = UnifiedRandom::new(19);
+        let id = book.hit_object(5, 6, CRACK_TILE);
+        book.add_damage(id, 85, true);
+        let _ = styles.records(&book, &mut rng);
+        // Run the clock past the ten-frame pulse (`:437-439`).
+        for _ in 0..12 {
+            let _ = fresh_wobble_quads(
+                &w, &lm, &style, 0.0, &book, &mut styles, false, false, false,
+            );
+        }
+        assert_eq!(styles.wobble.elapsed[id], 12);
+        // `Prune` (`HitTile.cs:283-331`): 24 prunes take TTL 60 -> 36 and
+        // decay damage 85 -> 61 (12 * -2 at `:308-311`).
+        for _ in 0..24 {
+            book.prune(|_, _| true, |_, _| 0);
+        }
+        assert_eq!(book.data[id].time_to_live, 36);
+        assert_eq!(book.data[id].damage, 61);
+        // A hit adding 10 lands at 71 — BELOW the last drawn 85, so the old
+        // damage-only detector missed it; the TTL reset 36 -> 60 is the edge.
+        book.add_damage(id, 10, true);
+        assert_eq!(book.data[id].damage, 71);
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(styles.wobble.elapsed[id], 1, "the TTL reset restarted the pulse");
+        assert_eq!(q.len(), 2);
+        // Push the clock past the pulse again, keeping the last observed
+        // damage (71) and TTL (60).
+        for _ in 0..12 {
+            let _ = fresh_wobble_quads(
+                &w, &lm, &style, 0.0, &book, &mut styles, false, false, false,
+            );
+        }
+        assert_eq!(styles.wobble.elapsed[id], 13);
+        // `Clear` (`HitTile.cs:29-44`) leaves `animationTimeElapsed` alone;
+        // the same-slot `Prepare` (`:46-51`) + `AddDamage` (`:59-65`) with
+        // the SAME damage/TTL resets it — only `clear_generation` moved.
+        let dmg = book.data[id].damage;
+        book.data[id].clear();
+        book.data[id].prepare(5, 6, CRACK_TILE);
+        book.data[id].add_damage(dmg);
+        assert_eq!(book.data[id].damage, 71);
+        assert_eq!(book.data[id].time_to_live, 60);
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(
+            styles.wobble.elapsed[id], 1,
+            "the clear+reuse AddDamage restarted the pulse"
+        );
+        assert_eq!(q.len(), 2);
     }
 }
