@@ -156,6 +156,17 @@ fn in_world(world: &World, x: i32, y: i32, pad: i32) -> bool {
     x >= pad && x < world.width - pad && y >= pad && y < world.height - pad
 }
 
+/// `WorldGen.SolidTile3(int i, int j)` (`WorldGen.cs:71226-71246`): the
+/// `(i, j)` overload's `InWorld(i, j, 1)` gate plus `SolidTile3(Tile)`'s
+/// `nactive()` — active AND not actuated-off (`Tile.cs:240-246`). The shared
+/// `micro_surface::solid_tile3` tests only `active()`; these two conjuncts
+/// ride this file's call sites (c3286).
+fn solid_tile3_world(world: &World, x: i32, y: i32) -> bool {
+    in_world(world, x, y, 1)
+        && world.tile(x, y).is_some_and(|t| !t.inactive())
+        && solid_tile3(world, x, y)
+}
+
 fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = kind;
@@ -390,9 +401,9 @@ fn coat_everything_echo(
                 let mut enclosed = true;
                 for i in x - 1..=x + 1 {
                     for j in y - 1..=y + 1 {
-                        // `WorldGen.cs:944` — `SolidTile3` (`solid &&
-                        // !solidTop`), not the solid-top table.
-                        if !solid_tile3(world, i, j) {
+                        // `WorldGen.cs:944` — `SolidTile3(i, j)` (`nactive`
+                        // and `solid && !solidTop`), not the solid-top table.
+                        if !solid_tile3_world(world, i, j) {
                             enclosed = false;
                         }
                     }
@@ -419,8 +430,8 @@ fn coat_everything_echo(
                     }
                 }
                 // `WorldGen.cs:978` — the error-world wall clear also tests
-                // `SolidTile3`, not the solid-top table.
-                if world.invisible_wall(x, y) || solid_tile3(world, x, y) {
+                // `SolidTile3(i, j)`, not the solid-top table.
+                if world.invisible_wall(x, y) || solid_tile3_world(world, x, y) {
                     if let Some(t) = world.tile_mut(x, y) {
                         t.wall = 0;
                     }
@@ -492,14 +503,27 @@ fn coat_everything_illuminant(world: &mut World, rng: &mut super::Rng, micro: Mi
     }
 }
 
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) under
+/// `DoRainbowStuff`'s `Main.tileSolid[379] = false` window
+/// (`WorldGen.cs:2704-2837`): the port's static `TILE_SOLID` table keeps
+/// Bubble 379 solid, so the pass-local predicate forces 379 non-solid. The
+/// DiscoBall guard's two probes test the same cells as `Place2x2(126)`'s
+/// ceiling arm (after its `y += 1`), so a 379 ceiling already fails
+/// `can_place` here before the shared `place_2x2` is reached.
+fn rainbow_solid_tile(world: &World, x: i32, y: i32) -> bool {
+    kind_at(world, x, y) != 379 && crate::edit::solid_tile(world, x, y)
+}
+
 /// `DoRainbowStuff` (`WorldGen.cs:2702-2838`): the whole-map re-type sweep,
 /// arms in source order, then the decorative DiscoBall scatter, the chest
 /// dye row and `OverGrownDungeonWithRainbowMoss`. The
 /// `Main.tileSolid[379] = false` prologue (`:2704`) / restore (`:2837`) is a
 /// global table mutation the generated `TILE_SOLID` cannot express: 379
 /// (Bubble, `TileID.cs:1195`) is solid there (`Main.cs:9754`), so the C#
-/// reads it non-solid for the whole pass — including the DiscoBall guard's
-/// `SolidTile` / `Place2x2` probes (the port keeps the static table there).
+/// reads it non-solid for the whole pass — the DiscoBall guard's `SolidTile`
+/// probes go through [`rainbow_solid_tile`] (c3287), and the `Place2x2(126)`
+/// ceiling reads the same two cells, so a 379 ceiling is refused before the
+/// placement call.
 fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
     let extra_liquid = micro.contains(MicroSeedFlags::EXTRA_LIQUID);
     let round = micro.contains(MicroSeedFlags::ROUND_LANDMASSES);
@@ -638,8 +662,8 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags)
         y += 1;
         let can_place = !active_at(world, x + 1, y)
             && kind_at(world, x + 1, y) != 162
-            && crate::edit::solid_tile(world, x - 1, y - 1)
-            && crate::edit::solid_tile(world, x, y - 1)
+            && rainbow_solid_tile(world, x - 1, y - 1)
+            && rainbow_solid_tile(world, x, y - 1)
             && kind_at(world, x - 1, y - 1) != 48
             && kind_at(world, x, y - 1) != 48
             && kind_at(world, x - 1, y - 1) != 232
@@ -1325,5 +1349,81 @@ mod tests {
         assert_eq!(cleared.slope(), 0);
         assert_eq!(cleared.flags & (FLAG_FULLBRIGHT | FLAG_HALF_BRICK), 0);
         assert!(!w2.invisible_block(20, 20));
+    }
+
+    /// c3286 (`WorldGen.cs:71226-71246`, `Tile.cs:240-246`):
+    /// `WorldGen.SolidTile3(i, j)` requires `InWorld(i, j, 1)` and `nactive()`
+    /// (active AND not actuated-off). The shared `micro_surface::solid_tile3`
+    /// tests only `active()`; the file-local wrapper adds both conjuncts.
+    #[test]
+    fn c3286_solid_tile3_world_requires_nactive_and_in_world() {
+        use crate::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
+        let mut w = World::new("s3".into(), 20, 20);
+        let ok = w.index(10, 10);
+        w.tiles[ok] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let actuated = w.index(11, 10);
+        w.tiles[actuated] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE | FLAG_INACTIVE,
+            ..Default::default()
+        };
+        assert!(solid_tile3_world(&w, 10, 10), "an active solid block");
+        assert!(
+            solid_tile3(&w, 11, 10),
+            "the shared helper lacks the !inactive() conjunct"
+        );
+        assert!(
+            !solid_tile3_world(&w, 11, 10),
+            "nactive() rejects the actuated-off tile"
+        );
+        // The (i, j) overload also requires `InWorld(i, j, 1)`: column 0.
+        let edge = w.index(0, 10);
+        w.tiles[edge] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(solid_tile3(&w, 0, 10), "the shared helper has no border gate");
+        assert!(
+            !solid_tile3_world(&w, 0, 10),
+            "InWorld(0, 10, 1) is false, so SolidTile3(i, j) is false"
+        );
+    }
+
+    /// c3287 (`WorldGen.cs:2704`/`:2804`): DoRainbowStuff's
+    /// `Main.tileSolid[379] = false` window makes Bubble 379 non-solid for
+    /// the DiscoBall guard; the static table still reads it solid.
+    #[test]
+    fn c3287_rainbow_solid_tile_forces_bubble_379_non_solid() {
+        use crate::tile::{Tile, FLAG_ACTIVE};
+        let mut w = World::new("rainbow".into(), 40, 40);
+        let bubble = w.index(10, 10);
+        w.tiles[bubble] = Tile {
+            kind: 379,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let stone = w.index(11, 10);
+        w.tiles[stone] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(
+            crate::edit::solid_tile(&w, 10, 10),
+            "the static TILE_SOLID keeps 379 solid outside the window"
+        );
+        assert!(
+            !rainbow_solid_tile(&w, 10, 10),
+            "Main.tileSolid[379] = false makes the Bubble non-solid in the pass"
+        );
+        assert!(
+            rainbow_solid_tile(&w, 11, 10),
+            "a plain active stone block stays solid"
+        );
     }
 }
