@@ -37677,6 +37677,21 @@ fn colliding_special_arm(
         // (`Projectile.cs:14816`) special-case arms for the empress bolts.
         // The three arms REPLACE the box test (each returns true/false
         // outright, never falling through to `:15888`'s base intersect).
+        // `Damage()`'s head (`Projectile.cs:12445`) computes `projRectangle =
+        // Damage_GetHitbox()` ONCE and hands that SAME rect to `Damage_EVP`'s
+        // `Colliding(projRectangle, Main.player[myPlayer].getRect())`
+        // (`:14818`), carrying every per-kind Inflate (`:14966-15030`). c1694:
+        // the base and 464 arms must test this rect, not a fresh raw box.
+        let mut proj_rect = self.damage_hitbox(slot);
+        let p = &self.slots[slot];
+        // Directly laid-in slots (no SetDefaults row) keep the base arm's
+        // 6x6 stock-box fallback the port's `SIZE` carries.
+        if p.w <= 0.0 {
+            proj_rect.w = SIZE as i32;
+        }
+        if p.h <= 0.0 {
+            proj_rect.h = SIZE as i32;
+        }
         let target = tr_core::whip::Rect::new(
             player.x as i32,
             player.y as i32,
@@ -37786,15 +37801,7 @@ fn colliding_special_arm(
                 // centre at the expanding offsets. The base rect is OR'd in
                 // explicitly (`:15888` tested it and returned earlier in the
                 // C#); `ice_mist_colliding` returns the spokes only.
-                let bw = if p.w > 0.0 { p.w } else { SIZE };
-                let bh = if p.h > 0.0 { p.h } else { SIZE };
-                let base_rect = tr_core::whip::Rect::new(
-                    p.pos.x as i32,
-                    p.pos.y as i32,
-                    bw as i32,
-                    bh as i32,
-                );
-                base_rect.intersects(target)
+                proj_rect.intersects(target)
                     || crate::projectile_ai_style86::ice_mist_colliding(p, target)
             }
             452 if p.ai[0] < 2.0 => false,
@@ -37849,15 +37856,9 @@ fn colliding_special_arm(
                 // projectile's full row rectangle against the player's rect.
                 // A directly laid-in slot (no `SetDefaults` row write) falls
                 // back to the 6×6 stock box the port's `SIZE` carries.
-                let bw = if p.w > 0.0 { p.w } else { SIZE };
-                let bh = if p.h > 0.0 { p.h } else { SIZE };
-                let pr = tr_core::whip::Rect::new(
-                    p.pos.x as i32,
-                    p.pos.y as i32,
-                    bw as i32,
-                    bh as i32,
-                );
-                pr.intersects(target)
+                // c1694: `projRectangle` is the `Damage_GetHitbox()` rect
+                // (the per-kind Inflates applied) from the `Damage()` head.
+                proj_rect.intersects(target)
             }
         };
         // Copy the slot so the later `&mut self` writes (the parry tail, the
@@ -37923,8 +37924,13 @@ fn colliding_special_arm(
         // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: the
         // identity line on [0.5, 3] (`GameDifficultyData.cs:85`), the
         // port's difficulty mirror is the expert flag (2) vs classic (1).
-        let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
-        dmg = (dmg as f32 * difficulty) as i32;
+        // `:14842-14845` - `if (!reflected) { num3 = (int)((float)num3 *
+        // hostileDamageScaling.Sample(Main.Difficulty)); }` (c1695): a
+        // reflected shot never takes the difficulty multiplier.
+        if !p.reflected {
+            let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
+            dmg = (dmg as f32 * difficulty) as i32;
+        }
         // `:14844` — the EVP double.
         dmg *= 2;
         // F4-13 — `:14845-14847`: the Dead Man's Sweater halves a TRAP
@@ -38670,12 +38676,11 @@ fn colliding_special_arm(
         result
     }
 
-    /// `AI()`'s aiStyle-32 arm (`Projectile.cs:26887-27048`) + the type-155
-    /// movement halves — the Beach Ball (155, the style's only row,
-    /// `:2426-2433`). W4-d4. A POOL-side step (the `dragon_step` shape): the
-    /// ai[0]≥20 bounce machine scans the 255 players, the NPC vec AND the
-    /// 1000-slot projectile array (`:26895-27000`) — a slot arm cannot see
-    /// the pool.
+    /// `AI()`'s aiStyle-32 arm (`Projectile.cs:27202-27363`) — the Beach
+    /// Ball (155, the style's only row, `:2426-2433`). W4-d4. A POOL-side
+    /// step (the `dragon_step` shape): the ai[0]≥20 bounce machine scans the
+    /// 255 players, the NPC vec AND the 1000-slot projectile array
+    /// (`:26895-27000`) — a slot arm cannot see the pool.
     ///
     /// The head pins `timeLeft = 10` and counts `ai[0]`; at ≥20 it resets
     /// to 18 and runs the three scans, each hit kicking the velocity off
@@ -38684,24 +38689,28 @@ fn colliding_special_arm(
     /// 0.02·vx spin, the wet/dry X drag, the ±0.03 X deadzone and the wet
     /// buoyancy / dry 0.1 gravity + 10 clamp.
     ///
-    /// Movement: `HandleMovement`'s type-155 arm (`:18603-18618`) — the
-    /// ai[1]>10 `Game.BallBounceResult` chat (the pool intent), ai[1]=0,
-    /// the ×−0.6 axis bounces (Y only when lastVelocity.Y > 2) — plus the
-    /// wet-exit Y×0.5 (`:16920-16923`, the generic wet block's 155 arm).
-    /// The wet flags ride the bobber's faithful probe at the tick head
-    /// (the one-tick-lag convention, ANALYSIS "Fishing rod (S1-P-i35)").
+    /// c1698: AI_032 reads the `wet` flag the PREVIOUS tick's wet block
+    /// (`:16800-17018`) left, not a fresh probe — the C# `Update` runs
+    /// `AI()` (`:16785`) BEFORE the wet machine. The movement halves
+    /// (`HandleMovement` + `UpdatePosition`, `:17483-19885`/`:20454-20467`)
+    /// live in [`Self::beach_ball_move`], run after the pool's wet block.
+    ///
+    /// `Kill_Inner`'s 155 return request (`:79359-79362`) behind the
+    /// `:77267`/`:77367` owner + noDropItem gates (c1700).
+    fn beach_ball_return_drop(p: &Projectile, local_owner: u8) -> Option<(f32, f32)> {
+        if p.owner == local_owner && !p.no_drop_item {
+            Some(p.center())
+        } else {
+            None
+        }
+    }
     fn beach_ball_step(
         &mut self,
         i: usize,
-        world: &World,
         npcs: &[Npc],
         player: Option<&crate::player::Player>,
         local_owner: u8,
     ) {
-        // The wet probe at the head (the C# `Update` tail `:16790-17007`
-        // writes the flags AFTER the AI; the port reads last tick's state).
-        let was_wet = self.slots[i].wet;
-        crate::projectile_bobber::probe_wet(&mut self.slots[i], world);
         // `:26963-27000` — the 1000-projectile scan's snapshot (skips self),
         // taken BEFORE the mutable slot borrow (the C# reads the LIVE array
         // while mutating this slot; the scan never reads the mutating slot's
@@ -38801,15 +38810,14 @@ fn colliding_special_arm(
                 }
             }
         }
-        // `:27002-27005` — the zero-velocity kill.
+        // `:27317-27320` — the zero-velocity kill.
         if p.vel.x == 0.0 && p.vel.y == 0.0 {
-            // `Kill()`'s beach-ball return (`:77620-77623`) reads `base.Center`
-            // at the Kill point — the C# Kill runs INSIDE the AI, ahead of the
-            // `:27019-27043` gravity/drag tail — so the request is queued here
-            // with the pre-tail centre (the same `Kill_ExplodeTiles` gates:
-            // `:77267` owner refusal, `:77367` `!noDropItem`).
-            if p.owner == local_owner && !p.no_drop_item {
-                let (cx, cy) = p.center();
+            // `Kill()`'s beach-ball return (`:77620-77623` -> `Kill_Inner`
+            // `:79359-79362`) reads `base.Center` at the Kill point — the C#
+            // Kill runs INSIDE the AI, ahead of the `:27019-27043`
+            // gravity/drag tail — so the request is queued here with the
+            // pre-tail centre (the `:77267`/`:77367` gates in the helper).
+            if let Some((cx, cy)) = Self::beach_ball_return_drop(p, local_owner) {
                 self.pending_death_drops.push((859, 1, cx, cy, true));
             }
             p.kill();
@@ -38839,6 +38847,10 @@ fn colliding_special_arm(
                 p.vel.y = -4.0;
             }
             if p.vel.x == 0.0 {
+                // `:27350-27353` — Kill() -> Kill_Inner's 155 return (c1700).
+                if let Some((cx, cy)) = Self::beach_ball_return_drop(p, local_owner) {
+                    self.pending_death_drops.push((859, 1, cx, cy, true));
+                }
                 p.kill();
             }
         } else {
@@ -38848,73 +38860,98 @@ fn colliding_special_arm(
         if p.vel.y > 10.0 {
             p.vel.y = 10.0;
         }
-        // The movement: `HandleMovement`'s TileCollision (flag6 = true —
-        // 155 is on no fall-through exclusion) + SlopeCollision, then the
-        // type-155 bounce arm (`:18603-18618`) on the blocked flag. The
-        // chat rides the pool intent. The integrate uses the collision-
-        // adjusted velocity (the C# `UpdatePosition` adds `base.velocity`
-        // AFTER HandleMovement rewrote it).
-        let mut moved_vel = p.vel;
+    }
+
+    /// `HandleMovement`'s type-155 blocked arm (`:18620-18635`): the
+    /// ai[1]>10 `Game.BallBounceResult` chat (the pool intent), the ai[1]
+    /// reset and the ×−0.6 axis bounces (Y only when lastVelocity.Y > 2).
+    fn beach_ball_bounce(p: &mut Projectile, last: Vec2, chat: &mut Option<String>) {
+        if p.ai[1] > 10.0 {
+            let name = crate::lang::projectile_name(p.kind as i32);
+            *chat = Some(crate::lang::text_args(
+                "Game.BallBounceResult",
+                &[name, (p.ai[1] as i32).to_string()],
+            ));
+        }
+        p.ai[1] = 0.0;
+        if p.vel.x != last.x {
+            p.vel.x = last.x * -0.6;
+        }
+        if p.vel.y != last.y && last.y > 2.0 {
+            p.vel.y = last.y * -0.6;
+        }
+    }
+
+    /// c1698/c1701 — the Beach Ball's `HandleMovement` + `UpdatePosition`
+    /// halves (`Projectile.cs:17483-19885`, `:20454-20467`), run AFTER the
+    /// generic wet block (`:17025`) in the C# order: the wet-exit Y halve
+    /// (`:16930-16933`) is spent by `projectile_wet::wet_block` between the
+    /// AI and this move, so the dry arm reads the halved velocity.
+    ///
+    /// Wet (`:17626-17713`): the full-velocity `TileCollision` over the
+    /// `GetCollisionParams` probe box, the water/lava ×0.5 (honey ×0.25,
+    /// shimmer ×0.375) drag with the blocked-axis restore, and the slope
+    /// post-pass live in [`crate::projectile_wet::wet_velocity_mut`]; that
+    /// returns the C# `wetVelocity` (`:20460-20463` integrates it) and
+    /// writes the post-collision velocity back to `p.vel` (`:17659`/
+    /// `:17709-17710`). `UpdatePosition` (`:20445`) adds `wetVelocity`
+    /// while wet (the bounce arm rewrites `velocity` only) and the
+    /// post-bounce `velocity` while dry.
+    fn beach_ball_move(&mut self, i: usize, world: &World) {
+        let p = &mut self.slots[i];
+        if !p.tile_collide {
+            // `:17476` — no tile pass: `UpdatePosition` integrates the
+            // captured wetVelocity (= velocity, `:16775`).
+            p.pos += p.vel;
+            return;
+        }
         let mut bounce_chat: Option<String> = None;
-        if p.tile_collide && p.active {
+        if p.wet {
             let last = p.vel;
+            let disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            // `:17912` + the wet slope comparison (`:17673-17705`): a
+            // velocity change is the blocked flag.
+            let blocked = p.vel != last;
+            if blocked {
+                Self::beach_ball_bounce(p, last, &mut bounce_chat);
+            }
+            // `:20460-20463` — wet integrates the PRE-bounce wetVelocity.
+            p.pos += disp;
+        } else {
+            let (cw, ch, ox, oy) = p.collision_params();
+            let last = p.vel;
+            // `:17714-17911` — the single-step dry `TileCollision` over the
+            // `GetCollisionParams` probe box + the `SlopeCollision` follow-up
+            // (`:17656-17697` helper, the yoyo precedent): a ramp slide also
+            // arms the blocked flag.
             let tc = crate::collision::tile_collision(
                 world,
-                [p.pos.x, p.pos.y],
+                [p.pos.x + ox, p.pos.y + oy],
                 [p.vel.x, p.vel.y],
-                p.w,
-                p.h,
+                cw,
+                ch,
                 true,
                 true,
             );
             let after_tc = Vec2::new(tc.vel[0], tc.vel[1]);
-            // `:17656-17697` — the SlopeCollision follow-up (the port's
-            // shared helper, the yoyo precedent): a ramp slide also arms
-            // the blocked flag.
             let sc = crate::collision::slope_collision(
                 world,
-                [p.pos.x, p.pos.y],
+                [p.pos.x + ox, p.pos.y + oy],
                 [after_tc.x, after_tc.y],
-                p.w,
-                p.h,
+                cw,
+                ch,
                 true,
             );
             let after_sc = Vec2::new(sc.vel[0], sc.vel[1]);
             p.pos = Vec2::new(sc.pos[0], sc.pos[1]);
             let blocked = after_tc != last || after_sc != after_tc;
             p.vel = after_sc;
-            moved_vel = after_sc;
             if blocked {
-                // `:18605-18608` — the >10-bounce broadcast (queued; the
-                // pool intent drains after the slot borrow ends).
-                if p.ai[1] > 10.0 {
-                    let name = crate::lang::projectile_name(p.kind as i32);
-                    bounce_chat = Some(crate::lang::text_args(
-                        "Game.BallBounceResult",
-                        &[name, (p.ai[1] as i32).to_string()],
-                    ));
-                }
-                // `:18609-18617` — the reset + the ×−0.6 axis bounces.
-                p.ai[1] = 0.0;
-                if p.vel.x != last.x {
-                    p.vel.x = last.x * -0.6;
-                }
-                if p.vel.y != last.y && last.y > 2.0 {
-                    p.vel.y = last.y * -0.6;
-                }
-                moved_vel = p.vel;
+                Self::beach_ball_bounce(p, last, &mut bounce_chat);
             }
+            // `:20464-20467` — dry integrates the post-bounce velocity.
+            p.pos += p.vel;
         }
-        // `:16920-16923` — the wet-exit Y halve (the generic wet block's
-        // 155 arm; the probe at the head carries last tick's wet state).
-        if was_wet && !p.wet {
-            p.vel.y *= 0.5;
-            moved_vel.y = p.vel.y;
-        }
-        // `UpdatePosition`'s integrate (`:20445`) — 32 is not on the skip
-        // list; the dead slot moves too (the C# shape). The velocity is
-        // the post-bounce one.
-        p.pos += moved_vel;
         // The chat intent drains after the slot borrow ends (the pool
         // field is a disjoint place, but the push reads `p`'s computed text).
         if let Some(text) = bounce_chat {
@@ -39600,9 +39637,9 @@ fn colliding_special_arm(
     /// - `:14832-14848`: the banner effect (`bannerIdToRespondTo` — no
     ///   port field), `resistCold && coldDamage` (no port fields) and the
     ///   `deadMansSweater && trap` cap (no port field; these kinds are not
-    ///   traps) are SKIPPED; `!reflected` (the field is carried now, but the
-    ///   EVP gate itself is unported - the term folds true)
-    ///   scales by `hostileDamageScaling.Sample(Difficulty)`
+    ///   traps) are SKIPPED; the `!reflected` gate scales by
+    ///   `hostileDamageScaling.Sample(Difficulty)` (c1695: the C#
+    ///   `if (!reflected)` wraps the sample, `:14842-14845`)
     ///   (`GameDifficultyData.cs:85`: Journey 0.5→0.5, Master 3→3 — the
     ///   identity line on [0.5, 3], so the sample IS the difficulty; the
     ///   port's difficulty mirror is `buffs.expert_mode` → 2, else 1 —
@@ -39685,8 +39722,13 @@ fn colliding_special_arm(
         // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: the identity
         // line on [0.5, 3] (`GameDifficultyData.cs:85`), the port's
         // difficulty mirror is the expert flag (2) vs classic (1).
-        let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
-        dmg = (dmg as f32 * difficulty) as i32;
+        // `:14842-14845` - `if (!reflected) { num3 = (int)((float)num3 *
+        // hostileDamageScaling.Sample(Main.Difficulty)); }` (c1695): a
+        // reflected shot never takes the difficulty multiplier.
+        if !p.reflected {
+            let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
+            dmg = (dmg as f32 * difficulty) as i32;
+        }
         // `:14844` — the EVP double.
         dmg *= 2;
         // `:14868` — the Hurt through the cooldown lane. `dodgeable` is
@@ -45625,12 +45667,11 @@ fn colliding_special_arm(
                         // (tileCollide false, `:2576`).
                         35 => self.slots[i].ai_rope_coil(world, local_owner, rng),
                         // W4-d4 — `AI()`'s `else if (this.aiStyle == 32)`
-                        // (`Projectile.cs:26887-27048`): the Beach Ball
-                        // (155). A POOL-side step — the ai[0]≥20 bounce
-                        // machine scans the player, the NPC vec AND the
-                        // 1000-slot array (the dragon_step shape). The
-                        // >10-bounce chat rides `pending_ball_chats`.
-                        32 => self.beach_ball_step(i, world, &npcs[..], player.as_deref(), local_owner),
+                        // (`Projectile.cs:27202-27363`): the Beach Ball (155).
+                        // c1698: AI_032 only (it reads the previous tick's
+                        // `wet`); the movement halves live in
+                        // `beach_ball_move`, run after the wet block.
+                        32 => self.beach_ball_step(i, &npcs[..], player.as_deref(), local_owner),
                         // W4-d4 — `AI()`'s `else if (this.aiStyle == 39)`
                         // (`Projectile.cs:27513-27779`): the Mechanical
                         // Piranha (190). A POOL-side step — the sibling
@@ -50508,6 +50549,16 @@ fn colliding_special_arm(
                     if self.slots[i].shimmer_wet {
                         self.slots[i].shimmer(world);
                     }
+                }
+                // c1698/c1701 — `Projectile.Update` runs the wet machine
+                // (`:16800-17022`) and THEN `HandleMovement(wetVelocity)`
+                // (`:17025`; the 155 exit-halve `:16930-16933` has landed)
+                // and `AutomaticallyChangesDirection` (`:17026`). The Beach
+                // Ball's move half therefore lives here, after the wet state.
+                if self.slots[i].kind == BEACH_BALL {
+                    self.beach_ball_move(i, world);
+                    self.slots[i].direction =
+                        if self.slots[i].vel.x < 0.0 { -1 } else { 1 };
                 }
                 // A wet-machine kill ends the slot's sub-step (the C#
                 // `if (!active) return;` at `:17037` skips the contact walk).
@@ -58078,6 +58129,100 @@ mod tests {
         assert_eq!(hp0 - player.hp, 240, "expert ×2 then EVP ×2");
     }
 
+    /// c1694 — `Damage()` computes `projRectangle = Damage_GetHitbox()`
+    /// (`Projectile.cs:12445`) and `Damage_EVP`'s `Colliding(projRectangle,
+    /// player.getRect())` (`:14818`) tests THAT rect: kind 188's
+    /// `result.Inflate(20, 20)` (`:15018-15021`) lets a shot whose raw 6x6
+    /// box sits 5 px left of the player still land.
+    #[test]
+    fn f291_evp_contact_uses_the_damage_hitbox_inflate() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        let (px, py) = (player.x, player.y);
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        player.hp = 1000;
+        player.max_hp = 1000;
+        player.stat_defense = 0;
+        let mut pool = ProjectilePool::new();
+        // The raw box (px-25 .. px-19) misses the player [px, px+20); with
+        // the 188 +20 Inflate it reaches px+1.
+        pool.slots[0] = Projectile {
+            active: true,
+            kind: 188,
+            friendly: false,
+            hostile: true,
+            damage: 20,
+            w: 6.0,
+            h: 6.0,
+            pos: Vec2::new(px - 25.0, py + 5.0),
+            ..Default::default()
+        };
+        let hp0 = player.hp;
+        let mut rng = DodgeScript::with_rolls(&[0]);
+        pool.damage_player(0, Some(&mut player), &mut rng, 0);
+        assert_eq!(hp0 - player.hp, 40, "the +20 Inflate lands; DamageVar 20 x EVP 2");
+        // Control: without an Inflate the raw box misses (kind 100 has no
+        // inflate arm in Damage_GetHitbox).
+        let mut player2 = crate::player::Player::spawn(&w);
+        let (px2, py2) = (player2.x, player2.y);
+        player2.immune = false;
+        player2.immune_time = 0;
+        player2.hurt_cd = 0.0;
+        let mut pool2 = ProjectilePool::new();
+        pool2.slots[0] = Projectile {
+            active: true,
+            kind: 100,
+            friendly: false,
+            hostile: true,
+            damage: 20,
+            w: 6.0,
+            h: 6.0,
+            pos: Vec2::new(px2 - 25.0, py2 + 5.0),
+            ..Default::default()
+        };
+        let hp1 = player2.hp;
+        let mut rng2 = DodgeScript::with_rolls(&[0]);
+        pool2.damage_player(0, Some(&mut player2), &mut rng2, 0);
+        assert_eq!(player2.hp, hp1, "no raw-box overlap for the control");
+    }
+
+    /// c1695 — `Damage_EVP`'s difficulty scale sits behind `if (!reflected)`
+    /// (`Projectile.cs:14842-14845`): a reflected shot skips
+    /// `hostileDamageScaling.Sample(Main.Difficulty)`, so on Expert it takes
+    /// x1 (not x2) before the EVP x2.
+    #[test]
+    fn f291_reflected_evp_skips_the_difficulty_scale() {
+        let w = ground();
+        let run = |reflected: bool| {
+            let mut player = crate::player::Player::spawn(&w);
+            let (pcx, pcy) = player.center();
+            player.stat_defense = 0;
+            player.hp = 1000;
+            player.max_hp = 1000;
+            player.buffs.expert_mode = true;
+            player.immune = false;
+            player.immune_time = 0;
+            player.hurt_cd = 0.0;
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_hostile_ai_owned(
+                    HALLOW_BOSS_DEATH_AURORA, 0,
+                    Vec2::new(pcx - 15.0, pcy - 15.0),
+                    Vec2::ZERO, 60, 0.0, 0.0, 0.0,
+                )
+                .expect("the aurora spawns");
+            pool.slots_mut()[slot].reflected = reflected;
+            let hp0 = player.hp;
+            let mut rng = DodgeScript::with_rolls(&[0]);
+            pool.damage_player(slot, Some(&mut player), &mut rng, 0);
+            hp0 - player.hp
+        };
+        assert_eq!(run(false), 240, "Expert: 60 x 2 (difficulty) x 2 (EVP)");
+        assert_eq!(run(true), 120, "reflected: 60 x 2 (EVP), no difficulty scale");
+    }
+
     /// W4-d125 — the 872's 120-entry trail ring shifts as ONE array: the
     /// base ring's tail feeds the extension's head, the extension's tail
     /// drops (`Projectile.cs:17130-17138` over the resized array). The port
@@ -60130,6 +60275,181 @@ mod arrow_tests {
             true,
         );
         assert!(!pool.slots()[ball].active, "the zero-velocity kill (`:27004`)");
+    }
+
+    /// c1698 + c1701 — the Beach Ball's wet ordering: AI_032 reads the
+    /// PREVIOUS tick's `wet` flag, the generic wet block
+    /// (`Projectile.cs:16800-17018`) lands after the AI, and
+    /// `HandleMovement`'s wet arm (`:17626-17669`) integrates
+    /// `wetVelocity = velocity x 0.5` (`UpdatePosition` `:20460-20463`)
+    /// while the slot keeps the post-collision velocity.
+    #[test]
+    fn f291_beach_ball_wet_order_and_drag() {
+        let mut w = World::new("t".into(), 300, 200);
+        for tx in 10..40 {
+            for ty in 10..40 {
+                let i = w.index(tx, ty);
+                w.tiles[i] = Tile { kind: 0, ..Default::default() };
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let mut pool = ProjectilePool::new();
+        let ball = pool
+            .spawn_with_data(BEACH_BALL, 320.0, 320.0, 8.0, 0.0, 0, 0.0)
+            .unwrap();
+        let mut npcs: Vec<Npc> = Vec::new();
+        let x0 = pool.slots()[ball].pos.x;
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        // Tick 1: the freshly spawned ball's `wet` is false (the C# flag is
+        // the previous tick's wet block), so AI_032 takes the DRY tail:
+        // vel.y == 0 -> grounded 0.98 X drag, then +0.1 gravity. A fresh
+        // head probe (the old bug) would have used the wet 0.99 drag and
+        // buoyancy here. The post-AI wet block then sets wet, and the wet
+        // HandleMovement integrates vel x 0.5.
+        let p = &pool.slots()[ball];
+        assert!(p.wet, "the post-AI wet block set wet (`:16841-16960`)");
+        assert!((p.vel.x - 8.0 * 0.98).abs() < 1e-5, "dry 0.98 drag, not wet 0.99");
+        assert!((p.vel.y - 0.1).abs() < 1e-5, "dry +0.1 gravity");
+        assert!(
+            (p.pos.x - x0 - 8.0 * 0.98 * 0.5).abs() < 1e-3,
+            "wet UpdatePosition integrates wetVelocity = velocity x 0.5 (`:17659-17668`)"
+        );
+        // Tick 2: `wet` is now true, so AI_032 takes the wet tail
+        // (`:27338-27354`): the 0.99 X drag, the 0.95 upward damping,
+        // -0.1 buoyancy and the ai[1] reset.
+        let vx1 = pool.slots()[ball].vel.x;
+        pool.slots_mut()[ball].ai[1] = 5.0;
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        let p = &pool.slots()[ball];
+        assert_eq!(p.ai[1], 0.0, "the wet tail resets ai[1]");
+        assert!((p.vel.x - vx1 * 0.99).abs() < 1e-5, "the wet 0.99 X drag");
+        assert!((p.vel.y - (0.1 * 0.95 - 0.1)).abs() < 1e-5, "the wet buoyancy");
+        assert!(p.active, "vx != 0 keeps the wet ball alive");
+    }
+
+    /// c1698 — the 155 wet-exit Y halve (`Projectile.cs:16927-16933`) runs
+    /// in the generic wet block AFTER AI_032 and BEFORE `HandleMovement`
+    /// (`:17025`), so the dry move integrates the halved velocity.
+    #[test]
+    fn f291_beach_ball_wet_exit_halves_before_move() {
+        let mut w = World::new("t".into(), 300, 200);
+        let mut pool = ProjectilePool::new();
+        let ball = pool
+            .spawn_with_data_ai(BEACH_BALL, 1600.0, 400.0, 1.0, 2.0, 0, 0.0, 0.0, 0.0)
+            .unwrap();
+        // The previous tick's wet block left wet = true; this world is dry.
+        pool.slots_mut()[ball].wet = true;
+        let (x0, y0) = {
+            let p = &pool.slots()[ball];
+            (p.pos.x, p.pos.y)
+        };
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        let p = &pool.slots()[ball];
+        // AI wet tail: vel.y 2.0 -> x0.95 - 0.1 = 1.8; vel.x 1.0 -> x0.99.
+        // Then the wet block's exit arm: vel.y x 0.5 -> 0.9.
+        assert!(!p.wet, "the dry world dropped wet");
+        assert!((p.vel.x - 0.99).abs() < 1e-5, "the wet 0.99 X drag");
+        assert!((p.vel.y - 0.9).abs() < 1e-5, "the 155 exit halve (`:16930-16933`)");
+        assert!(
+            (p.pos.y - y0 - 0.9).abs() < 1e-4,
+            "the dry move integrates the post-exit velocity"
+        );
+        assert!((p.pos.x - x0 - 0.99).abs() < 1e-4, "the dry move integrates vel.x");
+    }
+
+    /// c1700 — a Beach Ball killed in AI_032's wet branch (`velocity.X == 0`,
+    /// `Projectile.cs:27350-27353`) still runs `Kill_Inner`'s 155 return
+    /// (`:79359-79362`): one item 859 at the ball's centre.
+    #[test]
+    fn f291_beach_ball_wet_kill_returns_the_item() {
+        let mut w = World::new("t".into(), 300, 200);
+        let mut pool = ProjectilePool::new();
+        let ball = pool
+            .spawn_with_data(BEACH_BALL, 1600.0, 400.0, 0.0, 1.0, 0, 0.0)
+            .unwrap();
+        pool.slots_mut()[ball].wet = true;
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        assert!(!pool.slots()[ball].active, "the wet-branch zero-vx kill (`:27350-27353`)");
+        let drops = pool.drain_death_drops();
+        assert_eq!(drops.len(), 1, "one Beach Ball return request");
+        let (item, stack, cx, cy, zero_velocity) = drops[0];
+        assert_eq!((item, stack), (859, 1), "`Kill_Inner` `:79361`");
+        assert!(zero_velocity, "the `:77622` Vector2.Zero velocity");
+        assert!(
+            (cx - 1622.0).abs() < 1e-3 && (cy - 422.0).abs() < 1e-3,
+            "base.Center at the AI Kill point"
+        );
+    }
+
+    /// c1703 — the LIVE `Kill()` tail cue map (`kill_tail_cue_t3`, run by the
+    /// death hook) carries the 246 Stynger bolt and 249 StyngerShrapnel
+    /// `SoundID.Item14` at `position` (`Projectile.cs:78659`/`:78710`). On
+    /// main this landed with F044 c1715; F291 adds the witness.
+    #[test]
+    fn f291_stynger_live_kill_cue_item14() {
+        for kind in [STYNGER, STYNGER_SHRAPNEL] {
+            let mut pool = ProjectilePool::new();
+            pool.slots[0] = Projectile {
+                active: true,
+                kind,
+                pos: Vec2::new(100.0, 200.0),
+                w: 12.0,
+                h: 12.0,
+                ..Default::default()
+            };
+            pool.kill_tail_cue_t3(0, false);
+            assert_eq!(
+                pool.drain_proj_sounds(),
+                vec![(2, 14, 100.0, 200.0, 0.0, 1.0)],
+                "kind {kind}: one live Item14 at position"
+            );
+        }
     }
 
     /// W4-d4 — the aiStyle-32 Beach Ball (`Projectile.cs:26887-27048`):
