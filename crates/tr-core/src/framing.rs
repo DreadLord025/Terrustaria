@@ -227,14 +227,26 @@ impl Nb {
 }
 
 /// `WorldGen.GetTileMergeCulling` + `TileMergeCullCache.Cull`
-/// (`WorldGen.cs:86349-86368`, `:3965-4000`): with echo blocks HIDDEN
-/// (`!Main.ShouldShowInvisibleBlocksAndWalls()`), a neighbour whose
-/// `invisibleBlock()` differs from the centre's is dropped from the merge
-/// slots (`-1`), so an echo-hidden block never merges with a visible one.
-/// The port stores the Echo bit in the world extras byte
-/// (`World::invisible_block`); an out-of-bounds/null neighbour is never culled
-/// (`tileTopCache != null`).
-fn cull_invisible_slots(n: &mut [i32; 8], world: &World, x: i32, y: i32) {
+/// (`WorldGen.cs:86349-86367`, `:3969-4022`): with echo blocks HIDDEN
+/// (`!Main.ShouldShowInvisibleBlocksAndWalls()`, `:86351-86354`), a neighbour
+/// whose `invisibleBlock()` differs from the centre's is dropped from the
+/// merge slots (`-1`), so an echo-hidden block never merges with a visible
+/// one. `show_invisible` stands in for `Main.ShouldShowInvisibleBlocksAndWalls`:
+/// when true the C# returns the default cache and `Cull` is a no-op (c3021).
+/// `Cull` assigns `-1` unconditionally (`:3987-4021`), so a `-2` base-material
+/// marker is culled too (c3022). The port stores the Echo bit in the world
+/// extras byte (`World::invisible_block`); an out-of-bounds/null neighbour is
+/// never culled (`tileTopCache != null`).
+fn cull_invisible_slots(
+    n: &mut [i32; 8],
+    world: &World,
+    x: i32,
+    y: i32,
+    show_invisible: bool,
+) {
+    if show_invisible {
+        return;
+    }
     /// `up, down, left, right, upLeft, upRight, downLeft, downRight`.
     const OFFSETS: [(i32, i32); 8] = [
         (0, -1),
@@ -249,7 +261,7 @@ fn cull_invisible_slots(n: &mut [i32; 8], world: &World, x: i32, y: i32) {
     let centre = world.invisible_block(x, y);
     for (slot, (dx, dy)) in n.iter_mut().zip(OFFSETS) {
         let (nx, ny) = (x + dx, y + dy);
-        if *slot < 0 || nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
+        if nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
             continue;
         }
         if world.invisible_block(nx, ny) != centre {
@@ -289,9 +301,10 @@ fn is_grass_family(num: u16) -> bool {
 /// The `exclude` argument of the `TileMergeAttempt` overloads
 /// (`WorldGen.cs:82616-82686`). The generated `td::merges` relation resolves
 /// only `lookfor` (`tools/GenTileData/Program.cs:368`), so every excluded id
-/// must be filtered here: without it IceBlock 161 folds SnowBlock 147 (and
-/// cobweb 51 folds every `tileNoAttach` neighbour) before the `-2` transition
-/// arms below can ever match, so those blend arms went dead (a16-fr3-1).
+/// must be filtered here: without it IceBlock 161 folds SnowBlock 147 before
+/// the `-2` transition arms below can ever match, so those blend arms went
+/// dead (a16-fr3-1). (Cobweb 51's `Main.tileNoAttach` exclude moved to the
+/// late arm in `generic_merge_chain` with the rest of `:83579`, c3025.)
 #[inline]
 fn merge_excluded(me: i32, other: i32) -> bool {
     let (me, other) = (me as u16, other as u16);
@@ -315,10 +328,6 @@ fn merge_excluded(me: i32, other: i32) -> bool {
         // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.Ash)`
         // — `WorldGen.cs:83058`; `TileID.cs:289` = {57}.
         633 => other == 57,
-        // `TileMergeAttempt(num, TileID.Sets.AllTiles, Main.tileNoAttach)`
-        // — `WorldGen.cs:83579`: cobweb 51 joins every kind that is not a
-        // no-attach tile.
-        51 => crate::torch::no_attach_pub(other),
         // The 4-ref (side-only) calls of the later switch. Their rows land in
         // `td::merges` with the wrong arity, and the 60/211 pair with the
         // wrong framed tile (`ResolveMy` takes the literal `59`, not the
@@ -333,6 +342,33 @@ fn merge_excluded(me: i32, other: i32) -> bool {
         // `60 <- 211` call) so the frametest, not the directed pass, decides
         // the sides (`:82452-82502`).
         59 => matches!(other, 0 | 668 | 211),
+        _ => false,
+    }
+}
+
+/// Pairs `td::merges` carries from `TileMergeAttempt` calls the C# issues
+/// AFTER the pre-merge/half-brick block (`WorldGen.cs:83194-83205`, where a
+/// half-brick blanks left/right unless the slot equals `num`): the Dirt arm
+/// `TileMergeAttempt(0, 191)` (`:83371`), the per-type switch pairs
+/// `196 <- 460` / `460 <- 196` (`:83523`, `:83527`), cobweb 51's
+/// `TileMergeAttempt(num, TileID.Sets.AllTiles, Main.tileNoAttach)` (`:83579`)
+/// and wood 191's `TileMergeAttempt(num, TileID.Sets.Dirt)` (`:83586`). The
+/// directed pass in [`merge_slots`] must not fold these before the block, or
+/// a half-brick loses its open side; [`generic_merge_chain`] re-applies them
+/// at the C# position (c3025).
+#[inline]
+fn merge_after_premerge(me: i32, other: i32) -> bool {
+    match me {
+        // `:83371` — `TileMergeAttempt(0, 191)` in the Dirt arm (`:83369-83371`).
+        0 => other == 191,
+        // `:83579` — case 51, every non-`tileNoAttach` neighbour.
+        51 => true,
+        // `:83586` — case 191, `TileID.Sets.Dirt` = {0, 668} (`TileID.cs:285`).
+        191 => matches!(other, 0 | 668),
+        // `:83523` — case 196, `TileMergeAttempt(num, 460)`.
+        196 => other == 460,
+        // `:83527` — case 460, `TileMergeAttempt(num, 196)`.
+        460 => other == 196,
         _ => false,
     }
 }
@@ -1406,12 +1442,12 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
     }
 
     // B1-ORDER: `WorldGen.TileFrameCosmetic` runs the early directed merges
-    // (`TileMergeAttempt(0, Dirt)` at :81516 and the brick/pile switch at
-    // :81517-81561) BEFORE the pre-merge block below; this port compresses
+    // (`TileMergeAttempt(0, Dirt)` at :83025 and the brick/pile switch at
+    // :83026-83070) BEFORE the pre-merge block below; this port compresses
     // those per-type calls into the generated directed-pair table (`td::merges`).
     // The blend-all/dirt/forced families stay after the block, exactly as the
-    // C# orders :81731+ after :81562-81700. The only order-sensitive arm is the
-    // half-brick own-side test at :81685-81694: half-brick 147 next to full 38
+    // C# orders :83242+ after :83071-83209. The only order-sensitive arm is the
+    // half-brick own-side test at :83194-83205: half-brick 147 next to full 38
     // must already read `left == 147` (C# case 147 folds the brick), not the raw
     // 38. The directed phase runs for EVERY tile, grass included: the C#
     // pre-merge (`TileMergeAttempt(num, Main.tileBrick, …)`, `WorldGen.cs:83047`)
@@ -1419,7 +1455,9 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
     // `merges(2,38)`, `merges(2,59)`, …), so grass enters `grass_frame_of` with
     // the folded slots exactly like the C# grass chains (a16-fr1-1). The
     // per-call `exclude` sets the generator cannot carry are applied by
-    // `merge_excluded` (a16-fr3-1).
+    // `merge_excluded` (a16-fr3-1); the calls the C# issues AFTER :83194-83205
+    // stay out of this phase via `merge_after_premerge` and are re-applied in
+    // `generic_merge_chain` (c3025).
     let mut dir = [
         up,
         down,
@@ -1435,6 +1473,7 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
             && *v != num
             && td::merges(me, *v as u16)
             && !merge_excluded(num, *v)
+            && !merge_after_premerge(num, *v)
         {
             *v = num;
         }
@@ -1606,10 +1645,14 @@ fn generic_merge_chain(
     y: i32,
     me: u16,
     num: i32,
+    show_invisible: bool,
     mut n: [i32; 8],
 ) -> [i32; 8] {
     // The directed phase already ran on `dir` BEFORE the pre-merge block
-    // (B1-ORDER, `WorldGen.cs:81516-81561`); nothing re-applies it here.
+    // (B1-ORDER, `WorldGen.cs:83025-83070`); nothing re-applies it here. The
+    // late directed calls (:83369-83371, :83521-83528, :83579, :83586) are
+    // kept out of that phase by `merge_after_premerge` and applied below in
+    // their C# positions (c3025).
 
     // Set-based merge families, in the same order as the original.
     // The blend-all pair (`WorldGen.cs:83242-83249`) already ran in
@@ -1625,7 +1668,10 @@ fn generic_merge_chain(
         // (`:81858-81860`) write the literal dirt id `0` (668's framing type
         // is normalised to 0 above), while the `tileMergeDirt`/147 side merges
         // and the ForcedDirtMerging / MergesWithDirtInASpecialWay arms write
-        // `num` (`:83256-83319`, `:81861-81895`).
+        // `num` (`:83256-83319`, `:81861-81895`). The Dirt arm's late
+        // `(0, Sets.Dirt)` + `(0, 191)` calls are `:83369-83371`: after the
+        // half-brick block, so `merge_after_premerge` keeps them out of the
+        // directed pass (c3025).
         merge(&mut n, 0, |v| td::SET_DIRT.has(v) || v == 191);
         merge(&mut n, num, |v| {
             td::TILE_MERGE_DIRT.has(v)
@@ -1679,9 +1725,11 @@ fn generic_merge_chain(
     //   leaf (`frametest`, `:83581-83582`).
     // * 191: `TileMergeAttempt(-2, 192)` — leaf slots become the `-2` marker
     //   ("the neighbour is a leaf", read by the generic -2 tables) — and
-    //   `TileMergeAttempt(num, Dirt)` — dirt folds into the wood.
+    //   `TileMergeAttempt(num, Dirt)` (`:83586`, late: after the half-brick
+    //   block, kept out of the directed pass by `merge_after_premerge`,
+    //   c3025) — dirt folds into the wood.
     if me == 192 {
-        frametest(&mut n, world, x, y, num, |v| v == 191);
+        frametest(&mut n, world, x, y, num, show_invisible, |v| v == 191);
     } else if me == 191 {
         for v in n.iter_mut() {
             if *v == 192 {
@@ -1693,7 +1741,7 @@ fn generic_merge_chain(
     // `WorldGen.cs:82077-82082`: the living-mahogany/leaf pair — the same
     // shape as the living wood above, but 383 merges with MUD (not dirt).
     if me == 384 {
-        frametest(&mut n, world, x, y, num, |v| v == 383);
+        frametest(&mut n, world, x, y, num, show_invisible, |v| v == 383);
     } else if me == 383 {
         for v in n.iter_mut() {
             if *v == 384 {
@@ -1723,30 +1771,30 @@ fn generic_merge_chain(
     match me {
         // `:83447-83449` — sand re-tests its sandstone neighbours.
         53 => {
-            frametest(&mut n, world, x, y, num, |v| v == 397);
-            frametest(&mut n, world, x, y, num, |v| v == 396);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 397);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 396);
         }
         // `:83451-83453` — crimsand re-tests the 399/401 pair.
         234 => {
-            frametest(&mut n, world, x, y, num, |v| v == 399);
-            frametest(&mut n, world, x, y, num, |v| v == 401);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 399);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 401);
         }
         // `:83455-83457` — ebonsand re-tests the 398/400 pair.
         112 => {
-            frametest(&mut n, world, x, y, num, |v| v == 398);
-            frametest(&mut n, world, x, y, num, |v| v == 400);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 398);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 400);
         }
         // `:83459-83461` — pearlsand re-tests the 402/403 pair.
         116 => {
-            frametest(&mut n, world, x, y, num, |v| v == 402);
-            frametest(&mut n, world, x, y, num, |v| v == 403);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 402);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 403);
         }
         // `:83481-83484` — hellstone (58/75/76) marks the ash set.
         58 | 75 | 76 => merge(&mut n, -2, |v| td::SET_ASH.has(v)),
         // `:83486-83489` — ash (57) marks stone and tests the HellSpecial set.
         57 => {
             merge(&mut n, -2, |v| v == 1);
-            frametest(&mut n, world, x, y, num, |v| {
+            frametest(&mut n, world, x, y, num, show_invisible, |v| {
                 td::SET_HELL_SPECIAL.has(v as u16)
             });
         }
@@ -1756,7 +1804,7 @@ fn generic_merge_chain(
                 merge(&mut n, -2, |v| v == 1);
             }
             // `:83497` — the JungleSpecial frametest (`:82452-82502`).
-            frametest(&mut n, world, x, y, num, |v| {
+            frametest(&mut n, world, x, y, num, show_invisible, |v| {
                 td::SET_JUNGLE_SPECIAL.has(v as u16)
             });
             // `:83498-83504` — the 4-ref `TileMergeAttempt(num, Sets.Dirt)` in
@@ -1772,7 +1820,7 @@ fn generic_merge_chain(
             } else {
                 // `:83498-83500` — below the rock layer the dirt pair is the
                 // `TileMergeAttemptFrametest(num, Sets.Dirt)` arm instead.
-                frametest(&mut n, world, x, y, num, |v| {
+                frametest(&mut n, world, x, y, num, show_invisible, |v| {
                     td::SET_DIRT.has(v as u16)
                 });
             }
@@ -1792,13 +1840,28 @@ fn generic_merge_chain(
             merge(&mut n, -2, |v| td::SET_MUD.has(v));
         }
         // `:83518-83519` — clouds re-test the MergesWithClouds set.
-        189 => frametest(&mut n, world, x, y, num, |v| {
+        189 => frametest(&mut n, world, x, y, num, show_invisible, |v| {
             td::SET_MERGES_WITH_CLOUDS.has(v as u16)
         }),
-        // `:82010-82028` — cloud bricks mark the cloud 189.
-        196 | 460 | 717 | 718 | 719 => merge(&mut n, -2, |v| v == 189),
+        // `:82010-82028` + `:83521-83528` — cloud bricks mark the cloud 189;
+        // case 196 folds 460 and case 460 folds 196 (late `TileMergeAttempt`
+        // calls, after the half-brick block — c3025).
+        196 | 460 | 717 | 718 | 719 => {
+            merge(&mut n, -2, |v| v == 189);
+            if me == 196 {
+                merge(&mut n, num, |v| v == 460);
+            } else if me == 460 {
+                merge(&mut n, num, |v| v == 196);
+            }
+        }
+        // `:83578-83580` — case 51: `TileMergeAttempt(num,
+        // TileID.Sets.AllTiles, Main.tileNoAttach)`: cobweb joins every kind
+        // that is not a `tileNoAttach` neighbour (the `exclude` array). Late
+        // (after the half-brick block, `:83194-83205`), so it runs here, not
+        // in the directed pass (c3025).
+        51 => merge(&mut n, num, |v| !crate::torch::no_attach_pub(v)),
         // `:83541-83542` — ice re-tests the IcesSlush set.
-        147 => frametest(&mut n, world, x, y, num, |v| {
+        147 => frametest(&mut n, world, x, y, num, show_invisible, |v| {
             td::SET_ICES_SLUSH.has(v as u16)
         }),
         // `:82033-82038` — ice/snow bricks mark the slush 147.
@@ -1808,20 +1871,20 @@ fn generic_merge_chain(
         407 => merge(&mut n, -2, |v| v == 404),
         404 => {
             merge(&mut n, -2, |v| v == 396);
-            frametest(&mut n, world, x, y, num, |v| v == 407);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 407);
         }
         397 => {
             merge(&mut n, -2, |v| v == 53);
-            frametest(&mut n, world, x, y, num, |v| v == 396);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 396);
         }
         396 => {
             merge(&mut n, -2, |v| v == 397);
             merge(&mut n, -2, |v| v == 53);
-            frametest(&mut n, world, x, y, num, |v| v == 404);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 404);
         }
         398 => {
             merge(&mut n, -2, |v| v == 112);
-            frametest(&mut n, world, x, y, num, |v| v == 400);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 400);
         }
         400 => {
             merge(&mut n, -2, |v| v == 398);
@@ -1829,7 +1892,7 @@ fn generic_merge_chain(
         }
         399 => {
             merge(&mut n, -2, |v| v == 234);
-            frametest(&mut n, world, x, y, num, |v| v == 401);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 401);
         }
         401 => {
             merge(&mut n, -2, |v| v == 399);
@@ -1837,7 +1900,7 @@ fn generic_merge_chain(
         }
         402 => {
             merge(&mut n, -2, |v| v == 116);
-            frametest(&mut n, world, x, y, num, |v| v == 403);
+            frametest(&mut n, world, x, y, num, show_invisible, |v| v == 403);
         }
         403 => {
             merge(&mut n, -2, |v| v == 402);
@@ -1849,7 +1912,7 @@ fn generic_merge_chain(
     // (the directed phase above already folds brick 53 ← 747 through
     // `td::merges`, so the frametest only re-checks a slot left raw).
     if me == 53 {
-        frametest(&mut n, world, x, y, num, |v| v == 747);
+        frametest(&mut n, world, x, y, num, show_invisible, |v| v == 747);
     }
     if me == 747 {
         merge(&mut n, -2, |v| v == 53);
@@ -1857,8 +1920,8 @@ fn generic_merge_chain(
     // `:82164-82175` + `:83671-83686` — 170 and 738 mark the snow set; the
     // snow 147 re-tests both (`TileID.Sets.Snow`).
     if td::SET_SNOW.has(me) {
-        frametest(&mut n, world, x, y, num, |v| v == 170);
-        frametest(&mut n, world, x, y, num, |v| v == 738);
+        frametest(&mut n, world, x, y, num, show_invisible, |v| v == 170);
+        frametest(&mut n, world, x, y, num, show_invisible, |v| v == 738);
     }
     if me == 170 || me == 738 {
         merge(&mut n, -2, |v| td::SET_SNOW.has(v));
@@ -1919,7 +1982,7 @@ fn generic_merge_chain(
 /// self-framed. The `TileMergeAttemptFrametest` partner graph of the C# switch
 /// is acyclic (each lookfor leads downward to a kind with no frametest arm), so
 /// the recursion terminates.
-fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize) -> bool {
+fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize, show_invisible: bool) -> bool {
     if tile_frame_edge(nx, ny, world) {
         return false;
     }
@@ -1944,7 +2007,7 @@ fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize) -> bool {
     }
     let mut n = merge_slots(world, nx, ny, &t, me, num);
     blend_all_merge(&mut n, me, num);
-    n = generic_merge_chain(world, nx, ny, me, num, n);
+    n = generic_merge_chain(world, nx, ny, me, num, show_invisible, n);
     if !(td::TILE_MERGE_DIRT.has(me) || td::SET_CHECKS_FOR_MERGE.has(me)) {
         return false;
     }
@@ -1959,7 +2022,7 @@ fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize) -> bool {
             *v = -1;
         }
     }
-    cull_invisible_slots(&mut n, world, nx, ny);
+    cull_invisible_slots(&mut n, world, nx, ny, show_invisible);
     if n[face] != -2 {
         return false;
     }
@@ -1988,6 +2051,7 @@ fn frametest(
     x: i32,
     y: i32,
     my: i32,
+    show_invisible: bool,
     lookfor: impl Fn(i32) -> bool,
 ) {
     const SIDE_OFFSET: [(i32, i32); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
@@ -1996,7 +2060,7 @@ fn frametest(
     for s in 0..4 {
         if slots[s] > -1 && lookfor(slots[s]) {
             let (nx, ny) = (x + SIDE_OFFSET[s].0, y + SIDE_OFFSET[s].1);
-            if neighbour_merge_flag(world, nx, ny, FACE[s]) {
+            if neighbour_merge_flag(world, nx, ny, FACE[s], show_invisible) {
                 slots[s] = my;
             }
         }
@@ -2158,6 +2222,38 @@ fn cactus_frame_of(world: &World, i: i32, j: i32) -> Option<(i16, i16)> {
 /// [`frame_of`] with the caller's `frameNumber` variant — the roll-vs-read
 /// split the C# makes at `WorldGen.cs:81705-81713`.
 pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16, i16)> {
+    frame_of_variant_with_show_invisible(world, x, y, variant, false)
+}
+
+/// [`frame_of`] with `Main.ShouldShowInvisibleBlocksAndWalls()` threaded
+/// (`WorldGen.cs:86351-86354`): with echo sight `GetTileMergeCulling` returns
+/// the default cache, so the tile merge cull never rewrites a slot and
+/// echo-coated neighbours merge normally (c3021). The plain entries stay the
+/// hidden-echo path, mirroring [`wall_frame_of`] / [`wall_frame_of_showing_invisible`];
+/// the app layer owns the sight signal.
+pub fn frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<(i16, i16)> {
+    let variant = world.frame_number(world.index(x, y)) as usize;
+    frame_of_variant_with_show_invisible(world, x, y, variant, true)
+}
+
+/// [`frame_of_variant`] with `Main.ShouldShowInvisibleBlocksAndWalls()`
+/// threaded (see [`frame_of_showing_invisible`]).
+pub fn frame_of_variant_showing_invisible(
+    world: &World,
+    x: i32,
+    y: i32,
+    variant: usize,
+) -> Option<(i16, i16)> {
+    frame_of_variant_with_show_invisible(world, x, y, variant, true)
+}
+
+fn frame_of_variant_with_show_invisible(
+    world: &World,
+    x: i32,
+    y: i32,
+    variant: usize,
+    show_invisible: bool,
+) -> Option<(i16, i16)> {
     let tile = world.tile(x, y)?;
     if !tile.active() {
         return None;
@@ -2204,7 +2300,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         // `merge_set` never resurrects a `-1`, so culling before the chain is
         // observation-identical to the C# cull-after chain.
         let mut slots = n;
-        cull_invisible_slots(&mut slots, world, x, y);
+        cull_invisible_slots(&mut slots, world, x, y, show_invisible);
         let mut nb = Nb {
             up: slots[0],
             down: slots[1],
@@ -2217,7 +2313,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         };
         return Some(grass_frame_of(x, y, num, variant, &mut nb));
     }
-    n = generic_merge_chain(world, x, y, me, num, n);
+    n = generic_merge_chain(world, x, y, me, num, show_invisible, n);
 
     // The variant is the caller's stored `frameNumber` (`WorldGen.cs:81705-81729`).
     // The `Main.tileLargeFrames` overrides REPLACE it with a fixed per-position
@@ -2266,7 +2362,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         }
         // `WorldGen.cs:84929` — `tileMergeCulling.Cull` after the open loops:
         // echo-hidden neighbours do not take part in the blend (`a16-fr1-3`).
-        cull_invisible_slots(&mut n, world, x, y);
+        cull_invisible_slots(&mut n, world, x, y, show_invisible);
         let nb = Nb {
             up: n[0],
             down: n[1],
@@ -2325,7 +2421,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     } else {
         // `WorldGen.cs:85907` — the fallback path opens the non-solid slots and
         // runs `tileMergeCulling.Cull` before the rule mask (`a16-fr1-3`).
-        cull_invisible_slots(&mut n, world, x, y);
+        cull_invisible_slots(&mut n, world, x, y, show_invisible);
         let mut mask = 0u8;
         for (i, bit) in [
             UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT,
@@ -2692,6 +2788,22 @@ pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
         false,
         false,
     )
+}
+
+/// Tile-only rectangle (`WorldGen.OpenDoor`'s 4x4 tail, `WorldGen.cs:38194-38200`,
+/// and `WorldGen.CloseDoor`'s 3x4 tail, `:32211-32217`): an inclusive bare
+/// `TileFrame(m, n)` walk (`resetFrame` default false, no `Framing.WallFrame`
+/// half), x-outer / y-inner with the stored variants. Unlike [`reframe_rect`]
+/// it neither re-rolls nor touches walls; the tile counterpart of
+/// [`reframe_walls_area`] (c2976/F567).
+pub fn reframe_tiles_rect(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+) -> Vec<crate::torch::TorchKill> {
+    reframe_area_inner(world, x0, y0, x1, y1, None, false, true, false, false)
 }
 
 /// The `WorldGen.SquareWallFrame`-only half (`:80198-80209`): it walks
@@ -4284,7 +4396,7 @@ mod tests {
         solid(&mut w, 10, 8, 53); // 397's up -> -2
         solid(&mut w, 9, 9, 397); // 397's left -> num
         // 397's right stays open (-1): no `-2` table row matches.
-        assert!(!neighbour_merge_flag(&w, 10, 9, 1));
+        assert!(!neighbour_merge_flag(&w, 10, 9, 1, false));
         assert_eq!(frame_of_variant(&w, 10, 10, 0), Some((162, 54)));
     }
 
@@ -4520,6 +4632,203 @@ mod tests {
                     expected[y * 24 + x],
                     "variant at ({x},{y})"
                 );
+            }
+        }
+    }
+
+    /// c3021/c3022 — `WorldGen.GetTileMergeCulling` (`WorldGen.cs:86349-86367`)
+    /// returns `default` while `Main.ShouldShowInvisibleBlocksAndWalls()` is
+    /// true (`:86351-86354`), so `TileMergeCullCache.Cull` (`:3987-4021`) does
+    /// nothing; otherwise `Cull` sets every flagged slot to `-1` unconditionally,
+    /// including a `-2` base-material marker.
+    #[test]
+    fn c3021_c3022_tile_merge_cull_honours_show_invisible_and_culls_minus_two() {
+        // Direct slot check: the left neighbour (3,4) is echo-hidden.
+        let mut w = World::new("t".into(), 9, 9);
+        w.set_invisible_block(3, 4, true);
+        let mut slots = [0, 0, -2, -1, 0, 0, 0, -2];
+        cull_invisible_slots(&mut slots, &w, 4, 4, false);
+        assert_eq!(slots[2], -1, "Cull writes -1 over the -2 base marker (c3022)");
+        assert_eq!(slots[3], -1, "an already-open slot stays -1");
+        let mut shown = [0, 0, -2, -1, 0, 0, 0, -2];
+        cull_invisible_slots(&mut shown, &w, 4, 4, true);
+        assert_eq!(
+            shown,
+            [0, 0, -2, -1, 0, 0, 0, -2],
+            "show_invisible returns the default cache: no slot is culled (c3021)"
+        );
+
+        // End to end: stone 1 with a hidden dirt 0 above. Stone's mergeDirt arm
+        // marks the dirt `-2` (`:83467`); hidden sight culls it to `-1`
+        // (`:84929`) and the isolated fallback frame wins, echo sight keeps the
+        // `-2` blend (`up == -2, down == -1, left == -1, right == -1`).
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 1);
+        solid(&mut w, 5, 4, 0);
+        w.set_invisible_block(5, 4, true);
+        assert_eq!(
+            frame_of_variant(&w, 5, 5, 0),
+            Some((162, 54)),
+            "hidden echo: the -2 dirt slot is culled and stone takes the isolated frame"
+        );
+        assert_eq!(
+            frame_of_variant_showing_invisible(&w, 5, 5, 0),
+            Some((108, 144)),
+            "echo sight: the default cull cache keeps the -2 blend slot"
+        );
+        assert_eq!(
+            frame_of_showing_invisible(&w, 5, 5),
+            Some((108, 144)),
+            "the stored-variant entry threads show_invisible too"
+        );
+        w.set_invisible_block(5, 4, false);
+        assert_eq!(
+            frame_of_variant(&w, 5, 5, 0),
+            Some((108, 144)),
+            "a visible dirt neighbour frames identically to the echo-sight case"
+        );
+    }
+
+    /// c3025 — `TileFrameCosmetic` issues these `TileMergeAttempt` calls AFTER
+    /// the half-brick block (`WorldGen.cs:83194-83205`): `TileMergeAttempt(0,
+    /// 191)` in the Dirt arm (`:83369-83371`), the cloud-brick pair
+    /// `196 <- 460` / `460 <- 196` (`:83523`, `:83527`), cobweb 51's
+    /// `TileMergeAttempt(num, TileID.Sets.AllTiles, Main.tileNoAttach)`
+    /// (`:83579`) and wood 191's `TileMergeAttempt(num, TileID.Sets.Dirt)`
+    /// (`:83586`). They must not fold in the early directed pass, or a
+    /// half-brick loses its open sides.
+    #[test]
+    fn c3025_late_directed_merges_run_after_the_half_brick_block() {
+        // 196 <- 460 (`:83523`): full block folds after the block; a
+        // half-brick blanks the side at :83194-83205 and the late merge
+        // cannot resurrect a -1 slot.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 196);
+        solid(&mut w, 4, 5, 460);
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 196, 196);
+        assert_eq!(n[2], 460, "196 <- 460 is not folded before the half-brick block");
+        let n = generic_merge_chain(&w, 5, 5, 196, 196, false, n);
+        assert_eq!(n[2], 196, "the late 196 <- 460 merge folds the full-block side");
+        w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 196, 196);
+        assert_eq!(n[2], -1, "half-brick 196 hides the 460 side first");
+        let n = generic_merge_chain(&w, 5, 5, 196, 196, false, n);
+        assert_eq!(n[2], -1, "the late merge leaves the hidden -1 side open");
+
+        // 460 <- 196 (`:83527`), the mirror pair.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 460);
+        solid(&mut w, 4, 5, 196);
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 460, 460);
+        assert_eq!(n[2], 196, "460 <- 196 is not folded before the half-brick block");
+        let n = generic_merge_chain(&w, 5, 5, 460, 460, false, n);
+        assert_eq!(n[2], 460, "the late 460 <- 196 merge folds the full-block side");
+
+        // 0 <- 191 (`:83371`, Dirt arm).
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 0);
+        solid(&mut w, 4, 5, 191);
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 0, 0);
+        assert_eq!(n[2], 191, "dirt 0 <- 191 (:83371) is late");
+        let n = generic_merge_chain(&w, 5, 5, 0, 0, false, n);
+        assert_eq!(n[2], 0, "the Dirt arm late (0, 191) folds the full-block side");
+        w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 0, 0);
+        assert_eq!(n[2], -1, "half-brick dirt hides the 191 side before :83371");
+        let n = generic_merge_chain(&w, 5, 5, 0, 0, false, n);
+        assert_eq!(n[2], -1, "the late (0, 191) merge leaves the hidden side open");
+
+        // 191 <- 668 (`:83586`, Sets.Dirt = {0, 668}).
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 191);
+        solid(&mut w, 4, 5, 668);
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 191, 191);
+        assert_eq!(n[2], 668, "191 <- 668 (:83586, Dirt set) is late");
+        let n = generic_merge_chain(&w, 5, 5, 191, 191, false, n);
+        assert_eq!(n[2], 191, "the late 191 <- Dirt merge folds the full-block side");
+        // The early tileBrick fold (`:83061`) still precedes the block: a
+        // half-brick 191 next to stone 1 keeps the merged side.
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 191);
+        w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+        solid(&mut w, 4, 5, 1);
+        let t = *w.tile(5, 5).unwrap();
+        let n = merge_slots(&w, 5, 5, &t, 191, 191);
+        assert_eq!(n[2], 191, "the early tileBrick fold still precedes the half-brick block");
+
+        // Cobweb 51 (`:83579`): half-brick hides left/right before the late
+        // AllTiles merge, so only down + the four corners fold
+        // (mask 242 -> rule(DOWN) row (108/126/144, 0)).
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 5, 5, 51);
+        w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_HALF_BRICK;
+        for (x, y) in [(5, 4), (5, 6), (4, 5), (6, 5), (4, 4), (6, 4), (4, 6), (6, 6)] {
+            solid(&mut w, x, y, 1);
+        }
+        assert_eq!(
+            frame_of_variant(&w, 5, 5, 0),
+            Some((108, 0)),
+            "half-brick 51 keeps its open sides; the late AllTiles merge folds down+corners"
+        );
+        // Without the half-brick bit the late merge folds every non-noAttach
+        // neighbour (all eight slots: mask 255 -> the fully enclosed row
+        // (18/36/54, 18)).
+        w.tile_mut(5, 5).unwrap().flags &= !crate::tile::FLAG_HALF_BRICK;
+        assert_eq!(
+            frame_of_variant(&w, 5, 5, 0),
+            Some((18, 18)),
+            "full 51 folds every stone neighbour at the late :83579 call"
+        );
+    }
+
+    /// c2976/F567 — [`reframe_tiles_rect`] is the tile-only rectangle walk
+    /// (`WorldGen.OpenDoor` `:38194-38200`, `CloseDoor` `:32211-32217`):
+    /// inclusive `TileFrame(m, n)` (`resetFrame` false), x-outer / y-inner,
+    /// no wall half and no variant roll.
+    #[test]
+    fn c2976_reframe_tiles_rect_is_tile_only_and_keeps_walls_and_variants() {
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 1..23 {
+            for x in 1..23 {
+                solid(&mut w, x, y, 1);
+                let idx = w.index(x, y);
+                w.tiles[idx].wall = 2;
+                w.tiles[idx].frame_x = -7;
+                w.tiles[idx].frame_y = -7;
+                w.set_wall_frame_number(idx, 1);
+                w.set_frame_number(idx, 2);
+            }
+        }
+        let kills = reframe_tiles_rect(&mut w, 8, 8, 11, 11);
+        assert!(kills.is_empty());
+        let inside = *w.tile(9, 9).unwrap();
+        assert_ne!(
+            (inside.frame_x, inside.frame_y),
+            (-7, -7),
+            "inside the rect is framed"
+        );
+        assert_eq!(
+            w.frame_number(w.index(9, 9)),
+            2,
+            "the stored variant is reused (no reset roll)"
+        );
+        let outside = *w.tile(12, 12).unwrap();
+        assert_eq!(
+            (outside.frame_x, outside.frame_y),
+            (-7, -7),
+            "outside the rect keeps its frame"
+        );
+        for y in 1..23 {
+            for x in 1..23 {
+                let idx = w.index(x, y);
+                assert_eq!(w.wall_frame_number(idx), 1, "wall variant untouched at ({x},{y})");
+                assert_eq!(w.tiles[idx].wall_row(), 0, "wall frame untouched at ({x},{y})");
             }
         }
     }
