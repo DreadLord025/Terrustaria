@@ -182,22 +182,32 @@ impl BestiaryUi {
     }
 
     /// `MakeButtonGoByOffset`/`OffsetLibraryByPages`
-    /// (`UIBestiaryEntryGrid.cs:95-107`): ±1 page. The caller also clears the
-    /// selection and zeroes the info scroll — the emptied list's per-frame
-    /// `UIList.DrawSelf → SetView` clamps `_viewPosition` to 0.
+    /// (`UIBestiaryEntryGrid.cs:97-109`) → `OffsetLibrary` (`:111-116`) →
+    /// `FixBestiaryRange` (`:118-125`) +
+    /// `UIBestiaryEntryGrid.FillBestiarySpaceWithEntries` (`:37-71`): ±1 page.
+    /// That fill only recreates the card buttons (a fresh `MouseOver` under a
+    /// stationary pointer, K6-25); it does NOT deselect the entry button or
+    /// reset the info scroll. The C# `DeselectEntryButton` lives in
+    /// `UIBestiaryTest.FillBestiarySpaceWithEntries` (`UIBestiaryTest.cs:338-346`,
+    /// call at `:342`), reached from `UpdateBestiaryContents` (`:436-443`) /
+    /// `Recalculate` (`:353-356`), never from `OffsetLibraryByPages` — a page
+    /// turn keeps the selected entry and the info-page scroll. NOTE (c2418):
+    /// the Back/Forward click arms in `app/clicks.rs` still clear
+    /// `bestiary_selected`/`info_scroll`/`info_scroll_drag` after this call;
+    /// that cross-file fix is pending.
     pub fn page(&mut self, pages: i64, screen: Vec2) {
         let capacity = grid_capacity(screen);
         self.at =
             layout::offset_library_by_pages(self.at, pages, capacity, self.working.len());
-        // `OffsetLibraryByPages` ends in `FillBestiarySpaceWithEntries`, which
-        // recreates the card buttons (a fresh `MouseOver` under a stationary
-        // pointer, K6-25) and deselects the entry (`UIBestiaryTest.cs:335-343`,
-        // K6-7).
+        // `UIBestiaryEntryGrid.FillBestiarySpaceWithEntries` recreates the
+        // card buttons (a fresh `MouseOver` under a stationary pointer,
+        // K6-25); it does not touch the selection.
         self.hover_sounds.card_slot = None;
     }
 
-    /// `TryMovingPages` (`UIBestiaryTest.cs:852-855`) — the gamepad/wheel
-    /// page step, the same offset arm.
+    /// `TryMovingPages` (`UIBestiaryTest.cs:855-858`) — the gamepad/wheel
+    /// page step: `_entryGrid.OffsetLibraryByPages(direction)`, the same
+    /// offset arm (no deselect / no scroll reset).
     pub fn try_moving_pages(&mut self, direction: i64, screen: Vec2) {
         self.page(direction, screen);
     }
