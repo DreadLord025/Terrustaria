@@ -129,7 +129,38 @@ pub(crate) fn loot_all(
     inventory: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; 4],
     ammo: &mut [ItemSlot; 4],
+    vault: Option<&mut BankStore>,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+) {
+    loot_all_with_favorites(
+        container,
+        inventory,
+        coins,
+        ammo,
+        vault,
+        &|_: usize| false,
+        audio,
+        rng,
+    );
+}
+
+/// The container drain with the favorite gate: `is_favorite` reads the
+/// player's positional favorite set in the C# `Player.inventory` index space,
+/// so `GetItem_FillIntoOccupiedSlot` (`Player.cs:39875-39878`) → the
+/// destination-slot `CanItemSlotAcceptPickup` (`:39609-39624`: `theSlot.
+/// favorited && theSlot.OnlyNeedOneInInventory()` returns false, `:39615-
+/// 39618`) refuses a favorited one-per-inventory partial stack. The plain
+/// [`loot_all`] wrapper passes no favorites (`|_| false`) and stays for the
+/// callers that have not threaded the predicate yet.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn loot_all_with_favorites(
+    container: &mut [ItemSlot],
+    inventory: &mut [ItemSlot; crate::item::INV],
+    coins: &mut [ItemSlot; 4],
+    ammo: &mut [ItemSlot; 4],
     mut vault: Option<&mut BankStore>,
+    is_favorite: &dyn Fn(usize) -> bool,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
 ) {
@@ -139,15 +170,22 @@ pub(crate) fn loot_all(
     // `:39507`); a partial fill leaves the surplus in `item` and the walk
     // continues. The chime is `IsACoin ? 38 : 7` (`:39491`), one case-7/38
     // draw per accepted slot (S1-P-i43 — the Lead's faithful-cue decision).
+    // `favorited` is the DESTINATION slot's flag: `CanItemSlotAcceptPickup`
+    // refuses a favorited `OnlyNeedOneInInventory` slot (`:39615-39618`).
     fn merge_into(
         s: &mut ItemSlot,
         item: &mut ItemSlot,
         is_coin: bool,
+        favorited: bool,
         audio: &mut crate::audio::Audio,
         rng: &mut tr_core::UnifiedRandom,
     ) -> bool {
         let max = crate::registry::max_stack(item.kind);
-        if s.count > 0 && s.count < max && can_stack(s, item) {
+        if s.count > 0
+            && s.count < max
+            && !(favorited && only_need_one_in_inventory(s.kind))
+            && can_stack(s, item)
+        {
             audio.play_pickup_sound(is_coin, rng); // `:39491`
             if item.count + s.count <= max {
                 s.count += item.count;
@@ -212,7 +250,9 @@ pub(crate) fn loot_all(
                 if item.count == 0 {
                     break;
                 }
-                if merge_into(a, &mut item, false, audio, rng) {
+                // `FillAmmo` (`Player.cs:39653-39660`) merges on the plain
+                // `CanStack` triple — no favorite guard, so `false` here.
+                if merge_into(a, &mut item, false, false, audio, rng) {
                     break;
                 }
             }
@@ -250,7 +290,11 @@ pub(crate) fn loot_all(
                     break;
                 }
                 let s = &mut slots[i];
-                if s.count > 0 && s.count < coin_cap && can_stack(s, &item) {
+                if s.count > 0
+                    && s.count < coin_cap
+                    && !(is_favorite(i) && only_need_one_in_inventory(s.kind))
+                    && can_stack(s, &item)
+                {
                     audio.play_pickup_sound(true, rng); // `:39491`
                     if item.count + s.count <= coin_cap {
                         s.count += item.count;
@@ -269,8 +313,8 @@ pub(crate) fn loot_all(
         // remainder is cleared to EMPTY_SLOT above, a zero-count phantom
         // (kind > 0, count == 0) is still an item the C# keeps walking.
         if item.kind > 0 && !is_coin {
-            for s in inventory.iter_mut() {
-                if merge_into(s, &mut item, false, audio, rng) {
+            for (i, s) in inventory.iter_mut().enumerate() {
+                if merge_into(s, &mut item, false, is_favorite(i), audio, rng) {
                     break;
                 }
             }
@@ -975,6 +1019,72 @@ mod tests {
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
         assert_eq!(inventory[40].count, 9999);
         assert_eq!(container[0].count, 500, "no pickup slot accepted it");
+    }
+
+    /// `GetItem_FillIntoOccupiedSlot` (`Player.cs:39875-39878`) gates the
+    /// occupied merge on `CanItemSlotAcceptPickup` (`:39609-39624`): a
+    /// favorited `OnlyNeedOneInInventory` destination refuses the merge, so
+    /// the looted stack stays in the container when no empty slot exists.
+    #[test]
+    fn loot_all_with_favorites_refuses_a_favorited_one_per_inventory_partial() {
+        // The Large Amethyst (1522) is `OnlyNeedOneInInventory` (the override
+        // list) and stacks to 9999, so a partial stack would normally soak up
+        // the looted copy.
+        let mut container = [slot(1522, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(2, 9999)); // full: no empty slot
+        inventory[40] = slot(1522, 5);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        let (mut audio, mut rng) = cue_rig();
+        // Favorited slot 40: the merge is refused, the loot stays in the chest.
+        loot_all_with_favorites(
+            &mut container,
+            &mut inventory,
+            &mut coins,
+            &mut ammo,
+            None,
+            &|i: usize| i == 40,
+            &mut audio,
+            &mut rng,
+        );
+        assert_eq!(inventory[40].count, 5, "the favorited partial refused the merge");
+        assert_eq!(container[0].count, 10, "the loot stays in the container");
+        // Unfavorited: the same partial merges (`:39619-39622`).
+        let mut container = [slot(1522, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(2, 9999));
+        inventory[40] = slot(1522, 5);
+        loot_all_with_favorites(
+            &mut container,
+            &mut inventory,
+            &mut coins,
+            &mut ammo,
+            None,
+            &|_: usize| false,
+            &mut audio,
+            &mut rng,
+        );
+        assert_eq!(inventory[40].count, 15, "unfavorited the partial merges");
+        assert_eq!(container[0].count, 0, "the chest drained");
+        // A favorited CONSUMABLE stack still merges: the guard is only for
+        // `OnlyNeedOneInInventory` kinds (`:39615`).
+        let mut container = [slot(9, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(2, 9999));
+        inventory[40] = slot(9, 5);
+        loot_all_with_favorites(
+            &mut container,
+            &mut inventory,
+            &mut coins,
+            &mut ammo,
+            None,
+            &|i: usize| i == 40,
+            &mut audio,
+            &mut rng,
+        );
+        assert_eq!(inventory[40].count, 15, "a favorited consumable merges");
+        assert_eq!(container[0].count, 0, "the chest drained");
     }
 
     #[test]

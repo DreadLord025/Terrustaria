@@ -143,8 +143,12 @@ pub fn filter_icon_frame(f: Filter) -> Option<u32> {
 /// known only), the rare/boss markers (`RareSpawnBestiaryInfoElement.cs:20-27`,
 /// `BossBestiaryInfoElement.cs:13-20` — tier ≥ 1), the search aliases
 /// (`SearchAliasInfoElement.cs:14-21`) and the drop item names
-/// (`ItemDropBestiaryInfoElement.cs:48-60` — tier ≥ 2, the INTERNAL item
-/// name, not the localized tooltip).
+/// (`ItemDropBestiaryInfoElement.cs:48-60` — tier ≥ 2,
+/// `ContentSamples.ItemsByType[itemId].Name`, the LOCALIZED `Item.Name`).
+/// The C# `ShouldShowItem` / `CanShowItemDropInUI` condition filter
+/// (`ItemDropBestiaryInfoElement.cs:31-46`) is not reachable here: the port's
+/// `DropRateInfo` rows do not carry their conditions (`tr-core/loot.rs:271-
+/// 275`, `:318-332`).
 pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) -> bool {
     let known = unlock > UnlockState::NotKnownAtAll;
     let needle = search.to_lowercase();
@@ -175,7 +179,10 @@ pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) 
     }
     if unlock >= UnlockState::CanShowStats {
         for row in crate::loot_db::drop_rows(entry.net_id) {
-            if hit(&crate::registry::name(row.item_id as u16)) {
+            // `ItemDropBestiaryInfoElement.cs:59` returns
+            // `ContentSamples.ItemsByType[_droprateInfo.itemId].Name` — the
+            // localized `Item.Name`, not the internal registry name.
+            if hit(&crate::lang::item_name(row.item_id as u16)) {
                 return true;
             }
         }
@@ -339,19 +346,125 @@ pub struct SortKey<'a> {
     pub hp: i32,
 }
 
-/// Build the snapshot for one entry. `expert` is the active world's
-/// `Main.expertMode` (K6-13r), read by the EoW/Pirate stat adjustments.
-pub fn sort_key<'a>(
+/// The world state the `ByStat` sort's `NPC.ScaleStats` pipeline reads
+/// (`NPC.cs:18190-18225`, `:18515-18521`): `difficulty` is `Main.Difficulty`
+/// (`Main.cs:2901-2923`: Journey 0.5 / Classic 1 / Expert 2 / Master 3, plus
+/// the For-the-Worthy bump). `SortScaling::default()` is a Classic world.
+/// The getGoodWorld twin arms (`NPC.cs:18232-18261`) need the live NPC scan
+/// (`NPC.AnyNPCs`), which the sort snapshot does not carry; they read false
+/// here.
+#[derive(Clone, Copy, Debug)]
+pub struct SortScaling {
+    pub difficulty: f32,
+    pub hard_mode: bool,
+    pub get_good_world: bool,
+    pub downed_plant_boss: bool,
+    pub net_mode: i32,
+}
+
+impl Default for SortScaling {
+    fn default() -> Self {
+        Self {
+            difficulty: crate::npc_scaling::CLASSIC,
+            hard_mode: false,
+            get_good_world: false,
+            downed_plant_boss: false,
+            net_mode: 0,
+        }
+    }
+}
+
+/// The entry's `NPCStatsReportInfoElement` values at the world difficulty
+/// (`NPCStatsReportInfoElement.cs:44-56` → `NPC.SetDefaults` →
+/// `NPC.ScaleStats`, `NPC.cs:18190-18213`): the Expert-hardmode bump
+/// (`:18195-18198`), the difficulty curves + `ScaleStats_ByDifficulty_Tweaks`
+/// (`:18215-18522`), the player-count scale (`:18200-18203`, one active
+/// player here) and the populator's `OnRefreshStats` adjustments
+/// (`BestiaryDatabaseNPCsPopulator.cs:669-683`: EoW segments, Pirate ship).
+fn sort_stats(entry: &BestiaryEntryDef, scaling: SortScaling) -> crate::npc::EntryStats {
+    let raw = crate::npc::entry_stats(
+        entry.kind,
+        entry.variant.unwrap_or(crate::npc::SlimeVariant::Blue),
+    );
+    let any_npcs = |_t: i32| false;
+    let env = crate::npc_scaling::ScalingEnv {
+        difficulty: scaling.difficulty,
+        hard_mode: scaling.hard_mode,
+        get_good_world: scaling.get_good_world,
+        downed_plant_boss: scaling.downed_plant_boss,
+        net_mode: scaling.net_mode,
+        any_npcs: &any_npcs,
+    };
+    let players = [(true, false)];
+    let base = |npc_type: i32, raw: &crate::npc::EntryStats, boss: bool| {
+        crate::npc_scaling::ScalingStats {
+            npc_type,
+            life: raw.hp,
+            life_max: raw.hp,
+            damage: raw.damage,
+            defense: raw.defense,
+            value: raw.value,
+            knockback_resist: raw.kb,
+            scale: 1.0,
+            boss,
+            friendly: false,
+            town_npc: false,
+            difficulty: scaling.difficulty,
+            def_damage: 0,
+            def_defense: 0,
+            def_life_max: 0,
+            stats_scaled_for_players: 0,
+        }
+    };
+    let mut s = base(entry.net_id, &raw, is_boss_entry(entry.net_id));
+    crate::npc_scaling::scale_stats(&mut s, &env, None, None, &players);
+    // `OnRefreshStats` (`BestiaryDatabaseNPCsPopulator.cs:669-683`).
+    if entry.net_id == 13 {
+        // `GetEaterOfWorldsSegmentsCount` (`NPC.cs:51533-51540`): 70 when
+        // `Main.expertMode`, else 65.
+        let segments = if scaling.difficulty >= crate::npc_scaling::EXPERT {
+            70
+        } else {
+            65
+        };
+        s.life_max *= segments;
+    } else if entry.net_id == 491 {
+        // `AdjustPirateShipStats`: 4 × `NPC(492).lifeMax` with the
+        // `SetDefaults(492, { playerCountForMultiplayerDifficultyOverride =
+        // 1 })` spawn params (`:674-683`).
+        let cannon_raw = crate::npc::entry_stats(
+            crate::npc::NpcKind::FlyingDutchmanCannon,
+            crate::npc::SlimeVariant::Blue,
+        );
+        let mut cannon = base(492, &cannon_raw, false);
+        crate::npc_scaling::scale_stats(&mut cannon, &env, Some(1), None, &players);
+        s.life_max = 4 * cannon.life_max;
+    }
+    crate::npc::EntryStats {
+        hp: s.life_max,
+        damage: s.damage,
+        defense: s.defense,
+        value: s.value,
+        kb: s.knockback_resist,
+    }
+}
+
+/// Build the snapshot for one entry at the explicit world scaling — the
+/// `ByStat` sort's `NPC.ScaleStats` inputs (`UIBestiaryTest.cs:327-333`
+/// `UpdateBeforeSorting` → `RefreshStats` → `SetDefaults`). See
+/// [`SortScaling`].
+pub fn sort_key_with_scaling<'a>(
     entry: &'a BestiaryEntryDef,
     tracker: &WorldBestiary,
-    expert: bool,
+    scaling: SortScaling,
 ) -> SortKey<'a> {
     let unlock = crate::bestiary::unlock_state_gate(entry, tracker);
-    // The sort key's stat rows ride the world difficulty; the sorter only
-    // receives the `expert` flag (`Main.expertMode`), so Classic/Expert are
-    // the two keys it can form. A uniform positive multiplier cannot reorder
-    // the ByStat comparisons, so the Master curve is not needed here.
-    let stats = crate::bestiary::bestiary_stats(entry, if expert { 2.0 } else { 1.0 });
+    // `NPC.ScaleStats` (`NPC.cs:18190-18213`) keys on `Main.Difficulty`
+    // (Journey 0.5 / Classic 1 / Expert 2 / Master 3 + getGoodWorld) and
+    // applies the per-type `ScaleStats_ByDifficulty_Tweaks`
+    // (`:18227-18522`), so Master (3.0) and the boss tweaks reorder the
+    // `ByStat` steps exactly like the C#.
+    let stats = sort_stats(entry, scaling);
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
@@ -373,6 +486,27 @@ pub fn sort_key<'a>(
         value: stats.value,
         hp: stats.hp,
     }
+}
+
+/// Build the snapshot for one entry. `expert` is the active world's
+/// `Main.expertMode` (K6-13r, read by the EoW/Pirate stat adjustments); the
+/// bool-only seam maps it to Expert 2.0 / Classic 1.0 with the default
+/// (non-hardmode, non-goodworld) env. [`sort_key_with_scaling`] takes the
+/// full `Main.Difficulty` + flags.
+pub fn sort_key<'a>(
+    entry: &'a BestiaryEntryDef,
+    tracker: &WorldBestiary,
+    expert: bool,
+) -> SortKey<'a> {
+    let scaling = SortScaling {
+        difficulty: if expert {
+            crate::npc_scaling::EXPERT
+        } else {
+            crate::npc_scaling::CLASSIC
+        },
+        ..Default::default()
+    };
+    sort_key_with_scaling(entry, tracker, scaling)
 }
 
 /// One step's `Compare` (`SortingSteps.cs`). Every roster entry carries the
@@ -459,12 +593,31 @@ pub fn working_set(
     sorter: &EntrySorter,
     expert: bool,
 ) -> Vec<usize> {
+    let scaling = SortScaling {
+        difficulty: if expert {
+            crate::npc_scaling::EXPERT
+        } else {
+            crate::npc_scaling::CLASSIC
+        },
+        ..Default::default()
+    };
+    working_set_with_scaling(tracker, filterer, sorter, scaling)
+}
+
+/// [`working_set`] with the full `Main.Difficulty` + world flags (`ByStat`
+/// sort keys via [`sort_key_with_scaling`]).
+pub fn working_set_with_scaling(
+    tracker: &WorldBestiary,
+    filterer: &EntryFilterer,
+    sorter: &EntrySorter,
+    scaling: SortScaling,
+) -> Vec<usize> {
     let mut keys: Vec<(usize, SortKey)> = ENTRIES
         .iter()
         .enumerate()
         .filter(|(_, e)| filterer.fits(e, crate::bestiary::unlock_state_gate(e, tracker)))
         .map(|(i, e)| {
-            let mut key = sort_key(e, tracker, expert);
+            let mut key = sort_key_with_scaling(e, tracker, scaling);
             // `ContentSamples.NpcBestiarySortingId` has no key for the
             // Hide-folded rows (`CreateBestiarySortingIds` numbers the
             // surviving DB entries only, `ContentSamples.cs:1083-1092`);
@@ -619,6 +772,33 @@ mod tests {
         assert_eq!(s.compare(&a, &b), Ordering::Greater);
     }
 
+    /// `NPC.ScaleStats` (`NPC.cs:18190-18213`) + `ScaleStats_ByDifficulty_Tweaks`
+    /// (`:18227-18522`): the `ByStat` key uses `Main.Difficulty` (Master 3.0)
+    /// and the per-type tweaks, not just a uniform Classic/Expert curve.
+    #[test]
+    fn the_stat_sort_keys_follow_the_difficulty_tweaks_and_master() {
+        let _guard = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let tracker = WorldBestiary::new();
+        let eoc = entry(4); // Eye of Cthulhu
+        let classic = sort_key(eoc, &tracker, false);
+        let expert = sort_key(eoc, &tracker, true);
+        let master = sort_key_with_scaling(
+            eoc,
+            &tracker,
+            SortScaling { difficulty: crate::npc_scaling::MASTER, ..Default::default() },
+        );
+        // Classic: the raw SetDefaults row.
+        assert_eq!((classic.hp, classic.damage), (2800, 15));
+        // Expert: x2 life curve then the 0.65 tweak (`NPC.cs:18273-18277`)
+        // with the banker's round (`:18515-18518`) -> 3640; damage x2.
+        assert_eq!((expert.hp, expert.damage), (3640, 30));
+        // Master: x3 life curve, 0.65 * 0.85 (`CommonMasterBossLifeReduction`)
+        // -> 4641; damage x3.
+        assert_eq!((master.hp, master.damage), (4641, 45));
+        assert_ne!(master.hp, expert.hp);
+    }
+
     #[test]
     fn the_stat_sorts_push_the_no_card_entries_last() {
         // `SortingSteps.ByStat.Compare` returns 1/-1 when one side has no
@@ -750,6 +930,11 @@ mod tests {
         // the resources are loaded (else the key string is the haystack).
         let night = crate::lang::text("Bestiary_Times.NightTime");
         assert!(search_fits(entry(3), known, &night.to_lowercase()));
+        // The drop rows compare the LOCALIZED `Item.Name`
+        // (`ItemDropBestiaryInfoElement.cs:59`): the Blue Slime's Gel (23).
+        let gel = crate::lang::item_name(23).to_lowercase();
+        assert!(!gel.is_empty());
+        assert!(search_fits(entry(1), known, &gel), "drop search uses lang::item_name");
     }
 
     #[test]
