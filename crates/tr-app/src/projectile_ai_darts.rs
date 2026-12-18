@@ -842,6 +842,11 @@ mod tests {
             0,
             false,
         );
+        // The parent's own split tick (`:58275`/`:58287`): penetrate -1 and
+        // the ai[1] -1000 latch stay on the parent after the pool pass.
+        let parent = &pool.slots()[slot];
+        assert_eq!(parent.penetrate, -1, "the split arms the parent (`:58275`)");
+        assert_eq!(parent.ai[1], -1000.0, "the split latch (`:58287`)");
         let children: Vec<_> = pool
             .slots()
             .iter()
@@ -851,11 +856,19 @@ mod tests {
         assert_eq!(children.len(), 2, "the fan's two shards spawned");
         for (_, c) in children {
             assert_eq!(c.damage, 36, "the 0.9× damage");
-            assert_eq!(c.ai[1], -1000.0, "the child latch");
-            // The child's FIRST tick already ran (the drain sits ahead of
-            // the next slot's update): ai[1] < 0 restored penetrate 1
-            // (`:57313-57316`, the IchorDartUpdatePenetrate fold).
-            assert_eq!(c.penetrate, 1, "the child's penetrate restore");
+            assert_eq!(c.ai[1], -1000.0, "the child's NewProjectile `ai1` (`:58303`)");
+            // c1921 — a fresh child spawns with the stock data-row penetrate 1
+            // (`:58303` NewProjectile; `Projectile.cs:58277-58280`'s
+            // `else if (penetrate < 0) penetrate = 1` never fires for it), so
+            // `penetrate == 1` proves nothing. The child's FIRST tick ran (the
+            // pool walk reaches its later slot in the same pass): assert the
+            // fields it actually changes — `localAI[0]++` (`:58258`), the
+            // `ai[0]` counter (`:56038`) and the rotation tail (`:57750`).
+            assert_eq!(c.local_ai[0], 1.0, "the child's first tick ran (`:58258`)");
+            assert_eq!(c.ai[0], 1.0, "the counter ticked (`:56038`)");
+            let angle = c.vel.y.atan2(c.vel.x) + 1.57;
+            assert!((c.rot - angle).abs() < 1e-6, "the rotation tail (`:57750`)");
+            assert_eq!(c.penetrate, 1, "the stock penetrate 1 is unchanged");
         }
     }
 }

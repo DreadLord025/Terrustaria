@@ -127,7 +127,9 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 }
 
 fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
-    (p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32)
+    // `Entity.Center` (`Entity.cs:50-55`): `position + (float)width / 2f`
+    // — float division, not a truncating integer half (c1136).
+    (p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0)
 }
 
 /// One fixed step of the aiStyle-92 arm (`NPC.cs:39233-39281`), in
@@ -165,10 +167,15 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
             if npc.target == 255 {
                 return true;
             }
-            // The C# indexes `Main.player[this.target]` — an
-            // out-of-range slot is inactive (dead false).
+            // `NPC.cs:39263`/`:39266` — `target == 255 ||
+            // Main.player[target].dead || Vector2.Distance(Center,
+            // Main.player[target].Center) > 4800f`. The port's `players`
+            // slice carries only the live session slots: an index past it
+            // names no resolvable player (the C# 255-slot array's absent
+            // entries are inactive at the origin), so the gate reads it as
+            // out of range and runs the retarget/re-check (c1137).
             if npc.target < 0 || npc.target as usize >= env.players.len() {
-                return false;
+                return true;
             }
             let p = target_of(npc, env.players);
             let (pcx, pcy) = candidate_center(p);
@@ -312,6 +319,46 @@ mod tests {
         // `HitEffect()` (`:83724-83736`) with the default arguments.
         assert_eq!((n.local_ai[0], n.local_ai[1]), (20.0, 0.0));
         assert_eq!(out.deactivate_dummy, Some((10, 10)));
+    }
+
+    /// `Entity.cs:50-55` — `Center` is `position + (float)width / 2f`
+    /// (float division): odd extents keep the 0.5 px (c1136).
+    #[test]
+    fn w4_d32_s92_candidate_center_uses_float_half_extents() {
+        let mut p = cand(10.0, 20.0);
+        p.width = 21;
+        p.height = 43;
+        assert_eq!(candidate_center(&p), (20.5, 41.5));
+    }
+
+    /// `:39263-39270` — a target index past the session `players` slice
+    /// cannot resolve a live `Main.player[target]` (`Center` within 4800):
+    /// the gate retargets via `TargetClosest(faceTarget: false)`, then the
+    /// re-check decides (c1137).
+    #[test]
+    fn w4_d32_s92_out_of_range_target_retargets() {
+        let w = with_dummy_tile((10, 10));
+        let players = [cand(200.0, 100.0)];
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = dummy(160.0, 120.0);
+        n.ai[0] = 10.0;
+        n.ai[1] = 10.0;
+        n.target = 7; // past the one-slot slice, not the 255 sentinel
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let out = style92_step(&mut n, &mut e);
+        assert!(!out.died, "the live nearby player saves the dummy");
+        assert_eq!(n.target, 0, "`:39265` — TargetClosest(faceTarget: false)");
+
+        // The only in-slice player is beyond the 4800 px reach → die.
+        let far = [cand(9000.0, 100.0)];
+        let mut n2 = dummy(160.0, 120.0);
+        n2.ai[0] = 10.0;
+        n2.ai[1] = 10.0;
+        n2.target = 7;
+        let mut e2 = Style92Env { world: &w, players: &far, ticker: 0, rng: &mut rng };
+        let out2 = style92_step(&mut n2, &mut e2);
+        assert!(out2.died, "the re-check `:39266` kills past 4800 px");
+        assert_eq!(out2.deactivate_dummy, Some((10, 10)));
     }
 
     /// `:39263-39270` — the dead-player re-check: the retarget
