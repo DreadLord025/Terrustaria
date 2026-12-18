@@ -24,7 +24,7 @@ use super::noise::Rng;
 use crate::tile::{
     Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, LiquidKind,
 };
-use crate::tiledata::TILE_SOLID;
+use crate::tiledata::{SET_PLATFORMS, TILE_SOLID};
 use crate::world::World;
 
 /// `WorldGen.beachDistance` (`WorldGen.cs`, the 380 the ocean passes read —
@@ -51,19 +51,47 @@ fn statue_list() -> Vec<(u16, i32)> {
     list
 }
 
-/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71267`, the tile
-/// overload `:70895-70912`): active,
-/// `tileSolid`, slope 0, no half-brick, not inactive; out-of-bounds reads
-/// as solid. (The platform half-brick/top-slope alternative is moot — the
-/// half-brick veto below it always fires; the `mini_biomes.rs::solid_tile2`
-/// slice.)
+/// `WorldGen.SolidTile2(Tile testTile)` (`WorldGen.cs:70895-70912`) — the
+/// overload `PlaceStatueTrap` reads at `:4406`: active, `tileSolid`,
+/// `slope() == 0`, no half-brick, not inactive; a null tile reads as solid
+/// (`:70899-70902`). Unlike the coordinates overload below there is no
+/// `Platforms && (halfBrick || topSlope)` arm.
+///
+/// Both `SolidTile2` overloads read `Main.tileSolid`, whose `[225]` (Hive)
+/// entry is false for the whole Statues pass: the LifeCrystals pass tail sets
+/// `Main.tileSolid[225] = false` (`:16958`) under the same
+/// `!Skyblock.denySomeGeneration` gate, and UndergroundHouses restores it at
+/// `:17092` after Statues (`:16961-17079`) has finished. The port's boot
+/// table keeps 225 solid, so both helpers below subtract it here (the
+/// Statues module is the only consumer inside that window; no pipeline flag
+/// is needed — F550 c3241).
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
+        && t.kind != 225
         && t.slope() == 0
+        && !t.half_brick()
+        && (t.flags & FLAG_INACTIVE) == 0
+}
+
+/// `WorldGen.SolidTile2(int i, int j)` (`WorldGen.cs:71253-71270`) — the
+/// coordinates overload `Place2xX`'s floor (`:40143`) and `Place1x1`'s floor
+/// (`:45652`) read: active, `tileSolid`, `(Platforms && (halfBrick ||
+/// topSlope)) || slope == 0`, no half-brick, not inactive; out-of-bounds
+/// reads as solid. (The platform half-brick sub-case is moot — the
+/// `!halfBrick` veto below it always fires — but a top-sloped platform passes
+/// here and fails the Tile overload above.)
+fn solid_tile2_floor(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && TILE_SOLID.has(t.kind)
+        && t.kind != 225
+        && ((SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope())) || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & FLAG_INACTIVE) == 0
 }
@@ -106,16 +134,18 @@ fn dual_in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32) -> bool {
 
 /// `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint | TileDataType.Slope)`
 /// (`Tile.cs:744-782`) — the free-cell reset `PlaceTile` runs on an inactive
-/// target cell before the place (`WorldGen.cs:60070-60073`). The
-/// invisible-block half of `ClearBlockPaintAndCoating` (`Tile.cs:904-909`)
-/// lives in the world's side table, so callers clear it before the borrow.
+/// target cell before the place (`WorldGen.cs:60070-60073`): `type = 0`,
+/// `active(false)`, `frameX/frameY = 0`, paint/coating cleared, slope and
+/// half-brick cleared. The invisible-block half of `ClearBlockPaintAndCoating`
+/// (`Tile.cs:904-909`) lives in the world's side table, so callers clear it
+/// before the borrow.
 fn clear_free_cell(t: &mut Tile) {
+    t.kind = 0;
+    t.flags &= !(FLAG_ACTIVE | FLAG_FULLBRIGHT | FLAG_HALF_BRICK);
     t.frame_x = 0;
     t.frame_y = 0;
-    t.set_paint(0);
-    t.flags &= !FLAG_FULLBRIGHT; // `fullbrightBlock(false)`
+    t.set_paint(0); // `color(0)`
     t.set_slope(0);
-    t.flags &= !FLAG_HALF_BRICK;
 }
 
 /// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) for the statue kinds
@@ -123,6 +153,17 @@ fn clear_free_cell(t: &mut Tile) {
 /// rows empty over both columns, the `SolidTile2` floor under both, then
 /// the 3×2 frame writes (`frameX = style*36 + col*18`, `frameY = row*18`).
 fn place_2xx_statue(world: &mut World, x: i32, y: i32, mut kind: u16, mut style: i32) {
+    // `WorldGen.cs:60070-60073` — `PlaceTile` runs the `Clear(Tile |
+    // TilePaint | Slope)` on an inactive target cell BEFORE dispatching to
+    // `Place2xX` (`:60673`), so the wipe lands even when the 3×2 clearance
+    // or the floor gate below rejects the place. An active target is not
+    // cleared (`!tile.active()` guard).
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
+        if let Some(t) = world.tile_mut(x, y) {
+            clear_free_cell(t);
+        }
+    }
     let mut num = style * 36;
     let mut num2 = 0;
     let num3 = 3;
@@ -149,15 +190,10 @@ fn place_2xx_statue(world: &mut World, x: i32, y: i32, mut kind: u16, mut style:
         }
     }
     // `:40143-40155` — the floor gate and the writes.
-    if flag && solid_tile2(world, x, y + 1) && solid_tile2(world, x + 1, y + 1) {
-        // `WorldGen.cs:60070-60073` — the `Clear(Tile | TilePaint | Slope)`
-        // runs on the `PlaceTile` target cell only (the statue's bottom-left);
-        // the other five cells were gated inactive above and keep their
-        // paint/coating, like the C#.
-        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
-        if let Some(t) = world.tile_mut(x, y) {
-            clear_free_cell(t);
-        }
+    if flag && solid_tile2_floor(world, x, y + 1) && solid_tile2_floor(world, x + 1, y + 1) {
+        // Only the `PlaceTile` target cell (the statue's bottom-left) was
+        // cleared above; the other five cells were gated inactive and keep
+        // their paint/coating, like the C#.
         for j in 0..num3 {
             for (col, fx) in [(x, num), (x + 1, num + 18)] {
                 if let Some(t) = world.tile_mut(col, y - num3 + 1 + j) {
@@ -180,13 +216,19 @@ fn place_1x1_plate(world: &mut World, x: i32, y: i32) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
     }
-    if solid_tile2(world, x, y + 1) && !world.tile(x, y).is_some_and(|t| t.active()) {
-        // `WorldGen.cs:60071-60074` — `tile.Clear(Tile | TilePaint | Slope)`
-        // on the inactive target cell (`Tile.cs:744-782`): stale
-        // frameX/frameY/paint/coating/slope do not survive the place.
+    // `WorldGen.cs:60070-60073` — `PlaceTile` runs `tile.Clear(Tile |
+    // TilePaint | Slope)` (`Tile.cs:744-782`) on an inactive target cell
+    // before dispatching to `Place1x1` (`:60735`), so stale
+    // frameX/frameY/paint/coating/slope are wiped even when the floor gate
+    // below rejects the place. An active target is not cleared.
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
         world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
         if let Some(t) = world.tile_mut(x, y) {
             clear_free_cell(t);
+        }
+    }
+    if solid_tile2_floor(world, x, y + 1) && world.tile(x, y).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(x, y) {
             t.flags |= FLAG_ACTIVE;
             t.kind = 135;
             t.frame_y = 0; // style 0, the default arm (`:45668-45670`)
@@ -233,6 +275,8 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
     }
     for i in -10..=10 {
         for j in -10..=10 {
+            // `:4406` — `SolidTile2(Tile)` (`:70895-70912`, no platform
+            // arm), not the coordinates overload.
             let below_solid = world
                 .tile(x + i, y + j + 1)
                 .is_some_and(|t| solid_tile2(world, x + i, y + j + 1) && t.kind != 162);
@@ -563,5 +607,214 @@ mod tests {
         assert!(!dual_in_any_potential_dungeon_bounds(&world, 50, 35), "above the top band");
         assert!(!dual_in_any_potential_dungeon_bounds(&world, 300, 600), "below the bottom");
         assert!(dual_in_any_potential_dungeon_bounds(&world, 300, 500), "bottom inside");
+    }
+
+    /// c3377 / `WorldGen.cs:71253-71270`: the coordinates `SolidTile2(int,
+    /// int)` lets a `Platforms` tile through the slope gate when it is a
+    /// top slope (`:71261`), while the `!halfBrick` veto still fires; the
+    /// Tile overload (`:70895-70912`) used by `PlaceStatueTrap` (`:4406`)
+    /// has no platform arm.
+    #[test]
+    fn c3377_solid_tile2_floor_overload_takes_the_platform_top_slope_arm() {
+        let mut world = pocket_world();
+        for x in [50, 51] {
+            let t = world.tile_mut(x, 64).unwrap();
+            t.kind = 19; // platform: tileSolid (`Main.cs:8179`) + Platforms
+            t.set_slope(1); // topSlope (`Tile.cs:290-298`)
+        }
+        assert!(solid_tile2_floor(&world, 50, 64), "coords overload: platform topSlope");
+        assert!(!solid_tile2(&world, 50, 64), "Tile overload: no platform arm");
+
+        // `Place2xX`'s floor gate (`:40143`) and `Place1x1`'s (`:45652`)
+        // call the coordinates overload: both accept the platform floor.
+        place_2xx_statue(&mut world, 50, 63, 105, 3);
+        assert!(world.tile(50, 63).is_some_and(|t| t.active() && t.kind == 105));
+        assert!(world.tile(51, 61).is_some_and(|t| t.active() && t.kind == 105));
+
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 64).unwrap();
+            t.kind = 19;
+            t.set_slope(2); // topSlope
+        }
+        place_1x1_plate(&mut world, 50, 63);
+        assert!(world.tile(50, 63).is_some_and(|t| t.active() && t.kind == 135));
+
+        // Bottom slope (3/4) is not topSlope and slope != 0: rejected. A
+        // half-bricked platform hits the `!halfBrick` veto. A sloped
+        // non-platform stone fails both overloads.
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 64).unwrap();
+            t.kind = 19;
+            t.set_slope(3);
+        }
+        assert!(!solid_tile2_floor(&world, 50, 64), "bottom-slope platform");
+        {
+            let t = world.tile_mut(50, 64).unwrap();
+            t.set_slope(0);
+            t.flags |= FLAG_HALF_BRICK;
+        }
+        assert!(!solid_tile2_floor(&world, 50, 64), "half-brick platform veto");
+        {
+            let t = world.tile_mut(50, 64).unwrap();
+            t.kind = 1;
+            t.flags &= !FLAG_HALF_BRICK;
+            t.set_slope(1);
+        }
+        assert!(!solid_tile2_floor(&world, 50, 64), "sloped stone");
+        assert!(!solid_tile2(&world, 50, 64), "Tile overload: sloped stone");
+    }
+
+    /// c3377: `PlaceStatueTrap`'s scan (`WorldGen.cs:4406`) reads the Tile
+    /// overload `SolidTile2(tile)` (`:70895-70912`), so a top-sloped
+    /// platform floor does not ground the plate.
+    #[test]
+    fn c3377_statue_trap_keeps_the_tile_overload_without_the_platform_arm() {
+        let mut world = pocket_world();
+        for x in 40..=60 {
+            let t = world.tile_mut(x, 64).unwrap();
+            t.kind = 19;
+            t.set_slope(1);
+        }
+        place_statue_trap(&mut world, 50, 63, false);
+        let placed = (40..=60)
+            .flat_map(|x| (53..=73).map(move |y| (x, y)))
+            .any(|(x, y)| {
+                world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == 135)
+            });
+        assert!(!placed, "no plate on a top-sloped platform floor");
+    }
+
+    /// c3378 / `WorldGen.cs:60070-60073`: `PlaceTile` runs
+    /// `tile.Clear(Tile | TilePaint | Slope)` on an inactive target cell
+    /// BEFORE dispatching to `Place2xX` (`:60673`), so a rejected statue
+    /// attempt still wipes the cell's stale type/frames/paint/coating/slope.
+    #[test]
+    fn c3378_failed_statue_place_still_clears_the_inactive_target() {
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.kind = 7;
+            t.frame_x = 77;
+            t.frame_y = 88;
+            t.set_paint(5);
+            t.set_slope(2);
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+        }
+        world.set_invisible_block(50, 63, true);
+        // Block the 3×2 clearance at (51, 62) so the place is rejected.
+        {
+            let t = world.tile_mut(51, 62).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+        }
+        place_2xx_statue(&mut world, 50, 63, 105, 3);
+        let t = world.tile(50, 63).unwrap();
+        assert!(!t.active() && t.kind == 0, "Clear(Tile): type 0, inactive");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!((t.slope(), t.paint()), (0, 0));
+        assert!(!t.half_brick() && !t.fullbright_block());
+        assert!(!world.invisible_block(50, 63), "ClearBlockPaintAndCoating");
+        assert!(!world.tile(50, 61).unwrap().active(), "no statue written");
+
+        // Floor-gate rejection clears the inactive target too.
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.kind = 7;
+            t.frame_x = 12;
+            t.set_paint(3);
+        }
+        {
+            let t = world.tile_mut(51, 64).unwrap();
+            t.flags &= !FLAG_ACTIVE;
+            t.kind = 0;
+        }
+        place_2xx_statue(&mut world, 50, 63, 105, 3);
+        let t = world.tile(50, 63).unwrap();
+        assert!(!t.active() && t.kind == 0 && t.frame_x == 0 && t.paint() == 0);
+        assert!(!world.tile(50, 61).unwrap().active());
+
+        // An active target cell is not cleared (`!tile.active()` guard).
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+            t.set_paint(4);
+        }
+        place_2xx_statue(&mut world, 50, 63, 105, 3);
+        let t = world.tile(50, 63).unwrap();
+        assert!(t.active() && t.kind == 1 && t.paint() == 4);
+    }
+
+    /// c3378 for `Place1x1` (`:45652`): the clear runs before the floor gate
+    /// and only on an inactive target.
+    #[test]
+    fn c3378_place_1x1_clears_the_inactive_target_before_the_floor_gate() {
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.kind = 7;
+            t.frame_x = 77;
+            t.frame_y = 88;
+            t.set_paint(5);
+            t.set_slope(2);
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+        }
+        world.set_invisible_block(50, 63, true);
+        {
+            let t = world.tile_mut(50, 64).unwrap();
+            t.flags &= !FLAG_ACTIVE;
+            t.kind = 0;
+        }
+        place_1x1_plate(&mut world, 50, 63);
+        let t = world.tile(50, 63).unwrap();
+        assert!(!t.active() && t.kind == 0);
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!((t.slope(), t.paint()), (0, 0));
+        assert!(!t.half_brick() && !t.fullbright_block());
+        assert!(!world.invisible_block(50, 63));
+
+        // Active target: no clear, no place.
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+            t.set_paint(4);
+            t.set_slope(1);
+        }
+        place_1x1_plate(&mut world, 50, 63);
+        let t = world.tile(50, 63).unwrap();
+        assert!(t.active() && t.kind == 1 && t.paint() == 4 && t.slope() == 1);
+    }
+
+    /// F550 c3241 / `WorldGen.cs:16958`: the LifeCrystals tail sets
+    /// `Main.tileSolid[225] = false` for the Statues pass (restored at
+    /// `:17092`), so a Hive floor does not ground a statue or a trap plate.
+    #[test]
+    fn c3241_hive_225_reads_non_solid_in_the_statues_pass() {
+        let mut world = pocket_world();
+        for x in [50, 51] {
+            let t = world.tile_mut(x, 64).unwrap();
+            t.kind = 225; // Hive: `tileSolid[225]` is true in the boot table
+        }
+        assert!(TILE_SOLID.has(225), "boot table keeps 225 solid");
+        assert!(!solid_tile2_floor(&world, 50, 64), "coords overload: 225 non-solid");
+        assert!(!solid_tile2(&world, 50, 64), "Tile overload: 225 non-solid");
+        place_2xx_statue(&mut world, 50, 63, 105, 3);
+        assert!(
+            !world.tile(50, 63).unwrap().active(),
+            "a Hive floor refuses the statue"
+        );
+        place_1x1_plate(&mut world, 50, 63);
+        assert!(
+            !world.tile(50, 63).unwrap().active(),
+            "a Hive floor refuses the plate"
+        );
     }
 }
