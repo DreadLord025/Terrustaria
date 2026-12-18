@@ -1318,6 +1318,21 @@ pub fn search_fits(
     let Some(d) = crate::registry::get(kind) else {
         return false;
     };
+    // `ItemFilters.BySearch.FitsFilter` calls
+    // `Main.MouseText_DrawItemTooltip_GetLinesInfo` (`ItemFilters.cs:38`) with
+    // the REAL `LocalPlayer`: the crit row subtracts
+    // `LocalPlayer.inventory[LocalPlayer.selectedItem].crit`
+    // (`Main.cs:21105`/`:21111`/`:21117`), the coin-gun gate reads
+    // `player[myPlayer].HasItem(905)` (`:21072`, the 58-slot scan) and the
+    // Psycho Knife arm reads `inventory[selectedItem].type` (`:20762`). The
+    // port's `Player` carries the per-tick `held_item_kind` and
+    // `carried_kinds` snapshots (`world_sim/player.rs:1444-1452`, `:2054`);
+    // `has_coin_gun` scans the same 58 kind rows (`HasItem`, `Player.cs:56621-56631`).
+    // The selected slot's prefix is not mirrored on `Player`, so `held_crit`
+    // uses the base row (exact for unprefixed held items).
+    let held_kind = player.map_or(0, |p| p.held_item_kind);
+    let held_crit = crate::registry::get(held_kind).map_or(0, |d| d.crit);
+    let has_coin_gun = player.is_some_and(|p| p.carried_kinds.contains(&905));
     let lines = super::tooltip::item_tooltip_lines(
         kind,
         d,
@@ -1325,7 +1340,9 @@ pub fn search_fits(
             prefix: 0,
             stack: 1, // `entry.stack = 1` (`ItemFilters.cs:37`)
             player,
-            held_crit: 0,
+            held_crit,
+            has_coin_gun,
+            held_kind,
             // W4-c24c: the search entry is a fresh `new Item()` whose
             // `tooltipContext` stays -1 (`Item.cs:117`, `UICreativeItemGrid`
             // never sets it on the filter entries) — the Journey sacrifice
@@ -1678,6 +1695,17 @@ fn draw_cog_pair(
     }
 }
 
+/// The sacrifice slot's hit box, clipped by its parent plate:
+/// `UICreativeInfiniteItemsDisplay.cs:221-227` appends the 74x74
+/// `Research_Slots` plate to the panel and `:249-255` appends the 48x48
+/// `UIItemSlot` (Top -15) to the plate, so the slot's upper 2 px sit above
+/// the plate. `UserInterface` resolves the child only through a parent whose
+/// `ContainsPoint` passed (`UIElement.cs:330-338`, `:360-363`) — the strip
+/// `[slot.y, plate.y)` is not hoverable/clickable.
+pub(crate) fn sacrifice_slot_hit(l: &Layout, mouse: Vec2) -> bool {
+    in_rect(mouse, l.slot) && in_rect(mouse, l.plate)
+}
+
 /// The research page (`BuildSacrificeMenuContents`,
 /// `UICreativeInfiniteItemsDisplay.cs:207-287`): the panel, the cogs behind
 /// it, the plate + piston + slot, the progress text and the confirm button.
@@ -1736,8 +1764,10 @@ fn draw_research_page(
     // (`UIItemSlot.cs:24-37`, `ItemSlot.cs:588-597`): a hovered non-air slot
     // becomes `Main.HoverItem` with its `tooltipContext` (30 —
     // `CreativeUI.ProvideItemSlotElement`'s argument, `CreativeUI.cs:120-126`),
-    // so the HUD's tooltip layer draws the item tooltip.
-    if m.sacrifice.kind != 0 && in_rect(mouse, l.slot) {
+    // so the HUD's tooltip layer draws the item tooltip. `GetElementAt` only
+    // descends through the plate parent (`UIElement.cs:330-338`), so the slot
+    // hit is clipped to `l.plate` (c2509).
+    if m.sacrifice.kind != 0 && sacrifice_slot_hit(l, mouse) {
         hover.item = Some(m.sacrifice);
         hover.context = 30;
     }
@@ -1865,12 +1895,13 @@ fn draw_duplication_page(
     panel::draw_panel(r, lookups, lookups.ui_panel_border, search_box, border_tint);
     // `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) always runs
     // `TrimDisplayIfOverElementDimensions(0)` (`:83`): the DISPLAYED string is
-    // clipped to the field, while the stored `m.search` (the filtering string)
-    // stays untrimmed — `:86` passes the original `contents` to
+    // clipped to the field's `MinWidth` bound (`box.width - 24`, the panel's
+    // 12 px padding on both sides), while the stored `m.search` (the filtering
+    // string) stays untrimmed — `:86` passes the original `contents` to
     // `OnContentsChanged`, which is what `BySearch` reads.
     let shown = super::crafting::trim_search_display(
         &m.search,
-        (search_box[2] - 12.0).max(0.0),
+        duplication_search_trim_width(search_box[2]),
         r,
         lookups,
         0.8,
@@ -2296,6 +2327,16 @@ pub fn search_cancel_rect(l: &Layout) -> [f32; 4] {
     [b[0] + b[2] - 24.0 - 2.0, b[1], 24.0, 24.0]
 }
 
+/// The displayed-text width bound of `UISearchBar.TrimDisplayIfOverElementDimensions(0)`
+/// (`UISearchBar.cs:91-114`): the loop trims while `rectangle2.Right >
+/// rectangle.Right`, and `_text.MinWidth` carries the `UIPanel` 12 px padding
+/// on both sides (`UITextPanel.cs:132-134`, `UIPanel.cs:32`), so the text must
+/// fit `box.width - 24` (the same bound as the crafting search seam,
+/// `crafting.rs:2046`). c2511.
+pub(crate) fn duplication_search_trim_width(box_width: f32) -> f32 {
+    (box_width - 24.0).max(0.0)
+}
+
 // ---- the sub-strips (Phase 3) ---------------------------------------------------
 
 /// The time strip's button count (`CreateTimePowerStrip`,
@@ -2691,16 +2732,33 @@ fn draw_spawn_slider(
     draw_slider_labels(r, lookups, panel, ["x10", "x1", "x0"], mouse);
 }
 
+/// The difficulty slider's filled colour (`UpdateSliderColorAndShowMultiplierMouseOver`,
+/// `CreativePowers.cs:1159-1172`): `Main.masterMode` → `Main.hcColor`, else
+/// `Main.expertMode` → `Main.mcColor`, else strength < 1 →
+/// `Main.creativeModeColor`, else `Color.White`. In Journey
+/// `Main.UpdateCreativeGameModeOverride` (`Main.cs:17569-17580`) feeds
+/// `_gameModeDifficultyOverride` from `StrengthMultiplierToGiveNPCs`, so
+/// `Main.Difficulty` (`Main.cs:2901-2927`) is the slider's strength:
+/// masterMode = `Difficulty >= 3` (`:2897`), expertMode = `>= 2` (`:2899`).
+fn difficulty_fill_color(strength: f32) -> [u8; 4] {
+    if strength >= 3.0 {
+        super::uistate::HC_COLOR
+    } else if strength >= 2.0 {
+        super::uistate::MC_COLOR
+    } else if strength < 1.0 {
+        super::uistate::CREATIVE_MODE_COLOR
+    } else {
+        [255, 255, 255, 255]
+    }
+}
+
 /// The difficulty slider (`DifficultySliderPower.ProvideSlider`,
 /// `:1031-1047`): the four indication icons (Master/Expert/Normal/Journey,
 /// top to bottom) and the cache fill. The fill colour is the difficulty
-/// colour (`UpdateSliderColorAndShowMultiplierMouseOver`, `:1150-1154`):
-/// the port is single-difficulty classic, so the strength < 1 arm answers
-/// `Main.creativeModeColor` (`uistate::CREATIVE_MODE_COLOR`, the pinned
-/// XNA-truncated Lerp(HotPink, White, 0.1)); the EmptyColor is Black
-/// (`:1152`). `cache` is the tracked raw `_sliderCurrentValueCache`; the -1
-/// sentinel means "not dragged yet" and falls back to the inverse of the
-/// loaded strength (I10-5).
+/// colour (`UpdateSliderColorAndShowMultiplierMouseOver`, `:1159-1172`,
+/// [`difficulty_fill_color`]); the EmptyColor is Black (`:1152`). `cache` is
+/// the tracked raw `_sliderCurrentValueCache`; the -1 sentinel means "not
+/// dragged yet" and falls back to the inverse of the loaded strength (I10-5).
 fn draw_difficulty_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2710,11 +2768,7 @@ fn draw_difficulty_slider(
     mouse: Vec2,
 ) {
     let panel = difficulty_slider_panel(l);
-    let filled = if strength < 1.0 {
-        super::uistate::CREATIVE_MODE_COLOR
-    } else {
-        [255, 255, 255, 255]
-    };
+    let filled = difficulty_fill_color(strength);
     let fill_cache = if cache < 0.0 {
         difficulty_cache_from_strength(strength)
     } else {
@@ -3382,5 +3436,112 @@ mod tests {
         assert!(!blocked(false, true, true), "the visible crafting unblocks");
         assert!(blocked(false, true, false));
         assert!(!blocked(false, false, false));
+    }
+
+    /// c2508 (`ItemFilters.cs:38` → `Main.cs:21072`, `:21105`/`:21111`/`:21117`,
+    /// `:20762`): the BySearch tooltip scan reads the real `LocalPlayer` held
+    /// context — the held slot's crit, `HasItem(905)` and `selectedItem.type`
+    /// — instead of zeroes.
+    #[test]
+    fn c2508_search_filter_uses_the_held_crit_coin_gun_and_held_kind() {
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let player = crate::player::Player::spawn(&world);
+        let t = ResearchTracker::default();
+        let crit_suffix = crate::lang::tip(5);
+
+        // Held crit: Flintlock Pistol (95, crit 6) held, Sunfury (220, crit 7)
+        // hovered, melee crit 30 → 30 - 6 + 7 = 31 (was 30 - 0 + 7 = 37).
+        let mut held = player.clone();
+        held.melee_crit = 30;
+        held.held_item_kind = 95;
+        assert!(
+            search_fits(220, &format!("31{crit_suffix}"), Some(&held), 3, &t),
+            "the held item's crit is subtracted (Main.cs:21105)"
+        );
+        assert!(
+            !search_fits(220, &format!("37{crit_suffix}"), Some(&held), 3, &t),
+            "the zero held_crit arm is gone"
+        );
+
+        // Coin Gun 905 in the 58-slot carry grid: Copper Coin (71) shows the
+        // damage row (Main.cs:21072) only with the gun.
+        let coin_damage = format!("25{}", crate::lang::tip(3));
+        let mut no_gun = player.clone();
+        no_gun.carried_kinds.clear();
+        assert!(
+            !search_fits(71, &coin_damage, Some(&no_gun), 3, &t),
+            "coins 71-74 hide the damage row without the Coin Gun"
+        );
+        let mut gun = no_gun.clone();
+        gun.carried_kinds = vec![905];
+        assert!(
+            search_fits(71, &coin_damage, Some(&gun), 3, &t),
+            "HasItem(905) admits the coin damage row"
+        );
+
+        // Held kind: Psycho Knife (3106) held AND hovered doubles its shown
+        // knockback at stealth 0 (3.5 → 7.0, the <=7 word tip[19]; the
+        // unheld arm answers 3.5 → tip[17]).
+        let mut knife = player.clone();
+        knife.stealth = 0.0;
+        knife.held_item_kind = 3106;
+        assert!(
+            search_fits(3106, &crate::lang::tip(19), Some(&knife), 3, &t),
+            "the Psycho Knife self-hold arm (Main.cs:20762)"
+        );
+        let mut unheld = knife.clone();
+        unheld.held_item_kind = 0;
+        assert!(
+            !search_fits(3106, &crate::lang::tip(19), Some(&unheld), 3, &t),
+            "a different held kind keeps the base knockback word"
+        );
+    }
+
+    /// c2509 (`UICreativeInfiniteItemsDisplay.cs:221-227`, `:249-255` +
+    /// `UIElement.cs:330-338`, `:360-363`): the 48x48 slot is a child of the
+    /// 74x74 plate with Top -15, so its top 2 px sit above the plate and the
+    /// parent `ContainsPoint` clip refuses them.
+    #[test]
+    fn c2509_sacrifice_slot_hit_is_clipped_to_the_plate() {
+        let l = lay();
+        assert_eq!(l.plate, [128.0, 518.0, 74.0, 74.0]);
+        assert_eq!(l.slot, [141.0, 516.0, 48.0, 48.0]);
+        // Inside the slot but above the plate: refused.
+        assert!(in_rect(Vec2::new(l.slot[0] + 10.0, l.slot[1] + 1.0), l.slot));
+        assert!(!sacrifice_slot_hit(&l, Vec2::new(l.slot[0] + 10.0, l.slot[1] + 1.0)));
+        // Inside both: accepted.
+        assert!(sacrifice_slot_hit(&l, Vec2::new(l.slot[0] + 10.0, l.plate[1] + 1.0)));
+        assert!(sacrifice_slot_hit(&l, Vec2::new(l.slot[0] + 10.0, l.slot[1] + 24.0)));
+    }
+
+    /// c2511 (`UISearchBar.cs:91-114`): `_text.MinWidth` includes the 12 px
+    /// panel padding on both sides (`UITextPanel.cs:132-134`, `UIPanel.cs:32`),
+    /// so the duplication search trims to `box.width - 24` (431 → 407), not
+    /// `-12` (419).
+    #[test]
+    fn c2511_search_trim_bound_is_box_width_minus_24() {
+        let l = lay();
+        assert_eq!(search_box_rect(&l)[2], 431.0);
+        assert_eq!(duplication_search_trim_width(431.0), 407.0);
+        assert_eq!(duplication_search_trim_width(20.0), 0.0);
+    }
+
+    /// c2512 (`CreativePowers.cs:1159-1172`): the fill picks `Main.hcColor`
+    /// when `Main.masterMode` (Difficulty >= 3), `Main.mcColor` when
+    /// `Main.expertMode` (>= 2), else white at strength >= 1, else
+    /// `Main.creativeModeColor`. Journey's `Main.Difficulty` is the slider
+    /// strength (`Main.cs:17569-17580`).
+    #[test]
+    fn c2512_difficulty_fill_color_follows_the_expert_and_master_branches() {
+        use crate::ui::uistate::{CREATIVE_MODE_COLOR, HC_COLOR, MC_COLOR};
+        assert_eq!(difficulty_fill_color(0.5), CREATIVE_MODE_COLOR);
+        assert_eq!(difficulty_fill_color(0.95), CREATIVE_MODE_COLOR);
+        assert_eq!(difficulty_fill_color(1.0), [255, 255, 255, 255]);
+        assert_eq!(difficulty_fill_color(1.95), [255, 255, 255, 255]);
+        assert_eq!(difficulty_fill_color(2.0), MC_COLOR);
+        assert_eq!(difficulty_fill_color(2.0), [255, 153, 0, 255]);
+        assert_eq!(difficulty_fill_color(2.95), MC_COLOR);
+        assert_eq!(difficulty_fill_color(3.0), HC_COLOR);
+        assert_eq!(difficulty_fill_color(3.0), [255, 38, 25, 255]);
     }
 }
