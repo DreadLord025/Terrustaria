@@ -61,10 +61,25 @@ const MAX_NPCS: i32 = 200;
 /// follower branch's bound (`NPC.cs:50589`).
 const NPC_ARRAY_LEN: i32 = MAX_NPCS + 1;
 
+/// The Mech Queen's per-tick pose the Destroyer head rides
+/// (`NPC.cs:50826-50838`): `GetMechQueenCenter()` (`:51560-51567` — the
+/// 127's centre 14 px up) plus the Queen's velocity vector. The family
+/// driver snapshots it from the real pool (the Queen is not a family
+/// member, so it never enters the scratch pool the machine runs on).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MechQueenPose {
+    pub center_x: f32,
+    pub center_y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
 /// The per-NPC inputs the machine reads that `Npc` does not carry yet (or
-/// that live on `Main` in the C#). The wiring passes the port's stock values
-/// (single-player, classic, no Mech Queen, no getGoodWorld) — the same
-/// convention as the other difficulty-gated machines (`npc.rs`).
+/// that live on `Main` in the C#). The family driver resolves the pool
+/// reads (`Main.getGoodWorld`, `Main.Difficulty`, `IsMechQueenUp` + the
+/// Queen's pose) and the stock `DestroyerCtx::head` keeps the classic
+/// single-player defaults (the same convention as the other
+/// difficulty-gated machines, `npc.rs`).
 #[derive(Clone, Debug)]
 pub struct DestroyerCtx {
     /// `this.type` — 134 (head) / 135 (body) / 136 (tail). The port's only
@@ -83,12 +98,15 @@ pub struct DestroyerCtx {
     /// (`NPC.cs:81274`), not the `hurt_cd` cooldown. The deferred family
     /// pass consumes it before `update_destroyers` clears it.
     pub just_hit: bool,
-    /// `NPC.IsMechQueenUp` (`NPC.cs:6899`) — no Mech Queen in the port
-    /// (S1-D-3j) → false; the chain-walk and the ride stay constants-off.
+    /// `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`) — true while the
+    /// registered type-127 (the latched `SkeletronPrime`) is alive. The
+    /// family driver derives it from the real pool; `DestroyerCtx::head`
+    /// keeps it false.
     pub mech_queen_up: bool,
-    /// `NPC.mechQueen` — the Queen's pool index (unused while the flag is
-    /// false).
-    pub mech_queen: i32,
+    /// The Queen's pose for the head's ride (`NPC.cs:50826-50838`) and
+    /// for the chain walk's depth compression (`:50601-50618`). `None`
+    /// while `mech_queen_up` is false.
+    pub mech_queen_pose: Option<MechQueenPose>,
     /// `Main.getGoodWorld` — the driver reads the port's For-the-Worthy
     /// seed (`world.seeds`, the `npc.rs` style-55/121 convention): the
     /// 1.2× accel and the 100-segment count (`NPC.cs:50574-50577`,
@@ -112,7 +130,7 @@ impl DestroyerCtx {
             sound_delay: 0,
             just_hit: false,
             mech_queen_up: false,
-            mech_queen: 0,
+            mech_queen_pose: None,
             get_good_world: false,
             difficulty: 1.0,
         }
@@ -883,19 +901,14 @@ pub fn destroyer_step(
     // `:50826-50838` — the Mech Queen ride: the head hangs 100 px below
     // the Queen's centre, spun by her horizontal velocity.
     if ctx.mech_queen_up && npc_type == 134 {
-        let queen = usize::try_from(ctx.mech_queen)
-            .ok()
-            .and_then(|i| npcs.get(i));
-        if let Some(queen) = queen {
-            // The Queen is the Skeletron Mech (127) in the C# fight.
-            let (qcx, qcy) = mech_queen_center(queen, 127, ctx.mech_queen_up);
-            let qvx = queen.vx;
-            let qvy = queen.vy;
-            let num30 = qvx * 0.025;
+        if let Some(q) = ctx.mech_queen_pose {
+            let qcx = q.center_x;
+            let qcy = q.center_y;
+            let num30 = q.vx * 0.025;
             let (rx, ry) = rotated_by(qcx, qcy + 100.0, num30 as f64, qcx, qcy);
             let (w, h) = npcs[me].size();
-            npcs[me].x = rx - w / 2.0 + qvx;
-            npcs[me].y = ry - h / 2.0 + qvy;
+            npcs[me].x = rx - w / 2.0 + q.vx;
+            npcs[me].y = ry - h / 2.0 + q.vy;
             npcs[me].vx = 0.0;
             npcs[me].vy = 0.0;
             npcs[me].rotation = num30 * 0.75 + std::f32::consts::PI;
@@ -995,6 +1008,49 @@ pub fn probe_step_with_difficulty(
     probe_step_with_net_mode(n, world, players, just_hit, ticker, difficulty, 0)
 }
 
+/// The Probe's per-tick env — the style32/39 convention: the inputs the
+/// pure machine cannot read off `Npc` itself. The classic wrappers
+/// ([`probe_step`], [`probe_step_with_difficulty`],
+/// [`probe_step_with_net_mode`]) fill the single-player, no-Queen
+/// defaults; once the sim's Probe pass threads the live values it should
+/// call [`probe_step_with_env`] (`net_mode` from
+/// `crate::bug_net::app_net_mode(app)` — the F446 c1107 note,
+/// `mech_queen_up` from the pool's latched 127, `target_velocity` from
+/// the session player).
+#[derive(Clone, Copy, Debug)]
+pub struct ProbeEnv {
+    /// `NPC.justHit` (`NPC.cs:51200-51203` — the one-tick strike flag).
+    pub just_hit: bool,
+    /// `Main.EverLastingTicker` for `TargetClosest`'s stamp — 0 until the
+    /// caller migration.
+    pub ticker: u64,
+    /// `Main.Difficulty` (`NPC.cs:51214` — the shot damage remap).
+    pub difficulty: f32,
+    /// `Main.netMode` (`NPC.cs:51209`) — 0 single-player / 2 host pass;
+    /// a client (1) never resets `localAI[0]` and never fires.
+    pub net_mode: i32,
+    /// `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`): the 360-tick cadence
+    /// (`:51205-51208`) and the lead-homing shot (`:51217-51222`).
+    pub mech_queen_up: bool,
+    /// The target player's `velocity` (`NPCAimedTarget.Velocity`,
+    /// `DataStructures/NPCAimedTarget.cs:43`, built at `NPC.cs:6942`) —
+    /// read only by the queen's lead-homing arm (`:51219`).
+    pub target_velocity: (f32, f32),
+}
+
+impl Default for ProbeEnv {
+    fn default() -> Self {
+        Self {
+            just_hit: false,
+            ticker: 0,
+            difficulty: 1.0,
+            net_mode: 0,
+            mech_queen_up: false,
+            target_velocity: (0.0, 0.0),
+        }
+    }
+}
+
 /// [`probe_step_with_difficulty`] with `Main.netMode` (`NPC.cs:51209`)
 /// threaded for the fire gate `if (Main.netMode != 1 && localAI[0] >=
 /// num10)`: a client (1) never resets `localAI[0]` and never emits the
@@ -1010,10 +1066,34 @@ pub fn probe_step_with_net_mode(
     difficulty: f32,
     net_mode: i32,
 ) -> Option<ProbeShot> {
+    probe_step_with_env(
+        n,
+        world,
+        players,
+        &ProbeEnv { just_hit, ticker, difficulty, net_mode, ..ProbeEnv::default() },
+    )
+}
+
+/// [`probe_step_with_net_mode`] with the full env — the Mech Queen
+/// branches (`NPC.cs:51205-51208` 360-tick cadence, `:51217-51222`
+/// lead-homing shot at `targetData.Center - Center - targetData.Velocity
+/// * 20` normalised to speed 8, `:51419-51424` the 5-cap far chase,
+/// `:51436-51445` the 120-px leash) read `env.mech_queen_up` and
+/// `env.target_velocity`; `:51196-51199`'s `ai[3] != 0` +2 reads the
+/// probe's own `ai[3]`. The false default keeps the classic 120-tick
+/// snapped-aim shot. Not modelled here: the `ai[3] != 0` Mech Queen
+/// probe mount (`:51087-51145`, the Destroyer-head orbit + queen-velocity
+/// carry) still needs the head/queen pose from the pool (cross-file).
+pub fn probe_step_with_env(
+    n: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    env: &ProbeEnv,
+) -> Option<ProbeShot> {
     // `:50847-50849` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
     // target EVERY tick — unlike AI_037's `== 255` sentinel gate.
-    target_closest(n, world, players, true, 5, ticker);
+    target_closest(n, world, players, true, 5, env.ticker);
     let p = target_player(players, n.target);
     // `:50890-50898` + `GetTargetData` (`:6932-6943`): `HasValidTarget`
     // (`:6688-6702`) rejects an inactive/dead/ghost player, returning the
@@ -1090,17 +1170,22 @@ pub fn probe_step_with_net_mode(
     // `:51193-51243` — the laser cadence + the sprite-aim rotation.
     let mut shot = None;
     n.local_ai[0] += 1.0;
-    // `:51196-51199` — the +2 ride bonus is Mech-Queen-only (off).
+    // `:51196-51199` — the Mechdusa-spawned probes (`ai[3] = ±1`,
+    // `NPC.cs:19855-19856`) earn +2 on the cadence every tick.
+    if n.ai[3] != 0.0 {
+        n.local_ai[0] += 2.0;
+    }
     // `:51200-51203` — `justHit` resets the counter (the one-tick flag the
     // caller now supplies; NOT the `hurt_cd` window).
-    if just_hit {
+    if env.just_hit {
         n.local_ai[0] = 0.0;
     }
-    // `:51204-51209` — the 120-tick threshold (360 with the Queen, off)
+    // `:51204-51208` — the 120-tick threshold, 360 with the Mech Queen,
     // behind the `Main.netMode != 1` gate: a client leaves the counter
     // and does not fire (the increment above and the rotation below stay
     // unconditional, as in the C#).
-    if net_mode != 1 && n.local_ai[0] >= 120.0 {
+    let num10 = if env.mech_queen_up { 360.0 } else { 120.0 };
+    if env.net_mode != 1 && n.local_ai[0] >= num10 {
         n.local_ai[0] = 0.0;
         // `:51212` — `(targetData.Type != None) & flag2` then `CanHit`.
         // The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
@@ -1124,15 +1209,38 @@ pub fn probe_step_with_net_mode(
                 p.height as f32,
             )
         {
-            // `:51214-51225` — damage 25/22, type 84, the SNAPPED centre
-            // and the snapped aim as the velocity (the Queen's
-            // re-normalised 8-speed form is off).
+            // `:51214-51225` — damage 25/22, type 84, the SNAPPED centre;
+            // velocity is the snapped aim, or the Queen's lead-homing
+            // `(targetData.Center - Center - targetData.Velocity * 20)`
+            // `SafeNormalize(Vector2.UnitY) * 8` (`:51217-51222`).
+            let mut vx = num4;
+            let mut vy = num5;
+            if env.mech_queen_up {
+                let tcx = tp_x + tp_w as f32 * 0.5;
+                let tcy = tp_y + tp_h as f32 * 0.5;
+                let pcx = n.x + w * 0.5;
+                let pcy = n.y + h * 0.5;
+                let mut dx = tcx - pcx - env.target_velocity.0 * 20.0;
+                let mut dy = tcy - pcy - env.target_velocity.1 * 20.0;
+                // `Utils.SafeNormalize` (`Utils.cs:1928-1935`): the zero /
+                // NaN vector falls back to `Vector2.UnitY` = (0, 1).
+                if (dx == 0.0 && dy == 0.0) || dx.is_nan() || dy.is_nan() {
+                    dx = 0.0;
+                    dy = 1.0;
+                } else {
+                    let len = (dx * dx + dy * dy).sqrt();
+                    dx /= len;
+                    dy /= len;
+                }
+                vx = dx * 8.0;
+                vy = dy * 8.0;
+            }
             shot = Some(ProbeShot {
                 x: vector.0,
                 y: vector.1,
-                vx: num4,
-                vy: num5,
-                damage: attack_damage_for_projectiles(difficulty, 25.0, 22.0),
+                vx,
+                vy,
+                damage: attack_damage_for_projectiles(env.difficulty, 25.0, 22.0),
                 proj_type: 84,
             });
         }
@@ -1157,12 +1265,33 @@ pub fn probe_step_with_net_mode(
     // integration, so this tick's move uses it.
     if flag3 {
         if (n.vx > 0.0 && num4 > 0.0) || (n.vx < 0.0 && num4 < 0.0) {
-            // `num25 = 12` (5 with the Queen, off).
-            if n.vx.abs() < 12.0 {
+            // `:51419-51424` — the far-chase cap is 12, or 5 with the
+            // Mech Queen.
+            let num27 = if env.mech_queen_up { 5.0f32 } else { 12.0f32 };
+            if n.vx.abs() < num27 {
                 n.vx *= 1.05;
             }
         } else {
             n.vx *= 0.9;
+        }
+    }
+    // `:51436-51445` — the Queen's 120-px leash: while `ai[2] == 0` the
+    // probe is pushed back to `Center = center - v.SafeNormalize(UnitY) *
+    // 120` from the target centre (`GetTargetData().Center`).
+    if env.mech_queen_up && n.ai[2] == 0.0 {
+        let tcx = tp_x + tp_w as f32 * 0.5;
+        let tcy = tp_y + tp_h as f32 * 0.5;
+        let vx = tcx - (n.x + w * 0.5);
+        let vy = tcy - (n.y + h * 0.5);
+        let len = (vx * vx + vy * vy).sqrt();
+        if len < 120.0 {
+            let (nx, ny) = if (vx == 0.0 && vy == 0.0) || vx.is_nan() || vy.is_nan() {
+                (0.0f32, 1.0f32)
+            } else {
+                (vx / len, vy / len)
+            };
+            n.x = tcx - nx * 120.0 - w * 0.5;
+            n.y = tcy - ny * 120.0 - h * 0.5;
         }
     }
     // `:51512-51515` — the day/dead despawn sink. `flag` (`player.dead`) is
@@ -1182,7 +1311,7 @@ pub fn probe_step_with_net_mode(
         || (n.vx < 0.0 && n.old_vx > 0.0)
         || (n.vy > 0.0 && n.old_vy < 0.0)
         || (n.vy < 0.0 && n.old_vy > 0.0))
-        && !just_hit
+        && !env.just_hit
     {
         n.net_update = true;
     }
@@ -1343,6 +1472,21 @@ pub fn destroyer_family_step_with_difficulty(
     if family.is_empty() {
         return Vec::new();
     }
+    // `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`): the registered 127 is
+    // alive. The port's registration is `Npc::mech_queen_latch` on the
+    // `SkeletronPrime` (the sim's `mech_queen_anchor` read), so a latched
+    // 127 with `hp > 0` is the Mech Queen up; `GetMechQueenCenter()`
+    // (`:51560-51567`) rides the centre 14 px up and the Queen's velocity
+    // feeds the head's ride (`:50826-50838`). The Queen is not a family
+    // member, so its pose is snapshotted here instead of riding the
+    // scratch pool.
+    let mech_queen_pose = npcs
+        .iter()
+        .find(|n| n.kind == NpcKind::SkeletronPrime && n.hp > 0 && n.mech_queen_latch)
+        .map(|q| {
+            let (cx, cy) = mech_queen_center(q, 127, true);
+            MechQueenPose { center_x: cx, center_y: cy, vx: q.vx, vy: q.vy }
+        });
     let mut scratch: Vec<Npc> = Vec::with_capacity(family.len() + 1);
     scratch.push(npcs[family[0]].clone()); // the dummy slot 0 (never read)
     let mut slot_of = std::collections::HashMap::new();
@@ -1358,7 +1502,18 @@ pub fn destroyer_family_step_with_difficulty(
         parent_slot.insert(key, slot_of[&i]);
     }
     let mut out = Vec::with_capacity(family.len());
+    let mut despawn_family = false;
     for &i in &family {
+        // `NPC.cs:50561-50569` — the dawn loop sets `active = false` on
+        // every aiStyle-37 NPC; `UpdateNPC` returns before the AI of the
+        // slots that have not run yet (`NPC.cs:91541-91544`), so those
+        // segments draw NO `Main.rand` (the body cadence) and emit no
+        // laser/roar. Stop the pass once a member has flagged the
+        // family despawn (the head sits in a lower slot than its links,
+        // the same order as the pool).
+        if despawn_family {
+            break;
+        }
         let me = slot_of[&i];
         // `NPC.cs:93821`'s `oldVelocity = velocity` lives inside
         // `UpdateCollision`, which `noTileCollide` SKIPS (`:91724-91741`):
@@ -1377,6 +1532,10 @@ pub fn destroyer_family_step_with_difficulty(
         };
         let mut ctx = DestroyerCtx::head(me as i32);
         ctx.npc_type = family_npc_type(scratch[me].kind);
+        // `IsMechQueenUp` + the Queen's pose, resolved off the real pool
+        // above (`:50348`, `:50601-50618`, `:50826-50838`).
+        ctx.mech_queen_up = mech_queen_pose.is_some();
+        ctx.mech_queen_pose = mech_queen_pose;
         // `NPC.difficulty` (`NPC.cs:18194` seeds it from `Main.Difficulty`)
         // and `Main.getGoodWorld` — both resolved above by the driver.
         ctx.difficulty = difficulty;
@@ -1390,6 +1549,9 @@ pub fn destroyer_family_step_with_difficulty(
         ctx.sound_delay = scratch[me].sound_delay;
         let ev = destroyer_step(&mut scratch, me, &mut ctx, world, players, rng, ticker, dust, dust_ctx);
         scratch[me].sound_delay = ctx.sound_delay;
+        if ev.despawn_family {
+            despawn_family = true;
+        }
         // `noTileCollide` (`NPC.cs:10710-10711`): the direct integration
         // (`NPC.cs:91729-91741`, the `integrate_no_tile_collide` shape).
         // The follower branch zeroed the velocity, so its snap position
@@ -2030,5 +2192,257 @@ mod tests {
             .map(|(_, ev)| *ev)
             .expect("the struck body runs");
         assert_eq!(ev.laser.expect("the sight line is clear").damage, 18);
+    }
+
+    /// `NPC.cs:50561-50569` + `:91541-91544` — the dawn loop sets
+    /// `active = false` on every aiStyle-37 NPC, so slots later than the
+    /// triggering member return before their AI: no `Main.rand` cadence
+    /// draws, no laser/roar and no integration.
+    #[test]
+    fn s1_d_3_s37_the_dawn_despawn_stops_the_family_pass_and_its_draws() {
+        let mut w = air();
+        w.day_time = true;
+        w.world_surface = 30.0; // px 480
+        w.rock_layer = 60.0; // px 960
+        let players = [cand(1000.0, 100.0)];
+        let mut h = head(500.0, 1000.0);
+        h.alpha = 0;
+        h.hp = h.max_hp;
+        h.ai[0] = 1.0; // the chain already spawned
+        h.worm_id = 7;
+        h.seg_index = 0;
+        let mut b1 = Npc::new(NpcKind::TheDestroyerBody, 500.0, 1048.0, 1, 0.0);
+        b1.hp = b1.max_hp;
+        b1.alpha = 0;
+        b1.worm_id = 7;
+        b1.seg_index = 1;
+        let mut b2 = Npc::new(NpcKind::TheDestroyerBody, 500.0, 1096.0, 1, 0.0);
+        b2.hp = b2.max_hp;
+        b2.alpha = 0;
+        b2.worm_id = 7;
+        b2.seg_index = 2;
+        let mut npcs = vec![h, b1, b2];
+        let mut rng = UnifiedRandom::new(5);
+        let witness = rng.clone();
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let events = destroyer_family_step_with_difficulty(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 1.0,
+        );
+        assert_eq!(events.len(), 1, "the links after the head never run");
+        assert_eq!(events[0].0, 0);
+        assert!(events[0].1.despawn_family);
+        assert_eq!(rng, witness, "the skipped links draw no Main.rand cadence");
+        assert_eq!(npcs[1].y, 1048.0, "the skipped link is not integrated");
+        assert_eq!(npcs[2].y, 1096.0, "the skipped link is not integrated");
+    }
+
+    /// `NPC.cs:50348-50371` + `:50826-50838` — with a latched Mech Queen
+    /// in the pool the family driver turns `IsMechQueenUp` on: the head
+    /// rides `GetMechQueenCenter()` + (0, 100) spun by `queen.vx * 0.025`,
+    /// takes the Queen's velocity and `rotation = num30 * 0.75 + π`.
+    #[test]
+    fn s1_d_3_s37_the_mech_queen_drives_the_head_ride() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let (qw, qh) = NpcKind::SkeletronPrime.size();
+        let (hw, hh) = NpcKind::TheDestroyer.size();
+        // vx == 0: num30 = 0, so the ride is the plain offset.
+        let mut queen = Npc::new(NpcKind::SkeletronPrime, 1000.0, 800.0, 1, 0.0);
+        queen.hp = queen.max_hp;
+        queen.mech_queen_latch = true;
+        let mut h = head(500.0, 500.0);
+        h.alpha = 0;
+        h.hp = h.max_hp;
+        h.ai[0] = 1.0;
+        let mut npcs = vec![queen, h];
+        let mut rng = UnifiedRandom::new(7);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let events = destroyer_family_step_with_difficulty(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 1.0,
+        );
+        assert_eq!(events.len(), 1);
+        let qcx = 1000.0 + qw * 0.5;
+        let qcy = 800.0 + qh * 0.5 - 14.0; // GetMechQueenCenter
+        assert!((npcs[1].x - (qcx - hw * 0.5)).abs() < 1e-3, "x {}", npcs[1].x);
+        assert!(
+            (npcs[1].y - (qcy + 100.0 - hh * 0.5)).abs() < 1e-3,
+            "y {}",
+            npcs[1].y
+        );
+        assert_eq!(npcs[1].vx, 0.0);
+        assert_eq!(npcs[1].vy, 0.0);
+        assert!((npcs[1].rotation - std::f32::consts::PI).abs() < 1e-5);
+        // Moving Queen: the spin and the velocity ride (`:50827-50836`).
+        let mut queen2 = Npc::new(NpcKind::SkeletronPrime, 1000.0, 800.0, 1, 0.0);
+        queen2.hp = queen2.max_hp;
+        queen2.mech_queen_latch = true;
+        queen2.vx = 4.0;
+        queen2.vy = -2.0;
+        let mut h2 = head(500.0, 500.0);
+        h2.alpha = 0;
+        h2.hp = h2.max_hp;
+        h2.ai[0] = 1.0;
+        let mut npcs2 = vec![queen2, h2];
+        destroyer_family_step_with_difficulty(
+            &mut npcs2, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 1.0,
+        );
+        let num30 = 4.0f32 * 0.025;
+        let (rx, ry) = rotated_by(qcx, qcy + 100.0, num30 as f64, qcx, qcy);
+        assert!((npcs2[1].x - (rx - hw * 0.5 + 4.0)).abs() < 1e-3, "x {}", npcs2[1].x);
+        assert!((npcs2[1].y - (ry - hh * 0.5 - 2.0)).abs() < 1e-3, "y {}", npcs2[1].y);
+        assert!(
+            (npcs2[1].rotation - (num30 * 0.75 + std::f32::consts::PI)).abs() < 1e-4
+        );
+    }
+
+    /// `NPC.cs:50601-50618` — the Queen's chain compression: with
+    /// `num == 1` the 55-px spacing (`44 * 1.25`) collapses to
+    /// `55 / 10 * 1 = 5`; without the Queen `num == 0` keeps the 55-px gap.
+    #[test]
+    fn s1_d_3_s37_the_mech_queen_compresses_the_chain_spacing() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let build = |latch: bool| {
+            let mut queen = Npc::new(NpcKind::SkeletronPrime, 1000.0, 800.0, 1, 0.0);
+            queen.hp = queen.max_hp;
+            queen.mech_queen_latch = latch;
+            let mut h = head(500.0, 500.0);
+            h.alpha = 0;
+            h.hp = h.max_hp;
+            h.ai[0] = 1.0;
+            h.worm_id = 11;
+            h.seg_index = 0;
+            let mut b = Npc::new(NpcKind::TheDestroyerBody, 700.0, 500.0, 1, 0.0);
+            b.hp = b.max_hp;
+            b.alpha = 0;
+            b.worm_id = 11;
+            b.seg_index = 1;
+            vec![queen, h, b]
+        };
+        let mut next_id = 1u32;
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        // Queen latched: the body snaps to 5 px from the aim point
+        // (parent's integer-half centre + 55 px down, `:50601-50626`).
+        let mut npcs = build(true);
+        let mut rng = UnifiedRandom::new(9);
+        destroyer_family_step_with_difficulty(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0,
+            &mut DustPool::new(), &dctx, 1.0,
+        );
+        let head = &npcs[1];
+        let body = &npcs[2];
+        let aim = (head.x + 23.0, head.y + 23.0 + 55.0);
+        let dq = ((body.x + 23.5 - aim.0).powi(2) + (body.y + 23.5 - aim.1).powi(2)).sqrt();
+        assert!((dq - 5.0).abs() < 0.05, "the queen gap {dq}");
+        // No Queen: num == 0 keeps the 55-px spacing to the parent centre.
+        let mut npcs_nq = build(false);
+        let mut rng2 = UnifiedRandom::new(9);
+        destroyer_family_step_with_difficulty(
+            &mut npcs_nq, &w, &players, &mut rng2, &mut next_id, 0,
+            &mut DustPool::new(), &dctx, 1.0,
+        );
+        let head2 = &npcs_nq[1];
+        let body2 = &npcs_nq[2];
+        let aim2 = (head2.x + 23.0, head2.y + 23.0);
+        let dn = ((body2.x + 23.5 - aim2.0).powi(2) + (body2.y + 23.5 - aim2.1).powi(2)).sqrt();
+        assert!((dn - 55.0).abs() < 0.05, "the plain gap {dn}");
+    }
+
+    /// `NPC.cs:51196-51199`, `:51204-51208`, `:51217-51222`, `:51419-51424`
+    /// and `:51436-51445` — the Probe's Mech Queen branches under
+    /// `ProbeEnv`: the +2 `ai[3]` cadence bonus, the 360-tick threshold,
+    /// the lead-homing speed-8 shot, the 5-cap far-chase and the 120-px
+    /// leash.
+    #[test]
+    fn s1_d_3_s37_the_probe_env_reads_the_mech_queen_branches() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let env = ProbeEnv {
+            mech_queen_up: true,
+            difficulty: 1.0,
+            ..ProbeEnv::default()
+        };
+        // `ai[3] = 1` adds +2: 356 + 1 + 2 = 359 < 360 does not fire.
+        let mut n = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[3] = 1.0;
+        n.local_ai[0] = 356.0;
+        assert!(probe_step_with_env(&mut n, &w, &players, &env).is_none());
+        assert_eq!(n.local_ai[0], 359.0);
+        // 357 + 1 + 2 = 360 fires the lead-homing shot.
+        let mut n2 = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        n2.hp = n2.max_hp;
+        n2.ai[3] = 1.0;
+        n2.local_ai[0] = 357.0;
+        let env_home = ProbeEnv {
+            target_velocity: (1.5, -0.5),
+            ..env
+        };
+        let shot = probe_step_with_env(&mut n2, &w, &players, &env_home)
+            .expect("the 360th tick fires");
+        assert_eq!(n2.local_ai[0], 0.0);
+        assert_eq!(shot.proj_type, 84);
+        assert_eq!(shot.damage, 25);
+        // targetData.Center (1010, 521) - probe Center (515, 515) - v * 20.
+        let dx = 1010.0f32 - 515.0 - 1.5 * 20.0;
+        let dy = 521.0f32 - 515.0 - (-0.5) * 20.0;
+        let len = (dx * dx + dy * dy).sqrt();
+        assert!((shot.vx - dx / len * 8.0).abs() < 1e-3, "{}", shot.vx);
+        assert!((shot.vy - dy / len * 8.0).abs() < 1e-3, "{}", shot.vy);
+        // The 120-px leash: `ai[2] == 0` keeps the probe 120 px from the
+        // target centre; without the Queen it drifts onto the player.
+        let mut near = Npc::new(NpcKind::Probe, 990.0, 505.0, 1, 0.0);
+        near.hp = near.max_hp;
+        probe_step_with_env(&mut near, &w, &players, &env);
+        let dq = ((near.x + 15.0 - 1010.0).powi(2) + (near.y + 15.0 - 521.0).powi(2)).sqrt();
+        assert!((dq - 120.0).abs() < 0.5, "the queen leash {dq}");
+        let mut plain = Npc::new(NpcKind::Probe, 990.0, 505.0, 1, 0.0);
+        plain.hp = plain.max_hp;
+        probe_step_with_env(&mut plain, &w, &players, &ProbeEnv::default());
+        let dp =
+            ((plain.x + 15.0 - 1010.0).powi(2) + (plain.y + 15.0 - 521.0).powi(2)).sqrt();
+        assert!(dp < 30.0, "no queen: the probe sits on the player ({dp})");
+        // The far-chase cap is 5 under the Queen, 12 without.
+        let far = [cand(1500.0, 500.0)];
+        let mut q = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        q.hp = q.max_hp;
+        q.vx = 6.0;
+        probe_step_with_env(&mut q, &w, &far, &env);
+        assert!((q.vx - (6.0 - 0.023 + 0.05)).abs() < 1e-3, "queen cap {}", q.vx);
+        let mut c = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        c.hp = c.max_hp;
+        c.vx = 6.0;
+        probe_step_with_env(&mut c, &w, &far, &ProbeEnv::default());
+        assert!(
+            (c.vx - (6.0 - 0.023 + 0.05) * 1.05).abs() < 1e-3,
+            "classic cap {}",
+            c.vx
+        );
+    }
+
+    /// `NPC.cs:90490-90493` — under the Mech Queen the body-hit probe gate
+    /// rolls `Next(50)` (50/50) instead of `Next(25)`.
+    #[test]
+    fn s1_d_3_s37_the_probe_gate_rolls_50_under_the_mech_queen() {
+        let mut body = head(500.0, 500.0);
+        body.kind = NpcKind::TheDestroyerBody;
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = rng.clone();
+        let mut anchor = None;
+        for _ in 0..1000 {
+            let d = witness.next_max(50);
+            anchor = probe_launch_on_hit(&mut body, &mut rng, true);
+            assert_eq!(rng, witness, "one Next(50) per gated roll under the Queen");
+            if anchor.is_some() {
+                assert_eq!(d, 0, "the launch fires on the 0 roll");
+                break;
+            }
+        }
+        assert!(anchor.is_some(), "a 0 rolls within 1000 tries");
+        assert_eq!(body.ai[2], 1.0);
     }
 }

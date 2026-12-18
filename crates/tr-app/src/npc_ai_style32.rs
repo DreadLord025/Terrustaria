@@ -72,14 +72,15 @@
 //!
 //! Deliberate stand-ins (two sibling reads the pure fn cannot make):
 //! * `NPC.npcsFoundForCheckActive[135]` (`:28039` — the charge speed's
-//!   ×0.6/0.75 pick): the sim stamps no check-active carrier into `Npc`
-//!   for 135, so the step takes the no-Destroyer-body 0.75 (the style30
-//!   module's `destroyer_body_active: false` stand-in).
+//!   ×0.6/0.75 pick): the step reads the `Npc::destroyer_body_active`
+//!   carrier (the style30 seam); false (the 0.75 row) outside the sim /
+//!   when the carrier is not stamped on the head.
 //! * the queen phase-3 hand-off (`:28100-28118`): the two
 //!   `FindFirstNPC(125/126)` `EncourageDespawn(5)` calls, the
 //!   `AnyNPCs(125/126)` gate and the `FindFirstNPC(134).Transform(136)`
-//!   need the NPC list; the step runs the drift + the 13 cap and leaves
-//!   the hand-off to the sim (the `Style31Env` twin-list precedent).
+//!   need the NPC list; NOT implemented in the sim yet (F103 c1104 —
+//!   cross-file, `world_sim/npcs.rs` + a sibling seam). The step runs
+//!   the drift + the 13 cap only.
 //!
 //! The arm does NOT integrate: the head is noGravity/noTileCollide
 //! (`SetDefaults :10566-10567`), so `UpdateNPC` owns the raw
@@ -282,11 +283,12 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
                 }
             }
         }
-        // `:27839-27845` — the queen's ×0.6/0.75 (the 0.75 stand-in: no
-        // check-active 135 carrier, the style30 seam's `false`) and the
-        // near-player `SafeNormalize` clamp.
+        // `:28037-28041` — the queen's ×0.6/0.75 charge pick: a live
+        // Destroyer body (`npcsFoundForCheckActive[135]`) scales ×0.6,
+        // else ×0.75. The check-active flag rides `Npc::destroyer_body_active`
+        // (the style30 seam).
         if queen {
-            num486 *= 0.75;
+            num486 *= if npc.destroyer_body_active { 0.6 } else { 0.75 };
         }
         let k = num486 / num485;
         npc.vx = num483 * k;
@@ -695,6 +697,16 @@ mod tests {
         style32_step(&mut n, &w, &p, &env());
         let d = (270.0f32 * 270.0 + 30.0 * 30.0).sqrt();
         assert!((n.vx - 270.0 * 1.5 / d).abs() < 1e-4, "{}", n.vx);
+        // `:28037-28041` — a live Destroyer body (`npcsFoundForCheckActive
+        // [135]`, the `destroyer_body_active` carrier) scales ×0.6:
+        // 2 × 0.6 = 1.2.
+        let mut n_body = head();
+        n_body.ai[1] = 1.0;
+        n_body.ai[3] = 1.0;
+        n_body.destroyer_body_active = true;
+        style32_step(&mut n_body, &w, &p, &env());
+        assert!((n_body.vx - 270.0 * 1.2 / d).abs() < 1e-4, "{}", n_body.vx);
+        assert!((n_body.vy - (-30.0) * 1.2 / d).abs() < 1e-4, "{}", n_body.vy);
         // Phase 3: the queen's cap; no EncourageDespawn(500) either.
         let mut n2 = head();
         n2.ai[1] = 3.0;

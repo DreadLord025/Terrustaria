@@ -127,10 +127,10 @@
 //!   scratch pool so `Gore.NewGore`'s own two draws per gore are
 //!   consumed in C# order (the style-4 dust-only-seam precedent, the
 //!   slots are dropped); the sounds (3 / 15) stay SKIPPED.
-//! - `reflectsProjectiles = false` (`:26485`) / `= true` under the
-//!   Mech Queen (`:26899-26902`): [`Npc::reflects_projectiles`] carries
-//!   the spin-arm write; the unconditional `false` is still the slot
-//!   default, so it stays a cited no-op (a04-s090-2).
+//! - `reflectsProjectiles = false` (`:26485` = 1.4.6.2 `:26668`) /
+//!   `= true` under the Mech Queen (`:26899-26902`): [`Npc::reflects_projectiles`]
+//!   is reset false at the top of EVERY tick and re-armed only in the
+//!   spin arm while the queen is up (a04-s090-2).
 //! - `HitSound = SoundID.NPCHit4` (`:26960`): the port's hit cues ride
 //!   the static per-kind table (`npc/data.rs::hit_sound`, S1-E-21a);
 //!   the dynamic phase-3 write rides `Npc::hit_sound_override`
@@ -393,8 +393,10 @@ fn ai_body(
         let oy = -250.0 * 0.75;
         vector36 = (q.center_x + ox * c - oy * s, q.center_y + ox * s + oy * c);
     }
-    // `:26485` — `reflectsProjectiles = false`: constant-false without
-    // the Mech Queen, the port's default (the module note).
+    // `:26485` (1.4.6.2 `:26668`) — the unconditional every-tick
+    // `reflectsProjectiles = false;`. The spin arm re-arms it under the
+    // Mech Queen (`:26899-26902`); a stale `true` never survives a tick.
+    npc.reflects_projectiles = false;
     // `:26486-26491` — the day/dead flee: rise 0.04/tick, arm the
     // 10-tick despawn, leave the machine (the integration still runs).
     if is_day || dead2 {
@@ -1476,5 +1478,29 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         retinazer_ai(&mut me, &w, &p, &mut rng, &env, &mut tr_core::particles::DustPool::new(), &dctx());
         assert_eq!(me.despawn_timer, 299, "the fed list discourages the despawn");
+    }
+
+    /// `reflectsProjectiles = false` (`:26485` = 1.4.6.2 `:26668`): the
+    /// reset runs every tick before the day gate/phases, so a stale
+    /// `true` clears outside the queen's spin arm; the spin arm re-arms
+    /// it only under the queen (`:26899-26902`).
+    #[test]
+    fn s1_d_3_a30_the_reflect_flag_resets_every_tick_and_rearms_only_under_the_queen() {
+        let w = world();
+        let p = player(&w);
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = ret(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.reflects_projectiles = true;
+        retinazer_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        assert!(!n.reflects_projectiles, "the every-tick reset clears a stale flag");
+        let queen = Style30Env {
+            mech_queen: Some(MechQueenAnchor { center_x: 1200.0, center_y: 900.0, vx: 4.0 }),
+            ..env()
+        };
+        n.ai[0] = 1.0; // the spin-up arm
+        retinazer_ai(&mut n, &w, &p, &mut rng, &queen, &mut tr_core::particles::DustPool::new(), &dctx());
+        assert!(n.reflects_projectiles, "the spin arm re-arms under the queen");
+        retinazer_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        assert!(!n.reflects_projectiles, "without the queen the spin arm leaves it false");
     }
 }
