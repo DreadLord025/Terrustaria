@@ -8331,7 +8331,7 @@ mod tests {
         }
         // tile 73: the default arm — active, frame 0, no draws.
         let mut rng = Rng(3);
-        let before = rng.0;
+        let before = rng.0.clone();
         assert!(place_flower_tile(&mut w, &mut rng, 20, 29, 73));
         assert_eq!(rng.0, before, "tile 73 draws nothing");
         let t = w.tile(20, 29).unwrap();
@@ -8365,7 +8365,7 @@ mod tests {
         let liq = w2.index(10, 29);
         w2.tiles[liq].liquid = 1;
         let mut rng = Rng(5);
-        let before = rng.0;
+        let before = rng.0.clone();
         assert!(!place_flower_tile(&mut w2, &mut rng, 10, 29, 3));
         assert_eq!(rng.0, before, "liquid veto spends no draw");
         // tile 3 on stone: `IsFitToPlaceFlowerIn` rejects, no draw.
@@ -8374,7 +8374,7 @@ mod tests {
         w3.tiles[s].kind = 1;
         w3.tiles[s].flags |= FLAG_ACTIVE;
         let mut rng = Rng(5);
-        let before = rng.0;
+        let before = rng.0.clone();
         assert!(!place_flower_tile(&mut w3, &mut rng, 10, 29, 3));
         assert_eq!(rng.0, before, "unfit ground spends no draw");
         // tile 3 on tile 78: the `NextFromList(22)` (+ optional `Next(3)`)
@@ -8927,7 +8927,7 @@ mod tests {
             | crate::tile::FLAG_HALF_BRICK
             | crate::tile::FLAG_FULLBRIGHT
             | crate::tile::FLAG_ACTUATOR
-            | FLAG_INACTIVE;
+            | crate::tile::FLAG_INACTIVE;
         put(&mut w, 20, 20, 30);
         let t = &w.tiles[i];
         assert!(t.active() && t.kind == 30, "SetTileKeepWall writes the kind active");

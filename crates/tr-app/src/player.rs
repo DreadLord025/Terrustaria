@@ -6248,7 +6248,6 @@ impl Player {
             pending_fart_sound: None,
             pending_splash_sound: None,
             wet_count: 0,
-            wet_slime: 0,
             held_before_purge: Vec::new(),
             pending_drown_sound: false,
             pending_mana_full: false,

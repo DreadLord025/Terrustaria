@@ -416,7 +416,7 @@ mod tests {
         }
         // The stalk's bottom cell holds the shallow-water value (< 127) so
         // CheckCatTail's first Next(4) condition fires (`:59444`).
-        w.tiles[w.index(100, 209)].liquid = 100;
+        w.tile_mut(100, 209).unwrap().liquid = 100;
         // Pick a seed whose Next(4) is non-zero so the roll does not set the
         // kill flag (the walk then spends exactly that one draw).
         let mut seed = 1i32;

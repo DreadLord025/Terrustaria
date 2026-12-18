@@ -1993,7 +1993,7 @@ mod tests {
         // outside the world — the C# throws on the first read and aborts.
         let mut w = object_world();
         set_tile(&mut w, 12, 19, 237);
-        w.tiles[w.index(12, 19)].frame_x = 18;
+        w.tile_mut(12, 19).unwrap().frame_x = 18;
         let mut app = altar_app(w, 10.0 * TILE_PX, 17.0 * TILE_PX);
         assert!(
             !spawn_golem_on_altar(&mut app),
@@ -2008,7 +2008,7 @@ mod tests {
         let mut w = World::new("t".into(), 40, 200);
         w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
         set_tile(&mut w, 30, 27, 237);
-        w.tiles[w.index(30, 27)].frame_x = 18;
+        w.tile_mut(30, 27).unwrap().frame_x = 18;
         let mut app = altar_app(w, 30.0 * TILE_PX, 25.0 * TILE_PX);
         assert!(
             !spawn_golem_on_altar(&mut app),
@@ -2024,7 +2024,7 @@ mod tests {
         let mut w = World::new("t".into(), 64, 200);
         w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
         set_tile(&mut w, 12, 19, 237);
-        w.tiles[w.index(12, 19)].frame_x = 18;
+        w.tile_mut(12, 19).unwrap().frame_x = 18;
         let mut app = altar_app(w, 25.0 * TILE_PX, 25.0 * TILE_PX);
         assert!(
             spawn_golem_on_altar(&mut app),
@@ -3852,7 +3852,7 @@ mod tests {
     fn c2766_the_golem_altar_client_sends_61_instead_of_spawning_locally() {
         let mut w = object_world();
         set_tile(&mut w, 12, 19, 237);
-        w.tiles[w.index(12, 19)].frame_x = 18;
+        w.tile_mut(12, 19).unwrap().frame_x = 18;
         let mut app = flow_app(None, vec![], vec![]);
         app.world = w;
         app.world.hard_mode = true;
@@ -3880,12 +3880,11 @@ mod tests {
         let msg = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the client sent 61");
-        assert_eq!(
-            msg,
-            crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
-                player: 3,
-                event: 245,
-            }),
+        assert!(
+            matches!(
+                &msg,
+                crate::net::C2s::SpawnBossEvent(e) if e.player == 3 && e.event == 245
+            ),
             "61 carries whoAmI and the Golem type 245"
         );
     }
@@ -3923,13 +3922,11 @@ mod tests {
         let msg = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the client sent 52");
-        assert_eq!(
-            msg,
-            crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
-                action: 2,
-                x: 40,
-                y: 31,
-            }),
+        assert!(
+            matches!(
+                &msg,
+                crate::net::C2s::LockAndUnlock(e) if e.action == 2 && e.x == 40 && e.y == 31
+            ),
             "52 action 2 carries the clicked cell (`myX, myY`)"
         );
     }

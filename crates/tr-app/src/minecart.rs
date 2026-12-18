@@ -1761,7 +1761,7 @@ pub(crate) fn draw_with_brightness(
                 // `Dust.cs:2575-2579` — the 213|260 arm: `int num2 =
                 // (int)(scale / 2.5f * 255f)` through the ctor's byte cast. The
                 // arm ignores the light colour, so the argument is arbitrary.
-                let a = tr_core::dust_table::get_alpha(d, tr_core::particles::Color::WHITE).a
+                let a = tr_core::dust_table::get_alpha(&d, tr_core::particles::Color::WHITE).a
                     as f32
                     / 255.0;
                 // `Main.cs:40041-40044`: 213 forces draw scale 1; 260 keeps
@@ -1785,7 +1785,7 @@ pub(crate) fn draw_with_brightness(
                 // dust.position.X + 4.0) / 16`) — the dust_draw convention.
                 let raw = crate::rain::light_at(light, pos + Vec2::splat(4.0));
                 let light_color = spark_light_color(raw, brightness);
-                let base = tr_core::dust_table::get_alpha(d, light_color);
+                let base = tr_core::dust_table::get_alpha(&d, light_color);
                 let Some(uv) =
                     lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
                 else {
@@ -1806,7 +1806,7 @@ pub(crate) fn draw_with_brightness(
                 // `Main.cs:40073-40080`: the `GetColor` overlay when the spawn
                 // colour is non-zero (the 107 green lerp; 211 keeps default).
                 if d.color.r != 0 || d.color.g != 0 || d.color.b != 0 || d.color.a != 0 {
-                    let oc = tr_core::dust_table::get_color(d, base);
+                    let oc = tr_core::dust_table::get_color(&d, base);
                     if oc.r != 0 || oc.g != 0 || oc.b != 0 || oc.a != 0 {
                         let ot = [
                             oc.r as f32 / 255.0,

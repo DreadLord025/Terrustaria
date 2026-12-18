@@ -1882,7 +1882,8 @@ fn square_tile_frame_ordered(
                     }
                     let cleared = world.tile(cx, row).is_some_and(|t| !t.active());
                     if cleared {
-                        world.tiles[world.index(cx, row)] = pre;
+                        let idx = world.index(cx, row);
+                        world.tiles[idx] = pre;
                         touch(world, cx, row);
                         if let Some(inner) = kill_tile_cascading(
                             world,
@@ -16359,7 +16360,7 @@ mod tests {
     fn audit3_f097_c2995_palm_canopy_roll_is_inline() {
         let mut w = ground_world();
         for x in 8..14 {
-            w.tiles[w.index(x, 20)].kind = 53;
+            w.tile_mut(x, 20).unwrap().kind = 53;
         }
         set_object_cell(&mut w, 10, 19, 323, 22, 0);
         let mut expected_stream = rng();

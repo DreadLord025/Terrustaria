@@ -7158,10 +7158,10 @@ fn pumpking_cloak_anchor(n: &Npc) -> ([f32; 2], (i32, i32)) {
     let anchor = [cx, cy + 80.0];
     (
         anchor,
-        [
+        (
             (anchor[0] / TILE_PX) as i32,
             (anchor[1] / TILE_PX) as i32,
-        ],
+        ),
     )
 }
 

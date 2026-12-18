@@ -5243,11 +5243,11 @@ impl App {
         prefix: u16,
         tx: i32,
         ty: i32,
-        box: f32,
+        box_px: f32,
     ) -> i16 {
         let centre = Vec2::new(
-            tx as f32 * TILE_PX + box * 0.5,
-            ty as f32 * TILE_PX + box * 0.5,
+            tx as f32 * TILE_PX + box_px * 0.5,
+            ty as f32 * TILE_PX + box_px * 0.5,
         );
         let slot = self.placing_drop_slot();
         {
@@ -11264,7 +11264,7 @@ impl App {
         } else {
             let old = self.remote_players.get(&slot).map(|p| {
                 let entry_extra = if style == 4 {
-                    p.last_portal_color_index
+                    p.last_portal_color_index as i32
                 } else if style == 9 {
                     extra_info
                 } else {
@@ -11306,7 +11306,7 @@ impl App {
                 p.off_y = 0.0;
                 if style == 4 {
                     // `Player.cs:37877-37879` — the portal-colour hand-off.
-                    p.last_portal_color_index = extra_info;
+                    p.last_portal_color_index = extra_info as i16;
                 }
             }
             crate::main_dust::teleport_effect(
@@ -15371,7 +15371,7 @@ fn net_paint_coat_effect(
 /// colour, `tr-core/src/edit/paint.rs:18`). The `broadCast` send is the
 /// caller's relay. W4-g49.
 fn paint_tile(app: &mut App, x: i32, y: i32, color: u8) {
-    let Some(old) = tr_core::edit::paint_tile(&mut app.world, x, y, color) else {
+    let Some(old) = tr_core::edit::paint_tile_opt(&mut app.world, x, y, color) else {
         return; // `:44552-44557` refusals
     };
     net_paint_effect(app, x, y, color, old);
@@ -15397,7 +15397,7 @@ fn paint_coat_tile(app: &mut App, x: i32, y: i32, coat: u8) {
 /// wall whose colour differs takes the new paint, then the dust
 /// (`:44685-44688`). W4-g49.
 fn paint_wall(app: &mut App, x: i32, y: i32, color: u8) {
-    let Some(old) = tr_core::edit::paint_wall(&mut app.world, x, y, color) else {
+    let Some(old) = tr_core::edit::paint_wall_opt(&mut app.world, x, y, color) else {
         return; // `:44673-44682` refusals
     };
     net_paint_effect(app, x, y, color, old);
@@ -17962,7 +17962,7 @@ mod handshake_tests {
         }
         // `WorldGen.cs:62430-62433`: the cactus 80 above with frameX / 18 <= 1
         // makes `CheckTileBreakability` return 2.
-        host_app.world.tiles[host_app.world.index(x0 + 2, y0 + 1)].frame_x = 18;
+        host_app.world.tile_mut(x0 + 2, y0 + 1).unwrap().frame_x = 18;
         assert_eq!(
             tr_core::edit::check_tile_breakability(&host_app.world, 60, 60),
             2,

@@ -2441,7 +2441,7 @@ mod tests {
         assert_eq!(rng.float_draws, 1, "ONE NextFloat for the speed");
         // angle = 0.25 * 6.2831854820251465 (the f32 2π literal, NOT f64 TAU):
         // UnitY rotated by ~π/2 → (−sin, cos) → *(3,2)*0.5 − Y.
-        let a = 0.25 * 6.2831854820251465;
+        let a: f32 = 0.25 * 6.2831854820251465;
         let want_rot = Vec2::new(-(a.sin() as f32), a.cos() as f32);
         let want = want_rot * Vec2::new(3.0, 2.0) * 0.5 - Vec2::Y;
         assert_eq!((vx, vy), (want.x, want.y));

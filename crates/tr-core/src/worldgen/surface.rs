@@ -5265,7 +5265,7 @@ mod f240_tests {
         // Clear-box/floor refusal: stone under the left column (`:54200-54203`).
         let mut w = flat_floor_world(100, 100, 50);
         w.frame_important[27] = true;
-        w.tiles[w.index(40, 50)].kind = 1;
+        w.tile_mut(40, 50).unwrap().kind = 1;
         let n = w.index(41, 48);
         w.tiles[n].set_slope(2);
         w.tiles[n].set_paint(9);
@@ -5319,7 +5319,7 @@ mod f240_tests {
         // the switch, so the stale neighbour is NOT reframed.
         let mut w = flat_floor_world(100, 100, 50);
         w.frame_important[27] = true;
-        w.tiles[w.index(40, 49)].liquid = 255;
+        w.tile_mut(40, 49).unwrap().liquid = 255;
         let n = w.index(41, 48);
         w.tiles[n].set_slope(2);
         w.tiles[n].set_paint(9);

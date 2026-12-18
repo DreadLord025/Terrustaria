@@ -541,8 +541,8 @@ pub(crate) fn proj_light(
     let half_w = (width as i32 / 2) as f32;
     let half_h = (height as i32 / 2) as f32;
     Some((
-        ((pos.x + half_w) / TILE_PX) as i32,
-        ((pos.y + half_h) / TILE_PX) as i32,
+        ((pos.x + half_w) / 16.0) as i32,
+        ((pos.y + half_h) / 16.0) as i32,
         [r, g, b],
     ))
 }

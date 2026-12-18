@@ -1967,7 +1967,7 @@ mod tests {
             }
         }
         assert_eq!(chain.len(), 1, "storm drained out of the chain");
-        assert_eq!(chain[0].pass, tr_render::PassId::GRAVEYARD.0);
+        assert_eq!(chain[0].pass, tr_render::PassId::GRAVEYARD);
         assert!((chain[0].params.opacity - 1.0).abs() < 1e-6);
     }
 

@@ -337,10 +337,10 @@ mod tests {
         // Support cell: the left support (49, 64) is obsidian; under FTW it
         // fails `Main.tileSolid[56]` so the crystal is refused.
         let mut plain = pocket_world();
-        plain.tiles[plain.index(49, 64)].kind = 56;
+        plain.tile_mut(49, 64).unwrap().kind = 56;
         assert!(add_crystal(&mut plain, 50, 60, 12, false), "obsidian is solid on a classic world");
         let mut ftw = pocket_world();
-        ftw.tiles[ftw.index(49, 64)].kind = 56;
+        ftw.tile_mut(49, 64).unwrap().kind = 56;
         ftw.seeds |= SeedFlags::from(SeedFlags::FOR_THE_WORTHY);
         assert!(!add_crystal(&mut ftw, 50, 60, 12, false), "FTW support cell 56 is non-solid");
 
@@ -348,10 +348,10 @@ mod tests {
         // it; FTW skips it, the next floor is row 65 and the active obsidian in
         // the 2×2 box (`EmptyTileCheck`, `:32237`) refuses the site.
         let mut plain = pocket_world();
-        plain.tiles[plain.index(50, 64)].kind = 56;
+        plain.tile_mut(50, 64).unwrap().kind = 56;
         assert!(add_crystal(&mut plain, 50, 60, 12, false), "classic floor scan stops on 56");
         let mut ftw = pocket_world();
-        ftw.tiles[ftw.index(50, 64)].kind = 56;
+        ftw.tile_mut(50, 64).unwrap().kind = 56;
         ftw.seeds |= SeedFlags::from(SeedFlags::FOR_THE_WORTHY);
         assert!(!add_crystal(&mut ftw, 50, 60, 12, false), "FTW floor scan skips 56");
         assert!(

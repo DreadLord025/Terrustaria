@@ -11757,7 +11757,7 @@ impl Projectile {
             game_paused: false,
             generating: false,
             screen_position: Vec2::ZERO,
-            screen_size: Vec::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
             max_dust_to_draw: 6000,
         };
         self.ai_ice_block_wired(world, &mut rng, &mut dust, &ctx, None, &[]);
@@ -34093,7 +34093,7 @@ fn intersects_cone_slow_more_accurate(
     let ty = cone_center.1 + cone_rotation.sin() * cone_length;
     let qx = tx.clamp(target.left() as f32, target.right() as f32);
     let qy = ty.clamp(target.top() as f32, target.bottom() as f32);
-    if does_fit_in_cone(
+    if Self::does_fit_in_cone(
         (qx, qy),
         cone_center,
         cone_length,
@@ -34109,7 +34109,7 @@ fn intersects_cone_slow_more_accurate(
         (target.right() as f32, target.bottom() as f32),
     ]
     .iter()
-    .any(|&p| does_fit_in_cone(p, cone_center, cone_length, cone_rotation, maximum_angle))
+    .any(|&p| Self::does_fit_in_cone(p, cone_center, cone_length, cone_rotation, maximum_angle))
 }
 
 /// `Colliding`'s per-type arms the `damage_pve` touches chain had no home for
@@ -34217,7 +34217,7 @@ fn colliding_special_arm(
             let num13 = remap(p.local_ai[0], p.ai[1] * 0.3, p.ai[1] * 0.5, 1.0, 0.0);
             let num14 = num12 - std::f32::consts::FRAC_PI_4 * p.ai[0] * num13;
             let max_angle = std::f32::consts::FRAC_PI_4;
-            if intersects_cone_slow_more_accurate(
+            if Self::intersects_cone_slow_more_accurate(
                 target,
                 (ccx, ccy),
                 94.0 * p.scale,
@@ -34226,7 +34226,7 @@ fn colliding_special_arm(
             ) {
                 Some(true)
             } else if num13 > 0.0
-                && intersects_cone_slow_more_accurate(
+                && Self::intersects_cone_slow_more_accurate(
                     target,
                     (ccx, ccy),
                     94.0 * p.scale,
@@ -91204,7 +91204,7 @@ mod w4_f48_cloak_star_tests_extra {
         owner_top: Option<f32>,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
-        let (mut dust, ctx) = scratch_dust(w);
+        let (mut dust, ctx) = crate::projectile::scratch_dust(w);
         p.ai_falling_star_family(w, rng, &mut dust, &ctx, None, owner_top, false, false);
     }
 
@@ -98339,7 +98339,7 @@ mod f044_cluster_tests {
             .expect("the Hydra fires its 309 shot");
         // The target is to the right/level: num9 = 0, sprite_direction = 1,
         // muzzle = hydra centre + (24, 12) (`Projectile.cs:37438-37465`).
-        let muzzle = hc + Vec2::new(24.0, 12.0);
+        let muzzle = Vec2::new(hc.0, hc.1) + Vec2::new(24.0, 12.0);
         // `NewProjectile` centres the 14x14 child: spawn top-left =
         // muzzle - (7, 7) (`:10943-10944`). The shot then runs its own
         // first-tick 4 sub-steps (extraUpdates 3) straight at `vel`.
@@ -99091,7 +99091,7 @@ mod f086_audit_fixes_tests {
         let mut w2 = World::new("f086_1541b".into(), 64, 64);
         let mut pool2 = ProjectilePool::new();
         let s2 = pool2
-            .spawn_with_data_ai(NEBULA_ARCANUM, 160.0, 160.0, 0.0, 0.0, 100, 0.0)
+            .spawn_with_data_ai(NEBULA_ARCANUM, 160.0, 160.0, 0.0, 0.0, 100, 0.0, 0.0, 0.0)
             .unwrap();
         pool2.slots_mut()[s2].ai[0] = 29.0;
         step_empty(&mut pool2, &mut w2);
@@ -101119,7 +101119,7 @@ mod f089_audit_fixes_tests {
             };
             if palm_above {
                 set_tile(&mut w, 10, 19, 323);
-                w.tiles[w.index(10, 19)].frame_x = if crown { 0 } else { 66 };
+                w.tile_mut(10, 19).unwrap().frame_x = if crown { 0 } else { 66 };
             }
             let mut npcs: Vec<Npc> = Vec::new();
             let mut rng = FastRandom::new(7);
@@ -101262,13 +101262,13 @@ mod f089_audit_fixes_tests {
             ..Default::default()
         };
         assert_eq!(
-            colliding_special_arm(&p, &w, &n, tr_core::whip::Rect::new(0, 0, 0, 0), target, None),
+            ProjectilePool::colliding_special_arm(&p, &w, &n, tr_core::whip::Rect::new(0, 0, 0, 0), target, None),
             Some(true),
             "the (40,20) corner fits the accurate cone"
         );
         let outside = tr_core::whip::Rect::new(-80, 3, 10, 10);
         assert_eq!(
-            colliding_special_arm(&p, &w, &n, tr_core::whip::Rect::new(0, 0, 0, 0), outside, None),
+            ProjectilePool::colliding_special_arm(&p, &w, &n, tr_core::whip::Rect::new(0, 0, 0, 0), outside, None),
             Some(false),
             "a rect behind the cone misses"
         );
@@ -101296,12 +101296,12 @@ mod f089_audit_fixes_tests {
             ..Default::default()
         };
         assert_eq!(
-            colliding_special_arm(&p461, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p461, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
             Some(true),
             "461 line hits beyond the base box"
         );
         assert_eq!(
-            colliding_special_arm(&p461, &w, &n, base, tr_core::whip::Rect::new(180, 140, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p461, &w, &n, base, tr_core::whip::Rect::new(180, 140, 10, 10), None),
             Some(false),
             "461 returns outright on a miss"
         );
@@ -101319,13 +101319,13 @@ mod f089_audit_fixes_tests {
             ..Default::default()
         };
         assert_eq!(
-            colliding_special_arm(&p455, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p455, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
             Some(false),
             "455 refuses before localAI[0] reaches 20"
         );
         p455.local_ai[0] = 20.0;
         assert_eq!(
-            colliding_special_arm(&p455, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p455, &w, &n, base, tr_core::whip::Rect::new(180, 95, 10, 10), None),
             Some(true),
             "455 line hits once armed"
         );
@@ -101342,12 +101342,12 @@ mod f089_audit_fixes_tests {
             ..Default::default()
         };
         assert_eq!(
-            colliding_special_arm(&p611, &w, &n, base, tr_core::whip::Rect::new(140, 95, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p611, &w, &n, base, tr_core::whip::Rect::new(140, 95, 10, 10), None),
             Some(true),
             "611 reaches centre + velocity + 48"
         );
         assert_eq!(
-            colliding_special_arm(&p611, &w, &n, base, tr_core::whip::Rect::new(210, 95, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p611, &w, &n, base, tr_core::whip::Rect::new(210, 95, 10, 10), None),
             Some(false),
             "611 misses beyond its 48-px reach"
         );
@@ -101366,7 +101366,7 @@ mod f089_audit_fixes_tests {
             ..Default::default()
         };
         assert_eq!(
-            colliding_special_arm(&p699, &w, &n, base, tr_core::whip::Rect::new(61, 129, 10, 10), None),
+            ProjectilePool::colliding_special_arm(&p699, &w, &n, base, tr_core::whip::Rect::new(61, 129, 10, 10), None),
             Some(true),
             "699 backward line hits"
         );
@@ -101388,19 +101388,19 @@ mod f089_audit_fixes_tests {
         let far = tr_core::whip::Rect::new((mx + 100.0) as i32, (my - 5.0) as i32, 10, 10);
         let base697 = tr_core::whip::Rect::new(0, 0, 4, 4);
         assert_eq!(
-            colliding_special_arm(&p697, &w, &n, base697, near, Some(&pl)),
+            ProjectilePool::colliding_special_arm(&p697, &w, &n, base697, near, Some(&pl)),
             Some(true),
             "697 accepts within 73 px of the MountedCenter"
         );
         assert_eq!(
-            colliding_special_arm(&p697, &w, &n, base697, far, Some(&pl)),
+            ProjectilePool::colliding_special_arm(&p697, &w, &n, base697, far, Some(&pl)),
             Some(false),
             "697 refuses past 73 px"
         );
         let mut p707 = p697;
         p707.kind = 707;
         assert_eq!(
-            colliding_special_arm(&p707, &w, &n, base697, far, Some(&pl)),
+            ProjectilePool::colliding_special_arm(&p707, &w, &n, base697, far, Some(&pl)),
             Some(true),
             "707 accepts within 110 px of the MountedCenter"
         );

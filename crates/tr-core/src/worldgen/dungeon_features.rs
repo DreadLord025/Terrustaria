@@ -1412,7 +1412,8 @@ fn place_tile_clear_inactive(world: &mut World, x: i32, y: i32) {
         return;
     }
     {
-        let t = &mut world.tiles[world.index(x, y)];
+        let idx = world.index(x, y);
+        let t = &mut world.tiles[idx];
         t.kind = 0;
         t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
         t.frame_x = 0;
@@ -3151,11 +3152,11 @@ mod tests {
         let (mut w, _fp) = trap_corridor(120, 40);
         for (i, &kind) in NO_TRAPS_BOULDER_SOLIDITY.iter().enumerate() {
             let y = 62 + i as i32;
-            let t = &mut w.tiles[w.index(70, y)];
+            let t = w.tile_mut(70, y).unwrap();
             t.kind = kind;
             t.flags |= FLAG_ACTIVE;
         }
-        let t = &mut w.tiles[w.index(70, 72)];
+        let t = w.tile_mut(70, 72).unwrap();
         t.kind = 665;
         t.flags |= FLAG_ACTIVE;
         for (i, &kind) in NO_TRAPS_BOULDER_SOLIDITY.iter().enumerate() {
@@ -3451,13 +3452,13 @@ mod tests {
             let mut w = World::new("switch-frame-test".into(), 60, 80);
             for yy in 0..80 {
                 for xx in 0..60 {
-                    w.tiles[w.index(xx, yy)].wall = 7;
+                    w.tile_mut(xx, yy).unwrap().wall = 7;
                 }
             }
             w
         };
         let set_tree = |w: &mut World, tx: i32, ty: i32| {
-            let t = &mut w.tiles[w.index(tx, ty)];
+            let t = w.tile_mut(tx, ty).unwrap();
             t.kind = 5; // TileID.Sets.IsATreeTrunk
             t.flags |= FLAG_ACTIVE;
         };
@@ -3473,7 +3474,7 @@ mod tests {
             for t in [y - 1, y, y + 1] {
                 set_tree(&mut w2, x - 1, t);
             }
-            w2.tiles[w2.index(x - 1, ty)].flags |= crate::tile::FLAG_INACTIVE;
+            w2.tile_mut(x - 1, ty).unwrap().flags |= crate::tile::FLAG_INACTIVE;
             assert_eq!(
                 switch_frame_x(&w2, x, y),
                 54,
@@ -3490,7 +3491,7 @@ mod tests {
         for ty in [y - 1, y, y + 1] {
             set_tree(&mut w, x + 1, ty);
         }
-        w.tiles[w.index(x + 1, y - 1)].flags |= crate::tile::FLAG_INACTIVE;
+        w.tile_mut(x + 1, y - 1).unwrap().flags |= crate::tile::FLAG_INACTIVE;
         assert_eq!(switch_frame_x(&w, x, y), 54, "actuated right neighbour");
     }
 

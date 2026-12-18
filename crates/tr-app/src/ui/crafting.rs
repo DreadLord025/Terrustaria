@@ -3195,8 +3195,8 @@ mod tests {
         let stale_box = Vec2::new(plain.search_box[0] + 1.0, plain.search_box[1] + 1.0);
         assert!(search_box_hit(screen, &lookups, stale_box));
         assert!(!search_box_hit_for(screen, &lookups, Some(&filter), stale_box));
-        let box = Vec2::new(filtered.search_box[0] + 1.0, filtered.search_box[1] + 1.0);
-        assert!(search_box_hit_for(screen, &lookups, Some(&filter), box));
+        let filtered_box = Vec2::new(filtered.search_box[0] + 1.0, filtered.search_box[1] + 1.0);
+        assert!(search_box_hit_for(screen, &lookups, Some(&filter), filtered_box));
         // The cancel cross is anchored to the box's right edge, which does not
         // move with the title width.
         assert_eq!(filtered.search_cancel, plain.search_cancel);

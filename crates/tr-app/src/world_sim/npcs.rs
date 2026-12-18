@@ -3722,7 +3722,7 @@ fn eow_expert_spit_roll(
     let roll_max = match npcs[i].kind {
         NpcKind::EaterOfWorldsBody => {
             // `(double)(position.Y / 16f) < Main.worldSurface || Main.getGoodWorld`.
-            let above_surface = (npcs[i].y / 16.0) as f64 < world.world_surface;
+            let above_surface = ((npcs[i].y / 16.0) as f64) < world.world_surface;
             if !(above_surface || get_good_world) {
                 return;
             }

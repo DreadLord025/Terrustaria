@@ -266,8 +266,8 @@ pub fn search_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// clamps the 24 px field up; `VAlign 0.5` centres it (outer y = box.y - 6.4,
 /// inner top = box.y + 5.6) and the draw lifts `Y -= 2 * 0.8` (`:105`):
 /// `(box.x + 12, box.y + 4.0)` (`HAlign 0`, `UISearchBar.cs:60`).
-pub fn search_text_pos(box: [f32; 4]) -> (f32, f32) {
-    (box[0] + 12.0, box[1] + 4.0)
+pub fn search_text_pos(rect: [f32; 4]) -> (f32, f32) {
+    (rect[0] + 12.0, rect[1] + 4.0)
 }
 
 /// The `UIList`: `Width (-25, 1)`, `Height (-60, 1)`, `VAlign 1`

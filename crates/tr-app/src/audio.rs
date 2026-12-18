@@ -12779,7 +12779,7 @@ mod tests_module_scope {
             channel: 0,
             pending: None,
         };
-        assert_eq!(src.channels(), 2, "mono expands to stereo");
+        assert_eq!(src.channels, 2, "mono expands to stereo");
         assert_eq!(src.next(), Some(0.25));
         assert_eq!(src.next(), Some(0.75));
         assert_eq!(src.next(), Some(0.125));
@@ -12796,7 +12796,7 @@ mod tests_module_scope {
             channel: 0,
             pending: None,
         };
-        assert_eq!(src.channels(), 2);
+        assert_eq!(src.channels, 2);
         assert_eq!(src.next(), Some(0.0));
         assert_eq!(src.next(), Some(1.0));
         let (left, right) = sound::pan_gains(-1.0);
@@ -12814,7 +12814,7 @@ mod tests_module_scope {
             channel: 0,
             pending: None,
         };
-        assert_eq!(stereo.channels(), 2);
+        assert_eq!(stereo.channels, 2);
         assert_eq!(stereo.next(), Some(0.25));
         assert_eq!(stereo.next(), Some(0.75));
     }

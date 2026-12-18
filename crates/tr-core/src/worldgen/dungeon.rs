@@ -6077,12 +6077,12 @@ mod tests {
         // A wall-350 cell inside the clamped box still refuses
         // (`DungeonData.cs:130-133`) ...
         let mut w2 = flat_world(100, 100, 100);
-        w2.tiles[w2.index(11, 50)].wall = 350;
+        w2.tile_mut(11, 50).unwrap().wall = 350;
         assert!(!ok(&w2, 9, 50), "clamped cell (11, 50) still vetoes");
         // ... while a wall-350 cell in the clamped-away part (x = 9) is never
         // tested: the unclamped box would have refused, the C# clamp passes.
-        w2.tiles[w2.index(11, 50)].wall = 0;
-        w2.tiles[w2.index(9, 50)].wall = 350;
+        w2.tile_mut(11, 50).unwrap().wall = 0;
+        w2.tile_mut(9, 50).unwrap().wall = 350;
         assert!(ok(&w2, 9, 50), "x = 9 lies outside the clamped 10..=14 box");
     }
 

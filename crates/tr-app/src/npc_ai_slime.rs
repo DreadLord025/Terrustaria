@@ -809,8 +809,8 @@ fn slime_can_hit_with_check(
     // widened to float, then the f32 divide truncated toward zero.
     let mut ax = ((x + (w as i32 / 2) as f32) / 16.0) as i32;
     let mut ay = ((y + (h as i32 / 2) as f32) / 16.0) as i32;
-    let bx = ((p.x + (p.width / 2) as f32) / 16.0) as i32;
-    let by = ((p.y + (p.height / 2) as f32) / 16.0) as i32;
+    let mut bx = ((p.x + (p.width / 2) as f32) / 16.0) as i32;
+    let mut by = ((p.y + (p.height / 2) as f32) / 16.0) as i32;
     // `:498-529` — the clamps (`maxTilesY - 40` underworld cap; `.max(1)`
     // keeps tiny test worlds panic-free like the shared `can_hit`).
     let right = (world.width - 1).max(1);

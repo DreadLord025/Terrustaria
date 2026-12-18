@@ -91,6 +91,7 @@ use tr_core::{UnifiedRandom, World};
 /// (the fused pass's `min`/`max-min`) while `Main.screenPosition` /
 /// `Camera.UnscaledPosition` is `camera - screen * 0.5`; the counters are the
 /// same values the inline grass/vine/sunflower draws consume.
+#[derive(Clone)]
 pub(crate) struct ShadowInputs {
     pub camera: glam::Vec2,
     pub zoom: f32,
@@ -794,8 +795,9 @@ mod tests {
 
         // Changing only the sparkle seed (the shadow `_rand` stream) must
         // not move the flame quads.
-        inp.sparkle_seed = 4242;
-        let b = run_shadow(&w, &wind, &light, &inp);
+        let mut inp2 = inp.clone();
+        inp2.sparkle_seed = 4242;
+        let b = run_shadow(&w, &wind, &light, &inp2);
         assert_eq!(a.flames.len(), b.flames.len());
         for (x, y) in a.flames.iter().zip(&b.flames) {
             assert_eq!(x.pos, y.pos);

@@ -4351,7 +4351,7 @@ mod tests {
         assert_eq!(chat.messages.len(), 500, "RemadeChatMonitor cap");
         assert_eq!(chat.messages[0].text, "line 519");
         let before = chat.messages.clone();
-        chat.new_text("host hello".into(), crate::chat::COLOR_DEATH);
+        chat.new_text("host hello", crate::chat::COLOR_DEATH);
         assert_eq!(
             chat_lines_inserted(&before, &chat.messages),
             1,

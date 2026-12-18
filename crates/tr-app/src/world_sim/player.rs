@@ -977,7 +977,7 @@ macro_rules! drain_hurt_tail {
                             }
                         }
                     }
-    };
+    }};
 }
 
 pub(crate) fn update_player(app: &mut App, dt: f32) {

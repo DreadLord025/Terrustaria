@@ -5029,12 +5029,12 @@ pub(super) mod tests {
             w.tiles[ti].liquid = 255;
             w.set_invisible_block(100, 199, true);
             for y in 195..=199 {
-                w.tiles[w.index(100, y)].liquid = 255;
+                w.tile_mut(100, y).unwrap().liquid = 255;
             }
             // Shared 549 support column at x = 101; only the two 549 cells
             // differ between the hit and control fixtures.
             for y in 196..=199 {
-                w.tiles[w.index(101, y)].liquid = 255;
+                w.tile_mut(101, y).unwrap().liquid = 255;
             }
             put(&mut w, 101, 200, 53, 0);
             if with_plants {
@@ -5050,7 +5050,7 @@ pub(super) mod tests {
                     w.tiles[i].flags |= FLAG_ACTIVE;
                 }
                 for y in 196..=199 {
-                    w.tiles[w.index(101, y)].liquid = 255;
+                    w.tile_mut(101, y).unwrap().liquid = 255;
                 }
             }
             w

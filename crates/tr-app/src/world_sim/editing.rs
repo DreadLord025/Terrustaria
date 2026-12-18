@@ -1507,6 +1507,7 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
             p.frame_inputs.aim_relative = rotation * facing as f32;
         }
     }
+    let Some(p) = app.player.as_ref() else { return false; };
     app.tool_time = ONE_TICK_SECS;
     true
 }
@@ -7391,7 +7392,7 @@ fn fire_non_ammo_shot(
         // `ApplyItemAnimation`'s live `itemAnimationMax` (the whip's
         // summoner-speed-scaled `useAnimation`, `Player.cs:4458-4465`) is
         // what `ai2` / `GetWhipSettings` read (`:49261`, `Projectile.cs:49204`).
-        let animation_max = ticks_of(apply_item_animation_secs(app, held)) as f32;
+        let animation_max = start_anim_max_ticks as f32;
         // The shared `p` read borrow ends here (NLL); the whip helper
         // re-borrows the player mutably for the repeat-counter write.
         spawn_whip_shot(
@@ -17127,6 +17128,7 @@ fn thrust_stab_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::wall_placement_tests::{empty_world, wall_app};
     use tr_core::tile::{FLAG_ACTIVE, Tile};
 
     /// W4-g17 g17d — the i30-compose seam witness: the axe fail tick's
@@ -22379,7 +22381,7 @@ mod tests {
     /// A single-tile mining world: the target cell at (tx, ty), the player
     /// three tiles to its right (the `mining_app` shape), the Iron Pickaxe
     /// held. The world is 64 wide so the dungeon x-band / ore draws have room.
-    fn pick_world_at(kind: u16, tx: i32, ty: i32) -> App {
+    pub(super) fn pick_world_at(kind: u16, tx: i32, ty: i32) -> App {
         let mut w = World::new("pick".into(), 64, 800);
         let i = w.index(tx, ty);
         w.tiles[i] = Tile { kind, ..Default::default() };
@@ -25256,8 +25258,8 @@ mod tests {
         w.seeds |= tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY;
         let mut probe = UnifiedRandom::new(77);
         let seed = probe.next() as u64;
-        let mut gen = tr_core::tile_light::FastRandom::new(seed);
-        let bonus = gen.next_range(2, 5) as u32;
+        let mut gen_fast = tr_core::tile_light::FastRandom::new(seed);
+        let bonus = gen_fast.next_range(2, 5) as u32;
         let mut rng = UnifiedRandom::new(77);
         assert_eq!(
             dd2_shake_tile_drops(&w, 10, 10, 0, false, &mut rng),
@@ -36583,7 +36585,7 @@ mod wall_placement_tests {
     /// the camera pinned so the screen-centre cursor points at the target,
     /// and the audio listener at the camera so the placement/break cues are
     /// audible (their RNG draws ride the `UpdatePlayers` stream).
-    fn wall_app(world: World, tx: i32, ty: i32) -> App {
+    pub(super) fn wall_app(world: World, tx: i32, ty: i32) -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = world;
         let mut player = Player::spawn(&app.world);
@@ -36604,7 +36606,7 @@ mod wall_placement_tests {
         app
     }
 
-    fn empty_world() -> World {
+    pub(super) fn empty_world() -> World {
         World::new("walls".into(), 40, 40)
     }
 
@@ -38071,7 +38073,8 @@ mod b3_drops_app_tests {
 /// the pet-hover cursor icon (c2696).
 #[cfg(test)]
 mod f297_editing_tests {
-    use super::tests::{mining_app, MINE_SCREEN};
+    use super::tests::{mining_app, pick_world_at, MINE_SCREEN};
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
     use super::use_loop_tests::app_with_staff;
     use super::*;
 

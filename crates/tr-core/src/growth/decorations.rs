@@ -1925,7 +1925,7 @@ mod tests {
         w.frame_important[227] = true; // boot statics `Main.cs:7680`
         put(&mut w, 100, 220, 2, 0); // grass soil
         put(&mut w, 99, 219, 1, 999); // ring block with stale frames
-        w.tiles[w.index(99, 219)].frame_y = 888;
+        w.tile_mut(99, 219).unwrap().frame_y = 888;
         let ti = w.index(100, 219);
         w.tiles[ti].kind = 0;
         w.tiles[ti].frame_x = 777;

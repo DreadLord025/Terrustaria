@@ -282,8 +282,8 @@ mod tests {
     fn f432_c3371_vec2_div_uses_the_reciprocal_multiply() {
         let d = Vec2::new(5.0, 7.0) / 3.0;
         let inv = 1.0 / 3.0;
-        assert_eq!(d.x.to_bits(), (5.0 * inv).to_bits());
-        assert_eq!(d.y.to_bits(), (7.0 * inv).to_bits());
+        assert_eq!(d.x.to_bits(), (5.0f64 * inv).to_bits());
+        assert_eq!(d.y.to_bits(), (7.0f64 * inv).to_bits());
         // Direct division lands one ulp higher on both components.
         assert_ne!(d.x, 5.0 / 3.0);
         assert_ne!(d.y, 7.0 / 3.0);

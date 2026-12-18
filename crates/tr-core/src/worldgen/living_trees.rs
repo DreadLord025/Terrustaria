@@ -3070,7 +3070,9 @@ mod tests {
     /// C# does not gate it on `!drunkWorldGen`).
     #[test]
     fn anchor_ground_ok_carries_the_not_the_bees_arms() {
-        use crate::seeds::SeedFlags::{DRUNK, NOT_THE_BEES, TENTH_ANNIVERSARY};
+        use crate::seeds::SeedFlags;
+        let (DRUNK, NOT_THE_BEES, TENTH_ANNIVERSARY) =
+            (SeedFlags::DRUNK, SeedFlags::NOT_THE_BEES, SeedFlags::TENTH_ANNIVERSARY);
         let make = |kind: u16, flags: u16| {
             let mut w = World::new("lt".into(), 40, 40);
             let i = w.index(10, 10);

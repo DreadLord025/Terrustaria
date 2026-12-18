@@ -1103,7 +1103,7 @@ mod tests {
             ),
             (20, 4, 11, 5)
         );
-        let gen = map.generation;
+        let generation = map.generation;
         map.present_legacy(5, 6, 12, 10, vec![[0.5; 3]; 120], 7);
         assert_eq!(
             (
@@ -1119,7 +1119,7 @@ mod tests {
         assert_eq!(map.colors.len(), 120);
         assert_eq!(map.lit_tiles, 7);
         assert!(map.cache_key.is_none());
-        assert_eq!(map.generation, gen.wrapping_add(1));
+        assert_eq!(map.generation, generation.wrapping_add(1));
     }
 
     /// c3071: `Lighting.GetCornerColors` sums each corner in the order

@@ -205,9 +205,9 @@ pub(crate) fn should_sway_in_wind(sway_enabled: bool, kind: u16, frame_x: i16) -
 /// like the C# (c2247).
 #[inline]
 pub(crate) fn advance_sun_circle(sun_circle: &mut f32) {
-    *sun_circle += 0.01f;
+    *sun_circle += 0.01;
     if (*sun_circle) as f64 > 6.285 {
-        *sun_circle -= 6.285f;
+        *sun_circle -= 6.285;
     }
 }
 

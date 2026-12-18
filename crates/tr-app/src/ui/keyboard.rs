@@ -2075,12 +2075,12 @@ mod tests {
         // Write past the cap: the insert is trimmed by `SetText` (`:46-48`),
         // then `_cursor += text.Length` steps past the clamp (`:41`).
         let mut full = KeyboardState::new(&req("abcd", 4));
-        full.write_str("XY");
+        write_str(&mut full, "XY");
         assert_eq!(full.text, "abcd");
         assert_eq!(full.cursor, 6, "clamp to 4 then += 2");
         // The next insert clamps the out-of-range caret to the end
         // defensively (C# `string.Insert` would throw); the trim still holds.
-        full.write_str("z");
+        write_str(&mut full, "z");
         assert_eq!(full.text, "abcd");
         assert_eq!(full.cursor, 5);
         // UTF-16 units: an astral char costs two, and a caret between its

@@ -750,7 +750,9 @@ fn place_item_tile_impl(
                     &instance,
                 );
             }
-            placed
+            return placed;
+        } else {
+            return false;
         }
     }
     // Legacy `WorldGen.PlaceTile` dispatcher (`WorldGen.cs:59939`,
@@ -2784,8 +2786,8 @@ mod tests {
         // Style 6: mushroom grass 80 with both sides free (`:54556`).
         let mut w = object_world();
         set_active(&mut w, 10, 20, 80);
-        w.tiles[w.index(9, 20)] = Tile::default();
-        w.tiles[w.index(11, 20)] = Tile::default();
+        *w.tile_mut(9, 20).unwrap() = Tile::default();
+        *w.tile_mut(11, 20).unwrap() = Tile::default();
         assert!(place_item_tile(&mut w, 10, 19, 227, 6, 1));
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 204);
         // Support refusal on a dirty empty cell: PlaceDye writes nothing, but
@@ -2845,7 +2847,7 @@ mod tests {
         // Left anchor: remove the floor, hold a stone to the left → direction
         // 2 → frameY 54 (`TileFrameImportant` 129 arm, `:86571-86595`).
         let mut w = object_world();
-        w.tiles[w.index(10, 20)] = Tile::default();
+        *w.tile_mut(10, 20).unwrap() = Tile::default();
         set_active(&mut w, 9, 19, 1);
         assert!(place_item_tile(&mut w, 10, 19, 129, 2, 1));
         assert_eq!(
@@ -2858,7 +2860,7 @@ mod tests {
         );
         // Above anchor: direction 1 → frameY 18.
         let mut w = object_world();
-        w.tiles[w.index(10, 20)] = Tile::default();
+        *w.tile_mut(10, 20).unwrap() = Tile::default();
         set_active(&mut w, 10, 18, 1);
         assert!(place_item_tile(&mut w, 10, 19, 129, 0, 1));
         assert_eq!(w.tile(10, 19).unwrap().frame_y, 18, "above anchor row");

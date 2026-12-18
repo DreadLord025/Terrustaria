@@ -2908,8 +2908,8 @@ mod tests {
         p.vel = Vec2::new(0.0, 0.0); // the collision zeroed both axes
         let last = Vec2::new(6.0, 6.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        let mut gen = tr_core::UnifiedRandom::new(0);
-        let spikes = bounce_ladder(&mut p, last, &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        let spikes = bounce_ladder(&mut p, last, &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         assert!(spikes.is_empty());
         assert!((p.vel.x + 5.7).abs() < 1e-6, "-6 × 0.95");
         assert!((p.vel.y + 5.7).abs() < 1e-6);
@@ -2919,7 +2919,7 @@ mod tests {
         let mut q = proj(BOUNCY_BOULDER);
         q.vel = Vec2::ZERO;
         let mut rng2 = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut q, Vec2::new(0.4, 0.4), &w, &[], None, &mut rng2, &mut gen, 0, true, &mut dust, &c);
+        bounce_ladder(&mut q, Vec2::new(0.4, 0.4), &w, &[], None, &mut rng2, &mut gen_rng, 0, true, &mut dust, &c);
         assert!((q.vel.x + 0.04).abs() < 1e-6);
         assert_eq!(q.local_ai[1], 0.0);
         // The bounce budget (`:19073-19076`).
@@ -2927,7 +2927,7 @@ mod tests {
         r.local_ai[1] = 21.0;
         r.vel = Vec2::ZERO;
         let mut rng3 = ScriptRng::new(&[], &[]);
-        bounce_ladder(&mut r, Vec2::new(6.0, 0.0), &w, &[], None, &mut rng3, &mut gen, 0, true, &mut dust, &c);
+        bounce_ladder(&mut r, Vec2::new(6.0, 0.0), &w, &[], None, &mut rng3, &mut gen_rng, 0, true, &mut dust, &c);
         assert!(!r.active, "localAI[1] > 20 kills");
     }
 
@@ -2941,24 +2941,24 @@ mod tests {
         let mut p = proj(MOON_BOULDER);
         p.vel = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        let mut gen = tr_core::UnifiedRandom::new(0);
-        bounce_ladder(&mut p, Vec2::new(0.0, 5.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 5.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         assert!((p.vel.y + 4.5).abs() < 1e-6, "-5 × 0.9");
         let mut q = proj(MOON_BOULDER);
         q.vel = Vec2::new(0.0, 0.0);
-        bounce_ladder(&mut q, Vec2::new(0.0, 2.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        bounce_ladder(&mut q, Vec2::new(0.0, 2.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         assert_eq!(q.local_ai[1], 999.0, "the soft-landing pin");
         // Four X bounces at ×−0.75, the fifth kills.
         let mut r = proj(MOON_BOULDER);
         r.vel = Vec2::new(0.0, 0.0);
         for i in 0..4 {
             r.vel.x = 0.0;
-            bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+            bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
             assert!(r.active, "bounce {i}");
             assert_eq!(r.local_ai[1], (i + 1) as f32);
         }
         r.vel.x = 0.0;
-        bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        bounce_ladder(&mut r, Vec2::new(4.0, 0.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         assert!(!r.active, "the fifth X hit kills");
     }
 
@@ -3002,8 +3002,8 @@ mod tests {
         p.pos = Vec2::new(1600.0, 1600.0);
         p.vel = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[], &[]);
-        let mut gen = tr_core::UnifiedRandom::new(0);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         assert_eq!(p.ai[1], 1.0, "the bounce arms the flight");
         assert!((p.vel.y + 1.2).abs() < 1e-6, "-6 × 0.2");
         // The chase: the player directly right, overlapping X → chase.
@@ -3479,8 +3479,8 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(37);
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(37);
-        let mut gen = tr_core::UnifiedRandom::new(0);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         let anchor = Vec2::new(1600.0, 1608.0);
         for _ in 0..10 {
             let idx = mpool.new_dust(&mut mirror, &c, &w, anchor, 31, 23, 6, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -3520,8 +3520,8 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(41);
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(41);
-        let mut gen = tr_core::UnifiedRandom::new(0);
-        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true, &mut dust, &c);
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        bounce_ladder(&mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true, &mut dust, &c);
         // The post-bounce velocity: −6 × 0.75 = −4.5 Y (the 0.75 band).
         let bv = Vec2::new(0.0, -4.5);
         for _ in 0..10 {
@@ -3575,9 +3575,9 @@ mod tests {
         p.vel = Vec2::new(0.0, 0.0);
         let mut dust = DustPool::new();
         let mut rng = tr_core::UnifiedRandom::new(53);
-        let mut gen = tr_core::UnifiedRandom::new(59);
+        let mut gen_rng = tr_core::UnifiedRandom::new(59);
         bounce_ladder(
-            &mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen, 0, true,
+            &mut p, Vec2::new(0.0, 6.0), &w, &[], None, &mut rng, &mut gen_rng, 0, true,
             &mut dust, &c,
         );
         assert!((p.vel.y + 1.2).abs() < 1e-6, "the bounce still runs");
@@ -3589,7 +3589,7 @@ mod tests {
         // The HitTiles dust internals advanced the UpdateProjectiles stream;
         // kind 1's ladder draws nothing from the genRand mirror.
         assert_ne!(rng, tr_core::UnifiedRandom::new(53), "rng advanced");
-        assert_eq!(gen, tr_core::UnifiedRandom::new(59), "no genRand draw for kind 1");
+        assert_eq!(gen_rng, tr_core::UnifiedRandom::new(59), "no genRand draw for kind 1");
         // The empty-world control: no hit cell → no dust, no draw.
         let empty = world();
         let mut p2 = proj(BOULDER);

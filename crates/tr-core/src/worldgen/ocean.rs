@@ -3975,12 +3975,12 @@ mod tests {
         let mut sea = World::new("wp5".into(), 400, 300);
         for x in 0..400 {
             for y in 80..300 {
-                let i = world.index(x, y);
+                let i = sea.index(x, y);
                 sea.tiles[i].kind = TILE_SAND;
                 sea.tiles[i].flags |= FLAG_ACTIVE;
             }
             for y in 50..80 {
-                let i = world.index(x, y);
+                let i = sea.index(x, y);
                 sea.tiles[i].liquid = 255;
             }
         }

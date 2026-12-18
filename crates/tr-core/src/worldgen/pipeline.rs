@@ -5861,10 +5861,12 @@ fn step_spike_pits(
         // f158/c3307 follow-up: `SpikePitBiome.Place` checks
         // `structures.CanPlace(bounds, 2)` and registers
         // `AddProtectedStructure(bounds, 2)` (`SpikePitBiome.cs:46,54`).
+        let spans = gv.spans().clone();
+        let rock_layer = gv.layers().rock_layer;
         mini_biomes::pass_spike_pits_protected(
             world,
-            gv.spans(),
-            gv.layers().rock_layer,
+            &spans,
+            rock_layer,
             &mut gv.protected_structures,
             &mut rng,
         );

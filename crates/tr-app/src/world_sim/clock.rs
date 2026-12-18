@@ -1144,7 +1144,8 @@ pub(crate) fn begin_pumpkin_moon(app: &mut App) {
         &crate::lang::misc(31),
         crate::chat::COLOR_WORLD,
     );
-    start_moon(app, true, &[305]);
+    let is_client = app.is_client();
+    start_moon(app, true, &[305], is_client);
 }
 
 /// `Main.startSnowMoon` (`Main.cs:11301-11318`) — the snow twin: `misc[34]`
@@ -1155,7 +1156,8 @@ pub(crate) fn begin_snow_moon(app: &mut App) {
         &crate::lang::misc(34),
         crate::chat::COLOR_WORLD,
     );
-    start_moon(app, false, &[338, 342]);
+    let is_client = app.is_client();
+    start_moon(app, false, &[338, 342], is_client);
 }
 
 /// The shared `startPumpkinMoon`/`startSnowMoon` body (`Main.cs:11282-11318`):
@@ -1163,12 +1165,12 @@ pub(crate) fn begin_snow_moon(app: &mut App) {
 /// `totalInvasionPoints`/`waveKills`/`waveNumber = 1` reset and the wave-1
 /// `BroadcastChatMessage` ride `if (netMode != 1)` — a client leaves both to
 /// the server (c2661).
-fn start_moon(app: &mut App, pumpkin: bool, wave_ids: &[i32]) {
+fn start_moon(app: &mut App, pumpkin: bool, wave_ids: &[u16], is_client: bool) {
     app.invasion_progress = -1;
     app.invasion_progress_display_left = 0;
     app.invasion_progress_alpha = 0.0;
     app.invasion_progress_icon = 0;
-    if app.is_client() {
+    if is_client {
         // `Main.cs:11284-11290`/`:11303-11309`: the flag/HUD half only.
         app.world.pumpkin_moon = pumpkin;
         app.world.snow_moon = !pumpkin;

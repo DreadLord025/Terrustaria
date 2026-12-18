@@ -6794,7 +6794,7 @@ mod tests {
         let mut w = ground();
         w.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
         // Player centre tile (0, 25) carries the ancient dungeon wall 86.
-        w.tiles[w.index(0, 25)].wall = 86;
+        w.tile_mut(0, 25).unwrap().wall = 86;
         let mut c = ctx(&w, 25.0 * 16.0, true);
         // Even with the flag also set, the duplicate arm is gone.
         c.flags.drunk = true;
@@ -7891,9 +7891,9 @@ mod tests {
         // draws NO `Next(2)`; the expert world draws exactly one extra
         // `Next(2)` on the same seeds and only the armed split differs.
         let mut wc = ground_tall();
-        wc.tiles[wc.index(210, 295)].kind = 147; // TileID.Sets.IcesSnow (NPC.cs:4662)
+        wc.tile_mut(210, 295).unwrap().kind = 147; // TileID.Sets.IcesSnow (NPC.cs:4662)
         let mut we = ground_tall();
-        we.tiles[we.index(210, 295)].kind = 147;
+        we.tile_mut(210, 295).unwrap().kind = 147;
         we.game_mode = 1; // Expert (`npc_expert_mode` = true)
         let cc = night_ctx_flags(&wc, false, false);
         let ce = night_ctx_flags(&we, false, false);
@@ -7943,7 +7943,7 @@ mod tests {
         assert!(non_ice_agree > 0, "the eye outcomes never ran");
         // Hardmode classic difficulty: 169 / 155 / 161 (no armed split).
         let mut wh = ground_tall();
-        wh.tiles[wh.index(210, 295)].kind = 147;
+        wh.tile_mut(210, 295).unwrap().kind = 147;
         let ch = night_ctx_flags(&wh, true, false);
         let (mut ice, mut wolf, mut eski) = (0, 0, 0);
         for seed in 1..=3000u64 {
@@ -8355,7 +8355,7 @@ mod tests {
         // SporeSkeleton) and the gate miss `:5216-5219` (634 SporeBat).
         let mut wg = ground_tall();
         carve_cavern(&mut wg);
-        wg.tiles[wg.index(210, 350)].kind = 70;
+        wg.tile_mut(210, 350).unwrap().kind = 70;
         let mut cg = ctx(&wg, 350.0 * 16.0, true);
         cg.flags.zone_glowshroom = true;
         let (mut spore_skeleton, mut spore_bat) = (0, 0);
@@ -9264,7 +9264,7 @@ mod tests {
         {
             let mut c = ctx(&w, 25.0 * 16.0, false);
             c.flags.zone_evil = true;
-            assert!(c.player_center.1 / 16.0 < w.world_surface);
+            assert!((c.player_center.1 as f64) / 16.0 < w.world_surface);
             let hit = try_spawn_devourer(
                 &c,
                 &mut UnifiedRandom::new(seed as i32),

@@ -867,7 +867,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
                 if extras != 0 {
                     world.set_extras_at(idx, extras);
                 }
-                wires.apply_to(world, x, y + k);
+                wires.apply_to(&mut world, x, y + k);
             }
             y += copies + 1;
         }

@@ -1224,7 +1224,7 @@ mod tests {
     fn wall(w: &mut World, cols: std::ops::RangeInclusive<i32>, rows: std::ops::RangeInclusive<i32>) {
         for c in cols {
             for r in rows.clone() {
-                let i = w.index(c as usize, r as usize);
+                let i = w.index(c as i32, r as i32);
                 w.tiles[i] = Tile { kind: 1, ..Default::default() };
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
@@ -1342,7 +1342,7 @@ mod tests {
         // The probe cell is a platform (tile 19): `Main.tileSolid[19]` is true
         // (`Main.cs:8179`), so the C# tier-3 condition passes even though the
         // `Collision`-solid predicate (which drops `tileSolidTop`) rejects it.
-        let i = w.index(col as usize, row as usize);
+        let i = w.index(col as i32, row as i32);
         w.tiles[i] = Tile {
             kind: 19,
             ..Default::default()

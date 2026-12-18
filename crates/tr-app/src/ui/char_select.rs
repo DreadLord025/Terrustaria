@@ -1744,7 +1744,7 @@ mod tests {
         // the flow.rs arm has to accept.
         let cards = 3usize;
         let l = resolved_layout(SCREEN, 100.0, cards);
-        let favorites = [false; cards];
+        let favorites = vec![false; cards];
         let extra_end = select_hit::card_extra(cards, cards, 0);
         assert_eq!(cloud_id(0, cards), extra_end);
         for i in 0..cards {
@@ -1768,7 +1768,7 @@ mod tests {
         // (`UICharacterSelect.cs:152-156`).
         let cards = 2usize;
         let l = resolved_layout(SCREEN, 100.0, cards);
-        let favorites = [false; cards];
+        let favorites = vec![false; cards];
         let points = card_snap_points(cards);
         let table: Vec<(u32, &str, i32)> = points
             .iter()

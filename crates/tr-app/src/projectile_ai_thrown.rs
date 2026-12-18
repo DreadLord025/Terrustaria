@@ -348,6 +348,7 @@ pub(crate) const TARGET_STICKERS: [u16; 6] = [
 /// `Projectile.cs:40856-40862`): the centre, the dead flag and the hitbox.
 /// `None` = an inactive player (a foreign owner reads the inactive zeros —
 /// the 116 arm's precedent), which kills the returning card.
+#[derive(Clone, Copy)]
 pub(crate) struct StickerOwner {
     pub center: Vec2,
     pub dead: bool,

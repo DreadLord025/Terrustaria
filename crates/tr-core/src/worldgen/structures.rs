@@ -7312,7 +7312,7 @@ mod hell_fort_tests {
         assert!(!place_with(654), "tileCut exemption 654 still refuses");
         // The overwrite writes the full 2×2 chest body.
         let mut w = chest_fixture();
-        w.tiles[w.index(20, 20)] = Tile { kind: 60, flags: FLAG_ACTIVE, ..Default::default() };
+        *w.tile_mut(20, 20).unwrap() = Tile { kind: 60, flags: FLAG_ACTIVE, ..Default::default() };
         assert!(place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0));
         for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
             let t = w.tile(20 + dx, 20 + dy).unwrap();

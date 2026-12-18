@@ -404,7 +404,7 @@ mod tests {
     fn an_inactive_tile_with_a_stale_sand_kind_does_not_fall() {
         let mut w = world();
         put(&mut w, 10, 20, 53);
-        w.tiles[w.index(10, 20)].clear_tile();
+        w.tile_mut(10, 20).unwrap().clear_tile();
         assert!(!w.tiles[w.index(10, 20)].active());
         assert_eq!(w.tiles[w.index(10, 20)].kind, 53, "the kind survives");
         assert!(check_falling(&w, 10, 20).is_none());
@@ -560,8 +560,8 @@ mod tests {
         // The `!tile.nactive()` arm (`:88193-88196`) still answers true
         // BEFORE the `j + 2` read: an inactive cell below falls at the edge.
         put(&mut w, 10, 62, 53);
-        w.tiles[w.index(10, 63)].kind = 0;
-        w.tiles[w.index(10, 63)].flags &= !FLAG_ACTIVE;
+        w.tile_mut(10, 63).unwrap().kind = 0;
+        w.tile_mut(10, 63).unwrap().flags &= !FLAG_ACTIVE;
         assert!(block_below_makes_sand_fall(&w, 10, 62));
         assert!(check_falling(&w, 10, 62).is_some());
         // The early `j >= maxTilesY - 1` arm still refuses the last row.
