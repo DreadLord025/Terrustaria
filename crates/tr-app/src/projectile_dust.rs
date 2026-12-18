@@ -368,6 +368,10 @@ pub(crate) fn style2_tail_54(p: &Projectile, world: &World, d: &mut ProjDust) {
 /// scale 1.3, noGravity, ×0.5), the 493/494's 8 dust-`Next(68,71)` (same
 /// shape), or the Vilethorn's 3 dust-18 + 1 dust-14. The caller gates on the
 /// crossing; the 493/494 arm is implemented below (`Next(68,71)` per dust).
+/// UNWIRED in production: the live `ai_style4` (`projectile.rs:4002-4023`)
+/// still consumes the count-only `dust_new_dust_draws`; connecting this
+/// emitter needs `DustPool`/`SpawnCtx` threaded into `ai_style4`/
+/// `vilethorn_step` (F458 c2020, blocked cross-file `projectile.rs`).
 pub(crate) fn style4_fade_burst(p: &Projectile, world: &World, d: &mut ProjDust) {
     let nettle = matches!(p.kind, 150 | 151 | 152);
     if nettle {
@@ -2635,7 +2639,12 @@ fn math_lerp(a: f32, b: f32, amount: f32) -> f32 {
 /// amount) then ×−1; point = Centre + (60,200)·dir·0.5 + (2,10); the 0×0
 /// spawn, position = point exactly, fadeIn 1, scale 0.3; the
 /// `dir.X > −1.2`-gated NextFloat velocity.X = 1+f, then the
-/// unconditional NextFloat velocity.Y = f·−0.5 − 1. customData dropped.
+/// unconditional NextFloat velocity.Y = f·−0.5 − 1. `customData` =
+/// `Center + (2,10)` (`:36713`) is DROPPED: the type-269 follower
+/// (`Dust.cs:1122-1126`: `velocity.X += 1f * Sign(customData.X - position.X)
+/// * scale`) needs a follower point on `Dust` (`tr-core/src/particles.rs`)
+/// + the 269 arm in `tr-core/src/dust_physics.rs` (F458 c2024, blocked
+/// cross-file).
 pub(crate) fn style128_sandnado_plume_658(p: &Projectile, world: &World, d: &mut ProjDust) {
     let amount = d.rng.next_float();
     let mut dir = Vec2::new(

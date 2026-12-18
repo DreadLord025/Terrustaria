@@ -296,9 +296,10 @@ fn missile(
     finish_style1(p, world, false);
 }
 
-/// The aiStyle-14 generic arm (`Projectile.cs:25142-25160`) + the solid-tile
-/// probe + the integrate — `ai_spear`'s body replicated so the 346/352
-/// per-type hooks substitute cleanly. The `ai[0] > 5f` pin, the 0.97
+/// The aiStyle-14 generic arm (`Projectile.cs:25142-25160`) + the full-box
+/// `TileCollision` probe + the per-axis ricochet + the integrate —
+/// `ai_spear`'s body replicated so the 346/352 per-type hooks substitute
+/// cleanly. The `ai[0] > 5f` pin, the 0.97
 /// ground-slide friction, the 0.2 gravity, the `velocity.X * 0.1` rotation
 /// and the `:25562-25565` `velocity.Y` 16 clamp.
 fn spear_core(p: &mut Projectile, world: &World) {
@@ -320,40 +321,40 @@ fn spear_core(p: &mut Projectile, world: &World) {
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `:25154-25186` — the solid-tile rect probe (the type-53 scan geometry).
-    // On a hit the aiStyle-14 collision response (`:19756-19763`) ricochets:
-    // X `×-0.5`; Y `×-0.5` only when the incoming Y exceeds 1. 346/352 have
-    // no tile-kill arm (the `:25150` scan that can `Kill()` is the type-53
-    // arm, gated on `ProjectileID.Sets.BreaksFromToyBreaker`).
-    let cx = p.pos.x + 4.0;
-    let cy = p.pos.y + 4.0;
-    let tx0 = ((p.pos.x / 16.0) as i32 - 1).max(0);
-    let tx1 = (((p.pos.x + p.w) / 16.0) as i32 + 2).min(world.width - 1);
-    let ty0 = ((p.pos.y / 16.0) as i32 - 1).max(0);
-    let ty1 = (((p.pos.y + p.h) / 16.0) as i32 + 2).min(world.height - 1);
-    'probe: for ty in ty0..=ty1 {
-        for tx in tx0..=tx1 {
-            let Some(t) = world.tile(tx, ty) else {
-                continue;
-            };
-            if !t.active()
-                || t.kind == 127
-                || !tr_core::tiledata::TILE_SOLID.has(t.kind)
-                || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-            {
-                continue;
-            }
-            let rx = tx as f32 * 16.0;
-            let ry = ty as f32 * 16.0;
-            if cx + 8.0 > rx && cx < rx + 16.0 && cy + 8.0 > ry && cy < ry + 16.0 {
-                // `:19756-19763` — the aiStyle-14 bounce; the shot survives.
-                p.vel.x *= -0.5;
-                if p.vel.y > 1.0 {
-                    p.vel.y *= -0.5;
-                }
-                break 'probe;
-            }
+    // `:17714-17865` — the aiStyle-14 `HandleMovement` collision:
+    // `Collision.TileCollision(vector, velocity, colWidth, colHeight, flag6,
+    // flag6, 1, ignoreDoors)` over the FULL box (`GetCollisionParams` leaves
+    // 346/352 at width×height with anchor 0.5 → the probe box is `position`
+    // itself; 346 is 18×18 and 352 30×30, not an 8×8 box at pos+(4..12)).
+    // `flag6` is true for both kinds (`:17492-17600`), so `tileSolidTop`
+    // platforms stay passable. `collision::tile_collision` matches the C#
+    // `tile.active() && !tile.inActive()` gate (`:2326`) and `Main.tileSolid`
+    // (tile 127 is solid, `Main.cs:8095`).
+    if p.tile_collide {
+        let last = p.vel;
+        let tc = crate::collision::tile_collision(
+            world,
+            [p.pos.x, p.pos.y],
+            [p.vel.x, p.vel.y],
+            p.w,
+            p.h,
+            true,
+            true,
+        );
+        let mut v = glam::Vec2::new(tc.vel[0], tc.vel[1]);
+        // `:19756-19763` — the post-collision aiStyle-14 ricochet (`type !=
+        // 480`): only the axis `TileCollision` actually blocked reflects
+        // (`velocity.X != lastVelocity.X` → `×-0.5`; the same for Y, gated
+        // on `lastVelocity.Y > 1f`). 346/352 have no tile-kill arm (the
+        // `:25150` scan that can `Kill()` is the type-53 arm, gated on
+        // `ProjectileID.Sets.BreaksFromToyBreaker`).
+        if v.x != last.x {
+            v.x = last.x * -0.5;
         }
+        if v.y != last.y && last.y > 1.0 {
+            v.y = last.y * -0.5;
+        }
+        p.vel = v;
     }
     // S1-P-i57 — `:20441`'s wet swap on the aiStyle-14 integrate (the
     // `wet_velocity` helper; the row's `tileCollide = false` keeps it
@@ -698,5 +699,102 @@ mod tests {
         assert_eq!(rng.ranges[1], (-20, 0));
         assert_eq!(rng.ranges[2], (-30, 31));
         assert_eq!(rng.ranges[3], (-30, 31));
+    }
+
+    /// Sets an active, non-actuated tile (the `projectile_ai_guns.rs` test
+    /// `put` shape).
+    fn put(w: &mut World, x: i32, y: i32, kind: u16) -> usize {
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        i
+    }
+
+    /// c2026 / a08-059 — the aiStyle-14 collision uses the FULL w×h box
+    /// (`Collision.TileCollision(position, velocity, width, height, ...)`,
+    /// `Projectile.cs:17714-17865`): the 346 (18×18) and the 352 (30×30)
+    /// hit a wall tile their old 8×8 pos+(4..12) probe missed, and tile 127
+    /// is solid (`Main.tileSolid[127] = true`, `Main.cs:8095` — no skip).
+    #[test]
+    fn c2026_spear_core_probes_the_full_box_and_keeps_tile_127_solid() {
+        // 346 (18×18): pos.x + w = 156 + 18 = 174; tile (11,10) starts at
+        // x=176. The old 8×8 box (160..168) missed it; the full box moves
+        // into it with vx=4 → TileCollision resolves X to 2, so it reflects.
+        let mut w = world();
+        put(&mut w, 11, 10, 127);
+        let mut p = proj(ORNAMENT_HOSTILE, 4.0, 0.0);
+        p.pos = Vec2::new(156.0, 160.0);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.x - -2.0).abs() < 1e-6, "346 X reflects: 4 * -0.5");
+        assert_eq!(p.vel.y, 0.0, "the unblocked Y holds");
+
+        // 352 (30×30): pos.x + w = 144 + 30 = 174, tile at x=176; the old
+        // 8×8 box (148..156) was 20 px short of the wall.
+        let mut w = world();
+        put(&mut w, 11, 10, 0);
+        let mut p = proj(SPIKE, 4.0, 0.0);
+        p.pos = Vec2::new(144.0, 150.0);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.x - -2.0).abs() < 1e-6, "352 X reflects: 4 * -0.5");
+        assert_eq!(p.vel.y, 0.0);
+    }
+
+    /// c2026 / a08-060 — `Projectile.cs:19756-19763`: the ricochet reflects
+    /// X only when `velocity.X != lastVelocity.X` (X blocked) and Y only
+    /// when Y was blocked with `lastVelocity.Y > 1f`; a Y-only hit keeps X.
+    #[test]
+    fn c2026_spear_core_ricochets_only_the_blocked_axis() {
+        // Y-only hit: falling at (3,6) onto tile (10,10) (y=160); the box
+        // (pos.y 138..156) moves 6 down into it. X is not blocked → X stays.
+        let mut w = world();
+        put(&mut w, 10, 10, 0);
+        let mut p = proj(ORNAMENT_HOSTILE, 3.0, 6.0);
+        p.pos = Vec2::new(160.0, 138.0);
+        frost_shot_step(&mut p, &w);
+        assert_eq!(p.vel.x, 3.0, "Y-only contact does not flip X");
+        assert!((p.vel.y - -3.0).abs() < 1e-6, "Y reflects: 6 * -0.5");
+
+        // X-only hit: moving (4,2) into the wall at x=176; the incoming Y
+        // (2 > 1) is NOT blocked → Y stays 2 (the old code flipped it).
+        let mut w = world();
+        put(&mut w, 11, 10, 0);
+        let mut p = proj(ORNAMENT_HOSTILE, 4.0, 2.0);
+        p.pos = Vec2::new(156.0, 160.0);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.x - -2.0).abs() < 1e-6, "X reflects: 4 * -0.5");
+        assert_eq!(p.vel.y, 2.0, "X-only contact does not flip Y");
+
+        // Blocked Y with lastVelocity.Y == 1: the `> 1f` gate refuses the
+        // reflect, leaving TileCollision's resolved 0.5 (160 - 159.5).
+        let mut w = world();
+        put(&mut w, 10, 10, 0);
+        let mut p = proj(ORNAMENT_HOSTILE, 0.0, 1.0);
+        p.pos = Vec2::new(160.0, 141.5);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.y - 0.5).abs() < 1e-6, "lastY <= 1: no reflect");
+    }
+
+    /// c2026 / a08-059 — the solid gate is `tile.nactive()` (`:2326`:
+    /// `!tile.active() || tile.inActive()`): an actuated-off tile blocks
+    /// nothing; the same tile active blocks the full-box sweep.
+    #[test]
+    fn c2026_spear_core_ignores_actuated_tiles() {
+        use tr_core::tile::FLAG_INACTIVE;
+        let mut w = world();
+        let i = put(&mut w, 11, 10, 0);
+        w.tiles[i].flags |= FLAG_INACTIVE;
+        let mut p = proj(SPIKE, 4.0, 0.0);
+        p.pos = Vec2::new(144.0, 150.0);
+        frost_shot_step(&mut p, &w);
+        assert_eq!(p.vel.x, 4.0, "an actuated-off tile does not block");
+        assert_eq!(p.vel.y, 0.0);
+
+        // The same tile active: full-box X contact → reflect.
+        w.tiles[i].flags &= !FLAG_INACTIVE;
+        let mut p = proj(SPIKE, 4.0, 0.0);
+        p.pos = Vec2::new(144.0, 150.0);
+        frost_shot_step(&mut p, &w);
+        assert!((p.vel.x - -2.0).abs() < 1e-6, "the active tile blocks");
     }
 }
