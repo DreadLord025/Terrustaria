@@ -862,17 +862,22 @@ fn torch_convertible(style: i32, conversion_type: u8) -> bool {
 /// the other spray types have no ported callers yet (a no-op, not a
 /// mis-conversion).
 ///
-/// This entry point has no caller stream: the type-11 wall 69/70/81 surface
-/// roll (`:55783`) is the only draw in this walk, so the streamless form
-/// keeps the no-rng 64. Pass the caller's `WorldGen.genRand` stream through
-/// [`convert_sized_rng`] to get the C# 63/65 split and its `Next(10)` draw.
+/// This entry point has no caller stream: types 1/4 draw the `genRand`
+/// stream in the tree cross-kill (`ConvertTreeAndGround`, `:55532`/`:55556`/
+/// `:55564`/`:55577-55599`, and the default `KillTile` arm `:55403`), and
+/// type 11's wall 69/70/81 surface roll (`:55783`) draws `Next(10)`; the
+/// streamless form keeps the no-rng 64 / `world.seed` stand-in. Live callers
+/// must pass the caller's `WorldGen.genRand` stream through
+/// [`convert_sized_rng`].
 pub fn convert_sized(world: &mut World, i: i32, j: i32, conversion_type: u8, size: i32) {
     convert_sized_rng(world, i, j, conversion_type, size, None);
 }
 
-/// [`convert_sized`] with the caller's `genRand` stream: the type-11 wall
-/// 69/70/81 arm above `worldSurface` then rolls `Next(10)` → 63 (≠ 0) / 65
-/// (0) exactly as `WorldGen.cs:55780-55785`, and the stream advances.
+/// [`convert_sized`] with the caller's `genRand` stream: the types 1/4 tree
+/// cross-kill (`:56317`, `:55532`-`:55599`) and thorn `KillTile` (`:55403`)
+/// draw the passed stream, and the type-11 wall 69/70/81 arm above
+/// `worldSurface` then rolls `Next(10)` → 63 (≠ 0) / 65 (0) exactly as
+/// `WorldGen.cs:55780-55785`; the stream advances.
 pub fn convert_sized_rng(
     world: &mut World,
     i: i32,
@@ -906,7 +911,9 @@ pub fn convert_sized_rng(
 /// wall 69/70/81 surface roll draws `WorldGen.genRand.Next(10)` (`:55783`).
 /// The caller's stream is threaded through [`convert_sized_rng`] (the
 /// `convert_cleanse_cell` precedent); the streamless [`convert_sized`]
-/// wrapper keeps the no-rng 64. The `RainbowSandAndBlackSandWalls`
+/// wrapper keeps the no-rng 64 / `world.seed` stand-in (types 1/4's tree
+/// cross-kill draws too — the live tr-app callers still pass the streamless
+/// entry). The `RainbowSandAndBlackSandWalls`
 /// paint arms (`:56302-56306`/`:56319-56323`/`:56335-56339`) gate on
 /// `Main.onlyShimmerOceanWorlds`, a mode the port does not generate
 /// (`worldgen/finish_seeds.rs`) — skipped.
@@ -1750,9 +1757,15 @@ fn convert_spray_cell_rng(
         }
     } else if CONV_THORN.contains(&kind) && kind != 69 {
         // `:55400-55407`/`:55437-55444`/`:55518-55525` — the thorn kill
-        // (the 69 corrupt-thorn exemption is the C#'s own; the netMode arm
-        // is MP-only).
-        let _ = crate::edit::kill_tile_legacy(world, x, y, false);
+        // (`KillTile(i2, j2)` on the live `genRand`; the 69 corrupt-thorn
+        // exemption is the C#'s own; the netMode arm is MP-only). The cascade
+        // rides the caller's stream when the walk was given one, exactly as
+        // the tree cross-kill above; the streamless entry keeps the
+        // `world.seed` stand-in.
+        let _ = match rng.as_deref_mut() {
+            Some(r) => crate::edit::kill_tile(world, x, y, false, r),
+            None => crate::edit::kill_tile_legacy(world, x, y, false),
+        };
     }
 }
 
@@ -3655,6 +3668,55 @@ mod tests {
         assert_eq!(w.tile(400, 197).unwrap().kind, 23, "Manhattan 3");
         assert_eq!(w.tile(397, 197).unwrap().kind, 2, "Manhattan 6 skips");
         assert_eq!(w.tile(403, 203).unwrap().kind, 2, "the far corner skips");
+    }
+
+    /// `WorldGen.cs:55954-55961` — the spray thorn kill is `KillTile(i2, j2)`
+    /// on the live `genRand`: with a caller stream the cascade draws it (the
+    /// seaweed tip re-roll proves the stream reached `kill_tile`); the
+    /// streamless entry keeps the `world.seed` stand-in.
+    #[test]
+    fn c3150_the_spray_thorn_kill_rides_the_passed_stream() {
+        let setup = || {
+            let mut w = world();
+            let (x, y) = (400, 200);
+            put(&mut w, x, y, 32); // the thorn the spray kills
+            // The 549 column at x + 1: the cell at y has an above 549 with
+            // column 0, so `CheckUnderwaterPlant` re-rolls it with
+            // `Next(1, 8) * 18` (`vine_checks.rs:349`); the other two cells
+            // carry columns already inside their branch ranges (no draws).
+            for yy in [y - 2, y - 1, y, y + 1] {
+                put(&mut w, x + 1, yy, 549);
+                let i = w.index(x + 1, yy);
+                w.tiles[i].liquid = 255; // water (the grow gate wants 3 cells)
+            }
+            put(&mut w, x + 1, y + 2, 549); // the below support of y + 1
+            let i = w.index(x + 1, y - 3);
+            w.tiles[i] = Tile { liquid: 255, ..Default::default() };
+            w.tile_mut(x + 1, y - 1).unwrap().frame_x = 7 * 18;
+            w.tile_mut(x + 1, y + 1).unwrap().frame_x = 3 * 18;
+            w
+        };
+        let mut w = setup();
+        let mut rng = UnifiedRandom::new(12345);
+        let mut mirror = UnifiedRandom::new(12345);
+        convert_spray_cell_rng(&mut w, 400, 200, 5, Some(&mut rng));
+        assert!(!w.tile(400, 200).unwrap().active(), "the thorn dies");
+        let want = (mirror.next_range(1, 8) * 18) as i16;
+        assert_eq!(
+            w.tile(401, 200).unwrap().frame_x,
+            want,
+            "the tip re-roll read the passed stream"
+        );
+        assert_eq!(rng, mirror, "exactly the one tip draw");
+        // The streamless entry keeps the `world.seed` stand-in.
+        let mut w2 = setup();
+        convert_spray_cell_rng(&mut w2, 400, 200, 5, None);
+        let mut legacy = UnifiedRandom::new(w2.seed as i32);
+        assert_eq!(
+            w2.tile(401, 200).unwrap().frame_x,
+            (legacy.next_range(1, 8) * 18) as i16,
+            "the streamless entry keeps the legacy stand-in"
+        );
     }
 
     #[test]

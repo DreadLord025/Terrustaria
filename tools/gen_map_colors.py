@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn multiplied_wall_colors_are_scaled() {
-        // MapHelper.cs:1659 and :1648 — MultiplyMapColor(..., 0.5f).
+        // MapHelper.cs:1661 and :1648 — MultiplyMapColor(..., 0.5f).
         assert_eq!(WALL_COLORS[366][0], [60, 60, 60, 255]);
         assert_eq!(WALL_COLORS[353][0], [13, 54, 34, 255]);
     }

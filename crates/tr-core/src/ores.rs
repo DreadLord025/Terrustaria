@@ -82,7 +82,8 @@ fn ore_replaceable(kind: u16) -> bool {
 /// `generating` mirrors `WorldGen.generatingWorld`: during generation the
 /// paint reset + `SquareTileFrame` are skipped (`:48887-48895`); at runtime
 /// the placed cell's paint clears (`paintTile(k, l, 0, …, paintEffects:
-/// false)`, `:44110-44132`) and the 3×3 re-frames.
+/// false)`, `:44110-44132`) and the tile-only `SquareTileFrame` re-frames
+/// the 3×3 (`:49379`, `:81694-81705` — no `WallFrame`).
 ///
 /// Deviations: the `wallType`/`stayInArea`/`onlyReplaceTileType`/
 /// `onlyReplaceWallType` parameters have no ported caller (every smash
@@ -165,7 +166,9 @@ fn ore_runner_inner(
                             }
                         }
                         if runtime {
-                            crate::framing::reframe_area(world, k, l, 1, true);
+                            // `:49379` — `SquareTileFrame(k, l)`: the nine
+                            // `TileFrame` calls, no `WallFrame` (`:81694-81705`).
+                            crate::framing::reframe_tiles_area(world, k, l, 1, true);
                         }
                     }
                 }
@@ -387,10 +390,12 @@ pub fn smash_altar(
     ore as u16
 }
 
-/// The hammer-smash gate on the altar tile (the C# `KillTile`'s case 26
-/// requires the hardmode hammer — the port gates on `hard_mode`).
-pub fn can_smash_altar(_world: &World, hard_mode: bool) -> bool {
-    hard_mode
+/// The hammer-smash gate on the altar tile (`Player.cs:46149-46153`):
+/// `if (tile.type == 26 && (sItem.hammer < 80 || !Main.hardMode))` hits the
+/// player and zeroes the damage, so a smash needs hardmode AND a hammer of
+/// at least 80 power.
+pub fn can_smash_altar(_world: &World, hard_mode: bool, hammer_power: i32) -> bool {
+    hard_mode && hammer_power >= 80
 }
 
 #[cfg(test)]
@@ -503,8 +508,15 @@ mod tests {
     #[test]
     fn the_smash_gate_needs_hardmode() {
         let w = world();
-        assert!(!can_smash_altar(&w, false), "pre-hardmode refuses");
-        assert!(can_smash_altar(&w, true), "hardmode allows");
+        assert!(
+            !can_smash_altar(&w, false, 80),
+            "pre-hardmode refuses even the Pwnhammer's 80"
+        );
+        assert!(can_smash_altar(&w, true, 80), "hardmode + hammer 80 allows");
+        // `Player.cs:46149` — `sItem.hammer < 80 || !Main.hardMode`: a 79-power
+        // hammer hurts the player instead of smashing the altar.
+        assert!(!can_smash_altar(&w, true, 79), "hammer 79 refuses");
+        assert!(can_smash_altar(&w, true, 100), "hammer 100 allows");
     }
 
     /// `:48934`/`:48937`/`:49043`: the denominator is the smash generation

@@ -322,13 +322,22 @@ fn is_lava(t: &Tile) -> bool {
     t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Lava
 }
 
-/// `Collision.EmptyTile` (`Collision.cs:1359-1386`): the cell must not be
-/// an occupied tile (unless `ignoreTiles`) and must not stand inside a
-/// player's or NPC's hitbox. tr-core carries no entity store — the tile
-/// half is all the placement filters' `ignoreTiles` choice reads, and the
-/// entity arms wait on the app-side wiring.
-fn collision_empty_tile(w: &crate::World, i: i32, j: i32, ignore_tiles: bool) -> bool {
+/// `Collision.EmptyTile` (`Collision.cs:1361-1383`): the cell must not be
+/// an occupied tile (unless `ignoreTiles`) and must not stand inside an
+/// active player's or NPC's hitbox. tr-core carries no entity store — the
+/// port checks the holding player's box from [`Lookup`] (the app is
+/// single-player, the same precedent as `step_boulders` :931-940); the
+/// other players / NPCs arms wait on the app-side wiring.
+fn collision_empty_tile(w: &crate::World, l: &Lookup, i: i32, j: i32, ignore_tiles: bool) -> bool {
     if !ignore_tiles && w.tile(i, j).is_some_and(Tile::active) {
+        return false;
+    }
+    // `Rectangle rectangle = new Rectangle(i * 16, j * 16, 16, 16)` vs
+    // `new Rectangle((int)player.position.X, (int)player.position.Y,
+    // player.width, player.height)` (`Collision.cs:1363`, `:1370`).
+    let (rx, ry) = (i * 16, j * 16);
+    let (px, py) = (l.player_position.0 as i32, l.player_position.1 as i32);
+    if px < rx + 16 && rx < px + l.player_width && py < ry + 16 && ry < py + l.player_height {
         return false;
     }
     true
@@ -636,7 +645,7 @@ pub fn step_clay_pots(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
     }
     // `:414-428` — the EmptyTile filter inside the vote, the closest pick,
     // and the C#'s `num != -1f` + InTileBounds commit guards.
-    let p = pick_closest_if(&cands, l.mouse, |x, y| collision_empty_tile(w, x, y, true))?;
+    let p = pick_closest_if(&cands, l.mouse, |x, y| collision_empty_tile(w, l, x, y, true))?;
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
@@ -1385,7 +1394,7 @@ pub fn step_blocks_lines(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opti
     // `ignoreTiles: false` — an occupied cell fails here even when the scan
     // let it through as a cut tile), the closest pick and the
     // `num != -1f` + InTileBounds commit guards.
-    let p = pick_closest_if(&cands, l.mouse, |x, y| collision_empty_tile(w, x, y, false))?;
+    let p = pick_closest_if(&cands, l.mouse, |x, y| collision_empty_tile(w, l, x, y, false))?;
     in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
 }
 
@@ -1573,6 +1582,13 @@ pub struct ContinuityState {
     /// `_lockedDesiredDirection` (`:55`) — the direction the platform line
     /// keeps extending.
     pub locked_desired_direction: Option<(i32, i32)>,
+    /// The port's out-channel for the C# step's side writes on the player.
+    /// `hammer_hit` mirrors `Step_Hammers` writing
+    /// `providedInfo.player.poundRelease = false` on either phase's commit
+    /// (`SmartCursorHelper.cs:1684`, `:1726`): set by [`smart_cursor_lookup`]
+    /// on a hammer hit, cleared at every lookup head; the app applies it to
+    /// its `pound_release` latch after the lookup.
+    pub hammer_hit: bool,
     /// `_lockedContinuityCoords` (`:57`) — the focus cell the line started
     /// from.
     pub locked_continuity_coords: Option<(i32, i32)>,
@@ -3052,8 +3068,9 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
 /// `SmartCursorHelper.Step_Hammers` (`:1537-1723`): the held hammer swings
 /// a beam from the player toward the mouse. The first phase removes WALLS
 /// along the beam (`HitLineWall`), the second phase the closest wall cell
-/// in the reachable rect. Both phases write the player's `poundRelease`
-/// clear — the caller does that for the port when the step hits.
+/// in the reachable rect. Both phases' C# commit clears the player's
+/// `poundRelease` (`:1684`/`:1726`); the port reports the commit through
+/// [`ContinuityState::hammer_hit`] (set by [`smart_cursor_lookup`]).
 pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
     let (width, height) = (l.player_width, l.player_height);
     // `:1543-1555` mutates the shared `providedInfo.mouse`; the wall phase
@@ -3318,6 +3335,9 @@ pub fn smart_cursor_lookup(
     {
         *state = ContinuityState::default();
     }
+    // The hammer-commit signal is per-lookup (`:1684`/`:1726` only fire on
+    // the lookup that commits a hammer target).
+    state.hammer_hit = false;
     if !SMART_CURSOR_IS_USED {
         return None;
     }
@@ -3387,6 +3407,8 @@ pub fn smart_cursor_lookup(
         l.mouse = snapped;
     }
     if let Some(p) = step_hammers(w, &l, focus.0, focus.1) {
+        // `:1684`/`:1726` — the commit writes `player.poundRelease = false`.
+        state.hammer_hit = true;
         focus = p;
     }
     // `:132-133` — actuation rod, then wire cutter.
@@ -3855,6 +3877,26 @@ mod tests {
             step_clay_pots(&sapling, &l2, -1, -1),
             None,
             "a non-solid seat is not a pot seat"
+        );
+    }
+
+    #[test]
+    fn test_smart_1_clay_pots_skip_the_players_hitbox() {
+        // `Collision.EmptyTile` (`Collision.cs:1363-1374`): the 16×16 cell
+        // box is refused when it intersects an active player's hitbox, even
+        // with `ignoreTiles: true` (`Step_ClayPots` :418-428).
+        let world = w();
+        let mut l = lookup(placeable(0, 78), mouse_at(25, 19));
+        // Park the player over (25, 19): the box spans x 400..420, y 304..346,
+        // so (25, 19) and (26, 19) (x 416..432) intersect, (24, 19) does not.
+        l.player_position = (25.0 * 16.0, 19.0 * 16.0);
+        let found = step_clay_pots(&world, &l, -1, -1);
+        assert_ne!(found, Some((25, 19)), "the player-occupied cell is refused");
+        assert_ne!(found, Some((26, 19)), "the partially covered cell is refused");
+        assert_eq!(
+            found,
+            Some((24, 19)),
+            "the first uncovered cell wins the tie"
         );
     }
 
@@ -4717,6 +4759,7 @@ mod tests {
         let locked = ContinuityState {
             locked_desired_direction: Some((0, 1)),
             locked_continuity_coords: Some((25, 18)),
+            hammer_hit: false,
         };
         assert_eq!(get_desired_direction_from((40.0, 0.0), &locked), (0, 1));
     }
@@ -4764,6 +4807,7 @@ mod tests {
         let locked = ContinuityState {
             locked_desired_direction: Some((1, 0)),
             locked_continuity_coords: Some((31, 18)),
+            hammer_hit: false,
         };
         assert!(tile_target_desired(&locked, true, (31, 18), (31, 18)));
         assert!(!tile_target_desired(&locked, true, (32, 18), (31, 18)));
@@ -4782,6 +4826,7 @@ mod tests {
         let mut state = ContinuityState {
             locked_desired_direction: Some((1, 0)),
             locked_continuity_coords: Some((31, 18)),
+            hammer_hit: false,
         };
         // Not held — the reset clears the locks.
         let l = lookup(placeable(0, 19), (0.0, 0.0));
@@ -5610,16 +5655,36 @@ mod tests {
     #[test]
     fn test_smart_1_the_hammer_step_runs_in_the_chain() {
         // The dispatch order (:131): the hammer step runs between the
-        // mine-solids step and the wrenches — the chain dispatches it.
+        // mine-solids step and the wrenches — the chain dispatches it, and
+        // the commit raises the `poundRelease` clear signal (`:1684`).
         let mut world = big();
         let i = world.index(35, 41);
         world.tiles[i].wall = 1;
         let l = hammer_lookup(1, (760.0, 681.0));
+        let mut state = ContinuityState::default();
         assert_eq!(
-            smart_cursor_lookup(&world, &l, -1, -1, &mut ContinuityState::default()),
+            smart_cursor_lookup(&world, &l, -1, -1, &mut state),
             Some((35, 41)),
             "the hammer step runs inside the lookup chain"
         );
+        assert!(state.hammer_hit, "Step_Hammers committed a target (`:1684`)");
+        // The signal is per-lookup: no hammer target ⇒ cleared again.
+        let clear = big();
+        let found = smart_cursor_lookup(&clear, &l, -1, -1, &mut state);
+        assert!(!state.hammer_hit, "no commit on the clear world");
+        assert_ne!(found, Some((35, 41)));
+        // The second (wall-scan) phase's commit raises the same signal
+        // (`:1726`).
+        let mut off = big();
+        let oi = off.index(45, 60);
+        off.tiles[oi].wall = 1;
+        let mut state = ContinuityState::default();
+        assert_eq!(
+            smart_cursor_lookup(&off, &l, -1, -1, &mut state),
+            Some((45, 60)),
+            "the wall phase commits the off-beam wall"
+        );
+        assert!(state.hammer_hit, "the second phase clears poundRelease too");
     }
 
     #[test]
