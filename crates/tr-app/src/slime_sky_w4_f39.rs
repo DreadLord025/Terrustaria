@@ -136,7 +136,7 @@ fn w4_f39_a_slime_past_the_surface_line_resets_to_minus_100_in_the_update_draw_o
 
 #[test]
 fn w4_f39_deactivate_drains_the_slimes_and_the_empty_sky_deactivates() {
-    // `Deactivate` (`:236-239`) sets `_isLeaving`; every slime past the
+    // `Deactivate` (`SlimeSky.cs:237-240`) sets `_isLeaving`; every slime past the
     // line goes inactive (`:150-154`), `_slimesRemaining--`; at 0
     // `_isActive = false` (`:156-159`). The drain draws NOTHING.
     let mut sky = SlimeSky::new(11);
@@ -258,9 +258,9 @@ fn w4_f39_the_day_rate_loop_runs_the_update_max_one_day_rate_times() {
 
 #[test]
 fn w4_f39_reset_clears_the_active_flag_and_the_next_rain_regenerates() {
-    // `Reset` (`:241-244`): `_isActive = false` only. The port's edge
+    // `Reset` (`SlimeSky.cs:242-245`): `_isActive = false` only. The port's edge
     // detector re-arms on the next rising `slimeRain` (the load path,
-    // `WorldFile.cs:767-769`).
+    // `WorldFile.cs:783-786`).
     let mut sky = SlimeSky::new(3);
     let c = ctx();
     sky.update(STEP, true, 1, &c);
