@@ -7250,17 +7250,22 @@ fn report_invasion_kill(app: &mut App, kind: NpcKind) {
         // `NPC.cs:78244-78249`: the Martian Saucer 395 and the Flying
         // Dutchman 491 are 10-point kills.
         NpcKind::MartianSaucerCore | NpcKind::FlyingDutchman => 10,
-        // The Tesla Turret: `case 387` (`NPC.cs:78256-78257`) — 0 kill
-        // points. The Shadowflame Apparition (`case 472`, `:78252-78253`)
+        // The Tesla Turret: `case 387` (`NPC.cs:79221-79222`) — 0 kill
+        // points. The Shadowflame Apparition (`case 472`, `:79209-79210`)
         // likewise scores nothing, as do the Saucer Cannon 394
-        // (`:79227-79229`) and the Dutchman Cannon 492 (`:79212-79214`).
+        // (`:79227-79229`), the Dutchman Cannon 492 (`:79212-79213`), the
+        // ForceBubble 384 (`:79215-79216`), the MartianSaucer 392
+        // (`:79218-79219`) and the Saucer Turret 393 (`:79224-79225`).
         NpcKind::MartianTurret
         | NpcKind::ShadowFlameApparition
         | NpcKind::MartianSaucerCannon
-        | NpcKind::FlyingDutchmanCannon => 0,
+        | NpcKind::FlyingDutchmanCannon
+        | NpcKind::ForceBubble
+        | NpcKind::MartianSaucer
+        | NpcKind::MartianSaucerTurret => 0,
         _ => 1,
     };
-    // `if (num9 > 0)` (`NPC.cs:78260`): the 0-point kill neither drains the
+    // `if (num9 > 0)` (`NPC.cs:79231`): the 0-point kill neither drains the
     // size nor refreshes the report.
     if num9 <= 0 {
         return;
@@ -9090,7 +9095,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // rainbow/green unlocks + the bunny license clear. Draw-free. The C#
     // reads `townNPC`, so the census predicate is `is_town_npc_flag`
     // (the Skeleton Merchant is `isLikeATownNPC` only, `townNPC == false`).
-    if app.world.after_party_of_doom && !crate::world_events::party_is_up(&app.world_events) {
+    // The C# gate also carries `netMode != 1` (`Main.cs:18206`): the
+    // multiplayer client never runs the wipe.
+    if !app.is_client()
+        && app.world.after_party_of_doom
+        && !crate::world_events::party_is_up(&app.world_events)
+    {
         for n in app.npcs.iter_mut() {
             if n.hp > 0
                 && n.kind.is_town_npc_flag()
@@ -21705,6 +21715,80 @@ mod tests {
                 .all(|n| n.kind != NpcKind::Merchant || n.hp <= 0));
         }
     }
+
+    /// AUDIT3 F239 (c2820) — `Main.cs:18206`: the doom-party wipe opens
+    /// with `netMode != 1`. A multiplayer client must neither kill the town
+    /// NPCs nor clear the flags / `afterPartyOfDoom`; single-player still
+    /// runs the wipe.
+    #[test]
+    fn c2820_doom_party_wipe_skips_the_client() {
+        fn doom_app(net: crate::app::NetRole) -> App {
+            let world = crate::test_world_helpers::ground();
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            let mut player = crate::player::Player::spawn(&world);
+            player.x = 66.0 * 16.0;
+            player.y = 112.0 * 16.0;
+            app.player = Some(player);
+            app.world = world;
+            app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+            app.net = net;
+            app.world.after_party_of_doom = true;
+            app.world.saved_mech = true;
+            app.world.unlocked_party_girl = true;
+            app.world.unlocked_princess = true;
+            app.world.unlocked_slime_rainbow_spawn = true;
+            app.world.unlocked_slime_green_spawn = true;
+            app.world.bought_bunny = true;
+            let mut guide = Npc::new(NpcKind::Guide, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+            guide.home = None;
+            guide.hp = guide.max_hp;
+            app.npcs.push(guide);
+            app
+        }
+
+        // Client (`netMode == 1`): the wipe does not run.
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        let client_net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        let mut client = doom_app(client_net);
+        update_npcs(&mut client, 1.0 / 60.0);
+        assert!(
+            client
+                .npcs
+                .iter()
+                .any(|n| n.kind == NpcKind::Guide && n.hp > 0),
+            "the client keeps its Guide"
+        );
+        assert!(
+            client.world.after_party_of_doom,
+            "the client keeps afterPartyOfDoom"
+        );
+        assert!(client.world.saved_mech, "the client keeps savedMech");
+        assert!(client.world.unlocked_party_girl);
+        assert!(client.world.unlocked_princess);
+        assert!(client.world.unlocked_slime_rainbow_spawn);
+        assert!(client.world.unlocked_slime_green_spawn);
+        assert!(client.world.bought_bunny, "the client keeps boughtBunny");
+
+        // Single-player (`netMode == 0`): the wipe runs.
+        let mut sp = doom_app(crate::app::NetRole::Off);
+        update_npcs(&mut sp, 1.0 / 60.0);
+        assert!(
+            sp.npcs
+                .iter()
+                .all(|n| n.kind != NpcKind::Guide || n.hp <= 0),
+            "the wipe kills the Guide"
+        );
+        assert!(!sp.world.after_party_of_doom, "the wipe clears the latch");
+        assert!(!sp.world.saved_mech, "the wipe clears savedMech");
+        assert!(!sp.world.unlocked_party_girl);
+        assert!(!sp.world.unlocked_princess);
+        assert!(!sp.world.unlocked_slime_rainbow_spawn);
+        assert!(!sp.world.unlocked_slime_green_spawn);
+        assert!(!sp.world.bought_bunny);
+    }
 }
 
 #[cfg(test)]
@@ -23011,6 +23095,34 @@ mod invasion_bar_tests {
             assert!(app.world.downed_martians, "the martian defeat flag");
             assert!(!app.world.downed_pirates, "the pirate flag untouched");
             assert_eq!(app.world.invasion_type, 0);
+        }
+
+        /// AUDIT3 F239 (c2818) — `checkDead`'s `num9` switch
+        /// (`NPC.cs:79194-79230`): cases 384 (ForceBubble), 392
+        /// (MartianSaucer) and 393 (Saucer Turret) set `num9 = 0`, so the
+        /// `if (num9 > 0)` gate (`:79231`) skips the `Main.invasionSize -=
+        /// num9` drain and the report refresh.
+        #[test]
+        fn c2818_martian_zero_point_kills_do_not_drain() {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = surface_world();
+            app.world.invasion_type = 4;
+            app.world.invasion_size = 100;
+            app.world.invasion_size_start = 200;
+            for kind in [
+                NpcKind::ForceBubble,
+                NpcKind::MartianSaucer,
+                NpcKind::MartianSaucerTurret,
+            ] {
+                report_invasion_kill(&mut app, kind);
+                assert_eq!(app.world.invasion_size, 100, "{kind:?} scores 0");
+                assert_eq!(app.invasion_progress_display_left, 0, "{kind:?} no report");
+            }
+            // The control: a ground Martian still drains 1 and reports.
+            report_invasion_kill(&mut app, NpcKind::GrayGrunt);
+            assert_eq!(app.world.invasion_size, 99);
+            assert_eq!(app.invasion_progress, 101);
+            assert_eq!(app.invasion_progress_display_left, 160);
         }
 
         #[test]
