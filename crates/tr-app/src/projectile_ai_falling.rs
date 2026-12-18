@@ -87,10 +87,14 @@
 //! forced flag's exact bypass set is censused + ported,
 //! `tr_core::edit::place_tile_forced`; the `mute: false` tail's Dig/Coins
 //! cue rides the pool's sound intent) + the below-slope flatten
-//! (`:77549-77556`), else the `Item.RequestNewItem` drop
-//! (`:77562-77569`). The drop rides the pool's `pending_block_drops`
-//! intent (the `pending_catches` seam) — the pass drains it on the
-//! `UpdateItems` stream (`spawn_item_drop_px`).
+//! (`:77549-77556`; 1.4.6.2 `Projectile.cs:79288-79295`), else the
+//! `Item.RequestNewItem` drop (`:77562-77569`). The flatten's
+//! `WorldGen.SlopeTile` Dig 0 cue at `(tx*16, (ty+1)*16)`
+//! (`WorldGen.cs:82291`) is omitted — c1932, BLOCKED cross-file:
+//! `death_place` returns ONE `place_cue` slot consumed at
+//! `projectile.rs:49727-49748`. The drop rides the pool's
+//! `pending_block_drops` intent (the `pending_catches` seam) — the pass
+//! drains it on the `UpdateItems` stream (`spawn_item_drop_px`).
 //!
 //! Damage flags: the row shape carries neither `friendly` nor `hostile`
 //! (ANALYSIS "The projectile data-row deviations"). The arm holds the C#
@@ -675,8 +679,8 @@ pub(crate) fn death_place(
         }
         // `:77547-77556` — the placement stood: flatten a half-brick /
         // slope below (`WorldGen.SlopeTile(num15, num16 + 1)`,
-        // `:79288-79295` — the same `CanPoundTile` gate, `WorldGen.cs:82279`);
-        // the C#'s `NetMessage` send is MP-only.
+        // 1.4.6.2 `Projectile.cs:79288-79295` — the same `CanPoundTile`
+        // gate, `WorldGen.cs:82279`); the C#'s `NetMessage` send is MP-only.
         let stood = world
             .tile(tx, ty)
             .is_some_and(|t| t.active() && t.kind == tile);
@@ -688,6 +692,15 @@ pub(crate) fn death_place(
                             t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
                             t.set_slope(0);
                         }
+                        // c1932 BLOCKED cross-file: `WorldGen.SlopeTile`
+                        // then plays `SoundEngine.PlaySound(0, tx * 16,
+                        // (ty + 1) * 16)` (`WorldGen.cs:82291`) AFTER the
+                        // `PlaceTile` `mute: false` tail cue. `death_place`
+                        // returns a single `place_cue`, and its consumer
+                        // (`projectile.rs:49727-49748`) pushes one sound
+                        // intent, so the extra Dig cue cannot be enqueued
+                        // without editing that call site (e.g. a second
+                        // `Option<SoundCue>`/cue list).
                     }
                 }
             }

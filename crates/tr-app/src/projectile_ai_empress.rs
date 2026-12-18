@@ -333,10 +333,10 @@ fn ai_173_lasting_rainbow(p: &mut Projectile) {
 /// * `140 ≥ timeLeft > 30` — the homing: SmoothStep toward
 ///   `DirectionTo(player[ai[0]].Center) * 30` at amount
 ///   `Lerp(0.05, 0.1, GetLerpValue(140, 30, timeLeft))` (`:46339-46367`);
-///   an index outside the fixed 256-slot `Main.player` array keeps the
-///   current velocity (`:46343`, `Utils.IndexInRange`), while an in-window
-///   slot the port does not populate aims at the inactive dummy
-///   (`Main.player[255]`);
+///   the `hostile &&` gate (`:46343`) and an index outside the fixed
+///   256-slot `Main.player` array (`Utils.IndexInRange`) both keep the
+///   current velocity, while an in-window slot the port does not populate
+///   aims at the inactive dummy (`Main.player[255]`);
 /// * `≤ 30` — straight flight to the 200-tick lifetime end.
 /// The opacity ramp `GetLerpValue(240, 220, timeLeft)` (`:46371`) is 1 for
 /// the whole 200-tick life (alpha 0 from the first tick — the spawn's
@@ -368,14 +368,16 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
     if flag2 {
         let num9 = p.ai[0] as i32; // `:46341`
         let mut value3 = p.vel; // `:46342`
-        // `:46343-46346` — hostile + `Main.player.IndexInRange`: aim at the
-        // player. The C# bound is the fixed 256-slot array, NOT the port's
-        // populated slice, so an in-window slot the slice lacks (the
-        // `target`-none sentinel 255 above all) aims at the inactive dummy
-        // `Main.player[255]` at position Zero (`npc_target::NO_TARGET`), not
-        // "keep velocity". `base.DirectionTo` = Normalize(target − Center)
-        // (`Entity.cs:205-208`).
-        if num9 >= 0 && (num9 as usize) < MAIN_PLAYER_SLOTS {
+        // `:46343-46346` — `if (hostile && Main.player.IndexInRange(num9))`:
+        // only a hostile streak aims at a player; with `hostile == false`
+        // `value3` stays the current velocity (`:46342`). The IndexInRange
+        // bound is the fixed 256-slot array, NOT the port's populated
+        // slice, so an in-window slot the slice lacks (the `target`-none
+        // sentinel 255 above all) aims at the inactive dummy
+        // `Main.player[255]` at position Zero (`npc_target::NO_TARGET`),
+        // not "keep velocity". `base.DirectionTo` = Normalize(target −
+        // Center) (`Entity.cs:205-208`).
+        if p.hostile && num9 >= 0 && (num9 as usize) < MAIN_PLAYER_SLOTS {
             // An unpopulated slot → the dummy's centre: Zero + the stock
             // 20×42 box / 2 (`npc_target::NO_TARGET`).
             let (px, py) = players
@@ -419,9 +421,11 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
 ///   default inactive NPC) + the `FindTargetWithLineOfSight(maxRange)`
 ///   re-acquire, both stamping `netUpdate`;
 /// * the friendly homing (`:46347-46360`): an in-range NPC (same fixed
-///   201-slot bound) pins `timeLeft >= 10` and aims at its centre ×30 (an
-///   absent in-window slot is the default NPC centre (0,0)); an
-///   out-of-range index spends one extra `timeLeft--`;
+///   201-slot bound) aims at its centre ×30 (an absent in-window slot is
+///   the default NPC centre (0,0)); the `if (timeLeft < 10) timeLeft = 10`
+///   pin (`:46352-46354`) is verbatim dead C# code — this block runs only
+///   inside `flag2`, which requires `timeLeft > 20` (`num2`), so the pin
+///   never fires; an out-of-range index spends one extra `timeLeft--`;
 /// * the 931/1039 speed ramp (`:46366-46369`): ×Lerp(0.85, 1,
 ///   GetLerpValue(0, 90, timeLeft)).
 ///
@@ -527,9 +531,12 @@ pub(crate) fn fairy_weapon_tick(
         // `:46347-46360` — the friendly homing. IndexInRange is the FIXED
         // 201-slot `Main.npc` bound: an in-window slot the slice lacks is the
         // DEFAULT NPC (position Zero, size 0×0 → `Center` (0, 0)), so the
-        // life pin still runs and the aim is `DirectionTo((0,0)) * num4`.
+        // aim is `DirectionTo((0,0)) * num4` (the dead pin `:46352-46354`
+        // below runs but can never fire inside `flag2`).
         if num9 >= 0 && (num9 as usize) < MAIN_NPC_SLOTS {
-            // `:46351-46354` — pin the life at 10 while a target holds.
+            // `:46352-46354` — the life pin, verbatim dead C# code: this
+            // block runs only inside `flag2` (`timeLeft > num2`, 20 here),
+            // so `timeLeft < 10` is unreachable and the pin never fires.
             if p.time_left < 10 {
                 p.time_left = 10;
             }
@@ -1045,19 +1052,34 @@ mod tests {
     }
 
     /// 873 homing phase (140 ≥ timeLeft > 30): SmoothStep toward the
-    /// player aim ×30 at the lerped amount. The C# bound is the fixed
-    /// 256-slot `Main.player` array (`:46343`), so index 5 is IN range and
-    /// aims at the unpopulated dummy at (10, 21); index 256 is out of range
-    /// and keeps the velocity.
+    /// player aim ×30 at the lerped amount. The C# gate is
+    /// `hostile && Main.player.IndexInRange(num9)` (`:46343`) over the
+    /// fixed 256-slot `Main.player` array: with `hostile == false` the
+    /// velocity is kept; a hostile streak aims at the unpopulated dummy at
+    /// (10, 21) for index 5; index 256 is out of range and keeps the
+    /// velocity.
     #[test]
     fn the_prismatic_bolt_homes_on_the_indexed_player() {
-        let mut p = shot(HALLOW_BOSS_RAINBOW_STREAK);
-        p.vel = Vec2::new(10.0, 0.0);
-        p.time_left = 140;
-        p.ai[0] = 0.0; // player index 0
         // Player dead ahead: centre (960, 335) vs proj centre (495, 335).
         let players = [(960.0f32, 335.0f32)];
         let mut rng = RecordRng::default();
+        // hostile == false (the fixture default): `value3 = velocity` →
+        // SmoothStep(v, v) = v, the player index is never read (`:46343`).
+        let mut off = shot(HALLOW_BOSS_RAINBOW_STREAK);
+        off.vel = Vec2::new(10.0, 0.0);
+        off.time_left = 140;
+        off.ai[0] = 0.0;
+        assert!(empress_proj_tick(&mut off, 0, &players, &[], &mut rng));
+        assert_eq!(
+            off.vel,
+            Vec2::new(10.0, 0.0),
+            "the hostile gate (`:46343`): non-hostile keeps the velocity"
+        );
+        let mut p = shot(HALLOW_BOSS_RAINBOW_STREAK);
+        p.hostile = true;
+        p.vel = Vec2::new(10.0, 0.0);
+        p.time_left = 140;
+        p.ai[0] = 0.0; // player index 0
         assert!(empress_proj_tick(&mut p, 0, &players, &[], &mut rng));
         // amount = Lerp(0.05, 0.1, GetLerpValue(140, 30, 140)) = 0.05;
         // s = 3·0.05² − 2·0.05³ = 0.00725; vx = 10 + (30−10)·0.00725.
@@ -1346,11 +1368,13 @@ mod tests {
     }
 
     /// The friendly homing (`:46347-46360`) + the speed ramp
-    /// (`:46366-46369`): an in-range NPC pins timeLeft >= 10 and aims at
-    /// its centre ×30; the SmoothStep amount is Lerp(0.075, 0.125, …) and
-    /// the velocity scales by Lerp(0.85, 1, GetLerpValue(0, 90, timeLeft)).
+    /// (`:46366-46369`): an in-range NPC aims at its centre ×30; the
+    /// SmoothStep amount is Lerp(0.075, 0.125, …) and the velocity scales
+    /// by Lerp(0.85, 1, GetLerpValue(0, 90, timeLeft)). The `timeLeft < 10`
+    /// pin (`:46352-46354`) is verbatim dead C# code inside `flag2` (which
+    /// needs `timeLeft > 20`), so an in-range target never changes the life.
     #[test]
-    fn w4_d18_the_friendly_homing_pins_life_and_ramps_speed() {
+    fn w4_d18_the_friendly_homing_keeps_life_and_ramps_speed() {
         let w = open_world();
         let mut p = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p.vel = Vec2::new(10.0, 0.0);
@@ -1367,13 +1391,15 @@ mod tests {
         assert!((p.vel.x - (10.0 + 20.0 * s) * ramp).abs() < 1e-3);
         assert!(p.vel.y.abs() < 1e-4);
         assert!(rng.draws.is_empty());
-        // The life pin: a target holds the life at >= 10. Seed timeLeft 21
-        // (> 20, the homing window) with a target — the pin keeps it >= 10.
+        // The `if (timeLeft < 10) timeLeft = 10` pin (`:46352-46354`) is
+        // verbatim dead C# code: it sits inside `flag2`, which needs
+        // `timeLeft > num2` (20 here), so `timeLeft < 10` is unreachable.
+        // The in-range target branch never touches the life: 21 stays 21.
         let mut p2 = weapon(CONSTELLATION_STAR);
         p2.time_left = 21;
         p2.ai[0] = 0.0;
         fairy_weapon_tick(&mut p2, 0, &w, &npcs, &[], &mut rng);
-        assert!(p2.time_left >= 10, "the life pin");
+        assert_eq!(p2.time_left, 21, "the in-range NPC branch never decrements (pin dead)");
         // No target: one extra life tick (the homing else, `:46359`).
         let mut p3 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p3.time_left = 100;
