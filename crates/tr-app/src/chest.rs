@@ -114,6 +114,18 @@ pub(crate) struct WorldChest {
     /// `ParticleOrchestrator.cs:2683` — the particles task); the field and
     /// the counter's floor ride verbatim so the animator is whole.
     pub(crate) eating_animation_time: i32,
+    /// `Chest._chestsByCoords` side effect (`Chest.cs:128-136`,
+    /// `WorldFile.LoadChests:2815-2830`): removing a duplicate-position chest
+    /// runs `_chestsByCoords.Remove(new Point(chest.x, chest.y))` on the
+    /// duplicate's coords — the key `Chest.Assign` (`Chest.cs:108-112`)
+    /// attached to the SURVIVING first chest — and the dictionary is never
+    /// rebuilt. The survivor stays a live `Main.chest[]` slot (saved,
+    /// index-addressable) but `Chest.FindChest`/`CanDestroyChest`/
+    /// `DestroyChest` (`Chest.cs:509-516`, `:605-641`) miss it like a null
+    /// slot. The port's linear [`find_chest`] plays the dictionary; this flag
+    /// stands in for the deleted key. `false` everywhere a chest is created
+    /// (`Chest.Assign` re-adds the key).
+    pub(crate) unfindable: bool,
 }
 
 /// The removed-slot marker: `Main.chest[i] == null`'s stand-in inside the
@@ -151,14 +163,16 @@ impl WorldChest {
     }
 }
 
-/// `Chest.FindChest` (`Chest.cs:513-520`): the store index at the coords, or
-/// `None` for the C# `-1`. The C#'s O(1) `_chestsByCoords` dict becomes a
-/// linear scan (code-shape-free; at most [`MAX_CHESTS`] entries on a cold
-/// path).
+/// `Chest.FindChest` (`Chest.cs:509-516`, 1.4.6.2): the store index registered
+/// in `_chestsByCoords`, or `None` for the C# `-1`. The C#'s O(1) dictionary
+/// becomes a linear scan (code-shape-free; at most [`MAX_CHESTS`] entries on a
+/// cold path); a removed slot (null `Main.chest[]` entry) and a survivor whose
+/// dictionary key was deleted by a duplicate's `RemoveChest` ([`WorldChest::
+/// unfindable`]) both miss, like the C# map's absent key.
 pub(crate) fn find_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize> {
     chests
         .iter()
-        .position(|c| !is_removed(c) && c.tile == (x, y))
+        .position(|c| !is_removed(c) && !c.unfindable && c.tile == (x, y))
 }
 
 /// W4-d58: the draw-side `_chestPositions` lookup
@@ -212,7 +226,11 @@ pub(crate) fn chest_frame_key(chests: &[WorldChest]) -> u64 {
 /// coords (`Chest.cs:529-533`, the collision rule) or because the store is
 /// full ([`MAX_CHESTS`]). Removed slots are null and are reused first.
 pub(crate) fn find_empty_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize> {
-    if find_chest(chests, x, y).is_some() {
+    // `Chest.FindEmptyChest` (`Chest.cs:522-541`) walks the `Main.chest`
+    // ARRAY for the coordinate collision — not the `_chestsByCoords`
+    // dictionary `Chest.FindChest` reads — so a duplicate-load survivor whose
+    // dictionary key was removed still blocks the coordinate.
+    if chests.iter().any(|c| !is_removed(c) && c.tile == (x, y)) {
         return None;
     }
     match chests.iter().position(is_removed) {
@@ -691,12 +709,16 @@ fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
 
 /// `LoadChests:2754-2771`'s item build: a stored record is
 /// `item.netDefaults(type); item.stack = num6; item.Prefix(prefix)`. The
-/// type-range guard of `SetDefaults` (`Item.cs:49929-49932`: a type at or past
-/// `ItemID.Count` turns to air) runs here, before the exploit fix-ups — the
-/// C# order. An unregistered kind (none in 1.4.5.8) reads as air too.
-/// `netDefaults`'s negative-id switch (`Item.cs:1208-1356`) maps the legacy
-/// ids −1..−48 to their real items ([`registry::net_default`]); any other
-/// negative has no switch arm and stays the fresh air item.
+/// type-range guard of `SetDefaults` (`Item.cs:40861-40864`: a type at or past
+/// `ItemID.Count` turns to air) runs here, as does `netDefaults`'s negative-id
+/// switch (`Item.cs:1208-1361`: the legacy ids −1..−48 map to their real items
+/// via [`registry::net_default`]; any other negative has no switch arm and
+/// stays the fresh air item). The stack is written AFTER `netDefaults`
+/// (`WorldFile.cs:2794`/`:2801`), so a type-0 slot KEEPS the loaded stack and
+/// re-saves as `(stack, type 0, prefix)` (`SaveChests:1693-1698`;
+/// `FixAgainstExploit:41687-41690` clamps it to maxStack 9999, never to air);
+/// `Item.Prefix` refuses prefixes on type 0 (`Item.cs:509-512`), so the prefix
+/// stays 0 (a20-104). A record with `stack <= 0` is the bare air record.
 ///
 /// KNOWN DEVIATION (c0542/a12-040): C# `item.Prefix(reader.ReadByte())`
 /// (`Item.cs:504-613`) also rejects a rollable prefix whose stat multipliers
@@ -709,43 +731,53 @@ fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
 /// [`fix_against_exploit`] reset only out-of-table prefixes; closing this
 /// needs the load-time RNG threaded through `from_wld`.
 fn slot_from_wld(rec: &WldChestSlot) -> ItemSlot {
-    let kind = if rec.kind < 0 {
-        let Ok(neg) = i16::try_from(rec.kind) else {
-            return EMPTY_SLOT;
-        };
-        registry::net_default(neg)
-    } else {
-        match u16::try_from(rec.kind) {
-            Ok(kind) => kind,
-            Err(_) => return EMPTY_SLOT,
-        }
-    };
-    if kind == 0 || rec.stack <= 0 || registry::get(kind).is_none() {
-        return EMPTY_SLOT;
+    if rec.stack <= 0 {
+        return EMPTY_SLOT; // bare `i16 0` — `new Item()` (type 0, stack 0)
     }
+    let kind = if rec.kind < 0 {
+        // `Item.netDefaults` negative switch (`Item.cs:1208-1361`): any
+        // negative without a case leaves the fresh `new Item()` type 0.
+        i16::try_from(rec.kind).map_or(0, registry::net_default)
+    } else {
+        // `SetDefaults` folds `type >= ItemID.Count` to 0 (`Item.cs:40861-
+        // 40864`); the generated registry is contiguous 0..ITEMS.len(), so a
+        // missing row is the out-of-range fold too.
+        u16::try_from(rec.kind)
+            .ok()
+            .filter(|k| registry::get(*k).is_some())
+            .unwrap_or(0)
+    };
     ItemSlot {
         kind,
         name: registry::name(kind),
         count: rec.stack as u32,
-        prefix: rec.prefix as u16,
+        // `Item.Prefix(byte)` on type 0 refuses and leaves prefix 0
+        // (`Item.cs:509-512`); the in-table re-roll deviation is above.
+        prefix: if kind == 0 { 0 } else { rec.prefix as u16 },
     }
 }
 
-/// `LoadChests:2781-2796`: the duplicate `(x, y)` removal. The C# walks `l`
+/// `LoadChests:2815-2830`: the duplicate `(x, y)` removal. The C# walks `l`
 /// ascending, keeps the FIRST chest at a position and removes every later one
 /// (`Chest.RemoveChest(l)`) — so the survivor is the earliest record, not the
-/// last as a naive dedup would pick.
+/// last as a naive dedup would pick. `RemoveChest` (`Chest.cs:128-136`) also
+/// runs `_chestsByCoords.Remove(new Point(chest.x, chest.y))`; the duplicate's
+/// coords are the survivor's, so the key `Chest.Assign` (`Chest.cs:108-112`)
+/// attached to the survivor is deleted and the dictionary is never rebuilt:
+/// `Chest.FindChest` (`Chest.cs:509-516`) misses the survivor ([`WorldChest::
+/// unfindable`]).
 fn drop_duplicate_positions(chests: &mut Vec<WorldChest>) {
-    let mut kept: Vec<(i32, i32)> = Vec::new();
+    let mut kept: Vec<((i32, i32), usize)> = Vec::new();
     for i in 0..chests.len() {
         if is_removed(&chests[i]) {
             continue;
         }
         let at = chests[i].tile;
-        if kept.contains(&at) {
+        if let Some(first) = kept.iter().find(|&&(t, _)| t == at).map(|&(_, i)| i) {
             remove_chest(chests, i); // `LoadChests:2789`
+            chests[first].unfindable = true; // `Chest.RemoveChest:128-136`
         } else {
-            kept.push(at); // `LoadChests:2793`
+            kept.push((at, i)); // `LoadChests:2793`
         }
     }
 }
@@ -975,11 +1007,14 @@ pub fn to_wld(chests: &[WorldChest]) -> Vec<WldChest> {
 /// count above `i16::MAX` wraps exactly as the C# unchecked cast does (no
 /// legit store reaches it: `maxStack` caps at 9999).
 fn slot_to_wld(slot: ItemSlot) -> WldChestSlot {
-    // `SaveChests:1658-1660` — a null slot OR an
+    // `SaveChests:1684-1698` — a null slot OR an
     // `ItemsThatShouldNotBeInInventory` kind writes the bare `i16 0`
     // (`ItemID.Sets.ItemsThatShouldNotBeInInventory`, the same
     // [`banned_in_inventory`] set the loader's `FixAgainstExploit` drops).
-    if slot.kind == 0 || slot.count == 0 || banned_in_inventory(slot.kind) {
+    // There is NO `type == 0` term: a type-0 slot with a positive stack still
+    // writes `stack` + `(type 0, prefix)` (`:1693-1698`, a20-104), so only the
+    // stack-0 air is the bare `i16 0`.
+    if slot.count == 0 || banned_in_inventory(slot.kind) {
         return WldChestSlot::default();
     }
     WldChestSlot {
@@ -2007,24 +2042,25 @@ fn force_close(app: &mut App) -> u32 {
     11
 }
 
-/// W4-g61 wiring — `Player.ChestChangeEvents` (`Player.cs:28760-28775`, called
-/// from `Player.Update` `:25384`): the close edge (`chest == -1 && lastChest >=
-/// 0`) runs `NPC.BigMimicSummonCheck` on the just-closed chest (the key-summon);
-/// the open edge (`lastChest != chest && chest >= 0`) runs `Projectile.GasTrapCheck`
-/// (the gas-trap item 5346 — unported, a cited skip) + the glow clear. `lastChest`
-/// latches to `chest` at the end. The `netMode != 1` gate folds to the SP/host
-/// path (the client never runs it). The port runs this at the player-tick tail
-/// beside `tick_open` (the C# call sits inside `Player.Update`, after the
-/// movement/hurt block — the per-tick container probe).
+/// W4-g61 wiring — `Player.ChestChangeEvents` (`Player.cs:28994-29013`, called
+/// from `Player.Update` `:25565`): the close edge (`chest == -1 && lastChest >=
+/// 0 && Main.chest[lastChest] != null`) runs `NPC.BigMimicSummonCheck` on the
+/// just-closed chest (the key-summon); the open edge (`lastChest != chest &&
+/// chest >= 0 && Main.chest[chest] != null`) runs `Projectile.GasTrapCheck`
+/// (the gas-trap item 5346 — unported, a cited skip) + the glow clear.
+/// `lastChest` latches to `chest` at the end. The `netMode != 1` gate folds to
+/// the SP/host path (the client never runs it). The port runs this at the
+/// player-tick tail beside `tick_open` (the C# call sits inside `Player.Update`,
+/// after the movement/hurt block — the per-tick container probe).
 pub(crate) fn chest_change_events(app: &mut App) {
     if matches!(app.net, crate::app::NetRole::Client(_)) {
-        return; // `Main.netMode != 1` (`:28762`)
+        return; // `Main.netMode != 1` (`Player.cs:28996`)
     }
     let (chest, last_chest) = app
         .player
         .as_ref()
         .map_or((-1, -1), |p| (p.chest, p.last_chest));
-    // `:28764-28767`: the close edge — the just-closed chest's coords. The
+    // `:28998-29003`: the close edge — the just-closed chest's coords. The
     // coords copy out before the summon (the `world_chests` borrow must end
     // before `big_mimic_summon_check`'s whole-app `&mut`).
     let close_coords = if chest == -1 && last_chest >= 0 {
@@ -2038,14 +2074,22 @@ pub(crate) fn chest_change_events(app: &mut App) {
     if let Some((x, y)) = close_coords {
         big_mimic_summon_check(app, x, y);
     }
-    // `:28768-28772`: the open edge — `GasTrapCheck` (the gas-trap item 5346,
-    // `Projectile.cs:41242-41290`) is unported (no gas-trap projectile family);
-    // `ItemSlot.forceClearGlowsOnChest` arms the next glow decay.
-    if chest != last_chest && chest >= 0 {
+    // `:29004-29010`: the open edge — `lastChest != chest && chest >= 0 &&
+    // Main.chest[chest] != null`. `GasTrapCheck` (`Projectile.cs:41242-41290`)
+    // is unported (no gas-trap projectile family); the `Main.chest[chest] !=
+    // null` guard keeps a missing/removed slot from arming the glow clear
+    // (`ItemSlot.forceClearGlowsOnChest`, `:29009`).
+    if chest != last_chest
+        && chest >= 0
+        && app
+            .world_chests
+            .get(chest as usize)
+            .is_some_and(|c| !is_removed(c))
+    {
         app.slot_glow.force_clear_chest = true;
     }
     if let Some(p) = app.player.as_mut() {
-        p.last_chest = p.chest; // `:28773`
+        p.last_chest = p.chest; // `:29011`
     }
 }
 
@@ -3016,14 +3060,44 @@ pub(crate) fn rename_submit(app: &mut App, text: &str) -> u32 {
     12
 }
 
-/// The `editedChestName` client flush (`Player.cs:33097-33101`, the dresser
-/// twin `:32883-32887`; `Main.TrySyncingMyPlayer`'s close-transition send
-/// `Main.cs:17575-17593` is the same seam): a pending rename rides the NEXT
+/// `NetMessage.cs:887-919` case 33's name byte + text, shared by the two
+/// `SendData(33)` arms of the pending rename: a live source chest (the
+/// `number2 == 1f` arm, `Main.cs:17862`/`:17581`, open-click
+/// `Player.cs:33199`/`:33413`) writes the UTF-16 code-unit count
+/// `text5.Length` (`:901`) — an empty or >-20 name turns into the 255 refusal
+/// byte (`:902-905`) with no text, else `1..=20` carries the text (`:906-909`);
+/// a missing/null source (`Main.cs:17864-17867` else arm: `SendData(33, ...,
+/// null, ..., number2 = 0f)`) writes the nameless `name_len == 0`. Returns
+/// `(name_len, name)`.
+fn chest_flush_name(chests: &[WorldChest], name_src: i32) -> (u8, String) {
+    let src = if name_src >= 0 {
+        chests.get(name_src as usize).filter(|c| !is_removed(c))
+    } else {
+        None
+    };
+    let Some(src) = src else {
+        return (0, String::new()); // `Main.cs:17866` — nameless 33 (`num14 = 0`)
+    };
+    let name = src.name.clone();
+    // `NetMessage.cs:901`: `num14 = (byte)text5.Length` — .NET's
+    // `string.Length` is UTF-16 code units (an astral char counts 2).
+    let len = name.encode_utf16().count();
+    if len == 0 || len > 20 {
+        (255, String::new()) // `NetMessage.cs:902-905` — the 255 refusal byte
+    } else {
+        (len as u8, name) // `NetMessage.cs:906-909`
+    }
+}
+
+/// The `editedChestName` client flush (`Player.cs:33197-33201`, the dresser
+/// twin `:33411-33415`; `Main.TrySyncingMyPlayer`'s close-transition send
+/// `Main.cs:17856-17874` is the same seam): a pending rename rides the NEXT
 /// `33 SyncPlayerChest` — the CURRENT open index with the stored name
 /// (`NetMessage.SendData(33, ..., NetworkText.FromLiteral(name), chest, 1f)`,
-/// the `number2 == 1f` name arm `NetMessage.cs` case 33: length 1..=20 writes
-/// the text, an empty or too-long name writes the 255 refusal byte). The
-/// flag clears on the send. Client-only (`Main.netMode == 1`); the host and
+/// the `number2 == 1f` name arm `NetMessage.cs:887-919`: length 1..=20 writes
+/// the text, an empty or too-long name writes the 255 refusal byte; a null
+/// source chest is the nameless `number2 == 0f` 33, `Main.cs:17864-17867`).
+/// The flag clears on the send. Client-only (`Main.netMode == 1`); the host and
 /// single player never latch it. S1-P-i43.
 pub(crate) fn flush_edited_chest_name(app: &mut App) {
     let Some(p) = app.player.as_ref() else {
@@ -3038,16 +3112,10 @@ pub(crate) fn flush_edited_chest_name(app: &mut App) {
     // `Main.chest[player.chest]` — the LAST-SYNCED index (`Main.cs:17581`),
     // the chest the rename landed on before the close.
     let name_src = if chest >= 0 { chest } else { p.prev_synced_chest };
-    let name = if name_src >= 0 {
-        chest_name(app, name_src).to_string()
-    } else {
-        String::new() // `Main.cs:17585-17587` — the null-chest arm sends no name
-    };
+    let (name_len, name) = chest_flush_name(&app.world_chests, name_src);
     // The writer's coords (`NetMessage.cs` case 33): `number > -1` reads the
     // chest's tile, else 0/0.
     let (cx, cy) = if chest > -1 { (p.chest_x, p.chest_y) } else { (0, 0) };
-    let len = name.chars().count();
-    let name_len = if len == 0 || len > 20 { 255 } else { len as u8 };
     if let crate::app::NetRole::Client(client) = &app.net {
         client.send(&crate::net::C2s::PlayerChest(crate::net::PlayerChest {
             chest: chest as i16,
@@ -3058,7 +3126,7 @@ pub(crate) fn flush_edited_chest_name(app: &mut App) {
         }));
     }
     if let Some(p) = app.player.as_mut() {
-        p.edited_chest_name = false; // `:33100`
+        p.edited_chest_name = false; // `Player.cs:33200`
     }
 }
 
@@ -4950,9 +5018,52 @@ mod tests {
         assert_eq!(chests[4].tile, (50, 60));
         // A removed slot reads as absent (`Chest.RemoveChest:132-141`).
         assert_eq!(chest_slots(&chests, 2), None);
-        assert_eq!(find_chest(&chests, 10, 18), Some(0));
+        // c0541 — the survivor is still a live `Main.chest[]` slot...
+        assert_eq!(chest_slots(&chests, 0).map(|s| s.len()), Some(2));
+        // ...but `Chest.RemoveChest(l)` (`Chest.cs:128-136`) removed the
+        // `_chestsByCoords` key `Chest.Assign` (`:108-112`) attached to it, so
+        // `Chest.FindChest` (`:509-516`) misses the duplicated coords; the
+        // unique coords still resolve.
+        assert_eq!(find_chest(&chests, 10, 18), None);
+        assert_eq!(find_chest(&chests, 30, 40), None);
+        assert_eq!(find_chest(&chests, 50, 60), Some(4));
         // The store still round-trips only the survivors.
         assert_eq!(to_wld(&chests).len(), 3);
+    }
+
+    /// c0541 — `LoadChests:2815-2830` + `Chest.RemoveChest:128-136`: the
+    /// duplicate removal deletes the `_chestsByCoords` entry keyed by the
+    /// duplicated coords (the SURVIVOR's `Assign` entry), so `FindChest` misses
+    /// the survivor while `Main.chest` keeps it. `Chest.FindEmptyChest:522-541`
+    /// still scans the array (the coords stay blocked), and `SaveChests` still
+    /// writes the survivor; a fresh load rebuilds the dictionary.
+    #[test]
+    fn c0541_duplicate_removal_drops_the_survivor_from_the_coords_index() {
+        let records = vec![
+            wld_chest(10, 18, "First", 2, vec![wld_slot(9, 1, 0)]),
+            wld_chest(10, 18, "Second", 2, vec![wld_slot(9, 2, 0)]),
+        ];
+        let chests = from_wld(&records);
+        assert_eq!(chests.len(), 2);
+        assert_eq!(chests[0].name, "First");
+        assert!(
+            chests[0].unfindable,
+            "the survivor's dictionary key was deleted"
+        );
+        assert_eq!(chests[1].tile, REMOVED_TILE);
+        assert_eq!(find_chest(&chests, 10, 18), None);
+        assert_eq!(find_empty_chest(&chests, 10, 18), None, "FindEmptyChest scans Main.chest");
+        assert_eq!(
+            to_wld(&chests),
+            vec![wld_chest(10, 18, "First", 2, vec![wld_slot(9, 1, 0)])],
+            "Main.chest[0] is non-null: SaveChests writes it"
+        );
+        let reloaded = from_wld(&to_wld(&chests));
+        assert_eq!(
+            find_chest(&reloaded, 10, 18),
+            Some(0),
+            "the re-saved single record re-assigns the dictionary entry"
+        );
     }
 
     /// DW-3.2 — `Chest.FixLoadedData:3664` → `Item.FixAgainstExploit:49489`
@@ -4990,12 +5101,27 @@ mod tests {
         );
     }
 
-    /// DW-3.2 — the `netDefaults` type-range guard (`Item.cs:49929-49932`): a
-    /// type at or past `ItemID.Count` turns to air before the fix-ups run.
+    /// DW-3.2 / a20-104 — `SetDefaults`'s type-range fold (`Item.cs:40861-
+    /// 40864`: `if (type >= ItemID.Count) type = 0;` then `:40875-40878`
+    /// `if (type == 0) stack = 0;`), followed by `LoadChests:2793-2794`'s
+    /// `item.stack = num6` AFTER `netDefaults`. The slot is type 0 (air by
+    /// `Item.IsAir`) but KEEPS the loaded stack and `SaveChests:1693-1698`
+    /// writes `(stack, type 0, prefix)` — not the bare `i16 0`.
     #[test]
     fn test_DW_3_2_an_out_of_range_item_drops_to_air() {
         let records = vec![wld_chest(10, 18, "", 2, vec![wld_slot(999_999, 5, 0)])];
-        assert_eq!(from_wld(&records)[0].slots[0], EMPTY_SLOT);
+        let chests = from_wld(&records);
+        let s = chests[0].slots[0];
+        assert_eq!(s.kind, 0, "`type >= ItemID.Count` folds to 0");
+        assert_eq!(s.count, 5, "`item.stack = num6` lands after the fold");
+        assert_eq!(s.prefix, 0, "`Item.Prefix` refuses on type 0");
+        assert!(s.is_air(), "type 0 is air (`Item.IsAir`)");
+        // The re-save keeps the positive stack + (type 0, prefix) pair.
+        assert_eq!(
+            to_wld(&chests),
+            vec![wld_chest(10, 18, "", 2, vec![wld_slot(0, 5, 0)])],
+            "SaveChests writes stack + type 0 + prefix (`:1693-1698`)"
+        );
     }
 
     /// DW-3.2 — the legacy negative-stack record (`LoadChests:2764-2769`):
@@ -5907,8 +6033,11 @@ mod tests {
         );
     }
 
-    /// c0542 — `Item.netDefaults` maps legacy negative ids −1..−48 to their
-    /// real items (`Item.cs:1208-1356`), and anything else stays air.
+    /// c0542 / a20-104 — `Item.netDefaults` maps legacy negative ids −1..−48 to
+    /// their real items (`Item.cs:1208-1361`); anything else has no switch arm
+    /// and stays the fresh type-0 item, and `LoadChests:2794`/`:2801` writes
+    /// the loaded stack onto it, so the slot keeps `kind == 0` with the stack
+    /// (air by `Item.IsAir`, re-saved as `(stack, 0, 0)` by `SaveChests:1693-1698`).
     #[test]
     fn f029_negative_wld_kinds_map_through_net_defaults() {
         let records = vec![wld_chest(
@@ -5919,7 +6048,7 @@ mod tests {
             vec![
                 wld_slot(-1, 5, 0),  // -1 -> 3521 (Gold Pickaxe)
                 wld_slot(-48, 2, 0), // -48 -> 3480 (Platinum Bow)
-                wld_slot(-49, 2, 0), // outside the table -> air
+                wld_slot(-49, 2, 0), // outside the table -> fresh type-0 item
             ],
         )];
         let chests = from_wld(&records);
@@ -5928,6 +6057,120 @@ mod tests {
         assert_eq!(slots[0].count, 5);
         assert_eq!(slots[1].kind, 3480);
         assert_eq!(slots[1].count, 2);
-        assert_eq!(slots[2], EMPTY_SLOT);
+        assert_eq!(slots[2].kind, 0);
+        assert_eq!(slots[2].count, 2, "the loaded stack survives on the type-0 item");
+        assert!(slots[2].is_air(), "type 0 is air (`Item.IsAir`)");
+    }
+
+    /// c0545 — `Player.ChestChangeEvents` (`Player.cs:29004-29010`): the open
+    /// edge is gated on `Main.chest[chest] != null` before it arms
+    /// `ItemSlot.forceClearGlowsOnChest`; a removed slot is the C# null, while
+    /// `lastChest = chest` (`:29011`) still latches.
+    #[test]
+    fn c0545_open_edge_requires_a_live_chest_slot() {
+        // No store entry at the open index: the guard holds.
+        let mut app = interact_app(world());
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        assert!(
+            !app.slot_glow.force_clear_chest,
+            "a null Main.chest[0] never arms the glow clear"
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().last_chest,
+            0,
+            "lastChest latches outside the edge"
+        );
+
+        // A removed (tombstone) slot is the C# null.
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: REMOVED_TILE,
+            ..Default::default()
+        });
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        assert!(
+            !app.slot_glow.force_clear_chest,
+            "a removed slot is guarded like Main.chest[chest] == null"
+        );
+
+        // A live chest at the open index arms it.
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            ..Default::default()
+        });
+        {
+            let p = app.player.as_mut().unwrap();
+            p.chest = 0;
+            p.last_chest = -1;
+        }
+        chest_change_events(&mut app);
+        assert!(
+            app.slot_glow.force_clear_chest,
+            "the live chest open edge arms forceClearGlowsOnChest"
+        );
+        assert_eq!(app.player.as_ref().unwrap().last_chest, 0);
+    }
+
+    /// c0549 — `flush_edited_chest_name`'s `33` name byte follows
+    /// `NetMessage.cs:901`: `num14 = (byte)text5.Length` — .NET `string.Length`
+    /// counts UTF-16 code units (an astral char is 2), so 10 emoji = 20 units
+    /// pass and 11 = 22 refuse with 255; an existing chest with the empty name
+    /// is the 255 refusal (`:902-905`); a missing/removed source is the
+    /// nameless `name_len == 0` (`Main.cs:17864-17867` else arm, `number2 = 0f`).
+    #[test]
+    fn c0549_flush_name_uses_utf16_length_and_nameless_null_arm() {
+        let mut chests = vec![
+            WorldChest {
+                tile: (10, 18),
+                name: "😀".into(),
+                max_items: DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            },
+            WorldChest {
+                tile: (30, 40),
+                name: String::new(),
+                max_items: DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            },
+            WorldChest {
+                tile: REMOVED_TILE,
+                name: "Dead".into(),
+                ..Default::default()
+            },
+        ];
+        // One Rust char, two UTF-16 code units (`string.Length == 2`).
+        assert_eq!(chests[0].name.chars().count(), 1);
+        assert_eq!(chest_flush_name(&chests, 0), (2, "😀".to_string()));
+        // An existing chest with the empty name keeps the 255 refusal.
+        assert_eq!(chest_flush_name(&chests, 1), (255, String::new()));
+        // Missing / removed / negative source: the nameless 33, not 255.
+        assert_eq!(chest_flush_name(&chests, 2), (0, String::new()));
+        assert_eq!(chest_flush_name(&chests, 7), (0, String::new()));
+        assert_eq!(chest_flush_name(&chests, -1), (0, String::new()));
+        // 20 UTF-16 units fit; 21 refuse.
+        chests[1].name = "a".repeat(20);
+        assert_eq!(chest_flush_name(&chests, 1), (20, "a".repeat(20)));
+        chests[1].name = "a".repeat(21);
+        assert_eq!(chest_flush_name(&chests, 1), (255, String::new()));
+        // 10 astral chars = 20 UTF-16 units (accepted), 11 = 22 (refused).
+        chests[1].name = "😀".repeat(10);
+        assert_eq!(chest_flush_name(&chests, 1), (20, "😀".repeat(10)));
+        chests[1].name = "😀".repeat(11);
+        assert_eq!(
+            chest_flush_name(&chests, 1),
+            (255, String::new()),
+            "22 UTF-16 units refuse even though chars() == 11"
+        );
     }
 }
