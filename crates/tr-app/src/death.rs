@@ -822,6 +822,81 @@ pub fn on_player_death_attributed(
     death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot))
 }
 
+/// `KillMe`'s post-DropItems particle block: the six head/body/leg velocity
+/// rolls (`Player.cs:39275-39280`) then `KillMe_DustExplosion` (`:39287` →
+/// `:39409-39439`). The port has no head/body/leg gore velocity fields; the
+/// six draws are consumed to keep the C# stream order. The 100-dust burst
+/// runs `Dust.NewDust` over the player's box at `2*hitDirection, -2` with
+/// the stoned/frost/bone/default type ladder (1/135/26/5).
+fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
+    // `:39275-39280`: headVelocity.Y, bodyVelocity.Y, legVelocity.Y, then
+    // headVelocity.X, bodyVelocity.X, legVelocity.X.
+    {
+        let rng = stream.rngs(&mut app.rngs);
+        for _ in 0..3 {
+            let _ = rng.next_range(-40, -10); // * 0.1f
+        }
+        for _ in 0..3 {
+            let _ = rng.next_range(-20, 21); // * 0.1f + 2 * hitDirection
+        }
+    }
+    // `:39281-39286`: the stoned positions zero — draw-free, and the port has
+    // no head/body/leg positions to clear.
+    let (w, h, stoned, frost, bone, hit_dir) = app.player.as_ref().map_or(
+        (
+            crate::player::WIDTH as i32,
+            crate::player::HEIGHT as i32,
+            false,
+            false,
+            false,
+            0,
+        ),
+        |p| {
+            (
+                p.width as i32,
+                p.height as i32,
+                p.stoned,
+                p.frost_armor,
+                p.bone_armor,
+                p.death_hit_dir,
+            )
+        },
+    );
+    // `KillMe_DustExplosion` (`:39409-39439`): 100 iterations of the
+    // stoned → frost → bone → default ladder; every branch is one
+    // `Dust.NewDust(position, width, height, type, 2*hitDirection, -2f)`
+    // (the default arm's `velocity *= 1; scale *= 1; fadeIn *= 0` change
+    // no draw and `new_dust` already seeds `fade_in = 0`).
+    let dust_type = if stoned {
+        1
+    } else if frost {
+        135
+    } else if bone {
+        26
+    } else {
+        5
+    };
+    let speed_x = 2.0 * hit_dir as f32;
+    let ctx = app.spawn_ctx();
+    for _ in 0..100 {
+        let rng = stream.rngs(&mut app.rngs);
+        app.dust.new_dust(
+            rng,
+            &ctx,
+            &app.world,
+            Vec2::new(x, y),
+            w,
+            h,
+            dust_type,
+            speed_x,
+            -2.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+    }
+}
+
 /// `KillMe`'s in-order body (`Player.cs:38846-38945`): the coin count and the
 /// `lostCoins` booking before `DropItems` (`:38849-38853`), the drops
 /// (`:38863`), the hardcore penalty (`:38864-38867`), the death text
@@ -885,6 +960,15 @@ fn death_pipeline(
             let _ = app.notify_progression_net(35);
         }
     }
+    // `:39247` PlayDeathSound draws no RNG on the default case (the port's
+    // death cue plays in the player pass, `world_sim/player.rs:3174`).
+    // `:39275-39287` — the six head/body/leg velocity rolls then the
+    // `KillMe_DustExplosion` burst, AFTER `DropItems`/hardcore and BEFORE
+    // `GetDeathText` (`:39300`), `DropCoins` (`:39314`) and
+    // `DropTombstone` (`:39326`) (c0599). The tenth-anniversary confetti
+    // (`:39248-39274`) still runs at the `world_sim/npcs.rs` caller seam
+    // after this pipeline (cross-file move pending; c0599 PARTIAL).
+    killme_velocity_and_dust(app, x, y, stream);
     // `:38919` — `GetDeathText`: the variant roll happens AFTER the drops
     // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...) and on the
     // SAME `stream` (`global` for the net `118`→`KillMe` path, `UpdatePlayers`
@@ -903,6 +987,16 @@ fn death_pipeline(
             match reason_names {
                 Some(ctx) => reason_death_text(&ctx, &name, rng),
                 None => {
+                    // `Lang.cs:1070` — `RandomFromCategory("DeathTextGeneric")`
+                    // is drawn UNCONDITIONALLY before the family switch
+                    // (`:1085-1149`), even for the single-variant rows and the
+                    // `ByOther(4)` Slain arm. The DoT row helper below only
+                    // rolls the variant (`Lang.cs:1088-1145`), so the generic
+                    // draw lands here (c0599).
+                    let generic_size = crate::lang::category_size("DeathTextGeneric");
+                    if generic_size > 0 {
+                        let _ = rng.next_max(generic_size as i32);
+                    }
                     let dot = match pending {
                         Some(PendingDeath::Dot(dot)) => Some(dot),
                         _ => None,
@@ -1176,6 +1270,39 @@ mod revenge_tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use tr_core::UnifiedRandom;
 
+    /// The twin of `KillMe`'s post-DropItems draws (c0599): the six
+    /// head/body/leg velocity rolls (`Player.cs:39275-39280`) then the
+    /// 100 `KillMe_DustExplosion` `Dust.NewDust` calls (`:39409-39439`,
+    /// default type 5: the six default-block draws each).
+    fn killme_post_drop_draws(rng: &mut UnifiedRandom) {
+        for _ in 0..3 {
+            rng.next_range(-40, -10);
+        }
+        for _ in 0..3 {
+            rng.next_range(-20, 21);
+        }
+        for _ in 0..100 {
+            rng.next_max(crate::player::WIDTH as i32 - 4);
+            rng.next_max(crate::player::HEIGHT as i32 - 4);
+            rng.next_range(-20, 21);
+            rng.next_range(-20, 21);
+            rng.next_max(3);
+            rng.next_range(-20, 21);
+        }
+    }
+
+    /// The twin of `DropTombstone`'s roll + launch draws (`Player.cs:39108-
+    /// 39137`: the |vx| >= 2 retry loop, Next(6), then the launch pair).
+    fn tombstone_roll_launch_draws(rng: &mut UnifiedRandom) {
+        let mut tvx = rng.next_range(-35, 36) as f32 * 0.1;
+        while tvx > -2.0 && tvx < 2.0 {
+            tvx += rng.next_range(-30, 31) as f32 * 0.1;
+        }
+        rng.next_max(6);
+        rng.next_range(10, 30);
+        rng.next_range(-40, -20);
+    }
+
     #[test]
     fn value_to_coins_skips_the_zero_denominations() {
         // `Main.ValueToCoins` (`Main.cs:55220-55264`): the greedy split, the
@@ -1304,6 +1431,7 @@ mod revenge_tests {
             expect.next_range(-20, 21);
             expect.next_range(-20, 1);
         }
+        killme_post_drop_draws(&mut expect);
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
         while tvx >= -2.0 && tvx <= 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
@@ -1316,7 +1444,7 @@ mod revenge_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             expect,
-            "two draws per gem drop, then the tombstone roll + launch"
+            "two draws per gem drop, the six velocity + 100-dust burst, then the tombstone roll + launch"
         );
     }
 
@@ -1338,11 +1466,13 @@ mod revenge_tests {
         app.coins = 0;
         *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(111);
         *app.rngs.global() = UnifiedRandom::new(222);
-        // The gem's two drop draws then the tombstone roll + launch pair, all
-        // on the same bare-Main.rand stream (`global`).
+        // The gem's two drop draws, then the six velocity rolls + the 100
+        // KillMe_DustExplosion dusts, then the tombstone roll + launch pair,
+        // all on the same bare-Main.rand stream (`global`).
         let mut expect = UnifiedRandom::new(222);
         expect.next_range(-20, 21);
         expect.next_range(-20, 1);
+        killme_post_drop_draws(&mut expect);
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
         while tvx > -2.0 && tvx < 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
@@ -1367,6 +1497,96 @@ mod revenge_tests {
             *app.rngs.stream(RngKey::UpdatePlayers),
             UnifiedRandom::new(111),
             "the UpdatePlayers stream is untouched on the wire path"
+        );
+    }
+
+    /// c0599 — the DoT/unattributed death text path draws the unconditional
+    /// `Language.RandomFromCategory("DeathTextGeneric")` roll (`Lang.cs:1070`)
+    /// BEFORE the variant selection, and that roll lands AFTER the six
+    /// velocity rolls + the 100-dust explosion (c0599 order).
+    #[test]
+    fn c0599_dot_death_draws_the_generic_text_roll_before_the_variant() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let new_app = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.player_name = "Tester".into();
+            app.coins = 0;
+            app.player = Some(crate::player::Player::spawn(&app.world));
+            app
+        };
+        let generic_size = crate::lang::category_size("DeathTextGeneric") as i32;
+        assert!(generic_size > 0, "the en-US DeathTextGeneric table loads");
+        // Burned (variants 4): generic Next(size), then variant Next(4) + 1.
+        let mut app = new_app();
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(333);
+        let mut expect = UnifiedRandom::new(333);
+        killme_post_drop_draws(&mut expect);
+        expect.next_max(generic_size);
+        let variant = expect.next_max(4) + 1;
+        tombstone_roll_launch_draws(&mut expect);
+        let text = on_player_death_attributed(
+            &mut app,
+            100.0,
+            100.0,
+            Some(DotDeath::Burned),
+        );
+        assert_eq!(text, death_message(DotDeath::Burned, variant, "Tester"));
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "velocity+dust, generic roll, variant roll, tombstone roll+launch"
+        );
+        // Unattributed: the generic roll still fires; no variant draw.
+        let mut app = new_app();
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(444);
+        let mut expect = UnifiedRandom::new(444);
+        killme_post_drop_draws(&mut expect);
+        expect.next_max(generic_size);
+        tombstone_roll_launch_draws(&mut expect);
+        let text = on_player_death_attributed(&mut app, 100.0, 100.0, None);
+        assert_eq!(text, slain_message("Tester"));
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "the generic roll is unconditional before the Slain row"
+        );
+    }
+
+    /// c0599 — `KillMe_DustExplosion`'s frost-armor branch (`Player.cs:
+    /// 39422-39427`) spawns type 135 (`Dust.cs:221-226` adds the extra
+    /// `Next(-10, 6)` velocity draw per dust).
+    #[test]
+    fn c0599_frost_armor_dust_explosion_uses_type_135_draws() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player_name = "Tester".into();
+        app.coins = 0;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.frost_armor = true;
+        app.player = Some(p);
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(55);
+        let mut expect = UnifiedRandom::new(55);
+        for _ in 0..3 {
+            expect.next_range(-40, -10);
+        }
+        for _ in 0..3 {
+            expect.next_range(-20, 21);
+        }
+        for _ in 0..100 {
+            expect.next_max(crate::player::WIDTH as i32 - 4);
+            expect.next_max(crate::player::HEIGHT as i32 - 4);
+            expect.next_range(-20, 21);
+            expect.next_range(-20, 21);
+            expect.next_max(3);
+            expect.next_range(-20, 21);
+            expect.next_range(-10, 6); // type 135 per-type tweak
+        }
+        tombstone_roll_launch_draws(&mut expect);
+        let _ = on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "type-135 frost-armor dust burst"
         );
     }
 

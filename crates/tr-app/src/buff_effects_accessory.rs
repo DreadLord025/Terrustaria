@@ -118,6 +118,38 @@ const IMBUE_ARMS: &[(i32, u8)] = &[
     (79, 8), // :12041 WeaponImbuePoison
 ];
 
+/// The rowless pet kinds' `Projectile.SetDefaults` slice (c0493):
+/// `(kind, width, height)`. Every arm is the same shape — aiStyle 26,
+/// netImportant, friendly, `penetrate = -1`, `timeLeft *= 5` (3600 to 18000)
+/// and the stock `tileCollide = true` (`Projectile.cs:745`).
+const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
+    (111, 18.0, 18.0),  // `Projectile.cs:2023-2032` Bunny
+    (112, 18.0, 18.0),  // `:2033-2042` Penguin
+    (334, 28.0, 28.0),  // `:4302-4311` Puppy
+    (353, 18.0, 28.0),  // `:4464-4473` Baby Grinch
+    (816, 26.0, 32.0),  // `:8023-8032` Fennec Fox
+    (821, 20.0, 36.0),  // `:8080-8089` Baby Imp
+    (825, 26.0, 32.0),  // `:8095-8104` Baby Red Panda
+    (854, 26.0, 32.0),  // `:8237-8246` Plantero
+    (858, 26.0, 20.0),  // `:8287-8296` Dynamite Kitten
+    (859, 20.0, 32.0),  // `:8297-8306` Baby Werewolf
+    (860, 20.0, 20.0),  // `:8307-8316` Shadow Mimic
+    (875, 20.0, 20.0),  // `:8444-8453` Volt Bunny
+    (884, 20.0, 20.0),  // `:8537-8546` Brain of Cthulhu pet (884-886)
+    (890, 20.0, 20.0),  // `:8572-8581` Plantera pet (889-892)
+    (891, 20.0, 20.0),  // same range block, Golem pet
+    (897, 20.0, 20.0),  // `:8617-8626` Everscream pet
+    (899, 20.0, 20.0),  // `:8640-8649` Martian pet (899-901)
+    (900, 20.0, 20.0),  // same range block, DD2 Ogre pet
+    (958, 20.0, 20.0),  // `:9101-9110` Deerclops pet
+    (959, 20.0, 20.0),  // `:9111-9120` Pig pet
+    (960, 20.0, 20.0),  // `:9121-9130` Chester
+    (998, 20.0, 20.0),  // `:9555-9564` Blue Chicken
+    (1003, 26.0, 26.0), // `:9592-9601` Spiffo
+    (1004, 26.0, 26.0), // `:9602-9611` Caveling
+    (1027, 26.0, 26.0), // `:9779-9788` Dead Cells Swarm Biter
+];
+
 /// `Player.BuffHandle_SpawnPetIfNeededAndSetTime` +
 /// `BuffHandle_SpawnPetIfNeeded` (`Player.cs:12227-12258`): pin the slot at
 /// `buffTimeToGive` (18000 for every caller in this block), set the pet flag,
@@ -147,8 +179,7 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
     // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. Every rowed
     // kind (the aiStyle-11 light pets and the aiStyle-124 pets 895/898/957
     // among them) spawns through the SetDefaults-carrying seam, which
-    // centres the box on the spawn point (`Projectile.cs:10876-10877`);
-    // the rowless pets keep the plain spawn until their rows land.
+    // centres the box on the spawn point (`Projectile.cs:10876-10877`).
     if let Some(d) = crate::projectile::proj_data(proj) {
         pool.spawn_with_data_ai_owned(
             proj,
@@ -164,15 +195,32 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
         );
         return;
     }
-    pool.spawn(
+    // The 25 rowless pet kinds: apply the SetDefaults slice locally so the
+    // NewProjectile-equivalent slot carries the C# box, lifetime, penetrate
+    // and flags and is centred on the spawn point (`Projectile.cs:10942-
+    // 10944`) instead of the bare 6x6 default (`c0493`).
+    if let Some(slot) = pool.spawn(
         proj,
         0,
-        glam::Vec2::new(cx, cy),
-        glam::Vec2::ZERO,
+        Vec2::new(cx, cy),
+        Vec2::ZERO,
         0,
         0.0,
         false,
-    );
+    ) {
+        if let Some(&(_, w, h)) = PET_ROW_DEFAULTS.iter().find(|&&(k, _, _)| k == proj) {
+            let s = &mut pool.slots_mut()[slot];
+            s.w = w;
+            s.h = h;
+            s.pos = Vec2::new(cx - w * 0.5, cy - h * 0.5);
+            s.time_left = crate::projectile::TIME_LEFT_DEFAULT * 5;
+            s.max_penetrate = -1;
+            s.penetrate = -1;
+            s.net_important = true;
+            s.friendly = true;
+            s.tile_collide = true;
+        }
+    }
 }
 
 /// The wave-C dispatch: one slot-ordered pass over the buff bar with the C#
@@ -266,8 +314,10 @@ pub fn update_accessory_buff_arms(
             // `Player.cs:11268-11306` — the fairies (27/101/102): the pet is
             // 72/86/87 by buff, but the full Red's armor set
             // (`head == 45 && body == 26 && legs == 25`, the texture ids)
-            // forces the blue fairy. The port derives the texture ids from
-            // the worn armor kinds via the item rows' head/body/leg slots.
+            // forces the blue fairy. The C# reads the DISPLAYED trio set by
+            // `PlayerFrame` (`Player.cs:36103-36105`): the effective social
+            // slot (10..12) when its `head/body/legSlot >= 0`, else the
+            // functional slot (0..2) — not the functional column directly.
             27 | 101 | 102 => {
                 p.buffs.buff_time[j] = 18000;
                 let mut proj: u16 = match buff {
@@ -278,9 +328,17 @@ pub fn update_accessory_buff_arms(
                 let slot_id = |kind: u16, f: fn(&crate::itemdata::ItemDef) -> i16| {
                     crate::registry::get(kind).map_or(-1, f)
                 };
-                let head = slot_id(p.equipped[0], |d| d.head_slot);
-                let body = slot_id(p.equipped[1], |d| d.body_slot);
-                let legs = slot_id(p.equipped[2], |d| d.leg_slot);
+                let shown = |social: usize, functional: usize, f: fn(&crate::itemdata::ItemDef) -> i16| {
+                    let s = slot_id(p.equipped[social], f);
+                    if s >= 0 {
+                        s
+                    } else {
+                        slot_id(p.equipped[functional], f)
+                    }
+                };
+                let head = shown(10, 0, |d| d.head_slot);
+                let body = shown(11, 1, |d| d.body_slot);
+                let legs = shown(12, 2, |d| d.leg_slot);
                 if head == 45 && body == 26 && legs == 25 {
                     proj = 72;
                 }
@@ -862,5 +920,83 @@ mod tests {
         assert_eq!(p.buffs.buff_time[i], 60, "the summon arm owns 161");
         let i = p.buffs.find_buff_index(108).unwrap();
         assert_eq!(p.buffs.buff_time[i], 60, "wave B owns 108");
+    }
+
+    /// c0493 — `Projectile.cs:4302-4311` (334 Puppy): the 25 rowless pet
+    /// kinds get their SetDefaults box, lifetime, penetrate and flags and the
+    /// `NewProjectile` centred position instead of the 6x6 default.
+    #[test]
+    fn c0493_rowless_pets_get_their_set_defaults_box_and_centre() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(91, 60); // Puppy → 334
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        let (cx, cy) = p.center();
+        let s = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 334)
+            .expect("the puppy spawned");
+        assert_eq!((s.w, s.h), (28.0, 28.0), "`Projectile.cs:4305-4306` box");
+        assert_eq!(s.time_left, 18000, "timeLeft *= 5 (`:4310`)");
+        assert_eq!((s.max_penetrate, s.penetrate), (-1, -1), "penetrate -1");
+        assert!(s.net_important, "netImportant (`:4304`)");
+        assert!(s.friendly && s.tile_collide, "friendly / stock tileCollide");
+        assert_eq!(
+            (s.pos.x, s.pos.y),
+            (cx - 14.0, cy - 14.0),
+            "NewProjectile centres the 28x28 box on the spawn point"
+        );
+        // 111 Bunny (buff 40): 18x18 (`Projectile.cs:2023-2032`).
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(40, 60);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        let (cx, cy) = p.center();
+        let s = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 111)
+            .expect("the bunny spawned");
+        assert_eq!((s.w, s.h), (18.0, 18.0));
+        assert_eq!(s.time_left, 18000);
+        assert_eq!((s.pos.x, s.pos.y), (cx - 9.0, cy - 9.0));
+    }
+
+    /// c0494 — `Player.cs:36103-36105` + `:11357`: the Red's-armor check
+    /// reads the DISPLAYED head/body/legs trio (effective social slot when
+    /// worn, else the functional slot), not the functional column alone.
+    #[test]
+    fn c0494_fairy_check_reads_the_displayed_armor_trio() {
+        // Social Red's set (10..12 → texture ids 45/26/25) over a non-Red
+        // functional set (89/80/76 → 1/1/1) forces the blue fairy 72.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.equipped[0] = 89;
+        p.equipped[1] = 80;
+        p.equipped[2] = 76;
+        p.equipped[10] = 666;
+        p.equipped[11] = 667;
+        p.equipped[12] = 668;
+        p.buffs.add_buff(102, 60);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        assert!(p.pet_flags[72], "displayed Red set forces the blue fairy");
+        assert!(pool.slots().iter().any(|s| s.active && s.kind == 72));
+        assert!(!p.pet_flags[87]);
+        // Functional Red's hidden under a non-Red social set: the displayed
+        // trio is 1/1/1, so buff 102 keeps the green fairy 87.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.equipped[0] = 666;
+        p.equipped[1] = 667;
+        p.equipped[2] = 668;
+        p.equipped[10] = 89;
+        p.equipped[11] = 80;
+        p.equipped[12] = 76;
+        p.buffs.add_buff(102, 60);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        assert!(p.pet_flags[87], "hidden functional Red set is not displayed");
+        assert!(pool.slots().iter().any(|s| s.active && s.kind == 87));
+        assert!(!p.pet_flags[72]);
     }
 }

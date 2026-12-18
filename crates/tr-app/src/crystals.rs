@@ -40,12 +40,19 @@
 //!   field, `player.rs` — the per-tick `ResetEffects` rebase
 //!   `statManaMax2 = statManaMax` `:18389` IS ported, unlike the life
 //!   half); `statManaMax2` → the effective `mana_max`. BOTH raise by 20.
-//! * The press-edge / per-tick machine is the SHARED
-//!   `life_fruit::permanent_upgrade_item_check` (the recall-machine
-//!   shape: StartActualUse leaves itemTime 0, the grant lands on the
-//!   press tick; autoReuse false — `Item.cs:1724-1734` stocks 29 and
+//! * The press-edge / per-tick machine is `crystal_item_check` (the
+//!   recall-machine shape: StartActualUse leaves itemTime 0, the grant lands
+//!   on the press tick; autoReuse false — `Item.cs:1724-1734` stocks 29 and
 //!   `:2669-2679` stocks 109 with `useTime 30 / useAnimation 30 /
 //!   useStyle 4`; UseSound Item4 / Item29).
+//! * The start gate is the C# `controlUseItem && releaseUseItem &&
+//!   itemAnimation == 0` pair (`Player.cs:43143`): the port's
+//!   `app.mine_released` is the `:43239` `releaseUseItem = !controlUseItem`
+//!   latch (one released frame is enough; the caller's `press_edge` pair
+//!   required two, c0592). `ItemCheck_OwnerOnlyCode`'s head gate
+//!   `!JustDroppedAnItem && IsAllowedToHoldItems` (`:43257`) is honoured
+//!   (`just_dropped_an_item`; `IsAllowedToHoldItems` folds true like the
+//!   powerups seam).
 //! * `HealEffect(20)` (`:4522-4529`) spawns the HealLife combat text
 //!   through the shared `potions::spawn_heal_text` (UpdatePlayers), and
 //!   `ManaEffect(20)` (`:4531-4538`) spawns the HealMana text inline through
@@ -53,13 +60,25 @@
 //!   `HealEffect`/`ManaEffect` (each a `CombatText.NewText`) inside `ItemCheck`
 //!   (`:45316`/`:45284`), so neither is deferred through the
 //!   `queue_mana_effect` drain.
-//! * The consume is the generic consumable tail (`:43280-43326`) via
-//!   the shared `life_fruit::consume_one` (the drink seam's TurnToAir
-//!   fold).
+//! * The consume is the generic consumable tail (`Player.cs:43691-43736`):
+//!   one stack per use, and when the stack lands at 0 the slot KEEPS its
+//!   type through the swing with `itemTime = itemAnimation` (`:43732-43735`);
+//!   `TurnToAir` runs at the `itemAnimation == 0` head (`:43234-43238`),
+//!   not on the consume tick.
+//!
+//! c0592 status: the live `update_editing` seam still calls
+//! `powerups::powerup_item_check` (which lists 29/109 in `is_powerup`) before
+//! these machines; keeping ONE owner requires dropping 29/109 from
+//! `powerups.rs` (or the crystals calls from `editing.rs`) — cross-file,
+//! tracked in the c0592 report. This module is aligned to the C# for that
+//! hand-off.
 
 use crate::app::App;
 use crate::item::ItemSlot;
-use crate::life_fruit::{consume_one, permanent_upgrade_item_check, ticks_of, use_time_secs};
+use crate::life_fruit::{ticks_of, use_time_secs};
+
+/// One 60 Hz tick in seconds (the `life_fruit.rs` constant).
+const TICK_SECS: f32 = 1.0 / 60.0;
 
 /// `ItemID.LifeCrystal` 29 (`ItemID.cs:1741`, `Player.cs:45308`).
 pub(crate) const LIFE_CRYSTAL: u16 = 29;
@@ -136,17 +155,36 @@ fn try_use_life_crystal(app: &mut App, held: ItemSlot) -> bool {
     // source shape (the dispatcher's `_ => return` arm).
     app.achievements
         .handle_special_event_life_mana(0, life_max, mana_max);
-    // `:43280-43326`: the generic consumable tail — one per use.
-    consume_one(app);
+    // `:43691-43736`: the generic consumable tail — one per use, the
+    // 0-stack type kept through the swing (`itemTime = itemAnimation`).
+    consume_crystal(app);
     true
+}
+
+/// The generic consumable tail for the crystals (`Player.cs:43691-43736`):
+/// one stack per use; on the last stack the slot KEEPS its type with count 0
+/// through the swing and `itemTime = itemAnimation` (`:43732-43735`). The
+/// `TurnToAir` happens at the `itemAnimation == 0` head (`:43234-43238`) in
+/// [`crystal_item_check`].
+fn consume_crystal(app: &mut App) {
+    let empty = {
+        let slot = &mut app.inventory[app.selected];
+        if slot.count > 0 {
+            slot.count -= 1; // `:43728-43731`
+        }
+        slot.count == 0
+    };
+    if empty {
+        app.item_time = app.swing; // `:43732-43735` itemTime = itemAnimation
+    }
 }
 
 /// The Life Crystal `ItemCheck` machine — called once per tick from
 /// `update_editing` at the permanent-item seam BEFORE the Life Fruit
 /// (`Player.cs:43595` then `:43596`). Returns true when it STARTED a use
 /// this tick (the caller consumes the tick).
-pub(crate) fn life_crystal_item_check(app: &mut App, press_edge: bool) -> bool {
-    permanent_upgrade_item_check(app, press_edge, LIFE_CRYSTAL, try_use_life_crystal)
+pub(crate) fn life_crystal_item_check(app: &mut App, _press_edge: bool) -> bool {
+    crystal_item_check(app, LIFE_CRYSTAL, try_use_life_crystal)
 }
 
 /// `ItemCheck_UseManaCrystal`'s gate + body (`Player.cs:45276-45287`),
@@ -180,8 +218,9 @@ fn try_use_mana_crystal(app: &mut App, held: ItemSlot) -> bool {
     // the full 500/200 caps (`AchievementsHelper.cs:290-296`).
     app.achievements
         .handle_special_event_life_mana(1, life_max, mana_max);
-    // `:43280-43326`: the generic consumable tail — one per use.
-    consume_one(app);
+    // `:43691-43736`: the generic consumable tail — one per use, the
+    // 0-stack type kept through the swing (`itemTime = itemAnimation`).
+    consume_crystal(app);
     true
 }
 
@@ -189,8 +228,74 @@ fn try_use_mana_crystal(app: &mut App, held: ItemSlot) -> bool {
 /// `update_editing` at the permanent-item seam AFTER the Life Fruit
 /// (`Player.cs:43596` then `:43597`). Returns true when it STARTED a use
 /// this tick (the caller consumes the tick).
-pub(crate) fn mana_crystal_item_check(app: &mut App, press_edge: bool) -> bool {
-    permanent_upgrade_item_check(app, press_edge, MANA_CRYSTAL, try_use_mana_crystal)
+pub(crate) fn mana_crystal_item_check(app: &mut App, _press_edge: bool) -> bool {
+    crystal_item_check(app, MANA_CRYSTAL, try_use_mana_crystal)
+}
+
+/// The shared Life/Mana Crystal `ItemCheck` machine (`Player.cs:43234-43238`
+/// + `:43257-43265` + `:43595-43597`). `_press_edge` is the caller's
+/// two-released-frame pair; the C# start gate (`:43143`) reads the
+/// `:43239` `releaseUseItem` latch, which the port carries as
+/// `app.mine_released` — one released frame suffices (`c0592`).
+fn crystal_item_check(
+    app: &mut App,
+    kind: u16,
+    grant: fn(&mut App, ItemSlot) -> bool,
+) -> bool {
+    let held = app.inventory[app.selected];
+    if held.kind != kind {
+        return false;
+    }
+    // `:43003-43008`: CCed / the dead player runs UpdateDead, not ItemCheck;
+    // the animation zeroes before the itemTime countdown.
+    if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        return false;
+    }
+    if held.count == 0 {
+        // `Player.cs:43234-43238`: the 0-stack slot keeps its type through
+        // the swing and only TurnsToAir once the animation reaches 0.
+        if ticks_of(app.swing) == 0 {
+            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+            app.pending_item_reuse = false;
+        }
+        return false;
+    }
+    // `:43257-43265` — `ItemCheck_OwnerOnlyCode` runs under
+    // `!JustDroppedAnItem && IsAllowedToHoldItems`; the drop latch is
+    // `Player.just_dropped_an_item` (`:5213`, cleared at the swing tail) and
+    // `IsAllowedToHoldItems` folds true (its only clearing writers are the
+    // mounts 55/56/61, which also set `noItems`).
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
+        return false;
+    }
+    if ticks_of(app.swing) > 0 {
+        // The per-tick arm (`:43595-43597` run every tick of the animation):
+        // the grant fires when ItemTimeIsZero inside the swing.
+        grant(app, held);
+        return false;
+    }
+    // `:43143`: `controlUseItem && releaseUseItem && itemAnimation == 0 &&
+    // useStyle != 0`; `app.mine_released` is `releaseUseItem = !controlUseItem`
+    // (`:43239`, the previous tick's latch). autoReuse false for 29/109.
+    if app.mine_down && !app.inventory_open && app.mine_released {
+        app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
+        app.swing = app.swing_max;
+        crate::world_sim::editing::start_swing_extras(app, held.kind);
+        app.attack_cd = app.swing_max;
+        // `ApplyItemAnimation`'s tail (`:4496`): reuseDelay = the PREFIXED
+        // instance value (the stock 29/109 rows carry 0).
+        app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
+            .map_or(0.0, |s| s.reuse_delay as f32 * TICK_SECS);
+        // StartActualUse leaves itemTime 0 → the grant fires THIS tick.
+        app.item_time = 0.0;
+        grant(app, held);
+        app.mine_target = None;
+        app.mine_timer = 0.0;
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -535,5 +640,66 @@ mod tests {
         assert!(life_crystal_item_check(&mut app, true));
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 140);
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0592 — the C# start gate (`Player.cs:43143`) reads `releaseUseItem`
+    /// (`:43239`), the previous tick's `!controlUseItem` latch: ONE released
+    /// frame opens it (the old `press_edge` pair needed two), and
+    /// `ItemCheck_OwnerOnlyCode`'s `!JustDroppedAnItem` head (`:43257`)
+    /// refuses both the start and the grant on the drop tick.
+    #[test]
+    fn c0592_the_start_gate_reads_the_release_latch_and_the_drop_gate() {
+        let mut app = rig(LIFE_CRYSTAL, 1, 100);
+        app.mine_down = true;
+        app.mine_released = true;
+        assert!(
+            life_crystal_item_check(&mut app, false),
+            "one released frame (app.mine_released) starts the use"
+        );
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
+        // Held button (releaseUseItem false) refuses even a stale edge.
+        let mut app = rig(LIFE_CRYSTAL, 1, 100);
+        app.mine_down = true;
+        app.mine_released = false;
+        assert!(!life_crystal_item_check(&mut app, true));
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 100);
+        assert_eq!(app.inventory[app.selected].count, 1);
+        // JustDroppedAnItem: no start, no swing, no grant, no consume.
+        let mut app = rig(LIFE_CRYSTAL, 3, 100);
+        app.player.as_mut().unwrap().just_dropped_an_item = true;
+        press(&mut app);
+        assert!(!life_crystal_item_check(&mut app, true));
+        assert_eq!(app.swing, 0.0, "no swing on the drop tick");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 100);
+        assert_eq!(app.inventory[app.selected].count, 3);
+    }
+
+    /// c0592 — the last crystal's consume tail (`Player.cs:43691-43736`)
+    /// keeps the 0-stack type through the swing with `itemTime = itemAnimation`
+    /// (`:43732-43735`); `TurnToAir` runs at the `itemAnimation == 0` head
+    /// (`:43234-43238`).
+    #[test]
+    fn c0592_last_crystal_keeps_the_zero_stack_through_the_swing() {
+        let mut app = mana_rig(1, 20);
+        press(&mut app);
+        assert!(mana_crystal_item_check(&mut app, true));
+        assert_eq!(app.player.as_ref().unwrap().mana_max_base, 40);
+        assert_eq!(app.inventory[app.selected].kind, MANA_CRYSTAL, "type kept");
+        assert_eq!(app.inventory[app.selected].count, 0, "last stack consumed");
+        assert_eq!(
+            ticks_of(app.item_time),
+            ticks_of(app.swing),
+            "itemTime = itemAnimation (`:43734`)"
+        );
+        assert!(app.swing > 0.0, "still mid-swing");
+        while app.swing > 0.0 {
+            app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+            app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+            mana_crystal_item_check(&mut app, false);
+        }
+        assert_eq!(
+            app.inventory[app.selected].kind, 0,
+            "TurnToAir at the itemAnimation == 0 head (`:43234-43238`)"
+        );
     }
 }
