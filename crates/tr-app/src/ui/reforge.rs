@@ -80,21 +80,11 @@ pub(crate) fn button_hover_name(slot: &ItemSlot, mouse: Vec2) -> Option<String> 
         .then(|| crate::lang::inter(19))
 }
 
-/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`)
-/// over the breakdown's `[c/HEX:text] ` snippets: four black-shadow copies
-/// at ±2 px (the `spread = 2f` default, `:333`, applied to the four
-/// `ShadowDirections`, `:376-382`/`:200-204`) then the fill, each snippet in
-/// its own colour, the gaps in the base colour — the `ui::chest` shadow
-/// convention with the snippet split the chat log does not need yet.
-fn draw_coded(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    x: f32,
-    y: f32,
-    base: [f32; 4],
-    s: &str,
-) {
-    let mut cx = x;
+/// The `[c/hex:text]` snippet split (`ParseMessage`'s colour tags): the
+/// visible chunks in order with their colour — the tag's `RRGGBB` with the
+/// base alpha, or `base` for an untagged gap.
+fn coded_chunks<'a>(s: &'a str, base: [f32; 4]) -> Vec<(&'a str, [f32; 4])> {
+    let mut out = Vec::new();
     let mut rest = s;
     while !rest.is_empty() {
         let (chunk, color, next) = if let Some(tail) = rest.strip_prefix("[c/") {
@@ -117,14 +107,65 @@ fn draw_coded(
             (&rest[..end], base, &rest[end..])
         };
         if !chunk.is_empty() {
-            let shadow = [0.0, 0.0, 0.0, color[3]];
-            for (dx, dy) in [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                text::hud_text(r, lookups, cx + dx * 2.0, y + dy * 2.0, 1.0, shadow, chunk);
-            }
-            text::hud_text(r, lookups, cx, y, 1.0, color, chunk);
-            cx += text::hud_text_width(r, lookups, chunk, 1.0);
+            out.push((chunk, color));
         }
         rest = next;
+    }
+    out
+}
+
+/// The draw commands `draw_coded` emits, in the C# order
+/// (`ChatManager.cs:351-353`): `LayoutSnippets` fixes every snippet's x
+/// (`xs`), then `DrawColorCodedStringShadow` (`:202-208`) draws **all**
+/// snippets for each of the four `ShadowDirections` × spread 2 (`:376-382`,
+/// `:333`), and only then `DrawColorCodedString` (`:220-`) draws **all**
+/// snippets' fills. The shadow colour is `baseColor.MultiplyRGBA(Color.Black)`
+/// — black with the base alpha (`:337`). Each tuple is `(x, y, color,
+/// chunk_index)`.
+fn coded_draw_ops(
+    chunks: &[(&str, [f32; 4])],
+    xs: &[f32],
+    y: f32,
+    base_alpha: f32,
+) -> Vec<(f32, f32, [f32; 4], usize)> {
+    let mut ops = Vec::with_capacity(chunks.len() * 5);
+    let shadow = [0.0, 0.0, 0.0, base_alpha];
+    // `ShadowDirections` = {-UnitX, UnitX, -UnitY, UnitY} (`ChatManager.cs:376-382`).
+    for (dx, dy) in [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        for (i, &cx) in xs.iter().enumerate() {
+            ops.push((cx + dx * 2.0, y + dy * 2.0, shadow, i));
+        }
+    }
+    for (i, ((_, color), &cx)) in chunks.iter().zip(xs.iter()).enumerate() {
+        ops.push((cx, y, *color, i));
+    }
+    ops
+}
+
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`)
+/// over the breakdown's `[c/HEX:text] ` snippets: `LayoutSnippets` lays the
+/// chunks out left-to-right, then the four black-shadow copies (`spread = 2f`,
+/// `ShadowDirections`, `:376-382`/`:200-204`) span ALL snippets, and the fill
+/// pass (`:353`) paints every snippet in its own colour — the gaps in the
+/// base colour. Unlike the earlier interleaved loop, no chunk's shadow can
+/// land over the previous chunk's fill.
+fn draw_coded(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    base: [f32; 4],
+    s: &str,
+) {
+    let chunks = coded_chunks(s, base);
+    let mut xs = Vec::with_capacity(chunks.len());
+    let mut cx = x;
+    for (chunk, _) in &chunks {
+        xs.push(cx);
+        cx += text::hud_text_width(r, lookups, chunk, 1.0);
+    }
+    for (px, py, color, i) in coded_draw_ops(&chunks, &xs, y, base[3]) {
+        text::hud_text(r, lookups, px, py, 1.0, color, chunks[i].0);
     }
 }
 
@@ -238,5 +279,49 @@ mod tests {
         assert!(button_hover_name(&held, Vec2::new(105.0, 310.0)).is_none());
         assert!(button_hover_name(&held, Vec2::new(500.0, 500.0)).is_none());
         assert!(button_hover_name(&crate::item::EMPTY_SLOT, Vec2::new(120.0, 310.0)).is_none());
+    }
+
+    /// c2557 (`ChatManager.cs:351-353`): the coded breakdown parses into its
+    /// `[c/hex:text]` chunks (plus base-coloured gaps), and the draw is two
+    /// global passes — all four shadow directions over ALL chunks
+    /// (`:202-208`, `ShadowDirections` `:376-382`), then all fills (`:353`):
+    /// chunk 1's shadow never lands over chunk 0's fill.
+    #[test]
+    fn the_coded_breakdown_lays_out_chunks_and_draws_all_shadows_before_any_fill() {
+        let base = [1.0; 4];
+        let chunks = coded_chunks("[c/f68a60:1 Copper] ", base);
+        assert_eq!(chunks.len(), 2, "copper chunk + trailing gap");
+        assert_eq!(chunks[0].0, "1 Copper");
+        assert_eq!(
+            chunks[0].1,
+            [0xf6u8 as f32 / 255.0, 0x8au8 as f32 / 255.0, 0x60u8 as f32 / 255.0, 1.0]
+        );
+        assert_eq!(chunks[1], (" ", base));
+        // Two chunks at x = 10 / 20: ops are direction-major shadows, then fills.
+        let two = [("a", [1.0, 0.0, 0.0, 1.0]), ("b", [0.0, 1.0, 0.0, 1.0])];
+        let xs = [10.0, 20.0];
+        let ops = coded_draw_ops(&two, &xs, 100.0, 1.0);
+        assert_eq!(ops.len(), 10, "4 directions x 2 chunks + 2 fills");
+        let order: Vec<usize> = ops.iter().map(|op| op.3).collect();
+        assert_eq!(order, vec![0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+        let want_pos = [
+            (8.0, 100.0),  // -UnitX: chunk 0, chunk 1
+            (18.0, 100.0),
+            (12.0, 100.0), // +UnitX
+            (22.0, 100.0),
+            (10.0, 98.0),  // -UnitY
+            (20.0, 98.0),
+            (10.0, 102.0), // +UnitY
+            (20.0, 102.0),
+        ];
+        for (i, (px, py, col, _)) in ops[..8].iter().enumerate() {
+            assert_eq!((*px, *py), want_pos[i], "shadow op {i}");
+            assert_eq!(*col, [0.0, 0.0, 0.0, 1.0], "black with the base alpha");
+        }
+        assert_eq!(
+            ops[8..].to_vec(),
+            vec![(10.0, 100.0, two[0].1, 0), (20.0, 100.0, two[1].1, 1)],
+            "fills come after every shadow"
+        );
     }
 }

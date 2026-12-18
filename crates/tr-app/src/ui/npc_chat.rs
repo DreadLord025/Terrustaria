@@ -503,20 +503,83 @@ fn draw_interactions(
     // ReportHappiness (`:529`). `DrawButtons` (`:98-156`) walks that list
     // left-to-right, so this row is Close, then the sign's Edit/Save, then
     // Purify, then Pet, then Happiness.
-    let mut labels = interactions(sign_open, edit_sign);
+    let row = interaction_row(sign_open, edit_sign, stardew, pet, happiness);
+    let labels: Vec<String> = row.iter().map(|(label, _)| label.clone()).collect();
+    let rects = interaction_rects_for_panel(lookups, panel, &labels);
+    for ((label, show_exclamation), rect) in row.iter().zip(rects.iter()) {
+        draw_interaction(r, lookups, *rect, label, pulse, mouse, *show_exclamation);
+    }
+}
+
+/// The live interaction row with each entry's `ShowExclamation` flag
+/// (`NPCInteraction.cs:7`, default `false`): CloseChat/OpenSign
+/// (`NPCInteractions.cs:515-516`), PetAnimal (`:521`) and RequestHappiness
+/// (`:529`) leave it `false`; `StardewValleyBit` (`:81`) is `true`. (The other
+/// `true` buttons — `AnglerQuest` `:135`, `RequestHome` `:316` — are not
+/// ported.)
+fn interaction_row(
+    sign_open: bool,
+    edit_sign: bool,
+    stardew: bool,
+    pet: bool,
+    happiness: bool,
+) -> Vec<(String, bool)> {
+    let mut row: Vec<(String, bool)> = interactions(sign_open, edit_sign)
+        .into_iter()
+        .map(|label| (label, false))
+        .collect();
     if stardew {
-        labels.push(crate::dryad_stardew::give_cola_button_text());
+        row.push((crate::dryad_stardew::give_cola_button_text(), true));
     }
     if pet {
-        labels.push(pet_label());
+        row.push((pet_label(), false));
     }
     if happiness {
-        labels.push(happiness_label());
+        row.push((happiness_label(), false));
     }
-    let rects = interaction_rects_for_panel(lookups, panel, &labels);
-    for (label, rect) in labels.iter().zip(rects.iter()) {
-        draw_interaction(r, lookups, *rect, label, pulse, mouse);
-    }
+    row
+}
+
+/// `DrawButtons`' exclamation-icon position (`NPCChatPanel.cs:136-139`):
+/// `vector3 + new Vector2(stringSize.X * num4, 0f) + new Vector2(8f, 0f)`.
+/// `vector3` is the (hover-shifted) text origin `px`, `stringSize` is the 0.9
+/// measurement (`w0`) scaled by `1.2/0.9` while hovered (`:126`), `num4` is
+/// `shrink`, and the y is `rectangle.Center.Y` (`rect[1] + 11`).
+fn exclamation_icon_pos(rect: [f32; 4], px: f32, w0: f32, shrink: f32, hovered: bool) -> [f32; 2] {
+    let hover_scale = if hovered { 1.2 / 0.9 } else { 1.0 };
+    [px + w0 * hover_scale * shrink + 8.0, rect[1] + rect[3] * 0.5]
+}
+
+/// `Utils.DrawNotificationIcon` (`Utils.cs:442-461`): the `UI_quickicon1`
+/// bubble — its rotation sways `sin(GlobalTimeWrappedHourly % 2 / 2 * 2π) *
+/// 2π * 0.035`, its alpha lerps White ↔ White/2 by `sin(2π * (t % 1)) * 0.5
+/// + 0.5`, origin `(w/2, h - 4)`, scale 1. Same maths as
+/// `map_npc_icons::draw_notification_icon` (private there).
+fn draw_notification_icon(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    pos: [f32; 2],
+    global_time: f32,
+) {
+    let Some(sheet) = lookups.ui_quickicon1 else {
+        return;
+    };
+    let Some(uv) = lookups.hud_uv(Some(&sheet)) else {
+        return;
+    };
+    let (w, h) = (sheet.width as f32, sheet.height as f32);
+    let amount = (std::f32::consts::TAU * (global_time % 1.0)).sin() * 0.5 + 0.5;
+    let rot = (global_time % 2.0 / 2.0 * std::f32::consts::TAU).sin()
+        * std::f32::consts::TAU
+        * 0.035;
+    // `Color.Lerp(color, value2, amount)` with `value2.A /= 2`: rgb stays 1,
+    // alpha lerps 1 → 0.5 (the byte `/2` is 127/255).
+    let a = 1.0 + (127.0 / 255.0 - 1.0) * amount;
+    let tint = [1.0, 1.0, 1.0, a];
+    let (s, c) = rot.sin_cos();
+    let (ox, oy) = (w * 0.5, h - 4.0);
+    let tl = [pos[0] - (ox * c - oy * s), pos[1] - (ox * s + oy * c)];
+    r.push_ui_sprite_rot(tl, [w, h], uv, tint, rot);
 }
 
 /// One interaction button (`DrawButtons`, `NPCChatPanel.cs:88-162`): idle
@@ -606,6 +669,10 @@ fn happiness_interaction_button(
 /// One interaction button's draw — the `DrawButtons` loop body
 /// (`NPCChatPanel.cs:108-135`).
 /// One interaction button's draw — the `DrawButtons` loop body (f22).
+/// `show_exclamation` is `NPCInteraction.ShowExclamation`
+/// (`NPCInteraction.cs:7`): the Stardew bit's tinted bubble draws at
+/// `vector3 + (stringSize.X·num4, 0) + (8, 0)` (`:136-139`).
+#[allow(clippy::too_many_arguments)]
 fn draw_interaction(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -613,6 +680,7 @@ fn draw_interaction(
     label: &str,
     pulse: UiPulse,
     mouse: Vec2,
+    show_exclamation: bool,
 ) {
     let hovered = super::in_rect(mouse, rect);
     let b = (pulse.text * 255.0) as i32;
@@ -669,6 +737,13 @@ fn draw_interaction(
         chat_color,
         label,
     );
+    if show_exclamation {
+        // `NPCChatPanel.cs:136-139`: `if (interaction.ShowExclamation)
+        // Utils.DrawNotificationIcon(spriteBatch, vector3 + new
+        // Vector2(stringSize.X * num4, 0f) + new Vector2(8f, 0f), 0f);`
+        let pos = exclamation_icon_pos(rect, px, w0, shrink, hovered);
+        draw_notification_icon(r, lookups, pos, pulse.global_time);
+    }
 }
 
 /// `Utils.EaseOutBounce` (`Utils.cs:355-358`) → `BounceEaseOut(x, 4, 2.0)`
@@ -973,6 +1048,47 @@ mod tests {
         assert_eq!(purify[1], close[1]);
         assert_eq!(purify[3], 22.0);
         assert!(purify[2] > 0.0);
+    }
+
+    /// c2550 (`NPCChatPanel.cs:136-139`, `NPCInteractions.cs:81`,
+    /// `NPCInteraction.cs:7`): among the ported interaction buttons only
+    /// `StardewValleyBit` has `ShowExclamation => true`; its icon lands at
+    /// `vector3 + (stringSize.X·num4, 0) + (8, 0)` with `stringSize` scaled by
+    /// `1.2/0.9` on hover (`:126`) and the y at `rectangle.Center.Y`.
+    #[test]
+    fn the_stardew_button_is_the_only_exclamation_and_its_icon_rides_the_hover_scale() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Flags: only the Stardew entry (index 1, after Close) is flagged.
+        let row = interaction_row(false, false, true, true, true);
+        assert_eq!(row.len(), 4, "Close, Stardew, Pet, Happiness");
+        assert_eq!(
+            row.iter().map(|(_, e)| *e).collect::<Vec<_>>(),
+            vec![false, true, false, false]
+        );
+        let plain = interaction_row(true, true, false, false, false);
+        assert!(plain.iter().all(|(_, e)| !*e), "sign row has no exclamation");
+        // Icon anchor: rect (100, 200, 72, 22), w0 = 72 at 0.9, shrink 1.
+        let rect = [100.0, 200.0, 72.0, 22.0];
+        let idle = exclamation_icon_pos(rect, 100.0, 72.0, 1.0, false);
+        assert!((idle[0] - 180.0).abs() < 1e-3, "100 + 72 + 8: {idle:?}");
+        assert_eq!(idle[1], 211.0, "rectangle.Center.Y");
+        // Hovered: px = 100 − floor(0.3·72·0.5) = 90; stringSize grows
+        // 1.2/0.9 → 72·(4/3) = 96 → 90 + 96 + 8 = 194.
+        let hov = exclamation_icon_pos(rect, 90.0, 72.0, 1.0, true);
+        assert!((hov[0] - 194.0).abs() < 1e-3, "{hov:?}");
+        assert_eq!(hov[1], 211.0);
+        // Shrink: w0 = 468 > 260 → shrink = 260/468 → rectangle.Width = 260.
+        let shrink = 260.0 / 468.0;
+        let wide = [100.0, 200.0, 260.0, 22.0];
+        let idle = exclamation_icon_pos(wide, 100.0, 468.0, shrink, false);
+        assert!((idle[0] - 368.0).abs() < 1e-3, "100 + 260 + 8: {idle:?}");
+        // Hover: px = 100 − floor(0.3·260·0.5) = 61;
+        // stringSize·num4 = 468·(1.2/0.9)·(260/468) = 346.6667.
+        let hov = exclamation_icon_pos(wide, 61.0, 468.0, shrink, true);
+        let want = 61.0 + 468.0 * (1.2 / 0.9) * shrink + 8.0;
+        assert!((hov[0] - want).abs() < 1e-3, "{hov:?} vs {want}");
+        assert_eq!(hov[1], 211.0);
     }
 
     /// W4-f22 — the sign interaction row (`NPCInteractions.cs:15-42`,

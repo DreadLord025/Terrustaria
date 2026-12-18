@@ -10,7 +10,7 @@
 /// layer never eats clicks. The two public offset vectors are the anchor
 /// knobs; `Recalculate` re-derives the renderer's anchor from the element
 /// rect every layout pass.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleLayer {
     /// `AnchorPositionOffsetByPercents` (`:12`) — the fraction of the rect
     /// size added to the top-left.
@@ -20,6 +20,15 @@ pub struct ParticleLayer {
     /// `IgnoresMouseInteraction = true` (`:18`) — pinned by the ctor; kept
     /// as a field so the layout pass reads it like any element's.
     pub ignores_mouse_interaction: bool,
+}
+
+impl Default for ParticleLayer {
+    /// The ctor's invariant (`UIParticleLayer.cs:16-21`): `IgnoresMouseInteraction
+    /// = true`. A derived `Default` left it `false` (c2553); route `Default`
+    /// through [`ParticleLayer::new`] so both constructors agree.
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ParticleLayer {
@@ -73,5 +82,17 @@ mod tests {
         // The percents ride the TRUNCATED size: 101.9 -> 101 (half 50.5),
         // not 101.9 (half 50.95).
         assert_eq!(layer.anchor_position([0.0, 0.0, 101.9, 0.0])[0], 50.5 + 1.5);
+    }
+
+    /// c2553 (`UIParticleLayer.cs:16-21`): the ctor pins
+    /// `IgnoresMouseInteraction = true`; `Default` must keep that invariant
+    /// (a derived `Default` left it `false`).
+    #[test]
+    fn default_pins_ignores_mouse_interaction_like_the_ctor() {
+        let layer = ParticleLayer::default();
+        assert_eq!(layer, ParticleLayer::new());
+        assert!(layer.ignores_mouse_interaction, "`:18`");
+        assert_eq!(layer.offset_by_percents, [0.0, 0.0]);
+        assert_eq!(layer.offset_by_pixels, [0.0, 0.0]);
     }
 }
