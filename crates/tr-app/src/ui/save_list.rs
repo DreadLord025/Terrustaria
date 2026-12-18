@@ -143,6 +143,16 @@ pub struct WorldEntry {
     /// `WorldFileData.SetWorldSize`'s exact 4200/6400/8400 columns, else the
     /// `UI.WorldSizeUnknown` id 3 — K5-14).
     pub size_id: u8,
+    /// `WorldFileData.WorldSizeX` (`WorldFileData.cs:24`) — the exact header
+    /// width (`save.rs:955`); `1` for an invalid entry (`FromInvalidWorld`'s
+    /// `SetWorldSize(1, 1)`, `WorldFileData.cs:360`). Together with
+    /// [`WorldEntry::height`] this is the exact pair `GetFullSeedText` matches
+    /// (`WorldFileData.cs:137-148`), which the `size_id` width bucket alone
+    /// cannot reproduce (4200x1300 is "Small" by width but size code 0 in C#).
+    pub width: i32,
+    /// `WorldFileData.WorldSizeY` (`WorldFileData.cs:26`) — the exact header
+    /// height (`save.rs:956`); `1` for an invalid entry (`WorldFileData.cs:360`).
+    pub height: i32,
     /// `FileData.IsFavorite` (`FileData.cs:23`); the port reads a
     /// `<world>.trfav` marker (the stand-in for `Main.LocalFavoriteData`,
     /// `FileData.cs:22-24` — documented deviation).
@@ -163,6 +173,14 @@ pub struct WorldEntry {
     /// v22 header: the classic seed bitmask (`World.seeds`, the C#
     /// `WorldFileData` nine booleans). `0` for a pre-v22 file.
     pub seeds: u16,
+    /// `WorldFileData.SeedText` (`WorldFileData.cs:83`, `_seedText`). The
+    /// `.trwld` fixed prefix stores only the u64 generation seed
+    /// (`save.rs:941`); the literal text seed rides the post-tile v23 tail
+    /// (`save.rs:1570-1579`), past the listing's header slice. This is the
+    /// decimal seed `save::parse` installs before that tail can override it
+    /// (`save.rs:1808-1810`), and `""` for an invalid entry
+    /// (`FromInvalidWorld`'s `SetSeedToEmpty`, `WorldFileData.cs:357`).
+    pub seed_text: String,
     /// v22 header: `WorldFileData.IsHardMode` (`AWorldListItem.cs:190`).
     pub hard_mode: bool,
     /// v22 header: `WorldFileData.HasCorruption` is `!crimson` (`:194-197`);
@@ -170,15 +188,18 @@ pub struct WorldEntry {
     pub crimson: bool,
     /// v22 header: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`).
     pub defeated_moon_lord: bool,
-    /// `WorldFileData.HasValidSeed` (`WorldFileData.cs:103`) =
-    /// `WorldGeneratorVersion != 0L` (`UIWorldListItem.cs:126`). The `.trwld`
-    /// fixed prefix carries no generator version (it lives in the post-tile
-    /// `[71..79]` identity block, `save.rs:1232`, which the listing never
-    /// reads), so the port derives the flag from the header: every world this
-    /// port writes stamps `wld::WORLD_GENERATOR_VERSION` (`wld/mod.rs:66`) and
-    /// every world it loads keeps the file's value, so a VALID header is the
-    /// non-zero case; an invalid entry (`FromInvalidWorld`) never qualifies.
+    /// `WorldFileData.WorldGeneratorVersion` (`WorldFileData.cs:28`). The
+    /// stored value lives in the post-tile v18 identity block
+    /// (`save.rs:1328`, `[71..79]`), which the listing's header slice never
+    /// reads, so a VALID header stands in for the non-zero case with the
+    /// generator version every world this port writes stamps
+    /// (`wld::WORLD_GENERATOR_VERSION`, `wld/mod.rs:64-67`) and an invalid
+    /// entry (`FromInvalidWorld`) reads `0` (`WorldFileData.cs:358`).
     /// Documented deviation (a11-wsel-01-1/03-4).
+    pub generator_version: u64,
+    /// `WorldFileData.HasValidSeed` (`WorldFileData.cs:103`) =
+    /// `WorldGeneratorVersion != 0L` (`UIWorldListItem.cs:126`) — the seed
+    /// button condition, derived from [`WorldEntry::generator_version`].
     pub has_seed: bool,
     /// `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks — the v23
     /// fixed-prefix copy (`WorldFile.cs:1250`); `0` for a pre-v23 file, whose
@@ -267,14 +288,18 @@ pub fn list_worlds(
             name: format!("World {i}"),
             difficulty: 0, // Classic (`WorldFileData.cs:53` default)
             size_id: 1,    // Medium, `Main.cs:50994`'s 6400 default
+            width: 6400,   // `Main.cs:50994`'s 6400 default (`WorldSizeX`)
+            height: 1800,  // the Medium `WorldSizeY` (`WorldFileData.cs:141`)
             is_favorite: false,
             valid: true,
             load_status: 0, // StatusID.Ok (`WorldFileData.cs:34`)
             has_been_played: false,
             seeds: 0,
+            seed_text: String::new(),
             hard_mode: false,
             crimson: false,
             defeated_moon_lord: false,
+            generator_version: 0,
             has_seed: false,
             creation_time: 0,
             last_played: 0,
@@ -289,7 +314,7 @@ pub fn list_worlds(
 /// One directory entry: the header reader decides `valid`; the sidecars decide
 /// the played/favourite flags.
 fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
-    let (header, load_status) = read_header(path);
+    let (header, load_status, extras) = read_header(path);
     let stem = path
         .file_stem()
         .map(OsStr::to_string_lossy)
@@ -306,6 +331,17 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
     } else {
         0
     };
+    // `WorldFileData.WorldGeneratorVersion` (`WorldFileData.cs:28`): the real
+    // value rides the post-tile v18 identity block (`save.rs:1328`), past the
+    // listing's fixed-prefix slice, so a valid header stands in for the
+    // non-zero case with the generator version every world this port stamps
+    // (`wld::WORLD_GENERATOR_VERSION`, `wld/mod.rs:64-67`); an invalid entry
+    // is `FromInvalidWorld`'s `0uL` (`WorldFileData.cs:358`).
+    let generator_version = if header.valid {
+        tr_core::wld::WORLD_GENERATOR_VERSION
+    } else {
+        0
+    };
     WorldEntry {
         // A parsed name wins; otherwise the stem, like `FromInvalidWorld`'s
         // `GetFileName(path, includeExtension: false)` (`WorldFileData.cs:360`).
@@ -314,30 +350,92 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         // the invalid entries read 0 (Classic), like `FromInvalidWorld`
         // (`WorldFileData.cs:352`).
         difficulty: header.game_mode,
-        // `FromInvalidWorld` calls `SetWorldSize(1, 1)` (`WorldFileData.cs:357`),
+        // `FromInvalidWorld` calls `SetWorldSize(1, 1)` (`WorldFileData.cs:360`),
         // which is not one of the exact columns -> Unknown (`:341-343`, K5-14).
         size_id: size_bucket(header.width),
+        width: extras.width,
+        height: extras.height,
         is_favorite: path.with_extension("trfav").exists(),
         valid: header.valid,
         load_status,
         // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
-        // (`UIWorldSelect.cs:182-186`) reads the map in the ACTIVE PLAYER's
-        // folder, not a world-wide sidecar. Without a selected player the
-        // legacy shared `<world>.map` is the only carrier.
+        // (`UIWorldSelect.cs:182-186`, `WorldMap.cs:234-243`) reads the map in
+        // the ACTIVE PLAYER's folder, not a world-wide sidecar. The C# name is
+        // `playerPath[..-4] + <MapFileName>.map`, where `MapFileName` is the
+        // `UniqueId` for `UseGuidAsMapName` worlds and the numeric `WorldId`
+        // otherwise (`WorldFileData.cs:103-117`, `tr_core::map::vanilla_map_paths`).
+        // Those ids ride the post-tile v18 identity block (`save.rs:1328-1330`),
+        // which this listing never reads, so a vanilla-only `<MapFileName>.map`
+        // cannot be resolved here: the port's own `<player folder>/<world stem>.map`
+        // carrier (written beside the vanilla name by `saveglue::save_map`) is
+        // the only check. Cross-file follow-up: a tr-core probe for
+        // `world_id`/`generator_version`/`unique_id`. Without a selected player
+        // the legacy shared `<world>.map` is the only carrier.
         has_been_played: match active_player {
             Some(player) => persist::map_path_for_player(path, player).exists(),
             None => persist::map_path(path).exists(),
         },
         seeds: header.seeds,
+        // `WorldFileData.SeedText` (`WorldFileData.cs:83`): the fixed prefix
+        // carries only the u64 seed, so the decimal fallback `save::parse`
+        // installs before the v23 tail (`save.rs:1808-1810`) stands in; an
+        // invalid entry is `FromInvalidWorld`'s `SetSeedToEmpty` (`:357`).
+        seed_text: if header.valid {
+            extras.seed.to_string()
+        } else {
+            String::new()
+        },
         hard_mode: header.hard_mode,
         crimson: header.crimson,
         defeated_moon_lord: header.defeated_moon_lord,
-        has_seed: header.valid && load_status == 0,
+        generator_version,
+        has_seed: generator_version != 0, // `HasValidSeed` (`WorldFileData.cs:103`)
         creation_time: header.creation_time,
         last_played,
         newly_generated: false,
         path: Some(path.to_path_buf()),
     }
+}
+
+/// The `.trwld` fixed-prefix fields beside [`tr_core::binio::TrwldHeader`]
+/// that [`WorldEntry`] carries: the u64 generation seed (`save.rs:941`) and
+/// the exact tile size (`save.rs:955-956`) behind `WorldEntry::seed_text` /
+/// `width` / `height` (`WorldFileData.cs:24-26,83`). The defaults are
+/// `FromInvalidWorld`'s `SetSeedToEmpty` + `SetWorldSize(1, 1)`
+/// (`WorldFileData.cs:357-360`).
+#[derive(Clone, Copy)]
+struct PrefixExtras {
+    seed: u64,
+    width: i32,
+    height: i32,
+}
+
+impl Default for PrefixExtras {
+    fn default() -> Self {
+        Self {
+            seed: 0,
+            width: 1,
+            height: 1,
+        }
+    }
+}
+
+/// The `save.rs:941-956` layout after the 8-byte magic: version(4) + seed(8) +
+/// u32 name length + name bytes + width(4) + height(4). `None` on a truncated
+/// prefix.
+fn read_trwld_extras(raw: &[u8]) -> Option<PrefixExtras> {
+    let mut r = tr_core::binio::Reader::new(raw);
+    r.skip(8 + 4)?; // MAGIC + VERSION (`save.rs:939-940`)
+    let seed = r.u64()?; // `save.rs:941`
+    let name_len = r.u32()? as usize; // `save.rs:953`
+    r.skip(name_len)?; // name bytes (`save.rs:954`)
+    let width = r.i32()?; // `save.rs:955`
+    let height = r.i32()?; // `save.rs:956`
+    Some(PrefixExtras {
+        seed,
+        width,
+        height,
+    })
 }
 
 /// Reads the `tr_core::save` header prefix. The whole tile body is never read —
@@ -350,7 +448,10 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
 /// `GetAllMetadata` reads the version word first, so a version past the
 /// writer's is `LaterVersion` (`WorldFile.cs:198-200`) and every other failure
 /// falls into the catch's `UnknownError` (`:588-590`); a valid header is `Ok`.
-fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32) {
+/// The third is the rest of the fixed prefix [`WorldEntry`] needs
+/// ([`PrefixExtras`]); an invalid header keeps `FromInvalidWorld`'s 1x1 size
+/// and empty seed (`WorldFileData.cs:357-360`).
+fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32, PrefixExtras) {
     // `FromInvalidWorld`'s defaults (`WorldFileData.cs:352-360`).
     let invalid = tr_core::binio::TrwldHeader {
         name: None,
@@ -365,7 +466,7 @@ fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32) {
         std::fs::File::open(path).and_then(|f| f.take(HEADER_READ_CAP).read_to_end(&mut raw));
     if read.is_err() {
         // An unreadable file is `FromInvalidWorld` (`WorldFileData.cs:352-360`).
-        return (invalid, 2); // StatusID.UnknownError
+        return (invalid, 2, PrefixExtras::default()); // StatusID.UnknownError
     }
     // `WorldFile.cs:197-200`: the version word follows the 8-byte magic; a
     // version past the writer's is `LaterVersion`, anything else the catch's
@@ -382,7 +483,14 @@ fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32) {
     } else {
         2 // StatusID.UnknownError (`:588-590`)
     };
-    (header, status)
+    let extras = if header.valid {
+        read_trwld_extras(&raw).unwrap_or_default()
+    } else {
+        // `FromInvalidWorld` keeps the 1x1 size and the empty seed even when
+        // the raw prefix is readable (`WorldFileData.cs:357-360`).
+        PrefixExtras::default()
+    };
+    (header, status, extras)
 }
 
 /// `Main.LoadPlayers` (`Main.cs:4001-4030`): the `*.plr` scan, each file
@@ -607,7 +715,10 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
 /// `.plr` rename), then load the spliced container through the shared
 /// `tr_core::save` parser and re-save it through the writer — the C#'s
 /// `LoadWorld` + `SaveWorld` round-trip, so every world byte rides the save
-/// path rather than only the header. The file keeps its stem: the vanilla
+/// path rather than only the header. `SaveWorld` writes
+/// `DateTime.UtcNow.ToBinary()` as `LastPlayed` on every save
+/// (`SaveWorldFlags`, `WorldFile.cs:1268`), so the rename restamps it too.
+/// The file keeps its stem: the vanilla
 /// `GetWorldPathFromName` move is the cloud-save path's
 /// (`WorldFileData.cs:433`), and `RenameWorldCallBack` itself only rewrites
 /// the loaded file. `false` when the header cannot be read (the C#'s
@@ -625,9 +736,17 @@ pub fn rename_world(path: &Path, new_name: &str) -> bool {
     // `WorldFile.SaveWorld(resetTime: false, useTemps: true)`: parse the full
     // container (the name is already the new one) and write it back through
     // the shared saver.
-    let Ok((world, side)) = tr_core::save::parse(&spliced) else {
+    let Ok((mut world, side)) = tr_core::save::parse(&spliced) else {
         return false;
     };
+    // `RenameWorldCallBack` saves through `WorldFile.SaveWorld(resetTime:
+    // false, useTemps: true)` (`WorldGen.cs:6692`), whose
+    // `SaveWorldHeader` -> `SaveWorldFlags` writes
+    // `DateTime.UtcNow.ToBinary()` as `LastPlayed` (`WorldFile.cs:1251`,
+    // `:1268`) — never the loaded value. The `.trwld` writer persists
+    // `world.last_played` in the v23 prefix (`save.rs:979`) and the identity
+    // block (`:1332`), so the parsed old stamp is replaced before the re-save.
+    world.last_played = tr_core::clock::utc_now_binary();
     tr_core::save::save(path, &world, &side).is_ok()
 }
 
@@ -843,10 +962,22 @@ mod tests {
     /// width, height) followed by junk, without building the tile body —
     /// exactly what the listing reads.
     fn write_header_only(path: &Path, name: &str, width: i32, height: i32) {
+        write_header_only_with_seed(path, name, width, height, 0);
+    }
+
+    /// [`write_header_only`] with an explicit u64 generation seed
+    /// (`save.rs:941`).
+    fn write_header_only_with_seed(
+        path: &Path,
+        name: &str,
+        width: i32,
+        height: i32,
+        seed: u64,
+    ) {
         let mut buf = Vec::new();
         buf.extend_from_slice(tr_core::binio::TRWLD_MAGIC);
         buf.extend_from_slice(&2u32.to_le_bytes());
-        buf.extend_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&seed.to_le_bytes());
         buf.extend_from_slice(&(name.len() as u32).to_le_bytes());
         buf.extend_from_slice(name.as_bytes());
         buf.extend_from_slice(&width.to_le_bytes());
@@ -859,23 +990,38 @@ mod tests {
 
     #[test]
     fn rename_world_rewrites_the_header_name_and_the_relist_reads_it() {
-        // `WorldGen.RenameWorldCallBack` (`WorldGen.cs:6727-6753`): load,
-        // `Main.worldName = newName`, save — the file keeps its stem, the
-        // re-list reads the rewritten header. The tile body rides through
-        // unchanged (the full parse still succeeds).
+        // `WorldGen.RenameWorldCallBack` (`WorldGen.cs:6691-6692`): load,
+        // `Main.worldName = newName`, `WorldFile.SaveWorld(resetTime: false,
+        // useTemps: true)` — the file keeps its stem and the re-list reads the
+        // rewritten header. `SaveWorldHeader` -> `SaveWorldFlags` writes
+        // `DateTime.UtcNow.ToBinary()` as `LastPlayed` on every save
+        // (`WorldFile.cs:1251`, `:1268`), so the rename replaces the stale
+        // stamp too. The tile body rides through unchanged (the full parse
+        // still succeeds).
         let dir = temp_dir("rename-world");
         let path = dir.join("alpha.trwld");
-        write_world(&path, "Alpha", 64, 48);
+        let mut saved = World::new("Alpha".into(), 64, 48);
+        saved.last_played = 42; // stale stamp: the rename save must replace it
+        tr_core::save::save(&path, &saved, &tr_core::save::WorldSide::default()).unwrap();
+        let before = tr_core::clock::utc_now_binary();
         assert!(rename_world(&path, "Renamed Realm"));
+        let after = tr_core::clock::utc_now_binary();
         let listed = list_worlds(&dir, 0, None);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Renamed Realm");
         assert!(listed[0].valid);
-        // The whole file still parses — only the header name changed.
+        assert!(
+            listed[0].last_played >= before && listed[0].last_played <= after,
+            "the rename save stamps UtcNow as LastPlayed (`WorldFile.cs:1268`): {} not in {before}..={after}",
+            listed[0].last_played
+        );
+        // The whole file still parses — only the header name and LastPlayed
+        // changed.
         let raw = std::fs::read(&path).unwrap();
         let (world, _side) = tr_core::save::parse(&raw).unwrap();
         assert_eq!(world.name, "Renamed Realm");
         assert_eq!((world.width, world.height), (64, 48));
+        assert_eq!(world.last_played, listed[0].last_played);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -946,6 +1092,18 @@ mod tests {
         assert_eq!(alpha.load_status, 0, "StatusID.Ok");
         assert_eq!(alpha.name, "Alpha");
         assert_eq!(alpha.size_id, size_bucket(64));
+        // `WorldFileData.WorldSizeX`/`WorldSizeY` (`WorldFileData.cs:24-26`):
+        // the exact header pair, not the bucket.
+        assert_eq!((alpha.width, alpha.height), (64, 48));
+        // `WorldFileData.SeedText` (`WorldFileData.cs:83`): the `.trwld`
+        // prefix carries only the u64 seed, so the loader's decimal fallback
+        // (`save.rs:1808-1810`) stands in.
+        assert_eq!(alpha.seed_text, "0");
+        // `WorldFileData.WorldGeneratorVersion` (`WorldFileData.cs:28`) /
+        // `HasValidSeed` (`:103`) — the valid-header stand-in and its
+        // `!= 0` seed condition (`UIWorldListItem.cs:126`).
+        assert_eq!(alpha.generator_version, tr_core::wld::WORLD_GENERATOR_VERSION);
+        assert!(alpha.has_seed);
         assert_eq!(
             alpha.path.as_deref(),
             Some(dir.join("alpha.trwld").as_path())
@@ -956,6 +1114,57 @@ mod tests {
         assert_eq!(beta.load_status, 2, "StatusID.UnknownError");
         assert_eq!(beta.name, "Beta", "the stem stands in for the name");
         assert_eq!(beta.size_id, 3, "FromInvalidWorld's 1x1 size is Unknown");
+        // `FromInvalidWorld` (`WorldFileData.cs:357-360`): `SetWorldSize(1, 1)`,
+        // `SetSeedToEmpty`, `WorldGeneratorVersion = 0uL` -> no seed button.
+        assert_eq!((beta.width, beta.height), (1, 1));
+        assert!(beta.seed_text.is_empty(), "SetSeedToEmpty (`:357`)");
+        assert_eq!(beta.generator_version, 0, "`0uL` (`:358`)");
+        assert!(!beta.has_seed, "HasValidSeed is WorldGeneratorVersion != 0");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// c2574 — `WorldEntry` carries the exact `WorldSizeX`/`WorldSizeY` pair
+    /// (`WorldFileData.cs:24-26`), the seed text (`:83`) and the generator
+    /// version the `HasValidSeed` condition reads (`:103`,
+    /// `UIWorldListItem.cs:126`). `GetFullSeedText` matches the exact vanilla
+    /// pairs (`WorldFileData.cs:137-148`), so the width bucket alone is not
+    /// enough (`4200x1300` is Small by `SetWorldSize`'s width switch but size
+    /// code 0 in `GetFullSeedText`).
+    #[test]
+    fn list_worlds_carries_exact_size_seed_text_and_generator_version() {
+        let dir = temp_dir("tr-savelist-extras");
+        write_header_only_with_seed(&dir.join("medium.trwld"), "Medium", 6400, 1800, 987_654_321);
+        write_header_only(&dir.join("odd.trwld"), "Odd", 4200, 1300);
+        write_header_only(&dir.join("large.trwld"), "Large", 8400, 2400);
+
+        let worlds = list_worlds(&dir, 0, None);
+        assert_eq!(worlds.len(), 3);
+        let medium = worlds.iter().find(|w| w.name == "Medium").expect("card");
+        assert_eq!((medium.width, medium.height), (6400, 1800));
+        assert_eq!(medium.size_id, 1, "Medium by width (`WorldFileData.cs:335`)");
+        assert_eq!(medium.seed_text, "987654321", "the u64 seed's decimal text");
+        assert_eq!(
+            medium.generator_version,
+            tr_core::wld::WORLD_GENERATOR_VERSION
+        );
+        assert!(medium.has_seed, "generator_version != 0");
+
+        let odd = worlds.iter().find(|w| w.name == "Odd").expect("card");
+        assert_eq!(
+            (odd.width, odd.height),
+            (4200, 1300),
+            "the exact pair rides the entry"
+        );
+        assert_eq!(odd.size_id, 0, "SetWorldSize switches on width only (`:336-340`)");
+        assert_ne!(
+            (odd.width, odd.height),
+            (4200, 1200),
+            "not one of GetFullSeedText's exact pairs (`:137-148`)"
+        );
+
+        let large = worlds.iter().find(|w| w.name == "Large").expect("card");
+        assert_eq!((large.width, large.height), (8400, 2400));
+        assert_eq!(large.size_id, 2, "Large (`WorldFileData.cs:338-340`)");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1092,19 +1301,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// K5-7 — `HasWorldBeenPlayedByActivePlayer` reads the map in the ACTIVE
-    /// PLAYER's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:233-242`), so a
+    /// K5-7 - `HasWorldBeenPlayedByActivePlayer` reads the map in the ACTIVE
+    /// PLAYER's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:234-243`), so a
     /// world one character explored is not "Played" for another. The legacy
     /// shared `<world>.map` stays the no-player fallback and never leaks into
     /// a selected player's view (the pre-K5-7 bug).
+    ///
+    /// Port deviation (a02-019): the C# path is
+    /// `playerPath[..-4] + <MapFileName>.map` where `MapFileName` is the
+    /// `UniqueId` for `UseGuidAsMapName` worlds and the numeric `WorldId`
+    /// otherwise (`WorldFileData.cs:103-117`, `tr_core::map::vanilla_map_paths`).
+    /// The `.trwld` fixed prefix the listing reads carries none of those ids
+    /// (they ride the post-tile v18 identity block, `save.rs:1328-1330`), so
+    /// this witness still pins the port's `<player folder>/<world stem>.map`
+    /// carrier (written beside the vanilla name by `saveglue::save_map`) and
+    /// the vanilla-only `<guid>.map` remains a cross-file follow-up.
     #[test]
     fn k5_7_the_played_flag_is_per_active_player() {
         let dir = temp_dir("tr-savelist-perplayer");
         write_header_only(&dir.join("mid.trwld"), "Mid", 6400, 1800);
         let players = dir.join("Players");
         std::fs::create_dir_all(&players).unwrap();
-        let p1 = players.join("P1.trplayer");
-        let p2 = players.join("P2.trplayer");
+        // The `.plr` paths the C# `playerFileData.Path` carries (`Substring(0,
+        // Length - 4)` drops the 4-character `.plr`, `WorldMap.cs:236`).
+        let p1 = players.join("P1.plr");
+        let p2 = players.join("P2.plr");
         std::fs::write(&p1, b"").unwrap();
         std::fs::write(&p2, b"").unwrap();
         std::fs::create_dir_all(players.join("P1")).unwrap();
@@ -1195,7 +1416,14 @@ mod tests {
         assert_eq!(names, vec!["World 1", "World 2", "Zeta"]);
         assert!(worlds[0].path.is_none() && worlds[0].valid);
         assert_eq!(worlds[0].size_id, 1, "the Medium default (`Main.cs:50994`)");
-        assert!(!worlds[0].has_been_played && !worlds[0].is_favorite);
+        assert_eq!(
+            (worlds[0].width, worlds[0].height),
+            (6400, 1800),
+            "the Medium exact pair (`WorldFileData.cs:141`)"
+        );
+        assert!(worlds[0].seed_text.is_empty());
+        assert_eq!(worlds[0].generator_version, 0);
+        assert!(!worlds[0].has_been_played && !worlds[0].is_favorite && !worlds[0].has_seed);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
