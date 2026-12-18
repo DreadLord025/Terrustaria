@@ -92,7 +92,7 @@
 #![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert arms stay parked behind the classic flag
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// The WoF state the arm reads through `Main`'s statics + the wall NPC.
@@ -152,8 +152,10 @@ fn attack_damage_scaled_by_difficulty(normal_damage: f32) -> i32 {
 }
 
 /// `NPC.AI()`'s aiStyle-29 arm (`NPC.cs:26386-26583`), one tick.
-/// `players` is the target-scan slice (at least one slot — the C# always
-/// has the 255 `Main.player` slots; the port's session player is slot 0).
+/// `players` is the target-scan slice (the C# always has the 255
+/// `Main.player` slots; the port's session player is slot 0). A stale /
+/// out-of-range target slot reads the inactive C# dummy via `NO_TARGET`,
+/// the same fallback as `npc_target.rs:286`.
 pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players: &[TargetCandidate]) {
     // `:26388-26391` — justHit arms the recoil pause BEFORE the
     // wall-presence gate (a hit on the wall's death tick still writes).
@@ -246,8 +248,11 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
     }
     // `:26470-26473` — the aim deltas with INTEGER half-extents on both
     // entities (`(float)(width / 2)`, not `center()`'s float halves).
+    // `Main.player[target]` (`:26471`) is the fixed 256-slot array; a
+    // stale/absent port slot falls back to the C# inactive dummy
+    // (`npc_target::NO_TARGET`, `:78685-78690`), never a slice panic.
     let (w, h) = npc.size();
-    let p = &players[npc.target as usize];
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let mut num391 =
         p.x + (p.width / 2) as f32 - (w as i32 / 2) as f32 - num389;
     let mut num392 =
@@ -744,5 +749,42 @@ mod tests {
         assert_eq!(n.kind.ai_style(), 29);
         assert_eq!(n.max_hp, 240);
         assert_eq!(n.defense(), 10);
+    }
+
+    /// `NPC.cs:26471` + `:78685-78690` — `Main.player[target]` is the fixed
+    /// 256-slot array: an absent port slot reads the inactive dummy
+    /// (position `Vector2.Zero`, stock 20×42 box), never a slice panic.
+    #[test]
+    fn the_target_read_falls_back_to_the_inactive_dummy_slot() {
+        let w = air();
+        let c = ctx();
+        // (a) empty slice: TargetClosest clamps the ClearTarget sentinel
+        // 255 → 0 (:78685-78688) and the aim reads the missing slot 0 as
+        // NO_TARGET: num391 = 0+10-15-1050 = -1055, num392 = 0+21-15-1300 =
+        // -1294 (length > 300 → clamped; the Hungry at 1050 moves left).
+        let mut n = hungry(1050.0, 1300.0);
+        n.target = 255;
+        style29_step(&mut n, &w, &c, &[]);
+        assert_eq!(n.target, 0, "the 255 sentinel clamps to slot 0");
+        assert_eq!(n.vx, -0.1, "the aim steers at the inactive dummy at (0, 0)");
+        // (b) one dead slot + stale target 1: the scan skips the dead
+        // player, target stays 1 (not >= 255, so no clamp), and the read
+        // falls back to NO_TARGET instead of indexing past the slice.
+        let mut dead = cand(1200.0, 1279.0);
+        dead.dead = true;
+        let mut n2 = hungry(1050.0, 1300.0);
+        n2.target = 1;
+        style29_step(&mut n2, &w, &c, &[dead]);
+        assert_eq!(n2.target, 1, "a dead candidate leaves the target stale");
+        assert_eq!(n2.vx, -0.1, "the absent slot 1 reads NO_TARGET");
+        // (c) the clamped sentinel with a present dead slot 0 reads that
+        // player's REAL box (`start` 1200, 1279), not the dummy.
+        let mut dead0 = cand(1200.0, 1279.0);
+        dead0.dead = true;
+        let mut n3 = hungry(1050.0, 1300.0);
+        n3.target = 255;
+        style29_step(&mut n3, &w, &c, &[dead0]);
+        assert_eq!(n3.target, 0);
+        assert_eq!(n3.vx, 0.1, "slot 0 keeps the dead player's position");
     }
 }

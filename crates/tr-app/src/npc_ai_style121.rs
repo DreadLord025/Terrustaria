@@ -369,11 +369,6 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     let mut scale = 1.0f32; // num3
     let mut hide = false; // flag
     let phase2 = npc.hp <= npc.max_hp / 2; // flag2
-    // `timeLeft` rides `despawn_timer`; the `-1` sentinel (`Npc::new`, never
-    // stamped) is the idle window, so a negative timer is NOT despawning (the
-    // King-Slime guard, npc.rs:24629 `despawn_timer < 0 || > 10`).
-    let time_left = npc.despawn_timer;
-    let despawning = time_left >= 0 && time_left <= 10;
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     // `:45210-45216` — the spawn latch.
@@ -404,6 +399,16 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
             }
         }
     }
+    // `timeLeft` rides `despawn_timer`; the `-1` sentinel (`Npc::new`, never
+    // stamped) is the idle window, so a negative timer is NOT despawning (the
+    // King-Slime guard, npc.rs:24629 `despawn_timer < 0 || > 10`). The C#
+    // reads the `timeLeft` FIELD at every test, so the window is sampled
+    // AFTER `EncourageDespawn(10)` (`NPC.cs:45780`) lowered it: the stale
+    // pre-despawn snapshot would miss `:45791`'s `timeLeft > 10` (teleport
+    // suppressed), `:45834`'s `timeLeft <= 10` (despawn latch),
+    // `:45888`'s `timeLeft <= 10` (state-0 break) and `:46039`'s
+    // `timeLeft > 10` (state-3 hop) in the same tick.
+    let despawning = npc.despawn_timer >= 0 && npc.despawn_timer <= 10;
     // `:45235-45260` — the teleport-out trigger.
     {
         let p = target_of(npc, env.players);
@@ -1156,6 +1161,121 @@ mod tests {
         let _ = style121_step(&mut n, &mut env);
         assert_eq!(n.ai[0], 0.0, "the sentinel must not latch state 3");
         assert_eq!(n.ai[1], 1.0, "the idle tail ticks past the break");
+    }
+
+    /// `NPC.cs:45780`/`:45791`/`:45834` — `EncourageDespawn(10)` lowers the
+    /// `timeLeft` FIELD mid-tick and every later test reads the NEW value:
+    /// the far target's `timeLeft > 10` teleport gate is false (no state 2),
+    /// and the `timeLeft <= 10` latch flips a phase-1 state 0 to state 3 and
+    /// clears `ai[1..3]` in the same tick.
+    #[test]
+    fn w4_d33_s121_encourage_despawn_lowers_time_left_same_tick() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
+        let c = menu_ctx();
+        // 10000 px away: |center.x - pc.x| / 16 > 500 → EncourageDespawn(10).
+        let players = [cand(10000.0, 100.0)];
+        let mut rng = UnifiedRandom::new(121);
+        let mut n = queen(100.0, 100.0);
+        n.ai[0] = 0.0;
+        n.ai[1] = 5.0;
+        n.ai[3] = 300.0;
+        n.vy = 0.0;
+        assert_eq!(n.despawn_timer, 750);
+        let mut env = Style121Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            get_good_world: false,
+            ticker: 7,
+        };
+        let _ = style121_step(&mut n, &mut env);
+        assert_eq!(n.despawn_timer, 10, "EncourageDespawn(10) lowered timeLeft");
+        assert_eq!(n.ai[3], 0.0, "the latch cleared ai[3] (:45834)");
+        assert_eq!(
+            n.ai[0], 3.0,
+            "the phase-1 latch picks state 3, not the teleport (:45834/:45791)"
+        );
+        assert!(n.net_update, "the latch flags netUpdate (:45847)");
+        // The latch reset ai[1..3]; state 3 then hopped (`ai[2] == 0` →
+        // `-8`, `ai[2] = 1`, `ai[1] = -40`, `:46055-46061`).
+        assert_eq!(n.ai[1], -40.0);
+        assert_eq!(n.ai[2], 1.0);
+        assert_eq!(n.vy, -8.0);
+        assert_eq!(n.vx, 4.0, "target_closest faces +1, vx += 4 * facing");
+    }
+
+    /// `NPC.cs:46039-46046` — the state-3 hop's `timeLeft > 10` read: a
+    /// state-3 hop charged at `ai[2] == 3` that despawns THIS tick (far
+    /// target → EncourageDespawn(10)) takes the `else` (`ai[1] = -60`, the
+    /// state stays 3), not the alive branch (`ai[0] = 0`).
+    #[test]
+    fn w4_d33_s121_state3_hop_reads_the_lowered_time_left() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
+        let c = menu_ctx();
+        let players = [cand(10000.0, 100.0)];
+        let mut rng = UnifiedRandom::new(121);
+        let mut n = queen(100.0, 100.0);
+        n.ai[0] = 3.0;
+        n.ai[2] = 3.0;
+        n.vy = 0.0;
+        let mut env = Style121Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            get_good_world: false,
+            ticker: 7,
+        };
+        let _ = style121_step(&mut n, &mut env);
+        assert_eq!(n.despawn_timer, 10);
+        assert_eq!(n.ai[0], 3.0, "timeLeft <= 10 keeps state 3 (:46039-46046)");
+        assert_eq!(n.ai[1], -60.0, "the despawn hop writes ai[1] = -60");
+        assert_eq!(n.vy, -13.0, "the ai[2] == 3 hop still launches");
+    }
+
+    /// `NPC.cs:45888` — the state-0 tail's `timeLeft <= 10` break: a
+    /// phase-2 queen whose state 0 the latch leaves alone (`flag2 && ai[0] != 0`
+    /// is false) must NOT run `ai[1]++` when the same tick despawns.
+    #[test]
+    fn w4_d33_s121_state0_break_reads_the_lowered_time_left() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
+        let c = menu_ctx();
+        let players = [cand(10000.0, 100.0)];
+        let mut rng = UnifiedRandom::new(121);
+        let mut n = queen(100.0, 100.0);
+        n.hp = 8000; // phase2 (< half)
+        n.local_ai[0] = 8000.0; // below half: skip the phase-transition latch (:45765)
+        n.ai[0] = 0.0;
+        n.ai[1] = 5.0;
+        n.vy = 0.0;
+        let mut env = Style121Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            get_good_world: false,
+            ticker: 7,
+        };
+        let _ = style121_step(&mut n, &mut env);
+        assert_eq!(n.despawn_timer, 10);
+        assert_eq!(n.ai[0], 0.0, "the phase-2 latch leaves state 0 as 0");
+        assert_eq!(n.ai[1], 5.0, "timeLeft <= 10 breaks before ai[1]++ (:45888)");
     }
 
     /// `:45336-45382` — the phase-1 attack pick: Next(3) → 3/4/5.
